@@ -5,6 +5,17 @@
 // Verlassen des Zustands werden die noch offenen Fristen um die Pausendauer VERSCHOBEN und
 // gespeichert (server.js setStatus) — Liste, Console, Portal, Berichte und Wachen rechnen danach
 // ohne Sonderlogik weiter. Während der Pause meldet ticketSla() den Zustand eingefroren.
+//
+// Geschäftszeiten (Paket „SLA mit Geschäftszeiten und Feiertagen"): je Vertrag wählbar (contracts.
+// sla_calendar = "business" | "24x7", je Priorität lässt sich 24/7 erzwingen: sla_24x7_priorities).
+// Bei „business" ist die Frist Start + x STUNDEN GESCHÄFTSZEIT (lib/business-calendar.js: Zeiten je
+// Wochentag, Feiertage je Bundesland, eigene freie Tage, Europe/Berlin). Der Modus wird beim
+// Berechnen der Fristen am Ticket festgehalten (tickets.sla_calendar); NULL = 24/7 wie bisher —
+// bestehende Tickets und Verträge ändern ihre Fristen nicht. Die SLA-Pause zählt dann in
+// Geschäftszeit: sla_paused_ms ist bei „business"-Tickets die pausierte GESCHÄFTSZEIT, und eine
+// Pause über ein Wochenende verschiebt die Frist nur um die Geschäftszeit, die darin lag.
+const BC = require("./business-calendar");
+
 const PRIORITIES = ["niedrig", "normal", "hoch", "kritisch"];
 
 const DEFAULT_SLA = {
@@ -56,10 +67,58 @@ function computeDueDates({ createdAt, baseAt = null, basePausedMs = 0, priority,
   const shift = Number(pausedMs) || 0;
   const base = Number(baseAt) || 0;
   const resolveShift = base ? Math.max(0, shift - (Number(basePausedMs) || 0)) : shift;
+  const mode = calendarModeFor(contract, priority, defaults);
+  if (mode === "business") {
+    const cal = calendarOf(defaults);
+    return {
+      slaResponseDueAt: BC.addBusinessMs(createdAt, responseHours * HOUR + shift, cal),
+      slaResolveDueAt: BC.addBusinessMs(base || createdAt, resolveHours * HOUR + resolveShift, cal),
+      slaCalendar: mode,
+    };
+  }
   return {
     slaResponseDueAt: createdAt + responseHours * HOUR + shift,
     slaResolveDueAt: (base || createdAt) + resolveHours * HOUR + resolveShift,
+    slaCalendar: mode,
   };
+}
+
+// Welcher Kalender gilt für Vertrag + Priorität? Ohne Vertrag der in der Verwaltung gewählte
+// (Vorgabe 24/7 — nichts ändert sich still). Ein Vertrag ohne Angabe (Altbestand) ist 24/7; ein
+// Vertrag mit „business" kann einzelne Prioritäten (z. B. kritisch) auf 24/7 stellen.
+function calendarModeFor(contract, priority, defaults) {
+  if (!contract) return defaults && defaults.calendar && defaults.calendar.defaultMode === "business" ? "business" : "24x7";
+  if (contract.sla_calendar !== "business") return "24x7";
+  const only247 = parseList(contract.sla_24x7_priorities);
+  return only247.includes(priority) ? "24x7" : "business";
+}
+
+function parseList(json) {
+  if (Array.isArray(json)) return json;
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+// Kalender aus `defaults.calendar` (lib/settings.js), sonst die eingebaute Vorgabe (Mo–Fr 8–17, BW).
+function calendarOf(source) {
+  const raw = source && source.calendar ? source.calendar : source && source.hours ? source : null;
+  return raw ? BC.compileCalendar(raw) : BC.defaultCalendar();
+}
+
+// Restzeit bis `dueAt` in der Zeitrechnung des Tickets: bei Geschäftszeit-Tickets nur die
+// Geschäftszeit dazwischen (negativ, wenn schon überschritten), sonst Wanduhr.
+function remainingOf(ticket, dueAt, now, calendar) {
+  if (ticket && ticket.sla_calendar === "business") {
+    const cal = calendarOf(calendar);
+    if (dueAt >= now) return BC.businessMsBetween(now, dueAt, cal);
+    return -Math.max(1, BC.businessMsBetween(dueAt, now, cal));
+  }
+  return dueAt - now;
 }
 
 // Basis einer Neuberechnung aus der Ticketzeile: Anlage, ggf. Wiedereröffnung, Pausen. EINE
@@ -80,12 +139,14 @@ function slaBaseOf(row, pausedMs = null) {
 //   "verletzt"     Frist überschritten (egal ob inzwischen erledigt oder nicht)
 //   "bald_faellig" offen, weniger als 25 % der Gesamtzeit übrig
 //   "ok"           offen, noch genug Zeit
-function slaState({ startAt, dueAt, doneAt, now }) {
+function slaState({ startAt, dueAt, doneAt, now, calendar = null }) {
   if (!dueAt) return null;
   if (doneAt) return doneAt <= dueAt ? "erfuellt" : "verletzt";
   if (now > dueAt) return "verletzt";
-  const total = Math.max(dueAt - (startAt || 0), 1);
-  const remaining = dueAt - now;
+  // `calendar` (kompiliert): „bald fällig" misst dann in Geschäftszeit — 25 % der Geschäftszeit
+  // zwischen Start und Frist, nicht der Wanduhr (ein Wochenende dazwischen zählt nicht mit).
+  const total = Math.max(calendar ? BC.businessMsBetween(startAt || 0, dueAt, calendar) : dueAt - (startAt || 0), 1);
+  const remaining = calendar ? BC.businessMsBetween(now, dueAt, calendar) : dueAt - now;
   return remaining < total * 0.25 ? "bald_faellig" : "ok";
 }
 
@@ -101,6 +162,7 @@ function keepBreaches(row, due, now = Date.now()) {
   return {
     slaResponseDueAt: breached(row.sla_response_due_at, row.first_response_at || resolvedAt) ? row.sla_response_due_at : due.slaResponseDueAt,
     slaResolveDueAt: breached(row.sla_resolve_due_at, resolvedAt) ? row.sla_resolve_due_at : due.slaResolveDueAt,
+    ...(due.slaCalendar !== undefined ? { slaCalendar: due.slaCalendar } : {}),
   };
 }
 
@@ -108,7 +170,10 @@ const STATE_RANK = { verletzt: 3, bald_faellig: 2, ok: 1, erfuellt: 0 };
 
 // Beide Fristen eines Tickets plus ein "schlechtester" Gesamtzustand für die Liste. Bei
 // geschlossenen Tickets ohne resolved_at gilt closed_at als Erledigung.
-function ticketSla(ticket, realNow = Date.now()) {
+// `calendar` (Speicherform oder kompiliert, siehe lib/settings.js slaCalendar): nur für Tickets im
+// Modus „business" nötig; fehlt er, gilt die eingebaute Vorgabe (Mo–Fr 8–17, BW).
+function ticketSla(ticket, realNow = Date.now(), calendar = null) {
+  const cal = ticket.sla_calendar === "business" ? calendarOf(calendar) : null;
   // Pausiert: offene Fristen werden zum Zeitpunkt des Pausenbeginns bewertet (eingefroren).
   const pausedAt = ticket.sla_paused_at || null;
   const now = pausedAt && pausedAt < realNow ? pausedAt : realNow;
@@ -117,18 +182,20 @@ function ticketSla(ticket, realNow = Date.now()) {
   const response = {
     dueAt: ticket.sla_response_due_at || null,
     doneAt: ticket.first_response_at || null,
-    state: slaState({ startAt, dueAt: ticket.sla_response_due_at, doneAt: ticket.first_response_at || resolvedAt, now }),
+    state: slaState({ startAt, dueAt: ticket.sla_response_due_at, doneAt: ticket.first_response_at || resolvedAt, now, calendar: cal }),
   };
   const resolve = {
     dueAt: ticket.sla_resolve_due_at || null,
     doneAt: resolvedAt,
     // Nach einer Wiedereröffnung misst „bald fällig" den Anteil an der neuen Laufzeit (sla_base_at).
-    state: slaState({ startAt: ticket.sla_base_at || startAt, dueAt: ticket.sla_resolve_due_at, doneAt: resolvedAt, now }),
+    state: slaState({ startAt: ticket.sla_base_at || startAt, dueAt: ticket.sla_resolve_due_at, doneAt: resolvedAt, now, calendar: cal }),
   };
   const states = [response.state, resolve.state].filter(Boolean);
   const worst = states.sort((a, b) => STATE_RANK[b] - STATE_RANK[a])[0] || null;
   const openDue = resolvedAt ? null : ticket.first_response_at ? ticket.sla_resolve_due_at : ticket.sla_response_due_at;
-  const result = { response, resolve, worst, remainingMs: openDue ? openDue - now : null };
+  // Restzeit in der Rechnung des Tickets (Geschäftszeit oder Wanduhr); `openDueAt` ist die Frist,
+  // auf die sie sich bezieht (Console, Wache), `calendar` sagt der Anzeige, welche Uhr gemeint ist.
+  const result = { response, resolve, worst, remainingMs: openDue ? remainingOf(ticket, openDue, now, calendar) : null, openDueAt: openDue || null, calendar: cal ? "business" : "24x7" };
   if (pausedAt && !resolvedAt) {
     result.paused = true;
     result.pausedAt = pausedAt;
@@ -138,4 +205,4 @@ function ticketSla(ticket, realNow = Date.now()) {
   return result;
 }
 
-module.exports = { PRIORITIES, DEFAULT_SLA, slaHoursFor, computeDueDates, slaBaseOf, keepBreaches, slaState, ticketSla, parseHours };
+module.exports = { PRIORITIES, DEFAULT_SLA, slaHoursFor, computeDueDates, slaBaseOf, keepBreaches, slaState, ticketSla, parseHours, calendarModeFor, remainingOf, calendarOf };

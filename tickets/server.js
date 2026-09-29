@@ -28,7 +28,8 @@ const PDFDocument = require("pdfkit");
 const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken } = require("./lib/db");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { rateLimiter } = require("./lib/ratelimit");
-const { computeDueDates, slaBaseOf, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours } = require("./lib/sla");
+const { computeDueDates, slaBaseOf, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours, calendarModeFor, remainingOf } = require("./lib/sla");
+const BC = require("./lib/business-calendar");
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
 const V = require("./lib/validate");
 const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddress, mailRoute, envSmtpAvailable, startCentralStatusPolling } = require("./lib/mail");
@@ -918,6 +919,8 @@ function createApp(options = {}) {
       billingArticle: row.billing_article || null,
       quotaCarryover: !!row.quota_carryover,
       slaPauseWaiting: !!row.sla_pause_waiting,
+      slaCalendar: row.sla_calendar === "business" ? "business" : "24x7",
+      sla24x7Priorities: Array.isArray(parseHours(row.sla_24x7_priorities)) ? parseHours(row.sla_24x7_priorities) : [],
       slaResponseHours: parseHours(row.sla_response_hours),
       slaResolveHours: parseHours(row.sla_resolve_hours),
       active: !!row.active,
@@ -1123,7 +1126,7 @@ function createApp(options = {}) {
       closedAt: row.closed_at,
       slaResponseDueAt: row.sla_response_due_at,
       slaResolveDueAt: row.sla_resolve_due_at,
-      sla: ticketSla(row, now),
+      sla: ticketSla(row, now, settings.slaCalendar(db)),
       slaPausedAt: row.sla_paused_at || null,
       slaPausedMs: row.sla_paused_ms || 0,
       deviceRef: parseJsonObject(row.device_ref_json),
@@ -1205,14 +1208,21 @@ function createApp(options = {}) {
   function endSlaPause(row, actor, now, grund = null) {
     const pausedAt = row.sla_paused_at;
     if (!pausedAt) return 0;
-    const delta = Math.max(0, now - pausedAt);
-    const shift = (due, done) => (due && !done && due > pausedAt ? due + delta : due);
+    // Geschäftszeit-Ticket: nur die Geschäftszeit der Pause zählt (Pause über ein Wochenende
+    // kostet nichts, was nicht in Geschäftszeit lag); die offenen Fristen wandern um genau diese
+    // Geschäftszeit weiter. sla_paused_ms trägt dann die pausierte GESCHÄFTSZEIT (lib/sla.js).
+    const wall = Math.max(0, now - pausedAt);
+    const business = row.sla_calendar === "business";
+    const cal = business ? settings.slaCalendar(db) : null;
+    const delta = business ? BC.businessMsBetween(pausedAt, now, cal) : wall;
+    const shift = (due, done) => (due && !done && due > pausedAt ? (business ? BC.addBusinessMs(due, delta, cal) : due + delta) : due);
     const response = shift(row.sla_response_due_at, row.first_response_at || row.resolved_at);
     const resolve = shift(row.sla_resolve_due_at, row.resolved_at || row.closed_at);
     db.prepare("UPDATE tickets SET sla_paused_at = NULL, sla_paused_ms = COALESCE(sla_paused_ms, 0) + ?, sla_response_due_at = ?, sla_resolve_due_at = ? WHERE id = ?")
       .run(delta, response, resolve, row.id);
     addEvent(row.id, actor, "sla_resume", {
-      dauerMinuten: Math.round(delta / 60000),
+      dauerMinuten: Math.round(wall / 60000),
+      geschaeftszeitMinuten: business ? Math.round(delta / 60000) : undefined,
       reaktionBis: response !== row.sla_response_due_at ? response : undefined,
       loesungBis: resolve !== row.sla_resolve_due_at ? resolve : undefined,
       grund: grund || undefined,
@@ -1310,18 +1320,20 @@ function createApp(options = {}) {
     setStatus(ticket, "offen", null, now, { auto: true, grund });
     if (!wasDone) return;
     const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
-    const { resolveHours } = slaHoursFor(contract, ticket.priority, slaDefaults());
+    const defaults = slaDefaults();
+    const { resolveHours } = slaHoursFor(contract, ticket.priority, defaults);
+    const mode = calendarModeFor(contract, ticket.priority, defaults);
     // Bewusst KEIN keepBreaches (Paket 4, festgelegt): nach einer Wiedereröffnung läuft die
     // Lösungsfrist neu. Eine verfehlte alte Frist geht dabei nicht verloren: der Verlauf hält sie
     // fest (sla_breached der Wache bzw. sla_reset mit alter Frist).
-    const due = now + resolveHours * 60 * 60 * 1000;
+    const due = mode === "business" ? BC.addBusinessMs(now, resolveHours * 60 * 60 * 1000, defaults.calendar) : now + resolveHours * 60 * 60 * 1000;
     const firstResponse = ticket.first_response_at || ticket.resolved_at || ticket.closed_at || null;
     // Re-Audit R2, Paket R-T1: die Wiedereröffnung ist ab jetzt die Basis jeder späteren
     // Neuberechnung (Priorität, Vertrag, Kunde, Regeln, Massenaktion — lib/sla.js slaBaseOf).
     // Die bis hierher angesammelte Pausenzeit gehört zur alten Frist.
     const pausedSoFar = (q.ticket.get(ticket.id) || ticket).sla_paused_ms || 0;
-    db.prepare("UPDATE tickets SET sla_resolve_due_at = ?, first_response_at = ?, sla_base_at = ?, sla_base_paused_ms = ? WHERE id = ?")
-      .run(due, firstResponse, now, pausedSoFar, ticket.id);
+    db.prepare("UPDATE tickets SET sla_resolve_due_at = ?, first_response_at = ?, sla_base_at = ?, sla_base_paused_ms = ?, sla_calendar = ? WHERE id = ?")
+      .run(due, firstResponse, now, pausedSoFar, mode, ticket.id);
     addEvent(ticket.id, null, "sla_reset", { frist: "loesung", alt: ticket.sla_resolve_due_at || null, neu: due, grund: "Wiedereröffnung" }, now);
   }
 
@@ -1410,8 +1422,8 @@ function createApp(options = {}) {
     const insert = db.prepare(
       `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, team_id,
          reporter_name, reporter_email, source, due_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, portal_ref,
-         contact_central_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         contact_central_id, created_at, updated_at, sla_calendar)
+       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const id = db.transaction(() => {
       const number = nextTicketNumber(db);
@@ -1422,7 +1434,7 @@ function createApp(options = {}) {
       const info = insert.run(
         number, customer.id, contract ? contract.id : null, value.title, value.description, value.priority, value.category, value.assignee, teamId,
         value.reporterName, value.reporterEmail, source, value.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(),
-        crypto.randomUUID(), value.contactCentralId || null, now, now
+        crypto.randomUUID(), value.contactCentralId || null, now, now, due.slaCalendar
       );
       const ticketId = info.lastInsertRowid;
       addEvent(ticketId, actor, "created", { source, priority: value.priority }, now);
@@ -1648,8 +1660,8 @@ function createApp(options = {}) {
       if (c.priority && c.priority !== ticket.priority) {
         const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
         const due = keepBreaches(ticket, computeDueDates({ ...slaBaseOf(ticket), priority: c.priority, contract, defaults: slaDefaults() }), now);
-        db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
-          .run(c.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, ticketId);
+        db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?")
+          .run(c.priority, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, ticketId);
         addEvent(ticketId, null, "priority", { from: ticket.priority, to: c.priority, auto: true, regel: result.name }, now);
         notices.push({ kind: "priority", text: `Regel „${result.name}“: Priorität geändert auf „${c.priority}“` });
       }
@@ -1938,10 +1950,13 @@ function createApp(options = {}) {
       .all();
     const events = slaEventsOf();
     const flagged = [];
+    const calendar = settings.slaCalendar(db);
     for (const row of rows) {
-      const sla = ticketSla(row, now);
+      const sla = ticketSla(row, now, calendar);
       for (const { frist, dueAt } of openDeadlines(row)) {
-        const remaining = dueAt - now;
+        // Geschäftszeit-Ticket: „wird knapp" heißt noch wenig GESCHÄFTSZEIT übrig (Freitag Abend vor
+        // einer Frist am Montag früh ist noch nicht knapp, Montag 07:45 vor 08:15 schon).
+        const remaining = remainingOf(row, dueAt, now, calendar);
         if (remaining >= SLA_WARN_MS) continue;
         if (slaAlreadyReported(events, row, "sla_at_risk", frist, dueAt)) continue;
         addEvent(row.id, null, "sla_at_risk", { frist, dueAt, restMinuten: Math.max(0, Math.round(remaining / 60000)), zustand: remaining <= 0 ? "verletzt" : sla.worst }, now);
@@ -1984,8 +1999,9 @@ function createApp(options = {}) {
       .all();
     const events = slaEventsOf();
     const flagged = [];
+    const calendar = settings.slaCalendar(db);
     for (const row of rows) {
-      const sla = ticketSla(row, now);
+      const sla = ticketSla(row, now, calendar);
       const breached = [];
       if (sla.response.state === "verletzt" && sla.response.dueAt) breached.push({ frist: "reaktion", dueAt: sla.response.dueAt });
       if (sla.resolve.state === "verletzt" && sla.resolve.dueAt) breached.push({ frist: "loesung", dueAt: sla.resolve.dueAt });
@@ -2215,7 +2231,7 @@ function createApp(options = {}) {
       statuses: V.STATUSES,
       priorities: V.PRIORITIES,
       categories: categories.length ? categories : V.CATEGORY_SUGGESTIONS,
-      defaultSla: slaDefaults(),
+      defaultSla: slaDefaultsPublic(),
       builtinSla: DEFAULT_SLA,
       tagColors: V.TAG_COLORS,
       pageSize: PAGE_SIZE,
@@ -2456,8 +2472,9 @@ function createApp(options = {}) {
   app.get("/api/settings", (req, res) => {
     const imap = inbound.imapStatus();
     res.json({
-      slaDefaults: slaDefaults(),
+      slaDefaults: slaDefaultsPublic(),
       builtinSla: DEFAULT_SLA,
+      slaCalendar: calendarSettingsPayload(),
       signature: settings.signature(db),
       reportMonthlyAuto: settings.reportMonthlyAuto(db),
       reopenWindowDays: settings.reopenWindowDays(db),
@@ -2481,7 +2498,31 @@ function createApp(options = {}) {
     const v = V.validateSlaDefaults(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     settings.setSlaDefaults(db, v.value, authUser(req).username);
-    res.json({ ok: true, slaDefaults: slaDefaults() });
+    res.json({ ok: true, slaDefaults: slaDefaultsPublic() });
+  });
+
+  // Geschäftszeiten und Feiertage der SLA-Uhr (Speicherform), dazu Länderliste und die Feiertage des
+  // laufenden und des nächsten Jahres zur Kontrolle in der Verwaltung.
+  function calendarSettingsPayload() {
+    const input = settings.slaCalendarInput(db);
+    const year = new Date().getFullYear();
+    return {
+      ...input,
+      states: BC.STATES,
+      holidays: { [year]: BC.holidayList(year, input.state), [year + 1]: BC.holidayList(year + 1, input.state) },
+    };
+  }
+  // Der Standard ohne den kompilierten Kalender (der gehört nicht in die Antwort).
+  function slaDefaultsPublic() {
+    const { response, resolve } = slaDefaults();
+    return { response, resolve };
+  }
+
+  app.put("/api/settings/sla-calendar", (req, res) => {
+    const v = V.validateSlaCalendar(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    settings.setSlaCalendar(db, v.value, authUser(req).username);
+    res.json({ ok: true, slaCalendar: calendarSettingsPayload() });
   });
 
   app.put("/api/settings/signature", (req, res) => {
@@ -2672,11 +2713,12 @@ function createApp(options = {}) {
     const info = db
       .prepare(
         `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
-           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover, sla_pause_waiting)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover, sla_pause_waiting, sla_calendar, sla_24x7_priorities)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now(),
-        c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting);
+        c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting,
+        c.slaCalendar, c.sla24x7Priorities ? JSON.stringify(c.sla24x7Priorities) : null);
     res.status(201).json({ id: info.lastInsertRowid });
   });
 
@@ -2698,6 +2740,9 @@ function createApp(options = {}) {
     if (body.billingArticle === undefined) body.billingArticle = row.billing_article;
     if (body.quotaCarryover === undefined) body.quotaCarryover = !!row.quota_carryover;
     if (body.slaPauseWaiting === undefined) body.slaPauseWaiting = !!row.sla_pause_waiting;
+    // Ein Client, der den Kalender nicht kennt (Assistent, ältere Oberfläche), stellt ihn nicht um.
+    if (body.slaCalendar === undefined) body.slaCalendar = row.sla_calendar;
+    if (body.sla24x7Priorities === undefined) body.sla24x7Priorities = parseHours(row.sla_24x7_priorities);
     const v = V.validateContract(body);
     if (v.error) return res.status(400).json({ error: v.error });
     const c = v.value;
@@ -2711,9 +2756,10 @@ function createApp(options = {}) {
     }
     db.prepare(
       `UPDATE contracts SET name = ?, kind = ?, hours_included = ?, period = ?, period_start = ?, renews_at = ?, hourly_rate = ?, sla_response_hours = ?, sla_resolve_hours = ?, active = ?, notes = ?, default_activity_type = ?,
-         hourly_rate_cents = ?, period_fee_cents = ?, overage_rate_cents = ?, tax_rate_bp = ?, billing_article = ?, quota_carryover = ?, sla_pause_waiting = ? WHERE id = ?`
+         hourly_rate_cents = ?, period_fee_cents = ?, overage_rate_cents = ?, tax_rate_bp = ?, billing_article = ?, quota_carryover = ?, sla_pause_waiting = ?, sla_calendar = ?, sla_24x7_priorities = ? WHERE id = ?`
     ).run(c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType,
-      c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting, row.id);
+      c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting,
+      c.slaCalendar, c.sla24x7Priorities ? JSON.stringify(c.sla24x7Priorities) : null, row.id);
     res.json({ ok: true });
   });
 
@@ -3081,11 +3127,11 @@ function createApp(options = {}) {
       const pausedMs = contractChanged && row.sla_paused_at ? (row.sla_paused_ms || 0) + endSlaPause(row, u.username, now, "Vertragswechsel") : row.sla_paused_ms || 0;
       const due = contractChanged
         ? keepBreaches(row, computeDueDates({ ...slaBaseOf(row, pausedMs), priority: row.priority, contract, defaults: slaDefaults() }), now)
-        : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at };
+        : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at, slaCalendar: row.sla_calendar || null };
       db.prepare(
         `UPDATE tickets SET customer_id = ?, contract_id = ?, title = ?, description = ?, category = ?, reporter_name = ?, reporter_email = ?, due_at = ?,
-           sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?`
-      ).run(val.customerId, contractId, val.title, val.description, val.category, val.reporterName, val.reporterEmail, val.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
+           sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?`
+      ).run(val.customerId, contractId, val.title, val.description, val.category, val.reporterName, val.reporterEmail, val.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, row.id);
       if (contractChanged && row.status === "wartet_kunde") startSlaPause({ ...row, contract_id: contractId, sla_paused_at: null }, u.username, now);
       // Zeiteinträge und Material tragen Kunde (Zeiten auch den Vertrag) denormalisiert. Sie wurden
       // früher bei jedem Wechsel ALLE umgeschrieben — auch vergangene Perioden, Kontingent und
@@ -3286,7 +3332,7 @@ function createApp(options = {}) {
         // SLA-Pause beendet und die Fristen verschoben — mit dem alten `row` gingen beide verloren.
         const cur = q.ticket.get(row.id) || row;
         const due = keepBreaches(cur, computeDueDates({ ...slaBaseOf(cur), priority: p.priority, contract, defaults: slaDefaults() }), now);
-        db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?").run(p.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
+        db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?").run(p.priority, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, row.id);
         addEvent(row.id, u.username, "priority", { from: row.priority, to: p.priority }, now);
         notices.push({ kind: "priority", text: `Priorität geändert auf „${p.priority}“` });
       }
@@ -3514,8 +3560,8 @@ function createApp(options = {}) {
           // Frisch lesen (Re-Audit R2, Bug 2): der Statuswechsel oben kann eine SLA-Pause beendet haben.
           const cur = q.ticket.get(row.id) || row;
           const due = keepBreaches(cur, computeDueDates({ ...slaBaseOf(cur), priority: changes.priority, contract, defaults: slaDefaults() }), now);
-          db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
-            .run(changes.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
+          db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?")
+            .run(changes.priority, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, row.id);
           addEvent(row.id, u.username, "priority", { from: row.priority, to: changes.priority, bulk: true }, now);
           notices.push({ ticketId: row.id, kind: "priority", text: `Priorität geändert auf „${changes.priority}“ (Massenaktion)` });
           touched = true;
@@ -3529,8 +3575,8 @@ function createApp(options = {}) {
           const cur = q.ticket.get(row.id) || row;
           const pausedMs = (cur.sla_paused_ms || 0) + (cur.sla_paused_at ? endSlaPause(cur, u.username, now, "Kundenwechsel") : 0);
           const due = keepBreaches(cur, computeDueDates({ ...slaBaseOf(cur, pausedMs), priority: cur.priority, contract: null, defaults: slaDefaults() }), now);
-          db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
-            .run(changes.customerId, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
+          db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?")
+            .run(changes.customerId, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, row.id);
           const out = entryMoveOutcome(row.id, { customerId: changes.customerId, contractId: null, customerChanged: true, contractChanged: true, move: !!changes.moveEntries });
           addEvent(row.id, u.username, "customer", {
             from: row.customer_id, to: changes.customerId, bulk: true,

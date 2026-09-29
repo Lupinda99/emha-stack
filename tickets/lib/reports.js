@@ -11,6 +11,7 @@
 // Papierkorb: JEDE Auswertung lässt Datensätze von Kunden mit `active = 0` weg —
 // ein im Kundenstamm gelöschter Kunde darf in keiner Zahl mehr auftauchen (lib/visibility.js).
 const { ticketSla } = require("./sla");
+const settings = require("./settings");
 const { isIsoDay } = require("./contracts");
 const { activeCustomerSql } = require("./visibility");
 const { csvCell } = require("./report");
@@ -161,8 +162,9 @@ function slaQuote(db, { start, end }, now = Date.now(), customerId = null) {
     .prepare(`SELECT t.* FROM tickets t WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER}${customerId ? " AND t.customer_id = ?" : ""}`)
     .all(...(customerId ? [start, end, customerId] : [start, end]));
   const tally = { response: { met: 0, missed: 0 }, resolve: { met: 0, missed: 0 } };
+  const calendar = settings.slaCalendar(db);
   for (const row of rows) {
-    const sla = ticketSla(row, now);
+    const sla = ticketSla(row, now, calendar);
     for (const key of ["response", "resolve"]) {
       const state = sla[key] && sla[key].state;
       if (state === "erfuellt") tally[key].met += 1;

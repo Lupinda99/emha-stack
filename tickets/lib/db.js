@@ -951,6 +951,24 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-30: SLA mit Geschäftszeiten und Feiertagen (lib/business-calendar.js, lib/sla.js).
+  // contracts.sla_calendar: "business" (Geschäftszeiten) | "24x7". Bestehende Verträge werden hier
+  // AUSDRÜCKLICH auf "24x7" gesetzt (Spaltenvorgabe + UPDATE) — sonst änderten sich laufende
+  // SLA-Fristen still; neue Verträge bekommen ihren Wert aus der Oberfläche (Vorgabe Geschäftszeiten).
+  // contracts.sla_24x7_priorities: JSON-Liste der Prioritäten, die trotz Geschäftszeiten-Vertrag rund
+  // um die Uhr laufen (z. B. ["kritisch"]). tickets.sla_calendar: der beim Berechnen der Fristen
+  // geltende Modus; NULL (Altbestand) = 24/7, die Fristen bestehender Tickets bleiben unangetastet.
+  {
+    version: 35,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE contracts ADD COLUMN sla_calendar TEXT NOT NULL DEFAULT '24x7';
+        ALTER TABLE contracts ADD COLUMN sla_24x7_priorities TEXT;
+        UPDATE contracts SET sla_calendar = '24x7';
+        ALTER TABLE tickets ADD COLUMN sla_calendar TEXT;
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

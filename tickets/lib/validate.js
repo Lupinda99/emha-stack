@@ -7,6 +7,7 @@ const { TRIGGERS } = require("./automations");
 const TRAVEL = require("./travel");
 const AT = require("./activity-types");
 const RMM_RULES = require("./rmm-rules");
+const BC = require("./business-calendar");
 
 const STATUSES = ["neu", "offen", "wartet_kunde", "geloest", "geschlossen"];
 const CATEGORY_SUGGESTIONS = ["Störung", "Anfrage", "Änderung", "Projekt"];
@@ -190,6 +191,19 @@ function validateContract(body) {
   if (resp.error) return { error: resp.error };
   const resolve = parseSlaTable(b.slaResolveHours, "Lösungszeit");
   if (resolve.error) return { error: resolve.error };
+  // Kalender der SLA-Uhr: Geschäftszeiten oder 24/7. Die Oberfläche legt neue Verträge mit
+  // „Geschäftszeiten" vor (Vorgabe im Formular). Ein Client, der das Feld nicht sendet (Assistent,
+  // Schnittstelle, ältere Oberfläche), bekommt bewusst KEINE stille Verhaltensänderung: fehlt es,
+  // gilt 24/7 wie bisher; bei einer Änderung füllt die Route den gespeicherten Wert ein. Je
+  // Priorität lässt sich 24/7 trotz Geschäftszeiten erzwingen.
+  const slaCalendar = b.slaCalendar == null || b.slaCalendar === "" ? "24x7" : b.slaCalendar;
+  if (slaCalendar !== "business" && slaCalendar !== "24x7") return { error: "Kalender der SLA-Uhr muss Geschäftszeiten oder 24/7 sein" };
+  let only247 = [];
+  if (b.sla24x7Priorities != null && b.sla24x7Priorities !== "") {
+    if (!Array.isArray(b.sla24x7Priorities) || b.sla24x7Priorities.some((p) => !PRIORITIES.includes(p))) return { error: "24/7 je Priorität: nur niedrig, normal, hoch oder kritisch erlaubt" };
+    only247 = PRIORITIES.filter((p) => b.sla24x7Priorities.includes(p));
+  }
+  if (slaCalendar !== "business") only247 = [];
   if (tooLong(b.notes, LIMITS.notes)) return { error: `Notizen dürfen höchstens ${LIMITS.notes} Zeichen haben` };
   // Vorgabe-Zeitart für Tätigkeiten unter diesem Vertrag (z. B. MSP-Vertrag → MSP2). Ob es die
   // Zeitart gibt, prüft die Route gegen die Datenbank.
@@ -218,6 +232,8 @@ function validateContract(body) {
       quotaCarryover: truthy(b.quotaCarryover) ? 1 : 0,
       // SLA-Pause bei „wartet auf Kunde" (Paket 5), Vorgabe aus.
       slaPauseWaiting: truthy(b.slaPauseWaiting) ? 1 : 0,
+      slaCalendar,
+      sla24x7Priorities: only247.length ? only247 : null,
       slaResponseHours: resp.value,
       slaResolveHours: resolve.value,
       active: b.active === false || b.active === 0 ? 0 : 1,
@@ -504,6 +520,11 @@ function validateSlaDefaults(body) {
     out[key] = parsed;
   }
   return { value: out };
+}
+
+// Geschäftszeiten-Kalender der Verwaltung (lib/business-calendar.js prüft Uhrzeiten, Bundesland, freie Tage).
+function validateSlaCalendar(body) {
+  return BC.parseCalendarInput(body);
 }
 
 function validateSignature(body) {
@@ -877,7 +898,7 @@ module.exports = {
   STATUSES, PRIORITIES, CATEGORY_SUGGESTIONS, TAG_COLORS, LIMITS, LINK_KINDS, SOURCES, PORTAL_MODES,
   validateBulk, validateLink, validateMerge, validateRecurring, validateAutomation, validatePublicReply,
   validateCustomer, validateContract, validateTicket, validateTicketPatch, validateComment, validateTimeEntry, validatePublicForm,
-  validateTag, validateCategory, validateTemplate, validateChecklistText, validateSlaDefaults, validateSignature, idList,
+  validateTag, validateCategory, validateTemplate, validateChecklistText, validateSlaDefaults, validateSlaCalendar, validateSignature, idList,
   validateTeamMembers,
   validateMaterial, MATERIAL_UNITS,
   LOCATIONS, SUBJECT_KINDS,

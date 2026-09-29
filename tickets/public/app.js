@@ -47,12 +47,13 @@ function fmtMinutes(min) {
 function fmtHours(min) {
   return `${fmtHm(min)} h`;
 }
-function fmtRemaining(ms) {
+function fmtRemaining(ms, businessTime = false) {
   if (ms == null) return "—";
   const abs = Math.abs(ms);
   const h = Math.floor(abs / 3600000);
   const m = Math.floor((abs % 3600000) / 60000);
-  const text = h >= 48 ? `${Math.floor(h / 24)} d` : h > 0 ? `${h} h ${m} min` : `${m} min`;
+  // Geschäftszeit: keine Umrechnung in Tage (ein Tag hat dort keine 24 Stunden), immer Stunden.
+  const text = h >= 48 && !businessTime ? `${Math.floor(h / 24)} d` : h > 0 ? `${h} h ${m} min` : `${m} min`;
   return ms < 0 ? `−${text}` : text;
 }
 // Lokaler Kalendertag (nicht toISOString(): das wäre der UTC-Tag und kippt abends um einen Tag).
@@ -195,10 +196,12 @@ function slaCell(t) {
   const s = t.sla;
   if (!s || !s.worst) return "—";
   if (t.status === "geloest" || t.status === "geschlossen") return `<span class="badge ${SLA_BADGE[s.worst]}">${SLA_LABELS[s.worst]}</span>`;
-  const rest = fmtRemaining(s.remainingMs);
+  const business = s.calendar === "business";
+  const rest = fmtRemaining(s.remainingMs, business);
+  const unit = business ? " · Restzeit in Geschäftszeit" : "";
   // SLA-Pause (Vertragsschalter): Zeichen UND Wort, der Rest steht eingefroren daneben.
-  if (s.paused) return `<span class="badge ${SLA_BADGE[s.worst]}" title="Die SLA-Uhr steht, solange das Ticket auf den Kunden wartet">${SLA_SIGN[s.worst]} pausiert${s.remainingMs != null ? ` · ${rest}` : ""}</span>`;
-  return `<span class="badge ${SLA_BADGE[s.worst]}" title="${SLA_LABELS[s.worst]}">${SLA_SIGN[s.worst] || "✓"} ${rest}</span>`;
+  if (s.paused) return `<span class="badge ${SLA_BADGE[s.worst]}" title="Die SLA-Uhr steht, solange das Ticket auf den Kunden wartet${unit}">${SLA_SIGN[s.worst]} pausiert${s.remainingMs != null ? ` · ${rest}` : ""}</span>`;
+  return `<span class="badge ${SLA_BADGE[s.worst]}" title="${SLA_LABELS[s.worst]}${unit}">${SLA_SIGN[s.worst] || "✓"} ${rest}</span>`;
 }
 function userLabel(username) {
   if (!username) return "—";
@@ -2427,7 +2430,7 @@ function eventTextFor(e) {
   if (e.kind === "portal_mode") return `Im Kundenportal: ${PORTAL_MODE_LABELS[p.from] || p.from} → ${PORTAL_MODE_LABELS[p.to] || p.to}`;
   if (e.kind === "folgevorgang") return p.neu ? `Kundenantwort nach Abschluss: Folgevorgang T-${p.neu} angelegt` : `Folgevorgang zu T-${p.von} (${p.grund || "Antwort des Kunden"})`;
   if (e.kind === "sla_pause") return `‖ SLA-Uhr angehalten: Ticket wartet auf den Kunden${p.vertrag ? ` (Vertrag „${p.vertrag}“)` : ""}`;
-  if (e.kind === "sla_resume") return `SLA-Uhr läuft wieder nach ${fmtHm(p.dauerMinuten || 0)} Pause${p.loesungBis ? ` · Lösungsfrist jetzt ${fmtDate(p.loesungBis)}` : ""}${p.reaktionBis ? ` · Reaktionsfrist jetzt ${fmtDate(p.reaktionBis)}` : ""}${p.grund ? ` (${p.grund})` : ""}`;
+  if (e.kind === "sla_resume") return `SLA-Uhr läuft wieder nach ${fmtHm(p.dauerMinuten || 0)} Pause${p.geschaeftszeitMinuten != null ? ` (davon ${fmtHm(p.geschaeftszeitMinuten)} Geschäftszeit)` : ""}${p.loesungBis ? ` · Lösungsfrist jetzt ${fmtDate(p.loesungBis)}` : ""}${p.reaktionBis ? ` · Reaktionsfrist jetzt ${fmtDate(p.reaktionBis)}` : ""}${p.grund ? ` (${p.grund})` : ""}`;
   if (e.kind === "abgerechnet") return `✓ Abgerechnet im Lauf ${p.lauf}: ${p.taetigkeiten || 0} Tätigkeit(en)${p.minuten ? ` (${fmtHm(p.minuten)})` : ""}${p.material ? `, ${p.material} Material` : ""} — festgeschrieben`;
   if (e.kind === "abrechnung_storniert") return `✕ Abrechnungslauf ${p.lauf || ""} storniert: ${p.grund || ""} — Positionen wieder frei`;
   if (e.kind === "sla_reset") return `Lösungsfrist nach Wiedereröffnung neu berechnet (bis ${fmtDate(p.neu)})`;
@@ -2752,7 +2755,9 @@ async function renderTicketDetail(id) {
 
   const slaRow = (label, s) => {
     if (!s || !s.dueAt) return "";
-    return `<div><dt>${label}</dt><dd><span class="badge ${SLA_BADGE[s.state] || ""}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd></div>`;
+    // Bei Geschäftszeiten steht das Wort dabei: die Frist ist Datum + Uhrzeit, gezählt in Geschäftszeit.
+    const bizNote = t.sla && t.sla.calendar === "business" ? " (Geschäftszeit)" : "";
+    return `<div><dt>${label}</dt><dd><span class="badge ${SLA_BADGE[s.state] || ""}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${bizNote}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd></div>`;
   };
   const quota = t.contract && t.contract.usage && t.contract.usage.remainingMinutes != null
     ? ` <span class="muted">· ${t.contract.usage.remainingMinutes >= 0 ? `${fmtHm(t.contract.usage.remainingMinutes)} h übrig` : `${fmtHm(-t.contract.usage.remainingMinutes)} h über Kontingent`}</span>`
@@ -2771,7 +2776,7 @@ async function renderTicketDetail(id) {
       <div class="fact-item"><label class="fact-label" for="td-priority">Priorität</label><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></div>
       <div class="fact-item"><span class="fact-label">Vertrag</span><span class="fact-value">${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</span></div>
       <div class="fact-item"><span class="fact-label">Gerät</span><span class="fact-value">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</span></div>
-      <div class="fact-item"><span class="fact-label">SLA-Rest</span><span class="fact-value">${slaCell(t)}</span></div>
+      <div class="fact-item"><span class="fact-label">SLA-Rest</span><span class="fact-value">${slaCell(t)}${t.sla && t.sla.calendar === "business" ? ' <span class="muted">(Geschäftszeit)</span>' : ""}</span></div>
       ${t.contacts && t.contacts.length ? `<div class="fact-item"><span class="fact-label"><label for="td-contact">Ansprechpartner</label></span><span class="fact-value">
         <select id="td-contact" class="fact-select">
           <option value="">— kein —</option>
@@ -3884,6 +3889,12 @@ function contractMoneyHint(c) {
   if (c.periodFeeCents) parts.push(`Pauschale ${fmtEuroCents(c.periodFeeCents)}/${PERIOD_LABELS[c.period] || c.period}`);
   if (c.overageRateCents) parts.push(`Mehrstunden ${fmtEuroCents(c.overageRateCents)}/h`);
   if (c.quotaCarryover) parts.push("mit Übertrag");
+  if (c.slaCalendar === "business") {
+    const always = (c.sla24x7Priorities || []).map((p) => PRIORITY_LABELS[p] || p);
+    parts.push(`SLA in Geschäftszeit${always.length ? ` (${always.join(", ")} rund um die Uhr)` : ""}`);
+  } else {
+    parts.push("SLA rund um die Uhr (24/7)");
+  }
   if (c.slaPauseWaiting) parts.push("‖ SLA-Pause bei „Wartet auf Kunde“");
   return parts.length ? `<br><span class="muted text-xs">${escapeHtml(parts.join(" · "))}</span>` : "";
 }
@@ -3891,6 +3902,8 @@ function contractMoneyHint(c) {
 async function openContractDialog(existing) {
   await loadActivityTypes().catch(() => ({}));
   const c = existing || {};
+  // Neuer Vertrag: Vorgabe Geschäftszeiten; ein bestehender zeigt seinen gespeicherten Kalender.
+  const slaCal = existing ? (c.slaCalendar === "business" ? "business" : "24x7") : "business";
   const slaInputs = (prefix, values) => `<div class="field-row">${meta.priorities.map((p) => field(`<label for="${prefix}-${p}">${PRIORITY_LABELS[p]}</label>`, `<input id="${prefix}-${p}" type="number" min="0.25" step="0.25" value="${values && values[p] != null ? values[p] : ""}" placeholder="Std.">`)).join("")}</div>`;
   const overlay = openDialog(`
     <h2>${existing ? "Vertrag bearbeiten" : "Vertrag anlegen"}</h2>
@@ -3921,6 +3934,13 @@ async function openContractDialog(existing) {
       ${field(`<label for="co-type">Vorgabe-Zeitart für Tätigkeiten</label>`, `<select id="co-type"><option value="">— keine —</option>${activityOptionsHtml(c.defaultActivityType || "")}</select>`, `<span class="hint">Zum Beispiel MSP Level 2 bei einem MSP-Vertrag. Ohne Vorgabe gilt die zuletzt benutzte Zeitart, sonst AZ0.</span>`)}
       <fieldset class="field-group"><legend>Reaktionszeit in Stunden (leer = Standard 1 / 4 / 8 / 24)</legend>${slaInputs("co-resp", c.slaResponseHours)}</fieldset>
       <fieldset class="field-group"><legend>Lösungszeit in Stunden (leer = Standard 8 / 24 / 72 / 168)</legend>${slaInputs("co-res", c.slaResolveHours)}</fieldset>
+      <fieldset class="field-group"><legend>Kalender der SLA-Uhr</legend>
+        ${field(`<label for="co-cal">Fristen zählen in</label>`, `<select id="co-cal" aria-describedby="co-cal-hint"><option value="business" ${slaCal === "business" ? "selected" : ""}>Geschäftszeiten (ohne Wochenende, Feiertage und freie Tage)</option><option value="24x7" ${slaCal === "24x7" ? "selected" : ""}>24/7 (rund um die Uhr)</option></select>`, `<span class="hint" id="co-cal-hint">Geschäftszeiten, Feiertage und freie Tage stehen unter Verwaltung → Geschäftszeiten und Feiertage. Ein neuer Wert gilt für neue Tickets und bei Prioritätswechsel; schon berechnete Fristen bleiben, wie sie sind.</span>`)}
+        <div id="co-247-wrap" ${slaCal === "business" ? "" : "hidden"}>
+          <p class="muted">Trotzdem rund um die Uhr für:</p>
+          <div class="field-row">${meta.priorities.map((p) => `<label class="check"><input type="checkbox" id="co-247-${p}" ${(c.sla24x7Priorities || []).includes(p) ? "checked" : ""}> ${PRIORITY_LABELS[p]}</label>`).join("")}</div>
+        </div>
+      </fieldset>
       <label class="switch-line"><input type="checkbox" role="switch" id="co-sla-pause" aria-describedby="co-sla-pause-hint" ${c.slaPauseWaiting ? "checked" : ""}> <span>SLA-Uhr anhalten, solange das Ticket auf den Kunden wartet</span></label>
       <p class="hint" id="co-sla-pause-hint">Aus (Standard): die Fristen laufen durch. An: bei „Wartet auf Kunde“ steht die Uhr; danach verschieben sich die offenen Fristen um die Wartezeit, beides steht im Verlauf. Gilt für Pausen, die nach dem Umschalten beginnen.</p>
       ${field(`<label for="co-notes">Notizen</label>`, `<textarea id="co-notes" rows="2" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
@@ -3932,6 +3952,8 @@ async function openContractDialog(existing) {
       </div>`}
     </form>
   `);
+  const calSelect = overlay.querySelector("#co-cal");
+  calSelect.addEventListener("change", () => { overlay.querySelector("#co-247-wrap").hidden = calSelect.value !== "business"; });
   const slaValues = (prefix) => {
     const out = {};
     for (const p of meta.priorities) {
@@ -3957,6 +3979,8 @@ async function openContractDialog(existing) {
       active: overlay.querySelector("#co-active").checked,
       defaultActivityType: overlay.querySelector("#co-type").value || null,
       slaPauseWaiting: overlay.querySelector("#co-sla-pause").checked,
+      slaCalendar: overlay.querySelector("#co-cal").value,
+      sla24x7Priorities: meta.priorities.filter((p) => overlay.querySelector(`#co-247-${p}`).checked),
     };
     // Beträge nur mit „Preise sehen" — sonst behält der Server die gespeicherten.
     if (can("preise.sehen")) {
@@ -3977,7 +4001,7 @@ async function openContractDialog(existing) {
   // Bestehender Vertrag: Bezeichnung, Ablaufdatum, Vorgabe-Zeitart und Notizen speichern sich selbst.
   // Alles, was Abrechnung, Kontingent, Fristen oder Aktivität berührt, erst mit „Fertig".
   if (existing) {
-    const HOLD = "#co-kind, #co-hours, #co-period, #co-start, #co-rate, #co-fee, #co-overage, #co-tax, #co-article, #co-carry, [id^=\"co-resp-\"], [id^=\"co-res-\"], #co-sla-pause, #co-active";
+    const HOLD = "#co-kind, #co-hours, #co-period, #co-start, #co-rate, #co-fee, #co-overage, #co-tax, #co-article, #co-carry, [id^=\"co-resp-\"], [id^=\"co-res-\"], #co-sla-pause, #co-cal, [id^=\"co-247-\"], #co-active";
     const form = overlay.querySelector("#contract-form");
     // Zurückgehaltene Werte kommen aus dem geladenen Vertrag, nicht aus dem Formular (das schon
     // getippt sein kann, oder dessen Lesen scheitert): Zwischenstände schicken immer den gespeicherten Stand.
@@ -3985,6 +4009,7 @@ async function openContractDialog(existing) {
       kind: c.kind, hoursIncluded: c.hoursIncluded ?? "", period: c.period, periodStart: c.periodStart,
       slaResponseHours: c.slaResponseHours || null, slaResolveHours: c.slaResolveHours || null,
       active: c.active !== false, slaPauseWaiting: !!c.slaPauseWaiting,
+      slaCalendar: slaCal, sla24x7Priorities: c.sla24x7Priorities || [],
     };
     if (can("preise.sehen")) {
       Object.assign(stored, {
@@ -4652,6 +4677,41 @@ async function loadStats() {
 }
 
 // --- Verwaltung ---------------------------------------------------------------------------------
+// --- Verwaltung: Geschäftszeiten und Feiertage der SLA-Uhr ----------------------------------------
+const CAL_WEEKDAYS = [[1, "Montag"], [2, "Dienstag"], [3, "Mittwoch"], [4, "Donnerstag"], [5, "Freitag"], [6, "Samstag"], [7, "Sonntag"]];
+function calBlocksToText(blocks) {
+  return (blocks || []).map(([a, b]) => `${a}–${b}`).join(", ");
+}
+// „08:00–12:00, 13:00-17:00“ → [["08:00","12:00"],["13:00","17:00"]]; leer = geschlossen. Die genaue
+// Prüfung (Reihenfolge, Überschneidung) macht der Server; hier nur die Form, damit der Fehler am Feld steht.
+function calTextToBlocks(text, label) {
+  const t = String(text || "").trim();
+  if (!t) return { blocks: [] };
+  const blocks = [];
+  for (const part of t.split(",")) {
+    const m = /^\s*(\d{1,2}):(\d{2})\s*(?:-|–|—|bis)\s*(\d{1,2}):(\d{2})\s*$/.exec(part);
+    if (!m) return { error: `${label}: „${part.trim()}“ ist kein Zeitblock (Beispiel 08:00–17:00).` };
+    const pad = (h, min) => `${String(h).padStart(2, "0")}:${min}`;
+    blocks.push([pad(m[1], m[2]), pad(m[3], m[4])]);
+  }
+  return { blocks };
+}
+let calDayCounter = 0;
+function calDayRowHtml(d) {
+  const n = ++calDayCounter;
+  return `<div class="field-row" data-cal-day>
+    ${field(`<label for="cal-d-from-${n}">Von</label>`, `<input id="cal-d-from-${n}" type="date" data-f="from" value="${escapeHtml(d.from || "")}">`)}
+    ${field(`<label for="cal-d-to-${n}">Bis (optional)</label>`, `<input id="cal-d-to-${n}" type="date" data-f="to" value="${escapeHtml(d.to && d.to !== d.from ? d.to : "")}">`)}
+    ${field(`<label for="cal-d-label-${n}">Bezeichnung</label>`, `<input id="cal-d-label-${n}" data-f="label" maxlength="80" placeholder="z. B. Heiligabend" value="${escapeHtml(d.label || "")}">`)}
+    <div class="field"><button type="button" class="btn btn-ghost btn-sm" data-cal-remove>Entfernen</button></div>
+  </div>`;
+}
+function calHolidaysHtml(calCfg) {
+  const years = Object.keys(calCfg.holidays || {}).sort();
+  if (!years.length) return "";
+  return years.map((y) => `<h3 class="side-subtitle">${y}</h3><dl class="facts">${calCfg.holidays[y].map((h) => `<div><dt>${escapeHtml(fmtDay(h.date))}</dt><dd>${escapeHtml(h.name)}</dd></div>`).join("")}</dl>`).join("");
+}
+
 async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "alerts", "mail", "sig", "reportauto"]) {
   // Je Abschnitt ein eigenes Recht (Einstellungen → „Rollen“); nur was erlaubt ist, wird geladen
   // und gezeigt.
@@ -4662,7 +4722,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     return;
   }
   const needs = (...secs) => secs.some((s) => sections.includes(s));
-  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14, alerts: null };
+  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, slaCalendar: { hours: {}, state: "BW", days: [], defaultMode: "24x7", states: {}, holidays: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14, alerts: null };
   const [cats, tags, templates, cfg, plans, rules] = await Promise.all([
     needs("cat", "team", "tag", "tpl") ? api("/api/categories") : { categories: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/tags") : { tags: [] },
@@ -4804,6 +4864,32 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       </form>
     </section>
 
+    <section class="card admin-sec" data-sec="sla">
+      <h2>Geschäftszeiten und Feiertage</h2>
+      <p class="muted">Für Verträge mit dem Kalender „Geschäftszeiten“: die SLA-Uhr läuft nur in diesen Zeiten, nicht am Wochenende, an Feiertagen und an freien Tagen. Zeitzone Europe/Berlin (fest). Änderungen wirken auf neue Tickets, auf Prioritäts- und Vertragswechsel und auf die Restzeit-Anzeige; schon berechnete Fristen bleiben stehen.</p>
+      <form id="slacal-form" class="stack">
+        <fieldset class="field-group"><legend>Geschäftszeiten je Wochentag</legend>
+          <div class="table-wrap"><table class="data-table"><caption class="sr-only">Geschäftszeiten je Wochentag</caption>
+            <thead><tr><th scope="col">Wochentag</th><th scope="col">Zeitblöcke</th></tr></thead>
+            <tbody>${CAL_WEEKDAYS.map(([wd, name]) => `<tr><th scope="row">${name}</th><td><input id="cal-h-${wd}" maxlength="90" autocomplete="off" placeholder="geschlossen" aria-label="${name}: Zeitblöcke" value="${escapeHtml(calBlocksToText((cfg.slaCalendar.hours || {})[wd]))}"></td></tr>`).join("")}</tbody>
+          </table></div>
+          <p class="hint">Mehrere Blöcke mit Komma trennen, zum Beispiel 08:00–12:00, 13:00–17:00. Leer heißt geschlossen.</p>
+        </fieldset>
+        <div class="field-row">
+          ${field(`<label for="cal-state">Bundesland (gesetzliche Feiertage)</label>`, `<select id="cal-state">${Object.entries(cfg.slaCalendar.states || {}).map(([code, name]) => `<option value="${code}" ${cfg.slaCalendar.state === code ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select>`, `<span class="hint">Feste und bewegliche Feiertage (Ostern, Pfingsten, Fronleichnam …) werden berechnet, ohne externen Dienst.</span>`)}
+          ${field(`<label for="cal-default">Kalender für Tickets ohne Vertrag</label>`, `<select id="cal-default"><option value="24x7" ${cfg.slaCalendar.defaultMode !== "business" ? "selected" : ""}>24/7 (rund um die Uhr)</option><option value="business" ${cfg.slaCalendar.defaultMode === "business" ? "selected" : ""}>Geschäftszeiten</option></select>`, `<span class="hint">Verträge wählen ihren Kalender selbst.</span>`)}
+        </div>
+        <fieldset class="field-group"><legend>Eigene freie Tage</legend>
+          <div id="cal-days-list" class="stack">${(cfg.slaCalendar.days || []).map((d) => calDayRowHtml(d)).join("")}</div>
+          <div class="toolbar"><button type="button" class="btn btn-ghost btn-sm" id="cal-day-add">${PLUS_ICON} Freien Tag hinzufügen</button></div>
+          <p class="hint">Zum Beispiel 24.12. und 31.12. oder Betriebsurlaub als Zeitraum. „Bis“ leer heißt nur dieser Tag.</p>
+        </fieldset>
+        <details id="cal-holidays"><summary>Gesetzliche Feiertage ansehen</summary><div id="cal-holidays-body">${calHolidaysHtml(cfg.slaCalendar)}</div></details>
+        <p class="field-error form-error" hidden></p>
+        <div class="actions" style="justify-content:flex-start;"><span class="autosave-status" id="slacal-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
+      </form>
+    </section>
+
     <section class="card admin-sec" data-sec="mail">
       <h2>E-Mail-Konto</h2>
       <p class="muted">Versand und Eingang laufen über den zentralen E-Mail-Konnektor in den <a href="#" data-link="app:settings">Einstellungen</a>. Ist in der Umgebung des Dienstes (Datei <code>.env</code>) ein eigenes Konto gesetzt, hat es Vorrang; es lässt sich hier bewusst nicht ändern oder anzeigen.</p>
@@ -4937,6 +5023,46 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       meta = { ...meta, ...mt };
     },
   });
+
+  const calForm = view.querySelector("#slacal-form");
+  if (calForm) {
+    const daysList = calForm.querySelector("#cal-days-list");
+    const changed = () => calForm.dispatchEvent(new Event("input", { bubbles: true }));
+    const wireRemove = (row) => row.querySelector("[data-cal-remove]").addEventListener("click", () => { row.remove(); changed(); });
+    daysList.querySelectorAll("[data-cal-day]").forEach(wireRemove);
+    calForm.querySelector("#cal-day-add").addEventListener("click", () => {
+      daysList.insertAdjacentHTML("beforeend", calDayRowHtml({}));
+      const row = daysList.lastElementChild;
+      wireRemove(row);
+      row.querySelector("input").focus();
+    });
+    const readCal = () => {
+      const hours = {};
+      for (const [wd, name] of CAL_WEEKDAYS) {
+        const r = calTextToBlocks(calForm.querySelector(`#cal-h-${wd}`).value, name);
+        if (r.error) return { error: r.error };
+        hours[wd] = r.blocks;
+      }
+      const days = [];
+      for (const row of daysList.querySelectorAll("[data-cal-day]")) {
+        const [from, to, label] = ["from", "to", "label"].map((k) => row.querySelector(`[data-f="${k}"]`).value.trim());
+        if (!from && !to && !label) continue;
+        if (!from) return { error: "Eigene freie Tage: das Datum „Von“ fehlt." };
+        days.push({ from, to: to || from, label });
+      }
+      return { body: { hours, state: calForm.querySelector("#cal-state").value, days, defaultMode: calForm.querySelector("#cal-default").value } };
+    };
+    wireAutosaveForm(calForm, {
+      statusEl: view.querySelector("#slacal-status"),
+      validate: () => formValidityMessage(calForm) || readCal().error || "",
+      save: async () => {
+        const r = readCal();
+        if (r.error) throw new Error(r.error);
+        const res = await api("/api/settings/sla-calendar", { method: "PUT", body: r.body });
+        calForm.querySelector("#cal-holidays-body").innerHTML = calHolidaysHtml(res.slaCalendar);
+      },
+    });
+  }
 
   const reopenForm = view.querySelector("#reopen-form");
   if (reopenForm) wireAutosaveForm(reopenForm, {

@@ -15,7 +15,7 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Geräteakte | Die Seite eines Geräts in der Dokumentation, auf der Tickets, Überwachung, Runbooks, Notfallplan und Wissen zu diesem Gerät zusammenlaufen. |
 | Zugänge | Zugangsdaten und Provider eines Kunden in der Dokumentation. Passwörter sind verschlüsselt gespeichert und nur mit Recht sichtbar. |
 | Ticket | Eine Störung oder Anfrage im Service Desk, Nummer `T-1001` und folgende. |
-| SLA | Die vereinbarte Reaktions- und Lösungsfrist. Sie kommt aus dem Vertrag oder aus dem Standard. Reaktion gilt mit dem ersten öffentlichen Kommentar. |
+| SLA | Die vereinbarte Reaktions- und Lösungsfrist. Sie kommt aus dem Vertrag oder aus dem Standard. Reaktion gilt mit dem ersten öffentlichen Kommentar. Der Vertrag rechnet in Geschäftszeit (ohne Wochenenden, Feiertage, freie Tage) oder rund um die Uhr (24/7). |
 | Öffentlicher Kommentar / interne Notiz | Öffentlich sieht der Melder (Statuslink, Portal, Mail), intern nur das Team. |
 | Kontingent | Stundenpaket eines Vertrags. Erfasste abrechenbare Zeit läuft dagegen. |
 | Leistungsnachweis | Aufstellung der Arbeitszeit je Kunde und Zeitraum als Tabelle, CSV, PDF oder Rechnungsexport. |

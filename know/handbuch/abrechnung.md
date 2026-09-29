@@ -55,6 +55,8 @@ lässt sich das ändern: **„SLA-Uhr anhalten, solange das Ticket auf den Kunde
 steht die Uhr ab dem Wechsel auf „Wartet auf Kunde“ (Anzeige „‖ pausiert“). Sobald das Ticket den
 Zustand verlässt, auch durch eine Antwort des Kunden, verschieben sich die offenen Fristen um die
 Wartezeit. Beides steht im Verlauf. Eine schon überschrittene Frist bleibt überschritten.
+Rechnet der Vertrag in **Geschäftszeit**, zählt auch die Wartezeit nur in Geschäftszeit: eine Pause
+über das Wochenende verschiebt die Frist nur um die Stunden, die in die Geschäftszeit fielen.
 
 # Zum Monatsende: der Abrechnungslauf
 

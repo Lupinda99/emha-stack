@@ -3,6 +3,7 @@
 // das hier — und nur hier — geparst wird. Fehlt oder bricht ein Wert, gilt der eingebaute
 // Standard: eine kaputte Zeile darf den Service Desk nicht lahmlegen.
 const { DEFAULT_SLA } = require("./sla");
+const BC = require("./business-calendar");
 
 const KEYS = {
   slaResponse: "sla_default_response",
@@ -10,9 +11,15 @@ const KEYS = {
   signature: "mail_signature",
   reportMonthlyAuto: "report_monthly_auto",
   reopenWindowDays: "reopen_window_days",
+  slaCalendar: "sla_calendar",
 };
 
 const SIGNATURE_MAX = 1000;
+
+// Kompilierter Kalender je Datenbank, kurz zwischengespeichert: ticketRow() fragt ihn je Zeile einer
+// Liste ab. Jedes Schreiben (writeRaw) leert den Speicher, eine Änderung gilt also sofort.
+const calendarCache = new WeakMap();
+const CALENDAR_TTL_MS = 3000;
 
 function readRaw(db, key) {
   const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key);
@@ -24,6 +31,7 @@ function writeRaw(db, key, value, actor) {
     `INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
   ).run(key, value, Date.now(), actor || null);
+  calendarCache.delete(db);
 }
 
 // JSON aus der Datenbank kann alt, halb oder von Hand verbogen sein — deshalb eigener try/catch
@@ -46,11 +54,43 @@ function readTable(db, key, fallback) {
   return out;
 }
 
-// Standard-SLA, wie ihn die Verwaltung gesetzt hat (Vertragswerte gehen weiterhin vor).
+// Geschäftszeiten-Kalender der SLA-Uhr (Speicherform, wie die Verwaltung ihn bearbeitet): Zeiten je
+// Wochentag, Bundesland (Vorgabe Baden-Württemberg), eigene freie Tage und der Kalender für Tickets
+// OHNE Vertrag (Vorgabe 24/7 — nichts ändert sich still). Ist nichts gespeichert oder der Wert
+// kaputt, gilt Mo–Fr 08:00–17:00 in BW.
+function slaCalendarInput(db) {
+  const raw = readRaw(db, KEYS.slaCalendar);
+  if (raw) {
+    try {
+      const parsed = BC.parseCalendarInput(JSON.parse(raw));
+      if (!parsed.error) return parsed.value;
+    } catch {
+      // kaputter Wert: Vorgabe
+    }
+  }
+  return BC.defaultInput();
+}
+
+// Kompilierte Form für lib/sla.js (computeDueDates, ticketSla).
+function slaCalendar(db) {
+  const hit = calendarCache.get(db);
+  if (hit && Date.now() - hit.at < CALENDAR_TTL_MS) return hit.cal;
+  const cal = BC.compileCalendar(slaCalendarInput(db));
+  calendarCache.set(db, { at: Date.now(), cal });
+  return cal;
+}
+
+function setSlaCalendar(db, value, actor) {
+  writeRaw(db, KEYS.slaCalendar, JSON.stringify(value), actor);
+}
+
+// Standard-SLA, wie ihn die Verwaltung gesetzt hat (Vertragswerte gehen weiterhin vor). `calendar`
+// ist der Geschäftszeiten-Kalender (kompiliert) — computeDueDates() liest ihn aus dem Standard.
 function slaDefaults(db) {
   return {
     response: readTable(db, KEYS.slaResponse, DEFAULT_SLA.response),
     resolve: readTable(db, KEYS.slaResolve, DEFAULT_SLA.resolve),
+    calendar: slaCalendar(db),
   };
 }
 
@@ -102,6 +142,6 @@ function portalCategories(db) {
 }
 
 module.exports = {
-  KEYS, SIGNATURE_MAX, slaDefaults, setSlaDefaults, signature, setSignature, reportMonthlyAuto, setReportMonthlyAuto, readRaw, writeRaw,
+  KEYS, SIGNATURE_MAX, slaDefaults, slaCalendar, slaCalendarInput, setSlaCalendar, setSlaDefaults, signature, setSignature, reportMonthlyAuto, setReportMonthlyAuto, readRaw, writeRaw,
   portalCategories, reopenWindowDays, setReopenWindowDays, REOPEN_WINDOW_DEFAULT, REOPEN_WINDOW_MAX,
 };

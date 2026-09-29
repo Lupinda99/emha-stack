@@ -64,6 +64,37 @@ Mail, und zwar je Frist: erst zur Reaktion, später noch einmal zur Lösung. Än
 > [!warnung] „Bald fällig“ heißt: weniger als ein Viertel der Frist übrig. Die gespeicherte
 > Ansicht **„SLA kritisch“** zeigt alles, was schon überschritten ist.
 
+## Geschäftszeiten und Feiertage
+
+Am Vertrag wählst du den **Kalender der SLA-Uhr**: **Geschäftszeiten** oder **24/7**. Bei
+Geschäftszeiten zählen die Fristen nur in deinen Öffnungszeiten, nicht am Wochenende, nicht an
+gesetzlichen Feiertagen und nicht an freien Tagen. Ein Ticket, das Freitag um 16:30 Uhr eingeht,
+hat bei vier Stunden Reaktionszeit die Frist **Montag 11:30 Uhr**. Neue Verträge sind
+vorausgewählt auf Geschäftszeiten. Bestehende Verträge stehen weiter auf 24/7, ihre Fristen ändern
+sich also nicht von allein. Einzelne Prioritäten, zum Beispiel **Kritisch**, kannst du am Vertrag
+trotzdem rund um die Uhr laufen lassen.
+
+Die Zeiten pflegst du unter **Verwaltung → Geschäftszeiten und Feiertage**:
+
+- **Geschäftszeiten je Wochentag**, auch mehrere Blöcke, etwa `08:00–12:00, 13:00–17:00`.
+  Leer heißt geschlossen. Die Zeitzone ist fest Europe/Berlin, die Umstellung auf Sommer- und
+  Winterzeit rechnet die Anwendung selbst.
+- **Bundesland** für die gesetzlichen Feiertage (Vorgabe Baden-Württemberg). Ostern, Pfingsten,
+  Fronleichnam und die anderen beweglichen Feiertage werden berechnet, ein Blick in die Liste
+  zeigt, was für das Jahr gilt. Regionale Sonderfälle einzelner Gemeinden sind nicht enthalten,
+  die trägst du als freien Tag ein.
+- **Eigene freie Tage**, zum Beispiel 24. und 31. Dezember oder Betriebsurlaub als Zeitraum.
+- **Kalender für Tickets ohne Vertrag** (Vorgabe 24/7).
+
+Am Ticket steht die Frist mit Datum, Uhrzeit und dem Zusatz **„(Geschäftszeit)“**. Die Restzeit in
+Liste, Board und Dashboard zählt nur Geschäftszeit, am Wochenende steht sie still. Wartet ein
+Ticket auf den Kunden und der Vertrag pausiert die Uhr, zählt auch die Pause in Geschäftszeit: eine
+Pause über das Wochenende verschiebt die Frist nur um die Stunden, die in deiner Geschäftszeit lagen.
+
+> [!hinweis] Eine Änderung an den Geschäftszeiten oder am Kalender eines Vertrags gilt für neue
+> Tickets und wenn ein Ticket seine Priorität oder seinen Vertrag wechselt. Schon berechnete
+> Fristen bleiben, wie sie sind.
+
 # Die Ticketliste
 
 Die Liste ist die Startseite des Service Desk. Darüber steht eine Kennzahlen-Leiste (*Mir

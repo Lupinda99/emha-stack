@@ -447,6 +447,48 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   Vertrags- oder Kundenwechsel beendet eine laufende Pause sauber. Offen: Obergrenze
   `sla_pause_max_days`, Spalte „davon pausiert“ im Monatsbericht.
 
+- **Geschäftszeiten und Feiertage** (2026-09-30, Migration 35; `lib/business-calendar.js`):
+  - Kalender je Vertrag: `contracts.sla_calendar` = `business` | `24x7`, dazu
+    `contracts.sla_24x7_priorities` (JSON-Liste, z. B. `["kritisch"]`: diese Prioritäten laufen
+    trotz Geschäftszeiten rund um die Uhr). Die Migration setzt **alle bestehenden Verträge
+    ausdrücklich auf `24x7`** (Spaltenvorgabe + `UPDATE`), sonst änderten sich laufende Fristen still.
+    Die Oberfläche legt NEUE Verträge mit „Geschäftszeiten“ vor; die API ohne Feld `slaCalendar`
+    (Assistent, ältere Clients) legt `24x7` an, ein PUT ohne das Feld lässt den Wert stehen.
+  - Der Modus wird beim Berechnen der Fristen am Ticket festgehalten: `tickets.sla_calendar`
+    (`business` | `24x7`, NULL = `24x7`, Altbestand). Fristen bestehender Tickets ändern sich nicht;
+    neu gerechnet wird nur bei Anlage, Prioritäts-, Vertrags-, Kundenwechsel, Regel, Massenaktion,
+    Wiedereröffnung. Änderungen am Vertragskalender oder an den Geschäftszeiten wirken also nicht
+    rückwirkend auf berechnete Fristen (nur auf die Restzeit-Anzeige, weil sie den Kalender liest).
+  - Kalender der Verwaltung (Schlüssel `sla_calendar` in `settings`, Route
+    `PUT /api/settings/sla-calendar`, Recht `einstellungen.verwalten`; `GET /api/settings` liefert
+    `slaCalendar` mit Länderliste und den Feiertagen dieses und des nächsten Jahres): Zeitblöcke je
+    Wochentag (`"HH:MM"`, Ende bis `24:00`, mehrere Blöcke, keine Überschneidung, mindestens ein
+    Wochentag offen), Bundesland (Vorgabe `BW`), eigene freie Tage (`from`/`to`/`label`) und
+    `defaultMode` für Tickets **ohne** Vertrag (Vorgabe `24x7`). Kaputte Werte fallen auf Mo–Fr
+    08–17 BW zurück. `settings.slaDefaults(db).calendar` trägt den kompilierten Kalender in jede
+    `computeDueDates()`-Rechnung; `settings.slaCalendar(db)` (3 s zwischengespeichert, jedes Schreiben
+    leert) geht an `ticketSla()`.
+  - Rechnung (`lib/business-calendar.js`, reine Funktionen, keine externen Dienste):
+    `addBusinessMs(start, ms, cal)` = Start + ms Geschäftszeit (Start außerhalb der Zeiten → ab dem
+    nächsten Blockbeginn; endet die Zeit genau am Blockende, gilt das Blockende),
+    `businessMsBetween(a, b, cal)`. Zeitzone Europe/Berlin aus der EU-Regel (letzter Sonntag März/
+    Oktober, 01:00 UTC), Rechnung in **echter** Zeit (Umstellungstag hat 23 bzw. 25 Stunden).
+    Feiertage je Bundesland: feste Termine plus Osterformel (Karfreitag, Ostermontag, Himmelfahrt,
+    Pfingstmontag, Fronleichnam BW/BY/HE/NW/RP/SL, Ostern-/Pfingstsonntag BB, Buß- und Bettag SN, …),
+    alle 16 Länder. Nicht enthalten: gemeindeweite Sonderfälle (Mariä Himmelfahrt in Bayern,
+    Friedensfest Augsburg, Fronleichnam in Teilen Sachsens/Thüringens) — als eigener freier Tag eintragen.
+  - Anzeige: `sla.calendar` (`business`|`24x7`) an jedem Ticket; `sla.remainingMs` zählt bei
+    `business` nur Geschäftszeit (überschritten: negativ), `sla.openDueAt` ist die offene Frist;
+    „bald fällig“ = unter 25 % der Geschäftszeit zwischen Start und Frist. Ticketansicht: Frist mit
+    Datum/Uhrzeit und „(Geschäftszeit)“. Dieselbe Rechnung in Liste, Board, Dashboard, Console
+    (`classify`/`dueFor` bekommen den Kalender, `sla_bald` nennt die Frist selbst), Wachen
+    (`runSlaWatch`: „wird knapp“ misst Geschäftszeit) und Berichten. Portal und Mails nennen keine
+    SLA-Fristen (nur die Warn-/Verletzungsmails der Wachen, dort mit der Restzeit der Wache).
+  - **SLA-Pause in Geschäftszeit**: bei `business`-Tickets ist `sla_paused_ms` die pausierte
+    GESCHÄFTSZEIT; `endSlaPause` verschiebt die offenen Fristen per `addBusinessMs` um genau sie,
+    `computeDueDates` addiert sie als Geschäftszeit (Neuberechnung kommt auf dieselbe Frist). Das
+    Ereignis `sla_resume` nennt zusätzlich `geschaeftszeitMinuten`. 24/7-Tickets bleiben Wanduhr.
+
 ### Serviceverträge und Kontingent
 - Periodenfenster aus Periode + Periodenbeginn (Monatstag bleibt, Ende exklusiv; `einmalig`
   läuft offen).
@@ -1203,7 +1245,10 @@ Mitarbeiter“ mit fünf Checklistenpunkten. Dazu zwei **Wartungspläne** (monat
 bei Musterbau, wöchentlicher Blick auf die Datensicherung bei der Zahnarztpraxis) und zwei
 **Automatisierungsregeln** (Formularmeldungen zuweisen, liegengebliebene Tickets melden). Jedes
 Demo-Ticket bekommt seinen eigenen Statuslink. Idempotent über Kundenname, Tickettitel, Tag-,
-Vorlagen-, Wartungsplan- und Regelname.
+Vorlagen-, Wartungsplan- und Regelname. Der Musterbau-Vertrag rechnet in Geschäftszeit (Mo–Fr 8–17,
+Feiertage Baden-Württemberg, `slaCalendar: "business"`); ein bereits vorhandener Musterbau-Vertrag
+wird beim nächsten Lauf nachgezogen (Ausgabe „auf Geschäftszeiten umgestellt“), bestehende
+Demo-Tickets behalten ihre Fristen.
 
 Die Demo-Tickets der Musterbau GmbH (Demo-Kunde mit Kundenportal) gibt der Seed zusätzlich im
 Portal frei (`portal_visible = 1`), weil der Portal-Stichtag erst beim Seed-Lauf entsteht und damit

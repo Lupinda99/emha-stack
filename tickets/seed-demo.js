@@ -196,7 +196,8 @@ function demoCustomers(today) {
       contactEmail: "it@musterbau.example",
       notes: "Bauunternehmen in Ulm, 25 Arbeitsplätze, ein Server, Baustellen-Tablets.",
       formEnabled: true,
-      contract: { name: "Wartung Basis 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: monthStart(today), renewsAt: addDays(today, 200), hourlyRate: 95, feeCents: 85000, overageCents: 11000, sla: { response: { kritisch: 1, hoch: 4, normal: 8, niedrig: 24 }, resolve: { kritisch: 8, hoch: 24, normal: 48, niedrig: 120 } } },
+      // slaCalendar: Musterbau rechnet Fristen in Geschäftszeit (Mo–Fr 8–17, Feiertage Baden-Württemberg).
+      contract: { slaCalendar: "business", name: "Wartung Basis 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: monthStart(today), renewsAt: addDays(today, 200), hourlyRate: 95, feeCents: 85000, overageCents: 11000, sla: { response: { kritisch: 1, hoch: 4, normal: 8, niedrig: 24 }, resolve: { kritisch: 8, hoch: 24, normal: 48, niedrig: 120 } } },
     },
     {
       name: "Zahnarztpraxis Dr. Beispiel",
@@ -289,7 +290,7 @@ function run({ dryRun = false } = {}) {
   const now = Date.now();
   const today = todayIso(now);
   const summary = {
-    customersCreated: 0, customersExisting: 0, contractsCreated: 0, contractsExisting: 0, ticketsCreated: 0, ticketsExisting: 0,
+    customersCreated: 0, customersExisting: 0, contractsCreated: 0, contractsExisting: 0, contractsUpdated: 0, ticketsCreated: 0, ticketsExisting: 0,
     tagsCreated: 0, templatesCreated: 0, textTemplatesCreated: 0, recurringCreated: 0, recurringExisting: 0, automationsCreated: 0, automationsExisting: 0,
   };
 
@@ -345,6 +346,13 @@ function run({ dryRun = false } = {}) {
     let contract = customerId ? findContract(db, customerId, def.contract.name) : null;
     if (contract) {
       summary.contractsExisting++;
+      // Bestand aus der Zeit vor dem Geschäftszeiten-Kalender (Migration 35 setzt 24/7): der
+      // Demo-Vertrag wird nachgezogen. Nur der Vertrag — bestehende Tickets behalten ihre Fristen.
+      if (!dryRun && def.contract.slaCalendar && contract.sla_calendar !== def.contract.slaCalendar) {
+        db.prepare("UPDATE contracts SET sla_calendar = ? WHERE id = ?").run(def.contract.slaCalendar, contract.id);
+        contract = { ...contract, sla_calendar: def.contract.slaCalendar };
+        summary.contractsUpdated++;
+      }
     } else {
       summary.contractsCreated++;
       if (!dryRun && customerId) {
@@ -352,11 +360,11 @@ function run({ dryRun = false } = {}) {
         const info = db
           .prepare(
             `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
-               hourly_rate_cents, period_fee_cents, overage_rate_cents)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?)`
+               hourly_rate_cents, period_fee_cents, overage_rate_cents, sla_calendar)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, ?)`
           )
           .run(customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.sla ? JSON.stringify(c.sla.response) : null, c.sla ? JSON.stringify(c.sla.resolve) : null, c.defaultActivityType || null, now,
-            c.hourlyRate != null ? Math.round(c.hourlyRate * 100) : null, c.feeCents || null, c.overageCents || null);
+            c.hourlyRate != null ? Math.round(c.hourlyRate * 100) : null, c.feeCents || null, c.overageCents || null, c.slaCalendar || "24x7");
         contract = db.prepare("SELECT * FROM contracts WHERE id = ?").get(info.lastInsertRowid);
       }
     }
@@ -365,8 +373,8 @@ function run({ dryRun = false } = {}) {
 
   const insertTicket = db.prepare(
     `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, reporter_name, reporter_email, source,
-       first_response_at, resolved_at, closed_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, portal_ref, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       first_response_at, resolved_at, closed_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, portal_ref, created_at, updated_at, sla_calendar)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertComment = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, ?, ?)");
   // Tätigkeiten mit Zeitart; `billable` folgt der Zeitart (wie im Server), „Betrifft" als
@@ -399,7 +407,7 @@ function run({ dryRun = false } = {}) {
         t.reporter.name, t.reporter.email, t.source, firstResponseAt, resolvedAt, closedAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(),
         // Review 2026-09-24, Befund 12: ohne eigene portal_ref bliebe jedes Demo-Ticket über das
         // Kundenportal unerreichbar (WHERE portal_ref = ? fände nie eine Zeile mit NULL).
-        crypto.randomUUID(), createdAt, updatedAt
+        crypto.randomUUID(), createdAt, updatedAt, due.slaCalendar
       );
       const ticketId = info.lastInsertRowid;
       insertEvent.run(ticketId, actor, "created", JSON.stringify({ source: t.source, priority: t.priority }), createdAt);
@@ -556,7 +564,7 @@ function printSummary(summary, dryRun) {
   const verb = dryRun ? "würden angelegt" : "angelegt";
   console.log(`tickets Demo-Seed${dryRun ? " (--dry-run)" : ""}`);
   console.log(`  Kunden ${verb}: ${summary.customersCreated} (bereits vorhanden: ${summary.customersExisting})`);
-  console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting})`);
+  console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting}${summary.contractsUpdated ? `, auf Geschäftszeiten umgestellt: ${summary.contractsUpdated}` : ""})`);
   console.log(`  Tickets ${verb}: ${summary.ticketsCreated} (bereits vorhanden: ${summary.ticketsExisting})`);
   console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated} · Textvorlagen ${verb}: ${summary.textTemplatesCreated}`);
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);

@@ -15,6 +15,7 @@
 // seit 2026-09-22 die Beschreibung der letzten Tätigkeiten (Text des Leistungsnachweises, nie
 // die interne Notiz).
 const { ticketSla } = require("./sla");
+const settings = require("./settings");
 const { activeCustomerSql } = require("./visibility");
 const { contractUsage, todayIso } = require("./contracts");
 
@@ -73,7 +74,8 @@ function ticketLabel(number) {
 
 // Welche Regel greift bei diesem Ticket? `null`, wenn keine.
 function classify(row, now, bounds) {
-  const sla = ticketSla(row, now);
+  // bounds.calendar: Geschäftszeiten-Kalender der SLA-Uhr (attentionItems); ohne ihn gilt die Vorgabe.
+  const sla = ticketSla(row, now, bounds && bounds.calendar);
   if (sla.worst === "verletzt") {
     return {
       key: "sla_verletzt",
@@ -132,14 +134,15 @@ function classify(row, now, bounds) {
 //   unassigned     eine Stunde nach Anlage (ab da greift die Regel)
 //   faellig_*      das Fälligkeitsdatum des Tickets
 //   wartet_kunde   keine Frist — steht in der Queue, nicht in „Heute"
-function dueFor(key, row, now) {
+function dueFor(key, row, now, calendar = null) {
   if (key === "sla_verletzt") {
     const due = row.sla_resolve_due_at && row.sla_resolve_due_at < now ? row.sla_resolve_due_at : row.sla_response_due_at;
     return { dueAt: iso(due), kind: "sla" };
   }
   if (key === "sla_bald") {
-    const sla = ticketSla(row, now);
-    return { dueAt: sla.remainingMs != null ? iso(now + sla.remainingMs) : null, kind: "sla" };
+    // Die offene Frist selbst (bei Geschäftszeit ist „jetzt + Restzeit" nicht der Fälligkeitszeitpunkt).
+    const sla = ticketSla(row, now, calendar);
+    return { dueAt: sla.openDueAt ? iso(sla.openDueAt) : null, kind: "sla" };
   }
   if (key === "unassigned") return { dueAt: iso(row.created_at + HOUR), kind: "eingang" };
   if (key === "faellig_ueberfaellig" || key === "faellig_heute") return { dueAt: iso(row.due_at), kind: "frist" };
@@ -157,7 +160,8 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
         ORDER BY t.updated_at DESC`
     )
     .all();
-  const bounds = dayBounds(now);
+  const calendar = settings.slaCalendar(db);
+  const bounds = { ...dayBounds(now), calendar };
   const items = [];
   for (const row of rows) {
     const hit = classify(row, now, bounds);
@@ -180,7 +184,7 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
       owner: row.assignee || null,
       ownerName: row.assignee ? names.get(row.assignee) || row.assignee : null,
       action: { label: "Ticket öffnen", url },
-      ...dueFor(hit.key, row, now),
+      ...dueFor(hit.key, row, now, calendar),
       _rank: RULE_RANK[hit.key],
       _since: hit.since || row.created_at,
     });
@@ -311,8 +315,9 @@ function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIs
         ORDER BY updated_at DESC LIMIT ?`
     )
     .all(customer.id, ticketLimit);
+  const slaCalendar = settings.slaCalendar(db);
   for (const row of open) {
-    const sla = ticketSla(row, now);
+    const sla = ticketSla(row, now, slaCalendar);
     items.push({
       kind: "ticket",
       label: `${ticketLabel(row.number)} · ${row.title}`,
