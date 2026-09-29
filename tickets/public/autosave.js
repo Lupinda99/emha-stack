@@ -225,8 +225,8 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     onError: (err) => { if (!closing) window.stackDialog.error(`Nicht gespeichert: ${err.message}`); },
     ready: () => {
       const msg = validate({ final: closing });
-      saver.lastError = msg || "";
-      showFormError(overlay, msg || "");
+      if (msg) showInvalid(msg);
+      else { saver.lastError = ""; showFormError(overlay, ""); }
       return !msg;
     },
     save: async () => {
@@ -240,10 +240,21 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
       }
     },
   });
+  // Ungültiger Wert: sofort am Dialog sichtbar (Feldfehler + Statuszeile mit Zeichen und Wort), nicht erst
+  // wenn der Entprellzeitgeber abläuft oder der Dialog geschlossen wird.
+  const statusEl = overlay.querySelector(".autosave-status");
+  function showInvalid(msg) {
+    saver.lastError = msg;
+    showFormError(overlay, msg);
+    setAutosaveStatus(statusEl, "error", `! Nicht gespeichert: ${msg}`);
+  }
   const onEdit = (ev) => {
     const hold = typeof deferred === "function" ? deferred() : deferred;
     if (hold && ev.target.closest && ev.target.closest(hold)) { deferredDirty = true; return; }
     saver.schedule();
+    const msg = validate({ final: closing });
+    if (msg) showInvalid(msg);
+    else showFormError(overlay, "");
   };
   form.addEventListener("input", onEdit);
   form.addEventListener("change", onEdit);
@@ -281,13 +292,19 @@ function wireAutosaveForm(form, { validate = () => "", save, statusEl = null, de
   const saver = createAutosave({
     statusEl,
     delay,
-    ready: () => { const msg = validate(); showError(msg || ""); return !msg; },
+    ready: () => { const msg = validate(); showError(msg || ""); if (msg) setAutosaveStatus(statusEl, "error", `! Nicht gespeichert: ${msg}`); return !msg; },
     save: async () => {
       try { await save(); } catch (err) { showError(err.message); throw err; }
     },
   });
-  form.addEventListener("input", () => saver.schedule());
-  form.addEventListener("change", () => saver.schedule());
+  const onEdit = () => {
+    saver.schedule();
+    const msg = validate();
+    showError(msg || "");
+    if (msg) setAutosaveStatus(statusEl, "error", `! Nicht gespeichert: ${msg}`);
+  };
+  form.addEventListener("input", onEdit);
+  form.addEventListener("change", onEdit);
   form.addEventListener("submit", (ev) => { ev.preventDefault(); saver.schedule(); saver.flush(); });
   return saver;
 }

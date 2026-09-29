@@ -276,3 +276,45 @@ test("deferredValues: gespeicherter Stand aus dem Datensatz, only wählt die zur
   assert.deepEqual({ ...held.apply(edited, false, ["active"]) }, { trigger: "rmm_offline", active: true, name: "neu" });
   assert.deepEqual({ ...held.apply(edited, true) }, edited);
 });
+
+// --- Review M1: Zurückstellen löscht den zusammengefassten Verlaufseintrag ---------------------------------
+test("Verlauf: zwei getrennte Requests, der zweite stellt den Ausgangswert wieder her → kein Eintrag bleibt", async () => {
+  const cust = (await call("POST", "/api/customers", { name: "Verlauf GmbH" })).data.id;
+  const tid = (await call("POST", "/api/tickets", { customerId: cust, title: "Verlauf", priority: "normal", description: "d" })).data.id;
+  const AS = { ...AUTH, "X-Autosave": "1" };
+  const events = async (kind) => (await call("GET", `/api/tickets/${tid}`)).data.events.filter((e) => e.kind === kind);
+
+  const mid = (await call("POST", `/api/tickets/${tid}/materials`, { name: "Kabel", quantity: 2, unit: "Stk" })).data.id;
+  const H = 3600 * 1000;
+  const start = Date.now() + 24 * H;
+  const ap = (await call("POST", `/api/tickets/${tid}/appointments`, { username: "a.schmidt", startsAt: start, endsAt: start + H, location: "vor_ort" })).data.appointment.id;
+  const t0 = (await call("GET", `/api/tickets/${tid}`)).data;
+  const time = (await call("POST", `/api/tickets/${tid}/time`, { minutes: 30, activityType: "AZ0", description: "Arbeit" })).data;
+  const eid = time.id;
+
+  // Alles ändern (jeweils eigener Request) …
+  assert.equal((await call("PATCH", `/api/materials/${mid}`, { name: "Kabel", quantity: 3, unit: "Stk" }, AS)).status, 200);
+  assert.equal((await call("PATCH", `/api/appointments/${ap}`, { endsAt: start + 2 * H }, AS)).status, 200);
+  assert.equal((await call("PUT", `/api/tickets/${tid}`, { customerId: cust, title: "Verlauf neu", description: "d" }, AS)).status, 200);
+  assert.equal((await call("PATCH", `/api/tickets/${tid}/time/${eid}`, { minutes: 45 }, AS)).status, 200);
+  assert.equal((await events("material_changed")).length, 1);
+  // … und in anderer Reihenfolge zurückstellen: kein Eintrag darf übrig bleiben.
+  assert.equal((await call("PATCH", `/api/tickets/${tid}/time/${eid}`, { minutes: 30 }, AS)).status, 200);
+  assert.equal((await call("PUT", `/api/tickets/${tid}`, { customerId: cust, title: "Verlauf", description: "d" }, AS)).status, 200);
+  assert.equal((await call("PATCH", `/api/appointments/${ap}`, { endsAt: start + H }, AS)).status, 200);
+  assert.equal((await call("PATCH", `/api/materials/${mid}`, { name: "Kabel", quantity: 2, unit: "Stk" }, AS)).status, 200);
+  for (const kind of ["material_changed", "appointment_changed", "ticket_changed", "time_changed"]) {
+    assert.equal((await events(kind)).length, 0, `${kind} bleibt stehen`);
+  }
+  assert.ok(t0.events.length > 0);
+});
+
+test("Verlauf: Änderung nur an einem nicht verfolgten Feld erzeugt keinen leeren Eintrag", async () => {
+  const cust = (await call("POST", "/api/customers", { name: "Verlauf leer GmbH" })).data.id;
+  const tid = (await call("POST", "/api/tickets", { customerId: cust, title: "Leer", priority: "normal" })).data.id;
+  const AS = { ...AUTH, "X-Autosave": "1" };
+  const time = (await call("POST", `/api/tickets/${tid}/time`, { minutes: 30, activityType: "AZ0", description: "Erst" })).data;
+  assert.equal((await call("PATCH", `/api/tickets/${tid}/time/${time.id}`, { description: "Danach" }, AS)).status, 200);
+  const ev = (await call("GET", `/api/tickets/${tid}`)).data.events.filter((e) => e.kind === "time_changed");
+  assert.equal(ev.length, 0);
+});

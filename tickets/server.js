@@ -1139,17 +1139,23 @@ function createApp(options = {}) {
   // isEmpty(payload) (optional): ergibt das Zusammenführen einen Payload ohne Änderung (Feld
   // zurück auf den Ausgangswert), verschwindet der Eintrag, statt leer im Verlauf zu stehen.
   function addMergedEvent(ticketId, actor, kind, payload, now, merge, isEmpty = null) {
-    const last = db.prepare("SELECT id, actor, kind, payload, created_at FROM ticket_events WHERE ticket_id = ? ORDER BY id DESC LIMIT 1").get(ticketId);
-    if (last && last.kind === kind && last.actor === (actor || null) && now - last.created_at < EVENT_MERGE_MS) {
+    // Kandidaten: die jüngsten Einträge derselben Art vom selben Nutzer im Zeitfenster — nicht nur der
+    // allerletzte des Tickets. Wer Material, Termin und Ticket nacheinander ändert und dann in anderer
+    // Reihenfolge zurückstellt, trifft sonst nie „seinen" Eintrag (Review 2026-09-30, M1).
+    const recent = db.prepare("SELECT id, payload FROM ticket_events WHERE ticket_id = ? AND kind = ? AND actor IS ? AND created_at > ? ORDER BY id DESC LIMIT 20")
+      .all(ticketId, kind, actor || null, now - EVENT_MERGE_MS);
+    for (const last of recent) {
       let prev = null;
       try { prev = JSON.parse(last.payload); } catch { prev = null; }
       const merged = prev && merge(prev, payload);
       if (merged) {
-        if (isEmpty && isEmpty(merged) && !isEmpty(prev)) db.prepare("DELETE FROM ticket_events WHERE id = ?").run(last.id);
+        if (isEmpty && isEmpty(merged)) db.prepare("DELETE FROM ticket_events WHERE id = ?").run(last.id);
         else db.prepare("UPDATE ticket_events SET payload = ?, created_at = ? WHERE id = ?").run(JSON.stringify(merged), now, last.id);
         return true;
       }
     }
+    // Ein Eintrag ohne echte Feldänderung (nicht verfolgtes Feld, z. B. nur die Beschreibung) entsteht gar nicht erst.
+    if (isEmpty && isEmpty(payload)) return false;
     addEvent(ticketId, actor, kind, payload, now);
     return false;
   }
@@ -3138,7 +3144,8 @@ function createApp(options = {}) {
     addMergedEvent(before.id, actor, "ticket_changed", payload, now, (prev, next) =>
       next.zeitenMitgenommen !== undefined || prev.zeitenMitgenommen !== undefined || !prev.felder
         ? null
-        : { felder: mergeFieldChanges(prev.felder, next.felder) });
+        : { felder: mergeFieldChanges(prev.felder, next.felder) },
+    (m) => m.zeitenMitgenommen === undefined && !Object.keys(m.felder || {}).length);
   }
 
   // Folgen einer Änderung NACH dem Commit, für PATCH und „Schon erledigt" beim Anlegen gleich:

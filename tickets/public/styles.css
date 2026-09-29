@@ -371,8 +371,6 @@ section.card > .card-title { margin-bottom: var(--space-3); }
 .act-more > summary { cursor: pointer; font-size: var(--fs-sm); font-weight: var(--fw-medium); padding: var(--space-1) 0; }
 .act-more > summary .muted { font-weight: var(--fw-normal); }
 .act-more[open] > summary { margin-bottom: var(--space-2); }
-.act-loc { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
-.act-loc legend { font-size: var(--fs-sm); font-weight: var(--fw-medium); margin-bottom: var(--space-1); padding: 0; }
 .act-form .hint { margin: var(--space-2) 0 0; }
 @media (max-width: 640px) {
   .act-row > .field, .act-row > .field:first-child, .subject-field, .act-submit { flex: 1 1 100%; min-width: 0; }

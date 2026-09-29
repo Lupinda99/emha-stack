@@ -207,9 +207,12 @@ function durationFieldHtml(prefix, value) {
 }
 
 function locationFieldHtml(prefix, value = "remote") {
-  return `<fieldset class="field act-loc"><legend>Ort</legend>
-    <label class="check-line"><input type="radio" name="${prefix}-loc" value="remote" ${value !== "vor_ort" ? "checked" : ""}> remote</label>
-    <label class="check-line"><input type="radio" name="${prefix}-loc" value="vor_ort" ${value === "vor_ort" ? "checked" : ""}> vor Ort</label>
+  // Zentrale Komponenten: Legende wie ein Feldname, Auswahlknöpfe als .check in einem .cluster.
+  return `<fieldset class="field"><legend class="field-label">Ort</legend>
+    <div class="cluster">
+      <label class="check"><input type="radio" name="${prefix}-loc" value="remote" ${value !== "vor_ort" ? "checked" : ""}> remote</label>
+      <label class="check"><input type="radio" name="${prefix}-loc" value="vor_ort" ${value === "vor_ort" ? "checked" : ""}> vor Ort</label>
+    </div>
   </fieldset>`;
 }
 

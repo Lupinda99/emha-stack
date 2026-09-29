@@ -94,7 +94,7 @@ function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline", conve
           ${field(`<label for="rr-assignee">Zuständig</label>`, `<select id="rr-assignee">${userOptionsHtml(act.assignee || "")}</select>`)}
         </div>
         <div class="field-row">
-          ${field(`<label for="rr-fallback">Kunde, wenn das Gerät keinem zugeordnet ist</label>`, `<select id="rr-fallback">${customerOptionsHtml(act.customerId || "", { empty: "„Unzugeordnet“" })}</select>`)}
+          ${field(`<label for="rr-fallback">Ersatzkunde</label>`, `<select id="rr-fallback">${customerOptionsHtml(act.customerId || "", { empty: "„Unzugeordnet“" })}</select>`, `<span class="hint">Für Geräte ohne Kundenzuordnung.</span>`)}
           ${field(`<label for="rr-title">Titel</label>`, `<input id="rr-title" maxlength="160" value="${escapeHtml(act.title || "")}" placeholder="Vorgabe: Auslöser">`, `<span class="hint">Der Gerätename wird angehängt.</span>`)}
         </div>
         <label class="check" data-not-for="rmm_new_device"><input type="checkbox" id="rr-autoclose" ${act.autoClose !== false ? "checked" : ""}> Ticket automatisch lösen, sobald wieder alles in Ordnung ist</label>

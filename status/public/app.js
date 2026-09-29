@@ -878,7 +878,7 @@ function monitorFormFields(kind, m) {
         `<label class="chip"><input type="checkbox" id="mf-starttls" ${cfg.starttls === false ? "" : "checked"} class="mr-1">STARTTLS nutzen, wenn der Server es anbietet</label>`
       ) +
       // 180 wie beim tls-Monitor: darüber lehnt validateKindConfig serverseitig ab.
-      field(`<label for="mf-smtpwarn">Warnung ab wie vielen Tagen vor Zertifikatsablauf</label>`, `<input id="mf-smtpwarn" type="number" min="1" max="180" value="${cfg.tlsWarnDays ?? 21}">`)
+      field(`<label for="mf-smtpwarn">Warnung ab (Tage)</label>`, `<input id="mf-smtpwarn" type="number" min="1" max="180" value="${cfg.tlsWarnDays ?? 21}"><span class="hint">So viele Tage vor Zertifikatsablauf.</span>`)
     );
   }
   return "";

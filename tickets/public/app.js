@@ -3580,7 +3580,7 @@ async function renderCustomers() {
     <tbody>${rows.map((c) => `<tr data-row-menu="ticket-customer" data-id="${c.id}">
       <td class="mono">${c.number ? escapeHtml(c.number) : "—"}</td>
       <td class="name-cell"><button type="button" class="row-link customer-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.active === false ? ` <span class="status-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted text-xs">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted text-xs">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
-      <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail)}</a>` : ""}</td>
+      <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail).replace("@", "<wbr>@")}</a>` : ""}</td>
       <td class="num">${c.openTickets}</td>
       <td class="num">${c.activeContracts}</td>
       <td>${c.formEnabled ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– aus</span>`}</td>
@@ -3793,7 +3793,7 @@ async function openContractDialog(existing) {
         ${field(`<label for="co-article">Artikel im Buchhaltungssystem</label>`, `<input id="co-article" maxlength="60" value="${escapeHtml(c.billingArticle || "")}" placeholder="optional, z. B. WARTUNG-10">`)}
         <label class="switch-line"><input type="checkbox" role="switch" id="co-carry" ${c.quotaCarryover ? "checked" : ""}> <span>Kontingent-Übertrag: ungenutzte Stunden gehen eine Periode weiter</span></label>
       </fieldset>` : ""}
-      ${field(`<label for="co-type">Vorgabe-Zeitart für Tätigkeiten</label>`, `<select id="co-type"><option value="">— keine (zuletzt benutzte, sonst AZ0) —</option>${activityOptionsHtml(c.defaultActivityType || "")}</select>`, `<span class="hint">Zum Beispiel MSP Level 2 bei einem MSP-Vertrag.</span>`)}
+      ${field(`<label for="co-type">Vorgabe-Zeitart für Tätigkeiten</label>`, `<select id="co-type"><option value="">— keine —</option>${activityOptionsHtml(c.defaultActivityType || "")}</select>`, `<span class="hint">Zum Beispiel MSP Level 2 bei einem MSP-Vertrag. Ohne Vorgabe gilt die zuletzt benutzte Zeitart, sonst AZ0.</span>`)}
       <fieldset class="field-group"><legend>Reaktionszeit in Stunden (leer = Standard 1 / 4 / 8 / 24)</legend>${slaInputs("co-resp", c.slaResponseHours)}</fieldset>
       <fieldset class="field-group"><legend>Lösungszeit in Stunden (leer = Standard 8 / 24 / 72 / 168)</legend>${slaInputs("co-res", c.slaResolveHours)}</fieldset>
       <label class="switch-line"><input type="checkbox" role="switch" id="co-sla-pause" aria-describedby="co-sla-pause-hint" ${c.slaPauseWaiting ? "checked" : ""}> <span>SLA-Uhr anhalten, solange das Ticket auf den Kunden wartet</span></label>
@@ -4704,7 +4704,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <h2>Kundenantwort auf erledigte Tickets</h2>
       <p class="muted">Antwortet der Kunde per E-Mail, Statuslink oder Kundenportal, geht ein Ticket in „Wartet auf Kunde“ oder „Gelöst“ wieder auf „Offen“. Ein geschlossenes Ticket wird bis zu dieser Frist wieder geöffnet, danach entsteht ein verknüpfter Folgevorgang. 0 heißt: immer ein Folgevorgang.</p>
       <form id="reopen-form" class="stack">
-        <div class="grid-auto">${field(`<label for="reopen-days">Wiedereröffnen bis (Tage nach dem Schließen)</label>`, `<input id="reopen-days" type="number" min="0" max="365" step="1" required value="${Number.isInteger(cfg.reopenWindowDays) ? cfg.reopenWindowDays : 14}">`, `<span class="hint">Vorgabe: 14 Tage.</span>`)}</div>
+        <div class="grid-auto">${field(`<label for="reopen-days">Wiedereröffnen bis (Tage)</label>`, `<input id="reopen-days" type="number" min="0" max="365" step="1" required value="${Number.isInteger(cfg.reopenWindowDays) ? cfg.reopenWindowDays : 14}">`, `<span class="hint">Tage nach dem Schließen. Vorgabe: 14.</span>`)}</div>
         <p class="field-error form-error" hidden></p>
         <div class="actions"><span class="autosave-status" id="reopen-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>

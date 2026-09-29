@@ -264,7 +264,7 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
       </div>
       <div class="field-row">
         ${locationFieldHtml("apd", a ? a.location : "vor_ort")}
-        ${a ? field('<label for="apd-status">Status</label>', `<select id="apd-status">${Object.entries(APPT_STATUS).map(([k, s]) => `<option value="${k}" ${a.status === k ? "selected" : ""}>${s.sign} ${s.word}</option>`).join("")}</select>`) : ""}
+        ${a ? field('<label for="apd-status">Status</label>', `<select id="apd-status">${Object.entries(APPT_STATUS).map(([k, s]) => `<option value="${k}" ${a.status === k ? "selected" : ""}>${s.sign} ${s.word}</option>`).join("")}</select>`, '<span class="hint">Gilt mit „Fertig“ (Absagen benachrichtigt sofort).</span>') : ""}
       </div>
       ${field('<label for="apd-note">Notiz</label>', `<textarea id="apd-note" rows="2" maxlength="2000" placeholder="z. B. Ansprechpartner, Zugang, mitzubringen">${escapeHtml(a && a.note ? a.note : "")}</textarea>`)}
       <p class="field-error form-error" hidden></p>
