@@ -855,11 +855,11 @@ async function renderCustomerDetail(id) {
         ${c.purgedAt ? "" : portalCardHtml(c, data.contacts)}
       </div>
       <aside class="stack" aria-label="Zuletzt beim Kunden">
-        <section class="card card-sm" id="activities-card" data-fold="activities" hidden>
+        <section class="card" id="activities-card" data-fold="activities" hidden>
           <div class="card-head"><h2>Letzte Tätigkeiten</h2></div>
           <div id="activities-body"></div>
         </section>
-        <section class="card card-sm" data-fold="events">
+        <section class="card" data-fold="events">
           <div class="card-head"><h2>Ereignisse</h2><span class="muted small">aus allen Modulen</span></div>
           <div id="events-body">${paused
             ? `<p class="muted">Im Papierkorb — Ereignisse ausgesetzt.</p>`
