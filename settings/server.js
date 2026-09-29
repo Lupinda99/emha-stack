@@ -275,10 +275,10 @@ function createApp(options = {}) {
       const dir = options.usersDirectory || require("./lib/authentik").getDirectory();
       const users = await dir.listUsers({ includeInternal: false });
       res.set("Cache-Control", "no-store");
-      // Zuständige im Kundenstamm: nur aktive interne Konten, die den Kundenstamm auch öffnen
-      // dürfen (tool-customers, Admin-Gruppe oder Superuser) — keine externen Konten.
-      const staff = (u) => u.active && (u.type || "internal") === "internal"
-        && (u.superuser || u.admin || (u.modules || []).includes("customers"));
+      // Zuständige im Kundenstamm: aktive interne Konten (Mitarbeiter), keine externen. Bewusst
+      // KEIN Filter auf eine tool-customers-Gruppe: den Zugang regelt der Rechte-Katalog, die
+      // Gruppe hat live niemand (2026-09-29: der Filter ließ nur akadmin übrig).
+      const staff = (u) => u.active && (u.type || "internal") === "internal";
       if (req.staffOnly) return res.json({ users: users.filter(staff).map((u) => ({ username: u.username, name: u.name || "" })) });
       res.json({ users: users.map((u) => ({ uid: u.uid || "", username: u.username, name: u.name || "", email: u.email || "", active: Boolean(u.active) })) });
     } catch (err) {
