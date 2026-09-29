@@ -824,7 +824,7 @@ function monitorFormFields(kind, m) {
   if (kind === "dmarc") {
     return (
       field(`<label for="mf-target">Domain</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
-      `<p class="muted">Wertet die DMARC-Sammelberichte (rua) aus, die über den Mail-Konnektor ankommen (Einstellungen → E-Mail → „Ordner für DMARC-Berichte“). Der DMARC-Eintrag der Domain muss auf dieses Postfach zeigen, z. B. <span class="mono">rua=mailto:dmarc@…</span>.</p>` +
+      `<div class="field is-full"><p class="muted">Wertet die DMARC-Sammelberichte (rua) aus, die über den Mail-Konnektor ankommen (Einstellungen → E-Mail → „Ordner für DMARC-Berichte“). Der DMARC-Eintrag der Domain muss auf dieses Postfach zeigen, z. B. <span class="mono">rua=mailto:dmarc@…</span>.</p></div>` +
       field(`<label for="mf-dmarcdays">Zeitraum (Tage)</label>`, `<input id="mf-dmarcdays" type="number" min="1" max="30" value="${cfg.dmarcWindowDays ?? 7}">`) +
       field(`<label for="mf-dmarcmax">Warnung ab wie viel Prozent durchgefallener Mails</label>`, `<input id="mf-dmarcmax" type="number" min="0" max="100" step="0.5" value="${cfg.dmarcMaxFailPercent ?? 2}">`)
     );
@@ -1149,7 +1149,7 @@ async function openMonitorDialog(monitor) {
         `<label for="mf-kind">Typ</label>`,
         `<select id="mf-kind" ${monitor ? "disabled" : ""}>${SELECTABLE_KINDS.map((k) => `<option value="${k}" ${monitor?.kind === k ? "selected" : ""}>${KIND_LABELS[k]}</option>`).join("")}</select>`
       )}
-      <div id="mf-kind-fields"></div>
+      <div id="mf-kind-fields" class="field-row"></div>
       ${field(
         `<label for="mf-interval">Intervall (Minuten)</label>`,
         `<input id="mf-interval" type="number" min="1" max="1440" value="${monitor ? Math.round(monitor.intervalSeconds / 60) : 5}">
@@ -1695,7 +1695,7 @@ function openChannelDialog(emailAvailable) {
     <form id="ch-form" class="field-group">
       ${field(`<label for="ch-name">Name</label>`, `<input id="ch-name" required placeholder="Teams — IT-Team">`)}
       ${field(`<label for="ch-type">Typ</label>`, `<select id="ch-type">${types.map((t) => `<option value="${t}">${CHANNEL_TYPE_LABELS[t]}</option>`).join("")}</select>`)}
-      <div id="ch-target-field"></div>
+      <div id="ch-target-field" class="field-row"></div>
       <p id="ch-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="ch-cancel">Abbrechen</button>
@@ -1856,7 +1856,7 @@ function openWindowDialog(monitors) {
         `<select id="win-monitor"><option value="">— alle Monitore des Kunden —</option>${monitors.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>`
       )}
       ${field(`<label for="win-kind">Art</label>`, `<select id="win-kind"><option value="once">Einmalig</option><option value="weekly">Wöchentlich</option></select>`)}
-      <div id="win-kind-fields"></div>
+      <div id="win-kind-fields" class="field-row"></div>
       <p id="win-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="win-cancel">Abbrechen</button>

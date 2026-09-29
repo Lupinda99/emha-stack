@@ -105,9 +105,18 @@
         </div>
         <label for="template-select">Vorlage</label>
         <select id="template-select"></select>
-        <p class="muted">Beschreib das Problem und die Lösung in eigenen Worten – die KI strukturiert es automatisch. Dateien (mehrere auf einmal, auch per Ziehen) hängst du im nächsten Schritt an, bevor der Eintrag gespeichert wird.</p>
+        <p class="muted">Beschreib das Problem und die Lösung in eigenen Worten – die KI strukturiert es automatisch. Dateien (mehrere auf einmal, auch per Ziehen) kannst du gleich hier anhängen; sie werden beim Speichern des Eintrags hochgeladen.</p>
         <div id="composer-sensitive-note" class="sensitive-note hidden" role="status"></div>
         <textarea id="raw-input" rows="5" placeholder="z.B. Beim Kunden X registriert sich der 3CX SIP-Trunk nicht mehr, das liegt meistens an... Lösung: ..." maxlength="10000"></textarea>
+        <div class="field" id="c-attachments-field">
+          <span class="field-label" id="c-attachments-label">Anhänge (optional)</span>
+          <label for="c-files" class="drop-zone drop-zone-sm" id="c-drop-zone">
+            <span>Dateien hierher ziehen oder hier klicken — mehrere möglich, je Datei höchstens 25 MB</span>
+            <input type="file" id="c-files" class="sr-only" multiple aria-labelledby="c-attachments-label" aria-describedby="c-files-hint">
+          </label>
+          <span class="hint" id="c-files-hint">Werden nach dem Speichern automatisch mit dem Eintrag hochgeladen.</span>
+          <ul class="file-queue" id="c-file-queue" aria-live="polite"></ul>
+        </div>
         <div class="actions">
           <button id="structure-btn" class="btn btn-primary">Strukturieren lassen</button>
           <span id="char-count" class="muted"></span>
@@ -296,7 +305,7 @@
   <script src="/sensitiveData.js"></script>
   <script src="/feedbackDisplay.js"></script>
   <script src="/attachmentQueue.js"></script>
-  <script src="/app.js?v=20260929-lay1"></script>
+  <script src="/app.js?v=20260929-w2"></script>
   <script src="/portal.js?v=20260925-2"></script>
 </body>
 </html>

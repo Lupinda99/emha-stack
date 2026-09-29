@@ -138,7 +138,7 @@ const COMPOSER_STATE_KEY = "know.composer.open";
 const COMPOSER_DRAFT_KEY = "know.composer.draft";
 
 function composerHasUnsavedInput() {
-  return rawInput.value.trim().length > 0;
+  return rawInput.value.trim().length > 0 || previewFiles.length > 0;
 }
 
 function openComposer(opts) {
@@ -922,25 +922,29 @@ function discardPreview() {
 
 // Anhänge im Anlegen-Dialog: gesammelt, erst nach dem Speichern (dann gibt es die entry_id)
 // hochgeladen.
-const previewFileInput = document.getElementById("p-files");
-const previewFileList = document.getElementById("p-file-queue");
+// Zwei Stellen teilen sich dieselbe Warteschlange: der erste Schritt (Erfassen, c-*) und die
+// Vorschau (p-*). Auswahl in einer erscheint in beiden Listen.
 let previewFiles = [];
+const attachZones = [["c", "c-drop-zone", "c-files", "c-file-queue"], ["p", "p-drop-zone", "p-files", "p-file-queue"]]
+  .map(([key, zoneId, inputId, listId]) => ({ key, zone: document.getElementById(zoneId), input: document.getElementById(inputId), list: document.getElementById(listId) }));
 function renderPreviewFiles() {
-  renderFileQueue(previewFileList, previewFiles, { removable: true });
+  for (const z of attachZones) renderFileQueue(z.list, previewFiles, { removable: true });
 }
-wireDropZone(document.getElementById("p-drop-zone"), previewFileInput, (files) => {
-  previewFiles = addToQueue(previewFiles, files);
-  renderPreviewFiles();
-  const tooBig = previewFiles.filter((q) => q.status === "zu-gross").length;
-  announce(`${previewFiles.length} Datei(en) ausgewählt${tooBig ? `, ${tooBig} davon zu groß` : ""}.`);
-});
-previewFileList.addEventListener("click", (ev) => {
-  const btn = ev.target.closest("[data-remove-file]");
-  if (!btn) return;
-  previewFiles.splice(Number(btn.dataset.removeFile), 1);
-  renderPreviewFiles();
-  previewFileInput.focus();
-});
+for (const z of attachZones) {
+  wireDropZone(z.zone, z.input, (files) => {
+    previewFiles = addToQueue(previewFiles, files);
+    renderPreviewFiles();
+    const tooBig = previewFiles.filter((q) => q.status === "zu-gross").length;
+    announce(`${previewFiles.length} Datei(en) ausgewählt${tooBig ? `, ${tooBig} davon zu groß` : ""}.`);
+  });
+  z.list.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-remove-file]");
+    if (!btn) return;
+    previewFiles.splice(Number(btn.dataset.removeFile), 1);
+    renderPreviewFiles();
+    z.input.focus();
+  });
+}
 
 document.getElementById("preview-close").addEventListener("click", () => hidePreview());
 document.getElementById("preview-back-btn").addEventListener("click", () => hidePreview());
