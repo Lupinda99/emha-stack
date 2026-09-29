@@ -645,3 +645,16 @@ test("device-file-list-all: ohne rmm.view weder Zustand noch Zähler, state wird
   assert.ok(!pool.calls.some((c) => /FROM rmm_agents a\s+JOIN general_devices gd/.test(c.sql)), "kein Lagebild ohne rmm.view");
   assert.ok(!pool.calls.find((c) => /OVER/.test(c.sql)).sql.includes("e.key = ANY"), "Zustandsfilter ignoriert");
 });
+
+test("device-file/:key/tickets: reicht den Aufrufer als X-Console-Actor/-Groups an tickets weiter", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, []]]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(200, { open: [], closed: [] }));
+  register(app, { pool, fetchImpl: impl, callerOf: () => ({ actor: "moritz.häberle", groups: ["admins", "x"] }) });
+  await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "1", key: "g1" } }, mockRes());
+  const h = impl.calls[0].options.headers;
+  assert.equal(Buffer.from(h["X-Console-Actor"], "latin1").toString("utf8"), "moritz.häberle");
+  assert.equal(h["X-Console-Groups"], "admins|x");
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});

@@ -561,3 +561,26 @@ test("my-tickets: zählt offene Tickets mir zugewiesen und in meinen aktiven Gru
   const lonely = await call("GET", "/api/internal/my-tickets", { headers: { ...CONSOLE_AUTH, "X-Console-Actor": "n.niemand" } });
   assert.deepEqual(lonely.data, { assigned: 0, groups: 0, hasGroups: false });
 });
+
+test("devices/tickets: filtert nach den Rechten des Aufrufers (X-Console-Actor/-Groups)", async () => {
+  const id = (await call("POST", "/api/tickets", {
+    body: { customerId, title: "Nur für Beteiligte", deviceRef: { deviceId: "4242", customerCentralId: CENTRAL, name: "PC-4242", key: "g4242" } },
+  })).data.id;
+  const url = `/api/internal/devices/tickets?customer=${CENTRAL}&device=g4242`;
+  const by = (actor, groups = "") => ({ headers: { ...CONSOLE_AUTH, "X-Console-Actor": actor, "X-Console-Groups": groups } });
+  // Ersteller sieht es, Admin sieht es, ein Fremder ohne „Alle Tickets sehen“ nicht (weder Liste noch Zahl).
+  assert.deepEqual((await call("GET", url, by("a.schmidt"))).data.open.map((t) => t.id), [id]);
+  assert.deepEqual((await call("GET", url, by("x.admin", "admins"))).data.open.map((t) => t.id), [id]);
+  // Rechte des Fremden: nur Grundrechte (settings ist im Test nicht erreichbar, also von Hand gesetzt).
+  const PERMS = require("../lib/permissions").PERMS;
+  const orig = PERMS.permissionsFor;
+  PERMS.permissionsFor = async () => ({ permissions: new Set(["tickets.sehen"]) });
+  let stranger;
+  try { stranger = await call("GET", url, by("n.niemand")); } finally { PERMS.permissionsFor = orig; }
+  assert.deepEqual(stranger.data, { open: [], closed: [] });
+  const count = (r) => r.data.items.find((i) => i.device === "g4242").open;
+  const bd = `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=g4242`;
+  assert.equal(count(await call("GET", bd, by("a.schmidt"))), 1);
+  PERMS.permissionsFor = async () => ({ permissions: new Set(["tickets.sehen"]) });
+  try { assert.equal(count(await call("GET", bd, by("n.niemand"))), 0); } finally { PERMS.permissionsFor = orig; }
+});

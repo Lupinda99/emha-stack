@@ -1604,7 +1604,9 @@ const { getRackFullData, racksForCustomer } = registerRackRoutes(app, {
 // tickets/status). Nur `pool` als Abhängigkeit: die beiden Fan-out-Routen lesen ihr Secret/ihre
 // Ziel-URL selbst aus der Umgebung (CUSTOMERS_INTERNAL_SECRET ist bereits im Stack vorhanden,
 // TICKETS_URL/STATUS_URL fallen wie KNOW_URL oben auf den Docker-Compose-Dienstnamen zurück).
-require("./device-file-routes").register(app, { pool, hasPermission });
+// Der Aufrufer geht an tickets weiter (X-Console-Actor/-Groups); tickets filtert nach seinen eigenen Rechten.
+const callerOf = (req) => ({ actor: headerUtf8(req, "X-Authentik-Username"), groups: headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean) });
+require("./device-file-routes").register(app, { pool, hasPermission, callerOf });
 
 // --- Reiter-Zähler der Kundenseite (Task 2, Navigations-Umbau Welle 1, 2026-09-28) --------------
 // GET /api/customers/:id/tab-counts → { geraete, tickets, alarme }, s. customer-tab-counts.js.
