@@ -96,6 +96,20 @@ test("Kundenwechsel ohne Wahl: bestehende Zeiten und Material bleiben beim bishe
   assert.equal(ev.payload.zeitenMitgenommen, 0);
 });
 
+test("Autosave: schnelle Änderungen hintereinander ergeben einen Verlaufseintrag", async () => {
+  const t = (await call("POST", "/api/tickets", { body: { customerId, title: "Start" } })).data.id;
+  for (const title of ["S", "St", "Sta", "Stand neu"]) await call("PUT", `/api/tickets/${t}`, { body: { customerId, title } });
+  const events = (await call("GET", `/api/tickets/${t}`)).data.events.filter((e) => e.kind === "ticket_changed");
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].payload.felder.titel, { from: "Start", to: "Stand neu" });
+  const te = (await call("POST", `/api/tickets/${t}/time`, { body: { minutes: 30, description: "Arbeit" } })).data;
+  const id = te.id || (await call("GET", `/api/time-entries?ticketId=${t}`)).data.entries[0].id;
+  for (const minutes of [40, 50, 60]) await call("PATCH", `/api/tickets/${t}/time/${id}`, { body: { minutes, description: "Arbeit" } });
+  const changed = (await call("GET", `/api/tickets/${t}`)).data.events.filter((e) => e.kind === "time_changed");
+  assert.equal(changed.length, 1);
+  assert.deepEqual(changed[0].payload.minutes, { from: 30, to: 60 });
+});
+
 test("Bulk-Kundenwechsel ohne Wahl lässt bestehende Zeiten stehen und protokolliert das", async () => {
   const t = (await call("POST", "/api/tickets", { body: { customerId, title: "Bulk ohne Mitnahme" } })).data.id;
   await call("POST", `/api/tickets/${t}/time`, { body: { minutes: 30, description: "Alt" } });

@@ -73,7 +73,6 @@
 
   function layout(form) {
     if (form.dataset.formLayout) return; // schon erledigt oder data-form-layout="off"
-    form.dataset.formLayout = "1";
     // Das Formular selbst und seine Bereiche (<fieldset>, z. B. „Identität“, „Zugang“ in doku):
     // in jedem werden die nackten Folgen gesucht, jeder Bereich mit zwei oder mehr Feldern wird
     // selbst ein Raster (über die volle Breite des Formulars).
@@ -84,7 +83,10 @@
     });
     const added = plans.reduce((n, p) => n + p.groups.length, 0);
     // Felder insgesamt: vorhandene .field (auch in .field-row/.field-group) plus die neuen.
+    // Zu kurz: noch nicht markieren — füllt ein Dialog sein Formular erst nach einem await, wird
+    // bei der nächsten Änderung erneut geprüft.
     if (form.querySelectorAll(".field").length + added < MIN_FIELDS) return;
+    form.dataset.formLayout = "1";
     for (const p of plans) wrapGroups(p.c, p.kids, p.groups);
     form.classList.add("form-grid");
     for (const fs of form.querySelectorAll(":scope > fieldset")) {
@@ -96,6 +98,11 @@
   function scan(node) {
     if (!node || node.nodeType !== 1) return;
     if (node.matches(SEL)) layout(node);
+    else if (node.parentElement) {
+      // Felder, die ein schon eingehängtes Formular erst später bekommt (Dialog füllt nach await).
+      const host = node.parentElement.closest(SEL);
+      if (host) layout(host);
+    }
     node.querySelectorAll(SEL).forEach(layout);
   }
 

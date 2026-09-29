@@ -1131,6 +1131,38 @@ function createApp(options = {}) {
     q.insertEvent.run(ticketId, actor || null, kind, JSON.stringify(payload || {}), now);
   }
 
+  // Automatisch speichern (public/autosave.js) schickt beim Tippen etwa jede Sekunde eine Änderung.
+  // Damit der Verlauf nicht vollläuft, fasst dieser Weg aufeinanderfolgende Einträge derselben Art
+  // vom selben Nutzer innerhalb von 5 Minuten zusammen: merge(prev, next) liefert den gemeinsamen
+  // Payload oder null (dann ein neuer Eintrag).
+  const EVENT_MERGE_MS = 5 * 60 * 1000;
+  function addMergedEvent(ticketId, actor, kind, payload, now, merge) {
+    const last = db.prepare("SELECT id, actor, kind, payload, created_at FROM ticket_events WHERE ticket_id = ? ORDER BY id DESC LIMIT 1").get(ticketId);
+    if (last && last.kind === kind && last.actor === (actor || null) && now - last.created_at < EVENT_MERGE_MS) {
+      let prev = null;
+      try { prev = JSON.parse(last.payload); } catch { prev = null; }
+      const merged = prev && merge(prev, payload);
+      if (merged) {
+        db.prepare("UPDATE ticket_events SET payload = ?, created_at = ? WHERE id = ?").run(JSON.stringify(merged), now, last.id);
+        return;
+      }
+    }
+    addEvent(ticketId, actor, kind, payload, now);
+  }
+  // Feldänderungen {key: {from, to}} zusammenführen: der erste Vorher-Wert bleibt, der letzte
+  // Nachher-Wert gewinnt. Nicht-Objekte (z. B. beschreibung: true) bleiben gesetzt.
+  function mergeFieldChanges(prev = {}, next = {}) {
+    const out = { ...prev };
+    for (const [k, v] of Object.entries(next)) {
+      if (v === undefined) continue;
+      if (v && typeof v === "object" && out[k] && typeof out[k] === "object") {
+        if ((out[k].from ?? null) === (v.to ?? null)) delete out[k]; // zurück auf den Ausgangswert
+        else out[k] = { from: out[k].from, to: v.to };
+      } else out[k] = v;
+    }
+    return out;
+  }
+
   // Das Assistenten-Widget setzt diesen Kopf, wenn der Nutzer einen Vorschlag bestätigt hat
   // (shared/assistant-widget.js). Er landet im Verlauf, damit später erkennbar ist, welche
   // Änderung über den Assistenten kam — und welche von Hand (Vertrag 2.4, Audit).
@@ -1723,7 +1755,9 @@ function createApp(options = {}) {
 
   function clearRmmState(rule, state, d, now) {
     const row = state.ticket_id ? q.ticket.get(state.ticket_id) : null;
-    if (row && row.status !== "geloest" && row.status !== "geschlossen") {
+    // „Neues Gerät" ist ein einmaliges Ereignis: nach Ablauf des Fensters endet nur die Beobachtung,
+    // „Wieder in Ordnung" wäre im noch offenen Ticket sachlich falsch.
+    if (row && rule.trigger !== "rmm_new_device" && row.status !== "geloest" && row.status !== "geschlossen") {
       const auto = !!(rule.actions && rule.actions.autoClose);
       db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'automatik', ?, 1, ?)")
         .run(row.id, `Wieder in Ordnung: ${d.name} (Regel „${rule.name}“).${auto ? " Ticket automatisch gelöst." : ""}`, now);
@@ -3096,7 +3130,11 @@ function createApp(options = {}) {
       payload.zeitenGeblieben = moved.left.times;
       payload.materialGeblieben = moved.left.materials;
     }
-    addEvent(before.id, actor, "ticket_changed", payload, now);
+    // Kunden-/Vertragswechsel bleiben eigene Einträge (sie tragen die Mitnahme-Zahlen).
+    addMergedEvent(before.id, actor, "ticket_changed", payload, now, (prev, next) =>
+      next.zeitenMitgenommen !== undefined || prev.zeitenMitgenommen !== undefined || !prev.felder
+        ? null
+        : { felder: mergeFieldChanges(prev.felder, next.felder) });
   }
 
   // Folgen einer Änderung NACH dem Commit, für PATCH und „Schon erledigt" beim Anlegen gleich:
@@ -4201,10 +4239,12 @@ function createApp(options = {}) {
       ).run(x.minutes, x.billable, x.description, x.workedOn || row.worked_on, x.activityType, x.startedAt, x.endedAt,
         x.location, x.internalNote, x.subject ? x.subject.kind : null, x.subjectJson, x.author, x.km, x.travelMode, row.id);
       // Auch eine Änderung ist abrechnungsrelevant: vorher/nachher im Verlauf.
-      addEvent(row.ticket_id, u.username, "time_changed", {
+      // Mehrere Speichervorgänge derselben Tätigkeit kurz hintereinander (Autosave) = ein Eintrag.
+      addMergedEvent(row.ticket_id, u.username, "time_changed", {
+        eintrag: row.id,
         minutes: row.minutes !== x.minutes ? { from: row.minutes, to: x.minutes } : undefined,
         zeitart: row.activity_type !== x.activityType ? { from: row.activity_type, to: x.activityType } : undefined,
-      }, now);
+      }, now, (prev, next) => (prev.eintrag === next.eintrag ? mergeFieldChanges(prev, next) : null));
       db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
     })();
     res.json({ ok: true });
@@ -4531,6 +4571,11 @@ function createApp(options = {}) {
       // Eine geänderte Regel ist eine andere Regel: das Gedächtnis „schon angewandt" wird geleert,
       // sonst griffe die neue Fassung auf keinem der alten Tickets.
       db.prepare("DELETE FROM automation_runs WHERE automation_id = ?").run(row.id);
+      // RMM-Regeln: mit geändertem Auslöser oder geänderten Bedingungen gilt der alte Gerätezustand
+      // nicht mehr — sonst meldete der nächste Lauf „Wieder in Ordnung" und löste das alte Ticket.
+      if (row.trigger !== a.trigger || row.conditions_json !== JSON.stringify(a.conditions)) {
+        db.prepare("DELETE FROM automation_rmm_state WHERE automation_id = ?").run(row.id);
+      }
     })();
     res.json({ ok: true });
   });

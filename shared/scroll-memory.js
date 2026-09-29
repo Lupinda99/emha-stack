@@ -43,7 +43,15 @@
     return { mode: "top", y: 0 };
   }
 
-  const pure = { viewKey, scrollPlan };
+  // Nur Routen-Adressen steuern die Position. Anker (#abschnitt) und Zustands-Hashes wie
+  // #probleme=… (Dashboard-Dialog) enthalten keinen „/" — dort bleibt die Seite, wo sie ist, und die
+  // letzte Routen-Adresse bleibt Vergleichsbasis.
+  function isRoute(hash) {
+    const h = String(hash || "");
+    return h === "" || h === "#" || h.includes("/");
+  }
+
+  const pure = { viewKey, scrollPlan, isRoute };
   if (typeof module === "object" && module.exports) module.exports = pure;
   if (typeof document === "undefined" || !root.history) return;
   if (root.stackScroll) return;
@@ -60,6 +68,7 @@
   let lockTimer = null;
   let quietTimer = null;
   let saveTimer = null;
+  let moQueued = false;
 
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
@@ -98,8 +107,9 @@
   // Seite mindestens so hoch halten, dass y erreichbar bleibt, und dorthin scrollen.
   function hold(y) {
     target = y;
-    const need = Math.ceil(y + window.innerHeight);
-    if (html.scrollHeight < need || html.style.minHeight) html.style.minHeight = need + "px";
+    // Immer setzen: so kann der Browser während der Sperre nichts kappen, und jede Scrollbewegung
+    // weg von target stammt von der Person oder der App selbst (siehe scroll-Handler).
+    html.style.minHeight = Math.ceil(y + window.innerHeight) + "px";
     if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
     clearTimeout(lockTimer);
     lockTimer = setTimeout(release, MAX_LOCK_MS);
@@ -107,7 +117,12 @@
   }
 
   window.addEventListener("scroll", () => {
-    if (target != null) return; // während der Sperre zählt die gehaltene Position
+    if (target != null) {
+      // Eigenes scrollTo landet auf target. Alles andere (Scrollbalken, scrollIntoView der App,
+      // Sprung zu einem Abschnitt) ist gewollt — dann gilt diese Position, nicht dagegen ankämpfen.
+      if (Math.abs(window.scrollY - target) <= 1) return;
+      unlock();
+    }
     knownY = window.scrollY;
     if (saveTimer) return;
     saveTimer = setTimeout(() => {
@@ -122,11 +137,12 @@
     unlock();
     knownY = window.scrollY;
   };
-  for (const ev of ["wheel", "touchstart", "keydown"]) window.addEventListener(ev, userMoves, { passive: true, capture: true });
+  for (const ev of ["wheel", "touchstart", "keydown", "pointerdown"]) window.addEventListener(ev, userMoves, { passive: true, capture: true });
 
   // Capture: vor dem hashchange-Handler der App, also bevor sie ihre Ansicht leert.
   window.addEventListener("hashchange", () => {
     const next = location.hash;
+    if (!isRoute(next)) return;
     const plan = scrollPlan({ prevHash: lastHash, nextHash: next, savedY: savedY(), currentY: knownY });
     lastHash = next;
     if (plan.mode === "top") {
@@ -140,15 +156,29 @@
 
   // Neuaufbau ohne Adresswechsel: kann die Seite die aktuelle Position nicht mehr tragen (Inhalt
   // geleert, Ladezustand), sofort halten, bis der Inhalt wieder steht.
+  // Gebündelt je Frame: scrollHeight erzwingt ein Layout, und Apps mit Polling ändern oft das DOM.
   const mo = new MutationObserver(() => {
+    if (moQueued) return;
+    moQueued = true;
+    requestAnimationFrame(onMutations);
+  });
+  function onMutations() {
+    moQueued = false;
     if (target != null) {
       if (Math.abs(window.scrollY - target) > 1 && html.scrollHeight >= target + window.innerHeight) window.scrollTo(0, target);
       settleSoon();
       return;
     }
     if (knownY > 0 && html.scrollHeight < knownY + window.innerHeight) hold(knownY);
-  });
+  }
   mo.observe(document.body, { childList: true, subtree: true });
+
+  // Seiten, die per pushState navigieren (know/handbuch.js): Zurück/Vorwärts stellt die im
+  // Verlaufseintrag gemerkte Position wieder her — scrollRestoration steht ja auf „manual".
+  window.addEventListener("popstate", () => {
+    const y = savedY();
+    if (y != null) hold(y);
+  });
 
   // Neuladen/Erstaufruf mit gemerkter Position (Zurück aus einer anderen App, F5).
   const initial = savedY();

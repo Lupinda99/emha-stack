@@ -1062,7 +1062,8 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
    Feldern (und fasst nackte <label>+<input>-Folgen vorher zu .field zusammen); auf einer Seite
    schreibt man sie selbst. Abschalten: <form data-form-layout="off">. Auf dem Handy bleibt es
    eine Spalte. */
-.dialog-card:has(form.form-grid) { max-width: min(960px, 100%); }
+/* :where(): ausdrückliche Breiten (.dialog-card.is-form, .is-wide) gewinnen. */
+:where(.dialog-card):has(form.form-grid) { max-width: min(960px, 100%); }
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));

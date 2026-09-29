@@ -8241,7 +8241,8 @@ function deviceHintsHtml(customerId, reenrollments, uploads) {
       title: `${reenrollments.length} ${reenrollments.length === 1 ? "Neuanmeldung wartet" : "Neuanmeldungen warten"} auf Freigabe`,
       body: namesPreviewHtml(reenrollments.map((r) => `<strong>${escapeHtml(r.hostname)}</strong>`)),
       action: r1 && mayDecide ? `<button type="button" class="btn btn-primary btn-sm reenroll-approve-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Freigeben</button>
-        <button type="button" class="btn btn-ghost btn-sm reenroll-reject-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Ablehnen</button>` : "",
+        <button type="button" class="btn btn-ghost btn-sm reenroll-reject-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Ablehnen</button>`
+        : r1 ? `<span class="text-xs muted">Zum Entscheiden fehlt das Recht.</span>` : "",
       // Die ausführliche Fassung (Erklärung, Fakten, Knöpfe je Eintrag) aufklappbar; bei genau
       // einem Eintrag stehen die Knöpfe schon in der Zeile und fehlen darunter.
       more: reenrollmentsSectionHtml(r1 ? [] : reenrollments) || `<p class="m-0 text-xs muted measure">Ein Rechner hat sich mit der Identität eines Agenten angemeldet, der sich noch meldet (Neuaufsetzen, Hardwaretausch). Bis zur Freigabe behält der bisherige Agent seinen Zugang. Nur freigeben, wenn der Rechner wirklich neu aufgesetzt oder ersetzt wurde.</p>`,
@@ -8416,7 +8417,7 @@ function renderDeviceRail(selectedId) {
           ].filter(Boolean).join("");
           return `<li class="dev-row">${pick}<a class="dev-item" data-row-key="${escapeHtml(r.key)}" data-device-id="${r.deviceId != null ? r.deviceId : ""}" ${r.deviceId != null ? 'data-row-menu="doku-rmm-device"' : ""}
                        href="${href}" aria-current="${selected}" title="${escapeHtml(st.label)}">
-            <span class="dot ${st.dot}" aria-hidden="true"></span>
+            <span class="dot ${st.dot}" aria-hidden="true"></span><span class="sr-only">${escapeHtml(st.label)}:</span>
             <span class="dev-item-body">
               <span class="dev-item-name">${escapeHtml(r.name)}</span>
               ${meta ? `<span class="dev-item-meta">${meta}</span>` : ""}

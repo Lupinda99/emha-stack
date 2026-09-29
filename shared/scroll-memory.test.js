@@ -3,7 +3,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { viewKey, scrollPlan } = require("./scroll-memory.js");
+const { viewKey, scrollPlan, isRoute } = require("./scroll-memory.js");
 
 test("viewKey: Kunde + Reiter, sonst zwei Segmente, Hash-Abfrage zählt nicht", () => {
   assert.equal(viewKey("#/kunden/1/geraete/5"), viewKey("#/kunden/1/geraete/7?filter=agent"));
@@ -22,4 +22,9 @@ test("scrollPlan: Zurück stellt her, dieselbe Ansicht hält, sonst oben", () =>
   assert.deepEqual(scrollPlan({ prevHash: "#/kunden/1/geraete/5", nextHash: "#/kunden/1/it-doku", savedY: null, currentY: 612 }), { mode: "top", y: 0 });
   assert.deepEqual(scrollPlan({ prevHash: null, nextHash: "#/kunden/1", savedY: undefined, currentY: 0 }), { mode: "top", y: 0 });
   assert.equal(scrollPlan({ prevHash: "#/a", nextHash: "#/b", savedY: -3, currentY: 0 }).mode, "top");
+});
+
+test("isRoute: Anker und Dialog-Hashes steuern die Position nicht", () => {
+  for (const h of ["", "#", "#/kunden/1", "#/rmm/gruppen/3", "#kunden/1"]) assert.equal(isRoute(h), true, h);
+  for (const h of ["#probleme=alle", "#bereich=doku", "#abschnitt-2"]) assert.equal(isRoute(h), false, h);
 });

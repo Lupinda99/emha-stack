@@ -11,7 +11,8 @@
 // Nutzlast je Gerät (nur, was die Regeln brauchen; keine Zugangsdaten, keine Messreihen):
 //   deviceId, key ("g<id>"), name, kind (Gerätetyp aus der Doku), role (RMM-Rolle), server (bool),
 //   customerCentralId, customerName, lastSeenAt, offlineMinutes (null = nie gemeldet),
-//   inMaintenance, shutdownAt (letztes Herunterfahren über das RMM in den letzten 24 h — ein Neustart
+//   inMaintenance, shutdownAt (letztes Herunterfahren über das RMM, ohne Zeitfenster: tickets vergleicht
+//   es mit lastSeenAt, ein übers Wochenende bewusst ausgeschalteter Server bleibt so ruhig — ein Neustart
 //   zählt bewusst nicht: kommt ein Gerät danach nicht wieder, ist das ein echter Ausfall),
 //   enrolledAt, memPercent, disks [{ drive, freeGb, totalGb, freePercent }],
 //   failedChecks [{ checkId, name, type, severity }], openAlerts [{ id, severity, title, kind }].
@@ -38,8 +39,7 @@ const DEVICES_SQL = `
     LEFT JOIN LATERAL (SELECT mem_percent, disks FROM rmm_device_metrics WHERE general_device_id = gd.id
                         ORDER BY collected_at DESC LIMIT 1) m ON true
     LEFT JOIN LATERAL (SELECT max(COALESCE(finished_at, delivered_at, created_at)) AS at FROM rmm_commands
-                        WHERE agent_id = a.id AND type = 'SHUTDOWN' AND status NOT IN ('cancelled', 'expired', 'failed')
-                          AND created_at > now() - interval '24 hours') sd ON true
+                        WHERE agent_id = a.id AND type = 'SHUTDOWN' AND status NOT IN ('cancelled', 'expired', 'failed')) sd ON true
    WHERE a.status NOT IN ('revoked', 'disabled') AND a.retired_at IS NULL AND a.approval_pending_at IS NULL
      AND ${alive("gd.customer_id")}
    ORDER BY gd.id`;
@@ -48,11 +48,17 @@ const DEVICES_SQL = `
 const FAILED_CHECKS_SQL = `
   SELECT s.general_device_id, k.id AS check_id, k.name, k.type, k.severity
     FROM rmm_check_state s JOIN rmm_checks k ON k.id = s.check_id
-   WHERE k.enabled AND s.consecutive_failures >= GREATEST(k.failure_threshold, 1)`;
+   WHERE k.enabled AND NOT COALESCE(k.create_ticket, false)
+     AND s.consecutive_failures >= GREATEST(k.failure_threshold, 1)`;
 
+// Alarme und Checks, die schon über den eigenen Weg doku → tickets ein Ticket bekommen (Check mit
+// „Ticket anlegen" bzw. Alarm mit ticket_label, lib/alert-tickets.js), fehlen hier bewusst — sonst
+// entstünden mit einer zusätzlichen Regel in tickets zwei Tickets je Alarm.
 const OPEN_ALERTS_SQL = `
-  SELECT id, general_device_id, severity, title, COALESCE(kind, '') AS kind
-    FROM rmm_alerts WHERE status IN ('open', 'acknowledged') AND general_device_id IS NOT NULL`;
+  SELECT al.id, al.general_device_id, al.severity, al.title, COALESCE(al.kind, '') AS kind
+    FROM rmm_alerts al LEFT JOIN rmm_checks ck ON ck.id = al.check_id
+   WHERE al.status IN ('open', 'acknowledged') AND al.general_device_id IS NOT NULL
+     AND al.ticket_label = '' AND NOT COALESCE(ck.create_ticket, false)`;
 
 function diskList(disks) {
   const out = [];
