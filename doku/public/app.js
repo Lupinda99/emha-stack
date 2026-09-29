@@ -8690,6 +8690,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
   mountDeviceMaintenance(document.getElementById("device-file-maint"), customerId, device.id, device.name);
   mountDeviceIncident(document.getElementById("device-file-incident"), customerId, device.id, device.name);
   if (data.agent) mountDevicePerformance(document.getElementById("device-file-perf"), device.id);
+  if (document.getElementById("dev-tickets")) loadTicketsCard(customerId, deviceKey, "dev-tickets");
   if (deviceTab === "doku") {
     wireFolds();
     wireSensitiveDisplays(target);
@@ -8885,6 +8886,7 @@ function deviceUeberblickHtml({ device, agent, metrics, relations, audit, sugges
         <!-- Verknüpfungen (2026-09-21): derselbe Baustein wie auf Lizenz-, Dokument- und
              Asset-Ansicht. Nachgeladen statt mitgeliefert, damit die Geräte-Detailabfrage nicht um
              eine weitere Auflösung über acht Tabellen wächst. -->
+        <div class="dash-subsection"><h3>Tickets</h3><div id="dev-tickets">${loadingTextHtml("Lädt Tickets...")}</div></div>
         <div class="dash-subsection" id="dev-relations"></div>
         <!-- SNMP-Überwachung (Agent 2.6, rmm-device-ui.js): Drucker, USV, Switch über einen Agenten am Standort. -->
         <div class="dash-subsection" id="dev-snmp"></div>

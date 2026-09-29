@@ -1536,6 +1536,7 @@ async function run() {
     }
     rmmResult = await runRmm(pool);
     await runBedenkzeit(pool);
+    await runTicketLabelFix(pool);
   } finally {
     await pool.end();
   }
@@ -1568,6 +1569,26 @@ async function runBedenkzeit(pool) {
     `INSERT INTO rmm_hold_settings (customer_id, enabled, updated_by) VALUES ($1, true, $2) ON CONFLICT (customer_id) DO NOTHING`,
     [own.rows[0].id, ACTOR]);
   console.log(r.rowCount ? `Bedenkzeit eingeschaltet: "${MUSTERBAU.name}"` : `Bedenkzeit: "${MUSTERBAU.name}" hat den Schalter schon (unverändert).`);
+}
+
+// Vierte Stufe: frühere Läufe haben Demo-Alarmen und dem Demo-Vorfall Ticketnummern (T-2026-0417,
+// T-2026-0421) als reinen Freitext mitgegeben; im Service Desk gibt es diese Tickets nicht (dort
+// zählt der Kreis T-10xx). Der Verweis wird bei Demo-Kunden dieses Seeds entfernt (idempotent:
+// ein zweiter Lauf findet nichts mehr). Ein echtes Ticket am Alarm hat immer eine ticket_url und
+// bleibt unberührt; der Alarm zeigt danach ganz normal „Ticket anlegen".
+const FAKE_TICKET_LABELS = ["T-2026-0417", "T-2026-0421"];
+async function runTicketLabelFix(pool) {
+  const own = `SELECT c.id FROM customers c WHERE EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $1
+                 AND a.entity_type = 'customer' AND a.action = 'created')`;
+  const a = await pool.query(
+    `UPDATE rmm_alerts SET ticket_label = '' WHERE ticket_label = ANY($2) AND COALESCE(ticket_url, '') = '' AND customer_id IN (${own})`, [ACTOR, FAKE_TICKET_LABELS]);
+  const i = await pool.query(
+    `UPDATE rmm_incidents SET ticket_label = '' WHERE ticket_label = ANY($2) AND customer_id IN (${own})`, [ACTOR, FAKE_TICKET_LABELS]);
+  const e = await pool.query(
+    `DELETE FROM rmm_incident_events WHERE kind = 'ticket' AND detail LIKE 'T-2026-04%'
+        AND incident_id IN (SELECT id FROM rmm_incidents WHERE customer_id IN (${own}))`, [ACTOR]);
+  const n = (a.rowCount || 0) + (i.rowCount || 0) + (e.rowCount || 0);
+  console.log(n ? `Ticketverweis bereinigt: ${a.rowCount || 0} Alarm(e), ${i.rowCount || 0} Vorfall/Vorfälle, ${e.rowCount || 0} Ereignis(se).` : "Ticketverweise: nichts zu bereinigen.");
 }
 
 // Zweite Stufe: RMM-/Betriebsdaten an die Demo-Kunden hängen (seed-demo-rmm.js). Je Kunde eine
@@ -1686,4 +1707,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };
+module.exports = { runTicketLabelFix, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };
