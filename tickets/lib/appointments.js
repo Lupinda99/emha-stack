@@ -352,26 +352,33 @@ function registerAppointmentRoutes(app, deps) {
       db.prepare(
         `UPDATE ticket_appointments SET username = ?, team_id = ?, starts_at = ?, ends_at = ?, location = ?, note = ?, status = ?, updated_at = ? WHERE id = ?`
       ).run(a.username, a.teamId, a.startsAt, a.endsAt, a.location, a.note, a.status, now, row.id);
-      const before = { startsAt: row.starts_at, endsAt: row.ends_at, status: row.status, username: row.username || null, userName: row.username ? names.get(row.username) || row.username : null };
+      const before = { startsAt: row.starts_at, endsAt: row.ends_at, status: row.status, location: row.location, username: row.username || null, userName: row.username ? names.get(row.username) || row.username : null };
       const payload = eventPayload(a, names);
       payload.from = before;
       payload.termin = row.id;
-      // Automatisch speichern (public/autosave.js): mehrere Änderungen desselben Termins kurz
-      // hintereinander ergeben EINEN Verlaufseintrag — der erste Vorher-Stand bleibt, der letzte
-      // Nachher-Stand gewinnt — und keine zweite Glocke für Verschieben/Umplanen.
-      // Nur wenn die Oberfläche es ausdrücklich meldet (Kopf X-Autosave); Ziehen im Kalender und
-      // Statusknöpfe bleiben einzelne Einträge mit eigener Benachrichtigung.
-      const merged = req.header("X-Autosave") === "1"
-        ? addMergedEvent(ticket.id, u.username, "appointment_changed", payload, now,
-          (prev, next) => (prev.termin === next.termin ? { ...next, from: prev.from } : null))
-        : (addEvent(ticket.id, u.username, "appointment_changed", payload, now), false);
+      // Automatisch speichern (public/autosave.js, Kopf X-Autosave): mehrere Änderungen desselben
+      // Termins kurz hintereinander ergeben EINEN Verlaufseintrag — der erste Vorher-Stand bleibt,
+      // der letzte Nachher-Stand gewinnt. Ziehen im Kalender und Statusknöpfe bleiben einzelne
+      // Einträge. Benachrichtigt wird immer aus dem Vergleich mit dem gespeicherten Stand; nur eine
+      // zweite „verschoben"-Glocke für denselben Termin entfällt, wenn der zusammengeführte Eintrag
+      // schon eine ausgelöst hat (Merker `notified` im Payload). Umplanen meldet immer.
+      let notifyMoved = moved;
+      payload.notified = moved || reassigned;
+      const isEmpty = (m) => !!m.from && m.from.startsAt === m.startsAt && m.from.endsAt === m.endsAt && m.from.status === m.status
+        && (m.from.username || null) === (m.username || null) && m.from.location === m.location;
+      if (req.header("X-Autosave") === "1") {
+        addMergedEvent(ticket.id, u.username, "appointment_changed", payload, now, (prev, next) => {
+          if (prev.termin !== next.termin) return null;
+          notifyMoved = moved && !prev.notified;
+          return { ...next, from: prev.from, notified: !!prev.notified || moved || reassigned };
+        }, isEmpty);
+      } else addEvent(ticket.id, u.username, "appointment_changed", payload, now);
       touchTicket.run(now, ticket.id);
       if (a.status === "abgesagt" && row.status !== "abgesagt") notifyFormerTechnician(ticket, row, u, "abgesagt", now);
-      else if (merged) { /* Techniker wurde für diese Bearbeitung schon benachrichtigt */ }
       else if (reassigned) {
         notifyFormerTechnician(ticket, row, u, `an ${a.username ? names.get(a.username) || a.username : "eine Gruppe"} übergeben`, now);
         notifyTechnician(ticket, a, u, "geplant", now);
-      } else if (moved) notifyTechnician(ticket, a, u, "verschoben", now);
+      } else if (notifyMoved) notifyTechnician(ticket, a, u, "verschoben", now);
     })();
     const conflicts = a.status === "abgesagt" ? [] : conflictsFor(db, { username: a.username, startsAt: a.startsAt, endsAt: a.endsAt, excludeId: row.id }, names);
     res.json({ appointment: rowOut(getAppointment.get(row.id), names), conflicts });

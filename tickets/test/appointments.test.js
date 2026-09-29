@@ -330,3 +330,28 @@ test("Autosave: Änderungen desselben Termins ergeben einen Verlaufseintrag und 
   const notes = (await call("GET", "/api/notifications", null, BERND)).data.notifications.filter((x) => x.ticketId === id && /verschoben/.test(x.text));
   assert.equal(notes.length, 1, JSON.stringify(notes));
 });
+
+test("Autosave: Benachrichtigung folgt dem Vergleich mit dem Stand, nicht dem Merge", async () => {
+  const AUTO = { ...ADMIN, "X-Autosave": "1" };
+  const bell = async (id, who, re) => (await call("GET", "/api/notifications", null, who)).data.notifications.filter((x) => x.ticketId === id && re.test(x.text));
+  // Erst Notiz (keine Glocke), dann binnen 5 Minuten die Uhrzeit: der Techniker erfährt es trotzdem.
+  let id = await newTicket({ title: "Notiz dann Zeit" });
+  let aid = (await call("POST", `/api/tickets/${id}/appointments`, appt({ startsAt: MON + 80 * H, endsAt: MON + 81 * H }))).data.appointment.id;
+  await call("PATCH", `/api/appointments/${aid}`, { note: "x" }, AUTO);
+  await call("PATCH", `/api/appointments/${aid}`, { startsAt: MON + 82 * H, endsAt: MON + 83 * H }, AUTO);
+  assert.equal((await bell(id, BERND, /verschoben/)).length, 1);
+  // Zweite Verschiebung im selben Eintrag: keine zweite Glocke.
+  await call("PATCH", `/api/appointments/${aid}`, { startsAt: MON + 84 * H, endsAt: MON + 85 * H }, AUTO);
+  assert.equal((await bell(id, BERND, /verschoben/)).length, 1);
+  // Umplanen auf Carla nach dem Verschieben: beide werden benachrichtigt.
+  await call("PATCH", `/api/appointments/${aid}`, { username: "c.wolf" }, AUTO);
+  assert.equal((await bell(id, BERND, /übergeben/)).length, 1);
+  assert.equal((await bell(id, CARLA, /geplant/)).length, 1);
+  // Alles zurück auf den Ausgangsstand: leerer Eintrag verschwindet.
+  id = await newTicket({ title: "Zurück" });
+  aid = (await call("POST", `/api/tickets/${id}/appointments`, appt({ startsAt: MON + 90 * H, endsAt: MON + 91 * H, note: "n" }))).data.appointment.id;
+  await call("PATCH", `/api/appointments/${aid}`, { location: "remote" }, AUTO);
+  await call("PATCH", `/api/appointments/${aid}`, { location: "vor_ort" }, AUTO);
+  const ev = (await call("GET", `/api/tickets/${id}`)).data.events.filter((e) => e.kind === "appointment_changed");
+  assert.equal(ev.length, 0);
+});

@@ -307,8 +307,12 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
     let lastResult = null;
     wireAutosaveDialog(overlay, "#apd-form", {
       validate: () => readAppointment().error || "",
-      save: async () => {
-        lastResult = await api(`/api/appointments/${a.id}`, { method: "PATCH", body: readAppointment().body, headers: { "X-Autosave": "1" } });
+      // Der Status (Absagen benachrichtigt sofort) wird erst mit „Fertig" mitgeschickt.
+      deferred: "#apd-status",
+      save: async ({ final }) => {
+        const body = readAppointment().body;
+        if (!final) delete body.status;
+        lastResult = await api(`/api/appointments/${a.id}`, { method: "PATCH", body, headers: { "X-Autosave": "1" } });
         // Überschneidungen sind erlaubt, aber sichtbar: gleich im Dialog, nicht erst beim Schließen.
         const hint = overlay.querySelector("#apd-span-hint");
         if (hint) hint.textContent = lastResult.conflicts && lastResult.conflicts.length

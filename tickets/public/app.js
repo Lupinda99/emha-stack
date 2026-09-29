@@ -691,10 +691,22 @@ let lastListHash = "";
 function backToList() {
   navigate(lastListHash || "#/tickets");
 }
+let renderedHash = null;
 async function render() {
   // Kein Datenverlust beim Seitenwechsel (Nutzerwunsch 2026-09-29): Ausstehendes aus Feldern der
-  // bisherigen Ansicht erst speichern, bevor sie ersetzt wird (public/autosave.js).
-  await flushAllAutosaves();
+  // bisherigen Ansicht erst speichern, bevor sie ersetzt wird (public/autosave.js). Ließ sich etwas
+  // nicht speichern (ungültiger Stand, Serverfehler), wird gefragt; bei „Bleiben" bleibt die alte
+  // Ansicht samt Adresse stehen (replaceState löst kein hashchange aus).
+  const unsaved = await flushAllAutosaves();
+  if (unsaved.length) {
+    const leave = await window.stackDialog.confirm("Es gibt Änderungen, die nicht gespeichert werden konnten. Trotzdem wechseln und sie verwerfen?", { title: "Nicht gespeichert", confirmLabel: "Verwerfen und wechseln" });
+    if (!leave) {
+      if (renderedHash !== null && location.hash !== renderedHash) history.replaceState(null, "", renderedHash || "#");
+      return;
+    }
+    discardAutosaves(unsaved);
+  }
+  renderedHash = location.hash;
   // Der Wartungskalender ist keine eigene Seite mehr (Task 11, Entscheidung Spec 2026-09-28 #2) —
   // die Planung zeigt dieselben Wartungen als zuschaltbare Ebene. "kalender" steht nicht mehr in
   // TABS, darum vor parseHash() prüfen (sonst ginge die Zielseite in der "tickets"-Ausweichadresse
