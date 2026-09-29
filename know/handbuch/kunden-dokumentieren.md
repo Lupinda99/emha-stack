@@ -96,6 +96,16 @@ Standort zuweisen (Entfernen der Zuordnung nur ausdrücklich), Tags vergeben, in
 zuweisen**. Den kombinierten Geräte-Import (Windows/Scan/RMM) startest du im Kundenkopf
 unter **Mehr → Daten importieren**.
 
+**Excel-Mappe (alle Blätter)** (unter Importieren, in jeder IT-Doku-Liste und im Dialog **Daten
+importieren**) liest eine ganze Excel-Dokumentation auf einmal: Geräte, Benutzer, Provider,
+Zugangsdaten, Lizenzen und die Netzwerkangaben oben im Geräteblatt (Gateway, DNS, Domäne, Backup …).
+Jedes Blatt wird nach Name oder Spalten zugeordnet, die Überschriftenzeile gesucht; vorbereitete
+Vorlagezeilen ohne echten Eintrag (nur laufende Nummer, „-“, „xxx“) fallen heraus. In der Vorschau
+ist alles editierbar und abwählbar, vorhandene Netzwerkangaben werden nur mit Haken überschrieben.
+Die Datei wird nur auf dem eigenen Server gelesen, nichts geht an externe Dienste. Der Einzel-Import
+**Excel-Import** einer Liste sucht sich ebenso das passende Blatt. Portal-Adressen bei den Zugängen
+sind in der Liste klickbar.
+
 Über alle Kunden zeigt **RMM → Lagebild → Alle Geräte** jedes Gerät mit Zustand (Offline, Kritisch,
 Warnung, In Ordnung, mit Befunden), offenen Tickets, offenen Patches, Überwachung und Garantie. Diese
 Liste kommt seitenweise

@@ -6,7 +6,7 @@ const nodeCrypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
 const multer = require("multer");
-const { parseBulkImport } = require("./bulk-import");
+const { parseBulkImport, parseWorkbook } = require("./bulk-import");
 const { Pool } = require("pg");
 const QRCode = require("qrcode");
 const Anthropic = require("@anthropic-ai/sdk");
@@ -6029,6 +6029,15 @@ function enumPreviewErrors(target, rows) {
   return out;
 }
 
+// Fehler beim Lesen der Datei → Antwort. bulk-import.js markiert eigene, inhaltsfreie Meldungen
+// (Grenzen, Zip-Prüfung) mit err.userFacing; alles andere ist ein interner ExcelJS-Fehler, der
+// allgemein bleibt, weil seine Meldung Bibliotheksdetails enthalten könnte. Nie den Dateiinhalt loggen.
+function sendExcelReadError(res, err, label) {
+  console.error(label, err.userFacing ? err.message : err);
+  const msg = err.userFacing ? err.message : "Excel-Datei konnte nicht gelesen werden. Ist es eine gültige .xlsx-Datei?";
+  res.status(400).json({ error: msg });
+}
+
 app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, rateLimit.perUser(10, "import-preview", currentUser), uploadScan.single("file"), async (req, res) => {
   const target = bulkImportTarget(req.params.urlSegment);
   if (!target) return res.status(404).json({ error: "Unbekannter Datentyp" });
@@ -6038,7 +6047,8 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, rateLimit.perUser
     // it (e.g. a password column), not searching ciphertext. It gets encrypted at commit time by
     // insertRecordRow, same as a manually-typed entry; the preview just shows it in the clear
     // while the admin still has a chance to review/correct it before that happens.
-    const result = await parseBulkImport(req.file.buffer, target.fields);
+    // Das URL-Segment wählt das passende Blatt der Mappe (Blattname, sonst Überschriften).
+    const result = await parseBulkImport(req.file.buffer, target.fields, req.params.urlSegment);
     // Aufzählungsspalten schon in der Vorschau prüfen. Der Commit lehnt einen falschen Wert
     // ohnehin ab (enumFieldValue, 400) — aber erst, nachdem die Zeilen davor schon geschrieben
     // sind. Hier steht noch nichts in der Datenbank, und der Administrator sieht, WELCHE Zeile
@@ -6046,30 +6056,15 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, rateLimit.perUser
     result.fieldErrors = enumPreviewErrors(target, result.rows);
     res.json(result);
   } catch (err) {
-    // Never log req.file.buffer or any parsed row/cell content here — only the error itself, which
-    // bulk-import.js's own validation errors (err.userFacing) already keep free of file content by
-    // construction (numbers and fixed strings only).
-    console.error("bulk-import preview error", err.userFacing ? err.message : err);
-    // bulk-import.js tags its own safe, self-authored validation messages (limit checks — never a
-    // library-internal detail or file content) with err.userFacing; anything else is a genuine
-    // ExcelJS-internal parse error, which stays generic since its message could leak library details.
-    const msg = err.userFacing ? err.message : "Excel-Datei konnte nicht gelesen werden. Ist es eine gültige .xlsx-Datei?";
-    res.status(400).json({ error: msg });
+    sendExcelReadError(res, err, "bulk-import preview error");
   }
 });
 
-app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) => {
-  const target = bulkImportTarget(req.params.urlSegment);
-  if (!target) return res.status(404).json({ error: "Unbekannter Datentyp" });
-  const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
-  if (rows.length === 0) return res.status(400).json({ error: "Keine Zeilen zum Importieren" });
-  const customerName = await customerNameOf(req.params.id);
-  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
-  const actor = currentUser(req);
-  // Datumsfelder aller Zeilen VOR dem ersten INSERT prüfen (Tiefen-Audit A1, Befund 1): ein
-  // unmögliches Datum in Zeile 40 soll nicht 39 geschriebene Zeilen hinterlassen.
-  // Eindeutige Felder (VLAN-ID) ebenso vorab: gegen den Bestand UND innerhalb der Datei — sonst
-  // bräche der Import an der zweiten „VLAN 10" mitten im Lauf ab (Sicherheits-Review doku-passwort).
+// Prüft alle Zeilen eines Datentyps VOR dem ersten INSERT (Tiefen-Audit A1, Befund 1): ein
+// unmögliches Datum in Zeile 40 soll nicht 39 geschriebene Zeilen hinterlassen. Eindeutige Felder
+// (VLAN-ID) ebenso: gegen den Bestand UND innerhalb der Datei — sonst bräche der Import an der
+// zweiten „VLAN 10" mitten im Lauf ab (Sicherheits-Review doku-passwort). Wirft 400 mit Zeilennummer.
+async function validateBulkRows(target, customerId, rows, prefix = "") {
   const seenUnique = new Map();
   for (let i = 0; i < rows.length; i++) {
     try {
@@ -6089,11 +6084,31 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) =
         seenUnique.set(key, i + 1);
         uniqueValues[f] = v;
       }
-      await assertUniqueInCustomer(target.rt, req.params.id, uniqueValues, null);
+      await assertUniqueInCustomer(target.rt, customerId, uniqueValues, null);
     } catch (err) {
-      if (err && err.status === 400) return res.status(400).json({ error: `Zeile ${i + 1}: ${err.message}` });
+      if (err && err.status === 400) {
+        const wrapped = new Error(`${prefix}Zeile ${i + 1}: ${err.message}`);
+        wrapped.status = 400;
+        throw wrapped;
+      }
       throw err;
     }
+  }
+}
+
+app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) => {
+  const target = bulkImportTarget(req.params.urlSegment);
+  if (!target) return res.status(404).json({ error: "Unbekannter Datentyp" });
+  const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
+  if (rows.length === 0) return res.status(400).json({ error: "Keine Zeilen zum Importieren" });
+  const customerName = await customerNameOf(req.params.id);
+  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const actor = currentUser(req);
+  try {
+    await validateBulkRows(target, req.params.id, rows);
+  } catch (err) {
+    if (err && err.status === 400) return res.status(400).json({ error: err.message });
+    throw err;
   }
   const items = [];
   try {
@@ -6111,6 +6126,66 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) =
     throw err;
   }
   res.status(201).json({ items });
+});
+
+// --- Gesamt-Import einer Excel-Mappe (2026-09-29) ---
+// Eine Datei, alle Blätter: Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen und die
+// Netzwerkangaben aus dem Kopf des Geräteblatts in EINER Vorschau. Gelesen wird lokal
+// (bulk-import.js) — kein Zellwert geht an einen externen Dienst. Die Netzwerkangaben speichert die
+// Oberfläche danach über PUT /api/locations/:id/network-overview (dort Prüfung + Passwort-Verlauf).
+const BULK_ALL_KEYS = ["general-devices", "users", "providers", "access-credentials", "licenses"];
+const BULK_ALL_LABELS = { "general-devices": "Geräte", users: "Benutzer", providers: "Provider", "access-credentials": "Zugänge", licenses: "Lizenzen" };
+
+app.post(`/api/customers/:id/bulk-import-all/preview`, rateLimit.perUser(10, "import-preview", currentUser), uploadScan.single("file"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Keine Datei hochgeladen" });
+  const targets = Object.fromEntries(BULK_ALL_KEYS.map((k) => [k, bulkImportTarget(k)]).filter(([, t]) => t));
+  try {
+    const parsed = await parseWorkbook(req.file.buffer, Object.fromEntries(Object.entries(targets).map(([k, t]) => [k, t.fields])));
+    for (const section of parsed.sections) section.fieldErrors = enumPreviewErrors(targets[section.key], section.rows);
+    res.json(parsed);
+  } catch (err) {
+    sendExcelReadError(res, err, "bulk-import-all preview error");
+  }
+});
+
+// { sections: [{ key, rows }] } — erst ALLE Abschnitte prüfen, dann schreiben. Die Reihenfolge ist
+// die der Datentypen oben: Geräte vor Benutzern, damit „Gerät" eines Benutzers das eben
+// angelegte Gerät finden kann (autoLinkGeneralDevice in insertRecordRow).
+app.post(`/api/customers/:id/bulk-import-all/commit`, async (req, res) => {
+  const input = Array.isArray(req.body.sections) ? req.body.sections : [];
+  const sections = [];
+  for (const s of input) {
+    const target = s && BULK_ALL_KEYS.includes(s.key) ? bulkImportTarget(s.key) : null;
+    if (!target) return res.status(400).json({ error: "Unbekannter Datentyp" });
+    const rows = Array.isArray(s.rows) ? s.rows.filter((r) => r && typeof r === "object") : [];
+    if (rows.length) sections.push({ key: s.key, target, rows });
+  }
+  if (sections.length === 0) return res.status(400).json({ error: "Keine Zeilen zum Importieren" });
+  sections.sort((a, b) => BULK_ALL_KEYS.indexOf(a.key) - BULK_ALL_KEYS.indexOf(b.key));
+  const customerName = await customerNameOf(req.params.id);
+  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const actor = currentUser(req);
+  try {
+    for (const s of sections) await validateBulkRows(s.target, req.params.id, s.rows, `${BULK_ALL_LABELS[s.key]}, `);
+  } catch (err) {
+    if (err && err.status === 400) return res.status(400).json({ error: err.message });
+    throw err;
+  }
+  const result = {};
+  try {
+    for (const s of sections) {
+      result[s.key] = [];
+      for (const row of s.rows) {
+        result[s.key].push(
+          await insertRecordRow(req, s.target.rt, req.params.id, customerName, { ...row, ...s.target.defaults }, actor, "Import via Excel-Mappe")
+        );
+      }
+    }
+  } catch (err) {
+    if (sendFieldError(res, err)) return;
+    throw err;
+  }
+  res.status(201).json({ items: result });
 });
 
 // Global, cross-customer view — everything expiring within `days` (default 60, generous enough to

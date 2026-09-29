@@ -1831,6 +1831,8 @@ function openNewCustomerSetupWizard(customerId, customerName) {
 // started from (Kunden-Dashboard → Standort-Zeile), so the devices land at the right site instead
 // of "ohne Standort"; null means "der Kunde allgemein".
 let pendingCombinedImport = null;
+// Dasselbe für den Gesamt-Import einer Excel-Mappe aus dem Einstiegsdialog.
+let pendingWorkbookImport = false;
 
 // Der erklärende Einstieg in den Geräte-Import: was man hochladen kann und was daraus wird.
 // Lief früher ausschließlich einmalig im Anlege-Assistenten eines neuen Kunden und war danach nie
@@ -1853,14 +1855,26 @@ function openImportStartDialog(customerId, customerName, options) {
       Das Skript liest auch DHCP-Reservierungen, DNS-Einträge, virtuelle Maschinen und
       Netzwerkdrucker aus — also die Geräte, die in keiner Domäne stehen.
     </p>
+    <p class="muted">
+      Die IT-Doku liegt schon als Excel-Mappe vor (Geräte, Benutzer, Zugänge, Lizenzen)? Dann alle
+      Blätter auf einmal übernehmen.
+    </p>
     <div class="mt-4 justify-end actions">
       <button type="button" class="btn btn-ghost" id="setup-doku-skip">${opts.onSkip ? "Später" : "Abbrechen"}</button>
+      <button type="button" class="btn btn-secondary" id="setup-doku-workbook">Excel-Mappe importieren</button>
       <button type="button" class="btn btn-primary" id="setup-doku-go">Geräte-Import starten</button>
     </div>
   `);
   document.getElementById("setup-doku-skip").addEventListener("click", () => {
     closeDialog();
     if (opts.onSkip) opts.onSkip();
+  });
+  document.getElementById("setup-doku-workbook").addEventListener("click", () => {
+    closeDialog();
+    pendingWorkbookImport = true;
+    const target = `#/kunden/${customerId}/geraete`;
+    if (window.location.hash === target) route();
+    else window.location.hash = target;
   });
   document.getElementById("setup-doku-go").addEventListener("click", () => {
     closeDialog();
@@ -3826,7 +3840,8 @@ const RECORD_TYPES = [
         // ein neuer Eintrag schon im Dialog auf „Anwendung" steht statt auf einem leeren Feld.
         default: "anwendung",
       },
-      { name: "portal", label: "Portal / URL" },
+      // `link`: in der Liste ein klickbarer Link (neuer Tab), s. externalLinkHtml.
+      { name: "portal", label: "Portal / URL", link: true },
       { name: "benutzer", label: "Benutzer" },
       { name: "passwort", label: "Passwort", sensitive: true },
       { name: "kundennummer", label: "Kundennummer", compact: true },
@@ -3858,6 +3873,27 @@ const RECORD_TYPES = [
     ],
   },
 ];
+
+// Freitext aus „Portal / URL" als Link: „portal.azure.com" wird zu https://portal.azure.com.
+// Nur http(s) — alles andere (Leerzeichen, Notizen, javascript:) bleibt reiner Text.
+function externalHref(value) {
+  const v = String(value || "").trim();
+  if (!v || /\s/.test(v)) return "";
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v.replace(/^\/+/, "")}`;
+  try {
+    const u = new URL(withScheme);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+    if (!u.hostname.includes(".") && u.hostname !== "localhost" && !/^\[/.test(u.hostname)) return "";
+    return u.href;
+  } catch {
+    return "";
+  }
+}
+function externalLinkHtml(value) {
+  const href = externalHref(value);
+  const text = escapeHtml(value || "");
+  return href ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(href)}">${text}</a>` : text;
+}
 
 function formatDateDe(dateStr) {
   if (!dateStr) return "";
@@ -5721,6 +5757,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   const rtToolsItems = [
     ...(rt.key === "users" ? [{ label: "Geräte automatisch verknüpfen", id: "rt-auto-link-btn" }] : []),
     { label: "Excel-Import", id: "rt-excel-import-btn" },
+    { label: "Excel-Mappe (alle Blätter)", id: "rt-workbook-import-btn" },
   ];
   // Aktionen im "⋯"-Menü einer einzelnen Zeile (Spec §6.4). Seltene Handlungen, die genau EINEN
   // Datensatz betreffen — sie gehören nicht als weiterer Knopf in jede Zeile. `run` bekommt den
@@ -5835,6 +5872,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       return `<td>${
         item[f.name] ? `<a href="${escapeHtml(item[f.name])}" target="_blank" rel="noopener noreferrer" class="device-know-link">Öffnen</a>` : ""
       }</td>`;
+    if (f.link) return `<td class="cell-clamp">${externalLinkHtml(item[f.name])}</td>`;
     if (f.name === "geraetetyp")
       return `<td>${
         item[f.name] ? `<span class="type-dot" style="background:var(${deviceTypeColorVar(item[f.name])})"></span>` : ""
@@ -6033,6 +6071,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
 
   const excelImportBtn = document.getElementById("rt-excel-import-btn");
   if (excelImportBtn) excelImportBtn.addEventListener("click", () => renderExcelImportStep1(container, customerId, rt));
+  document.getElementById("rt-workbook-import-btn")?.addEventListener("click", () => renderWorkbookImportStep1(container, customerId, rt));
 
   wireToolsMenu();
 
@@ -6325,30 +6364,59 @@ async function renderExcelImportStep1(container, customerId, rt) {
       <div><a href="#" id="excel-import-back">← Zurück zur Liste</a></div>
     </div>
     <h2>Excel-Import: ${escapeHtml(rt.tabLabel)}</h2>
-    <p class="muted">Lädt die erste Tabelle mit Daten aus der Excel-Datei, versucht Spalten anhand ihrer Überschrift automatisch den ${escapeHtml(
-      rt.tabLabel
-    )}-Feldern zuzuordnen. Nichts wird gespeichert, bevor du im nächsten Schritt bestätigst.</p>
-    <input type="file" id="excel-import-file" accept=".xlsx,.xls">
-    <div class="field-error" id="excel-import-error"></div>
+    <p class="muted">Sucht in der Excel-Datei das Blatt für ${escapeHtml(rt.tabLabel)} (nach Name oder Spalten),
+      findet die Überschriftenzeile und ordnet die Spalten automatisch zu. Vorlagezeilen ohne echten Eintrag
+      werden übersprungen. Die Datei wird nur auf diesem Server gelesen, nichts geht an externe Dienste.
+      Gespeichert wird erst, wenn du im nächsten Schritt bestätigst.</p>
+    <p class="muted">Mehrere Blätter auf einmal (Geräte, Benutzer, Zugänge …)?
+      <button type="button" class="btn btn-ghost btn-sm" id="excel-import-all">Ganze Excel-Mappe importieren</button></p>
+    <input type="file" id="excel-import-file" accept=".xlsx">
+    <div class="field-error" id="excel-import-error" role="alert"></div>
   `;
   document.getElementById("excel-import-back").addEventListener("click", (ev) => {
     ev.preventDefault();
     renderRecordListSection(container, customerId, rt);
   });
+  document.getElementById("excel-import-all").addEventListener("click", () => renderWorkbookImportStep1(container, customerId, rt));
   document.getElementById("excel-import-file").addEventListener("change", async (ev) => {
     const file = ev.target.files[0];
     if (!file) return;
-    const fd = new FormData();
-    fd.append("file", file);
+    const errEl = document.getElementById("excel-import-error");
+    errEl.textContent = "Wird gelesen …";
     try {
-      const res = await fetch(`/api/customers/${customerId}/bulk-import/${rt.key}/preview`, { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Fehler");
+      const data = await uploadExcelFile(`/api/customers/${customerId}/bulk-import/${rt.key}/preview`, file);
       renderExcelImportStep2(container, customerId, rt, data);
     } catch (err) {
-      document.getElementById("excel-import-error").textContent = err.message;
+      errEl.textContent = err.message;
+      ev.target.value = "";
     }
   });
+}
+
+// Excel-Datei hochladen und die Vorschau holen. Die Datei wird zuerst in den Speicher gelesen:
+// Ist sie gerade gesperrt, verändert oder nur als OneDrive-Platzhalter vorhanden, meldete fetch()
+// sonst bloß „Failed to fetch“. So gibt es eine Meldung, mit der man etwas anfangen kann.
+async function uploadExcelFile(url, file) {
+  if (!/\.xlsx$/i.test(file.name)) throw new Error("Bitte eine .xlsx-Datei wählen (ältere .xls-Dateien vorher in Excel als .xlsx speichern).");
+  let bytes;
+  try {
+    bytes = await file.arrayBuffer();
+  } catch {
+    throw new Error("Die Datei ließ sich nicht lesen. Ist sie noch in Excel geöffnet oder liegt sie nur in OneDrive (nicht auf diesem Rechner)? Datei schließen bzw. lokal speichern und neu wählen.");
+  }
+  const fd = new FormData();
+  fd.append("file", new Blob([bytes], { type: file.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), file.name);
+  let res;
+  try {
+    res = await fetch(url, { method: "POST", body: fd });
+  } catch {
+    throw new Error("Keine Verbindung zum Server. Bitte Seite neu laden und noch einmal versuchen.");
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* z. B. HTML-Fehlerseite des Proxys */ }
+  if (res.status === 413) throw new Error("Die Datei ist zu groß.");
+  if (!res.ok || !data) throw new Error((data && data.error) || `Die Vorschau ist fehlgeschlagen (${res.status}).`);
+  return data;
 }
 
 // Auswahlfeld in der Import-Vorschau. `.excel-cell` sitzt auf dem <select>, damit das Einsammeln
@@ -6379,6 +6447,8 @@ function renderExcelImportStep2(container, customerId, rt, data) {
     </div>
     <h2>Vorschau: ${data.rowCount} Zeile(n) gefunden</h2>
     <p class="muted">
+      ${data.sheet ? `Blatt „${escapeHtml(data.sheet)}“${data.headerRow ? `, Überschrift in Zeile ${data.headerRow}` : ""}.` : ""}
+      ${data.skipped ? `${data.skipped} Vorlagezeile(n) ohne echten Eintrag übersprungen.` : ""}
       Automatisch zugeordnet: ${data.matchedFields.map((f) => escapeHtml(fieldLabel(rt, f))).join(", ") || "keine"}.
       ${
         data.unmatchedColumns.length > 0
@@ -6449,6 +6519,234 @@ function renderExcelImportStep2(container, customerId, rt, data) {
       });
     } catch (err) {
       document.getElementById("excel-import-error").textContent = err.message;
+    }
+  });
+}
+
+// --- Gesamt-Import einer Excel-Mappe (2026-09-29) ---
+// Eine Datei, alle Blätter: jedes Blatt wird einem Datentyp zugeordnet, dazu die Netzwerkangaben
+// aus dem Kopf des Geräteblatts — eine Vorschau, ein Klick. Gelesen wird auf dem doku-Server,
+// nicht bei einem externen Dienst.
+const WORKBOOK_SECTIONS = [
+  { key: "general-devices", rtKey: "general-devices", label: "Geräte" },
+  { key: "users", rtKey: "users", label: "Benutzer" },
+  { key: "providers", rtKey: "access-credentials", label: "Provider (als Zugänge)", fixed: ["kategorie"] },
+  { key: "access-credentials", rtKey: "access-credentials", label: "Zugänge" },
+  { key: "licenses", rtKey: "licenses", label: "Lizenzen" },
+];
+const WORKBOOK_OVERVIEW_LABELS = {
+  telefonanlage: "Telefonanlage", mailsystem: "Mailsystem", azure_connect: "Azure Connect",
+  oeffentliche_ip: "Öffentliche IP", ip_adressbereich: "IP-Adressbereich", dhcp_bereich: "DHCP-Bereich",
+  dns: "DNS", gateway: "Gateway", domaene: "Domäne", domaenen_admin: "Domänen-Admin",
+  domaenen_admin_passwort: "Passwort Domänen-Admin", backup: "Backup", managed_service: "Managed Service",
+  cloud_bundle: "Cloud Bundle",
+};
+
+function renderWorkbookImportStep1(container, customerId, rt) {
+  container.innerHTML = `
+    <div class="mt-0 view-header">
+      <div><a href="#" id="wb-import-back">← Zurück zur Liste</a></div>
+    </div>
+    <h2>Excel-Mappe importieren</h2>
+    <p class="muted">Liest alle Blätter der Datei auf einmal: Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen
+      und die Netzwerkangaben oben im Geräteblatt (Gateway, DNS, Domäne …). Leere Vorlagezeilen werden
+      übersprungen. Die Datei wird nur auf diesem Server gelesen, nichts geht an externe Dienste.
+      Gespeichert wird erst nach deiner Bestätigung in der Vorschau.</p>
+    <input type="file" id="wb-import-file" accept=".xlsx">
+    <div class="field-error" id="wb-import-error" role="alert"></div>
+  `;
+  document.getElementById("wb-import-back").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    renderRecordListSection(container, customerId, rt);
+  });
+  document.getElementById("wb-import-file").addEventListener("change", async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    const errEl = document.getElementById("wb-import-error");
+    errEl.textContent = "Wird gelesen …";
+    try {
+      const data = await uploadExcelFile(`/api/customers/${customerId}/bulk-import-all/preview`, file);
+      await renderWorkbookImportStep2(container, customerId, rt, data);
+    } catch (err) {
+      errEl.textContent = err.message;
+      ev.target.value = "";
+    }
+  });
+}
+
+function workbookCellHtml(sectionKey, i, f, value) {
+  if (f.type === "select") return excelSelectCellHtml(f, value).replace('class="excel-cell"', `class="excel-cell" name="${f.name}"`);
+  if (f.sensitive) return passwordInputHtml(`wb-${sectionKey}-${i}-${f.name}`, f.name, value || "");
+  return `<input type="text" class="excel-cell" name="${f.name}" aria-label="${escapeHtml(f.label)}" value="${escapeHtml(value || "")}">`;
+}
+
+async function renderWorkbookImportStep2(container, customerId, rt, data) {
+  const sections = data.sections
+    .map((s) => {
+      const def = WORKBOOK_SECTIONS.find((d) => d.key === s.key);
+      const srt = def && RECORD_TYPES.find((r) => r.key === def.rtKey);
+      if (!srt) return null;
+      // Nur Spalten, die die Datei wirklich hat — dazu Auswahlfelder mit Standardwert.
+      const fields = srt.fields.filter(
+        (f) => !(def.fixed || []).includes(f.name) && !f.hidden && (s.matchedFields.includes(f.name) || f.type === "select")
+      );
+      return { ...s, def, rt: srt, fields };
+    })
+    .filter(Boolean);
+  const overviewKeys = Object.keys(data.overview || {}).filter((k) => WORKBOOK_OVERVIEW_LABELS[k]);
+  let locations = [];
+  let current = {};
+  if (overviewKeys.length) {
+    locations = (await api(`/api/customers/${customerId}/locations`)).locations || [];
+    if (locations.length) current = (await api(`/api/locations/${locations[0].id}/network-overview`)).overview || {};
+  }
+  const total = sections.reduce((n, s) => n + s.rows.length, 0);
+  const isEmpty = (k) => (k === "domaenen_admin_passwort" ? !current.has_secret : !String(current[k] || "").trim());
+
+  container.innerHTML = `
+    <div class="mt-0 view-header">
+      <div><a href="#" id="wb-import-back">← Zurück zur Liste</a></div>
+      <div class="cluster">
+        <button type="button" class="btn btn-ghost" id="wb-import-cancel">Abbrechen</button>
+        <button type="button" class="btn btn-primary" id="wb-import-commit">Ausgewählte übernehmen</button>
+      </div>
+    </div>
+    <h2>Vorschau: ${total} ${total === 1 ? "Eintrag" : "Einträge"}${overviewKeys.length ? ` und ${overviewKeys.length} Netzwerkangabe(n)` : ""}</h2>
+    <p class="muted">Alle Felder sind editierbar. Was nicht übernommen werden soll, einfach abhaken.</p>
+    ${
+      data.skippedSheets && data.skippedSheets.length
+        ? `<p class="muted">Ohne Einträge: ${data.skippedSheets.map((s) => `„${escapeHtml(s.sheet)}“ (${escapeHtml(s.reason)})`).join(", ")}.</p>`
+        : ""
+    }
+    ${
+      overviewKeys.length
+        ? `<section class="wb-section mt-4" id="wb-overview">
+      <h3>Netzwerkangaben</h3>
+      ${
+        locations.length === 0
+          ? `<p class="muted">Der Kunde hat noch keinen Standort. Die Netzwerkangaben werden deshalb nicht übernommen.</p>`
+          : `${
+              locations.length > 1
+                ? `<div class="field"><label for="wb-location">Standort</label><select id="wb-location">${locations
+                    .map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`)
+                    .join("")}</select></div>`
+                : `<p class="muted">Standort: <strong>${escapeHtml(locations[0].name)}</strong></p>`
+            }
+      <p class="muted">Vorhandene Werte werden nur überschrieben, wenn du den Haken setzt.</p>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th><span class="sr-only">Übernehmen</span></th><th>Feld</th><th>Aus der Datei</th><th>Bisher</th></tr></thead>
+        <tbody>${overviewKeys
+          .map(
+            (k) => `<tr data-key="${k}">
+          <td><label class="check"><input type="checkbox" class="wb-ov-check"${isEmpty(k) ? " checked" : ""}> <span class="sr-only">${escapeHtml(WORKBOOK_OVERVIEW_LABELS[k])} übernehmen</span></label></td>
+          <td>${escapeHtml(WORKBOOK_OVERVIEW_LABELS[k])}</td>
+          <td>${k === "domaenen_admin_passwort" ? passwordInputHtml(`wb-ov-${k}`, k, data.overview[k]) : `<input type="text" class="wb-ov-value" name="${k}" aria-label="${escapeHtml(WORKBOOK_OVERVIEW_LABELS[k])}" value="${escapeHtml(data.overview[k])}">`}</td>
+          <td class="wb-ov-current">${k === "domaenen_admin_passwort" ? (current.has_secret ? "gesetzt" : "—") : escapeHtml(current[k] || "—")}</td>
+        </tr>`
+          )
+          .join("")}</tbody>
+      </table></div>`
+      }
+    </section>`
+        : ""
+    }
+    ${sections
+      .map(
+        (s) => `<section class="wb-section mt-4" data-key="${s.key}">
+      <h3>${escapeHtml(s.def.label)} <span class="muted">· ${s.rows.length} aus Blatt „${escapeHtml(s.sheet)}“</span></h3>
+      <p class="muted">${s.skipped ? `${s.skipped} Vorlagezeile(n) ohne echten Eintrag übersprungen. ` : ""}${
+        s.unmatchedColumns.length ? `Nicht zugeordnete Spalten (ignoriert): ${s.unmatchedColumns.map(escapeHtml).join(", ")}.` : ""
+      }</p>
+      ${
+        s.fieldErrors && s.fieldErrors.length
+          ? `<p class="callout callout-warn" role="status">! ${s.fieldErrors.length} Wert(e) passen nicht zur Auswahlliste — bitte in der Tabelle korrigieren.</p>`
+          : ""
+      }
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th><span class="sr-only">Übernehmen</span></th><th>Zeile</th>${s.fields.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}</tr></thead>
+        <tbody>${s.rows
+          .map(
+            (row, i) => `<tr>
+          <td><label class="check"><input type="checkbox" class="wb-row-check" checked> <span class="sr-only">Zeile übernehmen</span></label></td>
+          <td class="muted">${s.rowNumbers ? s.rowNumbers[i] : i + 1}</td>
+          ${s.fields.map((f) => `<td>${workbookCellHtml(s.key, i, f, row[f.name])}</td>`).join("")}
+        </tr>`
+          )
+          .join("")}</tbody>
+      </table></div>
+    </section>`
+      )
+      .join("")}
+    ${total === 0 && !overviewKeys.length ? `<p class="muted">In der Datei steht nichts, was sich übernehmen ließe.</p>` : ""}
+    <div class="field-error" id="wb-import-error" role="alert"></div>
+  `;
+  wirePasswordInputs(container);
+  // Anderer Standort: „Bisher" und die Vorauswahl der Haken folgen dessen Netzwerkangaben.
+  document.getElementById("wb-location")?.addEventListener("change", async (ev) => {
+    current = (await api(`/api/locations/${ev.target.value}/network-overview`)).overview || {};
+    container.querySelectorAll("#wb-overview tbody tr").forEach((tr) => {
+      const k = tr.dataset.key;
+      tr.querySelector(".wb-ov-check").checked = isEmpty(k);
+      tr.querySelector(".wb-ov-current").textContent = k === "domaenen_admin_passwort" ? (current.has_secret ? "gesetzt" : "—") : current[k] || "—";
+    });
+  });
+  const back = () => renderRecordListSection(container, customerId, rt);
+  document.getElementById("wb-import-back").addEventListener("click", (ev) => { ev.preventDefault(); back(); });
+  document.getElementById("wb-import-cancel").addEventListener("click", back);
+
+  const commitBtn = document.getElementById("wb-import-commit");
+  commitBtn.addEventListener("click", async () => {
+    const errEl = document.getElementById("wb-import-error");
+    const payload = [];
+    container.querySelectorAll(".wb-section[data-key]").forEach((sec) => {
+      const rows = [];
+      sec.querySelectorAll("tbody tr").forEach((tr) => {
+        if (!tr.querySelector(".wb-row-check").checked) return;
+        const obj = {};
+        tr.querySelectorAll("input[name], select[name]").forEach((el) => (obj[el.name] = el.value));
+        rows.push(obj);
+      });
+      if (rows.length) payload.push({ key: sec.dataset.key, rows });
+    });
+    const overview = {};
+    container.querySelectorAll("#wb-overview tbody tr").forEach((tr) => {
+      if (!tr.querySelector(".wb-ov-check").checked) return;
+      const el = tr.querySelector("input[name]");
+      if (el && el.value.trim()) overview[el.name] = el.value.trim();
+    });
+    const locSel = document.getElementById("wb-location");
+    const locationId = locSel ? locSel.value : locations[0] && locations[0].id;
+    const withOverview = Object.keys(overview).length > 0 && locationId;
+    if (!payload.length && !withOverview) {
+      errEl.textContent = "Nichts ausgewählt.";
+      return;
+    }
+    commitBtn.disabled = true;
+    errEl.textContent = "";
+    try {
+      let items = {};
+      if (payload.length) {
+        items = (await api(`/api/customers/${customerId}/bulk-import-all/commit`, { method: "POST", body: JSON.stringify({ sections: payload }) })).items;
+      }
+      let overviewNote = "";
+      if (withOverview) {
+        try {
+          await api(`/api/locations/${locationId}/network-overview`, { method: "PUT", body: JSON.stringify(overview) });
+          overviewNote = `${Object.keys(overview).length} Netzwerkangabe(n) übernommen`;
+        } catch (err) {
+          // Die Einträge sind schon gespeichert — nur die Netzwerkangaben fehlen.
+          overviewNote = `Netzwerkangaben nicht übernommen: ${err.message}`;
+        }
+      }
+      renderImportSummaryScreen(container, customerId, rt, {
+        title: `Import-Ergebnis: Excel-Mappe${overviewNote ? ` (${overviewNote})` : ""}`,
+        sections: sections
+          .filter((s) => items[s.key] && items[s.key].length)
+          .map((s) => ({ heading: s.def.label, rows: items[s.key], columns: recordTypeColumns(s.rt) })),
+      });
+    } catch (err) {
+      errEl.textContent = err.message;
+      commitBtn.disabled = false;
     }
   });
 }
@@ -7694,6 +7992,7 @@ async function renderDevicesView(customerId, deviceId, query) {
         ${mayWrite ? toolsMenuHtml([
           { label: "Netzwerk-Scan / Re-Scan", id: "dev-scan-import-btn" },
           { label: "Excel-Import", id: "dev-excel-import-btn" },
+          { label: "Excel-Mappe (alle Blätter)", id: "dev-workbook-import-btn" },
           { group: "Werkzeuge" },
           { label: "Doppel-Einträge finden", id: "dev-duplicates-btn" },
           { label: "Gerätetypen aus MAC nachtragen", id: "dev-fill-types-btn" },
@@ -7798,6 +8097,7 @@ function wireDevicePflege(customerId) {
   document.getElementById("dev-add-btn")?.addEventListener("click", () => openDeviceEditDialog(customerId, null));
   document.getElementById("dev-scan-import-btn")?.addEventListener("click", () => startDeviceFlow(customerId, renderScanImportStep1));
   document.getElementById("dev-excel-import-btn")?.addEventListener("click", () => startDeviceFlow(customerId, renderExcelImportStep1));
+  document.getElementById("dev-workbook-import-btn")?.addEventListener("click", () => startDeviceFlow(customerId, renderWorkbookImportStep1));
   document.getElementById("dev-duplicates-btn")?.addEventListener("click", () => startDeviceFlow(customerId, renderDuplicatesScreen));
   let fillRunning = false;
   document.getElementById("dev-fill-types-btn")?.addEventListener("click", async () => {
@@ -7806,6 +8106,10 @@ function wireDevicePflege(customerId) {
     try { if ((await fillDeviceTypesFromMac(customerId)) > 0) route(); } finally { fillRunning = false; }
   });
   // Kombinierter Import aus „Daten importieren" (Kundenkopf, openImportStartDialog): läuft hier.
+  if (pendingWorkbookImport) {
+    pendingWorkbookImport = false;
+    startDeviceFlow(customerId, renderWorkbookImportStep1);
+  }
   if (pendingCombinedImport) {
     const { locationId } = pendingCombinedImport;
     pendingCombinedImport = null;

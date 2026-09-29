@@ -151,9 +151,15 @@ test("Weitere Klartext-Wege: QR-Code und BitLocker/LAPS mit gemeinsamem Zähler 
 });
 
 test("Excel-Import prüft eindeutige Felder vorab (Bestand und innerhalb der Datei)", () => {
-  const route = routeChunks(server).find((r) => r.path === "/api/customers/:id/bulk-import/:urlSegment/commit" && r.method === "POST");
-  assert.ok(route, "Import-Route gefunden");
-  const pre = route.body.slice(0, route.body.indexOf("insertRecordRow("));
-  assert.match(pre, /seenUnique/);
-  assert.match(pre, /assertUniqueInCustomer\(target\.rt/);
+  // Beide Commit-Routen (ein Datentyp / ganze Mappe) prüfen über validateBulkRows vor dem ersten
+  // insertRecordRow; die Prüfung selbst kennt Bestand (assertUniqueInCustomer) und Datei (seenUnique).
+  for (const path of ["/api/customers/:id/bulk-import/:urlSegment/commit", "/api/customers/:id/bulk-import-all/commit"]) {
+    const route = routeChunks(server).find((r) => r.path === path && r.method === "POST");
+    assert.ok(route, `Import-Route gefunden: ${path}`);
+    const pre = route.body.slice(0, route.body.indexOf("insertRecordRow("));
+    assert.match(pre, /validateBulkRows\(/, path);
+  }
+  const helper = server.slice(server.indexOf("async function validateBulkRows("), server.indexOf("app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`"));
+  assert.match(helper, /seenUnique/);
+  assert.match(helper, /assertUniqueInCustomer\(target\.rt/);
 });
