@@ -1,9 +1,14 @@
 // Excel-Import (2026-09-29): Überschrift nicht in Zeile 1, Vorlagezeilen mit laufender Nummer,
 // mehrere Blätter auf einmal, Netzwerkangaben aus dem Kopfblock des Geräteblatts.
+// Braucht exceljs: läuft in scripts/ci.sh im doku-Image (npm ci); im reinen node:24-Lauf ohne
+// node_modules wird die Datei übersprungen.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const ExcelJS = require("exceljs");
-const { parseBulkImport, parseWorkbook, _test } = require("./bulk-import");
+
+let ExcelJS = null;
+try { ExcelJS = require("exceljs"); } catch { /* ohne node_modules */ }
+const needsDeps = { skip: ExcelJS ? false : "exceljs fehlt — läuft im doku-Image" };
+const { parseBulkImport, parseWorkbook, _test } = ExcelJS ? require("./bulk-import") : {};
 
 const DEVICE_FIELDS = ["name", "ip_adresse", "geraetetyp", "standort", "mac_adresse", "username", "passwort", "os", "bemerkungen"];
 const USER_FIELDS = ["benutzer", "passwort", "email", "geraet", "sonstiges"];
@@ -47,7 +52,7 @@ async function templateBuffer({ filled = true } = {}) {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
-test("Einzel-Import Zugänge liest das Blatt „Zugangsdaten“, nicht das erste Blatt", async () => {
+test("Einzel-Import Zugänge liest das Blatt „Zugangsdaten“, nicht das erste Blatt", needsDeps, async () => {
   const r = await parseBulkImport(await templateBuffer(), ACCESS_FIELDS, "access-credentials");
   assert.equal(r.sheet, "Zugangsdaten");
   assert.equal(r.headerRow, 2);
@@ -57,7 +62,7 @@ test("Einzel-Import Zugänge liest das Blatt „Zugangsdaten“, nicht das erste
   assert.equal(r.rows[0].bemerkung, "", "„-“ ist ein Platzhalter");
 });
 
-test("Einzel-Import Geräte: Überschrift in Zeile 12, nummerierte Vorlagezeilen fallen heraus", async () => {
+test("Einzel-Import Geräte: Überschrift in Zeile 12, nummerierte Vorlagezeilen fallen heraus", needsDeps, async () => {
   const r = await parseBulkImport(await templateBuffer(), DEVICE_FIELDS, "general-devices");
   assert.equal(r.sheet, "Geräte");
   assert.equal(r.headerRow, 12);
@@ -67,7 +72,7 @@ test("Einzel-Import Geräte: Überschrift in Zeile 12, nummerierte Vorlagezeilen
   assert.equal(r.skipped, 6);
 });
 
-test("Gesamt-Import ordnet jedes Blatt zu und liest die Netzwerkangaben", async () => {
+test("Gesamt-Import ordnet jedes Blatt zu und liest die Netzwerkangaben", needsDeps, async () => {
   const r = await parseWorkbook(await templateBuffer(), TARGETS);
   assert.deepEqual(r.sections.map((s) => [s.key, s.rows.length]), [
     ["general-devices", 2],
@@ -89,13 +94,13 @@ test("Gesamt-Import ordnet jedes Blatt zu und liest die Netzwerkangaben", async 
   });
 });
 
-test("Gesamt-Import einer leeren Vorlage: keine Einträge, jedes Blatt mit Grund", async () => {
+test("Gesamt-Import einer leeren Vorlage: keine Einträge, jedes Blatt mit Grund", needsDeps, async () => {
   const r = await parseWorkbook(await templateBuffer({ filled: false }), TARGETS);
   assert.deepEqual(r.sections.map((s) => [s.key, s.rows.length]), [["general-devices", 1]]);
   assert.equal(r.skippedSheets.length, 4);
 });
 
-test("Zellwerte: Formel, Fehlerwert, Rich-Text, Datum", () => {
+test("Zellwerte: Formel, Fehlerwert, Rich-Text, Datum", needsDeps, () => {
   assert.equal(_test.cellText({ formula: "A1", result: 5 }), "5");
   assert.equal(_test.cellText({ error: "#N/A" }), "");
   assert.equal(_test.cellText({ richText: [{ text: "a" }, { text: "b" }] }), "ab");
