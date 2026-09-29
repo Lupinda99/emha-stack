@@ -738,7 +738,7 @@
     if (!usersScript) {
       usersScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/users.js?v=20260928-d3";
+        s.src = "/users.js?v=20260929-n1";
         s.onload = () => resolve(!!window.settingsUsers);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);

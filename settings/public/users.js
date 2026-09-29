@@ -27,6 +27,9 @@
 .su-table tbody tr { cursor: pointer; }
 .su-table tbody tr:hover { background: var(--hover, color-mix(in srgb, var(--accent) 6%, transparent)); }
 .su-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.su-section .field-error:empty { display: none; }
+/* Anlegen: Knöpfe bleiben am unteren Panelrand sichtbar, auch wenn die Modulliste lang ist. */
+.su-create > .su-actions { position: sticky; bottom: calc(-1 * var(--space-4)); justify-content: flex-end; padding: var(--space-3) 0 var(--space-4); background: var(--surface-raised); border-top: 1px solid var(--border-default, var(--border)); }
 .su-section + .su-section { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border-default, var(--border)); }
 .su-section > h3 { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
 .su-toolbar .field { min-width: 0; }
@@ -469,13 +472,13 @@
           <div class="su-result"></div>
           ${
             isNew
-              ? `<form class="su-section su-create stack" novalidate>
+              ? `<form class="su-section su-create form-grid" data-form-layout="off" novalidate>
                   ${fieldHtml("su-f-name", "Name", "", 'autocomplete="off" required')}
                   ${fieldHtml("su-f-username", "Benutzername", "", 'class="mono" autocomplete="off" spellcheck="false" required')}
                   ${fieldHtml("su-f-email", "E-Mail", "", 'type="email" autocomplete="off" required')}
                   ${modulesHtml(null, false)}
                   <p class="hint">${state.data.mailConfigured === false ? "Nach dem Anlegen wird ein Einladungslink angezeigt (kein E-Mail-Konnektor)." : "Der neue Benutzer bekommt eine Einladung per E-Mail und legt darüber sein Passwort fest."}</p>
-                  <div class="su-actions"><button type="submit" class="btn btn-primary">Benutzer anlegen</button></div>
+                  <div class="su-actions"><button type="button" class="btn btn-secondary su-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Benutzer anlegen</button></div>
                 </form>`
               : `
                 ${readonly ? `<div class="callout">i ${user.internal ? "Internes Konto bzw. Dienstkonto – hier nur lesend." : "Superuser können nur von Superusern geändert werden."}</div>` : ""}
@@ -553,6 +556,7 @@
         const form = el.querySelector(".su-create");
         const nameIn = form.querySelector("#su-f-name");
         const userIn = form.querySelector("#su-f-username");
+        form.querySelector(".su-cancel").addEventListener("click", closePanel);
         let touched = false;
         userIn.addEventListener("input", () => (touched = userIn.value !== ""));
         nameIn.addEventListener("input", () => {

@@ -22,6 +22,39 @@
     ["nt-title-error", "nt-description-error", "nt-category-error", "nt-files-error", "form-error"].forEach((id) => setError(id, ""));
   }
 
+  // Anhänge: Drop-Zone aus tokens.css um das versteckte Dateifeld, darunter eine Zeile je Datei.
+  const dropZone = document.getElementById("nt-drop-zone");
+  const filesList = document.getElementById("nt-files-list");
+  const fmtSize = (n) => (n >= 1048576 ? (n / 1048576).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+  function renderFiles() {
+    filesList.textContent = "";
+    for (const f of Array.from(filesEl.files || [])) {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "file-queue-name";
+      name.textContent = f.name;
+      const size = document.createElement("span");
+      size.className = "file-queue-size";
+      size.textContent = fmtSize(f.size);
+      li.append(name, size);
+      filesList.appendChild(li);
+    }
+  }
+  filesEl.addEventListener("change", renderFiles);
+  dropZone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropZone.classList.add("drag-over");
+  });
+  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-over"));
+  dropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropZone.classList.remove("drag-over");
+    if (e.dataTransfer && e.dataTransfer.files.length) {
+      filesEl.files = e.dataTransfer.files;
+      renderFiles();
+    }
+  });
+
   let meta = null;
 
   async function loadMeta() {
