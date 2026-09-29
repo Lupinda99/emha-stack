@@ -99,7 +99,10 @@ function openDialog(html) {
     remove();
     if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
   };
-  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
+  let downOnBackdrop = false;
+  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
+  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) overlay.remove(); });
   overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); overlay.remove(); } });
   document.body.appendChild(overlay);
   const first = overlay.querySelector("input, select, textarea, button");

@@ -1855,6 +1855,30 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 .combo-opt.is-active { outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .combo-hint { font-size: var(--fs-xs); color: var(--muted); }
 
+/* Auswahlliste mit Suchfeld (shared/select-search.js, <select data-search> oder
+   data-search-selects am Container). Suchfeld oben, darunter die Optionen im Stil der
+   Vorschlagsliste; der gewählte Wert trägt ein Häkchen, nicht nur eine Farbe. */
+.select-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-base);
+  z-index: 1000;
+}
+.select-pop:not(.is-open) { display: none; }
+.select-pop-search { width: 100%; margin-bottom: 4px; }
+.select-pop-list { max-height: 280px; overflow-y: auto; }
+.select-pop-list .combo-opt[aria-selected="true"] { font-weight: 600; }
+.select-pop-list .combo-opt[aria-selected="true"]::after { content: "✓"; color: var(--accent); }
+.select-pop-list .combo-opt[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.select-pop-empty { padding: 0.5rem 0.65rem; color: var(--muted); }
+
 /* Einklappbare Karte (shared/fold.js): <section class="card" data-fold="…">.
    Kopf bleibt stehen, Knopf mit Chevron rechts; eingeklappt verschwindet die
    Trennlinie unter dem Kopf. Vorher nur in tickets, seit 2026-09-23 für alle. */

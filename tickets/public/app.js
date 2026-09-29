@@ -374,7 +374,11 @@ function openDialog(html) {
       opener.focus();
     }
   };
-  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+  // Schließen nur, wenn der Klick auch auf dem Hintergrund BEGANN — sonst schließt ein Markieren
+  // im Feld, das mit der Maus über den Rand hinausgeht, den ganzen Dialog.
+  let downOnBackdrop = false;
+  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
+  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) overlay.remove(); });
   // Notbehelf, solange/falls shared/dialog.js nicht geladen ist: wenigstens Escape. Sobald die
   // Falle steht, behandelt sie Escape im Capture-Lauf und dieser Zuhörer kommt nie zum Zug.
   overlay.addEventListener("keydown", (e) => {
@@ -1892,13 +1896,16 @@ async function openTicketDialog(existing, template, prefill) {
     <h2>${existing ? "Ticket bearbeiten" : "Ticket anlegen"}</h2>
     ${existing ? "" : `<p class="dialog-subtitle muted">Leistung für einen Kunden</p>`}
     ${sourceHint}
-    <form id="ticket-form" class="stack" novalidate>
+    <form id="ticket-form" class="stack" novalidate data-search-selects>
       ${field(`<label for="tf-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="tf-customer" required>${customerOptionsHtml(t.customerId)}</select>`)}
       ${field(`<label for="tf-title">Titel <span aria-hidden="true">*</span></label>`, `<input id="tf-title" required maxlength="200" value="${escapeHtml(t.title || "")}" placeholder="Kurz: worum geht es?">`)}
       ${field(`<label for="tf-description">Beschreibung</label>`, `<textarea id="tf-description" rows="4" maxlength="20000">${escapeHtml(t.description || "")}</textarea>`)}
-      ${existing ? "" : field(`<label for="tf-priority">Priorität</label>`, `<select id="tf-priority">${meta.priorities.map((pr) => `<option value="${pr}" ${(t.priority || "normal") === pr ? "selected" : ""}>${PRIORITY_LABELS[pr]}</option>`).join("")}</select>`)}
+      ${existing ? "" : `<div class="field-row">
+        ${field(`<label for="tf-priority">Priorität</label>`, `<select id="tf-priority">${meta.priorities.map((pr) => `<option value="${pr}" ${(t.priority || "normal") === pr ? "selected" : ""}>${PRIORITY_LABELS[pr]}</option>`).join("")}</select>`)}
+        ${field(`<label for="tf-assignee">Zuständig</label>`, `<select id="tf-assignee">${userOptionsHtml(t.assignee || me.username)}</select>`)}
+      </div>`}
       <details class="fold" id="tf-more"${extrasFilled ? " open" : ""}>
-        <summary>Erweitert <span class="fold-count">Kategorie, Vertrag, ${existing ? "" : "Zuständig, Gruppe, "}Melder, Fälligkeit${existing ? "" : ", Vorlage, Gerät"}</span></summary>
+        <summary>Erweitert <span class="fold-count">Kategorie, Vertrag, ${existing ? "" : "Gruppe, "}Melder, Fälligkeit${existing ? "" : ", Vorlage, Gerät"}</span></summary>
         <div class="fold-body stack">
           ${existing ? "" : field(`<label for="tf-template">Vorlage</label>`, `<select id="tf-template"><option value="">— keine —</option>${templatesCache.map((tp) => `<option value="${tp.id}" ${template && template.id === tp.id ? "selected" : ""}>${escapeHtml(tp.name)}</option>`).join("")}</select>`, `<span class="hint" id="tf-template-hint">Füllt leere Felder vor und bringt Tags und Checkliste mit.</span>`)}
           <div class="field-row">
@@ -1906,10 +1913,7 @@ async function openTicketDialog(existing, template, prefill) {
             ${field(`<label for="tf-contract">Vertrag</label>`, `<select id="tf-contract"><option value="">— automatisch (erster aktiver Vertrag) —</option></select>`)}
           </div>
           <div class="field-row">
-            ${existing ? "" : field(`<label for="tf-assignee">Zuständig</label>`, `<select id="tf-assignee">${userOptionsHtml(t.assignee || "")}</select>`)}
             ${existing || teamsCache.length === 0 ? "" : field(`<label for="tf-team">Gruppe</label>`, `<select id="tf-team">${teamOptionsHtml(t.teamId || "")}</select>`)}
-          </div>
-          <div class="field-row">
             ${field(`<label for="tf-due">Fälligkeitsdatum</label>`, `<input id="tf-due" type="date" value="${t.dueAt ? localIsoDay(new Date(t.dueAt)) : ""}">`)}
           </div>
           <div class="field-row">

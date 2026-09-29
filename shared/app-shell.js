@@ -52,11 +52,12 @@
   "use strict";
 
   // Gemeinsame Bausteine, die jede Seite braucht, ohne dass jede index.html sie einzeln einbinden
-  // muss: die gestaltete Vorschlagsliste für <input list> (shared/combobox.js) und die
-  // Handy-Hilfen (shared/mobile.js; tut oberhalb von 640px nichts) und die Glocke mit „Heute" und
-  // Posteingang (shared/bell.js; erscheint erst, wenn die Console-API antwortet).
+  // muss: die gestaltete Vorschlagsliste für <input list> (shared/combobox.js), die Suche in
+  // Auswahllisten mit data-search (shared/select-search.js), die Handy-Hilfen (shared/mobile.js;
+  // tut oberhalb von 640px nichts) und die Glocke mit „Heute" und Posteingang (shared/bell.js;
+  // erscheint erst, wenn die Console-API antwortet).
   (function loadCommon() {
-    ["/shared/combobox.js", "/shared/mobile.js", "/shared/bell.js"].forEach((src) => {
+    ["/shared/combobox.js", "/shared/select-search.js", "/shared/mobile.js", "/shared/bell.js"].forEach((src) => {
       if (document.querySelector('script[src^="' + src + '"]')) return;
       const s = document.createElement("script");
       s.src = src;

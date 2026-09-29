@@ -172,7 +172,10 @@ function openDialog(html, { wide = false } = {}) {
       close();
     }
   };
-  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
+  let downOnBackdrop = false;
+  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
+  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) close(); });
   document.addEventListener("keydown", onKey);
   document.body.appendChild(overlay);
   const first = overlay.querySelector("input, select, textarea, button");

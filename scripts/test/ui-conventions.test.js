@@ -57,6 +57,24 @@ test("keine Browser-Popups (alert/confirm/prompt) — stackDialog aus shared/dia
   assert.deepEqual(hits, [], "Statt alert/confirm/prompt: stackDialog.notice/warn/error, await stackDialog.confirm(), await stackDialog.prompt()");
 });
 
+// Ein Klick, der im Dialog beginnt und über dem Hintergrund endet (Text markieren und mit der Maus
+// über den Rand hinaus), meldet click mit target = Hintergrund. Schließen darf nur, wer auch den
+// mousedown auf dem Hintergrund gesehen hat.
+test("Dialog-Hintergrund schließt nur, wenn auch mousedown dort war (Markieren über den Rand)", () => {
+  const re = /addEventListener\("click",.*\.target === (\w+)\)/;
+  const hits = [];
+  for (const f of browserJs) {
+    const lines = codeLines(f);
+    for (const [n, line] of lines) {
+      const m = re.exec(line);
+      if (!m) continue;
+      const near = lines.slice(Math.max(0, n - 4), n).map(([, l]) => l).join("\n");
+      if (!near.includes('"mousedown"')) hits.push(`${rel(f)}:${n}: ${line.trim().slice(0, 100)}`);
+    }
+  }
+  assert.deepEqual(hits, [], "mousedown auf dem Hintergrund merken und im click-Zuhörer prüfen (Vorlage tickets/public/app.js openDialog)");
+});
+
 test("jede App-Seite lädt shared/dialog.js vor shared/app-shell.js", () => {
   const bad = [];
   for (const f of appPages) {

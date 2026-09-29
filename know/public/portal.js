@@ -201,7 +201,10 @@
       overlay.remove();
     };
     if (window.stackDialog) window.stackDialog.trap(overlay.querySelector(".dialog-card"), { onClose: close });
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+    // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
+    let downOnBackdrop = false;
+    overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
+    overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) close(); });
     overlay.querySelector("[data-cancel]").addEventListener("click", close);
     const form = overlay.querySelector("form");
     const err = overlay.querySelector(".form-error");

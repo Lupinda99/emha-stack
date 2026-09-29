@@ -985,7 +985,10 @@ function openDialog(html, options = {}) {
     }
   }
   if (!shared) overlay.addEventListener("keydown", ownKeydown);
-  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
+  let downOnBackdrop = false;
+  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
+  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) overlay.remove(); });
 
   // Die Aufrufer schließen mit overlay.remove() — deshalb hängt das Aufräumen genau daran und
   // nicht an einem eigenen close(), das niemand riefe.
