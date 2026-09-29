@@ -35,3 +35,9 @@ test("verstecktes Werteträgerfeld zwischen Beschriftung und Eingabe (Tag-Eingab
   const hidden = { tag: "input", id: "t", htmlFor: "", classes: [], containsIds: [], hiddenInput: true };
   assert.deepEqual(planFields([L("t-entry"), hidden, W(["t-entry"], ["taginput"]), { tag: "datalist", id: "o", htmlFor: "", classes: [], containsIds: [] }]), [[0, 3]]);
 });
+
+test("Beschriftung, die ihr Feld umschließt, ist selbst ein Feld; Ankreuzfelder nicht", () => {
+  const WL = (classes = []) => ({ tag: "label", id: "", htmlFor: "", classes, containsIds: [], wrapsControl: true });
+  assert.deepEqual(planFields([WL(), P(["hint"]), WL(), I("x")]), [[0, 1], [2, 2]]);
+  assert.deepEqual(planFields([WL(["check"]), WL(["switch-line"])]), []);
+});

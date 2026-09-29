@@ -242,6 +242,9 @@ function openProtocolDialog(t, onSaved) {
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Verwerfen</button><button type="submit" class="btn btn-primary">Protokoll speichern</button></div>
     </form>
   `);
+  // is-wide bleibt hier bewusst (anders als die übrigen Dialoge): nur 3 echte .field (Datum,
+  // Ergebnis, Unterzeichner) unter dem form-grid-Schwellwert von 5, aber Checklisten und
+  // Unterschriftsfeld brauchen trotzdem Breite.
   overlay.querySelector(".dialog-card").classList.add("is-wide", "prot-dialog");
 
   // Vorauswahl: alles vom Arbeitsdatum; Material ohne Datum gehört zu keinem anderen Tag und zählt

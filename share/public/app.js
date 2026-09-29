@@ -182,53 +182,61 @@ function renderCreatePanel() {
   const isSend = createKind === "send";
   return `
     <div id="create-panel" role="tabpanel">
-      <label for="opt-title" class="label">${isSend ? "Titel (optional)" : "Titel der Anfrage"}</label>
-      <input type="text" id="opt-title" placeholder="${isSend ? "z. B. Rechnung September" : "z. B. Bitte Logs hochladen"}">
-      <label for="opt-message" class="label">Nachricht ${isSend ? "an den Empfänger" : "an den Absender"} <span class="muted">(optional)</span></label>
-      <input type="text" id="opt-message" placeholder="wird auf der Seite angezeigt">
-      <div class="opt-row">
-        <div>
-          <label for="opt-ttl" class="label">Ablauf</label>
-          <select id="opt-ttl">
-            <option value="1h">1 Stunde</option>
-            <option value="24h" selected>24 Stunden</option>
-            <option value="7d">7 Tage</option>
-            <option value="30d">30 Tage</option>
-          </select>
+      <form id="create-options-form" class="form-grid" novalidate>
+        <div class="field">
+          <label for="opt-title" class="label">${isSend ? "Titel (optional)" : "Titel der Anfrage"}</label>
+          <input type="text" id="opt-title" placeholder="${isSend ? "z. B. Rechnung September" : "z. B. Bitte Logs hochladen"}">
         </div>
+        <div class="field">
+          <label for="opt-message" class="label">Nachricht ${isSend ? "an den Empfänger" : "an den Absender"} <span class="muted">(optional)</span></label>
+          <input type="text" id="opt-message" placeholder="wird auf der Seite angezeigt">
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="opt-ttl" class="label">Ablauf</label>
+            <select id="opt-ttl">
+              <option value="1h">1 Stunde</option>
+              <option value="24h" selected>24 Stunden</option>
+              <option value="7d">7 Tage</option>
+              <option value="30d">30 Tage</option>
+            </select>
+          </div>
+          ${
+            isSend
+              ? `<div class="field">
+                  <label for="opt-max-downloads" class="label">Max. Downloads <span class="muted">(optional)</span></label>
+                  <input type="number" id="opt-max-downloads" min="1" placeholder="unbegrenzt">
+                </div>`
+              : `<div class="field">
+                  <label for="opt-max-files" class="label">Max. Dateien</label>
+                  <input type="number" id="opt-max-files" min="1" placeholder="unbegrenzt">
+                </div>`
+          }
+        </div>
+        <div class="field">
+          <label for="opt-password" class="label">Passwortschutz <span class="muted">(optional)</span></label>
+          ${passwordFieldHtml("opt-password", "Ohne Passwort leer lassen")}
+        </div>
+        <p class="label mt-4">Zuordnung <span class="muted">(optional)</span></p>
+        <div class="field-row">
+          <div class="field">
+            <label for="opt-customer" class="label">Kunde</label>
+            <input type="text" id="opt-customer" list="opt-customer-datalist" placeholder="Kunde suchen…" value="${escapeHtml(prefill.customerName)}">
+            <datalist id="opt-customer-datalist"></datalist>
+          </div>
+          <div class="field">
+            <label for="opt-ticket-number" class="label">Ticketnummer</label>
+            <input type="text" id="opt-ticket-number" maxlength="20" placeholder="z. B. 1023" value="${escapeHtml(prefill.ticketNumber)}">
+          </div>
+        </div>
+        <!-- Die Ticket-URL setzt nur der Sprung aus tickets („Datei sicher teilen“); von Hand reicht die Nummer. -->
+        <input type="hidden" id="opt-ticket-url" value="${escapeHtml(prefill.ticketUrl)}">
         ${
-          isSend
-            ? `<div>
-                <label for="opt-max-downloads" class="label">Max. Downloads <span class="muted">(optional)</span></label>
-                <input type="number" id="opt-max-downloads" min="1" placeholder="unbegrenzt">
-              </div>`
-            : `<div>
-                <label for="opt-max-files" class="label">Max. Dateien</label>
-                <input type="number" id="opt-max-files" min="1" placeholder="unbegrenzt">
-              </div>`
+          me.smtpConfigured
+            ? `<label class="checkbox-row-single"><input type="checkbox" id="opt-notify-download"> Per E-Mail benachrichtigen${isSend ? ", wenn heruntergeladen wird" : ", wenn eine Datei eingeht"}</label>`
+            : ""
         }
-      </div>
-      <label for="opt-password" class="label">Passwortschutz <span class="muted">(optional)</span></label>
-      ${passwordFieldHtml("opt-password", "Ohne Passwort leer lassen")}
-      <p class="label mt-4">Zuordnung <span class="muted">(optional)</span></p>
-      <div class="opt-row">
-        <div>
-          <label for="opt-customer" class="label">Kunde</label>
-          <input type="text" id="opt-customer" list="opt-customer-datalist" placeholder="Kunde suchen…" value="${escapeHtml(prefill.customerName)}">
-          <datalist id="opt-customer-datalist"></datalist>
-        </div>
-        <div>
-          <label for="opt-ticket-number" class="label">Ticketnummer</label>
-          <input type="text" id="opt-ticket-number" maxlength="20" placeholder="z. B. 1023" value="${escapeHtml(prefill.ticketNumber)}">
-        </div>
-      </div>
-      <!-- Die Ticket-URL setzt nur der Sprung aus tickets („Datei sicher teilen“); von Hand reicht die Nummer. -->
-      <input type="hidden" id="opt-ticket-url" value="${escapeHtml(prefill.ticketUrl)}">
-      ${
-        me.smtpConfigured
-          ? `<label class="checkbox-row-single"><input type="checkbox" id="opt-notify-download"> Per E-Mail benachrichtigen${isSend ? ", wenn heruntergeladen wird" : ", wenn eine Datei eingeht"}</label>`
-          : ""
-      }
+      </form>
       <button type="button" class="btn btn-primary mt-4 w-full" id="create-share-btn" data-perm="share.anlegen">${isSend ? "Freigabe erstellen" : "Anfrage erstellen"}</button>
       <div id="create-result"></div>
       ${
@@ -518,6 +526,8 @@ function guardDisabledDropZone() {
 
 function wireCreateForm() {
   guardDisabledDropZone();
+  // Die Optionen stehen seit dem Formular-Raster in einem <form>: Enter darf die Seite nie neu laden.
+  document.getElementById("create-options-form")?.addEventListener("submit", (e) => e.preventDefault());
   document.getElementById("create-share-btn").addEventListener("click", async () => {
     const btn = document.getElementById("create-share-btn");
     const resultEl = document.getElementById("create-result");

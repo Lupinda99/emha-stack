@@ -37,15 +37,10 @@
 .format-badge { margin: 0; }
 .lib-meta { font-size: var(--fs-xs); margin-top: 1px; }
 
-#speak-form label {
-  display: block;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  margin: var(--space-3) 0 5px;
-}
-#speak-form select,
-#speak-form textarea { width: 100%; }
-/* Regler kommen zentral aus tokens.css („Range-Regler"). */
+/* Beschriftung/Breite kommen seit dem Formular-Raster (2026-09-29) aus .field in
+   shared/tokens.css: shared/form-layout.js fasst die nackten <label>+Feld-Folgen hier zu .field
+   zusammen und setzt bei fünf oder mehr Feldern .form-grid. Regler kommen zentral aus tokens.css
+   („Range-Regler"). */
 #speak-form .btn { margin-top: var(--space-4); }
 
 #speak-result { margin-top: var(--space-4); }
@@ -148,8 +143,7 @@
 .preset-hint { margin: var(--space-1) 0 0; font-size: var(--fs-xs); }
 
 /* --- Feiertage --------------------------------------------------------------- */
-#holiday-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
-#holiday-form select, #holiday-form input { width: 100%; }
+/* Beschriftung/Breite kommen aus .field (Formular-Raster, siehe #speak-form oben). */
 #holiday-form .btn { margin-top: var(--space-4); }
 #holiday-preview { margin: var(--space-1) 0 0; font-size: var(--fs-sm); }
 .holiday-items { margin-top: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
@@ -187,8 +181,7 @@ details.fold label { display: block; font-size: var(--fs-sm); font-weight: var(-
 details.fold select, details.fold input { width: 100%; }
 
 /* --- Zweisprachig -------------------------------------------------------------- */
-#bilingual-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
-#bilingual-form select, #bilingual-form input, #bilingual-form textarea { width: 100%; }
+/* Beschriftung/Breite kommen aus .field (Formular-Raster, siehe #speak-form oben). */
 #bilingual-form .btn { margin-top: var(--space-4); }
 
 /* --- Aussprache-Wörterbuch, Musikbett-Bibliothek (nur über "Mehr" erreichbar) - */

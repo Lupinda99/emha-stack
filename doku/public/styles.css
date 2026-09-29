@@ -137,23 +137,16 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .dialog-card form > .field-group { margin-top: var(--space-5); }
 .dialog-card .field-group + .field-error { margin-top: var(--space-3); }
 
-/* Das Raster der Eingabefelder in der IT-Dokumentation. align-items:start,
-   weil eine höhere Zelle sonst alle anderen ihrer Rasterzeile mitzieht und
-   unter deren Feldern sichtbar Luft stehen bliebe. */
+/* Reines Anzeigeraster für Karten und Werte, die kein Formular sind (Benutzer-/Gerätedetails im
+   Dialog, Import-Auswahlkarten) — Eingabeformulare mit fünf oder mehr Feldern nutzen das
+   gemeinsame .form-grid (shared/tokens.css), seit 2026-09-29 auch die Netzwerk-Stammdaten
+   (network-overview-form). align-items:start, weil eine höhere Zelle sonst alle anderen ihrer
+   Rasterzeile mitzieht und unter deren Feldern sichtbar Luft stehen bliebe. */
 .field-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: var(--space-4);
   align-items: start;
-}
-.field-grid .field input { width: 100%; }
-.field-grid .field input.mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
-.field-grid .actions {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
 }
 #network-overview-form > .actions {
   display: flex;

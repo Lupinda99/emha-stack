@@ -2552,8 +2552,9 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
         <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Anlegen"}</button>
       </div>
     </form>
-  `,
-    { wide: true }
+  `
+    // kein { wide: true } mehr: die acht Felder lösen form.form-grid selbst aus (shared/form-layout.js),
+    // das Dialoge bis 960px breit macht — is-wide (640px) würde das wieder einfangen.
   );
   overlay.querySelector("#sd-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#sd-interval").addEventListener("change", (e) => {

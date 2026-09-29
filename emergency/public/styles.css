@@ -44,8 +44,9 @@
 .scenario-card .dont-do li { color: var(--text); }
 
 /* Breitere Dialoge für die Detailformulare (System, Szenario) — ein Textbereich mit fünf
-   Wiederanlaufschritten braucht mehr als 460px. */
-.dialog-card.is-wide { max-width: 680px; }
+   Wiederanlaufschritten braucht mehr als 460px. Formulare im Raster (.form-grid) werden von
+   shared/tokens.css selbst bis 960px breit; dieser Wert weicht dort, damit er nicht kappt. */
+.dialog-card.is-wide:not(:has(form.form-grid)) { max-width: 680px; }
 
 /* Reihenfolge-Schaltflächen bleiben nebeneinander, auch in schmalen Zellen. */
 .row-actions { display: inline-flex; gap: 2px; white-space: nowrap; }

@@ -2549,6 +2549,8 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+/* Seitenpanel mit Formular im Raster (shared/form-layout.js): breit genug für zwei, drei Spalten. */
+.sidepanel:has(form.form-grid) { width: min(760px, 100vw); }
 @media (max-width: 640px) { .sidepanel { width: 100vw; } }
 @media (prefers-reduced-motion: no-preference) {
   .sidepanel { animation: sidepanel-in var(--dur-2) var(--ease-out); }

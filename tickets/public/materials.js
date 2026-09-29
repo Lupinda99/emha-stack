@@ -171,7 +171,6 @@ async function openMaterialDialog({ ticketId, ticketLabel: label = "", entry = n
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">${entry ? "Abbrechen" : "Verwerfen"}</button><button type="submit" class="btn btn-primary">${entry ? "Speichern" : "Hinzufügen"}</button></div>
     </form>
   `);
-  overlay.querySelector(".dialog-card").classList.add("is-wide");
   if (!entry) overlay.querySelector("#matd-name").focus();
 
   // Vorschläge live nachladen und bei exaktem Namenstreffer Artikelnummer/Einheit/Preis vorbelegen

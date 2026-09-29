@@ -356,7 +356,7 @@
     }).join("");
     view.innerHTML =
       '<form class="form-sections" id="company-form" novalidate>' +
-      '<section class="card stack"><h2>Firma</h2>' +
+      '<section class="card stack form-grid"><h2>Firma</h2>' +
       textField("name", "Firmenname", c.name, { required: true, autocomplete: "organization" }) +
       '<div class="field-row">' + textField("street", "Straße und Hausnummer", c.street, { autocomplete: "street-address" }) + "</div>" +
       '<div class="field-row">' + textField("zip", "PLZ", c.zip, { autocomplete: "postal-code", inputmode: "numeric" }) + textField("city", "Ort", c.city, { autocomplete: "address-level2" }) + textField("country", "Land", c.country, { autocomplete: "country-name" }) + "</div>" +
@@ -532,7 +532,7 @@
       '<p class="muted small">Ein zentrales Postfach für den ganzen Stack. Apps mit eigenem SMTP in der Umgebung (z. B. TICKETS_SMTP_*) nutzen weiterhin ihren eigenen Versand.</p>' +
       "</section>" +
       // SMTP / IMAP
-      '<section class="card stack" data-kind="smtp"' + (kind === "smtp" ? "" : " hidden") + "><h2>Ausgang (SMTP)</h2>" +
+      '<section class="card stack form-grid" data-kind="smtp"' + (kind === "smtp" ? "" : " hidden") + "><h2>Ausgang (SMTP)</h2>" +
       '<div class="field-row">' + textField("smtp.host", "Server", s.host, { placeholder: "smtp.firma.de" }) + textField("smtp.port", "Port", s.port, { inputmode: "numeric", placeholder: "587" }) + "</div>" +
       '<div class="field"><label for="f-smtp-security">Verschlüsselung</label><select id="f-smtp-security" name="smtp.security">' +
       secOpt("tls", "SSL/TLS (Port 465)") + secOpt("starttls", "STARTTLS (Port 587)") + secOpt("none", "keine") + "</select></div>" +
@@ -543,7 +543,7 @@
       "</section>" +
       '<section class="card stack" data-kind="smtp"' + (kind === "smtp" ? "" : " hidden") + "><h2>Eingang (IMAP, optional)</h2>" +
       '<label class="check"><input type="checkbox" name="imap.enabled"' + (i.enabled ? " checked" : "") + "> Eingang über IMAP abrufen</label>" +
-      '<div class="stack imap-fields"' + (i.enabled ? "" : " hidden") + ">" +
+      '<div class="stack imap-fields form-grid"' + (i.enabled ? "" : " hidden") + ">" +
       '<div class="field-row">' + textField("imap.host", "Server", i.host, { placeholder: "imap.firma.de" }) + textField("imap.port", "Port", i.port, { inputmode: "numeric", placeholder: "993" }) + "</div>" +
       '<div class="field"><label for="f-imap-security">Verschlüsselung</label><select id="f-imap-security" name="imap.security">' +
       imapOpt("tls", "SSL/TLS (Port 993)") + imapOpt("starttls", "STARTTLS (Port 143)") + imapOpt("none", "keine") + "</select></div>" +
@@ -553,7 +553,7 @@
       secretField("imap.password", "Passwort", i.password && i.password.set, "imap.clearPassword") +
       "</div></section>" +
       // Microsoft 365
-      '<section class="card stack" data-kind="m365"' + (kind === "m365" ? "" : " hidden") + "><h2>Microsoft 365</h2>" +
+      '<section class="card stack form-grid" data-kind="m365"' + (kind === "m365" ? "" : " hidden") + "><h2>Microsoft 365</h2>" +
       M365_GUIDE +
       '<div class="field-row">' + textField("m365.tenantId", "Verzeichnis-ID (Mandant)", m.tenantId, { placeholder: "GUID oder firma.onmicrosoft.com" }) + textField("m365.clientId", "Anwendungs-ID (Client)", m.clientId, { placeholder: "GUID" }) + "</div>" +
       secretField("m365.clientSecret", "Geheimer Clientschlüssel", m.clientSecret && m.clientSecret.set, "m365.clearSecret") +
@@ -799,7 +799,7 @@
     if (!m365Script) {
       m365Script = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/m365.js?v=20260926-1";
+        s.src = "/m365.js?v=20260929-fg1";
         s.onload = () => resolve(!!window.settingsM365);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);

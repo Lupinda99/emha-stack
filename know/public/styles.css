@@ -298,7 +298,10 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 .load-more-btn { align-self: center; margin-top: var(--space-1); }
 
 /* --- Eintrag ansehen ------------------------------------------------------ */
-.detail-card { max-width: 700px; padding: var(--space-6); }
+/* 700px passt für die Lesefassung (Markdown-Text); der Bearbeiten-Dialog trägt ein Formular im
+   Raster (.form-grid) und weicht dafür auf die geteilte 960px-Breite (shared/tokens.css). */
+.detail-card:not(:has(form.form-grid)) { max-width: 700px; }
+.detail-card { padding: var(--space-6); }
 .detail-card h2 { margin-top: 0; }
 .detail-card ol { padding-left: 1.3rem; }
 .detail-card .meta { color: var(--muted); font-size: var(--fs-sm); margin-top: var(--space-1); }

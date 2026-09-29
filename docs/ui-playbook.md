@@ -163,15 +163,20 @@ stackDialog.notice("3 Datensätze übernommen.");
 ## 4. Formularfelder
 
 - Immer `.field` (Beschriftung, Feld, `.hint`, `.field-error`). Mehrere nebeneinander: `.field-row`.
-- **Keine schmalen, langen Listen** (seit 2026-09-29). Ein Dialogformular mit fünf oder mehr
-  Feldern steht von selbst im Raster: `shared/form-layout.js` gibt ihm `.form-grid`, der Dialog
-  wird breit (bis 960 px), Felder stehen nebeneinander, Textbereiche/Tags/Tabellen/Gruppen über
-  die volle Breite, `.field-row` löst sich im Raster auf. Nackte `<label for>`+Feld-Folgen fasst
-  das Skript dafür zu `.field` zusammen — neuer Code schreibt trotzdem `.field`. Abschalten nur
-  begründet: `<form data-form-layout="off">`. Auf einer Seite: `<form class="form-grid">` selbst
-  setzen; lange Seitenformulare in Bereiche (`section.card`) gliedern und mit
-  `<form class="form-sections">` nebeneinanderstellen. Keine app-eigene Dialogbreite
-  (`style.maxWidth`, `.edit-panel` o. Ä.), kein eigenes Overlay — `.overlay > .dialog-card`.
+- **Keine schmalen, langen Listen — breite Formulare im Raster sind Standard überall** (seit
+  2026-09-29): Dialoge, Seitenpanels und Seitenformulare. Jedes `<form>` mit fünf oder mehr
+  Feldern steht von selbst im Raster: `shared/form-layout.js` gibt ihm `.form-grid`, Dialoge werden
+  bis 960 px breit, `.sidepanel` bis 760 px, Felder stehen nebeneinander (je mindestens 240 px,
+  in schmalen Spalten und auf dem Handy eine Spalte), Textbereiche/Tags/Tabellen/Gruppen über die
+  volle Breite, `.field-row` löst sich im Raster auf. Nackte `<label for>`+Feld-Folgen und
+  `<label>Text <input></label>` fasst das Skript zu `.field` zusammen — neuer Code schreibt
+  trotzdem `.field`. Außerhalb von Dialogen zählen nur Felder direkt im Formular, in `.field-row`
+  oder `<fieldset>`; wer sein Formular in eigene Bereiche gliedert (`section.card`,
+  `<form class="form-sections">`), setzt `.form-grid` an die Bereiche selbst. Such-, Filter- und
+  Werkzeugleisten (`role="search"`, `.toolbar`, `.filter-bar`, `.inline-form`) bleiben einzeilig.
+  Abschalten nur begründet: `<form data-form-layout="off">`. Keine app-eigene Formular- oder
+  Dialogbreite (`max-width` an Formularen, `style.maxWidth`, `.edit-panel` o. Ä.), kein eigenes
+  Overlay — `.overlay > .dialog-card`.
 - Der Fokusrahmen liegt direkt am Feld; Hinweise halten Abstand. Keine app-eigenen `margin`-Regeln,
   die das wieder zusammenziehen.
 - Passwort-/Zugangsfelder: maskiert, Auge zum Aufdecken, Kopieren-Knopf.

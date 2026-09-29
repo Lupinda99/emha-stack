@@ -44,7 +44,7 @@
         (cfg.configured ? '<span class="badge badge-ok">✓ Eingerichtet</span>' : '<span class="badge">– Nicht eingerichtet</span>') +
         "</div>" +
         '<p class="muted small">Eine mandantenfähige App in deinem eigenen Microsoft-Tenant (Entra ID → App-Registrierungen, „Konten in einem beliebigen Organisationsverzeichnis“). Die Kunden stimmen ihr einmal zu; Kundenpasswörter werden nie gebraucht. Anleitung: Handbuch → Einstellungen, Abschnitt Microsoft 365.</p>' +
-        '<form id="m365-app-form" class="stack" novalidate>' +
+        '<form id="m365-app-form" class="stack form-grid" novalidate>' +
         '<div class="field-row">' +
         '<div class="field"><label for="f-m365-client">Anwendungs-ID (Client-ID)</label><input id="f-m365-client" name="clientId" class="mono" spellcheck="false" autocomplete="off" value="' + esc(cfg.clientId) + '" placeholder="11111111-2222-3333-4444-555555555555"></div>' +
         '<div class="field"><label for="f-m365-home">Verzeichnis-ID deines Tenants</label><input id="f-m365-home" name="homeTenantId" class="mono" spellcheck="false" autocomplete="off" value="' + esc(cfg.homeTenantId) + '"><span class="hint">Nur für „Anmeldung testen“.</span></div>' +

@@ -2864,7 +2864,7 @@ async function openEditDeviceDialog(device, rack) {
       <input id="rn-position" name="position_u" type="number" min="1" max="${rack.height_u}" required value="${
     device.position_u
   }">
-      <div id="rn-ports-fieldset">
+      <fieldset id="rn-ports-fieldset" class="fieldset-plain">
         <label for="rn-ports">Anzahl Ports (RJ45)</label>
         <input id="rn-ports" name="port_count" type="number" min="0" max="96" required value="${device.port_count}">
         <label for="rn-sfp">Anzahl SFP/SFP+ Ports</label>
@@ -2874,7 +2874,7 @@ async function openEditDeviceDialog(device, rack) {
           <label for="rn-poe">PoE</label>
         </div>
         <div class="hint">Werden Ports weniger, fallen die obersten Nummern weg — hat einer davon eine Verbindung, lehnt der Server die Änderung ab und nennt die Ports.</div>
-      </div>
+      </fieldset>
       ${
         inventoryItems
           ? `<label for="rn-inventory">Inventargerät <span class="muted">(optional)</span></label>
@@ -3416,7 +3416,7 @@ function openAddDeviceDialog(rack, devices, templates) {
       <select id="d-type" name="type">${typeOptions("switch")}</select>
       <label for="d-height">Höhe (HE)</label>
       <input id="d-height" name="height_u" type="number" min="1" max="${rack.height_u}" value="1" required>
-      <div id="d-ports-fieldset">
+      <fieldset id="d-ports-fieldset" class="fieldset-plain">
         <label for="d-ports">Anzahl Ports (RJ45)</label>
         <input id="d-ports" name="port_count" type="number" min="0" max="96" value="24" required>
         <label for="d-sfp">Anzahl SFP/SFP+ Ports</label>
@@ -3425,7 +3425,7 @@ function openAddDeviceDialog(rack, devices, templates) {
           <input id="d-poe" name="poe" type="checkbox">
           <label for="d-poe">PoE</label>
         </div>
-      </div>
+      </fieldset>
       <label for="d-position">Position (HE, von oben gezählt)</label>
       <input id="d-position" name="position_u" type="number" min="1" max="${rack.height_u}" required>
       <div class="hint">Vorschlag: erster freier Platz wird automatisch vorbelegt.</div>
@@ -3560,7 +3560,7 @@ async function renderTemplates() {
         <select id="t-type" name="type">${typeOptions("switch")}</select>
         <label for="t-height">Höhe (HE)</label>
         <input id="t-height" name="height_u" type="number" min="1" max="20" value="1" required>
-        <div id="t-ports-fieldset">
+        <fieldset id="t-ports-fieldset" class="fieldset-plain">
           <label for="t-ports">Anzahl Ports (RJ45)</label>
           <input id="t-ports" name="port_count" type="number" min="0" max="96" value="48" required>
           <label for="t-sfp">Anzahl SFP/SFP+ Ports</label>
@@ -3569,7 +3569,7 @@ async function renderTemplates() {
             <input id="t-poe" name="poe" type="checkbox">
             <label for="t-poe">PoE</label>
           </div>
-        </div>
+        </fieldset>
         <div id="t-error" class="field-error"></div>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="t-cancel">Abbrechen</button>
@@ -4970,7 +4970,7 @@ function drawNetworkOverviewForm(container, locationId, overview) {
         (g) => `
         <fieldset class="field-group">
           <legend>${escapeHtml(g.label)}</legend>
-          <div class="field-grid">
+          <div class="form-grid">
             ${NETWORK_OVERVIEW_LAYOUT.filter((f) => f.group === g.key)
               .map(
                 (f) => `
@@ -10340,12 +10340,12 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
       </p>
 
       <form id="enroll-form">
-        <div class="field-group">
+        <div class="field">
           <label for="enroll-name">Bezeichnung</label>
           <input id="enroll-name" type="text" value="Standard" maxlength="120" required>
         </div>
 
-        <div class="field-group">
+        <div class="field">
           <label for="enroll-location">Standort</label>
           <select id="enroll-location">
             <option value="">— kein bestimmter Standort —</option>
@@ -10353,20 +10353,20 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
           </select>
         </div>
 
-        <div class="field-group">
+        <div class="field">
           <label for="enroll-days">Gültig für (Tage)</label>
           <input id="enroll-days" type="number" min="1" max="90" value="30" required>
-          <span class="field-hint">Pflicht, 1 bis 90 Tage. Unbefristete Token gibt es nicht mehr — der Token liegt im Klartext im Installationspaket.</span>
+          <span class="hint">Pflicht, 1 bis 90 Tage. Unbefristete Token gibt es nicht mehr — der Token liegt im Klartext im Installationspaket.</span>
         </div>
 
-        <div class="field-group">
+        <div class="field">
           <label for="enroll-max">Höchstens so viele Installationen</label>
           <input id="enroll-max" type="number" min="1" max="10000" placeholder="unbegrenzt">
         </div>
 
-        <div class="field-group">
+        <div class="field is-full">
           <label class="check"><input type="checkbox" id="enroll-auto"> Neue Agenten sofort aktivieren (ohne Freigabe)</label>
-          <span class="field-hint">Standard: aus. Dann meldet ein neuer Agent zwar schon, bekommt aber erst nach der Freigabe
+          <span class="hint">Standard: aus. Dann meldet ein neuer Agent zwar schon, bekommt aber erst nach der Freigabe
             (einzeln oder gesammelt unter RMM › Agent-Lebenszyklus) Befehle, Onboarding-Jobs und geheime Parameter.
             Sofort aktivieren nur für einen geplanten Rollout, bei dem der Token nicht aus der Hand gegeben wird.</span>
         </div>
