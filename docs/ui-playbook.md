@@ -163,10 +163,28 @@ stackDialog.notice("3 Datensätze übernommen.");
 ## 4. Formularfelder
 
 - Immer `.field` (Beschriftung, Feld, `.hint`, `.field-error`). Mehrere nebeneinander: `.field-row`.
+- **Keine schmalen, langen Listen** (seit 2026-09-29). Ein Dialogformular mit fünf oder mehr
+  Feldern steht von selbst im Raster: `shared/form-layout.js` gibt ihm `.form-grid`, der Dialog
+  wird breit (bis 960 px), Felder stehen nebeneinander, Textbereiche/Tags/Tabellen/Gruppen über
+  die volle Breite, `.field-row` löst sich im Raster auf. Nackte `<label for>`+Feld-Folgen fasst
+  das Skript dafür zu `.field` zusammen — neuer Code schreibt trotzdem `.field`. Abschalten nur
+  begründet: `<form data-form-layout="off">`. Auf einer Seite: `<form class="form-grid">` selbst
+  setzen; lange Seitenformulare in Bereiche (`section.card`) gliedern und mit
+  `<form class="form-sections">` nebeneinanderstellen. Keine app-eigene Dialogbreite
+  (`style.maxWidth`, `.edit-panel` o. Ä.), kein eigenes Overlay — `.overlay > .dialog-card`.
 - Der Fokusrahmen liegt direkt am Feld; Hinweise halten Abstand. Keine app-eigenen `margin`-Regeln,
   die das wieder zusammenziehen.
 - Passwort-/Zugangsfelder: maskiert, Auge zum Aufdecken, Kopieren-Knopf.
 - Validierung ist ein eigener, ablehnender Schritt vor dem Speichern.
+
+## 4a. Scrollposition (seit 2026-09-29)
+
+Nach einem Klick in einer Liste springt nichts nach oben. `shared/scroll-memory.js` (lädt die
+Shell) hält beim Neuaufbau einer Ansicht die Seitenhöhe, bis der Inhalt steht (kein Ladezustand
+mehr); Zurück/Vorwärts stellt die gemerkte Position her, eine neue Adresse in derselben Ansicht
+(`#/kunden/1/geraete/5` → `/7`, anderer Filter) hält sie, eine andere Ansicht beginnt oben. Apps
+scrollen nicht selbst nach oben und bauen keine eigene Fassung; wer das Ende des Aufbaus genau
+kennt, darf `window.stackScroll.settled()` rufen.
 
 ## 5. Status und Ausrichtung
 

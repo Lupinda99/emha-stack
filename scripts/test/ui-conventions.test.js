@@ -437,7 +437,7 @@ const COLOR_ALLOWLIST = {
   "dashboard/dashboard.css": 1, // Abdunklung hinter dem Dialog (Übergabe d3-dashboard)
   "doku/public/styles.css": 18, // Rest: --type-*-Kennfarben (bewusst themenunabhängig), .dev-group-Schatten, Druck-Marken-Reset (#fff/#111/#444/#999, muss die Werte selbst definieren) und .terminal-screen (feste Konsolenfarbe)
   "emergency/public/styles.css": 13, // komplett der Druck-Marken-Reset (@media print: --bg/--card/--text/--muted/--border/--danger/--ok/--warn/--accent/--accent-solid auf #fff/#000, dazu html/body und .data-table-Rand) — analog doku
-  "go/public/styles.css": 4,
+  "go/public/styles.css": 3,
   "pass/public/styles.css": 1, // @media print: 1px dashed #999, wie shared/tokens.css eigener Druck-Block
   "runbooks/public/styles.css": 6,
   "settings/public/styles.css": 1,

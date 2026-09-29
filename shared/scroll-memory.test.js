@@ -1,15 +1,19 @@
+// Regeln der Scrollposition (shared/scroll-memory.js) — übernommen aus doku/scroll-memory.test.js,
+// seit 2026-09-29 für alle Apps.
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { viewKey, scrollPlan } = require("./public/scroll-memory");
+const { viewKey, scrollPlan } = require("./scroll-memory.js");
 
-test("viewKey: Kunde + Reiter, sonst zwei Segmente", () => {
+test("viewKey: Kunde + Reiter, sonst zwei Segmente, Hash-Abfrage zählt nicht", () => {
   assert.equal(viewKey("#/kunden/1/geraete/5"), viewKey("#/kunden/1/geraete/7?filter=agent"));
   assert.notEqual(viewKey("#/kunden/1/geraete/5"), viewKey("#/kunden/2/geraete/5"));
   assert.notEqual(viewKey("#/kunden/1"), viewKey("#/kunden/1/geraete"));
   assert.equal(viewKey("#/kunden/1/it-doku?tab=netzwerk"), viewKey("#/kunden/1/it-doku?tab=zugaenge"));
   assert.equal(viewKey("#/rmm/gruppen/3"), viewKey("#/rmm/gruppen"));
   assert.notEqual(viewKey("#/rmm/gruppen"), viewKey("#/rmm/jobs"));
+  assert.equal(viewKey("#/runs?status=offen"), viewKey("#/runs?status=erledigt"));
+  assert.notEqual(viewKey("#/runs"), viewKey("#/runs/5"));
 });
 
 test("scrollPlan: Zurück stellt her, dieselbe Ansicht hält, sonst oben", () => {

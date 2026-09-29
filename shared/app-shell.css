@@ -488,6 +488,13 @@
   color: var(--text-primary);
 }
 .shell-palette-input:focus { outline: none; }
+/* Fokusring als Innenschatten des Kopfs. Der Kopf trägt oben denselben Radius wie die Palette
+   (abzüglich ihres 1px-Rands): sonst schnitt deren overflow:hidden den Ring an den runden Ecken
+   ab (Live-Screenshot 2026-09-29, „blauer Rahmen an den Rändern abgeschnitten"). */
+.shell-palette-head {
+  border-top-left-radius: calc(var(--radius-lg) - 1px);
+  border-top-right-radius: calc(var(--radius-lg) - 1px);
+}
 .shell-palette-head:focus-within { box-shadow: inset 0 0 0 2px var(--focus-ring); }
 
 .shell-palette-scope {

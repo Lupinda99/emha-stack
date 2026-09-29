@@ -42,8 +42,10 @@ function loadingTextHtml(label) {
 // api() throws on) lands on a real error state with a retry action instead of leaving the view
 // stuck on its loading skeleton forever with a silent unhandled rejection in the console.
 function dispatchRoute(result) {
-  // Scrollposition (scroll-memory.js): erst anwenden, wenn die Ansicht steht.
-  Promise.resolve(result).then(applyRouteScroll, applyRouteScroll);
+  // Scrollposition (shared/scroll-memory.js): Ansicht steht → gehaltene Position sofort setzen,
+  // statt auf die Ruhepause zu warten.
+  const settled = () => window.stackScroll && window.stackScroll.settled();
+  Promise.resolve(result).then(settled, settled);
   if (result && typeof result.catch === "function") {
     result.catch((err) => {
       console.error("View konnte nicht geladen werden", err);
@@ -812,48 +814,10 @@ window.opsAssistantAllowedActions = [
   { method: "POST", pattern: /^\/api\/agents\/\d+\/commands$/ },
 ];
 
-// --- Scrollposition (Nutzermeldung 2026-09-29) ---------------------------------------------------
-// Jeder Routenwechsel baut die Ansicht neu; im Ladezustand schrumpfte die Seite und der Browser
-// sprang nach oben. Regeln in scroll-memory.js (Zurück → gemerkte Position, dieselbe Ansicht →
-// Position halten, sonst oben). Die Position steht im Verlaufseintrag (history.state.dokuScroll),
-// damit Zurück/Vorwärts sie wiederfindet; der Browser selbst stellt nichts her (manual).
-if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-let lastRouteHash = null;
-let pendingRouteScroll = null;
-let scrollSaveTimer = null;
-window.addEventListener("scroll", () => {
-  if (scrollSaveTimer) return;
-  scrollSaveTimer = setTimeout(() => {
-    scrollSaveTimer = null;
-    if (pendingRouteScroll) return;   // während eine Ansicht lädt, zählt die alte Position nicht
-    try { history.replaceState({ ...(history.state || {}), dokuScroll: Math.round(window.scrollY) }, ""); } catch { /* Safari-Drossel */ }
-  }, 250);
-}, { passive: true });
-
-function planRouteScroll() {
-  // Eine Route ohne dispatchRoute (Umleitung, „Seite nicht gefunden") ließ die Sperre sonst stehen.
-  view.style.minHeight = "";
-  const M = window.dokuScrollMemory;
-  const next = window.location.hash;
-  const saved = history.state && typeof history.state.dokuScroll === "number" ? history.state.dokuScroll : null;
-  const plan = M ? M.scrollPlan({ prevHash: lastRouteHash, nextHash: next, savedY: saved, currentY: window.scrollY }) : { mode: "top", y: 0 };
-  lastRouteHash = next;
-  // „Oben" macht der Seitenwechsel von selbst — und darf Sprungziele einer Route (?abschnitt=)
-  // nicht überschreiben. Für „halten"/„zurück" bleibt die Seite beim Neuaufbau so hoch wie bisher,
-  // damit der Browser die Position nicht schon im Ladezustand kappt.
-  if (plan.mode === "top") { pendingRouteScroll = null; return; }
-  view.style.minHeight = `${Math.max(view.offsetHeight, plan.y + window.innerHeight)}px`;
-  pendingRouteScroll = plan;
-}
-function applyRouteScroll() {
-  const plan = pendingRouteScroll;
-  pendingRouteScroll = null;
-  view.style.minHeight = "";
-  if (plan) window.scrollTo(0, plan.y);
-}
+// --- Scrollposition: zentral in shared/scroll-memory.js (seit 2026-09-29 für alle Apps; vorher
+// eine eigene Fassung hier). Zurück stellt her, dieselbe Ansicht hält, sonst oben.
 
 function route() {
-  planRouteScroll();
   // Eine offene Portauswahl im Schrank-Editor gehört an die jeweilige Seite — beim Verlassen
   // (auch per Zurück-Link, nicht nur Esc) verfällt sie, statt unsichtbar hängen zu bleiben.
   if (pendingPortId !== null) pendingPortId = null;
@@ -8109,9 +8073,6 @@ function selectDeviceInPlace(customerId, selection, query) {
   if (![...list.querySelectorAll(".dev-item")].some((a) => a.dataset.rowKey === key)) return false;
   const segment = DEVICE_SEGMENTS.some(([k]) => k === query.get("filter")) ? query.get("filter") : "";
   if (segment !== (deviceViewState.hashSegment || "") || (query.get("q") || "").trim() !== (deviceViewState.hashQ || "")) return false;
-  // Kein Neuaufbau, also auch kein Halten/Wiederherstellen der Seitenposition nötig.
-  pendingRouteScroll = null;
-  view.style.minHeight = "";
   if (query.get("tab")) { deviceTab = query.get("tab"); deviceTabFromLink = true; }
   deviceViewState.selectedId = selection;
   list.querySelectorAll(".dev-item").forEach((a) => a.setAttribute("aria-current", String(a.dataset.rowKey === key)));

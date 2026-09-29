@@ -363,6 +363,17 @@
         </ul>
         <span class="hint"><code>.drop-zone</code> um ein <code>input[type=file].sr-only</code>, beim Ziehen <code>.drag-over</code>; Liste <code>.file-queue</code>, Status als Etikett mit Zeichen.</span>
       </div>
+      <h3>Formular im Raster</h3>
+      <form class="form-grid" data-form-layout="off" action="#" novalidate>
+        <div class="field"><label for="g1">Name</label><input id="g1" type="text" value="Musterbau GmbH"></div>
+        <div class="field"><label for="g2">Kundennummer</label><input id="g2" type="text" value="K-1001"></div>
+        <div class="field"><label for="g3">Branche</label><select id="g3"><option>Handwerk</option></select></div>
+        <div class="field"><label for="g4">Telefon</label><input id="g4" type="tel"></div>
+        <div class="field"><label for="g5">E-Mail</label><input id="g5" type="email"></div>
+        <div class="field"><label for="g6">Zuständig</label><select id="g6"><option>— niemand —</option></select></div>
+        <div class="field"><label for="g7">Notizen</label><textarea id="g7" rows="2"></textarea></div>
+      </form>
+      <span class="hint"><code>&lt;form class="form-grid"&gt;</code>: Felder nebeneinander, Textbereich über die volle Breite. In Dialogen setzt shared/form-layout.js die Klasse ab fünf Feldern selbst.</span>
       <pre><code>&lt;label class="check"&gt;&lt;input type="checkbox"&gt; Text&lt;/label&gt;
 &lt;label class="switch-line"&gt;&lt;input type="checkbox" role="switch"&gt; Text&lt;/label&gt;
 /* Größe nur so, nie width/height: */  .checkliste input[type="checkbox"] { --check-size: 24px; }</code></pre>

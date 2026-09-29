@@ -1803,38 +1803,42 @@ function editEntry(e) {
   const templateOptions = templates
     .map((t) => `<option value="${escapeHtml(t.key)}" ${t.key === e.template ? "selected" : ""}>${escapeHtml(t.label)}</option>`)
     .join("");
+  // Felder im Raster (tokens.css .form-grid, 2026-09-29): Titel/Kategorie/Vorlage/Sichtbarkeit
+  // nebeneinander, Textbereiche und Tags über die volle Breite — statt einer langen Spalte.
   detailContent.innerHTML = `
     <h2>Eintrag bearbeiten</h2>
     ${e.portal_visible ? `<div class="callout callout-warn portal-changed-note">Dieser Eintrag ist im Kundenportal sichtbar. Der Kunde sieht Änderungen erst, wenn sie neu freigegeben werden.</div>` : ""}
-    <label>Titel</label>
-    <input id="edit-title" type="text" maxlength="70" value="${escapeHtml(e.title)}">
-    <label>Kategorie</label>
-    <select id="edit-category">${catOptions}</select>
-    <label>Vorlage</label>
-    <select id="edit-template">${templateOptions}</select>
-    <label for="edit-tags">Tags (erstes = Marke/Produkt, höchstens 5)</label>
-    <input id="edit-tags" type="text" value="${escapeHtml((e.tags || []).join(", "))}" data-tag-input data-tag-max="5" list="know-tag-options" data-tag-suggestions="know-tag-options">
-    <label id="edit-context-label">Problem</label>
-    <textarea id="edit-context" rows="2">${escapeHtml(e.context || "")}</textarea>
-    <div class="md-preview" id="edit-context-preview"></div>
-    <label id="edit-solution-label">Lösung</label>
-    <textarea id="edit-solution" rows="6">${escapeHtml((e.solution_steps || []).join("\n"))}</textarea>
-    <div class="md-preview" id="edit-solution-preview"></div>
-    <p class="muted">Bild aus der Zwischenablage einfügen (Strg+V) fügt es direkt als Anhang ein.</p>
-    <label>Sichtbarkeit</label>
-    <select id="edit-visibility">
-      <option value="intern" ${e.visibility === "intern" ? "selected" : ""}>Intern (allgemein, kein Kundenbezug)</option>
-      <option value="kunde" ${e.visibility === "kunde" ? "selected" : ""}>Kundenspezifisch</option>
-      <option value="alle" ${e.visibility === "alle" ? "selected" : ""}>Gilt für alle Kunden</option>
-    </select>
-    <div id="edit-customer-row" class="${e.visibility === "kunde" ? "" : "hidden"}">
-      <label for="edit-customer">Kunde</label>
-      <input id="edit-customer" type="text" list="customer-datalist" value="${escapeHtml(e.customer || "")}">
-    </div>
-    <div class="actions">
-      <button class="btn btn-primary" id="edit-save-btn">Speichern</button>
-      <button class="btn btn-ghost" id="edit-cancel-btn">Abbrechen</button>
-    </div>
+    <form class="form-grid" id="edit-form" novalidate>
+      <div class="field is-full"><label for="edit-title">Titel</label>
+        <input id="edit-title" type="text" maxlength="70" value="${escapeHtml(e.title)}"></div>
+      <div class="field"><label for="edit-category">Kategorie</label>
+        <select id="edit-category">${catOptions}</select></div>
+      <div class="field"><label for="edit-template">Vorlage</label>
+        <select id="edit-template">${templateOptions}</select></div>
+      <div class="field"><label for="edit-visibility">Sichtbarkeit</label>
+        <select id="edit-visibility">
+          <option value="intern" ${e.visibility === "intern" ? "selected" : ""}>Intern (allgemein, kein Kundenbezug)</option>
+          <option value="kunde" ${e.visibility === "kunde" ? "selected" : ""}>Kundenspezifisch</option>
+          <option value="alle" ${e.visibility === "alle" ? "selected" : ""}>Gilt für alle Kunden</option>
+        </select></div>
+      <div id="edit-customer-row" class="field ${e.visibility === "kunde" ? "" : "hidden"}">
+        <label for="edit-customer">Kunde</label>
+        <input id="edit-customer" type="text" list="customer-datalist" value="${escapeHtml(e.customer || "")}">
+      </div>
+      <div class="field"><label for="edit-tags">Tags (erstes = Marke/Produkt, höchstens 5)</label>
+        <input id="edit-tags" type="text" value="${escapeHtml((e.tags || []).join(", "))}" data-tag-input data-tag-max="5" list="know-tag-options" data-tag-suggestions="know-tag-options"></div>
+      <div class="field"><label for="edit-context" id="edit-context-label">Problem</label>
+        <textarea id="edit-context" rows="3">${escapeHtml(e.context || "")}</textarea>
+        <div class="md-preview" id="edit-context-preview"></div></div>
+      <div class="field"><label for="edit-solution" id="edit-solution-label">Lösung</label>
+        <textarea id="edit-solution" rows="7">${escapeHtml((e.solution_steps || []).join("\n"))}</textarea>
+        <div class="md-preview" id="edit-solution-preview"></div>
+        <span class="hint">Bild aus der Zwischenablage einfügen (Strg+V) fügt es direkt als Anhang ein.</span></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="edit-cancel-btn">Abbrechen</button>
+        <button type="submit" class="btn btn-primary" id="edit-save-btn">Speichern</button>
+      </div>
+    </form>
   `;
   document.getElementById("edit-visibility").addEventListener("change", (ev) =>
     toggleCustomerRow(ev.target, document.getElementById("edit-customer-row"))
@@ -1850,7 +1854,8 @@ function editEntry(e) {
   wireImagePaste(editContextEl, e.id);
   wireImagePaste(editSolutionEl, e.id);
   document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
-  document.getElementById("edit-save-btn").addEventListener("click", async () => {
+  document.getElementById("edit-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
     const customerName = document.getElementById("edit-customer").value.trim();
     // Wie im Composer: central_id nur bei exaktem Treffer im Kundenstamm setzen. Blieb der Name
     // dabei unverändert (Nutzer hat das Feld gar nicht angefasst), die bereits vorhandene

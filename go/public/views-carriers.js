@@ -254,50 +254,55 @@
     // filterbar per Tastatur, erlaubt trotzdem Freitext, wenn der gewünschte Kunde nicht (mehr)
     // in der Liste steht. Ohne erreichbaren Kundenstamm bleibt es beim reinen Freitextfeld.
     const custField = customers.length
-      ? `<label for="f-customer">Kunde</label><input type="text" id="f-customer" list="f-customer-list" placeholder="Kunde suchen …" autocomplete="off">
-         <datalist id="f-customer-list">${customers.map((x) => `<option value="${esc(customerLabel(x))}">`).join("")}</datalist>`
-      : `<label for="f-customer-name">Kunde (Freitext)</label><input type="text" id="f-customer-name">`;
+      ? `<div class="field"><label for="f-customer">Kunde</label><input type="text" id="f-customer" list="f-customer-list" placeholder="Kunde suchen …" autocomplete="off">
+         <datalist id="f-customer-list">${customers.map((x) => `<option value="${esc(customerLabel(x))}">`).join("")}</datalist></div>`
+      : `<div class="field"><label for="f-customer-name">Kunde (Freitext)</label><input type="text" id="f-customer-name"></div>`;
+    const fld = (id, label, control) => `<div class="field"><label for="${id}">${label}</label>${control}</div>`;
     let fields = "";
     if (type === "link") {
       fields = `
-        <label for="f-target">Ziel-URL</label><input type="url" id="f-target" placeholder="https://…">
-        <label for="f-title">Titel (optional)</label><input type="text" id="f-title">
-        <label for="f-code">Eigener Code (optional)</label><input type="text" id="f-code">
-        <label for="f-capture">Modus</label><select id="f-capture"><option value="redirect">Sofort-Weiterleitung</option><option value="beacon">Zwischenseite (mehr Client-Daten)</option><option value="gps">Mit Standort-Abfrage</option></select>
-        <details><summary>UTM-Parameter</summary>
-          <label>Source</label><input type="text" id="f-utm-source">
-          <label>Medium</label><input type="text" id="f-utm-medium">
-          <label>Campaign</label><input type="text" id="f-utm-campaign">
+        <div class="field is-full"><label for="f-target">Ziel-URL</label><input type="url" id="f-target" placeholder="https://…"></div>
+        ${fld("f-title", "Titel (optional)", `<input type="text" id="f-title">`)}
+        ${fld("f-code", "Eigener Code (optional)", `<input type="text" id="f-code">`)}
+        ${fld("f-capture", "Modus", `<select id="f-capture"><option value="redirect">Sofort-Weiterleitung</option><option value="beacon">Zwischenseite (mehr Client-Daten)</option><option value="gps">Mit Standort-Abfrage</option></select>`)}
+        ${fld("f-expires", "Läuft ab am (optional)", `<input type="datetime-local" id="f-expires">`)}
+        ${fld("f-click-limit", "Klick-Limit (optional)", `<input type="number" id="f-click-limit" min="1" step="1" placeholder="unbegrenzt">`)}
+        <details class="fold"><summary>UTM-Parameter</summary>
+          <div class="field-row">
+            ${fld("f-utm-source", "Source", `<input type="text" id="f-utm-source">`)}
+            ${fld("f-utm-medium", "Medium", `<input type="text" id="f-utm-medium">`)}
+            ${fld("f-utm-campaign", "Campaign", `<input type="text" id="f-utm-campaign">`)}
+          </div>
         </details>
-        <label for="f-expires">Läuft ab am (optional)</label><input type="datetime-local" id="f-expires">
-        <label for="f-click-limit">Klick-Limit (optional)</label><input type="number" id="f-click-limit" min="1" step="1" placeholder="unbegrenzt">
-        <details><summary>Passwortschutz (optional)</summary>
-          <label for="f-password">Passwort</label>
-          ${passwordFieldHtml("f-password", "ohne Eingabe kein Passwortschutz")}
+        <details class="fold"><summary>Passwortschutz (optional)</summary>
+          ${fld("f-password", "Passwort", passwordFieldHtml("f-password", "ohne Eingabe kein Passwortschutz"))}
         </details>
-        <details><summary>Vorschau für Crawler/Messenger (OG-Tags, optional)</summary>
-          <label for="f-og-title">Vorschautitel</label><input type="text" id="f-og-title" maxlength="200">
-          <label for="f-og-desc">Beschreibung</label><input type="text" id="f-og-desc" maxlength="500">
-          <label for="f-og-image">Bild-URL</label><input type="url" id="f-og-image" placeholder="https://…">
+        <details class="fold"><summary>Vorschau für Crawler/Messenger (OG-Tags, optional)</summary>
+          <div class="field-row">
+            ${fld("f-og-title", "Vorschautitel", `<input type="text" id="f-og-title" maxlength="200">`)}
+            ${fld("f-og-desc", "Beschreibung", `<input type="text" id="f-og-desc" maxlength="500">`)}
+            ${fld("f-og-image", "Bild-URL", `<input type="url" id="f-og-image" placeholder="https://…">`)}
+          </div>
         </details>
-        <details><summary>Weiterleitung nach Gerät/Land (optional)</summary>
+        <details class="fold"><summary>Weiterleitung nach Gerät/Land (optional)</summary>
           <p class="muted text-sm">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
           <div id="f-rules"></div>
           <button type="button" class="btn btn-ghost" id="f-rules-add">+ Regel</button>
         </details>
         <label class="check"><input type="checkbox" id="f-weekly"> Wöchentlicher Bericht per Mail</label>`;
     } else if (type === "pixel") {
-      fields = `<label for="f-name">Name</label><input type="text" id="f-name" placeholder="z.B. Newsletter September">`;
+      fields = fld("f-name", "Name", `<input type="text" id="f-name" placeholder="z.B. Newsletter September">`);
     } else if (type === "site") {
-      fields = `<label for="f-name">Name</label><input type="text" id="f-name"><label for="f-domain">Domain (optional)</label><input type="text" id="f-domain" placeholder="kunde.de">`;
+      fields = fld("f-name", "Name", `<input type="text" id="f-name">`) + fld("f-domain", "Domain (optional)", `<input type="text" id="f-domain" placeholder="kunde.de">`);
     } else if (c.hasUpload) {
-      fields = `<label for="f-name">Name</label><input type="text" id="f-name"><label for="f-file">${type === "image" ? "Bild" : "Datei"} auswählen</label><input type="file" id="f-file"${type === "image" ? ' accept="image/png,image/jpeg,image/gif,image/webp"' : ""}>`;
+      fields = fld("f-name", "Name", `<input type="text" id="f-name">`) + fld("f-file", `${type === "image" ? "Bild" : "Datei"} auswählen`, `<input type="file" id="f-file"${type === "image" ? ' accept="image/png,image/jpeg,image/gif,image/webp"' : ""}>`);
     }
-    slot.innerHTML = `<div class="create-fields">${fields}
-      <label for="f-campaign">Kampagne <span class="muted">(optional)</span></label><select id="f-campaign">${campOpts}</select>
+    // Felder im Raster nebeneinander (tokens.css .form-grid, 2026-09-29) statt einer langen Spalte.
+    slot.innerHTML = `<div class="form-grid create-form">${fields}
+      ${fld("f-campaign", `Kampagne <span class="muted">(optional)</span>`, `<select id="f-campaign">${campOpts}</select>`)}
       ${custField}
-      <div class="create-actions"><button type="button" class="btn btn-ghost" id="cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="save">Erstellen</button></div>
-      <div id="create-result"></div></div>`;
+      <div id="create-result"></div>
+      <div class="create-actions"><button type="button" class="btn btn-ghost" id="cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="save">Erstellen</button></div></div>`;
     document.getElementById("cancel").addEventListener("click", () => (slot.innerHTML = ""));
     document.getElementById("save").addEventListener("click", () => submitCreate(type, reload, slot));
     if (type === "link") {
@@ -483,43 +488,59 @@
     const campaigns = await loadCampaigns();
     const body = document.getElementById("detail");
     const rules = Array.isArray(item.rules) ? item.rules : [];
-    body.insertAdjacentHTML("afterbegin", `<div class="edit-overlay" id="edit-overlay"><div class="edit-panel create-fields">
-      <h3>Link bearbeiten</h3>
-      <label>Code</label><input type="text" id="e-code" value="${esc(item.short_code)}">
-      <label>Ziel-URL</label><input type="url" id="e-target" value="${esc(item.target_url)}">
-      <label>Titel</label><input type="text" id="e-title" value="${esc(item.title || "")}">
-      <label>Modus</label><select id="e-capture">${["redirect", "beacon", "gps"].map((m) => `<option value="${m}" ${item.capture_mode === m ? "selected" : ""}>${m}</option>`).join("")}</select>
-      <label>Kampagne</label><select id="e-campaign"><option value="">— keine —</option>${campaigns.map((x) => `<option value="${x.id}" ${item.campaign_id === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
-      <label>UTM Source</label><input type="text" id="e-utm-source" value="${esc(item.utm_source || "")}">
-      <label>Läuft ab am</label><input type="datetime-local" id="e-expires" value="${item.expires_at ? esc(item.expires_at.slice(0, 16)) : ""}">
-      <label>Klick-Limit</label><input type="number" id="e-click-limit" min="1" step="1" value="${item.click_limit || ""}" placeholder="unbegrenzt">
-      <details${item.password_set ? " open" : ""}><summary>Passwortschutz</summary>
-        <label for="e-password">${item.password_set ? "Neues Passwort" : "Passwort"}</label>
-        ${passwordFieldHtml("e-password", item.password_set ? "gespeichert — leer lassen = unverändert" : "ohne Eingabe kein Passwortschutz")}
+    // Zentraler Dialog (.overlay/.dialog-card, 2026-09-29) statt der eigenen .edit-overlay-Kopie:
+    // breit und im Raster (tokens.css .form-grid), Felder nebeneinander statt einer langen Spalte.
+    body.insertAdjacentHTML("afterbegin", `<div class="overlay" id="edit-overlay"><div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="e-heading">
+      <h2 id="e-heading">Link bearbeiten</h2>
+      <form class="form-grid" id="e-form" novalidate>
+      <div class="field is-full"><label for="e-target">Ziel-URL</label><input type="url" id="e-target" value="${esc(item.target_url)}"></div>
+      <div class="field"><label for="e-code">Code</label><input type="text" id="e-code" value="${esc(item.short_code)}"></div>
+      <div class="field"><label for="e-title">Titel</label><input type="text" id="e-title" value="${esc(item.title || "")}"></div>
+      <div class="field"><label for="e-capture">Modus</label><select id="e-capture">${["redirect", "beacon", "gps"].map((m) => `<option value="${m}" ${item.capture_mode === m ? "selected" : ""}>${m}</option>`).join("")}</select></div>
+      <div class="field"><label for="e-campaign">Kampagne</label><select id="e-campaign"><option value="">— keine —</option>${campaigns.map((x) => `<option value="${x.id}" ${item.campaign_id === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
+      <div class="field"><label for="e-utm-source">UTM Source</label><input type="text" id="e-utm-source" value="${esc(item.utm_source || "")}"></div>
+      <div class="field"><label for="e-expires">Läuft ab am</label><input type="datetime-local" id="e-expires" value="${item.expires_at ? esc(item.expires_at.slice(0, 16)) : ""}"></div>
+      <div class="field"><label for="e-click-limit">Klick-Limit</label><input type="number" id="e-click-limit" min="1" step="1" value="${item.click_limit || ""}" placeholder="unbegrenzt"></div>
+      <details class="fold"${item.password_set ? " open" : ""}><summary>Passwortschutz</summary>
+        <div class="field"><label for="e-password">${item.password_set ? "Neues Passwort" : "Passwort"}</label>
+        ${passwordFieldHtml("e-password", item.password_set ? "gespeichert — leer lassen = unverändert" : "ohne Eingabe kein Passwortschutz")}</div>
         ${item.password_set ? `<label class="check"><input type="checkbox" id="e-password-clear"> Passwortschutz entfernen</label>` : ""}
       </details>
-      <details${item.og_title || item.og_description || item.og_image_url ? " open" : ""}><summary>Vorschau für Crawler/Messenger (OG-Tags)</summary>
-        <label for="e-og-title">Vorschautitel</label><input type="text" id="e-og-title" maxlength="200" value="${esc(item.og_title || "")}">
-        <label for="e-og-desc">Beschreibung</label><input type="text" id="e-og-desc" maxlength="500" value="${esc(item.og_description || "")}">
-        <label for="e-og-image">Bild-URL</label><input type="url" id="e-og-image" value="${esc(item.og_image_url || "")}">
+      <details class="fold"${item.og_title || item.og_description || item.og_image_url ? " open" : ""}><summary>Vorschau für Crawler/Messenger (OG-Tags)</summary>
+        <div class="field-row">
+          <div class="field"><label for="e-og-title">Vorschautitel</label><input type="text" id="e-og-title" maxlength="200" value="${esc(item.og_title || "")}"></div>
+          <div class="field"><label for="e-og-desc">Beschreibung</label><input type="text" id="e-og-desc" maxlength="500" value="${esc(item.og_description || "")}"></div>
+          <div class="field"><label for="e-og-image">Bild-URL</label><input type="url" id="e-og-image" value="${esc(item.og_image_url || "")}"></div>
+        </div>
       </details>
-      <details${rules.length ? " open" : ""}><summary>Weiterleitung nach Gerät/Land</summary>
+      <details class="fold"${rules.length ? " open" : ""}><summary>Weiterleitung nach Gerät/Land</summary>
         <p class="muted text-sm">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
         <div id="e-rules"></div>
         <button type="button" class="btn btn-ghost" id="e-rules-add">+ Regel</button>
       </details>
       <label class="check"><input type="checkbox" id="e-weekly"${item.weekly_report ? " checked" : ""}> Wöchentlicher Bericht per Mail</label>
-      <div class="create-actions"><button type="button" class="btn btn-ghost" id="e-cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="e-save">Speichern</button></div>
       <div id="e-result"></div>
+      <div class="actions"><button type="button" class="btn btn-ghost" id="e-cancel">Abbrechen</button><button type="submit" class="btn btn-primary" id="e-save">Speichern</button></div>
+      </form>
     </div></div>`);
     const overlay = document.getElementById("edit-overlay");
+    const closeEdit = () => {
+      if (window.stackDialog) window.stackDialog.release();
+      overlay.remove();
+    };
+    if (window.stackDialog) window.stackDialog.trap(overlay.querySelector(".dialog-card"), { onClose: closeEdit });
+    // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
+    let downOnBackdrop = false;
+    overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
+    overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) closeEdit(); });
     wireSecretFields(overlay);
     const rulesEl = document.getElementById("e-rules");
     renderRules(rulesEl, rules);
     wireRuleContainer(rulesEl);
     document.getElementById("e-rules-add").addEventListener("click", () => rulesEl.insertAdjacentHTML("beforeend", ruleRowHtml({})));
-    document.getElementById("e-cancel").addEventListener("click", () => overlay.remove());
-    document.getElementById("e-save").addEventListener("click", async () => {
+    document.getElementById("e-cancel").addEventListener("click", closeEdit);
+    document.getElementById("e-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
       try {
         const clearPw = document.getElementById("e-password-clear");
         const pwVal = val("e-password");
@@ -537,7 +558,7 @@
         if (clearPw && clearPw.checked) patch.password = "";
         else if (pwVal) patch.password = pwVal;
         await g.api("PATCH", `/api/links/${item.id}`, patch);
-        overlay.remove();
+        closeEdit();
         done();
       } catch (e) {
         document.getElementById("e-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
