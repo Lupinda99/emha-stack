@@ -410,13 +410,72 @@ aufgesetzt wird).
   deinstallieren“** als Job. Am Offline-Alarm eines Geräts steht, was kurz vorher installiert
   wurde („Zuletzt installiert: KB…, 20 min vor dem Alarm“).
 
+## Software-Updates (Drittanbieter)
+
+Programme wie Chrome, Firefox, 7-Zip, Acrobat Reader oder Zoom hält das RMM über **WinGet**
+aktuell — mit denselben Sicherheitsnetzen wie Windows Update. Es werden nur Pakete aus der
+WinGet-Quelle aktualisiert; Apps aus dem Microsoft Store, angeheftete Pakete und Pakete, deren ID
+WinGet in der Liste abgekürzt hat („…“), stehen als **nicht verwaltbar** in der Liste.
+
+**Einstellen** (Richtlinie, Gruppe „Software-Updates“ — global, je Geräterolle, Kunde, Standort
+oder Gerät):
+
+- **Software-Updates**: *aus*, *nur melden* (Vorgabe) oder *automatisch installieren*.
+- **Tag, Beginn, Dauer**: das Wartungsfenster für Programm-Updates (Vorgabe täglich 12–14 Uhr).
+- **Ring** und **Verzögerung je Ring**: Ring 0 sind die Testgeräte und bekommen ein neues Update
+  zuerst; Ring n wartet n × die Verzögerung (Vorgabe 2 Tage). Zusätzlich gilt das
+  Gesundheits-Tor: ein Ring installiert erst, wenn der Ring darunter die Version seit 24 Stunden
+  hat.
+- **Freigabeliste** (nur bei „automatisch“): leer = alle Pakete, sonst nur diese Paket-IDs.
+- **Ausschlussliste**: diese Paket-IDs nie aktualisieren (z. B. Fachsoftware mit fester Java-Version).
+- **Neustart**: *Benutzer fragen* oder *nie, nur anzeigen*. Erzwungen wird ein Neustart nie.
+
+Paket-IDs stehen so, wie WinGet sie nennt (`Google.Chrome`, `7zip.7zip`), mit Komma getrennt.
+Andere Zeichen lehnt das Formular ab.
+
+**Ansehen und freigeben**: Kunde → **RMM-Einstellungen** → Abschnitt **Software-Updates**. Oben
+Modus, Fenster, Ringe, Listen und Notbremse; darunter drei Ansichten:
+
+- **Nach Paket**: wie viele Geräte ausstehen, fehlgeschlagen oder aktualisiert sind, und was die
+  Richtlinie sagt. **Jetzt freigeben …** gibt die gemeldete Version für diesen Kunden frei — ohne
+  Ring-Wartezeit, installiert wird im nächsten Wartungsfenster; auch im Modus „nur melden“. Eine
+  neuere Version danach läuft wieder nach der Richtlinie. **Nie aktualisieren …** schließt das
+  Paket bei diesem Kunden aus. Hat der Kunde die Bedenkzeit eingeschaltet, wirkt eine Freigabe erst
+  nach deren Ablauf. Freigeben darf, wer „Updates freigeben“ hat (rmm-admin).
+- **Nach Gerät**: je Gerät und Paket Version, Ring, Stand und der Grund, warum es (noch) nicht
+  installiert wird — etwa „Ring 2 ist ab 02.10. dran“ oder „Gesundheits-Tor: Ring 0 beobachtet
+  noch“.
+- **Verlauf**: jede Aktualisierung mit Ergebnis und Grund als Wort („Programm läuft gerade (in
+  Benutzung)“, „Paket nicht gefunden“, „erfolgreich, Neustart nötig“) — von der Richtlinie wie von
+  Hand am Gerät.
+
+**Jetzt suchen** holt die WinGet-Liste sofort von allen erreichbaren Geräten; sonst meldet jedes
+Gerät sie einmal am Tag. Im Lagebild zeigt die Kachel **Software-Updates ausstehend** die Summe
+(Gerät × Paket), die Kundentabelle eine Spalte je Kunde.
+
+**Sicherheitsnetze**: Die **Patch-Notbremse** hält auch die Software-Updates an (auch von Hand am
+Gerät), wartende werden abgebrochen. Der **Notaus „Skripte und Automatik“** und der
+Vorfall-Modus halten die automatischen Updates an. Scheitert ein Paket auf einem Gerät dreimal in
+Folge (einstellbar unter Erweitert), öffnet sich ein **Alarm** „Software-Update fehlgeschlagen“ —
+in der Arbeitsliste mit „Ticket anlegen“; er schließt sich, sobald das Paket aktualisiert ist.
+Nach drei Fehlversuchen für dieselbe Version versucht es die Richtlinie erst mit der nächsten
+Version wieder oder nach „Jetzt freigeben“.
+
+> [!hinweis] Das geht mit den heutigen Agenten ohne Update: Abfrage und Aktualisierung über WinGet
+> kann der Agent seit Version 2.5, die Richtlinie wertet nur der Server aus. Die Quelle eines
+> Pakets leitet der Server heute aus der Paket-ID ab (Store-Apps haben Nummern wie
+> `9NKSQGP7F2NH`); Pakete mit von WinGet gekürzter ID lässt der heutige Agent ganz weg. Erst ein
+> künftiges, signiertes Agent-Update kann die Rohliste mit der Spalte „Quelle“ mitschicken — der
+> Server liest sie dann schon.
+
 ## RMM: Lagebild, Alarme, Globale Einstellungen
 
 RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei Reiter:
 
-- **Lagebild**: Kennzahlen (Agenten, offline, Alarme, Warten auf Freigabe, Updates und Neustart
-  ausstehend, nicht zugeordnete Agenten) und ein Umschalter. **Nach Kunden** zeigt je Kunde
-  Agenten, offline, Hinweise, Warnungen, Fehler/kritische Alarme und ausstehende Updates; ein Klick
+- **Lagebild**: Kennzahlen (Agenten, offline, Alarme, Warten auf Freigabe, Updates,
+  Software-Updates und Neustart ausstehend, nicht zugeordnete Agenten) und ein Umschalter.
+  **Nach Kunden** zeigt je Kunde Agenten, offline, Hinweise, Warnungen, Fehler/kritische Alarme,
+  ausstehende Updates und Software-Updates; ein Klick
   öffnet den Kunden bei Geräte › Probleme. Darunter wartende Aktionen der **Bedenkzeit** (dort
   abbrechen). **Alle Geräte** ist eine Liste aller Geräte mit und ohne Agent: Spalte und Filter
   **Zustand** (Mit Befund, Offline, Kritisch, Warnung, In Ordnung) mit den Befunden, dazu Filter und

@@ -29,7 +29,7 @@ der Wahrheit ist `doku/permissions.js`.
 | Bereich | Pfad in der Oberfläche | Was darin steht |
 |---|---|---|
 | Kundenliste | `#/kunden` | sortierbare Tabelle (Kunde, Kundennr., Doku-Stand, Geräte gesamt/offline, offene Alarme, letzte Änderung; Abläufe/Vorschläge klein unter dem Namen), Standard-Sortierung „Dringlichkeit" (`public/customer-list.js`); `.list-toolbar` mit einem Suchfeld für Kundenfilter **und** Volltextsuche, Sortierauswahl, im Kundenstamm inaktive Kunden ein-/ausblendbar. `GET /api/customer-risks` liefert dafür zusätzlich `agentsTotal` |
-| Kunde (Reiter) | `#/kunden/:id` · `/geraete` · `/it-doku` · `/tickets` · `/alarme` · `/rmm` | Navigations-Umbau 28.09.2026: Überblick, Geräte (eine Liste: Doku-Geräte, „nur Agent“, „nur Schrank“ `/geraete/r<id>`; Typ-Filter, Überwachung/Tickets je Zeile; Hinweisleiste Freigeben/Neuanmeldungen/Inventar/Verknüpfungsvorschläge; Block „Agent“ mit allen Agent-Aktionen auf der Geräteseite; „Gerät erfassen“, „Importieren“ (Scan, Excel, Dubletten, Typen aus MAC), Ankreuzfelder + Sammelaktionen (Etiketten, Standort, Tags, Papierkorb), Suche `?q=`; Bearbeiten/Standort auf der Geräteseite; Compliance-Bericht unter `/geraete/bericht`), IT-Doku (Netzwerk, Standorte & Schränke, Benutzer, Microsoft 365, Zugänge, Lizenzen & Verträge, Assets, Dokumente), Tickets, Alarme (Offen/Vorfälle/Erledigt, dieselbe Arbeitsliste wie RMM › Alarme, fest auf den Kunden), **RMM-Einstellungen** (Richtlinie, Standorte, Geräte mit eigener Richtlinie, Agent installieren, Agenten mit Aktionen und Inventar, Windows Update, Wartungsfenster, Notaus des Kunden, Bedenkzeit, „Nur für diesen Kunden“ → Konfiguration mit `?kunde=`) |
+| Kunde (Reiter) | `#/kunden/:id` · `/geraete` · `/it-doku` · `/tickets` · `/alarme` · `/rmm` | Navigations-Umbau 28.09.2026: Überblick, Geräte (eine Liste: Doku-Geräte, „nur Agent“, „nur Schrank“ `/geraete/r<id>`; Typ-Filter, Überwachung/Tickets je Zeile; Hinweisleiste Freigeben/Neuanmeldungen/Inventar/Verknüpfungsvorschläge; Block „Agent“ mit allen Agent-Aktionen auf der Geräteseite; „Gerät erfassen“, „Importieren“ (Scan, Excel, Dubletten, Typen aus MAC), Ankreuzfelder + Sammelaktionen (Etiketten, Standort, Tags, Papierkorb), Suche `?q=`; Bearbeiten/Standort auf der Geräteseite; Compliance-Bericht unter `/geraete/bericht`), IT-Doku (Netzwerk, Standorte & Schränke, Benutzer, Microsoft 365, Zugänge, Lizenzen & Verträge, Assets, Dokumente), Tickets, Alarme (Offen/Vorfälle/Erledigt, dieselbe Arbeitsliste wie RMM › Alarme, fest auf den Kunden), **RMM-Einstellungen** (Richtlinie, Standorte, Geräte mit eigener Richtlinie, Agent installieren, Agenten mit Aktionen und Inventar, Windows Update, Software-Updates (WinGet), Wartungsfenster, Notaus des Kunden, Bedenkzeit, „Nur für diesen Kunden“ → Konfiguration mit `?kunde=`) |
 | Einzelnes Dokument/Asset | `#/kunden/:id/dokumente/:did`, `#/kunden/:id/assets/:aid` | bleiben verlinkbar; Listen liegen in der IT-Doku |
 | Schrank | `#/schrank/:id` | Höheneinheiten, Ports, Verbindungen, Patchplan, QR-Codes |
 | **RMM › Lagebild** | `#/rmm` (`?ansicht=kunden` / `?ansicht=geraete`, `&zustand=`) | Kennzahlen, Bedenkzeit-Warteschlange (Abbrechen); nach Kunden; alle Geräte als EINE Liste mit Zustandsspalte/-filter (`GET /api/device-file-list-all?state=`) und Sammelaktionen |
@@ -804,6 +804,66 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
 - Tests: `rmm-scale-db.test.js` (TEST_DB, Pläne mit `enable_seqscan = off`, Verdichtung, Grenzen,
   Audit, Dubletten, Migration gegen Altbestand), `retention.test.js`, `rate-limit.test.js`,
   `db-pool.test.js`, `policies.test.js`.
+
+## Software-Updates von Drittanbietern als Richtlinie (seit 30.09.2026, Welle 1)
+
+WinGet-Aktualisierungen mit denselben Sicherheitsnetzen wie Windows Update. **Kein Agent-Update
+nötig**: die Abfrage (`SOFTWARE_UPGRADES`, Tagestakt `software-inventory.js`) und die
+Aktualisierung (`WINGET_UPGRADE`, ein Paket je Befehl, Argumente über `ArgumentList`, keine Shell)
+kann der Agent seit 2.5; die Richtlinie wertet nur der Server aus.
+
+- **Richtlinie** (`policies.js`, Gruppe „Software-Updates", nur Server): `swUpdateMode`
+  off/report/auto (Vorgabe report), Fenster `swUpdateDay`/`swUpdateHour`/`swUpdateHours`
+  (Vorgabe täglich 12 Uhr, 2 h, Europe/Berlin), `swUpdateRing` 0–3 (Vorgabe 3) und
+  `swUpdateDelayDays` (Ring n wartet n × Tage, Vorgabe 2), `swUpdateAllow`/`swUpdateBlock`
+  (neuer Typ `idlist`: Paket-IDs in Whitelist-Form `^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$`, höchstens
+  200, dedupliziert), `swUpdateReboot` never/notify (nie erzwungen), `swUpdateAlertAfter` (Erweitert,
+  Vorgabe 3). Vorlagen: „Arbeitsplätze pflegeleicht" = automatisch, „Server vorsichtig" = nur
+  melden. Editor: Textfeld mit Komma-Liste (`rmm-tools-ui.js`, `policyInputValue`).
+- **Daten** (Migration 052): `rmm_swupdate_state` je Gerät × Paket (`available_since` = seit wann
+  diese Version gemeldet ist, `attempts` je Version, `fail_streak`, Status detected/installing/
+  installed/reboot_required/failed; bleibt nach der Aktualisierung als `installed` stehen, weil die
+  Beobachtungszeit des nächsten Rings den Zeitpunkt braucht), `rmm_swupdate_approvals` (Paket ×
+  Kunde bzw. global, approved/declined, `effective_at` für die Bedenkzeit),
+  `rmm_swupdate_log` (Verlauf mit Ergebnis-Wort, Aufbewahrung 365 Tage), `rmm_agents.last_swupdate_install_at`.
+- **Eingang** (`lib/winget.js`): `normalizeUpgrades` nimmt die Zeilen des Agenten (`data.upgrades`)
+  oder eine Rohtabelle (`data.raw`, für künftige Agenten) — `parseUpgradeTable` liest Englisch und
+  Deutsch (Id/ID, Available/Verfügbar, Source/Quelle), rechnet Spalten nach Anzeigebreite (breite
+  Zeichen), erkennt von WinGet gekürzte IDs („…"), die zweite Tabelle der angehefteten Pakete und
+  Fußzeilen. Quelle: gemeldet, sonst aus der ID (Store-Produktnummern `9…`/`XP…` → msstore).
+  Nicht verwaltbar: Store, gekürzte ID, angeheftet, Version unbekannt.
+- **Entscheidung** (`swupdates.js`, rein): off → unmanaged → Ausschlussliste → „nie" → „Jetzt
+  freigeben" (gilt für Versionen mit `available_since ≤ decided_at`, überspringt Ringe, wirkt ab
+  `effective_at`) → report = nur melden → Freigabeliste → auto. Bereit (`readiness`): Ring-Zeit,
+  Beobachtungszeit des Rings darunter je Kunde, Paket UND Version (`patches.soakAllows`,
+  `patchGateHours`), höchstens 3 Versuche je Version.
+- **Takt** (`swupdate-engine.js`, alle 5 min, Lock 7748): hängende Befehle zurücksetzen
+  (`releaseStuck`: abgelaufen/abgebrochen ohne Zustellung zählt nicht), dann je Gerät im Fenster
+  bis zu 10 bereite Pakete als `WINGET_UPGRADE` mit `source 'patch'` und `expiresAt` = Fensterende;
+  einmal je Fenster und Gerät; Demo-Kunden ausgenommen. Verweigert `command-queue` (Notbremse,
+  Notaus, Vorfall, Richtlinie `softwareEnabled`), steht der Grund an der Zeile.
+- **Sicherheitsnetze**: `WINGET_UPGRADE` hängt seit dieser Runde am Flag `patch_rollout`
+  (Patch-Notbremse, auch von Hand); `lib/patch-brake.js cancelQueuedSwUpdates` bricht wartende
+  Befehle der Richtlinie ab (aus `flag-routes.js` und `POST /api/rmm/patches/brake`). `source
+  'patch'` ist Automatik → Notaus „Skripte und Automatik" und Vorfall-Modus greifen.
+- **Ergebnis** (`agent-api.js` → `ingestResult`, auch für Aktualisierungen von Hand):
+  `classifyResult` übersetzt WinGet-HRESULTs (0x8A15xxxx) und Installer-Codes (1603, 1618, 3010 …)
+  in Wörter; „keine anwendbare Aktualisierung" sperrt die Version ohne Alarm; Neustart nötig →
+  Neustart-Rückfrage ohne Frist (`swUpdateReboot` notify). `fail_streak ≥ swUpdateAlertAfter` →
+  Alarm `kind 'swupdate'` (Warnung, von Hand auflösbar, „Ticket anlegen", im Monatsbericht),
+  schließt sich bei Erfolg oder wenn das Paket nicht mehr gemeldet wird.
+- **Routen** (`swupdate-routes.js`): `GET /api/rmm/swupdates?customerId=` (rmm.view; Pakete,
+  Geräte mit Grund, Verlauf, Richtlinie, Notbremse), `GET /api/rmm/swupdates/summary` (Lagebild),
+  `PUT /api/rmm/swupdates/approval` (rmm.patch.approve; Bedenkzeit des Kunden → `effective_at`;
+  setzt Fehlversuche zurück), `POST /api/rmm/swupdates/scan` (rmm.patch.scan). Alles im Audit.
+- **Oberfläche** (`public/rmm-swupdates-ui.js`): Kunde › RMM-Einstellungen › Software-Updates
+  (`?abschnitt=software-updates`) mit Nach Paket / Nach Gerät / Verlauf; Lagebild-Kachel und
+  Spalte „Software-Updates" (`app.js`).
+- **Tests**: `swupdates.test.js` (Parser mit echten Ausgaben, Ergebnis-Wörter, Injection,
+  Entscheidung, Ringe, Fenster), `swupdate-db.test.js` (Ende-zu-Ende gegen Wegwerf-DB, in `ci.sh`).
+- **Erst nach Code-Signing** (Agent-Update): Rohliste mit Spalte „Quelle" und ungekürzten IDs vom
+  Agenten (`data.raw`), `--source winget` beim Aktualisieren, Ergebnis je Paket strukturiert statt
+  aus Exitcode/Text.
 
 ## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
 
@@ -1750,6 +1810,11 @@ DevTools-Protokoll-Automatisierung) **und** neu laden — sonst prüft man den v
 zu bemerken.
 
 ## Grenzen / nicht enthalten
+
+- **Software-Updates**: Die Quelle eines Pakets leitet der Server aus der ID ab, solange der Agent
+  (2.5–2.7) die Spalte nicht mitschickt; Pakete mit von WinGet gekürzter ID lässt der heutige Agent
+  ganz weg. Kein eigener Paketkatalog je App (auto/Freigabe/nie je App über Frei-/Ausschlussliste
+  und „Nie aktualisieren“), kein macOS/Linux.
 
 - **Keine Geheimnisse in Dokumenten und Assets** — bewusst; dafür gibt es die Zugangsdaten.
 - Assets haben **keine Versionshistorie** (anders als Dokumente): wer was wann geändert hat, steht

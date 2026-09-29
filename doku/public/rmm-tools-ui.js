@@ -593,6 +593,7 @@ const POLICY_INHERIT_TEXT = "Geerbt heißt: an dieser Stelle ist nichts Eigenes 
 
 function policyValueText(def, value) {
   if (!def) return String(value);
+  if (def.type === "idlist" || Array.isArray(value)) return Array.isArray(value) && value.length ? value.join(", ") : "keine";
   if (def.type === "bool") return value ? "ja" : "nein";
   if (def.type === "enum") return (def.valueLabels && def.valueLabels[value]) || String(value);
   return String(value);
@@ -827,6 +828,14 @@ function policyFieldsHtml({ settings, current, inherited }) {
     const def = settings[key];
     const inh = inhText(key, policyValueText(def, iv[key]));
     const showIf = def.showIf ? ` data-show-if="${escapeHtml(JSON.stringify(def.showIf))}"` : "";
+    if (def.type === "idlist") {
+      // Paket-IDs (Software-Updates): kommagetrennt; leer = geerbt. Geprüft in policyFieldsCheck
+      // und auf dem Server (policies.validateLayer, Whitelist-Form).
+      return `<div class="field"${showIf}><label for="pol-${key}">${escapeHtml(def.label)}</label>
+        <input id="pol-${key}" data-key="${key}" data-list type="text" autocomplete="off" spellcheck="false"
+               value="${has(key) ? escapeHtml((current[key] || []).join(", ")) : ""}" placeholder="${escapeHtml(inh)}">
+        <p class="hint">Leer lassen = ${escapeHtml(inh)}. Paket-IDs wie in WinGet, mit Komma getrennt${def.help ? `. ${escapeHtml(def.help)}` : ""}</p></div>`;
+    }
     if (def.type === "int") {
       return `<div class="field"${showIf}><label for="pol-${key}">${escapeHtml(def.label)}</label>
         <input id="pol-${key}" data-key="${key}" type="number" min="${def.min}" max="${def.max}" step="1"
@@ -866,7 +875,7 @@ function policyFieldsWire(root, { settings, inherited }) {
   const valueOf = (key) => {
     const input = root.querySelector(`[data-key="${key}"]`);
     if (!input || input.value === "") return inherited.values[key];
-    return settings[key].type === "int" ? Number(input.value) : JSON.parse(input.value);
+    return policyInputValue(settings[key], input);
   };
   const sync = () => {
     for (const el of root.querySelectorAll("[data-show-if]")) el.hidden = !policyShown({ showIf: JSON.parse(el.dataset.showIf) }, valueOf);
@@ -906,15 +915,32 @@ function policyFieldsCollect(root, { settings }) {
     if (input.value === "") continue;
     // Stufe gewählt oder geerbt: die Einzelschalter gehören nicht in diese Ebene.
     if (settings[key].level && level !== "custom") continue;
-    next[key] = settings[key].type === "int" ? Number(input.value) : JSON.parse(input.value);
+    next[key] = policyInputValue(settings[key], input);
   }
   if (level && level !== "custom") next.remoteLevel = level;
   return next;
 }
 
+// Wert eines Editorfelds: Zahl, Liste von Paket-IDs oder JSON-Wert einer Auswahl.
+const POLICY_PACKAGE_ID = /^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$/;
+function policyListValue(text) {
+  return String(text || "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+}
+function policyInputValue(def, input) {
+  if (def.type === "int") return Number(input.value);
+  if (def.type === "idlist") return policyListValue(input.value);
+  return JSON.parse(input.value);
+}
+
 // Prüfung vor dem Speichern (der Server prüft dasselbe noch einmal: policies.validateLayer).
 function policyFieldsCheck(root, { settings }) {
   const errors = [];
+  for (const input of root.querySelectorAll("input[data-list][data-key]")) {
+    const def = settings[input.dataset.key];
+    const bad = policyListValue(input.value).filter((x) => !POLICY_PACKAGE_ID.test(x));
+    if (bad.length) errors.push(`${def.label}: keine gültige Paket-ID: ${bad.slice(0, 3).join(", ")}.`);
+    else if (policyListValue(input.value).length > def.max) errors.push(`${def.label}: höchstens ${def.max} Einträge.`);
+  }
   for (const input of root.querySelectorAll('input[type="number"][data-key]')) {
     if (input.value === "") continue;
     const def = settings[input.dataset.key];

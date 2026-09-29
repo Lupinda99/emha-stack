@@ -1,4 +1,4 @@
-const { cancelQueuedInstalls } = require("./lib/patch-brake");
+const { cancelQueuedInstalls, cancelQueuedSwUpdates } = require("./lib/patch-brake");
 const { killSwitchRightsNeeded, missingRight } = require("./lib/brake-rights");
 // Patchmanagement-Routen (Masterplan Kap. 90–94).
 //
@@ -412,9 +412,11 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
        ON CONFLICT (flag) WHERE scope = 'global' DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()`,
       [!stop, currentUser(req)]);
     const out = stop ? await cancelQueuedInstalls(pool, {}) : { cancelled: 0, running: 0 };
+    // Software-Updates (Drittanbieter, swupdate-engine.js) hängen an derselben Bremse.
+    out.swCancelled = stop ? (await cancelQueuedSwUpdates(pool, {})).cancelled : 0;
     await logAudit(pool, {
       entityType: "rmm_feature_flags", entityName: "patch_rollout", action: stop ? "patch-brake" : "patch-brake-released",
-      detail: `${stop ? "Patch-Notbremse gezogen" : "Patch-Notbremse gelöst"} (alle Kunden)${stop ? `: ${out.cancelled} wartende Installationen abgebrochen, ${out.running} laufen zu Ende` : ""}${note ? ` — ${note}` : ""}`,
+      detail: `${stop ? "Patch-Notbremse gezogen" : "Patch-Notbremse gelöst"} (alle Kunden)${stop ? `: ${out.cancelled} wartende Installationen abgebrochen, ${out.running} laufen zu Ende, ${out.swCancelled} Software-Updates abgebrochen` : ""}${note ? ` — ${note}` : ""}`,
       actor: currentUser(req),
     });
     // Wirkt die Bremse jetzt (global)?

@@ -26,6 +26,8 @@ const ROLES = {
 };
 
 const WEEKDAYS = ["daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+// WinGet-Paket-ID (lib/winget.js, SoftwareTools.cs): Listen in der Richtlinie nur in dieser Form.
+const PACKAGE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$/;
 
 // Der Katalog. `default` ist der Wert, wenn keine Ebene etwas sagt. `agent: true` heißt: diese
 // Einstellung reist in der Heartbeat-Antwort zum Agenten (alles andere wertet nur der Server aus).
@@ -98,6 +100,28 @@ const SETTINGS = {
                       help: "Funktionsupdates werden nie automatisch freigegeben — sie erscheinen unter Windows Update und brauchen eine Freigabe." },
   featureTarget:    { showIf: { featureUpdates: ["target"] }, group: "Updates", label: "Zielversion für Funktionsupdates", type: "enum", values: ["24H2", "25H2", "26H2"], default: "25H2", agent: true },
 
+  // Software-Updates von Drittanbietern über WinGet (Welle 1, 2026-09-30; swupdates.js). Nur Server:
+  // der Agent bekommt je Paket einen WINGET_UPGRADE-Befehl, er kennt die Richtlinie nicht. Deshalb
+  // geht das auch mit den heutigen, unsignierten Agenten ohne Update.
+  swUpdateMode:     { group: "Software-Updates", label: "Software-Updates (Drittanbieter, WinGet)", type: "enum", values: ["off", "report", "auto"], default: "report",
+                      valueLabels: { off: "aus", report: "nur melden", auto: "automatisch installieren" },
+                      help: "Nur Pakete aus der WinGet-Quelle. „Nur melden“ zeigt fällige Updates; installiert wird dann erst nach „Jetzt freigeben“." },
+  swUpdateDay:      { showIf: { swUpdateMode: ["report", "auto"] }, group: "Software-Updates", label: "Software-Updates: Tag", type: "enum", values: WEEKDAYS, default: "daily",
+                      valueLabels: { daily: "täglich", mon: "Montag", tue: "Dienstag", wed: "Mittwoch", thu: "Donnerstag", fri: "Freitag", sat: "Samstag", sun: "Sonntag" } },
+  swUpdateHour:     { showIf: { swUpdateMode: ["report", "auto"] }, group: "Software-Updates", label: "Software-Updates: Beginn (Stunde)", type: "int", min: 0, max: 23, default: 12 },
+  swUpdateHours:    { showIf: { swUpdateMode: ["report", "auto"] }, group: "Software-Updates", label: "Software-Updates: Dauer (Stunden)", type: "int", min: 1, max: 12, default: 2 },
+  swUpdateRing:     { showIf: { swUpdateMode: ["report", "auto"] }, group: "Software-Updates", label: "Software-Updates: Ring", type: "int", min: 0, max: 3, default: 3,
+                      help: "0 = Testgeräte (zuerst), 1 Pilot, 2 Teilmenge, 3 Rest." },
+  swUpdateDelayDays: { showIf: { swUpdateMode: ["report", "auto"] }, group: "Software-Updates", label: "Software-Updates: Verzögerung je Ring (Tage)", type: "int", min: 0, max: 30, default: 2,
+                      help: "Ring n installiert n × so viele Tage nach dem Erscheinen. Dazu gilt das Gesundheits-Tor wie bei Windows Update." },
+  swUpdateAllow:    { showIf: { swUpdateMode: ["auto"] }, group: "Software-Updates", label: "Freigabeliste (Paket-IDs)", type: "idlist", max: 200, default: [],
+                      help: "Leer = alle Pakete. Sonst nur diese automatisch, z. B. Google.Chrome, 7zip.7zip." },
+  swUpdateBlock:    { showIf: { swUpdateMode: ["report", "auto"] }, group: "Software-Updates", label: "Ausschlussliste (Paket-IDs)", type: "idlist", max: 200, default: [],
+                      help: "Diese Pakete nie aktualisieren (z. B. Fachsoftware mit fester Version)." },
+  swUpdateReboot:   { showIf: { swUpdateMode: ["report", "auto"] }, group: "Software-Updates", label: "Neustart nach Software-Updates", type: "enum", values: ["never", "notify"], default: "notify",
+                      valueLabels: { never: "nie, nur anzeigen", notify: "Benutzer fragen" }, help: "Ein Neustart wird nie erzwungen." },
+  swUpdateAlertAfter: { advanced: true, group: "Software-Updates", label: "Software-Updates: Alarm nach … Fehlschlägen in Folge", type: "int", min: 1, max: 10, default: 3 },
+
   // Seit Agent 2.6 (Kap. 100): Wiederherstellung.
   bitlockerBackup:  { group: "Sicherheit", label: "BitLocker-Wiederherstellungsschlüssel sichern", type: "bool", default: true, agent: true,
                       help: "Verschlüsselt in der Doku, sichtbar nur mit Recht auf Kennwörter; jeder Abruf steht im Verlauf." },
@@ -131,15 +155,15 @@ const POLICY_TEMPLATES = {
   },
   workstation: {
     label: "Arbeitsplätze pflegeleicht",
-    description: "Fernwartung Standard, Sicherheits-Updates automatisch im Wartungsfenster, vor dem Neustart wird der Benutzer benachrichtigt. Für die Geräterollen Windows-Arbeitsplatz und Windows-Notebook.",
+    description: "Fernwartung Standard, Sicherheits-Updates automatisch im Wartungsfenster, Programme (WinGet) automatisch aktualisieren, vor dem Neustart wird der Benutzer benachrichtigt. Für die Geräterollen Windows-Arbeitsplatz und Windows-Notebook.",
     for: ["role"],
-    settings: { remoteLevel: "standard", patchMode: "auto", patchAutoApprove: "security", rebootPolicy: "notify", trayEnabled: true, userHelpEnabled: true },
+    settings: { remoteLevel: "standard", patchMode: "auto", patchAutoApprove: "security", rebootPolicy: "notify", swUpdateMode: "auto", swUpdateReboot: "notify", trayEnabled: true, userHelpEnabled: true },
   },
   server: {
     label: "Server vorsichtig",
-    description: "Updates nur nach Freigabe, nie ein automatischer Neustart, kein Taskleistensymbol. Fernwartung Standard.",
+    description: "Updates nur nach Freigabe, Programm-Updates nur melden, nie ein automatischer Neustart, kein Taskleistensymbol. Fernwartung Standard.",
     for: ["role", "location", "device"],
-    settings: { remoteLevel: "standard", patchMode: "approve", rebootPolicy: "never", trayEnabled: false },
+    settings: { remoteLevel: "standard", patchMode: "approve", rebootPolicy: "never", swUpdateMode: "report", swUpdateReboot: "never", trayEnabled: false },
   },
   monitorOnly: {
     label: "Nur überwachen",
@@ -178,6 +202,14 @@ function validateLayer(input) {
       if (value < def.min || value > def.max) return { error: `${def.label}: erlaubt sind ${def.min} bis ${def.max}.` };
     } else if (def.type === "enum") {
       if (!def.values.includes(value)) return { error: `${def.label}: unzulässiger Wert.` };
+    } else if (def.type === "idlist") {
+      // Paket-IDs: Whitelist-Form wie SoftwareTools.cs — nie freier Text (Befehlszeile des Agenten).
+      if (!Array.isArray(value)) return { error: `${def.label}: Liste von Paket-IDs erwartet.` };
+      if (value.length > def.max) return { error: `${def.label}: höchstens ${def.max} Einträge.` };
+      const bad = value.find((x) => typeof x !== "string" || !PACKAGE_ID_RE.test(x));
+      if (bad !== undefined) return { error: `${def.label}: „${String(bad).slice(0, 60)}“ ist keine gültige Paket-ID.` };
+      out[key] = [...new Map(value.map((x) => [x.toLowerCase(), x])).values()];
+      continue;
     }
     out[key] = value;
   }
@@ -301,6 +333,6 @@ function inMaintenanceWindow(values, now) {
 }
 
 module.exports = {
-  SCOPES, SCOPE_LABELS, DEFAULT_LABEL, ROLES, SETTINGS, WEEKDAYS, REMOTE_LEVELS, REMOTE_KEYS, POLICY_TEMPLATES,
+  SCOPES, SCOPE_LABELS, DEFAULT_LABEL, ROLES, SETTINGS, WEEKDAYS, PACKAGE_ID_RE, REMOTE_LEVELS, REMOTE_KEYS, POLICY_TEMPLATES,
   validateLayer, effectivePolicy, agentView, deriveRole, inMaintenanceWindow, allows,
 };

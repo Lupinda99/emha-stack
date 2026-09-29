@@ -1625,6 +1625,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           if (cur.type === "REBOOT_PROMPT") await require("./reboot-requests").ingestResult(pool, agent, cur, next, b.data);
           if (cur.type === "SOFTWARE_LIST" && next === "success") await require("./software-inventory").ingestList(pool, agent, b.data);
           if (cur.type === "SOFTWARE_UPGRADES" && next === "success") await require("./software-inventory").ingestUpgrades(pool, agent, b.data);
+          // Software-Updates als Richtlinie (swupdate-engine.js): Stand je Paket und Ergebnis je
+          // Aktualisierung — auch für von Hand angestoßene WINGET_UPGRADE am Gerät.
+          if (cur.type === "SOFTWARE_UPGRADES" && next === "success") await require("./swupdate-engine").ingestScan(pool, agent, b.data);
+          if (cur.type === "WINGET_UPGRADE" && next !== "running") {
+            await require("./swupdate-engine").ingestResult(pool, agent, { ...cur, status: next, output, exit_code: exitCode }, { logAudit });
+          }
           // Ohne WinGet (Server, LTSC) scheitert die Abfrage dauerhaft — trotzdem als geprüft vermerken,
           // sonst reiht der Tagestakt sie alle 6 Stunden neu ein.
           if (cur.type === "SOFTWARE_UPGRADES" && next === "failed") await pool.query(`UPDATE rmm_agents SET upgrades_scanned_at = now() WHERE id = $1`, [agent.id]);

@@ -3,7 +3,7 @@
 // Eigenes Modul, damit die Rechte (lib/brake-rights.js) ohne Postgres testbar sind
 // (flag-routes.test.js). Die Patch-Notbremse je Kunde/Standort/Gerät schreibt nur dieser Weg.
 const featureFlags = require("./feature-flags");
-const { cancelQueuedInstalls, brakeScope } = require("./lib/patch-brake");
+const { cancelQueuedInstalls, cancelQueuedSwUpdates, brakeScope } = require("./lib/patch-brake");
 const { killSwitchRightsNeeded, missingRight } = require("./lib/brake-rights");
 
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemoteForLock }) {
@@ -66,6 +66,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       const out = await cancelQueuedInstalls(pool, brakeScope(scope, scopeId));
       rows[0].cancelled = out.cancelled;
       rows[0].running = out.running;
+      // Software-Updates (Drittanbieter) hängen an derselben Bremse.
+      rows[0].swCancelled = (await cancelQueuedSwUpdates(pool, brakeScope(scope, scopeId))).cancelled;
     }
     // Re-Audit R1 (N12): der Notaus nimmt auch die Fernsteuerung mit — „alles" entzieht alle
     // laufenden Rechte und trennt den Bildschirm, „Skripte und Automatik" Konsole und Dateien.
