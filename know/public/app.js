@@ -353,6 +353,70 @@ function wireImagePaste(textarea, entryId, onInserted) {
   });
 }
 
+// --- Mehrere Anhänge auf einmal (2026-09-29) --------------------------------------------------
+// Anlegen-Dialog und Detailansicht teilen sich Auswahl, Drag&Drop, Liste und Hochladen. Der Server
+// bekommt jede Datei einzeln über die bestehende Route (/api/entries/:id/attachments) — dort gelten
+// weiter 25 MB je Datei, die Gesamtgrenze aller Anhänge und der Mindest-Plattenplatz.
+function wireDropZone(zone, input, onFiles) {
+  input.addEventListener("change", () => {
+    if (input.files.length) onFiles(input.files);
+    input.value = "";
+  });
+  zone.addEventListener("dragover", (ev) => {
+    if (input.disabled) return;
+    ev.preventDefault();
+    zone.classList.add("drag-over");
+  });
+  zone.addEventListener("dragleave", () => zone.classList.remove("drag-over"));
+  zone.addEventListener("drop", (ev) => {
+    if (input.disabled) return;
+    ev.preventDefault();
+    zone.classList.remove("drag-over");
+    if (ev.dataTransfer?.files?.length) onFiles(ev.dataTransfer.files);
+  });
+}
+
+function renderFileQueue(listEl, queue, { removable = false } = {}) {
+  listEl.innerHTML = queue
+    .map((item, i) => {
+      const tone = queueStatusTone(item);
+      const remove = removable && item.status !== "laeuft" && item.status !== "fertig"
+        ? `<button type="button" class="btn-icon" data-remove-file="${i}" aria-label="${escapeHtml(item.file.name)} aus der Liste nehmen" title="Aus der Liste nehmen">×</button>`
+        : "";
+      return `<li>${CLIP_ICON}<span class="file-queue-name" title="${escapeHtml(item.file.name)}">${escapeHtml(item.file.name)}</span>
+        <span class="file-queue-size">${formatFileSize(item.file.size)}</span>
+        <span class="badge${tone ? " " + tone : ""}">${escapeHtml(queueStatusLabel(item))}</span>${remove}</li>`;
+    })
+    .join("");
+}
+
+// Lädt alle noch offenen Einträge der Warteschlange nacheinander hoch; rerender() nach jedem
+// Statuswechsel. Liefert die Zahl der Fehlschläge (zu große Dateien zählen mit).
+async function uploadQueue(entryId, queue, rerender) {
+  for (const item of uploadableItems(queue)) {
+    item.status = "laeuft";
+    item.error = "";
+    rerender();
+    const fd = new FormData();
+    fd.append("file", item.file, item.file.name);
+    try {
+      const res = await fetch(`/api/entries/${entryId}/attachments`, { method: "POST", body: fd });
+      if (res.ok) {
+        item.status = "fertig";
+      } else {
+        const data = await res.json().catch(() => ({}));
+        item.status = "fehler";
+        item.error = data.error || "Upload fehlgeschlagen.";
+      }
+    } catch {
+      item.status = "fehler";
+      item.error = "Upload fehlgeschlagen (keine Verbindung).";
+    }
+    rerender();
+  }
+  return queue.filter((q) => q.status === "fehler" || q.status === "zu-gross").length;
+}
+
 // Kommt seit 2026-09-21 aus dem zentralen Kundenstamm (Server-Proxy /api/customers, siehe
 // server.js) statt aus lokal schon vergebenen entries.customer-Werten -- knownCustomers trägt
 // jetzt {id, number, name, active} statt reiner Namen, damit beim Speichern die central_id
@@ -428,7 +492,12 @@ async function loadTags() {
   const data = await res.json();
   knownTags = data.tags || [];
   renderTagCloud();
-  renderTagSuggestions(document.getElementById("p-tags-suggestions"), pTags);
+  // Vorschläge für die Tag-Felder (Erfassen/Bearbeiten): shared/tag-input.js zeigt die ersten
+  // 20 als An/Aus-Chips — ein zweiter Klick wählt wieder ab.
+  const options = document.getElementById("know-tag-options");
+  if (options) {
+    options.innerHTML = knownTags.map(({ tag }) => `<option value="${escapeHtml(tag)}"></option>`).join("");
+  }
 }
 
 // Ein evtl. vorhandenes tag:-Token in der Sucheingabe, quoted falls es Leerzeichen enthält --
@@ -467,7 +536,9 @@ function renderTagCloud() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "tag-chip" + (active === tag ? " active" : "");
-    btn.textContent = `${tag} (${count})`;
+    btn.setAttribute("aria-pressed", active === tag ? "true" : "false");
+    btn.title = active === tag ? "Klick hebt den Tag-Filter auf" : "Nach diesem Tag filtern";
+    btn.textContent = `${active === tag ? "✓ " : ""}${tag} (${count})`;
     btn.addEventListener("click", () => setSearchTag(tag));
     cloud.appendChild(btn);
   }
@@ -490,7 +561,8 @@ function renderTagPopoverList(filterText) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "tag-chip" + (active === tag ? " active" : "");
-    btn.textContent = `${tag} (${count})`;
+    btn.setAttribute("aria-pressed", active === tag ? "true" : "false");
+    btn.textContent = `${active === tag ? "✓ " : ""}${tag} (${count})`;
     btn.addEventListener("click", () => {
       setSearchTag(tag);
       closeTagsPopover();
@@ -660,25 +732,6 @@ saveSearchBtn.addEventListener("click", async () => {
   renderSavedSearchOptions();
   await persistSavedSearches(savedSearches);
 });
-
-// Klick fügt den Tag im Eingabefeld an (Komma-getrennt), statt ihn zu ersetzen -- ein Eintrag darf
-// mehrere Tags haben, anders als der Ein-Tag-Filter oben in der Suche.
-function renderTagSuggestions(container, targetInput) {
-  if (!container) return;
-  container.innerHTML = "";
-  for (const { tag } of knownTags.slice(0, TAG_CLOUD_LIMIT)) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "tag-chip";
-    btn.textContent = tag;
-    btn.addEventListener("click", () => {
-      const current = targetInput.value.split(",").map((t) => t.trim()).filter(Boolean);
-      if (!current.includes(tag)) current.push(tag);
-      targetInput.value = current.slice(0, 5).join(", ");
-    });
-    container.appendChild(btn);
-  }
-}
 
 structureBtn.addEventListener("click", async () => {
   const text = rawInput.value.trim();
@@ -861,9 +914,33 @@ function discardPreview() {
   pTags.value = "";
   pContext.value = "";
   pSolution.value = "";
+  previewFiles = [];
+  renderPreviewFiles();
   refreshMarkdownPreviews();
   reopenPreviewBtn.classList.add("hidden");
 }
+
+// Anhänge im Anlegen-Dialog: gesammelt, erst nach dem Speichern (dann gibt es die entry_id)
+// hochgeladen.
+const previewFileInput = document.getElementById("p-files");
+const previewFileList = document.getElementById("p-file-queue");
+let previewFiles = [];
+function renderPreviewFiles() {
+  renderFileQueue(previewFileList, previewFiles, { removable: true });
+}
+wireDropZone(document.getElementById("p-drop-zone"), previewFileInput, (files) => {
+  previewFiles = addToQueue(previewFiles, files);
+  renderPreviewFiles();
+  const tooBig = previewFiles.filter((q) => q.status === "zu-gross").length;
+  announce(`${previewFiles.length} Datei(en) ausgewählt${tooBig ? `, ${tooBig} davon zu groß` : ""}.`);
+});
+previewFileList.addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-remove-file]");
+  if (!btn) return;
+  previewFiles.splice(Number(btn.dataset.removeFile), 1);
+  renderPreviewFiles();
+  previewFileInput.focus();
+});
 
 document.getElementById("preview-close").addEventListener("click", () => hidePreview());
 document.getElementById("preview-back-btn").addEventListener("click", () => hidePreview());
@@ -907,12 +984,30 @@ saveBtn.addEventListener("click", async () => {
   if (!payload.context && !await stackDialog.confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
     return;
   }
+  if (previewFiles.some((q) => q.status === "zu-gross")
+    && !await stackDialog.confirm("Mindestens eine Datei ist größer als 25 MB und wird nicht hochgeladen. Trotzdem speichern?", { title: "Datei zu groß", confirmLabel: "Ohne diese speichern" })) {
+    return;
+  }
+  saveBtn.disabled = true;
   const res = await fetch("/api/entries", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-  });
+  }).finally(() => { saveBtn.disabled = false; });
   if (res.ok) {
+    const created = await res.json().catch(() => ({}));
+    if (created.id && uploadableItems(previewFiles).length) {
+      saveBtn.disabled = true;
+      const failed = await uploadQueue(created.id, previewFiles, renderPreviewFiles);
+      saveBtn.disabled = false;
+      const done = previewFiles.filter((q) => q.status === "fertig").length;
+      if (failed) {
+        // Eintrag steht; Fehlgeschlagenes lässt sich in der Detailansicht erneut hochladen.
+        stackDialog.warn(`Eintrag gespeichert, ${done} Anhang/Anhänge hochgeladen, ${failed} nicht: ${previewFiles.filter((q) => q.status === "fehler" || q.status === "zu-gross").map((q) => `${q.file.name} (${queueStatusLabel(q).replace(/^✕ /, "")})`).join(", ")}.`);
+      } else {
+        stackDialog.notice(`Eintrag gespeichert, ${done} Anhang/Anhänge hochgeladen.`);
+      }
+    }
     discardPreview();
     rawInput.value = "";
     updateCharCount();
@@ -1383,12 +1478,17 @@ async function openDetail(id) {
       <span class="muted" id="feedback-counts">${e.feedback ? `${e.feedback.helpful_count} · ${e.feedback.not_helpful_count}` : ""}</span>
       <span class="muted" id="feedback-thanks" role="status"></span>
     </div>
-    ${canWrite ? `<label for="file-input-${e.id}">Datei anhängen</label>
-    <input type="file" id="file-input-${e.id}">` : ""}
+    ${canWrite ? `<div class="field">
+      <span class="field-label" id="detail-files-label">Dateien anhängen</span>
+      <label for="file-input-${e.id}" class="drop-zone drop-zone-sm" id="detail-drop-zone">
+        <span>Dateien hierher ziehen oder hier klicken — mehrere möglich, je Datei höchstens 25 MB</span>
+        <input type="file" id="file-input-${e.id}" class="sr-only" multiple aria-labelledby="detail-files-label">
+      </label>
+      <ul class="file-queue" id="detail-file-queue" aria-live="polite"></ul>
+    </div>` : ""}
     <div class="actions">
       <a class="btn btn-ghost" href="/api/entries/${e.id}/pdf" target="_blank">Als PDF exportieren</a>
-      ${canWrite ? `<button class="btn btn-ghost" id="detail-upload-btn">Hochladen</button>
-      <button class="btn btn-ghost" id="detail-edit-btn">Bearbeiten</button>` : ""}
+      ${canWrite ? `<button class="btn btn-ghost" id="detail-edit-btn">Bearbeiten</button>` : ""}
       <button class="btn btn-ghost" id="detail-history-btn">Verlauf</button>
       ${canShare ? `<button class="btn btn-ghost" id="detail-share-btn">Freigeben</button>` : ""}
       ${canWrite ? `<button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Lösen" : "Anpinnen"}</button>` : ""}
@@ -1398,7 +1498,25 @@ async function openDetail(id) {
   `;
   // Wired here rather than with onclick= attributes: inline handlers count as inline script
   // under CSP, and keeping them out is what allows script-src to stay strict.
-  document.getElementById("detail-upload-btn")?.addEventListener("click", () => uploadFile(e.id));
+  const detailDropZone = document.getElementById("detail-drop-zone");
+  if (detailDropZone) {
+    const input = document.getElementById(`file-input-${e.id}`);
+    const listEl = document.getElementById("detail-file-queue");
+    // Hochladen sofort nach Auswahl/Ablegen (vorher: eine Datei wählen, dann „Hochladen“).
+    wireDropZone(detailDropZone, input, async (files) => {
+      const queue = addToQueue([], files);
+      const rerender = () => renderFileQueue(listEl, queue);
+      input.disabled = true;
+      const failed = await uploadQueue(e.id, queue, rerender);
+      input.disabled = false;
+      await openDetail(e.id);
+      if (failed) {
+        const reasons = queue.filter((q) => q.status === "fehler" || q.status === "zu-gross")
+          .map((q) => `${q.file.name} (${queueStatusLabel(q).replace(/^✕ /, "")})`).join(", ");
+        stackDialog.warn(`${failed} Datei(en) nicht hochgeladen: ${reasons}.`);
+      }
+    });
+  }
   document.getElementById("detail-edit-btn")?.addEventListener("click", () => editEntry(e));
   document.getElementById("detail-history-btn").addEventListener("click", () => openHistory(e));
   document.getElementById("detail-share-btn")?.addEventListener("click", () => openSharePanel(e));
@@ -1694,9 +1812,8 @@ function editEntry(e) {
     <select id="edit-category">${catOptions}</select>
     <label>Vorlage</label>
     <select id="edit-template">${templateOptions}</select>
-    <label>Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
-    <input id="edit-tags" type="text" value="${escapeHtml((e.tags || []).join(", "))}">
-    <div id="edit-tags-suggestions" class="tag-suggestions"></div>
+    <label for="edit-tags">Tags (erstes = Marke/Produkt, höchstens 5)</label>
+    <input id="edit-tags" type="text" value="${escapeHtml((e.tags || []).join(", "))}" data-tag-input data-tag-max="5" list="know-tag-options" data-tag-suggestions="know-tag-options">
     <label id="edit-context-label">Problem</label>
     <textarea id="edit-context" rows="2">${escapeHtml(e.context || "")}</textarea>
     <div class="md-preview" id="edit-context-preview"></div>
@@ -1726,7 +1843,6 @@ function editEntry(e) {
   document.getElementById("edit-template").addEventListener("change", (ev) =>
     applyTemplateLabels(ev.target.value, document.getElementById("edit-context-label"), document.getElementById("edit-solution-label"))
   );
-  renderTagSuggestions(document.getElementById("edit-tags-suggestions"), document.getElementById("edit-tags"));
   const editContextEl = document.getElementById("edit-context");
   const editSolutionEl = document.getElementById("edit-solution");
   wireMarkdownPreview(editContextEl, document.getElementById("edit-context-preview"), renderContextPreview);
@@ -1807,15 +1923,6 @@ function closeDetailOverlay() {
   if (detailPreviouslyFocused && detailPreviouslyFocused.focus) detailPreviouslyFocused.focus();
   detailPreviouslyFocused = null;
 }
-
-window.uploadFile = async (id) => {
-  const input = document.getElementById(`file-input-${id}`);
-  if (!input.files[0]) return;
-  const fd = new FormData();
-  fd.append("file", input.files[0]);
-  const res = await fetch(`/api/entries/${id}/attachments`, { method: "POST", body: fd });
-  if (res.ok) openDetail(id);
-};
 
 window.togglePin = async (id, pinned) => {
   await fetch(`/api/entries/${id}/pin`, {

@@ -366,6 +366,9 @@ async function render() {
 
 // --- Gemeinsame Tabelle der Durchläufe ---------------------------------------------------------
 // selectable: erste Spalte mit Ankreuzfeld für Massenaktionen (R6); selected = Set der IDs.
+// Automatisch gestartete Durchläufe tragen ihre Herkunft sichtbar in der Liste (Auftrag 2026-09-29:
+// ein Automatismus darf nicht unbemerkt liegen bleiben).
+const AUTO_SOURCE_NOTE = { schedule: "Automatisch gestartet (Zeitplan)", new_customer: "Automatisch gestartet (neuer Kunde)" };
 function runsTableHtml(runs, { showAssignee = true, selectable = false, selected = null } = {}) {
   const allChecked = selectable && runs.length > 0 && runs.every((r) => selected.has(r.id));
   return `<div class="table-wrap"><table class="data-table">
@@ -375,7 +378,7 @@ function runsTableHtml(runs, { showAssignee = true, selectable = false, selected
       .map(
         (r) => `<tr data-id="${r.id}">
       ${selectable ? `<td class="col-select"><label class="check"><input type="checkbox" class="run-select" data-id="${r.id}" ${selected.has(r.id) ? "checked" : ""}><span class="sr-only">${escapeHtml(r.title)} auswählen</span></label></td>` : ""}
-      <td><a class="row-link" href="#/runs/${r.id}">${escapeHtml(r.title)}</a>${r.subject ? `<span class="row-sub">${escapeHtml(r.subject)}</span>` : ""}</td>
+      <td><a class="row-link" href="#/runs/${r.id}">${escapeHtml(r.title)}</a>${r.subject ? `<span class="row-sub">${escapeHtml(r.subject)}</span>` : ""}${AUTO_SOURCE_NOTE[r.source] ? `<span class="row-sub">${AUTO_SOURCE_NOTE[r.source]}</span>` : ""}</td>
       <td>${escapeHtml(r.templateName || "—")} <span class="muted">v${r.templateVersion}</span></td>
       <td>${escapeHtml(r.customerName || "—")}</td>
       ${showAssignee ? `<td>${escapeHtml(r.assigneeName || "—")}</td>` : ""}
@@ -997,6 +1000,7 @@ async function renderRunDetail(id, { focusId } = {}) {
           ${run.deviceKey ? `<div class="fact"><dt>Gerät</dt><dd><a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId || "")}&device=${escapeHtml(run.deviceKey)}#/geraet" target="_blank" rel="noopener">${escapeHtml(run.deviceName || run.deviceKey)}</a></dd></div>` : ""}
           <div class="fact"><dt>Zugangsdaten/Dokumente</dt><dd>${run.customerCentralId ? `<a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId)}" target="_blank" rel="noopener">Kundenakte in ${window.stack.appName("doku")} öffnen</a>` : "—"}</dd></div>
           <div class="fact"><dt>Angelegt</dt><dd>${fmtDate(run.createdAt)} von ${escapeHtml(run.createdBy || "—")}</dd></div>
+          ${AUTO_SOURCE_NOTE[run.source] ? `<div class="fact"><dt>Quelle</dt><dd>${AUTO_SOURCE_NOTE[run.source]}</dd></div>` : ""}
           ${run.startedAt ? `<div class="fact"><dt>Begonnen</dt><dd>${fmtDate(run.startedAt)}</dd></div>` : ""}
           ${run.completedAt ? `<div class="fact"><dt>Abgeschlossen</dt><dd>${fmtDate(run.completedAt)}</dd></div>` : ""}
           ${totalMinutes ? `<div class="fact"><dt>Geschätzt</dt><dd>${fmtMinutes(totalMinutes)}</dd></div>` : ""}
@@ -1308,7 +1312,7 @@ function printValuesRow(s) {
   return parts.length ? `<tr class="print-values"><td></td><td colspan="6">${parts.join(" · ")}</td></tr>` : "";
 }
 
-const SOURCE_LABELS = { manual: "von Hand angelegt", schedule: "Zeitplan", ticket: "aus Ticket", emergency: "Notfallübung (Notfallhandbuch)" };
+const SOURCE_LABELS = { manual: "von Hand angelegt", schedule: "Zeitplan", ticket: "aus Ticket", emergency: "Notfallübung (Notfallhandbuch)", new_customer: "Neuer Kunde" };
 function reportHtml(report) {
   const r = report.run;
   const afterCompletion = report.events.filter((e) => r.firstCompletedAt && e.at > r.firstCompletedAt && e.action !== "run_status" && e.action !== "run_completed");
@@ -2214,15 +2218,141 @@ function ruleTableHtml(rules) {
   </table></div>`;
 }
 
+// --- Regel „Neuer Kunde → Vorlage“ (2026-09-29) ------------------------------------------------------
+// Zeilen nach Playbook 7a: der Vorlagenname öffnet den Bearbeiten-Dialog (.row-link), alles Weitere
+// steht im Zeilenmenü (Rechtsklick/„⋯“, shared/row-menu.js).
+function customerRuleTableHtml(rules) {
+  if (rules.length === 0) return `<p class="muted">Noch keine Regel. Ohne Regel startet bei einem neuen Kunden nichts von selbst.</p>`;
+  return `<div class="table-wrap"><table class="data-table">
+    <caption class="sr-only">Regeln bei neuem Kunden</caption>
+    <thead><tr><th scope="col">Vorlage</th><th scope="col">Zuständig</th><th scope="col" class="num">Frist</th><th scope="col" class="num">Gestartet</th><th scope="col" class="num">Offen</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <tbody>${rules
+      .map(
+        (r) => `<tr data-id="${r.id}" data-row-menu="">
+      <td><button type="button" class="row-link cr-open" data-id="${r.id}">${escapeHtml(r.templateName || "—")}</button>${r.templateArchived ? ` <span class="badge">– archiviert, startet nicht</span>` : ""}</td>
+      <td>${r.assignee ? `${r.assigneeKind === "group" ? "Gruppe " : ""}${escapeHtml(r.assignee)}` : "—"}</td>
+      <td class="num">${r.dueDays} ${r.dueDays === 1 ? "Tag" : "Tage"}</td>
+      <td class="num">${r.startedCount ?? 0}</td>
+      <td class="num">${r.openCount ? `<a href="#/runs" class="cr-open-runs" title="Offene Durchläufe aus dieser Automatik zeigen">${r.openCount}</a>` : "0"}</td>
+      <td>${r.active ? `<span class="badge badge-ok">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
+      <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für Regel ${r.templateName || r.id}`) : ""}<div data-row-actions hidden>
+        <button type="button" class="btn btn-ghost btn-sm cr-edit" data-perm="runbooks.automatik" data-id="${r.id}">Bearbeiten</button>
+        <button type="button" class="btn btn-ghost btn-sm cr-toggle" data-perm="runbooks.automatik" data-id="${r.id}" data-active="${r.active ? 1 : 0}">${r.active ? "Deaktivieren" : "Aktivieren"}</button>
+        <button type="button" class="btn btn-danger btn-sm cr-delete" data-perm="runbooks.automatik" data-id="${r.id}">Löschen</button>
+      </div></td>
+    </tr>`
+      )
+      .join("")}</tbody>
+  </table></div>`;
+}
+
+function wireCustomerRuleActions(container, rules, onChanged) {
+  const byId = (id) => rules.find((r) => String(r.id) === String(id));
+  container.querySelectorAll(".cr-open, .cr-edit").forEach((b) =>
+    b.addEventListener("click", () => openCustomerRuleDialog({ existing: byId(b.dataset.id), onSaved: onChanged }))
+  );
+  container.querySelectorAll(".cr-open-runs").forEach((a) =>
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      runsFilter = { ...emptyRunsFilter(), status: "aktiv", source: "new_customer" };
+      navigate("#/runs");
+    })
+  );
+  container.querySelectorAll(".cr-toggle").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await api(`/api/customer-rules/${b.dataset.id}`, { method: "PATCH", body: { active: b.dataset.active !== "1" } });
+        onChanged();
+      } catch (err) {
+        await stackDialog.error(err.message);
+      }
+    })
+  );
+  container.querySelectorAll(".cr-delete").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!(await stackDialog.confirm("Regel „Neuer Kunde“ löschen? Bereits gestartete Durchläufe bleiben erhalten."))) return;
+      try {
+        await api(`/api/customer-rules/${b.dataset.id}`, { method: "DELETE" });
+        onChanged();
+      } catch (err) {
+        await stackDialog.error(err.message);
+      }
+    })
+  );
+}
+
+async function openCustomerRuleDialog({ existing, onSaved } = {}) {
+  await Promise.all([loadTemplates(false), loadUsers()]);
+  const kind = existing ? existing.assigneeKind : "user";
+  const overlay = openDialog(`
+    <h2>${existing ? "Regel bei neuem Kunden bearbeiten" : "Regel bei neuem Kunden anlegen"}</h2>
+    <form id="cr-form" novalidate>
+      ${field(`<label for="cr-template">Vorlage *</label>`, `<select id="cr-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), existing ? existing.templateId : "")}</select>`)}
+      <div class="field-row">
+        ${field(`<label for="cr-kind">Zuständig</label>`, `<select id="cr-kind">${selectOptions([{ value: "user", label: "Person" }, { value: "group", label: "Gruppe" }], kind)}</select>`)}
+        <div class="field" id="cr-assignee-user-wrap" ${kind === "group" ? "hidden" : ""}>
+          <label for="cr-assignee-user">Person</label>
+          <select id="cr-assignee-user">${assigneeOptions(existing && existing.assigneeKind !== "group" ? existing.assignee : "")}</select>
+        </div>
+        <div class="field" id="cr-assignee-group-wrap" ${kind === "group" ? "" : "hidden"}>
+          <label for="cr-assignee-group">Gruppe</label>
+          <input id="cr-assignee-group" maxlength="120" placeholder="z. B. tool-runbooks" value="${existing && existing.assigneeKind === "group" ? escapeHtml(existing.assignee) : ""}">
+        </div>
+      </div>
+      ${field(`<label for="cr-due-days">Frist (Tage nach dem Anlegen des Kunden) *</label>`, `<input id="cr-due-days" type="number" min="1" max="365" required value="${existing ? existing.dueDays : 14}">`)}
+      <p class="hint">Der Durchlauf heißt „Vorlage – Kundenname“ und bleibt beim Kunden als offen sichtbar, bis er erledigt ist. Die Zuständigen bekommen eine Benachrichtigung.</p>
+      <p id="cr-error" class="field-error" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="cr-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Anlegen"}</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#cr-cancel").addEventListener("click", () => overlay.close());
+  overlay.querySelector("#cr-kind").addEventListener("change", (e) => {
+    const isGroup = e.target.value === "group";
+    overlay.querySelector("#cr-assignee-user-wrap").hidden = isGroup;
+    overlay.querySelector("#cr-assignee-group-wrap").hidden = !isGroup;
+  });
+  overlay.querySelector("#cr-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const errEl = overlay.querySelector("#cr-error");
+    errEl.textContent = "";
+    const kindValue = overlay.querySelector("#cr-kind").value;
+    const body = {
+      templateId: Number(overlay.querySelector("#cr-template").value),
+      assigneeKind: kindValue,
+      assignee: kindValue === "group" ? overlay.querySelector("#cr-assignee-group").value : overlay.querySelector("#cr-assignee-user").value,
+      dueDays: Number(overlay.querySelector("#cr-due-days").value),
+    };
+    // Validierung als eigener Schritt vor dem Speichern (der Server prüft ebenso).
+    if (!body.templateId) return (errEl.textContent = "Vorlage erforderlich.");
+    if (!Number.isInteger(body.dueDays) || body.dueDays < 1 || body.dueDays > 365) return (errEl.textContent = "Frist: ganze Zahl von 1 bis 365 Tagen.");
+    try {
+      if (existing) await api(`/api/customer-rules/${existing.id}`, { method: "PATCH", body });
+      else await api("/api/customer-rules", { method: "POST", body });
+      overlay.close();
+      onSaved?.();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+}
+
 async function renderAutomation() {
   const gen = renderGen;
-  const [schedData, ruleData] = await Promise.all([api("/api/schedules"), api("/api/rules"), loadTemplates(false)]);
+  const [schedData, ruleData, customerRuleData] = await Promise.all([api("/api/schedules"), api("/api/rules"), api("/api/customer-rules"), loadTemplates(false)]);
   if (isStale(gen)) return;
   view.innerHTML = `
     <section class="card">
       <div class="card-head"><h2>Geplant</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-schedule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Zeitplan</button></div>
       <p class="hint mt-0">Automatisch gestartete Durchläufe je Vorlage, mit dem nächsten Termin. Zum Ändern der Schrittliste selbst zur Vorlage wechseln.</p>
       <div id="auto-schedules-body">${scheduleTableHtml(schedData.schedules, { showTemplate: true })}</div>
+    </section>
+    <section class="card mt-5">
+      <div class="card-head"><h2>Bei neuem Kunden</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-customer-rule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel</button></div>
+      <p class="hint mt-0">Sobald ein Kunde neu angelegt ist, startet automatisch ein Durchlauf dieser Vorlage (z. B. Neukunden-Onboarding). Er steht beim Kunden in der Kundenakte und in „Heute“ als offen, bis er erledigt ist. Bestandskunden bekommen nichts nachträglich.</p>
+      <div id="auto-customer-rules-body">${customerRuleTableHtml(customerRuleData.rules)}</div>
     </section>
     <section class="card mt-5">
       <div class="card-head"><h2>Regeln: Ticket-Kategorie → Vorlage</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-rule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel</button></div>
@@ -2252,15 +2382,26 @@ async function renderAutomation() {
   };
   wireScheduleActions(document.getElementById("auto-schedules-body"), schedData.schedules, reloadSchedules);
   wireRuleActions(document.getElementById("auto-rules-body"), ruleData.rules, reloadRules);
+  const reloadCustomerRules = async () => {
+    const data = await api("/api/customer-rules");
+    const body = document.getElementById("auto-customer-rules-body");
+    body.innerHTML = customerRuleTableHtml(data.rules);
+    wireCustomerRuleActions(body, data.rules, reloadCustomerRules);
+    loadAutomationLog();
+  };
+  wireCustomerRuleActions(document.getElementById("auto-customer-rules-body"), customerRuleData.rules, reloadCustomerRules);
   document.getElementById("auto-add-schedule").addEventListener("click", () => openScheduleDialog({ onSaved: reloadSchedules }));
   document.getElementById("auto-add-rule").addEventListener("click", () => openRuleDialog({ onSaved: reloadRules }));
+  document.getElementById("auto-add-customer-rule").addEventListener("click", () => openCustomerRuleDialog({ onSaved: reloadCustomerRules }));
 }
 
-const AUDIT_ENTITY_LABELS = { template: "Vorlage", schedule: "Zeitplan", rule: "Regel" };
+const AUDIT_ENTITY_LABELS = { template: "Vorlage", schedule: "Zeitplan", rule: "Regel", customer_rule: "Regel „Neuer Kunde“" };
 const AUDIT_ACTION_LABELS = {
   template_updated: "geändert", template_archived: "archiviert", template_restored: "wiederhergestellt",
   schedule_created: "angelegt", schedule_updated: "geändert", schedule_deleted: "gelöscht",
   rule_created: "angelegt", rule_enabled: "aktiviert", rule_disabled: "deaktiviert", rule_deleted: "gelöscht",
+  customer_rule_created: "angelegt", customer_rule_updated: "geändert", customer_rule_enabled: "aktiviert",
+  customer_rule_disabled: "deaktiviert", customer_rule_deleted: "gelöscht",
 };
 async function loadAutomationLog() {
   const body = document.getElementById("auto-log-body");
@@ -2284,6 +2425,7 @@ const AUDIT_FIELD_LABELS = {
   assignee: "Zuständig", dueAt: "Fällig", notes: "Notizen", subject: "Betreff", ticketRef: "Ticket", status: "Status",
   note: "Notiz", proof_url: "Nachweis-Link", skip_reason: "Grund", dueDays: "Frist (Tage)", skipIfOpen: "Stapelschutz",
   active: "Aktiv", customerIds: "Kunden", interval: "Takt", category: "Kategorie", name: "Name", version: "Version",
+  templateId: "Vorlage", assigneeKind: "Zuständig (Art)",
 };
 function auditValue(key, v) {
   if (v == null || v === "") return "—";
@@ -2455,22 +2597,13 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
 }
 
 // --- Boot ----------------------------------------------------------------------------------------
-// Kundenchip-Aktion "Runbook starten" zeigt auf https://runbooks.<d>/?customer=<uuid> (Suchparameter,
-// kein Hash) — vor dem ersten Rendern in den Arbeitsablauf "Durchlauf anlegen" mit vorbelegtem
-// Kunden umleiten, Vorlage wählt man im Dialog (Vorlagenwahl mit Kunde vorbelegt).
-function redirectRootCustomerDeepLink() {
-  const params = new URLSearchParams(location.search);
-  const customer = params.get("customer");
-  if (!customer || !isUuid(customer) || location.hash) return false;
-  history.replaceState(null, "", location.pathname);
-  location.hash = `#/runs/new?customer=${encodeURIComponent(customer)}`;
-  return true;
-}
-
+// Ein Modullink mit Kunden (https://runbooks.<d>/?customer=<uuid>, von der Shell an jeden Modullink
+// gehängt) öffnet die Übersicht — nicht mehr ungefragt „Durchlauf anlegen" (bis 2026-09-29 leitete
+// der Start dorthin um, sobald ein Kunde gewählt war). Anlegen gibt es nur per Knopf oder über die
+// ausdrückliche Route #/runs/new?customer=<uuid> (Palettenaktion „Runbook starten").
 (async function init() {
   wireTabs();
   window.addEventListener("hashchange", render);
-  redirectRootCustomerDeepLink();
   try {
     me = await api("/api/me");
     if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");

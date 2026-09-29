@@ -197,7 +197,7 @@ test("Migration 10: additiv auf einem Bestand von Version 9 — Spalten mit Vorg
 });
 
 test("R11: Quellenfilter kennt Übungsdurchläufe aus emergency, Unbekanntes wird ignoriert", () => {
-  assert.deepEqual(RQ.SOURCES, ["manual", "schedule", "ticket", "emergency"]);
+  assert.deepEqual(RQ.SOURCES, ["manual", "schedule", "ticket", "emergency", "new_customer"]);
   const e = RQ.buildRunsQuery({ source: "emergency" });
   assert.match(e.where, /r\.source = \?/);
   assert.ok(e.params.includes("emergency"));

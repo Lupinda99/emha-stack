@@ -420,6 +420,39 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Offene Punkte aus Automatisierungen (2026-09-29): Regel „Neuer Kunde → Vorlage“ startet für
+  // jeden neu angelegten Kunden automatisch einen Durchlauf (z. B. Neukunden-Onboarding). Rein
+  // additiv.
+  //   - customer_rules: Vorlage, Zuständig (Person/Gruppe), Frist in Tagen, aktiv.
+  //   - customer_rule_runs: welcher Kunde für welche Regel schon behandelt ist. run_id = der
+  //     gestartete Durchlauf; NULL = Kunde gab es schon beim Anlegen/Wiedereinschalten der Regel,
+  //     er bekommt bewusst KEINEN Durchlauf nachträglich. Der Primärschlüssel verhindert
+  //     Doppelstarts; mit dem Kunden (endgültiges Löschen) verschwinden auch seine Zeilen.
+  {
+    version: 11,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS customer_rules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          template_id INTEGER NOT NULL REFERENCES templates(id) ON DELETE CASCADE,
+          assignee TEXT NOT NULL DEFAULT '',
+          assignee_kind TEXT NOT NULL DEFAULT 'user',
+          due_days INTEGER NOT NULL DEFAULT 14,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_by TEXT,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS customer_rule_runs (
+          rule_id INTEGER NOT NULL REFERENCES customer_rules(id) ON DELETE CASCADE,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (rule_id, customer_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_runs_source_status ON runs(source, status);
+      `);
+    },
+  },
 ];
 
 // Re-Audit R3 R-R1: Protokollzeilen eines Kunden darf nur das ENDGÜLTIGE Löschen entfernen. Der

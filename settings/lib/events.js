@@ -47,7 +47,7 @@ const EVENTS = [
   // Re-Audit S4: jeder Kunden-Upload zu einer Anfrage, auch ohne „Bei Upload benachrichtigen" —
   // Werkseinstellung nur Posteingang (mit Häkchen kommt weiter share.activity inkl. Mail).
   { event: "share.upload.received", app: "share", label: "Kunde hat Dateien hochgeladen", audience: "Ersteller der Datei-Anfrage", mail: false, inapp: true },
-  { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan)", audience: "Zuständige Person/Gruppe des Zeitplans, sonst alle mit Zugriff auf Runbooks", mail: true, inapp: true },
+  { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan oder neuer Kunde)", audience: "Zuständige Person/Gruppe des Zeitplans bzw. der Regel, sonst alle mit Zugriff auf Runbooks", mail: true, inapp: true },
   { event: "runbooks.run_due", app: "runbooks", label: "Durchlauf morgen fällig oder überfällig (je Frist einmal)", audience: "Zuständige Person oder Gruppe des Durchlaufs, sonst alle mit Zugriff auf Runbooks", mail: false, inapp: false },
   { event: "emergency.review_due", app: "emergency", label: "Notfallhandbücher fällig (monatlich: abgelaufen, läuft bald ab, Prüfung überfällig)", audience: "Alle mit Zugriff auf das Notfallhandbuch", mail: false, inapp: false },
 ];

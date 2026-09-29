@@ -569,8 +569,8 @@ async function openAssetDialog(customerId, types, presetType, asset, onDone) {
       <label for="asset-name">Name</label>
       <input id="asset-name" type="text" required maxlength="200" placeholder="z.B. Drucker Empfang">
       <div id="asset-fields"></div>
-      <label for="asset-tags">Schlagworte (mit Komma getrennt)</label>
-      <input id="asset-tags" type="text" maxlength="400" placeholder="z.B. Kritisch, Standort Ulm">
+      <label for="asset-tags">Schlagworte</label>
+      <input id="asset-tags" type="text" data-tag-input placeholder="z.B. Kritisch, Enter übernimmt">
       <label for="asset-notes">Bemerkung</label>
       <textarea id="asset-notes" rows="3"></textarea>
       <p class="hint">${escapeHtml(ASSET_SECRET_HINT)}</p>

@@ -1056,6 +1056,122 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 .input-with-actions { display: flex; align-items: center; gap: var(--space-1); }
 .input-with-actions > input { flex: 1; min-width: 0; }
 
+/* --- Dateien ablegen (Drop-Zone) -------------------------------------------
+   Seit 2026-09-29 zentral (vorher app-eigene Kopie in share; know braucht sie im
+   Anlegen-Dialog). Eine <label> um das echte <input type="file" class="sr-only">:
+   Tab erreicht das Feld, Enter/Leertaste öffnen den Dateidialog nativ, der
+   Fokusring liegt über :has() auf der sichtbaren Fläche. Die App setzt beim
+   Ziehen .drag-over (dragover/dragleave/drop). Ausgewählte Dateien darunter als
+   .file-queue: eine Zeile je Datei, Status immer als Wort (nie nur Farbe). */
+.drop-zone {
+  display: block;
+  margin-top: var(--space-4);
+  border: 2px dashed var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  color: var(--muted);
+  font-weight: var(--fw-normal);
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.drop-zone:hover { border-color: var(--accent-solid); }
+.drop-zone.drag-over { border-color: var(--accent-solid); color: var(--text); background: var(--accent-wash); }
+.drop-zone:has(:focus-visible) { outline: 2px solid var(--accent-solid); outline-offset: 2px; }
+.drop-zone:has(input:disabled) { cursor: not-allowed; opacity: 0.6; }
+.drop-zone-sm { padding: var(--space-3); margin-top: var(--space-2); font-size: var(--fs-sm); }
+/* In einem .field ist die Drop-Zone ein <label> — die Feldbeschriftungsregel (.field > label) soll sie
+   nicht fett setzen. */
+.field > .drop-zone { font-weight: var(--fw-normal); }
+.file-queue { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.file-queue:empty { display: none; }
+.file-queue > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+  min-width: 0;
+}
+.file-queue .file-queue-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-queue .file-queue-size { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* --- Tag-Eingabe (shared/tag-input.js) --------------------------------------
+   Seit 2026-09-29 zentral statt je App (know: Komma-Feld + Vorschläge ohne
+   Abwählen, doku: eigene Chip-Eingabe). Sieht aus wie ein Textfeld, in dem die
+   gewählten Tags als Chips mit „×" stehen; Vorschläge darunter sind .chip-
+   Schalter mit „✓"/„+" (Zustand nie nur über Farbe). Markup erzeugt das Skript
+   aus <input data-tag-input> — Apps schreiben hier nichts Eigenes. */
+.taginput {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: 2.6rem;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg);
+  cursor: text;
+}
+.taginput:focus-within { border-color: var(--accent-solid); outline: 2px solid var(--accent-solid); outline-offset: 0; }
+.taginput-chips { display: contents; list-style: none; }
+.taginput-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding-block: 1px;
+  padding-inline: 0.6rem 2px;
+  border: 1px solid color-mix(in srgb, var(--accent-solid) 35%, transparent);
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-wash);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.taginput-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taginput-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background-color: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-base);
+  line-height: 1;
+  cursor: pointer;
+}
+.taginput-remove:hover { color: var(--danger); background-color: color-mix(in srgb, var(--danger) 12%, transparent); }
+.taginput-remove:focus-visible { outline: 2px solid var(--accent-solid); outline-offset: 0; }
+/* width/margin mechanisch festgenagelt: App-Regeln wie `#save-lib-form input { width: 100% }`
+   (speak) oder `textarea, input, select { margin-top: 5px }` (know) wiegen mehr bzw. stehen später. */
+.taginput > input.taginput-entry {
+  flex: 1 1 10ch;
+  min-width: 10ch;
+  width: auto !important;
+  max-width: none !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-block: 0.25rem;
+  padding-inline: 0.3rem;
+  border: 0;
+  background-color: transparent;
+}
+.taginput > input.taginput-entry:focus-visible { outline: none; }
+.taginput-suggest { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.taginput-suggest:empty { display: none; }
+.taginput-suggest .chip { padding: 0.25rem 0.65rem; }
+.taginput-suggest .chip:disabled { opacity: 0.5; cursor: not-allowed; }
+.taginput-note { margin-top: var(--space-1); }
+
 
 /* ============================================================================
    5  BAUSTEINE

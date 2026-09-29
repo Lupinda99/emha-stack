@@ -7,31 +7,12 @@
 .hidden { display: none !important; }
 
 /* --- Ablagefläche ---------------------------------------------------------
-   Das echte <input type="file"> darin ist optisch versteckt (.sr-only), bleibt
-   aber ein bedienbares Element: Tab erreicht es, Enter/Leertaste öffnen den
-   Dateiauswahldialog nativ, kein eigenes Tastaturverhalten nötig. Der Fokusring
-   muss deshalb auf der sichtbaren Beschriftung gezeichnet werden — :has() lässt
-   sie den Fokus ihres Kindes übernehmen. */
-.drop-zone {
-  display: block;
-  margin-top: var(--space-4);
-  border: 2px dashed var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--space-6) var(--space-4);
-  text-align: center;
-  color: var(--muted);
-  cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
-}
-.drop-zone:hover { border-color: var(--accent-solid); }
-.drop-zone.drag-over { border-color: var(--accent-solid); color: var(--text); background: var(--accent-wash); }
-.drop-zone:has(:focus-visible) { outline: 2px solid var(--accent-solid); outline-offset: 2px; }
-.drop-zone-sm { padding: var(--space-3); margin-top: var(--space-2); font-size: var(--fs-sm); }
+   .drop-zone/.drop-zone-sm (auch der gesperrte Zustand) stehen seit 2026-09-29 zentral in
+   shared/tokens.css. */
 
 /* Der Dateiwähler steht von Anfang an im Sendeformular (Design-Runde 3, 2026-09-28) statt erst
    nach dem Erstellen aufzutauchen — er kann aber erst nach dem Anlegen tatsächlich hochladen
    (Dateien hängen serverseitig an einer bereits erzeugten Freigabe). Bis dahin nur gedämpft. */
-#send-files-panel.is-disabled .drop-zone { cursor: not-allowed; opacity: 0.6; }
 #send-files-panel:not(.is-disabled) #send-files-hint { display: none; }
 
 /* --- Freigabe einstellen -------------------------------------------------- */

@@ -739,8 +739,8 @@ function renderErzeugen(panel) {
             <option value="">Kein Kunde</option>
             ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
           </select>
-          <label for="lib-tags">Tags (Komma-getrennt, optional)</label>
-          <input id="lib-tags" type="text" placeholder="z.B. support, warteschleife">
+          <label for="lib-tags">Tags (optional)</label>
+          <input id="lib-tags" type="text" data-tag-input placeholder="z.B. support, Enter übernimmt">
           <button type="button" class="btn btn-primary mt-2" id="lib-save-confirm">Speichern</button>
         `;
         document.getElementById("lib-save-confirm").addEventListener("click", async () => {

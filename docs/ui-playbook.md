@@ -1,6 +1,6 @@
 # UI-Playbook — wie wir Oberflächen bauen
 
-Stand 2026-09-28. Gilt für jede App im Stack. Die Bausteine selbst stehen in `shared/tokens.css`
+Stand 2026-09-29. Gilt für jede App im Stack. Die Bausteine selbst stehen in `shared/tokens.css`
 und sind in `shared/design.html` (auf jedem Host unter `/shared/design.html`) mit Beispiel zu sehen.
 Dieses Dokument sagt, **welchen Baustein man wann nimmt** — damit jede App gleich funktioniert und
 niemand ein Problem zum zweiten Mal löst.
@@ -109,10 +109,16 @@ für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
 | Ein Wert aus einer festen Liste (Status, Priorität, Zeitart, Zuständig) | `<select>` — zentral gestaltet, auch die aufgeklappte Liste |
 | Ein Wert aus einer langen Liste (Kunde, Zuständig, Gerät, Vertrag) | `<select data-search>` oder `data-search-selects` am Formular — Suchfeld oben in der aufgeklappten Liste (`shared/select-search.js`, Touch-Geräte behalten die Systemliste) |
 | Freitext mit Vorschlägen (Branche, Kategorie, Rolle) | `<input list>` + `<datalist>` — die Liste zeichnet `shared/combobox.js` |
+| Mehrere Tags/Schlagworte (seit 2026-09-29) | `<input data-tag-input [list] [data-tag-suggestions] [data-tag-max]>` — Chips mit „×", Vorschläge als An/Aus-Chips (zweiter Klick wählt ab); `shared/tag-input.js`, lädt die Shell. Das Feld trägt weiter „a, b, c". Nie ein Komma-Textfeld, nie eigene Chips |
+| Dateien hochladen, auch mehrere (seit 2026-09-29) | `<label class="drop-zone">` um `<input type="file" class="sr-only" multiple>`, beim Ziehen `.drag-over`; Liste darunter `ul.file-queue` mit Status-Etikett (Zeichen + Wort) |
 | 2–3 Werte, die man ständig umschaltet (Ansicht, Zeitraum) | Segmentknöpfe `.tabs.is-pills` |
 | Filter mit Mehrfachauswahl (Status, Gruppen) | Chips `.chip[aria-pressed]` |
 | Ja/Nein | Ankreuzfeld `<label class="check"><input type="checkbox"> Text</label>` (zentral gestaltet, grau/Akzent + Haken) |
 | An/Aus mit sofortiger Wirkung (Schalter) | `<label class="switch-line"><input type="checkbox" role="switch"> Text</label>` |
+
+Was man auswählen kann, muss man auch wieder abwählen können (Nutzerwunsch 2026-09-29): Chips
+mit `aria-pressed` schalten beim zweiten Klick ab, gewählte Tags tragen ein „×", ein `<select>`
+hat eine Leer-Option („Alle …").
 
 Nie: eigene Dropdown-Komponenten, eigene `select`-Farben, Segmentleisten über die ganze Breite
 für vier und mehr Werte (die gehören in ein `<select>`).

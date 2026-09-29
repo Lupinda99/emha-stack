@@ -52,6 +52,28 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   fehlgeschlagen / Festplatte oder Speicher knapp / Alarm ab Schwere / neues Gerät → Ticket“, keine
   Doppelten, automatisch lösen. doku liefert `GET /api/internal/rmm/devices` (TICKETS_ALERTS_SECRET).
 - **customers: Ansprechpartner kompakt** — eine Tabellenzeile je Kontakt, Details im Dialog.
+### Hinzugefügt
+- **runbooks: Regel „Bei neuem Kunden → Vorlage".** Reiter Automatisierung, Karte „Bei neuem Kunden":
+  jeder danach angelegte, aktive Kunde bekommt einmal einen Durchlauf (z. B. Neukunden-Onboarding,
+  Titel „Vorlage – Kunde", Zuständig Person/Gruppe, Frist in Tagen). Bestandskunden und Kunden aus
+  einer Pause der Regel bekommen nichts nachträglich. Job jede Minute, Mail an die Zuständigen
+  (`runbooks.run_auto_started`). Migration 11 (`customer_rules`, `customer_rule_runs`).
+- **Automatisch Gestartetes bleibt sichtbar offen:** Kundenakte (Cockpit-Kachel Runbooks) listet
+  offene Durchläufe aus Zeitplan und Neukunden-Regel einzeln mit „– Offen · fällig …"; Neukunden-
+  Durchläufe stehen zusätzlich in „Heute"/Glocke, bis sie erledigt sind. Durchlaufliste und
+  Detail nennen die Quelle („Automatisch gestartet (neuer Kunde)"), Quellenfilter „Neuer Kunde".
+- **shared/tag-input.js** (+ `.taginput*` in tokens.css, Katalog, Playbook 3): Tag-Eingabe mit
+  Chips und „×", Vorschläge als An/Aus-Chips (zweiter Klick wählt ab). Eingesetzt in know
+  (Erfassen/Bearbeiten), doku (Datensätze, Sammel-Tags inkl. „Tags entfernen", Dokumente,
+  Assets), customers (Sondertags) und speak (Bibliothek). Die doku-eigene Chip-Eingabe entfällt.
+- **know: mehrere Anhänge direkt beim Anlegen.** Anlegen-Dialog mit Drop-Zone (Mehrfachauswahl,
+  Drag&Drop), Upload nach dem Speichern; Detailansicht lädt ebenfalls mehrere Dateien auf einmal.
+  Grenzen unverändert (25 MB je Datei, Gesamt- und Plattenprüfung am Server).
+- **`.drop-zone`/`.file-queue` zentral** in tokens.css (vorher app-eigene Kopie in share).
+
+### Behoben
+- **runbooks öffnete ungefragt „Durchlauf anlegen"**, sobald ein Kunde gewählt war (Modullink mit
+  `?customer=`). Jetzt erscheint die Übersicht; Anlegen nur per Knopf oder `#/runs/new`.
 
 ### Geändert
 - **remote (MeshCentral): Branding und moderne Oberfläche.** Eigenes Image (`remote/Dockerfile`,
