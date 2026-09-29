@@ -11,7 +11,7 @@
   <script src="/shared/theme.js"></script>
   <script src="/shared/links.js"></script>
   <link rel="stylesheet" href="/shared/app-shell.css">
-  <link rel="stylesheet" href="/dashboard.css?v=20260928-d3">
+  <link rel="stylesheet" href="/dashboard.css?v=20260929-d4">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -51,7 +51,6 @@
     <section class="dash-worklist" aria-labelledby="kpi-heading" aria-busy="true" id="worklist">
       <h2 class="sr-only" id="kpi-heading">Kennzahlen</h2>
       <ul class="kpi-grid" id="kpi-grid">
-        <li data-kpi="mine" data-module="tickets"><a class="kpi" href="#probleme=mine"><span class="kpi-value">…</span><span class="kpi-label">Meine Tickets</span><span class="kpi-meta">Wird geladen …</span></a></li>
         <li data-kpi="sla" data-module="tickets"><a class="kpi" href="#probleme=sla"><span class="kpi-value">…</span><span class="kpi-label">SLA gefährdet</span><span class="kpi-meta">Wird geladen …</span></a></li>
         <li data-kpi="alarms"><a class="kpi" href="#probleme=alarms"><span class="kpi-value">…</span><span class="kpi-label">Offene Alarme</span><span class="kpi-meta">Wird geladen …</span></a></li>
         <li data-kpi="runbooks" data-module="runbooks"><a class="kpi" href="#probleme=runbooks"><span class="kpi-value">…</span><span class="kpi-label">Runbooks fällig</span><span class="kpi-meta">Wird geladen …</span></a></li>
@@ -62,9 +61,11 @@
         <section class="card dash-panel" aria-labelledby="mine-heading" aria-busy="true" id="mine-panel">
           <div class="card-head">
             <h2 id="mine-heading">Meine Tickets</h2>
-            <a class="dash-more" id="mine-all" href="#" data-link="app:tickets">Alle</a>
           </div>
-          <div id="mine-list" class="dash-list"></div>
+          <ul class="kpi-grid">
+            <li><a class="kpi" id="mine-assigned" href="https://tickets.{{env "DOMAIN" | html}}/#/tickets?umfang=mir"><span class="kpi-value">…</span><span class="kpi-label">Mir zugewiesen</span><span class="kpi-meta">Wird geladen …</span></a></li>
+            <li><a class="kpi" id="mine-groups" href="https://tickets.{{env "DOMAIN" | html}}/#/tickets?umfang=gruppen"><span class="kpi-value">…</span><span class="kpi-label">In meinen Gruppen</span><span class="kpi-meta">Wird geladen …</span></a></li>
+          </ul>
         </section>
         <section class="card dash-panel" aria-labelledby="problems-heading" aria-busy="true" id="problems-panel">
           <div class="card-head">
@@ -72,14 +73,9 @@
             <a class="dash-more" href="#probleme">Alle ansehen</a>
           </div>
           <p class="dash-panel-note" id="attention-summary">Übersicht wird geladen.</p>
-          <div id="problems-list" class="dash-list"></div>
+          <div id="areas-list" class="dash-list"></div>
         </section>
       </div>
-    </section>
-
-    <section id="recent-customers-section" class="recent-customers hidden" aria-labelledby="recent-customers-heading">
-      <h2 id="recent-customers-heading">Zuletzt geöffnet</h2>
-      <div id="recent-customers-list"></div>
     </section>
 
     <section class="app-catalog" aria-labelledby="catalog-heading">
@@ -257,6 +253,7 @@
       <header class="problems-header"><div><p class="dialog-eyebrow">Arbeitsübersicht</p><h2 id="problems-title">Offene Probleme</h2></div><button type="button" class="btn btn-ghost" id="attention-close" autofocus>Schließen <span aria-hidden="true">×</span></button></header>
       <div class="problems-controls">
         <label for="severity-filter">Dringlichkeit<select id="severity-filter"><option value="all">Alle Probleme</option><option value="critical">Nur kritisch</option><option value="warning">Nur Warnungen</option><option value="info">Nur Hinweise</option></select></label>
+        <label for="area-filter">Bereich<select id="area-filter"><option value="all">Alle Bereiche</option></select></label>
         <label for="preset-filter">Art<select id="preset-filter"><option value="all">Alle Arten</option><option value="mine">Meine Tickets</option><option value="sla">SLA gefährdet</option><option value="alarms">Offene Alarme</option><option value="runbooks">Runbooks fällig</option><option value="offline">Geräte offline</option></select></label>
         <button type="button" class="btn btn-ghost hidden" id="mine-toggle" aria-pressed="false">Meine Arbeit</button>
         <a class="btn btn-ghost hidden" id="preset-app-link" href="#">In der App öffnen</a>
@@ -278,6 +275,6 @@
   <script src="/shared/dialog.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/app.js?v=20260928-d3"></script>
+  <script src="/app.js?v=20260929-d4"></script>
 </body>
 </html>

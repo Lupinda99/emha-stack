@@ -189,6 +189,35 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
   return items.slice(0, limit).map(({ _rank, _since, ...rest }) => rest);
 }
 
+// --- Meine Tickets (Dashboard) ----------------------------------------------------------------------
+
+// Startseite „Meine Tickets" (2026-09-29): nur zwei Zahlen — mir zugewiesen und in meinen Gruppen.
+// Dieselben Regeln wie der Umfang-Umschalter der Ticketliste (?umfang=mir|gruppen, public/saved-
+// views.js scopeFilter) und die Kennzahlen in /api/dashboard: offene Tickets aktiver Kunden, als
+// Gruppe zählen nur aktive Teams. `visible` ist die Sichtbarkeitsprüfung je Ticket-ID aus
+// server.js (null = alles sichtbar), `customerCentralId` der Kunde aus der Shell (optional).
+function myTicketCounts(db, { username, customerCentralId = null, visible = null } = {}) {
+  if (!username) return { assigned: 0, groups: 0, hasGroups: false };
+  const teamIds = new Set(db
+    .prepare("SELECT tm.team_id AS id FROM team_members tm JOIN teams t ON t.id = tm.team_id WHERE tm.username = ? AND t.active = 1")
+    .all(username)
+    .map((r) => r.id));
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.assignee, t.team_id
+         FROM tickets t JOIN customers c ON c.id = t.customer_id
+        WHERE t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id")}
+          ${customerCentralId ? "AND c.central_id = ?" : ""}`
+    )
+    .all(...(customerCentralId ? [customerCentralId] : []))
+    .filter((r) => !visible || visible(r.id));
+  return {
+    assigned: rows.filter((r) => r.assignee === username).length,
+    groups: teamIds.size ? rows.filter((r) => r.team_id && teamIds.has(r.team_id)).length : 0,
+    hasGroups: teamIds.size > 0,
+  };
+}
+
 // --- Suche ----------------------------------------------------------------------------------------
 
 // Tickets (Nummer, Titel, Melder) und Verträge. `q` mindestens zwei Zeichen, `limit` höchstens 20 —
@@ -347,4 +376,4 @@ function hmm(minutes) {
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 }
 
-module.exports = { MODULE, attentionItems, searchResults, summaryItems, classify, dueFor, absUrl, dayBounds, hmm, SUMMARY_TICKET_LIMIT, SUMMARY_ACTIVITY_LIMIT, STATUS_WORDS, PRIORITY_WORDS };
+module.exports = { MODULE, attentionItems, myTicketCounts, searchResults, summaryItems, classify, dueFor, absUrl, dayBounds, hmm, SUMMARY_TICKET_LIMIT, SUMMARY_ACTIVITY_LIMIT, STATUS_WORDS, PRIORITY_WORDS };

@@ -1,8 +1,9 @@
-/* Dashboard „Dein Arbeitsplatz" (Design-Runde 3, 2026-09-28).
+/* Dashboard „Dein Arbeitsplatz" (Design-Runde 3, 2026-09-28; kompakter seit 2026-09-29).
    Kopfleiste, Seitenrahmen (main.page-wide), Seitenkopf, Kennzahlen (.kpi-grid), Karten,
    Aufmerksamkeitszeilen (.attention-row), Segmente und Leerzustände kommen zentral aus
    shared/tokens.css und shared/app-shell.css. Hier steht nur, was es nur auf dieser Seite gibt:
-   die Aufteilung der Arbeitsliste, der kompakte App-Katalog und der Problem-Dialog.
+   die Aufteilung der Arbeitsliste, die Bereichsübersicht, der kompakte App-Katalog und der
+   Problem-Dialog.
    Die eigene 72-px-Kopfleiste und die Seitenleiste sind entfallen — die Shell ist dieselbe wie
    in jeder App (fitNav-Stufen, Kunde wählen, Glocke, Suche). */
 
@@ -17,7 +18,8 @@ body:has(.problems-dialog[open]) { overflow: hidden; }
 .dash-worklist .kpi-grid > li[hidden] { display: none; }
 #worklist-degraded:not(:empty) { margin-top: var(--space-3); }
 .dash-columns { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--space-4); margin-top: var(--space-4); }
-@media (min-width: 1280px) { .dash-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Links die zwei Ticketzahlen (schmal), rechts die Bereichsübersicht. */
+@media (min-width: 1024px) { .dash-columns { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); } }
 .dash-panel { min-width: 0; padding: var(--space-4); }
 .dash-panel[hidden] { display: none; }
 .dash-panel .card-head { margin-bottom: var(--space-3); align-items: center; }
@@ -25,25 +27,28 @@ body:has(.problems-dialog[open]) { overflow: hidden; }
 .dash-count { color: var(--muted); font-weight: var(--fw-normal); font-variant-numeric: tabular-nums; }
 .dash-more { font-size: var(--fs-sm); font-weight: var(--fw-medium); }
 .dash-panel-note { margin: 0 0 var(--space-3); font-size: var(--fs-sm); color: var(--muted); }
-/* Kompakte Zeilen: dieselbe .attention-row wie im Dialog, nur mit weniger Polster. */
-.dash-list .attention-row { padding: var(--space-2) var(--space-3); }
-.dash-list .attention-severity { min-width: 5.5rem; padding-top: 2px; }
-.dash-list .attention-object { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
-.dash-list .attention-problem { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.dash-list .skeleton-block { height: 3.25rem; margin: 0 0 var(--space-2); }
+/* Offene Probleme je Bereich: dieselbe .attention-row wie im Dialog (Farbmarke am Rand = schwerste
+   Stufe), eine Zeile je App. Rechts die drei Zahlen, jede mit Zeichen und Wort — die Farbe kommt
+   nur dazu; eine Null bleibt grau. */
+.dash-areas { list-style: none; margin: 0; padding: 0; }
+.dash-areas .attention-row { align-items: center; flex-wrap: nowrap; gap: var(--space-3); padding: var(--space-2) var(--space-3); }
+.dash-area-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+.dash-area-counts { display: flex; flex: 0 0 auto; gap: var(--space-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.dash-sev { white-space: nowrap; font-weight: var(--fw-semibold); }
+.dash-sev.is-critical { color: var(--status-danger); }
+.dash-sev.is-warning { color: var(--status-warn); }
+.dash-sev.is-info { color: var(--status-info); }
+.dash-sev.is-zero { color: var(--muted); font-weight: var(--fw-normal); }
+/* Feste Mindestbreiten, damit die Zahlen untereinander in Spalten stehen („● 12 Kritisch"). */
+.dash-sev.is-critical { min-width: 11ch; }
+.dash-sev.is-warning { min-width: 13ch; }
+.dash-sev.is-info { min-width: 7ch; }
+.dash-list .skeleton-block { height: 2.25rem; margin: 0 0 var(--space-2); }
 .dash-empty { margin: 0; padding: var(--space-4) 0; color: var(--muted); font-size: var(--fs-sm); }
 .dash-empty p { margin: 0 0 var(--space-2); }
 
-/* --- Zuletzt geöffnet ---------------------------------------------------------------------------- */
-.recent-customers { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-5); min-width: 0; }
-.recent-customers h2 { flex-shrink: 0; margin: 0; color: var(--muted); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
-#recent-customers-list { display: flex; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
-.recent-customer { display: inline-flex; align-items: center; min-height: 40px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--border); color: var(--text); background: var(--card); text-decoration: none; font-size: var(--fs-sm); max-width: 100%; }
-.recent-customer span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.recent-customer:hover { border-color: var(--accent-solid); background: var(--accent-wash); color: var(--text); }
-
 /* --- App-Katalog --------------------------------------------------------------------------------- */
-.app-catalog { margin-top: var(--space-7); }
+.app-catalog { margin-top: var(--space-6); }
 .catalog-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3) var(--space-4); margin-bottom: var(--space-4); }
 .catalog-toolbar h2 { margin: 0 var(--space-2) 0 0; font-size: var(--fs-lg); }
 .search-control { position: relative; width: 260px; max-width: 100%; margin-left: auto; }
@@ -94,11 +99,10 @@ body:has(.problems-dialog[open]) { overflow: hidden; }
 @media (max-width: 640px) {
   .dash-worklist { margin-top: var(--space-4); }
   .dash-panel { padding: var(--space-3); }
-  .dash-list .attention-severity { min-width: 0; }
-  .recent-customers { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
-  #recent-customers-list { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding-bottom: 4px; }
-  .recent-customer { flex-shrink: 0; max-width: 85%; min-height: 44px; }
-  .app-catalog { margin-top: var(--space-6); }
+  .app-catalog { margin-top: var(--space-5); }
+  .dash-areas .attention-row { flex-wrap: wrap; row-gap: var(--space-1); }
+  .dash-area-counts { flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+  .dash-sev.is-critical, .dash-sev.is-warning, .dash-sev.is-info { min-width: 0; }
   .catalog-toolbar { align-items: stretch; flex-direction: column; }
   .dash-worklist .kpi-grid { --kpi-min: 9rem; }
   .catalog-toolbar .segmented { display: flex; flex-wrap: nowrap; overflow-x: auto; min-width: 0; max-width: 100%; }

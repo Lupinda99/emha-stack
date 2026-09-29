@@ -1,12 +1,15 @@
-// Dashboard „Dein Arbeitsplatz" (Design-Runde 3, 2026-09-28): Arbeitsliste oben, darunter die
-// zuletzt geöffneten Kunden und der kompakte App-Katalog. Datenquellen sind NUR die Console-Routen
-// (same-origin, CSP connect-src 'self'): /api/console/attention (ein Fan-out liefert „alles" und
-// „meine Arbeit") und /api/console/nav (Rechte, Favoriten, zuletzt geöffnete Kunden). Jeder Block
-// lädt und scheitert für sich — fällt die Attention Queue aus, bleibt der Katalog bedienbar.
+// Dashboard „Dein Arbeitsplatz" (Design-Runde 3, 2026-09-28; kompakter seit 2026-09-29): oben
+// Kennzahlen, darunter zwei kleine Karten — „Meine Tickets" (nur die Zahlen mir zugewiesen / in
+// meinen Gruppen) und „Offene Probleme" je Bereich (Kritisch/Warnung/Info) —, dann direkt der
+// App-Katalog. Datenquellen sind NUR die Console-Routen (same-origin, CSP connect-src 'self'):
+// /api/console/attention (ein Fan-out liefert „alles" und „meine Arbeit"), /api/console/my-tickets
+// (die zwei Ticketzahlen) und /api/console/nav (Rechte, Favoriten). Jeder Block lädt und scheitert
+// für sich — fällt die Attention Queue aus, bleibt der Katalog bedienbar.
 (function () {
   "use strict";
-  // Altlast der früheren Startseite (Zuletzt-Liste im Browser): einmal aufräumen. Die Liste kommt
-  // heute aus /api/console/nav. try/catch: gesperrter Speicher (privates Fenster) darf nichts stören.
+  // Altlast der früheren Startseite (Zuletzt-Liste im Browser): einmal aufräumen. „Zuletzt geöffnet"
+  // steht seit 2026-09-29 nur noch in der Befehlspalette. try/catch: gesperrter Speicher (privates
+  // Fenster) darf nichts stören.
   try { localStorage.removeItem("emha_dashboard_recent"); } catch { /* egal */ }
   const $ = (id) => document.getElementById(id);
   const cards = Array.from(document.querySelectorAll(".app-card[data-slug]")); // Katalog-Reihenfolge, fest
@@ -15,26 +18,34 @@
   const titles = { all: "Alle Apps", kunden: "Kunden & Doku", service: "Service & Prozesse", infra: "Infrastruktur", tools: "Werkzeuge" };
   const dialog = $("attention-dialog");
   const PAGE_SIZE = 6;
-  const PANEL_ROWS = 5;
   const SEVERITY = {
     critical: { word: "Kritisch", sign: "●" },
     warning: { word: "Warnung", sign: "!" },
     info: { word: "Hinweis", sign: "i" },
   };
   const rank = { critical: 0, warning: 1, info: 2 };
+  // Wörter der Bereichsübersicht (Auftrag: „Kritisch / Warnung / Info"), Zeichen wie in der Zeile.
+  const AREA_WORDS = { critical: ["Kritisch", "Kritisch"], warning: ["Warnung", "Warnungen"], info: ["Info", "Info"] };
+  const AREA_NAMES = { customers: "Kunden" }; // Kundenstamm-Befunde (Abgleich) ohne eigene Katalogkarte
   let category = "all", favorites = [], navAvailable = false, saving = false;
   let username = "", allowedModules = null; // null = noch unbekannt, alles anbieten
   let activeCustomer = window.stackShell?.customer || null;
   const initialCustomerId = new URLSearchParams(location.search).get("customer");
   if (!activeCustomer && initialCustomerId) activeCustomer = { id: initialCustomerId };
-  const queue = { items: [], mine: [], degraded: [], available: false, mineAvailable: false, mineOn: false, page: 0, severity: "all", preset: "all", loaded: false };
-  let requestNumber = 0, currentRequest = null, dialogOpener = null;
+  const queue = { items: [], mine: [], degraded: [], available: false, mineAvailable: false, mineOn: false, page: 0, severity: "all", preset: "all", area: "all", loaded: false };
+  const myTickets = { loaded: false, available: false, assigned: 0, groups: 0, hasGroups: false };
+  let requestNumber = 0, currentRequest = null, dialogOpener = null, ticketsRequest = 0;
 
   const nameOf = (card) => card.querySelector(".name").textContent.trim();
   const allowed = (card) => card.dataset.allowed !== "false";
   const moduleAllowed = (slug) => !slug || !allowedModules || allowedModules.has(slug);
   const appUrl = (slug) => window.stack?.url(slug) || "https://" + slug + "." + location.hostname;
   const customerUrl = (id) => appUrl("customers") + "/#/kunden/" + encodeURIComponent(id);
+  const areaName = (slug) => (bySlug.has(slug) ? nameOf(bySlug.get(slug)) : AREA_NAMES[slug] || slug);
+  // Ticketliste im Service Desk mit dem Umfang-Umschalter (?umfang=mir|gruppen); mit gewähltem
+  // Kunden zählt die Karte nur dessen Tickets, also führt auch der Link auf dessen Liste.
+  const ticketListUrl = (umfang) => appUrl("tickets") + "/#/tickets?umfang=" + umfang
+    + (activeCustomer?.id ? "&customer=" + encodeURIComponent(activeCustomer.id) : "");
 
   function node(tag, className, text) {
     const el = document.createElement(tag);
@@ -176,30 +187,69 @@
   }
   const sortQueue = (list) => list.slice().sort((a, b) => (rank[severityOf(a)] - rank[severityOf(b)]) || new Date(a.since).getTime() - new Date(b.since).getTime());
 
-  function renderPanels() {
-    const mineList = $("mine-list"), problemsList = $("problems-list");
-    mineList.replaceChildren();
-    problemsList.replaceChildren();
+  // Offene Probleme je Bereich: eine Zeile je App mit Befunden (.attention-row aus tokens.css —
+  // die Farbmarke am Rand zeigt die schwerste Stufe), rechts die drei Zahlen, jede mit Zeichen und
+  // Wort. Ein Klick auf den Bereich öffnet den Dialog auf genau diesen Bereich (#bereich=<slug>).
+  function areaSummary(list) {
+    const areas = new Map();
+    list.forEach((item) => {
+      const slug = item.module || "unbekannt";
+      if (!areas.has(slug)) areas.set(slug, { slug, critical: 0, warning: 0, info: 0, total: 0 });
+      const area = areas.get(slug);
+      area[severityOf(item)]++;
+      area.total++;
+    });
+    const order = (a) => (a.critical ? 0 : a.warning ? 1 : 2);
+    return [...areas.values()].sort((a, b) => order(a) - order(b) || b.critical - a.critical || b.warning - a.warning || b.total - a.total || areaName(a.slug).localeCompare(areaName(b.slug), "de"));
+  }
+  function buildAreaRow(area) {
+    const worst = area.critical ? "critical" : area.warning ? "warning" : "info";
+    const row = node("li", "attention-row is-" + worst);
+    const name = node("a", "dash-area-name", areaName(area.slug));
+    name.href = "#bereich=" + encodeURIComponent(area.slug);
+    const counts = node("span", "dash-area-counts");
+    ["critical", "warning", "info"].forEach((sev) => {
+      const n = area[sev];
+      const count = node("span", "dash-sev is-" + sev + (n ? "" : " is-zero"));
+      const sign = node("span", "", SEVERITY[sev].sign);
+      sign.setAttribute("aria-hidden", "true");
+      count.append(sign, " " + n + " " + AREA_WORDS[sev][n === 1 ? 0 : 1]);
+      counts.append(count);
+    });
+    row.append(name, counts);
+    return row;
+  }
+  function renderMyTickets() {
     $("mine-panel").hidden = !moduleAllowed("tickets");
-    if (!queue.loaded) { skeletons(mineList, 3); skeletons(problemsList, 3); return; }
-    if (!queue.available) {
-      failedBlock(mineList);
-      failedBlock(problemsList);
-    } else {
-      const mine = queue.mineAvailable ? sortQueue(presetItems("mine")) : null;
-      if (!mine) mineList.append(note("dash-empty", "Deine Zuständigkeiten sind gerade nicht abrufbar."));
-      else if (!mine.length) mineList.append(note("dash-empty", "✓ Keines deiner Tickets hat eine drängende Frist oder SLA."));
-      else mine.slice(0, PANEL_ROWS).forEach((item) => mineList.append(buildRow(item, { compact: true })));
-      const all = sortQueue(queue.items);
-      if (!all.length) problemsList.append(note("dash-empty", queue.degraded.length ? "Keine Meldungen aus den erreichbaren Quellen." : "✓ Alles erledigt — keine offenen Meldungen."));
-      else all.slice(0, PANEL_ROWS).forEach((item) => problemsList.append(buildRow(item, { compact: true })));
+    [["mine-assigned", "assigned", "mir"], ["mine-groups", "groups", "gruppen"]].forEach(([id, key, umfang]) => {
+      const tile = $(id), value = tile.querySelector(".kpi-value"), meta = tile.querySelector(".kpi-meta");
+      tile.href = ticketListUrl(umfang);
+      tile.classList.toggle("is-muted", myTickets.loaded && !myTickets.available);
+      if (!myTickets.loaded) { value.textContent = "…"; meta.textContent = "Wird geladen …"; return; }
+      if (!myTickets.available) { value.textContent = "–"; meta.textContent = "Nicht verfügbar"; return; }
+      value.textContent = myTickets[key];
+      meta.textContent = key === "groups" && !myTickets.hasGroups ? "Keiner Gruppe zugeordnet"
+        : "offen" + (activeCustomer ? " · " + (activeCustomer.name || "gewählter Kunde") : "");
+    });
+  }
+  function renderPanels() {
+    renderMyTickets();
+    const areasList = $("areas-list");
+    areasList.replaceChildren();
+    if (!queue.loaded) skeletons(areasList, 2);
+    else if (!queue.available) failedBlock(areasList);
+    else if (!queue.items.length) areasList.append(note("dash-empty", queue.degraded.length ? "Keine Meldungen aus den erreichbaren Quellen." : "✓ Alles erledigt — keine offenen Meldungen."));
+    else {
+      const list = node("ul", "dash-areas");
+      areaSummary(queue.items).forEach((area) => list.append(buildAreaRow(area)));
+      areasList.append(list);
     }
-    const c = countBy(queue.items);
     $("attention-total").textContent = queue.available ? "(" + queue.items.length + ")" : "";
-    $("attention-summary").hidden = queue.loaded && !queue.available;
-    $("attention-summary").textContent = !queue.available ? ""
-      : (queue.items.length ? c.critical + " kritisch · " + c.warning + " Warnungen · " + c.info + " Hinweise" : "Nach Dringlichkeit sortiert.")
-        + (activeCustomer ? " · Kunde: " + (activeCustomer.name || activeCustomer.id) : "");
+    // Nur noch der Kundenkontext steht als Zeile über der Übersicht — die Zahlen stehen je Bereich.
+    const summary = $("attention-summary");
+    summary.hidden = queue.loaded && (!queue.available || !activeCustomer);
+    summary.textContent = !queue.loaded ? "Übersicht wird geladen."
+      : activeCustomer ? "Kunde: " + (activeCustomer.name || activeCustomer.id) : "";
     const degraded = $("worklist-degraded");
     degraded.replaceChildren();
     if (queue.available && queue.degraded.length) {
@@ -220,7 +270,8 @@
     let list = queue.mineOn ? queue.mine : queue.items;
     const preset = PRESETS[queue.preset];
     if (preset) list = (preset.source === "mine" ? queue.mine : list).filter(preset.pick);
-    return sortQueue(list.filter((item) => queue.severity === "all" || severityOf(item) === queue.severity));
+    return sortQueue(list.filter((item) => (queue.severity === "all" || severityOf(item) === queue.severity)
+      && (queue.area === "all" || item.module === queue.area)));
   }
   function presetAppLink() {
     if (queue.preset === "mine" && username && moduleAllowed("tickets")) {
@@ -242,11 +293,19 @@
     mine.textContent = queue.mineAvailable ? "Meine Arbeit (" + queue.mine.length + ")" : "Meine Arbeit nicht verfügbar";
     mine.setAttribute("aria-pressed", String(queue.mineOn));
     $("severity-filter").value = queue.severity;
+    // Bereiche aus der Queue (plus der gewählte, falls er gerade leer ist), Reihenfolge nach Name.
+    const areaSelect = $("area-filter");
+    const slugs = new Set(queue.items.map((i) => i.module).filter(Boolean));
+    if (queue.area !== "all") slugs.add(queue.area);
+    areaSelect.replaceChildren(new Option("Alle Bereiche", "all"),
+      ...[...slugs].sort((a, b) => areaName(a).localeCompare(areaName(b), "de")).map((slug) => new Option(areaName(slug), slug)));
+    areaSelect.value = queue.area;
     $("preset-filter").value = queue.preset;
     const link = presetAppLink(), linkEl = $("preset-app-link");
     linkEl.classList.toggle("hidden", !link);
     if (link) { linkEl.href = link.href; linkEl.textContent = link.label; }
-    $("problems-title").textContent = PRESETS[queue.preset] ? PRESETS[queue.preset].label : "Offene Probleme";
+    $("problems-title").textContent = PRESETS[queue.preset] ? PRESETS[queue.preset].label
+      : queue.area !== "all" ? "Offene Probleme: " + areaName(queue.area) : "Offene Probleme";
     $("attention-context").classList.toggle("hidden", !activeCustomer);
     $("attention-context-text").textContent = activeCustomer ? "Kunde: " + (activeCustomer.name || activeCustomer.id) : "";
     const degraded = $("attention-degraded");
@@ -263,9 +322,9 @@
     if (!queue.loaded) skeletons(body, 3);
     else if (!queue.available) body.append(emptyState("Probleme konnten nicht geladen werden", "Bitte erneut aktualisieren. Deine Apps bleiben erreichbar."));
     else if (!all.length) {
-      const filtered = queue.mineOn || queue.severity !== "all" || queue.preset !== "all";
+      const filtered = queue.mineOn || queue.severity !== "all" || queue.preset !== "all" || queue.area !== "all";
       body.append(emptyState(filtered ? "Keine passenden Probleme" : queue.degraded.length ? "Keine Meldungen aus den erreichbaren Quellen" : "Alles erledigt.",
-        filtered ? "Ändere Dringlichkeit oder Art, oder deaktiviere „Meine Arbeit“." : queue.degraded.length ? "Die Übersicht ist unvollständig. Aktualisiere sie später erneut." : "Aktuell liegen keine offenen Meldungen vor."));
+        filtered ? "Ändere Bereich, Dringlichkeit oder Art, oder deaktiviere „Meine Arbeit“." : queue.degraded.length ? "Die Übersicht ist unvollständig. Aktualisiere sie später erneut." : "Aktuell liegen keine offenen Meldungen vor."));
     } else {
       const list = node("div", "problems-list");
       all.slice(queue.page * PAGE_SIZE, (queue.page + 1) * PAGE_SIZE).forEach((item) => list.append(buildRow(item)));
@@ -282,8 +341,9 @@
     el.append(node("h3", "", title), node("p", "", description));
     return el;
   }
-  function openDialog(preset) {
+  function openDialog(preset, area = "all") {
     queue.preset = PRESETS[preset] ? preset : "all";
+    queue.area = area || "all";
     queue.severity = "all";
     queue.mineOn = false;
     queue.page = 0;
@@ -295,14 +355,16 @@
     }
     $("attention-close").focus();
   }
-  // #probleme bzw. #probleme=<key> ist die Adresse des Dialogs — die Kacheln sind echte Links
-  // und lassen sich teilen oder in einem neuen Tab öffnen.
+  // #probleme bzw. #probleme=<key> und #bereich=<slug> sind Adressen des Dialogs — die Kacheln
+  // und Bereichszeilen sind echte Links und lassen sich teilen oder in einem neuen Tab öffnen.
   function routeFromHash() {
     const m = /^#probleme(?:=([a-z]+))?$/.exec(location.hash);
-    if (m) openDialog(m[1] || "all");
+    if (m) return openDialog(m[1] || "all");
+    const area = /^#bereich=([a-z][a-z0-9-]*)$/.exec(location.hash);
+    if (area) openDialog("all", area[1]);
   }
   function clearHash() {
-    if (location.hash.startsWith("#probleme")) history.replaceState(null, "", location.pathname + location.search);
+    if (/^#(probleme|bereich=)/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
   }
   window.addEventListener("hashchange", routeFromHash);
   $("attention-open").addEventListener("click", () => openDialog("all"));
@@ -316,6 +378,7 @@
   function changeProblemPage() { renderProblems(); $("attention-body").scrollTop = 0; }
   $("severity-filter").addEventListener("change", (ev) => { queue.severity = ev.target.value; queue.page = 0; changeProblemPage(); });
   $("preset-filter").addEventListener("change", (ev) => { queue.preset = ev.target.value; queue.page = 0; changeProblemPage(); });
+  $("area-filter").addEventListener("change", (ev) => { queue.area = ev.target.value; queue.page = 0; changeProblemPage(); });
   $("mine-toggle").addEventListener("click", () => { queue.mineOn = !queue.mineOn; queue.page = 0; changeProblemPage(); });
   $("attention-prev").addEventListener("click", () => { queue.page = Math.max(0, queue.page - 1); changeProblemPage(); });
   $("attention-next").addEventListener("click", () => { queue.page++; changeProblemPage(); });
@@ -325,13 +388,34 @@
     else { activeCustomer = null; const url = new URL(location.href); url.searchParams.delete("customer"); history.replaceState(null, "", url); queue.page = 0; loadAttention(); }
   });
 
+  // Die zwei Ticketzahlen laden mit jeder Aktualisierung der Queue mit (gleicher Takt, gleicher
+  // Kunde), scheitern aber für sich: ohne Service Desk bleibt die Problemübersicht stehen.
+  async function loadMyTickets() {
+    if (!moduleAllowed("tickets")) return;
+    const id = ++ticketsRequest;
+    const params = new URLSearchParams();
+    if (activeCustomer?.id) params.set("customer", activeCustomer.id);
+    try {
+      const data = await json("/api/console/my-tickets" + (params.size ? "?" + params : ""));
+      if (id !== ticketsRequest) return;
+      const ok = Number.isInteger(data.assigned) && Number.isInteger(data.groups);
+      Object.assign(myTickets, { loaded: true, available: ok, assigned: ok ? data.assigned : 0, groups: ok ? data.groups : 0, hasGroups: data.hasGroups === true });
+    } catch {
+      if (id !== ticketsRequest) return;
+      Object.assign(myTickets, { loaded: true, available: false });
+    }
+    $("mine-panel").setAttribute("aria-busy", "false");
+    renderMyTickets();
+  }
+
   async function loadAttention() {
+    loadMyTickets();
     const id = ++requestNumber;
     currentRequest?.abort();
     const controller = new AbortController();
     currentRequest = controller;
     const timer = setTimeout(() => controller.abort(), 12000);
-    const busy = (on) => ["worklist", "mine-panel", "problems-panel", "attention-body"].forEach((el) => $(el).setAttribute("aria-busy", String(on)));
+    const busy = (on) => ["worklist", "problems-panel", "attention-body"].forEach((el) => $(el).setAttribute("aria-busy", String(on)));
     busy(true);
     $("attention-refresh").disabled = true;
     if (!queue.loaded) { renderWorklist(); if (dialog.open) renderProblems(); }
@@ -460,25 +544,6 @@
       allowedModules = new Set(data.modules.filter((m) => m && m.allowed !== false).map((m) => m.slug));
       data.modules.forEach((mod) => { const card = bySlug.get(mod.slug); if (card) card.dataset.allowed = String(mod.allowed !== false); });
       if (!saving) favorites = Array.isArray(data.prefs?.favorites) ? data.prefs.favorites : [];
-      const mineAll = $("mine-all");
-      if (username) {
-        mineAll.removeAttribute("data-link");
-        mineAll.href = appUrl("tickets") + "/#/tickets?assignee=" + encodeURIComponent(username);
-        mineAll.textContent = "Alle meine Tickets";
-      }
-      const list = $("recent-customers-list");
-      list.replaceChildren();
-      const recent = Array.isArray(data.prefs?.recentCustomers) ? data.prefs.recentCustomers : [];
-      recent.slice(0, 5).forEach((customer) => {
-        if (!customer.id || bySlug.get("customers")?.dataset.allowed === "false") return;
-        const link = node("a", "recent-customer");
-        link.href = customerUrl(customer.id);
-        link.title = [customer.name, customer.number].filter(Boolean).join(" · ");
-        link.append(node("span", "", customer.name || customer.number || "Kunde"));
-        link.addEventListener("click", () => window.stackShell?.followCustomer?.({ id: customer.id, name: customer.name, number: customer.number }));
-        list.append(link);
-      });
-      $("recent-customers-section").classList.toggle("hidden", !list.children.length);
     } catch { navAvailable = false; }
     placeCards();
     renderFavorites();
