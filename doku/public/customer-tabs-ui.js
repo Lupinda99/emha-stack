@@ -44,7 +44,7 @@ function customerTabsNavHtml() {
   return `<nav class="tabs customer-tabs" aria-label="Kundenbereiche">${tabs
     .map((t) => {
       const on = t.key === customerTabsActive;
-      const n = customerTabsCounts && customerTabsCounts[t.key] != null
+      const n = t.key !== "alarme" && customerTabsCounts && customerTabsCounts[t.key] != null
         ? ` <span class="chip-count">${customerTabsCounts[t.key]}</span>`
         : "";
       return `<a class="tab-btn${on ? " active" : ""}" href="${window.dokuNav.customerTabHref(customerTabsId, t.key)}"${on ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}${n}</a>`;
