@@ -100,11 +100,12 @@ function wireFolds() {
 // aufrufbar wäre (renderRemoteTool in rmm-access-ui.js rendert IN einen dort vorhandenen Bereich)
 // — der Menüpunkt verlinkt deshalb auf genau diesen vorhandenen Reiter, statt die Funktion hier
 // zu duplizieren (Bauregel: keine App-eigenen Kopien gemeinsamer Bausteine).
-function moreMenuHtml(items) {
+// small: in einer Knopfreihe aus .btn-sm (Kopf der Geräteansicht) gleich hoch wie die Nachbarn.
+function moreMenuHtml(items, { small = false } = {}) {
   const id = "device-file-more-list";
   return `
     <div class="more-menu">
-      <button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${id}">
+      <button type="button" class="btn btn-secondary${small ? " btn-sm" : ""}" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${id}">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="12" cy="19" r="1.4"></circle></svg>
         Mehr
       </button>

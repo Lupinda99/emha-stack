@@ -30,6 +30,7 @@ const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = 
 const { createPortalInternalRouter } = require("./lib/portal-internal");
 const portalAdmin = require("./lib/portal-admin-client");
 const settingsMail = require("./lib/settings-mail-client");
+const { createStaffDirectory, mergeStaff } = require("./lib/staff-directory");
 const { createCache } = require("./lib/console/cache");
 const { allowedWithCapability } = require("./lib/console/modules");
 const CONTACTS = require("./lib/contacts");
@@ -423,9 +424,9 @@ function createApp(options = {}) {
   // --- Schreibpfade -------------------------------------------------------------------------------
   const insertCustomerStmt = db.prepare(
     `INSERT INTO customers (id, number, name, name_norm, short_name, status, industry, website, email, phone, street, zip, city,
-       country, vat_id, notes, tags_json, custom_json, origin_app, created_by, created_at, updated_at, version)
+       country, vat_id, notes, owner, tags_json, custom_json, origin_app, created_by, created_at, updated_at, version)
      VALUES (@id, @number, @name, @name_norm, @short_name, @status, @industry, @website, @email, @phone, @street, @zip, @city,
-       @country, @vat_id, @notes, @tags_json, @custom_json, @origin_app, @created_by, @created_at, @updated_at, @version)`
+       @country, @vat_id, @notes, @owner, @tags_json, @custom_json, @origin_app, @created_by, @created_at, @updated_at, @version)`
   );
 
   // value kommt aus V.validateCustomer (vollständig). number: aus dem CSV-Import übernommen oder
@@ -467,6 +468,8 @@ function createApp(options = {}) {
         country: value.country ?? "DE",
         vat_id: value.vatId ?? null,
         notes: value.notes ?? null,
+        // Bis 2026-09-29 fehlte die Spalte hier: „Zuständig" aus „Kunde anlegen" ging verloren.
+        owner: value.owner || null,
         tags_json: JSON.stringify(value.tags || []),
         custom_json: JSON.stringify(value.customFields || {}),
         origin_app: originApp,
@@ -975,6 +978,16 @@ function createApp(options = {}) {
   app.get("/api/owners", (req, res) => {
     const rows = db.prepare("SELECT owner, COUNT(*) AS n FROM customers WHERE owner IS NOT NULL AND deleted_at IS NULL AND merged_into IS NULL GROUP BY owner ORDER BY owner COLLATE NOCASE").all();
     res.json({ owners: rows.map((r) => ({ name: r.owner, count: r.n })) });
+  });
+
+  // Wer als Zuständiger wählbar ist (Kunde anlegen/bearbeiten, Massenaktion): aktive Benutzer aus
+  // Authentik über settings, ergänzt um schon vergebene Zuständige und den Angemeldeten.
+  // `directory: false` sagt der Oberfläche, dass settings gerade nicht antwortet.
+  const staffDirectory = options.staffDirectory || createStaffDirectory();
+  app.get("/api/staff", async (req, res) => {
+    const owners = db.prepare("SELECT DISTINCT owner FROM customers WHERE owner IS NOT NULL AND owner <> '' AND deleted_at IS NULL AND merged_into IS NULL").all().map((r) => r.owner);
+    const users = await staffDirectory.list();
+    res.json({ staff: mergeStaff(users, owners, authUser(req)), directory: users !== null });
   });
 
   // Gespeicherte Filter der Kundenliste je Nutzer — in den Console-Einstellungen

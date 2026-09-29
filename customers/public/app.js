@@ -83,11 +83,11 @@ function field(labelHtml, controlHtml, extra = "") {
 
 // --- Dialoge ---------------------------------------------------------------------------------------
 let dialogSeq = 0;
-function openDialog(html) {
+function openDialog(html, { className = "" } = {}) {
   const opener = document.activeElement;
   const overlay = document.createElement("div");
   overlay.className = "overlay";
-  overlay.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true">${html}</div>`;
+  overlay.innerHTML = `<div class="dialog-card${className ? ` ${className}` : ""}" role="dialog" aria-modal="true">${html}</div>`;
   const card = overlay.firstElementChild;
   const heading = card.querySelector("h2");
   if (heading) {
@@ -334,8 +334,33 @@ function savedFilterOptionsHtml() {
   return `<option value="">Gespeicherte Filter …</option>${savedFilters.map((f, i) => `<option value="${i}">${escapeHtml(f.name)}</option>`).join("")}`;
 }
 
+// Wählbare Zuständige (/api/staff): aktive Benutzer aus Authentik plus schon vergebene. Einmal je
+// Seitenaufruf geladen; ohne Antwort bleibt wenigstens der Angemeldete wählbar.
+let staffCache = null;
+async function loadStaff() {
+  if (staffCache) return staffCache;
+  try {
+    staffCache = await api("/api/staff");
+  } catch {
+    staffCache = { staff: me.username ? [{ username: me.username, name: me.name || "" }] : [], directory: false };
+  }
+  return staffCache;
+}
+function staffLabel(u) {
+  return u.name && u.name !== u.username ? `${u.name} (${u.username})` : u.username;
+}
+// <option>-Liste für ein Zuständig-<select>. Ein gesetzter Wert, den die Liste nicht kennt, bleibt
+// als eigener Eintrag erhalten — Speichern darf ihn nie stillschweigend leeren.
+function staffOptionsHtml(current, emptyLabel) {
+  const list = (staffCache && staffCache.staff) || [];
+  const dir = !!(staffCache && staffCache.directory);
+  const opt = (u) => `<option value="${escapeHtml(u.username)}"${u.username === current ? " selected" : ""}>${escapeHtml(staffLabel(u))}${dir && u.inDirectory === false ? " – nicht in Authentik" : ""}</option>`;
+  const known = !current || list.some((u) => u.username === current);
+  return `<option value="">${escapeHtml(emptyLabel)}</option>${known ? "" : opt({ username: current, name: "", inDirectory: false })}${list.map(opt).join("")}`;
+}
+
 async function loadListHelpers() {
-  const [o, f] = await Promise.all([api("/api/owners").catch(() => ({ owners: [] })), api("/api/saved-filters").catch(() => ({ filters: [] }))]);
+  const [o, f] = await Promise.all([api("/api/owners").catch(() => ({ owners: [] })), api("/api/saved-filters").catch(() => ({ filters: [] })), loadStaff()]);
   ownersCache = o.owners || [];
   savedFilters = f.filters || [];
 }
@@ -586,9 +611,8 @@ function bulkBarHtml() {
     <select id="bulk-tag" hidden>${tagsCache.map((t) => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)}</option>`).join("")}</select>
     <label class="sr-only" for="bulk-status">Status</label>
     <select id="bulk-status" hidden>${meta.statuses.map((st) => `<option value="${st}">${escapeHtml(STATUS_LABELS[st] || st)}</option>`).join("")}</select>
-    <label class="sr-only" for="bulk-owner">Zuständig (Benutzername, leer = niemand)</label>
-    <input id="bulk-owner" list="bulk-owner-list" maxlength="150" placeholder="Benutzername, leer = niemand" hidden>
-    <datalist id="bulk-owner-list">${[...new Set([me.username, ...ownersCache.map((o) => o.name)].filter(Boolean))].map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>
+    <label class="sr-only" for="bulk-owner">Zuständig</label>
+    <select id="bulk-owner" data-search hidden>${staffOptionsHtml("", "— niemand —")}</select>
     <button type="button" class="btn btn-primary btn-sm" id="bulk-run" disabled>Ausführen</button>
     <button type="button" class="btn btn-ghost btn-sm" id="bulk-clear">Auswahl aufheben</button>
   </div>`;
@@ -1144,42 +1168,60 @@ async function loadEvents(id) {
 }
 
 // --- Dialoge: Kunde, Kontakt, Tags, Merge ------------------------------------------------------------
-function openCustomerDialog(existing) {
+// Breiter Dialog mit thematischen Bereichen nebeneinander (Nutzermeldung 2026-09-29: vorher eine
+// schmale, lange Spalte). .dialog-card.is-form und .field-groups kommen aus tokens.css.
+async function openCustomerDialog(existing) {
   const c = existing || {};
+  await loadStaff();
   const overlay = openDialog(`
     <h2>${existing ? "Kunde bearbeiten" : "Kunde anlegen"}</h2>
-    <form id="customer-form" class="stack">
-      ${field(`<label for="cf-name">Name <span aria-hidden="true">*</span></label>`, `<input id="cf-name" required maxlength="160" value="${escapeHtml(c.name || "")}" placeholder="Musterbau GmbH">`, `<span class="hint">Der Name ist der Schlüssel, über den die Apps ihre Kunden zuordnen.</span>`)}
-      <div class="field-row">
-        ${field(`<label for="cf-short">Kurzname</label>`, `<input id="cf-short" maxlength="60" value="${escapeHtml(c.shortName || "")}">`)}
-        ${field(`<label for="cf-status">Status</label>`, `<select id="cf-status">${meta.statuses.map((s) => `<option value="${s}" ${(c.status || "aktiv") === s ? "selected" : ""}>${escapeHtml(STATUS_LABELS[s] || s)}</option>`).join("")}</select>`)}
+    <form id="customer-form">
+      <div class="field-groups">
+        <fieldset class="field-group">
+          <legend>Stammdaten</legend>
+          ${field(`<label for="cf-name">Name <span aria-hidden="true">*</span></label>`, `<input id="cf-name" required maxlength="160" value="${escapeHtml(c.name || "")}" placeholder="Musterbau GmbH">`, `<span class="hint">Der Name ist der Schlüssel, über den die Apps ihre Kunden zuordnen.</span>`)}
+          <div class="field-row">
+            ${field(`<label for="cf-short">Kurzname</label>`, `<input id="cf-short" maxlength="60" value="${escapeHtml(c.shortName || "")}">`)}
+            ${field(`<label for="cf-status">Status</label>`, `<select id="cf-status">${meta.statuses.map((s) => `<option value="${s}" ${(c.status || "aktiv") === s ? "selected" : ""}>${escapeHtml(STATUS_LABELS[s] || s)}</option>`).join("")}</select>`)}
+          </div>
+          <div class="field-row">
+            ${field(`<label for="cf-industry">Branche</label>`, `<input id="cf-industry" list="cf-industries" maxlength="80" value="${escapeHtml(c.industry || "")}"><datalist id="cf-industries">${meta.industries.map((i) => `<option value="${escapeHtml(i)}"></option>`).join("")}</datalist>`)}
+            ${field(`<label for="cf-owner">Zuständig</label>`, `<select id="cf-owner" data-search>${staffOptionsHtml(c.owner || "", "— niemand —")}</select>`, staffCache && !staffCache.directory ? `<span class="hint">Benutzerverzeichnis gerade nicht erreichbar — nur bekannte Namen.</span>` : "")}
+          </div>
+        </fieldset>
+        <fieldset class="field-group">
+          <legend>Kontakt</legend>
+          <div class="field-row">
+            ${field(`<label for="cf-email">E-Mail</label>`, `<input id="cf-email" type="email" maxlength="254" value="${escapeHtml(c.email || "")}">`)}
+            ${field(`<label for="cf-phone">Telefon</label>`, `<input id="cf-phone" maxlength="40" value="${escapeHtml(c.phone || "")}">`)}
+          </div>
+          ${field(`<label for="cf-website">Website</label>`, `<input id="cf-website" maxlength="200" value="${escapeHtml(c.website || "")}" placeholder="musterbau.example">`)}
+        </fieldset>
+        <fieldset class="field-group">
+          <legend>Anschrift</legend>
+          ${field(`<label for="cf-street">Straße</label>`, `<input id="cf-street" maxlength="120" value="${escapeHtml(c.street || "")}">`)}
+          <div class="field-row address-row">
+            ${field(`<label for="cf-zip">PLZ</label>`, `<input id="cf-zip" maxlength="20" value="${escapeHtml(c.zip || "")}">`)}
+            ${field(`<label for="cf-city">Ort</label>`, `<input id="cf-city" maxlength="80" value="${escapeHtml(c.city || "")}">`)}
+            ${field(`<label for="cf-country">Land</label>`, `<input id="cf-country" maxlength="60" value="${escapeHtml(c.country || "DE")}">`)}
+          </div>
+        </fieldset>
+        <fieldset class="field-group">
+          <legend>Steuer und Abrechnung</legend>
+          ${field(`<label for="cf-vat">USt-ID</label>`, `<input id="cf-vat" maxlength="40" value="${escapeHtml(c.vatId || "")}">`, `<span class="hint">Debitor, Rechnungsanschrift und Zahlungsziel stehen in der Karte „Abrechnung" der Kundenakte.</span>`)}
+        </fieldset>
+        <fieldset class="field-group is-full">
+          <legend>Notizen</legend>
+          ${field(`<label for="cf-notes" class="sr-only">Notizen</label>`, `<textarea id="cf-notes" rows="3" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
+        </fieldset>
       </div>
-      <div class="field-row">
-        ${field(`<label for="cf-industry">Branche</label>`, `<input id="cf-industry" list="cf-industries" maxlength="80" value="${escapeHtml(c.industry || "")}"><datalist id="cf-industries">${meta.industries.map((i) => `<option value="${escapeHtml(i)}"></option>`).join("")}</datalist>`)}
-        ${field(`<label for="cf-website">Website</label>`, `<input id="cf-website" maxlength="200" value="${escapeHtml(c.website || "")}" placeholder="musterbau.example">`)}
-      </div>
-      <div class="field-row">
-        ${field(`<label for="cf-email">E-Mail</label>`, `<input id="cf-email" type="email" maxlength="254" value="${escapeHtml(c.email || "")}">`)}
-        ${field(`<label for="cf-phone">Telefon</label>`, `<input id="cf-phone" maxlength="40" value="${escapeHtml(c.phone || "")}">`)}
-      </div>
-      ${field(`<label for="cf-street">Straße</label>`, `<input id="cf-street" maxlength="120" value="${escapeHtml(c.street || "")}">`)}
-      <div class="field-row">
-        ${field(`<label for="cf-zip">PLZ</label>`, `<input id="cf-zip" maxlength="20" value="${escapeHtml(c.zip || "")}">`)}
-        ${field(`<label for="cf-city">Ort</label>`, `<input id="cf-city" maxlength="80" value="${escapeHtml(c.city || "")}">`)}
-        ${field(`<label for="cf-country">Land</label>`, `<input id="cf-country" maxlength="60" value="${escapeHtml(c.country || "DE")}">`)}
-      </div>
-      <div class="field-row">
-        ${field(`<label for="cf-vat">USt-ID</label>`, `<input id="cf-vat" maxlength="40" value="${escapeHtml(c.vatId || "")}">`)}
-        ${field(`<label for="cf-owner">Zuständig</label>`, `<input id="cf-owner" maxlength="150" list="cf-owners" value="${escapeHtml(c.owner || "")}" placeholder="Benutzername"><datalist id="cf-owners">${[...new Set([me.username, ...ownersCache.map((o) => o.name)].filter(Boolean))].map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>`)}
-      </div>
-      ${field(`<label for="cf-notes">Notizen</label>`, `<textarea id="cf-notes" rows="4" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Kunde anlegen"}</button>
       </div>
     </form>
-  `);
+  `, { className: "is-form" });
   overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
   overlay.querySelector("#customer-form").addEventListener("submit", async (e) => {
     e.preventDefault();

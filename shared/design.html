@@ -364,6 +364,32 @@
   &lt;span class="hint"&gt;…&lt;/span&gt;
   &lt;span class="field-error"&gt;…&lt;/span&gt;   &lt;!-- + aria-invalid am Feld --&gt;
 &lt;/div&gt;</pre>
+    <h3>Langes Formular im breiten Dialog</h3>
+    <p>Mehr als etwa acht Felder (Kunde anlegen/bearbeiten): Dialog <code>.dialog-card.is-form</code>
+       (bis 1040&nbsp;px) und darin <code>.field-groups</code> — die thematischen Gruppen stehen
+       nebeneinander im Raster, <code>.is-full</code> spannt über die ganze Breite. Keine schmale
+       Spalte mit fünfzehn Feldern untereinander.</p>
+    <div class="demo block">
+      <div class="field-groups">
+        <fieldset class="field-group"><legend>Stammdaten</legend>
+          <div class="field"><label for="dg1">Name</label><input id="dg1" type="text"></div>
+          <div class="field-row"><div class="field"><label for="dg2">Kurzname</label><input id="dg2" type="text"></div><div class="field"><label for="dg3">Status</label><select id="dg3"><option>Aktiv</option></select></div></div>
+        </fieldset>
+        <fieldset class="field-group"><legend>Kontakt</legend>
+          <div class="field-row"><div class="field"><label for="dg4">E-Mail</label><input id="dg4" type="email"></div><div class="field"><label for="dg5">Telefon</label><input id="dg5" type="text"></div></div>
+        </fieldset>
+        <fieldset class="field-group is-full"><legend>Notizen</legend>
+          <div class="field"><label for="dg6" class="sr-only">Notizen</label><textarea id="dg6" rows="2"></textarea></div>
+        </fieldset>
+      </div>
+<pre>&lt;div class="dialog-card is-form" role="dialog" aria-modal="true"&gt;
+  &lt;div class="field-groups"&gt;
+    &lt;fieldset class="field-group"&gt;&lt;legend&gt;Stammdaten&lt;/legend&gt; … &lt;/fieldset&gt;
+    &lt;fieldset class="field-group"&gt;&lt;legend&gt;Kontakt&lt;/legend&gt; … &lt;/fieldset&gt;
+    &lt;fieldset class="field-group is-full"&gt;&lt;legend&gt;Notizen&lt;/legend&gt; … &lt;/fieldset&gt;
+  &lt;/div&gt;
+&lt;/div&gt;</pre>
+    </div>
     <div class="callout">
       <strong>Auswahllisten:</strong> immer ein normales <code>&lt;select&gt;</code>. Knopf und
       aufgeklappte Liste (Rand, Schatten, Haken am gewählten Eintrag) gestaltet tokens.css zentral
