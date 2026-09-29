@@ -48,7 +48,7 @@ function rmmStatusHtml(status, hasRules) {
   return `<p class="muted">✓ Letzter RMM-Lauf ${escapeHtml(fmtDate(r.at))}: ${r.devices} Geräte geprüft, ${r.opened} Ticket(s) angelegt, ${r.closed} erledigt.</p>`;
 }
 
-function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline" } = {}) {
+function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline", converted = false } = {}) {
   const a = existing || { name, trigger, conditions: {}, actions: {}, active: true };
   const c = a.conditions || {};
   const act = a.actions || {};
@@ -66,12 +66,12 @@ function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline" } = {}
           ${field(`<label for="rr-device">Gerätetyp</label>`, `<select id="rr-device">${[["alle", "alle Geräte"], ["server", "nur Server"], ["arbeitsplatz", "nur Arbeitsplätze"]].map(([v, l]) => opt(v, l, (c.device || "alle") === v)).join("")}</select>`, `<span class="hint">Server = RMM-Rolle Server/DC/Terminalserver/Hyper-V oder Gerätetyp „Server".</span>`)}
         </div>
         <div class="field-row">
-          <div class="field" data-for="rmm_offline"><label for="rr-minutes">Länger als (Minuten) <span aria-hidden="true">*</span></label><input id="rr-minutes" type="number" min="1" max="10080" step="1" value="${c.minutes || defaults.minutes}"></div>
+          <div class="field" data-for="rmm_offline"><label for="rr-minutes">Länger als (Minuten) <span aria-hidden="true">*</span></label><input id="rr-minutes" type="number" min="1" max="10080" step="1" required value="${c.minutes || defaults.minutes}"></div>
           <div class="field" data-for="rmm_check"><label for="rr-check-type">Monitor</label><select id="rr-check-type">${RMM_CHECK_TYPES.map(([v, l]) => opt(v, l, (c.checkType || "") === v)).join("")}</select></div>
           <div class="field" data-for="rmm_check"><label for="rr-check-name">Name enthält</label><input id="rr-check-name" maxlength="80" value="${escapeHtml(c.checkName || "")}" placeholder="optional"></div>
-          <div class="field" data-for="rmm_disk"><label for="rr-free">Frei unter (%) <span aria-hidden="true">*</span></label><input id="rr-free" type="number" min="1" max="99" step="1" value="${c.freePercent || defaults.freePercent}"></div>
+          <div class="field" data-for="rmm_disk"><label for="rr-free">Frei unter (%) <span aria-hidden="true">*</span></label><input id="rr-free" type="number" min="1" max="99" step="1" required value="${c.freePercent || defaults.freePercent}"></div>
           <div class="field" data-for="rmm_disk"><label for="rr-drive">Laufwerk</label><input id="rr-drive" maxlength="8" value="${escapeHtml(c.drive || "")}" placeholder="alle, z. B. C:"></div>
-          <div class="field" data-for="rmm_memory"><label for="rr-mem">Belegt ab (%) <span aria-hidden="true">*</span></label><input id="rr-mem" type="number" min="50" max="100" step="1" value="${c.memPercent || defaults.memPercent}"></div>
+          <div class="field" data-for="rmm_memory"><label for="rr-mem">Belegt ab (%) <span aria-hidden="true">*</span></label><input id="rr-mem" type="number" min="50" max="100" step="1" required value="${c.memPercent || defaults.memPercent}"></div>
           <div class="field" data-for="rmm_alert"><label for="rr-severity">Schwere ab</label><select id="rr-severity">${RMM_SEVERITIES.map(([v, l]) => opt(v, l, (c.minSeverity || defaults.minSeverity) === v)).join("")}</select></div>
         </div>
         <p class="hint" data-for="rmm_new_device">Greift für Geräte, die nach dem Anlegen der Regel registriert werden (bis 24 h danach).</p>
@@ -101,8 +101,9 @@ function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline" } = {}
         <p class="hint">Keine Doppelten: solange die Bedingung anhält, entsteht für dasselbe Gerät kein zweites Ticket.</p>
       </fieldset>
       <label class="switch-line"><input type="checkbox" role="switch" id="rr-active" ${a.active !== false ? "checked" : ""}> Aktiv</label>
+      ${existing ? `<p class="hint" id="rr-live"${a.active !== false ? "" : " hidden"}>! Die Regel ist aktiv: Änderungen wirken sofort (nächster Lauf in höchstens einer Minute). Ein- oder Ausschalten gilt erst mit „Fertig“.</p>` : ""}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Regel anlegen"}</button></div>
+      ${existing ? autosaveActionsHtml("rr") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Regel anlegen</button></div>`}
     </form>
   `);
   const triggerSel = overlay.querySelector("#rr-trigger");
@@ -115,7 +116,7 @@ function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline" } = {}
   sync();
   const val = (id) => overlay.querySelector(`#${id}`)?.value ?? "";
   const checked = (id) => !!overlay.querySelector(`#${id}`)?.checked;
-  wireDialogForm(overlay, "#rmm-form", async () => {
+  const readRule = () => {
     const trigger = triggerSel.value;
     const conditions = { device: val("rr-device"), skipMaintenance: checked("rr-skip-maint") };
     if (val("rr-customer")) conditions.customerId = Number(val("rr-customer"));
@@ -130,8 +131,34 @@ function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline" } = {}
     if (val("rr-assignee")) actions.assignee = val("rr-assignee");
     if (val("rr-fallback")) actions.customerId = Number(val("rr-fallback"));
     if (val("rr-title").trim()) actions.title = val("rr-title").trim();
-    const body = { name: val("rr-name"), trigger, conditions, actions, active: checked("rr-active") };
-    await saveRecord("/api/automations", existing, body);
+    return { name: val("rr-name"), trigger, conditions, actions, active: checked("rr-active") };
+  };
+  // Bestehende Regel: nur eine vollständige, gültige Regel wird gespeichert (Name, Schwellwerte im
+  // erlaubten Bereich); der Aktiv-Schalter gilt erst mit „Fertig". Eine aktive Regel speichert mit
+  // 2 s Entprellung, weil jede Änderung schon beim nächsten Minutenlauf wirkt.
+  if (existing) {
+    const form = overlay.querySelector("#rmm-form");
+    const held = deferredValues(readRule, ["active"]);
+    let liveActive = a.active !== false;
+    const saver = wireAutosaveDialog(overlay, "#rmm-form", {
+      deferred: "#rr-active",
+      delay: () => (liveActive ? 2000 : 1000),
+      validate: () => formValidityMessage(form) || (!val("rr-name").trim() ? "Name: erforderlich." : ""),
+      save: async ({ final }) => {
+        const body = held.apply(readRule(), final);
+        await api(`/api/automations/${existing.id}`, { method: "PUT", body, headers: { "X-Autosave": "1" } });
+        held.commit(body);
+        liveActive = body.active;
+      },
+      afterClose: () => render(),
+    });
+    // Aus einer normalen Regel umgestellt: die neue Fassung steht erst mit „Fertig" — nicht verlieren.
+    if (converted) saver.markDirty();
+    return;
+  }
+  wireDialogForm(overlay, "#rmm-form", async () => {
+    const body = readRule();
+    await saveRecord("/api/automations", null, body);
     overlay.remove();
     render();
   });

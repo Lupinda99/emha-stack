@@ -4583,8 +4583,13 @@ function createApp(options = {}) {
       db.prepare('UPDATE automations SET name = ?, "trigger" = ?, conditions_json = ?, actions_json = ?, active = ? WHERE id = ?')
         .run(a.name, a.trigger, JSON.stringify(a.conditions), JSON.stringify(a.actions), a.active, row.id);
       // Eine geänderte Regel ist eine andere Regel: das Gedächtnis „schon angewandt" wird geleert,
-      // sonst griffe die neue Fassung auf keinem der alten Tickets.
-      db.prepare("DELETE FROM automation_runs WHERE automation_id = ?").run(row.id);
+      // sonst griffe die neue Fassung auf keinem der alten Tickets. Nur bei geändertem Auslöser,
+      // Bedingungen oder Aktionen: Umbenennen und Ein-/Ausschalten (und jeder Autosave-Zwischenstand
+      // ohne Inhaltsänderung) setzen das Gedächtnis nicht zurück — sonst liefe eine aktive Regel
+      // bei jedem Speichern erneut über alle alten Tickets.
+      if (row.trigger !== a.trigger || row.conditions_json !== JSON.stringify(a.conditions) || row.actions_json !== JSON.stringify(a.actions)) {
+        db.prepare("DELETE FROM automation_runs WHERE automation_id = ?").run(row.id);
+      }
       // RMM-Regeln: mit geändertem Auslöser oder geänderten Bedingungen gilt der alte Gerätezustand
       // nicht mehr — sonst meldete der nächste Lauf „Wieder in Ordnung" und löste das alte Ticket.
       if (row.trigger !== a.trigger || row.conditions_json !== JSON.stringify(a.conditions)) {

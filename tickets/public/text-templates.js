@@ -169,21 +169,38 @@ function openTextTemplateDialog(existing, { kind = "reply" } = {}) {
       ${field(`<label for="tt-title">Titel <span aria-hidden="true">*</span></label>`, `<input id="tt-title" required maxlength="80" value="${escapeHtml(t.title)}" placeholder="z. B. Rückruf vereinbart" autocomplete="off">`, `<span class="hint">Höchstens 80 Zeichen — so erscheint die Vorlage im Menü.</span>`)}
       ${field(`<label for="tt-body">Text <span aria-hidden="true">*</span></label>`, `<textarea id="tt-body" rows="7" required maxlength="4000">${escapeHtml(t.body)}</textarea>`, `<span class="hint">Höchstens 4000 Zeichen. Platzhalter: ${TEXT_TEMPLATE_PLACEHOLDERS.map(([p]) => p).join(" ")}</span>`)}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
+      ${existing ? autosaveActionsHtml("tt") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>`}
     </form>
   `);
-  wireDialogForm(overlay, "#tt-form", async () => {
+  const readTemplate = () => {
     const body = {
       kind: overlay.querySelector("#tt-kind").value,
       title: overlay.querySelector("#tt-title").value.trim(),
       body: overlay.querySelector("#tt-body").value.trim(),
     };
-    if (!body.title) { showFormError(overlay, "Titel erforderlich."); return; }
-    if (!body.body) { showFormError(overlay, "Text erforderlich."); return; }
-    await saveRecord("/api/text-templates", existing, body);
+    return body;
+  };
+  const templateProblem = (body) => (!body.title ? "Titel: erforderlich." : !body.body ? "Text: erforderlich." : "");
+  // Bestehende Textvorlage: speichert sich selbst; leerer Titel oder Text wird nicht gesendet.
+  if (existing) {
+    wireAutosaveDialog(overlay, "#tt-form", {
+      validate: () => templateProblem(readTemplate()),
+      save: async () => { await saveRecord("/api/text-templates", existing, readTemplate()); },
+      afterClose: async () => {
+        loadTextTemplates({ force: true }).catch(() => {});
+        if (activeTab === "textvorlagen") await renderTextTemplatesPage();
+      },
+    });
+    return;
+  }
+  wireDialogForm(overlay, "#tt-form", async () => {
+    const body = readTemplate();
+    const problem = templateProblem(body);
+    if (problem) { showFormError(overlay, problem); return; }
+    await saveRecord("/api/text-templates", null, body);
     overlay.remove();
     loadTextTemplates({ force: true }).catch(() => {});
-    flash(existing ? `Textvorlage „${body.title}“ gespeichert.` : `Textvorlage „${body.title}“ angelegt.`);
+    flash(`Textvorlage „${body.title}“ angelegt.`);
     if (activeTab === "textvorlagen") await renderTextTemplatesPage();
   });
 }

@@ -111,7 +111,7 @@ async function openTravelDialog({ ticketId, ticketLabel: label = "", entry = nul
         </span>
       </div>
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">${entry ? "Abbrechen" : "Verwerfen"}</button><button type="submit" class="btn btn-primary">${entry ? "Speichern" : "Erfassen"}</button></div>
+      ${entry ? autosaveActionsHtml("td") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Verwerfen</button><button type="submit" class="btn btn-primary">Erfassen</button></div>`}
     </form>
   `);
   wireActivityFields(overlay, "td");
@@ -122,11 +122,24 @@ async function openTravelDialog({ ticketId, ticketLabel: label = "", entry = nul
     desc.focus();
   }));
   if (!entry) overlay.querySelector("#td-km").focus();
+  // Bestehende Reisezeit: jede Änderung speichert sich selbst (autosave.js); ein unvollständiger
+  // Stand (Kilometer, Dauer, Beschreibung) wird nicht gesendet.
+  if (entry) {
+    wireAutosaveDialog(overlay, "#td-form", {
+      validate: () => readTravelActivity(overlay).error || "",
+      save: async () => {
+        const r = readTravelActivity(overlay);
+        if (r.error) throw new Error(r.error);
+        await api(`/api/tickets/${ticketId}/time/${entry.id}`, { method: "PATCH", body: r.value, headers: { "X-Autosave": "1" } });
+      },
+      afterClose: () => { if (onSaved) onSaved(); },
+    });
+    return;
+  }
   wireDialogForm(overlay, "#td-form", async () => {
     const r = readTravelActivity(overlay);
     if (r.error) { showFormError(overlay, r.error); return; }
-    if (entry) await api(`/api/tickets/${ticketId}/time/${entry.id}`, { method: "PATCH", body: r.value });
-    else await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
+    await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
     overlay.remove();
     if (onSaved) onSaved();
   });

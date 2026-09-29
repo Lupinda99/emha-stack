@@ -13,6 +13,9 @@
 /* eslint-disable no-unused-vars */
 
 const autosaveRegistry = new Set();
+// Solange ein Sammel-Speichern läuft (Ansichtswechsel), meldet ein Fehler sich nicht selbst per
+// Dialog: der Aufrufer fragt danach EINMAL und nennt den Grund (flushAllAutosaves, lastError).
+let autosaveQuiet = false;
 
 function autosaveTime() {
   return new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -28,16 +31,20 @@ function setAutosaveStatus(el, state, text) {
 // render() wartet auf flushAllAutosaves() und damit auf genau diesen Speichervorgang. ready: () => true, wenn der
 // aktuelle Stand gespeichert werden darf (z. B. Pflichtfeld gefüllt, E-Mail gültig) — sonst wird
 // still gewartet, bis er es ist. statusEl: Element mit .autosave-status (role="status").
-function createAutosave({ save, ready = () => true, statusEl = null, delay = 800 }) {
+// delay: Millisekunden oder eine Funktion (Regeln: länger, solange die Regel aktiv ist).
+// onError(err): ersetzt den Standard-Fehlerdialog (der Dialog-Wrapper fasst den Fehler beim
+// Schließen in seine Rückfrage). entry.lastError hält den Grund des letzten Fehlschlags.
+function createAutosave({ save, ready = () => true, statusEl = null, delay = 800, onError = null }) {
   let timer = null;
   let dirty = false;
   let running = null;
   const entry = {
     get pending() { return dirty || !!running; },
+    lastError: "",
     schedule() {
       dirty = true;
       clearTimeout(timer);
-      timer = setTimeout(() => entry.flush(), delay);
+      timer = setTimeout(() => entry.flush(), typeof delay === "function" ? delay() : delay);
     },
     // running umfasst den ganzen Speichervorgang samt Statusanzeige: ein zweiter flush() während
     // eines laufenden wartet ihn vollständig ab und liefert dessen Ergebnis bzw. speichert danach,
@@ -53,12 +60,15 @@ function createAutosave({ save, ready = () => true, statusEl = null, delay = 800
       running = (async () => {
         try {
           await save();
+          entry.lastError = "";
           setAutosaveStatus(statusEl, "saved", `Gespeichert ✓ ${autosaveTime()}`);
           return true;
         } catch (err) {
           dirty = true;
+          entry.lastError = err.message;
           setAutosaveStatus(statusEl, "error", "Speichern fehlgeschlagen ✕");
-          window.stackDialog.error(`Nicht gespeichert: ${err.message}`);
+          if (onError) onError(err);
+          else if (!autosaveQuiet) window.stackDialog.error(`Nicht gespeichert: ${err.message}`);
           return false;
         } finally {
           running = null;
@@ -88,10 +98,20 @@ function createAutosave({ save, ready = () => true, statusEl = null, delay = 800
 // Serverfehler); sie bleiben im Register, bis der Aufrufer entscheidet (discardAutosaves).
 async function flushAllAutosaves() {
   const all = [...autosaveRegistry];
-  await Promise.all(all.map((e) => e.flush().catch(() => false)));
+  autosaveQuiet = true;
+  try {
+    await Promise.all(all.map((e) => e.flush().catch(() => false)));
+  } finally {
+    autosaveQuiet = false;
+  }
   const failed = all.filter((e) => e.pending);
   for (const e of all) if (!failed.includes(e)) autosaveRegistry.delete(e);
   return failed;
+}
+// Grund des ersten Fehlschlags, als Satz mit Punkt („Titel erforderlich."), oder "".
+function autosaveFailureReason(entries) {
+  const msg = (entries.map((e) => e.lastError).find(Boolean) || "").trim();
+  return msg && !/[.!?]$/.test(msg) ? `${msg}.` : msg;
 }
 function discardAutosaves(entries) {
   for (const e of entries) { e.cancel(); autosaveRegistry.delete(e); }
@@ -150,6 +170,20 @@ function wireDraft(form, key, { collect, isEmpty, statusEl = null, delay = 600, 
   };
 }
 
+// Felder mit sofortiger Außenwirkung (Aktiv-Schalter, Kunden-Mail, Preise …) speichern sich nicht
+// von selbst: bis „Fertig" schickt jeder Zwischenstand für sie den zuletzt GESPEICHERTEN Wert mit.
+// read(): liest den vollständigen Stand aus den Feldern (Body); keys: die zurückgehaltenen Felder.
+// apply(body, final): der zu sendende Body; commit(body): nach erfolgreichem Speichern merken.
+function deferredValues(read, keys) {
+  const pick = (b) => Object.fromEntries(keys.filter((k) => k in b).map((k) => [k, b[k]]));
+  let saved = {};
+  try { saved = pick(read()); } catch { saved = {}; }
+  return {
+    apply: (body, final) => (final ? body : { ...body, ...saved }),
+    commit: (body) => { saved = pick(body); },
+  };
+}
+
 // --- Bestehenden Datensatz im Dialog bearbeiten: jede Änderung speichert sich selbst -----------------
 // Für Dialoge, die einen vorhandenen Datensatz ändern (Material-Zeile, Termin, Gruppe, Kategorie …).
 // Statt „Speichern/Abbrechen" gibt es „Fertig" und die Statuszeile (.autosave-status im Dialog).
@@ -160,7 +194,10 @@ function wireDraft(form, key, { collect, isEmpty, statusEl = null, delay = 600, 
 // (ungültig/Fehler), bleibt der Dialog offen.
 // deferred (optional): Selektor von Feldern, die NICHT von selbst gespeichert werden, sondern erst
 // bei „Fertig" (z. B. ein Status mit Benachrichtigung); save({ final }) bekommt final = true, wenn
-// sie mitgeschickt werden sollen.
+// sie mitgeschickt werden sollen (deferredValues() hält die alten Werte bereit). validate({ final })
+// prüft Zwischenstände ohne diese Felder.
+// Scheitert das Speichern beim Schließen, kommt EIN Dialog: die Rückfrage nennt den Grund.
+// delay: Zahl oder Funktion (Regeln: 2 s, solange sie aktiv sind).
 function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, afterClose = null, delay = 1000, deferred = "" }) {
   const form = overlay.querySelector(formSelector);
   const closeOverlay = overlay.remove.bind(overlay);
@@ -170,8 +207,11 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
   const saver = createAutosave({
     statusEl: overlay.querySelector(".autosave-status"),
     delay,
+    // Beim Schließen sagt die Rückfrage selbst, was schiefging — kein zweiter Dialog davor.
+    onError: (err) => { if (!closing) window.stackDialog.error(`Nicht gespeichert: ${err.message}`); },
     ready: () => {
-      const msg = validate();
+      const msg = validate({ final: closing });
+      saver.lastError = msg || "";
       showFormError(overlay, msg || "");
       return !msg;
     },
@@ -200,7 +240,8 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     if (!ok) {
       // Ungültiger Stand oder Serverfehler (gesperrt, keine Berechtigung, Netz): nicht einsperren,
       // sondern fragen, ob verworfen werden soll.
-      const discard = await window.stackDialog.confirm("Die letzte Änderung konnte nicht gespeichert werden. Änderungen verwerfen und schließen?", { title: "Nicht gespeichert", confirmLabel: "Verwerfen" });
+      const why = autosaveFailureReason([saver]);
+      const discard = await window.stackDialog.confirm(`${why ? `Nicht gespeichert: ${why} ` : "Die letzte Änderung konnte nicht gespeichert werden. "}Änderungen verwerfen und schließen?`, { title: "Nicht gespeichert", confirmLabel: "Verwerfen" });
       if (!discard) { closing = false; return; }
       saver.cancel();
     }
@@ -211,6 +252,9 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
   overlay.remove = () => { finish(); };
   overlay.forceRemove = () => { saver.dispose(); closeOverlay(); };
   form.addEventListener("submit", (ev) => { ev.preventDefault(); finish(); });
+  form.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); finish(); }
+  });
   return saver;
 }
 
@@ -231,4 +275,9 @@ function wireAutosaveForm(form, { validate = () => "", save, statusEl = null, de
   form.addEventListener("change", () => saver.schedule());
   form.addEventListener("submit", (ev) => { ev.preventDefault(); saver.schedule(); saver.flush(); });
   return saver;
+}
+
+// Fußzeile eines Bearbeiten-Dialogs mit Autosave: Statuszeile + „Fertig" (statt Speichern/Abbrechen).
+function autosaveActionsHtml(id) {
+  return `<div class="actions"><span class="autosave-status" id="${id}-status" role="status" aria-live="polite">Änderungen werden automatisch gespeichert.</span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>`;
 }

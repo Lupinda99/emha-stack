@@ -455,9 +455,12 @@ function showFormError(overlay, message) {
 
 // Native Feldprüfung (required, min, max, step) als Fehlertext für das automatische Speichern:
 // "" = gültig. Ungültige Zwischenstände werden so nie an den Server geschickt.
-function formValidityMessage(form) {
+// skip: Selektor von Feldern, die nicht mitgeprüft werden (zurückgehaltene Felder, deferred). Felder
+// in ausgeblendeten Bereichen (hidden) zählen nie.
+function formValidityMessage(form, skip = "") {
   if (form.checkValidity()) return "";
-  const bad = form.querySelector(":invalid");
+  const bad = [...form.querySelectorAll("input:invalid, select:invalid, textarea:invalid")].find((el) => !el.closest("[hidden]") && !(skip && el.matches(skip)));
+  if (!bad) return "";
   const label = bad && bad.id ? form.querySelector(`label[for="${bad.id}"]`) : null;
   const name = label ? label.textContent.replace("*", "").trim() : "";
   return `${name ? `${name}: ` : ""}${(bad && bad.validationMessage) || "Eingabe ungültig."}`;
@@ -699,7 +702,8 @@ async function render() {
   // Ansicht samt Adresse stehen (replaceState löst kein hashchange aus).
   const unsaved = await flushAllAutosaves();
   if (unsaved.length) {
-    const leave = await window.stackDialog.confirm("Es gibt Änderungen, die nicht gespeichert werden konnten. Trotzdem wechseln und sie verwerfen?", { title: "Nicht gespeichert", confirmLabel: "Verwerfen und wechseln" });
+    const why = autosaveFailureReason(unsaved);
+    const leave = await window.stackDialog.confirm(`${why ? `Nicht gespeichert: ${why} ` : "Es gibt Änderungen, die nicht gespeichert werden konnten. "}Trotzdem wechseln und sie verwerfen?`, { title: "Nicht gespeichert", confirmLabel: "Verwerfen und wechseln" });
     if (!leave) {
       if (renderedHash !== null && location.hash !== renderedHash) history.replaceState(null, "", renderedHash || "#");
       return;
@@ -1980,10 +1984,10 @@ async function openTicketDialog(existing, template, prefill) {
         <p class="hint">Ohne Haken bleiben sie beim bisherigen Kunden bzw. Vertrag (Kontingent und Nachweise vergangener Monate ändern sich nicht). Neue Einträge gehen immer auf den neuen.</p>
       </div>` : ""}
       <p class="field-error form-error" hidden></p>
-      <div class="actions">
+      ${existing ? autosaveActionsHtml("tf") : `<div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary" id="tf-submit">${existing ? "Speichern" : "Ticket anlegen"}</button>
-      </div>
+        <button type="submit" class="btn btn-primary" id="tf-submit">Ticket anlegen</button>
+      </div>`}
     </form>
   `);
   const customerSel = overlay.querySelector("#tf-customer");
@@ -2116,6 +2120,47 @@ async function openTicketDialog(existing, template, prefill) {
     });
   }
 
+  // Bestehendes Ticket: Titel, Beschreibung, Kategorie, Melder-Name und Fälligkeit speichern sich
+  // selbst. Kunde, Vertrag (SLA-Neuberechnung, Mitnahme von Zeiten/Material) und Melder-E-Mail
+  // (Benachrichtigungen) erst mit „Fertig"; bis dahin gehen die bisherigen Werte mit — kein Vertrag
+  // heißt: der bisherige bleibt stehen.
+  if (existing) {
+    const HOLD = "#tf-customer, #tf-contract, #tf-reporter-email, #tf-move";
+    const form = overlay.querySelector("#ticket-form");
+    const readTicketEdit = () => {
+      const dueVal = overlay.querySelector("#tf-due").value;
+      const body = {
+        customerId: customerSel.value,
+        contractId: contractSel.value || null,
+        title: overlay.querySelector("#tf-title").value,
+        description: overlay.querySelector("#tf-description").value,
+        category: overlay.querySelector("#tf-category").value,
+        reporterName: overlay.querySelector("#tf-reporter").value,
+        reporterEmail: overlay.querySelector("#tf-reporter-email").value,
+        dueAt: dueVal ? new Date(dueVal + "T17:00:00").getTime() : null,
+      };
+      const move = overlay.querySelector("#tf-move");
+      if (move && move.checked && !overlay.querySelector("#tf-move-wrap").classList.contains("hidden")) body.moveEntries = true;
+      return body;
+    };
+    const held = deferredValues(() => ({ customerId: String(t.customerId), contractId: null, reporterEmail: t.reporterEmail || "" }), ["customerId", "contractId", "reporterEmail"]);
+    wireAutosaveDialog(overlay, "#ticket-form", {
+      deferred: HOLD,
+      validate: ({ final }) => {
+        if (final && !customerSel.value) return "Kunde: bitte einen Kunden wählen.";
+        if (!overlay.querySelector("#tf-title").value.trim()) return "Titel: erforderlich.";
+        return formValidityMessage(form, final ? "" : HOLD);
+      },
+      save: async ({ final }) => {
+        const body = held.apply(readTicketEdit(), final);
+        if (!final) delete body.moveEntries;
+        await api(`/api/tickets/${existing.id}`, { method: "PUT", body, headers: { "X-Autosave": "1" } });
+        held.commit(body);
+      },
+      afterClose: () => render(),
+    });
+    return;
+  }
   wireDialogForm(overlay, "#ticket-form", async () => {
     if (!customerSel.value) { showFormError(overlay, "Bitte einen Kunden wählen."); customerSel.focus(); return; }
     if (!overlay.querySelector("#tf-title").value.trim()) { showFormError(overlay, "Titel erforderlich."); overlay.querySelector("#tf-title").focus(); return; }
@@ -2130,14 +2175,6 @@ async function openTicketDialog(existing, template, prefill) {
       reporterEmail: overlay.querySelector("#tf-reporter-email").value,
       dueAt: dueVal ? new Date(dueVal + "T17:00:00").getTime() : null,
     };
-    if (existing) {
-      const move = overlay.querySelector("#tf-move");
-      if (move && move.checked && !overlay.querySelector("#tf-move-wrap").classList.contains("hidden")) body.moveEntries = true;
-      await api(`/api/tickets/${existing.id}`, { method: "PUT", body });
-      overlay.remove();
-      render();
-      return;
-    }
     body.priority = overlay.querySelector("#tf-priority").value;
     body.assignee = overlay.querySelector("#tf-assignee").value;
     const teamSel = overlay.querySelector("#tf-team");
@@ -3595,15 +3632,34 @@ function openCustomerDialog(existing) {
       </div>
       ${field(`<label for="cu-notes">Notizen</label>`, `<textarea id="cu-notes" rows="3" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
       <p class="field-error form-error" hidden></p>
-      <div class="actions">
+      ${existing ? autosaveActionsHtml("cu") : `<div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Kunde anlegen"}</button>
-      </div>
+        <button type="submit" class="btn btn-primary">Kunde anlegen</button>
+      </div>`}
     </form>
   `);
+  const readCustomer = () => ({ name: overlay.querySelector("#cu-name").value, contactName: overlay.querySelector("#cu-contact").value, contactEmail: overlay.querySelector("#cu-email").value, notes: overlay.querySelector("#cu-notes").value });
+  // Bestehender Kunde: Ansprechpartner und Notizen speichern sich selbst. Name (geht als Umbenennung
+  // an den Kundenstamm und damit an alle Apps) und E-Mail (Zuordnung eingehender Mails) erst mit
+  // „Fertig" — bis dahin geht der bisherige Wert mit, der Abgleich läuft also höchstens einmal.
+  if (existing) {
+    const HOLD = "#cu-name, #cu-email";
+    const form = overlay.querySelector("#customer-form");
+    const held = deferredValues(readCustomer, ["name", "contactEmail"]);
+    wireAutosaveDialog(overlay, "#customer-form", {
+      deferred: HOLD,
+      validate: ({ final }) => formValidityMessage(form, final ? "" : HOLD) || (final && !overlay.querySelector("#cu-name").value.trim() ? "Name: erforderlich." : ""),
+      save: async ({ final }) => {
+        const body = held.apply(readCustomer(), final);
+        await api(`/api/customers/${existing.id}`, { method: "PUT", body });
+        held.commit(body);
+      },
+      afterClose: () => { if (activeTab === "customers") render(); else navigate("#/customers"); },
+    });
+    return;
+  }
   wireDialogForm(overlay, "#customer-form", async () => {
-    const body = { name: overlay.querySelector("#cu-name").value, contactName: overlay.querySelector("#cu-contact").value, contactEmail: overlay.querySelector("#cu-email").value, notes: overlay.querySelector("#cu-notes").value };
-    await saveRecord("/api/customers", existing, body);
+    await saveRecord("/api/customers", null, readCustomer());
     overlay.remove();
     if (activeTab === "customers") render();
     else navigate("#/customers");
@@ -3745,10 +3801,10 @@ async function openContractDialog(existing) {
       ${field(`<label for="co-notes">Notizen</label>`, `<textarea id="co-notes" rows="2" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
       <label class="check"><input type="checkbox" id="co-active" ${c.active === false ? "" : "checked"}> Aktiv</label>
       <p class="field-error form-error" hidden></p>
-      <div class="actions">
+      ${existing ? autosaveActionsHtml("co") : `<div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Vertrag anlegen"}</button>
-      </div>
+        <button type="submit" class="btn btn-primary">Vertrag anlegen</button>
+      </div>`}
     </form>
   `);
   const slaValues = (prefix) => {
@@ -3759,7 +3815,9 @@ async function openContractDialog(existing) {
     }
     return Object.keys(out).length ? out : null;
   };
-  wireDialogForm(overlay, "#contract-form", async () => {
+  // Liest den Vertrag; error = erste ungültige Angabe. Mit final = false zählen zurückgehaltene
+  // Beträge nicht (deferredValues liefert dann die gespeicherten).
+  const readContract = (final = true) => {
     const body = {
       customerId: existing ? c.customerId : overlay.querySelector("#co-customer").value,
       name: overlay.querySelector("#co-name").value,
@@ -3779,14 +3837,47 @@ async function openContractDialog(existing) {
     if (can("preise.sehen")) {
       for (const [id, key, label] of [["co-rate", "hourlyRateCents", "Stundensatz"], ["co-fee", "periodFeeCents", "Pauschale"], ["co-overage", "overageRateCents", "Mehrstundensatz"]]) {
         const r = parseEuroToCents(overlay.querySelector(`#${id}`).value);
-        if (r.error) { showFormError(overlay, `${label}: ${r.error}`); overlay.querySelector(`#${id}`).focus(); return; }
+        if (r.error) {
+          if (final) return { error: `${label}: ${r.error}`, focus: `#${id}` };
+          continue;
+        }
         body[key] = r.value;
       }
       body.taxRateBp = Number(overlay.querySelector("#co-tax").value);
       body.billingArticle = overlay.querySelector("#co-article").value;
       body.quotaCarryover = overlay.querySelector("#co-carry").checked;
     }
-    await saveRecord("/api/contracts", existing, body);
+    return { body };
+  };
+  // Bestehender Vertrag: Bezeichnung, Ablaufdatum, Vorgabe-Zeitart und Notizen speichern sich selbst.
+  // Alles, was Abrechnung, Kontingent, Fristen oder Aktivität berührt, erst mit „Fertig".
+  if (existing) {
+    const HOLD = "#co-kind, #co-hours, #co-period, #co-start, #co-rate, #co-fee, #co-overage, #co-tax, #co-article, #co-carry, [id^=\"co-resp-\"], [id^=\"co-res-\"], #co-sla-pause, #co-active";
+    const form = overlay.querySelector("#contract-form");
+    const held = deferredValues(() => { const r = readContract(true); if (r.error) throw new Error(r.error); return r.body; },
+      ["kind", "hoursIncluded", "period", "periodStart", "slaResponseHours", "slaResolveHours", "active", "slaPauseWaiting", "hourlyRateCents", "periodFeeCents", "overageRateCents", "taxRateBp", "billingArticle", "quotaCarryover"]);
+    wireAutosaveDialog(overlay, "#contract-form", {
+      deferred: HOLD,
+      validate: ({ final }) => {
+        const r = readContract(final);
+        if (final && r.error) return r.error;
+        return formValidityMessage(form, final ? "" : HOLD);
+      },
+      save: async ({ final }) => {
+        const r = readContract(final);
+        if (r.error) throw new Error(r.error);
+        const body = held.apply(r.body, final);
+        await api(`/api/contracts/${existing.id}`, { method: "PUT", body, headers: { "X-Autosave": "1" } });
+        held.commit(body);
+      },
+      afterClose: () => { if (activeTab === "contracts") render(); else navigate("#/contracts"); },
+    });
+    return;
+  }
+  wireDialogForm(overlay, "#contract-form", async () => {
+    const r = readContract(true);
+    if (r.error) { showFormError(overlay, r.error); overlay.querySelector(r.focus)?.focus(); return; }
+    await saveRecord("/api/contracts", null, r.body);
     overlay.remove();
     if (activeTab === "contracts") render();
     else navigate("#/contracts");
@@ -4601,7 +4692,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <h2>Kundenantwort auf erledigte Tickets</h2>
       <p class="muted">Antwortet der Kunde per E-Mail, Statuslink oder Kundenportal, geht ein Ticket in „Wartet auf Kunde“ oder „Gelöst“ wieder auf „Offen“. Ein geschlossenes Ticket wird bis zu dieser Frist wieder geöffnet, danach entsteht ein verknüpfter Folgevorgang. 0 heißt: immer ein Folgevorgang.</p>
       <form id="reopen-form" class="stack">
-        ${field(`<label for="reopen-days">Wiedereröffnen bis (Tage nach dem Schließen)</label>`, `<input id="reopen-days" type="number" min="0" max="365" step="1" required value="${Number.isInteger(cfg.reopenWindowDays) ? cfg.reopenWindowDays : 14}">`, `<span class="hint">Vorgabe: 14 Tage.</span>`)}
+        <div class="grid-auto">${field(`<label for="reopen-days">Wiedereröffnen bis (Tage nach dem Schließen)</label>`, `<input id="reopen-days" type="number" min="0" max="365" step="1" required value="${Number.isInteger(cfg.reopenWindowDays) ? cfg.reopenWindowDays : 14}">`, `<span class="hint">Vorgabe: 14 Tage.</span>`)}</div>
         <p class="field-error form-error" hidden></p>
         <div class="actions"><span class="autosave-status" id="reopen-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>
@@ -5012,8 +5103,9 @@ function openRecurringDialog(existing) {
       ${tagsCache.length ? `<fieldset class="field-group"><legend>Tags</legend><div class="chips">${tagsCache.map((x) => `<label class="check-line"><input type="checkbox" class="rc-tag" value="${x.id}" ${(p.tagIds || []).includes(x.id) ? "checked" : ""}> ${escapeHtml(x.name)}</label>`).join("")}</div></fieldset>` : ""}
       ${field(`<label for="rc-check">Checkliste</label>`, `<textarea id="rc-check" rows="4" placeholder="Ein Punkt je Zeile">${escapeHtml((p.checklist || []).join("\n"))}</textarea>`, `<span class="hint">Ein Punkt je Zeile, höchstens ${meta.limits.checklistItems}.</span>`)}
       <label class="check-line"><input type="checkbox" id="rc-active" ${p.active !== false ? "checked" : ""}> Aktiv (erzeugt Tickets)</label>
+      ${existing ? `<p class="hint" id="rc-live"${p.active !== false ? "" : " hidden"}>! Der Plan ist aktiv: Änderungen wirken sofort. Ein- oder Ausschalten gilt erst mit „Fertig“.</p>` : ""}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Wartungsplan anlegen"}</button></div>
+      ${existing ? autosaveActionsHtml("rc") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Wartungsplan anlegen</button></div>`}
     </form>
   `);
   const intervalSel = overlay.querySelector("#rc-interval");
@@ -5026,9 +5118,9 @@ function openRecurringDialog(existing) {
   };
   intervalSel.addEventListener("change", syncRhythmFields);
   syncRhythmFields();
-  wireDialogForm(overlay, "#rec-form", async () => {
+  const readRecurring = () => {
     const interval = intervalSel.value;
-    const body = {
+    return {
       customerId: overlay.querySelector("#rc-customer").value,
       title: overlay.querySelector("#rc-title").value,
       description: overlay.querySelector("#rc-desc").value,
@@ -5039,10 +5131,40 @@ function openRecurringDialog(existing) {
       category: overlay.querySelector("#rc-category").value,
       assignee: overlay.querySelector("#rc-assignee").value,
       tagIds: [...overlay.querySelectorAll(".rc-tag")].filter((c) => c.checked).map((c) => Number(c.value)),
-      checklist: overlay.querySelector("#rc-check").value.split("\n").map((s) => s.trim()).filter(Boolean),
+      checklist: overlay.querySelector("#rc-check").value.split("\n").map((x) => x.trim()).filter(Boolean),
       active: overlay.querySelector("#rc-active").checked,
     };
-    await saveRecord("/api/recurring", existing, body);
+  };
+  // Nur ein vollständiger, gültiger Plan wird gespeichert; sonst bleibt die Änderung ausstehend und
+  // der Fehler steht im Dialog.
+  const recurringProblem = (body) => {
+    if (!body.customerId) return "Kunde: erforderlich.";
+    if (!body.title.trim()) return "Titel: erforderlich.";
+    if (body.checklist.length > meta.limits.checklistItems) return `Checkliste: höchstens ${meta.limits.checklistItems} Punkte.`;
+    return "";
+  };
+  if (existing) {
+    // Aktiv-Schalter erst mit „Fertig"; ein aktiver Plan speichert mit 2 s Entprellung.
+    const form = overlay.querySelector("#rec-form");
+    const held = deferredValues(readRecurring, ["active"]);
+    let liveActive = p.active !== false;
+    wireAutosaveDialog(overlay, "#rec-form", {
+      deferred: "#rc-active",
+      delay: () => (liveActive ? 2000 : 1000),
+      validate: () => formValidityMessage(form) || recurringProblem(readRecurring()),
+      save: async ({ final }) => {
+        const body = held.apply(readRecurring(), final);
+        await api(`/api/recurring/${existing.id}`, { method: "PUT", body });
+        held.commit(body);
+        liveActive = body.active;
+      },
+      afterClose: () => render(),
+    });
+    return;
+  }
+  wireDialogForm(overlay, "#rec-form", async () => {
+    const body = readRecurring();
+    await saveRecord("/api/recurring", null, body);
     overlay.remove();
     render();
   });
@@ -5070,7 +5192,7 @@ function openAutomationDialog(existing) {
           ${field(`<label for="au-source">Quelle</label>`, `<select id="au-source"><option value="">Alle</option>${(meta.sources || ["intern", "formular", "email", "wartungsplan", "portal", "monitoring"]).map((s) => `<option value="${s}" ${c.source === s ? "selected" : ""}>${SOURCE_LABELS[s] || s}</option>`).join("")}</select>`)}
           <div class="field" id="au-days-field">
             <label for="au-days">Unverändert seit (Tagen) <span aria-hidden="true">*</span></label>
-            <input id="au-days" type="number" min="1" max="365" step="1" value="${c.days || 7}">
+            <input id="au-days" type="number" min="1" max="365" step="1" required value="${c.days || 7}">
           </div>
         </div>
       </fieldset>
@@ -5084,8 +5206,9 @@ function openAutomationDialog(existing) {
         ${field(`<label for="au-comment">Interne Notiz</label>`, `<textarea id="au-comment" rows="2" maxlength="2000" placeholder="Steht als interne Notiz am Ticket.">${escapeHtml(act.comment || "")}</textarea>`)}
       </fieldset>
       <label class="check-line"><input type="checkbox" id="au-active" ${a.active !== false ? "checked" : ""}> Aktiv</label>
+      ${existing ? `<p class="hint" id="au-live"${a.active !== false ? "" : " hidden"}>! Die Regel ist aktiv: Änderungen wirken sofort. Ein- oder Ausschalten gilt erst mit „Fertig“.</p>` : ""}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Regel anlegen"}</button></div>
+      ${existing ? autosaveActionsHtml("au") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Regel anlegen</button></div>`}
     </form>
   `);
   const triggerSel = overlay.querySelector("#au-trigger");
@@ -5095,15 +5218,18 @@ function openAutomationDialog(existing) {
     if (isRmmTrigger(triggerSel.value)) {
       const name = overlay.querySelector("#au-name").value;
       const trigger = triggerSel.value;
-      overlay.remove();
-      openRmmRuleDialog(null, { name, trigger });
+      // Eine bestehende Regel wird zur RMM-Regel (gleiche Kennung, Bedingungen und Aktionen neu);
+      // gespeichert wird das mit „Fertig". Die halb getippten Werte dieser Maske gehen nicht mit.
+      if (overlay.forceRemove) overlay.forceRemove(); else overlay.remove();
+      if (existing) openRmmRuleDialog({ ...existing, name, trigger, conditions: {}, actions: {} }, { name, trigger, converted: true });
+      else openRmmRuleDialog(null, { name, trigger });
       return;
     }
     overlay.querySelector("#au-days-field").hidden = triggerSel.value !== "inaktiv";
   };
   triggerSel.addEventListener("change", syncTrigger);
   syncTrigger();
-  wireDialogForm(overlay, "#aut-form", async () => {
+  const readAutomation = () => {
     const trigger = triggerSel.value;
     const conditions = {};
     if (overlay.querySelector("#au-customer").value) conditions.customerId = Number(overlay.querySelector("#au-customer").value);
@@ -5117,8 +5243,36 @@ function openAutomationDialog(existing) {
     const addTags = [...overlay.querySelectorAll(".au-tag")].filter((x) => x.checked).map((x) => Number(x.value));
     if (addTags.length) actions.addTags = addTags;
     if (overlay.querySelector("#au-comment").value.trim()) actions.comment = overlay.querySelector("#au-comment").value.trim();
-    const body = { name: overlay.querySelector("#au-name").value, trigger, conditions, actions, active: overlay.querySelector("#au-active").checked };
-    await saveRecord("/api/automations", existing, body);
+    return { name: overlay.querySelector("#au-name").value, trigger, conditions, actions, active: overlay.querySelector("#au-active").checked };
+  };
+  // Eine Regel wird nur vollständig gespeichert: Name da, „Unverändert seit" bei Inaktivität gültig,
+  // mindestens eine Aktion.
+  const automationProblem = (body) => {
+    if (!body.name.trim()) return "Name: erforderlich.";
+    if (!Object.keys(body.actions).length) return "Mindestens eine Aktion angeben (Zuständiger, Priorität, Tag oder Notiz).";
+    return "";
+  };
+  if (existing) {
+    const form = overlay.querySelector("#aut-form");
+    const held = deferredValues(readAutomation, ["active"]);
+    let liveActive = a.active !== false;
+    wireAutosaveDialog(overlay, "#aut-form", {
+      deferred: "#au-active",
+      delay: () => (liveActive ? 2000 : 1000),
+      validate: () => formValidityMessage(form) || automationProblem(readAutomation()),
+      save: async ({ final }) => {
+        const body = held.apply(readAutomation(), final);
+        await api(`/api/automations/${existing.id}`, { method: "PUT", body, headers: { "X-Autosave": "1" } });
+        held.commit(body);
+        liveActive = body.active;
+      },
+      afterClose: () => render(),
+    });
+    return;
+  }
+  wireDialogForm(overlay, "#aut-form", async () => {
+    const body = readAutomation();
+    await saveRecord("/api/automations", null, body);
     overlay.remove();
     render();
   });

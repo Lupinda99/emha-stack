@@ -1,0 +1,230 @@
+// Autosave für bestehende Datensätze (Nutzerentscheid 2026-09-29): der Browser-Baustein
+// public/autosave.js (im vm-Kontext, ohne DOM) und die Server-Seite, auf die er sich verlässt —
+// Regeln setzen ihr „schon angewandt"-Gedächtnis nur bei Inhaltsänderung zurück, Kunde/Vertrag/
+// Zeitart/Wartungsplan lassen wiederholte Zwischenstände zu.
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const vm = require("vm");
+
+process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-autosave-edit-"));
+process.env.INTERNAL_SECRET = "test";
+delete process.env.CUSTOMERS_INTERNAL_SECRET;
+delete process.env.TICKETS_SMTP_HOST;
+
+const { createApp } = require("../server");
+const { getDb } = require("../lib/db");
+
+// --- Browser-Baustein (autosave.js) im vm-Kontext -----------------------------------------------------
+function loadAutosave() {
+  const dialogs = { error: [], confirm: [] };
+  const timers = [];
+  const listeners = {};
+  const window = {
+    addEventListener: (ev, fn) => { listeners[ev] = fn; },
+    stackDialog: {
+      error: (msg) => { dialogs.error.push(msg); },
+      confirm: async (msg) => { dialogs.confirm.push(msg); return false; },
+    },
+  };
+  const ctx = vm.createContext({
+    window, console, Promise, Date,
+    localStorage: null,
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+    showFormError: () => {},
+  });
+  const src = fs.readFileSync(path.join(__dirname, "..", "public", "autosave.js"), "utf8");
+  vm.runInContext(`${src}\nthis.api = { createAutosave, deferredValues, flushAllAutosaves, autosaveFailureReason, wireAutosaveDialog, autosaveActionsHtml };`, ctx);
+  return { api: ctx.api, dialogs, timers };
+}
+
+test("deferredValues: Zwischenstände schicken den gespeicherten Wert, „Fertig\" den neuen", () => {
+  const { api } = loadAutosave();
+  const field = { active: true, name: "A" };
+  const held = api.deferredValues(() => ({ ...field }), ["active"]);
+  const edited = { active: false, name: "B" };
+  assert.deepEqual({ ...held.apply(edited, false) }, { active: true, name: "B" });
+  assert.deepEqual({ ...held.apply(edited, true) }, { active: false, name: "B" });
+  held.commit(edited);
+  assert.deepEqual({ ...held.apply({ active: true, name: "C" }, false) }, { active: false, name: "C" });
+});
+
+test("createAutosave: delay darf eine Funktion sein (aktive Regeln 2 s)", () => {
+  const { api, timers } = loadAutosave();
+  let live = false;
+  const saver = api.createAutosave({ save: async () => {}, delay: () => (live ? 2000 : 1000) });
+  saver.schedule();
+  live = true;
+  saver.schedule();
+  assert.deepEqual(timers.map((t) => t.ms), [1000, 2000]);
+  saver.dispose();
+});
+
+test("Fehler beim Sammel-Speichern: kein Einzeldialog, Grund für EINE Rückfrage", async () => {
+  const { api, dialogs } = loadAutosave();
+  const saver = api.createAutosave({ save: async () => { throw new Error("Titel erforderlich"); } });
+  saver.schedule();
+  const failed = await api.flushAllAutosaves();
+  assert.equal(failed.length, 1);
+  assert.equal(dialogs.error.length, 0);
+  assert.equal(api.autosaveFailureReason(failed), "Titel erforderlich.");
+  // Außerhalb des Sammel-Speicherns bleibt der Fehlerdialog beim Hintergrund-Speichern.
+  saver.schedule();
+  await saver.flush();
+  assert.equal(dialogs.error.length, 1);
+});
+
+test("Dialog schließen bei Fehler: genau eine Rückfrage mit Grund, kein Fehlerdialog davor", async () => {
+  const { api, dialogs } = loadAutosave();
+  const handlers = {};
+  const form = { addEventListener: (ev, fn) => { handlers[ev] = fn; } };
+  const status = { className: "", textContent: "" };
+  const overlay = {
+    querySelector: (sel) => (sel === "#f" ? form : sel === ".autosave-status" ? status : null),
+    remove() {},
+  };
+  api.wireAutosaveDialog(overlay, "#f", { save: async () => { throw new Error("Gruppe gesperrt"); }, delay: 5 });
+  handlers.input({ target: { closest: () => null } });
+  await handlers.submit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(dialogs.error.length, 0, "kein zweiter Dialog");
+  assert.equal(dialogs.confirm.length, 1);
+  assert.match(dialogs.confirm[0], /Gruppe gesperrt\. .*verwerfen/);
+});
+
+test("Dialog: ungültiger Zwischenstand wird nicht gesendet, der Grund steht in der Rückfrage", async () => {
+  const { api, dialogs } = loadAutosave();
+  const handlers = {};
+  const form = { addEventListener: (ev, fn) => { handlers[ev] = fn; } };
+  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), remove() {} };
+  let saved = 0;
+  api.wireAutosaveDialog(overlay, "#f", { validate: () => "Titel: erforderlich.", save: async () => { saved += 1; }, delay: 5 });
+  handlers.input({ target: { closest: () => null } });
+  await handlers.submit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(saved, 0);
+  assert.equal(dialogs.error.length, 0);
+  assert.match(dialogs.confirm[0], /Titel: erforderlich\./);
+});
+
+test("Dialog mit deferred: Änderung an zurückgehaltenem Feld speichert nicht von selbst, „Fertig\" schon", async () => {
+  const { api, timers } = loadAutosave();
+  const handlers = {};
+  const form = { addEventListener: (ev, fn) => { handlers[ev] = fn; } };
+  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), remove() {} };
+  const finals = [];
+  api.wireAutosaveDialog(overlay, "#f", { deferred: ".hold", save: async ({ final }) => { finals.push(final); }, delay: 5 });
+  const before = timers.length;
+  handlers.change({ target: { closest: (sel) => (sel === ".hold" ? {} : null) } });
+  assert.equal(timers.length, before, "kein Timer für zurückgehaltene Felder");
+  await handlers.submit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(finals, [true]);
+});
+
+// --- Server ---------------------------------------------------------------------------------------------
+const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example", "X-Authentik-Groups": "admins" };
+let server;
+let base;
+let db;
+async function call(method, url, body, headers = AUTH) {
+  const res = await fetch(base + url, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { text }; }
+  return { status: res.status, data };
+}
+before(async () => {
+  const app = createApp();
+  server = app.listen(0);
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  db = getDb();
+  await call("GET", "/api/me");
+});
+after(() => server.close());
+
+test("Regel: Umbenennen und Zwischenstände ohne Inhaltsänderung lassen das Gedächtnis stehen, Inhalt setzt es zurück", async () => {
+  const cust = (await call("POST", "/api/customers", { name: "Regelkunde GmbH" })).data.id;
+  const tid = (await call("POST", "/api/tickets", { customerId: cust, title: "Altes Ticket", priority: "normal" })).data.id;
+  const rule = { name: "Liegengebliebene", trigger: "inaktiv", conditions: { days: 7 }, actions: { comment: "Bitte prüfen" }, active: true };
+  const id = (await call("POST", "/api/automations", rule)).data.id;
+  db.prepare("INSERT INTO automation_runs (automation_id, ticket_id, run_at) VALUES (?, ?, ?)").run(id, tid, Date.now());
+  const runs = () => db.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE automation_id = ?").get(id).n;
+
+  const AS = { ...AUTH, "X-Autosave": "1" };
+  assert.equal((await call("PUT", `/api/automations/${id}`, { ...rule, name: "Liegengebliebene melden" }, AS)).status, 200);
+  assert.equal(runs(), 1, "Umbenennen wirkt nicht auf das Gedächtnis");
+  assert.equal((await call("PUT", `/api/automations/${id}`, { ...rule, name: "Liegengebliebene melden" }, AS)).status, 200);
+  assert.equal(runs(), 1, "gleicher Stand noch einmal: unverändert");
+  assert.equal((await call("PUT", `/api/automations/${id}`, { ...rule, name: "Liegengebliebene melden", actions: { comment: "Bitte prüfen!" } }, AS)).status, 200);
+  assert.equal(runs(), 0, "geänderte Aktion = andere Regel");
+});
+
+test("Regel: unvollständiger Stand wird vom Server abgelehnt (Client sendet ihn nie)", async () => {
+  const id = (await call("POST", "/api/automations", { name: "R2", trigger: "anlage", conditions: {}, actions: { priority: "hoch" }, active: false })).data.id;
+  const r = await call("PUT", `/api/automations/${id}`, { name: "R2", trigger: "anlage", conditions: {}, actions: {}, active: false }, { ...AUTH, "X-Autosave": "1" });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /Aktion/);
+  const stored = db.prepare("SELECT actions_json FROM automations WHERE id = ?").get(id);
+  assert.match(stored.actions_json, /hoch/);
+});
+
+test("Kunde: wiederholte Zwischenstände (Ansprechpartner, Notizen) lassen den Namen unberührt", async () => {
+  const id = (await call("POST", "/api/customers", { name: "Kunde Autosave GmbH", contactName: "A" })).data.id;
+  for (const contactName of ["An", "Anna", "Anna Muster"]) {
+    const r = await call("PUT", `/api/customers/${id}`, { name: "Kunde Autosave GmbH", contactName, contactEmail: "", notes: `Notiz ${contactName}` });
+    assert.equal(r.status, 200);
+  }
+  const row = db.prepare("SELECT name, contact_name, notes FROM customers WHERE id = ?").get(id);
+  assert.equal(row.name, "Kunde Autosave GmbH");
+  assert.equal(row.contact_name, "Anna Muster");
+  assert.equal(row.notes, "Notiz Anna Muster");
+});
+
+test("Vertrag: Zwischenstand mit den bisherigen Beträgen ändert nur Bezeichnung und Notizen", async () => {
+  const cust = (await call("POST", "/api/customers", { name: "Vertragskunde Autosave" })).data.id;
+  const base0 = { customerId: cust, name: "Wartung", kind: "einzelabrechnung", period: "monat", periodStart: "2026-09-01", hourlyRateCents: 9500, periodFeeCents: 20000, taxRateBp: 1900, active: true };
+  const created = await call("POST", "/api/contracts", base0);
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const id = created.data.id;
+  for (const name of ["Wartung P", "Wartung Pl", "Wartung Plus"]) {
+    const r = await call("PUT", `/api/contracts/${id}`, { ...base0, name, notes: `Notiz ${name}` }, { ...AUTH, "X-Autosave": "1" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+  }
+  const row = db.prepare("SELECT name, notes, hourly_rate_cents, period_fee_cents, active FROM contracts WHERE id = ?").get(id);
+  assert.equal(row.name, "Wartung Plus");
+  assert.equal(row.hourly_rate_cents, 9500);
+  assert.equal(row.period_fee_cents, 20000);
+  assert.equal(row.active, 1);
+});
+
+test("Zeitart: Bezeichnung/Farbe im Zwischenstand, Abrechnungsfelder unverändert", async () => {
+  const before0 = (await call("GET", "/api/activity-types")).data.activityTypes.find((t) => t.code === "AZ0");
+  const r = await call("PATCH", "/api/activity-types/AZ0", { label: `${before0.label} x`, billable: before0.billable, countsQuota: before0.countsQuota, factor: String(before0.factor).replace(".", ","), roundMinutes: before0.roundMinutes, sort: before0.sort, color: before0.color || null });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const after0 = (await call("GET", "/api/activity-types")).data.activityTypes.find((t) => t.code === "AZ0");
+  assert.equal(after0.label, `${before0.label} x`);
+  assert.equal(after0.factor, before0.factor);
+  assert.equal(after0.roundMinutes, before0.roundMinutes);
+  assert.equal(after0.billable, before0.billable);
+});
+
+test("Wartungsplan: Titel-Zwischenstand verschiebt den nächsten Termin nicht", async () => {
+  const cust = (await call("POST", "/api/customers", { name: "Planer GmbH" })).data.id;
+  const plan = { customerId: cust, title: "Serverprüfung", interval: "monatlich", dayOfMonth: 5, priority: "normal", active: true };
+  const created = await call("POST", "/api/recurring", plan);
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const id = created.data.id;
+  const next = db.prepare("SELECT next_run_at FROM recurring_tickets WHERE id = ?").get(id).next_run_at;
+  for (const title of ["Serverprüfung Q", "Serverprüfung Quartal"]) {
+    const r = await call("PUT", `/api/recurring/${id}`, { ...plan, title });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+  }
+  const row = db.prepare("SELECT title, next_run_at FROM recurring_tickets WHERE id = ?").get(id);
+  assert.equal(row.title, "Serverprüfung Quartal");
+  assert.equal(row.next_run_at, next);
+});

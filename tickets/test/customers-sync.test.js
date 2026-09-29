@@ -309,3 +309,26 @@ test("Der Sammelkunde \"Unzugeordnet\" landet im Kundenstamm als Kunde mit Statu
     await boot.close();
   }
 });
+
+// --- Autosave (Nutzerentscheid 2026-09-29): Ansprechpartner/Notizen speichern sich selbst, der Name geht
+// nur bei einer echten Umbenennung an den Kundenstamm — nicht mit jedem Zwischenstand.
+test("PUT /api/customers/:id: Zwischenstände ohne neuen Namen stoßen keinen Abgleich an", async () => {
+  const boot = await bootApp({ customersUrl: stubBase, customersSecret: CUSTOMERS_SECRET });
+  try {
+    const created = await call(boot.base, "POST", "/api/customers", { body: { name: "Autosave Sync GmbH" } });
+    assert.equal(created.status, 201);
+    const centralId = created.data.centralId;
+    const v0 = stub.store.get(centralId).version;
+    for (const contactName of ["A", "An", "Anna"]) {
+      const r = await call(boot.base, "PUT", `/api/customers/${created.data.id}`, { body: { name: "Autosave Sync GmbH", contactName, contactEmail: "", notes: "" } });
+      assert.equal(r.status, 200);
+    }
+    assert.equal(stub.store.get(centralId).version, v0, "kein Schreibzugriff auf den Kundenstamm");
+    const renamed = await call(boot.base, "PUT", `/api/customers/${created.data.id}`, { body: { name: "Autosave Sync AG", contactName: "Anna", contactEmail: "", notes: "" } });
+    assert.equal(renamed.status, 200);
+    assert.equal(stub.store.get(centralId).name, "Autosave Sync AG");
+    assert.ok(stub.store.get(centralId).version > v0);
+  } finally {
+    await boot.close();
+  }
+});

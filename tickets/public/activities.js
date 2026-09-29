@@ -501,40 +501,15 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
   // Bestehende Tätigkeit: jede Änderung speichert sich selbst (Nutzerwunsch 2026-09-29, public/
   // autosave.js) — „Fertig", Escape und Klick daneben speichern Ausstehendes und schließen.
   if (entry) {
-    let changed = false;
-    const saver = createAutosave({
-      statusEl: overlay.querySelector("#actd-status"),
-      ready: () => {
-        const r = readActivity(overlay, "actd");
-        showFormError(overlay, r.error || "");
-        return !r.error;
-      },
+    wireAutosaveDialog(overlay, "#actd-form", {
+      validate: () => readActivity(overlay, "actd").error || "",
       save: async () => {
         const r = readActivity(overlay, "actd");
-        await api(`/api/tickets/${ticketId}/time/${entry.id}`, { method: "PATCH", body: r.value });
-        changed = true;
+        if (r.error) throw new Error(r.error);
+        await api(`/api/tickets/${ticketId}/time/${entry.id}`, { method: "PATCH", body: r.value, headers: { "X-Autosave": "1" } });
         if (r.value.activityType !== "RZ") lastActivityTypeChoice = r.value.activityType || lastActivityTypeChoice;
       },
-    });
-    const form = overlay.querySelector("#actd-form");
-    form.addEventListener("input", () => saver.schedule());
-    form.addEventListener("change", () => saver.schedule());
-    let closing = false;
-    const finish = async () => {
-      if (closing) return;
-      closing = true;
-      const ok = await saver.flush();
-      // Ungültiger Stand (z. B. Beschreibung geleert): offen lassen, der Fehler steht im Dialog.
-      if (!ok) { closing = false; return; }
-      saver.dispose();
-      closeOverlay();
-      if (changed && onSaved) onSaved();
-    };
-    overlay.remove = () => { finish(); };
-    overlay.forceRemove = () => { saver.dispose(); closeOverlay(); };
-    form.addEventListener("submit", (ev) => { ev.preventDefault(); finish(); });
-    form.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); finish(); }
+      afterClose: () => { if (onSaved) onSaved(); },
     });
     return;
   }
@@ -622,10 +597,10 @@ function openActivityTypeDialog(existing) {
         ${field(`<label for="at-color">Farbe</label>`, `<select id="at-color">${colors.map((c) => `<option value="${c}" ${(t.color || "") === c ? "selected" : ""}>${colorLabel[c]}</option>`).join("")}</select>`)}
       </div>
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Anlegen"}</button></div>
+      ${existing ? autosaveActionsHtml("at") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Anlegen</button></div>`}
     </form>
   `);
-  wireDialogForm(overlay, "#at-form", async () => {
+  const readType = () => {
     const body = {
       label: overlay.querySelector("#at-label").value,
       billable: overlay.querySelector("#at-billable").checked,
@@ -635,8 +610,30 @@ function openActivityTypeDialog(existing) {
       sort: overlay.querySelector("#at-sort").value,
       color: overlay.querySelector("#at-color").value || null,
     };
-    if (existing) await api(`/api/activity-types/${encodeURIComponent(existing.code)}`, { method: "PATCH", body });
-    else await api("/api/activity-types", { method: "POST", body: { ...body, code: overlay.querySelector("#at-code").value } });
+    return body;
+  };
+  // Bestehende Zeitart: Bezeichnung, Reihenfolge und Farbe speichern sich selbst. Was Abrechnung und
+  // Kontingent berührt (Abrechnen, Kontingent, Faktor, Takt — „Abrechnen" zieht offene Tätigkeiten
+  // mit) gilt erst mit „Fertig".
+  if (existing) {
+    const HOLD = "#at-billable, #at-quota, #at-factor, #at-round";
+    const form = overlay.querySelector("#at-form");
+    const held = deferredValues(readType, ["billable", "countsQuota", "factor", "roundMinutes"]);
+    wireAutosaveDialog(overlay, "#at-form", {
+      deferred: HOLD,
+      validate: ({ final }) => formValidityMessage(form, final ? "" : HOLD) || (!overlay.querySelector("#at-label").value.trim() ? "Bezeichnung: erforderlich." : ""),
+      save: async ({ final }) => {
+        const body = held.apply(readType(), final);
+        await api(`/api/activity-types/${encodeURIComponent(existing.code)}`, { method: "PATCH", body });
+        held.commit(body);
+      },
+      afterClose: async () => { await loadActivityTypes({ force: true }); render(); },
+    });
+    return;
+  }
+  wireDialogForm(overlay, "#at-form", async () => {
+    const body = readType();
+    await api("/api/activity-types", { method: "POST", body: { ...body, code: overlay.querySelector("#at-code").value } });
     overlay.remove();
     await loadActivityTypes({ force: true });
     render();
