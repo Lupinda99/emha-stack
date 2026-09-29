@@ -182,7 +182,7 @@ const RENEWAL_CLASS = { abgelaufen: "status-fail", laeuft_ab: "status-warn", ok:
 const LINK_KIND_LABELS = { bezug: "Bezug", duplikat: "Duplikat", blockiert: "Blockiert", reklamation: "Reklamation" };
 const INTERVAL_LABELS = { woechentlich: "Wöchentlich", monatlich: "Monatlich", quartal: "Alle drei Monate", jaehrlich: "Jährlich" };
 const WEEKDAY_LABELS = { 1: "Montag", 2: "Dienstag", 3: "Mittwoch", 4: "Donnerstag", 5: "Freitag", 6: "Samstag", 7: "Sonntag" };
-const TRIGGER_LABELS = { anlage: "Beim Anlegen", inaktiv: "Bei Inaktivität" };
+const TRIGGER_LABELS = { anlage: "Beim Anlegen", inaktiv: "Bei Inaktivität", ...RMM_TRIGGER_LABELS };
 
 function statusBadge(status) {
   return `<span class="badge ${STATUS_BADGE[status] || ""}">${STATUS_SIGN[status] || ""} ${STATUS_LABELS[status] || status}</span>`;
@@ -308,9 +308,11 @@ function teamOptionsHtml(selected, { empty = "— keine Gruppe —" } = {}) {
 function teamBadgeHtml(name) {
   return name ? `<span class="badge team-badge">${escapeHtml(name)}</span>` : "";
 }
+// Gruppen sind Zuständige, keine Tags (2026-09-29): Tags mit dem Namen einer Gruppe (Altbestand,
+// server.js groupTagName) stehen in keiner Tag-Auswahl — die Gruppe wählt man unter „Gruppe".
 async function loadTags() {
   const data = await api("/api/tags");
-  tagsCache = data.tags;
+  tagsCache = data.tags.filter((t) => !t.group);
   return tagsCache;
 }
 async function loadTemplates() {
@@ -672,7 +674,16 @@ function syncShellCustomer(customer) {
   window.stackShell.followCustomer({ id: customer.centralId, name: customer.name || "", number: customer.number || "" });
 }
 
+// Zuletzt geöffnete Liste (Liste, Board oder Planung samt Filter) — dorthin führt das Abschließen
+// eines Tickets zurück (Nutzerwunsch 2026-09-29).
+let lastListHash = "";
+function backToList() {
+  navigate(lastListHash || "#/tickets");
+}
 async function render() {
+  // Kein Datenverlust beim Seitenwechsel (Nutzerwunsch 2026-09-29): Ausstehendes aus Feldern der
+  // bisherigen Ansicht erst speichern, bevor sie ersetzt wird (public/autosave.js).
+  await flushAllAutosaves();
   // Der Wartungskalender ist keine eigene Seite mehr (Task 11, Entscheidung Spec 2026-09-28 #2) —
   // die Planung zeigt dieselben Wartungen als zuschaltbare Ebene. "kalender" steht nicht mehr in
   // TABS, darum vor parseHash() prüfen (sonst ginge die Zielseite in der "tickets"-Ausweichadresse
@@ -736,6 +747,7 @@ async function render() {
   // Planung sind Ansichten derselben Auswahl (Spec Abschnitt Tickets) — beim Wechsel (Segment
   // „Ansicht") nimmt navigate() denselben Query-Teil mit, darum gilt das hier für alle drei Reiter.
   const scopedTab = (tab === "tickets" || tab === "board" || tab === "planung") && !activeTicketId;
+  if (scopedTab) lastListHash = location.hash || "#/tickets";
   currentQuery = scopedTab ? query || "" : currentQuery;
   currentUmfang = scopedTab ? (new URLSearchParams(query || "").get("umfang") || "").trim() || null : null;
   const rawListHashFilter = scopedTab && query ? hashListFilter(query, builtinViews(), me) : null;
@@ -1123,7 +1135,9 @@ function wireTableMenu(onChange) {
 function ticketKpiStripHtml(stats) {
   const kpi = (label, value, cls, hash, meta = "") =>
     `<li><button type="button" class="kpi${cls ? ` ${cls}` : ""}" data-goto="${escapeHtml(hash)}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span>${meta ? `<span class="kpi-meta">${meta}</span>` : ""}</button></li>`;
-  return `<ul class="kpi-grid" aria-label="Kennzahlen">
+  // mb-5: derselbe Abstand wie zwischen zwei Karten (Nutzerwunsch 2026-09-29: die Kacheln
+  // klebten an der Werkzeugleiste darunter).
+  return `<ul class="kpi-grid mb-5" aria-label="Kennzahlen">
     ${kpi("Mir zugewiesen", stats.mineCount, "", "#/tickets?umfang=mir")}
     ${kpi("Meine Gruppen", stats.groupsCount, "", "#/tickets?umfang=gruppen")}
     ${kpi("Nicht zugewiesen", stats.unassignedCount, "", "#/tickets?umfang=alle&unassigned=1")}
@@ -1927,7 +1941,10 @@ async function openTicketDialog(existing, template, prefill) {
         <label class="switch-line"><input type="checkbox" id="tf-done" role="switch" aria-controls="tf-activity"> <span><strong>Schon erledigt</strong> — Tätigkeit gleich erfassen</span></label>
         <div class="stack hidden" id="tf-activity" role="group" aria-label="Tätigkeit">
           <div class="field-row">
-            ${field(`<label for="tfa-type">Zeitart</label>`, `<select id="tfa-type">${activityOptionsHtml(lastActivityTypeChoice || "AZ0")}</select>`)}
+            ${field(`<label for="tfa-type">Abrechnungsart</label>`, `<select id="tfa-type">${activityOptionsHtml(lastActivityTypeChoice || "AZ0")}</select>`)}
+            ${subcategoryFieldHtml("tfa", lastSubcategoryChoice || "remote")}
+          </div>
+          <div class="field-row">
             ${durationFieldHtml("tfa", "")}
           </div>
           ${field(`<label for="tfa-desc">Beschreibung der Tätigkeit <span aria-hidden="true">*</span></label>`, `<textarea id="tfa-desc" rows="2" maxlength="2000" placeholder="Was wurde getan? Steht so im Leistungsnachweis."></textarea>`)}
@@ -2409,17 +2426,24 @@ function startInlineEdit(el) {
   el.after(input, hint);
   input.focus();
   if (input.select && spec.kind !== "textarea") input.select();
-  let done = false;
-  const finish = async (save) => {
-    if (done) return;
-    done = true;
+  // Automatisch speichern (Nutzerwunsch 2026-09-29): schon beim Tippen, entprellt, ohne die Akte
+  // neu aufzubauen (sonst verschwände das Eingabefeld unter den Fingern). Enter/Blur speichert
+  // sofort und zeigt den neuen Stand; Escape schließt das Feld — Gespeichertes bleibt gespeichert.
+  let saved = String(current).trim();
+  let savedAny = false;
+  const valid = () => {
     const value = input.value.trim();
-    if (!save || value === String(current).trim()) {
-      input.remove(); hint.remove(); el.hidden = false; el.classList.remove("is-editing"); el.focus();
-      return;
-    }
-    if (spec.required && !value) { done = false; hint.textContent = `${spec.label} darf nicht leer sein.`; hint.classList.add("field-error"); input.focus(); return; }
-    try {
+    if (spec.required && !value) return false;
+    if (spec.kind === "email" && value && !input.checkValidity()) return false;
+    return true;
+  };
+  const saver = createAutosave({
+    statusEl: document.getElementById("autosave"),
+    delay: 1200,
+    ready: valid,
+    save: async () => {
+      const value = input.value.trim();
+      if (value === saved) return;
       // Der PUT schreibt alle Stammfelder — deshalb unmittelbar vorher den frischen Stand holen,
       // damit eine Änderung von jemand anderem seit dem Öffnen der Akte nicht überschrieben wird.
       const fresh = await api(`/api/tickets/${t.id}`);
@@ -2430,14 +2454,46 @@ function startInlineEdit(el) {
       };
       body[field] = field === "dueAt" ? (value ? new Date(`${value}T17:00:00`).getTime() : null) : value;
       await api(`/api/tickets/${t.id}`, { method: "PUT", body });
-      pendingAutosave = `${spec.label} gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
-      render();
-    } catch (err) {
+      saved = value;
+      savedAny = true;
+      t[field] = field === "dueAt" ? body.dueAt : value;
+    },
+  });
+  input.addEventListener("input", () => saver.schedule());
+  input.addEventListener("change", () => saver.schedule());
+  let done = false;
+  const close = () => {
+    saver.dispose();
+    input.remove(); hint.remove(); el.hidden = false; el.classList.remove("is-editing"); el.focus();
+  };
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    if (!save) {
+      saver.cancel();
+      if (savedAny) { pendingAutosave = `${spec.label} gespeichert ${autosaveTime()}`; saver.dispose(); render(); } else close();
+      return;
+    }
+    if (!valid()) {
       done = false;
-      hint.textContent = err.message;
+      hint.textContent = spec.required && !input.value.trim() ? `${spec.label} darf nicht leer sein.` : "Bitte eine gültige E-Mail-Adresse eingeben.";
       hint.classList.add("field-error");
       input.focus();
+      return;
     }
+    saver.schedule();
+    const ok = await saver.flush();
+    if (!ok) {
+      done = false;
+      hint.textContent = "Nicht gespeichert — bitte erneut versuchen (Enter) oder mit Escape abbrechen.";
+      hint.classList.add("field-error");
+      input.focus();
+      return;
+    }
+    if (!savedAny) { close(); return; }
+    pendingAutosave = `${spec.label} gespeichert ${autosaveTime()}`;
+    saver.dispose();
+    render();
   };
   input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); finish(false); }
@@ -2465,9 +2521,8 @@ function wireInlineEditing() {
   window.addEventListener("blur", release);
 }
 
-// Aktionsleiste unten in der Akte: erscheint, sobald der Kopf mit seinen Knöpfen aus dem Bild
-// gescrollt ist — die häufigsten Handgriffe bleiben so immer eine Hand breit entfernt.
-let detailBarObserver = null;
+// Aktionsleiste unten in der Akte: steht immer da (Nutzerwunsch 2026-09-29 — vorher erschien sie
+// erst, wenn der Kopf aus dem Bild gescrollt war, und man suchte die Knöpfe).
 // Drei sichtbare Hauptknöpfe (Tätigkeit erfassen, Kommentar, Schließen/Lösen je nach Status wie
 // bisher) plus ein „Mehr"-Menü für den Rest (Nutzerwunsch 2026-09-23: „schlanker", eine Zeile auch
 // auf schmalen Schirmen). Das Menü ist dasselbe Bauteil wie in der Kopfzeile (moreMenuHtml,
@@ -2482,7 +2537,7 @@ function detailBarHtml(t, timerRunning) {
     <button type="button" class="menu-item" role="menuitem" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Zeitmessung stoppen" : "Zeit messen"}</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="plan">${PLAN_CAL_ICON} Termin planen</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="top">Nach oben</button>`;
-  return `<div class="detail-bar no-print" id="detail-bar" role="toolbar" aria-label="Aktionen zu ${escapeHtml(t.label)}" hidden>
+  return `<div class="detail-bar no-print" id="detail-bar" role="toolbar" aria-label="Aktionen zu ${escapeHtml(t.label)}">
     <span class="detail-bar-label">${escapeHtml(t.label)}</span>
     <button type="button" class="btn btn-primary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
     <button type="button" class="btn btn-secondary btn-sm" data-bar="comment">${MAIL_ICON} Kommentar</button>
@@ -2490,18 +2545,6 @@ function detailBarHtml(t, timerRunning) {
     ${moreMenuHtml(moreItems, { id: "detail-bar-more" })}
   </div>`;
 }
-function wireDetailBar() {
-  const bar = document.getElementById("detail-bar");
-  const head = document.getElementById("view-head");
-  if (detailBarObserver) { detailBarObserver.disconnect(); detailBarObserver = null; }
-  if (!bar || !head || !("IntersectionObserver" in window)) return;
-  detailBarObserver = new IntersectionObserver(([entry]) => {
-    if (!bar.isConnected) { detailBarObserver.disconnect(); return; }
-    bar.hidden = entry.isIntersecting;
-  });
-  detailBarObserver.observe(head);
-}
-
 // Ein eingeklappter Abschnitt mit Anzahl (Spec 1, Regel 4).
 function foldHtml(id, title, count, bodyHtml, { open = false } = {}) {
   return `<details class="fold ticket-fold" id="${id}"${open ? " open" : ""}>
@@ -2803,12 +2846,20 @@ async function renderTicketDetail(id) {
     setAutosave("", "Speichert …");
     try {
       await api(`/api/tickets/${t.id}`, { method: "PATCH", body });
-      pendingAutosave = `Gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+      // Gelöst/geschlossen: die Arbeit an diesem Ticket ist fertig — direkt zurück zur Liste, aus
+      // der man kam (Nutzerwunsch 2026-09-29), statt in der erledigten Akte stehen zu bleiben.
+      if ((body.status === "geloest" || body.status === "geschlossen") && body.status !== t.status) {
+        flash(`${t.label} ${body.status === "geloest" ? "gelöst" : "geschlossen"}.`);
+        backToList();
+        return true;
+      }
+      pendingAutosave = `Gespeichert ✓ ${autosaveTime()}`;
       render();
       return true;
     } catch (err) {
-      setAutosave("error", "Nicht gespeichert");
+      setAutosave("error", "Speichern fehlgeschlagen ✕");
       showStatusError(err.message);
+      window.stackDialog.error(`Nicht gespeichert: ${err.message}`);
       return false;
     }
   }
@@ -2862,7 +2913,6 @@ async function renderTicketDetail(id) {
   });
 
   // --- Aktionsleiste unten ---
-  wireDetailBar();
   // Aktionsleiste und Mehr-Menü öffnen denselben Reisezeit-Dialog.
   const openNewTravel = () => openTravelDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Reisezeit erfasst."); render(); } });
   document.getElementById("detail-bar").addEventListener("click", async (e) => {
@@ -3079,20 +3129,24 @@ async function renderTicketDetail(id) {
     draftNote.classList.remove("hidden");
   }
   document.getElementById("draft-discard")?.addEventListener("click", () => {
+    draftSaver.cancel();
     writeDraft("");
     bodyEl.value = "";
     draftNote.classList.add("hidden");
     if (draftStatus) draftStatus.textContent = "";
     bodyEl.focus();
   });
-  let draftTimer;
-  bodyEl.addEventListener("input", () => {
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(() => {
-      writeDraft(bodyEl.value.trim());
-      if (draftStatus) draftStatus.textContent = bodyEl.value.trim() ? "Entwurf gesichert" : "";
-    }, 800);
+  // Über das Autosave-Register (public/autosave.js): ein Seitenwechsel spült den letzten
+  // Tastendruck noch in den Entwurf, statt ihn mit dem Entprell-Timer zu verlieren.
+  const draftSaver = createAutosave({
+    delay: 800,
+    save: async () => {
+      const value = bodyEl.value.trim();
+      writeDraft(value);
+      setAutosaveStatus(draftStatus, value ? "saved" : "", value ? `Entwurf gesichert ✓ ${autosaveTime()}` : "");
+    },
   });
+  bodyEl.addEventListener("input", () => draftSaver.schedule());
 
   const submitComment = async () => {
     const body = document.getElementById("cf-body").value.trim();
@@ -3118,6 +3172,7 @@ async function renderTicketDetail(id) {
       } else if (result.mail && result.mail.sent) {
         flash(`Antwort an ${result.mail.to} gesendet.`, "ok");
       }
+      draftSaver.cancel();
       writeDraft("");
       render();
     } catch (err) {
@@ -3808,7 +3863,7 @@ async function loadReport({ focusInvoice = false } = {}) {
         <thead><tr><th scope="col">Datum</th><th scope="col">Ticket</th><th scope="col">Mitarbeiter</th><th scope="col">Betrifft</th><th scope="col">Ort</th><th scope="col">Beschreibung</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
         ${groups.map((g) => `<tbody>
           <tr class="group-row"><th scope="rowgroup" colspan="6">${activityPillHtml(g.code, { label: g.label })} <span class="muted">${g.billable ? "abrechenbar" : "ohne Berechnung"}</span></th><td class="num"><strong>${fmtHm(g.minutes)}</strong></td><td class="num"><strong>${g.billable ? fmtHm(g.billedMinutes) : "—"}</strong></td></tr>
-          ${g.entries.map((e) => `<tr><td>${fmtDay(e.workedOn)}</td><td><a href="#/tickets/${e.ticketId || ""}" class="mono">T-${e.ticketNumber}</a></td><td>${escapeHtml(e.authorName)}</td><td>${e.subjectName ? escapeHtml(e.subjectName) : "—"}</td><td>${escapeHtml(LOCATION_LABELS[e.location] || e.location || "")}</td><td class="act-desc-cell">${escapeHtml(e.description || "—")}</td><td class="num">${fmtHm(e.minutes)}</td><td class="num">${g.billable ? fmtHm(e.billedMinutes) : '<span class="muted">ohne Berechnung</span>'}</td></tr>`).join("")}
+          ${g.entries.map((e) => `<tr><td>${fmtDay(e.workedOn)}</td><td><a href="#/tickets/${e.ticketId || ""}" class="mono">T-${e.ticketNumber}</a></td><td>${escapeHtml(e.authorName)}</td><td>${e.subjectName ? escapeHtml(e.subjectName) : "—"}</td><td>${escapeHtml(locationLabel(e.location))}</td><td class="act-desc-cell">${escapeHtml(e.description || "—")}</td><td class="num">${fmtHm(e.minutes)}</td><td class="num">${g.billable ? fmtHm(e.billedMinutes) : '<span class="muted">ohne Berechnung</span>'}</td></tr>`).join("")}
         </tbody>`).join("")}
         <tfoot><tr><th scope="row" colspan="6">Summe</th><td class="num"><strong>${fmtHm(r.totals.minutes)}</strong></td><td class="num"><strong>${fmtHm(r.totals.billedMinutes)}</strong></td></tr></tfoot>
       </table></div>`}
@@ -4362,8 +4417,10 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     needs("rec") ? api("/api/recurring") : { recurring: [] },
     needs("aut") ? api("/api/automations") : { automations: [] },
   ]);
-  await Promise.all([loadCustomers(), loadUsers()]);
-  tagsCache = tags.tags;
+  await Promise.all([loadCustomers(), loadUsers(), needs("aut") ? loadTeams().catch(() => []) : null]);
+  const hasRmmRules = rules.automations.some((a) => isRmmTrigger(a.trigger));
+  const rmmStatus = hasRmmRules ? await api("/api/automations/rmm-status").catch(() => null) : null;
+  tagsCache = tags.tags.filter((t) => !t.group);
   templatesCache = templates.templates;
   const prios = meta.priorities;
   const slaInputs = (prefix, values) =>
@@ -4402,7 +4459,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       ${tags.tags.length === 0 ? `<p class="muted">Noch keine Tags.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tags</caption>
         <thead><tr><th scope="col">Tag</th><th scope="col">Farbe</th><th scope="col" class="num">Tickets</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${tags.tags.map((t) => `<tr data-row-menu="">
-          <td><button type="button" class="row-link tag-edit" data-id="${t.id}" data-name="${escapeHtml(t.name)}" data-color="${escapeHtml(t.color)}">${tagBadgeHtml(t)}</button></td>
+          <td><button type="button" class="row-link tag-edit" data-id="${t.id}" data-name="${escapeHtml(t.name)}" data-color="${escapeHtml(t.color)}">${tagBadgeHtml(t)}</button>${t.group ? ` <span class="badge" title="Heißt wie eine Gruppe — Gruppen werden als Zuständig gewählt">– Gruppe, nicht wählbar</span>` : ""}</td>
           <td>${escapeHtml(TAG_COLOR_LABELS[t.color] || t.color)}</td>
           <td class="num">${t.ticketCount}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden>
@@ -4464,7 +4521,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="aut">
       <div class="card-head"><h2>Automatisierungsregeln</h2><span class="muted">${rules.automations.length}</span></div>
-      <p class="muted">Eine Regel führt beim Anlegen eines Tickets oder bei längerer Inaktivität eine kleine Handlung aus — zuweisen, Priorität setzen, Tag vergeben, interne Notiz schreiben. Ohne Bedingung gilt sie für jedes Ticket.</p>
+      <p class="muted">Eine Regel führt beim Anlegen eines Tickets oder bei längerer Inaktivität eine kleine Handlung aus — zuweisen, Priorität setzen, Tag vergeben, interne Notiz schreiben. Ohne Bedingung gilt sie für jedes Ticket. RMM-Regeln (Auslöser „RMM: …") prüfen einmal je Minute die Geräte aus der IT-Dokumentation und legen bei einem Treffer ein Ticket an.</p>
+      ${rmmStatusHtml(rmmStatus, hasRmmRules)}
       ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Auslöser</th><th scope="col">Wirkung</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${rules.automations.map((a) => `<tr data-row-menu="">
@@ -4943,6 +5001,8 @@ function openRecurringDialog(existing) {
 }
 
 function openAutomationDialog(existing) {
+  // RMM-Regeln haben eine eigene, einfache Maske (public/rmm-rules.js).
+  if (existing && isRmmTrigger(existing.trigger)) return openRmmRuleDialog(existing);
   const a = existing || { trigger: "anlage", conditions: {}, actions: {}, active: true };
   const c = a.conditions || {};
   const act = a.actions || {};
@@ -4950,7 +5010,7 @@ function openAutomationDialog(existing) {
     <h2>${existing ? "Regel bearbeiten" : "Regel anlegen"}</h2>
     <form id="aut-form" class="stack">
       ${field(`<label for="au-name">Name <span aria-hidden="true">*</span></label>`, `<input id="au-name" required maxlength="120" value="${escapeHtml(a.name || "")}" placeholder="Kritische Störungen sofort zuweisen">`)}
-      ${field(`<label for="au-trigger">Auslöser</label>`, `<select id="au-trigger">${(meta.triggers || ["anlage", "inaktiv"]).map((t) => `<option value="${t}" ${a.trigger === t ? "selected" : ""}>${TRIGGER_LABELS[t] || t}</option>`).join("")}</select>`, `<span class="hint">„Beim Anlegen“ läuft sofort, „Bei Inaktivität“ jede Minute im Hintergrund.</span>`)}
+      ${field(`<label for="au-trigger">Auslöser</label>`, `<select id="au-trigger"><optgroup label="Tickets">${["anlage", "inaktiv"].map((t) => `<option value="${t}" ${a.trigger === t ? "selected" : ""}>${TRIGGER_LABELS[t] || t}</option>`).join("")}</optgroup><optgroup label="Geräte (RMM)">${RMM_TRIGGERS.map((t) => `<option value="${t}">${escapeHtml(RMM_TRIGGER_LABELS[t])}</option>`).join("")}</optgroup></select>`, `<span class="hint">„Beim Anlegen“ läuft sofort, „Bei Inaktivität“ und die RMM-Auslöser jede Minute im Hintergrund.</span>`)}
       <fieldset class="field-group">
         <legend>Bedingungen (leer = gilt für jedes Ticket)</legend>
         <div class="field-row">
@@ -4982,8 +5042,18 @@ function openAutomationDialog(existing) {
   `);
   overlay.querySelector(".dialog-card").style.maxWidth = "680px";
   const triggerSel = overlay.querySelector("#au-trigger");
-  // „Unverändert seit" ergibt nur bei „Bei Inaktivität" Sinn und ist dort Pflicht.
-  const syncTrigger = () => { overlay.querySelector("#au-days-field").hidden = triggerSel.value !== "inaktiv"; };
+  // „Unverändert seit" ergibt nur bei „Bei Inaktivität" Sinn und ist dort Pflicht. Ein RMM-Auslöser
+  // wechselt in die RMM-Maske und nimmt den schon getippten Namen mit.
+  const syncTrigger = () => {
+    if (isRmmTrigger(triggerSel.value)) {
+      const name = overlay.querySelector("#au-name").value;
+      const trigger = triggerSel.value;
+      overlay.remove();
+      openRmmRuleDialog(null, { name, trigger });
+      return;
+    }
+    overlay.querySelector("#au-days-field").hidden = triggerSel.value !== "inaktiv";
+  };
   triggerSel.addEventListener("change", syncTrigger);
   syncTrigger();
   wireDialogForm(overlay, "#aut-form", async () => {

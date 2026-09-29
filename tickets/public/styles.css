@@ -485,7 +485,7 @@ textarea.inline-editor { resize: vertical; }
 .inline-hint { display: block; font-size: var(--fs-xs); font-weight: var(--fw-normal); margin-top: 4px; }
 .inline-tip { font-size: var(--fs-xs); margin-right: var(--space-3); }
 
-/* Aktionsleiste unten in der Akte, sobald der Kopf aus dem Bild ist. */
+/* Aktionsleiste unten in der Akte — immer sichtbar (2026-09-29). */
 .detail-bar {
   position: fixed;
   left: 50%;
@@ -504,6 +504,9 @@ textarea.inline-editor { resize: vertical; }
   box-shadow: var(--shadow-lg);
 }
 .detail-bar[hidden] { display: none; }
+/* Läuft eine Zeitmessung, steht deren Leiste (sticky am unteren Rand) unter der Aktionsleiste —
+   die Aktionsleiste rückt dann darüber, statt sie zu verdecken. */
+body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4rem); }
 .detail-bar-label { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; margin-right: var(--space-1); white-space: nowrap; }
 /* Das „Mehr"-Menü der Leiste öffnet sich nach OBEN statt nach unten (shared/tokens.css öffnet
    Mehr-Menüs sonst immer nach unten) — die Leiste selbst schwebt am unteren Rand, nach unten wäre

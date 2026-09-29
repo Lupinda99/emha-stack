@@ -14,19 +14,31 @@ const ability = (key) => !!(me.isAdmin || (me.abilities && me.abilities[key]));
 const EMPTY = '<span class="is-empty">—</span>';
 
 // --- Ansprechpartner: Rollen, Kanal, Erreichbarkeit --------------------------------------------------
-// Rollen als Wort-Chips, Hauptkontakt je Rolle als Etikett mit Wort (nie nur Farbe).
-function contactRolesHtml(k) {
+// Rollen für die kompakte Liste (Etikett mit Wort, nie nur Farbe): EIN Etikett für die Hauptkontakt-Rollen („✓ Hauptkontakt:
+// Technik, Buchhaltung"), die übrigen Rollen als schlichter Text — so bleibt die Zeile eine Zeile.
+function contactRolesCompactHtml(k) {
   const labels = roleLabels();
-  const main = new Set(k.mainRoles || []);
-  const roles = (k.roles || []).filter((r) => !main.has(r));
-  if (!main.size && !roles.length) return "";
-  return `<span class="chips contact-roles">${[...main].map((r) => `<span class="badge badge-info">✓ Hauptkontakt ${escapeHtml(labels[r] || r)}</span>`).join("")}${roles.map((r) => `<span class="chip">${escapeHtml(labels[r] || r)}</span>`).join("")}</span>`;
-}
-function contactReachHtml(k) {
+  const main = (k.mainRoles || []).map((r) => labels[r] || r);
+  const rest = (k.roles || []).filter((r) => !(k.mainRoles || []).includes(r)).map((r) => labels[r] || r);
   const parts = [];
-  if (k.preferredChannel) parts.push(`bevorzugt: ${escapeHtml(channelLabels()[k.preferredChannel] || k.preferredChannel)}`);
-  if (k.availability) parts.push(`erreichbar: ${escapeHtml(k.availability)}`);
-  return parts.length ? `<span class="muted small">${parts.join(" · ")}</span>` : "";
+  if (k.isPrimary) parts.push('<span class="badge badge-ok">✓ Hauptkontakt</span>');
+  if (main.length) parts.push(`<span class="badge badge-info">✓ ${k.isPrimary ? "" : "Hauptkontakt: "}${escapeHtml(main.join(", "))}</span>`);
+  if (rest.length) parts.push(`<span class="muted small">${escapeHtml(rest.join(", "))}</span>`);
+  return parts.length ? `<span class="cluster contact-roles">${parts.join("")}</span>` : EMPTY;
+}
+
+// Eine Zeile Erreichbarkeit für die kompakte Liste: E-Mail · Telefon · Mobil. Der bevorzugte Kanal
+// und die Erreichbarkeitszeiten stehen als Tooltip dabei und vollständig im Dialog.
+function contactLineHtml(k) {
+  const parts = [];
+  if (k.email) parts.push(`<a href="mailto:${escapeHtml(k.email)}">${escapeHtml(k.email)}</a>`);
+  if (k.phone) parts.push(`<span class="mono nowrap">${escapeHtml(k.phone)}</span>`);
+  if (k.mobile) parts.push(`<span class="mono nowrap">${escapeHtml(k.mobile)}</span>`);
+  if (!parts.length) return '<span class="is-empty">keine Kontaktdaten</span>';
+  const reach = [];
+  if (k.preferredChannel) reach.push(`bevorzugt: ${channelLabels()[k.preferredChannel] || k.preferredChannel}`);
+  if (k.availability) reach.push(`erreichbar: ${k.availability}`);
+  return `<span class="contact-line"${reach.length ? ` title="${escapeHtml(reach.join(" · "))}"` : ""}>${parts.join(" · ")}</span>`;
 }
 
 function contactFormExtrasHtml(k) {

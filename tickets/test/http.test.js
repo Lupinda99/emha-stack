@@ -196,7 +196,7 @@ test("Zeiteintrag, Kontingentverbrauch, Leistungsnachweis-Summen und CSV-Kopfzei
   assert.equal(lines[0], "Zeitart;Zeitart-Bezeichnung;Ticket;Titel;Datum;Mitarbeiter;Betrifft;Ort;Beschreibung;Minuten erfasst;Minuten abgerechnet;Abrechnung;Kilometer;Typ");
   // Ohne Angabe gilt die Vorgabe AZ0, billable:false wird zu AZOB („ohne Berechnung"). "Typ" am
   // Ende kennzeichnet Tätigkeits- gegenüber Materialzeilen (typ=material, siehe materials.test.js).
-  assert.equal(lines[1], `AZ0;AZ0 – Normale Arbeit;T-1001;Drucker druckt nicht;${today};Anna Schmidt;;remote;Fernwartung;90;90;abrechenbar;;taetigkeit`);
+  assert.equal(lines[1], `AZ0;AZ0 – normale Arbeiten;T-1001;Drucker druckt nicht;${today};Anna Schmidt;;Fernwartung;Fernwartung;90;90;abrechenbar;;taetigkeit`);
   assert.ok(lines.some((l) => l.startsWith("AZOB;") && l.endsWith(";30;;ohne Berechnung;;taetigkeit")), lines.join("\n"));
   assert.ok(lines.includes("Summe;;;;;;;;;120;90;;;taetigkeit"), lines.join("\n"));
 });

@@ -112,13 +112,11 @@
 .finding-detail { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .sync-table td.num { font-variant-numeric: tabular-nums; }
 
-/* Ansprechpartner stehen als Liste, nicht als Tabelle: sechs Spalten passen nicht in die
-   schmale linke Spalte der Kundenakte, und eine waagerecht scrollende Tabelle versteckt die
-   Schaltflächen. */
-.contact-list .list-row { align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
-.contact-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.contact-name { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.contact-main .small { overflow-wrap: anywhere; }
+/* Ansprechpartner kompakt (2026-09-29): eine Tabellenzeile je Kontakt, Details im Dialog. Die
+   Kontaktspalte darf umbrechen, Name und Rollen nicht auseinanderreißen. */
+.contact-line { overflow-wrap: anywhere; }
+.contact-line .nowrap, .contact-name-cell { white-space: nowrap; }
+.contact-roles { gap: var(--space-1); }
 
 /* Zeitleiste des Änderungsprotokolls. */
 .timeline { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
@@ -175,7 +173,6 @@ tr.is-purged { opacity: 0.6; }
 .saved-filters [hidden] { display: none; }
 
 /* Ansprechpartner: Rollen als Wort-Chips, Rollen-Auswahl im Dialog. */
-.contact-roles { margin-top: 2px; }
 .role-set { border: 0; margin: 0; padding: 0; min-width: 0; }
 .role-set .cluster { gap: var(--space-1) var(--space-4); }
 

@@ -208,6 +208,13 @@ app.use(
   require("./lib/alert-tickets").ticketClosedRouter({ express, getPool: () => pool, logAudit: (...args) => logAudit(...args) })
 );
 
+// Gerätezustand für die RMM-Automationsregeln in tickets (2026-09-29, lib/rmm-status-internal.js).
+// Dasselbe Geheimnis wie der Rückkanal oben (TICKETS_ALERTS_SECRET), daher ebenfalls VOR der Sperre.
+app.use(
+  "/api/internal/rmm/devices",
+  require("./lib/rmm-status-internal").rmmStatusRouter({ express, getPool: () => pool })
+);
+
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
   const got = Buffer.from(req.header("X-Internal-Auth") || "");

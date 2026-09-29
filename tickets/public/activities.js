@@ -39,10 +39,15 @@ function activityPillHtml(code, { label = null, withWord = true } = {}) {
   return `<span class="act-type"><span class="badge act-pill tag-${escapeHtml(color)}">${escapeHtml(code)}</span>${withWord ? `<span class="act-word">${escapeHtml(word)}</span>` : ""}</span>`;
 }
 
+// Abrechnungsart in der Auswahl: der volle Name aus den Stammdaten („AZBeratung – Beratungen",
+// „MSP Level 1"), seit 2026-09-29 ohne vorangestelltes Kürzel — die Kürzel sind kurze Schlüssel,
+// die Namen sind das, was man kennt. Reisezeit (RZ) hat einen eigenen Dialog und steht hier nur,
+// wenn sie an der Tätigkeit schon gewählt ist.
+const OWN_DIALOG_TYPES = ["RZ"];
 function activityOptionsHtml(selected, { includeInactive = false } = {}) {
   return activityTypesCache
-    .filter((t) => t.active || includeInactive || t.code === selected)
-    .map((t) => `<option value="${escapeHtml(t.code)}" ${t.code === selected ? "selected" : ""}>${escapeHtml(t.code)} · ${escapeHtml(activityWord(t.code, t.label))}${t.billable ? "" : " (ohne Berechnung)"}${t.active ? "" : " – inaktiv"}</option>`)
+    .filter((t) => t.code === selected || ((t.active || includeInactive) && !OWN_DIALOG_TYPES.includes(t.code)))
+    .map((t) => `<option value="${escapeHtml(t.code)}" ${t.code === selected ? "selected" : ""}>${escapeHtml(t.label || t.code)}${t.billable ? "" : " (ohne Berechnung)"}${t.active ? "" : " – inaktiv"}</option>`)
     .join("");
 }
 
@@ -77,7 +82,27 @@ function clockSpan(from, to) {
   return span > 0 ? span : null;
 }
 
-const LOCATION_LABELS = { remote: "remote", vor_ort: "vor Ort" };
+// Unterkategorie einer Tätigkeit (Spalte location) — für jede Abrechnungsart dieselben vier. Die
+// Liste liefert /api/meta (lib/activity-types.js SUBCATEGORIES); das hier ist nur die Rückfallebene.
+const SUBCATEGORY_FALLBACK = [
+  { value: "remote", label: "Fernwartung" },
+  { value: "vor_ort", label: "Vor-Ort-Service" },
+  { value: "vor_ort_ohne_fahrzeit", label: "Vor-Ort-Service ohne Fahrzeit" },
+  { value: "werkstatt", label: "Werkstatt-Service" },
+];
+function subcategories() {
+  return (typeof meta !== "undefined" && meta && Array.isArray(meta.subcategories) && meta.subcategories.length) ? meta.subcategories : SUBCATEGORY_FALLBACK;
+}
+// Wort zur Unterkategorie — auch in app.js (Leistungsnachweis).
+function locationLabel(value) {
+  const c = subcategories().find((x) => x.value === value);
+  return c ? c.label : value || "";
+}
+
+function subcategoryFieldHtml(prefix, value = "remote") {
+  const current = value || "remote";
+  return field(`<label for="${prefix}-loc">Unterkategorie</label>`, `<select id="${prefix}-loc" class="act-sub">${subcategories().map((c) => `<option value="${escapeHtml(c.value)}" ${c.value === current ? "selected" : ""}>${escapeHtml(c.label)}</option>`).join("")}</select>`);
+}
 
 // --- „Betrifft" ----------------------------------------------------------------------------------
 // Auswahl aus doku (Geräte, Benutzer) plus „Anderes (Freitext)". Ist doku nicht angebunden oder
@@ -195,7 +220,8 @@ function authorOptionsHtml(selected) {
     list.map((u) => `<option value="${escapeHtml(u.username)}" ${u.username === selected ? "selected" : ""}>${escapeHtml(u.name || u.username)}</option>`).join("");
 }
 
-// Die „Erweitert"-Felder (Datum, Von–Bis, Mitarbeiter, Ort, interne Notiz).
+// Die „Erweitert"-Felder (Datum, Von–Bis, Mitarbeiter, interne Notiz). Die Unterkategorie steht
+// seit 2026-09-29 als eigenes Feld neben der Abrechnungsart (subcategoryFieldHtml).
 function activityExtraFieldsHtml(prefix, e = {}) {
   return `<div class="field-row">
       ${field(`<label for="${prefix}-date">Datum</label>`, `<input id="${prefix}-date" type="date" value="${escapeHtml(e.workedOn || todayIso())}">`)}
@@ -204,7 +230,6 @@ function activityExtraFieldsHtml(prefix, e = {}) {
     </div>
     <div class="field-row">
       ${field(`<label for="${prefix}-author">Mitarbeiter</label>`, `<select id="${prefix}-author">${authorOptionsHtml(e.author || me.username)}</select>`)}
-      ${locationFieldHtml(prefix, e.location)}
     </div>
     ${field(`<label for="${prefix}-note">Interne Notiz</label>`, `<textarea id="${prefix}-note" rows="2" maxlength="2000" placeholder="Erscheint nie im Leistungsnachweis">${escapeHtml(e.internalNote || "")}</textarea>`)}`;
 }
@@ -272,10 +297,11 @@ function readActivity(scope, prefix, { withExtras = true } = {}) {
     body.workedOn = val("date") || null;
     const author = val("author");
     if (author) body.author = author;
-    const loc = scope.querySelector(`input[name="${prefix}-loc"]:checked`);
-    body.location = loc ? loc.value : "remote";
     body.internalNote = val("note");
   }
+  // Unterkategorie (Fernwartung, Vor-Ort-Service …) — überall, wo das Feld steht, auch ohne Extras.
+  const sub = scope.querySelector(`#${prefix}-loc`);
+  if (sub) body.location = sub.value || "remote";
   return { value: body };
 }
 
@@ -311,7 +337,7 @@ function activityTableHtml(entries) {
     <tbody>${rows.map((e) => {
       const billed = e.billable && e.billedMinutes !== e.minutes ? `<span class="act-billed">abgerechnet ${fmtHm(e.billedMinutes)}</span>` : "";
       const noBill = e.billable ? "" : `<span class="act-billed">ohne Berechnung</span>`;
-      const meta = [LOCATION_LABELS[e.location] || e.location, e.startedAt && e.endedAt ? `${e.startedAt}–${e.endedAt}` : ""].filter(Boolean).join(" · ");
+      const meta = [locationLabel(e.location), e.startedAt && e.endedAt ? `${e.startedAt}–${e.endedAt}` : ""].filter(Boolean).join(" · ");
       const travelMeta = e.activityType === TRAVEL_TYPE_CODE ? travelMetaHtml(e) : "";
       return `<tr>
         <td data-label="Datum" class="date-cell">${fmtDay(e.workedOn)}</td>
@@ -337,6 +363,7 @@ function activityTableHtml(entries) {
 // Dauer (+15/30/60) · Betrifft · Erfassen stehen in einer sauber ausgerichteten Reihe darunter.
 // „Erweitert" klappt Datum, Von–Bis, Mitarbeiter, Ort und interne Notiz auf. Strg+Enter erfasst.
 let lastActivityTypeChoice = null; // bleibt nach dem Erfassen stehen (Spec 2.4)
+let lastSubcategoryChoice = null; // ebenso die Unterkategorie
 
 function quickActivityFormHtml(t, prefill = {}) {
   const type = prefill.activityType || lastActivityTypeChoice || (t.activityDefault && t.activityDefault.code) || "AZ0";
@@ -346,12 +373,13 @@ function quickActivityFormHtml(t, prefill = {}) {
       <textarea id="act-desc" rows="2" maxlength="2000" placeholder="Was wurde getan? Steht so im Leistungsnachweis."></textarea>
     </div>
     <div class="act-row">
-      ${field(`<label for="act-type">Zeitart</label>`, `<select id="act-type">${activityOptionsHtml(type)}</select>`)}
+      ${field(`<label for="act-type">Abrechnungsart</label>`, `<select id="act-type">${activityOptionsHtml(type)}</select>`)}
+      ${subcategoryFieldHtml("act", prefill.location || lastSubcategoryChoice || "remote")}
       ${durationFieldHtml("act", prefill.minutes ? fmtHm(prefill.minutes) : "")}
       ${subjectControlHtml("act")}
       <div class="act-submit"><button type="submit" class="btn btn-primary">${PLUS_ICON} Erfassen</button></div>
     </div>
-    <details class="act-more"${prefill.openExtras ? " open" : ""}><summary>Erweitert <span class="muted">Datum, Von–Bis, Mitarbeiter, Ort, interne Notiz</span></summary>
+    <details class="act-more"${prefill.openExtras ? " open" : ""}><summary>Erweitert <span class="muted">Datum, Von–Bis, Mitarbeiter, interne Notiz</span></summary>
       ${activityExtraFieldsHtml("act", { workedOn: prefill.workedOn, startedAt: prefill.startedAt, endedAt: prefill.endedAt })}
     </details>
     <p class="hint">Strg+Enter erfasst. <span class="autosave-status" id="act-status" role="status" aria-live="polite"></span></p>
@@ -365,22 +393,46 @@ function wireQuickActivityForm(t, { onSaved }) {
   wireActivityFields(form, "act");
   wireSubjectControl(form, "act", `/api/tickets/${t.id}/subjects`, null);
   wireTextTemplateButton(form.querySelector("#act-desc"), "activity", { ticket: t }); // text-templates.js
+  // Entwurf (public/autosave.js): eine angefangene Tätigkeit überlebt Seitenwechsel und Neuladen.
+  // Angelegt wird sie erst mit „Erfassen" — sie landet damit im Leistungsnachweis.
+  const statusEl = form.querySelector("#act-status");
+  const ids = ["desc", "type", "loc", "dur", "date", "from", "to", "note"];
+  const draft = wireDraft(form, `tickets.actdraft.${t.id}`, {
+    statusEl,
+    collect: () => Object.fromEntries(ids.map((id) => [id, form.querySelector(`#act-${id}`)?.value ?? ""])),
+    isEmpty: (v) => !v || (!String(v.desc || "").trim() && !String(v.dur || "").trim() && !String(v.note || "").trim()),
+  });
+  const saved = draft.read();
+  // Eine gestoppte Zeitmessung (Vorbelegung im ersten HTML) hat Vorrang vor einem alten Entwurf.
+  if (saved && !form.querySelector("#act-dur").value) {
+    for (const id of ids) {
+      const el = form.querySelector(`#act-${id}`);
+      if (el && saved[id] != null && saved[id] !== "" && [...(el.options || [{ value: saved[id] }])].some((o) => o.value === saved[id])) el.value = saved[id];
+    }
+    if (saved.date || saved.from || saved.to || saved.note) form.querySelector(".act-more").open = true;
+    setAutosaveStatus(statusEl, "saved", "Entwurf wiederhergestellt ✓");
+    form.querySelector("#act-desc").dispatchEvent(new Event("input"));
+  }
   const submit = async () => {
     const r = readActivity(form, "act");
     if (r.error) { showFormError(form, r.error); return; }
     showFormError(form, "");
     try {
       await api(`/api/tickets/${t.id}/time`, { method: "POST", body: r.value });
+      draft.clear();
       lastActivityTypeChoice = r.value.activityType || null;
+      lastSubcategoryChoice = r.value.location || null;
       pendingActivityFocus = true;
       onSaved();
     } catch (err) {
       showFormError(form, err.message);
+      window.stackDialog.error(`Tätigkeit nicht erfasst: ${err.message}`);
     }
   };
   form.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
   form.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } });
   form.querySelector("#act-type").addEventListener("change", (e) => { lastActivityTypeChoice = e.target.value; });
+  form.querySelector("#act-loc").addEventListener("change", (e) => { lastSubcategoryChoice = e.target.value; });
 }
 
 // Nach dem Erfassen baut die Ansicht neu; danach steht der Fokus wieder in der Beschreibung.
@@ -411,14 +463,17 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
     ${label ? `<p class="muted">${escapeHtml(label)}${prefill.note ? ` — ${escapeHtml(prefill.note)}` : ""}</p>` : ""}
     <form id="actd-form" class="stack" novalidate>
       <div class="field-row">
-        ${field(`<label for="actd-type">Zeitart</label>`, `<select id="actd-type">${activityOptionsHtml(type)}</select>`)}
-        ${durationFieldHtml("actd", e.minutes ? fmtHm(e.minutes) : "")}
+        ${field(`<label for="actd-type">Abrechnungsart</label>`, `<select id="actd-type">${activityOptionsHtml(type)}</select>`)}
+        ${subcategoryFieldHtml("actd", e.location || lastSubcategoryChoice || "remote")}
       </div>
+      ${durationFieldHtml("actd", e.minutes ? fmtHm(e.minutes) : "")}
       ${field(`<label for="actd-desc">Beschreibung <span aria-hidden="true">*</span></label>`, `<textarea id="actd-desc" rows="3" maxlength="2000" placeholder="Was wurde getan? Steht so im Leistungsnachweis.">${escapeHtml(e.description || "")}</textarea>`)}
       ${subjectControlHtml("actd")}
       ${activityExtraFieldsHtml("actd", e)}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">${entry ? "Abbrechen" : "Verwerfen"}</button><button type="submit" class="btn btn-primary">${entry ? "Speichern" : "Erfassen"}</button></div>
+      ${entry
+        ? `<div class="actions"><span class="autosave-status" id="actd-status" role="status" aria-live="polite">Änderungen werden automatisch gespeichert.</span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>`
+        : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Verwerfen</button><button type="submit" class="btn btn-primary">Erfassen</button></div>`}
     </form>
   `);
   overlay.querySelector(".dialog-card").classList.add("is-wide");
@@ -444,14 +499,54 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
       closeOverlay();
     };
   }
+  // Bestehende Tätigkeit: jede Änderung speichert sich selbst (Nutzerwunsch 2026-09-29, public/
+  // autosave.js) — „Fertig", Escape und Klick daneben speichern Ausstehendes und schließen.
+  if (entry) {
+    let changed = false;
+    const saver = createAutosave({
+      statusEl: overlay.querySelector("#actd-status"),
+      ready: () => {
+        const r = readActivity(overlay, "actd");
+        showFormError(overlay, r.error || "");
+        return !r.error;
+      },
+      save: async () => {
+        const r = readActivity(overlay, "actd");
+        await api(`/api/tickets/${ticketId}/time/${entry.id}`, { method: "PATCH", body: r.value });
+        changed = true;
+        if (r.value.activityType !== "RZ") lastActivityTypeChoice = r.value.activityType || lastActivityTypeChoice;
+      },
+    });
+    const form = overlay.querySelector("#actd-form");
+    form.addEventListener("input", () => saver.schedule());
+    form.addEventListener("change", () => saver.schedule());
+    let closing = false;
+    const finish = async () => {
+      if (closing) return;
+      closing = true;
+      const ok = await saver.flush();
+      // Ungültiger Stand (z. B. Beschreibung geleert): offen lassen, der Fehler steht im Dialog.
+      if (!ok && saver.pending) { closing = false; return; }
+      saver.dispose();
+      closeOverlay();
+      if (changed && onSaved) onSaved();
+    };
+    overlay.remove = () => { finish(); };
+    overlay.forceRemove = () => { saver.dispose(); closeOverlay(); };
+    form.addEventListener("submit", (ev) => { ev.preventDefault(); finish(); });
+    form.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); finish(); }
+    });
+    return;
+  }
   wireDialogForm(overlay, "#actd-form", async () => {
     const r = readActivity(overlay, "actd");
     if (r.error) { showFormError(overlay, r.error); return; }
-    if (entry) await api(`/api/tickets/${ticketId}/time/${entry.id}`, { method: "PATCH", body: r.value });
-    else await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
+    await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
     // Eine vorbelegte gemessene Zeit dieses Tickets ist damit erfasst (egal über welchen Weg).
-    if (!entry && typeof clearPendingTimer === "function") clearPendingTimer(ticketId);
+    if (typeof clearPendingTimer === "function") clearPendingTimer(ticketId);
     if (r.value.activityType !== "RZ") lastActivityTypeChoice = r.value.activityType || lastActivityTypeChoice;
+    lastSubcategoryChoice = r.value.location || lastSubcategoryChoice;
     closeOverlay();
     if (onSaved) onSaved();
   });

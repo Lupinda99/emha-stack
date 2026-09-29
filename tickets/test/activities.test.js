@@ -45,6 +45,10 @@ before(async () => {
   await call("GET", "/api/me", { headers: USER });
   // Ab Werk gibt es keinen Takt (rückwirkende Rundung des Altbestands) — die Rundungsfälle unten
   // brauchen 15 Minuten, also stellt der Admin ihn hier ein.
+  // AZN (Faktor 1,5) und ANF (zählt nicht aufs Kontingent) sind seit Migration 32 ab Werk
+  // deaktiviert; die Abrechnungsfälle unten brauchen genau diese Eigenschaften, der Admin schaltet sie
+  // hier wieder ein (Zeitarten lassen sich jederzeit reaktivieren).
+  for (const code of ["AZN", "ANF"]) await call("PATCH", `/api/activity-types/${code}`, { body: { active: true } });
   for (const code of ["AZ0", "AZN"]) await call("PATCH", `/api/activity-types/${code}`, { body: { roundMinutes: 15 } });
   customerId = (await call("POST", "/api/customers", { body: { name: "Musterbau GmbH" } })).data.id;
   quotaContract = (await call("POST", "/api/contracts", { body: { customerId, name: "Paket 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: "2026-01-01", hourlyRate: 100 } })).data.id;
@@ -106,12 +110,14 @@ test("Migration 5 hebt Altbestand an: billable=1 → AZ0, billable=0 → AZOB, c
     { minutes: 30, billable: 1, activity_type: "AZ0", location: "remote", created_by: "alt" },
     { minutes: 20, billable: 0, activity_type: "AZOB", location: "remote", created_by: "alt" },
   ]);
-  assert.deepEqual(AT.list(db).map((t) => t.code), ["AZ0", "AZG", "MSP1", "MSP2", "MSP3", "AZOB", "AZN", "ANF", "RZ"]);
+  // Nach Migration 32 (fest hinterlegte Abrechnungsarten): die gültigen vorn, RZ, dann die
+  // deaktivierten Altarten.
+  assert.deepEqual(AT.list(db).map((t) => t.code), ["AZ0", "AZB", "AZG", "AZOB", "AZT", "AZW", "INT", "MSPI", "MSP1", "MSP2", "MSP3", "RZ", "AZN", "ANF"]);
   // Kein Takt ab Werk: der Altbestand (jetzt AZ0) rechnet im Nachweis genau wie vorher.
   assert.ok(AT.list(db).every((t) => t.roundMinutes === 0));
   // Idempotent: ein zweiter Start ändert nichts und wirft nicht.
   assert.doesNotThrow(() => migrate(db));
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity_types").get().n, 9);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity_types").get().n, 14);
   const contractCols = db.prepare("PRAGMA table_info(contracts)").all().map((c) => c.name);
   assert.ok(contractCols.includes("default_activity_type"));
 });
@@ -123,10 +129,10 @@ test("Vorgabe-Zeitart: Vertragsvorgabe → zuletzt benutzte → AZ0, deaktiviert
   assert.deepEqual(AT.defaultFor(db, { contract: { default_activity_type: "MSP2" } }), { code: "MSP2", source: "vertrag" });
   db.prepare("INSERT INTO customers (id, name, created_at) VALUES (90, 'K', 0)").run();
   db.prepare("INSERT INTO tickets (id, number, customer_id, title, created_at, updated_at) VALUES (1, 1001, 90, 'T', 0, 0)").run();
-  db.prepare("INSERT INTO time_entries (ticket_id, customer_id, author, minutes, billable, worked_on, created_at, activity_type) VALUES (1, 90, 'anna', 10, 1, '2026-01-01', 5, 'AZN')").run();
-  assert.deepEqual(AT.defaultFor(db, { username: "anna" }), { code: "AZN", source: "zuletzt" });
+  db.prepare("INSERT INTO time_entries (ticket_id, customer_id, author, minutes, billable, worked_on, created_at, activity_type) VALUES (1, 90, 'anna', 10, 1, '2026-01-01', 5, 'AZB')").run();
+  assert.deepEqual(AT.defaultFor(db, { username: "anna" }), { code: "AZB", source: "zuletzt" });
   assert.deepEqual(AT.defaultFor(db, { username: "anna", contract: { default_activity_type: "MSP2" } }), { code: "MSP2", source: "vertrag" });
-  db.prepare("UPDATE activity_types SET active = 0 WHERE code IN ('MSP2', 'AZN')").run();
+  db.prepare("UPDATE activity_types SET active = 0 WHERE code IN ('MSP2', 'AZB')").run();
   assert.deepEqual(AT.defaultFor(db, { username: "anna", contract: { default_activity_type: "MSP2" } }), { code: "AZ0", source: "standard" });
 });
 
@@ -166,7 +172,7 @@ test("doku-Benutzer: 404 (Endpunkt fehlt noch) heißt nur Geräte; Geheimfelder 
 test("Zeitarten-API: alle lesen, nur Admin schreibt, Kürzel doppelt 409, benutzt nicht löschbar", async () => {
   const list = await call("GET", "/api/activity-types", { headers: USER });
   assert.equal(list.status, 200);
-  assert.equal(list.data.activityTypes.length, 9);
+  assert.equal(list.data.activityTypes.length, 14);
   assert.equal(list.data.default.code, "AZ0");
   assert.equal((await call("POST", "/api/activity-types", { headers: USER, body: { code: "REISE", label: "Reisezeit" } })).status, 403);
   const created = await call("POST", "/api/activity-types", { body: { code: "reise", label: "Reisezeit", billable: true, countsQuota: false, factor: 0.5, roundMinutes: 30, sort: 90 } });
@@ -378,7 +384,7 @@ test("Berichte nach Zeitart stimmen mit dem Leistungsnachweis überein (je Kunde
   assert.equal(kz[0], "Kunde;Zeitart;Bezeichnung;Abrechnung;Tätigkeiten;Minuten erfasst;Minuten abgerechnet");
   const azg = kz.find((l) => l.startsWith("Musterbau GmbH;AZG;"));
   // Nicht abrechenbar: Wort statt Farbe, abgerechnete Minuten leer.
-  assert.match(azg, /;AZ Garantie;ohne Berechnung;\d+;\d+;$/);
+  assert.match(azg, /;AZGarantie – Garantiefälle;ohne Berechnung;\d+;\d+;$/);
 });
 
 test("Assistent: log_time ohne Beschreibung ergibt keinen Vorschlag", () => {

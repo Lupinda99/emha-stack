@@ -811,18 +811,18 @@ async function renderCustomerDetail(id) {
           <div class="card-head"><h2>Ansprechpartner</h2>${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="new-contact-btn">${PLUS_ICON} Hinzufügen</button>`}</div>
           ${data.contacts.length === 0
             ? `<p class="muted">Noch keine Ansprechpartner. Der Hauptkontakt erscheint in der Kundenliste und in den Apps.</p>`
-            : `<ul class="list contact-list">${data.contacts.map((k) => `<li class="list-row" data-row-menu="">
-                <div class="contact-main">
-                  <span class="contact-name"><button type="button" class="row-link contact-edit" data-id="${escapeHtml(k.id)}">${escapeHtml(k.name)}</button>${k.isPrimary ? ' <span class="badge badge-ok">✓ Hauptkontakt</span>' : ""}</span>
-                  ${k.role ? `<span class="muted small">${escapeHtml(k.role)}</span>` : ""}
-                  ${contactRolesHtml(k)}
-                  <span class="small">${k.email ? `<a href="mailto:${escapeHtml(k.email)}">${escapeHtml(k.email)}</a>` : ""}${k.email && (k.phone || k.mobile) ? " · " : ""}${k.phone ? `<span class="mono">${escapeHtml(k.phone)}</span>` : ""}${k.phone && k.mobile ? " · " : ""}${k.mobile ? `<span class="mono">${escapeHtml(k.mobile)}</span>` : ""}${!k.email && !k.phone && !k.mobile ? '<span class="is-empty">keine Kontaktdaten</span>' : ""}</span>
-                  ${contactReachHtml(k)}
-                  ${k.notes ? `<span class="muted small">${escapeHtml(k.notes)}</span>` : ""}
-                </div>
-                <span class="spacer"></span>
-                <div class="no-print">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${k.name}`) : ""}<div data-row-actions hidden>${contactRowActionsHtml(k, data.contacts)}<button type="button" class="btn btn-danger btn-sm contact-delete" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Entfernen</button></div></div>
-              </li>`).join("")}</ul>`}
+            // Kompakt (Nutzerwunsch 2026-09-29): eine Zeile je Ansprechpartner — Name, Funktion,
+            // Hauptkontakt-Rollen und Erreichbarkeit hintereinander. Notiz, bevorzugter Kanal und
+            // Erreichbarkeitszeiten stehen im Dialog, den die Zeile öffnet (.row-link, Playbook 7a).
+            : `<div class="table-wrap"><table class="data-table is-compact is-cards contact-table"><caption class="sr-only">Ansprechpartner</caption>
+              <thead><tr><th scope="col">Name</th><th scope="col">Rollen</th><th scope="col">Kontakt</th><th scope="col" class="row-menu-cell no-print"><span class="sr-only">Aktionen</span></th></tr></thead>
+              <tbody>${data.contacts.map((k) => `<tr data-row-menu="">
+                <td data-label="Name" data-card="title" class="contact-name-cell"><button type="button" class="row-link contact-edit" data-id="${escapeHtml(k.id)}">${escapeHtml(k.name)}</button>${k.role ? `<span class="muted small"> · ${escapeHtml(k.role)}</span>` : ""}</td>
+                <td data-label="Rollen">${contactRolesCompactHtml(k)}</td>
+                <td data-label="Kontakt" class="small">${contactLineHtml(k)}</td>
+                <td class="row-menu-cell no-print">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${k.name}`) : ""}<div data-row-actions hidden>${contactRowActionsHtml(k, data.contacts)}<button type="button" class="btn btn-danger btn-sm contact-delete" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Entfernen</button></div></td>
+              </tr>`).join("")}</tbody>
+            </table></div>`}
         </section>
 
         <section class="card" data-fold="masterdata">

@@ -902,6 +902,55 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-29: fest hinterlegte Abrechnungsarten (lib/activity-types.js, BILLING_TYPES_2026_09).
+  // Bestehende Kürzel behalten Schlüssel und Abrechnungsregeln, bekommen die neue Bezeichnung;
+  // neue kommen dazu; AZN/ANF u. a. werden nur deaktiviert — keine Tätigkeit ändert ihre Zeitart.
+  // Die Unterkategorie (Fernwartung, Vor-Ort-Service …) steht in der vorhandenen Spalte
+  // time_entries.location und braucht keine Schemaänderung.
+  {
+    version: 32,
+    up: (db) => {
+      require("./activity-types").applyBillingTypes2026(db);
+    },
+  },
+  // 2026-09-29: Gruppen sind Zuständige, keine Tags. Ein Tag, der wie eine Gruppe heißt
+  // (Altbestand aus dem Import), wird an Tickets ohne Gruppe zur Gruppe; nur dort, wo das Ticket
+  // danach genau diese Gruppe hat, entfällt der Tag — hat es schon eine andere Gruppe, bleibt der Tag
+  // als Hinweis stehen (keine Information geht verloren). Die Tag-Zeile selbst bleibt; die
+  // Oberfläche bietet sie nicht mehr an (server.js groupTagName).
+  {
+    version: 33,
+    up: (db) => {
+      const pairs = db.prepare("SELECT tg.id AS tagId, tm.id AS teamId FROM tags tg JOIN teams tm ON tm.name = tg.name COLLATE NOCASE").all();
+      const assign = db.prepare("UPDATE tickets SET team_id = ? WHERE team_id IS NULL AND id IN (SELECT ticket_id FROM ticket_tags WHERE tag_id = ?)");
+      const unlink = db.prepare("DELETE FROM ticket_tags WHERE tag_id = ? AND ticket_id IN (SELECT id FROM tickets WHERE team_id = ?)");
+      for (const p of pairs) {
+        assign.run(p.teamId, p.tagId);
+        unlink.run(p.tagId, p.teamId);
+      }
+    },
+  },
+  // 2026-09-29: RMM-Automationen (lib/rmm-rules.js). Gedächtnis je Regel und Gerät: welches Ticket
+  // die Regel angelegt hat und seit wann die Bedingung gilt — keine Doppelten, und das Ticket lässt
+  // sich automatisch lösen, sobald die Bedingung vorbei ist. device_key ist der doku-Schlüssel
+  // (g<id>). Rein additiv.
+  {
+    version: 34,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS automation_rmm_state (
+          automation_id INTEGER NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+          device_key TEXT NOT NULL,
+          ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+          device_name TEXT,
+          detail TEXT,
+          opened_at INTEGER NOT NULL,
+          PRIMARY KEY (automation_id, device_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_automation_rmm_ticket ON automation_rmm_state(ticket_id);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

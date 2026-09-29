@@ -79,7 +79,7 @@ test("Rechnungsexport: Positionen je Zeitart mit abgerechneter Dauer, Stundensat
   const lines = csv.slice(1).split("\r\n");
   assert.equal(lines[0], nachweisPdf.INVOICE_HEADER.join(";"));
   // Vorletzte Spalte „Kilometer" (leer ohne Reisezeit), letzte „Typ".
-  assert.equal(lines[1], "AZ0;Einzelabrechnung;T-1001;02.03.2026;Netzteil;Röntgen-PC;vor Ort;90;90;1,50;120,00;180,00;;taetigkeit");
+  assert.equal(lines[1], "AZ0;Einzelabrechnung;T-1001;02.03.2026;Netzteil;Röntgen-PC;Vor-Ort-Service;90;90;1,50;120,00;180,00;;taetigkeit");
   assert.ok(lines[2].startsWith("AZ0;Sammelzeile;"));
   assert.ok(lines[3].includes("Kulanz (ohne Berechnung)"));
   assert.ok(lines[3].endsWith(";30;0;0,00;;0,00;;taetigkeit"), lines[3]);
