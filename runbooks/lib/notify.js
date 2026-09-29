@@ -14,7 +14,8 @@ function centralEnabled() {
   return !!process.env.SETTINGS_INTERNAL_SECRET;
 }
 
-async function notifyAutoStart({ templateName, customerName, runId, runUrl, assignee, assigneeKind }) {
+// trigger: "schedule" (Vorgabe) oder "new_customer" (Regel „Neuer Kunde → Vorlage“, 2026-09-29).
+async function notifyAutoStart({ templateName, customerName, runId, runUrl, assignee, assigneeKind, trigger = "schedule" }) {
   if (!centralEnabled()) return { ok: false, reason: "kein-secret" };
   const recipients =
     assignee && assigneeKind === "group"
@@ -23,7 +24,10 @@ async function notifyAutoStart({ templateName, customerName, runId, runUrl, assi
         ? { users: [assignee] }
         : { groups: ["tool-runbooks"] };
   const subject = `Durchlauf automatisch gestartet: ${templateName}`;
-  const text = `Der Zeitplan hat einen neuen Durchlauf angelegt: „${templateName}“${customerName ? ` für ${customerName}` : ""}.`;
+  const text =
+    trigger === "new_customer"
+      ? `Für den neuen Kunden ${customerName || "(ohne Namen)"} wurde automatisch der Durchlauf „${templateName}“ angelegt. Er steht beim Kunden als offen, bis er erledigt ist.`
+      : `Der Zeitplan hat einen neuen Durchlauf angelegt: „${templateName}“${customerName ? ` für ${customerName}` : ""}.`;
   try {
     return await stackMail.notify({ app: "runbooks", event: EVENT, recipients, subject, text, url: runUrl, dedupeKey: `${EVENT}:${runId}` });
   } catch (err) {

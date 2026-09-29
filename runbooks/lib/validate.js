@@ -343,8 +343,39 @@ function validateRuleCreate(body) {
   return { value: { category, templateId } };
 }
 
+// Regel „Neuer Kunde → Vorlage“ (2026-09-29). Beim Anlegen ist die Vorlage Pflicht, beim Ändern
+// (partial) zählt nur, was mitkommt. Zuständig/Frist wie beim Zeitplan.
+const DEFAULT_CUSTOMER_RULE_DUE_DAYS = 14;
+function validateCustomerRule(body, { partial = false } = {}) {
+  if (!body || typeof body !== "object") return { error: "Ungültige Anfrage" };
+  const out = {};
+  if (!partial || body.templateId !== undefined) {
+    const templateId = Number(body.templateId);
+    if (!Number.isInteger(templateId) || templateId <= 0) return { error: "Vorlage erforderlich" };
+    out.templateId = templateId;
+  }
+  if (!partial || body.assignee !== undefined || body.assigneeKind !== undefined) {
+    const assignee = str(body.assignee).trim();
+    if (assignee.length > LIMITS.assignee) return { error: tooLong("Zuständig", LIMITS.assignee) };
+    out.assignee = assignee;
+    out.assigneeKind = body.assigneeKind === "group" ? "group" : "user";
+  }
+  if (!partial || body.dueDays !== undefined) {
+    if (body.dueDays === undefined || body.dueDays === null || body.dueDays === "") {
+      if (partial) return { error: `Frist: ganze Zahl von 1 bis ${LIMITS.dueDaysMax} Tagen` };
+      out.dueDays = DEFAULT_CUSTOMER_RULE_DUE_DAYS;
+    } else {
+      const n = Number(body.dueDays);
+      if (!Number.isInteger(n) || n < 1 || n > LIMITS.dueDaysMax) return { error: `Frist: ganze Zahl von 1 bis ${LIMITS.dueDaysMax} Tagen` };
+      out.dueDays = n;
+    }
+  }
+  if (body.active !== undefined) out.active = body.active === false || body.active === 0 || body.active === "0" ? 0 : 1;
+  return { value: out };
+}
+
 module.exports = {
   LIMITS, ASSIGNEE_KINDS, DEFAULT_DUE_DAYS, TICKET_CLOSE_STATUSES, DEVICE_KEY_RE,
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer, validateDueAt, validateBulk, BULK_MAX,
-  validateScheduleCreate, validateSchedulePatch, validateRuleCreate,
+  validateScheduleCreate, validateSchedulePatch, validateRuleCreate, validateCustomerRule, DEFAULT_CUSTOMER_RULE_DUE_DAYS,
 };

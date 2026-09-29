@@ -18,6 +18,7 @@ const RULES = [
   [/^POST$/, new RegExp(`^/api/templates/${ID}/schedules$`), "runbooks.automatik"],
   [/^(PATCH|DELETE)$/, new RegExp(`^/api/schedules/${ID}$`), "runbooks.automatik"],
   [/^(POST|PATCH|DELETE)$/, /^\/api\/rules(\/[^/]+)?$/, "runbooks.automatik"],
+  [/^(POST|PATCH|DELETE)$/, /^\/api\/customer-rules(\/[^/]+)?$/, "runbooks.automatik"],
   [/^POST$/, /^\/api\/templates(\/[^/]+\/duplicate)?$/, "runbooks.vorlagen"],
   [/^PUT$/, new RegExp(`^/api/templates/${ID}$`), "runbooks.vorlagen"],
   [/^PATCH$/, new RegExp(`^/api/templates/${ID}/archive$`), "runbooks.vorlagen"],

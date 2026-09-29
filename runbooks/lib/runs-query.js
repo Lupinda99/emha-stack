@@ -4,8 +4,9 @@
 "use strict";
 
 const STATUSES = ["offen", "in_arbeit", "erledigt", "abgebrochen"];
-// Herkunft (runs.source); „emergency“ = Übungsdurchlauf aus dem Notfallhandbuch (lib/exercise-api.js).
-const SOURCES = ["manual", "schedule", "ticket", "emergency"];
+// Herkunft (runs.source); „emergency“ = Übungsdurchlauf aus dem Notfallhandbuch (lib/exercise-api.js),
+// „new_customer“ = Regel „Neuer Kunde → Vorlage“ (lib/customer-rules.js).
+const SOURCES = ["manual", "schedule", "ticket", "emergency", "new_customer"];
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 200;
 const EXPORT_MAX = 5000;

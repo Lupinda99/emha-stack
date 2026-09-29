@@ -28,6 +28,9 @@ test("Regeltabelle: Aktion → Recht", () => {
   assert.deepEqual(rule("POST", "/api/templates/3/schedules"), ["runbooks.automatik"]);
   assert.deepEqual(rule("DELETE", "/api/schedules/4"), ["runbooks.automatik"]);
   assert.deepEqual(rule("PATCH", "/api/rules/4"), ["runbooks.automatik"]);
+  assert.deepEqual(rule("POST", "/api/customer-rules"), ["runbooks.automatik"]);
+  assert.deepEqual(rule("PATCH", "/api/customer-rules/4"), ["runbooks.automatik"]);
+  assert.deepEqual(rule("DELETE", "/api/customer-rules/4"), ["runbooks.automatik"]);
   assert.deepEqual(rule("GET", "/api/audit-log"), ["runbooks.protokoll"]);
   assert.deepEqual(rule("POST", "/api/customers"), ["customers.anlegen"]);
   assert.deepEqual(rule("DELETE", "/api/customers/2"), ["customers.deaktivieren"]);

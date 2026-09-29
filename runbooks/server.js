@@ -15,7 +15,7 @@ const path = require("path");
 const { getDb, withPurgeMarker, DATA_DIR } = require("./lib/db");
 const {
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
-  validateScheduleCreate, validateSchedulePatch, validateRuleCreate, validateBulk, validateDueAt,
+  validateScheduleCreate, validateSchedulePatch, validateRuleCreate, validateCustomerRule, validateBulk, validateDueAt,
 } = require("./lib/validate");
 const { computeProgress, deriveStatus, isOverdue, applyStepPatch, describeStepChange } = require("./lib/progress");
 const { DEFAULT_DUE_DAYS, LIMITS, TICKET_CLOSE_STATUSES, DEVICE_KEY_RE } = require("./lib/validate");
@@ -169,6 +169,27 @@ function createApp() {
     const overdue = runs.filter((r) => isOverdue(r, now)).length;
     // Deep-Link-Konvention (Z5): ?customer=<centralId>, nicht mehr die lokale ID.
     const runsUrl = `${PUBLIC_BASE_URL}/#/runs?customer=${req.params.centralId}`;
+    // Automatisch gestartete, noch offene Durchläufe (Zeitplan, Regel „Neuer Kunde“) stehen einzeln
+    // in der Kundenakte, bis sie erledigt sind — ein Automatismus darf nicht unbemerkt liegen bleiben
+    // (Auftrag 2026-09-29). Höchstens drei einzeln, der Rest als Zahl.
+    const autoRuns = q.openAutoRunsForCustomer.all(row.id);
+    const autoItems = autoRuns.slice(0, 3).map((r) => {
+      const late = isOverdue(r, now);
+      const status = r.status === "in_arbeit" ? "› In Arbeit" : "– Offen";
+      const due = r.due_at
+        ? ` · fällig ${new Date(r.due_at).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" })}`
+        : "";
+      return {
+        kind: "runbook",
+        label: `${r.source === "new_customer" ? "Automatisch (neuer Kunde)" : "Automatisch (Zeitplan)"}: ${r.title}`,
+        value: `${late ? "! Überfällig" : status}${due}`,
+        url: runUrl(r.id, req.params.centralId),
+        severity: late ? "warning" : "info",
+      };
+    });
+    if (autoRuns.length > 3) {
+      autoItems.push({ kind: "runbook", label: "Weitere automatisch gestartete, offen", value: autoRuns.length - 3, url: runsUrl, severity: "info" });
+    }
     res.json({
       items: [
         { kind: "runbook", label: "Laufende Durchläufe", value: `${open}/${runs.length}`, url: runsUrl },
@@ -179,6 +200,7 @@ function createApp() {
           url: `${runsUrl}&overdue=true`,
           ...(overdue > 0 ? { severity: "warning" } : {}),
         },
+        ...autoItems,
       ],
     });
   });
@@ -295,6 +317,36 @@ function createApp() {
         action: { label: "Öffnen", url },
         kind: "runbook",
         dueAt: new Date(r.due_at).toISOString(),
+      });
+    }
+
+    // Automatisch für einen neuen Kunden gestartet (Regel „Neuer Kunde → Vorlage“, 2026-09-29) und
+    // noch offen — info, damit das Onboarding in „Heute“ und der Glocke steht, auch solange die Frist
+    // noch weit weg ist. Fällige/überfällige stehen schon oben (keine Doppelung).
+    const autoNewRows = db
+      .prepare(
+        `SELECT r.id, r.title, r.created_at, r.due_at, r.status, r.assignee, r.assignee_group, u.name AS assignee_name,
+                c.name AS customer_name, c.central_id AS customer_central_id
+         FROM runs r JOIN customers c ON c.id = r.customer_id LEFT JOIN users_seen u ON u.username = r.assignee
+         WHERE r.source = 'new_customer' AND r.status IN ('offen','in_arbeit') AND c.active = 1
+           AND (r.due_at IS NULL OR r.due_at > ?)`
+      )
+      .all(now + reminders.DUE_SOON_MS);
+    for (const r of autoNewRows) {
+      const url = runUrl(r.id, r.customer_central_id);
+      items.push({
+        id: `runbooks:run-auto-${r.id}`,
+        severity: "info",
+        module: "runbooks",
+        customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
+        object: { type: "run", label: r.title, url },
+        problem: `Automatisch gestartet (neuer Kunde) — ${r.status === "in_arbeit" ? "in Arbeit" : "noch offen"}`,
+        since: new Date(r.created_at).toISOString(),
+        impact: null,
+        ...ownerFields(r),
+        action: { label: "Öffnen", url },
+        kind: "runbook",
+        ...(r.due_at ? { dueAt: new Date(r.due_at).toISOString() } : {}),
       });
     }
 
@@ -761,6 +813,46 @@ function createApp() {
     ),
     deleteRule: db.prepare("DELETE FROM automation_rules WHERE id = ?"),
     setRuleActive: db.prepare("UPDATE automation_rules SET active = ? WHERE id = ?"),
+
+    // --- Regel „Neuer Kunde → Vorlage“ (2026-09-29) --------------------------------------------------
+    insertCustomerRule: db.prepare(
+      "INSERT INTO customer_rules (template_id, assignee, assignee_kind, due_days, active, created_by, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)"
+    ),
+    customerRuleById: db.prepare("SELECT * FROM customer_rules WHERE id = ?"),
+    allCustomerRules: db.prepare(
+      `SELECT r.*,
+              (SELECT COUNT(*) FROM customer_rule_runs x WHERE x.rule_id = r.id AND x.run_id IS NOT NULL) AS started_count,
+              (SELECT COUNT(*) FROM customer_rule_runs x JOIN runs u ON u.id = x.run_id
+                 WHERE x.rule_id = r.id AND u.status IN ('offen','in_arbeit')) AS open_count
+       FROM customer_rules r ORDER BY r.id`
+    ),
+    updateCustomerRule: db.prepare(
+      "UPDATE customer_rules SET template_id = ?, assignee = ?, assignee_kind = ?, due_days = ?, active = ? WHERE id = ?"
+    ),
+    deleteCustomerRule: db.prepare("DELETE FROM customer_rules WHERE id = ?"),
+    // Alle Kunden, die es JETZT gibt, gelten für diese Regel als erledigt (ohne Durchlauf) — sonst
+    // bekämen beim Anlegen oder Wiedereinschalten der Regel alle Bestandskunden ein Onboarding.
+    baselineCustomerRule: db.prepare(
+      "INSERT OR IGNORE INTO customer_rule_runs (rule_id, customer_id, run_id, at) SELECT ?, id, NULL, ? FROM customers"
+    ),
+    pendingCustomerRules: db.prepare(
+      `SELECT r.id, r.template_id, r.assignee, r.assignee_kind, r.due_days,
+              c.id AS customer_id, c.name AS customer_name, c.central_id AS customer_central_id
+       FROM customer_rules r
+       JOIN customers c ON c.active = 1 AND c.created_at >= r.created_at
+       WHERE r.active = 1
+         AND NOT EXISTS (SELECT 1 FROM customer_rule_runs x WHERE x.rule_id = r.id AND x.customer_id = c.id)
+       ORDER BY c.id, r.id LIMIT 200`
+    ),
+    claimCustomerRule: db.prepare("INSERT OR IGNORE INTO customer_rule_runs (rule_id, customer_id, run_id, at) VALUES (?, ?, NULL, ?)"),
+    linkCustomerRuleRun: db.prepare("UPDATE customer_rule_runs SET run_id = ? WHERE rule_id = ? AND customer_id = ?"),
+    // Automatisch gestartete, noch offene Durchläufe eines Kunden (Zeitplan, neuer Kunde) — für die
+    // Kundenakte (summary) und „Heute“ (attention).
+    openAutoRunsForCustomer: db.prepare(
+      `SELECT r.id, r.title, r.status, r.source, r.due_at, r.created_at FROM runs r
+       WHERE r.customer_id = ? AND r.source IN ('schedule','new_customer') AND r.status IN ('offen','in_arbeit')
+       ORDER BY r.created_at DESC, r.id DESC`
+    ),
   };
 
   function rememberUser(req) {
@@ -1262,6 +1354,86 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     q.deleteRule.run(row.id);
     logEvent({ entity: "rule", entityId: row.id, action: "rule_deleted", actor: actorName(req), before: { category: row.category, templateId: row.template_id, active: !!row.active } });
+    res.json({ ok: true });
+  });
+
+  // --- Regel „Neuer Kunde → Vorlage“ (2026-09-29) ----------------------------------------------------
+  // Startet für jeden neuen Kunden automatisch einen Durchlauf (Job runCustomerRules unten). Recht
+  // „runbooks.automatik“ prüft die Regeltabelle (lib/permissions.js).
+  function customerRuleRow(r) {
+    const tpl = q.templateById.get(r.template_id);
+    return {
+      id: r.id,
+      templateId: r.template_id,
+      templateName: tpl ? tpl.name : null,
+      templateArchived: tpl ? !!tpl.archived : true,
+      assignee: r.assignee,
+      assigneeKind: r.assignee_kind,
+      dueDays: r.due_days,
+      active: !!r.active,
+      startedCount: r.started_count ?? null,
+      openCount: r.open_count ?? null,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+    };
+  }
+  const customerRuleSnapshot = (r) => ({ templateId: r.template_id, assignee: r.assignee, assigneeKind: r.assignee_kind, dueDays: r.due_days, active: !!r.active });
+
+  app.get("/api/customer-rules", (req, res) => {
+    res.json({ rules: q.allCustomerRules.all().map(customerRuleRow) });
+  });
+
+  app.post("/api/customer-rules", (req, res) => {
+    const v = validateCustomerRule(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const tpl = q.templateById.get(v.value.templateId);
+    if (!tpl) return res.status(400).json({ error: "Vorlage nicht gefunden" });
+    if (tpl.archived) return res.status(400).json({ error: "Archivierte Vorlage kann nicht gestartet werden" });
+    const by = rememberUser(req).name;
+    const now = Date.now();
+    const id = db.transaction(() => {
+      const info = q.insertCustomerRule.run(v.value.templateId, v.value.assignee, v.value.assigneeKind, v.value.dueDays, by, now);
+      q.baselineCustomerRule.run(info.lastInsertRowid, now);
+      return Number(info.lastInsertRowid);
+    })();
+    const row = q.customerRuleById.get(id);
+    logEvent({ entity: "customer_rule", entityId: id, action: "customer_rule_created", actor: by, after: customerRuleSnapshot(row) });
+    res.status(201).json(customerRuleRow(row));
+  });
+
+  app.patch("/api/customer-rules/:id", (req, res) => {
+    const row = q.customerRuleById.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = validateCustomerRule(req.body, { partial: true });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const next = {
+      template_id: v.value.templateId ?? row.template_id,
+      assignee: v.value.assignee ?? row.assignee,
+      assignee_kind: v.value.assigneeKind ?? row.assignee_kind,
+      due_days: v.value.dueDays ?? row.due_days,
+      active: v.value.active ?? row.active,
+    };
+    if (next.template_id !== row.template_id) {
+      const tpl = q.templateById.get(next.template_id);
+      if (!tpl) return res.status(400).json({ error: "Vorlage nicht gefunden" });
+      if (tpl.archived) return res.status(400).json({ error: "Archivierte Vorlage kann nicht gestartet werden" });
+    }
+    db.transaction(() => {
+      q.updateCustomerRule.run(next.template_id, next.assignee, next.assignee_kind, next.due_days, next.active, row.id);
+      // Wiedereinschalten: wer in der Pause dazukam, bekommt nichts nachgeliefert.
+      if (next.active && !row.active) q.baselineCustomerRule.run(row.id, Date.now());
+    })();
+    const after = q.customerRuleById.get(row.id);
+    const action = after.active !== row.active ? (after.active ? "customer_rule_enabled" : "customer_rule_disabled") : "customer_rule_updated";
+    logEvent({ entity: "customer_rule", entityId: row.id, action, actor: actorName(req), before: customerRuleSnapshot(row), after: customerRuleSnapshot(after) });
+    res.json(customerRuleRow(after));
+  });
+
+  app.delete("/api/customer-rules/:id", (req, res) => {
+    const row = q.customerRuleById.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    q.deleteCustomerRule.run(row.id);
+    logEvent({ entity: "customer_rule", entityId: row.id, action: "customer_rule_deleted", actor: actorName(req), before: customerRuleSnapshot(row) });
     res.json({ ok: true });
   });
 
@@ -1936,7 +2108,7 @@ function createApp() {
   // „Automatisierung“ — neueste zuerst.
   app.get("/api/audit-log", (req, res) => {
     // Recht „runbooks.protokoll“ prüft die Regeltabelle (lib/permissions.js).
-    const entities = ["template", "schedule", "rule"];
+    const entities = ["template", "schedule", "rule", "customer_rule"];
     const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
     const rows = db
       .prepare(`SELECT * FROM audit_log WHERE entity IN (${entities.map(() => "?").join(",")}) ORDER BY at DESC, id DESC LIMIT ?`)
@@ -2026,6 +2198,52 @@ function createApp() {
   }
   app.runDueSchedules = runDueSchedules;
 
+  // --- Regel „Neuer Kunde → Vorlage“: Job (2026-09-29) ---------------------------------------------
+  // Jeder Kunde, der nach dem Anlegen der Regel in runbooks auftaucht (Kundenstamm-Sync oder hier
+  // angelegt) und aktiv ist, bekommt EINMAL einen Durchlauf der Vorlage. Beanspruchen und Anlegen in
+  // einer Transaktion (wie beim Zeitplan): der Primärschlüssel in customer_rule_runs entscheidet,
+  // wer zuerst kommt — ein zweiter Lauf legt nichts doppelt an. Der Durchlauf bleibt beim Kunden
+  // sichtbar offen (Kundenakte über /summary, „Heute“ und Glocke über /attention), bis er erledigt
+  // ist; zusätzlich geht eine Mail an die Zuständigen (lib/notify.js).
+  // Eine Regel mit archivierter Vorlage wartet (nichts beansprucht) und die Oberfläche zeigt es.
+  const startCustomerRuleRun = db.transaction((rule, customer, template, now) => {
+    const claim = q.claimCustomerRule.run(rule.id, customer.id, now);
+    if (claim.changes === 0) return null;
+    const isGroup = rule.assignee_kind === "group";
+    const runId = createRun(
+      {
+        customerId: customer.id, title: `${template.name} – ${customer.name}`, subject: "", notes: "",
+        assignee: isGroup ? "" : rule.assignee, assigneeGroup: isGroup ? rule.assignee : "",
+        dueAt: now + rule.due_days * DAY_MS,
+      },
+      template, "Automatik: neuer Kunde", { source: "new_customer" }
+    );
+    q.linkCustomerRuleRun.run(runId, rule.id, customer.id);
+    return runId;
+  });
+
+  async function runCustomerRules(now = Date.now()) {
+    const started = [];
+    for (const row of q.pendingCustomerRules.all()) {
+      const template = q.templateById.get(row.template_id);
+      if (!template || template.archived) continue;
+      const runId = startCustomerRuleRun(row, { id: row.customer_id, name: row.customer_name }, template, now);
+      if (!runId) continue;
+      started.push({
+        runId, ruleId: row.id, templateName: template.name, customerName: row.customer_name,
+        customerCentralId: row.customer_central_id || null, assignee: row.assignee, assigneeKind: row.assignee_kind,
+      });
+    }
+    for (const s of started) {
+      await notifyAutoStart({
+        templateName: s.templateName, customerName: s.customerName, runId: s.runId, trigger: "new_customer",
+        runUrl: runUrl(s.runId, s.customerCentralId), assignee: s.assignee, assigneeKind: s.assigneeKind,
+      }).catch((err) => console.error("runbooks: Benachrichtigung fehlgeschlagen:", err.message));
+    }
+    return started;
+  }
+  app.runCustomerRules = runCustomerRules;
+
   // Erinnerungen (R7) und Rückkanal ins Ticket (R3) laufen im selben Hintergrund-Takt; beide sind
   // idempotent (run_reminders bzw. ticket_outbox) und werfen nie.
   const stackMail = require("./lib/stack-mail");
@@ -2068,8 +2286,11 @@ async function start() {
   }, SCHEDULE_CHECK_INTERVAL_MS).unref();
   // Rückkanal ins Ticket: ausstehende Meldungen jede Minute nachschieben (Wartezeit je Eintrag
   // steuert lib/ticket-feedback.js).
+  // Regel „Neuer Kunde → Vorlage“: jede Minute — ein neuer Kunde soll sein Onboarding bekommen,
+  // sobald der Kundenstamm-Sync ihn gebracht hat, nicht erst im 15-Minuten-Takt.
   setInterval(() => {
     app.flushTicketOutbox().catch((err) => console.error("runbooks: Rückkanal-Job fehlgeschlagen:", err.message));
+    app.runCustomerRules().catch((err) => console.error("runbooks: Neukunden-Regel fehlgeschlagen:", err.message));
   }, 60 * 1000).unref();
   // Im Container immer 3000; PORT nur für die lokale Prüfung neben anderen Apps.
   const PORT = Number(process.env.PORT) || 3000;
