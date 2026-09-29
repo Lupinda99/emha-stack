@@ -4703,8 +4703,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     <section class="card admin-sec" data-sec="reopen">
       <h2>Kundenantwort auf erledigte Tickets</h2>
       <p class="muted">Antwortet der Kunde per E-Mail, Statuslink oder Kundenportal, geht ein Ticket in „Wartet auf Kunde“ oder „Gelöst“ wieder auf „Offen“. Ein geschlossenes Ticket wird bis zu dieser Frist wieder geöffnet, danach entsteht ein verknüpfter Folgevorgang. 0 heißt: immer ein Folgevorgang.</p>
-      <form id="reopen-form" class="stack">
-        <div class="field-row reopen-row">${field(`<label for="reopen-days">Wiedereröffnen bis (Tage)</label>`, `<input id="reopen-days" type="number" min="0" max="365" step="1" required value="${Number.isInteger(cfg.reopenWindowDays) ? cfg.reopenWindowDays : 14}">`, `<span class="hint">Tage nach dem Schließen. Vorgabe: 14.</span>`)}</div>
+      <form id="reopen-form" class="stack form-grid" data-form-layout="off">
+        <div class="field-row">${field(`<label for="reopen-days">Wiedereröffnen bis (Tage)</label>`, `<input id="reopen-days" type="number" min="0" max="365" step="1" required value="${Number.isInteger(cfg.reopenWindowDays) ? cfg.reopenWindowDays : 14}">`, `<span class="hint">Tage nach dem Schließen. Vorgabe: 14.</span>`)}</div>
         <p class="field-error form-error" hidden></p>
         <div class="actions"><span class="autosave-status" id="reopen-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>

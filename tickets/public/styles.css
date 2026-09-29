@@ -679,7 +679,3 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
 
 /* Abwesenheit aus „Mein Konto" beim Zuweisen (Re-Audit S4). */
 .assign-absence { margin: var(--space-2) 0 0; font-size: var(--fs-sm); }
-
-/* Admin: „Wiedereröffnen bis“ in derselben Spaltenbreite wie die vier SLA-Felder darüber (.field-row
-   mit vier Prioritäten): Spalten nie schmaler als ein Viertel, also höchstens vier. */
-.reopen-row { grid-template-columns: repeat(auto-fill, minmax(max(var(--col-min, 220px), calc((100% - 3 * var(--space-4)) / 4)), 1fr)); }
