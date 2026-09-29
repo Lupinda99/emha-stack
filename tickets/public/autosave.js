@@ -140,3 +140,70 @@ function wireDraft(form, key, { collect, isEmpty, statusEl = null, delay = 600 }
     clear: () => { saver.cancel(); writeDraftValue(key, null); setAutosaveStatus(statusEl, "", ""); },
   };
 }
+
+// --- Bestehenden Datensatz im Dialog bearbeiten: jede Änderung speichert sich selbst -----------------
+// Für Dialoge, die einen vorhandenen Datensatz ändern (Material-Zeile, Termin, Gruppe, Kategorie …).
+// Statt „Speichern/Abbrechen" gibt es „Fertig" und die Statuszeile (.autosave-status im Dialog).
+// validate(): Fehlertext oder "" — ein ungültiger Zwischenstand wird NICHT gespeichert, der Fehler
+// steht im Dialog, die Änderung bleibt ausstehend. save(): schickt den aktuellen Stand (Fehler
+// werfen). afterClose(changed): nach dem Schließen, nur wenn etwas gespeichert wurde, aufgerufen.
+// „Fertig", Escape und Klick daneben speichern Ausstehendes und schließen; geht das nicht
+// (ungültig/Fehler), bleibt der Dialog offen.
+function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, afterClose = null, delay = 1000 }) {
+  const form = overlay.querySelector(formSelector);
+  const closeOverlay = overlay.remove.bind(overlay);
+  let changed = false;
+  let closing = false;
+  const saver = createAutosave({
+    statusEl: overlay.querySelector(".autosave-status"),
+    delay,
+    ready: () => {
+      const msg = validate();
+      showFormError(overlay, msg || "");
+      return !msg;
+    },
+    save: async () => {
+      try {
+        await save();
+        changed = true;
+      } catch (err) {
+        showFormError(overlay, err.message);
+        throw err;
+      }
+    },
+  });
+  form.addEventListener("input", () => saver.schedule());
+  form.addEventListener("change", () => saver.schedule());
+  const finish = async () => {
+    if (closing) return;
+    closing = true;
+    const ok = await saver.flush();
+    if (!ok) { closing = false; return; }
+    saver.dispose();
+    closeOverlay();
+    if (changed && afterClose) afterClose();
+  };
+  overlay.remove = () => { finish(); };
+  overlay.forceRemove = () => { saver.dispose(); closeOverlay(); };
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); finish(); });
+  return saver;
+}
+
+// Seitenformular (Einstellungen): dieselbe Mechanik ohne Dialog. Der Speichern-Knopf bleibt als
+// ausdrücklicher Weg (flush), die Statuszeile steht daneben.
+function wireAutosaveForm(form, { validate = () => "", save, statusEl = null, delay = 1200 }) {
+  const errorEl = () => form.querySelector(".form-error");
+  const showError = (msg) => { const el = errorEl(); if (el) { el.textContent = msg || ""; el.hidden = !msg; } };
+  const saver = createAutosave({
+    statusEl,
+    delay,
+    ready: () => { const msg = validate(); showError(msg || ""); return !msg; },
+    save: async () => {
+      try { await save(); } catch (err) { showError(err.message); throw err; }
+    },
+  });
+  form.addEventListener("input", () => saver.schedule());
+  form.addEventListener("change", () => saver.schedule());
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); saver.schedule(); saver.flush(); });
+  return saver;
+}

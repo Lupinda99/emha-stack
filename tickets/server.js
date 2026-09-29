@@ -1144,10 +1144,11 @@ function createApp(options = {}) {
       const merged = prev && merge(prev, payload);
       if (merged) {
         db.prepare("UPDATE ticket_events SET payload = ?, created_at = ? WHERE id = ?").run(JSON.stringify(merged), now, last.id);
-        return;
+        return true;
       }
     }
     addEvent(ticketId, actor, kind, payload, now);
+    return false;
   }
   // Feldänderungen {key: {from, to}} zusammenführen: der erste Vorher-Wert bleibt, der letzte
   // Nachher-Wert gewinnt. Nicht-Objekte (z. B. beschreibung: true) bleiben gesetzt.
@@ -4285,7 +4286,7 @@ function createApp(options = {}) {
   });
 
   // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
-  APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel, ticketUrl });
+  APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
   PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin: (req, res, next) => next() /* Recht „Einsatzprotokolle löschen" prüft lib/permissions.js */, brandName: BRAND_NAME, todayIso, branding, drawLogos });
   // --- Gespeicherte Ansichten (je Benutzer) und Textvorlagen (für alle) ----------------------------
@@ -4353,10 +4354,18 @@ function createApp(options = {}) {
       db.prepare(
         `UPDATE ticket_materials SET name = ?, article_no = ?, quantity = ?, unit = ?, unit_price_cents = ?, serial_no = ?, note = ?, used_on = ?, updated_at = ? WHERE id = ?`
       ).run(x.name, x.articleNo, x.quantity, x.unit, x.unitPriceCents, x.serialNo, x.note, x.usedOn || row.used_on, now, row.id);
-      addEvent(row.ticket_id, u.username, "material_changed", {
+      // Automatisch speichern (Kopf X-Autosave) schickt jede Änderung einzeln: mehrere
+      // Speichervorgänge derselben Zeile kurz hintereinander = ein Verlaufseintrag (der erste
+      // Vorher-Wert bleibt).
+      const materialEvent = {
+        material: row.id,
         name: row.name !== x.name ? { from: row.name, to: x.name } : undefined,
         quantity: row.quantity !== x.quantity ? { from: row.quantity, to: x.quantity } : undefined,
-      }, now);
+      };
+      if (req.header("X-Autosave") === "1") {
+        addMergedEvent(row.ticket_id, u.username, "material_changed", materialEvent, now,
+          (prev, next) => (prev.material === next.material ? { ...mergeFieldChanges(prev, next), material: next.material } : null));
+      } else addEvent(row.ticket_id, u.username, "material_changed", materialEvent, now);
       db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
     })();
     res.json({ ok: true });

@@ -168,7 +168,9 @@ async function openMaterialDialog({ ticketId, ticketLabel: label = "", entry = n
       </div>
       ${field(`<label for="matd-note">Notiz</label>`, `<textarea id="matd-note" rows="2" maxlength="2000">${escapeHtml(m.note || "")}</textarea>`)}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">${entry ? "Abbrechen" : "Verwerfen"}</button><button type="submit" class="btn btn-primary">${entry ? "Speichern" : "Hinzufügen"}</button></div>
+      ${entry
+        ? `<div class="actions"><span class="autosave-status" id="matd-status" role="status" aria-live="polite">Änderungen werden automatisch gespeichert.</span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>`
+        : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Verwerfen</button><button type="submit" class="btn btn-primary">Hinzufügen</button></div>`}
     </form>
   `);
   if (!entry) overlay.querySelector("#matd-name").focus();
@@ -196,25 +198,46 @@ async function openMaterialDialog({ ticketId, ticketLabel: label = "", entry = n
     }, 200);
   });
 
-  wireDialogForm(overlay, "#matd-form", async () => {
+  // Gemeinsam für Anlegen und automatisches Speichern: liest die Felder, prüft sie (ablehnend) und
+  // liefert entweder { error } oder { body }.
+  const readMaterial = () => {
     const name = overlay.querySelector("#matd-name").value.trim();
-    if (!name) { showFormError(overlay, "Bezeichnung erforderlich"); return; }
+    if (!name) return { error: "Bezeichnung erforderlich" };
     const quantity = parseGermanNumber(overlay.querySelector("#matd-qty").value);
-    if (quantity == null || quantity <= 0) { showFormError(overlay, "Menge muss größer als 0 sein"); return; }
+    if (quantity == null || quantity <= 0) return { error: "Menge muss größer als 0 sein" };
     const priceResult = parseEuroToCents(overlay.querySelector("#matd-price").value);
-    if (priceResult.error) { showFormError(overlay, priceResult.error); return; }
-    const body = {
-      name,
-      articleNo: overlay.querySelector("#matd-article").value.trim() || null,
-      quantity,
-      unit: overlay.querySelector("#matd-unit").value,
-      unitPriceCents: priceResult.value,
-      serialNo: overlay.querySelector("#matd-serial").value.trim() || null,
-      note: overlay.querySelector("#matd-note").value.trim() || null,
-      usedOn: overlay.querySelector("#matd-date").value || null,
+    if (priceResult.error) return { error: priceResult.error };
+    return {
+      body: {
+        name,
+        articleNo: overlay.querySelector("#matd-article").value.trim() || null,
+        quantity,
+        unit: overlay.querySelector("#matd-unit").value,
+        unitPriceCents: priceResult.value,
+        serialNo: overlay.querySelector("#matd-serial").value.trim() || null,
+        note: overlay.querySelector("#matd-note").value.trim() || null,
+        usedOn: overlay.querySelector("#matd-date").value || null,
+      },
     };
-    if (entry) await api(`/api/materials/${entry.id}`, { method: "PATCH", body });
-    else await api(`/api/tickets/${ticketId}/materials`, { method: "POST", body });
+  };
+
+  // Bestehendes Material: jede Änderung speichert sich selbst (Nutzerwunsch 2026-09-29, autosave.js).
+  // Ungültige Zwischenstände (leere Bezeichnung, Menge 0, Preis „1,") werden nicht geschickt.
+  if (entry) {
+    wireAutosaveDialog(overlay, "#matd-form", {
+      validate: () => readMaterial().error || "",
+      save: async () => {
+        await api(`/api/materials/${entry.id}`, { method: "PATCH", body: readMaterial().body, headers: { "X-Autosave": "1" } });
+      },
+      afterClose: () => { if (onSaved) onSaved(); },
+    });
+    return;
+  }
+
+  wireDialogForm(overlay, "#matd-form", async () => {
+    const r = readMaterial();
+    if (r.error) { showFormError(overlay, r.error); return; }
+    await api(`/api/tickets/${ticketId}/materials`, { method: "POST", body: r.body });
     overlay.remove();
     if (onSaved) onSaved();
   });

@@ -242,9 +242,9 @@ function listOf(v) {
 }
 
 // --- Routen ----------------------------------------------------------------------------------------
-// deps: { db, authUser, addEvent, userDisplayNames, ticketLabel }
+// deps: { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl }
 function registerAppointmentRoutes(app, deps) {
-  const { db, authUser, addEvent, userDisplayNames, ticketLabel, ticketUrl } = deps;
+  const { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl } = deps;
   const getTicket = db.prepare("SELECT * FROM tickets WHERE id = ?");
   const getAppointment = db.prepare("SELECT a.*, tm.name AS team_name FROM ticket_appointments a LEFT JOIN teams tm ON tm.id = a.team_id WHERE a.id = ?");
   const touchTicket = db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?");
@@ -355,9 +355,19 @@ function registerAppointmentRoutes(app, deps) {
       const before = { startsAt: row.starts_at, endsAt: row.ends_at, status: row.status, username: row.username || null, userName: row.username ? names.get(row.username) || row.username : null };
       const payload = eventPayload(a, names);
       payload.from = before;
-      addEvent(ticket.id, u.username, "appointment_changed", payload, now);
+      payload.termin = row.id;
+      // Automatisch speichern (public/autosave.js): mehrere Änderungen desselben Termins kurz
+      // hintereinander ergeben EINEN Verlaufseintrag — der erste Vorher-Stand bleibt, der letzte
+      // Nachher-Stand gewinnt — und keine zweite Glocke für Verschieben/Umplanen.
+      // Nur wenn die Oberfläche es ausdrücklich meldet (Kopf X-Autosave); Ziehen im Kalender und
+      // Statusknöpfe bleiben einzelne Einträge mit eigener Benachrichtigung.
+      const merged = req.header("X-Autosave") === "1"
+        ? addMergedEvent(ticket.id, u.username, "appointment_changed", payload, now,
+          (prev, next) => (prev.termin === next.termin ? { ...next, from: prev.from } : null))
+        : (addEvent(ticket.id, u.username, "appointment_changed", payload, now), false);
       touchTicket.run(now, ticket.id);
       if (a.status === "abgesagt" && row.status !== "abgesagt") notifyFormerTechnician(ticket, row, u, "abgesagt", now);
+      else if (merged) { /* Techniker wurde für diese Bearbeitung schon benachrichtigt */ }
       else if (reassigned) {
         notifyFormerTechnician(ticket, row, u, `an ${a.username ? names.get(a.username) || a.username : "eine Gruppe"} übergeben`, now);
         notifyTechnician(ticket, a, u, "geplant", now);

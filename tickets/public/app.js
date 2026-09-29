@@ -73,7 +73,8 @@ function fmtBytes(bytes) {
 async function api(path, opts) {
   const res = await fetch(path, {
     method: opts?.method || "GET",
-    headers: opts?.body ? { "content-type": "application/json" } : undefined,
+    // opts.headers: z. B. { "X-Autosave": "1" } — der Server fasst Verlaufseinträge nur dann zusammen.
+    headers: opts?.body || opts?.headers ? { ...(opts?.body ? { "content-type": "application/json" } : {}), ...(opts?.headers || {}) } : undefined,
     body: opts?.body ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -450,6 +451,16 @@ function confirmCloseDialog({ title, primaryLabel, totalMinutes, activityCount, 
 function showFormError(overlay, message) {
   const el = overlay.querySelector(".form-error");
   if (el) { el.textContent = message; el.hidden = !message; }
+}
+
+// Native Feldprüfung (required, min, max, step) als Fehlertext für das automatische Speichern:
+// "" = gültig. Ungültige Zwischenstände werden so nie an den Server geschickt.
+function formValidityMessage(form) {
+  if (form.checkValidity()) return "";
+  const bad = form.querySelector(":invalid");
+  const label = bad && bad.id ? form.querySelector(`label[for="${bad.id}"]`) : null;
+  const name = label ? label.textContent.replace("*", "").trim() : "";
+  return `${name ? `${name}: ` : ""}${(bad && bad.validationMessage) || "Eingabe ungültig."}`;
 }
 
 // Jeder Dialog verdrahtet dasselbe: „Abbrechen" schließt, Absenden ruft `onSubmit`. Ein Fehler
@@ -4549,7 +4560,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
         <fieldset class="field-group"><legend>Reaktionszeit in Stunden</legend>${slaInputs("sla-resp", cfg.slaDefaults.response)}</fieldset>
         <fieldset class="field-group"><legend>Lösungszeit in Stunden</legend>${slaInputs("sla-res", cfg.slaDefaults.resolve)}</fieldset>
         <p class="field-error form-error" hidden></p>
-        <div class="actions" style="justify-content:flex-start;"><button type="submit" class="btn btn-primary">Speichern</button></div>
+        <div class="actions" style="justify-content:flex-start;"><span class="autosave-status" id="sla-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>
     </section>
 
@@ -4570,7 +4581,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <form id="sig-form" class="stack">
         ${field(`<label for="sig-text">Signatur</label>`, `<textarea id="sig-text" rows="4" maxlength="1000" placeholder="Beispiel IT · Service Desk · 0731 000000">${escapeHtml(cfg.signature || "")}</textarea>`, `<span class="hint">Höchstens 1000 Zeichen. Platzhalter: <code>{{techniker.name}}</code>, <code>{{techniker.email}}</code>, <code>{{techniker.telefon}}</code>, <code>{{techniker.mobil}}</code> — gefüllt mit der antwortenden bzw. zuständigen Person; Telefon/Mobil nur, wenn sie es in „Mein Profil“ freigegeben hat. Eine Zeile, deren Platzhalter alle leer bleiben, fällt weg.</span>`)}
         <p class="field-error form-error" hidden></p>
-        <div class="actions" style="justify-content:flex-start;"><button type="submit" class="btn btn-primary">Speichern</button></div>
+        <div class="actions" style="justify-content:flex-start;"><span class="autosave-status" id="sig-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>
     </section>
 
@@ -4580,7 +4591,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <form id="reopen-form" class="stack">
         ${field(`<label for="reopen-days">Wiedereröffnen bis (Tage nach dem Schließen)</label>`, `<input id="reopen-days" type="number" min="0" max="365" step="1" required value="${Number.isInteger(cfg.reopenWindowDays) ? cfg.reopenWindowDays : 14}">`, `<span class="hint">Vorgabe: 14 Tage.</span>`)}
         <p class="field-error form-error" hidden></p>
-        <div class="actions"><button type="submit" class="btn btn-primary">Speichern</button></div>
+        <div class="actions"><span class="autosave-status" id="reopen-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>
     </section>
 
@@ -4674,25 +4685,26 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
   }));
 
   const slaForm = view.querySelector("#sla-form");
-  slaForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const read = (prefix) => Object.fromEntries(prios.map((p) => [p, document.getElementById(`${prefix}-${p}`).value]));
-    try {
+  // Einstellungen speichern sich selbst (Nutzerwunsch 2026-09-29, public/autosave.js); „Speichern"
+  // bleibt als ausdrücklicher Weg. Kein render() im Speichern: das wartet selbst auf diesen Weg.
+  wireAutosaveForm(slaForm, {
+    statusEl: view.querySelector("#sla-status"),
+    validate: () => formValidityMessage(slaForm),
+    save: async () => {
+      const read = (prefix) => Object.fromEntries(prios.map((p) => [p, document.getElementById(`${prefix}-${p}`).value]));
       await api("/api/settings/sla", { method: "PUT", body: { response: read("sla-resp"), resolve: read("sla-res") } });
       const mt = await api("/api/meta");
       meta = { ...meta, ...mt };
-      flash("SLA-Standardwerte gespeichert. Sie gelten ab sofort für neue Tickets.");
-      render();
-    } catch (err) { showFormError(slaForm, err.message); }
+    },
   });
 
   const reopenForm = view.querySelector("#reopen-form");
-  reopenForm?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try {
-      const r = await api("/api/settings/reopen-window", { method: "PUT", body: { days: Number(document.getElementById("reopen-days").value) } });
-      flash(`Gespeichert: geschlossene Tickets öffnen sich bis ${r.reopenWindowDays} Tage nach dem Schließen wieder.`);
-    } catch (err) { showFormError(reopenForm, err.message); }
+  if (reopenForm) wireAutosaveForm(reopenForm, {
+    statusEl: view.querySelector("#reopen-status"),
+    validate: () => formValidityMessage(reopenForm),
+    save: async () => {
+      await api("/api/settings/reopen-window", { method: "PUT", body: { days: Number(document.getElementById("reopen-days").value) } });
+    },
   });
 
   wireAlertSettings(view);
@@ -4710,13 +4722,12 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
   });
 
   const sigForm = view.querySelector("#sig-form");
-  sigForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try {
+  wireAutosaveForm(sigForm, {
+    statusEl: view.querySelector("#sig-status"),
+    validate: () => formValidityMessage(sigForm),
+    save: async () => {
       await api("/api/settings/signature", { method: "PUT", body: { signature: document.getElementById("sig-text").value } });
-      flash("Signatur gespeichert.");
-      render();
-    } catch (err) { showFormError(sigForm, err.message); }
+    },
   });
   // Die Seiten aus dem Mehr-Menü zeigen je nur ihre Abschnitte (Kategorien/Tags/Vorlagen,
   // Automationen, Wartungspläne, E-Mail, Einstellungen). Gebaut und verdrahtet wird alles wie
@@ -4751,16 +4762,18 @@ function alertSettingsHtml(a) {
         <label class="switch-line"><input type="checkbox" role="switch" id="al-portal" ${a.portalVisible ? "checked" : ""}> Alarm-Tickets im Kundenportal zeigen</label>
         <p class="hint">Vorgabe: aus — Alarm-Tickets (auch Sammeltickets) entstehen im Portal verborgen; einzeln freigeben geht in der Ticketakte.</p>
         <p class="field-error form-error" hidden></p>
-        <div class="actions"><button type="submit" class="btn btn-primary">Speichern</button></div>
+        <div class="actions"><span class="autosave-status" id="alerts-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>
     </section>`;
 }
 function wireAlertSettings(root) {
   const form = root.querySelector("#alerts-form");
-  form?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const priorities = Object.fromEntries(ALERT_SEVERITIES.map(([sev]) => [sev, document.getElementById(`al-prio-${sev}`).value]));
-    try {
+  if (!form) return;
+  wireAutosaveForm(form, {
+    statusEl: root.querySelector("#alerts-status"),
+    validate: () => formValidityMessage(form),
+    save: async () => {
+      const priorities = Object.fromEntries(ALERT_SEVERITIES.map(([sev]) => [sev, document.getElementById(`al-prio-${sev}`).value]));
       await api("/api/settings/alerts", { method: "PUT", body: {
         priorities,
         autoResolve: document.getElementById("al-auto-resolve").checked,
@@ -4769,8 +4782,7 @@ function wireAlertSettings(root) {
         stormLimit: Number(document.getElementById("al-storm-limit").value),
         stormWindowMin: Number(document.getElementById("al-storm-window").value),
       } });
-      flash("Alarm-Einstellungen gespeichert. Sie gelten ab dem nächsten Alarm.");
-    } catch (err) { showFormError(form, err.message); }
+    },
   });
 }
 
@@ -4828,12 +4840,16 @@ async function mountTeamsAdmin(afterEl) {
         ${field(`<label for="te-sort">Reihenfolge</label>`, `<input id="te-sort" type="number" min="0" step="10" value="${escapeHtml(String(g.sortOrder))}">`)}
         <label class="check-line"><input type="checkbox" id="te-active" ${g.active ? "checked" : ""}> Aktiv (steht zur Auswahl)</label>
         <p class="field-error form-error" hidden></p>
-        <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
+        <div class="actions"><span class="autosave-status" id="te-status" role="status" aria-live="polite"></span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>
       </form>`);
-    wireDialogForm(overlay, "#team-edit-form", async () => {
-      await api(`/api/teams/${g.id}`, { method: "PUT", body: { name: overlay.querySelector("#te-name").value, sortOrder: overlay.querySelector("#te-sort").value, active: overlay.querySelector("#te-active").checked } });
-      overlay.remove();
-      render();
+    // Bestehende Gruppe: automatisch speichern (public/autosave.js); geschlossen wird mit „Fertig".
+    wireAutosaveDialog(overlay, "#team-edit-form", {
+      validate: () => formValidityMessage(overlay.querySelector("#team-edit-form")),
+      save: async () => {
+        await api(`/api/teams/${g.id}`, { method: "PUT", body: { name: overlay.querySelector("#te-name").value, sortOrder: overlay.querySelector("#te-sort").value, active: overlay.querySelector("#te-active").checked } });
+        teamsCache = [];
+      },
+      afterClose: () => render(),
     });
   }));
   sec.querySelectorAll(".team-del").forEach((b) => b.addEventListener("click", async () => {
@@ -4854,13 +4870,14 @@ async function mountTeamsAdmin(afterEl) {
       <form id="team-members-form" class="stack">
         <div class="prot-pick">${choices.length ? choices.map((c) => `<label class="check"><input type="checkbox" value="${escapeHtml(c.username)}" ${c.checked ? "checked" : ""}> ${escapeHtml(c.label)}</label>`).join("") : '<p class="muted">Noch niemand in der Nutzerliste.</p>'}</div>
         <p class="field-error form-error" hidden></p>
-        <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
+        <div class="actions"><span class="autosave-status" id="tm-status" role="status" aria-live="polite"></span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>
       </form>`);
-    wireDialogForm(overlay, "#team-members-form", async () => {
-      const members = [...overlay.querySelectorAll('#team-members-form input[type="checkbox"]:checked')].map((c) => c.value);
-      await api(`/api/teams/${g.id}/members`, { method: "PUT", body: { members } });
-      overlay.remove();
-      render();
+    wireAutosaveDialog(overlay, "#team-members-form", {
+      save: async () => {
+        const members = [...overlay.querySelectorAll('#team-members-form input[type="checkbox"]:checked')].map((c) => c.value);
+        await api(`/api/teams/${g.id}/members`, { method: "PUT", body: { members } });
+      },
+      afterClose: () => render(),
     });
   }));
 }
@@ -4876,13 +4893,15 @@ function openCategoryDialog(data) {
       <label class="check-line"><input type="checkbox" id="ce-active" ${data.active === "1" ? "checked" : ""}> Aktiv (steht zur Auswahl)</label>
       <label class="check-line"><input type="checkbox" id="ce-portal" ${data.portal === "1" ? "checked" : ""}> Im Kundenportal wählbar</label>
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
+      <div class="actions"><span class="autosave-status" id="ce-status" role="status" aria-live="polite"></span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>
     </form>
   `);
-  wireDialogForm(overlay, "#cat-edit-form", async () => {
-    await api(`/api/categories/${data.id}`, { method: "PUT", body: { name: overlay.querySelector("#ce-name").value, sortOrder: overlay.querySelector("#ce-sort").value, active: overlay.querySelector("#ce-active").checked, portalVisible: overlay.querySelector("#ce-portal").checked } });
-    overlay.remove();
-    render();
+  wireAutosaveDialog(overlay, "#cat-edit-form", {
+    validate: () => formValidityMessage(overlay.querySelector("#cat-edit-form")),
+    save: async () => {
+      await api(`/api/categories/${data.id}`, { method: "PUT", body: { name: overlay.querySelector("#ce-name").value, sortOrder: overlay.querySelector("#ce-sort").value, active: overlay.querySelector("#ce-active").checked, portalVisible: overlay.querySelector("#ce-portal").checked } });
+    },
+    afterClose: () => render(),
   });
 }
 
@@ -4893,13 +4912,15 @@ function openTagDialog(data) {
       ${field(`<label for="te-name">Name <span aria-hidden="true">*</span></label>`, `<input id="te-name" required maxlength="40" value="${escapeHtml(data.name)}">`)}
       ${field(`<label for="te-color">Farbe</label>`, `<select id="te-color">${meta.tagColors.map((c) => `<option value="${c}" ${data.color === c ? "selected" : ""}>${TAG_COLOR_LABELS[c] || c}</option>`).join("")}</select>`, `<span class="hint">Feste Palette; der Name steht in jeder Anzeige dabei.</span>`)}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
+      <div class="actions"><span class="autosave-status" id="tg-status" role="status" aria-live="polite"></span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>
     </form>
   `);
-  wireDialogForm(overlay, "#tag-edit-form", async () => {
-    await api(`/api/tags/${data.id}`, { method: "PUT", body: { name: overlay.querySelector("#te-name").value, color: overlay.querySelector("#te-color").value } });
-    overlay.remove();
-    render();
+  wireAutosaveDialog(overlay, "#tag-edit-form", {
+    validate: () => formValidityMessage(overlay.querySelector("#tag-edit-form")),
+    save: async () => {
+      await api(`/api/tags/${data.id}`, { method: "PUT", body: { name: overlay.querySelector("#te-name").value, color: overlay.querySelector("#te-color").value } });
+    },
+    afterClose: () => render(),
   });
 }
 
@@ -4918,10 +4939,12 @@ function openTemplateDialog(existing) {
       ${tagsCache.length ? `<fieldset class="field-group"><legend>Tags</legend><div class="chips">${tagsCache.map((x) => `<label class="check-line"><input type="checkbox" class="tp-tag" value="${x.id}" ${t.tagIds.includes(x.id) ? "checked" : ""}> ${escapeHtml(x.name)}</label>`).join("")}</div></fieldset>` : ""}
       ${field(`<label for="tp-check">Checkliste</label>`, `<textarea id="tp-check" rows="5" placeholder="Ein Punkt je Zeile">${escapeHtml((t.checklist || []).join("\n"))}</textarea>`, `<span class="hint">Ein Punkt je Zeile, höchstens ${meta.limits.checklistItems}.</span>`)}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Vorlage anlegen"}</button></div>
+      ${existing
+        ? `<div class="actions"><span class="autosave-status" id="tp-status" role="status" aria-live="polite"></span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>`
+        : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Vorlage anlegen</button></div>`}
     </form>
   `);
-  wireDialogForm(overlay, "#tpl-form", async () => {
+  const readTemplate = () => {
     const body = {
       name: overlay.querySelector("#tp-name").value,
       title: overlay.querySelector("#tp-title").value,
@@ -4931,7 +4954,19 @@ function openTemplateDialog(existing) {
       tagIds: [...overlay.querySelectorAll(".tp-tag")].filter((c) => c.checked).map((c) => Number(c.value)),
       checklist: overlay.querySelector("#tp-check").value.split("\n").map((s) => s.trim()).filter(Boolean),
     };
-    await saveRecord("/api/templates", existing, body);
+    return body;
+  };
+  // Bestehende Vorlage: automatisch speichern; eine neue wird erst mit „Vorlage anlegen" erzeugt.
+  if (existing) {
+    wireAutosaveDialog(overlay, "#tpl-form", {
+      validate: () => formValidityMessage(overlay.querySelector("#tpl-form")),
+      save: async () => { await saveRecord("/api/templates", existing, readTemplate()); },
+      afterClose: () => render(),
+    });
+    return;
+  }
+  wireDialogForm(overlay, "#tpl-form", async () => {
+    await saveRecord("/api/templates", existing, readTemplate());
     overlay.remove();
     render();
   });
