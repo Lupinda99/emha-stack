@@ -111,3 +111,13 @@ test("Abgesagte und erledigte Termine werden nicht noch einmal angefasst", async
   assert.equal(after1, before, "der schon erledigte Termin erzeugt keinen zweiten Eintrag");
   assert.equal(statusOf(ids[0]), "erledigt");
 });
+
+test("Absage-Benachrichtigungen gehen erst nach dem Commit raus (Quelltext-Vertrag)", () => {
+  const server = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  const appt = fs.readFileSync(path.join(__dirname, "..", "lib", "appointments.js"), "utf8");
+  const fn = appt.slice(appt.indexOf("function cancelFutureOnClose"), appt.indexOf('app.delete("/api/appointments/:id"'));
+  assert.doesNotMatch(fn.split("return () =>")[0], /notifyFormerTechnician\(/, "nicht innerhalb der Schleife senden");
+  assert.match(fn, /return \(\) => \{ for \(const r of rows\) notifyFormerTechnician/);
+  assert.match(server, /sendAppointmentNotices = apptApi\.cancelFutureOnClose/);
+  assert.ok(server.indexOf("sendAppointmentNotices();") > server.indexOf("sendAppointmentNotices = apptApi"), "Aufruf nach der Transaktion");
+});

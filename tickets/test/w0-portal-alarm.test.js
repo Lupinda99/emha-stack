@@ -105,3 +105,20 @@ test("Normale Tickets bleiben unverändert (nur die Quelle monitoring wird umfor
   const detail = (await call("GET", `/api/internal/portal/tickets/${item.ref}`, { headers: PORTAL })).data;
   assert.equal(detail.description, "Seit heute früh");
 });
+
+test("Portalsuche findet Alarm-Tickets nur über den angezeigten Titel, nicht über den rohen Alarmtext", async () => {
+  const t = (await alert({
+    source: "doku-rmm", externalId: "check:9:device:77", customerCentralId: "cent-portal", severity: "error",
+    title: "Geheimer Prüfname Xylophon", deviceRef: { deviceId: "77", customerCentralId: "cent-portal", name: "SRV-ARCHIV", key: "g77", source: "general" },
+  })).data.ticket.id;
+  await share(t);
+  const search = async (q) => (await call("GET", `/api/internal/portal/tickets?state=offen&q=${encodeURIComponent(q)}`, { headers: PORTAL })).data.tickets;
+  assert.equal((await search("Xylophon")).length, 0, "roher Alarmtitel ist nicht suchbar");
+  assert.equal((await search("SRV-ARCHIV")).length, 1, "angezeigter Titel enthält den Gerätenamen");
+  assert.equal((await search("IT-Überwachung")).filter((x) => x.title.includes("SRV-ARCHIV")).length, 1);
+  // Vom Techniker geänderter Titel wird gefunden, der alte Alarmtext nicht.
+  const cid = db.prepare("SELECT customer_id FROM tickets WHERE id = ?").get(t).customer_id;
+  await call("PUT", `/api/tickets/${t}`, { body: { customerId: cid, title: "Archivserver wird gewartet" } });
+  assert.equal((await search("Archivserver")).length, 1);
+  assert.equal((await search("Xylophon")).length, 0);
+});

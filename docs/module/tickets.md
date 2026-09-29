@@ -819,7 +819,7 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
 - **Auto-Lösen:** Einstellung, Vorgabe aus. An: das Ticket geht auf „Gelöst“, sobald alle seine
   Alarme erholt sind (`resolved-ticket`, Verlauf „Alarm erholt“).
 - **Rückkanal nach doku** (Re-Audit R1, N9): Einstellung `resolveSourceOnClose` („RMM-Alarm
-  auflösen, wenn das Ticket gelöst oder geschlossen wird“, Vorgabe aus). An: setzt ein Mensch ein
+  auflösen, wenn das Ticket gelöst oder geschlossen wird“, Vorgabe seit W0 (2026-09-30) AN; eine früher ausdrücklich gespeicherte Einstellung `false` bleibt unangetastet, nur der Default hat sich geändert — bestehende Installationen prüfen). An: setzt ein Mensch ein
   Alarm-Ticket (`source = monitoring`) auf gelöst/geschlossen, schickt `setStatus` nach dem Commit
   die aktiven, nicht erholten `doku-rmm`-Alarme des Tickets (höchstens 50) an
   `POST <DOKU_URL>/api/internal/rmm/alert-ticket-closed` (Geheimnis `TICKETS_ALERTS_SECRET`,
