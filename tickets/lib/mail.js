@@ -94,6 +94,10 @@ let transportFactory = (cfg) => nodemailer.createTransport(cfg);
 function setTransportFactory(fn) {
   transportFactory = fn || ((cfg) => nodemailer.createTransport(cfg));
 }
+// Für „Verbindung prüfen" (lib/mailboxes.js): derselbe austauschbare Transport wie beim Versand.
+function createTransport(cfg) {
+  return transportFactory(cfg);
+}
 
 function brandName() {
   return process.env.BRAND_NAME || process.env.DOMAIN || "localhost";
@@ -174,7 +178,22 @@ function toCentralMessage(message) {
 // Best-effort: ein Zustellfehler wird protokolliert, aber nie zum Anfragefehler — die
 // Ticketaktion selbst ist da schon gespeichert. Liefert {messageId} bzw. das nodemailer-Ergebnis
 // oder null.
-async function sendMail(message, context) {
+//
+// `mailbox` (lib/mailboxes.js outboundFor()): das Postfach, über das das Ticket einging. Hat es einen
+// eigenen SMTP-Zugang, geht die Mail von seiner Adresse raus; sonst über den allgemeinen Weg mit
+// der Postfach-Adresse als Antwortadresse (Reply-To), damit die Antwort des Kunden dort ankommt.
+async function sendMail(message, context, { mailbox = null } = {}) {
+  if (mailbox && mailbox.smtp) {
+    try {
+      const transporter = transportFactory(mailbox.smtp);
+      const info = await transporter.sendMail({ from: { name: mailbox.name || "", address: mailbox.address }, ...message });
+      return info || {};
+    } catch (err) {
+      console.error(`tickets: E-Mail-Versand (${context}) über das Postfach „${mailbox.name}“ fehlgeschlagen:`, err.message);
+      return null;
+    }
+  }
+  if (mailbox && mailbox.address && !message.replyTo) message = { ...message, replyTo: mailbox.address };
   const cfg = smtpConfig();
   if (cfg) {
     try {
@@ -197,11 +216,20 @@ async function sendMail(message, context) {
   return { messageId: r.messageId };
 }
 
+// Automatische Mails tragen die Kennzeichnung, an der andere Systeme (und unser eigener Eingang)
+// Auto-Antworten erkennen — so entsteht keine Mail-Schleife (RFC 3834). Der zentrale Konnektor
+// kennt keine freien Kopfzeilen; dort schützt der Eingang über Absenderadresse und Betreff.
+const AUTO_HEADERS = { "Auto-Submitted": "auto-generated", "X-Auto-Response-Suppress": "All" };
+
+function canSend(mailbox) {
+  return emailAvailable() || !!(mailbox && mailbox.smtp);
+}
+
 async function notify(kind, ticket, options = {}) {
-  if (!emailAvailable() || !ticket || !ticket.reporter_email) return false;
+  if (!canSend(options.mailbox) || !ticket || !ticket.reporter_email) return false;
   const msg = buildMessage(kind, ticket, options);
   if (!msg) return false;
-  const info = await sendMail({ to: ticket.reporter_email, subject: msg.subject, text: withSignature(msg.text, options.signature) }, `${kind} an Melder von ${ticketLabel(ticket.number)}`);
+  const info = await sendMail({ to: ticket.reporter_email, subject: msg.subject, text: withSignature(msg.text, options.signature), headers: AUTO_HEADERS }, `${kind} an Melder von ${ticketLabel(ticket.number)}`, { mailbox: options.mailbox || null });
   return info ? { messageId: info.messageId || null } : false;
 }
 
@@ -214,8 +242,8 @@ async function notify(kind, ticket, options = {}) {
 // -- bei einem Melder mit Portalzugang der Kundenportal-Link statt des öffentlichen Statuslinks.
 // Damit trägt die klassische Antwortmail den Link selbst, und der separate Portal-Hinweis
 // (notifyPortalContactOfReply() in server.js) entfällt für genau diesen Fall.
-async function sendReply({ ticket, body, signature, attachments = [], inReplyTo = null, references = [], replyTo = null, statusUrl = null }) {
-  if (!emailAvailable() || !ticket || !ticket.reporter_email) return false;
+async function sendReply({ ticket, body, signature, attachments = [], inReplyTo = null, references = [], replyTo = null, statusUrl = null, mailbox = null }) {
+  if (!canSend(mailbox) || !ticket || !ticket.reporter_email) return false;
   const message = {
     to: ticket.reporter_email,
     subject: replySubject(ticket),
@@ -225,7 +253,7 @@ async function sendReply({ ticket, body, signature, attachments = [], inReplyTo 
   if (replyTo) message.replyTo = replyTo;
   if (inReplyTo) message.inReplyTo = inReplyTo;
   if (references.length) message.references = references;
-  const info = await sendMail(message, `Antwort zu ${ticketLabel(ticket.number)}`);
+  const info = await sendMail(message, `Antwort zu ${ticketLabel(ticket.number)}`, { mailbox });
   return info ? { messageId: info.messageId || null } : false;
 }
 
@@ -252,6 +280,6 @@ async function sendStaffNotice({ to, ticket, text, url }) {
 
 module.exports = {
   emailAvailable, envSmtpAvailable, mailRoute, fromAddress, notify, buildMessage, ticketLabel, replySubject,
-  withSignature, sendReply, sendStaffNotice, staffNoticeMessage, sendMail, setTransportFactory, smtpConfig,
+  withSignature, sendReply, sendStaffNotice, staffNoticeMessage, sendMail, setTransportFactory, createTransport, smtpConfig,
   brandName, refreshCentralStatus, setCentralStatus, centralStatus, startCentralStatusPolling, toCentralMessage,
 };

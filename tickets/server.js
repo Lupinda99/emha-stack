@@ -31,12 +31,16 @@ const { rateLimiter } = require("./lib/ratelimit");
 const { computeDueDates, slaBaseOf, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours } = require("./lib/sla");
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
 const V = require("./lib/validate");
-const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddress, mailRoute, envSmtpAvailable, startCentralStatusPolling } = require("./lib/mail");
+const mailModule = require("./lib/mail");
+const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddress, mailRoute, envSmtpAvailable, startCentralStatusPolling, refreshCentralStatus, centralStatus } = require("./lib/mail");
 const { leistungsnachweis, toCsv, validateRange, materialCents } = require("./lib/report");
 const settings = require("./lib/settings");
 const A = require("./lib/attachments");
 const { lookupCustomerByEmail, GENERIC_DOMAINS } = require("./lib/customer-lookup");
 const inbound = require("./lib/mail-inbound");
+const MB = require("./lib/mailboxes");
+const mailboxPoll = require("./lib/mailbox-poll");
+const mailboxSecrets = require("./lib/mailbox-secrets");
 const N = require("./lib/notify");
 const R = require("./lib/reports");
 const recurring = require("./lib/recurring");
@@ -864,12 +868,20 @@ function createApp(options = {}) {
   // Name/E-Mail aus users_seen, Telefon/Mobil aus profile (nur mit Freigabe des Technikers).
   // Ohne Platzhalter im Text wird profile gar nicht gefragt.
   const profileClient = options.profileClient || createProfileClient();
-  async function signatureFor(username) {
-    const template = settings.signature(db);
+  // `mailbox` (mailboxCtx): trägt das Postfach eine eigene Signatur, ersetzt sie die allgemeine.
+  async function signatureFor(username, mailbox = null) {
+    const template = (mailbox && mailbox.signature) || settings.signature(db);
     if (!/\{\{\s*techniker\./.test(template)) return template;
     const seen = username ? db.prepare("SELECT name, email FROM users_seen WHERE username = ?").get(username) : null;
     const phones = await profileClient.phones(username);
     return renderSignature(template, { name: (seen && seen.name) || "", email: (seen && seen.email) || "", ...phones });
+  }
+
+  // Postfach, über das ein Ticket einging (Antworten gehen von dort raus, mit dessen Signatur), oder
+  // null: dann gilt der allgemeine Versandweg. Ein deaktiviertes Postfach zählt nicht.
+  function mailboxCtx(ticket) {
+    if (!ticket || !ticket.mailbox_id) return null;
+    return MB.outboundFor(MB.get(db, ticket.mailbox_id));
   }
 
   function customerRow(row) {
@@ -2514,6 +2526,136 @@ function createApp(options = {}) {
     res.json({ ok: true, reopenWindowDays: settings.reopenWindowDays(db) });
   });
 
+  // --- Postfächer und Routing (lib/mailboxes.js) -----------------------------------------------------
+  // Unter /api/settings: dieselbe Berechtigung wie der übrige E-Mail-Eingang (einstellungen.verwalten,
+  // lib/permissions.js). Zugangsdaten gehen nie zurück an den Browser, nur „Passwort gesetzt".
+  // `app.mailboxDeps` lassen Tests den IMAP-/SMTP-Client austauschen (kein echtes Postfach).
+  const mailboxDeps = {};
+  app.mailboxDeps = mailboxDeps;
+
+  // Regelwirkung gegen den Bestand prüfen: eine Regel, die auf einen inzwischen gelöschten Kunden,
+  // eine deaktivierte Gruppe oder Kategorie zeigt, darf ein Ticket nie zum Scheitern bringen — die
+  // betroffene Vorgabe entfällt dann still, das Ticket entsteht mit den übrigen.
+  function sanitizeRoute(route) {
+    const out = { ...route };
+    if (out.customerId && !VIS.isActiveCustomerId(db, out.customerId)) out.customerId = null;
+    if (out.teamId && !db.prepare("SELECT 1 FROM teams WHERE id = ? AND active = 1").get(out.teamId)) out.teamId = null;
+    if (out.category && !db.prepare("SELECT 1 FROM categories WHERE name = ? AND active = 1").get(out.category)) out.category = null;
+    if (out.priority && !MB.PRIORITIES.includes(out.priority)) out.priority = null;
+    return out;
+  }
+
+  function mailboxesPayload() {
+    const central = centralStatus();
+    return {
+      mailboxes: MB.list(db).map((r) => MB.rowToPublic(db, r)),
+      rules: MB.listRules(db).map((r) => MB.ruleToPublic(db, r)),
+      central: { configured: !!central.configured, from: central.from || null, inbound: !!central.inbound, envBlocked: inbound.imapConfigured() },
+      secretsReady: mailboxSecrets.ready(),
+      priorities: MB.PRIORITIES,
+      ruleKinds: MB.RULE_KINDS,
+      pollSeconds: mailboxPoll.POLL_INTERVAL_MS / 1000,
+      limits: MB.LIMITS,
+    };
+  }
+
+  app.get("/api/settings/mailboxes", (req, res) => res.json(mailboxesPayload()));
+
+  app.post("/api/settings/mailboxes", (req, res) => {
+    const v = MB.validateMailbox(db, req.body, null);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const made = MB.create(db, v.value);
+    if (made.error) return res.status(400).json({ error: made.error });
+    res.status(201).json({ id: made.id, ...mailboxesPayload() });
+  });
+
+  // „Verbindung prüfen": prüft die Angaben aus dem Formular (auch ungespeichert; ein leeres Passwort
+  // heißt „das gespeicherte") und antwortet immer mit einem Ergebnis in Worten — nie still, nie ein
+  // Fehlerstatus für ein Verbindungsproblem.
+  app.post("/api/settings/mailboxes/test", async (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const id = body.id != null ? Number(body.id) : null;
+    const existing = id ? MB.get(db, id) : null;
+    if (id && !existing) return res.status(404).json({ error: "Postfach nicht gefunden" });
+    const v = MB.validateMailbox(db, body, existing);
+    if (v.error) return res.json({ ok: false, summary: "Verbindung nicht geprüft", parts: [{ part: "Eingabe", ok: false, text: v.error }] });
+    const result = await MB.checkConnection({ ...v.value, id }, { transportFactory: mailModule.createTransport, ...mailboxDeps, centralStatus: async () => { await refreshCentralStatus(); return centralStatus(); } });
+    if (existing) MB.recordCheck(db, existing.id, result);
+    res.json({ ...result, checkedAt: Date.now() });
+  });
+
+  app.put("/api/settings/mailboxes/:id", (req, res) => {
+    const existing = MB.get(db, Number(req.params.id));
+    if (!existing) return res.status(404).json({ error: "Postfach nicht gefunden" });
+    const v = MB.validateMailbox(db, req.body, existing);
+    if (v.error) return res.status(400).json({ error: v.error });
+    MB.update(db, existing.id, v.value);
+    res.json({ ok: true, ...mailboxesPayload() });
+  });
+
+  app.delete("/api/settings/mailboxes/:id", (req, res) => {
+    const existing = MB.get(db, Number(req.params.id));
+    if (!existing) return res.status(404).json({ error: "Postfach nicht gefunden" });
+    const r = MB.remove(db, existing.id);
+    if (r.error) return res.status(409).json({ error: r.error, ticketCount: r.used });
+    res.json({ ok: true, ...mailboxesPayload() });
+  });
+
+  app.post("/api/settings/mail-rules", (req, res) => {
+    const v = MB.validateRule(db, req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const made = MB.createRule(db, v.value);
+    if (made.error) return res.status(400).json({ error: made.error });
+    res.status(201).json({ id: made.id, ...mailboxesPayload() });
+  });
+
+  // Neue Reihenfolge: { ids: [Regel-IDs in der gewünschten Reihenfolge] }
+  app.post("/api/settings/mail-rules/order", (req, res) => {
+    const r = MB.reorderRules(db, (req.body || {}).ids);
+    if (r.error) return res.status(409).json({ error: r.error });
+    res.json({ ok: true, ...mailboxesPayload() });
+  });
+
+  // „Regel probieren": was würde mit einer Mail von … mit Betreff … passieren? Ohne etwas anzulegen.
+  app.post("/api/settings/mail-rules/try", (req, res) => {
+    const b = req.body || {};
+    const from = String(b.from || "").trim().toLowerCase();
+    if (!MB.isEmail(from)) return res.status(400).json({ error: "Absender: eine gültige E-Mail-Adresse erwartet." });
+    const box = b.mailboxId ? MB.get(db, Number(b.mailboxId)) : null;
+    if (b.mailboxId && !box) return res.status(404).json({ error: "Postfach nicht gefunden" });
+    const route = sanitizeRoute(MB.decideRoute(MB.listRules(db), box, { from, subject: String(b.subject || "").slice(0, 200) }));
+    const customer = route.customerId ? db.prepare("SELECT name FROM customers WHERE id = ?").get(route.customerId) : null;
+    const team = route.teamId ? db.prepare("SELECT name FROM teams WHERE id = ?").get(route.teamId) : null;
+    res.json({
+      ruleName: route.ruleName, mailboxName: box ? box.name : null, customerName: customer ? customer.name : null,
+      teamName: team ? team.name : null, category: route.category || "Störung", priority: route.priority || "normal",
+    });
+  });
+
+  app.post("/api/settings/mail-rules/:id/move", (req, res) => {
+    const dir = (req.body || {}).direction;
+    if (dir !== "up" && dir !== "down") return res.status(400).json({ error: "Richtung: up oder down erwartet." });
+    const r = MB.moveRule(db, Number(req.params.id), dir);
+    if (r.error) return res.status(404).json({ error: r.error });
+    res.json({ ok: true, ...mailboxesPayload() });
+  });
+
+  app.put("/api/settings/mail-rules/:id", (req, res) => {
+    const id = Number(req.params.id);
+    if (!db.prepare("SELECT 1 FROM mail_rules WHERE id = ?").get(id)) return res.status(404).json({ error: "Regel nicht gefunden" });
+    const v = MB.validateRule(db, req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    MB.updateRule(db, id, v.value);
+    res.json({ ok: true, ...mailboxesPayload() });
+  });
+
+  app.delete("/api/settings/mail-rules/:id", (req, res) => {
+    const id = Number(req.params.id);
+    if (!db.prepare("SELECT 1 FROM mail_rules WHERE id = ?").get(id)) return res.status(404).json({ error: "Regel nicht gefunden" });
+    db.prepare("DELETE FROM mail_rules WHERE id = ?").run(id);
+    res.json({ ok: true, ...mailboxesPayload() });
+  });
+
   // --- Customers ------------------------------------------------------------------------------------
   // Schreiben (anlegen/umbenennen/deaktivieren) läuft über sync.* NUR, wenn CUSTOMERS_INTERNAL_SECRET
   // gesetzt ist — sonst ist der Abgleich komplett aus ("App läuft wie bisher", siehe Auftrag
@@ -2981,8 +3123,8 @@ function createApp(options = {}) {
     }
     // origin (Migration 17): die Mitarbeiter-Oberfläche kennzeichnet einen Portal-Kommentar damit
     // mit dem WORT „über Kundenportal" (Befund 8) -- nicht nur über eine Farbe.
-    t.comments = db.prepare("SELECT id, author, origin, body, internal, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
-      .map((c) => ({ ...c, internal: !!c.internal, authorName: names.get(c.author) || c.author, attachments: byComment.get(c.id) || [] }));
+    t.comments = db.prepare("SELECT id, author, origin, body, body_folded AS bodyFolded, body_full IS NOT NULL AS hasFull, internal, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
+      .map((c) => ({ ...c, hasFull: !!c.hasFull, internal: !!c.internal, authorName: names.get(c.author) || c.author, attachments: byComment.get(c.id) || [] }));
     t.tags = tagsForTickets([row.id]).get(row.id) || [];
     t.checklist = checklistFor(row.id, names);
     t.checklistDone = t.checklist.filter((i) => i.done).length;
@@ -2990,6 +3132,11 @@ function createApp(options = {}) {
     t.watching = N.isWatching(db, row.id, u.username);
     t.watcherCount = N.watchers(db, row.id).length;
     t.mailThread = db.prepare("SELECT COUNT(*) AS n FROM mail_messages WHERE ticket_id = ?").get(row.id).n;
+    // Beim Eingang abgetrennter Zitat-/Signaturteil (einklappbar); das Original liegt in description_full.
+    t.descriptionFolded = row.description_folded || null;
+    const inbox = row.mailbox_id ? MB.get(db, row.mailbox_id) : null;
+    t.mailboxId = inbox ? inbox.id : null;
+    t.mailboxName = inbox ? inbox.name : null;
     t.links = linksFor(row.id);
     t.statusUrl = statusUrl(row);
     // Der Geräte-Baustein braucht die zentrale Kundenkennung; ohne Kundenstamm gibt es keine.
@@ -3210,7 +3357,8 @@ function createApp(options = {}) {
   async function notifyResolved(ticket) {
     const contact = await resolvePortalContact(ticket).catch(() => null);
     if (contact && contact.portalNotify === false) return;
-    await notify("resolved", ticket, { signature: await signatureFor(ticket.assignee), statusUrl: contact ? `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}` : statusUrl(ticket) });
+    const mailbox = mailboxCtx(ticket);
+    await notify("resolved", ticket, { mailbox, signature: await signatureFor(ticket.assignee, mailbox), statusUrl: contact ? `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}` : statusUrl(ticket) });
   }
   async function afterTicketChange(ticket, { resolvedNow = false, notices = [], actor, now }) {
     if (resolvedNow) await notifyResolved(ticket);
@@ -3404,8 +3552,9 @@ function createApp(options = {}) {
       budget -= a.size;
       files.push({ filename: a.filename, path: full, contentType: a.mime || undefined });
     }
+    const mailbox = mailboxCtx(ticket);
     const result = await sendReply({
-      ticket, body, signature: await signatureFor(actor), attachments: files,
+      ticket, body, mailbox, signature: await signatureFor(actor, mailbox), attachments: files,
       inReplyTo: thread ? thread.message_id : null, references,
       statusUrl: await contactLinkFor(ticket),
     });
@@ -3415,7 +3564,7 @@ function createApp(options = {}) {
     if (result.messageId) {
       try {
         db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, comment_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, ?, 'out', ?, ?, 'gesendet', ?)")
-          .run(result.messageId, ticket.id, commentId, fromAddress() || null, replySubject(ticket), now);
+          .run(result.messageId, ticket.id, commentId, (mailbox && mailbox.smtp ? mailbox.address : fromAddress()) || null, replySubject(ticket), now);
       } catch (err) {
         console.error("tickets: gesendete Mail konnte nicht protokolliert werden:", err.message);
       }
@@ -5126,10 +5275,15 @@ function createApp(options = {}) {
   const mailHooks = {
     checkFile: (file) => A.checkFile(file),
     findMessage: (messageId) => db.prepare("SELECT * FROM mail_messages WHERE message_id = ?").get(messageId) || null,
-    recordMessage: ({ messageId, ticketId, commentId, from, subject, outcome }) => {
-      db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, comment_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, ?, 'in', ?, ?, ?, ?)")
-        .run(messageId, ticketId || null, commentId || null, from || null, subject || null, outcome, Date.now());
+    recordMessage: ({ messageId, ticketId, commentId, from, subject, outcome, mailboxId }) => {
+      db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, comment_id, direction, from_email, subject, outcome, created_at, mailbox_id) VALUES (?, ?, ?, 'in', ?, ?, ?, ?, ?)")
+        .run(messageId, ticketId || null, commentId || null, from || null, subject || null, outcome, Date.now(), mailboxId || null);
     },
+    // Postfächer (lib/mailboxes.js): Ziel der Mail über die Empfängeradresse, eigene Adressen für den
+    // Schleifenschutz und das Routing (Regeln + Vorgaben des Postfachs, geprüft gegen den Bestand).
+    findMailboxByRecipients: (addresses) => MB.findByRecipients(db, addresses),
+    ownMailboxAddresses: () => [...MB.ownAddresses(db)],
+    routeMail: ({ mailbox, from, subject }) => sanitizeRoute(MB.decideRoute(MB.listRules(db), mailbox, { from, subject })),
     // Papierkorb: eine Antwort auf ein Ticket eines gelöschten Kunden hängt sich NICHT wieder an
     // dieses Ticket — die Mail landet stattdessen als neuer Vorgang beim Sammelkunden und damit
     // vor Augen, statt einen gelöschten Kunden stillschweigend weiterzuführen.
@@ -5170,7 +5324,7 @@ function createApp(options = {}) {
       return hit;
     },
     unassignedCustomerId: () => unassignedCustomerId(db),
-    createTicketFromMail: ({ customerId, title, description, reporterName, reporterEmail, lookupSource, mxAuthenticated, mismatchedNumber }) => {
+    createTicketFromMail: ({ customerId, title, description, reporterName, reporterEmail, lookupSource, mxAuthenticated, mismatchedNumber, mailbox = null, route = null, folded = null, full = null }) => {
       const now = Date.now();
       // Kundenportal Schritt 3: "contact_central_id auch beim Mail-Eingang setzen, wenn die
       // Absenderadresse genau einem Kontakt des Ticket-Kunden entspricht (sonst leer)". Die
@@ -5184,15 +5338,22 @@ function createApp(options = {}) {
       // verlässlichen Header bleibt die Zuordnung leer, ein Techniker ordnet manuell zu.
       const contactCentralId = mxAuthenticated ? matchingContactCentralId(customerId, reporterEmail) : null;
       const value = {
-        customerId, contractId: null, title, description, priority: "normal", category: "Störung",
+        customerId, contractId: null, title, description, priority: (route && route.priority) || "normal", category: (route && route.category) || "Störung",
         assignee: null, reporterName, reporterEmail, dueAt: null, tagIds: [], templateId: null, contactCentralId,
+        teamId: (route && route.teamId) || null,
       };
       const result = createTicket({ value, source: "email", actor: null, now });
       if (result.error) {
         console.error("tickets: Ticket aus E-Mail konnte nicht angelegt werden:", result.error);
         return null;
       }
-      addEvent(result.ticket.id, null, "mail_in", { kunde: lookupSource }, now);
+      // Postfach und gekürzter Text am Ticket festhalten: Antworten gehen von diesem Postfach raus; das
+      // Original bleibt vollständig erhalten, der abgetrennte Teil ist einklappbar.
+      if (mailbox || folded) {
+        db.prepare("UPDATE tickets SET mailbox_id = ?, description_folded = ?, description_full = ? WHERE id = ?").run(mailbox ? mailbox.id : null, folded, full, result.ticket.id);
+        result.ticket = q.ticket.get(result.ticket.id);
+      }
+      addEvent(result.ticket.id, null, "mail_in", { kunde: lookupSource, ...(mailbox ? { postfach: mailbox.name } : {}), ...(route && route.ruleName ? { regel: route.ruleName } : {}) }, now);
       // Befund 3, Fall 1: der Betreff nannte eine Ticketnummer, der Absender gehörte aber nicht zu
       // jenem Ticket -- sichtbarer Hinweis im Verlauf DIESES neuen Tickets, damit ein Techniker den
       // Zusammenhang nachvollziehen kann, statt die Nummer stillschweigend zu verwerfen.
@@ -5203,7 +5364,11 @@ function createApp(options = {}) {
     // Tiefe-Audit A3 Paket 4: dieselbe Regel wie Statuslink und Portal (onCustomerReply). Die
     // Antwort kann an einem Folgevorgang landen -- lib/mail-inbound.js hängt die Anhänge deshalb an
     // das zurückgegebene ticketId, nicht an das aus dem Betreff.
-    addComment: ({ ticketId, body, author, verified = true }) => {
+    addComment: ({ ticketId, body, author, verified = true, folded = null, full = null }) => {
+      const keepOriginal = (commentId) => {
+        if (folded) db.prepare("UPDATE ticket_comments SET body_folded = ?, body_full = ? WHERE id = ?").run(folded, full, commentId);
+        return commentId;
+      };
       const now = Date.now();
       const ticket = q.ticket.get(ticketId);
       // Absender nicht authentifiziert (lib/mail-inbound.js mxAuthenticated): nur anhängen, als
@@ -5218,11 +5383,12 @@ function createApp(options = {}) {
         })();
         N.notifyTicket(db, { ticket: q.ticket.get(ticketId), kind: "mail", text: "Antwort per E-Mail eingegangen (Absender nicht verifiziert)", actor: null, url: ticketUrl(ticket), now })
           .catch((err) => console.error("tickets: Benachrichtigung zur E-Mail fehlgeschlagen:", err.message));
+        keepOriginal(id);
         return { id, ticketId };
       }
       if (!ticket) {
         const info = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 0, ?)").run(ticketId, author, body, now);
-        return { id: info.lastInsertRowid, ticketId };
+        return { id: keepOriginal(info.lastInsertRowid), ticketId };
       }
       const reply = onCustomerReply(ticket, {
         channel: "mail",
@@ -5237,7 +5403,7 @@ function createApp(options = {}) {
         N.notifyTicket(db, { ticket: q.ticket.get(reply.ticketId), kind: "mail", text: "Antwort per E-Mail eingegangen", actor: null, url: ticketUrl(ticket), now })
           .catch((err) => console.error("tickets: Benachrichtigung zur E-Mail fehlgeschlagen:", err.message));
       }
-      return { id: reply.commentId, ticketId: reply.ticketId };
+      return { id: keepOriginal(reply.commentId), ticketId: reply.ticketId };
     },
     saveAttachment: ({ ticketId, commentId, filename, mime, size, content }) =>
       storeBuffer({ ticketId, commentId, filename, mime, size, content, uploadedBy: null }),
@@ -5252,13 +5418,14 @@ function createApp(options = {}) {
     // ab, die Nachricht käme erneut (Sicherheitsreview 2026-09-23). Dasselbe gilt für den
     // eigenen IMAP-Abruf, der so nicht an einem hängenden SMTP-Server stehen bleibt.
     confirm: (ticket) => {
-      if (!emailAvailable()) return;
+      const mailbox = mailboxCtx(ticket);
+      if (!emailAvailable() && !(mailbox && mailbox.smtp)) return;
       const p = (async () => {
-        const sent = await notify("created", ticket, { signature: await signatureFor(ticket.assignee), statusUrl: await contactLinkFor(ticket) });
+        const sent = await notify("created", ticket, { mailbox, signature: await signatureFor(ticket.assignee, mailbox), statusUrl: await contactLinkFor(ticket) });
         if (sent && sent.messageId) {
           try {
             db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, 'out', ?, ?, 'bestaetigung', ?)")
-              .run(sent.messageId, ticket.id, fromAddress() || null, `[${ticketLabel(ticket.number)}] ${ticket.title}`, Date.now());
+              .run(sent.messageId, ticket.id, (mailbox && mailbox.smtp ? mailbox.address : fromAddress()) || null, `[${ticketLabel(ticket.number)}] ${ticket.title}`, Date.now());
           } catch (err) {
             console.error("tickets: Bestätigungsmail konnte nicht protokolliert werden:", err.message);
           }
@@ -5270,7 +5437,9 @@ function createApp(options = {}) {
     },
   };
   app.mailHooks = mailHooks;
-  app.processInboundMail = (mail) => inbound.handleMail(mail, mailHooks);
+  app.processInboundMail = (mail, opts) => inbound.handleMail(mail, mailHooks, opts);
+  // Ein Durchlauf über alle Postfächer (Tests; im Betrieb ruft der Takt in start() dasselbe auf).
+  app.pollMailboxes = () => mailboxPoll.pollAll(db, mailHooks, mailboxDeps);
 
   app.get("*", (req, res) => {
     if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Nicht gefunden" });
@@ -5314,6 +5483,9 @@ function start() {
     inbound.startPolling(app.mailHooks);
     console.log("tickets: E-Mail-Eingang aktiv (Abruf alle 60 s)");
   }
+  // Eingerichtete Postfächer (Verwaltung → E-Mail-Eingang): je aktivem IMAP-Postfach ein Abruf im
+  // Minutentakt; ohne Postfach-Zeile passiert nichts.
+  mailboxPoll.startMailboxPolling(getDb(), app.mailHooks);
   // Zentraler Konnektor (settings): Zustand im Minutentakt merken, damit emailAvailable() ohne
   // Netzaufruf antworten kann. Mit eigenem Umgebungs-SMTP unnötig, aber harmlos.
   if (!envSmtpAvailable()) startCentralStatusPolling();

@@ -716,6 +716,72 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Auswertung → Abrechnung; 
 - Bei Anlage per Mail bekommt der Absender eine Bestätigung mit Ticketnummer — nur, wenn SMTP
   eingerichtet ist.
 
+### Mehrere Postfächer, Routing-Regeln, gekürzte Zitate (Migration 36)
+Verwaltung → **E-Mail-Eingang** (Recht `einstellungen.verwalten`, Routen `/api/settings/mailboxes`,
+`/api/settings/mail-rules`). Code: `lib/mailboxes.js` (Daten, Regeln, Verbindung prüfen),
+`lib/mailbox-poll.js` (Abruf), `lib/mailbox-secrets.js` (Zugangsdaten), `lib/mail-quote.js`
+(Zitate/Signaturen), `public/mailboxes.js` (Oberfläche). **Ohne Postfach-Zeile ändert sich nichts:**
+der Eingang über `TICKETS_IMAP_*` bzw. den zentralen Konnektor, Priorität normal, Kategorie
+„Störung“, Sammelkunde „Unzugeordnet“, Antworten über den bisherigen Versandweg.
+- **Postfach** (Tabelle `mailboxes`): Name, Adresse, Art `imap` (tickets ruft es selbst ab: Server,
+  Port, TLS, Benutzer, Passwort, Ordner; alle 60 s, nur ungelesene, `Seen` setzen, nie löschen —
+  dieselbe Technik wie der Umgebungs-Abruf, `mail-inbound.js pollOnce`) oder `central` (höchstens
+  eines; die Mails liefert der Konnektor in settings, das Postfach trägt nur Vorgaben/Adresse/Signatur),
+  Zielgruppe (`team_id`), Vorgabe-Kategorie und -Priorität, optional eigener SMTP-Zugang und eigene
+  Signatur, Aktiv-Schalter. Ein Postfach löschen geht nur ohne Tickets daran (sonst deaktivieren).
+- **Zuordnung einer Mail zum Postfach:** beim eigenen Abruf das abgerufene Postfach; beim zentralen
+  Eingang (und als Rückfall) über die Empfängeradressen An/Cc/`Delivered-To`/`X-Original-To` gegen
+  die Adressen aktiver Postfächer. Das Ticket merkt sich `mailbox_id`; der Verlauf nennt Postfach und
+  Regel („Aus einer E-Mail angelegt (Postfach …)“).
+- **Routing-Regeln** (Tabelle `mail_rules`, Reihenfolge = `sort_order`, **erste passende gewinnt**,
+  Umsortieren über „Nach oben/unten“ bzw. `POST /mail-rules/order`): Bedingung `sender_domain` (Domain
+  oder Unterdomain) oder `subject_contains` (ohne Groß-/Kleinschreibung), optional auf ein Postfach
+  beschränkt; Wirkung Kunde (nur bei Absender-Domain), Gruppe, Kategorie, Priorität. Felder, die die
+  Regel offen lässt, kommen aus den Vorgaben des Postfachs. **Kunde:** der bestehende Abgleich
+  (Kontakt-E-Mail, Ticket-Historie, eindeutige Firmendomain) hat Vorrang; nur wenn er nichts findet,
+  greift die Regel („Absender-Domain → Kunde“, Quelle `regel`), sonst „Unzugeordnet“. Eine Regel, die
+  auf einen inzwischen gelöschten Kunden oder eine deaktivierte Gruppe/Kategorie zeigt, lässt das
+  Ticket nie scheitern — die betroffene Vorgabe entfällt. `mail_rules.customer_id` steht in
+  `VIS.CUSTOMER_REFS` (Purge löscht, Zusammenführen zieht um). „Regel probieren“ zeigt die Wirkung für
+  Absender/Betreff/Postfach, ohne etwas anzulegen.
+- **Antworten** gehen über das Postfach, über das das Ticket kam: mit eigenem SMTP-Zugang von dessen
+  Adresse (Absendername = Postfachname), sonst über den allgemeinen Weg (Umgebung/zentraler
+  Konnektor) mit der Postfach-Adresse als `Reply-To`. Die Signatur des Postfachs ersetzt die
+  allgemeine (Platzhalter `{{techniker.*}}` gelten weiter). Ist das Postfach deaktiviert oder gelöscht,
+  gilt der bisherige Weg.
+- **Zugangsdaten** (IMAP-/SMTP-Passwort) liegen nur verschlüsselt (AES-256-GCM, Schlüssel per HKDF aus
+  `TICKETS_MAILBOX_KEY`, ersatzweise `INTERNAL_SECRET`; das Feld geht als AAD ein). Sie gehen nie an
+  den Browser (nur „gespeichert“); ohne Schlüssel lehnt der Server Passwörter ab. Wird der Schlüssel
+  gewechselt, gilt das Passwort als nicht gesetzt („Passwort fehlt oder ist nicht lesbar“) und wird
+  neu eingegeben. Server müssen ein Rechnername mit Punkt oder eine IPv4 sein — nie `localhost`,
+  Loopback, Link-Local oder ein Docker-Dienstname.
+- **Verbindung prüfen** (Knopf im Dialog, auch für ungespeicherte Angaben; leeres Passwort = das
+  gespeicherte): Anmeldung, Ordner und Zahl ungelesener Mails, bei eigenem SMTP dessen Anmeldung;
+  Antwort immer mit Ergebnis in Worten (`Verbindung in Ordnung` / `Verbindung fehlgeschlagen` und je
+  Teil ein Satz: Anmeldung abgelehnt, Server nicht gefunden, Verbindung verweigert, Zeitüberschreitung,
+  Zertifikat, Ordner nicht gefunden). Ergebnis und letzter Abruf stehen am Postfach.
+- **Zitate und Signaturen kürzen** (`lib/mail-quote.js`, beim Eingang jeder Mail): Erkannt werden
+  Outlook (`Von:/Gesendet:/An:`-Kopfblock deutsch/englisch mit oder ohne Trennlinie,
+  `-----Original Message-----`), Gmail/Thunderbird/Apple Mail (`Am … schrieb …:` / `On … wrote:`, auch
+  zweizeilig, mit `>`-Zeilen), Signaturen (`-- `, Grußformeln am Ende, Handy-Fußzeilen), bei Mails
+  ohne Textteil die Zitatbehälter im HTML. Der sichtbare neue Text steht in `description` bzw. im
+  Kommentar; der abgetrennte Teil in `description_folded`/`body_folded` (in der Akte hinter „Zitat und
+  Signatur anzeigen“), der **unveränderte Originaltext in `description_full`/`body_full`** (nur gesetzt,
+  wenn etwas abgetrennt wurde). Im Zweifel wird nicht gekürzt: nur Zitat/leerer Rest, Inline-Antworten
+  zwischen Zitatzeilen und Weiterleitungen (Betreff `Fwd:`/`WG:`) bleiben ungekürzt.
+- **Schleifenschutz:** Auto-Antworten (`Auto-Submitted` ≠ `no`, `X-Auto-Response-Suppress`,
+  `Precedence: bulk/list/junk`, Verteilerlisten, Bounces, typische Betreffe) erzeugen weder Ticket
+  noch Kommentar noch Antwort; Mails von eigenen Adressen (alle Postfach-Adressen samt Benutzernamen,
+  `TICKETS_SMTP_FROM`, Absender des zentralen Konnektors) werden ignoriert. Automatische Mails von tickets
+  (Bestätigung, Gelöst) tragen `Auto-Submitted: auto-generated` und `X-Auto-Response-Suppress: All` (nur
+  über SMTP direkt; der zentrale Konnektor kennt keine freien Kopfzeilen).
+- **Demo:** `seed-demo.js` legt zwei inaktive Demo-Postfächer (`example.invalid`, ohne Zugangsdaten,
+  werden nie abgerufen) und zwei ausgeschaltete Regeln an.
+- **Nicht enthalten:** Postfächer über Microsoft Graph in tickets (das läuft weiter über den zentralen
+  Konnektor in settings), IMAP IDLE, Regeln mit mehreren Bedingungen (UND/ODER), Inline-Bilder als
+  Anhang, Absenderadresse pro Postfach über den zentralen Konnektor (dort gilt dessen Konto,
+  Antwortadresse via `Reply-To`).
+
 ### Beobachter und Benachrichtigungen
 - Jedes Ticket hat einen Schalter „Beobachten“. Wer ein Ticket anlegt, kommentiert oder zugewiesen
   bekommt, beobachtet es automatisch.
@@ -1135,6 +1201,7 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
 | `TICKETS_IMAP_HOST` | optional | IMAP-Server für den E-Mail-Eingang; **ohne diesen Wert ist der Eingang komplett aus** |
 | `TICKETS_IMAP_PORT` | optional (Standard 993) | Port des IMAP-Servers |
 | `TICKETS_IMAP_USER` / `TICKETS_IMAP_PASS` | optional (für den Eingang nötig) | Anmeldung am Postfach; werden nie angezeigt |
+| `TICKETS_MAILBOX_KEY` | optional | Schlüssel für die Passwörter der Postfächer in der Verwaltung (leer: aus `INTERNAL_SECRET` abgeleitet; Wechsel = Passwörter neu eingeben) |
 | `TICKETS_IMAP_SECURE` | optional | `1`/`true` = TLS, `0` = STARTTLS; ohne Angabe gilt TLS bei Port 993 |
 | `TICKETS_IMAP_FOLDER` | optional (Standard `INBOX`) | Ordner, aus dem gelesen wird |
 | `PORT` | nur lokal | Abweichender Port für die lokale Prüfung (im Stack immer 3000) |
@@ -1214,10 +1281,9 @@ bleiben unangetastet.
 
 - **Kein Pausieren der SLA-Uhr** bei „Wartet auf Kunde“ (siehe oben).
 - Keine Geschäftszeiten-Kalender: SLA-Stunden sind Kalenderstunden.
-- E-Mail-Eingang: **ein** Postfach, **ein** Abruf alle 60 Sekunden, kein IDLE/Push, keine Regeln
-  pro Kunde, keine Zuordnung nach Empfängeradresse (`support-kunde@…`), kein Entfernen zitierter
-  Vorgängertexte aus der Antwort, keine Signaturerkennung. Inline-Bilder einer HTML-Mail werden
-  nicht als Anhänge übernommen.
+- E-Mail-Eingang: Abruf alle 60 Sekunden, kein IDLE/Push; mehrere Postfächer, Regeln und Zitat-/
+  Signaturkürzung siehe „Mehrere Postfächer, Routing-Regeln, gekürzte Zitate“ (Regeln nur mit einer
+  Bedingung, kein UND/ODER). Inline-Bilder einer HTML-Mail werden nicht als Anhänge übernommen.
 - Keine Verschlüsselung/Signatur der E-Mails (S/MIME, PGP), keine Virenprüfung der Anhänge.
 - Anhänge werden nicht dedupliziert und nicht komprimiert; ein gelöschtes Ticket gibt es nicht,
   entsprechend auch keine automatische Aufräumroutine für Dateien.

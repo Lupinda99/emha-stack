@@ -23,7 +23,8 @@ AZ0, AZN, MSP1/MSP2, AZG, AZOB, ANF mit „Betrifft" und Ort) und Verlauf sowie 
 Meldeformular an. Dazu vier Tags an einigen Tickets, fünf Textvorlagen und eine Ticket-Vorlage
 mit Checkliste, zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
 vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
-geplant, einer erledigt). So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
+geplant, einer erledigt). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
+example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
 Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am Tickettitel (Material
 und Termine: Demo-Ticket + Bezeichnung/Notiz) und legt nichts doppelt an. Nicht-Demo-Tickets
 fasst der Seed nicht an.
@@ -549,7 +550,48 @@ function run({ dryRun = false } = {}) {
     }
   }
 
+  seedMailboxes(db, now, dryRun, summary);
   return summary;
+}
+
+// Zwei Demo-Postfächer (INAKTIV, Server example.invalid — es wird nie ein echter Server angefragt,
+// und ein Demo-Postfach wird nie abgerufen) und zwei Routing-Regeln, damit die Verwaltung
+// „E-Mail-Eingang" gefüllt aussieht. Erkannt über die Adresse bzw. den Regelnamen; ein zweiter Lauf
+// legt nichts doppelt an. Keine Zugangsdaten.
+const DEMO_MAILBOXES = [
+  { name: "Support (Demo)", address: "support@beispiel-it.example", team: "Ad-hoc", category: "Störung", priority: "normal", signature: "Beispiel IT · Service Desk · 0731 000000" },
+  { name: "Buchhaltung (Demo)", address: "rechnung@beispiel-it.example", team: "Werkstatt", category: "Anfrage", priority: "niedrig", signature: "Beispiel IT · Buchhaltung" },
+];
+const DEMO_MAIL_RULES = [
+  { name: "Musterbau: Domain → Kunde (Demo)", kind: "sender_domain", value: "musterbau.example", customer: "Musterbau GmbH" },
+  { name: "Rechnung im Betreff → Anfrage (Demo)", kind: "subject_contains", value: "Rechnung", category: "Anfrage", priority: "niedrig", mailbox: "rechnung@beispiel-it.example" },
+];
+
+function seedMailboxes(db, now, dryRun, summary) {
+  summary.mailboxesCreated = 0;
+  summary.mailRulesCreated = 0;
+  const teamId = (name) => (db.prepare("SELECT id FROM teams WHERE name = ?").get(name) || {}).id || null;
+  const category = (name) => (db.prepare("SELECT 1 FROM categories WHERE name = ?").get(name) ? name : null);
+  DEMO_MAILBOXES.forEach((m, i) => {
+    if (db.prepare("SELECT 1 FROM mailboxes WHERE lower(address) = ?").get(m.address)) return;
+    summary.mailboxesCreated++;
+    if (dryRun) return;
+    db.prepare(
+      `INSERT INTO mailboxes (name, address, kind, imap_host, imap_port, imap_secure, imap_user, imap_folder, team_id, default_category, default_priority, signature, active, demo, sort_order, created_at, updated_at)
+       VALUES (?, ?, 'imap', 'example.invalid', 993, 1, ?, 'INBOX', ?, ?, ?, ?, 0, 1, ?, ?, ?)`
+    ).run(m.name, m.address, m.address, teamId(m.team), category(m.category), m.priority, m.signature, (i + 1) * 10, now, now);
+  });
+  DEMO_MAIL_RULES.forEach((r, i) => {
+    if (db.prepare("SELECT 1 FROM mail_rules WHERE name = ?").get(r.name)) return;
+    summary.mailRulesCreated++;
+    if (dryRun) return;
+    const customer = r.customer ? db.prepare("SELECT id FROM customers WHERE name = ?").get(r.customer) : null;
+    const box = r.mailbox ? db.prepare("SELECT id FROM mailboxes WHERE lower(address) = ?").get(r.mailbox) : null;
+    db.prepare(
+      `INSERT INTO mail_rules (sort_order, name, kind, match_value, mailbox_id, customer_id, team_id, category, priority, active, demo, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, 1, ?, ?)`
+    ).run((i + 1) * 10, r.name, r.kind, r.value, box ? box.id : null, customer ? customer.id : null, r.category ? category(r.category) : null, r.priority || null, now, now);
+  });
 }
 
 function printSummary(summary, dryRun) {
@@ -563,8 +605,9 @@ function printSummary(summary, dryRun) {
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
   console.log(`  Material-Positionen ${verb}: ${summary.materialsCreated || 0} · Termine ${verb}: ${summary.appointmentsCreated || 0} (Demo-Tickets der ${PORTAL_DEMO_CUSTOMER})`);
+  console.log(`  E-Mail-Eingang ${verb}: ${summary.mailboxesCreated || 0} Demo-Postfächer (inaktiv, example.invalid) · ${summary.mailRulesCreated || 0} Routing-Regeln (aus)`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -584,4 +627,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { run, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS };
+module.exports = { run, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
