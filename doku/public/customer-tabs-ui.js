@@ -13,7 +13,6 @@
 let customerTabsActive = null;
 let customerTabsId = null;
 let customerTabsCustomer = null;
-let customerTabsCounts = null;
 let customerTabsObserver = null;
 // Fix-Runde 1 (C1): jeder Routenwechsel (routeAfterCustomer) zählt hoch und ruft resetCustomerTabs
 // — withCustomerTabs merkt sich den Stand VOR seinem Ladevorgang und setzt den Rahmen nach dem
@@ -31,7 +30,6 @@ function resetCustomerTabs() {
   customerTabsActive = null;
   customerTabsId = null;
   customerTabsCustomer = null;
-  customerTabsCounts = null;
   if (customerTabsObserver) {
     customerTabsObserver.disconnect();
     customerTabsObserver = null;
@@ -44,10 +42,7 @@ function customerTabsNavHtml() {
   return `<nav class="tabs customer-tabs" aria-label="Kundenbereiche">${tabs
     .map((t) => {
       const on = t.key === customerTabsActive;
-      const n = t.key !== "alarme" && customerTabsCounts && customerTabsCounts[t.key] != null
-        ? ` <span class="chip-count">${customerTabsCounts[t.key]}</span>`
-        : "";
-      return `<a class="tab-btn${on ? " active" : ""}" href="${window.dokuNav.customerTabHref(customerTabsId, t.key)}"${on ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}${n}</a>`;
+      return `<a class="tab-btn${on ? " active" : ""}" href="${window.dokuNav.customerTabHref(customerTabsId, t.key)}"${on ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}</a>`;
     })
     .join("")}</nav>`;
 }
@@ -206,7 +201,6 @@ async function withCustomerTabs(customerId, tabKey, rendering) {
   customerTabsActive = tabKey;
   customerTabsId = customerId;
   customerTabsCustomer = null;
-  customerTabsCounts = null;
   if (!customerTabsObserver) {
     customerTabsObserver = new MutationObserver(ensureCustomerTabs);
     customerTabsObserver.observe(view, { childList: true });
@@ -214,9 +208,8 @@ async function withCustomerTabs(customerId, tabKey, rendering) {
   // Kopf und Zähler unabhängig vom Seiteninhalt laden — ein Fehler hier darf die eigentliche
   // Ansicht nicht mitreißen (Review Focus 2: fehlende Zähler zeigen keinen Zähler, kein
   // "undefined").
-  const [customer, counts, result] = await Promise.all([
+  const [customer, result] = await Promise.all([
     api(`/api/customers/${customerId}`).then((r) => r.customer).catch(() => null),
-    api(`/api/customers/${customerId}/tab-counts`).catch(() => null),
     rendering,
   ]);
   // Während des Ladens ist mindestens ein weiterer Routenwechsel passiert (schneller zweiter
@@ -224,7 +217,6 @@ async function withCustomerTabs(customerId, tabKey, rendering) {
   // mehr überschreiben (C1).
   if (customerTabsGeneration !== myGeneration) return result;
   customerTabsCustomer = customer;
-  customerTabsCounts = counts;
   renderCustomerHeaderAndTabs();
   return result;
 }
