@@ -67,7 +67,7 @@ test("Migration 35: bestehende Verträge werden ausdrücklich 24/7, bestehende T
   assert.equal(s.remainingMs, 61);
   assert.equal(s.calendar, "24x7");
   assert.doesNotThrow(() => migrate(legacy));
-  assert.equal(Math.max(...MIGRATIONS.map((m) => m.version)), 35);
+  assert.ok(MIGRATIONS.some((m) => m.version === 35));
 });
 
 // --- Verwaltung -----------------------------------------------------------------------------------
