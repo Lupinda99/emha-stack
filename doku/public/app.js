@@ -680,7 +680,9 @@ function getFocusable(container) {
   ).filter((el) => el.offsetParent !== null);
 }
 
-function openDialog(html) {
+// wide: breiter Formulardialog (.dialog-card.is-form aus tokens.css) — Checks und Richtlinien.
+function openDialog(html, { wide = false } = {}) {
+  dialogContent.classList.toggle("is-form", Boolean(wide));
   dialogContent.innerHTML = html;
   // Einige Dialoge bringen eine eigene .dialog-card im Inhalt mit (Enrollment-Token). Ohne
   // role/aria-modal bekommt ein Screenreader keinen Hinweis, dass der Rest der Seite gerade
@@ -8666,6 +8668,9 @@ async function renderDeviceDetail(deviceId, keepTab) {
       </div>
     </div>
 
+    <!-- Schnellaktionen (rmm-device-ui.js): häufige Befehle direkt unter Aufwecken/Bearbeiten. -->
+    <div id="dev-quick" hidden></div>
+
     <!-- Vorfall und Wartung (Knöpfe bzw. Hinweis) in EINER Zeile unter dem Kopf; ein offener
          Vorfall / eine laufende Wartung nimmt als Hinweis die ganze Breite ein. -->
     <div class="dev-ops">
@@ -8704,6 +8709,12 @@ async function renderDeviceDetail(deviceId, keepTab) {
     (deviceViewState.agents || []).filter((a) => a.general_device_id === device.id && a.status !== "revoked"));
   // Wake-on-LAN über einen Agenten am Standort (rmm-software-ui.js)
   wireDeviceWake(document.getElementById("dev-wake-btn"), device, data.agent);
+  // Schnellaktionen: Werkzeuge öffnen den Reiter Werkzeuge beim passenden Werkzeug.
+  mountDeviceQuickActions(document.getElementById("dev-quick"), data.agent, (toolKey) => {
+    rmmToolKey = toolKey;
+    deviceTab = "werkzeuge";
+    renderDeviceDetail(deviceId, true).then(() => document.getElementById(`rmmtool-${toolKey}`)?.focus());
+  });
   mountDeviceSnmp(document.getElementById("dev-snmp"), device);
   mountDevicePolicy(document.getElementById("rmm-policy"), data);
   wireMoreMenuActions(customerId, deviceKey, { host: ip, deviceName: device.name, centralId });

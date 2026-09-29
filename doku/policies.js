@@ -10,7 +10,10 @@
 // Rein und datenbankfrei, damit die Vererbung ohne Datenbank testbar ist.
 
 const SCOPES = ["global", "role", "customer", "location", "device"];
-const SCOPE_LABELS = { global: "Global", role: "Geräterolle", customer: "Kunde", location: "Standort", device: "Gerät" };
+// Oberflächen-Namen (Auftrag doku-rmm 2026-09-29, „weniger Begriffe"): die globale Ebene heißt
+// überall „Globale Einstellungen", der eingebaute Wert ohne jede Ebene „Werkseinstellung".
+const SCOPE_LABELS = { global: "Globale Einstellungen", role: "Geräterolle", customer: "Kunde", location: "Standort", device: "Gerät" };
+const DEFAULT_LABEL = "Werkseinstellung";
 
 // Kap. 59. Später kommen linux-server, network-device usw. dazu.
 const ROLES = {
@@ -115,6 +118,49 @@ const SETTINGS = {
 // Die Oberfläche braucht die Werte der Stufen (Wechsel zu „Individuell" beginnt mit ihnen).
 SETTINGS.remoteLevel.presets = REMOTE_LEVELS;
 
+// Vorlagen für „Richtlinie anlegen" (Auftrag doku-rmm 2026-09-29): fertige Ausgangspunkte mit
+// sinnvollen Werten, damit niemand zwanzig Schalter von Hand setzen muss. Eine Vorlage ist nur ein
+// Startwert im Dialog — gespeichert wird, was danach im Formular steht (validateLayer wie immer).
+// `for` schlägt vor, wofür die Vorlage gedacht ist (Reihenfolge im Dialog, kein Zwang).
+const POLICY_TEMPLATES = {
+  empty: {
+    label: "Leer — nur einzelne Werte ändern",
+    description: "Übernimmt alles von oben. Du stellst danach nur die Werte ein, die abweichen sollen.",
+    for: ["global", "role", "customer", "location", "device"],
+    settings: {},
+  },
+  workstation: {
+    label: "Arbeitsplätze pflegeleicht",
+    description: "Fernwartung Standard, Sicherheits-Updates automatisch im Wartungsfenster, vor dem Neustart wird der Benutzer benachrichtigt. Für die Geräterollen Windows-Arbeitsplatz und Windows-Notebook.",
+    for: ["role"],
+    settings: { remoteLevel: "standard", patchMode: "auto", patchAutoApprove: "security", rebootPolicy: "notify", trayEnabled: true, userHelpEnabled: true },
+  },
+  server: {
+    label: "Server vorsichtig",
+    description: "Updates nur nach Freigabe, nie ein automatischer Neustart, kein Taskleistensymbol. Fernwartung Standard.",
+    for: ["role", "location", "device"],
+    settings: { remoteLevel: "standard", patchMode: "approve", rebootPolicy: "never", trayEnabled: false },
+  },
+  monitorOnly: {
+    label: "Nur überwachen",
+    description: "Ansehen ja, eingreifen kaum: Fernwartung eingeschränkt (keine Skripte, keine Software, Fernsteuerung nur mit Zustimmung), Windows Update nur erkennen.",
+    for: ["role", "customer", "location", "device"],
+    settings: { remoteLevel: "restricted", patchMode: "scan" },
+  },
+  fullAccess: {
+    label: "Voller Fernzugriff",
+    description: "Alles erlaubt, auch Live-Terminal und Dateien ändern; Fernsteuerung ohne Rückfrage. Für eigene Geräte oder Kunden mit Vollbetreuung.",
+    for: ["customer", "location", "device"],
+    settings: { remoteLevel: "full" },
+  },
+  secure: {
+    label: "Sicherheit verschärft",
+    description: "BitLocker-Schlüssel sichern und das lokale Admin-Kennwort verwalten (LAPS, alle 30 Tage neu). Nicht für Domain Controller.",
+    for: ["customer", "location", "device"],
+    settings: { bitlockerBackup: true, lapsEnabled: true, lapsAccount: "emha-admin", lapsRotateDays: 30 },
+  },
+};
+
 // Prüft EINE Ebene (ein Teilobjekt) und liefert {settings, error}. Unbekannte Schlüssel sind ein
 // Fehler, kein stilles Weglassen — sonst tippt jemand "scriptEnabled" und wundert sich.
 // null/"" als Wert heißt: diese Ebene überschreibt die Einstellung nicht (mehr).
@@ -150,7 +196,7 @@ function effectivePolicy(layers) {
   const sources = {};
   for (const [key, def] of Object.entries(SETTINGS)) {
     values[key] = def.default;
-    sources[key] = { scope: "default", label: "Standard", overrides: false };
+    sources[key] = { scope: "default", label: DEFAULT_LABEL, overrides: false };
   }
   for (const layer of sorted) {
     const s = expandLevel(layer.settings);
@@ -255,6 +301,6 @@ function inMaintenanceWindow(values, now) {
 }
 
 module.exports = {
-  SCOPES, SCOPE_LABELS, ROLES, SETTINGS, WEEKDAYS, REMOTE_LEVELS, REMOTE_KEYS,
+  SCOPES, SCOPE_LABELS, DEFAULT_LABEL, ROLES, SETTINGS, WEEKDAYS, REMOTE_LEVELS, REMOTE_KEYS, POLICY_TEMPLATES,
   validateLayer, effectivePolicy, agentView, deriveRole, inMaintenanceWindow, allows,
 };

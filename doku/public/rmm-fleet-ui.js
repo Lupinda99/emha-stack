@@ -1,7 +1,7 @@
 // rmm-fleet-ui.js — RMM-Reiter und Zustands-Zeichen des Geräte-Lagebilds (Auftrag 2026-09-28).
 //
 // Die Reiterleiste über allen RMM-Seiten (Navigations-Umbau Welle 2): Lagebild | Alarme |
-// Konfiguration. RMM oben ist nur noch kundenübergreifend; alles je Kunde liegt beim Kunden.
+// Globale Einstellungen (bis 2026-09-29 „Konfiguration", Adresse #/rmm/konfiguration unverändert). RMM oben ist nur noch kundenübergreifend; alles je Kunde liegt beim Kunden.
 //
 // Seit der Abschluss-Fixrunde (D1) gibt es im Lagebild EINE Geräteliste (device-file-ui.js,
 // renderAllDevicesList) mit Spalte „Zustand" aus lib/rmm-fleet.js; die frühere Flottentabelle
@@ -12,7 +12,7 @@ function rmmTabsHtml(active) {
     { key: "lagebild", label: "Lagebild", href: "#/rmm" },
     { key: "alarme", label: "Alarme", href: "#/rmm/alarme" },
     // Alles Einstellbare (rmm-admin-ui.js, Seitenleiste).
-    can("rmm.view") && { key: "konfiguration", label: "Konfiguration", href: "#/rmm/konfiguration" },
+    can("rmm.view") && { key: "konfiguration", label: "Globale Einstellungen", href: "#/rmm/konfiguration" },
   ].filter(Boolean);
   return `<nav class="tabs rmm-tabs" aria-label="RMM-Bereiche">${tabs
     .map((t) => `<a class="tab-btn${t.key === active ? " active" : ""}" href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}</a>`)
@@ -31,7 +31,7 @@ function ensureRmmTabs() {
 }
 function withRmmTabs(active, rendering) {
   rmmTabsActive = active;
-  // Seitenleiste der Konfiguration (rmm-admin-ui.js) nur, wenn withRmmAdmin sie gleich wieder setzt.
+  // Seitenleiste der Globalen RMM-Einstellungen (rmm-admin-ui.js) nur, wenn withRmmAdmin sie gleich wieder setzt.
   if (typeof rmmAdminActive !== "undefined") rmmAdminActive = null;
   if (!rmmTabsObserver) {
     rmmTabsObserver = new MutationObserver(ensureRmmTabs);

@@ -125,7 +125,10 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
    Formulare und Dialoge — nur die Ergänzungen zur gemeinsamen Schicht
    ========================================================================= */
 
-.dialog-card label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
+/* Ankreuzfelder und Schalter (.check, .switch-line) behalten ihr zentrales Aussehen aus tokens.css —
+   vorher machte diese Regel sie im Dialog zu fetten Blockzeilen. */
+.dialog-card label:not(.check):not(.switch-line) { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
+.dialog-card label.check { display: flex; }
 .dialog-card input,
 .dialog-card select,
 .dialog-card textarea { width: 100%; }
@@ -1001,6 +1004,10 @@ button.summary-row:hover { background: var(--accent-wash); }
 .dev-ops > div > p { flex: 1 1 100%; order: -1; }
 .dev-ops > div > p { font-size: var(--fs-sm); }
 .dev-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+/* Schnellaktionen (rmm-device-ui.js mountDeviceQuickActions): eine Knopfzeile direkt unter dem Kopf,
+   was fehlt, steht eingeklappt darunter (.dev-hint-more). */
+.dev-quick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.dev-quick-label { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); margin-right: var(--space-1); }
 .dev-title { margin: 0; }
 .dev-meta {
   display: flex;

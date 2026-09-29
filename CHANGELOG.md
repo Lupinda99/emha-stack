@@ -8,6 +8,25 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Geändert (doku RMM-Einrichtung, Nutzerwunsch 2026-09-29 „soll richtig einfach werden")
+- **Schnellaktionen am Gerät** direkt unter „Aufwecken"/„Bearbeiten": Fernsteuerung, Terminal,
+  Skript ausführen, Dienste, Nach Updates suchen, Nachricht an Benutzer, Neu starten …,
+  Herunterfahren … (beide mit Rückfrage). Angeboten wird nur, was für Gerät und Person gerade
+  geht (`GET /api/agents/:id/quick-actions`, `lib/quick-actions.js`: Recht, Agent, Feature Flag,
+  Richtlinie, Notaus); der Rest steht mit Grund unter „Nicht verfügbar — warum?".
+- **„Konfiguration" heißt „Globale RMM-Einstellungen"** (Reiter „Globale Einstellungen", Adresse
+  unverändert), Überblick mit Leitfaden „So richtest du das RMM ein".
+- **Herkunft jedes Werts**: „geerbt von: Globale Einstellungen" bzw. „geerbt von: Richtlinie Kunde X"
+  mit Link, „an diesem Gerät eingestellt", „Werkseinstellung" — am Gerät, beim Kunden und in jedem
+  Feld des Richtlinien-Editors. Die globale Ebene heißt überall „Globale Einstellungen".
+- **Richtlinie anlegen** als Assistent (Für welche Geräte? · Vorlage · Werte prüfen) für
+  Geräterolle, Kunde, Standort oder Gerät; sechs Vorlagen (`policies.POLICY_TEMPLATES`).
+  Richtlinien lassen sich in der Liste bearbeiten und entfernen.
+- **Check anlegen** im Dialog in drei Schritten statt eines Formulars unten an der Seite;
+  Bearbeiten und Duplizieren im selben Dialog.
+- Meldung „Richtlinie erlaubt das nicht" nennt die Einstellung im Klartext.
+- Handbuch (Überwachen und alarmieren, Begriffe) nachgezogen.
+
 ### Geändert (doku/customers, Nutzermeldung 2026-09-29)
 - **customers: Zuständig** bietet jetzt die aktiven Benutzer aus Authentik an (`GET /api/staff`,
   über settings `GET /api/internal/users` mit dem Kundenstamm-Geheimnis — nur Kennung und Name

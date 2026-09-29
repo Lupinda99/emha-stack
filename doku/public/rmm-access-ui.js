@@ -409,7 +409,7 @@ function renderRemoteTool(panel, agent) {
       <section class="card stack">
         <div class="toolbar">
           <div><strong>Fernsteuerung</strong> ${r.installed ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("info", "nicht eingerichtet")}
-            <div class="text-sm muted">Richtlinie: ${escapeHtml(CONSENT_TEXT[r.consent] || r.consent)} (${escapeHtml(r.consentSource)})</div></div>
+            <div class="text-sm muted">Richtlinie: ${escapeHtml(CONSENT_TEXT[r.consent] || r.consent)} (gesetzt durch: ${escapeHtml(r.consentSource)})</div></div>
           <span class="spacer"></span>
           ${may && r.installed && !disabled ? `${openBtn("desktop", "Bildschirm", "btn-primary")}
             ${openBtn("terminal", "Konsole", "btn-ghost")}

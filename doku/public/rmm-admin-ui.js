@@ -1,5 +1,6 @@
-// rmm-admin-ui.js — RMM › Konfiguration (Portal, Nutzerwunsch 2026-09-28; bis zum Navigations-Umbau
-// Welle 2 „RMM-Verwaltung").
+// rmm-admin-ui.js — RMM › Globale RMM-Einstellungen (Portal, Nutzerwunsch 2026-09-28; bis zum
+// Navigations-Umbau Welle 2 „RMM-Verwaltung", bis zum Auftrag doku-rmm 2026-09-29 „Konfiguration" —
+// „Konfiguration meint eigentlich die globalen Einstellungen"; die Adresse #/rmm/konfiguration bleibt).
 //
 // „Die Einstellungen sind so verstreut": alles Einstellbare des RMM hängt unter dem Reiter
 // Konfiguration — links eine Seitenleiste mit allen Bereichen, rechts der Bereich. Die Bereiche sind
@@ -13,7 +14,7 @@
 // Gruppen und Reihenfolge laut Spec (2026-09-28-navigation-design.md, „Konfiguration"); die
 // can()-Bedingungen je Eintrag sind unverändert aus der früheren Verwaltung übernommen.
 const RMM_ADMIN_SECTIONS = () => [
-  { title: "", items: [{ key: "start", label: "Zustand", href: "#/rmm/konfiguration" }] },
+  { title: "", items: [{ key: "start", label: "Überblick", href: "#/rmm/konfiguration" }] },
   { title: "Regeln", items: [
     { key: "richtlinien", label: "Richtlinien", href: "#/rmm/richtlinien", count: (s) => s.policy.customers + s.policy.locations + s.policy.devices + s.policy.roles },
     can("rmm.checks.edit") && { key: "checks", label: "Checks und Vorlagen", href: "#/rmm/checks", count: (s) => s.checks.global + s.checks.customers },
@@ -47,7 +48,7 @@ let rmmAdminNavKey = "";
 
 function rmmAdminNavHtml() {
   const link = (key, label, href, count = "") => `<a class="side-nav-link" href="${href}"${key === rmmAdminActive ? ' aria-current="page"' : ""} data-nav="${key}">${escapeHtml(label)}<span class="side-nav-count">${count}</span></a>`;
-  return `<nav class="side-nav" aria-label="RMM-Konfiguration">
+  return `<nav class="side-nav" aria-label="Globale RMM-Einstellungen">
     ${RMM_ADMIN_SECTIONS().map((g) => `<div class="side-nav-group">${g.title ? `<p class="side-nav-title">${escapeHtml(g.title)}</p>` : ""}
       ${g.items.map((i) => link(i.key, i.label, i.href)).join("")}</div>`).join("")}
   </nav>`;
@@ -197,9 +198,27 @@ function rmmAdminLevelText(level) {
   return { restricted: "Eingeschränkt", standard: "Standard", full: "Voll", custom: "Individuell" }[level] || level;
 }
 
+// Einstieg für Nicht-Experten (Auftrag doku-rmm 2026-09-29): die Einrichtung in vier Schritten,
+// jeder mit Link und Zustand (Zeichen + Wort). Einklappbar, sobald alles steht.
+function rmmAdminGuideHtml(s) {
+  const done = (ok, yes, no) => (ok ? rmmStatusBadge("ok", yes) : rmmStatusBadge("warn", no));
+  const steps = [
+    { title: "Globale Einstellungen prüfen", text: "Was der Agent auf allen Geräten darf (Fernwartung) und wie Windows-Updates laufen. Die Werkseinstellung passt für die meisten; Abweichungen für Server oder einzelne Kunden legst du als Richtlinie an.", href: "#/rmm/richtlinien", link: "Richtlinien öffnen", state: done(s.policy.roles + s.policy.customers + s.policy.locations + s.policy.devices > 0, "Richtlinien angelegt", "nur Globale Einstellungen") },
+    can("rmm.checks.edit") && { title: "Checks per Vorlage anlegen", text: "Checks prüfen die Geräte (Plattenplatz, Dienste, Virenschutz …) und melden Alarme. Am schnellsten über „Vorlage anwenden“: Grundschutz für Server und Arbeitsplätze.", href: "#/rmm/checks", link: "Checks öffnen", state: done(s.checks.global + s.checks.customers > 0, `${s.checks.global + s.checks.customers} aktiv`, "noch keine") },
+    can("rmm.notifications.edit") && { title: "Benachrichtigungen einrichten", text: "Wer bei einem Alarm eine Nachricht bekommt. Ohne Regel sieht man Alarme nur hier in der Liste.", href: "#/rmm/benachrichtigungen", link: "Benachrichtigungen öffnen", state: done(s.notifications.global + s.notifications.customers > 0, "eingerichtet", "keine Regel") },
+    { title: "Agent beim Kunden installieren", text: "Beim Kunden im Reiter RMM-Einstellungen → Agent installieren: Installationsdatei je Standort herunterladen und auf den Geräten ausführen.", href: "#/kunden", link: "Kunden öffnen", state: done(s.agents.active > 0, `${s.agents.active} Agenten aktiv`, "noch kein Agent") },
+  ].filter(Boolean);
+  const allDone = s.agents.active > 0 && s.checks.global + s.checks.customers > 0;
+  return `<section class="card" data-fold="rmm-einrichtung"${allDone ? ' data-fold-default="closed"' : ""}>
+    <h2 class="mt-0">So richtest du das RMM ein</h2>
+    <ol class="stack stack-sm mt-0 mb-0">${steps.map((st) => `<li><div class="cluster"><strong>${escapeHtml(st.title)}</strong>${st.state}</div>
+      <p class="m-0 text-sm muted measure">${escapeHtml(st.text)} <a href="${st.href}">${escapeHtml(st.link)}</a></p></li>`).join("")}</ol>
+  </section>`;
+}
+
 async function renderRmmAdmin() {
-  view.innerHTML = loadingHtml("Lädt Konfiguration …");
-  setHeaderPath(["RMM", "#/rmm"], "Konfiguration");
+  view.innerHTML = loadingHtml("Lädt Globale RMM-Einstellungen …");
+  setHeaderPath(["RMM", "#/rmm"], "Globale RMM-Einstellungen");
   rmmAdminSummary.at = 0;
   const s = await rmmAdminLoadSummary();
   const p = s.policy;
@@ -217,13 +236,14 @@ async function renderRmmAdmin() {
 
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Konfiguration</h1>
-        <p class="measure muted">Alle Einstellungen des RMM an einer Stelle, links die Bereiche. Was nur für einen Kunden gilt, steht beim Kunden im Reiter RMM-Einstellungen.</p></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Globale RMM-Einstellungen</h1>
+        <p class="measure muted">Was für alle Kunden gilt, links nach Bereichen. Was nur für einen Kunden gilt, steht beim Kunden im Reiter RMM-Einstellungen.</p></div>
     </div>
-    <section class="card">
+    ${rmmAdminGuideHtml(s)}
+    <section class="card mt-4">
       <h2 class="mt-0">Zustand</h2>
       <div class="kpi-grid">
-        ${kpiTileHtml({ label: "Fernwartung (Vorgabe)", value: rmmAdminLevelText(p.level), sub: p.customers ? `${plural(p.customers, "Kunde weicht", "Kunden weichen")} ab` : "kein Kunde weicht ab", href: "#/rmm/richtlinien" })}
+        ${kpiTileHtml({ label: "Fernwartung (global)", value: rmmAdminLevelText(p.level), sub: p.customers ? `${plural(p.customers, "Kunde hat", "Kunden haben")} eine eigene Richtlinie` : "kein Kunde weicht ab", href: "#/rmm/richtlinien" })}
         ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "danger" : "ok", href: rmmAdminStopHref(s.stops) })}
         ${kpiTileHtml({ label: "Warten auf Freigabe", value: String(s.agents.pending), sub: `${s.agents.active} Agenten aktiv${s.agents.quarantined ? `, ${s.agents.quarantined} in Quarantäne` : ""}`, tone: s.agents.pending ? "warn" : "", href: "#/rmm/agenten" })}
         ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? "Alarme ruhen dort" : "keins", href: "#/rmm/wartung" })}
@@ -231,7 +251,7 @@ async function renderRmmAdmin() {
     </section>
     <div class="dash-grid mt-4">
       ${card("Regeln", [
-        row("richtlinien", "Richtlinien", "#/rmm/richtlinien", `Fernwartung <strong>${escapeHtml(rmmAdminLevelText(p.level))}</strong>, Windows Update ${escapeHtml(({ off: "nicht verwaltet", scan: "nur erkennen", approve: "nach Freigabe", auto: "automatisch" })[p.patchMode] || String(p.patchMode))}; eigene Ebenen: ${plural(p.roles, "Rolle", "Rollen")}, ${plural(p.customers, "Kunde", "Kunden")}, ${plural(p.locations, "Standort", "Standorte")}, ${plural(p.devices, "Gerät", "Geräte")}`),
+        row("richtlinien", "Richtlinien", "#/rmm/richtlinien", `Global: Fernwartung <strong>${escapeHtml(rmmAdminLevelText(p.level))}</strong>, Windows Update ${escapeHtml(({ off: "nicht verwaltet", scan: "nur erkennen", approve: "nach Freigabe", auto: "automatisch" })[p.patchMode] || String(p.patchMode))}; Richtlinien für ${plural(p.roles, "Geräterolle", "Geräterollen")}, ${plural(p.customers, "Kunde", "Kunden")}, ${plural(p.locations, "Standort", "Standorte")}, ${plural(p.devices, "Gerät", "Geräte")}`),
         row("checks", "Checks und Vorlagen", "#/rmm/checks", `${own(s.checks, "aktiv")}; ${plural(s.checks.templates, "Vorlage", "Vorlagen")} im Einsatz`),
         row("benachrichtigungen", "Benachrichtigungen", "#/rmm/benachrichtigungen", s.notifications.global + s.notifications.customers ? own(s.notifications, "Regeln aktiv") : `<span class="status-warn"><span aria-hidden="true">!</span> keine Regel — Alarme gehen an niemanden</span>`),
         row("wartung", "Wartungsfenster", "#/rmm/wartung", s.maintenanceActive ? `${s.maintenanceActive} aktiv` : "keins aktiv"),
@@ -251,6 +271,7 @@ async function renderRmmAdmin() {
         row("flags", "Funktionsschalter und Notaus", "#/rmm/flags", s.stops.length ? `<span class="status-fail"><span aria-hidden="true">✕</span> ${escapeHtml(rmmAdminStopsText(s.stops))}</span>` : "kein Notaus"),
       ])}
     </div>`;
+  if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
 }
 
 // --- Kunde › RMM-Einstellungen (#/kunden/:id/rmm) -------------------------------------------------
@@ -366,8 +387,12 @@ async function renderCustomerRmmSettings(customerId) {
   forCustomer.remoteLevel = s.policy.level;
   const has = (obj, k) => Object.prototype.hasOwnProperty.call(obj || {}, k);
 
-  // Herkunft auf Kundenebene. Rollen liegen darüber (Global → Rolle → Kunde): sie gelten nur, wo
-  // der Kunde nichts Eigenes setzt — dann steht die Abweichung je Rolle dabei.
+  // Herkunft auf Kundenebene („Woher", Auftrag doku-rmm 2026-09-29): eigener Wert, sonst „geerbt
+  // von: Globale Einstellungen" bzw. Werkseinstellung — mit Link. Richtlinien für Geräterollen liegen
+  // darüber (Global → Rolle → Kunde): sie gelten nur, wo der Kunde nichts Eigenes setzt — dann steht
+  // die Abweichung je Rolle dabei.
+  const globalLayer = globalRow ? policyLayerOf(globalRow, roles) : null;
+  const custLayer = custRow ? policyLayerOf(custRow, roles) : null;
   const originHtml = (k) => {
     // Die Stufe setzt eine Ebene, wenn sie remoteLevel ODER einen der Einzelschalter trägt.
     const sets = (layer) => k === "remoteLevel"
@@ -376,29 +401,26 @@ async function renderCustomerRmmSettings(customerId) {
     const valueIn = (layer) => k === "remoteLevel"
       ? (has(layer, "remoteLevel") ? rmmAdminLevelText(layer.remoteLevel) : "Individuell")
       : policyValueText(settings[k], policyExpand(settings, layer)[k]);
-    if (sets(custOwn)) return rmmStatusBadge("info", "eigener Wert");
-    const base = globalRow && sets(globalRow.settings) ? "geerbt: Global" : "Standard";
-    const byRole = roleRows.filter((r) => sets(r.settings)).map((r) => `${roles[r.role] || r.role}: ${valueIn(r.settings)}`);
-    return `${escapeHtml(base)}${byRole.length ? `<div class="text-xs muted">${escapeHtml(byRole.join(" · "))}</div>` : ""}`;
+    if (sets(custOwn)) return rmmStatusBadge("info", "für diesen Kunden eingestellt");
+    const base = policyOriginHtml(globalRow && sets(globalRow.settings) ? globalLayer : null);
+    const byRole = roleRows.filter((r) => sets(r.settings))
+      .map((r) => `<a href="#/rmm/richtlinien">${escapeHtml(roles[r.role] || r.role)}</a>: ${escapeHtml(valueIn(r.settings))}`);
+    return `${base}${byRole.length ? `<div class="text-xs muted">anders für Geräterolle ${byRole.join(" · ")}</div>` : ""}`;
   };
-  const summary = (obj) => {
-    const entries = Object.entries(obj || {});
-    if (!entries.length) return `<span class="muted">nichts Eigenes</span>`;
-    return entries.map(([k, v]) => `${escapeHtml(settings[k]?.label || k)}: <strong>${escapeHtml(policyValueText(settings[k], v))}</strong>`).join(" · ");
-  };
+  const summary = (obj) => policySummaryHtml(settings, obj, "keine eigene Richtlinie — alles geerbt");
   const visible = (k) => policyShown(settings[k], (key) => forCustomer[key]);
   const policyRowsHtml = (keys) => keys.filter(visible).map((k) => {
     const help = k === "remoteLevel" ? (settings[k].valueHelp || {})[forCustomer[k]] : settings[k].help;
     return `<tr>
       <th scope="row" data-label="Einstellung">${escapeHtml(settings[k].label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
       <td data-label="Wert"><strong>${escapeHtml(policyValueText(settings[k], forCustomer[k]))}</strong></td>
-      <td data-label="Herkunft">${originHtml(k)}</td></tr>`;
+      <td data-label="Woher">${originHtml(k)}</td></tr>`;
   }).join("");
   const policyTable = (groups) => groups.map((g) => `
     <h3 class="mt-4">${escapeHtml(g.name)}</h3>
     <table class="data-table is-compact is-cards">
       <caption class="sr-only">${escapeHtml(g.name)}</caption>
-      <thead><tr><th scope="col">Einstellung</th><th scope="col">Wert</th><th scope="col">Herkunft</th></tr></thead>
+      <thead><tr><th scope="col">Einstellung</th><th scope="col">Wert</th><th scope="col">Woher</th></tr></thead>
       <tbody>${policyRowsHtml(g.keys)}</tbody>
     </table>`).join("");
   const ownCount = Object.keys(custOwn).length;
@@ -424,9 +446,9 @@ async function renderCustomerRmmSettings(customerId) {
   view.innerHTML = `
     <div class="view-header">
       <div><h1>RMM-Einstellungen</h1>
-        <p class="measure muted">Was für die Geräte dieses Kunden gilt und wo er vom Standard abweicht. Reihenfolge der Richtlinien: Global → Geräterolle → Kunde → Standort → Gerät; die spezifischste gewinnt.</p></div>
+        <p class="measure muted">Was für die Geräte dieses Kunden gilt. Was hier nicht eigens eingestellt ist, kommt aus den <a href="#/rmm/konfiguration">Globalen RMM-Einstellungen</a>.</p></div>
       <div class="view-header-actions">
-        ${mayEdit ? `<button type="button" class="btn btn-primary" data-edit-customer>Richtlinie bearbeiten …</button>` : ""}
+        ${mayEdit ? `<button type="button" class="btn btn-primary" data-edit-customer>${custRow ? "Richtlinie bearbeiten …" : "Richtlinie anlegen …"}</button>` : ""}
       </div>
     </div>
     <section class="card">
@@ -440,8 +462,9 @@ async function renderCustomerRmmSettings(customerId) {
     </section>
     <section class="card mt-4" id="rmm-sec-richtlinie">
       <h2 class="mt-0">Richtlinie des Kunden</h2>
-      <p class="mt-0 muted measure">Was für die Geräte dieses Kunden gilt und wo er vom Standard abweicht. Reihenfolge der Richtlinien: Global → Geräterolle → Kunde → Standort → Gerät; die spezifischste gewinnt.</p>
-      <p class="m-0 muted">${ownCount ? `${ownCount} ${ownCount === 1 ? "Einstellung weicht" : "Einstellungen weichen"} für diesen Kunden ab.` : "Dieser Kunde übernimmt alles von Global und den Geräterollen."}</p>
+      <p class="mt-0 measure">${ownCount ? `Dieser Kunde hat eine eigene Richtlinie: ${ownCount} ${ownCount === 1 ? "Einstellung weicht" : "Einstellungen weichen"} von den Globalen Einstellungen ab.` : "Dieser Kunde hat keine eigene Richtlinie — alle Werte sind geerbt."}
+        Die Spalte „Woher“ zeigt, wo ein Wert eingestellt ist; ein Klick führt dorthin.</p>
+      ${policyInheritFoldHtml()}
       ${policyTable(policyGroups(settings))}
       <details class="fold mt-4"><summary>Erweitert: Intervalle, Rollout-Ringe, Agent-Updates</summary>
         <div class="fold-body">${policyTable(policyGroups(settings, { advanced: true }))}</div></details>
@@ -455,7 +478,7 @@ async function renderCustomerRmmSettings(customerId) {
           const r = locRows.find((p) => p.location_id === l.id);
           return `<tr><th scope="row" data-label="Standort">${escapeHtml(l.name)}</th>
             <td data-label="Weicht ab" class="text-sm">${summary(r && r.settings)}</td>
-            ${mayEdit ? `<td data-label="Aktionen"><button type="button" class="btn btn-ghost btn-sm" data-edit-location="${l.id}">Bearbeiten …</button></td>` : ""}</tr>`;
+            ${mayEdit ? `<td data-label="Aktionen"><button type="button" class="btn btn-ghost btn-sm" data-edit-location="${l.id}">${r ? "Richtlinie bearbeiten …" : "Richtlinie anlegen …"}</button></td>` : ""}</tr>`;
         }).join("")}</tbody></table>` : `<div class="empty-state"><p>Für diesen Kunden sind keine Standorte angelegt.</p></div>`}
     </section>
     <section class="card mt-4">
@@ -466,7 +489,7 @@ async function renderCustomerRmmSettings(customerId) {
         <tbody>${devRows.map((p) => `<tr>
           <th scope="row" data-label="Gerät"><a class="row-link" href="#/kunden/${cid}/geraete/${p.general_device_id}?tab=richtlinie">${escapeHtml(p.device_name || `Gerät #${p.general_device_id}`)}</a></th>
           <td data-label="Weicht ab" class="text-sm">${summary(p.settings)}</td></tr>`).join("")}</tbody></table>`
-        : `<div class="empty-state"><p>Kein Gerät hat eine eigene Richtlinie. Das legt man in der Geräteansicht im Reiter Richtlinie fest.</p></div>`}
+        : `<div class="empty-state"><p>Kein Gerät hat eine eigene Richtlinie. Das legst du am Gerät im Reiter Richtlinie fest oder über RMM › Globale RMM-Einstellungen › Richtlinien › Richtlinie anlegen.</p></div>`}
     </section>
     <div class="mt-4">${agentCardHtml(cid, agentInfo, tokenRes.items, locations)}</div>
     <div class="dash-grid mt-4">
@@ -505,7 +528,7 @@ async function renderCustomerRmmSettings(customerId) {
     <div class="mt-4" id="rmm-bedenkzeit"></div>
     ${onlyRows.length ? `<section class="card mt-4" id="rmm-sec-kunde">
       <h2 class="mt-0">Nur für diesen Kunden</h2>
-      <p class="mt-0 muted">Kundeneigene Einträge. Bearbeitet wird in der Konfiguration; der Link öffnet sie gefiltert auf diesen Kunden.</p>
+      <p class="mt-0 muted">Kundeneigene Einträge. Bearbeitet wird in den Globalen RMM-Einstellungen; der Link öffnet sie gefiltert auf diesen Kunden.</p>
       <dl class="facts">${onlyRows.map((r) => `<div><dt><a href="${r.href}">${escapeHtml(r.label)}</a></dt><dd>${r.text}</dd></div>`).join("")}</dl>
     </section>` : ""}`;
 
@@ -534,20 +557,26 @@ ${def.help}`, { title: "Notaus", confirmLabel: "Auslösen", danger: true })) ret
       await reload();
     } catch (err) { stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
   });
+  // Noch keine Richtlinie: „Richtlinie anlegen" mit Vorlagen (rmm-tools-ui.js rmmPolicyWizard), das
+  // Ziel steht schon fest. Sonst der Editor mit „geerbt von …" je Feld.
   view.querySelector("[data-edit-customer]")?.addEventListener("click", async () => {
-    const saved = await rmmEditPolicyLayer({
-      title: `Richtlinie für ${customer.name}`, scope: "customer", ref: { customerId: cid },
-      current: custOwn, inheritedValues: withGlobal, settings,
-    });
+    const saved = custRow
+      ? await rmmEditPolicyLayer({
+        title: `Richtlinie für ${customer.name}`, scope: "customer", ref: { customerId: cid }, target: `den Kunden ${customer.name}`,
+        current: custOwn, inherited: policyResolve(settings, globalLayer ? [globalLayer] : []), settings, removable: true,
+      })
+      : await rmmPolicyWizard({ catalog: data, rows: data.items, preset: { scope: "customer", customerId: cid, customerName: customer.name } });
     if (saved) reload();
   });
   view.querySelectorAll("[data-edit-location]").forEach((btn) => btn.addEventListener("click", async () => {
     const l = locations.find((x) => String(x.id) === btn.dataset.editLocation);
     const r = locRows.find((p) => p.location_id === l.id);
-    const saved = await rmmEditPolicyLayer({
-      title: `Richtlinie für Standort ${l.name}`, scope: "location", ref: { locationId: l.id },
-      current: r ? r.settings || {} : {}, inheritedValues: forCustomer, settings,
-    });
+    const saved = r
+      ? await rmmEditPolicyLayer({
+        title: `Richtlinie für Standort ${l.name}`, scope: "location", ref: { locationId: l.id }, target: `den Standort ${l.name}`,
+        current: r.settings || {}, inherited: policyResolve(settings, [globalLayer, custLayer].filter(Boolean)), settings, removable: true,
+      })
+      : await rmmPolicyWizard({ catalog: data, rows: data.items, preset: { scope: "location", customerId: cid, customerName: customer.name, locationId: l.id, locationName: l.name } });
     if (saved) reload();
   }));
   // Notaus des Kunden: Auslösen = PUT mit enabled:false auf der Kundenebene, Lösen = die Kundenzeile

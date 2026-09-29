@@ -3821,10 +3821,10 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
     const v = eff.values[def.capability];
     if (!policies.allows(eff.values, def.capability, def.capabilityLevel)) {
       await logAudit(pool, { customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
-        action: "denied", detail: `${type}: Richtlinie ${def.capability}=${JSON.stringify(v)} (${eff.sources[def.capability]?.label || "Standard"})`,
+        action: "denied", detail: `${type}: Richtlinie ${def.capability}=${JSON.stringify(v)} (${eff.sources[def.capability]?.label || policies.DEFAULT_LABEL})`,
         actor: currentUser(req), result: "denied" });
       return res.status(403).json({
-        error: `Die Richtlinie dieses Geräts erlaubt das nicht (${def.capability}, gesetzt durch: ${eff.sources[def.capability]?.label || "Standard"}).`,
+        error: `Die Richtlinie dieses Geräts erlaubt das nicht (${def.capability}, gesetzt durch: ${eff.sources[def.capability]?.label || policies.DEFAULT_LABEL}).`,
         policy: def.capability,
       });
     }
@@ -4588,6 +4588,10 @@ const fileTransfers = require("./files-routes").register(app, {
 const meshClient = require("./lib/mesh-control").createClient();
 const meshUsers = require("./lib/mesh-users");
 require("./remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8, isAdminReq, mesh: meshClient, meshUsers });
+// Schnellaktionen am Gerät (lib/quick-actions.js): was von den häufigen Befehlen gerade wirklich geht.
+require("./lib/quick-actions").register(app, {
+  pool, requirePermission, hasPermission, commandQueue, policyStore, policies, remoteRoutes: require("./remote-routes"),
+});
 // Beim Start (nach den Migrationen, siehe app.listen unten) und dann alle 5 Minuten: abgelaufene
 // Fernsteuerungs-Rechte zurücknehmen, Unbestätigtes in MeshCentral nachziehen, MeshCentral-Konten
 // deaktivierter Authentik-Nutzer und lange unbenutzte löschen (lib/mesh-users.js; Advisory-Lock

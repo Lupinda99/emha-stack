@@ -1,6 +1,7 @@
 // Checks per Formular statt JSON (Tiefe-Runde R5, Paket rmm-tiefe, 2026-09-26): typisierte Felder je
 // Check-Art mit Validierung, Geltungsbereich (Kunde, Rolle, Gruppe, Standort), Ausnahmen je Gerät,
-// Vorlagen, Bearbeiten und Duplizieren. Route #/rmm/checks.
+// Vorlagen, Bearbeiten und Duplizieren. Route #/rmm/checks. Seit dem Auftrag doku-rmm (2026-09-29)
+// im Dialog, Anlegen Schritt für Schritt (rmmWizard aus rmm-tools-ui.js).
 //
 // Geladen nach app.js, rmm-tools-ui.js und rmm-worklist-ui.js; nutzt deren Helfer (api, escapeHtml,
 // can, rmmDialog, rmmStatusBadge, severityBadgeHtml, SEVERITY_LABELS, openDialog, closeDialog).
@@ -33,6 +34,8 @@ function ckScopeText(meta, c) {
   return parts.map(escapeHtml).join(" · ");
 }
 
+const CK_ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+
 async function renderRmmChecks() {
   view.innerHTML = loadingHtml("Lädt Checks …");
   setHeaderPath(["RMM", "#/rmm"], "Checks");
@@ -47,19 +50,21 @@ async function renderRmmChecks() {
   ckState = { meta, customers, groups, scripts, editing: null, byId: (id) => items.find((c) => c.id === Number(id)) };
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Checks</h1>
-        <p>Ein Check stellt jede Minute eine Frage an jedes Gerät in seinem Geltungsbereich. Erst nach der eingestellten Zahl aufeinanderfolgender Fehl-Messungen entsteht ein Alarm; ist der Wert wieder gut, löst er sich von selbst auf.</p></div>
-      ${editable ? `<div class="cluster"><button type="button" class="btn btn-secondary" id="ck-templates">Vorlage anwenden …</button><button type="button" class="btn btn-primary" id="ck-new">Neuer Check</button></div>` : ""}
+      <div><div class="crumb"><a href="#/rmm/konfiguration">Globale RMM-Einstellungen</a></div><h1>Checks</h1>
+        <p class="measure">Ein Check prüft regelmäßig etwas auf den Geräten — etwa, ob genug Platz auf der Festplatte ist oder ein Dienst läuft.
+          Schlägt er mehrmals hintereinander fehl, entsteht ein Alarm; ist wieder alles gut, löst sich der Alarm von selbst.
+          Am schnellsten geht es mit einer Vorlage (Grundschutz für Server und Arbeitsplätze).</p></div>
+      ${editable ? `<div class="view-header-actions"><button type="button" class="btn btn-secondary" id="ck-templates">Vorlage anwenden …</button><button type="button" class="btn btn-primary" id="ck-new" data-shortcut="new">${CK_ICON_PLUS}Check anlegen</button></div>` : ""}
     </div>
     <section class="card">
-      <div class="table-scroll"><table class="data-table is-cards" id="ck-table">
+      ${items.length ? `<div class="table-scroll"><table class="data-table is-cards" id="ck-table">
         <caption class="sr-only">Checks</caption>
-        <thead><tr><th scope="col">Name</th><th scope="col">Art und Werte</th><th scope="col">Schwere</th><th scope="col" class="num">Schwelle</th><th scope="col">Gilt für</th><th scope="col" class="num">Trifft</th><th scope="col">Behebung</th><th scope="col">Ticket</th><th scope="col" class="num">Offen</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Was wird geprüft</th><th scope="col">Schwere</th><th scope="col" class="num">Alarm nach</th><th scope="col">Gilt für</th><th scope="col" class="num">Trifft</th><th scope="col">Behebung</th><th scope="col">Ticket</th><th scope="col" class="num">Offen</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}" data-row-menu="" data-customer-id="${c.customer_id || ""}">
           <td data-label="Name">${editable ? `<button type="button" class="row-link" data-ck-edit="${c.id}">${escapeHtml(c.name)}</button>` : `<strong>${escapeHtml(c.name)}</strong>`}${c.enabled ? "" : ` ${rmmStatusBadge("info", "aus")}`}</td>
-          <td data-label="Art und Werte">${escapeHtml(meta.types[c.type]?.label || c.type)}<div class="text-xs muted">${escapeHtml(ckParamText(meta, c))}</div></td>
+          <td data-label="Was wird geprüft">${escapeHtml(meta.types[c.type]?.label || c.type)}<div class="text-xs muted">${escapeHtml(ckParamText(meta, c))}</div></td>
           <td data-label="Schwere">${severityBadgeHtml(c.severity)}</td>
-          <td data-label="Schwelle" class="num">${c.failure_threshold}×</td>
+          <td data-label="Alarm nach" class="num">${c.failure_threshold}× <span class="text-xs muted">Fehler</span></td>
           <td data-label="Gilt für">${ckScopeText(meta, c)}${c.scope_broken ? ` ${rmmStatusBadge("warn", "Bezug gelöscht — trifft nichts")}` : ""}</td>
           <td data-label="Trifft" class="num">${c.matches} ${c.matches === 1 ? "Gerät" : "Geräte"}${c.override_count ? `<div class="text-xs muted">${c.override_count} ${c.override_count === 1 ? "Ausnahme" : "Ausnahmen"}</div>` : ""}</td>
           <td data-label="Behebung">${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : `<span class="muted">—</span>`}</td>
@@ -72,19 +77,15 @@ async function renderRmmChecks() {
             <button type="button" class="btn btn-ghost btn-sm" data-ck-toggle="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
             <button type="button" class="btn btn-ghost btn-sm" data-ck-ticket="${c.id}" data-enabled="${c.create_ticket ? 0 : 1}">${c.create_ticket ? "Kein Ticket bei Alarm" : "Ticket bei Alarm anlegen"}</button>
             <button type="button" class="btn btn-danger btn-sm" data-ck-del="${c.id}">Löschen</button></div>` : ""}</td>
-        </tr>`).join("")}</tbody></table></div>
-    </section>
-    ${editable ? `<section class="card mt-4" id="ck-form-card"></section>` : ""}`;
+        </tr>`).join("")}</tbody></table></div>`
+        : `<div class="empty-state"><h2>Noch keine Checks</h2><p>Ohne Check meldet das RMM keine Alarme. Am einfachsten: eine Vorlage anwenden.</p>
+          ${editable ? `<button type="button" class="btn btn-primary" data-ck-empty-tpl>Vorlage anwenden …</button>` : ""}</div>`}
+    </section>`;
   if (!editable) return;
-  document.getElementById("ck-table").addEventListener("click", ckTableClick);
-  document.getElementById("ck-new").addEventListener("click", () => { ckRenderForm(null); ckScrollToForm(); });
+  document.getElementById("ck-table")?.addEventListener("click", ckTableClick);
+  document.getElementById("ck-new").addEventListener("click", () => ckOpenDialog(null));
   document.getElementById("ck-templates").addEventListener("click", ckTemplatesDialog);
-  ckRenderForm(null);
-}
-
-function ckScrollToForm() {
-  document.getElementById("ck-form-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  setTimeout(() => document.getElementById("ck-name")?.focus(), 300);
+  view.querySelector("[data-ck-empty-tpl]")?.addEventListener("click", ckTemplatesDialog);
 }
 
 async function ckTableClick(e) {
@@ -92,8 +93,8 @@ async function ckTableClick(e) {
   if (!t || !ckState) return;
   const c = ckState.byId(t.dataset.ckEdit || t.dataset.ckDup || t.dataset.ckOvr || t.dataset.ckToggle || t.dataset.ckTicket || t.dataset.ckDel);
   if (!c) return;
-  if (t.dataset.ckEdit) { await ckRenderForm(c); ckScrollToForm(); }
-  else if (t.dataset.ckDup) { await ckRenderForm({ ...c, id: null, name: `${c.name} (Kopie)` }); ckScrollToForm(); }
+  if (t.dataset.ckEdit) ckOpenDialog(c);
+  else if (t.dataset.ckDup) ckOpenDialog({ ...c, id: null, name: `${c.name} (Kopie)` });
   else if (t.dataset.ckOvr) ckOverridesDialog(c);
   else if (t.dataset.ckToggle) {
     try { rmmHoldNotice(await api(`/api/rmm/checks/${c.id}`, { method: "PATCH", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) })); renderRmmChecks(); }
@@ -148,9 +149,9 @@ function ckRemediationHtml(rem, customerId) {
   const type = rem ? rem.type : "";
   const list = scripts.filter((s) => !s.customer_id || String(s.customer_id) === String(customerId || ""));
   return `<div class="field-row">
-    <div class="field"><label for="ck-rem-type">Automatische Behebung</label>
-      <select id="ck-rem-type"><option value="">keine</option>${meta.remediationTypes.map((r) => `<option value="${r.type}"${type === r.type ? " selected" : ""}>${escapeHtml(r.label)}</option>`).join("")}</select>
-      <span class="hint">Läuft beim Öffnen des Alarms — nur wo das Feature Flag „Automatische Behebung" an ist.</span></div>
+    <div class="field"><label for="ck-rem-type">Automatisch beheben</label>
+      <select id="ck-rem-type"><option value="">nein — nur Alarm</option>${meta.remediationTypes.map((r) => `<option value="${r.type}"${type === r.type ? " selected" : ""}>${escapeHtml(r.label)}</option>`).join("")}</select>
+      <span class="hint">Läuft einmal, wenn der Alarm aufgeht — nur wo der Funktionsschalter „Automatische Behebung“ an ist.</span></div>
     <div class="field" data-rem-for="SERVICE_START"${type === "SERVICE_START" ? "" : " hidden"}><label for="ck-rem-service">Dienstname</label><input id="ck-rem-service" value="${escapeHtml(rem?.params?.service || "")}" placeholder="Spooler"></div>
     <div class="field" data-rem-for="RUN_SCRIPT"${type === "RUN_SCRIPT" ? "" : " hidden"}><label for="ck-rem-script">Skript</label>
       <select id="ck-rem-script"><option value="">Skript wählen …</option>${list.map((s) => `<option value="${s.version_id}"${Number(rem?.params?.versionId) === s.version_id ? " selected" : ""}>${escapeHtml(s.name)} (v${s.version})</option>`).join("")}</select></div>
@@ -163,53 +164,72 @@ async function ckLocationsOptions(customerId, selected) {
   return `<option value="">alle Standorte</option>${(r.locations || []).map((l) => `<option value="${l.id}"${Number(selected) === l.id ? " selected" : ""}>${escapeHtml(l.name)}</option>`).join("")}`;
 }
 
-async function ckRenderForm(c) {
-  const card = document.getElementById("ck-form-card");
-  if (!card) return;
-  const { meta, customers, groups } = ckState;
-  ckState.editing = c && c.id ? c : null;
+// Check anlegen, bearbeiten oder duplizieren — im Dialog statt unten an der Seite (Auftrag doku-rmm
+// 2026-09-29). Anlegen geht Schritt für Schritt (Was? · Für welche Geräte? · Was passiert?),
+// Bearbeiten und Duplizieren zeigen dieselben drei Abschnitte untereinander.
+async function ckOpenDialog(c) {
+  const { meta, customers } = ckState;
+  const editing = c && c.id ? c : null;
+  ckState.editing = editing;
   const types = meta.types;
   const type = c ? c.type : "disk_free_percent";
   const values = c ? c.params : types[type].example || { drive: "C:", lessThan: 10 };
   const cust = c ? c.customer_id : null;
   const sel = (a, b) => (String(a ?? "") === String(b ?? "") ? " selected" : "");
-  card.innerHTML = `
-    <h2>${ckState.editing ? `Check bearbeiten: ${escapeHtml(c.name)}` : c ? "Check duplizieren" : "Neuer Check"}</h2>
-    <form id="ck-form" class="stack" novalidate>
+  const step1 = `
+    <div class="field"><label for="ck-type">Art des Checks</label><select id="ck-type" data-search>${Object.entries(types).map(([k, t]) => `<option value="${k}"${sel(k, type)}>${escapeHtml(t.label)}</option>`).join("")}</select></div>
+    <div id="ck-params">${ckParamFieldsHtml(type, values, cust)}</div>
+    <div class="field"><label for="ck-name">Name <span class="muted">(optional)</span></label><input id="ck-name" maxlength="120" value="${escapeHtml(c ? c.name : "")}" placeholder="z. B. Plattenplatz knapp">
+      <span class="hint">Steht im Alarm und in der Liste. Leer lassen = Art und Werte.</span></div>`;
+  const step2 = `
+    <div class="field-row">
+      <div class="field"><label for="ck-cust">Kunde</label><select id="ck-cust" data-search><option value="">alle Kunden</option>${customers.map((x) => `<option value="${x.id}"${sel(x.id, cust)}>${escapeHtml(x.name)}</option>`).join("")}</select></div>
+      <div class="field" data-scope-extra><label for="ck-role">Geräterolle</label><select id="ck-role"><option value="">alle Rollen</option>
+        ${Object.entries(meta.roleGroups).map(([k, l]) => `<option value="${k}"${sel(k, c?.scope_role)}>${escapeHtml(l)}</option>`).join("")}
+        ${Object.entries(meta.roles).map(([k, l]) => `<option value="${k}"${sel(k, c?.scope_role)}>${escapeHtml(l)}</option>`).join("")}</select></div>
+    </div>
+    <details class="fold" data-scope-extra${c && (c.scope_group_id || c.scope_location_id) ? " open" : ""}><summary>Weiter eingrenzen: Gerätegruppe oder Standort</summary>
       <div class="field-row">
-        <div class="field"><label for="ck-name">Name</label><input id="ck-name" required maxlength="120" value="${escapeHtml(c ? c.name : "")}"></div>
-        <div class="field"><label for="ck-type">Art</label><select id="ck-type">${Object.entries(types).map(([k, t]) => `<option value="${k}"${sel(k, type)}>${escapeHtml(t.label)}</option>`).join("")}</select></div>
-      </div>
-      <div id="ck-params">${ckParamFieldsHtml(type, values, cust)}</div>
-      <div class="field-row">
-        <div class="field"><label for="ck-sev">Schwere</label><select id="ck-sev">${meta.severities.map((s) => `<option value="${s}"${sel(s, c ? c.severity : "warning")}>${SEVERITY_LABELS[s]}</option>`).join("")}</select></div>
-        <div class="field"><label for="ck-th">Fehl-Messungen bis Alarm</label><input id="ck-th" type="number" min="1" max="100" required value="${c ? c.failure_threshold : 3}"></div>
-      </div>
-      <fieldset class="fieldset-plain stack">
-        <legend class="fw-semibold">Geltungsbereich</legend>
-        <div class="field-row">
-          <div class="field"><label for="ck-cust">Kunde</label><select id="ck-cust"><option value="">alle Kunden</option>${customers.map((x) => `<option value="${x.id}"${sel(x.id, cust)}>${escapeHtml(x.name)}</option>`).join("")}</select></div>
-          <div class="field" data-scope-extra><label for="ck-role">Geräterolle</label><select id="ck-role"><option value="">alle Rollen</option>
-            ${Object.entries(meta.roleGroups).map(([k, l]) => `<option value="${k}"${sel(k, c?.scope_role)}>${escapeHtml(l)}</option>`).join("")}
-            ${Object.entries(meta.roles).map(([k, l]) => `<option value="${k}"${sel(k, c?.scope_role)}>${escapeHtml(l)}</option>`).join("")}</select></div>
-        </div>
-        <div class="field-row" data-scope-extra>
-          <div class="field"><label for="ck-group">Dynamische Gruppe</label><select id="ck-group"></select></div>
-          <div class="field"><label for="ck-loc">Standort</label><select id="ck-loc"></select><span class="hint">Nur mit einem Kunden.</span></div>
-        </div>
-        <p class="m-0 muted" id="ck-snmp-hint" hidden>SNMP-Checks gelten für die SNMP-Ziele des Kunden; Rolle, Gruppe und Standort gibt es dort nicht.</p>
-      </fieldset>
-      <div id="ck-rem">${ckRemediationHtml(c ? c.remediation : null, cust)}</div>
-      <label class="switch-line"><input type="checkbox" role="switch" id="ck-ticket"${c && c.create_ticket ? " checked" : ""}> Bei Alarm ein Ticket im Service Desk anlegen</label>
-      <label class="switch-line"><input type="checkbox" role="switch" id="ck-maint" aria-describedby="ck-maint-hint"${(c ? c.ignore_maintenance : CK_ALWAYS_REPORT_TYPES.has(type)) ? " checked" : ""}> Auch im Wartungsfenster melden</label>
-      <p class="m-0 hint" id="ck-maint-hint">Für Sicherheits- und Backup-Prüfungen: Alarm und Benachrichtigung auch während einer Wartung. Eine automatische Behebung startet in der Wartung trotzdem nicht.</p>
-      <p class="field-error" id="ck-error" role="alert" hidden></p>
-      <div class="cluster">
-        <button type="submit" class="btn btn-primary">${ckState.editing ? "Speichern" : "Check anlegen"}</button>
-        ${c ? `<button type="button" class="btn btn-ghost" id="ck-cancel">Abbrechen</button>` : ""}
-      </div>
-    </form>`;
-  const form = card.querySelector("#ck-form");
+        <div class="field"><label for="ck-group">Gerätegruppe</label><select id="ck-group"></select><span class="hint">Gruppen entstehen unter Globale RMM-Einstellungen › Gerätegruppen.</span></div>
+        <div class="field"><label for="ck-loc">Standort</label><select id="ck-loc"></select><span class="hint">Nur mit einem Kunden.</span></div>
+      </div></details>
+    <p class="m-0 muted" id="ck-snmp-hint" hidden>SNMP-Checks gelten für die SNMP-Ziele des Kunden (Drucker, USV, Switches); Rolle, Gruppe und Standort gibt es dort nicht.</p>`;
+  const step3 = `
+    <div class="field-row">
+      <div class="field"><label for="ck-sev">Schwere des Alarms</label><select id="ck-sev">${meta.severities.map((s) => `<option value="${s}"${sel(s, c ? c.severity : "warning")}>${SEVERITY_LABELS[s]}</option>`).join("")}</select></div>
+      <div class="field"><label for="ck-th">Alarm nach … Fehlern hintereinander</label><input id="ck-th" type="number" min="1" max="100" required value="${c ? c.failure_threshold : 3}">
+        <span class="hint">Der Agent misst etwa alle fünf Minuten: 3 heißt rund 15 Minuten. So löst eine kurze Spitze keinen Alarm aus.</span></div>
+    </div>
+    <label class="switch-line"><input type="checkbox" role="switch" id="ck-ticket"${c && c.create_ticket ? " checked" : ""}> Bei Alarm ein Ticket im Service Desk anlegen</label>
+    <label class="switch-line"><input type="checkbox" role="switch" id="ck-maint" aria-describedby="ck-maint-hint"${(c ? c.ignore_maintenance : CK_ALWAYS_REPORT_TYPES.has(type)) ? " checked" : ""}> Auch im Wartungsfenster melden</label>
+    <p class="m-0 hint" id="ck-maint-hint">Für Sicherheits- und Backup-Prüfungen: Alarm und Benachrichtigung auch während einer Wartung. Eine automatische Behebung startet in der Wartung trotzdem nicht.</p>
+    <div id="ck-rem">${ckRemediationHtml(c ? c.remediation : null, cust)}</div>`;
+
+  const saved = await rmmWizard({
+    id: "ck-form",
+    title: editing ? `Check bearbeiten: ${c.name}` : c ? "Check duplizieren" : "Check anlegen",
+    linear: !c,
+    submitLabel: editing ? "Speichern" : "Check anlegen",
+    steps: [
+      { title: "Was soll geprüft werden?", hint: "Art wählen — die passenden Felder erscheinen darunter.", html: step1,
+        enter: (sec) => ckWireForm(sec.closest("form"), c), check: (sec) => ckValidate(sec.closest("form"), 1) },
+      { title: "Für welche Geräte?", hint: "Ohne Einschränkung gilt der Check für alle Geräte aller Kunden. Die Liste zeigt danach, wie viele Geräte er trifft.", html: step2,
+        check: (sec) => ckValidate(sec.closest("form"), 2) },
+      { title: "Was passiert bei einem Problem?", html: step3, check: (sec) => ckValidate(sec.closest("form"), 3) },
+    ],
+    onSubmit: (form) => ckSave(form, editing),
+  });
+  if (saved) renderRmmChecks();
+}
+
+// Abhängigkeiten im Formular: Art → Felder und SNMP-Hinweis, Kunde → Gruppen, Standorte, Skripte.
+// Einmal je Dialog (auch beim Bearbeiten, wo alle Abschnitte zugleich „betreten" werden).
+async function ckWireForm(form, c) {
+  if (form.dataset.wired) return;
+  form.dataset.wired = "1";
+  const { meta, groups } = ckState;
+  const types = meta.types;
+  const sel = (a, b) => (String(a ?? "") === String(b ?? "") ? " selected" : "");
   const typeSel = form.querySelector("#ck-type");
   const custSel = form.querySelector("#ck-cust");
   const groupSel = form.querySelector("#ck-group");
@@ -242,11 +262,9 @@ async function ckRenderForm(c) {
     form.querySelector("#ck-rem").innerHTML = ckRemediationHtml(ckCollectRemediation(form) || null, custSel.value);
     wireRem();
   });
-  form.querySelector("#ck-cancel")?.addEventListener("click", () => ckRenderForm(null));
   wireRem();
   applySnmp();
   await fillScope();
-  form.addEventListener("submit", ckSubmit);
 }
 
 function ckCollectParams(form) {
@@ -273,25 +291,28 @@ function ckCollectRemediation(form) {
 }
 
 // Validierung im Formular (eigener, ablehnender Schritt vor dem Speichern); der Server prüft
-// dasselbe noch einmal (checks.validateCheck).
-function ckValidate(form) {
+// dasselbe noch einmal (checks.validateCheck). part: 1 Was · 2 Für wen · 3 Was passiert.
+function ckValidate(form, part) {
   const errors = [];
-  if (!form.querySelector("#ck-name").value.trim()) errors.push("Name fehlt.");
-  form.querySelectorAll("[data-param]").forEach((el) => {
-    const label = (form.querySelector(`label[for="${el.id}"]`)?.textContent || el.dataset.param).replace("(optional)", "").trim();
-    if (el.required && !el.value.trim()) errors.push(`${label} fehlt.`);
-    if (el.type === "number" && el.value !== "") {
-      const n = Number(el.value);
-      if (!Number.isFinite(n)) errors.push(`${label}: keine Zahl.`);
-      else if ((el.min !== "" && n < Number(el.min)) || (el.max !== "" && n > Number(el.max))) errors.push(`${label}: ${el.min} bis ${el.max}.`);
-    }
-  });
-  const th = Number(form.querySelector("#ck-th").value);
-  if (!Number.isInteger(th) || th < 1 || th > 100) errors.push("Fehl-Messungen bis Alarm: 1 bis 100.");
-  if (form.querySelector("#ck-loc").value && !form.querySelector("#ck-cust").value) errors.push("Ein Standort geht nur mit einem Kunden.");
-  const rem = ckCollectRemediation(form);
-  if (rem && rem.type === "SERVICE_START" && !rem.params.service) errors.push("Dienstname der Behebung fehlt.");
-  if (rem && rem.type === "RUN_SCRIPT" && !rem.scriptVersionId) errors.push("Skript der Behebung fehlt.");
+  if (part === 1) {
+    form.querySelectorAll("[data-param]").forEach((el) => {
+      const label = (form.querySelector(`label[for="${el.id}"]`)?.textContent || el.dataset.param).replace("(optional)", "").trim();
+      if (el.required && !el.value.trim()) errors.push(`${label} fehlt.`);
+      if (el.type === "number" && el.value !== "") {
+        const n = Number(el.value);
+        if (!Number.isFinite(n)) errors.push(`${label}: keine Zahl.`);
+        else if ((el.min !== "" && n < Number(el.min)) || (el.max !== "" && n > Number(el.max))) errors.push(`${label}: ${el.min} bis ${el.max}.`);
+      }
+    });
+  }
+  if (part === 2 && form.querySelector("#ck-loc").value && !form.querySelector("#ck-cust").value) errors.push("Ein Standort geht nur mit einem Kunden.");
+  if (part === 3) {
+    const th = Number(form.querySelector("#ck-th").value);
+    if (!Number.isInteger(th) || th < 1 || th > 100) errors.push("Alarm nach … Fehlern: 1 bis 100.");
+    const rem = ckCollectRemediation(form);
+    if (rem && rem.type === "SERVICE_START" && !rem.params.service) errors.push("Dienstname der Behebung fehlt.");
+    if (rem && rem.type === "RUN_SCRIPT" && !rem.scriptVersionId) errors.push("Skript der Behebung fehlt.");
+  }
   return errors;
 }
 
@@ -302,17 +323,16 @@ function ckRemediationChanged(rem, saved) {
   return key(rem) !== key(saved);
 }
 
-async function ckSubmit(e) {
-  e.preventDefault();
-  const form = e.target;
-  const errEl = form.querySelector("#ck-error");
-  const errors = ckValidate(form);
-  if (errors.length) { errEl.textContent = errors.join(" "); errEl.hidden = false; return; }
-  errEl.hidden = true;
-  const snmp = !!ckState.meta.types[form.querySelector("#ck-type").value]?.snmp;
+// Speichern aus dem Dialog. Liefert true; ein Fehler (throw) bleibt im Dialog stehen.
+async function ckSave(form, editing) {
+  const meta = ckState.meta;
+  const type = form.querySelector("#ck-type").value;
+  const snmp = !!meta.types[type]?.snmp;
+  const params = ckCollectParams(form);
+  const name = form.querySelector("#ck-name").value.trim()
+    || `${meta.types[type]?.label || type}${Object.keys(params).length ? ` (${ckParamText(meta, { type, params })})` : ""}`.slice(0, 120);
   const body = {
-    name: form.querySelector("#ck-name").value.trim(), type: form.querySelector("#ck-type").value,
-    params: ckCollectParams(form), severity: form.querySelector("#ck-sev").value,
+    name, type, params, severity: form.querySelector("#ck-sev").value,
     failure_threshold: Number(form.querySelector("#ck-th").value),
     customer_id: form.querySelector("#ck-cust").value || null,
     scope_role: snmp ? "" : form.querySelector("#ck-role").value,
@@ -321,30 +341,28 @@ async function ckSubmit(e) {
     ignore_maintenance: !!form.querySelector("#ck-maint")?.checked,
   };
   const rem = ckCollectRemediation(form);
-  const editing = ckState.editing;
   // Behebung nur mitschicken, wenn sie sich ändert — sonst scheiterte ein Speichern ohne das Recht
   // "Automatik bearbeiten" an einer Behebung, die jemand anderes eingetragen hat.
   if (rem !== undefined && (!editing || ckRemediationChanged(rem, editing.remediation))) body.remediation = rem;
-  try {
-    const saved = editing
-      ? await api(`/api/rmm/checks/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) })
-      : await api("/api/rmm/checks", { method: "POST", body: JSON.stringify(body) });
-    const wantTicket = !!form.querySelector("#ck-ticket")?.checked;
-    const checkId = editing ? editing.id : saved && saved.id;
-    if (checkId && wantTicket !== !!(editing && editing.create_ticket)) {
-      await api(`/api/rmm/checks/${checkId}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: wantTicket }) });
-    }
-    // Bedenkzeit (rmm-hold-ui.js): ein Check mit neuem Skript läuft erst nach Ablauf.
-    if (!rmmHoldNotice(saved)) stackDialog.notice(editing ? "Check gespeichert." : "Check angelegt.");
-    renderRmmChecks();
-  } catch (err) { errEl.textContent = err.message; errEl.hidden = false; }
+  const saved = editing
+    ? await api(`/api/rmm/checks/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) })
+    : await api("/api/rmm/checks", { method: "POST", body: JSON.stringify(body) });
+  const wantTicket = !!form.querySelector("#ck-ticket")?.checked;
+  const checkId = editing ? editing.id : saved && saved.id;
+  if (checkId && wantTicket !== !!(editing && editing.create_ticket)) {
+    await api(`/api/rmm/checks/${checkId}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: wantTicket }) });
+  }
+  // Bedenkzeit (rmm-hold-ui.js): ein Check mit neuem Skript läuft erst nach Ablauf.
+  if (!rmmHoldNotice(saved)) stackDialog.notice(editing ? "Check gespeichert." : `Check „${name}“ angelegt.`);
+  return true;
 }
 
 async function ckTemplatesDialog() {
   const { meta, customers } = ckState;
   const answer = await rmmDialog(`
-    <h2>Vorlage anwenden</h2>
+    <h2>Checks aus einer Vorlage anlegen</h2>
     <form id="ck-tpl-form" class="stack">
+      <p class="m-0 muted">Eine Vorlage legt mehrere übliche Checks auf einmal an. Danach lässt sich jeder einzeln ändern oder abschalten.</p>
       ${Object.entries(meta.templates).map(([k, t], i) => `<label class="check"><input type="radio" name="tpl" value="${k}"${i === 0 ? " checked" : ""}> <span><strong>${escapeHtml(t.label)}</strong> (${t.count} Checks)<br><span class="text-sm muted">${escapeHtml(t.description)}</span></span></label>`).join("")}
       <div class="field"><label for="ck-tpl-cust">Für</label><select id="ck-tpl-cust"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select>
         <span class="hint">Was es aus dieser Vorlage für diesen Bereich schon gibt, wird nicht doppelt angelegt. Die Checks lassen sich danach einzeln ändern oder abschalten.</span></div>
