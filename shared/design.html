@@ -350,6 +350,19 @@
         <label class="check"><input type="radio" name="d8" checked> gewählt</label>
         <label class="switch-line"><input type="checkbox" role="switch" checked> Schalter</label>
       </div>
+      <div class="field"><label for="d9">Tags (mehrere Werte mit Vorschlägen)</label>
+        <input id="d9" type="text" data-tag-input data-tag-max="5" list="d9-list" data-tag-suggestions="d9-list" value="Kasse, Drucker">
+        <datalist id="d9-list"><option value="Kasse"><option value="Drucker"><option value="3CX"><option value="Firewall"><option value="Backup"></datalist>
+        <span class="hint"><code>&lt;input data-tag-input&gt;</code> — shared/tag-input.js macht Chips mit „×" daraus; Vorschläge (<code>data-tag-suggestions</code>) wählen per Klick an UND wieder ab. Das Feld trägt weiter „a, b, c". Nie ein Komma-Textfeld oder eigene Chips.</span>
+      </div>
+      <div class="field"><span class="field-label">Dateien (mehrere, Drag &amp; Drop)</span>
+        <label for="d10" class="drop-zone drop-zone-sm"><span>Dateien hierher ziehen oder hier klicken</span><input id="d10" type="file" class="sr-only" multiple></label>
+        <ul class="file-queue">
+          <li><span class="file-queue-name">bericht.pdf</span><span class="file-queue-size">1,2 MB</span><span class="badge badge-ok">✓ hochgeladen</span></li>
+          <li><span class="file-queue-name">image.iso</span><span class="file-queue-size">3,1 GB</span><span class="badge badge-danger">✕ zu groß (max. 25 MB)</span></li>
+        </ul>
+        <span class="hint"><code>.drop-zone</code> um ein <code>input[type=file].sr-only</code>, beim Ziehen <code>.drag-over</code>; Liste <code>.file-queue</code>, Status als Etikett mit Zeichen.</span>
+      </div>
       <pre><code>&lt;label class="check"&gt;&lt;input type="checkbox"&gt; Text&lt;/label&gt;
 &lt;label class="switch-line"&gt;&lt;input type="checkbox" role="switch"&gt; Text&lt;/label&gt;
 /* Größe nur so, nie width/height: */  .checkliste input[type="checkbox"] { --check-size: 24px; }</code></pre>
@@ -1149,6 +1162,7 @@ gap-1…4 · list-plain · fieldset-plain</code></pre>
 <script src="/shared/row-menu.js"></script>
 <script src="/shared/dialog.js"></script>
 <script src="/shared/combobox.js"></script>
+<script src="/shared/tag-input.js"></script>
 <script src="/shared/design.js"></script>
 </body>
 </html>

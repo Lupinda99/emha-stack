@@ -1277,9 +1277,9 @@ function openTagsDialog(customer) {
   const extras = (customer.tags || []).filter((t) => !tagsCache.some((x) => x.name.toLowerCase() === t.toLowerCase()));
   const adminHint = '<p class="hint">Fehlt ein Tag? Neue Tags legt die Administration unter Einstellungen → Werkzeuge → Kunden an.</p>';
   const extraField = can("customers.tags-neu")
-    ? field(`<label for="tf-extra">Neue oder weitere Tags (mit Komma getrennt)</label>`, `<input id="tf-extra" maxlength="400" value="${escapeHtml(extras.join(", "))}">`)
+    ? field(`<label for="tf-extra">Neue oder weitere Tags</label>`, `<input id="tf-extra" type="text" data-tag-input placeholder="Tag eingeben, Enter übernimmt" value="${escapeHtml(extras.join(", "))}">`)
     : extras.length
-      ? field(`<label for="tf-extra">Bereits vergebene Sondertags</label>`, `<input id="tf-extra" maxlength="400" value="${escapeHtml(extras.join(", "))}">`) + adminHint
+      ? field(`<label for="tf-extra">Bereits vergebene Sondertags</label>`, `<input id="tf-extra" type="text" data-tag-input placeholder="Zum Entfernen „×“ am Tag" value="${escapeHtml(extras.join(", "))}">`) + adminHint
       : adminHint;
   const overlay = openDialog(`
     <h2>Tags von ${escapeHtml(customer.name)}</h2>

@@ -10,11 +10,12 @@
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
+<script src="/shared/format.js"></script>
 <!-- Ops-Console-Vertrag 2.5: nach links.js, vor der app-eigenen styles.css. Wird von einem anderen
      Agenten geliefert (shared/*) -- Verweis hier ist der Vertrag, kein Beleg dass die Datei schon
      existiert. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260928-e1">
+<link rel="stylesheet" href="/styles.css?v=20260929-w1">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -197,9 +198,8 @@
           <select id="p-category"></select>
         </div>
         <div class="field">
-          <label for="p-tags">Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
-          <input id="p-tags" type="text">
-          <div id="p-tags-suggestions" class="tag-suggestions"></div>
+          <label for="p-tags">Tags (erstes = Marke/Produkt, höchstens 5)</label>
+          <input id="p-tags" type="text" data-tag-input data-tag-max="5" list="know-tag-options" data-tag-suggestions="know-tag-options">
         </div>
       </div>
       <div class="field">
@@ -225,6 +225,16 @@
           <label for="p-customer">Kunde</label>
           <input id="p-customer" type="text" list="customer-datalist" placeholder="Kundenname">
         </div>
+      </div>
+
+      <div class="field" id="p-attachments-field">
+        <span class="field-label" id="p-attachments-label">Anhänge</span>
+        <label for="p-files" class="drop-zone drop-zone-sm" id="p-drop-zone">
+          <span>Dateien hierher ziehen oder hier klicken — mehrere möglich, je Datei höchstens 25 MB</span>
+          <input type="file" id="p-files" class="sr-only" multiple aria-labelledby="p-attachments-label" aria-describedby="p-files-hint">
+        </label>
+        <span class="hint" id="p-files-hint">Werden beim Speichern mit dem Eintrag hochgeladen.</span>
+        <ul class="file-queue" id="p-file-queue" aria-live="polite"></ul>
       </div>
 
       <div id="duplicates" class="duplicates hidden">
@@ -266,6 +276,9 @@
   </div>
 
   <datalist id="customer-datalist"></datalist>
+  <!-- Bekannte Tags, häufigste zuerst (loadTags): Vorschläge beim Tippen und als An/Aus-Chips unter
+       den Tag-Feldern (shared/tag-input.js). -->
+  <datalist id="know-tag-options"></datalist>
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/more-menu.js"></script>
@@ -282,7 +295,8 @@
   <script src="/consoleLink.js"></script>
   <script src="/sensitiveData.js"></script>
   <script src="/feedbackDisplay.js"></script>
-  <script src="/app.js?v=20260928-e1"></script>
+  <script src="/attachmentQueue.js"></script>
+  <script src="/app.js?v=20260929-w1"></script>
   <script src="/portal.js?v=20260925-2"></script>
 </body>
 </html>

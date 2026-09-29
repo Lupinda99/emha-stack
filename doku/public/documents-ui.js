@@ -669,8 +669,8 @@ function openDocumentMetaDialog(doc) {
       <input id="doc-meta-title" type="text" required maxlength="200">
       <label for="doc-meta-folder">Ordner</label>
       <input id="doc-meta-folder" type="text" maxlength="120" placeholder="z.B. Betrieb oder Standorte/Ulm">
-      <label for="doc-meta-tags">Schlagworte (mit Komma getrennt)</label>
-      <input id="doc-meta-tags" type="text" maxlength="400" placeholder="z.B. Backup, SLA">
+      <label for="doc-meta-tags">Schlagworte</label>
+      <input id="doc-meta-tags" type="text" data-tag-input placeholder="z.B. Backup, Enter übernimmt">
       <div class="field-error" id="doc-meta-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="doc-meta-cancel">Abbrechen</button>

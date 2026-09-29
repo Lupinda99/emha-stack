@@ -202,9 +202,6 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 }
 .tag-chip:hover { background: var(--accent-wash); }
 .tag-chip.active { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
-.tag-suggestions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
-.tag-suggestions:empty { display: none; }
-.tag-suggestions .tag-chip { font-size: var(--fs-2xs); }
 
 /* Trefferausschnitt mit hervorgehobenen Suchtreffern -- dieselbe Akzentfarbe wie der Rest der
    Suchtreffer-Kennzeichnung, damit es als "das hier hat gematcht" liest, nicht als neuer Zustand. */

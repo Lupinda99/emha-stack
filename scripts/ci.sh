@@ -107,7 +107,7 @@ docker run --rm -e CI=1 -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
   customers/test/console-modules.test.js customers/test/client-copies.test.js \
   customers/test/portal-context-copy.test.js \
   settings/test/client-copies.test.js scripts/test/ui-conventions.test.js scripts/test/app-names.test.js scripts/test/caddy-env.test.js scripts/test/staging-edge.test.js \
-  scripts/test/remote-edge.test.js scripts/test/stack-perms-env.test.js scripts/test/inbox-env.test.js scripts/test/customers-secrets-env.test.js shared/format.test.js shared/mobile.test.js \
+  scripts/test/remote-edge.test.js scripts/test/stack-perms-env.test.js scripts/test/inbox-env.test.js scripts/test/customers-secrets-env.test.js shared/format.test.js shared/mobile.test.js shared/tag-input.test.js \
   scripts/test/app-shell-palette.test.js scripts/test/lookup-host-param.test.js
 
 echo "== Docker-Builds =="

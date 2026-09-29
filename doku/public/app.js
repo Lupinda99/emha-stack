@@ -5047,89 +5047,32 @@ function tagBadgesHtml(tags) {
 }
 
 // --- Tag-Eingabefeld (Chips + Autocomplete) ---
-// A token input rather than a comma-separated text field: the whole point of tags is that the same
-// spelling gets reused, and a plain text field invites "Kasse, kasse , Kasse " three entries later.
-// The datalist gives the browser's own native autocomplete over the customer's existing tags —
-// no custom dropdown to keyboard-trap or style per browser.
-function tagInputHtml(currentTags) {
+// Seit 2026-09-29 der zentrale Baustein shared/tag-input.js (vorher eine eigene Chip-Eingabe hier):
+// Chips mit „×", Enter/Komma übernimmt, Rücktaste im leeren Feld entfernt den letzten, Vorschläge
+// aus den vorhandenen Tags des Kunden über die <datalist>. Das Feld selbst trägt „a, b, c".
+function tagInputHtml(currentTags, { id = "rt-tags", label = "Tags", placeholder = "Tag eingeben, Enter zum Hinzufügen" } = {}) {
   return `
-    <label for="rt-tag-entry">Tags</label>
-    <div class="tag-input" id="rt-tag-input">
-      <span class="tag-chips" id="rt-tag-chips">${(currentTags || [])
-        .map(
-          (t) =>
-            `<span class="tag-badge tag-badge-removable" data-tag="${escapeHtml(t)}">${escapeHtml(
-              t
-            )}<button type="button" class="tag-remove" aria-label="Tag ${escapeHtml(t)} entfernen">×</button></span>`
-        )
-        .join("")}</span>
-      <input id="rt-tag-entry" type="text" list="rt-tag-options" autocomplete="off" placeholder="Tag eingeben, Enter zum Hinzufügen">
-      <datalist id="rt-tag-options">${customerTagsCache
-        .map((t) => `<option value="${escapeHtml(t.name)}"></option>`)
-        .join("")}</datalist>
-    </div>`;
+    <label for="${id}">${escapeHtml(label)}</label>
+    <input id="${id}" type="text" data-tag-input list="${id}-options" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml((currentTags || []).join(", "))}">
+    <datalist id="${id}-options">${customerTagsCache
+      .map((t) => `<option value="${escapeHtml(t.name)}"></option>`)
+      .join("")}</datalist>`;
 }
 
-// Returns { values() } — the current tag list, read at submit time. Deliberately not a hidden form
-// field: FormData would need the chips serialized into one string and re-split server-side, and the
-// tags go over the wire as a real JSON array anyway.
-function wireTagInput(scopeEl) {
-  const chipsEl = scopeEl.querySelector("#rt-tag-chips");
-  const entry = scopeEl.querySelector("#rt-tag-entry");
-  if (!chipsEl || !entry) return null;
-  function current() {
-    return [...chipsEl.querySelectorAll(".tag-badge")].map((el) => el.dataset.tag);
-  }
-  function wireRemove(chip) {
-    chip.querySelector(".tag-remove").addEventListener("click", () => chip.remove());
-  }
-  chipsEl.querySelectorAll(".tag-badge").forEach(wireRemove);
-  function addTag(raw) {
-    const name = String(raw || "").trim().replace(/\s+/g, " ").slice(0, 40);
-    if (!name) return;
-    // Case-insensitive duplicate check, matching the server's unique index — adding "kasse" to a
-    // row already tagged "Kasse" is a no-op, not a second chip.
-    if (current().some((t) => t.toLowerCase() === name.toLowerCase())) return;
-    const chip = document.createElement("span");
-    chip.className = "tag-badge tag-badge-removable";
-    chip.dataset.tag = name;
-    chip.textContent = name;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "tag-remove";
-    btn.setAttribute("aria-label", `Tag ${name} entfernen`);
-    btn.textContent = "×";
-    chip.appendChild(btn);
-    chipsEl.appendChild(chip);
-    wireRemove(chip);
-  }
-  entry.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" || ev.key === ",") {
-      // Enter inside a form would otherwise submit it — adding a tag is what the key means here.
-      ev.preventDefault();
-      addTag(entry.value);
-      entry.value = "";
-    } else if (ev.key === "Backspace" && !entry.value) {
-      chipsEl.querySelector(".tag-badge:last-child")?.remove();
-    }
-  });
-  // Picking from the browser's datalist fires "change", not a keystroke — without this, choosing a
-  // suggestion with the mouse would leave it sitting in the input, un-added.
-  entry.addEventListener("change", () => {
-    if (entry.value) {
-      addTag(entry.value);
-      entry.value = "";
-    }
-  });
-  // Anything still typed but not confirmed when the form is submitted still counts — losing it
-  // because Enter wasn't pressed is the classic token-input papercut.
+// Liefert { values() } — die aktuelle Tag-Liste, gelesen beim Absenden. Getipptes, aber nicht
+// bestätigtes übernimmt shared/tag-input.js vor dem Absenden selbst.
+function wireTagInput(scopeEl, id = "rt-tags") {
+  const input = scopeEl.querySelector(`#${id}`);
+  if (!input) return null;
   return {
     values: () => {
-      if (entry.value.trim()) {
-        addTag(entry.value);
-        entry.value = "";
-      }
-      return current();
+      const seen = new Set();
+      return input.value.split(",").map((t) => t.trim().replace(/\s+/g, " ").slice(0, 40)).filter((t) => {
+        const k = t.toLowerCase();
+        if (!t || seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
     },
   };
 }
@@ -5150,14 +5093,8 @@ function openBulkTagDialogGroups(rt, groups, onDone) {
     <p><strong>${total} ${total === 1 ? "Objekt ist" : "Objekte sind"} betroffen</strong>
        <span class="muted">(${escapeHtml(rt.tabLabel)}${groups.length > 1 ? `, ${groups.length} Kunden` : ""}).</span></p>
     <form id="bulk-tag-form">
-      ${tagInputHtml([])}
-      <label for="bulk-tag-remove">Tags entfernen (optional)</label>
-      <div class="tag-input">
-        <input id="bulk-tag-remove" type="text" list="bulk-tag-remove-options" autocomplete="off" placeholder="Tag-Name, mehrere mit Komma">
-        <datalist id="bulk-tag-remove-options">${customerTagsCache
-          .map((t) => `<option value="${escapeHtml(t.name)}"></option>`)
-          .join("")}</datalist>
-      </div>
+      ${tagInputHtml([], { label: "Tags hinzufügen" })}
+      ${tagInputHtml([], { id: "bulk-tag-remove", label: "Tags entfernen (optional)", placeholder: "Tag-Name, Enter übernimmt" })}
       <div class="field-error" id="bulk-tag-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="bulk-tag-cancel">Abbrechen</button>
@@ -5170,7 +5107,7 @@ function openBulkTagDialogGroups(rt, groups, onDone) {
   document.getElementById("bulk-tag-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const add = tagField ? tagField.values() : [];
-    const remove = document.getElementById("bulk-tag-remove").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const remove = wireTagInput(dialogContent, "bulk-tag-remove").values();
     if (add.length === 0 && remove.length === 0) {
       document.getElementById("bulk-tag-error").textContent = "Kein Tag angegeben.";
       return;
