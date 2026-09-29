@@ -23,7 +23,7 @@
 .su-modules label { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--fs-sm); cursor: pointer; }
 .su-modules label input { margin-top: 3px; }
 .su-hint { display: block; font-size: var(--fs-xs); color: var(--muted); }
-.su-mods { display: flex; flex-wrap: wrap; gap: 4px; }
+.su-mods { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .su-table tbody tr { cursor: pointer; }
 .su-table tbody tr:hover { background: var(--hover, color-mix(in srgb, var(--accent) 6%, transparent)); }
 .su-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -212,7 +212,14 @@
       const chips = [];
       if (u.admin) chips.push('<span class="badge badge-info">Administrator</span>');
       else if (u.superuser) chips.push('<span class="badge badge-info">Superuser</span>');
-      for (const s of u.modules) chips.push(`<span class="badge">${esc(moduleLabel(s))}</span>`);
+      // Bis zu drei Module einzeln, darüber eine Zusammenfassung („12 Module“) mit allen Namen im
+      // title und für Screenreader — sonst bricht die Badge-Reihe mehrzeilig um und bläht die Zeile auf.
+      if (u.modules.length <= 3) {
+        for (const s of u.modules) chips.push(`<span class="badge">${esc(moduleLabel(s))}</span>`);
+      } else {
+        const names = u.modules.map(moduleLabel).join(", ");
+        chips.push(`<span class="badge" title="${esc(names)}">${u.modules.length} Module<span class="sr-only">: ${esc(names)}</span></span>`);
+      }
       // Rollen (Rechtegruppen, Reiter „Rollen“) — nur die Namen; ohne Rolle gelten die Standardrechte.
       const roleIds = (state.roles && state.roles.assignments[String(u.username).toLowerCase()]) || [];
       for (const id of roleIds) {

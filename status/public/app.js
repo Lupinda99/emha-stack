@@ -274,9 +274,7 @@ function wireTabs() {
   };
   syncTabAttrs();
   wireTablist(tablist, (tab) => {
-    activeTab = tab.dataset.tab;
-    syncTabAttrs();
-    render();
+    setActiveTab(tab.dataset.tab);
     document.getElementById(tab.id)?.focus();
   });
 }
@@ -286,6 +284,10 @@ function wireTabs() {
 function setActiveTab(tab) {
   if (!TABS.includes(tab)) return;
   activeTab = tab;
+  // Jeder Reiter hat eine eigene Adresse (#/alerts, #/maintenance, …): direkt aufrufbar, und die
+  // Zurück-Taste führt zum vorigen Reiter. pushState löst kein hashchange aus; kommt der Wechsel
+  // selbst aus einem hashchange (Zurück-Taste), stimmt der Pfad schon und es wird nichts geschoben.
+  if (deepLinkParams().path !== tab) history.pushState(null, "", `#/${tab}`);
   syncTabAttrs();
   render();
 }
@@ -826,16 +828,16 @@ function monitorFormFields(kind, m) {
       field(`<label for="mf-target">Domain</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
       `<div class="field is-full"><p class="muted">Wertet die DMARC-Sammelberichte (rua) aus, die über den Mail-Konnektor ankommen (Einstellungen → E-Mail → „Ordner für DMARC-Berichte“). Der DMARC-Eintrag der Domain muss auf dieses Postfach zeigen, z. B. <span class="mono">rua=mailto:dmarc@…</span>.</p></div>` +
       field(`<label for="mf-dmarcdays">Zeitraum (Tage)</label>`, `<input id="mf-dmarcdays" type="number" min="1" max="30" value="${cfg.dmarcWindowDays ?? 7}">`) +
-      field(`<label for="mf-dmarcmax">Warnung ab wie viel Prozent durchgefallener Mails</label>`, `<input id="mf-dmarcmax" type="number" min="0" max="100" step="0.5" value="${cfg.dmarcMaxFailPercent ?? 2}">`)
+      field(`<label for="mf-dmarcmax">Warnschwelle (Prozent)</label>`, `<input id="mf-dmarcmax" type="number" min="0" max="100" step="0.5" value="${cfg.dmarcMaxFailPercent ?? 2}"><p class="hint">Warnung ab diesem Anteil durchgefallener Mails.</p>`)
     );
   }
   if (kind === "emailsec") {
     return (
       field(`<label for="mf-target">Domain</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
       field(
-        `<label for="mf-dkim">Zusätzliche DKIM-Selektoren (kommagetrennt, optional)</label>`,
+        `<label for="mf-dkim">Zusätzliche DKIM-Selektoren</label>`,
         `<input id="mf-dkim" placeholder="s1, mail" value="${escapeHtml((cfg.dkimSelectors || []).join(", "))}">
-         <p class="muted">Gängige Selektoren werden ohnehin automatisch versucht.</p>`
+         <p class="hint">Optional, kommagetrennt. Gängige Selektoren werden ohnehin automatisch versucht.</p>`
       ) +
       field(
         `<label>DKIM verlangen</label>`,
@@ -1850,7 +1852,7 @@ function openWindowDialog(monitors) {
     <h2>Neues Wartungsfenster</h2>
     <form id="win-form" class="field-group">
       ${field(`<label for="win-title">Titel</label>`, `<input id="win-title" required placeholder="Firmware-Update Firewall">`)}
-      ${field(`<label for="win-customer">Kunde (optional, sonst nur der gewählte Monitor)</label>`, `<select id="win-customer">${customerOptionsHtml(null)}</select>`)}
+      ${field(`<label for="win-customer">Kunde (optional)</label>`, `<select id="win-customer">${customerOptionsHtml(null)}</select><p class="hint">Ohne Kunde gilt das Fenster nur für den gewählten Monitor.</p>`)}
       ${field(
         `<label for="win-monitor">Monitor (optional, sonst ganzer Kunde)</label>`,
         `<select id="win-monitor"><option value="">— alle Monitore des Kunden —</option>${monitors.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>`
@@ -2221,7 +2223,7 @@ function handleHashNavigation() {
   const monitor = params.get("monitor");
   const customer = params.get("customer");
   if (customer) pendingCustomerParam = customer;
-  const targetTab = TABS.includes(path) ? path : activeTab;
+  const targetTab = TABS.includes(path) ? path : (path === "" ? "overview" : activeTab);
   if (monitor && /^\d+$/.test(monitor)) {
     history.replaceState(null, "", `#/${targetTab}${customer ? `?customer=${encodeURIComponent(customer)}` : ""}`);
   }
