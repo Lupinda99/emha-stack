@@ -30,6 +30,28 @@ async function cancelQueuedInstalls(db, { customerId = null, locationId = null, 
   return { cancelled: rows.length, running };
 }
 
+// Dasselbe für Software-Updates (Drittanbieter, swupdate-engine.js): ALLE wartenden WINGET_UPGRADE
+// abbrechen — auch von Hand eingereihte (auch „--all"): die Bremse gilt „auch nicht von Hand".
+// Nur Richtlinien-Zeilen im Zustand 'installing' stehen danach wieder aus (Versuch zählt nicht).
+async function cancelQueuedSwUpdates(db, { customerId = null, locationId = null, deviceId = null } = {}) {
+  const scopeSql = `($1::int IS NULL OR customer_id = $1)
+          AND ($2::int IS NULL OR agent_id IN (SELECT id FROM rmm_agents WHERE location_id = $2))
+          AND ($3::int IS NULL OR agent_id IN (SELECT id FROM rmm_agents WHERE general_device_id = $3))`;
+  const params = [customerId, locationId, deviceId];
+  const { rows } = await db.query(
+    `UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = 'Abgebrochen: Patch-Notbremse'
+      WHERE type = 'WINGET_UPGRADE' AND status = 'queued' AND ${scopeSql}
+      RETURNING id, agent_id, params`, params);
+  for (const c of rows) {
+    const pkg = c.params && c.params.packageId;
+    if (!pkg) continue;
+    await db.query(
+      `UPDATE rmm_swupdate_state SET status = 'detected', attempts = GREATEST(attempts - 1, 0), last_result = 'abgebrochen (Patch-Notbremse)'
+        WHERE agent_id = $1 AND lower(package_id) = lower($2) AND status = 'installing'`, [c.agent_id, String(pkg)]);
+  }
+  return { cancelled: rows.length };
+}
+
 // Ebene einer Flag-Zeile → Bereich für cancelQueuedInstalls.
 function brakeScope(scope, scopeId) {
   const id = scopeId == null ? null : Number(scopeId);
@@ -39,4 +61,4 @@ function brakeScope(scope, scopeId) {
   return {};
 }
 
-module.exports = { cancelQueuedInstalls, brakeScope };
+module.exports = { cancelQueuedInstalls, cancelQueuedSwUpdates, brakeScope };

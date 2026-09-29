@@ -170,7 +170,9 @@ const COMMAND_TYPES = {
                        minAgent: "2.5.0", params: {} },
   WINGET_INSTALL:    { label: "Software installieren", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled", dedicatedRoute: true,
                        runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: WINGET_ID_SPEC, version: { kind: "text", max: 60, re: /^[A-Za-z0-9][A-Za-z0-9._+-]*$/, optional: true } } },
-  WINGET_UPGRADE:    { label: "Software aktualisieren", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled",
+  // Seit Welle 1 (2026-09-30) hängt das Aktualisieren an der Patch-Notbremse wie PATCH_INSTALL:
+  // die Richtlinie „Software-Updates" (swupdate-engine.js) reiht es automatisch ein.
+  WINGET_UPGRADE:    { label: "Software aktualisieren", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled", flag: "patch_rollout",
                        runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: { ...WINGET_ID_SPEC, re: /^(?:--all|[A-Za-z0-9][A-Za-z0-9.+_-]{1,120})$/ } } },
   WINGET_UNINSTALL:  { label: "Software entfernen", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled",
                        runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: WINGET_ID_SPEC } },

@@ -4629,6 +4629,9 @@ setInterval(runJobOwnerGuard, 60 * 60 * 1000).unref();
 // Agent 2.7: Befehl abbrechen (auch laufend) und Agent deinstallieren.
 require("./agent-lifecycle").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+// Software-Updates (Drittanbieter, WinGet) als Richtlinie (Welle 1, 2026-09-30): Übersicht je
+// Kunde, Freigaben, „Jetzt suchen". Takt unten neben Windows Update.
+require("./swupdate-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 // RMM-Verwaltung (Portal 2026-09-28): Stand aller Einstellungsbereiche für die Kacheln.
 require("./rmm-admin-routes").register(app, { pool, requirePermission });
@@ -4807,6 +4810,16 @@ setInterval(async () => {
     }
   } catch (err) {
     console.error("Patch-Lauf fehlgeschlagen:", err.message);
+  }
+}, 5 * 60 * 1000).unref();
+// Software-Updates (swupdate-engine.js): alle fünf Minuten im Wartungsfenster der Richtlinie
+// freigegebene WinGet-Pakete einreihen, hängende Aktualisierungen zurücksetzen.
+setInterval(async () => {
+  try {
+    const r = await require("./swupdate-engine").tick(pool, { logAudit });
+    if (r && (r.installs || r.released)) console.log(`Software-Updates: ${r.installs} Aktualisierungen angestoßen, ${r.released} hängende zurückgesetzt`);
+  } catch (err) {
+    console.error("Software-Update-Lauf fehlgeschlagen:", err.message);
   }
 }, 5 * 60 * 1000).unref();
 setInterval(async () => {

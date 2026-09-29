@@ -9649,6 +9649,15 @@ function unlinkedTileHtml(count, customers) {
   return kpiTileHtml({ label: "Nicht zugeordnet", value: count, href, sub, tone: count ? "warn" : "" });
 }
 
+// Kachel „Software-Updates ausstehend" (Welle 1, rmm-swupdates-ui.js): Gerät × Paket aus der
+// WinGet-Quelle. Ein Kunde → direkt zu seinem Abschnitt; mehrere → die Spalte in „Nach Kunden".
+function swUpdatesTileHtml(sw) {
+  const list = sw.customers || [];
+  const href = list.length === 1 ? `#/kunden/${list[0].id}/rmm?abschnitt=software-updates` : "#/rmm?ansicht=kunden";
+  const sub = sw.failed ? `${sw.failed} fehlgeschlagen` : list.length > 1 ? `bei ${list.length} Kunden · Spalte unten` : "Gerät × Paket (WinGet)";
+  return kpiTileHtml({ label: "Software-Updates ausstehend", value: sw.open, href, sub, tone: sw.failed ? "danger" : sw.open ? "warn" : "" });
+}
+
 // RMM › Lagebild (#/rmm, Navigations-Umbau Welle 2): Kennzahlen + Umschalter „nach Kunden" /
 // „alle Geräte" (?ansicht=kunden|geraete). Die frühere Übersicht zeigte zusätzlich die aktuellen
 // Alarme (jetzt nur unter RMM › Alarme) und die dringendsten Geräte (= „alle Geräte", Mit Befund).
@@ -9672,9 +9681,11 @@ async function renderRmmOverview(query) {
     return;
   }
   view.innerHTML = loadingHtml("Lädt RMM-Lagebild...");
-  const [o, flagState] = await Promise.all([
+  const [o, flagState, sw] = await Promise.all([
     api("/api/rmm/overview"),
     api("/api/rmm/flags").catch(() => null),
+    // Software-Updates (Drittanbieter, rmm-swupdates-ui.js): darf fehlen, dann ohne Kachel.
+    api("/api/rmm/swupdates/summary").catch(() => null),
   ]);
   setHeaderPath("RMM");
   const a = o.agents;
@@ -9696,13 +9707,14 @@ async function renderRmmOverview(query) {
       ${kpiTileHtml({ label: "Alarme", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", tone: worst === "critical" || worst === "error" ? "danger" : worst ? "warn" : "" })}
       ${kpiTileHtml({ label: "Warten auf Freigabe", value: a.pending_approval || 0, href: "#/rmm/agenten", sub: a.quarantined ? `${a.quarantined} in Quarantäne` : "neue Agenten", tone: a.pending_approval ? "warn" : "" })}
       ${kpiTileHtml({ label: "Updates ausstehend", value: updatesPending, href: can("rmm.patch.approve") ? "#/rmm/updates" : "#/rmm?ansicht=kunden", sub: "Gerät × Update" })}
+      ${sw ? swUpdatesTileHtml(sw) : ""}
       ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: geraeteHref({ neustart: "1" }), sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}
       ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm/konfiguration", sub: "global und kundeneigen" })}
       ${kpiTileHtml({ label: "Gerätegruppen", value: o.groups.length, href: can("rmm.checks.edit") ? "#/rmm/gruppen" : "#/rmm/konfiguration", sub: "dynamisch, je Regel" })}
     </div>
     <div class="mt-4">${rmmLageViewsHtml(ansicht)}</div>
-    <div id="rmm-lage-body">${rmmLageCustomersHtml(o)}</div>`;
+    <div id="rmm-lage-body">${rmmLageCustomersHtml(o, sw)}</div>`;
   // Bedenkzeit (rmm-hold-ui.js): wartende riskante Aktionen, nur sichtbar, wenn es welche gibt.
   mountHoldsOverview(document.getElementById("rmm-holds"));
   // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit das Lagebild nicht darauf wartet.
@@ -9711,14 +9723,20 @@ async function renderRmmOverview(query) {
 
 // „Nach Kunden": je Kunde eine Zeile; die Zeile führt in Kunde › Geräte › Probleme, die Zahlen
 // in den passenden Reiter des Kunden.
-function rmmLageCustomersHtml(o) {
+function rmmLageCustomersHtml(o, sw) {
+  const swOf = new Map(((sw && sw.customers) || []).map((c) => [c.id, c]));
+  const swCell = (c) => {
+    const x = swOf.get(c.id);
+    if (!x) return `<span class="muted">0</span>`;
+    return `<a href="#/kunden/${c.id}/rmm?abschnitt=software-updates"${x.failed ? ' class="status-fail"' : ""}>${x.failed ? '<span aria-hidden="true">✕</span> ' : ""}${x.open}</a>${x.failed ? `<span class="sr-only">, davon ${x.failed} fehlgeschlagen</span>` : ""}`;
+  };
   const num = (n, href, tone) => (n ? `<a href="${href}"${tone ? ` class="status-${tone}"` : ""}>${tone ? `<span aria-hidden="true">${tone === "fail" ? "✕" : "!"}</span> ` : ""}${n}</a>` : `<span class="muted">0</span>`);
   return `
     <section class="dash-card">
       <header class="dash-card-head"><h2>Kunden</h2><span class="muted">${o.customers.length}</span></header>
       ${o.customers.length ? `<div class="table-wrap"><table class="data-table">
         <caption class="sr-only">Kunden mit Agent</caption>
-        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Hinweise</th><th class="num">Warnungen</th><th class="num">Fehler/Kritisch</th><th class="num">Updates ausstehend</th><th class="num">Ohne Gerät</th></tr></thead>
+        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Hinweise</th><th class="num">Warnungen</th><th class="num">Fehler/Kritisch</th><th class="num">Updates ausstehend</th>${sw ? '<th class="num">Software-Updates</th>' : ""}<th class="num">Ohne Gerät</th></tr></thead>
         <tbody>${o.customers.map((c) => `<tr data-row-menu="">
           <td data-label="Kunde"><a class="row-link" href="#/kunden/${c.id}/geraete?filter=probleme">${escapeHtml(c.name)}</a></td>
           <td data-label="Agenten" class="num">${c.agents}</td>
@@ -9727,6 +9745,7 @@ function rmmLageCustomersHtml(o) {
           <td data-label="Warnungen" class="num">${num(c.warnings, `#/kunden/${c.id}/alarme`, "warn")}</td>
           <td data-label="Fehler/Kritisch" class="num">${num(c.critical, `#/kunden/${c.id}/alarme`, "fail")}</td>
           <td data-label="Updates ausstehend" class="num">${num(c.updates_pending, `#/kunden/${c.id}/rmm?abschnitt=updates`, "")}</td>
+          ${sw ? `<td data-label="Software-Updates" class="num">${swCell(c)}</td>` : ""}
           <td data-label="Ohne Gerät" class="num">${num(c.unlinked, `#/kunden/${c.id}/geraete?filter=agent`, "warn")}</td>
         </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><p>Noch kein Kunde mit Agent.</p></div>`}
     </section>

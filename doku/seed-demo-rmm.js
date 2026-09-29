@@ -55,6 +55,7 @@ const SEEDED_TABLES = [
   "rmm_commands", "rmm_device_groups",
   "rmm_device_metrics", "rmm_device_metrics_hourly", "rmm_device_metrics_daily",
   "rmm_device_patches", "rmm_patch_approvals", "rmm_patch_holds",
+  "rmm_swupdate_state", "rmm_swupdate_approvals", "rmm_swupdate_log",
   "rmm_device_secrets", "rmm_device_software", "rmm_device_software_upgrades", "rmm_software_catalog",
   "rmm_file_transfers", "rmm_incidents", "rmm_incident_events",
   "rmm_jobs", "rmm_job_runs", "rmm_job_run_targets", "rmm_scripts", "rmm_script_versions",
@@ -115,6 +116,94 @@ const AGENT_STAMPS = {
   },
 };
 
+// --- Software-Updates (Drittanbieter, WinGet; Welle 1 2026-09-30) ----------------------------------
+//
+// Musterbau: Richtlinie „automatisch installieren", Ring 2 mit 2 Tagen je Ring, PC-VOGEL ist das
+// Testgerät (Ring 0). Chrome ist dort schon aktualisiert und für alle jetzt freigegeben; Acrobat
+// scheitert an PC-WEBER dreimal (Programm offen) → Alarm; WhatsApp kommt aus dem Store (nicht
+// verwaltbar), Java steht auf der Ausschlussliste (Fachsoftware braucht Java 8).
+const SW_POLICY = {
+  customer: { swUpdateMode: "auto", swUpdateRing: 2, swUpdateDelayDays: 2, swUpdateBlock: ["Oracle.JavaRuntimeEnvironment"], swUpdateReboot: "notify" },
+  devices: { "PC-VOGEL": { swUpdateRing: 0 } },
+};
+// rows: [Gerät, Paket-ID, Name, installiert, verfügbar, Quelle, Zustand, Tage seit Erscheinen, Extra]
+// log:  [Gerät, Paket-ID, Name, von, nach, Ergebnis, Grund, Tage her, von wem]
+const SW_UPDATES = {
+  "Musterbau GmbH": {
+    rows: [
+      ["PC-VOGEL", "Google.Chrome", "Google Chrome", "141.0.7390.55", "141.0.7390.55", "winget", "installed", 3, { installedDaysAgo: 1.9, result: "erfolgreich" }],
+      ["PC-VOGEL", "7zip.7zip", "7-Zip 19.00 (x64)", "19.00", "25.01", "winget", "detected", 0.4, {}],
+      ["PC-WEBER", "Google.Chrome", "Google Chrome", "140.0.7339.128", "141.0.7390.55", "winget", "detected", 3, {}],
+      ["PC-WEBER", "Adobe.Acrobat.Reader.64-bit", "Adobe Acrobat Reader (64-bit)", "25.001.20531", "25.001.20566", "winget", "failed", 6,
+        { attempts: 3, failStreak: 3, result: "Programm läuft gerade (in Benutzung)", attemptDaysAgo: 1 }],
+      ["PC-WEBER", "Oracle.JavaRuntimeEnvironment", "Java 8 Update 441", "8.0.4410.7", "8.0.4510.10", "winget", "detected", 9, {}],
+      ["NB-SCHMITT", "Zoom.Zoom", "Zoom Workplace (64-bit)", "6.1.0", "6.2.5", "winget", "detected", 5, {}],
+      ["NB-SCHMITT", "9NKSQGP7F2NH", "WhatsApp", "2.2440.9.0", "2.2442.6.0", "msstore", "detected", 2, {}],
+      ["PC-EMPFANG", "Notepad++.Notepad++", "Notepad++ (64-bit x64)", "8.7", "8.7", "winget", "reboot_required", 7, { installedDaysAgo: 2, result: "erfolgreich, Neustart nötig" }],
+      ["PC-EMPFANG", "Mozilla.Firefox.de", "Mozilla Firefox (x64 de)", "130.0", "131.0.2", "winget", "detected", 1, {}],
+      ["SRV-FILE01", "7zip.7zip", "7-Zip 23.01 (x64)", "23.01", "25.01", "winget", "detected", 0.4, {}],
+    ],
+    log: [
+      ["PC-VOGEL", "Google.Chrome", "Google Chrome", "140.0.7339.128", "141.0.7390.55", "success", "erfolgreich", 1.9, "Software-Updates (Wartungsfenster)"],
+      ["PC-EMPFANG", "Notepad++.Notepad++", "Notepad++ (64-bit x64)", "8.6.9", "8.7", "reboot", "erfolgreich, Neustart nötig", 2, "Software-Updates (Wartungsfenster)"],
+      ["PC-WEBER", "Adobe.Acrobat.Reader.64-bit", "Adobe Acrobat Reader (64-bit)", "25.001.20531", "25.001.20566", "failed", "Programm läuft gerade (in Benutzung)", 3, "Software-Updates (Wartungsfenster)"],
+      ["PC-WEBER", "Adobe.Acrobat.Reader.64-bit", "Adobe Acrobat Reader (64-bit)", "25.001.20531", "25.001.20566", "failed", "Programm läuft gerade (in Benutzung)", 2, "Software-Updates (Wartungsfenster)"],
+      ["PC-WEBER", "Adobe.Acrobat.Reader.64-bit", "Adobe Acrobat Reader (64-bit)", "25.001.20531", "25.001.20566", "failed", "Programm läuft gerade (in Benutzung)", 1, "Software-Updates (Wartungsfenster)"],
+      ["SRV-FILE01", "Mozilla.Firefox", "Mozilla Firefox", "", "", "not_applicable", "keine anwendbare Aktualisierung (schon aktuell)", 4, "l.brenner"],
+    ],
+    // [Paket, Entscheidung, Tage her, von wem, Notiz]
+    approvals: [["Google.Chrome", "approved", 2.5, "l.brenner", "Sicherheitslücke, nicht auf Ring 2 warten"]],
+    alert: { device: "PC-WEBER", package: "Adobe.Acrobat.Reader.64-bit", openedDaysAgo: 1 },
+  },
+};
+
+// Schreibt die Software-Update-Demo EINES Kunden. agents: Map Hostname → Agent-Zeile; alertTime wie
+// im Alarm-Abschnitt (vor bestehende Alarmregeln gerückt). Genutzt vom Erst-Seed
+// (seedRmmForCustomer) und vom Nachzug für schon befüllte Demo-Kunden (seedSwUpdatesForCustomer).
+async function seedSwUpdateRows(w, { c, customerId, agents, at, alertTime }) {
+  const sw = SW_UPDATES[c.name];
+  if (!sw) return;
+  const DAYM = 24 * 60;
+  for (const [host, pkg, name, installed, available, source, status, sinceDays, x] of sw.rows) {
+    const a = agents.get(host);
+    if (!a) continue;
+    await w.ins("rmm_swupdate_state", {
+      agent_id: a.id, package_id: pkg, name, source, installed_version: installed, available, status,
+      first_seen_at: at(sinceDays * DAYM + 60), available_since: at(sinceDays * DAYM), last_seen_at: at(120),
+      installed_at: x.installedDaysAgo ? at(x.installedDaysAgo * DAYM) : null,
+      attempts: x.attempts || (x.installedDaysAgo ? 1 : 0), fail_streak: x.failStreak || 0,
+      last_attempt_at: x.attemptDaysAgo ? at(x.attemptDaysAgo * DAYM) : x.installedDaysAgo ? at(x.installedDaysAgo * DAYM + 5) : null,
+      last_result: x.result || "",
+    });
+  }
+  for (const [host, pkg, name, from, to, outcome, reason, daysAgo, by] of sw.log) {
+    const a = agents.get(host);
+    if (!a) continue;
+    await w.ins("rmm_swupdate_log", {
+      customer_id: customerId, agent_id: a.id, hostname: host, package_id: pkg, name, from_version: from, to_version: to,
+      outcome, reason, exit_code: outcome === "failed" ? (0x8a150101 | 0) : outcome === "reboot" ? 3010 : 0, created_by: by, created_at: at(daysAgo * DAYM),
+    });
+  }
+  for (const [pkg, decision, daysAgo, by, note] of sw.approvals) {
+    await w.ins("rmm_swupdate_approvals", {
+      customer_id: customerId, package_id: pkg, decision, skip_rings: true, note, decided_by: by,
+      decided_at: at(daysAgo * DAYM), effective_at: at(daysAgo * DAYM),
+    });
+  }
+  if (sw.alert) {
+    const a = agents.get(sw.alert.device);
+    const row = sw.rows.find((r) => r[0] === sw.alert.device && r[1] === sw.alert.package);
+    if (a && row) {
+      await w.ins("rmm_alerts", {
+        customer_id: customerId, general_device_id: a.general_device_id, device_name: sw.alert.device, check_id: null,
+        title: `Software-Update fehlgeschlagen: ${row[2]}`,
+        detail: `3× in Folge fehlgeschlagen: Programm läuft gerade (in Benutzung). Paket ${row[1]}, ${row[3]} → ${row[4]}. Die Richtlinie versucht es im nächsten Wartungsfenster erneut (höchstens 3× je Version).`,
+        severity: "warning", status: "open", opened_at: alertTime(sw.alert.openedDaysAgo * DAYM), kind: "swupdate", location_id: a.location_id || null,
+      });
+    }
+  }
+}
+
 const ROLE_OF = {
   "SRV-DC01": "domain-controller", "HV-01": "hyper-v-host", "SRV-FILE01": "windows-server",
   "SRV-PRAXIS01": "windows-server", "SRV-KANZLEI01": "domain-controller", "SRV-TS01": "terminal-server",
@@ -165,9 +254,10 @@ const SCENARIOS = {
     outdatedAgents: ["PC-BAUER"],
     meshNodes: true,
     policies: [
-      { scope: "customer", settings: { patchMode: "approve", scriptsEnabled: true, terminalEnabled: true, filesAccess: "read", lapsEnabled: true } },
+      { scope: "customer", settings: { patchMode: "approve", scriptsEnabled: true, terminalEnabled: true, filesAccess: "read", lapsEnabled: true, ...SW_POLICY.customer } },
       { scope: "location", location: "Bauhof Neu-Ulm", settings: { patchDay: "sun", patchHour: 20 } },
       { scope: "device", device: "SRV-DC01", settings: { rebootPolicy: "notify" } },
+      { scope: "device", device: "PC-VOGEL", settings: SW_POLICY.devices["PC-VOGEL"] },
     ],
     groups: [
       { name: "Server", rules: { all: [{ field: "geraetetyp", operator: "equals", value: "Server" }] } },
@@ -509,6 +599,7 @@ const COUNT_LABELS = {
   rmm_check_overrides: "Check-Ausnahmen", rmm_commands: "Befehle", rmm_device_groups: "Gerätegruppen",
   rmm_device_metrics: "Messwerte", rmm_device_metrics_hourly: "Messwerte (Stunde)", rmm_device_metrics_daily: "Messwerte (Tag)",
   rmm_device_patches: "Patches je Gerät", rmm_patch_approvals: "Patch-Freigaben", rmm_patch_holds: "Patch-Sperren",
+  rmm_swupdate_state: "Software-Updates je Gerät", rmm_swupdate_approvals: "Software-Update-Freigaben", rmm_swupdate_log: "Software-Update-Verlauf",
   rmm_device_secrets: "BitLocker/LAPS", rmm_device_software: "Software je Gerät", rmm_device_software_upgrades: "Software-Updates",
   rmm_software_catalog: "Softwarekatalog", rmm_file_transfers: "Dateiübertragungen", rmm_incidents: "Vorfälle",
   rmm_incident_events: "Vorfall-Ereignisse", rmm_jobs: "Jobs", rmm_job_runs: "Job-Läufe", rmm_job_run_targets: "Job-Ziele",
@@ -1068,6 +1159,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   for (const s of sc.catalog) {
     await w.ins("rmm_software_catalog", { customer_id: customerId, name: s.name, winget_id: s.winget, version: s.version, description: s.description, created_by: TECH.a, created_at: at(30 * 24 * 60) });
   }
+  await seedSwUpdateRows(w, { c, customerId, agents, at, alertTime });
 
   // --- Netzwerk-Scan, SNMP -----------------------------------------------------------------------
   if (sc.networkScan) {
@@ -1272,6 +1364,43 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   return counts;
 }
 
+// Nachzug für Demo-Kunden, die ihre RMM-Daten schon VOR den Software-Updates bekommen haben (die
+// RMM-Marke steht, seedRmmForCustomer läuft für sie nie wieder). Idempotent über das, was da ist:
+// hat schon ein Agent des Kunden eine Zeile in rmm_swupdate_state, passiert nichts. Die Richtlinie
+// bekommt nur Schlüssel, die sie noch nicht hat (wer am Demo-Kunden etwas eingestellt hat, behält
+// es). Aufrufer: seed-demo.js runSwUpdates (Transaktion und Marke dort).
+async function seedSwUpdatesForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  if (!SW_UPDATES[c.name]) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const at = (minAgo) => new Date(now - minAgo * MIN);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const have = await db.query(`SELECT 1 FROM rmm_swupdate_state WHERE agent_id = ANY($1::int[]) LIMIT 1`, [[...agents.values()].map((a) => a.id)]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  const r = await db.query(`SELECT min(created_at) AS t FROM rmm_notification_rules WHERE enabled AND (customer_id IS NULL OR customer_id = $1)`, [customerId]);
+  const floor = r.rows[0] && r.rows[0].t ? new Date(r.rows[0].t).getTime() : null;
+  const alertTime = (minAgo) => { const t = now - minAgo * MIN; return new Date(floor !== null && t >= floor ? floor - MIN : t); };
+  // Richtlinie: fehlende Schlüssel ergänzen bzw. die Ebene anlegen.
+  const merge = async (where, params, settings, insert) => {
+    const cur = (await db.query(`SELECT id, settings FROM rmm_policies WHERE ${where}`, params)).rows[0];
+    if (!cur) {
+      await w.ins("rmm_policies", { ...insert, settings: J(settings), updated_by: TECH.a, updated_at: at(3 * 24 * 60) });
+      return;
+    }
+    const add = Object.fromEntries(Object.entries(settings).filter(([k]) => !Object.prototype.hasOwnProperty.call(cur.settings || {}, k)));
+    if (Object.keys(add).length) await db.query(`UPDATE rmm_policies SET settings = settings || $2::jsonb WHERE id = $1`, [cur.id, J(add)]);
+  };
+  await merge(`scope = 'customer' AND customer_id = $1`, [customerId], SW_POLICY.customer, { scope: "customer", customer_id: customerId });
+  for (const [host, settings] of Object.entries(SW_POLICY.devices)) {
+    const a = agents.get(host);
+    if (!a || !a.general_device_id) continue;
+    await merge(`scope = 'device' AND general_device_id = $1`, [a.general_device_id], settings, { scope: "device", general_device_id: a.general_device_id });
+  }
+  await seedSwUpdateRows(w, { c, customerId, agents, at, alertTime });
+  return { counts };
+}
+
 // Zahlen für --dry-run: derselbe Code ohne Datenbank.
 async function dryRunCounts(customers) {
   const per = [];
@@ -1288,5 +1417,5 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  seedRmmForCustomer, dryRunCounts, demoGuid, enrollToken,
+  SW_UPDATES, SW_POLICY, seedRmmForCustomer, seedSwUpdatesForCustomer, dryRunCounts, demoGuid, enrollToken,
 };

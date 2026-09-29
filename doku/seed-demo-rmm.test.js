@@ -121,3 +121,17 @@ test("Demo-Registrierungstoken haben die Form, die die Agent-API annimmt", () =>
   assert.ok(token.length >= 40);
   assert.notStrictEqual(token, rmm.enrollToken());
 });
+
+test("Software-Updates der Demo: Geräte mit Agent, gültige Paket-IDs, Richtlinie besteht die Prüfung", () => {
+  const winget = require("./lib/winget");
+  const policies = require("./policies");
+  for (const [name, sw] of Object.entries(rmm.SW_UPDATES)) {
+    const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS[name] || {}));
+    const hosts = [...sw.rows.map((r) => r[0]), ...sw.log.map((r) => r[0]), sw.alert.device];
+    assert.deepStrictEqual(hosts.filter((h) => !withAgent.has(h)), [], `${name}: ohne Agent`);
+    for (const r of [...sw.rows, ...sw.log]) assert.ok(winget.validPackageId(r[1]), r[1]);
+    assert.ok(sw.rows.some((r) => r[0] === sw.alert.device && r[1] === sw.alert.package), "Alarm gehört zu einer Zeile");
+  }
+  assert.equal(policies.validateLayer(rmm.SW_POLICY.customer).error, undefined);
+  for (const s of Object.values(rmm.SW_POLICY.devices)) assert.equal(policies.validateLayer(s).error, undefined);
+});

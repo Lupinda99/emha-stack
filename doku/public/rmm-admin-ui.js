@@ -284,13 +284,14 @@ async function renderRmmAdmin() {
 //
 // Abschnitte, per ?abschnitt=<key> direkt anspringbar (Kacheln, „Agent installieren" in der
 // Geräteliste, alte Adresse #/kunden/:id?agent=1):
-//   richtlinie · installation · updates · notaus · bedenkzeit · kunde
+//   richtlinie · installation · updates · software-updates · notaus · bedenkzeit · kunde
 // Die Agenten selbst (Aktionen, Freigabe, Neuanmeldungen, eingegangenes Inventar) liegen seit der
 // Abschluss-Fixrunde beim Gerät bzw. als Hinweisleiste über Kunde › Geräte — hier nur die Kennzahl.
 const RMM_SETTINGS_SECTIONS = {
   richtlinie: "rmm-sec-richtlinie",
   installation: "agent",
   updates: "rmm-sec-updates",
+  "software-updates": "rmm-sec-swupdates",
   notaus: "rmm-sec-notaus",
   bedenkzeit: "rmm-bedenkzeit",
   kunde: "rmm-sec-kunde",
@@ -307,7 +308,7 @@ function rmmSettingsScrollTo(key) {
 const RMM_KILL_SWITCH_LABELS = {
   agent_commands: { label: "Notaus: alle Befehle", help: "Die Agenten dieses Kunden holen keine Befehle mehr ab (außer Prozesse anzeigen/beenden). Sie melden weiter." },
   automation_commands: { label: "Notaus: Skripte und Automatik", help: "Skripte, Jobs, Checks mit Behebung und Patchverwaltung legen bei diesem Kunden keine Befehle an. Werkzeuge am Gerät gehen weiter." },
-  patch_rollout: { label: "Patch-Notbremse", help: "Bei diesem Kunden werden keine Windows-Updates installiert (auch nicht von Hand). Suchen laufen weiter." },
+  patch_rollout: { label: "Patch-Notbremse", help: "Bei diesem Kunden werden keine Windows-Updates und keine Software-Updates (WinGet) installiert (auch nicht von Hand). Suchen laufen weiter." },
 };
 
 // Zustand eines Notaus-Schalters für diesen Kunden: eigene Zeile + was darüber/daneben gilt
@@ -506,6 +507,7 @@ async function renderCustomerRmmSettings(customerId) {
         <p class="m-0">${s.maintenanceActive ? `<span class="status-warn"><span aria-hidden="true">!</span> ${plural(s.maintenanceActive, "Fenster aktiv", "Fenster aktiv")} — Alarme ruhen dort</span>` : "Keins aktiv."}</p>
       </section>
     </div>
+    <section class="dash-card mt-4" id="rmm-sec-swupdates"></section>
     <section class="dash-card mt-4" id="rmm-sec-notaus">
       <header class="dash-card-head"><h2>Notaus des Kunden</h2></header>
       <p class="mt-0 mb-3 mx-0 text-sm measure muted">Hält die Befehle, die Automatik oder die Updates nur bei diesem Kunden, einem Standort oder einem Gerät an. Ein AUS auf irgendeiner Ebene gewinnt immer. Auslösen darf, wer das Recht „Feature Flags“ hat, die Patch-Notbremse auch mit dem Recht „Updates freigeben“; lösen darf nur, wer zusätzlich „Notaus lösen“ hat. Für alle Kunden: <a href="#/rmm/flags">Funktionsschalter und Notaus</a>.</p>
@@ -603,4 +605,6 @@ ${def.help}`, { title: "Notaus", confirmLabel: "Auslösen", danger: true })) ret
   wireAgentCard(cid, locations, reload);
   // Bedenkzeit je Kunde (rmm-hold-ui.js) — lädt nach, die Seite wartet nicht darauf.
   mountBedenkzeitCard(document.getElementById("rmm-bedenkzeit"), cid);
+  // Software-Updates (rmm-swupdates-ui.js, Welle 1) — lädt ebenfalls nach.
+  mountSwUpdates(document.getElementById("rmm-sec-swupdates"), cid);
 }
