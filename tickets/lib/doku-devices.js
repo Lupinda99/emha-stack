@@ -27,7 +27,9 @@ function cleanDevice(raw, centralId) {
     key: raw.key ? String(raw.key).slice(0, 40) : null,
     source: raw.source ? String(raw.source).slice(0, 20) : null,
     name: String(raw.name || raw.hostname || `Gerät ${deviceId}`).slice(0, 200),
-    type: raw.type ? String(raw.type).slice(0, 60) : null,
+    // doku liefert den Gerätetyp als `kind` (central-customers.js buildDevices); `type` bleibt für
+    // ältere Fassungen.
+    type: raw.type || raw.kind ? String(raw.type || raw.kind).slice(0, 60) : null,
     location: raw.rackName || raw.location ? String(raw.rackName || raw.location).slice(0, 200) : null,
     url: raw.url ? String(raw.url).slice(0, 500) : null,
   };

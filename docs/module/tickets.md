@@ -867,6 +867,24 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   setzt, der schon dran steht, erzeugt keinen Verlaufseintrag und keine Mail.
 - Jede Wirkung steht mit Regelnamen im Verlauf (`automation`, `auto: true`).
 
+#### RMM-Regeln (seit 2026-09-29, Migration 34)
+- Auslöser `rmm_offline` (Gerät *n* min nicht erreichbar), `rmm_check` (Monitor fehlgeschlagen,
+  optional Typ/Name), `rmm_disk` (Festplatte unter *x* % frei, optional Laufwerk), `rmm_memory`
+  (Arbeitsspeicher ab *x* %), `rmm_alert` (offener Alarm ab Schwere), `rmm_new_device` (Agent nach
+  Anlage der Regel registriert, 24 h).
+- Bedingungen: Gerätetyp (alle/Server/Arbeitsplätze — Server = RMM-Rolle Server/DC/Terminalserver/
+  Hyper-V oder Gerätetyp „Server“), Kunde, Gerätename enthält; „nicht im Wartungsmodus“ und bei
+  offline „nicht nach Herunterfahren über das RMM“ (Vorgabe an).
+- Aktion immer „Ticket anlegen“: Priorität, Gruppe, Zuständig, Ersatzkunde für Geräte ohne Kunde,
+  Titel; „automatisch lösen, sobald wieder in Ordnung“ (Vorgabe an, nicht bei neuem Gerät). Je Regel
+  und Gerät höchstens ein Ticket (`automation_rmm_state`); Wartung/Herunterfahren legt weder an noch
+  löst es; ist doku nicht erreichbar, passiert nichts. Höchstens 20 neue Tickets je Minute.
+- Daten: `GET {DOKU_URL}/api/internal/rmm/devices` (doku `lib/rmm-status-internal.js`), Header
+  `X-Internal-Auth: TICKETS_ALERTS_SECRET` — dasselbe Geheimnis wie der Alarm-Eingang, kein neues.
+  Letzter Lauf: `GET /api/automations/rmm-status` (Hinweis auf der Seite „Automationen“).
+- Grenze: „manuell heruntergefahren“ erkennt doku nur für ein Herunterfahren über das RMM
+  (Befehl `SHUTDOWN`). Fährt jemand das Gerät am Gerät selbst herunter, meldet der Agent das nicht.
+
 ### Assistent
 - Das gemeinsame Assistenten-Widget (`/shared/assistant-widget.js`) ist eingebunden.
   `POST /api/assistant/interpret` **führt nie etwas aus**: es übersetzt eine Anfrage in genau einen

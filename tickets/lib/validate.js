@@ -5,6 +5,8 @@ const { KINDS, PERIODS, isIsoDay } = require("./contracts");
 const { INTERVALS } = require("./recurring");
 const { TRIGGERS } = require("./automations");
 const TRAVEL = require("./travel");
+const AT = require("./activity-types");
+const RMM_RULES = require("./rmm-rules");
 
 const STATUSES = ["neu", "offen", "wartet_kunde", "geloest", "geschlossen"];
 const CATEGORY_SUGGESTIONS = ["Störung", "Anfrage", "Änderung", "Projekt"];
@@ -509,7 +511,8 @@ function validateSignature(body) {
 // sind. Geprüft wird hier nur die Form — ob die Zeitart existiert und aktiv ist und ob der
 // Mitarbeiter bekannt ist, prüft die Route gegen die Datenbank, ebenfalls VOR dem Schreiben.
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
-const LOCATIONS = ["remote", "vor_ort"];
+// Unterkategorie einer Tätigkeit (Fernwartung, Vor-Ort-Service …), siehe lib/activity-types.js.
+const LOCATIONS = AT.SUBCATEGORY_VALUES;
 const SUBJECT_KINDS = ["device", "user"];
 
 function clockMinutes(hhmm) {
@@ -577,7 +580,7 @@ function validateTimeEntry(body, { existing = null } = {}) {
 
   const locationRaw = pick("location");
   const location = locationRaw == null || locationRaw === "" ? "remote" : String(locationRaw);
-  if (!LOCATIONS.includes(location)) return { error: "Ort muss remote oder vor_ort sein" };
+  if (!LOCATIONS.includes(location)) return { error: `Unterkategorie muss eine aus ${AT.SUBCATEGORIES.map((c) => c.label).join(", ")} sein` };
 
   if (tooLong(pick("internalNote"), LIMITS.activityNote)) return { error: `Interne Notiz darf höchstens ${LIMITS.activityNote} Zeichen haben` };
   const internalNote = optStr(pick("internalNote"), LIMITS.activityNote);
@@ -799,7 +802,7 @@ function validateAutomation(body) {
   const name = line(b.name, LIMITS.automationName);
   if (!name) return { error: "Name erforderlich" };
   const trigger = String(b.trigger || "");
-  if (!TRIGGERS.includes(trigger)) return { error: "Auslöser muss anlage oder inaktiv sein" };
+  if (!TRIGGERS.includes(trigger)) return { error: "Unbekannter Auslöser" };
   const rawConditions = b.conditions == null || b.conditions === "" ? {} : b.conditions;
   if (typeof rawConditions !== "object" || Array.isArray(rawConditions)) return { error: "Bedingungen müssen ein Objekt sein" };
   const conditions = {};
@@ -807,6 +810,17 @@ function validateAutomation(body) {
     const customerId = posInt(rawConditions.customerId);
     if (customerId == null) return { error: "Bedingung Kunde ist ungültig" };
     conditions.customerId = customerId;
+  }
+  // RMM-Regeln (lib/rmm-rules.js): eigene Bedingungen (Gerätetyp, Minuten, Schwellen) und als
+  // Aktion immer „Ticket anlegen".
+  if (RMM_RULES.isRmmTrigger(trigger)) {
+    const rc = RMM_RULES.validateConditions(trigger, rawConditions);
+    if (rc.error) return { error: rc.error };
+    const rawRmmActions = b.actions == null || b.actions === "" ? {} : b.actions;
+    if (typeof rawRmmActions !== "object" || Array.isArray(rawRmmActions)) return { error: "Aktionen müssen ein Objekt sein" };
+    const ra = RMM_RULES.validateActions(trigger, rawRmmActions, { priorities: PRIORITIES });
+    if (ra.error) return { error: ra.error };
+    return { value: { name, trigger, conditions: { ...conditions, ...rc.value }, actions: ra.value, active: activeFlag(b.active) } };
   }
   const category = optLine(rawConditions.category, LIMITS.category);
   if (category) conditions.category = category;

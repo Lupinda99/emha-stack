@@ -10,7 +10,8 @@ const { contractUsage, renewalState, isIsoDay, todayIso } = require("./contracts
 const AT = require("./activity-types");
 const PRICING = require("./pricing");
 
-const LOCATION_WORDS = { remote: "remote", vor_ort: "vor Ort" };
+// Unterkategorie der Tätigkeit (Spalte location) als Wort — eine Quelle: lib/activity-types.js.
+const LOCATION_WORDS = Object.fromEntries(AT.SUBCATEGORIES.map((c) => [c.value, c.label]));
 // Reihenfolge ab Werk, wenn ein Bericht ohne Zeitarten-Tabelle gruppiert wird (Tests, Altdaten).
 const DEFAULT_SORT = new Map(AT.DEFAULT_TYPES.map((t) => [t.code, t.sort]));
 

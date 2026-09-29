@@ -9,7 +9,7 @@
 //
 // Geschrieben wird immer in ein vom Aufrufer erzeugtes PDFDocument ({ bufferPages: true }) — so
 // kann der Test das Dokument in einen Puffer laufen lassen, ohne eine Datei anzufassen.
-const { groupByActivity, csvCell, kmCell, addKm, qtyText } = require("./report");
+const { groupByActivity, csvCell, kmCell, addKm, qtyText, LOCATION_WORDS } = require("./report");
 const PRICING = require("./pricing");
 
 const MARGIN = 45;
@@ -61,8 +61,6 @@ const COLUMNS = [
   { key: "minutes", label: "Erfasst (Min.)", width: 56, align: "right" },
   { key: "billed", label: "Abgerechnet (Min.)", width: 64, align: "right" },
 ];
-
-const LOCATION_WORDS = { remote: "remote", vor_ort: "vor Ort" };
 
 // Zweite Zeile der Leistungszelle: Betrifft, Ort und Uhrzeit — nur was es gibt.
 function entryMeta(entry) {

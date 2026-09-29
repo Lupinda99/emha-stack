@@ -41,6 +41,8 @@ const N = require("./lib/notify");
 const R = require("./lib/reports");
 const recurring = require("./lib/recurring");
 const AU = require("./lib/automations");
+const RMM_RULES = require("./lib/rmm-rules");
+const DOKU_RMM = require("./lib/doku-rmm");
 const dokuDevices = require("./lib/doku-devices");
 const runbooksClient = require("./lib/runbooks-client");
 const dokuSubjects = require("./lib/doku-subjects");
@@ -1447,9 +1449,13 @@ function createApp(options = {}) {
 
   function attachTags(ticketId, tagIds, now) {
     if (!tagIds || tagIds.length === 0) return;
-    const exists = db.prepare("SELECT id FROM tags WHERE id = ?");
+    const exists = db.prepare("SELECT id, name FROM tags WHERE id = ?");
     const link = db.prepare("INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_id, created_at) VALUES (?, ?, ?)");
-    for (const tagId of tagIds.slice(0, V.LIMITS.tagsPerTicket)) if (exists.get(tagId)) link.run(ticketId, tagId, now);
+    for (const tagId of tagIds.slice(0, V.LIMITS.tagsPerTicket)) {
+      const tag = exists.get(tagId);
+      // Vorlagen/Wartungspläne von früher können noch einen Gruppen-Tag tragen — still überspringen.
+      if (tag && !groupTagName(tag.name)) link.run(ticketId, tagId, now);
+    }
   }
 
   function insertChecklistItems(ticketId, items, now) {
@@ -1525,8 +1531,15 @@ function createApp(options = {}) {
     return { id: info.lastInsertRowid };
   }
 
+  // Gruppen sind Zuständige (Warteschlangen/Gruppenpostfächer), keine Tags (Nutzerwunsch
+  // 2026-09-29). Ein Tag, der so heißt wie eine Gruppe (Altbestand aus dem Import), steht nicht
+  // mehr zur Auswahl, lässt sich nicht neu vergeben und wird in Migration 33 zur Gruppe des Tickets.
+  function groupTagName(name) {
+    return !!db.prepare("SELECT 1 FROM teams WHERE name = ? COLLATE NOCASE").get(String(name || ""));
+  }
+  const GROUP_TAG_ERROR = (name) => `„${name}“ ist eine Gruppe — Gruppen werden als Zuständig gewählt, nicht als Tag.`;
   function tagRow(row) {
-    return { id: row.id, name: row.name, color: row.color, ticketCount: row.ticket_count != null ? row.ticket_count : undefined };
+    return { id: row.id, name: row.name, color: row.color, group: groupTagName(row.name), ticketCount: row.ticket_count != null ? row.ticket_count : undefined };
   }
 
   function templateRow(row) {
@@ -1645,6 +1658,114 @@ function createApp(options = {}) {
       }
     }
     return done;
+  }
+
+  // --- RMM-Automationen (Auftrag 2026-09-29; lib/rmm-rules.js, lib/doku-rmm.js) ------------------
+  // Einmal je Minute: Gerätezustand aus doku holen, jede aktive RMM-Regel gegen jedes Gerät prüfen.
+  //   Bedingung erfüllt, noch kein Gedächtnis  → Ticket anlegen, Gedächtnis schreiben
+  //   Bedingung erfüllt, Gedächtnis da         → nichts (keine Doppelten, auch wenn ein Mensch das
+  //                                              Ticket inzwischen erledigt hat)
+  //   Bedingung vorbei, Gedächtnis da          → ggf. Ticket automatisch lösen, Gedächtnis löschen
+  //   Wartung/heruntergefahren, Gerät fehlt    → nichts anlegen, nichts lösen
+  // Ist doku nicht erreichbar, passiert gar nichts — ein Ausfall der Abfrage darf nie aussehen wie
+  // „alles wieder in Ordnung".
+  let lastRmmRun = null;
+  // Sturmbremse: höchstens so viele neue Tickets je Lauf; der Rest folgt in den nächsten Minuten.
+  const MAX_RMM_TICKETS_PER_RUN = 20;
+
+  function createRmmTicket(rule, d, detail, localCustomerId, now) {
+    const a = rule.actions || {};
+    const customerId = localCustomerId || a.customerId || unassignedCustomerId(db);
+    db.prepare("INSERT OR IGNORE INTO categories (name, sort_order, active, created_at) VALUES ('Alarm', 50, 1, ?)").run(now);
+    const lines = [
+      `Automatisch angelegt von der Regel „${rule.name}“.`,
+      `Gerät: ${d.name}${d.kind ? ` (${d.kind})` : ""}${d.customerName ? ` · Kunde laut RMM: ${d.customerName}` : ""}`,
+      `Befund: ${detail}`,
+      localCustomerId ? "" : "\nKunde des Geräts im Service Desk nicht gefunden — bitte prüfen und ggf. umhängen.",
+    ].filter(Boolean);
+    const result = createTicket({
+      value: {
+        customerId, contractId: null, title: RMM_RULES.ticketTitle(rule, d), description: lines.join("\n"),
+        priority: a.priority || "normal", category: "Alarm", assignee: a.assignee || null, teamId: a.teamId || null,
+        reporterName: "RMM-Regel", reporterEmail: null, dueAt: null, tagIds: [], templateId: null, contactCentralId: null,
+      },
+      source: ALERTS.TICKET_SOURCE,
+      actor: null,
+      now,
+    });
+    if (result.error) {
+      console.error(`tickets: RMM-Regel „${rule.name}“ konnte kein Ticket anlegen: ${result.error}`);
+      return null;
+    }
+    const ticketId = result.ticket.id;
+    // Wie Alarm-Tickets: im Kundenportal verborgen, mit Gerätebezug für die Akte.
+    db.prepare("UPDATE tickets SET portal_hidden = 1 WHERE id = ?").run(ticketId);
+    if (d.customerCentralId && localCustomerId) {
+      const ref = dokuDevices.sanitizeRef({ deviceId: d.deviceId, customerCentralId: d.customerCentralId, name: d.name, key: d.key, source: "general" });
+      if (ref && ref.value) db.prepare("UPDATE tickets SET device_ref_json = ? WHERE id = ?").run(JSON.stringify(ref.value), ticketId);
+    }
+    addEvent(ticketId, null, "automation", { name: rule.name, trigger: rule.trigger, geraet: d.name }, now);
+    return ticketId;
+  }
+
+  function clearRmmState(rule, state, d, now) {
+    const row = state.ticket_id ? q.ticket.get(state.ticket_id) : null;
+    if (row && row.status !== "geloest" && row.status !== "geschlossen") {
+      const auto = !!(rule.actions && rule.actions.autoClose);
+      db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'automatik', ?, 1, ?)")
+        .run(row.id, `Wieder in Ordnung: ${d.name} (Regel „${rule.name}“).${auto ? " Ticket automatisch gelöst." : ""}`, now);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
+      if (auto) setStatus(q.ticket.get(row.id), "geloest", null, now, { grund: "RMM wieder in Ordnung", regel: rule.name });
+    }
+    db.prepare("DELETE FROM automation_rmm_state WHERE automation_id = ? AND device_key = ?").run(rule.id, state.device_key);
+    return { automationId: rule.id, deviceKey: state.device_key, ticketId: state.ticket_id, action: row && rule.actions && rule.actions.autoClose ? "resolved" : "cleared" };
+  }
+
+  async function runRmmAutomations(now = Date.now()) {
+    const rules = db
+      .prepare(`SELECT * FROM automations WHERE active = 1 AND "trigger" IN (${RMM_RULES.TRIGGERS.map(() => "?").join(", ")}) ORDER BY id ASC`)
+      .all(...RMM_RULES.TRIGGERS)
+      .map(AU.fromRow);
+    if (rules.length === 0) return [];
+    const fetched = await DOKU_RMM.fetchRmmDevices({
+      baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: TICKETS_ALERTS_SECRET, fetchImpl: options.dokuRmmFetch,
+    });
+    lastRmmRun = { at: now, available: fetched.available, reason: fetched.reason || null, devices: fetched.devices.length, opened: 0, closed: 0 };
+    if (!fetched.available) return [];
+    const byCentral = new Map(db.prepare("SELECT id, central_id FROM customers WHERE central_id IS NOT NULL").all().map((r) => [r.central_id, r.id]));
+    const stateGet = db.prepare("SELECT * FROM automation_rmm_state WHERE automation_id = ? AND device_key = ?");
+    const stateIns = db.prepare("INSERT OR IGNORE INTO automation_rmm_state (automation_id, device_key, ticket_id, device_name, detail, opened_at) VALUES (?, ?, ?, ?, ?, ?)");
+    const out = [];
+    const announce = [];
+    let created = 0;
+    for (const rule of rules) {
+      for (const d of fetched.devices) {
+        const localCustomerId = d.customerCentralId ? byCentral.get(d.customerCentralId) || null : null;
+        const customerOk = !rule.conditions.customerId || Number(rule.conditions.customerId) === Number(localCustomerId);
+        const verdict = RMM_RULES.evaluate(rule, d, { now, customerOk });
+        const state = stateGet.get(rule.id, d.key);
+        if (verdict.state === "hit" && !state) {
+          if (created >= MAX_RMM_TICKETS_PER_RUN) continue;
+          const ticketId = db.transaction(() => {
+            const id = createRmmTicket(rule, d, verdict.detail, localCustomerId, now);
+            if (id) stateIns.run(rule.id, d.key, id, d.name, verdict.detail, now);
+            return id;
+          })();
+          if (ticketId) {
+            created += 1;
+            announce.push(ticketId);
+            out.push({ automationId: rule.id, deviceKey: d.key, ticketId, action: "opened" });
+          }
+        } else if (verdict.state === "clear" && state) {
+          out.push(db.transaction(() => clearRmmState(rule, state, d, now))());
+        }
+      }
+    }
+    lastRmmRun.opened = out.filter((o) => o.action === "opened").length;
+    lastRmmRun.closed = out.filter((o) => o.action !== "opened").length;
+    // Anlage-Mail/Benachrichtigung wie bei jedem neuen Ticket, NACH dem Commit.
+    for (const id of announce) announceNewTicket(id, null);
+    return out;
   }
 
   // --- Wartungspläne (lib/recurring.js) -----------------------------------------------------------
@@ -1876,6 +1997,11 @@ function createApp(options = {}) {
       console.error("tickets: Automatisierungsregeln konnten nicht laufen:", err.message);
     }
     try {
+      out.rmmAutomations = await runRmmAutomations(now);
+    } catch (err) {
+      console.error("tickets: RMM-Automationen konnten nicht laufen:", err.message);
+    }
+    try {
       out.slaAtRisk = runSlaWatch(now);
     } catch (err) {
       console.error("tickets: SLA-Wache konnte nicht laufen:", err.message);
@@ -2033,6 +2159,8 @@ function createApp(options = {}) {
       triggers: AU.TRIGGERS,
       csvTables: R.CSV_TABLES,
       locations: V.LOCATIONS,
+      // Unterkategorien einer Tätigkeit mit Wort (Fernwartung, Vor-Ort-Service …) für die Auswahl.
+      subcategories: AT.SUBCATEGORIES,
       limits: {
         attachmentBytes: A.MAX_FILE_BYTES,
         attachmentsPerRequest: A.MAX_FILES_PER_REQUEST,
@@ -2110,6 +2238,7 @@ function createApp(options = {}) {
   app.post("/api/tags", (req, res) => {
     const v = V.validateTag(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    if (groupTagName(v.value.name)) return res.status(400).json({ error: GROUP_TAG_ERROR(v.value.name) });
     try {
       const info = db.prepare("INSERT INTO tags (name, color, created_at) VALUES (?, ?, ?)").run(v.value.name, v.value.color, Date.now());
       res.status(201).json({ id: info.lastInsertRowid, ...v.value });
@@ -2124,6 +2253,7 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateTag(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    if (v.value.name.toLowerCase() !== String(row.name).toLowerCase() && groupTagName(v.value.name)) return res.status(400).json({ error: GROUP_TAG_ERROR(v.value.name) });
     try {
       db.prepare("UPDATE tags SET name = ?, color = ? WHERE id = ?").run(v.value.name, v.value.color, row.id);
       res.json({ ok: true });
@@ -3225,6 +3355,7 @@ function createApp(options = {}) {
     if (!Number.isInteger(tagId) || tagId <= 0) return res.status(400).json({ error: "tagId erforderlich" });
     const tag = db.prepare("SELECT * FROM tags WHERE id = ?").get(tagId);
     if (!tag) return res.status(404).json({ error: "Tag nicht gefunden" });
+    if (groupTagName(tag.name)) return res.status(400).json({ error: GROUP_TAG_ERROR(tag.name) });
     const count = db.prepare("SELECT COUNT(*) AS n FROM ticket_tags WHERE ticket_id = ?").get(row.id).n;
     if (count >= V.LIMITS.tagsPerTicket) return res.status(400).json({ error: `Höchstens ${V.LIMITS.tagsPerTicket} Tags je Ticket` });
     db.prepare("INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_id, created_at) VALUES (?, ?, ?)").run(row.id, tag.id, Date.now());
@@ -3260,6 +3391,10 @@ function createApp(options = {}) {
     if (changes.teamId != null && teamError(changes.teamId)) return res.status(404).json({ error: "Gruppe nicht gefunden" });
     for (const key of ["addTagId", "removeTagId"]) {
       if (changes[key] && !db.prepare("SELECT 1 FROM tags WHERE id = ?").get(changes[key])) return res.status(404).json({ error: "Tag nicht gefunden" });
+    }
+    if (changes.addTagId) {
+      const addTag = db.prepare("SELECT name FROM tags WHERE id = ?").get(changes.addTagId);
+      if (addTag && groupTagName(addTag.name)) return res.status(400).json({ error: GROUP_TAG_ERROR(addTag.name) });
     }
 
     // Tickets eines Kunden im Papierkorb sind für die Massenaktion nicht vorhanden — sie fehlen
@@ -4337,6 +4472,19 @@ function createApp(options = {}) {
     return { ...rule, customerName: rule.conditions.customerId ? customerName(rule.conditions.customerId) : null, summary: AU.describe(rule), createdAt: row.created_at };
   }
 
+  // RMM-Regeln: Gruppe und Kunde der Aktion müssen es geben (validate.js prüft nur die Form).
+  function rmmActionError(a) {
+    if (!RMM_RULES.isRmmTrigger(a.trigger)) return null;
+    if (a.actions.teamId && teamError(a.actions.teamId)) return "Gruppe der Aktion nicht gefunden";
+    if (a.actions.customerId && !q.customer.get(a.actions.customerId)) return "Kunde der Aktion nicht gefunden";
+    return null;
+  }
+
+  // Letzter Lauf der RMM-Regeln — für den Hinweis in der Verwaltung (erreichbar? wie viele Geräte?).
+  app.get("/api/automations/rmm-status", (req, res) => {
+    res.json({ configured: !!TICKETS_ALERTS_SECRET, lastRun: lastRmmRun });
+  });
+
   app.get("/api/automations", (req, res) => {
     const rows = db.prepare('SELECT * FROM automations ORDER BY "trigger" ASC, id ASC').all();
     res.json({ automations: rows.map(automationRow) });
@@ -4347,6 +4495,8 @@ function createApp(options = {}) {
     if (v.error) return res.status(400).json({ error: v.error });
     const a = v.value;
     if (a.conditions.customerId && !q.customer.get(a.conditions.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const rmmErr = rmmActionError(a);
+    if (rmmErr) return res.status(400).json({ error: rmmErr });
     const info = db
       .prepare('INSERT INTO automations (name, "trigger", conditions_json, actions_json, active, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(a.name, a.trigger, JSON.stringify(a.conditions), JSON.stringify(a.actions), a.active, Date.now());
@@ -4360,6 +4510,8 @@ function createApp(options = {}) {
     if (v.error) return res.status(400).json({ error: v.error });
     const a = v.value;
     if (a.conditions.customerId && !q.customer.get(a.conditions.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const rmmErr = rmmActionError(a);
+    if (rmmErr) return res.status(400).json({ error: rmmErr });
     db.transaction(() => {
       db.prepare('UPDATE automations SET name = ?, "trigger" = ?, conditions_json = ?, actions_json = ?, active = ? WHERE id = ?')
         .run(a.name, a.trigger, JSON.stringify(a.conditions), JSON.stringify(a.actions), a.active, row.id);

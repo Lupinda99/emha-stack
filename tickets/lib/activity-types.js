@@ -26,6 +26,61 @@ const DEFAULT_TYPES = [
   { code: "RZ", label: "RZ – Reisezeit", billable: 1, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 85 },
 ];
 
+// 2026-09-29: fest hinterlegte Abrechnungsarten (Nutzerwunsch). Migration 32 (lib/db.js) bringt
+// jede Datenbank auf diesen Stand: bestehende Kürzel behalten ihren Schlüssel (daran hängen alle
+// Tätigkeiten und abgerechneten Läufe) und bekommen nur Bezeichnung und Reihenfolge; neue kommen
+// dazu; was nicht mehr in der Liste steht, wird deaktiviert — nie gelöscht, alte Tätigkeiten
+// behalten ihre Zeitart. Abrechnen/Kontingent sind bei bestehenden Kürzeln unverändert (sonst
+// änderten sich offene Nachweise rückwirkend), bei neuen eine Vorgabe, die der Admin unter
+// „Zeitarten" anpasst. Das Kürzel bleibt kurz (CODE_RE), der volle Name steht in der Bezeichnung.
+// RZ (Reisezeit) bleibt aktiv: der Reisezeit-Dialog braucht sie (lib/travel.js).
+const BILLING_TYPES_2026_09 = [
+  { code: "AZ0", label: "AZ0 – normale Arbeiten", billable: 1, countsQuota: 1, sort: 10 },
+  { code: "AZB", label: "AZBeratung – Beratungen", billable: 1, countsQuota: 1, sort: 20 },
+  { code: "AZG", label: "AZGarantie – Garantiefälle", billable: 0, countsQuota: 0, sort: 30 },
+  { code: "AZOB", label: "AZOhneBerechnung – ohne Berechnung", billable: 0, countsQuota: 0, sort: 40 },
+  { code: "AZT", label: "AZTag – ganzer Tag auf einmal", billable: 1, countsQuota: 1, sort: 50 },
+  { code: "AZW", label: "AZWartungsvertrag – Wartungsverträge", billable: 0, countsQuota: 1, sort: 60 },
+  { code: "INT", label: "intern", billable: 0, countsQuota: 0, sort: 70 },
+  { code: "MSPI", label: "MSPintern", billable: 0, countsQuota: 0, sort: 80 },
+  { code: "MSP1", label: "MSP Level 1", billable: 0, countsQuota: 1, sort: 90 },
+  { code: "MSP2", label: "MSP Level 2", billable: 0, countsQuota: 1, sort: 100 },
+  { code: "MSP3", label: "MSP Level 3", billable: 0, countsQuota: 1, sort: 110 },
+];
+// Bleiben aktiv, stehen aber nicht in der Auswahl einer normalen Tätigkeit (eigener Dialog).
+const KEEP_ACTIVE_CODES = ["RZ"];
+
+// Unterkategorie einer Tätigkeit — für jede Abrechnungsart dieselben vier. Gespeichert in
+// time_entries.location (Altbestand „remote"/„vor_ort" bleibt gültig und heißt jetzt Fernwartung
+// bzw. Vor-Ort-Service).
+const SUBCATEGORIES = [
+  { value: "remote", label: "Fernwartung" },
+  { value: "vor_ort", label: "Vor-Ort-Service" },
+  { value: "vor_ort_ohne_fahrzeit", label: "Vor-Ort-Service ohne Fahrzeit" },
+  { value: "werkstatt", label: "Werkstatt-Service" },
+];
+const SUBCATEGORY_VALUES = SUBCATEGORIES.map((c) => c.value);
+function subcategoryLabel(value) {
+  const c = SUBCATEGORIES.find((x) => x.value === value);
+  return c ? c.label : value || "";
+}
+
+// Migration 32: siehe BILLING_TYPES_2026_09. Idempotent.
+function applyBillingTypes2026(db) {
+  const insert = db.prepare(
+    "INSERT OR IGNORE INTO activity_types (code, label, billable, counts_quota, factor, round_minutes, color, sort, active) VALUES (?, ?, ?, ?, 1, 0, NULL, ?, 1)"
+  );
+  const relabel = db.prepare("UPDATE activity_types SET label = ?, sort = ?, active = 1 WHERE code = ?");
+  for (const t of BILLING_TYPES_2026_09) {
+    insert.run(t.code, t.label, t.billable, t.countsQuota, t.sort);
+    relabel.run(t.label, t.sort, t.code);
+  }
+  const keep = [...BILLING_TYPES_2026_09.map((t) => t.code), ...KEEP_ACTIVE_CODES];
+  // Deaktivierte ans Ende der Stammdatenliste (Reihenfolge ab 1000), damit oben die gültigen stehen.
+  db.prepare(`UPDATE activity_types SET active = 0, sort = CASE WHEN sort < 1000 THEN sort + 1000 ELSE sort END WHERE code NOT IN (${keep.map(() => "?").join(", ")})`).run(...keep);
+  db.prepare("UPDATE activity_types SET sort = 200 WHERE code = 'RZ'").run();
+}
+
 // Zeitart, wenn nichts anderes bestimmt ist (Vertragsvorgabe, zuletzt benutzte).
 const FALLBACK_CODE = "AZ0";
 // Altbestand ohne Zeitart: billable = 1 → AZ0, billable = 0 → AZOB (Migration 5).
@@ -213,5 +268,6 @@ function seedDefaults(db, { only = null } = {}) {
 
 module.exports = {
   DEFAULT_TYPES, FALLBACK_CODE, NON_BILLABLE_CODE, CODE_RE, COLORS,
+  BILLING_TYPES_2026_09, KEEP_ACTIVE_CODES, SUBCATEGORIES, SUBCATEGORY_VALUES, subcategoryLabel, applyBillingTypes2026,
   fromRow, list, get, typeMap, billedMinutes, roundedMinutes, entryBilling, defaultFor, summarize, validate, seedDefaults,
 };

@@ -5,7 +5,10 @@
 // Auslöser:
 //   "anlage"   läuft synchron beim Anlegen eines Tickets (intern, Formular, E-Mail, Wartungsplan)
 //   "inaktiv"  läuft im Minutenjob für Tickets, an denen seit n Tagen nichts passiert ist
-const TRIGGERS = ["anlage", "inaktiv"];
+//   "rmm_*"    läuft im Minutenjob gegen den Gerätezustand aus dem RMM (doku) und legt Tickets an —
+//              Auswertung in lib/rmm-rules.js (seit 2026-09-29)
+const RMM = require("./rmm-rules");
+const TRIGGERS = ["anlage", "inaktiv", ...RMM.TRIGGERS];
 const DAY_MS = 24 * 3600 * 1000;
 
 function parseJson(raw, fallback) {
@@ -26,6 +29,7 @@ function fromRow(row) {
     conditions: parseJson(row.conditions_json, {}),
     actions: parseJson(row.actions_json, {}),
     active: !!row.active,
+    createdAt: row.created_at,
   };
 }
 
@@ -87,6 +91,7 @@ function planAll(rules, ticket, ctx = {}) {
 
 // Kurzer deutscher Satz für Verlauf und Benachrichtigung.
 function describe(rule) {
+  if (RMM.isRmmTrigger(rule.trigger)) return RMM.describe(rule);
   const c = rule.conditions || {};
   const a = rule.actions || {};
   const when = [];

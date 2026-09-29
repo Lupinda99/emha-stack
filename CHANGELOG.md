@@ -9,6 +9,22 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Geändert
+- **tickets: Service-Desk-Runde 2026-09-29.** Kennzahlen mit Kartenabstand zur Werkzeugleiste;
+  Aktionsleiste der Ticketakte immer sichtbar; nach Lösen/Schließen zurück zur zuletzt offenen
+  Liste; automatisch speichern (Direktbearbeitung beim Tippen, Tätigkeit bearbeiten, Entwürfe für
+  neue Tätigkeit/Kommentar, Speichern vor jedem Ansichtswechsel, Fehler per `stackDialog.error`).
+- **tickets: fest hinterlegte Abrechnungsarten** (Migration 32): AZ0, AZBeratung, AZGarantie,
+  AZOhneBerechnung, AZTag, AZWartungsvertrag, intern, MSPintern, MSP Level 1–3; AZN/ANF nur
+  deaktiviert. Neues Feld **Unterkategorie** (Fernwartung, Vor-Ort-Service, Vor-Ort-Service ohne
+  Fahrzeit, Werkstatt-Service) in der vorhandenen Spalte `location`.
+- **tickets: Gruppen sind keine Tags** (Migration 33): Tags mit Gruppennamen werden zur Gruppe des
+  Tickets, sind nicht mehr wählbar und nicht neu anlegbar.
+- **tickets + doku: RMM-Automationen** (Migration 34): Regeln „Gerät *n* min offline / Monitor
+  fehlgeschlagen / Festplatte oder Speicher knapp / Alarm ab Schwere / neues Gerät → Ticket“, keine
+  Doppelten, automatisch lösen. doku liefert `GET /api/internal/rmm/devices` (TICKETS_ALERTS_SECRET).
+- **customers: Ansprechpartner kompakt** — eine Tabellenzeile je Kontakt, Details im Dialog.
+
+### Geändert
 - **remote (MeshCentral): Branding und moderne Oberfläche.** Eigenes Image (`remote/Dockerfile`,
   rsvg-convert + Inter), `emha-init.sh` rendert Logo aus `shared/branding` zu Kopf-, PWA- und
   Agent-Bild, Theme-Pack „emha" mit Akzentfarbe aus `brand.css`, Bootstrap-Oberfläche (siteStyle 3),
