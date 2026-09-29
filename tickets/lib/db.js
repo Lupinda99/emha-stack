@@ -969,6 +969,74 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-30: mehrere Eingangs-Postfächer, Routing-Regeln, gekürzte Zitate (lib/mailboxes.js,
+  // lib/mail-quote.js). Nummer 36: die 35 gehört den SLA-Geschäftszeiten. Rein additiv — ohne
+  // Postfach-Zeile verhält sich der Mail-Eingang wie vorher. Zugangsdaten nur verschlüsselt
+  // (lib/mailbox-secrets.js). `description_full`/`body_full` halten den unveränderten Originaltext,
+  // wenn beim Eingang Zitat oder Signatur abgetrennt wurden (`*_folded`).
+  {
+    version: 36,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS mailboxes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          address TEXT NOT NULL,
+          kind TEXT NOT NULL DEFAULT 'imap' CHECK (kind IN ('imap', 'central')),
+          imap_host TEXT,
+          imap_port INTEGER,
+          imap_secure INTEGER NOT NULL DEFAULT 1,
+          imap_user TEXT,
+          imap_pass_enc TEXT,
+          imap_folder TEXT,
+          smtp_host TEXT,
+          smtp_port INTEGER,
+          smtp_secure INTEGER NOT NULL DEFAULT 0,
+          smtp_user TEXT,
+          smtp_pass_enc TEXT,
+          team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
+          default_category TEXT,
+          default_priority TEXT,
+          signature TEXT,
+          active INTEGER NOT NULL DEFAULT 1,
+          demo INTEGER NOT NULL DEFAULT 0,
+          sort_order INTEGER NOT NULL DEFAULT 100,
+          last_check_at INTEGER,
+          last_check_ok INTEGER,
+          last_check_text TEXT,
+          last_poll_at INTEGER,
+          last_poll_ok INTEGER,
+          last_poll_text TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_mailboxes_address ON mailboxes(lower(address));
+        CREATE TABLE IF NOT EXISTS mail_rules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sort_order INTEGER NOT NULL DEFAULT 100,
+          name TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('sender_domain', 'subject_contains')),
+          match_value TEXT NOT NULL,
+          mailbox_id INTEGER REFERENCES mailboxes(id) ON DELETE CASCADE,
+          customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+          team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
+          category TEXT,
+          priority TEXT,
+          active INTEGER NOT NULL DEFAULT 1,
+          demo INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        ALTER TABLE tickets ADD COLUMN mailbox_id INTEGER REFERENCES mailboxes(id) ON DELETE SET NULL;
+        ALTER TABLE tickets ADD COLUMN description_folded TEXT;
+        ALTER TABLE tickets ADD COLUMN description_full TEXT;
+        ALTER TABLE ticket_comments ADD COLUMN body_folded TEXT;
+        ALTER TABLE ticket_comments ADD COLUMN body_full TEXT;
+        ALTER TABLE mail_messages ADD COLUMN mailbox_id INTEGER;
+        CREATE INDEX IF NOT EXISTS idx_tickets_mailbox ON tickets(mailbox_id);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

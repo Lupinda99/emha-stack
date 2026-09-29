@@ -929,8 +929,10 @@ async function renderPage(tab, query) {
     document.getElementById("hdr-new-template").addEventListener("click", () => openTemplateDialog(null));
     await renderAdmin(["cat", "team", "tag", "tpl"]);
   } else if (tab === "email") {
-    setPageHeader(tab);
+    // Postfächer und Routing-Regeln (public/mailboxes.js) stehen zwischen dem Konto und der Signatur.
+    setPageHeader(tab, can("einstellungen.verwalten") ? { primary: { id: "hdr-new-mailbox", label: "Postfach anlegen", icon: PLUS_ICON } } : {});
     await renderAdmin(["mail", "sig"]);
+    if (can("einstellungen.verwalten")) await renderMailboxes();
   } else {
     setPageHeader(tab);
     await renderAdmin(["sla", "reopen", "alerts", "reportauto"]);
@@ -2421,7 +2423,7 @@ function eventTextFor(e) {
   if (e.kind === "ticket_changed") return ticketChangedText(p);
   if (e.kind === "tag") return p.added ? "Tag hinzugefügt" : "Tag entfernt";
   if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
-  if (e.kind === "mail_in") return "Aus einer E-Mail angelegt";
+  if (e.kind === "mail_in") return `Aus einer E-Mail angelegt${p.postfach ? ` (Postfach „${p.postfach}“${p.regel ? `, Regel „${p.regel}“` : ""})` : p.regel ? ` (Regel „${p.regel}“)` : ""}`;
   if (e.kind === "mail_in_mismatch") return `Betreff nannte T-${p.betreffNummer}, Absender gehört aber nicht zu diesem Vorgang — als neuer Vorgang angelegt`;
   if (e.kind === "mail_attachment_rejected") return `Anhang „${p.filename}“ nicht übernommen: Inhalt passt nicht zur Dateiendung`;
   if (e.kind === "portal_created") return `Über das Kundenportal angelegt${p.contactName ? ` von ${p.contactName}` : ""}`;
@@ -2806,6 +2808,7 @@ async function renderTicketDetail(id) {
           ${t.description
             ? `<div class="ticket-description desc-clamp inline-field" id="desc-text" ${inlineAttrs("description")}>${escapeHtml(t.description)}</div><button type="button" class="btn btn-ghost btn-sm hidden no-print" id="desc-more" aria-expanded="false" aria-controls="desc-text">mehr anzeigen</button>`
             : `<p class="muted inline-field" ${inlineAttrs("description")}>Keine Beschreibung.</p>`}
+          ${t.descriptionFolded ? foldedTextHtml(t.descriptionFolded) : ""}
         </section>
 
         <!-- Direkt nach der Beschreibung (Nutzerwunsch 2026-09-23: „Tätigkeiten brauchen mehr Platz",
@@ -2827,6 +2830,7 @@ async function renderTicketDetail(id) {
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
               <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}${c.origin === "portal" ? ` <span class="badge badge-info">über Kundenportal</span>` : ""}${c.origin === "mail_unverified" ? ` <span class="badge badge-warn">! Absender nicht verifiziert</span>` : ""}</div>
               <div class="comment-body">${escapeHtml(c.body)}</div>
+              ${c.bodyFolded ? foldedTextHtml(c.bodyFolded) : ""}
               ${c.attachments && c.attachments.length ? `<ul class="file-list file-list-sm">${c.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>` : ""}
             </div>`).join("")}
           </div>

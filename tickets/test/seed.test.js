@@ -231,3 +231,33 @@ test("Demo-RMM-Regel gilt nur für den Demo-Kunden (auch nachgezogen), Demo-Kund
   const same = db.prepare("INSERT INTO customers (name, created_at) VALUES ('Kanzlei Muster & Partner ', ?)").run(Date.now()).lastInsertRowid;
   assert.equal(B.isDemoCustomer(db, same), false);
 });
+
+test("Demo-Postfächer und Routing-Regeln: 2 + 2, inaktiv, ohne Zugangsdaten, idempotent, Trockenlauf schreibt nichts", () => {
+  const db = getDb();
+  const boxes = db.prepare("SELECT * FROM mailboxes ORDER BY sort_order").all();
+  assert.equal(boxes.length, 2);
+  for (const b of boxes) {
+    assert.equal(b.active, 0);
+    assert.equal(b.demo, 1);
+    assert.equal(b.imap_host, "example.invalid");
+    assert.equal(b.imap_pass_enc, null);
+    assert.equal(b.smtp_host, null);
+  }
+  assert.deepEqual(boxes.map((b) => b.address), ["support@beispiel-it.example", "rechnung@beispiel-it.example"]);
+  const rules = db.prepare("SELECT * FROM mail_rules ORDER BY sort_order").all();
+  assert.equal(rules.length, 2);
+  assert.ok(rules.every((r) => r.active === 0 && r.demo === 1));
+  assert.equal(rules[0].customer_id, db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get().id);
+  // zweiter Lauf: nichts doppelt; Trockenlauf zählt nichts mehr
+  const again = run();
+  assert.equal(again.mailboxesCreated, 0);
+  assert.equal(again.mailRulesCreated, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM mailboxes").get().n, 2);
+  // Demo-Postfächer werden nie abgerufen
+  db.prepare("UPDATE mailboxes SET active = 1").run();
+  const { pollAll } = require("../lib/mailbox-poll");
+  return pollAll(db, {}, { imapflow: { ImapFlow: class { constructor() { throw new Error("darf nie verbinden"); } } } }).then((r) => {
+    assert.deepEqual(r, []);
+    db.prepare("UPDATE mailboxes SET active = 0").run();
+  });
+});

@@ -29,6 +29,54 @@ entstanden“: Quelle, Zustand (ausgelöst oder erholt), wie oft er kam, und „
 derselbe Alarm wieder, entsteht kein zweites Ticket — es steht eine Notiz im bestehenden. Wie das
 genau läuft, steht unter [Alarme als Tickets](kapitel:ueberwachen-und-alarmieren#alarme-als-tickets).
 
+# Mehrere Postfächer und Regeln für den E-Mail-Eingang
+
+Wer mehrere Adressen betreibt (`support@`, `rechnung@` …), richtet sie im [Service Desk](app:tickets)
+unter Mehr → **E-Mail-Eingang** als eigene **Postfächer** ein. Das Recht dazu heißt „Einstellungen
+verwalten“.
+
+Ein Postfach hat:
+
+- **Name und Adresse** — Mails an diese Adresse gehören zu diesem Postfach.
+- **Abruf**: Server, Port, Benutzer, Passwort und Ordner (IMAP). Der Service Desk holt jede Minute die
+  ungelesenen Mails ab und markiert sie als gelesen; **gelöscht wird nie**. Alternativ „Zentraler
+  Konnektor“: dann liefert der Konnektor aus den Einstellungen die Mails, und das Postfach sagt nur,
+  wohin sie sortiert werden.
+- **Vorgaben für neue Tickets**: Gruppe, Kategorie und Priorität. Ein Ticket an `rechnung@` landet so
+  zum Beispiel in der Gruppe „Buchhaltung“ mit Priorität „Niedrig“.
+- **Versand (optional)** und eine **eigene Signatur**. Die Antwort auf ein Ticket geht von dem Postfach
+  raus, über das es kam. Hat das Postfach keinen eigenen Versandzugang, geht sie über den allgemeinen
+  Weg; die Adresse des Postfachs steht dann als Antwortadresse darin, so dass der Kunde an das richtige
+  Postfach zurückschreibt.
+
+Das Passwort wird verschlüsselt gespeichert und nie wieder angezeigt; das Feld ist maskiert, mit
+Auge zum Aufdecken und Kopieren. Lässt du es beim Bearbeiten leer, bleibt das gespeicherte
+Passwort. Mit **Verbindung prüfen** siehst du sofort in Worten, ob Anmeldung, Ordner und Versand
+funktionieren — zum Beispiel „Anmeldung abgelehnt: Benutzername oder Passwort stimmt nicht“ oder
+„Server nicht gefunden“. Das Ergebnis steht auch in der Liste.
+
+**Routing-Regeln** sortieren zusätzlich nach Absender und Betreff. Sie werden von oben nach unten
+geprüft, **die erste passende gilt**; die Reihenfolge änderst du über „Nach oben“ und „Nach unten“
+im Menü der Zeile.
+
+| Bedingung | Wirkung |
+|---|---|
+| Absender-Domain (`firma.de`, Unterdomains zählen mit) | einem sonst unbekannten Absender einen Kunden zuordnen; dazu optional Gruppe, Kategorie, Priorität |
+| Betreff enthält („Rechnung“) | Gruppe, Kategorie und Priorität setzen |
+
+Ein bekannter Ansprechpartner wird weiterhin von selbst dem richtigen Kunden zugeordnet und hat
+Vorrang vor einer Domain-Regel. Was eine Regel offen lässt, kommt aus den Vorgaben des Postfachs;
+ohne beides gilt wie bisher „Störung“, „Normal“, keine Gruppe und der Sammelkunde „Unzugeordnet“.
+Mit **Regel probieren** prüfst du eine Beispielmail, ohne ein Ticket anzulegen.
+
+**Kurz und sauber:** Kommt eine Antwort per Mail, zeigt die Akte nur den **neuen Text**. Das zitierte
+Vorgänger-Mail („Am … schrieb …“, „Von: … Gesendet: …“, `>`-Zeilen) und die Signatur stehen hinter
+„Zitat und Signatur anzeigen“. Das Original bleibt vollständig gespeichert, es geht nichts verloren.
+Weitergeleitete Mails (Betreff „WG:“/„Fwd:“) bleiben ungekürzt.
+
+**Schleifenschutz:** Automatische Antworten (Abwesenheitsnotizen, Bounces, Rundschreiben) und Mails von
+den eigenen Adressen erzeugen weder ein Ticket noch eine Antwort.
+
 # Status und Fristen
 
 Ein Ticket durchläuft diese Zustände:

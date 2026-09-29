@@ -59,6 +59,9 @@ const CUSTOMER_REFS = [
   ["recurring_tickets", "customer_id"],
   // Tiefe-Runde portal-inhalte: freigegebene Monatsberichte (festgeschriebene PDFs).
   ["portal_reports", "customer_id"],
+  // Routing-Regeln „Absender-Domain → Kunde“ (lib/mailboxes.js): beim endgültigen Löschen gehen sie mit,
+  // beim Zusammenführen ziehen sie zum Zielkunden.
+  ["mail_rules", "customer_id"],
 ];
 
 module.exports = { TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };
