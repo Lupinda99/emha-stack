@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-internal-users-");
+process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test";
 const { createApp } = require("../server");
 const { createClient, createDirectory } = require("../lib/authentik");
 const { createFakeAuthentik } = require("../lib/authentik/fake");
@@ -45,4 +46,14 @@ test("interne Nutzerliste: UID, aktiv/deaktiviert, ohne Dienstkonten und ohne Gr
 test("interne Nutzerliste: ohne oder mit Proxy-Geheimnis gesperrt", async () => {
   assert.equal((await call("GET", "/api/internal/users", { headers: {} })).status, 403);
   assert.equal((await call("GET", "/api/internal/users", { headers: H.ADMIN })).status, 403);
+});
+
+test("interne Nutzerliste: Kundenstamm-Geheimnis bekommt nur Kennung und Namen aktiver Konten", async () => {
+  const r = await call("GET", "/api/internal/users", { headers: { "X-Internal-Auth": "customers-test" } });
+  assert.equal(r.status, 200);
+  assert.ok(r.data.users.length > 0);
+  assert.ok(!r.data.users.some((u) => u.username === "c.wagner"), "deaktiviertes Konto fehlt");
+  for (const u of r.data.users) assert.deepEqual(Object.keys(u).sort(), ["name", "username"]);
+  // Nur lesend und nur dieser Pfad.
+  assert.equal((await call("GET", "/api/internal/mail/status", { headers: { "X-Internal-Auth": "customers-test" } })).status, 403);
 });

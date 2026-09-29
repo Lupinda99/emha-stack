@@ -44,6 +44,7 @@ const registerRackRoutes = require("./rack-routes");
 const toolsRoutes = require("./tools-routes");
 const centralCustomers = require("./central-customers");
 const { runDataMigrations } = require("./data-migrations");
+const searchLinks = require("./lib/search-links");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const requestContext = require("./request-context");
 const trash = require("./trash");
@@ -6292,7 +6293,7 @@ async function globalSearch(q) {
       label: d.name,
       customerId: d.customer_id,
       customerName: d.customer_name,
-      link: `/schrank/${d.rack_id}`,
+      link: searchLinks.rackDeviceHitLink(d.customer_id, d.id),
     })
   );
 
@@ -6339,10 +6340,8 @@ async function globalSearch(q) {
         // IT-Dokumentation mehr, sondern eine eigene Seite (app.js, renderVlansPage). Ein
         // `?tab=vlans` landete deshalb stillschweigend auf dem Vorgabereiter Netzwerk — der
         // Treffer war sichtbar, führte aber nirgendwohin.
-        link:
-          rt.urlSegment === "vlans"
-            ? `/kunden/${r.customer_id}/vlans`
-            : `/kunden/${r.customer_id}/it-doku?tab=${rt.urlSegment}`,
+        // Geräte führen direkt auf die Geräteseite (lib/search-links.js).
+        link: searchLinks.recordHitLink(rt.urlSegment, r.customer_id, r.id),
       })
     );
   }

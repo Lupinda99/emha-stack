@@ -8,6 +8,29 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Geändert (doku/customers, Nutzermeldung 2026-09-29)
+- **customers: Zuständig** bietet jetzt die aktiven Benutzer aus Authentik an (`GET /api/staff`,
+  über settings `GET /api/internal/users` mit dem Kundenstamm-Geheimnis — nur Kennung und Name
+  aktiver Konten). Vorher nur der Angemeldete und schon vergebene Namen. „Kunde anlegen" speichert
+  „Zuständig" jetzt auch (die Spalte fehlte im INSERT).
+- **customers: Kundenformular** als breiter Dialog mit Bereichen nebeneinander (Stammdaten,
+  Kontakt, Anschrift, Steuer/Abrechnung, Notizen) — zentral `.dialog-card.is-form` + `.field-groups`.
+- **Kundenakte**: „Ereignisse" steht bündig neben „Ansprechpartner" (`.stack` mit verborgenem
+  erstem Kind vererbt keinen Abstand mehr).
+- **doku Kunde › Geräte**: Hinweise (wartende Agenten, Neuanmeldungen, Inventar) als je eine
+  Zeile mit Aktion, Einzelheiten aufklappbar; Liste zweizeilig (Name ungekürzt), „Alle auswählen"
+  im Listenkopf; Agent als Datenblatt mit Aktionsleiste; Vorfall/Wartung in einer Zeile;
+  Gerätestatus zählt den Agenten (kein „Noch nie gemeldet" mehr neben „Kontakt vor 3 Tagen").
+- **doku Gerätegruppen** als Tabellen (Gruppen, Mitglieder), Vergleiche auf Deutsch.
+- **doku Scrollposition**: Gerätewechsel lädt nur die rechte Seite, Zurück stellt die Position
+  wieder her, Neuaufbau derselben Ansicht springt nicht mehr nach oben (`scroll-memory.js`).
+- **Suche**: Gerätetreffer führen direkt auf die Geräteseite (auch Strg+K), Schrankgeräte auf
+  ihre Zeile in Kunde › Geräte.
+- **Kopfleiste**: ein langer Pfad in der Marke überlappte bei 1280–1599 px die Bereiche; der Pfad
+  entfällt in dieser Stufe, darüber kürzt er mit „…".
+- doku: „Alle Geräte" ohne leere Spalten/Doppelspalte „Online", Compliance-Bericht ohne
+  umgebrochene Gerätenamen, Kopfpfad der RMM-Konfiguration je Bereich.
+
 ### Geändert
 - **Dashboard kompakter:** „Offene Probleme" zeigt je Bereich (App) nur noch die Anzahl
   Kritisch/Warnung/Info (Farbmarke am Rand, Zeichen + Wort), ein Klick öffnet den Dialog auf diesen

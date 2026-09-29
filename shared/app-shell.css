@@ -557,6 +557,23 @@
   }
   .app-header .shell-links { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 }
+/* Pfad in der Marke (doku: „Dokumentation / Musterbau GmbH / Geräte") ab 641px: der Platzplan
+   rechnet mit ≤185px für die Marke. Ein längerer Pfad schob sich bisher unter die Bereiche
+   („Wissen" und „Werkzeuge" übereinander, Nutzermeldung 2026-09-29). Jetzt schrumpft die Marke
+   zuerst: die Pfadsegmente nach dem App-Namen kürzen mit „…", Wortmarke und App-Name bleiben. */
+@media (min-width: 641px) {
+  .app-header .brand { flex: 0 10 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .app-header .brand > * { flex: 0 0 auto; }
+  .app-header .brand > a[data-brand="app"] ~ :not(.sep) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* Zwischensegmente (Kunde bei „… / Kunde / Geräte") geben zuerst nach, das letzte zuletzt. */
+  .app-header .brand > a[data-brand="app"] ~ :not(.sep):not(:last-child) { flex-shrink: 5; }
+}
+/* In der einzeiligen Stufe 1280–1599px ist neben Bereichen, Chip und Konto kein Platz für einen
+   Pfad: die Marke zeigt nur Wortmarke und App-Name (den Ort nennen Brotkrume und H1 der Ansicht
+   ohnehin). Darunter stehen die Bereiche in der zweiten Zeile, darüber reicht der Platz. */
+@media (min-width: 1280px) and (max-width: 1599px) {
+  .app-header .brand > a[data-brand="app"] ~ * { display: none; }
+}
 /* Suche als Zeichen unter 1600px; Name und Kürzel stehen in aria-label und title. */
 @media (max-width: 1599px) {
   .shell-search-label,

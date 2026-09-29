@@ -413,7 +413,7 @@ async function renderRmmReport(customerId) {
         <caption class="sr-only">Compliance je Gerät</caption>
         <thead><tr><th scope="col">Gerät</th><th scope="col">Gesamt</th>${r.criteria.map((c) => `<th scope="col">${escapeHtml(c.label)}</th>`).join("")}</tr></thead>
         <tbody>${r.devices.map((d) => `<tr>
-          <th scope="row" data-label="Gerät">${escapeHtml(d.hostname)}<div class="text-xs fw-normal muted">${escapeHtml([d.location, d.os].filter(Boolean).join(" · "))}</div></th>
+          <th scope="row" data-label="Gerät" class="report-device"><span class="nowrap">${escapeHtml(d.hostname)}</span><div class="text-xs fw-normal muted">${escapeHtml([d.location, d.os].filter(Boolean).join(" · "))}</div></th>
           <td data-label="Gesamt">${d.compliant ? rmmStatusBadge("ok", "konform") : rmmStatusBadge("danger", "nicht konform")}</td>
           ${r.criteria.map((c) => `<td data-label="${escapeHtml(c.label)}">${cell(d.checks[c.key])}</td>`).join("")}
         </tr>`).join("")}</tbody>

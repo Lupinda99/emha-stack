@@ -542,6 +542,10 @@ main.page-full { --page-max: var(--w-full); }
 /* Senkrechter Rhythmus. Ersetzt die hunderte einzelner margin-top-Angaben:
    Abstand gehört zwischen die Dinge, nicht an die Dinge. */
 .stack > * + * { margin-top: var(--stack-gap, var(--space-4)); }
+/* Ein verborgenes erstes Kind (Karte, die erst bei Daten erscheint) darf dem nächsten keinen
+   Abstand vererben — sonst steht die zweite Karte tiefer als die der Nachbarspalte
+   (Kundenakte: „Ereignisse" neben „Ansprechpartner", Nutzermeldung 2026-09-29). */
+.stack > [hidden]:first-child + * { margin-top: 0; }
 .stack-sm { --stack-gap: var(--space-2); }
 .stack-lg { --stack-gap: var(--space-6); }
 
@@ -1032,6 +1036,21 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
   font-weight: var(--fw-bold);
   color: var(--text);
 }
+
+/* Langes Formular im breiten Dialog (seit 2026-09-29): <div class="dialog-card is-form"> und darin
+   <div class="field-groups"> mit mehreren .field-group — die Gruppen stehen nebeneinander im
+   Raster, damit man kaum scrollt; .is-full spannt über die ganze Breite (Notizen). Unter ~800 px
+   stehen sie untereinander. */
+.dialog-card.is-form { max-width: min(1040px, 100%); }
+.field-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 0 var(--space-6);
+  align-items: start;
+}
+.field-groups > .field-group { display: grid; gap: var(--space-3); margin-bottom: var(--space-5); }
+.field-groups > .is-full { grid-column: 1 / -1; }
+.field-groups > .field-group:last-child { margin-bottom: 0; }
 
 /* Eingabefeld mit Knöpfen daneben (aufdecken, kopieren, erzeugen). */
 .input-with-actions { display: flex; align-items: center; gap: var(--space-1); }

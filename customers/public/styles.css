@@ -73,6 +73,9 @@
 .detail-layout aside .facts dt { flex-basis: 6.5rem; }
 .notes { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--space-1) 0 0; }
 
+/* Kundenformular: PLZ, Ort, Land in einer Zeile der Anschrift-Gruppe. */
+.address-row { --col-min: 110px; }
+
 .grid-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-5); align-items: start; }
 
 /* Werkzeug-Kacheln („Alle Werkzeuge"): je App eine Kachel, mindestens 280 px breit — vorher

@@ -160,6 +160,11 @@ function rmmAdminSetCustomerFilter(query) {
 function withRmmAdmin(key, rendering, query) {
   const out = withRmmTabs("konfiguration", rendering);
   rmmAdminActive = key;
+  // Pfad im Kopf je Bereich — nicht jede Seite setzt ihn selbst, sonst blieb der der vorigen
+  // stehen („Agent-Lebenszyklus" über der Skriptbibliothek). Tiefere Pfade (Skript, Job) setzen
+  // die Seiten nach dem Laden weiterhin selbst.
+  const section = RMM_ADMIN_SECTIONS().flatMap((g) => g.items).find((i) => i && i.key === key);
+  if (section && key !== "start") setHeaderPath(["RMM", "#/rmm"], section.label);
   rmmAdminSetCustomerFilter(query);
   if (!rmmAdminObserver) {
     rmmAdminObserver = new MutationObserver(ensureRmmAdmin);

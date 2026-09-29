@@ -42,6 +42,8 @@ function loadingTextHtml(label) {
 // api() throws on) lands on a real error state with a retry action instead of leaving the view
 // stuck on its loading skeleton forever with a silent unhandled rejection in the console.
 function dispatchRoute(result) {
+  // Scrollposition (scroll-memory.js): erst anwenden, wenn die Ansicht steht.
+  Promise.resolve(result).then(applyRouteScroll, applyRouteScroll);
   if (result && typeof result.catch === "function") {
     result.catch((err) => {
       console.error("View konnte nicht geladen werden", err);
@@ -808,7 +810,48 @@ window.opsAssistantAllowedActions = [
   { method: "POST", pattern: /^\/api\/agents\/\d+\/commands$/ },
 ];
 
+// --- Scrollposition (Nutzermeldung 2026-09-29) ---------------------------------------------------
+// Jeder Routenwechsel baut die Ansicht neu; im Ladezustand schrumpfte die Seite und der Browser
+// sprang nach oben. Regeln in scroll-memory.js (Zurück → gemerkte Position, dieselbe Ansicht →
+// Position halten, sonst oben). Die Position steht im Verlaufseintrag (history.state.dokuScroll),
+// damit Zurück/Vorwärts sie wiederfindet; der Browser selbst stellt nichts her (manual).
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+let lastRouteHash = null;
+let pendingRouteScroll = null;
+let scrollSaveTimer = null;
+window.addEventListener("scroll", () => {
+  if (scrollSaveTimer) return;
+  scrollSaveTimer = setTimeout(() => {
+    scrollSaveTimer = null;
+    if (pendingRouteScroll) return;   // während eine Ansicht lädt, zählt die alte Position nicht
+    try { history.replaceState({ ...(history.state || {}), dokuScroll: Math.round(window.scrollY) }, ""); } catch { /* Safari-Drossel */ }
+  }, 250);
+}, { passive: true });
+
+function planRouteScroll() {
+  // Eine Route ohne dispatchRoute (Umleitung, „Seite nicht gefunden") ließ die Sperre sonst stehen.
+  view.style.minHeight = "";
+  const M = window.dokuScrollMemory;
+  const next = window.location.hash;
+  const saved = history.state && typeof history.state.dokuScroll === "number" ? history.state.dokuScroll : null;
+  const plan = M ? M.scrollPlan({ prevHash: lastRouteHash, nextHash: next, savedY: saved, currentY: window.scrollY }) : { mode: "top", y: 0 };
+  lastRouteHash = next;
+  // „Oben" macht der Seitenwechsel von selbst — und darf Sprungziele einer Route (?abschnitt=)
+  // nicht überschreiben. Für „halten"/„zurück" bleibt die Seite beim Neuaufbau so hoch wie bisher,
+  // damit der Browser die Position nicht schon im Ladezustand kappt.
+  if (plan.mode === "top") { pendingRouteScroll = null; return; }
+  view.style.minHeight = `${Math.max(view.offsetHeight, plan.y + window.innerHeight)}px`;
+  pendingRouteScroll = plan;
+}
+function applyRouteScroll() {
+  const plan = pendingRouteScroll;
+  pendingRouteScroll = null;
+  view.style.minHeight = "";
+  if (plan) window.scrollTo(0, plan.y);
+}
+
 function route() {
+  planRouteScroll();
   // Eine offene Portauswahl im Schrank-Editor gehört an die jeweilige Seite — beim Verlassen
   // (auch per Zurück-Link, nicht nur Esc) verfällt sie, statt unsichtbar hängen zu bleiben.
   if (pendingPortId !== null) pendingPortId = null;
@@ -834,6 +877,12 @@ function route() {
 }
 
 function routeAfterCustomer(hash, parts, query, queryString) {
+  // Anderes Gerät in derselben Geräteliste: nur die rechte Seite neu (Liste, Filter und Seite
+  // bleiben stehen, Nutzermeldung 2026-09-29). Vor resetCustomerTabs — der Kundenkopf bleibt.
+  if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete" && parts[3] !== "bericht" && selectDeviceInPlace(parts[1], parts[3], query)) {
+    window.opsAssistantContext = { customerId: Number(parts[1]), customer: activeCentralCustomerId || undefined };
+    return;
+  }
   // Kundenrahmen (customer-tabs-ui.js) bei JEDER Route zurücksetzen (Fix-Runde 1, C1): sonst
   // bleibt der MutationObserver von withCustomerTabs aktiv und setzt den Kopf/Reiter eines
   // Kunden auf fremde Seiten (Kundenliste, RMM, Dokument-/Asset-Einzelseite, Schrank-Editor …).
@@ -7786,11 +7835,15 @@ if (window.stackRowMenu) {
 const DEVICE_ONLINE_MINUTES = 10;
 const DEVICE_STALE_HOURS = 24;
 
-function deviceStatus(device) {
-  if (!device.last_seen_at) {
+// agent (optional): ein verknüpfter Agent zählt als Lebenszeichen. Vorher stand im Kopf
+// „Noch nie gemeldet" neben „Agent 2.7.0, Kontakt vor 3 Tagen", weil nur der Collector-Zeitstempel
+// des Geräts galt (Nutzer-Screenshot 2026-09-29).
+function deviceStatus(device, agent) {
+  const times = [device.last_seen_at, agent && (agent.last_heartbeat_at || agent.last_seen_at)].filter(Boolean).map((t) => new Date(t).getTime()).filter((t) => !Number.isNaN(t));
+  if (!times.length) {
     return { key: "never", dot: "is-never", label: "Noch nie gemeldet" };
   }
-  const ageMs = Date.now() - new Date(device.last_seen_at).getTime();
+  const ageMs = Date.now() - Math.max(...times);
   const minutes = ageMs / 60000;
   if (minutes <= DEVICE_ONLINE_MINUTES) {
     return { key: "online", dot: "is-ok", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
@@ -7971,6 +8024,8 @@ async function renderDevicesView(customerId, deviceId, query) {
     racks: fileItems.filter((i) => i.source === "rack").map((i) => ({ id: Number(String(i.key).slice(1)), name: i.name, kind: i.kind, location: i.location, rackName: i.rackName || "" })),
     fileItems,
     extras: sameCustomer && deviceViewState.extras ? deviceViewState.extras : null,
+    // Filter aus der Adresse, mit denen diese Liste gezeichnet wurde (selectDeviceInPlace).
+    hashSegment: segment, hashQ: qFromHash,
   };
   setHeaderPath(customer.name, "Geräte");
   setShellCustomer(customer);
@@ -8012,15 +8067,19 @@ async function renderDevicesView(customerId, deviceId, query) {
       <button type="button" class="btn btn-ghost btn-sm" data-dev-bulk="clear">Auswahl aufheben</button>
     </div>
     <div id="dev-flow" hidden></div>
-    <div id="dev-hints" class="stack mb-3">${deviceHintsHtml(customerId, reenrollRes.items || [], uploadsRes ? uploadsRes.items : [])}</div>
+    <div id="dev-hints" class="stack stack-sm mb-4">${deviceHintsHtml(customerId, reenrollRes.items || [], uploadsRes ? uploadsRes.items : [])}</div>
 
     <div class="dev-split ${deviceId ? "has-selection" : ""}" id="dev-split">
       <aside class="dev-rail">
         <div class="dev-rail-head">
-          <label class="check"><input type="checkbox" id="dev-select-all"> <span class="sr-only">Alle sichtbaren Geräte auswählen</span></label>
           <input type="search" id="dev-search" class="dev-search" placeholder="Gerät suchen" aria-label="Gerät suchen"
                  value="${escapeHtml(deviceViewState.filter)}">
-          <span class="dev-rail-count" id="dev-count"></span>
+        </div>
+        <!-- Listenkopf (Nutzermeldung 2026-09-29): „Alle auswählen" steht in der Spalte der
+             Ankreuzfelder direkt über den Zeilen, daneben die Zahl — nicht mehr allein über der Suche. -->
+        <div class="dev-list-head">
+          <label class="check"><input type="checkbox" id="dev-select-all"> Alle auswählen</label>
+          <span class="dev-rail-count" id="dev-count" role="status"></span>
         </div>
         <ul class="dev-rail-list" id="dev-list"></ul>
         <button type="button" class="btn btn-ghost btn-sm dev-more hidden" id="dev-more">Weitere laden</button>
@@ -8074,6 +8133,11 @@ async function renderDevicesView(customerId, deviceId, query) {
     }, 250);
   });
 
+  await renderDeviceSelection(customerId, deviceId);
+}
+
+// Rechte Seite der Geräteansicht für die gewählte Zeile (Doku-Gerät, „nur Agent", Schrankgerät).
+async function renderDeviceSelection(customerId, deviceId) {
   const agentMatch = deviceId != null ? /^agent-(\d+)$/.exec(String(deviceId)) : null;
   const rackMatch = deviceId != null ? /^r(\d+)$/.exec(String(deviceId)) : null;
   if (deviceId == null) {
@@ -8089,6 +8153,38 @@ async function renderDevicesView(customerId, deviceId, query) {
   } else {
     await renderDeviceDetail(deviceId);
   }
+}
+
+// Schnellweg aus routeAfterCustomer: steht die Geräteliste desselben Kunden mit denselben Filtern
+// schon da, wird nur die Auswahl umgesetzt und die rechte Seite neu gezeichnet. false = voller Weg.
+function selectDeviceInPlace(customerId, selection, query) {
+  const split = document.getElementById("dev-split");
+  const list = document.getElementById("dev-list");
+  if (!split || split.hidden || !list || String(deviceViewState.customerId) !== String(customerId)) return false;
+  // Dieselbe Auswahl (Neuladen nach einer Aktion, route()) baut alles neu — Hinweise und Liste
+  // können sich geändert haben. Ebenso nach einer Änderung, die die Liste betrifft (Agent
+  // zugeordnet, Gerät angelegt, Schrankgerät verknüpft: deviceViewState.stale) und wenn die
+  // Zeile gar nicht in der Liste steht.
+  if (String(deviceViewState.selectedId) === String(selection) || deviceViewState.stale) return false;
+  const key = deviceRowKeyFor(selection);
+  if (![...list.querySelectorAll(".dev-item")].some((a) => a.dataset.rowKey === key)) return false;
+  const segment = DEVICE_SEGMENTS.some(([k]) => k === query.get("filter")) ? query.get("filter") : "";
+  if (segment !== (deviceViewState.hashSegment || "") || (query.get("q") || "").trim() !== (deviceViewState.hashQ || "")) return false;
+  // Kein Neuaufbau, also auch kein Halten/Wiederherstellen der Seitenposition nötig.
+  pendingRouteScroll = null;
+  view.style.minHeight = "";
+  if (query.get("tab")) { deviceTab = query.get("tab"); deviceTabFromLink = true; }
+  deviceViewState.selectedId = selection;
+  list.querySelectorAll(".dev-item").forEach((a) => a.setAttribute("aria-current", String(a.dataset.rowKey === key)));
+  split.classList.add("has-selection");
+  const detail = document.getElementById("dev-detail");
+  dispatchRoute(renderDeviceSelection(customerId, selection).then(() => {
+    // Stand die rechte Seite schon oberhalb des Fensters (weit nach unten gescrollt), kommt ihr
+    // Anfang ins Bild — aber nie der Seitenanfang.
+    const top = detail ? detail.getBoundingClientRect().top : 0;
+    if (top < 0) window.scrollBy(0, top - 16);
+  }));
+  return true;
 }
 
 // Knöpfe „Gerät erfassen", „Importieren", Ankreuzfelder und Sammelaktionen (Abschluss-Fixrunde 2).
@@ -8165,6 +8261,8 @@ function updateDeviceBulkBar() {
   const all = document.getElementById("dev-select-all");
   const boxes = [...document.querySelectorAll("#dev-list .dev-select")];
   if (all) {
+    // Ohne auswählbare Zeile (nur Agenten/Schrankgeräte sichtbar) gibt es nichts „alle" zu wählen.
+    all.closest("label").hidden = boxes.length === 0;
     all.checked = boxes.length > 0 && boxes.every((b) => b.checked);
     all.indeterminate = !all.checked && boxes.some((b) => b.checked);
   }
@@ -8174,6 +8272,26 @@ function updateDeviceBulkBar() {
 }
 
 // --- Hinweisleiste über Kunde › Geräte ---------------------------------------------------------
+// Eine Hinweiszeile: Zeichen + Anzahl als Wort (nie nur Farbe), kurze Namensliste, Hauptaktion
+// rechts; Einzelheiten optional in <details> darunter.
+const DEVICE_HINT_MARK = { warn: "!", danger: "!", info: "i" };
+function deviceHintLineHtml({ tone, title, body, action, more, moreLabel }) {
+  const cls = tone === "warn" ? " callout-warn" : tone === "danger" ? " callout-danger" : "";
+  return `<div class="callout dev-hint${cls}" role="status">
+    <div class="dev-hint-line">
+      <span class="dev-hint-text"><strong><span aria-hidden="true">${DEVICE_HINT_MARK[tone] || "i"}</span> ${escapeHtml(title)}:</strong> ${body}</span>
+      ${action ? `<span class="cluster dev-hint-actions">${action}</span>` : ""}
+    </div>
+    ${more ? `<details class="dev-hint-more"><summary>${escapeHtml(moreLabel || "Einzelheiten")}</summary>${more}</details>` : ""}
+  </div>`;
+}
+// Bis zu drei Namen, danach „und N weitere".
+function namesPreviewHtml(htmlNames) {
+  const shown = htmlNames.slice(0, 3).join(", ");
+  const rest = htmlNames.length - 3;
+  return rest > 0 ? `${shown} <span class="muted">und ${rest} weitere</span>` : shown;
+}
+
 function deviceHintsHtml(customerId, reenrollments, uploads) {
   const parts = [];
   // F2: Schrankgerät könnte zu einem Doku-Gerät gehören (dieselbe Ähnlichkeitsfunktion wie das
@@ -8183,34 +8301,65 @@ function deviceHintsHtml(customerId, reenrollments, uploads) {
   const generalItems = fileItems.filter((i) => i.source === "general");
   const withSuggestion = rackItems.filter((r) => suggestLinkCandidates(r.name, generalItems, 1).length > 0);
   if (withSuggestion.length) {
-    parts.push(`<div class="callout" role="status"><p><span aria-hidden="true">i</span> ${withSuggestion.length} Schrankgerät${withSuggestion.length === 1 ? "" : "e"}
+    parts.push(`<div class="callout dev-hint" role="status"><div class="dev-hint-line"><span class="dev-hint-text"><span aria-hidden="true">i</span> ${withSuggestion.length} Schrankgerät${withSuggestion.length === 1 ? "" : "e"}
       könnte${withSuggestion.length === 1 ? "" : "n"} zu ${withSuggestion.length === 1 ? "einem Gerät" : "Geräten"} der Liste gehören —
-      <a href="#/kunden/${customerId}/geraete/${escapeHtml(withSuggestion[0].key)}">prüfen und verknüpfen</a>.</p></div>`);
+      <a href="#/kunden/${customerId}/geraete/${escapeHtml(withSuggestion[0].key)}">prüfen und verknüpfen</a>.</span></div></div>`);
   }
   // I1: wartende Agenten freigeben — je Kunde nur hier (approveAgents, dieselbe Funktion wie
   // Konfiguration › Freigaben und Lebenszyklus kundenübergreifend).
   // Live-Check N1: unter „Ohne Agent" keine Freigabe-Leiste (device-list-merge.js pendingAgentsFor).
+  // Nutzermeldung 2026-09-29: die drei Hinweise standen als große Karten über der Geräteliste und
+  // schoben sie aus dem Bild. Jetzt je Art EINE Zeile mit Anzahl, Namen und der Hauptaktion; die
+  // Einzelzeilen (bei mehr als einem Eintrag) und die Erklärung stehen aufklappbar darunter.
   const pending = window.dokuDeviceListMerge.pendingAgentsFor(deviceViewState.agents, deviceViewState.segment);
   if (pending.length) {
     const mayApprove = can("rmm.agent.quarantine");
-    parts.push(`<section class="dash-card is-accent-edge">
-      <header class="dash-card-head"><h2>${pending.length} ${pending.length === 1 ? "Agent wartet" : "Agenten warten"} auf Freigabe</h2>
-        ${mayApprove && pending.length > 1 ? `<button type="button" class="btn btn-primary btn-sm" data-approve-all>Alle ${pending.length} freigeben …</button>` : ""}</header>
-      <p class="mt-0 mb-3 mx-0 text-sm measure muted">Sie melden schon, bekommen aber keine Befehle, keine Onboarding-Jobs und keine geheimen Parameter. Nur freigeben, was wirklich zu diesem Kunden gehört.</p>
-      <ul class="rel-list">${pending.map((a) => `<li class="gap-3 flex-wrap rel-item">
-        <a href="#/kunden/${customerId}/geraete/${a.general_device_id ? a.general_device_id : `agent-${a.id}`}"><strong>${escapeHtml(a.hostname || `Agent #${a.id}`)}</strong></a>
-        <span class="text-xs muted">${escapeHtml([a.location_name, a.ip_address, a.agent_version].filter(Boolean).join(" · "))}</span>
-        ${mayApprove ? `<button type="button" class="ml-auto btn btn-primary btn-sm" data-approve="${a.id}">Freigeben …</button>` : `<span class="ml-auto text-xs muted">Zum Freigeben fehlt das Recht.</span>`}
-      </li>`).join("")}</ul>
-    </section>`);
+    const link = (a) => `<a href="#/kunden/${customerId}/geraete/${a.general_device_id ? a.general_device_id : `agent-${a.id}`}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>`;
+    const one = pending.length === 1 ? pending[0] : null;
+    const action = !mayApprove ? `<span class="text-xs muted">Zum Freigeben fehlt das Recht.</span>`
+      : one ? `<button type="button" class="btn btn-primary btn-sm" data-approve="${one.id}">Freigeben …</button>`
+      : `<button type="button" class="btn btn-primary btn-sm" data-approve-all>Alle ${pending.length} freigeben …</button>`;
+    parts.push(deviceHintLineHtml({
+      tone: "warn",
+      title: `${pending.length} ${pending.length === 1 ? "Agent wartet" : "Agenten warten"} auf Freigabe`,
+      body: one ? `${link(one)} <span class="text-xs muted">${escapeHtml([one.location_name, one.ip_address, one.agent_version].filter(Boolean).join(" · "))}</span>` : namesPreviewHtml(pending.map(link)),
+      action,
+      more: `<p class="mt-0 mb-2 text-xs muted measure">Sie melden schon, bekommen aber keine Befehle, keine Onboarding-Jobs und keine geheimen Parameter. Nur freigeben, was wirklich zu diesem Kunden gehört.</p>
+        ${one ? "" : `<ul class="rel-list">${pending.map((a) => `<li class="gap-3 flex-wrap rel-item">
+          ${link(a)}
+          <span class="text-xs muted">${escapeHtml([a.location_name, a.ip_address, a.agent_version].filter(Boolean).join(" · "))}</span>
+          ${mayApprove ? `<button type="button" class="ml-auto btn btn-secondary btn-sm" data-approve="${a.id}">Freigeben …</button>` : ""}
+        </li>`).join("")}</ul>`}`,
+      moreLabel: one ? "Was heißt das?" : "Einzeln anzeigen",
+    }));
   }
-  if (reenrollments.length) parts.push(reenrollmentsSectionHtml(reenrollments));
+  if (reenrollments.length) {
+    const r1 = reenrollments.length === 1 ? reenrollments[0] : null;
+    const mayDecide = can("rmm.agent.link");
+    parts.push(deviceHintLineHtml({
+      tone: "danger",
+      title: `${reenrollments.length} ${reenrollments.length === 1 ? "Neuanmeldung wartet" : "Neuanmeldungen warten"} auf Freigabe`,
+      body: namesPreviewHtml(reenrollments.map((r) => `<strong>${escapeHtml(r.hostname)}</strong>`)),
+      action: r1 && mayDecide ? `<button type="button" class="btn btn-primary btn-sm reenroll-approve-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Freigeben</button>
+        <button type="button" class="btn btn-ghost btn-sm reenroll-reject-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Ablehnen</button>` : "",
+      // Die ausführliche Fassung (Erklärung, Fakten, Knöpfe je Eintrag) aufklappbar; bei genau
+      // einem Eintrag stehen die Knöpfe schon in der Zeile und fehlen darunter.
+      more: reenrollmentsSectionHtml(r1 ? [] : reenrollments) || `<p class="m-0 text-xs muted measure">Ein Rechner hat sich mit der Identität eines Agenten angemeldet, der sich noch meldet (Neuaufsetzen, Hardwaretausch). Bis zur Freigabe behält der bisherige Agent seinen Zugang. Nur freigeben, wenn der Rechner wirklich neu aufgesetzt oder ersetzt wurde.</p>`,
+      moreLabel: r1 ? "Was heißt das?" : "Einzeln anzeigen",
+    }));
+  }
   if (uploads && uploads.length) {
-    parts.push(`<section class="dash-card">
-      <header class="dash-card-head"><h2>${uploads.length} eingegangene${uploads.length === 1 ? "s Inventar wartet" : " Inventare warten"} auf Prüfung</h2></header>
-      <p class="mt-0 mb-3 mx-0 text-sm measure muted">Was ein Agent schickt, wartet hier — übernommen wird nichts von allein.</p>
-      <ul class="rel-list">${uploads.map((u) => uploadRowHtml(customerId, u)).join("")}</ul>
-    </section>`);
+    const u1 = uploads.length === 1 ? uploads[0] : null;
+    parts.push(deviceHintLineHtml({
+      tone: "info",
+      title: `${uploads.length} eingegangene${uploads.length === 1 ? "s Inventar wartet" : " Inventare warten"} auf Prüfung`,
+      body: u1 ? `<strong>${escapeHtml(u1.source_host)}</strong> <span class="text-xs muted">${window.stackFormat.dateTime(u1.received_at)}</span>`
+        : namesPreviewHtml(uploads.map((u) => `<strong>${escapeHtml(u.source_host)}</strong>`)),
+      action: u1 ? `<button type="button" class="btn btn-primary btn-sm upload-review-btn" data-id="${u1.id}">Prüfen</button>
+        <button type="button" class="btn btn-ghost btn-sm upload-discard-btn" data-id="${u1.id}" data-name="${escapeHtml(u1.source_host)}">Verwerfen</button>` : "",
+      more: u1 ? "" : `<p class="mt-0 mb-2 text-xs muted">Was ein Agent schickt, wartet hier — übernommen wird nichts von allein.</p><ul class="rel-list">${uploads.map((u) => uploadRowHtml(customerId, u)).join("")}</ul>`,
+      moreLabel: "Einzeln anzeigen",
+    }));
   }
   return parts.join("");
 }
@@ -8341,28 +8490,37 @@ function renderDeviceRail(selectedId) {
           const href = r.deviceId != null ? `#/kunden/${cid}/geraete/${r.deviceId}`
             : r.rackDeviceId != null ? `#/kunden/${cid}/geraete/r${r.rackDeviceId}`
             : `#/kunden/${cid}/geraete/agent-${r.agentId}`;
-          const st = r.deviceId != null ? deviceStatus(deviceViewState.items.find((d) => d.id === r.deviceId) || {})
+          const st = r.deviceId != null ? deviceStatus(deviceViewState.items.find((d) => d.id === r.deviceId) || {}, (deviceViewState.agents || []).find((a) => a.general_device_id === r.deviceId && a.status !== "revoked"))
             : r.rackDeviceId != null ? { dot: "is-never", label: "Schrankgerät ohne Doku-Datensatz" }
             : { dot: "is-never", label: "kein Doku-Gerät" };
           const ag = DEVICE_ROW_AGENT_STATE[r.agentState];
           const rackName = r.rackDeviceId != null ? ((deviceViewState.racks || []).find((x) => x.id === r.rackDeviceId) || {}).rackName : "";
           // In der Gruppe „Braucht Aufmerksamkeit" fehlt die Standort-Überschrift — der Standort
           // steht dann an der Zeile.
-          const suffix = (r.deviceId != null ? "" : r.rackDeviceId != null ? ` — nur Schrank${rackName ? ` (${escapeHtml(rackName)})` : ""}` : " — nur Agent")
-            + (urgentGroup && r.location ? ` · ${escapeHtml(r.location)}` : "");
+          // Nutzermeldung 2026-09-29: Zusätze stehen in der zweiten Zeile, damit der Name nicht zu
+          // „PC…" zusammenschrumpft.
+          const origin = r.deviceId != null ? "" : r.rackDeviceId != null ? `nur Schrank${rackName ? ` (${escapeHtml(rackName)})` : ""}` : "nur Agent";
+          const where = urgentGroup && r.location ? escapeHtml(r.location) : "";
           // Ankreuzfeld für Doku-Geräte (Sammelaktionen wirken auf general_devices) — für alle, denn
           // „Etiketten drucken" braucht kein Schreibrecht (Review M3); schreibende Aktionen der Leiste
           // stehen weiter hinter meState.canWrite.
           const pick = r.deviceId != null
             ? `<label class="check"><input type="checkbox" class="dev-select" data-id="${r.deviceId}"${deviceViewState.selected && deviceViewState.selected.has(r.deviceId) ? " checked" : ""}> <span class="sr-only">${escapeHtml(r.name)} auswählen</span></label>`
-            : "";
-          return `<li class="dev-row">${pick}<a class="dev-item" data-device-id="${r.deviceId != null ? r.deviceId : ""}" ${r.deviceId != null ? 'data-row-menu="doku-rmm-device"' : ""}
+            : `<span class="dev-pick-gap" aria-hidden="true"></span>`;
+          const meta = [
+            ag ? `<span class="dev-item-rmm"><span class="dot ${ag.dot}" aria-hidden="true"></span>${escapeHtml(ag.word)}</span>` : "",
+            r.type ? `<span class="dev-item-type">${escapeHtml(r.type)}</span>` : "",
+            origin ? `<span class="muted">${origin}</span>` : "",
+            where ? `<span class="muted">${where}</span>` : "",
+            deviceRowExtrasHtml(r),
+          ].filter(Boolean).join("");
+          return `<li class="dev-row">${pick}<a class="dev-item" data-row-key="${escapeHtml(r.key)}" data-device-id="${r.deviceId != null ? r.deviceId : ""}" ${r.deviceId != null ? 'data-row-menu="doku-rmm-device"' : ""}
                        href="${href}" aria-current="${selected}" title="${escapeHtml(st.label)}">
             <span class="dot ${st.dot}" aria-hidden="true"></span>
-            <span class="dev-item-name">${escapeHtml(r.name)}${suffix ? ` <span class="muted">${suffix}</span>` : ""}</span>
-            ${ag ? `<span class="dev-item-rmm"><span class="dot ${ag.dot}" aria-hidden="true"></span> ${escapeHtml(ag.word)}</span>` : ""}
-            ${r.type ? `<span class="dev-item-type">${escapeHtml(r.type)}</span>` : ""}
-            ${deviceRowExtrasHtml(r)}
+            <span class="dev-item-body">
+              <span class="dev-item-name">${escapeHtml(r.name)}</span>
+              ${meta ? `<span class="dev-item-meta">${meta}</span>` : ""}
+            </span>
           </a></li>`;
         })
         .join("");
@@ -8386,13 +8544,12 @@ function renderDeviceRail(selectedId) {
 // Freigeben in der Hinweisleiste darüber.
 function deviceAgentBlockHtml(customerId, agents) {
   if (!agents.length) return "";
-  return `<section class="dash-card mb-3" data-agent-block>
-    <header class="dash-card-head"><h2>Agent</h2></header>
-    <div class="table-wrap"><table class="data-table">
-      <caption class="sr-only">Agent dieses Geräts</caption>
-      <thead><tr><th>Rechner</th><th>Gerät</th><th>Standort</th><th>Version</th><th>Zustand</th><th><span class="sr-only">Aktionen</span></th></tr></thead>
-      <tbody>${agents.map((a) => agentRowHtml(customerId, a)).join("")}</tbody>
-    </table></div>
+  // Nutzermeldung 2026-09-29: vorher eine sechsspaltige Tabelle im schmalen Detailbereich — Namen,
+  // Standort und Zustand brachen Wort für Wort um, sieben Knöpfe stapelten sich in der letzten
+  // Spalte. Jetzt je Agent ein Datenblatt (.facts-grid) und die Aktionen als Leiste darunter.
+  return `<section class="dash-card" data-agent-block>
+    <header class="dash-card-head"><h2>${agents.length === 1 ? "Agent" : `Agenten (${agents.length})`}</h2></header>
+    ${agents.map((a) => agentPanelHtml(customerId, a)).join("")}
   </section>`;
 }
 function mountDeviceAgentBlock(el, customerId, agents) {
@@ -8413,7 +8570,7 @@ async function renderUnlinkedAgentDetail(customerId, agentId) {
     return;
   }
   target.innerHTML = `
-    <div class="dev-head"><h1 class="dev-title">${escapeHtml(agent.hostname)}</h1><p class="muted">Meldet sich, ist aber keinem Doku-Gerät zugeordnet.</p></div>
+    <div class="dev-head"><div><h1 class="dev-title">${escapeHtml(agent.hostname)}</h1><p class="dev-meta m-0">Meldet sich, ist aber keinem Doku-Gerät zugeordnet.</p></div></div>
     <ul class="rel-list mb-3">${unlinkedAgentRowHtml(agent, deviceViewState.items || [])}</ul>
     <div id="dev-agent-block"></div>
     <section class="dash-card mb-3" id="dev-agent-user" hidden><header class="dash-card-head"><h2>Benutzer und Neustart</h2></header><div data-user-tool></div></section>
@@ -8434,7 +8591,7 @@ async function renderUnlinkedAgentDetail(customerId, agentId) {
       if (!linkDeviceId) { select?.focus(); return; }
       btn.disabled = true;
       try {
-        if (await linkAgentToDevice(id, linkDeviceId)) window.location.hash = `/kunden/${customerId}/geraete/${linkDeviceId}`;
+        if (await linkAgentToDevice(id, linkDeviceId)) { deviceViewState.stale = true; window.location.hash = `/kunden/${customerId}/geraete/${linkDeviceId}`; }
         else btn.disabled = false;
       } catch (err) {
         btn.disabled = false;
@@ -8448,6 +8605,7 @@ async function renderUnlinkedAgentDetail(customerId, agentId) {
       btn.disabled = true;
       try {
         const created = await api(`/api/agents/${btn.dataset.agentId}/create-device`, { method: "POST" });
+        deviceViewState.stale = true;
         window.location.hash = `/kunden/${customerId}/geraete/${created.id}`;
       } catch (err) {
         btn.disabled = false;
@@ -8515,7 +8673,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
     throw err;
   }
   const { device } = data;
-  const st = deviceStatus(device);
+  const st = deviceStatus(device, data.agent);
   const customerId = deviceViewState.customerId || device.customer_id;
   const deviceKey = `g${device.id}`;
   const ip = (device.ip_adresse || "").trim();
@@ -8567,13 +8725,17 @@ async function renderDeviceDetail(deviceId, keepTab) {
           ip ? { label: `In ${window.stack.appName("lookup")} prüfen`, href: moduleUrlDF("lookup", "", {}) } : null,
           ip ? { label: `In ${window.stack.appName("status")} überwachen`, action: "monitor" } : null,
           { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${deviceKey}` },
-        ])}
+        ], { small: true })}
       </div>
     </div>
 
+    <!-- Vorfall und Wartung (Knöpfe bzw. Hinweis) in EINER Zeile unter dem Kopf; ein offener
+         Vorfall / eine laufende Wartung nimmt als Hinweis die ganze Breite ein. -->
+    <div class="dev-ops">
+      <div id="device-file-incident"></div>
+      <div id="device-file-maint"></div>
+    </div>
     <div id="dev-agent-block"></div>
-    <div id="device-file-incident" class="mb-3 stack"></div>
-    <div id="device-file-maint" class="mb-3 stack"></div>
 
     <div class="tabs" role="tablist" aria-label="Geräteansicht">
       ${tabs
@@ -8763,7 +8925,7 @@ function deviceUeberblickHtml({ device, agent, metrics, relations, audit, sugges
       <ul class="alert-list">${alerts.map((a) => alertRowHtml({ ...a, customer_id: device.customer_id, general_device_id: device.id, device_name: device.name }, { showCustomer: false, showDevice: false })).join("")}</ul></section>` : ""}
     ${suggestionsPanelHtml(suggestions)}
     <div class="ov-grid">
-      <div class="ov-col">${resourcesHtml(device, metrics, customerId)}</div>
+      <div class="ov-col">${resourcesHtml(device, metrics, customerId, agent)}</div>
 
       <section class="dash-card ov-facts">
         <header class="dash-card-head"><h2>Informationen zum Gerät</h2></header>
@@ -8818,8 +8980,10 @@ function deviceUeberblickHtml({ device, agent, metrics, relations, audit, sugges
 
 // Die Bausteine links. Jeder beantwortet eine Frage, und zwar dieselbe Frage, die man auch bei
 // einem Anruf "der Rechner ist langsam" als erstes stellt.
-function resourcesHtml(device, metrics, customerId) {
-  if (!device.last_seen_at) {
+function resourcesHtml(device, metrics, customerId, agent) {
+  // Ohne Agent und ohne jede Meldung: der Weg zum Agenten. Mit Agent, aber ohne Messwerte: kein
+  // „Agent installieren" (er ist ja da), sondern der Hinweis, dass noch keine Werte kamen.
+  if (!metrics && !device.last_seen_at && !agent) {
     return `<div class="dev-empty ov-empty">
       <p><strong>Meldet sich noch nicht.</strong>
          Sobald der Collector darauf läuft, stehen hier Auslastung, Laufzeit und
@@ -9657,10 +9821,26 @@ function rmmLageCustomersHtml(o) {
 // Checks (#/rmm/checks): rmm-checks-ui.js (Formular statt JSON, Tiefe-Runde R5).
 
 // --- Gruppen ----------------------------------------------------------------------------------
+// Vergleiche auf Deutsch (der Server kennt die englischen Schlüssel, device-groups.js OPERATORS).
+const GROUP_OPERATOR_LABELS = {
+  equals: "ist gleich", not_equals: "ist nicht", contains: "enthält", less_than: "kleiner als",
+  greater_than: "größer als", is_empty: "ist leer", older_than_minutes: "älter als (Minuten)",
+};
+// Eine Regel als lesbarer Satz für die Tabelle: „Gerätetyp ist gleich Server und …".
+function groupRulesText(rules, fields) {
+  const all = (rules && rules.all) || [];
+  if (!all.length) return "—";
+  return all.map((r) => {
+    const f = (fields && fields[r.field] && fields[r.field].label) || r.field;
+    const op = GROUP_OPERATOR_LABELS[r.operator] || r.operator;
+    const v = r.value === true || r.value === "true" ? "ja" : r.value === false || r.value === "false" ? "nein" : r.value === undefined ? "" : String(r.value);
+    return r.operator === "is_empty" ? `${f} ${op}` : `${f} ${op} ${v}`;
+  }).join(" und ");
+}
 function ruleRowHtml(fields, operators, rule = {}) {
   return `<div class="rule-row cluster">
     <select class="rule-field" aria-label="Feld">${Object.entries(fields).map(([k, f]) => `<option value="${k}" ${rule.field === k ? "selected" : ""}>${escapeHtml(f.label)}</option>`).join("")}</select>
-    <select class="rule-op" aria-label="Operator">${operators.map((o) => `<option value="${o}" ${rule.operator === o ? "selected" : ""}>${o.replace(/_/g, " ")}</option>`).join("")}</select>
+    <select class="rule-op" aria-label="Vergleich">${operators.map((o) => `<option value="${o}" ${rule.operator === o ? "selected" : ""}>${escapeHtml(GROUP_OPERATOR_LABELS[o] || o.replace(/_/g, " "))}</option>`).join("")}</select>
     <input class="rule-value" aria-label="Wert" value="${escapeHtml(rule.value === undefined ? "" : String(rule.value))}" placeholder="Wert">
     <button type="button" class="btn btn-ghost btn-sm rule-del" aria-label="Regel entfernen">×</button>
   </div>`;
@@ -9682,35 +9862,58 @@ async function renderRmmGroups(groupId) {
   const editable = can("rmm.checks.edit");
   const selected = groupId ? items.find((g) => String(g.id) === String(groupId)) : null;
   const members = selected ? await api(`/api/rmm/groups/${selected.id}/devices?limit=200`) : null;
+  // Nutzermeldung 2026-09-29: Gruppen und Mitglieder standen als gequetschte Namenslisten in
+  // zwei schmalen Karten, das Formular ohne Feldraster. Jetzt Tabellen (.data-table, Zeile öffnet
+  // die Gruppe, ⋯ = Zeilenmenü) und die zentralen Formularfelder (.field, .field-row).
+  const groupRows = items.map((g) => `<tr data-row-menu="">
+      <td data-card="title" class="nowrap"><a class="row-link" href="#/rmm/gruppen/${g.id}"${selected && selected.id === g.id ? ' aria-current="true"' : ""}>${escapeHtml(g.name)}</a></td>
+      <td data-card="meta" class="nowrap">${escapeHtml(g.customer_name || "alle Kunden")}</td>
+      <td data-card="meta" class="group-rule">${escapeHtml(groupRulesText(g.rules, fields))}</td>
+      <td class="row-menu-cell">${editable && window.stackRowMenu ? `${window.stackRowMenu.buttonHtml(`Aktionen für ${g.name}`)}<span data-row-actions hidden><button type="button" class="btn btn-danger btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}">Löschen</button></span>` : ""}</td>
+    </tr>`).join("");
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Dynamische Gruppen</h1></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Dynamische Gruppen</h1>
+        <p class="measure muted">Eine Gruppe ist eine gespeicherte Regel über Inventar-, Messwert- und Agentenfelder.
+          Sie wird bei jeder Abfrage neu ausgewertet — ein Gerät gehört dazu, sobald es die Regel erfüllt.</p></div>
     </div>
-    <p class="measure muted">Eine Gruppe ist eine gespeicherte Regel über Inventar-, Messwert- und Agentenfelder.
-      Sie wird bei jeder Abfrage neu ausgewertet — ein Gerät gehört dazu, sobald es die Regel erfüllt.</p>
-    <div class="ov-grid">
+    <div class="stack">
       <section class="dash-card">
-        <header class="dash-card-head"><h2>Gruppen</h2></header>
-        ${items.length ? `<ul class="rel-list">${items.map((g) => `<li class="rel-item" data-row-menu="" data-customer-id="${g.customer_id || ""}"><a class="row-link" href="#/rmm/gruppen/${g.id}" ${selected && selected.id === g.id ? 'aria-current="true"' : ""}>${escapeHtml(g.name)}</a>
-          <span class="muted">${escapeHtml(g.customer_name || "alle Kunden")}</span>
-          ${editable ? `<span class="ml-auto">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${g.name}`) : ""}<span data-row-actions hidden><button type="button" class="btn btn-danger btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}">Löschen</button></span></span>` : ""}</li>`).join("")}</ul>` : `<p class="m-0 muted">Noch keine Gruppe.</p>`}
+        <header class="dash-card-head"><h2>Gruppen</h2><span class="muted">${items.length}</span></header>
+        ${items.length ? `<div class="table-wrap"><table class="data-table">
+          <caption class="sr-only">Gerätegruppen</caption>
+          <thead><tr><th scope="col">Name</th><th scope="col">Gilt für</th><th scope="col">Regel</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+          <tbody>${groupRows}</tbody>
+        </table></div>` : `<p class="m-0 muted">Noch keine Gruppe.</p>`}
       </section>
       <section class="dash-card">
-        <header class="dash-card-head"><h2>${selected ? escapeHtml(selected.name) : "Neue Gruppe"}</h2>${selected ? `<span class="muted">${members.total} Geräte</span>` : ""}</header>
-        ${editable ? `<form id="group-form" class="form-grid">
-          <div class="form-field"><label for="g-name">Name</label><input id="g-name" name="name" required maxlength="120" value="${selected ? escapeHtml(selected.name) : ""}"></div>
-          <div class="form-field"><label for="g-cust">Gilt für</label><select id="g-cust" name="customer_id"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}" ${selected && selected.customer_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
-          <div class="form-field"><span class="label">Regeln (alle müssen zutreffen)</span>
+        <header class="dash-card-head"><h2>${selected ? escapeHtml(selected.name) : "Neue Gruppe"}</h2>${selected ? `<span class="muted">${members.total} ${members.total === 1 ? "Gerät" : "Geräte"}</span>` : ""}</header>
+        ${editable ? `<form id="group-form" class="stack">
+          <div class="field-row">
+            <div class="field"><label for="g-name">Name</label><input id="g-name" name="name" required maxlength="120" value="${selected ? escapeHtml(selected.name) : ""}"></div>
+            <div class="field"><label for="g-cust">Gilt für</label><select id="g-cust" name="customer_id" data-search><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}" ${selected && selected.customer_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
+          </div>
+          <fieldset class="field-group">
+            <legend>Regeln (alle müssen zutreffen)</legend>
             <div id="rules">${((selected && selected.rules && selected.rules.all) || [{}]).map((r) => ruleRowHtml(fields, operators, r)).join("")}</div>
-            <button type="button" class="btn btn-ghost btn-sm" id="rule-add">+ Regel</button></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="rule-add">+ Regel</button>
+          </fieldset>
           <div class="cluster">
-            <button type="button" class="btn btn-ghost" id="group-preview">Vorschau</button>
+            <button type="button" class="btn btn-secondary" id="group-preview">Vorschau</button>
             <button type="submit" class="btn btn-primary">${selected ? "Speichern" : "Gruppe anlegen"}</button>
             ${selected ? `<a class="btn btn-ghost" href="#/rmm/gruppen">Neue Gruppe</a>` : ""}
           </div>
-          <p class="m-0 muted" id="group-preview-out"></p>
-        </form>` : selected ? `<pre class="text-xs mono">${escapeHtml(JSON.stringify(selected.rules, null, 2))}</pre>` : ""}
-        ${selected ? `<div class="dash-subsection"><h3>Mitglieder</h3>${members.items.length ? `<ul class="rel-list">${members.items.map((d) => `<li class="rel-item"><a href="#/kunden/${d.customer_id}/geraete/${d.id}">${escapeHtml(d.name)}</a><span class="muted">${escapeHtml(d.customer_name)} · ${escapeHtml(d.os || "")}</span></li>`).join("")}</ul>` : `<p class="muted">Kein Gerät erfüllt die Regel.</p>`}</div>` : ""}
+          <p class="m-0 muted" id="group-preview-out" role="status"></p>
+        </form>` : selected ? `<p class="m-0">${escapeHtml(groupRulesText(selected.rules, fields))}</p>` : ""}
+        ${selected ? `<div class="dash-subsection"><h3>Mitglieder</h3>${members.items.length ? `<div class="table-wrap"><table class="data-table">
+          <caption class="sr-only">Geräte in der Gruppe ${escapeHtml(selected.name)}</caption>
+          <thead><tr><th scope="col">Gerät</th><th scope="col">Kunde</th><th scope="col">Betriebssystem</th></tr></thead>
+          <tbody>${members.items.map((d) => `<tr>
+            <td data-card="title"><a class="row-link" href="#/kunden/${d.customer_id}/geraete/${d.id}">${escapeHtml(d.name)}</a></td>
+            <td data-card="meta">${escapeHtml(d.customer_name || "")}</td>
+            <td data-card="meta">${d.os ? escapeHtml(d.os) : '<span class="muted">—</span>'}</td>
+          </tr>`).join("")}</tbody>
+        </table></div>${members.total > members.items.length ? `<p class="text-xs muted">Die ersten ${members.items.length} von ${members.total} Geräten.</p>` : ""}` : `<p class="muted">Kein Gerät erfüllt die Regel.</p>`}</div>` : ""}
       </section>
     </div>`;
   const form = document.getElementById("group-form");
@@ -9985,23 +10188,20 @@ function commandHistoryHtml(items, types, features) {
     .join("")}</ul>`;
 }
 
-function agentRowHtml(customerId, agent) {
+function agentPanelHtml(customerId, agent) {
   const st = agentContact(agent);
   const revoked = agent.status === "revoked";
-  return `<tr${revoked ? ' class="agent-revoked"' : ""} data-agent-row="${agent.id}">
-    <td>${escapeHtml(agent.hostname)}${agent.service_mode ? ` <span class="muted" title="Läuft als Dienst (Agent 2.0)">Dienst</span>` : ""}</td>
-    <td>${
-      agent.general_device_id
-        ? `<a href="#/kunden/${customerId}/geraete/${agent.general_device_id}">${escapeHtml(agent.device_name)}</a>`
-        : agent.status === "revoked" || agent.status === "disabled" ? `<span class="muted">nicht zugeordnet</span>` : `<a href="#/kunden/${customerId}/geraete/agent-${agent.id}">nicht zugeordnet — zuordnen</a>`
-    }</td>
-    <td>${escapeHtml(agent.location_name || "—")}</td>
-    <td>${versionBadgeHtml(agent)}</td>
-    <td><span class="dot ${st.dot}" aria-hidden="true"></span> ${escapeHtml(st.label)}${
-      agent.heartbeat_state === "pending_reboot" ? ` <span class="muted">· Neustart ausstehend</span>` : ""}</td>
-    <td class="text-right">${agentActionsHtml(agent)}</td>
-  </tr>
-  <tr class="agent-history-row hidden" data-history-for="${agent.id}"><td colspan="6"></td></tr>`;
+  return `<div class="agent-panel${revoked ? " agent-revoked" : ""}" data-agent-row="${agent.id}">
+    <dl class="facts-grid agent-facts">
+      <div><dt>Rechner</dt><dd>${escapeHtml(agent.hostname)}${agent.service_mode ? ` <span class="muted" title="Läuft als Dienst (Agent 2.0)">· Dienst</span>` : ""}</dd></div>
+      <div><dt>Standort</dt><dd>${escapeHtml(agent.location_name || "—")}</dd></div>
+      <div><dt>Version</dt><dd>${versionBadgeHtml(agent)}</dd></div>
+      <div><dt>Zustand</dt><dd><span class="dev-status"><span class="dot ${st.dot}" aria-hidden="true"></span>${escapeHtml(st.label)}</span>${
+        agent.heartbeat_state === "pending_reboot" ? ` <span class="muted">· Neustart ausstehend</span>` : ""}</dd></div>
+    </dl>
+    ${agentActionsHtml(agent)}
+    <div class="agent-history-row hidden" data-history-for="${agent.id}"><div></div></div>
+  </div>`;
 }
 
 function uploadRowHtml(customerId, upload) {

@@ -161,6 +161,13 @@ function createApp(options = {}) {
     // Rollen/Rechte (client/stack-perms.js): customers hat bewusst nicht das breite interne
     // Geheimnis und fragt mit dem Kundenstamm-Geheimnis — nur lesend und nur dieser eine Pfad.
     if (req.method === "GET" && p === "/api/internal/permissions" && (matches(customersSecretOf()) || matches(permsReadSecretOf()))) return next();
+    // Zuständigen-Auswahl im Kundenstamm (customers/lib/staff-directory.js): dieselbe Stufe, nur
+    // lesend und nur die Nutzerliste — die Route gibt dann nur Kennung und Namen aktiver Konten
+    // heraus (keine Mail, keine UID), siehe req.staffOnly unten.
+    if (req.method === "GET" && p === "/api/internal/users" && matches(customersSecretOf())) {
+      req.staffOnly = true;
+      return next();
+    }
     // Review 2026-09-24, Befund 3: das Kundenportal öffnet mit PORTAL_API_SECRET ausschließlich
     // diese zwei Pfade -- nie den allgemeinen internen Bereich (Mailversand, Benachrichtigungen,
     // Benutzer & Rechte). Dasselbe Firmenlogo wie oben (nur lesend), plus der eine enge
@@ -268,6 +275,7 @@ function createApp(options = {}) {
       const dir = options.usersDirectory || require("./lib/authentik").getDirectory();
       const users = await dir.listUsers({ includeInternal: false });
       res.set("Cache-Control", "no-store");
+      if (req.staffOnly) return res.json({ users: users.filter((u) => u.active).map((u) => ({ username: u.username, name: u.name || "" })) });
       res.json({ users: users.map((u) => ({ uid: u.uid || "", username: u.username, name: u.name || "", email: u.email || "", active: Boolean(u.active) })) });
     } catch (err) {
       const code = err && err.code === "nicht-eingerichtet" ? 503 : 502;
