@@ -1,6 +1,7 @@
 // Zugangsdaten der Eingangs-Postfächer (IMAP-/SMTP-Passwort) liegen nur verschlüsselt in der
-// Datenbank: AES-256-GCM, Schlüssel per HKDF aus TICKETS_MAILBOX_KEY (empfohlen) oder, wenn der
-// nicht gesetzt ist, aus INTERNAL_SECRET des Dienstes. Der Feldname geht als zusätzlich
+// Datenbank: AES-256-GCM, Schlüssel per HKDF aus TICKETS_MAILBOX_KEY. Es gibt bewusst keinen
+// Ersatzschlüssel: ohne ihn lassen sich keine Passwörter speichern, damit nie welche unter einem
+// Schlüssel landen, der später wechselt. Der Feldname geht als zusätzlich
 // authentifizierte Angabe (AAD) mit ein — ein Wert lässt sich nicht in ein anderes Feld kopieren.
 // Ein Wert, der sich nicht öffnen lässt (Schlüssel gewechselt, Datenbank verändert), gilt als
 // „nicht gesetzt" (null) und wirft nie: das Postfach meldet dann „Passwort fehlt", statt den Dienst
@@ -10,7 +11,7 @@ const crypto = require("crypto");
 const PREFIX = "v1:";
 
 function keyMaterial() {
-  return process.env.TICKETS_MAILBOX_KEY || process.env.INTERNAL_SECRET || "";
+  return process.env.TICKETS_MAILBOX_KEY || "";
 }
 
 function ready() {

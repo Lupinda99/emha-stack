@@ -11,6 +11,7 @@
 const fs = require("fs");
 const nodemailer = require("nodemailer");
 const stackMail = require("./stack-mail");
+const ssrf = require("./ssrf-guard");
 
 const CENTRAL_STATUS_INTERVAL_MS = 60 * 1000;
 // Summe der Anhänge, die zum zentralen Konnektor gehen dürfen (Vertrag 5.2).
@@ -185,7 +186,9 @@ function toCentralMessage(message) {
 async function sendMail(message, context, { mailbox = null } = {}) {
   if (mailbox && mailbox.smtp) {
     try {
-      const transporter = transportFactory(mailbox.smtp);
+      // Ziel festnageln wie beim Abruf (lib/mailboxes.js pinSmtpConfig): keine internen Adressen.
+      const ip = await ssrf.resolveTarget(mailbox.smtp.host);
+      const transporter = transportFactory({ ...mailbox.smtp, host: ip, tls: { servername: mailbox.smtp.host } });
       const info = await transporter.sendMail({ from: { name: mailbox.name || "", address: mailbox.address }, ...message });
       return info || {};
     } catch (err) {

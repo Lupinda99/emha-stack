@@ -60,7 +60,7 @@ function mailboxesSectionHtml(d) {
   return `<section class="card admin-sec" data-sec="postfaecher">
     <div class="card-head"><h2>Postfächer</h2><span class="muted">${d.mailboxes.length}</span></div>
     <p class="muted">Jedes Postfach hat eine eigene Adresse, eine Zielgruppe und Vorgaben für Kategorie und Priorität. Mails, die an diese Adresse gehen, landen mit diesen Vorgaben im Service Desk; die Antwort geht von diesem Postfach raus. Abruf alle ${d.pollSeconds} Sekunden, nur ungelesene Nachrichten, nie gelöscht. ${escapeHtml(central)}</p>
-    ${d.secretsReady ? "" : '<p class="callout callout-warn">! Passwörter lassen sich nicht speichern: im Dienst ist weder TICKETS_MAILBOX_KEY noch INTERNAL_SECRET gesetzt.</p>'}
+    ${d.secretsReady ? "" : '<p class="callout callout-warn">! Schlüssel fehlt: Passwörter lassen sich nicht speichern. Bitte den Administrator, TICKETS_MAILBOX_KEY im Dienst zu setzen.</p>'}
     ${d.mailboxes.length === 0
       ? `<div class="empty-state"><h3>Noch kein eigenes Postfach</h3><p>Ohne Postfach läuft der Eingang wie bisher über das Konto in der Umgebung bzw. den zentralen Konnektor. Ein Postfach anzulegen lohnt sich, sobald Mails an mehrere Adressen (support@, rechnung@ …) in verschiedene Gruppen sortiert werden sollen.</p><button type="button" class="btn btn-primary mb-new">${PLUS_ICON} Postfach anlegen</button></div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Postfächer</caption>

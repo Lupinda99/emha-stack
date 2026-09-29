@@ -14,11 +14,17 @@ process.env.TICKETS_SMTP_HOST = "smtp.example";
 process.env.TICKETS_SMTP_PORT = "587";
 process.env.TICKETS_SMTP_FROM = "service@example";
 process.env.TICKETS_INBOUND_SECRET = "eingang-geheim";
-for (const k of ["TICKETS_IMAP_HOST", "TICKETS_IMAP_USER", "TICKETS_IMAP_PASS", "CUSTOMERS_INTERNAL_SECRET", "TICKETS_MAILBOX_KEY", "SETTINGS_INTERNAL_SECRET"]) delete process.env[k];
+for (const k of ["TICKETS_IMAP_HOST", "TICKETS_IMAP_USER", "TICKETS_IMAP_PASS", "CUSTOMERS_INTERNAL_SECRET", "SETTINGS_INTERNAL_SECRET"]) delete process.env[k];
+const MAILBOX_KEY = "test-postfach-schluessel";
+process.env.TICKETS_MAILBOX_KEY = MAILBOX_KEY;
 
 const { createApp } = require("../server");
 const mail = require("../lib/mail");
 const MB = require("../lib/mailboxes");
+const ssrf = require("../lib/ssrf-guard");
+// Namensauflösung ersetzt: *.beispiel-it.example ist öffentlich, die übrigen Namen zeigen nach innen.
+const INTERNAL_NAMES = { "localtest.me": ["127.0.0.1"], "intern.example": ["172.18.0.5"], "zehn.example": ["10.1.2.3"], "heim.example": ["192.168.1.9"], "v6.example": ["::1"], "ula.example": ["fd00::5"], "mapped.example": ["::ffff:10.0.0.1"], "gemischt.example": ["203.0.113.10", "10.0.0.7"] };
+ssrf.setResolverForTests(async (h) => (h.endsWith(".beispiel-it.example") ? ["203.0.113.10"] : INTERNAL_NAMES[h] || []));
 const secrets = require("../lib/mailbox-secrets");
 const { getDb } = require("../lib/db");
 
@@ -29,7 +35,7 @@ mail.setTransportFactory((cfg) => {
   transports.push(cfg);
   return {
     sendMail: async (message) => { sent.push(message); return { messageId: `<gesendet-${++sentSeq}@example>` }; },
-    verify: async () => { if (cfg.host === "smtp.kaputt.example") throw Object.assign(new Error("Invalid login: 535 Authentication failed"), { code: "EAUTH" }); return true; },
+    verify: async () => { if ((cfg.tls && cfg.tls.servername === "smtp.kaputt.beispiel-it.example")) throw Object.assign(new Error("Invalid login: 535 Authentication failed"), { code: "EAUTH" }); return true; },
   };
 });
 
@@ -102,7 +108,7 @@ test("Zugangsdaten: verschlüsselt, an das Feld gebunden, unlesbar = nicht geset
   assert.equal(secrets.open(null, "imap"), null);
   process.env.TICKETS_MAILBOX_KEY = "anderer-schluessel";
   assert.equal(secrets.open(enc, "imap"), null); // Schlüssel gewechselt
-  delete process.env.TICKETS_MAILBOX_KEY;
+  process.env.TICKETS_MAILBOX_KEY = MAILBOX_KEY;
 });
 
 // --- Verwaltung: Postfächer ----------------------------------------------------------------------
@@ -434,7 +440,8 @@ test("Bestätigungsmails tragen Auto-Submitted und gehen vom Postfach raus, wenn
   assert.equal(msg.headers["Auto-Submitted"], "auto-generated");
   assert.equal(msg.headers["X-Auto-Response-Suppress"], "All");
   assert.match(msg.text, /-- \nBuchhaltung · Beispiel IT$/); // Signatur des Postfachs, nicht die allgemeine
-  assert.equal(transports[0].host, "smtp.beispiel-it.example");
+  assert.equal(transports[0].host, "203.0.113.10"); // geprüfte IP, Name nur als TLS-Servername
+  assert.equal(transports[0].tls.servername, "smtp.beispiel-it.example");
   assert.equal(transports[0].auth.pass, "pw-smtp");
   // und die gesendete Mail ist als „aus" protokolliert (Absender = Postfach)
   const logged = db.prepare("SELECT from_email FROM mail_messages WHERE ticket_id = ? AND direction = 'out'").get(r.ticketId);
@@ -512,7 +519,8 @@ test("Abruf je Postfach: Mail wird Ticket dieses Postfachs, als gelesen markiert
   assert.match(row.last_poll_text, /2 Nachrichten verarbeitet/);
   // das Passwort kam entschlüsselt beim Client an, im Klartext nur dort
   assert.equal(script.configs[0].auth.pass, "neues-Passwort");
-  assert.equal(script.configs[0].host, "imap.beispiel-it.example");
+  assert.equal(script.configs[0].host, "203.0.113.10");
+  assert.equal(script.configs[0].tls.servername, "imap.beispiel-it.example");
   assert.equal(script.folder, "INBOX");
 });
 
@@ -553,15 +561,17 @@ test("Verbindung prüfen: Ergebnis immer als Wort — in Ordnung, Anmeldung, Ser
     assert.equal(res.data.ok, false);
     assert.equal(res.data.summary, "Verbindung fehlgeschlagen");
     assert.match(res.data.parts[0].text, re, res.data.parts[0].text);
-    assert.ok(!res.data.parts[0].text.includes("neues-Passwort"));
+    assert.ok(!res.data.parts[0].text.includes("neues-Passwort") && !res.data.parts[0].text.includes("Kaputt") && !/ECONN|ENOTFOUND|10\.0\.0\.1/.test(res.data.parts[0].text));
   };
   await fail({ connectError: Object.assign(new Error("x"), { authenticationFailed: true }) }, /Anmeldung abgelehnt/);
-  await fail({ connectError: Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }) }, /Server nicht gefunden/);
-  await fail({ connectError: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) }, /Verbindung verweigert/);
-  await fail({ connectError: Object.assign(new Error("Socket timeout"), { code: "ETIMEDOUT" }) }, /Zeitüberschreitung/);
-  await fail({ connectError: Object.assign(new Error("self-signed certificate"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" }) }, /Zertifikat/);
+  // Netzfehler sehen von außen alle gleich aus (kein Port-Scan über die Fehlermeldung)
+  const generic = /^Verbindung fehlgeschlagen: Server nicht erreichbar oder abgelehnt/;
+  await fail({ connectError: Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }) }, generic);
+  await fail({ connectError: Object.assign(new Error("connect ECONNREFUSED 10.0.0.1:993"), { code: "ECONNREFUSED" }) }, generic);
+  await fail({ connectError: Object.assign(new Error("Socket timeout"), { code: "ETIMEDOUT" }) }, generic);
+  await fail({ connectError: Object.assign(new Error("self-signed certificate"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" }) }, generic);
   await fail({ folderError: Object.assign(new Error("Mailbox doesn't exist"), { serverResponseCode: "NONEXISTENT" }) }, /Ordner „INBOX“ nicht gefunden/);
-  await fail({ connectError: new Error("Kaputt mit neues-Passwort drin") }, /Fehler: Kaputt mit \*\*\* drin/);
+  await fail({ connectError: new Error("Kaputt mit neues-Passwort drin") }, /^Verbindung fehlgeschlagen/);
 
   // neues Postfach ohne Passwort im Formular: „nicht geprüft", mit Grund
   r = await call("POST", "/api/settings/mailboxes/test", { body: { name: "Neu", address: "neu@beispiel-it.example", imap: { host: "imap.beispiel-it.example", user: "u", password: "" } } });
@@ -571,7 +581,7 @@ test("Verbindung prüfen: Ergebnis immer als Wort — in Ordnung, Anmeldung, Ser
   // gespeichertes Passwort nicht lesbar (Schlüssel gewechselt)
   process.env.TICKETS_MAILBOX_KEY = "wechsel";
   r = await call("POST", "/api/settings/mailboxes/test", { body: { id: supportBox.id, ...form } });
-  delete process.env.TICKETS_MAILBOX_KEY;
+  process.env.TICKETS_MAILBOX_KEY = MAILBOX_KEY;
   assert.equal(r.data.ok, false);
   assert.match(r.data.parts[0].text, /Passwort fehlt oder ist nicht lesbar/);
 });
@@ -582,7 +592,7 @@ test("Verbindung prüfen: SMTP-Teil, zentrales Postfach, Postfach nicht gefunden
   let r = await call("POST", "/api/settings/mailboxes/test", { body: okBody });
   assert.equal(r.data.ok, true, JSON.stringify(r.data));
   assert.deepEqual(r.data.parts.map((p) => p.part), ["Abruf (IMAP)", "Versand (SMTP)"]);
-  r = await call("POST", "/api/settings/mailboxes/test", { body: { ...okBody, smtp: { ...okBody.smtp, host: "smtp.kaputt.example" } } });
+  r = await call("POST", "/api/settings/mailboxes/test", { body: { ...okBody, smtp: { ...okBody.smtp, host: "smtp.kaputt.beispiel-it.example", password: "neu" } } });
   assert.equal(r.data.ok, false);
   assert.match(r.data.parts[1].text, /Anmeldung abgelehnt/);
   assert.equal(r.data.parts[0].ok, true);
@@ -606,11 +616,104 @@ test("Postfach löschen: nicht, solange Tickets daran hängen; ein leeres ja", a
 });
 
 test("ohne Schlüssel keine Passwörter: klare Fehlermeldung statt Klartext", async () => {
-  const saved = process.env.INTERNAL_SECRET;
-  delete process.env.INTERNAL_SECRET;
+  const saved = process.env.TICKETS_MAILBOX_KEY;
+  delete process.env.TICKETS_MAILBOX_KEY;
+  assert.equal(secrets.ready(), false); // kein Ersatzschlüssel, auch nicht INTERNAL_SECRET
   const r = await call("POST", "/api/settings/mailboxes", { body: { name: "Ohne", address: "ohne@beispiel-it.example", imap: { host: "imap.beispiel-it.example", user: "u", password: "p" } } });
-  process.env.INTERNAL_SECRET = saved;
+  process.env.TICKETS_MAILBOX_KEY = saved;
   assert.equal(r.status, 400);
-  assert.match(r.data.error, /TICKETS_MAILBOX_KEY/);
+  assert.match(r.data.error, /Schlüssel fehlt/);
+  assert.match(r.data.error, /Administrator/);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM mailboxes WHERE address = 'ohne@beispiel-it.example'").get().n, 0);
+});
+
+// --- Prüfbefunde Opus-Review Welle 1 -------------------------------------------------------------
+
+test("gespeichertes Passwort wandert nicht zu einem geänderten Ziel (Speichern und Verbindung prüfen)", async () => {
+  const same = { name: "Buchhaltung", address: "rechnung@beispiel-it.example", imap: { host: "imap.beispiel-it.example", user: "rechnung@beispiel-it.example", password: "" }, smtp: { host: "smtp.beispiel-it.example", port: 587, user: "rechnung@beispiel-it.example", password: "" }, teamId: werkstattId, defaultCategory: "Anfrage", defaultPriority: "niedrig" };
+  const tweak = (patch) => ({ ...same, imap: { ...same.imap, ...(patch.imap || {}) }, smtp: { ...same.smtp, ...(patch.smtp || {}) } });
+  const before = db.prepare("SELECT imap_pass_enc, smtp_pass_enc FROM mailboxes WHERE id = ?").get(rechnungBox.id);
+  for (const [patch, re] of [
+    [{ imap: { host: "imap2.beispiel-it.example" } }, /Passwort: bitte neu eingeben/],
+    [{ imap: { port: 143 } }, /Passwort: bitte neu eingeben/],
+    [{ imap: { user: "anderer@beispiel-it.example" } }, /Passwort: bitte neu eingeben/],
+    [{ smtp: { host: "smtp2.beispiel-it.example" } }, /Versand-Passwort: bitte neu eingeben/],
+    [{ smtp: { port: 465 } }, /Versand-Passwort: bitte neu eingeben/],
+    [{ smtp: { user: "x@beispiel-it.example" } }, /Versand-Passwort: bitte neu eingeben/],
+  ]) {
+    const put = await call("PUT", `/api/settings/mailboxes/${rechnungBox.id}`, { body: tweak(patch) });
+    assert.equal(put.status, 400, JSON.stringify(patch));
+    assert.match(put.data.error, re);
+    const probe = await call("POST", "/api/settings/mailboxes/test", { body: { id: rechnungBox.id, ...tweak(patch) } });
+    assert.equal(probe.data.ok, false);
+    assert.match(probe.data.parts[0].text, re); // kein Verbindungsaufbau mit dem alten Passwort
+  }
+  assert.deepEqual(db.prepare("SELECT imap_pass_enc, smtp_pass_enc FROM mailboxes WHERE id = ?").get(rechnungBox.id), before);
+  // mit neuem Passwort geht die Änderung durch, unverändertes Ziel behält das alte
+  const withPw = await call("PUT", `/api/settings/mailboxes/${rechnungBox.id}`, { body: tweak({ imap: { host: "imap2.beispiel-it.example", password: "frisch" } }) });
+  assert.equal(withPw.status, 200, JSON.stringify(withPw.data));
+  assert.equal(secrets.open(db.prepare("SELECT imap_pass_enc FROM mailboxes WHERE id = ?").get(rechnungBox.id).imap_pass_enc, "imap"), "frisch");
+  const back = await call("PUT", `/api/settings/mailboxes/${rechnungBox.id}`, { body: tweak({ imap: { host: "imap.beispiel-it.example", password: "pw-2" } }) });
+  assert.equal(back.status, 200);
+  assert.equal((await call("PUT", `/api/settings/mailboxes/${rechnungBox.id}`, { body: tweak({}) })).status, 200);
+});
+
+test("Serveradresse: private, lokale und krumme Formen werden abgelehnt", () => {
+  for (const h of ["172.18.0.5", "10.1.2.3", "192.168.1.1", "127.0.0.1", "169.254.169.254", "100.64.0.1", "0177.0.0.01", "2130706433", "0x7f.0.0.1", "1.2.3", "localhost", "meinserver.local", "db.internal", "postgresql", "::1", "fd00::1", "[::1]", "::ffff:10.0.0.1"]) {
+    assert.ok(MB.hostError(h), `${h} müsste abgelehnt werden`);
+  }
+  for (const h of ["imap.beispiel-it.example", "203.0.113.10", "8.8.8.8"]) assert.equal(MB.hostError(h), "", h);
+});
+
+test("Verbindungsziel wird aufgelöst und festgenagelt: interne Adressen (v4/v6, gemischt) sind gesperrt", async () => {
+  const script = { unseen: [] };
+  app.mailboxDeps.imapflow = fakeImap(script);
+  const body = (host) => ({ name: "Test", address: "probe@beispiel-it.example", imap: { host, user: "u", password: "pw" } });
+  for (const host of ["localtest.me", "intern.example", "zehn.example", "heim.example", "v6.example", "ula.example", "mapped.example", "gemischt.example", "gibt-es-nicht.example"]) {
+    const r = await call("POST", "/api/settings/mailboxes/test", { body: body(host) });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.ok, false, host);
+    assert.match(r.data.parts[0].text, /^Verbindung fehlgeschlagen: Server nicht erreichbar oder abgelehnt/, host);
+    assert.ok(!/127\.|172\.18|10\.|192\.168|::1|fd00/.test(r.data.parts[0].text), "keine Adresse in der Meldung");
+  }
+  assert.deepEqual(script.configs, [], "es wurde nie eine Verbindung aufgebaut");
+  // Abruf und Versand nageln ebenfalls fest
+  await assert.rejects(MB.pinImapConfig({ host: "intern.example", port: 993, secure: true, auth: {} }));
+  await assert.rejects(MB.pinSmtpConfig({ host: "zehn.example", port: 587 }));
+  const ok = await MB.pinImapConfig({ host: "imap.beispiel-it.example", port: 993, secure: true, auth: {} });
+  assert.equal(ok.host, "203.0.113.10");
+  assert.equal(ok.tls.servername, "imap.beispiel-it.example");
+  // IP-Literale und IPv6-Schreibweisen direkt über die Sperrliste
+  for (const ip of ["172.18.0.5", "10.0.0.1", "192.168.0.1", "::1", "fd00::1", "::ffff:10.0.0.1", "::ffff:a00:1", "fe80::1"]) assert.equal(ssrf.isBlockedIp(ip), true, ip);
+  assert.equal(ssrf.isBlockedIp("203.0.113.10"), false);
+});
+
+test("Postfach-Abruf und Antwortversand über ein Postfach mit gesperrtem Ziel: Wort statt Verbindung", async () => {
+  db.prepare("UPDATE mailboxes SET imap_host = 'intern.example', smtp_host = 'zehn.example' WHERE id = ?").run(rechnungBox.id);
+  const script = { messages: [] };
+  app.mailboxDeps.imapflow = fakeImap(script);
+  await app.pollMailboxes();
+  assert.deepEqual(script.configs.filter((c) => c.host === "172.18.0.5"), []);
+  assert.match(MB.get(db, rechnungBox.id).last_poll_text, /^Verbindung fehlgeschlagen/);
+  const t = await deliver({ from: "Hans <hans@fremd.example>", to: "rechnung@beispiel-it.example", subject: "Sperrtest", id: "<sperr@fremd.example>" });
+  await app.settleFollowUps();
+  sent.length = 0;
+  const r = await call("POST", `/api/tickets/${t.ticketId}/comments`, { body: { body: "Antwort", sendMail: true } });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.mail.sent, false); // nicht über das gesperrte Ziel
+  assert.equal(sent.length, 0);
+  db.prepare("UPDATE mailboxes SET imap_host = 'imap.beispiel-it.example', smtp_host = 'smtp.beispiel-it.example' WHERE id = ?").run(rechnungBox.id);
+});
+
+test("Weiterleitungs-Betreffs (Fwd:, WG:, Weiterleitung:, mit Leerraum) bleiben ungekürzt, andere werden gekürzt", async () => {
+  for (const [i, subject] of ["Fwd: Drucker", "WG: Drucker", "  wg : Drucker", "Weiterleitung: Drucker", "TR: Drucker", "RV: Drucker"].entries()) {
+    const r = await deliver({ from: "hans@fremd.example", to: "support@beispiel-it.example", subject, body: OUTLOOK_REPLY, id: `<fw${i}@fremd.example>` });
+    assert.equal(ticket(r.ticketId).description_folded, null, subject);
+  }
+  for (const [i, subject] of ["Wichtig: Drucker", "Re: Drucker", "Swimmen: Drucker"].entries()) {
+    const r = await deliver({ from: "hans@fremd.example", to: "support@beispiel-it.example", subject, body: OUTLOOK_REPLY, id: `<nf${i}@fremd.example>` });
+    assert.ok(ticket(r.ticketId).description_folded, subject);
+  }
+  const src = fs.readFileSync(path.join(__dirname, "../lib/mail-inbound.js"), "utf8");
+  assert.match(src, /FORWARD_SUBJECT_RE = \/\^\\s\*\(/); // Rückwärtsschrägstriche nicht verloren
 });

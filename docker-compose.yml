@@ -405,10 +405,6 @@ services:
       # Alarm → Ticket (Paket alarm-ticket): EIGENES Geheimnis nur fuer tickets' POST
       # /api/internal/alerts; kennen nur tickets, status, doku und lookup. Leer = Anbindung aus.
       TICKETS_ALERTS_SECRET: ${TICKETS_ALERTS_SECRET:-}
-      # Schluessel fuer die Zugangsdaten der Eingangs-Postfaecher (tickets/lib/mailbox-secrets.js). Leer =
-      # tickets leitet ihn aus INTERNAL_SECRET ab; ein eigener Wert entkoppelt die Postfach-Passwoerter
-      # von dessen Rotation.
-      TICKETS_MAILBOX_KEY: ${TICKETS_MAILBOX_KEY:-}
       TICKETS_URL: http://tickets:3000
       PGHOST: postgresql
       PGUSER: doku
@@ -893,6 +889,9 @@ services:
       # Alarm → Ticket (Paket alarm-ticket): EIGENES Geheimnis nur fuer tickets' POST
       # /api/internal/alerts; kennen nur tickets, status, doku und lookup. Leer = Anbindung aus.
       TICKETS_ALERTS_SECRET: ${TICKETS_ALERTS_SECRET:-}
+      # Schluessel fuer die Zugangsdaten der Eingangs-Postfaecher (tickets/lib/mailbox-secrets.js). Ohne
+      # ihn lassen sich in der Verwaltung keine Postfach-Passwoerter speichern (kein Ersatzschluessel).
+      TICKETS_MAILBOX_KEY: ${TICKETS_MAILBOX_KEY:-}
       # Re-Audit R2 (R-S1): EIGENES Geheimnis fuer settings' POST /api/internal/billing/push|cancel
       # (Rechnungsentwurf bei lexoffice/sevDesk anlegen bzw. zuruecknehmen) -- kennen nur tickets und
       # settings, NICHT SETTINGS_INTERNAL_SECRET (das kennen neun Container). Leer = Uebertragen aus.

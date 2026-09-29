@@ -185,7 +185,7 @@ function bodyText(mail) {
 
 // Weitergeleitete Mails (Betreff „Fwd:“/„WG:“) behalten ihren Text ungekürzt: dort IST das Zitat der
 // eigentliche Inhalt.
-const FORWARD_SUBJECT_RE = /^s*(fwd?|wg|weiterleitung|tr|rv)s*:/i;
+const FORWARD_SUBJECT_RE = /^\s*(fwd?|wg|weiterleitung|tr|rv)\s*:/i;
 
 // Sichtbarer Text, abgetrennter Rest (Zitat, Signatur) und — nur wenn etwas abgetrennt wurde — der
 // unveränderte Originaltext. Kürzen darf nie etwas kosten: der Originaltext bleibt am Ticket.
@@ -494,6 +494,7 @@ async function pollOnce(hooks, deps = {}, target = {}) {
     port: cfg.port,
     secure: cfg.secure,
     auth: cfg.auth,
+    ...(cfg.tls ? { tls: cfg.tls } : {}),
     logger: false,
     // Der Dienst läuft weiter, wenn das Postfach klemmt — kein Warten über den Takt hinaus.
     socketTimeout: 45000,

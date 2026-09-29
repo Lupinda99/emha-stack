@@ -10,6 +10,7 @@
 // Abruf (lib/mailbox-poll.js) und handleMail() (lib/mail-inbound.js) benutzen decideRoute() und
 // findByRecipients(). Zugangsdaten gehen nie in eine Antwort an den Browser (public()).
 const secrets = require("./mailbox-secrets");
+const ssrf = require("./ssrf-guard");
 
 const PRIORITIES = ["niedrig", "normal", "hoch", "kritisch"];
 const RULE_KINDS = { sender_domain: "Absender-Domain", subject_contains: "Betreff enthält" };
@@ -32,11 +33,11 @@ function hostError(host) {
   const h = String(host || "").trim().toLowerCase();
   if (!h) return "Server: erforderlich.";
   if (h.length > LIMITS.host) return "Server: zu lang.";
-  if (IPV4_RE.test(h)) {
-    const p = h.split(".").map(Number);
-    if (p.some((n) => n > 255)) return "Server: keine gültige Adresse.";
-    if (p[0] === 127 || p[0] === 0 || (p[0] === 169 && p[1] === 254) || p[0] >= 224) return "Server: diese Adresse ist nicht erlaubt.";
-    return "";
+  if (/^[\d.]+$/.test(h)) {
+    // Nur eine ordentliche IPv4-Adresse; 0177.0.0.01, 2130706433 und Ähnliches werden nicht akzeptiert.
+    const p = h.split(".");
+    if (p.length !== 4 || !p.every((x) => /^(0|[1-9]\d{0,2})$/.test(x) && Number(x) <= 255)) return "Server: keine gültige Adresse.";
+    return ssrf.isBlockedIp(h) ? "Server: diese Adresse ist nicht erlaubt." : "";
   }
   if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".internal") || h.endsWith(".local")) return "Server: diese Adresse ist nicht erlaubt.";
   if (!HOST_RE.test(h)) return "Server: ein Rechnername wie imap.beispiel.de erwartet.";
@@ -128,7 +129,7 @@ function validateMailbox(db, body, existing = null) {
   };
   // Zugangsdaten ohne Schlüssel gar nicht erst annehmen: ein Passwort im Klartext wird nie abgelegt.
   const wantsSecret = (b.imap && b.imap.password) || (b.smtp && b.smtp.password);
-  if (wantsSecret && !secrets.ready()) return { error: "Passwörter lassen sich nicht sicher speichern: TICKETS_MAILBOX_KEY (oder INTERNAL_SECRET) ist im Dienst nicht gesetzt." };
+  if (wantsSecret && !secrets.ready()) return { error: "Schlüssel fehlt: Passwörter lassen sich nicht sicher speichern. Bitte den Administrator, TICKETS_MAILBOX_KEY im Dienst zu setzen." };
 
   if (kind === "imap") {
     const i = b.imap && typeof b.imap === "object" ? b.imap : {};
@@ -147,8 +148,14 @@ function validateMailbox(db, body, existing = null) {
     value.imap_folder = folder;
     const pw = typeof i.password === "string" ? i.password : "";
     if (pw) value.imap_pass_enc = secrets.seal(pw, "imap");
-    else if (existing && existing.imap_pass_enc) value.imap_pass_enc = existing.imap_pass_enc;
-    else return { error: "Passwort: erforderlich." };
+    else if (existing && existing.imap_pass_enc) {
+      // Das gespeicherte Passwort darf nur zum unveränderten Ziel: sonst könnte man es an einen
+      // fremden Server schicken lassen.
+      if (existing.imap_host !== host || (existing.imap_port || 993) !== port || (existing.imap_user || "") !== user) {
+        return { error: "Passwort: bitte neu eingeben — Server, Port oder Benutzername wurden geändert." };
+      }
+      value.imap_pass_enc = existing.imap_pass_enc;
+    } else return { error: "Passwort: erforderlich." };
   }
 
   const s = b.smtp && typeof b.smtp === "object" ? b.smtp : null;
@@ -164,7 +171,12 @@ function validateMailbox(db, body, existing = null) {
     value.smtp_user = line(s.user, LIMITS.user) || null;
     const pw = typeof s.password === "string" ? s.password : "";
     if (pw) value.smtp_pass_enc = secrets.seal(pw, "smtp");
-    else if (existing && existing.smtp_pass_enc) value.smtp_pass_enc = existing.smtp_pass_enc;
+    else if (existing && existing.smtp_pass_enc) {
+      if (existing.smtp_host !== host || (existing.smtp_port || 587) !== port || (existing.smtp_user || null) !== value.smtp_user) {
+        return { error: "Versand-Passwort: bitte neu eingeben — Versandserver, Port oder Benutzername wurden geändert." };
+      }
+      value.smtp_pass_enc = existing.smtp_pass_enc;
+    }
     if (value.smtp_user && !value.smtp_pass_enc) return { error: "Versand-Passwort: erforderlich, wenn ein Versand-Benutzer angegeben ist." };
   }
 
@@ -419,28 +431,37 @@ function withTimeout(promise, ms, label) {
   ]).finally(() => clearTimeout(timer));
 }
 
-// Fehler des IMAP-/SMTP-Clients als kurzer deutscher Satz; Passwörter kommen nie darin vor.
-function explainError(err, { host, folder, secretsToHide = [] } = {}) {
-  const msg = String((err && (err.responseText || err.message)) || err || "unbekannt");
-  const code = String((err && err.code) || "");
+// Fehler des IMAP-/SMTP-Clients als kurzer deutscher Satz — bewusst grob: nur „Anmeldung", „Ordner"
+// (beides setzt eine erfolgreiche Verbindung voraus) und ein einziger Satz für alles andere. Wer die
+// Prüfung benutzt, soll aus den Antworten keine Port- oder Netz-Landkarte ablesen können (Adresse
+// gesperrt, nicht auflösbar, verweigert, Zeitüberschreitung sehen von außen gleich aus). Passwörter
+// kommen nie darin vor.
+const GENERIC_FAILURE = "Verbindung fehlgeschlagen: Server nicht erreichbar oder abgelehnt (Adresse, Port und Verschlüsselung prüfen).";
+function explainError(err, { folder, secretsToHide = [] } = {}) {
+  const msg = String((err && (err.responseText || err.message)) || err || "");
   let text;
-  if (err && (err.authenticationFailed || err.responseStatus === "NO" && /auth|login|credential/i.test(msg)) || /auth(entication)? fail|invalid credentials|login fail|AUTHENTICATIONFAILED|535/i.test(msg)) {
+  if (err && (err.authenticationFailed || (err.responseStatus === "NO" && /auth|login|credential/i.test(msg))) || /auth(entication)? fail|invalid credentials|login fail|AUTHENTICATIONFAILED|535/i.test(msg)) {
     text = "Anmeldung abgelehnt: Benutzername oder Passwort stimmt nicht.";
-  } else if (code === "ENOTFOUND" || code === "EAI_AGAIN" || /ENOTFOUND|EAI_AGAIN/.test(msg)) {
-    text = `Server nicht gefunden: der Name „${host || ""}“ lässt sich nicht auflösen.`;
-  } else if (code === "ECONNREFUSED") {
-    text = "Verbindung verweigert: Port oder Verschlüsselung passen nicht zum Server.";
-  } else if (code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT" || code === "ETIMEOUT" || /timed? ?out|zeit|keine antwort/i.test(msg)) {
-    text = "Zeitüberschreitung: der Server antwortet nicht.";
-  } else if (/cert|self.signed|tls|ssl|handshake/i.test(code + " " + msg)) {
-    text = "Sichere Verbindung fehlgeschlagen: das Zertifikat des Servers wird nicht akzeptiert oder Verschlüsselung/Port passen nicht.";
-  } else if (err && (err.serverResponseCode === "NONEXISTENT" || /nonexist|mailbox.*(not|doesn)|unknown folder|no such/i.test(msg))) {
+  } else if (err && (err.serverResponseCode === "NONEXISTENT" || /nonexist|unknown folder|no such (mailbox|folder)/i.test(msg))) {
     text = `Ordner „${folder || "INBOX"}“ nicht gefunden.`;
   } else {
-    text = `Fehler: ${msg}`;
+    text = GENERIC_FAILURE;
   }
-  for (const s of secretsToHide) if (s && s.length >= 3) text = text.split(s).join("***");
-  return text.slice(0, 300);
+  for (const x of secretsToHide) if (x && x.length >= 3) text = text.split(x).join("***");
+  return text;
+}
+
+// Verbindungsziel festnageln (Schutz vor Umleitung auf interne Adressen und DNS-Rebinding): der Name
+// wird aufgelöst, jede private/lokale/reservierte Adresse (IPv4 und IPv6, auch eingebettet) sperrt,
+// und der Client verbindet sich mit genau der geprüften IP; der Name bleibt nur als TLS-Servername.
+// Wirft bei gesperrtem oder nicht auflösbarem Ziel.
+async function pinImapConfig(cfg) {
+  const ip = await ssrf.resolveTarget(cfg.host);
+  return { ...cfg, host: ip, tls: { servername: cfg.host } };
+}
+async function pinSmtpConfig(smtp) {
+  const ip = await ssrf.resolveTarget(smtp.host);
+  return { ...smtp, host: ip, tls: { servername: smtp.host } };
 }
 
 // „Verbindung prüfen": Abruf (IMAP) und, falls eingerichtet, Versand (SMTP). Liefert immer ein
@@ -485,7 +506,8 @@ async function checkImap(cfg, deps) {
   let client;
   try {
     const { ImapFlow } = deps.imapflow || require("imapflow");
-    client = new ImapFlow({ host: cfg.host, port: cfg.port, secure: cfg.secure, auth: cfg.auth, logger: false, socketTimeout: 15000 });
+    const pinned = await pinImapConfig(cfg);
+    client = new ImapFlow({ host: pinned.host, port: pinned.port, secure: pinned.secure, tls: pinned.tls, auth: pinned.auth, logger: false, socketTimeout: 15000 });
     client.on && client.on("error", () => {});
     await withTimeout(client.connect(), CHECK_TIMEOUT_MS, "Anmeldung");
     const lock = await withTimeout(client.getMailboxLock(cfg.folder), CHECK_TIMEOUT_MS, "Ordner öffnen");
@@ -499,7 +521,7 @@ async function checkImap(cfg, deps) {
     part.ok = true;
     part.text = `Anmeldung und Ordner „${cfg.folder}“ in Ordnung, ${unseen} ungelesene Nachricht${unseen === 1 ? "" : "en"}.`;
   } catch (err) {
-    part.text = explainError(err, { host: cfg.host, folder: cfg.folder, secretsToHide: [cfg.auth && cfg.auth.pass] });
+    part.text = explainError(err, { folder: cfg.folder, secretsToHide: [cfg.auth && cfg.auth.pass] });
   } finally {
     if (client && typeof client.logout === "function") await Promise.resolve(client.logout()).catch(() => {});
   }
@@ -510,12 +532,12 @@ async function checkSmtp(smtp, deps) {
   const part = { part: "Versand (SMTP)", ok: false, text: "" };
   try {
     const factory = deps.transportFactory || ((cfg) => require("nodemailer").createTransport(cfg));
-    const transport = factory(smtp);
+    const transport = factory(await pinSmtpConfig(smtp));
     await withTimeout(Promise.resolve(transport.verify()), CHECK_TIMEOUT_MS, "Versand");
     part.ok = true;
     part.text = "Anmeldung am Versandserver in Ordnung.";
   } catch (err) {
-    part.text = explainError(err, { host: smtp.host, secretsToHide: [smtp.auth && smtp.auth.pass] });
+    part.text = explainError(err, { secretsToHide: [smtp.auth && smtp.auth.pass] });
   }
   return part;
 }
@@ -532,5 +554,5 @@ function recordPoll(db, id, ok, text, now = Date.now()) {
 module.exports = {
   PRIORITIES, RULE_KINDS, LIMITS, isEmail, hostError, list, get, rowToPublic, validateMailbox, create, update, remove,
   ownAddresses, findByRecipients, listRules, ruleToPublic, validateRule, createRule, updateRule, reorderRules, moveRule, decideRoute,
-  imapConfigFor, outboundFor, explainError, checkConnection, recordCheck, recordPoll, normalizeDomain,
+  imapConfigFor, outboundFor, explainError, pinImapConfig, pinSmtpConfig, checkConnection, recordCheck, recordPoll, normalizeDomain,
 };

@@ -19,12 +19,12 @@ async function pollMailbox(db, hooks, row, deps = {}) {
     return { skipped: "kein Passwort" };
   }
   try {
-    const summary = await inbound.pollOnce(hooks, deps, { cfg, mailbox: row });
+    const summary = await inbound.pollOnce(hooks, deps, { cfg: await MB.pinImapConfig(cfg), mailbox: row });
     const n = summary.processed || 0;
     MB.recordPoll(db, row.id, true, n ? `${n} Nachricht${n === 1 ? "" : "en"} verarbeitet.` : "Abruf in Ordnung, keine neuen Nachrichten.");
     return summary;
   } catch (err) {
-    const text = MB.explainError(err, { host: cfg.host, folder: cfg.folder, secretsToHide: [cfg.auth.pass] });
+    const text = MB.explainError(err, { folder: cfg.folder, secretsToHide: [cfg.auth.pass] });
     MB.recordPoll(db, row.id, false, text);
     console.error(`tickets: Postfach „${row.name}“: ${text}`);
     return { error: text };

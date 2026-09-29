@@ -792,7 +792,7 @@ der Eingang über `TICKETS_IMAP_*` bzw. den zentralen Konnektor, Priorität norm
   allgemeine (Platzhalter `{{techniker.*}}` gelten weiter). Ist das Postfach deaktiviert oder gelöscht,
   gilt der bisherige Weg.
 - **Zugangsdaten** (IMAP-/SMTP-Passwort) liegen nur verschlüsselt (AES-256-GCM, Schlüssel per HKDF aus
-  `TICKETS_MAILBOX_KEY`, ersatzweise `INTERNAL_SECRET`; das Feld geht als AAD ein). Sie gehen nie an
+  `TICKETS_MAILBOX_KEY`, kein Ersatzschlüssel; das Feld geht als AAD ein). Sie gehen nie an
   den Browser (nur „gespeichert“); ohne Schlüssel lehnt der Server Passwörter ab. Wird der Schlüssel
   gewechselt, gilt das Passwort als nicht gesetzt („Passwort fehlt oder ist nicht lesbar“) und wird
   neu eingegeben. Server müssen ein Rechnername mit Punkt oder eine IPv4 sein — nie `localhost`,
@@ -1243,7 +1243,7 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
 | `TICKETS_IMAP_HOST` | optional | IMAP-Server für den E-Mail-Eingang; **ohne diesen Wert ist der Eingang komplett aus** |
 | `TICKETS_IMAP_PORT` | optional (Standard 993) | Port des IMAP-Servers |
 | `TICKETS_IMAP_USER` / `TICKETS_IMAP_PASS` | optional (für den Eingang nötig) | Anmeldung am Postfach; werden nie angezeigt |
-| `TICKETS_MAILBOX_KEY` | optional | Schlüssel für die Passwörter der Postfächer in der Verwaltung (leer: aus `INTERNAL_SECRET` abgeleitet; Wechsel = Passwörter neu eingeben) |
+| `TICKETS_MAILBOX_KEY` | optional | Schlüssel für die Passwörter der Postfächer in der Verwaltung (Pflicht zum Speichern von Passwörtern, kein Ersatzschlüssel; Wechsel = Passwörter neu eingeben) |
 | `TICKETS_IMAP_SECURE` | optional | `1`/`true` = TLS, `0` = STARTTLS; ohne Angabe gilt TLS bei Port 993 |
 | `TICKETS_IMAP_FOLDER` | optional (Standard `INBOX`) | Ordner, aus dem gelesen wird |
 | `PORT` | nur lokal | Abweichender Port für die lokale Prüfung (im Stack immer 3000) |
