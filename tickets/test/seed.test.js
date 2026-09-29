@@ -31,6 +31,8 @@ test("--dry-run schreibt nichts", () => {
   const summary = run({ dryRun: true });
   assert.equal(summary.customersCreated, 3);
   assert.equal(summary.ticketsCreated, 12);
+  assert.equal(summary.materialsCreated, 10, "Trockenlauf zählt Material der noch nicht vorhandenen Demo-Tickets");
+  assert.equal(summary.appointmentsCreated, 4);
   assert.equal(counts(db).customers, BASE_CUSTOMERS);
 });
 
@@ -90,7 +92,9 @@ test("Seed enthält ein SLA-verletztes Ticket, alle drei Vertragsarten und ein a
 test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweiten Lauf nichts doppelt", () => {
   const db = getDb();
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM recurring_tickets").get().n, 2);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM automations").get().n, 2);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM automations").get().n, 3);
+  // Die RMM-Regel ist nur zum Ausprobieren da: AUS, sonst legte sie in Produktion echte Tickets an.
+  assert.equal(db.prepare("SELECT active FROM automations WHERE \"trigger\" = 'rmm_offline'").get().active, 0);
   const plan = db.prepare("SELECT * FROM recurring_tickets WHERE title = ?").get("Monatliche Serverprüfung");
   assert.ok(plan.next_run_at > Date.now(), "der nächste Termin liegt in der Zukunft");
   assert.equal(JSON.parse(plan.checklist_json).length, 4);
@@ -167,4 +171,43 @@ test("Seed gibt die Musterbau-Demo-Tickets im Kundenportal frei, nur die eigenen
   assert.equal(run().portalReleased, 0, "zweiter Lauf gibt nichts mehr frei");
   db.prepare("DELETE FROM tickets WHERE id = ?").run(realId);
   db.prepare("UPDATE tickets SET portal_hidden = 0 WHERE id = ?").run(hiddenId);
+});
+
+// Autosave-Dialoge (Material, Termin) brauchen Demo-Material und -Termine an den Musterbau-Tickets.
+test("Seed legt Material und Termine an den Musterbau-Demo-Tickets an, nur dort, idempotent", () => {
+  const db = getDb();
+  const musterbau = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get().id;
+  const perTicket = db.prepare(
+    "SELECT t.title, COUNT(m.id) AS n FROM tickets t JOIN ticket_materials m ON m.ticket_id = t.id WHERE t.customer_id = ? GROUP BY t.id"
+  ).all(musterbau);
+  assert.equal(perTicket.length, 4, "vier Tickets mit Material");
+  for (const r of perTicket) assert.ok(r.n >= 2 && r.n <= 3, `${r.title}: ${r.n} Positionen`);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_materials WHERE customer_id != ?").get(musterbau).n, 0, "kein Material bei anderen Kunden");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_materials WHERE unit_price_cents IS NULL").get().n, 0);
+
+  const appts = db.prepare("SELECT status, COUNT(*) AS n FROM ticket_appointments GROUP BY status").all();
+  const byStatus = Object.fromEntries(appts.map((r) => [r.status, r.n]));
+  assert.equal(byStatus.geplant, 3);
+  assert.equal(byStatus.erledigt, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments WHERE ends_at <= starts_at").get().n, 0);
+  assert.ok(db.prepare("SELECT COUNT(*) AS n FROM ticket_events WHERE kind IN ('material_added','appointment_added')").get().n >= 14);
+
+  const before = { m: db.prepare("SELECT COUNT(*) AS n FROM ticket_materials").get().n, a: db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments").get().n };
+  const again = run();
+  assert.equal(again.materialsCreated, 0);
+  assert.equal(again.appointmentsCreated, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_materials").get().n, before.m);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments").get().n, before.a);
+});
+
+test("Seed bestückt kein Nicht-Demo-Ticket des Demo-Kunden", () => {
+  const db = getDb();
+  const musterbau = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get().id;
+  const now = Date.now();
+  // Gleicher Titel wie ein Demo-Ticket, aber andere Beschreibung: ein echtes Ticket.
+  const info = db.prepare("INSERT INTO tickets (number, customer_id, title, description, status, priority, source, public_token, portal_ref, created_at, updated_at) VALUES (?, ?, ?, ?, 'offen', 'normal', 'intern', ?, ?, ?, ?)")
+    .run(99001, musterbau, "Drucker im Bauleiterbüro druckt nicht", "Echte Beschreibung", "tok-real-1", "ref-real-1", now, now);
+  run();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_materials WHERE ticket_id = ?").get(info.lastInsertRowid).n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments WHERE ticket_id = ?").get(info.lastInsertRowid).n, 0);
 });

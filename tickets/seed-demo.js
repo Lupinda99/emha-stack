@@ -13,6 +13,7 @@ const { computeDueDates } = require("./lib/sla");
 const { todayIso, addDays } = require("./lib/contracts");
 const recurring = require("./lib/recurring");
 const billing = require("./lib/billing");
+const { zonedDayStart } = require("./lib/appointments");
 
 const HELP = `Demo-Seed für tickets
 
@@ -20,8 +21,12 @@ Legt drei fiktive Demo-Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanz
 Partner) mit je einem Wartungsvertrag, zwölf Tickets mit Kommentaren, Tätigkeiten (Zeitarten
 AZ0, AZN, MSP1/MSP2, AZG, AZOB, ANF mit „Betrifft" und Ort) und Verlauf sowie einem aktiven
 Meldeformular an. Dazu vier Tags an einigen Tickets, fünf Textvorlagen und eine Ticket-Vorlage
-mit Checkliste. Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am
-Tickettitel und legt nichts doppelt an.
+mit Checkliste, zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
+vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
+geplant, einer erledigt). So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
+Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am Tickettitel (Material
+und Termine: Demo-Ticket + Bezeichnung/Notiz) und legt nichts doppelt an. Nicht-Demo-Tickets
+fasst der Seed nicht an.
 
 Aufruf:
   node seed-demo.js [--dry-run] [--help]
@@ -103,6 +108,46 @@ const DEMO_RECURRING = [
   },
 ];
 
+// Material und Termine der Musterbau-Demo-Tickets (Autosave-Dialoge „Material bearbeiten" und
+// „Termin bearbeiten"). Zuordnung über den Tickettitel — nur Tickets mit der exakten Demo-Beschreibung
+// (demoDescription) des Demo-Kunden werden bestückt. Material wird nach dem Abrechnungslauf angelegt,
+// bleibt also offen (ein Demo-Lauf ändert sich nicht).
+const DEMO_MATERIALS = {
+  "Drucker im Bauleiterbüro druckt nicht": [
+    { name: "Trommeleinheit DR-3400", articleNo: "DR-3400", quantity: 1, unit: "Stk", unitPriceCents: 8900, note: "Demo: getauscht, Testdruck ok", daysAgo: 0, by: "a.schmidt" },
+    { name: "Tonerkartusche schwarz", articleNo: "TN-3480", quantity: 2, unit: "Stk", unitPriceCents: 4590, daysAgo: 0, by: "a.schmidt" },
+    { name: "Netzwerkkabel Cat6, 5 m", articleNo: "KAB-C6-5", quantity: 1, unit: "Stk", unitPriceCents: 490, daysAgo: 0, by: "a.schmidt" },
+  ],
+  "VPN-Zugang für neuen Polier einrichten": [
+    { name: "VPN-Benutzerlizenz", articleNo: "LIC-VPN", quantity: 1, unit: "Stk", unitPriceCents: 3900, note: "Demo: für den neuen Polier", daysAgo: 1, by: "b.keller" },
+    { name: "Hardware-Sicherheitsschlüssel", articleNo: "SEC-KEY", quantity: 1, unit: "Stk", unitPriceCents: 5500, serialNo: "DEMO-0042", daysAgo: 1, by: "b.keller" },
+  ],
+  "Server: Backup-Job seit 3 Tagen fehlgeschlagen": [
+    { name: "USB-Festplatte 4 TB", articleNo: "HDD-4TB", quantity: 1, unit: "Stk", unitPriceCents: 11900, serialNo: "DEMO-HDD-7781", note: "Demo: Ersatz für das Sicherungsmedium", daysAgo: 0, by: "b.keller" },
+    { name: "Netzteil 500 W", articleNo: "PSU-500", quantity: 1, unit: "Stk", unitPriceCents: 7400, daysAgo: 0, by: "b.keller" },
+    { name: "Einrichtung Sicherungsjob", articleNo: null, quantity: 1, unit: "Pausch.", unitPriceCents: 4500, daysAgo: 0, by: "b.keller" },
+  ],
+  "Office-Lizenzen verlängern": [
+    { name: "Microsoft 365 Business Standard, 12 Monate", articleNo: "M365-BS", quantity: 5, unit: "Stk", unitPriceCents: 13800, note: "Demo: Verlängerung", daysAgo: 3, by: "b.keller" },
+    { name: "Lizenzverwaltung", articleNo: null, quantity: 1, unit: "Pausch.", unitPriceCents: 2500, daysAgo: 3, by: "b.keller" },
+  ],
+};
+// dayOffset: Tage ab heute (Ortszeit), von/bis in Stunden. Die Notiz ist die Demo-Marke.
+const DEMO_APPOINTMENTS = {
+  "Drucker im Bauleiterbüro druckt nicht": [
+    { username: "a.schmidt", dayOffset: 1, from: 9, to: 10.5, location: "vor_ort", status: "geplant", note: "Demo-Termin: Drucker vor Ort prüfen" },
+  ],
+  "VPN-Zugang für neuen Polier einrichten": [
+    { username: "b.keller", dayOffset: 2, from: 14, to: 15, location: "remote", status: "geplant", note: "Demo-Termin: VPN gemeinsam einrichten" },
+  ],
+  "Server: Backup-Job seit 3 Tagen fehlgeschlagen": [
+    { username: "b.keller", dayOffset: 1, from: 13, to: 15, location: "vor_ort", status: "geplant", note: "Demo-Termin: Sicherungsmedium tauschen" },
+  ],
+  "Office-Lizenzen verlängern": [
+    { username: "b.keller", dayOffset: -1, from: 10, to: 11, location: "remote", status: "erledigt", note: "Demo-Termin: Lizenzen zuweisen" },
+  ],
+};
+
 const DEMO_AUTOMATIONS = [
   {
     name: "Meldungen aus dem Formular übernehmen",
@@ -115,6 +160,14 @@ const DEMO_AUTOMATIONS = [
     trigger: "inaktiv",
     conditions: { days: 14 },
     actions: { priority: "hoch", comment: "Seit 14 Tagen keine Änderung — bitte beim Kunden nachfassen." },
+  },
+  // RMM-Regel zum Ausprobieren der Maske. AUS: sie soll in Produktion keine echten Tickets anlegen.
+  {
+    name: "Demo: Server länger offline",
+    trigger: "rmm_offline",
+    conditions: { device: "server", skipMaintenance: true, minutes: 20, skipShutdown: true },
+    actions: { priority: "kritisch", autoClose: true },
+    active: false,
   },
 ];
 
@@ -422,8 +475,8 @@ function run({ dryRun = false } = {}) {
     }
     summary.automationsCreated++;
     if (dryRun) continue;
-    db.prepare('INSERT INTO automations (name, "trigger", conditions_json, actions_json, active, created_at) VALUES (?, ?, ?, ?, 1, ?)')
-      .run(rule.name, rule.trigger, JSON.stringify(rule.conditions), JSON.stringify(rule.actions), now);
+    db.prepare('INSERT INTO automations (name, "trigger", conditions_json, actions_json, active, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(rule.name, rule.trigger, JSON.stringify(rule.conditions), JSON.stringify(rule.actions), rule.active === false ? 0 : 1, now);
   }
 
   // Abrechnungslauf (Tiefe-Audit A3, Paket 1): ein festgeschriebener Demo-Lauf über den laufenden
@@ -442,6 +495,51 @@ function run({ dryRun = false } = {}) {
     }
   }
 
+  // Material und Termine der Musterbau-Demo-Tickets: nur Tickets mit exakt der Demo-Beschreibung.
+  summary.materialsCreated = 0;
+  summary.appointmentsCreated = 0;
+  const demoLink = contractsByCustomer.get(PORTAL_DEMO_CUSTOMER);
+  if (demoLink || dryRun) {
+    const demoCustomerId = demoLink ? demoLink.customerId : null;
+    const demoTicket = (title) => (demoCustomerId ? db.prepare("SELECT * FROM tickets WHERE customer_id = ? AND title = ? AND description = ?").get(demoCustomerId, title, demoDescription(title)) : null);
+    const insertMaterial = db.prepare(
+      `INSERT INTO ticket_materials (ticket_id, customer_id, name, article_no, quantity, unit, unit_price_cents, serial_no, note, used_on, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const insertAppointment = db.prepare(
+      `INSERT INTO ticket_appointments (ticket_id, username, team_id, starts_at, ends_at, location, note, status, created_by, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    // Im Trockenlauf gibt es die Demo-Tickets evtl. noch nicht: was der Lauf anlegen würde, zählt trotzdem.
+    const wouldCreate = (title) => dryRun && demoTickets().some((t) => t.customer === PORTAL_DEMO_CUSTOMER && t.title === title) && !(demoCustomerId && findTicket(db, demoCustomerId, title));
+    for (const [title, items] of Object.entries(DEMO_MATERIALS)) {
+      const ticket = demoTicket(title);
+      if (!ticket) { if (wouldCreate(title)) summary.materialsCreated += items.length; continue; }
+      for (const m of items) {
+        if (db.prepare("SELECT 1 FROM ticket_materials WHERE ticket_id = ? AND name = ?").get(ticket.id, m.name)) continue;
+        summary.materialsCreated++;
+        if (dryRun) continue;
+        const at = now - (m.daysAgo || 0) * DAY;
+        insertMaterial.run(ticket.id, ticket.customer_id, m.name, m.articleNo || null, m.quantity, m.unit, m.unitPriceCents, m.serialNo || null, m.note || null, todayIso(at), m.by, at, at);
+        insertEvent.run(ticket.id, m.by, "material_added", JSON.stringify({ name: m.name, quantity: m.quantity, unit: m.unit }), at);
+      }
+    }
+    for (const [title, items] of Object.entries(DEMO_APPOINTMENTS)) {
+      const ticket = demoTicket(title);
+      if (!ticket) { if (wouldCreate(title)) summary.appointmentsCreated += items.length; continue; }
+      for (const a of items) {
+        if (db.prepare("SELECT 1 FROM ticket_appointments WHERE ticket_id = ? AND note = ?").get(ticket.id, a.note)) continue;
+        summary.appointmentsCreated++;
+        if (dryRun) continue;
+        const day = zonedDayStart(addDays(today, a.dayOffset));
+        const startsAt = day + Math.round(a.from * HOUR);
+        const endsAt = day + Math.round(a.to * HOUR);
+        insertAppointment.run(ticket.id, a.username, startsAt, endsAt, a.location, a.note, a.status, "a.schmidt", now, now);
+        insertEvent.run(ticket.id, "a.schmidt", "appointment_added", JSON.stringify({ startsAt, endsAt, location: a.location, status: a.status, username: a.username, userName: a.username, teamName: null }), now);
+      }
+    }
+  }
+
   return summary;
 }
 
@@ -455,8 +553,9 @@ function printSummary(summary, dryRun) {
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
+  console.log(`  Material-Positionen ${verb}: ${summary.materialsCreated || 0} · Termine ${verb}: ${summary.appointmentsCreated || 0} (Demo-Tickets der ${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -476,4 +575,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { run, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS };
+module.exports = { run, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS };
