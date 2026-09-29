@@ -243,6 +243,33 @@ function listOf(v) {
 
 // --- Routen ----------------------------------------------------------------------------------------
 // deps: { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl }
+// Beim Lösen/Schließen eines Tickets (W0-4): geplante Termine, die schon vorbei sind, gelten als
+// erledigt — es gibt nichts zu fragen und niemand wird benachrichtigt. Zukünftige Termine fasst
+// dieses Modul nicht an; sie sagt nur cancelFutureOnClose() mit ausdrücklicher Zustimmung ab.
+function eventFor(r, status, from, names) {
+  const named = (username) => (username ? names.get(username) || username : null);
+  return {
+    startsAt: r.starts_at, endsAt: r.ends_at, location: r.location, status, username: r.username || null, userName: named(r.username),
+    teamName: r.team_name || null, termin: r.id, notified: true,
+    from: { startsAt: r.starts_at, endsAt: r.ends_at, status: from, location: r.location, username: r.username || null, userName: named(r.username) },
+  };
+}
+function plannedFor(db, ticketId) {
+  return db.prepare("SELECT a.*, tm.name AS team_name FROM ticket_appointments a LEFT JOIN teams tm ON tm.id = a.team_id WHERE a.ticket_id = ? AND a.status = 'geplant' ORDER BY a.starts_at, a.id").all(ticketId);
+}
+function completePastOnClose(db, ticketId, { now, actor, addEvent, names = new Map() }) {
+  const rows = plannedFor(db, ticketId).filter((r) => r.ends_at <= now);
+  for (const r of rows) {
+    db.prepare("UPDATE ticket_appointments SET status = 'erledigt', updated_at = ? WHERE id = ?").run(now, r.id);
+    addEvent(ticketId, actor || null, "appointment_changed", { ...eventFor(r, "erledigt", "geplant", names), auto: true }, now);
+  }
+  return rows.length;
+}
+// Zahl der Termine, die beim Lösen eine Rückfrage auslösen (geplant und noch nicht vorbei).
+function futurePlannedCount(db, ticketId, now) {
+  return plannedFor(db, ticketId).filter((r) => r.ends_at > now).length;
+}
+
 function registerAppointmentRoutes(app, deps) {
   const { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl } = deps;
   const getTicket = db.prepare("SELECT * FROM tickets WHERE id = ?");
@@ -384,6 +411,21 @@ function registerAppointmentRoutes(app, deps) {
     res.json({ appointment: rowOut(getAppointment.get(row.id), names), conflicts });
   });
 
+  // Zukünftige geplante Termine eines gerade gelösten/geschlossenen Tickets absagen — nur mit
+  // ausdrücklicher Zustimmung des Nutzers (Rückfrage in der Ticketakte). Meldet dem eingeplanten
+  // Techniker die Absage wie jede andere manuelle Absage.
+  function cancelFutureOnClose(ticket, actorUser, now) {
+    const names = userDisplayNames();
+    let n = 0;
+    for (const r of plannedFor(db, ticket.id).filter((x) => x.ends_at > now)) {
+      db.prepare("UPDATE ticket_appointments SET status = 'abgesagt', updated_at = ? WHERE id = ?").run(now, r.id);
+      addEvent(ticket.id, actorUser.username || null, "appointment_changed", { ...eventFor(r, "abgesagt", "geplant", names), notified: false }, now);
+      notifyFormerTechnician(ticket, r, actorUser, "abgesagt (Ticket abgeschlossen)", now);
+      n += 1;
+    }
+    return n;
+  }
+
   app.delete("/api/appointments/:id", (req, res) => {
     const row = getAppointment.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
@@ -454,10 +496,11 @@ function registerAppointmentRoutes(app, deps) {
       })),
     });
   });
+  return { cancelFutureOnClose };
 }
 
 module.exports = {
   STATUSES, LOCATIONS, MAX_DURATION_MS,
   validateAppointment, resolveAppointment, conflictsFor, forTicket, nextForTickets,
-  registerAppointmentRoutes, zonedDayStart, tzOffsetMs, fmtSpan, isIsoDay, addDays,
+  registerAppointmentRoutes, completePastOnClose, futurePlannedCount, zonedDayStart, tzOffsetMs, fmtSpan, isIsoDay, addDays,
 };

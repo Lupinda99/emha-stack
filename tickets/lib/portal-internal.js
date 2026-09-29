@@ -125,18 +125,43 @@ function registerPortalRoutes(
     next();
   });
 
+  // Alarm- und RMM-Regel-Tickets (source 'monitoring', W0-6): der Kunde soll keinen rohen Alarmtext
+  // ("C: unter 10 % frei — SRV-FILE01 …", Quelle, Schwere) lesen, sondern einen verständlichen Satz
+  // in Sie-Form. Hat ein Techniker Titel oder Beschreibung von Hand geändert (Verlauf
+  // "ticket_changed"), gilt sein Text unverändert.
+  function alarmView(row) {
+    if (row.source !== "monitoring") return null;
+    const edited = new Set();
+    for (const e of db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'ticket_changed'").all(row.id)) {
+      try { Object.keys((JSON.parse(e.payload).felder) || {}).forEach((k) => edited.add(k)); } catch { /* defekter Payload: ignorieren */ }
+    }
+    let device = "";
+    try { device = String((JSON.parse(row.device_ref_json || "null") || {}).name || "").trim().slice(0, 100); } catch { /* ohne Gerät */ }
+    const done = DONE.has(row.status);
+    const at = device ? ` an „${device}“` : "";
+    return {
+      title: edited.has("titel") ? row.title : `Hinweis unserer IT-Überwachung${device ? `: ${device}` : ""}`,
+      description: edited.has("beschreibung") ? row.description
+        : done ? `Unsere Überwachung hatte eine Auffälligkeit${at} gemeldet. Wir haben sie bearbeitet.`
+          : `Unsere Überwachung hat eine Auffälligkeit${at} festgestellt. Wir prüfen sie und melden uns bei Ihnen, sobald sie behoben ist. Sie müssen nichts unternehmen.`,
+      reporterName: "IT-Überwachung",
+      category: "Überwachung",
+    };
+  }
+
   function ticketOut(row, ctx) {
+    const alarm = alarmView(row);
     return {
       ref: row.portal_ref,
       label: ticketLabel(row.number),
-      title: row.title,
+      title: alarm ? alarm.title : row.title,
       status: row.status,
       statusWord: STATUS_WORDS[row.status] || row.status,
       priorityWord: PRIORITY_WORDS[row.priority] || row.priority,
-      category: row.category,
+      category: alarm ? alarm.category : row.category,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-      reporterName: row.reporter_name,
+      reporterName: alarm ? alarm.reporterName : row.reporter_name,
       mine: !!row.contact_central_id && row.contact_central_id === ctx.contactId,
     };
   }
@@ -285,7 +310,7 @@ function registerPortalRoutes(
     const rating = db.prepare("SELECT score, comment, created_at AS createdAt FROM ticket_ratings WHERE ticket_id = ?").get(ticket.id) || null;
     res.json({
       ...ticketOut(ticket, ctx),
-      description: ticket.description,
+      description: (alarmView(ticket) || ticket).description,
       closed: ticket.status === "geschlossen",
       // Tiefe-Runde portal-inhalte (A4 Paket 6): was der Kontakt hier gerade tun darf.
       canConfirm: ticket.status === "geloest",

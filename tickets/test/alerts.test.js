@@ -341,7 +341,8 @@ test("N9 Rückkanal: Ticket von Hand gelöst → offene doku-Alarme an doku, Erg
   const cur = ALERTS.readSettings(db);
   try {
     const mk = async (id) => (await alert({ source: "doku-rmm", externalId: id, customerCentralId: "cent-b", title: `Rückkanal ${id}` })).data.ticket.id;
-    // Einstellung aus (Vorgabe): kein Aufruf.
+    // Einstellung aus (seit W0-5 ist die Vorgabe AN, hier ausdrücklich abgeschaltet): kein Aufruf.
+    await call("PUT", "/api/settings/alerts", { body: { ...cur, resolveSourceOnClose: false } });
     const off = await mk("alert:9001");
     assert.equal((await call("PATCH", `/api/tickets/${off}`, { body: { status: "geloest" } })).status, 200);
     await new Promise((r) => setTimeout(r, 100));

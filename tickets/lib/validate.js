@@ -284,6 +284,12 @@ function validateTicketPatch(body) {
     if (!STATUSES.includes(b.status)) return { error: "Unbekannter Status" };
     out.status = b.status;
   }
+  // Begleitwunsch zum Lösen/Schließen (W0-4): was mit noch anstehenden, geplanten Terminen geschieht.
+  // Nur "absagen" ändert etwas; ohne den Wunsch bleiben zukünftige Termine unangetastet.
+  if (b.appointmentsOnClose !== undefined) {
+    if (!["absagen", "belassen"].includes(b.appointmentsOnClose)) return { error: "Termine beim Abschließen: absagen oder belassen" };
+    out.appointmentsOnClose = b.appointmentsOnClose;
+  }
   if (b.priority !== undefined) {
     if (!PRIORITIES.includes(b.priority)) return { error: "Priorität muss niedrig, normal, hoch oder kritisch sein" };
     out.priority = b.priority;

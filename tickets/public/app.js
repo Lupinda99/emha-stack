@@ -429,6 +429,43 @@ function confirmDialog(message, confirmLabel = "Löschen") {
 // noch keine Tätigkeit erfasst ist, und nennt nur, was der Server tatsächlich auslöst — eine Mail
 // an den Melder gibt es serverseitig ausschließlich beim Wechsel auf „gelöst" (setStatus/notify in
 // server.js), nie beim direkten Schließen.
+// Rückfragen vorm Lösen/Schließen (W0-2/W0-4). Reine Hilfen, damit test/close-prompts.test.js sie
+// ohne Browser prüfen kann.
+// Laufende Zeitmessung: Minuten (mindestens 1, wie POST /api/timer/stop) und der Fragetext.
+function runningTimerMinutes(timer, now = Date.now()) {
+  return Math.max(1, Math.min(1440, Math.round((now - timer.startedAt) / 60000)));
+}
+function runningTimerQuestion(timer, now = Date.now()) {
+  return `Zeitmessung läuft (${fmtHm(runningTimerMinutes(timer, now))}) – stoppen und als Tätigkeit erfassen?`;
+}
+// Geplante Termine, die noch nicht vorbei sind (nur bei denen wird beim Abschluss gefragt; vergangene
+// setzt der Server selbst auf „erledigt“).
+function futureAppointmentsOf(ticket, now = Date.now()) {
+  return (ticket.appointments || []).filter((a) => a.status === "geplant" && a.endsAt > now);
+}
+function appointmentsQuestion(list) {
+  const n = list.length;
+  return `${n === 1 ? "Es ist noch 1 geplanter Termin offen" : `Es sind noch ${n} geplante Termine offen`}: ${list.slice(0, 3).map((a) => `${fmtDate(a.startsAt)}${a.userName ? ` (${a.userName})` : ""}`).join(", ")}${n > 3 ? " …" : ""}. ${n === 1 ? "Termin" : "Termine"} absagen? Die eingeplanten Techniker werden dann benachrichtigt.`;
+}
+// Auswahldialog mit mehreren Antworten. Escape und Klick daneben zählen als „abbrechen“.
+function choiceDialog({ title, text, options }) {
+  return new Promise((resolve) => {
+    let done = false;
+    const overlay = openDialog(`
+      <h2>${escapeHtml(title)}</h2>
+      <p>${escapeHtml(text)}</p>
+      <div class="actions">${options.map((o, i) => `<button type="button" class="btn ${o.value === "cancel" ? "btn-ghost" : o.primary ? "btn-primary" : "btn-secondary"}" data-choice="${i}">${escapeHtml(o.label)}</button>`).join("")}</div>
+    `);
+    const rm = overlay.remove.bind(overlay);
+    overlay.remove = () => { if (!done) { done = true; resolve("cancel"); } rm(); };
+    overlay.querySelectorAll("[data-choice]").forEach((b) => b.addEventListener("click", () => {
+      done = true;
+      resolve(options[Number(b.dataset.choice)].value);
+      rm();
+    }));
+  });
+}
+
 function confirmCloseDialog({ title, primaryLabel, totalMinutes, activityCount, mailTo }) {
   return new Promise((resolve) => {
     const overlay = openDialog(`
@@ -539,7 +576,9 @@ function parseHash() {
   const [rawTab, id] = pathPart.split("/");
   // Nur ein wirkliches "#/tickets/<id>" öffnet eine Akte — ein unbekannter Pfad mit einem zweiten
   // Segment (z. B. ein Tippfehler) fällt auf die Liste zurück, statt aus Versehen ein Ticket zu öffnen.
-  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", id: rawTab === "tickets" && id ? Number(id) : null, query: queryPart || "" };
+  // Zweite Ausnahme: „#/abrechnung/<id>“ ist die Laufakte (public/billing.js). Ohne sie fiel die Adresse
+  // auf die Übersicht zurück, und die Detailansicht war weder per Link noch per Zeile erreichbar.
+  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", id: (rawTab === "tickets" || rawTab === "abrechnung") && id ? Number(id) || null : null, query: queryPart || "" };
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -2352,6 +2391,16 @@ function ticketChangedText(p) {
   return `Ticket bearbeitet: ${parts.join("; ") || "ohne sichtbare Änderung"}${entryMoveText(p)}`;
 }
 
+// Verlaufstexte der Alarm-Ereignisse (lib/alerts.js) und der Portal-Aktionen (lib/portal-internal.js).
+// test/event-texts.test.js gleicht jede Ereignisart, die der Server anlegen kann, mit eventTextFor ab.
+const ALERT_SOURCE_WORDS = { status: "Monitoring (status)", "doku-rmm": "RMM (doku)", lookup: "Watchlist (lookup)", sammel: "Sammelticket" };
+const ALERT_SEVERITY_WORDS = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
+function alertEventSuffix(p) {
+  const parts = [];
+  if (p.quelle) parts.push(`Quelle ${ALERT_SOURCE_WORDS[p.quelle] || p.quelle}`);
+  if (p.schwere) parts.push(`Schwere ${ALERT_SEVERITY_WORDS[p.schwere] || p.schwere}`);
+  return parts.length ? ` (${parts.join(", ")})` : "";
+}
 function eventTextFor(e) {
   const p = e.payload || {};
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
@@ -2396,9 +2445,21 @@ function eventTextFor(e) {
   if (e.kind === "know_entry") return `Als Wissensartikel übernommen: „${p.title || "Eintrag"}“`;
   if (e.kind === "runbook") return `Runbook „${p.name || "Durchlauf"}“ gestartet`;
   if (e.kind === "runbook_update") return `Runbook „${p.name || "Durchlauf"}“: ${RUNBOOK_UPDATE_WORDS[p.kind] || "Rückmeldung"}${p.progress ? ` (${p.progress})` : ""}`;
+  if (e.kind === "alarm") return `Alarm eingegangen${alertEventSuffix(p)}`;
+  if (e.kind === "alarm_erneut") return `Alarm erneut ausgelöst${p.anzahl ? ` (${p.anzahl}×)` : ""}${p.quelle ? `, Quelle ${ALERT_SOURCE_WORDS[p.quelle] || p.quelle}` : ""}`;
+  if (e.kind === "alarm_erholt") return `Alarm hat sich erholt${alertEventSuffix(p)}`;
+  if (e.kind === "alarm_aufgeloest") return `Alarm wurde aufgelöst${alertEventSuffix(p)}`;
+  if (e.kind === "alarm_unbekannt") return `Alarm ohne Erholung geschlossen, Zustand unbekannt${alertEventSuffix(p)} — das Problem kann weiter bestehen`;
+  if (e.kind === "alarm_schwere") return `Schwere des Alarms geändert${alertEventSuffix(p)}`;
+  if (e.kind === "alarm_sammel") return `Sammelticket angelegt: mehr als ${p.limit || "?"} Alarm-Tickets in ${p.minuten || "?"} Minuten, weitere Alarme landen hier als Notiz`;
+  if (e.kind === "portal_confirmed") return `Im Kundenportal als behoben bestätigt${p.contactName ? ` von ${p.contactName}` : ""}`;
+  if (e.kind === "portal_closed") return `Im Kundenportal geschlossen${p.contactName ? ` von ${p.contactName}` : ""}${p.grund ? `: ${p.grund}` : ""}`;
+  if (e.kind === "portal_rating") return `Bewertung aus dem Kundenportal: ${p.score} von 5${p.contactName ? ` (${p.contactName})` : ""}`;
+  if (e.kind === "kontakt_anonymisiert") return `Kontaktdaten anonymisiert${p.grund ? ` (${p.grund})` : ""}`;
   if (e.kind.startsWith("appointment_")) return appointmentEventText(e); // planning.js
   if (e.kind.startsWith("protocol_")) return protocolEventText(e); // protocol.js
-  return e.kind;
+  // Nie den rohen Schlüssel zeigen; der Test (event-texts) hält diesen Zweig für unerreichbar.
+  return `Weiteres Ereignis (${String(e.kind).replace(/_/g, " ")})`;
 }
 
 // Zeilenmenü der Tätigkeiten (Bearbeiten, Löschen). EIN Zuhörer am dauerhaften #view, einmal beim
@@ -2925,14 +2986,71 @@ async function renderTicketDetail(id) {
   if (pendingAutosave) { setAutosave("saved", pendingAutosave); pendingAutosave = null; }
   // Rückfrage vorm Lösen/Schließen (Nutzerwunsch 2026-09-23): jeder Weg zu „geloest"/„geschlossen"
   // läuft hier durch — Status-Select, Aktionsleisten-Knopf. Bricht der Nutzer ab, ändert sich nichts.
+  // Liefert false (abgebrochen, oder die Zeit wird gerade erfasst und der Abschluss danach wiederholt)
+  // oder ein Objekt mit Begleitwünschen für das PATCH ({} bzw. { appointmentsOnClose }).
   async function confirmStatusIfNeeded(status) {
-    if (status !== "geloest" && status !== "geschlossen") return true;
+    if (status !== "geloest" && status !== "geschlossen") return {};
+    // Laufende Zeitmessung dieses Tickets: sonst liefe sie nach dem Abschluss weiter (W0-2).
+    if (t.timer && t.timer.running) {
+      const choice = await choiceDialog({
+        title: "Zeitmessung läuft",
+        text: runningTimerQuestion(t.timer),
+        options: [
+          { value: "capture", label: "Erfassen", primary: true },
+          { value: "discard", label: "Verwerfen" },
+          { value: "cancel", label: "Abbrechen" },
+        ],
+      });
+      if (choice === "cancel") return false;
+      let stopped = null;
+      try {
+        stopped = (await api("/api/timer/stop", { method: "POST" })).stopped;
+      } catch (err) {
+        window.stackDialog.error(`Zeitmessung konnte nicht gestoppt werden: ${err.message}`);
+        return false;
+      }
+      timerState = null;
+      paintTimerBar();
+      if (choice === "capture") {
+        const sameDay = localIsoDay(new Date(stopped.startedAt)) === localIsoDay(new Date());
+        openActivityDialog({
+          ticketId: t.id,
+          ticketLabel: `${t.label} · ${t.title}`,
+          prefill: { ticketId: t.id, minutes: stopped.minutes, activityType: stopped.activityDefault && stopped.activityDefault.code, ...(sameDay ? { workedOn: localIsoDay(new Date(stopped.startedAt)) } : {}), note: `gemessen ${fmtHm(stopped.minutes)} h` },
+          fromTimer: true,
+          onSaved: async () => {
+            flash("Tätigkeit erfasst.");
+            await render();
+            // Frische Akte, keine Zeitmessung mehr: den Abschluss noch einmal anstoßen.
+            const again = document.querySelector(`#detail-bar [data-bar="status"][data-status="${status}"]`);
+            if (again) again.click();
+          },
+        });
+        return false;
+      }
+      flash("Zeitmessung verworfen.", "warn");
+    }
+    const extra = {};
+    const future = futureAppointmentsOf(t);
+    if (future.length) {
+      const choice = await choiceDialog({
+        title: future.length === 1 ? "Geplanter Termin" : "Geplante Termine",
+        text: appointmentsQuestion(future),
+        options: [
+          { value: "absagen", label: future.length === 1 ? "Termin absagen" : "Termine absagen", primary: true },
+          { value: "belassen", label: "Beibehalten" },
+          { value: "cancel", label: "Abbrechen" },
+        ],
+      });
+      if (choice === "cancel") return false;
+      extra.appointmentsOnClose = choice;
+    }
     // Eine angefangene Tätigkeit steht nur als Entwurf im Browser (autosave.js) — nach dem Abschließen
     // springt die Ansicht zur Liste, und sie fehlte im Leistungsnachweis.
     const actForm = document.getElementById("act-form");
     const pendingActivity = actForm && ["act-desc", "act-dur"].some((id) => String(actForm.querySelector(`#${id}`)?.value || "").trim());
     if (pendingActivity && !(await window.stackDialog.confirm("Im Feld „Tätigkeit erfassen“ steht noch eine nicht erfasste Tätigkeit. Trotzdem abschließen? Der Entwurf bleibt erhalten, erscheint aber nicht im Leistungsnachweis.", { title: "Tätigkeit noch nicht erfasst", confirmLabel: "Trotzdem abschließen" }))) return false;
-    return confirmCloseDialog({
+    const ok = await confirmCloseDialog({
       title: status === "geloest" ? "Ticket lösen?" : "Ticket schließen?",
       primaryLabel: status === "geloest" ? "Lösen" : "Schließen",
       totalMinutes: t.totalMinutes,
@@ -2941,6 +3059,7 @@ async function renderTicketDetail(id) {
       // (afterTicketChange/resolvedNow in server.js) — beim Schließen nie, deshalb hier so eng gefasst.
       mailTo: status === "geloest" && canReply ? t.reporterEmail : null,
     });
+    return ok ? extra : false;
   }
   // Statusauswahl statt Segmentleiste (Nutzerwunsch 2026-09-23): dieselbe PATCH-Logik wie zuvor am
   // Segment-Knopf. Ein natives <select> zeigt den neuen Wert schon vor dem Speichern an — schlägt
@@ -2949,8 +3068,9 @@ async function renderTicketDetail(id) {
     const select = e.target;
     const value = select.value;
     if (value === t.status) return;
-    if (!(await confirmStatusIfNeeded(value))) { select.value = t.status; return; }
-    const ok = await patch({ status: value });
+    const extra = await confirmStatusIfNeeded(value);
+    if (!extra) { select.value = t.status; return; }
+    const ok = await patch({ status: value, ...extra });
     if (!ok) select.value = t.status;
   });
   document.getElementById("td-assignee").addEventListener("change", (e) => patch({ assignee: e.target.value }));
@@ -2983,7 +3103,7 @@ async function renderTicketDetail(id) {
     const b = e.target.closest("[data-bar]");
     if (!b) return;
     const act = b.dataset.bar;
-    if (act === "status") { if (await confirmStatusIfNeeded(b.dataset.status)) patch({ status: b.dataset.status }); }
+    if (act === "status") { const extra = await confirmStatusIfNeeded(b.dataset.status); if (extra) patch({ status: b.dataset.status, ...extra }); }
     else if (act === "activity") openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Tätigkeit erfasst."); render(); } });
     else if (act === "travel") openNewTravel();
     else if (act === "material") openAddMaterialDialog(t, render);
@@ -4873,7 +4993,7 @@ function alertSettingsHtml(a) {
         <label class="switch-line"><input type="checkbox" role="switch" id="al-auto-resolve" ${a.autoResolve ? "checked" : ""}> Ticket automatisch lösen, wenn sich alle seine Alarme erholt haben</label>
         <p class="hint">Vorgabe: aus — die Erholung steht dann nur als Notiz im Ticket, gelöst wird von Hand. „Zustand unbekannt“ (Gerät meldet sich nicht) zählt nie als Erholung.</p>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-resolve-source" ${a.resolveSourceOnClose ? "checked" : ""}> RMM-Alarm auflösen, wenn das Ticket gelöst oder geschlossen wird</label>
-        <p class="hint">Vorgabe: aus. An: wer ein Alarm-Ticket löst oder schließt, löst die noch offenen RMM-Alarme dazu in doku mit auf. Vorfall-, Gesundheits-Tor- und Standort-Alarme bleiben offen, bis ihr Zustand endet; das Ergebnis steht als interne Notiz im Ticket.</p>
+        <p class="hint">Vorgabe: an. Wer ein Alarm-Ticket löst oder schließt, löst die noch offenen RMM-Alarme dazu in doku mit auf; aus: der Alarm bleibt in doku offen. Vorfall-, Gesundheits-Tor- und Standort-Alarme bleiben offen, bis ihr Zustand endet; das Ergebnis steht als interne Notiz im Ticket.</p>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-portal" ${a.portalVisible ? "checked" : ""}> Alarm-Tickets im Kundenportal zeigen</label>
         <p class="hint">Vorgabe: aus — Alarm-Tickets (auch Sammeltickets) entstehen im Portal verborgen; einzeln freigeben geht in der Ticketakte.</p>
         <p class="field-error form-error" hidden></p>

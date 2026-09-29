@@ -16,7 +16,7 @@
 //   • „stale" (Re-Audit R1, N8): der Sender hat den Alarm ohne Erholung geschlossen („Zustand seit
 //     über 24 h unbekannt" — Gerät still). Nur interne Notiz; zählt weiter als NICHT erholt, löst
 //     also nie automatisch. Ein späteres „firing" gilt als erneut ausgelöst, „resolved" als Erholung.
-//   • Rückkanal (Einstellung „Alarm beim Lösen des Tickets auflösen", Vorgabe aus): wird ein
+//   • Rückkanal (Einstellung „Alarm beim Lösen des Tickets auflösen", Vorgabe AN): wird ein
 //     Alarm-Ticket von Hand gelöst oder geschlossen, meldet server.js die noch nicht erholten
 //     doku-Alarme an doku (closeSourceAlerts) und vermerkt das Ergebnis als interne Notiz.
 //   • Sturmschutz: mehr als N neue Alarm-Tickets je Kunde in M Minuten → weitere Alarme landen in
@@ -50,7 +50,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   stormLimit: 5,
   stormWindowMin: 5,
   // Rückkanal: Ticket gelöst/geschlossen → Alarm in doku auflösen (nur doku-rmm, keine Sonderalarme).
-  resolveSourceOnClose: false,
+  // Vorgabe AN (W0-5): sonst blieb der Alarm nach dem Lösen des Tickets in doku offen; abschaltbar.
+  resolveSourceOnClose: true,
 });
 const STORM_LIMIT_MAX = 100;
 const STORM_WINDOW_MAX = 240;
@@ -153,7 +154,7 @@ function validateSettings(body) {
   if (!Number.isInteger(stormLimit) || stormLimit < 1 || stormLimit > STORM_LIMIT_MAX) return { error: `Sturmschutz: Anzahl muss eine ganze Zahl von 1 bis ${STORM_LIMIT_MAX} sein` };
   const stormWindowMin = Number(body.stormWindowMin);
   if (!Number.isInteger(stormWindowMin) || stormWindowMin < 1 || stormWindowMin > STORM_WINDOW_MAX) return { error: `Sturmschutz: Zeitraum muss eine ganze Zahl von 1 bis ${STORM_WINDOW_MAX} Minuten sein` };
-  return { value: { priorities, autoResolve: body.autoResolve, portalVisible: body.portalVisible === true, stormLimit, stormWindowMin, resolveSourceOnClose: body.resolveSourceOnClose === true } };
+  return { value: { priorities, autoResolve: body.autoResolve, portalVisible: body.portalVisible === true, stormLimit, stormWindowMin, resolveSourceOnClose: body.resolveSourceOnClose !== false } };
 }
 
 function writeSettings(db, value, actor) {

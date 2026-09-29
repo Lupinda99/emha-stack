@@ -2,6 +2,7 @@
 // („Abrechnungsläufe" für alles, zusätzlich „Stornieren" fürs Storno; Beträge nur mit „Preise sehen").
 //
 //   GET    /api/billing/overview?month=JJJJ-MM      Kunden mit offenen Positionen + Läufe im Monat
+//   GET    /api/billing/preview?month=&customerId=  Vorschau ohne Schreiben (legt keinen Entwurf an)
 //   GET    /api/billing/runs?month=&customerId=     Läufe (ohne Positionen)
 //   POST   /api/billing/runs                        { customerId, from, to } oder { month, all: true }
 //   GET    /api/billing/runs/:id                    Lauf mit Positionen
@@ -70,6 +71,27 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     // Nachberechnung) sichtbar machen, damit sie nicht liegen bleiben.
     const late = rows.filter((r) => r.warnings.some((w) => w.code === "nachzuegler" || w.code === "nachberechnung")).map((r) => r.customer.name);
     res.json({ month, from: range.from, to: range.to, customers: rows, runs, lateCustomers: late });
+  });
+
+  // Vorschau (W0-1): was würde für diesen Kunden im Monat abgerechnet? Schreibt NICHTS — einen
+  // Entwurf legt erst POST /api/billing/runs an (ausdrücklicher Knopf „Entwurf anlegen“). Vorher
+  // erzeugte schon das bloße Ansehen einer Kundenzeile einen Entwurf.
+  app.get("/api/billing/preview", async (req, res) => {
+    const range = monthRange(req.query.month ? String(req.query.month) : previousMonthKey());
+    if (!range) return res.status(400).json({ error: "Monat muss im Format JJJJ-MM sein" });
+    const customerId = Number(req.query.customerId);
+    if (!Number.isInteger(customerId) || customerId <= 0) return res.status(400).json({ error: "Kunde erforderlich" });
+    if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    if (!VIS.guardCustomer(db, customerId, res)) return undefined;
+    const b = await billingFor(customerId);
+    const draft = B.computeDraft(db, { customerId, from: range.from, to: range.to, billing: b.billing, billingUnknown: b.unknown });
+    if (!draft) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const existing = db.prepare("SELECT id FROM billing_runs WHERE customer_ref = ? AND period_from = ? AND period_to = ? AND status = 'entwurf'").get(customerId, range.from, range.to);
+    res.json({
+      customer: draft.customer, from: range.from, to: range.to, totals: draft.totals, warnings: draft.warnings, blocking: draft.blocking,
+      existingDraftId: existing ? existing.id : null,
+      items: draft.items.map((it) => ({ position: it.position, kind: it.kind, day: it.day, text: it.text, qtyMilli: it.qtyMilli, unit: it.unit, unitPriceCents: it.unitPriceCents, amountCents: it.amountCents, ticketId: it.ticketId, mode: it.mode })),
+    });
   });
 
   // Vorlagen für die Auswahl beim Festschreiben und im Export-Menü (ohne Geheimnisse). `stale`:

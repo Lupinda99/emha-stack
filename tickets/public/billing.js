@@ -38,6 +38,59 @@ function warningBadges(warnings) {
   return `<span class="cluster">${blocking ? `<span class="badge badge-danger">! ${blocking} offen</span>` : ""}${rest ? `<span class="badge badge-warn">! ${rest} Hinweis${rest === 1 ? "" : "e"}</span>` : ""}</span>`;
 }
 
+// Entwurf verwerfen (nur Entwürfe ohne Nummer; der Server lehnt alles andere ab). Ein Entwurf hat
+// noch nichts markiert — die Zeiten und Materialien sind danach unverändert offen.
+async function discardBillingDraft(runId, after) {
+  const ok = await stackDialog.confirm("Diesen Entwurf verwerfen? Es wurde noch nichts markiert: die Zeiten und Materialien bleiben offen und lassen sich später erneut abrechnen.", { title: "Entwurf verwerfen", confirmLabel: "Verwerfen", danger: true });
+  if (!ok) return;
+  try {
+    await api(`/api/billing/runs/${runId}`, { method: "DELETE" });
+    flash("Entwurf verworfen.");
+    after();
+  } catch (err) { stackDialog.error(err.message); }
+}
+
+function billingPreviewHtml(p) {
+  const rows = p.items.map((it) => `<tr>
+        <td data-label="Datum">${fmtDay(it.day)}</td>
+        <td data-label="Art">${escapeHtml(ITEM_KIND_LABELS[it.kind] || it.kind)}</td>
+        <td data-label="Leistung">${escapeHtml(it.text)}</td>
+        <td data-label="Menge" class="num">${(it.qtyMilli / 1000).toLocaleString("de-DE", { maximumFractionDigits: 3 })} ${escapeHtml(it.unit)}</td>
+        <td data-label="Betrag" class="num">${billingEuro(it.amountCents)}</td>
+      </tr>`).join("");
+  return `
+    <h2>Vorschau: ${escapeHtml(p.customer.name)}</h2>
+    <p class="muted">Leistungszeitraum ${fmtDay(p.from)} – ${fmtDay(p.to)}. Das ist nur eine Vorschau, es wurde nichts angelegt und nichts markiert.</p>
+    ${p.items.length ? `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Positionen der Vorschau</caption>
+      <thead><tr><th scope="col">Datum</th><th scope="col">Art</th><th scope="col">Leistung</th><th scope="col" class="num">Menge</th><th scope="col" class="num">Betrag</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+      <p><strong>Summe netto: ${billingEuro(p.totals.netCents)}</strong></p>` : `<div class="empty-state"><h3>Nichts abzurechnen</h3><p>In diesem Zeitraum gibt es keine offenen Positionen.</p></div>`}
+    ${p.warnings && p.warnings.length ? `<h3>Hinweise</h3>${warningListHtml(p.warnings)}` : ""}
+    ${p.existingDraftId ? `<p class="callout callout-warn" role="status">! Für diesen Zeitraum gibt es schon einen Entwurf. „Entwurf aktualisieren“ rechnet ihn neu.</p>` : ""}
+    <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Schließen</button>${p.existingDraftId ? `<a class="btn btn-secondary" id="bl-prev-open" href="#/abrechnung/${p.existingDraftId}">Entwurf öffnen</a>` : ""}<button type="button" class="btn btn-primary" id="bl-prev-create">${p.existingDraftId ? "Entwurf aktualisieren" : "Entwurf anlegen"}</button></div>`;
+}
+
+async function openBillingPreview(customerId) {
+  let p;
+  try {
+    p = await api(`/api/billing/preview?month=${encodeURIComponent(billingMonth)}&customerId=${customerId}`);
+  } catch (err) { stackDialog.error(err.message); return; }
+  const overlay = openDialog(billingPreviewHtml(p));
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#bl-prev-open")?.addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#bl-prev-create").addEventListener("click", async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      const r = await api("/api/billing/runs", { method: "POST", body: { month: billingMonth, customerId } });
+      overlay.remove();
+      navigate(`#/abrechnung/${r.runs[0].id}`);
+    } catch (err) {
+      ev.currentTarget.disabled = false;
+      stackDialog.error(err.message);
+    }
+  });
+}
+
 async function renderBillingPage(query) {
   const id = parseHash().id;
   if (id) return renderBillingRun(id);
@@ -75,7 +128,7 @@ async function renderBillingPage(query) {
           <td data-label="Betrag netto" class="num"><strong>${billingEuro(c.open.netCents)}</strong></td>
           <td data-label="Hinweise">${warningBadges(c.warnings)}</td>
           <td data-label="Lauf">${c.runs.length ? c.runs.map((r) => `<a href="#/abrechnung/${r.id}">${escapeHtml(r.runNo || "Entwurf")}</a> ${runStatusBadge(r.status)}`).join("<br>") : '<span class="muted">—</span>'}</td>
-          <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.customer.name}`)}<div data-row-actions hidden><button type="button" class="btn btn-secondary btn-sm" data-bl-open="${c.customerId}">Entwurf erstellen oder aktualisieren</button></div></td>
+          <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.customer.name}`)}<div data-row-actions hidden><button type="button" class="btn btn-secondary btn-sm" data-bl-open="${c.customerId}">Vorschau ansehen</button>${c.runs.filter((r) => r.status === "entwurf").map((r) => `<button type="button" class="btn btn-ghost btn-sm" data-bl-discard="${r.id}">Entwurf verwerfen</button>`).join("")}</div></td>
         </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><h3>Nichts offen</h3><p>Für diesen Monat gibt es keine offenen abrechenbaren Zeiten, Materialien oder Vertragspositionen.</p></div>`}
     </section>
     <section class="card">
@@ -96,14 +149,9 @@ async function renderBillingPage(query) {
     billingMonth = e.target.value;
     navigate(`#/abrechnung?month=${billingMonth}`);
   });
-  view.querySelectorAll("[data-bl-open]").forEach((b) => b.addEventListener("click", async () => {
-    try {
-      const r = await api("/api/billing/runs", { method: "POST", body: { month: billingMonth, customerId: Number(b.dataset.blOpen) } });
-      navigate(`#/abrechnung/${r.runs[0].id}`);
-    } catch (err) {
-      stackDialog.error(err.message);
-    }
-  }));
+  // Ein Klick auf den Kunden zeigt nur die Vorschau; einen Entwurf legt erst „Entwurf anlegen“ an.
+  view.querySelectorAll("[data-bl-open]").forEach((b) => b.addEventListener("click", () => openBillingPreview(Number(b.dataset.blOpen))));
+  view.querySelectorAll("[data-bl-discard]").forEach((b) => b.addEventListener("click", () => discardBillingDraft(Number(b.dataset.blDiscard), () => render())));
   document.getElementById("hdr-billing-all").addEventListener("click", async () => {
     const ok = await stackDialog.confirm(`Für alle Kunden mit offenen Positionen im ${fmtDay(data.from).slice(3)} einen Entwurf erstellen? Entwürfe markieren noch nichts.`, { title: "Entwürfe erstellen", confirmLabel: "Entwürfe erstellen" });
     if (!ok) return;
@@ -158,7 +206,7 @@ async function renderBillingRun(id) {
   const pushTemplates = tpl.templates.filter((t) => t.capabilities && t.capabilities.push);
   const menu = [
     isDraft || !can("abrechnung.export") ? "" : exportMenuHtml(run, tpl.templates),
-    isDraft ? `<button type="button" class="menu-item is-danger" role="menuitem" id="bl-delete">Entwurf löschen</button>` : "",
+    isDraft ? `<button type="button" class="menu-item is-danger" role="menuitem" id="bl-delete">Entwurf verwerfen</button>` : "",
     locked && !run.pushPending && can("abrechnung.storno") ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-danger" role="menuitem" id="bl-cancel">Lauf stornieren …</button>` : "",
   ].join("");
   setHeader({
@@ -264,14 +312,7 @@ async function renderBillingRun(id) {
     ev.preventDefault();
     if (await confirmBillingExport(run, a.dataset.export)) window.location.href = a.getAttribute("href");
   }));
-  document.getElementById("bl-delete")?.addEventListener("click", async () => {
-    const ok = await stackDialog.confirm("Diesen Entwurf löschen? Es wurde noch nichts markiert.", { title: "Entwurf löschen", confirmLabel: "Löschen", danger: true });
-    if (!ok) return;
-    try {
-      await api(`/api/billing/runs/${run.id}`, { method: "DELETE" });
-      navigate(`#/abrechnung?month=${run.periodTo.slice(0, 7)}`);
-    } catch (err) { stackDialog.error(err.message); }
-  });
+  document.getElementById("bl-delete")?.addEventListener("click", () => discardBillingDraft(run.id, () => navigate(`#/abrechnung?month=${run.periodTo.slice(0, 7)}`)));
   document.getElementById("bl-cancel")?.addEventListener("click", async () => {
     const reason = await stackDialog.prompt(`Lauf ${run.runNo} stornieren: die Positionen werden wieder frei, der Lauf bleibt als „storniert“ sichtbar. Grund (Pflicht):`, { title: "Lauf stornieren", confirmLabel: "Stornieren", value: "" });
     if (reason == null) return;

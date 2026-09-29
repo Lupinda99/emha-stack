@@ -1214,6 +1214,8 @@ function createApp(options = {}) {
     return delta;
   }
 
+  // Von APPT.registerAppointmentRoutes gesetzt (weiter unten); wird nur zur Laufzeit einer Anfrage gelesen.
+  let apptApi = null;
   function setStatus(row, status, actor, now, extra = null) {
     if (status === row.status) return { changed: false, resolvedNow: false };
     // Pause endet VOR dem Statuswechsel (verschiebt die Fristen), beginnt danach.
@@ -1234,6 +1236,8 @@ function createApp(options = {}) {
     sets.push("updated_at = ?"); params.push(now, row.id);
     db.prepare(`UPDATE tickets SET ${sets.join(", ")} WHERE id = ?`).run(...params);
     addEvent(row.id, actor, "status", { from: row.status, to: status, ...(extra || {}) }, now);
+    // Vergangene geplante Termine sind mit dem Abschluss erledigt (lib/appointments.js, W0-4).
+    if (status === "geloest" || status === "geschlossen") APPT.completePastOnClose(db, row.id, { now, actor, addEvent, names: userDisplayNames() });
     if (status === "wartet_kunde") startSlaPause({ ...row, sla_paused_at: null }, actor, now);
     // `ticket.closed` gilt für den endgültigen Abschluss — „gelöst" ist im Service Desk noch ein
     // offener Zustand (der Melder kann widersprechen, siehe lib/mail-inbound.js).
@@ -3248,6 +3252,8 @@ function createApp(options = {}) {
     db.transaction(() => {
       if (p.status !== undefined && p.status !== row.status) {
         resolvedNow = setStatus(row, p.status, u.username, now).resolvedNow;
+        // Zukünftige Termine nur mit ausdrücklicher Zustimmung absagen (Rückfrage in der Akte).
+        if (p.appointmentsOnClose === "absagen" && (p.status === "geloest" || p.status === "geschlossen")) apptApi.cancelFutureOnClose(row, u, now);
         if (viaAssistant(req)) addEvent(row.id, u.username, "assistant", { was: "status", to: p.status }, now);
         notices.push(statusNotice(p.status));
       }
@@ -4297,7 +4303,7 @@ function createApp(options = {}) {
   });
 
   // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
-  APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl });
+  apptApi = APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
   PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin: (req, res, next) => next() /* Recht „Einsatzprotokolle löschen" prüft lib/permissions.js */, brandName: BRAND_NAME, todayIso, branding, drawLogos });
   // --- Gespeicherte Ansichten (je Benutzer) und Textvorlagen (für alle) ----------------------------

@@ -1,0 +1,107 @@
+// Welle 0, Punkt 6: Alarm-Tickets im Kundenportal. Wird ein Alarm- oder RMM-Regel-Ticket freigegeben,
+// liest der Kunde einen verständlichen Text in Sie-Form statt des rohen Alarmtexts (Quelle, Schwere,
+// Prüfschlüssel). Hat ein Techniker Titel oder Beschreibung selbst geändert, gilt sein Text.
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-w0-portal-"));
+process.env.INTERNAL_SECRET = "test";
+process.env.TICKETS_ALERTS_SECRET = "alerts-test-secret";
+process.env.PORTAL_API_SECRET = "portal-test-secret";
+process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
+process.env.BRAND_NAME = "Beispiel IT";
+process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
+process.env.DOMAIN = "example.test";
+delete process.env.TICKETS_SMTP_HOST;
+
+const { createApp } = require("../server");
+const { getDb } = require("../lib/db");
+const portalContext = require("../lib/portal-context");
+
+const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" };
+const ALERT_AUTH = { "X-Internal-Auth": "alerts-test-secret" };
+const PORTAL = { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "contact-petra", customerCentralId: "cent-portal", scope: "all", portalEnabledAt: 1, name: "Petra Musterfrau", email: null }, process.env.PORTAL_CONTEXT_SECRET) };
+
+let server;
+let base;
+let db;
+
+async function call(method, url, { body, headers = ADMIN } = {}) {
+  const res = await fetch(base + url, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { text }; }
+  return { status: res.status, data, text };
+}
+const alert = (body) => call("POST", "/api/internal/alerts", { body, headers: ALERT_AUTH });
+const share = (id) => call("PATCH", `/api/tickets/${id}`, { body: { portalMode: "freigegeben" } });
+
+before(async () => {
+  const app = createApp();
+  server = app.listen(0);
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  db = getDb();
+  const cid = (await call("POST", "/api/customers", { body: { name: "Portal Alarm GmbH" } })).data.id;
+  db.prepare("UPDATE customers SET central_id = ? WHERE id = ?").run("cent-portal", cid);
+});
+after(() => server.close());
+
+test("Freigegebenes Alarm-Ticket: Kunde sieht Titel und Text in Sie-Form, nie den Alarmtext", async () => {
+  const t = (await alert({
+    source: "doku-rmm", externalId: "check:1:device:512", customerCentralId: "cent-portal", severity: "error",
+    title: "C: unter 10 % frei — SRV-FILE01", text: "Laufwerk C: hat 8 % frei (Schwelle 10 %), Check 1 / Gerät 512",
+    deviceRef: { deviceId: "512", customerCentralId: "cent-portal", name: "SRV-FILE01", key: "g512", source: "general" },
+  })).data.ticket.id;
+  assert.equal((await share(t)).status, 200);
+  const list = (await call("GET", "/api/internal/portal/tickets?state=offen", { headers: PORTAL })).data.tickets;
+  const item = list.find((x) => x.label.endsWith(String(db.prepare("SELECT number FROM tickets WHERE id = ?").get(t).number)));
+  assert.ok(item, "das Ticket ist im Portal sichtbar");
+  assert.equal(item.title, "Hinweis unserer IT-Überwachung: SRV-FILE01");
+  assert.equal(item.reporterName, "IT-Überwachung");
+  assert.equal(item.category, "Überwachung");
+  const detail = (await call("GET", `/api/internal/portal/tickets/${item.ref}`, { headers: PORTAL })).data;
+  assert.match(detail.description, /^Unsere Überwachung hat eine Auffälligkeit an „SRV-FILE01“ festgestellt\. Wir prüfen sie und melden uns bei Ihnen/);
+  assert.match(detail.description, /Sie müssen nichts unternehmen\.$/);
+  const everything = JSON.stringify({ list, detail });
+  for (const raw of ["unter 10 %", "Schwelle", "check:1", "RMM", "doku-rmm", "Fehler", "monitoring"]) assert.ok(!everything.includes(raw), `roher Alarmtext im Portal: ${raw}`);
+});
+
+test("Nach dem Lösen: Vergangenheitsform, weiterhin ohne Rohtext", async () => {
+  const t = (await alert({ source: "status", externalId: "monitor:7", customerCentralId: "cent-portal", severity: "critical", title: "HTTP 503 auf https://intern.example" })).data.ticket.id;
+  await share(t);
+  await call("PATCH", `/api/tickets/${t}`, { body: { status: "geloest" } });
+  const list = (await call("GET", "/api/internal/portal/tickets?state=erledigt", { headers: PORTAL })).data.tickets;
+  const item = list.find((x) => x.title === "Hinweis unserer IT-Überwachung");
+  assert.ok(item, JSON.stringify(list.map((x) => x.title)));
+  const detail = (await call("GET", `/api/internal/portal/tickets/${item.ref}`, { headers: PORTAL })).data;
+  assert.equal(detail.description, "Unsere Überwachung hatte eine Auffälligkeit gemeldet. Wir haben sie bearbeitet.");
+  assert.ok(!JSON.stringify(detail).includes("503"));
+});
+
+test("Vom Techniker selbst geänderter Titel und Text gilt unverändert", async () => {
+  const t = (await alert({ source: "lookup", externalId: "watch:3", customerCentralId: "cent-portal", severity: "warning", title: "Zertifikat läuft ab" })).data.ticket.id;
+  await share(t);
+  const put = await call("PUT", `/api/tickets/${t}`, { body: { customerId: db.prepare("SELECT customer_id FROM tickets WHERE id = ?").get(t).customer_id, title: "Ihr Zertifikat wird erneuert", description: "Wir erneuern das Zertifikat am Freitag." } });
+  assert.equal(put.status, 200, JSON.stringify(put.data));
+  const list = (await call("GET", "/api/internal/portal/tickets?state=offen", { headers: PORTAL })).data.tickets;
+  const item = list.find((x) => x.title === "Ihr Zertifikat wird erneuert");
+  assert.ok(item, JSON.stringify(list.map((x) => x.title)));
+  const detail = (await call("GET", `/api/internal/portal/tickets/${item.ref}`, { headers: PORTAL })).data;
+  assert.equal(detail.description, "Wir erneuern das Zertifikat am Freitag.");
+});
+
+test("Normale Tickets bleiben unverändert (nur die Quelle monitoring wird umformuliert)", async () => {
+  const cid = db.prepare("SELECT id FROM customers WHERE central_id = 'cent-portal'").get().id;
+  const t = (await call("POST", "/api/tickets", { body: { customerId: cid, title: "Drucker druckt nicht", description: "Seit heute früh", reporterName: "Petra" } })).data.id;
+  await share(t);
+  const list = (await call("GET", "/api/internal/portal/tickets?state=offen", { headers: PORTAL })).data.tickets;
+  const item = list.find((x) => x.title === "Drucker druckt nicht");
+  assert.ok(item);
+  assert.equal(item.reporterName, "Petra");
+  const detail = (await call("GET", `/api/internal/portal/tickets/${item.ref}`, { headers: PORTAL })).data;
+  assert.equal(detail.description, "Seit heute früh");
+});
