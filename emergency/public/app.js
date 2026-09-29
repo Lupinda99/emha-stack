@@ -154,7 +154,10 @@ function openDialog(html, { wide = false, onClose } = {}) {
     if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
     if (onClose) onClose();
   };
-  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.close(); });
+  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
+  let downOnBackdrop = false;
+  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
+  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) overlay.close(); });
   overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); overlay.close(); } });
   document.body.appendChild(overlay);
   const first = overlay.querySelector("input:not([type=hidden]), select, textarea, button");

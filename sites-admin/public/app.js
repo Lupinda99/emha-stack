@@ -180,7 +180,10 @@
       overlay.addEventListener("keydown", onKeydown);
     });
   }
-  overlay.addEventListener("click", (ev) => { if (ev.target === overlay) closeDialog(); });
+  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
+  let downOnBackdrop = false;
+  overlay.addEventListener("mousedown", (ev) => { downOnBackdrop = ev.target === overlay; });
+  overlay.addEventListener("click", (ev) => { if (downOnBackdrop && ev.target === overlay) closeDialog(); });
 
   const listBody = document.getElementById("list-body");
 

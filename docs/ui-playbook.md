@@ -107,6 +107,7 @@ für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
 | Fall | Baustein |
 |---|---|
 | Ein Wert aus einer festen Liste (Status, Priorität, Zeitart, Zuständig) | `<select>` — zentral gestaltet, auch die aufgeklappte Liste |
+| Ein Wert aus einer langen Liste (Kunde, Zuständig, Gerät, Vertrag) | `<select data-search>` oder `data-search-selects` am Formular — Suchfeld oben in der aufgeklappten Liste (`shared/select-search.js`, Touch-Geräte behalten die Systemliste) |
 | Freitext mit Vorschlägen (Branche, Kategorie, Rolle) | `<input list>` + `<datalist>` — die Liste zeichnet `shared/combobox.js` |
 | 2–3 Werte, die man ständig umschaltet (Ansicht, Zeitraum) | Segmentknöpfe `.tabs.is-pills` |
 | Filter mit Mehrfachauswahl (Status, Gruppen) | Chips `.chip[aria-pressed]` |
