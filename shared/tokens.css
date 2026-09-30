@@ -3919,7 +3919,12 @@ main.page-work {
   .work-shell.is-collapsed :is(.work-nav-label, .work-nav-meta) {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
   }
-  .work-shell.is-collapsed .work-nav-group { display: none; }
+  /* Gruppen (Ansichten, Favoriten, Zuletzt besucht) bleiben erreichbar: der Kopf wird ein Symbolknopf, ein Klick klappt die
+     Leiste aus und öffnet die Gruppe (shared/work-shell.js); die Einträge selbst erscheinen erst ausgeklappt. */
+  .work-shell.is-collapsed .work-nav-sublist { display: none; }
+  .work-shell.is-collapsed .work-nav-group { margin-top: var(--space-2); }
+  .work-shell.is-collapsed .work-nav-group-head { justify-content: center; padding-inline: 0; }
+  .work-shell.is-collapsed .work-nav-group-head > .work-nav-chevron { display: none; }
   .work-shell.is-collapsed .work-nav-link { justify-content: center; padding-inline: 0; }
   .work-shell.is-collapsed .work-nav-count {
     position: absolute; top: 0; right: 2px; margin: 0; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 16px;
@@ -4034,7 +4039,7 @@ main.page-work {
 .page-quick { display: inline-flex; align-items: center; gap: 2px; margin-left: var(--space-2); }
 .page-quick .btn-icon { min-width: 32px; min-height: 32px; color: var(--accent); }
 .page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
-.page-actions > .btn { min-height: 34px; padding: 0.3rem 0.8rem; font-size: var(--fs-sm); }
+.page-actions > .btn, .page-actions .more-menu > .btn { min-height: 34px; padding: 0.3rem 0.8rem; font-size: var(--fs-sm); }
 .page-head + .tabs { margin: var(--space-2) 0 0; }
 .tab-btn .tab-count { margin-left: 4px; color: var(--muted); font-weight: var(--fw-medium); }
 .tab-btn > svg { width: 12px; height: 12px; margin-left: 2px; vertical-align: -1px; }

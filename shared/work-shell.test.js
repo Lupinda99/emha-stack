@@ -53,6 +53,8 @@ test("Gruppe: Kopf als Knopf mit aria-expanded, Liste verborgen wenn zu, Leertex
   const closed = markup.groupHtml(group, ["<li>x</li>"], false, ICONS);
   assert.match(closed, /aria-expanded="false"/);
   assert.match(closed, /<ul class="work-nav-sublist" id="work-list-rec" hidden><li>x<\/li><\/ul>/);
+  assert.ok(!open.includes(" title="), "ausgeklappt kein Hinweistext am Kopf (doku unverändert)");
+  assert.ok(markup.groupHtml(group, [], true, ICONS, true).includes('aria-controls="work-list-rec" title="Zuletzt besucht">'), "eingeklappt nennt der Symbolknopf die Gruppe");
 });
 
 // --- Abläufe gegen eine DOM-Attrappe --------------------------------------------------------------
@@ -192,6 +194,43 @@ test("Schmales Fenster: ohne eigene Wahl eingeklappt, die Wahl der Person gewinn
   });
 });
 
+test("Eingeklappt: die Gruppenköpfe sind Symbolknöpfe, ein Klick klappt die Leiste aus und öffnet die Gruppe (gespeichert)", async () => {
+  await withTimers(async (queue) => {
+    const env = makeEnv({}, { width: 1280 });
+    env.responses["GET /api/me/prefs/work-side-collapsed"] = { value: { collapsed: true, groups: { fav: false } } };
+    env.init({ groups: [{ key: "fav", title: "Favoriten", icon: "star", source: "favorites", empty: "-" }, { key: "rec", title: "Zuletzt besucht", icon: "clock", source: "recent", empty: "-" }] });
+    await settle(); await settle();
+    assert.equal(env.shell.classList.contains("is-collapsed"), true);
+    assert.match(env.side.innerHTML, /data-group="fav" aria-expanded="false" aria-controls="work-list-fav" title="Favoriten"/, "Hinweistext am Symbolknopf");
+    const click = (sel, extra) => env.handlers.side.click({ target: { closest: (x) => (x === sel ? extra || {} : null) } });
+    click("[data-group]", { dataset: { group: "fav" } });
+    assert.equal(env.shell.classList.contains("is-collapsed"), false, "die Leiste klappt aus");
+    assert.match(env.side.innerHTML, /data-group="fav" aria-expanded="true"/, "die Gruppe ist offen, auch wenn sie zugeklappt gespeichert war");
+    assert.doesNotMatch(env.side.innerHTML, /aria-controls="work-list-fav" title=/);
+    env.requests.length = 0;
+    queue.filter((q) => q.ms === 400).forEach((q) => q.f());
+    await settle();
+    assert.deepEqual(env.requests.map((r) => r.body), [{ value: { groups: { fav: true, rec: true }, collapsed: false } }], "die Wahl (ausgeklappt, Gruppe offen) wird gespeichert");
+    // ausgeklappt schaltet ein Klick die Gruppe nur um
+    click("[data-group]", { dataset: { group: "fav" } });
+    assert.equal(env.shell.classList.contains("is-collapsed"), false);
+    assert.match(env.side.innerHTML, /data-group="fav" aria-expanded="false"/);
+  });
+});
+
+test("Schublade (unter 900 px): die Leiste ist immer ausgeschrieben, ein Klick auf den Gruppenkopf schaltet nur die Gruppe", async () => {
+  await withTimers(async () => {
+    const env = makeEnv({}, { width: 600 });
+    env.init();
+    await settle(); await settle();
+    assert.doesNotMatch(env.side.innerHTML, /aria-controls="work-list-fav" title=/, "kein Symbolknopf-Hinweis");
+    const before = env.shell.classList.contains("is-collapsed");
+    env.handlers.side.click({ target: { closest: (x) => (x === "[data-group]" ? { dataset: { group: "fav" } } : null) } });
+    assert.equal(env.shell.classList.contains("is-collapsed"), before, "Zustand der Leiste bleibt");
+    assert.match(env.side.innerHTML, /data-group="fav" aria-expanded="false"/);
+  });
+});
+
 test("Stern: setzen → POST, Zustand und Titel, Leiste mit dem Favoriten neu; entfernen → DELETE", async () => {
   await withTimers(async () => {
     const env = makeEnv({ groups: [{ key: "fav", title: "Favoriten", icon: "star", source: "favorites", empty: "-" }] });
@@ -295,6 +334,34 @@ test("Zahlen: einmal je Intervall, sofort bei geändertem Schlüssel, Fehler las
     fail = false;
     await shell.refreshCounts(true); await settle();
     assert.equal(n, 5);
+  });
+});
+
+test("Zahlen: eine Änderung WÄHREND einer laufenden Abfrage geht nicht verloren (Nachlauf), mehrere Änderungen ergeben einen Nachlauf", async () => {
+  await withTimers(async () => {
+    const env = makeEnv();
+    const pending = [];
+    let n = 0;
+    const shell = env.init({
+      model: (hash, state) => ({ main: [{ key: "mir", label: "Mir", href: "#/x", icon: "ticket", count: state.counts && state.counts.n, showZero: true }], bottom: [] }),
+      counts: { load: () => new Promise((resolve) => { n++; pending.push(() => resolve({ n })); }), everyMs: 30000 },
+    });
+    await settle(); await settle();
+    assert.equal(n, 1, "die Abfrage vom Start läuft noch");
+    // die Person ändert etwas, während sie läuft — dreimal
+    shell.refreshCounts(true); shell.refreshCounts(true); shell.refreshCounts(true);
+    await settle();
+    assert.equal(n, 1, "keine parallele Abfrage");
+    pending.shift()(); await settle(); await settle();
+    assert.equal(n, 2, "danach genau ein Nachlauf");
+    pending.shift()(); await settle(); await settle();
+    assert.equal(n, 2, "und kein weiterer");
+    assert.ok(env.side.innerHTML.includes("Anzahl: </span>2</span></a>"), "die Zahl nach der Änderung steht in der Leiste");
+    // ohne Änderung während der Abfrage kein Nachlauf; der Takt (nicht erzwungen) wird während einer Abfrage nicht gemerkt
+    shell.refreshCounts(true); await settle();
+    shell.refreshCounts(false); await settle();
+    pending.shift()(); await settle(); await settle();
+    assert.equal(n, 3, "der Takt während der Abfrage löst keinen Nachlauf aus");
   });
 });
 

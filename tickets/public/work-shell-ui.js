@@ -81,7 +81,9 @@
   }
 
   // Nach eigenen Änderungen stimmen die Zahlen nicht mehr: jede erfolgreiche ändernde Anfrage an /api/… (außer
-  // den persönlichen Einstellungen der Leiste) stößt, entprellt, eine neue Abfrage an.
+  // den persönlichen Einstellungen der Leiste und den Zwischenständen des Autosave, X-Autosave) stößt, entprellt, eine
+  // neue Abfrage an. Läuft gerade eine, merkt der Motor den Anstoß und lädt danach noch einmal.
+  const hasHeader = (h, name) => !!h && (typeof h.get === "function" ? h.get(name) != null : Object.keys(h).some((k) => k.toLowerCase() === name.toLowerCase()));
   const nativeFetch = window.fetch.bind(window);
   let bumpTimer = 0;
   window.fetch = function (input, init) {
@@ -89,7 +91,7 @@
     try {
       const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
       const url = String(typeof input === "string" ? input : (input && input.url) || "").replace(location.origin, "");
-      if (method !== "GET" && method !== "HEAD" && /^\/api\/(?!me\/|dashboard)/.test(url)) {
+      if (method !== "GET" && method !== "HEAD" && /^\/api\/(?!me\/|dashboard)/.test(url) && !hasHeader(init && init.headers, "X-Autosave")) {
         p.then((res) => {
           if (!res || !res.ok) return;
           clearTimeout(bumpTimer);

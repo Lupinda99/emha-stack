@@ -24,8 +24,13 @@
 
 const KINDS = new Set(["ticket"]);
 const PREF_KEYS = new Set(["work-side-collapsed", "ticket-table-columns"]);
+// Angezeigt werden höchstens RECENT_MAX / FAVORITES_MAX SICHTBARE Einträge. Gespeichert wird mehr (…_STORE_MAX): erst
+// wird nach Sichtbarkeit gefiltert, dann begrenzt — sonst belegen Tickets, die die Person nicht (mehr) öffnen darf
+// (Kunde im Papierkorb, Recht entfallen), Plätze, die sie weder sieht noch freigeben kann.
 const RECENT_MAX = 10;
+const RECENT_STORE_MAX = 50;
 const FAVORITES_MAX = 100;
+const FAVORITES_STORE_MAX = 300;
 const PREF_MAX_BYTES = 4096;
 const SIDE_GROUPS = new Set(["views", "fav", "rec"]);
 const ID = "[1-9]\\d{0,8}";
@@ -109,11 +114,11 @@ function createStore(db, { activeCustomerSql }) {
     },
     addFavorite: (user, kind, ref) => { sql.addFavorite.run(user, kind, ref, Date.now()); },
     removeFavorite: (user, kind, ref) => { sql.removeFavorite.run(user, kind, ref); },
-    listRecent: (user) => sql.listRecent.all(user, RECENT_MAX),
+    listRecent: (user) => sql.listRecent.all(user, RECENT_STORE_MAX),
     touchRecent(user, kind, ref) {
       db.transaction(() => {
         sql.touchRecent.run(user, kind, ref, Date.now());
-        sql.trimRecent.run(user, user, RECENT_MAX);
+        sql.trimRecent.run(user, user, RECENT_STORE_MAX);
       })();
     },
     getPref(user, key) {
@@ -173,7 +178,7 @@ function register(app, { db, authUser, PERMISSIONS, VIS, ticketLabel, store = cr
     label: ticketLabel,
   });
   const favoriteItems = (user, req) => sortFavorites(resolveItems(store, store.listFavorites(user), ctxOf(req)));
-  const recentItems = (user, req) => resolveItems(store, store.listRecent(user), ctxOf(req));
+  const recentItems = (user, req) => resolveItems(store, store.listRecent(user), ctxOf(req)).slice(0, RECENT_MAX);
   const bodyOf = (req) => (req.body && typeof req.body === "object" ? req.body : {});
 
   app.get("/api/me/favorites", (req, res) => {
@@ -189,8 +194,14 @@ function register(app, { db, authUser, PERMISSIONS, VIS, ticketLabel, store = cr
     if (!p.ok) return res.status(400).json({ error: p.error });
     // Ein Stern auf ein Ticket, das die Person nicht öffnen darf, ist wie ein unbekanntes: 404.
     if (!resolveItems(store, [p], ctxOf(req)).length) return res.status(404).json({ error: "Ticket nicht gefunden." });
-    const state = store.favoriteState(user, p.kind, p.ref);
-    if (!state.has && state.count >= FAVORITES_MAX) return res.status(409).json({ error: `Höchstens ${FAVORITES_MAX} Favoriten — erst einen entfernen.` });
+    // Das Limit zählt, was die Person sieht (und entfernen kann), nicht jede gespeicherte Zeile.
+    const visible = favoriteItems(user, req);
+    if (!visible.some((i) => i.ref === p.ref) && visible.length >= FAVORITES_MAX) return res.status(409).json({ error: `Höchstens ${FAVORITES_MAX} Favoriten — erst einen entfernen.` });
+    // Die Tabelle bleibt klein: wuchern unsichtbare Zeilen (Papierkorb, entzogenes Recht), räumt der nächste Stern sie auf.
+    if (store.favoriteState(user, p.kind, p.ref).count >= FAVORITES_STORE_MAX) {
+      const keep = new Set(visible.map((i) => i.ref));
+      for (const row of store.listFavorites(user)) if (!keep.has(row.ref)) store.removeFavorite(user, row.kind, row.ref);
+    }
     store.addFavorite(user, p.kind, p.ref);
     res.json({ ok: true, items: favoriteItems(user, req) });
   });
@@ -270,5 +281,5 @@ function migrate46(db) {
 
 module.exports = {
   register, migrate46, userKeyOf, parseRef, validatePref, resolveItems, sortFavorites, createStore,
-  KINDS, PREF_KEYS, RECENT_MAX, FAVORITES_MAX, PREF_MAX_BYTES,
+  KINDS, PREF_KEYS, RECENT_MAX, RECENT_STORE_MAX, FAVORITES_MAX, FAVORITES_STORE_MAX, PREF_MAX_BYTES,
 };

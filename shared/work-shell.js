@@ -82,9 +82,10 @@
     const current = item.current !== undefined ? item.current : (pathOf(item.href) === pathOf(hash) ? "page" : null);
     return `<li><a class="work-nav-link" href="${esc(item.href)}" data-fid="${fid}" title="${esc(title)}"${current ? ` aria-current="${esc(current)}"` : ""}>${svgHtml(icons, item.icon || view.icon)}<span class="work-nav-label">${esc(item.label)}</span>${sub ? `<span class="work-nav-meta">${esc(sub)}</span>` : ""}${countHtml(item)}</a></li>`;
   }
-  function groupHtml(group, itemsHtml, open, icons) {
+  // collapsed: die Leiste ist eingeklappt — der Kopf ist dann ein Symbolknopf und nennt die Gruppe im Hinweistext.
+  function groupHtml(group, itemsHtml, open, icons, collapsed) {
     const key = group.key;
-    return `<div class="work-nav-group"><button type="button" class="work-nav-group-head" data-fid="g:${esc(key)}" data-group="${esc(key)}" aria-expanded="${!!open}" aria-controls="work-list-${esc(key)}">${svgHtml(icons, group.icon)}<span class="work-nav-label">${esc(group.title)}</span>${svgHtml(icons, "down", "work-nav-chevron")}</button>` +
+    return `<div class="work-nav-group"><button type="button" class="work-nav-group-head" data-fid="g:${esc(key)}" data-group="${esc(key)}" aria-expanded="${!!open}" aria-controls="work-list-${esc(key)}"${collapsed ? ` title="${esc(group.title)}"` : ""}>${svgHtml(icons, group.icon)}<span class="work-nav-label">${esc(group.title)}</span>${svgHtml(icons, "down", "work-nav-chevron")}</button>` +
       `<ul class="work-nav-sublist" id="work-list-${esc(key)}"${open ? "" : " hidden"}>${itemsHtml.length ? itemsHtml.join("") : `<li><p class="work-nav-empty">${esc(group.empty || "")}</p></li>`}</ul></div>`;
   }
 
@@ -137,6 +138,7 @@
     const state = { collapsed: null, groups: {}, favorites: [], recent: [], counts: null, drawer: false };
     for (const g of groups) state.groups[g.key] = true;
     const isCollapsed = () => (state.collapsed === null ? narrowQuery.matches : state.collapsed);
+    const visuallyCollapsed = () => isCollapsed() && !drawerQuery.matches;
     const cacheKey = cfg.cacheKey || "workSide";
     try {
       const c = JSON.parse(root.localStorage.getItem(cacheKey) || "null");
@@ -177,7 +179,7 @@
       const hash = root.location.hash;
       const model = cfg.model(hash, state) || { main: [], bottom: [] };
       const toggleLabel = collapsed ? labels.expand : labels.collapse;
-      const groupsHtml = groups.filter((g) => typeof g.show !== "function" || g.show(state)).map((g) => groupHtml(g, groupItems(g, hash).map((it) => itemHtml(it, g, hash, entryOf(it), icons)), state.groups[g.key], icons)).join("\n      ");
+      const groupsHtml = groups.filter((g) => typeof g.show !== "function" || g.show(state)).map((g) => groupHtml(g, groupItems(g, hash).map((it) => itemHtml(it, g, hash, entryOf(it), icons)), state.groups[g.key], icons, visuallyCollapsed())).join("\n      ");
       const html = `<div class="work-side-head"><span class="work-side-title">${esc(labels.title)}</span><button type="button" class="icon-btn work-side-close" data-fid="c" data-side-close aria-label="${esc(labels.closeDrawer)}" title="${esc(labels.closeDrawer)}">${svg("close")}</button></div>
     <div class="work-side-scroll">
       <nav class="work-nav" aria-label="${esc(labels.main)}">${(model.main || []).map((it) => navLinkHtml(it, icons)).join("")}</nav>
@@ -195,7 +197,12 @@
 
     side.addEventListener("click", (ev) => {
       const g = ev.target.closest("[data-group]");
-      if (g) { state.groups[g.dataset.group] = !state.groups[g.dataset.group]; persistPrefs(); render(); return; }
+      if (g) {
+        // Eingeklappt (Symbolknopf): ein Klick klappt die Leiste aus und öffnet die Gruppe — die Einträge gibt es nur ausgeklappt.
+        if (visuallyCollapsed()) state.collapsed = false, state.groups[g.dataset.group] = true;
+        else state.groups[g.dataset.group] = !state.groups[g.dataset.group];
+        persistPrefs(); render(); return;
+      }
       if (ev.target.closest("[data-side-close]")) { closeDrawer(true); return; }
       if (ev.target.closest("[data-side-toggle]")) { state.collapsed = !isCollapsed(); persistPrefs(); render(); return; }
       if (ev.target.closest("a.work-nav-link") && state.drawer) closeDrawer(false);
@@ -230,11 +237,16 @@
     // --- Zahlen an den Einträgen ---------------------------------------------------------------
     const counts = cfg.counts && typeof cfg.counts.load === "function" ? cfg.counts : null;
     const countsEvery = (counts && counts.everyMs) || 60000;
-    let countsAt = 0, countsBusy = false, countsKey = null;
+    let countsAt = 0, countsBusy = false, countsAgain = false, countsKey = null;
+    // force = die Zahlen stimmen nicht mehr (eigene Änderung, anderer Schlüssel): läuft gerade eine Abfrage, deren
+    // Antwort vor der Änderung berechnet wurde, wird das gemerkt und danach noch einmal geladen (Nachlauf) — sonst bliebe
+    // die alte Zahl bis zum nächsten Takt stehen.
     async function refreshCounts(force) {
-      if (!counts || countsBusy || (typeof counts.enabled === "function" && !counts.enabled())) return;
+      if (!counts || (typeof counts.enabled === "function" && !counts.enabled())) return;
+      if (countsBusy) { if (force) countsAgain = true; return; }
       if (!force && Date.now() - countsAt < countsEvery) return;
       countsBusy = true;
+      countsAgain = false;
       countsAt = Date.now();
       if (typeof counts.key === "function") countsKey = counts.key();
       try {
@@ -242,6 +254,7 @@
         if (result !== undefined && JSON.stringify(result) !== JSON.stringify(state.counts)) { state.counts = result; render(); }
       } catch { /* Zahl bleibt, wie sie war */ }
       countsBusy = false;
+      if (countsAgain) { countsAgain = false; refreshCounts(true); }
     }
     // Schlüssel geändert (z. B. Kundenfilter): sofort neu laden; läuft gerade eine Abfrage, danach noch einmal.
     function checkCountsKey() {
