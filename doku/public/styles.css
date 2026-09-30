@@ -1746,8 +1746,11 @@ a.tab-btn { display: inline-flex; align-items: center; }
    Zeilen-Fläche (Durchklick 2026-09-30, B3). */
 .data-table .row-sublink { display: inline-block; }
 
-/* Gerätetabelle auf dem Handy (Karten, mobile.js): nichts kürzen, die Karte hat Platz nach unten. */
+/* Gerätetabelle auf dem Handy (Karten, mobile.js): nichts kürzen, die Karte hat Platz nach unten.
+   Geräteseite: Kartenköpfe brechen um, die Zusatzangabe rechts darf mehrzeilig werden. */
 @media (max-width: 640px) {
   .dt-clip { max-width: none; white-space: normal; }
   .dt-origin { margin-left: 0; }
+  .dp-body .card-head { flex-wrap: wrap; }
+  .dp-body .card-meta { margin-left: 0; white-space: normal; }
 }

@@ -766,7 +766,7 @@ function dpRenderPatching(ctx, sub, el) {
   if (sub === "software-updates") return dpRenderSwUpdates(ctx, el);
   if (dpNeedsService(ctx, el)) return;
   el.innerHTML = `<section class="card"><div class="card-head"><h2>Windows-Updates</h2>
-    <span class="card-meta">Freigaberegeln, Wartungsfenster und Notbremse: <a href="#/kunden/${ctx.customerId}/rmm?abschnitt=updates">RMM-Einstellungen des Kunden</a></span></div>
+    <span class="card-meta"><a href="#/kunden/${ctx.customerId}/rmm?abschnitt=updates" title="Freigaberegeln, Wartungsfenster und Notbremse">Regeln des Kunden</a></span></div>
     <div id="dp-updates"></div></section>`;
   dpToolPanel(el.querySelector("#dp-updates"), "updates", ctx.agent);
 }
@@ -775,7 +775,7 @@ function dpRenderPatching(ctx, sub, el) {
 // gefiltert auf den Agenten. Freigeben und Ablehnen gelten je Kunde und bleiben dort.
 async function dpRenderSwUpdates(ctx, el) {
   el.innerHTML = `<section class="card"><div class="card-head"><h2>Software-Updates (WinGet)</h2>
-    <span class="card-meta"><a href="#/kunden/${ctx.customerId}/rmm?abschnitt=software-updates">Richtlinie und Freigaben des Kunden</a></span></div>
+    <span class="card-meta"><a href="#/kunden/${ctx.customerId}/rmm?abschnitt=software-updates" title="Richtlinie und Freigaben für Software-Updates">Regeln des Kunden</a></span></div>
     <div id="dp-swu">${loadingTextHtml("Lädt Software-Updates …")}</div></section>`;
   const box = el.querySelector("#dp-swu");
   let data;
