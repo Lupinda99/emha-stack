@@ -255,7 +255,7 @@ function wlRenderTable() {
         ? `<div class="text-xs">${a.ticket_url && /^https?:\/\//.test(a.ticket_url) ? `<a href="${escapeHtml(a.ticket_url)}">Ticket ${escapeHtml(a.ticket_label)}</a>` : `Ticket ${escapeHtml(a.ticket_label)}`}</div>`
         : "";
       const device = a.general_device_id
-        ? `<a href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.device_name || "Gerät")}</a>`
+        ? `<a class="row-sublink" href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.device_name || "Gerät")}</a>`
         : escapeHtml(a.device_name || "—");
       return `<tr data-row-menu="" data-id="${a.id}">
         ${mayAck ? `<td class="select-cell"><input type="checkbox" class="wl-select" data-id="${a.id}" aria-label="${escapeHtml(a.title)} auf ${escapeHtml(a.device_name || "")} auswählen"${s.selected.has(a.id) ? " checked" : ""}></td>` : ""}
@@ -264,7 +264,7 @@ function wlRenderTable() {
         <td data-label="Schwere">${severityBadgeHtml(a.severity)}</td>
         <td data-label="Status"><div class="cluster">${wlStatusBadge(a)}${a.in_maintenance ? wlMaintBadge() : ""}</div></td>
         <td data-label="Gerät">${device}</td>
-        <td data-label="Kunde"><a href="#/kunden/${a.customer_id}/alarme">${escapeHtml(a.customer_name || "")}</a></td>
+        <td data-label="Kunde"><a class="row-sublink" href="#/kunden/${a.customer_id}/alarme">${escapeHtml(a.customer_name || "")}</a></td>
         <td data-label="Seit" title="${escapeHtml(wlDateTime(a.opened_at))}">${wlAge(a.opened_at)}</td>
         <td data-label="Notiz">${a.assignee ? `<strong>${escapeHtml(a.assignee)}</strong> ` : ""}${a.note ? `<span class="muted">${escapeHtml(a.note.slice(0, 80))}${a.note.length > 80 ? " …" : ""}</span>` : a.assignee ? "" : `<span class="muted">—</span>`}</td>
         <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${a.title}`) : ""}<div data-row-actions hidden>

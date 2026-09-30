@@ -428,6 +428,8 @@ async function ckOverridesDialog(c) {
       }, 250);
     });
     document.querySelectorAll("[data-ovr-del]").forEach((b) => b.addEventListener("click", async () => {
+      const ovr = items.find((o) => String(o.general_device_id) === b.dataset.ovrDel);
+      if (!await stackDialog.confirm(`Ausnahme${ovr ? ` für „${ovr.device_name}"` : ""} entfernen? Der Check gilt dort danach wieder mit den normalen Werten.`, { title: "Ausnahme entfernen", confirmLabel: "Entfernen", danger: true })) return;
       try { await api(`/api/rmm/checks/${c.id}/overrides/${b.dataset.ovrDel}`, { method: "DELETE" }); items = await load(); render(); }
       catch (err) { stackDialog.error(err.message); }
     }));

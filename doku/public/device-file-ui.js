@@ -269,6 +269,11 @@ async function loadLinkForm(customerId, d) {
     el.innerHTML = `<p class="muted">Für diesen Kunden gibt es noch keine Geräte in der Geräteliste.</p>`;
     return;
   }
+  // Verknüpfen schreibt; ohne Schreibrecht ein Hinweis statt Knöpfen, die mit 403 enden.
+  if (!meState.canWrite) {
+    el.innerHTML = `<p class="muted">Verknüpfen kann, wer Dokumentation bearbeiten darf.</p>`;
+    return;
+  }
   const suggestions = suggestLinkCandidates(d.name, items);
   const suggestedIds = new Set(suggestions.map((s) => String(s.id)));
   const rest = items.filter((i) => !suggestedIds.has(String(i.id))).sort((a, b) => a.name.localeCompare(b.name, "de"));
@@ -430,9 +435,10 @@ async function loadRackLinkCard(customerId, key, d) {
   el.innerHTML = `
     <p>Im Schrank: <a href="#/schrank/${linked.rackId}">${escapeHtml(linked.rackName)}</a>
        HE ${linked.positionU}–${linked.positionU + linked.heightU - 1}</p>
-    <button type="button" class="btn btn-ghost btn-sm" id="dfl-unlink-btn">Verknüpfung lösen</button>
+    ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="dfl-unlink-btn">Verknüpfung lösen</button>` : ""}
   `;
-  document.getElementById("dfl-unlink-btn").addEventListener("click", async () => {
+  const unlinkBtn = document.getElementById("dfl-unlink-btn");
+  if (unlinkBtn) unlinkBtn.addEventListener("click", async () => {
     if (window.stackDialog && !(await window.stackDialog.confirm(`Verknüpfung zu „${linked.name}“ im Schrank „${linked.rackName}“ wirklich lösen?`, { title: "Verknüpfung lösen", confirmLabel: "Lösen" }))) return;
     try {
       await api(`/api/devices/${linked.deviceId}/inventory`, { method: "PATCH", body: JSON.stringify({ general_device_id: null }) });

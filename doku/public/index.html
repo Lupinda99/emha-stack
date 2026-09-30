@@ -18,7 +18,7 @@
 <!-- Shell der Ops-Console (Vertrag 2.5). Die Datei gehört dem Shell/Design-Agenten; fehlt sie,
      lädt der Browser sie einfach nicht und doku sieht aus wie bisher. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260929-w2">
+<link rel="stylesheet" href="/styles.css?v=20260930-w0b">
 </head>
 <body>
   <!-- Erstes fokussierbares Element der Seite (Vertrag 2.5). Ziel ist die bestehende id des
@@ -96,20 +96,20 @@
   <!-- Routentabelle der Navigation (2026-09-28): Kundenreiter + Umleitung alter Adressen
        (window.dokuNav). Reine Logik, geprüft in nav-map.test.js. Vor app.js: route() greift beim
        ersten Lauf darauf zu. -->
-  <script src="/nav-map.js?v=20260928-nav6"></script>
+  <script src="/nav-map.js?v=20260930-w0b"></script>
   <!-- Eine Geräteliste je Kunde (2026-09-28): führt Doku-Geräte und RMM-Agenten zusammen
        (window.dokuDeviceListMerge). Reine Logik, geprüft in device-list-merge.test.js. Vor app.js. -->
   <script src="/device-list-merge.js?v=20260928-nav6"></script>
   <!-- Sortierung/Filter der Kundenliste (reine Logik, customer-list.test.js). Vor app.js. -->
   <script src="/customer-list.js?v=20260928-d2"></script>
-  <script src="/app.js?v=20260930-w1"></script>
+  <script src="/app.js?v=20260930-w0b"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
   <script src="/documents-ui.js?v=20260929-tag1"></script>
   <!-- Flexible Assets, Verknuepfungen und Ablauf-Dashboard. Nach documents-ui.js, weil dessen
        Dokumentseite den Verknuepfungs-Baustein von hier benutzt (aufgerufen wird er erst zur
        Laufzeit, die Reihenfolge ist also nur Ordnung, keine Bedingung). -->
-  <script src="/assets-ui.js?v=20260929-tag1"></script>
+  <script src="/assets-ui.js?v=20260930-w0b"></script>
   <!-- Fristen-Leiste ueber den Reitern der IT-Dokumentation. Eigene Datei, weil sie nichts mit
        der Seite darunter zu tun hat: sie holt eine Zahl und verlinkt die Ablauf-Ansicht. -->
   <script src="/fristen-ui.js?v=20260928-nav2"></script>
@@ -137,7 +137,7 @@
   <!-- Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3) -->
   <script src="/rmm-hold-ui.js?v=20260928-nav3"></script>
   <!-- Skriptbibliothek, Jobs, Massenaktionen (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-automation-ui.js?v=20260929-lay1"></script>
+  <script src="/rmm-automation-ui.js?v=20260930-w0b"></script>
   <!-- Skript-Vorlagenbibliothek "Bibliothek" innerhalb von #/rmm/skripte (Ausbau-Playbook
        2026-09-24, Paket M): fertige PowerShell-Bausteine zum Übernehmen. Nach rmm-automation-ui.js
        (dieselben globalen Helfer: api, escapeHtml, can, loadingHtml) und nach documents-ui.js
@@ -150,14 +150,14 @@
   <script src="/rmm-software-ui.js?v=20260929-nav7"></script>
   <!-- Software-Updates (Drittanbieter, WinGet) als Richtlinie (Welle 1, 2026-09-30): Abschnitt in
        Kunde › RMM-Einstellungen. Nach rmm-tools-ui.js (rmmStatusBadge, rmmErrorHtml). -->
-  <script src="/rmm-swupdates-ui.js?v=20260930-w1"></script>
+  <script src="/rmm-swupdates-ui.js?v=20260930-w0b"></script>
   <!-- rmm-fleet-ui.js (2026-09-28): RMM-Reiter und Geräte-Lagebild #/rmm/geraete. Nach app.js. -->
   <script src="/rmm-fleet-ui.js?v=20260929-r1"></script>
   <!-- rmm-admin-ui.js (2026-09-28): RMM-Verwaltung mit Seitenleiste #/rmm/verwaltung. Nach
        rmm-fleet-ui.js (withRmmTabs) und rmm-tools-ui.js (Richtlinien-Editor, policyGroups). -->
   <script src="/rmm-admin-ui.js?v=20260930-w1"></script>
-  <script src="/rmm-notify-ui.js?v=20260928-nav2"></script>
-  <script src="/rmm-device-ui.js?v=20260929-rmm1"></script>
+  <script src="/rmm-notify-ui.js?v=20260930-w0b"></script>
+  <script src="/rmm-device-ui.js?v=20260930-w0b"></script>
   <!-- RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E): Monat wählen, PDF/ZIP herunterladen.
        Nach rmm-tools-ui.js (rmmDialog) und app.js; der Aufruf aus rmm-software-ui.js passiert erst
        beim Klick, die Reihenfolge der beiden Dateien untereinander ist also nur Ordnung. -->
@@ -165,9 +165,9 @@
   <!-- RMM-Arbeitslisten (Tiefe-Runde, Paket rmm-tiefe): Alarm-Arbeitsliste #/rmm/alarme, Wartungs-
        fenster #/rmm/wartung, Checks per Formular #/rmm/checks. Nach rmm-tools-ui.js (rmmDialog,
        rmmStatusBadge) und app.js (severityBadgeHtml, SEVERITY_LABELS). -->
-  <script src="/rmm-worklist-ui.js?v=20260928-nav3"></script>
-  <script src="/rmm-incident-ui.js?v=20260928-nav6"></script>
-  <script src="/rmm-checks-ui.js?v=20260929-rmm1"></script>
+  <script src="/rmm-worklist-ui.js?v=20260930-w0b"></script>
+  <script src="/rmm-incident-ui.js?v=20260930-w0b"></script>
+  <script src="/rmm-checks-ui.js?v=20260930-w0b"></script>
   <!-- Offboarding (Paket rmm-p1-offboarding): #/verwaltung/ausscheiden, #/kunden/:id/abbau und
        „Rotieren empfohlen" an Kennwortfeldern. Nach app.js und rmm-tools-ui.js (rmmStatusBadge). -->
   <script src="/offboarding-ui.js?v=20260928-nav2"></script>
@@ -175,7 +175,7 @@
        (renderAllDevicesList) und das eingebettete Schrankgerät in Kunde › Geräte. Eigene Datei statt eines Blocks in app.js (Merge-Trennung zu
        Paket „Fristen-Erinnerungen", das zeitgleich an app.js/server.js arbeitet). -->
   <script src="/device-tickets.js?v=20260930-w0"></script>
-  <script src="/device-file-ui.js?v=20260930-w0"></script>
+  <script src="/device-file-ui.js?v=20260930-w0b"></script>
   <!-- Netzwerkplan (Paket R, Ausbau-Playbook 2026-09-24): #/kunden/:id/netzwerkplan. Nach
        device-file-ui.js, weil ein Knoten dorthin verlinkt und weil beide Dateien dieselben
        globalen Bausteine aus app.js benutzen; aufgerufen wird sie erst aus dispatchRoute(). -->

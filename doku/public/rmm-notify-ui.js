@@ -84,6 +84,11 @@ async function renderRmmNotifications() {
     renderRmmNotifications();
   }));
   view.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", async () => {
+    const rule = data.items.find((x) => x.id === Number(b.dataset.test));
+    const target = rule ? (rule.channel === "email" ? rule.recipients : rule.target_host) : "";
+    if (!await stackDialog.confirm(`Testnachricht der Regel „${rule ? rule.name : ""}" jetzt senden?${target ? `
+
+Empfänger: ${target}` : ""}`, { title: "Test senden", confirmLabel: "Senden" })) return;
     b.disabled = true;
     b.textContent = "Sendet …";
     try {

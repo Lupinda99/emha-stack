@@ -134,8 +134,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
       devices,
       history,
       counts: {
-        open: devices.filter((d) => d.status === "detected" || d.status === "failed").length,
-        failed: devices.filter((d) => d.status === "failed").length,
+        ...(({ open, failed, unmanaged }) => ({ open, failed, unmanaged }))(swupdates.countOpen(rows)),
         ready: devices.filter((d) => d.ready).length,
         agents: agents.length,
         scannedAgents: agents.filter((a) => a.upgrades_scanned_at || rows.some((r) => r.agent_id === a.id)).length,
@@ -146,17 +145,22 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   // Lagebild: ausstehende Software-Updates je Kunde (Gerät × Paket aus der WinGet-Quelle).
   app.get("/api/rmm/swupdates/summary", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    const { rows } = await pool.query(
-      `SELECT a.customer_id, c.name,
-              count(*) FILTER (WHERE s.status IN ('detected', 'failed'))::int AS open,
-              count(*) FILTER (WHERE s.status = 'failed')::int AS failed
+    // Gezählt wird mit swupdates.countOpen, derselben Regel wie auf der Kundenseite.
+    const states = (await pool.query(
+      `SELECT a.customer_id, c.name AS customer_name, s.status, s.source, s.package_id, s.available, s.truncated, s.pinned
          FROM rmm_swupdate_state s
          JOIN rmm_agents a ON a.id = s.agent_id AND a.status = 'active'
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
-        WHERE s.source = 'winget' AND NOT s.truncated AND NOT s.pinned
-        GROUP BY a.customer_id, c.name
-       HAVING count(*) FILTER (WHERE s.status IN ('detected', 'failed')) > 0
-        ORDER BY 3 DESC`);
+        WHERE s.status IN ('detected', 'failed')`)).rows;
+    const byCustomer = new Map();
+    for (const r of states) {
+      if (!byCustomer.has(r.customer_id)) byCustomer.set(r.customer_id, { name: r.customer_name, rows: [] });
+      byCustomer.get(r.customer_id).rows.push(r);
+    }
+    const rows = [...byCustomer.entries()]
+      .map(([customer_id, c]) => ({ customer_id, name: c.name, ...swupdates.countOpen(c.rows) }))
+      .filter((r) => r.open > 0)
+      .sort((a, b) => b.open - a.open || String(a.name).localeCompare(String(b.name), "de"));
     res.json({
       open: rows.reduce((n, r) => n + r.open, 0), failed: rows.reduce((n, r) => n + r.failed, 0),
       customers: rows.map((r) => ({ id: r.customer_id, name: r.name, open: r.open, failed: r.failed })),

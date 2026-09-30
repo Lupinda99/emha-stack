@@ -257,3 +257,16 @@ test("Wartungsfenster in Europe/Berlin: täglich/Wochentag, über Mitternacht, n
   assert.equal(schedule.partsIn(next, "Europe/Berlin").weekday, "sat");
   assert.equal(schedule.partsIn(next, "Europe/Berlin").hour, 20);
 });
+
+test("Zählung ausstehend: Store-, gekürzte, angeheftete und versionslose Zeilen zählen nicht (Lagebild = Kundenseite)", () => {
+  const rows = [
+    { status: "detected", source: "winget", package_id: "7zip.7zip", available: "25.01" },
+    { status: "failed", source: "winget", package_id: "Google.Chrome", available: "130" },
+    { status: "detected", source: "msstore", package_id: "9NKSQGP7F2NH", available: "2.2" },
+    { status: "detected", source: "winget", package_id: "X.Y", available: "1", pinned: true },
+    { status: "detected", source: "winget", package_id: "Z.Z", available: "unknown" },
+    { status: "installed", source: "winget", package_id: "A.B", available: "1" },
+  ];
+  assert.deepEqual(swupdates.countOpen(rows), { open: 2, failed: 1, unmanaged: 3 });
+  assert.deepEqual(swupdates.countOpen([]), { open: 0, failed: 0, unmanaged: 0 });
+});

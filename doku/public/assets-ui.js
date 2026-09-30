@@ -751,7 +751,13 @@ async function mountRelations(container, opts) {
       // Eine Altlast aus document_links wird an ihrem eigenen Endpunkt entfernt — kein Datenumzug,
       // also auch keine gemeinsame Löschroute.
       const path = btn.dataset.source === "document_link" ? `/api/document-links/${btn.dataset.id}` : `/api/relations/${btn.dataset.id}`;
-      await api(path, { method: "DELETE" });
+      if (!await stackDialog.confirm("Diese Beziehung entfernen?", { title: "Beziehung entfernen", confirmLabel: "Entfernen", danger: true })) return;
+      try {
+        await api(path, { method: "DELETE" });
+      } catch (err) {
+        await stackDialog.error(err.message || "Die Beziehung konnte nicht entfernt werden.");
+        return;
+      }
       reload();
     });
   });

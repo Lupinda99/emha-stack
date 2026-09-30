@@ -333,6 +333,8 @@ async function renderScriptDetail(view, id) {
   if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
   view.querySelector("[data-new-version]")?.addEventListener("click", () => renderScriptEditor(view, s, latest));
   view.querySelector("[data-archive]")?.addEventListener("click", async () => {
+    const archiving = !s.archived_at;
+    if (archiving && !await stackDialog.confirm(`Skript „${s.name}" archivieren? Archivierte Skripte lassen sich nicht mehr ausführen; wiederherstellen kannst du sie jederzeit.`, { title: "Skript archivieren", confirmLabel: "Archivieren" })) return;
     try {
       await api(`/api/rmm/scripts/${s.id}`, { method: "PATCH", body: JSON.stringify({ archived: !s.archived_at }) });
       renderRmmScripts(String(s.id));

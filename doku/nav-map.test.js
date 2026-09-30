@@ -107,7 +107,7 @@ test("Welle 2: Links aus anderen Apps und Glocke bleiben unverändert (Review Fo
 });
 test("Schleifenschutz: kein Umleitungsziel wird erneut umgeleitet", () => {
   const samples = ["/kunden/7?agent=1", "/kunden/7/agenten", "/kunden/7/geraete-alle", "/kunden/7/alerts", "/kunden/7/bericht",
-    "/kunden/7/vlans", "/kunden/7/verbindungen", "/kunden/7/netzwerkplan?geraet=r4", "/kunden/7/assets", "/kunden/7/dokumente",
+    "/kunden/7/vlans", "/kunden/7/verbindungen", "/kunden/7/netzwerkplan?geraet=r4", "/kunden/7/assets", "/kunden/7/dokumente", "/kunden/7/schraenke",
     "/kunden/7/geraet/g12", "/rmm/verwaltung/kunde/7/agenten", "/rmm/verwaltung/kunde/7", "/rmm/verwaltung",
     "/rmm/geraete", "/rmm/geraete?kunde=7", "/geraete-alle", "/geraete-alle?kunde=3", "/rmm/vorfaelle", "/verwaltung",
     "/verwaltung/papierkorb", "/verwaltung/abgleich", "/verwaltung/asset-typen", "/verwaltung/ausscheiden",
@@ -210,4 +210,9 @@ test("Live-Check N3: alte Adresse als echter Pfad wird zum Hash und dann umgelei
   for (const p of ["/vlans", "/verbindungen", "/netzwerkplan", "/assets", "/dokumente"]) assert.equal(via(p), "/kunden", p);
   // Ziele sind stabil (keine Umleitungsschleife).
   for (const p of ["/alerts", "/vlans"]) assert.equal(legacyRedirect(via(p)), null, p);
+});
+
+test("Durchklick K2: die alte Schränke-Adresse führt in den IT-Doku-Reiter Standorte & Schränke", () => {
+  assert.equal(legacyRedirect("/kunden/33/schraenke"), "/kunden/33/it-doku?tab=racks");
+  assert.equal(legacyRedirect("/kunden/33/it-doku?tab=racks"), null);
 });

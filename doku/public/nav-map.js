@@ -79,6 +79,8 @@
       open: { vlans: "vlan", verbindungen: "conn", netzwerkplan: "plan" }[m[2]],
       ...Object.fromEntries(new URLSearchParams(q || "")),
     })],
+    // Die frühere Schränke-Seite lebt im IT-Doku-Reiter „Standorte & Schränke" (Durchklick 2026-09-30, K2).
+    [/^kunden\/(\d+)\/schraenke$/, (m, q) => withQuery(`/kunden/${m[1]}/it-doku`, q, { tab: "racks" })],
     [/^kunden\/(\d+)\/(assets|dokumente)$/, (m, q) => withQuery(`/kunden/${m[1]}/it-doku`, q, { tab: m[2] })],
     // D2: der verdeckte IT-Doku-Reiter „Geräte" ist weg — Liste und Pflege liegen unter Kunde › Geräte
     // (?open=<id> → das Gerät). Andere IT-Doku-Reiter bleiben unberührt.
@@ -149,7 +151,7 @@
     // Live-Check N3: Alarme ohne Kunde = RMM › Alarme; die IT-Doku-Listen gab es nur je Kunde —
     // ohne Kunde bleibt nur die Kundenliste (statt „Seite nicht gefunden").
     [/^alerts$/, (m, q) => withQuery("/rmm/alarme", q)],
-    [/^(vlans|verbindungen|netzwerkplan|assets|dokumente)$/, () => "/kunden"],
+    [/^(vlans|verbindungen|netzwerkplan|assets|dokumente|schraenke)$/, () => "/kunden"],
   ];
   // Live-Check N3: die App routet über den Hash. Ein alter Link als echter Pfad
   // (https://doku…/kunden/7/vlans, /geraete-alle) bekommt vom Server index.html (SPA-Auffangpfad),
