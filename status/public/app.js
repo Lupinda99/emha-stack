@@ -245,6 +245,16 @@ function sparklineSvg(points, width = 240, height = 40) {
 
 // --- Tabs ---------------------------------------------------------------------------------------
 const TABS = ["overview", "monitors", "heartbeats", "alerts", "maintenance", "public", "reports"];
+// Reiter, deren Daten ein eigenes Recht brauchen (lib/permissions.js): ohne das Recht antwortet der
+// Server 403 — der Reiter wird deshalb gar nicht erst angeboten (Durchklick 2026-09-30, F8).
+const TAB_PERMS = { alerts: "status.alarmregeln", public: "status.statusseiten" };
+function tabAllowed(tab) {
+  const key = TAB_PERMS[tab];
+  return !key || can(key);
+}
+function hideForbiddenTabs() {
+  for (const tab of Object.keys(TAB_PERMS)) if (!tabAllowed(tab)) document.getElementById(`tab-${tab}`)?.remove();
+}
 let activeTab = "overview";
 // Vertrag 2.5: nur bei tatsächlichem Kundenwechsel auf „Monitore“ springen -- das initiale
 // stack:customer-Ereignis der Shell beim Laden (ohne Kundenwahl) darf die Übersicht nicht mehr
@@ -282,7 +292,7 @@ function wireTabs() {
 // Reiterwechsel aus dem Code heraus (Alarmkarte „Zu den Störungsmeldungen", Deep-Link, Kunden-
 // wechsel der Shell) — muss dieselben ARIA-Attribute mitziehen wie ein Klick.
 function setActiveTab(tab, { fromHash = false } = {}) {
-  if (!TABS.includes(tab)) return;
+  if (!TABS.includes(tab) || !tabAllowed(tab)) return;
   activeTab = tab;
   // Jeder Reiter hat eine eigene Adresse (#/alerts, #/maintenance, …): direkt aufrufbar, und die
   // Zurück-Taste führt zum vorigen Reiter. pushState löst kein hashchange aus; kommt der Wechsel
@@ -1992,7 +2002,17 @@ async function renderPublicPages() {
     );
     body.querySelectorAll(".page-revoke-btn").forEach((btn) =>
       btn.addEventListener("click", async () => {
-        await api(`/api/public-pages/${btn.dataset.id}`, { method: "PUT", body: { revoked: btn.dataset.revoked !== "true" } });
+        const revoking = btn.dataset.revoked !== "true";
+        if (revoking && !(await stackDialog.confirm(
+          "Diese Kunden-Statusseite widerrufen? Der Link ist sofort ungültig, Kunden sehen dann nur noch eine Fehlerseite. Du kannst sie jederzeit wieder freigeben.",
+          { title: "Statusseite widerrufen", confirmLabel: "Widerrufen" }
+        ))) return;
+        try {
+          await api(`/api/public-pages/${btn.dataset.id}`, { method: "PUT", body: { revoked: revoking } });
+        } catch (err) {
+          stackDialog.error(err.message || "Aktion fehlgeschlagen.");
+          return;
+        }
         renderPublicPages();
       })
     );
@@ -2195,7 +2215,7 @@ let pendingMonitorId = null;
 function applyDeepLink() {
   const { path, params } = deepLinkParams();
   const tab = path.split("/")[0];
-  if (TABS.includes(tab)) activeTab = tab;
+  if (TABS.includes(tab)) activeTab = tabAllowed(tab) ? tab : "overview";
   else if (tab === "kunden" || tab === "monitore") activeTab = "monitors";
   pendingCustomerParam = params.get("customer") || "";
   const monitor = params.get("monitor");
@@ -2236,14 +2256,16 @@ function handleHashNavigation() {
 
 // --- Boot ----------------------------------------------------------------------------------------
 (async function init() {
-  applyDeepLink();
-  wireTabs();
-  wireAlertActions();
+  // Rechte zuerst: Reiter ohne Recht werden entfernt, bevor die Reiterleiste verdrahtet wird.
   try {
     me = await api("/api/me");
     if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");
     if (window.stackPerms) window.stackPerms.init(me);
   } catch {}
+  hideForbiddenTabs();
+  applyDeepLink();
+  wireTabs();
+  wireAlertActions();
   // Kundenwechsel in der App-Shell setzt den Kundenfilter der Monitorliste (Vertrag 2.5).
   window.addEventListener("hashchange", handleHashNavigation);
   document.addEventListener("stack:customer", (ev) => {

@@ -905,7 +905,13 @@ function createApp(options = {}) {
     setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); },
   }));
 
-  app.use((req, res) => res.status(404).json({ error: "Nicht gefunden" }));
+  // Unbekannte Adresse im Browser: freundliche Seite im Portal-Layout (Sie-Form); API/Fetch/curl bekommen JSON.
+  app.use((req, res) => {
+    if (req.method !== "GET" || req.path.startsWith("/api") || req.accepts(["json", "html"]) !== "html") {
+      return res.status(404).json({ error: "Nicht gefunden" });
+    }
+    res.status(404).set("Cache-Control", "no-cache").sendFile(path.join(__dirname, "public", "404.html"));
+  });
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
     console.error("portal: unerwarteter Fehler:", err && err.stack ? err.stack : err);

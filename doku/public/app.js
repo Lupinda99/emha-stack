@@ -59,11 +59,12 @@ function dispatchRoute(result) {
   Promise.resolve(result).then(settled, settled);
   if (result && typeof result.catch === "function") {
     result.catch((err) => {
-      console.error("View konnte nicht geladen werden", err);
       // 403/404 sind keine Verbindungsprobleme: „Kein Zugriff" bzw. „Nicht gefunden" mit Weg zurück
       // (Durchklick 2026-09-30, E3/K1) — gilt für jede Route, auch die RMM-Ansichten ohne Recht.
+      // Erwartete Fälle (unbekannte Kunden-ID) landen nicht als Fehler in der Konsole.
       const notice = accessOrMissingHtml(err);
       if (notice) { view.innerHTML = notice; return; }
+      console.error("View konnte nicht geladen werden", err);
       view.innerHTML = `
         <div class="empty-state">
           <h2>Diese Ansicht konnte nicht geladen werden</h2>
@@ -6374,6 +6375,29 @@ function renderImportSummaryScreen(container, customerId, rt, { title, sections 
     .addEventListener("click", () => renderRecordListSection(container, customerId, rt));
 }
 
+// Zentrale Drop-Zone (shared/tokens.css .drop-zone) für eine einzelne .xlsx-Datei: das echte Dateifeld sitzt
+// unsichtbar in der Fläche, ein abgelegte Datei geht denselben change-Weg wie die Dateiauswahl.
+function xlsxDropZoneHtml(inputId) {
+  return `<label for="${inputId}" class="drop-zone drop-zone-sm" data-xlsx-drop><span>Excel-Datei (.xlsx) hierher ziehen oder hier klicken</span><input type="file" id="${inputId}" accept=".xlsx" class="sr-only"></label>`;
+}
+function wireXlsxDropZone(scope) {
+  const zone = scope.querySelector("[data-xlsx-drop]");
+  if (!zone) return;
+  const input = zone.querySelector("input[type=file]");
+  for (const t of ["dragenter", "dragover"]) zone.addEventListener(t, (ev) => { ev.preventDefault(); zone.classList.add("drag-over"); });
+  for (const t of ["dragleave", "drop"]) zone.addEventListener(t, (ev) => { ev.preventDefault(); zone.classList.remove("drag-over"); });
+  zone.addEventListener("drop", (ev) => {
+    const files = ev.dataTransfer && ev.dataTransfer.files;
+    if (!files || !files.length) return;
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(files[0]);
+      input.files = dt.files;
+    } catch { return; }
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
 // --- Excel-Bulk-Import (alte Kunden-Vorlagen) — verfügbar für alle 5 Datensatz-Typen ---
 // Same "admin reviews every row before anything is written" shape as the network-scan importer:
 // upload → server does fuzzy header matching → editable preview table → explicit commit.
@@ -6389,13 +6413,14 @@ async function renderExcelImportStep1(container, customerId, rt) {
       Gespeichert wird erst, wenn du im nächsten Schritt bestätigst.</p>
     <p class="muted">Mehrere Blätter auf einmal (Geräte, Benutzer, Zugänge …)?
       <button type="button" class="btn btn-ghost btn-sm" id="excel-import-all">Ganze Excel-Mappe importieren</button></p>
-    <input type="file" id="excel-import-file" accept=".xlsx">
+    ${xlsxDropZoneHtml("excel-import-file")}
     <div class="field-error" id="excel-import-error" role="alert"></div>
   `;
   document.getElementById("excel-import-back").addEventListener("click", (ev) => {
     ev.preventDefault();
     renderRecordListSection(container, customerId, rt);
   });
+  wireXlsxDropZone(container);
   document.getElementById("excel-import-all").addEventListener("click", () => renderWorkbookImportStep1(container, customerId, rt));
   document.getElementById("excel-import-file").addEventListener("change", async (ev) => {
     const file = ev.target.files[0];
@@ -6571,13 +6596,14 @@ function renderWorkbookImportStep1(container, customerId, rt) {
       und die Netzwerkangaben oben im Geräteblatt (Gateway, DNS, Domäne …). Leere Vorlagezeilen werden
       übersprungen. Die Datei wird nur auf diesem Server gelesen, nichts geht an externe Dienste.
       Gespeichert wird erst nach deiner Bestätigung in der Vorschau.</p>
-    <input type="file" id="wb-import-file" accept=".xlsx">
+    ${xlsxDropZoneHtml("wb-import-file")}
     <div class="field-error" id="wb-import-error" role="alert"></div>
   `;
   document.getElementById("wb-import-back").addEventListener("click", (ev) => {
     ev.preventDefault();
     renderRecordListSection(container, customerId, rt);
   });
+  wireXlsxDropZone(container);
   document.getElementById("wb-import-file").addEventListener("change", async (ev) => {
     const file = ev.target.files[0];
     if (!file) return;

@@ -94,10 +94,10 @@ function quickActions(customerId, groups, env) {
   const id = encodeURIComponent(customerId);
   add("ticket", "tickets", "Ticket anlegen", `${moduleUrl("tickets", env)}/#/new?customer=${id}`);
   add("devices", "doku", "Geräte", `${moduleUrl("doku", env)}/?customer=${id}#/geraete`);
-  add("doku", "doku", "Dokumentation", `${moduleUrl("doku", env)}/?customer=${id}#/kunden`);
+  add("doku", "doku", "Dokumentation", `${moduleUrl("doku", env)}/?customer=${id}#/kunde`);
   add("runbook", "runbooks", "Runbooks", `${moduleUrl("runbooks", env)}/#/runs?customer=${id}`);
   add("monitoring", "status", "Monitoring", `${moduleUrl("status", env)}/#/monitors?customer=${id}`);
-  if (maySeeCredentials(groups)) add("credentials", "doku", "Zugangsdaten", `${moduleUrl("doku", env)}/?customer=${id}#/kunden`);
+  if (maySeeCredentials(groups)) add("credentials", "doku", "Zugangsdaten", `${moduleUrl("doku", env)}/?customer=${id}#/zugangsdaten`);
   return out;
 }
 

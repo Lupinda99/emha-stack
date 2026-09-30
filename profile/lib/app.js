@@ -435,6 +435,15 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", c
     res.json({ name, email, phone, mobile, qr, vcard });
   });
 
+  // Freundliche 404-Seite im App-Layout für unbekannte Adressen im Browser (GET, Accept text/html);
+  // alles andere (API, Fetch, curl) bekommt weiter JSON.
+  app.use((req, res, next) => {
+    if (req.method !== "GET" || req.path.startsWith("/api") || req.accepts(["json", "html"]) !== "html") {
+      return res.status(404).json({ error: "Nicht gefunden" });
+    }
+    res.status(404).set("Cache-Control", "no-cache").sendFile(path.join(publicDir || path.join(__dirname, "..", "public"), "404.html"));
+  });
+
   // Central error handler (4-arg signature, registered last as Express requires). It never returns
   // err.message: anything arriving here is by definition an error no route turned into its own clear
   // message, so it carries internal detail (stack fragments, paths, library internals) that must not

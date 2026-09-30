@@ -69,7 +69,8 @@
 .risk-head { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
 .risk-none { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 
-@media (max-width: 860px) { .detail-layout { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .detail-layout { grid-template-columns: minmax(0, 1fr); } }
+.detail-layout > * { min-width: 0; }
 .detail-layout aside .facts dt { flex-basis: 6.5rem; }
 .notes { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--space-1) 0 0; }
 
@@ -155,6 +156,9 @@ tr.is-purged { opacity: 0.6; }
 /* Schmale Schirme: die Tabelle behält ihre Spalten und scrollt waagerecht in ihrem Rahmen. */
 @media (max-width: 640px) {
   .data-table { min-width: 680px; }
+  /* Kartenansicht (is-cards) stapelt die Zeilen selbst: keine Mindestbreite, Namen dürfen umbrechen. */
+  .data-table.is-cards { min-width: 0; }
+  .contact-line .nowrap, .contact-name-cell { white-space: normal; }
 }
 
 /* Kundenlogo in den Stammdaten: auf weißer Fläche wie im PDF (auch im dunklen Theme). */

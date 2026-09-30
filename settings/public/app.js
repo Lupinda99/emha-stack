@@ -113,13 +113,30 @@
       '<input id="' + id + '" name="' + escapeHtml(name) + '" type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
       (isSet ? "gespeichert — leer lassen = unverändert" : "noch nicht gesetzt") + '">' +
       '<button type="button" class="btn-icon" data-reveal="' + id + '" aria-label="' + escapeHtml(label) + ' anzeigen" aria-pressed="false">' + ICON.eye + "</button>" +
-      '<button type="button" class="btn-icon" data-copy="' + id + '" aria-label="' + escapeHtml(label) + ' kopieren">' + ICON.copy + "</button>" +
+      '<button type="button" class="btn-icon" data-copy="' + id + '" aria-label="' + escapeHtml(label) + ' kopieren"' +
+      (isSet ? ' data-stored="1" disabled aria-disabled="true" title="Gespeichert – nur neu setzen möglich (der Wert wird nie wieder angezeigt)"' : "") + ">" + ICON.copy + "</button>" +
       "</div>" +
       '<span class="hint">' + (isSet ? "✓ Gespeichert (verschlüsselt). Wird nie wieder angezeigt und beim Ändern von Server, Port, Benutzer oder Verschlüsselung verworfen." : "– Noch nicht gespeichert.") + "</span>" +
       (isSet && clearName ? '<label class="check"><input type="checkbox" name="' + escapeHtml(clearName) + '"> Gespeicherten Wert entfernen</label>' : "") +
       "</div>"
     );
   }
+  // Gespeicherter Wert: „Kopieren“ ist gesperrt, bis ein neuer Wert getippt wird (dann gibt es etwas zu kopieren).
+  document.addEventListener("input", (ev) => {
+    const input = ev.target;
+    if (!input || !input.id) return;
+    const btn = document.querySelector('[data-copy="' + input.id + '"][data-stored]');
+    if (!btn) return;
+    const empty = !input.value;
+    btn.disabled = empty;
+    if (empty) {
+      btn.setAttribute("aria-disabled", "true");
+      btn.title = "Gespeichert – nur neu setzen möglich (der Wert wird nie wieder angezeigt)";
+    } else {
+      btn.removeAttribute("aria-disabled");
+      btn.removeAttribute("title");
+    }
+  });
   document.addEventListener("click", (ev) => {
     const reveal = ev.target.closest("[data-reveal]");
     if (reveal) {

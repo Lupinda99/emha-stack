@@ -705,6 +705,15 @@ function createApp(opts = {}) {
 
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
+  // Freundliche 404-Seite im App-Layout für unbekannte Adressen im Browser (GET, Accept text/html);
+  // alles andere (API, Fetch, curl) bekommt weiter JSON.
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api') || req.accepts(['json', 'html']) !== 'html') {
+      return res.status(404).json({ error: 'Nicht gefunden' });
+    }
+    res.status(404).set('Cache-Control', 'no-cache').sendFile(path.join(__dirname, '..', 'public', '404.html'));
+  });
+
   // Ein Client-Fehler (z. B. kaputtes JSON aus express.json, status 400) bleibt ein 4xx; ein von
   // uns erzeugter Fehler mit .status 5xx (z. B. eine kaputte Registry, 503) wird durchgereicht;
   // alles andere wird zu 500 ohne interne Details.

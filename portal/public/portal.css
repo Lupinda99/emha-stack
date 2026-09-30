@@ -29,6 +29,9 @@
    style-src (Spec §6.1), ein Inline-Attribut würde die Browser-Konsole nur stillschweigend
    verwerfen. */
 .card-narrow { max-width: 420px; }
+/* Der Code-Knopf auf der Anmeldeseite trägt einen langen Satz: umbrechen statt die Seite zu weiten. */
+#code-toggle { white-space: normal; text-align: left; height: auto; max-width: 100%; }
+.card-narrow { min-width: 0; }
 .field-narrow { max-width: 220px; }
 .pre-wrap { white-space: pre-wrap; }
 
