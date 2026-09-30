@@ -1037,6 +1037,37 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-30: KI-Einordnung neuer Tickets (lib/ai-triage.js). Nummer 38: die 37 gehört dem 3CX-Paket.
+  // Rein additiv. `ticket_ai_suggestions` hält je Ticket höchstens einen Vorschlag (offen → übernommen /
+  // verworfen), `ai_usage` zählt Aufrufe, Fehler, Bremse und Token je voller Stunde (Kosten-Anzeige).
+  {
+    version: 38,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ticket_ai_suggestions (
+          ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+          state TEXT NOT NULL DEFAULT 'offen' CHECK (state IN ('offen', 'uebernommen', 'verworfen')),
+          suggestion_json TEXT NOT NULL,
+          applied_json TEXT NOT NULL DEFAULT '[]',
+          model TEXT,
+          demo INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          decided_at INTEGER,
+          decided_by TEXT
+        );
+        CREATE TABLE IF NOT EXISTS ai_usage (
+          hour INTEGER PRIMARY KEY,
+          calls INTEGER NOT NULL DEFAULT 0,
+          ok INTEGER NOT NULL DEFAULT 0,
+          failed INTEGER NOT NULL DEFAULT 0,
+          rejected INTEGER NOT NULL DEFAULT 0,
+          throttled INTEGER NOT NULL DEFAULT 0,
+          input_tokens INTEGER NOT NULL DEFAULT 0,
+          output_tokens INTEGER NOT NULL DEFAULT 0
+        );
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

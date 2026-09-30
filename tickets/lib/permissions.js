@@ -45,7 +45,7 @@ const RULES = [
   [WRITE, /^\/api\/(tickets\/\d+\/appointments|appointments\/\d+)$/, "tickets.planen"],
   [/^DELETE$/, /^\/api\/protocols\/\d+$/, "tickets.protokolle-loeschen"],
   [/^(PUT|PATCH)$/, /^\/api\/tickets\/\d+$/, "tickets.bearbeiten"],
-  [WRITE, /^\/api\/(tickets\/\d+\/(tags|links|complaint|device|checklist|attachments|know-entry|runbook-start|protocols)(\/.*)?|checklist\/\d+)$/, "tickets.bearbeiten"],
+  [WRITE, /^\/api\/(tickets\/\d+\/(tags|links|complaint|device|checklist|attachments|know-entry|runbook-start|protocols|ai-suggestion)(\/.*)?|checklist\/\d+)$/, "tickets.bearbeiten"],
 ];
 
 // Express vergleicht Pfade ohne Groß-/Kleinschreibung und ignoriert einen Schrägstrich am Ende —

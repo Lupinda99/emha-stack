@@ -935,7 +935,7 @@ async function renderPage(tab, query) {
     if (can("einstellungen.verwalten")) await renderMailboxes();
   } else {
     setPageHeader(tab);
-    await renderAdmin(["sla", "reopen", "alerts", "reportauto"]);
+    await renderAdmin(["sla", "reopen", "alerts", "ai", "reportauto"]);
   }
 }
 
@@ -2437,6 +2437,9 @@ function eventTextFor(e) {
   if (e.kind === "abrechnung_storniert") return `✕ Abrechnungslauf ${p.lauf || ""} storniert: ${p.grund || ""} — Positionen wieder frei`;
   if (e.kind === "sla_reset") return `Lösungsfrist nach Wiedereröffnung neu berechnet (bis ${fmtDate(p.neu)})`;
   if (e.kind === "contact") return p.to ? `Ansprechpartner: ${p.name || "geändert"}` : "Ansprechpartner entfernt";
+  if (e.kind === "ai_suggested") return "KI-Vorschlag erstellt (noch nichts geändert)";
+  if (e.kind === "ai_applied") return `KI-Vorschlag ${p.auto ? "automatisch übernommen" : `übernommen${e.actorName ? ` von ${e.actorName}` : ""}`}${Array.isArray(p.felder) && p.felder.length ? `: ${p.felder.map((f) => `${f.feld} ${f.von ? `${f.von} → ` : ""}${f.nach}`).join(", ")}` : ""}`;
+  if (e.kind === "ai_discarded") return `KI-Vorschlag verworfen${e.actorName ? ` von ${e.actorName}` : ""}`;
   if (e.kind === "attachment_visibility") return `Anhang „${p.filename}“ ${p.public ? "für den Kunden sichtbar gemacht" : "wieder intern gemacht"}`;
   if (e.kind === "time_added") return `Tätigkeit erfasst: ${fmtHm(p.minutes)}${p.zeitart ? ` ${p.zeitart}` : p.billable === false ? " ohne Berechnung" : ""}${p.fuer ? ` für ${userLabel(p.fuer)}` : ""}${p.viaAssistant ? " (über den Assistenten)" : ""}`;
   if (e.kind === "time_changed") return `Tätigkeit geändert${p.minutes ? `: ${fmtHm(p.minutes.from)} → ${fmtHm(p.minutes.to)}` : ""}${p.zeitart ? ` (${p.zeitart.from} → ${p.zeitart.to})` : ""}`;
@@ -2801,6 +2804,8 @@ async function renderTicketDetail(id) {
       <span class="muted small">${t.portalVisibility === "verborgen" ? "Der Kunde sieht dieses Ticket nie, auch nicht nach dem Stichtag." : t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar. „Verborgen“ nimmt dieses Ticket heraus." : "Ältere Tickets sind erst sichtbar, wenn sie freigegeben werden."}</span>
     </p></section>` : ""}
 
+    ${aiSuggestionCardHtml(t)}
+
     <div class="ticket-layout">
       <div class="stack">
         <section class="card" data-fold="desc" aria-labelledby="h-desc">
@@ -3109,6 +3114,8 @@ async function renderTicketDetail(id) {
     const ok = await patch({ portalMode: t.portalMode });
     if (!ok) { t.portalMode = previous; t.portalVisibility = previousState; render(); }
   });
+
+  wireAiSuggestionCard(t, () => renderTicketDetail(t.id));
 
   // --- Aktionsleiste unten ---
   // Aktionsleiste und Mehr-Menü öffnen denselben Reisezeit-Dialog.
@@ -4716,22 +4723,22 @@ function calHolidaysHtml(calCfg) {
   return years.map((y) => `<h3 class="side-subtitle">${y}</h3><dl class="facts">${calCfg.holidays[y].map((h) => `<div><dt>${escapeHtml(fmtDay(h.date))}</dt><dd>${escapeHtml(h.name)}</dd></div>`).join("")}</dl>`).join("");
 }
 
-async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "alerts", "mail", "sig", "reportauto"]) {
+async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "alerts", "mail", "sig", "reportauto", "ai"]) {
   // Je Abschnitt ein eigenes Recht (Einstellungen → „Rollen“); nur was erlaubt ist, wird geladen
   // und gezeigt.
-  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", alerts: "einstellungen.verwalten", reportauto: "einstellungen.verwalten" };
+  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", alerts: "einstellungen.verwalten", reportauto: "einstellungen.verwalten", ai: "einstellungen.verwalten" };
   sections = sections.filter((s) => can(SEC_PERM[s]));
   if (!sections.length) {
     view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Einstellungen fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
   const needs = (...secs) => secs.some((s) => sections.includes(s));
-  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, slaCalendar: { hours: {}, state: "BW", days: [], defaultMode: "24x7", states: {}, holidays: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14, alerts: null };
+  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, slaCalendar: { hours: {}, state: "BW", days: [], defaultMode: "24x7", states: {}, holidays: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14, alerts: null, aiTriage: null };
   const [cats, tags, templates, cfg, plans, rules] = await Promise.all([
     needs("cat", "team", "tag", "tpl") ? api("/api/categories") : { categories: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/tags") : { tags: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/templates") : { templates: [] },
-    needs("sla", "reopen", "alerts", "mail", "sig", "reportauto") ? api("/api/settings") : noCfg,
+    needs("sla", "reopen", "alerts", "mail", "sig", "reportauto", "ai") ? api("/api/settings") : noCfg,
     needs("rec") ? api("/api/recurring") : { recurring: [] },
     needs("aut") ? api("/api/automations") : { automations: [] },
   ]);
@@ -4927,6 +4934,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     ${alertSettingsHtml(cfg.alerts)}
 
+    ${aiSettingsHtml(cfg.aiTriage)}
+
     <section class="card admin-sec" data-sec="reportauto">
       <h2>Monatsbericht</h2>
       <p class="muted">Verschickt am 1. jedes Monats, 06:00–07:59 Uhr, automatisch den <a href="#/monatsbericht">Monatsbericht</a> jedes Kunden mit Aktivität im Vormonat an <code>tool-tickets</code> (PDF-Anhang). Vorgabe: aus.</p>
@@ -5078,6 +5087,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
   });
 
   wireAlertSettings(view);
+  wireAiSettings(view);
 
   const raSection = view.querySelector("#ra-enabled")?.closest("section");
   view.querySelector("#ra-enabled")?.addEventListener("change", async (e) => {

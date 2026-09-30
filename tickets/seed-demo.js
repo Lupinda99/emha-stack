@@ -559,7 +559,44 @@ function run({ dryRun = false } = {}) {
   }
 
   seedMailboxes(db, now, dryRun, summary);
+  seedAiSuggestions(db, now, dryRun, summary);
   return summary;
+}
+
+// Zwei Musterbau-Tickets mit gespeichertem Beispiel-Vorschlag der KI-Einordnung (Karte „KI-Vorschlag"
+// in der Ticketakte) — ohne jeden API-Aufruf, die Vorschläge sind von Hand geschrieben und in der
+// Karte als „Beispiel" gekennzeichnet. Nur bei Tickets mit exakt der Demo-Beschreibung und nur, wenn
+// noch kein Vorschlag existiert; ein zweiter Lauf legt nichts doppelt an.
+const DEMO_AI_SUGGESTIONS = [
+  {
+    title: "VPN-Zugang für neuen Polier einrichten",
+    suggestion: { summary: "Ein neuer Polier braucht einen VPN-Zugang für den Zugriff auf die Bauprojekte von unterwegs.", category: "Anfrage", priority: "normal", team: "Ad-hoc", similar: [] },
+  },
+  {
+    title: "Server: Backup-Job seit 3 Tagen fehlgeschlagen",
+    suggestion: { summary: "Der nächtliche Backup-Job des Servers schlägt seit drei Tagen fehl; es gibt derzeit keine aktuelle Datensicherung.", category: "Störung", priority: "kritisch", team: "Werkstatt", similar: [] },
+  },
+];
+
+function seedAiSuggestions(db, now, dryRun, summary) {
+  summary.aiSuggestionsCreated = 0;
+  const customer = db.prepare("SELECT id FROM customers WHERE name = ?").get(PORTAL_DEMO_CUSTOMER);
+  for (const d of DEMO_AI_SUGGESTIONS) {
+    const ticket = customer ? db.prepare("SELECT id FROM tickets WHERE customer_id = ? AND title = ? AND description = ?").get(customer.id, d.title, demoDescription(d.title)) : null;
+    if (!ticket) {
+      // Trockenlauf ohne die Demo-Tickets: zählt, was der echte Lauf anlegen würde.
+      if (dryRun && !customer) summary.aiSuggestionsCreated++;
+      continue;
+    }
+    if (db.prepare("SELECT 1 FROM ticket_ai_suggestions WHERE ticket_id = ?").get(ticket.id)) continue;
+    summary.aiSuggestionsCreated++;
+    if (dryRun) continue;
+    const team = d.suggestion.team ? db.prepare("SELECT id, name FROM teams WHERE name = ?").get(d.suggestion.team) : null;
+    const category = db.prepare("SELECT name FROM categories WHERE name = ?").get(d.suggestion.category);
+    const stored = { summary: d.suggestion.summary, category: category ? category.name : null, priority: d.suggestion.priority, teamId: team ? team.id : null, teamName: team ? team.name : null, customer: null, device: null, similar: d.suggestion.similar };
+    db.prepare("INSERT INTO ticket_ai_suggestions (ticket_id, state, suggestion_json, applied_json, model, demo, created_at) VALUES (?, 'offen', ?, '[]', 'Beispiel', 1, ?)").run(ticket.id, JSON.stringify(stored), now);
+    db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, NULL, 'ai_suggested', ?, ?)").run(ticket.id, JSON.stringify({ model: "Beispiel" }), now);
+  }
 }
 
 // Zwei Demo-Postfächer (INAKTIV, Server example.invalid — es wird nie ein echter Server angefragt,
@@ -614,8 +651,9 @@ function printSummary(summary, dryRun) {
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
   console.log(`  Material-Positionen ${verb}: ${summary.materialsCreated || 0} · Termine ${verb}: ${summary.appointmentsCreated || 0} (Demo-Tickets der ${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  E-Mail-Eingang ${verb}: ${summary.mailboxesCreated || 0} Demo-Postfächer (inaktiv, example.invalid) · ${summary.mailRulesCreated || 0} Routing-Regeln (aus)`);
+  console.log(`  KI-Vorschläge (Beispiel, ohne API-Aufruf) ${verb}: ${summary.aiSuggestionsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.aiSuggestionsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

@@ -679,3 +679,13 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
 
 /* Abwesenheit aus „Mein Konto" beim Zuweisen (Re-Audit S4). */
 .assign-absence { margin: var(--space-2) 0 0; font-size: var(--fs-sm); }
+
+/* KI-Vorschlag (Ticketakte): Karte direkt unter der Faktenzeile, je Feld eine Zeile mit „Übernehmen". */
+.ai-card { margin-top: var(--space-3); }
+.ai-summary { margin: 0 0 var(--space-3); }
+.ai-fields { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: var(--space-2); }
+.ai-field { display: grid; grid-template-columns: minmax(6rem, 9rem) 1fr auto; align-items: center; gap: var(--space-2) var(--space-3); }
+.ai-field-label { font-size: var(--fs-xs); color: var(--muted); font-weight: var(--fw-medium); }
+.ai-similar { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
+.ai-actions { justify-content: flex-start; align-items: center; }
+@media (max-width: 640px) { .ai-field { grid-template-columns: 1fr auto; } .ai-field-label { grid-column: 1 / -1; } }

@@ -1021,6 +1021,46 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   konfiguriert (ANTHROPIC_API_KEY fehlt)“ — nicht mit einem allgemeinen Fehler.
 - Rate-Limit 15 Anfragen je Minute und IP.
 
+### KI-Einordnung neuer Tickets (Welle 2, 2026-09-30, Migration 38)
+- **Zweck:** zu jedem neuen Ticket (Quellen `intern`, `email`, `formular`, `portal`; nicht Alarm,
+  Wartungsplan, Folgevorgang) macht die KI **nur einen Vorschlag**: Kurzfassung, Kategorie,
+  Priorität, Gruppe, Kunde (nur beim Sammelkunden „Unzugeordnet“), Gerät (aus doku) und ein Hinweis
+  auf ähnliche offene Tickets. Code: `lib/ai-triage.js`, Verdrahtung in `server.js` (Abschnitt „KI-Einordnung“),
+  Oberfläche `public/ai-triage-ui.js` (Karte „KI-Vorschlag“, Verwaltungsabschnitt).
+- **Vorgabe AUS** (DSGVO, Auftragsverarbeitung): Einstellungen `ai_triage_enabled`, `ai_triage_auto_category`,
+  `ai_triage_auto_team`, `ai_triage_max_per_hour` (Vorgabe 30, 1–1000), Verwaltung → Einstellungen →
+  „KI-Einordnung neuer Tickets“ (`GET /api/settings` → `aiTriage`, `PUT /api/settings/ai-triage`, Recht
+  `einstellungen.verwalten`).
+- **Modell/Schlüssel:** `claude-haiku-4-5-20251001`, per `TICKETS_AI_MODEL` überschreibbar; Schlüssel
+  `ANTHROPIC_API_KEY` (dieselbe Variable wie der Assistent), nie geloggt. Ohne Schlüssel kein Aufruf.
+- **Whitelist statt Vertrauen:** Kategorie nur aus aktiven Kategorien, Priorität aus `lib/sla.js`,
+  Gruppe aus aktiven Gruppen, Kunde/Gerät nur aus **serverseitig vorab ermittelten Kandidaten**
+  (Kundenname im Text bzw. Absenderdomain; Gerätename im Text). „Ähnliche Tickets“ ermittelt der
+  Server (offene Tickets desselben Kunden, ≥ 2 gemeinsame Stichwörter). Ein Wert außerhalb der
+  Whitelist fällt einzeln weg, ein falscher Typ oder eine fehlende Kurzfassung verwirft die ganze
+  Antwort (`validateSuggestion`, ablehnender Schritt; `parseModelJson` in eigenem try/catch).
+- **Nie im Eingangsweg:** `createTicket` ruft nach dem Anlegen `triage.schedule(id)` (setImmediate,
+  Hintergrund). Zeitüberschreitung 20 s, kein Wiederholen, jeder Fehler = kein Vorschlag. Stundenbremse
+  und Zähler in `ai_usage` (Aufrufe, Vorschläge, Fehler/abgelehnt, gebremst, Token, geschätzte Kosten
+  nach 1 $/5 $ je Million Token); die Verwaltung zeigt Stunde/24 h/30 Tage/gesamt.
+- **Datenschutz:** nur Titel + Beschreibung (max. ~4000 Zeichen), keine Anhänge, kein Melder; E-Mail,
+  Telefonnummern und IBAN werden vor dem Senden maskiert (`maskPersonalData`; IP-Adressen, Daten und
+  kurze Zahlen bleiben).
+- **Speicher:** `ticket_ai_suggestions` (ein Vorschlag je Ticket; `state` offen/uebernommen/verworfen,
+  `applied_json`, `demo`), `ai_usage` (eine Zeile je volle Stunde).
+- **Ablauf in der Akte:** `GET /api/tickets/:id` liefert `aiSuggestion` (nur offen) mit den Feldern, die
+  noch etwas ändern würden. `POST /api/tickets/:id/ai-suggestion/apply` (`fields`: `"all"` oder Liste;
+  Recht `tickets.bearbeiten`) übernimmt einzeln oder alle mit den normalen Folgen (SLA bei Priorität,
+  Vertragswahl bei Kunde) und schreibt je Feld den üblichen Verlaufseintrag plus `ai_applied`
+  („KI-Vorschlag übernommen von X: …“). `POST …/discard` verwirft (`ai_discarded`). Beim Anlegen des
+  Vorschlags steht `ai_suggested` im Verlauf.
+- **Automatisch übernehmen** (Schalter, Vorgabe aus): Kategorie nur bei `email`/`formular`, Gruppe nur
+  ohne bisherige Gruppe; **nie die Priorität**. Verlauf: „KI-Vorschlag automatisch übernommen“.
+- **Tests:** `test/ai-triage.test.js` (Parser, Schema, Maskierung, Bremse, Kandidaten, Asynchronität,
+  Fehlerpfade, Übernehmen/Verwerfen, Auto-Regeln, Demo) mit Fake-Modell `app.setKiModel()`.
+- **Demo:** `seed-demo.js` legt zwei Musterbau-Tickets mit gespeichertem Beispiel-Vorschlag an (ohne
+  API-Aufruf, Karte trägt „Beispiel“).
+
 ### Ereignisse (`stack.event/1`)
 tickets meldet drei Ereignisse an den Kundenstamm, die dort die Zeitleiste eines Kunden füllen:
 
