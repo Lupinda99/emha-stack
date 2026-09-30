@@ -86,15 +86,20 @@ function apiHooksHtml(d) {
         <button type="button" class="btn btn-danger btn-sm apiw-del" data-id="${w.id}" data-name="${escapeHtml(w.name)}">Löschen</button>
       </div></td>
     </tr>`).join("");
+  const notReady = d.webhooksReady === false
+    ? '<p class="callout callout-warn">! Webhooks sind noch nicht eingerichtet: auf dem Server fehlt der Schlüssel <span class="mono">TICKETS_WEBHOOK_KEY</span>. Ohne ihn lässt sich kein Webhook anlegen und nichts zustellen. Die Administration setzt ihn in der .env und startet den Service Desk neu.</p>'
+    : "";
+  const newBtn = (cls) => (d.webhooksReady === false ? "" : `<button type="button" class="${cls} apiw-new">${PLUS_ICON} Webhook anlegen</button>`);
   return `<section class="card admin-sec" data-sec="api-hooks">
     <div class="card-head"><h2>Webhooks</h2><span class="muted">${d.webhooks.length}</span></div>
+    ${notReady}
     <p class="muted">Der Service Desk meldet Ereignisse per HTTPS an eine Adresse deiner Wahl, signiert mit HMAC-SHA256. Gesendet wird nur, was die Person, die den Webhook angelegt hat, selbst sehen darf. Nach drei endgültig gescheiterten Zustellungen in Folge schaltet sich ein Webhook ab und du bekommst eine Meldung in der Glocke.</p>
     ${d.webhooks.length === 0
-      ? `<div class="empty-state"><h3>Noch kein Webhook</h3><p>Ein Webhook schickt zum Beispiel jedes neue Ticket an n8n oder Teams.</p><button type="button" class="btn btn-primary apiw-new">${PLUS_ICON} Webhook anlegen</button></div>`
+      ? `<div class="empty-state"><h3>Noch kein Webhook</h3><p>Ein Webhook schickt zum Beispiel jedes neue Ticket an n8n oder Teams.</p>${newBtn("btn btn-primary")}</div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Webhooks</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Ereignisse</th><th scope="col">Letzte Zustellung</th><th scope="col">Warteschlange</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-      <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm apiw-new">${PLUS_ICON} Webhook anlegen</button></div>`}
+      ${newBtn("btn btn-ghost btn-sm") ? `<div class="toolbar mt-3">${newBtn("btn btn-ghost btn-sm")}</div>` : ""}`}
     <p class="field-error form-error" hidden></p>
   </section>`;
 }

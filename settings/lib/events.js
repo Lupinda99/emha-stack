@@ -31,6 +31,9 @@ const EVENTS = [
   { event: "tickets.watch_update", app: "tickets", label: "Beobachtetes Ticket geändert", audience: "Beobachter (Status, Kommentar)", mail: false, inapp: true },
   { event: "tickets.appointment_changed", app: "tickets", label: "Termin geplant/verschoben/abgesagt", audience: "Zugeteilter Techniker (nicht bei eigener Änderung)", mail: false, inapp: true },
   { event: "tickets.automation_matched", app: "tickets", label: "Automatisierungsregel hat angeschlagen", audience: "Zuständiger, sonst Beobachter", mail: false, inapp: true },
+  // Welle 4 (API & Webhooks): ein Webhook hat sich nach Dauerfehlern abgeschaltet — Integrationen
+  // stehen still, bis jemand reagiert; deshalb Glocke UND Mail.
+  { event: "tickets.webhook_disabled", app: "tickets", label: "Webhook nach Dauerfehlern abgeschaltet", audience: "Wer den Webhook angelegt hat", mail: true, inapp: true },
   { event: "tickets.sla_at_risk", app: "tickets", label: "SLA droht zu reißen", audience: "Zuständiger, sonst alle mit Zugriff auf den Service Desk", mail: true, inapp: true },
   { event: "tickets.sla_breached", app: "tickets", label: "SLA gerissen", audience: "Zuständiger und Administratoren (ohne Zuständigen: Ticket-Team)", mail: true, inapp: true },
   { event: "tickets.report_monthly", app: "tickets", label: "Monatsbericht (PDF)", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: false },

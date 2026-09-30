@@ -1379,12 +1379,13 @@ Webhooks sehen darf; settings nicht erreichbar → Takt wartet, ohne den Stand z
 Besitzer deaktiviert → Webhook aus. Inhalt `{ id, event, createdAt, data: { ticket, … } }`,
 Kopfzeilen `X-Webhook-Id`, `X-Webhook-Event`, `X-Webhook-Timestamp`,
 `X-Webhook-Signature: sha256=HMAC(Geheimnis, "<ts>.<Rumpf>")`. Geheimnis `whsec_…` einmal
-angezeigt, verschlüsselt gespeichert (AES-256-GCM, Schlüssel `TICKETS_WEBHOOK_KEY` oder
-`<TICKETS_DATA_DIR>/webhook-secret.key`, beim ersten Gebrauch erzeugt, 0600, im Volume-Backup).
+angezeigt, verschlüsselt gespeichert (AES-256-GCM, Schlüssel nur aus `TICKETS_WEBHOOK_KEY` in der
+`.env` — bewusst kein Ersatz im Datenverzeichnis, der läge im selben Backup; ohne Schlüssel 503
+beim Anlegen/Erneuern und Hinweis auf der Seite, vorhandene Webhooks stellen nichts zu).
 Wiederholung nach 1 min, 5 min, 30 min, 2 h, 6 h, 12 h (7 Versuche), danach „gescheitert“;
 ausstehend älter als 48 h verfällt. **3 endgültig gescheiterte Zustellungen in Folge → Webhook
-aus** + Glockenmeldung an den Besitzer (settings-Ereignis `tickets.watch_update`, eigener
-Ereignistyp bräuchte eine Änderung in settings). „Test senden“ (Ereignis `ping`, einmal, zählt
+aus** + Glocke und Mail an den Besitzer (settings-Ereignis `tickets.webhook_disabled`,
+`settings/lib/events.js`). „Test senden“ (Ereignis `ping`, einmal, zählt
 nicht zur Serie), Zustell-Log (50, „Erneut senden“ für gescheiterte), Geheimnis erneuern.
 Zustellungen werden 30 Tage aufbewahrt.
 
@@ -1591,7 +1592,7 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
 | `TICKETS_IMAP_FOLDER` | optional (Standard `INBOX`) | Ordner, aus dem gelesen wird |
 | `API_RATE_MAX` | optional (Standard 120) | Aufrufe je Minute und API-Schlüssel |
 | `API_FAIL_MAX` | optional (Standard 20) | Fehlanmeldungen je Minute und IP an der REST-API, danach 429 |
-| `TICKETS_WEBHOOK_KEY` | optional | Schlüssel für die Signatur-Geheimnisse der Webhooks; ohne ihn erzeugt tickets `<TICKETS_DATA_DIR>/webhook-secret.key` (0600) beim ersten Gebrauch. Wechsel = Geheimnisse erneuern |
+| `TICKETS_WEBHOOK_KEY` | optional | Schlüssel für die Signatur-Geheimnisse der Webhooks (Pflicht für Webhooks, kein Ersatzschlüssel; ohne ihn lassen sich keine anlegen). Wechsel = Geheimnisse je Webhook erneuern |
 | `PORT` | nur lokal | Abweichender Port für die lokale Prüfung (im Stack immer 3000) |
 
 ### E-Mail-Konto einrichten

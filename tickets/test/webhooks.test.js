@@ -15,7 +15,8 @@ process.env.INTERNAL_SECRET = "test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.SETTINGS_INTERNAL_SECRET = "settings-test";
 process.env.SETTINGS_URL = "http://127.0.0.1:3562";
-for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT", "TICKETS_WEBHOOK_KEY"]) delete process.env[k];
+for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];
+process.env.TICKETS_WEBHOOK_KEY = "test-webhook-key";
 
 const PERMS = require("../lib/stack-perms");
 const W = require("../lib/webhooks");
@@ -142,9 +143,8 @@ test("Geheimnis: einmal im Klartext, gespeichert nur verschlüsselt; Signatur pr
   const row = hookRow(h.id);
   assert.ok(!row.secret_enc.includes(h.secret));
   assert.ok(row.secret_enc.startsWith("v1:"));
-  const keyFile = path.join(process.env.TICKETS_DATA_DIR, "webhook-secret.key");
-  assert.ok(fs.existsSync(keyFile));
-  assert.equal(fs.statSync(keyFile).mode & 0o777, 0o600);
+  // Kein Ersatzschlüssel im Datenverzeichnis (läge im selben Backup).
+  assert.ok(!fs.readdirSync(process.env.TICKETS_DATA_DIR).some((f) => /key/i.test(f)));
   sent.length = 0;
   const t = (await call("POST", "/api/tickets", { body: { customerId: custA, title: "Signiert gemeldet" } })).data;
   await app.webhooks.tick();
@@ -251,6 +251,8 @@ test("Fehler: Backoff, 7 Versuche, nach 3 gescheiterten Zustellungen aus + Glock
   await new Promise((r) => setTimeout(r, 50));
   const bell = notified.find((n) => n.recipients && n.recipients.users && n.recipients.users.includes("a.schmidt") && /Kaputt/.test(n.subject));
   assert.ok(bell, "Glockenmeldung an den Besitzer");
+  assert.equal(bell.event, "tickets.webhook_disabled");
+  assert.ok(!bell.channels, "Glocke und Mail (kein Einschränken auf inapp)");
   // Wieder einschalten setzt die Serie zurück; gescheiterte lassen sich erneut senden.
   reply = { status: 204 };
   const upd = await call("PUT", `/api/settings/webhooks/${h.id}`, { body: { name: "Kaputt", url: "https://hooks.example.test/in", events: ["ticket.created"], active: true } });
@@ -330,4 +332,37 @@ test("Demo-Seed: ein Schlüssel ohne gültigen Klartext, ein Webhook aus — ide
   const r = await call("POST", `/api/settings/webhooks/${hooks[0].id}/test`);
   assert.equal(r.data.delivery.state, "failed");
   assert.ok(r.data.delivery.error);
+});
+
+test("Ohne TICKETS_WEBHOOK_KEY: kein Anlegen, kein Erneuern, keine Zustellung — klare Meldung", async () => {
+  const h = await newHook({ name: "Vorher", events: ["ticket.created"] });
+  const saved = process.env.TICKETS_WEBHOOK_KEY;
+  delete process.env.TICKETS_WEBHOOK_KEY;
+  try {
+    const page = await call("GET", "/api/settings/api-keys");
+    assert.equal(page.data.webhooksReady, false);
+    const r = await call("POST", "/api/settings/webhooks", { body: { name: "x", url: "https://hooks.example.test/", events: ["ticket.created"] } });
+    assert.equal(r.status, 503);
+    assert.match(r.data.error, /TICKETS_WEBHOOK_KEY/);
+    assert.equal((await call("POST", `/api/settings/webhooks/${h.id}/rotate`)).status, 503);
+    sent.length = 0;
+    const t = await call("POST", `/api/settings/webhooks/${h.id}/test`);
+    assert.equal(t.data.delivery.state, "failed");
+    assert.match(t.data.delivery.error, /TICKETS_WEBHOOK_KEY/);
+    assert.equal(sent.length, 0);
+  } finally {
+    process.env.TICKETS_WEBHOOK_KEY = saved;
+  }
+  assert.equal((await call("GET", "/api/settings/api-keys")).data.webhooksReady, true);
+  off(h.id);
+});
+
+test("settings-Katalog kennt tickets.webhook_disabled (Glocke und Mail)", () => {
+  const catalog = path.join(__dirname, "..", "..", "settings", "lib", "events.js");
+  if (!fs.existsSync(catalog)) return; // im Image von tickets liegt settings nicht bei
+  const { getEvent } = require(catalog);
+  const e = getEvent("tickets.webhook_disabled");
+  assert.ok(e);
+  assert.equal(e.mail, true);
+  assert.equal(e.inapp, true);
 });

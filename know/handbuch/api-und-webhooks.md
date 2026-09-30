@@ -123,6 +123,9 @@ heraus wird sie abgelehnt.
 
 # Webhooks
 
+Voraussetzung: auf dem Server ist der Schlüssel `TICKETS_WEBHOOK_KEY` gesetzt. Fehlt er, zeigt die
+Seite einen Hinweis und bietet „Webhook anlegen“ nicht an.
+
 1. **Webhook anlegen**: Name, Ziel-URL (nur `https://`), Ereignisse ankreuzen.
 2. Das **Signatur-Geheimnis** wird einmal angezeigt — beim Empfänger eintragen.
 3. **Test senden** (im Zeilenmenü) schickt ein Ereignis `ping`; das Ergebnis steht sofort da und

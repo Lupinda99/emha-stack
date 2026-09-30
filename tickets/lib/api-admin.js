@@ -17,6 +17,7 @@ function install(app, { authUser, store, webhooks, baseUrl }) {
     return {
       keys: store.list(),
       webhooks: webhooks.list(),
+      webhooksReady: webhooks.keyReady(),
       scopes: K.SCOPES,
       events: W.EVENTS,
       audit: store.auditList({ limit: 30 }),

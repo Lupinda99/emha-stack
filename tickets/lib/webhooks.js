@@ -16,16 +16,16 @@
 //     Weiterleitungen werden nicht verfolgt.
 //   - Signatur: X-Webhook-Signature: sha256=<HMAC-SHA256(Geheimnis, "<Zeitstempel>.<Rumpf>")>,
 //     Zeitstempel in X-Webhook-Timestamp (Unix-Sekunden). Das Geheimnis liegt verschlüsselt
-//     (AES-256-GCM) in der Datenbank; Schlüssel aus TICKETS_WEBHOOK_KEY oder, ohne Variable, aus
-//     einer beim ersten Gebrauch erzeugten Datei im Datenverzeichnis (0600).
+//     (AES-256-GCM) in der Datenbank; Schlüssel NUR aus TICKETS_WEBHOOK_KEY (.env, wie der
+//     Postfach-Schlüssel). Bewusst kein Ersatz aus einer Datei im Datenverzeichnis: die läge im
+//     selben Backup wie die verschlüsselten Geheimnisse. Ohne Schlüssel lassen sich keine Webhooks
+//     anlegen und kein Geheimnis erneuern (klare Meldung); vorhandene werden nicht zugestellt.
 //   - Interne Kommentare nur, wenn der Webhook sie ausdrücklich mitschicken soll.
 "use strict";
 
 const crypto = require("crypto");
-const fs = require("fs");
 const https = require("https");
 const net = require("net");
-const path = require("path");
 const SSRF = require("./ssrf-guard");
 const PERMS = require("./stack-perms");
 const { createDto } = require("./api-dto");
@@ -48,27 +48,20 @@ const KEEP_MS = 30 * 24 * 3600e3;
 const LIMITS = { name: 80, url: 500 };
 
 // --- Verschlüsselung des Signatur-Geheimnisses ------------------------------------------------------
-function keyMaterial(dataDir) {
-  if (process.env.TICKETS_WEBHOOK_KEY) return process.env.TICKETS_WEBHOOK_KEY;
-  const file = path.join(dataDir, "webhook-secret.key");
-  try {
-    return fs.readFileSync(file, "utf8").trim();
-  } catch {
-    const fresh = crypto.randomBytes(32).toString("base64url");
-    fs.mkdirSync(dataDir, { recursive: true });
-    try {
-      fs.writeFileSync(file, fresh, { mode: 0o600, flag: "wx" });
-      return fresh;
-    } catch {
-      return fs.readFileSync(file, "utf8").trim(); // gleichzeitig angelegt
-    }
-  }
+const NO_KEY_MESSAGE = "Webhooks sind nicht eingerichtet: der Schlüssel TICKETS_WEBHOOK_KEY fehlt in der Server-Konfiguration (.env). Bitte die Administration bitten, ihn zu setzen.";
+function keyMaterial() {
+  return String(process.env.TICKETS_WEBHOOK_KEY || "").trim();
 }
-function createSealer(dataDir) {
-  let key = null;
+function keyReady() {
+  return keyMaterial().length > 0;
+}
+function createSealer() {
+  // Nicht zwischengespeichert: ein Wechsel der Variable wirkt nach dem Neustart ohnehin, und die
+  // Ableitung ist billig.
   const k = () => {
-    if (!key) key = Buffer.from(crypto.hkdfSync("sha256", Buffer.from(keyMaterial(dataDir)), Buffer.from("tickets-webhook-v1"), Buffer.from("aes-256-gcm"), 32));
-    return key;
+    const material = keyMaterial();
+    if (!material) throw new Error("kein-schluessel");
+    return Buffer.from(crypto.hkdfSync("sha256", Buffer.from(material), Buffer.from("tickets-webhook-v1"), Buffer.from("aes-256-gcm"), 32));
   };
   return {
     seal(plain, field) {
@@ -190,7 +183,7 @@ function parseList(json) {
 
 function createWebhooks(opts) {
   const {
-    db, baseUrl, dataDir, PERMISSIONS, VIS,
+    db, baseUrl, PERMISSIONS, VIS,
     permissionsFor = PERMS.permissionsFor,
     ownerActive,
     notifyOwner = () => {},
@@ -199,7 +192,7 @@ function createWebhooks(opts) {
     now = () => Date.now(),
     log = console,
   } = opts;
-  const sealer = createSealer(dataDir);
+  const sealer = createSealer();
   const dto = createDto(db, { baseUrl });
   let running = null;
 
@@ -248,6 +241,7 @@ function createWebhooks(opts) {
   }
 
   async function create(body, user) {
+    if (!keyReady()) return { status: 503, error: NO_KEY_MESSAGE };
     const v = validateInput(body);
     if (v.error) return { status: 400, error: v.error };
     const bad = await checkReachable(v.value.host);
@@ -291,6 +285,7 @@ function createWebhooks(opts) {
   function rotate(id) {
     const row = getRow(id);
     if (!row) return { status: 404, error: "Webhook nicht gefunden" };
+    if (!keyReady()) return { status: 503, error: NO_KEY_MESSAGE };
     const secret = newSecret();
     db.prepare("UPDATE webhooks SET secret_enc = ?, secret_hint = ?, updated_at = ? WHERE id = ?").run(sealer.seal(secret, `webhook:${id}`), secretHint(secret), now(), id);
     return { secret };
@@ -334,9 +329,11 @@ function createWebhooks(opts) {
   // --- Ein Zustellversuch ---
   async function attempt(d, hook) {
     const t = now();
-    const secret = sealer.open(hook.secret_enc, `webhook:${hook.id}`);
+    const secret = keyReady() ? sealer.open(hook.secret_enc, `webhook:${hook.id}`) : null;
     let result;
-    if (!secret) {
+    if (!keyReady()) {
+      result = { error: "TICKETS_WEBHOOK_KEY fehlt in der Server-Konfiguration" };
+    } else if (!secret) {
       result = { error: "Signatur-Geheimnis nicht lesbar — bitte „Geheimnis erneuern“" };
     } else {
       let target = null;
@@ -556,7 +553,7 @@ function createWebhooks(opts) {
     return running;
   }
 
-  return { list, get: (id) => { const r = getRow(id); return r ? describe(r) : null; }, create, update, rotate, remove, deliveries, retry, testSend, collect, deliver, tick, prune, sealer };
+  return { keyReady, list, get: (id) => { const r = getRow(id); return r ? describe(r) : null; }, create, update, rotate, remove, deliveries, retry, testSend, collect, deliver, tick, prune, sealer };
 }
 
-module.exports = { createWebhooks, EVENTS, EVENT_KEYS, BACKOFF_MS, MAX_ATTEMPTS, DISABLE_AFTER, checkUrl, validateInput, sign, newSecret, httpsTransport };
+module.exports = { createWebhooks, keyReady, NO_KEY_MESSAGE, EVENTS, EVENT_KEYS, BACKOFF_MS, MAX_ATTEMPTS, DISABLE_AFTER, checkUrl, validateInput, sign, newSecret, httpsTransport };

@@ -5932,15 +5932,15 @@ function createApp(options = {}) {
   });
   app.publicApi = publicApi;
   app.webhooks = require("./lib/webhooks").createWebhooks({
-    db, baseUrl: PUBLIC_BASE_URL, dataDir: require("./lib/db").dataDir(), PERMISSIONS, VIS, ownerActive: apiOwnerActive,
+    db, baseUrl: PUBLIC_BASE_URL, PERMISSIONS, VIS, ownerActive: apiOwnerActive,
     transport: options.webhookTransport, resolveTarget: options.webhookResolve,
-    // Glockenmeldung an den Besitzer, wenn sich ein Webhook nach Dauerfehlern abschaltet. settings
-    // kennt dafür kein eigenes Ereignis; es läuft als „Beobachtetes geändert“ (tickets.watch_update).
+    // Glocke + Mail an den Besitzer, wenn sich ein Webhook nach Dauerfehlern abschaltet
+    // (settings-Ereignis tickets.webhook_disabled).
     notifyOwner: ({ username, webhook, text }) => {
       if (!N.inboxReachable() || !username) return;
       const url = `${PUBLIC_BASE_URL}/#/api`;
       stackMail.notify({
-        app: "tickets", event: N.EVENTS.watchUpdate, recipients: { users: [username] }, subject: text,
+        app: "tickets", event: N.EVENTS.webhookDisabled, recipients: { users: [username] }, subject: text,
         text: `${text}\n\nNach der Reparatur unter Einstellungen → API & Webhooks wieder einschalten:\n${url}`, url,
         dedupeKey: `webhook-off:${webhook.id}:${Date.now()}`,
       }).catch((err) => console.error("tickets: Glockenmeldung zum Webhook fehlgeschlagen:", err.message));
