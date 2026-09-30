@@ -38,8 +38,8 @@ aktivieren und den Link weitergeben (siehe [Störung melden](kapitel:kunden-stoe
 
 # 3. IT-Dokumentation beginnen
 
-In der [Dokumentation](app:doku) den Kunden öffnen und die sechs Reiter füllen, am besten in
-dieser Reihenfolge:
+In der [Dokumentation](app:doku) den Kunden öffnen und die Bereiche füllen, am besten in dieser
+Reihenfolge (die Geräte haben den eigenen Reiter **Geräte**, alles andere steht im Reiter **IT-Doku**):
 
 1. **Netzwerk**: Standorte, Internetanschluss, IP-Bereiche, VLANs.
 2. **Geräte**: Server, Firewall, Switches, Drucker, wichtige Arbeitsplätze.

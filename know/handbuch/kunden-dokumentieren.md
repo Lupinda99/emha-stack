@@ -2,7 +2,7 @@
 titel: Kunden dokumentieren
 teil: ablaeufe
 reihenfolge: 3
-kurz: IT-Dokumentation mit sechs Reitern, verschlüsselten Zugängen, Geräteakte, Schränken, Netzwerkplan, Fristen und Export.
+kurz: Die Kundenseite mit ihren Reitern, verschlüsselte Zugänge, Gerätetabelle und Geräteseite, Schränke, Netzwerkplan, Fristen und Export.
 ---
 
 Die [Dokumentation](app:doku) ist das Gedächtnis zu jedem Kunden: was steht wo, wie ist es
@@ -12,10 +12,62 @@ Lizenzen und offene Vorschläge stehen klein unter dem Namen. Standardmäßig st
 Kunden oben (Alarme und nicht erreichbare Agenten zuerst); ein Klick auf einen Spaltenkopf oder
 die Auswahl „Sortierung" ordnet anders. Die ganze Zeile öffnet den Kunden.
 
-# Die sechs Reiter
+# Die Kundenseite
 
-Die Kundenseite hat die Reiter Überblick, **Geräte**, **IT-Doku**, Tickets, Alarme und
-RMM-Einstellungen. Die IT-Doku ist unterteilt:
+Die Kundenseite nutzt die volle Bildschirmbreite. Im **Kopf** stehen der Name des Kunden mit
+Kundennummer und dem **Stern** (macht den Kunden zum Favoriten, siehe
+[Seitenleiste](kapitel:anmelden-und-bedienen#seitenleiste-in-der-dokumentation)) und darunter die
+Notiz zum Kunden. Rechts im Kopf:
+
+- **RMM-Einstellungen** (mit dem Recht „RMM ansehen“): alles, was nur für diesen Kunden gilt, siehe
+  [RMM](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien).
+- **Bearbeiten** (mit Schreibrecht): Stammdaten des Kunden.
+- **Mehr**: Daten importieren, Alles exportieren, Änderungsverlauf, Notfallblatt, der Sprung in die
+  Kundenakte sowie Kunde abbauen (Kündigung) und Kunde löschen (nur Administratoren).
+
+Darunter stehen die Reiter:
+
+| Reiter | Inhalt |
+|---|---|
+| Überblick | Geräte, Zustand und Dokumentation in drei Spalten (siehe unten) |
+| Geräte | die Gerätetabelle des Kunden, die Zahl am Reiter zählt die Geräte (siehe [Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite)) |
+| Patching | die Windows-Updates dieses Kunden, je Gerät und Update |
+| Software | die Programme auf den Geräten dieses Kunden (mit dem Recht „Software-Bestand ansehen“) |
+| Alarme | die Alarme dieses Kunden: Offen · Vorfälle · Erledigt; die Zahl zählt die offenen |
+| Aktivitäten | was bei diesem Kunden zuletzt geschah |
+| IT-Doku | die eigentliche Dokumentation, unterteilt wie in der Tabelle darunter |
+| Tickets | der Sprung in den Service Desk zu den Tickets dieses Kunden |
+
+Patching, Software, Alarme und Aktivitäten zeigen dieselben Listen wie im RMM-Dashboard, nur für
+diesen einen Kunden (Beschreibung unter
+[RMM](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien)). Ohne das Recht „RMM
+ansehen“ fehlen diese Reiter.
+
+## Der Überblick
+
+Der Überblick hat drei Spalten, die einzeln scrollen:
+
+- **Links, Geräte**: alle Geräte des Kunden, die schlimmsten zuerst, mit Suchfeld. Jede Zeile nennt
+  Typ und Betriebssystem, den Zustand (mit Zeichen und Wort) und den ersten Befund oder die
+  Verbindung; ein Klick öffnet die Geräteseite. **Tabelle** oben in der Karte führt in die
+  Gerätetabelle.
+- **Mitte, Zustand**: **Geräte-Betriebszustand** und **Gerätegesundheit** dieses Kunden, aufgebaut wie im
+  RMM-Dashboard; jede Zahl führt in die passend gefilterte Gerätetabelle des Kunden. Darunter
+  **Geräte nach Typ** mit den häufigsten Tags. Hat der Kunde noch keinen Agenten, steht stattdessen
+  die Karte „Keine Geräte mit Agent“ mit **Agent installieren**.
+- **Rechts, Aktionen und Dokumentation**: **Ausgeführte Aktionen** der letzten 7 Tage (jede Zahl
+  führt in die Liste), die Karte **Dokumentation**, **Standorte** (mit **Importieren** je Standort),
+  **Ablaufende Lizenzen** und **Letzte Änderungen**. Die Karte Dokumentation zeigt oben den
+  **Doku-Reifegrad**: die Lücken stehen offen da, jede führt zu dem Bereich, der sie schließt;
+  „Alle … Prüfungen anzeigen“ klappt die volle Prüfliste auf. Darunter stehen die Zahlen zu Geräten,
+  erkannten Änderungen (Vorschläge des Agenten), Benutzern, MFA, Lizenzen, Schränken und Abläufen in
+  90 Tagen, jede mit Link.
+
+Ohne das Recht „RMM ansehen“ bleibt nur der Dokumentationsteil, auf drei Spalten verteilt.
+
+## Die IT-Doku
+
+Die IT-Doku ist unterteilt:
 
 | Bereich | Inhalt |
 |---|---|
@@ -37,9 +89,9 @@ Passwörtern), einzelne WLANs, Schränke, Schrankgeräte und getrennte Verbindun
 Werkzeuge → **Papierkorb**. Ein WLAN, dessen Standort selbst im Papierkorb liegt, kommt erst nach
 dem Standort zurück; der Papierkorb sagt dann, was zuerst dran ist.
 
-**Doppelte Geräte zusammenführen** (Geräte → Importieren → Doppel-Einträge finden): der behaltene Eintrag übernimmt
+**Doppelte Geräte zusammenführen** (Kunde › Geräte › Importieren → Doppel-Einträge finden): der behaltene Eintrag übernimmt
 fehlende Felder, Verknüpfungen, Dokumente, Anhänge, Tags und einen RMM-Agenten der anderen. Die
-anderen Einträge liegen danach im Papierkorb. Alte Links auf ihre Geräteakte (etwa aus einem
+anderen Einträge liegen danach im Papierkorb. Alte Links auf ihre Geräteseite (etwa aus einem
 Ticket) führen automatisch zum behaltenen Gerät. Haben zwei Geräte je einen eigenen Agenten, lässt
 sich die Gruppe erst nach dem Trennen eines Agenten zusammenführen.
 
@@ -72,29 +124,59 @@ Speichern der übrigen Felder nicht — erst wenn du ihn änderst, muss er stimm
 > [!gefahr] Passwörter nie per Mail oder Chat weitergeben. Für die Übergabe an Kunden gibt es
 > Einmal-Links, siehe [Dateien und Passwörter übergeben](kapitel:dateien-und-passwoerter-uebergeben).
 
-# Geräte und Geräteakte
+# Geräte und Geräteseite
 
-Jedes Gerät hat eine **Geräteakte**: links die Liste aller Geräte des Kunden, rechts das gewählte
-Gerät. Der Reiter **Überblick** zeigt Zustand, Auslastung mit Leistungsverlauf, Sicherheit, Fakten
-und Aktivität; **Werkzeuge** (nur mit Agent) die Fernwartung; **Dokumentation** Zugänge, Schrank,
-Tickets, Runbooks, Notfallplan, Überwachung und passendes Wissen (siehe [So hängt alles
-zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)). Oben legst du ein Ticket an;
-unter **Mehr** druckst du ein Etikett, lässt das Gerät überwachen oder zeigst es im Netzwerkplan.
+Jede Maschine eines Kunden steht **genau einmal** in der Gerätetabelle, und jedes Gerät hat eine
+**eigene Seite** (früher „Geräteakte“ genannt). Ein Klick auf die Zeile öffnet die Geräteseite in
+voller Breite. Die Adresse der Seite lässt sich als Lesezeichen ablegen oder mit Strg-Klick in einem neuen Tab
+öffnen.
 
-Die Geräte eines Kunden stehen beim Kunden im Reiter **Geräte**: eine Liste, in der jede Maschine
-genau einmal steht — dokumentierte Geräte, Agenten ohne Gerät („nur Agent“) und Schrankgeräte ohne
-eigenen Eintrag („nur Schrank“). Filter Alle, Mit Agent, Ohne Agent, Probleme, Typ und Tag; Suche
-(auch über die Adresse, `?q=`); je Zeile
-Überwachung und offene Tickets. Darüber stehen Hinweise: Schrankgeräte, die zu einem Gerät passen
-könnten, Agenten, die auf **Freigabe** warten, Neuanmeldungen und eingegangenes Inventar zum Prüfen.
-Die Aktionen eines Agenten (Inventar/Messwerte jetzt, Dienst neu starten, Quarantäne,
-Sperren, Deinstallieren, Befehle) stehen am Gerät im Block **Agent**; einen Neustart (sofort oder mit
-Rückfrage an den Benutzer) startest du im Werkzeug **Benutzer › Neustart**, Aufwecken über den Knopf oben. Oben über der Liste: **Gerät
-erfassen** und **Importieren** (Netzwerk-Scan, Excel-Import; Werkzeuge Doppel-Einträge finden,
-Gerätetypen aus MAC nachtragen). Geräte ankreuzen öffnet die Sammelaktionen: Etiketten drucken,
-Standort zuweisen (Entfernen der Zuordnung nur ausdrücklich), Tags vergeben, in den Papierkorb. Am Gerät selbst: **Bearbeiten** und **Standort
-zuweisen**. Den kombinierten Geräte-Import (Windows/Scan/RMM) startest du im Kundenkopf
-unter **Mehr → Daten importieren**.
+## Die Gerätetabelle
+
+Beim Kunden steht sie im Reiter **Geräte**, über alle Kunden in der Seitenleiste unter **Geräte**
+(dieselbe Tabelle mit der zusätzlichen Spalte Kunde). Sie zeigt dokumentierte Geräte, Agenten ohne
+Gerät („nur Agent“) und Schrankgeräte ohne eigenen Eintrag („nur Schrank“). Jede Zeile trägt links
+einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in der Spalte **Zustand**.
+
+- **Filter**: beim Kunden die Schalter Alle · Mit Agent · Ohne Agent · Probleme (mit Zahlen) sowie
+  Typ, Standort und Tag. Über alle Kunden der Zustand (Alle · Mit Befund · Offline · Kritisch ·
+  Warnung · In Ordnung, mit Zahlen), Typ, Standort, Agent (Mit und ohne Agent · Mit Agent · Agent
+  online · Ohne Agent), „Mit offenem Alarm“, „Neustart ausstehend“ und „Nur aktive Kunden“.
+- **Suche**: Name, IP, Typ, Betriebssystem, Standort; über alle Kunden Name, IP, Seriennummer und
+  Kunde. Suche und Filter stehen in der Adresse, eine gefilterte Tabelle lässt sich also als
+  Lesezeichen ablegen. Die Zahlen des
+  [RMM-Dashboards](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien) führen mit
+  einem solchen Filter hierher; die Hinweisleiste „Filter: …“ über der Tabelle hat dafür **Filter
+  entfernen**.
+- **Sortieren**: Klick auf eine Spaltenüberschrift. Die Vorgabe „Zustand“ stellt die dringendsten
+  Geräte nach oben (offline, kritisch, Warnung, in Ordnung, ohne Agent).
+- **Spalten wählen** (Symbol oben rechts): Zustand, Verbindung, Kunde (nur über alle Kunden), Typ,
+  Betriebssystem, Standort, IP, Updates offen, Alarme offen, Tags und Tickets offen (nur beim Kunden),
+  Überwachung, Garantie bis. Name, Zustandsstreifen, Auswahl und Zeilenmenü stehen immer da;
+  **Vorgabe** stellt die Standardspalten wieder her. Die Wahl gilt für dein Konto.
+- **Als CSV exportieren** (Symbol daneben): alle gefilterten Zeilen mit den gewählten Spalten, nicht
+  nur die angezeigte Seite. Bei mehr als 20.000 Zeilen sagt es der Dialog; dann den Filter enger
+  stellen.
+- **Seiten**: Beim Kunden lädt „Weitere 100 laden“ nach, über alle Kunden gibt es 100 Geräte je Seite
+  mit Zurück und Weiter.
+- **Hinweisleisten** (beim Kunden, über der Tabelle): Schrankgeräte mit möglichem Gegenstück
+  (**Prüfen und verknüpfen**), Agenten, die auf **Freigabe** warten (**Freigeben …**, auch gesammelt),
+  **Neuanmeldungen** (Freigeben oder Ablehnen) und eingegangenes **Inventar** (Prüfen oder Verwerfen).
+- **Werkzeugleiste** (beim Kunden): **Compliance-Bericht**, **Importieren** (Netzwerk-Scan / Re-Scan,
+  Excel-Import, Excel-Mappe; Werkzeuge Doppel-Einträge finden und Gerätetypen aus MAC nachtragen),
+  **Gerät erfassen** und **Agent installieren**. Den kombinierten Geräte-Import (Windows/Scan/RMM)
+  startest du im Kundenkopf unter **Mehr → Daten importieren**.
+- **Auswahlleiste**: Zeilen ankreuzen, dann steht oben „n Geräte ausgewählt“ mit den Sammelaktionen:
+  **Skript oder Befehl starten …**, **Richtlinie (Geräterolle) zuweisen …**, **Tags vergeben …**,
+  **Standort zuweisen …** (Entfernen der Zuordnung nur ausdrücklich), **Etiketten drucken**,
+  **Wartungsmodus …** und **In den Papierkorb …**. Standort, Etiketten und Papierkorb gibt es nur beim
+  Kunden, jede Aktion nur mit dem passenden Recht. **Auswahl aufheben** beendet die Auswahl. Leiste und
+  Tabellenkopf bleiben beim Scrollen stehen.
+- **Zeilenmenü** (Rechtsklick oder ⋯): Öffnen, In neuem Tab öffnen, Link kopieren, Werkzeuge
+  (Fernzugriff, Skripte), Bearbeiten, Standort zuweisen …, Im Netzwerkplan zeigen, Wartungsmodus …;
+  beim Kunden zusätzlich Etikett drucken und In den Papierkorb, über alle Kunden „Alle Geräte dieses
+  Kunden“ und „Kundenseite“. Was dir nicht zusteht oder nicht zutrifft (etwa Werkzeuge ohne Agent),
+  steht nicht im Menü.
 
 **Excel-Mappe (alle Blätter)** (unter Importieren, in jeder IT-Doku-Liste und im Dialog **Daten
 importieren**) liest eine ganze Excel-Dokumentation auf einmal: Geräte, Benutzer, Provider,
@@ -106,21 +188,57 @@ Die Datei wird nur auf dem eigenen Server gelesen, nichts geht an externe Dienst
 **Excel-Import** einer Liste sucht sich ebenso das passende Blatt. Portal-Adressen bei den Zugängen
 sind in der Liste klickbar.
 
-Über alle Kunden zeigt **RMM → Lagebild → Alle Geräte** jedes Gerät mit Zustand (Offline, Kritisch,
-Warnung, In Ordnung, mit Befunden), offenen Tickets, offenen Patches, Überwachung und Garantie. Diese
-Liste kommt seitenweise
-(100 je Seite); Suche (Name, IP, Seriennummer, Kunde) und Filter (Zustand: Alle, Mit Befund, Offline,
-Kritisch, Warnung, In Ordnung; Typ, Standort, mit/ohne Agent bzw. Agent online, offener Alarm,
-Neustart ausstehend) gelten für den ganzen Bestand und
-stehen in der Adresse, sodass du eine gefilterte Liste als Lesezeichen ablegen kannst. Die Kachel
-„Neustart ausstehend“ im RMM-Lagebild führt direkt dorthin.
+## Die Geräteseite
 
+Der **Kopf** zeigt den Pfad und den Gerätenamen mit Zustandsstreifen und **Stern** (Favorit), daneben
+die **Symbole** Fernsteuerung, Terminal, Skript ausführen, Dateien und Aufwecken. Darunter steht die
+Statuszeile: Zustand mit Zeichen und Wort, Verbindung, „‖ Wartung“, Typ, Standort, IP und
+Agent-Version. Rechts oben stehen **Ticket anlegen** (das Gerät ist schon gewählt) und das Menü
+**Aktionen**.
+
+- **Die Symbole öffnen nur den Ort, sie starten nichts.** Fernsteuerung, Terminal, Skript ausführen
+  und Dateien öffnen das jeweilige Werkzeug im Reiter Werkzeuge, Aufwecken öffnet
+  Details › Netzwerkadapter. Was wirkt, etwa die Bildschirmsitzung oder der Weckruf, startest du dort
+  mit einem eigenen Knopf (zum Beispiel **Jetzt aufwecken**). Ein Symbol gibt es nur mit dem passenden
+  Recht. Geht es gerade nicht (Richtlinie, Notaus, Agent läuft nur als geplante Aufgabe), steht es
+  ausgegraut da, und ein Klick nennt den Grund.
+- **Aktionen**: Bearbeiten · Standort zuweisen … · Etikett drucken · in der Netzwerkanalyse prüfen ·
+  im Monitoring überwachen · Im Netzwerkplan zeigen; Nach Updates suchen · Nachricht an Benutzer … ·
+  Neustart … · Herunterfahren …; Wartungsmodus … · Vorfall melden …. Neustart und Herunterfahren
+  fragen vorher nach und laufen ohne Rückfrage an den Benutzer; mit Rückfrage geht es über
+  Details › Benutzer und Anmeldungen › Neustart anfragen. Was nicht geht, steht ausgegraut mit dem
+  Grund daneben. Was Vorfall, Wartungsmodus und Notaus bedeuten, steht unter
+  [Überwachen und alarmieren](kapitel:ueberwachen-und-alarmieren#checks-auf-geraeten-mit-agent).
+- **Hinweisleisten** unter dem Kopf: ein offener Vorfall (**Vorfall öffnen**), eine laufende Wartung
+  (**Wartung beenden**), ein Agent, der auf **Freigabe** wartet, ein Agent in Quarantäne und „Meldet
+  sich, ist aber keinem Doku-Gerät zugeordnet“ (dort ordnest du den Agenten einem Gerät zu oder legst
+  ein neues an).
+
+Darunter stehen die Reiter. Nicht jedes Gerät hat alle: Patching, Software und Werkzeuge gibt es nur
+mit Agent (und Recht), Alarme, Aktivitäten und Dokumentation nur bei dokumentierten Geräten.
+
+| Reiter | Inhalt |
+|---|---|
+| Überblick | drei Spalten: links **Prozessor** und **Arbeitsspeicher** (mit Verlaufslinie der letzten Stunde), **Laufwerke** mit SMART-Stand und **Netzwerk**; in der Mitte **Informationen zum Gerät** (Stammdaten, Sicherheit und Patching, Netzwerk, Datensicherung, Aus der Dokumentation mit Tickets und Abhängigkeiten); rechts **Offene Alarme** und **Aktivitäten** |
+| Details | Seitenleiste mit Hardware (Prozessor und Speicher mit Verlauf von 1 Stunde bis 1 Jahr und Plattenprognose, Laufwerke, Netzwerkadapter mit Wake-on-LAN, Hardware und BIOS) und System (Benutzer und Anmeldungen, Virenschutz, Datensicherung, Schwachstellen, Hyper-V nur bei Hyper-V-Hosts) |
+| Patching | Windows-Updates und Software-Updates (WinGet) dieses Geräts |
+| Software | die installierten Programme, live vom Agenten abgefragt, mit Aktualisierungen prüfen |
+| Werkzeuge | Zugriff: Fernsteuerung, Terminal, Dateien, Registry, Schlüssel (BitLocker, LAPS) · System: Prozesse, Dienste, Ereignisse · Automatisierung: Skripte, Befehl |
+| Alarme | die offenen Alarme des Geräts (erledigte stehen beim Kunden) |
+| Aktivitäten | was mit dem Gerät geschah, neueste zuerst: Befehle und Skripte, Alarme, Updates, Änderungen, Fernsteuerung; „Alle Änderungen des Kunden“ führt in den Änderungsverlauf |
+| Dokumentation | Zugänge, Schrank, Tickets, Runbooks, Notfallplan, Überwachung, Wissen, Dokumente und Verknüpfungen (siehe [So hängt alles zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)) |
+| Einstellungen | Allgemein (Daten der Dokumentation, Bearbeiten, Standort zuweisen, Tags) · Richtlinie (Wert und Herkunft jeder Einstellung) · Agent (Inventar und Messwerte jetzt, Dienst neu starten, Quarantäne, Sperren, Deinstallieren, Befehle) · Wartung (Wartungsmodus, Neustart) |
+
+Patching und Werkzeuge klappen ihre Unterpunkte als Menü auf; im Reiter selbst stehen sie zusätzlich
+als Seitenleiste, und jeder Unterpunkt hat eine eigene Adresse. Die Werkzeuge brauchen den Agenten als
+Windows-Dienst (ab Version 2.0). Ist der Agent offline, fragt die Seite vor einem Werkzeug erst nach
+(**Trotzdem abfragen**), weil die Abfrage sonst bis zu etwa 100 Sekunden wartet.
 
 # Schränke und Netzwerkplan
 
 - **Schränke**: Höheneinheiten, Ports mit Beschriftung, Verbindungen auch zwischen Schränken,
   Patchliste, Fotos und QR-Codes. Ein Gerät im Schrank lässt sich mit dem Eintrag in der
-  Geräteliste verknüpfen, dann gibt es nur eine Akte.
+  Gerätetabelle verknüpfen, dann gibt es nur eine Geräteseite.
 - **Netzwerkplan**: wird aus Geräten und Verbindungen gezeichnet und lässt sich als SVG oder PDF
   exportieren.
 - **IP-Plan**: je Standort, aus den erfassten Geräten abgeleitet, zeigt belegte und freie
@@ -130,7 +248,7 @@ stehen in der Adresse, sodass du eine gefilterte Liste als Lesezeichen ablegen k
 
 Lizenzen, Verträge, Garantien und fällige Passwortwechsel haben Ablaufdaten. Die **Fristen-Leiste**
 über den Reitern zeigt, was in den nächsten 90 Tagen fällig ist. Über alle Kunden zeigt es
-**Mehr → Datenpflege → Fristen und Abläufe**; darunter stellen Admins die Vorlaufstufen der
+**Datenpflege → Fristen und Abläufe** (Seitenleiste); darunter stellen Admins die Vorlaufstufen der
 Fristen-Erinnerungen ein. Erinnerungen kommen gestaffelt vorher als Sammelmail.
 
 Ablaufdatum und Garantie nehmen `2026-12-31` oder `31.12.2026` an und speichern immer das erste
@@ -138,7 +256,7 @@ Format. Ein Datum, das es nicht gibt (etwa der 30. Februar), wird beim Speichern
 
 # Werkzeuge aus dem Bestand
 
-- **Doku-Reifegrad**: eine Kennzahl, wie vollständig die Dokumentation eines Kunden ist.
+- **Doku-Reifegrad**: eine Kennzahl, wie vollständig die Dokumentation eines Kunden ist, mit Prüfliste in der Karte Dokumentation im Überblick.
 - **Notfallblatt**: druckbare Übersicht mit oder ohne Passwörter. Wer es mit Passwörtern druckt,
   steht im Verlauf. Das ausführliche Notfallhandbuch liegt in einer eigenen App (siehe
   [IT-Notfall](kapitel:it-notfall)).
@@ -152,7 +270,7 @@ exportieren“ brauchen das Recht **Exportieren**. Ohne das Recht fehlen diese M
 # Der Agent (Pilotbetrieb)
 
 Auf Windows-Geräten der Kunden kann ein **Agent** laufen, der Inventar, Messwerte und
-Prüfergebnisse an die Dokumentation meldet. Die Geräteakte zeigt dann Auslastung, installierte
+Prüfergebnisse an die Dokumentation meldet. Die Geräteseite zeigt dann Auslastung, installierte
 Software und Patches, und das Monitoring kann darauf alarmieren. Der Agent ist im
 **Pilotbetrieb** und noch nicht für die breite Verteilung an Kunden freigegeben. Befehle wie
 Dienst- oder Geräteneustart sind eigene Rechte.
@@ -167,7 +285,7 @@ Beispiel „Ohne MFA“ oder „Deaktiviert, aber lizenziert“. „Unbekannt“
 Entra ID P1, Microsoft liefert den MFA-Stand dann nicht.
 
 Unter **Lizenzen & Verträge** stehen die gekauften Abonnements mit Menge und Verlängerungsdatum.
-Die Übersicht des Kunden zeigt die Kachel **MFA x/y**, und Verlängerungen erscheinen unter
+Der Überblick des Kunden zeigt in der Karte Dokumentation die Zeile **MFA (Microsoft 365)** mit x/y, und Verlängerungen erscheinen unter
 **Datenpflege → Fristen und Abläufe** und in den Fristen-Erinnerungen.
 
 Der Abgleich läuft jede Nacht und auf Knopfdruck (**Jetzt abgleichen**). Er ändert deine

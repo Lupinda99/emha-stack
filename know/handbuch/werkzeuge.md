@@ -63,7 +63,7 @@ Die fertige Datei spielst du von Hand in die Telefonanlage ein.
 
 [Etiketten](app:labels) druckt QR- und Barcode-Etiketten: Asset, Kabel, Patchfeld, Seriennummer,
 WLAN-Zugang, Visitenkarte, Text. Als Serie mit fortlaufenden Nummern, per CSV oder direkt aus der
-Geräteakte der Dokumentation. Ausgabe als PDF, PNG oder für Zebra-Drucker. Vorlagen lassen sich
+Geräteseite der Dokumentation (Aktionen › Etikett drucken). Ausgabe als PDF, PNG oder für Zebra-Drucker. Vorlagen lassen sich
 speichern, eine Kalibrierseite hilft beim Ausrichten.
 
 # Kampagnen

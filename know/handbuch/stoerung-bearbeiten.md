@@ -19,7 +19,7 @@ landet in derselben Liste:
 | Wartungsplan | Wiederkehrende Tickets, zum Beispiel monatliche Serverwartung | wartungsplan |
 | Monitoring | „Ticket anlegen“ auf einer Alarmkarte, vorbelegt mit Kunde und Monitor | intern |
 | Alarm, automatisch | Monitor, Check oder Watchlist-Eintrag mit eingeschaltetem „Ticket bei Störung/Alarm/Befund“, oder „Ticket anlegen“ an einem RMM-Alarm | monitoring |
-| Geräteakte | „Ticket anlegen“ in der Dokumentation, Gerät schon zugeordnet | intern |
+| Geräteseite | „Ticket anlegen“ oben rechts auf der Geräteseite in der Dokumentation, Gerät schon zugeordnet | intern |
 
 > [!hinweis] Der E-Mail-Eingang braucht einen eingerichteten E-Mail-Konnektor in den
 > [Einstellungen](kapitel:einstellungen#e-mail-konnektor).

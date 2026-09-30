@@ -2,7 +2,7 @@
 titel: So hängt alles zusammen
 teil: einstieg
 reihenfolge: 3
-kurz: Der Kundenstamm als Mitte, die Geräteakte als Knoten der Technik und alle Querverbindungen zwischen den Apps.
+kurz: Der Kundenstamm als Mitte, die Geräteseite als Knoten der Technik und alle Querverbindungen zwischen den Apps.
 ---
 
 Die Apps sind keine Inseln. Zwei Dinge halten sie zusammen: der **Kunde** und das **Gerät**.
@@ -57,12 +57,14 @@ Von jeder Kundenseite aus kommst du mit einem Klick zu **Kundenakte**, **IT-Doku
 
 # Das Gerät verbindet die Technik
 
-Für ein Gerät gibt es in der [Dokumentation](app:doku) die **Geräteakte**. Sie ist für ein Gerät,
-was die Kundenakte für einen Kunden ist: eine Seite, auf der alles zusammenläuft.
+Für ein Gerät gibt es in der [Dokumentation](app:doku) die **Geräteseite** (früher Geräteakte). Sie ist
+für ein Gerät, was die Kundenakte für einen Kunden ist: eine Seite, auf der alles zusammenläuft. Du
+erreichst sie mit einem Klick auf die Zeile in der Gerätetabelle, aus den Favoriten oder aus „Zuletzt
+besucht“.
 
 - Stammdaten, Standort, IP-Adresse, Garantie
 - Zugangsdaten des Geräts (maskiert, mit Aufdecken und Kopieren)
-- Messwerte und Inventar, wenn ein Agent darauf läuft
+- Messwerte, Inventar und Werkzeuge (Fernsteuerung, Terminal, Skripte …), wenn ein Agent darauf läuft
 - **Tickets** zu diesem Gerät aus dem Service Desk
 - **Überwachung** aus dem Monitoring
 - **Runbooks**, die für dieses Gerät gelaufen sind
@@ -70,13 +72,17 @@ was die Kundenakte für einen Kunden ist: eine Seite, auf der alles zusammenläu
 - **Wissen**: passende Einträge aus der Wissensdatenbank
 - Dokumente, Anhänge und der Änderungsverlauf
 
-Aus der Geräteakte heraus kannst du ein **Ticket anlegen** (Gerät ist schon ausgewählt), ein
-**Etikett drucken**, das Gerät **in der Netzwerkanalyse prüfen** oder **im Monitoring
-überwachen** lassen. Die Geräte eines Kunden stehen beim Kunden unter „Geräte“; alle Geräte aller Kunden mit
-offenen Tickets, Überwachung und Garantie zeigt RMM → Lagebild → Alle Geräte → Inventar.
+Diese Zusammenhänge stehen im Reiter **Dokumentation** der Geräteseite; der **Überblick** zeigt
+daneben Zustand, Leistung, Alarme und Aktivitäten. Von der Geräteseite aus legst du ein **Ticket
+an** (Gerät ist schon ausgewählt, Knopf oben rechts) und findest im Menü **Aktionen** „Etikett
+drucken“, „in der Netzwerkanalyse prüfen“ und „im Monitoring überwachen“. Die Geräte eines Kunden
+stehen beim Kunden im Reiter „Geräte“; alle Geräte aller Kunden zeigt die Seitenleiste unter „Geräte“
+(über „Spalten wählen“ lassen sich etwa Überwachung und Garantie bis zuschalten). Wie Tabelle und
+Seite aufgebaut sind, steht unter
+[Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite).
 
-Ein Gerät im Serverschrank und derselbe Eintrag in der Geräteliste lassen sich **verknüpfen**.
-Danach gibt es nur noch eine Akte dafür.
+Ein Gerät im Serverschrank und derselbe Eintrag in der Gerätetabelle lassen sich **verknüpfen**.
+Danach gibt es nur noch eine Geräteseite dafür.
 
 # Querverbindungen im Überblick
 
@@ -88,7 +94,7 @@ Danach gibt es nur noch eine Akte dafür.
 | Service Desk | Dateiversand | „Datei sicher teilen“ öffnet eine Freigabe mit Kunde und Ticket vorbelegt. Die Ticketakte listet die Freigaben zum Ticket. |
 | Service Desk | Kundenportal | Tickets von Kunden mit Portal erscheinen dort. Ältere Tickets gibt der Schalter „Im Kundenportal sichtbar“ einzeln frei. |
 | Dokumentation | Notfallhandbuch | Im Notfallhandbuch holt „Aus doku übernehmen“ Ansprechpartner, kritische Systeme, Internet, Backup und Dienstleister, nie Passwörter. |
-| Dokumentation | Etiketten | „Etikett drucken“ in der Geräteakte übernimmt das Gerät. Der QR-Code auf dem Etikett führt zurück zur Geräteakte. |
+| Dokumentation | Etiketten | „Etikett drucken“ in den Aktionen der Geräteseite übernimmt das Gerät. Der QR-Code auf dem Etikett führt zurück zur Geräteseite. |
 | Netzwerkanalyse | Monitoring | Eine einmalige Prüfung lässt sich als dauerhafter Monitor übernehmen. |
 | Monitoring | Service Desk | „Ticket anlegen“ auf einer Alarmkarte öffnet ein vorbelegtes Ticket (Kunde, Titel, Quelle Monitoring). |
 | Kunden | alle | Umbenennen, Zusammenführen und Papierkorb wirken in allen Apps. |
