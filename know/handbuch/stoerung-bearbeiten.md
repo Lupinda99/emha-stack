@@ -29,6 +29,34 @@ entstanden“: Quelle, Zustand (ausgelöst oder erholt), wie oft er kam, und „
 derselbe Alarm wieder, entsteht kein zweites Ticket — es steht eine Notiz im bestehenden. Wie das
 genau läuft, steht unter [Alarme als Tickets](kapitel:ueberwachen-und-alarmieren#alarme-als-tickets).
 
+## KI-Vorschlag beim Eingang
+
+Ist die **KI-Einordnung** eingeschaltet (Einstellungen des Service Desks, Abschnitt „KI-Einordnung
+neuer Tickets“), macht eine KI zu jedem neuen Ticket aus E-Mail, Kundenportal, Meldeformular oder
+Handanlage einen Vorschlag. Er erscheint oben in der Akte als Karte **KI-Vorschlag**: eine
+Kurzfassung in ein bis zwei Sätzen, dazu Vorschläge für Kategorie, Priorität, Gruppe und, bei
+Tickets des Sammelkunden „Unzugeordnet“, für den Kunden sowie ein Gerät des Kunden. Steht ein
+ähnliches offenes Ticket desselben Kunden da, verweist die Karte darauf.
+
+- **Übernehmen** setzt ein einzelnes Feld, **Alle übernehmen** alle offenen Felder. Bis dahin ändert
+  sich am Ticket nichts. Im Verlauf steht „KI-Vorschlag übernommen von …“.
+- **Verwerfen** blendet die Karte aus und ändert nichts.
+- Die KI wählt nur aus dem, was es schon gibt: vorhandene Kategorien und Gruppen, die vier
+  Prioritäten, Kunden und Geräte, die der Server vorher zum Text gefunden hat. Erfindet sie etwas,
+  wird das Feld verworfen.
+- Ein Administrator kann **Kategorie** und **Gruppe** automatisch übernehmen lassen (Kategorie nur
+  bei Tickets aus E-Mail und Meldeformular, Gruppe nur, wenn noch keine gesetzt ist). Die
+  **Priorität** setzt die KI nie von selbst, sie bleibt ein Vorschlag.
+- Fällt die KI aus, antwortet sie unbrauchbar oder ist die Stundengrenze erreicht, gibt es einfach
+  keine Karte. Das Ticket ist in jedem Fall angelegt.
+
+> [!hinweis] **Datenschutz.** Gesendet werden nur Titel und Beschreibung (auf etwa 4000 Zeichen
+> gekürzt), keine Anhänge; E-Mail-Adressen, Telefonnummern und IBAN werden vorher durch Platzhalter
+> ersetzt. Die Verarbeitung durch Anthropic ist eine Auftragsverarbeitung. Deshalb ist die Funktion
+> ab Werk **aus**: erst den Auftragsverarbeitungsvertrag abschließen, die Kunden informieren, dann
+> einschalten. In der Verwaltung stehen Aufrufe, Fehler und die geschätzten Kosten; eine
+> einstellbare Stundengrenze bremst die Kosten.
+
 # Mehrere Postfächer und Regeln für den E-Mail-Eingang
 
 Wer mehrere Adressen betreibt (`support@`, `rechnung@` …), richtet sie im [Service Desk](app:tickets)

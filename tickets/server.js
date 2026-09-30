@@ -71,6 +71,7 @@ const { buildZip } = require("./lib/simple-zip");
 const stackMail = require("./lib/stack-mail");
 const assistant = require("./lib/assistant");
 const anthropicGuard = require("./lib/anthropic-guard");
+const AI = require("./lib/ai-triage");
 const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
 const APPT = require("./lib/appointments");
@@ -1363,7 +1364,7 @@ function createApp(options = {}) {
         description: `Neue Kundenantwort zum abgeschlossenen Vorgang ${label} (${grund}). Die Nachricht steht im Verlauf.`,
         priority: ticket.priority, category: ticket.category, assignee: ticket.assignee || null, teamId: ticket.team_id || null,
         reporterName: ticket.reporter_name, reporterEmail: ticket.reporter_email, dueAt: null, tagIds: [], templateId: null,
-        contactCentralId: contactCentralId || ticket.contact_central_id || null,
+        contactCentralId: contactCentralId || ticket.contact_central_id || null, skipAi: true,
       },
       source: REPLY_SOURCES[channel] || "email",
       actor: null,
@@ -1480,6 +1481,8 @@ function createApp(options = {}) {
       emitTicketEvent("ticket.created", q.ticket.get(ticketId), { actor, now });
       return ticketId;
     })();
+    // KI-Einordnung (lib/ai-triage.js): im Hintergrund NACH dem Anlegen, wirft nie und blockiert nie.
+    if (!value.skipAi) triage.schedule(id);
     return { ticket: q.ticket.get(id), template };
   }
 
@@ -1516,6 +1519,171 @@ function createApp(options = {}) {
       console.error("tickets: Mail-Ereignis zur Anlage fehlgeschlagen:", err.message);
     }
   }
+
+  // --- KI-Einordnung neuer Tickets (lib/ai-triage.js) -------------------------------------------------
+  // Das Modell macht nur einen Vorschlag (Karte „KI-Vorschlag“ in der Ticketakte); übernommen wird
+  // erst auf Klick — außer der Admin schaltet „automatisch übernehmen“ für Kategorie/Gruppe ein.
+  // Die Priorität wird nie automatisch gesetzt. Ohne Schalter „an“ (Vorgabe AUS, DSGVO) und ohne
+  // ANTHROPIC_API_KEY passiert nichts, und ein Fehler hier lässt die Ticketanlage nie scheitern.
+  let kiClient = null;
+  let kiInjected = false;
+  let callKiModel = async (request, { signal } = {}) => {
+    if (!kiClient) {
+      const Anthropic = require("@anthropic-ai/sdk");
+      kiClient = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    }
+    const msg = await kiClient.messages.create(request, { signal, maxRetries: 0 });
+    return { text: (msg.content && msg.content[0] && msg.content[0].text) || "", usage: msg.usage || {} };
+  };
+  // Tests ersetzen den Modellaufruf (kein Netz): app.setKiModel(async (request) => "{...}").
+  app.setKiModel = (fn) => { callKiModel = fn; kiInjected = true; };
+
+  const triage = AI.createTriage({
+    db,
+    addEvent: (...args) => addEvent(...args),
+    callModel: (...args) => callKiModel(...args),
+    isConfigured: () => kiInjected || anthropicGuard.isConfigured(),
+    unassignedId: () => unassignedCustomerId(db),
+    fetchDevices: async (customerId) => {
+      const customer = q.customer.get(customerId);
+      if (!customer || !customer.central_id) return { available: false, devices: [] };
+      return dokuDevices.fetchDevices(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: CUSTOMERS_INTERNAL_SECRET, timeoutMs: 3000 });
+    },
+    applyAuto: (ticketId, suggestion, cfg) => {
+      const row = q.ticket.get(ticketId);
+      if (!row) return [];
+      const fields = [];
+      // Kategorie nur bei Tickets, deren Kategorie niemand gewählt hat (Mail, Meldeformular) — Portal und
+      // interne Anlage tragen eine bewusste Wahl. Gruppe nur, wenn noch keine gesetzt ist. Nie die Priorität.
+      if (cfg.autoCategory && suggestion.category && (row.source === "email" || row.source === "formular")) fields.push("category");
+      if (cfg.autoTeam && suggestion.teamId && !row.team_id) fields.push("team");
+      return fields.length ? applyKiFields(ticketId, fields, { actor: null, now: Date.now(), auto: true }).applied : [];
+    },
+  });
+  app.settleKiTriage = () => triage.settle();
+
+  function aiSettingsPayload() {
+    return {
+      ...AI.readSettings(db),
+      configured: kiInjected || anthropicGuard.isConfigured(),
+      model: AI.modelName(),
+      usage: AI.usageSummary(db),
+      note: "Es werden nur Titel und Beschreibung (gekürzt auf etwa 4000 Zeichen) an Anthropic gesendet, keine Anhänge; E-Mail-Adressen, Telefonnummern und IBAN werden vorher maskiert.",
+    };
+  }
+
+  // Übernimmt Felder des gespeicherten Vorschlags. Jedes Feld wird gegen den aktuellen Stand geprüft
+  // (Kategorie/Gruppe noch aktiv, Kunde nicht im Papierkorb, Gerät gültig) und schreibt seinen eigenen
+  // Verlaufseintrag; dazu EIN Eintrag „KI-Vorschlag übernommen“. Gibt die übernommenen und die
+  // übersprungenen Felder zurück.
+  function applyKiFields(ticketId, keys, { actor, now, auto = false }) {
+    const applied = [];
+    const skipped = [];
+    db.transaction(() => {
+      let row = q.ticket.get(ticketId);
+      const stored = AI.parseStored(AI.getRow(db, ticketId));
+      if (!row || !stored) return;
+      const s = stored.suggestion;
+      const changes = [];
+      for (const key of keys) {
+        row = q.ticket.get(ticketId);
+        if (key === "category") {
+          if (!s.category || !db.prepare("SELECT 1 FROM categories WHERE name = ? AND active = 1").get(s.category)) { skipped.push({ key, reason: "Kategorie gibt es nicht mehr" }); continue; }
+          const before = row.category || null;
+          db.prepare("UPDATE tickets SET category = ?, updated_at = ? WHERE id = ?").run(s.category, now, ticketId);
+          addTicketChangedEvent(row, { customerId: row.customer_id, contractId: row.contract_id, title: row.title, description: row.description, category: s.category, reporterName: row.reporter_name, reporterEmail: row.reporter_email, dueAt: row.due_at }, { actor, now });
+          changes.push({ feld: "Kategorie", von: before, nach: s.category });
+        } else if (key === "priority") {
+          if (!s.priority) { skipped.push({ key, reason: "kein Vorschlag" }); continue; }
+          const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
+          const due = keepBreaches(row, computeDueDates({ ...slaBaseOf(row), priority: s.priority, contract, defaults: slaDefaults() }), now);
+          db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?").run(s.priority, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, ticketId);
+          addEvent(ticketId, actor, "priority", { from: row.priority, to: s.priority }, now);
+          changes.push({ feld: "Priorität", von: AI.PRIORITY_WORDS[row.priority] || row.priority, nach: AI.PRIORITY_WORDS[s.priority] || s.priority });
+        } else if (key === "team") {
+          if (!s.teamId || teamError(s.teamId, row.team_id)) { skipped.push({ key, reason: "Gruppe gibt es nicht mehr" }); continue; }
+          db.prepare("UPDATE tickets SET team_id = ?, updated_at = ? WHERE id = ?").run(s.teamId, now, ticketId);
+          addEvent(ticketId, actor, "team", { from: teamName(row.team_id), to: teamName(s.teamId) }, now);
+          changes.push({ feld: "Gruppe", von: teamName(row.team_id), nach: teamName(s.teamId) });
+        } else if (key === "customer") {
+          const target = s.customer ? q.customer.get(s.customer.id) : null;
+          if (!target || (target.active != null && !target.active) || !VIS.isActiveCustomerId(db, target.id)) { skipped.push({ key, reason: "Kunde nicht verfügbar" }); continue; }
+          const resolved = resolveContract(target.id, null);
+          if (resolved.error) { skipped.push({ key, reason: resolved.error }); continue; }
+          const contract = resolved.contract;
+          const contractId = contract ? contract.id : null;
+          const contractChanged = target.id !== row.customer_id || contractId !== row.contract_id;
+          const before = customerName(row.customer_id);
+          saveTicketFields(row, { customerId: target.id, contractId, title: row.title, description: row.description, category: row.category, reporterName: row.reporter_name, reporterEmail: row.reporter_email, dueAt: row.due_at }, { contract, contractId, contractChanged, actor, now, moveEntries: false });
+          changes.push({ feld: "Kunde", von: before, nach: target.name });
+        } else if (key === "device") {
+          const ref = s.device ? dokuDevices.sanitizeRef(s.device) : null;
+          if (!ref || ref.error) { skipped.push({ key, reason: "Gerät nicht verfügbar" }); continue; }
+          db.prepare("UPDATE tickets SET device_ref_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(ref.value), now, ticketId);
+          addEvent(ticketId, actor, "device", { name: ref.value.name }, now);
+          changes.push({ feld: "Gerät", von: null, nach: ref.value.name });
+        } else {
+          continue;
+        }
+        applied.push(key);
+      }
+      if (!applied.length) return;
+      addEvent(ticketId, actor, "ai_applied", { felder: changes, auto }, now);
+      const done = [...new Set([...stored.applied, ...applied])];
+      const fresh = q.ticket.get(ticketId);
+      const left = AI.pendingFields({ ...stored, applied: done }, fresh, parseJsonObject(fresh.device_ref_json));
+      db.prepare("UPDATE ticket_ai_suggestions SET applied_json = ?, state = ?, decided_at = ?, decided_by = ? WHERE ticket_id = ?")
+        .run(JSON.stringify(done), left.length ? "offen" : "uebernommen", left.length ? null : now, left.length ? null : actor, ticketId);
+    })();
+    return { applied, skipped };
+  }
+
+  // Sicht der Ticketakte: nur ein noch offener Vorschlag; ähnliche Tickets mit aktuellem Titel/Status.
+  function aiSuggestionView(row) {
+    const stored = AI.parseStored(AI.getRow(db, row.id));
+    if (!stored || stored.state !== "offen") return null;
+    const s = stored.suggestion;
+    const fields = AI.pendingFields(stored, row, parseJsonObject(row.device_ref_json));
+    const similar = (Array.isArray(s.similar) ? s.similar : [])
+      .map((x) => db.prepare("SELECT id, number, title, status, customer_id FROM tickets WHERE id = ? AND status NOT IN ('geloest','geschlossen')").get(Number(x && x.id)))
+      .filter((r) => r && VIS.isActiveCustomerId(db, r.customer_id))
+      .map((r) => ({ id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title, status: r.status }));
+    return { summary: s.summary || "", fields, similar, createdAt: stored.created_at, model: stored.model, demo: !!stored.demo };
+  }
+
+  app.post("/api/tickets/:id/ai-suggestion/apply", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const stored = AI.parseStored(AI.getRow(db, row.id));
+    if (!stored || stored.state !== "offen") return res.status(404).json({ error: "Zu diesem Ticket gibt es keinen offenen KI-Vorschlag" });
+    const pending = AI.pendingFields(stored, row, parseJsonObject(row.device_ref_json)).map((f) => f.key);
+    const wanted = (req.body || {}).fields;
+    let keys;
+    if (wanted === "all") keys = pending;
+    else if (Array.isArray(wanted) && wanted.length && wanted.every((k) => typeof k === "string")) keys = [...new Set(wanted)];
+    else return res.status(400).json({ error: "fields muss \"all\" oder eine Liste von Feldern sein" });
+    const unknown = keys.filter((k) => !pending.includes(k));
+    if (unknown.length) return res.status(400).json({ error: `Nicht (mehr) vorgeschlagen: ${unknown.join(", ")}` });
+    if (!keys.length) return res.status(400).json({ error: "Es gibt nichts zu übernehmen" });
+    const result = applyKiFields(row.id, keys, { actor: authUser(req).username, now: Date.now() });
+    res.json({ ok: true, ...result });
+  });
+
+  app.post("/api/tickets/:id/ai-suggestion/discard", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const stored = AI.parseStored(AI.getRow(db, row.id));
+    if (!stored || stored.state !== "offen") return res.status(404).json({ error: "Zu diesem Ticket gibt es keinen offenen KI-Vorschlag" });
+    const now = Date.now();
+    const actor = authUser(req).username;
+    db.transaction(() => {
+      db.prepare("UPDATE ticket_ai_suggestions SET state = 'verworfen', decided_at = ?, decided_by = ? WHERE ticket_id = ?").run(now, actor, row.id);
+      addEvent(row.id, actor, "ai_discarded", {}, now);
+    })();
+    res.json({ ok: true });
+  });
 
   // --- Tags, Kategorien, Checkliste, Anhänge ------------------------------------------------------
   function parseJsonArray(raw) {
@@ -2492,6 +2660,7 @@ function createApp(options = {}) {
       signature: settings.signature(db),
       reportMonthlyAuto: settings.reportMonthlyAuto(db),
       reopenWindowDays: settings.reopenWindowDays(db),
+      aiTriage: aiSettingsPayload(),
       // Alarm → Ticket: Zuordnung Schwere → Priorität, Auto-Lösen, Sturmschutz; `intake` sagt, ob
       // der Eingang überhaupt offen ist (TICKETS_ALERTS_SECRET gesetzt).
       alerts: { ...ALERTS.readSettings(db), intake: !!TICKETS_ALERTS_SECRET },
@@ -2567,6 +2736,13 @@ function createApp(options = {}) {
     if (!Number.isInteger(days) || days < 0 || days > settings.REOPEN_WINDOW_MAX) return res.status(400).json({ error: `Tage müssen eine ganze Zahl von 0 bis ${settings.REOPEN_WINDOW_MAX} sein` });
     settings.setReopenWindowDays(db, days, authUser(req).username);
     res.json({ ok: true, reopenWindowDays: settings.reopenWindowDays(db) });
+  });
+
+  app.put("/api/settings/ai-triage", (req, res) => {
+    const v = AI.validateSettings(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    AI.writeSettings(db, v.value, authUser(req).username);
+    res.json({ ok: true, aiTriage: aiSettingsPayload() });
   });
 
   // --- Postfächer und Routing (lib/mailboxes.js) -----------------------------------------------------
@@ -3241,6 +3417,7 @@ function createApp(options = {}) {
     Object.assign(t, ticketMaterials(row.id, names));
     // Einsatzprotokolle (Karte „Protokolle" unter „Materialien"), ohne Unterschriftsbild.
     t.protocols = PROT.forTicket(db, row.id, names);
+    t.aiSuggestion = aiSuggestionView(row);
     t.events = db.prepare("SELECT id, actor, kind, payload, created_at AS createdAt FROM ticket_events WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
       .map((e) => {
         let payload = {};
@@ -3277,10 +3454,17 @@ function createApp(options = {}) {
     // bleiben die Fristen, wie sie sind.
     const contractChanged = val.customerId !== row.customer_id || contractId !== row.contract_id;
     const u = authUser(req);
-    const moved = db.transaction(() => {
+    const moved = saveTicketFields(row, val, { contract, contractId, contractChanged, actor: u.username, now, moveEntries: !!(req.body && req.body.moveEntries === true) });
+    res.json({ ok: true, moved });
+  });
+
+  // Kern von PUT /api/tickets/:id (auch für „KI-Vorschlag übernehmen“): schreibt Kunde, Vertrag, Titel,
+  // Beschreibung, Kategorie, Melder und Fälligkeit samt SLA-Folgen und Verlauf.
+  function saveTicketFields(row, val, { contract, contractId, contractChanged, actor, now, moveEntries }) {
+    return db.transaction(() => {
       // Eine laufende SLA-Pause endet mit dem Vertrags-/Kundenwechsel (Paket 5); gilt die Pause
       // auch am neuen Vertrag und wartet das Ticket weiter, beginnt sie unten neu.
-      const pausedMs = contractChanged && row.sla_paused_at ? (row.sla_paused_ms || 0) + endSlaPause(row, u.username, now, "Vertragswechsel") : row.sla_paused_ms || 0;
+      const pausedMs = contractChanged && row.sla_paused_at ? (row.sla_paused_ms || 0) + endSlaPause(row, actor, now, "Vertragswechsel") : row.sla_paused_ms || 0;
       const due = contractChanged
         ? keepBreaches(row, computeDueDates({ ...slaBaseOf(row, pausedMs), priority: row.priority, contract, defaults: slaDefaults() }), now)
         : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at, slaCalendar: row.sla_calendar || null };
@@ -3288,18 +3472,17 @@ function createApp(options = {}) {
         `UPDATE tickets SET customer_id = ?, contract_id = ?, title = ?, description = ?, category = ?, reporter_name = ?, reporter_email = ?, due_at = ?,
            sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?`
       ).run(val.customerId, contractId, val.title, val.description, val.category, val.reporterName, val.reporterEmail, val.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, row.id);
-      if (contractChanged && row.status === "wartet_kunde") startSlaPause({ ...row, contract_id: contractId, sla_paused_at: null }, u.username, now);
+      if (contractChanged && row.status === "wartet_kunde") startSlaPause({ ...row, contract_id: contractId, sla_paused_at: null }, actor, now);
       // Zeiteinträge und Material tragen Kunde (Zeiten auch den Vertrag) denormalisiert. Sie wurden
       // früher bei jedem Wechsel ALLE umgeschrieben — auch vergangene Perioden, Kontingent und
       // Nachweise änderten sich rückwirkend (Tiefe-Audit A3). Jetzt gilt der neue Kunde/Vertrag nur
       // für NEUE Einträge; bestehende ziehen nur mit, wenn ausdrücklich gewählt (moveEntries), und
       // auch dann nur die noch nicht abgerechneten.
-      const out = entryMoveOutcome(row.id, { customerId: val.customerId, contractId, customerChanged: val.customerId !== row.customer_id, contractChanged, move: req.body && req.body.moveEntries === true });
-      addTicketChangedEvent(row, { ...val, contractId }, { actor: u.username, now, moved: out });
+      const out = entryMoveOutcome(row.id, { customerId: val.customerId, contractId, customerChanged: val.customerId !== row.customer_id, contractChanged, move: moveEntries });
+      addTicketChangedEvent(row, { ...val, contractId }, { actor: actor, now, moved: out });
       return out;
     })();
-    res.json({ ok: true, moved });
-  });
+  }
 
   // Bestehende Zeiten und Material bei einem Kunden-/Vertragswechsel: nur mit ausdrücklicher Wahl,
   // nur offene (nicht abgerechnete). Liefert die Zahlen für Verlauf und Antwort. In der Transaktion
