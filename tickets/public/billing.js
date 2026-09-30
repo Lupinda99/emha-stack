@@ -21,6 +21,37 @@ function runStatusBadge(status) {
 function billingEuro(cents) {
   return cents == null ? '<span class="muted">Preis offen</span>' : escapeHtml(fmtEuroCents(cents));
 }
+
+// Projekte light (Welle 4): Zuordnung eines Postens zu einem Projekt — NUR Anzeige, aus dem
+// aktuellen Ticket. Der Beleg (Snapshot) und die Prüfsumme enthalten sie nicht.
+function billingProjectBadge(it) {
+  if (!it.projectName) return "";
+  const label = `Projekt: ${escapeHtml(it.projectName)}`;
+  return ` <span class="badge">${can("projekte.sehen") ? `<a href="#/projekte/${it.projectId}">${label}</a>` : label}</span>`;
+}
+// Summen je Projekt (Stunden aus den Tätigkeiten, Betrag aller Positionen der Projekt-Tickets).
+function billingByProjectHtml(items) {
+  const groups = new Map();
+  for (const it of items) {
+    if (!it.projectName) continue;
+    const g = groups.get(it.projectId) || { id: it.projectId, name: it.projectName, milli: 0, cents: 0, open: 0 };
+    if (it.kind === "zeit" || it.kind === "mehrstunden") g.milli += it.qtyMilli || 0;
+    if (it.amountCents == null) g.open += 1;
+    else g.cents += it.amountCents;
+    groups.set(it.projectId, g);
+  }
+  if (!groups.size) return "";
+  const rows = [...groups.values()].map((g) => `<tr>
+        <td data-label="Projekt">${can("projekte.sehen") ? `<a href="#/projekte/${g.id}">${escapeHtml(g.name)}</a>` : escapeHtml(g.name)}</td>
+        <td data-label="Stunden" class="num">${(g.milli / 1000).toLocaleString("de-DE", { maximumFractionDigits: 2 })} Std</td>
+        <td data-label="Betrag" class="num">${escapeHtml(fmtEuroCents(g.cents) || "0,00 €")}${g.open ? ` <span class="muted">(+ ${g.open} Preis offen)</span>` : ""}</td>
+      </tr>`).join("");
+  return `<h3>Nach Projekt</h3>
+    <p class="muted">Nur zur Übersicht: die Posten sind wie immer nach Tätigkeit abgerechnet, das Projekt ändert weder Betrag noch Beleg.</p>
+    <div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Summen je Projekt</caption>
+      <thead><tr><th scope="col">Projekt</th><th scope="col" class="num">Stunden</th><th scope="col" class="num">Betrag</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+}
 function previousMonthKey() {
   const d = new Date();
   d.setDate(1);
@@ -54,7 +85,7 @@ function billingPreviewHtml(p) {
   const rows = p.items.map((it) => `<tr>
         <td data-label="Datum">${fmtDay(it.day)}</td>
         <td data-label="Art">${escapeHtml(ITEM_KIND_LABELS[it.kind] || it.kind)}</td>
-        <td data-label="Leistung">${escapeHtml(it.text)}</td>
+        <td data-label="Leistung">${escapeHtml(it.text)}${billingProjectBadge(it)}</td>
         <td data-label="Menge" class="num">${(it.qtyMilli / 1000).toLocaleString("de-DE", { maximumFractionDigits: 3 })} ${escapeHtml(it.unit)}</td>
         <td data-label="Betrag" class="num">${billingEuro(it.amountCents)}</td>
       </tr>`).join("");
@@ -64,7 +95,8 @@ function billingPreviewHtml(p) {
     ${p.items.length ? `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Positionen der Vorschau</caption>
       <thead><tr><th scope="col">Datum</th><th scope="col">Art</th><th scope="col">Leistung</th><th scope="col" class="num">Menge</th><th scope="col" class="num">Betrag</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-      <p><strong>Summe netto: ${billingEuro(p.totals.netCents)}</strong></p>` : `<div class="empty-state"><h3>Nichts abzurechnen</h3><p>In diesem Zeitraum gibt es keine offenen Positionen.</p></div>`}
+      <p><strong>Summe netto: ${billingEuro(p.totals.netCents)}</strong></p>
+      ${billingByProjectHtml(p.items)}` : `<div class="empty-state"><h3>Nichts abzurechnen</h3><p>In diesem Zeitraum gibt es keine offenen Positionen.</p></div>`}
     ${p.items.some((it) => it.kind === "geraete" || it.kind === "benutzer") ? `<p class="muted">Geräte-/Benutzerpauschalen: die Zählliste mit allen Gerätenamen gibt es am Entwurf (Knopf „Zählliste“) und bei jedem Vertrag unter „Zählung ansehen“.</p>` : ""}
     ${p.warnings && p.warnings.length ? `<h3>Hinweise</h3>${warningListHtml(p.warnings)}` : ""}
     ${p.existingDraftId ? `<p class="callout callout-warn" role="status">! Für diesen Zeitraum gibt es schon einen Entwurf. „Entwurf aktualisieren“ rechnet ihn neu.</p>` : ""}
@@ -252,11 +284,12 @@ async function renderBillingRun(id) {
           <td data-label="Pos." class="num">${it.position}</td>
           <td data-label="Datum">${fmtDay(it.day)}</td>
           <td data-label="Art">${escapeHtml(ITEM_KIND_LABELS[it.kind] || it.kind)}</td>
-          <td data-label="Leistung">${it.ticketId ? `<a href="#/tickets/${it.ticketId}">${escapeHtml(it.text)}</a>` : escapeHtml(it.text)}${it.mode === "enthalten" ? ' <span class="muted">(im Vertrag enthalten)</span>' : ""}</td>
+          <td data-label="Leistung">${it.ticketId ? `<a href="#/tickets/${it.ticketId}">${escapeHtml(it.text)}</a>` : escapeHtml(it.text)}${billingProjectBadge(it)}${it.mode === "enthalten" ? ' <span class="muted">(im Vertrag enthalten)</span>' : ""}</td>
           <td data-label="Menge" class="num">${(it.qtyMilli / 1000).toLocaleString("de-DE", { maximumFractionDigits: 3 })} ${escapeHtml(it.unit)}</td>
           <td data-label="Einzelpreis" class="num">${billingEuro(it.unitPriceCents)}</td>
           <td data-label="Betrag" class="num"><strong>${billingEuro(it.amountCents)}</strong></td>
         </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><h3>Keine Positionen</h3><p>In diesem Zeitraum gibt es nichts abzurechnen.</p></div>`}
+      ${billingByProjectHtml(run.items)}
     </section>`;
 
   document.getElementById("bl-refresh")?.addEventListener("click", async () => {

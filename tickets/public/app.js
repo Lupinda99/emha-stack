@@ -564,6 +564,7 @@ const DAILY_TABS = ["tickets", "board", "planung"];
 // Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
 // Gruppen (Task 11, Mehr-Menü neu gegliedert): Arbeit · Stammdaten · Auswertung · Einstellungen.
 const PAGES = {
+  projekte: { title: "Projekte", group: "Arbeit", perm: "projekte.sehen" },
   wartungsplaene: { title: "Wartungspläne", group: "Arbeit", perm: "wartungsplaene.verwalten" },
   automationen: { title: "Automationen", group: "Arbeit", perm: "automatisierungen.verwalten" },
   email: { title: "E-Mail-Eingang", group: "Arbeit", perm: "einstellungen.verwalten" },
@@ -598,7 +599,7 @@ function parseHash() {
   // Segment (z. B. ein Tippfehler) fällt auf die Liste zurück, statt aus Versehen ein Ticket zu öffnen.
   // Zweite Ausnahme: „#/abrechnung/<id>“ ist die Laufakte (public/billing.js). Ohne sie fiel die Adresse
   // auf die Übersicht zurück, und die Detailansicht war weder per Link noch per Zeile erreichbar.
-  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", id: (rawTab === "tickets" || rawTab === "abrechnung") && id ? Number(id) || null : null, query: queryPart || "" };
+  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", id: (rawTab === "tickets" || rawTab === "abrechnung" || rawTab === "projekte") && id ? Number(id) || null : null, query: queryPart || "" };
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -678,6 +679,7 @@ function moduleMenuItemsHtml() {
   const trashUrl = moduleUrl("customers", "/#/papierkorb");
   const groups = [
     ["Arbeit", [
+      allowed("projekte") ? link("#/projekte", "Projekte", "Budget, Aufgaben, Fortschritt") : "",
       allowed("wartungsplaene") ? link("#/wartungsplaene", "Wartungspläne") : "",
       allowed("automationen") ? link("#/automationen", "Automationen") : "",
       allowed("email") ? link("#/email", "E-Mail-Eingang") : "",
@@ -899,7 +901,9 @@ async function render() {
 // Werkzeugleiste darunter.
 async function renderPage(tab, query) {
   const params = new URLSearchParams(query || "");
-  if (tab === "abrechnung") {
+  if (tab === "projekte") {
+    await renderProjectsPage(query); // projects.js, setzt den Kopf selbst
+  } else if (tab === "abrechnung") {
     await renderBillingPage(query); // billing.js, setzt den Kopf selbst
   } else if (tab === "report") {
     setPageHeader(tab);
@@ -2443,6 +2447,7 @@ function eventTextFor(e) {
   if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}`;
   if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
   if (e.kind === "team") return `Gruppe: ${p.from || "keine"} → ${p.to || "keine"}`;
+  if (e.kind === "project") return `Projekt: ${p.from || "keins"} → ${p.to || "keins"}${p.deleted ? " (Projekt gelöscht)" : ""}${p.customerChanged ? " (Kundenwechsel)" : ""}`;
   if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
   if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
   if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en)${p.materials ? `, ${p.materials} Material(ien)` : ""}${p.appointments ? `, ${p.appointments} Termin(e)` : ""})` : `In T-${p.other} zusammengeführt`;
@@ -2747,6 +2752,18 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
     ${runbooksUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}`;
 }
 
+// Projekt in der Faktenzeile der Akte (Migration 43): mit „Projekte bearbeiten“ eine Auswahl, die
+// wie Zuständig/Gruppe sofort speichert; sonst nur der Name als Link. Ohne „Projekte sehen“
+// liefert der Server weder Name noch Auswahl — dann gibt es das Feld nicht. Ohne vorhandenes
+// Projekt des Kunden (und ohne Zuordnung) bleibt das Feld weg, statt eine leere Auswahl zu zeigen.
+function projectFactHtml(t) {
+  if (!t.projectChoices || (!t.projectChoices.length && !t.project)) return "";
+  if (!can("projekte.bearbeiten")) {
+    return `<div class="fact-item"><span class="fact-label">Projekt</span><span class="fact-value">${t.project ? `<a href="#/projekte/${t.project.id}">${escapeHtml(t.project.name)}</a>` : '<span class="muted">keins</span>'}</span></div>`;
+  }
+  const options = t.projectChoices.map((p) => `<option value="${p.id}" ${t.project && t.project.id === p.id ? "selected" : ""}>${escapeHtml(p.name)}${p.status === "aktiv" ? "" : ` (${escapeHtml(p.status)})`}</option>`).join("");
+  return `<div class="fact-item"><label class="fact-label" for="td-project">Projekt</label><select id="td-project" class="fact-select"><option value="">— keins —</option>${options}</select>${t.project ? ` <a class="btn btn-ghost btn-sm no-print" href="#/projekte/${t.project.id}">öffnen</a>` : ""}</div>`;
+}
 async function renderTicketDetail(id) {
   await Promise.all([loadCustomers(), loadUsers(), loadTeams().catch(() => []), loadTags(), loadActivityTypes().catch(() => ({}))]);
   let t;
@@ -2816,6 +2833,7 @@ async function renderTicketDetail(id) {
       <div class="fact-item"><label class="fact-label" for="td-priority">Priorität</label><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></div>
       <div class="fact-item"><span class="fact-label">Vertrag</span><span class="fact-value">${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</span></div>
       <div class="fact-item"><span class="fact-label">Gerät</span><span class="fact-value">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</span></div>
+      ${projectFactHtml(t)}
       <div class="fact-item"><span class="fact-label">SLA-Rest</span><span class="fact-value">${slaCell(t)}${t.sla && t.sla.calendar === "business" ? ' <span class="muted">(Geschäftszeit)</span>' : ""}</span></div>
       ${t.contacts && t.contacts.length ? `<div class="fact-item"><span class="fact-label"><label for="td-contact">Ansprechpartner</label></span><span class="fact-value">
         <select id="td-contact" class="fact-select">
@@ -3141,6 +3159,10 @@ async function renderTicketDetail(id) {
   });
   document.getElementById("td-team")?.addEventListener("change", (e) => patch({ teamId: e.target.value ? Number(e.target.value) : null }));
   document.getElementById("td-priority").addEventListener("change", (e) => patch({ priority: e.target.value }));
+  document.getElementById("td-project")?.addEventListener("change", async (e) => {
+    const ok = await patch({ projectId: e.target.value ? Number(e.target.value) : null });
+    if (!ok) e.target.value = t.project ? String(t.project.id) : "";
+  });
   // Kundenportal Schritt 3: "Ansprechpartner" -- wer dieses Ticket im Portal als "eigenes" sieht.
   document.getElementById("td-contact")?.addEventListener("change", (e) => patch({ contactCentralId: e.target.value || null }));
   // Kundenportal (Ausbau, Review 2026-09-24 "Zusätzlich"): einzelne Freigabe unabhängig vom
