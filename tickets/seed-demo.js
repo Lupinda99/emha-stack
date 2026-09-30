@@ -19,6 +19,7 @@ const AU = require("./lib/automations");
 const billing = require("./lib/billing");
 const unitPricing = require("./lib/unit-pricing");
 const { zonedDayStart } = require("./lib/appointments");
+const { seedQuotes } = require("./lib/quotes-seed");
 
 const HELP = `Demo-Seed für tickets
 
@@ -29,7 +30,7 @@ Meldeformular an. Dazu vier Tags an einigen Tickets, fünf Textvorlagen und eine
 mit Checkliste, zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
 vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
 geplant, einer erledigt). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
-example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
+example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). Dazu drei Angebote der Musterbau GmbH (Entwurf, versendet, angenommen mit Auftrag). So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
 Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am Tickettitel (Material
 und Termine: Demo-Ticket + Bezeichnung/Notiz) und legt nichts doppelt an. Nicht-Demo-Tickets
 fasst der Seed nicht an.
@@ -648,6 +649,8 @@ function run({ dryRun = false, contacts = null } = {}) {
   seedTelefonie(db, now, dryRun, summary);
   seedApi(db, now, dryRun, summary);
   seedAiSuggestions(db, now, dryRun, summary);
+  // Angebote (Welle 4): ein Entwurf, ein versendetes, ein angenommenes Angebot der Musterbau GmbH.
+  summary.quotesCreated = seedQuotes(db, { now, dryRun, contacts }).created;
   linkDemoContacts(db, contacts, dryRun, summary);
   return summary;
 }
@@ -1025,9 +1028,10 @@ function printSummary(summary, dryRun) {
   console.log(`  3CX ${verb}: ${summary.threecxSystemsCreated || 0} Demo-Anlage (ohne gültigen Schlüssel) · ${summary.callsCreated || 0} Anrufe`);
   console.log(`  API & Webhooks ${verb}: ${summary.apiKeysCreated || 0} Demo-Schlüssel (ohne gültigen Klartext) · ${summary.webhooksCreated || 0} Demo-Webhook (aus, example.invalid)`);
   console.log(`  KI-Vorschläge (Beispiel, ohne API-Aufruf) ${verb}: ${summary.aiSuggestionsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
+  console.log(`  Angebote (Demo: Entwurf, versendet, angenommen) ${verb}: ${summary.quotesCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.quotesCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

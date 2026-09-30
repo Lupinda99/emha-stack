@@ -74,6 +74,14 @@ const CATALOG = [
         ],
       },
       {
+        label: "Angebote",
+        perms: [
+          { key: "angebote.sehen", label: "Angebote ansehen", hint: "Beträge nur mit „Stundensätze und Materialpreise sehen“", standard: true, read: true },
+          { key: "angebote.bearbeiten", label: "Angebote anlegen, ändern und Antworten des Kunden eintragen", hint: "Nur zusammen mit „Preise sehen“: ein Angebot besteht aus Beträgen", standard: true },
+          { key: "angebote.versenden", label: "Angebote per E-Mail versenden", hint: "Schreibt die Version fest: danach nur als neue Version änderbar", standard: false },
+        ],
+      },
+      {
         label: "Abrechnung",
         perms: [
           { key: "abrechnung.sehen", label: "Leistungsnachweis, Monatsberichte und Auswertungen sehen", standard: true },

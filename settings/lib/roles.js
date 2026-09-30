@@ -51,7 +51,7 @@ const without = (keys, ...drop) => keys.filter((k) => !drop.includes(k));
 // Protokoll der Automatisierung.
 // Seit 2026-09-26 nicht mehr im Standard (Katalog): Techniker und Werkstatt brauchen sie weiter.
 const DOKU_SECRETS = ["doku.secrets", "doku.secrets-edit"];
-const TECH_EXTRA = ["doku.export", ...DOKU_SECRETS, "status.quittieren", "status.monitore", "status.wartung", "lookup.nach-status", "runbooks.protokoll", "customers.export"];
+const TECH_EXTRA = ["doku.export", ...DOKU_SECRETS, "status.quittieren", "status.monitore", "status.wartung", "lookup.nach-status", "runbooks.protokoll", "customers.export", "angebote.versenden"];
 const TEMPLATES = [
   {
     name: "Techniker",
@@ -69,7 +69,7 @@ const TEMPLATES = [
   {
     name: "Werkstatt",
     description: "Tickets und Zeiten, ohne Abrechnung und Preise; Dokumentation bearbeiten.",
-    permissions: [...without([...STD], "abrechnung.sehen", "abrechnung.export", "preise.sehen", "vertraege.verwalten", "know.exportieren"), ...DOKU_SECRETS],
+    permissions: [...without([...STD], "abrechnung.sehen", "abrechnung.export", "preise.sehen", "vertraege.verwalten", "know.exportieren", "angebote.bearbeiten"), ...DOKU_SECRETS],
   },
   {
     name: "Buchhaltung",
@@ -78,6 +78,7 @@ const TEMPLATES = [
       "tickets.alle-sehen", "tickets.offene-pool-sehen", "tickets.kommentieren",
       "zeiten.fremde-bearbeiten", "projekte.sehen", "abrechnung.sehen", "abrechnung.export", "preise.sehen",
       "vertraege.verwalten", "vertraege.loeschen", "kunden.verwalten",
+      "angebote.sehen", "angebote.bearbeiten", "angebote.versenden",
       "rmm.view",
       "customers.anlegen", "customers.bearbeiten", "customers.kontakte", "customers.import", "customers.abrechnung", "customers.export",
       "know.lesen", "go.statistiken",

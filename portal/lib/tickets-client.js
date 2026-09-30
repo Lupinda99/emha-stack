@@ -78,6 +78,12 @@ function rating(ctx, ref, { score, comment }) {
   return postJson(ctx, `/api/internal/portal/tickets/${encodeURIComponent(ref)}/rating`, { score, comment });
 }
 
+// Angebote (Welle 4): Annahme/Ablehnung. Kunde und Kontakt bestimmt tickets aus dem signierten Kontext;
+// `ip` ist die Adresse, die das Portal für die Anfrage gesehen hat (Nachweis der Annahme).
+function quoteDecision(ctx, ref, body) {
+  return postJson(ctx, `/api/internal/portal/quotes/${encodeURIComponent(ref)}/decision`, body);
+}
+
 function ticketDetail(ctx, ref) {
   return call(ctx, "GET", `/api/internal/portal/tickets/${encodeURIComponent(ref)}`);
 }
@@ -142,4 +148,4 @@ async function attachmentStream(ctx, ref, { timeoutMs = 15000 } = {}) {
   }
 }
 
-module.exports = { ticketsList, ticketDetail, attachmentStream, ticketMeta, createTicket, postReply, resolution, rating };
+module.exports = { ticketsList, ticketDetail, attachmentStream, ticketMeta, createTicket, postReply, resolution, rating, quoteDecision };

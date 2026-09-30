@@ -567,6 +567,7 @@ const PAGES = {
   projekte: { title: "Projekte", group: "Arbeit", perm: "projekte.sehen" },
   wartungsplaene: { title: "Wartungspläne", group: "Arbeit", perm: "wartungsplaene.verwalten" },
   automationen: { title: "Automationen", group: "Arbeit", perm: "automatisierungen.verwalten" },
+  angebote: { title: "Angebote", group: "Arbeit", perm: "angebote.sehen" },
   email: { title: "E-Mail-Eingang", group: "Arbeit", perm: "einstellungen.verwalten" },
   kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
@@ -682,6 +683,7 @@ function moduleMenuItemsHtml() {
       allowed("projekte") ? link("#/projekte", "Projekte", "Budget, Aufgaben, Fortschritt") : "",
       allowed("wartungsplaene") ? link("#/wartungsplaene", "Wartungspläne") : "",
       allowed("automationen") ? link("#/automationen", "Automationen") : "",
+      allowed("angebote") ? link("#/angebote", "Angebote", "Angebot, Annahme, Beschaffung") : "",
       allowed("email") ? link("#/email", "E-Mail-Eingang") : "",
     ]],
     ["Stammdaten", [
@@ -905,6 +907,8 @@ async function renderPage(tab, query) {
     await renderProjectsPage(query); // projects.js, setzt den Kopf selbst
   } else if (tab === "abrechnung") {
     await renderBillingPage(query); // billing.js, setzt den Kopf selbst
+  } else if (tab === "angebote") {
+    await renderQuotesPage(query); // quotes.js, setzt den Kopf selbst
   } else if (tab === "report") {
     setPageHeader(tab);
     await renderReport({ focusInvoice: params.get("export") === "invoice" });
@@ -2486,6 +2490,7 @@ function eventTextFor(e) {
   if (e.kind === "time_deleted") return `Tätigkeit gelöscht: ${fmtHm(p.minutes)} vom ${fmtDay(p.workedOn)}`;
   if (e.kind === "material_added") return `Material erfasst: ${fmtQty(p.quantity)} ${p.unit || ""} ${p.name || ""}`.replace(/\s+/g, " ").trim();
   if (e.kind === "material_changed") return `Material geändert${p.name ? `: ${p.name.from} → ${p.name.to}` : ""}${p.quantity ? ` (Menge ${p.quantity.from} → ${p.quantity.to})` : ""}`;
+  if (e.kind.startsWith("quote_")) return (e.payload && e.payload.text) || "Angebot bearbeitet";
   if (e.kind === "material_deleted") return `Material gelöscht: ${fmtQty(p.quantity)} ${p.unit || ""} ${p.name || ""}`.replace(/\s+/g, " ").trim();
   if (e.kind === "sla_at_risk") return p.frist === "reaktion" ? "SLA-Reaktionsfrist wird knapp" : p.frist === "loesung" ? "SLA-Lösungsfrist wird knapp" : "SLA-Frist wird knapp";
   if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
@@ -2742,6 +2747,8 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
     <button type="button" class="menu-item" role="menuitem" id="m-protocol">Protokoll anlegen …<span class="menu-hint">mit Unterschrift</span></button>
     <button type="button" class="menu-item" role="menuitem" id="m-link">Verknüpfen …</button>
     ${can("tickets.zusammenfuehren") ? '<button type="button" class="menu-item" role="menuitem" id="m-merge">Zusammenführen …</button>' : ""}
+    ${can("angebote.bearbeiten") && can("preise.sehen") ? '<button type="button" class="menu-item" role="menuitem" id="m-quote">Angebot erstellen …<span class="menu-hint">aus diesem Ticket</span></button>' : ""}
+    ${can("angebote.sehen") ? '<a class="menu-item" role="menuitem" href="#/angebote?ticket=' + t.id + '">Angebote zu diesem Ticket</a>' : ""}
     <button type="button" class="menu-item" role="menuitem" id="m-complaint">Reklamation anlegen …<span class="menu-hint">neues Ticket, verknüpft</span></button>
     <div class="menu-sep" role="separator"></div>
     <button type="button" class="menu-item" role="menuitem" id="m-status-link"${t.statusUrl ? "" : " disabled"}>Statuslink kopieren</button>
@@ -3236,6 +3243,7 @@ async function renderTicketDetail(id) {
   document.getElementById("m-material").addEventListener("click", () => openAddMaterialDialog(t, render));
   document.getElementById("m-protocol").addEventListener("click", () => openProtocolDialog(t, render));
   document.getElementById("m-merge")?.addEventListener("click", () => openMergeDialog(t));
+  document.getElementById("m-quote")?.addEventListener("click", () => createQuoteFromTicket(t)); // quotes.js
   document.getElementById("m-complaint").addEventListener("click", () => openComplaintDialog(t));
   document.getElementById("m-plan").addEventListener("click", () => openAppointmentDialog({ ticket: t }));
   document.getElementById("m-link").addEventListener("click", () => {

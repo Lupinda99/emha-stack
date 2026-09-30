@@ -77,6 +77,7 @@ window.portalCommon = (function () {
   const NAV = [
     { href: "/tickets.html", label: "Vorgänge", match: ["/tickets.html", "/ticket.html", "/neues-ticket.html"] },
     { href: "/anleitungen.html", label: "Anleitungen", match: ["/anleitungen.html", "/anleitung.html"] },
+    { href: "/angebote.html", label: "Angebote", match: ["/angebote.html"] },
     { href: "/berichte.html", label: "Berichte & Nachweise", match: ["/berichte.html", "/nachweis.html"], all: true },
     { href: "/notfall.html", label: "IT-Notfall", match: ["/notfall.html"], all: true },
     { href: "/profil.html", label: "Mein Profil", match: ["/profil.html"] },

@@ -1226,6 +1226,9 @@ const MIGRATIONS = [
       }
     },
   },
+  // 2026-09-30 (Welle 4): Angebote (lib/quotes.js). Nummer 42 laut Vorabvergabe (43 = Projekte,
+  // 44 = API/Webhooks). Rein additiv; das Schema steht in lib/quotes.js migrate().
+  { version: 42, up: (db) => require("./quotes").migrate(db) },
   // 2026-09-30 (Welle 4): Projekte light (lib/projects.js). Nummer 43 (42 = Angebote, 44 = API).
   // Rein additiv. projects: Kopf mit Budget in Minuten und/oder Cent; quote_id ist ein OPTIONALER
   // Verweis auf ein angenommenes Angebot (bewusst ohne Fremdschlüssel: die Angebote-Tabelle kommt

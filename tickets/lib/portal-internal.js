@@ -90,6 +90,8 @@ function registerPortalRoutes(
     // ticket.closed) und Hinweis an Zuständige/Beobachter -- beides aus server.js hereingereicht.
     setStatus = null,
     notifyStaff = () => {},
+    // Welle 4: Angebote im Portal (lib/quotes-routes.js portalExtension) hängen sich hier in den Router.
+    extend = null,
   }
 ) {
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
@@ -655,6 +657,8 @@ function registerPortalRoutes(
     res.set("Content-Disposition", contentDisposition(row.file_name));
     res.send(row.pdf);
   });
+
+  if (typeof extend === "function") extend(router, { portalCtx, smallJson, contentDisposition });
 
   // Unbekannter Unterpfad innerhalb des Portal-Namensraums: 404, nicht an spätere App-Middleware
   // (die allgemeine INTERNAL_SECRET-Sperre weiter unten) durchreichen — sonst bekäme ein Tippfehler

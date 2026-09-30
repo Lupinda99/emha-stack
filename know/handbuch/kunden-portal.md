@@ -3,7 +3,7 @@ titel: Das Kundenportal
 teil: kunden
 reihenfolge: 2
 zielgruppe: kunde
-kurz: Anmeldung per E-Mail-Link, Tickets suchen, melden, beantworten und bestätigen, Anleitungen, IT-Notfall, Berichte und Ihr Profil.
+kurz: Anmeldung per E-Mail-Link, Tickets suchen, melden, beantworten und bestätigen, Angebote annehmen, Anleitungen, IT-Notfall, Berichte und Ihr Profil.
 ---
 
 Im Kundenportal sehen Sie die Tickets Ihres Unternehmens, melden neue Anliegen und antworten uns.
@@ -80,6 +80,22 @@ Ein kurzer Grund ist freiwillig und erscheint im Verlauf.
 Nach der Lösung können Sie uns **einmal je Ticket** eine Bewertung von **1** (gar nicht
 zufrieden) bis **5** (sehr zufrieden) geben, gern mit Kommentar. Die Bewertung lesen nur wir; sie
 hilft uns, besser zu werden.
+
+# Angebote
+
+Unter **Angebote** finden Sie die Angebote, die wir Ihrem Unternehmen unterbreitet haben, mit
+Positionen, Summen und Gültigkeit. Sie können jedes Angebot als PDF herunterladen. Ein Angebot, das
+noch gilt, können Sie hier **annehmen** oder **ablehnen**:
+
+1. Angebot öffnen und die Positionen prüfen. Optionale Positionen, die Sie zusätzlich wünschen,
+   haken Sie an.
+2. Ihren vollständigen Namen eintragen und bestätigen, dass Sie berechtigt sind, das Angebot für Ihr
+   Unternehmen verbindlich anzunehmen.
+3. **Angebot annehmen** wählen und noch einmal bestätigen. Wir halten Ihren Namen, den Zeitpunkt und
+   Ihre IP-Adresse fest und melden uns mit dem weiteren Vorgehen.
+
+Mit Zugang „eigene Vorgänge“ sehen Sie nur die Angebote, die an Sie gerichtet sind. Ein abgelaufenes
+oder inzwischen geändertes Angebot lässt sich nicht mehr annehmen; sprechen Sie uns dann bitte an.
 
 # Anleitungen
 

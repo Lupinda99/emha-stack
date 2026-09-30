@@ -113,4 +113,23 @@ async function companyName() {
   return name;
 }
 
-module.exports = { mailStatus, sendMail, notify, companyName };
+// GET /api/internal/company → Firmendaten des IT-Betriebs (Name, Anschrift, Kontakt, USt-ID,
+// Absendername, Signatur) für Angebots-PDF und -Mail. 5 Minuten zwischengespeichert; ohne settings
+// oder Secret ein leeres Objekt — der Aufrufer fällt dann auf den Markennamen zurück.
+let companyInfoCache = { at: 0, value: {} };
+async function companyInfo() {
+  if (Date.now() - companyInfoCache.at < 5 * 60 * 1000) return companyInfoCache.value;
+  const r = await call("GET", "/api/internal/company", undefined, TIMEOUT_STATUS_MS);
+  const pick = (v, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const value = r.ok
+    ? {
+        name: pick(r.data.name) || pick(r.data.brandName), street: pick(r.data.street), zip: pick(r.data.zip, 20), city: pick(r.data.city), country: pick(r.data.country),
+        phone: pick(r.data.phone, 60), email: pick(r.data.email, 254), website: pick(r.data.website), vatId: pick(r.data.vatId, 40),
+        senderName: pick(r.data.senderName), signature: pick(r.data.signature, 2000),
+      }
+    : {};
+  companyInfoCache = { at: r.ok ? Date.now() : Date.now() - 4 * 60 * 1000, value };
+  return value;
+}
+
+module.exports = { mailStatus, sendMail, notify, companyName, companyInfo };
