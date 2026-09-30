@@ -1,0 +1,432 @@
+"use strict";
+// Texte, Zuordnungen und Zeilenbau der Übersichts-APIs (Patching, Software, Aktivitäten) — rein
+// und datenbankfrei, deshalb ohne Datenbank testbar. Alles, was ein Mensch liest, entsteht hier auf
+// Deutsch und in ganzen Sätzen: keine Befehlstypen, Statuscodes oder Tabellennamen in der
+// Oberfläche (Vorbild: der Reiter „Verlauf" der Geräteakte).
+const commandState = require("../command-state");
+const { explainWuError } = require("./wu-errors");
+
+const TZ = "Europe/Berlin";
+// Installierte Updates zählen im Reiter Patching nur für diesen Zeitraum (Größe des Bestands: alle
+// je installierten Updates aller Geräte blieben sonst für immer in jeder Abfrage).
+const INSTALLED_WINDOW_DAYS = 90;
+
+function clean(value, max = 300) {
+  // eslint-disable-next-line no-control-regex
+  const s = String(value == null ? "" : value).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return s.length > max ? `${s.slice(0, Math.max(0, max - 1)).trimEnd()}…` : s;
+}
+
+function dateDe(value) {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("de-DE", { timeZone: TZ });
+}
+
+function iso(value) {
+  if (value == null || value === "") return null;
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+// --- Geräteverweis -------------------------------------------------------------------------------
+
+// Schlüssel wie in der Route #/kunden/:id/geraete/:dev: Doku-Gerät = Zahl, Agent ohne Doku-Gerät =
+// agent-<id> (so heißt er in der Oberfläche heute; a<id> nimmt die Parameterprüfung ebenfalls an).
+function deviceKey({ generalDeviceId, agentId }) {
+  if (generalDeviceId) return String(generalDeviceId);
+  if (agentId) return `agent-${agentId}`;
+  return null;
+}
+
+function deviceHref(customerId, key) {
+  if (!customerId) return null;
+  return key ? `#/kunden/${customerId}/geraete/${key}` : `#/kunden/${customerId}`;
+}
+
+// --- Windows-Updates ------------------------------------------------------------------------------
+
+// Kategorien der Windows Update API kommen in der Sprache des Systems; angezeigt wird Deutsch.
+const CATEGORY_LABELS = {
+  "security updates": "Sicherheitsupdates", "sicherheitsupdates": "Sicherheitsupdates",
+  "critical updates": "Kritische Updates", "kritische updates": "Kritische Updates",
+  "definition updates": "Definitionsupdates", "definitionsupdates": "Definitionsupdates",
+  "update rollups": "Update-Rollups", "updaterollups": "Update-Rollups", "update-rollups": "Update-Rollups",
+  "updates": "Updates",
+  "drivers": "Treiber", "treiber": "Treiber",
+  "feature packs": "Funktionspakete", "funktionspakete": "Funktionspakete",
+  "upgrades": "Funktionsupdates", "funktionsupdates": "Funktionsupdates",
+  "service packs": "Service Packs",
+  "tools": "Tools",
+};
+
+function categoryLabel(raw) {
+  return CATEGORY_LABELS[String(raw || "").trim().toLowerCase()] || "";
+}
+
+// Eine Zeile hat mehrere Kategorien (Klasse + Produkt): angezeigt wird die Klasse, sonst die erste.
+function primaryCategory(categories) {
+  const list = (Array.isArray(categories) ? categories : []).map((c) => String(c || "").trim()).filter(Boolean);
+  for (const c of list) { const l = categoryLabel(c); if (l) return l; }
+  return list[0] || "";
+}
+
+// Alle Rohnamen (klein), die zu einer angezeigten Kategorie gehören — für den Filter.
+function categoryAliases(label) {
+  const want = String(label || "").trim().toLowerCase();
+  if (!want) return [];
+  const out = new Set([want]);
+  for (const [raw, shown] of Object.entries(CATEGORY_LABELS)) if (shown.toLowerCase() === want) out.add(raw);
+  return [...out];
+}
+
+const SEVERITY_LABELS = { Critical: "kritisch", Important: "wichtig", Moderate: "mittel", Low: "gering" };
+function severityLabel(sev) { return SEVERITY_LABELS[sev] || ""; }
+
+function kbLabel(kb) {
+  const s = String(kb || "").trim();
+  if (!s) return "";
+  return /^\d+$/.test(s) ? `KB${s}` : s;
+}
+
+// Freigabe-Spalte. decision/source kommen aus patches.decide (source: customer | global | rule | none).
+const APPROVAL_LABELS = { approved: "Genehmigt", declined: "Abgelehnt", deferred: "Zurückgestellt", pending: "Wartet auf Genehmigung" };
+function approvalLabel(decision, source) {
+  if (decision === "approved" && source === "rule") return "Automatisch";
+  return APPROVAL_LABELS[decision] || APPROVAL_LABELS.pending;
+}
+
+// Derselbe Zustand wie im SQL von rmm-overview-data.js (CASE … AS status) — hier als reine
+// Funktion, damit ein Test beide gegeneinander hält.
+//   installed  installiert (auch mit ausstehendem Neustart)
+//   rejected   Freigabe abgelehnt und nicht installiert
+//   failed     Installation fehlgeschlagen
+//   pending    erkannt oder in Installation
+function patchStatus(rawStatus, decision) {
+  if (rawStatus === "installed" || rawStatus === "reboot_required") return "installed";
+  if (decision === "declined") return "rejected";
+  if (rawStatus === "failed") return "failed";
+  return "pending";
+}
+
+// Was zur Zeile in der Spalte „Hinweis" steht. d = Ergebnis von patches.decide, values = wirksame
+// Richtlinie (patchMode …), p = die Zeile aus der Abfrage.
+function patchDetail(p, d, values) {
+  const status = p.status;
+  if (status === "installed") return p.raw_status === "reboot_required" ? "Neustart ausstehend" : "";
+  if (status === "rejected") {
+    const who = clean(p.ap_decided_by, 80);
+    const scope = p.ap_scope === "customer" ? "für diesen Kunden" : "für alle Kunden";
+    return `abgelehnt ${scope}${who ? ` von ${who}` : ""}`;
+  }
+  if (status === "failed") {
+    const tries = Number(p.attempts) > 0 ? `Versuch ${p.attempts}` : "";
+    const err = clean(p.last_result, 240);
+    const plain = explainWuError(err);
+    const parts = [plain || err || "Installation fehlgeschlagen", tries].filter(Boolean);
+    return parts.join(" — ");
+  }
+  if (p.raw_status === "installing") return "wird gerade installiert";
+  const mode = values && values.patchMode;
+  if (d.decision === "approved") {
+    if (mode === "off" || mode === "scan") return "freigegeben — die Richtlinie installiert nicht automatisch";
+    return "freigegeben — Installation im Wartungsfenster";
+  }
+  if (d.decision === "deferred") {
+    const until = p.ap_defer_until ? dateDe(p.ap_defer_until) : "";
+    return until ? `zurückgestellt bis ${until}` : "zurückgestellt";
+  }
+  if (mode === "off") return "wartet auf Freigabe — Windows Update ist für dieses Gerät nicht verwaltet";
+  return "wartet auf Freigabe";
+}
+
+// --- Software --------------------------------------------------------------------------------------
+
+// Installationsdatum aus der Registry: JJJJMMTT oder leer.
+function installDateIso(text) {
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(text || "").trim());
+  if (!m) return null;
+  const mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || Number(m[1]) < 1990) return null;
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+// Versionsvergleich über alle Abschnitte (Chrome hat vier), Buchstaben als Text.
+function compareVersions(a, b) {
+  const pa = String(a || "").split(/[.\-+_ ]/);
+  const pb = String(b || "").split(/[.\-+_ ]/);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] === undefined ? "" : pa[i];
+    const y = pb[i] === undefined ? "" : pb[i];
+    if (x === y) continue;
+    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+    if (nx && ny) { const d = Number(x) - Number(y); if (d) return d < 0 ? -1 : 1; continue; }
+    if (x === "") return -1;
+    if (y === "") return 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+function maxVersion(list) {
+  let best = null;
+  for (const v of list) if (v && (best === null || compareVersions(v, best) > 0)) best = v;
+  return best;
+}
+
+// --- Aktivitäten ------------------------------------------------------------------------------------
+
+const LEVEL = { ok: "ok", warn: "warn", crit: "crit", info: "info" };
+
+// Befehlstypen → Hauptwort (für „… fehlgeschlagen" u. ä.), Erfolgssatz und Zusatz aus den Parametern.
+// Was hier fehlt, fällt auf die Bezeichnung im Befehlskatalog zurück (command-state.js).
+const COMMAND_TEXT = {
+  RUN_INVENTORY: { noun: "Inventur", done: "Inventar aktualisiert" },
+  RUN_METRICS: { noun: "Messwerterfassung", done: "Messwerte erfasst" },
+  RESTART_SERVICE: { noun: "Dienst-Neustart", done: "Dienst neu gestartet", subject: (r) => r.params && r.params.service },
+  SERVICE_START: { noun: "Dienststart", done: "Dienst gestartet", subject: (r) => r.params && r.params.service },
+  SERVICE_STOP: { noun: "Dienst-Stopp", done: "Dienst angehalten", subject: (r) => r.params && r.params.service },
+  SERVICE_SET_STARTUP: { noun: "Starttyp-Änderung", done: "Starttyp geändert", subject: (r) => r.params && r.params.service },
+  PROCESS_KILL: { noun: "Prozess beenden", done: "Prozess beendet" },
+  REBOOT: { noun: "Neustart", done: "Neustart ausgeführt" },
+  SHUTDOWN: { noun: "Herunterfahren", done: "Gerät heruntergefahren" },
+  REBOOT_PROMPT: { noun: "Neustart mit Rückfrage", done: "Neustart mit Rückfrage beantwortet" },
+  RUN_SCRIPT: { noun: "Skript", done: "Skript ausgeführt", subject: (r) => r.script_name },
+  RUN_POWERSHELL: { noun: "PowerShell-Befehl", done: "PowerShell-Befehl ausgeführt" },
+  RUN_CMD: { noun: "CMD-Befehl", done: "CMD-Befehl ausgeführt" },
+  PATCH_SCAN: { noun: "Update-Suche", done: "Windows-Update-Suche abgeschlossen" },
+  PATCH_INSTALL: { noun: "Windows-Update-Installation", done: "Windows-Updates installiert" },
+  WINGET_INSTALL: { noun: "Software-Installation", done: "Software installiert", subject: (r) => r.params && r.params.packageId },
+  WINGET_UPGRADE: {
+    noun: "Software-Update", done: "Software aktualisiert",
+    subject: (r) => (r.params && r.params.packageId === "--all" ? "alle Programme" : r.params && r.params.packageId),
+  },
+  WINGET_UNINSTALL: { noun: "Software-Entfernung", done: "Software entfernt", subject: (r) => r.params && r.params.packageId },
+  REMOTE_INSTALL: { noun: "Einrichtung der Fernsteuerung", done: "Fernsteuerung eingerichtet" },
+  REMOTE_UNINSTALL: { noun: "Entfernen der Fernsteuerung", done: "Fernsteuerung entfernt" },
+  USER_MESSAGE: { noun: "Nachricht an den Benutzer", done: "Nachricht an den Benutzer angezeigt" },
+  WAKE_ON_LAN: { noun: "Aufwecken", done: "Gerät aufgeweckt" },
+  NETWORK_SCAN: { noun: "Netzwerksuche", done: "Netzwerk abgesucht" },
+  BITLOCKER_BACKUP: { noun: "BitLocker-Sicherung", done: "BitLocker-Schlüssel gesichert" },
+  LAPS_ROTATE: { noun: "Kennwortwechsel", done: "Admin-Kennwort erneuert" },
+  UNINSTALL_AGENT: { noun: "Agent-Deinstallation", done: "Agent deinstalliert" },
+  FILE_MKDIR: { noun: "Ordner anlegen", done: "Ordner angelegt" },
+  FILE_RENAME: { noun: "Umbenennen", done: "Datei oder Ordner umbenannt" },
+  FILE_COPY: { noun: "Kopieren", done: "Datei oder Ordner kopiert" },
+  FILE_MOVE: { noun: "Verschieben", done: "Datei oder Ordner verschoben" },
+  FILE_DELETE: { noun: "Löschen", done: "Datei oder Ordner gelöscht" },
+  FILE_PULL: { noun: "Dateidownload", done: "Datei vom Gerät geladen" },
+  FILE_PUSH: { noun: "Dateiupload", done: "Datei auf das Gerät geladen" },
+  REG_SET_VALUE: { noun: "Registry-Änderung", done: "Registry-Wert gesetzt" },
+  REG_DELETE_VALUE: { noun: "Registry-Änderung", done: "Registry-Wert gelöscht" },
+  REG_CREATE_KEY: { noun: "Registry-Änderung", done: "Registry-Schlüssel angelegt" },
+  REG_DELETE_KEY: { noun: "Registry-Änderung", done: "Registry-Schlüssel gelöscht" },
+};
+
+// Befehle, die zum Reiter „Updates" gehören; alles andere ist „Befehle und Skripte".
+const UPDATE_COMMAND_TYPES = ["PATCH_SCAN", "PATCH_INSTALL", "WINGET_UPGRADE"];
+
+function commandTextFor(type) {
+  const known = COMMAND_TEXT[type];
+  if (known) return known;
+  const def = commandState.commandDef(type);
+  const label = def && def.label ? def.label : "Befehl";
+  return { noun: label, done: `${label} ausgeführt` };
+}
+
+// Welche Befehlstypen zeigt der Verlauf? Reine Abfragen (audit „read": Prozessliste, Ordner
+// anzeigen …) sind keine Aktivität, die jemand nachlesen will. Ausnahme auf Geräteebene:
+// Inventur und Update-Suche gehören dort zur Geschichte des Geräts. Über alle Geräte würden sie
+// jeden Tag jede Maschine einmal zeigen und alles andere verdrängen.
+const DEVICE_ONLY_TYPES = ["RUN_INVENTORY", "PATCH_SCAN"];
+function activityCommandTypes({ device = false } = {}) {
+  const out = [];
+  for (const [type, def] of Object.entries(commandState.COMMAND_TYPES)) {
+    if (type === "CANCEL_COMMAND" || type === "TERMINAL_OPEN") continue;
+    if (DEVICE_ONLY_TYPES.includes(type)) { if (device) out.push(type); continue; }
+    if (def.audit === "read") continue;
+    out.push(type);
+  }
+  return out;
+}
+
+const SOURCE_TEXT = {
+  automation: "Automatik", patch: "Patchverwaltung", onboarding: "Einrichtung", incident: "Vorfall-Modus",
+  offboarding: "Ausscheiden", reboot: "Neustart-Steuerung",
+};
+
+const STATUS_WORD = {
+  success: "Erfolg", warning: "mit Warnung beendet", failed: "fehlgeschlagen", expired: "nicht rechtzeitig ausgeführt",
+  cancelled: "abgebrochen",
+};
+
+function shortList(items, max = 3) {
+  const list = items.filter(Boolean);
+  if (list.length <= max) return list.join(", ");
+  return `${list.slice(0, max).join(", ")} und ${list.length - max} weitere`;
+}
+
+// Eine Zeile aus rmm_commands (fertig) → Aktivität. r: c.* plus script_name, job_name, kbs (Liste, nur
+// PATCH_INSTALL). Rückgabe ohne Gerät/Kunde — die setzt der Aufrufer.
+function commandActivity(r) {
+  const t = commandTextFor(r.type);
+  const subject = clean(t.subject ? t.subject(r) : "", 120);
+  const withSubject = (s) => (subject ? `${s}: ${subject}` : s);
+  let level = LEVEL.info;
+  let title;
+  if (r.status === "success") { level = LEVEL.ok; title = withSubject(t.done); }
+  else if (r.status === "warning") { level = LEVEL.warn; title = withSubject(`${t.done} (mit Warnung)`); }
+  else if (r.status === "failed") { level = LEVEL.crit; title = withSubject(`${t.noun} fehlgeschlagen`); }
+  else if (r.status === "expired") { level = LEVEL.warn; title = withSubject(`${t.noun} nicht ausgeführt (abgelaufen)`); }
+  else if (r.status === "cancelled") { title = withSubject(`${t.noun} abgebrochen`); }
+  else { title = withSubject(`${t.noun} läuft`); }
+
+  const parts = [];
+  if (r.type === "PATCH_INSTALL") {
+    const n = Array.isArray(r.params && r.params.updateIds) ? r.params.updateIds.length : 0;
+    if (n) parts.push(`${n} ${n === 1 ? "Update" : "Updates"}${r.kbs && r.kbs.length ? `: ${shortList(r.kbs)}` : ""}`);
+    if (r.params && r.params.reboot === "window" && r.status === "success") parts.push("mit Neustart");
+  }
+  if (STATUS_WORD[r.status]) parts.push(STATUS_WORD[r.status]);
+  if (r.exit_code != null && Number(r.exit_code) !== 0 && r.status !== "success") parts.push(`Exit-Code ${r.exit_code}`);
+  if (r.source === "job") parts.push(r.job_name ? `Job „${clean(r.job_name, 80)}“` : "Job");
+  else if (SOURCE_TEXT[r.source]) parts.push(SOURCE_TEXT[r.source]);
+
+  const kind = UPDATE_COMMAND_TYPES.includes(r.type) ? "updates" : "commands";
+  return { kind, level, title, detail: parts.join(" · "), actor: clean(r.created_by, 80) };
+}
+
+const SWUPDATE_OUTCOME = {
+  success: { level: LEVEL.ok, title: (n) => `Software aktualisiert: ${n}` },
+  reboot: { level: LEVEL.ok, title: (n) => `Software aktualisiert (Neustart nötig): ${n}` },
+  not_applicable: { level: LEVEL.info, title: (n) => `Software-Update nicht anwendbar: ${n}` },
+  failed: { level: LEVEL.crit, title: (n) => `Software-Update fehlgeschlagen: ${n}` },
+  cancelled: { level: LEVEL.info, title: (n) => `Software-Update abgebrochen: ${n}` },
+};
+
+function swupdateActivity(r) {
+  const o = SWUPDATE_OUTCOME[r.outcome] || SWUPDATE_OUTCOME.failed;
+  const name = clean(r.name || r.package_id, 120);
+  const parts = [];
+  if (r.from_version || r.to_version) parts.push([clean(r.from_version, 40), clean(r.to_version, 40)].filter(Boolean).join(" → "));
+  if (r.reason) parts.push(clean(r.reason, 200));
+  return { kind: "updates", level: o.level, title: o.title(name), detail: parts.filter(Boolean).join(" · "), actor: clean(r.created_by, 80) };
+}
+
+const SEVERITY_WORD = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Info" };
+const SEVERITY_LEVEL = { critical: LEVEL.crit, error: LEVEL.crit, warning: LEVEL.warn, info: LEVEL.info };
+
+// ev: open | ack | resolved.
+function alertActivity(r, ev) {
+  const title = clean(r.title, 160);
+  const word = SEVERITY_WORD[r.severity] || "";
+  if (ev === "open") {
+    const detail = [word, clean(r.detail, 200)].filter(Boolean).join(" · ");
+    return { kind: "alerts", level: SEVERITY_LEVEL[r.severity] || LEVEL.warn, title: `Alarm geöffnet: ${title}`, detail, actor: "" };
+  }
+  if (ev === "ack") {
+    return { kind: "alerts", level: LEVEL.info, title: `Alarm bestätigt: ${title}`, detail: word, actor: clean(r.acknowledged_by, 80) };
+  }
+  const by = String(r.resolved_by || "");
+  return {
+    kind: "alerts", level: LEVEL.ok, title: `Alarm behoben: ${title}`, detail: by === "auto" || !by ? "hat sich von selbst erledigt" : "",
+    actor: by === "auto" ? "" : clean(by, 80),
+  };
+}
+
+const REMOTE_MODE = { desktop: "Bildschirm", terminal: "Konsole", files: "Dateien" };
+const REMOTE_CONSENT = {
+  unattended: "ohne Rückfrage", "user-consent": "mit Zustimmung des Benutzers",
+  "user-consent-if-logged-in": "mit Zustimmung, wenn jemand angemeldet war",
+};
+
+function minutesText(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 1) return "unter 1 Min.";
+  if (min < 120) return `${min} Min.`;
+  return `${Math.round(min / 60)} Std.`;
+}
+
+function remoteActivity(r, now = new Date()) {
+  const opened = new Date(r.opened_at).getTime();
+  const detail = [REMOTE_MODE[r.mode] || "Fernsteuerung", REMOTE_CONSENT[r.consent] || ""].filter(Boolean).join(" · ");
+  if (r.closed_at) {
+    const dur = new Date(r.closed_at).getTime() - opened;
+    return { kind: "remote", level: LEVEL.info, title: `Fernsteuerung beendet (${minutesText(dur)})`, detail, actor: clean(r.opened_by, 80) };
+  }
+  const running = now.getTime() - opened < 12 * 3600000;
+  return {
+    kind: "remote", level: LEVEL.info, title: running ? "Fernsteuerung gestartet" : "Fernsteuerung gestartet (Ende nicht gemeldet)",
+    detail, actor: clean(r.opened_by, 80),
+  };
+}
+
+// Doku-Verlauf (audit_log) auf Deutsch. Vollständigkeit ist nicht möglich — was unbekannt ist,
+// heißt „geändert" und behält den Klartext-Vermerk des Eintrags als Detail.
+const AUDIT_ENTITY = {
+  customer: "Kunde", rack: "Schrank", device: "Gerät im Schrank", connection: "Verbindung", network_overview: "Netzwerk-Übersicht",
+  general_device: "Gerät", general_devices: "Gerät", user: "Benutzer", it_user: "Benutzer", it_users: "Benutzer",
+  provider: "Provider", access_credential: "Zugangsdaten", access_credentials: "Zugangsdaten", license: "Lizenz", vlan: "VLAN",
+  location: "Standort", wlan: "WLAN", note: "Notiz", tag: "Tag", document: "Dokument", document_template: "Dokumentvorlage",
+  asset: "Asset", asset_type: "Asset-Typ", relation: "Beziehung", m365: "Microsoft 365", customer_offboarding: "Kunden-Ausscheiden",
+  offboarding: "Ausscheiden", fristen_override: "Frist", fristen_einstellung: "Fristen-Einstellung", secret_rotation_flags: "Kennwort-Erneuerung",
+  migration: "Datenübernahme",
+  rmm_agents: "Agent", rmm_enrollment_profiles: "Installationsprofil", rmm_checks: "Check", rmm_scripts: "Skript", rmm_jobs: "Job",
+  rmm_incidents: "Vorfall", rmm_patch_holds: "Update-Halt", rmm_patch_approvals: "Update-Freigabe", rmm_device_secrets: "Gerätekennwort",
+  rmm_software_catalog: "Softwarekatalog", rmm_software_cpe: "Software-Zuordnung", rmm_report: "RMM-Bericht", rmm_holds: "Bedenkzeit",
+  rmm_feature_flags: "Funktionsschalter", rmm_device_groups: "Gerätegruppe", rmm_snmp_targets: "SNMP-Gerät",
+  rmm_reboot_requests: "Neustart-Rückfrage", rmm_notification_rules: "Benachrichtigungsregel", rmm_maintenance: "Wartungsfenster",
+  rmm_inventory_uploads: "Inventar", rmm_agent_releases: "Agent-Version", rmm_terminal_sessions: "Live-Terminal",
+  rmm_sync_field_rules: "Abgleich-Regel", rmm_swupdate_state: "Software-Updates", rmm_swupdate_approvals: "Software-Update-Freigabe",
+  rmm_policies: "Richtlinie", rmm_mesh_users: "Fernsteuerungs-Benutzer", rmm_intake: "Datenübernahme vom Agenten",
+  rmm_hold_settings: "Bedenkzeit-Einstellung", rmm_file_transfers: "Dateiübertragung", rmm_backup_jobs: "Sicherungsjob",
+  rmm_backup_agents: "Sicherung", rmm_av_agents: "Virenschutz", rmm_agent_versions: "Versionsmatrix",
+};
+
+const AUDIT_ACTION = {
+  created: "angelegt", create: "angelegt", updated: "geändert", update: "geändert", deleted: "gelöscht", delete: "gelöscht",
+  exported: "exportiert", export: "exportiert", error: "fehlgeschlagen", enrolled: "registriert", received: "eingegangen",
+  reviewed: "geprüft", discarded: "verworfen", msi_downloaded: "Installationspaket geladen", deregistered: "abgemeldet",
+  revoked: "widerrufen", restored: "wiederhergestellt", purged: "endgültig gelöscht", archive: "archiviert", retired: "außer Dienst genommen",
+  quarantined: "in Quarantäne gesetzt", linked: "verknüpft", approved: "freigegeben", declined: "abgelehnt", deferred: "zurückgestellt",
+  reset: "zurückgesetzt", replace: "ersetzt", reopen: "wieder geöffnet", "role-set": "Rolle gesetzt", scan: "Suche gestartet",
+  "remote-revoke": "Fernsteuerung entzogen", "patch-held": "zurückgehalten", "patch-hold-lifted": "Halt aufgehoben",
+  "credential-rotated": "Zugangsschlüssel erneuert", "override-set": "Ausnahme gesetzt", "override-removed": "Ausnahme entfernt",
+  "reboot-requested": "Neustart angefragt", "reboot-cancelled": "Neustart abgebrochen", "maintenance-started": "Wartung gestartet",
+  "maintenance-ended": "Wartung beendet", "job-started": "gestartet", "job-paused": "pausiert", "job-cancelled": "abgebrochen",
+  "incident-opened": "eröffnet", "incident-closed": "abgeschlossen", "incident-release": "freigegeben", "incident-isolate": "isoliert",
+  "hold-create": "in Bedenkzeit gestellt", "hold-cancel": "in der Bedenkzeit abgebrochen", "hold-release": "nach der Bedenkzeit ausgeführt",
+  "uninstall-started": "Deinstallation gestartet", "laps-rotated": "Admin-Kennwort erneuert", "rollout-stopped": "Verteilung gestoppt",
+  "rollout-released": "Verteilung freigegeben", "template-applied": "Vorlage angewendet", "library-version-adopted": "Bibliotheksversion übernommen",
+  "adopted-from-library": "aus der Bibliothek übernommen", "version-published": "Version veröffentlicht", published: "veröffentlicht",
+  "suggestion-accepted": "Vorschlag übernommen", "suggestion-ignored": "Vorschlag ignoriert", "link-suggested": "Verknüpfung vorgeschlagen",
+  "reenroll-requested": "Neuanmeldung angefordert", "mass-power": "Massen-Neustart", "cpe-mapped": "zugeordnet", "cpe-ignored": "ausgeschlossen",
+  "bedenkzeit-on": "Bedenkzeit eingeschaltet", "alert-noted": "Notiz ergänzt", "alert-ticket": "Ticket angelegt", "help-requested": "Hilfe angefordert",
+};
+
+// Diese Einträge zeigt der Reiter nicht: Ablehnungen sind Zugriffsspuren (Datenpflege ›
+// Änderungsverlauf), Alarme/Befehle/Fernsteuerung stehen in ihren eigenen Arten, und wer welches
+// Passwort angesehen hat, gehört nicht in einen Verlauf, den jeder mit RMM-Recht sieht.
+const AUDIT_EXCLUDED_ENTITIES = ["request", "rmm_alerts", "rmm_commands", "rmm_remote_sessions"];
+const AUDIT_EXCLUDED_ACTIONS = ["denied", "secret-revealed", "secret-copied", "downloaded", "script_downloaded", "package_downloaded"];
+
+function auditActivity(r) {
+  const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
+  const action = AUDIT_ACTION[r.action] || "geändert";
+  const name = clean(r.entity_name, 120);
+  const title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
+  const failed = r.result === "error";
+  return {
+    kind: "changes", level: failed ? LEVEL.warn : LEVEL.info, title: failed ? `${title} — fehlgeschlagen` : title,
+    detail: clean(r.detail, 240), actor: clean(r.actor, 80),
+  };
+}
+
+module.exports = {
+  TZ, INSTALLED_WINDOW_DAYS, LEVEL, clean, dateDe, iso,
+  deviceKey, deviceHref,
+  CATEGORY_LABELS, categoryLabel, primaryCategory, categoryAliases, SEVERITY_LABELS, severityLabel, kbLabel,
+  APPROVAL_LABELS, approvalLabel, patchStatus, patchDetail,
+  installDateIso, compareVersions, maxVersion,
+  UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity,
+  AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
+};
