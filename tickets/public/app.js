@@ -5172,7 +5172,7 @@ async function mountTeamsAdmin(afterEl) {
         <td><button type="button" class="row-link team-edit" data-id="${g.id}">${escapeHtml(g.name)}</button></td>
         <td class="num">${g.sortOrder}</td>
         <td class="num">${g.ticketCount}</td>
-        <td class="num"><button type="button" class="row-link team-members" data-id="${g.id}">${g.members.length}</button></td>
+        <td class="num"><button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}" aria-label="Mitglieder von ${escapeHtml(g.name)} bearbeiten (${g.members.length})">${g.members.length}</button></td>
         <td>${g.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Inaktiv</span>'}</td>
         <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${g.name}`)}<div data-row-actions hidden>
           <button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}">Mitglieder</button>

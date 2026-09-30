@@ -564,6 +564,7 @@ async function renderActivityTypesPage() {
   const fail = (msg) => { error.textContent = msg; error.hidden = !msg; };
   view.querySelectorAll(".at-edit").forEach((b) => b.addEventListener("click", () => openActivityTypeDialog(types.find((t) => t.code === b.dataset.code))));
   view.querySelectorAll(".at-toggle").forEach((b) => b.addEventListener("click", async () => {
+    if (b.dataset.active === "1" && !(await stackDialog.confirm(`Zeitart „${b.dataset.code}“ deaktivieren? Sie steht dann nicht mehr zur Auswahl; bestehende Tätigkeiten bleiben erhalten.`, { title: "Zeitart deaktivieren", confirmLabel: "Deaktivieren", danger: true }))) return;
     try {
       await api(`/api/activity-types/${encodeURIComponent(b.dataset.code)}`, { method: "PATCH", body: { active: b.dataset.active !== "1" } });
       render();
