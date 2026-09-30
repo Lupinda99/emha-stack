@@ -360,7 +360,7 @@ test("devices/tickets: falsches/fehlendes Secret und fehlende Parameter sind 404
 test("devices/tickets: unbekannter Kunde liefert leere Listen statt eines Fehlers", async () => {
   const r = await call("GET", "/api/internal/devices/tickets?customer=unbekannt&device=g1", { headers: CONSOLE_AUTH });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { open: [], closed: [] });
+  assert.deepEqual(r.data, { open: [], closed: [], canCreate: false });
 });
 
 test("devices/tickets: offene und die letzten 10 erledigten Tickets eines Geräts, andere Geräte bleiben draußen", async () => {
@@ -577,7 +577,7 @@ test("devices/tickets: filtert nach den Rechten des Aufrufers (X-Console-Actor/-
   PERMS.permissionsFor = async () => ({ permissions: new Set(["tickets.sehen"]) });
   let stranger;
   try { stranger = await call("GET", url, by("n.niemand")); } finally { PERMS.permissionsFor = orig; }
-  assert.deepEqual(stranger.data, { open: [], closed: [] });
+  assert.deepEqual(stranger.data, { open: [], closed: [], canCreate: false });
   const count = (r) => r.data.items.find((i) => i.device === "g4242").open;
   const bd = `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=g4242`;
   assert.equal(count(await call("GET", bd, by("a.schmidt"))), 1);
