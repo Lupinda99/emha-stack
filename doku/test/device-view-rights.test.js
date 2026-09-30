@@ -49,3 +49,8 @@ test("N4: ohne Aktionsknopf heißt der Verlauf „Befehle ansehen“", () => {
   assert.match(app, /const historyLabel = b\.length === 0 \? "Befehle ansehen" : "Befehle"/);
   assert.match(app, /open && can\(perm\) \? `<button[^`]*cmd-cancel-btn/);
 });
+
+// Regressionslauf 2026-09-30 (F2): Compliance-Bericht nur mit rmm.view.
+test("F2: Knopf Compliance-Bericht der Geräteliste hängt an can(rmm.view)", () => {
+  assert.match(app, /\$\{can\("rmm\.view"\) \? `<a class="btn btn-ghost" href="#\/kunden\/\$\{customerId\}\/geraete\/bericht">Compliance-Bericht<\/a>` : ""\}/);
+});

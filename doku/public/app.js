@@ -8060,7 +8060,7 @@ async function renderDevicesView(customerId, deviceId, query) {
       ${allTags.length ? `<label class="sr-only" for="dev-tag">Tag</label><select id="dev-tag" aria-label="Tag"><option value="">Alle Tags</option>${allTags.map((t) => `<option value="${escapeHtml(t)}"${t.toLowerCase() === deviceViewState.tag.toLowerCase() ? " selected" : ""}>${escapeHtml(t)}</option>`).join("")}</select>` : ""}
       <span class="spacer"></span>
       <div class="cluster">
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete/bericht">Compliance-Bericht</a>
+        ${can("rmm.view") ? `<a class="btn btn-ghost" href="#/kunden/${customerId}/geraete/bericht">Compliance-Bericht</a>` : ""}
         ${mayWrite ? toolsMenuHtml([
           { label: "Netzwerk-Scan / Re-Scan", id: "dev-scan-import-btn" },
           { label: "Excel-Import", id: "dev-excel-import-btn" },

@@ -11,7 +11,8 @@
 //   doku-readonly    nimmt jedes Schreibrecht weg, auch die rmm.*-Aktionen
 //   doku-no-secrets  nimmt das Recht, Passwörter zu sehen
 // Neu für RMM (D2, 2026-09-16):
-//   rmm-operator     darf Agenten zuordnen und Inventar/Messwerte/Dienst-Neustart anstoßen
+//   rmm-operator     darf Agenten zuordnen, Inventar/Messwerte/Dienst-Neustart anstoßen und Alarme quittieren
+//                    (auch „Ticket anlegen“ am Alarm; Entscheidung 2026-09-30, wie die Rollenvorlage Techniker)
 //   rmm-admin        zusätzlich Neustart, Sperren, Quarantäne, Versionsmatrix, Feature Flags,
 //                    Checks und Alerts
 // Agent-Ausbau (2026-09-23, Kap. 78 "Remote-Funktionen fein berechtigen"): jedes Werkzeug hat sein
@@ -34,7 +35,7 @@ const ADMIN_TOOLS = [
   "rmm.incident",
 ];
 const GROUP_GRANTS = {
-  "rmm-operator": ["rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.agent.link", ...OPERATOR_TOOLS],
+  "rmm-operator": ["rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.agent.link", "rmm.alerts.ack", ...OPERATOR_TOOLS],
   "rmm-admin": [
     "rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.command.reboot",
     "rmm.agent.link", "rmm.agent.revoke", "rmm.agent.quarantine", "rmm.enrollment.manage",

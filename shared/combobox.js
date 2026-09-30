@@ -30,7 +30,8 @@
     if (!dl) return [];
     return Array.from(dl.querySelectorAll("option"))
       .map((o) => ({ value: o.value || o.textContent || "", label: o.label && o.label !== o.value ? o.label : "" }))
-      .filter((o) => o.value);
+      .filter((o) => o.value)
+      .filter((o, i, all) => all.findIndex((x) => x.value === o.value) === i); // jeder Vorschlag nur einmal
   }
 
   function ensurePop() {

@@ -27,6 +27,12 @@ test("rmm-operator darf Inventar, Dienst und Zuordnung — nicht Neustart oder S
   assert.equal(p.has("rmm.flags.edit"), false);
 });
 
+test("rmm-operator darf Alarme quittieren und daraus ein Ticket anlegen (rmm.alerts.ack), die reine Gruppe tool-doku nicht", () => {
+  assert.equal(permissionsFor(["rmm-operator"]).has("rmm.alerts.ack"), true);
+  assert.equal(permissionsFor(["rmm-admin"]).has("rmm.alerts.ack"), true);
+  assert.equal(permissionsFor(["tool-doku"]).has("rmm.alerts.ack"), false);
+});
+
 test("rmm-admin darf zusätzlich Neustart, Sperren, Quarantäne, Flags", () => {
   const p = permissionsFor(["rmm-admin"]);
   for (const name of ["rmm.command.reboot", "rmm.agent.revoke", "rmm.agent.quarantine", "rmm.flags.edit", "rmm.checks.edit"])

@@ -2931,7 +2931,9 @@ function createApp(options = {}) {
   app.get("/api/meta", (req, res) => {
     // Kategorien kommen aus der Verwaltung; ist dort nichts gepflegt, bleiben die Vorschläge aus
     // dem Code übrig, damit das Kategoriefeld nie leer dasteht.
-    const categories = db.prepare("SELECT name FROM categories WHERE active = 1 ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all().map((r) => r.name);
+    const seenCategory = new Set();
+    const categories = db.prepare("SELECT name FROM categories WHERE active = 1 ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all().map((r) => r.name)
+      .filter((n) => { const k = String(n).trim().toLowerCase(); if (!k || seenCategory.has(k)) return false; seenCategory.add(k); return true; });
     res.json({
       statuses: V.STATUSES,
       priorities: V.PRIORITIES,

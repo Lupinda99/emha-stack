@@ -600,7 +600,10 @@ function parseHash() {
   // Segment (z. B. ein Tippfehler) fällt auf die Liste zurück, statt aus Versehen ein Ticket zu öffnen.
   // Zweite Ausnahme: „#/abrechnung/<id>“ ist die Laufakte (public/billing.js). Ohne sie fiel die Adresse
   // auf die Übersicht zurück, und die Detailansicht war weder per Link noch per Zeile erreichbar.
-  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", id: (rawTab === "tickets" || rawTab === "abrechnung" || rawTab === "projekte") && id ? Number(id) || null : null, query: queryPart || "" };
+  // Angebote: „#/angebote/6“ ist derselbe Link wie „#/angebote?id=6“ (Regressionslauf 2026-09-30, F7).
+  const quoteId = rawTab === "angebote" && /^\d+$/.test(id || "") ? id : "";
+  const query = quoteId && !new URLSearchParams(queryPart || "").has("id") ? `id=${quoteId}${queryPart ? `&${queryPart}` : ""}` : queryPart || "";
+  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", id: (rawTab === "tickets" || rawTab === "abrechnung" || rawTab === "projekte") && id ? Number(id) || null : null, query };
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -758,6 +761,17 @@ function syncShellCustomer(customer) {
 let lastListHash = "";
 function backToList() {
   navigate(lastListHash || "#/tickets");
+}
+// Vorschlagsliste der Kategorien für <datalist>: jeder Name genau einmal (ohne Groß-/Kleinschreibung),
+// egal wie oft die Antwort ihn liefert (Regressionslauf 2026-09-30, F6).
+function categoryOptionsHtml() {
+  const seen = new Set();
+  return (meta.categories || []).filter((c) => {
+    const k = String(c).trim().toLowerCase();
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).map((c) => `<option value="${escapeHtml(c)}"></option>`).join("");
 }
 let renderedHash = null;
 async function render() {
@@ -981,6 +995,17 @@ async function renderPage(tab, query) {
 // hängt vom gewählten Kunden ab, den es an dieser Stelle noch nicht zwingend als lokale ID gibt.
 async function renderNewTicketRoute(query) {
   const params = new URLSearchParams(query || "");
+  // Ohne das Recht „Tickets anlegen“ gibt es keinen Dialog, der beim Absenden nur scheitern würde:
+  // stattdessen die Liste (des Kunden) mit einem Hinweis (Regressionslauf 2026-09-30, F3).
+  if (!can("tickets.anlegen")) {
+    const denied = await resolveCustomerParam(customerParamRaw(query));
+    activeTab = "tickets";
+    if (denied) ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: denied };
+    await renderTickets();
+    history.replaceState(null, "", `#/tickets${denied ? `?customer=${encodeURIComponent(customerParamRaw(query))}` : ""}`);
+    window.stackDialog.notice("Dir fehlt das Recht „Tickets anlegen“. Die Ticketliste ist geöffnet.");
+    return;
+  }
   const customerId = await resolveCustomerParam(customerParamRaw(query));
   const prefill = {
     customerId,
@@ -2031,7 +2056,7 @@ async function openTicketDialog(existing, template, prefill) {
         <div class="fold-body stack">
           ${existing ? "" : field(`<label for="tf-template">Vorlage</label>`, `<select id="tf-template"><option value="">— keine —</option>${templatesCache.map((tp) => `<option value="${tp.id}" ${template && template.id === tp.id ? "selected" : ""}>${escapeHtml(tp.name)}</option>`).join("")}</select>`, `<span class="hint" id="tf-template-hint">Füllt leere Felder vor und bringt Tags und Checkliste mit.</span>`)}
           <div class="field-row">
-            ${field(`<label for="tf-category">Kategorie</label>`, `<input id="tf-category" list="tf-categories" maxlength="60" value="${escapeHtml(t.category || "")}" placeholder="Störung"><datalist id="tf-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>`)}
+            ${field(`<label for="tf-category">Kategorie</label>`, `<input id="tf-category" list="tf-categories" maxlength="60" value="${escapeHtml(t.category || "")}" placeholder="Störung"><datalist id="tf-categories">${categoryOptionsHtml()}</datalist>`)}
             ${field(`<label for="tf-contract">Vertrag</label>`, `<select id="tf-contract"><option value="">— automatisch (erster aktiver Vertrag) —</option></select>`)}
           </div>
           <div class="field-row">
@@ -2855,7 +2880,7 @@ async function renderTicketDetail(id) {
     </div>
     ${alertOriginHtml(t)}
     <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten.</span>
-    <datalist id="inline-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>
+    <datalist id="inline-categories">${categoryOptionsHtml()}</datalist>
     <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder die Angaben rechts ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
     ${t.customerPortalEnabled ? `<section class="card no-print portal-mode-card" aria-label="Sichtbarkeit im Kundenportal"><p class="portal-mode-line">
       <label for="td-portal-mode">Im Kundenportal</label>
@@ -5432,7 +5457,7 @@ function openTemplateDialog(existing) {
       ${field(`<label for="tp-desc">Beschreibung</label>`, `<textarea id="tp-desc" rows="3" maxlength="20000">${escapeHtml(t.description || "")}</textarea>`)}
       <div class="field-row">
         ${field(`<label for="tp-prio">Priorität</label>`, `<select id="tp-prio">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
-        ${field(`<label for="tp-cat">Kategorie</label>`, `<input id="tp-cat" list="tp-cats" maxlength="60" value="${escapeHtml(t.category || "")}"><datalist id="tp-cats">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>`)}
+        ${field(`<label for="tp-cat">Kategorie</label>`, `<input id="tp-cat" list="tp-cats" maxlength="60" value="${escapeHtml(t.category || "")}"><datalist id="tp-cats">${categoryOptionsHtml()}</datalist>`)}
       </div>
       ${tagsCache.length ? `<fieldset class="field-group"><legend>Tags</legend><div class="chips">${tagsCache.map((x) => `<label class="check-line"><input type="checkbox" class="tp-tag" value="${x.id}" ${t.tagIds.includes(x.id) ? "checked" : ""}> ${escapeHtml(x.name)}</label>`).join("")}</div></fieldset>` : ""}
       ${field(`<label for="tp-check">Checkliste</label>`, `<textarea id="tp-check" rows="5" placeholder="Ein Punkt je Zeile">${escapeHtml((t.checklist || []).join("\n"))}</textarea>`, `<span class="hint">Ein Punkt je Zeile, höchstens ${meta.limits.checklistItems}.</span>`)}
@@ -5492,7 +5517,7 @@ function openRecurringDialog(existing) {
       </div>
       <div class="field-row">
         ${field(`<label for="rc-priority">Priorität</label>`, `<select id="rc-priority">${meta.priorities.map((x) => `<option value="${x}" ${p.priority === x ? "selected" : ""}>${PRIORITY_LABELS[x]}</option>`).join("")}</select>`)}
-        ${field(`<label for="rc-category">Kategorie</label>`, `<input id="rc-category" list="rc-cats" maxlength="60" value="${escapeHtml(p.category || "")}"><datalist id="rc-cats">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>`)}
+        ${field(`<label for="rc-category">Kategorie</label>`, `<input id="rc-category" list="rc-cats" maxlength="60" value="${escapeHtml(p.category || "")}"><datalist id="rc-cats">${categoryOptionsHtml()}</datalist>`)}
         ${field(`<label for="rc-assignee">Zuständig</label>`, `<select id="rc-assignee">${userOptionsHtml(p.assignee || "")}</select>`)}
       </div>
       ${tagsCache.length ? `<fieldset class="field-group"><legend>Tags</legend><div class="chips">${tagsCache.map((x) => `<label class="check-line"><input type="checkbox" class="rc-tag" value="${x.id}" ${(p.tagIds || []).includes(x.id) ? "checked" : ""}> ${escapeHtml(x.name)}</label>`).join("")}</div></fieldset>` : ""}
@@ -5848,7 +5873,7 @@ async function openAutomationDialog(existing) {
       <fieldset class="field-group">
         <legend>Bedingungen (keine Bedingung = gilt für jedes Ticket)</legend>
         <p class="hint">In einer Gruppe müssen alle Bedingungen zutreffen (UND). Es genügt, wenn eine der Gruppen zutrifft (ODER).</p>
-        <datalist id="au-cats">${meta.categories.map((x) => `<option value="${escapeHtml(x)}"></option>`).join("")}</datalist>
+        <datalist id="au-cats">${categoryOptionsHtml()}</datalist>
         <div id="au-groups" class="stack"></div>
         <div class="toolbar"><button type="button" class="btn btn-ghost btn-sm" id="au-group-add">${PLUS_ICON} Weitere Gruppe (ODER)</button></div>
       </fieldset>

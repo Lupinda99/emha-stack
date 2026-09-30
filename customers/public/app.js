@@ -14,7 +14,7 @@ let tagsCache = [];
 // (Katalog, gepflegt in settings -> Werkzeuge); die Werte je Kunde stehen in c.customFields.
 let customFieldDefs = [];
 const FIELD_TYPE_LABELS = { text: "Text", multiline: "Mehrzeilig", number: "Zahl", date: "Datum", bool: "Ja/Nein", select: "Auswahl mit Werten", link: "Link" };
-const { KPI_TILES, buildKpis, activityItems, cockpitRow, riskItems } = window.customersKpi;
+const { KPI_TILES, buildKpis, activityItems, cockpitRow, riskItems, withoutRmmItems } = window.customersKpi;
 
 // textContent/innerHTML escaped nur & < > — Anführungszeichen bleiben stehen. Die Formularfelder
 // setzen Fremddaten aber in value="…", wo ein " aus dem Attribut ausbräche; deshalb hier beide.
@@ -677,8 +677,10 @@ function customerModuleLinks(centralId) {
   return [
     { label: "IT-Dokumentation", href: at("doku", "/#/it-doku") },
     { label: "Tickets dieses Kunden", href: at("tickets", "/#/tickets") },
-    { label: "Neues Ticket", href: at("tickets", "/#/new") },
-  ];
+    // Nur mit dem Recht „Tickets anlegen“ (Regressionslauf 2026-09-30, F3): `#/new` öffnet in tickets
+    // direkt den Anlegedialog, ohne das Recht bliebe nur die Liste.
+    can("tickets.anlegen") ? { label: "Neues Ticket", href: at("tickets", "/#/new") } : null,
+  ].filter(Boolean);
 }
 if (window.stackRowMenu) {
   window.stackRowMenu.define("customer", (row) => customerModuleLinks(row.dataset.id));
@@ -1083,9 +1085,11 @@ async function loadCockpit(id) {
   }
   if (!document.getElementById("cockpit-body")) return;
   // Werkzeug-Kacheln ohne die Tätigkeiten — die stehen in der eigenen Karte „Letzte Tätigkeiten".
-  const apps = data.apps.map((a) => ({ ...a, items: (a.items || []).filter((i) => i.kind !== "activity") }));
-  renderKpis(buildKpis(data.apps, { centralId: id, appUrl }));
-  renderActivities(activityItems(data.apps));
+  // Ohne Recht „RMM ansehen“ führt „Offene Alarme“ in doku nur zu „Kein Zugriff“ (F2): Kachel weglassen.
+  const visible = can("rmm.view") ? data.apps : withoutRmmItems(data.apps);
+  const apps = visible.map((a) => ({ ...a, items: (a.items || []).filter((i) => i.kind !== "activity") }));
+  renderKpis(buildKpis(visible, { centralId: id, appUrl }));
+  renderActivities(activityItems(visible));
   const reachable = apps.filter((a) => a.ok).length;
   if (note) note.textContent = `${reachable} von ${apps.length} Werkzeugen erreichbar · Stand ${fmtDate(data.checkedAt)}`;
   if (overviewNote) overviewNote.textContent = `Stand ${fmtDate(data.checkedAt)}`;

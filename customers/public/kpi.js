@@ -229,7 +229,17 @@
     return out.sort((x, y) => (x.severity === y.severity ? 0 : x.severity === "critical" ? -1 : 1));
   }
 
-  const api = { KPI_TILES, buildKpis, activityItems, cockpitRow, metaText, riskItems };
+  // Nutzer ohne Recht „RMM ansehen“ (rmm.view): die Alarm-Zeile der Doku-Kachel („Offene Alarme“,
+  // Link nach doku #/alarme) endet dort in „Kein Zugriff“ — sie fällt aus der Antwort heraus.
+  function withoutRmmItems(apps) {
+    return (Array.isArray(apps) ? apps : []).map((a) => (
+      a && a.slug === "doku" && Array.isArray(a.items)
+        ? { ...a, items: a.items.filter((i) => !(i.kind === "alarm" && /offene alarme/i.test(i.label || ""))) }
+        : a
+    ));
+  }
+
+  const api = { KPI_TILES, buildKpis, activityItems, cockpitRow, metaText, riskItems, withoutRmmItems };
   root.customersKpi = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

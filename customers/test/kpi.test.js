@@ -130,3 +130,27 @@ test("Cockpit-Kappung: Tätigkeiten verdrängen keine Kachelzeilen", () => {
   assert.ok(out.filter((i) => i.kind === "activity").length <= MAX_ACTIVITIES);
   assert.equal(out.find((i) => i.kind === "activity").label, "Tätigkeit 0");
 });
+
+// Regressionslauf 2026-09-30 (F2/F3): ohne RMM-Recht fehlt die Alarm-Zeile, „Neues Ticket“ braucht tickets.anlegen.
+test("withoutRmmItems entfernt nur die Alarm-Zeile der Doku-Kachel", () => {
+  const { withoutRmmItems } = require("../public/kpi");
+  const apps = [
+    { slug: "doku", ok: true, items: [
+      { kind: "count", label: "Geräte", value: 3 },
+      { kind: "alarm", label: "Offene Alarme", value: 2, url: "https://doku.example/#/alarme" },
+    ] },
+    { slug: "status", ok: true, items: [{ kind: "alarm", label: "Offene Alarme", value: 1 }] },
+  ];
+  const out = withoutRmmItems(apps);
+  assert.deepEqual(out[0].items.map((i) => i.label), ["Geräte"]);
+  assert.equal(out[1].items.length, 1, "andere Module bleiben unberührt");
+  assert.equal(apps[0].items.length, 2, "Eingabe wird nicht verändert");
+  assert.deepEqual(withoutRmmItems(null), []);
+});
+
+test("Kundenakte: Alarm-Zeile nur mit rmm.view, Neues Ticket nur mit tickets.anlegen", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(src, /can\("rmm\.view"\) \? data\.apps : withoutRmmItems\(data\.apps\)/);
+  assert.match(src, /can\("tickets\.anlegen"\) \? \{ label: "Neues Ticket", href: at\("tickets", "\/#\/new"\) \} : null/);
+  assert.match(src, /customerModuleLinks[\s\S]{0,900}\]\.filter\(Boolean\)/);
+});
