@@ -5,7 +5,11 @@
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const express = require("express");
+// express liegt nur im Image (npm ci), nicht im nackten node-Image des CI-Schritts „doku: node --test".
+// Die Routentests laufen deshalb zusätzlich im stack-doku-Schritt (scripts/ci.sh); hier ohne express nur die reinen Funktionen.
+let express = null;
+try { express = require("express"); } catch { /* ohne node_modules */ }
+const SKIP_ROUTES = express ? false : "express fehlt (nacktes node-Image) — läuft im stack-doku-Schritt";
 
 const calls = [];
 // Antworten nach Stichwort im SQL; alles andere leer.
@@ -24,6 +28,7 @@ function pool() {
 let server, base;
 
 before(async () => {
+  if (!express) return;
   const app = express();
   const requirePermission = (req, res, name) => {
     const have = String(req.get("x-perms") ?? "rmm.view,rmm.software.read").split(",");
@@ -36,7 +41,7 @@ before(async () => {
   await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
-after(async () => { await new Promise((r) => server.close(r)); });
+after(async () => { if (server) await new Promise((r) => server.close(r)); });
 
 async function get(path, headers = {}) {
   const r = await fetch(base + path, { headers });
@@ -45,13 +50,13 @@ async function get(path, headers = {}) {
 
 const ROUTES = ["/api/rmm/patching", "/api/rmm/software", "/api/rmm/activity", "/api/rmm/actions-summary"];
 
-test("ohne rmm.view: 403 auf allen vier Routen, ohne Abfrage", async () => {
+test("ohne rmm.view: 403 auf allen vier Routen, ohne Abfrage", { skip: SKIP_ROUTES }, async () => {
   calls.length = 0;
   for (const p of ROUTES) assert.equal((await get(p, { "x-perms": "doku.write" })).status, 403, p);
   assert.equal(calls.length, 0);
 });
 
-test("ungültige Parameter: 400 mit deutscher Meldung, ohne Abfrage", async () => {
+test("ungültige Parameter: 400 mit deutscher Meldung, ohne Abfrage", { skip: SKIP_ROUTES }, async () => {
   calls.length = 0;
   const bad = [
     "/api/rmm/patching?limit=201", "/api/rmm/patching?limit=abc", "/api/rmm/patching?offset=-1", "/api/rmm/patching?status=x",
@@ -67,7 +72,7 @@ test("ungültige Parameter: 400 mit deutscher Meldung, ohne Abfrage", async () =
   assert.equal(calls.length, 0, "abgelehnt, bevor die Datenbank etwas sieht");
 });
 
-test("unbekanntes Gerät (oder eines anderen Kunden): 404", async () => {
+test("unbekanntes Gerät (oder eines anderen Kunden): 404", { skip: SKIP_ROUTES }, async () => {
   for (const p of ROUTES) {
     const r = await get(`${p}?customerId=7&device=99`);
     assert.equal(r.status, 404, p);
@@ -77,7 +82,7 @@ test("unbekanntes Gerät (oder eines anderen Kunden): 404", async () => {
   assert.equal(r.status, 404, "Gerät gehört einem anderen Kunden");
 });
 
-test("Antworten: Form auch ohne Daten, nie im Zwischenspeicher", async () => {
+test("Antworten: Form auch ohne Daten, nie im Zwischenspeicher", { skip: SKIP_ROUTES }, async () => {
   const p = await get("/api/rmm/patching");
   assert.equal(p.status, 200);
   assert.deepEqual(p.body, { total: 0, counts: { pending: 0, installed: 0, failed: 0, rejected: 0, open: 0 }, categories: [], installedWindowDays: 90, rows: [] });
@@ -95,7 +100,7 @@ test("Antworten: Form auch ohne Daten, nie im Zwischenspeicher", async () => {
     [14, 6, 9, 3, 4, 30]);
 });
 
-test("Verlaufsrecht: changes wird verweigert, in „all“ weggelassen", async () => {
+test("Verlaufsrecht: changes wird verweigert, in „all“ weggelassen", { skip: SKIP_ROUTES }, async () => {
   const off = { "x-history": "0" };
   const denied = await get("/api/rmm/activity?kind=changes", off);
   assert.equal(denied.status, 403);
@@ -108,7 +113,7 @@ test("Verlaufsrecht: changes wird verweigert, in „all“ weggelassen", async (
   assert.ok(calls.some((c) => /FROM audit_log/.test(c.sql)));
 });
 
-test("Seitengröße und Versatz landen als Parameter in der Abfrage", async () => {
+test("Seitengröße und Versatz landen als Parameter in der Abfrage", { skip: SKIP_ROUTES }, async () => {
   calls.length = 0;
   await get("/api/rmm/patching?status=all&limit=30&offset=60");
   // Ohne Daten läuft nur die Zählung; die Seitenabfrage folgt erst mit Treffern (siehe Daten-Test).
@@ -120,7 +125,7 @@ test("Seitengröße und Versatz landen als Parameter in der Abfrage", async () =
   assert.match(c.sql, /LIMIT \$\d+::int OFFSET \$\d+::int/);
 });
 
-test("Rechte wie heute: Softwarebestand nur mit rmm.software.read, alles andere mit rmm.view", async () => {
+test("Rechte wie heute: Softwarebestand nur mit rmm.software.read, alles andere mit rmm.view", { skip: SKIP_ROUTES }, async () => {
   const { RIGHTS } = require("./rmm-overview-routes");
   assert.deepEqual(RIGHTS, { patching: "rmm.view", software: "rmm.software.read", activity: "rmm.view", summary: "rmm.view" });
   calls.length = 0;
@@ -131,7 +136,7 @@ test("Rechte wie heute: Softwarebestand nur mit rmm.software.read, alles andere 
   assert.equal((await get("/api/rmm/software", { "x-perms": "rmm.view,rmm.software.read" })).status, 200);
 });
 
-test("Rechte lassen sich je Route ändern (Option rights), ohne die übrigen zu berühren", async () => {
+test("Rechte lassen sich je Route ändern (Option rights), ohne die übrigen zu berühren", { skip: SKIP_ROUTES }, async () => {
   const app = express();
   const requirePermission = (req, res, name) => {
     if (String(req.get("x-perms") ?? "").split(",").includes(name)) return true;

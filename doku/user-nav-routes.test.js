@@ -5,7 +5,11 @@
 "use strict";
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const express = require("express");
+// express liegt nur im Image (npm ci), nicht im nackten node-Image des CI-Schritts „doku: node --test".
+// Die Routentests laufen deshalb zusätzlich im stack-doku-Schritt (scripts/ci.sh); hier ohne express nur die reinen Funktionen.
+let express = null;
+try { express = require("express"); } catch { /* ohne node_modules */ }
+const SKIP_ROUTES = express ? false : "express fehlt (nacktes node-Image) — läuft im stack-doku-Schritt";
 const nav = require("./user-nav-routes");
 
 // --- reine Funktionen ---------------------------------------------------------------------------
@@ -161,6 +165,7 @@ function memoryStore() {
 
 let server, base, store, rmmAllowed = true;
 before(async () => {
+  if (!express) return;
   store = memoryStore();
   const app = express();
   app.use(express.json());
@@ -178,7 +183,7 @@ before(async () => {
   await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
-after(async () => { await new Promise((r) => server.close(r)); });
+after(async () => { if (server) await new Promise((r) => server.close(r)); });
 
 async function call(user, method, url, body) {
   const headers = { "content-type": "application/json" };
@@ -188,14 +193,14 @@ async function call(user, method, url, body) {
 }
 const labels = (r) => r.body.items.map((i) => `${i.kind}:${i.ref}=${i.label}`);
 
-test("ohne Benutzerkopf: 401 auf jeder Route", async () => {
+test("ohne Benutzerkopf: 401 auf jeder Route", { skip: SKIP_ROUTES }, async () => {
   for (const [m, u, b] of [["GET", "/api/me/favorites"], ["POST", "/api/me/favorites", { kind: "customer", ref: "1" }], ["DELETE", "/api/me/favorites/customer/1"],
     ["GET", "/api/me/recent"], ["POST", "/api/me/recent", { kind: "customer", ref: "1" }], ["GET", "/api/me/prefs/work-side-collapsed"], ["PUT", "/api/me/prefs/work-side-collapsed", { value: true }]]) {
     assert.equal((await call(null, m, u, b)).status, 401, `${m} ${u}`);
   }
 });
 
-test("Favoriten: setzen, doppelt setzen, lesen mit Namen und Adresse, entfernen (idempotent)", async () => {
+test("Favoriten: setzen, doppelt setzen, lesen mit Namen und Adresse, entfernen (idempotent)", { skip: SKIP_ROUTES }, async () => {
   assert.deepEqual((await call("anna@example.com", "GET", "/api/me/favorites")).body, { items: [] });
   let r = await call("anna@example.com", "POST", "/api/me/favorites", { kind: "device", ref: "1:10" });
   assert.equal(r.status, 200);
@@ -216,7 +221,7 @@ test("Favoriten: setzen, doppelt setzen, lesen mit Namen und Adresse, entfernen 
   await call("anna@example.com", "DELETE", "/api/me/favorites/customer/2");
 });
 
-test("Favoriten: Ablehnung vor dem Speichern (400), unbekanntes Ziel (404), Papierkorb (404)", async () => {
+test("Favoriten: Ablehnung vor dem Speichern (400), unbekanntes Ziel (404), Papierkorb (404)", { skip: SKIP_ROUTES }, async () => {
   const before = store.favs.length;
   for (const body of [{}, { kind: "folder", ref: "1" }, { kind: "customer" }, { kind: "customer", ref: "x" }, { kind: "device", ref: "1" }, { kind: "device", ref: "1:x9" }]) {
     assert.equal((await call("anna@example.com", "POST", "/api/me/favorites", body)).status, 400, JSON.stringify(body));
@@ -229,7 +234,7 @@ test("Favoriten: Ablehnung vor dem Speichern (400), unbekanntes Ziel (404), Papi
   assert.equal(store.favs.length, before, "nichts gespeichert");
 });
 
-test("Favoriten: Agent ohne Gerät (agent-<id> und Kurzform a<id>), Schrankgerät; gesperrte und verknüpfte Agenten fehlen", async () => {
+test("Favoriten: Agent ohne Gerät (agent-<id> und Kurzform a<id>), Schrankgerät; gesperrte und verknüpfte Agenten fehlen", { skip: SKIP_ROUTES }, async () => {
   const u = "bert@example.com";
   assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:agent-5" })).status, 200);
   assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:r20" })).status, 200);
@@ -247,7 +252,7 @@ test("Favoriten: Agent ohne Gerät (agent-<id> und Kurzform a<id>), Schrankgerä
   assert.equal((await call(u, "GET", "/api/me/favorites")).body.items.length, 2); // Zeile blieb erhalten
 });
 
-test("Favoriten: Papierkorb blendet aus, Wiederherstellung bringt zurück; höchstens 100", async () => {
+test("Favoriten: Papierkorb blendet aus, Wiederherstellung bringt zurück; höchstens 100", { skip: SKIP_ROUTES }, async () => {
   const u = "clara@example.com";
   await call(u, "POST", "/api/me/favorites", { kind: "customer", ref: "1" });
   store.data.trashed.add(1);
@@ -263,7 +268,7 @@ test("Favoriten: Papierkorb blendet aus, Wiederherstellung bringt zurück; höch
   assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "customer", ref: "1" })).status, 200);
 });
 
-test("Benutzertrennung: niemand sieht oder ändert Einträge anderer", async () => {
+test("Benutzertrennung: niemand sieht oder ändert Einträge anderer", { skip: SKIP_ROUTES }, async () => {
   const a = "dora@example.com", b = "emil@example.com";
   await call(a, "POST", "/api/me/favorites", { kind: "customer", ref: "1" });
   await call(a, "POST", "/api/me/recent", { kind: "customer", ref: "1" });
@@ -280,7 +285,7 @@ test("Benutzertrennung: niemand sieht oder ändert Einträge anderer", async () 
   assert.equal((await call(b, "GET", "/api/me/favorites")).body.items.length, 1);
 });
 
-test("Verlauf: Besuch melden, neueste zuerst, höchstens 10, Unbekanntes ist kein Fehler", async () => {
+test("Verlauf: Besuch melden, neueste zuerst, höchstens 10, Unbekanntes ist kein Fehler", { skip: SKIP_ROUTES }, async () => {
   const u = "fritz@example.com";
   let r = await call(u, "POST", "/api/me/recent", { kind: "customer", ref: "1" });
   assert.equal(r.status, 200);
@@ -306,7 +311,7 @@ test("Verlauf: Besuch melden, neueste zuerst, höchstens 10, Unbekanntes ist kei
   assert.equal(store.recent.filter((x) => x.u === many).length, nav.RECENT_MAX);
 });
 
-test("Einstellungen: leer ist null, speichern, lesen, ungültig und unbekannt", async () => {
+test("Einstellungen: leer ist null, speichern, lesen, ungültig und unbekannt", { skip: SKIP_ROUTES }, async () => {
   const u = "hanna@example.com";
   assert.deepEqual((await call(u, "GET", "/api/me/prefs/work-side-collapsed")).body, { key: "work-side-collapsed", value: null });
   let r = await call(u, "PUT", "/api/me/prefs/work-side-collapsed", { value: { collapsed: true, groups: { rec: false } } });
