@@ -26,6 +26,8 @@ const EVENTS = {
   // „Beobachtetes Ticket geändert" verschwinden.
   appointmentChanged: "tickets.appointment_changed",
   automationMatched: "tickets.automation_matched",
+  // Welle 4: Webhook nach Dauerfehlern abgeschaltet (lib/webhooks.js → server.js notifyOwner).
+  webhookDisabled: "tickets.webhook_disabled",
 };
 const TEXT_MAX = 300;
 const LIST_LIMIT = 50;

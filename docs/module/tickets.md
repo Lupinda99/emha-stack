@@ -1315,6 +1315,80 @@ Karte „Telefonate“, Zeile „Telefon“ des Ansprechpartners als `tel:`-Link
 (3CX-Test-Knopf verwenden). Ein per Popup angelegtes Ticket bekommt den Ansprechpartner nicht automatisch (der Dialog kennt nur
 Melder-Name und -E-Mail). Rate-Limits sind prozesslokal. Kein Chat-Journal (`ReportChat`), keine Freitextsuche aus 3CX.
 
+### Öffentliche REST-API v1 und Webhooks (Welle 4, 2026-09-30, Migration 44)
+
+Für Integrationen (n8n, eigene Skripte). Code: `lib/api-keys.js` (Schlüssel, Bereiche, IP-Freigaben,
+Rate-Limit, Besitzerprüfung, Audit, Idempotenz), `lib/public-api.js` (Routen `/api/public/v1/*`),
+`lib/api-dto.js` (öffentliche Datenform), `lib/webhooks.js` (Ereignisse, Zustellung, Signatur),
+`lib/api-admin.js` (Verwaltung), `lib/api-db.js` (Migration 44), `lib/public-api-openapi.json`
+(OpenAPI 3.1, ausgeliefert unter `GET /api/public/v1/openapi.json` ohne Schlüssel),
+`public/api-webhooks.js` (Seite **API & Webhooks**, Mehr-Menü → Einstellungen, Recht
+`einstellungen.verwalten`). Handbuch: `know/handbuch/api-und-webhooks.md` (mit curl-Beispielen).
+Tests: `test/api-keys.test.js`, `test/public-api.test.js`, `test/webhooks.test.js`.
+
+**Schlüssel.** Format `sdk_<Kennung 12 hex>_<Geheimnis>`; gespeichert nur SHA-256-Hash, Suche über
+die Kennung, Vergleich zeitkonstant. Klartext genau einmal (Dialog maskiert, Auge, Kopieren).
+Name, Bereiche, optional Ablaufdatum (höchstens drei Jahre) und IP-Freigaben (IPv4/IPv6, CIDR,
+höchstens 20). Widerrufen statt löschen (Audit bleibt lesbar). **Besitzer = wer anlegt**, es gibt
+kein Feld dafür (sonst Rechteausweitung über einen Kollegen). Ein Schlüssel darf nur, was seine
+Bereiche UND die Rollenrechte des Besitzers erlauben (`lib/stack-perms.js`, fail-closed; die
+Admin-Gruppe gilt für Schlüssel nicht). Besitzer in Authentik deaktiviert oder gelöscht → 403
+`owner_inactive` (Prüfung über settings `GET /api/internal/user-security`, 60 s Cache, settings
+weg → 503 `owner_unknown`).
+
+| Bereich | Endpunkte | zusätzlich nötiges Recht des Besitzers |
+|---|---|---|
+| `tickets:read` | `GET /tickets`, `GET /tickets/:id`, `GET /tickets/:id/comments` | Sichtbarkeit wie in der Oberfläche (`tickets.alle-sehen` / eigene / Pool) |
+| `tickets:write` | `POST /tickets`, `POST /tickets/:id/status` | `tickets.anlegen` bzw. `tickets.bearbeiten` |
+| `comments:write` | `POST /tickets/:id/comments` (Vorgabe intern) | `tickets.kommentieren` |
+| `time:write` | `POST /tickets/:id/time` (Autor immer der Besitzer) | `zeiten.erfassen` |
+| `customers:read` | `GET /customers`, `GET /customers/:id` | – (offene Tickets nur sichtbare gezählt) |
+| `devices:read` | `GET /customers/:id/devices` (doku, Name/Art/Standort/Link) | – |
+| `devices:details` | dazu `serial`, `ip` | – |
+
+Schreibende Aufrufe laufen über die Routen der Oberfläche **als Besitzer** (Aufruf der eigenen
+App auf 127.0.0.1 mit `INTERNAL_SECRET` und `X-Authentik-Username` des Besitzers, ohne Gruppen):
+dieselbe Validierung, Rechte-Tabelle (`lib/permissions.js`), Sichtbarkeit und dieselben Folgen
+(SLA, Benachrichtigungen, Regeln, Eingangsbestätigung). Lesend direkt aus der Datenbank.
+Geräte über doku `GET /api/internal/customers/:centralId/devices` (bestehender Weg,
+`CUSTOMERS_INTERNAL_SECRET`), Positivliste der Felder — keine Zugangsdaten; doku unverändert.
+
+**Einheitlich:** Fehler `{ "error": { "code", "message", …} }` (`unauthorized`, `insufficient_scope`,
+`forbidden`, `ip_not_allowed`, `owner_inactive`, `not_found`, `validation_error`, `invalid_cursor`,
+`invalid_json`, `conflict`, `idempotency_mismatch`, `idempotency_in_progress`, `rate_limited`,
+`permissions_unavailable`, `owner_unknown`, `upstream_unavailable`, `internal_error`). Listen mit
+`data` + `nextCursor` (Keyset; `order=newest` nach ID absteigend, `order=updated` nach Änderung
+aufsteigend für `updatedSince`-Abgleich). Rate-Limit je Schlüssel `API_RATE_MAX` (120/min),
+`X-RateLimit-*`, 429 mit `Retry-After`; Fehlanmeldungen je IP `API_FAIL_MAX` (20/min).
+`Idempotency-Key` für POST (24 h; gleiche Anfrage → gespeicherte Antwort mit
+`Idempotent-Replayed: true`, andere Anfrage → 422; 5xx/429 werden nicht gemerkt). Audit-Log
+`api_audit` je Aufruf: Schlüssel, Methode, Routenmuster (`/tickets/:id`), Status, Fehlercode, IP,
+Dauer — keine Nutzdaten, keine Query; 90 Tage. Schlüssel nie in der Query; Caddy löscht
+`Authorization` aus dem Zugriffsprotokoll (Snippet `accesslog`).
+
+**Webhooks.** Ziel nur `https://`, ohne Zugangsdaten/Anker, keine internen Namen (`*.local`,
+`*.internal`, Namen ohne Punkt …) und keine internen Adressen; beim Speichern und vor jedem Versuch
+DNS-Auflösung mit `lib/ssrf-guard.js`, verbunden wird mit genau dieser Adresse (DNS-Pinning über
+`lookup`, TLS prüft den Hostnamen), Weiterleitungen werden nicht verfolgt. Ereignisse
+`ticket.created`, `ticket.updated` (je Takt und Ticket zusammengefasst, `changes` = Arten aus dem
+Verlauf), `ticket.status_changed` (`change.from/to`), `ticket.commented` (interne Notizen nur mit
+Schalter), `alert.created` (neue Zeile in `ticket_alerts`). Ein Takt alle 5 s (`start()`) liest
+`ticket_events`/`ticket_comments`/`ticket_alerts` ab `webhook_cursor` — erfasst damit jeden
+Änderungsweg (Oberfläche, API, Mail, Portal, Regeln, 3CX). Nur Tickets, die der **Besitzer** des
+Webhooks sehen darf; settings nicht erreichbar → Takt wartet, ohne den Stand zu verschieben;
+Besitzer deaktiviert → Webhook aus. Inhalt `{ id, event, createdAt, data: { ticket, … } }`,
+Kopfzeilen `X-Webhook-Id`, `X-Webhook-Event`, `X-Webhook-Timestamp`,
+`X-Webhook-Signature: sha256=HMAC(Geheimnis, "<ts>.<Rumpf>")`. Geheimnis `whsec_…` einmal
+angezeigt, verschlüsselt gespeichert (AES-256-GCM, Schlüssel nur aus `TICKETS_WEBHOOK_KEY` in der
+`.env` — bewusst kein Ersatz im Datenverzeichnis, der läge im selben Backup; ohne Schlüssel 503
+beim Anlegen/Erneuern und Hinweis auf der Seite, vorhandene Webhooks stellen nichts zu).
+Wiederholung nach 1 min, 5 min, 30 min, 2 h, 6 h, 12 h (7 Versuche), danach „gescheitert“;
+ausstehend älter als 48 h verfällt. **3 endgültig gescheiterte Zustellungen in Folge → Webhook
+aus** + Glocke und Mail an den Besitzer (settings-Ereignis `tickets.webhook_disabled`,
+`settings/lib/events.js`). „Test senden“ (Ereignis `ping`, einmal, zählt
+nicht zur Serie), Zustell-Log (50, „Erneut senden“ für gescheiterte), Geheimnis erneuern.
+Zustellungen werden 30 Tage aufbewahrt.
+
 ### Verwaltungsseiten im Mehr-Menü
 Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht direkt im Mehr-Menü, Recht
 `stammdaten.verwalten`/`wartungsplaene.verwalten`/`automatisierungen.verwalten`/
@@ -1406,6 +1480,8 @@ Alle ohne Anmeldung erreichbar, alle rate-limitiert (in-memory, je IP):
 | `GET /status.css`, `GET /status.js` | – | Assets der Statusseite |
 | `GET /api/public/ticket/<token>` | 60/min | Nur dieses eine Ticket: Nummer, Titel, Status **als Wort**, Zeiten, eigene Meldung, **öffentliche** Kommentare, `BRAND_NAME`. Keine internen Notizen, keine Zeiteinträge, keine Anhänge, keine Benutzernamen |
 | `POST /api/public/ticket/<token>` | 10/min | Antwort des Melders als öffentlicher Kommentar; öffnet ein gelöstes Ticket wieder. Honeypot gefüllt → 200 ohne Kommentar |
+| `GET /api/public/v1/openapi.json` | – | Beschreibung der REST-API (keine Daten) |
+| `/api/public/v1/*` | 120/min je Schlüssel, 20 Fehlanmeldungen/min je IP | Nur mit API-Schlüssel (Bearer); Umfang = Bereiche ∩ Rollenrechte des Besitzers, siehe „Öffentliche REST-API v1“ |
 
 Token-Vergleich per Datenbank-Lookup (`form_token = ? AND form_enabled = 1` bzw.
 `public_token = ?`), keine Enumeration, keine Nutzerdaten in Fehlermeldungen. Gehört der Kunde in
@@ -1514,6 +1590,9 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
 | `TICKETS_MAILBOX_KEY` | optional | Schlüssel für die Passwörter der Postfächer in der Verwaltung (Pflicht zum Speichern von Passwörtern, kein Ersatzschlüssel; Wechsel = Passwörter neu eingeben) |
 | `TICKETS_IMAP_SECURE` | optional | `1`/`true` = TLS, `0` = STARTTLS; ohne Angabe gilt TLS bei Port 993 |
 | `TICKETS_IMAP_FOLDER` | optional (Standard `INBOX`) | Ordner, aus dem gelesen wird |
+| `API_RATE_MAX` | optional (Standard 120) | Aufrufe je Minute und API-Schlüssel |
+| `API_FAIL_MAX` | optional (Standard 20) | Fehlanmeldungen je Minute und IP an der REST-API, danach 429 |
+| `TICKETS_WEBHOOK_KEY` | optional | Schlüssel für die Signatur-Geheimnisse der Webhooks (Pflicht für Webhooks, kein Ersatzschlüssel; ohne ihn lassen sich keine anlegen). Wechsel = Geheimnisse je Webhook erneuern |
 | `PORT` | nur lokal | Abweichender Port für die lokale Prüfung (im Stack immer 3000) |
 
 ### E-Mail-Konto einrichten
@@ -1589,6 +1668,10 @@ Die Demo-Tickets der Musterbau GmbH (Demo-Kunde mit Kundenportal) gibt der Seed 
 Portal frei (`portal_visible = 1`), weil der Portal-Stichtag erst beim Seed-Lauf entsteht und damit
 nach den „älteren“ Demo-Tickets liegt; verborgene Tickets und fremde Tickets desselben Kunden
 bleiben unangetastet.
+
+API & Webhooks (Welle 4): ein Demo-Schlüssel „Demo: n8n Ticket-Import“ ohne gültigen Klartext
+(Hash aus Zufallsbytes, läuft nach einem Jahr ab) und ein ausgeschalteter Demo-Webhook „Demo: neue
+Tickets an n8n“ auf `https://example.invalid/…` mit Platzhalter-Geheimnis. Idempotent über Name + `demo`.
 
 ## Grenzen / nicht enthalten
 

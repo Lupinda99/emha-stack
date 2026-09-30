@@ -577,6 +577,7 @@ const PAGES = {
   stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
   monatsbericht: { title: "Monatsberichte", group: "Auswertung", perm: "abrechnung.sehen" },
   telefonie: { title: "Telefonie (3CX)", group: "Einstellungen", perm: "einstellungen.verwalten" },
+  api: { title: "API & Webhooks", group: "Einstellungen", perm: "einstellungen.verwalten" },
   admin: { title: "Einstellungen", group: "Einstellungen", perm: "einstellungen.verwalten" },
 };
 const PAGE_ALIASES = { verwaltung: "report" };
@@ -698,6 +699,7 @@ function moduleMenuItemsHtml() {
     ["Einstellungen", [
       allowed("admin") ? link("#/admin", "Einstellungen") : "",
       allowed("telefonie") ? link("#/telefonie", "Telefonie (3CX)", "Anrufer erkennen, Anrufe protokollieren") : "",
+      allowed("api") ? link("#/api", "API & Webhooks", "Schnittstelle für n8n und eigene Skripte") : "",
       trashUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(trashUrl)}">Papierkorb<span class="menu-hint">im Kundenstamm</span></a>` : "",
     ]],
   ];
@@ -923,6 +925,9 @@ async function renderPage(tab, query) {
   } else if (tab === "telefonie") {
     setPageHeader(tab, { primary: { id: "hdr-new-3cx", label: "3CX-Anlage anlegen", icon: PLUS_ICON } });
     await renderTelefonie(); // threecx.js
+  } else if (tab === "api") {
+    setPageHeader(tab, { primary: { id: "hdr-new-api-key", label: "API-Schlüssel anlegen", icon: PLUS_ICON } });
+    await renderApiPage(); // api-webhooks.js
   } else if (tab === "textvorlagen") {
     // Für alle Nutzer (Rechte siehe lib/text-templates.js), deshalb nicht auf der Admin-Seite.
     setPageHeader(tab, { primary: { id: "hdr-new-text-tpl", label: "Vorlage anlegen", icon: PLUS_ICON } });

@@ -892,6 +892,9 @@ services:
       # Schluessel fuer die Zugangsdaten der Eingangs-Postfaecher (tickets/lib/mailbox-secrets.js). Ohne
       # ihn lassen sich in der Verwaltung keine Postfach-Passwoerter speichern (kein Ersatzschluessel).
       TICKETS_MAILBOX_KEY: ${TICKETS_MAILBOX_KEY:-}
+      # Schluessel fuer die Signatur-Geheimnisse der Webhooks (tickets/lib/webhooks.js, Welle 4). Ohne
+      # ihn lassen sich keine Webhooks anlegen (kein Ersatzschluessel, nichts im Datenverzeichnis).
+      TICKETS_WEBHOOK_KEY: ${TICKETS_WEBHOOK_KEY:-}
       # Re-Audit R2 (R-S1): EIGENES Geheimnis fuer settings' POST /api/internal/billing/push|cancel
       # (Rechnungsentwurf bei lexoffice/sevDesk anlegen bzw. zuruecknehmen) -- kennen nur tickets und
       # settings, NICHT SETTINGS_INTERNAL_SECRET (das kennen neun Container). Leer = Uebertragen aus.
