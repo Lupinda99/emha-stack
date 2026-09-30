@@ -1287,6 +1287,11 @@ const MIGRATIONS = [
       require("./api-db").migrate45(db);
     },
   },
+  // 2026-09-30 (Tickets-Leiste, Paket R): Favoriten (Tickets mit Stern), „Zuletzt besucht“ und kleine
+  // Einstellungen je Benutzer für die Seitenleiste (lib/user-nav.js). Rein additiv, ohne Fremdschlüssel: ein
+  // Eintrag verweist per Text auf die Ticket-ID; die Routen lösen beim Lesen auf und lassen Gelöschtes, Papierkorb
+  // und Unsichtbares weg.
+  { version: 46, up: (db) => require("./user-nav").migrate46(db) },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

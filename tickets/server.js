@@ -89,6 +89,7 @@ const PORTAL_STATUS = require("./lib/customer-portal-status");
 const PORTAL_LINK = require("./lib/portal-link");
 const portalNotifyMail = require("./lib/portal-notify-mail");
 const VIEWS = require("./lib/saved-views");
+const USER_NAV = require("./lib/user-nav");
 const TXT = require("./lib/text-templates");
 const ALERTS = require("./lib/alerts");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
@@ -5306,6 +5307,8 @@ function createApp(options = {}) {
   PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin: (req, res, next) => next() /* Recht „Einsatzprotokolle löschen" prüft lib/permissions.js */, brandName: BRAND_NAME, todayIso, branding, drawLogos });
   // --- Gespeicherte Ansichten (je Benutzer) und Textvorlagen (für alle) ----------------------------
   VIEWS.registerSavedViewRoutes(app, { db, authUser });
+  // --- Favoriten (Tickets mit Stern), „Zuletzt besucht“ und Einstellungen der Seitenleiste (je Benutzer) ---
+  USER_NAV.register(app, { db, authUser, PERMISSIONS, VIS, ticketLabel });
   TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames });
   // --- Materialien -----------------------------------------------------------------------------
   // Vorschläge vor den ":id"-Routen registriert: bei gleichem Verb entschiede sonst die
@@ -5979,10 +5982,20 @@ function createApp(options = {}) {
     ).get(dayEnd, dayStart).n;
     // SLA verletzt zuerst, dann bald fällig — beide in einer Liste, die dringendsten oben.
     const slaAttention = [...slaViolated, ...slaSoon.sort((a, b) => (a.sla.remainingMs ?? 0) - (b.sla.remainingMs ?? 0))];
-    // Die Listen sind auf 50 Zeilen gekappt, die Zähler nicht — die Kacheln lesen die Zähler.
+    // Die Listen sind auf 50 Zeilen gekappt, die Zähler nicht — die Kacheln lesen die Zähler. Mit ?counts=1 (die
+    // Seitenleiste und die Statuszeile im Kopf) entfallen die Listen ganz: nur die Zahlen, eine kleine Antwort.
+    const lists = req.query.counts === "1" ? {} : {
+      slaViolated: slaViolated.slice(0, 50),
+      slaAttention: slaAttention.slice(0, 50),
+      mine: mine.slice(0, 50),
+      newUnassigned: newUnassigned.slice(0, 50),
+      overdue: overdue.slice(0, 50),
+    };
     res.json({
       byStatus,
       openTotal: open.length,
+      // „Alle Tickets“ in der Seitenleiste: Status neu/offen/wartet — dieselbe Menge wie die Liste mit Status „Aktiv“.
+      allActiveCount: open.length,
       unassignedCount: unassigned.length,
       newUnassignedCount: newUnassigned.length,
       slaViolatedCount: slaViolated.length,
@@ -5994,11 +6007,7 @@ function createApp(options = {}) {
       resolvedLast7,
       today,
       todayMinutes,
-      slaViolated: slaViolated.slice(0, 50),
-      slaAttention: slaAttention.slice(0, 50),
-      mine: mine.slice(0, 50),
-      newUnassigned: newUnassigned.slice(0, 50),
-      overdue: overdue.slice(0, 50),
+      ...lists,
     });
   });
 
