@@ -1,0 +1,161 @@
+---
+titel: API und Webhooks
+teil: verwaltung
+reihenfolge: 7
+zielgruppe: admin
+kurz: Den Service Desk mit n8n, eigenen Skripten und anderen Werkzeugen verbinden: API-Schlüssel mit Bereichen, REST-API v1 mit curl-Beispielen, Webhooks mit Signaturprüfung.
+---
+
+Über die **REST-API** lesen und schreiben Werkzeuge wie n8n oder eigene Skripte Tickets,
+Kommentare und Zeiten im [Service Desk](app:tickets) und lesen Kunden und Geräte. Über
+**Webhooks** meldet der Service Desk selbst, wenn etwas passiert — etwa jedes neue Ticket an einen
+n8n-Ablauf. Beides richtest du im Service Desk unter **Mehr → Einstellungen → API & Webhooks** ein
+(Recht „SLA, Signatur und automatische Monatsberichte einstellen“).
+
+# Das Wichtigste zur Sicherheit
+
+- **Ein Schlüssel handelt immer in deinem Namen.** Er darf nur, was du beim Anlegen als Bereich
+  ankreuzt **und** was du laut deiner Rolle darfst. Ändert sich deine Rolle, ändert sich der
+  Schlüssel mit. Die Admin-Gruppe gilt für Schlüssel nicht: auch als Administrator bekommt ein
+  Schlüssel höchstens die Rechte deiner Rolle (ohne Rolle: die Standardrechte).
+- **Wirst du deaktiviert, gilt dein Schlüssel nicht mehr** (und deine Webhooks schalten sich ab).
+- Der Schlüssel wird **nur einmal angezeigt** und nur als Prüfsumme gespeichert. Verloren?
+  Widerrufen und neu anlegen.
+- Setz ein **Ablaufdatum** und, wenn das Werkzeug eine feste Adresse hat, eine **IP-Freigabe**.
+- Jeder Aufruf steht im **Aufrufprotokoll** (Zeit, Endpunkt, Ergebnis, IP) — ohne Inhalte.
+
+# API-Schlüssel anlegen
+
+1. **API & Webhooks** öffnen, **API-Schlüssel anlegen**.
+2. Namen vergeben (z. B. „n8n Ticket-Import“), Bereiche ankreuzen, optional **Gültig bis** und
+   **IP-Freigaben** (eine Adresse oder ein Netz je Zeile, z. B. `203.0.113.0/24`).
+3. Den angezeigten Schlüssel mit dem Kopieren-Knopf übernehmen und im Werkzeug hinterlegen.
+
+| Bereich | erlaubt | braucht in deiner Rolle |
+|---|---|---|
+| Tickets lesen | Liste, einzelne Tickets, Kommentare | – (du siehst, was du auch in der Oberfläche siehst) |
+| Tickets anlegen und Status ändern | neues Ticket, Status | „Tickets anlegen“ bzw. „Tickets bearbeiten“ |
+| Kommentare schreiben | interne Notiz oder öffentlicher Kommentar | „Kommentare und Antworten schreiben“ |
+| Zeiten erfassen | Tätigkeit am Ticket (immer auf dich) | „Tätigkeiten und Zeiten erfassen“ |
+| Kunden lesen | Name, Kennung, offene Tickets | – |
+| Geräte lesen | Name, Art, Standort, Link aus der [Dokumentation](app:doku) | – |
+| Geräte: Seriennummer und IP-Adresse | zusätzlich Seriennummer und IP | – |
+
+Zugangsdaten und Passwörter gibt die API nie heraus.
+
+# Die API benutzen
+
+Die Adresse und die OpenAPI-Beschreibung stehen auf der Seite **API & Webhooks** zum Kopieren.
+n8n, Postman und viele andere Werkzeuge lesen die OpenAPI-Datei direkt ein. In den Beispielen
+steht `$API` für diese Adresse (sie endet auf `/api/public/v1`) und `$KEY` für deinen Schlüssel.
+Jeder Aufruf trägt den Schlüssel in der Kopfzeile:
+
+```
+curl -H "Authorization: Bearer $KEY" "$API/me"
+```
+
+**Offene Tickets eines Kunden:**
+
+```
+curl -H "Authorization: Bearer $KEY" \
+  "$API/tickets?customerId=12&status=neu,offen&limit=50"
+```
+
+Die Antwort hat `data` (die Tickets) und `nextCursor`. Ist `nextCursor` nicht leer, gibt es eine
+weitere Seite: denselben Aufruf mit `&cursor=<nextCursor>` wiederholen. Für einen regelmäßigen
+Abgleich `order=updated&updatedSince=2026-09-30T00:00:00Z` nutzen.
+
+**Ticket anlegen** (mit `Idempotency-Key`: wiederholt das Werkzeug die Anfrage nach einem
+Netzfehler, entsteht trotzdem nur ein Ticket):
+
+```
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: import-4711" \
+  -d '{"customerId":12,"title":"Drucker im 2. OG druckt nicht","priority":"hoch","reporterEmail":"it@kunde.example"}' \
+  "$API/tickets"
+```
+
+**Kommentar** (ohne Angabe eine interne Notiz; `"internal": false` macht ihn öffentlich,
+`"notifyReporter": true` schickt ihn zusätzlich an den Melder):
+
+```
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"body":"Backup-Job neu gestartet, läuft wieder."}' \
+  "$API/tickets/345/comments"
+```
+
+**Status ändern** (`neu`, `offen`, `wartet_kunde`, `geloest`, `geschlossen`):
+
+```
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"status":"geloest"}' "$API/tickets/345/status"
+```
+
+**Zeit erfassen:**
+
+```
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"minutes":30,"description":"Drucker neu eingerichtet","workedOn":"2026-09-30"}' \
+  "$API/tickets/345/time"
+```
+
+**Kunden und Geräte:** `GET /customers?q=Muster`, `GET /customers/12`, `GET /customers/12/devices`.
+
+## Fehler und Grenzen
+
+Fehler kommen immer gleich: `{"error": {"code": "…", "message": "…"}}`. Häufig:
+
+| Status | Code | Bedeutung |
+|---|---|---|
+| 401 | `unauthorized` | Schlüssel fehlt, falsch, abgelaufen oder widerrufen |
+| 403 | `insufficient_scope` | Dem Schlüssel fehlt der Bereich |
+| 403 | `forbidden` | Deiner Rolle fehlt das Recht (Feld `permission`) |
+| 403 | `ip_not_allowed` / `owner_inactive` | falsche IP-Adresse / Besitzer deaktiviert |
+| 404 | `not_found` | gibt es nicht oder du darfst es nicht sehen |
+| 400 | `validation_error` | Eingabe ungültig, `message` sagt, was |
+| 422 | `idempotency_mismatch` | Idempotency-Key schon für eine andere Anfrage benutzt |
+| 429 | `rate_limited` | zu viele Aufrufe; nach `Retry-After` Sekunden erneut |
+| 503 | `permissions_unavailable`, `owner_unknown` | Einstellungen gerade nicht erreichbar, gleich erneut |
+
+Standardgrenze: **120 Aufrufe je Minute und Schlüssel** (Kopfzeilen `X-RateLimit-Limit` und
+`X-RateLimit-Remaining`). Die API ist für Server gedacht; aus einer fremden Webseite im Browser
+heraus wird sie abgelehnt.
+
+# Webhooks
+
+1. **Webhook anlegen**: Name, Ziel-URL (nur `https://`), Ereignisse ankreuzen.
+2. Das **Signatur-Geheimnis** wird einmal angezeigt — beim Empfänger eintragen.
+3. **Test senden** (im Zeilenmenü) schickt ein Ereignis `ping`; das Ergebnis steht sofort da und
+   im **Zustell-Log**.
+
+Ereignisse: `ticket.created`, `ticket.updated`, `ticket.status_changed`, `ticket.commented`,
+`alert.created`. Gesendet werden nur Tickets, die **du** sehen darfst; interne Notizen nur, wenn
+der Schalter „Interne Notizen mitsenden“ an ist. Jede Zustellung ist ein POST mit JSON:
+
+```
+{"id":"…","event":"ticket.status_changed","createdAt":"2026-09-30T10:15:00.000Z",
+ "data":{"ticket":{"id":345,"label":"T-1042","status":"geloest", …},"change":{"from":"offen","to":"geloest"}}}
+```
+
+**Signatur prüfen:** `X-Webhook-Signature` ist `sha256=` plus HMAC-SHA256 über
+`<X-Webhook-Timestamp>.<Rumpf>` mit dem Signatur-Geheimnis. Beispiel in Node.js:
+
+```
+const expected = "sha256=" + crypto.createHmac("sha256", secret).update(`${req.headers["x-webhook-timestamp"]}.${rawBody}`).digest("hex");
+const ok = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers["x-webhook-signature"]));
+```
+
+Verwirf Zustellungen, deren Zeitstempel älter als fünf Minuten ist, und nutze `X-Webhook-Id`,
+um eine Wiederholung zu erkennen.
+
+**Wenn der Empfänger nicht antwortet:** Jede Zustellung wird bis zu siebenmal versucht (nach 1 min,
+5 min, 30 min, 2 h, 6 h und 12 h). Scheitern **drei Zustellungen in Folge** endgültig, schaltet sich
+der Webhook ab und du bekommst eine Meldung in der Glocke. Nach der Reparatur den Webhook
+bearbeiten und **Aktiv** wieder einschalten; gescheiterte Zustellungen lassen sich im Zustell-Log
+**erneut senden**. Adressen im internen Netz (Docker, private Netze, localhost) sind gesperrt.
+
+# Demo
+
+Die Demo-Daten enthalten einen Schlüssel „Demo: n8n Ticket-Import“ (ohne gültigen Klartext, er
+funktioniert nie) und einen ausgeschalteten Webhook „Demo: neue Tickets an n8n“ auf
+`example.invalid`. „Test senden“ scheitert dort absichtlich.

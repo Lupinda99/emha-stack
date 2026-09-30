@@ -645,6 +645,7 @@ function run({ dryRun = false, contacts = null } = {}) {
 
   seedMailboxes(db, now, dryRun, summary);
   seedTelefonie(db, now, dryRun, summary);
+  seedApi(db, now, dryRun, summary);
   seedAiSuggestions(db, now, dryRun, summary);
   linkDemoContacts(db, contacts, dryRun, summary);
   return summary;
@@ -886,6 +887,38 @@ function seedTelefonie(db, now, dryRun, summary) {
   }
 }
 
+// API & Webhooks (Welle 4): ein Demo-Schlüssel OHNE gültigen Klartext (Hash aus nie ausgegebenen
+// Zufallsbytes, mit Ablaufdatum — damit kann sich nie jemand anmelden) und ein ausgeschalteter
+// Demo-Webhook auf example.invalid (nicht auflösbar). Sein Signatur-Geheimnis ist ein Platzhalter,
+// der sich nicht öffnen lässt; „Geheimnis erneuern“ ersetzt ihn. Erkannt am Namen + demo = 1.
+const DEMO_API_KEY = "Demo: n8n Ticket-Import";
+const DEMO_WEBHOOK = "Demo: neue Tickets an n8n";
+
+function seedApi(db, now, dryRun, summary) {
+  summary.apiKeysCreated = 0;
+  summary.webhooksCreated = 0;
+  if (!db.prepare("SELECT 1 FROM api_keys WHERE name = ? AND demo = 1").get(DEMO_API_KEY)) {
+    summary.apiKeysCreated++;
+    if (!dryRun) {
+      const publicId = crypto.randomBytes(6).toString("hex");
+      const hash = crypto.createHash("sha256").update(crypto.randomBytes(32)).digest("hex");
+      db.prepare(
+        `INSERT INTO api_keys (public_id, key_hash, key_hint, name, owner, owner_name, scopes_json, ip_allowlist_json, expires_at, demo, created_by, created_at)
+         VALUES (?, ?, ?, ?, 'a.schmidt', 'Anna Schmidt', ?, '[]', ?, 1, 'demo', ?)`
+      ).run(publicId, hash, `sdk_${publicId}…demo`, DEMO_API_KEY, JSON.stringify(["tickets:read", "tickets:write", "customers:read"]), now + 365 * DAY, now);
+    }
+  }
+  if (!db.prepare("SELECT 1 FROM webhooks WHERE name = ? AND demo = 1").get(DEMO_WEBHOOK)) {
+    summary.webhooksCreated++;
+    if (!dryRun) {
+      db.prepare(
+        `INSERT INTO webhooks (name, url, events_json, secret_enc, secret_hint, include_internal, active, owner, owner_name, demo, created_by, created_at, updated_at)
+         VALUES (?, 'https://example.invalid/webhook/service-desk', ?, 'demo:ungueltig', 'whsec_…demo', 0, 0, 'a.schmidt', 'Anna Schmidt', 1, 'demo', ?, ?)`
+      ).run(DEMO_WEBHOOK, JSON.stringify(["ticket.created", "ticket.status_changed"]), now, now);
+    }
+  }
+}
+
 function printSummary(summary, dryRun) {
   const verb = dryRun ? "würden angelegt" : "angelegt";
   console.log(`tickets Demo-Seed${dryRun ? " (--dry-run)" : ""}`);
@@ -900,10 +933,11 @@ function printSummary(summary, dryRun) {
   console.log(`  Material-Positionen ${verb}: ${summary.materialsCreated || 0} · Termine ${verb}: ${summary.appointmentsCreated || 0} (Demo-Tickets der ${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  E-Mail-Eingang ${verb}: ${summary.mailboxesCreated || 0} Demo-Postfächer (inaktiv, example.invalid) · ${summary.mailRulesCreated || 0} Routing-Regeln (aus)`);
   console.log(`  3CX ${verb}: ${summary.threecxSystemsCreated || 0} Demo-Anlage (ohne gültigen Schlüssel) · ${summary.callsCreated || 0} Anrufe`);
+  console.log(`  API & Webhooks ${verb}: ${summary.apiKeysCreated || 0} Demo-Schlüssel (ohne gültigen Klartext) · ${summary.webhooksCreated || 0} Demo-Webhook (aus, example.invalid)`);
   console.log(`  KI-Vorschläge (Beispiel, ohne API-Aufruf) ${verb}: ${summary.aiSuggestionsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.apiKeysCreated && !summary.webhooksCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

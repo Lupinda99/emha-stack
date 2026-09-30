@@ -1,0 +1,332 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Service Desk – öffentliche API",
+    "version": "1.0.0",
+    "summary": "Tickets, Kommentare, Zeiten, Kunden und Geräte für Integrationen (n8n, eigene Skripte).",
+    "description": "Jeder Aufruf braucht einen API-Schlüssel (Verwaltung → API & Webhooks) als `Authorization: Bearer <Schlüssel>`. Ein Schlüssel handelt immer im Namen seines Besitzers: erlaubt ist nur, was die Bereiche (Scopes) des Schlüssels UND die Rolle des Besitzers erlauben. Fehler kommen einheitlich als `{\"error\": {\"code\": \"…\", \"message\": \"…\"}}`. Rate-Limit je Schlüssel (Standard 120 Aufrufe je Minute, Kopfzeilen `X-RateLimit-Limit`/`X-RateLimit-Remaining`, bei 429 `Retry-After`). POST-Aufrufe nehmen einen `Idempotency-Key` an (24 Stunden gültig): dieselbe Anfrage liefert dieselbe Antwort, ohne etwas doppelt anzulegen."
+  },
+  "servers": [{ "url": "/api/public/v1" }],
+  "security": [{ "bearer": [] }],
+  "tags": [
+    { "name": "Schlüssel" },
+    { "name": "Tickets" },
+    { "name": "Kunden" },
+    { "name": "Geräte" }
+  ],
+  "paths": {
+    "/me": {
+      "get": {
+        "tags": ["Schlüssel"],
+        "summary": "Angaben zum verwendeten Schlüssel und seinem Besitzer",
+        "operationId": "getMe",
+        "responses": {
+          "200": { "description": "Schlüssel, Besitzer, Rate-Limit", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "type": "object" } } } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/tickets": {
+      "get": {
+        "tags": ["Tickets"],
+        "summary": "Tickets auflisten (Bereich tickets:read)",
+        "operationId": "listTickets",
+        "description": "Nur Tickets, die der Besitzer des Schlüssels sehen darf. Blättern per `nextCursor`. `order=updated` sortiert aufsteigend nach letzter Änderung – geeignet für den Abgleich mit `updatedSince`.",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string" }, "description": "Ein oder mehrere Status, mit Komma: neu, offen, wartet_kunde, geloest, geschlossen" },
+          { "name": "priority", "in": "query", "schema": { "$ref": "#/components/schemas/Priority" } },
+          { "name": "customerId", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "assignee", "in": "query", "schema": { "type": "string" }, "description": "Benutzername des Zuständigen" },
+          { "name": "updatedSince", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "createdSince", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 100 }, "description": "Suche in Titel und Beschreibung oder Ticketnummer (T-1001)" },
+          { "name": "order", "in": "query", "schema": { "type": "string", "enum": ["newest", "updated"], "default": "newest" } },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": { "description": "Eine Seite Tickets", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Ticket" } }, "nextCursor": { "type": ["string", "null"] } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "Ticket anlegen (Bereich tickets:write, Recht „Tickets anlegen“)",
+        "operationId": "createTicket",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TicketCreate" } } }
+        },
+        "responses": {
+          "201": { "description": "Angelegt", "headers": { "Location": { "schema": { "type": "string" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/Ticket" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/IdempotencyMismatch" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/tickets/{id}": {
+      "get": {
+        "tags": ["Tickets"],
+        "summary": "Ein Ticket (Bereich tickets:read)",
+        "operationId": "getTicket",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "Ticket", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/Ticket" } } } } } },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/tickets/{id}/status": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "Status ändern (Bereich tickets:write, Recht „Tickets bearbeiten“)",
+        "operationId": "setTicketStatus",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "$ref": "#/components/schemas/Status" } } } } }
+        },
+        "responses": {
+          "200": { "description": "Ticket nach der Änderung", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/Ticket" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/tickets/{id}/comments": {
+      "get": {
+        "tags": ["Tickets"],
+        "summary": "Kommentare eines Tickets (Bereich tickets:read), älteste zuerst",
+        "operationId": "listComments",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 100 } }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "Kommentare", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Comment" } }, "nextCursor": { "type": ["string", "null"] } } } } } },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "Kommentar schreiben (Bereich comments:write, Recht „Kommentare und Antworten schreiben“)",
+        "operationId": "addComment",
+        "description": "Vorgabe ist eine interne Notiz. `internal: false` macht den Kommentar öffentlich (Statusseite, Kundenportal); `notifyReporter: true` schickt ihn zusätzlich per Mail an den Melder.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["body"], "properties": { "body": { "type": "string" }, "internal": { "type": "boolean", "default": true }, "notifyReporter": { "type": "boolean", "default": false } } } } }
+        },
+        "responses": {
+          "201": { "description": "Angelegt", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/Comment" }, "mail": { "type": ["object", "null"] } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/tickets/{id}/time": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "Zeit erfassen (Bereich time:write, Recht „Tätigkeiten und Zeiten erfassen“)",
+        "operationId": "addTime",
+        "description": "Die Tätigkeit gehört immer dem Besitzer des Schlüssels. Ohne `activityType` gilt die Vorgabe des Vertrags.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TimeCreate" } } }
+        },
+        "responses": {
+          "201": { "description": "Erfasst", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/TimeEntry" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/customers": {
+      "get": {
+        "tags": ["Kunden"],
+        "summary": "Kunden auflisten (Bereich customers:read)",
+        "operationId": "listCustomers",
+        "parameters": [{ "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 100 } }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "Eine Seite Kunden", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Customer" } }, "nextCursor": { "type": ["string", "null"] } } } } } }
+        }
+      }
+    },
+    "/customers/{id}": {
+      "get": {
+        "tags": ["Kunden"],
+        "summary": "Ein Kunde (Bereich customers:read)",
+        "operationId": "getCustomer",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "Kunde", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/Customer" } } } } } },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/customers/{id}/devices": {
+      "get": {
+        "tags": ["Geräte"],
+        "summary": "Geräte eines Kunden aus der Dokumentation (Bereich devices:read)",
+        "operationId": "listDevices",
+        "description": "Nur Grunddaten, nie Zugangsdaten. `serial` und `ip` nur mit dem Bereich devices:details. `available: false`, wenn der Kunde nicht im Kundenstamm bzw. in der Dokumentation steht.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "Geräte", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Device" } }, "available": { "type": "boolean" }, "reason": { "type": "string" } } } } } },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "ticketEvent": {
+      "post": {
+        "summary": "Zustellung eines Ereignisses",
+        "description": "POST an die Ziel-URL des Webhooks. Kopfzeilen: `X-Webhook-Id` (eindeutig je Zustellung, für Dubletten bei Wiederholung), `X-Webhook-Event`, `X-Webhook-Timestamp` (Unix-Sekunden), `X-Webhook-Signature: sha256=<hex>` = HMAC-SHA256 mit dem Signatur-Geheimnis über `<Timestamp>.<Rumpf>`. Antwort 2xx = zugestellt; sonst Wiederholung nach 1 min, 5 min, 30 min, 2 h, 6 h, 12 h. Weiterleitungen werden nicht verfolgt.",
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookPayload" } } } },
+        "responses": { "200": { "description": "Angenommen" } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": { "type": "http", "scheme": "bearer", "description": "API-Schlüssel der Form sdk_<Kennung>_<Geheimnis>" }
+    },
+    "parameters": {
+      "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } },
+      "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+      "Cursor": { "name": "cursor", "in": "query", "schema": { "type": "string" }, "description": "Wert aus `nextCursor` der vorigen Seite" },
+      "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "schema": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,200}$" } }
+    },
+    "responses": {
+      "BadRequest": { "description": "Eingabe ungültig (validation_error, invalid_cursor, invalid_json, invalid_idempotency_key)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Unauthorized": { "description": "Schlüssel fehlt, ungültig, abgelaufen oder widerrufen (unauthorized)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Forbidden": { "description": "Bereich fehlt (insufficient_scope), Recht des Besitzers fehlt (forbidden), IP nicht freigegeben (ip_not_allowed) oder Besitzer deaktiviert (owner_inactive)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotFound": { "description": "Nicht gefunden oder für den Besitzer nicht sichtbar (not_found)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Conflict": { "description": "Konflikt (conflict, idempotency_in_progress)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "IdempotencyMismatch": { "description": "Idempotency-Key schon für eine andere Anfrage benutzt (idempotency_mismatch)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "RateLimited": { "description": "Zu viele Aufrufe (rate_limited); siehe Retry-After", "headers": { "Retry-After": { "schema": { "type": "integer" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Unavailable": { "description": "Abhängiger Dienst nicht erreichbar (upstream_unavailable, permissions_unavailable, owner_unknown)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": { "error": { "type": "object", "required": ["code", "message"], "properties": { "code": { "type": "string" }, "message": { "type": "string" }, "scope": { "type": "string" }, "permission": { "type": "string" }, "retryAfter": { "type": "integer" } } } }
+      },
+      "Status": { "type": "string", "enum": ["neu", "offen", "wartet_kunde", "geloest", "geschlossen"] },
+      "Priority": { "type": "string", "enum": ["niedrig", "normal", "hoch", "kritisch"] },
+      "UserRef": { "type": ["object", "null"], "properties": { "username": { "type": "string" }, "name": { "type": "string" } } },
+      "Ticket": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "number": { "type": "integer" },
+          "label": { "type": "string", "examples": ["T-1042"] },
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "status": { "$ref": "#/components/schemas/Status" },
+          "priority": { "$ref": "#/components/schemas/Priority" },
+          "category": { "type": ["string", "null"] },
+          "source": { "type": ["string", "null"] },
+          "customer": { "type": ["object", "null"], "properties": { "id": { "type": "integer" }, "centralId": { "type": ["string", "null"] }, "name": { "type": "string" } } },
+          "assignee": { "$ref": "#/components/schemas/UserRef" },
+          "team": { "type": ["object", "null"], "properties": { "id": { "type": "integer" }, "name": { "type": "string" } } },
+          "reporter": { "type": ["object", "null"], "properties": { "name": { "type": ["string", "null"] }, "email": { "type": ["string", "null"] } } },
+          "dueAt": { "type": ["string", "null"], "format": "date-time" },
+          "firstResponseAt": { "type": ["string", "null"], "format": "date-time" },
+          "resolvedAt": { "type": ["string", "null"], "format": "date-time" },
+          "closedAt": { "type": ["string", "null"], "format": "date-time" },
+          "sla": { "type": "object", "properties": { "responseDueAt": { "type": ["string", "null"], "format": "date-time" }, "resolveDueAt": { "type": ["string", "null"], "format": "date-time" } } },
+          "createdBy": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "url": { "type": "string", "format": "uri" }
+        }
+      },
+      "TicketCreate": {
+        "type": "object",
+        "required": ["customerId", "title"],
+        "properties": {
+          "customerId": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string", "maxLength": 200 },
+          "description": { "type": "string" },
+          "priority": { "$ref": "#/components/schemas/Priority" },
+          "category": { "type": "string" },
+          "assignee": { "type": "string", "description": "Benutzername" },
+          "teamId": { "type": "integer" },
+          "reporterName": { "type": "string" },
+          "reporterEmail": { "type": "string", "format": "email" },
+          "dueAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Comment": {
+        "type": "object",
+        "properties": { "id": { "type": "integer" }, "ticketId": { "type": "integer" }, "author": { "type": "string" }, "internal": { "type": "boolean" }, "body": { "type": "string" }, "createdAt": { "type": "string", "format": "date-time" } }
+      },
+      "TimeCreate": {
+        "type": "object",
+        "required": ["description"],
+        "properties": {
+          "minutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+          "description": { "type": "string" },
+          "workedOn": { "type": "string", "format": "date" },
+          "activityType": { "type": "string", "description": "Kürzel der Zeitart, z. B. AZ1" },
+          "startedAt": { "type": "string", "pattern": "^\\d{2}:\\d{2}$" },
+          "endedAt": { "type": "string", "pattern": "^\\d{2}:\\d{2}$" },
+          "internalNote": { "type": "string" }
+        }
+      },
+      "TimeEntry": {
+        "type": "object",
+        "properties": { "id": { "type": "integer" }, "ticketId": { "type": "integer" }, "minutes": { "type": "integer" }, "workedOn": { "type": "string", "format": "date" }, "activityType": { "type": ["string", "null"] }, "description": { "type": ["string", "null"] }, "author": { "type": "string" } }
+      },
+      "Customer": {
+        "type": "object",
+        "properties": { "id": { "type": "integer" }, "centralId": { "type": ["string", "null"] }, "name": { "type": "string" }, "active": { "type": "boolean" }, "openTickets": { "type": "integer" } }
+      },
+      "Device": {
+        "type": "object",
+        "properties": {
+          "key": { "type": "string", "examples": ["g12"] },
+          "source": { "type": ["string", "null"] },
+          "name": { "type": "string" },
+          "kind": { "type": ["string", "null"] },
+          "location": { "type": ["string", "null"] },
+          "url": { "type": ["string", "null"] },
+          "serial": { "type": ["string", "null"], "description": "nur mit devices:details" },
+          "ip": { "type": ["string", "null"], "description": "nur mit devices:details" }
+        }
+      },
+      "WebhookPayload": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "event": { "type": "string", "enum": ["ticket.created", "ticket.updated", "ticket.status_changed", "ticket.commented", "alert.created", "ping"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "ticket": { "$ref": "#/components/schemas/Ticket" },
+              "change": { "type": "object", "properties": { "from": { "type": ["string", "null"] }, "to": { "type": ["string", "null"] } } },
+              "changes": { "type": "array", "items": { "type": "string" } },
+              "comment": { "$ref": "#/components/schemas/Comment" },
+              "alert": { "type": "object" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

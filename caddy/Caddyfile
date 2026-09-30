@@ -798,6 +798,10 @@ tickets.{$DOMAIN} {
 	# Ebenso der private Kalender-Abo-Link der Disposition (/api/public/ical/<Schluessel>.ics): Outlook
 	# ruft ohne Anmeldung ab, geschuetzt allein durch den Schluessel im Pfad (Hash in der Datenbank,
 	# Rate-Limit und Fehlversuch-Sperre in tickets/lib/dispatch.js); im Zugriffslog gekuerzt.
+	# Ebenso die oeffentliche REST-API v1 (/api/public/v1/*, Welle 4): Schutz ist der API-Schluessel als
+	# `Authorization: Bearer` (tickets/lib/public-api.js, Bereiche + Rollenrechte des Besitzers,
+	# Rate-Limit je Schluessel). Den Kopf loescht das Snippet accesslog aus dem Zugriffslog
+	# (request>headers>Authorization delete); Schluessel in der Query nimmt tickets nicht an.
 	@public path /f/* /t/* /api/public/* /form.css /form.js /status.css /status.js
 	handle @public {
 		reverse_proxy tickets:3000 {

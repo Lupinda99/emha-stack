@@ -1226,6 +1226,9 @@ const MIGRATIONS = [
       }
     },
   },
+  // Welle 4, Paket „API und Webhooks": API-Schlüssel, Audit, Idempotenz, Webhooks, Zustell-Log
+  // (Tabellen in lib/api-db.js, damit diese Datei nur die eine Zeile bekommt).
+  { version: 44, up: (db) => require("./api-db").migrate44(db) },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

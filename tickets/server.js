@@ -5920,6 +5920,34 @@ function createApp(options = {}) {
     rateMax: Number(process.env.THREECX_RATE_MAX) || 240,
     failMax: Number(process.env.THREECX_FAIL_MAX) || 10,
   });
+  // --- Öffentliche REST-API v1 + Webhooks (lib/public-api.js, lib/webhooks.js, lib/api-admin.js,
+  // Migration 44). /api/public/v1/* liegt wie 3CX im offenen Caddy-Zweig; Schutz = API-Schlüssel.
+  const API_KEYS = require("./lib/api-keys");
+  const apiOwnerActive = options.apiOwnerActive || API_KEYS.createOwnerCheck();
+  const publicApi = require("./lib/public-api").install(app, {
+    db, VIS, PERMISSIONS, sync, baseUrl: PUBLIC_BASE_URL, internalSecret: INTERNAL_SECRET,
+    customersSecret: CUSTOMERS_INTERNAL_SECRET, dokuUrl: process.env.DOKU_URL || "http://doku:3000",
+    rateMax: Number(process.env.API_RATE_MAX) || 120, failMax: Number(process.env.API_FAIL_MAX) || 20,
+    ownerActive: apiOwnerActive, fetchImpl: options.apiFetch,
+  });
+  app.publicApi = publicApi;
+  app.webhooks = require("./lib/webhooks").createWebhooks({
+    db, baseUrl: PUBLIC_BASE_URL, dataDir: require("./lib/db").dataDir(), PERMISSIONS, VIS, ownerActive: apiOwnerActive,
+    transport: options.webhookTransport, resolveTarget: options.webhookResolve,
+    // Glockenmeldung an den Besitzer, wenn sich ein Webhook nach Dauerfehlern abschaltet. settings
+    // kennt dafür kein eigenes Ereignis; es läuft als „Beobachtetes geändert“ (tickets.watch_update).
+    notifyOwner: ({ username, webhook, text }) => {
+      if (!N.inboxReachable() || !username) return;
+      const url = `${PUBLIC_BASE_URL}/#/api`;
+      stackMail.notify({
+        app: "tickets", event: N.EVENTS.watchUpdate, recipients: { users: [username] }, subject: text,
+        text: `${text}\n\nNach der Reparatur unter Einstellungen → API & Webhooks wieder einschalten:\n${url}`, url,
+        dedupeKey: `webhook-off:${webhook.id}:${Date.now()}`,
+      }).catch((err) => console.error("tickets: Glockenmeldung zum Webhook fehlgeschlagen:", err.message));
+    },
+  });
+  require("./lib/api-admin").install(app, { authUser, store: publicApi.store, webhooks: app.webhooks, baseUrl: PUBLIC_BASE_URL });
+
   app.get("/anrufer", (req, res) => {
     res.set("X-Robots-Tag", "noindex, nofollow");
     res.sendFile(path.join(__dirname, "public", "anrufer.html"));
@@ -6377,6 +6405,13 @@ function start() {
   setInterval(() => {
     app.runMinuteJob().catch((err) => console.error("tickets: Minutenjob fehlgeschlagen:", err.message));
   }, 60000).unref();
+  // Webhooks: alle 5 s neue Ereignisse einsammeln und fällige Zustellungen senden; stündlich aufräumen.
+  setInterval(() => {
+    app.webhooks.tick().catch((err) => console.error("tickets: Webhook-Takt fehlgeschlagen:", err.message));
+  }, 5000).unref();
+  setInterval(() => {
+    try { app.webhooks.prune(); app.publicApi.store.prune(); } catch (err) { console.error("tickets: Aufräumen API/Webhooks fehlgeschlagen:", err.message); }
+  }, 3600000).unref();
   // Gerätezählungen: stündlich prüfen, tatsächlich gezählt wird höchstens einmal am Tag.
   setInterval(() => {
     app.runUnitCountJob().catch((err) => console.error("tickets: Gerätezählung fehlgeschlagen:", err.message));
