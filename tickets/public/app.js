@@ -1672,7 +1672,12 @@ function scopeBaseFilter() {
 // dann (Spec 1, Regel 3).
 function filterDiffersFromScope() {
   const base = scopeBaseFilter();
-  return Object.keys(EMPTY_FILTER).some((k) => !["sort", "dir", "page", "ownView"].includes(k) && String(ticketFilter[k] || "") !== String(base[k] || ""));
+  return customerFilterSet() || Object.keys(EMPTY_FILTER).some((k) => !["sort", "dir", "page", "ownView", "customerId"].includes(k) && String(ticketFilter[k] || "") !== String(base[k] || ""));
+}
+// Der Kunde zählt als eigener Filter nur, wenn er vom Kundenchip der Shell abweicht (der gilt für
+// Liste, Board, Planung und die Zahlen der Leiste gleich).
+function customerFilterSet() {
+  return String(ticketFilter.customerId || "") !== String(contextCustomerId || "");
 }
 // Auswahl „Gruppe"/„Person" unter „Weitere Filter". Eine Mehrfachauswahl (Zuständigkeitsleiste des
 // Boards, kommagetrennt) steht als eigener, gewählter Eintrag oben — sonst wäre sie unsichtbar.
@@ -1731,7 +1736,7 @@ async function renderTickets() {
   // nur, wenn sie vom Umfang der Seitenleiste abweichen („Mir zugewiesen" ist kein weiterer Filter).
   const base = scopeBaseFilter();
   const differs = (k) => String(ticketFilter[k] || "") !== String(base[k] || "");
-  const moreCount = chips.length + ["customerId", "teamId", "assignee"].filter(differs).length;
+  const moreCount = chips.length + (customerFilterSet() ? 1 : 0) + ["teamId", "assignee"].filter(differs).length;
   view.innerHTML = `
     <form class="list-toolbar is-dense no-print" id="filter-form" role="search" aria-label="Tickets filtern">
       <div class="list-toolbar-filters">
@@ -2048,7 +2053,7 @@ async function renderBoard() {
     <p class="sr-only" id="board-live" role="status" aria-live="polite"></p>
     ${totalAll === 0
       ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen oder ein Ticket anlegen.</p><button type="button" class="btn btn-primary" id="board-empty-new">Ticket anlegen</button></div>`
-      : `<div class="work-body is-fit board-body"><div class="board" aria-describedby="board-help">
+      : `<div class="work-body is-fit board-body"><div class="board">
       ${columns.map((c) => `<section class="board-col" data-status="${c.status}" aria-labelledby="col-${c.status}">
         <h3 class="board-col-head" id="col-${c.status}">${STATUS_SIGN[c.status]} ${STATUS_LABELS[c.status]} <span class="badge">${c.total}</span></h3>
         ${c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
@@ -3519,7 +3524,7 @@ async function renderTicketDetail(id) {
       await navigator.clipboard.writeText(t.statusUrl || "");
       setAutosave("saved", "Statuslink kopiert.");
     } catch {
-      showStatusError("Kopieren nicht möglich — der Link steht in der Seitenspalte.");
+      showStatusError("Kopieren nicht möglich — der Link steht in der Karte „Hilfen“.");
     }
   });
   // "Als Wissensartikel übernehmen" (nur sichtbar an gelösten/geschlossenen Tickets ohne
@@ -6379,6 +6384,9 @@ const appReady = new Promise((resolve) => { resolveAppReady = resolve; });
       if (localId) {
         contextCustomerId = String(localId);
         boardFilter = { ...boardFilter, customerId: contextCustomerId };
+        // Auch die Liste (Umbau Arbeitsansichten 2026-09-30): die Zahlen der Seitenleiste zählen mit
+        // diesem Kunden — ohne ihn zeigte die Liste beim ersten Laden alle Kunden (Zahl ≠ Liste).
+        if (!ticketFilter.customerId) ticketFilter = { ...ticketFilter, customerId: contextCustomerId };
       }
     } catch { /* ohne Kundenkontext weiter */ }
   }

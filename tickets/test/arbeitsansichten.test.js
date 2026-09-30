@@ -140,3 +140,34 @@ test("Rechte: neue Kopfknöpfe hängen an denselben Rechten wie ihre Gegenstück
   assert.match(gates, /"tickets\.bearbeiten", '#hdr-close/);
   assert.match(gates, /"zeiten\.erfassen", '#hdr-activity, #hdr-timer/);
 });
+
+test("Zurücksetzen und „Weitere Filter (n)“ messen am Umfang der Seitenleiste und am Kunden der Shell", () => {
+  const sv = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
+  const ctx = vm.createContext({ URLSearchParams, teamsCache: [] });
+  vm.runInContext(
+    [sv, block("const EMPTY_FILTER = {", "\n};"), fn("scopeBaseFilter"), fn("filterDiffersFromScope"), fn("customerFilterSet"),
+      "let me = { username: 'a.schmidt', teamIds: [2] }; let currentQuery = ''; let contextCustomerId = ''; let ticketFilter = {};",
+      "this.set = (o) => { if ('q' in o) currentQuery = o.q; if ('ctx' in o) contextCustomerId = o.ctx; if ('f' in o) ticketFilter = o.f; if ('own' in o) savedViews = o.own; };"].join("\n"),
+    ctx
+  );
+  const base = (q, cust = "") => { ctx.set({ q, ctx: cust }); return plain(ctx.scopeBaseFilter()); };
+  assert.equal(base("umfang=mir").assignee, "a.schmidt");
+  assert.equal(base("umfang=mir").status, "open");
+  assert.equal(base("umfang=alle&sla=gerissen").sla, "verletzt");
+  assert.equal(base("umfang=gruppen").teamId, "2");
+  assert.equal(base("umfang=alle", "7").customerId, "7", "Kunde der Shell bleibt");
+  ctx.set({ own: [{ id: 5, name: "Eigene", query: { priority: "hoch", status: "open" } }] });
+  assert.equal(base("view=u5").priority, "hoch", "eigene Ansicht als Umfang");
+  // Auf dem Umfang: nichts zurückzusetzen.
+  ctx.set({ q: "umfang=mir", ctx: "7" });
+  ctx.set({ f: { ...ctx.scopeBaseFilter() } });
+  assert.equal(ctx.filterDiffersFromScope(), false);
+  ctx.set({ f: { ...ctx.scopeBaseFilter(), sort: "title", dir: "asc", page: 3 } });
+  assert.equal(ctx.filterDiffersFromScope(), false, "Sortierung und Seite zählen nicht");
+  ctx.set({ f: { ...ctx.scopeBaseFilter(), status: "neu" } });
+  assert.equal(ctx.filterDiffersFromScope(), true);
+  ctx.set({ f: { ...ctx.scopeBaseFilter(), customerId: "" } });
+  assert.equal(ctx.customerFilterSet(), true, "Kunde abgewählt, obwohl die Shell einen hat");
+  ctx.set({ f: { ...ctx.scopeBaseFilter(), customerId: "7" } });
+  assert.equal(ctx.customerFilterSet(), false);
+});

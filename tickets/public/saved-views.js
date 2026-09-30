@@ -238,7 +238,7 @@ function resolvePendingOwnView() {
 // sidebarViewItems() liefert die Gruppe „Ansichten": eingebaute und eigene Ansichten als Links in die
 // Liste. Aktiv ist der Eintrag, dessen Schlüssel in der Adresse steht (`view=`), und nur auf Liste,
 // Board oder Planung — in einer Akte ist keine Ansicht „aktuell". Nach Speichern, Umbenennen und
-// Löschen und nach dem ersten Laden feuert `tickets:views-changed`, die Leiste zeichnet dann neu.
+// Löschen feuert `tickets:views-changed`, die Leiste zeichnet dann neu.
 function sidebarViewItemsFrom(builtins, own, hash) {
   const raw = String(hash || "").replace(/^#\/?/, "");
   const [path, query] = raw.split("?");
@@ -251,16 +251,9 @@ function sidebarViewItemsFrom(builtins, own, hash) {
 function notifyViewsChanged() {
   document.dispatchEvent(new Event("tickets:views-changed"));
 }
-let sidebarViewsRequested = false;
+// Das erste Laden (eigene Ansichten, Gruppe „Werkstatt" der eingebauten) stößt der Rahmen an
+// (work-shell-ui.js nach appReady) — hier nur die Einträge aus dem, was schon da ist.
 function sidebarViewItems() {
-  if (!sidebarViewsRequested) {
-    sidebarViewsRequested = true;
-    // Die Leiste kann vor der ersten Liste rendern: eigene Ansichten (und die Gruppe „Werkstatt" der
-    // eingebauten) nachladen und die Leiste danach neu zeichnen lassen.
-    Promise.all([loadSavedViews(), teamsCache.length ? null : loadTeams().catch(() => [])])
-      .then(() => notifyViewsChanged())
-      .catch(() => {});
-  }
   return sidebarViewItemsFrom(builtinViews(), savedViews, location.hash);
 }
 

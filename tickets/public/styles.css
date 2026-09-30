@@ -603,7 +603,6 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
    Fensterrand, --work-top misst shared/work-shell.js), .work-cols.cols-121, .work-col.is-scroll,
    .table-wrap.is-framed.is-fill, .data-table.is-dense, .kv-list, .list-toolbar.is-dense (11.8).
    Hier nur, was es nur in tickets gibt. */
-main.page-work > #view { margin-top: 0; }
 .list-count.is-inline { margin: 0 0 0 var(--space-1); white-space: nowrap; }
 .cols-btn { min-width: 34px; padding-inline: 0.45rem; }
 #cols-btn > svg { flex: none; }
