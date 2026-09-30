@@ -10,17 +10,19 @@ const nav = require("./user-nav-routes");
 
 // --- reine Funktionen ---------------------------------------------------------------------------
 test("parseRef: Kunde und Gerät, der Rest wird abgelehnt", () => {
-  assert.deepEqual(nav.parseRef("customer", "33"), { ok: true, kind: "customer", ref: "33", customerId: 33, deviceKey: null });
-  assert.deepEqual(nav.parseRef("customer", 33), { ok: true, kind: "customer", ref: "33", customerId: 33, deviceKey: null });
-  assert.deepEqual(nav.parseRef("device", "33:513"), { ok: true, kind: "device", ref: "33:513", customerId: 33, deviceKey: "513" });
-  assert.equal(nav.parseRef("device", "33:a12").ref, "33:a12");
+  assert.deepEqual(nav.parseRef("customer", "33"), { ok: true, kind: "customer", ref: "33", customerId: 33, deviceKey: null, deviceType: null, deviceId: null });
+  assert.deepEqual(nav.parseRef("customer", 33), { ok: true, kind: "customer", ref: "33", customerId: 33, deviceKey: null, deviceType: null, deviceId: null });
+  assert.deepEqual(nav.parseRef("device", "33:513"), { ok: true, kind: "device", ref: "33:513", customerId: 33, deviceKey: "513", deviceType: "general", deviceId: 513 });
+  // Agent ohne Gerät: der heutige Routenschlüssel agent-<id> gilt; die Kurzform a<id> wird angenommen und vereinheitlicht
+  assert.deepEqual(nav.parseRef("device", "33:agent-12"), { ok: true, kind: "device", ref: "33:agent-12", customerId: 33, deviceKey: "agent-12", deviceType: "agent", deviceId: 12 });
+  assert.equal(nav.parseRef("device", "33:a12").ref, "33:agent-12");
+  assert.equal(nav.parseRef("device", "33:r7").deviceType, "rack");
+  assert.equal(nav.parseRef("device", "33:513").deviceType, "general");
   assert.equal(nav.parseRef("device", "33:r7").ref, "33:r7");
-  // heutige Adresse eines Agenten ohne Gerät: agent-<id> wird a<id>
-  assert.equal(nav.parseRef("device", "33:agent-12").ref, "33:a12");
   for (const [kind, ref] of [
     ["customer", ""], ["customer", "0"], ["customer", "-1"], ["customer", "1.5"], ["customer", "abc"], ["customer", "1234567890"],
     ["customer", "33:1"], ["device", "33"], ["device", "513"], ["device", "33:"], ["device", ":513"], ["device", "33:x1"],
-    ["device", "33:a"], ["device", "33:513:2"], ["device", "0:5"], ["device", "33:0"], ["device", "33:a0"],
+    ["device", "33:a"], ["device", "33:agent-"], ["device", "33:agent-0"], ["device", "33:agentx1"], ["device", "33:513:2"], ["device", "0:5"], ["device", "33:0"], ["device", "33:a0"],
     ["folder", "1"], [undefined, "1"], ["customer", undefined], ["customer", null], ["customer", {}], ["device", ["33:1"]],
     ["customer", "1; DROP TABLE customers"], ["device", "33:1' OR '1'='1"],
   ]) {
@@ -53,6 +55,25 @@ test("validatePref: feste Liste, höchstens 4 KB, Form je Schlüssel", () => {
   assert.equal(nav.validatePref("device-table-columns", fits).ok, true);
   assert.equal(nav.validatePref("device-table-columns", ["x".repeat(4096 - 3)]).ok, false);
   assert.equal(nav.validatePref("device-table-columns", ["ä".repeat(2047)]).ok, false);
+  // Gemessen wird der Text, den Postgres aus jsonb macht (Leerzeichen nach „,"): 100 Einträge à 36 Zeichen sind
+  // kompakt 3901, als jsonb-Text 4000 Byte — 100 à 37 sind kompakt 4001 (unter 4096), als jsonb-Text 4100 (drüber).
+  assert.equal(nav.validatePref("device-table-columns", new Array(100).fill("x".repeat(36))).ok, true);
+  assert.equal(nav.validatePref("device-table-columns", new Array(100).fill("x".repeat(37))).ok, false);
+  assert.equal(nav.validatePref("device-table-columns", { columns: ["a", "b"] }).ok, true);
+  // nicht speicherbar in jsonb: U+0000, Exponentenschreibweise
+  assert.equal(nav.validatePref("device-table-columns", ["a\u0000b"]).ok, false);
+  assert.equal(nav.validatePref("device-table-columns", { "a\u0000": 1 }).ok, false);
+  assert.equal(nav.validatePref("device-table-columns", [1e21]).ok, false);
+  assert.equal(nav.validatePref("device-table-columns", [1.5, -2, 0]).ok, true);
+});
+
+test("jsonbText: Text wie value::text in Postgres (Leerzeichen nach : und ,)", () => {
+  assert.equal(nav.jsonbText({ a: 1, b: [1, 2, { c: null }], d: "x,y", e: true }), '{"a": 1, "b": [1, 2, {"c": null}], "d": "x,y", "e": true}');
+  assert.equal(nav.jsonbText([]), "[]");
+  assert.equal(nav.jsonbText({}), "{}");
+  assert.equal(nav.jsonbText("ä\"q"), '"ä\\"q"');
+  assert.equal(nav.jsonbText(undefined), null);
+  assert.equal(nav.jsonbText(NaN), null);
 });
 
 test("userKeyOf: klein geschrieben, ohne Kopf kein Benutzer", () => {
@@ -208,20 +229,20 @@ test("Favoriten: Ablehnung vor dem Speichern (400), unbekanntes Ziel (404), Papi
   assert.equal(store.favs.length, before, "nichts gespeichert");
 });
 
-test("Favoriten: Agent ohne Gerät (a<id> und agent-<id>), Schrankgerät; gesperrte und verknüpfte Agenten fehlen", async () => {
+test("Favoriten: Agent ohne Gerät (agent-<id> und Kurzform a<id>), Schrankgerät; gesperrte und verknüpfte Agenten fehlen", async () => {
   const u = "bert@example.com";
   assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:agent-5" })).status, 200);
   assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:r20" })).status, 200);
-  assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:a6" })).status, 404); // gesperrt
-  assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:a7" })).status, 404); // hat inzwischen ein Gerät
+  assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:agent-6" })).status, 404); // gesperrt
+  assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:a7" })).status, 404); // hat inzwischen ein Gerät (Kurzform)
   const r = await call(u, "GET", "/api/me/favorites");
-  assert.deepEqual(labels(r), ["device:1:a5=DESKTOP-NEU", "device:1:r20=SW-CORE"]);
-  assert.equal(r.body.items[0].href, "#/kunden/1/geraete/a5");
+  assert.deepEqual(labels(r), ["device:1:agent-5=DESKTOP-NEU", "device:1:r20=SW-CORE"]);
+  assert.equal(r.body.items[0].href, "#/kunden/1/geraete/agent-5");
   // ohne RMM-Recht: der Agent fehlt in der Antwort, das Schrankgerät bleibt, der Stern setzen geht dort nicht
   rmmAllowed = false;
   try {
     assert.deepEqual(labels(await call(u, "GET", "/api/me/favorites")), ["device:1:r20=SW-CORE"]);
-    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:a5" })).status, 404);
+    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: "1:agent-5" })).status, 404);
   } finally { rmmAllowed = true; }
   assert.equal((await call(u, "GET", "/api/me/favorites")).body.items.length, 2); // Zeile blieb erhalten
 });
@@ -279,7 +300,7 @@ test("Verlauf: Besuch melden, neueste zuerst, höchstens 10, Unbekanntes ist kei
   assert.equal((await call(u, "POST", "/api/me/recent", { kind: "customer", ref: "abc" })).status, 400);
   // Grenze 10: elf verschiedene Geräte nacheinander (Schrank-, Doku- und Agentengerät wechseln sich ab)
   const many = "gina@example.com";
-  const refs = [["device", "1:10"], ["device", "1:r20"], ["device", "1:a5"], ["customer", "1"], ["customer", "2"]];
+  const refs = [["device", "1:10"], ["device", "1:r20"], ["device", "1:agent-5"], ["customer", "1"], ["customer", "2"]];
   for (let i = 0; i < 12; i++) store.recent.push({ u: many, kind: "device", ref: `9:${i + 1}`, at: 1000 + i }); // ältere, aufgelöst nicht auffindbar
   for (const [kind, ref] of refs) await call(many, "POST", "/api/me/recent", { kind, ref });
   assert.equal(store.recent.filter((x) => x.u === many).length, nav.RECENT_MAX);

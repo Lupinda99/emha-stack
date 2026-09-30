@@ -43,6 +43,7 @@
     down: '<path d="m6 9 6 6 6-6"/>',
     left: '<path d="m15 18-6-6 6-6"/>',
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    close: '<path d="M6 6l12 12M18 6 6 18"/>',
   };
   const svg = (name, cls) => `<svg${cls ? ` class="${cls}"` : ""} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
@@ -100,7 +101,8 @@
     shell.classList.toggle("is-collapsed", collapsed);
     const model = M.navModel({ can: typeof can === "function" ? can : () => false, hash: location.hash, alerts: state.alerts });
     const toggleLabel = collapsed ? "Seitenleiste ausklappen" : "Seitenleiste einklappen";
-    const html = `<div class="work-side-scroll">
+    const html = `<div class="work-side-head"><span class="work-side-title">Navigation</span><button type="button" class="icon-btn work-side-close" data-fid="c" data-side-close aria-label="Navigation schließen" title="Navigation schließen">${svg("close")}</button></div>
+    <div class="work-side-scroll">
       <nav class="work-nav" aria-label="Bereiche">${model.main.map(navLinkHtml).join("")}</nav>
       ${groupHtml("fav", "Favoriten", "star", state.favorites, "Stern an Kunde oder Gerät setzen.")}
       ${groupHtml("rec", "Zuletzt besucht", "clock", state.recent, "Noch nichts besucht.")}
@@ -118,6 +120,7 @@
   side.addEventListener("click", (ev) => {
     const g = ev.target.closest("[data-group]");
     if (g) { state.groups[g.dataset.group] = !state.groups[g.dataset.group]; persistPrefs(); render(); return; }
+    if (ev.target.closest("[data-side-close]")) { closeDrawer(true); return; }
     if (ev.target.closest("[data-side-toggle]")) { state.collapsed = !isCollapsed(); persistPrefs(); render(); return; }
     if (ev.target.closest("a.work-nav-link") && state.drawer) closeDrawer(false);
   });
@@ -129,7 +132,7 @@
     if (backdrop) backdrop.hidden = !open;
     if (opener) { opener.setAttribute("aria-expanded", String(open)); opener.setAttribute("aria-label", open ? "Navigation schließen" : "Navigation öffnen"); }
     viewEl.inert = open;
-    if (open) { const first = side.querySelector("a[href], button"); if (first) first.focus({ preventScroll: true }); }
+    if (open) { const first = side.querySelector("a[href]"); if (first) first.focus({ preventScroll: true }); }
     else if (focus && opener) opener.focus({ preventScroll: true });
   }
   function closeDrawer(focusOpener) { if (state.drawer) setDrawer(false, focusOpener); }

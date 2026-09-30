@@ -28,10 +28,10 @@
   }
 
   // Die Adressen der RMM-Konfiguration: jede Seite mit der Seitenleiste „Globale RMM-Einstellungen".
-  // Alles andere unter #/rmm, das nicht Dashboard, Geräte oder Alarme ist, gehört dorthin. Achtung
-  // Welle 2: #/rmm/software ist heute noch der Softwarekatalog (Konfiguration); wird daraus der
-  // Reiter „Software" des Dashboards, gehört „software" in RMM_DASHBOARD_PAGES.
-  const RMM_DASHBOARD_PAGES = new Set(["kunden", "patching", "aktivitaeten"]);
+  // Alles andere unter #/rmm, das nicht Dashboard, Geräte oder Alarme ist, gehört dorthin. Die Reiter des
+  // Dashboards heißen kunden, patching, programme (Software) und aktivitaeten; #/rmm/software bleibt der
+  // Softwarekatalog der Konfiguration und gehört zu „Konfiguration".
+  const RMM_DASHBOARD_PAGES = new Set(["kunden", "patching", "programme", "aktivitaeten"]);
 
   // Aktiver Eintrag der Seitenleiste zu einer Adresse: { key, exact }. exact = die Seite ist genau
   // die des Eintrags (aria-current="page"), sonst liegt sie darunter (aria-current="true").
@@ -55,27 +55,28 @@
     return { key: null, exact: false };
   }
 
-  // Was beim Öffnen einer Adresse in „Zuletzt besucht" gehört: ein Gerät (auch die alte Adresse für einen
-  // Agenten ohne Gerät, agent-<id>, wird a<id>) oder sonst der Kunde. Sonst null (Liste, RMM, Datenpflege).
+  // Was beim Öffnen einer Adresse in „Zuletzt besucht" gehört: ein Gerät (Schlüssel wie in der Adresse: Zahl,
+  // agent-<id> für einen Agenten ohne Gerät, r<id>; die Kurzform a<id> wird agent-<id>) oder sonst der Kunde.
+  // Sonst null (Liste, RMM, Datenpflege).
+  const deviceKeyOf = (key) => (/^a[1-9]/.test(key) ? `agent-${key.slice(1)}` : key);
   function historyTarget(hash) {
     const { parts } = parseHash(hash);
     if (parts[0] !== "kunden" || parts.length < 2 || !/^[1-9]\d{0,8}$/.test(parts[1])) return null;
     if (parts[2] === "geraete" && parts[3] && DEVICE_KEY.test(parts[3])) {
-      const key = parts[3].startsWith("agent-") ? `a${parts[3].slice(6)}` : parts[3];
-      return { kind: "device", ref: `${parts[1]}:${key}` };
+      return { kind: "device", ref: `${parts[1]}:${deviceKeyOf(parts[3])}` };
     }
     if (parts[2] === "abbau") return null;
     return { kind: "customer", ref: parts[1] };
   }
 
-  // data-fav="customer:33" | "device:33:513" | "device:33:a12" → { kind, ref, key } oder null.
+  // data-fav="customer:33" | "device:33:513" | "device:33:agent-12" (auch a12) → { kind, ref, key } oder null.
   function parseFav(attr) {
     const s = String(attr || "").trim();
     let m = FAV_CUSTOMER.exec(s);
     if (m) return { kind: "customer", ref: m[1], key: `customer:${m[1]}` };
     m = FAV_DEVICE.exec(s);
     if (m) {
-      const key = m[2].startsWith("agent-") ? `a${m[2].slice(6)}` : m[2];
+      const key = deviceKeyOf(m[2]);
       return { kind: "device", ref: `${m[1]}:${key}`, key: `device:${m[1]}:${key}` };
     }
     return null;

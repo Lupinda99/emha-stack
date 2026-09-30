@@ -2067,11 +2067,11 @@ zu bemerken.
   `main#view` trägt `page-work` (volle Breite) auf `#/rmm…` und `#/kunden/:id…`, sonst `page-wide`.
   `--work-top` (Abstand des ersten `.work-body.is-fit` zum Fensteroberrand) setzt das Skript.
 - **Stern**: `button.fav-star[data-fav="customer:<id>" | "device:<kunde>:<schlüssel>"]` überall; Zustand,
-  Titel, Symbol und Leiste verdrahtet `work-shell-ui.js` (Schlüssel: Zahl = Doku-Gerät, `a<id>` = Agent ohne
-  Gerät — die heutige Adresse `agent-<id>` wird angenommen —, `r<id>` = Schrankgerät).
+  Titel, Symbol und Leiste verdrahtet `work-shell-ui.js` (Schlüssel wie in der Adresse: Zahl = Doku-Gerät, `agent-<id>` = Agent ohne
+  Gerät — die Kurzform `a<id>` wird angenommen und vereinheitlicht —, `r<id>` = Schrankgerät).
 - **Daten** (Migration 056, `user-nav-routes.js`): `user_favorites` (höchstens 100 je Benutzer), `user_recent`
-  (die 10 neuesten, Upsert), `user_prefs` (Schlüssel `device-table-columns`, `work-side-collapsed`, JSON ≤ 4 KB,
-  auch per CHECK). Routen `GET/POST /api/me/favorites`, `DELETE /api/me/favorites/:kind/:ref`,
+  (die 10 neuesten, Upsert), `user_prefs` (Schlüssel `device-table-columns`, `work-side-collapsed`, JSON ≤ 4 KB, gemessen als
+  `jsonb::text`; CHECK 8 KB als Rückhalt). Routen `GET/POST /api/me/favorites`, `DELETE /api/me/favorites/:kind/:ref`,
   `GET/POST /api/me/recent`, `GET/PUT /api/me/prefs/:key`. `user_key` = kleingeschriebenes `currentUser(req)`;
   jede Anweisung filtert darauf (Test). Aufgelöst wird beim Lesen: Kunde im Papierkorb, gelöschtes Gerät,
   gesperrter oder inzwischen verknüpfter Agent und (ohne `rmm.view`) jeder Agent fehlen in der Antwort, die Zeile

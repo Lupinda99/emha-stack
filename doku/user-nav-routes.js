@@ -12,9 +12,9 @@
 // Jeder Zugriff filtert auf den eigenen user_key (kleingeschriebenes currentUser(req)); es gibt keine
 // Route, die Einträge anderer Benutzer liefert. Kunde: { kind: "customer", ref: "33" }. Gerät:
 // { kind: "device", ref: "<Kunden-ID>:<Schlüssel>" }, Schlüssel wie in der Adresse
-// #/kunden/33/geraete/<schlüssel>: Zahl (Doku-Gerät), a<id> (Agent ohne Gerät) oder r<id>
-// (Schrankgerät). Die heutige Adresse für einen Agenten ohne Gerät heißt agent-<id>; beides wird
-// angenommen und als a<id> gespeichert.
+// #/kunden/33/geraete/<schlüssel>: Zahl (Doku-Gerät), agent-<id> (Agent ohne Gerät) oder r<id>
+// (Schrankgerät). Für den Agenten ohne Gerät gilt der heutige Routenschlüssel agent-<id>; die Kurzform
+// a<id> wird als Eingabe angenommen und zu agent-<id> vereinheitlicht (gespeichert und in der href).
 //
 // Aufgelöst wird beim Lesen: Kunden im Papierkorb, gelöschte Geräte, ein Agent, der inzwischen ein
 // Gerät hat oder gesperrt ist, und (ohne Recht rmm.view) jeder Agent fehlen einfach in der Antwort —
@@ -32,6 +32,7 @@ const PREF_MAX_BYTES = 4096;
 const ID = "[1-9]\\d{0,8}";
 const CUSTOMER_REF = new RegExp(`^(${ID})$`);
 const DEVICE_REF = new RegExp(`^(${ID}):(${ID}|a${ID}|agent-${ID}|r${ID})$`);
+const AGENT_KEY = new RegExp(`^(?:a|agent-)(${ID})$`);
 const USER_NAV_PATH = /^\/api\/me\/(?:favorites|recent|prefs)(?:\/|$)/;
 
 // Für die globale Schreibsperre in server.js.
@@ -55,27 +56,58 @@ function parseRef(kind, ref) {
   if (kind === "customer") {
     const m = CUSTOMER_REF.exec(text);
     if (!m) return { ok: false, error: "Kunde: Verweis ist die Kunden-ID." };
-    return { ok: true, kind, ref: m[1], customerId: Number(m[1]), deviceKey: null };
+    return { ok: true, kind, ref: m[1], customerId: Number(m[1]), deviceKey: null, deviceType: null, deviceId: null };
   }
   const m = DEVICE_REF.exec(text);
-  if (!m) return { ok: false, error: "Gerät: Verweis ist <Kunden-ID>:<Schlüssel> (Zahl, a<id> oder r<id>)." };
-  const key = m[2].startsWith("agent-") ? `a${m[2].slice(6)}` : m[2];
-  return { ok: true, kind, ref: `${m[1]}:${key}`, customerId: Number(m[1]), deviceKey: key };
+  if (!m) return { ok: false, error: "Gerät: Verweis ist <Kunden-ID>:<Schlüssel> (Zahl, agent-<id> oder r<id>)." };
+  // Schlüssel je Art: Zahl = Doku-Gerät, agent-<id> = Agent ohne Gerät, r<id> = Schrankgerät.
+  const agent = AGENT_KEY.exec(m[2]);
+  const deviceKey = agent ? `agent-${agent[1]}` : m[2];
+  const deviceType = agent ? "agent" : m[2].startsWith("r") ? "rack" : "general";
+  const deviceId = Number(agent ? agent[1] : deviceType === "rack" ? m[2].slice(1) : m[2]);
+  return { ok: true, kind, ref: `${m[1]}:${deviceKey}`, customerId: Number(m[1]), deviceKey, deviceType, deviceId };
 }
 
 function isPlainObject(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
-// Einstellungswerte: nur die Schlüssel der festen Liste, JSON höchstens 4 KB. work-side-collapsed
-// nimmt true/false oder { collapsed, groups: { fav, rec } } (Standard des Kopfes: alles offen).
+// Der Text, den Postgres aus einem jsonb-Wert macht (`value::text`): nach jedem „:" und „," ein Leerzeichen.
+// Die 4-KB-Grenze wird an genau diesem Text gemessen, damit ein Wert, der die Prüfung besteht, auch in der
+// Datenbank passt (der CHECK dort ist nur der Rückhalt, 8 KB) und nie als 500 endet. null = kein
+// speicherbarer Wert: eine Zahl in Exponentenschreibweise (jsonb schreibt sie aus, die Länge stimmte nicht) oder
+// ein Zeichen U+0000 (jsonb nimmt es nicht an).
+function jsonbText(v) {
+  if (v === null) return "null";
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "number") return Number.isFinite(v) && !/e/i.test(String(v)) ? String(v) : null;
+  if (typeof v === "string") return v.includes("\u0000") ? null : JSON.stringify(v);
+  if (Array.isArray(v)) {
+    const parts = [];
+    for (const x of v) { const t = jsonbText(x); if (t === null) return null; parts.push(t); }
+    return `[${parts.join(", ")}]`;
+  }
+  if (isPlainObject(v)) {
+    const parts = [];
+    for (const k of Object.keys(v)) {
+      const t = k.includes("\u0000") ? null : jsonbText(v[k]);
+      if (t === null) return null;
+      parts.push(`${JSON.stringify(k)}: ${t}`);
+    }
+    return `{${parts.join(", ")}}`;
+  }
+  return null;
+}
+
+// Einstellungswerte: nur die Schlüssel der festen Liste, JSON höchstens 4 KB (als jsonb-Text gemessen).
+// work-side-collapsed nimmt true/false oder { collapsed, groups: { fav, rec } } (Standard des Kopfes:
+// alles offen).
 function validatePref(key, value) {
   if (typeof key !== "string" || !PREF_KEYS.has(key)) return { ok: false, error: "Unbekannte Einstellung." };
   if (value === undefined) return { ok: false, error: "Wert fehlt." };
-  let json;
-  try { json = JSON.stringify(value); } catch { return { ok: false, error: "Wert ist kein JSON." }; }
-  if (json === undefined) return { ok: false, error: "Wert ist kein JSON." };
-  if (Buffer.byteLength(json, "utf8") > PREF_MAX_BYTES) return { ok: false, error: "Wert ist größer als 4 KB." };
+  const text = jsonbText(value);
+  if (text === null) return { ok: false, error: "Wert ist kein speicherbares JSON." };
+  if (Buffer.byteLength(text, "utf8") > PREF_MAX_BYTES) return { ok: false, error: "Wert ist größer als 4 KB." };
   if (key === "work-side-collapsed") {
     if (typeof value === "boolean") return { ok: true, value: { collapsed: value } };
     if (!isPlainObject(value)) return { ok: false, error: "Seitenleiste: true/false oder { collapsed, groups }." };
@@ -171,8 +203,7 @@ async function resolveItems(store, rows, { canRmm }) {
   for (const p of parsed) {
     customerIds.add(p.customerId);
     if (p.kind !== "device") continue;
-    const n = Number(p.deviceKey.replace(/^[ar]/, ""));
-    if (p.deviceKey.startsWith("a")) { if (canRmm) agents.add(n); } else if (p.deviceKey.startsWith("r")) racks.add(n); else general.add(n);
+    if (p.deviceType === "agent") { if (canRmm) agents.add(p.deviceId); } else if (p.deviceType === "rack") racks.add(p.deviceId); else general.add(p.deviceId);
   }
   const [customers, gen, ag, rk] = await Promise.all([
     customerIds.size ? store.findCustomers([...customerIds]) : [],
@@ -193,8 +224,8 @@ async function resolveItems(store, rows, { canRmm }) {
       });
       continue;
     }
-    const n = Number(p.deviceKey.replace(/^[ar]/, ""));
-    const dev = p.deviceKey.startsWith("a") ? aMap.get(n) : p.deviceKey.startsWith("r") ? rMap.get(n) : gMap.get(n);
+    const n = p.deviceId;
+    const dev = p.deviceType === "agent" ? aMap.get(n) : p.deviceType === "rack" ? rMap.get(n) : gMap.get(n);
     if (!dev || Number(dev.customer_id) !== p.customerId) continue;
     out.push({
       kind: "device", ref: p.ref, label: dev.name || `Gerät ${n}`, customerId: p.customerId, customerName: customer.name,
@@ -290,5 +321,5 @@ function register(app, { pool, currentUser, hasPermission, store = createStore(p
 
 module.exports = {
   register, isUserNavPath, userKeyOf, parseRef, validatePref, resolveItems, sortFavorites, createStore,
-  KINDS, PREF_KEYS, RECENT_MAX, FAVORITES_MAX, PREF_MAX_BYTES,
+  jsonbText, KINDS, PREF_KEYS, RECENT_MAX, FAVORITES_MAX, PREF_MAX_BYTES,
 };

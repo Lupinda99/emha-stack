@@ -3902,6 +3902,8 @@ main.page-work {
 .work-side-toggle > svg { width: 16px; height: 16px; }
 .work-side-backdrop { display: none; }
 .work-drawer-btn { display: none; }
+/* Kopf der Schublade (Titel + Schließen-Knopf, per Tab erreichbar); auf dem Desktop nicht da. */
+.work-side-head { display: none; }
 
 /* Eingeklappt: nur Symbole. Die Beschriftung bleibt für Vorlesehilfen erhalten (sr-only-Technik,
    nicht display:none), der Titel des Links nennt sie beim Überfahren. Nur ab 900 px — darunter
@@ -3948,6 +3950,10 @@ main.page-work {
   }
   .work-side-backdrop[hidden] { display: none; }
   .work-side-foot { display: none; }
+  .work-side-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: var(--space-2) var(--space-2) 0 var(--space-4); }
+  .work-side-title { color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; }
+  .work-side-close { width: 40px; height: 40px; }
+  .work-side-close > svg { width: 18px; height: 18px; }
   .work-nav-link { min-height: 44px; }
   .work-nav-sublist .work-nav-link { min-height: 40px; }
   .work-nav-group-head { min-height: 40px; }
@@ -4038,7 +4044,7 @@ main.page-work {
   .page-actions { margin-left: 0; }
 }
 
-/* Favoriten-Stern: <button class="fav-star" data-fav="customer:33|device:33:513|device:33:a12">.
+/* Favoriten-Stern: <button class="fav-star" data-fav="customer:33|device:33:513|device:33:agent-12">.
    Zustand (aria-pressed), Titel, Symbol und die Seitenleiste verdrahtet work-shell-ui.js
    global — die Ansicht liefert nur den Knopf. Gefüllt = Favorit (Zeichen UND Titel, nie nur Farbe). */
 .fav-star {

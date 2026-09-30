@@ -68,7 +68,10 @@ if (!enabled) {
     await assert.rejects(q(`INSERT INTO user_favorites (user_key, kind, ref) VALUES ('x', 'ordner', '1')`));
     await assert.rejects(q(`INSERT INTO user_favorites (user_key, kind, ref) VALUES ('x', 'customer', '')`));
     await assert.rejects(q(`INSERT INTO user_recent (user_key, kind, ref) VALUES ('x', 'ordner', '1')`));
-    await assert.rejects(q(`INSERT INTO user_prefs (user_key, key, value) VALUES ('x', 'k', $1::jsonb)`, [JSON.stringify("x".repeat(5000))]));
+    // Rückhalt der Datenbank: 8 KB (die Route lässt schon bei 4 KB mit 400 ablehnen)
+    await assert.rejects(q(`INSERT INTO user_prefs (user_key, key, value) VALUES ('x', 'k', $1::jsonb)`, [JSON.stringify("x".repeat(9000))]));
+    await q(`INSERT INTO user_prefs (user_key, key, value) VALUES ('x', 'k', $1::jsonb)`, [JSON.stringify("x".repeat(5000))]);
+    await q(`DELETE FROM user_prefs WHERE user_key = 'x'`);
     await assert.rejects(q(`INSERT INTO user_prefs (user_key, key, value) VALUES ('x', '', '1'::jsonb)`));
     await q(`INSERT INTO user_favorites (user_key, kind, ref) VALUES ('x', 'customer', '1')`);
     await assert.rejects(q(`INSERT INTO user_favorites (user_key, kind, ref) VALUES ('x', 'customer', '1')`), /unique|duplicate/i);
@@ -79,22 +82,22 @@ if (!enabled) {
     const u = "anna@example.com";
     assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "customer", ref: String(F.c1) })).status, 200);
     assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.c1}:${F.dev1}` })).status, 200);
-    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.c1}:a${F.agentFree}` })).status, 200);
+    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.c1}:agent-${F.agentFree}` })).status, 200);
     assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.c1}:r${F.rackDev}` })).status, 200);
     assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "customer", ref: String(F.gone) })).status, 404);
     assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.gone}:${F.goneDev}` })).status, 404);
-    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.c1}:a${F.agentRevoked}` })).status, 404);
-    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.c1}:a${F.agentLinked}` })).status, 404);
+    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.c1}:agent-${F.agentRevoked}` })).status, 404);
+    assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.c1}:a${F.agentLinked}` })).status, 404); // Kurzform a<id>
     assert.equal((await call(u, "POST", "/api/me/favorites", { kind: "device", ref: `${F.c1}:${F.dev2}` })).status, 404, "Gerät eines anderen Kunden");
     const r = await call(u, "GET", "/api/me/favorites");
-    assert.deepEqual(labels(r), [`customer:${F.c1}=Musterbau GmbH`, `device:${F.c1}:a${F.agentFree}=DESKTOP-NEU`, `device:${F.c1}:${F.dev1}=SRV-FILE01`, `device:${F.c1}:r${F.rackDev}=SW-CORE`]);
+    assert.deepEqual(labels(r), [`customer:${F.c1}=Musterbau GmbH`, `device:${F.c1}:agent-${F.agentFree}=DESKTOP-NEU`, `device:${F.c1}:${F.dev1}=SRV-FILE01`, `device:${F.c1}:r${F.rackDev}=SW-CORE`]);
     assert.equal(r.body.items[2].href, `#/kunden/${F.c1}/geraete/${F.dev1}`);
     assert.equal(r.body.items[2].customerName, "Musterbau GmbH");
     // doppelt setzen ändert nichts; Entfernen ist idempotent
     await call(u, "POST", "/api/me/favorites", { kind: "customer", ref: String(F.c1) });
     assert.equal((await q(`SELECT count(*)::int AS n FROM user_favorites WHERE user_key = $1`, [u])).rows[0].n, 4);
-    assert.equal((await call(u, "DELETE", `/api/me/favorites/device/${F.c1}:a${F.agentFree}`)).status, 200);
-    assert.equal((await call(u, "DELETE", `/api/me/favorites/device/${F.c1}:a${F.agentFree}`)).status, 200);
+    assert.equal((await call(u, "DELETE", `/api/me/favorites/device/${F.c1}:agent-${F.agentFree}`)).status, 200);
+    assert.equal((await call(u, "DELETE", `/api/me/favorites/device/${F.c1}:agent-${F.agentFree}`)).status, 200);
     assert.equal((await call(u, "GET", "/api/me/favorites")).body.items.length, 3);
     // Kunde im Papierkorb: die Zeile bleibt, die Antwort lässt sie weg, die Wiederherstellung bringt sie zurück
     await q(`UPDATE customers SET deleted_at = now() WHERE id = $1`, [F.c1]);
@@ -134,6 +137,15 @@ if (!enabled) {
     await call(a, "PUT", "/api/me/prefs/device-table-columns", { value: ["name", "zustand"] });
     assert.deepEqual((await call(a, "GET", "/api/me/prefs/device-table-columns")).body.value, ["name", "zustand"]);
     assert.equal((await call(a, "PUT", "/api/me/prefs/device-table-columns", { value: ["y".repeat(5000)] })).status, 400);
+    // Die 4-KB-Grenze misst dasselbe wie Postgres: 100 × 36 Zeichen passen (jsonb-Text 4000 Byte), 100 × 37 (4100) nicht —
+    // mit 400 von der Route, nicht als 500 aus dem CHECK.
+    const fits = new Array(100).fill("x".repeat(36));
+    assert.equal((await call(a, "PUT", "/api/me/prefs/device-table-columns", { value: fits })).status, 200);
+    const len = (await q(`SELECT octet_length(value::text) AS n FROM user_prefs WHERE user_key = $1 AND key = 'device-table-columns'`, [a])).rows[0].n;
+    assert.equal(len, Buffer.byteLength(nav.jsonbText(fits)));
+    assert.ok(len <= nav.PREF_MAX_BYTES);
+    assert.equal((await call(a, "PUT", "/api/me/prefs/device-table-columns", { value: new Array(100).fill("x".repeat(37)) })).status, 400);
+    assert.equal((await call(a, "PUT", "/api/me/prefs/device-table-columns", { value: ["a\u0000b"] })).status, 400);
     assert.equal((await q(`SELECT count(*)::int AS n FROM user_prefs WHERE user_key = $1`, [a])).rows[0].n, 2);
   });
 }

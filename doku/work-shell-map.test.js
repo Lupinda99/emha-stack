@@ -38,6 +38,8 @@ test("activeNav: Dashboard, Geräte, Alarme, Kunden, Konfiguration, Datenpflege 
     ["#/rmm/konfiguration", "konfiguration", true],
     ["#/rmm/checks", "konfiguration", false],
     ["#/rmm/richtlinien", "konfiguration", false],
+    // Dashboard-Reiter Software = #/rmm/programme; #/rmm/software bleibt der Softwarekatalog der Konfiguration
+    ["#/rmm/programme", "dashboard", false],
     ["#/rmm/software", "konfiguration", false],
     ["", "kunden", true],
     ["#/", "kunden", true],
@@ -57,10 +59,10 @@ test("historyTarget: Gerät oder Kunde, sonst nichts", () => {
   assert.deepEqual(M.historyTarget("#/kunden/33/it-doku?tab=netzwerk"), { kind: "customer", ref: "33" });
   assert.deepEqual(M.historyTarget("#/kunden/33/geraete"), { kind: "customer", ref: "33" });
   assert.deepEqual(M.historyTarget("#/kunden/33/geraete/513"), { kind: "device", ref: "33:513" });
-  assert.deepEqual(M.historyTarget("#/kunden/33/geraete/a12/details"), { kind: "device", ref: "33:a12" });
+  // Schlüssel wie in der Adresse: Agent ohne Gerät = agent-<id>; die Kurzform a<id> wird vereinheitlicht
+  assert.deepEqual(M.historyTarget("#/kunden/33/geraete/agent-12/details"), { kind: "device", ref: "33:agent-12" });
+  assert.deepEqual(M.historyTarget("#/kunden/33/geraete/a12"), { kind: "device", ref: "33:agent-12" });
   assert.deepEqual(M.historyTarget("#/kunden/33/geraete/r7"), { kind: "device", ref: "33:r7" });
-  // die heutige Adresse eines Agenten ohne Gerät
-  assert.deepEqual(M.historyTarget("#/kunden/33/geraete/agent-12"), { kind: "device", ref: "33:a12" });
   // Bericht ist keine Geräteadresse: der Kunde zählt
   assert.deepEqual(M.historyTarget("#/kunden/33/geraete/bericht"), { kind: "customer", ref: "33" });
   for (const h of ["#/rmm", "#/kunden", "#/", "", "#/datenpflege", "#/kunden/33/abbau", "#/kunden/0", "#/kunden/abc", "#/schrank/3"]) {
@@ -71,8 +73,8 @@ test("historyTarget: Gerät oder Kunde, sonst nichts", () => {
 test("parseFav: customer:<id> und device:<kunde>:<schlüssel>", () => {
   assert.deepEqual(M.parseFav("customer:33"), { kind: "customer", ref: "33", key: "customer:33" });
   assert.deepEqual(M.parseFav("device:33:513"), { kind: "device", ref: "33:513", key: "device:33:513" });
-  assert.deepEqual(M.parseFav("device:33:a12"), { kind: "device", ref: "33:a12", key: "device:33:a12" });
-  assert.deepEqual(M.parseFav("device:33:agent-12"), { kind: "device", ref: "33:a12", key: "device:33:a12" });
+  assert.deepEqual(M.parseFav("device:33:a12"), { kind: "device", ref: "33:agent-12", key: "device:33:agent-12" });
+  assert.deepEqual(M.parseFav("device:33:agent-12"), { kind: "device", ref: "33:agent-12", key: "device:33:agent-12" });
   assert.deepEqual(M.parseFav("device:33:r7"), { kind: "device", ref: "33:r7", key: "device:33:r7" });
   for (const bad of ["", "customer:", "customer:abc", "customer:0", "device:513", "device:33:", "device:33:x9", "device:33:513:1", "kunde:33", null, undefined, "customer:33 ", "customer:1234567890"]) {
     // Leerraum außen wird toleriert, alles andere abgelehnt
