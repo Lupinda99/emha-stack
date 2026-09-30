@@ -501,3 +501,22 @@ test("vCard: Mobilnummer als TEL;TYPE=CELL", () => {
   const v = buildVcardQrContent({ name: "N", phone: "1", mobile: "0171", email: "" });
   assert.match(v, /TEL:1\nTEL;TYPE=CELL:0171/);
 });
+
+// Durchklick-Rest 2026-09-30 (w0d): unbekannte Adresse im Browser -> freundliche 404-Seite im App-Layout;
+// API, Fetch und curl (Accept */*) bekommen weiter JSON.
+test("unbekannte Adresse im Browser: 404-Seite im App-Layout, API bleibt JSON", async () => {
+  await withServer(fakePool(), async (base) => {
+    const html = await fetch(`${base}/gibt-es-nicht`, { headers: authHeaders({ Accept: "text/html,application/xhtml+xml,*/*;q=0.8" }) });
+    assert.equal(html.status, 404);
+    assert.match(html.headers.get("content-type"), /text\/html/);
+    const body = await html.text();
+    assert.match(body, /Seite nicht gefunden/);
+    assert.doesNotMatch(body, /Cannot GET/);
+    const api = await fetch(`${base}/api/gibt-es-nicht`, { headers: authHeaders({ Accept: "application/json" }) });
+    assert.equal(api.status, 404);
+    assert.equal((await api.json()).error, "Nicht gefunden");
+    const curl = await fetch(`${base}/gibt-es-nicht`, { headers: authHeaders({ Accept: "*/*" }) });
+    assert.equal(curl.status, 404);
+    assert.equal((await curl.json()).error, "Nicht gefunden");
+  });
+});

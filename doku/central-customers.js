@@ -125,7 +125,7 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
         kind: "alarm",
         label: "Offene Alarme",
         value: alerts,
-        url: deep("/agenten"),
+        url: deep("/alarme"),
         ...(alerts > 0 ? { severity: "warning" } : {}),
       },
       { kind: "count", label: "Dokumente", value: documentsRes.rows[0].n, url: deep("/dokumente") },

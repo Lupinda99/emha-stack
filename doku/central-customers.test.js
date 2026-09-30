@@ -675,3 +675,23 @@ if (!enabled) {
     });
   });
 }
+
+// Durchklick-Rest 2026-09-30 (w0d, F2): die Kachel „Offene Alarme“ führt zu Kunde › RMM › Alarme (#/alarme),
+// nicht mehr in die Geräteliste „Mit Agent“.
+test("buildSummary: Kachel „Offene Alarme“ zeigt auf die Alarme des Kunden", async () => {
+  const pool = fakePool([
+    [/FROM rmm_agents/, []],
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM general_devices/, [{ n: 12 }]],
+    [/FROM locations/, [{ n: 2 }]],
+    [/FROM rmm_alerts/, [{ n: 1 }]],
+    [/FROM documents/, [{ n: 5 }]],
+  ]);
+  const summary = await buildSummary(pool, "central-x", {
+    domain: "example.test",
+    expiringAssets: async () => [],
+    expiringLicenses: async () => [],
+  });
+  const alarm = summary.items.find((i) => i.label === "Offene Alarme");
+  assert.equal(alarm.url, "https://doku.example.test/?customer=central-x#/alarme");
+});

@@ -663,9 +663,14 @@ function wireListEvents(el) {
   }
 
   el.querySelectorAll("[data-revoke]").forEach((btn) =>
-    btn.addEventListener("click", () =>
-      runShareAction(() => apiFetch(`/api/shares/${btn.dataset.revoke}`, { method: "DELETE" }))
-    )
+    btn.addEventListener("click", async () => {
+      const confirmed = await stackDialog.confirm(
+        "Diese Freigabe in den Papierkorb legen? Der Freigabelink ist sofort ungültig, Empfänger können nichts mehr abrufen. Aus dem Papierkorb kannst du sie wiederherstellen.",
+        { title: "In den Papierkorb", confirmLabel: "In den Papierkorb" }
+      );
+      if (!confirmed) return;
+      runShareAction(() => apiFetch(`/api/shares/${btn.dataset.revoke}`, { method: "DELETE" }));
+    })
   );
   el.querySelectorAll("[data-restore]").forEach((btn) =>
     btn.addEventListener("click", () =>

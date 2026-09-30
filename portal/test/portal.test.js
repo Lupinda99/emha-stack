@@ -1209,3 +1209,26 @@ test("ZAP-Baseline-Befunde behoben: kein X-Powered-By, Permissions-Policy, robot
   const robots = await (await call("GET", "/robots.txt", { raw: true })).text();
   assert.equal(robots, "User-agent: *\nDisallow: /\n");
 });
+
+// Durchklick-Rest 2026-09-30 (w0d): unbekannte Adresse im Browser -> freundliche 404-Seite in Sie-Form;
+// API, Fetch und curl (Accept */*) bekommen weiter JSON.
+test("unbekannte Adresse im Browser: 404-Seite im Portal-Layout, API bleibt JSON", async () => {
+  const html = await call("GET", "/gibt-es-nicht", { raw: true, headers: { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" } });
+  assert.equal(html.status, 404);
+  assert.match(html.headers.get("content-type"), /text\/html/);
+  const body = await html.text();
+  assert.match(body, /Seite nicht gefunden/);
+  assert.match(body, /Sie/);
+  assert.doesNotMatch(body, /Cannot GET|"error"/);
+  const api = await call("GET", "/api/gibt-es-nicht");
+  assert.equal(api.status, 404);
+  assert.equal(api.data.error, "Nicht gefunden");
+  const curl = await call("GET", "/gibt-es-nicht", { headers: { Accept: "*/*" } });
+  assert.equal(curl.status, 404);
+  assert.equal(curl.data.error, "Nicht gefunden");
+});
+
+test("Anmeldeseite: der lange Code-Knopf bricht um, statt die Seite zu weiten (kein Querscroll bei 375 px)", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "public", "portal.css"), "utf8");
+  assert.match(css, /#code-toggle \{ white-space: normal;/);
+});

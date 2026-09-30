@@ -963,6 +963,33 @@ const blackWhiteCheck = document.getElementById("blackwhite-check");
 
 let activeTemplateId = null;
 
+// Laden/Duplizieren/Exportieren/Löschen brauchen eine gewählte Vorlage: ohne Auswahl sind sie deaktiviert
+// und sagen warum (kein stummer Klick). Knöpfe, die schon wegen fehlenden Rechts gesperrt sind
+// (shared/perms-ui.js), bleiben unangetastet.
+const TEMPLATE_NEEDS_SELECTION_HINT = "Zuerst oben eine Vorlage auswählen.";
+function syncTemplateButtons() {
+  const none = !templateSelect.value;
+  for (const btn of [templateLoadBtn, templateDuplicateBtn, templateExportBtn, templateDeleteBtn]) {
+    const need = String(btn.getAttribute("data-perm") || "").split(/\s+/).filter(Boolean);
+    const lockedByPerm = need.length > 0 && window.stackPerms && !need.every(window.stackPerms.can);
+    if (lockedByPerm) continue;
+    btn.disabled = none;
+    if (none) {
+      btn.dataset.needsSelection = "1";
+      btn.setAttribute("aria-disabled", "true");
+      btn.setAttribute("title", TEMPLATE_NEEDS_SELECTION_HINT);
+      btn.setAttribute("aria-description", TEMPLATE_NEEDS_SELECTION_HINT);
+    } else {
+      delete btn.dataset.needsSelection;
+      btn.removeAttribute("aria-disabled");
+      btn.removeAttribute("title");
+      btn.removeAttribute("aria-description");
+    }
+  }
+}
+templateSelect.addEventListener("change", syncTemplateButtons);
+syncTemplateButtons();
+
 function clearActiveTemplate() {
   activeTemplateId = null;
   templateActiveNote.classList.add("hidden");
@@ -983,6 +1010,7 @@ async function loadTemplateList() {
   } catch {
     // template list is a convenience — a failed fetch just leaves the placeholder option
   }
+  syncTemplateButtons();
 }
 
 // Kundenstamm-Combobox (Variante B, GET /api/customers): Freitext bleibt möglich, ein Treffer aus
@@ -1379,6 +1407,7 @@ templateSaveBtn.addEventListener("click", async () => {
     templateLogoNote.classList.add("hidden");
     await loadTemplateList();
     templateSelect.value = data.id;
+    syncTemplateButtons();
     formStatus.textContent = "Vorlage gespeichert.";
   } catch (err) {
     formStatus.textContent = "Fehler: " + err.message;
@@ -1399,6 +1428,7 @@ templateImportFile.addEventListener("change", async () => {
     if (!res.ok) throw new Error(result.error || "Fehler");
     await loadTemplateList();
     templateSelect.value = result.id;
+    syncTemplateButtons();
     formStatus.textContent = "Vorlage importiert.";
   } catch (err) {
     formStatus.textContent = "Fehler beim Import: " + err.message;

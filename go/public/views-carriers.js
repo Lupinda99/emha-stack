@@ -474,7 +474,17 @@
       }
     });
     document.getElementById("archive-btn").addEventListener("click", async () => {
-      await g.api("POST", `/api/${c.api}/${id}/${item.archived_at ? "restore" : "archive"}`);
+      // Archivieren wirkt sofort: der Kurzlink liefert dann 404. Wiederherstellen ist harmlos, ohne Rückfrage.
+      if (!item.archived_at && !(await stackDialog.confirm(
+        `${c.singular} archivieren? Der Kurzlink ist sofort nicht mehr erreichbar (Fehler 404), bis du ihn wiederherstellst. Die erfassten Treffer bleiben erhalten.`,
+        { title: "Archivieren", confirmLabel: "Archivieren" }
+      ))) return;
+      try {
+        await g.api("POST", `/api/${c.api}/${id}/${item.archived_at ? "restore" : "archive"}`);
+      } catch (e) {
+        stackDialog.error(e.message);
+        return;
+      }
       window.renderCarrierDetail(type, id);
     });
     document.getElementById("delete-btn").addEventListener("click", async () => {

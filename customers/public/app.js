@@ -286,7 +286,12 @@ async function loadFieldDefs() {
 }
 
 async function render() {
-  const { tab, id } = parseHash();
+  const { tab, id: hashId } = parseHash();
+  // „Neuen Kunden anlegen“ als Adresse (#/kunden/neu, z. B. aus doku „Kunde anbinden“): Kundenliste zeigen
+  // und den Anlegedialog öffnen; die Adresse wird auf die Liste zurückgesetzt (Zurück-Taste öffnet ihn nicht erneut).
+  const openNew = tab === "kunden" && hashId === "neu";
+  const id = openNew ? null : hashId;
+  if (openNew) history.replaceState(null, "", "#/kunden");
   // Alte Adresse der Einstellungen: weiter in die zentralen Einstellungen (replace, damit „Zurück"
   // nicht wieder hierher und sofort erneut weiter führt).
   if (tab === "einstellungen") {
@@ -302,7 +307,13 @@ async function render() {
   try {
     await Promise.all([loadTags(), loadFieldDefs()]);
     if (tab === "kunden" && id) await renderCustomerDetail(id);
-    else if (tab === "kunden") await renderCustomers();
+    else if (tab === "kunden") {
+      await renderCustomers();
+      if (openNew) {
+        if (can("customers.anlegen")) openCustomerDialog(null);
+        else stackDialog.notice("Dir fehlt das Recht, Kunden anzulegen (Einstellungen → Rollen).");
+      }
+    }
     else if (tab === "abgleich") await renderReconcile();
     else if (tab === "import") await renderImport();
     else if (tab === "papierkorb") await renderTrash();

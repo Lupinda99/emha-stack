@@ -123,7 +123,8 @@ section[hidden], .imap-fields[hidden] { display: none; }
    Links die Rollen, rechts die Kippschalter. Unter 900 px untereinander. */
 .roles-intro { max-width: 80ch; }
 .roles-layout { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
-@media (max-width: 900px) { .roles-layout { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .roles-layout { grid-template-columns: minmax(0, 1fr); } }
+.roles-layout > *, .roles-editor, .roles-app { min-width: 0; }
 .roles-list { display: grid; gap: var(--space-2); }
 .roles-row { min-height: 0; padding: var(--space-3); }
 .roles-row.is-current { border-color: var(--accent-solid); background: var(--accent-wash); }
@@ -132,7 +133,7 @@ section[hidden], .imap-fields[hidden] { display: none; }
 .roles-app-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
 .roles-group + .roles-group { margin-top: var(--space-3); }
 .roles-group > h3 { font-size: var(--fs-sm); color: var(--muted); margin: 0 0 var(--space-2); text-transform: uppercase; letter-spacing: 0.04em; }
-.roles-switches { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--space-2) var(--space-5); }
+.roles-switches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--space-2) var(--space-5); }
 .role-switch { align-items: flex-start; }
 .role-switch .hint { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .role-switch .badge { font-size: var(--fs-xs); }

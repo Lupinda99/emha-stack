@@ -439,3 +439,12 @@ test("my-tickets: eine Antwort ohne gültige Zahlen ist 502, keine falsche Null"
   const kaputt = await call("GET", "/api/console/my-tickets", { headers: { ...CONSOLE, "X-Authentik-Username": "k.kaputt" } });
   assert.equal(kaputt.status, 502);
 });
+
+// Durchklick-Rest 2026-09-30 (w0d, F1): „Dokumentation“ und „Zugangsdaten“ im Kundenkontext-Menü landen
+// beim Kunden (doku-Kontextrouten /kunde und /zugangsdaten), nicht in der Kundenliste.
+test("quick: Dokumentation und Zugangsdaten führen direkt zum Kunden in doku", async () => {
+  const r = await call("GET", `/api/console/customers/${customerId}/quick`, { headers: CONSOLE });
+  const url = (key) => r.data.actions.find((a) => a.key === key).url;
+  assert.equal(url("doku"), `https://doku.beispiel.test/?customer=${customerId}#/kunde`);
+  assert.equal(url("credentials"), `https://doku.beispiel.test/?customer=${customerId}#/zugangsdaten`);
+});
