@@ -188,7 +188,7 @@ test("Bewertung: 1–5 geprüft, landet als interne Notiz im Ticket, nur einmal"
 // --- Monatsberichte ------------------------------------------------------------------------------
 
 test("Monatsbericht: Vorgabe nicht freigegeben, Portal sieht nichts", async () => {
-  const month = new Date().toISOString().slice(0, 7);
+  const month = require("../lib/monthly-report").monthKeyOf(Date.now()); // Monat in der Zone des Servers, nicht UTC
   const st = await call("GET", `/api/reports/monatsbericht/portal?customerId=${custA}&month=${month}`);
   assert.equal(st.status, 200);
   assert.equal(st.data.released, false);
@@ -200,7 +200,7 @@ test("Monatsbericht: Vorgabe nicht freigegeben, Portal sieht nichts", async () =
 });
 
 test("Monatsbericht: Freigabe schreibt PDF fest; nur Kunde A mit scope all sieht und lädt es; B und Direkt-Kennung nicht", async () => {
-  const month = new Date().toISOString().slice(0, 7);
+  const month = require("../lib/monthly-report").monthKeyOf(Date.now()); // Monat in der Zone des Servers, nicht UTC
   const rel = await call("PUT", "/api/reports/monatsbericht/portal", { body: { customerId: custA, month } });
   assert.equal(rel.status, 200);
   assert.equal(rel.data.released, true);
