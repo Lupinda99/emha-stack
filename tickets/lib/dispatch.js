@@ -271,21 +271,33 @@ function registerDispatchRoutes(app, deps) {
   const failWindowMs = 10 * 60 * 1000;
   const fails = new Map();
   setInterval(() => { const t = Date.now(); for (const [k, v] of fails) if (v.resetAt <= t) fails.delete(k); }, failWindowMs).unref();
-  app.get("/api/public/ical/:file", feedLimiter, (req, res) => {
+  // Nur syntaktisch falsche Schlüssel zählen als Fehlversuch: gültig geformte, aber unbekannte
+  // (widerrufene Abos, die Outlook.com von gemeinsamen Microsoft-Adressen weiter abfragt) geben 404
+  // ohne Zählung, sonst wären die Feeds aller Nutzer hinter derselben Adresse gesperrt.
+  app.get("/api/public/ical/:file", feedLimiter, async (req, res, next) => {
+    try {
     const ip = req.ip || "unknown";
     const now = Date.now();
     const f = fails.get(ip);
     if (f && f.resetAt > now && f.count >= failMax) return res.status(429).type("text/plain").send("Zu viele Anfragen");
-    const deny = () => {
+    const notFound = () => res.status(404).type("text/plain").send("Nicht gefunden");
+    const key = ICAL.keyFromParam(req.params.file);
+    if (!key) {
       const cur = fails.get(ip);
       if (!cur || cur.resetAt <= now) fails.set(ip, { count: 1, resetAt: now + failWindowMs });
       else cur.count += 1;
-      res.status(404).type("text/plain").send("Nicht gefunden");
-    };
-    const key = ICAL.keyFromParam(req.params.file);
-    if (!key) return deny();
+      return notFound();
+    }
     const username = ICAL.usernameForKey(db, key);
-    if (!username) return deny();
+    if (!username) return notFound();
+    // Ausgeschiedene oder gesperrte Techniker behalten keinen Feed: nur mit Ticketrechten ausliefern,
+    // bei nicht erreichbarer Rechteverwaltung fail-closed.
+    let allowed = false;
+    try {
+      const answer = typeof permsFor === "function" ? await permsFor(username) : null;
+      allowed = !!answer && !(isLocked && isLocked(answer)) && !!answer.permissions && (answer.permissions.has("tickets.bearbeiten") || answer.permissions.has("tickets.planen"));
+    } catch { allowed = false; }
+    if (!allowed) return notFound();
     ICAL.touchFeed(db, username, now);
     const names = userDisplayNames();
     const body = ICAL.buildCalendar({
@@ -302,6 +314,7 @@ function registerDispatchRoutes(app, deps) {
       "Referrer-Policy": "no-referrer",
     });
     res.send(body);
+    } catch (err) { next(err); }
   });
 }
 

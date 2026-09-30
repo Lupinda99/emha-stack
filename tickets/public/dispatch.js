@@ -393,7 +393,7 @@ async function dispCommit(a, slot, ctx) {
 }
 
 // --- „Verschieben nach…" (Dialog, auch für Tastatur und Handy) --------------------------------------
-async function openMoveDialog(a, { onDone = null } = {}) {
+async function openApptMoveDialog(a, { onDone = null } = {}) {
   await Promise.all([usersCache.length ? null : loadUsers().catch(() => [])]);
   const overlay = openDialog(`
     <h2>Termin verschieben</h2>
@@ -523,11 +523,11 @@ function wireDispatch(s) {
       return;
     }
     const mv = ev.target.closest("[data-move]");
-    if (mv) { const a = apptById.get(Number(mv.dataset.move)); if (a) openMoveDialog(a); return; }
+    if (mv) { const a = apptById.get(Number(mv.dataset.move)); if (a) openApptMoveDialog(a); return; }
     const act = ev.target.closest("#disp-actions [data-act]");
     if (act) {
       const a = apptById.get(Number(act.dataset.id));
-      if (act.dataset.act === "move" && a) openMoveDialog(a);
+      if (act.dataset.act === "move" && a) openApptMoveDialog(a);
       else if (act.dataset.act === "edit" && a) openAppointmentDialog({ ticket: { id: a.ticketId, label: a.ticketLabel, title: a.ticketTitle, assignee: a.username, teamId: a.teamId }, appointment: a });
       else if (act.dataset.act === "close") {
         dispSel = null;
@@ -788,7 +788,7 @@ function wireDispatch(s) {
       dispSelect(a.id, appts);
     } else if ((ev.key === "m" || ev.key === "M") && mayMove && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
       ev.preventDefault();
-      openMoveDialog(a);
+      openApptMoveDialog(a);
     }
   });
   root.addEventListener("focusout", (ev) => {

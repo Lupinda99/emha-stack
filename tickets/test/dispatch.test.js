@@ -294,12 +294,15 @@ test("Abo-Link: Klartext nur einmal, Kalender ohne SSO, nur eigene Termine, kein
   assert.equal((await fetch(`${base}/api/public/ical/${again.data.url.split("/").pop()}`)).status, 403);
 });
 
-test("Abo-Link: wer zu oft falsche Schlüssel probiert, bekommt 429 — nur von dieser Adresse", async () => {
+test("Abo-Link: nur falsch geformte Schlüssel zählen für die Sperre — gültig geformte unbekannte nie", async () => {
   const key = ICAL.createFeed(db, "b.keller", Date.now());
   const ip = "198.51.100.77";
-  for (let i = 0; i < 5; i++) assert.equal((await feed(`/api/public/ical/${ICAL.newKey()}.ics`, ip)).status, 404);
-  assert.equal((await feed(`/api/public/ical/${ICAL.newKey()}.ics`, ip)).status, 429);
-  assert.equal((await feed(`/api/public/ical/${key}.ics`, ip)).status, 429, "auch der richtige Schlüssel von dieser Adresse");
+  // widerrufene Abos (gültig geformt, unbekannt) fragen weiter: 404, keine Sperre
+  for (let i = 0; i < 12; i++) assert.equal((await feed(`/api/public/ical/${ICAL.newKey()}.ics`, ip)).status, 404);
+  assert.equal((await feed(`/api/public/ical/${key}.ics`, ip)).status, 200, "gültiger Feed hinter derselben Adresse bleibt erreichbar");
+  for (let i = 0; i < 5; i++) assert.equal((await feed(`/api/public/ical/kaputt${i}.ics`, ip)).status, 404);
+  assert.equal((await feed("/api/public/ical/kaputt9.ics", ip)).status, 429);
+  assert.equal((await feed(`/api/public/ical/${key}.ics`, ip)).status, 429, "Raten mit falschen Formaten sperrt die Adresse");
   assert.equal((await feed(`/api/public/ical/${key}.ics`, "198.51.100.78")).status, 200, "andere Adresse unberührt");
   ICAL.revokeFeed(db, "b.keller");
 });
