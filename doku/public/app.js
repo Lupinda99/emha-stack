@@ -9305,7 +9305,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
   view.querySelectorAll(".token-leaked-btn").forEach((b) => {
     b.addEventListener("click", async () => {
       const since = await stackDialog.prompt(`Seit wann ist der Token von „${b.dataset.name}" vermutlich abgeflossen?\n\nDatum und Uhrzeit (TT.MM.JJJJ HH:MM) — leer = seit dem Anlegen des Zugangs.`,
-        { title: "Token geleakt", value: "", confirmLabel: "Weiter" });
+        { title: "Token geleakt", value: "", confirmLabel: "Weiter", required: false });
       if (since === null) return;
       let iso = "";
       const m = /^\s*(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+(\d{1,2}):(\d{2}))?\s*$/.exec(since);

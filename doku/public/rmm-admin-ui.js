@@ -500,6 +500,7 @@ async function renderCustomerRmmSettings(customerId) {
         <dl class="facts">
           <div><dt>Modus</dt><dd>${escapeHtml(policyValueText(settings.patchMode, forCustomer.patchMode))}</dd></div>
           <div><dt>Notbremse</dt><dd>${brake ? `<span class="status-fail"><span aria-hidden="true">✕</span> gezogen${brake.scope === "global" ? " (für alle Kunden)" : brake.where ? ` (${escapeHtml(brake.where)})` : ""}</span>` : `<span class="status-ok"><span aria-hidden="true">✓</span> nicht gezogen</span>`}</dd></div>
+          <div><dt>Ausstehend</dt><dd>${s.patchPending ? plural(s.patchPending, "Update", "Updates") + " (Gerät × Update)" : "keine"}</dd></div>
           <div><dt>Zurückgehalten</dt><dd>${s.patchHolds ? plural(s.patchHolds, "Update", "Updates") : "keins"}</dd></div>
         </dl>
       </section>

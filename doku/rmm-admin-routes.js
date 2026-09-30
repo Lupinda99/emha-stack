@@ -6,6 +6,7 @@
 // Jobs …), dazu seine Richtlinie, Installationsprofile, Notbremse und Bedenkzeit. Ohne: die
 // globalen Werte und wie viele Kunden etwas Eigenes haben.
 const policies = require("./policies");
+const { pendingPatchCountSql } = require("./lib/patch-states");
 
 const KILL_SWITCHES = ["agent_commands", "automation_commands", "patch_rollout"];
 
@@ -41,7 +42,7 @@ async function summary(db, customerId) {
   if (custRow) layers.push({ scope: "customer", label: "Kunde", settings: custRow.settings });
   const eff = policies.effectivePolicy(layers).values;
 
-  const [checks, templates, notify, groups, software, scripts, jobs, maintenance, versions, agents, flags, holds, profiles, bedenkzeit, customerFlags] = await Promise.all([
+  const [checks, templates, notify, groups, software, scripts, jobs, maintenance, versions, agents, flags, holds, profiles, bedenkzeit, customerFlags, pendingPatches] = await Promise.all([
     owned("rmm_checks", "enabled"),
     one(`SELECT count(DISTINCT template_key)::int AS n FROM rmm_checks WHERE template_key IS NOT NULL AND ($1::int IS NULL OR customer_id IS NULL OR customer_id = $1)`, [c]),
     owned("rmm_notification_rules", "enabled"),
@@ -79,6 +80,7 @@ async function summary(db, customerId) {
     // Zeile des Kunden je Notaus-Schalter. Zum Umschalten (PUT/DELETE /api/rmm/flags) braucht die
     // Oberfläche id und Wert GENAU dieser Ebene, nicht nur das Veto-Ergebnis in `stops`.
     c ? all(`SELECT id, flag, enabled FROM rmm_feature_flags WHERE scope = 'customer' AND scope_id = $1 AND flag = ANY($2::text[])`, [c, KILL_SWITCHES]) : null,
+    one(`SELECT ${pendingPatchCountSql("($1::int IS NULL OR a.customer_id = $1)")} AS n`, [c]),
   ]);
 
   const byScope = (scope) => policyRows.filter((p) => p.scope === scope && (!c || Number(p.owner) === c));
@@ -107,6 +109,7 @@ async function summary(db, customerId) {
     agents: { active: n(agents, "active"), pending: n(agents, "pending"), quarantined: n(agents, "quarantined") },
     stops: flags.map((f) => ({ flag: f.flag, scope: f.scope, customerName: f.customer_name || "", where: f.location_name || f.device_name || "" })),
     patchHolds: n(holds),
+    patchPending: n(pendingPatches),
     profiles: profiles ? { active: n(profiles, "active"), total: n(profiles, "total") } : null,
     bedenkzeit: c ? Boolean(bedenkzeit && bedenkzeit.enabled) : null,
     // Je Notaus-Schalter die Kundenzeile: enabled false = beim Kunden ausgelöst, true = ausdrücklich

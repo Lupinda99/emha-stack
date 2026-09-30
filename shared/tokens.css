@@ -580,7 +580,7 @@ main.page-full { --page-max: var(--w-full); }
 /* Raster, das sich selbst füllt. --col-min steuert, ab wann umbrochen wird. */
 .grid-auto {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--col-min, 220px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--col-min, 220px), 100%), 1fr));
   gap: var(--space-3);
   align-items: start;
 }
@@ -1018,7 +1018,7 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 /* Mehrere Felder nebeneinander, die bei Platzmangel umbrechen. */
 .field-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(var(--col-min, 220px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--col-min, 220px), 100%), 1fr));
   gap: var(--space-4);
   align-items: start;
 }

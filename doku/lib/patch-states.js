@@ -7,4 +7,12 @@
 const PENDING_PATCH_STATES = ["detected", "installing", "failed"];
 const PENDING_PATCH_SQL = PENDING_PATCH_STATES.map((s) => `'${s}'`).join(", ");
 
-module.exports = { PENDING_PATCH_STATES, PENDING_PATCH_SQL };
+// Anzahl ausstehender Updates (Gerät × Update) als Unterabfrage. `where` sagt, für wen gezählt wird
+// (z. B. "a.customer_id = c.id"); Agenten zählen, solange sie aktiv oder in Quarantäne sind. Lagebild
+// (nach Kunden) und Kunde › RMM-Einstellungen › Windows Update benutzen diese eine Definition.
+function pendingPatchCountSql(where) {
+  return `(SELECT count(*)::int FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
+            WHERE ${where} AND p.status IN (${PENDING_PATCH_SQL}))`;
+}
+
+module.exports = { PENDING_PATCH_STATES, PENDING_PATCH_SQL, pendingPatchCountSql };

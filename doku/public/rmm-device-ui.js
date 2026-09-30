@@ -100,7 +100,7 @@ function renderUserTool(panel, agent) {
         ${open ? `<p class="m-0">${rmmStatusBadge(...(STATUS[open.status] || ["info", open.status]))} ${escapeHtml(open.reason)} · ${open.prompts} Rückfrage(n)${open.last_answer ? ` · zuletzt: ${escapeHtml(open.last_answer)}` : ""}${open.deadline_at ? ` · Frist ${escapeHtml(window.stackFormat.dateTime(open.deadline_at))}` : ""}
           ${can("rmm.command.reboot") ? `<button type="button" class="btn btn-ghost btn-sm" data-cancel-req="${open.id}">Abbrechen</button>` : ""}</p>`
           : can("rmm.command.reboot") ? `<form data-reboot class="items-end cluster">
-            <div class="field"><label for="rr-reason">Grund</label><input id="rr-reason" maxlength="200" value="Wartung"></div>
+            <div class="field"><label for="rr-reason">Grund</label><input id="rr-reason" maxlength="200" required placeholder="z. B. Wartung, Updates installieren"></div>
             <div class="field"><label for="rr-defer">Erneut fragen nach</label><select id="rr-defer">${[[30, "30 Minuten"], [60, "1 Stunde"], [120, "2 Stunden"], [240, "4 Stunden"]].map(([v, l]) => `<option value="${v}" ${v === 60 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
             <div class="field"><label for="rr-deadline">Spätestens nach</label><select id="rr-deadline"><option value="">keine Frist</option>${[[4, "4 Stunden"], [8, "8 Stunden"], [24, "1 Tag"], [72, "3 Tagen"]].map(([v, l]) => `<option value="${v}" ${v === 24 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
             <button type="submit" class="btn btn-primary btn-sm">Neustart anfragen</button>
@@ -119,7 +119,7 @@ function renderUserTool(panel, agent) {
       e.preventDefault();
       const reason = panel.querySelector("#rr-reason").value.trim();
       if (!reason) { await stackDialog.error("Bitte einen Grund für den Neustart angeben."); panel.querySelector("#rr-reason").focus(); return; }
-      if (!await stackDialog.confirm(`Neustart für „${agent.hostname}" anfragen?
+      if (!await stackDialog.confirm(`Neustart für „${agent.hostname || "dieses Gerät"}" anfragen?
 
 Der Benutzer wird gefragt „Jetzt neu starten?". Grund: ${reason}`, { title: "Neustart anfragen", confirmLabel: "Anfragen" })) return;
       try {
@@ -134,7 +134,7 @@ Der Benutzer wird gefragt „Jetzt neu starten?". Grund: ${reason}`, { title: "N
     });
     // Inventar 2 N4: der Sofort-Neustart ist eine Option dieses Werkzeugs (vorher eigener Knopf im Block „Agent“).
     panel.querySelector("[data-reboot-now]")?.addEventListener("click", async () => {
-      if (!await stackDialog.confirm(`„${agent.hostname}“ jetzt neu starten?\n\nDer Befehl gilt 10 Minuten; der Rechner startet 30 Sekunden nach Empfang neu.`, { title: "Sofort neu starten", confirmLabel: "Neu starten", danger: true })) return;
+      if (!await stackDialog.confirm(`„${agent.hostname || "dieses Gerät"}“ jetzt neu starten?\n\nDer Befehl gilt 10 Minuten; der Rechner startet 30 Sekunden nach Empfang neu.`, { title: "Sofort neu starten", confirmLabel: "Neu starten", danger: true })) return;
       try {
         const out = await api(`/api/agents/${agent.id}/commands`, { method: "POST", body: JSON.stringify({ type: "REBOOT", params: {} }) });
         state.message = out && out.held ? out.message : "Neustart eingereiht — der Rechner startet, sobald der Agent den Befehl abholt.";

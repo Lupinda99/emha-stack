@@ -6,7 +6,7 @@ const deviceGroups = require("./device-groups");
 const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("./lib/alive-customer");
 const fleet = require("./lib/rmm-fleet");
-const { PENDING_PATCH_SQL } = require("./lib/patch-states");
+const { PENDING_PATCH_SQL, pendingPatchCountSql } = require("./lib/patch-states");
 const commandState = require("./command-state");
 const jobEngine = require("./job-engine");
 const policies = require("./policies");
@@ -1207,8 +1207,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged') AND al.severity = 'info') AS hints,
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged') AND al.severity = 'warning') AS warnings,
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged') AND al.severity IN ('error', 'critical')) AS critical,
-              (SELECT count(*)::int FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
-                WHERE a.customer_id = c.id AND p.status IN (${PENDING_PATCH_SQL})) AS updates_pending
+              ${pendingPatchCountSql("a.customer_id = c.id")} AS updates_pending
          FROM customers c WHERE c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
     );
     // Gruppen nacheinander, aber aus dem 60-s-Cache — der Schnappschuss wird je Gruppe höchstens
