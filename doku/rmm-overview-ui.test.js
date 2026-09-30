@@ -338,8 +338,11 @@ test("index.html: Skript nach device-table-ui.js, geänderte Dateien mit neuer V
   const at = (name) => html.indexOf(`/${name}?v=`);
   assert.ok(at("rmm-overview-ui.js") > at("device-table-ui.js") && at("device-table-ui.js") > 0);
   assert.ok(at("rmm-overview-ui.js") > at("app.js"));
-  for (const f of ["app.js", "device-page-ui.js", "styles.css"]) assert.match(html, new RegExp(`/${f.replace(".", "\\.")}\\?v=20260930-ninja2"`), f);
-  assert.match(html, /\/rmm-overview-ui\.js\?v=20260930-ninja2b"/, "geändert nach dem Review: neue Version");
+  // Genaue Versionsnummern ändern sich bei jedem Zusammenführen; geprüft wird nur, dass die in dieser Runde
+  // geänderten Dateien eine Version aus dieser Runde tragen (sonst liefert der Browser die alte aus dem Cache).
+  for (const f of ["app.js", "device-page-ui.js", "styles.css", "rmm-overview-ui.js"]) {
+    assert.match(html, new RegExp(`/${f.replace(".", "\\.")}\\?v=20260930-ninja\\d+[a-z]?"`), f);
+  }
 });
 
 test("Rechte in der Oberfläche: Software braucht rmm.software.read, Patching und Aktivitäten rmm.view", () => {
