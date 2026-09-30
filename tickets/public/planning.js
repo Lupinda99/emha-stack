@@ -452,8 +452,7 @@ async function renderPlanning() {
   // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): wie Liste/Board ein
   // Hinweis statt einer leeren Woche ohne Erklärung.
   if (scopeNoTeams) {
-    view.innerHTML = `<div class="list-toolbar-filters mb-3">${viewSegmentHtml("planung")}</div>${groupsEmptyStateHtml()}`;
-    wireViewSegment(view);
+    view.innerHTML = groupsEmptyStateHtml();
     return;
   }
   const qp0 = new URLSearchParams(currentQuery || "");
@@ -602,7 +601,7 @@ async function renderPlanning() {
 
   const monthGridHtml = () => {
     const cellDays = planMonthGridDays(planMonthAnchor);
-    return `<div class="plan-month-weekdays">${APPT_WEEKDAYS.slice(1).concat(APPT_WEEKDAYS[0]).map((w) => `<div class="plan-month-weekday">${w}</div>`).join("")}</div>
+    return `<div class="plan-month"><div class="plan-month-weekdays">${APPT_WEEKDAYS.slice(1).concat(APPT_WEEKDAYS[0]).map((w) => `<div class="plan-month-weekday">${w}</div>`).join("")}</div>
     <div class="plan-month-days" aria-label="Termine und Wartungen ${monthLabel()}">
       ${cellDays.map((d) => {
         const iso = localIsoDay(d);
@@ -617,20 +616,26 @@ async function renderPlanning() {
           ${entries.join("")}
         </div>`;
       }).join("")}
-    </div>`;
+    </div></div>`;
   };
 
+  // Eine kompakte Werkzeugleiste (Umbau Arbeitsansichten 2026-09-30, tokens.css 11.8): Woche ·
+  // Monat · Tafel, Zurück/Heute/Weiter mit dem Zeitraum, rechts „Wartungen einblenden" und die Zahl.
+  // Liste · Board · Planung sind die Reiter unter dem Kopf.
   view.innerHTML = `
-    <div class="list-toolbar-filters mb-3">
-      ${viewSegmentHtml("planung")}
-      <div class="segmented" role="group" aria-label="Woche, Monat oder Tafel">${seg("woche", "Woche")}${seg("monat", "Monat")}${seg("tafel", "Tafel")}</div>
-      <label class="switch-line"><input type="checkbox" role="switch" id="plan-wartungen" ${wartungenOn ? "checked" : ""}> Wartungen einblenden</label>
-    </div>
-    <div class="plan-toolbar no-print" role="group" aria-label="${monthView ? "Monat wählen" : "Woche wählen"}">
-      <button type="button" class="btn btn-secondary btn-sm" id="plan-prev" aria-label="${monthView ? "Vormonat" : "Vorige Woche"}">${PLAN_PREV_ICON} Zurück</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="plan-today"${(monthView ? planMonthAnchor === `${today.slice(0, 7)}-01` : from === planMonday(today)) ? ' aria-pressed="true"' : ""}>Heute</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="plan-next" aria-label="${monthView ? "Folgemonat" : "Nächste Woche"}">Weiter ${PLAN_NEXT_ICON}</button>
-      <h2 class="plan-week" id="plan-week" aria-live="polite">${monthView ? escapeHtml(monthLabel()) : `KW ${week} <span class="muted">· ${rangeText}</span>`}</h2>
+    <div class="list-toolbar is-dense plan-bar no-print">
+      <div class="list-toolbar-filters">
+        <div class="segmented" role="group" aria-label="Woche, Monat oder Tafel">${seg("woche", "Woche")}${seg("monat", "Monat")}${seg("tafel", "Tafel")}</div>
+        <div class="plan-toolbar" role="group" aria-label="${monthView ? "Monat wählen" : "Woche wählen"}">
+          <button type="button" class="btn btn-secondary btn-sm" id="plan-prev" aria-label="${monthView ? "Vormonat" : "Vorige Woche"}">${PLAN_PREV_ICON} Zurück</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="plan-today"${(monthView ? planMonthAnchor === `${today.slice(0, 7)}-01` : from === planMonday(today)) ? ' aria-pressed="true"' : ""}>Heute</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="plan-next" aria-label="${monthView ? "Folgemonat" : "Nächste Woche"}">Weiter ${PLAN_NEXT_ICON}</button>
+          <h2 class="plan-week" id="plan-week" aria-live="polite">${monthView ? escapeHtml(monthLabel()) : `KW ${week} <span class="muted">· ${rangeText}</span>`}</h2>
+        </div>
+      </div>
+      <div class="list-toolbar-actions">
+        <label class="switch-line"><input type="checkbox" role="switch" id="plan-wartungen" ${wartungenOn ? "checked" : ""}> Wartungen einblenden</label>
+      </div>
     </div>
     <div class="bar-row resp-bar plan-filter no-print" role="group" aria-label="Personen und Gruppen (Mehrfachauswahl)">
       <span class="chip-group-label">Zeigen</span>
@@ -639,6 +644,7 @@ async function renderPlanning() {
       ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Gruppen</span>${teams.map((t) => chip(`team:${t.id}`, t.name)).join("")}` : ""}
       ${others.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Personen</span>${others.map((u) => chip(`user:${u.username}`, u.name || u.username)).join("")}` : ""}
     </div>
+    <div class="work-body is-fit plan-body">
     <p class="list-count" role="status"><strong>${shown.length}</strong> ${shown.length === 1 ? "Termin" : "Termine"}${monthView ? ` in ${monthLabel()}` : ` in KW ${week}`}${selected.size ? " (gefiltert)" : ""}${wartungenOn ? ` · ${shownWartungen.length} ${shownWartungen.length === 1 ? "Wartung" : "Wartungen"}` : ""}</p>
     ${shownRows.length === 0
       ? '<div class="empty-state"><h2>Niemand ausgewählt</h2><p>Oben „Alle" wählen oder eine Person/Gruppe.</p></div>'
@@ -664,7 +670,8 @@ async function renderPlanning() {
         ${events.length ? `<ul class="plan-cards">${events.map((e) => `<li>${wartungCardHtml(e)}</li>`).join("")}</ul>` : ""}
       </section>`;
     }).join("")}</div>`}
-    <p class="hint">Termine werden in der Ticketakte unter „Planung" angelegt.${monthView ? "" : " In der Tabelle lässt sich ein Termin mit der Maus auf einen anderen Tag oder Techniker ziehen; die Ansicht „Tafel“ bietet zusätzlich Uhrzeiten, Ticketliste und Bedienung per Tastatur."} Zeichen: ${Object.values(APPT_STATUS).map((s) => `${s.sign} ${s.word}`).join(", ")}.</p>
+    <p class="hint plan-hint">Termine werden in der Ticketakte unter „Planung" angelegt.${monthView ? "" : " In der Tabelle lässt sich ein Termin mit der Maus auf einen anderen Tag oder Techniker ziehen; die Ansicht „Tafel“ bietet zusätzlich Uhrzeiten, Ticketliste und Bedienung per Tastatur."} Zeichen: ${Object.values(APPT_STATUS).map((s) => `${s.sign} ${s.word}`).join(", ")}.</p>
+    </div>
   `;
 
   document.getElementById("plan-wartungen").addEventListener("change", (e) => {
@@ -677,7 +684,6 @@ async function renderPlanning() {
     if (b.dataset.ansicht === "monat" || b.dataset.ansicht === "tafel") qp.set("ansicht", b.dataset.ansicht); else qp.delete("ansicht");
     navigate(`#/planung${qp.toString() ? `?${qp}` : ""}`);
   }));
-  wireViewSegment(view);
 
   // Über render(): Ladezustand, Fehleranzeige und Kopf kommen so vom selben Weg wie beim Reiterwechsel.
   const goWeek = (iso) => {

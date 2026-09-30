@@ -4306,3 +4306,22 @@ main.page-work {
 .hint-bar.is-warn { border-left-color: var(--warn-fill); }
 .hint-bar.is-danger { border-left-color: var(--danger-fill); }
 .hint-bar-text { flex: 1 1 16rem; min-width: 0; }
+
+/* --- 11.8 Werkzeugleiste einer Arbeitsliste (tickets: Liste, Board, Planung; 2026-09-30) -------
+   Die Listen-Werkzeugleiste (Abschnitt „Listen-Werkzeugleiste") in der Arbeitsfläche: eine Zeile
+   direkt unter Kopf und Reitern, Felder und Segmente 34 px statt 40 px, ohne eigenen Abstand darunter
+   (den setzt main.page-work). Auf dem Handy bleiben die Fingerziele wie überall 44 px.
+     <form class="list-toolbar is-dense" role="search">
+       <div class="list-toolbar-filters"><div class="segmented">…</div></div>
+       <div class="list-toolbar-search"><input type="search"></div>
+       <div class="list-toolbar-actions">…<p class="list-count">25 Tickets</p></div>
+     </form>                                                                                      */
+.list-toolbar.is-dense { margin: 0; gap: var(--space-2) var(--space-3); }
+.list-toolbar.is-dense :where(select, input[type="search"], input[type="text"], input:not([type])) { min-height: 34px; padding-block: 0.25rem; font-size: var(--fs-sm); }
+.list-toolbar.is-dense .list-toolbar-search { flex-basis: 10rem; }
+.list-toolbar.is-dense .seg-btn { min-height: 34px; padding-inline: 8px; }
+.list-toolbar.is-dense :where(.btn) { min-height: 34px; }
+@media (max-width: 640px) {
+  .list-toolbar.is-dense :where(select, input[type="search"], input[type="text"], input:not([type])) { min-height: 44px; font-size: 16px; }
+  .list-toolbar.is-dense .seg-btn, .list-toolbar.is-dense :where(.btn) { min-height: 40px; }
+}

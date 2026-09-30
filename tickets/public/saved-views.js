@@ -1,6 +1,7 @@
-// Gespeicherte Ansichten der Ticketliste (2026-09-23; seit Design-Runde 2 als Select „Ansicht"
-// in der Listen-Werkzeugleiste, zusammen mit der Zuständigkeit). Eine Auswahl setzt eine fertige
-// Filterkombination, statt sie aus Zuständigkeit, Status und weiteren Filtern zusammenzuklicken.
+// Gespeicherte Ansichten der Ticketliste (2026-09-23; seit dem Umbau 2026-09-30 als Gruppe
+// „Ansichten" in der Seitenleiste, Verwalten im Menü „Ansicht" der Werkzeugleiste). Eine Auswahl
+// setzt eine fertige Filterkombination, statt sie aus Zuständigkeit, Status und weiteren Filtern
+// zusammenzuklicken.
 //
 //   - Eingebaute Ansichten stehen hier im Code und gelten für alle.
 //   - Eigene Ansichten liegen serverseitig je Benutzer (GET/POST /api/views, PUT/DELETE
@@ -27,9 +28,8 @@ let legacyViewsChecked = false;
 
 function builtinViews() {
   const views = [];
-  // „Meine offenen" und „Nicht zugewiesen" gehen seit der Navigation Welle 3 im Umfang-Umschalter
-  // (?umfang=mir|alle) und der Kennzahlen-Leiste auf (public/app.js, ticketKpiStripHtml) — als
-  // Ansicht gäbe es sie doppelt.
+  // „Meine offenen" und „Nicht zugewiesen" sind Einträge der Seitenleiste (?umfang=mir,
+  // ?umfang=alle&unassigned=1) — als Ansicht gäbe es sie doppelt.
   // Die Werkstatt-Gruppe gibt es nicht überall — die Ansicht erscheint nur, wenn sie gepflegt ist.
   const werkstatt = teamsCache.find((t) => t.active && String(t.name || "").trim().toLowerCase() === "werkstatt");
   if (werkstatt) views.push({ key: "werkstatt", name: "Werkstatt", filter: { status: "open", teamId: String(werkstatt.id) } });
@@ -73,6 +73,10 @@ function hashListFilter(query, views, me) {
   const viewKey = (params.get("view") || "").trim();
   const view = viewKey ? (views || []).find((v) => v.key === viewKey) : null;
   if (view) Object.assign(out, view.filter);
+  // Eigene Ansicht aus der Seitenleiste (`view=u<id>`): ihr Filter liegt serverseitig und ist beim
+  // Auswerten der Adresse oft noch nicht geladen — renderTickets() löst `ownView` nach dem Laden auf
+  // (resolvePendingOwnView), genau einmal je Aufruf der Adresse.
+  else if (/^u\d{1,9}$/.test(viewKey)) out.ownView = viewKey.slice(1);
   const sla = HASH_SLA[(params.get("sla") || "").trim().toLowerCase()];
   if (sla) out.sla = sla;
   if (params.get("unassigned") === "1") out.unassigned = "1";
@@ -112,16 +116,11 @@ function viewMatches(view) {
   });
 }
 
-// Eigene zuerst: deckt sich eine eigene Ansicht mit einer eingebauten, soll ihr ⋯-Menü erreichbar sein.
+// Eigene zuerst: deckt sich eine eigene Ansicht mit einer eingebauten, soll ihr Umbenennen/Löschen
+// im Menü „Ansicht" erreichbar sein.
 function activeViewKey() {
   const hit = [...ownViews(), ...builtinViews()].find(viewMatches);
   return hit ? hit.key : null;
-}
-
-function applyView(view) {
-  const base = { ...EMPTY_FILTER, customerId: contextCustomerId || "" };
-  ticketFilter = viewMatches(view) ? base : { ...base, ...view.filter, page: 1 };
-  renderTickets();
 }
 
 async function loadSavedViews({ force = false } = {}) {
@@ -190,72 +189,22 @@ async function importLegacyViews() {
   return created > 0;
 }
 
-// Auswahl „Ansicht" (Design-Runde 2, 2026-09-28): eingebaute und eigene Ansichten und die
-// Zuständigkeit stehen in EINEM Select der Listen-Werkzeugleiste — vorher waren es zwei Chipreihen
-// („Ansichten", „Zuständig"), in denen „Nicht zugewiesen" zweimal stand. Die Ansicht setzt eine
-// fertige Filterkombination; ein Zuständiger ersetzt nur die Zuständigkeit und lässt Status, Kunde
-// und Suche stehen. Passt der Filter zu keinem Eintrag (mehrere Zuständige aus einer alten
-// Einstellung, „Mir zugewiesen" in allen Status …), steht er als eigener, nicht wählbarer Eintrag
-// oben, damit das Select nie etwas Falsches anzeigt.
-function viewSelectState(facets) {
-  const f = facets || { all: 0, unassigned: 0, assignees: {}, teams: {} };
-  const count = (map, k) => (map && map[k]) || 0;
-  const resp = respKeys(ticketFilter);
-  // Personen wie bisher in der Zuständigkeitsleiste: nur wer im Service Desk arbeitet oder in den
-  // Treffern Tickets hat; der Angemeldete steckt in „Meine offenen".
-  const people = usersCache
-    .filter((u) => u.workCount > 0 || resp.has(`user:${u.username}`) || count(f.assignees, u.username) > 0)
-    .map((u) => ({ username: u.username, name: u.name || u.username }));
-  for (const username of Object.keys(f.assignees || {})) if (!people.some((p) => p.username === username)) people.push({ username, name: username });
-  const respOptions = [
-    ...teamsCache.filter((t) => t.active || resp.has(`team:${t.id}`)).map((t) => ({ value: `resp:team:${t.id}`, label: `${t.name} (${count(f.teams, t.id)})` })),
-    ...people.filter((p) => p.username !== me.username).map((p) => ({ value: `resp:user:${p.username}`, label: `${p.name} (${count(f.assignees, p.username)})` })),
-  ];
-  const active = activeViewKey();
-  let current;
-  if (active) current = `view:${active}`;
-  else if (resp.size === 0) current = "resp:all";
-  else if (resp.size === 1) current = `resp:${[...resp][0]}`;
-  else current = "custom";
-  return { f, resp, respOptions, current };
-}
+// Menü „Ansicht ▾" (Umbau Arbeitsansichten 2026-09-30): eingebaute und eigene Ansichten stehen als
+// Gruppe „Ansichten" in der Seitenleiste (sidebarViewItems unten); hier bleibt nur das Verwalten —
+// den aktuellen Filter speichern und eine gerade aktive eigene Ansicht umbenennen oder löschen. Die
+// frühere Auswahl „Ansicht" mit Zuständigkeit entfällt: den Umfang wählt die Seitenleiste, Gruppe
+// und Person stehen unter „Weitere Filter".
+const VIEW_CHEVRON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
 
-function respDescription(resp) {
-  return [...resp].map((k) => {
-    if (k === "none") return "nicht zugewiesen";
-    if (k.startsWith("team:")) return (teamsCache.find((t) => String(t.id) === k.slice(5)) || {}).name || k.slice(5);
-    const u = k.slice(5);
-    return u === me.username ? "mir" : userLabel(u);
-  }).join(" + ");
-}
-
-function viewSelectHtml(facets) {
-  const { f, resp, respOptions, current } = viewSelectState(facets);
-  const own = ownViews();
-  const opt = (value, label) => `<option value="${escapeHtml(value)}"${value === current ? " selected" : ""}>${escapeHtml(label)}</option>`;
-  const known = new Set(["resp:all", ...builtinViews().map((v) => `view:${v.key}`), ...own.map((v) => `view:${v.key}`), ...respOptions.map((o) => o.value)]);
-  // Nicht mehr `disabled` (Nachbesserung d2-fix): eine Team+Person-Kombination — auch aus einer
-  // gespeicherten Ansicht — lässt sich seit den Selects „Team"/„Person" unter „Weitere Filter"
-  // wieder bedienen; dieser Eintrag beschreibt sie nur noch, statt tatenlos gesperrt dazustehen.
-  const extra = known.has(current) ? "" : `<option value="" selected>Zuständig: ${escapeHtml(respDescription(resp))}</option>`;
-  return `<label class="sr-only" for="f-view">Ansicht</label>
-    <select id="f-view" class="view-select">
-      ${extra}
-      ${opt("resp:all", `Alle Tickets (${f.all || 0})`)}
-      <optgroup label="Ansichten">${builtinViews().map((v) => opt(`view:${v.key}`, v.name)).join("")}</optgroup>
-      ${own.length ? `<optgroup label="Eigene Ansichten">${own.map((v) => opt(`view:${v.key}`, v.name)).join("")}</optgroup>` : ""}
-      ${respOptions.length ? `<optgroup label="Zuständig">${respOptions.map((o) => opt(o.value, o.label)).join("")}</optgroup>` : ""}
-    </select>`;
-}
-
-// Zusatzaktionen rechts in der Werkzeugleiste: „⋯" mit Ansicht speichern und — ist gerade eine
-// eigene Ansicht gewählt — Umbenennen und Löschen.
 function viewMenuHtml() {
   const active = activeViewKey();
-  const ownActive = active && active.startsWith("own-") ? ownViews().find((v) => v.key === active) : null;
+  const hit = active ? [...ownViews(), ...builtinViews()].find((v) => v.key === active) : null;
+  const ownActive = hit && hit.own ? hit : null;
   return `<div class="more-menu view-menu">
-      <button type="button" class="btn btn-secondary btn-sm" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-list" aria-label="Ansichten verwalten" title="Ansichten verwalten">${MORE_ICON}</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-list">Ansicht ${VIEW_CHEVRON}</button>
       <div class="menu more-menu-list" id="view-menu-list" role="menu" hidden>
+        ${hit ? `<div class="menu-label">Aktiv: ${escapeHtml(hit.name)}</div>` : ""}
         <button type="button" class="menu-item" role="menuitem" data-view-act="save">Aktuellen Filter als Ansicht speichern …</button>
         ${ownActive ? `<button type="button" class="menu-item" role="menuitem" data-view-act="rename" data-view-id="${ownActive.id}">„${escapeHtml(ownActive.name)}“ umbenennen …</button>
         <button type="button" class="menu-item is-danger" role="menuitem" data-view-act="delete" data-view-id="${ownActive.id}">„${escapeHtml(ownActive.name)}“ löschen</button>` : ""}
@@ -264,23 +213,7 @@ function viewMenuHtml() {
     ${savedViewsError ? `<span class="hint">! Eigene Ansichten gerade nicht erreichbar.</span>` : ""}`;
 }
 
-function wireViewSelect(scope) {
-  const select = scope.querySelector("#f-view");
-  select?.addEventListener("change", () => {
-    const value = select.value;
-    if (value.startsWith("view:")) {
-      const v = [...builtinViews(), ...ownViews()].find((x) => `view:${x.key}` === value);
-      if (v) applyView(v);
-      return;
-    }
-    if (value === "resp:all") {
-      // Eine Ansicht verlassen heißt: zurück auf die ungefilterte Liste (Kunde aus der Shell bleibt).
-      ticketFilter = activeViewKey() ? { ...EMPTY_FILTER, customerId: contextCustomerId || "" } : { ...ticketFilter, ...respFilter(new Set()), page: 1 };
-    } else if (value.startsWith("resp:")) {
-      ticketFilter = { ...ticketFilter, ...respFilter(new Set([value.slice(5)])), page: 1 };
-    }
-    renderTickets();
-  });
+function wireViewMenu(scope) {
   scope.querySelectorAll("[data-view-act]").forEach((b) =>
     b.addEventListener("click", () => {
       if (b.dataset.viewAct === "save") { openSaveViewDialog(); return; }
@@ -290,6 +223,38 @@ function wireViewSelect(scope) {
       else deleteSavedView(v);
     })
   );
+}
+
+// `#/tickets?view=u<id>` (Seitenleiste): nach dem Laden der eigenen Ansichten deren Filter setzen —
+// wie eine eingebaute Ansicht über hashListFilter, nur später. Unbekannte Kennung: Liste wie ohne.
+function resolvePendingOwnView() {
+  if (!ticketFilter.ownView) return;
+  const v = savedViews.find((x) => String(x.id) === String(ticketFilter.ownView));
+  const base = { ...EMPTY_FILTER, customerId: contextCustomerId || "" };
+  ticketFilter = v ? { ...base, ...pickViewQuery(v.query), page: 1 } : { ...ticketFilter, ownView: "" };
+}
+
+// --- Vertrag mit der Seitenleiste (Paket R, shared/work-shell.js) -----------------------------------
+// sidebarViewItems() liefert die Gruppe „Ansichten": eingebaute und eigene Ansichten als Links in die
+// Liste. Aktiv ist der Eintrag, dessen Schlüssel in der Adresse steht (`view=`), und nur auf Liste,
+// Board oder Planung — in einer Akte ist keine Ansicht „aktuell". Nach Speichern, Umbenennen und
+// Löschen feuert `tickets:views-changed`, die Leiste zeichnet dann neu.
+function sidebarViewItemsFrom(builtins, own, hash) {
+  const raw = String(hash || "").replace(/^#\/?/, "");
+  const [path, query] = raw.split("?");
+  const [tab, id] = path.split("/");
+  const onList = ["tickets", "board", "planung"].includes(tab) && !id;
+  const current = onList ? (new URLSearchParams(query || "").get("view") || "").trim() : "";
+  const item = (key, label) => ({ key, label, href: `#/tickets?view=${encodeURIComponent(key)}`, current: current !== "" && current === key });
+  return [...(builtins || []).map((v) => item(v.key, v.name)), ...(own || []).map((v) => item(`u${v.id}`, v.name))];
+}
+function notifyViewsChanged() {
+  document.dispatchEvent(new Event("tickets:views-changed"));
+}
+// Das erste Laden (eigene Ansichten, Gruppe „Werkstatt" der eingebauten) stößt der Rahmen an
+// (work-shell-ui.js nach appReady) — hier nur die Einträge aus dem, was schon da ist.
+function sidebarViewItems() {
+  return sidebarViewItemsFrom(builtinViews(), savedViews, location.hash);
 }
 
 // Klartext der aktuellen Filter für den Speichern-Dialog.
@@ -326,11 +291,14 @@ function openSaveViewDialog() {
   wireDialogForm(overlay, "#view-form", async () => {
     const name = overlay.querySelector("#vf-name").value.trim();
     if (!name) { showFormError(overlay, "Name erforderlich."); return; }
-    await api("/api/views", { method: "POST", body: { name, query } });
+    const created = await api("/api/views", { method: "POST", body: { name, query } });
     overlay.remove();
     await loadSavedViews({ force: true });
+    notifyViewsChanged();
     flash(`Ansicht „${name}“ gespeichert.`);
-    await renderTickets();
+    // Die neue Ansicht ist ab jetzt die aktive — über ihre Adresse, damit die Seitenleiste sie markiert.
+    if (created && created.id) navigate(`#/tickets?view=u${created.id}`);
+    else await renderTickets();
   });
 }
 
@@ -351,6 +319,7 @@ function openRenameViewDialog(v) {
     await api(`/api/views/${v.id}`, { method: "PUT", body: { name, query: v.query } });
     overlay.remove();
     await loadSavedViews({ force: true });
+    notifyViewsChanged();
     flash(`Ansicht heißt jetzt „${name}“.`);
     await renderTickets();
   });
@@ -361,6 +330,15 @@ async function deleteSavedView(v) {
   try {
     await api(`/api/views/${v.id}`, { method: "DELETE" });
     await loadSavedViews({ force: true });
+    // Steht die gelöschte Ansicht in der Adresse, fällt nur dieser Teil weg — der Filter bleibt stehen.
+    const [path, query] = location.hash.split("?");
+    const qp = new URLSearchParams(query || "");
+    if (qp.get("view") === `u${v.id}`) {
+      qp.delete("view");
+      if (![...qp.keys()].length) qp.set("umfang", "alle");
+      history.replaceState(null, "", `${path}?${qp}`);
+    }
+    notifyViewsChanged();
     flash(`Ansicht „${v.name}“ gelöscht.`);
   } catch (err) {
     flash(err.message, "warn");

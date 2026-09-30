@@ -1013,6 +1013,29 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
     &lt;td&gt;&lt;span class="status-fail"&gt;✕ Kritisch&lt;/span&gt;&lt;/td&gt; … &lt;td class="row-menu-cell"&gt;⋯&lt;/td&gt;&lt;/tr&gt;
 &lt;div class="hint-bars"&gt;&lt;div class="hint-bar is-warn"&gt;&lt;span class="hint-bar-text"&gt;! …&lt;/span&gt;&lt;button …&gt;Prüfen&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;</code></pre>
     </div>
+
+    <h3>Werkzeugleiste einer Arbeitsliste (11.8)</h3>
+    <p><code>.list-toolbar.is-dense</code>: die Listen-Werkzeugleiste in der Arbeitsfläche — eine Zeile unter Kopf und
+       Reitern, Felder und Segmente 34&nbsp;px, ohne eigenen Abstand darunter. Rechts die Zahl der Treffer. Auf dem
+       Handy bleiben es Fingerziele (44&nbsp;px). Beispiel: Service Desk, Ticketliste.</p>
+    <div class="demo block">
+      <form class="list-toolbar is-dense" role="search" aria-label="Beispiel filtern">
+        <div class="list-toolbar-filters">
+          <div class="segmented" role="group" aria-label="Status"><button type="button" class="seg-btn is-active" aria-pressed="true">Aktiv <span class="chip-count">5</span></button><button type="button" class="seg-btn" aria-pressed="false">• Neu <span class="chip-count">2</span></button><button type="button" class="seg-btn" aria-pressed="false">✓ Gelöst <span class="chip-count">12</span></button></div>
+        </div>
+        <div class="list-toolbar-search"><label class="sr-only" for="demo-dense-q">Suche</label><input id="demo-dense-q" type="search" placeholder="Suchen"></div>
+        <div class="list-toolbar-actions">
+          <button type="button" class="btn btn-secondary btn-sm">Weitere Filter</button>
+          <button type="button" class="btn btn-secondary btn-sm">Ansicht</button>
+          <p class="m-0 text-sm" role="status"><strong>5</strong> Tickets</p>
+        </div>
+      </form>
+      <pre><code>&lt;form class="list-toolbar is-dense" role="search"&gt;
+  &lt;div class="list-toolbar-filters"&gt;&lt;div class="segmented"&gt;…&lt;/div&gt;&lt;/div&gt;
+  &lt;div class="list-toolbar-search"&gt;&lt;input type="search"&gt;&lt;/div&gt;
+  &lt;div class="list-toolbar-actions"&gt;… &lt;p role="status"&gt;25 Tickets&lt;/p&gt;&lt;/div&gt;
+&lt;/form&gt;</code></pre>
+    </div>
     <div class="callout">
       Nicht nachbauen: Seitenleiste mit Reitern (die <code>.side-nav</code> aus „Reiter und Filter" bleibt
       die Unternavigation innerhalb einer Ansicht), eigene Zustandsfarben (<code>.st-*</code> nehmen), eigene

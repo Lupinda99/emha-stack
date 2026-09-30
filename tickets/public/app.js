@@ -1239,33 +1239,70 @@ const TICKET_COLUMNS = [
 // sehen — die Liste darf ihm dann keine davon mehr wegnehmen (Nachbesserung e1-fix).
 const MID_HIDE = new Set(["assignee", "sla", "updated"]);
 const TABLE_PREFS_KEY = "tickets.table";
-// Spaltenwahl ist eine Bequemlichkeit dieses einen Browsers — sie gehört nicht in die
-// serverseitigen Prefs. Ein blockierter oder geleerter Speicher darf die Liste nie zerlegen.
+// Spaltenwahl je Benutzer (Umbau Arbeitsansichten 2026-09-30): serverseitig über
+// /api/me/prefs/ticket-table-columns (Paket R, Migration 46), damit sie auf jedem Gerät gilt. Kennt
+// der Server die Adresse nicht (404, älterer Stand) oder ist er nicht erreichbar, bleibt es still
+// bei der Speicherung in diesem Browser. localStorage läuft immer mit — als Rückfall und damit die
+// Liste beim nächsten Laden sofort mit der richtigen Spaltenwahl steht. Ein blockierter oder
+// geleerter Speicher darf die Liste nie zerlegen.
 // Dichte stand hier früher als eigener Schalter (`compact`), doppelt zum globalen „Kompakte
 // Tabellen" im Kontomenü (window.stackDensity, html[data-density="compact"] in tokens.css) — zwei
 // Schalter für dieselbe Sache (Nachbesserung d2-fix). Die Ticketliste folgt jetzt nur noch dem
 // globalen Schalter, ganz ohne eigene Zeile in den Prefs.
+const TABLE_PREFS_SERVER_KEY = "ticket-table-columns";
+function defaultTablePrefs() {
+  return { columns: TICKET_COLUMNS.filter((c) => !c.off).map((c) => c.key), customized: false };
+}
+// Gespeicherten Wert ({ columns, known }) prüfen; null, wenn er nicht taugt.
+function parseTablePrefs(raw) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.columns)) return null;
+  const known = TICKET_COLUMNS.map((c) => c.key);
+  let columns = raw.columns.filter((k) => known.includes(k));
+  // Spalten, die es beim Speichern noch nicht gab, erscheinen mit ihrer Voreinstellung — sonst
+  // sähe, wer die Spalten einmal angepasst hat, eine neue Spalte nie.
+  const seen = Array.isArray(raw.known) ? raw.known : known.filter((k) => k !== "time");
+  for (const c of TICKET_COLUMNS) if (!c.off && !seen.includes(c.key) && !columns.includes(c.key)) columns = [...columns, c.key];
+  return { columns: [...new Set(columns.length ? columns : defaultTablePrefs().columns)], customized: true };
+}
+function tablePrefsValue(prefs) {
+  return { columns: prefs.columns, known: TICKET_COLUMNS.map((c) => c.key) };
+}
 function loadTablePrefs() {
-  const fallback = { columns: TICKET_COLUMNS.filter((c) => !c.off).map((c) => c.key), customized: false };
   try {
-    const raw = JSON.parse(localStorage.getItem(TABLE_PREFS_KEY) || "null");
-    if (!raw || typeof raw !== "object") return fallback;
-    const known = TICKET_COLUMNS.map((c) => c.key);
-    let columns = Array.isArray(raw.columns) ? raw.columns.filter((k) => known.includes(k)) : fallback.columns;
-    // Spalten, die es beim Speichern noch nicht gab, erscheinen mit ihrer Voreinstellung — sonst
-    // sähe, wer die Spalten einmal angepasst hat, eine neue Spalte nie.
-    const seen = Array.isArray(raw.known) ? raw.known : known.filter((k) => k !== "time");
-    for (const c of TICKET_COLUMNS) if (!c.off && !seen.includes(c.key) && !columns.includes(c.key)) columns = [...columns, c.key];
-    return { columns: columns.length ? columns : fallback.columns, customized: true };
+    return parseTablePrefs(JSON.parse(localStorage.getItem(TABLE_PREFS_KEY) || "null")) || defaultTablePrefs();
   } catch {
-    return fallback;
+    return defaultTablePrefs();
   }
 }
+// Zustand der Serverspeicherung: null = noch nicht gefragt, "ok", "off" (Rückfall localStorage).
+let tablePrefsServer = null;
 function saveTablePrefs(prefs) {
   try {
-    localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify({ ...prefs, known: TICKET_COLUMNS.map((c) => c.key) }));
+    localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify(tablePrefsValue(prefs)));
   } catch {
     /* privates Fenster o. Ä. — die Wahl gilt dann nur für diese Sitzung */
+  }
+  if (tablePrefsServer === "ok") {
+    api(`/api/me/prefs/${TABLE_PREFS_SERVER_KEY}`, { method: "PUT", body: { value: tablePrefsValue(prefs) } }).catch(() => { tablePrefsServer = "off"; });
+  }
+}
+// Einmal je Sitzung vor der ersten Liste: Stand vom Server holen. Hat der Server noch nichts, aber
+// dieser Browser schon eine eigene Wahl, wandert sie einmal auf den Server (sonst ginge sie beim
+// ersten Gerätewechsel verloren).
+async function syncTablePrefsFromServer() {
+  if (tablePrefsServer) return;
+  try {
+    const r = await api(`/api/me/prefs/${TABLE_PREFS_SERVER_KEY}`);
+    tablePrefsServer = "ok";
+    const fromServer = parseTablePrefs(r && r.value);
+    if (fromServer) {
+      tablePrefs = fromServer;
+      try { localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify(tablePrefsValue(fromServer))); } catch { /* egal */ }
+    } else if (tablePrefs.customized) {
+      saveTablePrefs(tablePrefs);
+    }
+  } catch {
+    tablePrefsServer = "off";
   }
 }
 let tablePrefs = loadTablePrefs();
@@ -1321,20 +1358,38 @@ function columnHeadHtml(c, sort) {
   return `<th scope="col"${cls} aria-sort="${ariaSort}"><button type="button" class="th-sort${active ? " is-active" : ""}" data-sort="${key}">${c.label}<span class="th-arrow" aria-hidden="true">${arrow}</span></button></th>`;
 }
 
-// `selectable` ergänzt eine Auswahlspalte für die Massenaktionen. Das Kästchen ist 24 px groß und
-// liegt in einer eigenen Zelle, damit es ein Fingerziel ist und nicht die Zeile öffnet.
-// `sort` ({ sort, dir }) macht die Spaltenköpfe zu Sortierknöpfen.
+// Zustand einer Ticketzeile für den Streifen vorn (tokens.css 11.7, td.st-cell) und den Streifen am
+// Titel der Akte: SLA gerissen ✕ rot, gefährdet ! gelb, im Rahmen ✓ grün, erledigt grau, ohne SLA
+// (oder pausiert) neutral. Das Wort steht mit in der Zelle (Vorlesehilfe, Tooltip) — der Streifen
+// ist nie die einzige Angabe; die SLA-Spalte nennt dasselbe mit Zeichen.
+function ticketRowState(t) {
+  if (t.status === "geloest" || t.status === "geschlossen") return { cls: "st-off", word: STATUS_LABELS[t.status] || "erledigt" };
+  const s = t.sla || {};
+  if (s.worst === "verletzt") return { cls: "st-crit", word: "SLA gerissen" };
+  if (s.paused || s.worst === "pausiert") return { cls: "st-none", word: "SLA pausiert" };
+  if (s.worst === "bald_faellig") return { cls: "st-warn", word: "SLA gefährdet" };
+  if (s.worst === "ok" || s.worst === "erfuellt") return { cls: "st-ok", word: "SLA im Rahmen" };
+  return { cls: "st-none", word: "ohne SLA" };
+}
+
+// Dichte Tabelle der Arbeitsfläche (tokens.css 11.7): Zeilen rund 30 px, Kopf klebt, ab 1181 px
+// scrollt die Tabelle in ihrem Rahmen (.table-wrap.is-fill im .work-body.is-fit). Erste Zelle ist
+// der Zustandsstreifen. `selectable` ergänzt die Auswahlspalte für die Massenaktionen (eigene
+// Zelle, damit das Kästchen nicht die Zeile öffnet). `sort` ({ sort, dir }) macht die Spaltenköpfe
+// zu Sortierknöpfen.
 function ticketTableHtml(tickets, { showCustomer = true, selectable = false, caption = "Ticketliste", sort = null } = {}) {
   rememberTickets(tickets);
   const cols = visibleColumns({ showCustomer, showTime: selectable });
-  return `<div class="table-wrap"><table class="data-table is-cards">
+  return `<div class="table-wrap is-framed is-fill ticket-table-wrap"><table class="data-table is-dense is-cards ticket-table">
     <caption class="sr-only">${escapeHtml(caption)}</caption>
-    <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="bulk-all">Alle auswählen</label><input type="checkbox" id="bulk-all" class="bulk-all"></th>` : ""}${cols
+    <thead><tr><th scope="col" class="st-cell"><span class="sr-only">Zustand</span></th>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="bulk-all">Alle auswählen</label><input type="checkbox" id="bulk-all" class="bulk-all"></th>` : ""}${cols
       .map((c) => columnHeadHtml(c, sort))
       .join("")}<th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${tickets
+      .map((t) => [t, ticketRowState(t)])
       .map(
-        (t) => `<tr class="ticket-row" data-id="${t.id}" data-row-menu="ticket">
+        ([t, st]) => `<tr class="ticket-row ${st.cls}" data-id="${t.id}" data-row-menu="ticket">
+      <td class="st-cell" title="${escapeHtml(st.word)}"><span class="sr-only">${escapeHtml(st.word)}</span></td>
       ${selectable ? `<td class="select-cell"><label class="sr-only" for="bulk-${t.id}">${escapeHtml(t.label)} auswählen</label><input type="checkbox" id="bulk-${t.id}" class="bulk-box" data-id="${t.id}"></td>` : ""}
       ${cols
         .map((c) => {
@@ -1359,14 +1414,15 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
 // angehoben. Ein zusätzlicher Klick-Zuhörer auf der <tr> wäre toter Code — sein Klickziel ist
 // immer schon der <a> (Review 1 Frontend, B20), deshalb gibt es ihn hier nicht mehr.
 
-// Spaltenwahl und Dichte: Symbolknopf am Kopf der Tabelle (Spec 1, Regel 3) — Anzeigeoptionen
-// gehören nicht in die Werkzeugleiste.
+// Spaltenwahl: Symbolknopf „Spalten wählen" rechts in der Werkzeugleiste der Liste (Umbau
+// Arbeitsansichten 2026-09-30 — vorher Symbolknopf über der Tabelle, die jetzt ohne eigene Kopfzeile
+// direkt unter der Werkzeugleiste steht). Gespeichert wird je Benutzer (saveTablePrefs).
 const COLUMNS_ICON =
-  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg>';
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg>';
 function tableMenuHtml() {
   return `<div class="table-menu no-print">
-    <button type="button" class="icon-btn" id="cols-btn" aria-expanded="false" aria-haspopup="true" aria-controls="cols-panel" aria-label="Spalten und Dichte" title="Spalten und Dichte">${COLUMNS_ICON}</button>
-    <div class="table-menu-panel hidden" id="cols-panel" role="group" aria-label="Spalten und Dichte">
+    <button type="button" class="btn btn-secondary btn-sm cols-btn" id="cols-btn" aria-expanded="false" aria-haspopup="true" aria-controls="cols-panel" aria-label="Spalten wählen" title="Spalten wählen">${COLUMNS_ICON}</button>
+    <div class="table-menu-panel hidden" id="cols-panel" role="group" aria-label="Spalten">
       <p class="muted">Nr., Titel und Status bleiben immer sichtbar.</p>
       ${TICKET_COLUMNS.filter((c) => !c.core)
         .map((c) => `<label class="check-line"><input type="checkbox" class="col-box" data-key="${c.key}" ${tablePrefs.columns.includes(c.key) ? "checked" : ""}> ${c.label}</label>`)
@@ -1405,54 +1461,11 @@ function wireTableMenu(onChange) {
   );
 }
 
-// --- Kennzahlen-Leiste + Umfang-Umschalter (Navigation Welle 3) ---------------------------------
-// Ersetzt die frühere eigene Übersichtsseite (Spec 2.5, Stand vor 2026-09-28): die Liste ist jetzt
-// die Startansicht, die Kennzahlen stehen darüber. Ein Klick setzt „umfang"/„sla"/„unassigned" in
-// der Adresse statt eines In-Memory-Filters — dieselbe Adresse liefert bei einem Neuladen dieselbe
-// Ansicht (Welle-3-Abschluss, Prüfpunkt „Umfang bleibt nach Neuladen").
-function ticketKpiStripHtml(stats) {
-  const kpi = (label, value, cls, hash, meta = "") =>
-    `<li><button type="button" class="kpi${cls ? ` ${cls}` : ""}" data-goto="${escapeHtml(hash)}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span>${meta ? `<span class="kpi-meta">${meta}</span>` : ""}</button></li>`;
-  // mb-5: derselbe Abstand wie zwischen zwei Karten (Nutzerwunsch 2026-09-29: die Kacheln
-  // klebten an der Werkzeugleiste darunter).
-  return `<ul class="kpi-grid mb-5" aria-label="Kennzahlen">
-    ${kpi("Mir zugewiesen", stats.mineCount, "", "#/tickets?umfang=mir")}
-    ${kpi("Meine Gruppen", stats.groupsCount, "", "#/tickets?umfang=gruppen")}
-    ${kpi("Nicht zugewiesen", stats.unassignedCount, "", "#/tickets?umfang=alle&unassigned=1")}
-    ${kpi("SLA gerissen", stats.slaViolatedCount, stats.slaViolatedCount > 0 ? "is-danger" : "is-ok", "#/tickets?umfang=alle&sla=gerissen", stats.slaSoonCount > 0 ? `${stats.slaSoonCount} bald fällig` : "")}
-    ${kpi("Heute geplant", stats.todayPlannedCount, "", "#/planung")}
-    ${kpi("Heute erfasst", `${fmtHm(stats.todayMinutes)} h`, "", `#/tickets?umfang=alle&timeDay=${encodeURIComponent(stats.today)}&timeAuthor=me`)}
-  </ul>`;
-}
-function wireKpiStrip(scope) {
-  scope.querySelectorAll(".kpi[data-goto]").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.goto)));
-}
-
-// Umfang-Umschalter: Mir zugewiesen · Meine Gruppen · Alle, schreibt `?umfang=` (public/saved-
-// views.js: scopeFilter/hashListFilter werten es aus). `current` kommt aus `currentUmfang`
-// (render(), aus der Adresse gelesen) — ohne erkannten Wert ist keiner der drei gedrückt.
-function scopeSwitchHtml(current) {
-  const seg = (key, label) => `<button type="button" class="seg-btn${current === key ? " is-active" : ""}" data-scope="${key}" aria-pressed="${current === key}">${label}</button>`;
-  return `<div class="segmented scope-switch" role="group" aria-label="Umfang">
-    ${seg("mir", "Mir zugewiesen")}${seg("gruppen", "Meine Gruppen")}${seg("alle", "Alle")}
-  </div>`;
-}
-function wireScopeSwitch(scope) {
-  scope.querySelectorAll("[data-scope]").forEach((b) => b.addEventListener("click", () => navigate(`#/tickets?umfang=${b.dataset.scope}`)));
-}
-
-// Liste · Board · Planung = Ansichten derselben Auswahl (Task 11): ein Segment in derselben
-// Werkzeugleiste wie der Umfang-Umschalter, wechselt die Seite und nimmt den Query-Teil
-// (umfang/sla/unassigned/wartungen) mit `currentQuery` mit.
-function viewSegmentHtml(current) {
-  const seg = (key, label) => `<button type="button" class="seg-btn${current === key ? " is-active" : ""}" data-view="${key}" aria-pressed="${current === key}">${label}</button>`;
-  return `<div class="segmented view-segment" role="group" aria-label="Ansicht">
-    ${seg("tickets", "Liste")}${seg("board", "Board")}${seg("planung", "Planung")}
-  </div>`;
-}
-function wireViewSegment(scope) {
-  scope.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => navigate(`#/${b.dataset.view}${currentQuery ? `?${currentQuery}` : ""}`)));
-}
+// --- Kennzahlen, Umfang und Liste · Board · Planung -----------------------------------------------
+// Seit dem Umbau Arbeitsansichten (2026-09-30) nicht mehr im Körper: die Zahlen „Mir zugewiesen",
+// „Meine Gruppen", „Nicht zugewiesen", „SLA gerissen" stehen an den Einträgen der Seitenleiste,
+// „Heute geplant"/„Heute erfasst" in der Statuszeile des Kopfs, der Umfang ist der Eintrag der
+// Seitenleiste und Liste · Board · Planung sind die Reiter unter dem Kopf (Paket R, setModuleHeader).
 
 // „Meine Gruppen" ohne Mitgliedschaft (Review Focus 4): derselbe Hinweis auf Liste, Board und
 // Planung statt einer leeren Ansicht ohne Erklärung.
@@ -1473,6 +1486,8 @@ const EMPTY_FILTER = {
   unassigned: "", sla: "", dueToday: "", unbilled: "", staleDays: "",
   // Ziel der Kachel „Heute erfasst": Tickets mit einer Tätigkeit an diesem Tag (von mir).
   timeDay: "", timeAuthor: "",
+  // Eigene Ansicht aus der Adresse (`view=u<id>`), bis renderTickets() sie aufgelöst hat.
+  ownView: "",
   sort: "updated", dir: "desc", page: 1,
 };
 // Felder, die als Chip auftauchen, mit ihrer Beschriftung. Reihenfolge = Reihenfolge der Chips.
@@ -1640,27 +1655,63 @@ function personOptionsForFilter() {
   const people = usersCache
     .filter((u) => u.workCount > 0 || ticketFilter.assignee === u.username)
     .map((u) => ({ username: u.username, name: u.name || u.username }));
-  if (ticketFilter.assignee && !people.some((p) => p.username === ticketFilter.assignee)) people.push({ username: ticketFilter.assignee, name: ticketFilter.assignee });
+  if (ticketFilter.assignee && !ticketFilter.assignee.includes(",") && !people.some((p) => p.username === ticketFilter.assignee)) people.push({ username: ticketFilter.assignee, name: ticketFilter.assignee });
   return people;
 }
 
+// Filter des Umfangs aus der Adresse (Seitenleiste: umfang=, unassigned=, sla=, view=) — der Stand,
+// auf den „Zurücksetzen" zurückführt. Der Kunde aus dem Kundenchip der Shell bleibt stehen.
+function scopeBaseFilter() {
+  const hf = (currentQuery && hashListFilter(currentQuery, builtinViews(), me)) || {};
+  const base = { ...EMPTY_FILTER, customerId: contextCustomerId || "" };
+  if (hf.ownView) {
+    const v = savedViews.find((x) => String(x.id) === String(hf.ownView));
+    return v ? { ...base, ...pickViewQuery(v.query) } : base;
+  }
+  const { noTeams, ...rest } = hf;
+  return { ...base, ...rest };
+}
+// Weicht der Filter vom Umfang ab? Sortierung und Seite zählen nicht — „Zurücksetzen" erscheint nur
+// dann (Spec 1, Regel 3).
+function filterDiffersFromScope() {
+  const base = scopeBaseFilter();
+  return customerFilterSet() || Object.keys(EMPTY_FILTER).some((k) => !["sort", "dir", "page", "ownView", "customerId"].includes(k) && String(ticketFilter[k] || "") !== String(base[k] || ""));
+}
+// Der Kunde zählt als eigener Filter nur, wenn er vom Kundenchip der Shell abweicht (der gilt für
+// Liste, Board, Planung und die Zahlen der Leiste gleich).
+function customerFilterSet() {
+  return String(ticketFilter.customerId || "") !== String(contextCustomerId || "");
+}
+// Auswahl „Gruppe"/„Person" unter „Weitere Filter". Eine Mehrfachauswahl (Zuständigkeitsleiste des
+// Boards, kommagetrennt) steht als eigener, gewählter Eintrag oben — sonst wäre sie unsichtbar.
+function teamFilterOptionsHtml() {
+  const cur = String(ticketFilter.teamId || "");
+  const multi = cur.includes(",");
+  const names = splitList(cur).map((id) => (teamsCache.find((t) => String(t.id) === id) || {}).name || id);
+  return `<option value="">Alle Gruppen</option>${multi ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(names.join(" + "))}</option>` : ""}${teamOptionsForFilter()
+    .map((t) => `<option value="${t.id}" ${!multi && cur === String(t.id) ? "selected" : ""}>${escapeHtml(t.name)}</option>`)
+    .join("")}`;
+}
+function personFilterOptionsHtml() {
+  const cur = String(ticketFilter.assignee || "");
+  const multi = cur.includes(",");
+  return `<option value="">Alle Personen</option>${multi ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(splitList(cur).map(userLabel).join(" + "))}</option>` : ""}${personOptionsForFilter()
+    .map((p) => `<option value="${escapeHtml(p.username)}" ${!multi && cur === p.username ? "selected" : ""}>${escapeHtml(p.name)}</option>`)
+    .join("")}`;
+}
+
 async function renderTickets() {
-  const [dash] = await Promise.all([
-    api(`/api/dashboard?${new URLSearchParams({ today: todayIso(), customerId: contextCustomerId || "" })}`),
+  await Promise.all([
     loadCustomers(), loadUsers(), loadTeams(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews(),
+    syncTablePrefsFromServer(),
   ]);
-  // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): Kennzahlen und
-  // Umschalter bleiben da (man kann direkt umschalten), aber statt eines sinnlosen Team-Filters
-  // steht hier ein Hinweis mit Link zur Gruppenpflege — kein API-Aufruf, keine leere Liste ohne
-  // Erklärung.
+  // Eigene Ansicht aus der Seitenleiste (`view=u<id>`): jetzt, wo die Ansichten geladen sind.
+  resolvePendingOwnView();
+  // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): statt eines sinnlosen
+  // Team-Filters ein Hinweis mit Link zur Gruppenpflege — kein API-Aufruf, keine leere Liste ohne
+  // Erklärung. Umschalten geht über die Seitenleiste.
   if (scopeNoTeams) {
-    view.innerHTML = `
-      ${ticketKpiStripHtml(dash)}
-      <div class="list-toolbar-filters mb-3">${viewSegmentHtml("tickets")}${scopeSwitchHtml(currentUmfang)}</div>
-      ${groupsEmptyStateHtml()}`;
-    wireKpiStrip(view);
-    wireViewSegment(view);
-    wireScopeSwitch(view);
+    view.innerHTML = groupsEmptyStateHtml();
     return;
   }
   const params = new URLSearchParams();
@@ -1677,24 +1728,21 @@ async function renderTickets() {
   // Regel 1.7: Liste auf einen Kunden gefiltert → Kundenchip der Shell zieht mit.
   if (ticketFilter.customerId) syncShellCustomer(customersCache.find((c) => String(c.id) === String(ticketFilter.customerId)));
 
-  // EINE Werkzeugleiste (Design-Runde 2, shared/tokens.css .list-toolbar): links Ansicht (gespeicherte
-  // Ansichten + Zuständigkeit, public/saved-views.js) und Status-Segmente, dann die Suche, rechts
-  // „Weitere Filter" (dort Kunde und Sortierung — der Kunde wird meist oben über den Kundenchip der
-  // Shell gewählt, der die Liste mitfiltert), „Zurücksetzen" nur, wenn etwas gefiltert
-  // ist, und „⋯" für Ansichten speichern/verwalten. Spalten & Dichte sitzen als Symbolknopf am Kopf
-  // der Tabelle. Vorher standen hier vier Reihen übereinander.
+  // EINE kompakte Werkzeugleiste in einer Zeile (Umbau Arbeitsansichten 2026-09-30, tokens.css
+  // 11.8 .list-toolbar.is-dense): links die Status-Segmente mit Zahlen, dann die Suche, rechts
+  // „Weitere Filter" (Kunde, Gruppe, Person, Sortierung und Seltenes), „Zurücksetzen" nur bei
+  // aktivem Filter, „Ansicht ▾" (speichern, umbenennen, löschen — gewählt wird in der Seitenleiste),
+  // „Spalten" und die Zahl der Treffer. Umfang, Kennzahlen und Liste · Board · Planung stehen in
+  // Seitenleiste und Kopf.
   const dirAsc = ticketFilter.dir === "asc";
-  // Team+Person zählen hier nur als Kombination mit — steht nur einer von beiden, zeigt das
-  // "Ansicht"-Select oben schon, welcher (Nachbesserung d2-fix).
-  const comboActive = !!(ticketFilter.teamId && ticketFilter.assignee);
-  const moreCount = chips.length + (ticketFilter.customerId ? 1 : 0) + (comboActive ? 1 : 0);
+  // Gruppe/Person stehen seit dem Umbau nur noch unter „Weitere Filter" — sie zählen dort mit, aber
+  // nur, wenn sie vom Umfang der Seitenleiste abweichen („Mir zugewiesen" ist kein weiterer Filter).
+  const base = scopeBaseFilter();
+  const differs = (k) => String(ticketFilter[k] || "") !== String(base[k] || "");
+  const moreCount = chips.length + (customerFilterSet() ? 1 : 0) + ["teamId", "assignee"].filter(differs).length;
   view.innerHTML = `
-    ${ticketKpiStripHtml(dash)}
-    <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
+    <form class="list-toolbar is-dense no-print" id="filter-form" role="search" aria-label="Tickets filtern">
       <div class="list-toolbar-filters">
-        ${viewSegmentHtml("tickets")}
-        ${scopeSwitchHtml(currentUmfang)}
-        ${viewSelectHtml(data.facets)}
         ${statusBarHtml(data.facets)}
       </div>
       <div class="list-toolbar-search">
@@ -1703,8 +1751,10 @@ async function renderTickets() {
       </div>
       <div class="list-toolbar-actions">
         <button type="button" class="btn btn-secondary btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${moreCount ? ` (${moreCount})` : ""}</button>
-        ${filterActive(ticketFilter) ? `<button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>` : ""}
+        ${filterDiffersFromScope() ? `<button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>` : ""}
         ${viewMenuHtml()}
+        ${tableMenuHtml()}
+        <p class="list-count is-inline" role="status"><strong>${data.total}</strong> ${data.total === 1 ? "Ticket" : "Tickets"}</p>
       </div>
     </form>
     <div class="filter-more${filterPanelOpen ? "" : " hidden"}" id="more-panel">
@@ -1714,8 +1764,8 @@ async function renderTickets() {
         ${field(`<label for="f-dir">Richtung</label>`, `<select id="f-dir"><option value="desc" ${dirAsc ? "" : "selected"}>↓ absteigend</option><option value="asc" ${dirAsc ? "selected" : ""}>↑ aufsteigend</option></select>`)}
       </div>
       <div class="field-row">
-        ${field(`<label for="f-team">Team</label>`, `<select id="f-team"><option value="">Alle Teams</option>${teamOptionsForFilter().map((t) => `<option value="${t.id}" ${String(ticketFilter.teamId) === String(t.id) ? "selected" : ""}>${escapeHtml(t.name)}</option>`).join("")}</select>`)}
-        ${field(`<label for="f-person">Person</label>`, `<select id="f-person"><option value="">Alle Personen</option>${personOptionsForFilter().map((p) => `<option value="${escapeHtml(p.username)}" ${ticketFilter.assignee === p.username ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}</select>`)}
+        ${field(`<label for="f-team">Gruppe</label>`, `<select id="f-team">${teamFilterOptionsHtml()}</select>`)}
+        ${field(`<label for="f-person">Person</label>`, `<select id="f-person">${personFilterOptionsHtml()}</select>`)}
       </div>
       <div class="field-row">
         ${field(`<label for="f-priority">Priorität</label>`, `<select id="f-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${ticketFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
@@ -1732,11 +1782,7 @@ async function renderTickets() {
       </div>
     </div>
     ${chips.length ? `<div class="chips active-chips" role="group" aria-label="Aktive weitere Filter">${chips.map((c) => `<button type="button" class="chip chip-remove" data-clear="${c.key}">${escapeHtml(c.label)}: ${escapeHtml(String(c.value(c.raw)))} <span aria-hidden="true">✕</span><span class="sr-only">Filter entfernen</span></button>`).join("")}</div>` : ""}
-    <div class="list-head">
-      <p class="list-count" role="status"><strong>${data.total}</strong> ${data.total === 1 ? "Ticket" : "Tickets"}</p>
-      ${tableMenuHtml()}
-    </div>
-    <div id="tickets-body"></div>
+    <div class="work-body is-fit ticket-list-body" id="tickets-body"></div>
   `;
   wireTableMenu(() => renderTickets());
 
@@ -1764,8 +1810,8 @@ async function renderTickets() {
   document.getElementById("f-sort").addEventListener("change", (e) => setSort(e.target.value, SORT_DEFAULT_DIR[e.target.value] || "asc"));
   document.getElementById("f-dir").addEventListener("change", (e) => setSort(ticketFilter.sort, e.target.value === "asc" ? "asc" : "desc"));
   // Eigene Handler statt in apply() (Nachbesserung d2-fix): teamId/assignee können aus dem Board
-  // noch eine Mehrfachauswahl (kommagetrennt) tragen, die dieses Select nicht abbilden kann — ein
-  // Speichern über apply() würde sie sonst beim nächsten unbeteiligten Feld verwerfen.
+  // noch eine Mehrfachauswahl (kommagetrennt) tragen, die ein Select nicht abbilden kann — sie steht
+  // dann als eigener Eintrag oben (teamFilterOptionsHtml) und bleibt, bis jemand hier etwas wählt.
   document.getElementById("f-team").addEventListener("change", (e) => { ticketFilter = { ...ticketFilter, teamId: e.target.value, page: 1 }; renderTickets(); });
   document.getElementById("f-person").addEventListener("change", (e) => { ticketFilter = { ...ticketFilter, assignee: e.target.value, page: 1 }; renderTickets(); });
   view.querySelectorAll(".status-seg").forEach((b) => b.addEventListener("click", () => {
@@ -1780,28 +1826,28 @@ async function renderTickets() {
     document.getElementById("more-panel").classList.toggle("hidden", !filterPanelOpen);
     document.getElementById("more-btn").setAttribute("aria-expanded", String(filterPanelOpen));
   });
-  document.getElementById("f-reset")?.addEventListener("click", () => { ticketFilter = { ...EMPTY_FILTER }; renderTickets(); });
+  // Zurücksetzen = zurück auf den Umfang aus der Seitenleiste (Adresse), nicht auf „alles": Kopf,
+  // Leiste und Liste zeigen danach wieder dasselbe.
+  document.getElementById("f-reset")?.addEventListener("click", () => { ticketFilter = scopeBaseFilter(); renderTickets(); });
   view.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", () => {
     ticketFilter = { ...ticketFilter, [b.dataset.clear]: "", page: 1 };
     if (b.dataset.clear === "timeDay") ticketFilter.timeAuthor = "";
     renderTickets();
   }));
 
-  // Ansicht-Select und „⋯" (public/saved-views.js)
-  wireViewSelect(view);
-  wireKpiStrip(view);
-  wireScopeSwitch(view);
-  wireViewSegment(view);
+  // Menü „Ansicht": speichern, umbenennen, löschen (public/saved-views.js)
+  wireViewMenu(view);
 
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
     const filtered = filterActive(ticketFilter);
+    body.classList.remove("is-fit");
     body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : "Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten."}</p>${filtered ? "" : `<button type="button" class="btn btn-primary" id="empty-new-ticket">Erstes Ticket anlegen</button>`}</div>`;
     document.getElementById("empty-new-ticket")?.addEventListener("click", () => openTicketDialog());
     return;
   }
   const pager = data.pages > 1
-    ? `<div class="toolbar mt-3"><span class="muted">Seite ${data.page} von ${data.pages}</span><span class="spacer"></span>
+    ? `<div class="toolbar list-pager"><span class="muted">Seite ${data.page} von ${data.pages}</span><span class="spacer"></span>
         <button type="button" class="btn btn-ghost btn-sm" id="pg-prev" ${data.page <= 1 ? "disabled" : ""}>← Zurück</button>
         <button type="button" class="btn btn-ghost btn-sm" id="pg-next" ${data.page >= data.pages ? "disabled" : ""}>Weiter →</button></div>`
     : "";
@@ -1957,8 +2003,7 @@ async function renderBoard() {
   // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): wie in der Liste ein
   // Hinweis statt eines sinnlosen Team-Filters — Board/Liste/Planung sind dieselbe Auswahl.
   if (scopeNoTeams) {
-    view.innerHTML = `<div class="list-toolbar-filters mb-3">${viewSegmentHtml("board")}</div>${groupsEmptyStateHtml()}`;
-    wireViewSegment(view);
+    view.innerHTML = groupsEmptyStateHtml();
     return;
   }
   await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags()]);
@@ -1982,14 +2027,15 @@ async function renderBoard() {
   const totalAll = columns.reduce((s, c) => s + c.total, 0);
   const facets = await facetsPromise;
 
-  // Werkzeugleiste wie in der Liste (Spec 1, Regel 3): oben die Zuständigkeitsleiste, dann Suche,
-  // Kunde, Priorität, der Tag-Filter unter „Weitere Filter", „Zurücksetzen" nur bei aktivem Filter.
+  // Werkzeugleiste wie in der Liste (Spec 1, Regel 3; seit dem Umbau 2026-09-30 kompakt, tokens.css
+  // 11.8): oben die Zuständigkeitsleiste, dann Kunde, Priorität, Suche, der Tag-Filter unter
+  // „Weitere Filter", „Zurücksetzen" nur bei aktivem Filter, rechts die Zahl. Liste · Board · Planung
+  // sind die Reiter unter dem Kopf.
   const boardFiltered = Object.values(boardFilter).some(Boolean) || respKeys(ticketFilter).size > 0;
   view.innerHTML = `
     ${respBarHtml(facets)}
-    <form class="list-toolbar no-print" id="board-filter" role="search" aria-label="Board filtern">
+    <form class="list-toolbar is-dense no-print" id="board-filter" role="search" aria-label="Board filtern">
       <div class="list-toolbar-filters">
-        ${viewSegmentHtml("board")}
         <label class="sr-only" for="b-customer">Kunde</label>
         <select id="b-customer">${customerOptionsHtml(boardFilter.customerId, { empty: "Alle Kunden" })}</select>
         <label class="sr-only" for="b-priority">Priorität</label>
@@ -2002,21 +2048,21 @@ async function renderBoard() {
       <div class="list-toolbar-actions">
         ${tagsCache.length ? `<button type="button" class="btn btn-secondary btn-sm" id="b-more" aria-expanded="${!!boardFilter.tagId}" aria-controls="b-more-panel">Weitere Filter${boardFilter.tagId ? " (1)" : ""}</button>` : ""}
         ${boardFiltered ? `<button type="button" class="btn btn-ghost btn-sm" id="b-reset">Zurücksetzen</button>` : ""}
+        <p class="list-count is-inline" role="status"><strong>${totalAll}</strong> ${totalAll === 1 ? "Ticket" : "Tickets"}</p>
       </div>
     </form>
     ${tagsCache.length ? `<div class="filter-more${boardFilter.tagId ? "" : " hidden"}" id="b-more-panel"><div class="field-row">${field(`<label for="b-tag">Tag</label>`, `<select id="b-tag">${tagOptionsHtml(boardFilter.tagId, { empty: "Alle Tags" })}</select>`)}</div></div>` : ""}
-    <p class="list-count" role="status"><strong>${totalAll}</strong> ${totalAll === 1 ? "Ticket" : "Tickets"}</p>
-    <p class="hint" id="board-help">Karte anklicken und ziehen oder mit der Tastatur: Karte mit Tab ansteuern, mit Pfeil links/rechts die Zielspalte wählen, mit Enter verschieben, mit Escape abbrechen.</p>
+    <p class="hint board-help" id="board-help">Karte ziehen oder mit der Tastatur: Karte mit Tab ansteuern, Pfeil links/rechts wählt die Zielspalte, Enter verschiebt, Escape bricht ab.</p>
     <p class="sr-only" id="board-live" role="status" aria-live="polite"></p>
     ${totalAll === 0
       ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen oder ein Ticket anlegen.</p><button type="button" class="btn btn-primary" id="board-empty-new">Ticket anlegen</button></div>`
-      : `<div class="board">
+      : `<div class="work-body is-fit board-body"><div class="board">
       ${columns.map((c) => `<section class="board-col" data-status="${c.status}" aria-labelledby="col-${c.status}">
         <h3 class="board-col-head" id="col-${c.status}">${STATUS_SIGN[c.status]} ${STATUS_LABELS[c.status]} <span class="badge">${c.total}</span></h3>
         ${c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
         ${c.total > c.tickets.length ? `<p class="muted board-col-more">erste ${c.tickets.length} von ${c.total} angezeigt</p>` : ""}
       </section>`).join("")}
-    </div>`}
+    </div></div>`}
   `;
 
   document.getElementById("board-empty-new")?.addEventListener("click", () => openTicketDialog());
@@ -2051,7 +2097,6 @@ async function renderBoard() {
   });
 
   wireBoard();
-  wireViewSegment(view);
 }
 
 async function moveCard(ticketId, status, fromStatus) {
@@ -2724,16 +2769,10 @@ async function onActivityRowAction(ev) {
 // Ein- und ausgeklappte Bereiche der Akte merkt sich dieser Browser (Schlüssel = Bereich), damit
 // jeder nur sieht, was er braucht — Seltenes bleibt zu, bis man es einmal aufklappt.
 // Die Karten (<section data-fold="…">) klappt shared/fold.js (window.stackFold), gleicher Schlüssel
-// wie zuvor, damit gespeicherte Zustände erhalten bleiben. Nur die <details class="ticket-fold">
-// von foldHtml() (Checkliste, Anhänge, Verknüpfungen, Verlauf) bleiben app-eigen — shared/fold.js
-// kennt nur <section data-fold>, keine <details>.
+// wie zuvor, damit gespeicherte Zustände erhalten bleiben. Seit dem Umbau Arbeitsansichten
+// (2026-09-30) sind auch Checkliste, Anhänge, Verknüpfungen und Verlauf solche Karten
+// (foldCardHtml) — ihr Schlüssel ist die frühere Kennung der <details> (fold-check …).
 const FOLD_STORAGE_KEY = "tickets.detailFolds";
-function wireCollapsibleDetails(scope) {
-  scope.querySelectorAll("details.ticket-fold[id]").forEach((d) => {
-    d.open = window.stackFold.isOpen(FOLD_STORAGE_KEY, d.id, d.open);
-    d.addEventListener("toggle", () => window.stackFold.save(FOLD_STORAGE_KEY, d.id, d.open));
-  });
-}
 
 // Strg+Klick (Mac: ⌘+Klick) auf ein Feld mit data-inline bearbeitet es an Ort und Stelle — ohne
 // Umweg über „Bearbeiten". Mit der Tastatur: Feld fokussieren, F2. Enter speichert (in der
@@ -2872,10 +2911,16 @@ function wireInlineEditing() {
 // bisher) plus ein „Mehr"-Menü für den Rest (Nutzerwunsch 2026-09-23: „schlanker", eine Zeile auch
 // auf schmalen Schirmen). Das Menü ist dasselbe Bauteil wie in der Kopfzeile (moreMenuHtml,
 // shared/more-menu.js) — nur mit eigener Kennung, damit sie nicht mit „hdr-more" kollidiert.
-function detailBarHtml(t, timerRunning) {
-  const next = t.status === "geloest" ? { status: "geschlossen", label: "Schließen" }
+// Seit dem Umbau Arbeitsansichten (2026-09-30) nur noch unter 1181 px zu sehen (styles.css): darüber
+// hat die Akte feste Höhe, der Kopf mit denselben Knöpfen scrollt nie weg.
+// Nächster Schritt am Status — derselbe für den Kopfknopf und die Aktionsleiste.
+function nextStatusOf(t) {
+  return t.status === "geloest" ? { status: "geschlossen", label: "Schließen" }
     : t.status === "geschlossen" ? { status: "offen", label: "Wieder öffnen" }
     : { status: "geloest", label: "Abschließen" };
+}
+function detailBarHtml(t, timerRunning) {
+  const next = nextStatusOf(t);
   const moreItems = `
     <button type="button" class="menu-item" role="menuitem" data-bar="travel">${TRAVEL_ICON} Reisezeit</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="material">${PLUS_ICON} Material hinzufügen</button>
@@ -2890,12 +2935,14 @@ function detailBarHtml(t, timerRunning) {
     ${moreMenuHtml(moreItems, { id: "detail-bar-more" })}
   </div>`;
 }
-// Ein eingeklappter Abschnitt mit Anzahl (Spec 1, Regel 4).
-function foldHtml(id, title, count, bodyHtml, { open = false } = {}) {
-  return `<details class="fold ticket-fold" id="${id}"${open ? " open" : ""}>
-    <summary>${escapeHtml(title)} <span class="fold-count">(${count})</span></summary>
-    <div class="fold-body">${bodyHtml}</div>
-  </details>`;
+// Klappkarte mit Anzahl (Spec 1, Regel 4) für Checkliste, Anhänge, Verknüpfungen und Verlauf —
+// seit dem Umbau Arbeitsansichten eine Karte wie alle anderen der Akte (shared/fold.js). Der
+// Schlüssel ist die frühere Kennung der <details> (fold-check …), so bleibt der gemerkte Zustand.
+function foldCardHtml(key, title, count, bodyHtml, { open = false } = {}) {
+  return `<section class="card ticket-fold-card" id="${key}" data-fold="${key}"${open ? "" : ' data-fold-default="closed"'} aria-labelledby="h-${key}">
+    <div class="card-head"><h2 class="card-title" id="h-${key}">${escapeHtml(title)} <span class="muted">(${count})</span></h2></div>
+    <div class="stack stack-sm">${bodyHtml}</div>
+  </section>`;
 }
 
 function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
@@ -2931,25 +2978,40 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
     ${runbooksUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}`;
 }
 
-// Projekt in der Faktenzeile der Akte (Migration 43): mit „Projekte bearbeiten“ eine Auswahl, die
-// wie Zuständig/Gruppe sofort speichert; sonst nur der Name als Link. Ohne „Projekte sehen“
+// Projekt unter den Eigenschaften der Akte (Migration 43): mit „Projekte bearbeiten“ eine Auswahl,
+// die wie Zuständig/Gruppe sofort speichert; sonst nur der Name als Link. Ohne „Projekte sehen“
 // liefert der Server weder Name noch Auswahl — dann gibt es das Feld nicht. Ohne vorhandenes
 // Projekt des Kunden (und ohne Zuordnung) bleibt das Feld weg, statt eine leere Auswahl zu zeigen.
 function projectFactHtml(t) {
   if (!t.projectChoices || (!t.projectChoices.length && !t.project)) return "";
   if (!can("projekte.bearbeiten")) {
-    return `<div class="fact-item"><span class="fact-label">Projekt</span><span class="fact-value">${t.project ? `<a href="#/projekte/${t.project.id}">${escapeHtml(t.project.name)}</a>` : '<span class="muted">keins</span>'}</span></div>`;
+    return `<dt>Projekt</dt><dd>${t.project ? `<a href="#/projekte/${t.project.id}">${escapeHtml(t.project.name)}</a>` : '<span class="muted">keins</span>'}</dd>`;
   }
   const options = t.projectChoices.map((p) => `<option value="${p.id}" ${t.project && t.project.id === p.id ? "selected" : ""}>${escapeHtml(p.name)}${p.status === "aktiv" ? "" : ` (${escapeHtml(p.status)})`}</option>`).join("");
-  return `<div class="fact-item"><label class="fact-label" for="td-project">Projekt</label><select id="td-project" class="fact-select"><option value="">— keins —</option>${options}</select>${t.project ? ` <a class="btn btn-ghost btn-sm no-print" href="#/projekte/${t.project.id}">öffnen</a>` : ""}</div>`;
+  return `<dt><label for="td-project">Projekt</label></dt><dd><select id="td-project" class="fact-select"><option value="">— keins —</option>${options}</select>${t.project ? `<a class="btn btn-ghost btn-sm no-print prop-open" href="#/projekte/${t.project.id}">öffnen</a>` : ""}</dd>`;
 }
+
+// Statuszeile im Kopf der Akte (Kopf-Vertrag, Paket R): Status · Kunde · Zuständig · SLA · Vertrag,
+// jedes Stück fertiges, escaptes HTML mit Zeichen und Wort.
+function ticketStatusLineHtml(t) {
+  const team = t.teamName || ((teamsCache.find((x) => x.id === t.teamId) || {}).name) || "";
+  const who = t.assignee ? escapeHtml(userLabel(t.assignee)) : team ? "" : '<span class="muted">niemand</span>';
+  return [
+    statusBadge(t.status),
+    `<span>${customerLinkHtml(t)}</span>`,
+    `<span>Zuständig: ${who}${team ? `${who ? " · " : ""}Gruppe ${escapeHtml(team)}` : ""}</span>`,
+    `<span>SLA ${t.sla && t.sla.worst ? slaCell(t) : '<span class="muted">keins</span>'}</span>`,
+    `<span>${t.contract ? `Vertrag ${escapeHtml(t.contract.name)}` : '<span class="muted">kein Vertrag</span>'}</span>`,
+  ];
+}
+
 async function renderTicketDetail(id) {
   await Promise.all([loadCustomers(), loadUsers(), loadTeams().catch(() => []), loadTags(), loadActivityTypes().catch(() => ({}))]);
   let t;
   try {
     t = await api(`/api/tickets/${id}`);
   } catch (err) {
-    setHeader({ crumb: `<a href="#/tickets">Tickets</a>`, title: "Ticket nicht gefunden" });
+    setHeader({ crumbs: [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: "Ticket nicht gefunden" }], title: "Ticket nicht gefunden" });
     view.innerHTML = `<div class="empty-state"><h2>Ticket nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
@@ -2977,15 +3039,28 @@ async function renderTicketDetail(id) {
   const timerPrefill = timerPrefillFor(t.id);
   const timerRunning = !!(t.timer && t.timer.running);
 
+  // Kopf (Umbau Arbeitsansichten 2026-09-30, Kopf-Vertrag mit Paket R): Pfad Service Desk › Umfang
+  // der zuletzt geöffneten Liste › T-…, Titel (Strg+Klick/F2 direkt bearbeiten), Zustandsstreifen
+  // nach SLA, Stern, Schnellsymbole, Statuszeile; rechts „Tätigkeit erfassen", der nächste
+  // Statusschritt und „Aktionen" (das frühere Mehr der Akte).
+  const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label }];
+  const next = nextStatusOf(t);
   setHeader({
-    crumb: `<a href="#/tickets">Tickets</a> / ${escapeHtml(t.label)}`,
+    crumbs,
     title: t.title,
     titleHtml: `<span class="sr-only">${escapeHtml(t.label)}: </span><span class="inline-field" ${inlineAttrs("title")}>${escapeHtml(t.title)}</span>`,
-    // Status und Priorität stehen als änderbare Auswahl in der Faktenzeile darunter — ein zweites
-    // Etikett unter dem Titel wiederholte nur dasselbe (Design-Runde 2).
+    stripe: ticketRowState(t).cls,
+    fav: `ticket:${t.id}`,
+    quick: [
+      { id: "hdr-timer", label: timerRunning ? "Zeitmessung stoppen" : "Zeit messen", icon: CLOCK_ICON, attrs: `aria-pressed="${timerRunning}"` },
+      { id: "hdr-comment", label: "Kommentar schreiben", icon: MAIL_ICON },
+      { id: "hdr-plan", label: "Termin planen", icon: PLAN_CAL_ICON },
+    ],
+    status: ticketStatusLineHtml(t),
     primary: { id: "hdr-activity", label: "Tätigkeit erfassen", icon: PLUS_ICON },
-    secondary: { id: "hdr-timer", label: timerRunning ? "Stoppen" : "Zeit messen", icon: CLOCK_ICON, attrs: `aria-pressed="${timerRunning}"` },
+    secondary: { id: "hdr-close", label: next.label, icon: next.status === "offen" ? "" : CHECK_ICON, attrs: `data-status="${next.status}"` },
     menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }),
+    menuLabel: "Aktionen",
   });
   document.title = `${t.label} ${t.title} · ${APP_TITLE}`;
 
@@ -2993,53 +3068,83 @@ async function renderTicketDetail(id) {
     if (!s || !s.dueAt) return "";
     // Bei Geschäftszeiten steht das Wort dabei: die Frist ist Datum + Uhrzeit, gezählt in Geschäftszeit.
     const bizNote = t.sla && t.sla.calendar === "business" ? " (Geschäftszeit)" : "";
-    return `<div><dt>${label}</dt><dd><span class="badge ${SLA_BADGE[s.state] || ""}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${bizNote}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd></div>`;
+    return `<dt>${label}</dt><dd><span class="badge ${SLA_BADGE[s.state] || ""}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${bizNote}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd>`;
   };
   const quota = t.contract && t.contract.usage && t.contract.usage.remainingMinutes != null
     ? ` <span class="muted">· ${t.contract.usage.remainingMinutes >= 0 ? `${fmtHm(t.contract.usage.remainingMinutes)} h übrig` : `${fmtHm(-t.contract.usage.remainingMinutes)} h über Kontingent`}</span>`
     : "";
   const eventCount = t.events.length + t.comments.length;
 
+  // Drei Spalten (tokens.css 11.3, .work-cols.cols-121), ab 1181 px mit fester Höhe, jede Spalte
+  // scrollt für sich: links die Eigenschaften (sofort speichernd), das Kundenportal und die Details;
+  // in der Mitte die Arbeit (Beschreibung, Tätigkeiten, Kommunikation, Materialien, Verlauf);
+  // rechts Planung, Checkliste, Anhänge, Verknüpfungen, Protokolle und Hilfen. Darunter eine Spalte
+  // in derselben Reihenfolge.
   view.innerHTML = `
-    <!-- Eine Faktenzeile: wessen Leistung, in welchem Zustand, bei wem, unter welchem Vertrag, an
-         welchem Gerät, wie viel SLA-Zeit bleibt. Status, Zuständig und Priorität sind direkt hier
-         änderbar und speichern sofort. -->
-    <div class="fact-row" aria-label="Fakten">
-      <div class="fact-item"><span class="fact-label">Kunde</span><span class="fact-value">${customerLinkHtml(t)}</span></div>
-      <div class="fact-item"><label class="fact-label" for="td-status">Status</label><select id="td-status" class="fact-select">${meta.statuses.map((s) => `<option value="${s}" ${s === t.status ? "selected" : ""}>${STATUS_SIGN[s]} ${STATUS_LABELS[s]}</option>`).join("")}</select></div>
-      <div class="fact-item"><label class="fact-label" for="td-assignee">Zuständig</label><select id="td-assignee" class="fact-select">${userOptionsHtml(t.assignee || "")}</select><div id="td-assignee-hint">${absenceHintHtml(t.assignee || "")}</div></div>
-      ${teamsCache.length ? `<div class="fact-item"><label class="fact-label" for="td-team">Gruppe</label><select id="td-team" class="fact-select">${teamOptionsHtml(t.teamId || "")}</select></div>` : ""}
-      <div class="fact-item"><label class="fact-label" for="td-priority">Priorität</label><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></div>
-      <div class="fact-item"><span class="fact-label">Vertrag</span><span class="fact-value">${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</span></div>
-      <div class="fact-item"><span class="fact-label">Gerät</span><span class="fact-value">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</span></div>
-      ${projectFactHtml(t)}
-      <div class="fact-item"><span class="fact-label">SLA-Rest</span><span class="fact-value">${slaCell(t)}${t.sla && t.sla.calendar === "business" ? ' <span class="muted">(Geschäftszeit)</span>' : ""}</span></div>
-      ${t.contacts && t.contacts.length ? `<div class="fact-item"><span class="fact-label"><label for="td-contact">Ansprechpartner</label></span><span class="fact-value">
-        <select id="td-contact" class="fact-select">
-          <option value="">— kein —</option>
-          ${t.contacts.map((c) => `<option value="${escapeHtml(c.id)}" ${String(t.contactCentralId || "") === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
-        </select>
-      </span></div>` : ""}
-      <div class="fact-item fact-tags"><span class="fact-label" id="tag-bar-label">Tags</span>
-        <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
-        ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
-      </div>
-    </div>
-    ${alertOriginHtml(t)}
+    <div class="work-body is-fit ticket-body">
     <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten.</span>
     <datalist id="inline-categories">${categoryOptionsHtml()}</datalist>
-    <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder die Angaben rechts ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
-    ${t.customerPortalEnabled ? `<section class="card no-print portal-mode-card" aria-label="Sichtbarkeit im Kundenportal"><p class="portal-mode-line">
-      <label for="td-portal-mode">Im Kundenportal</label>
-      <select id="td-portal-mode" class="fact-select">${Object.entries(PORTAL_MODE_LABELS).map(([v, label]) => `<option value="${v}" ${t.portalMode === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
-      <span class="badge ${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? "badge-ok" : ""}">${PORTAL_VISIBILITY_LABELS[t.portalVisibility] || "– nicht sichtbar"}</span>
-      <span class="muted small">${t.portalVisibility === "verborgen" ? "Der Kunde sieht dieses Ticket nie, auch nicht nach dem Stichtag." : t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar. „Verborgen“ nimmt dieses Ticket heraus." : "Ältere Tickets sind erst sichtbar, wenn sie freigegeben werden."}</span>
-    </p></section>` : ""}
+    <div class="work-cols cols-121 ticket-cols">
+      <div class="work-col is-scroll ticket-col" role="region" aria-label="Eigenschaften und Details">
+        <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder Details ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
+        <section class="card ticket-props-card" aria-labelledby="h-props">
+          <div class="card-head"><h2 class="card-title" id="h-props">Eigenschaften</h2></div>
+          <!-- Status, Zuständig, Gruppe, Priorität, Ansprechpartner, Projekt und Tags speichern sofort. -->
+          <dl class="kv-list ticket-props">
+            <dt><label for="td-status">Status</label></dt><dd><select id="td-status" class="fact-select">${meta.statuses.map((s) => `<option value="${s}" ${s === t.status ? "selected" : ""}>${STATUS_SIGN[s]} ${STATUS_LABELS[s]}</option>`).join("")}</select></dd>
+            <dt><label for="td-assignee">Zuständig</label></dt><dd><select id="td-assignee" class="fact-select">${userOptionsHtml(t.assignee || "")}</select><div id="td-assignee-hint">${absenceHintHtml(t.assignee || "")}</div></dd>
+            ${teamsCache.length ? `<dt><label for="td-team">Gruppe</label></dt><dd><select id="td-team" class="fact-select">${teamOptionsHtml(t.teamId || "")}</select></dd>` : ""}
+            <dt><label for="td-priority">Priorität</label></dt><dd><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></dd>
+            <dt>Kunde</dt><dd>${customerLinkHtml(t)}</dd>
+            ${t.contacts && t.contacts.length ? `<dt><label for="td-contact">Ansprechpartner</label></dt><dd>
+              <select id="td-contact" class="fact-select">
+                <option value="">— kein —</option>
+                ${t.contacts.map((c) => `<option value="${escapeHtml(c.id)}" ${String(t.contactCentralId || "") === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+              </select></dd>` : ""}
+            <dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</dd>
+            <dt>Gerät</dt><dd class="prop-inline">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</dd>
+            ${projectFactHtml(t)}
+            <dt id="tag-bar-label">Tags</dt><dd class="fact-tags">
+              <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
+              ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
+            </dd>
+            <dt>SLA-Rest</dt><dd>${slaCell(t)}${t.sla && t.sla.calendar === "business" ? ' <span class="muted">(Geschäftszeit)</span>' : ""}</dd>
+          </dl>
+        </section>
+        ${t.customerPortalEnabled ? `<section class="card no-print portal-mode-card" aria-label="Sichtbarkeit im Kundenportal"><p class="portal-mode-line">
+          <label for="td-portal-mode">Im Kundenportal</label>
+          <select id="td-portal-mode" class="fact-select">${Object.entries(PORTAL_MODE_LABELS).map(([v, label]) => `<option value="${v}" ${t.portalMode === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
+          <span class="badge ${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? "badge-ok" : ""}">${PORTAL_VISIBILITY_LABELS[t.portalVisibility] || "– nicht sichtbar"}</span>
+          <span class="muted small">${t.portalVisibility === "verborgen" ? "Der Kunde sieht dieses Ticket nie, auch nicht nach dem Stichtag." : t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar. „Verborgen“ nimmt dieses Ticket heraus." : "Ältere Tickets sind erst sichtbar, wenn sie freigegeben werden."}</span>
+        </p></section>` : ""}
+        <!-- „Melder & Details" und „SLA" in einer Karte (Nutzerwunsch 2026-09-23), seit dem Umbau als
+             .kv-list wie die Geräteseite. -->
+        <section class="card side-card" data-fold="side-details" aria-labelledby="h-details">
+          <div class="card-head"><h2 class="card-title" id="h-details">Details</h2></div>
+          <dl class="kv-list">
+            <dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd>
+            <dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd>
+            ${t.contactPhones ? `<dt>Telefon</dt><dd>${t.contactPhones.phone ? telLinkHtml(t.contactPhones.phone, t.contactPhones.phoneHref) : ""}${t.contactPhones.phone && t.contactPhones.mobile ? "<br>" : ""}${t.contactPhones.mobile ? `${telLinkHtml(t.contactPhones.mobile, t.contactPhones.mobileHref)} <span class="muted">(mobil)</span>` : ""}</dd>` : ""}
+            <dt>Kategorie</dt><dd><span class="inline-field" ${inlineAttrs("category")}>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</span></dd>
+            <dt>Quelle</dt><dd>${escapeHtml(SOURCE_LABELS[t.source] || t.source)}</dd>
+            <dt>Angelegt</dt><dd>${fmtDate(t.createdAt)}${t.createdBy ? ` <span class="muted">von ${escapeHtml(userLabel(t.createdBy))}</span>` : ""}</dd>
+            <dt>Fällig</dt><dd class="${t.dueAt && t.dueAt < Date.now() && !isClosed ? "status-fail" : ""}"><span class="inline-field" ${inlineAttrs("dueAt")}>${t.dueAt ? `${fmtDate(t.dueAt)}${t.dueAt < Date.now() && !isClosed ? " (überschritten)" : ""}` : '<span class="is-empty">—</span>'}</span></dd>
+            ${t.resolvedAt ? `<dt>Gelöst</dt><dd>${fmtDate(t.resolvedAt)}</dd>` : ""}
+            ${t.closedAt ? `<dt>Geschlossen</dt><dd>${fmtDate(t.closedAt)}</dd>` : ""}
+            ${t.contract && t.contract.usage ? `<dt>Kontingent</dt><dd>${quotaHtml(t.contract.usage)}</dd>` : ""}
+          </dl>
+          <h3 class="kv-heading">SLA</h3>
+          <dl class="kv-list">
+            ${slaRow(`Reaktion (${t.slaHours.responseHours} h)`, t.sla.response)}
+            ${slaRow(`Lösung (${t.slaHours.resolveHours} h)`, t.sla.resolve)}
+            ${t.firstResponseAt ? `<dt>Erste Antwort</dt><dd>${fmtDate(t.firstResponseAt)}</dd>` : `<dt>Erste Antwort</dt><dd class="is-empty">noch keine öffentliche Antwort</dd>`}
+          </dl>
+        </section>
+      </div>
 
-    ${aiSuggestionCardHtml(t)}
-
-    <div class="ticket-layout">
-      <div class="stack">
+      <div class="work-col is-scroll ticket-col" role="region" aria-label="Arbeit am Ticket">
+        ${alertOriginHtml(t)}
+        ${aiSuggestionCardHtml(t)}
         <section class="card" data-fold="desc" aria-labelledby="h-desc">
           <h2 class="card-title" id="h-desc">Beschreibung</h2>
           ${t.description
@@ -3048,18 +3153,14 @@ async function renderTicketDetail(id) {
           ${t.descriptionFolded ? foldedTextHtml(t.descriptionFolded) : ""}
         </section>
 
-        <!-- Direkt nach der Beschreibung (Nutzerwunsch 2026-09-23: „Tätigkeiten brauchen mehr Platz",
-             kein inneres Scrollen — die Karte darf die Seite länger machen, siehe styles.css .act-*). -->
+        <!-- Direkt nach der Beschreibung (Nutzerwunsch 2026-09-23: „Tätigkeiten brauchen mehr Platz"):
+             die breite Mittelspalte. -->
         <section class="card" id="activities" data-fold="activities" aria-labelledby="h-act">
           <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
           ${activitySummaryHtml(t)}
           ${quickActivityFormHtml(t, timerPrefill)}
           ${activityTableHtml(t.timeEntries)}
         </section>
-
-        ${materialsCardHtml(t)}
-
-        ${protocolsCardHtml(t)}
 
         <section class="card" data-fold="comm" data-fold-default="closed" aria-labelledby="h-comm">
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
@@ -3088,47 +3189,9 @@ async function renderTicketDetail(id) {
           </form>
         </section>
 
-        ${foldHtml("fold-check", "Checkliste", t.checklist.length === 0 ? "0" : `${t.checklistDone} von ${t.checklist.length} erledigt`, `
-          ${t.checklist.length === 0 ? "" : `<ul class="checklist">${t.checklist.map((i) => `<li class="check-item${i.done ? " is-done" : ""}">
-            <input type="checkbox" id="chk-${i.id}" data-id="${i.id}" class="check-box"${i.done ? " checked" : ""}>
-            <label for="chk-${i.id}">${escapeHtml(i.text)}</label>
-            <span class="check-meta muted">${i.done ? `✓ ${escapeHtml(i.doneByName || "")}${i.doneAt ? `, ${fmtDate(i.doneAt)}` : ""}` : ""}</span>
-            <button type="button" class="btn-icon check-del no-print" data-id="${i.id}" title="Punkt löschen" aria-label="Punkt „${escapeHtml(i.text)}“ löschen">${TRASH_ICON}</button>
-          </li>`).join("")}</ul>`}
-          <form id="check-form" class="toolbar no-print">
-            <label class="sr-only" for="check-text">Neuer Punkt</label>
-            <input id="check-text" maxlength="200" placeholder="Neuer Punkt, z. B. „Rückruf beim Kunden“" style="flex:1;">
-            <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Punkt hinzufügen</button>
-          </form>
-          <p class="field-error form-error" hidden></p>`, { open: t.checklist.length > 0 })}
+        ${materialsCardHtml(t)}
 
-        ${foldHtml("fold-files", "Anhänge", t.attachments.length, `
-          ${t.attachments.length === 0 ? `<p class="muted">Erlaubt sind ${escapeHtml((meta.limits.attachmentExtensions || []).map((e) => "." + e).join(", "))} bis ${fmtBytes(meta.limits.attachmentBytes)} je Datei.</p>` : `<ul class="file-list">${t.attachments.map((a) => attachmentItemHtml(a, t.customerPortalEnabled)).join("")}</ul>`}
-          <form id="attach-form" class="toolbar no-print">
-            <label class="sr-only" for="attach-files">Dateien auswählen</label>
-            <input id="attach-files" type="file" multiple style="flex:1;">
-            <button type="submit" class="btn btn-ghost btn-sm">${CLIP_ICON} Hochladen</button>
-          </form>
-          <p class="field-error form-error" hidden></p>`, { open: t.attachments.length > 0 })}
-
-        ${foldHtml("fold-links", "Verknüpfte Tickets", t.links.length, `
-          ${t.links.length === 0 ? "" : `<ul class="link-list">${t.links.map((l) => `<li class="link-item">
-            <span class="badge">${escapeHtml(l.word)}</span>
-            <a href="#/tickets/${l.otherId}" class="mono">${escapeHtml(l.label)}</a>
-            <span class="link-title">${escapeHtml(l.title)}</span>
-            ${statusBadge(l.status)}
-            <button type="button" class="btn-icon link-del no-print" data-id="${l.id}" title="Verknüpfung lösen" aria-label="Verknüpfung zu ${escapeHtml(l.label)} lösen">${TRASH_ICON}</button>
-          </li>`).join("")}</ul>`}
-          <form id="link-form" class="toolbar no-print">
-            <label class="sr-only" for="link-kind">Art der Verknüpfung</label>
-            <select id="link-kind">${(meta.linkKinds || ["bezug", "duplikat", "blockiert"]).map((k) => `<option value="${k}">${LINK_KIND_LABELS[k] || k}</option>`).join("")}</select>
-            <label class="sr-only" for="link-other">Ticketnummer</label>
-            <input id="link-other" inputmode="numeric" maxlength="12" placeholder="Ticketnummer, z. B. 1001" style="flex:1;">
-            <button type="submit" class="btn btn-ghost btn-sm">${LINK_ICON} Verknüpfen</button>
-          </form>
-          <p class="field-error form-error" hidden></p>`)}
-
-        ${foldHtml("fold-log", "Verlauf", eventCount, `
+        ${foldCardHtml("fold-log", "Verlauf", eventCount, `
           <div class="chips no-print" role="group" aria-label="Verlauf filtern">
             <button type="button" class="chip log-chip" data-log="alle" aria-pressed="true">Alles</button>
             <button type="button" class="chip log-chip" data-log="technik" aria-pressed="false">Technische Aktivität</button>
@@ -3136,39 +3199,64 @@ async function renderTicketDetail(id) {
           </div>
           <ul class="timeline" id="timeline">${timelineHtml(t, "alle", eventTextFor)}</ul>`)}
 
-        <!-- Ans Ende der Hauptspalte (Nutzerwunsch 2026-09-23: „Planung kann runter"). -->
         ${callsCardHtml(t)}
-        ${appointmentCardHtml(t)}
       </div>
 
-      <aside class="stack side-col" aria-label="Weitere Angaben">
-        <!-- „Melder & Details" und „SLA" zu einer Karte zusammengelegt (Nutzerwunsch 2026-09-23):
-             gleiche Faktenliste, SLA als eigener Abschnitt darunter mit kleiner Zwischenüberschrift. -->
-        <section class="card card-sm side-card" data-fold="side-details">
-          <h2 class="side-title">Details</h2>
-          <dl class="facts">
-            <div><dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd></div>
-            <div><dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd></div>
-            ${t.contactPhones ? `<div><dt>Telefon</dt><dd>${t.contactPhones.phone ? telLinkHtml(t.contactPhones.phone, t.contactPhones.phoneHref) : ""}${t.contactPhones.phone && t.contactPhones.mobile ? "<br>" : ""}${t.contactPhones.mobile ? `${telLinkHtml(t.contactPhones.mobile, t.contactPhones.mobileHref)} <span class="muted">(mobil)</span>` : ""}</dd></div>` : ""}
-            <div><dt>Kategorie</dt><dd><span class="inline-field" ${inlineAttrs("category")}>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</span></dd></div>
-            <div><dt>Quelle</dt><dd>${escapeHtml(SOURCE_LABELS[t.source] || t.source)}</dd></div>
-            <div><dt>Angelegt</dt><dd>${fmtDate(t.createdAt)}${t.createdBy ? ` <span class="muted">von ${escapeHtml(userLabel(t.createdBy))}</span>` : ""}</dd></div>
-            <div><dt>Fällig</dt><dd class="${t.dueAt && t.dueAt < Date.now() && !isClosed ? "status-fail" : ""}"><span class="inline-field" ${inlineAttrs("dueAt")}>${t.dueAt ? `${fmtDate(t.dueAt)}${t.dueAt < Date.now() && !isClosed ? " (überschritten)" : ""}` : '<span class="is-empty">—</span>'}</span></dd></div>
-            ${t.resolvedAt ? `<div><dt>Gelöst</dt><dd>${fmtDate(t.resolvedAt)}</dd></div>` : ""}
-            ${t.closedAt ? `<div><dt>Geschlossen</dt><dd>${fmtDate(t.closedAt)}</dd></div>` : ""}
-            ${t.contract && t.contract.usage ? `<div><dt>Kontingent</dt><dd>${quotaHtml(t.contract.usage)}</dd></div>` : ""}
-          </dl>
-          <h3 class="side-subtitle">SLA</h3>
-          <dl class="facts">
-            ${slaRow(`Reaktion (${t.slaHours.responseHours} h)`, t.sla.response)}
-            ${slaRow(`Lösung (${t.slaHours.resolveHours} h)`, t.sla.resolve)}
-            ${t.firstResponseAt ? `<div><dt>Erste Antwort</dt><dd>${fmtDate(t.firstResponseAt)}</dd></div>` : `<div><dt>Erste Antwort</dt><dd class="is-empty">noch keine öffentliche Antwort</dd></div>`}
-          </dl>
-        </section>
-        <!-- „Passendes Wissen", „Runbook" und „Statuslink" zu einer Karte „Hilfen" zusammengelegt,
-             eingeklappt startend — das war schon selten gebraucht, jetzt sind es drei auf einmal. -->
-        <section class="card card-sm side-card no-print" data-fold="side-help" data-fold-default="closed">
-          <h2 class="side-title">Hilfen</h2>
+      <div class="work-col is-scroll ticket-col" role="region" aria-label="Planung, Anhänge und Hilfen">
+        ${appointmentCardHtml(t)}
+
+        ${foldCardHtml("fold-check", "Checkliste", t.checklist.length === 0 ? "0" : `${t.checklistDone} von ${t.checklist.length} erledigt`, `
+          ${t.checklist.length === 0 ? "" : `<ul class="checklist">${t.checklist.map((i) => `<li class="check-item${i.done ? " is-done" : ""}">
+            <input type="checkbox" id="chk-${i.id}" data-id="${i.id}" class="check-box"${i.done ? " checked" : ""}>
+            <label for="chk-${i.id}">${escapeHtml(i.text)}</label>
+            <span class="check-meta muted">${i.done ? `✓ ${escapeHtml(i.doneByName || "")}${i.doneAt ? `, ${fmtDate(i.doneAt)}` : ""}` : ""}</span>
+            <button type="button" class="btn-icon check-del no-print" data-id="${i.id}" title="Punkt löschen" aria-label="Punkt „${escapeHtml(i.text)}“ löschen">${TRASH_ICON}</button>
+          </li>`).join("")}</ul>`}
+          <div>
+            <form id="check-form" class="toolbar no-print">
+              <label class="sr-only" for="check-text">Neuer Punkt</label>
+              <input id="check-text" maxlength="200" placeholder="Neuer Punkt, z. B. „Rückruf beim Kunden“" style="flex:1;">
+              <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Punkt hinzufügen</button>
+            </form>
+            <p class="field-error form-error" hidden></p>
+          </div>`, { open: t.checklist.length > 0 })}
+
+        ${foldCardHtml("fold-files", "Anhänge", t.attachments.length, `
+          ${t.attachments.length === 0 ? `<p class="muted">Erlaubt sind ${escapeHtml((meta.limits.attachmentExtensions || []).map((e) => "." + e).join(", "))} bis ${fmtBytes(meta.limits.attachmentBytes)} je Datei.</p>` : `<ul class="file-list">${t.attachments.map((a) => attachmentItemHtml(a, t.customerPortalEnabled)).join("")}</ul>`}
+          <div>
+            <form id="attach-form" class="toolbar no-print">
+              <label class="sr-only" for="attach-files">Dateien auswählen</label>
+              <input id="attach-files" type="file" multiple style="flex:1;">
+              <button type="submit" class="btn btn-ghost btn-sm">${CLIP_ICON} Hochladen</button>
+            </form>
+            <p class="field-error form-error" hidden></p>
+          </div>`, { open: t.attachments.length > 0 })}
+
+        ${foldCardHtml("fold-links", "Verknüpfte Tickets", t.links.length, `
+          ${t.links.length === 0 ? "" : `<ul class="link-list">${t.links.map((l) => `<li class="link-item">
+            <span class="badge">${escapeHtml(l.word)}</span>
+            <a href="#/tickets/${l.otherId}" class="mono">${escapeHtml(l.label)}</a>
+            <span class="link-title">${escapeHtml(l.title)}</span>
+            ${statusBadge(l.status)}
+            <button type="button" class="btn-icon link-del no-print" data-id="${l.id}" title="Verknüpfung lösen" aria-label="Verknüpfung zu ${escapeHtml(l.label)} lösen">${TRASH_ICON}</button>
+          </li>`).join("")}</ul>`}
+          <div>
+            <form id="link-form" class="toolbar no-print">
+              <label class="sr-only" for="link-kind">Art der Verknüpfung</label>
+              <select id="link-kind">${(meta.linkKinds || ["bezug", "duplikat", "blockiert"]).map((k) => `<option value="${k}">${LINK_KIND_LABELS[k] || k}</option>`).join("")}</select>
+              <label class="sr-only" for="link-other">Ticketnummer</label>
+              <input id="link-other" inputmode="numeric" maxlength="12" placeholder="Ticketnummer, z. B. 1001" style="flex:1;">
+              <button type="submit" class="btn btn-ghost btn-sm">${LINK_ICON} Verknüpfen</button>
+            </form>
+            <p class="field-error form-error" hidden></p>
+          </div>`)}
+
+        ${protocolsCardHtml(t)}
+
+        <!-- „Passendes Wissen", „Runbook", „Freigaben" und „Statuslink" in einer Karte „Hilfen",
+             eingeklappt startend — selten gebraucht, aber immer an derselben Stelle. -->
+        <section class="card side-card no-print" data-fold="side-help" data-fold-default="closed" aria-labelledby="h-help">
+          <div class="card-head"><h2 class="card-title" id="h-help">Hilfen</h2></div>
           <div class="side-sub">
             <h3 class="side-subtitle">Passendes Wissen</h3>
             <ul class="kb-list" id="kb-list"><li class="muted">Wird gesucht …</li></ul>
@@ -3191,12 +3279,12 @@ async function renderTicketDetail(id) {
             ${maskedFieldHtml("status-link", t.statusUrl || "")}
           </div>
         </section>
-      </aside>
+      </div>
+    </div>
     </div>
     ${detailBarHtml(t, timerRunning)}
   `;
   window.stackFold.wire(view, { storageKey: FOLD_STORAGE_KEY });
-  wireCollapsibleDetails(view);
   wireAppointmentCard(t); // planning.js
 
   const statusError = document.getElementById("status-error");
@@ -3360,36 +3448,11 @@ async function renderTicketDetail(id) {
 
   wireAiSuggestionCard(t, () => renderTicketDetail(t.id));
 
-  // --- Aktionsleiste unten ---
-  // Aktionsleiste und Mehr-Menü öffnen denselben Reisezeit-Dialog.
+  // --- Gemeinsame Wege für Kopf, Aktionsleiste und Menü „Aktionen" ---
+  // Kopf (ab 1181 px immer sichtbar) und Aktionsleiste unten (nur darunter) lösen dieselben
+  // Funktionen aus — kein Knopf ruft einen anderen per .click(), der gerade nicht da sein könnte.
   const openNewTravel = () => openTravelDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Reisezeit erfasst."); render(); } });
-  document.getElementById("detail-bar").addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-bar]");
-    if (!b) return;
-    const act = b.dataset.bar;
-    if (act === "status") { const extra = await confirmStatusIfNeeded(b.dataset.status); if (extra) patch({ status: b.dataset.status, ...extra }); }
-    else if (act === "activity") openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Tätigkeit erfasst."); render(); } });
-    else if (act === "travel") openNewTravel();
-    else if (act === "material") openAddMaterialDialog(t, render);
-    else if (act === "timer") document.getElementById("hdr-timer").click();
-    else if (act === "plan") openAppointmentDialog({ ticket: t });
-    else if (act === "top") window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    else if (act === "comment") {
-      window.stackFold.open("comm");
-      const box = document.getElementById("cf-body");
-      box.scrollIntoView({ block: "center" });
-      box.focus({ preventScroll: true });
-    }
-  });
-
-  // --- Kopf: Tätigkeit erfassen, Zeit messen, Mehr-Menü ---
-  document.getElementById("hdr-activity").addEventListener("click", () => {
-    window.stackFold.open("activities");
-    const form = document.getElementById("act-form");
-    form.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    document.getElementById("act-desc").focus({ preventScroll: true });
-  });
-  document.getElementById("hdr-timer").addEventListener("click", async () => {
+  const toggleTimer = async () => {
     try {
       if (timerRunning) await stopTimerAndLog();
       else {
@@ -3400,7 +3463,42 @@ async function renderTicketDetail(id) {
     } catch (err) {
       showStatusError(err.message);
     }
+  };
+  const goToComment = () => {
+    window.stackFold.open("comm");
+    const box = document.getElementById("cf-body");
+    box.scrollIntoView({ block: "center" });
+    box.focus({ preventScroll: true });
+  };
+  // Nächster Statusschritt (Knopf im Kopf oder in der Leiste, data-status am Knopf).
+  const nextStatus = async (b) => { const extra = await confirmStatusIfNeeded(b.dataset.status); if (extra) patch({ status: b.dataset.status, ...extra }); };
+
+  // --- Aktionsleiste unten (unter 1181 px) ---
+  document.getElementById("detail-bar").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-bar]");
+    if (!b) return;
+    const act = b.dataset.bar;
+    if (act === "status") nextStatus(b);
+    else if (act === "activity") openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Tätigkeit erfasst."); render(); } });
+    else if (act === "travel") openNewTravel();
+    else if (act === "material") openAddMaterialDialog(t, render);
+    else if (act === "timer") toggleTimer();
+    else if (act === "plan") openAppointmentDialog({ ticket: t });
+    else if (act === "top") window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    else if (act === "comment") goToComment();
   });
+
+  // --- Kopf: Tätigkeit erfassen, nächster Status, Schnellsymbole, Menü „Aktionen" ---
+  document.getElementById("hdr-activity").addEventListener("click", () => {
+    window.stackFold.open("activities");
+    const form = document.getElementById("act-form");
+    form.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    document.getElementById("act-desc").focus({ preventScroll: true });
+  });
+  document.getElementById("hdr-close")?.addEventListener("click", (e) => nextStatus(e.currentTarget));
+  document.getElementById("hdr-timer")?.addEventListener("click", toggleTimer);
+  document.getElementById("hdr-comment")?.addEventListener("click", goToComment);
+  document.getElementById("hdr-plan")?.addEventListener("click", () => openAppointmentDialog({ ticket: t }));
   document.getElementById("m-watch").addEventListener("click", async () => {
     try {
       await api(`/api/tickets/${t.id}/watch`, { method: "POST", body: { watch: !t.watching } });
@@ -3419,16 +3517,17 @@ async function renderTicketDetail(id) {
   document.getElementById("m-complaint").addEventListener("click", () => openComplaintDialog(t));
   document.getElementById("m-plan").addEventListener("click", () => openAppointmentDialog({ ticket: t }));
   document.getElementById("m-link").addEventListener("click", () => {
-    const fold = document.getElementById("fold-links");
-    fold.open = true;
-    document.getElementById("link-other").focus();
+    window.stackFold.open("fold-links");
+    const input = document.getElementById("link-other");
+    input.scrollIntoView({ block: "center" });
+    input.focus({ preventScroll: true });
   });
   document.getElementById("m-status-link").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(t.statusUrl || "");
       setAutosave("saved", "Statuslink kopiert.");
     } catch {
-      showStatusError("Kopieren nicht möglich — der Link steht in der Seitenspalte.");
+      showStatusError("Kopieren nicht möglich — der Link steht in der Karte „Hilfen“.");
     }
   });
   // "Als Wissensartikel übernehmen" (nur sichtbar an gelösten/geschlossenen Tickets ohne
@@ -3689,10 +3788,10 @@ async function renderTicketDetail(id) {
 // Nur zum Ausblenden — entscheiden tut der Server.
 const TICKET_WRITE_GATES = [
   ["zeiten.erfassen", '#hdr-activity, #hdr-timer, [data-bar="activity"], [data-bar="timer"], [data-bar="travel"], #m-travel, #act-form, [data-call-book], [data-appt-log], [aria-controls^="am-"]'],
-  ["tickets.kommentieren", '[data-bar="comment"], #comment-form'],
+  ["tickets.kommentieren", '#hdr-comment, [data-bar="comment"], #comment-form'],
   ["material.erfassen", '#mat-add, [data-bar="material"], #m-material, [aria-controls^="mm-"]'],
-  ["tickets.planen", '[data-bar="plan"], #m-plan, #appt-new, [aria-controls^="apm-"]'],
-  ["tickets.bearbeiten", '[data-bar="status"], #m-edit, #m-link, #m-complaint, #m-protocol, #m-know-entry, #prot-add, #check-form, .check-del, #attach-form, #link-form, .link-del, #device-pick, #device-clear, .tag-add, .tag-remove, .inline-tip, [data-ai-apply], .rb-start, .attach-del, .attach-portal-toggle'],
+  ["tickets.planen", '#hdr-plan, [data-bar="plan"], #m-plan, #appt-new, [aria-controls^="apm-"]'],
+  ["tickets.bearbeiten", '#hdr-close, [data-bar="status"], #m-edit, #m-link, #m-complaint, #m-protocol, #m-know-entry, #prot-add, #check-form, .check-del, #attach-form, #link-form, .link-del, #device-pick, #device-clear, .tag-add, .tag-remove, .inline-tip, [data-ai-apply], .rb-start, .attach-del, .attach-portal-toggle'],
 ];
 function applyTicketWriteGates(root) {
   for (const [perm, selector] of TICKET_WRITE_GATES) {
@@ -6288,6 +6387,9 @@ const appReady = new Promise((resolve) => { resolveAppReady = resolve; });
       if (localId) {
         contextCustomerId = String(localId);
         boardFilter = { ...boardFilter, customerId: contextCustomerId };
+        // Auch die Liste (Umbau Arbeitsansichten 2026-09-30): die Zahlen der Seitenleiste zählen mit
+        // diesem Kunden — ohne ihn zeigte die Liste beim ersten Laden alle Kunden (Zahl ≠ Liste).
+        if (!ticketFilter.customerId) ticketFilter = { ...ticketFilter, customerId: contextCustomerId };
       }
     } catch { /* ohne Kundenkontext weiter */ }
   }
