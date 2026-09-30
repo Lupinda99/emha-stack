@@ -2110,7 +2110,8 @@ zu bemerken.
 
 ## Arbeitsfläche: Seitenleiste, Favoriten, Zuletzt besucht (Ninja-Rahmen Welle 1, 2026-09-30)
 
-- **Rahmen** (`public/index.html`, `work-shell-ui.js`, reine Logik `work-shell-map.js`): links die Seitenleiste
+- **Rahmen** (`public/index.html`, Motor `shared/work-shell.js` — seit der Tickets-Leiste gemeinsam mit tickets —, Konfiguration
+  `work-shell-ui.js`, reine Logik `work-shell-map.js`): links die Seitenleiste
   (Dashboard `#/rmm` · Geräte `#/rmm/geraete` · Alarme `#/rmm/alarme` mit Zahl offener + bestätigter Alarme,
   höchstens einmal je 60 s aus `GET /api/rmm/alerts?status=open|acknowledged` · Kunden `#/kunden` ·
   Konfiguration `#/rmm/konfiguration` · Favoriten · Zuletzt besucht · Datenpflege). RMM-Einträge nur mit
@@ -2118,7 +2119,7 @@ zu bemerken.
   `main#view` trägt `page-work` (volle Breite) auf `#/rmm…` und `#/kunden/:id…`, sonst `page-wide`.
   `--work-top` (Abstand des ersten `.work-body.is-fit` zum Fensteroberrand) setzt das Skript.
 - **Stern**: `button.fav-star[data-fav="customer:<id>" | "device:<kunde>:<schlüssel>"]` überall; Zustand,
-  Titel, Symbol und Leiste verdrahtet `work-shell-ui.js` (Schlüssel wie in der Adresse: Zahl = Doku-Gerät, `agent-<id>` = Agent ohne
+  Titel, Symbol und Leiste verdrahtet `shared/work-shell.js` (Schlüssel wie in der Adresse: Zahl = Doku-Gerät, `agent-<id>` = Agent ohne
   Gerät — die Kurzform `a<id>` wird angenommen und vereinheitlicht —, `r<id>` = Schrankgerät).
 - **Daten** (Migration 056, `user-nav-routes.js`): `user_favorites` (höchstens 100 je Benutzer), `user_recent`
   (die 10 neuesten, Upsert), `user_prefs` (Schlüssel `device-table-columns`, `work-side-collapsed`, JSON ≤ 4 KB, gemessen als
