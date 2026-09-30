@@ -260,7 +260,9 @@ async function retryOutbox(db, { logAudit } = {}) {
 // Vorfall, Gesundheits-Tor, Standort) bleiben offen und kommen als „übersprungen" zurück — tickets
 // schreibt beides als interne Notiz. Keine Meldung zurück an tickets (das Ticket ist schon zu).
 // Geprüft wird TICKETS_ALERTS_SECRET (dasselbe Geheimnis wie der Alarm-Eingang in tickets).
-const EXTERNAL_ID_RE = /^(check:\d+:device:\d+|help:device:\d+|site:\d+:\d+|alert:\d+)$/;
+// backup:job (Datensicherung) und av:agent/av:threats (Virenschutz) tragen stabile IDs je Job bzw.
+// Gerät (backup-engine.js, av-engine.js) — ohne sie lehnte die Prüfung die ganze Meldung ab.
+const EXTERNAL_ID_RE = /^(check:\d+:device:\d+|help:device:\d+|site:\d+:\d+|alert:\d+|backup:job:\d+|av:(?:agent|threats):\d+)$/;
 
 // Rein: { value } oder { error }.
 function validateTicketClosed(body) {
@@ -284,6 +286,8 @@ function alertWhereFor(externalId) {
   if ((m = /^site:(\d+):(\d+)$/.exec(externalId))) return { sql: "kind = 'site' AND customer_id = $1 AND COALESCE(location_id, 0) = $2", params: [Number(m[1]), Number(m[2])] };
   // Backup-Überwachung (backup-engine.js): stabile ID je Sicherungsjob, am Alarm gesetzt.
   if (/^backup:job:\d+$/.test(externalId)) return { sql: "kind = 'backup' AND ticket_external_id = $1", params: [externalId] };
+  // Virenschutz-Überwachung (av-engine.js): Zustandsalarm je Gerät, Bedrohungsalarm je Gerät.
+  if (/^av:(?:agent|threats):\d+$/.test(externalId)) return { sql: "kind = 'av' AND ticket_external_id = $1", params: [externalId] };
   if ((m = /^alert:(\d+)$/.exec(externalId))) return { sql: "id = $1", params: [Number(m[1])] };
   return null;
 }

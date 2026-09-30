@@ -57,6 +57,7 @@ const SEEDED_TABLES = [
   "rmm_device_patches", "rmm_patch_approvals", "rmm_patch_holds",
   "rmm_swupdate_state", "rmm_swupdate_approvals", "rmm_swupdate_log",
   "rmm_backup_agents", "rmm_backup_jobs", "rmm_backup_runs",
+  "rmm_av_agents", "rmm_av_threats",
   "rmm_device_secrets", "rmm_device_software", "rmm_device_software_upgrades", "rmm_software_catalog",
   "rmm_file_transfers", "rmm_incidents", "rmm_incident_events",
   "rmm_jobs", "rmm_job_runs", "rmm_job_run_targets", "rmm_scripts", "rmm_script_versions",
@@ -300,6 +301,98 @@ async function seedBackupRows(w, { c, agents, at, alertTime, customerId }) {
       severity: al.severity, status: "open", opened_at: alertTime(al.openedMin), kind: "backup", location_id: x.agent.location_id || null,
       ticket_external_id: `backup:job:${x.id}`,
     });
+  }
+}
+
+// --- Virenschutz (Welle 4 2026-09-30) ------------------------------------------------------------
+//
+// Musterbau: Arbeitsplätze mit Microsoft Defender (geschützt), PC-VOGEL mit Sophos Intercept X
+// (Defender passiv), PC-BAUHOF-01 mit Signaturen von vor neun Tagen (Warnung), NB-HOFFMANN ohne
+// wirksamen Virenschutz (Defender ausgeschaltet, Alarm), PC-EMPFANG mit einer Erkennung in
+// Quarantäne (Bedrohungsalarm). Die drei Server ohne Sicherheitscenter: Defender direkt.
+// Die Produktliste rechnet av.mergeProducts() aus einem erfundenen Skriptergebnis — wie der Server.
+// Fortgeschrieben wird die Demo vom Takt (av-engine.refreshDemo): alle Zeitpunkte wandern mit.
+const AV = {
+  "Musterbau GmbH": {
+    devices: {
+      "SRV-DC01": { kind: "server" }, "HV-01": { kind: "server" }, "SRV-FILE01": { kind: "server" },
+      "PC-WEBER": { kind: "defender" }, "NB-SCHMITT": { kind: "defender" }, "PC-KRUEGER": { kind: "defender" },
+      "PC-BAUER": { kind: "defender" }, "NB-POLIER": { kind: "defender" },
+      "PC-VOGEL": { kind: "sophos" },
+      "PC-BAUHOF-01": { kind: "defender", sigAgeDays: 9, alert: "outdated" },
+      "NB-HOFFMANN": { kind: "none", alert: "none" },
+      "PC-EMPFANG": { kind: "defender", threat: { name: "Trojan:Win32/Demo.B!ml", path: "C:\\…\\Downloads\\Rechnung_2026-09.pdf.exe", status: "quarantined", severity: "schwerwiegend", hoursAgo: 50 } },
+    },
+  },
+};
+
+// Erfundenes, ausgewertetes Skriptergebnis (Form wie lib/av-parse.parseOutput) je Demo-Art.
+function avDemoParsed(kind, { sigAgeDays = 0 } = {}) {
+  const parse = require("./lib/av-parse");
+  const sc = (name, ps) => ({ name, vendor: parse.vendorOf(name), productState: ps, decoded: parse.decodeProductState(ps), exe: "" });
+  const defender = (over = {}) => ({ present: true, error: "", mode: "Normal", service: true, antivirus: true, rtp: true, tamper: true,
+    sigAgeDays, sigUpdatedAt: null, sigVersion: "1.419.112.0", engineVersion: "1.1.25080.4", productVersion: "4.18.25080.5",
+    quickScanAt: null, fullScanAt: null, serviceState: "running", threatError: "", ...over });
+  if (kind === "server") return { securityCenter: { state: "not_available", detail: "Server-Betriebssystem ohne Sicherheitscenter" }, os: { server: true }, scProducts: [], defender: defender(), thirdParty: [] };
+  if (kind === "sophos") {
+    return { securityCenter: { state: "ok", detail: "" }, os: { server: false },
+      scProducts: [sc("Sophos Intercept X", 266240), sc("Windows Defender", 393472)],
+      defender: defender({ mode: "Passive Mode", rtp: false, tamper: null }),
+      thirdParty: [{ key: "sophos", label: "Sophos", installed: true, running: true, service: "SEDService", version: "2024.3.1.2", name: "Sophos Endpoint Agent" }] };
+  }
+  if (kind === "none") {
+    return { securityCenter: { state: "ok", detail: "" }, os: { server: false },
+      scProducts: [sc("Windows Defender", 393472)], defender: defender({ antivirus: false, rtp: false, tamper: false }), thirdParty: [] };
+  }
+  return { securityCenter: { state: "ok", detail: "" }, os: { server: false },
+    scProducts: [sc("Windows Defender", sigAgeDays > 7 ? 397584 : 397568)], defender: defender(), thirdParty: [] };
+}
+
+// Schreibt die Virenschutz-Demo EINES Kunden (Erst-Seed und Nachzug seedAvForCustomer).
+async function seedAvRows(w, { c, agents, at, alertTime, customerId }) {
+  const sc = AV[c.name];
+  if (!sc) return;
+  const av = require("./av");
+  const DAYM = 24 * 60;
+  for (const [host, x] of Object.entries(sc.devices)) {
+    const a = agents.get(host);
+    if (!a) continue;
+    const parsed = avDemoParsed(x.kind, { sigAgeDays: x.sigAgeDays || 0 });
+    const products = av.mergeProducts(parsed);
+    const sigAgeMin = (x.sigAgeDays || 0) * DAYM + 5 * 60 + (host.length * 7) % 120;
+    await w.ins("rmm_av_agents", {
+      agent_id: a.id, last_requested_at: at(9), last_result_at: at(8), next_due_at: at(-230), last_error: "",
+      os_server: parsed.os.server, sc_state: parsed.securityCenter.state,
+      products: J(products), defender: J(parsed.defender),
+      firewall: J({ profiles: { Domain: true, Private: true, Public: true }, products: [], error: "" }),
+      sig_updated_at: at(sigAgeMin), last_scan_at: x.kind === "none" ? at(12 * DAYM) : at(18 * 60 + (host.length * 13) % 300),
+      last_scan_type: "Schnellscan", alert_state: x.alert || "", monitoring: true,
+    });
+    if (x.threat) {
+      const t = x.threat;
+      await w.ins("rmm_av_threats", {
+        agent_id: a.id, detection_key: demoGuid(`av:${host}:${t.name}`), threat_id: 2147735505, name: t.name, severity: t.severity,
+        path: t.path, status: t.status, detected_at: at(t.hoursAgo * 60), remediated_at: at(t.hoursAgo * 60 - 1),
+        first_seen_at: at(t.hoursAgo * 60 - 20), last_seen_at: at(8), alerted: true,
+      });
+      await w.ins("rmm_alerts", {
+        customer_id: customerId, general_device_id: a.general_device_id, device_name: host, check_id: null,
+        title: av.threatAlertTitle([{ name: t.name }]),
+        detail: av.threatAlertDetail([{ name: t.name, status: t.status, path: t.path }], { hostname: host }),
+        severity: "critical", status: "open", opened_at: alertTime(t.hoursAgo * 60 - 20), kind: "av", location_id: a.location_id || null,
+        ticket_external_id: `av:threats:${a.id}`,
+      });
+    }
+    if (x.alert) {
+      const now = at(0);
+      const v = av.evaluate({ products, defender: parsed.defender, sig_updated_at: at(sigAgeMin), last_result_at: at(8) }, { now });
+      await w.ins("rmm_alerts", {
+        customer_id: customerId, general_device_id: a.general_device_id, device_name: host, check_id: null,
+        title: av.alertTitle(x.alert), detail: av.alertDetail(v, { hostname: host }),
+        severity: x.alert === "outdated" ? "warning" : "error", status: "open", opened_at: alertTime(x.alert === "outdated" ? 3 * DAYM : 26 * 60),
+        kind: "av", location_id: a.location_id || null, ticket_external_id: `av:agent:${a.id}`,
+      });
+    }
   }
 }
 
@@ -700,6 +793,7 @@ const COUNT_LABELS = {
   rmm_device_patches: "Patches je Gerät", rmm_patch_approvals: "Patch-Freigaben", rmm_patch_holds: "Patch-Sperren",
   rmm_swupdate_state: "Software-Updates je Gerät", rmm_swupdate_approvals: "Software-Update-Freigaben", rmm_swupdate_log: "Software-Update-Verlauf",
   rmm_backup_agents: "Backup-Abfragestand", rmm_backup_jobs: "Sicherungsjobs", rmm_backup_runs: "Sicherungsläufe",
+  rmm_av_agents: "Virenschutz-Stand", rmm_av_threats: "Virenschutz-Erkennungen",
   rmm_device_secrets: "BitLocker/LAPS", rmm_device_software: "Software je Gerät", rmm_device_software_upgrades: "Software-Updates",
   rmm_software_catalog: "Softwarekatalog", rmm_file_transfers: "Dateiübertragungen", rmm_incidents: "Vorfälle",
   rmm_incident_events: "Vorfall-Ereignisse", rmm_jobs: "Jobs", rmm_job_runs: "Job-Läufe", rmm_job_run_targets: "Job-Ziele",
@@ -1261,6 +1355,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   }
   await seedSwUpdateRows(w, { c, customerId, agents, at, alertTime });
   await seedBackupRows(w, { c, customerId, agents, at, alertTime });
+  await seedAvRows(w, { c, customerId, agents, at, alertTime });
 
   // --- Netzwerk-Scan, SNMP -----------------------------------------------------------------------
   if (sc.networkScan) {
@@ -1523,6 +1618,27 @@ async function seedBackupsForCustomer(db, c, customerId, { now = Date.now(), cou
   return { counts };
 }
 
+// Nachzug für Demo-Kunden, deren RMM-Daten schon vor der Virenschutz-Überwachung standen.
+// Idempotent über das, was da ist: hat schon ein Agent des Kunden einen Virenschutz-Stand, passiert
+// nichts. Aufrufer: seed-demo.js runAv (Transaktion und Marke dort).
+async function seedAvForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  if (!AV[c.name]) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const at = (minAgo) => new Date(now - minAgo * MIN);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const ids = [...agents.values()].map((a) => a.id);
+  const have = await db.query(
+    `SELECT 1 FROM rmm_av_agents WHERE agent_id = ANY($1::int[]) UNION ALL SELECT 1 FROM rmm_av_threats WHERE agent_id = ANY($1::int[]) LIMIT 1`, [ids]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  const r = await db.query(`SELECT min(created_at) AS t FROM rmm_notification_rules WHERE enabled AND (customer_id IS NULL OR customer_id = $1)`, [customerId]);
+  const floor = r.rows[0] && r.rows[0].t ? new Date(r.rows[0].t).getTime() : null;
+  const alertTime = (minAgo) => { const t = now - minAgo * MIN; return new Date(floor !== null && t >= floor ? floor - MIN : t); };
+  await seedAvRows(w, { c, customerId, agents, at, alertTime });
+  return { counts };
+}
+
 // Zahlen für --dry-run: derselbe Code ohne Datenbank.
 async function dryRunCounts(customers) {
   const per = [];
@@ -1539,5 +1655,6 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, BACKUPS, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, dryRunCounts, demoGuid, enrollToken,
+  SW_UPDATES, SW_POLICY, BACKUPS, AV, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  dryRunCounts, demoGuid, enrollToken,
 };

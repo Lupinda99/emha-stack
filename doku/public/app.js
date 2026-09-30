@@ -8753,6 +8753,8 @@ async function renderDeviceDetail(deviceId, keepTab) {
   mountDeviceSnmp(document.getElementById("dev-snmp"), device);
   // Datensicherung (rmm-backup-ui.js, Welle 2): nur sichtbar, wenn am Gerät etwas gefunden wurde.
   mountDeviceBackup(document.getElementById("dev-backup"), device);
+  // Virenschutz (rmm-av-ui.js, Welle 4): Produkt, Echtzeitschutz, Signaturen, Bedrohungen.
+  mountDeviceAv(document.getElementById("dev-av"), device);
   mountDevicePolicy(document.getElementById("rmm-policy"), data);
   wireMoreMenuActions(customerId, deviceKey, { host: ip, deviceName: device.name, centralId });
   // Wartungsmodus und Vorfall (rmm-worklist-ui.js / rmm-incident-ui.js) über allen Reitern,
@@ -8963,6 +8965,7 @@ function deviceUeberblickHtml({ device, agent, metrics, relations, audit, sugges
       </section>
     </div>
     ${agent ? `<section class="dash-card mt-4" id="dev-backup" hidden></section>` : ""}
+    ${agent ? `<section class="dash-card mt-4" id="dev-av" hidden></section>` : ""}
     ${agent ? `<section class="dash-card mt-4"><header class="dash-card-head"><h2>Leistungsverlauf</h2></header><div id="device-file-perf"></div></section>` : ""}`;
 }
 
@@ -9755,6 +9758,16 @@ function backupsTileHtml(bk) {
   return kpiTileHtml({ label: "Sicherungen mit Problemen", value: bk.problems, href, sub, tone: hard ? "danger" : bk.problems ? "warn" : "" });
 }
 
+// Kachel „Geräte ohne wirksamen Virenschutz" (Virenschutz-Überwachung, rmm-av-ui.js): kein
+// Virenschutz oder Echtzeitschutz aus. Ein Kunde → direkt zu seinem Virenschutz; mehrere → Spalte.
+function avTileHtml(v) {
+  const list = (v.customers || []).filter((c) => c.noEffective || c.outdated || c.threatsOpen);
+  const href = list.length === 1 ? `#/kunden/${list[0].id}/rmm?abschnitt=virenschutz` : "#/rmm?ansicht=kunden";
+  const sub = [v.outdated ? `${v.outdated} Signaturen veraltet` : "", v.threatsOpen ? `${v.threatsOpen} Bedrohungen nicht beseitigt` : ""].filter(Boolean).join(" · ")
+    || `${v.devices} ${v.devices === 1 ? "Gerät" : "Geräte"} geprüft`;
+  return kpiTileHtml({ label: "Geräte ohne wirksamen Virenschutz", value: v.noEffective, href, sub, tone: v.noEffective || v.threatsOpen ? "danger" : v.outdated ? "warn" : "" });
+}
+
 // RMM › Lagebild (#/rmm, Navigations-Umbau Welle 2): Kennzahlen + Umschalter „nach Kunden" /
 // „alle Geräte" (?ansicht=kunden|geraete). Die frühere Übersicht zeigte zusätzlich die aktuellen
 // Alarme (jetzt nur unter RMM › Alarme) und die dringendsten Geräte (= „alle Geräte", Mit Befund).
@@ -9778,15 +9791,18 @@ async function renderRmmOverview(query) {
     return;
   }
   view.innerHTML = loadingHtml("Lädt RMM-Lagebild...");
-  const [o, flagState, sw, bkRaw] = await Promise.all([
+  const [o, flagState, sw, bkRaw, avRaw] = await Promise.all([
     api("/api/rmm/overview"),
     api("/api/rmm/flags").catch(() => null),
     // Software-Updates (Drittanbieter, rmm-swupdates-ui.js): darf fehlen, dann ohne Kachel.
     api("/api/rmm/swupdates/summary").catch(() => null),
     // Datensicherung (rmm-backup-ui.js): ohne überwachte Jobs keine Kachel und keine Spalte.
     api("/api/rmm/backups/summary").catch(() => null),
+    // Virenschutz (rmm-av-ui.js): ohne ausgewertetes Gerät keine Kachel und keine Spalte.
+    api("/api/rmm/av/summary").catch(() => null),
   ]);
   const bk = bkRaw && bkRaw.jobs ? bkRaw : null;
+  const avs = avRaw && avRaw.devices ? avRaw : null;
   setHeaderPath("RMM");
   const a = o.agents;
   const alertTotal = Object.values(o.alerts).reduce((n, x) => n + x, 0);
@@ -9809,13 +9825,14 @@ async function renderRmmOverview(query) {
       ${kpiTileHtml({ label: "Updates ausstehend", value: updatesPending, href: can("rmm.patch.approve") ? "#/rmm/updates" : "#/rmm?ansicht=kunden", sub: "Gerät × Update" })}
       ${sw ? swUpdatesTileHtml(sw) : ""}
       ${bk ? backupsTileHtml(bk) : ""}
+      ${avs ? avTileHtml(avs) : ""}
       ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: geraeteHref({ neustart: "1" }), sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}
       ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm/konfiguration", sub: "global und kundeneigen" })}
       ${kpiTileHtml({ label: "Gerätegruppen", value: o.groups.length, href: can("rmm.checks.edit") ? "#/rmm/gruppen" : "#/rmm/konfiguration", sub: "dynamisch, je Regel" })}
     </div>
     <div class="mt-4">${rmmLageViewsHtml(ansicht)}</div>
-    <div id="rmm-lage-body">${rmmLageCustomersHtml(o, sw, bk)}</div>`;
+    <div id="rmm-lage-body">${rmmLageCustomersHtml(o, sw, bk, avs)}</div>`;
   // Bedenkzeit (rmm-hold-ui.js): wartende riskante Aktionen, nur sichtbar, wenn es welche gibt.
   mountHoldsOverview(document.getElementById("rmm-holds"));
   // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit das Lagebild nicht darauf wartet.
@@ -9824,9 +9841,20 @@ async function renderRmmOverview(query) {
 
 // „Nach Kunden": je Kunde eine Zeile; die Zeile führt in Kunde › Geräte › Probleme, die Zahlen
 // in den passenden Reiter des Kunden.
-function rmmLageCustomersHtml(o, sw, bk = null) {
+function rmmLageCustomersHtml(o, sw, bk = null, avs = null) {
   const swOf = new Map(((sw && sw.customers) || []).map((c) => [c.id, c]));
   const bkOf = new Map(((bk && bk.customers) || []).map((c) => [c.id, c]));
+  const avOf = new Map(((avs && avs.customers) || []).map((c) => [c.id, c]));
+  // Virenschutz: Geräte ohne wirksamen Schutz (✕), sonst veraltete Signaturen (!), sonst „✓ n Geräte".
+  const avCell = (c) => {
+    const x = avOf.get(c.id);
+    if (!x) return `<span class="muted">–</span>`;
+    const href = `#/kunden/${c.id}/rmm?abschnitt=virenschutz`;
+    const hard = x.noEffective + x.threatsOpen;
+    if (hard) return `<a href="${href}" class="status-fail"><span aria-hidden="true">✕</span> ${hard}</a><span class="sr-only"> Geräte ohne wirksamen Virenschutz oder mit offener Bedrohung</span>`;
+    if (x.outdated) return `<a href="${href}" class="status-warn"><span aria-hidden="true">!</span> ${x.outdated}</a><span class="sr-only"> Geräte mit veralteten Signaturen</span>`;
+    return `<a href="${href}" class="status-ok"><span aria-hidden="true">✓</span> ${x.devices}</a><span class="sr-only"> Geräte geschützt oder ohne Befund</span>`;
+  };
   // Datensicherung: Jobs mit Problemen (✕ bei Fehler/Überfällig, ! bei Warnung), sonst „✓ n Jobs".
   const bkCell = (c) => {
     const x = bkOf.get(c.id);
@@ -9847,7 +9875,7 @@ function rmmLageCustomersHtml(o, sw, bk = null) {
       <header class="dash-card-head"><h2>Kunden</h2><span class="muted">${o.customers.length}</span></header>
       ${o.customers.length ? `<div class="table-wrap"><table class="data-table">
         <caption class="sr-only">Kunden mit Agent</caption>
-        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Hinweise</th><th class="num">Warnungen</th><th class="num">Fehler/Kritisch</th><th class="num">Updates ausstehend</th>${sw ? '<th class="num">Software-Updates</th>' : ""}${bk ? '<th class="num">Datensicherung</th>' : ""}<th class="num">Ohne Gerät</th></tr></thead>
+        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Hinweise</th><th class="num">Warnungen</th><th class="num">Fehler/Kritisch</th><th class="num">Updates ausstehend</th>${sw ? '<th class="num">Software-Updates</th>' : ""}${bk ? '<th class="num">Datensicherung</th>' : ""}${avs ? '<th class="num">Virenschutz</th>' : ""}<th class="num">Ohne Gerät</th></tr></thead>
         <tbody>${o.customers.map((c) => `<tr data-row-menu="">
           <td data-label="Kunde"><a class="row-link" href="#/kunden/${c.id}/geraete?filter=probleme">${escapeHtml(c.name)}</a></td>
           <td data-label="Agenten" class="num">${c.agents}</td>
@@ -9858,6 +9886,7 @@ function rmmLageCustomersHtml(o, sw, bk = null) {
           <td data-label="Updates ausstehend" class="num">${num(c.updates_pending, `#/kunden/${c.id}/rmm?abschnitt=updates`, "")}</td>
           ${sw ? `<td data-label="Software-Updates" class="num">${swCell(c)}</td>` : ""}
           ${bk ? `<td data-label="Datensicherung" class="num">${bkCell(c)}</td>` : ""}
+          ${avs ? `<td data-label="Virenschutz" class="num">${avCell(c)}</td>` : ""}
           <td data-label="Ohne Gerät" class="num">${num(c.unlinked, `#/kunden/${c.id}/geraete?filter=agent`, "warn")}</td>
         </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><p>Noch kein Kunde mit Agent.</p></div>`}
     </section>

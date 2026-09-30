@@ -11,6 +11,7 @@ const retention = require("./retention");
 const commandState = require("./command-state");
 const featureFlags = require("./feature-flags");
 const backups = require("./backups");
+const av = require("./av");
 const alertTickets = require("./lib/alert-tickets");
 const policyStore = require("./policy-store");
 const demoCustomers = require("./lib/demo-customers");
@@ -283,6 +284,11 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
     const backupCovered = checkRows.rows.some((c) => c.template_key === backups.LEGACY_TEMPLATE)
       ? await require("./backup-engine").coveredDevices(client).catch(() => new Set())
       : new Set();
+    // Ebenso die Check-Art „Defender deaktiviert" (defender_off): wo die Virenschutz-Überwachung ein
+    // Gerät frisch prüft, schweigt sie (av.supersedes) — auch keine Fehlalarme bei Drittanbietern.
+    const avCovered = checkRows.rows.some((c) => c.type === "defender_off")
+      ? await require("./av-engine").coveredDevices(client).catch(() => new Set())
+      : new Set();
     // Lebende Alarme (höchstens einer je Check×Gerät, idx_alerts_live_unique) samt Behebung —
     // für Wiederöffnen, Auflösen und die Eskalation (Kap. 71) in EINER Abfrage.
     const aliveRows = await client.query(
@@ -470,6 +476,10 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
           const check = checks.applyOverride(baseCheck, overrides.get(`${baseCheck.id}:${dev.id}`));
           if (!check) {
             await resolveOutOfScope(baseCheck, target, "Gerät ist von diesem Check ausgenommen");
+            continue;
+          }
+          if (av.supersedes(check, dev.id, avCovered)) {
+            await apply(check, target, av.supersededVerdict(now));
             continue;
           }
           if (backups.supersedes(check, dev.id, backupCovered)) {

@@ -547,6 +547,96 @@ aufgelösten Alarm öffnet die Überwachung erst wieder, wenn sich der Grund än
 > [!hinweis] Bei Demo-Kunden schreibt der Server die erfundenen Läufe einmal am Tag fort (Meldung
 > „[Demo] …“), damit die Vorführung nicht veraltet; der überfällige Demo-Job bleibt überfällig.
 
+## Virenschutz
+
+Das RMM prüft auf jedem Windows-Gerät, **welcher Virenschutz läuft** — Microsoft Defender oder ein
+Drittprodukt —, ob der **Echtzeitschutz** an ist, wie alt die **Signaturen** sind und was Defender
+in den letzten 30 Tagen **gefunden** hat. Dafür schickt der Server im eingestellten Abstand ein fest
+eingebautes, nur lesendes Prüfskript („Virenschutz überwachen“ aus der Skriptbibliothek) an das
+Gerät; es hat keine Parameter und ändert nichts. Gelesen werden:
+
+- das **Windows-Sicherheitscenter** (auf Arbeitsplätzen): alle dort gemeldeten Virenschutz- und
+  Firewall-Produkte mit „aktiv/aus“ und „Signaturen aktuell/veraltet“;
+- **Microsoft Defender**: Modus (normal oder passiv neben einem anderen Produkt), Echtzeitschutz,
+  Signaturalter, letzter Schnell-/Vollscan, Manipulationsschutz, Erkennungen;
+- **bekannte Drittprodukte** über ihre Dienste und die Programmliste: Sophos, ESET, Bitdefender,
+  Kaspersky, Trend Micro, SentinelOne, CrowdStrike, Webroot, G DATA, Avast/AVG — installiert,
+  Dienst läuft, Version.
+
+Server haben kein Sicherheitscenter: dort zählen Defender und die Dienste der Drittprodukte
+(Echtzeitschutz und Signaturen eines Drittprodukts sind dann „nicht prüfbar“). Was nicht lesbar
+war, steht als Grund am Gerät — die Abfrage bricht deshalb nicht ab.
+
+**Ansehen**: Kunde → **RMM** → Abschnitt **Virenschutz** (`#/kunden/<id>/rmm?abschnitt=virenschutz`).
+Je Gerät eine Zeile mit:
+
+- **Stand** als Wort mit Zeichen: *Geschützt* (✓), *Signaturen veraltet* (!), *Echtzeitschutz aus*
+  (✕), *Kein Virenschutz* (✕), *Unbekannt* (–) oder *Nicht überwacht* (–), darunter der Grund in
+  einem Satz (etwa „Microsoft Defender ist ausgeschaltet“ oder „ESET installiert, Dienst läuft nicht“).
+- **Produkt** mit Version, **Signaturen** (aktuell/veraltet mit Alter), **letzter Scan**,
+  **Bedrohungen (30 Tage)** mit Anzahl und schlimmstem Status (*aktiv*, *nicht entfernt*,
+  *in Quarantäne*, *entfernt*, *blockiert*, *zugelassen*).
+- **Details …**: alle gefundenen Programme mit Quelle, Defender-Einzelheiten, Firewall-Profile,
+  die Erkennungen mit gekürztem Pfad (Laufwerk, „…“, die letzten zwei Ordner — ohne Benutzerordner)
+  und die Alarme.
+
+Die Kennzahlen oben filtern die Liste (*Ohne wirksamen Virenschutz*, *Signaturen veraltet*,
+*Bedrohungen*, *Geschützt*). **Jetzt abfragen** holt den Stand sofort von allen erreichbaren Geräten
+(Recht „Inventar und Messwerte abrufen“). Am **Gerät** (Überblick) steht derselbe Abschnitt; im
+**Lagebild** zeigt die Kachel **Geräte ohne wirksamen Virenschutz** die Summe, die Kundentabelle
+eine Spalte **Virenschutz**.
+
+**So wird bewertet**:
+
+- **Kein Virenschutz**: kein Produkt ist aktiv (Defender aus, Drittprodukt abgelaufen oder sein
+  Dienst läuft nicht) — Alarm sofort (Fehler).
+- **Echtzeitschutz aus**: ein Produkt ist aktiv, aber sein Echtzeitschutz ist aus oder pausiert —
+  Alarm sofort (Fehler).
+- **Signaturen veraltet**: Defender-Signaturen älter als die Schwelle (Vorgabe **3 Tage**) bzw. ein
+  Drittprodukt meldet dem Sicherheitscenter „veraltet“ — Warnung.
+- **Zwei Programme gleichzeitig aktiv**: nur ein **Hinweis** am Gerät, kein Alarm — zwei
+  Echtzeit-Scanner behindern sich oft gegenseitig. Defender im Passivmodus neben einem anderen
+  Produkt ist normal und zählt nicht.
+- **Unbekannt**: seit drei Abfrageintervallen kein Ergebnis (Gerät aus oder offline). Ein offener
+  Alarm bleibt dann stehen, ein neuer öffnet sich nicht. „Kein Virenschutz“ und „Echtzeitschutz
+  aus“ bleiben auch ohne neues Ergebnis stehen.
+
+**Alarme**: je Gerät höchstens ein offener Zustandsalarm „Virenschutz: …“ — er schließt sich von
+selbst, sobald das Gerät wieder wirksamen Schutz meldet. **Bedrohungen** bekommen einen eigenen
+Alarm „Bedrohung erkannt: <Name>“ (**kritisch**, sofort): für jede neue Erkennung, die noch nicht
+beseitigt ist oder höchstens 72 Stunden zurückliegt; weitere Erkennungen am selben Gerät landen im
+offenen Alarm. Diesen Alarm schließt ihr von Hand, wenn geklärt ist, dass nichts mehr aktiv ist.
+Ältere, schon beseitigte Funde aus der ersten Abfrage stehen nur in der Liste. Tickets entstehen
+über die Ticket-Regeln des Service Desks, wenn die Richtlinie es sagt (Vorgabe an); ein neuer
+Alarm desselben Geräts landet im offenen Ticket.
+
+**Schnellscan starten** (Defender): in der Tabelle und am Gerät, nur wenn Defender dort der aktive
+Virenschutz ist (Recht „Dienst-Neustart anstoßen“, das auch Operatoren haben). Nach einer Rückfrage
+geht das Bibliotheksskript „Defender-Schnellscan und Signaturupdate“ über die Befehlswarteschlange
+an das Gerät: erst Signaturen aktualisieren, dann Schnellscan. Hat der Kunde die **Bedenkzeit** an,
+wartet der Scan wie jede andere riskante Aktion und lässt sich bis dahin abbrechen. Die nächste
+Abfrage rückt auf 30 Minuten danach, dann stehen letzter Scan und Funde in der Liste.
+
+**Richtlinie** (Gruppe „Virenschutz“ — global, je Geräterolle, Kunde, Standort oder Gerät):
+**Virenschutz-Überwachung** an/aus (Vorgabe an), **Abfrage alle … Minuten** (Vorgabe 240),
+**Signaturen älter als … Tage** (Vorgabe 3), **bei Alarm ein Ticket anlegen** (Vorgabe an).
+
+> [!hinweis] Wie bei der Datensicherung braucht das Prüfskript in der Fernwartung „Skripte und
+> Befehle“, und der **Notaus „Skripte und Automatik“** sowie der Vorfall-Modus halten es an.
+> Offline-Geräte werden nicht gefragt. Das geht mit den heutigen Agenten ohne Update.
+
+> [!hinweis] Die ältere Check-Art **Defender deaktiviert** (auch in den Grundschutz-Vorlagen) schweigt
+> auf Geräten, die die Virenschutz-Überwachung frisch prüft: der Check zeigt dort „unterdrückt: …“.
+> So gibt es keine Fehlalarme mehr bei Geräten mit Sophos, ESET & Co. Die Ereignis-Checks der
+> Vorlage „Sicherheit“ (Defender meldet eine Bedrohung) bleiben — sie reagieren binnen Minuten.
+
+> [!hinweis] **Hersteller-Cloud** (Sophos Central, ESET PROTECT): kommt, sobald Zugangsdaten
+> vorliegen. Dann ergänzt der Stand aus der Hersteller-Konsole das, was die Überwachung am Gerät
+> liest. Bis dahin gilt allein der Stand vom Gerät.
+
+> [!hinweis] Bei Demo-Kunden wandern alle Zeitpunkte mit (Signaturen, letzter Scan, Funde), damit die
+> Vorführung nicht veraltet; die absichtlich veralteten Demo-Signaturen bleiben veraltet.
+
 ## RMM: Lagebild, Alarme, Globale Einstellungen
 
 RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei Reiter:

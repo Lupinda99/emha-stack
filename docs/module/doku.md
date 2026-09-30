@@ -965,6 +965,94 @@ wie Prüfskripte der Checks, `source 'check'`) und wertet die Ausgabe aus.
   `lib/demo-customers.js`): je Tag ein Lauf mit dem Ergebnis des letzten, Meldung „[Demo] …",
   Job mit Seed-`alert_state 'overdue'` bleibt ohne Lauf; `last_result_at` bleibt frisch.
 
+## Virenschutz-Überwachung, herstellerunabhängig (seit 30.09.2026, Welle 4)
+
+Gleiche Architektur wie die Backup-Überwachung: **kein Agent-Update**, der Server reiht das
+Bibliotheksskript `av-monitor` (`data/script-library/av-monitor.ps1`, nur lesend, **ohne
+Parameter**, ASCII) als `RUN_SCRIPT` einer übernommenen Fassung ein (`source 'check'`) und wertet
+die Ausgabe aus. Dieselben Sicherungen: Notaus/Vorfall/`scriptsEnabled` über `command-queue`,
+Demo-Ausschluss, ein offener Befehl je Gerät, Takt mit Lock, Alarm-Dedup über `alert_state` und
+stabile Ticket-IDs.
+
+- **Skript**: `root/SecurityCenter2` `AntiVirusProduct`/`FirewallProduct` (nur Arbeitsplatz-Windows;
+  auf Servern — `Win32_OperatingSystem.ProductType` 2/3 — fehlt der Namespace, das ist „not_available",
+  kein Fehler), `Get-MpComputerStatus` (AMRunningMode, AMServiceEnabled, AntivirusEnabled,
+  RealTimeProtectionEnabled, IsTamperProtected, AntivirusSignatureAge/-LastUpdated, Quick-/FullScanEndTime,
+  Versionen), `Get-MpThreatDetection` der letzten 30 Tage (höchstens 25, Name/Schwere aus `Get-MpThreat`),
+  `Get-NetFirewallProfile`, Drittprodukte über Dienstnamen und die Uninstall-Registry (Sophos, ESET,
+  Bitdefender, Kaspersky, Trend Micro, SentinelOne, CrowdStrike, Webroot, G DATA, Avast/AVG;
+  installiert, Dienst läuft, Version aus DisplayVersion bzw. der Dienst-EXE). Zeilen `EMHA-AV {json}`:
+  `hdr`, `prod`, `fw`, `def`, `tp`, `thr`, `end` (Zeilenzahlen), `err`. Teilfehler → Exit 1 und
+  `partial` im Kopf, nie Abbruch.
+- **Parser** (`lib/av-parse.js`, rein, wirft nie): `decodeProductState` — Masken aus `iwscapi.h`:
+  Zustand `0xF000` (0 aus, 0x1000 an, 0x2000 pausiert, 0x3000 abgelaufen), Signatur `0x00F0` (0
+  aktuell, 0x10 veraltet), Hersteller `0x0F00` (0x100 Microsoft). Belegt mit 397568 (Defender an),
+  393472 (Defender aus), 266240 (Drittprodukt an), 397584 (veraltet), 270352 (pausiert).
+  Wahrheitswerte/Dienststatus/Erkennungsstatus deutsch und englisch (auch `ThreatStatusID`, Rückfall
+  auf `ActionSuccess`+`CleaningActionID`), Zeiten über `backup-parse.parseWhen`, Pfade gekürzt
+  (`shortenPath`: Präfix weg, Laufwerk + „…" + letzte zwei Teile, ≤ 120 Zeichen).
+- **Daten** (Migration 054): `rmm_av_agents` (je Agent: eigener letzter Befehl, `next_due_at`,
+  `last_result_at`, `last_error`, `os_server`, `sc_state`, `products` = `av.mergeProducts`,
+  `defender`, `firewall`, `sig_updated_at`, `last_scan_at`, `alert_state` '' | none | rtp_off |
+  outdated, `monitoring`), `rmm_av_threats` (eindeutig je Agent × DetectionID, `alerted`;
+  Aufbewahrung 45 Tage, `retention.js`).
+- **Regeln** (`av.js`, rein): `mergeProducts` führt Sicherheitscenter (maßgeblich für „aktiv" auf
+  Arbeitsplätzen), Defender (Modus Normal = aktiv, Passiv/EDR = nicht aktiv; Echtzeitschutz) und
+  Dienste zusammen; ein Drittprodukt nur über seinen Dienst zählt als aktiv, solange der Dienst läuft.
+  `evaluate`: none (kein aktives Produkt, Alarm Fehler) vor rtp_off (alle aktiven ohne Echtzeitschutz,
+  Alarm Fehler) vor outdated (alle wirksamen Produkte veraltet — Defender nach Alter aus
+  `sig_updated_at` gegen `avMaxSignatureAgeDays`, sonst Flag des Sicherheitscenters; Warnung) vor ok.
+  Hinweis (kein Alarm) bei zwei aktiven Produkten (Dienst-only-Produkte auf Arbeitsplätzen zählen
+  nicht mit). Frische wie Backup: ok/outdated → unknown mit `hold` nach 3 × Intervall + 15 min.
+  `threatsToAlert`: nicht gemeldet und (aktiv/nicht entfernt/unbekannt oder ≤ 72 h alt).
+- **Takt** (`av-engine.js`, alle 5 min, Lock 7773): je aktivem Agent (ohne Demo-Kunden, nur online,
+  höchstens 200 je Takt, nie zwei offene) im Intervall `avIntervalMinutes` (Vorgabe 240); danach
+  `evaluateAgent` für alle mit Stand. Richtlinie aus → kein Befehl, Zustandsalarm schließt.
+- **Alarme**: `rmm_alerts kind 'av'`, Zustand `ticket_external_id = av:agent:<agentId>` (Titel
+  „Virenschutz: Kein wirksamer Virenschutz | Echtzeitschutz aus | Virensignaturen veraltet", ein
+  Alarm, der bei Zustandswechsel umgestellt wird), Bedrohungen `av:threats:<agentId>` (kritisch,
+  „Bedrohung erkannt: <Name>" bzw. „n Bedrohungen erkannt"; neue Funde landen im offenen Alarm,
+  schließt nur von Hand/Ticket). `lib/alert-tickets.js`: `alertWhereFor` und `EXTERNAL_ID_RE` kennen
+  `av:agent|threats:<id>` — dabei auch `backup:job:<id>` nachgetragen (vorher lehnte „Ticket
+  geschlossen" eine Meldung mit Backup-ID komplett ab). Ticket mit `force` = `avTicket`.
+- **Schnellscan** (`POST /api/rmm/av/agents/:id/quick-scan`, Recht `rmm.command.service` — hat auch
+  `rmm-operator`; ein eigenes Recht hätte alle `stack-perms.js`-Kopien berührt): nur wenn Defender
+  aktiv ist, nicht bei Demo-Kunden. `av-engine.quickScan` reiht das Bibliotheksskript
+  `defender-quick-scan` mit `Apply: true` als `RUN_SCRIPT source 'manual'` ein — damit greifen
+  Richtlinie, Notaus und die **Bedenkzeit** (`rmm-hold.decideCommand`, Antwort 202 „held")
+  unverändert. `defender-quick-scan` bekam dafür `timeoutSeconds: 1200` (Bibliothek v2; vorher
+  schnitt das Standardlimit von 300 s Signatur-Update + Scan ab). Die nächste Abfrage rückt auf
+  +30 min.
+- **Routen** (`av-routes.js`): `GET /api/rmm/av?customerId=|deviceId=` (rmm.view),
+  `GET /api/rmm/av/agents/:id` (Produkte, Firewall, Erkennungen 30 Tage, Alarme),
+  `POST /api/rmm/av/poll` (rmm.command.inventory; Demo 409), Schnellscan (oben),
+  `GET /api/rmm/av/summary` (Lagebild). Audit bei Abfrage und Befehl.
+- **Oberfläche** (`public/rmm-av-ui.js`): Kunde › RMM › Virenschutz (`?abschnitt=virenschutz`,
+  Kennzahlen als Filter, Tabelle je Gerät), Geräteansicht › Überblick (`#dev-av`), Detaildialog,
+  Kachel „Geräte ohne wirksamen Virenschutz" und Spalte „Virenschutz" im Lagebild (`app.js`).
+- **Doppelt überwacht**: Checks der Art `defender_off` urteilen auf frisch überwachten Geräten
+  (`av-engine.coveredDevices`: `monitoring`, Ergebnis < 2 Tage) „in Ordnung" mit „unterdrückt: …"
+  (`av.supersedes`, `rmm-monitor.js`) — beseitigt die Fehlalarme bei Drittanbieter-Virenschutz. Die
+  Ereignis-Checks der Vorlage „Sicherheit" (1116/1117/1118/5001) bleiben, sie sind schneller.
+- **Demo**: Musterbau — Defender geschützt (Arbeitsplätze, Server ohne Sicherheitscenter), PC-VOGEL
+  Sophos (Defender passiv), PC-BAUHOF-01 Signaturen 9 Tage (Warnung + Alarm), NB-HOFFMANN ohne
+  Virenschutz (Alarm), PC-EMPFANG Erkennung in Quarantäne (kritischer Alarm). Produkte über
+  `av.mergeProducts` aus einem erfundenen Skriptergebnis (`seed-demo-rmm.avDemoParsed`). Nachzug:
+  `seed-demo.js runAv` (Marke `rmm_demo_av`). **Fortschreiben** (`av-engine.refreshDemo`, nur
+  Demo-Kunden): alle Zeitpunkte (Stand, Signaturen, Scan, Erkennungen) wandern um die vergangene Zeit.
+- **Tests**: `lib/av-parse.test.js` (productState mit echten Werten, DE/EN, Server, gekürzt,
+  Fehlerfälle, Skript nur lesend), `av.test.js` (Regeln, Hinweis, Frische, Alarmentscheidung,
+  Bedrohungen, Demo passt zur Regel), `av-db.test.js` (Ende-zu-Ende gegen Wegwerf-DB, in `ci.sh`).
+- **Hersteller-Cloud (Erweiterungsstelle, noch kein Code)**: Sophos Central (OAuth2
+  Client-Credentials → `whoami` → Tenant-Region; `GET /endpoint/v1/endpoints` mit `health`,
+  `tamperProtectionEnabled`, `assignedProducts`; Alerts `GET /common/v1/alerts`) und ESET PROTECT
+  (Cloud-API bzw. On-Prem-Server mit Dienstkonto; Geräte, Status, Erkennungen). Vorgesehen: ein
+  Modul `lib/av-cloud-<hersteller>.js` mit `fetchDevices(creds)` → `[{ hostname, serial?, product,
+  version, rtp, sigCurrent, lastSeen, threats[] }]`, Zugangsdaten verschlüsselt je Kunde
+  (`crypto-fields`, Einstellungen des Kunden), Abgleich über Hostname/Seriennummer (`device-match.js`)
+  und Einspeisung als weitere Quelle in `av.mergeProducts` (`source: "cloud"`), ohne die Regeln zu
+  ändern. Handbuch sagt „kommt, sobald Zugangsdaten vorliegen".
+
 ## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
 
 PDF je Kunde (Geräte, Patchstand, Speicherplatz, Sicherheit, Alarme des Monats) aus vorhandenen

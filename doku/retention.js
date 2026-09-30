@@ -69,6 +69,8 @@ function buildRetention(env = process.env) {
     // braucht den ganzen Vormonat), Jobs, die seit 30 Tagen niemand mehr meldet (gelöscht/umbenannt).
     { table: "rmm_backup_runs",        days: 45,  sql: `DELETE FROM rmm_backup_runs WHERE started_at < now() - interval '45 days'` },
     { table: "rmm_backup_jobs",        days: 30,  sql: `DELETE FROM rmm_backup_jobs WHERE missing AND last_seen_at < now() - interval '30 days'` },
+    // Virenschutz (Migration 054): Erkennungen 45 Tage (Oberfläche zeigt 30).
+    { table: "rmm_av_threats",         days: 45,  sql: `DELETE FROM rmm_av_threats WHERE detected_at < now() - interval '45 days'` },
     // Werkzeug-Ergebnisse (Migration 022): Dienst-, Prozess-, Ereignislisten sind Momentaufnahmen und
     // können Befehlszeilen oder Benutzernamen enthalten (Kap. 83, 163). Der Befehl selbst bleibt die
     // 90 Tage oben stehen — wer wann was angesehen hat —, nur die Liste wird nach einem Tag geleert.

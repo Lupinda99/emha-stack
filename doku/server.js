@@ -4642,6 +4642,9 @@ require("./swupdate-routes").register(app, { pool, requirePermission, logAudit, 
 // Backup-Überwachung als Integration (Welle 2, 2026-09-30): Kunde › RMM › Datensicherung,
 // Geräteansicht, Lagebild-Kachel. Takt unten neben den Software-Updates.
 require("./backup-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+// Virenschutz-Überwachung (Welle 4, 2026-09-30): Kunde › RMM › Virenschutz, Geräteansicht,
+// Lagebild-Kachel, Defender-Schnellscan. Takt unten neben der Datensicherung.
+require("./av-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 // RMM-Verwaltung (Portal 2026-09-28): Stand aller Einstellungsbereiche für die Kacheln.
 require("./rmm-admin-routes").register(app, { pool, requirePermission });
@@ -4840,6 +4843,16 @@ setInterval(async () => {
     if (r && (r.polls || r.opened || r.resolved)) console.log(`Datensicherung: ${r.polls} Abfragen, ${r.opened} Alarme geöffnet, ${r.resolved} geschlossen`);
   } catch (err) {
     console.error("Backup-Überwachung fehlgeschlagen:", err.message);
+  }
+}, 5 * 60 * 1000).unref();
+// Virenschutz-Überwachung (av-engine.js): fällige Geräte abfragen (Bibliotheksskript av-monitor)
+// und Zustandsalarme nachziehen — Signaturen veralten durch Zeitablauf.
+setInterval(async () => {
+  try {
+    const r = await require("./av-engine").tick(pool, { logAudit });
+    if (r && (r.polls || r.opened || r.resolved)) console.log(`Virenschutz: ${r.polls} Abfragen, ${r.opened} Alarme geöffnet, ${r.resolved} geschlossen`);
+  } catch (err) {
+    console.error("Virenschutz-Überwachung fehlgeschlagen:", err.message);
   }
 }, 5 * 60 * 1000).unref();
 setInterval(async () => {

@@ -1635,6 +1635,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           // (rmm_backup_agents.last_command_id) wird ausgewertet — Jobs, Läufe, Ampel, Alarme.
           if (cur.type === "RUN_SCRIPT" && next !== "running") {
             await require("./backup-engine").ingestIfOwn(pool, agent, { ...cur, status: next, output, exit_code: exitCode }, { logAudit });
+            // Virenschutz-Überwachung (av-engine.js, Welle 4): ebenso nur die eigene Abfrage.
+            await require("./av-engine").ingestIfOwn(pool, agent, { ...cur, status: next, output, exit_code: exitCode }, { logAudit });
           }
           // Ohne WinGet (Server, LTSC) scheitert die Abfrage dauerhaft — trotzdem als geprüft vermerken,
           // sonst reiht der Tagestakt sie alle 6 Stunden neu ein.

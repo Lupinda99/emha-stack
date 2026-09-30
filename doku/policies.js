@@ -137,6 +137,18 @@ const SETTINGS = {
   backupTicket:     { showIf: { backupMonitor: ["auto", "on"] }, group: "Datensicherung", label: "Datensicherung: bei Alarm ein Ticket anlegen", type: "bool", default: true,
                       help: "Über die Ticket-Regeln des Service Desks; ein neuer Alarm desselben Jobs landet im offenen Ticket." },
 
+  // Virenschutz-Überwachung (Welle 4, 2026-09-30; av.js, av-engine.js). Alle Windows-Geräte: der
+  // Agent bekommt das lesende Bibliotheksskript av-monitor als RUN_SCRIPT — ohne Agent-Update,
+  // braucht aber „Skripte und Befehle" in der Fernwartung.
+  avMonitor:        { group: "Virenschutz", label: "Virenschutz-Überwachung (herstellerunabhängig)", type: "enum", values: ["off", "on"], default: "on",
+                      valueLabels: { off: "aus", on: "an" },
+                      help: "Liest Windows-Sicherheitscenter, Microsoft Defender und bekannte Drittprodukte (Sophos, ESET, Bitdefender, Kaspersky, Trend Micro, SentinelOne, CrowdStrike, Webroot, G DATA, Avast/AVG). Alarm bei fehlendem Virenschutz, abgeschaltetem Echtzeitschutz, veralteten Signaturen und Bedrohungen. Braucht „Skripte und Befehle“ in der Fernwartung." },
+  avIntervalMinutes: { showIf: { avMonitor: ["on"] }, group: "Virenschutz", label: "Virenschutz: Abfrage alle … Minuten", type: "int", min: 60, max: 1440, default: 240 },
+  avMaxSignatureAgeDays: { showIf: { avMonitor: ["on"] }, group: "Virenschutz", label: "Virenschutz: Warnung, wenn die Signaturen älter sind als … Tage", type: "int", min: 1, max: 30, default: 3,
+                      help: "Gilt für Microsoft Defender (Signaturalter). Bei Drittprodukten zählt, was das Produkt dem Sicherheitscenter meldet (aktuell/veraltet)." },
+  avTicket:         { showIf: { avMonitor: ["on"] }, group: "Virenschutz", label: "Virenschutz: bei Alarm ein Ticket anlegen", type: "bool", default: true,
+                      help: "Über die Ticket-Regeln des Service Desks; ein neuer Alarm desselben Geräts landet im offenen Ticket." },
+
   // Seit Agent 2.6 (Kap. 100): Wiederherstellung.
   bitlockerBackup:  { group: "Sicherheit", label: "BitLocker-Wiederherstellungsschlüssel sichern", type: "bool", default: true, agent: true,
                       help: "Verschlüsselt in der Doku, sichtbar nur mit Recht auf Kennwörter; jeder Abruf steht im Verlauf." },

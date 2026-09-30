@@ -114,7 +114,7 @@
     "category": "Sicherheit",
     "description": "Aktualisiert die Defender-Signaturen und startet (mit -Apply) einen Schnellscan; meldet ohne -Apply nur Signaturalter und Schutzstatus.",
     "file": "defender-quick-scan.ps1",
-    "version": 1,
+    "version": 2,
     "language": "powershell",
     "parameters": [
       {
@@ -125,6 +125,7 @@
         "default": false
       }
     ],
+    "timeoutSeconds": 1200,
     "requiredRights": "Lokaler Administrator",
     "estimatedRuntime": "5 Sekunden (Status) bis 15 Minuten (mit Scan)",
     "changesSystem": true,
@@ -606,6 +607,21 @@
     "estimatedRuntime": "< 30 Sekunden (Veeam-Modul laden bis 1 Minute)",
     "changesSystem": false,
     "minWindowsVersion": "Windows Server 2016"
+  },
+  {
+    "id": "av-monitor",
+    "name": "Virenschutz überwachen (Sicherheitscenter, Defender, Drittprodukte)",
+    "category": "Sicherheit",
+    "description": "Für die Virenschutz-Überwachung (RMM › Virenschutz): liest das Windows-Sicherheitscenter (Virenschutz- und Firewall-Produkte mit Zustand), Microsoft Defender (Modus, Echtzeitschutz, Signaturalter, letzter Scan, Manipulationsschutz, Erkennungen der letzten 30 Tage) und bekannte Drittprodukte über Dienste und Registry (Sophos, ESET, Bitdefender, Kaspersky, Trend Micro, SentinelOne, CrowdStrike, Webroot, G DATA, Avast/AVG) und gibt alles als JSON-Zeilen aus. Nur lesend, ohne Parameter; auf Servern ohne Sicherheitscenter über Defender und Dienste. Die Richtlinie „Virenschutz“ reiht es selbst ein — von Hand ausgeführt zeigt es nur die Rohdaten.",
+    "file": "av-monitor.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "timeoutSeconds": 120,
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "< 20 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
   },
   {
     "id": "uninstall-kb",
