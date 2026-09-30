@@ -134,7 +134,7 @@ Seite einen Hinweis und bietet „Webhook anlegen“ nicht an.
 **Wem gehört ein Webhook?** Der Person, die ihn angelegt hat — er liefert mit ihren Rechten. Deshalb
 kann nur sie ihn **bearbeiten** (Ziel-URL, Ereignisse, interne Notizen, wieder einschalten) und das
 **Geheimnis erneuern**. Andere mit dem Recht „Einstellungen verwalten“ sehen fremde Webhooks mit
-Host und maskiertem Pfad (`https://hooks.example.com/…`) und können sie nur **deaktivieren** oder
+Host und maskiertem Pfad (z. B. `hooks.example.com/…`) und können sie nur **deaktivieren** oder
 **löschen** — jeweils mit Rückfrage. Der Besitzer bekommt dann eine Meldung in der Glocke, und die
 Aktion steht im **Verlauf** unter der Webhook-Liste. Die volle Ziel-URL deckt nur der Besitzer mit
 dem Auge auf. Fremde **API-Schlüssel** lassen sich ebenso nicht ändern, nur widerrufen (Schlüssel
