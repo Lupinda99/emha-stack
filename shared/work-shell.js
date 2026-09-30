@@ -32,7 +32,7 @@
 //   });  // → { render, refreshCounts, recheckCounts, refreshStars, state }
 // item (Haupteintrag/Gruppeneintrag): { key, label, href, icon, current: "page"|"true"|null, count, showZero, tone: "danger"|"",
 //   glyph, srPrefix, title, sub }. Zahl 0 zeigt der Motor nur mit showZero.
-(function (root) {
+(function (globalRoot) {
   "use strict";
 
   // --- Symbole (Inline-SVG im Strichstil des Stacks) -----------------------------------------
@@ -56,6 +56,38 @@
   const countLabel = (n) => (n > 99 ? "99+" : String(n));
   const pathOf = (hash) => String(hash || "").split("?")[0];
 
+  // --- Markup (rein: Daten → HTML, ohne DOM; geprüft in shared/work-shell.test.js) ------------------
+  function svgHtml(icons, name, cls) {
+    return `<svg${cls ? ` class="${cls}"` : ""} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || ""}</svg>`;
+  }
+  // Zahl am Eintrag: neutral, mit tone "danger" rot — dann steht ein Zeichen (glyph) davor, nie nur die Farbe. Eine Zahl 0
+  // zeigt nur, wer showZero setzt. Der sr-only-Text sagt Vorlesehilfen, was die Zahl ist.
+  function countHtml(it) {
+    const n = Number(it.count);
+    if (it.count == null || !Number.isFinite(n) || (n <= 0 && !it.showZero)) return "";
+    return `<span class="work-nav-count${it.tone ? ` is-${esc(it.tone)}` : ""}">${it.glyph ? `<span aria-hidden="true">${esc(it.glyph)} </span>` : ""}<span class="sr-only">${esc(it.srPrefix || "Anzahl: ")}</span>${countLabel(n)}</span>`;
+  }
+  function navLinkHtml(it, icons) {
+    const title = it.title || it.label;
+    return `<a class="work-nav-link" href="${esc(it.href)}" data-fid="n:${esc(it.key)}" title="${esc(title)}"${it.current ? ` aria-current="${esc(it.current)}"` : ""}>${svgHtml(icons, it.icon)}<span class="work-nav-label">${esc(it.label)}</span>${countHtml(it)}</a>`;
+  }
+  // Eintrag in einer Gruppe: Favorit, Verlauf (kind/ref) oder ein Link des Modells (Ansichten …). view: { icon, title } aus
+  // cfg.entry. Ohne current (undefined) gilt die Seite als aktiv, wenn der Pfad der Adresse gleich ist.
+  function itemHtml(item, group, hash, view, icons) {
+    view = view || {};
+    const isEntry = item.kind != null && item.ref != null;
+    const fid = isEntry ? `i:${esc(item.kind)}:${esc(item.ref)}` : `${esc(group.key)}:${esc(item.key)}`;
+    const sub = item.sub || "";
+    const title = item.title || view.title || (sub ? `${item.label} · ${sub}` : item.label);
+    const current = item.current !== undefined ? item.current : (pathOf(item.href) === pathOf(hash) ? "page" : null);
+    return `<li><a class="work-nav-link" href="${esc(item.href)}" data-fid="${fid}" title="${esc(title)}"${current ? ` aria-current="${esc(current)}"` : ""}>${svgHtml(icons, item.icon || view.icon)}<span class="work-nav-label">${esc(item.label)}</span>${sub ? `<span class="work-nav-meta">${esc(sub)}</span>` : ""}${countHtml(item)}</a></li>`;
+  }
+  function groupHtml(group, itemsHtml, open, icons) {
+    const key = group.key;
+    return `<div class="work-nav-group"><button type="button" class="work-nav-group-head" data-fid="g:${esc(key)}" data-group="${esc(key)}" aria-expanded="${!!open}" aria-controls="work-list-${esc(key)}">${svgHtml(icons, group.icon)}<span class="work-nav-label">${esc(group.title)}</span>${svgHtml(icons, "down", "work-nav-chevron")}</button>` +
+      `<ul class="work-nav-sublist" id="work-list-${esc(key)}"${open ? "" : " hidden"}>${itemsHtml.length ? itemsHtml.join("") : `<li><p class="work-nav-empty">${esc(group.empty || "")}</p></li>`}</ul></div>`;
+  }
+
   const DEFAULT_LABELS = {
     title: "Navigation",
     closeDrawer: "Navigation schließen",
@@ -71,7 +103,10 @@
 
   function init(cfg) {
     cfg = cfg || {};
+    // root: das Fenster (im Test eine Attrappe, cfg.root).
+    const root = cfg.root || globalRoot;
     const doc = root.document;
+    if (!doc) return null;
     const byId = (v) => (typeof v === "string" ? doc.getElementById(v) : v || null);
     const shell = byId(cfg.shell || "work-shell");
     const side = byId(cfg.side || "work-side");
@@ -94,7 +129,7 @@
     // Bis 1319 px lässt die 220 px breite Leiste breiten Tabellen zu wenig Platz: ohne eigene Wahl der Person ist
     // sie dort eingeklappt (Symbole). Wer selbst umschaltet, behält seine Wahl.
     const narrowQuery = root.matchMedia("(max-width: 1319px)");
-    const svg = (name, cls) => `<svg${cls ? ` class="${cls}"` : ""} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || ""}</svg>`;
+    const svg = (name, cls) => svgHtml(icons, name, cls);
     const favKey = cfg.favKey || ((item) => `${item.kind}:${item.ref}`);
 
     // --- Zustand -----------------------------------------------------------------------------
@@ -128,35 +163,13 @@
     }
 
     // --- Seitenleiste ------------------------------------------------------------------------
-    function countHtml(it) {
-      const n = Number(it.count);
-      if (!Number.isFinite(n) || (n <= 0 && !it.showZero)) return "";
-      return `<span class="work-nav-count${it.tone ? ` is-${esc(it.tone)}` : ""}">${it.glyph ? `<span aria-hidden="true">${esc(it.glyph)} </span>` : ""}<span class="sr-only">${esc(it.srPrefix || "Anzahl: ")}</span>${countLabel(n)}</span>`;
-    }
-    function navLinkHtml(it) {
-      const title = it.title || it.label;
-      return `<a class="work-nav-link" href="${esc(it.href)}" data-fid="n:${esc(it.key)}" title="${esc(title)}"${it.current ? ` aria-current="${it.current}"` : ""}>${svg(it.icon)}<span class="work-nav-label">${esc(it.label)}</span>${countHtml(it)}</a>`;
-    }
-    // Eintrag in einer Gruppe: Favorit, Verlauf oder ein Link des Modells (Ansichten …).
-    function itemHtml(item, group, hash) {
-      const view = item.kind != null && item.ref != null ? (cfg.entry ? cfg.entry(item) : {}) || {} : {};
-      const fid = item.kind != null && item.ref != null ? `i:${esc(item.kind)}:${esc(item.ref)}` : `${esc(group.key)}:${esc(item.key)}`;
-      const sub = item.sub || "";
-      const title = item.title || view.title || (sub ? `${item.label} · ${sub}` : item.label);
-      const current = item.current !== undefined ? item.current : (pathOf(item.href) === pathOf(hash) ? "page" : null);
-      return `<li><a class="work-nav-link" href="${esc(item.href)}" data-fid="${fid}" title="${esc(title)}"${current ? ` aria-current="${current}"` : ""}>${svg(item.icon || view.icon)}<span class="work-nav-label">${esc(item.label)}</span>${sub ? `<span class="work-nav-meta">${esc(sub)}</span>` : ""}${countHtml(item)}</a></li>`;
-    }
-    function groupHtml(group, items, hash) {
-      const key = group.key;
-      const open = state.groups[key];
-      return `<div class="work-nav-group"><button type="button" class="work-nav-group-head" data-fid="g:${esc(key)}" data-group="${esc(key)}" aria-expanded="${open}" aria-controls="work-list-${esc(key)}">${svg(group.icon)}<span class="work-nav-label">${esc(group.title)}</span>${svg("down", "work-nav-chevron")}</button>` +
-        `<ul class="work-nav-sublist" id="work-list-${esc(key)}"${open ? "" : " hidden"}>${items.length ? items.map((it) => itemHtml(it, group, hash)).join("") : `<li><p class="work-nav-empty">${esc(group.empty || "")}</p></li>`}</ul></div>`;
-    }
+    // Die reinen Renderer (Daten → Markup) stehen oben im Modul und sind in shared/work-shell.test.js geprüft.
     function groupItems(group, hash) {
       if (group.source === "favorites") return state.favorites;
       if (group.source === "recent") return state.recent;
       return typeof group.items === "function" ? group.items(hash, state) || [] : [];
     }
+    const entryOf = (item) => (item.kind != null && item.ref != null && cfg.entry ? cfg.entry(item) || {} : {});
     let lastHtml = "";
     function render() {
       const collapsed = isCollapsed();
@@ -164,12 +177,12 @@
       const hash = root.location.hash;
       const model = cfg.model(hash, state) || { main: [], bottom: [] };
       const toggleLabel = collapsed ? labels.expand : labels.collapse;
-      const groupsHtml = groups.filter((g) => typeof g.show !== "function" || g.show(state)).map((g) => groupHtml(g, groupItems(g, hash), hash)).join("\n      ");
+      const groupsHtml = groups.filter((g) => typeof g.show !== "function" || g.show(state)).map((g) => groupHtml(g, groupItems(g, hash).map((it) => itemHtml(it, g, hash, entryOf(it), icons)), state.groups[g.key], icons)).join("\n      ");
       const html = `<div class="work-side-head"><span class="work-side-title">${esc(labels.title)}</span><button type="button" class="icon-btn work-side-close" data-fid="c" data-side-close aria-label="${esc(labels.closeDrawer)}" title="${esc(labels.closeDrawer)}">${svg("close")}</button></div>
     <div class="work-side-scroll">
-      <nav class="work-nav" aria-label="${esc(labels.main)}">${(model.main || []).map(navLinkHtml).join("")}</nav>
+      <nav class="work-nav" aria-label="${esc(labels.main)}">${(model.main || []).map((it) => navLinkHtml(it, icons)).join("")}</nav>
       ${groupsHtml}
-      <nav class="work-nav is-bottom" aria-label="${esc(labels.bottom)}">${(model.bottom || []).map(navLinkHtml).join("")}</nav>
+      <nav class="work-nav is-bottom" aria-label="${esc(labels.bottom)}">${(model.bottom || []).map((it) => navLinkHtml(it, icons)).join("")}</nav>
     </div>
     <div class="work-side-foot"><button type="button" class="icon-btn work-side-toggle" data-fid="t" data-side-toggle aria-label="${toggleLabel}" title="${toggleLabel}" aria-expanded="${!collapsed}">${svg("left")}</button></div>`;
       if (html === lastHtml) return;
@@ -375,7 +388,7 @@
     return { render, refreshCounts, recheckCounts: checkCountsKey, refreshStars, state };
   }
 
-  const api = { init, ICONS, countLabel };
+  const api = { init, ICONS, countLabel, markup: { countHtml, navLinkHtml, itemHtml, groupHtml, svgHtml } };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
-  else root.stackWorkShell = api;
+  else globalRoot.stackWorkShell = api;
 })(typeof window !== "undefined" ? window : globalThis);
