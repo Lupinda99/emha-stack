@@ -809,7 +809,7 @@ function moduleStatusParts() {
   const c = window.ticketsCounts && window.ticketsCounts.get();
   if (!c || !Number.isFinite(Number(c.todayPlannedCount))) return [];
   return [
-    `<a href="#/planung">Heute geplant <b>${Number(c.todayPlannedCount)}</b></a>`,
+    `<a href="#/planung?umfang=alle">Heute geplant <b>${Number(c.todayPlannedCount)}</b></a>`,
     `<a href="#/tickets?umfang=alle&timeDay=${encodeURIComponent(c.today || todayIso())}&timeAuthor=me">Heute erfasst <b>${fmtHm(c.todayMinutes)} h</b></a>`,
   ];
 }
@@ -952,7 +952,10 @@ async function render() {
   // Umfang-Umschalter um statt auf eine Fehlerseite (Review Focus 5, Spec Abschnitt Tickets):
   // "?view=mine"/"?view=unassigned" gibt es als eingebaute Ansicht nicht mehr, und ein wirklich
   // leerer Aufruf von "#/tickets" bekommt seinen Umfang explizit in die Adresse geschrieben.
-  if (tab === "tickets" && !activeTicketId) {
+  // Gilt ebenso für Board und Planung (Fix-Runde nach dem Review): Kopf und Leiste benennen den Umfang aus der
+  // Adresse, Board und Planung lesen ihn ebenfalls von dort (currentUmfang) — ohne ausdrücklichen Umfang hieße der
+  // Kopf „Mir zugewiesen“, die Planung zeigte aber die zuletzt gemerkte Personenauswahl.
+  if ((tab === "tickets" && !activeTicketId) || tab === "board" || tab === "planung") {
     const qp = new URLSearchParams(query || "");
     let legacy = null;
     const umfangRaw = (qp.get("umfang") || "").trim();
@@ -969,7 +972,7 @@ async function render() {
     // Kundenkontext will alle Tickets des Kunden zeigen, nicht nur die eigenen.
     else if (!umfangRaw && !qp.get("view") && !qp.get("sla") && !qp.get("assignee") && qp.get("unassigned") !== "1" && !qp.get("timeDay")) { qp.set("umfang", "alle"); legacy = qp; }
     if (legacy) {
-      history.replaceState(null, "", `#/tickets${legacy.toString() ? `?${legacy}` : ""}`);
+      history.replaceState(null, "", `#/${tab}${legacy.toString() ? `?${legacy}` : ""}`);
       return render();
     }
   }

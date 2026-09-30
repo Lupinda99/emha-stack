@@ -123,3 +123,10 @@ test("Dokumenttitel: Seitenname · App · Marke; docTitle ersetzt den Titel; der
 test("setHeader nimmt die Live-Statuszeile des Modul-Kopfes weg (setModuleHeader schaltet sie danach wieder an)", () => {
   assert.equal(head({ title: "t" }).live, false);
 });
+
+test("Adresse ohne Umfang wird auch für Board und Planung auf einen ausdrücklichen Umfang gesetzt (Kopf, Leiste und Inhalt stimmen überein)", () => {
+  assert.match(src, /if \(\(tab === "tickets" && !activeTicketId\) \|\| tab === "board" \|\| tab === "planung"\) \{\s+const qp = new URLSearchParams\(query \|\| ""\);/);
+  assert.match(src, /history\.replaceState\(null, "", `#\/\$\{tab\}\$\{legacy\.toString\(\) \? `\?\$\{legacy\}` : ""\}`\);/);
+  // „Heute geplant“ zählt alle sichtbaren Termine von heute — das Ziel zeigt sie auch
+  assert.match(src, /<a href="#\/planung\?umfang=alle">Heute geplant/);
+});

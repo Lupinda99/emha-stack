@@ -195,13 +195,34 @@ if (createApp) {
     assert.equal((await call("DELETE", "/api/me/favorites/customer/1")).status, 400);
     assert.equal((await call("DELETE", "/api/me/favorites/ticket/abc")).status, 400);
     assert.equal((await call("POST", "/api/me/favorites", { body: { kind: "ticket", ref: "987654" } })).status, 404);
+    // 100 SICHTBARE Favoriten (echte Tickets) füllen das Limit
     const now = Date.now();
+    const many = [];
+    for (let i = 0; i < 100; i++) many.push((await call("POST", "/api/tickets", { body: { customerId, title: `Viel ${i}` } })).data.id);
     const ins = db.prepare("INSERT INTO user_favorites (user_key, kind, ref, created_at) VALUES ('viel.stern', 'ticket', ?, ?)");
-    db.transaction(() => { for (let i = 1; i <= 100; i++) ins.run(String(100000 + i), now); })();
+    db.transaction(() => { for (const id of many) ins.run(String(id), now); })();
     const full = await call("POST", "/api/me/favorites", { headers: who("viel.stern"), body: { kind: "ticket", ref: String(t1) } });
     assert.equal(full.status, 409);
     assert.match(full.data.error, /100/);
+    // ein schon gesetzter Stern ist auch bei vollem Limit kein Fehler
+    assert.equal((await call("POST", "/api/me/favorites", { headers: who("viel.stern"), body: { kind: "ticket", ref: String(many[0]) } })).status, 200);
     db.prepare("DELETE FROM user_favorites WHERE user_key = 'viel.stern'").run();
+  });
+
+  test("Limit zählt nur Sichtbares: 100 unsichtbare Zeilen (Papierkorb, gelöscht) blockieren keinen neuen Stern; wuchernde Zeilen werden aufgeräumt", async () => {
+    const now = Date.now();
+    const ins = db.prepare("INSERT INTO user_favorites (user_key, kind, ref, created_at) VALUES ('alt.stern', 'ticket', ?, ?)");
+    db.transaction(() => { for (let i = 1; i <= 100; i++) ins.run(String(100000 + i), now); })();
+    const ok = await call("POST", "/api/me/favorites", { headers: who("alt.stern"), body: { kind: "ticket", ref: String(t1) } });
+    assert.equal(ok.status, 200, "Unsichtbares belegt keinen Platz");
+    assert.deepEqual(ok.data.items.map((i) => i.ref), [String(t1)]);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM user_favorites WHERE user_key = 'alt.stern'").get().n, 101, "die Zeilen bleiben (Wiederherstellung)");
+    // ab 300 gespeicherten Zeilen räumt der nächste Stern die unsichtbaren auf, die sichtbaren bleiben
+    db.transaction(() => { for (let i = 101; i <= 320; i++) ins.run(String(100000 + i), now); })();
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM user_favorites WHERE user_key = 'alt.stern'").get().n, 321);
+    assert.equal((await call("POST", "/api/me/favorites", { headers: who("alt.stern"), body: { kind: "ticket", ref: String(t2) } })).status, 200);
+    assert.deepEqual(db.prepare("SELECT ref FROM user_favorites WHERE user_key = 'alt.stern' ORDER BY ref").all().map((r) => r.ref).sort(), [String(t1), String(t2)].sort());
+    db.prepare("DELETE FROM user_favorites WHERE user_key = 'alt.stern'").run();
   });
 
   test("Sichtbarkeit wie die Akte: Fremdes Ticket ohne „Alle Tickets sehen“ lässt sich nicht mit Stern versehen, verschwindet aus Favoriten und Verlauf", async () => {
@@ -273,7 +294,7 @@ if (createApp) {
     items = (await call("GET", "/api/me/recent", { headers: H })).data.items;
     assert.equal(items[0].ref, String(ids[5]));
     assert.equal(items.filter((i) => i.ref === String(ids[5])).length, 1);
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM user_recent WHERE user_key = 'v.besucher'").get().n, 10);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM user_recent WHERE user_key = 'v.besucher'").get().n, 12, "gespeichert wird mehr als angezeigt (bis 50)");
     // andere Personen sehen das nicht
     assert.deepEqual((await call("GET", "/api/me/recent", { headers: who("w.anderer") })).data.items, []);
     assert.equal((await call("POST", "/api/me/recent", { headers: H, body: { kind: "ticket", ref: "abc" } })).status, 400);
@@ -281,6 +302,25 @@ if (createApp) {
     const unknown = await call("POST", "/api/me/recent", { headers: H, body: { kind: "ticket", ref: "987654" } });
     assert.equal(unknown.status, 200);
     assert.equal(unknown.data.recorded, false);
+  });
+
+  test("Zuletzt besucht: erst nach Sichtbarkeit filtern, dann begrenzen — unsichtbare Besuche verdrängen keine sichtbaren", async () => {
+    const H = who("u.besucher");
+    const c2 = (await call("POST", "/api/customers", { body: { name: "Später Papierkorb GmbH" } })).data.id;
+    const visible = [];
+    const hidden = [];
+    for (let i = 0; i < 5; i++) visible.push((await call("POST", "/api/tickets", { body: { customerId, title: `Sichtbar ${i}` } })).data.id);
+    for (let i = 0; i < 12; i++) hidden.push((await call("POST", "/api/tickets", { body: { customerId: c2, title: `Bald weg ${i}` } })).data.id);
+    for (const id of [...visible, ...hidden]) {
+      await call("POST", "/api/me/recent", { headers: H, body: { kind: "ticket", ref: String(id) } });
+      await new Promise((ok) => setTimeout(ok, 3));
+    }
+    assert.equal((await call("GET", "/api/me/recent", { headers: H })).data.items.length, 10);
+    db.prepare("UPDATE customers SET active = 0 WHERE id = ?").run(c2);
+    const after = (await call("GET", "/api/me/recent", { headers: H })).data.items;
+    assert.deepEqual(after.map((i) => i.ref), [...visible].reverse().map(String), "die fünf sichtbaren Besuche stehen noch da, neueste zuerst");
+    db.prepare("UPDATE customers SET active = 1 WHERE id = ?").run(c2);
+    assert.equal((await call("GET", "/api/me/recent", { headers: H })).data.items.length, 10, "mit der Wiederherstellung sind die Besuche wieder da (neueste 10 sichtbar)");
   });
 
   test("Einstellungen: lesen (null), schreiben, je Benutzer getrennt; feste Liste, Größe und Form werden abgelehnt", async () => {

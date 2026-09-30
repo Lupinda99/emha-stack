@@ -19,6 +19,13 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **Favoriten, Verlauf und Einstellungen je Benutzer** (Migration 46, `/api/me/favorites`, `/api/me/recent`,
   `/api/me/prefs/:key`; `lib/user-nav.js`).
 
+### Geändert (Fixrunde nach dem Review)
+- Liste `?sla=gerissen|gefaehrdet|bald` klassifiziert mit `lib/sla.js` wie die Zahl „SLA gerissen“ (pausierte Tickets, späte
+  erste Antwort): Zahl = Liste. `#/board` und `#/planung` ohne Umfang bekommen `?umfang=mir|alle` in die Adresse.
+- Verlauf und Favoriten: erst nach Sichtbarkeit filtern, dann begrenzen (gespeichert bis 50 bzw. 300 Zeilen).
+- Motor: eine Änderung während einer laufenden Zahlenabfrage löst einen Nachlauf aus; eingeklappt sind die Gruppenköpfe
+  Symbolknöpfe (auch doku); der Knopf „Aktionen/Mehr“ im Kopf ist so hoch wie die anderen (`.page-actions`).
+
 ### Geändert
 - doku nutzt für die Seitenleiste denselben Motor (verhaltens- und pixelgleich). Die Zahl an einem Leisteneintrag ist
   neutral (`.work-nav-count`), rot nur mit `.is-danger` (Alarme, gerissene SLA, dazu ein ✕).

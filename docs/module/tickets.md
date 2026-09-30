@@ -56,8 +56,9 @@ der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstam
    > 0 rot mit ✕), dann **Projekte · Angebote · Serviceverträge · Auswertung** (je Recht) und unten **Einstellungen**.
    Dazu die Gruppen **Ansichten** (eingebaute und eigene gespeicherte Ansichten, nur wenn `sidebarViewItems()` aus
    `saved-views.js` sie liefert), **Favoriten** (Tickets mit Stern, Stern im Kopf der Akte, `ticket:<id>`) und
-   **Zuletzt besucht** (die zehn zuletzt geöffneten Tickets). Einklappbar (bis 1319 px ohne eigene Wahl
-   eingeklappt), unter 900 px eine Schublade. Zustand, Favoriten und Verlauf liegen je Benutzer auf dem Server
+   **Zuletzt besucht** (die zehn zuletzt geöffneten Tickets, gespeichert werden bis zu 50; es zählen nur
+   sichtbare). Einklappbar (bis 1319 px ohne eigene Wahl eingeklappt; eingeklappt sind die Gruppenköpfe Symbolknöpfe, ein
+   Klick klappt die Leiste aus und öffnet die Gruppe), unter 900 px eine Schublade. Zustand, Favoriten und Verlauf liegen je Benutzer auf dem Server
    (Migration 46: `user_favorites`, `user_recent`, `user_prefs`; `lib/user-nav.js`: `GET/POST /api/me/favorites`,
    `DELETE /api/me/favorites/ticket/:id`, `GET/POST /api/me/recent`, `GET/PUT /api/me/prefs/:key` mit
    `work-side-collapsed` und `ticket-table-columns`, JSON bis 4 KB; Gelöschtes, Papierkorb und nicht sichtbare
@@ -74,7 +75,7 @@ der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstam
    `shared/tokens.css` 11.2); Logik der Leiste in `public/work-shell-map.js`.
 
 Start ist die Ticketliste. Die frühere Kennzahlen-Leiste ist in die Seitenleiste (Zahlen an den Einträgen) und die
-Statuszeile des Kopfes (**Heute geplant** → `#/planung`, **Heute erfasst** →
+Statuszeile des Kopfes (**Heute geplant** → `#/planung?umfang=alle`, **Heute erfasst** →
 `?umfang=alle&timeDay=<heute>&timeAuthor=me`, derselbe Filter wie der Chip „Tätigkeit am“ unter „Weitere Filter“)
 umgezogen; „N bald fällig“ steht im Hinweistext von „SLA gerissen“. Der Umfang (`?umfang=mir|gruppen|alle`, Vorgabe
 „mir“) ist der Eintrag der Leiste — „Meine Gruppen“ sind die Gruppen, in denen der Angemeldete Mitglied ist (siehe

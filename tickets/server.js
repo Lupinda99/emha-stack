@@ -3712,21 +3712,25 @@ function createApp(options = {}) {
     const nowMs = Date.now();
     // „Nicht zugewiesen" (oben in der Zuständigkeit) = weder Bearbeiter noch Gruppe. Ein Ticket in
     // der Werkstatt-Gruppe liegt in deren Warteschlange und ist damit nicht herrenlos.
-    // Spiegelt lib/sla.js für OFFENE Tickets. „verletzt": eine Frist ohne Erledigung und in der
-    // Vergangenheit. „bald_faellig": Restzeit unter 25 % der Gesamtzeit, gerechnet auf die gerade
-    // laufende Frist (sla.js: `openDue` = Reaktionsfrist, solange keine erste Antwort da ist, sonst
-    // Lösungsfrist). „gefahr" = eins von beiden (eingebaute Ansicht „SLA in Gefahr").
-    const slaViolatedSql = `((t.first_response_at IS NULL AND t.sla_response_due_at IS NOT NULL AND t.sla_response_due_at < ?)
-           OR (t.sla_resolve_due_at IS NOT NULL AND t.sla_resolve_due_at < ?))`;
-    const openDueSql = "COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0)";
-    const slaSoonSql = `(${openDueSql} > ? AND (${openDueSql} - ?) < (${openDueSql} - t.created_at) * 0.25)`;
-    const openSql = "t.status NOT IN ('geloest','geschlossen')";
-    if (f.sla === "verletzt") {
-      cond("other", `${openSql} AND ${slaViolatedSql}`, nowMs, nowMs);
-    } else if (f.sla === "bald_faellig") {
-      cond("other", `${openSql} AND ${slaSoonSql}`, nowMs, nowMs);
-    } else if (f.sla === "gefahr") {
-      cond("other", `${openSql} AND (${slaViolatedSql} OR ${slaSoonSql})`, nowMs, nowMs, nowMs, nowMs);
+    // SLA-Filter: dieselbe Klassifizierung wie die Zahl „SLA gerissen“ an der Seitenleiste und im Dashboard
+    // (lib/sla.js ticketSla, `worst`) — nicht eine zweite Rechnung in SQL. Das ist mit Absicht so: eine SQL-Nachbildung
+    // kannte weder die SLA-Pause (Zustand „pausiert“, Bewertung zum Pausenbeginn) noch die Geschäftszeit noch eine
+    // verspätete erste Antwort, und Zahl und Liste wichen dann voneinander ab. „verletzt“ = worst verletzt,
+    // „bald_faellig“ = worst bald fällig, „gefahr“ = eins von beiden (eingebaute Ansicht „SLA in Gefahr“); nur OFFENE
+    // Tickets, nur was die Person sehen darf und ohne Kunden im Papierkorb. Die Treffer gehen als Kennungen (Zahlen aus
+    // der eigenen Datenbank) in die Bedingung, damit Seiten, Status- und Zuständigkeitszähler wie bei jedem Filter stimmen.
+    if (["verletzt", "bald_faellig", "gefahr"].includes(f.sla)) {
+      const wanted = f.sla === "gefahr" ? ["verletzt", "bald_faellig"] : [f.sla];
+      const where = ["t.status NOT IN ('geloest','geschlossen')", VIS.activeCustomerSql("t.customer_id")];
+      const slaValues = [];
+      if (vis) { where.push(vis.sql); slaValues.push(...vis.values); }
+      const calendar = settings.slaCalendar(db);
+      const hits = db.prepare(
+        `SELECT t.id, t.created_at, t.resolved_at, t.closed_at, t.first_response_at, t.sla_response_due_at, t.sla_resolve_due_at,
+                t.sla_paused_at, t.sla_paused_ms, t.sla_base_at, t.sla_base_paused_ms, t.sla_calendar
+           FROM tickets t WHERE ${where.join(" AND ")}`
+      ).all(...slaValues).filter((r) => wanted.includes(ticketSla(r, nowMs, calendar).worst)).map((r) => Number(r.id));
+      cond("other", hits.length ? `t.id IN (${hits.join(",")})` : "0 = 1");
     }
     // „Seit N Tagen unverändert" im aktuellen Status: gemessen am letzten Statuswechsel im Verlauf
     // (ticket_events kind 'status'), ersatzweise an der Anlage. updated_at taugt dafür nicht — jede
