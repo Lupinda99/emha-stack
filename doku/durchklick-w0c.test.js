@@ -11,7 +11,6 @@ const read = (...p) => fs.readFileSync(path.join(__dirname, ...p), "utf8");
 test("N1: „Token geleakt“ erlaubt leere Eingabe (= seit dem Anlegen), der Server nimmt sie an", () => {
   const app = read("public", "app.js");
   assert.match(app, /title: "Token geleakt", value: "", confirmLabel: "Weiter", required: false/);
-  assert.match(read("..", "shared", "dialog.js"), /o\.required !== false/);
   assert.match(read("server.js"), /req\.body\?\.since \? new Date\(req\.body\.since\) : new Date\(prof\.created_at\)/);
 });
 
@@ -24,9 +23,8 @@ test("N2: Neustart anfragen nennt den Rechnernamen, der Grund ist Pflicht und ni
   assert.match(read("server.js"), /SELECT id, hostname, customer_id, location_id, agent_version/);
 });
 
-test("N3: Raster-Formularzeilen erzwingen keine Mindestbreite über die Kartenbreite hinaus", () => {
-  assert.match(read("..", "shared", "tokens.css"), /\.field-row \{\s*display: grid;\s*grid-template-columns: repeat\(auto-fit, minmax\(min\(var\(--col-min, 220px\), 100%\), 1fr\)\);/);
-});
+// N3 prüft shared/tokens.css und liegt deshalb in scripts/test/shared-w0c.test.js: die doku-Tests
+// laufen in der CI im doku-Container, dort gibt es kein ../shared.
 
 test("N4: Lagebild und Kunde › RMM zählen ausstehende Windows-Updates mit derselben Unterabfrage", () => {
   const sql = pendingPatchCountSql("a.customer_id = c.id");
