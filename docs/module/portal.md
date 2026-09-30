@@ -229,6 +229,8 @@ Stichtag):
 | `GET /tickets`, `GET /tickets/:ref`, `GET /attachments/:ref` | Lesen (Schritt 1+2) |
 | `POST /tickets` | neues Ticket, `source='portal'`, Kunde/Kontakt aus dem Kontext |
 | `POST /tickets/:ref/replies` | Antwort (multipart, mit Anhängen), nie `internal`, öffnet „gelöst" |
+| `GET /quotes`, `GET /quotes/:ref`, `GET /quotes/:ref/pdf` | Angebote des Kunden (Welle 4): nur versendete, nie Entwürfe; „eigene“ nur die an den Kontakt adressierten |
+| `POST /quotes/:ref/decision` | `{action: annehmen\|ablehnen, name, confirm, optional[], version, reason?, ip}` — Annahme mit Name, Bestätigung, Zeitstempel und IP; legt bei Annahme den Auftrag an |
 | `POST /tickets/:ref/resolution` | `{action: bestaetigen\|schliessen, reason?}` — gelöst → geschlossen bzw. offen → geschlossen |
 | `POST /tickets/:ref/rating` | `{score 1–5, comment?}`, einmal je Ticket, interne Notiz |
 | `GET /reports`, `GET /reports/:ref` | freigegebene Monatsberichte (nur Zugang „alle"), PDF |

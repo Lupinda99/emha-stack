@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Angebote -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=3">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1 id="page-title">Angebote</h1>
+    <p id="page-intro">Angebote, die wir Ihnen unterbreitet haben. Sie können sie hier ansehen, als PDF herunterladen und annehmen oder ablehnen.</p>
+  </div>
+
+  <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Angebote …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
+
+  <section id="list-view" class="card" aria-labelledby="list-title" hidden>
+    <h2 id="list-title">Ihre Angebote</h2>
+    <div class="table-wrap"><table class="data-table is-cards" id="quotes-table">
+      <caption class="sr-only">Angebote</caption>
+      <thead><tr><th scope="col">Angebot</th><th scope="col">Betreff</th><th scope="col">Status</th><th scope="col">Gültig bis</th><th scope="col" class="num">Betrag brutto</th><th scope="col"><span class="sr-only">Öffnen</span></th></tr></thead>
+      <tbody id="quotes"></tbody>
+    </table></div>
+    <p id="list-empty" class="muted" hidden>Zurzeit liegt kein Angebot für Sie vor.</p>
+  </section>
+
+  <div id="detail-view" hidden>
+    <p><a href="/angebote.html">← Alle Angebote</a></p>
+    <p id="status-line" class="callout" role="status" hidden></p>
+    <section class="card" aria-labelledby="detail-title">
+      <h2 id="detail-title"></h2>
+      <p id="detail-meta" class="muted"></p>
+      <p id="detail-intro" class="pre-wrap"></p>
+      <div class="table-wrap"><table class="data-table is-cards">
+        <caption class="sr-only">Positionen des Angebots</caption>
+        <thead><tr><th scope="col" class="num">Pos.</th><th scope="col">Bezeichnung</th><th scope="col" class="num">Menge</th><th scope="col" class="num">Einzelpreis</th><th scope="col" class="num">Rabatt</th><th scope="col" class="num">Betrag netto</th></tr></thead>
+        <tbody id="items"></tbody>
+      </table></div>
+      <table class="data-table"><caption class="sr-only">Summen</caption><tbody id="totals"></tbody></table>
+      <p id="detail-closing" class="pre-wrap"></p>
+      <div class="actions actions-start"><a class="btn btn-secondary" id="pdf-link" href="#">Als PDF herunterladen</a></div>
+    </section>
+
+    <section id="decision-card" class="card" aria-labelledby="decision-title" hidden>
+      <h2 id="decision-title">Ihre Antwort</h2>
+      <p>Wenn Sie das Angebot annehmen, erhalten Sie von uns den Auftrag. Wir halten Ihren Namen, den Zeitpunkt und Ihre IP-Adresse fest.</p>
+      <form id="decision-form" class="stack" novalidate>
+        <fieldset id="optional-box" class="field-group" hidden>
+          <legend>Optionale Positionen, die Sie zusätzlich wünschen</legend>
+          <div id="optional-list" class="stack"></div>
+        </fieldset>
+        <div class="field">
+          <label for="decision-name">Ihr vollständiger Name</label>
+          <input id="decision-name" name="name" maxlength="200" autocomplete="name" required aria-describedby="decision-error">
+          <p class="field-error" id="decision-error" role="alert"></p>
+        </div>
+        <label class="check"><input type="checkbox" id="decision-confirm"> Ich bestätige, dass ich berechtigt bin, dieses Angebot für <span id="decision-customer"></span> verbindlich anzunehmen.</label>
+        <div class="actions actions-start">
+          <button type="submit" class="btn btn-primary" id="accept-btn">Angebot annehmen</button>
+          <button type="button" class="btn btn-ghost" id="decline-btn">Ablehnen</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <footer class="app-footer" id="app-footer" hidden>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+  </footer>
+</main>
+<script src="/common.js?v=20260930-w4a"></script>
+<script src="/angebote.js?v=20260930-w4a"></script>
+<script src="/footer.js"></script>
+</body>
+</html>

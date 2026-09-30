@@ -835,6 +835,50 @@ function createApp(options = {}) {
     pipeDownload(req, res, await content.stream("runbooks", ctxOf(req), `/wartung/${ref}/nachweis.pdf`));
   });
 
+  // --- Angebote (tickets, Welle 4) ------------------------------------------------------------------------
+  // Sichtbarkeit und Entscheidung liegen bei tickets (Kunde und Ansprechpartner aus dem signierten
+  // Kontext); das Portal reicht nur durch, prüft Kennung, Sitzung und CSRF und schreibt das Prüfprotokoll.
+  app.get("/api/angebote", requireSession, async (req, res) => {
+    const r = await content.getJson("tickets", ctxOf(req), "/quotes");
+    if (!r.ok) return res.status(503).json(UNAVAILABLE);
+    res.json({ quotes: r.data.quotes || [] });
+  });
+  app.get("/api/angebote/:ref", requireSession, async (req, res) => {
+    const ref = opaqueRef(req.params.ref);
+    if (!ref) return res.status(404).json(NOT_FOUND);
+    const r = await content.getJson("tickets", ctxOf(req), `/quotes/${ref}`);
+    if (r.ok) auditOf(req, "quote_view");
+    sendJson(res, r);
+  });
+  app.get("/api/angebote/:ref/pdf", requireSession, async (req, res) => {
+    const ref = opaqueRef(req.params.ref);
+    if (!ref) return res.status(404).json(NOT_FOUND);
+    pipeDownload(req, res, await content.stream("tickets", ctxOf(req), `/quotes/${ref}/pdf`));
+  });
+  app.post("/api/angebote/:ref/entscheidung", requireSession, requireCsrf, async (req, res) => {
+    if (!actionAllowed(req)) return res.status(429).json({ error: "Zu viele Aktionen in kurzer Zeit. Bitte später erneut versuchen." });
+    const ref = opaqueRef(req.params.ref);
+    if (!ref) return res.status(404).json(NOT_FOUND);
+    const body = req.body || {};
+    if (body.action !== "annehmen" && body.action !== "ablehnen") return res.status(400).json({ error: "Unbekannte Aktion." });
+    const r = await ticketsClient.quoteDecision(ctxOf(req), ref, {
+      action: body.action,
+      name: typeof body.name === "string" ? body.name.slice(0, 300) : "",
+      confirm: body.confirm === true,
+      optional: Array.isArray(body.optional) ? body.optional.filter((k) => typeof k === "string" && k.length <= 64).slice(0, 100) : [],
+      reason: typeof body.reason === "string" ? body.reason.slice(0, 1100) : "",
+      version: Number.isInteger(body.version) ? body.version : null,
+      ip: req.ip || null,
+    });
+    if (!r.ok) {
+      if (r.status === 400 || r.status === 409) return res.status(r.status).json((r.data && r.data.error) ? { error: r.data.error } : { error: "Bitte die Angaben prüfen." });
+      if (r.status === 404) return res.status(404).json(NOT_FOUND);
+      return res.status(503).json(UNAVAILABLE);
+    }
+    auditOf(req, body.action === "annehmen" ? "quote_accepted" : "quote_declined");
+    res.json(r.data);
+  });
+
   // --- Mein Profil (customers) ------------------------------------------------------------------------
   // Die Angaben stammen aus dem Live-Check dieser Anfrage (requireSession) -- nie aus einem Zwischenspeicher.
   app.get("/api/profil", requireSession, (req, res) => {

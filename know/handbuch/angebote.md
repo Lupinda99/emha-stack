@@ -1,0 +1,127 @@
+---
+titel: Angebote und Beschaffung
+teil: ablaeufe
+reihenfolge: 10
+kurz: Angebot mit Positionen erstellen, als PDF per E-Mail senden, Annahme im Kundenportal oder von Hand eintragen, daraus Auftrag und Material am Ticket, Beschaffung je Position.
+---
+
+Ein Angebot entsteht im [Service Desk](app:tickets) unter **Mehr → Arbeit → Angebote** oder direkt
+aus einem Ticket (**Mehr → Angebot erstellen**). Es hat eine eigene Nummer, Positionen mit Preisen,
+ein Datum „Gültig bis“ und einen Status. Nimmt der Kunde es an, wird daraus ein Auftrag: die
+Positionen stehen als Material am Ticket und laufen in den nächsten [Abrechnungslauf](kapitel:abrechnung).
+
+**Rechte** (unter [Benutzer und Rechte](kapitel:benutzer-und-rechte), Bereich Service Desk →
+Angebote): **Angebote ansehen**, **Angebote anlegen, ändern und Antworten des Kunden eintragen** und
+**Angebote per E-Mail versenden**. Ein Angebot besteht aus Beträgen: Wer „Stundensätze und
+Materialpreise sehen“ nicht hat, sieht in der Liste und in der Akte keine Beträge und darf Angebote
+weder ändern noch versenden noch als PDF laden.
+
+# Angebot anlegen
+
+1. **Angebot anlegen** in der Liste, Kunde wählen, Betreff eintragen. Aus einem Ticket heraus
+   kommen Kunde, Betreff und Ansprechpartner aus dem Ticket; das Ticket bleibt mit dem Angebot
+   verknüpft.
+2. In der Angebotsakte trägst du **Ansprechpartner** (aus den Kontakten des Kunden oder frei),
+   **Betreff** und **Gültig bis** ein (Vorgabe: 30 Tage). Jede Änderung speichert sich selbst.
+3. Unter **Positionen** fügst du Zeilen hinzu. Beim Tippen der Bezeichnung schlägt das Formular
+   Artikel aus dem bisherigen Material vor (Artikelnummer, Einheit und zuletzt genutzter Preis
+   werden übernommen); alles lässt sich auch **frei** erfassen. Je Position: Menge, Einheit,
+   Einzelpreis netto, **Rabatt in Prozent**, Umsatzsteuer (19 %, 7 % oder 0 %) und ein Haken
+   **Optionale Position**.
+4. **Einleitung** und **Schlusstext** stehen im PDF. Über **Vorlage** fügst du eine Textvorlage
+   ein (Art „Antwort“). Beide Texte lesen die Kunden: bitte in Sie-Form schreiben.
+
+**Rechnen:** Die Zeile ist Menge × Einzelpreis, kaufmännisch auf den Cent gerundet; der Rabatt
+wird vom Zeilenbetrag abgezogen (ebenfalls auf den Cent). Die Umsatzsteuer entsteht je Steuersatz
+aus der Netto-Summe dieses Satzes, nicht je Zeile. **Optionale Positionen** stehen im Angebot, zählen
+aber nicht in die Summe; sie kommen nur dazu, wenn der Kunde sie bei der Annahme wählt.
+
+# Nummer und Status
+
+Die Nummer folgt dem Kreis **AN-JJJJ-####** (zum Beispiel AN-2026-0007), je Jahr lückenlos: sie wird
+in derselben Transaktion vergeben wie das Angebot, ein fehlgeschlagenes Anlegen verbraucht keine
+Nummer, und Angebote werden nie gelöscht, nur storniert.
+
+| Status | Bedeutung |
+|---|---|
+| – Entwurf | Wird bearbeitet, der Kunde sieht es nicht. |
+| → Versendet | Die Version ist festgeschrieben und beim Kunden. Im Kundenportal kann er antworten. |
+| ✓ Angenommen | Der Kunde hat zugesagt (Portal oder von dir eingetragen). Der Auftrag ist angelegt. |
+| ✕ Abgelehnt | Der Kunde hat abgelehnt. Mit einer neuen Version lässt sich erneut anbieten. |
+| ! Abgelaufen | „Gültig bis“ ist vorbei, ohne Antwort. Im Portal nicht mehr annehmbar. |
+| ✕ Storniert | Von uns zurückgezogen (mit Grund). |
+
+# Versionen
+
+Mit dem Versand wird die **Version festgeschrieben**: Positionen, Texte, Gültigkeit und der
+Firmenstand (Name, Anschrift, USt-ID aus den Einstellungen) sind danach unveränderlich, auch in
+der Datenbank. Eine Änderung nach dem Versand ist eine **neue Version** (**Neue Version …**): sie
+startet als Kopie, die alte Version bleibt in der Akte lesbar (**Versionen → Ansehen / PDF**).
+Solange die neue Version nicht versendet ist, ist das Angebot im Kundenportal nicht sichtbar;
+**Überarbeitung verwerfen** stellt den vorigen Stand wieder her. Ein angenommenes Angebot ist
+endgültig: Änderungen gehören dann an den Auftrag (das Ticket).
+
+# PDF und Versand
+
+- **PDF herunterladen** (Mehr-Menü): das Angebot im Firmen-Layout mit Logo, Positionen, Summen und
+  Texten. Ein Entwurf ist eine Vorschau mit dem Vermerk „ENTWURF“.
+- **Versenden …** öffnet die Rückfrage: Empfänger, Betreff und Text der Mail (mit Anhang, PDF) stehen
+  zur Kontrolle und lassen sich ändern; danach fragt der Dialog noch einmal **„Jetzt senden“**. Ist
+  der Ansprechpartner Portalkontakt, enthält der Text den Link zum Kundenportal. Deine Signatur
+  aus den Einstellungen wird angehängt.
+- Die Mail geht über den vorhandenen Mailweg (Einstellungen → E-Mail). Der **Text der Mail und der
+  Anhang** stehen als Kopie im **Verlauf** des Angebots (Prüfsumme des PDF); am Ursprungsticket
+  erscheint ein Verlaufseintrag.
+- Scheitert die Zustellung, bleibt die Version festgeschrieben und der Fehler steht im Verlauf:
+  **Erneut senden …** (Mehr-Menü) wiederholt genau diese Version, auch als Erinnerung.
+
+# Annahme
+
+**Im Kundenportal** (Bereich **Angebote**): der Kunde sieht Positionen und Summen, lädt das PDF und
+wählt **Angebot annehmen** oder **Ablehnen**. Für die Annahme gibt er seinen **vollständigen Namen** an, bestätigt
+ausdrücklich, dass er berechtigt ist, und wählt gewünschte optionale Positionen. Festgehalten werden
+**Name, Zeitstempel und IP-Adresse**. Er sieht nur Angebote seines eigenen Unternehmens; ein
+Kontakt mit Zugang „eigene Vorgänge“ nur die, die an ihn adressiert sind. Ein abgelaufenes oder
+inzwischen geändertes Angebot lässt sich nicht mehr annehmen.
+
+**Von Hand:** **Als angenommen markieren …** (oder abgelehnt), wenn der Kunde per Telefon oder Mail
+zugesagt hat. Name und Anmerkung stehen im Verlauf; auch ein abgelaufenes Angebot lässt sich so
+noch annehmen.
+
+# Auftrag und Material
+
+Bei der Annahme entsteht der Auftrag automatisch:
+
+- Hängt das Angebot an einem **offenen Ticket** des Kunden, kommen die Positionen dorthin. Sonst
+  wird ein **neues Ticket** „Auftrag AN-…: Betreff“ angelegt (zuständig ist, wer das Angebot
+  erstellt hat).
+- Jede Position steht als **Material** am Ticket, **noch nicht abgerechnet**: sie erscheint im
+  nächsten Abrechnungslauf des Kunden. Positionen mit Rabatt werden als **eine Pauschale zum
+  Netto-Zeilenbetrag** übernommen („… (3 h à 95,00 €, 10 % Rabatt)“), damit die Abrechnung auf den
+  Cent stimmt. Optionale Positionen kommen nur mit, wenn der Kunde sie gewählt hat.
+- Klappt das Anlegen nicht, bleibt das Angebot angenommen und die Akte zeigt **Auftrag anlegen**;
+  der Knopf wiederholt den Schritt, ohne etwas doppelt anzulegen.
+
+**Hinweis:** Die Abrechnung nutzt für Material den Steuersatz des Vertrags, nicht den der
+Angebotsposition.
+
+# Beschaffung
+
+Bei einem angenommenen Angebot führt die Karte **Beschaffung** je Position einen Stand: **offen**,
+**bestellt**, **geliefert**. Jede Änderung steht im Verlauf. Die Beschaffung ist eine Gedächtnisstütze
+und sperrt nichts: die Abrechnung des Materials hängt nicht vom Stand ab.
+
+# Liste und Kundenakte
+
+- **Angebote** (Mehr → Arbeit) zeigt alle Angebote mit Zählern je Status (**Offen**, Entwurf,
+  Versendet, Angenommen, Abgelehnt, Abgelaufen, Storniert, Alle), Suche nach Nummer, Betreff und
+  Kunde sowie Filter nach Kunde. Vom Ticket aus zeigt **Angebote zu diesem Ticket** die zugehörigen.
+- In der [Kundenakte](kapitel:kundenstamm) steht die Kachel **Offene Angebote** (Entwürfe und
+  versendete), sobald der Kunde Angebote hat; ein Klick öffnet die Liste dieses Kunden.
+
+# Grenzen
+
+- Aus einem Angebot entsteht keine Rechnung: die Rechnung mit Rechnungsnummer stellt weiter das
+  Buchhaltungssystem aus. Eine Übergabe als **Angebot** an sevDesk oder lexoffice gibt es noch nicht.
+- Keine Lieferantenbestellung und kein Wareneingang: die Beschaffung ist ein einfacher Stand je Position.
+- Ein eigener Artikelstamm fehlt weiter: die Vorschläge kommen aus dem bisherigen Material.

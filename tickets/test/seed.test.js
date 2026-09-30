@@ -191,7 +191,8 @@ test("Seed legt Material und Termine an den Musterbau-Demo-Tickets an, nur dort,
   const db = getDb();
   const musterbau = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get().id;
   const perTicket = db.prepare(
-    "SELECT t.title, COUNT(m.id) AS n FROM tickets t JOIN ticket_materials m ON m.ticket_id = t.id WHERE t.customer_id = ? GROUP BY t.id"
+    // Material aus angenommenen Demo-Angeboten (Notiz „Angebot AN-…“, Welle 4) gehört nicht zum Autosave-Demo-Material.
+    "SELECT t.title, COUNT(m.id) AS n FROM tickets t JOIN ticket_materials m ON m.ticket_id = t.id WHERE t.customer_id = ? AND (m.note IS NULL OR m.note NOT LIKE 'Angebot AN-%') GROUP BY t.id"
   ).all(musterbau);
   assert.equal(perTicket.length, 4, "vier Tickets mit Material");
   for (const r of perTicket) assert.ok(r.n >= 2 && r.n <= 3, `${r.title}: ${r.n} Positionen`);

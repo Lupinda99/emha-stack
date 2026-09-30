@@ -713,6 +713,75 @@ Vertragsliste, Abrechnung → Geräteklassen).
   und Staffel ab 25: 17 €, Netzwerk 9 €, Benutzer 4,50 €) und eine Demo-Zählung
   (`source = 'demo'`) für den laufenden Monat — die Vorschau zeigt Beträge, festschreiben geht nie.
 
+### Angebote und Beschaffung (Welle 4, 2026-09-30, Migration 42)
+
+Angebot mit Positionen, PDF, Versand, Annahme (Portal oder intern) und Übergang in Ticket und Material
+(Lückenanalyse P11). Code: `lib/quotes.js` (Fachlogik, Schema, Nummernkreis, Summen, Versionen,
+Annahme, Auftrag, Beschaffung), `lib/quotes-routes.js` (Mitarbeiter- und Portal-Routen, Mailversand),
+`lib/quote-pdf.js` (PDF), `lib/quotes-seed.js` (Demo), `public/quotes.js` (Oberfläche `#/angebote`),
+Portal `portal/public/angebote.{html,js}`. Handbuch: Kapitel „Angebote und Beschaffung“.
+
+- **Tabellen** (Migration 42, rein additiv): `quotes` (Kopf und Zustand; `customer_ref` ohne
+  Fremdschlüssel wie bei `billing_runs`, `portal_ref` opak für das Portal, `demo`),
+  `quote_versions` (Positionen als `items_json`, Texte, Gültigkeit, Ansprechpartner, `company_json` =
+  Firmenstand zum Versand, `content_sha256`, `locked_at`), `quote_events` (Verlauf inkl. Mailkopie),
+  `quote_lines` (Beschaffungsstand je angenommener Position, Verweis auf das Material),
+  `quote_counters` (Nummernkreis je Jahr). Trigger: eine festgeschriebene Version (`locked_at` gesetzt)
+  lässt sich weder ändern noch löschen; die Angebotsnummer ist unveränderlich.
+- **Nummernkreis** `AN-JJJJ-####`: Zähler je Jahr in derselben `BEGIN IMMEDIATE`-Transaktion wie das
+  Angebot — lückenlos auch bei parallelen Prozessen (Test mit vier Prozessen), ein Fehlschlag
+  verbraucht nichts, Angebote werden nie gelöscht (nur storniert). Entwürfe eines endgültig
+  gelöschten Kunden gehen mit (`purgeDraftsOf`), versendete bleiben; beim Zusammenführen ziehen alle mit.
+- **Geld**: Cent (ganze Zahlen), Menge in Tausendsteln, Rabatt/Steuersatz in Basispunkten;
+  Zeilenbetrag und Rabatt kaufmännisch gerundet (BigInt, keine Fließkomma-Fehler), Steuer je Steuersatz
+  aus der Netto-Summe. Optionale Positionen zählen nur, wenn der Kunde sie bei der Annahme wählt.
+  Einheiten wie beim Material (`Stk, m, h, Pausch., kg, l, Pkg.`).
+- **Status** `entwurf → versendet → angenommen | abgelehnt | abgelaufen | storniert`. `abgelaufen`
+  wird beim Lesen nachgezogen (`expireDue`) und gilt auch schon ohne diesen Lauf (Anzeige und
+  Portal). Neue Version aus `versendet | abgelehnt | abgelaufen` (Status zurück auf `entwurf`,
+  `revision_from` merkt den Stand, „Überarbeitung verwerfen“ stellt ihn wieder her); `angenommen` und
+  `storniert` sind endgültig.
+- **Routen** (`/api/quotes`, hinter Anmeldung und Rechtetabelle): `GET /` (Filter `status`, `customerId`,
+  `ticketId`, `q`; Zähler je Status), `POST /` (auch aus `ticketId`), `GET|PUT /:id` (Teiländerung, Autosave;
+  `?version=n` liest eine ältere Version), `POST /:id/new-version`, `DELETE /:id/revision`,
+  `GET /:id/pdf?version=`, `GET /:id/mail-preview`, `POST /:id/send` (verlangt `confirm: true`),
+  `POST /:id/decision` (intern annehmen/ablehnen), `POST /:id/cancel`, `POST /:id/order` (Auftrag
+  idempotent wiederholen), `PUT /:id/procurement`.
+- **Rechte** (Katalog in `settings/client/stack-perms.js`, Kopien in allen Apps): `angebote.sehen`
+  (Standard, lesend), `angebote.bearbeiten` (Standard), `angebote.versenden` (kein Standard).
+  Schreiben, Versenden, PDF und Mailvorschau zusätzlich mit `preise.sehen`; ohne `preise.sehen`
+  fallen alle Beträge aus den JSON-Antworten (`stripPrices`, neue Schlüssel `grossCents`, `taxCents`,
+  `taxLines`, `lineNetCents`, `lineGrossCents`, `discountCents`, `discountBp`, `optionalNetCents`).
+  Rollenvorlagen: Buchhaltung bekommt alle drei, Techniker mit RMM-Vollzugriff zusätzlich Versenden,
+  Werkstatt ohne Bearbeiten.
+- **Versand**: Vorschau (`mail-preview`) und `send` mit `confirm: true` sind die Rückfrage; das
+  Angebot wird in einer Transaktion festgeschrieben und auf `versendet` gesetzt, danach geht die Mail mit PDF
+  (Firmenstand aus settings `GET /api/internal/company`, Absendername und Signatur eingeschlossen)
+  über den vorhandenen Mailweg. Scheitert die Mail, bleibt die Version festgeschrieben, Ereignis
+  `mail_fehler`, „Erneut senden“ wiederholt dieselbe Version. Mailtext und PDF-Prüfsumme stehen als
+  Kopie in `quote_events`; am Ursprungsticket steht ein Verlaufsereignis `quote_sent`.
+- **Portal** (`/api/internal/portal/quotes`, `…/:ref`, `…/:ref/pdf`, `POST …/:ref/decision`, angehängt
+  über `extend` in `lib/portal-internal.js`): nur Angebote des Kunden aus dem signierten Kontext, nie
+  Entwürfe (auch nicht eine laufende Überarbeitung); Zugang „eigene“ sieht nur an ihn adressierte
+  (`contact_central_id` der versendeten Version). Annahme: Name (mindestens 2 Zeichen), ausdrückliche
+  Bestätigung, gewählte optionale Positionen, `version` (veraltete Version wird abgelehnt), IP-Adresse
+  aus dem Portal; nur im Status `versendet` und nicht abgelaufen; Zeitstempel und Kontakt stehen am
+  Angebot und im Verlauf. Gleichzeitige Annahmen: genau eine gewinnt (`BEGIN IMMEDIATE`).
+- **Auftrag**: `createOrder` (idempotent) nutzt das Ursprungsticket, wenn es offen ist und demselben Kunden
+  gehört, sonst wird „Auftrag AN-…: Betreff“ angelegt (zuständig: Ersteller). Jede Position wird als
+  `ticket_materials` erfasst (`billing_run_id` leer, `used_on` = Tag der Annahme); Positionen mit
+  Rabatt als eine Pauschale (`Pausch.`, Menge 1) zum Netto-Zeilenbetrag. Fehler landen in
+  `quotes.order_error`; die Akte zeigt „Auftrag anlegen“. Die Abrechnung nutzt für Material den
+  Steuersatz des Vertrags. Beschaffung: `quote_lines.procurement` `offen|bestellt|geliefert`, sperrt nichts.
+- **Kundenakte**: `GET /api/internal/customers/:centralId/summary` liefert den Zähler „Offene
+  Angebote“ (Entwurf + versendet) hinter den drei Zählern, nur für Aufrufer mit `angebote.sehen`
+  und nur, wenn der Kunde Angebote hat.
+- **Ticket-Verlauf**: Ereignisarten `quote_created`, `quote_sent`, `quote_accepted`, `quote_declined`,
+  `quote_cancelled`, `quote_order` (Text in `payload.text`, Präfix `quote_` in `eventTextFor`).
+- **Grenzen**: keine Rechnung, keine Übergabe als Angebot an sevDesk/lexoffice, kein eigener
+  Artikelstamm (Vorschläge aus dem bisherigen Material), keine Lieferantenbestellung, keine
+  Unterschriftsfunktion über Name und Bestätigung hinaus.
+
 ### Monatsbericht (Paket Q, Ausbau-Runde 2026-09-24)
 - SLA-/Leistungsbericht **je Kunde und Kalendermonat** (`JJJJ-MM`, Europe/Berlin — anders als die
   „Berichte“ oben, die reine UTC-Tage nehmen: ein Monatsbericht muss zur Ortszeit des Kunden
@@ -1365,6 +1434,8 @@ Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht direkt im Mehr-
   (`MR.portalVersion`): im Portal nicht sichtbare Tickets (verborgen oder vor dem Stichtag, Stichtag
   live aus dem Kundenstamm, ohne Antwort fail closed) nur als Sammelzeile mit Minuten; Technikernamen
   nur mit `showTechnicians` („Techniker anzeigen“, Vorgabe aus), sonst „Unser Team“. Portal: `GET /api/internal/portal/reports(/:ref)`, nur Zugang „alle".
+- Angebote im Portal (Welle 4): `GET /api/internal/portal/quotes(/:ref(/pdf))` und `POST …/:ref/decision`
+  (Annehmen/Ablehnen mit Name, Bestätigung und IP), siehe „Angebote und Beschaffung“.
 - Hat ein Portal-Kontakt unter „Mein Profil" Mail-Benachrichtigungen abgeschaltet
   (`portalNotify` aus dem Kundenstamm-Sync), gehen Antwort-Hinweis und „gelöst"-Mail an ihn nicht raus.
 

@@ -13,6 +13,13 @@ const WRITE = /^(POST|PUT|PATCH|DELETE)$/;
 
 // Reihenfolge zählt: die erste passende Zeile entscheidet.
 const RULES = [
+  // Angebote (Welle 4): Lesen mit „Angebote ansehen"; alles, was ein Angebot ändert, versendet oder
+  // als PDF herausgibt, zusätzlich mit „Preise sehen" (ein Angebot besteht aus Beträgen).
+  [/^GET$/, /^\/api\/quotes\/\d+\/mail-preview$/, ["angebote.versenden", "preise.sehen"]],
+  [/^GET$/, /^\/api\/quotes\/\d+\/pdf$/, ["angebote.sehen", "preise.sehen"]],
+  [/^GET$/, /^\/api\/quotes(\/|$)/, "angebote.sehen"],
+  [/^POST$/, /^\/api\/quotes\/\d+\/send$/, ["angebote.versenden", "preise.sehen"]],
+  [WRITE, /^\/api\/quotes(\/|$)/, ["angebote.bearbeiten", "preise.sehen"]],
   // Abrechnungsläufe (Tiefe-Audit A3, Paket 1): alles nur mit „Abrechnungsläufe" und „Preise
   // sehen" (ein Lauf besteht aus Beträgen); das Storno zusätzlich mit eigenem Recht.
   [/^POST$/, /^\/api\/billing\/runs\/\d+\/cancel$/, ["abrechnung.laeufe", "abrechnung.storno", "preise.sehen"]],
@@ -87,6 +94,8 @@ const PRICE_KEYS = new Set([
   "netCents", "feeCents", "overageCents", "timeCents", "fees", "overage",
   // Pauschalen je Gerät/Benutzer (Welle 3): Vertragskonfiguration mit Preisen und Summe im Monat.
   "unitPricing", "unitCents",
+  // Angebote (Welle 4): Summen, Steuer, Rabatt und Zeilenbeträge.
+  "grossCents", "taxCents", "taxLines", "lineNetCents", "lineGrossCents", "discountCents", "discountBp", "optionalNetCents",
 ]);
 function stripPrices(value) {
   if (Array.isArray(value)) return value.map(stripPrices);

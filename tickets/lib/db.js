@@ -1226,6 +1226,9 @@ const MIGRATIONS = [
       }
     },
   },
+  // 2026-09-30 (Welle 4): Angebote (lib/quotes.js). Nummer 42 laut Vorabvergabe (43 = Projekte,
+  // 44 = API/Webhooks). Rein additiv; das Schema steht in lib/quotes.js migrate().
+  { version: 42, up: (db) => require("./quotes").migrate(db) },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

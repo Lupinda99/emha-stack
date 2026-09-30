@@ -64,6 +64,8 @@ const BILLING = require("./lib/billing");
 const UP = require("./lib/unit-pricing");
 const CONTACT_SCRUB = require("./lib/contact-scrub");
 const { registerBillingRoutes } = require("./lib/billing-routes");
+const QUOTES = require("./lib/quotes");
+const QUOTE_ROUTES = require("./lib/quotes-routes");
 const { createTemplateClient } = require("./lib/billing-templates");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
 const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null, unitPricing: null };
@@ -307,7 +309,34 @@ function createApp(options = {}) {
   // gewöhnliche Funktionsdeklarationen definiert -- Function-Hoisting macht sie an dieser Stelle
   // schon verfügbar, obwohl sie textlich weiter unten stehen (dieselbe Reihenfolge wie bei den
   // Console-Endpunkten direkt darüber).
+  // Angebote (lib/quotes.js, lib/quotes-routes.js): die Portal-Seite hängt sich unten per `extend` in den
+  // Portal-Router, die Mitarbeiter-Routen werden weiter unten hinter Anmeldung und Rechteprüfung
+  // registriert (quoteApi.register). Alle Abhängigkeiten sind Funktionen und laufen erst zur Anfragezeit.
+  const quoteApi = QUOTE_ROUTES.createQuoteApi({
+    db, brandName: BRAND_NAME, branding, drawLogos, portalUrl: PORTAL_PUBLIC_URL, ticketUrl,
+    companyInfo: () => stackMail.companyInfo(),
+    listContacts: (customerId) => {
+      const c = q.customer.get(customerId);
+      return c && c.central_id ? sync.listContacts(c.central_id) : [];
+    },
+    portalEnabledFor: async (customerId) => {
+      const c = q.customer.get(customerId);
+      if (!c || !c.central_id) return false;
+      const info = await PORTAL_STATUS.customerPortalInfo(c.central_id, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+      return !!(info && info.enabled);
+    },
+    createTicket: (...args) => createTicket(...args),
+    insertMaterial: (...args) => insertMaterial(...args),
+    addEvent: (...args) => addEvent(...args),
+    announceNewTicket: (...args) => announceNewTicket(...args),
+    notifyStaff: (ticket, text) => {
+      if (!ticket) return;
+      N.notifyTicket(db, { ticket, kind: "mail", event: N.EVENTS.customerReply, text, actor: null, url: ticketUrl(ticket), now: Date.now() })
+        .catch((err) => console.error("tickets: Hinweis zum Angebot fehlgeschlagen:", err && err.message));
+    },
+  });
   PORTAL_INTERNAL.registerPortalRoutes(app, {
+    extend: quoteApi.portalExtend,
     db, attachmentsDir: ATTACHMENTS_DIR, userDisplayNames, brandName: BRAND_NAME,
     createTicket: (...args) => createTicket(...args),
     addEvent: (...args) => addEvent(...args),
@@ -349,6 +378,14 @@ function createApp(options = {}) {
     // Kundenakte (Welle 3): aktuelle Gerätezählung und voraussichtlicher Monatsbetrag je Vertrag mit
     // Pauschalen je Gerät/Benutzer — direkt hinter den Verträgen (Acht-Elemente-Kappung). Den Betrag
     // nur mit „Preise sehen" des Aufrufers.
+    // Kundenakte: Zähler „Offene Angebote" direkt hinter den drei Zählern (Acht-Elemente-Kappung), nur
+    // für Aufrufer mit „Angebote ansehen" und nur, wenn der Kunde überhaupt Angebote hat.
+    const quoteInfo = QUOTES.openSummary(db, row.id);
+    if (quoteInfo.total && await consoleHasPerm(req, "angebote.sehen")) {
+      let at = items.map((it) => it.kind).lastIndexOf("count");
+      at = at < 0 ? 0 : at + 1;
+      items.splice(at, 0, { kind: "count", label: "Offene Angebote", value: quoteInfo.open, url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/angebote", row.central_id) });
+    }
     const unitItems = await unitSummaryItems(req, row);
     if (unitItems.length) {
       let at = items.map((it) => it.kind).lastIndexOf("contract");
@@ -357,6 +394,21 @@ function createApp(options = {}) {
     }
     res.json({ items });
   });
+
+  // Recht des Aufrufers der Console-Endpunkte (Kundenstamm reicht Nutzer und Gruppen durch); Admins
+  // immer, bei nicht erreichbarer Rechteverwaltung fail-closed.
+  async function consoleHasPerm(req, key) {
+    const actor = headerUtf8(req, "X-Console-Actor");
+    if (!actor) return false;
+    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    if (groups.includes("admins")) return true;
+    try {
+      const answer = await PERMISSIONS.PERMS.permissionsFor(actor);
+      return !PERMISSIONS.PERMS.isLocked(answer) && answer.permissions.has(key);
+    } catch {
+      return false;
+    }
+  }
 
   async function unitSummaryItems(req, customer) {
     const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 AND unit_pricing IS NOT NULL ORDER BY id").all(customer.id);
@@ -801,6 +853,7 @@ function createApp(options = {}) {
         db.transaction(() => {
           adapter.remapRefs(fromLocalId, toLocalId);
           BILLING.remapCustomer(db, fromLocalId, toLocalId);
+          QUOTES.remapCustomer(db, fromLocalId, toLocalId);
           // Offene Gerätezählungen ziehen mit (die Verträge tun es über CUSTOMER_REFS); festgeschriebene
           // bleiben unverändert beim Lauf (Trigger).
           db.prepare("UPDATE device_counts SET customer_ref = ? WHERE customer_ref = ? AND billing_run_id IS NULL").run(toLocalId, fromLocalId);
@@ -809,6 +862,8 @@ function createApp(options = {}) {
       purge(localId) {
         // Abrechnungsläufe: nur Entwürfe gehen mit, festgeschriebene bleiben als Snapshot (GoBD).
         BILLING.purgeDraftsOf(db, localId);
+        // Angebote: nur nie versendete Entwürfe gehen mit, versendete bleiben als Geschäftsvorfall.
+        QUOTES.purgeDraftsOf(db, localId);
         db.prepare("DELETE FROM device_counts WHERE customer_ref = ? AND billing_run_id IS NULL").run(localId);
         const paths = db
           .prepare("SELECT a.path FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE t.customer_id = ?")
@@ -5317,6 +5372,9 @@ function createApp(options = {}) {
     })();
     res.json({ ok: true });
   });
+
+  // --- Angebote (lib/quotes-routes.js, Welle 4) -----------------------------------------------------
+  quoteApi.register(app, { authUser, userDisplayNames, sendAsAttachment });
 
   // --- Abrechnungsläufe (lib/billing-routes.js, Tiefe-Audit A3 Paket 1) ------------------------------
   const billingTemplates = createTemplateClient({ db });
