@@ -1639,14 +1639,15 @@ function createApp(options = {}) {
   }
 
   // Sicht der Ticketakte: nur ein noch offener Vorschlag; ähnliche Tickets mit aktuellem Titel/Status.
-  function aiSuggestionView(row) {
+  function aiSuggestionView(row, req) {
     const stored = AI.parseStored(AI.getRow(db, row.id));
     if (!stored || stored.state !== "offen") return null;
     const s = stored.suggestion;
     const fields = AI.pendingFields(stored, row, parseJsonObject(row.device_ref_json));
     const similar = (Array.isArray(s.similar) ? s.similar : [])
-      .map((x) => db.prepare("SELECT id, number, title, status, customer_id FROM tickets WHERE id = ? AND status NOT IN ('geloest','geschlossen')").get(Number(x && x.id)))
-      .filter((r) => r && VIS.isActiveCustomerId(db, r.customer_id))
+      .map((x) => db.prepare("SELECT id, number, title, status, customer_id, assignee, created_by FROM tickets WHERE id = ? AND status NOT IN ('geloest','geschlossen')").get(Number(x && x.id)))
+      // Nur Tickets, die der Nutzer auch sonst sehen dürfte (ohne „Alle Tickets sehen“ kein Fremdtitel).
+      .filter((r) => r && VIS.isActiveCustomerId(db, r.customer_id) && PERMISSIONS.ticketVisible(req, r, authUser(req).username))
       .map((r) => ({ id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title, status: r.status }));
     return { summary: s.summary || "", fields, similar, createdAt: stored.created_at, model: stored.model, demo: !!stored.demo };
   }
@@ -1666,7 +1667,14 @@ function createApp(options = {}) {
     const unknown = keys.filter((k) => !pending.includes(k));
     if (unknown.length) return res.status(400).json({ error: `Nicht (mehr) vorgeschlagen: ${unknown.join(", ")}` });
     if (!keys.length) return res.status(400).json({ error: "Es gibt nichts zu übernehmen" });
-    const result = applyKiFields(row.id, keys, { actor: authUser(req).username, now: Date.now() });
+    const actor = authUser(req).username;
+    const now = Date.now();
+    const result = applyKiFields(row.id, keys, { actor, now });
+    // Wie PATCH: die Prioritätsänderung geht nach dem Commit an die Beobachter.
+    if (result.applied.includes("priority")) {
+      const updated = q.ticket.get(row.id);
+      afterTicketChangeInBackground(updated, { notices: [{ kind: "priority", text: `Priorität geändert auf „${updated.priority}“` }], actor, now });
+    }
     res.json({ ok: true, ...result });
   });
 
@@ -3417,7 +3425,7 @@ function createApp(options = {}) {
     Object.assign(t, ticketMaterials(row.id, names));
     // Einsatzprotokolle (Karte „Protokolle" unter „Materialien"), ohne Unterschriftsbild.
     t.protocols = PROT.forTicket(db, row.id, names);
-    t.aiSuggestion = aiSuggestionView(row);
+    t.aiSuggestion = aiSuggestionView(row, req);
     t.events = db.prepare("SELECT id, actor, kind, payload, created_at AS createdAt FROM ticket_events WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
       .map((e) => {
         let payload = {};
