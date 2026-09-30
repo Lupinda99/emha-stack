@@ -284,9 +284,10 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
     const backupCovered = checkRows.rows.some((c) => c.template_key === backups.LEGACY_TEMPLATE)
       ? await require("./backup-engine").coveredDevices(client).catch(() => new Set())
       : new Set();
-    // Ebenso die Check-Art „Defender deaktiviert" (defender_off): wo die Virenschutz-Überwachung ein
-    // Gerät frisch prüft, schweigt sie (av.supersedes) — auch keine Fehlalarme bei Drittanbietern.
-    const avCovered = checkRows.rows.some((c) => c.type === "defender_off")
+    // Ebenso die Check-Art „Defender deaktiviert" (defender_off) und die Ereignis-Checks der Vorlage
+    // „Sicherheit" für Defender-Erkennungen: wo die Virenschutz-Überwachung ein Gerät frisch prüft,
+    // schweigen sie (av.supersedes) — keine Fehlalarme bei Drittanbietern, kein Doppelalarm je Fund.
+    const avCovered = checkRows.rows.some((c) => av.maySupersede(c))
       ? await require("./av-engine").coveredDevices(client).catch(() => new Set())
       : new Set();
     // Lebende Alarme (höchstens einer je Check×Gerät, idx_alerts_live_unique) samt Behebung —
@@ -479,7 +480,7 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
             continue;
           }
           if (av.supersedes(check, dev.id, avCovered)) {
-            await apply(check, target, av.supersededVerdict(now));
+            await apply(check, target, av.supersededVerdict(now, check));
             continue;
           }
           if (backups.supersedes(check, dev.id, backupCovered)) {

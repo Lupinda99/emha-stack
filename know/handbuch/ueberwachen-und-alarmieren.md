@@ -584,7 +584,8 @@ Die Kennzahlen oben filtern die Liste (*Ohne wirksamen Virenschutz*, *Signaturen
 *Bedrohungen*, *Geschützt*). **Jetzt abfragen** holt den Stand sofort von allen erreichbaren Geräten
 (Recht „Inventar und Messwerte abrufen“). Am **Gerät** (Überblick) steht derselbe Abschnitt; im
 **Lagebild** zeigt die Kachel **Geräte ohne wirksamen Virenschutz** die Summe, die Kundentabelle
-eine Spalte **Virenschutz**.
+eine Spalte **Virenschutz**. Der **Monatsbericht** hat einen Abschnitt Virenschutz: wie viele Geräte
+wirksam geschützt sind, Stand und Signaturen je Gerät und die Erkennungen im Monat.
 
 **So wird bewertet**:
 
@@ -627,8 +628,11 @@ Abfrage rückt auf 30 Minuten danach, dann stehen letzter Scan und Funde in der 
 
 > [!hinweis] Die ältere Check-Art **Defender deaktiviert** (auch in den Grundschutz-Vorlagen) schweigt
 > auf Geräten, die die Virenschutz-Überwachung frisch prüft: der Check zeigt dort „unterdrückt: …“.
-> So gibt es keine Fehlalarme mehr bei Geräten mit Sophos, ESET & Co. Die Ereignis-Checks der
-> Vorlage „Sicherheit“ (Defender meldet eine Bedrohung) bleiben — sie reagieren binnen Minuten.
+> So gibt es keine Fehlalarme mehr bei Geräten mit Sophos, ESET & Co. Ebenso schweigen dort die
+> Ereignis-Checks der Vorlage „Sicherheit“, die Defender-Erkennungen melden (Bedrohung erkannt,
+> verdächtiges Verhalten, Maßnahme ausgeführt, Bedrohung NICHT entfernt) — Hinweis am Check
+> „unterdrückt: Virenschutz-Überwachung aktiv“; den Fund meldet der Bedrohungsalarm, es gibt je Fund
+> nur einen Alarm. Der Ereignis-Check „Echtzeitschutz abgeschaltet“ bleibt.
 
 > [!hinweis] **Hersteller-Cloud** (Sophos Central, ESET PROTECT): kommt, sobald Zugangsdaten
 > vorliegen. Dann ergänzt der Stand aus der Hersteller-Konsole das, was die Überwachung am Gerät

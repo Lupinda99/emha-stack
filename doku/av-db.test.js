@@ -320,5 +320,38 @@ if (!enabled) {
     assert.equal((await open(fresh)).length, 1, "Gerät ohne Virenschutz-Stand: Check alarmiert");
     const st = (await q(`SELECT last_value FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [check, pc.general_device_id])).rows[0];
     assert.match(st.last_value, /^unterdrückt: /);
+
+    // Ereignis-Checks der Vorlage „Sicherheit“ für Defender-Erkennungen schweigen ebenso; 5001 nicht.
+    const ev = async (key, eventId) => (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, template_key)
+      VALUES ($1, $2, 'eventlog_match', $3, 'critical', 1, $2) RETURNING id`,
+      [kunde, key, JSON.stringify({ log: "Microsoft-Windows-Windows Defender/Operational", eventId, minCount: 1, minutes: 15 })])).rows[0].id;
+    const threat = await ev("sec-defender-threat", 1116);
+    const rtp = await ev("sec-defender-rtp-off", 5001);
+    await rmmMonitor.runChecks(db.pool, { logAudit });
+    const value = async (id, a) => ((await q(`SELECT last_value FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [id, a.general_device_id])).rows[0] || {}).last_value || "";
+    assert.match(await value(threat, pc), /^unterdrückt: Virenschutz-Überwachung aktiv/);
+    assert.doesNotMatch(await value(threat, fresh), /^unterdrückt/, "Gerät ohne Überwachung: Check läuft normal");
+    assert.doesNotMatch(await value(rtp, pc), /^unterdrückt/, "übrige Ereignis-Checks bleiben");
+  });
+
+  test("Monatsbericht: Virenschutz mit Stand je Gerät und den Erkennungen im Monat", async () => {
+    const RR = require("./rmm-monthly-report-routes");
+    const R = require("./lib/rmm-monthly-report");
+    const now = new Date();
+    const key = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+    const bounds = R.monthBounds(key);
+    await q(`INSERT INTO rmm_av_threats (agent_id, detection_key, name, status, detected_at) VALUES ($1, 'vormonat', 'Alt', 'removed', $2)`,
+      [pc2.id, new Date(bounds.start.getTime() - DAY)]);
+    const v = await RR.avStats(db.pool, kunde, bounds, Date.now());
+    assert.ok(v.counts.devices >= 3);
+    assert.equal(v.counts.protected + v.counts.noEffective + v.counts.outdated + v.counts.unknown, v.counts.devices);
+    const inMonth = (await q(`SELECT count(*)::int AS n FROM rmm_av_threats t JOIN rmm_agents a ON a.id = t.agent_id
+      WHERE a.customer_id = $1 AND t.detected_at >= $2 AND t.detected_at < $3`, [kunde, bounds.start, bounds.end])).rows[0].n;
+    assert.equal(v.threats.length, inMonth, "nur Erkennungen des Monats");
+    assert.ok(!v.threats.some((t) => t.name === "Alt"));
+    const d2 = v.devices.find((d) => d.hostname === pc2.hostname);
+    assert.equal(d2.threatsMonth, v.threats.filter((t) => t.hostname === pc2.hostname).length);
+    const none = await RR.avStats(db.pool, await customer("Ohne AV GmbH"), bounds, Date.now());
+    assert.equal(none.counts, null);
   });
 }

@@ -1032,8 +1032,16 @@ stabile Ticket-IDs.
   Kachel „Geräte ohne wirksamen Virenschutz" und Spalte „Virenschutz" im Lagebild (`app.js`).
 - **Doppelt überwacht**: Checks der Art `defender_off` urteilen auf frisch überwachten Geräten
   (`av-engine.coveredDevices`: `monitoring`, Ergebnis < 2 Tage) „in Ordnung" mit „unterdrückt: …"
-  (`av.supersedes`, `rmm-monitor.js`) — beseitigt die Fehlalarme bei Drittanbieter-Virenschutz. Die
-  Ereignis-Checks der Vorlage „Sicherheit" (1116/1117/1118/5001) bleiben, sie sind schneller.
+  (`av.supersedes`, `rmm-monitor.js`) — beseitigt die Fehlalarme bei Drittanbieter-Virenschutz.
+  Ebenso die `eventlog_match`-Checks der Vorlage „Sicherheit" für Defender-Erkennungen
+  (`template_key` sec-defender-threat/-behavior/-action/-action-failed = 1116/1015/1117/1118; Wert
+  „unterdrückt: Virenschutz-Überwachung aktiv …"), damit je Fund nur der Bedrohungsalarm kommt.
+  `sec-defender-rtp-off` (5001) und alle übrigen Ereignis-Checks bleiben. Preis: auf überwachten
+  Geräten kommt ein Fund mit dem Abfrageintervall (Vorgabe 4 h) statt binnen 15 Minuten.
+- **Monatsbericht** (`rmm-monthly-report-routes.js avStats`, `avKpiLine`): Zeile in der Übersicht
+  und Abschnitt „Virenschutz" (Geräte mit/ohne wirksamen Schutz, Signaturen veraltet, ohne Stand;
+  Tabelle je Gerät mit Produkt, Stand heute, Signaturen, Bedrohungen im Monat; Liste der Erkennungen
+  des Monats). Ohne überwachte Geräte ein Hinweissatz.
 - **Demo**: Musterbau — Defender geschützt (Arbeitsplätze, Server ohne Sicherheitscenter), PC-VOGEL
   Sophos (Defender passiv), PC-BAUHOF-01 Signaturen 9 Tage (Warnung + Alarm), NB-HOFFMANN ohne
   Virenschutz (Alarm), PC-EMPFANG Erkennung in Quarantäne (kritischer Alarm). Produkte über

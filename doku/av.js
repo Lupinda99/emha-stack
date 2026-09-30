@@ -285,16 +285,27 @@ function threatSummary(threats, { now = new Date() } = {}) {
 // Drittanbieter-Virenschutz Fehlalarme und doppelt, was diese Überwachung genauer sagt. Wo ein Gerät
 // frisch überwacht ist, schweigt sie (rmm-monitor.js) — Urteil „in Ordnung" mit diesem Wert.
 const SUPERSEDED_VALUE = "unterdrückt: die Virenschutz-Überwachung (RMM › Virenschutz) prüft dieses Gerät genauer — auch Drittanbieter";
-function supersedes(check, deviceId, covered) {
-  return Boolean(check && check.type === "defender_off" && covered && covered.has(deviceId));
+// Ebenso die Ereignis-Checks der Vorlage „Sicherheit" (checks.js CHECK_TEMPLATES.security), die
+// Defender-Erkennungen melden (1116 Bedrohung, 1015 Verhalten, 1117 Maßnahme, 1118 nicht entfernt):
+// dieselbe Erkennung meldet hier der Bedrohungsalarm — sonst gäbe es zwei Alarme je Fund. Die
+// übrigen Ereignis-Checks (z. B. 5001 Echtzeitschutz abgeschaltet) bleiben. template_key trägt je
+// Check den Schlüssel des Vorlageneintrags (rmm-routes.js).
+const DEFENDER_DETECTION_TEMPLATES = new Set(["sec-defender-threat", "sec-defender-behavior", "sec-defender-action", "sec-defender-action-failed"]);
+const SUPERSEDED_EVENT_VALUE = "unterdrückt: Virenschutz-Überwachung aktiv — Defender-Erkennungen meldet RMM › Virenschutz als Bedrohungsalarm";
+function maySupersede(check) {
+  return Boolean(check && (check.type === "defender_off"
+    || (check.type === "eventlog_match" && DEFENDER_DETECTION_TEMPLATES.has(String(check.template_key || "")))));
 }
-function supersededVerdict(now = new Date()) {
-  return { failed: false, value: SUPERSEDED_VALUE, sampleAt: now };
+function supersedes(check, deviceId, covered) {
+  return maySupersede(check) && Boolean(covered && covered.has(deviceId));
+}
+function supersededVerdict(now = new Date(), check = null) {
+  return { failed: false, value: check && check.type === "eventlog_match" ? SUPERSEDED_EVENT_VALUE : SUPERSEDED_VALUE, sampleAt: now };
 }
 
 module.exports = {
   STATUS, THREAT_STATUS, PRODUCT_STATE_LABELS, SOURCE_LABELS, ALERT_TITLES, THREAT_FRESH_MS,
   settingsFrom, staleAfterMs, mergeProducts, defenderSigAgeDays, sigState, sigText, daysText, evaluate, alarmDecision,
   alertTitle, alertDetail, threatsToAlert, threatAlertTitle, threatAlertDetail, threatSummary, hoursText,
-  SUPERSEDED_VALUE, supersedes, supersededVerdict,
+  SUPERSEDED_VALUE, SUPERSEDED_EVENT_VALUE, DEFENDER_DETECTION_TEMPLATES, maySupersede, supersedes, supersededVerdict,
 };

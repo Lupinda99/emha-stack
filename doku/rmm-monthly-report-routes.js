@@ -144,15 +144,44 @@ async function backupStats(db, customerId, bounds, now) {
   };
 }
 
+// Virenschutz im Monat (Virenschutz-Überwachung, Migration 054): Stand heute je Gerät (mit/ohne
+// wirksamen Schutz, Signaturen) und die Defender-Erkennungen, die im Monat gefunden wurden.
+// Später geladen: av-routes.js zieht die Richtlinie (policy-store) nach.
+async function avStats(db, customerId, bounds, now) {
+  const { loadAgents, countsOf } = require("./av-routes");
+  const av = require("./av");
+  const agents = (await db.query(
+    `SELECT a.*, gd.name AS device_name FROM rmm_agents a LEFT JOIN general_devices gd ON gd.id = a.general_device_id
+      WHERE a.customer_id = $1 AND a.status = 'active'
+        AND EXISTS (SELECT 1 FROM rmm_av_agents v WHERE v.agent_id = a.id AND v.last_result_at IS NOT NULL)
+      ORDER BY lower(a.hostname)`, [customerId])).rows;
+  if (!agents.length) return { devices: [], counts: null, threats: [] };
+  const list = (await loadAgents(db, agents, { now: new Date(now) })).filter((a) => a.status !== "off");
+  const threats = (await db.query(
+    `SELECT a.hostname, t.agent_id, t.name, t.status, t.detected_at FROM rmm_av_threats t JOIN rmm_agents a ON a.id = t.agent_id
+      WHERE a.customer_id = $1 AND t.detected_at >= $2 AND t.detected_at < $3 ORDER BY t.detected_at`, [customerId, bounds.start, bounds.end])).rows
+    .map((t) => ({ hostname: t.hostname, agentId: t.agent_id, name: t.name, status: (av.THREAT_STATUS[t.status] || av.THREAT_STATUS.unknown).label,
+      open: ["active", "failed", "unknown"].includes(t.status), detectedAt: t.detected_at }));
+  const perAgent = new Map();
+  for (const t of threats) perAgent.set(t.agentId, (perAgent.get(t.agentId) || 0) + 1);
+  const c = countsOf(list);
+  return {
+    devices: list.map((a) => ({ hostname: a.hostname, product: a.primary || "–", status: a.statusLabel, signatures: a.sig.text, threatsMonth: perAgent.get(a.agentId) || 0 })),
+    counts: { devices: c.devices, protected: c.ok, noEffective: c.noEffective, outdated: c.outdated, unknown: c.unknown },
+    threats,
+  };
+}
+
 async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() } = {}) {
   const customer = await customerFor(db, customerId);
   if (!customer) return null;
   const bounds = R.monthBounds(monthKey);
-  const [agentRows, alerts, backupsMonth] = await Promise.all([
+  const [agentRows, alerts, backupsMonth, avMonth] = await Promise.all([
     agentsWithData(db, customerId, bounds),
     alertStats(db, customerId, bounds),
     // Darf den Bericht nie verhindern: ohne Tabelle/Daten einfach ohne Abschnittsinhalt.
     backupStats(db, customerId, bounds, now).catch((err) => { console.error("Monatsbericht, Datensicherung:", err.message); return null; }),
+    avStats(db, customerId, bounds, now).catch((err) => { console.error("Monatsbericht, Virenschutz:", err.message); return null; }),
   ]);
 
   const devices = agentRows.map((row) => ({
@@ -199,7 +228,17 @@ async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() }
     alerts,
     disk: { count: diskRows.length, rows: diskRows },
     backups: backupsMonth,
+    antivirus: avMonth,
   };
+}
+
+// Eine Zeile Virenschutz für Übersicht und Abschnitt: Geräte mit/ohne wirksamen Schutz, Bedrohungen.
+function avKpiLine(v) {
+  const c = v.counts;
+  const open = v.threats.filter((t) => t.open).length;
+  return `Virenschutz: ${c.protected} von ${c.devices} Geräten wirksam geschützt, ${c.noEffective} ohne wirksamen Schutz`
+    + `${c.outdated ? `, ${c.outdated} mit veralteten Signaturen` : ""}${c.unknown ? `, ${c.unknown} ohne aktuellen Stand` : ""}; `
+    + `Bedrohungen im Monat: ${v.threats.length}${v.threats.length ? (open ? ` (${open} nicht beseitigt)` : " (alle beseitigt)") : ""}`;
 }
 
 // --- PDF ----------------------------------------------------------------------------------------
@@ -230,6 +269,7 @@ async function buildReportPdf(pdf, report) {
     ...(report.backups && report.backups.jobs.length ? [
       `Datensicherung: ${report.backups.total} Läufe${report.backups.rate !== null ? ` (${report.backups.rate} % erfolgreich)` : ""}, ${report.backups.failed} fehlgeschlagen; heute ${report.backups.problems ? `${report.backups.problems} Job${report.backups.problems === 1 ? "" : "s"} mit Problemen` : "alle Jobs in Ordnung"}`,
     ] : []),
+    ...(report.antivirus && report.antivirus.counts ? [avKpiLine(report.antivirus)] : []),
   ];
   doc.font("Body").fontSize(9.5).fillColor(colors.text);
   for (const line of kpis) {
@@ -293,6 +333,34 @@ async function buildReportPdf(pdf, report) {
   } else {
     doc.font("Body").fontSize(9).fillColor(colors.muted)
       .text("Keine überwachten Sicherungsjobs (Veeam, Windows-Server-Sicherung) bei diesem Kunden.", margin, doc.y, { width });
+    doc.moveDown(0.5);
+  }
+
+  sectionHeading(doc, "Virenschutz");
+  if (report.antivirus && report.antivirus.counts) {
+    doc.font("Body").fontSize(9).fillColor(colors.text).text(avKpiLine(report.antivirus), margin, doc.y, { width });
+    doc.moveDown(0.4);
+    table(doc, {
+      x: margin, width,
+      columns: [
+        { label: "Gerät", weight: 3 }, { label: "Virenschutz", weight: 3 }, { label: "Stand heute", weight: 2.5 },
+        { label: "Signaturen", weight: 2.5 }, { label: "Bedrohungen im Monat", weight: 2 },
+      ],
+      rows: report.antivirus.devices.map((d) => ({ cells: [d.hostname, d.product, d.status, d.signatures, d.threatsMonth] })),
+    });
+    if (report.antivirus.threats.length) {
+      table(doc, {
+        x: margin, width,
+        columns: [{ label: "Erkannt", weight: 2.5 }, { label: "Gerät", weight: 2.5 }, { label: "Bedrohung", weight: 4 }, { label: "Status", weight: 2 }],
+        rows: report.antivirus.threats.map((t) => ({
+          cells: [new Date(t.detectedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }),
+            t.hostname, t.name, t.status],
+        })),
+      });
+    }
+  } else {
+    doc.font("Body").fontSize(9).fillColor(colors.muted)
+      .text("Noch kein Gerät mit Virenschutz-Überwachung bei diesem Kunden.", margin, doc.y, { width });
     doc.moveDown(0.5);
   }
 
@@ -516,5 +584,5 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
 }
 
 module.exports = {
-  EVENT, register, buildMonthlyReport, buildReportPdf, customersWithAgents, inSendWindow, createMonthlyReportJob, alertStats,
+  EVENT, register, buildMonthlyReport, buildReportPdf, customersWithAgents, inSendWindow, createMonthlyReportJob, alertStats, avStats, avKpiLine,
 };

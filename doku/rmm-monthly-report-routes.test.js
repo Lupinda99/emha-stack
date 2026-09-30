@@ -185,3 +185,56 @@ test("alertStats: alle drei Abfragen schließen interne Alarmarten aus", async (
     assert.deepEqual(params[params.length - 1].slice().sort(), ["incident", "patch-gate", "site"]);
   }
 });
+
+// Abschnitt „Virenschutz“ (Welle 4): Zeile in der Übersicht und eigener Abschnitt mit Geräten und
+// den Erkennungen im Monat. PDF-Hilfen als Attrappe, die Überschriften, Texte und Tabellen mitschreibt.
+function pdfStub() {
+  const seen = { headings: [], texts: [], tables: [] };
+  const doc = { page: { width: 600 }, y: 0 };
+  for (const m of ["font", "fontSize", "fillColor", "moveDown"]) doc[m] = () => doc;
+  doc.text = (t) => { seen.texts.push(String(t)); return doc; };
+  doc.end = () => {};
+  return {
+    seen,
+    pdf: {
+      newDoc: () => doc, headerBand: () => {}, footer: () => {}, toBuffer: async () => Buffer.from("pdf"), margin: 40,
+      colors: { text: "#000", muted: "#666" },
+      table: (_d, t) => { seen.tables.push(t); }, sectionHeading: (_d, h) => { seen.headings.push(h); },
+    },
+  };
+}
+function fullReport(antivirus) {
+  return {
+    ...report({ id: 1, name: "Musterbau GmbH" }), devices: { total: 1, online: 1, offline: 0, unknown: 0, list: [] },
+    alerts: { monthTotal: 0, byMonthSeverity: {}, openNow: 0, list: [] }, disk: { count: 0, rows: [] }, backups: null, antivirus,
+  };
+}
+
+test("Monatsbericht Virenschutz: Übersichtszeile und Abschnitt mit Geräten und Erkennungen im Monat", async () => {
+  const antivirus = {
+    counts: { devices: 3, protected: 1, noEffective: 1, outdated: 1, unknown: 0 },
+    devices: [
+      { hostname: "PC-WEBER", product: "Microsoft Defender", status: "Geschützt", signatures: "aktuell (heute aktualisiert)", threatsMonth: 0 },
+      { hostname: "NB-HOFFMANN", product: "–", status: "Kein Virenschutz", signatures: "nicht prüfbar", threatsMonth: 0 },
+      { hostname: "PC-EMPFANG", product: "Microsoft Defender", status: "Signaturen veraltet", signatures: "veraltet (9 Tage alt)", threatsMonth: 1 },
+    ],
+    threats: [{ hostname: "PC-EMPFANG", name: "Trojan:Win32/Demo.B!ml", status: "in Quarantäne", open: false, detectedAt: "2026-09-28T10:00:00Z" }],
+  };
+  assert.equal(RR.avKpiLine(antivirus),
+    "Virenschutz: 1 von 3 Geräten wirksam geschützt, 1 ohne wirksamen Schutz, 1 mit veralteten Signaturen; Bedrohungen im Monat: 1 (alle beseitigt)");
+  const { pdf, seen } = pdfStub();
+  await RR.buildReportPdf(pdf, fullReport(antivirus));
+  assert.ok(seen.headings.includes("Virenschutz"));
+  assert.ok(seen.headings.indexOf("Virenschutz") > seen.headings.indexOf("Datensicherung"));
+  assert.equal(seen.texts.filter((t) => t.startsWith("Virenschutz: 1 von 3")).length, 2, "Übersicht und Abschnitt");
+  const devices = seen.tables.find((t) => t.columns[4] && t.columns[4].label === "Bedrohungen im Monat");
+  assert.deepEqual(devices.rows[1].cells, ["NB-HOFFMANN", "–", "Kein Virenschutz", "nicht prüfbar", 0]);
+  const threats = seen.tables.find((t) => t.columns[0].label === "Erkannt");
+  assert.deepEqual(threats.rows[0].cells.slice(1), ["PC-EMPFANG", "Trojan:Win32/Demo.B!ml", "in Quarantäne"]);
+
+  // Ohne Überwachung: Hinweis statt Tabelle, keine Übersichtszeile.
+  const empty = pdfStub();
+  await RR.buildReportPdf(empty.pdf, fullReport(null));
+  assert.ok(empty.seen.texts.includes("Noch kein Gerät mit Virenschutz-Überwachung bei diesem Kunden."));
+  assert.ok(!empty.seen.texts.some((t) => t.startsWith("Virenschutz:")));
+});
