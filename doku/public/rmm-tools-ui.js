@@ -80,6 +80,11 @@ function deviceToolsHtml(data) {
   return `<div id="rmm-tools" data-agent-id="${a.id}"></div>`;
 }
 
+// Gibt es für diesen Nutzer überhaupt ein Werkzeug? Ohne: Reiter „Werkzeuge“ ausblenden.
+function rmmToolsAvailable() {
+  return RMM_TOOLS.some((t) => can(t.perm));
+}
+
 function mountDeviceTools(el, data) {
   if (!el) return;
   const agent = data.agent;

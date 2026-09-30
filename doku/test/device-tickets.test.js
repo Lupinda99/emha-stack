@@ -22,3 +22,19 @@ test("Tickets am Gerät: erledigte getrennt", () => {
   assert.match(html, /Zuletzt erledigt/);
   assert.match(html, /Keine offenen Tickets/);
 });
+
+const { newTicketHtml } = require("../public/device-tickets");
+
+test("Ticket anlegen am Gerät: Link nur bei ausdrücklichem canCreate, sonst deaktiviert mit Grund (fail-closed)", () => {
+  const href = "https://tickets.example/#/new?x=1&y=2";
+  assert.match(newTicketHtml(href, { available: true, canCreate: true }), /^<a class="btn btn-secondary btn-sm" href="https:\/\/tickets.example\/#\/new\?x=1&amp;y=2">Ticket anlegen<\/a>$/);
+  for (const data of [null, undefined, {}, { available: true }, { available: true, canCreate: false }, { available: true, canCreate: "true" }, { available: false, canCreate: true }]) {
+    const html = newTicketHtml(href, data);
+    assert.match(html, /<button [^>]*disabled/, JSON.stringify(data));
+    assert.doesNotMatch(html, /<a /);
+    assert.match(html, /title="[^"]+"/);
+  }
+  assert.match(newTicketHtml(href, { available: true, canCreate: false }), /Tickets anlegen/);
+  assert.match(newTicketHtml(href, null), /nicht prüfbar/);
+  assert.equal(newTicketHtml("", { canCreate: true }), "");
+});

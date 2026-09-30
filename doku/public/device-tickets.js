@@ -26,7 +26,21 @@
   `;
   }
 
-  const api = { ticketsHtml, rowHtml };
+  // „Ticket anlegen“ am Gerät. Das Recht liegt in tickets („Tickets anlegen“); tickets meldet es als
+  // data.canCreate mit. Fail-closed: nur bei ausdrücklichem true ein Link, sonst ein deaktivierter Knopf
+  // mit Grund (Text, nicht nur Farbe). data = Antwort der Ticket-Abfrage oder null (noch unbekannt/Fehler).
+  function newTicketHtml(href, data, cls) {
+    const c = esc(cls || "btn btn-secondary btn-sm");
+    const url = String(href || "");
+    if (!url) return "";
+    if (data && data.available !== false && data.canCreate === true) return `<a class="${c}" href="${esc(url)}">Ticket anlegen</a>`;
+    const why = !data || data.available === false
+      ? "Ticket anlegen ist gerade nicht prüfbar (Ticket-App nicht erreichbar)."
+      : "Dir fehlt das Recht „Tickets anlegen“ in der Ticket-App.";
+    return `<button type="button" class="${c}" disabled title="${esc(why)}" aria-label="Ticket anlegen (nicht möglich: ${esc(why)})">Ticket anlegen</button>`;
+  }
+
+  const api = { ticketsHtml, rowHtml, newTicketHtml };
   root.deviceTickets = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -95,7 +95,15 @@ test("fetchDeviceTickets: 404/500/Ausfall enden in available=false, nie in einer
   assert.equal((await fetchDeviceTickets({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => json(404, {})) })).available, false);
   assert.equal((await fetchDeviceTickets({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => json(500, {})) })).available, false);
   const boom = await fetchDeviceTickets({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => { throw new Error("ECONNREFUSED"); }) });
-  assert.deepEqual(boom, { available: false, open: [], closed: [] });
+  assert.deepEqual(boom, { available: false, open: [], closed: [], canCreate: false });
+});
+
+test("fetchDeviceTickets: canCreate kommt nur bei ausdrücklichem true durch (fail-closed)", async () => {
+  const ask = (body) => fetchDeviceTickets({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => json(200, body)) });
+  assert.equal((await ask({ open: [], closed: [], canCreate: true })).canCreate, true);
+  assert.equal((await ask({ open: [], closed: [], canCreate: false })).canCreate, false);
+  assert.equal((await ask({ open: [], closed: [] })).canCreate, false);
+  assert.equal((await ask({ open: [], closed: [], canCreate: "true" })).canCreate, false);
 });
 
 // --- fetchDeviceRuns (Ausbau-Runde 2026-09-24 "Rückverweise") -------------------------------

@@ -91,7 +91,7 @@ function callerHeaders(caller) {
 }
 
 async function fetchDeviceTickets({ ticketsUrl, secret, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!secret || !centralId || !deviceKey) return { available: false, open: [], closed: [] };
+  if (!secret || !centralId || !deviceKey) return { available: false, open: [], closed: [], canCreate: false };
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/devices/tickets?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
@@ -99,15 +99,17 @@ async function fetchDeviceTickets({ ticketsUrl, secret, centralId, deviceKey, ca
       timeoutMs,
       fetchImpl
     );
-    if (!res.ok) return { available: false, open: [], closed: [] };
+    if (!res.ok) return { available: false, open: [], closed: [], canCreate: false };
     const data = await res.json().catch(() => null);
     return {
       available: true,
       open: Array.isArray(data && data.open) ? data.open : [],
       closed: Array.isArray(data && data.closed) ? data.closed : [],
+      // Recht „Tickets anlegen“ des Aufrufers (von tickets berechnet); fehlt es, gilt: nein.
+      canCreate: !!(data && data.canCreate === true),
     };
   } catch {
-    return { available: false, open: [], closed: [] };
+    return { available: false, open: [], closed: [], canCreate: false };
   }
 }
 
@@ -531,6 +533,7 @@ function stateCountsFromRow(row) {
 function combineFanout(results, listFields) {
   if (results.length === 1) return results[0];
   const out = { ...results[0], available: results.some((r) => r.available) };
+  if (results.some((r) => "canCreate" in r)) out.canCreate = results.some((r) => r.canCreate === true);
   for (const field of listFields) {
     const seen = new Set();
     out[field] = [];

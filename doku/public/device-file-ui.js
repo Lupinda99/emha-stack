@@ -203,7 +203,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
         <div class="dev-meta">${[typeLabel(d.type), d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")} · ${stateBadge("unknown", "Kein RMM-Agent")} · Schrankgerät ohne Doku-Datensatz</div>
       </div>
       <div class="cluster">
-        ${ticketHref ? `<a class="btn btn-primary" href="${ticketHref}">Ticket anlegen</a>` : ""}
+        ${ticketHref ? `<span id="dev-ticket-new"></span>` : ""}
         ${moreMenuHtml([
           { label: "Im Schrank ansehen", href: `#/schrank/${d.rack_id}` },
           centralId ? { label: "Etikett drucken", action: "labels" } : null,
@@ -243,6 +243,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
   `;
   wireFolds();
   target.querySelector('[data-action="labels"]')?.addEventListener("click", () => openLabelsForDevices(customerId, [key]));
+  mountNewTicketButton(target.querySelector("#dev-ticket-new"), customerId, key, ticketHref, "btn btn-primary");
   loadLinkForm(customerId, d);
   loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.type)].filter(Boolean).join(" "));
 }
@@ -326,6 +327,16 @@ async function linkRackDevice(customerId, rackDeviceId, generalDeviceId) {
 }
 
 // --- Fan-out-Karten: Tickets / Überwachung --------------------------------------------------
+
+// „Ticket anlegen“ im Gerätekopf: erst deaktiviert (fail-closed), dann nach der Antwort von tickets
+// (canCreate) freigeschaltet oder mit Grund deaktiviert gelassen.
+async function mountNewTicketButton(el, customerId, key, href, cls) {
+  if (!el || !href) return;
+  el.innerHTML = window.deviceTickets.newTicketHtml(href, null, cls);
+  let data = null;
+  try { data = await api(`/api/customers/${customerId}/device-file/${encodeURIComponent(key)}/tickets`); } catch { data = null; }
+  el.innerHTML = window.deviceTickets.newTicketHtml(href, data, cls);
+}
 
 async function loadTicketsCard(customerId, key, targetId = "device-file-tickets") {
   const el = document.getElementById(targetId);

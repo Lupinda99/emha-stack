@@ -8706,12 +8706,13 @@ async function renderDeviceDetail(deviceId, keepTab) {
     { key: "ueberblick", label: "Überblick" },
     // Fernwartung (rmm-tools-ui.js): nur mit Agent, gleich neben dem Überblick. Richtlinie gibt es
     // auch ohne — sie sagt, was gälte, sobald einer installiert ist.
-    ...(data.agent ? [{ key: "werkzeuge", label: "Werkzeuge" }] : []),
+    // Ohne RMM-Recht (rmm.view bzw. mindestens ein Werkzeugrecht) gibt es den Reiter gar nicht.
+    ...(data.agent && rmmToolsAvailable() ? [{ key: "werkzeuge", label: "Werkzeuge" }] : []),
     { key: "inventar", label: "Inventar" },
     // Was früher nur die Geräteakte zeigte (Zugänge, Schrank, Tickets, Runbooks, Überwachung,
     // Wissen) — seit 2026-09-28 gibt es für ein Doku-Gerät nur noch diese eine Ansicht.
     { key: "doku", label: "Dokumentation" },
-    { key: "richtlinie", label: "Richtlinie" },
+    ...(can("rmm.view") ? [{ key: "richtlinie", label: "Richtlinie" }] : []),
     { key: "verlauf", label: "Verlauf" },
   ];
   if (!tabs.some((t) => t.key === deviceTab)) deviceTab = "ueberblick";
@@ -8738,7 +8739,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
         ${can("rmm.power.wake") && (device.mac_adresse || data.agent) ? `<button type="button" class="btn btn-ghost btn-sm" id="dev-wake-btn">Aufwecken</button>` : ""}
         ${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="dev-edit-btn">Bearbeiten</button>
           <button type="button" class="btn btn-ghost btn-sm" id="dev-location-btn">Standort zuweisen</button>` : ""}
-        ${ticketHref ? `<a class="btn btn-secondary btn-sm" href="${ticketHref}">Ticket anlegen</a>` : ""}
+        ${ticketHref ? `<span id="dev-ticket-new"></span>` : ""}
         ${moreMenuHtml([
           // Inventar 2 N2: ein Weg zum Etikett (openLabelsForDevices), wie Zeilenmenü und Sammelaktion.
           centralId ? { label: "Etikett drucken", action: "labels" } : null,
@@ -8791,23 +8792,32 @@ async function renderDeviceDetail(deviceId, keepTab) {
   // Wake-on-LAN über einen Agenten am Standort (rmm-software-ui.js)
   wireDeviceWake(document.getElementById("dev-wake-btn"), device, data.agent);
   // Schnellaktionen: Werkzeuge öffnen den Reiter Werkzeuge beim passenden Werkzeug.
-  mountDeviceQuickActions(document.getElementById("dev-quick"), data.agent, (toolKey) => {
-    rmmToolKey = toolKey;
-    deviceTab = "werkzeuge";
-    renderDeviceDetail(deviceId, true).then(() => document.getElementById(`rmmtool-${toolKey}`)?.focus());
-  });
-  mountDeviceSnmp(document.getElementById("dev-snmp"), device);
-  // Datensicherung (rmm-backup-ui.js, Welle 2): nur sichtbar, wenn am Gerät etwas gefunden wurde.
-  mountDeviceBackup(document.getElementById("dev-backup"), device);
-  // Virenschutz (rmm-av-ui.js, Welle 4): Produkt, Echtzeitschutz, Signaturen, Bedrohungen.
-  mountDeviceAv(document.getElementById("dev-av"), device);
-  mountDevicePolicy(document.getElementById("rmm-policy"), data);
+  // Alle RMM-Abrufe hängen am Recht rmm.view (die Routen verlangen es): ohne das Recht keine Hintergrundaufrufe,
+  // also auch keine 403 in Konsole und Netzwerk.
+  const rmmView = can("rmm.view");
+  if (rmmView) {
+    mountDeviceQuickActions(document.getElementById("dev-quick"), data.agent, (toolKey) => {
+      rmmToolKey = toolKey;
+      deviceTab = "werkzeuge";
+      renderDeviceDetail(deviceId, true).then(() => document.getElementById(`rmmtool-${toolKey}`)?.focus());
+    });
+    mountDeviceSnmp(document.getElementById("dev-snmp"), device);
+    // Datensicherung (rmm-backup-ui.js, Welle 2): nur sichtbar, wenn am Gerät etwas gefunden wurde.
+    mountDeviceBackup(document.getElementById("dev-backup"), device);
+    // Virenschutz (rmm-av-ui.js, Welle 4): Produkt, Echtzeitschutz, Signaturen, Bedrohungen.
+    mountDeviceAv(document.getElementById("dev-av"), device);
+    mountDevicePolicy(document.getElementById("rmm-policy"), data);
+  }
+  // Ticket anlegen: Recht kommt aus tickets (canCreate), bis zur Antwort deaktiviert.
+  mountNewTicketButton(document.getElementById("dev-ticket-new"), customerId, deviceKey, ticketHref, "btn btn-secondary btn-sm");
   wireMoreMenuActions(customerId, deviceKey, { host: ip, deviceName: device.name, centralId });
   // Wartungsmodus und Vorfall (rmm-worklist-ui.js / rmm-incident-ui.js) über allen Reitern,
   // Leistungsverlauf im Überblick — vorher nur in der Geräteakte.
-  mountDeviceMaintenance(document.getElementById("device-file-maint"), customerId, device.id, device.name);
-  mountDeviceIncident(document.getElementById("device-file-incident"), customerId, device.id, device.name);
-  if (data.agent) mountDevicePerformance(document.getElementById("device-file-perf"), device.id);
+  if (rmmView) {
+    mountDeviceMaintenance(document.getElementById("device-file-maint"), customerId, device.id, device.name);
+    mountDeviceIncident(document.getElementById("device-file-incident"), customerId, device.id, device.name);
+  }
+  if (data.agent && rmmView) mountDevicePerformance(document.getElementById("device-file-perf"), device.id);
   if (document.getElementById("dev-tickets")) loadTicketsCard(customerId, deviceKey, "dev-tickets");
   if (deviceTab === "doku") {
     wireFolds();
@@ -10278,8 +10288,11 @@ function agentActionsHtml(agent) {
     b.push(`<button type="button" class="btn btn-danger btn-sm agent-uninstall-btn" data-agent-id="${agent.id}"
               data-name="${escapeHtml(agent.hostname)}">Deinstallieren…</button>`);
   }
+  // Nur Lesen (kein einziger Aktionsknopf oben): dieselbe Ansicht, ehrlich beschriftet; Abbrechen-Knöpfe
+  // in der Liste erscheinen ohnehin nur mit dem Befehlsrecht (commandHistoryHtml).
+  const historyLabel = b.length === 0 ? "Befehle ansehen" : "Befehle";
   b.push(`<button type="button" class="btn btn-ghost btn-sm agent-history-btn" data-agent-id="${agent.id}"
-            aria-expanded="false">Befehle${agent.open_commands ? ` (${agent.open_commands} offen)` : ""}</button>`);
+            aria-expanded="false">${historyLabel}${agent.open_commands ? ` (${agent.open_commands} offen)` : ""}</button>`);
   return `<div class="agent-actions">${b.join("")}</div>`;
 }
 

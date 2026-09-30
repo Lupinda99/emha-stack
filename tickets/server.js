@@ -490,10 +490,12 @@ function createApp(options = {}) {
     if (!centralId || !deviceKey) return res.status(404).end();
     logConsoleCaller(req, "devices/tickets");
     const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
-    if (!customer) return res.json({ open: [], closed: [] });
+    if (!customer) return res.json({ open: [], closed: [], canCreate: await consoleHasPerm(req, "tickets.anlegen") });
     // Sichtbarkeit des Aufrufers (X-Console-Actor/-Groups): ohne „Alle Tickets sehen“ nur die eigenen
     // bzw. die der Rolle — dieselbe Regel wie die Ticketliste.
     const visible = await consoleVisibility(req);
+    // Darf der Aufrufer ein Ticket anlegen? doku blendet „Ticket anlegen“ danach ein oder deaktiviert es.
+    const canCreate = await consoleHasPerm(req, "tickets.anlegen");
     const rows = db
       .prepare(
         `SELECT id, number, title, status, updated_at, resolved_at, closed_at FROM tickets
@@ -513,7 +515,7 @@ function createApp(options = {}) {
       .sort((a, b) => (b.resolved_at || b.closed_at || b.updated_at) - (a.resolved_at || a.closed_at || a.updated_at))
       .slice(0, 10)
       .map(toItem);
-    res.json({ open, closed });
+    res.json({ open, closed, canCreate });
   });
 
   // --- Offboarding (doku, Paket rmm-p1-offboarding): offene Tickets eines Technikers -----------
