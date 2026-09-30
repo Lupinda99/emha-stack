@@ -20,10 +20,10 @@ function rackDeviceHitLink(customerId, rackDeviceId) {
   return `/kunden/${customerId}/geraete/r${rackDeviceId}`;
 }
 
-// Agent ohne Doku-Gerät: seine Geräteseite heißt a<id> (Ninja-Umbau 2026-09-30; die alte Form
-// agent-<id> leitet nav-map.js um).
+// Agent ohne Doku-Gerät: seine Geräteseite heißt agent-<id> (Routenschlüssel; die Kurzform a<id>
+// leitet nav-map.js dorthin um).
 function agentHitLink(customerId, agentId) {
-  return `/kunden/${customerId}/geraete/a${agentId}`;
+  return `/kunden/${customerId}/geraete/agent-${agentId}`;
 }
 
 module.exports = { recordHitLink, rackDeviceHitLink, agentHitLink };

@@ -34,7 +34,7 @@ test("ohne rmm.view: keine RMM-Reiter und -Unterpunkte (kein Knopf, kein Abruf)"
   assert.deepEqual(keys(P.tabsFor(c).find((t) => t.key === "einstellungen").subs), ["allgemein"]);
 });
 
-test("Agent ohne Doku-Gerät (a<id>): keine Alarme/Aktivitäten/Dokumentation, Einstellungen nur Agent", () => {
+test("Agent ohne Doku-Gerät (agent-<id>): keine Alarme/Aktivitäten/Dokumentation, Einstellungen nur Agent", () => {
   const c = { device: false, agent: true, rmm: true, software: true, hyperv: false, tools: ALL_TOOLS, alerts: 0 };
   assert.deepEqual(keys(P.tabsFor(c)), ["ueberblick", "details", "patching", "software", "werkzeuge", "einstellungen"]);
   assert.deepEqual(keys(P.tabsFor(c).find((t) => t.key === "einstellungen").subs), ["agent"]);
@@ -71,7 +71,7 @@ test("pageHref: Reiter und Unterpunkt im Pfad, Überblick ohne Zusatz", () => {
   assert.equal(P.pageHref(33, 513), "#/kunden/33/geraete/513");
   assert.equal(P.pageHref(33, 513, "ueberblick", "x"), "#/kunden/33/geraete/513");
   assert.equal(P.pageHref(33, 513, "details"), "#/kunden/33/geraete/513/details");
-  assert.equal(P.pageHref(33, "a12", "werkzeuge", "terminal"), "#/kunden/33/geraete/a12/werkzeuge/terminal");
+  assert.equal(P.pageHref(33, "agent-12", "werkzeuge", "terminal"), "#/kunden/33/geraete/agent-12/werkzeuge/terminal");
 });
 
 test("healthOf: Zeichen und Wort je Zustand, Befund aus dem Lagebild", () => {

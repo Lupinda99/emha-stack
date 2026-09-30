@@ -207,7 +207,8 @@ function dtCustomerRows() {
       const conn = a ? agentContact(a) : d ? deviceStatus(d, null) : { dot: "is-never", label: "" };
       return {
         key: r.key,
-        dev: r.deviceId != null ? String(r.deviceId) : r.agentId != null ? `a${r.agentId}` : `r${r.rackDeviceId}`,
+        // Routenschlüssel wie in der Adresse: Zahl, agent-<id>, r<id>.
+        dev: r.deviceId != null ? String(r.deviceId) : r.agentId != null ? `agent-${r.agentId}` : `r${r.rackDeviceId}`,
         deviceId: r.deviceId, agentId: r.agentId, rackDeviceId: r.rackDeviceId != null ? r.rackDeviceId : null,
         customerId: cid, customerName: s.customer.name, name: r.name,
         kind: P.kindOf(r.type, (fleet && fleet.os) || (d && d.os) || (a && a.os)),
@@ -391,7 +392,7 @@ function dtHintsHtml() {
   const pending = window.dokuDeviceListMerge.pendingAgentsFor(s.agents, s.segment);
   if (pending.length) {
     const mayApprove = can("rmm.agent.quarantine");
-    const link = (a) => `<a href="#/kunden/${cid}/geraete/${a.general_device_id ? a.general_device_id : `a${a.id}`}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>`;
+    const link = (a) => `<a href="#/kunden/${cid}/geraete/${a.general_device_id ? a.general_device_id : `agent-${a.id}`}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>`;
     const one = pending.length === 1 ? pending[0] : null;
     parts.push(dtHintHtml({
       tone: "warn",

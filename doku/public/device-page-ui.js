@@ -1,7 +1,8 @@
 // device-page-ui.js — eigene Geräteseite (Ninja-Umbau Welle 1, Paket B, 2026-09-30).
 //
 // #/kunden/:id/geraete/:dev[/:reiter[/:unter]] — volle Breite statt „Liste links, Gerät rechts".
-// :dev = Zahl (Doku-Gerät) oder a<id> (Agent ohne Doku-Gerät); r<id> (Schrankgerät ohne Doku-
+// :dev = Zahl (Doku-Gerät) oder agent-<id> (Agent ohne Doku-Gerät; die Kurzform a<id> leitet
+// nav-map.js um); r<id> (Schrankgerät ohne Doku-
 // Datensatz) bleibt im Kundenrahmen (renderRackDevicePage unten). Aufbau wie im abgenommenen
 // Entwurf: Kopf (.view-header.page-head) mit Pfad, Name mit Zustandsstreifen, Stern, Schnell-
 // symbolen, Statuszeile, „Ticket anlegen" und „Aktionen"; darunter neun Reiter, deren Inhalt die
@@ -213,7 +214,8 @@ async function renderDevicePage(customerId, dev, tabKey, subKey) {
     && document.getElementById("dp-body");
   if (!reuse) {
     view.innerHTML = loadingHtml("Lädt Gerät...");
-    const ctx = /^a\d+$/.test(dev) ? await dpLoadAgent(customerId, dev.slice(1)) : await dpLoadDevice(customerId, dev);
+    const agentKey = /^agent-(\d+)$/.exec(String(dev));
+    const ctx = agentKey ? await dpLoadAgent(customerId, agentKey[1]) : await dpLoadDevice(customerId, dev);
     if (!ctx) return;   // umgeleitet oder Leerzustand gezeichnet
     ctx.key = key;
     dpCurrent = ctx;
@@ -306,7 +308,7 @@ async function dpLoadAgent(customerId, agentId) {
   if (agent.general_device_id) { window.location.replace(`#/kunden/${customerId}/geraete/${agent.general_device_id}`); return null; }
   const quick = await api(`/api/agents/${agent.id}/quick-actions`).catch(() => null);
   return {
-    kind: "agent", customerId: String(customerId), dev: `a${agent.id}`, customer, data: null, device: null, agent, agents: [agent],
+    kind: "agent", customerId: String(customerId), dev: `agent-${agent.id}`, customer, data: null, device: null, agent, agents: [agent],
     devices: devicesRes.items || [], fleet: null, quick: quick ? quick.items || [] : null, incident: null, maint: [], rmm: true,
     loadedAt: Date.now(), stale: false,
   };

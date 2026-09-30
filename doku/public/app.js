@@ -1001,8 +1001,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderRackDevicePage(parts[1], parts[3].slice(1))));
   // Geräteseite (device-page-ui.js): eigene Seite in voller Breite, Reiter und Unterpunkt im Pfad
   // (#/kunden/:id/geraete/:dev/:reiter/:unter). Die Geräte-ID steckt im Pfad, damit ein Gerät
-  // verlinkbar bleibt — „schau dir mal DC01 an" ist der häufigste Grund, sie zu öffnen. Alte
-  // ?tab=-Links und agent-<id> leitet nav-map.js vorher um.
+  // verlinkbar bleibt — „schau dir mal DC01 an" ist der häufigste Grund, sie zu öffnen. :dev ist
+  // eine Zahl oder agent-<id>; alte ?tab=-Links und die Kurzform a<id> leitet nav-map.js vorher um.
   if (parts[0] === "kunden" && /^\d+$/.test(parts[1] || "") && parts[2] === "geraete" && parts.length >= 4 && parts.length <= 6)
     return dispatchRoute(renderDevicePage(parts[1], parts[3], parts[4] || "", parts[5] || ""));
   // `/geraete-alle`, `/netzwerkplan`, `/verbindungen`, `/vlans`, `/schraenke`, `/dokumente` und

@@ -58,7 +58,8 @@
     richtlinie: ["einstellungen", "richtlinie"],
     verlauf: ["aktivitaeten", ""],
   };
-  // Geräteschlüssel: Zahl = Doku-Gerät, a<id> = Agent ohne Gerät (früher agent-<id>), r<id> = Schrankgerät.
+  // Geräteschlüssel wie in der Route: Zahl = Doku-Gerät, agent-<id> = Agent ohne Gerät, r<id> =
+  // Schrankgerät. a<id> (Kurzform, z. B. in Favoriten/Verlauf) ist nur ein Alias für agent-<id>.
   function deviceTarget(kunde, dev, q) {
     const p = new URLSearchParams(q || "");
     const [reiter, unter] = LEGACY_DEVICE_TABS[p.get("tab")] || ["", ""];
@@ -66,8 +67,11 @@
     return withQuery(`/kunden/${kunde}/geraete/${dev}${reiter ? `/${reiter}` : ""}${unter ? `/${unter}` : ""}`, p.toString());
   }
   const RULES = [
-    [/^kunden\/(\d+)\/geraete\/agent-(\d+)$/, (m, q) => deviceTarget(m[1], `a${m[2]}`, q)],
-    [/^kunden\/(\d+)\/geraete\/(\d+|a\d+)$/, (m, q) => (new URLSearchParams(q || "").has("tab") ? deviceTarget(m[1], m[2], q) : null)],
+    // Alias a<id> → agent-<id>, auch mit Reiter/Unterpunkt dahinter.
+    [/^kunden\/(\d+)\/geraete\/a(\d+)((?:\/[a-z-]+){0,2})$/, (m, q) => (m[3]
+      ? withQuery(`/kunden/${m[1]}/geraete/agent-${m[2]}${m[3]}`, q)
+      : deviceTarget(m[1], `agent-${m[2]}`, q))],
+    [/^kunden\/(\d+)\/geraete\/(\d+|agent-\d+)$/, (m, q) => (new URLSearchParams(q || "").has("tab") ? deviceTarget(m[1], m[2], q) : null)],
     // Welle 2: „Agent installieren" lebt in Kunde › RMM-Einstellungen (Karte Installation); die
     // alte Dashboard-Adresse ?agent=1 springt dorthin. Ohne agent=1 bleibt #/kunden/:id unberührt.
     [/^kunden\/(\d+)$/, (m, q) => {
