@@ -30,6 +30,7 @@ const RULES = [
   [/^POST$/, /^\/api\/customers\/\d+\/form-token$/, "kunden.verwalten"],
   [/^DELETE$/, /^\/api\/contracts\/\d+$/, "vertraege.loeschen"],
   [/^(POST|PUT)$/, /^\/api\/contracts(\/\d+)?$/, "vertraege.verwalten"],
+  [/^POST$/, /^\/api\/contracts\/\d+\/unit-count$/, "vertraege.verwalten"],
   [WRITE, /^\/api\/recurring(\/|$)/, "wartungsplaene.verwalten"],
   [WRITE, /^\/api\/automations(\/|$)/, "automatisierungen.verwalten"],
   // Monatsbericht fürs Kundenportal freigeben/zurücknehmen (Tiefe-Runde portal-inhalte): gibt ein
@@ -84,6 +85,8 @@ const PRICE_KEYS = new Set([
   // Vertragsmodell in Cent und Abrechnungsläufe (Tiefe-Audit A3, Pakete 1 und 3).
   "hourlyRateCents", "periodFeeCents", "overageRateCents", "rateCents", "amountCents", "amountInRangeCents", "amountInMonthCents",
   "netCents", "feeCents", "overageCents", "timeCents", "fees", "overage",
+  // Pauschalen je Gerät/Benutzer (Welle 3): Vertragskonfiguration mit Preisen und Summe im Monat.
+  "unitPricing", "unitCents",
 ]);
 function stripPrices(value) {
   if (Array.isArray(value)) return value.map(stripPrices);

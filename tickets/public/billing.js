@@ -12,7 +12,7 @@ const RUN_STATUS = {
   uebertragen: { badge: "badge-ok", sign: "✓", word: "übertragen" },
   storniert: { badge: "badge-danger", sign: "✕", word: "storniert" },
 };
-const ITEM_KIND_LABELS = { zeit: "Tätigkeit", material: "Material", pauschale: "Pauschale", mehrstunden: "Mehrstunden" };
+const ITEM_KIND_LABELS = { zeit: "Tätigkeit", material: "Material", pauschale: "Pauschale", mehrstunden: "Mehrstunden", geraete: "Geräte-Pauschale", benutzer: "Benutzer-Pauschale" };
 
 function runStatusBadge(status) {
   const s = RUN_STATUS[status] || { badge: "", sign: "–", word: status };
@@ -65,6 +65,7 @@ function billingPreviewHtml(p) {
       <thead><tr><th scope="col">Datum</th><th scope="col">Art</th><th scope="col">Leistung</th><th scope="col" class="num">Menge</th><th scope="col" class="num">Betrag</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
       <p><strong>Summe netto: ${billingEuro(p.totals.netCents)}</strong></p>` : `<div class="empty-state"><h3>Nichts abzurechnen</h3><p>In diesem Zeitraum gibt es keine offenen Positionen.</p></div>`}
+    ${p.items.some((it) => it.kind === "geraete" || it.kind === "benutzer") ? `<p class="muted">Geräte-/Benutzerpauschalen: die Zählliste mit allen Gerätenamen gibt es am Entwurf (Knopf „Zählliste“) und bei jedem Vertrag unter „Zählung ansehen“.</p>` : ""}
     ${p.warnings && p.warnings.length ? `<h3>Hinweise</h3>${warningListHtml(p.warnings)}` : ""}
     ${p.existingDraftId ? `<p class="callout callout-warn" role="status">! Für diesen Zeitraum gibt es schon einen Entwurf. „Entwurf aktualisieren“ rechnet ihn neu.</p>` : ""}
     <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Schließen</button>${p.existingDraftId ? `<a class="btn btn-secondary" id="bl-prev-open" href="#/abrechnung/${p.existingDraftId}">Entwurf öffnen</a>` : ""}<button type="button" class="btn btn-primary" id="bl-prev-create">${p.existingDraftId ? "Entwurf aktualisieren" : "Entwurf anlegen"}</button></div>`;
@@ -100,6 +101,7 @@ async function renderBillingPage(query) {
     crumb: `<a href="#/tickets">Service Desk</a> / Abrechnung`, title: "Abrechnung",
     after: `<span class="muted">Monatsabschluss: Entwurf je Kunde prüfen, festschreiben, exportieren. Festgeschriebene Zeiten und Materialien sind danach gesperrt; ein Storno mit Grund gibt sie wieder frei.</span>`,
     primary: { id: "hdr-billing-all", label: "Entwürfe für alle erstellen" },
+    secondary: { id: "hdr-unit-classes", label: "Geräteklassen" },
   });
   const data = await api(`/api/billing/overview?month=${encodeURIComponent(billingMonth)}`);
   const openNet = data.customers.reduce((s, c) => s + c.open.netCents, 0);
@@ -118,12 +120,12 @@ async function renderBillingPage(query) {
     <section class="card">
       <h2>Kunden mit offenen Positionen</h2>
       ${data.customers.length ? `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Kunden mit offenen Positionen</caption>
-        <thead><tr><th scope="col">Kunde</th><th scope="col" class="num">Zeit</th><th scope="col" class="num">Material</th><th scope="col" class="num">Pauschale</th><th scope="col" class="num">Mehrstunden</th><th scope="col" class="num">Betrag netto</th><th scope="col">Hinweise</th><th scope="col">Lauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <thead><tr><th scope="col">Kunde</th><th scope="col" class="num">Zeit</th><th scope="col" class="num">Material</th><th scope="col" class="num">Pauschalen</th><th scope="col" class="num">Mehrstunden</th><th scope="col" class="num">Betrag netto</th><th scope="col">Hinweise</th><th scope="col">Lauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${data.customers.map((c) => `<tr data-row-menu="">
           <td data-label="Kunde"><button type="button" class="row-link" data-bl-open="${c.customerId}">${escapeHtml(c.customer.name)}</button></td>
           <td data-label="Zeit" class="num">${c.open.minutes ? escapeHtml(fmtHours(c.open.minutes)) : "—"}<br><span class="muted">${billingEuro(c.open.timeCents)}</span></td>
           <td data-label="Material" class="num">${c.open.materials ? billingEuro(c.open.materialCents) : "—"}</td>
-          <td data-label="Pauschale" class="num">${c.open.feeCents ? billingEuro(c.open.feeCents) : "—"}</td>
+          <td data-label="Pauschalen" class="num">${(c.open.feeCents || 0) + (c.open.unitCents || 0) ? billingEuro((c.open.feeCents || 0) + (c.open.unitCents || 0)) : "—"}</td>
           <td data-label="Mehrstunden" class="num">${c.open.overageCents ? billingEuro(c.open.overageCents) : "—"}</td>
           <td data-label="Betrag netto" class="num"><strong>${billingEuro(c.open.netCents)}</strong></td>
           <td data-label="Hinweise">${warningBadges(c.warnings)}</td>
@@ -152,6 +154,7 @@ async function renderBillingPage(query) {
   // Ein Klick auf den Kunden zeigt nur die Vorschau; einen Entwurf legt erst „Entwurf anlegen“ an.
   view.querySelectorAll("[data-bl-open]").forEach((b) => b.addEventListener("click", () => openBillingPreview(Number(b.dataset.blOpen))));
   view.querySelectorAll("[data-bl-discard]").forEach((b) => b.addEventListener("click", () => discardBillingDraft(Number(b.dataset.blDiscard), () => render())));
+  document.getElementById("hdr-unit-classes").addEventListener("click", () => openUnitClassesDialog());
   document.getElementById("hdr-billing-all").addEventListener("click", async () => {
     const ok = await stackDialog.confirm(`Für alle Kunden mit offenen Positionen im ${fmtDay(data.from).slice(3)} einen Entwurf erstellen? Entwürfe markieren noch nichts.`, { title: "Entwürfe erstellen", confirmLabel: "Entwürfe erstellen" });
     if (!ok) return;
@@ -242,6 +245,7 @@ async function renderBillingRun(id) {
     </section>
     <section class="card">
       <h2>Positionen</h2>
+      ${run.items.some((it) => it.kind === "geraete" || it.kind === "benutzer") ? `<p class="cluster"><span class="muted">Geräte-/Benutzerpauschalen aus der Zählung zum Stichtag.</span> <a class="btn btn-ghost btn-sm" href="/api/billing/runs/${run.id}/zaehlliste" download>Zählliste (CSV)</a></p>` : ""}
       ${run.items.length ? `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Positionen</caption>
         <thead><tr><th scope="col" class="num">Pos.</th><th scope="col">Datum</th><th scope="col">Art</th><th scope="col">Leistung</th><th scope="col" class="num">Menge</th><th scope="col" class="num">Einzelpreis</th><th scope="col" class="num">Betrag</th></tr></thead>
         <tbody>${run.items.map((it) => `<tr>

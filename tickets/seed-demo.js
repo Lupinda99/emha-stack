@@ -16,6 +16,7 @@ const { computeDueDates } = require("./lib/sla");
 const { todayIso, addDays } = require("./lib/contracts");
 const recurring = require("./lib/recurring");
 const billing = require("./lib/billing");
+const unitPricing = require("./lib/unit-pricing");
 const { zonedDayStart } = require("./lib/appointments");
 
 const HELP = `Demo-Seed für tickets
@@ -538,6 +539,13 @@ function run({ dryRun = false, contacts = null } = {}) {
     }
   }
 
+  // Pauschalen je Gerät/Benutzer (Welle 3) — NACH dem Demo-Lauf oben, damit dessen Entwurf (ohne
+  // Zählung) festschreibbar bleibt. Musterbau bekommt Preise je Server/Arbeitsplatz/Netzwerkgerät/
+  // Benutzer und eine als Demo markierte Zählung für den laufenden Monat (und den Vormonat, falls
+  // der Vertrag dort schon lief). Demo-Zählungen werden nie festgeschrieben (lib/unit-pricing.js),
+  // die Vorschau zeigt die Beträge.
+  seedUnitPricing(db, contractsByCustomer.get(DEMO_BILLING_CUSTOMER), today, now, dryRun, summary);
+
   // Material und Termine der Musterbau-Demo-Tickets: nur Tickets mit exakt der Demo-Beschreibung.
   summary.materialsCreated = 0;
   summary.appointmentsCreated = 0;
@@ -644,6 +652,60 @@ function linkDemoContacts(db, contacts, dryRun, summary) {
     if (matches.length !== 1) continue;
     summary.contactLinksSet++;
     if (!dryRun) db.prepare("UPDATE phone_calls SET contact_central_id = ? WHERE id = ? AND contact_central_id IS NULL").run(String(matches[0].id), p.id);
+  }
+}
+
+const DEMO_UNIT_PRICING = {
+  countDay: "monatsletzter", basis: "agenten_doku", userSource: "doku", manualUsers: null,
+  lines: {
+    server: { priceCents: 4900, minQty: 1, tiers: [], article: "MSP-SERVER" },
+    arbeitsplatz: { priceCents: 1900, minQty: 10, tiers: [{ from: 25, priceCents: 1700 }], article: "MSP-ARBEITSPLATZ" },
+    netzwerk: { priceCents: 900, minQty: 0, tiers: [], article: "MSP-NETZWERK" },
+    benutzer: { priceCents: 450, minQty: 0, tiers: [], article: "MSP-BENUTZER" },
+  },
+};
+function demoUnitList() {
+  const list = [
+    { name: "MB-DC01", cls: "server", source: "agent", kind: "domain-controller · Windows Server 2022" },
+    { name: "MB-FILE01", cls: "server", source: "agent", kind: "windows-server · Windows Server 2022" },
+    { name: "FW-Sophos", cls: "netzwerk", source: "doku", kind: "Firewall" },
+    { name: "SW-Core", cls: "netzwerk", source: "doku", kind: "Switch" },
+    { name: "AP-Buero", cls: "netzwerk", source: "doku", kind: "Access Point" },
+    { name: "DR-Buero", cls: "sonstige", source: "doku", kind: "Drucker" },
+  ];
+  for (let i = 1; i <= 14; i += 1) list.push({ name: `MB-PC${String(i).padStart(2, "0")}`, cls: "arbeitsplatz", source: "agent", kind: "windows-workstation · Windows 11 Pro" });
+  for (let i = 1; i <= 2; i += 1) list.push({ name: `MB-NB${String(i).padStart(2, "0")}`, cls: "arbeitsplatz", source: "agent", kind: "windows-notebook · Windows 11 Pro" });
+  const order = ["server", "arbeitsplatz", "netzwerk", "sonstige"];
+  return list.sort((a, b) => order.indexOf(a.cls) - order.indexOf(b.cls) || a.name.localeCompare(b.name, "de"));
+}
+
+function seedUnitPricing(db, link, today, now, dryRun, summary) {
+  summary.unitPricingSet = 0;
+  summary.unitCountsCreated = 0;
+  if (!link || !link.contract) return;
+  let contract = db.prepare("SELECT * FROM contracts WHERE id = ?").get(link.contract.id);
+  if (!contract) return;
+  if (!contract.unit_pricing) {
+    summary.unitPricingSet++;
+    if (dryRun) contract = { ...contract, unit_pricing: JSON.stringify(DEMO_UNIT_PRICING) };
+    else {
+      db.prepare("UPDATE contracts SET unit_pricing = ? WHERE id = ? AND unit_pricing IS NULL").run(JSON.stringify(DEMO_UNIT_PRICING), contract.id);
+      contract = db.prepare("SELECT * FROM contracts WHERE id = ?").get(contract.id);
+    }
+  }
+  const cfg = unitPricing.configOf(contract);
+  if (!cfg) return;
+  const list = demoUnitList();
+  const classes = { server: 0, arbeitsplatz: 0, netzwerk: 0, sonstige: 0 };
+  for (const d of list) classes[d.cls] += 1;
+  const count = { classes, users: { documented: 18, m365Licensed: 17 }, list };
+  const windows = unitPricing.unitWindows(contract, cfg, unitPricing.previousMonthStart(today), today);
+  for (const w of windows) {
+    if (unitPricing.openCount(db, contract.id, w.start)) continue;
+    if (db.prepare("SELECT 1 FROM device_counts WHERE contract_id = ? AND period_start = ?").get(contract.id, w.start)) continue;
+    summary.unitCountsCreated++;
+    if (dryRun) continue;
+    unitPricing.storeCount(db, { contract, window: w, count, provisional: today < w.countDay, demo: true, source: "demo", now, actor: "seed-demo" });
   }
 }
 
@@ -783,13 +845,14 @@ function printSummary(summary, dryRun) {
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
+  console.log(`  Pauschalen je Gerät/Benutzer ${verb}: ${summary.unitPricingSet || 0} Vertrag · ${summary.unitCountsCreated || 0} Demo-Zählung(en) (${DEMO_BILLING_CUSTOMER})`);
   console.log(`  Material-Positionen ${verb}: ${summary.materialsCreated || 0} · Termine ${verb}: ${summary.appointmentsCreated || 0} (Demo-Tickets der ${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  E-Mail-Eingang ${verb}: ${summary.mailboxesCreated || 0} Demo-Postfächer (inaktiv, example.invalid) · ${summary.mailRulesCreated || 0} Routing-Regeln (aus)`);
   console.log(`  3CX ${verb}: ${summary.threecxSystemsCreated || 0} Demo-Anlage (ohne gültigen Schlüssel) · ${summary.callsCreated || 0} Anrufe`);
   console.log(`  KI-Vorschläge (Beispiel, ohne API-Aufruf) ${verb}: ${summary.aiSuggestionsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

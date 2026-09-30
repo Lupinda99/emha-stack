@@ -46,7 +46,7 @@ const CSV_COLUMNS = {
   vertrag: "Vertrag",
 };
 const DEFAULT_CSV_COLUMNS = ["laufnummer", "kunde", "kundennummer", "position", "datum", "ticket", "text", "menge", "einheit", "einzelpreis", "betrag", "steuersatz"];
-const KIND_WORDS = { zeit: "Tätigkeit", material: "Material", pauschale: "Pauschale", mehrstunden: "Mehrstunden" };
+const KIND_WORDS = { zeit: "Tätigkeit", material: "Material", pauschale: "Pauschale", mehrstunden: "Mehrstunden", geraete: "Geräte-Pauschale", benutzer: "Benutzer-Pauschale" };
 const PLACEHOLDERS = ["text", "ticket", "titel", "datum", "mitarbeiter", "zeitart", "beschreibung", "vertrag"];
 // Steuerfälle mit eigenem Erlöskonto (Schlüssel in revenueAccounts neben den Basispunkten).
 const SPECIAL_ACCOUNTS = ["eu_reverse_charge", "drittland"];

@@ -3897,7 +3897,7 @@ async function renderContracts() {
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge</caption>
         <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col">Periode</th><th scope="col">Kontingent (laufende Periode)</th><th scope="col">Ablauf</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${list.map((c) => `<tr data-row-menu="">
-          <td><button type="button" class="row-link contract-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${contractMoneyHint(c)}</td>
+          <td><button type="button" class="row-link contract-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${contractMoneyHint(c)}${unitOverviewHintHtml(c)}</td>
           <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}${c.defaultActivityType ? `<br><span class="muted text-xs">Vorgabe ${activityPillHtml(c.defaultActivityType, { withWord: false })}</span>` : ""}</td>
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted text-xs">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
@@ -3908,6 +3908,7 @@ async function renderContracts() {
       </table></div>
     </section>`).join("");
   body.querySelectorAll(".contract-edit-btn").forEach((b) => b.addEventListener("click", () => openContractDialog(data.contracts.find((c) => c.id === Number(b.dataset.id)))));
+  body.querySelectorAll("[data-unit-count]").forEach((b) => b.addEventListener("click", () => openUnitCountDialog(Number(b.dataset.unitCount), () => { if (activeTab === "contracts") render(); })));
   body.querySelectorAll(".contract-delete-btn").forEach((b) => b.addEventListener("click", async () => {
     if (!(await confirmDialog("Vertrag wirklich löschen? Tickets und Zeiteinträge verlieren die Vertragszuordnung."))) return;
     try {
@@ -3967,7 +3968,8 @@ async function openContractDialog(existing) {
         </div>
         ${field(`<label for="co-article">Artikel im Buchhaltungssystem</label>`, `<input id="co-article" maxlength="60" value="${escapeHtml(c.billingArticle || "")}" placeholder="optional, z. B. WARTUNG-10">`)}
         <label class="switch-line"><input type="checkbox" role="switch" id="co-carry" ${c.quotaCarryover ? "checked" : ""}> <span>Kontingent-Übertrag: ungenutzte Stunden gehen eine Periode weiter</span></label>
-      </fieldset>` : ""}
+      </fieldset>
+      ${unitPricingFieldsetHtml(c)}` : ""}
       ${field(`<label for="co-type">Vorgabe-Zeitart für Tätigkeiten</label>`, `<select id="co-type"><option value="">— keine —</option>${activityOptionsHtml(c.defaultActivityType || "")}</select>`, `<span class="hint">Zum Beispiel MSP Level 2 bei einem MSP-Vertrag. Ohne Vorgabe gilt die zuletzt benutzte Zeitart, sonst AZ0.</span>`)}
       <fieldset class="field-group"><legend>Reaktionszeit in Stunden (leer = Standard 1 / 4 / 8 / 24)</legend>${slaInputs("co-resp", c.slaResponseHours)}</fieldset>
       <fieldset class="field-group"><legend>Lösungszeit in Stunden (leer = Standard 8 / 24 / 72 / 168)</legend>${slaInputs("co-res", c.slaResolveHours)}</fieldset>
@@ -4032,13 +4034,20 @@ async function openContractDialog(existing) {
       body.taxRateBp = Number(overlay.querySelector("#co-tax").value);
       body.billingArticle = overlay.querySelector("#co-article").value;
       body.quotaCarryover = overlay.querySelector("#co-carry").checked;
+      const unit = readUnitPricing(overlay, final);
+      if (unit.error) {
+        if (final) return { error: unit.error, focus: unit.focus };
+      } else {
+        body.unitPricing = unit.value;
+      }
     }
     return { body };
   };
   // Bestehender Vertrag: Bezeichnung, Ablaufdatum, Vorgabe-Zeitart und Notizen speichern sich selbst.
   // Alles, was Abrechnung, Kontingent, Fristen oder Aktivität berührt, erst mit „Fertig".
   if (existing) {
-    const HOLD = "#co-kind, #co-hours, #co-period, #co-start, #co-rate, #co-fee, #co-overage, #co-tax, #co-article, #co-carry, [id^=\"co-resp-\"], [id^=\"co-res-\"], #co-sla-pause, #co-cal, [id^=\"co-247-\"], #co-active";
+    // Pauschalen je Gerät/Benutzer ([id^="co-up-"]) sind Abrechnungsfelder: ebenfalls erst mit „Fertig".
+    const HOLD = "#co-kind, #co-hours, #co-period, #co-start, #co-rate, #co-fee, #co-overage, #co-tax, #co-article, #co-carry, [id^=\"co-up-\"], [id^=\"co-resp-\"], #co-sla-pause, #co-cal, [id^=\"co-247-\"], #co-active";
     const form = overlay.querySelector("#contract-form");
     // Zurückgehaltene Werte kommen aus dem geladenen Vertrag, nicht aus dem Formular (das schon
     // getippt sein kann, oder dessen Lesen scheitert): Zwischenstände schicken immer den gespeicherten Stand.
@@ -4052,6 +4061,7 @@ async function openContractDialog(existing) {
       Object.assign(stored, {
         hourlyRateCents: c.hourlyRateCents ?? null, periodFeeCents: c.periodFeeCents ?? null, overageRateCents: c.overageRateCents ?? null,
         taxRateBp: c.taxRateBp ?? 1900, billingArticle: c.billingArticle || "", quotaCarryover: !!c.quotaCarryover,
+        unitPricing: c.unitPricing || null,
       });
     }
     const held = deferredValues(null, Object.keys(stored), stored);

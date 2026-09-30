@@ -2,7 +2,7 @@
 titel: Zeiten und Abrechnung
 teil: ablaeufe
 reihenfolge: 8
-kurz: Zeit richtig erfassen, Verträge mit Pauschale und Mehrstunden, SLA-Pause, Abrechnungslauf zum Monatsende, Export nach DATEV, CSV, lexoffice und sevDesk.
+kurz: Zeit richtig erfassen, Verträge mit Pauschale, Mehrstunden und Preis je Gerät/Benutzer, SLA-Pause, Abrechnungslauf zum Monatsende, Export nach DATEV, CSV, lexoffice und sevDesk.
 ---
 
 Abgerechnet wird, was im [Service Desk](app:tickets) als Zeit und Material an Tickets steht, dazu
@@ -57,6 +57,46 @@ Zustand verlässt, auch durch eine Antwort des Kunden, verschieben sich die offe
 Wartezeit. Beides steht im Verlauf. Eine schon überschrittene Frist bleibt überschritten.
 Rechnet der Vertrag in **Geschäftszeit**, zählt auch die Wartezeit nur in Geschäftszeit: eine Pause
 über das Wochenende verschiebt die Frist nur um die Stunden, die in die Geschäftszeit fielen.
+
+## Pauschalen je Gerät und je Benutzer
+
+Wie bei NinjaOne oder Datto kann ein Vertrag einen **Monatspreis je verwaltetem Gerät** und
+**je Benutzer** tragen. Im Vertragsdialog, Abschnitt **„Pauschalen je Gerät/Benutzer“**, stehen
+fünf Zeilen: Server, Arbeitsplatz, Netzwerkgerät, sonstiges Gerät und Benutzer. Je Zeile:
+
+- **Preis je Monat**: leer heißt, diese Klasse wird nicht berechnet.
+- **Mindestmenge**: berechnet wird mindestens diese Zahl, auch wenn weniger gezählt sind
+  (Position „… (gezählt 7, Mindestmenge 10)“).
+- **Staffel** (optional), zum Beispiel `ab 25: 17,00; ab 50: 15,00`. Der Preis der höchsten
+  erreichten Stufe gilt für alle Einheiten.
+- **Artikel** für das Buchhaltungssystem; leer heißt, es gilt der Artikel des Vertrags.
+
+Darüber wählst du den **Stichtag** der Zählung (Monatsletzter, Monatserster oder der 15.), die
+**Zählbasis** (nur aktive, freigegebene RMM-Agenten, oder zusätzlich die dokumentierten Geräte ohne
+Agent, zum Beispiel Switch und Firewall) und woher die **Benutzerzahl** kommt: Benutzer in der
+IT-Doku, M365 lizenzierte Benutzer oder eine feste Zahl. Wie die anderen Beträge speichert sich
+dieser Abschnitt erst mit **„Fertig“**. Die Beträge siehst und änderst du nur mit dem Recht
+„Stundensätze und Materialpreise sehen“.
+
+**Gezählt** wird in der [IT-Doku](app:doku), einmal je Monat. Vor dem Stichtag ist die Zählung
+**vorläufig** und frischt sich täglich auf; ab dem Stichtag wird sie einmal genommen und bleibt
+stehen. In der Vertragsliste steht die aktuelle Zählung mit dem voraussichtlichen Monatsbetrag,
+**„Zählung ansehen“** zeigt die Zählliste mit allen Gerätenamen, **„Jetzt zählen“** holt den Stand
+neu, solange der Monat nicht festgeschrieben ist. Auch die Kundenakte im Kundenstamm zeigt die
+Zählung und, mit Preisrecht, den Monatsbetrag.
+
+Welche Gerätetypen als Server, Netzwerkgerät oder Arbeitsplatz zählen, legst du unter
+**Abrechnung → Geräteklassen** fest (Suchbegriffe, kommagetrennt). Ein RMM-Agent ohne Treffer zählt
+als Arbeitsplatz, ein dokumentiertes Gerät ohne Treffer als sonstiges Gerät. Eine Änderung gilt ab
+der nächsten Zählung.
+
+Im **Abrechnungslauf** erscheinen die Pauschalen als Positionen wie „Geräte-Pauschale Server
+09/2026“ mit Menge 5 und Einzelpreis 49,00 €. Festschreiben geht erst, wenn der Stichtag erreicht
+ist. Mit dem Festschreiben hängt die Zählung am Lauf und lässt sich nicht mehr ändern; der Knopf
+**„Zählliste (CSV)“** in der Laufakte liefert sie als Anlage. Nach einem Storno übernimmt der
+nächste Entwurf die Zählung des stornierten Laufs, statt neu zu zählen. Ein Monat wird je Klasse
+nie doppelt berechnet. Demo-Kunden zeigen die Pauschalen nur in der Vorschau, festgeschrieben
+werden sie nie.
 
 # Zum Monatsende: der Abrechnungslauf
 

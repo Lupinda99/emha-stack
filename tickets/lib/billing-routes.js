@@ -12,6 +12,9 @@
 //   POST   /api/billing/runs/:id/cancel             { reason } → stornieren
 //   DELETE /api/billing/runs/:id                    nur Entwurf
 //   GET    /api/billing/runs/:id/export?format=pdf  Beleg aus dem Snapshot
+//   GET    /api/billing/runs/:id/zaehlliste         Zählliste der Geräte-/Benutzerpauschalen (CSV)
+//   GET    /api/billing/unit-classes                Zuordnung Gerätetyp → Klasse (Begriffe)
+//   PUT    /api/billing/unit-classes                { server: [...], netzwerk: [...], arbeitsplatz: [...] }
 "use strict";
 const B = require("./billing");
 const CT = require("./contracts");
@@ -19,6 +22,7 @@ const VIS = require("./visibility");
 const billingPdf = require("./billing-pdf");
 const F = require("./billing-formats");
 const PRICING = require("./pricing");
+const UP = require("./unit-pricing");
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -35,12 +39,22 @@ function previousMonthKey(now = Date.now()) {
   return `${y}-${String(m).padStart(2, "0")}`;
 }
 
-function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer, brandName, branding, drawLogos, templates = null, onFinalized = null, centralBilling = null }) {
+function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer, brandName, branding, drawLogos, templates = null, onFinalized = null, centralBilling = null, ensureUnitCounts = null }) {
   const fail = (res, err) => {
     if (err instanceof B.BillingError) return res.status(err.status).json({ error: err.message, ...err.extra });
     throw err;
   };
   const getRun = (id) => db.prepare("SELECT * FROM billing_runs WHERE id = ?").get(Number(id) || 0);
+  // Gerätezählungen (Pauschalen je Gerät/Benutzer) vor dem Rechnen sicherstellen. Ein Fehler hier
+  // bricht nichts ab: fehlt die Zählung, meldet der Entwurf das als offenen Punkt.
+  const ensureCounts = async (customerId, from, to, actor) => {
+    if (!ensureUnitCounts) return;
+    try {
+      await ensureUnitCounts(customerId, from, to, actor);
+    } catch (err) {
+      console.error("tickets: Gerätezählung fehlgeschlagen:", err && err.message);
+    }
+  };
 
   app.get("/api/billing/overview", (req, res) => {
     const month = req.query.month ? String(req.query.month) : previousMonthKey();
@@ -61,6 +75,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
           minutes: draft.totals.minutesBilled,
           materials: draft.items.filter((i) => i.kind === "material").length,
           timeCents: sum("zeit"), materialCents: sum("material"), feeCents: sum("pauschale"), overageCents: sum("mehrstunden"),
+          unitCents: sum("geraete") + sum("benutzer"),
           netCents: draft.totals.netCents,
         },
         warnings: draft.warnings, blocking: draft.blocking,
@@ -83,6 +98,9 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     if (!Number.isInteger(customerId) || customerId <= 0) return res.status(400).json({ error: "Kunde erforderlich" });
     if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, customerId, res)) return undefined;
+    // Die Vorschau schreibt keinen Entwurf — eine Gerätezählung darf sie anlegen (sie ist Stand
+    // der Daten, keine Abrechnung; vor dem Stichtag vorläufig).
+    await ensureCounts(customerId, range.from, range.to, authUser(req).username);
     const b = await billingFor(customerId);
     const draft = B.computeDraft(db, { customerId, from: range.from, to: range.to, billing: b.billing, billingUnknown: b.unknown });
     if (!draft) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -90,7 +108,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     res.json({
       customer: draft.customer, from: range.from, to: range.to, totals: draft.totals, warnings: draft.warnings, blocking: draft.blocking,
       existingDraftId: existing ? existing.id : null,
-      items: draft.items.map((it) => ({ position: it.position, kind: it.kind, day: it.day, text: it.text, qtyMilli: it.qtyMilli, unit: it.unit, unitPriceCents: it.unitPriceCents, amountCents: it.amountCents, ticketId: it.ticketId, mode: it.mode })),
+      items: draft.items.map((it) => ({ position: it.position, kind: it.kind, day: it.day, text: it.text, qtyMilli: it.qtyMilli, unit: it.unit, unitPriceCents: it.unitPriceCents, amountCents: it.amountCents, ticketId: it.ticketId, mode: it.mode, countId: it.detail && it.detail.countId ? it.detail.countId : null })),
     });
   });
 
@@ -165,6 +183,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
         if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
         if (!VIS.guardCustomer(db, customerId, res)) return undefined;
       }
+      await ensureCounts(customerId, from, to, u.username);
       const b = await billingFor(customerId);
       const draft = B.computeDraft(db, { customerId, from, to, billing: b.billing, billingUnknown: b.unknown });
       // „Alle mit Aktivität": Kunden ohne offene Positionen bekommen keinen leeren Entwurf.
@@ -186,6 +205,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
     if (run.status !== "entwurf") return res.status(409).json({ error: "Nur ein Entwurf lässt sich neu rechnen" });
     if (!VIS.guardCustomer(db, run.customer_ref, res)) return undefined;
+    await ensureCounts(run.customer_ref, run.period_from, run.period_to, authUser(req).username);
     const b = await billingFor(run.customer_ref);
     const draft = B.computeDraft(db, { customerId: run.customer_ref, from: run.period_from, to: run.period_to, billing: b.billing, billingUnknown: b.unknown });
     if (!draft) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -333,6 +353,34 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
       return fail(res, err);
     }
     res.json({ ok: true });
+  });
+
+  // Zählliste als Anlage zum Lauf: festgeschrieben/storniert die an den Lauf gebundenen Zählungen,
+  // im Entwurf die offenen Zählungen, auf die seine Positionen zeigen.
+  app.get("/api/billing/runs/:id/zaehlliste", (req, res) => {
+    const run = getRun(req.params.id);
+    if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
+    let rows = db.prepare("SELECT * FROM device_counts WHERE billing_run_id = ? ORDER BY contract_id, period_start").all(run.id);
+    if (!rows.length) {
+      const items = run.snapshot_json ? (B.snapshotOf(run) || {}).items || [] : db.prepare("SELECT detail_json FROM billing_run_items WHERE run_id = ?").all(run.id).map((r) => ({ detail: JSON.parse(r.detail_json || "{}") }));
+      const ids = [...new Set(items.map((it) => it.detail && it.detail.countId).filter(Boolean))];
+      rows = ids.map((id) => db.prepare("SELECT * FROM device_counts WHERE id = ?").get(id)).filter(Boolean);
+    }
+    if (!rows.length) return res.status(404).json({ error: "Dieser Lauf enthält keine Geräte- oder Benutzerpauschalen" });
+    const names = new Map(db.prepare("SELECT id, name FROM contracts").all().map((c) => [c.id, c.name]));
+    sendAsAttachment(res, `Zaehlliste_${run.run_no || `Entwurf-${run.id}`}.csv`, "text/csv; charset=utf-8");
+    res.send(UP.listCsv(rows, names));
+  });
+
+  app.get("/api/billing/unit-classes", (req, res) => {
+    res.json({ terms: UP.readTerms(db), defaults: UP.DEFAULT_TERMS });
+  });
+
+  app.put("/api/billing/unit-classes", (req, res) => {
+    const v = UP.validateTerms(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    UP.writeTerms(db, v.value, authUser(req).username);
+    res.json({ terms: UP.readTerms(db) });
   });
 
   app.get("/api/billing/runs/:id/export", async (req, res) => {

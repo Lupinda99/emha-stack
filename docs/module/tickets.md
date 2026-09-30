@@ -661,7 +661,53 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Auswertung → Abrechnung; 
   verschwinden. Die Laufakte zeigt dann „Kunde gelöscht, Snapshot bleibt“.
 - Routen: `GET /api/billing/overview?month=`, `GET|POST /api/billing/runs`,
   `GET /api/billing/runs/:id`, `POST …/refresh|finalize|push|cancel`, `DELETE …` (Entwurf),
-  `GET …/export?format=pdf|csv|datev&templateId=`, `GET /api/billing/templates`.
+  `GET …/export?format=pdf|csv|datev&templateId=`, `GET /api/billing/templates`,
+  `GET …/zaehlliste`, `GET|PUT /api/billing/unit-classes`.
+
+### Pauschalen je Gerät/Benutzer (Welle 3, 2026-09-30, Migration 40)
+MSP-Modell: Monatspreis je Geräteklasse (Server, Arbeitsplatz, Netzwerkgerät, sonstige) und je
+Benutzer. Logik `lib/unit-pricing.js`, Oberfläche `public/unit-pricing.js` (Vertragsdialog,
+Vertragsliste, Abrechnung → Geräteklassen).
+- **Konfiguration** `contracts.unit_pricing` (JSON oder NULL): `countDay` (`monatsletzter`,
+  `monatserster`, `tag-2`…`tag-28`), `basis` (`agenten` | `agenten_doku`), `userSource` (`doku` |
+  `m365` | `manuell`), `manualUsers`, `lines.<klasse>.{priceCents, minQty, tiers[{from, priceCents}],
+  article}`. Geprüft ablehnend in `UP.validate` vor dem Speichern (POST/PUT `/api/contracts`).
+  Ohne `preise.sehen` bleibt die gespeicherte Konfiguration (wie die übrigen Beträge); in Antworten
+  fällt `unitPricing` über `PRICE_KEYS` heraus. Im Dialog deferred (`[id^="co-up-"]` im HOLD).
+- **Zählung** `device_counts` (je Vertrag und Kalendermonat höchstens eine offene Zeile, Teilindex):
+  aus doku `GET /api/internal/customers/:centralId/billing-counts` (`lib/doku-devices.js
+  fetchBillingCounts`, Secret wie `/devices`): aktive, freigegebene, nicht ausgemusterte Agenten und
+  (Basis `agenten_doku`) dokumentierte Geräte ohne aktiven Agenten, Benutzerzahlen (`it_users`,
+  M365 lizenzierte aktive Mitglieder; ohne verbundenen Tenant `null`) und `demo`. Klasse über
+  Suchbegriffe (`settings.unit_class_terms`, `GET|PUT /api/billing/unit-classes`). Vor dem Stichtag
+  `provisional = 1` (bei jeder Vorschau, jedem Entwurf und im Tageslauf aufgefrischt, blockiert das
+  Festschreiben), ab dem Stichtag einmal genommen und fest. `UP.ensureCounts` läuft vor Vorschau,
+  Entwurf und „Neu rechnen“ (nicht vor dem Festschreiben) und im Tageslauf
+  (`app.runUnitCountJob`, stündlicher Takt, einmal je Tag, Demo-Kunden nie).
+- **Positionen** `kind` `geraete`/`benutzer` (nach der Pauschale): je Monat, dessen Beginn im
+  Zeitraum liegt, ab Monat des Vertragsbeginns, nicht nach Ablauf. Menge = max(Zählung,
+  Mindestmenge), Einzelpreis = Stufe der Mengenstaffel, Betrag = Menge × Einzelpreis (centgenau für
+  lexoffice/sevDesk). `detail` trägt `cls`, `counted`, `countId`, `countSha`. Doppelt
+  ausgeschlossen über Vertrag + Klasse + Monat festgeschriebener Läufe. Blockierende Hinweise:
+  `zaehlung_fehlt`, `zaehlung_vorlaeufig`, `zaehlung_demo`, `benutzer_fehlt`.
+- **Festschreiben** bindet die Zählungen (`billing_run_id`, `UP.lockCounts` in der Transaktion von
+  `finalize`); Trigger verbieten danach UPDATE und DELETE. **Storno** unverändert: die Zählung
+  bleibt am stornierten Lauf; der nächste Entwurf kopiert sie (`source = 'uebernommen'`,
+  `copied_from`) statt neu zu zählen. Nummernkreis, Snapshot und Storno-Ablauf sind unverändert.
+- **Export**: CSV (Art „Geräte-Pauschale“/„Benutzer-Pauschale“, Artikel je Klasse), DATEV (über die
+  Steuersatz-Summen), lexoffice/sevDesk (Positionen) ohne Sonderfall. `KIND_WORDS` in
+  `settings/client/billing-formats.js` (Kopie in `tickets/lib/`).
+- **Zählliste**: `GET /api/billing/runs/:id/zaehlliste` (CSV: Gerätename, Klasse, Quelle, Typ),
+  am Vertrag `GET /api/contracts/:id/unit-count` (JSON mit Liste), `POST …/unit-count` zählt den
+  laufenden Monat neu (`vertraege.verwalten`, nur offene Zählungen).
+- **Kundenakte**: `GET /api/internal/customers/:centralId/summary` hängt je Vertrag ein Element
+  „<Vertrag>: Pauschalen je Gerät/Benutzer“ direkt hinter die Verträge; Betrag nur, wenn der
+  Aufrufer (`X-Console-Actor`) `preise.sehen` hat.
+- `device_counts` hat `customer_ref` (nicht in `VIS.CUSTOMER_REFS`, GoBD wie `billing_runs`);
+  Purge löscht nur offene Zählungen, Zusammenführen zieht offene mit.
+- Demo: der Musterbau-Vertrag bekommt Preise (Server 49 €, Arbeitsplatz 19 € mit Mindestmenge 10
+  und Staffel ab 25: 17 €, Netzwerk 9 €, Benutzer 4,50 €) und eine Demo-Zählung
+  (`source = 'demo'`) für den laufenden Monat — die Vorschau zeigt Beträge, festschreiben geht nie.
 
 ### Monatsbericht (Paket Q, Ausbau-Runde 2026-09-24)
 - SLA-/Leistungsbericht **je Kunde und Kalendermonat** (`JJJJ-MM`, Europe/Berlin — anders als die
