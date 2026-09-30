@@ -358,6 +358,8 @@ function fmtAge(ts) {
 // (docs/superpowers/plans/2026-09-22-auftrag-umsetzung-status.md, Punkt 4).
 function ticketDraftUrl(alert) {
   if (!(window.stack && typeof window.stack.url === "function")) return null;
+  // Ohne das Recht „Tickets anlegen" (Rollen) gäbe es im Service Desk nur einen Fehler: kein Knopf.
+  if (!can("tickets.anlegen")) return null;
   const params = new URLSearchParams();
   if (alert.customer && alert.customer.id) params.set("customer", alert.customer.id);
   params.set("title", alert.label);

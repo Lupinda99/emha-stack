@@ -112,3 +112,9 @@ test("Jede Kontextroute liefert einen Hash, der mit / beginnt", () => {
     assert.ok(fn(1).startsWith("/"), `Ziel von ${name} beginnt nicht mit /`);
   }
 });
+
+test("planDeepLink: leerer Hash (Reiter „Dokumentation“ der Kundenleiste) öffnet den Kunden", () => {
+  const plan = planDeepLink("/", `?customer=${UUID}`, "");
+  assert.equal(plan.kind, "resolve");
+  assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9");
+});

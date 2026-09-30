@@ -967,24 +967,42 @@ let activeTemplateId = null;
 // und sagen warum (kein stummer Klick). Knöpfe, die schon wegen fehlenden Rechts gesperrt sind
 // (shared/perms-ui.js), bleiben unangetastet.
 const TEMPLATE_NEEDS_SELECTION_HINT = "Zuerst oben eine Vorlage auswählen.";
+const TEMPLATE_NEEDS_PERM_HINT = "Duplizieren und Löschen sind gesperrt: Dafür fehlt dir das Recht „Vorlagen verwalten“ (Einstellungen → Rollen).";
+// Der Grund steht sichtbar unter der Auswahl (Tastatur und Handy sehen keinen Tooltip) und hängt per
+// aria-describedby an den gesperrten Knöpfen; der Tooltip (title) bleibt als Zugabe.
 function syncTemplateButtons() {
   const none = !templateSelect.value;
+  const hintEl = document.getElementById("template-needs-hint");
+  const reasons = [];
+  let lockedAny = false;
   for (const btn of [templateLoadBtn, templateDuplicateBtn, templateExportBtn, templateDeleteBtn]) {
     const need = String(btn.getAttribute("data-perm") || "").split(/\s+/).filter(Boolean);
     const lockedByPerm = need.length > 0 && window.stackPerms && !need.every(window.stackPerms.can);
-    if (lockedByPerm) continue;
+    if (lockedByPerm) {
+      lockedAny = true;
+      btn.setAttribute("aria-describedby", "template-needs-hint");
+      continue;
+    }
     btn.disabled = none;
     if (none) {
       btn.dataset.needsSelection = "1";
       btn.setAttribute("aria-disabled", "true");
       btn.setAttribute("title", TEMPLATE_NEEDS_SELECTION_HINT);
       btn.setAttribute("aria-description", TEMPLATE_NEEDS_SELECTION_HINT);
+      btn.setAttribute("aria-describedby", "template-needs-hint");
     } else {
       delete btn.dataset.needsSelection;
       btn.removeAttribute("aria-disabled");
       btn.removeAttribute("title");
       btn.removeAttribute("aria-description");
+      btn.removeAttribute("aria-describedby");
     }
+  }
+  if (none) reasons.push(TEMPLATE_NEEDS_SELECTION_HINT);
+  if (lockedAny) reasons.push(TEMPLATE_NEEDS_PERM_HINT);
+  if (hintEl) {
+    hintEl.textContent = reasons.join(" ");
+    hintEl.classList.toggle("hidden", reasons.length === 0);
   }
 }
 templateSelect.addEventListener("change", syncTemplateButtons);
@@ -1488,5 +1506,5 @@ loadTemplateList();
 // in später gerenderten Ansichten. Der Server prüft ohnehin; ohne Antwort bleibt alles wie gerendert.
 fetch("/api/me")
   .then((r) => (r.ok ? r.json() : null))
-  .then((me) => me && window.stackPerms && window.stackPerms.init(me))
+  .then((me) => { if (me && window.stackPerms) { window.stackPerms.init(me); syncTemplateButtons(); } })
   .catch(() => {});

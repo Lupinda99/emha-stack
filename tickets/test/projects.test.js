@@ -239,7 +239,7 @@ test("Autosave-Feld: die Auswahl „Projekt“ speichert sofort wie Zuständig (
   assert.match(app, /getElementById\("td-project"\)\?\.addEventListener\("change"[\s\S]{0,200}patch\(\{ projectId:/);
   assert.match(app, /e\.kind === "project"/);
   const idx = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
-  assert.match(idx, /projects\.js\?v=20260930-w4r/);
+  assert.match(idx, /projects\.js\?v=20260930-w4b/);
   const proj = fs.readFileSync(path.join(__dirname, "..", "public", "projects.js"), "utf8");
   assert.match(proj, /wireAutosaveDialog\(overlay, "#project-form"/);
   assert.doesNotMatch(proj, /(^|[^.\w])(alert|confirm|prompt)\(|onclick=/m);
@@ -464,4 +464,25 @@ test("Kunde im Papierkorb: Projekte verschwinden aus Liste und Direktaufruf", as
   assert.ok(!(await call("GET", "/api/projects")).data.projects.some((p) => p.id === pid));
   assert.equal((await call("GET", `/api/projects/${pid}`)).status, 404);
   getDb().prepare("UPDATE customers SET active = 1 WHERE id = ?").run(cid);
+});
+
+test("Betrag: Vertrag des Tickets, wenn die Buchung keinen trägt; enthaltene Zeit wird als solche gemeldet", async () => {
+  const pr = (await call("POST", "/api/projects", { body: { customerId, name: "Satz-Fallback", status: "aktiv" } })).data.id;
+  const t = (await call("POST", "/api/tickets", { body: { customerId, contractId, title: "Buchung ohne Vertrag" } })).data.id;
+  assert.equal((await call("PATCH", `/api/tickets/${t}`, { body: { projectId: pr } })).status, 200);
+  await addTime(t, 60);
+  getDb().prepare("UPDATE time_entries SET contract_id = NULL WHERE ticket_id = ?").run(t);
+  const d = (await call("GET", `/api/projects/${pr}`)).data;
+  assert.equal(d.usedCents, 10000, "1 h zu 100 € vom Vertrag des Tickets");
+  assert.equal(d.includedMinutes, 0);
+
+  const flat = (await call("POST", "/api/contracts", { body: { customerId, name: "Flatrate", kind: "flatrate", period: "monat", periodStart: "2026-01-01", hoursIncluded: 40 } })).data.id;
+  const pr2 = (await call("POST", "/api/projects", { body: { customerId, name: "Zeit enthalten", status: "aktiv" } })).data.id;
+  const t2b = (await call("POST", "/api/tickets", { body: { customerId, contractId: flat, title: "Im Vertrag enthalten" } })).data.id;
+  assert.equal((await call("PATCH", `/api/tickets/${t2b}`, { body: { projectId: pr2 } })).status, 200);
+  await addTime(t2b, 90);
+  const d2 = (await call("GET", `/api/projects/${pr2}`)).data;
+  assert.equal(d2.usedCents, 0);
+  assert.equal(d2.includedMinutes, 90, "die Oberfläche kann erklären, warum 0,00 € dasteht");
+  assert.equal(d2.openPriceEntries, 0);
 });

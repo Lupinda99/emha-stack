@@ -1040,6 +1040,18 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
   color: var(--text);
 }
 
+/* Unsichtbare Legende (nur für Screenreader): die Regel oben setzt width:100% und überstimmt
+   damit das 1px-Maß von .sr-only — die absolut gesetzte Legende war dann so breit wie ihr
+   Bezugsblock und schob die Seite waagerecht (Angebot-Detail, 2026-09-30, +40px bei jeder Breite). */
+.field-group > legend.sr-only,
+legend.sr-only {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  border: 0;
+}
+
 /* Langes Formular im breiten Dialog (seit 2026-09-29): <div class="dialog-card is-form"> und darin
    <div class="field-groups"> mit mehreren .field-group — die Gruppen stehen nebeneinander im
    Raster, damit man kaum scrollt; .is-full spannt über die ganze Breite (Notizen). Unter ~800 px

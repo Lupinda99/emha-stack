@@ -402,7 +402,10 @@ test("Demo-Seed: ein Schlüssel ohne gültigen Klartext, ein Webhook aus — ide
   assert.equal(keys.length, 1);
   assert.equal(hooks.length, 1);
   assert.equal(hooks[0].active, 0);
-  assert.match(hooks[0].url, /example\.invalid/);
+  assert.match(hooks[0].url, /^https:\/\/example\.com\//, "Ziel löst auf (kein .invalid mehr)");
+  const opened = W.createSealer().open(hooks[0].secret_enc, `webhook:${hooks[0].id}`);
+  assert.match(opened, /^whsec_/, "Signatur-Geheimnis mit dem Server-Schlüssel lesbar");
+  assert.notEqual(hooks[0].secret_hint, "whsec_…demo");
   assert.ok(keys[0].expires_at > Date.now());
   // Der Demo-Webhook lässt sich testen und scheitert verständlich.
   const r = await call("POST", `/api/settings/webhooks/${hooks[0].id}/test`);
@@ -441,4 +444,45 @@ test("settings-Katalog kennt tickets.webhook_disabled (Glocke und Mail)", () => 
   assert.ok(e);
   assert.equal(e.mail, true);
   assert.equal(e.inapp, true);
+});
+
+test("Demo-Seed zieht einen älteren Demo-Webhook nach (example.invalid, Platzhalter-Geheimnis)", () => {
+  const seed = require("../seed-demo");
+  const hook = db.prepare("SELECT id FROM webhooks WHERE demo = 1").get();
+  db.prepare("UPDATE webhooks SET url = 'https://example.invalid/webhook/service-desk', secret_enc = 'demo:ungueltig', secret_hint = 'whsec_…demo' WHERE id = ?").run(hook.id);
+  const r = seed.run({});
+  assert.equal(r.webhooksCreated, 0);
+  assert.equal(r.webhooksUpdated, 1);
+  const row = hookRow(hook.id);
+  assert.match(row.url, /example\.com/);
+  assert.match(W.createSealer().open(row.secret_enc, `webhook:${hook.id}`), /^whsec_/);
+  assert.equal(seed.run({}).webhooksUpdated, undefined, "zweiter Lauf ändert nichts");
+});
+
+test("Test senden: nur der Besitzer; ein anderer Admin bekommt 403 und es entsteht keine Zustellung", async () => {
+  const h = await newHook({ name: "Fremd", events: ["ticket.created"], active: false });
+  const foreign = await call("POST", `/api/settings/webhooks/${h.id}/test`, { headers: H("b.keller") });
+  assert.equal(foreign.status, 403);
+  assert.match(foreign.data.error, /Besitzer/);
+  assert.equal(deliveriesOf(h.id).length, 0);
+  reply = { status: 200 };
+  const own = await call("POST", `/api/settings/webhooks/${h.id}/test`);
+  assert.equal(own.status, 200);
+  assert.equal(own.data.delivery.state, "ok");
+});
+
+test("API-Schlüssel löschen: nur widerrufene, Aufrufe bleiben im Protokoll", async () => {
+  const k = await call("POST", "/api/settings/api-keys", { body: { name: "Weg damit", scopes: ["tickets:read"] } });
+  assert.equal(k.status, 201, JSON.stringify(k.data));
+  const id = k.data.id;
+  const early = await call("DELETE", `/api/settings/api-keys/${id}`);
+  assert.equal(early.status, 409);
+  assert.match(early.data.error, /widerrufen/);
+  assert.equal((await call("POST", `/api/settings/api-keys/${id}/revoke`)).status, 200);
+  const del = await call("DELETE", `/api/settings/api-keys/${id}`);
+  assert.equal(del.status, 200);
+  assert.ok(!del.data.keys.some((x) => x.id === id));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM api_keys WHERE id = ?").get(id).n, 0);
+  assert.equal((await call("DELETE", `/api/settings/api-keys/${id}`)).status, 404);
+  assert.equal((await call("DELETE", "/api/settings/api-keys/abc")).status, 404);
 });

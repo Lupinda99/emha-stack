@@ -352,10 +352,18 @@ test("Fehlgeschlagene Mail: Version bleibt festgeschrieben, Fehler im Verlauf, W
   const r = await call("POST", `/api/quotes/${id}/send`, { body: { confirm: true, subject: "Angebot", text: "Text" } });
   assert.equal(r.status, 502);
   assert.match(r.data.error, /Erneut senden/);
+  assert.equal(r.data.mailFailed, true, "Oberfläche erkennt: festgeschrieben, aber Mail fehlgeschlagen");
+  assert.equal(r.data.quote.status, "versendet");
+  assert.match(r.data.quote.number, /^AN-\d{4}-\d{4}$/, "Nummer ist vergeben und bleibt es (kein Loch im Nummernkreis)");
+  const failed = (await call("GET", `/api/quotes/${id}`)).data;
+  assert.equal(failed.mailFailed, true, "Ansicht zeigt „Erneut senden“ als Hauptaktion");
+  assert.equal((await call("POST", `/api/quotes/${id}/send`, { body: { confirm: true, subject: "Angebot", text: "Text" } })).data.mailFailed, true, "auch der zweite Fehlversuch bleibt sauber");
+  assert.equal(db.prepare("SELECT number FROM quotes WHERE id = ?").get(id).number, r.data.quote.number, "Nummer bleibt beim Wiederholen gleich");
   assert.equal(db.prepare("SELECT status FROM quotes WHERE id = ?").get(id).status, "versendet");
   assert.ok((await call("GET", `/api/quotes/${id}`)).data.events.some((e) => e.kind === "mail_fehler"));
   mail.setTransportFactory(() => ({ sendMail: async (m) => { sent.push(m); return { messageId: "<ok@example.test>" }; } }));
   assert.equal((await call("POST", `/api/quotes/${id}/send`, { body: { confirm: true, subject: "Angebot", text: "Text" } })).status, 200);
+  assert.equal((await call("GET", `/api/quotes/${id}`)).data.mailFailed, false, "nach dem geglückten Versand kein Fehlerzustand mehr");
 });
 
 test("PDF: Firmen-Layout, Version wählbar, Entwurf als Vorschau", async () => {
@@ -687,7 +695,7 @@ test("quotes.js: benutzte Hilfen stehen in app.js, autosave.js, text-templates.j
   assert.match(app, /angebote: \{ title: "Angebote", group: "Arbeit", perm: "angebote\.sehen" \}/);
   assert.match(app, /renderQuotesPage\(query\)/);
   assert.match(app, /createQuoteFromTicket\(t\)/);
-  assert.match(pub("index.html"), /\/quotes\.js\?v=20260930-w4r/);
+  assert.match(pub("index.html"), /\/quotes\.js\?v=20260930-w4b/);
   assert.ok(pub("index.html").indexOf("/quotes.js") < pub("index.html").indexOf("/app.js"), "quotes.js wird vor app.js geladen");
 });
 
@@ -832,4 +840,14 @@ test("Angebot aus einem Ticket ohne Sichtrecht: Anlegen 404, Akte zeigt weder Ti
   const own = (await call("POST", "/api/tickets", { body: { customerId: custA, title: "Eigenes Ticket" } })).data.id;
   db.prepare("UPDATE tickets SET assignee = 's.eigene' WHERE id = ?").run(own);
   assert.equal((await call("POST", "/api/quotes", { headers: eig, body: { ticketId: own } })).status, 201);
+});
+
+test("PDF: mit inline=1 als Ansicht im Browser-Tab, sonst als Download", async () => {
+  const dl = await call("GET", `/api/quotes/${qid}/pdf`, { raw: true });
+  assert.match(dl.headers.get("content-disposition"), /^attachment/);
+  const view = await call("GET", `/api/quotes/${qid}/pdf?version=1&inline=1`, { raw: true });
+  assert.equal(view.status, 200);
+  assert.match(view.headers.get("content-disposition"), /^inline; filename="[A-Za-z0-9._-]+\.pdf"/);
+  assert.equal(view.headers.get("content-type"), "application/pdf");
+  assert.equal(view.buf.subarray(0, 4).toString(), "%PDF");
 });

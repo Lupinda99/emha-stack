@@ -51,6 +51,26 @@ function accessOrMissingHtml(err) {
       <a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>
     </div>`;
 }
+// Kein Zugriff auf die App selbst (Authentik-Gruppe fehlt, Sitzung abgelaufen): die Anfragen scheitern
+// dann ohne brauchbare Antwort (Weiterleitung zur Anmeldung, 401/403 der Vorschaltung) und ließen die
+// Ansicht mit „konnte nicht geladen werden" stehen. Ein Blick auf /api/me unterscheidet das von einer
+// echten Störung (Durchklick 2026-09-30, F8).
+async function noAppAccessHtml(err) {
+  if (err && err.status && err.status !== 401) return "";
+  try {
+    const r = await fetch("/api/me", { credentials: "same-origin", redirect: "manual" });
+    if (r.type !== "opaqueredirect" && r.status !== 401 && r.status !== 403) return "";
+  } catch {
+    return "";
+  }
+  return `
+    <div class="empty-state" id="route-error-state" data-status="403">
+      <h2>Kein Zugriff</h2>
+      <p>Für die Dokumentation fehlt dir der Zugang, oder deine Sitzung ist abgelaufen. Lade die Seite neu; hilft das nicht, frag einen Administrator.</p>
+      <button type="button" class="btn btn-primary" id="reload-page-btn">Seite neu laden</button>
+    </div>`;
+}
+
 
 function dispatchRoute(result) {
   // Scrollposition (shared/scroll-memory.js): Ansicht steht → gehaltene Position sofort setzen,
@@ -58,12 +78,12 @@ function dispatchRoute(result) {
   const settled = () => window.stackScroll && window.stackScroll.settled();
   Promise.resolve(result).then(settled, settled);
   if (result && typeof result.catch === "function") {
-    result.catch((err) => {
+    result.catch(async (err) => {
       // 403/404 sind keine Verbindungsprobleme: „Kein Zugriff" bzw. „Nicht gefunden" mit Weg zurück
       // (Durchklick 2026-09-30, E3/K1) — gilt für jede Route, auch die RMM-Ansichten ohne Recht.
       // Erwartete Fälle (unbekannte Kunden-ID) landen nicht als Fehler in der Konsole.
-      const notice = accessOrMissingHtml(err);
-      if (notice) { view.innerHTML = notice; return; }
+      const notice = accessOrMissingHtml(err) || (await noAppAccessHtml(err));
+      if (notice) { view.innerHTML = notice; document.getElementById("reload-page-btn")?.addEventListener("click", () => window.location.reload()); return; }
       console.error("View konnte nicht geladen werden", err);
       view.innerHTML = `
         <div class="empty-state">

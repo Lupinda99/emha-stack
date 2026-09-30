@@ -20,6 +20,7 @@ const billing = require("./lib/billing");
 const unitPricing = require("./lib/unit-pricing");
 const { zonedDayStart } = require("./lib/appointments");
 const { seedQuotes } = require("./lib/quotes-seed");
+const WEBHOOKS = require("./lib/webhooks");
 
 const HELP = `Demo-Seed für tickets
 
@@ -893,8 +894,8 @@ function seedTelefonie(db, now, dryRun, summary) {
 
 // API & Webhooks (Welle 4): ein Demo-Schlüssel OHNE gültigen Klartext (Hash aus nie ausgegebenen
 // Zufallsbytes, mit Ablaufdatum — damit kann sich nie jemand anmelden) und ein ausgeschalteter
-// Demo-Webhook auf example.invalid (nicht auflösbar). Sein Signatur-Geheimnis ist ein Platzhalter,
-// der sich nicht öffnen lässt; „Geheimnis erneuern“ ersetzt ihn. Erkannt am Namen + demo = 1.
+// Demo-Webhook auf example.com (auflösbar). Sein Signatur-Geheimnis wird mit dem Server-Schlüssel gesiegelt,
+// fehlt der Schlüssel, bleibt ein Platzhalter („Geheimnis erneuern“ ersetzt ihn). Erkannt am Namen + demo = 1.
 const DEMO_API_KEY = "Demo: n8n Ticket-Import";
 const DEMO_WEBHOOK = "Demo: neue Tickets an n8n";
 
@@ -912,14 +913,35 @@ function seedApi(db, now, dryRun, summary) {
       ).run(publicId, hash, `sdk_${publicId}…demo`, DEMO_API_KEY, JSON.stringify(["tickets:read", "tickets:write", "customers:read"]), now + 365 * DAY, now);
     }
   }
-  if (!db.prepare("SELECT 1 FROM webhooks WHERE name = ? AND demo = 1").get(DEMO_WEBHOOK)) {
+  // Demo-Webhook: Ziel auf example.com (löst auf, damit sich das Formular ohne Fehler speichern
+  // lässt), Signatur-Geheimnis mit dem Server-Schlüssel gesiegelt und damit lesbar (Test senden,
+  // Zustell-Log). Ist der Schlüssel nicht gesetzt (Test/Vorschau), bleibt der Platzhalter. Ein
+  // älterer Demo-Webhook mit example.invalid und Platzhalter wird nachgezogen (idempotent).
+  const hookUrl = "https://example.com/webhook/service-desk";
+  const sealNow = (id) => {
+    const secret = WEBHOOKS.newSecret();
+    return { enc: WEBHOOKS.createSealer().seal(secret, `webhook:${id}`), hint: WEBHOOKS.secretHint(secret) };
+  };
+  const demoHook = db.prepare("SELECT id, url, secret_enc FROM webhooks WHERE name = ? AND demo = 1").get(DEMO_WEBHOOK);
+  if (!demoHook) {
     summary.webhooksCreated++;
     if (!dryRun) {
-      db.prepare(
+      const id = Number(db.prepare(
         `INSERT INTO webhooks (name, url, events_json, secret_enc, secret_hint, include_internal, active, owner, owner_name, demo, created_by, created_at, updated_at)
-         VALUES (?, 'https://example.invalid/webhook/service-desk', ?, 'demo:ungueltig', 'whsec_…demo', 0, 0, 'a.schmidt', 'Anna Schmidt', 1, 'demo', ?, ?)`
-      ).run(DEMO_WEBHOOK, JSON.stringify(["ticket.created", "ticket.status_changed"]), now, now);
+         VALUES (?, ?, ?, 'demo:ungueltig', 'whsec_…demo', 0, 0, 'a.schmidt', 'Anna Schmidt', 1, 'demo', ?, ?)`
+      ).run(DEMO_WEBHOOK, hookUrl, JSON.stringify(["ticket.created", "ticket.status_changed"]), now, now).lastInsertRowid);
+      if (WEBHOOKS.keyReady()) {
+        const s = sealNow(id);
+        db.prepare("UPDATE webhooks SET secret_enc = ?, secret_hint = ? WHERE id = ?").run(s.enc, s.hint, id);
+      }
     }
+  } else if (!dryRun && (demoHook.url.includes("example.invalid") || (demoHook.secret_enc === "demo:ungueltig" && WEBHOOKS.keyReady()))) {
+    if (demoHook.url.includes("example.invalid")) db.prepare("UPDATE webhooks SET url = ? WHERE id = ?").run(hookUrl, demoHook.id);
+    if (demoHook.secret_enc === "demo:ungueltig" && WEBHOOKS.keyReady()) {
+      const s = sealNow(demoHook.id);
+      db.prepare("UPDATE webhooks SET secret_enc = ?, secret_hint = ? WHERE id = ?").run(s.enc, s.hint, demoHook.id);
+    }
+    summary.webhooksUpdated = (summary.webhooksUpdated || 0) + 1;
   }
 }
 
@@ -1026,12 +1048,12 @@ function printSummary(summary, dryRun) {
   console.log(`  Material-Positionen ${verb}: ${summary.materialsCreated || 0} · Termine ${verb}: ${summary.appointmentsCreated || 0} (Demo-Tickets der ${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  E-Mail-Eingang ${verb}: ${summary.mailboxesCreated || 0} Demo-Postfächer (inaktiv, example.invalid) · ${summary.mailRulesCreated || 0} Routing-Regeln (aus)`);
   console.log(`  3CX ${verb}: ${summary.threecxSystemsCreated || 0} Demo-Anlage (ohne gültigen Schlüssel) · ${summary.callsCreated || 0} Anrufe`);
-  console.log(`  API & Webhooks ${verb}: ${summary.apiKeysCreated || 0} Demo-Schlüssel (ohne gültigen Klartext) · ${summary.webhooksCreated || 0} Demo-Webhook (aus, example.invalid)`);
+  console.log(`  API & Webhooks ${verb}: ${summary.apiKeysCreated || 0} Demo-Schlüssel (ohne gültigen Klartext) · ${summary.webhooksCreated || 0} Demo-Webhook (aus, example.com)`);
   console.log(`  KI-Vorschläge (Beispiel, ohne API-Aufruf) ${verb}: ${summary.aiSuggestionsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Angebote (Demo: Entwurf, versendet, angenommen) ${verb}: ${summary.quotesCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.quotesCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

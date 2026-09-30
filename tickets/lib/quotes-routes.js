@@ -204,6 +204,9 @@ function registerQuoteRoutes(app, deps) {
     data.orderTicket = ticketOf(quote.order_ticket_id);
     data.problems = quote.status === "entwurf" ? Q.sendProblems(Q.getVersion(db, quote.id, quote.current_version), Q.parseItems(Q.getVersion(db, quote.id, quote.current_version).items_json), { today: Q.dayIso(now()) }) : [];
     data.mailAvailable = mail.emailAvailable();
+    // Festgeschrieben, aber die (letzte) Mail kam nicht an: die Ansicht bietet „Erneut senden" als Hauptaktion.
+    const lastSend = data.events.find((e) => e.kind === "versendet" || e.kind === "erneut_versendet" || e.kind === "mail_fehler");
+    data.mailFailed = quote.status === "versendet" && !!lastSend && lastSend.kind === "mail_fehler";
     // Der Text einer versendeten Mail nennt Beträge: ohne „Preise sehen" bleibt er (und der Betreff) aus dem Verlauf.
     if (!authUser(req).can("preise.sehen")) {
       data.events = data.events.map((e) => (e.payload && e.payload.text !== undefined ? { ...e, payload: { ...e.payload, text: undefined, subject: undefined } } : e));
@@ -262,7 +265,10 @@ function registerQuoteRoutes(app, deps) {
     const version = req.query.version != null && req.query.version !== "" ? Number(req.query.version) : quote.current_version;
     if (!Number.isInteger(version) || !Q.getVersion(db, quote.id, version)) return res.status(404).json({ error: "Version nicht gefunden" });
     const buffer = await svc.renderPdf(quote, version);
-    sendAsAttachment(res, `${Q.fileBase(quote)}-v${version}.pdf`, "application/pdf");
+    const pdfName = `${Q.fileBase(quote)}-v${version}.pdf`;
+    sendAsAttachment(res, pdfName, "application/pdf");
+    // ?inline=1: Ansicht im Browser-Tab statt Download (Vorschau/„PDF ansehen").
+    if (req.query.inline === "1") res.setHeader("Content-Disposition", `inline; filename="${pdfName.replace(/[^A-Za-z0-9._-]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(pdfName)}`);
     res.send(buffer);
   });
 
@@ -335,7 +341,7 @@ function registerQuoteRoutes(app, deps) {
       pdf = await svc.renderPdf(fresh, versionNo);
     } catch (err) {
       Q.addQuoteEvent(db, quote.id, versionNo, "mail_fehler", u.username, { to, grund: `PDF: ${(err && err.message) || err}` }, now());
-      return res.status(502).json({ error: "Das PDF konnte nicht erzeugt werden. Das Angebot ist festgeschrieben; bitte über „Erneut senden“ wiederholen." });
+      return res.status(502).json({ error: "Das PDF konnte nicht erzeugt werden. Das Angebot ist festgeschrieben; bitte über „Erneut senden“ wiederholen.", mailFailed: true, quote: { status: fresh.status, number: fresh.number } });
     }
     const filename = `${fresh.number}-v${versionNo}.pdf`;
     const signature = resend ? ((Q.parseJsonObject(vrow.company_json) || co).signature || "") : (co.signature || "");
@@ -346,7 +352,7 @@ function registerQuoteRoutes(app, deps) {
     }, `Angebot ${fresh.number}`);
     if (!info) {
       Q.addQuoteEvent(db, quote.id, versionNo, "mail_fehler", u.username, { to, subject }, now());
-      return res.status(502).json({ error: "Das Angebot ist festgeschrieben, die E-Mail konnte aber nicht zugestellt werden. Bitte über „Erneut senden“ wiederholen.", quote: { status: "versendet" } });
+      return res.status(502).json({ error: "Das Angebot ist festgeschrieben, die E-Mail konnte aber nicht zugestellt werden. Bitte über „Erneut senden“ wiederholen.", mailFailed: true, quote: { status: fresh.status, number: fresh.number } });
     }
     Q.addQuoteEvent(db, quote.id, versionNo, resend ? "erneut_versendet" : "versendet", u.username, {
       to, subject, text, messageId: info.messageId || null, pdf: { name: filename, bytes: pdf.length, sha256: crypto.createHash("sha256").update(pdf).digest("hex") },

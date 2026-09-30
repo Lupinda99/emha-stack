@@ -79,7 +79,7 @@ async function api(path, opts) {
     body: opts?.body ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Fehler (${res.status})`), { status: res.status, data });
   return data;
 }
 
@@ -3507,6 +3507,40 @@ async function renderTicketDetail(id) {
   loadTicketShares(t);
   // Ein laufender Timer, der hier gestoppt wurde, hat seine Minuten ins Schnellformular gelegt.
   applyPendingTimerPrefill(t.id);
+  gateTicketWrites();
+}
+
+// Schreibaktionen der Ticketakte nach Recht (Live-Test 2026-09-30, F3): wer „Nur lesen" ist, sieht
+// keine Knöpfe, die erst beim Klick mit 403 scheitern. Recht je Route: lib/permissions.js. Die
+// Knöpfe bleiben im DOM (die Verdrahtung greift per getElementById), sie werden nur verborgen;
+// Auswahlfelder und Kästchen bleiben sichtbar, aber gesperrt (der Wert steht weiter da).
+// Nur zum Ausblenden — entscheiden tut der Server.
+const TICKET_WRITE_GATES = [
+  ["zeiten.erfassen", '#hdr-activity, #hdr-timer, [data-bar="activity"], [data-bar="timer"], [data-bar="travel"], #m-travel, #act-form, [data-call-book], [data-appt-log], [aria-controls^="am-"]'],
+  ["tickets.kommentieren", '[data-bar="comment"], #comment-form'],
+  ["material.erfassen", '#mat-add, [data-bar="material"], #m-material, [aria-controls^="mm-"]'],
+  ["tickets.planen", '[data-bar="plan"], #m-plan, #appt-new, [aria-controls^="apm-"]'],
+  ["tickets.bearbeiten", '[data-bar="status"], #m-edit, #m-link, #m-complaint, #m-protocol, #m-know-entry, #prot-add, #check-form, .check-del, #attach-form, #link-form, .link-del, #device-pick, #device-clear, .tag-add, .tag-remove, .inline-tip, [data-ai-apply], .rb-start, .attach-del, .attach-portal-toggle'],
+];
+function applyTicketWriteGates(root) {
+  for (const [perm, selector] of TICKET_WRITE_GATES) {
+    if (can(perm)) continue;
+    root.querySelectorAll(selector).forEach((el) => { el.hidden = true; });
+  }
+  if (!can("tickets.bearbeiten")) {
+    root.querySelectorAll(".fact-select, #td-portal-mode, .check-box").forEach((el) => { el.disabled = true; });
+    root.querySelectorAll("[data-inline]").forEach((el) => { el.removeAttribute("data-inline"); el.removeAttribute("tabindex"); el.removeAttribute("title"); });
+  }
+}
+let ticketGateObserver = null;
+function gateTicketWrites() {
+  if (ticketGateObserver) ticketGateObserver.disconnect();
+  const allowed = TICKET_WRITE_GATES.every(([perm]) => can(perm));
+  if (allowed) return;
+  applyTicketWriteGates(document);
+  // Später nachgeladene Teile (Runbook-Vorschläge, Wissenseinträge) bekommen dieselbe Sperre.
+  ticketGateObserver = new MutationObserver(() => applyTicketWriteGates(view));
+  ticketGateObserver.observe(view, { childList: true, subtree: true });
 }
 
 const RUN_STATUS_LABELS = { offen: "Offen", in_arbeit: "In Arbeit", erledigt: "Erledigt", abgebrochen: "Abgebrochen" };

@@ -32,8 +32,35 @@ function apiDay(ts) {
   return ts ? new Date(ts).toLocaleDateString("de-DE") : "";
 }
 
+// Hinweis zu einem HTTP-Status des Ziels (Testzustellung, Zustell-Log): sagt, woran es liegt.
+const API_STATUS_HINTS = {
+  400: "Das Ziel lehnt die Anfrage ab.",
+  401: "Das Ziel verlangt eine Anmeldung.",
+  403: "Das Ziel verweigert den Zugriff.",
+  404: "Die Adresse gibt es beim Ziel nicht.",
+  405: "Das Ziel lehnt POST ab.",
+  410: "Die Adresse gibt es beim Ziel nicht mehr.",
+  413: "Das Ziel lehnt die Größe der Nachricht ab.",
+  429: "Das Ziel ist überlastet (zu viele Anfragen).",
+};
+function apiStatusHint(status) {
+  return API_STATUS_HINTS[status] || (status >= 500 ? "Beim Ziel ist ein Fehler aufgetreten." : "");
+}
+// Ergebnisspalte im Zustell-Log: „HTTP 405“ nur einmal (der Server nennt den Status auch im Fehlertext).
+function apiDeliveryResultHtml(d) {
+  const http = d.lastStatus ? `HTTP ${d.lastStatus}` : "";
+  const err = d.lastError && d.lastError !== http ? d.lastError : "";
+  const hint = d.state === "failed" ? apiStatusHint(d.lastStatus) : "";
+  return `${http ? escapeHtml(http) : ""}${err ? `<br><span class="muted text-xs">${escapeHtml(err)}</span>` : ""}${hint ? `<br><span class="muted text-xs">${escapeHtml(hint)}</span>` : ""}`;
+}
+
+// Widerrufene Schlüssel sind vorgabemäßig ausgeblendet (sie bleiben zur Nachvollziehbarkeit, bis man sie löscht).
+let apiHideRevoked = true;
+
 function apiKeysHtml(d) {
-  const rows = d.keys.map((k) => `<tr data-row-menu="">
+  const revokedCount = d.keys.filter((k) => k.state === "widerrufen").length;
+  const shown = apiHideRevoked ? d.keys.filter((k) => k.state !== "widerrufen") : d.keys;
+  const rows = shown.map((k) => `<tr data-row-menu="">
       <td><button type="button" class="row-link apik-audit" data-id="${k.id}">${escapeHtml(k.name)}</button>${k.demo ? ' <span class="badge">Demo</span>' : ""}
         <br><span class="muted text-xs mono">${escapeHtml(k.keyHint)}</span></td>
       <td>${API_KEY_STATE[k.state] || escapeHtml(k.state)}</td>
@@ -43,18 +70,18 @@ function apiKeysHtml(d) {
       <td>${k.lastUsedAt ? escapeHtml(fmtDate(k.lastUsedAt)) : '<span class="muted">noch nie</span>'}</td>
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${k.name}`)}<div data-row-actions hidden>
         <button type="button" class="btn btn-ghost btn-sm apik-audit" data-id="${k.id}">Aufrufe ansehen</button>
-        ${k.state === "widerrufen" ? "" : `<button type="button" class="btn btn-danger btn-sm apik-revoke" data-id="${k.id}" data-name="${escapeHtml(k.name)}">Widerrufen</button>`}
+        ${k.state === "widerrufen" ? `<button type="button" class="btn btn-danger btn-sm apik-delete" data-id="${k.id}" data-name="${escapeHtml(k.name)}">Löschen</button>` : `<button type="button" class="btn btn-danger btn-sm apik-revoke" data-id="${k.id}" data-name="${escapeHtml(k.name)}">Widerrufen</button>`}
       </div></td>
     </tr>`).join("");
   return `<section class="card admin-sec" data-sec="api-keys">
-    <div class="card-head"><h2>API-Schlüssel</h2><span class="muted">${d.keys.length}</span></div>
+    <div class="card-head"><h2>API-Schlüssel</h2><span class="muted">${shown.length}${shown.length !== d.keys.length ? ` von ${d.keys.length}` : ""}</span></div>
     <p class="muted">Ein Schlüssel handelt immer im Namen dessen, der ihn anlegt: Er darf nur, was die gewählten Bereiche erlauben <em>und</em> was diese Person laut ihrer Rolle darf. Wird die Person deaktiviert, gilt der Schlüssel nicht mehr.</p>
     ${d.keys.length === 0
       ? `<div class="empty-state"><h3>Noch kein API-Schlüssel</h3><p>Lege einen Schlüssel für n8n, eigene Skripte oder andere Werkzeuge an.</p><button type="button" class="btn btn-primary apik-new">${PLUS_ICON} API-Schlüssel anlegen</button></div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">API-Schlüssel</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Besitzer</th><th scope="col">Bereiche</th><th scope="col">Gültig bis</th><th scope="col">Zuletzt benutzt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-      <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm apik-new">${PLUS_ICON} API-Schlüssel anlegen</button></div>`}
+      <tbody>${rows || '<tr><td colspan="7" class="muted">Alle Schlüssel sind widerrufen und ausgeblendet.</td></tr>'}</tbody></table></div>
+      <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm apik-new">${PLUS_ICON} API-Schlüssel anlegen</button>${revokedCount ? `<span class="spacer"></span><label class="check"><input type="checkbox" id="apik-hide-revoked"${apiHideRevoked ? " checked" : ""}> Widerrufene ausblenden (${revokedCount})</label>` : ""}</div>`}
     <p class="field-error form-error" hidden></p>
   </section>`;
 }
@@ -81,7 +108,7 @@ function apiHookActionsHtml(w) {
   const dataAttrs = `data-id="${w.id}" data-name="${escapeHtml(w.name)}" data-owner="${escapeHtml(w.ownerName)}" data-own="${w.isOwner ? "1" : ""}"`;
   return [
     w.isOwner ? `<button type="button" class="btn btn-ghost btn-sm apiw-edit" data-id="${w.id}">Bearbeiten</button>` : "",
-    `<button type="button" class="btn btn-ghost btn-sm apiw-test" data-id="${w.id}">Test senden</button>`,
+    w.isOwner ? `<button type="button" class="btn btn-ghost btn-sm apiw-test" data-id="${w.id}">Test senden</button>` : "",
     `<button type="button" class="btn btn-ghost btn-sm apiw-log" data-id="${w.id}">Zustell-Log</button>`,
     w.isOwner ? `<button type="button" class="btn btn-ghost btn-sm apiw-rotate" ${dataAttrs}>Geheimnis erneuern</button>` : "",
     w.active ? `<button type="button" class="btn btn-ghost btn-sm apiw-off" ${dataAttrs}>Deaktivieren</button>` : "",
@@ -206,6 +233,18 @@ function wireApiPage(d) {
       showFormError(keySec, err.message);
     }
   }));
+  document.getElementById("apik-hide-revoked")?.addEventListener("change", (e) => { apiHideRevoked = e.target.checked; renderApiPage(); });
+  view.querySelectorAll(".apik-delete").forEach((b) => b.addEventListener("click", async () => {
+    const ok = await window.stackDialog.confirm(`Den widerrufenen Schlüssel „${b.dataset.name}“ aus der Liste löschen? Seine Aufrufe bleiben im Protokoll, ohne Zuordnung.`, { title: "Schlüssel löschen", confirmLabel: "Löschen", danger: true });
+    if (!ok) return;
+    try {
+      await api(`/api/settings/api-keys/${b.dataset.id}`, { method: "DELETE" });
+      flash("Schlüssel gelöscht.");
+      render();
+    } catch (err) {
+      showFormError(keySec, err.message);
+    }
+  }));
   view.querySelectorAll(".apiw-new").forEach((b) => b.addEventListener("click", () => openWebhookDialog(null)));
   view.querySelectorAll(".apiw-edit").forEach((b) => b.addEventListener("click", () => {
     const w = d.webhooks.find((x) => String(x.id) === b.dataset.id);
@@ -218,7 +257,7 @@ function wireApiPage(d) {
       const r = await api(`/api/settings/webhooks/${b.dataset.id}/test`, { method: "POST" });
       const dl = r.delivery;
       if (dl.state === "ok") flash(`Test zugestellt (HTTP ${dl.status}).`);
-      else window.stackDialog.warn(`Test nicht zugestellt: ${dl.error || `HTTP ${dl.status}`}`);
+      else window.stackDialog.warn(`Test nicht zugestellt: ${dl.error || `HTTP ${dl.status}`}${apiStatusHint(dl.status) ? `. ${apiStatusHint(dl.status)}` : ""}`);
       render();
     } catch (err) {
       b.disabled = false;
@@ -395,7 +434,7 @@ async function openWebhookLog(id) {
       <td class="mono">${escapeHtml(d.event)}${d.test ? ' <span class="badge">Test</span>' : ""}${d.ticketId ? `<br><a href="#/tickets/${d.ticketId}">Ticket öffnen</a>` : ""}</td>
       <td>${API_DELIVERY_STATE[d.state] || escapeHtml(d.state)}${d.nextAttemptAt ? `<br><span class="muted text-xs">nächster Versuch ${escapeHtml(fmtDate(d.nextAttemptAt))}</span>` : ""}</td>
       <td>${d.attempts}</td>
-      <td>${d.lastStatus ? `HTTP ${d.lastStatus}` : ""}${d.lastError ? `<br><span class="muted text-xs">${escapeHtml(d.lastError)}</span>` : ""}</td>
+      <td>${apiDeliveryResultHtml(d)}</td>
       <td>${d.state === "failed" && !d.test ? `<button type="button" class="btn btn-ghost btn-sm apiw-retry" data-id="${d.id}">Erneut senden</button>` : ""}</td>
     </tr>`).join("");
   const overlay = openDialog(`

@@ -30,7 +30,7 @@ test("Excel-Import (Einzel und Mappe) nutzt die zentrale Drop-Zone statt eines r
 });
 
 test("404/403 einer Route werden angezeigt, ohne console.error", () => {
-  const i = app.indexOf("const notice = accessOrMissingHtml(err);");
+  const i = app.indexOf("const notice = accessOrMissingHtml(err) || (await noAppAccessHtml(err));");
   const j = app.indexOf('console.error("View konnte nicht geladen werden"');
   assert.ok(i !== -1 && j > i, "console.error steht erst nach dem 404/403-Zweig");
 });

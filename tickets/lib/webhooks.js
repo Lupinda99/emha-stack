@@ -478,9 +478,11 @@ function createWebhooks(opts) {
   }
 
   // „Test senden": sofort, einmal, auch bei abgeschaltetem Webhook; zählt nicht zur Fehlerserie.
-  async function testSend(id) {
+  async function testSend(id, user) {
     const hook = getRow(id);
     if (!hook) return { status: 404, error: "Webhook nicht gefunden" };
+    // Eine Testzustellung geht an das Ziel des Besitzers (und trägt sein Geheimnis): nur er löst sie aus.
+    if (!user || user.username !== hook.owner) return { status: 403, error: `Nur der Besitzer (${hook.owner_name || hook.owner}) kann eine Testzustellung auslösen: sie geht an sein Ziel.` };
     const d = insertDelivery({ hook, event: "ping", data: { webhook: { id: hook.id, name: hook.name }, message: "Testzustellung aus dem Service Desk" }, test: true });
     const r = await attempt(d, hook);
     return { delivery: { id: d.id, uuid: d.uuid, state: r.state, status: r.status, error: r.error } };
@@ -628,4 +630,4 @@ function createWebhooks(opts) {
   return { keyReady, list, get: (id, viewer) => { const r = getRow(id); return r ? describe(r, viewer) : null; }, create, update, rotate, deactivate, remove, adminLog, deliveries, retry, testSend, collect, deliver, tick, prune, sealer };
 }
 
-module.exports = { createWebhooks, keyReady, NO_KEY_MESSAGE, EVENTS, EVENT_KEYS, BACKOFF_MS, MAX_ATTEMPTS, DISABLE_AFTER, checkUrl, validateInput, sign, newSecret, httpsTransport, maskUrl };
+module.exports = { createWebhooks, createSealer, secretHint, keyReady, NO_KEY_MESSAGE, EVENTS, EVENT_KEYS, BACKOFF_MS, MAX_ATTEMPTS, DISABLE_AFTER, checkUrl, validateInput, sign, newSecret, httpsTransport, maskUrl };

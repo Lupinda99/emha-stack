@@ -276,6 +276,16 @@ function createStore(db, { now = () => Date.now() } = {}) {
     return { ok: true };
   }
 
+  // Nur widerrufene Schlüssel lassen sich löschen (die Liste bleibt sonst unbegrenzt); die Aufrufe
+  // bleiben im Protokoll (key_id wird leer, ON DELETE SET NULL).
+  function remove(id) {
+    const row = q.byId.get(id);
+    if (!row) return { status: 404, error: "Schlüssel nicht gefunden" };
+    if (!row.revoked_at) return { status: 409, error: "Nur widerrufene Schlüssel lassen sich löschen. Widerrufe ihn zuerst." };
+    db.prepare("DELETE FROM api_keys WHERE id = ?").run(id);
+    return { ok: true };
+  }
+
   // Liefert { row } oder { code } (unauthorized | expired | revoked) — der Aufrufer macht daraus
   // eine einheitliche 401 (welcher Fall es war, steht nur im Audit-Log).
   function lookup(given) {
@@ -353,7 +363,7 @@ function createStore(db, { now = () => Date.now() } = {}) {
   }
 
   return {
-    create, revoke, lookup, touch, audit, auditList, prune, idemBegin, idemFinish,
+    create, revoke, remove, lookup, touch, audit, auditList, prune, idemBegin, idemFinish,
     get: (id) => { const r = q.byId.get(id); return r ? describe(r, now()) : null; },
     list: () => q.list.all().map((r) => describe(r, now())),
   };

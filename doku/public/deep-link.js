@@ -20,6 +20,9 @@
   // Hash-Routen ohne Kunden im Pfad. Genau diese Namen bauen `central-customers.js` (Summary,
   // Attention, Suche) in ihre URLs ein — wer hier etwas ergänzt, ergänzt es dort mit.
   const CUSTOMER_CONTEXT_ROUTES = {
+    // Reiter „Dokumentation" der Kundenleiste (doku/?customer=…, Hash leer = "/"): direkt zum Kunden
+    // statt auf die Übersicht ohne Kunde (Live-Test 2026-09-30, F14).
+    "/": (id) => `/kunden/${id}`,
     "/kunde": (id) => `/kunden/${id}`,
     "/geraete": (id) => `/kunden/${id}/geraete`,
     "/dokumente": (id) => `/kunden/${id}/it-doku?tab=dokumente`,

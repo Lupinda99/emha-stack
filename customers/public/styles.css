@@ -194,3 +194,7 @@ tr.is-purged { opacity: 0.6; }
 @media (max-width: 640px) {
   .diff-table { min-width: 0; }
 }
+
+/* Portal-Kontakte: Name, Zugang und Knopfgruppe dürfen umbrechen (sonst 381px bei 375px Breite, F2). */
+.portal-contact-row { flex-wrap: wrap; }
+.portal-contact-row > .cluster { min-width: 0; }

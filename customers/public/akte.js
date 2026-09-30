@@ -481,3 +481,14 @@ function wireContactFindings(root) {
     }
   }));
 }
+
+// Zeilenmenü eines Ansprechpartners: nur was das Recht erlaubt; ohne Einträge gibt es keinen
+// Menüknopf (kein Knopf ins Leere, Live-Test 2026-09-30).
+function contactRowMenuHtml(k, contacts) {
+  const remove = can("customers.kontakte")
+    ? `<button type="button" class="btn btn-danger btn-sm contact-delete" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Entfernen</button>`
+    : "";
+  const actions = contactRowActionsHtml(k, contacts) + remove;
+  if (!actions) return "";
+  return `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${k.name}`) : ""}<div data-row-actions hidden>${actions}</div>`;
+}

@@ -218,7 +218,8 @@ function quoteFactsCallouts(q) {
     if (q.orderTicket) out.push(`<p class="callout" role="status">Auftrag: <a href="#/tickets/${q.orderTicket.id}">${escapeHtml(q.orderTicket.label)} · ${escapeHtml(q.orderTicket.title)}</a>. Die Positionen stehen dort als Material und sind noch nicht abgerechnet.</p>`);
     else out.push(`<p class="callout callout-warn" role="alert">! Der Auftrag ist noch nicht angelegt${q.orderError ? ` (${escapeHtml(q.orderError)})` : ""}. Mit „Auftrag anlegen“ wird das Ticket mit dem Material erzeugt.</p>`);
   }
-  if (q.status === "versendet" || q.status === "abgelaufen") out.push(`<p class="callout" role="status">${q.status === "abgelaufen" ? "! " : ""}Version ${q.sentVersion} ${q.sentAt ? `versendet am ${escapeHtml(fmtDate(q.sentAt))}` : "versendet"}${q.sentTo ? ` an ${escapeHtml(q.sentTo)}` : ""}${q.status === "abgelaufen" ? " — die Gültigkeit ist abgelaufen. Mit einer neuen Version kannst du das Angebot erneut senden." : ". Der Kunde kann es im Kundenportal annehmen oder ablehnen (mit Portalzugang), oder du trägst die Antwort selbst ein."}</p>`);
+  if (q.mailFailed) out.push(`<p class="callout callout-warn" role="alert">! Die E-Mail mit dem Angebot konnte nicht zugestellt werden. Die Version ist festgeschrieben und die Nummer vergeben; mit „Erneut senden“ versuchst du den Versand noch einmal (auch an eine andere Adresse).</p>`);
+  if ((q.status === "versendet" && !q.mailFailed) || q.status === "abgelaufen") out.push(`<p class="callout" role="status">${q.status === "abgelaufen" ? "! " : ""}Version ${q.sentVersion} ${q.sentAt ? `versendet am ${escapeHtml(fmtDate(q.sentAt))}` : "versendet"}${q.sentTo ? ` an ${escapeHtml(q.sentTo)}` : ""}${q.status === "abgelaufen" ? " — die Gültigkeit ist abgelaufen. Mit einer neuen Version kannst du das Angebot erneut senden." : ". Der Kunde kann es im Kundenportal annehmen oder ablehnen (mit Portalzugang), oder du trägst die Antwort selbst ein."}</p>`);
   if (q.status === "entwurf" && q.revisionFrom) out.push(`<p class="callout callout-warn" role="status">! Du überarbeitest ein bereits versendetes Angebot (Version ${q.currentVersion}). Im Kundenportal ist es bis zum erneuten Versand nicht sichtbar. „Überarbeitung verwerfen“ stellt den vorigen Stand wieder her.</p>`);
   if (q.version && !q.version.locked && q.status === "entwurf" && q.problems && q.problems.length) out.push(`<p class="callout" role="status">Noch nicht versandfertig: ${q.problems.map(escapeHtml).join("; ")}.</p>`);
   return out.join("");
@@ -240,6 +241,7 @@ async function renderQuoteDetail(id, versionParam) {
   const mayEdit = quoteMayEdit();
   const maySend = can("angebote.versenden") && can("preise.sehen");
   const pdfHref = `/api/quotes/${q.id}/pdf?version=${q.version.version}`;
+  const pdfViewHref = `${pdfHref}&inline=1`;
 
   // Kopf: eine Hauptaktion je Zustand, der Rest im Mehr-Menü.
   let primary = null;
@@ -251,10 +253,16 @@ async function renderQuoteDetail(id, versionParam) {
       if (maySend) primary = { id: "hdr-q-send", label: "Versenden …" };
       if (q.revisionFrom && mayEdit) menu.push(item("m-q-discard", "Überarbeitung verwerfen", "vorigen Stand wiederherstellen"));
     } else if (q.status === "versendet") {
-      if (mayEdit) primary = { id: "hdr-q-accept", label: "Als angenommen markieren …" };
-      if (mayEdit) secondary = { id: "hdr-q-newversion", label: "Neue Version …" };
+      if (q.mailFailed && maySend) {
+        primary = { id: "hdr-q-resend", label: "Erneut senden …" };
+        if (mayEdit) secondary = { id: "hdr-q-accept", label: "Als angenommen markieren …" };
+      } else {
+        if (mayEdit) primary = { id: "hdr-q-accept", label: "Als angenommen markieren …" };
+        if (mayEdit) secondary = { id: "hdr-q-newversion", label: "Neue Version …" };
+      }
+      if (mayEdit && q.mailFailed) menu.push(item("m-q-newversion", "Neue Version …"));
       if (mayEdit) menu.push(item("m-q-decline", "Als abgelehnt markieren …"));
-      if (maySend) menu.push(item("m-q-resend", "Erneut senden …", "gleiche Version, z. B. als Erinnerung"));
+      if (maySend && !q.mailFailed) menu.push(item("m-q-resend", "Erneut senden …", "gleiche Version, z. B. als Erinnerung"));
     } else if (q.status === "abgelaufen") {
       if (mayEdit) primary = { id: "hdr-q-newversion", label: "Neue Version …" };
       if (mayEdit) menu.push(item("m-q-accept", "Als angenommen markieren …", "Kunde hat sich nachträglich gemeldet"));
@@ -267,7 +275,7 @@ async function renderQuoteDetail(id, versionParam) {
     }
     if (mayEdit && ["entwurf", "versendet", "abgelaufen", "abgelehnt"].includes(q.status)) menu.push(item("m-q-cancel", "Stornieren …", "Angebot zurückziehen"));
   }
-  menu.unshift(`<a class="menu-item" role="menuitem" href="${escapeHtml(pdfHref)}" download>PDF herunterladen<span class="menu-hint">Version ${q.version.version}${q.version.locked ? "" : ", Vorschau"}</span></a>`);
+  menu.unshift(`<a class="menu-item" role="menuitem" href="${escapeHtml(pdfViewHref)}" target="_blank" rel="noopener">PDF ansehen<span class="menu-hint">Version ${q.version.version}${q.version.locked ? "" : ", Vorschau"}, neuer Tab</span></a><a class="menu-item" role="menuitem" href="${escapeHtml(pdfHref)}" download>PDF herunterladen<span class="menu-hint">Version ${q.version.version}</span></a>`);
   if (q.ticket) menu.push(`<a class="menu-item" role="menuitem" href="#/tickets/${q.ticket.id}">Ursprungsticket ${escapeHtml(q.ticket.label)}</a>`);
   menu.push(`<a class="menu-item" role="menuitem" href="#/angebote?customer=${q.customerId}">Alle Angebote dieses Kunden</a>`);
   setHeader({
@@ -326,7 +334,7 @@ async function renderQuoteDetail(id, versionParam) {
           <td data-label="Stand">${x.locked ? `✓ festgeschrieben am ${escapeHtml(fmtDate(x.lockedAt))}` : "– Entwurf"}</td>
           <td data-label="Gültig bis">${x.validUntil ? escapeHtml(fmtDay(x.validUntil)) : "—"}</td>
           <td data-label="Brutto" class="num">${quoteMoney(x.grossCents)}</td>
-          <td data-label="Aktionen"><a class="btn btn-ghost btn-sm" href="#/angebote?id=${q.id}${x.version === q.currentVersion ? "" : `&version=${x.version}`}">Ansehen</a> ${mayEdit || can("angebote.sehen") ? `<a class="btn btn-ghost btn-sm" href="/api/quotes/${q.id}/pdf?version=${x.version}" download>PDF</a>` : ""}</td>
+          <td data-label="Aktionen">${x.version === q.version.version ? `<span class="muted" aria-current="true">✓ Wird angezeigt</span>` : `<a class="btn btn-ghost btn-sm" href="#/angebote?id=${q.id}${x.version === q.currentVersion ? "" : `&version=${x.version}`}">Ansehen</a>`} ${mayEdit || can("angebote.sehen") ? `<a class="btn btn-ghost btn-sm" href="/api/quotes/${q.id}/pdf?version=${x.version}&inline=1" target="_blank" rel="noopener">PDF ansehen<span class="sr-only"> (Version ${x.version}, neuer Tab)</span></a>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>
     </section>
     <section class="card">
@@ -505,6 +513,7 @@ function wireQuoteHeader(q) {
   const act = (fn) => async () => { try { await fn(); } catch (err) { stackDialog.error(err.message); } };
   on("hdr-q-send", () => openQuoteSendDialog(q, false));
   on("m-q-resend", () => openQuoteSendDialog(q, true));
+  on("hdr-q-resend", () => openQuoteSendDialog(q, true));
   on("hdr-q-accept", () => openQuoteDecisionDialog(q, "annehmen"));
   on("m-q-accept", () => openQuoteDecisionDialog(q, "annehmen"));
   on("m-q-decline", () => openQuoteDecisionDialog(q, "ablehnen"));
@@ -514,7 +523,7 @@ function wireQuoteHeader(q) {
     flash(r.already ? "Der Auftrag war schon angelegt." : "Auftrag angelegt.");
     render();
   }));
-  on("hdr-q-newversion", act(async () => {
+  const newVersion = act(async () => {
     const ok = await stackDialog.confirm(q.status === "versendet"
       ? "Eine neue Version anlegen? Das versendete Angebot bleibt lesbar, ist im Kundenportal aber nicht mehr sichtbar, bis du die neue Version versendest."
       : "Eine neue Version aus dem letzten Stand anlegen? Die alte Version bleibt lesbar.", { title: "Neue Version", confirmLabel: "Neue Version anlegen" });
@@ -522,7 +531,9 @@ function wireQuoteHeader(q) {
     await api(`/api/quotes/${q.id}/new-version`, { method: "POST" });
     flash("Neue Version angelegt.");
     navigate(`#/angebote?id=${q.id}`);
-  }));
+  });
+  on("hdr-q-newversion", newVersion);
+  on("m-q-newversion", newVersion);
   on("m-q-discard", act(async () => {
     const ok = await stackDialog.confirm("Die Überarbeitung verwerfen? Der vorige Stand des Angebots wird wiederhergestellt.", { title: "Überarbeitung verwerfen", confirmLabel: "Verwerfen", danger: true });
     if (!ok) return;
@@ -572,12 +583,21 @@ async function openQuoteSendDialog(q, resend) {
     if (!subject || !text) { showFormError(overlay, "Betreff und Text sind erforderlich"); return; }
     const ok = await stackDialog.confirm(`${q.number ? `Angebot ${q.number}` : "Das Angebot"} jetzt an ${to} senden?${resend ? "" : " Version " + prev.version + " wird dabei festgeschrieben."}`, { title: "Angebot senden", confirmLabel: "Jetzt senden" });
     if (!ok) return;
+    showFormError(overlay, "");
     try {
       await api(`/api/quotes/${q.id}/send`, { method: "POST", body: { confirm: true, to, subject, text } });
     } catch (err) {
-      overlay.remove();
-      stackDialog.error(err.message);
-      render();
+      // Festgeschrieben, aber Mail nicht zugestellt (502 mit Angebotsstatus): der Zustand hat sich
+      // geändert, ein zweites „Senden" aus diesem Dialog wäre falsch. Dialog zu, Seite neu, Meldung
+      // des Servers als Warnung; „Erneut senden" steht dann im Kopf bereit.
+      if (err.data && err.data.mailFailed) {
+        overlay.remove();
+        stackDialog.warn(err.message);
+        await render();
+        return;
+      }
+      // Sonst ist nichts passiert: Fehler steht im Dialog (aktuelle Meldung, Eingaben bleiben).
+      showFormError(overlay, err.message);
       return;
     }
     overlay.remove();

@@ -51,8 +51,18 @@ function avProductHtml(a) {
     <div class="text-xs muted">${escapeHtml(main.stateLabel)}${others.length ? ` · ${escapeHtml(others.slice(0, 2).join(" · "))}` : ""}</div>`;
 }
 
+// Schnellscan: fehlt das Recht, gibt es keinen Knopf; sonst immer ein Knopf. Ist ein Scan nicht
+// möglich (Demo-Kunde, Defender nicht aktiv, noch kein Ergebnis), steht er gesperrt da und der Grund
+// daneben als Text (nicht nur als Tooltip, Live-Test 2026-09-30).
 function avScanButtonHtml(a, demo) {
-  if (!can("rmm.command.service") || demo || !a.scan.possible) return "";
+  if (!can("rmm.command.service")) return "";
+  const reason = demo
+    ? "Im Demo-Kunden nicht möglich (kein echter Agent)."
+    : !a.scan.possible ? a.scan.reason : "";
+  if (reason) {
+    const id = `av-scan-why-${a.agentId}`;
+    return `<button type="button" class="btn btn-ghost btn-sm" disabled aria-describedby="${id}">Schnellscan …</button> <span class="text-xs muted" id="${id}">${escapeHtml(reason)}</span>`;
+  }
   return `<button type="button" class="btn btn-ghost btn-sm" data-av-scan="${a.agentId}" data-av-name="${escapeHtml(a.deviceName)}">Schnellscan …</button>`;
 }
 

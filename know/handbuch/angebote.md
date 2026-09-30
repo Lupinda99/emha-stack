@@ -66,8 +66,10 @@ endgültig: Änderungen gehören dann an den Auftrag (das Ticket).
 
 # PDF und Versand
 
-- **PDF herunterladen** (Mehr-Menü): das Angebot im Firmen-Layout mit Logo, Positionen, Summen und
-  Texten. Ein Entwurf ist eine Vorschau mit dem Vermerk „ENTWURF“.
+- **PDF ansehen** (Mehr-Menü und in der Versionsliste): öffnet das Angebot im Firmen-Layout in einem
+  neuen Browser-Tab; **PDF herunterladen** (Mehr-Menü) speichert die Datei. Ein Entwurf ist eine
+  Vorschau mit dem Vermerk „ENTWURF“. In der Versionsliste steht bei der gerade angezeigten Version
+  „✓ Wird angezeigt“, die übrigen öffnest du mit **Ansehen**.
 - **Versenden …** öffnet die Rückfrage: Empfänger, Betreff und Text der Mail (mit Anhang, PDF) stehen
   zur Kontrolle und lassen sich ändern; danach fragt der Dialog noch einmal **„Jetzt senden“**. Beim
   ersten Versand steht in Betreff, Text und Dateiname noch der Platzhalter **[Angebotsnummer]** — er
@@ -77,8 +79,11 @@ endgültig: Änderungen gehören dann an den Auftrag (das Ticket).
 - Die Mail geht über den vorhandenen Mailweg (Einstellungen → E-Mail). Der **Text der Mail und der
   Anhang** stehen als Kopie im **Verlauf** des Angebots (Prüfsumme des PDF); am Ursprungsticket
   erscheint ein Verlaufseintrag.
-- Scheitert die Zustellung, bleibt die Version festgeschrieben und der Fehler steht im Verlauf:
-  **Erneut senden …** (Mehr-Menü) wiederholt genau diese Version, auch als Erinnerung.
+- Scheitert die Zustellung, bleibt die Version festgeschrieben, die Nummer ist vergeben (der
+  Nummernkreis bleibt lückenlos) und der Fehler steht im Verlauf. Der Dialog schließt mit der
+  Fehlermeldung, die Akte zeigt einen Hinweis und **Erneut senden …** als Hauptaktion; das
+  wiederholt genau diese Version, auch an eine andere Adresse. Auch als Erinnerung nutzbar
+  (Mehr-Menü).
 
 # Annahme
 

@@ -66,7 +66,7 @@ function progress({ budgetMinutes = null, budgetCents = null, usedMinutes = 0, u
 function usageFor(db, projectIds) {
   const out = new Map();
   const ids = projectIds.filter((id) => Number.isInteger(id));
-  for (const id of ids) out.set(id, { minutes: 0, billableMinutes: 0, cents: 0, openPrice: 0, entries: 0 });
+  for (const id of ids) out.set(id, { minutes: 0, billableMinutes: 0, cents: 0, openPrice: 0, includedMinutes: 0, entries: 0 });
   if (!ids.length) return out;
   const types = AT.typeMap(db);
   const contracts = new Map();
@@ -76,7 +76,7 @@ function usageFor(db, projectIds) {
     return contracts.get(cid);
   };
   const rows = db
-    .prepare(`SELECT t.project_id AS project_id, e.* FROM time_entries e JOIN tickets t ON t.id = e.ticket_id WHERE t.project_id IN (${ids.map(() => "?").join(",")})`)
+    .prepare(`SELECT t.project_id AS project_id, t.contract_id AS ticket_contract_id, e.* FROM time_entries e JOIN tickets t ON t.id = e.ticket_id WHERE t.project_id IN (${ids.map(() => "?").join(",")})`)
     .all(...ids);
   for (const e of rows) {
     const u = out.get(e.project_id);
@@ -84,7 +84,9 @@ function usageFor(db, projectIds) {
     u.entries += 1;
     u.minutes += e.minutes;
     if (b.billable) u.billableMinutes += e.minutes;
-    const amt = PRICING.timeAmount(contractOf(e.contract_id), b.billed, b.billable);
+    // Der Satz kommt vom Vertrag der Buchung; fehlt der (Zeit vor der Vertragszuordnung), gilt der Vertrag des Tickets.
+    const amt = PRICING.timeAmount(contractOf(e.contract_id || e.ticket_contract_id), b.billed, b.billable);
+    if (amt.mode === "enthalten") u.includedMinutes += e.minutes;
     if (amt.mode === "offen") u.openPrice += 1;
     else if (amt.amountCents) u.cents += amt.amountCents;
   }
@@ -220,7 +222,7 @@ function taskRow(r, names) {
 }
 
 function projectRow(r, { usage, tasks, names, customerName, withPrices = true }) {
-  const u = usage || { minutes: 0, billableMinutes: 0, cents: 0, openPrice: 0, entries: 0 };
+  const u = usage || { minutes: 0, billableMinutes: 0, cents: 0, openPrice: 0, includedMinutes: 0, entries: 0 };
   return {
     id: r.id, customerId: r.customer_id, customerName: customerName != null ? customerName : r.customer_name || null,
     name: r.name, description: r.description || null, owner: r.owner || null,
@@ -229,7 +231,7 @@ function projectRow(r, { usage, tasks, names, customerName, withPrices = true })
     startDate: r.start_date || null, endDate: r.end_date || null,
     budgetMinutes: r.budget_minutes || null, budgetHours: r.budget_minutes ? r.budget_minutes / 60 : null,
     budgetCents: r.budget_cents || null, quoteId: r.quote_id || null,
-    usedMinutes: u.minutes, billableMinutes: u.billableMinutes, usedCents: u.cents, openPriceEntries: u.openPrice,
+    usedMinutes: u.minutes, billableMinutes: u.billableMinutes, usedCents: u.cents, openPriceEntries: u.openPrice, includedMinutes: u.includedMinutes || 0,
     progress: progress({ budgetMinutes: r.budget_minutes, budgetCents: r.budget_cents, usedMinutes: u.minutes, usedCents: u.cents, withPrices }),
     tasks: tasks || { open: 0, done: 0, overdue: 0 },
     demo: !!r.demo,

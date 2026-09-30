@@ -382,7 +382,7 @@ async function loadListHelpers() {
 async function renderCustomers() {
   renderHead({
     title: "Kunden",
-    primary: `<button type="button" class="btn btn-primary" data-action="new-customer" data-shortcut="new">${PLUS_ICON} Kunde anlegen</button>`,
+    primary: can("customers.anlegen") ? `<button type="button" class="btn btn-primary" data-action="new-customer" data-shortcut="new">${PLUS_ICON} Kunde anlegen</button>` : "",
     actions: { "new-customer": () => openCustomerDialog(null) },
   });
   await loadListHelpers();
@@ -512,7 +512,7 @@ async function loadCustomerList() {
       <p>${filtered ? "Filter anpassen oder zurücksetzen." : "Der Kundenstamm ist die eine Kundenakte für alle Werkzeuge: Stammdaten, Ansprechpartner und Tags stehen hier einmal und werden von Service Desk, Dokumentation, Monitoring und den übrigen Apps mitbenutzt. Zuerst einen Kunden anlegen oder eine CSV-Liste importieren."}</p>
       ${filtered
         ? `<button type="button" class="btn btn-ghost" id="empty-filter-reset">Filter zurücksetzen</button>`
-        : `<div class="cluster"><button type="button" class="btn btn-primary" id="empty-new">Ersten Kunden anlegen</button><button type="button" class="btn btn-ghost" id="empty-import">CSV importieren</button></div>`}
+        : can("customers.anlegen") || can("customers.import") ? `<div class="cluster">${can("customers.anlegen") ? '<button type="button" class="btn btn-primary" id="empty-new">Ersten Kunden anlegen</button>' : ""}${can("customers.import") ? '<button type="button" class="btn btn-ghost" id="empty-import">CSV importieren</button>' : ""}</div>` : ""}
     </div>`;
     document.getElementById("empty-new")?.addEventListener("click", () => openCustomerDialog(null));
     document.getElementById("empty-import")?.addEventListener("click", () => navigate("#/import"));
@@ -706,7 +706,7 @@ function portalCardHtml(c, contacts) {
             <span class="field-label">Zugang je Ansprechpartner</span>
             ${contacts.length === 0
               ? '<p class="muted">Noch keine Ansprechpartner — ohne einen kann sich niemand im Portal anmelden.</p>'
-              : `<ul class="list">${contacts.map((k) => `<li class="list-row">
+              : `<ul class="list">${contacts.map((k) => `<li class="list-row portal-contact-row">
                   <span>${escapeHtml(k.name)}</span>
                   <span class="muted small" id="portal-lastlogin-${escapeHtml(k.id)}"></span>
                   <span class="spacer"></span>
@@ -770,7 +770,7 @@ async function renderCustomerDetail(id) {
     title: c.name,
     crumb: c.number || c.name,
     metaHtml: `<span class="head-meta">${statusBadge(c.status)}</span>`,
-    secondary: c.purgedAt ? "" : `<button type="button" class="btn btn-secondary" data-action="edit">Bearbeiten</button>`,
+    secondary: c.purgedAt || !can("customers.bearbeiten") ? "" : `<button type="button" class="btn btn-secondary" data-action="edit">Bearbeiten</button>`,
     groups: [
       ...(own.length ? [{ label: "Dieser Kunde", items: own }] : []),
       ...(c.deletedAt ? [] : [{ label: "In anderen Modulen", items: customerModuleLinks(c.id).filter((l) => l.href).map((l) => ({ href: l.href, text: l.label })) }]),
@@ -819,7 +819,7 @@ async function renderCustomerDetail(id) {
     <div class="detail-layout">
       <div class="stack">
         <section class="card" data-fold="contacts">
-          <div class="card-head"><h2>Ansprechpartner</h2>${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="new-contact-btn">${PLUS_ICON} Hinzufügen</button>`}</div>
+          <div class="card-head"><h2>Ansprechpartner</h2>${c.purgedAt || !can("customers.kontakte") ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="new-contact-btn">${PLUS_ICON} Hinzufügen</button>`}</div>
           ${data.contacts.length === 0
             ? `<p class="muted">Noch keine Ansprechpartner. Der Hauptkontakt erscheint in der Kundenliste und in den Apps.</p>`
             // Kompakt (Nutzerwunsch 2026-09-29): eine Zeile je Ansprechpartner — Name, Funktion,
@@ -828,10 +828,10 @@ async function renderCustomerDetail(id) {
             : `<div class="table-wrap"><table class="data-table is-compact is-cards contact-table"><caption class="sr-only">Ansprechpartner</caption>
               <thead><tr><th scope="col">Name</th><th scope="col">Rollen</th><th scope="col">Kontakt</th><th scope="col" class="row-menu-cell no-print"><span class="sr-only">Aktionen</span></th></tr></thead>
               <tbody>${data.contacts.map((k) => `<tr data-row-menu="">
-                <td data-label="Name" data-card="title" class="contact-name-cell"><button type="button" class="row-link contact-edit" data-id="${escapeHtml(k.id)}">${escapeHtml(k.name)}</button>${k.role ? `<span class="muted small"> · ${escapeHtml(k.role)}</span>` : ""}</td>
+                <td data-label="Name" data-card="title" class="contact-name-cell">${can("customers.kontakte") ? `<button type="button" class="row-link contact-edit" data-id="${escapeHtml(k.id)}">${escapeHtml(k.name)}</button>` : `<strong>${escapeHtml(k.name)}</strong>`}${k.role ? `<span class="muted small"> · ${escapeHtml(k.role)}</span>` : ""}</td>
                 <td data-label="Rollen">${contactRolesCompactHtml(k)}</td>
                 <td data-label="Kontakt" class="small">${contactLineHtml(k)}</td>
-                <td class="row-menu-cell no-print">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${k.name}`) : ""}<div data-row-actions hidden>${contactRowActionsHtml(k, data.contacts)}<button type="button" class="btn btn-danger btn-sm contact-delete" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Entfernen</button></div></td>
+                <td class="row-menu-cell no-print">${contactRowMenuHtml(k, data.contacts)}</td>
               </tr>`).join("")}</tbody>
             </table></div>`}
         </section>
@@ -841,13 +841,13 @@ async function renderCustomerDetail(id) {
           <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
           <div class="field masterdata-tags">
             <span class="field-label">Tags</span>
-            <div class="cluster">${tagChips(c.tags)}${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="tags-btn">Tags ändern</button>`}</div>
+            <div class="cluster">${tagChips(c.tags)}${c.purgedAt || !can("customers.bearbeiten") ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="tags-btn">Tags ändern</button>`}</div>
           </div>
           <div class="field masterdata-logo">
             <span class="field-label">Logo</span>
             <div class="cluster">
               <span class="logo-preview">${data.logo && data.logo.set ? `<img src="/api/customers/${encodeURIComponent(c.id)}/logo?v=${escapeHtml(String(data.logo.updatedAt))}" alt="Logo von ${escapeHtml(c.name)}">` : '<span class="is-empty">Kein Logo — erscheint in PDFs rechts oben, z. B. im Leistungsnachweis.</span>'}</span>
-              ${c.purgedAt ? "" : `<label class="btn btn-ghost btn-sm no-print" for="logo-file">${data.logo && data.logo.set ? "Ersetzen" : "Logo hochladen"}</label><input id="logo-file" type="file" accept="image/png,image/jpeg" class="sr-only">${data.logo && data.logo.set ? '<button type="button" class="btn btn-ghost btn-sm no-print" id="logo-remove">Entfernen</button>' : ""}`}
+              ${c.purgedAt || !can("customers.bearbeiten") ? "" : `<label class="btn btn-ghost btn-sm no-print" for="logo-file">${data.logo && data.logo.set ? "Ersetzen" : "Logo hochladen"}</label><input id="logo-file" type="file" accept="image/png,image/jpeg" class="sr-only">${data.logo && data.logo.set ? '<button type="button" class="btn btn-ghost btn-sm no-print" id="logo-remove">Entfernen</button>' : ""}`}
             </div>
           </div>
           <div class="field masterdata-notes">
@@ -857,7 +857,7 @@ async function renderCustomerDetail(id) {
         </section>
 
         ${customFieldDefs.length ? `<section class="card" data-fold="customfields">
-          <div class="card-head"><h2>Weitere Angaben</h2>${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="customfields-btn">Bearbeiten</button>`}</div>
+          <div class="card-head"><h2>Weitere Angaben</h2>${c.purgedAt || !can("customers.bearbeiten") ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="customfields-btn">Bearbeiten</button>`}</div>
           <dl class="facts">${customFieldDefs.map((f) => `<div><dt>${escapeHtml(f.label)}</dt><dd>${renderCustomFieldValue(f, c.customFields[f.key])}</dd></div>`).join("")}</dl>
         </section>` : ""}
 

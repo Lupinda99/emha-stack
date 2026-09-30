@@ -60,6 +60,14 @@ function install(app, { authUser, store, webhooks, baseUrl }) {
     res.json({ ok: true, ...payload(req) });
   });
 
+  app.delete("/api/settings/api-keys/:id", (req, res) => {
+    const id = idOf(req.params.id);
+    const r = id ? store.remove(id) : { status: 404, error: "Schlüssel nicht gefunden" };
+    if (r.error) return res.status(r.status || 400).json({ error: r.error });
+    noStore(res);
+    res.json({ ok: true, ...payload(req) });
+  });
+
   app.get("/api/settings/api-keys/:id/audit", (req, res) => {
     const id = idOf(req.params.id);
     const key = id ? store.get(id) : null;
@@ -103,7 +111,7 @@ function install(app, { authUser, store, webhooks, baseUrl }) {
 
   app.post("/api/settings/webhooks/:id/test", async (req, res) => {
     const id = idOf(req.params.id);
-    const r = id ? await webhooks.testSend(id) : { status: 404, error: "Webhook nicht gefunden" };
+    const r = id ? await webhooks.testSend(id, actor(req)) : { status: 404, error: "Webhook nicht gefunden" };
     if (r.error) return res.status(r.status || 400).json({ error: r.error });
     noStore(res);
     res.json({ ...r, ...payload(req) });

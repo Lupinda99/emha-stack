@@ -153,10 +153,10 @@ async function avStats(db, customerId, bounds, now) {
   const agents = (await db.query(
     `SELECT a.*, gd.name AS device_name FROM rmm_agents a LEFT JOIN general_devices gd ON gd.id = a.general_device_id
       WHERE a.customer_id = $1 AND a.status = 'active'
-        AND EXISTS (SELECT 1 FROM rmm_av_agents v WHERE v.agent_id = a.id AND v.last_result_at IS NOT NULL)
       ORDER BY lower(a.hostname)`, [customerId])).rows;
   if (!agents.length) return { devices: [], counts: null, threats: [] };
-  const list = (await loadAgents(db, agents, { now: new Date(now) })).filter((a) => a.status !== "off");
+  // Wie die Ansicht (av-routes.js): alle aktiven Geräte des Kunden, auch ohne Ergebnis („unbekannt“) — sonst weichen die Zahlen ab.
+  const list = await loadAgents(db, agents, { now: new Date(now) });
   const threats = (await db.query(
     `SELECT a.hostname, t.agent_id, t.name, t.status, t.detected_at FROM rmm_av_threats t JOIN rmm_agents a ON a.id = t.agent_id
       WHERE a.customer_id = $1 AND t.detected_at >= $2 AND t.detected_at < $3 ORDER BY t.detected_at`, [customerId, bounds.start, bounds.end])).rows
@@ -236,7 +236,7 @@ async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() }
 function avKpiLine(v) {
   const c = v.counts;
   const open = v.threats.filter((t) => t.open).length;
-  return `Virenschutz: ${c.protected} von ${c.devices} Geräten wirksam geschützt, ${c.noEffective} ohne wirksamen Schutz`
+  return `Virenschutz: ${c.protected} von ${c.devices} ${c.devices === 1 ? "Gerät" : "Geräten"} wirksam geschützt, ${c.noEffective} ohne wirksamen Schutz`
     + `${c.outdated ? `, ${c.outdated} mit veralteten Signaturen` : ""}${c.unknown ? `, ${c.unknown} ohne aktuellen Stand` : ""}; `
     + `Bedrohungen im Monat: ${v.threats.length}${v.threats.length ? (open ? ` (${open} nicht beseitigt)` : " (alle beseitigt)") : ""}`;
 }

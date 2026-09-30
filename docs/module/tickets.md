@@ -1877,3 +1877,12 @@ Tickets an n8n“ auf `https://example.invalid/…` mit Platzhalter-Geheimnis. I
   ist eine byteidentische Kopie aus `customers/client/` (Test `customers/test/
   client-copies.test.js` prüft das im Repo); Änderungen an der Sync-Logik gehören dort hin, nicht
   in die Kopie unter `tickets/lib/`.
+- Angebot-Versand ist ein Zustand, kein Rollback: erst festschreiben und Nummer vergeben, dann
+  Mail. Scheitert die Mail, bleibt „versendet“ (Antwort 502 mit `mailFailed`), die Akte zeigt
+  „Erneut senden“ als Hauptaktion. Ein Rollback würde bei unklarem Mailergebnis (Server nahm an,
+  Antwort ging verloren) Doppelversand oder ein Loch im Nummernkreis riskieren.
+- Ticketakte, Kundenakte und Statusseite blenden Schreibknöpfe nach dem Recht aus `/api/me` aus
+  (Ticketakte: Tabelle `TICKET_WRITE_GATES` in `tickets/public/app.js`, gleiche Rechte wie
+  `lib/permissions.js`); entschieden wird weiter im Server.
+- Webhook „Test senden“ nur für den Besitzer; widerrufene API-Schlüssel sind ausblendbar und
+  löschbar (`DELETE /api/settings/api-keys/:id`, nur widerrufene).

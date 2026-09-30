@@ -238,3 +238,14 @@ test("Monatsbericht Virenschutz: Übersichtszeile und Abschnitt mit Geräten und
   assert.ok(empty.seen.texts.includes("Noch kein Gerät mit Virenschutz-Überwachung bei diesem Kunden."));
   assert.ok(!empty.seen.texts.some((t) => t.startsWith("Virenschutz:")));
 });
+
+test("Monatsbericht Virenschutz: Einzahl/Mehrzahl und dieselbe Gerätezählung wie die Ansicht (F11)", () => {
+  const line = (devices, protectedN) => RR.avKpiLine({ counts: { devices, protected: protectedN, noEffective: 0, outdated: 0, unknown: 0 }, threats: [] });
+  assert.match(line(1, 1), /^Virenschutz: 1 von 1 Gerät wirksam geschützt,/);
+  assert.match(line(14, 10), /^Virenschutz: 10 von 14 Geräten wirksam geschützt,/);
+  // avStats zählt wie GET /api/rmm/av: alle aktiven Geräte, auch ohne Ergebnis und ohne „aus“-Filter.
+  const src = require("fs").readFileSync(require("path").join(__dirname, "rmm-monthly-report-routes.js"), "utf8");
+  const stats = src.slice(src.indexOf("async function avStats"), src.indexOf("async function buildMonthlyReport"));
+  assert.doesNotMatch(stats, /EXISTS \(SELECT 1 FROM rmm_av_agents/);
+  assert.doesNotMatch(stats, /status !== "off"/);
+});

@@ -54,7 +54,7 @@ function callsCardHtml(t) {
     parts.push(telLinkHtml(c.number));
     let action = "";
     if (c.booked) action = '<span class="status-ok">✓ Tätigkeit erfasst</span>';
-    else if (c.suggestedMinutes && (can("zeiten.erfassen") || can("tickets.bearbeiten"))) {
+    else if (c.suggestedMinutes && can("zeiten.erfassen")) {
       action = `<button type="button" class="btn btn-ghost btn-sm" data-call-book="${c.id}" data-ticket="${t.id}" data-minutes="${c.suggestedMinutes}">Als Tätigkeit buchen (${c.suggestedMinutes} min)</button>`;
     } else if (c.suggestedMinutes) action = `<span class="muted">Vorschlag: ${c.suggestedMinutes} min</span>`;
     return `<li>${parts.join(" · ")}${action ? ` <span class="no-print">${action}</span>` : ""}</li>`;

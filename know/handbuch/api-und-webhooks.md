@@ -137,8 +137,11 @@ kann nur sie ihn **bearbeiten** (Ziel-URL, Ereignisse, interne Notizen, wieder e
 Host und maskiertem Pfad (z. B. `hooks.example.com/…`) und können sie nur **deaktivieren** oder
 **löschen** — jeweils mit Rückfrage. Der Besitzer bekommt dann eine Meldung in der Glocke, und die
 Aktion steht im **Verlauf** unter der Webhook-Liste. Die volle Ziel-URL deckt nur der Besitzer mit
-dem Auge auf. Fremde **API-Schlüssel** lassen sich ebenso nicht ändern, nur widerrufen (Schlüssel
-kann man grundsätzlich nicht bearbeiten).
+dem Auge auf. Auch **Test senden** löst nur der Besitzer aus: die Testzustellung geht an sein Ziel
+und trägt sein Geheimnis. Fremde **API-Schlüssel** lassen sich ebenso nicht ändern, nur widerrufen
+(Schlüssel kann man grundsätzlich nicht bearbeiten). Widerrufene Schlüssel blendet die Liste
+vorgabemäßig aus (Schalter **Widerrufene ausblenden**); ein widerrufener Schlüssel lässt sich mit
+**Löschen** (mit Rückfrage) aus der Liste entfernen, seine Aufrufe bleiben im Protokoll.
 
 Ereignisse: `ticket.created`, `ticket.updated`, `ticket.status_changed`, `ticket.commented`,
 `alert.created`. Gesendet werden nur Tickets, die **du** sehen darfst; interne Notizen nur, wenn
