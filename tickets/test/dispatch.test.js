@@ -383,9 +383,10 @@ test("Prüfung: Überschneidung, Abwesenheit mit Vertretung, Geschäftszeit — 
   r = await chk({ username: "b.keller", startsAt: MON + 19 * H, endsAt: MON + 20 * H });
   assert.deepEqual(r.data.warnings.map((w) => w.kind), ["ausserhalb"]);
   r = await chk({ username: "b.keller", startsAt: APPT.zonedDayStart("2026-10-03") + 10 * H, endsAt: APPT.zonedDayStart("2026-10-03") + 11 * H });
-  assert.match(r.data.warnings[0].text, /Feiertag/);
+  // Demo-Termine liegen in der laufenden Woche und können sich hier überschneiden: nur prüfen, dass der Hinweis dabei ist.
+  assert.ok(r.data.warnings.some((w) => /Feiertag/.test(w.text)), JSON.stringify(r.data.warnings));
   r = await chk({ username: "b.keller", startsAt: APPT.zonedDayStart("2026-10-04") + 10 * H, endsAt: APPT.zonedDayStart("2026-10-04") + 11 * H });
-  assert.match(r.data.warnings[0].text, /Wochenende/);
+  assert.ok(r.data.warnings.some((w) => /Wochenende/.test(w.text)), JSON.stringify(r.data.warnings));
   assert.equal((await chk({ username: "b.keller", startsAt: MON + 9 * H, endsAt: MON + 9 * H })).status, 400);
   assert.equal((await chk({ username: "b.keller" })).status, 400);
   assert.equal((await chk({ username: "b.keller", startsAt: MON, endsAt: MON + 25 * H })).status, 400);
