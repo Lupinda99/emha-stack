@@ -285,27 +285,36 @@ function threatSummary(threats, { now = new Date() } = {}) {
 // Drittanbieter-Virenschutz Fehlalarme und doppelt, was diese Überwachung genauer sagt. Wo ein Gerät
 // frisch überwacht ist, schweigt sie (rmm-monitor.js) — Urteil „in Ordnung" mit diesem Wert.
 const SUPERSEDED_VALUE = "unterdrückt: die Virenschutz-Überwachung (RMM › Virenschutz) prüft dieses Gerät genauer — auch Drittanbieter";
-// Ebenso die Ereignis-Checks der Vorlage „Sicherheit" (checks.js CHECK_TEMPLATES.security), die
-// Defender-Erkennungen melden (1116 Bedrohung, 1015 Verhalten, 1117 Maßnahme, 1118 nicht entfernt):
-// dieselbe Erkennung meldet hier der Bedrohungsalarm — sonst gäbe es zwei Alarme je Fund. Die
-// übrigen Ereignis-Checks (z. B. 5001 Echtzeitschutz abgeschaltet) bleiben. template_key trägt je
-// Check den Schlüssel des Vorlageneintrags (rmm-routes.js).
-const DEFENDER_DETECTION_TEMPLATES = new Set(["sec-defender-threat", "sec-defender-behavior", "sec-defender-action", "sec-defender-action-failed"]);
-const SUPERSEDED_EVENT_VALUE = "unterdrückt: Virenschutz-Überwachung aktiv — Defender-Erkennungen meldet RMM › Virenschutz als Bedrohungsalarm";
 function maySupersede(check) {
-  return Boolean(check && (check.type === "defender_off"
-    || (check.type === "eventlog_match" && DEFENDER_DETECTION_TEMPLATES.has(String(check.template_key || "")))));
+  return Boolean(check && check.type === "defender_off");
 }
 function supersedes(check, deviceId, covered) {
   return maySupersede(check) && Boolean(covered && covered.has(deviceId));
 }
-function supersededVerdict(now = new Date(), check = null) {
-  return { failed: false, value: check && check.type === "eventlog_match" ? SUPERSEDED_EVENT_VALUE : SUPERSEDED_VALUE, sampleAt: now };
+function supersededVerdict(now = new Date()) {
+  return { failed: false, value: SUPERSEDED_VALUE, sampleAt: now };
+}
+
+// Die Ereignis-Checks der Vorlage „Sicherheit" (checks.js CHECK_TEMPLATES.security), die
+// Defender-Erkennungen melden (1116 Bedrohung, 1015 Verhalten, 1117 Maßnahme, 1118 nicht entfernt),
+// alarmieren weiter — binnen 15 Minuten, schneller als jede Abfrage. Gibt es am Gerät schon einen
+// offenen Alarm aus einem dieser Checks, legt die Virenschutz-Überwachung KEINEN zweiten an, sondern
+// ergänzt dessen Details (av-engine.evaluateAgent). Die Schlüssel kommen aus der Vorlagendefinition
+// (rmm_checks.template_key = Schlüssel des Vorlageneintrags, rmm-routes.js), nicht geraten.
+const DEFENDER_DETECTION_EVENTS = new Set([1116, 1015, 1117, 1118]);
+const DEFENDER_DETECTION_TEMPLATES = new Set(require("./checks").CHECK_TEMPLATES.security.checks
+  .filter((c) => c.type === "eventlog_match" && DEFENDER_DETECTION_EVENTS.has(Number(c.params && c.params.eventId)))
+  .map((c) => c.key));
+
+// Kurzfassung der Funde für die Ergänzung am Ereignis-Alarm.
+function threatAppendText(list) {
+  const lines = list.slice(0, 3).map((x) => `${x.name} (${(THREAT_STATUS[x.status] || THREAT_STATUS.unknown).label}${x.path ? `, ${x.path}` : ""})`);
+  return ` — Virenschutz-Überwachung: ${lines.join("; ")}${list.length > 3 ? ` und ${list.length - 3} weitere` : ""}`;
 }
 
 module.exports = {
   STATUS, THREAT_STATUS, PRODUCT_STATE_LABELS, SOURCE_LABELS, ALERT_TITLES, THREAT_FRESH_MS,
   settingsFrom, staleAfterMs, mergeProducts, defenderSigAgeDays, sigState, sigText, daysText, evaluate, alarmDecision,
   alertTitle, alertDetail, threatsToAlert, threatAlertTitle, threatAlertDetail, threatSummary, hoursText,
-  SUPERSEDED_VALUE, SUPERSEDED_EVENT_VALUE, DEFENDER_DETECTION_TEMPLATES, maySupersede, supersedes, supersededVerdict,
+  SUPERSEDED_VALUE, DEFENDER_DETECTION_TEMPLATES, threatAppendText, maySupersede, supersedes, supersededVerdict,
 };

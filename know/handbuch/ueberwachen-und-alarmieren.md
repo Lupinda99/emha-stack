@@ -628,11 +628,12 @@ Abfrage rückt auf 30 Minuten danach, dann stehen letzter Scan und Funde in der 
 
 > [!hinweis] Die ältere Check-Art **Defender deaktiviert** (auch in den Grundschutz-Vorlagen) schweigt
 > auf Geräten, die die Virenschutz-Überwachung frisch prüft: der Check zeigt dort „unterdrückt: …“.
-> So gibt es keine Fehlalarme mehr bei Geräten mit Sophos, ESET & Co. Ebenso schweigen dort die
-> Ereignis-Checks der Vorlage „Sicherheit“, die Defender-Erkennungen melden (Bedrohung erkannt,
-> verdächtiges Verhalten, Maßnahme ausgeführt, Bedrohung NICHT entfernt) — Hinweis am Check
-> „unterdrückt: Virenschutz-Überwachung aktiv“; den Fund meldet der Bedrohungsalarm, es gibt je Fund
-> nur einen Alarm. Der Ereignis-Check „Echtzeitschutz abgeschaltet“ bleibt.
+> So gibt es keine Fehlalarme mehr bei Geräten mit Sophos, ESET & Co. Die Ereignis-Checks der Vorlage
+> „Sicherheit“, die Defender-Erkennungen melden (Bedrohung erkannt, verdächtiges Verhalten, Maßnahme
+> ausgeführt, Bedrohung NICHT entfernt), alarmieren weiter binnen Minuten. Steht am Gerät schon ein
+> offener Alarm aus einem dieser Checks, legt die Virenschutz-Überwachung keinen zweiten an, sondern
+> ergänzt dessen Details (Name, gekürzter Pfad, Status). Nur ohne einen solchen Alarm (etwa wenn die
+> Vorlage nicht angewendet ist) öffnet sie selbst „Bedrohung erkannt“.
 
 > [!hinweis] **Hersteller-Cloud** (Sophos Central, ESET PROTECT): kommt, sobald Zugangsdaten
 > vorliegen. Dann ergänzt der Stand aus der Hersteller-Konsole das, was die Überwachung am Gerät

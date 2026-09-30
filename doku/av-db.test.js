@@ -321,17 +321,35 @@ if (!enabled) {
     const st = (await q(`SELECT last_value FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [check, pc.general_device_id])).rows[0];
     assert.match(st.last_value, /^unterdrückt: /);
 
-    // Ereignis-Checks der Vorlage „Sicherheit“ für Defender-Erkennungen schweigen ebenso; 5001 nicht.
-    const ev = async (key, eventId) => (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, template_key)
-      VALUES ($1, $2, 'eventlog_match', $3, 'critical', 1, $2) RETURNING id`,
-      [kunde, key, JSON.stringify({ log: "Microsoft-Windows-Windows Defender/Operational", eventId, minCount: 1, minutes: 15 })])).rows[0].id;
-    const threat = await ev("sec-defender-threat", 1116);
-    const rtp = await ev("sec-defender-rtp-off", 5001);
+    // Ereignis-Check der Vorlage „Sicherheit“ (echter Vorlageneintrag, wie rmm-routes.js ihn anlegt)
+    // alarmiert auch auf dem überwachten Gerät weiter — binnen 15 Minuten, nie später als vorher.
+    const checks = require("./checks");
+    const t = checks.CHECK_TEMPLATES.security.checks.find((c) => c.key === "sec-defender-threat");
+    const params = checks.normalizeParams(t.type, t.params);
+    const evCheck = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, template_key)
+      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [kunde, t.name, t.type, JSON.stringify(params), t.severity, t.failure_threshold, t.key])).rows[0].id;
+    const probe = checks.probeKey({ type: t.type, params });
+    await q(`INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, defender_ok, watch) VALUES ($1, $2, now(), true, $3)`,
+      [pc.general_device_id, pc.id, JSON.stringify({ services: {}, processes: {}, probes: { [probe]: { n: 1, last: "Trojan:Win32/Ereignis" } } })]);
     await rmmMonitor.runChecks(db.pool, { logAudit });
-    const value = async (id, a) => ((await q(`SELECT last_value FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [id, a.general_device_id])).rows[0] || {}).last_value || "";
-    assert.match(await value(threat, pc), /^unterdrückt: Virenschutz-Überwachung aktiv/);
-    assert.doesNotMatch(await value(threat, fresh), /^unterdrückt/, "Gerät ohne Überwachung: Check läuft normal");
-    assert.doesNotMatch(await value(rtp, pc), /^unterdrückt/, "übrige Ereignis-Checks bleiben");
+    const evAlert = (await q(`SELECT * FROM rmm_alerts WHERE check_id = $1 AND general_device_id = $2 AND status = 'open'`, [evCheck, pc.general_device_id])).rows[0];
+    assert.ok(evAlert, "Ereignis-Check alarmiert auf dem überwachten Gerät");
+    const evState = (await q(`SELECT last_value FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [evCheck, pc.general_device_id])).rows[0];
+    assert.doesNotMatch(evState.last_value, /^unterdrückt/);
+
+    // Fall 1: offener Ereignis-Alarm am Gerät → kein zweiter Alarm, Details landen dort.
+    await report(pc, output({ threats: [{ id: "{EV1}", name: "Trojan:Win32/Ereignis", st: 3 }] }));
+    assert.equal((await alertsOf(pc)).filter((a) => a.ticket_external_id === `av:threats:${pc.id}`).length, 0, "kein eigener Bedrohungsalarm");
+    const detail = (await q(`SELECT detail FROM rmm_alerts WHERE id = $1`, [evAlert.id])).rows[0].detail;
+    assert.match(detail, /Virenschutz-Überwachung: Trojan:Win32\/Ereignis \(in Quarantäne, C:\\…\\Downloads\\a\.exe\)/);
+    assert.ok((await q(`SELECT bool_and(alerted) AS a FROM rmm_av_threats WHERE agent_id = $1`, [pc.id])).rows[0].a, "als gemeldet markiert");
+
+    // Fall 2: kein offener Ereignis-Alarm am Gerät (Vorlage greift dort nicht) → eigener Alarm wie gebaut.
+    await report(fresh, output({ threats: [{ id: "{EV2}", name: "Exploit:Ohne", st: 1 }] }));
+    const own = (await alertsOf(fresh)).filter((a) => a.ticket_external_id === `av:threats:${fresh.id}`);
+    assert.equal(own.length, 1);
+    assert.equal(own[0].severity, "critical");
+    assert.equal(own[0].title, "Bedrohung erkannt: Exploit:Ohne");
   });
 
   test("Monatsbericht: Virenschutz mit Stand je Gerät und den Erkennungen im Monat", async () => {

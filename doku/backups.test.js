@@ -188,8 +188,13 @@ test("Alarmtext: Titel stabil je Job, Text mit Grund, Produkt, Ziel, Gerät", ()
 
 test("doppelt überwacht: nur Checks der Vorlage „Backup-Überwachung Server“ auf überwachten Geräten schweigen", () => {
   const covered = new Set([7]);
-  assert.equal(b.supersedes({ template_key: "backup" }, 7, covered), true);
-  assert.equal(b.supersedes({ template_key: "backup" }, 8, covered), false, "Gerät ohne Datensicherung: alter Check alarmiert weiter");
+  // Echte Schlüssel aus der Vorlage (so legt rmm-routes.js die Checks an), nicht die Vorlagen-ID.
+  const keys = require("./checks").CHECK_TEMPLATES.backup.checks.map((c) => c.key);
+  assert.ok(keys.length >= 1);
+  for (const key of keys) assert.equal(b.supersedes({ template_key: key }, 7, covered), true, key);
+  assert.equal(b.supersedes({ template_key: keys[0] }, 8, covered), false, "Gerät ohne Datensicherung: alter Check alarmiert weiter");
+  assert.equal(b.supersedes({ template_key: "backup" }, 7, covered), false, "die Vorlagen-ID steht nie an einem Check");
+  assert.equal(b.supersedes({ template_key: "sec-defender-threat" }, 7, covered), false);
   assert.equal(b.supersedes({ template_key: "security" }, 7, covered), false);
   assert.equal(b.supersedes({ template_key: "" }, 7, covered), false, "eigene Checks bleiben unberührt");
   const v = b.supersededVerdict(new Date("2026-09-30T08:00:00Z"));

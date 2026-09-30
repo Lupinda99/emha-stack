@@ -281,12 +281,12 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
     const stateRows = await client.query(`SELECT * FROM rmm_check_state`);
     // Doppelt überwacht (Backup-Überwachung, Welle 2): wo die Datensicherung ein Gerät schon
     // überwacht, schweigt die ältere Check-Vorlage „Backup-Überwachung Server" (backups.supersedes).
-    const backupCovered = checkRows.rows.some((c) => c.template_key === backups.LEGACY_TEMPLATE)
+    const backupCovered = checkRows.rows.some((c) => backups.LEGACY_KEYS.has(c.template_key))
       ? await require("./backup-engine").coveredDevices(client).catch(() => new Set())
       : new Set();
-    // Ebenso die Check-Art „Defender deaktiviert" (defender_off) und die Ereignis-Checks der Vorlage
-    // „Sicherheit" für Defender-Erkennungen: wo die Virenschutz-Überwachung ein Gerät frisch prüft,
-    // schweigen sie (av.supersedes) — keine Fehlalarme bei Drittanbietern, kein Doppelalarm je Fund.
+    // Ebenso die Check-Art „Defender deaktiviert" (defender_off): wo die Virenschutz-Überwachung ein
+    // Gerät frisch prüft, schweigt sie (av.supersedes) — keine Fehlalarme bei Drittanbietern. Die
+    // Ereignis-Checks für Defender-Erkennungen alarmieren weiter (av-engine ergänzt deren Alarm).
     const avCovered = checkRows.rows.some((c) => av.maySupersede(c))
       ? await require("./av-engine").coveredDevices(client).catch(() => new Set())
       : new Set();
@@ -480,7 +480,7 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
             continue;
           }
           if (av.supersedes(check, dev.id, avCovered)) {
-            await apply(check, target, av.supersededVerdict(now, check));
+            await apply(check, target, av.supersededVerdict(now));
             continue;
           }
           if (backups.supersedes(check, dev.id, backupCovered)) {

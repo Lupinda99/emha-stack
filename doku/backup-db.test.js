@@ -354,10 +354,17 @@ if (!enabled) {
     const covered = await engine.coveredDevices(db.pool);
     assert.ok(covered.has(srv.general_device_id));
     assert.ok(!covered.has(pc.general_device_id));
+    // Echter Vorlageneintrag (so legt rmm-routes.js „Vorlage anwenden“ ihn an: template_key =
+    // Schlüssel des Eintrags), dazu eine Messung, in der das Ereignis vorkommt.
+    const checks = require("./checks");
+    const t = checks.CHECK_TEMPLATES.backup.checks.find((c) => c.key === "bak-wsb-failed");
+    const params = checks.normalizeParams(t.type, t.params);
     const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, template_key)
-                            VALUES ($1, 'Vorlage (Probe)', 'cpu_percent', '{"greaterThan":90}', 'error', 1, 'backup') RETURNING id`, [kunde])).rows[0].id;
+                            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [kunde, t.name, t.type, JSON.stringify(params), t.severity, t.failure_threshold, t.key])).rows[0].id;
+    const probe = checks.probeKey({ type: t.type, params });
     for (const a of [srv, pc]) {
-      await q(`INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent) VALUES ($1, $2, now(), 99)`, [a.general_device_id, a.id]);
+      await q(`INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, watch) VALUES ($1, $2, now(), $3)`,
+        [a.general_device_id, a.id, JSON.stringify({ services: {}, processes: {}, probes: { [probe]: { n: 1, last: "Sicherung fehlgeschlagen" } } })]);
     }
     await rmmMonitor.runChecks(db.pool, { logAudit });
     const alertsFor = async (a) => (await q(`SELECT * FROM rmm_alerts WHERE check_id = $1 AND general_device_id = $2 AND status = 'open'`, [check, a.general_device_id])).rows;

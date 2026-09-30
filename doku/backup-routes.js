@@ -140,8 +140,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     // den von der Datensicherung überwachten Geräten schweigt sie (rmm-monitor.js); die Oberfläche
     // sagt das und verlinkt zum Entfernen.
     const legacyChecks = (await pool.query(
-      `SELECT count(*)::int AS n FROM rmm_checks WHERE enabled AND template_key = $1 AND (customer_id IS NULL OR customer_id = $2)`,
-      [backups.LEGACY_TEMPLATE, customer.id])).rows[0].n;
+      `SELECT count(*)::int AS n FROM rmm_checks WHERE enabled AND template_key = ANY($1::text[]) AND (customer_id IS NULL OR customer_id = $2)`,
+      [[...backups.LEGACY_KEYS], customer.id])).rows[0].n;
     const covered = legacyChecks ? await engine.coveredDevices(pool, { customerId: customer.id }) : new Set();
     const coveredHere = deviceId ? (covered.has(deviceId) ? 1 : 0) : covered.size;
     res.json({ customer, demo, policy: policyView(custEff), agents: agentViews, jobs, counts: countsOf(jobs),

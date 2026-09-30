@@ -139,17 +139,14 @@ test("Check-Art „Defender deaktiviert“ schweigt nur auf überwachten Geräte
   assert.equal(av.supersedes({ type: "defender_off" }, 8, covered), false);
   assert.equal(av.supersedes({ type: "firewall_off" }, 7, covered), false);
   assert.equal(av.supersededVerdict(NOW).failed, false);
-  // Ereignis-Checks der Vorlage „Sicherheit“ für Defender-Erkennungen ebenso; 5001 und fremde nicht.
-  for (const key of ["sec-defender-threat", "sec-defender-behavior", "sec-defender-action", "sec-defender-action-failed"]) {
-    assert.equal(av.supersedes({ type: "eventlog_match", template_key: key }, 7, covered), true, key);
+  // Ereignis-Checks für Defender-Erkennungen alarmieren weiter (nie später als vorher).
+  for (const key of av.DEFENDER_DETECTION_TEMPLATES) {
+    assert.equal(av.supersedes({ type: "eventlog_match", template_key: key }, 7, covered), false, key);
   }
-  assert.equal(av.supersedes({ type: "eventlog_match", template_key: "sec-defender-rtp-off" }, 7, covered), false);
-  assert.equal(av.supersedes({ type: "eventlog_match", template_key: "" }, 7, covered), false);
-  assert.equal(av.supersedes({ type: "eventlog_match", template_key: "sec-defender-threat" }, 8, covered), false);
-  assert.match(av.supersededVerdict(NOW, { type: "eventlog_match" }).value, /^unterdrückt: Virenschutz-Überwachung aktiv/);
-  // Die Schlüssel gibt es wirklich in der Vorlage.
-  const tpl = require("./checks").CHECK_TEMPLATES.security.checks.map((c) => c.key);
-  for (const key of av.DEFENDER_DETECTION_TEMPLATES) assert.ok(tpl.includes(key), key);
+  // Aus der Vorlage abgeleitet: genau die Erkennungs-Ereignisse, nicht 5001.
+  assert.deepEqual([...av.DEFENDER_DETECTION_TEMPLATES].sort(),
+    ["sec-defender-action", "sec-defender-action-failed", "sec-defender-behavior", "sec-defender-threat"]);
+  assert.match(av.threatAppendText([{ name: "A", status: "quarantined", path: "C:\\…\\x.exe" }]), /^ — Virenschutz-Überwachung: A \(in Quarantäne, C:/);
 });
 
 test("Richtlinie: Vorgaben und Grenzen", () => {

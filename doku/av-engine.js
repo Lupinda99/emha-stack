@@ -103,7 +103,17 @@ async function evaluateAgent(db, agent, { values = null, now = new Date(), event
     const threats = (await db.query(
       `SELECT * FROM rmm_av_threats WHERE agent_id = $1 AND NOT alerted AND detected_at > now() - interval '30 days' ORDER BY detected_at DESC`, [agent.id])).rows;
     const fresh = av.threatsToAlert(threats, { now });
-    if (fresh.length) {
+    // Meldet schon ein Ereignis-Check der Vorlage „Sicherheit" den Fund (offener Alarm am Gerät),
+    // bekommt dessen Alarm die Einzelheiten — kein zweiter Alarm, kein zweites Ticket.
+    const eventAlert = fresh.length && agent.general_device_id ? (await db.query(
+      `SELECT al.id FROM rmm_alerts al JOIN rmm_checks c ON c.id = al.check_id
+        WHERE al.general_device_id = $1 AND al.status IN ('open', 'acknowledged', 'suppressed')
+          AND c.type = 'eventlog_match' AND c.template_key = ANY($2::text[])
+        ORDER BY al.id DESC LIMIT 1`, [agent.general_device_id, [...av.DEFENDER_DETECTION_TEMPLATES]])).rows[0] : null;
+    if (eventAlert) {
+      await db.query(`UPDATE rmm_alerts SET detail = left(detail || $2, 4000) WHERE id = $1`, [eventAlert.id, av.threatAppendText(fresh)]);
+      await db.query(`UPDATE rmm_av_threats SET alerted = true WHERE id = ANY($1::int[])`, [fresh.map((x) => x.id)]);
+    } else if (fresh.length) {
       const out = await upsertAlert(db, agent, threatExternalId(agent.id), {
         title: av.threatAlertTitle(fresh), detail: av.threatAlertDetail(fresh, { hostname: agent.hostname }), severity: "critical" });
       await db.query(`UPDATE rmm_av_threats SET alerted = true WHERE id = ANY($1::int[])`, [fresh.map((x) => x.id)]);

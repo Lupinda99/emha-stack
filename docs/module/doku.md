@@ -1033,11 +1033,17 @@ stabile Ticket-IDs.
 - **Doppelt überwacht**: Checks der Art `defender_off` urteilen auf frisch überwachten Geräten
   (`av-engine.coveredDevices`: `monitoring`, Ergebnis < 2 Tage) „in Ordnung" mit „unterdrückt: …"
   (`av.supersedes`, `rmm-monitor.js`) — beseitigt die Fehlalarme bei Drittanbieter-Virenschutz.
-  Ebenso die `eventlog_match`-Checks der Vorlage „Sicherheit" für Defender-Erkennungen
-  (`template_key` sec-defender-threat/-behavior/-action/-action-failed = 1116/1015/1117/1118; Wert
-  „unterdrückt: Virenschutz-Überwachung aktiv …"), damit je Fund nur der Bedrohungsalarm kommt.
-  `sec-defender-rtp-off` (5001) und alle übrigen Ereignis-Checks bleiben. Preis: auf überwachten
-  Geräten kommt ein Fund mit dem Abfrageintervall (Vorgabe 4 h) statt binnen 15 Minuten.
+  Die `eventlog_match`-Checks der Vorlage „Sicherheit" für Defender-Erkennungen (1116/1015/1117/1118;
+  Schlüssel aus der Vorlagendefinition abgeleitet, `av.DEFENDER_DETECTION_TEMPLATES`) alarmieren
+  weiter (Entscheidung: eine Bedrohung nie später als vorher). Hat das Gerät einen offenen Alarm aus
+  einem dieser Checks, legt `av-engine.evaluateAgent` keinen Bedrohungsalarm an, sondern hängt
+  `av.threatAppendText` (Name, Status, Pfad gekürzt) an dessen `detail` und markiert die Funde als
+  gemeldet; sonst eigener Alarm `av:threats:<id>`. Kommt die Abfrage vor dem Ereignis-Check (selten),
+  kann es zwei Alarme geben.
+- **Backup-Vorlage (Fehler aus Welle 2 behoben)**: `rmm_checks.template_key` trägt den Schlüssel des
+  Vorlageneintrags (`bak-…`), nicht die Vorlagen-ID `backup` — die Unterdrückung griff bei echten
+  Vorlagen-Checks nie. `backups.LEGACY_KEYS` leitet die Schlüssel aus `CHECK_TEMPLATES.backup` ab
+  (`supersedes`, `rmm-monitor.js`, Zähler `legacy` in `backup-routes.js`).
 - **Monatsbericht** (`rmm-monthly-report-routes.js avStats`, `avKpiLine`): Zeile in der Übersicht
   und Abschnitt „Virenschutz" (Geräte mit/ohne wirksamen Schutz, Signaturen veraltet, ohne Stand;
   Tabelle je Gerät mit Produkt, Stand heute, Signaturen, Bedrohungen im Monat; Liste der Erkennungen
