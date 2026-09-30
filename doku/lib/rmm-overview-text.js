@@ -370,6 +370,7 @@ const AUDIT_ENTITY = {
   asset: "Asset", asset_type: "Asset-Typ", relation: "Beziehung", m365: "Microsoft 365", customer_offboarding: "Kunden-Ausscheiden",
   offboarding: "Ausscheiden", fristen_override: "Frist", fristen_einstellung: "Fristen-Einstellung", secret_rotation_flags: "Kennwort-Erneuerung",
   migration: "Datenübernahme",
+  rmm_alerts: "Alarm", rmm_commands: "Befehl", rmm_remote_sessions: "Fernsteuerung",
   rmm_agents: "Agent", rmm_enrollment_profiles: "Installationsprofil", rmm_checks: "Check", rmm_scripts: "Skript", rmm_jobs: "Job",
   rmm_incidents: "Vorfall", rmm_patch_holds: "Update-Halt", rmm_patch_approvals: "Update-Freigabe", rmm_device_secrets: "Gerätekennwort",
   rmm_software_catalog: "Softwarekatalog", rmm_software_cpe: "Software-Zuordnung", rmm_report: "RMM-Bericht", rmm_holds: "Bedenkzeit",
@@ -403,7 +404,20 @@ const AUDIT_ACTION = {
   "bedenkzeit-on": "Bedenkzeit eingeschaltet", "alert-noted": "Notiz ergänzt", "alert-ticket": "Ticket angelegt", "help-requested": "Hilfe angefordert",
   "secret-revealed": "Kennwort angesehen", "secret-copied": "Kennwort kopiert", trashed: "in den Papierkorb gelegt", merged: "zusammengeführt",
   unlinked: "Verknüpfung gelöst", imported: "importiert",
+  // Nur auf einem Gerät (was dort nicht schon als eigene Zeile steht): Alarm-Zustände, Fernsteuerung, Befehle, Agent.
+  "alert-reopened": "wieder geöffnet", "alert-escalated": "eskaliert", "alert-suppressed": "unterdrückt", "alert-ticket-failed": "Ticket fehlgeschlagen",
+  "alert-opened": "geöffnet", "alert-acknowledged": "bestätigt", "alert-resolved": "aufgelöst",
+  "remote-session": "Sitzung", "command-created": "angelegt", "command-cancelled": "abgebrochen", "command-cancel-result": "Abbruch gemeldet",
+  "command-success": "erledigt", "command-failed": "fehlgeschlagen", "command-warning": "mit Warnung erledigt", "command-expired": "abgelaufen",
+  "update-installed": "Agent-Update installiert", "update-failed": "Agent-Update fehlgeschlagen",
 };
+// Aktionen mit Vorsilbe: rejected-<Grund> (abgelehnte Agent-Anfrage).
+function auditActionLabel(action) {
+  const a = String(action || "");
+  if (AUDIT_ACTION[a]) return AUDIT_ACTION[a];
+  if (a.startsWith("rejected-")) return "abgelehnt";
+  return "geändert";
+}
 
 // Diese Einträge zeigt die Übersicht über alle Geräte und Kunden nicht: Ablehnungen sind Zugriffsspuren
 // (Datenpflege › Änderungsverlauf), Alarme/Befehle/Fernsteuerung stehen in ihren eigenen Arten, und wer
@@ -411,13 +425,74 @@ const AUDIT_ACTION = {
 const AUDIT_EXCLUDED_ENTITIES = ["request", "rmm_alerts", "rmm_commands", "rmm_remote_sessions"];
 const AUDIT_EXCLUDED_ACTIONS = ["denied", "secret-revealed", "secret-copied", "downloaded", "script_downloaded", "package_downloaded"];
 // Auf EINEM Gerät ersetzt der Feed den früheren Reiter „Verlauf“ der Geräteakte — und der zeigte alles, was
-// dem Gerät geschah, auch angesehene/kopierte Kennwörter und abgelehnte Versuche. Also bleiben sie dort.
+// dem Gerät geschah: auch angesehene/kopierte Kennwörter, abgelehnte Versuche, Alarm-Notizen und -Tickets,
+// abgelehnte Fernsteuerung und angelegte Befehle. Also bleibt dort alles außer dem, was schon als eigene Zeile
+// steht (Alarm geöffnet/bestätigt/behoben, zustande gekommene Fernsteuerung, fertige Befehle) und den
+// automatischen Abfragen (Quelle inventory/check, wie bei den Befehlen selbst).
 const AUDIT_DEVICE_ACTIONS = ["denied", "secret-revealed", "secret-copied"];
 const AUDIT_DEVICE_EXCLUDED_ACTIONS = AUDIT_EXCLUDED_ACTIONS.filter((a) => !AUDIT_DEVICE_ACTIONS.includes(a));
+const AUDIT_DEVICE_EXCLUDED_ENTITIES = ["request"];
+// Feste Wörter (nie Eingabe) — als SQL-Bedingung auf audit_log al.
+const AUDIT_DEVICE_COVERED_SQL = [
+  "NOT (al.entity_type = 'rmm_alerts' AND al.action IN ('alert-opened', 'alert-acknowledged', 'alert-resolved'))",
+  "NOT (al.entity_type = 'rmm_remote_sessions' AND al.action = 'remote-session' AND al.result = 'ok')",
+  "NOT (al.entity_type = 'rmm_commands' AND (al.action IN ('command-success', 'command-failed', 'command-warning', 'command-expired') "
+    + "OR (al.action = 'command-created' AND (al.detail LIKE '% [check]' OR al.detail LIKE '% [inventory]'))))",
+].join(" AND ");
+
+// Befehl angelegt/abgebrochen (audit rmm_commands): „RESTART_SERVICE {"service":"Spooler"}“ → „Befehl angelegt: Dienst-Neustart“
+// mit „Dienst: Spooler“. Nur die bekannten Parameter, nie ein Rohcode.
+const PARAM_LABEL = { service: "Dienst", packageId: "Paket", command: "Befehl", path: "Pfad", pid: "Prozess", startup: "Starttyp", shell: "Shell", title: "Titel", text: "Text" };
+function commandParams(rest) {
+  let obj = null;
+  let tail = rest;
+  if (rest.startsWith("{")) {
+    for (let i = rest.lastIndexOf("}"); i > 0; i = rest.lastIndexOf("}", i - 1)) {
+      try { obj = JSON.parse(rest.slice(0, i + 1)); tail = rest.slice(i + 1); break; } catch { /* kürzeres Präfix versuchen */ }
+    }
+  }
+  const parts = [];
+  if (obj && typeof obj === "object") {
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === "updateIds" && Array.isArray(v)) parts.push(`${v.length} ${v.length === 1 ? "Update" : "Updates"}`);
+      else if (PARAM_LABEL[k] && ["string", "number", "boolean"].includes(typeof v) && String(v).trim()) parts.push(`${PARAM_LABEL[k]}: ${clean(v, 80)}`);
+    }
+  }
+  return { parts, tail };
+}
+function commandAuditActivity(r) {
+  const detail = String(r.detail || "");
+  const m = /^([A-Z][A-Z0-9_]{2,})(?: ([\s\S]*))?$/.exec(detail);
+  const known = m && commandState.commandDef(m[1]);
+  const noun = known ? commandTextFor(m[1]).noun : "Befehl";
+  const rest = known ? (m[2] || "") : detail;
+  const { parts, tail } = commandParams(rest);
+  const src = /\s\[(\w+)\]\s*$/.exec(tail);
+  let text = src ? tail.slice(0, src.index) : tail;
+  const secret = /\s?\+ geheim: [^\[]*/.exec(text);
+  if (secret) { parts.push("mit geheimen Parametern"); text = text.replace(secret[0], ""); }
+  if (text.trim()) parts.push(clean(text.replace(/^[\s:—-]+/, ""), 160));
+  if (src && SOURCE_TEXT[src[1]]) parts.push(SOURCE_TEXT[src[1]]);
+  const verb = r.action === "command-cancelled" ? "abgebrochen" : "angelegt";
+  const failed = r.result === "error";
+  return {
+    kind: "changes", level: failed ? LEVEL.warn : LEVEL.info, title: `Befehl ${verb}: ${noun}${failed ? " — fehlgeschlagen" : ""}`,
+    detail: parts.filter(Boolean).join(" · "), actor: clean(r.actor, 80),
+  };
+}
+
+// Neustart nach Rückfrage (rmm_reboot_requests, Status done): eigene Zeile der Karte „Neustarts“.
+function rebootRequestActivity(r) {
+  return {
+    kind: "commands", level: LEVEL.ok, title: "Neustart nach Rückfrage durchgeführt",
+    detail: [clean(r.reason, 160), "Neustart-Steuerung"].filter(Boolean).join(" · "), actor: clean(r.requested_by, 80),
+  };
+}
 
 function auditActivity(r) {
+  if (r.entity_type === "rmm_commands" && (r.action === "command-created" || r.action === "command-cancelled")) return commandAuditActivity(r);
   const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
-  const action = AUDIT_ACTION[r.action] || "geändert";
+  const action = auditActionLabel(r.action);
   const name = clean(r.entity_name, 120);
   const title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
   const failed = r.result === "error";
@@ -436,5 +511,6 @@ module.exports = {
   APPROVAL_LABELS, approvalLabel, patchStatus, patchDetail,
   installDateIso, compareVersions, maxVersion,
   UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity,
-  AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ACTIONS, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
+  AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ENTITIES, AUDIT_DEVICE_COVERED_SQL, rebootRequestActivity,
+  auditActionLabel, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
 };

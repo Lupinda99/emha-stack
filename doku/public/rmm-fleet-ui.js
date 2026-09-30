@@ -232,11 +232,11 @@ function rmmActionsCardHtml(a, { scope = "global", customerId = null } = {}) {
   const base = scope === "customer" && customerId ? `#/kunden/${customerId}` : "#/rmm";
   const seg = (tab) => `${base}/${tab}`;
   const rows = [
-    ["Windows-Updates installiert", a.windowsUpdates, `${seg("patching")}?status=installed`],
-    ["Software-Updates", a.softwareUpdates, `${seg("aktivitaeten")}?kind=updates`],
-    ["Skripte und Jobs", a.scriptsAndJobs, `${seg("aktivitaeten")}?kind=commands`],
-    ["Fernsteuerungen", a.remoteSessions, `${seg("aktivitaeten")}?kind=remote`],
-    ["Neustarts", a.reboots, `${seg("aktivitaeten")}?kind=commands`],
+    ["Windows-Updates installiert", a.windowsUpdates, `${seg("patching")}?status=installed&days=${a.days || 7}`],
+    ["Software-Updates", a.softwareUpdates, `${seg("aktivitaeten")}?kind=swupdates&days=${a.days || 7}`],
+    ["Skripte und Jobs", a.scriptsAndJobs, `${seg("aktivitaeten")}?kind=scripts&days=${a.days || 7}`],
+    ["Fernsteuerungen", a.remoteSessions, `${seg("aktivitaeten")}?kind=remote&days=${a.days || 7}`],
+    ["Neustarts", a.reboots, `${seg("aktivitaeten")}?kind=reboots&days=${a.days || 7}`],
   ];
   // Beim Kunden heißt der Reiter Software; im Dashboard „programme" — die Aktivitäten-Reiter sind gleich.
   return `<section class="card"><div class="card-head"><h2>Ausgeführte Aktionen</h2><span class="card-meta">letzte ${a.days || 7} Tage</span></div>

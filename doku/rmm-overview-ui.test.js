@@ -21,8 +21,13 @@ test("Ebenen aus Kunde und Gerät", () => {
 });
 
 test("Zustand aus der Adresse: Unbekanntes fällt auf die Vorgabe, nie ein 400 durch einen getippten Link", () => {
-  assert.deepEqual(O.parsePatchState(""), { status: "pending", q: "", category: "" });
-  assert.deepEqual(O.parsePatchState("status=failed&q=KB5043050&kategorie=Sicherheitsupdates"), { status: "failed", q: "KB5043050", category: "Sicherheitsupdates" });
+  assert.deepEqual(O.parsePatchState(""), { status: "pending", q: "", category: "", days: null });
+  assert.deepEqual(O.parsePatchState("status=failed&q=KB5043050&kategorie=Sicherheitsupdates"), { status: "failed", q: "KB5043050", category: "Sicherheitsupdates", days: null });
+  // Zeitraum der installierten Updates (Karte „Ausgeführte Aktionen“): 1..90, sonst Vorgabe.
+  assert.equal(O.parsePatchState("status=installed&days=7").days, 7);
+  assert.equal(O.parsePatchState("days=0").days, null);
+  assert.equal(O.parsePatchState("days=500").days, null);
+  assert.equal(O.parsePatchState("days=abc").days, null);
   assert.equal(O.parsePatchState("status=open").status, "open", "Lagebild-Zahl „Updates ausstehend“ → status=open");
   assert.equal(O.parsePatchState("status=kaputt").status, "pending");
   assert.equal(O.parsePatchState("q=" + "x".repeat(300)).q.length, 100);
@@ -33,23 +38,39 @@ test("Zustand aus der Adresse: Unbekanntes fällt auf die Vorgabe, nie ein 400 d
   assert.equal(O.parseActivityState("days=14").days, 14);
   assert.equal(O.parseActivityState("days=0").days, 7);
   assert.equal(O.parsePatchState(new URLSearchParams("status=rejected")).status, "rejected");
+  // Arten der Karte: eigene Schlüssel; „days=all“ = ohne Zeitgrenze; auf dem Gerät ist das die Vorgabe.
+  for (const k of ["scripts", "reboots", "swupdates"]) assert.equal(O.parseActivityState(`kind=${k}&days=7`).kind, k, k);
+  assert.deepEqual(O.parseActivityState("days=all"), { kind: "all", days: null });
+  assert.deepEqual(O.parseActivityState("", null), { kind: "all", days: null }, "Gerät: keine Zeitgrenze");
+  assert.equal(O.parseActivityState("days=30", null).days, 30);
+  assert.equal(O.parseActivityState("days=500", null).days, null);
 });
 
 test("Adresse zeigt nur, was von der Vorgabe abweicht", () => {
-  assert.equal(O.patchQuery({ status: "pending", q: "", category: "" }), "");
-  assert.equal(O.patchQuery({ status: "failed", q: "kb 1", category: "Treiber" }), "status=failed&q=kb+1&kategorie=Treiber");
+  assert.equal(O.patchQuery({ status: "pending", q: "", category: "", days: null }), "");
+  assert.equal(O.patchQuery({ status: "failed", q: "kb 1", category: "Treiber", days: null }), "status=failed&q=kb+1&kategorie=Treiber");
+  assert.equal(O.patchQuery({ status: "installed", q: "", category: "", days: 7 }), "status=installed&days=7");
   assert.equal(O.softwareQuery({ filter: "all", q: "", program: "" }), "");
   assert.equal(O.softwareQuery({ filter: "vulns", q: "chrome", program: "" }), "filter=vulns&q=chrome");
   assert.equal(O.softwareQuery({ filter: "all", q: "", program: "7-Zip" }), "programm=7-Zip");
   assert.equal(O.activityQuery({ kind: "all", days: 7 }), "");
   assert.equal(O.activityQuery({ kind: "updates", days: 90 }), "kind=updates&days=90");
+  assert.equal(O.activityQuery({ kind: "scripts", days: null }), "kind=scripts&days=all");
+  assert.equal(O.activityQuery({ kind: "all", days: null }, null), "", "Gerät: ohne Zeitgrenze ist die Vorgabe");
+  assert.equal(O.activityQuery({ kind: "all", days: 7 }, null), "days=7");
   // Rundlauf: was in die Adresse geschrieben wird, liest die Seite wieder.
-  const s = { status: "rejected", q: "a&b=c", category: "Update-Rollups" };
-  assert.deepEqual(O.parsePatchState(O.patchQuery(s)), s);
+  for (const s of [{ status: "rejected", q: "a&b=c", category: "Update-Rollups", days: null }, { status: "installed", q: "", category: "", days: 7 }]) {
+    assert.deepEqual(O.parsePatchState(O.patchQuery(s)), s);
+  }
+  for (const s of [{ kind: "reboots", days: 30 }, { kind: "scripts", days: null }, { kind: "all", days: 1 }]) {
+    assert.deepEqual(O.parseActivityState(O.activityQuery(s)), s);
+    assert.deepEqual(O.parseActivityState(O.activityQuery(s, null), null), s);
+  }
 });
 
 test("API-Adressen: Bereich, Filter, Seiten", () => {
-  assert.equal(O.patchUrl(G, { status: "pending", q: "", category: "" }, 0, 100), "/api/rmm/patching?status=pending&limit=100&offset=0");
+  assert.equal(O.patchUrl(G, { status: "pending", q: "", category: "", days: null }, 0, 100), "/api/rmm/patching?status=pending&limit=100&offset=0");
+  assert.equal(O.patchUrl(C, { status: "installed", q: "", category: "", days: 7 }, 0, 100), "/api/rmm/patching?status=installed&limit=100&offset=0&customerId=33&days=7");
   assert.equal(O.patchUrl(C, { status: "failed", q: "KB 5", category: "Sicherheitsupdates" }, 100, 100),
     "/api/rmm/patching?status=failed&limit=100&offset=100&customerId=33&q=KB+5&category=Sicherheitsupdates");
   assert.equal(O.softwareUrl(G, { filter: "updates", q: "", program: "" }, 0, 100), "/api/rmm/software?limit=100&offset=0&filter=updates");
@@ -57,6 +78,8 @@ test("API-Adressen: Bereich, Filter, Seiten", () => {
   // Ein Programm: keine Filter dazu (die API kennt sie dort nicht).
   assert.equal(O.softwareUrl(G, { filter: "updates", q: "x", program: "Google Chrome" }, 0, 100), "/api/rmm/software?limit=100&offset=0&program=Google+Chrome");
   assert.equal(O.activityUrl(D, { kind: "all", days: 7 }, null, 50), "/api/rmm/activity?kind=all&days=7&limit=50&customerId=33&device=513");
+  assert.equal(O.activityUrl(D, { kind: "all", days: null }, null, 50), "/api/rmm/activity?kind=all&days=all&limit=50&customerId=33&device=513", "Gerät ohne Zeitgrenze");
+  assert.equal(O.activityUrl(G, { kind: "scripts", days: 7 }, null, 50), "/api/rmm/activity?kind=scripts&days=7&limit=50");
   assert.equal(O.activityUrl(G, { kind: "alerts", days: 1 }, "2026-09-30T12:00:00.123456Z|audit:14", 50),
     "/api/rmm/activity?kind=alerts&days=1&limit=50&before=2026-09-30T12%3A00%3A00.123456Z%7Caudit%3A14", "Blätter-Marke unverändert zurück");
 });
@@ -211,12 +234,14 @@ test("Aktivitäten: Zeichen und Wort je Stufe, Links je Ebene, Zeit mit Titel", 
 test("Leere Zustände: deutsch, mit Zeichen wo es gut ist", () => {
   assert.equal(O.patchEmptyText({ status: "pending", q: "", category: "" }), "✓ Keine ausstehenden Updates.");
   assert.equal(O.patchEmptyText({ status: "failed", q: "", category: "" }), "✓ Keine fehlgeschlagenen Updates.");
-  assert.match(O.patchEmptyText({ status: "installed", q: "", category: "" }), /90 Tagen/);
+  assert.match(O.patchEmptyText({ status: "installed", q: "", category: "", days: null }), /90 Tagen/);
+  assert.match(O.patchEmptyText({ status: "installed", q: "", category: "", days: 7 }), /7 Tagen/);
   assert.equal(O.patchEmptyText({ status: "pending", q: "kb", category: "" }), "Kein Update passt zu Suche oder Filter.");
   assert.equal(O.softwareEmptyText({ filter: "vulns", q: "" }), "✓ Keine bekannten Schwachstellen.");
   assert.equal(O.softwareEmptyText({ filter: "all", q: "x" }), "Kein Programm passt zur Suche.");
   assert.match(O.activityEmptyText({ kind: "all" }), /nichts geschehen/);
   assert.match(O.activityEmptyText({ kind: "alerts" }), /dazu nichts/);
+  assert.equal(O.activityEmptyText({ kind: "all", days: null }), "Hier ist noch nichts geschehen.");
 });
 
 test("CSV: Semikolon, Anführungszeichen, Formeln entschärft, Spalten je Ebene", () => {
@@ -247,6 +272,42 @@ test("Bedienbausteine sind vollständig: vier Segmente, drei Filter, sechs Arten
   assert.deepEqual(O.ACTIVITY_KINDS.map((s) => s[1]), ["Alle", "Befehle und Skripte", "Alarme", "Updates", "Änderungen", "Fernsteuerung"]);
   assert.deepEqual(O.ACTIVITY_KINDS.map((s) => s[0]), ["all", "commands", "alerts", "updates", "changes", "remote"], "Schlüssel der API");
   assert.deepEqual(O.ACTIVITY_DAYS.map((d) => d[0]), [1, 7, 30, 90]);
+  // Nur über die Karte „Ausgeführte Aktionen“ erreichbar: eigene Arten mit eigenem Segment, solange gewählt.
+  assert.deepEqual(O.ACTIVITY_EXTRA_KINDS.map((s) => s[0]), ["scripts", "reboots", "swupdates"]);
+  assert.deepEqual(O.ACTIVITY_EXTRA_KINDS.map((s) => s[1]), ["Skripte und Jobs", "Neustarts", "Software-Updates"]);
+  assert.equal(O.ACTIVITY_DAYS_ALL[0], null);
+});
+
+test("Karte „Ausgeführte Aktionen“ (rmm-fleet-ui.js): jede Zahl führt in die Liste mit genau dieser Menge und diesem Zeitraum", () => {
+  const src = read("rmm-fleet-ui.js");
+  const i = src.indexOf("function rmmActionsCardHtml(");
+  const fn = src.slice(i, src.indexOf("</section>`;", i));
+  const link = (label) => new RegExp(`\\["${label}", a\\.\\w+, \`\\$\\{seg\\("(\\w+)"\\)\\}\\?([^\`]*)\`\\]`).exec(fn);
+  const expect = { "Windows-Updates installiert": ["patching", "status=installed"], "Software-Updates": ["aktivitaeten", "kind=swupdates"],
+    "Skripte und Jobs": ["aktivitaeten", "kind=scripts"], Fernsteuerungen: ["aktivitaeten", "kind=remote"], Neustarts: ["aktivitaeten", "kind=reboots"] };
+  for (const [label, [tab, q]] of Object.entries(expect)) {
+    const m = link(label);
+    assert.ok(m, label);
+    assert.equal(m[1], tab, label);
+    assert.ok(m[2].startsWith(q), `${label}: ${m[2]}`);
+    assert.ok(m[2].includes("days=${a.days || 7}"), `${label}: Zeitraum der Zahl wird mitgegeben`);
+  }
+  // Der Empfänger versteht jede dieser Adressen.
+  assert.equal(O.parseActivityState("kind=swupdates&days=7").kind, "swupdates");
+  assert.equal(O.parsePatchState("status=installed&days=7").days, 7);
+});
+
+test("Ladeanzeige: aria-busy bleibt nie stehen (Patching, Software, Aktivitäten)", () => {
+  const src = read("rmm-overview-ui.js");
+  const part = (from, to) => { const a = src.indexOf(from); return src.slice(a, src.indexOf(to, a)); };
+  for (const [name, next] of [["ovMountPatching", "let ovCustomerSlug"], ["ovMountSoftware", "// --- Aktivitäten"]]) {
+    const p = part(`async function ${name}(`, next);
+    assert.ok(/function draw\(\) \{[^]*?setAttribute\("aria-busy", "false"\)/.test(p), `${name}: draw() setzt zurück`);
+    assert.ok(/catch \(err\) \{\s*if \(seq !== S\.seq[^]*?setAttribute\("aria-busy", "false"\)/.test(p), `${name}: auch nach einem Fehler`);
+  }
+  const a = part("async function ovMountActivity(", "// --- Routen");
+  assert.ok(a.includes('removeAttribute("aria-busy")'));
+  assert.ok(/removeAttribute\("aria-busy"\);\s*\$\("ov-feed"\)\.innerHTML = ovErrorHtml/.test(a), "Aktivitäten: auch nach einem Fehler");
 });
 
 // --- Einbindung ----------------------------------------------------------------------------------
@@ -277,7 +338,8 @@ test("index.html: Skript nach device-table-ui.js, geänderte Dateien mit neuer V
   const at = (name) => html.indexOf(`/${name}?v=`);
   assert.ok(at("rmm-overview-ui.js") > at("device-table-ui.js") && at("device-table-ui.js") > 0);
   assert.ok(at("rmm-overview-ui.js") > at("app.js"));
-  for (const f of ["rmm-overview-ui.js", "app.js", "device-page-ui.js", "styles.css"]) assert.match(html, new RegExp(`/${f.replace(".", "\\.")}\\?v=20260930-ninja2"`), f);
+  for (const f of ["app.js", "device-page-ui.js", "styles.css"]) assert.match(html, new RegExp(`/${f.replace(".", "\\.")}\\?v=20260930-ninja2"`), f);
+  assert.match(html, /\/rmm-overview-ui\.js\?v=20260930-ninja2b"/, "geändert nach dem Review: neue Version");
 });
 
 test("Rechte in der Oberfläche: Software braucht rmm.software.read, Patching und Aktivitäten rmm.view", () => {

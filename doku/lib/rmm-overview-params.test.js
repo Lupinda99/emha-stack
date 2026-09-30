@@ -47,6 +47,12 @@ test("Patching: Status, Suche, Kategorie", () => {
   assert.equal(p.parsePatchQuery({}).value.status, "pending");
   for (const s of p.PATCH_STATUS) assert.equal(p.parsePatchQuery({ status: s }).value.status, s);
   assert.match(p.parsePatchQuery({ status: "kaputt" }).error, /erlaubt sind/);
+  // Zeitraum der installierten Updates (Karte „Ausgeführte Aktionen“): ohne Angabe null (= Vorgabe 90 Tage), sonst 1..90.
+  assert.equal(p.parsePatchQuery({}).value.days, null);
+  assert.equal(p.parsePatchQuery({ status: "installed", days: "7" }).value.days, 7);
+  assert.match(p.parsePatchQuery({ days: "0" }).error, /zwischen 1 und 90/);
+  assert.match(p.parsePatchQuery({ days: "91" }).error, /zwischen 1 und 90/);
+  assert.match(p.parsePatchQuery({ days: "x" }).error, /ganze Zahl/);
   assert.match(p.parsePatchQuery({ q: "x".repeat(101) }).error, /zu lang/);
   // Steuerzeichen werden zu Leerzeichen, nicht durchgereicht.
   assert.equal(p.parsePatchQuery({ q: "a\u0000b\nc" }).value.q, "a b c");
@@ -70,6 +76,9 @@ test("Aktivitäten: Art, Tage 1..90, Blätter-Marke", () => {
   assert.match(p.parseActivityQuery({ days: "0" }).error, /zwischen 1 und 90/);
   assert.match(p.parseActivityQuery({ days: "91" }).error, /zwischen 1 und 90/);
   assert.match(p.parseActivityQuery({ days: "sieben" }).error, /ganze Zahl/);
+  // Auf dem Gerät ohne Zeitgrenze (früherer Verlauf): days=all; Arten der Karte „Ausgeführte Aktionen“.
+  assert.equal(p.parseActivityQuery({ days: "all" }).value.days, null);
+  for (const k of ["scripts", "reboots", "swupdates"]) assert.ok(p.ACTIVITY_KINDS.includes(k), k);
   // offset gibt es bei den Aktivitäten nicht (Blättern über before/next), wird aber nicht als Fehler gewertet.
   assert.equal("offset" in p.parseActivityQuery({ offset: "5" }).value, false);
 });

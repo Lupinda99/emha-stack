@@ -30,7 +30,11 @@
   const ACTIVITY_KINDS = [
     ["all", "Alle"], ["commands", "Befehle und Skripte"], ["alerts", "Alarme"], ["updates", "Updates"], ["changes", "Änderungen"], ["remote", "Fernsteuerung"],
   ];
+  // Arten, auf die nur die Zahlen der Karte „Ausgeführte Aktionen“ führen (nur Erfolgreiches, je genau die gezählte Menge):
+  // ein zusätzliches Segment erscheint, solange eine davon gewählt ist.
+  const ACTIVITY_EXTRA_KINDS = [["scripts", "Skripte und Jobs"], ["reboots", "Neustarts"], ["swupdates", "Software-Updates"]];
   const ACTIVITY_DAYS = [[1, "Letzte 24 Stunden"], [7, "Letzte 7 Tage"], [30, "Letzte 30 Tage"], [90, "Letzte 90 Tage"]];
+  const ACTIVITY_DAYS_ALL = [null, "Alle (ohne Zeitgrenze)"];
   const PAGE = { patching: 100, software: 100, activity: 50 };
   const EXPORT_MAX = 20000;
   const TZ = "Europe/Berlin";
@@ -44,16 +48,24 @@
   // handgetippten Link).
   function parsePatchState(query) {
     const p = toParams(query);
-    return { status: oneOf(p.get("status"), PATCH_STATUS, "pending"), q: short(p.get("q"), 100), category: short(p.get("kategorie"), 60) };
+    const days = /^\d{1,2}$/.test(p.get("days") || "") ? Number(p.get("days")) : 0;
+    // days: Zeitraum der installierten Updates (Karte „Ausgeführte Aktionen“); null = Vorgabe (90 Tage).
+    return { status: oneOf(p.get("status"), PATCH_STATUS, "pending"), q: short(p.get("q"), 100), category: short(p.get("kategorie"), 60), days: days >= 1 && days <= 90 ? days : null };
   }
   function parseSoftwareState(query) {
     const p = toParams(query);
     return { filter: oneOf(p.get("filter"), SOFTWARE_FILTERS.map((f) => f[0]), "all"), q: short(p.get("q"), 100), program: short(p.get("programm"), 160) };
   }
-  function parseActivityState(query) {
+  // Vorgabe des Zeitraums: 7 Tage; auf einem Gerät null = alles (der frühere Verlauf hatte keine Zeitgrenze). days=all in der
+  // Adresse heißt ebenfalls „ohne Zeitgrenze“.
+  function parseActivityState(query, defaultDays = 7) {
     const p = toParams(query);
-    const days = /^\d{1,2}$/.test(p.get("days") || "") ? Number(p.get("days")) : 7;
-    return { kind: oneOf(p.get("kind"), ACTIVITY_KINDS.map((k) => k[0]), "all"), days: days >= 1 && days <= 90 ? days : 7 };
+    const raw = p.get("days") || "";
+    const days = raw === "all" ? null : /^\d{1,2}$/.test(raw) ? Number(raw) : defaultDays;
+    return {
+      kind: oneOf(p.get("kind"), [...ACTIVITY_KINDS, ...ACTIVITY_EXTRA_KINDS].map((k) => k[0]), "all"),
+      days: days === null ? null : days >= 1 && days <= 90 ? days : defaultDays,
+    };
   }
 
   // Nur was von der Vorgabe abweicht, kommt in die Adresse (Zurück, Lesezeichen).
@@ -62,6 +74,7 @@
     if (s.status !== "pending") p.set("status", s.status);
     if (s.q) p.set("q", s.q);
     if (s.category) p.set("kategorie", s.category);
+    if (s.days) p.set("days", String(s.days));
     return p.toString();
   }
   function softwareQuery(s) {
@@ -71,10 +84,10 @@
     if (s.q) p.set("q", s.q);
     return p.toString();
   }
-  function activityQuery(s) {
+  function activityQuery(s, defaultDays = 7) {
     const p = new URLSearchParams();
     if (s.kind !== "all") p.set("kind", s.kind);
-    if (s.days !== 7) p.set("days", String(s.days));
+    if (s.days !== defaultDays) p.set("days", s.days === null ? "all" : String(s.days));
     return p.toString();
   }
 
@@ -91,6 +104,7 @@
     const p = scopeParams(scope, new URLSearchParams({ status: s.status, limit: String(limit), offset: String(offset) }));
     if (s.q) p.set("q", s.q);
     if (s.category) p.set("category", s.category);
+    if (s.days) p.set("days", String(s.days));
     return `/api/rmm/patching?${p}`;
   }
   function softwareUrl(scope, s, offset, limit) {
@@ -101,7 +115,7 @@
     return `/api/rmm/software?${p}`;
   }
   function activityUrl(scope, s, before, limit) {
-    const p = scopeParams(scope, new URLSearchParams({ kind: s.kind, days: String(s.days), limit: String(limit) }));
+    const p = scopeParams(scope, new URLSearchParams({ kind: s.kind, days: s.days === null ? "all" : String(s.days), limit: String(limit) }));
     if (before) p.set("before", before);
     return `/api/rmm/activity?${p}`;
   }
@@ -249,7 +263,7 @@
   function patchEmptyText(s) {
     if (s.q || s.category) return "Kein Update passt zu Suche oder Filter.";
     return {
-      pending: "✓ Keine ausstehenden Updates.", installed: "Keine Installationen in den letzten 90 Tagen.", failed: "✓ Keine fehlgeschlagenen Updates.",
+      pending: "✓ Keine ausstehenden Updates.", installed: `Keine Installationen in den letzten ${s.days || 90} Tagen.`, failed: "✓ Keine fehlgeschlagenen Updates.",
       rejected: "Keine abgelehnten Updates.", open: "✓ Keine offenen Updates.", all: "Keine Updates gemeldet.",
     }[s.status] || "Keine Updates.";
   }
@@ -366,6 +380,7 @@
     </li>`;
   }
   function activityEmptyText(s) {
+    if (s.days === null) return s.kind === "all" ? "Hier ist noch nichts geschehen." : "Dazu gibt es keine Einträge.";
     return s.kind === "all" ? "Im gewählten Zeitraum ist nichts geschehen." : "Im gewählten Zeitraum gibt es dazu nichts.";
   }
 
@@ -386,7 +401,7 @@
   }
 
   const api = {
-    esc, PATCH_SEGMENTS, PATCH_STATUS, SOFTWARE_FILTERS, ACTIVITY_KINDS, ACTIVITY_DAYS, PAGE, EXPORT_MAX,
+    esc, PATCH_SEGMENTS, PATCH_STATUS, SOFTWARE_FILTERS, ACTIVITY_KINDS, ACTIVITY_EXTRA_KINDS, ACTIVITY_DAYS, ACTIVITY_DAYS_ALL, PAGE, EXPORT_MAX,
     parsePatchState, parseSoftwareState, parseActivityState, patchQuery, softwareQuery, activityQuery,
     scopeOf, patchUrl, softwareUrl, activityUrl, baseHash, deviceHref, rulesLink,
     whenText, dateText, dateTimeText, isoDateText, PATCH_STATUS_VIEW, LEVEL_VIEW, severityHtml, approvalHtml, vulnHtml, availableHtml, versionsText,
@@ -567,8 +582,10 @@ async function ovMountPatching(host, scope, query) {
     if (st.category && !cats.some((c) => c.name === st.category)) cats.unshift({ name: st.category, count: 0 });
     $("ov-cat").innerHTML = `<option value="">Alle Kategorien</option>${cats.map((c) => `<option value="${escapeHtml(c.name)}"${c.name === st.category ? " selected" : ""}>${escapeHtml(c.name)}${c.count ? ` (${c.count})` : ""}</option>`).join("")}`;
     $("ov-cat").hidden = !cats.length;
+    // Der Zeitraum der installierten Updates (Vorgabe 90 Tage, aus der Karte „Ausgeführte Aktionen“ z. B. 7); ein Klick stellt zurück.
     $("ov-hints").innerHTML = st.status === "installed" || st.status === "all"
-      ? `<div class="hint-bar"><span class="hint-bar-text">Installierte Updates der letzten ${S.windowDays || 90} Tage.</span></div>` : "";
+      ? `<div class="hint-bar"><span class="hint-bar-text">Installierte Updates der letzten ${S.windowDays || 90} Tage.</span>${st.days ? `<button type="button" class="btn btn-ghost btn-sm" data-ov-days-reset>Letzte 90 Tage zeigen</button>` : ""}</div>` : "";
+    $("ov-table").setAttribute("aria-busy", "false");
     const menu = window.stackRowMenu ? window.stackRowMenu.buttonHtml.bind(window.stackRowMenu) : () => "";
     $("ov-table").innerHTML = `<caption class="sr-only">Windows-Updates ${scope.level === "global" ? "aller Kunden" : "des Kunden"}</caption>${O.patchHeadHtml(scope)}
       <tbody>${S.rows.length ? S.rows.map((r) => O.patchRowHtml(r, scope, menu(`Aktionen für ${r.title}`))).join("")
@@ -588,6 +605,7 @@ async function ovMountPatching(host, scope, query) {
       apply(data, false);
     } catch (err) {
       if (seq !== S.seq || !host.isConnected) return;
+      $("ov-table").setAttribute("aria-busy", "false");
       $("ov-table").innerHTML = `<tbody><tr><td>${ovErrorHtml(err)}</td></tr></tbody>`;
       $("ov-table").querySelector("[data-ov-retry]")?.addEventListener("click", reload);
       return;
@@ -611,7 +629,8 @@ async function ovMountPatching(host, scope, query) {
 
   ovOnClick(host, (e) => {
     const seg = e.target.closest("[data-seg]");
-    if (seg && host.contains(seg)) { st.status = seg.dataset.seg; ovMarkSegment(host, st.status); reload(); }
+    if (seg && host.contains(seg)) { st.status = seg.dataset.seg; ovMarkSegment(host, st.status); reload(); return; }
+    if (e.target.closest("[data-ov-days-reset]")) { st.days = null; reload(); }
   });
   $("ov-cat").addEventListener("change", (e) => { st.category = e.target.value; reload(); });
   $("ov-q").addEventListener("input", ovDebounce((e) => { st.q = e.target.value.trim(); reload(); }));
@@ -668,6 +687,7 @@ async function ovMountSoftware(host, scope, query) {
   const $ = (id) => host.querySelector(`#${id}`);
 
   function draw() {
+    $("ov-table").setAttribute("aria-busy", "false");
     const menu = window.stackRowMenu ? window.stackRowMenu.buttonHtml.bind(window.stackRowMenu) : () => "";
     if (inProgram) {
       const name = (S.program && S.program.name) || st.program;
@@ -699,6 +719,7 @@ async function ovMountSoftware(host, scope, query) {
       apply(data, false);
     } catch (err) {
       if (seq !== S.seq || !host.isConnected) return;
+      $("ov-table").setAttribute("aria-busy", "false");
       $("ov-table").innerHTML = `<tbody><tr><td>${ovErrorHtml(err)}</td></tr></tbody>`;
       $("ov-table").querySelector("[data-ov-retry]")?.addEventListener("click", reload);
       return;
@@ -739,7 +760,9 @@ async function ovMountSoftware(host, scope, query) {
 async function ovMountActivity(host, scope, query, opts = {}) {
   const O = window.dokuOverview;
   if (!can("rmm.view")) { host.innerHTML = ovNoAccessHtml("Aktivitäten", "RMM ansehen (rmm.view)"); return; }
-  const st = O.parseActivityState(query);
+  // Auf einem Gerät gibt es keine Zeitgrenze als Vorgabe (der frühere Verlauf hatte keine): die letzten Einträge, „Mehr laden“ darüber hinaus.
+  const defaultDays = scope.level === "device" ? null : 7;
+  const st = O.parseActivityState(query, defaultDays);
   const S = { rows: [], next: null, seq: 0 };
   host.innerHTML = loadingHtml("Lädt Aktivitäten …");
 
@@ -756,12 +779,15 @@ async function ovMountActivity(host, scope, query, opts = {}) {
   }
   if (!host.isConnected) return;
 
-  const dayOptions = O.ACTIVITY_DAYS.some(([d]) => d === st.days) ? O.ACTIVITY_DAYS : [...O.ACTIVITY_DAYS, [st.days, `Letzte ${st.days} Tage`]].sort((a, b) => a[0] - b[0]);
+  let dayOptions = O.ACTIVITY_DAYS.some(([d]) => d === st.days) || st.days === null ? O.ACTIVITY_DAYS : [...O.ACTIVITY_DAYS, [st.days, `Letzte ${st.days} Tage`]].sort((a, b) => a[0] - b[0]);
+  if (scope.level === "device" || st.days === null) dayOptions = [O.ACTIVITY_DAYS_ALL, ...dayOptions];
+  const dayValue = (d) => (d === null ? "all" : String(d));
   host.innerHTML = `
+    <div class="hint-bars" id="ov-hints"></div>
     <div class="list-toolbar ov-toolbar">
       <div class="list-toolbar-filters">
         <span id="ov-segs"></span>
-        <select id="ov-days" aria-label="Zeitraum">${dayOptions.map(([d, label]) => `<option value="${d}"${d === st.days ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
+        <select id="ov-days" aria-label="Zeitraum">${dayOptions.map(([d, label]) => `<option value="${dayValue(d)}"${d === st.days ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
       </div>
       <div class="list-toolbar-actions"><span class="text-sm muted">Zeiten in MEZ/MESZ</span></div>
     </div>
@@ -774,7 +800,10 @@ async function ovMountActivity(host, scope, query, opts = {}) {
   const now = () => new Date();
 
   function draw() {
-    ovSetSegments($("ov-segs"), ovSegments(O.ACTIVITY_KINDS, st.kind, "Art der Aktivität", null));
+    const extra = O.ACTIVITY_EXTRA_KINDS.find(([k]) => k === st.kind) || null;
+    ovSetSegments($("ov-segs"), ovSegments(O.ACTIVITY_KINDS, st.kind, "Art der Aktivität", null, extra));
+    $("ov-hints").innerHTML = extra
+      ? `<div class="hint-bar"><span class="hint-bar-text">${escapeHtml(extra[1])}: nur erfolgreich Ausgeführtes im gewählten Zeitraum, wie die Zahl in der Karte „Ausgeführte Aktionen“.</span></div>` : "";
     $("ov-feed").innerHTML = S.rows.length
       ? `<ul class="feed-list ov-feed">${S.rows.map((r) => O.activityItemHtml(r, scope, now())).join("")}</ul>`
       : `<div class="empty-state"><p>${escapeHtml(O.activityEmptyText(st))}</p></div>`;
@@ -785,7 +814,7 @@ async function ovMountActivity(host, scope, query, opts = {}) {
 
   async function reload() {
     const seq = ++S.seq;
-    ovSyncHash("activity", scope, O.activityQuery(st));
+    ovSyncHash("activity", scope, O.activityQuery(st, defaultDays));
     $("ov-feed").setAttribute("aria-busy", "true");
     try {
       const data = await fetchPage(null);
@@ -794,6 +823,7 @@ async function ovMountActivity(host, scope, query, opts = {}) {
       S.next = data.next;
     } catch (err) {
       if (seq !== S.seq || !host.isConnected) return;
+      $("ov-feed").removeAttribute("aria-busy");
       $("ov-feed").innerHTML = ovErrorHtml(err);
       $("ov-feed").querySelector("[data-ov-retry]")?.addEventListener("click", reload);
       return;
@@ -821,7 +851,7 @@ async function ovMountActivity(host, scope, query, opts = {}) {
     const seg = e.target.closest("[data-seg]");
     if (seg && host.contains(seg)) { st.kind = seg.dataset.seg; ovMarkSegment(host, st.kind); reload(); }
   });
-  $("ov-days").addEventListener("change", (e) => { st.days = Number(e.target.value); reload(); });
+  $("ov-days").addEventListener("change", (e) => { st.days = e.target.value === "all" ? null : Number(e.target.value); reload(); });
   draw();
 }
 
