@@ -99,7 +99,7 @@ test("Welle 2: Query bleibt erhalten (M3)", () => {
   assert.equal(legacyRedirect("/rmm/vorfaelle?status=open&kunde=7"), "/kunden/7/alarme?status=open&ansicht=vorfaelle");
 });
 test("Welle 2: Links aus anderen Apps und Glocke bleiben unverändert (Review Focus 5)", () => {
-  for (const h of ["/kunden/7/geraete/5?tab=werkzeuge", "/rmm?bedenkzeit=3", "/rmm/vorfaelle/9", "/kunden/7",
+  for (const h of ["/kunden/7/geraete/5", "/kunden/7/geraete/5/werkzeuge/dienste", "/rmm?bedenkzeit=3", "/rmm/vorfaelle/9", "/kunden/7",
     "/rmm/konfiguration", "/rmm/alarme?ansicht=vorfaelle", "/datenpflege", "/datenpflege/fristen?einstellungen=1",
     "/kunden/7/rmm?abschnitt=installation", "/rmm/checks?kunde=7"]) {
     assert.equal(legacyRedirect(h), null, h);
@@ -124,7 +124,39 @@ test("Abschluss: Agentenseite → Geräte › Mit Agent, Schrankgerät-Akte → 
   assert.equal(legacyRedirect("/kunden/7/agenten"), "/kunden/7/geraete?filter=agent");
   assert.equal(legacyRedirect("/rmm/verwaltung/kunde/7/agenten"), "/kunden/7/geraete?filter=agent");
   assert.equal(legacyRedirect("/kunden/7/geraet/r4"), "/kunden/7/geraete/r4");
-  assert.equal(legacyRedirect("/kunden/7/geraet/g12?tab=werkzeuge"), "/kunden/7/geraete/12?tab=werkzeuge");
+  // Ninja-Umbau (2026-09-30): der Reiter steht jetzt im Pfad — in EINEM Schritt, nicht über ?tab=.
+  assert.equal(legacyRedirect("/kunden/7/geraet/g12?tab=werkzeuge"), "/kunden/7/geraete/12/werkzeuge");
+});
+
+// --- Geräteseite (Ninja-Umbau Welle 1, 2026-09-30) ---------------------------------------------
+test("Geräteseite: alte ?tab=-Links landen auf Reiter und Unterpunkt im Pfad", () => {
+  assert.equal(legacyRedirect("/kunden/7/geraete/5?tab=werkzeuge"), "/kunden/7/geraete/5/werkzeuge");
+  assert.equal(legacyRedirect("/kunden/7/geraete/5?tab=inventar"), "/kunden/7/geraete/5/details/hardware");
+  assert.equal(legacyRedirect("/kunden/7/geraete/5?tab=richtlinie"), "/kunden/7/geraete/5/einstellungen/richtlinie");
+  assert.equal(legacyRedirect("/kunden/7/geraete/5?tab=verlauf"), "/kunden/7/geraete/5/aktivitaeten");
+  assert.equal(legacyRedirect("/kunden/7/geraete/5?tab=doku"), "/kunden/7/geraete/5/doku");
+  assert.equal(legacyRedirect("/kunden/7/geraete/5?tab=ueberblick"), "/kunden/7/geraete/5");
+  // Unbekannter Reiter: Überblick; andere Parameter bleiben.
+  assert.equal(legacyRedirect("/kunden/7/geraete/5?tab=quatsch&x=1"), "/kunden/7/geraete/5?x=1");
+  assert.equal(legacyRedirect("/kunden/7/geraete/a9?tab=werkzeuge"), "/kunden/7/geraete/a9/werkzeuge");
+});
+test("Geräteseite: Agent ohne Gerät heißt a<id> (früher agent-<id>), Geräteakte mit Reiter in einem Schritt", () => {
+  assert.equal(legacyRedirect("/kunden/7/geraete/agent-12"), "/kunden/7/geraete/a12");
+  assert.equal(legacyRedirect("/kunden/7/geraete/agent-12?tab=werkzeuge"), "/kunden/7/geraete/a12/werkzeuge");
+  assert.equal(legacyRedirect("/kunden/7/geraet/g12?tab=richtlinie"), "/kunden/7/geraete/12/einstellungen/richtlinie");
+  // Neue Adressen, Schrankgeräte und der Compliance-Bericht bleiben unberührt.
+  for (const h of ["/kunden/7/geraete/a12", "/kunden/7/geraete/r4", "/kunden/7/geraete/bericht", "/kunden/7/geraete/5/details/leistung",
+    "/kunden/7/geraete/5?filter=probleme", "/kunden/7/geraete?filter=agent&q=pc"]) {
+    assert.equal(legacyRedirect(h), null, h);
+  }
+});
+test("Geräteseite: jedes Umleitungsziel wird nicht erneut umgeleitet", () => {
+  for (const s of ["/kunden/7/geraete/5?tab=werkzeuge", "/kunden/7/geraete/agent-3?tab=verlauf", "/kunden/7/geraet/g12?tab=inventar",
+    "/kunden/7/it-doku?tab=general-devices&open=12", "/kunden/7/geraete?ansicht=pflege&open=5"]) {
+    const to = legacyRedirect(s);
+    assert.ok(to, s);
+    assert.equal(legacyRedirect(to), null, `${s} → ${to}`);
+  }
 });
 test("Abschluss D2: verdeckter IT-Doku-Reiter Geräte → Kunde › Geräte", () => {
   assert.equal(legacyRedirect("/kunden/7/it-doku?tab=general-devices"), "/kunden/7/geraete");

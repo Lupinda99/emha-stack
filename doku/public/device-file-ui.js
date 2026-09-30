@@ -1,24 +1,16 @@
 // Geräteakte (Paket T, Ausbau-Playbook 2026-09-24) — docs/plans/2026-09-24-geraeteakte.md.
 //
-// Eigene Datei statt eines Blocks in app.js: ein anderer Agent baut zeitgleich an
-// Fristen-Erinnerungen in app.js/server.js, diese Datei berührt keins von beidem außer über die
-// zwei Routenzeilen in app.js' routeAfterCustomer() und den einen <script>-Tag in index.html.
+// Seit dem Ninja-Umbau (2026-09-30) die Bausteine, die Geräteseite (device-page-ui.js) und
+// Gerätetabelle (device-table-ui.js) gemeinsam benutzen: Karten des Reiters Dokumentation
+// (Zugänge, Schrank, Tickets, Runbooks, Notfallplan, Überwachung, Wissen), das Schrankgerät ohne
+// Doku-Datensatz, Mehr-Menü-Aktionen (Etikett, status) und die Filter von RMM › Alle Geräte.
 //
 // Lädt als klassisches (nicht-Modul-)Skript nach app.js: `view`, `api`, `escapeHtml`,
 // `loadingHtml`, `dispatchRoute`, `setHeaderPath`, `setShellCustomer`, `relativeTimeDe` sind
-// globale Bindungen aus app.js und hier direkt nutzbar (die Ladereihenfolge der beiden Dateien
-// untereinander ist egal — `routeAfterCustomer` ruft `renderAllDevicesList`
-// erst beim ersten hashchange auf, wenn beide Skripte längst ausgeführt sind).
+// globale Bindungen aus app.js und hier direkt nutzbar (aufgerufen wird alles erst aus route()).
 "use strict";
 
 // Status nie nur über Farbe (Bauregel 20/21): Zeichen + Wort, die Punktfarbe ist nur Zusatz.
-// Ziel eines Listeneintrags: Doku-Geräte (g) öffnen die Geräteansicht mit Liste und Werkzeugen,
-// nicht verknüpfte Schrankgeräte (r) weiter ihre Akte. Spart den Umweg über die Weiterleitung.
-function deviceHref(customerId, key) {
-  const m = /^g(\d+)$/.exec(String(key || ""));
-  return m ? `#/kunden/${customerId}/geraete/${m[1]}` : `#/kunden/${customerId}/geraete/${key}`;
-}
-
 function stateBadge(kind, label) {
   const dot = kind === "ok" ? "is-ok" : kind === "bad" ? "is-fail" : "is-stale";
   const sign = kind === "ok" ? "✓" : kind === "bad" ? "✕" : "—";
@@ -78,7 +70,7 @@ function fmtDateTime(iso) {
   }
 }
 
-// Online-Einstufung eines RMM-Agenten — dieselben Schwellen wie renderDeviceRail/deviceStatus in
+// Online-Einstufung eines RMM-Agenten — dieselben Schwellen wie deviceStatus in
 // app.js (DEVICE_ONLINE_MINUTES/DEVICE_STALE_HOURS), hier eigenständig gehalten: ein Import aus
 // app.js wäre eine stille Kopplung an dessen interne Variablen, die diese Datei laut Auftrag
 // gerade vermeiden soll.
@@ -185,7 +177,7 @@ function defRow(label, value, html) {
 // --- Karte: Schrankgerät (devices) -------------------------------------------------------------
 
 // Seit der Abschluss-Fixrunde (F1) nur noch eingebettet: Kunde › Geräte › Zeile „nur Schrank"
-// (#/kunden/:id/geraete/r<id>, app.js renderRackDeviceDetail) zeichnet hier in opts.container.
+// (#/kunden/:id/geraete/r<id>, device-page-ui.js renderRackDevicePage) zeichnet hier in opts.container.
 async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}) {
   const d = detail.device;
   const target = opts.container || view;
@@ -321,8 +313,6 @@ async function linkRackDevice(customerId, rackDeviceId, generalDeviceId) {
     if (window.stackDialog) window.stackDialog.error(err.message || "Verknüpfung fehlgeschlagen.");
     return;
   }
-  // Die Geräteliste hat sich geändert (Schrankzeile fällt weg) — voller Neuaufbau statt Schnellweg.
-  if (typeof deviceViewState !== "undefined" && deviceViewState) deviceViewState.stale = true;
   window.location.hash = `/kunden/${customerId}/geraete/${generalDeviceId}`;
 }
 
@@ -529,24 +519,13 @@ function moduleUrlDF(slug, path, params) {
   return `${base}${path || ""}${qs ? (String(path || "").includes("?") ? "&" : "?") + qs : ""}`;
 }
 
-// --- Kombinierte Geräteliste (je Kunde, Live-Befund 3, und kundenübergreifend, offener Punkt 7) --
+// --- Filter von RMM › Alle Geräte (kundenübergreifend, offener Punkt 7) ----------------------------
 //
-// Dieselbe Tabelle für beide: `crossCustomer` schaltet die Kundenspalte und den
-// Inaktive-Kunden-Schalter dazu (Regel wie überall: Papierkorb immer raus, inaktive nur mit
-// Schalter). Patches/Garantie kommen schon in den Zeilen aus der Liste selbst; Überwachung und
-// offene Tickets holt EIN Sammelaufruf je App NACH dem ersten Rendern (loadDeviceListExtras) —
-// die Tabelle zeigt bis dahin "…" in diesen Spalten statt zu warten.
-let deviceFileListState = {
-  customerId: null, crossCustomer: false, activeOnly: false,
-  items: [], type: "", location: "", extrasLoaded: false,
-};
-
-// "Alle Geräte" (offener Punkt 7): die kundenübergreifende Geräteliste. Seit dem Navigations-Umbau
-// (Welle 2) die Darstellung „Inventar" im RMM-Lagebild (#/rmm?ansicht=geraete&liste=inventar);
-// #/geraete-alle leitet nav-map.js mit allen Filtern dorthin um.
-// Seit der Tiefe-Runde (2026-09-26) seitenweise vom Server: Suche und Filter gehen über den ganzen
-// Bestand und stehen in der Adresse (#/rmm?ansicht=geraete&liste=inventar&agent=offline&seite=2), damit die Kacheln der
-// RMM-Übersicht direkt auf eine gefilterte Liste zeigen können.
+// Die Tabelle selbst ist seit dem Ninja-Umbau (2026-09-30) device-table-ui.js (Modus „global"); hier
+// bleiben die Filter aus der Adresse (#/rmm?ansicht=geraete&agent=offline&seite=2 …) und die
+// API-Adresse, weil sie auch alte Links auflösen. Seitenweise vom Server (Tiefe-Runde 2026-09-26):
+// Suche und Filter gehen über den ganzen Bestand, die Kacheln der RMM-Übersicht zeigen direkt auf
+// eine gefilterte Liste.
 const ALL_DEVICES_AGENT_HASH = { any: "mit", none: "ohne", online: "online", offline: "offline" };
 
 function allDevicesFiltersFromQuery(query) {
@@ -591,372 +570,4 @@ function allDevicesApiUrl(f, activeOnly) {
   if (f.state) p.set("state", f.state);
   if (f.sort) p.set("sort", f.sort);
   return `/api/device-file-list-all?${p}`;
-}
-
-async function renderAllDevicesList(query) {
-  view.innerHTML = loadingHtml("Lädt Geräte...");
-  setShellCustomer(null);
-  const filters = allDevicesFiltersFromQuery(query);
-  const data = await api(allDevicesApiUrl(filters, deviceFileListState.activeOnly));
-  renderDeviceListShell({
-    customerId: null, crossCustomer: true, items: data.items, server: { filters, data },
-    crumb: `<div class="crumb"><a href="#/rmm">RMM</a></div>`,
-    intro: "Alle Geräte aller Kunden, mit und ohne Agent, seitenweise — Zustand aus dem Lagebild, Filter für den ganzen Bestand, Sammelaktionen über die Auswahl. Die Geräte eines Kunden stehen beim Kunden unter Geräte.",
-    headerSegments: [["RMM", "#/rmm"], "Alle Geräte"],
-  });
-}
-
-// Neu laden nach einer Filteränderung, ohne die Werkzeugleiste neu zu bauen (die Suche behält den
-// Fokus). Die Adresse zieht per replaceState mit — kein hashchange, also kein zweites Rendern.
-let allDevicesSearchTimer = null;
-let allDevicesRequest = 0;
-async function reloadAllDevices() {
-  const s = deviceFileListState;
-  const f = s.server.filters;
-  history.replaceState(null, "", allDevicesHash(f));
-  const mine = ++allDevicesRequest;
-  let data;
-  try {
-    data = await api(allDevicesApiUrl(f, s.activeOnly));
-  } catch (err) {
-    if (window.stackDialog) window.stackDialog.error(err.message || "Geräte konnten nicht geladen werden.");
-    return;
-  }
-  if (mine !== allDevicesRequest || deviceFileListState !== s) return;   // überholt
-  s.server.data = data;
-  s.items = data.items;
-  s.extrasLoaded = false;
-  renderAllDevicesPager();
-  renderAllDevicesStates();
-  renderDeviceFileListTable();
-  loadDeviceListExtras();
-}
-
-// D1: Zustandsfilter (Segment mit Zählern aus dem Lagebild) über der einen Geräteliste.
-function renderAllDevicesStates() {
-  const el = document.getElementById("dfl-states");
-  const s = deviceFileListState;
-  if (!el || !s.server) return;
-  const counts = s.server.data.stateCounts;
-  if (!counts) { el.innerHTML = ""; return; }
-  const f = s.server.filters;
-  el.innerHTML = `<div class="segmented" role="group" aria-label="Nach Zustand filtern">${ALL_DEVICES_STATES.map(([k, label]) => {
-    const on = f.state === k;
-    const n = k ? counts[k] : null;
-    return `<button type="button" class="seg-btn${on ? " is-active" : ""}" data-state="${k}"${on ? ' aria-pressed="true"' : ' aria-pressed="false"'}>${escapeHtml(label)}${n == null ? "" : ` <span class="chip-count">${n}</span>`}</button>`;
-  }).join("")}</div>`;
-  el.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => {
-    f.state = b.dataset.state; f.page = 1; reloadAllDevices();
-  }));
-}
-
-function renderAllDevicesPager() {
-  const el = document.getElementById("dfl-pager");
-  const s = deviceFileListState;
-  if (!el || !s.server) return;
-  const { total, page, pageSize } = s.server.data;
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  const from = total ? (page - 1) * pageSize + 1 : 0;
-  const to = Math.min(total, page * pageSize);
-  el.innerHTML = `
-    <span class="muted" role="status">${total ? `${from}–${to} von ${total} ${total === 1 ? "Gerät" : "Geräten"} · Seite ${page} von ${pages}` : "Kein Gerät"}</span>
-    <span class="spacer"></span>
-    <button type="button" class="btn btn-secondary btn-sm" id="dfl-prev"${page <= 1 ? " disabled" : ""}>Zurück</button>
-    <button type="button" class="btn btn-secondary btn-sm" id="dfl-next"${page >= pages ? " disabled" : ""}>Weiter</button>`;
-  const go = (delta) => { s.server.filters.page = page + delta; reloadAllDevices(); };
-  document.getElementById("dfl-prev").addEventListener("click", () => go(-1));
-  document.getElementById("dfl-next").addEventListener("click", () => go(1));
-}
-
-function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro, headerSegments, server = null }) {
-  setHeaderPath(...headerSegments);
-  deviceFileListState = {
-    customerId, crossCustomer, activeOnly: deviceFileListState.activeOnly,
-    items, type: "", location: "", extrasLoaded: false, server,
-    // Mehrfachauswahl (Tiefe-Runde R3): nur kundenübergreifend, nur dokumentierte Geräte.
-    selected: new Map(),
-  };
-  const bulk = !!server;
-
-  const f = server ? server.filters : null;
-  const types = server ? server.data.types : [...new Set(items.map((i) => i.kind).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
-  const locations = server ? server.data.locations : [...new Set(items.map((i) => i.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
-  const sel = (a, b) => (a === b ? " selected" : "");
-  // Ein Typ/Standort aus der Adresse, den es (nicht mehr) gibt: sichtbar als gewählter Eintrag,
-  // statt still eine leere Liste unter "Alle Typen" zu zeigen.
-  const missing = (list, value) => (value && !list.includes(value)
-    ? `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)} (nicht vorhanden)</option>` : "");
-  const chk = (v) => (v ? " checked" : "");
-
-  view.innerHTML = `
-    <div class="view-header">
-      <div>
-        ${crumb}
-        <h1>${crossCustomer ? "Alle Geräte" : "Geräte"}</h1>
-        <p>${escapeHtml(intro)}</p>
-      </div>
-    </div>
-    ${f ? `<div id="dfl-states" class="mb-3"></div>` : ""}
-    <div class="toolbar">
-      ${f ? `<label class="sr-only" for="dfl-sort">Sortierung</label><select id="dfl-sort" aria-label="Sortierung">
-        <option value=""${f.sort ? "" : " selected"}>Dringlichkeit</option><option value="name"${f.sort === "name" ? " selected" : ""}>Name</option></select>` : ""}
-      ${f ? `<input type="search" id="dfl-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, Seriennummer, Kunde" aria-label="Geräte suchen">` : ""}
-      <select id="dfl-type" aria-label="Typ">
-        <option value="">Alle Typen</option>
-        ${f ? missing(types, f.type) : ""}
-        ${types.map((t) => `<option value="${escapeHtml(t)}"${sel(t, f?.type)}>${escapeHtml(typeLabel(t))}</option>`).join("")}
-      </select>
-      <select id="dfl-location" aria-label="Standort">
-        <option value="">Alle Standorte</option>
-        ${f ? missing(locations, f.location) : ""}
-        ${locations.map((l) => `<option value="${escapeHtml(l)}"${sel(l, f?.location)}>${escapeHtml(l)}</option>`).join("")}
-      </select>
-      ${f ? `<select id="dfl-agent" aria-label="Agent">
-        <option value="">Mit und ohne Agent</option>
-        <option value="any"${sel("any", f.agent)}>Mit Agent</option>
-        <option value="online"${sel("online", f.agent)}>Agent online</option>
-        <option value="none"${sel("none", f.agent)}>Ohne Agent</option>
-      </select>
-      <label class="check"><input type="checkbox" id="dfl-alerts"${chk(f.alerts)}> Mit offenem Alarm</label>
-      <label class="check"><input type="checkbox" id="dfl-reboot"${chk(f.reboot)}> Neustart ausstehend</label>` : ""}
-      ${crossCustomer ? `<label class="check"><input type="checkbox" id="dfl-active-only"${deviceFileListState.activeOnly ? " checked" : ""}> Nur aktive Kunden</label>` : ""}
-    </div>
-    ${bulk ? `<div class="toolbar" id="dfl-bulk" role="region" aria-label="Sammelaktionen" hidden>
-      <strong id="dfl-bulk-count" role="status"></strong>
-      ${can("rmm.jobs.edit") ? `<button type="button" class="btn btn-secondary btn-sm" data-dfl-bulk="job">Skript oder Befehl starten …</button>` : ""}
-      ${can("rmm.policies.edit") ? `<button type="button" class="btn btn-secondary btn-sm" data-dfl-bulk="role">Richtlinie (Geräterolle) zuweisen …</button>` : ""}
-      ${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" data-dfl-bulk="tag">Tags vergeben …</button>` : ""}
-      ${can("rmm.alerts.ack") ? `<button type="button" class="btn btn-secondary btn-sm" data-dfl-bulk="maint">Wartungsmodus …</button>` : ""}
-      <span class="spacer"></span>
-      <button type="button" class="btn btn-ghost btn-sm" data-dfl-bulk="clear">Auswahl aufheben</button>
-    </div>` : ""}
-    <div class="table-scroll">
-      <table class="data-table is-cards" id="dfl-table">
-        <thead><tr>
-          ${bulk ? `<th class="select-cell"><label class="check"><input type="checkbox" id="dfl-all"> <span class="sr-only">Alle Geräte dieser Seite auswählen</span></label></th>` : ""}
-          <th>Name</th>
-          ${bulk ? "<th>Zustand</th>" : ""}
-          ${crossCustomer ? "<th>Kunde</th>" : ""}
-          <th>Typ</th>
-          <th class="col-desk">Standort</th>
-          <th>IP</th>
-          ${bulk ? "" : "<th>Online</th>"}
-          <th data-col="patches">Patches offen</th>
-          <th data-col="monitor">Überwachung</th>
-          <th data-col="tickets">Tickets offen</th>
-          <th class="col-desk" data-col="warranty">Garantie bis</th>
-          <th class="row-menu-cell"><span class="sr-only">Aktionen</span></th>
-        </tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    ${f ? `<div class="toolbar" id="dfl-pager"></div>` : ""}
-  `;
-  const byId = (id) => document.getElementById(id);
-  if (f) {
-    // Serverseitig: jede Änderung setzt auf Seite 1 zurück und lädt neu.
-    const set = (key, value) => { f[key] = value; f.page = 1; reloadAllDevices(); };
-    byId("dfl-search").addEventListener("input", (e) => {
-      clearTimeout(allDevicesSearchTimer);
-      allDevicesSearchTimer = setTimeout(() => set("q", e.target.value.trim()), 300);
-    });
-    byId("dfl-type").addEventListener("change", (e) => set("type", e.target.value));
-    byId("dfl-sort").addEventListener("change", (e) => set("sort", e.target.value));
-    byId("dfl-location").addEventListener("change", (e) => set("location", e.target.value));
-    byId("dfl-agent").addEventListener("change", (e) => set("agent", e.target.value));
-    byId("dfl-alerts").addEventListener("change", (e) => set("alerts", e.target.checked));
-    byId("dfl-reboot").addEventListener("change", (e) => set("reboot", e.target.checked));
-    byId("dfl-active-only").addEventListener("change", (e) => { deviceFileListState.activeOnly = e.target.checked; f.page = 1; reloadAllDevices(); });
-    renderAllDevicesPager();
-    renderAllDevicesStates();
-  }
-  if (bulk) wireDeviceBulk();
-  renderDeviceFileListTable();
-  loadDeviceListExtras();
-}
-
-// --- Mehrfachauswahl und Sammelaktionen in "Alle Geräte" (Tiefe-Runde R3) ---------------------
-
-function wireDeviceBulk() {
-  const table = document.getElementById("dfl-table");
-  table.addEventListener("change", (e) => {
-    const cb = e.target;
-    if (cb.id === "dfl-all") {
-      table.querySelectorAll(".dfl-select").forEach((x) => { x.checked = cb.checked; dflToggle(x.dataset.key, x.checked); });
-    } else if (cb.classList.contains("dfl-select")) dflToggle(cb.dataset.key, cb.checked);
-  });
-  document.querySelectorAll("[data-dfl-bulk]").forEach((b) => b.addEventListener("click", () => dflBulk(b.dataset.dflBulk)));
-}
-
-function dflToggle(key, on) {
-  const s = deviceFileListState;
-  const item = s.items.find((i) => i.key === key);
-  if (on && item) s.selected.set(key, item); else s.selected.delete(key);
-  renderDeviceBulkBar();
-}
-
-function renderDeviceBulkBar() {
-  const s = deviceFileListState;
-  const bar = document.getElementById("dfl-bulk");
-  if (!bar) return;
-  const n = s.selected.size;
-  const withAgent = [...s.selected.values()].filter((i) => i.agentId).length;
-  bar.hidden = n === 0;
-  document.getElementById("dfl-bulk-count").textContent = `${n} ${n === 1 ? "Gerät" : "Geräte"} ausgewählt${withAgent !== n ? ` (${withAgent} mit Agent)` : ""}`;
-  const all = document.getElementById("dfl-all");
-  const boxes = [...document.querySelectorAll(".dfl-select")];
-  if (all) {
-    all.checked = boxes.length > 0 && boxes.every((b) => b.checked);
-    all.indeterminate = !all.checked && boxes.some((b) => b.checked);
-  }
-}
-
-async function dflBulk(action) {
-  const s = deviceFileListState;
-  const items = [...s.selected.values()];
-  if (action === "clear") {
-    s.selected.clear();
-    document.querySelectorAll(".dfl-select").forEach((x) => (x.checked = false));
-    renderDeviceBulkBar();
-    return;
-  }
-  if (!items.length) return;
-  const agents = items.filter((i) => i.agentId);
-  const customers = [...new Set(items.map((i) => i.customerId))];
-  const label = `${items.length} ${items.length === 1 ? "Gerät" : "Geräte"}${customers.length === 1 ? ` von ${items[0].customerName}` : ` von ${customers.length} Kunden`}`;
-  try {
-    if (action === "job") {
-      if (!agents.length) { stackDialog.warn("Keines der gewählten Geräte hat einen Agenten."); return; }
-      const { catalog } = await api("/api/rmm/jobs");
-      await openMassAction(catalog, {
-        agentIds: agents.map((i) => i.agentId),
-        label: `${agents.length} ${agents.length === 1 ? "Gerät" : "Geräte"} mit Agent${agents.length !== items.length ? ` (${items.length - agents.length} ohne Agent ausgelassen)` : ""}`,
-        customerId: customers.length === 1 ? customers[0] : null,
-      });
-    } else if (action === "role") {
-      if (!agents.length) { stackDialog.warn("Keines der gewählten Geräte hat einen Agenten."); return; }
-      const { roles } = await api("/api/rmm/policies?customerId=0");
-      const answer = await rmmDialog(`
-        <h2>Richtlinie zuweisen: ${escapeHtml(label)}</h2>
-        <form id="dfl-role-form" class="stack">
-          <p class="m-0">Die Geräterolle entscheidet, welche Rollen-Richtlinie gilt (Windows Update, Skripte, Neustart …). „Automatisch" leitet sie wieder aus dem Inventar ab.</p>
-          <div class="field"><label for="dfl-role">Geräterolle</label><select id="dfl-role"><option value="">automatisch ableiten</option>${Object.entries(roles).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join("")}</select></div>
-          <div class="cluster"><button type="submit" class="btn btn-primary">Zuweisen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
-        </form>`, "dfl-role-form", (form) => ({ role: form.querySelector("#dfl-role").value }));
-      if (!answer) return;
-      const out = await api("/api/rmm/agents/role", { method: "POST", body: JSON.stringify({ agentIds: agents.map((i) => i.agentId), role: answer.role }) });
-      stackDialog.notice(`Geräterolle bei ${out.updated} ${out.updated === 1 ? "Gerät" : "Geräten"} gesetzt.`);
-    } else if (action === "tag") {
-      // Inventar 2 N3: derselbe Tag-Dialog wie in Kunde › Geräte (hinzufügen und entfernen), je Kunde ein Aufruf.
-      customerTagsCache = customers.length === 1 ? ((await api(`/api/customers/${customers[0]}/tags`).catch(() => null)) || {}).tags || [] : [];
-      openBulkTagDialogGroups(RECORD_TYPES.find((r) => r.key === "general-devices"),
-        customers.map((cid) => ({ customerId: cid, ids: items.filter((i) => i.customerId === cid && i.source === "general").map((i) => Number(i.key.slice(1))) })),
-        () => reloadAllDevices());
-    } else if (action === "maint") {
-      const ok = await openMaintenanceDialog({ deviceIds: items.map((i) => Number(i.key.slice(1))), label });
-      if (ok) reloadAllDevices();
-    }
-  } catch (err) { stackDialog.error(err.message); }
-}
-
-// EIN Sammelaufruf je App (Spec §3) statt eines Aufrufs je Zeile: Überwachungszustand über die
-// IPs/Namen aller geladenen Zeilen, offene Tickets über deren Schlüssel — je einmal, nach dem
-// ersten Rendern der Tabelle. Kundenübergreifend bleibt die Tickets-Spalte leer (tickets' interner
-// Endpunkt nimmt bisher genau eine central_id je Aufruf, s. device-file-routes.js).
-async function loadDeviceListExtras() {
-  const s = deviceFileListState;
-  const pageItems = s.items;
-  const targets = [...new Set(s.items.flatMap((i) => [i.ip, i.name]).filter(Boolean).map((t) => t.toLowerCase()))].slice(0, 200);
-  const keys = s.items.map((i) => i.key).slice(0, 200);
-  const monitorsUrl = s.crossCustomer
-    ? `/api/device-file-monitors-all?targets=${encodeURIComponent(targets.join(","))}`
-    : `/api/customers/${s.customerId}/device-file-monitors?targets=${encodeURIComponent(targets.join(","))}`;
-  const [monitorsData, ticketsData] = await Promise.all([
-    targets.length ? api(monitorsUrl).catch(() => null) : Promise.resolve(null),
-    !s.crossCustomer && keys.length
-      ? api(`/api/customers/${s.customerId}/device-file-tickets-batch?keys=${encodeURIComponent(keys.join(","))}`).catch(() => null)
-      : Promise.resolve(null),
-  ]);
-  const monitorByTarget = new Map();
-  if (monitorsData && monitorsData.available !== false) {
-    for (const m of monitorsData.items || []) monitorByTarget.set(String(m.target || "").toLowerCase(), m);
-  }
-  const ticketsByKey = new Map();
-  if (ticketsData && ticketsData.available !== false) {
-    for (const t of ticketsData.items || []) ticketsByKey.set(t.device, t.open);
-  }
-  if (deviceFileListState !== s || s.items !== pageItems) return;   // inzwischen neu geladen
-  for (const i of s.items) {
-    const m = (i.ip && monitorByTarget.get(i.ip.toLowerCase())) || (i.name && monitorByTarget.get(i.name.toLowerCase())) || null;
-    i.monitor = m ? { state: m.state, url: m.url, name: m.name } : monitorsData && monitorsData.available !== false ? null : undefined;
-    i.openTickets = ticketsByKey.has(i.key) ? ticketsByKey.get(i.key) : ticketsData && ticketsData.available !== false ? 0 : null;
-  }
-  s.extrasLoaded = true;
-  renderDeviceFileListTable();
-}
-
-function renderDeviceFileListTable() {
-  const tbody = document.querySelector("#dfl-table tbody");
-  if (!tbody) return;
-  const s = deviceFileListState;
-  // Nur noch serverseitig (RMM › Lagebild › Alle Geräte): die Seite ist schon gefiltert.
-  const rows = s.items;
-  const colCount = 12 + (s.crossCustomer ? 1 : 0) - (s.server ? 1 : 0);
-  if (rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="${colCount}" class="muted">Kein Treffer.</td></tr>`;
-    return;
-  }
-  const cell = (extras) => (s.extrasLoaded ? extras() : `<span class="muted">…</span>`);
-  tbody.innerHTML = rows
-    .map((i) => {
-      const online = i.hasAgent ? agentOnlineState(i.lastSeenAt) : null;
-      const monitorCell = cell(() =>
-        i.monitor
-          ? `<a href="${i.monitor.url}">${stateBadge(i.monitor.state === "up" ? "ok" : i.monitor.state === "down" ? "bad" : "unknown", i.monitor.state)}</a>`
-          : `<span class="muted">—</span>`
-      );
-      const ticketsCell = cell(() => (i.openTickets == null ? `<span class="muted">—</span>` : String(i.openTickets)));
-      const warrantyExpired = i.warrantyUntil && new Date(i.warrantyUntil).getTime() < Date.now();
-      const selectCell = `<td class="select-cell">${i.source === "general" ? `<label class="check"><input type="checkbox" class="dfl-select" data-key="${escapeHtml(i.key)}"${s.selected && s.selected.has(i.key) ? " checked" : ""}> <span class="sr-only">${escapeHtml(i.name)} auswählen</span></label>` : ""}</td>`;
-      return `<tr data-row-menu="doku-device" data-customer-id="${i.customerId || s.customerId}" data-key="${escapeHtml(i.key)}">
-        ${selectCell}
-        <td data-label="Name" class="nowrap"><a class="row-link" href="${deviceHref(i.customerId || s.customerId, i.key)}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}${i.pendingReboot ? ` <span class="badge">Neustart ausstehend</span>` : ""}${i.inMaintenance ? ` <span class="badge badge-info">‖ Wartung</span>` : ""}</td>
-        <td data-label="Zustand">${i.fleetState ? `${fleetStateHtml({ state: i.fleetState, inMaintenance: i.inMaintenance })}${(i.issues || []).length ? `<ul class="fleet-issues">${i.issues.slice(0, 3).map((x) => `<li class="is-${escapeHtml(x.level)}">${escapeHtml(x.text)}</li>`).join("")}</ul>` : ""}` : i.hasAgent ? `<span class="muted">–</span>` : `<span class="muted">kein Agent</span>`}</td>
-        ${s.crossCustomer ? `<td data-label="Kunde" class="nowrap">${i.customerId ? `<a href="#/kunden/${i.customerId}">${escapeHtml(i.customerName || "")}</a>` : escapeHtml(i.customerName || "—")}</td>` : ""}
-        <td data-label="Typ">${escapeHtml(typeLabel(i.kind) || "—")}</td>
-        <td data-label="Standort" class="col-desk">${escapeHtml(i.location || "—")}</td>
-        <td data-label="IP" class="nowrap">${escapeHtml(i.ip || "—")}</td>
-        ${s.server ? "" : `<td data-label="Online">${online ? stateBadge(online.kind, online.label) : stateBadge("unknown", "Kein Agent")}</td>`}
-        <td data-label="Patches offen" data-col="patches">${i.patchesOpen ? String(i.patchesOpen) : `<span class="muted">—</span>`}</td>
-        <td data-label="Überwachung" data-col="monitor">${monitorCell}</td>
-        <td data-label="Tickets offen" data-col="tickets">${ticketsCell}</td>
-        <td data-label="Garantie bis" class="col-desk" data-col="warranty">${i.warrantyUntil ? `${escapeHtml(formatDateDe(i.warrantyUntil))}${warrantyExpired ? ` ${stateBadge("bad", "abgelaufen")}` : ""}` : `<span class="muted">—</span>`}</td>
-        <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${i.name}`) : ""}</td>
-      </tr>`;
-    })
-    .join("");
-  // Playbook 7d (Nutzermeldung 2026-09-29, Tabelle lief bei 1440 px über): Spalten, die auf dieser
-  // Seite für KEIN Gerät einen Wert haben, fallen weg. Solange Überwachung/Tickets noch laden,
-  // bleiben sie stehen.
-  const has = {
-    patches: rows.some((i) => i.patchesOpen),
-    monitor: !s.extrasLoaded || rows.some((i) => i.monitor),
-    tickets: !s.extrasLoaded || rows.some((i) => i.openTickets),
-    warranty: rows.some((i) => i.warrantyUntil),
-  };
-  document.querySelectorAll("#dfl-table [data-col]").forEach((el) => { el.hidden = !has[el.dataset.col]; });
-  if (s.server) renderDeviceBulkBar();
-}
-
-// Zeilenmenü der Geräteliste (shared/row-menu.js): Öffnen / neuer Tab / Link kopieren kommen vom
-// gemeinsamen Menü (Ziel ist die Geräteakte); hier die Wege, die ein Gerät zusätzlich hat.
-if (window.stackRowMenu) {
-  window.stackRowMenu.define("doku-device", (row) => {
-    const { customerId, key } = row.dataset;
-    return [
-      { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${encodeURIComponent(key)}` },
-      { label: "Alle Geräte dieses Kunden", href: `#/kunden/${customerId}/geraete` },
-      { label: "Kundenseite", href: `#/kunden/${customerId}/it-doku` },
-    ];
-  });
 }

@@ -853,157 +853,69 @@ button.summary-row:hover { background: var(--accent-wash); }
 
 
 /* ============================================================================
-   Geräteansicht (Liste links, Gerät rechts)
+   Geräteseite und Gerätetabelle (Ninja-Umbau Welle 1, 2026-09-30)
    ----------------------------------------------------------------------------
-   Die Liste bleibt stehen und scrollt für sich: wer vierzig Geräte durchgeht,
-   will nicht nach jedem Klick zurück an den Seitenanfang.
+   Kopf, Reiter, Spalten, Karten, dichte Tabelle und Hinweisleisten kommen aus tokens.css
+   Abschnitt 11 „Arbeitsfläche" (Paket A); hier nur, was es allein bei den Geräten gibt
+   (device-page-ui.js, device-table-ui.js). Die frühere Geräteansicht „Liste links, Gerät rechts"
+   (.dev-split, .dev-rail, .ov-grid, .res-card …) ist entfallen.
    ========================================================================= */
 
-.dev-split { display: grid; grid-template-columns: 1fr; gap: var(--space-5); align-items: start; }
-@media (min-width: 900px) {
-  .dev-split { grid-template-columns: 340px minmax(0, 1fr); }
-  .dev-rail {
-    position: sticky;
-    top: var(--space-4);
-    max-height: calc(100vh - var(--space-7));
-    display: flex;
-    flex-direction: column;
-  }
-}
+/* Zustand als Wort mit Zeichen; die Schriftfarbe kommt aus der Zustandsklasse (--st-text), nie
+   trägt die Farbe allein die Aussage. */
+.dp-health { display: inline-flex; align-items: baseline; gap: 4px; color: var(--st-text, var(--text)); font-weight: var(--fw-semibold); }
+.dp-contact { display: inline-flex; align-items: center; gap: 6px; }
 
-.dev-rail { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
-.dev-rail-head { padding: var(--space-3); }
-.dev-rail-head input[type="search"] { width: 100%; font-size: var(--fs-sm); padding: 0.45rem 0.6rem; margin: 0; max-width: none; }
-/* Listenkopf: „Alle auswählen" in derselben Spalte wie die Ankreuzfelder der Zeilen, Zahl rechts. */
-.dev-list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  font-size: var(--fs-xs);
-}
-.dev-list-head .check { font-size: var(--fs-xs); color: var(--muted); }
-.dev-rail-count { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+/* Reiter mit Untermenü (Patching ▾, Werkzeuge ▾) stehen in derselben Leiste wie die übrigen. */
+.dp-tabs > .more-menu { display: inline-flex; }
+.dp-tabs > .more-menu > .tab-btn { display: inline-flex; align-items: flex-end; gap: 2px; }
+/* „Aktionen": was gerade nicht geht, bleibt mit Grund (.menu-hint) sichtbar. */
+.dp-actions .menu-item:disabled { color: var(--muted); cursor: not-allowed; background: none; }
+.dp-notices:empty { display: none; }
+.dp-unlinked .rel-list { flex: 1 1 100%; }
 
-/* Schmaler Bildlaufbalken in Themefarbe statt des fetten Standardbalkens. */
-.dev-rail-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  flex: 1;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
-}
-.dev-rail-list::-webkit-scrollbar { width: 8px; }
-.dev-rail-list::-webkit-scrollbar-track { background: transparent; }
-.dev-rail-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--radius-pill); }
-.dev-rail-list::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+/* Überblick, linke Spalte: Leistung. Balken über --pct (kein style="width"). */
+.dp-perf-value { margin: 0 0 var(--space-1); font-size: var(--fs-sm); }
+.dp-perf-value > b { margin-right: 4px; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.dp-perf-value.st-warn > b,
+.dp-perf-value.st-crit > b { color: var(--st-text); }
+.dp-disk { margin-bottom: var(--space-2); font-size: var(--fs-sm); }
+.dp-disk-head { display: flex; align-items: baseline; gap: var(--space-2); }
+.dp-disk-head > b { font-variant-numeric: tabular-nums; }
+.dp-disk.st-warn .dp-disk-head > b,
+.dp-disk.st-crit .dp-disk-head > b { color: var(--st-text); }
+.dp-disk-head > .muted { margin-left: auto; font-size: var(--fs-xs); }
+.dp-meter { height: 8px; margin-top: 3px; border-radius: var(--radius-pill); background: var(--accent-wash-strong); overflow: hidden; }
+.dp-meter > span { display: block; width: var(--pct, 0%); height: 100%; border-radius: inherit; background: var(--accent-solid); }
+.dp-disk.st-warn .dp-meter > span,
+.dp-disk.st-crit .dp-meter > span { background: var(--st); }
+.dp-info .card-scroll,
+.dp-activity .card-scroll { padding-inline: var(--space-4); }
+/* Offene Alarme in der schmalen rechten Spalte: Text über die ganze Breite, Knöpfe darunter. */
+.dp-alarms .alert-row { grid-template-columns: minmax(0, 1fr); }
+.dp-alarms .alert-actions { grid-column: 1; grid-row: auto; }
 
-/* Die Standortüberschrift klebt beim Scrollen oben an, damit bei langen Listen
-   immer sichtbar bleibt, wo man gerade ist — mit feinem Schatten, damit sie als
-   obenauf liegende Ebene erkennbar ist und nicht auf der halb sichtbaren Zeile
-   darunter zu sitzen scheint. */
-.dev-group {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--card);
-  padding: var(--space-3) var(--space-3) var(--space-1);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  color: var(--muted);
-  border-bottom: 1px solid var(--border);
-  box-shadow: 0 4px 6px -4px rgba(0, 0, 0, 0.25);
-}
-:root[data-theme="dark"] .dev-group { box-shadow: 0 4px 8px -4px rgba(0, 0, 0, 0.6); }
+/* Gerätetabelle: Werkzeugleiste, Fußzeile (Zahl, „Weitere laden", Seiten). */
+.dt-body { gap: var(--space-3); }
+.dt-toolbar { margin: 0; }
+.dt-state { gap: 4px var(--space-2); }
+.data-table td.dt-os { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
+.dt-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.dt-foot > .cluster { margin-left: auto; }
 
-/* Zeile: Status-Punkt, darunter-/nebeneinander Name (Zeile 1) und Zustand/Typ/Zusätze (Zeile 2).
-   Vorher stand alles in einer Zeile, und der Name schrumpfte auf „PC…" (Nutzermeldung 2026-09-29). */
-.dev-item {
-  text-decoration: none;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  border-left: 3px solid transparent;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--fs-sm);
-  text-align: left;
-  cursor: pointer;
-}
-.dev-item > .dot { margin-top: 0.45em; flex: none; }
-.dev-item:hover { background: var(--accent-wash); }
-.dev-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* Kunde › Geräte (Abschluss-Fixrunde 2): Ankreuzfeld vor der Zeile — nur die Zeilenaufteilung,
-   das Kästchen selbst gestaltet tokens.css (label.check). Zeilen ohne Ankreuzfeld (nur Agent,
-   nur Schrank) halten denselben Platz frei, damit alle Namen bündig stehen. */
-.dev-row { display: flex; align-items: flex-start; border-bottom: 1px solid var(--border); }
-.dev-row:last-child { border-bottom: 0; }
-.dev-row > .check { padding: var(--space-2) 0 0 var(--space-3); }
-.dev-pick-gap { flex: none; width: calc(var(--space-3) + var(--check-size, 16px)); }
-.dev-row > .dev-item { flex: 1; min-width: 0; width: auto; }
-.dev-item[aria-current="true"] {
-  border-left-color: var(--accent);
-  background: var(--accent-wash-strong);
-}
-.dev-item[aria-current="true"] .dev-item-name { font-weight: var(--fw-semibold); }
-.dev-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.dev-item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dev-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--fs-xs); color: var(--muted); }
-/* Der Gerätetyp als ruhiges Etikett — lesbar, ohne mit dem Namen zu konkurrieren. */
-.dev-item-type {
-  flex-shrink: 0;
-  font-size: var(--fs-3xs);
-  letter-spacing: 0.02em;
-  color: var(--muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  padding: 1px 7px;
-  white-space: nowrap;
-}
-.dev-item[aria-current="true"] .dev-item-type { border-color: var(--accent); color: var(--text); }
-
-/* Hinweiszeilen über der Geräteliste (wartende Agenten, Neuanmeldungen, Inventar): je Art eine
-   Zeile mit Anzahl und Hauptaktion, Einzelheiten aufklappbar (Nutzermeldung 2026-09-29). */
-.dev-hints { display: flex; flex-direction: column; gap: var(--space-1); }
-.dev-hints:empty { display: none; }
-.dev-hint { padding: var(--space-1) var(--space-3); }
-.dev-hint-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-height: 2rem; }
-.dev-hint-text { flex: 0 1 auto; min-width: 0; }
-.dev-hint-actions { margin-left: auto; }
+/* Einzelheiten einer Hinweisleiste (Freigabe, Neuanmeldung, Inventar): aufgeklappt über die ganze
+   Breite unter der Zeile. */
 .dev-hint-more > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); }
 .dev-hint-more > summary:hover { color: var(--text); }
 .dev-hint-more[open] { order: 3; flex: 1 0 100%; padding-bottom: var(--space-2); }
 .dev-hint-more[open] > summary { margin-bottom: var(--space-2); }
 
-/* --- Gerätedetail --------------------------------------------------------- */
-/* container-type: die Übersichtsspalten (.ov-grid) richten sich nach dem Platz NEBEN der Liste,
-   nicht nach der Fensterbreite — sonst wurden bei 1440 px drei Spalten in 880 px gepresst. */
-.dev-detail { min-width: 0; display: flex; flex-direction: column; gap: var(--space-5); container-type: inline-size; }
+/* Schrankgerät ohne Doku-Datensatz (device-file-ui.js renderRackDeviceFile, im Kundenrahmen) und
+   Block „Agent" (Einstellungen › Agent). */
+.dev-detail { min-width: 0; display: flex; flex-direction: column; gap: var(--space-5); }
 .agent-panel + .agent-panel { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .agent-facts { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-/* Vorfall melden / Wartungsmodus: Knöpfe nebeneinander, Hinweise (offener Vorfall, laufende
-   oder geplante Wartung) über die ganze Breite. Leer (ohne Recht) verschwindet die Zeile. */
-.dev-ops { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
-.dev-ops:not(:has(button, .callout, p)) { display: none; }
-.dev-ops > div { display: contents; }
-.dev-ops > div > .callout,
-.dev-ops > div > p { flex: 1 1 100%; order: -1; }
-.dev-ops > div > p { font-size: var(--fs-sm); }
 .dev-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
-/* Schnellaktionen (rmm-device-ui.js mountDeviceQuickActions): eine Knopfzeile direkt unter dem Kopf,
-   was fehlt, steht eingeklappt darunter (.dev-hint-more). */
-.dev-quick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.dev-quick-label { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); margin-right: var(--space-1); }
 .dev-title { margin: 0; }
 .dev-meta {
   display: flex;
@@ -1017,99 +929,10 @@ button.summary-row:hover { background: var(--accent-wash); }
 .dev-meta .sep { opacity: 0.5; }
 .dev-status { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .dev-status.is-online { color: var(--ok); font-weight: var(--fw-semibold); }
-
 .dev-back { display: none; }
 @media (max-width: 899px) {
   .dev-back { display: inline-flex; }
-  .dev-split.has-selection .dev-rail { display: none; }
 }
-
-/* --- Zustandsleiste: Fortschrittsbalken unter Kennzahlen (dev-detail, rmm-device-ui). Die
-   frühere Kachel (.health-strip, .health-cell, .health-chip) ist raus — dieselbe Aussage steht
-   seit der Runde 2026-09-22 als .badge/.badge-warn/.badge-danger aus tokens.css (dort auch
-   vermerkt: „Ersetzt … .health-bar.is-warn, .sec-row.is-bad, .health-chip"). Nur der Balken
-   bleibt hier, weil es dafür kein Katalog-Äquivalent gibt. */
-.health-bar { height: 3px; margin-top: var(--space-2); background: var(--border); border-radius: var(--radius-pill); overflow: hidden; }
-.health-bar > span { display: block; height: 100%; background: var(--accent-solid); border-radius: inherit; }
-.health-bar.is-warn > span { background: var(--warn); }
-.health-bar.is-fail > span { background: var(--danger); }
-
-/* --- Leerzustand der Geräteansicht ---------------------------------------
-   Kein trauriges "keine Daten": das Gerät meldet sich nicht, weil noch kein
-   Collector darauf gelaufen ist — und der Weg dahin steht direkt daneben. */
-.dev-empty {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--space-5);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-.dev-empty p { margin: 0; color: var(--muted); font-size: var(--fs-sm); max-width: 52ch; }
-.dev-empty strong { color: var(--text); display: block; font-size: var(--fs-base); margin-bottom: 2px; }
-.dev-placeholder {
-  background: var(--card);
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--space-7) var(--space-5);
-  text-align: center;
-  color: var(--muted);
-}
-
-/* --- Übersichtsspalten ---------------------------------------------------
-   Erst ab 1200px wirklich dreispaltig: darunter wird die Faktenspalte so
-   schmal, dass jede zweite Zeile umbricht — und dann liest sich eine Liste
-   schlechter als dieselbe Liste untereinander. */
-.ov-grid { display: grid; grid-template-columns: 1fr; gap: var(--space-4); align-items: start; }
-@container (min-width: 620px) {
-  .ov-grid { grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); }
-  .ov-activity { grid-column: 1 / -1; }
-}
-@container (min-width: 1000px) {
-  .ov-grid { grid-template-columns: minmax(200px, 230px) minmax(0, 1fr) minmax(220px, 290px); }
-  .ov-activity { grid-column: auto; }
-}
-.ov-col { display: flex; flex-direction: column; gap: var(--space-3); }
-.ov-empty { padding: var(--space-4); flex-direction: column; align-items: flex-start; }
-.ov-empty p { font-size: var(--fs-sm); }
-
-.res-card { padding: var(--space-4); }
-.res-title { margin: 0 0 var(--space-2); font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); }
-.res-big {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-xl);
-  font-weight: var(--fw-medium);
-  line-height: var(--lh-tight);
-  margin-bottom: var(--space-2);
-}
-.res-big .unit { font-size: var(--fs-sm); color: var(--muted); margin-left: 2px; }
-.res-sub { display: block; margin-top: var(--space-2); font-size: var(--fs-xs); color: var(--muted); }
-.res-row + .res-row { margin-top: var(--space-3); }
-.res-row-head { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-sm); margin-bottom: 4px; }
-.res-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); }
-
-/* --- Sicherheit ----------------------------------------------------------
-   Zeichen UND Farbe. Eine reine Ampel wäre für farbfehlsichtige Nutzer keine
-   Aussage, sondern eine Behauptung. */
-.sec-list { list-style: none; margin: 0; padding: 0; }
-.sec-row { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--fs-sm); padding: 3px 0; }
-.sec-mark { width: 1.1em; flex-shrink: 0; font-weight: var(--fw-bold); text-align: center; }
-.sec-row.is-ok .sec-mark { color: var(--ok); }
-.sec-row.is-bad .sec-mark { color: var(--danger); }
-.sec-row.is-unknown .sec-mark { color: var(--muted); }
-.sec-label { flex: 1; min-width: 0; }
-.sec-value { color: var(--muted); font-size: var(--fs-xs); text-align: right; }
-.sec-row.is-bad .sec-value { color: var(--danger); }
-
-.act-list { list-style: none; margin: 0; padding: 0; }
-.act-item { padding: var(--space-2) 0; border-top: 1px solid var(--border); }
-.act-item:first-child { border-top: 0; padding-top: 0; }
-.act-main { font-size: var(--fs-sm); }
-.act-meta { font-size: var(--fs-xs); color: var(--muted); margin-top: 1px; }
 
 /* Beziehungen: "hostet DC" ist ein Satz und gehört zusammen — deshalb keine
    space-between-Zeile, die das Gegenstück an den rechten Rand schöbe. */
@@ -1325,8 +1148,6 @@ button.summary-row:hover { background: var(--accent-wash); }
 .sugg-old { text-decoration: line-through; color: var(--text-muted); overflow-wrap: anywhere; }
 .sugg-new { font-weight: 600; overflow-wrap: anywhere; }
 .sugg-arrow { color: var(--text-muted); }
-.dev-item-badge { margin-left: auto; min-width: 1.4em; padding: 0 0.4em; border-radius: var(--radius-pill); text-align: center;
-  font-size: var(--fs-xs, 0.75rem); font-weight: 700; line-height: 1.5; background: var(--accent); color: var(--on-accent); }
 .live-inv h3 .muted { font-weight: 400; font-size: var(--fs-xs, 0.75rem); margin-left: var(--space-2); }
 @media (max-width: 720px) {
   .sugg-row { grid-template-columns: 1fr; gap: var(--space-2); }
@@ -1354,9 +1175,6 @@ button.summary-row:hover { background: var(--accent-wash); }
 .flag-card + .flag-card { margin-top: var(--space-4); }
 .flag-global { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); cursor: pointer; }
 .flag-card h2 code { font-size: var(--fs-xs); font-weight: 400; margin-left: var(--space-2); }
-
-/* Geräteliste: nächste Seite (Kap. 161) */
-.dev-more { margin: var(--space-2) var(--space-3) var(--space-3); align-self: center; }
 
 /* Alerts (Kap. 69) und Gruppen (Kap. 64) */
 .alert-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
@@ -1788,9 +1606,6 @@ a.tab-btn { display: inline-flex; align-items: center; }
   margin: 0;
 }
 
-/* RMM-Kennzeichen an Geräten (2026-09-24): kleines Monitor-Symbol, Klick öffnet das Gerät im RMM. */
-.dev-item-rmm { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); flex: none; }
-
 /* Geräteakte (Paket T, 2026-09-24, device-file-ui.js): Kartenraster der Akte, Stammdaten als
    Zwei-Spalten-Definitionsliste, einfache Aufzählungen (Tickets/Dokumente/Verlauf) ohne Aufzählungszeichen. */
 .device-file-grid { display: grid; grid-template-columns: 1fr; gap: var(--space-4); align-items: start; }
@@ -1913,21 +1728,9 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .perf-tip { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 .agent-cmd-script { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Geräte-Lagebild #/rmm/geraete (rmm-fleet-ui.js, 2026-09-28). Balken wie die Ressourcen-Kacheln
-   (.health-bar), nur kompakt in der Tabellenzelle; Breite über --pct statt style="width". */
+
+/* RMM-Reiterleiste (rmm-fleet-ui.js). */
 .rmm-tabs { margin-bottom: var(--space-4); }
-.fleet-meter { display: grid; grid-template-columns: auto 1fr; column-gap: var(--space-2); min-width: 7.5rem; font-size: var(--fs-xs); }
-.fleet-meter + .fleet-meter { margin-top: var(--space-1); }
-.fleet-meter-num { text-align: right; font-variant-numeric: tabular-nums; }
-.fleet-meter .fleet-bar { grid-column: 1 / -1; margin-top: 2px; }
-.fleet-bar > span { width: var(--pct, 0%); }
-.fleet-issues { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
-.fleet-issues li::before { content: "– "; color: var(--text-muted); }
-.fleet-issues li.is-critical { font-weight: 600; }
-.fleet-issues li.is-critical::before { content: "! "; color: var(--danger); }
-.fleet-secs { display: grid; gap: 2px; font-size: var(--fs-xs); white-space: nowrap; }
-.fleet-sec.is-bad { color: var(--danger); font-weight: 600; }
-.fleet-sec.is-unknown { color: var(--text-muted); }
 
 /* Zweitlinks (Gerät, Kunde) in Zeilen mit Zeilen-Link: als eigene Box, damit die Klickmitte des Links
    auch bei umbrochenem Namen auf dem Text liegt und nicht in der Lücke zwischen zwei Zeilen unter der

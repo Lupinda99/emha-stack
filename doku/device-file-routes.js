@@ -360,6 +360,7 @@ function allDevicesBaseSql(activeOnly) {
            NULLIF(btrim(gd.geraetetyp), '') AS kind,
            COALESCE(l.name, NULLIF(btrim(gd.standort), '')) AS location,
            NULLIF(btrim(gd.ip_adresse), '') AS ip, NULLIF(btrim(gd.serial), '') AS serial,
+           NULLIF(btrim(gd.os), '') AS os,
            COALESCE(a.seen, gd.last_seen_at) AS last_seen_at, a.seen AS agent_seen,
            NULLIF(gd.warranty_until, '') AS warranty_until,
            a.id AS agent_id, a.heartbeat_state,
@@ -374,7 +375,7 @@ function allDevicesBaseSql(activeOnly) {
     UNION ALL
     SELECT 'r' || d.id, 'rack', NULL, d.name,
            COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät'), r.name,
-           NULL, NULL, NULL::timestamptz, NULL::timestamptz, NULL, NULL, NULL,
+           NULL, NULL, NULL, NULL::timestamptz, NULL::timestamptz, NULL, NULL, NULL,
            c.id, c.name, false
       FROM devices d
       JOIN racks r ON r.id = d.rack_id
@@ -478,6 +479,7 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
       kind: r.kind || "",
       location: r.location || "",
       ip: r.ip || "",
+      os: r.os || "",
       source: r.source,
       hasAgent: !!r.agent_id,
       agentId: r.agent_id || null,

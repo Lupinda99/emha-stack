@@ -1,0 +1,1103 @@
+// device-table-ui.js — Gerätetabelle (Ninja-Umbau Welle 1, Paket B, 2026-09-30).
+//
+// Eine dichte Tabelle für zwei Orte: Kunde › Geräte (Modus „customer", ersetzt die Liste links der
+// früheren Geräteansicht) und RMM › Alle Geräte (Modus „global", seitenweise vom Server, ersetzt
+// renderAllDevicesList). Zustandsstreifen · Auswahl · Name · Zustand · Verbindung · (Kunde) · Typ ·
+// Betriebssystem · Standort · IP · Updates offen · ⋯; weitere Spalten über „Spalten" (gespeichert
+// je Person unter /api/me/prefs/device-table-columns), Export der gefilterten Zeilen als CSV.
+// Darüber Hinweisleisten (Freigabe, Neuanmeldung, Inventar prüfen, Schrankgeräte-Gegenstück),
+// Werkzeugleiste und Auswahlleiste mit allen Sammelaktionen; die ganze Zeile öffnet die
+// Geräteseite (device-page-ui.js), Rechtsklick/⋯ das Zeilenmenü.
+//
+// Klassisches Skript nach app.js und den rmm-*-ui.js; der reine Teil (Spalten, Sortierung, Filter,
+// CSV) ist ohne DOM getestet (doku/device-table.test.js).
+"use strict";
+
+(function (root) {
+  // modes: wo die Spalte vorkommt; def: sichtbar ohne eigene Wahl; sort: Sortierschlüssel;
+  // server: im globalen Modus sortiert der Server (nur Dringlichkeit und Name).
+  const COLUMNS = [
+    { key: "zustand", label: "Zustand", def: true, sort: true, server: true },
+    { key: "verbindung", label: "Verbindung", def: true, sort: true },
+    { key: "kunde", label: "Kunde", def: true, sort: true, modes: ["global"] },
+    { key: "typ", label: "Typ", def: true, sort: true },
+    { key: "os", label: "Betriebssystem", def: true, sort: true },
+    { key: "standort", label: "Standort", def: true, sort: true },
+    { key: "ip", label: "IP", def: true, sort: true },
+    { key: "updates", label: "Updates offen", def: true, sort: true, num: true },
+    { key: "alarme", label: "Alarme offen", def: false, sort: true, num: true },
+    { key: "tags", label: "Tags", def: false, modes: ["customer"] },
+    { key: "ueberwachung", label: "Überwachung", def: false },
+    { key: "tickets", label: "Tickets offen", def: false, num: true, modes: ["customer"] },
+    { key: "garantie", label: "Garantie bis", def: false, sort: true },
+  ];
+  const SEGMENTS = [["", "Alle"], ["agent", "Mit Agent"], ["ohne", "Ohne Agent"], ["probleme", "Probleme"]];
+  const STATE_RANK = { "st-off": 0, "st-crit": 1, "st-warn": 2, "st-ok": 3, "st-none": 4 };
+
+  function columnsFor(mode) {
+    return COLUMNS.filter((c) => !c.modes || c.modes.includes(mode));
+  }
+  function defaultColumns(mode) {
+    return columnsFor(mode).filter((c) => c.def).map((c) => c.key);
+  }
+  // Gespeicherte Wahl ({ customer: [...], global: [...] } oder eine Liste) → gültige Spalten in
+  // fester Reihenfolge. Unbekanntes fällt weg; nichts gespeichert → Vorgabe.
+  function normalizeColumns(pref, mode) {
+    const list = Array.isArray(pref) ? pref : pref && typeof pref === "object" && Array.isArray(pref[mode]) ? pref[mode] : null;
+    if (!list) return defaultColumns(mode);
+    const want = new Set(list.map(String));
+    return columnsFor(mode).filter((c) => want.has(c.key)).map((c) => c.key);
+  }
+
+  const isProblem = (r) => ["st-off", "st-crit", "st-warn"].includes(r.health && r.health.st);
+  function filterSegment(rows, seg) {
+    if (seg === "agent") return rows.filter((r) => r.agentId != null);
+    if (seg === "ohne") return rows.filter((r) => r.agentId == null);
+    if (seg === "probleme") return rows.filter(isProblem);
+    return rows;
+  }
+
+  const text = (v) => String(v == null ? "" : v);
+  const byName = (a, b) => text(a.name).localeCompare(text(b.name), "de", { numeric: true });
+  // IP numerisch (10.0.0.9 vor 10.0.0.10), sonst Text.
+  function ipKey(ip) {
+    const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)/.exec(text(ip));
+    return m ? m.slice(1).map((x) => x.padStart(3, "0")).join(".") : `~${text(ip)}`;
+  }
+  function sortValue(r, key) {
+    switch (key) {
+      case "zustand": return STATE_RANK[r.health && r.health.st] ?? 9;
+      case "verbindung": return r.seenMs == null ? Number.MAX_SAFE_INTEGER : -r.seenMs;
+      case "kunde": return text(r.customerName).toLowerCase();
+      case "typ": return text(r.type).toLowerCase();
+      case "os": return text(r.os).toLowerCase();
+      case "standort": return text(r.location).toLowerCase();
+      case "ip": return r.ip ? ipKey(r.ip) : "";
+      case "updates": return r.updates == null ? -1 : r.updates;
+      case "alarme": return r.alerts || 0;
+      case "garantie": return text(r.warranty) || "9999";
+      default: return text(r.name).toLowerCase();
+    }
+  }
+  // Leere Werte stehen immer hinten; bei Gleichstand nach Name. Zustand heißt Dringlichkeit:
+  // offline, kritisch, Warnung, in Ordnung, ohne Agent.
+  function sortRows(rows, key = "zustand", dir = "asc") {
+    const sign = dir === "desc" ? -1 : 1;
+    const empty = (v) => v === "" || v === -1;
+    return rows.slice().sort((a, b) => {
+      const va = sortValue(a, key);
+      const vb = sortValue(b, key);
+      if (key !== "name" && key !== "zustand" && empty(va) !== empty(vb)) return empty(va) ? 1 : -1;
+      if (va < vb) return -sign;
+      if (va > vb) return sign;
+      return byName(a, b);
+    });
+  }
+
+  // Zelltext für CSV (und Titel): Zustand mit Zeichen, Zahlen als Zahl.
+  function cellText(r, key) {
+    switch (key) {
+      case "name": return text(r.name);
+      case "zustand": return r.health ? `${r.health.sign} ${r.health.word}` : "";
+      case "verbindung": return text(r.connection && r.connection.label);
+      case "kunde": return text(r.customerName);
+      case "typ": return text(r.type);
+      case "os": return text(r.os);
+      case "standort": return text(r.location);
+      case "ip": return text(r.ip);
+      case "updates": return r.updates == null ? "" : String(r.updates);
+      case "alarme": return String(r.alerts || 0);
+      case "tags": return (r.tags || []).join(", ");
+      case "ueberwachung": return r.monitor ? text(r.monitor.state) : "";
+      case "tickets": return r.tickets == null ? "" : String(r.tickets);
+      case "garantie": return text(r.warranty);
+      default: return "";
+    }
+  }
+  // Semikolon und BOM (vor dem Text, beim Herunterladen) — so öffnet Excel mit deutscher
+  // Einstellung die Datei ohne Import-Assistent. Formeln am Zellanfang werden entschärft.
+  function csvCell(v) {
+    let s = text(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+  function toCsv(rows, columns, labels) {
+    const cols = ["name", ...columns];
+    const head = cols.map((k) => csvCell(k === "name" ? "Name" : (labels && labels[k]) || (COLUMNS.find((c) => c.key === k) || {}).label || k));
+    return [head.join(";"), ...rows.map((r) => cols.map((k) => csvCell(cellText(r, k))).join(";"))].join("\r\n");
+  }
+
+  const api = { COLUMNS, SEGMENTS, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, sortRows, cellText, csvCell, toCsv };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.dokuDeviceTable = api;
+})(typeof window !== "undefined" ? window : globalThis);
+
+// ================================================================================================
+// Oberfläche (nur im Browser)
+// ================================================================================================
+
+let dtState = null;
+const DT_PAGE_SIZE = 100;
+const DT_PREF_KEY = "device-table-columns";
+const DT_ICON_COLS = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>';
+const DT_ICON_CSV = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
+
+// Spaltenwahl je Person. Bis die Routen von Paket A live sind, antwortet der Server 404 — dann still
+// die Vorgabe (kein Fehler, keine Meldung).
+async function dtLoadPrefs() {
+  try {
+    const r = await api(`/api/me/prefs/${DT_PREF_KEY}`);
+    return r && r.value ? r.value : null;
+  } catch {
+    return null;
+  }
+}
+
+function dtIcon(kind) {
+  return typeof dpIcon === "function" ? dpIcon(kind) : "";
+}
+
+// --- Zeilen ------------------------------------------------------------------------------------
+
+// Agent-Zustand für healthOf (online|stale|never|offline) aus agentContact (app.js).
+function dtContactOf(agent) {
+  const c = agentContact(agent);
+  return c.dot === "is-ok" ? "online" : c.dot === "is-stale" ? "stale" : /noch nie/.test(c.label) ? "never" : "offline";
+}
+function dtSeenMs(agent, device) {
+  const t = [agent && (agent.service_mode && agent.last_heartbeat_at ? agent.last_heartbeat_at : agent.last_seen_at), device && device.last_seen_at]
+    .filter(Boolean).map((x) => new Date(x).getTime()).filter((x) => !Number.isNaN(x));
+  return t.length ? Math.max(...t) : null;
+}
+
+// Kunde: Doku-Geräte, Agenten ohne Gerät und Schrankgeräte ohne Doku-Datensatz — je Maschine eine
+// Zeile (device-list-merge.js), dazu Lagebild (Zustand, Befunde, Updates), Tags, Garantie, Extras.
+function dtCustomerRows() {
+  const s = dtState;
+  const M = window.dokuDeviceListMerge;
+  const P = window.dokuDevicePage;
+  const q = s.serverFiltered ? "" : s.filter.trim().toLowerCase();
+  const devices = q
+    ? s.items.filter((d) => [d.name, d.ip_adresse, d.geraetetyp, d.os, d.location_name].some((v) => String(v || "").toLowerCase().includes(q)))
+    : s.items;
+  // Agenten ohne Gerät und Schrankgeräte filtert der Suchbegriff immer im Browser (Fixrunde 3, I2).
+  const deviceIds = new Set(devices.map((d) => d.id));
+  const found = M.searchUnlinked(s.agents, s.racks, s.filter.trim().toLowerCase());
+  const agents = found.agents.filter((a) => a.general_device_id == null || deviceIds.has(a.general_device_id));
+  const merged = M.mergeDeviceRows(
+    devices.map((d) => ({ id: d.id, name: d.name, type: d.geraetetyp || "", location: d.location_name || "", tags: d.tags || [] })),
+    agents.map(toMergeAgent), found.racks);
+  const byDevice = new Map(s.items.map((d) => [d.id, d]));
+  const byAgent = new Map(s.agents.map((a) => [a.id, a]));
+  const byFile = new Map((s.fileItems || []).map((i) => [i.key, i]));
+  const cid = s.customerId;
+  return M.filterByTag(M.filterByType(merged, s.type), s.tag)
+    .filter((r) => !s.location || (r.location || "") === s.location)
+    .map((r) => {
+      const d = r.deviceId != null ? byDevice.get(r.deviceId) : null;
+      const a = r.agentId != null ? byAgent.get(r.agentId) : null;
+      const fleet = r.deviceId != null ? s.fleetById.get(r.deviceId) || null : null;
+      const fileKey = r.deviceId != null ? `g${r.deviceId}` : r.rackDeviceId != null ? `r${r.rackDeviceId}` : "";
+      const file = byFile.get(fileKey) || null;
+      const extras = s.extras ? s.extras.get(fileKey) : null;
+      const rack = r.rackDeviceId != null ? (s.racks || []).find((x) => x.id === r.rackDeviceId) : null;
+      const health = rack
+        ? { st: "st-none", sign: "–", word: `nur Schrank${rack.rackName ? ` (${rack.rackName})` : ""}` }
+        : P.healthOf({ hasAgent: Boolean(a), pending: Boolean(a && a.approval_pending_at), fleet, contact: a ? dtContactOf(a) : null, worstAlert: d && d.open_alerts ? "warning" : null });
+      const conn = a ? agentContact(a) : d ? deviceStatus(d, null) : { dot: "is-never", label: "Schrankgerät" };
+      return {
+        key: r.key,
+        dev: r.deviceId != null ? String(r.deviceId) : r.agentId != null ? `a${r.agentId}` : `r${r.rackDeviceId}`,
+        deviceId: r.deviceId, agentId: r.agentId, rackDeviceId: r.rackDeviceId != null ? r.rackDeviceId : null,
+        customerId: cid, customerName: s.customer.name, name: r.name,
+        kind: P.kindOf(r.type, (fleet && fleet.os) || (d && d.os) || (a && a.os)),
+        type: r.type, os: (fleet && fleet.os) || (d && d.os) || (a && a.os) || "",
+        location: r.location || "", ip: (d && d.ip_adresse) || (a && a.ip_address) || "",
+        health, issues: fleet ? fleet.issues || [] : [],
+        connection: { dot: conn.dot, label: a || (d && (d.last_seen_at || d.last_source)) ? conn.label : rack ? "Schrankgerät" : "kein Kontakt (nur Dokumentation)" },
+        seenMs: dtSeenMs(a, d),
+        updates: fleet ? fleet.patchesOpen : a && file ? file.patchesOpen : null,
+        alerts: d ? d.open_alerts || 0 : 0,
+        tags: r.tags || [],
+        warranty: file ? file.warrantyUntil || "" : "",
+        maintenance: Boolean(fleet && fleet.inMaintenance),
+        pendingReboot: Boolean(a && a.heartbeat_state === "pending_reboot"),
+        origin: r.deviceId != null ? "" : r.rackDeviceId != null ? "nur Schrank" : "nur Agent",
+        monitor: extras ? extras.monitor : undefined, tickets: extras ? extras.tickets : undefined,
+        selectable: r.deviceId != null || r.agentId != null,
+      };
+    });
+}
+
+// Global: eine Seite vom Server (/api/device-file-list-all), Zustand aus dem Lagebild.
+function dtGlobalRows() {
+  const s = dtState;
+  const P = window.dokuDevicePage;
+  const ext = s.extras;
+  return (s.items || []).map((i) => {
+    const rack = i.source === "rack";
+    const seen = i.lastSeenAt ? new Date(i.lastSeenAt).getTime() : null;
+    const on = i.hasAgent ? agentOnlineState(i.lastSeenAt) : null;
+    const contact = !on ? null : on.kind === "ok" ? "online" : on.kind === "stale" ? "stale" : i.lastSeenAt ? "offline" : "never";
+    const health = rack ? { st: "st-none", sign: "–", word: "nur Schrank" }
+      : P.healthOf({ hasAgent: i.hasAgent, pending: false, fleet: i.fleetState ? { state: i.fleetState, issues: i.issues || [] } : null, contact, worstAlert: i.openAlerts ? "warning" : null });
+    const e = ext ? ext.get(i.key) : null;
+    return {
+      key: i.key, dev: rack ? i.key : i.key.slice(1), deviceId: rack ? null : Number(i.key.slice(1)), agentId: i.agentId || null,
+      rackDeviceId: rack ? Number(i.key.slice(1)) : null, customerId: i.customerId, customerName: i.customerName || "",
+      name: i.name, kind: P.kindOf(i.kind, i.os), type: typeLabel(i.kind), os: i.os || "", location: i.location || "", ip: i.ip || "",
+      health, issues: i.issues || [],
+      connection: on ? { dot: on.kind === "ok" ? "is-ok" : on.kind === "stale" ? "is-stale" : "is-never", label: on.label } : { dot: "is-never", label: rack ? "Schrankgerät" : "kein Agent" },
+      seenMs: seen, updates: i.hasAgent ? i.patchesOpen || 0 : null, alerts: i.openAlerts || 0, tags: [],
+      warranty: i.warrantyUntil || "", maintenance: Boolean(i.inMaintenance), pendingReboot: Boolean(i.pendingReboot),
+      origin: rack ? "nur Schrank" : "", monitor: e ? e.monitor : undefined, tickets: undefined,
+      selectable: !rack, source: i.source,
+    };
+  });
+}
+
+function dtRows() {
+  const T = window.dokuDeviceTable;
+  const s = dtState;
+  if (s.mode === "global") return dtGlobalRows();
+  const all = dtCustomerRows();
+  s.segmentCounts = Object.fromEntries(T.SEGMENTS.map(([k]) => [k, T.filterSegment(all, k).length]));
+  return T.sortRows(T.filterSegment(all, s.segment), s.sort.key, s.sort.dir);
+}
+
+// --- Kunde › Geräte ----------------------------------------------------------------------------
+
+async function renderCustomerDeviceTable(customerId, query) {
+  view.innerHTML = loadingHtml("Lädt Geräte...");
+  const T = window.dokuDeviceTable;
+  const q0 = query || new URLSearchParams();
+  const segment = T.SEGMENTS.some(([k]) => k === q0.get("filter")) ? q0.get("filter") : "";
+  const rmm = can("rmm.view");
+  // ?q= und ?standort= aus der Adresse (auch von alten Links und aus dem Pfad der Geräteseite).
+  const qFromHash = (q0.get("q") || "").trim();
+  const standort = (q0.get("standort") || "").trim();
+  const [overview, agentsRes, { customer }, fileList, reenrollRes, uploadsRes, tagRes, fleetRes, prefs] = await Promise.all([
+    api(`/api/customers/${customerId}/devices-overview?limit=${DT_PAGE_SIZE}${qFromHash ? `&q=${encodeURIComponent(qFromHash)}` : ""}`),
+    // Agenten, Freigaben, Inventar und Lagebild nur mit rmm.view (die Routen verlangen es).
+    rmm ? api(`/api/customers/${customerId}/agents`).catch(() => null) : null,
+    api(`/api/customers/${customerId}`),
+    api(`/api/customers/${customerId}/device-file-list`).catch(() => null),
+    rmm ? api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })) : { items: [] },
+    rmm ? api(`/api/customers/${customerId}/inventory-uploads`).catch(() => null) : null,
+    api(`/api/customers/${customerId}/tags`).catch(() => null),
+    rmm ? api(`/api/rmm/fleet?customer=${customerId}&pageSize=500`).catch(() => null) : null,
+    dtLoadPrefs(),
+  ]);
+  if (tagRes && tagRes.tags) customerTagsCache = tagRes.tags;
+  const same = dtState && dtState.mode === "customer" && String(dtState.customerId) === String(customerId);
+  const fileItems = fileList ? fileList.items || [] : [];
+  dtState = {
+    mode: "customer", customerId: String(customerId), customer,
+    items: overview.items, total: overview.total,
+    agents: agentsRes ? agentsRes.items : [], agentsAvailable: Boolean(agentsRes),
+    fleetById: new Map(((fleetRes && fleetRes.items) || []).map((i) => [i.id, i])),
+    fileItems,
+    racks: fileItems.filter((i) => i.source === "rack").map((i) => ({ id: Number(String(i.key).slice(1)), name: i.name, kind: i.kind, location: i.location, rackName: i.rackName || "" })),
+    reenrollments: reenrollRes.items || [], uploads: uploadsRes ? uploadsRes.items || [] : [],
+    tagVocab: ((tagRes && tagRes.tags) || []).map((t) => t.name),
+    filter: qFromHash || (same ? dtState.filter : ""), serverFiltered: Boolean(qFromHash),
+    segment: agentsRes ? segment : "",
+    type: same ? dtState.type : "", tag: same ? dtState.tag : "", location: standort,
+    sort: same ? dtState.sort : { key: "zustand", dir: "asc" },
+    selected: new Map(), prefs, columns: T.normalizeColumns(prefs, "customer"),
+    extras: null,
+  };
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
+  setShellCustomer(customer);
+  view.innerHTML = `
+    <div id="dt-flow" hidden></div>
+    <div class="work-body dt-body" id="dt-main">
+      <div class="hint-bars" id="dt-hints">${dtHintsHtml()}</div>
+      ${dtToolbarHtml()}
+      ${dtBulkBarHtml()}
+      <div class="table-wrap is-framed dt-wrap"><table class="data-table is-dense is-cards" id="dt-table"></table></div>
+      <div class="dt-foot" id="dt-foot"></div>
+    </div>`;
+  dtWireHints();
+  dtWireToolbar();
+  dtWireBulk();
+  dtRenderTable();
+  // Kombinierter Import aus „Daten importieren" (Kundenkopf, openImportStartDialog): läuft hier.
+  if (pendingWorkbookImport) {
+    pendingWorkbookImport = false;
+    dtStartFlow(renderWorkbookImportStep1);
+  }
+  if (pendingCombinedImport) {
+    const { locationId } = pendingCombinedImport;
+    pendingCombinedImport = null;
+    dtStartFlow((host, cid, r) => renderCombinedImportStep1(host, cid, r, locationId));
+  }
+}
+
+// Import-/Werkzeug-Abläufe zeichnen sich in einen eigenen Behälter; nach dem Ablauf
+// (renderRecordListSection auf diesem Behälter) geht es zurück zur Geräteliste.
+function dtStartFlow(run) {
+  const main = document.getElementById("dt-main");
+  const host = document.getElementById("dt-flow");
+  if (!main || !host) return;
+  main.hidden = true;
+  host.hidden = false;
+  host.__afterRecordFlow = () => route();
+  run(host, dtState.customerId, GENERAL_DEVICES_RT());
+}
+
+// --- Hinweisleisten (Kunde) ----------------------------------------------------------------------
+// Je Art EINE Zeile: Zeichen + Anzahl als Wort, Namen, Hauptaktion rechts; Einzelheiten aufklappbar.
+const DT_HINT_MARK = { warn: "!", danger: "!", info: "i" };
+function dtHintHtml({ tone, title, body, action, more, moreLabel }) {
+  const cls = tone === "warn" ? " is-warn" : tone === "danger" ? " is-danger" : "";
+  return `<div class="hint-bar${cls}" role="status">
+    <span class="hint-bar-text"><strong><span aria-hidden="true">${DT_HINT_MARK[tone] || "i"}</span> ${escapeHtml(title)}:</strong> ${body}</span>
+    ${more ? `<details class="dev-hint-more"><summary>${escapeHtml(moreLabel || "Einzelheiten")}</summary>${more}</details>` : ""}
+    ${action ? `<span class="cluster">${action}</span>` : ""}
+  </div>`;
+}
+function dtNames(htmlNames) {
+  const shown = htmlNames.slice(0, 3).join(", ");
+  const rest = htmlNames.length - 3;
+  return rest > 0 ? `${shown} <span class="muted">und ${rest} weitere</span>` : shown;
+}
+
+function dtHintsHtml() {
+  const s = dtState;
+  const cid = s.customerId;
+  const parts = [];
+  // F2: Schrankgerät könnte zu einem Doku-Gerät gehören (dieselbe Ähnlichkeitsfunktion wie das
+  // Verknüpfen-Formular der Schrankgeräte-Seite, device-file-ui.js suggestLinkCandidates).
+  const rackItems = (s.fileItems || []).filter((i) => i.source === "rack");
+  const generalItems = (s.fileItems || []).filter((i) => i.source === "general");
+  const withSuggestion = rackItems.filter((r) => suggestLinkCandidates(r.name, generalItems, 1).length > 0);
+  if (withSuggestion.length) {
+    const n = withSuggestion.length;
+    parts.push(dtHintHtml({
+      tone: "info",
+      title: `${n} Schrankgerät${n === 1 ? "" : "e"} mit möglichem Gegenstück`,
+      body: `könnte${n === 1 ? "" : "n"} zu ${n === 1 ? "einem Gerät" : "Geräten"} der Liste gehören`,
+      // Verknüpfen schreibt (PATCH …/inventory); Nur-Lesen-Rollen bekommen keinen Knopf in eine Sackgasse.
+      action: meState.canWrite ? `<a class="btn btn-secondary btn-sm" href="#/kunden/${cid}/geraete/${escapeHtml(withSuggestion[0].key)}">Prüfen und verknüpfen</a>` : "",
+    }));
+  }
+  // Wartende Agenten freigeben (approveAgents, dieselbe Funktion wie Konfiguration › Freigaben).
+  // Unter „Ohne Agent" keine Freigabe-Leiste (device-list-merge.js pendingAgentsFor).
+  const pending = window.dokuDeviceListMerge.pendingAgentsFor(s.agents, s.segment);
+  if (pending.length) {
+    const mayApprove = can("rmm.agent.quarantine");
+    const link = (a) => `<a href="#/kunden/${cid}/geraete/${a.general_device_id ? a.general_device_id : `a${a.id}`}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>`;
+    const one = pending.length === 1 ? pending[0] : null;
+    parts.push(dtHintHtml({
+      tone: "warn",
+      title: `${pending.length} ${one ? "Agent wartet" : "Agenten warten"} auf Freigabe`,
+      body: one ? `${link(one)} <span class="text-xs muted">${escapeHtml([one.location_name, one.ip_address, one.agent_version].filter(Boolean).join(" · "))}</span>` : dtNames(pending.map(link)),
+      action: !mayApprove ? `<span class="text-xs muted">Zum Freigeben fehlt das Recht.</span>`
+        : one ? `<button type="button" class="btn btn-primary btn-sm" data-approve="${one.id}">Freigeben …</button>`
+        : `<button type="button" class="btn btn-primary btn-sm" data-approve-all>Alle ${pending.length} freigeben …</button>`,
+      more: `<p class="mt-0 mb-2 text-xs muted measure">Sie melden schon, bekommen aber keine Befehle, keine Onboarding-Jobs und keine geheimen Parameter. Nur freigeben, was wirklich zu diesem Kunden gehört.</p>
+        ${one ? "" : `<ul class="rel-list">${pending.map((a) => `<li class="gap-3 flex-wrap rel-item">${link(a)}
+          <span class="text-xs muted">${escapeHtml([a.location_name, a.ip_address, a.agent_version].filter(Boolean).join(" · "))}</span>
+          ${mayApprove ? `<button type="button" class="ml-auto btn btn-secondary btn-sm" data-approve="${a.id}">Freigeben …</button>` : ""}</li>`).join("")}</ul>`}`,
+      moreLabel: one ? "Was heißt das?" : "Einzeln anzeigen",
+    }));
+  }
+  const re = s.reenrollments || [];
+  if (re.length) {
+    const r1 = re.length === 1 ? re[0] : null;
+    const mayDecide = can("rmm.agent.link");
+    parts.push(dtHintHtml({
+      tone: "danger",
+      title: `${re.length} ${r1 ? "Neuanmeldung wartet" : "Neuanmeldungen warten"} auf Freigabe`,
+      body: dtNames(re.map((r) => `<strong>${escapeHtml(r.hostname)}</strong>`)),
+      action: r1 && mayDecide ? `<button type="button" class="btn btn-primary btn-sm reenroll-approve-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Freigeben</button>
+        <button type="button" class="btn btn-ghost btn-sm reenroll-reject-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Ablehnen</button>`
+        : r1 ? `<span class="text-xs muted">Zum Entscheiden fehlt das Recht.</span>` : "",
+      more: reenrollmentsSectionHtml(r1 ? [] : re) || `<p class="m-0 text-xs muted measure">Ein Rechner hat sich mit der Identität eines Agenten angemeldet, der sich noch meldet (Neuaufsetzen, Hardwaretausch). Bis zur Freigabe behält der bisherige Agent seinen Zugang. Nur freigeben, wenn der Rechner wirklich neu aufgesetzt oder ersetzt wurde.</p>`,
+      moreLabel: r1 ? "Was heißt das?" : "Einzeln anzeigen",
+    }));
+  }
+  const up = s.uploads || [];
+  if (up.length) {
+    const u1 = up.length === 1 ? up[0] : null;
+    parts.push(dtHintHtml({
+      tone: "info",
+      title: `${up.length} eingegangene${u1 ? "s Inventar wartet" : " Inventare warten"} auf Prüfung`,
+      body: u1 ? `<strong>${escapeHtml(u1.source_host)}</strong> <span class="text-xs muted">${window.stackFormat.dateTime(u1.received_at)}</span>`
+        : dtNames(up.map((u) => `<strong>${escapeHtml(u.source_host)}</strong>`)),
+      action: u1 && meState.canWrite ? `<button type="button" class="btn btn-primary btn-sm upload-review-btn" data-id="${u1.id}">Prüfen</button>
+        <button type="button" class="btn btn-ghost btn-sm upload-discard-btn" data-id="${u1.id}" data-name="${escapeHtml(u1.source_host)}">Verwerfen</button>` : "",
+      more: u1 ? "" : `<p class="mt-0 mb-2 text-xs muted">Was ein Agent schickt, wartet hier — übernommen wird nichts von allein.</p><ul class="rel-list">${up.map((u) => uploadRowHtml(cid, u)).join("")}</ul>`,
+      moreLabel: "Einzeln anzeigen",
+    }));
+  }
+  return parts.join("");
+}
+
+function dtWireHints() {
+  const root = document.getElementById("dt-hints");
+  if (!root) return;
+  const reload = () => route();
+  root.querySelectorAll("[data-approve]").forEach((b) => b.addEventListener("click", async () => {
+    if (await approveAgents([Number(b.dataset.approve)])) reload();
+  }));
+  root.querySelector("[data-approve-all]")?.addEventListener("click", async () => {
+    const ids = [...root.querySelectorAll("[data-approve]")].map((b) => Number(b.dataset.approve));
+    if (await approveAgents(ids)) reload();
+  });
+  // Neuanmeldungen (Freigeben/Ablehnen) und Inventar (Prüfen/Verwerfen): wireAgentsView auf die Leiste.
+  wireAgentsView(dtState.customerId, reload, root);
+}
+
+// --- Werkzeugleiste -------------------------------------------------------------------------------
+
+function dtToolbarHtml() {
+  const s = dtState;
+  const cid = s.customerId;
+  const M = window.dokuDeviceListMerge;
+  const T = window.dokuDeviceTable;
+  const opt = (v, label, cur) => `<option value="${escapeHtml(v)}"${String(v).toLowerCase() === String(cur || "").toLowerCase() ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  if (s.mode === "global") return dtGlobalToolbarHtml();
+  const allRows = M.mergeDeviceRows(s.items.map((d) => ({ id: d.id, name: d.name, type: d.geraetetyp || "" })), s.agents.map(toMergeAgent), s.racks);
+  const types = M.typesOf(allRows);
+  const locations = [...new Set([...s.items.map((d) => d.location_name), ...s.racks.map((r) => r.location)].filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
+  if (s.location && !locations.includes(s.location)) locations.unshift(s.location);
+  const allTags = [...new Set([...(s.tagVocab || []), ...s.items.flatMap((d) => d.tags || [])])].filter(Boolean).sort((a, b) => a.localeCompare(b, "de"));
+  const mayWrite = meState.canWrite;
+  const rmm = can("rmm.view");
+  return `<div class="list-toolbar dt-toolbar" role="search">
+    <div class="list-toolbar-filters">
+      ${s.agentsAvailable ? `<div class="segmented" id="dt-segments" role="group" aria-label="Geräte filtern">${T.SEGMENTS.map(([k, label]) =>
+        `<button type="button" class="seg-btn${s.segment === k ? " is-active" : ""}" data-seg="${k}" aria-pressed="${s.segment === k}">${escapeHtml(label)} <span class="chip-count" data-seg-count="${k}"></span></button>`).join("")}</div>` : ""}
+      ${types.length > 1 ? `<select id="dt-type" aria-label="Typ"><option value="">Alle Typen</option>${types.map((t) => opt(t, t, s.type)).join("")}</select>` : ""}
+      ${locations.length ? `<select id="dt-location" aria-label="Standort"><option value="">Alle Standorte</option>${locations.map((l) => opt(l, l, s.location)).join("")}</select>` : ""}
+      ${allTags.length ? `<select id="dt-tag" aria-label="Tag"><option value="">Alle Tags</option>${allTags.map((t) => opt(t, t, s.tag)).join("")}</select>` : ""}
+    </div>
+    <div class="list-toolbar-search"><input type="search" id="dt-search" placeholder="Name, IP, Typ, Betriebssystem, Standort" aria-label="Geräte suchen" value="${escapeHtml(s.filter)}"></div>
+    <div class="list-toolbar-actions">
+      ${rmm ? `<a class="btn btn-ghost" href="#/kunden/${cid}/geraete/bericht">Compliance-Bericht</a>` : ""}
+      ${mayWrite ? toolsMenuHtml([
+        { label: "Netzwerk-Scan / Re-Scan", id: "dev-scan-import-btn" },
+        { label: "Excel-Import", id: "dev-excel-import-btn" },
+        { label: "Excel-Mappe (alle Blätter)", id: "dev-workbook-import-btn" },
+        { group: "Werkzeuge" },
+        { label: "Doppel-Einträge finden", id: "dev-duplicates-btn" },
+        { label: "Gerätetypen aus MAC nachtragen", id: "dev-fill-types-btn" },
+      ], { id: "dev-import", label: "Importieren" }) : ""}
+      ${mayWrite ? `<button type="button" class="btn btn-secondary" id="dev-add-btn">Gerät erfassen</button>` : ""}
+      ${rmm ? `<a class="btn btn-primary" href="#/kunden/${cid}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
+      ${dtColumnCsvButtonsHtml()}
+    </div>
+  </div>`;
+}
+
+function dtColumnCsvButtonsHtml() {
+  return `<button type="button" class="btn-icon" id="dt-columns" title="Spalten wählen" aria-label="Spalten wählen">${DT_ICON_COLS}</button>
+    <button type="button" class="btn-icon" id="dt-csv" title="Als CSV exportieren (gefilterte Zeilen)" aria-label="Als CSV exportieren">${DT_ICON_CSV}</button>`;
+}
+
+// Filter in der Adresse halten (Zurück, Lesezeichen) — ohne Neuaufbau (replaceState, kein hashchange).
+function dtSyncHash() {
+  const s = dtState;
+  if (s.mode !== "customer") return;
+  const p = new URLSearchParams();
+  if (s.segment) p.set("filter", s.segment);
+  if (s.filter.trim()) p.set("q", s.filter.trim());
+  if (s.location) p.set("standort", s.location);
+  const qs = p.toString();
+  history.replaceState(null, "", `#/kunden/${s.customerId}/geraete${qs ? `?${qs}` : ""}`);
+}
+
+function dtWireToolbar() {
+  const s = dtState;
+  if (s.mode === "global") return dtWireGlobalToolbar();
+  const cid = s.customerId;
+  const rt = GENERAL_DEVICES_RT();
+  document.getElementById("dt-segments")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-seg]");
+    if (!b) return;
+    s.segment = b.dataset.seg;
+    document.querySelectorAll("#dt-segments [data-seg]").forEach((x) => {
+      const on = x === b;
+      x.classList.toggle("is-active", on);
+      x.setAttribute("aria-pressed", String(on));
+    });
+    // Die Freigabe-Leiste hängt am Filter (unter „Ohne Agent" keine).
+    const hints = document.getElementById("dt-hints");
+    if (hints) { hints.innerHTML = dtHintsHtml(); dtWireHints(); }
+    dtSyncHash();
+    dtRenderTable();
+  });
+  document.getElementById("dt-type")?.addEventListener("change", (e) => { s.type = e.target.value; dtRenderTable(); });
+  document.getElementById("dt-tag")?.addEventListener("change", (e) => { s.tag = e.target.value; dtRenderTable(); });
+  document.getElementById("dt-location")?.addEventListener("change", (e) => { s.location = e.target.value; dtSyncHash(); dtRenderTable(); });
+  // Suche: solange alles geladen ist, filtert der Browser. Liegt auf dem Server mehr, fragt die Suche
+  // dort — sonst fände sie nur, was zufällig auf der ersten Seite steht.
+  const search = document.getElementById("dt-search");
+  let timer = null;
+  search?.addEventListener("input", () => {
+    s.filter = search.value;
+    dtSyncHash();
+    if (s.total <= s.items.length && !s.serverFiltered) { dtRenderTable(); return; }
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const q = s.filter.trim();
+      const page = await api(`/api/customers/${cid}/devices-overview?limit=${DT_PAGE_SIZE}${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+      if (dtState !== s) return;
+      s.items = page.items;
+      s.total = page.total;
+      s.serverFiltered = Boolean(q);
+      dtRenderTable();
+    }, 250);
+  });
+  // Pflege der Doku-Geräte (Abschluss-Fixrunde 2, D2): Gerät erfassen, Importe, Werkzeuge.
+  wireToolsMenu("dev-import");
+  document.getElementById("dev-add-btn")?.addEventListener("click", () => openDeviceEditDialog(cid, null));
+  document.getElementById("dev-scan-import-btn")?.addEventListener("click", () => dtStartFlow(renderScanImportStep1));
+  document.getElementById("dev-excel-import-btn")?.addEventListener("click", () => dtStartFlow(renderExcelImportStep1));
+  document.getElementById("dev-workbook-import-btn")?.addEventListener("click", () => dtStartFlow(renderWorkbookImportStep1));
+  document.getElementById("dev-duplicates-btn")?.addEventListener("click", () => dtStartFlow(renderDuplicatesScreen));
+  let fillRunning = false;
+  document.getElementById("dev-fill-types-btn")?.addEventListener("click", async () => {
+    if (fillRunning) return;
+    fillRunning = true;
+    try { if ((await fillDeviceTypesFromMac(cid)) > 0) route(); } finally { fillRunning = false; }
+  });
+  dtWireColumnsCsv(rt);
+}
+
+function dtWireColumnsCsv() {
+  document.getElementById("dt-columns")?.addEventListener("click", dtChooseColumns);
+  document.getElementById("dt-csv")?.addEventListener("click", dtExportCsv);
+}
+
+// Spaltenwahl: Dialog mit Ankreuzfeldern, gespeichert je Person (Paket A: /api/me/prefs).
+async function dtChooseColumns() {
+  const T = window.dokuDeviceTable;
+  const s = dtState;
+  const cols = T.columnsFor(s.mode);
+  const chosen = await rmmDialog(`
+    <h2>Spalten wählen</h2>
+    <form id="dt-cols-form" class="stack" data-form-layout="off">
+      <p class="m-0 text-sm muted">Name, Zustandsstreifen, Auswahl und Zeilenmenü stehen immer da. Die Wahl gilt für ${s.mode === "global" ? "RMM › Alle Geräte" : "die Geräte aller Kunden"} und wird für dich gespeichert.</p>
+      <fieldset class="fieldset-plain stack">
+        <legend class="sr-only">Spalten</legend>
+        ${cols.map((c) => `<label class="check"><input type="checkbox" name="col" value="${c.key}"${s.columns.includes(c.key) ? " checked" : ""}> ${escapeHtml(c.label)}</label>`).join("")}
+      </fieldset>
+      <div class="cluster"><button type="submit" class="btn btn-primary">Übernehmen</button>
+        <button type="button" class="btn btn-ghost" data-dt-default>Vorgabe</button>
+        <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "dt-cols-form", (form) => [...form.querySelectorAll('input[name="col"]:checked')].map((i) => i.value), (form) => {
+    form.querySelector("[data-dt-default]").addEventListener("click", () => {
+      const def = T.defaultColumns(s.mode);
+      form.querySelectorAll('input[name="col"]').forEach((i) => { i.checked = def.includes(i.value); });
+    });
+  });
+  if (!chosen || dtState !== s) return;
+  s.columns = T.normalizeColumns(chosen, s.mode);
+  const value = { ...(s.prefs && typeof s.prefs === "object" && !Array.isArray(s.prefs) ? s.prefs : {}), [s.mode]: s.columns };
+  s.prefs = value;
+  dtRenderTable();
+  try {
+    await api(`/api/me/prefs/${DT_PREF_KEY}`, { method: "PUT", body: JSON.stringify({ value }) });
+  } catch (err) {
+    // Bis Paket A live ist, gibt es die Route nicht: dann gilt die Wahl bis zum Neuladen.
+    if (err.status !== 404) stackDialog.warn(`Spaltenwahl gilt nur bis zum Neuladen: ${err.message}`);
+  }
+}
+
+// CSV der gefilterten Zeilen (sichtbare Spalten). Global: alle Seiten des aktuellen Filters.
+async function dtExportCsv(e) {
+  const T = window.dokuDeviceTable;
+  const s = dtState;
+  const btn = e && e.currentTarget;
+  let rows;
+  if (s.mode === "global") {
+    if (btn) btn.disabled = true;
+    try {
+      const f = { ...s.server.filters };
+      const all = [];
+      for (let page = 1; page <= 40; page++) {
+        const url = allDevicesApiUrl({ ...f, page }, s.activeOnly).replace(/([?&])page=\d+/, `$1page=${page}`) + "&pageSize=500";
+        const data = await api(url);
+        all.push(...data.items);
+        if (all.length >= data.total || !data.items.length) break;
+      }
+      const keep = s.items;
+      s.items = all;
+      rows = dtGlobalRows();
+      s.items = keep;
+    } catch (err) {
+      stackDialog.error(err.message || "Export fehlgeschlagen.");
+      return;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  } else {
+    rows = dtRows();
+  }
+  const labels = Object.fromEntries(T.COLUMNS.map((c) => [c.key, c.label]));
+  const csv = `﻿${T.toCsv(rows, s.columns, labels)}`;
+  const name = s.mode === "global" ? "geraete-alle" : `geraete-${String(s.customer.name || s.customerId).toLowerCase().replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "")}`;
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${name}-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  stackDialog.notice(`${rows.length} ${rows.length === 1 ? "Zeile" : "Zeilen"} exportiert.`);
+}
+
+// --- Auswahlleiste und Sammelaktionen ------------------------------------------------------------
+
+function dtBulkBarHtml() {
+  const s = dtState;
+  const mayWrite = meState.canWrite;
+  const cust = s.mode === "customer";
+  const b = (action, label, cls = "btn-secondary") => `<button type="button" class="btn ${cls} btn-sm" data-dt-bulk="${action}">${label}</button>`;
+  return `<div class="bulk-bar" id="dt-bulk" role="region" aria-label="Sammelaktionen" hidden>
+    <strong id="dt-bulk-count" role="status"></strong>
+    ${can("rmm.jobs.edit") ? b("job", "Skript oder Befehl starten …") : ""}
+    ${can("rmm.policies.edit") ? b("role", "Richtlinie (Geräterolle) zuweisen …") : ""}
+    ${mayWrite ? b("tags", "Tags vergeben …") : ""}
+    ${cust && mayWrite ? b("location", "Standort zuweisen …") : ""}
+    ${cust ? b("labels", "Etiketten drucken") : ""}
+    ${can("rmm.alerts.ack") ? b("maint", "Wartungsmodus …") : ""}
+    ${cust && mayWrite ? b("trash", "In den Papierkorb …", "btn-danger") : ""}
+    <span class="spacer"></span>
+    ${b("clear", "Auswahl aufheben", "btn-ghost")}
+  </div>`;
+}
+
+function dtUpdateBulk() {
+  const s = dtState;
+  const bar = document.getElementById("dt-bulk");
+  if (!bar) return;
+  const sel = [...s.selected.values()];
+  const n = sel.length;
+  const withAgent = sel.filter((r) => r.agentId != null).length;
+  const docu = sel.filter((r) => r.deviceId != null).length;
+  bar.hidden = n === 0;
+  const extra = [withAgent !== n ? `${withAgent} mit Agent` : "", docu !== n ? `${docu} dokumentiert` : ""].filter(Boolean).join(", ");
+  document.getElementById("dt-bulk-count").textContent = `${n} ${n === 1 ? "Gerät" : "Geräte"} ausgewählt${extra ? ` (${extra})` : ""}`;
+  const all = document.getElementById("dt-all");
+  const boxes = [...document.querySelectorAll("#dt-table .dt-select")];
+  if (all) {
+    all.closest("label").hidden = boxes.length === 0;
+    all.checked = boxes.length > 0 && boxes.every((x) => x.checked);
+    all.indeterminate = !all.checked && boxes.some((x) => x.checked);
+  }
+}
+
+function dtWireBulk() {
+  const s = dtState;
+  const table = document.getElementById("dt-table");
+  table.addEventListener("change", (e) => {
+    const cb = e.target;
+    const rows = s.lastRows || [];
+    if (cb.id === "dt-all") {
+      // „Alle" = alle gerade sichtbaren Zeilen (nach Suche/Filter), nie verborgene.
+      table.querySelectorAll(".dt-select").forEach((x) => {
+        x.checked = cb.checked;
+        const r = rows.find((y) => y.key === x.dataset.key);
+        if (r && x.checked) s.selected.set(r.key, r); else s.selected.delete(x.dataset.key);
+      });
+    } else if (cb.classList.contains("dt-select")) {
+      const r = rows.find((y) => y.key === cb.dataset.key);
+      if (r && cb.checked) s.selected.set(r.key, r); else s.selected.delete(cb.dataset.key);
+    } else return;
+    dtUpdateBulk();
+  });
+  document.getElementById("dt-bulk")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-dt-bulk]");
+    if (b) dtBulk(b.dataset.dtBulk, b);
+  });
+}
+
+async function dtBulk(action, btn) {
+  const s = dtState;
+  const reload = () => (s.mode === "global" ? dtReloadGlobal() : route());
+  if (action === "clear") {
+    s.selected.clear();
+    document.querySelectorAll("#dt-table .dt-select").forEach((x) => (x.checked = false));
+    dtUpdateBulk();
+    return;
+  }
+  const items = [...s.selected.values()];
+  if (!items.length) return;
+  const docIds = items.filter((r) => r.deviceId != null).map((r) => r.deviceId);
+  const agents = items.filter((r) => r.agentId != null);
+  const customers = [...new Set(items.map((r) => r.customerId))];
+  const label = `${items.length} ${items.length === 1 ? "Gerät" : "Geräte"}${customers.length === 1 ? ` von ${items[0].customerName}` : ` von ${customers.length} Kunden`}`;
+  const needDoc = () => { if (docIds.length) return false; stackDialog.warn("Keines der gewählten Geräte ist dokumentiert (nur Agent oder nur Schrank)."); return true; };
+  const needAgent = () => { if (agents.length) return false; stackDialog.warn("Keines der gewählten Geräte hat einen Agenten."); return true; };
+  const rt = GENERAL_DEVICES_RT();
+  btn.disabled = true;
+  try {
+    if (action === "labels") { if (!needDoc()) openLabelsForDevices(s.customerId, docIds); }
+    else if (action === "location") { if (!needDoc()) openBulkLocationDialog(s.customerId, docIds, reload); }
+    else if (action === "tags") {
+      if (needDoc()) return;
+      // Inventar 2 N3: derselbe Tag-Dialog (hinzufügen und entfernen), je Kunde ein Aufruf.
+      if (s.mode === "global") customerTagsCache = customers.length === 1 ? ((await api(`/api/customers/${customers[0]}/tags`).catch(() => null)) || {}).tags || [] : [];
+      openBulkTagDialogGroups(rt, customers.map((cid) => ({ customerId: cid, ids: items.filter((r) => r.customerId === cid && r.deviceId != null).map((r) => r.deviceId) })).filter((g) => g.ids.length), reload);
+    } else if (action === "trash") {
+      if (needDoc()) return;
+      if (await trashRecordsBulk(rt, docIds, s.items)) reload();
+    } else if (action === "job") {
+      if (needAgent()) return;
+      const { catalog } = await api("/api/rmm/jobs");
+      await openMassAction(catalog, {
+        agentIds: agents.map((r) => r.agentId),
+        label: `${agents.length} ${agents.length === 1 ? "Gerät" : "Geräte"} mit Agent${agents.length !== items.length ? ` (${items.length - agents.length} ohne Agent ausgelassen)` : ""}`,
+        customerId: customers.length === 1 ? Number(customers[0]) : null,
+      });
+    } else if (action === "role") {
+      if (needAgent()) return;
+      const { roles } = await api("/api/rmm/policies?customerId=0");
+      const answer = await rmmDialog(`
+        <h2>Richtlinie zuweisen: ${escapeHtml(label)}</h2>
+        <form id="dt-role-form" class="stack">
+          <p class="m-0">Die Geräterolle entscheidet, welche Rollen-Richtlinie gilt (Windows Update, Skripte, Neustart …). „Automatisch" leitet sie wieder aus dem Inventar ab.</p>
+          <div class="field"><label for="dt-role">Geräterolle</label><select id="dt-role"><option value="">automatisch ableiten</option>${Object.entries(roles).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join("")}</select></div>
+          <div class="cluster"><button type="submit" class="btn btn-primary">Zuweisen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+        </form>`, "dt-role-form", (form) => ({ role: form.querySelector("#dt-role").value }));
+      if (!answer) return;
+      const out = await api("/api/rmm/agents/role", { method: "POST", body: JSON.stringify({ agentIds: agents.map((r) => r.agentId), role: answer.role }) });
+      stackDialog.notice(`Geräterolle bei ${out.updated} ${out.updated === 1 ? "Gerät" : "Geräten"} gesetzt.`);
+    } else if (action === "maint") {
+      if (needDoc()) return;
+      if (await openMaintenanceDialog({ deviceIds: docIds, label })) reload();
+    }
+  } catch (err) {
+    stackDialog.error(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// --- Tabelle ---------------------------------------------------------------------------------------
+
+function dtHeadCell(key, label, num) {
+  const s = dtState;
+  const col = window.dokuDeviceTable.COLUMNS.find((c) => c.key === key);
+  const sortable = s.mode === "global" ? key === "name" || key === "zustand" : key === "name" || Boolean(col && col.sort);
+  const cur = s.mode === "global" ? (s.server.filters.sort === "name" ? "name" : "zustand") : s.sort.key;
+  const dir = s.mode === "global" ? "asc" : s.sort.dir;
+  const on = cur === key;
+  const aria = on ? ` aria-sort="${dir === "asc" ? "ascending" : "descending"}"` : "";
+  if (!sortable) return `<th scope="col"${num ? ' class="num"' : ""}>${escapeHtml(label)}</th>`;
+  const hint = key === "zustand" ? "Dringlichkeit" : label;
+  return `<th scope="col"${num ? ' class="num"' : ""}${aria}><button type="button" class="th-sort${on ? " is-active" : ""}" data-dt-sort="${key}" title="Nach ${escapeHtml(hint)} sortieren">${escapeHtml(label)}<span class="th-arrow" aria-hidden="true">${on ? (dir === "asc" ? "↑" : "↓") : ""}</span></button></th>`;
+}
+
+function dtCellHtml(r, key) {
+  const dash = `<span class="muted">–</span>`;
+  switch (key) {
+    case "zustand": {
+      const extra = [
+        r.maintenance ? `<span class="badge badge-info">‖ Wartung</span>` : "",
+        r.pendingReboot && !(r.issues || []).some((i) => /Neustart/.test(i.text)) ? `<span class="badge">Neustart ausstehend</span>` : "",
+      ].filter(Boolean).join("");
+      const more = (r.issues || []).length > 1 ? ` title="${escapeHtml(r.issues.map((i) => i.text).join(" · "))}"` : "";
+      return `<td data-label="Zustand" data-card="status"><span class="cluster dt-state"><span class="dp-health ${r.health.st}"${more}><span aria-hidden="true">${r.health.sign}</span> ${escapeHtml(r.health.word)}</span>${extra}</span></td>`;
+    }
+    case "verbindung": return `<td data-label="Verbindung" data-card="meta"><span class="dp-contact"><span class="dot ${r.connection.dot}" aria-hidden="true"></span>${escapeHtml(r.connection.label)}</span></td>`;
+    case "kunde": return `<td data-label="Kunde">${r.customerId ? `<a class="row-sublink" href="#/kunden/${r.customerId}">${escapeHtml(r.customerName)}</a>` : escapeHtml(r.customerName || "–")}</td>`;
+    case "typ": return `<td data-label="Typ">${r.type ? escapeHtml(r.type) : dash}</td>`;
+    case "os": return `<td data-label="Betriebssystem" class="dt-os">${r.os ? escapeHtml(r.os) : dash}</td>`;
+    case "standort": return `<td data-label="Standort">${r.location ? escapeHtml(r.location) : dash}</td>`;
+    case "ip": return `<td data-label="IP" class="mono">${r.ip ? escapeHtml(r.ip) : dash}</td>`;
+    case "updates": return `<td data-label="Updates offen" class="num">${r.updates == null ? dash : r.updates ? `<span class="status-warn">${r.updates}</span>` : "0"}</td>`;
+    case "alarme": return `<td data-label="Alarme offen" class="num">${r.alerts ? `<span class="status-warn">${r.alerts}</span>` : "0"}</td>`;
+    case "tags": return `<td data-label="Tags">${(r.tags || []).length ? `<span class="cluster">${r.tags.map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}</span>` : dash}</td>`;
+    case "ueberwachung": {
+      if (r.monitor === undefined) return `<td data-label="Überwachung"><span class="muted">…</span></td>`;
+      if (!r.monitor) return `<td data-label="Überwachung">${dash}</td>`;
+      const st = r.monitor.state;
+      return `<td data-label="Überwachung">${r.monitor.url ? `<a class="row-sublink" href="${escapeHtml(r.monitor.url)}">` : ""}${stateBadge(st === "up" ? "ok" : st === "down" ? "bad" : "unknown", st)}${r.monitor.url ? "</a>" : ""}</td>`;
+    }
+    case "tickets": return `<td data-label="Tickets offen" class="num">${r.tickets === undefined ? `<span class="muted">…</span>` : r.tickets == null ? dash : String(r.tickets)}</td>`;
+    case "garantie": {
+      if (!r.warranty) return `<td data-label="Garantie bis">${dash}</td>`;
+      const expired = new Date(r.warranty).getTime() < Date.now();
+      return `<td data-label="Garantie bis">${escapeHtml(formatDateDe(r.warranty))}${expired ? ` <span class="status-fail"><span aria-hidden="true">✕</span> abgelaufen</span>` : ""}</td>`;
+    }
+    default: return "<td></td>";
+  }
+}
+
+function dtRowHtml(r) {
+  const s = dtState;
+  const href = `#/kunden/${r.customerId}/geraete/${r.dev}`;
+  const pick = r.selectable
+    ? `<label class="check"><input type="checkbox" class="dt-select" data-key="${escapeHtml(r.key)}"${s.selected.has(r.key) ? " checked" : ""}> <span class="sr-only">${escapeHtml(r.name)} auswählen</span></label>` : "";
+  return `<tr class="${r.health.st}" data-row-menu="doku-device-row" data-customer-id="${escapeHtml(r.customerId)}" data-dev="${escapeHtml(r.dev)}"
+      data-device-id="${r.deviceId != null ? r.deviceId : ""}" data-agent="${r.agentId != null ? "1" : ""}" data-name="${escapeHtml(r.name)}">
+    <td class="st-cell" data-card="hide"></td>
+    <td class="select-cell" data-card="hide">${pick}</td>
+    <th scope="row" data-card="title"><span class="cell-name">${dtIcon(r.origin === "nur Agent" ? "agent" : r.origin === "nur Schrank" ? "rack" : r.kind)}<a class="row-link" href="${href}">${escapeHtml(r.name)}</a></span>${r.origin ? ` <span class="text-xs muted">${escapeHtml(r.origin)}</span>` : ""}</th>
+    ${s.columns.map((k) => dtCellHtml(r, k)).join("")}
+    <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}</td>
+  </tr>`;
+}
+
+function dtRenderTable() {
+  const s = dtState;
+  const table = document.getElementById("dt-table");
+  if (!table || !s) return;
+  const T = window.dokuDeviceTable;
+  const rows = dtRows();
+  s.lastRows = rows;
+  // Gewählt bleibt nur, was sichtbar ist — Sammelaktionen treffen nie verborgene Geräte (Review M7).
+  const visible = new Set(rows.map((r) => r.key));
+  for (const k of [...s.selected.keys()]) if (!visible.has(k)) s.selected.delete(k);
+  else s.selected.set(k, rows.find((r) => r.key === k));
+  const labels = Object.fromEntries(T.COLUMNS.map((c) => [c.key, c]));
+  const colCount = 4 + s.columns.length;
+  const empty = s.mode === "customer" && !s.items.length && !s.agents.length && !s.racks.length
+    ? "Für diesen Kunden ist noch kein Gerät erfasst." : "Kein Gerät passt zu Suche oder Filter.";
+  table.innerHTML = `
+    <caption class="sr-only">${s.mode === "global" ? "Alle Geräte" : "Geräte des Kunden"}</caption>
+    <thead><tr>
+      <th class="st-cell" scope="col"><span class="sr-only">Zustandsfarbe</span></th>
+      <th class="select-cell" scope="col"><label class="check"><input type="checkbox" id="dt-all"> <span class="sr-only">Alle sichtbaren auswählen</span></label></th>
+      ${dtHeadCell("name", "Name")}
+      ${s.columns.map((k) => dtHeadCell(k, labels[k].label, labels[k].num)).join("")}
+      <th class="row-menu-cell" scope="col"><span class="sr-only">Aktionen</span></th>
+    </tr></thead>
+    <tbody>${rows.length ? rows.map(dtRowHtml).join("") : `<tr><td colspan="${colCount}"><div class="empty-state"><p>${empty}</p>${s.mode === "customer" && meState.canWrite && !s.items.length ? `<button type="button" class="btn btn-primary" data-dt-add>Erstes Gerät erfassen</button>` : ""}</div></td></tr>`}</tbody>`;
+  table.querySelectorAll("[data-dt-sort]").forEach((b) => b.addEventListener("click", () => dtSortBy(b.dataset.dtSort)));
+  table.querySelector("[data-dt-add]")?.addEventListener("click", () => openDeviceEditDialog(s.customerId, null));
+  if (s.segmentCounts) {
+    document.querySelectorAll("#dt-segments [data-seg-count]").forEach((el) => { el.textContent = String(s.segmentCounts[el.dataset.segCount] ?? ""); });
+  }
+  dtRenderFoot(rows);
+  dtUpdateBulk();
+  // Überwachung/Tickets je Zeile: EIN Sammelaufruf je App — nur, wenn die Spalte gewählt ist.
+  if (!s.extras && !s.extrasLoading && s.columns.some((k) => k === "ueberwachung" || k === "tickets")) dtLoadExtras();
+}
+
+function dtSortBy(key) {
+  const s = dtState;
+  if (s.mode === "global") {
+    s.server.filters.sort = key === "name" ? "name" : "";
+    s.server.filters.page = 1;
+    dtReloadGlobal();
+    return;
+  }
+  s.sort = s.sort.key === key ? { key, dir: s.sort.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" };
+  dtRenderTable();
+  document.querySelector(`#dt-table [data-dt-sort="${key}"]`)?.focus();
+}
+
+function dtRenderFoot(rows) {
+  const s = dtState;
+  const el = document.getElementById("dt-foot");
+  if (!el) return;
+  if (s.mode === "global") return dtRenderPager();
+  const remaining = (s.total || 0) - s.items.length;
+  el.innerHTML = `<span class="text-sm muted" role="status">${rows.length} ${rows.length === 1 ? "Eintrag" : "Einträge"}${remaining > 0 ? ` · ${s.items.length} von ${s.total} dokumentierten Geräten geladen` : ""}</span>
+    ${remaining > 0 ? `<button type="button" class="btn btn-ghost btn-sm" id="dt-more">Weitere ${Math.min(DT_PAGE_SIZE, remaining)} laden (${remaining} übrig)</button>` : ""}`;
+  document.getElementById("dt-more")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const q = s.filter.trim();
+    try {
+      const more = await api(`/api/customers/${s.customerId}/devices-overview?limit=${DT_PAGE_SIZE}&offset=${s.items.length}${q && s.serverFiltered ? `&q=${encodeURIComponent(q)}` : ""}`);
+      if (dtState !== s) return;
+      s.items = s.items.concat(more.items);
+      s.total = more.total;
+      dtRenderTable();
+    } catch (err) {
+      btn.disabled = false;
+      stackDialog.error(err.message);
+    }
+  });
+}
+
+// F3: Überwachungszustand und offene Tickets je Zeile — EIN Sammelaufruf je App (Kunde: Überwachung
+// und Tickets; global: nur Überwachung, tickets nimmt je Aufruf genau einen Kunden).
+async function dtLoadExtras() {
+  const s = dtState;
+  s.extrasLoading = true;
+  const src = s.mode === "global" ? s.items : s.fileItems || [];
+  const targets = [...new Set(src.flatMap((i) => [i.ip, i.name]).filter(Boolean).map((t) => t.toLowerCase()))].slice(0, 200);
+  const keys = src.map((i) => i.key).slice(0, 200);
+  const [monitorsData, ticketsData] = await Promise.all([
+    targets.length ? api(s.mode === "global"
+      ? `/api/device-file-monitors-all?targets=${encodeURIComponent(targets.join(","))}`
+      : `/api/customers/${s.customerId}/device-file-monitors?targets=${encodeURIComponent(targets.join(","))}`).catch(() => null) : null,
+    s.mode === "customer" && keys.length ? api(`/api/customers/${s.customerId}/device-file-tickets-batch?keys=${encodeURIComponent(keys.join(","))}`).catch(() => null) : null,
+  ]);
+  if (dtState !== s) return;
+  const byTarget = new Map();
+  if (monitorsData && monitorsData.available !== false) for (const m of monitorsData.items || []) byTarget.set(String(m.target || "").toLowerCase(), m);
+  const tickets = new Map();
+  if (ticketsData && ticketsData.available !== false) for (const t of ticketsData.items || []) tickets.set(t.device, t.open);
+  const map = new Map();
+  for (const i of src) {
+    const m = (i.ip && byTarget.get(i.ip.toLowerCase())) || (i.name && byTarget.get(i.name.toLowerCase())) || null;
+    map.set(i.key, {
+      monitor: m ? { state: m.state, url: m.url, name: m.name } : null,
+      tickets: tickets.has(i.key) ? tickets.get(i.key) : ticketsData && ticketsData.available !== false ? 0 : null,
+    });
+  }
+  s.extras = map;
+  s.extrasLoading = false;
+  dtRenderTable();
+}
+
+// --- RMM › Alle Geräte (global, seitenweise) ----------------------------------------------------------
+
+async function renderGlobalDeviceTable(query) {
+  view.innerHTML = loadingHtml("Lädt Geräte...");
+  setShellCustomer(null);
+  const T = window.dokuDeviceTable;
+  const activeOnly = dtState && dtState.mode === "global" ? dtState.activeOnly : false;
+  const filters = allDevicesFiltersFromQuery(query);
+  const [data, prefs] = await Promise.all([api(allDevicesApiUrl(filters, activeOnly)), dtLoadPrefs()]);
+  dtState = {
+    mode: "global", activeOnly, server: { filters, data }, items: data.items,
+    selected: new Map(), prefs, columns: T.normalizeColumns(prefs, "global"), extras: null,
+  };
+  setHeaderPath(["RMM", "#/rmm"], "Alle Geräte");
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Alle Geräte</h1>
+        <p>Alle Geräte aller Kunden, mit und ohne Agent, seitenweise — Zustand aus dem Lagebild, Filter für den ganzen Bestand, Sammelaktionen über die Auswahl. Die Geräte eines Kunden stehen beim Kunden unter Geräte.</p></div>
+    </div>
+    <div class="work-body dt-body" id="dt-main">
+      <div id="dt-states"></div>
+      ${dtToolbarHtml()}
+      ${dtBulkBarHtml()}
+      <div class="table-wrap is-framed dt-wrap"><table class="data-table is-dense is-cards" id="dt-table"></table></div>
+      <div class="dt-foot" id="dt-foot"></div>
+    </div>`;
+  dtWireToolbar();
+  dtWireBulk();
+  dtRenderStates();
+  dtRenderTable();
+}
+
+function dtGlobalToolbarHtml() {
+  const f = dtState.server.filters;
+  const data = dtState.server.data;
+  const sel = (a, b) => (a === b ? " selected" : "");
+  // Ein Typ/Standort aus der Adresse, den es (nicht mehr) gibt: sichtbar als gewählter Eintrag.
+  const missing = (list, value) => (value && !list.includes(value) ? `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)} (nicht vorhanden)</option>` : "");
+  return `<div class="list-toolbar dt-toolbar" role="search">
+    <div class="list-toolbar-filters">
+      <select id="dt-g-type" aria-label="Typ"><option value="">Alle Typen</option>${missing(data.types, f.type)}${data.types.map((t) => `<option value="${escapeHtml(t)}"${sel(t, f.type)}>${escapeHtml(typeLabel(t))}</option>`).join("")}</select>
+      <select id="dt-g-location" aria-label="Standort"><option value="">Alle Standorte</option>${missing(data.locations, f.location)}${data.locations.map((l) => `<option value="${escapeHtml(l)}"${sel(l, f.location)}>${escapeHtml(l)}</option>`).join("")}</select>
+      <select id="dt-g-agent" aria-label="Agent">
+        <option value="">Mit und ohne Agent</option>
+        <option value="any"${sel("any", f.agent)}>Mit Agent</option>
+        <option value="online"${sel("online", f.agent)}>Agent online</option>
+        <option value="none"${sel("none", f.agent)}>Ohne Agent</option>
+      </select>
+      <label class="check"><input type="checkbox" id="dt-g-alerts"${f.alerts ? " checked" : ""}> Mit offenem Alarm</label>
+      <label class="check"><input type="checkbox" id="dt-g-reboot"${f.reboot ? " checked" : ""}> Neustart ausstehend</label>
+      <label class="check"><input type="checkbox" id="dt-g-active"${dtState.activeOnly ? " checked" : ""}> Nur aktive Kunden</label>
+    </div>
+    <div class="list-toolbar-search"><input type="search" id="dt-g-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, Seriennummer, Kunde" aria-label="Geräte suchen"></div>
+    <div class="list-toolbar-actions">${dtColumnCsvButtonsHtml()}</div>
+  </div>`;
+}
+
+function dtWireGlobalToolbar() {
+  const s = dtState;
+  const f = s.server.filters;
+  const set = (key, value) => { f[key] = value; f.page = 1; dtReloadGlobal(); };
+  const byId = (id) => document.getElementById(id);
+  let timer = null;
+  byId("dt-g-search").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => set("q", e.target.value.trim()), 300); });
+  byId("dt-g-type").addEventListener("change", (e) => set("type", e.target.value));
+  byId("dt-g-location").addEventListener("change", (e) => set("location", e.target.value));
+  byId("dt-g-agent").addEventListener("change", (e) => set("agent", e.target.value));
+  byId("dt-g-alerts").addEventListener("change", (e) => set("alerts", e.target.checked));
+  byId("dt-g-reboot").addEventListener("change", (e) => set("reboot", e.target.checked));
+  byId("dt-g-active").addEventListener("change", (e) => { s.activeOnly = e.target.checked; f.page = 1; dtReloadGlobal(); });
+  dtWireColumnsCsv();
+}
+
+// D1: Zustandsfilter mit Zählern aus dem Lagebild über der einen Geräteliste.
+function dtRenderStates() {
+  const el = document.getElementById("dt-states");
+  const s = dtState;
+  if (!el || s.mode !== "global") return;
+  const counts = s.server.data.stateCounts;
+  if (!counts) { el.innerHTML = ""; return; }
+  const f = s.server.filters;
+  el.innerHTML = `<div class="segmented" role="group" aria-label="Nach Zustand filtern">${ALL_DEVICES_STATES.map(([k, label]) => {
+    const on = f.state === k;
+    const n = k ? counts[k] : null;
+    return `<button type="button" class="seg-btn${on ? " is-active" : ""}" data-state="${k}" aria-pressed="${on}">${escapeHtml(label)}${n == null ? "" : ` <span class="chip-count">${n}</span>`}</button>`;
+  }).join("")}</div>`;
+  el.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => { f.state = b.dataset.state; f.page = 1; dtReloadGlobal(); }));
+}
+
+// Neu laden nach einer Filteränderung, ohne die Werkzeugleiste neu zu bauen (die Suche behält den
+// Fokus). Die Adresse zieht per replaceState mit — kein hashchange, also kein zweites Rendern.
+let dtGlobalRequest = 0;
+async function dtReloadGlobal() {
+  const s = dtState;
+  const f = s.server.filters;
+  history.replaceState(null, "", allDevicesHash(f));
+  const mine = ++dtGlobalRequest;
+  let data;
+  try {
+    data = await api(allDevicesApiUrl(f, s.activeOnly));
+  } catch (err) {
+    stackDialog.error(err.message || "Geräte konnten nicht geladen werden.");
+    return;
+  }
+  if (mine !== dtGlobalRequest || dtState !== s) return;   // überholt
+  s.server.data = data;
+  s.items = data.items;
+  s.extras = null;
+  s.selected.clear();
+  dtRenderStates();
+  dtRenderTable();
+}
+
+function dtRenderPager() {
+  const el = document.getElementById("dt-foot");
+  const s = dtState;
+  const { total, page, pageSize } = s.server.data;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total ? (page - 1) * pageSize + 1 : 0;
+  const to = Math.min(total, page * pageSize);
+  // Paginierung nur, wenn es mehr als eine Seite gibt (Playbook 7d).
+  el.innerHTML = `<span class="text-sm muted" role="status">${total ? `${from}–${to} von ${total} ${total === 1 ? "Gerät" : "Geräten"}${pages > 1 ? ` · Seite ${page} von ${pages}` : ""}` : "Kein Gerät"}</span>
+    ${pages > 1 ? `<span class="cluster"><button type="button" class="btn btn-secondary btn-sm" id="dt-prev"${page <= 1 ? " disabled" : ""}>Zurück</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="dt-next"${page >= pages ? " disabled" : ""}>Weiter</button></span>` : ""}`;
+  const go = (delta) => { s.server.filters.page = page + delta; dtReloadGlobal(); };
+  document.getElementById("dt-prev")?.addEventListener("click", () => go(-1));
+  document.getElementById("dt-next")?.addEventListener("click", () => go(1));
+}
+
+// --- Zeilenmenü (shared/row-menu.js) --------------------------------------------------------------
+// Öffnen / neuer Tab / Link kopieren kommen vom gemeinsamen Menü (Ziel: die Geräteseite).
+if (typeof window !== "undefined" && window.stackRowMenu) {
+  window.stackRowMenu.define("doku-device-row", (row) => {
+    const { customerId: cid, dev, deviceId, agent, name } = row.dataset;
+    const id = deviceId ? Number(deviceId) : null;
+    const global = dtState && dtState.mode === "global";
+    const reload = () => (global ? dtReloadGlobal() : route());
+    return [
+      agent && can("rmm.view") && { label: "Werkzeuge (Fernzugriff, Skripte)", href: `#/kunden/${cid}/geraete/${dev}/werkzeuge` },
+      id && meState.canWrite && { label: "Bearbeiten", run: () => openDeviceEditDialog(cid, id) },
+      id && meState.canWrite && { label: "Standort zuweisen …", run: () => openBulkLocationDialog(cid, [id], reload) },
+      id && !global && { label: "Etikett drucken", run: () => openLabelsForDevices(cid, [id]) },
+      (id || /^r\d+$/.test(dev)) && { label: "Im Netzwerkplan zeigen", href: `#/kunden/${cid}/netzwerkplan?geraet=${id ? `g${id}` : dev}` },
+      id && can("rmm.alerts.ack") && { label: "Wartungsmodus …", run: async () => { if (await openMaintenanceDialog({ scope: "device", deviceId: id, label: name })) reload(); } },
+      global && { label: "Alle Geräte dieses Kunden", href: `#/kunden/${cid}/geraete` },
+      global && { label: "Kundenseite", href: `#/kunden/${cid}` },
+      id && !global && can("doku.delete") && { label: "In den Papierkorb", danger: true, run: async () => { if (await trashRecordsBulk(GENERAL_DEVICES_RT(), [id], dtState.items)) route(); } },
+    ];
+  });
+}

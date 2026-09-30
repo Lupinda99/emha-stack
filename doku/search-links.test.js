@@ -16,9 +16,11 @@ test("übrige Treffer: IT-Doku-Reiter bzw. VLANs wie bisher", () => {
   assert.equal(recordHitLink("vlans", 2, 5), "/kunden/2/vlans");
 });
 
-test("Agent ohne Doku-Gerät: Treffer führt auf agent-<id>, ohne Umleitung", () => {
-  assert.equal(agentHitLink(4, 12), "/kunden/4/geraete/agent-12");
-  assert.equal(nav.legacyRedirect("/kunden/4/geraete/agent-12"), null);
+test("Agent ohne Doku-Gerät: Treffer führt auf a<id>, ohne Umleitung", () => {
+  assert.equal(agentHitLink(4, 12), "/kunden/4/geraete/a12");
+  assert.equal(nav.legacyRedirect("/kunden/4/geraete/a12"), null);
+  // Alte Treffer/Lesezeichen mit agent-<id> landen auf derselben Seite.
+  assert.equal(nav.legacyRedirect("/kunden/4/geraete/agent-12"), "/kunden/4/geraete/a12");
 });
 
 test("globalSearch: Agent-Suche nur mit Recht, nur ohne verknüpftes Gerät", () => {

@@ -53,71 +53,18 @@ function rmmErrorHtml(message, retry = true) {
   </div>`;
 }
 
-// --- Werkzeug-Reiter am Gerät ------------------------------------------------------------------
+// --- Werkzeuge am Gerät ----------------------------------------------------------------------------
 
-// Welche Werkzeuge es gibt. Spätere Runden hängen hier weitere an (Dateien, Registry, Terminal …);
-// ein Werkzeug ohne Recht erscheint gar nicht erst.
+// Welche Werkzeuge es gibt (Registry). Weitere Dateien hängen ihre an (Dateien, Registry, Terminal …);
+// ein Werkzeug ohne Recht erscheint gar nicht erst. Seit dem Ninja-Umbau (2026-09-30) ordnet die
+// Geräteseite (device-page-ui.js) sie ein: Werkzeuge ▾ (Zugriff, System, Automatisierung) mit
+// Seitenleiste und eigener Adresse je Werkzeug, Windows Update unter Patching, Software als eigener
+// Reiter, Hardware/Benutzer/Netzwerk unter Details.
 const RMM_TOOLS = [
   { key: "dienste", label: "Dienste", group: "System", perm: "rmm.service.read", render: renderServicesTool },
   { key: "prozesse", label: "Prozesse", group: "System", perm: "rmm.process.read", render: renderProcessesTool },
   { key: "ereignisse", label: "Ereignisse", group: "System", perm: "rmm.eventlog.read", render: renderEventsTool },
 ];
-
-let rmmToolKey = "dienste";
-
-function deviceToolsHtml(data) {
-  const a = data.agent;
-  if (!a) {
-    return `<div class="empty-state"><h2>Kein Agent</h2>
-      <p>Die Werkzeuge brauchen einen EMHA-Agenten auf diesem Gerät. Installieren lässt er sich über
-      den Standort (Agenten → Installationsdatei).</p></div>`;
-  }
-  if (!a.service_mode) {
-    return `<div class="empty-state"><h2>Agent läuft nur als geplante Aufgabe</h2>
-      <p>Die Werkzeuge brauchen den Agenten als Windows-Dienst (ab Version 2.0). Eine aktuelle
-      Installationsdatei stellt das um.</p></div>`;
-  }
-  return `<div id="rmm-tools" data-agent-id="${a.id}"></div>`;
-}
-
-// Gibt es für diesen Nutzer überhaupt ein Werkzeug? Ohne: Reiter „Werkzeuge“ ausblenden.
-function rmmToolsAvailable() {
-  return RMM_TOOLS.some((t) => can(t.perm));
-}
-
-function mountDeviceTools(el, data) {
-  if (!el) return;
-  const agent = data.agent;
-  const tools = RMM_TOOLS.filter((t) => can(t.perm));
-  if (tools.length === 0) {
-    el.innerHTML = `<div class="empty-state"><h2>Keine Werkzeuge freigegeben</h2><p>Für die Werkzeuge fehlt das Recht (Gruppe rmm-operator oder rmm-admin).</p></div>`;
-    return;
-  }
-  if (!tools.some((t) => t.key === rmmToolKey)) rmmToolKey = tools[0].key;
-
-  const groups = [];
-  for (const t of tools) {
-    if (!groups.includes(t.group)) groups.push(t.group);
-  }
-  el.innerHTML = `
-    <div class="tabs is-pills" role="tablist" aria-label="Werkzeuge">
-      ${groups.map((g) => `<p class="tab-group-label">${escapeHtml(g)}</p>${tools
-        .filter((t) => t.group === g)
-        .map((t) => `<button type="button" role="tab" class="tab-btn" id="rmmtool-${t.key}" data-tool="${t.key}"
-                       aria-selected="${t.key === rmmToolKey}" aria-controls="rmm-tool-panel">${escapeHtml(t.label)}</button>`)
-        .join("")}`).join("")}
-    </div>
-    <div id="rmm-tool-panel" role="tabpanel" aria-labelledby="rmmtool-${rmmToolKey}" class="mt-4"></div>`;
-
-  const tablist = el.querySelector('[role="tablist"]');
-  window.wireTablist(tablist, (tab) => {
-    rmmToolKey = tab.dataset.tool;
-    mountDeviceTools(el, data);
-    document.getElementById(tab.id)?.focus();
-  });
-  const tool = tools.find((t) => t.key === rmmToolKey);
-  tool.render(el.querySelector("#rmm-tool-panel"), agent);
-}
 
 // --- Dienste (Kap. 84) ---------------------------------------------------------------------------
 
@@ -624,7 +571,7 @@ function policyLayerOf(row, roles = {}) {
 function policyLayerHref(layer) {
   if (!layer) return "";
   if (layer.scope === "global" || layer.scope === "role") return "#/rmm/richtlinien";
-  if (layer.scope === "device" && layer.customerId && layer.deviceId) return `#/kunden/${layer.customerId}/geraete/${layer.deviceId}?tab=richtlinie`;
+  if (layer.scope === "device" && layer.customerId && layer.deviceId) return `#/kunden/${layer.customerId}/geraete/${layer.deviceId}/einstellungen/richtlinie`;
   if ((layer.scope === "customer" || layer.scope === "location") && layer.customerId) return `#/kunden/${layer.customerId}/rmm?abschnitt=richtlinie`;
   return "";
 }
@@ -713,11 +660,7 @@ function policySummaryHtml(settings, obj, empty = "ändert nichts") {
   return entries.map(([k, v]) => `${escapeHtml(settings[k]?.label || k)}: <strong>${escapeHtml(policyValueText(settings[k], v))}</strong>`).join(" · ");
 }
 
-// --- Richtlinie am Gerät (Reiter Richtlinie) -----------------------------------------------------
-
-function devicePolicyHtml() {
-  return `<div id="rmm-policy"></div>`;
-}
+// --- Richtlinie am Gerät (Geräteseite › Einstellungen › Richtlinie) -------------------------------
 
 async function mountDevicePolicy(el, data) {
   if (!el) return;
@@ -1083,7 +1026,7 @@ async function rmmPolicyWizard({ catalog, rows, preset = null }) {
       </fieldset>
       <div class="field" data-pw-for="role"><label for="pw-role">Geräterolle</label>
         <select id="pw-role">${Object.entries(roles).map(([k, l]) => opt(k, l, false)).join("")}</select>
-        <span class="hint">Die Rolle erkennt der Agent selbst (Server, Arbeitsplatz, Domain Controller …); ändern lässt sie sich am Gerät im Reiter Richtlinie.</span></div>
+        <span class="hint">Die Rolle erkennt der Agent selbst (Server, Arbeitsplatz, Domain Controller …); ändern lässt sie sich auf der Geräteseite unter Einstellungen › Richtlinie.</span></div>
       <div class="field" data-pw-for="customer location device"><label for="pw-cust">Kunde</label>
         <select id="pw-cust" data-search><option value="">Lädt …</option></select></div>
       <div class="field" data-pw-for="location"><label for="pw-loc">Standort</label><select id="pw-loc"></select></div>
