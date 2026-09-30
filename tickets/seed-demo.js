@@ -15,6 +15,7 @@ const { getDb, nextTicketNumber, newPublicToken } = require("./lib/db");
 const { computeDueDates } = require("./lib/sla");
 const { todayIso, addDays } = require("./lib/contracts");
 const recurring = require("./lib/recurring");
+const AU = require("./lib/automations");
 const billing = require("./lib/billing");
 const unitPricing = require("./lib/unit-pricing");
 const { zonedDayStart } = require("./lib/appointments");
@@ -187,6 +188,42 @@ const DEMO_AUTOMATIONS = [
     trigger: "inaktiv",
     conditions: { days: 14 },
     actions: { priority: "hoch", comment: "Seit 14 Tagen keine Änderung — bitte beim Kunden nachfassen." },
+  },
+  // Workflow-Regeln zum Ausprobieren (Bedingungsgruppen UND/ODER, mehrere Aktionen, Wartezeit). AUS und
+  // auf die Musterbau GmbH beschränkt: sie sollen in Produktion nie an echten Tickets etwas tun. `flow`
+  // = Gruppen und Schritte der Version 2 (lib/automations.js); die Kundenbedingung setzt der Seed je Gruppe.
+  {
+    name: "Demo: Dringende Kundenantwort eskalieren",
+    trigger: "kunden_kommentar",
+    customer: "Musterbau GmbH",
+    flow: {
+      groups: [
+        [{ type: "text", field: "text", contains: "dringend" }],
+        [{ type: "text", field: "text", contains: "Notfall" }, { type: "priority", value: "hoch", not: true }],
+      ],
+      once: false,
+      steps: [
+        { type: "priority", value: "hoch" },
+        { type: "note", text: "Der Kunde meldet Dringlichkeit — bitte sofort prüfen." },
+        { type: "notify", username: "a.schmidt" },
+      ],
+    },
+    active: false,
+  },
+  {
+    name: "Demo: Außerhalb der Geschäftszeit nachfassen",
+    trigger: "anlage",
+    customer: "Musterbau GmbH",
+    flow: {
+      groups: [[{ type: "time", when: "ausserhalb", weekdays: [] }, { type: "priority", value: "niedrig", not: true }]],
+      once: false,
+      steps: [
+        { type: "note", text: "Außerhalb der Geschäftszeit angelegt — Bearbeitung am nächsten Werktag." },
+        { type: "wait", minutes: 60 },
+        { type: "notify", username: "a.schmidt" },
+      ],
+    },
+    active: false,
   },
   // RMM-Regel zum Ausprobieren der Maske. AUS: sie soll in Produktion keine echten Tickets anlegen.
   {
@@ -506,21 +543,35 @@ function run({ dryRun = false, contacts = null } = {}) {
   // Automatisierungsregeln: über den Namen erkannt.
   for (const rule of DEMO_AUTOMATIONS) {
     const scopeId = rule.customer && contractsByCustomer.get(rule.customer) ? contractsByCustomer.get(rule.customer).customerId : null;
-    if (scopeId) rule.conditions = { ...rule.conditions, customerId: scopeId };
+    // Workflow-Regeln (Version 2): die Kundenbedingung steht in jeder Gruppe (UND), alle Gruppen bleiben ODER.
+    let seedConditions = rule.conditions;
+    let seedActions = rule.actions;
+    if (rule.flow) {
+      const groups = (rule.flow.groups.length ? rule.flow.groups : [[]]).map((g) => (scopeId ? [{ type: "customer", customerId: scopeId }, ...g] : g));
+      const stored2 = AU.storedForm(rule.trigger, AU.canonicalFlow(rule.trigger, { groups, days: rule.flow.days, once: rule.flow.once, steps: rule.flow.steps }));
+      seedConditions = stored2.conditions;
+      seedActions = stored2.actions;
+    } else if (scopeId) {
+      rule.conditions = { ...rule.conditions, customerId: scopeId };
+      seedConditions = rule.conditions;
+    }
+    // Ältere Demo-Regeln (flache Form) werden für Ticket-Auslöser in die Form 2 umgeschrieben.
+    const moved = rule.flow ? null : AU.migrateStored(rule.trigger, JSON.stringify(seedConditions), JSON.stringify(seedActions));
+    if (moved) { seedConditions = JSON.parse(moved.conditionsJson); seedActions = JSON.parse(moved.actionsJson); }
     const stored = db.prepare("SELECT id, conditions_json FROM automations WHERE name = ?").get(rule.name);
     if (stored) {
       summary.automationsExisting++;
       // Eine früher ohne Kundenbedingung angelegte Demo-Regel (nur diese, nur AUS) wird nachgezogen.
       if (!dryRun && scopeId && rule.active === false) {
         const cond = JSON.parse(stored.conditions_json || "{}");
-        if (!cond.customerId) db.prepare("UPDATE automations SET conditions_json = ? WHERE id = ? AND active = 0").run(JSON.stringify({ ...cond, customerId: scopeId }), stored.id);
+        if (!AU.isV2(cond, null) && !cond.customerId) db.prepare("UPDATE automations SET conditions_json = ? WHERE id = ? AND active = 0").run(JSON.stringify({ ...cond, customerId: scopeId }), stored.id);
       }
       continue;
     }
     summary.automationsCreated++;
     if (dryRun) continue;
     db.prepare('INSERT INTO automations (name, "trigger", conditions_json, actions_json, active, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(rule.name, rule.trigger, JSON.stringify(rule.conditions), JSON.stringify(rule.actions), rule.active === false ? 0 : 1, now);
+      .run(rule.name, rule.trigger, JSON.stringify(seedConditions), JSON.stringify(seedActions), rule.active === false ? 0 : 1, now);
   }
 
   // Abrechnungslauf (Tiefe-Audit A3, Paket 1): ein festgeschriebener Demo-Lauf über den laufenden

@@ -3,7 +3,8 @@
 const { PRIORITIES } = require("./sla");
 const { KINDS, PERIODS, isIsoDay } = require("./contracts");
 const { INTERVALS } = require("./recurring");
-const { TRIGGERS } = require("./automations");
+const AUTOMATIONS = require("./automations");
+const { TRIGGERS } = AUTOMATIONS;
 const TRAVEL = require("./travel");
 const AT = require("./activity-types");
 const RMM_RULES = require("./rmm-rules");
@@ -849,39 +850,14 @@ function validateAutomation(body) {
     if (ra.error) return { error: ra.error };
     return { value: { name, trigger, conditions: { ...conditions, ...rc.value }, actions: ra.value, active: activeFlag(b.active) } };
   }
-  const category = optLine(rawConditions.category, LIMITS.category);
-  if (category) conditions.category = category;
-  if (rawConditions.priority) {
-    if (!PRIORITIES.includes(rawConditions.priority)) return { error: "Bedingung Priorität ist ungültig" };
-    conditions.priority = rawConditions.priority;
-  }
-  if (rawConditions.source) {
-    if (!SOURCES.includes(rawConditions.source)) return { error: `Bedingung Quelle muss eine aus ${SOURCES.join(", ")} sein` };
-    conditions.source = rawConditions.source;
-  }
-  if (trigger === "inaktiv") {
-    const days = Number(rawConditions.days);
-    if (!Number.isInteger(days) || days < 1 || days > LIMITS.automationDays) return { error: `Bei „inaktiv" sind Tage zwischen 1 und ${LIMITS.automationDays} Pflicht` };
-    conditions.days = days;
-  }
-
+  // Ticket-Regeln: Bedingungsgruppen (UND innerhalb, ODER zwischen den Gruppen) und eine Schrittliste
+  // (lib/automations.js). Die alte flache Form (customerId, category, … / assignee, priority, …)
+  // nimmt validateFlow weiter an und wandelt sie in eine Gruppe und Schritte um.
   const rawActions = b.actions == null || b.actions === "" ? {} : b.actions;
   if (typeof rawActions !== "object" || Array.isArray(rawActions)) return { error: "Aktionen müssen ein Objekt sein" };
-  const actions = {};
-  const assignee = optLine(rawActions.assignee, LIMITS.username);
-  if (assignee) actions.assignee = assignee;
-  if (rawActions.priority) {
-    if (!PRIORITIES.includes(rawActions.priority)) return { error: "Aktion Priorität ist ungültig" };
-    actions.priority = rawActions.priority;
-  }
-  const tags = idList(rawActions.addTags, LIMITS.tagsPerTicket);
-  if (tags.error) return { error: `Aktion Tags: ${tags.error}` };
-  if (tags.value.length) actions.addTags = tags.value;
-  const comment = optStr(rawActions.comment, LIMITS.automationComment);
-  if (comment) actions.comment = comment;
-  if (Object.keys(actions).length === 0) return { error: "Mindestens eine Aktion angeben (Zuständiger, Priorität, Tag oder Notiz)" };
-
-  return { value: { name, trigger, conditions, actions, active: activeFlag(b.active) } };
+  const flow = AUTOMATIONS.validateFlow(trigger, rawConditions, rawActions, { PRIORITIES, STATUSES, SOURCES });
+  if (flow.error) return { error: flow.error };
+  return { value: { name, trigger, conditions: flow.value.conditions, actions: flow.value.actions, flow: flow.value.flow, active: activeFlag(b.active) } };
 }
 
 // Antwort des Melders auf der öffentlichen Statusseite. Wie beim Meldeformular wird der Honeypot

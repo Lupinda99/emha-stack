@@ -113,3 +113,17 @@ test("Alarm- und Portal-Ereignisse lesen sich auf Deutsch", () => {
   for (const k of ["alarm", "portal_confirmed"]) assert.notEqual(text(k, {}), k);
   assert.equal(text("unbekannte_art", {}), "Weiteres Ereignis (unbekannte art)");
 });
+
+test("Automatisierungs-Ereignisse nennen Regel, Ergebnis und Schritte auf Deutsch", () => {
+  const consts = appJs.slice(appJs.indexOf("const ALERT_SOURCE_WORDS"), appJs.indexOf("function eventTextFor("));
+  const sandbox = {};
+  vm.runInNewContext(`${consts}\n${eventTextBody()}\nthis.eventTextFor = eventTextFor;`, sandbox);
+  const text = (payload) => sandbox.eventTextFor({ kind: "automation", payload });
+  assert.equal(text({ name: "Eskalation" }), "Automatisierungsregel „Eskalation“ hat gegriffen");
+  assert.equal(text({ name: "Eskalation", ergebnis: "ausgefuehrt", schritte: ["Gruppe setzen auf „Notdienst“", "Interne Notiz schreiben"] }), "Automatisierungsregel „Eskalation“ hat gegriffen: Gruppe setzen auf „Notdienst“; Interne Notiz schreiben");
+  assert.match(text({ name: "X", ergebnis: "wartet", schritte: ["Warten: nach 30 Minute(n), wenn die Bedingung noch gilt — die weiteren Schritte laufen später"] }), /wartet, danach laufen die weiteren Schritte/);
+  assert.match(text({ name: "X", ergebnis: "fortgesetzt" }), /hat nach der Wartezeit weitergemacht/);
+  assert.match(text({ name: "X", ergebnis: "abgebrochen", schritte: ["Wartezeit vorbei, aber die Bedingung gilt nicht mehr — weitere Schritte nicht ausgeführt"] }), /wurde nach der Wartezeit abgebrochen: Wartezeit vorbei/);
+  assert.match(text({ name: "X", ergebnis: "gebremst", schritte: ["Rate-Bremse: mehr als 3 Ausführungen an diesem Ticket in einer Stunde"] }), /wurde gebremst \(Rate-Bremse\): Rate-Bremse/);
+  assert.match(text({ name: "X", ergebnis: "fehler" }), /hatte einen Fehler/);
+});

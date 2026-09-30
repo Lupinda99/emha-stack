@@ -1448,7 +1448,7 @@ function createApp(options = {}) {
   // die Nachricht jetzt hängt (bei einem Folgevorgang das neue). Alles in EINER Transaktion.
   function onCustomerReply(ticket, { channel, now, insertComment, contactCentralId = null, eventPayload = null }) {
     const grund = REPLY_REASONS[channel] || "Antwort des Kunden";
-    return db.transaction(() => {
+    const result = db.transaction(() => {
       const fresh = q.ticket.get(ticket.id) || ticket;
       const followUp = reopenWindowExceeded(fresh, now) ? createFollowUp(fresh, { channel, now, contactCentralId }) : null;
       const target = followUp || fresh;
@@ -1460,6 +1460,13 @@ function createApp(options = {}) {
       if (eventPayload) addEvent(target.id, null, "public_reply", eventPayload, now);
       return { ticketId: target.id, commentId, followUp };
     })();
+    // Regeln mit Auslöser „Kunde antwortet" (wirft nie; eine kaputte Regel darf die Antwort nicht verlieren).
+    try {
+      runCustomerCommentAutomations(result.ticketId, result.commentId, now);
+    } catch (err) {
+      console.error("tickets: Regeln zur Kundenantwort fehlgeschlagen:", err.message);
+    }
+    return result;
   }
 
   // Standard-SLA aus der Verwaltung. Bewusst bei jedem Aufruf gelesen: eine Änderung im Reiter
@@ -1896,6 +1903,25 @@ function createApp(options = {}) {
   }
 
   // --- Automatisierungsregeln (lib/automations.js) ------------------------------------------------
+  // Eine Regel = Auslöser + Bedingungsgruppen (UND innerhalb, ODER zwischen den Gruppen) + Schrittliste.
+  //
+  // Schleifenschutz (drei Sperren, alle hier):
+  //  1. Tiefe 0: solange eine Regel läuft (automationBusy), löst nichts, was sie tut, eine weitere
+  //     Regel aus. Die Schritte schreiben direkt in die Datenbank und gehen nie über die Routen.
+  //  2. Rate-Bremse je Regel (höchstens RATE_RULE_MAX Ausführungen in 10 Minuten) und je Regel und
+  //     Ticket (höchstens RATE_TICKET_MAX in einer Stunde) — fängt auch das Hin und Her mit einem
+  //     Kunden-Autoresponder ab, der auf eine Antwort-Vorlage zurückschreibt. Die Bremse steht im
+  //     Protokoll der Regel und im Verlauf des Tickets.
+  //  3. „Höchstens einmal je Ticket" (automation_runs) — für zeitgesteuerte Regeln immer an.
+  // Jede Ausführung landet im Protokoll (automation_log) und als Eintrag „automation" im Verlauf.
+  const RATE_RULE_MAX = 30;
+  const RATE_RULE_WINDOW_MS = 10 * 60 * 1000;
+  const RATE_TICKET_MAX = 3;
+  const RATE_TICKET_WINDOW_MS = 60 * 60 * 1000;
+  const LOG_KEEP_PER_RULE = 500;
+  let automationBusy = false;
+  const autoPending = new Set();
+
   function ticketTagIds(ticketId) {
     return db.prepare("SELECT tag_id AS tagId FROM ticket_tags WHERE ticket_id = ?").all(ticketId).map((r) => r.tagId);
   }
@@ -1907,60 +1933,287 @@ function createApp(options = {}) {
       .map(AU.fromRow);
   }
 
-  // Wendet die Vorschläge EINER Regel an. Jede Änderung schreibt ihren eigenen Verlaufseintrag mit
-  // `auto: true` und dem Regelnamen — später muss nachvollziehbar sein, warum ein Ticket plötzlich
-  // jemandem gehört. Liefert die Kurztexte für die Benachrichtigung.
-  function applyAutomation(ticketId, result, now) {
-    const notices = [];
-    db.transaction(() => {
-      const ticket = q.ticket.get(ticketId);
-      if (!ticket) return;
-      const c = result.changes;
-      if (c.assignee && c.assignee !== ticket.assignee) {
-        db.prepare("UPDATE tickets SET assignee = ?, updated_at = ? WHERE id = ?").run(c.assignee, now, ticketId);
-        addEvent(ticketId, null, "assignee", { from: ticket.assignee, to: c.assignee, auto: true, regel: result.name }, now);
-        N.addWatcher(db, ticketId, c.assignee, now);
-        notices.push({ kind: "assignee", text: `Regel „${result.name}“: Ticket wurde zugewiesen` });
-      }
-      if (c.priority && c.priority !== ticket.priority) {
-        const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
-        const due = keepBreaches(ticket, computeDueDates({ ...slaBaseOf(ticket), priority: c.priority, contract, defaults: slaDefaults() }), now);
-        db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?")
-          .run(c.priority, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, ticketId);
-        addEvent(ticketId, null, "priority", { from: ticket.priority, to: c.priority, auto: true, regel: result.name }, now);
-        notices.push({ kind: "priority", text: `Regel „${result.name}“: Priorität geändert auf „${c.priority}“` });
-      }
-      if (c.addTags && c.addTags.length) {
-        attachTags(ticketId, c.addTags, now);
-      }
-      if (c.comment) {
-        db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)")
-          .run(ticketId, "automatik", c.comment, now);
-        db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticketId);
-        notices.push({ kind: "comment", text: `Regel „${result.name}“: interne Notiz hinzugefügt` });
-      }
-      addEvent(ticketId, null, "automation", { name: result.name, trigger: result.trigger || null }, now);
-    })();
-    return notices;
+  // Namen für die deutschen Beschreibungen (Liste, Protokoll, Probelauf).
+  function automationNames() {
+    const users = userDisplayNames();
+    return {
+      customer: (id) => customerName(id),
+      team: (id) => teamName(id),
+      tag: (id) => (db.prepare("SELECT name FROM tags WHERE id = ?").get(id) || {}).name,
+      template: (id) => (db.prepare("SELECT title FROM text_templates WHERE id = ?").get(id) || {}).title,
+      user: (u) => users.get(u) || u,
+    };
   }
 
-  // Alles, was eine Regel auslöst, hängt an einem Ticket, das gerade erst entstanden ist oder
-  // seit Tagen liegt — eine Ausnahme darf den Aufrufer (Anlage, Minutenjob) nie mitreißen.
-  function runRules(trigger, ticket, now) {
-    const applied = [];
+  // Seit wann hat das Ticket seinen jetzigen Status? Letzter Statuswechsel im Verlauf, sonst Anlage.
+  function statusSinceOf(ticket) {
+    const rows = db.prepare("SELECT payload, created_at FROM ticket_events WHERE ticket_id = ? AND kind = 'status' ORDER BY id DESC LIMIT 20").all(ticket.id);
+    for (const r of rows) {
+      let p = {};
+      try { p = JSON.parse(r.payload); } catch { p = {}; }
+      if (p.to === ticket.status) return r.created_at;
+    }
+    return ticket.created_at;
+  }
+
+  // Auswertungs-Kontext: alles Datenbank-Abhängige erst bei Bedarf (lazy).
+  function automationCtx(ticket, now, extra = {}) {
+    let cal = null;
+    const calendar = () => cal || (cal = settings.slaCalendar(db));
+    return {
+      now,
+      contract: () => (ticket.contract_id ? q.contract.get(ticket.contract_id) : null),
+      calendar,
+      sla: () => ticketSla(ticket, now, calendar()),
+      statusSince: () => statusSinceOf(ticket),
+      commentBody: () => extra.commentBody || "",
+      ignoreDays: !!extra.ignoreDays,
+    };
+  }
+
+  function replyBlocker(ticket) {
+    if (!ticket.reporter_email) return "Das Ticket hat keine Melder-E-Mail";
+    if (!emailAvailable()) return "Kein E-Mail-Versand eingerichtet";
+    return null;
+  }
+
+  function alreadyRan(ruleId, ticketId) {
+    return !!db.prepare("SELECT 1 FROM automation_runs WHERE automation_id = ? AND ticket_id = ?").get(ruleId, ticketId);
+  }
+
+  function logRun(rule, ticketId, trigger, outcome, details, now) {
+    db.prepare('INSERT INTO automation_log (automation_id, ticket_id, "trigger", outcome, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(rule.id, ticketId, trigger, outcome, JSON.stringify(details || []), now);
+    db.prepare("DELETE FROM automation_log WHERE automation_id = ? AND id NOT IN (SELECT id FROM automation_log WHERE automation_id = ? ORDER BY id DESC LIMIT ?)")
+      .run(rule.id, rule.id, LOG_KEEP_PER_RULE);
+  }
+
+  // Ergebnis in den Verlauf des Tickets und ins Protokoll der Regel.
+  function recordRun(rule, ticketId, trigger, outcome, details, now) {
+    addEvent(ticketId, null, "automation", { name: rule.name, trigger, ergebnis: outcome, schritte: details }, now);
+    logRun(rule, ticketId, trigger, outcome, details, now);
+  }
+
+  function rateBrake(rule, ticketId, now) {
+    const count = (sql, ...args) => db.prepare(sql).get(...args).n;
+    const runs = "outcome IN ('ausgefuehrt', 'wartet', 'fortgesetzt', 'fehler')";
+    if (count(`SELECT COUNT(*) AS n FROM automation_log WHERE automation_id = ? AND ${runs} AND created_at > ?`, rule.id, now - RATE_RULE_WINDOW_MS) >= RATE_RULE_MAX) {
+      return `Rate-Bremse: mehr als ${RATE_RULE_MAX} Ausführungen in 10 Minuten`;
+    }
+    if (count(`SELECT COUNT(*) AS n FROM automation_log WHERE automation_id = ? AND ticket_id = ? AND ${runs} AND created_at > ?`, rule.id, ticketId, now - RATE_TICKET_WINDOW_MS) >= RATE_TICKET_MAX) {
+      return `Rate-Bremse: mehr als ${RATE_TICKET_MAX} Ausführungen an diesem Ticket in einer Stunde`;
+    }
+    return null;
+  }
+
+  function queueAutomationJob(job) {
+    const p = Promise.resolve().then(job).catch((err) => console.error("tickets: Folge einer Automatisierungsregel fehlgeschlagen:", (err && err.message) || err)).finally(() => autoPending.delete(p));
+    autoPending.add(p);
+  }
+
+  // Antwortvorlage einsetzen: dieselben Platzhalter wie im Browser; {ich} ist hier das Team.
+  function fillReplyTemplate(body, ticket) {
+    const values = { "{kunde}": customerName(ticket.customer_id) || "", "{ticket}": ticketLabel(ticket.number), "{melder}": ticket.reporter_name || "", "{ich}": "Ihr Support-Team" };
+    return String(body).replace(/\{(kunde|ticket|melder|ich)\}/g, (m) => values[m]);
+  }
+
+  // Ein Schritt. Liefert { done, note }: done = das Ticket hat sich wirklich geändert (oder es ging
+  // etwas hinaus); sonst steht in note, warum nichts geschah. Schreibt synchron; Mail und
+  // Benachrichtigung laufen als Job NACH der Transaktion (`later`).
+  function applyStep(rule, step, ticketId, now, ctx) {
+    const ticket = q.ticket.get(ticketId);
+    if (!ticket) return { done: false, note: "Ticket nicht mehr vorhanden" };
+    const same = { done: false, note: "war schon so" };
+    switch (step.type) {
+      case "assignee": {
+        if (step.username === ticket.assignee) return same;
+        db.prepare("UPDATE tickets SET assignee = ?, updated_at = ? WHERE id = ?").run(step.username, now, ticketId);
+        addEvent(ticketId, null, "assignee", { from: ticket.assignee, to: step.username, auto: true, regel: rule.name }, now);
+        N.addWatcher(db, ticketId, step.username, now);
+        ctx.notices.push({ kind: "assignee", text: `Regel „${rule.name}“: Ticket wurde zugewiesen` });
+        return { done: true };
+      }
+      case "team": {
+        if (Number(ticket.team_id) === step.teamId) return same;
+        if (teamError(step.teamId, ticket.team_id)) return { done: false, note: "Gruppe nicht (mehr) vorhanden" };
+        db.prepare("UPDATE tickets SET team_id = ?, updated_at = ? WHERE id = ?").run(step.teamId, now, ticketId);
+        addEvent(ticketId, null, "team", { from: teamName(ticket.team_id), to: teamName(step.teamId) }, now);
+        return { done: true };
+      }
+      case "priority": {
+        if (step.value === ticket.priority) return same;
+        const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
+        const due = keepBreaches(ticket, computeDueDates({ ...slaBaseOf(ticket), priority: step.value, contract, defaults: slaDefaults() }), now);
+        db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?")
+          .run(step.value, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, ticketId);
+        addEvent(ticketId, null, "priority", { from: ticket.priority, to: step.value, auto: true, regel: rule.name }, now);
+        ctx.notices.push({ kind: "priority", text: `Regel „${rule.name}“: Priorität geändert auf „${step.value}“` });
+        return { done: true };
+      }
+      case "category": {
+        if (AU.sameText(step.value, ticket.category)) return same;
+        db.prepare("UPDATE tickets SET category = ?, updated_at = ? WHERE id = ?").run(step.value, now, ticketId);
+        return { done: true };
+      }
+      case "tag": {
+        if (ticketTagIds(ticketId).includes(step.tagId)) return same;
+        attachTags(ticketId, [step.tagId], now);
+        if (!ticketTagIds(ticketId).includes(step.tagId)) return { done: false, note: "Tag nicht (mehr) vorhanden" };
+        db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticketId);
+        return { done: true };
+      }
+      case "note": {
+        db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)").run(ticketId, "automatik", step.text, now);
+        db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticketId);
+        ctx.notices.push({ kind: "comment", text: `Regel „${rule.name}“: interne Notiz hinzugefügt` });
+        return { done: true };
+      }
+      case "watcher": {
+        if (N.isWatching(db, ticketId, step.username)) return same;
+        N.addWatcher(db, ticketId, step.username, now);
+        return { done: true };
+      }
+      case "status": {
+        if (step.value === ticket.status) return same;
+        const r = setStatus(ticket, step.value, null, now, { auto: true, regel: rule.name });
+        return r.changed ? { done: true } : same;
+      }
+      case "notify": {
+        const users = step.teamId
+          ? db.prepare("SELECT username FROM team_members WHERE team_id = ? ORDER BY username").all(step.teamId).map((r) => r.username)
+          : [step.username];
+        if (!users.length) return { done: false, note: "Die Gruppe hat keine Mitglieder" };
+        const text = `Regel „${rule.name}“ hat angeschlagen`;
+        const insert = db.prepare("INSERT INTO notifications (username, ticket_id, kind, text, read, created_at) VALUES (?, ?, 'automation', ?, 0, ?)");
+        for (const u of users) insert.run(u, ticketId, text, now);
+        ctx.later.push(() => {
+          N.sendEvent({ event: N.EVENTS.automationMatched, ticket: q.ticket.get(ticketId), text, url: ticketUrl(ticket), actor: null, recipients: { users }, dedupeKey: `${N.EVENTS.automationMatched}:${ticketId}:${rule.id}:${now}` });
+        });
+        return { done: true };
+      }
+      case "reply": {
+        const blocker = replyBlocker(ticket);
+        if (blocker) return { done: false, note: `übersprungen: ${blocker}` };
+        const tpl = db.prepare("SELECT * FROM text_templates WHERE id = ? AND kind = 'reply'").get(step.templateId);
+        if (!tpl) return { done: false, note: "Antwortvorlage nicht (mehr) vorhanden" };
+        const body = fillReplyTemplate(tpl.body, ticket);
+        const commentId = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 0, ?)").run(ticketId, "automatik", body, now).lastInsertRowid;
+        db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticketId);
+        // Die Mail geht erst nach dem Commit hinaus (und nur, wenn der Kommentar dann noch existiert —
+        // eine zurückgerollte Anlage schickt nichts).
+        ctx.later.push(async () => {
+          if (!db.prepare("SELECT 1 FROM ticket_comments WHERE id = ?").get(commentId)) return;
+          await sendCommentMail({ ticket: q.ticket.get(ticketId), commentId, body, attachments: [], now, actor: null });
+        });
+        return { done: true };
+      }
+      default:
+        return { done: false, note: "Unbekannter Schritt" };
+    }
+  }
+
+  // Führt die Schritte ab `from` der Reihe nach aus. Ein „wait" legt den Rest in automation_delayed
+  // und hört auf. Liefert { effect, notices, outcome }.
+  function runFlow(rule, ticketId, { trigger, now, from = 0, resumed = false, commentBody = "" }) {
+    const flow = AU.flowOf(rule);
+    const names = automationNames();
+    const ctx = { notices: [], later: [] };
+    const details = [];
+    let effect = false;
+    let waiting = false;
+    let failed = false;
+    db.transaction(() => {
+      for (let i = from; i < flow.steps.length; i++) {
+        const step = flow.steps[i];
+        const text = AU.describeStep(step, names);
+        if (step.type === "wait") {
+          db.prepare('INSERT INTO automation_delayed (automation_id, ticket_id, "trigger", next_step, due_at, created_at, comment_body) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(rule.id, ticketId, trigger, i + 1, now + step.minutes * 60000, now, commentBody ? commentBody.slice(0, 2000) : null);
+          details.push(`${text} — die weiteren Schritte laufen später`);
+          waiting = true;
+          break;
+        }
+        let r;
+        try {
+          r = applyStep(rule, step, ticketId, now, ctx);
+        } catch (err) {
+          details.push(`${text} — Fehler: ${err.message}`);
+          failed = true;
+          console.error(`tickets: Schritt der Regel „${rule.name}“ fehlgeschlagen:`, err.message);
+          break;
+        }
+        if (r.done) { effect = true; details.push(text); } else details.push(`${text} — ${r.note}`);
+      }
+    })();
+    const outcome = failed ? "fehler" : waiting ? "wartet" : resumed ? "fortgesetzt" : "ausgefuehrt";
+    const worth = effect || waiting || failed;
+    if (worth) {
+      db.transaction(() => recordRun(rule, ticketId, trigger, outcome, details, now))();
+      for (const job of ctx.later) queueAutomationJob(job);
+    }
+    return { effect: worth, notices: ctx.notices, outcome, details };
+  }
+
+  // Eine Regel an einem Ticket: Sperren prüfen, Bedingungen auswerten, Schritte ausführen.
+  // Liefert { automationId, name, ticketId, notices } oder null. Wirft nie.
+  function tryRule(rule, ticketId, trigger, now, extra = {}) {
+    if (automationBusy) return null;
+    automationBusy = true;
     try {
-      const rules = activeRules(trigger);
-      if (rules.length === 0) return applied;
-      const plans = AU.planAll(rules, ticket, { existingTagIds: ticketTagIds(ticket.id), now });
-      for (const result of plans) {
-        const notices = applyAutomation(ticket.id, { ...result, trigger }, now);
-        if (notices.length) applied.push({ automationId: result.automationId, name: result.name, notices });
-        db.prepare("INSERT OR REPLACE INTO automation_runs (automation_id, ticket_id, run_at) VALUES (?, ?, ?)").run(result.automationId, ticket.id, now);
+      const ticket = q.ticket.get(ticketId);
+      if (!ticket) return null;
+      const flow = AU.flowOf(rule);
+      if (flow.once && !extra.skipOnce && alreadyRan(rule.id, ticketId)) return null;
+      if (!AU.matches(rule, ticket, automationCtx(ticket, now, extra))) return null;
+      const brake = rateBrake(rule, ticketId, now);
+      if (brake) {
+        // Je Regel und Ticket nur ein Eintrag je Bremsfenster — sonst füllt die Bremse selbst das Protokoll.
+        const seen = db.prepare("SELECT 1 FROM automation_log WHERE automation_id = ? AND ticket_id = ? AND outcome = 'gebremst' AND created_at > ?").get(rule.id, ticketId, now - RATE_RULE_WINDOW_MS);
+        if (!seen) db.transaction(() => recordRun(rule, ticketId, trigger, "gebremst", [brake], now))();
+        return null;
+      }
+      const r = runFlow(rule, ticketId, { trigger, now, commentBody: extra.commentBody || "" });
+      if (!r.effect) return null;
+      db.prepare("INSERT OR REPLACE INTO automation_runs (automation_id, ticket_id, run_at) VALUES (?, ?, ?)").run(rule.id, ticketId, now);
+      return { automationId: rule.id, name: rule.name, ticketId, notices: r.notices };
+    } catch (err) {
+      console.error("tickets: Automatisierungsregel fehlgeschlagen:", err.message);
+      return null;
+    } finally {
+      automationBusy = false;
+    }
+  }
+
+  // Alle aktiven Regeln eines Auslösers an EINEM Ticket, der Reihe nach (Reihenfolge = Kennung; bei
+  // zwei Regeln auf dasselbe Feld gewinnt die zuletzt angelegte).
+  function runRules(trigger, ticket, now, extra = {}) {
+    const applied = [];
+    if (automationBusy) return applied;
+    try {
+      for (const rule of activeRules(trigger)) {
+        const r = tryRule(rule, ticket.id, trigger, now, extra);
+        if (r) applied.push(r);
       }
     } catch (err) {
       console.error("tickets: Automatisierungsregel fehlgeschlagen:", err.message);
     }
     return applied;
+  }
+
+  // Zuständige und Beobachter erfahren, was eine Regel getan hat (bei „Beim Anlegen" wie bisher nicht:
+  // dort ist das Ticket ohnehin gerade neu).
+  function announceAutomation(applied, now) {
+    for (const a of applied) {
+      queueAutomationJob(async () => {
+        const updated = q.ticket.get(a.ticketId);
+        if (!updated) return;
+        if (a.notices.length === 0) {
+          await N.notifyTicket(db, { ticket: updated, kind: "automation", event: N.EVENTS.automationMatched, text: `Regel „${a.name}“ hat angeschlagen`, actor: null, url: ticketUrl(updated), now });
+          return;
+        }
+        for (const n of a.notices) await N.notifyTicket(db, { ticket: updated, kind: n.kind, text: n.text, actor: null, url: ticketUrl(updated), now });
+      });
+    }
   }
 
   function runAnlageAutomations(ticketId, now) {
@@ -1969,37 +2222,91 @@ function createApp(options = {}) {
     return runRules("anlage", ticket, now);
   }
 
-  // „inaktiv": Tickets, an denen seit n Tagen nichts passiert ist. Die Kandidatenmenge steht in
-  // der Regel selbst (days); je Regel und Ticket greift sie genau einmal (automation_runs).
-  async function runInaktivAutomations(now = Date.now()) {
-    const rules = activeRules("inaktiv");
+  // Nach einer Änderung durch einen Nutzer (PATCH/PUT am Ticket).
+  function runChangeAutomations(ticketId, now) {
+    const ticket = q.ticket.get(ticketId);
+    if (!ticket) return [];
+    const applied = runRules("geaendert", ticket, now);
+    announceAutomation(applied, now);
+    return applied;
+  }
+
+  // Der Kunde hat geantwortet (Mail, Statuslink, Portal).
+  function runCustomerCommentAutomations(ticketId, commentId, now) {
+    const ticket = q.ticket.get(ticketId);
+    if (!ticket) return [];
+    const comment = commentId ? db.prepare("SELECT body FROM ticket_comments WHERE id = ?").get(commentId) : null;
+    const applied = runRules("kunden_kommentar", ticket, now, { commentBody: comment ? comment.body : "" });
+    announceAutomation(applied, now);
+    return applied;
+  }
+
+  // Zeitgesteuert: „inaktiv" (seit n Tagen nichts passiert) und „zeit" (alle offenen Tickets, Bedingungen
+  // mit Zeitbezug). Je Regel und Ticket greift sie genau einmal (automation_runs). Tickets eines Kunden
+  // im Papierkorb bleiben außen vor: an einem gelöschten Kunden soll keine Regel mehr etwas ändern und
+  // kein Techniker eine Benachrichtigung bekommen.
+  async function runTimedAutomations(now = Date.now()) {
+    const rules = [...activeRules("inaktiv"), ...activeRules("zeit")];
     if (rules.length === 0) return [];
-    // Tickets eines Kunden im Papierkorb bleiben außen vor: an einem gelöschten Kunden soll keine
-    // Regel mehr etwas ändern und kein Techniker eine Benachrichtigung bekommen.
-    const open = db.prepare(`SELECT t.* FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id")}`).all();
-    const already = db.prepare("SELECT 1 FROM automation_runs WHERE automation_id = ? AND ticket_id = ?");
+    const open = db.prepare(`SELECT t.id FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id")}`).all();
+    const ranRows = db.prepare("SELECT ticket_id FROM automation_runs WHERE automation_id = ?");
     const done = [];
+    const applied = [];
     for (const rule of rules) {
-      for (const ticket of open) {
-        if (already.get(rule.id, ticket.id)) continue;
-        const fresh = q.ticket.get(ticket.id);
-        if (!fresh) continue;
-        const result = AU.plan(rule, fresh, { existingTagIds: ticketTagIds(fresh.id), now });
-        if (!result) continue;
-        const notices = applyAutomation(fresh.id, { ...result, trigger: "inaktiv" }, now);
-        db.prepare("INSERT OR REPLACE INTO automation_runs (automation_id, ticket_id, run_at) VALUES (?, ?, ?)").run(rule.id, fresh.id, now);
-        const updated = q.ticket.get(fresh.id);
-        for (const n of notices) {
-          await N.notifyTicket(db, { ticket: updated, kind: n.kind, text: n.text, actor: null, url: ticketUrl(updated), now });
-        }
-        // Auch ohne sichtbare Änderung soll der Zuständige wissen, dass die Regel gegriffen hat.
-        if (notices.length === 0) {
-          await N.notifyTicket(db, { ticket: updated, kind: "automation", event: N.EVENTS.automationMatched, text: `Regel „${rule.name}“ hat angeschlagen (seit ${rule.conditions.days} Tag(en) unverändert)`, actor: null, url: ticketUrl(updated), now });
-        }
-        done.push({ automationId: rule.id, ticketId: fresh.id });
+      const ran = new Set(ranRows.all(rule.id).map((r) => r.ticket_id));
+      for (const t of open) {
+        if (ran.has(t.id)) continue;
+        const r = tryRule(rule, t.id, rule.trigger, now);
+        if (!r) continue;
+        applied.push(r);
+        done.push({ automationId: rule.id, ticketId: t.id });
       }
     }
+    for (const a of applied) {
+      const updated = q.ticket.get(a.ticketId);
+      if (!updated) continue;
+      for (const n of a.notices) await N.notifyTicket(db, { ticket: updated, kind: n.kind, text: n.text, actor: null, url: ticketUrl(updated), now });
+      // Auch ohne sichtbare Änderung soll der Zuständige wissen, dass die Regel gegriffen hat.
+      if (a.notices.length === 0) await N.notifyTicket(db, { ticket: updated, kind: "automation", event: N.EVENTS.automationMatched, text: `Regel „${a.name}“ hat angeschlagen`, actor: null, url: ticketUrl(updated), now });
+    }
     return done;
+  }
+
+  // Verzögerte Schritte: fällig → Bedingung erneut prüfen; gilt sie noch, geht es mit dem nächsten
+  // Schritt weiter, sonst wird abgebrochen (mit Protokoll- und Verlaufseintrag). Ist die Regel
+  // inzwischen ausgeschaltet oder das Ticket geschlossen, läuft nichts mehr.
+  function runDelayedAutomations(now = Date.now()) {
+    const due = db.prepare("SELECT * FROM automation_delayed WHERE due_at <= ? ORDER BY due_at ASC, id ASC LIMIT 200").all(now);
+    const out = [];
+    for (const d of due) {
+      db.prepare("DELETE FROM automation_delayed WHERE id = ?").run(d.id);
+      if (automationBusy) continue;
+      const row = q.automation.get(d.automation_id);
+      const ticket = q.ticket.get(d.ticket_id);
+      if (!row || !ticket) continue;
+      const rule = AU.fromRow(row);
+      automationBusy = true;
+      try {
+        let why = null;
+        if (!rule.active) why = "die Regel ist ausgeschaltet";
+        else if (ticket.status === "geschlossen") why = "das Ticket ist inzwischen geschlossen";
+        else if (!db.prepare(`SELECT 1 FROM tickets t WHERE t.id = ? AND ${VIS.activeCustomerSql("t.customer_id")}`).get(ticket.id)) why = "der Kunde liegt im Papierkorb";
+        else if (!AU.matches(rule, ticket, automationCtx(ticket, now, { commentBody: d.comment_body || "", ignoreDays: true }))) why = "die Bedingung gilt nicht mehr";
+        if (why) {
+          db.transaction(() => recordRun(rule, ticket.id, d.trigger, "abgebrochen", [`Wartezeit vorbei, aber ${why} — weitere Schritte nicht ausgeführt`], now))();
+          out.push({ automationId: rule.id, ticketId: ticket.id, outcome: "abgebrochen" });
+          continue;
+        }
+        const r = runFlow(rule, ticket.id, { trigger: d.trigger, now, from: d.next_step, resumed: true, commentBody: d.comment_body || "" });
+        out.push({ automationId: rule.id, ticketId: ticket.id, outcome: r.outcome });
+        if (r.effect) announceAutomation([{ automationId: rule.id, name: rule.name, ticketId: ticket.id, notices: r.notices }], now);
+      } catch (err) {
+        console.error("tickets: verzögerter Schritt fehlgeschlagen:", err.message);
+      } finally {
+        automationBusy = false;
+      }
+    }
+    return out;
   }
 
   // --- RMM-Automationen (Auftrag 2026-09-29; lib/rmm-rules.js, lib/doku-rmm.js) ------------------
@@ -2363,9 +2670,14 @@ function createApp(options = {}) {
       console.error("tickets: Wartungspläne konnten nicht laufen:", err.message);
     }
     try {
-      out.automations = await runInaktivAutomations(now);
+      out.automations = await runTimedAutomations(now);
     } catch (err) {
       console.error("tickets: Automatisierungsregeln konnten nicht laufen:", err.message);
+    }
+    try {
+      out.delayedAutomations = runDelayedAutomations(now);
+    } catch (err) {
+      console.error("tickets: verzögerte Automatisierungsschritte konnten nicht laufen:", err.message);
     }
     try {
       out.rmmAutomations = await runRmmAutomations(now);
@@ -3599,6 +3911,7 @@ function createApp(options = {}) {
     const contractChanged = val.customerId !== row.customer_id || contractId !== row.contract_id;
     const u = authUser(req);
     const moved = saveTicketFields(row, val, { contract, contractId, contractChanged, actor: u.username, now, moveEntries: !!(req.body && req.body.moveEntries === true) });
+    runChangeAutomations(row.id, now);
     res.json({ ok: true, moved });
   });
 
@@ -3759,7 +4072,7 @@ function createApp(options = {}) {
       .finally(() => followUps.delete(p));
     followUps.add(p);
   }
-  app.settleFollowUps = () => Promise.all([...followUps, ...staffPending]).then(() => N.settle());
+  app.settleFollowUps = () => Promise.all([...followUps, ...staffPending, ...autoPending]).then(() => N.settle());
 
   app.patch("/api/tickets/:id", async (req, res) => {
     const row = q.ticket.get(req.params.id);
@@ -3844,6 +4157,8 @@ function createApp(options = {}) {
       }
     })();
     if (sendAppointmentNotices) sendAppointmentNotices(); // erst nach dem Commit
+    // Regeln mit Auslöser „Bei Änderung": nach der Änderung des Nutzers, nie durch eine Regel selbst.
+    runChangeAutomations(row.id, now);
     const updated = q.ticket.get(row.id);
     res.json(ticketRow(updated, now, userDisplayNames()));
     afterTicketChangeInBackground(updated, { resolvedNow, notices, actor: u.username, now });
@@ -5096,9 +5411,21 @@ function createApp(options = {}) {
   });
 
   // --- Verwaltung: Automatisierungsregeln ---------------------------------------------------------
-  function automationRow(row) {
+  function automationRow(row, extra = {}) {
     const rule = AU.fromRow(row);
-    return { ...rule, customerName: rule.conditions.customerId ? customerName(rule.conditions.customerId) : null, summary: AU.describe(rule), createdAt: row.created_at };
+    const names = extra.names || automationNames();
+    if (RMM_RULES.isRmmTrigger(rule.trigger)) {
+      return { ...rule, customerName: rule.conditions.customerId ? customerName(rule.conditions.customerId) : null, summary: AU.describe(rule), createdAt: row.created_at, lastRunAt: null, lastOutcome: null };
+    }
+    const flow = AU.flowOf(rule);
+    const customerIds = [...new Set(flow.groups.flat().filter((c) => c.type === "customer").map((c) => c.customerId))];
+    const last = db.prepare("SELECT created_at, outcome FROM automation_log WHERE automation_id = ? ORDER BY id DESC LIMIT 1").get(row.id);
+    return {
+      ...rule, flow, summary: AU.describe(rule, names), createdAt: row.created_at,
+      // Nur wenn genau EIN Kunde und sonst nichts einschränkt, zeigt die Liste „nur <Kunde>“.
+      customerName: customerIds.length === 1 && flow.groups.length === 1 ? customerName(customerIds[0]) : null,
+      lastRunAt: last ? last.created_at : null, lastOutcome: last ? last.outcome : null,
+    };
   }
 
   // RMM-Regeln: Gruppe und Kunde der Aktion müssen es geben (validate.js prüft nur die Form).
@@ -5109,6 +5436,26 @@ function createApp(options = {}) {
     return null;
   }
 
+  // Ticket-Regeln: Kunde, Gruppe, Tag und Antwortvorlage müssen es geben (validate.js prüft nur die
+  // Form). { status, error } oder null.
+  function flowReferenceError(a) {
+    if (RMM_RULES.isRmmTrigger(a.trigger)) {
+      if (a.conditions.customerId && !q.customer.get(a.conditions.customerId)) return { status: 404, error: "Kunde nicht gefunden" };
+      return null;
+    }
+    const flow = a.flow;
+    for (const c of flow.groups.flat()) {
+      if (c.type === "customer" && !q.customer.get(c.customerId)) return { status: 404, error: "Kunde nicht gefunden" };
+      if (c.type === "team" && c.teamId && !q.team.get(c.teamId)) return { status: 400, error: "Gruppe der Bedingung nicht gefunden" };
+    }
+    for (const s of flow.steps) {
+      if ((s.type === "team" || s.type === "notify") && s.teamId && teamError(s.teamId)) return { status: 400, error: "Gruppe der Aktion nicht gefunden" };
+      if (s.type === "tag" && !db.prepare("SELECT 1 FROM tags WHERE id = ?").get(s.tagId)) return { status: 400, error: "Tag der Aktion nicht gefunden" };
+      if (s.type === "reply" && !db.prepare("SELECT 1 FROM text_templates WHERE id = ? AND kind = 'reply'").get(s.templateId)) return { status: 400, error: "Antwortvorlage der Aktion nicht gefunden" };
+    }
+    return null;
+  }
+
   // Letzter Lauf der RMM-Regeln — für den Hinweis in der Verwaltung (erreichbar? wie viele Geräte?).
   app.get("/api/automations/rmm-status", (req, res) => {
     res.json({ configured: !!TICKETS_ALERTS_SECRET, lastRun: lastRmmRun });
@@ -5116,14 +5463,71 @@ function createApp(options = {}) {
 
   app.get("/api/automations", (req, res) => {
     const rows = db.prepare('SELECT * FROM automations ORDER BY "trigger" ASC, id ASC').all();
-    res.json({ automations: rows.map(automationRow) });
+    const names = automationNames();
+    res.json({ automations: rows.map((r) => automationRow(r, { names })) });
+  });
+
+  // Protokoll einer Regel: welche Ausführung, welches Ticket, Ergebnis — neueste zuerst.
+  app.get("/api/automations/:id/log", (req, res) => {
+    const row = q.automation.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+    const rows = db.prepare(
+      `SELECT l.id, l."trigger", l.outcome, l.detail_json, l.created_at, l.ticket_id, t.number AS ticket_number, t.title AS ticket_title
+         FROM automation_log l LEFT JOIN tickets t ON t.id = l.ticket_id WHERE l.automation_id = ? ORDER BY l.id DESC LIMIT ?`
+    ).all(row.id, limit);
+    const pending = db.prepare("SELECT COUNT(*) AS n FROM automation_delayed WHERE automation_id = ?").get(row.id).n;
+    res.json({
+      pending,
+      log: rows.map((r) => ({
+        id: r.id, trigger: r.trigger, outcome: r.outcome, at: r.created_at, ticketId: r.ticket_id,
+        ticketLabel: r.ticket_number ? ticketLabel(r.ticket_number) : null, ticketTitle: r.ticket_title || null,
+        details: AU.parseJson(r.detail_json, []) || [],
+      })),
+    });
+  });
+
+  // Regel probieren: zeigt gegen EIN Ticket, welche Bedingungen zutreffen und was passieren würde.
+  // Schreibt nichts (kein Verlauf, kein Protokoll, keine Wartezeit, keine Mail). Der Entwurf aus dem
+  // Dialog geht direkt mit (`rule`), sonst wird die gespeicherte Regel `id` benutzt.
+  app.post("/api/automations/probe", (req, res) => {
+    const b = req.body || {};
+    let rule;
+    if (b.rule && typeof b.rule === "object") {
+      const v = V.validateAutomation(b.rule);
+      if (v.error) return res.status(400).json({ error: v.error });
+      if (RMM_RULES.isRmmTrigger(v.value.trigger)) return res.status(400).json({ error: "Den Probelauf gibt es nur für Ticket-Regeln" });
+      rule = { id: Number(b.id) || null, name: v.value.name, trigger: v.value.trigger, conditions: v.value.conditions, actions: v.value.actions, active: true };
+    } else {
+      const row = q.automation.get(b.id);
+      if (!row) return res.status(404).json({ error: "Regel nicht gefunden" });
+      rule = AU.fromRow(row);
+      if (RMM_RULES.isRmmTrigger(rule.trigger)) return res.status(400).json({ error: "Den Probelauf gibt es nur für Ticket-Regeln" });
+    }
+    const number = Number(String(b.ticket == null ? "" : b.ticket).replace(/\D+/g, ""));
+    const ticket = number ? db.prepare("SELECT * FROM tickets WHERE number = ?").get(number) : null;
+    if (!ticket) return res.status(404).json({ error: "Ticket nicht gefunden (Nummer wie T-1001 oder 1001 angeben)" });
+    const now = Date.now();
+    const lastCustomerComment = db.prepare("SELECT body FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY id DESC LIMIT 1").get(ticket.id);
+    const result = AU.dryRun(rule, ticket, automationCtx(ticket, now, { commentBody: lastCustomerComment ? lastCustomerComment.body : "" }), {
+      tagIds: ticketTagIds(ticket.id), watchers: N.watchers(db, ticket.id), replyBlocker, names: automationNames(),
+    });
+    const flow = AU.flowOf(rule);
+    res.json({
+      ticket: { id: ticket.id, label: ticketLabel(ticket.number), title: ticket.title },
+      trigger: rule.trigger, triggerLabel: AU.TRIGGER_LABELS[rule.trigger] || rule.trigger,
+      ...result,
+      alreadyRan: !!(rule.id && flow.once && alreadyRan(rule.id, ticket.id)),
+      note: "Probelauf: es wurde nichts geändert.",
+    });
   });
 
   app.post("/api/automations", (req, res) => {
     const v = V.validateAutomation(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const a = v.value;
-    if (a.conditions.customerId && !q.customer.get(a.conditions.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const refErr = flowReferenceError(a);
+    if (refErr) return res.status(refErr.status).json({ error: refErr.error });
     const rmmErr = rmmActionError(a);
     if (rmmErr) return res.status(400).json({ error: rmmErr });
     const info = db
@@ -5138,7 +5542,8 @@ function createApp(options = {}) {
     const v = V.validateAutomation(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const a = v.value;
-    if (a.conditions.customerId && !q.customer.get(a.conditions.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const refErr = flowReferenceError(a);
+    if (refErr) return res.status(refErr.status).json({ error: refErr.error });
     const rmmErr = rmmActionError(a);
     if (rmmErr) return res.status(400).json({ error: rmmErr });
     db.transaction(() => {
@@ -5153,8 +5558,16 @@ function createApp(options = {}) {
       // ein Gedächtnis — das täte der Minutenjob sonst als Neustart der Regel auf allen Tickets/Geräten.
       // Eine ausgeschaltete Regel läuft nicht, dort ist das Zurücksetzen harmlos und nötig.
       const keepState = req.header("X-Autosave") === "1" && row.active;
-      if (!keepState && (row.trigger !== a.trigger || row.conditions_json !== JSON.stringify(a.conditions) || row.actions_json !== JSON.stringify(a.actions))) {
+      // Ticket-Regeln vergleichen den INHALT (Gruppen, Schritte, Tage, „einmal je Ticket“), nicht den
+      // JSON-Text: eine alte, flach gespeicherte Regel gilt nach dem Umwandeln als unverändert.
+      const isTicketRule = AU.isTicketTrigger(a.trigger) && AU.isTicketTrigger(row.trigger);
+      const contentChanged = isTicketRule
+        ? JSON.stringify(AU.flowOf(AU.fromRow(row))) !== JSON.stringify(a.flow)
+        : row.conditions_json !== JSON.stringify(a.conditions) || row.actions_json !== JSON.stringify(a.actions);
+      if (!keepState && (row.trigger !== a.trigger || contentChanged)) {
         db.prepare("DELETE FROM automation_runs WHERE automation_id = ?").run(row.id);
+        // Wartende Schritte der alten Fassung gelten nicht mehr.
+        db.prepare("DELETE FROM automation_delayed WHERE automation_id = ?").run(row.id);
       }
       // RMM-Regeln: mit geändertem Auslöser oder geänderten Bedingungen gilt der alte Gerätezustand
       // nicht mehr — sonst meldete der nächste Lauf „Wieder in Ordnung" und löste das alte Ticket.
