@@ -99,7 +99,7 @@ function rmmNewAgentsCardHtml(pending) {
 }
 
 function rmmWireDashboard(root) {
-  root.querySelector("[data-rmm-refresh]")?.addEventListener("click", () => { rmmClearSummary(); route(); });
+  root.querySelectorAll("[data-rmm-refresh]").forEach((b) => b.addEventListener("click", () => { rmmClearSummary(); route(); }));
   root.querySelectorAll("[data-approve]").forEach((b) => b.addEventListener("click", async () => {
     if (await approveAgents([Number(b.dataset.approve)])) { rmmClearSummary(); route(); }
   }));
@@ -119,9 +119,11 @@ async function renderRmmOverview() {
   }
   const token = dpRouteToken();
   view.innerHTML = loadingHtml("Lädt Dashboard...");
+  // Die Auswertung (fleet-summary) und die Übersicht dürfen ausfallen: dann sagt es die Seite auf Deutsch, und die Karten
+  // Bedenkzeit (der einzige Ort zum Abbrechen) und Neu gemeldet bleiben nutzbar (Review M5).
   const [sum, o, flagState, actions, pending, holds] = await Promise.all([
-    rmmFleetSummary(),
-    api("/api/rmm/overview"),
+    rmmFleetSummary().catch(() => null),
+    api("/api/rmm/overview").catch(() => null),
     api("/api/rmm/flags").catch(() => null),
     api("/api/rmm/actions-summary?days=7").catch(() => null),
     api("/api/rmm/agents/pending").catch(() => null),
@@ -129,17 +131,16 @@ async function renderRmmOverview() {
   ]);
   if (dpRouteMoved(token)) return;
   setHeaderPath("RMM");
-  const extra = { checks: o.checks, groups: o.groups.length, customersWith: rmmCustomersWith(sum) };
+  const extra = sum ? { checks: o ? o.checks : undefined, groups: o ? o.groups.length : undefined, customersWith: rmmCustomersWith(sum) } : {};
   view.innerHTML = `
     <div class="view-header"><div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Dashboard</h1>
       <p>${escapeHtml("Alle Kunden auf einen Blick. Jede Zahl führt zur passenden Geräteliste.")}</p></div></div>
-    <div class="rmm-banners">${notausBannerHtml(flagState)}${intakeBannerHtml(o.intake)}</div>
+    <div class="rmm-banners">${notausBannerHtml(flagState)}${o ? intakeBannerHtml(o.intake) : ""}</div>
     <div class="work-body is-fit">
       <div class="work-cols cols-3">
-        <div class="work-col">${rmmCustomerListCardHtml(sum)}</div>
+        <div class="work-col">${sum ? rmmCustomerListCardHtml(sum) : rmmSummaryFailedHtml("Die Kundenliste")}</div>
         <div class="work-col is-scroll">
-          ${rmmBucketCardHtml(sum, { scope: "global" })}
-          ${rmmProblemCardHtml(sum, { scope: "global", extra })}
+          ${sum ? rmmBucketCardHtml(sum, { scope: "global" }) + rmmProblemCardHtml(sum, { scope: "global", extra }) : rmmSummaryFailedHtml("Betriebszustand und Gerätegesundheit")}
         </div>
         <div class="work-col is-scroll">
           ${rmmActionsCardHtml(actions, { scope: "global" })}
@@ -153,9 +154,10 @@ async function renderRmmOverview() {
 
 // --- Kunden ----------------------------------------------------------------------------------------
 
-function rmmCustomersFilterHtml(key) {
+function rmmCustomersFilterHtml(key, unavailable = false) {
   const label = window.dokuRmmHealth.filterLabel(key);
-  return `<div class="hint-bars"><div class="hint-bar" role="status"><span class="hint-bar-text"><strong>Filter:</strong> ${escapeHtml(label)} — Kunden, bei denen es zutrifft</span>
+  const text = unavailable ? "kann gerade nicht angewendet werden (die Auswertung ist nicht erreichbar) — alle Kunden" : "Kunden, bei denen es zutrifft";
+  return `<div class="hint-bars"><div class="hint-bar${unavailable ? " is-warn" : ""}" role="status"><span class="hint-bar-text"><strong>Filter:</strong> ${escapeHtml(label)} — ${text}</span>
     <a class="btn btn-secondary btn-sm" href="#/rmm/kunden">Filter entfernen</a></div></div>`;
 }
 
@@ -176,7 +178,7 @@ async function renderRmmCustomers(query) {
   const filterKey = query && H.CUSTOMER_FILTERS.includes(query.get("filter")) ? query.get("filter") : "";
   const [o, sum, swRaw, bkRaw, avRaw, comp] = await Promise.all([
     api("/api/rmm/overview"),
-    rmmFleetSummary(),
+    rmmFleetSummary().catch(() => null),
     // Software-Updates, Datensicherung, Virenschutz: dürfen fehlen, dann ohne Spalte.
     api("/api/rmm/swupdates/summary").catch(() => null),
     api("/api/rmm/backups/summary").catch(() => null),
@@ -188,12 +190,13 @@ async function renderRmmCustomers(query) {
   const sw = swRaw || null;
   const bk = bkRaw && bkRaw.jobs ? bkRaw : null;
   const avs = avRaw && avRaw.devices ? avRaw : null;
-  const stateOf = new Map((sum.customers || []).map((c) => [c.id, c]));
+  const stateOf = new Map(((sum && sum.customers) || []).map((c) => [c.id, c]));
   const swOf = new Map(((sw && sw.customers) || []).map((c) => [c.id, c]));
   const bkOf = new Map(((bk && bk.customers) || []).map((c) => [c.id, c]));
   const avOf = new Map(((avs && avs.customers) || []).map((c) => [c.id, c]));
   const compOf = new Map(((comp && comp.items) || []).map((c) => [c.id, c]));
-  const withFilter = (c) => !filterKey || ((stateOf.get(c.id) || { values: {} }).values[filterKey] || 0) > 0;
+  // Ohne Auswertung lässt sich nicht filtern: alle Kunden, dazu der Hinweis.
+  const withFilter = (c) => !filterKey || !sum || ((stateOf.get(c.id) || { values: {} }).values[filterKey] || 0) > 0;
   const customers = o.customers.filter(withFilter);
 
   // Virenschutz: Geräte ohne wirksamen Schutz (✕), sonst veraltete Signaturen (!), sonst „✓ n Geräte".
@@ -247,12 +250,14 @@ async function renderRmmCustomers(query) {
   };
   const csvData = customers.map(csvOf);
 
+  // Mit Filter „Agent ohne Gerät" / „Inventar" führt der Name dorthin, wo es zu tun ist (Kunde › Geräte), nicht erst auf den Überblick.
+  const nameHref = (c) => (filterKey === "ohne-geraet" ? `#/kunden/${c.id}/geraete?filter=ohne-geraet` : filterKey === "inventar" ? `#/kunden/${c.id}/geraete` : `#/kunden/${c.id}`);
   const rowHtml = (c, i) => {
     const st = stateOf.get(c.id);
     const fails = failsText(c);
     return `<tr class="${st ? rmmCustomerStripe(st) : "st-none"}" data-name="${escapeHtml(String(c.name).toLowerCase())}" data-i="${i}">
       <td class="st-cell" data-card="hide"></td>
-      <th scope="row" data-card="title"><a class="row-link cell-name" href="#/kunden/${c.id}" title="${escapeHtml(c.name)}">${rmmIcon("building", 16)}<span class="dt-clip dt-clip-custname">${escapeHtml(c.name)}</span></a></th>
+      <th scope="row" data-card="title"><a class="row-link cell-name" href="${nameHref(c)}" title="${escapeHtml(c.name)}">${rmmIcon("building", 16)}<span class="dt-clip dt-clip-custname">${escapeHtml(c.name)}</span></a></th>
       <td data-label="Agenten" class="num"${comp ? "" : ' data-card="status"'}>${c.agents}</td>
       <td data-label="Offline" class="num">${num(c.offline, `#/kunden/${c.id}/geraete?filter=offline`, "warn")}</td>
       <td data-label="Hinweise" class="num">${num(c.hints, `#/kunden/${c.id}/alarme?schwere=info`, "")}</td>
@@ -281,7 +286,7 @@ async function renderRmmCustomers(query) {
     <div class="view-header"><div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Kunden</h1>
       <p>Alle Kunden mit Agent und ihre Zahlen nebeneinander. Jede Zahl führt in die passende Liste des Kunden.</p></div></div>
     <div class="work-body dt-body">
-      ${filterKey ? rmmCustomersFilterHtml(filterKey) : ""}
+      ${filterKey ? rmmCustomersFilterHtml(filterKey, !sum) : ""}
       <div class="list-toolbar dt-toolbar" role="search">
         <div class="list-toolbar-filters"></div>
         <div class="list-toolbar-search"><input type="search" id="rmm-cust-table-q" placeholder="Kunde suchen" aria-label="Kunden suchen" autocomplete="off"></div>
@@ -290,6 +295,7 @@ async function renderRmmCustomers(query) {
       ${table}
       <div class="dt-foot"><span class="text-sm muted" role="status" id="rmm-cust-foot">${customers.length} ${customers.length === 1 ? "Kunde" : "Kunden"}</span></div>
     </div>`;
+  if (typeof dtFitCheck === "function") dtFitCheck();
   const q = document.getElementById("rmm-cust-table-q");
   const tbody = document.querySelector("#rmm-cust-table tbody");
   q?.addEventListener("input", () => {

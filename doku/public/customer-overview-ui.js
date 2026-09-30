@@ -99,6 +99,13 @@ function coWireDeviceSearch() {
   });
 }
 
+// Kunde ohne Agent: kein Betriebszustand, dafür der Weg zum ersten Agenten (Installationspakete in den RMM-Einstellungen).
+function coNoAgentsCardHtml(customerId) {
+  return `<section class="card"><div class="card-head"><h2>Geräte-Betriebszustand</h2></div>
+    <p class="m-0 muted">Keine Geräte mit Agent. Betriebszustand und Gerätegesundheit erscheinen, sobald der erste Agent installiert ist.</p>
+    <p class="mt-3 mb-0"><a class="btn btn-primary btn-sm" href="#/kunden/${customerId}/rmm?abschnitt=installation">Agent installieren</a></p></section>`;
+}
+
 // --- Geräte nach Typ ---------------------------------------------------------------------------------
 
 function coTypesCardHtml(deviceTypes, topTags) {
@@ -279,7 +286,7 @@ async function renderCustomerDashboard(customerId) {
     api(`/api/customers/${customerId}/devices-overview?limit=500`).catch(() => ({ items: [] })),
     rmm ? api(`/api/customers/${customerId}/agents`).catch(() => null) : null,
     api(`/api/customers/${customerId}/device-file-list`).catch(() => null),
-    rmm ? api(`/api/rmm/fleet?customer=${customerId}&pageSize=500`).catch(() => null) : null,
+    rmm ? api(`/api/rmm/fleet?customer=${customerId}&pageSize=500&flags=1`).catch(() => null) : null,
   ]);
   if (dpRouteMoved(token)) return;
   const { customer, locations, counts, deviceTypes, expiringLicenses, expiring, recent, topTags } = dash;
@@ -299,13 +306,17 @@ async function renderCustomerDashboard(customerId) {
   const changes = coRecentCardHtml(customerId, recent);
   let mid;
   let right;
-  if (sum) {
+  // Ein Kunde ohne Agent hat keinen Betriebszustand: statt einer Mitte voller Nullen das Doku-Layout und der Weg zum ersten Agenten (Review N6).
+  const noAgents = Boolean(sum) && sum.agents.total === 0 && sum.agentDevices === 0;
+  if (sum && !noAgents) {
     mid = rmmBucketCardHtml(sum, { scope: "customer", customerId }) + rmmProblemCardHtml(sum, { scope: "customer", customerId }) + types;
     right = rmmActionsCardHtml(actions, { scope: "customer", customerId }) + docu + locs + lics + changes;
   } else {
-    // Ohne RMM (Recht oder Abruf): nur der Dokumentationsteil, auf drei Spalten verteilt — keine leere Spalte.
-    mid = docu + types;
-    right = locs + lics + changes;
+    // Ohne RMM (Recht) oder ohne Agenten: nur der Dokumentationsteil, auf drei Spalten verteilt — keine leere Spalte.
+    // Fällt die Auswertung aus (rmm, aber keine Antwort), sagt es die Mitte auf Deutsch; Aktionen bleiben, wenn sie geladen sind.
+    const note = !rmm ? "" : noAgents ? coNoAgentsCardHtml(customerId) : rmmSummaryFailedHtml("Betriebszustand und Gerätegesundheit");
+    mid = note + docu + types;
+    right = (rmm && !sum ? rmmActionsCardHtml(actions, { scope: "customer", customerId }) : "") + locs + lics + changes;
   }
   view.innerHTML = `
     <div class="work-body is-fit">
@@ -317,7 +328,7 @@ async function renderCustomerDashboard(customerId) {
     </div>`;
   coWireDeviceSearch();
   coWireBars(view);
-  view.querySelector("[data-rmm-refresh]")?.addEventListener("click", () => { rmmClearSummary(); route(); });
+  view.querySelectorAll("[data-rmm-refresh]").forEach((b) => b.addEventListener("click", () => { rmmClearSummary(); route(); }));
   coMountCompleteness(customerId, token);
   // Der Import-Einstieg: einmal je Standort — der Standort wird dann im Import vorausgewählt, damit die
   // importierten Geräte gleich dort landen statt ohne Zuordnung. Der kundenweite Import steht im Kopf.

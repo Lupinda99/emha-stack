@@ -54,12 +54,13 @@
   }
 
   const isProblem = (r) => ["st-off", "st-crit", "st-warn"].includes(r.health && r.health.st);
-  // Filter der Gerätegesundheit (?filter=<Schlüssel>, Katalog public/rmm-health-map.js): Zustandsstufen und
-  // Merker aus dem Lagebild (r.flags, /api/rmm/fleet?flags=1); Freigabe, Quarantäne und „Agent ohne Gerät"
-  // kommen vom Agenten der Zeile selbst (auch Agenten ohne Gerät haben keine Lagebild-Zeile).
-  const STATE_OF = { gesund: "st-ok", aufmerksamkeit: "st-warn", kritisch: "st-crit", offline: "st-off" };
+  // Filter der Gerätegesundheit (?filter=<Schlüssel>, Katalog public/rmm-health-map.js): alle Zustandsstufen und
+  // Merker kommen aus dem Lagebild (r.flags, /api/rmm/fleet?flags=1) — dieselben, aus denen Betriebszustand und
+  // Kundenliste zählen, damit die Zahl der Zeilenzahl der Liste entspricht (Review M1). Die Anzeige-Ampel der Zeile
+  // (health) stellt „wartet auf Freigabe" vor den Lagebild-Zustand und bewertet Agenten ohne Gerät nach dem Kontakt:
+  // danach darf nicht gefiltert werden. Freigabe, Quarantäne und „Agent ohne Gerät" kommen vom Agenten der Zeile
+  // selbst (auch Agenten ohne Gerät haben keine Lagebild-Zeile).
   function matchesProblem(r, key) {
-    if (STATE_OF[key]) return (r.health && r.health.st) === STATE_OF[key];
     if (key === "freigabe") return Boolean(r.pendingApproval);
     if (key === "quarantaene") return Boolean(r.quarantined);
     if (key === "ohne-geraet") return r.rowKind === "agent";
@@ -145,7 +146,20 @@
     return [head.join(";"), ...rows.map((r) => cols.map((k) => csvCell(cellText(r, k))).join(";"))].join("\r\n");
   }
 
-  const api = { COLUMNS, SEGMENTS, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, matchesProblem, filterProblem, sortRows, cellText, csvCell, toCsv };
+  // Sortierung in der Adresse (Kunde › Geräte): ?sort=ip (aufsteigend) oder ?sort=-ip (absteigend); nur bekannte Schlüssel;
+  // die Vorgabe (Dringlichkeit aufsteigend) steht nicht in der Adresse.
+  function parseSort(value) {
+    const raw = String(value || "");
+    const desc = raw.startsWith("-");
+    const key = desc ? raw.slice(1) : raw;
+    const ok = key === "name" || COLUMNS.some((c) => c.key === key && c.sort);
+    return ok ? { key, dir: desc ? "desc" : "asc" } : { key: "zustand", dir: "asc" };
+  }
+  function sortParam(sort) {
+    if (!sort || (sort.key === "zustand" && sort.dir === "asc")) return "";
+    return `${sort.dir === "desc" ? "-" : ""}${sort.key}`;
+  }
+  const api = { COLUMNS, SEGMENTS, parseSort, sortParam, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, matchesProblem, filterProblem, sortRows, cellText, csvCell, toCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceTable = api;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -325,7 +339,6 @@ async function renderCustomerDeviceTable(customerId, query) {
   ]);
   if (dpRouteMoved(token)) return;
   if (tagRes && tagRes.tags) customerTagsCache = tagRes.tags;
-  const same = dtState && dtState.mode === "customer" && String(dtState.customerId) === String(customerId);
   const fileItems = fileList ? fileList.items || [] : [];
   dtState = {
     mode: "customer", customerId: String(customerId), customer,
@@ -336,10 +349,12 @@ async function renderCustomerDeviceTable(customerId, query) {
     racks: fileItems.filter((i) => i.source === "rack").map((i) => ({ id: Number(String(i.key).slice(1)), name: i.name, kind: i.kind, location: i.location, rackName: i.rackName || "" })),
     reenrollments: reenrollRes.items || [], uploads: uploadsRes ? uploadsRes.items || [] : [],
     tagVocab: ((tagRes && tagRes.tags) || []).map((t) => t.name),
-    filter: qFromHash || (same ? dtState.filter : ""), serverFiltered: Boolean(qFromHash),
+    // Alles, was die Tabelle filtert oder ordnet, steht in der Adresse (Live-Check B2): ein Link mit anderen
+    // Parametern zeigt nie einen Rest der vorigen Suche.
+    filter: qFromHash, serverFiltered: Boolean(qFromHash),
     segment: agentsRes ? segment : "", problem,
-    type: same ? dtState.type : "", tag: same ? dtState.tag : "", location: standort,
-    sort: same ? dtState.sort : { key: "zustand", dir: "asc" },
+    type: (q0.get("typ") || "").trim(), tag: (q0.get("tag") || "").trim(), location: standort,
+    sort: T.parseSort(q0.get("sort")),
     selected: new Map(), prefs, columns: T.normalizeColumns(prefs, "customer"),
     extras: null,
   };
@@ -556,6 +571,10 @@ function dtSyncHash() {
   if (s.problem || s.segment) p.set("filter", s.problem || s.segment);
   if (s.filter.trim()) p.set("q", s.filter.trim());
   if (s.location) p.set("standort", s.location);
+  if (s.type) p.set("typ", s.type);
+  if (s.tag) p.set("tag", s.tag);
+  const sort = window.dokuDeviceTable.sortParam(s.sort);
+  if (sort) p.set("sort", sort);
   const qs = p.toString();
   history.replaceState(null, "", `#/kunden/${s.customerId}/geraete${qs ? `?${qs}` : ""}`);
 }
@@ -581,8 +600,8 @@ function dtWireToolbar() {
     dtSyncHash();
     dtRenderTable();
   });
-  document.getElementById("dt-type")?.addEventListener("change", (e) => { s.type = e.target.value; dtRenderTable(); });
-  document.getElementById("dt-tag")?.addEventListener("change", (e) => { s.tag = e.target.value; dtRenderTable(); });
+  document.getElementById("dt-type")?.addEventListener("change", (e) => { s.type = e.target.value; dtSyncHash(); dtRenderTable(); });
+  document.getElementById("dt-tag")?.addEventListener("change", (e) => { s.tag = e.target.value; dtSyncHash(); dtRenderTable(); });
   document.getElementById("dt-location")?.addEventListener("change", (e) => { s.location = e.target.value; dtSyncHash(); dtRenderTable(); });
   // Suche: solange alles geladen ist, filtert der Browser. Liegt auf dem Server mehr, fragt die Suche
   // dort — sonst fände sie nur, was zufällig auf der ersten Seite steht.
@@ -764,6 +783,9 @@ function dtUpdateBulk() {
   const withAgent = sel.filter((r) => r.agentId != null).length;
   const docu = sel.filter((r) => r.deviceId != null).length;
   bar.hidden = n === 0;
+  // Die Auswahlleiste klebt oben (styles.css .dt-body); der Tabellenkopf klebt unmittelbar darunter (keine Lücke, durch die Zeilen scheinen) — --dt-bulk-h sagt, wie hoch sie ist.
+  const main = document.getElementById("dt-main");
+  if (main) main.style.setProperty("--dt-bulk-h", n === 0 ? "0px" : `${bar.offsetHeight}px`);
   const extra = [withAgent !== n ? `${withAgent} mit Agent` : "", docu !== n ? `${docu} dokumentiert` : ""].filter(Boolean).join(", ");
   document.getElementById("dt-bulk-count").textContent = `${n} ${n === 1 ? "Gerät" : "Geräte"} ausgewählt${extra ? ` (${extra})` : ""}`;
   const all = document.getElementById("dt-all");
@@ -977,8 +999,26 @@ function dtRenderTable() {
   }
   dtRenderFoot(rows);
   dtUpdateBulk();
+  dtFitCheck();
   // Überwachung/Tickets je Zeile: EIN Sammelaufruf je App — nur, wenn die Spalte gewählt ist.
   if (!s.extras && !s.extrasLoading && s.columns.some((k) => k === "ueberwachung" || k === "tickets")) dtLoadExtras();
+}
+
+// Tabellenkopf und Auswahlleiste bleiben beim Scrollen der Seite sichtbar (Live-Check B7). Dafür darf die Tabelle keinen
+// eigenen Bildlaufbereich bilden (overflow-x: clip, styles.css) — wird sie breiter als die Seite (viele Spalten gewählt),
+// fällt sie auf waagerechtes Scrollen zurück (.is-scrolling), damit keine Spalte unerreichbar wird.
+function dtFitCheck() {
+  for (const wrap of document.querySelectorAll(".dt-wrap")) {
+    const table = wrap.querySelector("table");
+    if (!table) continue;
+    wrap.classList.remove("is-scrolling");
+    if (table.getBoundingClientRect().width > wrap.clientWidth + 1) wrap.classList.add("is-scrolling");
+  }
+}
+if (typeof window !== "undefined" && !window.__dtFitBound) {
+  window.__dtFitBound = true;
+  let fitTimer = null;
+  window.addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(dtFitCheck, 120); });
 }
 
 function dtSortBy(key) {
@@ -990,6 +1030,7 @@ function dtSortBy(key) {
     return;
   }
   s.sort = s.sort.key === key ? { key, dir: s.sort.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" };
+  dtSyncHash();
   dtRenderTable();
   document.querySelector(`#dt-table [data-dt-sort="${key}"]`)?.focus();
 }
@@ -1081,10 +1122,12 @@ async function renderGlobalDeviceTable(query) {
   view.innerHTML = loadingHtml("Lädt Geräte...");
   setShellCustomer(null);
   const T = window.dokuDeviceTable;
-  const activeOnly = dtState && dtState.mode === "global" ? dtState.activeOnly : false;
   const filters = allDevicesFiltersFromQuery(query);
+  const activeOnly = (query && query.get("aktive")) === "1";
   const token = dpRouteToken();
-  const [data, prefs] = await Promise.all([api(allDevicesApiUrl(filters, activeOnly)), dtLoadPrefs()]);
+  const [first, prefs] = await Promise.all([api(allDevicesApiUrl(filters, activeOnly)), dtLoadPrefs()]);
+  if (dpRouteMoved(token)) return;
+  const data = await dtClampPage(filters, first, activeOnly);
   if (dpRouteMoved(token)) return;
   dtState = {
     mode: "global", activeOnly, server: { filters, data }, items: data.items,
@@ -1174,16 +1217,16 @@ let dtGlobalRequest = 0;
 async function dtReloadGlobal() {
   const s = dtState;
   const f = s.server.filters;
-  history.replaceState(null, "", allDevicesHash(f));
   const mine = ++dtGlobalRequest;
   let data;
   try {
-    data = await api(allDevicesApiUrl(f, s.activeOnly));
+    data = await dtClampPage(f, await api(allDevicesApiUrl(f, s.activeOnly)), s.activeOnly);
   } catch (err) {
     stackDialog.error(err.message || "Geräte konnten nicht geladen werden.");
     return;
   }
   if (mine !== dtGlobalRequest || dtState !== s) return;   // überholt
+  history.replaceState(null, "", allDevicesHash(f, s.activeOnly));
   s.server.data = data;
   s.items = data.items;
   // Neue Seite: Extras neu laden — ein noch laufender Abruf der alten Seite zählt nicht mehr.
@@ -1193,6 +1236,17 @@ async function dtReloadGlobal() {
   s.selected.clear();
   dtRenderStates();
   dtRenderTable();
+}
+
+// Eine Seite hinter dem Ende (Lesezeichen, kleinerer Bestand): auf die letzte Seite springen statt „101–72 von 72" und
+// leerem Zustand (Live-Check B13). Setzt filters.page und liefert die Antwort der letzten Seite.
+async function dtClampPage(filters, data, activeOnly) {
+  const pages = Math.max(1, Math.ceil((data.total || 0) / (data.pageSize || 1)));
+  if (data.total > 0 && filters.page > pages) {
+    filters.page = pages;
+    return api(allDevicesApiUrl(filters, activeOnly));
+  }
+  return data;
 }
 
 function dtRenderPager() {

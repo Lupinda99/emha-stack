@@ -51,7 +51,7 @@
     { key: "checks", group: "stock", kind: "config", scope: "global", label: "Checks aktiv" },
     { key: "gruppen", group: "stock", kind: "config", scope: "global", label: "Gerätegruppen" },
     { key: "agenten", group: "stock", kind: "device", label: "Agenten gesamt", filter: "agent" },
-    { key: "online", group: "stock", kind: "device", label: "Agenten online" },
+    { key: "online", group: "stock", kind: "device", label: "Geräte online" },
   ];
 
   // Zustandsstufen der Betriebszustands-Leiste (Geräte mit Agent). ?filter=<key> in beiden Tabellen; die
@@ -107,7 +107,8 @@
         // Freigabe und Quarantäne entscheidet man in der Agentenliste des RMM; beim Kunden steht sie in der Tabelle.
         return scope === "customer" ? list(`filter=${key}`) : "#/rmm/agenten";
       case "customers":
-        if (scope === "customer") return key === "ohne-geraet" ? list("filter=ohne-geraet") : (base || "#/rmm");
+        // Inventar prüft man in Kunde › Geräte (Hinweisleiste über der Tabelle), Agenten ohne Gerät stehen dort als Zeilen.
+        if (scope === "customer") return list(key === "ohne-geraet" ? "filter=ohne-geraet" : "");
         return ctx.customerCount === 1 && ctx.firstCustomerId
           ? (key === "ohne-geraet" ? `#/kunden/${ctx.firstCustomerId}/geraete?filter=ohne-geraet` : `#/kunden/${ctx.firstCustomerId}/geraete`)
           : `#/rmm/kunden?filter=${key}`;

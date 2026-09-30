@@ -26,7 +26,9 @@ function productView(p, row, s, now) {
 }
 
 // Geräte (Agenten) mit Urteil. Gemeinsam für Kunde, Gerät und Lagebild.
-async function loadAgents(db, agents, { now = new Date() } = {}) {
+// effectiveOf(agent) → wirksame Richtlinie; ohne Angabe je Agent aus der Datenbank (policyStore). Der Lagebild-Aufbau
+// (lib/rmm-health.js) reicht eine Auflösung im Speicher, damit nicht je Agent eine Abfrage läuft.
+async function loadAgents(db, agents, { now = new Date(), effectiveOf = null } = {}) {
   if (!agents.length) return [];
   const ids = agents.map((a) => a.id);
   const rows = new Map((await db.query(`SELECT * FROM rmm_av_agents WHERE agent_id = ANY($1::int[])`, [ids])).rows.map((r) => [r.agent_id, r]));
@@ -41,7 +43,7 @@ async function loadAgents(db, agents, { now = new Date() } = {}) {
     [engine.ALERT_KIND, ids.flatMap((id) => [engine.agentExternalId(id), engine.threatExternalId(id)])])).rows.map((r) => r.ticket_external_id));
   const out = [];
   for (const a of agents) {
-    const eff = await policyStore.effectiveForAgent(db, a);
+    const eff = effectiveOf ? await effectiveOf(a) : await policyStore.effectiveForAgent(db, a);
     const s = av.settingsFrom(eff.values);
     const row = rows.get(a.id) || null;
     const v = row ? av.evaluate(row, { values: eff.values, now })

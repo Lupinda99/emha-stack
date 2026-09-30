@@ -25,15 +25,24 @@ function rmmIcon(name, size = 18) {
 
 // --- Zahlen (eine Anfrage je Seite, 20 s im Browser, 30 s auf dem Server) -----------------------------
 let rmmSummaryCache = null;   // { at, promise, customer }
+let rmmSummaryFresh = false;  // die nächste Anfrage geht mit ?frisch=1 (Zwischenspeicher des Servers umgehen)
 function rmmFleetSummary(customerId = null, force = false) {
   const key = customerId ? String(customerId) : "";
-  if (!force && rmmSummaryCache && rmmSummaryCache.customer === key && Date.now() - rmmSummaryCache.at < 20000) return rmmSummaryCache.promise;
-  const promise = api(`/api/rmm/fleet-summary${key ? `?customer=${encodeURIComponent(key)}` : ""}`);
+  if (!force && !rmmSummaryFresh && rmmSummaryCache && rmmSummaryCache.customer === key && Date.now() - rmmSummaryCache.at < 20000) return rmmSummaryCache.promise;
+  const query = [key ? `customer=${encodeURIComponent(key)}` : "", rmmSummaryFresh ? "frisch=1" : ""].filter(Boolean).join("&");
+  rmmSummaryFresh = false;
+  const promise = api(`/api/rmm/fleet-summary${query ? `?${query}` : ""}`);
   rmmSummaryCache = { at: Date.now(), promise, customer: key };
   promise.catch(() => { if (rmmSummaryCache && rmmSummaryCache.promise === promise) rmmSummaryCache = null; });
   return promise;
 }
-function rmmClearSummary() { rmmSummaryCache = null; }
+// Nach einer Aktion oder „Neu laden": Speicher im Browser leeren und die nächste Anfrage frisch stellen (Server: höchstens alle 5 s neu).
+function rmmClearSummary() { rmmSummaryCache = null; rmmSummaryFresh = true; rmmTabCountsCache = null; }
+// Karte statt Zahlen, wenn die Auswertung ausfällt — die übrigen Karten (Bedenkzeit, Neu gemeldet) bleiben nutzbar.
+function rmmSummaryFailedHtml(what) {
+  return `<section class="card"><div class="callout callout-danger" role="alert"><p class="m-0"><span aria-hidden="true">✕</span> ${escapeHtml(what)} konnte nicht geladen werden. Die Auswertung ist gerade nicht erreichbar.</p>
+    <p class="mt-2 mb-0 mx-0"><button type="button" class="btn btn-ghost btn-sm" data-rmm-refresh>Erneut versuchen</button></p></div></section>`;
+}
 // Uhrzeit „14:22" für „Aktualisiert …".
 function rmmClock(iso) {
   return new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -53,10 +62,15 @@ const RMM_DASH_DEFAULT_INTRO = "Alle Kunden auf einen Blick. Jede Zahl führt zu
 // Schlüssel, unter denen die Seiten withRmmTabs rufen (Überblick heißt „lagebild", Software „programme").
 const rmmTabKey = (active) => ({ ueberblick: "lagebild", software: "programme" }[active] || active);
 
-// Zahlen an den Reitern: Kunden mit Agent, Geräte gesamt, offene Alarme (dieselbe Zahl wie in der Seitenleiste).
-function rmmTabCounts(sum) {
-  if (!sum) return {};
-  return { customers: sum.customers ? sum.customers.length : null, devices: sum.devices, alerts: sum.alerts ? sum.alerts.total : null };
+// Zahlen an den Reitern: Kunden mit Agent, Geräte, offene Alarme — je die Länge der Liste dahinter (eigene leichte Abfrage
+// /api/rmm/tab-counts, 20 s im Browser; Review N2). Fehlt sie, stehen die Reiter ohne Zahl.
+let rmmTabCountsCache = null;   // { at, promise }
+function rmmTabCountsFetch() {
+  if (rmmTabCountsCache && Date.now() - rmmTabCountsCache.at < 20000) return rmmTabCountsCache.promise;
+  const promise = api("/api/rmm/tab-counts");
+  rmmTabCountsCache = { at: Date.now(), promise };
+  promise.catch(() => { if (rmmTabCountsCache && rmmTabCountsCache.promise === promise) rmmTabCountsCache = null; });
+  return promise;
 }
 function rmmTabsHtml(active, counts = {}) {
   const key = rmmTabKey(active);
@@ -69,8 +83,8 @@ function rmmTabsHtml(active, counts = {}) {
   }).join("")}</nav>`;
 }
 // Zähler nachtragen, sobald die Zahlen da sind (ohne den Kopf neu zu bauen).
-function rmmApplyTabCounts(sum) {
-  const counts = rmmTabCounts(sum);
+function rmmApplyTabCounts(counts) {
+  if (!counts) return;
   for (const t of RMM_DASH_TABS) {
     if (!t.count) continue;
     const a = view.querySelector(`.rmm-tabs [data-rmm-tab="${t.key}"]`);
@@ -132,14 +146,13 @@ function ensureRmmTabs() {
     if (p && known) intro = p.innerHTML;
     else if (!known) subTitle = `<div class="mb-3" data-embedded-title><h2 class="mt-0 mb-1">${escapeHtml(title)}</h2>${p ? `<p class="m-0 muted">${p.innerHTML}</p>` : ""}</div>`;
   }
-  const cached = rmmSummaryCache && rmmSummaryCache.customer === "" ? rmmSummaryCache.promise : null;
   const html = rmmDashHeadHtml(tab, { intro }) + rmmTabsHtml(rmmTabsActive, {}) + subTitle;
   if (existing) existing.outerHTML = html;
   else view.insertAdjacentHTML("afterbegin", html);
   const head = view.querySelector(":scope > .view-header.rmm-head");
   if (head && rescued.length) head.querySelector(".page-actions").prepend(...rescued);
-  // Zähler an den Reitern: aus der Antwort, die die Seite ohnehin holt (oder ein Abruf, den der Server 30 s hält).
-  if (can("rmm.view")) (cached || rmmFleetSummary()).then(rmmApplyTabCounts).catch(() => {});
+  // Zähler an den Reitern: eine leichte Abfrage, unabhängig von der schweren Auswertung der Karten.
+  rmmTabCountsFetch().then(rmmApplyTabCounts).catch(() => {});
 }
 
 // Konfigurationsseiten: aus „RMM" wird „RMM / Konfiguration" (die Seite selbst nennt ihren Titel darunter).

@@ -22,7 +22,8 @@ function productsView(products) {
 }
 
 // Jobs mit Ampel für eine Menge Agenten. Gemeinsam für Kunde, Gerät, Lagebild und Monatsbericht.
-async function loadJobs(db, agents, { now = new Date(), withStrip = true } = {}) {
+// effectiveOf(agent) → wirksame Richtlinie; ohne Angabe je Agent aus der Datenbank (policyStore), s. av-routes.loadAgents.
+async function loadJobs(db, agents, { now = new Date(), withStrip = true, effectiveOf = null } = {}) {
   if (!agents.length) return { jobs: [], agentViews: [] };
   const ids = agents.map((a) => a.id);
   const states = new Map((await db.query(`SELECT * FROM rmm_backup_agents WHERE agent_id = ANY($1::int[])`, [ids])).rows.map((r) => [r.agent_id, r]));
@@ -51,7 +52,7 @@ async function loadJobs(db, agents, { now = new Date(), withStrip = true } = {})
     `SELECT ticket_external_id FROM rmm_alerts WHERE kind = $1 AND ticket_external_id = ANY($2::text[]) AND status IN ('open', 'acknowledged', 'suppressed')`,
     [engine.ALERT_KIND, rows.map((r) => engine.externalId(r.id))])).rows.map((r) => r.ticket_external_id)) : new Set();
   const effOf = new Map();
-  for (const a of agents) effOf.set(a.id, await policyStore.effectiveForAgent(db, a));
+  for (const a of agents) effOf.set(a.id, effectiveOf ? await effectiveOf(a) : await policyStore.effectiveForAgent(db, a));
   const byId = new Map(agents.map((a) => [a.id, a]));
 
   const jobs = rows.map((j) => {
