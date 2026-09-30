@@ -25,6 +25,8 @@ function counts(db) {
 // Die Migration legt den Sammelkunden „Unzugeordnet" an (Ziel für E-Mails ohne Zuordnung). Er
 // zählt in customers mit, gehört aber nicht zum Seed — deshalb die Grundzahl als Bezug.
 const BASE_CUSTOMERS = counts(getDb()).customers;
+// Projekte light (Welle 4): zwei zusätzliche Demo-Tickets des Projekts „Serverumzug“ (nach den zwölf Standard-Tickets).
+const PROJECT_TICKETS = 2;
 
 test("--dry-run schreibt nichts", () => {
   const db = getDb();
@@ -44,7 +46,7 @@ test("Seed ist idempotent: zweiter Lauf legt nichts doppelt an", () => {
   assert.equal(first.ticketsCreated, 12);
   const after1 = counts(db);
   assert.equal(after1.customers, BASE_CUSTOMERS + 3);
-  assert.equal(after1.tickets, 12);
+  assert.equal(after1.tickets, 12 + PROJECT_TICKETS);
   assert.ok(after1.comments >= 8);
   assert.ok(after1.time >= 8);
   assert.ok(after1.events >= 10);
@@ -86,7 +88,7 @@ test("Seed enthält ein SLA-verletztes Ticket, alle drei Vertragsarten und ein a
   assert.equal(withForm, 1);
   const numbers = db.prepare("SELECT number FROM tickets ORDER BY number").all().map((r) => r.number);
   assert.equal(numbers[0], 1001);
-  assert.equal(numbers[numbers.length - 1], 1012);
+  assert.equal(numbers[numbers.length - 1], 1012 + PROJECT_TICKETS);
 });
 
 test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweiten Lauf nichts doppelt", () => {
@@ -112,8 +114,8 @@ test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweit
   assert.equal(JSON.parse(plan.checklist_json).length, 4);
   // Jedes Ticket hat einen eigenen Statuslink, keiner doppelt.
   const tokens = db.prepare("SELECT public_token FROM tickets").all().map((r) => r.public_token);
-  assert.equal(tokens.filter(Boolean).length, 12);
-  assert.equal(new Set(tokens).size, 12);
+  assert.equal(tokens.filter(Boolean).length, 12 + PROJECT_TICKETS);
+  assert.equal(new Set(tokens).size, 12 + PROJECT_TICKETS);
   const again = run();
   assert.equal(again.recurringCreated, 0);
   assert.equal(again.recurringExisting, 2);
@@ -200,7 +202,7 @@ test("Seed legt Material und Termine an den Musterbau-Demo-Tickets an, nur dort,
 
   const appts = db.prepare("SELECT status, COUNT(*) AS n FROM ticket_appointments GROUP BY status").all();
   const byStatus = Object.fromEntries(appts.map((r) => [r.status, r.n]));
-  assert.equal(byStatus.geplant, 9);
+  assert.equal(byStatus.geplant, 9 + 1, "+ 1 Termin des Demo-Projekts Serverumzug");
   assert.equal(byStatus.erledigt, 2);
   // Disposition: die Wochentermine der Demo-Techniker liegen in der AKTUELLEN Woche (Mo 00:00 bis So 24:00)
   const { zonedDayStart, addDays } = require("../lib/appointments");
@@ -311,4 +313,38 @@ test("Demo-Tickets und -Anrufe bekommen die Ansprechpartner-Verknüpfung (idempo
   db.prepare("UPDATE tickets SET contact_central_id = 'k-hand' WHERE customer_id = ? AND id = (SELECT MIN(id) FROM tickets WHERE customer_id = ?)").run(cust.id, cust.id);
   run({ contacts });
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE contact_central_id = 'k-hand'").get().n, 1);
+});
+
+test("Seed legt das Demo-Projekt „Serverumzug“ an: 4 Aufgaben, 2 Tickets mit Zeiten, 60 % vom Budget — idempotent", () => {
+  const db = getDb();
+  const PROJECTS = require("../lib/projects");
+  const project = db.prepare("SELECT * FROM projects WHERE name = 'Serverumzug'").get();
+  assert.ok(project, "Projekt fehlt");
+  assert.equal(project.demo, 1);
+  assert.equal(project.status, "aktiv");
+  assert.equal(db.prepare("SELECT name FROM customers WHERE id = ?").get(project.customer_id).name, "Musterbau GmbH");
+  const tasks = db.prepare("SELECT * FROM project_tasks WHERE project_id = ? ORDER BY sort_order").all(project.id);
+  assert.equal(tasks.length, 4);
+  assert.equal(tasks.filter((t) => t.done).length, 2);
+  const tickets = db.prepare("SELECT * FROM tickets WHERE project_id = ?").all(project.id);
+  assert.equal(tickets.length, 2);
+  assert.ok(tickets.every((t) => t.description.includes("Demo-Ticket: Beschreibung des gemeldeten Problems")), "Demo-Marke gesetzt");
+  const usage = PROJECTS.usageFor(db, [project.id]).get(project.id);
+  assert.equal(usage.minutes, 1440);
+  const progress = PROJECTS.progress({ budgetMinutes: project.budget_minutes, usedMinutes: usage.minutes });
+  assert.equal(progress.percent, 60);
+  assert.equal(progress.state, "ok");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id WHERE t.project_id = ?").get(project.id).n, 1);
+  // Kein SLA-verletztes Projekt-Ticket (Demo bleibt ruhig).
+  assert.ok(!tickets.some((t) => !["geloest", "geschlossen"].includes(t.status) && ticketSla(t).worst === "verletzt"));
+
+  const again = run();
+  assert.equal(again.projectsCreated, 0);
+  assert.equal(again.projectTicketsCreated, 0);
+  assert.equal(again.ticketsCreated, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM projects").get().n, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM project_tasks").get().n, 4);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id WHERE t.project_id = ?").get(project.id).n, 1);
+  // Die Demo-Zeiten liegen nicht im Demo-Abrechnungslauf (angelegt nach dem Lauf, bleiben offen).
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM time_entries e JOIN tickets t ON t.id = e.ticket_id WHERE t.project_id = ? AND e.billing_run_id IS NOT NULL").get(project.id).n, 0);
 });

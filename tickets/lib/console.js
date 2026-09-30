@@ -18,6 +18,7 @@ const { ticketSla } = require("./sla");
 const settings = require("./settings");
 const { activeCustomerSql } = require("./visibility");
 const { contractUsage, todayIso } = require("./contracts");
+const PROJECTS = require("./projects");
 
 const MODULE = "tickets";
 const HOUR = 60 * 60 * 1000;
@@ -307,6 +308,8 @@ function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIs
   items.push({ kind: "count", label: "Offene Tickets", value: openTotal, url: listUrl });
   items.push({ kind: "count", label: "Tickets gesamt", value: totalTickets, url: listUrl });
   items.push({ kind: "count", label: "Aktive Verträge", value: contracts.length, url: contractsUrl });
+  // Projekte light (Welle 4): laufende Projekte und die zwei mit dem höchsten Budgetverbrauch.
+  items.push(...PROJECTS.summaryItems(db, customer, { url: absUrl(baseUrl, "/#/projekte", centralId) }));
 
   const open = db
     .prepare(

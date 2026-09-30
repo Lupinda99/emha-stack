@@ -343,7 +343,17 @@ function validateTicketPatch(body) {
       return { error: "Ungültiger Ansprechpartner" };
     }
   }
-  if (Object.keys(out).length === 0) return { error: "Nichts zu ändern (status, priority, assignee, teamId, portalMode oder contactCentralId angeben)" };
+  // Projekt (Migration 43): null/"" löst die Zuordnung, sonst eine positive Id. Ob es das Projekt
+  // gibt und zum selben Kunden gehört, prüft der Server (lib/projects.js checkAssignment).
+  if (b.projectId !== undefined) {
+    if (b.projectId === null || b.projectId === "") out.projectId = null;
+    else {
+      const id = posInt(b.projectId);
+      if (id == null) return { error: "Ungültiges Projekt" };
+      out.projectId = id;
+    }
+  }
+  if (Object.keys(out).length === 0) return { error: "Nichts zu ändern (status, priority, assignee, teamId, portalMode, contactCentralId oder projectId angeben)" };
   return { value: out };
 }
 

@@ -76,7 +76,7 @@ const TEMPLATES = [
     description: "Abrechnung, Preise, Verträge und Kundenstamm; keine Passwörter, Dokumentation nur lesen.",
     permissions: [
       "tickets.alle-sehen", "tickets.offene-pool-sehen", "tickets.kommentieren",
-      "zeiten.fremde-bearbeiten", "abrechnung.sehen", "abrechnung.export", "preise.sehen",
+      "zeiten.fremde-bearbeiten", "projekte.sehen", "abrechnung.sehen", "abrechnung.export", "preise.sehen",
       "vertraege.verwalten", "vertraege.loeschen", "kunden.verwalten",
       "rmm.view",
       "customers.anlegen", "customers.bearbeiten", "customers.kontakte", "customers.import", "customers.abrechnung", "customers.export",
@@ -89,7 +89,7 @@ const TEMPLATES = [
     description: "Eigene und nicht zugewiesene Tickets, Zeiten und Material erfassen; Wissen lesen und ergänzen, Runbooks abarbeiten; keine Passwörter, keine Abrechnung, nichts löschen oder freigeben.",
     permissions: [
       "tickets.offene-pool-sehen", "tickets.anlegen", "tickets.bearbeiten", "tickets.kommentieren", "tickets.planen",
-      "zeiten.erfassen", "material.erfassen", "doku.write", "rmm.view",
+      "zeiten.erfassen", "material.erfassen", "projekte.sehen", "doku.write", "rmm.view",
       "know.lesen", "know.schreiben", "runbooks.ausfuehren", "lookup.watchlist",
       "share.anlegen", "share.alle-sehen", "pass.anlegen",
     ],
@@ -97,7 +97,7 @@ const TEMPLATES = [
   {
     name: "Nur lesen",
     description: "Sieht Tickets, Dokumentation (ohne Passwörter) und Wissen, ändert nichts.",
-    permissions: ["tickets.alle-sehen", "tickets.offene-pool-sehen", "rmm.view", "know.lesen", "share.alle-sehen"],
+    permissions: ["tickets.alle-sehen", "tickets.offene-pool-sehen", "projekte.sehen", "rmm.view", "know.lesen", "share.alle-sehen"],
   },
 ];
 

@@ -67,6 +67,13 @@ const CATALOG = [
         ],
       },
       {
+        label: "Projekte",
+        perms: [
+          { key: "projekte.sehen", label: "Projekte, Fortschritt und Aufgaben sehen", hint: "Betragsbudgets zusätzlich nur mit „Stundensätze und Materialpreise sehen“", standard: true, read: true },
+          { key: "projekte.bearbeiten", label: "Projekte anlegen und ändern, Tickets zuordnen", standard: true },
+        ],
+      },
+      {
         label: "Abrechnung",
         perms: [
           { key: "abrechnung.sehen", label: "Leistungsnachweis, Monatsberichte und Auswertungen sehen", standard: true },

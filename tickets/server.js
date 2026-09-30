@@ -80,6 +80,7 @@ const APPT = require("./lib/appointments");
 const DISPATCH = require("./lib/dispatch");
 const PROT = require("./lib/protocols");
 const PERMISSIONS = require("./lib/permissions");
+const PROJECTS = require("./lib/projects");
 const { createProfileClient, renderSignature } = require("./lib/profile-client");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
@@ -1213,6 +1214,7 @@ function createApp(options = {}) {
       slaPausedAt: row.sla_paused_at || null,
       slaPausedMs: row.sla_paused_ms || 0,
       deviceRef: parseJsonObject(row.device_ref_json),
+      projectId: row.project_id || null,
       createdBy: row.created_by,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -3917,6 +3919,13 @@ function createApp(options = {}) {
     // Einsatzprotokolle (Karte „Protokolle" unter „Materialien"), ohne Unterschriftsbild.
     t.protocols = PROT.forTicket(db, row.id, names);
     t.aiSuggestion = aiSuggestionView(row, req);
+    // Projekt (Migration 43): Name und Auswahl nur mit „Projekte sehen“; die Auswahl zeigt die
+    // nicht abgeschlossenen Projekte desselben Kunden (plus das aktuelle, auch wenn abgeschlossen).
+    if (!req.perms || req.perms.has("projekte.sehen")) {
+      const cur = row.project_id ? db.prepare("SELECT id, name, status FROM projects WHERE id = ?").get(row.project_id) : null;
+      t.project = cur ? { id: cur.id, name: cur.name, status: cur.status } : null;
+      t.projectChoices = db.prepare("SELECT id, name, status FROM projects WHERE customer_id = ? AND (status <> 'abgeschlossen' OR id = ?) ORDER BY name COLLATE NOCASE").all(row.customer_id, row.project_id || 0);
+    }
     t.events = db.prepare("SELECT id, actor, kind, payload, created_at AS createdAt FROM ticket_events WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
       .map((e) => {
         let payload = {};
@@ -3980,6 +3989,11 @@ function createApp(options = {}) {
       // auch dann nur die noch nicht abgerechneten.
       const out = entryMoveOutcome(row.id, { customerId: val.customerId, contractId, customerChanged: val.customerId !== row.customer_id, contractChanged, move: moveEntries });
       addTicketChangedEvent(row, { ...val, contractId }, { actor: actor, now, moved: out });
+      // Ein Projekt gehört einem Kunden: wechselt das Ticket den Kunden, fällt die Zuordnung weg.
+      if (row.project_id && val.customerId !== row.customer_id) {
+        db.prepare("UPDATE tickets SET project_id = NULL WHERE id = ?").run(row.id);
+        addEvent(row.id, actor, "project", { from: (db.prepare("SELECT name FROM projects WHERE id = ?").get(row.project_id) || {}).name || null, to: null, customerChanged: true }, now);
+      }
       return out;
     })();
   }
@@ -4137,6 +4151,16 @@ function createApp(options = {}) {
       if (!match) return res.status(400).json({ error: "Dieser Ansprechpartner gehört nicht zu diesem Kunden" });
       contactEventName = match.name;
     }
+    // Projekt-Zuordnung: eigener, ablehnender Schritt vor dem Schreiben (Migration 43). Das Recht
+    // „Projekte bearbeiten“ kommt zu „Tickets bearbeiten“ dazu.
+    let projectChange = null;
+    if (p.projectId !== undefined && p.projectId !== (row.project_id || null)) {
+      if (req.perms && !req.perms.has("projekte.bearbeiten")) return PERMISSIONS.deny(res, "projekte.bearbeiten");
+      const check = PROJECTS.checkAssignment(db, row, p.projectId);
+      if (check.error) return res.status(400).json({ error: check.error });
+      const fromName = row.project_id ? (db.prepare("SELECT name FROM projects WHERE id = ?").get(row.project_id) || {}).name || null : null;
+      projectChange = { id: p.projectId, from: fromName, to: check.project ? check.project.name : null };
+    }
     const u = authUser(req);
     const now = Date.now();
     let resolvedNow = false;
@@ -4197,6 +4221,10 @@ function createApp(options = {}) {
       if (p.contactCentralId !== undefined && p.contactCentralId !== row.contact_central_id) {
         db.prepare("UPDATE tickets SET contact_central_id = ?, updated_at = ? WHERE id = ?").run(p.contactCentralId, now, row.id);
         addEvent(row.id, u.username, "contact", { to: p.contactCentralId, name: contactEventName || null }, now);
+      }
+      if (projectChange) {
+        db.prepare("UPDATE tickets SET project_id = ?, updated_at = ? WHERE id = ?").run(projectChange.id, now, row.id);
+        addEvent(row.id, u.username, "project", { from: projectChange.from, to: projectChange.to }, now);
       }
     })();
     if (sendAppointmentNotices) sendAppointmentNotices(); // erst nach dem Commit
@@ -4418,7 +4446,8 @@ function createApp(options = {}) {
           const cur = q.ticket.get(row.id) || row;
           const pausedMs = (cur.sla_paused_ms || 0) + (cur.sla_paused_at ? endSlaPause(cur, u.username, now, "Kundenwechsel") : 0);
           const due = keepBreaches(cur, computeDueDates({ ...slaBaseOf(cur, pausedMs), priority: cur.priority, contract: null, defaults: slaDefaults() }), now);
-          db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?")
+          // project_id fällt mit: ein Projekt gehört dem alten Kunden (Projekte light, Migration 43).
+          db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, project_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, sla_calendar = ?, updated_at = ? WHERE id = ?")
             .run(changes.customerId, due.slaResponseDueAt, due.slaResolveDueAt, due.slaCalendar, now, row.id);
           const out = entryMoveOutcome(row.id, { customerId: changes.customerId, contractId: null, customerChanged: true, contractChanged: true, move: !!changes.moveEntries });
           addEvent(row.id, u.username, "customer", {
@@ -5201,6 +5230,8 @@ function createApp(options = {}) {
 
   // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
   apptApi = APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl });
+  // Projekte light (lib/projects.js, Migration 43): Liste, Projektseite, Aufgaben, Zuordnungshilfe.
+  PROJECTS.registerProjectRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel, visibilityCondition: PERMISSIONS.visibilityCondition });
   // Dispositionstafel, „zu planende Tickets", Konfliktprüfung und der private ICS-Abo-Link (lib/dispatch.js).
   DISPATCH.registerDispatchRoutes(app, {
     db, authUser, userDisplayNames, ticketLabel, ticketUrl,

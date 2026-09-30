@@ -713,6 +713,80 @@ Vertragsliste, Abrechnung → Geräteklassen).
   und Staffel ab 25: 17 €, Netzwerk 9 €, Benutzer 4,50 €) und eine Demo-Zählung
   (`source = 'demo'`) für den laufenden Monat — die Vorschau zeigt Beträge, festschreiben geht nie.
 
+### Projekte light (Welle 4, 2026-09-30, Migration 43, `lib/projects.js`, `public/projects.js`)
+
+Ein Projekt bündelt die Tickets **eines** Kunden mit Budget, einfacher Aufgabenliste und Fortschritt.
+Abgerechnet wird unverändert an Ticket und Vertrag; das Projekt ist Zuordnung und Anzeige (keine
+Änderung an Abrechnungsläufen, Belegen oder Prüfsummen, GoBD unberührt).
+
+- **Datenmodell** (Migration 43, rein additiv): `projects` (`customer_id`, `name`, `description`,
+  `owner`, `status` ∈ geplant/aktiv/pausiert/abgeschlossen, `start_date`, `end_date`,
+  `budget_minutes`, `budget_cents`, `quote_id`, `demo`), `project_tasks` (`title`, `assignee`,
+  `due_date`, `done`, `done_at`, `done_by`, `sort_order`, Kaskade mit dem Projekt) und
+  `tickets.project_id` (`ON DELETE SET NULL`). `quote_id` ist der **optionale** Verweis auf ein
+  angenommenes Angebot (ohne Fremdschlüssel; das Angebote-Paket füllt ihn, die Oberfläche zeigt die
+  Nummer nur an, wenn sie gesetzt ist). `projects` steht in `VIS.CUSTOMER_REFS`: beim endgültigen
+  Löschen eines Kunden gehen die Projekte mit, beim Zusammenführen ziehen sie zum Zielkunden; Kunden im
+  Papierkorb blenden ihre Projekte überall aus (Liste, Seite, Aufgaben).
+- **Rechte** (Katalog `stack-perms.js`, Gruppe „Projekte“, beide Standard): `projekte.sehen`
+  (lesend, `read: true`) für alle GET unter `/api/projects`, `projekte.bearbeiten` für Anlegen, Ändern,
+  Löschen und Aufgaben (`/api/projects…`, `/api/project-tasks/:id`). Die **Zuordnung eines Tickets**
+  (`PATCH /api/tickets/:id { projectId }`) braucht `tickets.bearbeiten` (Regeltabelle) und im Handler
+  zusätzlich `projekte.bearbeiten` (403 „Dafür fehlt das Recht …“); andere PATCH-Felder bleiben davon
+  unberührt. Vorlagen: Buchhaltung, Azubi und „Nur lesen“ bekommen `projekte.sehen`; Techniker und
+  Werkstatt haben beide über den Standard. **Beträge nur mit `preise.sehen`**: `budgetCents` und
+  `usedCents` stehen in `PRICE_KEYS` (fallen aus jeder JSON-Antwort), ein Betragsbudget im Body ohne
+  das Recht lehnt der Server mit 403 ab (Validierung `validateProject({ canPrice })`), Stunden sind
+  kein Preis. Der Fortschritt heißt deshalb `progress.euro` (nicht `amount`, das wäre ein Preis-Schlüssel):
+  ohne Preisrecht bleibt dort nur `percent`.
+- **Budgetrechnung** (`progress()`, rein, getestet): Prozent = abgerundet (`floor(verbraucht * 100 /
+  Budget)`), damit „80 %“ wirklich ≥ 80,0 heißt. Stufe `ok` < 80, `warn` ab 80, `over` ab 100, `none`
+  ohne Budget; Wort und Zeichen immer dabei („✓ im Rahmen“, „! Warnung: über 80 % verbraucht“, „✕
+  Budget überschritten“). Sind Stunden und Betrag gesetzt, entscheidet der höhere Prozentwert
+  (`driver`). **Verbrauch** (`usageFor()`): alle `time_entries` der Tickets mit `project_id`, auch
+  abgerechnete. Minuten = erfasste Minuten (auch nicht abrechenbare); Betrag = `PRICING.timeAmount()`
+  mit dem Vertrag **des Eintrags** und den abgerechneten Minuten der Zeitart (Stundenpaket/Flatrate = 0,
+  Eintrag ohne Stundensatz = „Preis offen“, wird gezählt, aber nicht summiert).
+- **API**: `GET /api/projects?customerId=&status=&q=` (`status=offen` = nicht abgeschlossen; Suche
+  maskiert `%`/`_`), `POST`, `GET /api/projects/:id` (Kopf, Fortschritt, `taskList`, `tickets` gemäß
+  „Alle Tickets sehen“, `appointments` = nächste fünf geplante Termine der sichtbaren Projekt-Tickets),
+  `PUT` (nur mitgeschickte Felder; der Kunde ändert sich nur ohne zugeordnete Tickets),
+  `DELETE` (Tickets bleiben, Verlauf „Projekt … gelöscht“), `GET /api/projects/:id/ticket-candidates?q=`,
+  `POST /api/projects/:id/tasks`, `PUT`/`DELETE /api/project-tasks/:id` (Erledigen setzt `done_at`/
+  `done_by`, Wieder-Öffnen löscht sie; überfällig = offen und Fälligkeit vor heute).
+- **Ticketakte**: Feld „Projekt“ in der Faktenzeile (`projectFactHtml`, Auswahl `#td-project`,
+  speichert sofort über PATCH wie Zuständig/Gruppe; bei Fehler springt die Auswahl zurück). Der
+  Server liefert `project` und `projectChoices` (nicht abgeschlossene Projekte des Kunden plus das
+  aktuelle) nur mit `projekte.sehen`. Verlauf: Ereignis `project` (`from`/`to`, `deleted`,
+  `customerChanged`). **Prüfung vor dem Schreiben** (`checkAssignment`): Projekt existiert, gleicher
+  Kunde, nicht abgeschlossen (außer es ist schon das aktuelle). Wechselt ein Ticket den Kunden (PUT,
+  Massenaktion), fällt `project_id` weg.
+- **Oberfläche** (`#/projekte`, Mehr-Menü → Arbeit → Projekte, `?customer=`/`?status=` gelten):
+  Liste mit Filtern Kunde/Status/Suche und Balken je Zeile; Projektseite `#/projekte/<id>` mit
+  Fortschritt, Projektdaten, Aufgaben (Häkchen/Auswahl/Datum sofort, Titel entprellt über
+  `createAutosave`, „Aufgabe hinzufügen“), Tickets („Ticket zuordnen …“ mit Mehrfachauswahl,
+  „Herauslösen“) und nächsten Terminen. Anlegen/Bearbeiten im Rasterdialog; bestehende Projekte
+  speichern sich selbst (`wireAutosaveDialog`, „Fertig“). Der Balken ist die vorhandene `.quota`
+  mit Breite über `--pct` (`.quota-fill.is-pct`), kein `style="width"`.
+- **Kundenakte**: die Kachel des Service Desks (`summaryItems`) bekommt hinter „Aktive Verträge“ den
+  Zähler „Laufende Projekte“ und bis zu zwei Zeilen „Projekt: Name“ mit „✓/!/✕ n % vom Budget (Wort)“ —
+  nur wenn der Kunde laufende Projekte hat, nie mit Beträgen (kind `count`, `severity` bei Warnung/
+  Überschreitung). Der Link führt zu `#/projekte?customer=<uuid>`.
+- **Abrechnung (nur Anzeige)**: `GET /api/billing/preview` und `GET /api/billing/runs/:id` ergänzen je
+  Position mit `ticketId` `projectId`/`projectName` aus dem **aktuellen** Ticket
+  (`PROJECTS.annotateItems`). Nichts davon gelangt in Snapshot, Positionen oder Prüfsumme. Vorschau und
+  Laufakte zeigen das Etikett „Projekt: Name“ und unter der Tabelle „Nach Projekt“ (Stunden aus
+  Tätigkeiten, Betrag aller Positionen, „Preis offen“ gezählt).
+- **Demo**: `seed-demo.js` legt für die Musterbau GmbH das Projekt „Serverumzug“ an (aktiv, Budget
+  40 h, vier Aufgaben, davon zwei erledigt) mit zwei zugeordneten Demo-Tickets (Demo-Beschreibung,
+  Zeiten 9 h + 15 h = 24 h = **60 %**, ein Termin in drei Tagen). Die Tickets entstehen nach dem
+  Demo-Abrechnungslauf und bleiben offen; sie geben sich im Kundenportal frei wie die Standard-Tickets.
+  Zähler `projectsCreated`/`projectTicketsCreated` im Bericht, `ticketsCreated` zählt weiter die zwölf
+  Standard-Tickets. Idempotent über Kunde + Projektname bzw. Tickettitel.
+- **Tests**: `test/projects.test.js` (Budgetrechnung, Validierung, Migration, Zuordnung, Autosave-Feld,
+  Aufgaben, Termine, Rechte inkl. Preise, Filter, Kundenakte, Abrechnungsanzeige, Löschen,
+  Papierkorb), `test/seed.test.js` (Demo-Projekt).
+
 ### Monatsbericht (Paket Q, Ausbau-Runde 2026-09-24)
 - SLA-/Leistungsbericht **je Kunde und Kalendermonat** (`JJJJ-MM`, Europe/Berlin — anders als die
   „Berichte“ oben, die reine UTC-Tage nehmen: ein Monatsbericht muss zur Ortszeit des Kunden
@@ -1331,6 +1405,8 @@ Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht direkt im Mehr-
 3. **Tags** pflegen (Name, Farbe aus der Palette, löschen).
 4. **Ticket-Vorlagen** pflegen (inkl. Tags und Checkliste, ein Punkt je Zeile).
 
+**Projekte** (Arbeit, Recht `projekte.sehen`): siehe „Projekte light“.
+
 **Wartungspläne** (Arbeit): Takt, Inhalt, aktiv/pausiert, „Ausführen“ für den Probelauf.
 
 **Automationen** (Arbeit): Automatisierungsregeln (Auslöser, Bedingungen, Aktionen, aktiv/pausiert).
@@ -1584,6 +1660,9 @@ Vorlagen-, Wartungsplan- und Regelname. Der Musterbau-Vertrag rechnet in Geschä
 Feiertage Baden-Württemberg, `slaCalendar: "business"`); ein bereits vorhandener Musterbau-Vertrag
 wird beim nächsten Lauf nachgezogen (Ausgabe „auf Geschäftszeiten umgestellt“), bestehende
 Demo-Tickets behalten ihre Fristen.
+
+Projekte light: dazu das Musterbau-Projekt „Serverumzug“ (Budget 40 h, vier Aufgaben, zwei
+Demo-Tickets mit 24 h erfasster Zeit = 60 % Budget, ein Termin), siehe „Projekte light“.
 
 Die Demo-Tickets der Musterbau GmbH (Demo-Kunde mit Kundenportal) gibt der Seed zusätzlich im
 Portal frei (`portal_visible = 1`), weil der Portal-Stichtag erst beim Seed-Lauf entsteht und damit

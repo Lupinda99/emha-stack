@@ -47,7 +47,7 @@ Mitgeliefert sind diese Vorlagen, die du anpassen oder kopieren kannst:
 | Azubi | eigene und nicht zugewiesene Tickets, Zeiten und Material erfassen; Wissen lesen und ergänzen, Runbooks abarbeiten; keine Passwörter, keine Abrechnung, nichts löschen, freigeben oder exportieren |
 | Nur lesen | sieht Tickets, Dokumentation ohne Passwörter und Wissen, ändert nichts |
 
-Beispiele für einzelne Rechte: alle Tickets sehen (statt nur eigene), Preise und Beträge sehen,
+Beispiele für einzelne Rechte: alle Tickets sehen (statt nur eigene), Projekte sehen oder bearbeiten (Zuordnen von Tickets inklusive), Preise und Beträge sehen,
 Zeiten anderer bearbeiten, Passwörter in der Dokumentation sehen, Passwörter ändern, löschen,
 exportieren, Kunden zusammenführen, Portalzugänge vergeben.
 

@@ -121,6 +121,10 @@ Mehr → **Abrechnung** (Recht „Abrechnungsläufe“).
    einmal übertragen. Während der Übertragung zeigt die Laufakte „↻ Wird gerade übertragen“;
    Stornieren geht erst danach (höchstens 5 Minuten).
 
+**Projekte:** Gehört ein Ticket zu einem [Projekt](kapitel:projekte), steht bei seinen Positionen
+„Projekt: Name“, und unter der Tabelle fasst „Nach Projekt“ Stunden und Betrag zusammen. Das ist
+nur Anzeige. Die Positionen werden wie immer nach Tätigkeit und Vertrag gerechnet.
+
 > [!warnung] **Vor der ersten echten Übertragung nach lexoffice oder sevDesk** einmal mit einem
 > Sandbox- bzw. Testzugang prüfen: Kontaktsuche, Steuerart (Inland, EU-Reverse-Charge, Drittland)
 > und Beträge des angelegten Entwurfs. Die Übertragung ist bisher nur im Demo-Modus und gegen

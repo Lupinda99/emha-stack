@@ -37,6 +37,10 @@ const RULES = [
   // PDF mit Beträgen nach außen -- dieselben Rechte wie ein PDF-Export.
   [WRITE, /^\/api\/reports\/monatsbericht\/portal$/, ["abrechnung.sehen", "abrechnung.export", "preise.sehen"]],
   [/^GET$/, /^\/api\/reports\//, "abrechnung.sehen"],
+  // Projekte light (Welle 4): Lesen mit „Projekte sehen“, Schreiben mit „Projekte bearbeiten“
+  // (Aufgaben inklusive). Die Zuordnung eines Tickets prüft server.js zusätzlich im PATCH.
+  [WRITE, /^\/api\/(projects(\/\d+(\/tasks)?)?|project-tasks\/\d+)$/, "projekte.bearbeiten"],
+  [/^GET$/, /^\/api\/projects(\/|$)/, "projekte.sehen"],
   [/^POST$/, /^\/api\/tickets\/bulk$/, "tickets.massenaktionen"],
   [/^POST$/, /^\/api\/tickets$/, "tickets.anlegen"],
   [/^POST$/, /^\/api\/tickets\/\d+\/merge$/, "tickets.zusammenfuehren"],
@@ -87,6 +91,8 @@ const PRICE_KEYS = new Set([
   "netCents", "feeCents", "overageCents", "timeCents", "fees", "overage",
   // Pauschalen je Gerät/Benutzer (Welle 3): Vertragskonfiguration mit Preisen und Summe im Monat.
   "unitPricing", "unitCents",
+  // Projektbudget in Cent und der daraus verbrauchte Betrag (Welle 4, Projekte light).
+  "budgetCents", "usedCents",
 ]);
 function stripPrices(value) {
   if (Array.isArray(value)) return value.map(stripPrices);
@@ -174,4 +180,4 @@ function ticketVisible(req, row, username) {
   return perms.has("tickets.offene-pool-sehen") && !row.assignee;
 }
 
-module.exports = { permissionMiddleware, visibilityCondition, visibilitySqlInline, ticketVisible, ticketIdForPath, ruleFor, normPath, stripPrices, LABELS, PERMS };
+module.exports = { permissionMiddleware, deny, visibilityCondition, visibilitySqlInline, ticketVisible, ticketIdForPath, ruleFor, normPath, stripPrices, LABELS, PERMS };

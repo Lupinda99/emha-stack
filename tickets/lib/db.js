@@ -1226,6 +1226,51 @@ const MIGRATIONS = [
       }
     },
   },
+  // 2026-09-30 (Welle 4): Projekte light (lib/projects.js). Nummer 43 (42 = Angebote, 44 = API).
+  // Rein additiv. projects: Kopf mit Budget in Minuten und/oder Cent; quote_id ist ein OPTIONALER
+  // Verweis auf ein angenommenes Angebot (bewusst ohne Fremdschlüssel: die Angebote-Tabelle kommt
+  // aus einem anderen Paket). project_tasks: einfache Aufgabenliste. tickets.project_id: die
+  // Zuordnung; fällt das Projekt weg, bleibt das Ticket stehen (SET NULL).
+  {
+    version: 43,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS projects (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+          name TEXT NOT NULL,
+          description TEXT,
+          owner TEXT,
+          status TEXT NOT NULL DEFAULT 'geplant' CHECK (status IN ('geplant','aktiv','pausiert','abgeschlossen')),
+          start_date TEXT,
+          end_date TEXT,
+          budget_minutes INTEGER,
+          budget_cents INTEGER,
+          quote_id INTEGER,
+          demo INTEGER NOT NULL DEFAULT 0,
+          created_by TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_projects_customer ON projects(customer_id, status);
+        CREATE TABLE IF NOT EXISTS project_tasks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          assignee TEXT,
+          due_date TEXT,
+          done INTEGER NOT NULL DEFAULT 0,
+          done_at INTEGER,
+          done_by TEXT,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_tasks_project ON project_tasks(project_id, sort_order);
+        ALTER TABLE tickets ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL;
+        CREATE INDEX IF NOT EXISTS idx_tickets_project ON tickets(project_id);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

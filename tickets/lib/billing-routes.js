@@ -23,6 +23,7 @@ const billingPdf = require("./billing-pdf");
 const F = require("./billing-formats");
 const PRICING = require("./pricing");
 const UP = require("./unit-pricing");
+const PROJECTS = require("./projects");
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -108,7 +109,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     res.json({
       customer: draft.customer, from: range.from, to: range.to, totals: draft.totals, warnings: draft.warnings, blocking: draft.blocking,
       existingDraftId: existing ? existing.id : null,
-      items: draft.items.map((it) => ({ position: it.position, kind: it.kind, day: it.day, text: it.text, qtyMilli: it.qtyMilli, unit: it.unit, unitPriceCents: it.unitPriceCents, amountCents: it.amountCents, ticketId: it.ticketId, mode: it.mode, countId: it.detail && it.detail.countId ? it.detail.countId : null })),
+      items: PROJECTS.annotateItems(db, draft.items).map((it) => ({ projectId: it.projectId, projectName: it.projectName, position: it.position, kind: it.kind, day: it.day, text: it.text, qtyMilli: it.qtyMilli, unit: it.unit, unitPriceCents: it.unitPriceCents, amountCents: it.amountCents, ticketId: it.ticketId, mode: it.mode, countId: it.detail && it.detail.countId ? it.detail.countId : null })),
     });
   });
 
@@ -197,7 +198,10 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
   app.get("/api/billing/runs/:id", (req, res) => {
     const run = getRun(req.params.id);
     if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
-    res.json(B.runRow(db, run, { withItems: true }));
+    // Projekt je Position nur zur Anzeige (aus dem aktuellen Ticket, nie im Beleg gespeichert).
+    const row = B.runRow(db, run, { withItems: true });
+    if (row.items) row.items = PROJECTS.annotateItems(db, row.items);
+    res.json(row);
   });
 
   app.post("/api/billing/runs/:id/refresh", async (req, res) => {

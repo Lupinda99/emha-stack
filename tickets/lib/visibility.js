@@ -59,6 +59,8 @@ const CUSTOMER_REFS = [
   ["recurring_tickets", "customer_id"],
   // Tiefe-Runde portal-inhalte: freigegebene Monatsberichte (festgeschriebene PDFs).
   ["portal_reports", "customer_id"],
+  // Projekte light (Migration 43): gehören dem Kunden — beim Löschen weg, beim Zusammenführen mit.
+  ["projects", "customer_id"],
   // Routing-Regeln „Absender-Domain → Kunde“ (lib/mailboxes.js): beim endgültigen Löschen gehen sie mit,
   // beim Zusammenführen ziehen sie zum Zielkunden.
   ["mail_rules", "customer_id"],

@@ -643,6 +643,7 @@ function run({ dryRun = false, contacts = null } = {}) {
     }
   }
 
+  seedProjects(db, { tx, summary, contractsByCustomer, today, now, dryRun });
   seedMailboxes(db, now, dryRun, summary);
   seedTelefonie(db, now, dryRun, summary);
   seedAiSuggestions(db, now, dryRun, summary);
@@ -886,6 +887,94 @@ function seedTelefonie(db, now, dryRun, summary) {
   }
 }
 
+// Projekte light (Welle 4, Migration 43): das Musterbau-Projekt „Serverumzug“ mit vier Aufgaben und
+// zwei zugeordneten Demo-Tickets samt Zeiten (24 h von 40 h Budget = 60 %). Die Tickets tragen die
+// Demo-Beschreibung (Demo-Marke), damit Abrechnung und Aufräumen sie als Demo erkennen; sie werden
+// bewusst NACH dem Demo-Abrechnungslauf angelegt und bleiben offen. Idempotent über Kunde + Projektname
+// bzw. Tickettitel; ein bereits vorhandenes Projekt wird nicht verändert.
+const DEMO_PROJECT = {
+  customer: "Musterbau GmbH",
+  name: "Serverumzug",
+  description: "Demo: Umzug des Dateiservers auf neue Hardware mit Datenmigration und Cutover am Wochenende.",
+  owner: "a.schmidt",
+  budgetMinutes: 40 * 60,
+  tasks: [
+    { title: "Bestandsaufnahme Server und Dienste", assignee: "a.schmidt", done: true },
+    { title: "Migrationsplan mit Kunden abstimmen", assignee: "a.schmidt", done: true },
+    { title: "Daten und Freigaben migrieren", assignee: "b.keller", done: false, dueInDays: 5 },
+    { title: "Cutover und Abnahme durch den Kunden", assignee: "a.schmidt", done: false, dueInDays: 9 },
+  ],
+  tickets: ["Serverumzug: Bestandsaufnahme und Planung", "Serverumzug: Daten und Dienste migrieren"],
+  appointment: { title: "Serverumzug: Daten und Dienste migrieren", dayOffset: 3, from: 8, to: 12, username: "b.keller", location: "vor_ort", note: "Demo: Cutover Dateiserver" },
+};
+function demoProjectTickets() {
+  const reporter = { name: "Petra Musterfrau", email: "it@musterbau.example" };
+  return [
+    { customer: DEMO_PROJECT.customer, title: DEMO_PROJECT.tickets[0], priority: "niedrig", category: "Projekt", status: "geloest", assignee: "a.schmidt", ageHours: 150, responseAfterHours: 1, resolvedAfterHours: 40,
+      reporter, source: "intern", comments: [{ author: "a.schmidt", internal: 1, body: "Bestand aufgenommen, Migrationsplan liegt beim Kunden.", afterHours: 40 }],
+      time: [
+        { author: "a.schmidt", minutes: 240, type: "AZ0", description: "Bestandsaufnahme Server, Freigaben und Dienste" },
+        { author: "a.schmidt", minutes: 300, type: "AZ0", description: "Migrationsplan und Zeitfenster abgestimmt" },
+      ] },
+    { customer: DEMO_PROJECT.customer, title: DEMO_PROJECT.tickets[1], priority: "niedrig", category: "Projekt", status: "offen", assignee: "b.keller", ageHours: 6, responseAfterHours: 1,
+      reporter, source: "intern", comments: [], time: [
+        { author: "b.keller", minutes: 480, type: "AZ0", description: "Erste Datenmigration (Testlauf) auf den neuen Server" },
+        { author: "b.keller", minutes: 240, type: "AZ0", description: "Berechtigungen und Freigaben übertragen" },
+        { author: "a.schmidt", minutes: 180, type: "AZ0", description: "Abstimmung Zeitfenster, Rollback-Plan" },
+      ] },
+  ];
+}
+function seedProjects(db, { tx, summary, contractsByCustomer, today, now, dryRun }) {
+  summary.projectsCreated = 0;
+  summary.projectTicketsCreated = 0;
+  const base = { created: summary.ticketsCreated, existing: summary.ticketsExisting };
+  tx(demoProjectTickets());
+  summary.projectTicketsCreated = summary.ticketsCreated - base.created;
+  // Die Zähler der Musterbau-Tickets bleiben die der zehn Standard-Tickets.
+  summary.ticketsCreated = base.created;
+  summary.ticketsExisting = base.existing;
+  const link = contractsByCustomer.get(DEMO_PROJECT.customer);
+  const customer = link ? { id: link.customerId } : findCustomer(db, DEMO_PROJECT.customer);
+  if (!customer) return;
+  // Kundenportal-Vorführung wie bei den Standard-Tickets: die Projekt-Tickets des Demo-Kunden geben
+  // sich frei (ein ausdrücklich verborgenes bleibt verborgen). Zählt in portalReleased mit.
+  const where = "customer_id = ? AND title = ? AND description = ? AND portal_visible = 0 AND COALESCE(portal_hidden, 0) = 0";
+  const pending = db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE ${where}`);
+  const release = db.prepare(`UPDATE tickets SET portal_visible = 1 WHERE ${where}`);
+  for (const title of DEMO_PROJECT.tickets) {
+    const args = [customer.id, title, demoDescription(title)];
+    summary.portalReleased = (summary.portalReleased || 0) + (dryRun ? pending.get(...args).n : release.run(...args).changes);
+  }
+  let project = db.prepare("SELECT * FROM projects WHERE customer_id = ? AND name = ?").get(customer.id, DEMO_PROJECT.name);
+  if (!project) {
+    summary.projectsCreated++;
+    if (dryRun) return;
+    const id = db
+      .prepare(
+        `INSERT INTO projects (customer_id, name, description, owner, status, start_date, end_date, budget_minutes, demo, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'aktiv', ?, ?, ?, 1, 'seed-demo', ?, ?)`
+      )
+      .run(customer.id, DEMO_PROJECT.name, DEMO_PROJECT.description, DEMO_PROJECT.owner, addDays(today, -7), addDays(today, 14), DEMO_PROJECT.budgetMinutes, now, now).lastInsertRowid;
+    project = { id };
+    const insertTask = db.prepare("INSERT INTO project_tasks (project_id, title, assignee, due_date, done, done_at, done_by, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    DEMO_PROJECT.tasks.forEach((t, i) => insertTask.run(id, t.title, t.assignee, t.dueInDays != null ? addDays(today, t.dueInDays) : null, t.done ? 1 : 0, t.done ? now - (4 - i) * DAY : null, t.done ? t.assignee : null, i + 1, now));
+  }
+  if (dryRun) return;
+  // Zuordnung der Demo-Tickets (nur Zeilen mit Demo-Beschreibung und ohne Projekt).
+  const assign = db.prepare("UPDATE tickets SET project_id = ? WHERE customer_id = ? AND title = ? AND description = ? AND project_id IS NULL");
+  for (const title of DEMO_PROJECT.tickets) assign.run(project.id, customer.id, title, demoDescription(title));
+  // Ein Termin am zweiten Ticket („Nächste Termine“ auf der Projektseite).
+  const appt = DEMO_PROJECT.appointment;
+  const ticket = db.prepare("SELECT id FROM tickets WHERE customer_id = ? AND title = ? AND description = ?").get(customer.id, appt.title, demoDescription(appt.title));
+  if (ticket && !db.prepare("SELECT 1 FROM ticket_appointments WHERE ticket_id = ? AND note = ?").get(ticket.id, appt.note)) {
+    const day = zonedDayStart(addDays(today, appt.dayOffset));
+    db.prepare(
+      `INSERT INTO ticket_appointments (ticket_id, username, team_id, starts_at, ends_at, location, note, status, created_by, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, 'geplant', 'a.schmidt', ?, ?)`
+    ).run(ticket.id, appt.username, day + Math.round(appt.from * HOUR), day + Math.round(appt.to * HOUR), appt.location, appt.note, now, now);
+  }
+}
+
 function printSummary(summary, dryRun) {
   const verb = dryRun ? "würden angelegt" : "angelegt";
   console.log(`tickets Demo-Seed${dryRun ? " (--dry-run)" : ""}`);
@@ -897,13 +986,14 @@ function printSummary(summary, dryRun) {
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
   console.log(`  Pauschalen je Gerät/Benutzer ${verb}: ${summary.unitPricingSet || 0} Vertrag · ${summary.unitCountsCreated || 0} Demo-Zählung(en) (${DEMO_BILLING_CUSTOMER})`);
+  console.log(`  Projekte ${verb}: ${summary.projectsCreated || 0} (Demo „${DEMO_PROJECT.name}“ mit ${DEMO_PROJECT.tasks.length} Aufgaben) · Projekt-Tickets ${verb}: ${summary.projectTicketsCreated || 0}`);
   console.log(`  Material-Positionen ${verb}: ${summary.materialsCreated || 0} · Termine ${verb}: ${summary.appointmentsCreated || 0} (Demo-Tickets der ${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  E-Mail-Eingang ${verb}: ${summary.mailboxesCreated || 0} Demo-Postfächer (inaktiv, example.invalid) · ${summary.mailRulesCreated || 0} Routing-Regeln (aus)`);
   console.log(`  3CX ${verb}: ${summary.threecxSystemsCreated || 0} Demo-Anlage (ohne gültigen Schlüssel) · ${summary.callsCreated || 0} Anrufe`);
   console.log(`  KI-Vorschläge (Beispiel, ohne API-Aufruf) ${verb}: ${summary.aiSuggestionsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -940,4 +1030,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+module.exports = { run, seedProjects, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
