@@ -2223,6 +2223,30 @@ function createApp(options = {}) {
   }
 
   // Nach einer Änderung durch einen Nutzer (PATCH/PUT am Ticket).
+  // „Bei Änderung“ nur bei echter Änderung der Ticketfelder. Autosave-Zwischenstände (X-Autosave) lösen
+  // nicht sofort aus, sondern erst, wenn 5 Minuten nichts mehr kam, oder beim „Fertig“ (Anfrage ohne
+  // X-Autosave) — robuster als nur „Fertig“, weil Autosave-Dialoge dort oft nichts Neues mehr senden;
+  // ein Neustart des Dienstes verwirft nur die noch wartende Auslösung.
+  const CHANGE_FIELDS = ["status", "assignee", "team_id", "priority", "title", "description", "category", "customer_id", "contract_id", "reporter_name", "reporter_email", "due_at"];
+  const changeFingerprint = (t) => JSON.stringify(CHANGE_FIELDS.map((f) => (t ? t[f] : null) ?? null));
+  const CHANGE_STABLE_MS = 5 * 60 * 1000;
+  const pendingChange = new Map();
+  function afterUserChange(before, req, now) {
+    const id = before.id;
+    const changed = changeFingerprint(before) !== changeFingerprint(q.ticket.get(id));
+    const autosave = req.header("X-Autosave") === "1";
+    const waiting = pendingChange.get(id);
+    if (autosave) {
+      if (!changed && !waiting) return;
+      if (waiting) clearTimeout(waiting);
+      const timer = setTimeout(() => { pendingChange.delete(id); try { runChangeAutomations(id, Date.now()); } catch (err) { console.error("tickets: Regeln bei Änderung fehlgeschlagen:", err.message); } }, app.changeStableMs || CHANGE_STABLE_MS);
+      if (timer.unref) timer.unref();
+      pendingChange.set(id, timer);
+      return;
+    }
+    if (waiting) { clearTimeout(waiting); pendingChange.delete(id); }
+    if (changed || waiting) runChangeAutomations(id, now);
+  }
   function runChangeAutomations(ticketId, now) {
     const ticket = q.ticket.get(ticketId);
     if (!ticket) return [];
@@ -2289,7 +2313,7 @@ function createApp(options = {}) {
       try {
         let why = null;
         if (!rule.active) why = "die Regel ist ausgeschaltet";
-        else if (ticket.status === "geschlossen") why = "das Ticket ist inzwischen geschlossen";
+        else if (ticket.status === "geschlossen" || ticket.status === "geloest") why = ticket.status === "geloest" ? "Ticket gelöst" : "Ticket geschlossen";
         else if (!db.prepare(`SELECT 1 FROM tickets t WHERE t.id = ? AND ${VIS.activeCustomerSql("t.customer_id")}`).get(ticket.id)) why = "der Kunde liegt im Papierkorb";
         else if (!AU.matches(rule, ticket, automationCtx(ticket, now, { commentBody: d.comment_body || "", ignoreDays: true }))) why = "die Bedingung gilt nicht mehr";
         if (why) {
@@ -3911,7 +3935,7 @@ function createApp(options = {}) {
     const contractChanged = val.customerId !== row.customer_id || contractId !== row.contract_id;
     const u = authUser(req);
     const moved = saveTicketFields(row, val, { contract, contractId, contractChanged, actor: u.username, now, moveEntries: !!(req.body && req.body.moveEntries === true) });
-    runChangeAutomations(row.id, now);
+    afterUserChange(row, req, now);
     res.json({ ok: true, moved });
   });
 
@@ -4158,7 +4182,7 @@ function createApp(options = {}) {
     })();
     if (sendAppointmentNotices) sendAppointmentNotices(); // erst nach dem Commit
     // Regeln mit Auslöser „Bei Änderung": nach der Änderung des Nutzers, nie durch eine Regel selbst.
-    runChangeAutomations(row.id, now);
+    afterUserChange(row, req, now);
     const updated = q.ticket.get(row.id);
     res.json(ticketRow(updated, now, userDisplayNames()));
     afterTicketChangeInBackground(updated, { resolvedNow, notices, actor: u.username, now });
@@ -5469,6 +5493,8 @@ function createApp(options = {}) {
 
   // Protokoll einer Regel: welche Ausführung, welches Ticket, Ergebnis — neueste zuerst.
   app.get("/api/automations/:id/log", (req, res) => {
+    // Das Protokoll nennt Tickettitel: nur für Verwalter der Regeln (kein Umweg an der Sichtbarkeit vorbei).
+    if (!authUser(req).can("automatisierungen.verwalten")) return res.status(403).json({ error: "Keine Berechtigung" });
     const row = q.automation.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));

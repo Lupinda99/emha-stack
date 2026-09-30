@@ -501,3 +501,57 @@ test("Beschreibungen lesen sich auf Deutsch", () => {
   assert.match(text, /Warten: nach 15 Minute\(n\), wenn die Bedingung noch gilt/);
   assert.match(text, /Gruppe „Notdienst“ benachrichtigen/);
 });
+
+// --- Review Welle 3: Änderung nur bei echter Änderung, verzögerte Schritte, Protokoll-Rechte ------------
+
+const noteRule = (name = "Bei Änderung melden") => makeRule({ name, trigger: "geaendert", conditions: { v: 2, groups: [], once: false }, actions: { v: 2, steps: [{ type: "note", text: "Geändert" }] } });
+const notes = async (id) => (await getTicket(id)).comments.filter((c) => c.body === "Geändert").length;
+const AUTOSAVE = { ...AUTH, "X-Autosave": "1" };
+
+test("Bei Änderung: ohne echte Änderung passiert nichts, Autosave-Zwischenstände lösen erst nach stabiler Zeit oder beim „Fertig“ aus", async () => {
+  dropRules();
+  await noteRule();
+  const id = await newTicket();
+  await call("PATCH", `/api/tickets/${id}`, { body: { priority: "normal" } }); // schon so
+  assert.equal(await notes(id), 0, "kein geänderter Wert, keine Regel");
+  // Autosave: mehrere Zwischenstände, Auslösung erst nach der Ruhezeit — und nur einmal.
+  app.changeStableMs = 80;
+  await call("PATCH", `/api/tickets/${id}`, { body: { priority: "hoch" }, headers: AUTOSAVE });
+  await call("PATCH", `/api/tickets/${id}`, { body: { priority: "kritisch" }, headers: AUTOSAVE });
+  assert.equal(await notes(id), 0, "Zwischenstand löst nicht sofort aus");
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(await notes(id), 1, "nach der Ruhezeit genau einmal");
+  // „Fertig“: Anfrage ohne X-Autosave (ohne neue Änderung) löst eine wartende Änderung sofort aus.
+  app.changeStableMs = 60 * 1000;
+  const id2 = await newTicket();
+  await call("PATCH", `/api/tickets/${id2}`, { body: { priority: "hoch" }, headers: AUTOSAVE });
+  assert.equal(await notes(id2), 0);
+  await call("PATCH", `/api/tickets/${id2}`, { body: { priority: "hoch" } });
+  assert.equal(await notes(id2), 1, "beim Fertig sofort");
+  await call("PATCH", `/api/tickets/${id2}`, { body: { priority: "hoch" } });
+  assert.equal(await notes(id2), 1, "danach ohne Änderung nichts mehr");
+  app.changeStableMs = undefined;
+  dropRules();
+});
+
+test("Verzögerter Schritt bricht auch bei „gelöst“ ab (keine Antwortvorlage nach dem Lösen)", async () => {
+  dropRules();
+  const ruleId = await makeRule({ name: "Nachfassen", trigger: "anlage", conditions: { v: 2, groups: [], once: false }, actions: { v: 2, steps: [{ type: "wait", minutes: 30 }, { type: "note", text: "Nach Wartezeit" }] } });
+  const id = await newTicket();
+  await call("PATCH", `/api/tickets/${id}`, { body: { status: "geloest" } });
+  const out = await app.runMinuteJob(Date.now() + 31 * MIN);
+  assert.deepEqual(out.delayedAutomations.map((x) => x.outcome), ["abgebrochen"]);
+  assert.equal((await getTicket(id)).comments.filter((c) => c.body === "Nach Wartezeit").length, 0);
+  const log = (await call("GET", `/api/automations/${ruleId}/log`)).data.log;
+  assert.match(log.find((l) => l.outcome === "abgebrochen").details[0], /Ticket gelöst/);
+  dropRules();
+});
+
+test("Regelprotokoll (mit Tickettiteln) nur für Verwalter der Regeln", async () => {
+  dropRules();
+  const ruleId = await noteRule("Protokoll-Recht");
+  const plain = { ...AUTH, "X-Authentik-Username": "b.keller", "X-Authentik-Groups": "tool-tickets" };
+  assert.equal((await call("GET", `/api/automations/${ruleId}/log`, { headers: plain })).status, 403);
+  assert.equal((await call("GET", `/api/automations/${ruleId}/log`)).status, 200);
+  dropRules();
+});
