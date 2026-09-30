@@ -5291,6 +5291,7 @@ function createApp(options = {}) {
     db, sync, authUser, requireAdmin, addEvent, ticketLabel, V, VIS, PERMISSIONS, resolveActivity, insertActivity, q,
     createTicket: (...args) => createTicket(...args),
     unassignedCustomerId: () => unassignedCustomerId(db),
+    announceNewTicket: (...args) => announceNewTicket(...args),
     baseUrl: PUBLIC_BASE_URL,
     brand: BRAND_NAME,
     customersUrl: CUSTOMERS_PUBLIC_URL,

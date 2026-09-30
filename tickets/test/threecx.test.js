@@ -318,6 +318,53 @@ test("Journal: mehrdeutige Nummer (zwei Kunden) wird keinem Kunden zugeordnet", 
   assert.equal(db.prepare("SELECT customer_id FROM phone_calls WHERE started_at = 1700001000000").get().customer_id, null);
 });
 
+test("Journal: ohne startedAt 400 (sonst greift die Dublettenprüfung nie)", async () => {
+  const r = await pub("POST", "/api/public/3cx/journal", { callType: "Inbound", number: "0731 1234561", durationSeconds: 5 });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /startedAt/);
+  assert.equal((await pub("POST", "/api/public/3cx/journal", { callType: "Inbound", number: "0731 1234561", startedAt: 0 })).status, 400);
+  assert.match(buildTemplateXml({ baseUrl: "https://x.example" }), /Key="startedAt"[^>]*>\[CallStartTimeUTCMillis\]/);
+});
+
+test("Journal: unbekannte Anrufer: gleiche Nummer hängt ans offene Telefon-Ticket, verpasste nur ins Protokoll, Benachrichtigung ohne Mail an den Anrufer", async () => {
+  await setMode({ journalUnknown: "ticket", journalMode: "append", journalMissed: true });
+  const events = [];
+  const N = require("../lib/notify");
+  const orig = N.sendEvent;
+  N.sendEvent = (e) => { events.push(e); return orig ? orig(e) : undefined; };
+  try {
+    const before = db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n;
+    // verpasster Anruf einer unbekannten Nummer: kein Ticket
+    const m = await journal({ callType: "Missed", number: "+49 999 6660001", durationSeconds: 0, startedAt: 1_700_002_000_000 });
+    assert.equal(m.data.action, "nur-journal");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n, before);
+    assert.ok(db.prepare("SELECT 1 FROM phone_calls WHERE started_at = 1700002000000").get(), "steht im Anrufprotokoll");
+    assert.equal(events.length, 0);
+    // erster angenommener Anruf: neues Ticket + interne Benachrichtigung
+    const a = await journal({ number: "+49 999 6660001", startedAt: 1_700_002_100_000 });
+    assert.equal(a.data.action, "neues-ticket");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n, before + 1);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].ticket.id, a.data.ticketId);
+    assert.ok(!events[0].recipients.users || events[0].recipients.users.every((u) => u === "a.schmidt"), "nur interne Empfänger");
+    assert.ok(!JSON.stringify(events[0]).includes("6660001@"), "keine Adresse des Anrufers");
+    // zweiter Anruf (auch verpasst nach Ticket): an dasselbe Ticket, kein neues, keine neue Benachrichtigung
+    const b = await journal({ number: "0049 999 6660001", startedAt: 1_700_002_200_000 });
+    assert.equal(b.data.action, "angehaengt");
+    assert.equal(b.data.ticketId, a.data.ticketId);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n, before + 1);
+    assert.equal(events.length, 1);
+    // ist das Ticket erledigt, entsteht beim nächsten Anruf ein neues
+    db.prepare("UPDATE tickets SET status = 'geloest' WHERE id = ?").run(a.data.ticketId);
+    const c = await journal({ number: "+49 999 6660001", startedAt: 1_700_002_300_000 });
+    assert.equal(c.data.action, "neues-ticket");
+    assert.notEqual(c.data.ticketId, a.data.ticketId);
+  } finally {
+    N.sendEvent = orig;
+    await setMode({ journalUnknown: "log" });
+  }
+});
+
 // --- Tätigkeit buchen -------------------------------------------------------------------------------
 test("Tätigkeit aus Anruf buchen: erst auf Knopfdruck, genau einmal, mit Verlauf; Ticketakte zeigt Anrufe und Telefon-Links", async () => {
   const c = db.prepare("SELECT * FROM phone_calls WHERE started_at = 1700000000000").get();

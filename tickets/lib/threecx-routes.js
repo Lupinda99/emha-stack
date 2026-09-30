@@ -62,6 +62,7 @@ function install(app, deps) {
       return res.status(500).json({ error: "Anruf konnte nicht protokolliert werden" });
     }
     if (r.error) return res.status(r.status).json({ error: r.error });
+    if (r.announce && r.ticketId && typeof deps.announceNewTicket === "function") deps.announceNewTicket(r.ticketId, null);
     res.json({ ok: true, action: r.action, ticketId: r.ticketId || null });
   });
 
