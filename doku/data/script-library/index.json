@@ -593,6 +593,21 @@
     "minWindowsVersion": "Windows Server 2016"
   },
   {
+    "id": "backup-monitor",
+    "name": "Datensicherung überwachen (Veeam, Windows-Server-Sicherung)",
+    "category": "Backup",
+    "description": "Für die Backup-Überwachung des Servers (RMM › Datensicherung): liest Sicherungsjobs und Läufe der letzten 30 Tage aus Veeam Backup & Replication (PowerShell-Modul, sonst Ereignisprotokoll), Veeam Agent for Windows (Ereignisprotokoll) und der Windows-Server-Sicherung (Get-WBSummary/Get-WBJob) und gibt sie als JSON-Zeilen aus. Nur lesend, ohne Parameter. Die Richtlinie „Backup-Überwachung“ reiht es selbst ein — von Hand ausgeführt zeigt es nur die Rohdaten.",
+    "file": "backup-monitor.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "timeoutSeconds": 180,
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "< 30 Sekunden (Veeam-Modul laden bis 1 Minute)",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows Server 2016"
+  },
+  {
     "id": "uninstall-kb",
     "name": "Windows-Update (KB) deinstallieren",
     "category": "Wartung",

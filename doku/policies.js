@@ -123,6 +123,20 @@ const SETTINGS = {
   swUpdateAlertAfter: { advanced: true, group: "Software-Updates", label: "Software-Updates: Alarm nach … Fehlschlägen in Folge", type: "int", min: 1, max: 3, default: 3,
                       help: "Höchstens 3: mehr als drei Versuche je Version macht die Richtlinie nicht." },
 
+  // Backup-Überwachung (Welle 2, 2026-09-30; backups.js, backup-engine.js). Nur Server: der Agent
+  // bekommt das lesende Bibliotheksskript backup-monitor als RUN_SCRIPT — geht mit den heutigen
+  // Agenten ohne Update, braucht aber „Skripte und Befehle" in der Fernwartung.
+  backupMonitor:    { group: "Datensicherung", label: "Backup-Überwachung (Veeam, Windows-Server-Sicherung)", type: "enum", values: ["off", "auto", "on"], default: "auto",
+                      valueLabels: { off: "aus", auto: "automatisch (Server; andere Geräte, sobald ein Sicherungsprogramm gefunden wurde)", on: "alle Geräte" },
+                      help: "Liest Sicherungsjobs und Läufe aus Veeam Backup & Replication, Veeam Agent und der Windows-Server-Sicherung. Braucht „Skripte und Befehle“ in der Fernwartung. Andere Geräte als Server werden bei „automatisch“ einmal am Tag nach einem Sicherungsprogramm abgesucht." },
+  backupIntervalMinutes: { showIf: { backupMonitor: ["auto", "on"] }, group: "Datensicherung", label: "Datensicherung: Abfrage alle … Minuten", type: "int", min: 30, max: 1440, default: 120 },
+  backupMaxAgeHours: { showIf: { backupMonitor: ["auto", "on"] }, group: "Datensicherung", label: "Datensicherung: Alarm, wenn die letzte erfolgreiche Sicherung älter ist als … Stunden", type: "int", min: 1, max: 720, default: 26,
+                      help: "Vorgabe 26 h: eine tägliche Sicherung darf sich um zwei Stunden verspäten (auch über die Zeitumstellung). Je Job lässt sich ein eigener Wert setzen." },
+  backupWarnAfter:  { showIf: { backupMonitor: ["auto", "on"] }, group: "Datensicherung", label: "Datensicherung: Alarm nach … Warnungen in Folge", type: "int", min: 1, max: 10, default: 3,
+                      help: "Ein fehlgeschlagener Lauf alarmiert sofort, eine Warnung erst, wenn sie sich so oft wiederholt." },
+  backupTicket:     { showIf: { backupMonitor: ["auto", "on"] }, group: "Datensicherung", label: "Datensicherung: bei Alarm ein Ticket anlegen", type: "bool", default: true,
+                      help: "Über die Ticket-Regeln des Service Desks; ein neuer Alarm desselben Jobs landet im offenen Ticket." },
+
   // Seit Agent 2.6 (Kap. 100): Wiederherstellung.
   bitlockerBackup:  { group: "Sicherheit", label: "BitLocker-Wiederherstellungsschlüssel sichern", type: "bool", default: true, agent: true,
                       help: "Verschlüsselt in der Doku, sichtbar nur mit Recht auf Kennwörter; jeder Abruf steht im Verlauf." },

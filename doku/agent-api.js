@@ -1631,6 +1631,11 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           if (cur.type === "WINGET_UPGRADE" && next !== "running") {
             await require("./swupdate-engine").ingestResult(pool, agent, { ...cur, status: next, output, exit_code: exitCode }, { logAudit });
           }
+          // Backup-Überwachung (backup-engine.js, Welle 2): nur die eigene Abfrage des Agenten
+          // (rmm_backup_agents.last_command_id) wird ausgewertet — Jobs, Läufe, Ampel, Alarme.
+          if (cur.type === "RUN_SCRIPT" && next !== "running") {
+            await require("./backup-engine").ingestIfOwn(pool, agent, { ...cur, status: next, output, exit_code: exitCode }, { logAudit });
+          }
           // Ohne WinGet (Server, LTSC) scheitert die Abfrage dauerhaft — trotzdem als geprüft vermerken,
           // sonst reiht der Tagestakt sie alle 6 Stunden neu ein.
           if (cur.type === "SOFTWARE_UPGRADES" && next === "failed") await pool.query(`UPDATE rmm_agents SET upgrades_scanned_at = now() WHERE id = $1`, [agent.id]);

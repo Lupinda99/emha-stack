@@ -282,6 +282,8 @@ function alertWhereFor(externalId) {
   // Hilfe-Alarme tragen seit Migration 046 kind 'help' (ältere Zeilen noch ''), Nahtstellen R3, B1.
   if ((m = /^help:device:(\d+)$/.exec(externalId))) return { sql: "check_id IS NULL AND general_device_id = $1 AND kind IN ('', 'help') AND title LIKE 'Hilfe angefordert%'", params: [Number(m[1])] };
   if ((m = /^site:(\d+):(\d+)$/.exec(externalId))) return { sql: "kind = 'site' AND customer_id = $1 AND COALESCE(location_id, 0) = $2", params: [Number(m[1]), Number(m[2])] };
+  // Backup-Überwachung (backup-engine.js): stabile ID je Sicherungsjob, am Alarm gesetzt.
+  if (/^backup:job:\d+$/.test(externalId)) return { sql: "kind = 'backup' AND ticket_external_id = $1", params: [externalId] };
   if ((m = /^alert:(\d+)$/.exec(externalId))) return { sql: "id = $1", params: [Number(m[1])] };
   return null;
 }

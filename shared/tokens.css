@@ -1681,6 +1681,40 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 .dot.is-stale { background: transparent; border: 2px solid var(--muted); }
 .dot.is-never { background: transparent; border: 1.5px solid var(--border); }
 
+/* Laufleiste: die letzten Läufe eines Jobs als Zellen, ältester links (Backup-Überwachung
+   2026-09-30, doku). <ol class="run-strip"><li class="run-strip-cell is-ok"><span aria-hidden="true">✓</span>
+   <span class="sr-only">Zeit Wort</span></li>…</ol>. Jede Zelle trägt ihr Zeichen (✓ ! ✕ ▸) — die
+   Farbe ist nur Zugabe; Zeit und Wort stehen im title und für Screenreader im sr-only-Text.
+   Schriftfarbe wie .badge: im hellen Thema mit --text abgedunkelt (Kontrast auf getönter Fläche). */
+.run-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.run-strip-cell {
+  --state: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  border: 1px solid color-mix(in srgb, var(--state) 45%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--state) 14%, transparent);
+  color: color-mix(in srgb, var(--state) 78%, var(--text));
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+}
+:root[data-theme="dark"] .run-strip-cell { color: var(--state); }
+.run-strip-cell.is-ok { --state: var(--ok); }
+.run-strip-cell.is-warn { --state: var(--warn); }
+.run-strip-cell.is-fail { --state: var(--danger); }
+.run-strip-cell.is-running { --state: var(--accent); }
+
 /* --- Tabelle ---------------------------------------------------------------
    Dichte Datentabelle. Keine Zebrastreifen: bei Haarlinien zwischen den Zeilen
    sind sie überflüssiges Rauschen. Der Kopf bleibt beim Scrollen stehen, Zahlen

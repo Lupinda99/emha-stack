@@ -56,6 +56,7 @@ const SEEDED_TABLES = [
   "rmm_device_metrics", "rmm_device_metrics_hourly", "rmm_device_metrics_daily",
   "rmm_device_patches", "rmm_patch_approvals", "rmm_patch_holds",
   "rmm_swupdate_state", "rmm_swupdate_approvals", "rmm_swupdate_log",
+  "rmm_backup_agents", "rmm_backup_jobs", "rmm_backup_runs",
   "rmm_device_secrets", "rmm_device_software", "rmm_device_software_upgrades", "rmm_software_catalog",
   "rmm_file_transfers", "rmm_incidents", "rmm_incident_events",
   "rmm_jobs", "rmm_job_runs", "rmm_job_run_targets", "rmm_scripts", "rmm_script_versions",
@@ -201,6 +202,104 @@ async function seedSwUpdateRows(w, { c, customerId, agents, at, alertTime }) {
         severity: "warning", status: "open", opened_at: alertTime(sw.alert.openedDaysAgo * DAYM), kind: "swupdate", location_id: a.location_id || null,
       });
     }
+  }
+}
+
+// --- Datensicherung (Backup-Überwachung, Welle 2 2026-09-30) ---------------------------------------
+//
+// Musterbau: HV-01 sichert mit Veeam Backup & Replication — „Server täglich" läuft sauber, „Exchange
+// und SQL" warnt dreimal in Folge (Warn-Alarm), die „Offsite-Kopie" meldet seit drei Tagen keinen
+// Lauf mehr (Überfällig, eigene Schwelle 48 h). SRV-DC01 sichert mit der Windows-Server-Sicherung
+// (täglich erfolgreich), SRV-FILE01 hat kein Sicherungsprogramm.
+// pattern: Ergebnis je Tag, ÄLTESTER zuerst (S erfolgreich, W Warnung, F Fehler, - kein Lauf);
+// lagMin: wie lange das Ende des jüngsten Tageslaufs zurückliegt.
+const BACKUPS = {
+  "Musterbau GmbH": {
+    agents: {
+      "HV-01": { veeam_br: "ok", veeam_agent: "not_installed", wsb: "not_configured" },
+      "SRV-DC01": { veeam_br: "not_installed", veeam_agent: "not_installed", wsb: "ok" },
+      "SRV-FILE01": { veeam_br: "not_installed", veeam_agent: "not_installed", wsb: "not_installed" },
+    },
+    jobs: [
+      { host: "HV-01", product: "veeam_br", name: "Server täglich", type: "Backup", target: "NAS-Serverraum (Repository)",
+        pattern: "SSSSSSSSSSSSSS", lagMin: 9 * 60, minutes: 42, sizeGb: 38, nextInMin: 15 * 60 },
+      { host: "HV-01", product: "veeam_br", name: "Exchange und SQL", type: "Backup", target: "NAS-Serverraum (Repository)",
+        pattern: "SSSSSSSSSSSWWW", lagMin: 8 * 60, minutes: 35, sizeGb: 21, nextInMin: 16 * 60,
+        warning: "Unable to truncate SQL Server transaction logs on SRV-SQL01: access denied for the guest processing account." },
+      { host: "HV-01", product: "veeam_br", name: "Offsite-Kopie Rechenzentrum", type: "BackupSync", target: "Cloud Connect (Rechenzentrum)",
+        pattern: "SSSSSSSSSSS---", lagMin: 7 * 60, minutes: 95, sizeGb: 12, maxAgeHours: 48, nextNote: "After job: Server täglich" },
+      { host: "SRV-DC01", product: "wsb", name: "Windows-Server-Sicherung", type: "Zeitplan", target: "USB-Platte (Sicherungsziel 1)",
+        pattern: "SSSSSSSSSSSSSS", lagMin: 11 * 60, minutes: 18, nextInMin: 13 * 60 },
+    ],
+    alerts: [
+      { job: "Exchange und SQL", type: "warning", severity: "warning", openedMin: 8 * 60 - 30 },
+      { job: "Offsite-Kopie Rechenzentrum", type: "overdue", severity: "error", openedMin: 20 * 60 },
+    ],
+  },
+};
+
+// Schreibt die Backup-Demo EINES Kunden (Erst-Seed und Nachzug seedBackupsForCustomer). Die
+// Zusammenfassung je Job rechnet backups.summarize() aus den erfundenen Läufen — wie der Server.
+async function seedBackupRows(w, { c, agents, at, alertTime, customerId }) {
+  const bk = BACKUPS[c.name];
+  if (!bk) return;
+  const backups = require("./backups");
+  const DAYM = 24 * 60;
+  const stamps = AGENT_STAMPS[c.name] || {};
+  for (const [host, products] of Object.entries(bk.agents)) {
+    const a = agents.get(host);
+    if (!a) continue;
+    const seen = stamps[host] || 10;
+    await w.ins("rmm_backup_agents", {
+      agent_id: a.id, products: J(Object.fromEntries(Object.entries(products).map(([k, state]) => [k, { state, detail: "" }]))),
+      last_requested_at: at(seen + 3), last_result_at: at(seen + 2), next_due_at: at(seen - 117), last_error: "",
+    });
+  }
+  const jobIds = new Map();
+  for (const j of bk.jobs) {
+    const a = agents.get(j.host);
+    if (!a) continue;
+    const days = j.pattern.length;
+    const runs = [];
+    for (let i = 0; i < days; i++) {
+      const ch = j.pattern[i];
+      if (ch === "-") continue;
+      const endMin = (days - 1 - i) * DAYM + j.lagMin;
+      const result = ch === "S" ? "success" : ch === "W" ? "warning" : "failed";
+      runs.push({
+        started_at: at(endMin + j.minutes), ended_at: at(endMin), result, duration_seconds: j.minutes * 60,
+        size_bytes: j.sizeGb ? Math.round((j.sizeGb + ((i * 7) % 5) / 10) * 1024 ** 3) : null,
+        message: result === "warning" ? j.warning || "" : result === "failed" ? j.failure || "" : "",
+      });
+    }
+    const sum = backups.summarize(runs);
+    const alert = (bk.alerts || []).find((x) => x.job === j.name);
+    const row = await w.ins("rmm_backup_jobs", {
+      agent_id: a.id, job_key: `${j.product}:${j.name.toLowerCase()}`, product: j.product, name: j.name, job_type: j.type, target: j.target,
+      schedule_enabled: j.product === "wsb" ? null : true,
+      next_run_at: j.nextInMin ? at(-j.nextInMin) : null, next_run_note: j.nextNote || "",
+      last_run_at: sum.lastRunAt, last_result: sum.lastResult, last_duration_seconds: sum.lastDurationSeconds, last_size_bytes: sum.lastSizeBytes,
+      last_message: sum.lastMessage, last_success_at: sum.lastSuccessAt, running: false, fail_streak: sum.failStreak, warn_streak: sum.warnStreak,
+      max_age_hours: j.maxAgeHours || null, monitored: true, missing: false, alert_state: alert ? alert.type : "",
+      first_seen_at: at(40 * DAYM), last_seen_at: at((stamps[j.host] || 10) + 2),
+    });
+    jobIds.set(j.name, { id: row.id, agent: a, job: j });
+    for (const r of runs) await w.ins("rmm_backup_runs", { job_id: row.id, ...r });
+  }
+  for (const al of bk.alerts || []) {
+    const x = jobIds.get(al.job);
+    if (!x) continue;
+    const lastOkMin = x.job.lagMin + (x.job.pattern.length - 1 - x.job.pattern.lastIndexOf("S")) * DAYM;
+    const reason = al.type === "overdue"
+      ? `Überfällig: letzte erfolgreiche Sicherung vor ${backups.hoursText(lastOkMin / 60)} (erlaubt: ${x.job.maxAgeHours || 26} h).`
+      : `Warnung: letzter Lauf mit Warnung (3× in Folge): ${x.job.warning || ""}`;
+    await w.ins("rmm_alerts", {
+      customer_id: customerId, general_device_id: x.agent.general_device_id, device_name: x.job.host, check_id: null,
+      title: `Datensicherung: ${x.job.name}`,
+      detail: `${reason} Veeam Backup & Replication, Ziel ${x.job.target}, Gerät ${x.job.host}. Der Alarm schließt sich, sobald wieder eine Sicherung erfolgreich gemeldet wird.`,
+      severity: al.severity, status: "open", opened_at: alertTime(al.openedMin), kind: "backup", location_id: x.agent.location_id || null,
+      ticket_external_id: `backup:job:${x.id}`,
+    });
   }
 }
 
@@ -600,6 +699,7 @@ const COUNT_LABELS = {
   rmm_device_metrics: "Messwerte", rmm_device_metrics_hourly: "Messwerte (Stunde)", rmm_device_metrics_daily: "Messwerte (Tag)",
   rmm_device_patches: "Patches je Gerät", rmm_patch_approvals: "Patch-Freigaben", rmm_patch_holds: "Patch-Sperren",
   rmm_swupdate_state: "Software-Updates je Gerät", rmm_swupdate_approvals: "Software-Update-Freigaben", rmm_swupdate_log: "Software-Update-Verlauf",
+  rmm_backup_agents: "Backup-Abfragestand", rmm_backup_jobs: "Sicherungsjobs", rmm_backup_runs: "Sicherungsläufe",
   rmm_device_secrets: "BitLocker/LAPS", rmm_device_software: "Software je Gerät", rmm_device_software_upgrades: "Software-Updates",
   rmm_software_catalog: "Softwarekatalog", rmm_file_transfers: "Dateiübertragungen", rmm_incidents: "Vorfälle",
   rmm_incident_events: "Vorfall-Ereignisse", rmm_jobs: "Jobs", rmm_job_runs: "Job-Läufe", rmm_job_run_targets: "Job-Ziele",
@@ -1160,6 +1260,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
     await w.ins("rmm_software_catalog", { customer_id: customerId, name: s.name, winget_id: s.winget, version: s.version, description: s.description, created_by: TECH.a, created_at: at(30 * 24 * 60) });
   }
   await seedSwUpdateRows(w, { c, customerId, agents, at, alertTime });
+  await seedBackupRows(w, { c, customerId, agents, at, alertTime });
 
   // --- Netzwerk-Scan, SNMP -----------------------------------------------------------------------
   if (sc.networkScan) {
@@ -1401,6 +1502,27 @@ async function seedSwUpdatesForCustomer(db, c, customerId, { now = Date.now(), c
   return { counts };
 }
 
+// Nachzug für Demo-Kunden, deren RMM-Daten schon vor der Backup-Überwachung standen. Idempotent
+// über das, was da ist: hat schon ein Agent des Kunden einen Abfragestand oder Sicherungsjob,
+// passiert nichts. Aufrufer: seed-demo.js runBackups (Transaktion und Marke dort).
+async function seedBackupsForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  if (!BACKUPS[c.name]) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const at = (minAgo) => new Date(now - minAgo * MIN);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const ids = [...agents.values()].map((a) => a.id);
+  const have = await db.query(
+    `SELECT 1 FROM rmm_backup_jobs WHERE agent_id = ANY($1::int[]) UNION ALL SELECT 1 FROM rmm_backup_agents WHERE agent_id = ANY($1::int[]) LIMIT 1`, [ids]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  const r = await db.query(`SELECT min(created_at) AS t FROM rmm_notification_rules WHERE enabled AND (customer_id IS NULL OR customer_id = $1)`, [customerId]);
+  const floor = r.rows[0] && r.rows[0].t ? new Date(r.rows[0].t).getTime() : null;
+  const alertTime = (minAgo) => { const t = now - minAgo * MIN; return new Date(floor !== null && t >= floor ? floor - MIN : t); };
+  await seedBackupRows(w, { c, customerId, agents, at, alertTime });
+  return { counts };
+}
+
 // Zahlen für --dry-run: derselbe Code ohne Datenbank.
 async function dryRunCounts(customers) {
   const per = [];
@@ -1417,5 +1539,5 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, seedRmmForCustomer, seedSwUpdatesForCustomer, dryRunCounts, demoGuid, enrollToken,
+  SW_UPDATES, SW_POLICY, BACKUPS, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, dryRunCounts, demoGuid, enrollToken,
 };

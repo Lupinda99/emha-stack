@@ -468,6 +468,80 @@ Version wieder oder nach „Jetzt freigeben“.
 > künftiges, signiertes Agent-Update kann die Rohliste mit der Spalte „Quelle“ mitschicken — der
 > Server liest sie dann schon.
 
+## Datensicherung (Backup-Überwachung)
+
+Das RMM liest die Sicherungsjobs direkt aus **Veeam Backup & Replication**, dem **Veeam Agent for
+Windows** und der **Windows-Server-Sicherung** — je Job mit Ampel, Verlauf und Alarm. Dafür
+schickt der Server im eingestellten Abstand ein fest eingebautes, nur lesendes Prüfskript
+(„Datensicherung überwachen“ aus der Skriptbibliothek) an das Gerät; es hat keine Parameter und
+ändert nichts. Fehlt ein Sicherungsprogramm, steht es als **nicht installiert** da — das ist kein
+Fehler.
+
+**Ansehen**: Kunde → **RMM-Einstellungen** → Abschnitt **Datensicherung**
+(`#/kunden/<id>/rmm?abschnitt=datensicherung`). Jede Zeile ist ein Job mit:
+
+- **Stand** als Wort mit Zeichen: *Erfolgreich* (✓), *Warnung* (!), *Fehler* (✕), *Überfällig*
+  (✕), *Unbekannt* (–) oder *Nicht überwacht* (–), darunter der Grund in einem Satz.
+- **Letzte Läufe**: die letzten 14 Läufe als Leiste, ältester links (✓ erfolgreich, ! Warnung,
+  ✕ fehlgeschlagen, ▸ läuft). Zeit und Ergebnis stehen im Tooltip.
+- **Letzte erfolgreiche** Sicherung mit der geltenden Schwelle und **Nächster Lauf**.
+- **Details …**: Programm, Ziel, letzte Dauer und Größe, die Meldung des Programms, der Verlauf
+  der letzten 30 Tage und die Alarme zu diesem Job.
+
+Die Kennzahlen oben filtern die Liste (*Mit Problemen*, *Erfolgreich*, *Unbekannt oder aus*).
+Unter **Sicherungsprogramme je Gerät** steht, was auf jedem Gerät gefunden wurde, wann zuletzt
+abgefragt wurde und warum eine Abfrage nicht lief (etwa „Richtlinie erlaubt das nicht“).
+**Jetzt abfragen** holt den Stand sofort von allen erreichbaren Geräten (Recht „Inventar und
+Messwerte abrufen“). Am **Gerät** (Überblick) steht derselbe Abschnitt, sobald dort ein
+Sicherungsprogramm gefunden wurde; im **Lagebild** zeigt die Kachel **Sicherungen mit Problemen**
+die Summe, die Kundentabelle eine Spalte **Datensicherung**. Der **Monatsbericht** hat einen
+Abschnitt Datensicherung mit Läufen, Erfolgsquote und Stand je Job.
+
+**So wird bewertet**:
+
+- **Fehler**: der letzte abgeschlossene Lauf ist fehlgeschlagen — Alarm sofort.
+- **Überfällig**: die letzte erfolgreiche Sicherung ist älter als die Schwelle (Vorgabe
+  **26 Stunden**) — Alarm sofort. Läufe mit Warnung zählen als Sicherung (Veeam legt dabei einen
+  Wiederherstellungspunkt an). 26 statt 24 Stunden, damit ein täglicher Lauf auch über die
+  Zeitumstellung (eine Nacht mit 25 Stunden) und bei kleinen Verspätungen nicht anschlägt.
+- **Warnung**: der letzte Lauf endete mit Warnung — Alarm erst, wenn das **3-mal in Folge**
+  passiert (einstellbar).
+- **Unbekannt**: seit drei Abfrageintervallen kam kein Ergebnis vom Gerät, oder ein neuer Job hat
+  noch keinen Lauf gemeldet. Ein offener Alarm bleibt dann stehen, ein neuer öffnet sich nicht.
+  Fehler und Überfällig bleiben auch ohne neues Ergebnis stehen.
+- **Nicht überwacht**: von Hand herausgenommen, im Sicherungsprogramm ist der Zeitplan aus, oder
+  der Job wird nicht mehr gemeldet (gelöscht/umbenannt; nach 30 Tagen verschwindet er).
+
+**Je Job einstellen** (Details …, Recht „Checks und Gruppen bearbeiten“): eine **eigene Schwelle** in Stunden
+(z. B. 170 für eine wöchentliche Kopie; leer = Wert der Richtlinie) und **Diesen Job überwachen**
+an/aus.
+
+**Alarme**: je Job höchstens ein offener Alarm „Datensicherung: <Job>“ in der Arbeitsliste — mit
+Benachrichtigung nach den Alarmregeln und, wenn die Richtlinie es sagt (Vorgabe an), einem
+**Ticket** über die Ticket-Regeln des Service Desks. Ein neuer Alarm desselben Jobs landet im
+offenen Ticket. Der Alarm schließt sich von selbst, sobald wieder eine Sicherung erfolgreich
+gemeldet wird; wird das Ticket geschlossen, schließt sich auch der Alarm. Einen von Hand
+aufgelösten Alarm öffnet die Überwachung erst wieder, wenn sich der Grund ändert (etwa von
+Überfällig zu Fehler) oder nach einer Erholung.
+
+**Richtlinie** (Gruppe „Datensicherung“ — global, je Geräterolle, Kunde, Standort oder Gerät):
+
+- **Backup-Überwachung**: *automatisch* (Vorgabe: Server immer; andere Geräte werden einmal am
+  Tag abgesucht und erst dann regelmäßig gefragt, wenn dort ein Sicherungsprogramm gefunden
+  wurde), *alle Geräte* oder *aus*.
+- **Abfrage alle … Minuten** (Vorgabe 120), **Schwelle** in Stunden (Vorgabe 26),
+  **Alarm nach … Warnungen in Folge** (Vorgabe 3), **bei Alarm ein Ticket anlegen** (Vorgabe an).
+
+> [!hinweis] Das Prüfskript läuft wie die Prüfskripte der Checks: Es braucht in der Fernwartung
+> „Skripte und Befehle“ (Stufe *Standard* oder *Voll*; bei *Eingeschränkt* bzw. der Vorlage „Nur
+> überwachen“ steht unter „Sicherungsprogramme je Gerät“, dass die Richtlinie es nicht erlaubt),
+> und der **Notaus „Skripte und Automatik“** sowie der Vorfall-Modus halten es an. Offline-Geräte
+> werden nicht gefragt. Das geht mit den heutigen Agenten ohne Update.
+
+> [!hinweis] Die Vorlage **Backup-Überwachung Server** unter Checks (Ereignisse 190/5/49/517 und
+> das ältere Prüfskript „letzte erfolgreiche Sicherung“) gibt es weiter. Wer die Datensicherung
+> hier nutzt, braucht sie nicht zusätzlich — sonst kommen doppelte Alarme.
+
 ## RMM: Lagebild, Alarme, Globale Einstellungen
 
 RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei Reiter:

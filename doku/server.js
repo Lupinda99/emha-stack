@@ -4632,6 +4632,9 @@ require("./software-routes").register(app, { pool, requirePermission, logAudit, 
 // Software-Updates (Drittanbieter, WinGet) als Richtlinie (Welle 1, 2026-09-30): Übersicht je
 // Kunde, Freigaben, „Jetzt suchen". Takt unten neben Windows Update.
 require("./swupdate-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+// Backup-Überwachung als Integration (Welle 2, 2026-09-30): Kunde › RMM › Datensicherung,
+// Geräteansicht, Lagebild-Kachel. Takt unten neben den Software-Updates.
+require("./backup-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 // RMM-Verwaltung (Portal 2026-09-28): Stand aller Einstellungsbereiche für die Kacheln.
 require("./rmm-admin-routes").register(app, { pool, requirePermission });
@@ -4820,6 +4823,16 @@ setInterval(async () => {
     if (r && (r.installs || r.released)) console.log(`Software-Updates: ${r.installs} Aktualisierungen angestoßen, ${r.released} hängende zurückgesetzt`);
   } catch (err) {
     console.error("Software-Update-Lauf fehlgeschlagen:", err.message);
+  }
+}, 5 * 60 * 1000).unref();
+// Backup-Überwachung (backup-engine.js): fällige Geräte abfragen (Bibliotheksskript backup-monitor)
+// und Überfällig-/Fehler-Alarme nachziehen — Überfällig entsteht durch Zeitablauf.
+setInterval(async () => {
+  try {
+    const r = await require("./backup-engine").tick(pool, { logAudit });
+    if (r && (r.polls || r.opened || r.resolved)) console.log(`Datensicherung: ${r.polls} Abfragen, ${r.opened} Alarme geöffnet, ${r.resolved} geschlossen`);
+  } catch (err) {
+    console.error("Backup-Überwachung fehlgeschlagen:", err.message);
   }
 }, 5 * 60 * 1000).unref();
 setInterval(async () => {
