@@ -52,11 +52,35 @@ function routeNoticeHtml(status, title, intro, next, action) {
       ${action}
     </div>`;
 }
+// Name der Ansicht für „Kein Zugriff auf …“, aus der Adresse (Live-Check H6: der Titel „Kein Zugriff“ allein sagte nicht, worauf).
+const ROUTE_AREA_NAMES = {
+  "": "das RMM-Dashboard", kunden: "die RMM-Kundenliste", geraete: "die RMM-Geräteliste", patching: "Patching", programme: "Software", software: "den Softwarekatalog",
+  aktivitaeten: "die Aktivitäten", alarme: "die Alarme", konfiguration: "die RMM-Konfiguration", updates: "die Windows-Update-Konfiguration",
+  agenten: "den Agent-Lebenszyklus", checks: "die Prüfungen", skripte: "die Skriptbibliothek", benachrichtigungen: "die Benachrichtigungen",
+  vorfaelle: "die Vorfälle", wartung: "die Wartungsfenster", gruppen: "die Gerätegruppen", monatsberichte: "die Monatsberichte", richtlinien: "die Richtlinien", jobs: "die Jobs",
+};
+function routeAreaName(hash) {
+  const parts = String(hash || "").replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
+  if (parts[0] === "rmm") return ROUTE_AREA_NAMES[parts[1] || ""] || "diese RMM-Ansicht";
+  if (parts[0] === "kunden" && /^\d+$/.test(parts[1] || "")) {
+    const tab = parts[2] || "";
+    if (tab === "rmm") return "die RMM-Einstellungen des Kunden";
+    if (tab === "alarme") return "die Alarme des Kunden";
+    if (tab === "patching") return "Patching des Kunden";
+    if (tab === "software") return "die Software des Kunden";
+    if (tab === "aktivitaeten") return "die Aktivitäten des Kunden";
+  }
+  return "diese Ansicht";
+}
 function accessOrMissingHtml(err) {
   if (!err || (err.status !== 403 && err.status !== 404)) return "";
   const back = `<a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>`;
   if (err.status === 403) {
-    return routeNoticeHtml(403, "Kein Zugriff", "Für diese Ansicht fehlt dir das Recht.", "Frag bei Bedarf einen Administrator nach dem Recht — oder geh zurück zur Kundenliste.", back);
+    // Nennt die Antwort das fehlende Recht (requirePermission in server.js), steht es mit Klartext da.
+    const key = err.data && typeof err.data.permission === "string" ? err.data.permission : "";
+    const label = err.data && typeof err.data.permissionLabel === "string" ? err.data.permissionLabel : "";
+    const right = key ? `Dafür fehlt dir das Recht „${escapeHtml(label && label !== key ? label : key)}“${label && label !== key ? ` (${escapeHtml(key)})` : ""}.` : "Für diese Ansicht fehlt dir das Recht.";
+    return routeNoticeHtml(403, `Kein Zugriff auf ${escapeHtml(routeAreaName(window.location.hash))}`, right, "Frag bei Bedarf einen Administrator nach dem Recht — oder geh zurück zur Kundenliste.", back);
   }
   const why = escapeHtml(err.message && err.message !== `Fehler (404)` ? err.message : "Das gibt es hier nicht (mehr).");
   return routeNoticeHtml(404, "Nicht gefunden", why, "Die Adresse ist veraltet oder der Eintrag wurde entfernt. Über die Kundenliste findest du weiter.", back);
@@ -4220,6 +4244,8 @@ function drawItDoku(customerId, locations) {
     itDokuActiveTab = key;
     // Ein Reiterwechsel von Hand ist kein Deep-Link: weder springen noch einen Dialog öffnen.
     itDokuOpenRecordId = null;
+    // Der Reiter steht in der Adresse (Neuladen und Lesezeichen behalten ihn; Live-Check N4). replaceState löst keine Navigation aus.
+    if (window.location.hash.startsWith(`#/kunden/${customerId}/it-doku`)) history.replaceState(history.state, "", `#/kunden/${customerId}/it-doku?tab=${encodeURIComponent(key)}`);
     drawItDoku(customerId, locations);
     document.getElementById(`itdoku-tab-${key}`)?.focus();
   };

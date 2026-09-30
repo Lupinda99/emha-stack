@@ -76,8 +76,8 @@ function wlHash(f) {
   const qs = p.toString();
   return `${opts.baseHash || "#/rmm/alarme"}${qs ? `?${qs}` : ""}`;
 }
-function wlApiUrl(f) {
-  const p = new URLSearchParams({ meta: "1", limit: String(WL_PAGE), offset: String((f.page - 1) * WL_PAGE), status: f.status });
+function wlApiUrl(f, offset = (f.page - 1) * WL_PAGE, limit = WL_PAGE) {
+  const p = new URLSearchParams({ meta: "1", limit: String(limit), offset: String(offset), status: f.status });
   if (f.q) p.set("q", f.q);
   if (f.customer) p.set("customer_id", f.customer);
   if (f.type) p.set("check_type", f.type);
@@ -126,6 +126,7 @@ async function renderRmmAlarms(query, opts = {}) {
       <select id="wl-type" aria-label="Check-Art"><option value="">Alle Check-Arten</option>${Object.entries(data.types || {}).map(([k, label]) => `<option value="${k}"${sel(k, f.type)}>${escapeHtml(label)}</option>`).join("")}</select>
       ${resolvedMode ? "" : `<select id="wl-status" aria-label="Status">${Object.entries(WL_STATUS_LABEL).filter(([k]) => k !== "resolved" && k !== "all").map(([k, label]) => `<option value="${k}"${sel(k, f.status)}>${label}</option>`).join("")}</select>`}
       <select id="wl-age" aria-label="Alter">${WL_AGES.map(([v, label]) => `<option value="${v}"${sel(v, f.age)}>${label}</option>`).join("")}</select>
+      <button type="button" class="btn-icon" id="wl-csv" title="Als CSV exportieren (gefilterte Alarme)" aria-label="Als CSV exportieren">${OV_ICON_CSV}</button>
     </div>
     <div class="mb-3 cluster scroll-row" role="group" aria-label="Schwere">
       <span class="chip-group-label">Schwere</span>
@@ -161,6 +162,12 @@ async function renderRmmAlarms(query, opts = {}) {
   // Review Welle 2 M10: „Aufgelöst"/„Alle" nicht mehr in der Auswahl — Erledigt ist das Segment.
   document.getElementById("wl-status")?.addEventListener("change", (e) => set("status", e.target.value));
   document.getElementById("wl-age").addEventListener("change", (e) => set("age", e.target.value));
+  // CSV: alle Seiten der gewählten Filter (Bausteine aus rmm-overview-ui.js: ovExport, ovFetchAll, dokuOverview.alertCsv).
+  document.getElementById("wl-csv")?.addEventListener("click", (e) => ovExport(e.currentTarget,
+    window.dokuOverview.csvName("alarme", opts.fixedCustomer ? `kunde-${opts.fixedCustomer}` : "alle"), async () => {
+      const { rows, cut } = await ovFetchAll(async (offset) => { const page = await api(wlApiUrl(wlState.filters, offset, 200)); return { rows: page.items, total: page.total }; });
+      return { csv: window.dokuOverview.alertCsv(rows), count: rows.length, cut };
+    }));
   view.querySelectorAll("[data-sev]").forEach((chip) => chip.addEventListener("click", () => {
     const on = chip.getAttribute("aria-pressed") !== "true";
     chip.setAttribute("aria-pressed", String(on));

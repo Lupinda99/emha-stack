@@ -122,6 +122,8 @@
 
   // Adressen der Ebenen.
   function baseHash(kind, scope) {
+    // Auf dem Gerät gibt es nur den Feed: Reiter Aktivitäten der Geräteseite (Art und Zeitraum stehen dahinter im Query).
+    if (kind === "activity" && scope.level === "device") return `#/kunden/${scope.customerId}/geraete/${scope.device}/aktivitaeten`;
     const name = { patching: ["patching", "patching"], software: ["programme", "software"], activity: ["aktivitaeten", "aktivitaeten"] }[kind];
     return scope.customerId ? `#/kunden/${scope.customerId}/${name[1]}` : `#/rmm/${name[0]}`;
   }
@@ -379,6 +381,26 @@
       <p>${meta.join(" · ")}</p>
     </li>`;
   }
+  // Stufe als Wort (wie im Feed): Erfolgreich · Warnung · Fehler, bei Alarmen „Behoben“; Information ohne Wort.
+  function activityLevelWord(r) {
+    if (r.kind === "alerts" && r.level === "ok") return "Behoben";
+    return (LEVEL_VIEW[r.level] || LEVEL_VIEW.info).word;
+  }
+  function activityCsv(rows, scope) {
+    const kinds = Object.fromEntries([...ACTIVITY_KINDS, ...ACTIVITY_EXTRA_KINDS]);
+    return toCsv([["Zeit", (r) => (r.at ? dateTimeText(r.at) : "")], ["Art", (r) => kinds[r.kind] || r.kind || ""], ["Stufe", activityLevelWord],
+      ["Titel", (r) => r.title], ["Details", (r) => r.detail || ""], ["Person", (r) => r.actor || ""],
+      ["Gerät", (r) => r.deviceName || ""], ["Kunde", (r) => r.customerName || ""]]
+      .filter(([label]) => !(label === "Kunde" && scope.level !== "global") && !(label === "Gerät" && scope.level === "device")), rows);
+  }
+  // Alarme (Arbeitsliste in rmm-worklist-ui.js): dieselbe CSV-Art wie die übrigen Listen, Spalten wie die Tabelle.
+  const ALERT_SEVERITY_WORD = { critical: "Kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
+  const ALERT_STATUS_WORD = { open: "offen", acknowledged: "bestätigt", suppressed: "unterdrückt", resolved: "aufgelöst" };
+  function alertCsv(rows) {
+    return toCsv([["Alarm", (r) => r.title], ["Details", (r) => r.detail || ""], ["Schwere", (r) => ALERT_SEVERITY_WORD[r.severity] || r.severity || ""],
+      ["Status", (r) => ALERT_STATUS_WORD[r.status] || r.status || ""], ["Gerät", (r) => r.device_name || ""], ["Kunde", (r) => r.customer_name || ""],
+      ["Seit", (r) => (r.opened_at ? dateTimeText(r.opened_at) : "")], ["Zuständig", (r) => r.assignee || ""], ["Notiz", (r) => r.note || ""], ["Ticket", (r) => r.ticket_label || ""]], rows);
+  }
   function activityEmptyText(s) {
     if (s.days === null) return s.kind === "all" ? "Hier ist noch nichts geschehen." : "Dazu gibt es keine Einträge.";
     return s.kind === "all" ? "Im gewählten Zeitraum ist nichts geschehen." : "Im gewählten Zeitraum gibt es dazu nichts.";
@@ -407,7 +429,7 @@
     whenText, dateText, dateTimeText, isoDateText, PATCH_STATUS_VIEW, LEVEL_VIEW, severityHtml, approvalHtml, vulnHtml, availableHtml, versionsText,
     patchHeadHtml, patchColumnCount, patchRowHtml, patchEmptyText, patchCsv,
     softwareHeadHtml, softwareRowHtml, softwareEmptyText, softwareCsv, programHeadHtml, programRowHtml, programCsv,
-    activityItemHtml, activityEmptyText, csvCell, toCsv, csvName,
+    activityItemHtml, activityEmptyText, activityCsv, activityLevelWord, alertCsv, csvCell, toCsv, csvName,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuOverview = api;
@@ -469,7 +491,8 @@ async function ovExport(btn, name, run) {
   try {
     const { csv, count, cut } = await run();
     ovDownload(name, csv);
-    if (cut) stackDialog.warn(`${count} Zeilen exportiert — ${cut} weitere liegen über der Obergrenze von ${window.dokuOverview.EXPORT_MAX}. Filter enger stellen und erneut exportieren.`);
+    // cut: Zahl der fehlenden Zeilen, oder true, wenn sie nicht bekannt ist (Blättern über die Marke).
+    if (cut) stackDialog.warn(`${count} Zeilen exportiert — ${cut === true ? "weitere" : `${cut} weitere`} liegen über der Obergrenze von ${window.dokuOverview.EXPORT_MAX}. Filter enger stellen und erneut exportieren.`);
     else stackDialog.notice(`${count} ${count === 1 ? "Zeile" : "Zeilen"} exportiert.`);
   } catch (err) {
     stackDialog.error(err.message || "Export fehlgeschlagen.");
@@ -478,10 +501,25 @@ async function ovExport(btn, name, run) {
   }
 }
 
+// Die Adresse zieht mit (Zurück, Neuladen, Lesezeichen). Der Verlaufseintrag behält seinen Zustand (gemerkte Scrollposition).
+// Auf dem Gerät nur für die Aktivitäten (der einzige Feed dort), dann mit dem Pfad der Geräteseite.
 function ovSyncHash(kind, scope, query) {
-  if (scope.level === "device") return;
+  if (scope.level === "device" && kind !== "activity") return;
   const base = window.dokuOverview.baseHash(kind, scope);
-  history.replaceState(null, "", `${base}${query ? `?${query}` : ""}`);
+  history.replaceState(history.state, "", `${base}${query ? `?${query}` : ""}`);
+}
+
+// Alle Einträge eines Feeds über die Blätter-Marke holen (200 je Aufruf) bis EXPORT_MAX. fetchPage(before) → { rows, next }.
+async function ovFetchAllActivity(fetchPage) {
+  const max = window.dokuOverview.EXPORT_MAX;
+  const all = [];
+  let next = null;
+  do {
+    const page = await fetchPage(next);
+    all.push(...page.rows);
+    next = page.next;
+  } while (next && all.length < max);
+  return { rows: all.slice(0, max), cut: Boolean(next) || all.length > max };
 }
 
 function ovDebounce(fn, ms = 300) {
@@ -597,7 +635,7 @@ async function ovMountPatching(host, scope, query) {
 
   async function reload() {
     const seq = ++S.seq;
-    ovSyncHash("patching", scope, O.patchQuery(st));
+    if (host.isConnected) ovSyncHash("patching", scope, O.patchQuery(st));
     $("ov-table").setAttribute("aria-busy", "true");
     try {
       const data = await fetchPage(0);
@@ -711,7 +749,7 @@ async function ovMountSoftware(host, scope, query) {
 
   async function reload() {
     const seq = ++S.seq;
-    ovSyncHash("software", scope, O.softwareQuery(st));
+    if (host.isConnected) ovSyncHash("software", scope, O.softwareQuery(st));
     $("ov-table").setAttribute("aria-busy", "true");
     try {
       const data = await fetchPage(0);
@@ -789,7 +827,10 @@ async function ovMountActivity(host, scope, query, opts = {}) {
         <span id="ov-segs"></span>
         <select id="ov-days" aria-label="Zeitraum">${dayOptions.map(([d, label]) => `<option value="${dayValue(d)}"${d === st.days ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
       </div>
-      <div class="list-toolbar-actions"><span class="text-sm muted">Zeiten in MEZ/MESZ</span></div>
+      <div class="list-toolbar-actions">
+        <span class="text-sm muted">Zeiten in MEZ/MESZ</span>
+        <button type="button" class="btn-icon" id="ov-csv" title="Als CSV exportieren (gewählte Art und Zeitraum)" aria-label="Als CSV exportieren">${OV_ICON_CSV}</button>
+      </div>
     </div>
     <section class="card ov-feed-card">
       <div class="card-head"><h2>Aktivitäten</h2><span class="card-meta">neueste zuerst${opts.cardLink ? ` · <a href="${escapeHtml(opts.cardLink.href)}">${escapeHtml(opts.cardLink.label)}</a>` : ""}</span></div>
@@ -814,7 +855,7 @@ async function ovMountActivity(host, scope, query, opts = {}) {
 
   async function reload() {
     const seq = ++S.seq;
-    ovSyncHash("activity", scope, O.activityQuery(st, defaultDays));
+    if (host.isConnected) ovSyncHash("activity", scope, O.activityQuery(st, defaultDays));
     $("ov-feed").setAttribute("aria-busy", "true");
     try {
       const data = await fetchPage(null);
@@ -852,6 +893,10 @@ async function ovMountActivity(host, scope, query, opts = {}) {
     if (seg && host.contains(seg)) { st.kind = seg.dataset.seg; ovMarkSegment(host, st.kind); reload(); }
   });
   $("ov-days").addEventListener("change", (e) => { st.days = e.target.value === "all" ? null : Number(e.target.value); reload(); });
+  $("ov-csv").addEventListener("click", (e) => ovExport(e.currentTarget, O.csvName("aktivitaeten", opts.exportName || (scope.customerId ? ovCustomerSlug : "alle")), async () => {
+    const { rows, cut } = await ovFetchAllActivity((before) => api(O.activityUrl(scope, st, before, 200)));
+    return { csv: O.activityCsv(rows, scope), count: rows.length, cut };
+  }));
   draw();
 }
 
@@ -900,8 +945,29 @@ function renderCustomerSoftware(customerId, query) { return ovRenderCustomer("so
 function renderCustomerActivity(customerId, query) { return ovRenderCustomer("activity", "Aktivitäten", customerId, query, ovMountActivity); }
 
 // Geräteseite › Aktivitäten (device-page-ui.js): der Feed ersetzt den früheren Verlauf.
-function renderDeviceActivity(host, customerId, deviceKey) {
-  return ovMountActivity(host, window.dokuOverview.scopeOf(customerId, deviceKey), null, {
+// query: Art und Zeitraum aus der Adresse der Geräteseite (#/kunden/:id/geraete/:dev/aktivitaeten?kind=…&days=…); name: für den CSV-Dateinamen.
+function renderDeviceActivity(host, customerId, deviceKey, query, name) {
+  return ovMountActivity(host, window.dokuOverview.scopeOf(customerId, deviceKey), query || null, {
     cardLink: { href: `#/datenpflege/verlauf/${customerId}`, label: "Alle Änderungen des Kunden" },
+    exportName: name || "",
   });
+}
+
+// Karte „Aktivitäten“ im Geräte-Überblick: die neuesten Einträge aus demselben Feed (gleiche deutschen Texte wie der Reiter).
+async function renderDeviceActivityCard(host, customerId, deviceKey, limit = 15) {
+  const O = window.dokuOverview;
+  const scope = O.scopeOf(customerId, deviceKey);
+  host.innerHTML = `<p class="m-0 text-sm muted" role="status">Lädt Aktivitäten …</p>`;
+  try {
+    const data = await api(O.activityUrl(scope, { kind: "all", days: null }, null, limit));
+    if (!host.isConnected) return;
+    const now = new Date();
+    host.innerHTML = data.rows.length
+      ? `<ul class="feed-list ov-feed">${data.rows.map((r) => O.activityItemHtml(r, scope, now)).join("")}</ul>`
+      : `<p class="m-0 text-sm muted">Für dieses Gerät wurde noch nichts aufgezeichnet.</p>`;
+  } catch (err) {
+    if (!host.isConnected) return;
+    host.innerHTML = `<p class="m-0 text-sm muted">Die Aktivitäten konnten nicht geladen werden. <button type="button" class="btn btn-ghost btn-sm" data-ov-retry>Erneut versuchen</button></p>`;
+    host.querySelector("[data-ov-retry]")?.addEventListener("click", () => renderDeviceActivityCard(host, customerId, deviceKey, limit));
+  }
 }
