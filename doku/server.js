@@ -3826,7 +3826,7 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
     if (!(await featureFlags.isEnabled(pool, flagFor, ctx))) {
       await logAudit(pool, { customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
         action: "denied", detail: `${type}: Funktion ${flagFor} für dieses Gerät nicht freigeschaltet`, actor: currentUser(req), result: "denied" });
-      return res.status(403).json({ error: "Diese Funktion ist für dieses Gerät nicht freigeschaltet (Feature Flag)." });
+      return res.status(403).json({ error: featureFlags.offSentence(flagFor) });
     }
   }
   // Geräterichtlinie (Kap. 109/110): zweite, vom Nutzerrecht unabhängige Ebene. Skripte, Dateien,

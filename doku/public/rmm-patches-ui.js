@@ -40,7 +40,7 @@ function renderUpdatesTool(panel, agent) {
         <p class="m-0 text-sm muted">${escapeHtml(patchPolicyText(data.policy))} — <a href="#/rmm/updates">Freigaben</a></p>
       </section>
       ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Keine Updates bekannt</h2><p>Nach der ersten Suche stehen hier die ausstehenden Windows-Updates.</p></div>` : `
-      <section class="mt-4 card">
+      <section class="mt-4 card"><div class="table-wrap">
         <table class="data-table is-compact is-cards">
           <caption class="sr-only">Windows-Updates dieses Geräts</caption>
           <thead><tr>${mayInstall ? '<th scope="col"><span class="sr-only">Auswahl</span></th>' : ""}<th scope="col">Update</th><th scope="col">Schwere</th><th scope="col">Stand</th><th scope="col">Freigabe</th></tr></thead>
@@ -53,7 +53,7 @@ function renderUpdatesTool(panel, agent) {
             <td data-label="Freigabe">${patchBadge(PATCH_DECISION, p.decision)}${p.held ? ` ${rmmStatusBadge("danger", "zurückgehalten")}` : p.decision === "approved" && !p.ringReady ? ` ${rmmStatusBadge("info", "wartet")} <span class="text-xs muted">${escapeHtml(p.waitReason || "wartet auf Ring")}</span>` : ""}${p.gateNote ? ` <span class="text-xs muted">${escapeHtml(p.gateNote)}</span>` : ""}</td>
           </tr>`).join("")}</tbody>
         </table>
-      </section>`}`;
+      </div></section>`}`;
     panel.querySelector("[data-scan]")?.addEventListener("click", async (e) => {
       e.target.disabled = true;
       try { await api(`/api/agents/${agent.id}/patches/scan`, { method: "POST" }); e.target.textContent = "Suche läuft — dauert einige Minuten"; }
@@ -254,7 +254,7 @@ async function renderRmmUpdates() {
         Gehen nach einer Installation auffällig viele Geräte offline, scheitern oder bekommen einen Fehler-Alarm, hält das Gesundheits-Tor das Update überall an.</p>
     </section>
     ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Nichts ausstehend</h2><p>Kein Gerät meldet fehlende Updates — oder es hat noch keines gesucht.</p></div>` : `
-    <section class="mt-4 card">
+    <section class="mt-4 card"><div class="table-wrap">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Ausstehende Updates</caption>
         <thead><tr>${mayApprove ? `<th class="select-cell"><input type="checkbox" id="upd-all" aria-label="Alle Updates auswählen"></th>` : ""}<th scope="col">Update</th><th scope="col">Schwere</th><th scope="col" class="num">Fehlt</th><th scope="col" class="num">Fehlgeschl.</th><th scope="col" class="num">Installiert</th><th scope="col">Freigabe</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -273,7 +273,7 @@ async function renderRmmUpdates() {
             <button type="button" class="btn btn-ghost btn-sm" data-hold="${escapeHtml(u.update_id)}">Zurückhalten / Freigabe zurückziehen …</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
       </table>
-    </section>`}`;
+    </div></section>`}`;
   // Sammelfreigabe (Tiefe-Runde R10).
   const selected = new Set();
   const bar = document.getElementById("upd-bulk");

@@ -138,3 +138,11 @@ test("startsOnTop: anderes Gerät oder Tabelle ↔ Gerät oben, Reiterwechsel un
   assert.equal(P.startsOnTop("33:geraete", "33:511", 0), false, "gemerkte 0 ist auch eine Position");
   assert.equal(P.startsOnTop("33:geraete", "33:agent-42", undefined), true);
 });
+
+test("contactText: Verbindung wiederholt das Zustandswort nicht (Live-Check B15)", () => {
+  assert.equal(P.contactText("Offline", "Offline seit 4 Tagen"), "seit 4 Tagen");
+  assert.equal(P.contactText("Noch nie gemeldet", "noch nie gemeldet"), "");
+  assert.equal(P.contactText("In Ordnung", "Online"), "Online");
+  assert.equal(P.contactText("Kontakt unregelmäßig", "Zuletzt vor 2 Stunden"), "Zuletzt vor 2 Stunden");
+  assert.equal(P.contactText("ohne Agent", ""), "");
+});

@@ -172,7 +172,17 @@
     return !(typeof savedY === "number" && Number.isFinite(savedY) && savedY >= 0);
   }
 
-  const api = { TABS, DETAIL_SUBS, PATCH_SUBS, TOOL_SUBS, SETTINGS_SUBS, tabsFor, subsFor, resolve, pageHref, kindOf, healthOf, sparkPath, feedTime, startsOnTop };
+  // Text der Verbindung neben dem Zustandswort, ohne es zu wiederholen (Live-Check B15): gleiches Wort
+  // → weglassen; „Offline" + „Offline seit 4 Tagen" → „seit 4 Tagen".
+  function contactText(word, label) {
+    const w = String(word || "").trim().toLowerCase();
+    const l = String(label || "").trim();
+    if (!l || l.toLowerCase() === w) return "";
+    if (w === "offline" && /^offline\s+/i.test(l)) return l.replace(/^offline\s+/i, "");
+    return l;
+  }
+
+  const api = { TABS, DETAIL_SUBS, PATCH_SUBS, TOOL_SUBS, SETTINGS_SUBS, tabsFor, subsFor, resolve, pageHref, kindOf, healthOf, sparkPath, feedTime, startsOnTop, contactText };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDevicePage = api;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -452,6 +462,10 @@ function dpHeadHtml(ctx, tab, sub) {
   ];
   // Statuszeile: Zustand (Zeichen + Wort) | Verbindung | Typ · Standort · IP · Agent/Kontakt/Quarantäne.
   const contact = a ? agentContact(a) : d ? deviceStatus(d, null) : null;
+  // Verbindung ohne Wiederholung des Zustands („○ Offline | ○ Offline seit 4 Tagen" → „… | seit 4 Tagen").
+  const contactText = contact
+    ? window.dokuDevicePage.contactText(health.word, a ? contact.label : d.last_seen_at || d.last_source ? contact.label : "Kein Kontakt (nur Dokumentation)")
+    : "";
   const facts = [
     kindLabel,
     loc,
@@ -462,7 +476,7 @@ function dpHeadHtml(ctx, tab, sub) {
   const inMaint = (ctx.maint || []).some((m) => m.active);
   const status = [
     `<span class="dp-health ${health.st}"><span aria-hidden="true">${health.sign}</span> ${escapeHtml(health.word)}</span>`,
-    contact ? `<span class="dp-contact"><span class="dot ${contact.dot}" aria-hidden="true"></span>${escapeHtml(a ? contact.label : d.last_seen_at || d.last_source ? contact.label : "Kein Kontakt (nur Dokumentation)")}</span>` : "",
+    contactText ? `<span class="dp-contact"><span class="dot ${contact.dot}" aria-hidden="true"></span>${escapeHtml(contactText)}</span>` : "",
     inMaint ? `<span class="badge badge-info">‖ Wartung</span>` : "",
     `<span class="muted">${escapeHtml(facts.join(" · "))}</span>`,
   ].filter(Boolean);
@@ -516,6 +530,9 @@ function dpQuickItem(ctx, key) {
 }
 
 // Schnellsymbole neben dem Namen: Fernsteuerung · Terminal · Skript ausführen · Dateien · Aufwecken.
+// Jedes Symbol ÖFFNET nur den Ort (Werkzeug bzw. Details › Netzwerkadapter); was wirkt — eine
+// protokollierte Sitzung, ein Weckruf — startet dort ein bewusster Knopf (Live-Check B5: das Symbol
+// Fernsteuerung startete sofort eine Bildschirmsitzung).
 // Ohne Recht kein Symbol; geht es gerade nicht (Richtlinie, Notaus, Agent aus), steht es gesperrt da —
 // fokussierbar (aria-disabled statt disabled), ein Klick oder Enter nennt den Grund (Review B, L6).
 function dpQuickHtml(ctx) {
@@ -531,10 +548,6 @@ function dpQuickHtml(ctx) {
       const q = dpQuickItem(ctx, key);
       if (!q) { out.push(noService ? off(icon, label, noService) : toolLink(icon, label, tool)); return; }
       if (!q.ok) { out.push(off(icon, label, q.reason)); return; }
-      if (key === "remote" && q.installed) {
-        out.push(`<button type="button" class="btn-icon" data-dp-remote title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${dpIcon(icon)}</button>`);
-        return;
-      }
       out.push(toolLink(icon, label, tool));
     };
     quick("remote", "remote", "Fernsteuerung", "fernsteuerung", "rmm.remote.desktop");
@@ -542,10 +555,23 @@ function dpQuickHtml(ctx) {
     quick("script", "play", "Skript ausführen", "skripte", "rmm.script.run");
     if (can("rmm.files.read")) out.push(noService ? off("folder", "Dateien", noService) : toolLink("folder", "Dateien", "dateien"));
   }
-  if (can("rmm.power.wake") && ((d && d.mac_adresse) || a)) {
-    out.push(`<button type="button" class="btn-icon" id="dp-wake-btn" title="Aufwecken (Wake-on-LAN über einen Agenten am Standort)" aria-label="Aufwecken">${dpIcon("power")}</button>`);
+  if (dpCanWake(ctx)) {
+    out.push(`<a class="btn-icon" href="${dpHref(ctx, "details", "netzwerk")}" title="Aufwecken (Wake-on-LAN) — öffnet Details › Netzwerkadapter" aria-label="Aufwecken">${dpIcon("power")}</a>`);
   }
   return out.length ? `<span class="page-quick" role="group" aria-label="Schnellaktionen">${out.join("")}</span>` : "";
+}
+
+// Einstellungen › Wartung verweist auf „Aktionen“ nur, wenn Neustart dort auch geht; sonst steht der
+// Grund da (Live-Check B10: der Text versprach den Neustart, während er gesperrt war).
+function dpRebootHint(ctx) {
+  const q = ctx.rmm && can("rmm.command.reboot") ? dpQuickItem(ctx, "reboot") : null;
+  if (!q) return "";
+  return q.ok ? "Sofort neu starten oder herunterfahren geht auch über „Aktionen“ oben." : `Sofort neu starten ist gerade gesperrt: ${escapeHtml(q.reason || "")}`;
+}
+
+// Aufwecken geht mit Recht und einer MAC (am Agenten oder dokumentiert).
+function dpCanWake(ctx) {
+  return can("rmm.power.wake") && Boolean((ctx.device && ctx.device.mac_adresse) || ctx.agent);
 }
 
 // „Aktionen ▾": Bearbeiten, Standort, Etikett, lookup, status, Netzwerkplan · Befehle · Wartung/Vorfall.
@@ -564,7 +590,9 @@ function dpActionsMenuHtml(ctx) {
     if (ctx.customer.central_id) items.push(`<button type="button" class="menu-item" role="menuitem" data-action="labels">Etikett drucken</button>`);
     const lookup = ip ? moduleUrlDF("lookup", "", {}) : null;
     if (lookup) items.push(link(lookup, `In ${window.stack.appName("lookup")} prüfen`));
-    if (ip) items.push(`<button type="button" class="menu-item" role="menuitem" data-action="monitor">In ${escapeHtml(window.stack.appName("status"))} überwachen</button>`);
+    // Legt sofort einen Monitor an (schreibend) — nur mit Schreibrecht, sonst endete der Klick in
+    // der Schreibsperre (Live-Check B11).
+    if (ip && meState.canWrite) items.push(`<button type="button" class="menu-item" role="menuitem" data-action="monitor">In ${escapeHtml(window.stack.appName("status"))} überwachen</button>`);
     items.push(link(`#/kunden/${cid}/netzwerkplan?geraet=g${d.id}`, "Im Netzwerkplan zeigen"));
   }
   if (ctx.agent && ctx.rmm) {
@@ -636,20 +664,6 @@ async function dpWireHead(ctx) {
     dpTickets(ctx).then((data) => { if (ticketEl.isConnected) ticketEl.innerHTML = window.deviceTickets.newTicketHtml(ticketHref, data, "btn btn-secondary"); });
   }
   view.querySelectorAll(".page-quick [data-dp-why]").forEach((b) => b.addEventListener("click", () => stackDialog.warn(b.dataset.dpWhy)));
-  // Aufwecken (rmm-software-ui.js): mit Agent über dessen MAC, sonst über die dokumentierte.
-  wireDeviceWake(document.getElementById("dp-wake-btn"), d || { id: null }, a);
-  // Fernsteuerung mit installiertem Mesh-Agenten: Fenster sofort öffnen (sonst blockiert der
-  // Browser das Popup), die Adresse folgt.
-  view.querySelector("[data-dp-remote]")?.addEventListener("click", async () => {
-    const win = window.open("about:blank", "_blank");
-    try {
-      const s = await api(`/api/agents/${a.id}/remote/session`, { method: "POST", body: JSON.stringify({ mode: "desktop" }) });
-      if (win) { win.opener = null; win.location.href = s.url; } else window.location.href = s.url;
-    } catch (err) {
-      if (win) win.close();
-      stackDialog.error(err.message);
-    }
-  });
   if (d) wireMoreMenuActions(cid, `g${d.id}`, { host: String(d.ip_adresse || "").trim(), deviceName: d.name, centralId: ctx.customer.central_id });
   const menu = document.getElementById("dp-actions-list");
   if (!menu) return;
@@ -811,10 +825,25 @@ function dpNeedsService(ctx, el) {
   return true;
 }
 
+// Werkzeuge, die beim Öffnen sofort einen Leseauftrag an den Agenten schicken. Bei einem Agenten, der
+// offline ist, wartete das bis etwa 100 s mit „Warte auf den Agenten …" (rmmRun) und der Auftrag blieb
+// danach eingereiht (Live-Check B12). Deshalb erst sagen, was passiert, und nur auf Knopfdruck fragen.
+const DP_AUTO_RUN_TOOLS = ["dienste", "prozesse", "ereignisse", "dateien", "registry", "software"];
+
 function dpToolPanel(el, toolKey, agent) {
   const tool = typeof RMM_TOOLS !== "undefined" ? RMM_TOOLS.find((t) => t.key === toolKey && can(t.perm)) : null;
   if (!tool) {
     el.innerHTML = `<div class="empty-state"><h2>Nicht freigegeben</h2><p>Für dieses Werkzeug fehlt das Recht (Gruppe rmm-operator oder rmm-admin).</p></div>`;
+    return;
+  }
+  const contact = dpContact(agent);
+  if (DP_AUTO_RUN_TOOLS.includes(toolKey) && (contact === "offline" || contact === "never")) {
+    el.innerHTML = `<div class="empty-state">
+      <h2><span aria-hidden="true">○</span> Agent ist offline</h2>
+      <p>${escapeHtml(agentContact(agent).label.replace(/^./, (x) => x.toUpperCase()))}. Eine Abfrage wartet, bis sich der Agent meldet: hier höchstens etwa 100 Sekunden, danach bleibt sie eingereiht und läuft, sobald das Gerät wieder online ist.</p>
+      <button type="button" class="btn btn-secondary" data-dp-run-anyway>Trotzdem abfragen</button>
+    </div>`;
+    el.querySelector("[data-dp-run-anyway]").addEventListener("click", () => tool.render(el, agent));
     return;
   }
   tool.render(el, agent);
@@ -1242,7 +1271,11 @@ function dpRenderDetail(ctx, sub, el) {
   }
   if (sub === "netzwerk") {
     const inv = ctx.data && ctx.data.liveInventory ? ctx.data.liveInventory.server || {} : {};
+    // Aufwecken: hierher führt das Symbol im Kopf; geweckt wird erst mit dem Knopf (B5).
+    const wake = dpCanWake(ctx) ? card("Aufwecken", `<p class="mt-0 text-sm muted measure">Wake-on-LAN: ein anderer Agent am Standort, der gerade online ist, schickt das Weck-Paket an ${a ? "die MAC-Adresse des Agenten" : "die dokumentierte MAC-Adresse"}. Im BIOS und an der Netzwerkkarte muss Wake-on-LAN eingeschaltet sein.</p>
+      <button type="button" class="btn btn-secondary btn-sm" id="dp-wake-btn">Jetzt aufwecken</button>`) : "";
     el.innerHTML = `
+      ${wake}
       ${card("Netzwerkadapter", `<dl class="kv-list">
         ${d ? dpKv("IP-Adresse (Dokumentation)", d.ip_adresse, { mono: true }) + dpKv("MAC-Adresse (Dokumentation)", d.mac_adresse, { mono: true }) : ""}
         ${a && !d ? dpKv("IP-Adresse", a.ip_address, { mono: true }) + dpKv("MAC-Adresse", a.mac_address, { mono: true }) : ""}
@@ -1251,6 +1284,8 @@ function dpRenderDetail(ctx, sub, el) {
         ${dpKv("Domäne", inv.domain)}
       </dl>`)}
       ${a && ctx.rmm && RMM_TOOLS.some((t) => t.key === "netzwerk" && can(t.perm)) ? `<div id="dp-nettool"></div>` : ""}`;
+    // Aufwecken (rmm-software-ui.js): mit Agent über dessen MAC, sonst über die dokumentierte.
+    wireDeviceWake(el.querySelector("#dp-wake-btn"), d || { id: null }, a);
     const tool = el.querySelector("#dp-nettool");
     if (tool) dpToolPanel(tool, "netzwerk", a);
     return;
@@ -1402,7 +1437,7 @@ function dpRenderSettings(ctx, sub, el) {
     el.innerHTML = `
       <section class="card"><div class="card-head"><h2>Wartungsmodus</h2></div><div class="stack" id="dp-maint"></div></section>
       <section class="card"><div class="card-head"><h2>Neustart</h2></div>
-        <p class="m-0 text-sm">${ctx.agent ? `Neustart mit Rückfrage an den Benutzer oder sofort: <a href="${dpHref(ctx, "details", "benutzer")}">Details › Benutzer und Anmeldungen</a>. Sofort neu starten oder herunterfahren geht auch über „Aktionen“ oben.` : "Neustart und Herunterfahren gehen über den Agenten — dieses Gerät hat keinen."}</p>
+        <p class="m-0 text-sm">${ctx.agent ? `Neustart mit Rückfrage an den Benutzer oder sofort: <a href="${dpHref(ctx, "details", "benutzer")}">Details › Benutzer und Anmeldungen</a>. ${dpRebootHint(ctx)}` : "Neustart und Herunterfahren gehen über den Agenten — dieses Gerät hat keinen."}</p>
         <p class="mb-0 mt-2 text-sm muted">Wartungsfenster für Updates und Neustarts legt die Richtlinie fest (Einstellungen › Richtlinie, Kunde › RMM-Einstellungen).</p>
       </section>`;
     // Wartung beginnen/beenden ändert Kopf-Plakette und Hinweisleiste: danach die ganze Seite neu (L2).

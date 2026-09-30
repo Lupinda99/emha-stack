@@ -84,4 +84,13 @@ async function isEnabled(pool, flag, ctx) {
   return resolve(rows, ctx, { fallback: def.defaultEnabled === true, veto: def.killSwitch === true });
 }
 
-module.exports = { FLAGS, SCOPES, resolve, isEnabled };
+// Warum ein Befehl nicht geht, wenn sein Funktionsschalter aus ist — als Satz für Menüs und Hinweise,
+// nie der interne Schlüssel (Live-Check Welle 1, B10: „Funktion reboot_command ist … nicht freigeschaltet").
+function offSentence(flag) {
+  const def = FLAGS[flag];
+  if (def && def.offText) return def.offText;
+  const what = def ? `„${def.label}“` : "Diese Funktion";
+  return `${what} ist für dieses Gerät nicht freigeschaltet (RMM › Konfiguration › Funktionsschalter und Notaus).`;
+}
+
+module.exports = { FLAGS, SCOPES, resolve, isEnabled, offSentence };

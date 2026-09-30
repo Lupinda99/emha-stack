@@ -41,15 +41,25 @@ function loadingTextHtml(label) {
 // Every route below is dispatched through this so a failed fetch (offline, 500, timeout — anything
 // api() throws on) lands on a real error state with a retry action instead of leaving the view
 // stuck on its loading skeleton forever with a silent unhandled rejection in the console.
+// 403/404 einer Route: Seitenkopf (.view-header mit H1) wie jede Ansicht, darunter der Weg zurück
+// (Live-Check Welle 1, B14: vorher nur die Karte ohne Titel).
+function routeNoticeHtml(status, title, intro, next, action) {
+  return `
+    <div class="view-header"><div><h1>${title}</h1><p>${intro}</p></div></div>
+    <div class="empty-state" id="route-error-state" data-status="${status}">
+      <h2>Wie geht es weiter?</h2>
+      <p>${next}</p>
+      ${action}
+    </div>`;
+}
 function accessOrMissingHtml(err) {
   if (!err || (err.status !== 403 && err.status !== 404)) return "";
-  const denied = err.status === 403;
-  return `
-    <div class="empty-state" id="route-error-state" data-status="${err.status}">
-      <h2>${denied ? "Kein Zugriff" : "Nicht gefunden"}</h2>
-      <p>${denied ? "Für diese Ansicht fehlt dir das Recht. Frag bei Bedarf einen Administrator." : escapeHtml(err.message && err.message !== `Fehler (404)` ? err.message : "Das gibt es hier nicht (mehr).")}</p>
-      <a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>
-    </div>`;
+  const back = `<a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>`;
+  if (err.status === 403) {
+    return routeNoticeHtml(403, "Kein Zugriff", "Für diese Ansicht fehlt dir das Recht.", "Frag bei Bedarf einen Administrator nach dem Recht — oder geh zurück zur Kundenliste.", back);
+  }
+  const why = escapeHtml(err.message && err.message !== `Fehler (404)` ? err.message : "Das gibt es hier nicht (mehr).");
+  return routeNoticeHtml(404, "Nicht gefunden", why, "Die Adresse ist veraltet oder der Eintrag wurde entfernt. Über die Kundenliste findest du weiter.", back);
 }
 // Kein Zugriff auf die App selbst (Authentik-Gruppe fehlt, Sitzung abgelaufen): die Anfragen scheitern
 // dann ohne brauchbare Antwort (Weiterleitung zur Anmeldung, 401/403 der Vorschaltung) und ließen die
@@ -63,12 +73,8 @@ async function noAppAccessHtml(err) {
   } catch {
     return "";
   }
-  return `
-    <div class="empty-state" id="route-error-state" data-status="403">
-      <h2>Kein Zugriff</h2>
-      <p>Für die Dokumentation fehlt dir der Zugang, oder deine Sitzung ist abgelaufen. Lade die Seite neu; hilft das nicht, frag einen Administrator.</p>
-      <button type="button" class="btn btn-primary" id="reload-page-btn">Seite neu laden</button>
-    </div>`;
+  return routeNoticeHtml(403, "Kein Zugriff", "Für die Dokumentation fehlt dir der Zugang, oder deine Sitzung ist abgelaufen.",
+    "Lade die Seite neu; hilft das nicht, frag einen Administrator.", `<button type="button" class="btn btn-primary" id="reload-page-btn">Seite neu laden</button>`);
 }
 
 
