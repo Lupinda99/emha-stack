@@ -2056,3 +2056,25 @@ zu bemerken.
 - Ansichten, deren API 403/404 liefert, zeigen „Kein Zugriff“ bzw. „Nicht gefunden“ (`dispatchRoute`).
 - „Software-Updates ausstehend“ zählt Lagebild und Kundenseite mit `swupdates.countOpen` (nicht verwaltbare
   Pakete getrennt).
+
+## Arbeitsfläche: Seitenleiste, Favoriten, Zuletzt besucht (Ninja-Rahmen Welle 1, 2026-09-30)
+
+- **Rahmen** (`public/index.html`, `work-shell-ui.js`, reine Logik `work-shell-map.js`): links die Seitenleiste
+  (Dashboard `#/rmm` · Geräte `#/rmm/geraete` · Alarme `#/rmm/alarme` mit Zahl offener + bestätigter Alarme,
+  höchstens einmal je 60 s aus `GET /api/rmm/alerts?status=open|acknowledged` · Kunden `#/kunden` ·
+  Konfiguration `#/rmm/konfiguration` · Favoriten · Zuletzt besucht · Datenpflege). RMM-Einträge nur mit
+  `rmm.view`. Einklappbar (`work-side-collapsed`), unter 900 px Schublade (Knopf in der Kopfleiste).
+  `main#view` trägt `page-work` (volle Breite) auf `#/rmm…` und `#/kunden/:id…`, sonst `page-wide`.
+  `--work-top` (Abstand des ersten `.work-body.is-fit` zum Fensteroberrand) setzt das Skript.
+- **Stern**: `button.fav-star[data-fav="customer:<id>" | "device:<kunde>:<schlüssel>"]` überall; Zustand,
+  Titel, Symbol und Leiste verdrahtet `work-shell-ui.js` (Schlüssel: Zahl = Doku-Gerät, `a<id>` = Agent ohne
+  Gerät — die heutige Adresse `agent-<id>` wird angenommen —, `r<id>` = Schrankgerät).
+- **Daten** (Migration 056, `user-nav-routes.js`): `user_favorites` (höchstens 100 je Benutzer), `user_recent`
+  (die 10 neuesten, Upsert), `user_prefs` (Schlüssel `device-table-columns`, `work-side-collapsed`, JSON ≤ 4 KB,
+  auch per CHECK). Routen `GET/POST /api/me/favorites`, `DELETE /api/me/favorites/:kind/:ref`,
+  `GET/POST /api/me/recent`, `GET/PUT /api/me/prefs/:key`. `user_key` = kleingeschriebenes `currentUser(req)`;
+  jede Anweisung filtert darauf (Test). Aufgelöst wird beim Lesen: Kunde im Papierkorb, gelöschtes Gerät,
+  gesperrter oder inzwischen verknüpfter Agent und (ohne `rmm.view`) jeder Agent fehlen in der Antwort, die Zeile
+  bleibt. Die globale Schreibsperre für Lesende (`server.js`) nimmt diese Pfade aus (`isUserNavPath`) — ein
+  Stern ist keine Doku-Änderung. Tests: `work-shell-map.test.js`, `user-nav-routes.test.js`,
+  `user-nav-db.test.js` (`TEST_DB=1`).

@@ -29,12 +29,33 @@ Es gibt genau zwei Breiten für den Hauptcontainer, gewählt über eine Klasse a
 | `<main class="page-narrow">` | `--w-narrow` 720 px | Einzelwerkzeug auf einer Karte | pass, share, convert, lookup, speak, labels, profile |
 | `<main class="page-wide">` | `--w-page` 1280 px | Arbeitsbereich mit Listen, Tabellen, Board | alle übrigen (customers, doku, status, runbooks, emergency, know, go, settings, sites) |
 | `<main class="page-full">` | `--w-full` 1760 px | Ausnahme: Hauptansicht ist eine sehr breite Tabelle/ein Board | nur tickets (Ticketliste mit allen Spalten ≈ 1450 px) |
+| `<main class="page-work">` | keine Grenze | Arbeitsfläche: volle Breite neben einer Seitenleiste, Spalten scrollen einzeln (siehe 1d) | nur doku (`#/rmm…`, `#/kunden/:id…`); `work-shell-ui.js` setzt sie je Adresse |
 
 Innerhalb einer App haben **alle Reiter dieselbe Breite** — H1 und Knöpfe im Kopf dürfen beim
 Reiterwechsel nicht springen. Kein Umschalten der Breite per Skript (tickets schaltete bis
 2026-09-28 Liste/Board/Planung auf 1760 px, Übersicht blieb bei 1280 px).
 Ohne Klasse gilt die breite Fassung. Öffentliche Einzelseiten ohne Shell (Meldeformular, Statusseite,
 Portal) dürfen einen festen schmaleren Wert setzen.
+
+## 1d. Arbeitsfläche (seit 2026-09-30, Ninja-Rahmen)
+
+Für Bereiche, in denen man den ganzen Tag zwischen vielen Objekten wechselt (doku: RMM, Kundenseite,
+Geräteseite). Alles zum Anschalten, Bausteine in `tokens.css` Abschnitt 11, Beispiele in
+`/shared/design.html#arbeitsflaeche`:
+
+- **Rahmen** `.work-shell` = Seitenleiste `.work-side` (Dashboard · Geräte · Alarme mit Zahl · Kunden ·
+  Konfiguration · Favoriten · Zuletzt besucht · Datenpflege; einklappbar, unter 900 px Schublade) +
+  `main.page-work`. Das Fenster bleibt der Scroll-Container.
+- **Kopf** `.view-header.page-head` (kompakte Form, Konvention „jede Ansicht hat einen .view-header"
+  bleibt): Pfad, Titel mit Symbol/Stern/Schnellsymbolen, Aktionen rechts, Statuszeile, darunter `.tabs`.
+- **Körper** `.work-body` (+ `.is-fit`: ab 1181 px feste Höhe, Spalten `.work-col.is-scroll` scrollen
+  einzeln), `.work-cols.cols-3|cols-121`, `.card.is-fill` + `.card-scroll`. Karten im Körper sind dichter.
+- **Bausteine**: `.stripe-list`/`.stripe-row`, `.health-bar[role=img]` + `.health-legend` (Anteil per
+  `data-w`, nie `style=""`), `.problem-list`/`.problem-row`, `.kv-list`, `.feed-list`, `.hint-bar`,
+  `.data-table.is-dense` mit `td.st-cell`, `.fav-star[data-fav]` (verdrahtet die App zentral).
+- **Zustand** über `.st-ok|.st-warn|.st-crit|.st-off|.st-none` (setzen `--st`/`--st-text`); Zeichen und
+  Wort stehen immer im Markup, die Farbe kommt dazu.
+- Unternavigation innerhalb einer Ansicht bleibt die `.side-nav` aus „Reiter und Filter".
 
 ## 1b. Anlegen-Button (Primäraktion)
 

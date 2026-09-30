@@ -8,6 +8,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (doku Arbeitsfläche, Ninja-Rahmen Welle 1, 2026-09-30)
+- **Seitenleiste** in doku: Dashboard · Geräte · Alarme (Zahl offener Alarme) · Kunden · Konfiguration ·
+  Favoriten · Zuletzt besucht · Datenpflege; einklappbar, unter 900 px als Schublade; RMM-Einträge nur mit
+  RMM-Recht. Volle Breite auf `#/rmm…` und `#/kunden/:id…`.
+- **Favoriten und „Zuletzt besucht"** je Benutzer auf dem Server (Migration 056, `/api/me/favorites`,
+  `/api/me/recent`, `/api/me/prefs/:key`); Stern `button.fav-star[data-fav]` überall verdrahtet.
+- **Bausteine** in `shared/tokens.css` Abschnitt 11 und im Katalog `/shared/design.html#arbeitsflaeche`:
+  `.page-head`, `.work-body`/`.work-cols`, `.stripe-list`, `.health-bar`, `.problem-list`, `.kv-list`,
+  `.feed-list`, `.data-table.is-dense`, `.hint-bar`, Zustandsklassen `.st-*`.
+
 ### Geändert (doku RMM-Einrichtung, Nutzerwunsch 2026-09-29 „soll richtig einfach werden")
 - **Schnellaktionen am Gerät** direkt unter „Aufwecken"/„Bearbeiten": Fernsteuerung, Terminal,
   Skript ausführen, Dienste, Nach Updates suchen, Nachricht an Benutzer, Neu starten …,
