@@ -18,3 +18,6 @@ document.addEventListener("click", async (ev) => {
   if (b.dataset.demo === "notice") D.notice("3 Datensätze übernommen.");
   if (b.dataset.demo === "error") D.error("Speichern fehlgeschlagen — Verbindung unterbrochen.");
 });
+
+// Arbeitsfläche: Anteile der Betriebszustands-Balken (data-w → --w). In doku macht das work-shell-ui.js.
+document.querySelectorAll(".health-bar > [data-w]").forEach((el) => { el.style.setProperty("--w", el.dataset.w); });

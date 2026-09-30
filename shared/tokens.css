@@ -3736,3 +3736,546 @@ input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
    Kartenbreite) -- Abschnitt 9 hatte noch keine Breiten-Hilfsklasse. */
 .w-full { width: 100% !important; }
 
+
+
+/* ============================================================================
+   11  ARBEITSFLÄCHE — Rahmen und Bausteine für Arbeitsbereiche (doku: RMM, Kundenseite,
+       Geräteseite; Ninja-Rahmen Welle 1, 2026-09-30)
+   ----------------------------------------------------------------------------
+   Vorbild ist der Arbeitsplatz eines RMM: feste Seitenleiste links, volle Breite, ein kompakter
+   Kopf mit Pfad, Titel, Schnellzugriffen und Reitern, darunter Spalten, die einzeln scrollen.
+   Alles hier ist zum Anschalten: eine Ansicht, die keine dieser Klassen trägt, sieht aus wie
+   vorher. Katalog mit Beispielen: /shared/design.html#arbeitsflaeche.
+
+     <div class="work-shell">                      Rahmen: Seitenleiste + Hauptbereich
+       <aside class="work-side">…</aside>
+       <main class="page-work">                    volle Breite (statt page-wide)
+         <div class="view-header page-head">…</div>   kompakter Kopf (Konvention .view-header bleibt)
+         <div class="tabs">…</div>
+         <div class="work-body is-fit">              ab 1181 px feste Höhe, Spalten scrollen einzeln
+           <div class="work-cols cols-3"><div class="work-col is-scroll">…</div>…</div>
+
+   Das Fenster bleibt der Scroll-Container (Code, der window.scrollTo/scrollBy nutzt, geht weiter).
+   Die Seitenleiste klebt (position: sticky) unter der Kopfleiste. Für .is-fit misst
+   doku/public/work-shell-ui.js den Abstand zum Fensteroberrand und setzt --work-top.
+   Unter 1181 px scrollt alles normal, unter 900 px wird die Seitenleiste eine Schublade.
+
+   Zustand: .st-ok · .st-warn · .st-crit · .st-off · .st-none setzen --st (Fläche/Streifen) und
+   --st-text (lesbare Schriftfarbe). Nie nur Farbe: Zeichen (✓ ! ✕ ○ –) und Wort stehen im Markup.
+   ========================================================================== */
+
+:root {
+  /* Füllfarben für Streifen, Balken und Punkte. Nicht für Schrift: --warn-fill ist heller als
+     jede lesbare Warnschrift, dafür gibt es --ok/--warn/--danger. */
+  --ok-fill: var(--ok);
+  --warn-fill: #d6a21e;
+  --danger-fill: var(--danger-solid);
+  --off-fill: #aeb8c2;
+  --work-side-w: 220px;
+  --work-side-w-collapsed: 56px;
+}
+:root[data-theme="dark"] {
+  --ok-fill: #4f9361;
+  --warn-fill: #caa04a;
+  --danger-fill: var(--danger-solid);
+  --off-fill: #56616d;
+}
+
+.st-ok { --st: var(--ok-fill); --st-text: var(--ok); }
+.st-warn { --st: var(--warn-fill); --st-text: var(--warn); }
+.st-crit { --st: var(--danger-fill); --st-text: var(--danger); }
+.st-off { --st: var(--off-fill); --st-text: var(--muted); }
+.st-none { --st: var(--border); --st-text: var(--muted); }
+
+/* --- 11.1 Rahmen: Seitenleiste und Hauptbereich ---------------------------------------------- */
+.work-shell {
+  display: grid;
+  grid-template-columns: var(--work-side-w) minmax(0, 1fr);
+  align-items: start;
+}
+.work-shell.is-collapsed { --work-side-w: var(--work-side-w-collapsed); }
+
+/* Volle Breite für Arbeitsbereiche. Wie page-wide/page-full eine Klasse am <main>, nie eine
+   eigene max-width-Regel in der App. Die Lücke zwischen Kopf, Reitern und Körper ist kleiner
+   als die 24 px, die doku sonst zwischen den Kindern von <main> lässt. */
+main.page-work {
+  --page-max: none;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  gap: var(--space-3);
+}
+@media (max-width: 640px) {
+  main.page-work { padding-inline: var(--space-4); }
+}
+
+.work-side {
+  position: sticky;
+  top: var(--shell-header-h, var(--header-h));
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: calc(100dvh - var(--shell-header-h, var(--header-h)));
+  background: var(--card);
+  border-right: 1px solid var(--border);
+}
+.work-side-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: var(--space-3) var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.work-nav { display: flex; flex-direction: column; gap: 2px; }
+.work-nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-snug);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.work-nav-link > svg { flex: none; width: 16px; height: 16px; }
+.work-nav-link:hover { background: var(--accent-wash); }
+.work-nav-link[aria-current] {
+  background: var(--accent-wash-strong);
+  box-shadow: inset 2px 0 0 var(--accent-solid);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+:root[data-theme="dark"] .work-nav-link[aria-current] { box-shadow: inset 2px 0 0 var(--accent); }
+.work-nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.work-nav-meta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--fs-2xs); font-weight: var(--fw-normal); }
+/* Zahl offener Alarme: eine Zahl, kein Symbol — das Wort „Alarme" steht daneben. */
+.work-nav-count {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.work-nav-group { margin-top: var(--space-3); }
+/* Die Pflege (Datenpflege) steht ganz unten, über dem Einklapp-Knopf. */
+.work-nav.is-bottom { margin-top: auto; padding-top: var(--space-3); }
+.work-nav-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.work-nav-group-head:hover { color: var(--text); background: var(--accent-wash); }
+.work-nav-group-head > svg { flex: none; width: 16px; height: 16px; }
+.work-nav-group-head > .work-nav-chevron { margin-left: auto; transition: transform var(--dur-1) var(--ease-out); }
+.work-nav-group-head[aria-expanded="false"] > .work-nav-chevron { transform: rotate(-90deg); }
+.work-nav-sublist { margin: 0; padding: 0; list-style: none; }
+.work-nav-sublist[hidden] { display: none; }
+.work-nav-sublist .work-nav-link { min-height: 30px; padding: 4px 10px 4px 12px; gap: var(--space-2); font-size: var(--fs-xs); }
+.work-nav-empty { margin: 0; padding: 4px 12px; color: var(--muted); font-size: var(--fs-xs); }
+.work-side-foot { flex: none; display: flex; justify-content: flex-end; padding: var(--space-2); border-top: 1px solid var(--border); }
+.work-side-toggle { width: 32px; height: 32px; }
+.work-side-toggle > svg { width: 16px; height: 16px; }
+.work-side-backdrop { display: none; }
+.work-drawer-btn { display: none; }
+/* Kopf der Schublade (Titel + Schließen-Knopf, per Tab erreichbar); auf dem Desktop nicht da. */
+.work-side-head { display: none; }
+
+/* Eingeklappt: nur Symbole. Die Beschriftung bleibt für Vorlesehilfen erhalten (sr-only-Technik,
+   nicht display:none), der Titel des Links nennt sie beim Überfahren. Nur ab 900 px — darunter
+   ist die Leiste eine Schublade und immer ausgeschrieben. */
+@media (min-width: 900px) {
+  .work-shell.is-collapsed :is(.work-nav-label, .work-nav-meta) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .work-shell.is-collapsed .work-nav-group { display: none; }
+  .work-shell.is-collapsed .work-nav-link { justify-content: center; padding-inline: 0; }
+  .work-shell.is-collapsed .work-nav-count {
+    position: absolute; top: 0; right: 2px; margin: 0; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 16px;
+  }
+  .work-shell.is-collapsed .work-side-foot { justify-content: center; }
+  .work-shell.is-collapsed .work-side-toggle > svg { transform: rotate(180deg); }
+}
+
+/* Schublade unter 900 px: Knopf in der Kopfleiste (.work-drawer-btn), Leiste gleitet von links,
+   Klick daneben, Escape und Navigation schließen sie (work-shell-ui.js). visibility statt bloßem
+   Verschieben, damit nichts Verstecktes den Fokus bekommt. */
+@media (max-width: 899px) {
+  .work-shell { display: block; }
+  .work-drawer-btn { display: inline-flex; }
+  .work-side {
+    position: fixed;
+    top: var(--shell-header-h, var(--header-h));
+    bottom: 0;
+    left: 0;
+    z-index: 81;
+    width: min(280px, 86vw);
+    height: auto;
+    box-shadow: var(--shadow-lg);
+    transform: translateX(-102%);
+    visibility: hidden;
+    transition: transform var(--dur-2) var(--ease-out), visibility 0s linear var(--dur-2);
+  }
+  .work-shell.is-drawer-open .work-side { transform: none; visibility: visible; transition-delay: 0s; }
+  .work-side-backdrop {
+    display: block;
+    position: fixed;
+    inset: var(--shell-header-h, var(--header-h)) 0 0;
+    z-index: 80;
+    background: color-mix(in srgb, #000 40%, transparent);
+  }
+  .work-side-backdrop[hidden] { display: none; }
+  .work-side-foot { display: none; }
+  .work-side-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: var(--space-2) var(--space-2) 0 var(--space-4); }
+  .work-side-title { color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; }
+  .work-side-close { width: 40px; height: 40px; }
+  .work-side-close > svg { width: 18px; height: 18px; }
+  .work-nav-link { min-height: 44px; }
+  .work-nav-sublist .work-nav-link { min-height: 40px; }
+  .work-nav-group-head { min-height: 40px; }
+}
+@media (max-width: 640px) {
+  .work-drawer-btn { width: 40px; height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-side, .work-nav-group-head > .work-nav-chevron { transition: none; }
+}
+/* Auf Papier gibt es keinen Weg (wie .shell-nav oben): Seitenleiste und Schubladenknopf fallen weg, der
+   Rahmen wird ein Block, feste Spaltenhöhen fallen auf natürliche Höhe. */
+@media print {
+  .work-side, .work-side-backdrop, .work-drawer-btn { display: none !important; }
+  .work-shell { display: block; }
+  .work-body.is-fit { height: auto; overflow: visible; }
+  .work-col.is-scroll, .card-scroll, .table-wrap.is-fill { overflow: visible; max-height: none; }
+}
+
+/* --- 11.2 Kopf: .view-header.page-head ------------------------------------------------------
+   Eine kompakte Form des .view-header (die Konvention „jede Ansicht hat einen .view-header"
+   bleibt erfüllt): Pfad, Titelzeile mit Symbol/Name/Stern/Schnellsymbolen und rechts den
+   Aktionen, darunter Einleitung und Statuszeile, dann die vorhandenen .tabs.
+
+     <div class="view-header page-head">
+       <nav class="page-crumbs" aria-label="Pfad"><a href="#/kunden">Kunden</a><span aria-hidden="true">›</span>…
+            <span aria-current="page">Überblick</span></nav>
+       <div class="page-title-row">
+         <div class="page-title has-stripe st-warn">
+           <span class="page-icon">…svg…</span>
+           <div>
+             <div class="page-title-line"><h1>SRV-FILE01</h1><button class="fav-star" data-fav="device:33:513"></button>
+               <span class="page-quick"><button class="btn-icon" aria-label="Terminal">…</button></span></div>
+             <p class="page-intro">…</p>
+             <p class="page-status"><span class="status-warn">! Laufwerk D: 91 %</span><span>…</span></p>
+           </div>
+         </div>
+         <div class="page-actions"><button class="btn btn-secondary">Ticket anlegen</button>…</div>
+       </div>
+     </div>
+     <div class="tabs" role="tablist">…</div>                                                     */
+.view-header.page-head { display: block; padding-bottom: 0; border-bottom: 0; }
+.page-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--muted); font-size: var(--fs-xs); }
+.page-crumbs :where(a) { color: var(--muted); text-decoration: none; }
+.page-crumbs :where(a):hover { color: var(--accent); text-decoration: underline; }
+.page-crumbs [aria-current="page"] { color: var(--text); font-weight: var(--fw-semibold); }
+.page-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-top: var(--space-2); }
+.page-title { display: flex; align-items: flex-start; gap: var(--space-3); flex: 1 1 24rem; min-width: 0; }
+.page-title.has-stripe { padding-left: var(--space-3); border-left: 4px solid var(--st, var(--border)); }
+.page-icon { flex: none; display: inline-flex; margin-top: 3px; color: var(--muted); }
+.page-icon > svg { width: 20px; height: 20px; }
+.view-header.page-head h1 { margin: 0; font-size: var(--fs-lg); line-height: 1.2; letter-spacing: -0.01em; }
+.page-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.page-tag { color: var(--muted); font-size: var(--fs-sm); font-weight: var(--fw-normal); }
+.view-header.page-head .page-intro { margin: 2px 0 0; max-width: 72ch; color: var(--muted); font-size: var(--fs-sm); }
+.page-status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-3); margin: 3px 0 0; font-size: var(--fs-sm); }
+.page-status > * + *::before {
+  content: "";
+  display: inline-block;
+  width: 1px;
+  height: 1em;
+  margin-right: var(--space-3);
+  background: var(--border);
+  vertical-align: -2px;
+}
+.page-quick { display: inline-flex; align-items: center; gap: 2px; margin-left: var(--space-2); }
+.page-quick .btn-icon { min-width: 32px; min-height: 32px; color: var(--accent); }
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
+.page-actions > .btn { min-height: 34px; padding: 0.3rem 0.8rem; font-size: var(--fs-sm); }
+.page-head + .tabs { margin: var(--space-2) 0 0; }
+.tab-btn .tab-count { margin-left: 4px; color: var(--muted); font-weight: var(--fw-medium); }
+.tab-btn > svg { width: 12px; height: 12px; margin-left: 2px; vertical-align: -1px; }
+@media (min-width: 641px) {
+  .page-head + .tabs .tab-btn { min-height: 36px; padding-block: 0.4rem 0.55rem; }
+}
+/* Handy: der Pfad kürzt einzeilig von vorn — dieselbe Technik wie .view-header .crumb oben. */
+@media (max-width: 640px) {
+  .page-crumbs {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    direction: rtl;
+    text-align: left;
+  }
+  .page-crumbs::after { content: "\200E"; }
+  .page-crumbs > * + *::before { content: " "; }
+  .page-actions { margin-left: 0; }
+}
+
+/* Favoriten-Stern: <button class="fav-star" data-fav="customer:33|device:33:513|device:33:agent-12">.
+   Zustand (aria-pressed), Titel, Symbol und die Seitenleiste verdrahtet work-shell-ui.js
+   global — die Ansicht liefert nur den Knopf. Gefüllt = Favorit (Zeichen UND Titel, nie nur Farbe). */
+.fav-star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.fav-star:hover { background: var(--accent-wash); color: var(--text); }
+.fav-star > svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.fav-star[aria-pressed="true"] { color: var(--warn); }
+.fav-star[aria-pressed="true"] > svg { fill: var(--warn-fill); }
+
+/* --- 11.3 Körper und Spalten ----------------------------------------------------------------- */
+.work-body { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.work-cols { display: grid; gap: var(--space-3); min-width: 0; }
+.work-cols.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.work-cols.cols-121 { grid-template-columns: minmax(250px, 1fr) minmax(0, 2fr) minmax(280px, 1.15fr); }
+.work-col { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; min-height: 0; }
+@media (max-width: 1180px) {
+  .work-cols.cols-3, .work-cols.cols-121 { grid-template-columns: minmax(0, 1fr); }
+}
+/* Ab 1181 px: feste Höhe bis zum Fensterunterrand, die Spalten scrollen einzeln. --work-top setzt
+   work-shell-ui.js (Abstand des Körpers zum Fensteroberrand); der Rückfall reicht für eine Seite
+   ohne das Skript, ein Kopf mit Reitern ist rund 14 rem hoch. */
+@media (min-width: 1181px) {
+  .work-body.is-fit {
+    flex: none;
+    height: calc(100dvh - var(--work-top, 14rem) - var(--space-5));
+    min-height: 22rem;
+    overflow: hidden;
+  }
+  .work-body.is-fit > :where(.work-cols, .table-wrap.is-fill, .side-nav-layout) { flex: 1 1 0; min-height: 0; }
+  .work-body.is-fit > .work-cols { grid-template-rows: minmax(0, 1fr); }
+  .work-body.is-fit .work-col.is-scroll { overflow: hidden auto; padding-right: 2px; }
+  .work-body.is-fit .side-nav-layout { align-items: stretch; }
+  .work-body.is-fit .side-nav-layout > .side-nav { position: static; overflow: hidden auto; }
+  .work-body.is-fit .side-nav-layout > .side-nav-main { overflow: hidden auto; display: flex; flex-direction: column; gap: var(--space-3); }
+}
+
+/* Karten im Körper sind dichter (12/16 statt 24 px); .is-fill füllt den Rest der Spalte, der
+   Inhalt in .card-scroll scrollt innen — die eine Ausnahme von „nichts in einer Karte scrollt",
+   und nur ab 1181 px (darunter wächst die Seite, die Liste bekommt eine Höchsthöhe). */
+.work-body .card { padding: var(--space-3) var(--space-4); }
+.work-body .card-head { align-items: center; margin-bottom: var(--space-2); padding-bottom: 0; border-bottom: 0; }
+.work-body .card-head > :is(h2, h3) { font-size: var(--fs-base); }
+.card-meta { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.card.is-fill { display: flex; flex-direction: column; min-height: 0; }
+.work-body .card.is-fill { padding: 0; }
+.work-body .card.is-fill > .card-head { margin: 0; padding: var(--space-3) var(--space-4) var(--space-2); }
+.card-tools { display: grid; gap: 6px; padding: 0 var(--space-4) var(--space-2); }
+.card-tools :where(input, select) { min-height: 32px; padding-block: 0.3rem; font-size: var(--fs-sm); }
+.card-scroll { min-height: 0; overflow: auto; padding: 0 var(--space-2) var(--space-2); }
+@media (min-width: 1181px) {
+  .work-col > .card.is-fill, .card.is-fill > .card-scroll { flex: 1 1 0; }
+}
+@media (max-width: 1180px) {
+  .card-scroll { max-height: min(26rem, 70dvh); }
+}
+
+/* --- 11.4 Listen mit Zustandsstreifen (Kunden, Geräte) --------------------------------------
+     <ul class="stripe-list"><li><a class="stripe-row st-crit" href="#/kunden/33">
+       <span class="stripe-row-icon">svg</span>
+       <span class="stripe-row-main"><span class="stripe-row-name">Musterbau GmbH</span>
+         <span class="stripe-row-sub">26 Geräte · 15 mit Agent</span></span>
+       <span class="stripe-row-counts"><span class="status-fail">✕ 2</span><span class="status-warn">! 4</span></span>
+     </a></li></ul>                                                                              */
+.stripe-list { margin: 0; padding: 0; list-style: none; }
+.stripe-list > li + li { border-top: 1px solid var(--border); }
+.stripe-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0 var(--space-3);
+  padding: 7px 6px 7px 14px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+.stripe-row::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 4px; border-radius: 2px; background: var(--st, var(--border)); }
+.stripe-row:hover { background: var(--accent-wash); }
+.stripe-row-icon { display: inline-flex; margin-top: 1px; color: var(--muted); }
+.stripe-row-icon > svg { width: 16px; height: 16px; }
+.stripe-row-main { display: block; min-width: 0; }
+.stripe-row-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+.stripe-row-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); }
+.stripe-row-counts { display: flex; gap: var(--space-3); padding-top: 2px; font-size: var(--fs-xs); }
+
+/* --- 11.5 Betriebszustand: Balken, Legende, Problemliste ------------------------------------
+   Balken: <div class="health-bar" role="img" aria-label="Gesund 12, …">
+             <span class="st-ok" data-w="12"></span><span class="st-warn" data-w="6"></span>…</div>
+   data-w ist der Anteil; work-shell-ui.js setzt --w daraus (kein style="" im Markup). role="img" mit
+   Textalternative gehört dazu (ein Balken ohne Zahlen sagt Vorlesehilfen nichts) und unterscheidet
+   ihn zugleich vom schmalen Fortschrittsbalken .health-bar in doku/styles.css (Auslastung, 3 px).
+   Legende: <ul class="health-legend"><li class="st-ok">✓ Gesund <b>12</b> (44 %)</li>…</ul>   */
+.health-bar[role="img"] { display: flex; gap: 2px; height: 14px; margin: 6px 0 8px; border-radius: 4px; background: none; overflow: hidden; }
+.health-bar[role="img"] > span { flex: var(--w, 1) 1 0; height: auto; min-width: 3px; border-radius: 0; background: var(--st, var(--off-fill)); }
+.health-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--fs-xs); }
+.health-legend > li { display: inline-flex; align-items: center; gap: 5px; }
+.health-legend > li::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--st, var(--off-fill)); }
+.health-legend b { color: var(--text); font-weight: var(--fw-semibold); }
+.health-figure { font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+
+/* Problemliste: jede Zeile ist ein Link (oder Knopf) auf die gefilterte Liste; eine Zahl 0 bleibt
+   sichtbar, aber ruhig (.is-zero). Zeichen steht im Markup.
+     <div class="problem-list"><h3 class="problem-group">✕ Fehlerhaft</h3>
+       <a class="problem-row st-crit" href="#…"><span class="problem-glyph" aria-hidden="true">✕</span>Server offline<span class="problem-count">1</span></a>  */
+.problem-list { display: flex; flex-direction: column; }
+.problem-group {
+  margin: var(--space-3) 0 2px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.problem-group:first-child { margin-top: 0; }
+.problem-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.problem-row:hover { background: var(--accent-wash); }
+.problem-glyph { width: 16px; color: var(--st-text, var(--muted)); font-weight: var(--fw-bold); text-align: center; }
+.problem-count { margin-left: auto; font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.problem-row.is-zero { color: var(--muted); }
+.problem-row.is-zero .problem-glyph { color: var(--muted); font-weight: var(--fw-normal); }
+
+/* --- 11.6 Kennwerte, Verlauf, Leistung ------------------------------------------------------- */
+.kv-list { display: grid; grid-template-columns: minmax(8rem, 34%) minmax(0, 1fr); margin: 0; font-size: var(--fs-sm); }
+.kv-list > :is(dt, dd) { margin: 0; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.kv-list > dt { padding-right: var(--space-3); color: var(--muted); }
+.kv-list > dd { min-width: 0; overflow-wrap: anywhere; }
+.kv-list > dd.num { text-align: right; font-variant-numeric: tabular-nums; }
+.kv-heading {
+  margin: var(--space-4) 0 2px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.kv-heading:first-child { margin-top: 0; }
+/* Verlauf/Aktivitäten: <ul class="feed-list"><li class="st-ok"><div class="feed-head"><span class="feed-glyph" aria-hidden="true">✓</span>
+   <b>Skript ausgeführt</b><time datetime="…">heute 14:12</time></div><p>Details</p></li></ul> */
+.feed-list { margin: 0; padding: 0; list-style: none; }
+.feed-list > li { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+.feed-list > li:last-child { border-bottom: 0; }
+.feed-head { display: flex; align-items: baseline; gap: 10px; }
+.feed-head > b { font-weight: var(--fw-semibold); }
+.feed-head > time { margin-left: auto; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; }
+.feed-glyph { width: 14px; color: var(--st-text, var(--muted)); font-weight: var(--fw-bold); }
+.feed-list > li > p { margin: 2px 0 0 24px; color: var(--muted); font-size: var(--fs-xs); }
+/* Verlaufslinie als Inline-SVG (viewBox z. B. 0 0 200 40, preserveAspectRatio="none"). */
+.spark { display: block; width: 100%; height: 42px; color: var(--accent); }
+.spark .spark-base { stroke: var(--border); stroke-width: 1; }
+.spark .spark-line { fill: none; stroke: currentColor; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.spark .spark-area { fill: currentColor; fill-opacity: 0.14; stroke: none; }
+.metric-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--space-3); }
+.metric { padding-left: 8px; border-left: 3px solid var(--accent-solid); }
+:root[data-theme="dark"] .metric { border-left-color: var(--accent); }
+.metric > small { display: block; color: var(--muted); font-size: var(--fs-2xs); }
+.metric > b { font-size: var(--fs-md); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+
+/* --- 11.7 Dichte Tabelle, Hinweisleisten, Sammelleiste ---------------------------------------
+   Zeilen rund 30 px, Schrift 13–14 px. Der Zustandsstreifen ist die erste Zelle (td.st-cell) und
+   nimmt --st der Zeile (<tr class="st-crit">); das Zustandswort steht zusätzlich in einer Zelle.
+   In einem .table-wrap.is-framed, in einer festen Höhe (.is-fill) bleibt der Kopf stehen.
+     <div class="table-wrap is-framed"><table class="data-table is-dense">…
+       <tr class="st-crit"><td class="st-cell"></td><td class="select-cell">…</td>
+         <th scope="row"><span class="cell-name">…<a class="row-link">Name</a></span></th> …
+         <td class="row-menu-cell">⋯</td></tr>                                                  */
+.table-wrap.is-framed { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); box-shadow: var(--shadow-sm); }
+.table-wrap.is-fill { min-height: 0; overflow: auto; }
+.data-table.is-dense thead th { position: sticky; top: var(--stick-top, 0); z-index: 2; box-shadow: 0 1px 0 var(--border); }
+.data-table :is(th, td).st-cell { width: 4px; min-width: 4px; padding: 0; }
+.data-table td.st-cell { background: var(--st, transparent); }
+.cell-name { display: inline-flex; align-items: center; gap: 8px; font-weight: var(--fw-semibold); }
+.cell-name > svg { flex: none; width: 16px; height: 16px; color: var(--muted); }
+@media (min-width: 641px) {
+  .data-table.is-dense { font-size: var(--fs-sm); }
+  .data-table.is-dense :is(th, td) { padding: 0.3rem 0.625rem; vertical-align: middle; white-space: nowrap; }
+  .data-table.is-dense thead th { padding-block: 0.45rem; font-size: var(--fs-2xs); letter-spacing: 0.06em; }
+  .data-table.is-dense :is(th, td).st-cell { padding: 0; }
+  .data-table.is-dense td.cell-wrap { min-width: 16rem; white-space: normal; }
+  .data-table.is-dense :is(td.select-cell, td.row-menu-cell) { padding-block: 0.1rem; }
+  .data-table.is-dense .select-cell { width: 34px; }
+  .data-table.is-dense .select-cell input[type="checkbox"] { --check-size: 18px; }
+  .data-table.is-dense .select-cell .check { min-height: 20px; }
+  .data-table.is-dense .row-menu-btn { min-width: 26px; min-height: 26px; padding: 0.15rem; }
+}
+/* Handy: die Tabelle wird zur Kartenliste (mobile.js); der Streifen wird die linke Kante der Karte. */
+@media (max-width: 640px) {
+  .data-table.is-dense td.st-cell, .data-table.is-dense th.st-cell { display: none; }
+  .data-table.is-dense.is-cards tbody tr { border-left: 4px solid var(--st, var(--border)); }
+}
+/* Hinweisleisten über einer Liste (Freigabe wartet, Inventar prüfen …): ein Satz, ein Knopf.
+     <div class="hint-bars"><div class="hint-bar is-warn"><span class="hint-bar-text">! 1 Gerät wartet auf Freigabe.</span>
+       <button class="btn btn-secondary btn-sm">Prüfen</button></div></div> */
+.hint-bars { display: grid; gap: 6px; }
+.hint-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-3);
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--card);
+  font-size: var(--fs-sm);
+}
+.hint-bar.is-warn { border-left-color: var(--warn-fill); }
+.hint-bar.is-danger { border-left-color: var(--danger-fill); }
+.hint-bar-text { flex: 1 1 16rem; min-width: 0; }

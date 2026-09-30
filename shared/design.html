@@ -63,6 +63,11 @@
   .swatch .fill { height: 44px; }
   .swatch .name { padding: 6px 8px; font-family: var(--font-mono); font-size: var(--fs-xs); background: var(--card); }
 
+  /* Beispiel der Seitenleiste: statisch in einem Rahmen statt am Fenster klebend. */
+  .demo-work-shell { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+  .demo-work-shell .work-side { position: static; height: 21rem; }
+  .demo-work-main { padding: var(--space-4); }
+
   .scale-row { display: flex; align-items: baseline; gap: var(--space-4); }
   .scale-row .tok { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); flex: 0 0 7rem; }
 </style>
@@ -107,6 +112,7 @@
     <a href="#tabelle">Tabelle und Fakten</a>
     <a href="#arbeitslisten">Arbeitslisten</a>
     <a href="#werkzeug-muster">Werkzeug-Muster</a>
+    <a href="#arbeitsflaeche">Arbeitsfläche</a>
     <a href="#flaechen">Flächen</a>
     <a href="#laden">Laden und Leere</a>
     <a href="#konsole">Konsole — Toast, Teilausfall, Filter, Panel</a>
@@ -769,6 +775,230 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
 &lt;div class="card"&gt;
   &lt;section class="tool-result"&gt;…&lt;/section&gt;          Karte ist der Reiterinhalt
 &lt;/div&gt;</code></pre>
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="arbeitsflaeche">
+    <h2>Arbeitsfläche — Seitenleiste, Kopf, Spalten, dichte Tabelle</h2>
+    <p>Seit Ninja-Rahmen (2026-09-30, Abschnitt 11 in <code>tokens.css</code>) die eine Fassung für
+       einen Arbeitsbereich mit vielen Objekten und Zuständen (doku: RMM, Kundenseite, Geräteseite):
+       feste Seitenleiste, volle Breite, kompakter Kopf, Spalten, die einzeln scrollen. Alles ist zum
+       Anschalten — eine Ansicht ohne diese Klassen bleibt, wie sie ist. Zustand nie nur als Farbe:
+       Zeichen (✓ ! ✕ ○ –) und Wort stehen im Markup; die Klassen <code>.st-ok</code> ·
+       <code>.st-warn</code> · <code>.st-crit</code> · <code>.st-off</code> · <code>.st-none</code> setzen
+       nur die Farbe (<code>--st</code> für Flächen, <code>--st-text</code> für Schrift).</p>
+
+    <h3>Rahmen: Seitenleiste + volle Breite</h3>
+    <p>Die Seitenleiste (<code>.work-side</code>) klebt unter der Kopfleiste und ist einklappbar
+       (<code>.work-shell.is-collapsed</code>: nur Symbole, Beschriftung bleibt für Vorlesehilfen);
+       unter 900&nbsp;px ist sie eine Schublade (Knopf <code>.work-drawer-btn</code> in der Kopfleiste,
+       Escape und Klick daneben schließen). Der Hauptbereich trägt <code>main.page-work</code> (volle
+       Breite, Playbook 1a); das Fenster bleibt der Scroll-Container. Die Leiste füllt
+       <code>doku/public/work-shell-ui.js</code>; hier steht sie statisch.</p>
+    <div class="demo block">
+      <div class="work-shell demo-work-shell">
+        <aside class="work-side" aria-label="Beispiel-Navigation">
+          <div class="work-side-scroll">
+            <nav class="work-nav" aria-label="Bereiche">
+              <a class="work-nav-link" href="#arbeitsflaeche" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg><span class="work-nav-label">Dashboard</span></a>
+              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="work-nav-label">Geräte</span></a>
+              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span class="work-nav-label">Alarme</span><span class="work-nav-count" aria-label="11 offen">11</span></a>
+              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/></svg><span class="work-nav-label">Kunden</span></a>
+            </nav>
+            <div class="work-nav-group">
+              <button type="button" class="work-nav-group-head" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg><span class="work-nav-label">Favoriten</span><svg class="work-nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <ul class="work-nav-sublist">
+                <li><a class="work-nav-link" href="#arbeitsflaeche" title="Musterbau GmbH"><span class="work-nav-label">Musterbau GmbH</span></a></li>
+                <li><a class="work-nav-link" href="#arbeitsflaeche" title="SRV-FILE01 · Musterbau GmbH"><span class="work-nav-label">SRV-FILE01</span><span class="work-nav-meta">Musterbau GmbH</span></a></li>
+              </ul>
+            </div>
+          </div>
+          <div class="work-side-foot"><button type="button" class="icon-btn work-side-toggle" aria-label="Seitenleiste einklappen" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div>
+        </aside>
+        <div class="demo-work-main"><p class="m-0 muted">Hauptbereich (<code>main.page-work</code>)</p></div>
+      </div>
+      <pre><code>&lt;div class="work-shell"&gt;                          &lt;!-- + .is-collapsed / .is-drawer-open (Skript) --&gt;
+  &lt;aside class="work-side" id="work-side" aria-label="Navigation"&gt;…&lt;/aside&gt;
+  &lt;main class="page-work" id="view"&gt;…&lt;/main&gt;
+&lt;/div&gt;</code></pre>
+    </div>
+
+    <h3>Kopf: <code>.view-header.page-head</code>, Stern, Reiter</h3>
+    <p>Kompakte Form des <code>.view-header</code>: Pfad, Titelzeile (Symbol, Name, Stern,
+       Schnellsymbole; rechts die Aktionen), Einleitung, Statuszeile, darunter die vorhandenen
+       <code>.tabs</code>. Der Streifen links am Titel (<code>.has-stripe</code> + <code>.st-*</code>)
+       ist Zustand nur zusätzlich — die Statuszeile nennt ihn mit Zeichen und Wort. Der Stern
+       (<code>button.fav-star[data-fav]</code>) wird von <code>work-shell-ui.js</code> verdrahtet:
+       <code>customer:&lt;id&gt;</code> oder <code>device:&lt;kunde&gt;:&lt;schlüssel&gt;</code>
+       (Schlüssel wie in der Adresse: Zahl, <code>agent-&lt;id&gt;</code>, <code>r&lt;id&gt;</code>).</p>
+    <div class="demo block">
+      <div class="view-header page-head">
+        <nav class="page-crumbs" aria-label="Pfad"><a href="#arbeitsflaeche">Kunden</a><span aria-hidden="true">›</span><a href="#arbeitsflaeche">Musterbau GmbH</a><span aria-hidden="true">›</span><a href="#arbeitsflaeche">Zentrale Ulm</a><span aria-hidden="true">›</span><a href="#arbeitsflaeche">SRV-FILE01</a><span aria-hidden="true">›</span><span aria-current="page">Überblick</span></nav>
+        <div class="page-title-row">
+          <div class="page-title has-stripe st-warn">
+            <span class="page-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+            <div>
+              <div class="page-title-line">
+                <h1>SRV-FILE01</h1>
+                <button type="button" class="fav-star" aria-pressed="true" title="Aus Favoriten entfernen" aria-label="Aus Favoriten entfernen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg></button>
+                <span class="page-quick">
+                  <button type="button" class="btn-icon" title="Fernsteuerung" aria-label="Fernsteuerung"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+                  <button type="button" class="btn-icon" title="Terminal" aria-label="Terminal"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg></button>
+                </span>
+              </div>
+              <p class="page-status"><span class="status-warn">! Laufwerk D: 91 %</span><span><span class="status-ok">✓</span> Online</span><span class="muted">Server · Zentrale Ulm · 10.10.0.12 · Agent 2.7.3</span></p>
+            </div>
+          </div>
+          <div class="page-actions">
+            <button type="button" class="btn btn-secondary">Ticket anlegen</button>
+            <button type="button" class="btn btn-secondary" aria-haspopup="menu">Aktionen ▾</button>
+          </div>
+        </div>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Beispiel Gerät">
+        <button class="tab-btn" role="tab" aria-selected="true">Überblick</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Details</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Software</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Alarme <span class="tab-count">1</span></button>
+        <button class="tab-btn" role="tab" aria-selected="false">Aktivitäten</button>
+      </div>
+      <pre><code>&lt;div class="view-header page-head"&gt;
+  &lt;nav class="page-crumbs" aria-label="Pfad"&gt;&lt;a&gt;Kunden&lt;/a&gt;&lt;span aria-hidden="true"&gt;›&lt;/span&gt;… &lt;span aria-current="page"&gt;Überblick&lt;/span&gt;&lt;/nav&gt;
+  &lt;div class="page-title-row"&gt;
+    &lt;div class="page-title has-stripe st-warn"&gt;&lt;span class="page-icon"&gt;svg&lt;/span&gt;
+      &lt;div&gt;&lt;div class="page-title-line"&gt;&lt;h1&gt;Name&lt;/h1&gt;&lt;button class="fav-star" data-fav="device:33:513"&gt;&lt;/button&gt;&lt;span class="page-quick"&gt;.btn-icon …&lt;/span&gt;&lt;/div&gt;
+        &lt;p class="page-intro"&gt;…&lt;/p&gt; &lt;p class="page-status"&gt;&lt;span class="status-warn"&gt;! …&lt;/span&gt;&lt;span&gt;…&lt;/span&gt;&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+    &lt;div class="page-actions"&gt;.btn.btn-secondary …&lt;/div&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="tabs" role="tablist"&gt;… &lt;span class="tab-count"&gt;1&lt;/span&gt;&lt;/div&gt;</code></pre>
+    </div>
+
+    <h3>Körper: Spalten, Listen mit Streifen, Betriebszustand</h3>
+    <p><code>.work-body</code> trägt die Ansicht unter den Reitern; mit <code>.is-fit</code> hat er ab
+       1181&nbsp;px eine feste Höhe bis zum Fensterunterrand (<code>--work-top</code> misst
+       <code>work-shell-ui.js</code>), die Spalten (<code>.work-col.is-scroll</code>) scrollen einzeln,
+       <code>.card.is-fill</code> + <code>.card-scroll</code> füllen den Rest. Drei gleiche Spalten:
+       <code>.work-cols.cols-3</code>; schmal–breit–mittel: <code>.work-cols.cols-121</code>. Unter
+       1181&nbsp;px steht alles untereinander und die Seite scrollt normal. Karten im Körper sind dichter
+       (12/16&nbsp;px).</p>
+    <div class="demo block">
+      <div class="work-body">
+        <div class="work-cols cols-3">
+          <div class="work-col">
+            <section class="card is-fill">
+              <div class="card-head"><h2>Kunden</h2><span class="card-meta">3 Ergebnisse</span></div>
+              <div class="card-tools"><label class="sr-only" for="demo-work-q">Nach Kunden suchen</label><input id="demo-work-q" type="search" placeholder="Nach Kunden suchen"></div>
+              <div class="card-scroll">
+                <ul class="stripe-list">
+                  <li><a class="stripe-row st-crit" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Musterbau GmbH</span><span class="stripe-row-sub">26 Geräte · 15 mit Agent · 10 online</span></span><span class="stripe-row-counts"><span class="status-fail">✕ 2</span><span class="status-warn">! 4</span></span></a></li>
+                  <li><a class="stripe-row st-warn" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Kanzlei Muster &amp; Partner</span><span class="stripe-row-sub">14 Geräte · 8 mit Agent · 5 online</span></span><span class="stripe-row-counts"><span class="status-warn">! 2</span></span></a></li>
+                  <li><a class="stripe-row st-ok" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Zahnarztpraxis Dr. Beispiel</span><span class="stripe-row-sub">9 Geräte · 3 mit Agent · 2 online</span></span><span class="stripe-row-counts"><span class="status-ok">✓</span></span></a></li>
+                  <li><a class="stripe-row st-off" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Tierärzte Wiblingen</span><span class="stripe-row-sub">4 Geräte · alle offline</span></span><span class="stripe-row-counts"><span class="status-unknown">○ 4</span></span></a></li>
+                </ul>
+              </div>
+            </section>
+          </div>
+          <div class="work-col">
+            <section class="card">
+              <div class="card-head"><h2>Geräte-Betriebszustand</h2><span class="card-meta">Aktualisiert 14:22</span></div>
+              <p class="health-figure m-0">44 % gesund <span class="muted text-xs fw-normal">· 26 Geräte mit Agent</span></p>
+              <div class="health-bar" role="img" aria-label="Gesund 12, Aufmerksamkeit 6, Kritisch 3, Offline 5">
+                <span class="st-ok" data-w="12"></span><span class="st-warn" data-w="6"></span><span class="st-crit" data-w="3"></span><span class="st-off" data-w="5"></span>
+              </div>
+              <ul class="health-legend">
+                <li class="st-ok">✓ Gesund <b>12</b> (46 %)</li><li class="st-warn">! Aufmerksamkeit <b>6</b> (23 %)</li><li class="st-crit">✕ Kritisch <b>3</b> (12 %)</li><li class="st-off">○ Offline <b>5</b> (19 %)</li>
+              </ul>
+            </section>
+            <section class="card">
+              <div class="card-head"><h2>Gerätegesundheit</h2></div>
+              <div class="problem-list">
+                <h3 class="problem-group">✕ Fehlerhaft</h3>
+                <a class="problem-row st-crit" href="#arbeitsflaeche"><span class="problem-glyph" aria-hidden="true">✕</span>Server offline<span class="problem-count">1</span></a>
+                <a class="problem-row st-crit" href="#arbeitsflaeche"><span class="problem-glyph" aria-hidden="true">✕</span>Kritische Alarme<span class="problem-count">3</span></a>
+                <a class="problem-row is-zero" href="#arbeitsflaeche"><span class="problem-glyph" aria-hidden="true">·</span>Virenschutz: aktive Bedrohungen<span class="problem-count">0</span></a>
+                <h3 class="problem-group">! Erfordert Aufmerksamkeit</h3>
+                <a class="problem-row st-warn" href="#arbeitsflaeche"><span class="problem-glyph" aria-hidden="true">!</span>Warnungen<span class="problem-count">5</span></a>
+              </div>
+            </section>
+          </div>
+          <div class="work-col">
+            <section class="card">
+              <div class="card-head"><h2>Ausgeführte Aktionen</h2><span class="card-meta">letzte 7 Tage</span></div>
+              <dl class="kv-list">
+                <dt>Windows-Updates installiert</dt><dd class="num">14</dd>
+                <dt>Skripte und Jobs</dt><dd class="num">9</dd>
+                <dt>Fernsteuerungen</dt><dd class="num">3</dd>
+              </dl>
+            </section>
+            <section class="card">
+              <div class="card-head"><h2>Aktivitäten</h2></div>
+              <ul class="feed-list">
+                <li class="st-ok"><div class="feed-head"><span class="feed-glyph" aria-hidden="true">✓</span><b>Skript ausgeführt: Temp-Ordner bereinigen</b><time>heute 14:12</time></div><p>PC-KRUEGER · Erfolg · 1,2 GB frei</p></li>
+                <li class="st-warn"><div class="feed-head"><span class="feed-glyph" aria-hidden="true">!</span><b>Alarm geöffnet: Laufwerk D: über 90 %</b><time>heute 09:40</time></div><p>SRV-FILE01 · Warnung · Check Speicherplatz</p></li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </div>
+      <pre><code>&lt;div class="work-body is-fit"&gt;
+  &lt;div class="work-cols cols-3"&gt;                          &lt;!-- oder cols-121 --&gt;
+    &lt;div class="work-col"&gt;&lt;section class="card is-fill"&gt;&lt;div class="card-head"&gt;…&lt;/div&gt;&lt;div class="card-tools"&gt;…&lt;/div&gt;&lt;div class="card-scroll"&gt;&lt;ul class="stripe-list"&gt;…&lt;/ul&gt;&lt;/div&gt;&lt;/section&gt;&lt;/div&gt;
+    &lt;div class="work-col is-scroll"&gt;…Karten…&lt;/div&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="health-bar" role="img" aria-label="…"&gt;&lt;span class="st-ok" data-w="12"&gt;&lt;/span&gt;…&lt;/div&gt;   &lt;!-- data-w: Anteil, kein style="" --&gt;
+&lt;ul class="health-legend"&gt;&lt;li class="st-ok"&gt;✓ Gesund &lt;b&gt;12&lt;/b&gt; (46 %)&lt;/li&gt;…&lt;/ul&gt;</code></pre>
+    </div>
+
+    <h3>Dichte Tabelle, Hinweisleisten, Sammelleiste</h3>
+    <p><code>.data-table.is-dense</code>: Zeilen rund 30&nbsp;px, Schrift 13–14&nbsp;px, Kopf bleibt in einem
+       Scrollbereich stehen. Die erste Zelle (<code>td.st-cell</code>) ist der Zustandsstreifen und nimmt
+       <code>--st</code> der Zeile (<code>&lt;tr class="st-crit"&gt;</code>); das Zustandswort steht
+       trotzdem in einer Zelle. Ganze Zeile öffnet über <code>.row-link</code>, „⋯" ist das gemeinsame
+       Zeilenmenü (Playbook 7a). Hinweisleisten (<code>.hint-bar</code>) stehen über der Tabelle, die
+       Sammelleiste ist die vorhandene <code>.bulk-bar</code>; Segmente und Suche die vorhandene
+       <code>.list-toolbar</code>.</p>
+    <div class="demo block">
+      <div class="hint-bars">
+        <div class="hint-bar is-warn"><span class="hint-bar-text">! 1 Gerät wartet auf Freigabe.</span><button type="button" class="btn btn-secondary btn-sm">Prüfen</button></div>
+      </div>
+      <form class="list-toolbar" role="search" aria-label="Geräte filtern">
+        <div class="list-toolbar-filters">
+          <div class="segmented" role="group" aria-label="Zustand">
+            <button type="button" class="seg-btn is-active" aria-pressed="true">Alle <span class="chip-count">5</span></button>
+            <button type="button" class="seg-btn" aria-pressed="false">! Befund <span class="chip-count">3</span></button>
+            <button type="button" class="seg-btn" aria-pressed="false">○ Offline <span class="chip-count">1</span></button>
+          </div>
+        </div>
+        <div class="list-toolbar-search"><label class="sr-only" for="demo-dense-q">Geräte suchen</label><input id="demo-dense-q" type="search" placeholder="Geräte suchen"></div>
+      </form>
+      <div class="bulk-bar"><strong>2 ausgewählt</strong><button type="button" class="btn btn-secondary btn-sm">Standort zuweisen</button><button type="button" class="btn btn-secondary btn-sm">Etikett drucken</button></div>
+      <div class="table-wrap is-framed">
+        <table class="data-table is-dense">
+          <caption class="sr-only">Geräte mit Zustand, Typ, Standort und IP</caption>
+          <thead><tr><th scope="col" class="st-cell"><span class="sr-only">Zustand</span></th><th scope="col" class="select-cell"><span class="sr-only">Auswahl</span></th><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Typ</th><th scope="col">Standort</th><th scope="col">IP</th><th scope="col" class="num">Updates offen</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+          <tbody>
+            <tr class="st-crit"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" checked aria-label="HV-01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/></svg><a class="row-link" href="#arbeitsflaeche">HV-01</a></span></th><td><span class="status-fail">✕ Kritisch</span></td><td>Server</td><td>Zentrale Ulm</td><td class="mono">10.10.0.5</td><td class="num">3</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für HV-01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+            <tr class="st-warn"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" checked aria-label="SRV-FILE01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/></svg><a class="row-link" href="#arbeitsflaeche">SRV-FILE01</a></span></th><td><span class="status-warn">! Aufmerksamkeit</span></td><td>Server</td><td>Zentrale Ulm</td><td class="mono">10.10.0.12</td><td class="num">1</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für SRV-FILE01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+            <tr class="st-ok"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" aria-label="SRV-DC01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/></svg><a class="row-link" href="#arbeitsflaeche">SRV-DC01</a></span></th><td><span class="status-ok">✓ In Ordnung</span></td><td>Server</td><td>Zentrale Ulm</td><td class="mono">10.10.0.10</td><td class="num">0</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für SRV-DC01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+            <tr class="st-off"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" aria-label="NB-POLIER auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></svg><a class="row-link" href="#arbeitsflaeche">NB-POLIER</a></span></th><td><span class="status-unknown">○ Offline seit 2 Tagen</span></td><td>Notebook</td><td>Bauhof Neu-Ulm</td><td class="mono">10.20.0.40</td><td class="num">–</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für NB-POLIER"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+            <tr class="st-none"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" aria-label="SW-CORE-01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M12 14V9M8 9h8"/></svg><a class="row-link" href="#arbeitsflaeche">SW-CORE-01</a></span></th><td><span class="status-unknown">– Kein Agent</span></td><td>Switch</td><td>Zentrale Ulm</td><td class="mono">10.10.0.2</td><td class="num">–</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für SW-CORE-01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <pre><code>&lt;div class="table-wrap is-framed"&gt;&lt;table class="data-table is-dense"&gt;…
+  &lt;tr class="st-crit"&gt;&lt;td class="st-cell"&gt;&lt;/td&gt;&lt;td class="select-cell"&gt;…&lt;/td&gt;
+    &lt;th scope="row"&gt;&lt;span class="cell-name"&gt;svg &lt;a class="row-link" href="…"&gt;Name&lt;/a&gt;&lt;/span&gt;&lt;/th&gt;
+    &lt;td&gt;&lt;span class="status-fail"&gt;✕ Kritisch&lt;/span&gt;&lt;/td&gt; … &lt;td class="row-menu-cell"&gt;⋯&lt;/td&gt;&lt;/tr&gt;
+&lt;div class="hint-bars"&gt;&lt;div class="hint-bar is-warn"&gt;&lt;span class="hint-bar-text"&gt;! …&lt;/span&gt;&lt;button …&gt;Prüfen&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;</code></pre>
+    </div>
+    <div class="callout">
+      Nicht nachbauen: Seitenleiste mit Reitern (die <code>.side-nav</code> aus „Reiter und Filter" bleibt
+      die Unternavigation innerhalb einer Ansicht), eigene Zustandsfarben (<code>.st-*</code> nehmen), eigene
+      Balken mit <code>style="width:…"</code> (<code>data-w</code>), <code>&lt;tr&gt;</code> mit Klick-Zuhörer
+      (<code>.row-link</code>).
     </div>
   </section>
 

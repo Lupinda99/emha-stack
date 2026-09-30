@@ -1,0 +1,109 @@
+// work-shell-map.js — reine Logik der Arbeitsfläche (Ninja-Rahmen Welle 1, 2026-09-30): volle Breite je
+// Adresse, aktiver Eintrag der Seitenleiste, Verlauf, Stern, Einträge je Recht.
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const M = require("./public/work-shell-map.js");
+
+test("parseHash: Pfad und Abfrage, leerer Hash ist die Startansicht", () => {
+  assert.deepEqual(M.parseHash("").parts, []);
+  assert.deepEqual(M.parseHash("#/").parts, []);
+  const h = M.parseHash("#/rmm/alarme?status=erledigt&schwere=critical");
+  assert.deepEqual(h.parts, ["rmm", "alarme"]);
+  assert.equal(h.query.get("status"), "erledigt");
+});
+
+test("isWorkRoute: volle Breite für RMM und alles unter einem Kunden, sonst wie bisher", () => {
+  for (const h of ["#/rmm", "#/rmm/geraete", "#/rmm/alarme?status=erledigt", "#/rmm/konfiguration", "#/rmm/vorfaelle/12",
+    "#/kunden/33", "#/kunden/33/geraete", "#/kunden/33/geraete/513", "#/kunden/33/it-doku?tab=netzwerk", "#/kunden/33/dokumente/4"]) {
+    assert.equal(M.isWorkRoute(h), true, h);
+  }
+  for (const h of ["", "#/", "#/kunden", "#/datenpflege", "#/datenpflege/papierkorb", "#/schrank/7", "#/suche", "#/kunden/abc", "#/unbekannt"]) {
+    assert.equal(M.isWorkRoute(h), false, h);
+  }
+});
+
+test("activeNav: Dashboard, Geräte, Alarme, Kunden, Konfiguration, Datenpflege — exakt oder darunter", () => {
+  const cases = [
+    ["#/rmm", "dashboard", true],
+    ["#/rmm?ansicht=kunden", "dashboard", true],
+    ["#/rmm?ansicht=geraete", "geraete", true],
+    ["#/rmm/geraete", "geraete", true],
+    ["#/rmm/kunden", "dashboard", false],
+    ["#/rmm/patching", "dashboard", false],
+    ["#/rmm/aktivitaeten", "dashboard", false],
+    ["#/rmm/alarme", "alarme", true],
+    ["#/rmm/alarme?ansicht=vorfaelle", "alarme", true],
+    ["#/rmm/vorfaelle/3", "alarme", false],
+    ["#/rmm/konfiguration", "konfiguration", true],
+    ["#/rmm/checks", "konfiguration", false],
+    ["#/rmm/richtlinien", "konfiguration", false],
+    // Dashboard-Reiter Software = #/rmm/programme; #/rmm/software bleibt der Softwarekatalog der Konfiguration
+    ["#/rmm/programme", "dashboard", false],
+    ["#/rmm/software", "konfiguration", false],
+    ["", "kunden", true],
+    ["#/", "kunden", true],
+    ["#/kunden", "kunden", true],
+    ["#/kunden/33", "kunden", false],
+    ["#/kunden/33/geraete/513", "kunden", false],
+    ["#/datenpflege", "datenpflege", true],
+    ["#/datenpflege/papierkorb", "datenpflege", false],
+  ];
+  for (const [hash, key, exact] of cases) assert.deepEqual(M.activeNav(hash), { key, exact }, hash);
+  assert.equal(M.activeNav("#/schrank/7").key, null);
+  assert.equal(M.activeNav("#/gibt-es-nicht").key, null);
+});
+
+test("historyTarget: Gerät oder Kunde, sonst nichts", () => {
+  assert.deepEqual(M.historyTarget("#/kunden/33"), { kind: "customer", ref: "33" });
+  assert.deepEqual(M.historyTarget("#/kunden/33/it-doku?tab=netzwerk"), { kind: "customer", ref: "33" });
+  assert.deepEqual(M.historyTarget("#/kunden/33/geraete"), { kind: "customer", ref: "33" });
+  assert.deepEqual(M.historyTarget("#/kunden/33/geraete/513"), { kind: "device", ref: "33:513" });
+  // Schlüssel wie in der Adresse: Agent ohne Gerät = agent-<id>; die Kurzform a<id> wird vereinheitlicht
+  assert.deepEqual(M.historyTarget("#/kunden/33/geraete/agent-12/details"), { kind: "device", ref: "33:agent-12" });
+  assert.deepEqual(M.historyTarget("#/kunden/33/geraete/a12"), { kind: "device", ref: "33:agent-12" });
+  assert.deepEqual(M.historyTarget("#/kunden/33/geraete/r7"), { kind: "device", ref: "33:r7" });
+  // Bericht ist keine Geräteadresse: der Kunde zählt
+  assert.deepEqual(M.historyTarget("#/kunden/33/geraete/bericht"), { kind: "customer", ref: "33" });
+  for (const h of ["#/rmm", "#/kunden", "#/", "", "#/datenpflege", "#/kunden/33/abbau", "#/kunden/0", "#/kunden/abc", "#/schrank/3"]) {
+    assert.equal(M.historyTarget(h), null, h);
+  }
+});
+
+test("parseFav: customer:<id> und device:<kunde>:<schlüssel>", () => {
+  assert.deepEqual(M.parseFav("customer:33"), { kind: "customer", ref: "33", key: "customer:33" });
+  assert.deepEqual(M.parseFav("device:33:513"), { kind: "device", ref: "33:513", key: "device:33:513" });
+  assert.deepEqual(M.parseFav("device:33:a12"), { kind: "device", ref: "33:agent-12", key: "device:33:agent-12" });
+  assert.deepEqual(M.parseFav("device:33:agent-12"), { kind: "device", ref: "33:agent-12", key: "device:33:agent-12" });
+  assert.deepEqual(M.parseFav("device:33:r7"), { kind: "device", ref: "33:r7", key: "device:33:r7" });
+  for (const bad of ["", "customer:", "customer:abc", "customer:0", "device:513", "device:33:", "device:33:x9", "device:33:513:1", "kunde:33", null, undefined, "customer:33 ", "customer:1234567890"]) {
+    // Leerraum außen wird toleriert, alles andere abgelehnt
+    if (bad === "customer:33 ") assert.notEqual(M.parseFav(bad), null);
+    else assert.equal(M.parseFav(bad), null, String(bad));
+  }
+  assert.equal(M.favKey({ kind: "device", ref: "33:513" }), "device:33:513");
+});
+
+test("navModel: mit RMM-Recht alle Einträge, ohne nur Kunden und Datenpflege", () => {
+  const full = M.navModel({ can: (p) => p === "rmm.view", hash: "#/rmm/alarme", alerts: 11 });
+  assert.deepEqual(full.main.map((i) => i.key), ["dashboard", "geraete", "alarme", "kunden", "konfiguration"]);
+  assert.deepEqual(full.bottom.map((i) => i.key), ["datenpflege"]);
+  assert.deepEqual(full.main.find((i) => i.key === "alarme"), { key: "alarme", label: "Alarme", href: "#/rmm/alarme", icon: "alert", current: "page", count: 11 });
+  assert.equal(full.main.filter((i) => i.current).length, 1);
+  // Neue Adressen (Vertrag): Links zeigen auf die neuen Pfade
+  assert.equal(full.main.find((i) => i.key === "geraete").href, "#/rmm/geraete");
+  const none = M.navModel({ can: () => false, hash: "#/kunden/5", alerts: 4 });
+  assert.deepEqual(none.main.map((i) => i.key), ["kunden"]);
+  assert.equal(none.main[0].current, "true");
+  assert.deepEqual(none.bottom.map((i) => i.key), ["datenpflege"]);
+  // keine Zahl ohne Wert oder bei null
+  assert.equal(M.navModel({ can: () => true, hash: "#/rmm", alerts: null }).main.find((i) => i.key === "alarme").count, 0);
+  assert.equal(M.navModel({ can: () => true, hash: "#/rmm", alerts: 0 }).main.find((i) => i.key === "alarme").count, 0);
+  assert.equal(M.navModel({ can: undefined, hash: "#/rmm" }).main.length, 1);
+});
+
+test("countLabel: bis 99 wörtlich, darüber 99+", () => {
+  assert.equal(M.countLabel(7), "7");
+  assert.equal(M.countLabel(99), "99");
+  assert.equal(M.countLabel(100), "99+");
+});

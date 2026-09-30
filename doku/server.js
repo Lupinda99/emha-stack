@@ -40,6 +40,7 @@ const agentApi = require("./agent-api");
 const documentsRoutes = require("./documents-routes");
 const assetsRoutes = require("./assets-routes");
 const attachmentsRoutes = require("./attachments-routes");
+const userNavRoutes = require("./user-nav-routes");
 const registerRackRoutes = require("./rack-routes");
 const toolsRoutes = require("./tools-routes");
 const centralCustomers = require("./central-customers");
@@ -355,6 +356,9 @@ app.use((req, res, next) => {
     // diese Ausnahme entschiede hier die Auswertung leerer Gruppen-Header darüber, ob ein Agent
     // schreiben darf — das ergibt zufällig das richtige Ergebnis und wäre trotzdem falsch.
     !req.path.startsWith("/api/agent/v1/") &&
+    // Favoriten, „Zuletzt besucht" und Einstellungen der Seitenleiste (user-nav-routes.js): persönliche
+    // Einstellungen des Benutzers, keine Doku-Daten — auch Lesende dürfen einen Stern setzen.
+    !userNavRoutes.isUserNavPath(req.path) &&
     !getPermissions(req).canWrite
   ) {
     // Bewusst nicht awaited: die Ablehnung soll nicht am Verlauf haengen. Fehler landen im Log.
@@ -856,6 +860,10 @@ app.get("/api/me", (req, res) => {
     permissions: [...perms.set].sort(),
   });
 });
+
+// Favoriten, „Zuletzt besucht" und Einstellungen der Seitenleiste je Benutzer (Ninja-Rahmen Welle 1,
+// Migration 056). Die globale Schreibsperre oben nimmt diese Pfade aus (isUserNavPath).
+userNavRoutes.register(app, { pool, currentUser, hasPermission });
 
 app.get("/api/device-types", (req, res) => {
   res.json({ types: DEVICE_TYPES });
