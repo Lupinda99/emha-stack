@@ -18,7 +18,7 @@
 <!-- Shell der Ops-Console (Vertrag 2.5). Die Datei gehört dem Shell/Design-Agenten; fehlt sie,
      lädt der Browser sie einfach nicht und doku sieht aus wie bisher. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260930-ninja2">
+<link rel="stylesheet" href="/styles.css?v=20260930-ninja3">
 </head>
 <body>
   <!-- Erstes fokussierbares Element der Seite (Vertrag 2.5). Ziel ist die bestehende id des
@@ -112,7 +112,7 @@
   <script src="/work-shell-map.js?v=20260930-ninja1"></script>
   <!-- Katalog der Gerätegesundheit (Zeilen, Filter, Ziele; Ninja-Umbau Welle 2) — ohne DOM, auch vom Server benutzt.
        Geprüft in rmm-health-map.test.js. -->
-  <script src="/rmm-health-map.js?v=20260930-ninja2"></script>
+  <script src="/rmm-health-map.js?v=20260930-ninja3"></script>
   <!-- Eine Geräteliste je Kunde (2026-09-28): führt Doku-Geräte und RMM-Agenten zusammen
        (window.dokuDeviceListMerge). Reine Logik, geprüft in device-list-merge.test.js. Vor app.js. -->
   <script src="/device-list-merge.js?v=20260928-nav6"></script>
@@ -150,11 +150,11 @@
   <script src="/ip-plan-ui.js?v=20260928-nav3"></script>
   <!-- Doku-Reifegrad: Kachel auf dem Kunden-Dashboard, Kurzform in der Kundenliste. Ebenfalls
        nach app.js und ebenfalls erst zur Laufzeit aufgerufen. -->
-  <script src="/completeness-ui.js?v=20260928-d2"></script>
+  <script src="/completeness-ui.js?v=20260930-ninja2"></script>
   <!-- Fernwartung am Gerät (Dienste, Prozesse, Ereignisse …) und Richtlinien — Agent-Ausbau 2026-09-23. -->
   <script src="/rmm-tools-ui.js?v=20260930-ninja1"></script>
   <!-- Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3) -->
-  <script src="/rmm-hold-ui.js?v=20260928-nav3"></script>
+  <script src="/rmm-hold-ui.js?v=20260930-ninja2"></script>
   <!-- Skriptbibliothek, Jobs, Massenaktionen (Agent-Ausbau 2026-09-23). -->
   <script src="/rmm-automation-ui.js?v=20260930-w0b"></script>
   <!-- Skript-Vorlagenbibliothek "Bibliothek" innerhalb von #/rmm/skripte (Ausbau-Playbook
@@ -166,7 +166,7 @@
   <script src="/rmm-patches-ui.js?v=20260929-nav8"></script>
   <!-- Dateien, Registry, Live-Terminal am Gerät (Agent-Ausbau 2026-09-23). -->
   <script src="/rmm-access-ui.js?v=20260929-rmm1"></script>
-  <script src="/rmm-software-ui.js?v=20260930-ninja1"></script>
+  <script src="/rmm-software-ui.js?v=20260930-ninja2"></script>
   <!-- Software-Updates (Drittanbieter, WinGet) als Richtlinie (Welle 1, 2026-09-30): Abschnitt in
        Kunde › RMM-Einstellungen. Nach rmm-tools-ui.js (rmmStatusBadge, rmmErrorHtml). -->
   <script src="/rmm-swupdates-ui.js?v=20260930-w0b"></script>
@@ -177,12 +177,12 @@
        Nach rmm-tools-ui.js (rmmStatusBadge, rmmErrorHtml, rmmDialog). -->
   <script src="/rmm-av-ui.js?v=20260930-w4b"></script>
   <!-- rmm-fleet-ui.js (2026-09-28): RMM-Reiter und Geräte-Lagebild #/rmm/geraete. Nach app.js. -->
-  <script src="/rmm-fleet-ui.js?v=20260930-ninja2"></script>
+  <script src="/rmm-fleet-ui.js?v=20260930-ninja3"></script>
   <!-- RMM › Dashboard: Überblick und Kunden (Ninja-Umbau Welle 2). -->
-  <script src="/rmm-dashboard-ui.js?v=20260930-ninja2"></script>
+  <script src="/rmm-dashboard-ui.js?v=20260930-ninja3"></script>
   <!-- rmm-admin-ui.js (2026-09-28): RMM-Verwaltung mit Seitenleiste #/rmm/verwaltung. Nach
        rmm-fleet-ui.js (withRmmTabs) und rmm-tools-ui.js (Richtlinien-Editor, policyGroups). -->
-  <script src="/rmm-admin-ui.js?v=20260930-ninja1"></script>
+  <script src="/rmm-admin-ui.js?v=20260930-ninja2"></script>
   <script src="/rmm-notify-ui.js?v=20260930-w0b"></script>
   <script src="/rmm-device-ui.js?v=20260930-ninja1"></script>
   <!-- RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E): Monat wählen, PDF/ZIP herunterladen.
@@ -201,12 +201,12 @@
   <!-- Geräteakte (Paket T, Ausbau-Playbook 2026-09-24): Karten des Reiters Dokumentation, das
        Schrankgerät ohne Doku-Datensatz und die Filter von RMM › Alle Geräte. -->
   <script src="/device-tickets.js?v=20260930-w4c"></script>
-  <script src="/device-file-ui.js?v=20260930-ninja2"></script>
+  <script src="/device-file-ui.js?v=20260930-ninja3"></script>
   <!-- Geräteseite und Gerätetabelle (Ninja-Umbau Welle 1, 2026-09-30): #/kunden/:id/geraete/:dev[/:reiter]
        in voller Breite und die dichte Tabelle unter Kunde › Geräte bzw. RMM › Alle Geräte. Nach
        device-file-ui.js und den rmm-*-ui.js, deren Bausteine sie zur Laufzeit benutzen. -->
   <script src="/device-page-ui.js?v=20260930-ninja1"></script>
-  <script src="/device-table-ui.js?v=20260930-ninja2"></script>
+  <script src="/device-table-ui.js?v=20260930-ninja3"></script>
   <!-- Netzwerkplan (Paket R, Ausbau-Playbook 2026-09-24): #/kunden/:id/netzwerkplan. Nach
        device-file-ui.js, weil ein Knoten dorthin verlinkt und weil beide Dateien dieselben
        globalen Bausteine aus app.js benutzen; aufgerufen wird sie erst aus dispatchRoute(). -->
@@ -217,6 +217,6 @@
        wird sie erst aus route(). -->
   <script src="/customer-tabs-ui.js?v=20260930-ninja2"></script>
   <!-- Kunde › Überblick (Ninja-Umbau Welle 2). -->
-  <script src="/customer-overview-ui.js?v=20260930-ninja2"></script>
+  <script src="/customer-overview-ui.js?v=20260930-ninja3"></script>
 </body>
 </html>

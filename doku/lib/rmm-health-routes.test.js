@@ -23,6 +23,7 @@ function pool() {
   return {
     async query(sql, params) {
       calls.push({ sql, params });
+      if (/AS customers,/.test(sql)) return { rows: [{ customers: 2, devices: 14, alerts: 8 }] };
       if (/FROM rmm_agents a\s+JOIN general_devices gd ON gd\.id = a\.general_device_id\s+JOIN customers c/.test(sql)) {
         return { rows: [
           { ...FLEET_ROW, id: 1, name: "PC-1", customer_id: 1, customer_name: "Alpha", agent_id: 11 },
@@ -131,4 +132,25 @@ test("zweiter Aufruf innerhalb von 30 s liest den Zwischenspeicher", { skip: SKI
   const n = calls.length;
   await get("/api/rmm/fleet-summary?customer=1");
   assert.equal(calls.length, n, "keine neue Abfrage");
+});
+
+test("tab-counts: ohne rmm.view 403, sonst drei Zahlen ohne den ganzen Aufbau", { skip: SKIP }, async () => {
+  assert.equal((await get("/api/rmm/tab-counts", { "x-perms": "doku.write" })).status, 403);
+  calls.length = 0;
+  const r = await get("/api/rmm/tab-counts");
+  assert.equal(r.status, 200);
+  assert.equal(r.cache, "no-store");
+  assert.deepEqual(r.body, { customers: 2, devices: 14, alerts: 8 });
+  assert.equal(calls.length, 1, "eine Abfrage, kein Lagebild");
+});
+
+test("fleet-summary?frisch=1 wird angenommen (gedrosselt, gleiche Antwortform); andere Werte gelten nicht als frisch", { skip: SKIP }, async () => {
+  await get("/api/rmm/fleet-summary");
+  const n = calls.length;
+  const again = await get("/api/rmm/fleet-summary?frisch=1");
+  assert.equal(again.status, 200);
+  assert.equal(calls.length, n, "keine 5 s alt: aus dem Speicher");
+  const other = await get("/api/rmm/fleet-summary?frisch=ja");
+  assert.equal(other.status, 200);
+  assert.equal(calls.length, n);
 });

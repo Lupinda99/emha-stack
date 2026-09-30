@@ -57,6 +57,9 @@ test("hrefFor: Alarme mit Schwere, Freigaben, Kundenliste, Konfiguration", () =>
   assert.equal(M.hrefFor("global", "ohne-geraet", { customerCount: 3 }), "#/rmm/kunden?filter=ohne-geraet");
   assert.equal(M.hrefFor("global", "ohne-geraet", { customerCount: 1, firstCustomerId: 4 }), "#/kunden/4/geraete?filter=ohne-geraet");
   assert.equal(M.hrefFor("global", "inventar", { customerCount: 1, firstCustomerId: 4 }), "#/kunden/4/geraete");
+  // Beim Kunden führt Inventar in Kunde › Geräte (Hinweisleiste), nie auf die eigene Seite (Review M3).
+  assert.equal(M.hrefFor("customer", "inventar", { customerId: 7 }), "#/kunden/7/geraete");
+  assert.equal(M.hrefFor("customer", "ohne-geraet", { customerId: 7 }), "#/kunden/7/geraete?filter=ohne-geraet");
   assert.equal(M.hrefFor("global", "checks", { can: () => true }), "#/rmm/checks");
   assert.equal(M.hrefFor("global", "checks", { can: () => false }), "#/rmm/konfiguration");
   assert.equal(M.hrefFor("global", "gruppen", { can: () => true }), "#/rmm/gruppen");

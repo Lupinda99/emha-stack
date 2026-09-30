@@ -697,3 +697,27 @@ test("device-file/:key/tickets: reicht den Aufrufer als X-Console-Actor/-Groups 
   assert.equal(h["X-Console-Groups"], "admins|x");
   delete process.env.CUSTOMERS_INTERNAL_SECRET;
 });
+
+// --- Live-Check B3: Typ-Filter ohne Beachtung der Schreibweise, Auswahlliste ohne Doppelte -------------------------
+test("allDevicesFilter: Typ vergleicht ohne Beachtung der Schreibweise (server = Server)", () => {
+  const { allDevicesFilter } = require("./device-file-routes");
+  const f = allDevicesFilter({ type: "server" });
+  assert.equal(f.where.length, 1);
+  assert.match(f.where[0], /lower\(e\.kind\) = lower\(\$1\)/);
+  assert.deepEqual(f.params, ["server"]);
+});
+test("mergeCase: Schreibweisen desselben Worts werden ein Eintrag, die mit großem Anfangsbuchstaben gewinnt", () => {
+  const { mergeCase } = require("./device-file-routes");
+  assert.deepEqual(mergeCase(["server", "Server", "switch", "Switch", "notebook", "Notebook", "Client"]), ["Server", "Switch", "Notebook", "Client"]);
+  assert.deepEqual(mergeCase(["switch"]), ["switch"], "ohne große Variante bleibt die vorhandene");
+  assert.deepEqual(mergeCase(null), []);
+  assert.deepEqual(mergeCase(["Äpfel", "äpfel"]), ["Äpfel"], "auch Umlaute");
+});
+test("queryDeviceFileItemsAllCustomers: Typen der Auswahlliste ohne Doppelte (B3)", async () => {
+  const pool = fakePool([
+    [/array_agg\(DISTINCT kind\)/, [{ kinds: ["server", "Server", "Switch", "switch"], locations: [] }]],
+    [/count\(\*\) OVER/, []],
+  ]);
+  const out = await queryDeviceFileItemsAllCustomers(pool, { page: 1, pageSize: 10 });
+  assert.deepEqual(out.types, ["Server", "Switch"]);
+});

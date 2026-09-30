@@ -54,7 +54,7 @@ test("Filter der Gerätegesundheit: Zustandsstufen, Merker aus dem Lagebild, Fre
   assert.deepEqual(keys(""), ["a", "b", "c", "d", "e"], "ohne Filter alle");
   assert.deepEqual(keys("kritisch"), ["a"]);
   assert.deepEqual(keys("gesund"), ["b"]);
-  assert.deepEqual(keys("aufmerksamkeit"), ["c"]);
+  assert.deepEqual(keys("aufmerksamkeit"), [], "Zustandsstufen zählen nach den Merkern des Lagebilds, nicht nach der Ampel der Zeile");
   assert.deepEqual(keys("offline"), ["d"]);
   assert.deepEqual(keys("av-fehlt"), ["a"]);
   assert.deepEqual(keys("updates"), ["a"]);
@@ -64,6 +64,34 @@ test("Filter der Gerätegesundheit: Zustandsstufen, Merker aus dem Lagebild, Fre
   assert.deepEqual(keys("quarantaene"), ["d"]);
   assert.deepEqual(keys("ohne-geraet"), ["c"]);
   assert.deepEqual(keys("backup"), [], "Zeilen ohne Merker fehlen, kein Fehler");
+});
+
+test("Filter der Gerätegesundheit (Review M1): Zahl = Zeilenzahl, auch mit Freigabe-wartend und Agent ohne Gerät", () => {
+  const rows = [
+    // Neuer Agent wartet auf Freigabe und ist offline: die Ampel der Zeile sagt „Aufmerksamkeit", das Lagebild „offline".
+    row({ key: "n", health: { st: "st-warn" }, pendingApproval: true, flags: ["offline", "freigabe"] }),
+    // Agent ohne Gerät, online: keine Lagebild-Zeile, also in keinem Eimer — die Ampel sagt trotzdem „In Ordnung".
+    row({ key: "u", agentId: 9, rowKind: "agent", health: { st: "st-ok" }, flags: [] }),
+    row({ key: "g", health: { st: "st-ok" }, flags: ["gesund", "online"] }),
+  ];
+  const keys = (k) => T.filterProblem(rows, k).map((r) => r.key);
+  assert.deepEqual(keys("offline"), ["n"], "wie Offline 1 in Legende und Kundenliste");
+  assert.deepEqual(keys("aufmerksamkeit"), []);
+  assert.deepEqual(keys("gesund"), ["g"], "der Agent ohne Gerät zählt in keinem Eimer");
+  assert.deepEqual(keys("freigabe"), ["n"]);
+  assert.deepEqual(keys("ohne-geraet"), ["u"]);
+});
+
+test("Sortierung in der Adresse: ?sort=ip / ?sort=-ip, Unbekanntes und die Vorgabe stehen nicht drin (B2)", () => {
+  assert.deepEqual(T.parseSort("ip"), { key: "ip", dir: "asc" });
+  assert.deepEqual(T.parseSort("-updates"), { key: "updates", dir: "desc" });
+  assert.deepEqual(T.parseSort("name"), { key: "name", dir: "asc" });
+  for (const bad of ["", null, "quatsch", "-quatsch", "tags", "-"]) assert.deepEqual(T.parseSort(bad), { key: "zustand", dir: "asc" }, String(bad));
+  assert.equal(T.sortParam({ key: "zustand", dir: "asc" }), "");
+  assert.equal(T.sortParam({ key: "zustand", dir: "desc" }), "-zustand");
+  assert.equal(T.sortParam({ key: "os", dir: "asc" }), "os");
+  assert.equal(T.sortParam({ key: "os", dir: "desc" }), "-os");
+  for (const s of [{ key: "ip", dir: "desc" }, { key: "name", dir: "asc" }]) assert.deepEqual(T.parseSort(T.sortParam(s)), s, "hin und zurück");
 });
 
 test("Sortierung: Dringlichkeit (offline, kritisch, Warnung, gut, ohne Agent), dann Name", () => {

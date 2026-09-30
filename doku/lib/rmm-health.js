@@ -14,11 +14,15 @@
 "use strict";
 
 const fleet = require("./rmm-fleet");
+const policies = require("../policies");
+const policyStore = require("../policy-store");
 const { alive } = require("./alive-customer");
 const { PENDING_PATCH_SQL } = require("./patch-states");
 const map = require("../public/rmm-health-map");
 
 const CACHE_MS = 30000;
+// „Neu laden" (?frisch=1) umgeht den Zwischenspeicher, aber höchstens alle 5 s: der Aufbau ist die schwerste Abfrage des Dashboards.
+const FRESH_MIN_MS = 5000;
 const SEEN_SQL = "COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at)";
 const STATE_KEY = { ok: "gesund", warning: "aufmerksamkeit", critical: "kritisch", offline: "offline" };
 const STATE_KEYS = Object.values(STATE_KEY);
@@ -159,6 +163,34 @@ function summaryFor(health, customerId = null) {
   return out;
 }
 
+// --- Richtlinien gesammelt --------------------------------------------------------------------------------
+
+// Wirksame Richtlinie eines Agenten ohne Abfrage je Agent: alle Richtlinienzeilen einmal laden, die fünf Ebenen im
+// Speicher wählen wie policy-store.loadLayers (Rolle, Kunde, Standort — der des verknüpften Geräts geht vor —, Gerät)
+// und wie policies.effectivePolicy vererben, gemerkt je Rolle/Kunde/Standort/Gerät. Gleiches Ergebnis wie
+// policyStore.effectiveForAgent (DB-Test), aber eine Abfrage statt einer je Agent (Review Welle 2, N1).
+function bulkPolicyResolver(policyRows) {
+  const cache = new Map();
+  return function effectiveOf(a) {
+    const role = policyStore.roleOf(a);
+    const loc = a.device_location_id != null ? a.device_location_id : (a.location_id || 0);
+    const key = `${role}|${a.customer_id || 0}|${loc}|${a.general_device_id || 0}`;
+    let eff = cache.get(key);
+    if (!eff) {
+      const layers = policyRows.filter((p) => (
+        p.scope === "global"
+        || (p.scope === "role" && p.role === role)
+        || (p.scope === "customer" && p.customer_id === (a.customer_id || 0))
+        || (p.scope === "location" && p.location_id === loc)
+        || (p.scope === "device" && p.general_device_id === (a.general_device_id || 0))
+      )).map((p) => ({ scope: p.scope, label: "", role: p.role || null, settings: p.settings || {} }));
+      eff = { role, layers, ...policies.effectivePolicy(layers) };
+      cache.set(key, eff);
+    }
+    return eff;
+  };
+}
+
 // --- Laden ------------------------------------------------------------------------------------------
 
 async function loadBase(pool) {
@@ -218,15 +250,20 @@ async function loadBase(pool) {
 async function loadExtras(pool, log = console) {
   const out = { backup: new Map(), av: new Map(), sw: new Map(), swUnits: new Map(), available: { backup: false, av: false, sw: false } };
   const safe = async (name, fn) => { try { await fn(); } catch (err) { log.error(`rmm-health ${name}:`, err.message); } };
+  // Eine Abfrage für alle Richtlinien statt einer je Agent; fällt sie aus, rechnen die Überwachungen wie bisher je Agent.
+  let effectiveOf = null;
+  await safe("policies", async () => {
+    effectiveOf = bulkPolicyResolver((await pool.query(`SELECT scope, role, customer_id, location_id, general_device_id, settings FROM rmm_policies`)).rows);
+  });
   await Promise.all([
     safe("backup", async () => {
       const backupRoutes = require("../backup-routes");
       const agents = (await pool.query(
-        `SELECT a.*, gd.name AS device_name, c.name AS customer_name FROM rmm_agents a
+        `SELECT a.*, gd.name AS device_name, gd.location_id AS device_location_id, c.name AS customer_name FROM rmm_agents a
            JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
            LEFT JOIN general_devices gd ON gd.id = a.general_device_id
           WHERE a.status = 'active' AND EXISTS (SELECT 1 FROM rmm_backup_jobs j WHERE j.agent_id = a.id)`)).rows;
-      const { jobs } = await backupRoutes.loadJobs(pool, agents, { withStrip: false });
+      const { jobs } = await backupRoutes.loadJobs(pool, agents, { withStrip: false, effectiveOf });
       for (const j of jobs) {
         if (!out.backup.has(j.agentId)) out.backup.set(j.agentId, { failed: 0, overdue: 0, warning: 0 });
         const b = out.backup.get(j.agentId);
@@ -237,12 +274,12 @@ async function loadExtras(pool, log = console) {
     safe("av", async () => {
       const avRoutes = require("../av-routes");
       const agents = (await pool.query(
-        `SELECT a.*, gd.name AS device_name, c.name AS customer_name FROM rmm_agents a
+        `SELECT a.*, gd.name AS device_name, gd.location_id AS device_location_id, c.name AS customer_name FROM rmm_agents a
            JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
            JOIN rmm_av_agents v ON v.agent_id = a.id AND v.last_result_at IS NOT NULL
            LEFT JOIN general_devices gd ON gd.id = a.general_device_id
           WHERE a.status = 'active'`)).rows;
-      const list = await avRoutes.loadAgents(pool, agents);
+      const list = await avRoutes.loadAgents(pool, agents, { effectiveOf });
       for (const a of list) {
         out.av.set(a.agentId, { noEffective: a.status === "none" || a.status === "rtp_off", outdated: a.status === "outdated", threatsOpen: a.threats.open });
       }
@@ -272,11 +309,11 @@ async function loadExtras(pool, log = console) {
   return out;
 }
 
-// Alles zusammen, einmal für alle Kunden.
+// Alles zusammen, einmal für alle Kunden. opts.fresh: auch das Lagebild neu laden (statt aus dessen 30-s-Speicher).
 async function buildHealth(pool, opts = {}) {
   const now = opts.now || Date.now();
   const log = opts.log || console;
-  const [base, rows, extras] = await Promise.all([loadBase(pool), fleet.loadFleet(pool, opts.now ? { now } : {}), loadExtras(pool, log)]);
+  const [base, rows, extras] = await Promise.all([loadBase(pool), fleet.loadFleet(pool, opts.now || opts.fresh ? { now } : {}), loadExtras(pool, log)]);
   return {
     generatedAt: new Date(now).toISOString(),
     items: withFlags(rows, { backup: extras.backup, av: extras.av, sw: extras.sw, wuFailed: base.wuFailed }),
@@ -287,8 +324,11 @@ async function buildHealth(pool, opts = {}) {
 
 let cache = null;   // { at, promise }
 // 30 s Zwischenspeicher; eine gleichzeitige zweite Anfrage wartet auf dieselbe Abfrage. Fehler bleiben nicht hängen.
+// opts.fresh („Neu laden"): neu aufbauen und den Speicher aktualisieren — außer der Stand ist jünger als freshMinMs (Vorgabe 5 s).
 function loadHealth(pool, opts = {}) {
-  if (!opts.now && cache && Date.now() - cache.at < CACHE_MS) return cache.promise;
+  const age = cache ? Date.now() - cache.at : Infinity;
+  const min = opts.freshMinMs === undefined ? FRESH_MIN_MS : opts.freshMinMs;
+  if (!opts.now && cache && age < CACHE_MS && !(opts.fresh && age >= min)) return cache.promise;
   const promise = buildHealth(pool, opts);
   if (!opts.now) {
     cache = { at: Date.now(), promise };
@@ -310,6 +350,6 @@ function keysWithFlag(items, flag) {
 }
 
 module.exports = {
-  deviceFlags, withFlags, tally, summaryFor, valuesOf, compareCustomers, isServer,
+  deviceFlags, withFlags, tally, summaryFor, valuesOf, compareCustomers, isServer, bulkPolicyResolver,
   loadHealth, loadFlaggedFleet, resetHealthCache, keysWithFlag,
 };

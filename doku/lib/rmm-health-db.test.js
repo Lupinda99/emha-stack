@@ -99,4 +99,31 @@ if (!enabled) {
     assert.equal(a.values.inventar, 0);
     assert.equal(a.customers, undefined);
   });
+  test("Richtlinien gesammelt = Richtlinie je Agent (Review N1)", async () => {
+    const policyStore = require("../policy-store");
+    // Eine Richtlinie je Ebene, damit jede Auswahl im Speicher gegen die Datenbankabfrage geprüft wird.
+    await q(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"avIntervalMinutes":30}')`, [ids.A]);
+    await q(`UPDATE rmm_policies SET settings = settings || '{"backupMonitor":"off"}'::jsonb WHERE scope = 'role' AND role = 'windows-server'`);
+    await q(`INSERT INTO rmm_policies (scope, general_device_id, settings) VALUES ('device', $1, '{"avMonitor":"off"}')`, [ids.g3]);
+    const agents = (await q(`SELECT a.*, gd.location_id AS device_location_id FROM rmm_agents a LEFT JOIN general_devices gd ON gd.id = a.general_device_id`)).rows;
+    const rows = (await q(`SELECT scope, role, customer_id, location_id, general_device_id, settings FROM rmm_policies`)).rows;
+    const effectiveOf = health.bulkPolicyResolver(rows);
+    assert.ok(agents.length >= 4);
+    for (const a of agents) assert.deepEqual(effectiveOf(a).values, (await policyStore.effectiveForAgent(db.pool, a)).values, `Agent ${a.hostname}`);
+    health.resetHealthCache();
+    const h = await health.loadHealth(db.pool);
+    assert.ok(!flagsOf(h, "PC-B1").includes("av-fehlt"), "Virenschutz am Gerät abgeschaltet: keine Meldung");
+  });
+
+  test("tab-counts: Länge der Listen dahinter (Kunden mit Agent, Geräte ohne gelöschte Kunden, offene Alarme)", async () => {
+    const express = require("express");
+    const app = express();
+    require("./rmm-health-routes").register(app, { pool: db.pool, requirePermission: () => true });
+    const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    try {
+      const body = await (await fetch(`http://127.0.0.1:${server.address().port}/api/rmm/tab-counts`)).json();
+      assert.deepEqual(body, { customers: 2, devices: 3, alerts: 3 });
+    } finally { await new Promise((r) => server.close(r)); }
+  });
+
 }

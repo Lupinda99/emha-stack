@@ -162,3 +162,46 @@ test("jede Zeile des Katalogs hat einen Wert in valuesOf, ausgenommen Konfigurat
   const v = health.summaryFor(healthFixture()).values;
   for (const r of map.ROWS.filter((x) => x.kind !== "config")) assert.ok(r.key in v, r.key);
 });
+
+// --- Review Welle 2: Richtlinien gesammelt (N1), frischer Aufbau (N5) ------------------------------------------------
+test("bulkPolicyResolver: fünf Ebenen, Standort des Geräts geht vor, gleiches Ergebnis für gleiche Schlüssel", () => {
+  const policies = require("../policies");
+  const rows = [
+    { scope: "global", role: null, customer_id: null, location_id: null, general_device_id: null, settings: { avMonitor: "on" } },
+    { scope: "role", role: "windows-server", customer_id: null, location_id: null, general_device_id: null, settings: { backupMonitor: "off" } },
+    { scope: "customer", role: null, customer_id: 7, location_id: null, general_device_id: null, settings: { avIntervalMinutes: 30 } },
+    { scope: "location", role: null, customer_id: 7, location_id: 3, general_device_id: null, settings: { avMaxSignatureAgeDays: 9 } },
+    { scope: "device", role: null, customer_id: 7, location_id: null, general_device_id: 42, settings: { avMonitor: "off" } },
+  ];
+  const effectiveOf = health.bulkPolicyResolver(rows);
+  const agent = { customer_id: 7, general_device_id: 42, location_id: 0, device_location_id: 3, os: "Windows Server 2022", device_type: "Server" };
+  const eff = effectiveOf(agent);
+  const expected = policies.effectivePolicy(rows.map((p) => ({ scope: p.scope, label: "", settings: p.settings }))).values;
+  assert.deepStrictEqual(eff.values, expected, "alle fünf Ebenen greifen (Rolle: Server)");
+  assert.equal(eff.values.avMonitor, "off", "Gerät überschreibt global");
+  // Der Standort des Geräts geht vor dem des Agenten; ohne Gerätestandort gilt der des Agenten.
+  const other = effectiveOf({ ...agent, general_device_id: 43, device_location_id: null, location_id: 3 });
+  assert.equal(other.values.avMaxSignatureAgeDays, 9);
+  const none = effectiveOf({ ...agent, general_device_id: 43, device_location_id: null, location_id: 0 });
+  assert.notEqual(none.values.avMaxSignatureAgeDays, 9, "anderer Standort: Ebene greift nicht");
+  assert.strictEqual(effectiveOf(agent), eff, "gleicher Schlüssel: gleiche Antwort aus dem Speicher");
+});
+
+test("loadHealth: Zwischenspeicher, ?frisch umgeht ihn (gedrosselt)", async () => {
+  const calls = [];
+  const pool = { async query(sql) { calls.push(sql); return { rows: [] }; } };
+  const rebuilds = () => calls.filter((s) => /GROUP BY a\.customer_id, c\.name/.test(s)).length;
+  const quiet = { error() {} };
+  health.resetHealthCache();
+  await health.loadHealth(pool, { log: quiet });
+  assert.equal(rebuilds(), 1);
+  await health.loadHealth(pool, { log: quiet });
+  assert.equal(rebuilds(), 1, "innerhalb von 30 s aus dem Speicher");
+  await health.loadHealth(pool, { fresh: true, log: quiet });
+  assert.equal(rebuilds(), 1, "frisch, aber der Stand ist keine 5 s alt: gedrosselt");
+  await health.loadHealth(pool, { fresh: true, freshMinMs: 0, log: quiet });
+  assert.equal(rebuilds(), 2, "frisch baut neu auf");
+  await health.loadHealth(pool, { log: quiet });
+  assert.equal(rebuilds(), 2, "und aktualisiert den Speicher");
+  health.resetHealthCache();
+});

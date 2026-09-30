@@ -18,6 +18,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   `.page-head`, `.work-body`/`.work-cols`, `.stripe-list`, `.health-bar`, `.problem-list`, `.kv-list`,
   `.feed-list`, `.data-table.is-dense`, `.hint-bar`, Zustandsklassen `.st-*`.
 
+### Behoben (doku Review Welle 2 und Live-Check Welle 1, Paket C, 2026-09-30)
+- **Zahl = Zeilenzahl**: `?filter=offline|kritisch|gesund|aufmerksamkeit` und die Merker filtern in Kunde › Geräte nach denselben
+  Kriterien wie die Zahlen (auch Freigabe wartend, Agent ohne Gerät). „Inventar wartet auf Prüfung" führt beim Kunden auf Kunde › Geräte
+  (dort die Hinweisleiste).
+- **Ausfall der Auswertung** legt das Dashboard nicht mehr lahm: Bedenkzeit (Abbrechen) und Neu gemeldet bleiben nutzbar, die
+  Karten zeigen eine deutsche Meldung mit „Erneut versuchen"; Kunden ohne Agent zeigen „Keine Geräte mit Agent" und „Agent installieren".
+- **Gerätetabelle**: Suche, Filter, Typ, Standort und Seite kommen nur noch aus der Adresse (nichts bleibt beim Navigieren hängen);
+  Gerätetypen „server"/„Server" zusammengeführt, die Typauswahl liefert alle Geräte des Typs; `#/rmm/geraete` startet ohne Filter;
+  `seite=2` bei zu wenigen Geräten zeigt die letzte Seite („1–72" statt „101–72"); Tabellenkopf und Auswahlleiste bleiben beim
+  Scrollen sichtbar.
+- **Zahlen**: „Agenten online" heißt „Geräte online"; Reiterzahlen Kunden/Geräte/Alarme = Länge der Liste dahinter
+  (`GET /api/rmm/tab-counts`); „Neu laden" umgeht den Zwischenspeicher des Servers (`?frisch=1`, höchstens alle 5 s); Richtlinien für
+  Virenschutz und Datensicherung werden gesammelt statt je Gerät gelesen.
+- „Letzte Änderungen" im Kunden-Überblick: Zeitstempel unter dem Text statt den Text auf wenige Zeichen zu quetschen.
+
 ### Hinzugefügt (doku RMM-Dashboard und Kunden-Überblick, Ninja-Umbau Welle 2, Paket C, 2026-09-30)
 - **RMM › Dashboard** (`#/rmm`) dreispaltig: Kundenliste (schlimmste zuerst, Zähler ✕ ! ○ als Links), Geräte-Betriebszustand
   (gesund · Aufmerksamkeit · kritisch · offline, Balken und Legende) und Gerätegesundheit (Fehlerhaft · Erfordert

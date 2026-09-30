@@ -544,7 +544,7 @@ function filterFlag(value) {
 }
 const ALL_DEVICES_STATES = [["", "Alle"], ["problems", "Mit Befund"], ["offline", "Offline"], ["critical", "Kritisch"], ["warning", "Warnung"], ["ok", "In Ordnung"]];
 
-function allDevicesHash(f) {
+function allDevicesHash(f, activeOnly = false) {
   const p = new URLSearchParams();
   if (f.q) p.set("q", f.q);
   if (f.type) p.set("typ", f.type);
@@ -556,6 +556,7 @@ function allDevicesHash(f) {
   if (f.state) p.set("zustand", f.state);
   if (f.sort) p.set("sortierung", f.sort);
   if (f.flag) p.set("filter", f.flag);
+  if (activeOnly) p.set("aktive", "1");
   if (f.page > 1) p.set("seite", String(f.page));
   const qs = p.toString();
   return `#/rmm/geraete${qs ? `?${qs}` : ""}`;

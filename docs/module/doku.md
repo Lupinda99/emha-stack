@@ -2080,10 +2080,21 @@ zu bemerken.
   Fehlgeschlagene Windows-Updates | Warnungen · Hinweise · Offline länger als 30 Minuten · Warten auf Freigabe · In Quarantäne · Agent
   ohne Gerät · Inventar wartet auf Prüfung · Virenschutz-Signaturen veraltet · Datensicherung mit Warnung · Fehlgeschlagene
   Software-Updates · Im Wartungsmodus | Ausstehende Windows-/Software-Updates (Gerät × Update bzw. Paket wie das frühere Lagebild) ·
-  Neustart ausstehend | Checks aktiv · Gerätegruppen · Agenten gesamt · Agenten online. Einheiten: Alarme = Alarme, Updates =
+  Neustart ausstehend | Checks aktiv · Gerätegruppen · Agenten gesamt · Geräte online (Geräte mit Agent, die gerade verbunden sind). Einheiten: Alarme = Alarme, Updates =
   Gerät × Update/Paket, Agenten = Agenten, alles Übrige = Geräte (die Zahl der Liste, auf die die Zeile führt).
 - **Bedenkzeit und Neu gemeldet** stehen als Karten in der rechten Spalte des Dashboards (`rmm-dashboard-ui.js`); die frühere Tabelle
   `mountHoldsOverview` und `mountComplianceOverview` (jetzt Spalte Compliance in `#/rmm/kunden`) sind entfallen.
+- **Review Welle 2 und Live-Check Welle 1** (Runde 2): `?filter=offline|kritisch|gesund|aufmerksamkeit` und alle Merker filtern in Kunde ›
+  Geräte nach denselben Kriterien wie die Zahlen (`r.flags`; Freigabe, Quarantäne und Agent ohne Gerät aus den Agentenfeldern), Zahl =
+  Zeilenzahl. `fleet-summary` und `overview` dürfen ausfallen: Bedenkzeit (Abbrechen) und Neu gemeldet bleiben, die Karten sagen es auf
+  Deutsch mit „Erneut versuchen"; Kunden ohne Agent zeigen statt Nullen den Hinweis „Keine Geräte mit Agent" und „Agent installieren".
+  „Neu laden" schickt `?frisch=1` (der Server baut neu, höchstens alle 5 s, Speicher danach aktuell). Reiterzahlen Kunden/Geräte/Alarme
+  kommen aus `GET /api/rmm/tab-counts` (drei Zählabfragen, je die Länge der Liste dahinter). Die Richtlinien für Virenschutz und
+  Datensicherung liest `lib/rmm-health.js` einmal gesammelt (`bulkPolicyResolver`, gleiche Auflösung wie `policyStore.effectiveForAgent`,
+  in `rmm-health-db.test.js` gegengeprüft) statt je Gerät. Gerätetyp: Schreibweisen zusammengeführt (`mergeCase`), der Filter
+  `type` ignoriert die Schreibweise. Tabellenzustand (Suche, Typ, Standort, Sortierung, Filter, Seite) kommt allein aus der Adresse;
+  `seite` wird auf die letzte Seite begrenzt. `#/rmm/geraete` startet ohne Filter. Tabellenkopf und Auswahlleiste kleben beim
+  Scrollen (Kopf unter der Leiste); wird die Tabelle breiter als die Seite, bekommt sie einen eigenen Bildlaufbereich (`.is-scrolling`).
 - Tests: `rmm-health-map.test.js`, `lib/rmm-health.test.js`, `lib/rmm-health-routes.test.js` (Serverfälle mit express),
   `lib/rmm-health-db.test.js` (`TEST_DB=1`), `nav-map.test.js`, `device-table.test.js`, `device-file-routes.test.js`.
 

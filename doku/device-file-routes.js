@@ -397,7 +397,8 @@ function allDevicesFilter(f) {
     const p = add(`%${q.replace(/[\\%_]/g, (m) => "\\" + m)}%`);
     where.push(`(e.name ILIKE ${p} OR e.ip ILIKE ${p} OR e.serial ILIKE ${p} OR e.customer_name ILIKE ${p})`);
   }
-  if (f.type) where.push(`e.kind = ${add(String(f.type))}`);
+  // Der Gerätetyp ist Freitext („server", „Server"): der Filter ignoriert die Schreibweise (Live-Check B3).
+  if (f.type) where.push(`lower(e.kind) = lower(${add(String(f.type))})`);
   if (f.location) where.push(`e.location = ${add(String(f.location))}`);
   const cust = Number(f.customer);
   if (Number.isInteger(cust) && cust > 0) where.push(`e.customer_id = ${add(cust)}`);
@@ -477,6 +478,7 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
   if (!rows.length && page > 1) total = (await pool.query(listSql, [...params, 1, 0])).rows[0]?.total_count || 0;
   const facets = facetRes.rows[0] || {};
   const sortDe = (a) => (a || []).slice().sort((x, y) => x.localeCompare(y, "de"));
+  const kinds = mergeCase(facets.kinds);
   return {
     items: rows.map((r) => ({
       key: r.key,
@@ -500,10 +502,23 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
     total,
     page,
     pageSize,
-    types: sortDe(facets.kinds),
+    types: sortDe(kinds),
     locations: sortDe(facets.locations),
     ...(countRes ? { stateCounts: stateCountsFromRow(countRes.rows[0]) } : {}),
   };
+}
+
+// Schreibweisen desselben Worts („server"/"Server") zu einem Eintrag: die mit großem Anfangsbuchstaben gewinnt
+// (Anzeige), sonst die erste. Rein, getestet.
+function mergeCase(list) {
+  const best = new Map();
+  for (const v of list || []) {
+    const key = String(v).toLowerCase();
+    const cur = best.get(key);
+    const upper = /^\p{Lu}/u.test(String(v));
+    if (!cur || (upper && !/^\p{Lu}/u.test(cur))) best.set(key, v);
+  }
+  return [...best.values()];
 }
 
 function allDevicesStateCountsQuery(base, opts) {
@@ -811,4 +826,6 @@ module.exports = {
   allDevicesFilter,
   allDevicesOrder,
   allDevicesStateCountsQuery,
+  allDevicesBaseSql,
+  mergeCase,
 };
