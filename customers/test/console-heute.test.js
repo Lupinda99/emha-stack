@@ -284,3 +284,11 @@ test("Bremse: /bell hat ein eigenes Kontingent — ein ausgeschöpftes Panel spe
   const bell = await call("GET", "/api/console/bell", { headers: H });
   assert.equal(bell.status, 200);
 });
+
+test("Bremse: /bell verträgt normales Klicken (120 Abfragen je Minute) ohne 429", async () => {
+  const H = { ...TECH, "X-Authentik-Username": "r.bellflut" };
+  for (let i = 0; i < 120; i++) {
+    const r = await call("GET", "/api/console/bell", { headers: H });
+    assert.equal(r.status, 200, `Abfrage ${i + 1}`);
+  }
+});

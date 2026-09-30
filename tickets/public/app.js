@@ -2997,20 +2997,25 @@ async function renderTicketDetail(id) {
   // läuft hier durch — Status-Select, Aktionsleisten-Knopf. Bricht der Nutzer ab, ändert sich nichts.
   // Liefert false (abgebrochen, oder die Zeit wird gerade erfasst und der Abschluss danach wiederholt)
   // oder ein Objekt mit Begleitwünschen für das PATCH ({} bzw. { appointmentsOnClose }).
-  async function confirmStatusIfNeeded(status) {
+  // `confirmed`: die Abschlussfrage ist schon gestellt (Zeitmessung-Dialog nennt den Abschluss mit) —
+  // dann keine zweite Bestätigung für denselben Vorgang.
+  async function confirmStatusIfNeeded(status, { confirmed = false } = {}) {
     if (status !== "geloest" && status !== "geschlossen") return {};
+    const closeVerb = status === "geloest" ? "lösen" : "schließen";
+    const mailNote = status === "geloest" && canReply && t.reporterEmail ? ` Der Melder ${t.reporterEmail} wird benachrichtigt.` : "";
     // Laufende Zeitmessung dieses Tickets: sonst liefe sie nach dem Abschluss weiter (W0-2).
     if (t.timer && t.timer.running) {
       const choice = await choiceDialog({
         title: "Zeitmessung läuft",
-        text: runningTimerQuestion(t.timer),
+        text: `${runningTimerQuestion(t.timer)} Danach wird das Ticket ${status === "geloest" ? "gelöst" : "geschlossen"}.${mailNote}`,
         options: [
-          { value: "capture", label: "Erfassen", primary: true },
-          { value: "discard", label: "Verwerfen" },
+          { value: "capture", label: `Erfassen und ${closeVerb}`, primary: true },
+          { value: "discard", label: `Verwerfen und ${closeVerb}` },
           { value: "cancel", label: "Abbrechen" },
         ],
       });
       if (choice === "cancel") return false;
+      confirmed = true;
       let stopped = null;
       try {
         stopped = (await api("/api/timer/stop", { method: "POST" })).stopped;
@@ -3035,7 +3040,7 @@ async function renderTicketDetail(id) {
               Object.assign(t, await api(`/api/tickets/${t.id}`));
             } catch { /* alte Daten reichen, der Server prüft ohnehin */ }
             t.timer = null;
-            const extra = await confirmStatusIfNeeded(status);
+            const extra = await confirmStatusIfNeeded(status, { confirmed: true });
             if (extra) await patch({ status, ...extra });
             else render();
           },
@@ -3064,7 +3069,7 @@ async function renderTicketDetail(id) {
     const actForm = document.getElementById("act-form");
     const pendingActivity = actForm && ["act-desc", "act-dur"].some((id) => String(actForm.querySelector(`#${id}`)?.value || "").trim());
     if (pendingActivity && !(await window.stackDialog.confirm("Im Feld „Tätigkeit erfassen“ steht noch eine nicht erfasste Tätigkeit. Trotzdem abschließen? Der Entwurf bleibt erhalten, erscheint aber nicht im Leistungsnachweis.", { title: "Tätigkeit noch nicht erfasst", confirmLabel: "Trotzdem abschließen" }))) return false;
-    const ok = await confirmCloseDialog({
+    const ok = confirmed || await confirmCloseDialog({
       title: status === "geloest" ? "Ticket lösen?" : "Ticket schließen?",
       primaryLabel: status === "geloest" ? "Lösen" : "Schließen",
       totalMinutes: t.totalMinutes,
@@ -3413,6 +3418,7 @@ async function renderTicketDetail(id) {
   // --- Gerät und Wissenseinträge (beide optional, beide still bei Nichtverfügbarkeit) ---
   document.getElementById("device-pick")?.addEventListener("click", () => openDevicePicker(t));
   document.getElementById("device-clear")?.addEventListener("click", async () => {
+    if (!(await window.stackDialog.confirm("Die Gerätezuordnung an diesem Ticket entfernen? Das Gerät selbst bleibt unverändert; du kannst es jederzeit wieder zuordnen.", { title: "Gerät entfernen?", confirmLabel: "Entfernen" }))) return;
     try {
       await api(`/api/tickets/${t.id}/device`, { method: "PUT", body: { deviceRef: null } });
       render();

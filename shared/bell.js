@@ -33,6 +33,11 @@
   if (window.stackBell) return;
 
   const POLL_MS = 60000;
+  // Höchstens eine Zählerabfrage je MIN_GAP_MS: Seitenwechsel (Neuladen in Apps ohne Router), der
+  // Sichtbarkeitswechsel und der Takt fragten sonst doppelt. Die letzte Antwort liegt in der
+  // sessionStorage und gilt für alle Seiten des Tabs, so kostet ein Seitenaufruf meist keine Anfrage.
+  const MIN_GAP_MS = 20000;
+  const CACHE_KEY = "stack-bell-count";
   // Das Panel lädt „Heute" und den Posteingang nur neu, wenn die letzte Antwort älter ist —
   // schnelles Öffnen und Schließen soll keine Anfragen (und keine 429) produzieren.
   const PANEL_FRESH_MS = 30000;
@@ -225,22 +230,48 @@
     button.setAttribute("aria-label", describe());
     button.title = describe() + " (" + SHORTCUT.label + ")";
   }
-  async function refreshCount() {
+  function readCached() {
+    try {
+      const c = JSON.parse(sessionStorage.getItem(CACHE_KEY) || "null");
+      if (c && typeof c.t === "number" && Date.now() - c.t >= 0 && Date.now() - c.t < MIN_GAP_MS && c.data) return c;
+    } catch (err) { /* sessionStorage gesperrt: dann eben ohne */ }
+    return null;
+  }
+  function writeCached(data) {
+    try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), data })); } catch (err) { /* ignorieren */ }
+  }
+  let lastFetchAt = 0;
+  async function refreshCount(force) {
+    if (force !== true) {
+      if (Date.now() - lastFetchAt < MIN_GAP_MS) return;
+      const cached = readCached();
+      if (cached) {
+        lastFetchAt = cached.t;
+        applyCount(cached.data);
+        return;
+      }
+    }
+    lastFetchAt = Date.now();
     try {
       const data = await api("/api/console/bell");
-      const unread = Number(data.unread) || 0;
-      bell = { unread, due: dueFromBell(data.due) };
-      if (lastUnread !== null && unread > lastUnread) {
-        announce(unread - lastUnread === 1 ? "Neue Meldung im Posteingang." : unread - lastUnread + " neue Meldungen im Posteingang.");
-      }
-      lastUnread = unread;
-      renderButton();
+      writeCached(data);
+      applyCount(data);
     } catch (err) {
       // Zähler bleibt stehen; die Glocke ist Rahmen, nicht Inhalt. Antwortet die Console gar
       // nicht (404 = Route fehlt, 401/403/503 = nicht eingerichtet), wird nicht weiter gefragt —
-      // sonst stünde jede Minute ein Fehler in der Browserkonsole.
+      // sonst stünde jede Minute ein Fehler in der Browserkonsole. 429 (Bremse): der nächste Takt
+      // versucht es wieder.
       if (err && [401, 403, 404, 503].includes(err.status)) stopPolling();
     }
+  }
+  function applyCount(data) {
+    const unread = Number(data.unread) || 0;
+    bell = { unread, due: dueFromBell(data.due) };
+    if (lastUnread !== null && unread > lastUnread) {
+      announce(unread - lastUnread === 1 ? "Neue Meldung im Posteingang." : unread - lastUnread + " neue Meldungen im Posteingang.");
+    }
+    lastUnread = unread;
+    renderButton();
   }
   function stopPolling() {
     pollingOff = true;
@@ -871,5 +902,5 @@
   });
   if (window.stackShell && window.stackShell.apiAvailable) start();
 
-  window.stackBell = { open: () => button && open(), close: close, refresh: refreshCount };
+  window.stackBell = { open: () => button && open(), close: close, refresh: () => refreshCount(true) };
 })();

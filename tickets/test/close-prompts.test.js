@@ -59,7 +59,7 @@ test("Termine: nur zukünftige geplante lösen die Rückfrage aus", () => {
 });
 
 test("Ablauf beim Abschließen: Zeitmessung stoppen (erfassen/verwerfen/abbrechen), dann Termine, dann die Bestätigung", () => {
-  const start = appJs.indexOf("async function confirmStatusIfNeeded(status)");
+  const start = appJs.indexOf("async function confirmStatusIfNeeded(status,");
   assert.ok(start > 0);
   const body = appJs.slice(start, appJs.indexOf("// Statusauswahl statt Segmentleiste", start));
   // Reihenfolge: Zeitmessung → Termine → Abschlussdialog.
@@ -90,10 +90,10 @@ test("Der Auswahldialog löst bei Escape/Klick daneben als „abbrechen“ auf (
 });
 
 test("Nach „Erfassen“ wird der Abschluss direkt wiederholt (nicht über einen Knopf der Leiste)", () => {
-  const start = appJs.indexOf("async function confirmStatusIfNeeded(status)");
+  const start = appJs.indexOf("async function confirmStatusIfNeeded(status,");
   const body = appJs.slice(start, appJs.indexOf("// Statusauswahl statt Segmentleiste", start));
   const onSaved = body.slice(body.indexOf("onSaved: async () =>"), body.indexOf('flash("Zeitmessung verworfen.'));
   assert.doesNotMatch(onSaved, /\.click\(\)|querySelector/, "kein Umweg über die Aktionsleiste");
   assert.match(onSaved, /Object\.assign\(t, await api\(`\/api\/tickets\/\$\{t\.id\}`\)\)/);
-  assert.match(onSaved, /t\.timer = null;[\s\S]*confirmStatusIfNeeded\(status\)[\s\S]*patch\(\{ status, \.\.\.extra \}\)/);
+  assert.match(onSaved, /t\.timer = null;[\s\S]*confirmStatusIfNeeded\(status, \{ confirmed: true \}\)[\s\S]*patch\(\{ status, \.\.\.extra \}\)/);
 });

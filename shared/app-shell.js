@@ -511,6 +511,24 @@
     // 17 Seiten bringen ihren Skip-Link inzwischen selbst mit, der Zweig wurde
     // also nie betreten und kein einziges <main> bekam den tabindex.
     if (main && !main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+    // Hash-Router-Apps (tickets, doku) würden aus „#main" / „#view" eine Route machen und die Ansicht
+    // neu laden bzw. „Seite nicht gefunden" zeigen. Deshalb springt der Link per Skript: Fokus auf
+    // das Ziel, Bildausschnitt dorthin, Adresse bleibt unverändert. Ohne Skript greift der Anker.
+    if (!document.documentElement.hasAttribute("data-skip-link-bound")) {
+      document.documentElement.setAttribute("data-skip-link-bound", "");
+      document.addEventListener("click", (ev) => {
+        const a = ev.target.closest && ev.target.closest("a.skip-link");
+        if (!a) return;
+        const href = a.getAttribute("href") || "";
+        if (href.charAt(0) !== "#" || href.charAt(1) === "/") return;
+        const dest = document.getElementById(decodeURIComponent(href.slice(1)));
+        if (!dest) return;
+        ev.preventDefault();
+        if (!dest.hasAttribute("tabindex")) dest.setAttribute("tabindex", "-1");
+        dest.focus({ preventScroll: true });
+        dest.scrollIntoView({ block: "start" });
+      });
+    }
     if (target && !document.querySelector("a.skip-link")) {
       const a = el('<a class="skip-link">Zum Hauptinhalt</a>');
       a.setAttribute("href", "#" + target);

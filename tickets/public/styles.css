@@ -490,9 +490,13 @@ textarea.inline-editor { resize: vertical; }
 /* Aktionsleiste unten in der Akte — immer sichtbar (2026-09-29). */
 .detail-bar {
   position: fixed;
-  left: 50%;
+  /* Zentriert ohne transform: ein transformierter Vorfahre wäre der Bezug für das fest positionierte
+     Mehr-Menü (position: fixed) und schöbe es aus dem Fenster (Nachtest F4). */
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: max-content;
   bottom: var(--space-3);
-  transform: translateX(-50%);
   z-index: 40;
   display: flex;
   flex-wrap: wrap;
@@ -518,9 +522,11 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
   /* Nur noch drei Knöpfe plus Mehr-Menü (Nutzerwunsch 2026-09-23): passt jetzt mit Ticketnummer in
      eine Zeile, statt sie wie zuvor bei acht Knöpfen zu verstecken. */
   /* Kein overflow-x: das würde auch senkrecht beschneiden und das nach oben öffnende Mehr-Menü kappen. */
-  .detail-bar { left: var(--space-2); right: 76px; transform: none; max-width: none; flex-wrap: nowrap; }
+  /* Schmal (375 px): Leiste umbrechen statt abschneiden — Abschließen und Mehr blieben sonst
+     außerhalb des Bildschirms (Nachtest F3). Rechts bleibt Platz für den Assistenten-Knopf. */
+  .detail-bar { left: var(--space-2); right: 76px; margin-inline: 0; width: auto; max-width: none; flex-wrap: wrap; }
   .detail-bar .btn, .detail-bar .more-menu { flex: none; }
-  .detail-bar-label { flex: none; }
+  .detail-bar-label { flex: 1 1 100%; }
 }
 
 /* Planung (2026-09-23): Karte „Planung" in der Akte, Hinweis in der Ticketliste, Wochenansicht.

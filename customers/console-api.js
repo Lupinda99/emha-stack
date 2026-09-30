@@ -40,10 +40,10 @@ const MY_TICKETS_TTL_MS = 15000;
 // Browser eines angemeldeten Nutzers den halben Stack fluten (Review 1, Sicherheit A6).
 const SEARCH_LIMIT_PER_MIN = 60;
 const ATTENTION_LIMIT_PER_MIN = 30;
-// Glocke (Heute-Runde 2026-09-26): jede offene Seite fragt den Zähler einmal je Minute ab, „Heute"
+// Glocke (Heute-Runde 2026-09-26; Limit 2026-09-30 von 60 auf 240 angehoben, 429 bei normalem Klicken): jede offene Seite fragt den Zähler einmal je Minute ab, „Heute"
 // beim Öffnen des Panels. Beides läuft über den gecachten Fan-out; die Bremse fängt nur Ausreißer
 // (viele Tabs, ein Skript). Schreibende Aufrufe (gelesen, quittieren) sind billig, aber auch begrenzt.
-const BELL_LIMIT_PER_MIN = 60; // Zähler (/bell), eigenes Kontingent
+const BELL_LIMIT_PER_MIN = 240; // Zähler (/bell), eigenes Kontingent; der Client fragt höchstens alle 20 s je Tab, das Limit fängt Tab-Massen und Skripte
 const PANEL_LIMIT_PER_MIN = 60; // Panel (/today, /inbox); die Glocke lädt höchstens alle 30 s neu
 const BELL_WRITE_LIMIT_PER_MIN = 120;
 const RATE_WINDOW_MS = 60000;

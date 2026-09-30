@@ -62,6 +62,11 @@
     s.overflowY = "";
     s.top = "0px";
     s.left = "0px";
+    // Hat ein Vorfahre transform/filter/contain (z. B. eine mit translateX zentrierte Leiste), ist er
+    // der Bezug von position: fixed, nicht das Fenster. Der Versatz der Ecke (0,0) zeigt das; er wird
+    // unten von den Zielkoordinaten abgezogen, so landet die Liste überall im Fenster.
+    const origin = list.getBoundingClientRect();
+    const offX = origin.left, offY = origin.top;
     const w = list.offsetWidth, h = list.scrollHeight;
     const below = vh - b.bottom - GAP - EDGE, above = b.top - GAP - EDGE;
     const up = h > below && above > below;
@@ -71,13 +76,13 @@
       s.overflowY = "auto";
     }
     const height = Math.min(h, Math.max(120, room));
-    s.top = `${up ? b.top - GAP - height : b.bottom + GAP}px`;
+    s.top = `${(up ? b.top - GAP - height : b.bottom + GAP) - offY}px`;
     // Rechtsbündig am Knopf; ragt sie links hinaus, linksbündig; nie über den Fensterrand.
     // Menüs mit class="is-left" (z. B. Ansichtenwahl in tickets) gehen bewusst linksbündig auf.
     let left = list.classList.contains("is-left") ? b.left : b.right - w;
     if (left < EDGE) left = b.left;
     left = Math.max(EDGE, Math.min(left, vw - w - EDGE));
-    s.left = `${left}px`;
+    s.left = `${left - offX}px`;
     list.classList.toggle("is-up", up);
   }
 

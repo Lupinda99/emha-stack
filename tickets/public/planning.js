@@ -181,6 +181,11 @@ function wireAppointmentCard(t) {
     const log = ev.target.closest("[data-appt-log]");
     if (edit) openAppointmentDialog({ ticket: t, appointment: byId(edit.dataset.apptEdit) });
     else if (st) {
+      if (st.dataset.apptStatus === "abgesagt") {
+        const a = byId(st.dataset.id);
+        const who = a && (a.userName || a.username || a.teamName) ? ` (${apptWho(a)})` : "";
+        if (!(await confirmDialog(`Termin${a ? " " + apptSpan(a) : ""}${who} absagen? Der eingeplante Techniker wird benachrichtigt.`, "Absagen"))) return;
+      }
       try {
         const r = await api(`/api/appointments/${st.dataset.id}`, { method: "PATCH", body: { status: st.dataset.apptStatus } });
         flashAppointmentConflicts(r.conflicts, `Termin ${APPT_STATUS[st.dataset.apptStatus].word}.`);
