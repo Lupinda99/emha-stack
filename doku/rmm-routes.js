@@ -6,6 +6,7 @@ const deviceGroups = require("./device-groups");
 const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("./lib/alive-customer");
 const fleet = require("./lib/rmm-fleet");
+const rmmHealth = require("./lib/rmm-health");
 const { PENDING_PATCH_SQL, pendingPatchCountSql } = require("./lib/patch-states");
 const commandState = require("./command-state");
 const jobEngine = require("./job-engine");
@@ -1166,7 +1167,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   app.get("/api/rmm/fleet", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const customerId = Number.parseInt(req.query.customer, 10);
-    const items = await fleet.loadFleet(pool, { customerId: Number.isInteger(customerId) && customerId > 0 ? customerId : null });
+    const scope = Number.isInteger(customerId) && customerId > 0 ? customerId : null;
+    // ?flags=1: je Gerät die Merker der Gesundheit (lib/rmm-health.js) — Grundlage der Filter ?filter=… in Kunde › Geräte.
+    const items = req.query.flags === "1" ? await rmmHealth.loadFlaggedFleet(pool, { customerId: scope }) : await fleet.loadFleet(pool, { customerId: scope });
     res.json(fleet.pageFleet(items, {
       state: String(req.query.state || ""), q: String(req.query.q || "").slice(0, 100),
       page: req.query.page, pageSize: req.query.pageSize, device: req.query.device,

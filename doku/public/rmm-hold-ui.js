@@ -5,9 +5,11 @@
 //
 //   rmmHoldNotice(r)             Antwort einer Route mit held:true → Hinweis „wird um … ausgeführt"
 //   holdBadgeHtml(until)         Status mit Zeichen + Wort (nie nur Farbe) und Restzeit
-//   mountHoldsOverview(el)       RMM-Übersicht: alle wartenden Anträge (nur sichtbar, wenn es welche gibt)
+//   holdFocusId()                Antrag aus einem Glocken-Link (#/rmm?bedenkzeit=<id>); die Karte „Bedenkzeit" im
+//                                RMM-Dashboard (rmm-dashboard-ui.js, rmmHoldsCardHtml) hebt ihn hervor
+//   wireHoldCancel(el, reload)   Abbrechen-Knöpfe (.hold-cancel-btn) einer Liste wartender Anträge
 //   mountBedenkzeitCard(el, id)  Kunde › RMM-Einstellungen: Schalter je Kunde, wartende Anträge nur als
-//                                Zahl + Link (D6: Abbrechen einzig im Lagebild, mountHoldsOverview)
+//                                Zahl + Link (D6: Abbrechen einzig im RMM-Dashboard, Karte „Bedenkzeit")
 "use strict";
 
 function holdClock(iso) {
@@ -30,20 +32,6 @@ function rmmHoldNotice(r) {
   return true;
 }
 
-function holdsTableHtml(items, { showCustomer = true, focusId = null } = {}) {
-  return `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Aktion</th>${showCustomer ? "<th>Kunde</th>" : ""}<th>Warum</th><th>Ausgelöst von</th><th>Zustand</th><th></th></tr></thead>
-    <tbody>${items.map((h) => `<tr data-hold-row="${h.id}"${String(h.id) === String(focusId) ? ' aria-current="true"' : ""}>
-      <td>${escapeHtml(h.summary)}</td>
-      ${showCustomer ? `<td>${h.customer_id ? `<a href="#/kunden/${h.customer_id}/rmm?abschnitt=bedenkzeit">${escapeHtml(h.customer_name || "")}</a>` : "–"}</td>` : ""}
-      <td>${escapeHtml(h.risk_label || h.risk_class)}</td>
-      <td>${escapeHtml(h.requested_by)} <span class="muted">· ${window.stackFormat.dateTime(h.requested_at)}</span></td>
-      <td>${holdBadgeHtml(h.hold_until)}${h.notify_error ? ` <span class="badge badge-danger" title="${escapeHtml(h.notify_error)}">! Nachricht nicht zugestellt</span>` : ""}</td>
-      <td class="hold-cell-actions">${h.can_cancel
-        ? `<button type="button" class="btn btn-ghost btn-sm hold-cancel-btn" data-id="${h.id}" data-summary="${escapeHtml(h.summary)}">Abbrechen</button>` : ""}</td>
-    </tr>`).join("")}</tbody></table></div>`;
-}
-
 function wireHoldCancel(container, reload) {
   container.querySelectorAll(".hold-cancel-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -63,32 +51,6 @@ function wireHoldCancel(container, reload) {
 
 function holdFocusId() {
   return new URLSearchParams(String(location.hash).split("?")[1] || "").get("bedenkzeit");
-}
-
-// RMM-Übersicht: eine Karte nur dann, wenn etwas wartet — die Übersicht bleibt sonst ruhig.
-async function mountHoldsOverview(el) {
-  if (!el) return;
-  const draw = async () => {
-    let data;
-    try { data = await api("/api/rmm/holds"); } catch { el.innerHTML = ""; return; }
-    const focusId = holdFocusId();
-    if (!data.items.length) {
-      el.innerHTML = focusId
-        ? `<section class="dash-card"><header class="dash-card-head"><h2>Bedenkzeit</h2></header>
-             <p class="muted hold-intro">Dieser Antrag wartet nicht mehr — er ist schon ausgeführt oder abgebrochen. Der Verlauf steht im Änderungsverlauf.</p></section>`
-        : "";
-      return;
-    }
-    el.innerHTML = `<section class="dash-card">
-      <header class="dash-card-head"><h2>Bedenkzeit: ${data.items.length} ${data.items.length === 1 ? "Aktion wartet" : "Aktionen warten"}</h2></header>
-      <p class="muted hold-intro">Riskante Aktionen laufen erst nach ${data.holdMinutes} Minuten. Bis dahin kann jeder mit dem passenden Recht sie abbrechen.</p>
-      ${holdsTableHtml(data.items, { focusId })}
-    </section>`;
-    wireHoldCancel(el, draw);
-    const row = focusId && el.querySelector(`[data-hold-row="${CSS.escape(focusId)}"]`);
-    if (row) row.scrollIntoView({ block: "center" });
-  };
-  await draw();
 }
 
 // Kunde › RMM-Einstellungen: Schalter je Kunde (Standard aus) und die wartenden Anträge dieses Kunden.
@@ -118,7 +80,7 @@ async function mountBedenkzeitCard(el, customerId) {
       </p>
       <label class="switch-line"><input type="checkbox" role="switch" id="hold-switch"${s.enabled ? " checked" : ""}${s.canEdit && !s.pendingOff ? "" : " disabled"}> Bedenkzeit bei diesem Kunden</label>
       ${holds.items.length ? `<p class="mt-3 mb-0"><span class="badge badge-warn">◷ ${holds.items.length} ${holds.items.length === 1 ? "Aktion wartet" : "Aktionen warten"}</span>
-        <a href="#/rmm?bedenkzeit=${holds.items[0].id}">Im RMM-Lagebild ansehen und abbrechen</a></p>` : ""}
+        <a href="#/rmm?bedenkzeit=${holds.items[0].id}">Im RMM-Dashboard ansehen und abbrechen</a></p>` : ""}
     </section>`;
     const sw = el.querySelector("#hold-switch");
     sw.addEventListener("change", async () => {

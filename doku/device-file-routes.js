@@ -33,6 +33,9 @@ const { DEVICE_IN_MAINTENANCE_SQL } = require("./lib/maintenance");
 // Geräte-Lagebild (Zustand/Befunde je Gerät mit Agent) — seit der Abschluss-Fixrunde (D1) Spalte
 // und Filter der einen kundenübergreifenden Geräteliste (RMM › Lagebild › Alle Geräte).
 const rmmFleet = require("./lib/rmm-fleet");
+// Gesundheits-Merker je Gerät (Paket C): ?flag=<Schlüssel> filtert die Liste wie ?state=, Katalog in public/rmm-health-map.js.
+const rmmHealth = require("./lib/rmm-health");
+const healthMap = require("./public/rmm-health-map");
 const FLEET_STATES = ["problems", "offline", "critical", "warning", "ok"];
 // Review M1: „Updates ausstehend" überall gleich (lib/patch-states.js).
 const { PENDING_PATCH_SQL } = require("./lib/patch-states");
@@ -408,6 +411,8 @@ function allDevicesFilter(f) {
   if (f.reboot) where.push("e.heartbeat_state = 'pending_reboot'");
   // D1: Zustand aus dem Lagebild (vorberechnete Schlüsselliste, s. fleetStateIndex).
   if (Array.isArray(f.keys)) where.push(`e.key = ANY(${add(f.keys)}::text[])`);
+  // Paket C: Merker der Gerätegesundheit (Datensicherung, Virenschutz, Updates …) — gilt auch für die Zähler je Zustand.
+  if (Array.isArray(f.problemKeys)) where.push(`e.key = ANY(${add(f.problemKeys)}::text[])`);
   if (f.problems) {
     where.push(`(e.open_alerts > 0 OR e.patches_open > 0
                  OR (e.agent_id IS NOT NULL AND (e.agent_seen IS NULL OR e.agent_seen <= now() - interval '10 minutes'))
@@ -585,11 +590,15 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     const withFleet = !hasPermission || hasPermission(req, "rmm.view");
     const state = FLEET_STATES.includes(String(q.state || "")) ? String(q.state) : "";
     const index = withFleet ? fleetStateIndex(await rmmFleet.loadFleet(pool), state) : null;
+    // Wie state nur mit rmm.view; ein unbekannter Schlüssel filtert nicht (Rückfall wie bei einem alten Link).
+    const healthFlag = withFleet && healthMap.isDeviceFilter(q.flag) ? String(q.flag) : "";
     try {
+    const problemKeys = healthFlag ? rmmHealth.keysWithFlag(await rmmHealth.loadFlaggedFleet(pool), healthFlag) : undefined;
     const out = await queryDeviceFileItemsAllCustomers(pool, {
       activeOnly: flag(q.activeOnly), q: q.q, type: q.type, location: q.location, customer: q.customer,
       agent: q.agent, alerts: flag(q.alerts), reboot: flag(q.reboot), problems: flag(q.problems),
       keys: index && state ? index.keys : undefined,
+      problemKeys,
       sort: q.sort === "name" ? "name" : "dringlichkeit",
       rankKeys: index ? index.rankKeys : undefined,
       page: q.page, pageSize: q.pageSize,

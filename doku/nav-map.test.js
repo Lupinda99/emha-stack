@@ -1,18 +1,27 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { CUSTOMER_TABS, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash } = require("./public/nav-map.js");
+const { CUSTOMER_TABS, CUSTOMER_PAGES, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash } = require("./public/nav-map.js");
 
-test("Kundenreiter in fester Reihenfolge", () => {
-  assert.deepEqual(CUSTOMER_TABS.map((t) => t.key), ["ueberblick", "geraete", "it-doku", "tickets", "alarme", "rmm"]);
+test("Kundenreiter in fester Reihenfolge (Ninja-Umbau Welle 2)", () => {
+  assert.deepEqual(CUSTOMER_TABS.map((t) => t.key), ["ueberblick", "geraete", "patching", "software", "alarme", "aktivitaeten", "it-doku", "tickets"]);
+  // RMM-Einstellungen ist ein Knopf im Kundenkopf, kein Reiter — die Seite bleibt, CUSTOMER_PAGES kennt sie.
+  assert.ok(!CUSTOMER_TABS.some((t) => t.key === "rmm"));
+  assert.deepEqual(CUSTOMER_PAGES.map((t) => t.key), [...CUSTOMER_TABS.map((t) => t.key), "rmm"]);
+});
+test("Zähler an den Reitern: Geräte und Alarme", () => {
+  assert.deepEqual(CUSTOMER_TABS.filter((t) => t.count).map((t) => [t.key, t.count]), [["geraete", "geraete"], ["alarme", "alarme"]]);
 });
 // Fix-Runde 1 (I2): Alarme-API verlangt rmm.view (rmm-routes.js) — der Reiter muss dasselbe
 // Recht verlangen, sonst zeigt ein Klick ohne das Recht die generische Fehlerkarte statt gar nicht
 // erst aufzutauchen.
-test("Reiter Alarme und RMM-Einstellungen verlangen rmm.view, die anderen kein Recht", () => {
-  const byKey = Object.fromEntries(CUSTOMER_TABS.map((t) => [t.key, t.perm || null]));
+test("Reiter mit RMM-Daten verlangen das Recht ihrer API, die anderen kein Recht", () => {
+  const byKey = Object.fromEntries(CUSTOMER_PAGES.map((t) => [t.key, t.perm || null]));
   assert.equal(byKey.alarme, "rmm.view");
   assert.equal(byKey.rmm, "rmm.view");
+  assert.equal(byKey.patching, "rmm.view");
+  assert.equal(byKey.aktivitaeten, "rmm.view");
+  assert.equal(byKey.software, "rmm.software.read");
   assert.equal(byKey.ueberblick, null);
   assert.equal(byKey.geraete, null);
   assert.equal(byKey["it-doku"], null);
@@ -43,10 +52,26 @@ test("alte RMM-Adressen", () => {
   assert.equal(legacyRedirect("/rmm/verwaltung"), "/rmm/konfiguration");
   // Live-Check N2: mit Kunde ohne ausdrücklichen Zustand → Kunde › Geräte mit Filter „Alle".
   assert.equal(legacyRedirect("/rmm/geraete?kunde=7"), "/kunden/7/geraete");
-  // D1: die Flottenliste zeigte ohne zustand „Mit Befund" — in der einen Liste zustand=problems.
-  assert.equal(legacyRedirect("/rmm/geraete"), "/rmm?ansicht=geraete&zustand=problems");
-  assert.equal(legacyRedirect("/geraete-alle"), "/rmm?ansicht=geraete");
+  // Welle 2: #/rmm/geraete ist eine eigene Seite (Alle Geräte) — ohne Kunde bleibt die Adresse, wie sie ist.
+  assert.equal(legacyRedirect("/rmm/geraete"), null);
+  assert.equal(legacyRedirect("/rmm/geraete?zustand=offline&seite=2"), null);
+  assert.equal(legacyRedirect("/geraete-alle"), "/rmm/geraete");
+  assert.equal(legacyRedirect("/geraete-alle?typ=Server&agent=online"), "/rmm/geraete?typ=Server&agent=online");
   assert.equal(legacyRedirect("/rmm/vorfaelle"), "/rmm/alarme?ansicht=vorfaelle");
+});
+test("Lagebild-Umschalter → eigene Adressen, Überblick und Glocken-Links bleiben", () => {
+  assert.equal(legacyRedirect("/rmm?ansicht=kunden"), "/rmm/kunden");
+  assert.equal(legacyRedirect("/rmm?ansicht=geraete"), "/rmm/geraete");
+  assert.equal(legacyRedirect("/rmm?ansicht=geraete&zustand=critical&seite=2"), "/rmm/geraete?zustand=critical&seite=2");
+  assert.equal(legacyRedirect("/rmm?ansicht=geraete&typ=Server&standort=Ulm&neustart=1"), "/rmm/geraete?typ=Server&standort=Ulm&neustart=1");
+  assert.equal(legacyRedirect("/rmm?ansicht=kunden&liste=inventar"), "/rmm/kunden");
+  assert.equal(legacyRedirect("/rmm?ansicht=nichts"), "/rmm");
+  assert.equal(legacyRedirect("/rmm"), null);
+  assert.equal(legacyRedirect("/rmm?bedenkzeit=12"), null);
+  // Mit Kunde bleibt es Kunde › Geräte (nicht die globale Liste) — auch mit einem Filter der Gerätegesundheit.
+  assert.equal(legacyRedirect("/rmm?ansicht=geraete&kunde=7&zustand=offline"), "/kunden/7/geraete?filter=probleme");
+  assert.equal(legacyRedirect("/rmm/geraete?kunde=7&filter=av-fehlt"), "/kunden/7/geraete?filter=av-fehlt");
+  assert.equal(legacyRedirect("/rmm/geraete?kunde=abc"), null, "nur eine Zahl gilt als Kunde");
 });
 test("alte Verwaltungsadressen", () => {
   assert.equal(legacyRedirect("/verwaltung"), "/datenpflege");
@@ -87,9 +112,9 @@ test("Welle 2: Query bleibt erhalten (M3)", () => {
   assert.equal(legacyRedirect("/rmm/verwaltung/kunde/7?x=1"), "/kunden/7/rmm?x=1");
   assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand=offline"), "/kunden/7/geraete?filter=probleme");
   assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand="), "/kunden/7/geraete");
-  assert.equal(legacyRedirect("/rmm/geraete?zustand=offline"), "/rmm?ansicht=geraete&zustand=offline");
+  assert.equal(legacyRedirect("/rmm/geraete?zustand=offline"), null);
   assert.equal(legacyRedirect("/geraete-alle?kunde=3&agent=offline"), "/kunden/3/geraete?filter=probleme");
-  assert.equal(legacyRedirect("/geraete-alle?agent=offline&neustart=1"), "/rmm?ansicht=geraete&agent=offline&neustart=1");
+  assert.equal(legacyRedirect("/geraete-alle?agent=offline&neustart=1"), "/rmm/geraete?agent=offline&neustart=1");
   assert.equal(legacyRedirect("/geraete-alle?kunde=3&agent=mit"), "/kunden/3/geraete?filter=agent");
   assert.equal(legacyRedirect("/verwaltung/fristen-erinnerungen"), "/datenpflege/fristen?einstellungen=1");
   assert.equal(legacyRedirect("/lizenzen-ablauf"), "/datenpflege/fristen?tage=60&art=license");
@@ -109,7 +134,7 @@ test("Schleifenschutz: kein Umleitungsziel wird erneut umgeleitet", () => {
   const samples = ["/kunden/7?agent=1", "/kunden/7/agenten", "/kunden/7/geraete-alle", "/kunden/7/alerts", "/kunden/7/bericht",
     "/kunden/7/vlans", "/kunden/7/verbindungen", "/kunden/7/netzwerkplan?geraet=r4", "/kunden/7/assets", "/kunden/7/dokumente", "/kunden/7/schraenke",
     "/kunden/7/geraet/g12", "/rmm/verwaltung/kunde/7/agenten", "/rmm/verwaltung/kunde/7", "/rmm/verwaltung",
-    "/rmm/geraete", "/rmm/geraete?kunde=7", "/geraete-alle", "/geraete-alle?kunde=3", "/rmm/vorfaelle", "/verwaltung",
+    "/rmm/geraete?kunde=7", "/geraete-alle", "/geraete-alle?kunde=3", "/rmm?ansicht=kunden", "/rmm?ansicht=geraete&zustand=critical", "/rmm/vorfaelle", "/verwaltung",
     "/verwaltung/papierkorb", "/verwaltung/abgleich", "/verwaltung/asset-typen", "/verwaltung/ausscheiden",
     "/verwaltung/fristen-erinnerungen", "/ablauf", "/lizenzen-ablauf", "/vorlagen", "/verlauf", "/verlauf/7"];
   for (const s of samples) {
@@ -168,7 +193,7 @@ test("Abschluss D2: verdeckter IT-Doku-Reiter Geräte → Kunde › Geräte", ()
 test("Abschluss D1/D7: Kundenauswahl in RMM oben → Kunde", () => {
   assert.equal(legacyRedirect("/rmm?ansicht=geraete&kunde=7"), "/kunden/7/geraete");
   assert.equal(legacyRedirect("/rmm?ansicht=geraete&kunde=7&zustand=offline"), "/kunden/7/geraete?filter=probleme");
-  assert.equal(legacyRedirect("/rmm?ansicht=geraete&liste=inventar&agent=offline"), "/rmm?ansicht=geraete&agent=offline");
+  assert.equal(legacyRedirect("/rmm?ansicht=geraete&liste=inventar&agent=offline"), "/rmm/geraete?agent=offline");
   assert.equal(legacyRedirect("/rmm/alarme?kunde=7&status=aufgeloest"), "/kunden/7/alarme?status=aufgeloest");
   assert.equal(legacyRedirect("/rmm/vorfaelle?kunde=7&status=open"), "/kunden/7/alarme?status=open&ansicht=vorfaelle");
   assert.equal(legacyRedirect("/rmm?bedenkzeit=3"), null);
@@ -207,8 +232,9 @@ test("Fixrunde 2: Umschaltung „Pflege“ entfällt", () => {
 
 // --- Abschluss-Fixrunde 3 -------------------------------------------------------------------------
 test("Fixrunde 3: Kunde nur als Zahl (N3), Randfälle der Filterzuordnung (M9)", () => {
-  assert.equal(legacyRedirect("/geraete-alle?kunde=abc"), "/rmm?ansicht=geraete&kunde=abc");
-  assert.equal(legacyRedirect("/rmm?ansicht=geraete&kunde=abc"), null);
+  assert.equal(legacyRedirect("/geraete-alle?kunde=abc"), "/rmm/geraete?kunde=abc");
+  assert.equal(legacyRedirect("/rmm?ansicht=geraete&kunde=abc"), "/rmm/geraete?kunde=abc");
+  assert.equal(legacyRedirect("/rmm/geraete?kunde=abc"), null);
   assert.equal(legacyRedirect("/rmm/alarme?kunde=abc"), null);
   assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand=ok"), "/kunden/7/geraete");
   assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand=critical"), "/kunden/7/geraete?filter=probleme");
@@ -238,7 +264,7 @@ test("Live-Check N3: alte Adresse als echter Pfad wird zum Hash und dann umgelei
   assert.equal(via("/kunden/33/assets"), "/kunden/33/it-doku?tab=assets");
   assert.equal(via("/kunden/33/dokumente"), "/kunden/33/it-doku?tab=dokumente");
   // Ohne Kunde: kundenübergreifender Ort bzw. Kundenliste statt „Seite nicht gefunden".
-  assert.equal(via("/geraete-alle"), "/rmm?ansicht=geraete");
+  assert.equal(via("/geraete-alle"), "/rmm/geraete");
   assert.equal(via("/alerts"), "/rmm/alarme");
   for (const p of ["/vlans", "/verbindungen", "/netzwerkplan", "/assets", "/dokumente"]) assert.equal(via(p), "/kunden", p);
   // Ziele sind stabil (keine Umleitungsschleife).

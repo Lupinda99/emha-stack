@@ -14,8 +14,10 @@
 "use strict";
 
 (function (root) {
-  // modes: wo die Spalte vorkommt; def: sichtbar ohne eigene Wahl; sort: Sortierschlüssel;
-  // server: im globalen Modus sortiert der Server (nur Dringlichkeit und Name).
+  // modes: wo die Spalte vorkommt; def: sichtbar ohne eigene Wahl (defGlobal: false = im globalen Modus
+  // nicht — dort steht die Spalte Kunde und die Tabelle muss bei 1366 px mit offener Seitenleiste ohne
+  // waagerechtes Scrollen passen); sort: Sortierschlüssel; server: im globalen Modus sortiert der Server
+  // (nur Dringlichkeit und Name).
   const COLUMNS = [
     { key: "zustand", label: "Zustand", def: true, sort: true, server: true },
     { key: "verbindung", label: "Verbindung", def: true, sort: true },
@@ -24,8 +26,8 @@
     // Breite bei 1366 px mit offener Seitenleiste). Über „Spalten wählen" zuschaltbar.
     { key: "typ", label: "Typ", def: false, sort: true },
     { key: "os", label: "Betriebssystem", def: true, sort: true },
-    { key: "standort", label: "Standort", def: true, sort: true },
-    { key: "ip", label: "IP", def: true, sort: true },
+    { key: "standort", label: "Standort", def: true, defGlobal: false, sort: true },
+    { key: "ip", label: "IP", def: true, defGlobal: false, sort: true },
     { key: "updates", label: "Updates offen", def: true, sort: true, num: true },
     { key: "alarme", label: "Alarme offen", def: false, sort: true, num: true },
     { key: "tags", label: "Tags", def: false, modes: ["customer"] },
@@ -40,7 +42,7 @@
     return COLUMNS.filter((c) => !c.modes || c.modes.includes(mode));
   }
   function defaultColumns(mode) {
-    return columnsFor(mode).filter((c) => c.def).map((c) => c.key);
+    return columnsFor(mode).filter((c) => c.def && (mode !== "global" || c.defGlobal !== false)).map((c) => c.key);
   }
   // Gespeicherte Wahl ({ customer: [...], global: [...] } oder eine Liste) → gültige Spalten in
   // fester Reihenfolge. Unbekanntes fällt weg; nichts gespeichert → Vorgabe.
@@ -52,6 +54,20 @@
   }
 
   const isProblem = (r) => ["st-off", "st-crit", "st-warn"].includes(r.health && r.health.st);
+  // Filter der Gerätegesundheit (?filter=<Schlüssel>, Katalog public/rmm-health-map.js): Zustandsstufen und
+  // Merker aus dem Lagebild (r.flags, /api/rmm/fleet?flags=1); Freigabe, Quarantäne und „Agent ohne Gerät"
+  // kommen vom Agenten der Zeile selbst (auch Agenten ohne Gerät haben keine Lagebild-Zeile).
+  const STATE_OF = { gesund: "st-ok", aufmerksamkeit: "st-warn", kritisch: "st-crit", offline: "st-off" };
+  function matchesProblem(r, key) {
+    if (STATE_OF[key]) return (r.health && r.health.st) === STATE_OF[key];
+    if (key === "freigabe") return Boolean(r.pendingApproval);
+    if (key === "quarantaene") return Boolean(r.quarantined);
+    if (key === "ohne-geraet") return r.rowKind === "agent";
+    return (r.flags || []).includes(key);
+  }
+  function filterProblem(rows, key) {
+    return key ? rows.filter((r) => matchesProblem(r, key)) : rows;
+  }
   function filterSegment(rows, seg) {
     if (seg === "agent") return rows.filter((r) => r.agentId != null);
     if (seg === "ohne") return rows.filter((r) => r.agentId == null);
@@ -129,7 +145,7 @@
     return [head.join(";"), ...rows.map((r) => cols.map((k) => csvCell(cellText(r, k))).join(";"))].join("\r\n");
   }
 
-  const api = { COLUMNS, SEGMENTS, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, sortRows, cellText, csvCell, toCsv };
+  const api = { COLUMNS, SEGMENTS, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, matchesProblem, filterProblem, sortRows, cellText, csvCell, toCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceTable = api;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -227,6 +243,10 @@ function dtCustomerRows() {
         warranty: file ? file.warrantyUntil || "" : "",
         maintenance: Boolean(fleet && fleet.inMaintenance),
         pendingReboot: Boolean(a && a.heartbeat_state === "pending_reboot"),
+        // Filter der Gerätegesundheit (?filter=…): Merker aus dem Lagebild, Freigabe und Quarantäne vom Agenten.
+        flags: fleet ? fleet.flags || [] : [],
+        pendingApproval: Boolean(a && a.approval_pending_at),
+        quarantined: Boolean(a && a.status === "quarantined"),
         origin: r.deviceId != null ? "" : rack ? (rack.rackName ? `in ${rack.rackName}` : "") : "nur Agent",
         rowKind: r.deviceId != null ? "device" : rack ? "rack" : "agent",
         // undefined = lädt noch („…"); nach dem Sammelaufruf ohne Eintrag (Agent ohne Gerät) → null („–").
@@ -270,7 +290,7 @@ function dtRows() {
   if (s.mode === "global") return dtGlobalRows();
   const all = dtCustomerRows();
   s.segmentCounts = Object.fromEntries(T.SEGMENTS.map(([k]) => [k, T.filterSegment(all, k).length]));
-  return T.sortRows(T.filterSegment(all, s.segment), s.sort.key, s.sort.dir);
+  return T.sortRows(T.filterProblem(T.filterSegment(all, s.segment), s.problem), s.sort.key, s.sort.dir);
 }
 
 // --- Kunde › Geräte ----------------------------------------------------------------------------
@@ -283,8 +303,11 @@ async function renderCustomerDeviceTable(customerId, query) {
   view.innerHTML = loadingHtml("Lädt Geräte...");
   const T = window.dokuDeviceTable;
   const q0 = query || new URLSearchParams();
-  const segment = T.SEGMENTS.some(([k]) => k === q0.get("filter")) ? q0.get("filter") : "";
+  const filterParam = q0.get("filter") || "";
+  const segment = T.SEGMENTS.some(([k]) => k === filterParam) ? filterParam : "";
   const rmm = can("rmm.view");
+  // Filter der Gerätegesundheit (Katalog public/rmm-health-map.js): nur mit RMM-Recht, denn die Merker kommen aus dem Lagebild.
+  const problem = rmm && window.dokuRmmHealth && window.dokuRmmHealth.isDeviceFilter(filterParam) ? filterParam : "";
   // ?q= und ?standort= aus der Adresse (auch von alten Links und aus dem Pfad der Geräteseite).
   const qFromHash = (q0.get("q") || "").trim();
   const standort = (q0.get("standort") || "").trim();
@@ -297,7 +320,7 @@ async function renderCustomerDeviceTable(customerId, query) {
     rmm ? api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })) : { items: [] },
     rmm ? api(`/api/customers/${customerId}/inventory-uploads`).catch(() => null) : null,
     api(`/api/customers/${customerId}/tags`).catch(() => null),
-    rmm ? api(`/api/rmm/fleet?customer=${customerId}&pageSize=500`).catch(() => null) : null,
+    rmm ? api(`/api/rmm/fleet?customer=${customerId}&pageSize=500&flags=1`).catch(() => null) : null,
     dtLoadPrefs(),
   ]);
   if (dpRouteMoved(token)) return;
@@ -314,7 +337,7 @@ async function renderCustomerDeviceTable(customerId, query) {
     reenrollments: reenrollRes.items || [], uploads: uploadsRes ? uploadsRes.items || [] : [],
     tagVocab: ((tagRes && tagRes.tags) || []).map((t) => t.name),
     filter: qFromHash || (same ? dtState.filter : ""), serverFiltered: Boolean(qFromHash),
-    segment: agentsRes ? segment : "",
+    segment: agentsRes ? segment : "", problem,
     type: same ? dtState.type : "", tag: same ? dtState.tag : "", location: standort,
     sort: same ? dtState.sort : { key: "zustand", dir: "asc" },
     selected: new Map(), prefs, columns: T.normalizeColumns(prefs, "customer"),
@@ -376,10 +399,18 @@ function dtNames(htmlNames) {
   return rest > 0 ? `${shown} <span class="muted">und ${rest} weitere</span>` : shown;
 }
 
+// Hinweisleiste „Filter: …" über der Tabelle (Filter der Gerätegesundheit aus dem Dashboard).
+function dtFilterHintHtml(key) {
+  const label = window.dokuRmmHealth ? window.dokuRmmHealth.filterLabel(key) : key;
+  return `<div class="hint-bar" role="status"><span class="hint-bar-text"><strong>Filter:</strong> ${escapeHtml(label)}</span>
+    <button type="button" class="btn btn-secondary btn-sm" data-dt-clear-filter>Filter entfernen</button></div>`;
+}
+
 function dtHintsHtml() {
   const s = dtState;
   const cid = s.customerId;
   const parts = [];
+  if (s.problem) parts.push(dtFilterHintHtml(s.problem));
   // F2: Schrankgerät könnte zu einem Doku-Gerät gehören (dieselbe Ähnlichkeitsfunktion wie das
   // Verknüpfen-Formular der Schrankgeräte-Seite, device-file-ui.js suggestLinkCandidates).
   const rackItems = (s.fileItems || []).filter((i) => i.source === "rack");
@@ -452,6 +483,13 @@ function dtWireHints() {
   const root = document.getElementById("dt-hints");
   if (!root) return;
   const reload = () => route();
+  root.querySelector("[data-dt-clear-filter]")?.addEventListener("click", () => {
+    dtState.problem = "";
+    root.innerHTML = dtHintsHtml();
+    dtWireHints();
+    dtSyncHash();
+    dtRenderTable();
+  });
   root.querySelectorAll("[data-approve]").forEach((b) => b.addEventListener("click", async () => {
     if (await approveAgents([Number(b.dataset.approve)])) reload();
   }));
@@ -515,7 +553,7 @@ function dtSyncHash() {
   const s = dtState;
   if (s.mode !== "customer") return;
   const p = new URLSearchParams();
-  if (s.segment) p.set("filter", s.segment);
+  if (s.problem || s.segment) p.set("filter", s.problem || s.segment);
   if (s.filter.trim()) p.set("q", s.filter.trim());
   if (s.location) p.set("standort", s.location);
   const qs = p.toString();
@@ -531,6 +569,7 @@ function dtWireToolbar() {
     const b = e.target.closest("[data-seg]");
     if (!b) return;
     s.segment = b.dataset.seg;
+    s.problem = "";   // ein Segment ersetzt den Filter der Gerätegesundheit
     document.querySelectorAll("#dt-segments [data-seg]").forEach((x) => {
       const on = x === b;
       x.classList.toggle("is-active", on);
@@ -1051,11 +1090,12 @@ async function renderGlobalDeviceTable(query) {
     mode: "global", activeOnly, server: { filters, data }, items: data.items,
     selected: new Map(), prefs, columns: T.normalizeColumns(prefs, "global"), extras: null,
   };
-  setHeaderPath(["RMM", "#/rmm"], "Alle Geräte");
+  setHeaderPath(["RMM", "#/rmm"], "Geräte");
+  // Der Kopf (Dashboard, Reiter) kommt von withRmmTabs (rmm-fleet-ui.js); der Titel „Geräte" entspricht dem Reiter.
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Alle Geräte</h1>
-        <p>Alle Geräte aller Kunden, mit und ohne Agent, seitenweise — Zustand aus dem Lagebild, Filter für den ganzen Bestand, Sammelaktionen über die Auswahl. Die Geräte eines Kunden stehen beim Kunden unter Geräte.</p></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Geräte</h1>
+        <p>Alle Geräte aller Kunden, mit und ohne Agent. Filter und Suche gelten für den ganzen Bestand, Sammelaktionen für die Auswahl.</p></div>
     </div>
     <div class="work-body dt-body" id="dt-main">
       <div id="dt-states"></div>
@@ -1119,12 +1159,13 @@ function dtRenderStates() {
   const counts = s.server.data.stateCounts;
   if (!counts) { el.innerHTML = ""; return; }
   const f = s.server.filters;
-  el.innerHTML = `<div class="segmented" role="group" aria-label="Nach Zustand filtern">${ALL_DEVICES_STATES.map(([k, label]) => {
+  el.innerHTML = (f.flag ? dtFilterHintHtml(f.flag) : "") + `<div class="segmented" role="group" aria-label="Nach Zustand filtern">${ALL_DEVICES_STATES.map(([k, label]) => {
     const on = f.state === k;
     const n = k ? counts[k] : null;
     return `<button type="button" class="seg-btn${on ? " is-active" : ""}" data-state="${k}" aria-pressed="${on}">${escapeHtml(label)}${n == null ? "" : ` <span class="chip-count">${n}</span>`}</button>`;
   }).join("")}</div>`;
   el.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => { f.state = b.dataset.state; f.page = 1; dtReloadGlobal(); }));
+  el.querySelector("[data-dt-clear-filter]")?.addEventListener("click", () => { f.flag = ""; f.page = 1; dtReloadGlobal(); });
 }
 
 // Neu laden nach einer Filteränderung, ohne die Werkzeugleiste neu zu bauen (die Suche behält den

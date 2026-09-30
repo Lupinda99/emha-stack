@@ -917,10 +917,13 @@ function routeAfterCustomer(hash, parts, query, queryString) {
       return dispatchRoute(withDatenpflege(key, pages[key]()));
     }
   }
-  // RMM oben (Navigations-Umbau Welle 2): Lagebild · Alarme · Konfiguration, nur kundenübergreifend.
-  // Lagebild mit ?ansicht=kunden|geraete (rmm-fleet-ui.js „alle Geräte"; #/rmm/geraete und
-  // #/geraete-alle leitet nav-map.js hierher um).
+  // RMM › Dashboard (Ninja-Umbau Welle 2): Überblick · Kunden · Geräte · Patching · Software · Alarme ·
+  // Aktivitäten (Kopf und Reiter: withRmmTabs, rmm-fleet-ui.js), dazu die Konfiguration. Der alte Umschalter
+  // ?ansicht=kunden|geraete und #/geraete-alle leiten über nav-map.js auf #/rmm/kunden und #/rmm/geraete um.
   if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(withRmmTabs("lagebild", renderRmmOverview(query)));
+  // Kunden: die Tabelle „Nach Kunden" (rmm-dashboard-ui.js); Geräte: die globale Gerätetabelle (device-table-ui.js).
+  if (parts[0] === "rmm" && parts[1] === "kunden" && parts.length === 2) return dispatchRoute(withRmmTabs("kunden", renderRmmCustomers(query)));
+  if (parts[0] === "rmm" && parts[1] === "geraete" && parts.length === 2) return dispatchRoute(withRmmTabs("geraete", renderGlobalDeviceTable(query)));
   // rmm-worklist-ui.js: Alarme mit Segment Offen · Vorfälle · Erledigt (#/rmm/vorfaelle → ?ansicht=vorfaelle).
   if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(withRmmTabs("alarme", renderRmmAlarmsPage(query)));
   // rmm-incident-ui.js (Tiefen-Audit A8, P1-1): ein Vorfall.
@@ -1007,7 +1010,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(renderDevicePage(parts[1], parts[3], parts[4] || "", parts[5] || ""));
   // `/geraete-alle`, `/netzwerkplan`, `/verbindungen`, `/vlans`, `/schraenke`, `/dokumente` und
   // `/assets` (je ohne weiteres Segment) waren eigene Seiten. legacyRedirect (nav-map.js) leitet
-  // jedes alte Lesezeichen an den neuen Ort (IT-Doku-Reiter bzw. RMM-Lagebild „alle Geräte").
+  // jedes alte Lesezeichen an den neuen Ort (IT-Doku-Reiter bzw. RMM › Geräte).
   // Kundendokumente (2026-09-21): EIN Dokument bleibt verlinkbar (Suche, Verknüpfungen) — sein
   // Krümel zeigt in die IT-Dokumentation (documents-ui.js).
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "dokumente")
@@ -1239,7 +1242,7 @@ const RMM_BTN_ICON =
 // Nur noch auf der Kundenliste (Review Welle 2 M12): je Kunde führen die Reiter ins RMM.
 function rmmButtonHtml() {
   if (!can("rmm.view")) return "";
-  return `<a class="btn btn-secondary" href="#/rmm" title="RMM-Lagebild">${RMM_BTN_ICON} RMM</a>`;
+  return `<a class="btn btn-secondary" href="#/rmm" title="RMM-Dashboard">${RMM_BTN_ICON} RMM</a>`;
 }
 
 // Mehr-Menü der Startansicht (Navigations-Umbau Welle 2): nur noch „Datenpflege". Was hier früher
@@ -2036,255 +2039,9 @@ function kpiTileHtml({ label, value, sub, tone, href }) {
   </a>`;
 }
 
-async function renderCustomerDashboard(customerId) {
-  view.innerHTML = loadingHtml("Lädt Kunden-Dashboard...");
-  // Die Karte „Agent installieren" (Installationsdateien je Standort) steht seit Welle 2 im Reiter
-  // RMM-Einstellungen (rmm-admin-ui.js) — hier nur noch der Überblick.
-  const { customer, locations, counts, deviceTypes, expiringLicenses, expiring, recent, topTags } =
-    await api(`/api/customers/${customerId}/dashboard`);
-  // Die Kundenseite (#/kunden/:id) ist seit dem Navigations-Umbau selbst die Basis — kein eigenes
-  // Ziel mehr dahinter (Konvention von setHeaderPath: das letzte Segment ohne href, wenn es auf
-  // die Seite zeigen würde, auf der man schon steht).
-  setHeaderPath(customer.name);
-  setShellCustomer(customer);
-  const expiringSoon = expiringLicenses.filter((l) => l.days_left <= 30).length;
-  // Top types by count, with everything past the seventh folded into one "Weitere" row rather than
-  // a long tail of one-device types — the point of this block is "woraus besteht dieser Kunde", and
-  // 20 near-empty bars answer that worse than 7 real ones do.
-  const topTypes = deviceTypes.slice(0, 7);
-  const restCount = deviceTypes.slice(7).reduce((sum, t) => sum + t.n, 0);
-  const typeRows = restCount > 0 ? [...topTypes, { typ: "Weitere", n: restCount, rest: true }] : topTypes;
-  const maxTypeCount = Math.max(1, ...typeRows.map((t) => t.n));
-
-  // Kopf (Name/Nummer/Notiz) und Reiterleiste kommen seit dem Navigations-Umbau (Welle 1,
-  // 2026-09-28) einheitlich vom Rahmen (customer-tabs-ui.js, withCustomerTabs) — nicht mehr aus
-  // jeder Kundenseite einzeln. Was hier vorher als Bereichsknöpfe im Mehr-Menü stand (Geräte,
-  // Assets, Dokumente, VLANs …), sind jetzt die Reiter selbst.
-  view.innerHTML = `
-    <div class="kpi-grid">
-      ${kpiTileHtml({
-        label: "Geräte",
-        value: counts.devices,
-        // Führt jetzt in die Geräteansicht statt in die Tabelle: wer auf die Gerätezahl klickt,
-        // will ein Gerät ansehen, nicht eine Zeile bearbeiten. Die Tabelle bleibt einen Klick
-        // entfernt und ist aus der Geräteansicht heraus erreichbar.
-        href: `#/kunden/${customerId}/geraete`,
-        // Offene Vorschläge des Agenten zuerst (Kap. 122) — das ist die Zahl, die eine Handlung
-        // verlangt; "ohne Standort" und "im Schrank" sind nur Beschreibung.
-        sub:
-          counts.pending_suggestions > 0
-            ? `${counts.pending_suggestions} erkannte ${counts.pending_suggestions === 1 ? "Änderung" : "Änderungen"}`
-            : counts.devices_without_location > 0
-              ? `${counts.devices_without_location} ohne Standort`
-              : `${counts.rack_devices} davon im Schrank`,
-      })}
-      ${kpiTileHtml({
-        label: "Alarme",
-        value: counts.open_alerts || 0,
-        href: `#/kunden/${customerId}/alarme`,
-        sub: counts.open_alerts ? `${SEVERITY_LABELS[counts.worst_alert] || counts.worst_alert} als schlimmste` : "nichts offen",
-        tone: counts.worst_alert === "critical" || counts.worst_alert === "error" ? "danger" : counts.open_alerts ? "warn" : "",
-      })}
-      ${kpiTileHtml({
-        label: "Benutzer",
-        value: counts.users,
-        href: `#/kunden/${customerId}/it-doku?tab=users`,
-        sub: counts.users > 0 ? `${counts.linked_users} mit Gerät verknüpft` : "",
-      })}
-      ${counts.m365_members > 0 ? (() => {
-        // MFA x/y (M365-Import): aktive Mitgliedskonten des verbundenen Tenants. Ohne Entra ID P1
-        // liefert Microsoft keinen Registrierungsbericht — dann steht das als Wort da, nicht als 0.
-        const missing = counts.m365_members - counts.m365_mfa - counts.m365_mfa_unknown;
-        const allUnknown = counts.m365_mfa_unknown === counts.m365_members;
-        return kpiTileHtml({
-          label: "MFA (Microsoft 365)",
-          value: allUnknown ? "?" : `${counts.m365_mfa}/${counts.m365_members}`,
-          href: `#/kunden/${customerId}/it-doku?tab=users`,
-          // Kein "! " hier: bei tone "danger" setzt tokens.css das Zeichen (✕) schon vor das
-          // kpi-label, ein zweites vor den Zusatztext wäre ein doppeltes Zeichen (Nachbesserung d2-fix).
-          sub: allUnknown ? "Status unbekannt (ohne Entra ID P1)" : missing > 0 ? `${missing} ohne MFA` : "✓ alle mit MFA",
-          tone: allUnknown ? "" : missing > 0 ? "danger" : "ok",
-        });
-      })() : ""}
-      ${kpiTileHtml({
-        label: "Lizenzen",
-        value: counts.licenses,
-        href: `#/kunden/${customerId}/it-doku?tab=licenses`,
-        sub: expiringSoon > 0 ? `${expiringSoon} laufen bald ab` : counts.licenses > 0 ? "keine laufen bald ab" : "",
-        tone: expiringSoon > 0 ? "warn" : "",
-      })}
-      ${kpiTileHtml({
-        label: "Schränke",
-        value: counts.racks,
-        href: `#/kunden/${customerId}/it-doku?tab=racks`,
-        sub: `${counts.rack_devices} eingebaute Geräte`,
-      })}
-      ${(() => {
-        // Abläufe (2026-09-21): Assets UND Lizenzen zusammen. Die Zahl ist die ganze Aussage der
-        // Kachel; der Zusatz sagt in Worten, ob etwas schon überfällig ist — nie nur über die Farbe.
-        const e = expiring || { days: 90, total: 0, assets: [] };
-        const overdue = (e.assets || []).filter((a) => a.daysLeft < 0).length;
-        return kpiTileHtml({
-          label: `Abläufe in ${e.days} Tagen`,
-          value: e.total,
-          href: `#/datenpflege/fristen?tage=${e.days}&kunde=${customerId}`,
-          sub: overdue > 0 ? `${overdue} davon abgelaufen` : e.total > 0 ? "nichts überfällig" : "nichts in Sicht",
-          tone: overdue > 0 ? "danger" : e.total > 0 ? "warn" : "",
-        });
-      })()}
-    </div>
-
-    <div class="dash-grid">
-      <!-- Doku-Reifegrad (Spec §6.2, completeness-ui.js). Lädt für sich nach, damit das Dashboard
-           nicht auf eine Handvoll Count-Abfragen wartet. -->
-      <section id="dash-completeness-mount"></section>
-      <section class="dash-card dash-locations">
-        <header class="dash-card-head">
-          <h2>Standorte</h2>
-          <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/it-doku?tab=racks">Standorte &amp; Schränke</a>
-        </header>
-        ${
-          locations.length === 0
-            ? `<p class="muted">Noch kein Standort angelegt.</p>`
-            : `<ul class="loc-list">
-            ${locations
-              .map(
-                (l) => `
-              <li class="loc-item">
-                <div class="loc-main">
-                  <div class="loc-head">
-                    <a class="loc-name" href="#/kunden/${customerId}/it-doku?location=${l.id}">${escapeHtml(l.name)}</a>
-                    ${
-                      meState.canWrite
-                        ? `<button type="button" class="btn btn-ghost btn-sm loc-import-btn" data-id="${l.id}" data-name="${escapeHtml(
-                            l.name
-                          )}">Importieren</button>`
-                        : ""
-                    }
-                  </div>
-                  ${l.notes ? `<div class="muted loc-notes">${escapeHtml(l.notes)}</div>` : ""}
-                  <div class="loc-stats">
-                    <span>${l.device_count} Geräte</span>
-                    <span>${l.rack_count} ${l.rack_count === 1 ? "Schrank" : "Schränke"}</span>
-                    <span>${l.rack_device_count} im Schrank</span>
-                    <span>${l.wlan_count} ${l.wlan_count === 1 ? "WLAN" : "WLANs"}</span>
-                    ${l.overview_filled ? "" : `<span class="status-warn">Netzwerk-Übersicht leer</span>`}
-                  </div>
-                </div>
-              </li>`
-              )
-              .join("")}
-            ${
-              counts.devices_without_location > 0
-                ? `<li class="loc-item loc-item-unassigned">
-                     <div class="loc-main">
-                       <a class="loc-name" href="#/kunden/${customerId}/geraete">Ohne Standort</a>
-                       <div class="loc-stats"><span>${counts.devices_without_location} Geräte noch keinem Standort zugeordnet</span></div>
-                     </div>
-                   </li>`
-                : ""
-            }
-          </ul>`
-        }
-      </section>
-
-      <section class="dash-card">
-        <header class="dash-card-head"><h2>Geräte nach Typ</h2></header>
-        ${
-          typeRows.length === 0
-            ? `<p class="muted">Noch keine Geräte dokumentiert.</p>`
-            : `<div class="bar-list">
-          ${typeRows
-            .map(
-              (t) => `
-            <div class="bar-row">
-              <span class="bar-label">${
-                t.rest ? "" : `<span class="type-dot" style="background:var(${deviceTypeColorVar(t.typ)})"></span>`
-              }${escapeHtml(t.typ)}</span>
-              <span class="bar-track"><span class="bar-fill" style="width:${Math.round((t.n / maxTypeCount) * 100)}%"></span></span>
-              <span class="bar-value">${t.n}</span>
-            </div>`
-            )
-            .join("")}
-        </div>`
-        }
-        ${
-          topTags.length === 0
-            ? ""
-            : `<div class="dash-subsection">
-                 <h3>Tags</h3>
-                 <div class="tag-badges">${topTags
-                   .map((t) => `<span class="tag-badge">${escapeHtml(t.name)}<span class="chip-count">${t.n}</span></span>`)
-                   .join("")}</div>
-               </div>`
-        }
-      </section>
-
-      <section class="dash-card">
-        <header class="dash-card-head">
-          <h2>Ablaufende Lizenzen</h2>
-          <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/it-doku?tab=licenses">Alle</a>
-        </header>
-        ${
-          expiringLicenses.length === 0
-            ? `<p class="muted">In den nächsten 90 Tagen läuft nichts ab.</p>`
-            : `<ul class="dash-list">
-          ${expiringLicenses
-            .map(
-              (l) => `
-            <li>
-              <span class="dash-list-main">${escapeHtml(l.produkt || "Lizenz")}${
-                l.installiert_auf ? ` <span class="muted">· ${escapeHtml(l.installiert_auf)}</span>` : ""
-              }</span>
-              <span class="dash-list-meta ${l.days_left <= 14 ? "status-fail" : l.days_left <= 30 ? "status-warn" : ""}">
-                ${l.days_left < 0 ? `seit ${Math.abs(l.days_left)} Tagen abgelaufen` : l.days_left === 0 ? "läuft heute ab" : `in ${l.days_left} Tagen`}
-              </span>
-            </li>`
-            )
-            .join("")}
-        </ul>`
-        }
-      </section>
-
-      <section class="dash-card">
-        <header class="dash-card-head">
-          <h2>Letzte Änderungen</h2>
-          <a class="btn btn-ghost btn-sm" href="#/datenpflege/verlauf/${customerId}">Verlauf</a>
-        </header>
-        ${
-          recent.length === 0
-            ? `<p class="muted">Noch nichts protokolliert.</p>`
-            : `<ul class="dash-list">
-          ${recent
-            .map(
-              (e) => `
-            <li>
-              <span class="dash-list-main">${AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type)} „${escapeHtml(
-                e.entity_name
-              )}" ${AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action)}</span>
-              <span class="dash-list-meta muted">${window.stackFormat.dateTimeSeconds(e.created_at)} · ${escapeHtml(e.actor)}</span>
-            </li>`
-            )
-            .join("")}
-        </ul>`
-        }
-      </section>
-
-    </div>
-  `;
-
-  mountCompletenessCard(document.getElementById("dash-completeness-mount"), customerId);
-  // Bearbeiten/Löschen/Exportieren/kundenweit Importieren kommen seit dem Navigations-Umbau aus
-  // dem gemeinsamen Kopf (customer-tabs-ui.js); hier bleibt nur, was standort-spezifisch ist.
-  // Der Import-Einstieg: einmal je Standort (Kopfzeile der Standorte-Karte) — der Standort wird
-  // dann im Import vorausgewählt, damit die importierten Geräte gleich dort landen statt ohne
-  // Zuordnung. Der kundenweite Import steht im Kopf (ctabs-import-btn, ohne Standortvorwahl).
-  const openImport = (locationId, locationName) =>
-    openImportStartDialog(customerId, customer.name, { locationId, locationName });
-  view.querySelectorAll(".loc-import-btn").forEach((btn) => {
-    btn.addEventListener("click", () => openImport(btn.dataset.id, btn.dataset.name));
-  });
-}
+// renderCustomerDashboard (Kunde › Überblick, #/kunden/:id) steht seit dem Ninja-Umbau Welle 2 in
+// customer-overview-ui.js: drei Spalten mit den Geräten, Betriebszustand und Gerätegesundheit des Kunden,
+// Ausgeführten Aktionen und der Karte Dokumentation (alle bisherigen Kacheln, Reifegrad, Standorte).
 
 // --- Kunde-Detail ---
 // Die frühere Schränke-Seite (#/kunden/:id/schraenke, renderCustomerDetail) ist seit der
@@ -8553,173 +8310,10 @@ function intakeBannerHtml(intake) {
   return parts.join("");
 }
 
-// Kachel "Nicht zugeordnet": Agenten ohne Gerät erscheinen beim Kunden unter Geräte als Zeile
-// „nur Agent". Ein Kunde → direkt dorthin; mehrere → das Lagebild „nach Kunden" (Spalte
-// "Ohne Gerät") nennt sie.
-function unlinkedTileHtml(count, customers) {
-  const withUnlinked = (customers || []).filter((c) => c.unlinked > 0);
-  const href = withUnlinked.length === 1 ? `#/kunden/${withUnlinked[0].id}/geraete?filter=agent` : "#/rmm?ansicht=kunden";
-  const sub = withUnlinked.length > 1 ? `Agenten ohne Gerät bei ${withUnlinked.length} Kunden` : "Agenten ohne Gerät";
-  return kpiTileHtml({ label: "Nicht zugeordnet", value: count, href, sub, tone: count ? "warn" : "" });
-}
-
-// Kachel „Software-Updates ausstehend" (Welle 1, rmm-swupdates-ui.js): Gerät × Paket aus der
-// WinGet-Quelle. Ein Kunde → direkt zu seinem Abschnitt; mehrere → die Spalte in „Nach Kunden".
-function swUpdatesTileHtml(sw) {
-  const list = sw.customers || [];
-  const href = list.length === 1 ? `#/kunden/${list[0].id}/rmm?abschnitt=software-updates` : "#/rmm?ansicht=kunden";
-  const sub = sw.failed ? `${sw.failed} fehlgeschlagen` : list.length > 1 ? `bei ${list.length} Kunden · Spalte unten` : "Gerät × Paket (WinGet)";
-  return kpiTileHtml({ label: "Software-Updates ausstehend", value: sw.open, href, sub, tone: sw.failed ? "danger" : sw.open ? "warn" : "" });
-}
-
-// Kachel „Sicherungen mit Problemen" (Backup-Überwachung, rmm-backup-ui.js): Jobs mit Fehler,
-// Überfällig oder Warnung. Ein Kunde → direkt zu seiner Datensicherung; mehrere → Spalte unten.
-function backupsTileHtml(bk) {
-  const list = (bk.customers || []).filter((c) => c.problems);
-  const href = list.length === 1 ? `#/kunden/${list[0].id}/rmm?abschnitt=datensicherung` : "#/rmm?ansicht=kunden";
-  const hard = bk.failed + bk.overdue;
-  const sub = bk.problems
-    ? [bk.failed ? `${bk.failed} Fehler` : "", bk.overdue ? `${bk.overdue} überfällig` : "", bk.warning ? `${bk.warning} Warnung` : ""].filter(Boolean).join(" · ")
-    : `${bk.jobs} ${bk.jobs === 1 ? "Job" : "Jobs"} in Ordnung`;
-  return kpiTileHtml({ label: "Sicherungen mit Problemen", value: bk.problems, href, sub, tone: hard ? "danger" : bk.problems ? "warn" : "" });
-}
-
-// Kachel „Geräte ohne wirksamen Virenschutz" (Virenschutz-Überwachung, rmm-av-ui.js): kein
-// Virenschutz oder Echtzeitschutz aus. Ein Kunde → direkt zu seinem Virenschutz; mehrere → Spalte.
-function avTileHtml(v) {
-  const list = (v.customers || []).filter((c) => c.noEffective || c.outdated || c.threatsOpen);
-  const href = list.length === 1 ? `#/kunden/${list[0].id}/rmm?abschnitt=virenschutz` : "#/rmm?ansicht=kunden";
-  const sub = [v.outdated ? `${v.outdated} Signaturen veraltet` : "", v.threatsOpen ? `${v.threatsOpen} Bedrohungen nicht beseitigt` : ""].filter(Boolean).join(" · ")
-    || `${v.devices} ${v.devices === 1 ? "Gerät" : "Geräte"} geprüft`;
-  return kpiTileHtml({ label: "Geräte ohne wirksamen Virenschutz", value: v.noEffective, href, sub, tone: v.noEffective || v.threatsOpen ? "danger" : v.outdated ? "warn" : "" });
-}
-
-// RMM › Lagebild (#/rmm, Navigations-Umbau Welle 2): Kennzahlen + Umschalter „nach Kunden" /
-// „alle Geräte" (?ansicht=kunden|geraete). Die frühere Übersicht zeigte zusätzlich die aktuellen
-// Alarme (jetzt nur unter RMM › Alarme) und die dringendsten Geräte (= „alle Geräte", Mit Befund).
-// Glocken-Links #/rmm?bedenkzeit=<id> landen weiter hier: mountHoldsOverview hebt den Antrag hervor.
-const RMM_LAGE_VIEWS = [["kunden", "Nach Kunden"], ["geraete", "Alle Geräte"]];
-function rmmLageViewsHtml(ansicht) {
-  return `<div class="segmented mb-3" role="group" aria-label="Ansicht" data-lage-views>${RMM_LAGE_VIEWS.map(([k, label]) =>
-    `<a class="seg-btn${k === ansicht ? " is-active" : ""}" href="#/rmm${k === "kunden" ? "" : `?ansicht=${k}`}"${k === ansicht ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
-}
-
-async function renderRmmOverview(query) {
-  const q = query || new URLSearchParams();
-  const ansicht = q.get("ansicht") === "geraete" ? "geraete" : "kunden";
-  // „Alle Geräte" (D1, Abschluss-Fixrunde): EINE Liste — seit dem Ninja-Umbau (2026-09-30) die
-  // dichte Gerätetabelle im Modus „global" (device-table-ui.js) mit Zustand aus dem Lagebild,
-  // Sammelaktionen, Spaltenwahl und CSV. Ohne Kennzahlen darüber, nur mit dem Umschalter.
-  if (ansicht === "geraete") {
-    await renderGlobalDeviceTable(q);
-    const anchor = view.querySelector(":scope > .rmm-tabs") || view.querySelector(":scope > .view-header");
-    if (anchor && !view.querySelector("[data-lage-views]")) anchor.insertAdjacentHTML("afterend", rmmLageViewsHtml("geraete"));
-    return;
-  }
-  view.innerHTML = loadingHtml("Lädt RMM-Lagebild...");
-  const [o, flagState, sw, bkRaw, avRaw] = await Promise.all([
-    api("/api/rmm/overview"),
-    api("/api/rmm/flags").catch(() => null),
-    // Software-Updates (Drittanbieter, rmm-swupdates-ui.js): darf fehlen, dann ohne Kachel.
-    api("/api/rmm/swupdates/summary").catch(() => null),
-    // Datensicherung (rmm-backup-ui.js): ohne überwachte Jobs keine Kachel und keine Spalte.
-    api("/api/rmm/backups/summary").catch(() => null),
-    // Virenschutz (rmm-av-ui.js): ohne ausgewertetes Gerät keine Kachel und keine Spalte.
-    api("/api/rmm/av/summary").catch(() => null),
-  ]);
-  const bk = bkRaw && bkRaw.jobs ? bkRaw : null;
-  const avs = avRaw && avRaw.devices ? avRaw : null;
-  setHeaderPath("RMM");
-  const a = o.agents;
-  const alertTotal = Object.values(o.alerts).reduce((n, x) => n + x, 0);
-  const worst = ["critical", "error", "warning", "info"].find((s) => o.alerts[s]);
-  const updatesPending = o.customers.reduce((n, c) => n + (c.updates_pending || 0), 0);
-  const geraeteHref = (extra) => `#/rmm?${new URLSearchParams({ ansicht: "geraete", ...extra })}`;
-  view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>RMM</h1>
-        <p class="measure muted">Alle Kunden auf einen Blick. Was einen Kunden betrifft, liegt bei ihm (Geräte, Alarme, RMM-Einstellungen).</p></div>
-    </div>
-    ${notausBannerHtml(flagState)}
-    ${intakeBannerHtml(o.intake)}
-    <div id="rmm-holds"></div>
-    <div class="kpi-grid">
-      ${kpiTileHtml({ label: "Agenten", value: a.total, href: geraeteHref({ zustand: "" }), sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät` : ""}` })}
-      ${kpiTileHtml({ label: "Offline", value: a.offline, href: geraeteHref({ zustand: "offline" }), sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät` : ""}`, tone: a.offline ? "warn" : "" })}
-      ${kpiTileHtml({ label: "Alarme", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", tone: worst === "critical" || worst === "error" ? "danger" : worst ? "warn" : "" })}
-      ${kpiTileHtml({ label: "Warten auf Freigabe", value: a.pending_approval || 0, href: "#/rmm/agenten", sub: a.quarantined ? `${a.quarantined} in Quarantäne` : "neue Agenten", tone: a.pending_approval ? "warn" : "" })}
-      ${kpiTileHtml({ label: "Updates ausstehend", value: updatesPending, href: can("rmm.patch.approve") ? "#/rmm/updates" : "#/rmm?ansicht=kunden", sub: "Gerät × Update" })}
-      ${sw ? swUpdatesTileHtml(sw) : ""}
-      ${bk ? backupsTileHtml(bk) : ""}
-      ${avs ? avTileHtml(avs) : ""}
-      ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: geraeteHref({ neustart: "1" }), sub: "laut Heartbeat" })}
-      ${unlinkedTileHtml(a.unlinked, o.customers)}
-      ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm/konfiguration", sub: "global und kundeneigen" })}
-      ${kpiTileHtml({ label: "Gerätegruppen", value: o.groups.length, href: can("rmm.checks.edit") ? "#/rmm/gruppen" : "#/rmm/konfiguration", sub: "dynamisch, je Regel" })}
-    </div>
-    <div class="mt-4">${rmmLageViewsHtml(ansicht)}</div>
-    <div id="rmm-lage-body">${rmmLageCustomersHtml(o, sw, bk, avs)}</div>`;
-  // Bedenkzeit (rmm-hold-ui.js): wartende riskante Aktionen, nur sichtbar, wenn es welche gibt.
-  mountHoldsOverview(document.getElementById("rmm-holds"));
-  // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit das Lagebild nicht darauf wartet.
-  mountComplianceOverview(document.getElementById("rmm-compliance"));
-}
-
-// „Nach Kunden": je Kunde eine Zeile; die Zeile führt in Kunde › Geräte › Probleme, die Zahlen
-// in den passenden Reiter des Kunden.
-function rmmLageCustomersHtml(o, sw, bk = null, avs = null) {
-  const swOf = new Map(((sw && sw.customers) || []).map((c) => [c.id, c]));
-  const bkOf = new Map(((bk && bk.customers) || []).map((c) => [c.id, c]));
-  const avOf = new Map(((avs && avs.customers) || []).map((c) => [c.id, c]));
-  // Virenschutz: Geräte ohne wirksamen Schutz (✕), sonst veraltete Signaturen (!), sonst „✓ n Geräte".
-  const avCell = (c) => {
-    const x = avOf.get(c.id);
-    if (!x) return `<span class="muted">–</span>`;
-    const href = `#/kunden/${c.id}/rmm?abschnitt=virenschutz`;
-    const hard = x.noEffective + x.threatsOpen;
-    if (hard) return `<a href="${href}" class="status-fail"><span aria-hidden="true">✕</span> ${hard}</a><span class="sr-only"> Geräte ohne wirksamen Virenschutz oder mit offener Bedrohung</span>`;
-    if (x.outdated) return `<a href="${href}" class="status-warn"><span aria-hidden="true">!</span> ${x.outdated}</a><span class="sr-only"> Geräte mit veralteten Signaturen</span>`;
-    return `<a href="${href}" class="status-ok"><span aria-hidden="true">✓</span> ${x.devices}</a><span class="sr-only"> Geräte geschützt oder ohne Befund</span>`;
-  };
-  // Datensicherung: Jobs mit Problemen (✕ bei Fehler/Überfällig, ! bei Warnung), sonst „✓ n Jobs".
-  const bkCell = (c) => {
-    const x = bkOf.get(c.id);
-    if (!x) return `<span class="muted">–</span>`;
-    const href = `#/kunden/${c.id}/rmm?abschnitt=datensicherung`;
-    if (!x.problems) return `<a href="${href}" class="status-ok"><span aria-hidden="true">✓</span> ${x.jobs}</a><span class="sr-only"> Jobs in Ordnung</span>`;
-    const hard = x.failed + x.overdue;
-    return `<a href="${href}" class="status-${hard ? "fail" : "warn"}"><span aria-hidden="true">${hard ? "✕" : "!"}</span> ${x.problems}</a><span class="sr-only"> von ${x.jobs} Jobs mit Problemen</span>`;
-  };
-  const swCell = (c) => {
-    const x = swOf.get(c.id);
-    if (!x) return `<span class="muted">0</span>`;
-    return `<a href="#/kunden/${c.id}/rmm?abschnitt=software-updates"${x.failed ? ' class="status-fail"' : ""}>${x.failed ? '<span aria-hidden="true">✕</span> ' : ""}${x.open}</a>${x.failed ? `<span class="sr-only">, davon ${x.failed} fehlgeschlagen</span>` : ""}`;
-  };
-  const num = (n, href, tone) => (n ? `<a href="${href}"${tone ? ` class="status-${tone}"` : ""}>${tone ? `<span aria-hidden="true">${tone === "fail" ? "✕" : "!"}</span> ` : ""}${n}</a>` : `<span class="muted">0</span>`);
-  return `
-    <section class="dash-card">
-      <header class="dash-card-head"><h2>Kunden</h2><span class="muted">${o.customers.length}</span></header>
-      ${o.customers.length ? `<div class="table-wrap"><table class="data-table">
-        <caption class="sr-only">Kunden mit Agent</caption>
-        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Hinweise</th><th class="num">Warnungen</th><th class="num">Fehler/Kritisch</th><th class="num">Updates ausstehend</th>${sw ? '<th class="num">Software-Updates</th>' : ""}${bk ? '<th class="num">Datensicherung</th>' : ""}${avs ? '<th class="num">Virenschutz</th>' : ""}<th class="num">Ohne Gerät</th></tr></thead>
-        <tbody>${o.customers.map((c) => `<tr data-row-menu="">
-          <td data-label="Kunde"><a class="row-link" href="#/kunden/${c.id}/geraete?filter=probleme">${escapeHtml(c.name)}</a></td>
-          <td data-label="Agenten" class="num">${c.agents}</td>
-          <td data-label="Offline" class="num">${num(c.offline, `#/kunden/${c.id}/geraete?filter=probleme`, "warn")}</td>
-          <td data-label="Hinweise" class="num">${num(c.hints, `#/kunden/${c.id}/alarme`, "")}</td>
-          <td data-label="Warnungen" class="num">${num(c.warnings, `#/kunden/${c.id}/alarme`, "warn")}</td>
-          <td data-label="Fehler/Kritisch" class="num">${num(c.critical, `#/kunden/${c.id}/alarme`, "fail")}</td>
-          <td data-label="Updates ausstehend" class="num">${num(c.updates_pending, `#/kunden/${c.id}/rmm?abschnitt=updates`, "")}</td>
-          ${sw ? `<td data-label="Software-Updates" class="num">${swCell(c)}</td>` : ""}
-          ${bk ? `<td data-label="Datensicherung" class="num">${bkCell(c)}</td>` : ""}
-          ${avs ? `<td data-label="Virenschutz" class="num">${avCell(c)}</td>` : ""}
-          <td data-label="Ohne Gerät" class="num">${num(c.unlinked, `#/kunden/${c.id}/geraete?filter=agent`, "warn")}</td>
-        </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><p>Noch kein Kunde mit Agent.</p></div>`}
-    </section>
-    <div class="rmm-grid">
-      <div id="rmm-compliance"></div>
-    </div>`;
-}
+// RMM › Dashboard (Überblick #/rmm, Kunden #/rmm/kunden) steht seit dem Ninja-Umbau Welle 2 in
+// rmm-dashboard-ui.js (Kopf und Reiter: rmm-fleet-ui.js). Die Kacheln des früheren Lagebilds sind Zeilen der
+// Karte „Gerätegesundheit" (public/rmm-health-map.js), die Tabelle „Nach Kunden" ist #/rmm/kunden.
+// Glocken-Links #/rmm?bedenkzeit=<id> landen weiter auf dem Überblick (Karte Bedenkzeit).
 
 // Checks (#/rmm/checks): rmm-checks-ui.js (Formular statt JSON, Tiefe-Runde R5).
 

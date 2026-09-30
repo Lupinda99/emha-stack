@@ -952,6 +952,18 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
 &lt;ul class="health-legend"&gt;&lt;li class="st-ok"&gt;✓ Gesund &lt;b&gt;12&lt;/b&gt; (46 %)&lt;/li&gt;…&lt;/ul&gt;</code></pre>
     </div>
 
+    <h3>Kundenliste mit Zahlen-Links, Werte über die volle Breite</h3>
+    <p>Eine Listenzeile, deren Zahlen selbst Links sind: <code>.stripe-row</code> als <code>&lt;div&gt;</code>, der Name ist der
+       <code>.row-link</code> und spannt die Zeilenfläche auf, die Zahlen in <code>.stripe-row-counts</code> sind eigene Links
+       (kein <code>&lt;a&gt;</code> im <code>&lt;a&gt;</code>). <code>.kv-list.is-spread</code> setzt die Beschriftung links über die volle
+       Breite und die Zahl rechts.</p>
+    <div class="demo block">
+      <ul class="stripe-list">
+        <li><div class="stripe-row st-crit"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><a class="row-link stripe-row-name" href="#arbeitsflaeche">Musterbau GmbH</a><span class="stripe-row-sub">26 Geräte · 15 mit Agent · 10 online</span></span><span class="stripe-row-counts"><a class="status-fail" href="#arbeitsflaeche"><span aria-hidden="true">✕</span> 2<span class="sr-only"> kritische Geräte</span></a><a class="status-warn" href="#arbeitsflaeche"><span aria-hidden="true">!</span> 4<span class="sr-only"> Geräte mit Warnung</span></a></span></div></li>
+      </ul>
+      <dl class="kv-list is-spread"><dt>Windows-Updates installiert</dt><dd class="num"><a href="#arbeitsflaeche">14</a></dd><dt>Skripte und Jobs</dt><dd class="num"><a href="#arbeitsflaeche">9</a></dd></dl>
+    </div>
+
     <h3>Dichte Tabelle, Hinweisleisten, Sammelleiste</h3>
     <p><code>.data-table.is-dense</code>: Zeilen rund 30&nbsp;px, Schrift 13–14&nbsp;px, Kopf bleibt in einem
        Scrollbereich stehen. Die erste Zelle (<code>td.st-cell</code>) ist der Zustandsstreifen und nimmt

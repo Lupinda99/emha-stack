@@ -1,16 +1,22 @@
 // Routentabelle der Navigation (Runde 2026-09-28): Kundenreiter + Umleitung alter Adressen.
 // Rein, ohne DOM — getestet in doku/nav-map.test.js.
 (function (root) {
+  // Kundenreiter (Ninja-Umbau Welle 2, 2026-09-30): Überblick · Geräte · Patching · Software · Alarme ·
+  // Aktivitäten · IT-Doku · Tickets. Die Reiter mit RMM-Daten zeigen sich nur mit dem Recht ihrer API
+  // (Fix-Runde 1, I2: sonst gäbe es 403 statt eines Reiters). `count` nennt die Zahl am Reiter
+  // (/api/customers/:id/tab-counts). RMM-Einstellungen (`/rmm`) ist kein Reiter mehr, sondern ein Knopf im
+  // Kundenkopf — die Adresse bleibt; CUSTOMER_PAGES kennt sie für Pfad und Titel.
   const CUSTOMER_TABS = [
     { key: "ueberblick", label: "Überblick" },
-    { key: "geraete", label: "Geräte" },
+    { key: "geraete", label: "Geräte", count: "geraete" },
+    { key: "patching", label: "Patching", perm: "rmm.view" },
+    { key: "software", label: "Software", perm: "rmm.software.read" },
+    { key: "alarme", label: "Alarme", perm: "rmm.view", count: "alarme" },
+    { key: "aktivitaeten", label: "Aktivitäten", perm: "rmm.view" },
     { key: "it-doku", label: "IT-Doku" },
     { key: "tickets", label: "Tickets" },
-    // Fix-Runde 1 (I2): die Alarme-API (`GET /api/customers/:id/alerts`, rmm-routes.js) verlangt
-    // rmm.view — ohne das Recht gäbe es sonst 403 statt eines Reiters.
-    { key: "alarme", label: "Alarme", perm: "rmm.view" },
-    { key: "rmm", label: "RMM-Einstellungen", perm: "rmm.view" },
   ];
+  const CUSTOMER_PAGES = [...CUSTOMER_TABS, { key: "rmm", label: "RMM-Einstellungen", perm: "rmm.view" }];
   const IT_DOKU_SECTIONS = ["netzwerk", "standorte", "benutzer", "m365", "zugaenge", "lizenzen", "assets", "dokumente"];
   const customerTabHref = (id, tab, query) =>
     `#/kunden/${id}${tab === "ueberblick" ? "" : `/${tab}`}${query ? `?${query}` : ""}`;
@@ -31,7 +37,8 @@
   }
   function kundeGeraeteZiel(kunde, p) {
     const out = new URLSearchParams();
-    const f = kundeGeraeteFilter(p);
+    // Ein Filter der Gerätegesundheit (?filter=av-fehlt …) gilt beim Kunden ebenso; die Tabelle prüft ihn.
+    const f = /^[a-z-]{1,30}$/.test(p.get("filter") || "") ? p.get("filter") : kundeGeraeteFilter(p);
     if (f) out.set("filter", f);
     if (p.get("q")) out.set("q", p.get("q"));
     const qs = out.toString();
@@ -123,33 +130,37 @@
     [/^rmm\/verwaltung$/, (m, q) => withQuery("/rmm/konfiguration", q)],
     // D1: Lagebild mit Kunde = die Geräte dieses Kunden → Kunde › Geräte (kein zweiter
     // kundengefilterter Ort). `liste=inventar` aus Welle 2 ist gegenstandslos (eine Liste).
+    // Ninja-Umbau Welle 2: die Umschalter des Lagebilds haben eigene Adressen — ?ansicht=kunden →
+    // #/rmm/kunden, ?ansicht=geraete → #/rmm/geraete (übrige Filter bleiben). Der Überblick (#/rmm) und die
+    // Glocken-Links (?bedenkzeit=<id>) bleiben, wo sie sind.
     [/^rmm$/, (m, q) => {
       const p = new URLSearchParams(q || "");
       const kunde = kundeParam(p);
       if (kunde) return kundeGeraeteZiel(kunde, p);
-      if (!p.has("liste")) return null;
+      const ansicht = p.get("ansicht");
+      if (ansicht === "kunden" || ansicht === "geraete") {
+        p.delete("ansicht");
+        p.delete("liste");
+        return withQuery(ansicht === "kunden" ? "/rmm/kunden" : "/rmm/geraete", p.toString());
+      }
+      if (!p.has("liste") && !p.has("ansicht")) return null;
       p.delete("liste");
+      p.delete("ansicht");
       return withQuery("/rmm", p.toString());
     }],
-    // Geräte-Lagebild (#/rmm/geraete): Zustandsfilter heißt in der einen Liste genauso (zustand=),
-    // Vorgabe war „Mit Befund". Mit Kunde → Kunde › Geräte, ohne ausdrücklichen Zustand mit
-    // Filter „Alle" (Live-Check N2: „Probleme" versteckte Geräte, die der Nutzer dort erwartet).
+    // Alle Geräte (#/rmm/geraete) ist seit Welle 2 eine eigene Seite. Nur mit Kunde → Kunde › Geräte; ohne
+    // Kunde bleibt die Adresse (Filter zustand=, typ=, agent= … liest die Tabelle selbst).
     [/^rmm\/geraete$/, (m, q) => {
-      const p = new URLSearchParams(q || "");
-      const kunde = kundeParam(p);
-      if (kunde) return kundeGeraeteZiel(kunde, p);
-      if (!p.has("zustand")) p.set("zustand", "problems");
-      if (p.get("zustand") === "") p.delete("zustand");
-      return withQuery("/rmm", null, { ansicht: "geraete", ...Object.fromEntries(p) });
+      const kunde = kundeParam(new URLSearchParams(q || ""));
+      return kunde ? kundeGeraeteZiel(kunde, new URLSearchParams(q || "")) : null;
     }],
-    // „Alle Geräte" (device-file-ui.js) = die eine Geräteliste im Lagebild; alle Filter bleiben
-    // erhalten. Mit Kunde → Kunde › Geräte (Filter so nah wie möglich; die Adress-Suche `q` kennt
-    // die Kunden-Geräteliste nicht, Review Welle 2 M5).
+    // „Alle Geräte" (device-file-ui.js) = #/rmm/geraete; alle Filter bleiben erhalten. Mit Kunde → Kunde ›
+    // Geräte (Filter so nah wie möglich; die Adress-Suche `q` kennt die Kunden-Geräteliste nicht, Review Welle 2 M5).
     [/^geraete-alle$/, (m, q) => {
       const p = new URLSearchParams(q || "");
       const kunde = kundeParam(p);
       if (kunde) return kundeGeraeteZiel(kunde, p);
-      return withQuery("/rmm", null, { ansicht: "geraete", ...Object.fromEntries(p) });
+      return withQuery("/rmm/geraete", q);
     }],
     // D7: RMM › Alarme hat keine Kundenauswahl mehr — Alarme/Vorfälle eines Kunden = Kunde › Alarme.
     [/^rmm\/alarme$/, (m, q) => {
@@ -205,7 +216,7 @@
     const m = /^kunden\/(\d+)(?:\/|$)/.exec(raw);
     return m ? m[1] : null;
   }
-  const api = { CUSTOMER_TABS, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash };
+  const api = { CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuNav = api;
 })(typeof window !== "undefined" ? window : globalThis);

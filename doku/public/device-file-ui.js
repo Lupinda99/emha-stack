@@ -512,7 +512,7 @@ function moduleUrlDF(slug, path, params) {
 // --- Filter von RMM › Alle Geräte (kundenübergreifend, offener Punkt 7) ----------------------------
 //
 // Die Tabelle selbst ist seit dem Ninja-Umbau (2026-09-30) device-table-ui.js (Modus „global"); hier
-// bleiben die Filter aus der Adresse (#/rmm?ansicht=geraete&agent=offline&seite=2 …) und die
+// bleiben die Filter aus der Adresse (#/rmm/geraete?agent=online&seite=2 …) und die
 // API-Adresse, weil sie auch alte Links auflösen. Seitenweise vom Server (Tiefe-Runde 2026-09-26):
 // Suche und Filter gehen über den ganzen Bestand, die Kacheln der RMM-Übersicht zeigen direkt auf
 // eine gefilterte Liste.
@@ -526,14 +526,21 @@ function allDevicesFiltersFromQuery(query) {
   const stateParam = q.get("zustand") || (q.get("agent") === "offline" ? "offline" : q.get("probleme") === "1" ? "problems" : "");
   return {
     q: q.get("q") || "", type: q.get("typ") || "", location: q.get("standort") || "", customer: q.get("kunde") || "",
-    agent: q.get("agent") === "offline" ? "" : agentByHash[q.get("agent")] || "",
+    agent: q.get("agent") === "offline" ? "" : agentByHash[q.get("agent")] || (q.get("filter") === "agent" ? "any" : q.get("filter") === "ohne" ? "none" : ""),
     alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1",
     page: Math.min(999999, Math.max(1, Number.parseInt(q.get("seite"), 10) || 1)),
     // D1 (Abschluss-Fixrunde): Zustand aus dem Lagebild (lib/rmm-fleet.js), serverseitig gefiltert.
     state: ALL_DEVICES_STATES.some(([k]) => k === stateParam) ? stateParam : "",
     // Abschluss-Fixrunde 2: Vorgabe „Dringlichkeit" (dringendste zuerst), Alternative Name.
     sort: q.get("sortierung") === "name" ? "name" : "",
+    // Paket C (Ninja-Umbau Welle 2): ?filter=<Schlüssel der Gerätegesundheit> — Datensicherung, Virenschutz,
+    // Updates, Neustart … (public/rmm-health-map.js); serverseitig als ?flag=. Die Segmente der Kundentabelle
+    // „agent" und „ohne" gelten auch hier (mit/ohne Agent).
+    flag: filterFlag(q.get("filter")),
   };
+}
+function filterFlag(value) {
+  return window.dokuRmmHealth && window.dokuRmmHealth.isDeviceFilter(value) ? value : "";
 }
 const ALL_DEVICES_STATES = [["", "Alle"], ["problems", "Mit Befund"], ["offline", "Offline"], ["critical", "Kritisch"], ["warning", "Warnung"], ["ok", "In Ordnung"]];
 
@@ -548,9 +555,10 @@ function allDevicesHash(f) {
   if (f.reboot) p.set("neustart", "1");
   if (f.state) p.set("zustand", f.state);
   if (f.sort) p.set("sortierung", f.sort);
+  if (f.flag) p.set("filter", f.flag);
   if (f.page > 1) p.set("seite", String(f.page));
   const qs = p.toString();
-  return `#/rmm?ansicht=geraete${qs ? `&${qs}` : ""}`;
+  return `#/rmm/geraete${qs ? `?${qs}` : ""}`;
 }
 
 function allDevicesApiUrl(f, activeOnly) {
@@ -559,5 +567,6 @@ function allDevicesApiUrl(f, activeOnly) {
   for (const k of ["alerts", "reboot"]) if (f[k]) p.set(k, "1");
   if (f.state) p.set("state", f.state);
   if (f.sort) p.set("sort", f.sort);
+  if (f.flag) p.set("flag", f.flag);
   return `/api/device-file-list-all?${p}`;
 }
