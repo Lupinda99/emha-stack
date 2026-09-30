@@ -849,6 +849,7 @@
       inboxData.unread = Number(r.unread) || 0;
       bell.unread = inboxData.unread;
       lastUnread = bell.unread;
+      try { sessionStorage.removeItem(CACHE_KEY); } catch (err) { /* ignorieren */ }
       renderButton();
       if (!silent && isOpen()) {
         render();

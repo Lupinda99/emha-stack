@@ -1033,7 +1033,7 @@ async function downloadFile(url) {
   try {
     res = await fetch(url, { credentials: "same-origin" });
   } catch {
-    await stackDialog.error("Der Download ist fehlgeschlagen: keine Verbindung zum Server.");
+    await stackDialog.error("Der Download ist fehlgeschlagen: keine Verbindung zum Server. Ist die Anmeldung abgelaufen, bitte die Seite neu laden und erneut anmelden.");
     return false;
   }
   if (!res.ok) {
