@@ -4583,6 +4583,8 @@ rmmHold.configure({
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
 });
 require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+// Reiter Patching · Software · Aktivitäten und Karte „Ausgeführte Aktionen“ (lesend, Paket D).
+require("./rmm-overview-routes").register(app, { pool, requirePermission });
 require("./flag-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemoteForLock });
 const incidentRoutes = require("./incident-routes").register(app, {
   pool, requirePermission, hasPermission, logAudit, currentUser,
