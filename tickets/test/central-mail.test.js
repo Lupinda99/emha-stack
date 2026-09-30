@@ -259,9 +259,12 @@ test("Automatisierung ohne eigene Notiz (nur Tag setzen): tickets.automation_mat
 test("Anlage ohne Zuständigen: tickets.new_unassigned an tool-tickets; mit fremdem Zuständigen: assigned", async () => {
   calls.length = 0;
   const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Neu und offen" } })).data.id;
+  await app.settleFollowUps();
   const n = notifies().find((x) => x.event === "tickets.new_unassigned");
   assert.ok(n);
-  assert.deepEqual(n.recipients, { groups: ["tool-tickets"] });
+  // Nicht mehr NUR tool-tickets (live ohne Mitglieder): Nutzer mit Pool-Recht plus admins und tool-tickets.
+  assert.deepEqual(n.recipients.groups, ["admins", "tool-tickets"]);
+  // Die Attrappe von settings kennt keine Rechte: gesperrt = keine Nutzer geraten, die Gruppen tragen es (Rückfall).
   assert.equal(n.actor, "a.schmidt");
   assert.equal(n.dedupeKey, `tickets.new_unassigned:${id}`);
 
@@ -341,7 +344,7 @@ test("Mit Umgebungs-SMTP: Mails auf dem alten Weg, an settings nur der Posteinga
     calls.length = 0;
     const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Umgebung" } })).data.id;
     await call("PATCH", `/api/tickets/${id}`, { body: { assignee: "b.keller" } });
-    await N.settle();
+    await app.settleFollowUps();
     const sent = notifies();
     assert.ok(sent.some((x) => x.event === "tickets.assigned"), JSON.stringify(sent.map((x) => x.event)));
     for (const x of sent) assert.deepEqual(x.channels, ["inapp"], x.event);
@@ -542,5 +545,5 @@ test("SLA gerissen ohne Zuständigen: an admins UND tool-tickets", async () => {
   await app.settleFollowUps();
   const breach = notifies().filter((x) => x.event === "tickets.sla_breached" && x.dedupeKey.startsWith(`tickets.sla_breached:${id}:reaktion:`));
   assert.equal(breach.length, 1);
-  assert.deepEqual(breach[0].recipients, { groups: ["admins", "tool-tickets"] });
+  assert.deepEqual(breach[0].recipients.groups, ["admins", "tool-tickets"]);
 });

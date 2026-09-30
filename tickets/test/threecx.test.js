@@ -329,6 +329,7 @@ test("Journal: ohne startedAt 400 (sonst greift die Dublettenprüfung nie)", asy
 test("Journal: unbekannte Anrufer: gleiche Nummer hängt ans offene Telefon-Ticket, verpasste nur ins Protokoll, Benachrichtigung ohne Mail an den Anrufer", async () => {
   await setMode({ journalUnknown: "ticket", journalMode: "append", journalMissed: true });
   const events = [];
+  const wait = () => new Promise((r) => setTimeout(r, 60));
   const N = require("../lib/notify");
   const orig = N.sendEvent;
   N.sendEvent = (e) => { events.push(e); return orig ? orig(e) : undefined; };
@@ -341,12 +342,13 @@ test("Journal: unbekannte Anrufer: gleiche Nummer hängt ans offene Telefon-Tick
     assert.ok(db.prepare("SELECT 1 FROM phone_calls WHERE started_at = 1700002000000").get(), "steht im Anrufprotokoll");
     assert.equal(events.length, 0);
     // erster angenommener Anruf: neues Ticket + interne Benachrichtigung
-    const a = await journal({ number: "+49 999 6660001", startedAt: 1_700_002_100_000 });
+    const a = await journal({ number: "+49 999 6660001", startedAt: 1_700_002_100_000, agentEmail: "" });
     assert.equal(a.data.action, "neues-ticket");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n, before + 1);
+    await wait();
     assert.equal(events.length, 1);
     assert.equal(events[0].ticket.id, a.data.ticketId);
-    assert.ok(!events[0].recipients.users || events[0].recipients.users.every((u) => u === "a.schmidt"), "nur interne Empfänger");
+    assert.ok(events[0].recipients.groups.includes("tool-tickets") && events[0].recipients.groups.includes("admins"), "interne Empfänger");
     assert.ok(!JSON.stringify(events[0]).includes("6660001@"), "keine Adresse des Anrufers");
     // zweiter Anruf (auch verpasst nach Ticket): an dasselbe Ticket, kein neues, keine neue Benachrichtigung
     const b = await journal({ number: "0049 999 6660001", startedAt: 1_700_002_200_000 });

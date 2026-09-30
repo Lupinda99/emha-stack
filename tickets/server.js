@@ -40,6 +40,7 @@ const A = require("./lib/attachments");
 const { lookupCustomerByEmail, GENERIC_DOMAINS } = require("./lib/customer-lookup");
 const inbound = require("./lib/mail-inbound");
 const MB = require("./lib/mailboxes");
+const { staffRecipients } = require("./lib/staff-recipients");
 const THREECX = require("./lib/threecx-routes");
 const PHONE = require("./lib/phone");
 const mailboxPoll = require("./lib/mailbox-poll");
@@ -1491,6 +1492,18 @@ function createApp(options = {}) {
   // Anlage-Regel), bekommt er `tickets.assigned` — außer er hat es selbst angelegt. Sonst geht
   // `tickets.new_unassigned` an die Gruppe tool-tickets. Nur über den zentralen Weg; die Glocke
   // bleibt wie sie ist (dort gibt es für die Anlage keinen Eintrag).
+  // Mail an "das Team": Mitglieder der Ticket-Gruppe, sonst alle mit dem Recht, Pool-Tickets zu sehen,
+  // dazu immer admins und tool-tickets (lib/staff-recipients.js). Liefert das Versprechen (für Tests).
+  const POOL_PERMS = ["tickets.offene-pool-sehen", "tickets.alle-sehen"];
+  function notifyStaff(base, opts) {
+    const p = staffRecipients(db, { ...opts, permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked })
+      .then((recipients) => N.sendEvent({ ...base, recipients }))
+      .catch((err) => console.error("tickets: Team-Benachrichtigung fehlgeschlagen:", err.message))
+      .finally(() => staffPending.delete(p));
+    staffPending.add(p);
+    return p;
+  }
+  const staffPending = new Set(); // app.settleFollowUps() wartet darauf (Tests, geordnetes Beenden)
   function announceNewTicket(ticketId, actor) {
     try {
       const ticket = q.ticket.get(ticketId);
@@ -1508,12 +1521,11 @@ function createApp(options = {}) {
         // Gruppen haben keine eigene Empfängerliste — die Mail geht wie bisher an tool-tickets,
         // sagt aber, in welcher Warteschlange das Ticket liegt.
         const team = ticket.team_id ? teamName(ticket.team_id) : null;
-        N.sendEvent({
+        notifyStaff({
           event: N.EVENTS.newUnassigned, ticket, url, actor,
           text: team ? `Neues Ticket für die Gruppe „${team}“ (noch ohne Bearbeiter)` : "Neues Ticket ohne Zuständigen",
-          recipients: { groups: ["tool-tickets"] },
           dedupeKey: `${N.EVENTS.newUnassigned}:${ticket.id}`,
-        });
+        }, { teamId: ticket.team_id, anyPerms: POOL_PERMS });
       }
     } catch (err) {
       console.error("tickets: Mail-Ereignis zur Anlage fehlgeschlagen:", err.message);
@@ -2152,12 +2164,13 @@ function createApp(options = {}) {
         // unten mit ihrem eigenen Ereignis — sonst gingen zwei Mails zum selben Befund raus.
         if (remaining > 0) {
           const minutes = Math.max(1, Math.round(remaining / 60000));
-          N.sendEvent({
+          const atRisk = {
             event: N.EVENTS.slaAtRisk, ticket: row, url: ticketUrl(row),
             text: `${frist === "reaktion" ? "SLA-Reaktionsfrist" : "SLA-Lösungsfrist"} wird knapp (noch ${fmtRest(minutes)})`,
-            recipients: row.assignee ? { users: [row.assignee] } : { groups: ["tool-tickets"] },
             dedupeKey: `${N.EVENTS.slaAtRisk}:${row.id}:${frist}:${dueAt}`,
-          });
+          };
+          if (row.assignee) N.sendEvent({ ...atRisk, recipients: { users: [row.assignee] } });
+          else notifyStaff(atRisk, { teamId: row.team_id, anyPerms: POOL_PERMS });
         }
       }
     }
@@ -2192,14 +2205,15 @@ function createApp(options = {}) {
         addEvent(row.id, null, "sla_breached", { frist, seit: dueAt, dueAt }, now);
         if (!flagged.includes(row.id)) flagged.push(row.id);
         if (now - dueAt > SLA_BREACH_MAIL_WINDOW_MS) continue;
-        N.sendEvent({
+        const breached = {
           event: N.EVENTS.slaBreached, ticket: row, url: ticketUrl(row),
           text: frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten",
-          // Ohne Zuständigen auch ans Ticket-Team: in „admins" steht nur das interne Notfallkonto, das
-          // settings beim Auflösen weglässt — sonst erreicht die Meldung niemanden.
-          recipients: row.assignee ? { users: [row.assignee], groups: ["admins"] } : { groups: ["admins", "tool-tickets"] },
           dedupeKey: `${N.EVENTS.slaBreached}:${row.id}:${frist}:${dueAt}`,
-        });
+        };
+        // Ohne Zuständigen ans Ticket-Team bzw. alle mit Pool-Recht (in „admins" steht nur das interne
+        // Notfallkonto, das settings beim Auflösen weglässt).
+        if (row.assignee) N.sendEvent({ ...breached, recipients: { users: [row.assignee], groups: ["admins"] } });
+        else notifyStaff(breached, { teamId: row.team_id, anyPerms: POOL_PERMS });
       }
     }
     return flagged;
@@ -2228,10 +2242,11 @@ function createApp(options = {}) {
       const hasActivity = report.tickets.new > 0 || report.tickets.closed > 0 || report.tickets.list.length > 0 || report.activities.totals.entries > 0;
       if (!hasActivity) continue;
       const buffer = await monthlyReportPdfBuffer(report);
+      const reportRecipients = await staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked });
       const r = await stackMail.notify({
         app: "tickets",
         event: "tickets.report_monthly",
-        recipients: { groups: ["tool-tickets"] },
+        recipients: reportRecipients,
         subject: `Monatsbericht ${report.customer.name} — ${report.monthLabel}`,
         text: `Monatsbericht für ${report.customer.name} (${report.monthLabel}): ${report.tickets.new} neue, ${report.tickets.closed} gelöste Tickets. Anhang: PDF.`,
         dedupeKey: `tickets.report_monthly:${month}:${c.id}`,
@@ -3615,7 +3630,7 @@ function createApp(options = {}) {
       .finally(() => followUps.delete(p));
     followUps.add(p);
   }
-  app.settleFollowUps = () => Promise.all([...followUps]).then(() => N.settle());
+  app.settleFollowUps = () => Promise.all([...followUps, ...staffPending]).then(() => N.settle());
 
   app.patch("/api/tickets/:id", async (req, res) => {
     const row = q.ticket.get(req.params.id);
