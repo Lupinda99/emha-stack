@@ -381,4 +381,32 @@ if (!enabled) {
     await q(`DELETE FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1`, [kunde]);
     await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [check]);
   });
+
+  test("Wettlauf Takt und Ergebnis: das Ergebnis wartet auf die Takt-Sperre, je Job genau ein Alarm; der Index verbietet Doppelte", async () => {
+    const k = await customer("Wettlauf Backup");
+    const a = await agent(k);
+    const holder = await db.pool.connect();
+    try {
+      await holder.query("SELECT pg_advisory_lock($1)", [engine.LOCK]); // hält die Sperre wie der Takt
+      let done = false;
+      const pending = report(a, output(new Date())).then((r) => { done = true; return r; });
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(done, false, "die Auswertung wartet auf die Sperre des Takts");
+      assert.equal((await alertsOf(a)).length, 0);
+      assert.ok((await engine.evaluateAgent(holder, a, { events: [] })).opened >= 1);
+      await holder.query("SELECT pg_advisory_unlock($1)", [engine.LOCK]);
+      assert.equal((await pending).ok, true);
+    } finally {
+      holder.release();
+    }
+    const open = (await alertsOf(a)).filter((x) => ["open", "acknowledged", "suppressed"].includes(x.status));
+    const perJob = new Map();
+    for (const al of open) perJob.set(al.ticket_external_id, (perJob.get(al.ticket_external_id) || 0) + 1);
+    assert.ok(open.length >= 1);
+    assert.ok([...perJob.values()].every((n) => n === 1), "kein Job mit zwei offenen Alarmen");
+    await assert.rejects(
+      q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, detail, severity, kind, ticket_external_id)
+         VALUES ($1, $2, 'x', 'x', '', 'error', 'backup', $3)`, [k, a.general_device_id, open[0].ticket_external_id]),
+      (err) => err.code === "23505", "zweiter offener Alarm mit derselben Ticket-ID scheitert am Index (Migration 055)");
+  });
 }

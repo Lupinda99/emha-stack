@@ -112,4 +112,23 @@ function migrate44(db) {
   ).run();
 }
 
-module.exports = { migrate44 };
+// Migration 45: Verlauf der Webhook-Verwaltung. Überlebt das Löschen des Webhooks (kein
+// Fremdschlüssel), damit nachvollziehbar bleibt, wer einen fremden Webhook abgeschaltet oder
+// entfernt hat.
+function migrate45(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS webhook_admin_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      webhook_id INTEGER NOT NULL,
+      webhook_name TEXT NOT NULL,
+      action TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      actor_name TEXT,
+      owner TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_webhook_admin_log_created ON webhook_admin_log(created_at);
+  `);
+}
+
+module.exports = { migrate44, migrate45 };

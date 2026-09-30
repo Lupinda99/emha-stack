@@ -737,8 +737,11 @@ Abgerechnet wird unverändert an Ticket und Vertrag; das Projekt ist Zuordnung u
   Werkstatt haben beide über den Standard. **Beträge nur mit `preise.sehen`**: `budgetCents` und
   `usedCents` stehen in `PRICE_KEYS` (fallen aus jeder JSON-Antwort), ein Betragsbudget im Body ohne
   das Recht lehnt der Server mit 403 ab (Validierung `validateProject({ canPrice })`), Stunden sind
-  kein Preis. Der Fortschritt heißt deshalb `progress.euro` (nicht `amount`, das wäre ein Preis-Schlüssel):
-  ohne Preisrecht bleibt dort nur `percent`.
+  kein Preis. Ohne Preisrecht liefert `progress({ withPrices: false })` `euro: null` und rechnet Prozent
+  und Stufe nur aus den Stunden (sonst verriete das Betragsprozent das Verhältnis in €); nur ein
+  Betragsbudget → `state: none`, `amountHidden: true`. Kundenakte (`/api/internal/customers/:id/summary`):
+  Projektzeilen nur mit `projekte.sehen` des Console-Aufrufers, Betragsprozent nur zusätzlich mit
+  `preise.sehen` (Nachprüfung Welle 4).
 - **Budgetrechnung** (`progress()`, rein, getestet): Prozent = abgerundet (`floor(verbraucht * 100 /
   Budget)`), damit „80 %“ wirklich ≥ 80,0 heißt. Stufe `ok` < 80, `warn` ab 80, `over` ab 100, `none`
   ohne Budget; Wort und Zeichen immer dabei („✓ im Rahmen“, „! Warnung: über 80 % verbraucht“, „✕
@@ -802,9 +805,15 @@ Portal `portal/public/angebote.{html,js}`. Handbuch: Kapitel „Angebote und Bes
   `quote_lines` (Beschaffungsstand je angenommener Position, Verweis auf das Material),
   `quote_counters` (Nummernkreis je Jahr). Trigger: eine festgeschriebene Version (`locked_at` gesetzt)
   lässt sich weder ändern noch löschen; die Angebotsnummer ist unveränderlich.
-- **Nummernkreis** `AN-JJJJ-####`: Zähler je Jahr in derselben `BEGIN IMMEDIATE`-Transaktion wie das
-  Angebot — lückenlos auch bei parallelen Prozessen (Test mit vier Prozessen), ein Fehlschlag
-  verbraucht nichts, Angebote werden nie gelöscht (nur storniert). Entwürfe eines endgültig
+- **Nummernkreis** `AN-JJJJ-####`: vergeben erst beim **ersten Versand** (`lockAndMarkSent`, Zähler je
+  Jahr in derselben `BEGIN IMMEDIATE`-Transaktion wie das Festschreiben) — lückenlos auch bei
+  parallelen Prozessen (Test mit vier Prozessen), ein gescheiterter Versand verbraucht nichts,
+  verworfene/stornierte Entwürfe reißen keine Lücke. Bis dahin trägt `quotes.number` den internen
+  Platzhalter `ENTWURF-<uuid>` (API: `number: null`, `label: "Entwurf"`; Suche ignoriert ihn);
+  Migration 45 lässt ihn per Trigger genau einmal durch eine echte Nummer ersetzen. Mail-Vorschau
+  eines Entwurfs: Platzhalter `[Angebotsnummer]` in Betreff/Text/Dateiname, `send` ersetzt ihn.
+  Anlegen/Ansehen mit `ticketId`: nur bei Sichtrecht auf das Ticket (`PERMISSIONS.ticketVisible`,
+  sonst 404 bzw. `ticket: null`). Angebote werden nie gelöscht (nur storniert). Entwürfe eines endgültig
   gelöschten Kunden gehen mit (`purgeDraftsOf`), versendete bleiben; beim Zusammenführen ziehen alle mit.
 - **Geld**: Cent (ganze Zahlen), Menge in Tausendsteln, Rabatt/Steuersatz in Basispunkten;
   Zeilenbetrag und Rabatt kaufmännisch gerundet (BigInt, keine Fließkomma-Fehler), Steuer je Steuersatz
@@ -1519,7 +1528,12 @@ Schalter), `alert.created` (neue Zeile in `ticket_alerts`). Ein Takt alle 5 s (`
 `ticket_events`/`ticket_comments`/`ticket_alerts` ab `webhook_cursor` — erfasst damit jeden
 Änderungsweg (Oberfläche, API, Mail, Portal, Regeln, 3CX). Nur Tickets, die der **Besitzer** des
 Webhooks sehen darf; settings nicht erreichbar → Takt wartet, ohne den Stand zu verschieben;
-Besitzer deaktiviert → Webhook aus. Inhalt `{ id, event, createdAt, data: { ticket, … } }`,
+Besitzer deaktiviert → Webhook aus. **Nur der Besitzer** ändert (`PUT`) und erneuert das Geheimnis
+(`/rotate`), sonst 403; andere Verwalter nur `POST /api/settings/webhooks/:id/deactivate` und
+`DELETE` — beides mit Eintrag in `webhook_admin_log` (Migration 45, überlebt das Löschen; in der
+Antwort als `webhookLog`) und Glocke an den Besitzer. Wieder einschalten nur per `PUT` des Besitzers.
+Liste/Zustell-Log: `url` nur für den Besitzer, sonst `null` plus `urlMasked` (Host, Pfad `…`).
+API-Schlüssel haben kein `PUT` (fremde nur widerrufbar, `revoked_by`). Inhalt `{ id, event, createdAt, data: { ticket, … } }`,
 Kopfzeilen `X-Webhook-Id`, `X-Webhook-Event`, `X-Webhook-Timestamp`,
 `X-Webhook-Signature: sha256=HMAC(Geheimnis, "<ts>.<Rumpf>")`. Geheimnis `whsec_…` einmal
 angezeigt, verschlüsselt gespeichert (AES-256-GCM, Schlüssel nur aus `TICKETS_WEBHOOK_KEY` in der

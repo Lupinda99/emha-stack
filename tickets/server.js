@@ -374,7 +374,10 @@ function createApp(options = {}) {
     const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).end();
     const visible = await consoleVisibility(req);
-    let items = CONSOLE.summaryItems(db, { customer: row, baseUrl: PUBLIC_BASE_URL });
+    // Projektzeilen nur mit „projekte.sehen" (wie die Angebote unten); Betragsprozent nur zusätzlich mit „preise.sehen".
+    const canProjects = await consoleHasPerm(req, "projekte.sehen");
+    const projects = canProjects ? { withPrices: await consoleHasPerm(req, "preise.sehen") } : null;
+    let items = CONSOLE.summaryItems(db, { customer: row, baseUrl: PUBLIC_BASE_URL, projects });
     if (visible) items = items.filter((it) => { const m = /#\/tickets\/(\d+)/.exec(String(it.url || "")); return !m || visible(m[1]); });
     // Kundenakte (Welle 3): aktuelle Gerätezählung und voraussichtlicher Monatsbetrag je Vertrag mit
     // Pauschalen je Gerät/Benutzer — direkt hinter den Verträgen (Acht-Elemente-Kappung). Den Betrag
@@ -6025,12 +6028,13 @@ function createApp(options = {}) {
     transport: options.webhookTransport, resolveTarget: options.webhookResolve,
     // Glocke + Mail an den Besitzer, wenn sich ein Webhook nach Dauerfehlern abschaltet
     // (settings-Ereignis tickets.webhook_disabled).
-    notifyOwner: ({ username, webhook, text }) => {
+    // Auch, wenn ein anderer Verwalter den Webhook deaktiviert oder löscht (`detail` sagt dann, was tun).
+    notifyOwner: ({ username, webhook, text, detail }) => {
       if (!N.inboxReachable() || !username) return;
       const url = `${PUBLIC_BASE_URL}/#/api`;
       stackMail.notify({
         app: "tickets", event: N.EVENTS.webhookDisabled, recipients: { users: [username] }, subject: text,
-        text: `${text}\n\nNach der Reparatur unter Einstellungen → API & Webhooks wieder einschalten:\n${url}`, url,
+        text: `${text}\n\n${detail || "Nach der Reparatur unter Einstellungen → API & Webhooks wieder einschalten:"}\n${url}`, url,
         dedupeKey: `webhook-off:${webhook.id}:${Date.now()}`,
       }).catch((err) => console.error("tickets: Glockenmeldung zum Webhook fehlgeschlagen:", err.message));
     },

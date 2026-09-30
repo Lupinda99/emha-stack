@@ -296,7 +296,8 @@ function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
 const SUMMARY_TICKET_LIMIT = 3;
 const SUMMARY_ACTIVITY_LIMIT = 5;
 
-function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIso(), ticketLimit = SUMMARY_TICKET_LIMIT } = {}) {
+// projects: null = Aufrufer ohne „projekte.sehen" (keine Projektzeilen), sonst { withPrices }.
+function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIso(), ticketLimit = SUMMARY_TICKET_LIMIT, projects = null } = {}) {
   const centralId = customer.central_id || null;
   const listUrl = absUrl(baseUrl, "/#/tickets", centralId);
   const contractsUrl = absUrl(baseUrl, "/#/contracts", centralId);
@@ -309,7 +310,7 @@ function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIs
   items.push({ kind: "count", label: "Tickets gesamt", value: totalTickets, url: listUrl });
   items.push({ kind: "count", label: "Aktive Verträge", value: contracts.length, url: contractsUrl });
   // Projekte light (Welle 4): laufende Projekte und die zwei mit dem höchsten Budgetverbrauch.
-  items.push(...PROJECTS.summaryItems(db, customer, { url: absUrl(baseUrl, "/#/projekte", centralId) }));
+  if (projects) items.push(...PROJECTS.summaryItems(db, customer, { url: absUrl(baseUrl, "/#/projekte", centralId), withPrices: projects.withPrices === true }));
 
   const open = db
     .prepare(

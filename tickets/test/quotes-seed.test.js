@@ -27,12 +27,16 @@ test("Trockenlauf zählt drei Angebote und schreibt keins", () => {
 test("Seed legt drei Musterbau-Angebote an: Entwurf, versendet, angenommen; zweiter Lauf nichts doppelt", () => {
   const db = getDb();
   assert.equal(run().quotesCreated, 3);
-  const quotes = quotesOf(db);
-  assert.deepEqual(quotes.map((q) => q.status), ["entwurf", "versendet", "angenommen"]);
+  const byStatus = new Map(quotesOf(db).map((q) => [q.status, q]));
+  const quotes = ["entwurf", "versendet", "angenommen"].map((s) => byStatus.get(s));
+  assert.ok(quotes.every(Boolean), "je ein Entwurf, ein versendetes und ein angenommenes Angebot");
   const musterbau = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get().id;
   assert.ok(quotes.every((q) => q.customer_ref === musterbau && q.demo === 1));
-  assert.match(quotes[0].number, /^AN-\d{4}-\d{4}$/);
-  assert.equal(new Set(quotes.map((q) => q.number)).size, 3);
+  assert.equal(Q.hasNumber(quotes[0]), false, "der Entwurf hat noch keine Nummer");
+  assert.match(quotes[1].number, /^AN-\d{4}-\d{4}$/);
+  assert.match(quotes[2].number, /^AN-\d{4}-\d{4}$/);
+  const seq = (n) => Number(n.split("-")[2]);
+  assert.equal(seq(quotes[1].number), seq(quotes[2].number) + 1, "lückenlos, in Versandreihenfolge (das ältere zuerst)");
 
   const sent = Q.getVersion(db, quotes[1].id, 1);
   assert.ok(sent.locked_at, "versendetes Angebot ist festgeschrieben");

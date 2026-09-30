@@ -131,6 +131,15 @@ Seite einen Hinweis und bietet „Webhook anlegen“ nicht an.
 3. **Test senden** (im Zeilenmenü) schickt ein Ereignis `ping`; das Ergebnis steht sofort da und
    im **Zustell-Log**.
 
+**Wem gehört ein Webhook?** Der Person, die ihn angelegt hat — er liefert mit ihren Rechten. Deshalb
+kann nur sie ihn **bearbeiten** (Ziel-URL, Ereignisse, interne Notizen, wieder einschalten) und das
+**Geheimnis erneuern**. Andere mit dem Recht „Einstellungen verwalten“ sehen fremde Webhooks mit
+Host und maskiertem Pfad (`https://hooks.example.com/…`) und können sie nur **deaktivieren** oder
+**löschen** — jeweils mit Rückfrage. Der Besitzer bekommt dann eine Meldung in der Glocke, und die
+Aktion steht im **Verlauf** unter der Webhook-Liste. Die volle Ziel-URL deckt nur der Besitzer mit
+dem Auge auf. Fremde **API-Schlüssel** lassen sich ebenso nicht ändern, nur widerrufen (Schlüssel
+kann man grundsätzlich nicht bearbeiten).
+
 Ereignisse: `ticket.created`, `ticket.updated`, `ticket.status_changed`, `ticket.commented`,
 `alert.created`. Gesendet werden nur Tickets, die **du** sehen darfst; interne Notizen nur, wenn
 der Schalter „Interne Notizen mitsenden“ an ist. Jede Zustellung ist ein POST mit JSON:

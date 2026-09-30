@@ -239,7 +239,7 @@ test("Autosave-Feld: die Auswahl „Projekt“ speichert sofort wie Zuständig (
   assert.match(app, /getElementById\("td-project"\)\?\.addEventListener\("change"[\s\S]{0,200}patch\(\{ projectId:/);
   assert.match(app, /e\.kind === "project"/);
   const idx = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
-  assert.match(idx, /projects\.js\?v=20260930-w4a/);
+  assert.match(idx, /projects\.js\?v=20260930-w4r/);
   const proj = fs.readFileSync(path.join(__dirname, "..", "public", "projects.js"), "utf8");
   assert.match(proj, /wireAutosaveDialog\(overlay, "#project-form"/);
   assert.doesNotMatch(proj, /(^|[^.\w])(alert|confirm|prompt)\(|onclick=/m);
@@ -322,8 +322,11 @@ test("Rechte: ohne „Projekte sehen“ gesperrt, Nur-Lesen darf nichts ändern,
   const seen = (await call("GET", `/api/projects/${projectId}`, { headers: viewer })).data;
   assert.equal(seen.budgetCents, undefined, "ohne Preisrecht kein Betragsbudget");
   assert.equal(seen.usedCents, undefined);
-  assert.equal(seen.progress.euro.budgetCents, undefined);
-  assert.equal(seen.progress.euro.percent, 100, "nur der Prozentwert bleibt");
+  assert.equal(seen.progress.euro, null, "ohne Preisrecht kein Betragsteil, auch kein Betragsprozent");
+  assert.equal(seen.progress.driver, "hours", "Prozent und Stufe nur aus den Stunden");
+  assert.equal(seen.progress.percent, seen.progress.hours.percent);
+  const listed = (await call("GET", "/api/projects", { headers: viewer })).data.projects;
+  assert.ok(listed.every((x) => x.progress.euro === null), "auch die Liste ohne Betragsprozent");
   assert.equal(seen.budgetMinutes, 600, "Stunden sind kein Preis");
   const priced = (await call("GET", `/api/projects/${projectId}`, { headers: pricer })).data;
   assert.equal(priced.budgetCents, 100000);
@@ -384,8 +387,33 @@ test("Kundenakte-Kachel: laufende Projekte gezählt, die stärksten mit Prozent,
   const none = PROJECTS.summaryItems(db, db.prepare("SELECT * FROM customers WHERE id = ?").get(otherCustomerId), { url: "x" });
   assert.deepEqual(none, []);
   const con = require("../lib/console");
-  const all = con.summaryItems(db, { customer, baseUrl: "https://tickets.example" });
+  const all = con.summaryItems(db, { customer, baseUrl: "https://tickets.example", projects: { withPrices: true } });
   assert.ok(all.slice(0, 5).some((i) => i.label === "Laufende Projekte"));
+  // Aufrufer ohne „projekte.sehen": keine Projektzeilen in der Kundenakte.
+  const blind = con.summaryItems(db, { customer, baseUrl: "https://tickets.example", projects: null });
+  assert.ok(!blind.some((i) => i.label === "Laufende Projekte" || String(i.label).startsWith("Projekt: ")), "ohne Projektrecht keine Projektzeilen");
+});
+
+test("Budget ohne Preisrecht: nur das Stunden-Prozent zählt, ein reines Betragsbudget bleibt verborgen", () => {
+  const both = PROJECTS.progress({ budgetMinutes: 600, budgetCents: 100000, usedMinutes: 120, usedCents: 90000, withPrices: false });
+  assert.equal(both.euro, null);
+  assert.equal(both.percent, 20, "20 % der Stunden, nicht 90 % des Betrags");
+  assert.equal(both.state, "ok");
+  assert.equal(both.driver, "hours");
+  const onlyAmount = PROJECTS.progress({ budgetCents: 50000, usedCents: 60000, usedMinutes: 30, withPrices: false });
+  assert.equal(onlyAmount.percent, null);
+  assert.equal(onlyAmount.state, "none");
+  assert.equal(onlyAmount.amountHidden, true);
+  assert.match(onlyAmount.word, /Preisrecht/);
+  const db = getDb();
+  const customer = db.prepare("SELECT * FROM customers WHERE id = ?").get(customerId);
+  const items = PROJECTS.summaryItems(db, customer, { url: "x", withPrices: false });
+  const line = items.find((i) => i.label === "Projekt: Serverumzug");
+  assert.ok(line);
+  const p = db.prepare("SELECT * FROM projects WHERE name = 'Serverumzug'").get();
+  const usage = PROJECTS.usageFor(db, [p.id]).get(p.id);
+  const hoursPct = PROJECTS.percentOf(usage.minutes, p.budget_minutes);
+  assert.match(String(line.value), new RegExp(`${hoursPct} % vom Budget`), "Kachel ohne Preisrecht rechnet nur mit Stunden");
 });
 
 // --- Abrechnung: nur Anzeige --------------------------------------------------------------------------

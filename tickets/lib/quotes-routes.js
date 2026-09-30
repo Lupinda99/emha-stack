@@ -15,10 +15,14 @@ const PDFDocument = require("pdfkit");
 const Q = require("./quotes");
 const quotePdf = require("./quote-pdf");
 const VIS = require("./visibility");
+const PERMISSIONS = require("./permissions");
 const mail = require("./mail");
 
 const MAIL_TEXT_MAX = 10000;
 const SUBJECT_MAX = 200;
+// Ein Entwurf hat noch keine Nummer (erst beim ersten Versand). In Vorschau-Betreff und -Text steht
+// dieser Platzhalter; der Versand ersetzt ihn durch die dann vergebene Nummer.
+const NUMBER_TOKEN = "[Angebotsnummer]";
 
 function pdfToBuffer(doc) {
   return new Promise((resolve, reject) => {
@@ -57,10 +61,10 @@ function createQuoteService(deps) {
     if (!vrow) return null;
     const locked = vrow.locked_at != null;
     const snap = locked ? Q.parseJsonObject(vrow.company_json) || {} : await company();
-    const out = { number: quote.number, customerName: customerName(quote.customer_ref), version: Q.versionOut(vrow) };
+    const out = { number: Q.numberLabel(quote), customerName: customerName(quote.customer_ref), version: Q.versionOut(vrow) };
     const cust = customerRow(quote.customer_ref);
     const logos = branding ? await branding.load(cust && cust.central_id).catch(() => null) : null;
-    const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: `Angebot ${quote.number}`, Author: snap.name || brandName } });
+    const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: `Angebot ${out.number}`, Author: snap.name || brandName } });
     const done = pdfToBuffer(doc);
     quotePdf.render(doc, out, { company: snap, brandName, branding: logos, drawLogos, draft: !locked });
     doc.end();
@@ -80,15 +84,15 @@ function createQuoteService(deps) {
   function noteOnTicket(quote, kind, text, actor) {
     if (!quote.ticket_id) return;
     const t = db.prepare("SELECT id FROM tickets WHERE id = ?").get(quote.ticket_id);
-    if (t) addEvent(t.id, actor || null, kind, { text, quote: quote.number }, now());
+    if (t) addEvent(t.id, actor || null, kind, { text, quote: Q.hasNumber(quote) ? quote.number : null, quoteId: quote.id }, now());
   }
 
-  function mailDraft(quote, vrow, { contactName = "", portalLink = null, sender = "" } = {}) {
+  function mailDraft(quote, vrow, { contactName = "", portalLink = null, sender = "", number = quote.number } = {}) {
     const v = Q.versionOut(vrow);
     const lines = [
       `Guten Tag${contactName ? ` ${contactName}` : ""},`,
       "",
-      `anbei senden wir Ihnen unser Angebot ${quote.number} „${v.subject}“ über ${Q.euro(v.totals.grossCents)} brutto (${Q.euro(v.totals.netCents)} netto).`,
+      `anbei senden wir Ihnen unser Angebot ${number} „${v.subject}“ über ${Q.euro(v.totals.grossCents)} brutto (${Q.euro(v.totals.netCents)} netto).`,
       v.validUntil ? `Es ist gültig bis ${Q.fmtDay(v.validUntil)}.` : "",
     ];
     if (portalLink) lines.push("", "Sie können das Angebot auch bequem im Kundenportal ansehen und dort annehmen oder ablehnen:", portalLink);
@@ -149,7 +153,8 @@ function registerQuoteRoutes(app, deps) {
     let ticket = null;
     if (body.ticketId != null && body.ticketId !== "") {
       ticket = db.prepare("SELECT * FROM tickets WHERE id = ?").get(Number(body.ticketId) || 0);
-      if (!ticket) return res.status(404).json({ error: "Ticket nicht gefunden" });
+      // Ohne Sichtrecht auf das Ticket wie „gibt es nicht" (sonst landen Titel und Melder-Mail im Angebot).
+      if (!ticket || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return res.status(404).json({ error: "Ticket nicht gefunden" });
     }
     const customerId = Number(body.customerId || (ticket && ticket.customer_id));
     const customer = Number.isInteger(customerId) ? svc.customerRow(customerId) : null;
@@ -175,8 +180,8 @@ function registerQuoteRoutes(app, deps) {
     }
     const id = Q.createQuote(db, { customerId: customer.id, ticketId: ticket ? ticket.id : null, header, items, actor: u.username, now: now() });
     const row = Q.getQuote(db, id);
-    if (ticket) addEvent(ticket.id, u.username, "quote_created", { text: `Angebot ${row.number} angelegt`, quote: row.number }, now());
-    res.status(201).json({ id, number: row.number });
+    if (ticket) addEvent(ticket.id, u.username, "quote_created", { text: "Angebotsentwurf angelegt (die Nummer folgt beim Versand)", quote: null, quoteId: id }, now());
+    res.status(201).json({ id, number: Q.hasNumber(row) ? row.number : null, label: Q.numberLabel(row) });
   });
 
   app.get("/api/quotes/:id", async (req, res) => {
@@ -189,9 +194,11 @@ function registerQuoteRoutes(app, deps) {
     const customer = svc.customerRow(quote.customer_ref);
     data.customer = { id: quote.customer_ref, name: customer ? customer.name : "" };
     data.contacts = contactsOf(quote.customer_ref);
+    // Verknüpfte Tickets nur zeigen, wenn der Aufrufer sie sehen darf (sonst kein Titel, kein Link).
     const ticketOf = (id) => {
-      const t = id ? db.prepare("SELECT id, number, title, status FROM tickets WHERE id = ?").get(id) : null;
-      return t ? { id: t.id, label: `T-${t.number}`, title: t.title, status: t.status } : null;
+      const t = id ? db.prepare("SELECT id, number, title, status, assignee, created_by FROM tickets WHERE id = ?").get(id) : null;
+      if (!t || !PERMISSIONS.ticketVisible(req, t, authUser(req).username)) return null;
+      return { id: t.id, label: `T-${t.number}`, title: t.title, status: t.status };
     };
     data.ticket = ticketOf(quote.ticket_id);
     data.orderTicket = ticketOf(quote.order_ticket_id);
@@ -245,7 +252,7 @@ function registerQuoteRoutes(app, deps) {
     const u = authUser(req);
     const r = Q.cancelQuote(db, quote.id, { reason: (req.body || {}).reason, actor: u.username, now: now() });
     if (r.error) return res.status(r.status || 400).json({ error: r.error });
-    svc.noteOnTicket(quote, "quote_cancelled", `Angebot ${quote.number} storniert`, u.username);
+    svc.noteOnTicket(quote, "quote_cancelled", Q.hasNumber(quote) ? `Angebot ${quote.number} storniert` : "Angebotsentwurf storniert", u.username);
     res.json(r);
   });
 
@@ -255,7 +262,7 @@ function registerQuoteRoutes(app, deps) {
     const version = req.query.version != null && req.query.version !== "" ? Number(req.query.version) : quote.current_version;
     if (!Number.isInteger(version) || !Q.getVersion(db, quote.id, version)) return res.status(404).json({ error: "Version nicht gefunden" });
     const buffer = await svc.renderPdf(quote, version);
-    sendAsAttachment(res, `${quote.number}-v${version}.pdf`, "application/pdf");
+    sendAsAttachment(res, `${Q.fileBase(quote)}-v${version}.pdf`, "application/pdf");
     res.send(buffer);
   });
 
@@ -276,14 +283,18 @@ function registerQuoteRoutes(app, deps) {
       if (full && full.portalAccess && full.portalAccess !== "none") portalLink = `${portalUrl}/angebote.html?ref=${quote.portal_ref}`;
     }
     const u = authUser(req);
+    const numberPending = !Q.hasNumber(quote);
+    const number = numberPending ? NUMBER_TOKEN : quote.number;
     res.json({
       resend: quote.status === "versendet",
       version: versionNo,
       to: vrow.contact_email || "",
-      subject: `Angebot ${quote.number}: ${vrow.subject}`.slice(0, SUBJECT_MAX),
-      text: svc.mailDraft(quote, vrow, { contactName: vrow.contact_name || "", portalLink, sender: co.senderName || u.name || co.name || "" }),
+      subject: `Angebot ${number}: ${vrow.subject}`.slice(0, SUBJECT_MAX),
+      text: svc.mailDraft(quote, vrow, { contactName: vrow.contact_name || "", portalLink, sender: co.senderName || u.name || co.name || "", number }),
       signature: co.signature || "",
-      pdfName: `${quote.number}-v${versionNo}.pdf`,
+      pdfName: `${number}-v${versionNo}.pdf`,
+      numberPending,
+      numberToken: NUMBER_TOKEN,
       problems,
       mailAvailable: mail.emailAvailable(),
       portalLink: !!portalLink,
@@ -303,10 +314,10 @@ function registerQuoteRoutes(app, deps) {
     const vrow = Q.getVersion(db, quote.id, versionNo);
     const to = Q.cleanText(body.to !== undefined ? body.to : vrow.contact_email, 254);
     if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || to.length > 254) return res.status(400).json({ error: "Für den Versand fehlt eine gültige E-Mail-Adresse des Ansprechpartners." });
-    const subject = Q.cleanText(body.subject !== undefined ? body.subject : `Angebot ${quote.number}: ${vrow.subject}`, SUBJECT_MAX);
-    if (!subject || subject.length > SUBJECT_MAX) return res.status(400).json({ error: `Betreff erforderlich (höchstens ${SUBJECT_MAX} Zeichen)` });
-    const text = Q.cleanText(body.text, MAIL_TEXT_MAX, { multiline: true });
-    if (!text || text.length > MAIL_TEXT_MAX) return res.status(400).json({ error: `Text erforderlich (höchstens ${MAIL_TEXT_MAX} Zeichen)` });
+    const rawSubject = Q.cleanText(body.subject !== undefined ? body.subject : `Angebot ${Q.hasNumber(quote) ? quote.number : NUMBER_TOKEN}: ${vrow.subject}`, SUBJECT_MAX);
+    if (!rawSubject || rawSubject.length > SUBJECT_MAX) return res.status(400).json({ error: `Betreff erforderlich (höchstens ${SUBJECT_MAX} Zeichen)` });
+    const rawText = Q.cleanText(body.text, MAIL_TEXT_MAX, { multiline: true });
+    if (!rawText || rawText.length > MAIL_TEXT_MAX) return res.status(400).json({ error: `Text erforderlich (höchstens ${MAIL_TEXT_MAX} Zeichen)` });
     const at = now();
     const co = await svc.company();
     if (!resend) {
@@ -316,6 +327,9 @@ function registerQuoteRoutes(app, deps) {
       db.prepare("UPDATE quotes SET sent_to = ?, updated_at = ? WHERE id = ?").run(to, at, quote.id);
     }
     const fresh = Q.getQuote(db, quote.id);
+    // Die Nummer steht erst jetzt fest: Platzhalter in Betreff und Text ersetzen (Nummer ist kürzer).
+    const subject = rawSubject.split(NUMBER_TOKEN).join(fresh.number);
+    const text = rawText.split(NUMBER_TOKEN).join(fresh.number);
     let pdf;
     try {
       pdf = await svc.renderPdf(fresh, versionNo);
@@ -323,13 +337,13 @@ function registerQuoteRoutes(app, deps) {
       Q.addQuoteEvent(db, quote.id, versionNo, "mail_fehler", u.username, { to, grund: `PDF: ${(err && err.message) || err}` }, now());
       return res.status(502).json({ error: "Das PDF konnte nicht erzeugt werden. Das Angebot ist festgeschrieben; bitte über „Erneut senden“ wiederholen." });
     }
-    const filename = `${quote.number}-v${versionNo}.pdf`;
+    const filename = `${fresh.number}-v${versionNo}.pdf`;
     const signature = resend ? ((Q.parseJsonObject(vrow.company_json) || co).signature || "") : (co.signature || "");
     const info = await mail.sendMail({
       to, subject, text: mail.withSignature(text, signature),
       attachments: [{ filename, content: pdf, contentType: "application/pdf" }],
       ...(co.email ? { replyTo: co.email } : {}),
-    }, `Angebot ${quote.number}`);
+    }, `Angebot ${fresh.number}`);
     if (!info) {
       Q.addQuoteEvent(db, quote.id, versionNo, "mail_fehler", u.username, { to, subject }, now());
       return res.status(502).json({ error: "Das Angebot ist festgeschrieben, die E-Mail konnte aber nicht zugestellt werden. Bitte über „Erneut senden“ wiederholen.", quote: { status: "versendet" } });
@@ -337,8 +351,8 @@ function registerQuoteRoutes(app, deps) {
     Q.addQuoteEvent(db, quote.id, versionNo, resend ? "erneut_versendet" : "versendet", u.username, {
       to, subject, text, messageId: info.messageId || null, pdf: { name: filename, bytes: pdf.length, sha256: crypto.createHash("sha256").update(pdf).digest("hex") },
     }, now());
-    svc.noteOnTicket(quote, "quote_sent", `Angebot ${quote.number} (Version ${versionNo}) ${resend ? "erneut " : ""}an ${to} versendet`, u.username);
-    res.json({ ok: true, status: "versendet", sentTo: to, messageId: info.messageId || null });
+    svc.noteOnTicket(fresh, "quote_sent", `Angebot ${fresh.number} (Version ${versionNo}) ${resend ? "erneut " : ""}an ${to} versendet`, u.username);
+    res.json({ ok: true, status: "versendet", number: fresh.number, sentTo: to, messageId: info.messageId || null });
   });
 
   // „Als angenommen/abgelehnt markieren" — Mitarbeiter trägt eine Antwort des Kunden nach.

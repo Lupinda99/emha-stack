@@ -2,7 +2,8 @@
 // Demo-Angebote für die Musterbau GmbH (seed-demo.js): ein Entwurf, ein versendetes und ein
 // angenommenes Angebot — damit Liste, Akte, Portal und Kundenakte-Kachel gefüllt aussehen.
 // Idempotent: erkannt über demo = 1 und den Betreff der ersten Version; ein zweiter Lauf legt nichts
-// doppelt an. Es geht nie eine Mail raus, die Zustände werden direkt gesetzt (Adressen example.invalid).
+// doppelt an. Der Entwurf hat (wie jeder Entwurf) noch keine Nummer; die beiden anderen bekommen
+// sie beim Festschreiben. Es geht nie eine Mail raus, die Zustände werden direkt gesetzt (Adressen example.invalid).
 const Q = require("./quotes");
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -52,7 +53,8 @@ function seedQuotes(db, { now = Date.now(), dryRun = false, customerName = "Must
     ? { contactCentralId: String(contact.id), contactName: contact.name || "", contactEmail: contact.email }
     : { contactCentralId: null, contactName: "Bauleitung Musterbau", contactEmail: "bauleitung@musterbau.example.invalid" };
 
-  for (const def of DEMO_QUOTES) {
+  // Älteste zuerst: die Nummer entsteht beim Versand, so bleibt die Reihe auch zeitlich geordnet.
+  for (const def of [...DEMO_QUOTES].sort((a, b) => b.daysAgo - a.daysAgo)) {
     const exists = db.prepare(
       `SELECT q.id FROM quotes q JOIN quote_versions v ON v.quote_id = q.id AND v.version = 1 WHERE q.demo = 1 AND q.customer_ref = ? AND v.subject = ?`
     ).get(customer.id, def.subject);

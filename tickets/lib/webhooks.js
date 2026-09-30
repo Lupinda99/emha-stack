@@ -21,6 +21,10 @@
 //     selben Backup wie die verschlüsselten Geheimnisse. Ohne Schlüssel lassen sich keine Webhooks
 //     anlegen und kein Geheimnis erneuern (klare Meldung); vorhandene werden nicht zugestellt.
 //   - Interne Kommentare nur, wenn der Webhook sie ausdrücklich mitschicken soll.
+//   - Ändern und Geheimnis erneuern NUR durch den Besitzer: ein Webhook liefert mit dessen Rechten,
+//     wer sonst Ziel-URL oder „interne Notizen" umstellen könnte, bekäme fremde Tickets. Andere
+//     Verwalter dürfen ihn nur deaktivieren oder löschen (Verlauf in webhook_admin_log, Glocke an
+//     den Besitzer). Die Ziel-URL sehen sie nur als Host mit maskiertem Pfad.
 "use strict";
 
 const crypto = require("crypto");
@@ -172,6 +176,18 @@ function httpsTransport({ url, ip, headers, body, timeoutMs }) {
   });
 }
 
+// Ziel-URL für Nicht-Besitzer: nur Schema und Host (mit Port), Pfad und Query maskiert.
+function maskUrl(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "";
+  }
+  const rest = `${u.pathname}${u.search}`;
+  return `${u.protocol}//${u.host}${rest && rest !== "/" ? "/…" : "/"}`;
+}
+
 function parseList(json) {
   try {
     const v = JSON.parse(json || "[]");
@@ -196,13 +212,17 @@ function createWebhooks(opts) {
   const dto = createDto(db, { baseUrl });
   let running = null;
 
-  function describe(row) {
+  // viewer: Benutzername des Aufrufers. Nur der Besitzer bekommt die volle Ziel-URL.
+  function describe(row, viewer) {
     const last = db.prepare("SELECT state, last_status, last_error, created_at, finished_at FROM webhook_deliveries WHERE webhook_id = ? AND test = 0 ORDER BY id DESC LIMIT 1").get(row.id);
     const counts = db.prepare("SELECT SUM(state = 'pending') AS pending, SUM(state = 'failed' AND created_at > ?) AS failed FROM webhook_deliveries WHERE webhook_id = ?").get(now() - 7 * 24 * 3600e3, row.id);
+    const isOwner = !!viewer && viewer === row.owner;
     return {
       id: row.id,
       name: row.name,
-      url: row.url,
+      url: isOwner ? row.url : null,
+      urlMasked: maskUrl(row.url),
+      isOwner,
       host: (() => { try { return hostOf(new URL(row.url)); } catch { return ""; } })(),
       events: parseList(row.events_json),
       includeInternal: !!row.include_internal,
@@ -225,9 +245,39 @@ function createWebhooks(opts) {
 
   const getRow = (id) => db.prepare("SELECT * FROM webhooks WHERE id = ?").get(id);
 
-  function list() {
-    return db.prepare("SELECT * FROM webhooks ORDER BY name COLLATE NOCASE, id").all().map(describe);
+  function list(viewer) {
+    return db.prepare("SELECT * FROM webhooks ORDER BY name COLLATE NOCASE, id").all().map((r) => describe(r, viewer));
   }
+
+  // --- Verlauf der Verwaltung (Deaktivieren/Löschen, auch durch andere als den Besitzer) ---
+  const ACTION_WORDS = { deaktiviert: "deaktiviert", geloescht: "gelöscht" };
+  function logAdmin(row, action, user) {
+    db.prepare("INSERT INTO webhook_admin_log (webhook_id, webhook_name, action, actor, actor_name, owner, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.name, action, user.username, user.name || null, row.owner, now());
+  }
+  function adminLog(limit = 20) {
+    return db.prepare("SELECT * FROM webhook_admin_log ORDER BY id DESC LIMIT ?").all(Math.min(Math.max(Number(limit) || 20, 1), 100)).map((e) => ({
+      id: e.id, webhookId: e.webhook_id, webhookName: e.webhook_name, action: e.action, actionWord: ACTION_WORDS[e.action] || e.action,
+      actor: e.actor, actorName: e.actor_name || e.actor, owner: e.owner, foreign: e.actor !== e.owner, at: e.created_at,
+    }));
+  }
+  // Glocke an den Besitzer, wenn jemand anderes seinen Webhook abschaltet oder löscht.
+  function tellOwner(row, user, what) {
+    if (!row.owner || row.owner === user.username) return;
+    try {
+      notifyOwner({
+        username: row.owner, webhook: { id: row.id, name: row.name },
+        text: `Webhook „${row.name}“ wurde von ${user.name || user.username} ${what}.`,
+        detail: what === "gelöscht" ? "Der Webhook stellt nichts mehr zu. Bei Bedarf unter Einstellungen → API & Webhooks neu anlegen." : "Zum Wiedereinschalten den Webhook unter Einstellungen → API & Webhooks bearbeiten.",
+      });
+    } catch (err) {
+      log.error(`tickets: Glockenmeldung zum Webhook fehlgeschlagen: ${err.message}`);
+    }
+  }
+  const NOT_OWNER = (row) => ({
+    status: 403,
+    error: `Nur der Besitzer (${row.owner_name || row.owner}) kann diesen Webhook ändern oder sein Geheimnis erneuern. Du kannst ihn deaktivieren oder löschen.`,
+  });
 
   // Vor dem Speichern: löst der Name auf eine öffentliche Adresse auf?
   async function checkReachable(host) {
@@ -261,9 +311,10 @@ function createWebhooks(opts) {
     return { id, secret };
   }
 
-  async function update(id, body) {
+  async function update(id, body, user) {
     const row = getRow(id);
     if (!row) return { status: 404, error: "Webhook nicht gefunden" };
+    if (!user || user.username !== row.owner) return NOT_OWNER(row);
     const v = validateInput(body);
     if (v.error) return { status: 400, error: v.error };
     if (v.value.url !== row.url) {
@@ -282,18 +333,39 @@ function createWebhooks(opts) {
     return { ok: true };
   }
 
-  function rotate(id) {
+  function rotate(id, user) {
     const row = getRow(id);
     if (!row) return { status: 404, error: "Webhook nicht gefunden" };
+    if (!user || user.username !== row.owner) return NOT_OWNER(row);
     if (!keyReady()) return { status: 503, error: NO_KEY_MESSAGE };
     const secret = newSecret();
     db.prepare("UPDATE webhooks SET secret_enc = ?, secret_hint = ?, updated_at = ? WHERE id = ?").run(sealer.seal(secret, `webhook:${id}`), secretHint(secret), now(), id);
     return { secret };
   }
 
-  function remove(id) {
-    const info = db.prepare("DELETE FROM webhooks WHERE id = ?").run(id);
-    return info.changes ? { ok: true } : { status: 404, error: "Webhook nicht gefunden" };
+  // Deaktivieren darf jeder Verwalter (auch fremde Webhooks); Einschalten nur der Besitzer (update).
+  function deactivate(id, user) {
+    const row = getRow(id);
+    if (!row) return { status: 404, error: "Webhook nicht gefunden" };
+    if (!row.active) return { ok: true, already: true };
+    const reason = row.owner === user.username ? "Von dir deaktiviert." : `Deaktiviert von ${user.name || user.username}.`;
+    db.transaction(() => {
+      disable(row, reason, { notify: false });
+      logAdmin(row, "deaktiviert", user);
+    })();
+    tellOwner(row, user, "deaktiviert");
+    return { ok: true };
+  }
+
+  function remove(id, user) {
+    const row = getRow(id);
+    if (!row) return { status: 404, error: "Webhook nicht gefunden" };
+    db.transaction(() => {
+      db.prepare("DELETE FROM webhooks WHERE id = ?").run(id);
+      logAdmin(row, "geloescht", user);
+    })();
+    tellOwner(row, user, "gelöscht");
+    return { ok: true };
   }
 
   function deliveries(id, limit = 50) {
@@ -553,7 +625,7 @@ function createWebhooks(opts) {
     return running;
   }
 
-  return { keyReady, list, get: (id) => { const r = getRow(id); return r ? describe(r) : null; }, create, update, rotate, remove, deliveries, retry, testSend, collect, deliver, tick, prune, sealer };
+  return { keyReady, list, get: (id, viewer) => { const r = getRow(id); return r ? describe(r, viewer) : null; }, create, update, rotate, deactivate, remove, adminLog, deliveries, retry, testSend, collect, deliver, tick, prune, sealer };
 }
 
-module.exports = { createWebhooks, keyReady, NO_KEY_MESSAGE, EVENTS, EVENT_KEYS, BACKOFF_MS, MAX_ATTEMPTS, DISABLE_AFTER, checkUrl, validateInput, sign, newSecret, httpsTransport };
+module.exports = { createWebhooks, keyReady, NO_KEY_MESSAGE, EVENTS, EVENT_KEYS, BACKOFF_MS, MAX_ATTEMPTS, DISABLE_AFTER, checkUrl, validateInput, sign, newSecret, httpsTransport, maskUrl };

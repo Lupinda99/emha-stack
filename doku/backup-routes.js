@@ -204,7 +204,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     // und über flush Tickets für erfundene Geräte. Die Werte sind trotzdem gespeichert.
     if (!(await demoCustomers.among(pool, [agent.customer_id])).has(agent.customer_id)) {
       const events = [];
-      await engine.evaluateAgent(pool, agent, { events, logAudit });
+      await engine.evaluateLocked(pool, agent, { events, logAudit }); // gleiche Sperre wie der Takt
       if (events.length) await require("./lib/alert-tickets").flush(pool, events, { logAudit }).catch(() => 0);
     }
     await logAudit(pool, {

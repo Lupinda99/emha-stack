@@ -21,6 +21,7 @@ const parse = require("./lib/av-parse");
 const policyStore = require("./policy-store");
 const commandQueue = require("./command-queue");
 const demoCustomers = require("./lib/demo-customers");
+const { withXactLock } = require("./lib/engine-lock");
 
 const LOCK = 7773;
 const LIBRARY_ID = "av-monitor";
@@ -43,20 +44,26 @@ async function ensureAgentRow(db, agentId) {
 
 async function upsertAlert(db, agent, externalId, { title, detail, severity }) {
   if (!agent.general_device_id) return null;
-  const open = (await db.query(
+  const findOpen = async () => (await db.query(
     `SELECT id FROM rmm_alerts WHERE kind = $1 AND ticket_external_id = $2 AND status IN ('open', 'acknowledged', 'suppressed') ORDER BY id DESC LIMIT 1`,
     [ALERT_KIND, externalId])).rows[0];
-  if (open) {
-    await db.query(`UPDATE rmm_alerts SET title = $2, detail = $3, severity = $4 WHERE id = $1`, [open.id, title, detail, severity]);
-    return { id: open.id, fresh: false };
-  }
+  const update = async (id) => {
+    await db.query(`UPDATE rmm_alerts SET title = $2, detail = $3, severity = $4 WHERE id = $1`, [id, title, detail, severity]);
+    return { id, fresh: false };
+  };
+  const open = await findOpen();
+  if (open) return update(open.id);
   const device = (await db.query(`SELECT name, location_id FROM general_devices WHERE id = $1`, [agent.general_device_id])).rows[0];
-  const id = (await db.query(
+  // ON CONFLICT: der Eindeutigkeitsindex aus Migration 055 (ein offener Alarm je kind + Ticket-ID)
+  // ist die letzte Sicherung, falls doch zwei Wege gleichzeitig anlegen — dann gilt der vorhandene.
+  const inserted = (await db.query(
     `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity, kind, location_id, ticket_external_id)
-     VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9) RETURNING id`,
+     VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING RETURNING id`,
     [agent.customer_id, agent.general_device_id, (device && device.name) || agent.hostname, title, detail, severity, ALERT_KIND,
-     (device && device.location_id) || null, externalId])).rows[0].id;
-  return { id, fresh: true };
+     (device && device.location_id) || null, externalId])).rows[0];
+  if (inserted) return { id: inserted.id, fresh: true };
+  const winner = await findOpen();
+  return winner ? update(winner.id) : null;
 }
 
 async function resolveAlerts(db, externalId, why) {
@@ -164,6 +171,12 @@ async function storeParsed(db, agent, parsed, { now = new Date() } = {}) {
   return { products: products.length, threats: parsed.threats.length };
 }
 
+// evaluateAgent unter der Takt-Sperre (lib/engine-lock.js) — für alle Aufrufer außerhalb des Takts
+// (Ergebnis eines Befehls, Änderung in der Oberfläche). Der Takt selbst hält die Sperre schon.
+function evaluateLocked(pool, agent, opts = {}) {
+  return withXactLock(pool, LOCK, (client) => evaluateAgent(client, agent, opts));
+}
+
 // Ergebnis eines RUN_SCRIPT (agent-api.js, nach dem Speichern). cmd: { id, status, output, exit_code }.
 async function ingestIfOwn(db, agent, cmd, { logAudit = null, now = new Date() } = {}) {
   if (!cmd || !cmd.id || OPEN_STATUSES.includes(cmd.status)) return null;
@@ -181,7 +194,9 @@ async function ingestIfOwn(db, agent, cmd, { logAudit = null, now = new Date() }
   }
   const n = await storeParsed(db, agent, parsed, { now });
   const events = [];
-  const out = await evaluateAgent(db, agent, { now, events, logAudit });
+  // Unter derselben Sperre wie der Takt (lib/engine-lock.js): sonst legen Takt und Ergebnis
+  // gleichzeitig je einen Alarm an. Tickets erst danach, außerhalb der Sperre.
+  const out = await evaluateLocked(db, agent, { now, events, logAudit });
   await flushTickets(db, events, logAudit);
   return { ok: true, ...n, ...out };
 }
@@ -376,7 +391,7 @@ async function tick(pool, { logAudit = null, now = new Date() } = {}) {
 }
 
 module.exports = {
-  tick, ingestIfOwn, storeParsed, refreshDemo, coveredDevices, evaluateAgent, pollAgents, pollAgent, quickScan, isOnline,
+  tick, ingestIfOwn, storeParsed, refreshDemo, coveredDevices, evaluateLocked, evaluateAgent, pollAgents, pollAgent, quickScan, isOnline,
   agentExternalId, threatExternalId, ALERT_KIND, LIBRARY_ID, SCAN_LIBRARY_ID, CREATED_BY, LOCK,
   _resetLibraryCache: () => { libraryCache.clear(); },
 };

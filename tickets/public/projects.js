@@ -23,10 +23,11 @@ function projectStatusBadge(status) {
 // Die Breite geht als Custom Property in die Klasse (.quota-fill.is-pct in styles.css).
 function projectProgressHtml(p) {
   const pr = p.progress;
-  if (!pr || pr.state === "none") return `<span class="quota-text muted">kein Budget · ${escapeHtml(fmtHours(p.usedMinutes))} erfasst</span>`;
+  if (!pr || pr.state === "none") return `<span class="quota-text muted">${escapeHtml(pr && pr.amountHidden ? pr.word : "kein Budget")} · ${escapeHtml(fmtHours(p.usedMinutes))} erfasst</span>`;
   const parts = [];
   if (pr.hours.budgetMinutes) parts.push(`${fmtHours(p.usedMinutes)} von ${fmtHours(pr.hours.budgetMinutes)}`);
-  if (pr.euro.percent != null) {
+  // Ohne Preisrecht liefert der Server keinen Betragsteil (euro = null).
+  if (pr.euro && pr.euro.percent != null) {
     if (pr.euro.budgetCents != null && p.usedCents != null) parts.push(`${fmtEuroCents(p.usedCents)} von ${fmtEuroCents(pr.euro.budgetCents)}`);
     else parts.push(`Betrag ${pr.euro.percent} %`);
   }

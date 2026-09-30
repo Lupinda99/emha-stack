@@ -31,6 +31,8 @@ const ROLES = {
   "s.bearbeiter": ["angebote.sehen", "angebote.bearbeiten", "preise.sehen", "tickets.alle-sehen"],
   "s.ohnepreise": ["angebote.sehen", "angebote.bearbeiten", "tickets.alle-sehen"],
   "s.versender": ["angebote.sehen", "angebote.bearbeiten", "angebote.versenden", "preise.sehen", "tickets.alle-sehen"],
+  // darf Angebote, sieht aber nur eigene Tickets
+  "s.eigene": ["angebote.sehen", "angebote.bearbeiten", "preise.sehen"],
 };
 const COMPANY = { name: "Beispiel IT GmbH", street: "Werkstr. 1", zip: "89073", city: "Ulm", phone: "0731 1234", email: "info@beispiel-it.example", vatId: "DE123456789", senderName: "Anna Schmidt", signature: "Beispiel IT GmbH\nTel. 0731 1234" };
 const settings = http.createServer((req, res) => {
@@ -149,22 +151,58 @@ test("Prüfung der Positionen lehnt Unsinn ab", () => {
 
 // --- Nummernkreis ---------------------------------------------------------------------------------
 
-test("Nummernkreis: lückenlos, je Jahr, Fehlschlag verbraucht keine Nummer", () => {
+// Versandfertiges Angebot anlegen und (ohne Mail) festschreiben: erst dabei entsteht die Nummer.
+function sendable(subject, { now } = {}) {
+  const at = now || Date.now();
+  const items = Q.validateItems([{ name: "Position", quantity: 1, unitPriceCents: 1000 }]).value;
+  const id = Q.createQuote(db, { customerId: custA, header: { subject, validUntil: Q.addDays(Q.dayIso(at), 10) }, items, actor: "t", now: at });
+  return id;
+}
+
+test("Nummernkreis: Entwurf ohne Nummer, Nummer erst beim ersten Versand, lückenlos, je Jahr", () => {
+  const draft = sendable("Nur Entwurf");
+  const d = Q.getQuote(db, draft);
+  assert.equal(Q.hasNumber(d), false, "ein Entwurf hat noch keine Nummer");
+  assert.equal(Q.quoteOut(db, d).number, null);
+  assert.equal(Q.quoteOut(db, d).label, "Entwurf");
+  assert.ok(Q.listQuotes(db, {}).quotes.filter((x) => x.id === draft).every((x) => x.number === null && x.label === "Entwurf"));
   const nums = [];
-  for (let i = 0; i < 10; i += 1) nums.push(Q.getQuote(db, Q.createQuote(db, { customerId: custA, header: { subject: `Nr ${i}` }, actor: "t" })).number);
+  for (let i = 0; i < 10; i += 1) {
+    const id = sendable(`Nr ${i}`);
+    // Dazwischen verworfene Entwürfe (Kunde endgültig gelöscht) reißen keine Lücke mehr.
+    sendable(`verworfen ${i}`);
+    const r = Q.lockAndMarkSent(db, id, { actor: "t", to: "x@example.test" });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    nums.push(r.number);
+    assert.equal(Q.getQuote(db, id).number, r.number);
+  }
   const year = TODAY.slice(0, 4);
   const first = Number(nums[0].split("-")[2]);
   assert.deepEqual(nums, Array.from({ length: 10 }, (_, i) => `AN-${year}-${String(first + i).padStart(4, "0")}`));
-  assert.throws(() => Q.createQuote(db, { customerId: null, header: { subject: "kaputt" }, actor: "t" }));
-  const after = Q.getQuote(db, Q.createQuote(db, { customerId: custA, header: { subject: "danach" }, actor: "t" })).number;
-  assert.equal(after, `AN-${year}-${String(first + 10).padStart(4, "0")}`, "die Nummer des fehlgeschlagenen Anlegens wurde nicht verbraucht");
-  const next = Q.getQuote(db, Q.createQuote(db, { customerId: custA, header: { subject: "2031" }, actor: "t", now: Date.UTC(2031, 0, 5, 12) })).number;
+  // Nicht versandfertig → nichts festgeschrieben, keine Nummer verbraucht.
+  const bad = Q.createQuote(db, { customerId: custA, header: { subject: "" }, actor: "t" });
+  assert.equal(Q.lockAndMarkSent(db, bad, {}).status, 400);
+  assert.equal(Q.hasNumber(Q.getQuote(db, bad)), false);
+  const after = Q.lockAndMarkSent(db, sendable("danach"), { actor: "t" }).number;
+  assert.equal(after, `AN-${year}-${String(first + 10).padStart(4, "0")}`, "der gescheiterte Versand hat keine Nummer verbraucht");
+  // Neue Version nach dem Versand behält die Nummer.
+  const sentId = db.prepare("SELECT id FROM quotes WHERE number = ?").get(after).id;
+  Q.newVersion(db, sentId, { actor: "t" });
+  assert.equal(Q.lockAndMarkSent(db, sentId, { actor: "t" }).number, after, "Version 2 behält die Nummer");
+  const jan = Date.UTC(2031, 0, 5, 12);
+  const next = Q.lockAndMarkSent(db, sendable("2031", { now: jan }), { actor: "t", now: jan }).number;
   assert.equal(next, "AN-2031-0001", "neues Jahr beginnt bei 0001");
   assert.throws(() => db.prepare("UPDATE quotes SET number = 'AN-1999-0001' WHERE number = ?").run(nums[0]), /unveränderlich/);
+  assert.throws(() => db.prepare("UPDATE quotes SET number = 'ENTWURF-x' WHERE number = ?").run(nums[0]), /unveränderlich/, "vergebene Nummer nicht zurück auf Entwurf");
+  const placeholder = Q.getQuote(db, draft).number;
+  assert.throws(() => db.prepare("UPDATE quotes SET number = 'ENTWURF-anders' WHERE id = ?").run(draft), /unveränderlich/, "Platzhalter nur gegen eine echte Nummer tauschbar");
+  assert.equal(Q.getQuote(db, draft).number, placeholder);
+  // Suche nach „ENTWURF" findet keine Platzhalter.
+  assert.equal(Q.listQuotes(db, { q: "ENTWURF-" }).quotes.length, 0);
 });
 
-test("Nummernkreis: vier Prozesse gleichzeitig ergeben eine lückenlose Reihe ohne Doppelte", async () => {
-  const before = db.prepare("SELECT COALESCE(MAX(CAST(substr(number, 9) AS INTEGER)), 0) AS n FROM quotes WHERE number LIKE ?").get(`AN-${TODAY.slice(0, 4)}-%`).n;
+test("Nummernkreis: vier Prozesse versenden gleichzeitig und ergeben eine lückenlose Reihe ohne Doppelte", async () => {
+  const before = db.prepare("SELECT last FROM quote_counters WHERE year = ?").get(Number(TODAY.slice(0, 4))).last;
   const file = path.join(process.env.TICKETS_DATA_DIR, "tickets.sqlite");
   const worker = path.join(__dirname, "quotes-worker.js");
   const runs = await Promise.all(Array.from({ length: 4 }, () => new Promise((resolve, reject) => {
@@ -232,8 +270,8 @@ test("Anlegen aus einem Ticket übernimmt Kunde, Betreff und Melder; PUT speiche
   const r = await call("POST", "/api/quotes", { body: { ticketId: ticket } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   qid = r.data.id;
-  qnumber = r.data.number;
-  assert.match(qnumber, /^AN-\d{4}-\d{4}$/);
+  assert.equal(r.data.number, null, "Nummer erst beim Versand");
+  assert.equal(r.data.label, "Entwurf");
   let g = (await call("GET", `/api/quotes/${qid}`)).data;
   assert.equal(g.status, "entwurf");
   assert.equal(g.customerName, "Musterbau GmbH");
@@ -261,8 +299,10 @@ test("Anlegen aus einem Ticket übernimmt Kunde, Betreff und Melder; PUT speiche
 test("Rückfrage vor Versand: ohne confirm passiert nichts; Vorschau nennt Empfänger, Text und Anhang", async () => {
   const prev = (await call("GET", `/api/quotes/${qid}/mail-preview`)).data;
   assert.equal(prev.to, "petra@example.test");
-  assert.equal(prev.pdfName, `${qnumber}-v1.pdf`);
-  assert.match(prev.subject, new RegExp(`^Angebot ${qnumber}: `));
+  assert.equal(prev.numberPending, true);
+  assert.equal(prev.pdfName, "[Angebotsnummer]-v1.pdf");
+  assert.match(prev.subject, /^Angebot \[Angebotsnummer\]: /);
+  assert.match(prev.text, /Angebot \[Angebotsnummer\] „/);
   assert.match(prev.text, /^Guten Tag Petra Kundin,/);
   assert.match(prev.text, /1\.448,53 € brutto/);
   assert.match(prev.text, /Mit freundlichen Grüßen\nAnna Schmidt$/);
@@ -277,8 +317,12 @@ test("Versand: PDF als Anhang, Text mit Signatur, Kopie im Verlauf, Version fest
   const prev = (await call("GET", `/api/quotes/${qid}/mail-preview`)).data;
   const r = await call("POST", `/api/quotes/${qid}/send`, { body: { confirm: true, to: prev.to, subject: prev.subject, text: prev.text } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
+  qnumber = r.data.number;
+  assert.match(qnumber, /^AN-\d{4}-\d{4}$/, "Nummer beim ersten Versand vergeben");
   assert.equal(sent.length, 1);
   const m = sent[0];
+  assert.equal(m.subject, prev.subject.replace("[Angebotsnummer]", qnumber), "Platzhalter im Betreff ersetzt");
+  assert.ok(m.text.includes(`Angebot ${qnumber} „`) && !m.text.includes("[Angebotsnummer]"), "Platzhalter im Text ersetzt");
   assert.equal(m.to, "petra@example.test");
   assert.equal(m.attachments[0].filename, `${qnumber}-v1.pdf`);
   assert.equal(m.attachments[0].content.subarray(0, 4).toString(), "%PDF");
@@ -289,7 +333,7 @@ test("Versand: PDF als Anhang, Text mit Signatur, Kopie im Verlauf, Version fest
   assert.equal(g.version.locked, true);
   assert.equal(g.sentTo, "petra@example.test");
   const ev = g.events.find((e) => e.kind === "versendet");
-  assert.equal(ev.payload.text, prev.text, "Kopie des Mailtexts im Verlauf");
+  assert.equal(ev.payload.text, prev.text.split("[Angebotsnummer]").join(qnumber), "Kopie des tatsächlich versendeten Mailtexts im Verlauf");
   assert.equal(ev.payload.pdf.name, `${qnumber}-v1.pdf`);
   assert.match(ev.payload.pdf.sha256, /^[0-9a-f]{64}$/);
   const tev = db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'quote_sent'").get(g.ticketId);
@@ -433,7 +477,7 @@ test("Portal-Ablehnung mit Grund; Angebot ohne Ursprungsticket: Annahme legt ein
   assert.equal(r.status, 200);
   const row = db.prepare("SELECT * FROM quotes WHERE id = ?").get(a.id);
   const ticket = db.prepare("SELECT * FROM tickets WHERE id = ?").get(row.order_ticket_id);
-  assert.equal(ticket.title, `Auftrag ${a.number}: Backup-Lösung`);
+  assert.equal(ticket.title, `Auftrag ${row.number}: Backup-Lösung`);
   assert.equal(ticket.customer_id, custA);
   assert.equal(ticket.contact_central_id, "contact-a1");
   assert.match(ticket.description, /Backup-Appliance/);
@@ -485,8 +529,9 @@ test("Intern als angenommen markieren legt den Auftrag an; storniertes Angebot i
   await call("POST", `/api/quotes/${q2.id}/send`, { body: { confirm: true, subject: "Angebot", text: "Text" } });
   assert.equal((await call("POST", `/api/quotes/${q2.id}/cancel`, { body: { reason: "Irrtum" } })).status, 200);
   const list = (await call("GET", "/api/internal/portal/quotes", { headers: ctx() })).data.quotes;
-  assert.equal(list.find((x) => x.number === q2.number).status, "storniert");
-  assert.equal(list.find((x) => x.number === q2.number).canDecide, false);
+  const q2number = Q.getQuote(db, q2.id).number;
+  assert.equal(list.find((x) => x.number === q2number).status, "storniert");
+  assert.equal(list.find((x) => x.number === q2number).canDecide, false);
   const ref2 = db.prepare("SELECT portal_ref FROM quotes WHERE id = ?").get(q2.id).portal_ref;
   assert.equal((await call("POST", `/api/internal/portal/quotes/${ref2}/decision`, { headers: ctx(), body: { action: "annehmen", confirm: true, name: "Petra Kundin" } })).status, 409);
 });
@@ -642,7 +687,7 @@ test("quotes.js: benutzte Hilfen stehen in app.js, autosave.js, text-templates.j
   assert.match(app, /angebote: \{ title: "Angebote", group: "Arbeit", perm: "angebote\.sehen" \}/);
   assert.match(app, /renderQuotesPage\(query\)/);
   assert.match(app, /createQuoteFromTicket\(t\)/);
-  assert.match(pub("index.html"), /\/quotes\.js\?v=20260930-w4a/);
+  assert.match(pub("index.html"), /\/quotes\.js\?v=20260930-w4r/);
   assert.ok(pub("index.html").indexOf("/quotes.js") < pub("index.html").indexOf("/app.js"), "quotes.js wird vor app.js geladen");
 });
 
@@ -767,4 +812,24 @@ test("expireDue setzt versendete Angebote nach Gültig-bis dauerhaft auf abgelau
   const nv = Q.newVersion(db, id, { actor: "t", now: later });
   assert.equal(nv.version, 2);
   assert.ok(Q.getVersion(db, id, 2).valid_until >= Q.dayIso(later), "Gültig-bis der neuen Version liegt nicht in der Vergangenheit");
+});
+
+test("Angebot aus einem Ticket ohne Sichtrecht: Anlegen 404, Akte zeigt weder Titel noch Link", async () => {
+  const geheim = (await call("POST", "/api/tickets", { body: { customerId: custA, title: "Vertraulich: Kündigung Geschäftsführer", reporterName: "Chef", reporterEmail: "chef@example.test" } })).data.id;
+  db.prepare("UPDATE tickets SET assignee = 'a.schmidt', created_by = 'a.schmidt' WHERE id = ?").run(geheim);
+  const eig = who("s.eigene");
+  const denied = await call("POST", "/api/quotes", { headers: eig, body: { ticketId: geheim } });
+  assert.equal(denied.status, 404, JSON.stringify(denied.data));
+  assert.ok(!JSON.stringify(denied.data).includes("Vertraulich") && !JSON.stringify(denied.data).includes("chef@"));
+  // Ein Kollege mit Sichtrecht legt das Angebot am Ticket an; der ohne Sichtrecht sieht das Angebot, aber nicht das Ticket.
+  const q = (await call("POST", "/api/quotes", { body: { ticketId: geheim, subject: "Neutral" } })).data;
+  const view = await call("GET", `/api/quotes/${q.id}`, { headers: eig });
+  assert.equal(view.status, 200);
+  assert.equal(view.data.ticket, null);
+  assert.ok(!JSON.stringify(view.data).includes("Vertraulich"), "kein Tickettitel");
+  assert.ok((await call("GET", `/api/quotes/${q.id}`)).data.ticket, "mit Sichtrecht erscheint das Ticket");
+  // Eigenes Ticket geht weiter.
+  const own = (await call("POST", "/api/tickets", { body: { customerId: custA, title: "Eigenes Ticket" } })).data.id;
+  db.prepare("UPDATE tickets SET assignee = 's.eigene' WHERE id = ?").run(own);
+  assert.equal((await call("POST", "/api/quotes", { headers: eig, body: { ticketId: own } })).status, 201);
 });

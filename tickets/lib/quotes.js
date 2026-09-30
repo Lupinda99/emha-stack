@@ -3,10 +3,11 @@
 // Annahme (Portal oder intern) und Übergang in Ticket/Material.
 //
 // Grundsätze
-//   - Nummernkreis AN-JJJJ-#### je Jahr, lückenlos: die Nummer wird in DERSELBEN Transaktion wie das
-//     Angebot vergeben (BEGIN IMMEDIATE), ein fehlgeschlagenes Anlegen verbraucht keine Nummer, und
-//     Angebote werden nie gelöscht — nur storniert. Entwürfe verlassener Kunden gehen erst beim
-//     endgültigen Löschen des Kunden (purgeDraftsOf); versendete bleiben (GoBD).
+//   - Nummernkreis AN-JJJJ-#### je Jahr, lückenlos: die Nummer wird erst beim ERSTEN Versand vergeben,
+//     in derselben Transaktion wie das Festschreiben (BEGIN IMMEDIATE). Ein Entwurf trägt bis dahin
+//     einen internen Platzhalter (ENTWURF-<uuid>, nie sichtbar; Anzeige „Entwurf"), damit gelöschte
+//     oder stornierte Entwürfe keine Lücken reißen. Versendete Angebote werden nie gelöscht — nur
+//     storniert (GoBD). Entwürfe verlassener Kunden gehen beim endgültigen Löschen (purgeDraftsOf).
 //   - Eine Version ist ab dem Versand unveränderlich (Trigger in der Migration). Eine Änderung danach
 //     ist eine NEUE Version; die alten bleiben lesbar.
 //   - Geld immer in Cent (ganze Zahlen). Menge in Tausendsteln, Rabatt und Steuersatz in Basispunkten.
@@ -135,6 +136,30 @@ function migrate(db) {
       WHEN NEW.number <> OLD.number
       BEGIN SELECT RAISE(ABORT, 'Die Angebotsnummer ist unveränderlich'); END;
   `);
+}
+
+// Migration 45: Nummer erst beim ersten Versand. Der Platzhalter eines Entwurfs darf GENAU einmal
+// durch eine echte Nummer ersetzt werden; eine vergebene Nummer bleibt unveränderlich.
+const DRAFT_PREFIX = "ENTWURF-";
+function migrate45(db) {
+  db.exec(`
+    DROP TRIGGER IF EXISTS quotes_number_fixed;
+    CREATE TRIGGER quotes_number_fixed BEFORE UPDATE OF number ON quotes
+      WHEN NEW.number <> OLD.number AND (OLD.number NOT LIKE '${DRAFT_PREFIX}%' OR NEW.number LIKE '${DRAFT_PREFIX}%')
+      BEGIN SELECT RAISE(ABORT, 'Die Angebotsnummer ist unveränderlich'); END;
+  `);
+}
+
+function hasNumber(row) {
+  return !!(row && row.number && !String(row.number).startsWith(DRAFT_PREFIX));
+}
+// Sichtbare Nummer: die echte oder „Entwurf" (noch nie versendet).
+function numberLabel(row) {
+  return hasNumber(row) ? row.number : "Entwurf";
+}
+// Dateiname ohne vergebene Nummer: eindeutig über die interne ID.
+function fileBase(row) {
+  return hasNumber(row) ? row.number : `Angebotsentwurf-${row.id}`;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -390,7 +415,8 @@ function quoteOut(db, row, { names = new Map(), customerName = () => "", version
   } : null;
   return {
     id: row.id,
-    number: row.number,
+    number: hasNumber(row) ? row.number : null,
+    label: numberLabel(row),
     status: statusOf({ ...row, valid_until: sent ? sent.valid_until : null }, today),
     statusWord: STATUS_WORDS[statusOf({ ...row, valid_until: sent ? sent.valid_until : null }, today)],
     customerId: row.customer_ref,
@@ -430,7 +456,7 @@ function listQuotes(db, { status = "", customerId = null, ticketId = null, q = "
   const term = String(q || "").trim();
   if (term) {
     const like = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    where.push("(q.number LIKE ? ESCAPE '\\' OR v.subject LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM customers c WHERE c.id = q.customer_ref AND c.name LIKE ? ESCAPE '\\'))");
+    where.push(`((q.number NOT LIKE '${DRAFT_PREFIX}%' AND q.number LIKE ? ESCAPE '\\') OR v.subject LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM customers c WHERE c.id = q.customer_ref AND c.name LIKE ? ESCAPE '\\'))`);
     args.push(like, like, like);
   }
   const base = `FROM quotes q JOIN quote_versions v ON v.quote_id = q.id AND v.version = q.current_version LEFT JOIN quote_versions sv ON sv.quote_id = q.id AND sv.version = q.sent_version${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
@@ -447,7 +473,7 @@ function listQuotes(db, { status = "", customerId = null, ticketId = null, q = "
     if (!matches) continue;
     const totals = computeTotals(parseItems(r.v_items), st === "angenommen" ? { selected: new Set(parseItems(r.accepted_optional_json)) } : {});
     out.push({
-      id: r.id, number: r.number, status: st, statusWord: STATUS_WORDS[st], customerId: r.customer_ref, customerName: customerName(r.customer_ref),
+      id: r.id, number: hasNumber(r) ? r.number : null, label: numberLabel(r), status: st, statusWord: STATUS_WORDS[st], customerId: r.customer_ref, customerName: customerName(r.customer_ref),
       subject: r.v_subject, contactName: r.v_contact_name, validUntil: r.v_valid_until, currentVersion: r.current_version, sentVersion: r.sent_version,
       sentAt: r.sent_at, decidedAt: r.decided_at, createdAt: r.created_at, ticketId: r.ticket_id, orderTicketId: r.order_ticket_id, demo: !!r.demo,
       grossCents: totals.grossCents,
@@ -467,10 +493,10 @@ function nextNumber(db, year) {
 }
 
 // header: Ergebnis von validateHeader(forCreate); items: Ergebnis von validateItems.
+// Ein Entwurf bekommt noch KEINE Nummer (siehe Kopf): nur den internen Platzhalter.
 function createQuote(db, { customerId, ticketId = null, header = {}, items = [], actor = null, now = Date.now(), demo = false }) {
-  const year = Number(dayIso(now).slice(0, 4));
   const tx = db.transaction(() => {
-    const number = nextNumber(db, year);
+    const number = `${DRAFT_PREFIX}${crypto.randomUUID()}`;
     const info = db.prepare(
       `INSERT INTO quotes (number, portal_ref, customer_ref, ticket_id, status, current_version, demo, created_by, created_at, updated_at, updated_by)
        VALUES (?, ?, ?, ?, 'entwurf', 1, ?, ?, ?, ?, ?)`
@@ -484,7 +510,7 @@ function createQuote(db, { customerId, ticketId = null, header = {}, items = [],
       header.introText !== undefined ? header.introText : DEFAULT_INTRO, header.closingText !== undefined ? header.closingText : DEFAULT_CLOSING,
       header.validUntil !== undefined ? header.validUntil : addDays(dayIso(now), VALID_DAYS_DEFAULT), JSON.stringify(items), now, actor, now
     );
-    addQuoteEvent(db, id, 1, "erstellt", actor, { number, ticketId }, now);
+    addQuoteEvent(db, id, 1, "erstellt", actor, { ticketId }, now);
     return id;
   });
   return tx.immediate();
@@ -567,6 +593,13 @@ function lockAndMarkSent(db, id, { actor = null, to = null, company = null, now 
     const problems = sendProblems(ver, items, { today: dayIso(now) });
     if (problems.length) return { error: `Das Angebot ist noch nicht versandfertig: ${problems.join("; ")}.`, status: 400, problems };
     const sha = contentHash(ver, company);
+    // Erster Versand: jetzt erst die Nummer ziehen (gleiche Transaktion → lückenlos auch parallel).
+    let number = quote.number;
+    if (!hasNumber(quote)) {
+      number = nextNumber(db, Number(dayIso(now).slice(0, 4)));
+      db.prepare("UPDATE quotes SET number = ? WHERE id = ?").run(number, id);
+      addQuoteEvent(db, id, ver.version, "nummer", actor, { number }, now);
+    }
     db.prepare("UPDATE quote_versions SET locked_at = ?, locked_by = ?, company_json = ?, content_sha256 = ?, updated_at = ? WHERE id = ?")
       .run(now, actor, company ? JSON.stringify(company) : null, sha, now, ver.id);
     db.prepare(
@@ -575,7 +608,7 @@ function lockAndMarkSent(db, id, { actor = null, to = null, company = null, now 
        WHERE id = ?`
     ).run(ver.version, now, actor, to, now, actor, id);
     addQuoteEvent(db, id, ver.version, "festgeschrieben", actor, { sha256: sha }, now);
-    return { ok: true, version: ver.version, sha256: sha };
+    return { ok: true, version: ver.version, sha256: sha, number };
   });
   return tx.immediate();
 }
@@ -827,7 +860,7 @@ function purgeDraftsOf(db, customerId) {
 
 module.exports = {
   STATUSES, STATUS_WORDS, OPEN_STATUSES, PROCUREMENT, UNITS, DEFAULT_TAX_BP, DEFAULT_INTRO, DEFAULT_CLOSING, VALID_DAYS_DEFAULT,
-  migrate, dayIso, isIsoDay, addDays, fmtDay, euro, qtyText, mulDivRound, lineAmounts, computeTotals, cleanText,
+  DRAFT_PREFIX, migrate, migrate45, hasNumber, numberLabel, fileBase, dayIso, isIsoDay, addDays, fmtDay, euro, qtyText, mulDivRound, lineAmounts, computeTotals, cleanText,
   validateItems, validateHeader, sendProblems, parseItems, parseJsonObject,
   getQuote, getVersion, versionOut, quoteOut, listQuotes, eventsOf, addQuoteEvent, statusOf,
   nextNumber, createQuote, updateDraft, newVersion, discardRevision, lockAndMarkSent, cancelQuote, decide, expireDue,

@@ -6,7 +6,7 @@ kurz: Angebot mit Positionen erstellen, als PDF per E-Mail senden, Annahme im Ku
 ---
 
 Ein Angebot entsteht im [Service Desk](app:tickets) unter **Mehr → Arbeit → Angebote** oder direkt
-aus einem Ticket (**Mehr → Angebot erstellen**). Es hat eine eigene Nummer, Positionen mit Preisen,
+aus einem Ticket (**Mehr → Angebot erstellen**). Es bekommt beim ersten Versand eine eigene Nummer, hat Positionen mit Preisen,
 ein Datum „Gültig bis“ und einen Status. Nimmt der Kunde es an, wird daraus ein Auftrag: die
 Positionen stehen als Material am Ticket und laufen in den nächsten [Abrechnungslauf](kapitel:abrechnung).
 
@@ -38,9 +38,12 @@ aber nicht in die Summe; sie kommen nur dazu, wenn der Kunde sie bei der Annahme
 
 # Nummer und Status
 
-Die Nummer folgt dem Kreis **AN-JJJJ-####** (zum Beispiel AN-2026-0007), je Jahr lückenlos: sie wird
-in derselben Transaktion vergeben wie das Angebot, ein fehlgeschlagenes Anlegen verbraucht keine
-Nummer, und Angebote werden nie gelöscht, nur storniert.
+Die Nummer folgt dem Kreis **AN-JJJJ-####** (zum Beispiel AN-2026-0007), je Jahr lückenlos. Sie wird
+erst beim **ersten Versand** vergeben, zusammen mit dem Festschreiben der Version. Bis dahin heißt
+das Angebot in Liste und Akte einfach **„Entwurf“**, und ein verworfener oder stornierter Entwurf
+reißt keine Lücke in den Nummernkreis. Ein gescheiterter Versand (zum Beispiel noch nicht
+versandfertig) verbraucht keine Nummer. Versendete Angebote werden nie gelöscht, nur storniert; eine
+neue Version behält ihre Nummer.
 
 | Status | Bedeutung |
 |---|---|
@@ -66,7 +69,9 @@ endgültig: Änderungen gehören dann an den Auftrag (das Ticket).
 - **PDF herunterladen** (Mehr-Menü): das Angebot im Firmen-Layout mit Logo, Positionen, Summen und
   Texten. Ein Entwurf ist eine Vorschau mit dem Vermerk „ENTWURF“.
 - **Versenden …** öffnet die Rückfrage: Empfänger, Betreff und Text der Mail (mit Anhang, PDF) stehen
-  zur Kontrolle und lassen sich ändern; danach fragt der Dialog noch einmal **„Jetzt senden“**. Ist
+  zur Kontrolle und lassen sich ändern; danach fragt der Dialog noch einmal **„Jetzt senden“**. Beim
+  ersten Versand steht in Betreff, Text und Dateiname noch der Platzhalter **[Angebotsnummer]** — er
+  wird beim Senden durch die dann vergebene Nummer ersetzt. Ist
   der Ansprechpartner Portalkontakt, enthält der Text den Link zum Kundenportal. Deine Signatur
   aus den Einstellungen wird angehängt.
 - Die Mail geht über den vorhandenen Mailweg (Einstellungen → E-Mail). Der **Text der Mail und der

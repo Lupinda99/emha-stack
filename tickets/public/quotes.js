@@ -72,14 +72,14 @@ async function renderQuotesPage(query) {
   const data = await api(`/api/quotes?${qs.toString()}`);
   const segment = ([key, label]) => `<button type="button" class="seg-btn status-seg${filter.status === key ? " is-active" : ""}" data-qfilter="${key}" aria-pressed="${filter.status === key}">${label} <span class="chip-count">${data.counts[key] == null ? 0 : data.counts[key]}</span></button>`;
   const rows = data.quotes.map((x) => `<tr data-row-menu="">
-      <td data-label="Angebot"><a class="row-link" href="#/angebote?id=${x.id}">${escapeHtml(x.number)}</a>${x.currentVersion > 1 ? ` <span class="muted">V${x.currentVersion}</span>` : ""}${x.demo ? ' <span class="badge">Demo</span>' : ""}</td>
+      <td data-label="Angebot"><a class="row-link" href="#/angebote?id=${x.id}">${escapeHtml(x.label || x.number)}</a>${x.currentVersion > 1 ? ` <span class="muted">V${x.currentVersion}</span>` : ""}${x.demo ? ' <span class="badge">Demo</span>' : ""}</td>
       <td data-label="Kunde">${escapeHtml(x.customerName || "—")}</td>
       <td data-label="Betreff">${escapeHtml(x.subject || "—")}${x.contactName ? `<br><span class="muted">${escapeHtml(x.contactName)}</span>` : ""}</td>
       <td data-label="Status">${quoteStatusBadge(x.status)}</td>
       <td data-label="Gültig bis">${x.validUntil ? escapeHtml(fmtDay(x.validUntil)) : "—"}</td>
       <td data-label="Netto" class="num">${quoteMoney(x.netCents)}</td>
       <td data-label="Brutto" class="num"><strong>${quoteMoney(x.grossCents)}</strong></td>
-      <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${x.number}`)}<div data-row-actions hidden><a class="btn btn-secondary btn-sm" href="#/angebote?id=${x.id}">Öffnen</a>${x.orderTicketId ? `<a class="btn btn-ghost btn-sm" href="#/tickets/${x.orderTicketId}">Auftrag öffnen</a>` : ""}</div></td>
+      <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${x.number || `Entwurf „${x.subject || ""}“`}`)}<div data-row-actions hidden><a class="btn btn-secondary btn-sm" href="#/angebote?id=${x.id}">Öffnen</a>${x.orderTicketId ? `<a class="btn btn-ghost btn-sm" href="#/tickets/${x.orderTicketId}">Auftrag öffnen</a>` : ""}</div></td>
     </tr>`).join("");
   view.innerHTML = `
     <div class="toolbar list-toolbar">
@@ -135,7 +135,7 @@ async function openQuoteCreateDialog({ customerId = "", ticketId = null, subject
     if (ticketId) body.ticketId = ticketId;
     const r = await api("/api/quotes", { method: "POST", body });
     overlay.remove();
-    flash(`Angebot ${r.number} angelegt.`);
+    flash("Angebotsentwurf angelegt. Die Nummer wird beim ersten Versand vergeben.");
     navigate(`#/angebote?id=${r.id}`);
   });
 }
@@ -151,6 +151,7 @@ function quoteEventText(e) {
   const by = who ? ` (${who})` : "";
   switch (e.kind) {
     case "erstellt": return `Angebot angelegt${by}`;
+    case "nummer": return `Nummer ${p.number || "—"} vergeben (erster Versand)`;
     case "festgeschrieben": return `Version ${e.version} festgeschrieben${p.sha256 ? ` (Prüfsumme ${String(p.sha256).slice(0, 12)} …)` : ""}`;
     case "versendet": return `Version ${e.version} per E-Mail an ${p.to || "—"} versendet${by}`;
     case "erneut_versendet": return `Version ${e.version} erneut an ${p.to || "—"} versendet${by}`;
@@ -271,8 +272,8 @@ async function renderQuoteDetail(id, versionParam) {
   menu.push(`<a class="menu-item" role="menuitem" href="#/angebote?customer=${q.customerId}">Alle Angebote dieses Kunden</a>`);
   setHeader({
     crumb: `<a href="#/tickets">Service Desk</a> / <a href="#/angebote">Angebote</a>`,
-    titleHtml: `${escapeHtml(q.number)} <span class="view-title-status">${quoteStatusBadge(q.status)}</span>`,
-    title: q.number,
+    titleHtml: `${escapeHtml(q.label || q.number)} <span class="view-title-status">${quoteStatusBadge(q.status)}</span>`,
+    title: q.number || `Angebotsentwurf ${q.version.subject || ""}`.trim(),
     after: `<span class="muted">${escapeHtml(q.customerName || "")} · Version ${q.version.version}${q.version.locked ? " (festgeschrieben)" : " (Entwurf)"} · angelegt von ${escapeHtml(q.createdByName || "—")}</span>`,
     primary, secondary, menuHtml: menu.join(""),
   });
@@ -383,7 +384,7 @@ function wireQuoteForm(q) {
     }
   });
   for (const id of ["qf-intro", "qf-closing"]) {
-    wireTextTemplateButton(document.getElementById(id), "reply", { ticket: { customerName: q.customerName, label: q.number, reporterName: q.version.contactName || "" } });
+    wireTextTemplateButton(document.getElementById(id), "reply", { ticket: { customerName: q.customerName, label: q.label || q.number, reporterName: q.version.contactName || "" } });
   }
   wireAutosaveForm(form, {
     statusEl,
@@ -530,7 +531,7 @@ function wireQuoteHeader(q) {
     navigate(`#/angebote?id=${q.id}`);
   }));
   on("m-q-cancel", act(async () => {
-    const reason = await stackDialog.prompt(`Angebot ${q.number} stornieren? Es wird zurückgezogen und lässt sich nicht mehr annehmen. Grund (optional):`, { value: "", title: "Angebot stornieren", confirmLabel: "Stornieren" });
+    const reason = await stackDialog.prompt(`${q.number ? `Angebot ${q.number}` : "Diesen Angebotsentwurf"} stornieren? Es wird zurückgezogen und lässt sich nicht mehr annehmen. Grund (optional):`, { value: "", title: "Angebot stornieren", confirmLabel: "Stornieren" });
     if (reason === null) return;
     await api(`/api/quotes/${q.id}/cancel`, { method: "POST", body: { reason } });
     flash("Angebot storniert.");
@@ -557,18 +558,19 @@ async function openQuoteSendDialog(q, resend) {
       ${field(`<label for="qs-to">An <span aria-hidden="true">*</span></label>`, `<input id="qs-to" type="email" required maxlength="254" value="${escapeHtml(prev.to)}" placeholder="ansprechpartner@kunde.example">`)}
       ${field(`<label for="qs-subject">Betreff <span aria-hidden="true">*</span></label>`, `<input id="qs-subject" required maxlength="200" value="${escapeHtml(prev.subject)}">`)}
       ${field(`<label for="qs-text">Text <span aria-hidden="true">*</span></label>`, `<textarea id="qs-text" rows="11" required maxlength="10000">${escapeHtml(prev.text)}</textarea>`, prev.signature ? `<span class="hint">Deine Signatur aus den Einstellungen wird darunter angehängt.</span>` : "")}
+      ${prev.numberPending ? `<p class="callout" role="note">Die Angebotsnummer wird erst beim Versand vergeben. Der Platzhalter <span class="mono">${escapeHtml(prev.numberToken)}</span> in Betreff, Text und Dateiname wird dann durch sie ersetzt.</p>` : ""}
       <p class="muted">Anhang: <strong>${escapeHtml(prev.pdfName)}</strong> (PDF im Firmen-Layout)${prev.portalLink ? " · Der Text enthält den Link zum Kundenportal." : ""} Der Text und die Mail bleiben als Kopie im Verlauf des Angebots.</p>
       <p class="field-error form-error" hidden></p>
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary"${blocked ? " disabled" : ""}>Senden …</button></div>
     </form>`);
-  wireTextTemplateButton(overlay.querySelector("#qs-text"), "reply", { ticket: { customerName: q.customerName, label: q.number, reporterName: q.version.contactName || "" } });
+  wireTextTemplateButton(overlay.querySelector("#qs-text"), "reply", { ticket: { customerName: q.customerName, label: q.label || q.number, reporterName: q.version.contactName || "" } });
   wireDialogForm(overlay, "#qs-form", async () => {
     const to = overlay.querySelector("#qs-to").value.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { showFormError(overlay, "Bitte eine gültige E-Mail-Adresse angeben"); return; }
     const subject = overlay.querySelector("#qs-subject").value.trim();
     const text = overlay.querySelector("#qs-text").value.trim();
     if (!subject || !text) { showFormError(overlay, "Betreff und Text sind erforderlich"); return; }
-    const ok = await stackDialog.confirm(`Angebot ${q.number} jetzt an ${to} senden?${resend ? "" : " Version " + prev.version + " wird dabei festgeschrieben."}`, { title: "Angebot senden", confirmLabel: "Jetzt senden" });
+    const ok = await stackDialog.confirm(`${q.number ? `Angebot ${q.number}` : "Das Angebot"} jetzt an ${to} senden?${resend ? "" : " Version " + prev.version + " wird dabei festgeschrieben."}`, { title: "Angebot senden", confirmLabel: "Jetzt senden" });
     if (!ok) return;
     try {
       await api(`/api/quotes/${q.id}/send`, { method: "POST", body: { confirm: true, to, subject, text } });

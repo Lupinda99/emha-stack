@@ -39,10 +39,14 @@ function percentOf(used, budget) {
 
 // Fortschritt gegen Budget. Sind Stunden UND Betrag gesetzt, bestimmt der höhere Wert die Stufe.
 // state: none (kein Budget) · ok · warn (ab 80 %) · over (ab 100 %). Immer mit Wort und Zeichen.
-function progress({ budgetMinutes = null, budgetCents = null, usedMinutes = 0, usedCents = 0 } = {}) {
+// withPrices = false (Aufrufer ohne „preise.sehen"): kein Betragsteil (euro = null), und Prozent und
+// Stufe hängen nur an den Stunden — ein Betragsprozent verriete das Verhältnis Verbrauch/Budget in €.
+// amountHidden sagt dann, dass es ein (unsichtbares) Betragsbudget gibt.
+function progress({ budgetMinutes = null, budgetCents = null, usedMinutes = 0, usedCents = 0, withPrices = true } = {}) {
   const hours = { budgetMinutes: budgetMinutes > 0 ? budgetMinutes : null, usedMinutes, percent: percentOf(usedMinutes, budgetMinutes) };
-  const euro = { budgetCents: budgetCents > 0 ? budgetCents : null, usedCents, percent: percentOf(usedCents, budgetCents) };
-  const candidates = [["hours", hours.percent], ["amount", euro.percent]].filter(([, p]) => p != null);
+  const euro = withPrices ? { budgetCents: budgetCents > 0 ? budgetCents : null, usedCents, percent: percentOf(usedCents, budgetCents) } : null;
+  const amountHidden = !withPrices && budgetCents > 0;
+  const candidates = [["hours", hours.percent], ["amount", euro ? euro.percent : null]].filter(([, p]) => p != null);
   let percent = null;
   let driver = null;
   for (const [name, p] of candidates) {
@@ -51,7 +55,8 @@ function progress({ budgetMinutes = null, budgetCents = null, usedMinutes = 0, u
   const state = percent == null ? "none" : percent >= OVER_PERCENT ? "over" : percent >= WARN_PERCENT ? "warn" : "ok";
   const WORDS = { none: "kein Budget", ok: "im Rahmen", warn: "Warnung: über 80 % verbraucht", over: "Budget überschritten" };
   const SIGNS = { none: "–", ok: "✓", warn: "!", over: "✕" };
-  return { hours, euro, percent, driver, state, word: WORDS[state], sign: SIGNS[state] };
+  const word = state === "none" && amountHidden ? "Budget als Betrag (nur mit Preisrecht sichtbar)" : WORDS[state];
+  return { hours, euro, percent, driver, state, word, sign: SIGNS[state], amountHidden };
 }
 
 // --- Verbrauch aus den Zeiteinträgen -------------------------------------------------------------
@@ -214,7 +219,7 @@ function taskRow(r, names) {
   };
 }
 
-function projectRow(r, { usage, tasks, names, customerName }) {
+function projectRow(r, { usage, tasks, names, customerName, withPrices = true }) {
   const u = usage || { minutes: 0, billableMinutes: 0, cents: 0, openPrice: 0, entries: 0 };
   return {
     id: r.id, customerId: r.customer_id, customerName: customerName != null ? customerName : r.customer_name || null,
@@ -225,7 +230,7 @@ function projectRow(r, { usage, tasks, names, customerName }) {
     budgetMinutes: r.budget_minutes || null, budgetHours: r.budget_minutes ? r.budget_minutes / 60 : null,
     budgetCents: r.budget_cents || null, quoteId: r.quote_id || null,
     usedMinutes: u.minutes, billableMinutes: u.billableMinutes, usedCents: u.cents, openPriceEntries: u.openPrice,
-    progress: progress({ budgetMinutes: r.budget_minutes, budgetCents: r.budget_cents, usedMinutes: u.minutes, usedCents: u.cents }),
+    progress: progress({ budgetMinutes: r.budget_minutes, budgetCents: r.budget_cents, usedMinutes: u.minutes, usedCents: u.cents, withPrices }),
     tasks: tasks || { open: 0, done: 0, overdue: 0 },
     demo: !!r.demo,
     createdAt: r.created_at, updatedAt: r.updated_at,
@@ -233,14 +238,15 @@ function projectRow(r, { usage, tasks, names, customerName }) {
 }
 
 // Zusammenfassung für die Kundenakte (Cockpit): laufende Projekte zählen, die zwei mit dem
-// höchsten Budgetverbrauch als eigene Zeilen. Beträge kommen nicht vor (nur Prozent und Stunden).
-function summaryItems(db, customer, { url }) {
+// höchsten Budgetverbrauch als eigene Zeilen. Beträge kommen nicht vor (nur Prozent und Stunden);
+// ohne „preise.sehen" des Aufrufers (withPrices = false) zählt nur das Stunden-Prozent.
+function summaryItems(db, customer, { url, withPrices = true }) {
   const rows = db.prepare("SELECT * FROM projects WHERE customer_id = ? AND status IN ('geplant','aktiv','pausiert') ORDER BY id").all(customer.id);
   if (!rows.length) return [];
   const usage = usageFor(db, rows.map((r) => r.id));
   const items = [{ kind: "count", label: "Laufende Projekte", value: rows.length, url }];
   const ranked = rows
-    .map((r) => ({ r, p: progress({ budgetMinutes: r.budget_minutes, budgetCents: r.budget_cents, usedMinutes: usage.get(r.id).minutes, usedCents: usage.get(r.id).cents }) }))
+    .map((r) => ({ r, p: progress({ budgetMinutes: r.budget_minutes, budgetCents: r.budget_cents, usedMinutes: usage.get(r.id).minutes, usedCents: usage.get(r.id).cents, withPrices }) }))
     .sort((a, b) => (b.p.percent == null ? -1 : b.p.percent) - (a.p.percent == null ? -1 : a.p.percent))
     .slice(0, 2);
   for (const { r, p } of ranked) {
@@ -290,10 +296,10 @@ function registerProjectRoutes(app, deps) {
     return row;
   }
 
-  function fullRow(row, names) {
+  function fullRow(row, names, req) {
     const usage = usageFor(db, [row.id]).get(row.id);
     const tasks = taskCountsFor(db, [row.id]).get(row.id);
-    return projectRow(row, { usage, tasks, names });
+    return projectRow(row, { usage, tasks, names, withPrices: canPrice(req) });
   }
 
   app.get("/api/projects", (req, res) => {
@@ -313,7 +319,7 @@ function registerProjectRoutes(app, deps) {
     const names = userDisplayNames();
     const ticketCounts = new Map(db.prepare(`SELECT project_id, COUNT(*) AS n FROM tickets WHERE project_id IN (${ids.map(() => "?").join(",") || "NULL"}) GROUP BY project_id`).all(...ids).map((r) => [r.project_id, r.n]));
     const projects = rows
-      .map((r) => ({ ...projectRow(r, { usage: usage.get(r.id), tasks: tasks.get(r.id), names }), ticketCount: ticketCounts.get(r.id) || 0 }))
+      .map((r) => ({ ...projectRow(r, { usage: usage.get(r.id), tasks: tasks.get(r.id), names, withPrices: canPrice(req) }), ticketCount: ticketCounts.get(r.id) || 0 }))
       .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || (a.endDate || "9999").localeCompare(b.endDate || "9999") || a.name.localeCompare(b.name, "de"));
     res.json({ projects, statuses: STATUSES });
   });
@@ -339,7 +345,7 @@ function registerProjectRoutes(app, deps) {
     const row = loadProject(req, res);
     if (!row) return undefined;
     const names = userDisplayNames();
-    const project = fullRow(row, names);
+    const project = fullRow(row, names, req);
     const cond = visibilityCondition ? visibilityCondition(req, authUser(req).username) : null;
     const tickets = db
       .prepare(

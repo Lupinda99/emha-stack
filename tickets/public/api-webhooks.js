@@ -70,20 +70,50 @@ function apiLastDeliveryHtml(w) {
   return `${API_DELIVERY_STATE[l.state] || escapeHtml(l.state)}<br><span class="muted text-xs">${escapeHtml(fmtDate(l.at))}${l.error ? ` · ${escapeHtml(l.error)}` : ""}</span>`;
 }
 
+// Ziel-URL: alle sehen nur Host und maskierten Pfad; der Besitzer kann die volle Adresse aufdecken.
+function apiHookUrlHtml(w) {
+  const masked = `<span class="mono" id="apiw-url-${w.id}">${escapeHtml(w.urlMasked || w.host)}</span>`;
+  if (!w.isOwner || !w.url) return masked;
+  return `${masked} <button type="button" class="btn-icon apiw-url-reveal" data-id="${w.id}" aria-pressed="false" title="Ziel-URL anzeigen" aria-label="Ziel-URL von ${escapeHtml(w.name)} anzeigen">${EYE_ICON}</button>`;
+}
+
+function apiHookActionsHtml(w) {
+  const dataAttrs = `data-id="${w.id}" data-name="${escapeHtml(w.name)}" data-owner="${escapeHtml(w.ownerName)}" data-own="${w.isOwner ? "1" : ""}"`;
+  return [
+    w.isOwner ? `<button type="button" class="btn btn-ghost btn-sm apiw-edit" data-id="${w.id}">Bearbeiten</button>` : "",
+    `<button type="button" class="btn btn-ghost btn-sm apiw-test" data-id="${w.id}">Test senden</button>`,
+    `<button type="button" class="btn btn-ghost btn-sm apiw-log" data-id="${w.id}">Zustell-Log</button>`,
+    w.isOwner ? `<button type="button" class="btn btn-ghost btn-sm apiw-rotate" ${dataAttrs}>Geheimnis erneuern</button>` : "",
+    w.active ? `<button type="button" class="btn btn-ghost btn-sm apiw-off" ${dataAttrs}>Deaktivieren</button>` : "",
+    `<button type="button" class="btn btn-danger btn-sm apiw-del" ${dataAttrs}>Löschen</button>`,
+  ].join("");
+}
+
+function apiHookLogHtml(list) {
+  if (!list || !list.length) return "";
+  const rows = list.map((e) => `<tr>
+      <td>${escapeHtml(fmtDate(e.at))}</td>
+      <td>${escapeHtml(e.webhookName)}</td>
+      <td>${escapeHtml(e.actionWord)}</td>
+      <td>${escapeHtml(e.actorName)}${e.foreign ? ` <span class="muted text-xs">(Besitzer: ${escapeHtml(e.owner)})</span>` : ""}</td>
+    </tr>`).join("");
+  return `<h3 class="mt-3">Verlauf</h3>
+    <div class="table-wrap"><table class="data-table"><caption class="sr-only">Verlauf der Webhook-Verwaltung</caption>
+      <thead><tr><th scope="col">Zeit</th><th scope="col">Webhook</th><th scope="col">Aktion</th><th scope="col">Durch</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+}
+
 function apiHooksHtml(d) {
   const rows = d.webhooks.map((w) => `<tr data-row-menu="">
-      <td><button type="button" class="row-link apiw-edit" data-id="${w.id}">${escapeHtml(w.name)}</button>${w.demo ? ' <span class="badge">Demo</span>' : ""}
-        <br><span class="muted text-xs mono">${escapeHtml(w.host)}</span></td>
+      <td><button type="button" class="row-link ${w.isOwner ? "apiw-edit" : "apiw-log"}" data-id="${w.id}">${escapeHtml(w.name)}</button>${w.demo ? ' <span class="badge">Demo</span>' : ""}
+        <br><span class="muted text-xs">${apiHookUrlHtml(w)}</span>
+        <br><span class="muted text-xs">Besitzer: ${w.isOwner ? "du" : escapeHtml(w.ownerName)}</span></td>
       <td>${apiHookStateHtml(w)}</td>
       <td>${w.events.map((e) => `<span class="badge">${escapeHtml(e)}</span>`).join(" ")}${w.includeInternal ? '<br><span class="muted text-xs">mit internen Kommentaren</span>' : ""}</td>
       <td>${apiLastDeliveryHtml(w)}</td>
       <td>${w.pending ? `${w.pending} ausstehend` : "—"}${w.failedLastWeek ? `<br><span class="muted text-xs">${w.failedLastWeek} gescheitert (7 Tage)</span>` : ""}</td>
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${w.name}`)}<div data-row-actions hidden>
-        <button type="button" class="btn btn-ghost btn-sm apiw-edit" data-id="${w.id}">Bearbeiten</button>
-        <button type="button" class="btn btn-ghost btn-sm apiw-test" data-id="${w.id}">Test senden</button>
-        <button type="button" class="btn btn-ghost btn-sm apiw-log" data-id="${w.id}">Zustell-Log</button>
-        <button type="button" class="btn btn-ghost btn-sm apiw-rotate" data-id="${w.id}" data-name="${escapeHtml(w.name)}">Geheimnis erneuern</button>
-        <button type="button" class="btn btn-danger btn-sm apiw-del" data-id="${w.id}" data-name="${escapeHtml(w.name)}">Löschen</button>
+        ${apiHookActionsHtml(w)}
       </div></td>
     </tr>`).join("");
   const notReady = d.webhooksReady === false
@@ -93,13 +123,14 @@ function apiHooksHtml(d) {
   return `<section class="card admin-sec" data-sec="api-hooks">
     <div class="card-head"><h2>Webhooks</h2><span class="muted">${d.webhooks.length}</span></div>
     ${notReady}
-    <p class="muted">Der Service Desk meldet Ereignisse per HTTPS an eine Adresse deiner Wahl, signiert mit HMAC-SHA256. Gesendet wird nur, was die Person, die den Webhook angelegt hat, selbst sehen darf. Nach drei endgültig gescheiterten Zustellungen in Folge schaltet sich ein Webhook ab und du bekommst eine Meldung in der Glocke.</p>
+    <p class="muted">Der Service Desk meldet Ereignisse per HTTPS an eine Adresse deiner Wahl, signiert mit HMAC-SHA256. Gesendet wird nur, was die Person, die den Webhook angelegt hat, selbst sehen darf. Nach drei endgültig gescheiterten Zustellungen in Folge schaltet sich ein Webhook ab und du bekommst eine Meldung in der Glocke. Ändern und das Geheimnis erneuern kann nur der Besitzer; fremde Webhooks kannst du deaktivieren oder löschen (der Besitzer bekommt eine Meldung).</p>
     ${d.webhooks.length === 0
       ? `<div class="empty-state"><h3>Noch kein Webhook</h3><p>Ein Webhook schickt zum Beispiel jedes neue Ticket an n8n oder Teams.</p>${newBtn("btn btn-primary")}</div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Webhooks</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Ereignisse</th><th scope="col">Letzte Zustellung</th><th scope="col">Warteschlange</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody></table></div>
       ${newBtn("btn btn-ghost btn-sm") ? `<div class="toolbar mt-3">${newBtn("btn btn-ghost btn-sm")}</div>` : ""}`}
+    ${apiHookLogHtml(d.webhookLog)}
     <p class="field-error form-error" hidden></p>
   </section>`;
 }
@@ -176,7 +207,10 @@ function wireApiPage(d) {
     }
   }));
   view.querySelectorAll(".apiw-new").forEach((b) => b.addEventListener("click", () => openWebhookDialog(null)));
-  view.querySelectorAll(".apiw-edit").forEach((b) => b.addEventListener("click", () => openWebhookDialog(d.webhooks.find((w) => String(w.id) === b.dataset.id))));
+  view.querySelectorAll(".apiw-edit").forEach((b) => b.addEventListener("click", () => {
+    const w = d.webhooks.find((x) => String(x.id) === b.dataset.id);
+    if (w && w.isOwner) openWebhookDialog(w);
+  }));
   view.querySelectorAll(".apiw-log").forEach((b) => b.addEventListener("click", () => openWebhookLog(Number(b.dataset.id))));
   view.querySelectorAll(".apiw-test").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;
@@ -201,8 +235,29 @@ function wireApiPage(d) {
       showFormError(hookSec, err.message);
     }
   }));
+  view.querySelectorAll(".apiw-url-reveal").forEach((b) => b.addEventListener("click", () => {
+    const w = d.webhooks.find((x) => String(x.id) === b.dataset.id);
+    const span = document.getElementById(`apiw-url-${b.dataset.id}`);
+    if (!w || !span || !w.url) return;
+    const show = b.getAttribute("aria-pressed") !== "true";
+    span.textContent = show ? w.url : w.urlMasked || w.host;
+    b.setAttribute("aria-pressed", show ? "true" : "false");
+    b.title = show ? "Ziel-URL verbergen" : "Ziel-URL anzeigen";
+  }));
+  const foreignNote = (b) => (b.dataset.own ? "" : ` Er gehört ${b.dataset.owner}; diese Person bekommt eine Meldung, und die Aktion steht im Verlauf.`);
+  view.querySelectorAll(".apiw-off").forEach((b) => b.addEventListener("click", async () => {
+    const ok = await window.stackDialog.confirm(`Den Webhook „${b.dataset.name}“ deaktivieren? Er stellt dann nichts mehr zu; ausstehende Zustellungen verfallen. Wieder einschalten kann nur der Besitzer.${foreignNote(b)}`, { title: "Webhook deaktivieren", confirmLabel: "Deaktivieren" });
+    if (!ok) return;
+    try {
+      await api(`/api/settings/webhooks/${b.dataset.id}/deactivate`, { method: "POST" });
+      flash("Webhook deaktiviert.");
+      render();
+    } catch (err) {
+      showFormError(hookSec, err.message);
+    }
+  }));
   view.querySelectorAll(".apiw-del").forEach((b) => b.addEventListener("click", async () => {
-    const ok = await window.stackDialog.confirm(`Den Webhook „${b.dataset.name}“ samt Zustell-Log löschen?`, { title: "Webhook löschen", confirmLabel: "Löschen" });
+    const ok = await window.stackDialog.confirm(`Den Webhook „${b.dataset.name}“ samt Zustell-Log löschen?${foreignNote(b)}`, { title: "Webhook löschen", confirmLabel: "Löschen" });
     if (!ok) return;
     try {
       await api(`/api/settings/webhooks/${b.dataset.id}`, { method: "DELETE" });

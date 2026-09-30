@@ -372,4 +372,30 @@ if (!enabled) {
     const none = await RR.avStats(db.pool, await customer("Ohne AV GmbH"), bounds, Date.now());
     assert.equal(none.counts, null);
   });
+
+  test("Wettlauf Takt und Ergebnis: das Ergebnis wartet auf die Takt-Sperre, genau ein Alarm; der Index verbietet Doppelte", async () => {
+    const k = await customer("Wettlauf AV");
+    const a = await agent(k);
+    const holder = await db.pool.connect();
+    try {
+      await holder.query("SELECT pg_advisory_lock($1)", [engine.LOCK]); // hält die Sperre wie der Takt
+      let done = false;
+      const pending = report(a, output({ scState: 393472, def: { av: false, rtp: false } })).then((r) => { done = true; return r; });
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(done, false, "die Auswertung wartet auf die Sperre des Takts");
+      assert.equal((await alertsOf(a)).length, 0);
+      // Der Takt bewertet währenddessen denselben Agenten (das Ergebnis ist schon gespeichert).
+      assert.equal((await engine.evaluateAgent(holder, a, { events: [] })).opened, 1);
+      await holder.query("SELECT pg_advisory_unlock($1)", [engine.LOCK]);
+      assert.equal((await pending).ok, true);
+    } finally {
+      holder.release();
+    }
+    const open = (await alertsOf(a)).filter((x) => ["open", "acknowledged", "suppressed"].includes(x.status));
+    assert.equal(open.length, 1, "genau ein offener Alarm");
+    await assert.rejects(
+      q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, detail, severity, kind, ticket_external_id)
+         VALUES ($1, $2, 'x', 'x', '', 'error', 'av', $3)`, [k, a.general_device_id, engine.agentExternalId(a.id)]),
+      (err) => err.code === "23505", "zweiter offener Alarm mit derselben Ticket-ID scheitert am Index (Migration 055)");
+  });
 }

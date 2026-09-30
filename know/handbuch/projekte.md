@@ -52,7 +52,10 @@ Tickets des Projekts, auch schon abgerechnete.
   die ein Stundenpaket oder eine Flatrate abdeckt, kostet hier 0 €. Tätigkeiten ohne Stundensatz
   werden nicht mitgerechnet, die Seite nennt ihre Anzahl.
 - Sind Stunden **und** Euro als Budget gesetzt, bestimmt der höhere Wert die Stufe.
-- Ohne Recht „Preise sehen“ bleibt nur der Prozentwert für den Euro-Anteil sichtbar, nie ein Betrag.
+- Ohne Recht „Preise sehen“ gibt es keinen Euro-Anteil, auch keinen Prozentwert daraus: Fortschritt
+  und Stufe rechnen dann nur mit den Stunden. Hat ein Projekt nur ein Betragsbudget, steht dort
+  „Budget als Betrag (nur mit Preisrecht sichtbar)“. Dasselbe gilt für die Projektzeilen in der
+  Kundenakte, die zudem nur mit „Projekte sehen“ erscheinen.
 
 Dazu zeigt die Seite die **Aufgaben** (offen, erledigt, überfällig) und die **nächsten Termine** der
 Projekt-Tickets aus der [Planung](app:tickets#/planung).

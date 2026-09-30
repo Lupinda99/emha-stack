@@ -307,6 +307,82 @@ test("Test senden: sofort, einmal, auch wenn aus; Zustell-Log sichtbar; Geheimni
   assert.equal(hookRow(h.id), undefined);
 });
 
+test("Fremder Webhook: nur der Besitzer ändert und erneuert; andere deaktivieren/löschen mit Verlauf und Meldung; URL maskiert", async () => {
+  const KELLER = H("b.keller");
+  const h = await newHook({ name: "Keller privat", url: "https://hooks.example.test/geheim/pfad?token=abc", events: ["ticket.created"] }, KELLER);
+  const before = hookRow(h.id);
+  // Liste: der Kollege sieht Host und maskierten Pfad, der Besitzer die volle Adresse.
+  const adminView = (await call("GET", "/api/settings/api-keys")).data;
+  const seen = adminView.webhooks.find((w) => w.id === h.id);
+  assert.equal(seen.isOwner, false);
+  assert.equal(seen.url, null);
+  assert.equal(seen.urlMasked, "https://hooks.example.test/…");
+  assert.ok(!JSON.stringify(adminView).includes("geheim") && !JSON.stringify(adminView).includes("token=abc"), "Pfad und Query nicht an Nicht-Besitzer");
+  assert.equal((await call("GET", `/api/settings/webhooks/${h.id}/deliveries`)).data.webhook.url, null);
+  const own = (await call("GET", "/api/settings/api-keys", { headers: KELLER })).data.webhooks.find((w) => w.id === h.id);
+  assert.equal(own.isOwner, true);
+  assert.equal(own.url, "https://hooks.example.test/geheim/pfad?token=abc");
+  assert.equal(W.maskUrl("https://hooks.example.test/"), "https://hooks.example.test/");
+  assert.equal(W.maskUrl("https://hooks.example.test:8443/x"), "https://hooks.example.test:8443/…");
+
+  // Ändern (Ziel umbiegen, interne Notizen an) und Geheimnis erneuern: nur der Besitzer.
+  const put = await call("PUT", `/api/settings/webhooks/${h.id}`, { body: { name: "Umgebogen", url: "https://rebind.example.test/meins", events: W.EVENT_KEYS, includeInternal: true, active: true } });
+  assert.equal(put.status, 403);
+  assert.match(put.data.error, /Nur der Besitzer/);
+  const rot = await call("POST", `/api/settings/webhooks/${h.id}/rotate`);
+  assert.equal(rot.status, 403);
+  assert.equal(rot.data.secret, undefined);
+  const after1 = hookRow(h.id);
+  assert.equal(after1.url, before.url);
+  assert.equal(after1.include_internal, 0);
+  assert.equal(after1.secret_enc, before.secret_enc);
+  assert.equal(after1.name, "Keller privat");
+
+  // Deaktivieren darf der Kollege — mit Verlauf und Glocke an den Besitzer.
+  notified.length = 0;
+  const offR = await call("POST", `/api/settings/webhooks/${h.id}/deactivate`);
+  assert.equal(offR.status, 200, JSON.stringify(offR.data));
+  assert.equal(hookRow(h.id).active, 0);
+  assert.match(hookRow(h.id).disabled_reason, /a\.schmidt/);
+  assert.ok(offR.data.webhookLog.some((e) => e.webhookId === h.id && e.action === "deaktiviert" && e.actor === "a.schmidt" && e.owner === "b.keller" && e.foreign));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(notified.some((n) => n.recipients.users.includes("b.keller") && /deaktiviert/.test(n.subject)), "Glocke an den Besitzer");
+  // Wieder einschalten nur durch den Besitzer.
+  assert.equal((await call("PUT", `/api/settings/webhooks/${h.id}`, { body: { name: "Keller privat", url: before.url, events: ["ticket.created"], active: true } })).status, 403);
+  assert.equal((await call("PUT", `/api/settings/webhooks/${h.id}`, { headers: KELLER, body: { name: "Keller privat", url: before.url, events: ["ticket.created"], active: true } })).status, 200);
+  assert.equal(hookRow(h.id).active, 1);
+
+  // Eigenes Deaktivieren: keine Glocke an sich selbst.
+  const mine = await newHook({ name: "Eigener" });
+  notified.length = 0;
+  assert.equal((await call("POST", `/api/settings/webhooks/${mine.id}/deactivate`)).status, 200);
+  assert.equal((await call("POST", `/api/settings/webhooks/${mine.id}/deactivate`)).status, 200, "zweimal ist harmlos");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(notified.filter((n) => /Eigener/.test(n.subject)).length, 0);
+
+  // Löschen darf der Kollege; der Verlauf überlebt den Webhook.
+  notified.length = 0;
+  const del = await call("DELETE", `/api/settings/webhooks/${h.id}`);
+  assert.equal(del.status, 200);
+  assert.equal(hookRow(h.id), undefined);
+  assert.ok(del.data.webhookLog.some((e) => e.webhookId === h.id && e.action === "geloescht" && e.actionWord === "gelöscht" && e.webhookName === "Keller privat"));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(notified.some((n) => n.recipients.users.includes("b.keller") && /gelöscht/.test(n.subject)));
+  assert.equal((await call("POST", `/api/settings/webhooks/${h.id}/deactivate`)).status, 404);
+  await call("DELETE", `/api/settings/webhooks/${mine.id}`);
+});
+
+test("Fremde API-Schlüssel: nicht änderbar (kein PUT), nur widerrufbar — mit Namen des Widerrufenden", async () => {
+  const k = await call("POST", "/api/settings/api-keys", { headers: H("b.keller"), body: { name: "Keller-Skript", scopes: ["tickets:read"] } });
+  assert.equal(k.status, 201, JSON.stringify(k.data));
+  const put = await call("PUT", `/api/settings/api-keys/${k.data.id}`, { body: { name: "umbenannt", scopes: ["tickets:write"] } });
+  assert.ok([404, 405].includes(put.status), `kein Ändern möglich (Status ${put.status})`);
+  const row = db.prepare("SELECT * FROM api_keys WHERE id = ?").get(k.data.id);
+  assert.equal(row.name, "Keller-Skript");
+  assert.equal((await call("POST", `/api/settings/api-keys/${k.data.id}/revoke`)).status, 200);
+  assert.equal(db.prepare("SELECT revoked_by FROM api_keys WHERE id = ?").get(k.data.id).revoked_by, "a.schmidt");
+});
+
 test("Verwaltung nur mit „einstellungen.verwalten“", async () => {
   ROLES["c.ohne"] = ALL.filter((k) => k !== "einstellungen.verwalten");
   const r = await call("POST", "/api/settings/webhooks", { headers: H("c.ohne", false), body: { name: "x", url: "https://hooks.example.test/", events: ["ticket.created"] } });

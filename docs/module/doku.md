@@ -1005,6 +1005,13 @@ stabile Ticket-IDs.
   Hinweis (kein Alarm) bei zwei aktiven Produkten (Dienst-only-Produkte auf Arbeitsplätzen zählen
   nicht mit). Frische wie Backup: ok/outdated → unknown mit `hold` nach 3 × Intervall + 15 min.
   `threatsToAlert`: nicht gemeldet und (aktiv/nicht entfernt/unbekannt oder ≤ 72 h alt).
+- **Sperre** (Nachprüfung Welle 4, `lib/engine-lock.js`): `ingestIfOwn` (Ergebnis aus agent-api) und
+  die Neubewertung nach einer Änderung in der Oberfläche bewerten per `evaluateLocked` in einer
+  Transaktion unter `pg_advisory_xact_lock(LOCK)` — derselbe Schlüssel wie der Takt, sonst legten
+  beide gleichzeitig je einen Alarm an. Zweite Sicherung: Migration 055, partieller Eindeutigkeits-
+  index `idx_alerts_engine_open_unique` (ein offener Alarm je `kind` 'backup'/'av' und
+  `ticket_external_id`; vorhandene Doppelte schließt die Migration, der jüngste bleibt), Anlegen mit
+  `ON CONFLICT DO NOTHING` und Übernahme des vorhandenen. Gilt genauso für `backup-engine.js`.
 - **Takt** (`av-engine.js`, alle 5 min, Lock 7773): je aktivem Agent (ohne Demo-Kunden, nur online,
   höchstens 200 je Takt, nie zwei offene) im Intervall `avIntervalMinutes` (Vorgabe 240); danach
   `evaluateAgent` für alle mit Stand. Richtlinie aus → kein Befehl, Zustandsalarm schließt.
