@@ -871,6 +871,9 @@ button.summary-row:hover { background: var(--accent-wash); }
 .dp-tabs > .more-menu > .tab-btn { display: inline-flex; align-items: flex-end; gap: 2px; }
 /* „Aktionen": was gerade nicht geht, bleibt mit Grund (.menu-hint) sichtbar. */
 .dp-actions .menu-item:disabled { color: var(--muted); cursor: not-allowed; background: none; }
+/* Gesperrtes Schnellsymbol: fokussierbar (aria-disabled), ein Klick nennt den Grund. tokens.css kennt
+   .btn[aria-disabled] und .btn-icon:disabled, aber noch kein .btn-icon[aria-disabled]. */
+.page-quick .btn-icon[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; }
 .dp-notices:empty { display: none; }
 .dp-unlinked .rel-list { flex: 1 1 100%; }
 
@@ -910,6 +913,14 @@ button.summary-row:hover { background: var(--accent-wash); }
 .dt-clip-customer { --clip: 11rem; }
 .data-table thead th.dt-th-wrap { white-space: normal; }
 .dt-origin { display: block; margin-left: 24px; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-normal); line-height: 1.2; }
+/* Name im Zeilen-Link (Symbol + gekürzter Name): Unterstreichen erreicht den inline-block nicht von selbst. */
+.row-link.cell-name .dt-clip-name { min-width: 0; }
+.row-link.cell-name:hover .dt-clip-name { text-decoration: underline; }
+/* Weitere Befunde einer Zeile zum Aufklappen (Tastatur, Touch) — über der Klickfläche der Zeile. */
+.dt-issues { font-size: var(--fs-xs); }
+.dt-issues > summary { position: relative; z-index: 1; width: fit-content; color: var(--muted); cursor: pointer; }
+.dt-issues > summary:hover { color: var(--text); }
+.dt-issues > ul { margin: 2px 0 0; padding-left: 1.1em; white-space: normal; }
 .dt-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .dt-foot > .cluster { margin-left: auto; }
 

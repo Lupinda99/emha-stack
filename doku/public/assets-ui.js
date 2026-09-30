@@ -721,7 +721,12 @@ async function mountRelations(container, opts) {
     }
   }
 
-  const reload = () => mountRelations(container, { ...opts, preloaded: null });
+  // opts.onChange: nach jeder Änderung Bescheid geben (die Geräteseite zeigt Abhängigkeiten auch im
+  // Überblick und lädt sie dann beim nächsten Reiterwechsel frisch).
+  const reload = () => {
+    if (typeof opts.onChange === "function") opts.onChange();
+    return mountRelations(container, { ...opts, preloaded: null });
+  };
 
   container.innerHTML = `
     <p class="section-label">Verknüpfungen</p>

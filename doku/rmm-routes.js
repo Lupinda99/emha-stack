@@ -1169,7 +1169,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const items = await fleet.loadFleet(pool, { customerId: Number.isInteger(customerId) && customerId > 0 ? customerId : null });
     res.json(fleet.pageFleet(items, {
       state: String(req.query.state || ""), q: String(req.query.q || "").slice(0, 100),
-      page: req.query.page, pageSize: req.query.pageSize,
+      page: req.query.page, pageSize: req.query.pageSize, device: req.query.device,
     }));
   });
 

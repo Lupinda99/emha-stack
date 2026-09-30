@@ -20,7 +20,9 @@
     { key: "zustand", label: "Zustand", def: true, sort: true, server: true },
     { key: "verbindung", label: "Verbindung", def: true, sort: true },
     { key: "kunde", label: "Kunde", def: true, sort: true, modes: ["global"] },
-    { key: "typ", label: "Typ", def: true, sort: true },
+    // Typ nicht in der Vorgabe: das Symbol am Namen zeigt ihn schon (Entscheidung Review B; spart
+    // Breite bei 1366 px mit offener Seitenleiste). Über „Spalten wählen" zuschaltbar.
+    { key: "typ", label: "Typ", def: false, sort: true },
     { key: "os", label: "Betriebssystem", def: true, sort: true },
     { key: "standort", label: "Standort", def: true, sort: true },
     { key: "ip", label: "IP", def: true, sort: true },
@@ -74,7 +76,7 @@
       case "standort": return text(r.location).toLowerCase();
       case "ip": return r.ip ? ipKey(r.ip) : "";
       case "updates": return r.updates == null ? -1 : r.updates;
-      case "alarme": return r.alerts || 0;
+      case "alarme": return r.alerts == null ? -1 : r.alerts;
       case "garantie": return text(r.warranty) || "9999";
       default: return text(r.name).toLowerCase();
     }
@@ -106,7 +108,7 @@
       case "standort": return text(r.location);
       case "ip": return text(r.ip);
       case "updates": return r.updates == null ? "" : String(r.updates);
-      case "alarme": return String(r.alerts || 0);
+      case "alarme": return r.alerts == null ? "" : String(r.alerts);
       case "tags": return (r.tags || []).join(", ");
       case "ueberwachung": return r.monitor ? text(r.monitor.state) : "";
       case "tickets": return r.tickets == null ? "" : String(r.tickets);
@@ -219,7 +221,8 @@ function dtCustomerRows() {
         connection: { dot: conn.dot, label: a || (d && d.last_seen_at) ? conn.label : "" },
         seenMs: dtSeenMs(a, d),
         updates: fleet ? fleet.patchesOpen : a && file ? file.patchesOpen : null,
-        alerts: d ? d.open_alerts || 0 : 0,
+        // Alarme hängen am Doku-Gerät: ohne Gerät (nur Agent, nur Schrank) „–" statt einer geratenen 0.
+        alerts: d ? d.open_alerts || 0 : null,
         tags: r.tags || [],
         warranty: file ? file.warrantyUntil || "" : "",
         maintenance: Boolean(fleet && fleet.inMaintenance),
@@ -253,7 +256,7 @@ function dtGlobalRows() {
       name: i.name, kind: P.kindOf(i.kind, i.os), type: typeLabel(i.kind), os: i.os || "", location: i.location || "", ip: i.ip || "",
       health, issues: i.issues || [],
       connection: on ? { dot: on.kind === "ok" ? "is-ok" : on.kind === "stale" ? "is-stale" : "is-never", label: on.label } : { dot: "is-never", label: "" },
-      seenMs: seen, updates: i.hasAgent ? i.patchesOpen || 0 : null, alerts: i.openAlerts || 0, tags: [],
+      seenMs: seen, updates: i.hasAgent ? i.patchesOpen || 0 : null, alerts: rack ? null : i.openAlerts || 0, tags: [],
       warranty: i.warrantyUntil || "", maintenance: Boolean(i.inMaintenance), pendingReboot: Boolean(i.pendingReboot),
       origin: "", rowKind: rack ? "rack" : "device", monitor: ext ? (e ? e.monitor : null) : undefined, tickets: null,
       selectable: !rack, source: i.source,
@@ -273,6 +276,10 @@ function dtRows() {
 // --- Kunde › Geräte ----------------------------------------------------------------------------
 
 async function renderCustomerDeviceTable(customerId, query) {
+  // Von einer Geräteseite hierher: oben beginnen (device-page-ui.js, Review B, M1). Späte Antworten
+  // nach einem weiteren Routenwechsel zeichnen nichts mehr (M2).
+  dpEnterPlace(`${customerId}:geraete`);
+  const token = dpRouteToken();
   view.innerHTML = loadingHtml("Lädt Geräte...");
   const T = window.dokuDeviceTable;
   const q0 = query || new URLSearchParams();
@@ -293,6 +300,7 @@ async function renderCustomerDeviceTable(customerId, query) {
     rmm ? api(`/api/rmm/fleet?customer=${customerId}&pageSize=500`).catch(() => null) : null,
     dtLoadPrefs(),
   ]);
+  if (dpRouteMoved(token)) return;
   if (tagRes && tagRes.tags) customerTagsCache = tagRes.tags;
   const same = dtState && dtState.mode === "customer" && String(dtState.customerId) === String(customerId);
   const fileItems = fileList ? fileList.items || [] : [];
@@ -541,6 +549,7 @@ function dtWireToolbar() {
   // dort — sonst fände sie nur, was zufällig auf der ersten Seite steht.
   const search = document.getElementById("dt-search");
   let timer = null;
+  let request = 0;
   search?.addEventListener("input", () => {
     s.filter = search.value;
     dtSyncHash();
@@ -548,8 +557,16 @@ function dtWireToolbar() {
     clearTimeout(timer);
     timer = setTimeout(async () => {
       const q = s.filter.trim();
-      const page = await api(`/api/customers/${cid}/devices-overview?limit=${DT_PAGE_SIZE}${q ? `&q=${encodeURIComponent(q)}` : ""}`);
-      if (dtState !== s) return;
+      // Anfragezähler (Review B, M2): eine langsame ältere Antwort („a") überschreibt nie die neuere („ab").
+      const mine = ++request;
+      let page;
+      try {
+        page = await api(`/api/customers/${cid}/devices-overview?limit=${DT_PAGE_SIZE}${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+      } catch (err) {
+        if (mine === request && dtState === s) stackDialog.error(err.message || "Suche fehlgeschlagen.");
+        return;
+      }
+      if (mine !== request || dtState !== s) return;
       s.items = page.items;
       s.total = page.total;
       s.serverFiltered = Boolean(q);
@@ -612,35 +629,56 @@ async function dtChooseColumns() {
   }
 }
 
-// CSV der gefilterten Zeilen (sichtbare Spalten). Global: alle Seiten des aktuellen Filters.
+// CSV der gefilterten Zeilen (sichtbare Spalten) — vollständig (Review B, L3): Kunde lädt vorher die
+// noch nicht geladenen Doku-Geräte nach, global alle Seiten des Filters; Überwachung und Tickets
+// kommen für alle exportierten Geräte dazu, nicht nur für die angezeigte Seite.
+const DT_EXPORT_MAX = 20000;
 async function dtExportCsv(e) {
   const T = window.dokuDeviceTable;
   const s = dtState;
   const btn = e && e.currentTarget;
+  const needExtras = s.columns.some((k) => k === "ueberwachung" || k === "tickets");
+  const keep = { items: s.items, extras: s.extras };
   let rows;
-  if (s.mode === "global") {
-    if (btn) btn.disabled = true;
-    try {
+  let cut = 0;   // Geräte über der Obergrenze, die nicht in der Datei stehen
+  if (btn) btn.disabled = true;
+  try {
+    if (s.mode === "global") {
       const f = { ...s.server.filters };
       const all = [];
-      for (let page = 1; page <= 40; page++) {
+      let total = 0;
+      for (let page = 1; all.length < DT_EXPORT_MAX; page++) {
         const url = allDevicesApiUrl({ ...f, page }, s.activeOnly).replace(/([?&])page=\d+/, `$1page=${page}`) + "&pageSize=500";
         const data = await api(url);
+        total = data.total;
         all.push(...data.items);
         if (all.length >= data.total || !data.items.length) break;
       }
-      const keep = s.items;
+      cut = Math.max(0, total - all.length);
       s.items = all;
+      if (needExtras) s.extras = await dtFetchExtras(all, "global", null);
       rows = dtGlobalRows();
-      s.items = keep;
-    } catch (err) {
-      stackDialog.error(err.message || "Export fehlgeschlagen.");
-      return;
-    } finally {
-      if (btn) btn.disabled = false;
+    } else {
+      const q = s.filter.trim();
+      const all = s.items.slice();
+      while (all.length < (s.total || 0)) {
+        const more = await api(`/api/customers/${s.customerId}/devices-overview?limit=500&offset=${all.length}${q && s.serverFiltered ? `&q=${encodeURIComponent(q)}` : ""}`);
+        if (!more.items.length) break;
+        all.push(...more.items);
+      }
+      s.items = all;
+      if (needExtras && !s.extras) s.extras = await dtFetchExtras(s.fileItems || [], "customer", s.customerId);
+      rows = dtRows();
     }
-  } else {
-    rows = dtRows();
+  } catch (err) {
+    stackDialog.error(err.message || "Export fehlgeschlagen.");
+    return;
+  } finally {
+    // Die Tabelle zeigt weiter ihren Stand; nur der Export sah alles. (Kunde: die Extras gelten für
+    // alle Geräte des Kunden und dürfen bleiben.)
+    s.items = keep.items;
+    if (s.mode === "global" && needExtras) s.extras = keep.extras;
+    if (btn) btn.disabled = false;
   }
   const labels = Object.fromEntries(T.COLUMNS.map((c) => [c.key, c.label]));
   const csv = `﻿${T.toCsv(rows, s.columns, labels)}`;
@@ -653,7 +691,8 @@ async function dtExportCsv(e) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  stackDialog.notice(`${rows.length} ${rows.length === 1 ? "Zeile" : "Zeilen"} exportiert.`);
+  if (cut) stackDialog.warn(`${rows.length} Zeilen exportiert — ${cut} weitere liegen über der Obergrenze von ${DT_EXPORT_MAX}. Filter enger stellen und erneut exportieren.`);
+  else stackDialog.notice(`${rows.length} ${rows.length === 1 ? "Zeile" : "Zeilen"} exportiert.`);
 }
 
 // --- Auswahlleiste und Sammelaktionen ------------------------------------------------------------
@@ -815,8 +854,11 @@ function dtCellHtml(r, key) {
         r.maintenance ? `<span class="badge badge-info">‖ Wartung</span>` : "",
         r.pendingReboot && !(r.issues || []).some((i) => /Neustart/.test(i.text)) ? `<span class="badge" title="Neustart ausstehend">Neustart</span>` : "",
       ].filter(Boolean).join("");
-      const all = (r.issues || []).map((i) => i.text).join(" · ");
-      return `<td data-label="Zustand" data-card="status"><span class="cluster dt-state"><span class="dp-health dt-clip dt-clip-state ${r.health.st}" title="${escapeHtml(all || r.health.word)}"><span aria-hidden="true">${r.health.sign}</span> ${escapeHtml(r.health.word)}</span>${extra}</span></td>`;
+      const texts = (r.issues || []).map((i) => i.text).filter(Boolean);
+      // Mehr als ein Befund: alle aufklappbar (Tastatur und Touch), nicht nur im Tooltip (Review B, L6).
+      const more = texts.length > 1
+        ? `<details class="dt-issues"><summary>alle ${texts.length} Befunde</summary><ul>${texts.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul></details>` : "";
+      return `<td data-label="Zustand" data-card="status"><span class="cluster dt-state"><span class="dp-health dt-clip dt-clip-state ${r.health.st}" title="${escapeHtml(texts.join(" · ") || r.health.word)}"><span aria-hidden="true">${r.health.sign}</span> ${escapeHtml(r.health.word)}</span>${extra}</span>${more}</td>`;
     }
     case "verbindung": return `<td data-label="Verbindung" data-card="meta">${r.connection.label
       ? `<span class="dp-contact"><span class="dot ${r.connection.dot}" aria-hidden="true"></span>${dtClip(r.connection.label, "dt-clip-conn")}</span>`
@@ -829,7 +871,7 @@ function dtCellHtml(r, key) {
     case "standort": return `<td data-label="Standort"${r.location ? ' data-card="meta"' : ' data-card="hide"'}>${r.location ? dtClip(r.location, "dt-clip-loc") : dash}</td>`;
     case "ip": return `<td data-label="IP" class="mono"${r.ip ? ' data-card="meta"' : ' data-card="hide"'}>${r.ip ? escapeHtml(r.ip) : dash}</td>`;
     case "updates": return `<td data-label="Updates offen" class="num"${r.updates ? "" : ' data-card="hide"'}>${r.updates == null ? dash : r.updates ? `<span class="status-warn">${r.updates}</span>` : "0"}</td>`;
-    case "alarme": return `<td data-label="Alarme offen" class="num"${r.alerts ? "" : ' data-card="hide"'}>${r.alerts ? `<span class="status-warn">${r.alerts}</span>` : "0"}</td>`;
+    case "alarme": return `<td data-label="Alarme offen" class="num"${r.alerts ? "" : ' data-card="hide"'}>${r.alerts == null ? dash : r.alerts ? `<span class="status-warn">${r.alerts}</span>` : "0"}</td>`;
     case "tags": return `<td data-label="Tags"${(r.tags || []).length ? "" : ' data-card="hide"'}>${(r.tags || []).length ? `<span class="cluster">${r.tags.map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}</span>` : dash}</td>`;
     case "ueberwachung": {
       if (r.monitor === undefined) return `<td data-label="Überwachung" data-card="hide"><span class="muted">…</span></td>`;
@@ -847,6 +889,8 @@ function dtCellHtml(r, key) {
   }
 }
 
+// Der Zeilen-Link steht direkt in der Namenszelle (Symbol und Name darin): nur so spannt tokens.css
+// (tr:has(> th > .row-link)) die Klickfläche über die ganze Zeile auf.
 function dtRowHtml(r) {
   const s = dtState;
   const href = `#/kunden/${r.customerId}/geraete/${r.dev}`;
@@ -856,7 +900,7 @@ function dtRowHtml(r) {
       data-device-id="${r.deviceId != null ? r.deviceId : ""}" data-agent="${r.agentId != null ? "1" : ""}" data-name="${escapeHtml(r.name)}">
     <td class="st-cell" data-card="hide"></td>
     <td class="select-cell">${pick}</td>
-    <th scope="row" data-card="title"><span class="cell-name">${dtIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" ? "rack" : r.kind)}<a class="row-link dt-clip dt-clip-name" href="${href}" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</a></span>${r.origin ? `<span class="dt-origin">${escapeHtml(r.origin)}</span>` : ""}</th>
+    <th scope="row" data-card="title"><a class="row-link cell-name" href="${href}" title="${escapeHtml(r.name)}">${dtIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" ? "rack" : r.kind)}<span class="dt-clip dt-clip-name">${escapeHtml(r.name)}</span></a>${r.origin ? `<span class="dt-origin">${escapeHtml(r.origin)}</span>` : ""}</th>
     ${s.columns.map((k) => dtCellHtml(r, k)).join("")}
     <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}</td>
   </tr>`;
@@ -923,9 +967,11 @@ function dtRenderFoot(rows) {
     const btn = e.currentTarget;
     btn.disabled = true;
     const q = s.filter.trim();
+    const before = s.items;
     try {
       const more = await api(`/api/customers/${s.customerId}/devices-overview?limit=${DT_PAGE_SIZE}&offset=${s.items.length}${q && s.serverFiltered ? `&q=${encodeURIComponent(q)}` : ""}`);
-      if (dtState !== s) return;
+      // Inzwischen neu gesucht: diese Seite gehört zur alten Trefferliste.
+      if (dtState !== s || s.items !== before) return;
       s.items = s.items.concat(more.items);
       s.total = more.total;
       dtRenderTable();
@@ -936,33 +982,55 @@ function dtRenderFoot(rows) {
   });
 }
 
-// F3: Überwachungszustand und offene Tickets je Zeile — EIN Sammelaufruf je App (Kunde: Überwachung
-// und Tickets; global: nur Überwachung, tickets nimmt je Aufruf genau einen Kunden).
-async function dtLoadExtras() {
-  const s = dtState;
-  s.extrasLoading = true;
-  const src = s.mode === "global" ? s.items : s.fileItems || [];
-  const targets = [...new Set(src.flatMap((i) => [i.ip, i.name]).filter(Boolean).map((t) => t.toLowerCase()))].slice(0, 200);
-  const keys = src.map((i) => i.key).slice(0, 200);
-  const [monitorsData, ticketsData] = await Promise.all([
-    targets.length ? api(s.mode === "global"
-      ? `/api/device-file-monitors-all?targets=${encodeURIComponent(targets.join(","))}`
-      : `/api/customers/${s.customerId}/device-file-monitors?targets=${encodeURIComponent(targets.join(","))}`).catch(() => null) : null,
-    s.mode === "customer" && keys.length ? api(`/api/customers/${s.customerId}/device-file-tickets-batch?keys=${encodeURIComponent(keys.join(","))}`).catch(() => null) : null,
+// F3: Überwachungszustand und offene Tickets zu Geräten (Kunde: Überwachung und Tickets; global: nur
+// Überwachung, tickets nimmt je Aufruf genau einen Kunden). Sammelaufrufe in Blöcken zu 200 — so
+// viel nimmt ein Aufruf; vorher blieb ab dem 201. Gerät „Tickets offen" auf einer geratenen 0
+// (Review B, L4). Ergebnis: Schlüssel → { monitor, tickets }; tickets null, wo keine Antwort kam.
+const DT_BATCH = 200;
+function dtChunks(list) {
+  const out = [];
+  for (let i = 0; i < list.length; i += DT_BATCH) out.push(list.slice(i, i + DT_BATCH));
+  return out;
+}
+async function dtFetchExtras(src, mode, customerId) {
+  const targets = [...new Set(src.flatMap((i) => [i.ip, i.name]).filter(Boolean).map((t) => String(t).toLowerCase()))];
+  const monitorUrl = (part) => `${mode === "global" ? "/api/device-file-monitors-all" : `/api/customers/${customerId}/device-file-monitors`}?targets=${encodeURIComponent(part.join(","))}`;
+  const ticketsUrl = (part) => `/api/customers/${customerId}/device-file-tickets-batch?keys=${encodeURIComponent(part.join(","))}`;
+  const [monitorParts, ticketParts] = await Promise.all([
+    Promise.all(dtChunks(targets).map((part) => api(monitorUrl(part)).catch(() => null))),
+    mode === "customer"
+      ? Promise.all(dtChunks(src.map((i) => i.key)).map((part) => api(ticketsUrl(part)).then((r) => ({ part, r }), () => ({ part, r: null }))))
+      : [],
   ]);
-  if (dtState !== s) return;
   const byTarget = new Map();
-  if (monitorsData && monitorsData.available !== false) for (const m of monitorsData.items || []) byTarget.set(String(m.target || "").toLowerCase(), m);
+  for (const m of monitorParts) if (m && m.available !== false) for (const x of m.items || []) byTarget.set(String(x.target || "").toLowerCase(), x);
   const tickets = new Map();
-  if (ticketsData && ticketsData.available !== false) for (const t of ticketsData.items || []) tickets.set(t.device, t.open);
+  const answered = new Set();   // Schlüssel, zu denen tickets geantwortet hat — fehlt einer dort, ist das 0
+  for (const { part, r } of ticketParts) {
+    if (!r || r.available === false) continue;
+    for (const k of part) answered.add(k);
+    for (const t of r.items || []) tickets.set(t.device, t.open);
+  }
   const map = new Map();
   for (const i of src) {
-    const m = (i.ip && byTarget.get(i.ip.toLowerCase())) || (i.name && byTarget.get(i.name.toLowerCase())) || null;
+    const m = (i.ip && byTarget.get(String(i.ip).toLowerCase())) || (i.name && byTarget.get(String(i.name).toLowerCase())) || null;
     map.set(i.key, {
       monitor: m ? { state: m.state, url: m.url, name: m.name } : null,
-      tickets: tickets.has(i.key) ? tickets.get(i.key) : ticketsData && ticketsData.available !== false ? 0 : null,
+      tickets: tickets.has(i.key) ? tickets.get(i.key) : answered.has(i.key) ? 0 : null,
     });
   }
+  return map;
+}
+
+// Je Tabellenstand ein Abruf; eine Folgenummer verwirft die Antwort einer inzwischen verlassenen
+// Seite (global blättern, während noch geladen wird — Review B, L4).
+async function dtLoadExtras() {
+  const s = dtState;
+  const seq = (s.extrasSeq || 0) + 1;
+  s.extrasSeq = seq;
+  s.extrasLoading = true;
+  const map = await dtFetchExtras(s.mode === "global" ? s.items : s.fileItems || [], s.mode, s.customerId);
+  if (dtState !== s || s.extrasSeq !== seq) return;
   s.extras = map;
   s.extrasLoading = false;
   dtRenderTable();
@@ -976,7 +1044,9 @@ async function renderGlobalDeviceTable(query) {
   const T = window.dokuDeviceTable;
   const activeOnly = dtState && dtState.mode === "global" ? dtState.activeOnly : false;
   const filters = allDevicesFiltersFromQuery(query);
+  const token = dpRouteToken();
   const [data, prefs] = await Promise.all([api(allDevicesApiUrl(filters, activeOnly)), dtLoadPrefs()]);
+  if (dpRouteMoved(token)) return;
   dtState = {
     mode: "global", activeOnly, server: { filters, data }, items: data.items,
     selected: new Map(), prefs, columns: T.normalizeColumns(prefs, "global"), extras: null,
@@ -1075,7 +1145,10 @@ async function dtReloadGlobal() {
   if (mine !== dtGlobalRequest || dtState !== s) return;   // überholt
   s.server.data = data;
   s.items = data.items;
+  // Neue Seite: Extras neu laden — ein noch laufender Abruf der alten Seite zählt nicht mehr.
   s.extras = null;
+  s.extrasLoading = false;
+  s.extrasSeq = (s.extrasSeq || 0) + 1;
   s.selected.clear();
   dtRenderStates();
   dtRenderTable();

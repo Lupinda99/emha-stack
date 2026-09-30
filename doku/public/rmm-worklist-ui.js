@@ -568,8 +568,10 @@ async function renderRmmMaintenance(query) {
   }
 }
 
-// Geräteakte (device-file-ui.js): Wartungsstand und Knopf. container ist ein leeres Element.
-async function mountDeviceMaintenance(container, customerId, deviceId, deviceName) {
+// Geräteseite (Einstellungen › Wartung): Wartungsstand und Knopf. container ist ein leeres Element.
+// opts.onChange: nach Beginnen/Beenden statt nur den Kasten neu zu zeichnen (die Geräteseite lädt
+// dann ganz neu — Kopf-Plakette und Hinweisleiste hängen am selben Stand).
+async function mountDeviceMaintenance(container, customerId, deviceId, deviceName, opts = {}) {
   if (!container) return;
   let data;
   try { data = await api(`/api/rmm/maintenance?device_id=${deviceId}`); } catch { container.innerHTML = ""; return; }
@@ -583,11 +585,12 @@ async function mountDeviceMaintenance(container, customerId, deviceId, deviceNam
       ${active.filter((m) => m.scope === "device").map((m) => `<button type="button" class="btn btn-secondary btn-sm" data-mw-end="${m.id}">Wartung beenden</button>`).join("")}
       <button type="button" class="btn btn-secondary btn-sm" data-mw-start>Wartungsmodus …</button>
     </div>` : ""}`;
+  const changed = () => (opts.onChange ? opts.onChange() : mountDeviceMaintenance(container, customerId, deviceId, deviceName, opts));
   container.querySelector("[data-mw-start]")?.addEventListener("click", async () => {
-    if (await openMaintenanceDialog({ scope: "device", deviceId, label: deviceName })) mountDeviceMaintenance(container, customerId, deviceId, deviceName);
+    if (await openMaintenanceDialog({ scope: "device", deviceId, label: deviceName })) changed();
   });
   container.querySelectorAll("[data-mw-end]").forEach((b) => b.addEventListener("click", async () => {
-    if (await endMaintenance(b.dataset.mwEnd)) mountDeviceMaintenance(container, customerId, deviceId, deviceName);
+    if (await endMaintenance(b.dataset.mwEnd)) changed();
   }));
 }
 

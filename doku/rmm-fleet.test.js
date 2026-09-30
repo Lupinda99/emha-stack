@@ -48,3 +48,14 @@ test("Sortierung: offline, kritisch, Warnung, ok; Filter und Zähler", () => {
   assert.deepStrictEqual(p.counts, { all: 4, problems: 3, offline: 1, critical: 1, warning: 1, ok: 1 });
   assert.equal(fleet.pageFleet(items, { q: "d" }).total, 1);
 });
+
+test("pageFleet: device holt genau die Zeile eines Geräts, unabhängig von Name und Suche (Review B, L5)", () => {
+  const base = { cpu_percent: 5, mem_percent: 10, disks: [], defender_ok: true, firewall_ok: true, patches_open: 0, seen: new Date(NOW - 60000) };
+  // Kunde „SRV Service GmbH“ enthält den Gerätenamen „SRV“ — die Namenssuche träfe alle.
+  const items = [1, 2, 3].map((id) => ({ id, name: id === 3 ? "SRV" : `PC-${id}`, customerName: "SRV Service GmbH", ...fleet.classify(base, NOW) }));
+  assert.equal(fleet.pageFleet(items, { q: "SRV" }).total, 3);
+  const one = fleet.pageFleet(items, { device: "3" });
+  assert.deepStrictEqual(one.items.map((i) => i.id), [3]);
+  assert.equal(one.total, 1);
+  assert.equal(fleet.pageFleet(items, { device: "x" }).total, 3, "ungültige ID filtert nicht");
+});
