@@ -158,10 +158,7 @@ async function renderDispatch() {
 
   // Auswahl der Zeilen: „Zeigen"-Chips wie in der Planung (gemeinsamer Merker), „Mir zugewiesen"
   // wählt die eigene Zeile.
-  let selected = planFilterLoad();
-  selected = new Set([...selected].filter((k) => k.startsWith("user:")));
-  if (currentUmfang === "mir" && me.username) selected = new Set([`user:${me.username}`]);
-  else if (currentUmfang === "alle") selected = new Set();
+  const selected = planSelection({ usersOnly: true }); // planning.js: Umfang/Ansicht einmal, danach die Chips
   const counts = new Map([["all", appts.length]]);
   for (const a of appts) if (a.username) counts.set(`user:${a.username}`, (counts.get(`user:${a.username}`) || 0) + 1);
   const techs = board.technicians.slice().sort((x, y) => (y.isMe ? 1 : 0) - (x.isMe ? 1 : 0) || (x.name || x.username).localeCompare(y.name || y.username, "de"));

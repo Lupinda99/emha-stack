@@ -225,13 +225,23 @@ function wireViewMenu(scope) {
   );
 }
 
-// `#/tickets?view=u<id>` (Seitenleiste): nach dem Laden der eigenen Ansichten deren Filter setzen —
-// wie eine eingebaute Ansicht über hashListFilter, nur später. Unbekannte Kennung: Liste wie ohne.
-function resolvePendingOwnView() {
+// `?view=u<id>` (Seitenleiste): den Filter der eigenen Ansicht setzen — wie eine eingebaute Ansicht über
+// hashListFilter, nur nach dem Laden der Ansichten. render() tut das einmal zentral für Liste, Board und
+// Planung (Review 2026-10-01, Befund 1); weitere Angaben der Adresse (`extra`, z. B. `sla=`) gelten danach
+// wie bei eingebauten Ansichten. Unbekannte Kennung: Auswahl wie ohne Ansicht.
+function resolvePendingOwnView(extra = {}) {
   if (!ticketFilter.ownView) return;
   const v = savedViews.find((x) => String(x.id) === String(ticketFilter.ownView));
-  const base = { ...EMPTY_FILTER, customerId: contextCustomerId || "" };
-  ticketFilter = v ? { ...base, ...pickViewQuery(v.query), page: 1 } : { ...ticketFilter, ownView: "" };
+  if (!v) { ticketFilter = { ...ticketFilter, ownView: "" }; return; }
+  const { ownView, noTeams, ...rest } = extra || {};
+  ticketFilter = { ...ticketFilter, ...pickViewQuery(v.query), ...rest, ownView: "", page: 1 };
+}
+// Nennt die Adresse eine Ansicht (`view=`), vorher die eigenen Ansichten und die Gruppen laden (die
+// eingebaute „Werkstatt" braucht sie) — dann gilt ihr Filter in allen drei Reitern und der Kopf kennt
+// ihren Namen schon beim ersten Laden (Review 2026-10-01, Befund 3).
+async function loadViewsForQuery(query) {
+  if (!(new URLSearchParams(query || "").get("view") || "").trim()) return;
+  await Promise.all([loadSavedViews(), teamsCache.length ? null : loadTeams().catch(() => [])]);
 }
 
 // --- Vertrag mit der Seitenleiste (Paket R, shared/work-shell.js) -----------------------------------
@@ -262,7 +272,7 @@ function describeListFilter() {
   const f = ticketFilter;
   return [
     f.status ? `Status ${f.status === "open" ? "alle aktiven" : splitList(f.status).map((x) => STATUS_LABELS[x] || x).join(" oder ")}` : "",
-    f.customerId ? `Kunde ${customerName(f.customerId)}` : "",
+    f.customerId && customerFilterSet() ? `Kunde ${customerName(Number(f.customerId))}` : "",
     f.assignee ? `Zuständig ${splitList(f.assignee).map(userLabel).join(" oder ")}` : "",
     f.teamId ? `Gruppe ${splitList(f.teamId).map((id) => (teamsCache.find((t) => String(t.id) === id) || {}).name || id).join(" oder ")}` : "",
     f.unassigned ? "nicht zugewiesen" : "",
@@ -273,6 +283,9 @@ function describeListFilter() {
 
 function openSaveViewDialog() {
   const query = pickViewQuery(ticketFilter);
+  // Der Kunde aus dem Kundenchip der Shell ist Kontext, kein Teil der Ansicht (Review 2026-10-01,
+  // Befund 11) — gespeichert wird nur ein unter „Weitere Filter" ausdrücklich anderer Kunde.
+  if (!customerFilterSet()) delete query.customerId;
   const filterKeys = Object.keys(query).filter((k) => !VIEW_SORT_KEYS.includes(k));
   if (!filterKeys.length) {
     const info = openDialog(`<h2>Nichts zu speichern</h2><p>Es ist gerade kein Filter gesetzt. Zuerst filtern, dann die Ansicht speichern.</p><div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Schließen</button></div>`);
@@ -337,6 +350,9 @@ async function deleteSavedView(v) {
       qp.delete("view");
       if (![...qp.keys()].length) qp.set("umfang", "alle");
       history.replaceState(null, "", `${path}?${qp}`);
+      // Kopf, Reiter und „zurück zur Liste" lesen die Adresse aus diesen beiden (app.js render()).
+      if (currentQuery) currentQuery = qp.toString();
+      if (lastListHash) lastListHash = location.hash;
     }
     notifyViewsChanged();
     flash(`Ansicht „${v.name}“ gelöscht.`);
