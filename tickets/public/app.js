@@ -989,8 +989,11 @@ async function render() {
   // Offboarding (doku, Paket rmm-p1-offboarding): #/tickets?assignee=<Anmeldename> zeigt die
   // Tickets eines Technikers — von dort aus per Sammelaktion umhängen.
   const assigneeParam = tab === "tickets" && !activeTicketId && query ? new URLSearchParams(query).get("assignee") : "";
+  // Seit dem Umbau (Review 2026-10-01, Befund 4) immer die aktiven Tickets der Person — nicht der zuletzt
+  // gemerkte Status; „Zurücksetzen" führt genau auf diese Menge zurück (scopeBaseFilter), Kopf und Liste
+  // bleiben „Tickets von …". Alle Status über das Segment „Alle".
   if (assigneeParam) {
-    ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: ticketFilter.customerId || "", assignee: assigneeParam.slice(0, 150) };
+    ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: ticketFilter.customerId || "", status: "open", assignee: assigneeParam.slice(0, 150) };
   }
   // Design-Runde 3 + Navigation Welle 3: #/tickets?umfang=<mir|gruppen|alle> (Umfang-Umschalter,
   // Vorgabe „mir"), ?sla=<gefaehrdet|gerissen|bald> (Kennzahl „SLA gerissen"), ?unassigned=1
@@ -1001,6 +1004,9 @@ async function render() {
   if (scopedTab) lastListHash = location.hash || "#/tickets";
   currentQuery = scopedTab ? query || "" : currentQuery;
   currentUmfang = scopedTab ? (new URLSearchParams(query || "").get("umfang") || "").trim() || null : null;
+  // Nennt die Adresse eine Ansicht, erst die Ansichten laden (saved-views.js) — so gilt ihr Filter in Liste,
+  // Board und Planung gleich, und der Kopf trägt ihren Namen (Review 2026-10-01, Befunde 1 und 3).
+  if (scopedTab) await loadViewsForQuery(query);
   const rawListHashFilter = scopedTab && query ? hashListFilter(query, builtinViews(), me) : null;
   // „Meine Gruppen" ohne Mitgliedschaft: kein sinnloser Team-Filter, sondern ein Hinweis mit Link zur
   // Gruppenpflege statt einer leeren Liste ohne Erklärung (Review Focus 4) — renderTickets()/
@@ -1014,6 +1020,7 @@ async function render() {
     const prefs = listPrefsOf(ticketFilter);
     for (const k of ["assignee", "teamId", "unassigned", "status"]) prefs[k] = EMPTY_FILTER[k];
     ticketFilter = { ...EMPTY_FILTER, ...prefs, customerId: ticketFilter.customerId || "", ...listHashFilter };
+    resolvePendingOwnView(listHashFilter);
   }
 
   // Ein offener Dialog gehört zur vorigen Ansicht — beim Wechsel (auch per Zurück-Taste) schließen.
@@ -1033,11 +1040,12 @@ async function render() {
       // überschrieben oder doppelt ausgelöst werden.
       const openActivityAfterLoad = pendingActivityOpen;
       pendingActivityOpen = false;
-      await renderTicketDetail(activeTicketId);
+      const shown = await renderTicketDetail(activeTicketId);
       // „Zeit erfassen" mit ?ticket= (siehe renderZeitRoute): der Umweg über #/tickets/<id> ist
       // schon fertig, jetzt derselbe Klick wie auf den Kopf-Knopf „Tätigkeit erfassen" — keine
-      // eigene Dialoglogik, nur der vorhandene Knopf wird ausgelöst.
-      if (openActivityAfterLoad) document.getElementById("hdr-activity")?.click();
+      // eigene Dialoglogik, nur der vorhandene Knopf wird ausgelöst. Nicht, wenn inzwischen eine
+      // andere Akte gilt (renderTicketDetail meldet false).
+      if (openActivityAfterLoad && shown !== false) document.getElementById("hdr-activity")?.click();
     }
     else if (DAILY_TABS.includes(tab)) {
       setModuleHeader();
@@ -1270,21 +1278,38 @@ function parseTablePrefs(raw) {
 function tablePrefsValue(prefs) {
   return { columns: prefs.columns, known: TICKET_COLUMNS.map((c) => c.key) };
 }
+// Im Browser je Anmeldenamen (Review 2026-10-01, Befund 9): mit einem gemeinsamen Schlüssel übernahm ein
+// zweites Konto im selben Browser die Wahl des ersten und lud sie als seine eigene auf den Server. Den
+// früheren gemeinsamen Schlüssel liest nur noch das erste Konto als Anzeige (`legacy`), er wird nie
+// hochgeladen und danach entfernt.
+function tablePrefsStoreKey() {
+  return me && me.username ? `${TABLE_PREFS_KEY}:${me.username}` : "";
+}
 function loadTablePrefs() {
   try {
-    return parseTablePrefs(JSON.parse(localStorage.getItem(TABLE_PREFS_KEY) || "null")) || defaultTablePrefs();
+    const own = tablePrefsStoreKey();
+    const mine = own ? parseTablePrefs(JSON.parse(localStorage.getItem(own) || "null")) : null;
+    if (mine) return mine;
+    const legacy = parseTablePrefs(JSON.parse(localStorage.getItem(TABLE_PREFS_KEY) || "null"));
+    return legacy ? { ...legacy, legacy: true } : defaultTablePrefs();
   } catch {
     return defaultTablePrefs();
+  }
+}
+function storeTablePrefsLocally(prefs) {
+  const key = tablePrefsStoreKey();
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(tablePrefsValue(prefs)));
+    localStorage.removeItem(TABLE_PREFS_KEY);
+  } catch {
+    /* privates Fenster o. Ä. — die Wahl gilt dann nur für diese Sitzung */
   }
 }
 // Zustand der Serverspeicherung: null = noch nicht gefragt, "ok", "off" (Rückfall localStorage).
 let tablePrefsServer = null;
 function saveTablePrefs(prefs) {
-  try {
-    localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify(tablePrefsValue(prefs)));
-  } catch {
-    /* privates Fenster o. Ä. — die Wahl gilt dann nur für diese Sitzung */
-  }
+  storeTablePrefsLocally(prefs);
   if (tablePrefsServer === "ok") {
     api(`/api/me/prefs/${TABLE_PREFS_SERVER_KEY}`, { method: "PUT", body: { value: tablePrefsValue(prefs) } }).catch(() => { tablePrefsServer = "off"; });
   }
@@ -1294,18 +1319,23 @@ function saveTablePrefs(prefs) {
 // ersten Gerätewechsel verloren).
 async function syncTablePrefsFromServer() {
   if (tablePrefsServer) return;
+  // Jetzt ist der Anmeldename bekannt (beim Laden der Datei noch nicht): die eigene Wahl dieses Browsers.
+  tablePrefs = loadTablePrefs();
   try {
     const r = await api(`/api/me/prefs/${TABLE_PREFS_SERVER_KEY}`);
     tablePrefsServer = "ok";
     const fromServer = parseTablePrefs(r && r.value);
     if (fromServer) {
       tablePrefs = fromServer;
-      try { localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify(tablePrefsValue(fromServer))); } catch { /* egal */ }
-    } else if (tablePrefs.customized) {
+      storeTablePrefsLocally(fromServer);
+    } else if (tablePrefs.customized && !tablePrefs.legacy) {
       saveTablePrefs(tablePrefs);
+    } else if (tablePrefs.legacy) {
+      storeTablePrefsLocally(tablePrefs);
     }
   } catch {
     tablePrefsServer = "off";
+    if (tablePrefs.legacy) storeTablePrefsLocally(tablePrefs);
   }
 }
 let tablePrefs = loadTablePrefs();
@@ -1664,14 +1694,17 @@ function personOptionsForFilter() {
 
 // Filter des Umfangs aus der Adresse (Seitenleiste: umfang=, unassigned=, sla=, view=) — der Stand,
 // auf den „Zurücksetzen" zurückführt. Der Kunde aus dem Kundenchip der Shell bleibt stehen.
+// Offboarding-Link `?assignee=`: aktive Tickets dieser Person (wie render() sie beim Öffnen setzt).
 function scopeBaseFilter() {
   const hf = (currentQuery && hashListFilter(currentQuery, builtinViews(), me)) || {};
   const base = { ...EMPTY_FILTER, customerId: contextCustomerId || "" };
-  if (hf.ownView) {
-    const v = savedViews.find((x) => String(x.id) === String(hf.ownView));
-    return v ? { ...base, ...pickViewQuery(v.query) } : base;
+  const assignee = (new URLSearchParams(currentQuery || "").get("assignee") || "").slice(0, 150);
+  if (assignee && !Object.keys(hf).length) return { ...base, status: "open", assignee };
+  const { noTeams, ownView, ...rest } = hf;
+  if (ownView) {
+    const v = savedViews.find((x) => String(x.id) === String(ownView));
+    return v ? { ...base, ...pickViewQuery(v.query), ...rest } : { ...base, ...rest };
   }
-  const { noTeams, ...rest } = hf;
   return { ...base, ...rest };
 }
 // Weicht der Filter vom Umfang ab? Sortierung und Seite zählen nicht — „Zurücksetzen" erscheint nur
@@ -2002,6 +2035,20 @@ function boardCardHtml(t) {
   </li>`;
 }
 
+// Was aus der Auswahl (ticketFilter: Adresse, Ansicht, Liste) über die Zuständigkeit hinaus aufs Board
+// gehört: weitere Filter als Abfrageparameter (die eigene Leiste des Boards hat Vorrang), ein ausdrücklich
+// gewählter Status als Spaltenbegrenzung (nicht die Vorgabe „aktiv") und ein Satz für den Hinweis.
+const BOARD_SELECTION_KEYS = ["priority", "tagId", "q", "category", "contractId", "source", "from", "to", "sla", "dueToday", "unbilled", "staleDays", "timeDay", "timeAuthor"];
+function boardSelection(filter, own) {
+  const params = [];
+  for (const k of BOARD_SELECTION_KEYS) if (filter[k] && !(own && own[k])) params.push([k, String(filter[k])]);
+  const statuses = filter.status && filter.status !== "open" ? String(filter.status).split(",").filter(Boolean) : null;
+  const words = EXTRA_FILTERS.filter((x) => params.some(([k]) => k === x.key)).map((x) => `${x.label}: ${x.value(filter[x.key])}`);
+  if (params.some(([k]) => k === "q")) words.push(`Suche „${filter.q}“`);
+  if (statuses) words.push(`Status ${statuses.map((st) => STATUS_LABELS[st] || st).join(" oder ")}`);
+  return { params, statuses, note: words.join(" · ") };
+}
+
 async function renderBoard() {
   // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): wie in der Liste ein
   // Hinweis statt eines sinnlosen Team-Filters — Board/Liste/Planung sind dieselbe Auswahl.
@@ -2013,6 +2060,12 @@ async function renderBoard() {
   const params = new URLSearchParams();
   for (const k of ["customerId", "priority", "tagId", "q"]) if (boardFilter[k]) params.set(k, boardFilter[k]);
   for (const k of ["assignee", "teamId", "unassigned"]) if (ticketFilter[k]) params.set(k, ticketFilter[k]);
+  // Dieselbe Auswahl wie die Liste (Review 2026-10-01, Befund 1): Filter aus der Adresse bzw. einer
+  // Ansicht (SLA, fällig, nicht abgerechnet, Kategorie …) gelten auch hier; ein ausdrücklich gewählter
+  // Status begrenzt die Spalten. Nur „aktiv" (Vorgabe jedes Umfangs) lässt wie bisher auch Gelöst und
+  // Geschlossen stehen — das Board ordnet nach Status.
+  const sel = boardSelection(ticketFilter, boardFilter);
+  for (const [k, v] of sel.params) params.set(k, v);
   const facetQs = new URLSearchParams(params);
   facetQs.set("facets", "1");
   const facetsPromise = api(`/api/tickets?${facetQs}`).then((d) => d.facets).catch(() => null);
@@ -2020,6 +2073,7 @@ async function renderBoard() {
   // als eine Seite.
   const columns = await Promise.all(
     meta.statuses.map(async (status) => {
+      if (sel.statuses && !sel.statuses.includes(status)) return { status, total: 0, tickets: [], outside: true };
       const qs = new URLSearchParams(params);
       qs.set("status", status);
       qs.set("sort", "priority");
@@ -2055,6 +2109,7 @@ async function renderBoard() {
       </div>
     </form>
     ${tagsCache.length ? `<div class="filter-more${boardFilter.tagId ? "" : " hidden"}" id="b-more-panel"><div class="field-row">${field(`<label for="b-tag">Tag</label>`, `<select id="b-tag">${tagOptionsHtml(boardFilter.tagId, { empty: "Alle Tags" })}</select>`)}</div></div>` : ""}
+    ${sel.note ? `<p class="hint board-help">Aus der Auswahl: ${escapeHtml(sel.note)}</p>` : ""}
     <p class="hint board-help" id="board-help">Karte ziehen oder mit der Tastatur: Karte mit Tab ansteuern, Pfeil links/rechts wählt die Zielspalte, Enter verschiebt, Escape bricht ab.</p>
     <p class="sr-only" id="board-live" role="status" aria-live="polite"></p>
     ${totalAll === 0
@@ -2062,7 +2117,7 @@ async function renderBoard() {
       : `<div class="work-body is-fit board-body"><div class="board">
       ${columns.map((c) => `<section class="board-col" data-status="${c.status}" aria-labelledby="col-${c.status}">
         <h3 class="board-col-head" id="col-${c.status}">${STATUS_SIGN[c.status]} ${STATUS_LABELS[c.status]} <span class="badge">${c.total}</span></h3>
-        ${c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
+        ${c.outside ? `<p class="muted board-col-empty">Nicht in dieser Auswahl.</p>` : c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
         ${c.total > c.tickets.length ? `<p class="muted board-col-more">erste ${c.tickets.length} von ${c.total} angezeigt</p>` : ""}
       </section>`).join("")}
     </div></div>`}
@@ -3008,16 +3063,25 @@ function ticketStatusLineHtml(t) {
   ];
 }
 
+// Schneller Wechsel zwischen Akten (Review 2026-10-01, Befund 8): jeder Aufruf bekommt eine Nummer; kommt die
+// Antwort eines überholten Aufrufs später an, zeichnet er nichts mehr (sonst stünden Kopf, Stern, Pfad und
+// Körper des alten Tickets unter der Adresse des neuen). Liefert false, wenn er überholt wurde.
+let ticketDetailGen = 0;
 async function renderTicketDetail(id) {
+  const gen = ++ticketDetailGen;
+  const stale = () => gen !== ticketDetailGen || activeTicketId !== id;
   await Promise.all([loadCustomers(), loadUsers(), loadTeams().catch(() => []), loadTags(), loadActivityTypes().catch(() => ({}))]);
+  if (stale()) return false;
   let t;
   try {
     t = await api(`/api/tickets/${id}`);
   } catch (err) {
+    if (stale()) return false;
     setHeader({ crumbs: [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: "Ticket nicht gefunden" }], title: "Ticket nicht gefunden" });
     view.innerHTML = `<div class="empty-state"><h2>Ticket nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
+  if (stale()) return false;
   const customer = customersCache.find((c) => c.id === t.customerId) || null;
   // Regel 1.7: die Akte gehört zu genau einem Kunden — der Kundenchip der Shell zeigt ihn.
   if (customer) syncShellCustomer(customer);
@@ -3077,6 +3141,10 @@ async function renderTicketDetail(id) {
     ? ` <span class="muted">· ${t.contract.usage.remainingMinutes >= 0 ? `${fmtHm(t.contract.usage.remainingMinutes)} h übrig` : `${fmtHm(-t.contract.usage.remainingMinutes)} h über Kontingent`}</span>`
     : "";
   const eventCount = t.events.length + t.comments.length;
+  // Handy (< 640 px, eine Spalte): „Im Kundenportal" und „Details" starten eingeklappt, damit Beschreibung
+  // und Tätigkeiten nahe oben stehen — eine gespeicherte Wahl (shared/fold.js) gilt trotzdem. Die
+  // Reihenfolge im DOM bleibt (Tab-Reihenfolge = Sicht).
+  const handyFold = window.matchMedia("(max-width: 640px)").matches ? ' data-fold-default="closed"' : "";
 
   // Drei Spalten (tokens.css 11.3, .work-cols.cols-121), ab 1181 px mit fester Höhe, jede Spalte
   // scrollt für sich: links die Eigenschaften (sofort speichernd), das Kundenportal und die Details;
@@ -3114,15 +3182,17 @@ async function renderTicketDetail(id) {
             <dt>SLA-Rest</dt><dd>${slaCell(t)}${t.sla && t.sla.calendar === "business" ? ' <span class="muted">(Geschäftszeit)</span>' : ""}</dd>
           </dl>
         </section>
-        ${t.customerPortalEnabled ? `<section class="card no-print portal-mode-card" aria-label="Sichtbarkeit im Kundenportal"><p class="portal-mode-line">
-          <label for="td-portal-mode">Im Kundenportal</label>
+        ${t.customerPortalEnabled ? `<section class="card no-print portal-mode-card" data-fold="portal"${handyFold} aria-labelledby="h-portal">
+          <div class="card-head"><h2 class="card-title" id="h-portal">Im Kundenportal</h2></div>
+          <p class="portal-mode-line">
+          <label class="sr-only" for="td-portal-mode">Sichtbarkeit im Kundenportal</label>
           <select id="td-portal-mode" class="fact-select">${Object.entries(PORTAL_MODE_LABELS).map(([v, label]) => `<option value="${v}" ${t.portalMode === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
           <span class="badge ${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? "badge-ok" : ""}">${PORTAL_VISIBILITY_LABELS[t.portalVisibility] || "– nicht sichtbar"}</span>
           <span class="muted small">${t.portalVisibility === "verborgen" ? "Der Kunde sieht dieses Ticket nie, auch nicht nach dem Stichtag." : t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar. „Verborgen“ nimmt dieses Ticket heraus." : "Ältere Tickets sind erst sichtbar, wenn sie freigegeben werden."}</span>
         </p></section>` : ""}
         <!-- „Melder & Details" und „SLA" in einer Karte (Nutzerwunsch 2026-09-23), seit dem Umbau als
              .kv-list wie die Geräteseite. -->
-        <section class="card side-card" data-fold="side-details" aria-labelledby="h-details">
+        <section class="card side-card" data-fold="side-details"${handyFold} aria-labelledby="h-details">
           <div class="card-head"><h2 class="card-title" id="h-details">Details</h2></div>
           <dl class="kv-list">
             <dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd>
@@ -6376,6 +6446,11 @@ const appReady = new Promise((resolve) => { resolveAppReady = resolve; });
     contractFilter = { customerId: localId };
     if (activeTab === "tickets" && !activeTicketId) renderTickets();
     else if (activeTab === "contracts") renderContracts();
+  });
+  // Umbenannte oder gelöschte Ansicht: Kopf von Liste/Board/Planung trägt sonst den alten Namen
+  // (Review 2026-10-01, Befund 3). setModuleHeader liest Adresse und Ansichten neu.
+  document.addEventListener("tickets:views-changed", () => {
+    if (DAILY_TABS.includes(activeTab) && !activeTicketId) setModuleHeader();
   });
   wireTimerBar();
   view.addEventListener("click", onActivityRowAction);

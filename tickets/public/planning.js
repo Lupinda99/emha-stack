@@ -448,6 +448,39 @@ function planMonthEntryHtml(kind, item) {
   return `<a class="plan-month-event is-${escapeHtml(item.status)}" href="#/tickets/${item.ticketId}" title="${escapeHtml(`${item.ticketLabel} · ${item.ticketTitle} · ${s.word}`)}">${apptClock(item.startsAt)} ${s.sign} ${escapeHtml(item.ticketLabel)}</a>`;
 }
 
+// Ansicht in der Adresse (`view=`, eingebaut oder eigen — render() hat ihren Filter schon gesetzt):
+// die Planung zeigt die Zeilen ihrer Personen und Gruppen, ohne Zuständigkeit alle (Review 2026-10-01,
+// Befund 1). null = keine Ansicht, dann gilt der Umfang bzw. die gemerkte Auswahl wie bisher.
+function planRowsOfView() {
+  if (!(new URLSearchParams(currentQuery || "").get("view") || "").trim()) return null;
+  return new Set([...splitList(ticketFilter.assignee).map((u) => `user:${u}`), ...splitList(ticketFilter.teamId).map((id) => `team:${id}`)]);
+}
+// Zeilen der Planung und Tafel. Fix-Runde 1, M-2: der Umfang der Adresse (bzw. eine Ansicht) wählt die
+// Zeilen vor — „mir" die eigene, „gruppen" die eigenen Gruppen, „alle" alle. Seit dem Umbau 2026-10-01 nur
+// beim Wechsel des Umfangs und als gemerkte Auswahl: vorher setzte jeder Neuaufbau ihn wieder durch, und die
+// „Zeigen"-Chips blieben unter einer Adresse mit umfang= (alle Einträge der Seitenleiste) wirkungslos.
+// Ohne umfang=/view= gilt die gemerkte Auswahl wie bisher.
+let planScopeKey = null;
+function planSelection({ usersOnly = false } = {}) {
+  const viewKey = (new URLSearchParams(currentQuery || "").get("view") || "").trim();
+  const key = `${currentUmfang || ""}|${viewKey}`;
+  let selected = planFilterLoad();
+  if (key !== planScopeKey) {
+    planScopeKey = key;
+    let scoped = planRowsOfView();
+    if (!scoped && currentUmfang === "mir" && me.username) scoped = new Set([`user:${me.username}`]);
+    else if (!scoped && currentUmfang === "gruppen") scoped = new Set((me.teamIds || []).map((id) => `team:${id}`));
+    else if (!scoped && currentUmfang === "alle") scoped = new Set();
+    if (scoped) { selected = scoped; planFilterSave(selected); }
+  }
+  return usersOnly ? new Set([...selected].filter((k) => k.startsWith("user:"))) : selected;
+}
+// Filter der Auswahl, die es für Termine nicht gibt (Priorität, SLA …): ein Satz statt stiller Abweichung.
+function planSelectionNote() {
+  const sel = boardSelection(ticketFilter, {});
+  return sel.note ? `<p class="hint plan-hint">Termine je Person — nicht angewandt: ${escapeHtml(sel.note)} (gilt in Liste und Board).</p>` : "";
+}
+
 async function renderPlanning() {
   // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): wie Liste/Board ein
   // Hinweis statt einer leeren Woche ohne Erklärung.
@@ -479,15 +512,7 @@ async function renderPlanning() {
   ]);
   const appts = data.appointments || [];
   const wartungen = wartungenData.events || [];
-  // Fix-Runde 1, M-2: Planung wertet den Umfang wie Liste/Board aus, wenn er in der Adresse steht
-  // (Segment-Wechsel nimmt ihn mit) — „mir" wählt die eigene Zeile vor, „gruppen" die eigenen
-  // Gruppen, „alle" hebt eine gemerkte Auswahl auf. Ohne umfang= (Direktaufruf von #/planung ohne
-  // Segment-Wechsel) bleibt die zuletzt gemerkte Auswahl (planFilterLoad) wie bisher bestehen —
-  // die „Zeigen"-Chips sind ihr eigenes, unabhängiges Mehrfachfilter-System.
-  let selected = planFilterLoad();
-  if (currentUmfang === "mir" && me.username) selected = new Set([`user:${me.username}`]);
-  else if (currentUmfang === "gruppen") selected = new Set((me.teamIds || []).map((id) => `team:${id}`));
-  else if (currentUmfang === "alle") selected = new Set();
+  const selected = planSelection();
   const days = []; // ISO-Tage im Zeitraum, Montag zuerst (7 in der Woche, 28–31 im Monat).
   for (let d = from; d <= to; d = planAddDays(d, 1)) days.push(d);
   const today = todayIso();
@@ -644,6 +669,7 @@ async function renderPlanning() {
       ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Gruppen</span>${teams.map((t) => chip(`team:${t.id}`, t.name)).join("")}` : ""}
       ${others.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Personen</span>${others.map((u) => chip(`user:${u.username}`, u.name || u.username)).join("")}` : ""}
     </div>
+    ${planSelectionNote()}
     <div class="work-body is-fit plan-body">
     <p class="list-count" role="status"><strong>${shown.length}</strong> ${shown.length === 1 ? "Termin" : "Termine"}${monthView ? ` in ${monthLabel()}` : ` in KW ${week}`}${selected.size ? " (gefiltert)" : ""}${wartungenOn ? ` · ${shownWartungen.length} ${shownWartungen.length === 1 ? "Wartung" : "Wartungen"}` : ""}</p>
     ${shownRows.length === 0

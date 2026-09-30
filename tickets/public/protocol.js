@@ -36,7 +36,7 @@ function protocolsCardHtml(t) {
   const list = t.protocols || [];
   return `<section class="card" id="protocols" data-fold="protocols" data-fold-default="closed" aria-labelledby="h-prot">
     <div class="card-head"><h2 class="card-title" id="h-prot">Protokolle <span class="muted">(${list.length})</span></h2>
-      <button type="button" class="btn btn-ghost btn-sm no-print" id="prot-add">${PLUS_ICON} Protokoll anlegen</button>
+      <button type="button" class="btn btn-ghost btn-sm no-print" id="prot-add" title="Protokoll anlegen">${PLUS_ICON}<span class="prot-add-label"> Protokoll anlegen</span></button>
     </div>
     ${protocolsTableHtml(list)}
     <p class="field-error form-error" id="prot-error" hidden></p>

@@ -38,16 +38,18 @@ test("Zustandsstreifen: SLA gerissen, gefährdet, im Rahmen, erledigt, ohne SLA 
   assert.deepEqual(st({ status: "wartet_kunde", sla: { worst: "verletzt", paused: true } }), { cls: "st-crit", word: "SLA gerissen" }, "gerissen bleibt gerissen");
 });
 
-function tablePrefsCtx(storage = {}) {
+function tablePrefsCtx(storage = {}, username = "anna") {
   const ctx = vm.createContext({
-    localStorage: { getItem: (k) => (k in storage ? storage[k] : null), setItem: (k, v) => { storage[k] = String(v); } },
+    localStorage: { getItem: (k) => (k in storage ? storage[k] : null), setItem: (k, v) => { storage[k] = String(v); }, removeItem: (k) => { delete storage[k]; } },
     calls: [],
+    me: { username: "" }, // wie beim Laden von app.js: Anmeldename erst nach /api/me
   });
   ctx.api = async (url, opts) => { ctx.calls.push([opts && opts.method ? opts.method : "GET", url, opts && opts.body ? JSON.stringify(opts.body) : ""]); return ctx.apiReply(url, opts); };
   vm.runInContext(
     [block("const TICKET_COLUMNS = [", "];"), "const TABLE_PREFS_KEY = \"tickets.table\";", "const TABLE_PREFS_SERVER_KEY = \"ticket-table-columns\";",
-      fn("defaultTablePrefs"), fn("parseTablePrefs"), fn("tablePrefsValue"), fn("loadTablePrefs"), "let tablePrefsServer = null;",
-      fn("saveTablePrefs"), fn("syncTablePrefsFromServer"), "let tablePrefs = loadTablePrefs();",
+      fn("defaultTablePrefs"), fn("parseTablePrefs"), fn("tablePrefsValue"), fn("tablePrefsStoreKey"), fn("loadTablePrefs"), fn("storeTablePrefsLocally"),
+      "let tablePrefsServer = null;", fn("saveTablePrefs"), fn("syncTablePrefsFromServer"), "let tablePrefs = loadTablePrefs();",
+      `me.username = ${JSON.stringify(username)};`,
       "this.get = () => ({ tablePrefs, tablePrefsServer }); this.set = (p) => { tablePrefs = p; };"].join("\n"),
     ctx
   );
@@ -67,14 +69,14 @@ test("Spaltenwahl: gespeicherter Wert wird geprüft, neue Spalten erscheinen mit
 
 test("Spaltenwahl: vom Server, sonst still aus diesem Browser (404 → localStorage)", async () => {
   // Server kennt die Adresse nicht: Rückfall, kein PUT.
-  let { ctx, storage } = tablePrefsCtx({ "tickets.table": JSON.stringify({ columns: ["customer", "sla"], known: KNOWN }) });
+  let { ctx, storage } = tablePrefsCtx({ "tickets.table:anna": JSON.stringify({ columns: ["customer", "sla"], known: KNOWN }) });
   ctx.apiReply = () => { throw Object.assign(new Error("Nicht gefunden"), { status: 404 }); };
   await ctx.syncTablePrefsFromServer();
   assert.equal(ctx.get().tablePrefsServer, "off");
   assert.deepEqual(plain(ctx.get().tablePrefs.columns), ["customer", "sla"]);
   ctx.saveTablePrefs({ columns: ["sla"], customized: true });
   assert.deepEqual(ctx.calls.map((c) => c[0]), ["GET"], "kein PUT ohne Server");
-  assert.deepEqual(JSON.parse(storage["tickets.table"]).columns, ["sla"]);
+  assert.deepEqual(JSON.parse(storage["tickets.table:anna"]).columns, ["sla"]);
 
   // Server hat eine Wahl: sie gilt und landet auch im Browser.
   ({ ctx, storage } = tablePrefsCtx());
@@ -82,18 +84,35 @@ test("Spaltenwahl: vom Server, sonst still aus diesem Browser (404 → localStor
   await ctx.syncTablePrefsFromServer();
   assert.equal(ctx.get().tablePrefsServer, "ok");
   assert.deepEqual(plain(ctx.get().tablePrefs.columns), ["status", "sla"]);
-  assert.deepEqual(JSON.parse(storage["tickets.table"]).columns, ["status", "sla"]);
+  assert.deepEqual(JSON.parse(storage["tickets.table:anna"]).columns, ["status", "sla"]);
   ctx.saveTablePrefs({ columns: ["sla"], customized: true });
   assert.deepEqual(ctx.calls.at(-1).slice(0, 2), ["PUT", "/api/me/prefs/ticket-table-columns"]);
   assert.deepEqual(JSON.parse(ctx.calls.at(-1)[2]).value.columns, ["sla"]);
 
-  // Server leer, Browser hat eine eigene Wahl: einmal hochladen.
-  ({ ctx, storage } = tablePrefsCtx({ "tickets.table": JSON.stringify({ columns: ["customer"], known: KNOWN }) }));
+  // Server leer, Browser hat eine eigene Wahl DIESES Kontos: einmal hochladen.
+  ({ ctx, storage } = tablePrefsCtx({ "tickets.table:anna": JSON.stringify({ columns: ["customer"], known: KNOWN }) }));
   ctx.apiReply = (url, opts) => (opts && opts.method === "PUT" ? { ok: true } : { key: "ticket-table-columns", value: null });
   await ctx.syncTablePrefsFromServer();
   assert.deepEqual(ctx.calls.map((c) => c[0]), ["GET", "PUT"]);
   await ctx.syncTablePrefsFromServer();
   assert.equal(ctx.calls.length, 2, "nur einmal je Sitzung");
+});
+
+test("Spaltenwahl je Konto: die Wahl eines anderen Kontos im selben Browser wandert nicht (Review Befund 9)", async () => {
+  // Früherer gemeinsamer Schlüssel: nur Anzeige für das Konto, das ihn zuerst findet, kein Upload.
+  let { ctx, storage } = tablePrefsCtx({ "tickets.table": JSON.stringify({ columns: ["customer"], known: KNOWN }) }, "ben");
+  ctx.apiReply = (url, opts) => (opts && opts.method === "PUT" ? { ok: true } : { key: "ticket-table-columns", value: null });
+  await ctx.syncTablePrefsFromServer();
+  assert.deepEqual(ctx.calls.map((c) => c[0]), ["GET"], "kein PUT einer fremden/alten Wahl");
+  assert.deepEqual(plain(ctx.get().tablePrefs.columns), ["customer"]);
+  assert.ok(storage["tickets.table:ben"] && !("tickets.table" in storage), "in den eigenen Schlüssel übernommen, alter entfernt");
+  // Anderes Konto im selben Browser: sieht Bens Wahl nicht und lädt nichts hoch.
+  const shared = { ...storage };
+  ({ ctx, storage } = tablePrefsCtx(shared, "carla"));
+  ctx.apiReply = (url, opts) => (opts && opts.method === "PUT" ? { ok: true } : { key: "ticket-table-columns", value: null });
+  await ctx.syncTablePrefsFromServer();
+  assert.deepEqual(ctx.calls.map((c) => c[0]), ["GET"]);
+  assert.equal(ctx.get().tablePrefs.customized, false, "Voreinstellung");
 });
 
 test("Liste: keine Kacheln, kein Umfang-Umschalter, kein Segment im Körper; dichte Tabelle mit Zustandszelle", () => {
@@ -170,4 +189,81 @@ test("Zurücksetzen und „Weitere Filter (n)“ messen am Umfang der Seitenleis
   assert.equal(ctx.customerFilterSet(), true, "Kunde abgewählt, obwohl die Shell einen hat");
   ctx.set({ f: { ...ctx.scopeBaseFilter(), customerId: "7" } });
   assert.equal(ctx.customerFilterSet(), false);
+});
+
+test("Board: dieselbe Auswahl wie die Liste — Filter der Adresse/Ansicht, ausdrücklicher Status begrenzt die Spalten (Befund 1)", () => {
+  const ctx = vm.createContext({ STATUS_LABELS: { neu: "Neu", offen: "Offen", wartet_kunde: "Wartet auf Kunde" }, PRIORITY_LABELS: { hoch: "Hoch" }, SOURCE_LABELS: {}, tagsCache: [], contractsCache: [], ticketFilter: {}, fmtDay: (v) => v });
+  vm.runInContext([block("const EXTRA_FILTERS = [", "\n];"), block("const BOARD_SELECTION_KEYS = [", "];"), fn("boardSelection")].join("\n"), ctx);
+  const sel = (f, own = {}) => plain(ctx.boardSelection(f, own));
+  // Umfang: nur „aktiv" → keine Spaltenbegrenzung, keine Zusatzfilter (wie bisher).
+  assert.deepEqual(sel({ status: "open", assignee: "anna" }), { params: [], statuses: null, note: "" });
+  // Eingebaute Ansicht „SLA in Gefahr" bzw. Leiste „SLA gerissen".
+  assert.deepEqual(sel({ status: "open", sla: "gefahr" }).params, [["sla", "gefahr"]]);
+  assert.match(sel({ sla: "gefahr" }).note, /SLA: in Gefahr/);
+  // „Wartet auf Kunde > 3 Tage": Status begrenzt die Spalten, staleDays gilt.
+  const w = sel({ status: "wartet_kunde", staleDays: "3" });
+  assert.deepEqual(w.statuses, ["wartet_kunde"]);
+  assert.deepEqual(w.params, [["staleDays", "3"]]);
+  assert.match(w.note, /Status Wartet auf Kunde/);
+  // Eigene Leiste des Boards hat Vorrang (Priorität dort gewählt → nicht doppelt).
+  assert.deepEqual(sel({ priority: "hoch", q: "x" }, { priority: "kritisch" }).params, [["q", "x"]]);
+});
+
+test("Ansicht in der Adresse gilt für Liste, Board und Planung — zentral in render() (Befunde 1 und 3)", () => {
+  const render = fn("render");
+  const load = render.indexOf("await loadViewsForQuery(query)");
+  assert.ok(load > 0 && load < render.indexOf("hashListFilter(query"), "Ansichten vor dem Auswerten der Adresse laden");
+  assert.ok(render.indexOf("resolvePendingOwnView(listHashFilter)") > render.indexOf("...listHashFilter };"), "eigene Ansicht direkt nach dem Setzen auflösen");
+  assert.ok(load < render.lastIndexOf("setModuleHeader();"), "Kopf erst nach geladenen Ansichten");
+  // Umbenennen/Löschen → Kopf neu.
+  assert.ok(src.includes('addEventListener("tickets:views-changed", () => {\n    if (DAILY_TABS.includes(activeTab) && !activeTicketId) setModuleHeader();'));
+  // Planung/Tafel: Zeilen aus der Ansicht, Umfang nur beim Wechsel (die Chips bleiben wirksam).
+  const planning = fs.readFileSync(path.join(__dirname, "..", "public", "planning.js"), "utf8");
+  assert.ok(planning.includes("function planRowsOfView()"));
+  assert.ok(planning.includes("if (key !== planScopeKey)"));
+  assert.ok(fs.readFileSync(path.join(__dirname, "..", "public", "dispatch.js"), "utf8").includes("planSelection({ usersOnly: true })"));
+});
+
+test("Eigene Ansicht: Filter der Ansicht, danach weitere Angaben der Adresse; ohne Kunde der Shell gespeichert (Befunde 1, 11)", () => {
+  const sv = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
+  const ctx = vm.createContext({ URLSearchParams });
+  vm.runInContext([sv, block("const EMPTY_FILTER = {", "\n};"), "let ticketFilter = {}; let contextCustomerId = '7';",
+    "this.EF = EMPTY_FILTER; this.set = (f, views) => { ticketFilter = f; savedViews = views; }; this.get = () => ticketFilter;"].join("\n"), ctx);
+  ctx.set({ ...ctx.EF, customerId: "7", sort: "title", ownView: "5", sla: "verletzt" }, [{ id: 5, name: "Meine kritischen", query: { status: "open", assignee: "anna", priority: "kritisch" } }]);
+  ctx.resolvePendingOwnView({ ownView: "5", sla: "verletzt" });
+  const f = plain(ctx.get());
+  assert.equal(f.assignee, "anna");
+  assert.equal(f.priority, "kritisch");
+  assert.equal(f.sla, "verletzt", "weitere Angabe der Adresse bleibt");
+  assert.equal(f.customerId, "7", "Kunde der Shell bleibt");
+  assert.equal(f.sort, "title", "gemerkte Sortierung bleibt");
+  assert.equal(f.ownView, "");
+  // Unbekannte Ansicht: nur die Markierung fällt weg.
+  ctx.set({ ...ctx.EF, ownView: "99", status: "open" }, []);
+  ctx.resolvePendingOwnView({});
+  assert.deepEqual([ctx.get().ownView, ctx.get().status], ["", "open"]);
+  // Speichern: Kunde nur, wenn er vom Kundenchip abweicht.
+  assert.ok(sv.includes("if (!customerFilterSet()) delete query.customerId;"));
+});
+
+test("Offboarding-Link ?assignee=: aktive Tickets der Person, Zurücksetzen führt dorthin zurück (Befund 4)", () => {
+  const sv = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
+  const ctx = vm.createContext({ URLSearchParams, teamsCache: [] });
+  vm.runInContext([sv, block("const EMPTY_FILTER = {", "\n};"), fn("scopeBaseFilter"), fn("filterDiffersFromScope"), fn("customerFilterSet"),
+    "let me = { username: 'anna', teamIds: [] }; let currentQuery = 'assignee=max'; let contextCustomerId = ''; let ticketFilter = {};",
+    "this.setF = (f) => { ticketFilter = f; };"].join("\n"), ctx);
+  const base = plain(ctx.scopeBaseFilter());
+  assert.equal(base.assignee, "max");
+  assert.equal(base.status, "open");
+  ctx.setF({ ...base });
+  assert.equal(ctx.filterDiffersFromScope(), false, "beim Öffnen nichts zurückzusetzen");
+  assert.ok(fn("render").includes('status: "open", assignee: assigneeParam.slice(0, 150)'), "render() setzt beim Öffnen dieselbe Menge");
+});
+
+test("Akte: überholter Aufruf zeichnet nichts (schneller Wechsel zwischen Akten, Befund 8)", () => {
+  const body = fn("renderTicketDetail");
+  const checks = body.split("if (stale()) return false;").length - 1;
+  assert.ok(checks >= 3, "nach jedem await geprüft");
+  assert.ok(body.indexOf("if (stale()) return false;") < body.indexOf("setHeader("), "vor dem ersten Zeichnen");
+  assert.ok(fn("render").includes("if (openActivityAfterLoad && shown !== false)"));
 });

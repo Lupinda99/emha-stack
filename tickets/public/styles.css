@@ -265,21 +265,9 @@
    Standardaufbau (Kopf · Reiter · Werkzeugleiste · Inhalt), Tätigkeiten, Ticketakte neu sortiert.
    Spec: docs/superpowers/specs/2026-09-22-uebersicht-design.md */
 
-/* --- Kopf der Ansicht ------------------------------------------------------------------------- */
-#view-head { align-items: flex-end; }
-.view-title { min-width: min(20rem, 100%); flex: 1 1 auto; }
-.view-title h1 { overflow-wrap: anywhere; }
-.view-title-after { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
-.view-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.view-actions .btn svg { flex: none; }
-.menu-item[aria-current="page"] { font-weight: var(--fw-semibold); }
+/* Kopf der Ansicht: seit dem Umbau 2026-09-30 .view-header.page-head aus tokens.css 11.2 (Paket R).
+   Hier nur noch ein gesperrter Menüpunkt (z. B. „Statuslink kopieren" ohne Link). */
 .menu-item[disabled] { opacity: 0.5; cursor: not-allowed; }
-@media (max-width: 640px) {
-  #view-head { align-items: stretch; }
-  .view-actions { width: 100%; }
-  .view-actions > .btn-primary { flex: 1 1 auto; justify-content: center; }
-}
-
 
 .list-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-2) 0; }
 .list-count { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
@@ -427,7 +415,6 @@ tr.is-inactive td { color: var(--muted); }
   .board-card-menu .row-menu-btn { min-width: 44px; min-height: 44px; }
 }
 
-.scope-note { margin: 0 0 var(--space-3); }
 
 /* Akte: Karten ein-/ausklappen kommt aus shared/fold.js + shared/tokens.css (.fold-head, .fold-toggle,
    .is-folded); seit dem Umbau 2026-09-30 haben alle Karten denselben Kopf (h2.card-title). */
@@ -619,6 +606,9 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
   .ticket-col .kv-list { grid-template-columns: minmax(0, 1fr); }
   .ticket-col .kv-list > dt { padding: 6px 0 0; border-bottom: 0; font-size: var(--fs-xs); }
   .ticket-col .kv-list > dd { padding-top: 2px; }
+  /* Rechte Spalte (~300 px): „Protokoll anlegen" nur als Symbol (Name bleibt für Vorlesehilfen und im Titel),
+     sonst bricht die Überschrift „Protokolle (0)" um. */
+  .ticket-col .prot-add-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 .ticket-props > dt { align-self: center; }
 .ticket-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
@@ -688,7 +678,7 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
 }
 
 @media print {
-  .tabs, .view-header .crumb, .view-actions, .bar-row, .list-head, .filter-more, .active-chips, .report-form, .no-print, .bulk-bar, .timer-bar, .detail-bar { display: none !important; }
+  .tabs, .bar-row, .list-head, .filter-more, .active-chips, .report-form, .no-print, .bulk-bar, .timer-bar, .detail-bar { display: none !important; }
   #view { margin-top: 0; }
   .report-head { display: block; margin-bottom: var(--space-4); }
   body:has(.report-head) .view-header { display: none !important; }
