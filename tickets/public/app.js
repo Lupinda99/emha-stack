@@ -5631,6 +5631,7 @@ function autStepRowHtml(s, i, total, ctx) {
     notes.push(`<p class="hint">! Geht an den Kunden: die Vorlage wird als öffentliche Antwort ans Ticket geschrieben und per E-Mail an den Melder gesendet (Platzhalter {kunde}, {ticket}, {melder}, {ich} werden ersetzt). Ohne Melder-E-Mail oder E-Mail-Versand wird der Schritt übersprungen.</p>`);
     notes.push(`<label class="check"><input type="checkbox" data-k="toCustomer" ${s.toCustomer ? "checked" : ""}> Ja, diese Antwort geht an den Kunden</label>`);
   }
+  if (s.type === "status") notes.push(`<p class="hint">Setzt eine Regel den Status, bekommt der Kunde keine Gelöst-Mail — dafür die Aktion „Vorlage-Antwort“ nutzen.</p>`);
   if (s.type === "wait") notes.push(`<p class="hint">Danach laufen die weiteren Aktionen nur, wenn die Bedingungen der Regel dann noch gelten (sonst Abbruch mit Eintrag im Protokoll).</p>`);
   return `<div class="field-row aut-row" data-s="${i}">
     ${typeSel}
