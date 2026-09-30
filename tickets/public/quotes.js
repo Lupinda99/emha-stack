@@ -59,7 +59,7 @@ async function renderQuotesPage(query) {
     ticket: /^\d+$/.test(params.get("ticket") || "") ? params.get("ticket") : "",
   };
   setHeader({
-    crumb: `<a href="#/tickets">Service Desk</a> / Arbeit`,
+    crumbs: [SERVICE_DESK_CRUMB, { label: "Angebote" }],
     title: "Angebote",
     after: `<span class="muted">Angebote an Kunden erstellen, per E-Mail versenden und die Annahme verfolgen. Eine angenommene Zusage wird zum Auftrag mit Material am Ticket. Nach dem Versand ist eine Version festgeschrieben; Änderungen sind dann eine neue Version.</span>`,
     primary: quoteMayEdit() ? { id: "hdr-new-quote", label: "Angebot anlegen", icon: PLUS_ICON } : null,
@@ -231,7 +231,7 @@ async function renderQuoteDetail(id, versionParam) {
   try {
     q = await api(`/api/quotes/${id}${versionParam ? `?version=${encodeURIComponent(versionParam)}` : ""}`);
   } catch (err) {
-    setHeader({ crumb: `<a href="#/angebote">Angebote</a>`, title: "Angebot nicht gefunden" });
+    setHeader({ crumbs: [SERVICE_DESK_CRUMB, { label: "Angebote", href: "#/angebote" }, { label: "Nicht gefunden" }], title: "Angebot nicht gefunden" });
     view.innerHTML = `<div class="empty-state"><h2>Angebot nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-ghost" href="#/angebote">Zur Angebotsliste</a></div>`;
     return;
   }
@@ -279,7 +279,7 @@ async function renderQuoteDetail(id, versionParam) {
   if (q.ticket) menu.push(`<a class="menu-item" role="menuitem" href="#/tickets/${q.ticket.id}">Ursprungsticket ${escapeHtml(q.ticket.label)}</a>`);
   menu.push(`<a class="menu-item" role="menuitem" href="#/angebote?customer=${q.customerId}">Alle Angebote dieses Kunden</a>`);
   setHeader({
-    crumb: `<a href="#/tickets">Service Desk</a> / <a href="#/angebote">Angebote</a>`,
+    crumbs: [SERVICE_DESK_CRUMB, { label: "Angebote", href: "#/angebote" }, { label: q.label || q.number || "Angebot" }],
     titleHtml: `${escapeHtml(q.label || q.number)} <span class="view-title-status">${quoteStatusBadge(q.status)}</span>`,
     title: q.number || `Angebotsentwurf ${q.version.subject || ""}`.trim(),
     after: `<span class="muted">${escapeHtml(q.customerName || "")} · Version ${q.version.version}${q.version.locked ? " (festgeschrieben)" : " (Entwurf)"} · angelegt von ${escapeHtml(q.createdByName || "—")}</span>`,

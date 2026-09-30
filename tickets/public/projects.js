@@ -57,7 +57,7 @@ async function renderProjectsPage(query) {
   if (["offen", "alle", ...Object.keys(PROJECT_STATUS)].includes(params.get("status") || "")) projectFilter = { ...projectFilter, status: params.get("status") };
   await Promise.all([loadCustomers(), loadUsers()]);
   setHeader({
-    crumb: `<a href="#/tickets">Service Desk</a> / Arbeit`, title: "Projekte",
+    crumbs: [SERVICE_DESK_CRUMB, { label: "Projekte" }], title: "Projekte",
     after: `<span class="muted">Projekte bündeln Tickets eines Kunden mit Budget, Aufgaben und Fortschritt. Die erfasste Zeit aller Projekt-Tickets läuft gegen das Budget; abgerechnet wird wie bisher.</span>`,
     primary: can("projekte.bearbeiten") ? { id: "hdr-new-project", label: "Projekt anlegen", icon: PLUS_ICON } : null,
   });
@@ -187,12 +187,12 @@ async function renderProjectDetail(id) {
   await Promise.all([loadCustomers(), loadUsers()]);
   const p = await api(`/api/projects/${id}`);
   const editable = can("projekte.bearbeiten");
-  const deleteItem = editable ? `<button type="button" class="menu-item is-danger" role="menuitem" id="pj-delete">Projekt löschen …</button><div class="menu-sep" role="separator"></div>` : "";
+  const deleteItem = editable ? `<button type="button" class="menu-item is-danger" role="menuitem" id="pj-delete">Projekt löschen …</button>` : "";
   setHeader({
-    crumb: `<a href="#/tickets">Service Desk</a> / <a href="#/projekte">Projekte</a>`, title: p.name,
+    crumbs: [SERVICE_DESK_CRUMB, { label: "Projekte", href: "#/projekte" }, { label: p.name }], title: p.name,
     after: `${projectStatusBadge(p.status)} <span class="muted">${escapeHtml(p.customerName || "")}</span>`,
     primary: editable ? { id: "hdr-edit-project", label: "Bearbeiten" } : null,
-    menuHtml: deleteItem + moduleMenuItemsHtml(),
+    menuHtml: deleteItem || null,
   });
   document.getElementById("hdr-edit-project")?.addEventListener("click", () => openProjectDialog(p));
   document.getElementById("pj-delete")?.addEventListener("click", async () => {

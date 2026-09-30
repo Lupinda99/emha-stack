@@ -689,13 +689,13 @@ test("quotes.js: benutzte Hilfen stehen in app.js, autosave.js, text-templates.j
   const names = ["api", "view", "setHeader", "loadCustomers", "customerOptionsHtml", "resolveCustomerParam", "can", "navigate", "PLUS_ICON", "rowMenuButtonHtml", "fmtDay", "fmtDate",
     "flash", "openDialog", "field", "wireDialogForm", "showFormError", "loadUsers", "userLabel", "render", "todayIso", "escapeHtml", "wireAutosaveForm", "setAutosaveStatus",
     "wireTextTemplateButton", "fmtEuroCents", "fmtQty", "parseGermanNumber", "parseEuroToCents", "centsToEuroInput", "materialUnitOptionsHtml", "loadMaterialSuggestions",
-    "materialSuggestOptionsHtml", "materialSuggestCache"];
+    "materialSuggestOptionsHtml", "materialSuggestCache", "SERVICE_DESK_CRUMB"];
   for (const n of names) assert.match(defined, new RegExp(`(?:function|const|let|var)\\s+${n}\\b`), `${n} ist nirgends definiert`);
   const app = pub("app.js");
-  assert.match(app, /angebote: \{ title: "Angebote", group: "Arbeit", perm: "angebote\.sehen" \}/);
+  assert.match(app, /angebote: \{ title: "Angebote", group: "Service Desk", perm: "angebote\.sehen" \}/);
   assert.match(app, /renderQuotesPage\(query\)/);
   assert.match(app, /createQuoteFromTicket\(t\)/);
-  assert.match(pub("index.html"), /\/quotes\.js\?v=20260930-w4b/);
+  assert.match(pub("index.html"), /\/quotes\.js\?v=\d{8}-\w+/);
   assert.ok(pub("index.html").indexOf("/quotes.js") < pub("index.html").indexOf("/app.js"), "quotes.js wird vor app.js geladen");
 });
 
@@ -707,7 +707,7 @@ function uiContext(apiFn) {
   const esc = (x) => String(x == null ? "" : x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const sandbox = {
     console, URLSearchParams, view, document: { getElementById: (id) => { if (!els.has(id)) els.set(id, mk(id)); return els.get(id); }, querySelectorAll: () => [] }, api: apiFn,
-    setHeader: (h) => headers.push(h), can: () => true, navigate() {}, PLUS_ICON: "+", rowMenuButtonHtml: () => "", fmtDay: (d) => d, fmtDate: (t) => String(t), flash() {},
+    SERVICE_DESK_CRUMB: { label: "Service Desk", href: "#/tickets" }, setHeader: (h) => headers.push(h), can: () => true, navigate() {}, PLUS_ICON: "+", rowMenuButtonHtml: () => "", fmtDay: (d) => d, fmtDate: (t) => String(t), flash() {},
     openDialog: () => mk("overlay"), field: (l, c, e = "") => `${l}${c}${e}`, wireDialogForm() {}, showFormError() {}, loadUsers: async () => [], userLabel: (u) => u || "—", render() {},
     todayIso: () => TODAY, escapeHtml: esc, wireAutosaveForm() {}, setAutosaveStatus() {}, autosaveTime: () => "12:00", wireTextTemplateButton() {},
     loadCustomers: async () => [], customerOptionsHtml: () => "<option>Alle</option>", resolveCustomerParam: async (v) => v || "",

@@ -130,7 +130,7 @@ async function renderBillingPage(query) {
   const params = new URLSearchParams(query || "");
   billingMonth = params.get("month") || billingMonth || previousMonthKey();
   setHeader({
-    crumb: `<a href="#/tickets">Service Desk</a> / Abrechnung`, title: "Abrechnung",
+    crumbs: [SERVICE_DESK_CRUMB, { label: "Auswertung" }], title: "Auswertung", docTitle: "Abrechnung", tabs: evalHeaderTabs("abrechnung"), tabsLabel: "Auswertung",
     after: `<span class="muted">Monatsabschluss: Entwurf je Kunde prüfen, festschreiben, exportieren. Festgeschriebene Zeiten und Materialien sind danach gesperrt; ein Storno mit Grund gibt sie wieder frei.</span>`,
     primary: { id: "hdr-billing-all", label: "Entwürfe für alle erstellen" },
     secondary: { id: "hdr-unit-classes", label: "Geräteklassen" },
@@ -245,7 +245,7 @@ async function renderBillingRun(id) {
     locked && !run.pushPending && can("abrechnung.storno") ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-danger" role="menuitem" id="bl-cancel">Lauf stornieren …</button>` : "",
   ].join("");
   setHeader({
-    crumb: `<a href="#/tickets">Service Desk</a> / <a href="#/abrechnung?month=${escapeHtml(run.periodTo.slice(0, 7))}">Abrechnung</a>`,
+    crumbs: [SERVICE_DESK_CRUMB, { label: "Abrechnung", href: `#/abrechnung?month=${run.periodTo.slice(0, 7)}` }, { label: title }],
     title,
     after: `${runStatusBadge(run.status)} <span class="muted">${isDraft ? "Entwurf: noch nichts ist markiert. Prüfen, bei Bedarf in den Tickets korrigieren, „Neu rechnen“, dann festschreiben." : "Die Positionen sind gesperrt und als unveränderlicher Snapshot gespeichert."}</span>`,
     primary: isDraft ? { id: "bl-finalize", label: "Festschreiben" } : can("abrechnung.export") ? { id: "bl-pdf", label: "Beleg (PDF)" } : null,
