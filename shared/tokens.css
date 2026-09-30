@@ -4248,7 +4248,7 @@ main.page-work {
   .data-table.is-dense :is(th, td) { padding: 0.3rem 0.625rem; vertical-align: middle; white-space: nowrap; }
   .data-table.is-dense thead th { padding-block: 0.45rem; font-size: var(--fs-2xs); letter-spacing: 0.06em; }
   .data-table.is-dense :is(th, td).st-cell { padding: 0; }
-  .data-table.is-dense td.cell-wrap { min-width: 16rem; white-space: normal; }
+  .data-table.is-dense :is(th, td).cell-wrap { min-width: 16rem; white-space: normal; }
   .data-table.is-dense :is(td.select-cell, td.row-menu-cell) { padding-block: 0.1rem; }
   .data-table.is-dense .select-cell { width: 34px; }
   .data-table.is-dense .select-cell input[type="checkbox"] { --check-size: 18px; }

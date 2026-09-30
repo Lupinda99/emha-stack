@@ -166,6 +166,13 @@ test("Doku-Verlauf: deutsch, unbekannte Codes fallen auf „geändert“ zurück
   // Was der Reiter nicht zeigen soll.
   for (const e of ["request", "rmm_alerts", "rmm_commands", "rmm_remote_sessions"]) assert.ok(t.AUDIT_EXCLUDED_ENTITIES.includes(e), e);
   for (const x of ["denied", "secret-revealed", "secret-copied"]) assert.ok(t.AUDIT_EXCLUDED_ACTIONS.includes(x), x);
+  // Auf einem Gerät bleiben Kennwortzugriffe und Ablehnungen (früherer Verlauf der Geräteakte), Downloads nicht.
+  for (const y of ["denied", "secret-revealed", "secret-copied"]) assert.ok(!t.AUDIT_DEVICE_EXCLUDED_ACTIONS.includes(y), y);
+  assert.ok(t.AUDIT_DEVICE_EXCLUDED_ACTIONS.includes("downloaded"));
+  a = t.auditActivity({ entity_type: "general_device", entity_name: "PC-1", action: "secret-revealed", detail: "aufgedeckt", actor: "J. Weber" });
+  assert.equal(a.title, "Gerät „PC-1“ Kennwort angesehen");
+  a = t.auditActivity({ entity_type: "general_device", entity_name: "PC-1", action: "updated", detail: "Keine Schreibrechte", result: "denied" });
+  assert.deepEqual([a.level, a.title], ["warn", "Gerät „PC-1“ geändert — abgelehnt"]);
 });
 
 test("Geräteverweis: Doku-Gerät vor Agent", () => {

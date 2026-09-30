@@ -685,8 +685,9 @@ async function changeRows(pool, scope, q, { since }) {
   const w = [
     ...timeConds("al.created_at", tie, timeParams(p, since, q.before)),
     `al.entity_type <> ALL(${p.add(text.AUDIT_EXCLUDED_ENTITIES)}::text[])`,
-    `al.action <> ALL(${p.add(text.AUDIT_EXCLUDED_ACTIONS)}::text[])`,
-    `al.result IN ('ok', 'error')`,
+    `al.action <> ALL(${p.add(scope.device ? text.AUDIT_DEVICE_EXCLUDED_ACTIONS : text.AUDIT_EXCLUDED_ACTIONS)}::text[])`,
+    // Auf einem Gerät auch abgelehnte Versuche (früherer Verlauf der Geräteakte), sonst nur Vollzogenes.
+    scope.device ? `al.result IN ('ok', 'error', 'denied')` : `al.result IN ('ok', 'error')`,
     `(al.customer_id IS NULL OR cu.deleted_at IS NULL)`,
   ];
   if (scope.customerId) w.push(`al.customer_id = ${p.add(scope.customerId)}::int`);

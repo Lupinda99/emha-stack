@@ -1765,3 +1765,30 @@ a.tab-btn { display: inline-flex; align-items: center; }
   .dp-body .card-head { flex-wrap: wrap; }
   .dp-body .card-meta { margin-left: 0; white-space: normal; }
 }
+
+/* --- Reiter Patching · Software · Aktivitäten (rmm-overview-ui.js) ---------------------------------
+   Nur was die drei Listen zusätzlich brauchen; Tabelle, Werkzeugleiste, Segmente, Feed und Hinweisleiste
+   kommen aus shared/tokens.css. */
+.ov-body { gap: var(--space-3); }
+.ov-toolbar { margin: 0; }
+.ov-clip { display: inline-block; max-width: var(--clip, 12rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.ov-clip-device { --clip: 11rem; }
+.ov-clip-customer { --clip: 11rem; }
+.ov-clip-versions { --clip: 14rem; }
+.ov-clip-winget { --clip: 13rem; }
+/* Zweite Zeile einer Zelle (Hinweis zum Status, Zahl der Geräte, „wird ausgenutzt“). */
+.ov-sub { display: block; max-width: 20rem; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-normal); line-height: 1.25; white-space: normal; }
+/* Zellen mit Fließtext (Freigabe, Status mit Hinweis) brechen um, damit die Tabelle bei 1366 px mit offener Seitenleiste passt. */
+@media (min-width: 641px) {
+  .data-table.is-dense td.ov-wrap-cell { min-width: 7.5rem; max-width: 15rem; white-space: normal; }
+  .data-table.is-dense th.cell-wrap { max-width: 26rem; }
+}
+.ov-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.ov-feed-card .ov-foot { padding-top: var(--space-2); }
+.ov-h2 { margin: 0; font-size: var(--fs-md); }
+.ov-feed-link { color: inherit; text-decoration: none; }
+.ov-feed-link:hover { text-decoration: underline; }
+@media (max-width: 640px) {
+  .ov-clip { max-width: none; white-space: normal; }
+  .ov-sub { max-width: none; }
+}

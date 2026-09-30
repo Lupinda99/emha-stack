@@ -923,6 +923,11 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(withRmmTabs("lagebild", renderRmmOverview(query)));
   // rmm-worklist-ui.js: Alarme mit Segment Offen · Vorfälle · Erledigt (#/rmm/vorfaelle → ?ansicht=vorfaelle).
   if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(withRmmTabs("alarme", renderRmmAlarmsPage(query)));
+  // Patching · Software (Adresse .../programme, weil #/rmm/software der Softwarekatalog der Konfiguration bleibt) ·
+  // Aktivitäten über alle Kunden (rmm-overview-ui.js, Ninja-Umbau Welle 2, Paket D).
+  if (parts[0] === "rmm" && parts.length === 2 && parts[1] === "patching") return dispatchRoute(withRmmTabs("patching", renderRmmPatching(query)));
+  if (parts[0] === "rmm" && parts.length === 2 && parts[1] === "programme") return dispatchRoute(withRmmTabs("programme", renderRmmProgramme(query)));
+  if (parts[0] === "rmm" && parts.length === 2 && parts[1] === "aktivitaeten") return dispatchRoute(withRmmTabs("aktivitaeten", renderRmmActivity(query)));
   // rmm-incident-ui.js (Tiefen-Audit A8, P1-1): ein Vorfall.
   if (parts[0] === "rmm" && parts[1] === "vorfaelle" && parts[2]) return dispatchRoute(withRmmTabs("alarme", renderRmmIncident(parts[2])));
   // RMM › Konfiguration (rmm-admin-ui.js, 2026-09-28): alles Einstellbare mit Seitenleiste. Die
@@ -986,6 +991,13 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // Kunde › Alarme: Umschalter Offen/Vorfälle (?ansicht=vorfaelle) in renderCustomerAlertsTab.
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "alarme")
     return dispatchRoute(withCustomerTabs(parts[1], "alarme", renderCustomerAlertsTab(parts[1], query)));
+  // Kunde › Patching · Software · Aktivitäten (rmm-overview-ui.js): dieselben Listen wie unter RMM, fest auf diesen Kunden.
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "patching")
+    return dispatchRoute(withCustomerTabs(parts[1], "patching", renderCustomerPatching(parts[1], query)));
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "software")
+    return dispatchRoute(withCustomerTabs(parts[1], "software", renderCustomerSoftware(parts[1], query)));
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "aktivitaeten")
+    return dispatchRoute(withCustomerTabs(parts[1], "aktivitaeten", renderCustomerActivity(parts[1], query)));
   // Kunde kündigt (offboarding-ui.js, Paket rmm-p1-offboarding).
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "abbau")
     return dispatchRoute(renderDecommission(parts[1]));
