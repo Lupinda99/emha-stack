@@ -167,7 +167,7 @@ async function mountSwUpdates(el, customerId, { view = "pakete" } = {}) {
       </div></header>
     <p class="mt-0 text-sm measure muted">Programme wie Browser, 7-Zip oder PDF-Anzeige über WinGet aktuell halten — nur Pakete aus der WinGet-Quelle, mit Ringen, Wartungsfenster und Notbremse wie bei Windows Update. Die Liste kommt einmal am Tag von jedem Gerät.</p>
     <div class="kpi-grid">
-      ${swuKpiHtml({ label: "Ausstehend", value: data.counts.open, sub: "Gerät × Paket", tone: data.counts.open ? "warn" : "", view: "geraete" })}
+      ${swuKpiHtml({ label: "Ausstehend", value: data.counts.open, sub: data.counts.unmanaged ? `Gerät × Paket, ohne ${data.counts.unmanaged} nicht verwaltbare` : "Gerät × Paket", tone: data.counts.open ? "warn" : "", view: "geraete" })}
       ${swuKpiHtml({ label: "Fehlgeschlagen", value: data.counts.failed, sub: "letzter Versuch", tone: data.counts.failed ? "danger" : "", view: "geraete" })}
       ${swuKpiHtml({ label: "Bereit", value: data.counts.ready, sub: "fürs nächste Fenster", view: "pakete" })}
     </div>

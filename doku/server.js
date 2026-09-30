@@ -3218,7 +3218,7 @@ app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
   if (!requirePermission(req, res, "rmm.view")) return;
   const { rows } = await pool.query(
     `SELECT p.id, p.name, p.location_id, p.enabled, p.expires_at, p.max_uses, p.use_count,
-            p.last_used_at, p.revoked_at, p.created_by, p.created_at, p.auto_approve, p.purpose, p.token_hash,
+            p.last_used_at, p.revoked_at, p.created_by, p.created_at, p.auto_approve, p.purpose, p.token_hash, p.token_enc, p.customer_id,
             COALESCE(l.name, '') AS location_name,
             (SELECT count(*) FROM rmm_agents a WHERE a.profile_id = p.id) AS agent_count
        FROM rmm_enrollment_profiles p
@@ -3232,8 +3232,9 @@ app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
   for (const r of rows) {
     const st = stats.get(r.id) || { last24h: 0, pending: 0 };
     const rej = enrollGuard.rejectedFor(r.token_hash);
-    Object.assign(r, { enrolled_24h: st.last24h, pending: st.pending, rejected_429: rej ? rej.n : 0 });
+    Object.assign(r, { enrolled_24h: st.last24h, pending: st.pending, rejected_429: rej ? rej.n : 0 }, packageAvailability(r));
     delete r.token_hash;
+    delete r.token_enc;
   }
   res.json({ items: rows });
 });
@@ -4107,6 +4108,12 @@ const AUTO_TOKEN_DAYS = 30;
 // wanderte so ins Installationspaket, und jedes damit installierte Gerät wurde still abgewiesen.
 // Solche Profile werden übergangen — gibt es kein anderes, stellt der Aufrufer einen neuen aus.
 const STALE_TOKEN_ERROR = "Dieser Token hat ein veraltetes Format und würde bei der Registrierung abgewiesen — bitte einen neuen ausstellen.";
+
+const { packageAvailability: packageAvailabilityOf } = require("./package-availability");
+const packageAvailability = (row) => packageAvailabilityOf(row, {
+  decrypt: (r) => decryptField(r.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", r.customer_id)),
+  isEnrollmentToken: (t) => agentApi.isEnrollmentToken(t),
+});
 
 function firstUsableProfile(rows) {
   for (const row of rows) {

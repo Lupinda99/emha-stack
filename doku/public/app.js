@@ -41,6 +41,17 @@ function loadingTextHtml(label) {
 // Every route below is dispatched through this so a failed fetch (offline, 500, timeout — anything
 // api() throws on) lands on a real error state with a retry action instead of leaving the view
 // stuck on its loading skeleton forever with a silent unhandled rejection in the console.
+function accessOrMissingHtml(err) {
+  if (!err || (err.status !== 403 && err.status !== 404)) return "";
+  const denied = err.status === 403;
+  return `
+    <div class="empty-state" id="route-error-state" data-status="${err.status}">
+      <h2>${denied ? "Kein Zugriff" : "Nicht gefunden"}</h2>
+      <p>${denied ? "Für diese Ansicht fehlt dir das Recht. Frag bei Bedarf einen Administrator." : escapeHtml(err.message && err.message !== `Fehler (404)` ? err.message : "Das gibt es hier nicht (mehr).")}</p>
+      <a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>
+    </div>`;
+}
+
 function dispatchRoute(result) {
   // Scrollposition (shared/scroll-memory.js): Ansicht steht → gehaltene Position sofort setzen,
   // statt auf die Ruhepause zu warten.
@@ -49,6 +60,10 @@ function dispatchRoute(result) {
   if (result && typeof result.catch === "function") {
     result.catch((err) => {
       console.error("View konnte nicht geladen werden", err);
+      // 403/404 sind keine Verbindungsprobleme: „Kein Zugriff" bzw. „Nicht gefunden" mit Weg zurück
+      // (Durchklick 2026-09-30, E3/K1) — gilt für jede Route, auch die RMM-Ansichten ohne Recht.
+      const notice = accessOrMissingHtml(err);
+      if (notice) { view.innerHTML = notice; return; }
       view.innerHTML = `
         <div class="empty-state">
           <h2>Diese Ansicht konnte nicht geladen werden</h2>
@@ -999,6 +1014,52 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   `;
 }
 window.addEventListener("hashchange", route);
+
+// --- Downloads: Fehler nie als Datei -----------------------------------------------------------
+// Ein <a download> auf /api/… speichert bei 403/409/503 den JSON-Fehlertext als Datei, ohne Meldung
+// (Durchklick 2026-09-30, B4/E1). Deshalb holen wir jede solche Datei per fetch: nur bei ok wird ein
+// Blob gespeichert, sonst erscheint der Grund als Meldung. Das gilt für alle Download-Links der App.
+function downloadFileName(res, url) {
+  const cd = res.headers.get("Content-Disposition") || "";
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(cd);
+  if (star) { try { return decodeURIComponent(star[1]); } catch { /* fällt auf filename zurück */ } }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(cd);
+  if (plain) return plain[1];
+  return decodeURIComponent(new URL(url, location.href).pathname.split("/").pop() || "download");
+}
+
+async function downloadFile(url) {
+  let res;
+  try {
+    res = await fetch(url, { credentials: "same-origin" });
+  } catch {
+    await stackDialog.error("Der Download ist fehlgeschlagen: keine Verbindung zum Server.");
+    return false;
+  }
+  if (!res.ok) {
+    let msg = "";
+    try { msg = (await res.json()).error || ""; } catch { /* kein JSON */ }
+    await stackDialog.error(msg || `Der Download ist fehlgeschlagen (Fehler ${res.status}).`);
+    return false;
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = downloadFileName(res, url);
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+  return true;
+}
+
+document.addEventListener("click", (ev) => {
+  const a = ev.target instanceof Element ? ev.target.closest('a[download][href^="/api/"]') : null;
+  if (!a || ev.defaultPrevented || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+  ev.preventDefault();
+  downloadFile(a.getAttribute("href"));
+});
 
 // --- „⋯ Mehr"-Menü (Übersicht-Runde 2026-09-22, Vertrag Regel 1) ---------------------------------
 //
@@ -4742,7 +4803,7 @@ async function renderVlanSummarySection(container, customerId, opts = {}) {
     return;
   }
   if (opts.fold) setNetzFoldCount(opts.fold, items.length);
-  const link = `<a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/vlans">VLANs bearbeiten</a>`;
+  const link = `<a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/vlans">${meState.canWrite ? "VLANs bearbeiten" : "VLANs ansehen"}</a>`;
   if (items.length === 0) {
     body.innerHTML = `<p class="muted">Noch keine VLANs hinterlegt. ${link}</p>`;
     return;
@@ -5252,7 +5313,13 @@ async function renderDeviceRelations(containerEl, device, customerId) {
   `;
   containerEl.querySelectorAll(".relation-delete-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await api(`/api/device-relations/${btn.dataset.id}`, { method: "DELETE" });
+      if (!await stackDialog.confirm("Diese Beziehung zwischen den Geräten entfernen?", { title: "Beziehung entfernen", confirmLabel: "Entfernen", danger: true })) return;
+      try {
+        await api(`/api/device-relations/${btn.dataset.id}`, { method: "DELETE" });
+      } catch (err) {
+        await stackDialog.error(err.message || "Die Beziehung konnte nicht entfernt werden.");
+        return;
+      }
       renderDeviceRelations(containerEl, device, customerId);
     });
   });
@@ -8207,7 +8274,8 @@ function deviceHintsHtml(customerId, reenrollments, uploads) {
       tone: "info",
       title: `${withSuggestion.length} Schrankgerät${withSuggestion.length === 1 ? "" : "e"} mit möglichem Gegenstück`,
       body: `könnte${withSuggestion.length === 1 ? "" : "n"} zu ${withSuggestion.length === 1 ? "einem Gerät" : "Geräten"} der Liste gehören`,
-      action: `<a class="btn btn-secondary btn-sm" href="#/kunden/${customerId}/geraete/${escapeHtml(withSuggestion[0].key)}">Prüfen und verknüpfen</a>`,
+      // Verknüpfen schreibt (PATCH …/inventory); Nur-Lesen-Rollen bekommen keinen Knopf in eine Sackgasse.
+      action: meState.canWrite ? `<a class="btn btn-secondary btn-sm" href="#/kunden/${customerId}/geraete/${escapeHtml(withSuggestion[0].key)}">Prüfen und verknüpfen</a>` : "",
     }));
   }
   // I1: wartende Agenten freigeben — je Kunde nur hier (approveAgents, dieselbe Funktion wie
@@ -8261,7 +8329,7 @@ function deviceHintsHtml(customerId, reenrollments, uploads) {
       title: `${uploads.length} eingegangene${uploads.length === 1 ? "s Inventar wartet" : " Inventare warten"} auf Prüfung`,
       body: u1 ? `<strong>${escapeHtml(u1.source_host)}</strong> <span class="text-xs muted">${window.stackFormat.dateTime(u1.received_at)}</span>`
         : namesPreviewHtml(uploads.map((u) => `<strong>${escapeHtml(u.source_host)}</strong>`)),
-      action: u1 ? `<button type="button" class="btn btn-primary btn-sm upload-review-btn" data-id="${u1.id}">Prüfen</button>
+      action: u1 && meState.canWrite ? `<button type="button" class="btn btn-primary btn-sm upload-review-btn" data-id="${u1.id}">Prüfen</button>
         <button type="button" class="btn btn-ghost btn-sm upload-discard-btn" data-id="${u1.id}" data-name="${escapeHtml(u1.source_host)}">Verwerfen</button>` : "",
       more: u1 ? "" : `<p class="mt-0 mb-2 text-xs muted">Was ein Agent schickt, wartet hier — übernommen wird nichts von allein.</p><ul class="rel-list">${uploads.map((u) => uploadRowHtml(customerId, u)).join("")}</ul>`,
       moreLabel: "Einzeln anzeigen",
@@ -9107,6 +9175,19 @@ function fieldHtml(label, value, extraClass) {
 
 // --- Agent-Installation (Karte auf der Kundenübersicht) ---------------------
 
+// MSI- und ZIP-Knopf für einen Kunden oder Standort (base = "/api/customers/<id>" bzw. "/api/locations/<id>").
+// Ohne Recht deaktiviert und mit Grund, nie ein Link, dessen Klick eine Fehler-Datei speichert.
+function agentDownloadButtons(base, mayDownload) {
+  if (!mayDownload) {
+    const why = "Dafür fehlt das Recht „Enrollment verwalten“.";
+    return `<button type="button" class="btn btn-primary btn-sm" disabled title="${why}">Installationsdatei (MSI)</button>
+      <button type="button" class="btn btn-ghost btn-sm" disabled title="${why}">Paket für GPO (ZIP)</button>`;
+  }
+  return `<a class="btn btn-primary btn-sm" href="${base}/agent-msi" download>Installationsdatei (MSI)</a>
+    <a class="btn btn-ghost btn-sm" href="${base}/agent-paket" download
+       title="MSI und Installieren.ps1 für Gruppenrichtlinie oder Freigabe">Paket für GPO (ZIP)</a>`;
+}
+
 // Die Agent-Karte. Kern der Aussage: pro Standort eine Datei, sonst nichts.
 //
 // Vorher standen hier zwei Knoepfe mit der Aufschrift "MSI" — einer fuer die rohe Datei ohne
@@ -9129,6 +9210,9 @@ function agentCardHtml(customerId, info, tokens, locations) {
   const mb = (n) => `${(n / 1048576).toFixed(0)} MB`;
   const size = info.files.msi ? mb(info.files.msi.size) : "";
   const list = locations || [];
+  // Die Dateien verlangen serverseitig rmm.enrollment.manage; ohne das Recht kein Knopf, der ins Leere
+  // (403) läuft — stattdessen ein deaktivierter Knopf mit Grund (Durchklick 2026-09-30, E1).
+  const mayDownload = can("rmm.enrollment.manage");
 
   return `
     <section class="dash-card" id="agent">
@@ -9147,8 +9231,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
         list.length === 0
           ? `<p class="m-0 text-sm muted">
                Dieser Kunde hat noch keinen Standort —
-               <a class="btn btn-primary btn-sm" href="/api/customers/${customerId}/agent-msi" download>Installationsdatei (MSI)</a>
-               <a class="btn btn-ghost btn-sm" href="/api/customers/${customerId}/agent-paket" download>Paket für GPO (ZIP)</a>
+               ${agentDownloadButtons(`/api/customers/${customerId}`, mayDownload)}
              </p>`
           : `<ul class="agent-loc-list">
                ${list
@@ -9160,15 +9243,14 @@ function agentCardHtml(customerId, info, tokens, locations) {
                    // die Seite zu verbreitern (Live-Check M3); am Desktop passt alles in eine Zeile.
                    (l) => `<li class="agent-loc cluster">
                      <span class="agent-loc-name">${escapeHtml(l.name)}</span>
-                     <a class="btn btn-primary btn-sm" href="/api/locations/${l.id}/agent-msi" download>Installationsdatei (MSI)</a>
-                     <a class="btn btn-ghost btn-sm" href="/api/locations/${l.id}/agent-paket" download
-                        title="MSI und Installieren.ps1 für Gruppenrichtlinie oder Freigabe">Paket für GPO (ZIP)</a>
+                     ${agentDownloadButtons(`/api/locations/${l.id}`, mayDownload)}
                    </li>`
                  )
                  .join("")}
              </ul>`
       }
 
+      ${mayDownload ? "" : `<p class="agent-hint" role="note">Die Installationsdateien lädt, wer Agent-Zugänge verwalten darf (Recht „Enrollment verwalten“). Frag dafür einen Administrator.</p>`}
       ${agentDownloadWarnungHtml()}
       ${size ? `<p class="agent-hint">${info.version ? `Agent ${escapeHtml(info.version)}, ` : ""}${escapeHtml(size)}${info.files.msi.built ? `, bereitgestellt am ${escapeHtml(window.stackFormat.dateTime(info.files.msi.built))}` : ""}. Alle Kunden laden immer diese aktuelle Fassung.</p>` : ""}
 
@@ -10153,11 +10235,11 @@ function uploadRowHtml(customerId, upload) {
     <span class="text-xs muted">
       ${window.stackFormat.dateTime(upload.received_at)}${parts.length ? " · " + escapeHtml(parts.join(" · ")) : ""}
     </span>
-    <span class="cluster ml-auto">
+    ${meState.canWrite ? `<span class="cluster ml-auto">
       <button type="button" class="btn btn-primary btn-sm upload-review-btn" data-id="${upload.id}">Prüfen</button>
       <button type="button" class="btn btn-ghost btn-sm upload-discard-btn" data-id="${upload.id}"
               data-name="${escapeHtml(upload.source_host)}">Verwerfen</button>
-    </span>
+    </span>` : ""}
   </li>`;
 }
 
@@ -10294,10 +10376,15 @@ function wireAgentsView(customerId, reload, root = view) {
   root.querySelectorAll(".upload-discard-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!await stackDialog.confirm(`Eingegangenes Inventar von „${btn.dataset.name}" verwerfen?`)) return;
-      await api(`/api/inventory-uploads/${btn.dataset.id}/status`, {
-        method: "POST",
-        body: JSON.stringify({ status: "discarded" }),
-      });
+      try {
+        await api(`/api/inventory-uploads/${btn.dataset.id}/status`, {
+          method: "POST",
+          body: JSON.stringify({ status: "discarded" }),
+        });
+      } catch (err) {
+        await stackDialog.error(err.message || "Das Inventar konnte nicht verworfen werden.");
+        return;
+      }
       await reload();
     });
   });
@@ -10388,8 +10475,14 @@ function enrollTokenListHtml(tokens) {
           dead
             ? ""
             : `<span class="token-actions">
-                 <a class="btn btn-primary btn-sm" href="/api/enrollment-profiles/${t.id}/package" download>Paket</a>
-                 <a class="btn btn-ghost btn-sm" href="/api/enrollment-profiles/${t.id}/script" download>nur Skript</a>
+                 ${
+                   t.package_available === false
+                     ? `<button type="button" class="btn btn-primary btn-sm" disabled title="${escapeHtml(t.package_reason || "Kein Paket verfügbar.")}">Paket</button>
+                 <button type="button" class="btn btn-ghost btn-sm" disabled title="${escapeHtml(t.package_reason || "Kein Skript verfügbar.")}">nur Skript</button>
+                 <span class="token-meta" role="note">Kein Paket: ${escapeHtml(t.package_reason || "Token neu ausstellen.")}</span>`
+                     : `<a class="btn btn-primary btn-sm" href="/api/enrollment-profiles/${t.id}/package" download>Paket</a>
+                 <a class="btn btn-ghost btn-sm" href="/api/enrollment-profiles/${t.id}/script" download>nur Skript</a>`
+                 }
                  <button type="button" class="btn btn-ghost btn-sm token-revoke-btn"
                          data-id="${t.id}" data-name="${escapeHtml(t.name)}">Widerrufen</button>
                  ${

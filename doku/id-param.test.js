@@ -38,3 +38,10 @@ test("Middleware: gültige ID geht durch, ungültige endet als 400 mit Meldung",
 test("Middleware: auf UUID-Routen entscheidet die Route selbst", () => {
   assert.equal(run("/api/commands/not-a-number/cancel", "not-a-number").nexted, true);
 });
+
+test("Skriptbibliothek nutzt Slug-IDs und wird übersprungen (Befund A1, Durchklick 2026-09-30)", () => {
+  assert.equal(skipsIdCheck("/api/rmm/script-library/disk-cleanup"), true);
+  assert.equal(skipsIdCheck("/api/rmm/script-library/disk-cleanup/adopt"), true);
+  assert.equal(run("/api/rmm/script-library/disk-cleanup", "disk-cleanup").nexted, true);
+  assert.equal(skipsIdCheck("/api/rmm/scripts/12"), false);
+});

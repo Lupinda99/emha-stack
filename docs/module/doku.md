@@ -1836,3 +1836,14 @@ zu bemerken.
 - Der Papierkorb-Eintrag „Papierkorb (n)" steht nur im Werkzeuge-Menü der IT-Dokumentation; ein
   VLAN, das von `#/kunden/:id/vlans` aus gelöscht wird, landet zwar genauso im Papierkorb, das
   Wiederherstellen führt aber über die IT-Dokumentation.
+
+## Downloads und Nur-Lesen (Durchklick 2026-09-30)
+
+- Jeder `<a download>` auf `/api/…` läuft über `downloadFile()` (app.js): fetch, Blob nur bei `ok`, sonst
+  Fehlergrund als `stackDialog.error`. Nie wieder eine JSON-Fehlerdatei als Download.
+- Installationsdateien (MSI/ZIP) verlangen `rmm.enrollment.manage`; ohne Recht sind die Knöpfe deaktiviert.
+  „Paket“/„nur Skript“ eines Zugangs sind deaktiviert, wenn `package_available` false ist (kein Token
+  gespeichert oder altes Token-Format; Antwort von `/api/customers/:id/enrollment-profiles`).
+- Ansichten, deren API 403/404 liefert, zeigen „Kein Zugriff“ bzw. „Nicht gefunden“ (`dispatchRoute`).
+- „Software-Updates ausstehend“ zählt Lagebild und Kundenseite mit `swupdates.countOpen` (nicht verwaltbare
+  Pakete getrennt).

@@ -117,6 +117,11 @@ function renderUserTool(panel, agent) {
     });
     panel.querySelector("[data-reboot]")?.addEventListener("submit", async (e) => {
       e.preventDefault();
+      const reason = panel.querySelector("#rr-reason").value.trim();
+      if (!reason) { await stackDialog.error("Bitte einen Grund für den Neustart angeben."); panel.querySelector("#rr-reason").focus(); return; }
+      if (!await stackDialog.confirm(`Neustart für „${agent.hostname}" anfragen?
+
+Der Benutzer wird gefragt „Jetzt neu starten?". Grund: ${reason}`, { title: "Neustart anfragen", confirmLabel: "Anfragen" })) return;
       try {
         const rr = await api(`/api/agents/${agent.id}/reboot-request`, { method: "POST", body: JSON.stringify({
           reason: panel.querySelector("#rr-reason").value, deferMinutes: Number(panel.querySelector("#rr-defer").value),

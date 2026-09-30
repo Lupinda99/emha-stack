@@ -1928,3 +1928,8 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .fleet-secs { display: grid; gap: 2px; font-size: var(--fs-xs); white-space: nowrap; }
 .fleet-sec.is-bad { color: var(--danger); font-weight: 600; }
 .fleet-sec.is-unknown { color: var(--text-muted); }
+
+/* Zweitlinks (Gerät, Kunde) in Zeilen mit Zeilen-Link: als eigene Box, damit die Klickmitte des Links
+   auch bei umbrochenem Namen auf dem Text liegt und nicht in der Lücke zwischen zwei Zeilen unter der
+   Zeilen-Fläche (Durchklick 2026-09-30, B3). */
+.data-table .row-sublink { display: inline-block; }

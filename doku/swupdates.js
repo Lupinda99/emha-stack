@@ -143,7 +143,22 @@ function readiness(row, d, values, info, now = new Date()) {
   return { ok: true, reason: "" };
 }
 
+// Zählung „ausstehend" — EINE Regel für das RMM-Lagebild (/api/rmm/swupdates/summary) und die
+// Kundenseite (/api/rmm/swupdates, counts): Zeilen, die sich nicht gezielt aktualisieren lassen
+// (Store-Pakete wie WhatsApp, gekürzte ID, angeheftet, Version unbekannt), zählen nicht als
+// ausstehend, sondern getrennt als „nicht verwaltbar" (Durchklick/Test 2026-09-30, B1: 7 vs. 8).
+function countOpen(rows) {
+  const out = { open: 0, failed: 0, unmanaged: 0 };
+  for (const r of rows) {
+    if (r.status !== "detected" && r.status !== "failed") continue;
+    if (winget.unmanagedReason(r)) { out.unmanaged++; continue; }
+    out.open++;
+    if (r.status === "failed") out.failed++;
+  }
+  return out;
+}
+
 module.exports = {
-  TZ, MAX_ATTEMPTS, MAX_PER_WINDOW, DECISION_LABELS, STATUS_LABELS,
+  countOpen, TZ, MAX_ATTEMPTS, MAX_PER_WINDOW, DECISION_LABELS, STATUS_LABELS,
   inList, decide, ringOf, delayDays, ringReadyAt, ringAllows, currentWindow, nextWindowStart, soakKey, ringInfo, readiness,
 };

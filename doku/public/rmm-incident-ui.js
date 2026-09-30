@@ -144,7 +144,7 @@ async function renderRmmIncidents(query, opts = {}) {
         <thead><tr><th scope="col">Gerät</th><th scope="col">Kunde</th><th scope="col">Art</th><th scope="col">Stand</th><th scope="col">Isolierung</th><th scope="col">Geöffnet</th><th scope="col">Ticket</th></tr></thead>
         <tbody>${data.items.map((i) => `<tr>
           <td data-label="Gerät"><a class="row-link" href="#/rmm/vorfaelle/${i.id}">${escapeHtml(i.device_name || `Vorfall #${i.id}`)}</a></td>
-          <td data-label="Kunde">${opts.embedded ? escapeHtml(i.customer_name) : `<a href="#/kunden/${i.customer_id}/alarme?ansicht=vorfaelle">${escapeHtml(i.customer_name)}</a>`}</td>
+          <td data-label="Kunde">${opts.embedded ? escapeHtml(i.customer_name) : `<a class="row-sublink" href="#/kunden/${i.customer_id}/alarme?ansicht=vorfaelle">${escapeHtml(i.customer_name)}</a>`}</td>
           <td data-label="Art">${escapeHtml(i.kindLabel)}</td>
           <td data-label="Stand">${i.status === "open" ? rmmStatusBadge("danger", "offen") : rmmStatusBadge("ok", `abgeschlossen ${wlDateTime(i.closed_at)}`)}</td>
           <td data-label="Isolierung">${incBadge(INC_ISOLATION_BADGE, i.isolation)}</td>
