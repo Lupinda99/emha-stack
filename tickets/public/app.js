@@ -292,10 +292,18 @@ async function loadCustomers() {
 // Die Nutzerliste ändert sich selten; jeder Klick auf einen Filter-Chip zeichnet die Liste neu —
 // dafür reicht ein Stand, der höchstens eine Minute alt ist.
 let usersLoadedAt = 0;
+// Zwei Konten mit gleichem Anzeigenamen (etwa ein Notfallkonto und das persönliche Konto) wären in jeder
+// Personenliste nicht zu unterscheiden: dann steht der Benutzername in Klammern dahinter. Zentral hier,
+// wo die Liste entsteht — Zuständig, Termine, Filter und Tafel lesen alle aus usersCache (Welle 3b, B8).
+function disambiguateUserNames(users) {
+  const count = new Map();
+  for (const u of users) { const k = String(u.name || u.username).toLowerCase(); count.set(k, (count.get(k) || 0) + 1); }
+  return users.map((u) => (count.get(String(u.name || u.username).toLowerCase()) > 1 && u.name ? { ...u, name: `${u.name} (${u.username})` } : u));
+}
 async function loadUsers({ force = false } = {}) {
   if (!force && usersCache.length && Date.now() - usersLoadedAt < 60000) return usersCache;
   const data = await api("/api/users");
-  usersCache = data.users;
+  usersCache = disambiguateUserNames(data.users);
   usersLoadedAt = Date.now();
   return usersCache;
 }
@@ -5791,7 +5799,8 @@ async function openAutomationDialog(existing) {
         <div id="au-probe-out" role="status" aria-live="polite"></div>
       </fieldset>
       ${existing ? `<fieldset class="field-group"><legend>Protokoll (letzte Ausführungen)</legend><div id="au-log"><p class="muted">Wird geladen …</p></div></fieldset>` : ""}
-      <label class="switch-line"><input type="checkbox" role="switch" id="au-active" ${a.active !== false ? "checked" : ""}> Aktiv</label>
+      <label class="switch-line"><input type="checkbox" role="switch" id="au-active" ${existing && a.active !== false ? "checked" : ""}> Aktiv</label>
+      ${existing ? "" : '<p class="hint">Neue Regeln starten ausgeschaltet: erst mit „Regel probieren“ prüfen, dann bewusst einschalten.</p>'}
       ${existing ? `<p class="hint" id="au-live"${a.active !== false ? "" : " hidden"}>! Die Regel ist aktiv: Änderungen an Auslöser, Bedingungen und Aktionen werden erst mit „Fertig“ gespeichert (der Name sofort), sonst würde sie schon mit jedem Zwischenstand auf alle Tickets wirken.</p>` : ""}
       <p class="field-error form-error" hidden></p>
       ${existing ? autosaveActionsHtml("au") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Regel anlegen</button></div>`}
@@ -5934,6 +5943,11 @@ async function openAutomationDialog(existing) {
 
   draw();
   syncTrigger();
+  // Eine Fehlermeldung gilt nur für den Stand, in dem sie entstand: jede Änderung im Formular (etwa ein
+  // Wechsel der Aktion) räumt sie weg (Welle 3b, B5).
+  const clearFormError = () => showFormError(overlay, "");
+  $("#aut-form").addEventListener("input", clearFormError);
+  $("#aut-form").addEventListener("change", clearFormError);
   if (existing) {
     const form = $("#aut-form");
     // Eine AKTIVE Regel wirkt mit jeder Änderung von Auslöser, Bedingungen oder Aktionen sofort (und

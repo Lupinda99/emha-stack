@@ -2,10 +2,12 @@
    Status nie nur per Farbe: Blöcke tragen Zeichen und Wort, Sperrzeiten ein Streifenmuster. */
 
 .disp-layout { display: grid; grid-template-columns: minmax(16rem, 20rem) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
-.disp-main { min-width: 0; display: grid; gap: var(--space-3); }
+.disp-main { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.disp-main > *, .disp { min-width: 0; max-width: 100%; }
+.disp-desktop { min-width: 0; }
 
 /* --- Liste „zu planende Tickets" --- */
-.disp-side { position: sticky; top: calc(var(--header-h, 56px) + var(--space-3)); max-height: calc(100vh - var(--header-h, 56px) - var(--space-6)); overflow: auto; display: grid; gap: var(--space-2); align-content: start; }
+.disp-side { grid-template-columns: minmax(0, 1fr); min-width: 0; position: sticky; top: calc(var(--header-h, 56px) + var(--space-3)); max-height: calc(100vh - var(--header-h, 56px) - var(--space-6)); overflow: auto; display: grid; gap: var(--space-2); align-content: start; }
 .disp-tickets { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .disp-ticket { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); cursor: grab; -webkit-user-select: none; user-select: none; }
 .disp-ticket:hover { background: var(--accent-wash); }
@@ -73,8 +75,10 @@ body.disp-dragging { -webkit-user-select: none; user-select: none; cursor: grabb
 .disp-cell-note { display: block; margin-bottom: var(--space-1); font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--warn); }
 
 /* Hinweise und Aktionsleiste */
+.disp-warnings, .disp-preview-bar { overflow-wrap: anywhere; }
 .disp-warnings ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); font-size: var(--fs-sm); }
-.disp-preview-bar { padding: var(--space-2) var(--space-3); border: 1px dashed var(--accent); border-radius: var(--radius-sm); background: var(--accent-wash); font-size: var(--fs-sm); }
+.disp-preview-bar { min-height: 2.75rem; box-sizing: border-box; padding: var(--space-2) var(--space-3); border: 1px dashed var(--accent); border-radius: var(--radius-sm); background: var(--accent-wash); font-size: var(--fs-sm); }
+.disp-preview-bar.is-idle { visibility: hidden; }
 .disp-actions { display: grid; gap: var(--space-2); padding: var(--space-3); }
 .disp-actions-text { margin: 0; font-size: var(--fs-sm); }
 .disp-warn-line { display: inline-block; }

@@ -18,6 +18,7 @@ function rateLimiter({ windowMs, max }) {
     }
     entry.count += 1;
     if (entry.count > max) {
+      res.set("Retry-After", String(Math.max(1, Math.ceil((entry.resetAt - now) / 1000))));
       return res.status(429).type("text/plain").send("Zu viele Anfragen");
     }
     next();

@@ -83,3 +83,21 @@ test("Cockpit einer Kundenakte: jede App eine Kachel, Fehler nur in der Kachel",
 test("Cockpit eines unbekannten Kunden ergibt 404", async () => {
   assert.equal((await call("GET", "/api/customers/gibtsnicht/cockpit")).status, 404);
 });
+
+test("Kundenakte reicht den Aufrufer (Benutzer und Gruppen) an die Module durch; der Cache trennt Aufrufer (B3)", async () => {
+  const seen = [];
+  const fetchImpl = async (url, opts) => {
+    seen.push({ actor: opts.headers["X-Console-Actor"], groups: opts.headers["X-Console-Groups"] });
+    return new Response(JSON.stringify({ items: [{ label: "Pauschalen", value: "2 Server", url: null }] }), { headers: { "content-type": "application/json" } });
+  };
+  const { createCache } = require("../lib/console/cache");
+  const cache = createCache();
+  const apps = [{ slug: "tickets", label: "Service Desk" }];
+  await cockpit("k-1", { apps, secret: "s", fetchImpl, cache, actor: "e2e-admin", groups: ["admins", "tool-tickets"] });
+  await cockpit("k-1", { apps, secret: "s", fetchImpl, cache, actor: "e2e-lesend", groups: ["tool-tickets"] });
+  assert.equal(seen.length, 2, "anderer Aufrufer = eigener Cache-Eintrag, keine fremde Antwort");
+  assert.deepEqual(seen[0], { actor: "e2e-admin", groups: "admins|tool-tickets" });
+  assert.deepEqual(seen[1], { actor: "e2e-lesend", groups: "tool-tickets" });
+  await cockpit("k-1", { apps, secret: "s", fetchImpl, cache, actor: "e2e-admin", groups: ["tool-tickets", "admins"] });
+  assert.equal(seen.length, 2, "gleicher Aufrufer trifft den Cache");
+});

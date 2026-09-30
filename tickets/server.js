@@ -366,7 +366,12 @@ function createApp(options = {}) {
     let withPrices = false;
     if (actor) {
       try {
-        withPrices = groups.includes("admins") || (await PERMISSIONS.PERMS.permissionsFor(actor)).permissions.has("preise.sehen");
+        if (groups.includes("admins")) withPrices = true;
+        else {
+          const answer = await PERMISSIONS.PERMS.permissionsFor(actor);
+          // fail-closed: bei nicht erreichbarer Rechteverwaltung (gesperrte Antwort) kein Betrag
+          withPrices = !PERMISSIONS.PERMS.isLocked(answer) && answer.permissions.has("preise.sehen");
+        }
       } catch {
         withPrices = false;
       }
@@ -5495,11 +5500,19 @@ function createApp(options = {}) {
   }
 
   // Letzter Lauf der RMM-Regeln — für den Hinweis in der Verwaltung (erreichbar? wie viele Geräte?).
+  // Regelinhalte (Notiztexte, Empfänger, Vorlagen) nur für Verwalter der Regeln — wie das Protokoll (Welle 3b, B7).
+  const mayReadRules = (req, res) => {
+    if (authUser(req).can("automatisierungen.verwalten")) return true;
+    res.status(403).json({ error: "Keine Berechtigung" });
+    return false;
+  };
   app.get("/api/automations/rmm-status", (req, res) => {
+    if (!mayReadRules(req, res)) return undefined;
     res.json({ configured: !!TICKETS_ALERTS_SECRET, lastRun: lastRmmRun });
   });
 
   app.get("/api/automations", (req, res) => {
+    if (!mayReadRules(req, res)) return undefined;
     const rows = db.prepare('SELECT * FROM automations ORDER BY "trigger" ASC, id ASC').all();
     const names = automationNames();
     res.json({ automations: rows.map((r) => automationRow(r, { names })) });

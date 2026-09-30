@@ -135,6 +135,8 @@ async function openUnitCountDialog(contractId, after) {
     <h2>Zählung: ${escapeHtml(d.contractName)}</h2>
     <div id="uc-body">${unitCountHtml(d)}</div>
     <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Schließen</button>${can("vertraege.verwalten") ? '<button type="button" class="btn btn-secondary" id="uc-recount">Jetzt zählen</button>' : ""}</div>`);
+  // Tabellen-Dialog: breit wie die übrigen Formular-/Tabellen-Dialoge (tokens.css .dialog-card.is-form), damit die Zählliste nicht umbricht.
+  overlay.querySelector(".dialog-card").classList.add("is-form");
   overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
   overlay.querySelector("#uc-recount")?.addEventListener("click", async (ev) => {
     const btn = ev.currentTarget;

@@ -329,7 +329,7 @@ async function renderDispatch() {
       </section>
       <div class="disp-main">
         ${warnLines.length ? `<div class="callout callout-warn disp-warnings" id="disp-warnings" role="status"><strong>! ${warnLines.length} ${warnLines.length === 1 ? "Hinweis" : "Hinweise"}</strong><ul>${warnLines.slice(0, 8).map((l) => `<li>${escapeHtml(l)}</li>`).join("")}${warnLines.length > 8 ? `<li>… und ${warnLines.length - 8} weitere</li>` : ""}</ul></div>` : ""}
-        <div class="disp-preview-bar" id="disp-preview" role="status" aria-live="polite" hidden></div>
+        <div class="disp-preview-bar is-idle" id="disp-preview" role="status" aria-live="polite">&nbsp;</div>
         <p class="list-count" role="status"><strong>${appts.length}</strong> ${appts.length === 1 ? "Termin" : "Termine"}${mode === "tag" ? "" : ` in KW ${week}`}</p>
         <div class="disp-desktop">${gridHtml}</div>
         ${mobileHtml}
@@ -544,8 +544,10 @@ function wireDispatch(s) {
     if (previewEl) { previewEl.remove(); previewEl = null; }
     view.querySelectorAll(".disp-cell.is-drop, .disp-lane.is-drop").forEach((c) => c.classList.remove("is-drop"));
     view.querySelectorAll(".disp-block.is-moving").forEach((c) => c.classList.remove("is-moving"));
+    // Nie `hidden`: die Leiste behält ihren Platz, sonst rutschen die Zeilen beim ersten Ziehen um
+    // ihre Höhe nach unten und der Zeiger läge über dem falschen Techniker (Welle 3b, B1).
     const bar = previewBar();
-    if (bar) bar.hidden = true;
+    if (bar) bar.classList.add("is-idle");
   };
   const laneFor = (username, iso) => (boardEl ? [...boardEl.querySelectorAll("[data-user]")].find((el) => el.dataset.user === username && el.dataset.day === iso) : null);
   // slot = { username, startsAt, endsAt, label }
@@ -573,7 +575,7 @@ function wireDispatch(s) {
     const bar = previewBar();
     if (bar) {
       const who = shownTechs.find((t) => t.username === slot.username);
-      bar.hidden = false;
+      bar.classList.remove("is-idle");
       bar.innerHTML = `<strong>${escapeHtml(slot.label || "Ziel")}:</strong> ${escapeHtml(who ? who.name || who.username : slot.username || "")}, ${escapeHtml(apptDayShort(slot.startsAt))} ${dispFmtClockSpan(slot)}${warns.length ? ` — ${warns.map((w) => escapeHtml(dispWarnText(w))).join(" · ")}` : " — keine Hinweise"}`;
     }
     return warns;
@@ -677,7 +679,8 @@ function wireDispatch(s) {
     if (!drag || ev.pointerId !== drag.pointerId) return;
     const d = drag;
     const wasStarted = d.started;
-    const slot = d.slot;
+    // Ziel aus der Zeigerposition BEIM LOSLASSEN, nicht aus dem zuletzt gemalten Stand (B1).
+    const slot = wasStarted ? slotFor(ev.clientX, ev.clientY) : null;
     endDrag();
     if (!wasStarted) {
       if (d.kind === "appt") dispSelect(d.appt.id, appts);
@@ -846,14 +849,14 @@ async function openFeedDialog() {
       stateEl.innerHTML = `<p class="muted">Noch kein Link erzeugt.</p><div class="actions"><button type="button" class="btn btn-primary" id="feed-rotate">Link erzeugen</button></div>`;
     }
     stateEl.querySelector("#feed-rotate")?.addEventListener("click", async () => {
-      if (status.exists && !(await confirmDialog("Einen neuen Link erzeugen? Der bisherige Link funktioniert dann nicht mehr; abonnierte Kalender müssen neu eingerichtet werden.", "Neuen Link erzeugen"))) return;
+      if (status.exists && !(await stackDialog.confirm("Der alte Link funktioniert dann nicht mehr; abonnierte Kalender müssen neu eingerichtet werden.", { title: "Neuen Link erzeugen?", confirmLabel: "Neuen Link erzeugen" }))) return;
       try {
         const k = await api("/api/ical/feed", { method: "POST" });
         paintState({ exists: true, hint: k.hint, createdAt: Date.now(), lastUsedAt: null }, k);
       } catch (err) { showFormError(overlay, err.message); }
     });
     stateEl.querySelector("#feed-revoke")?.addEventListener("click", async () => {
-      if (!(await confirmDialog("Den Link widerrufen? Abonnierte Kalender bekommen ab sofort keine Termine mehr.", "Widerrufen"))) return;
+      if (!(await stackDialog.confirm("Abonnierte Kalender bekommen ab sofort keine Termine mehr.", { title: "Link widerrufen?", confirmLabel: "Widerrufen" }))) return;
       try {
         await api("/api/ical/feed", { method: "DELETE" });
         paintState({ exists: false });

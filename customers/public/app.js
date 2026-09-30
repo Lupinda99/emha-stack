@@ -972,7 +972,8 @@ async function renderCustomerDetail(id) {
   }));
   // "zuletzt angemeldet" je Kontakt: lazy, nach dem eigentlichen Rendern -- ein nicht erreichbares
   // Portal soll die Kundenakte selbst nicht verzögern oder abbrechen lassen.
-  view.querySelectorAll("[id^='portal-lastlogin-']").forEach((el) => {
+  // Nur mit dem Recht „Kundenportal“: ohne es antwortet der Server 403 (Konsolenfehler bei jedem Kontakt, Welle 3b).
+  if (can("customers.portal")) view.querySelectorAll("[id^='portal-lastlogin-']").forEach((el) => {
     const contactId = el.id.replace("portal-lastlogin-", "");
     api(`/api/contacts/${encodeURIComponent(contactId)}/activity`)
       .then((a) => { if (a.lastLoginAt) el.textContent = `zuletzt angemeldet ${fmtDate(a.lastLoginAt)}`; })

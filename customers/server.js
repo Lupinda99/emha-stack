@@ -1684,7 +1684,8 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const allowed = new Set(allowedWithCapability("summary", authUser(req).groups).map((m) => m.slug));
     const apps = cockpitApps.filter((a) => allowed.has(a.slug));
-    const result = await cockpit(row.id, { apps, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache });
+    const caller = authUser(req);
+    const result = await cockpit(row.id, { apps, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups });
     res.json(result);
   });
 

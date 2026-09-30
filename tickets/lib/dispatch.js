@@ -146,7 +146,11 @@ async function technicians(db, { from, to, me, permsFor, isLocked, names }) {
       return r;
     }
   }));
-  return kept.filter(Boolean).map((r) => ({ username: r.username, name: (names && names.get(r.username)) || r.name || r.username, isMe: r.username === me }));
+  const list = kept.filter(Boolean).map((r) => ({ username: r.username, name: (names && names.get(r.username)) || r.name || r.username, isMe: r.username === me }));
+  // Gleicher Anzeigename bei zwei Konten: Benutzername in Klammern (Welle 3b, B8).
+  const seen = new Map();
+  for (const t of list) seen.set(t.name.toLowerCase(), (seen.get(t.name.toLowerCase()) || 0) + 1);
+  return list.map((t) => (seen.get(t.name.toLowerCase()) > 1 ? { ...t, name: `${t.name} (${t.username})` } : t));
 }
 
 function registerDispatchRoutes(app, deps) {
@@ -279,7 +283,10 @@ function registerDispatchRoutes(app, deps) {
     const ip = req.ip || "unknown";
     const now = Date.now();
     const f = fails.get(ip);
-    if (f && f.resetAt > now && f.count >= failMax) return res.status(429).type("text/plain").send("Zu viele Anfragen");
+    if (f && f.resetAt > now && f.count >= failMax) {
+      res.set("Retry-After", String(Math.max(1, Math.ceil((f.resetAt - now) / 1000))));
+      return res.status(429).type("text/plain").send("Zu viele Anfragen");
+    }
     const notFound = () => res.status(404).type("text/plain").send("Nicht gefunden");
     const key = ICAL.keyFromParam(req.params.file);
     if (!key) {
