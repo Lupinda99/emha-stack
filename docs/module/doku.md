@@ -2057,6 +2057,36 @@ zu bemerken.
 - „Software-Updates ausstehend“ zählt Lagebild und Kundenseite mit `swupdates.countOpen` (nicht verwaltbare
   Pakete getrennt).
 
+## RMM-Dashboard und Kunden-Überblick (Ninja-Umbau Welle 2, Paket C, 2026-09-30)
+
+- **Adressen**: `#/rmm` Überblick · `#/rmm/kunden` · `#/rmm/geraete` · (Patching, Software `#/rmm/programme`, Aktivitäten: Paket D) ·
+  `#/rmm/alarme`; Konfiguration wie bisher. Alt `#/rmm?ansicht=kunden|geraete`, `#/geraete-alle` → neue Pfade
+  (`nav-map.js`, getestet), `#/rmm/geraete?kunde=<id>` → Kunde › Geräte, Glocken-Links `#/rmm?bedenkzeit=<id>` bleiben.
+  Kunde: `#/kunden/:id` (Überblick) · `/geraete` · `/patching` · `/software` · `/alarme` · `/aktivitaeten` · `/it-doku` ·
+  `/tickets`; `/rmm` (RMM-Einstellungen) ist ein Knopf im Kundenkopf, kein Reiter.
+- **Kopf und Reiter**: `withRmmTabs(active, rendering)` (`rmm-fleet-ui.js`) ersetzt den einfachen `.view-header` einer RMM-Seite
+  durch den `.page-head` „Dashboard" mit Knopf Konfiguration und den Reitern (Zähler Kunden, Geräte, Alarme) und rettet dabei
+  die Aktionsknöpfe der Seite; Konfigurationsseiten behalten Kopf und Seitenleiste (Pfad RMM › Konfiguration).
+  `withCustomerTabs(customerId, tabKey, rendering)` (`customer-tabs-ui.js`) setzt den Kundenkopf (Zähler aus
+  `/api/customers/:id/tab-counts`). Reiter nur mit Recht: Patching/Aktivitäten/Alarme `rmm.view`, Software `rmm.software.read`.
+- **Gerätegesundheit** (`lib/rmm-health.js`, Katalog `public/rmm-health-map.js`): aus dem Geräte-Lagebild (`lib/rmm-fleet.js`) und den
+  Überwachungen (Datensicherung, Virenschutz, Software-Updates, fehlgeschlagene Windows-Updates) entsteht einmal für alle Kunden je
+  Gerät mit Agent eine Liste von Merkern (`flags`), dazu die Eimer gesund/Aufmerksamkeit/kritisch/offline und die Zahlen je Zeile.
+  `GET /api/rmm/fleet-summary[?customer=<id>]` (`rmm.view`, 30 s Zwischenspeicher) liefert Eimer, `values` (angezeigte Zahl je
+  Zeile), `counts` (Geräte in der verlinkten Liste), Alarme, Agenten und ohne Kunde `customers[]` (dringendste zuerst). Die Liste
+  filtert `?filter=<Schlüssel>` in Kunde › Geräte (im Browser aus `/api/rmm/fleet?customer=&flags=1`) und in RMM › Geräte (Server,
+  `/api/device-file-list-all?flag=`, gilt auch für die Zähler je Zustand). Zeilen der Karte: Server offline · Kritische Alarme und
+  Fehler · Datensicherung fehlgeschlagen oder überfällig · Ohne wirksamen Virenschutz · Virenschutz: aktive Bedrohungen ·
+  Fehlgeschlagene Windows-Updates | Warnungen · Hinweise · Offline länger als 30 Minuten · Warten auf Freigabe · In Quarantäne · Agent
+  ohne Gerät · Inventar wartet auf Prüfung · Virenschutz-Signaturen veraltet · Datensicherung mit Warnung · Fehlgeschlagene
+  Software-Updates · Im Wartungsmodus | Ausstehende Windows-/Software-Updates (Gerät × Update bzw. Paket wie das frühere Lagebild) ·
+  Neustart ausstehend | Checks aktiv · Gerätegruppen · Agenten gesamt · Agenten online. Einheiten: Alarme = Alarme, Updates =
+  Gerät × Update/Paket, Agenten = Agenten, alles Übrige = Geräte (die Zahl der Liste, auf die die Zeile führt).
+- **Bedenkzeit und Neu gemeldet** stehen als Karten in der rechten Spalte des Dashboards (`rmm-dashboard-ui.js`); die frühere Tabelle
+  `mountHoldsOverview` und `mountComplianceOverview` (jetzt Spalte Compliance in `#/rmm/kunden`) sind entfallen.
+- Tests: `rmm-health-map.test.js`, `lib/rmm-health.test.js`, `lib/rmm-health-routes.test.js` (Serverfälle mit express),
+  `lib/rmm-health-db.test.js` (`TEST_DB=1`), `nav-map.test.js`, `device-table.test.js`, `device-file-routes.test.js`.
+
 ## Arbeitsfläche: Seitenleiste, Favoriten, Zuletzt besucht (Ninja-Rahmen Welle 1, 2026-09-30)
 
 - **Rahmen** (`public/index.html`, `work-shell-ui.js`, reine Logik `work-shell-map.js`): links die Seitenleiste

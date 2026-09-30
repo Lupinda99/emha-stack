@@ -572,6 +572,19 @@ test("allDevicesFilter: Zustands-Schlüssel als eigener Parameter", () => {
   assert.match(f.where[0], /e\.key = ANY\(\$1::text\[\]\)/);
   assert.deepEqual(f.params, [["g1", "g2"]]);
 });
+test("allDevicesFilter: Merker der Gerätegesundheit (problemKeys, Paket C) als eigener Parameter neben dem Zustand", () => {
+  const { allDevicesFilter } = require("./device-file-routes");
+  const only = allDevicesFilter({ problemKeys: ["g3"] });
+  assert.equal(only.where.length, 1);
+  assert.match(only.where[0], /e\.key = ANY\(\$1::text\[\]\)/);
+  assert.deepEqual(only.params, [["g3"]]);
+  const both = allDevicesFilter({ keys: ["g1", "g2"], problemKeys: ["g2"] });
+  assert.equal(both.where.length, 2);
+  assert.match(both.where[1], /\$2::text/);
+  assert.deepEqual(both.params, [["g1", "g2"], ["g2"]]);
+  // Kein Filter, wenn nichts übergeben wird (Rückfall wie bei einem alten Link) — auch keine leere Liste erzwingen.
+  assert.equal(allDevicesFilter({}).where.length, 0);
+});
 test("allDevicesOrder: Dringlichkeit als Vorgabe, Name als Alternative (Abschluss-Fixrunde 2)", () => {
   const { allDevicesOrder, fleetStateIndex } = require("./device-file-routes");
   const params = ["x"];
@@ -602,6 +615,9 @@ test("queryDeviceFileItemsAllCustomers: Platzhalter passen zu den Parametern (je
     { q: "srv", type: "Server", location: "Büro", customer: 3, agent: "offline", alerts: true, reboot: true, problems: true },
     { keys: ["g1"], rankKeys: { offline: ["g1"], critical: [], warning: [], ok: [] } },
     { sort: "name", keys: [], rankKeys: { offline: [], critical: [], warning: [], ok: [] }, q: "x" },
+    // Paket C: Merker der Gerätegesundheit allein und zusammen mit dem Zustand (Zähler behalten den Merker-Filter).
+    { problemKeys: ["g1", "g2"] },
+    { keys: ["g1"], problemKeys: ["g1"], rankKeys: { offline: ["g1"], critical: [], warning: [], ok: [] } },
   ];
   for (const opts of combos) {
     const pool = fakePool([
@@ -617,7 +633,8 @@ test("queryDeviceFileItemsAllCustomers: Platzhalter passen zu den Parametern (je
       // M2: Zähler über dieselben Filter, ohne den Zustandsfilter selbst.
       const nums = [...counts.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
       assert.equal(Math.max(...nums), counts.params.length);
-      assert.ok(!counts.sql.split("FROM e ")[1].includes("e.key"), "Zustandsfilter nicht in den Zählern");
+      const filterPart = counts.sql.split("FROM e ")[1];
+      assert.equal((filterPart.match(/e\.key = ANY/g) || []).length, opts.problemKeys ? 1 : 0, "Zustandsfilter nicht in den Zählern, der Merker-Filter schon");
       assert.deepEqual(out.stateCounts, { problems: 3, offline: 1, critical: 0, warning: 2, ok: 3 });
     } else {
       assert.equal(counts, undefined);
@@ -652,6 +669,20 @@ test("device-file-list-all: ohne rmm.view weder Zustand noch Zähler, state wird
   assert.equal(res.body.items[0].fleetState, undefined);
   assert.ok(!pool.calls.some((c) => /FROM rmm_agents a\s+JOIN general_devices gd/.test(c.sql)), "kein Lagebild ohne rmm.view");
   assert.ok(!pool.calls.find((c) => /OVER/.test(c.sql)).sql.includes("e.key = ANY"), "Zustandsfilter ignoriert");
+});
+
+test("device-file-list-all: ohne rmm.view wird auch der Merker-Filter (flag) ignoriert, kein Lagebild", async () => {
+  const pool = fakePool([
+    [/array_agg\(DISTINCT kind\)/, [{ kinds: [], locations: [] }]],
+    [/count\(\*\) OVER/, [{ key: "g1", name: "PC", source: "general", total_count: 1 }]],
+  ]);
+  const app = fakeApp();
+  register(app, { pool, hasPermission: () => false });
+  const res = mockRes();
+  await app.routes.get["/api/device-file-list-all"]({ query: { flag: "updates" } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.ok(!pool.calls.some((c) => /FROM rmm_agents a\s+JOIN general_devices gd/.test(c.sql)), "kein Lagebild ohne rmm.view");
+  assert.ok(!pool.calls.find((c) => /OVER/.test(c.sql)).sql.includes("e.key = ANY"), "Merker-Filter ignoriert");
 });
 
 test("device-file/:key/tickets: reicht den Aufrufer als X-Console-Actor/-Groups an tickets weiter", async () => {

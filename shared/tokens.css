@@ -4086,7 +4086,9 @@ main.page-work {
   }
   .work-body.is-fit > :where(.work-cols, .table-wrap.is-fill, .side-nav-layout) { flex: 1 1 0; min-height: 0; }
   .work-body.is-fit > .work-cols { grid-template-rows: minmax(0, 1fr); }
-  .work-body.is-fit .work-col.is-scroll { overflow: hidden auto; padding-right: 2px; }
+  /* position: relative — sonst schneidet overflow keine absolut positionierten Nachkommen (.sr-only) ab, und
+     der Text für Vorlesehilfen am Ende einer langen Spalte verlängert die ganze Seite. */
+  .work-body.is-fit .work-col.is-scroll { position: relative; overflow: hidden auto; padding-right: 2px; }
   .work-body.is-fit .side-nav-layout { align-items: stretch; }
   .work-body.is-fit .side-nav-layout > .side-nav { position: static; overflow: hidden auto; }
   .work-body.is-fit .side-nav-layout > .side-nav-main { overflow: hidden auto; display: flex; flex-direction: column; gap: var(--space-3); }
@@ -4104,7 +4106,7 @@ main.page-work {
 .work-body .card.is-fill > .card-head { margin: 0; padding: var(--space-3) var(--space-4) var(--space-2); }
 .card-tools { display: grid; gap: 6px; padding: 0 var(--space-4) var(--space-2); }
 .card-tools :where(input, select) { min-height: 32px; padding-block: 0.3rem; font-size: var(--fs-sm); }
-.card-scroll { min-height: 0; overflow: auto; padding: 0 var(--space-2) var(--space-2); }
+.card-scroll { position: relative; min-height: 0; overflow: auto; padding: 0 var(--space-2) var(--space-2); }
 @media (min-width: 1181px) {
   .work-col > .card.is-fill, .card.is-fill > .card-scroll { flex: 1 1 0; }
 }
@@ -4140,6 +4142,17 @@ main.page-work {
 .stripe-row-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
 .stripe-row-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); }
 .stripe-row-counts { display: flex; gap: var(--space-3); padding-top: 2px; font-size: var(--fs-xs); }
+/* Zeile mit eigenen Zahlen-Links (Kundenliste im RMM-Dashboard): die Zeile ist ein <div>, der Name der
+   Zeilen-Link (Playbook 7a: .row-link spannt die Fläche auf), die Zahlen ✕ ! ○ darin bleiben eigene Links
+   auf die gefilterte Geräteliste — verschachtelte <a> gäbe es sonst.
+     <li><div class="stripe-row st-crit"><span class="stripe-row-icon">…</span>
+       <span class="stripe-row-main"><a class="row-link stripe-row-name" href="#/kunden/33">Name</a><span class="stripe-row-sub">…</span></span>
+       <span class="stripe-row-counts"><a class="status-fail" href="#/kunden/33/geraete?filter=kritisch">✕ 2</a></span></div></li>  */
+.stripe-row:has(.row-link) { cursor: pointer; }
+.stripe-row .row-link::after { content: ""; position: absolute; inset: 0; }
+.stripe-row .stripe-row-name.row-link { display: block; }
+.stripe-row-counts > a { position: relative; z-index: 1; text-decoration: none; }
+.stripe-row-counts > a:hover { text-decoration: underline; }
 
 /* --- 11.5 Betriebszustand: Balken, Legende, Problemliste ------------------------------------
    Balken: <div class="health-bar" role="img" aria-label="Gesund 12, …">
@@ -4198,6 +4211,8 @@ main.page-work {
 .kv-list > dt { padding-right: var(--space-3); color: var(--muted); }
 .kv-list > dd { min-width: 0; overflow-wrap: anywhere; }
 .kv-list > dd.num { text-align: right; font-variant-numeric: tabular-nums; }
+/* Beschriftung links über die volle Breite, Zahl rechts (Ausgeführte Aktionen): kein Umbruch der Beschriftung. */
+.kv-list.is-spread { grid-template-columns: minmax(0, 1fr) auto; }
 .kv-heading {
   margin: var(--space-4) 0 2px;
   color: var(--muted);

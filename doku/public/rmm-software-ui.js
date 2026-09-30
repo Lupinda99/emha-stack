@@ -489,31 +489,5 @@ function wireDeviceWake(btn, device, agent) {
   });
 }
 
-// --- Compliance über alle Kunden (RMM-Übersicht) ---------------------------------------------------
-
-async function mountComplianceOverview(el) {
-  if (!el) return;
-  let items;
-  try {
-    items = (await api("/api/rmm/compliance")).items;
-  } catch {
-    return;
-  }
-  if (!items.length) return;
-  el.innerHTML = `
-    <section class="mt-4 dash-card">
-      <header class="dash-card-head"><h2>Compliance je Kunde</h2></header>
-      <div class="table-wrap"><table class="data-table is-compact is-cards">
-        <caption class="sr-only">Anteil konformer Geräte je Kunde</caption>
-        <thead><tr><th scope="col">Kunde</th><th scope="col">Konform</th><th scope="col">Verstöße</th></tr></thead>
-        <tbody>${items.map((c) => {
-          const pct = Math.round((c.compliant / c.total) * 100);
-          return `<tr>
-            <th scope="row" data-label="Kunde"><a href="#/kunden/${c.id}/geraete/bericht">${escapeHtml(c.name)}</a></th>
-            <td data-label="Konform">${rmmStatusBadge(pct === 100 ? "ok" : pct >= 80 ? "warn" : "danger", `${pct} % (${c.compliant}/${c.total})`)}</td>
-            <td data-label="Verstöße">${c.failing.length ? escapeHtml(c.failing.map((f) => `${f.label} ${f.n}`).join(" · ")) : '<span class="muted">keine</span>'}</td>
-          </tr>`;
-        }).join("")}</tbody>
-      </table></div>
-    </section>`;
-}
+// Compliance über alle Kunden: die Spalte „Compliance" (Link auf den Bericht) und die Verstöße stehen in der Tabelle
+// RMM › Dashboard › Kunden (rmm-dashboard-ui.js, /api/rmm/compliance).

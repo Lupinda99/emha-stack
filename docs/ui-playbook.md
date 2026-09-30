@@ -56,6 +56,10 @@ Geräteseite). Alles zum Anschalten, Bausteine in `tokens.css` Abschnitt 11, Bei
 - **Zustand** über `.st-ok|.st-warn|.st-crit|.st-off|.st-none` (setzen `--st`/`--st-text`); Zeichen und
   Wort stehen immer im Markup, die Farbe kommt dazu.
 - Unternavigation innerhalb einer Ansicht bleibt die `.side-nav` aus „Reiter und Filter".
+- **Kundenliste mit Zahlen-Links**: `.stripe-row` als `<div>`, der Name ist der `.row-link` (spannt die Fläche auf), die Zahlen
+  `✕ ! ○` in `.stripe-row-counts` bleiben eigene Links (keine verschachtelten `<a>`). `.kv-list.is-spread`: Beschriftung
+  links über die volle Breite, Zahl rechts. Spalten, die einzeln scrollen, sind `position: relative` — sonst verlängert
+  `.sr-only` (absolut) am Ende einer langen Spalte die ganze Seite.
 
 ## 1b. Anlegen-Button (Primäraktion)
 

@@ -1,8 +1,10 @@
-// customer-tabs-ui.js — Kundenrahmen mit festen Reitern (Navigations-Umbau Welle 1, 2026-09-28).
+// customer-tabs-ui.js — Kundenrahmen mit festen Reitern (Navigations-Umbau Welle 1, 2026-09-28; Kopf und
+// Reiter neu im Ninja-Umbau Welle 2, 2026-09-30).
 //
-// Jede Kundenseite (Überblick, Geräte, IT-Doku, Tickets, Alarme, RMM-Einstellungen) bekommt
-// denselben Rahmen: EIN .view-header mit Kundenname/Ort/Aktionen, darunter <nav class="tabs">
-// aus dokuNav.CUSTOMER_TABS, darunter der Inhalt der jeweiligen Ansicht — die eingebettete Seite
+// Jede Kundenseite (Überblick, Geräte, Patching, Software, Alarme, Aktivitäten, IT-Doku, Tickets und die
+// RMM-Einstellungen) bekommt denselben Rahmen: EIN .page-head mit Symbol, Kundenname, Nummer, Stern,
+// Einleitung und den Knöpfen RMM-Einstellungen · Bearbeiten · ⋯ Mehr, darunter <nav class="tabs">
+// aus dokuNav.CUSTOMER_TABS (mit Zahlen an Geräte und Alarme), darunter der Inhalt der jeweiligen Ansicht — die eingebettete Seite
 // baut ihren eigenen Kopf nicht mehr selbst (Vorbild withRmmTabs in rmm-fleet-ui.js, das dieselbe
 // Trennung für die RMM-Seiten schon macht; hier zusätzlich der Kundenkopf selbst, weil er für
 // jeden Reiter gleich aussieht statt nur eine Reiterleiste zu sein).
@@ -13,6 +15,7 @@
 let customerTabsActive = null;
 let customerTabsId = null;
 let customerTabsCustomer = null;
+let customerTabsCounts = null;   // { geraete, alarme } aus /api/customers/:id/tab-counts (null = keine Zähler)
 let customerTabsObserver = null;
 // Fix-Runde 1 (C1): jeder Routenwechsel (routeAfterCustomer) zählt hoch und ruft resetCustomerTabs
 // — withCustomerTabs merkt sich den Stand VOR seinem Ladevorgang und setzt den Rahmen nach dem
@@ -30,6 +33,7 @@ function resetCustomerTabs() {
   customerTabsActive = null;
   customerTabsId = null;
   customerTabsCustomer = null;
+  customerTabsCounts = null;
   if (customerTabsObserver) {
     customerTabsObserver.disconnect();
     customerTabsObserver = null;
@@ -39,18 +43,23 @@ window.resetCustomerTabs = resetCustomerTabs;
 
 function customerTabsNavHtml() {
   const tabs = window.dokuNav.CUSTOMER_TABS.filter((t) => !t.perm || can(t.perm));
+  const counts = customerTabsCounts || {};
   return `<nav class="tabs customer-tabs" aria-label="Kundenbereiche">${tabs
     .map((t) => {
       const on = t.key === customerTabsActive;
-      return `<a class="tab-btn${on ? " active" : ""}" href="${window.dokuNav.customerTabHref(customerTabsId, t.key)}"${on ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}</a>`;
+      const n = t.count ? counts[t.count] : null;
+      // Eine Zahl am Reiter, wenn es sie gibt; „Alarme 0" bleibt ohne Zahl (nichts offen).
+      const show = Number.isFinite(n) && !(t.count === "alarme" && n === 0);
+      return `<a class="tab-btn${on ? " active" : ""}" href="${window.dokuNav.customerTabHref(customerTabsId, t.key)}"${on ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}${show ? ` <span class="tab-count">${n}</span>` : ""}</a>`;
     })
     .join("")}</nav>`;
 }
 
-// Kopf der Kundenseite: Name/Nummer/Notiz links, Aktionen rechts (Vertrag Punkt 3 der Welle-1-
-// Entscheidungen: Standort anlegen, Daten importieren, Alles exportieren, Änderungsverlauf, Kunde
-// abbauen, Kunde löschen). Bereichs-Knöpfe (Geräte, Assets, Dokumente, VLANs …) stehen nicht mehr
-// hier — das sind jetzt die Reiter selbst.
+// Kopf der Kundenseite (.page-head): Pfad, Symbol, Name mit Nummer und Stern, Einleitung (die Notiz),
+// rechts RMM-Einstellungen (Adresse #/kunden/:id/rmm, kein Reiter mehr), Bearbeiten und das Mehr-Menü
+// (Vertrag Punkt 3 der Welle-1-Entscheidungen: Daten importieren, Alles exportieren, Änderungsverlauf,
+// Notfallblatt, Kunde abbauen, Kunde löschen). Bereichs-Knöpfe (Geräte, Assets, Dokumente, VLANs …)
+// stehen nicht hier — das sind die Reiter selbst.
 function customerHeaderHtml(customer) {
   const id = customer.id;
   const items = [
@@ -63,15 +72,27 @@ function customerHeaderHtml(customer) {
     ...(meState.isAdmin ? [{ label: "Kunde abbauen (Kündigung)", href: `#/kunden/${id}/abbau` }] : []),
     ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "ctabs-delete-btn", danger: true }] : []),
   ];
-  return `<div class="view-header">
-    <div>
-      <div class="crumb"><a href="#/kunden">Kunden</a></div>
-      <h1>${escapeHtml(customer.name)}${customer.number ? ` <span class="muted kunde-kopf-nr">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? ` <span class="status-fail kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""}</h1>
-      ${customer.notes ? `<p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.notes)}</p>` : ""}
-    </div>
-    <div class="cluster">
-      ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="ctabs-edit-btn">Bearbeiten</button>` : ""}
-      ${toolsMenuHtml(items, { id: "ctabs" })}
+  const page = window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive);
+  const sep = '<span aria-hidden="true">›</span>';
+  const rmmActive = customerTabsActive === "rmm";
+  return `<div class="view-header page-head customer-view-header">
+    <nav class="page-crumbs" aria-label="Pfad"><a href="#/kunden">Kunden</a>${sep}<a href="#/kunden/${id}">${escapeHtml(customer.name)}</a>${sep}<span aria-current="page">${escapeHtml(page ? page.label : "Kunde")}</span></nav>
+    <div class="page-title-row">
+      <div class="page-title">
+        <span class="page-icon">${rmmIcon("building", 20)}</span>
+        <div>
+          <div class="page-title-line">
+            <h1>${escapeHtml(customer.name)}</h1>${customer.number ? `<span class="page-tag">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="status-fail page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+            <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>
+          </div>
+          ${customer.notes ? `<p class="page-intro">${escapeHtml(customer.notes)}</p>` : ""}
+        </div>
+      </div>
+      <div class="page-actions">
+        ${can("rmm.view") ? `<a class="btn btn-secondary" href="#/kunden/${id}/rmm"${rmmActive ? ' aria-current="page"' : ""}>${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : ""}
+        ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="ctabs-edit-btn">Bearbeiten</button>` : ""}
+        ${toolsMenuHtml(items, { id: "ctabs" })}
+      </div>
     </div>
   </div>`;
 }
@@ -155,7 +176,7 @@ function renderCustomerHeaderAndTabs() {
     // Reiter (Compliance-Bericht im Reiter Geräte) — nicht, wenn er nur den Kunden- oder
     // Reiternamen wiederholt (IT-Doku, Alarme, RMM-Einstellungen).
     const h1 = existing.querySelector("h1");
-    const tab = window.dokuNav.CUSTOMER_TABS.find((t) => t.key === customerTabsActive);
+    const tab = window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive);
     const title = h1 ? h1.textContent.trim() : "";
     if (title && title !== customerTabsCustomer.name && !title.startsWith(customerTabsCustomer.name) && (!tab || tab.label !== title)) {
       const intro = h1.parentElement.querySelector(":scope > p");
@@ -168,12 +189,12 @@ function renderCustomerHeaderAndTabs() {
   const head = view.querySelector(":scope > .view-header");
   head.classList.add("customer-view-header");
   if (rescued.length) {
-    const cluster = head.querySelector(".cluster");
-    // Vor den Rahmen-eigenen Aktionen (Bearbeiten/⋯ Mehr): die Hauptaktion des Reiters
+    const actions = head.querySelector(".page-actions");
+    // Vor den Rahmen-eigenen Aktionen (RMM-Einstellungen/Bearbeiten/⋯ Mehr): die Hauptaktion des Reiters
     // (Schrank/Datensatz anlegen, Richtlinie bearbeiten …) bleibt die auffälligste.
-    for (let i = rescued.length - 1; i >= 0; i--) cluster.prepend(rescued[i]);
+    for (let i = rescued.length - 1; i >= 0; i--) actions.prepend(rescued[i]);
   }
-  const tabLabel = (window.dokuNav.CUSTOMER_TABS.find((t) => t.key === customerTabsActive) || {}).label || "Diese Seite";
+  const tabLabel = (window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive) || {}).label || "Diese Seite";
   for (const m of menus) mergeEmbeddedMenu(head.querySelector("#ctabs-dropdown"), m, tabLabel);
   wireCustomerHeader(customerTabsCustomer);
 }
@@ -208,8 +229,10 @@ async function withCustomerTabs(customerId, tabKey, rendering) {
   // Kopf und Zähler unabhängig vom Seiteninhalt laden — ein Fehler hier darf die eigentliche
   // Ansicht nicht mitreißen (Review Focus 2: fehlende Zähler zeigen keinen Zähler, kein
   // "undefined").
-  const [customer, result] = await Promise.all([
+  const [customer, counts, result] = await Promise.all([
     api(`/api/customers/${customerId}`).then((r) => r.customer).catch(() => null),
+    // Zahlen an den Reitern (Geräte, Alarme): ein kleiner Abruf; fehlt er, stehen die Reiter ohne Zahl.
+    api(`/api/customers/${customerId}/tab-counts`).catch(() => null),
     rendering,
   ]);
   // Während des Ladens ist mindestens ein weiterer Routenwechsel passiert (schneller zweiter
@@ -217,6 +240,7 @@ async function withCustomerTabs(customerId, tabKey, rendering) {
   // mehr überschreiben (C1).
   if (customerTabsGeneration !== myGeneration) return result;
   customerTabsCustomer = customer;
+  customerTabsCounts = counts;
   renderCustomerHeaderAndTabs();
   return result;
 }

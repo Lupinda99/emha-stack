@@ -10,7 +10,11 @@ const row = (o) => ({ name: "X", health: { st: "st-ok", sign: "✓", word: "In O
 test("Spalten: Vorgabe je Modus, Kunde nur global, Tags/Tickets nur beim Kunden", () => {
   // Typ ist nicht in der Vorgabe (das Symbol am Namen zeigt ihn, Entscheidung Review B), bleibt wählbar.
   assert.deepEqual(T.defaultColumns("customer"), ["zustand", "verbindung", "os", "standort", "ip", "updates"]);
-  assert.deepEqual(T.defaultColumns("global"), ["zustand", "verbindung", "kunde", "os", "standort", "ip", "updates"]);
+  // Global steht die Spalte Kunde dabei — dafür nicht der Standort (Filter bleibt), damit die Tabelle bei 1366 px mit
+  // offener Seitenleiste ohne waagerechtes Scrollen passt (Paket C). Über „Spalten wählen" bleibt er zuschaltbar.
+  // Auch die IP fehlt global in der Vorgabe (die Suche findet sie weiter).
+  assert.deepEqual(T.defaultColumns("global"), ["zustand", "verbindung", "kunde", "os", "updates"]);
+  assert.ok(T.columnsFor("global").some((c) => c.key === "standort" || c.key === "ip"));
   assert.ok(T.columnsFor("customer").some((c) => c.key === "typ"));
   assert.ok(T.columnsFor("customer").some((c) => c.key === "tags"));
   assert.ok(!T.columnsFor("global").some((c) => c.key === "tags" || c.key === "tickets"));
@@ -36,6 +40,30 @@ test("Segmente: Mit Agent, Ohne Agent, Probleme = offline, kritisch, Warnung", (
   assert.deepEqual(T.filterSegment(rows, "agent").map((r) => r.key), ["a", "b", "d", "e"]);
   assert.deepEqual(T.filterSegment(rows, "ohne").map((r) => r.key), ["c"]);
   assert.deepEqual(T.filterSegment(rows, "probleme").map((r) => r.key), ["a", "d", "e"]);
+});
+
+test("Filter der Gerätegesundheit: Zustandsstufen, Merker aus dem Lagebild, Freigabe, Agent ohne Gerät", () => {
+  const rows = [
+    row({ key: "a", health: { st: "st-crit" }, flags: ["kritisch", "av-fehlt", "updates"] }),
+    row({ key: "b", health: { st: "st-ok" }, flags: ["gesund", "online"] }),
+    row({ key: "c", agentId: 5, rowKind: "agent", health: { st: "st-warn" }, pendingApproval: true, flags: [] }),
+    row({ key: "d", health: { st: "st-off" }, flags: ["offline", "server-offline"], quarantined: true }),
+    row({ key: "e", agentId: null, health: { st: "st-none" } }),
+  ];
+  const keys = (k) => T.filterProblem(rows, k).map((r) => r.key);
+  assert.deepEqual(keys(""), ["a", "b", "c", "d", "e"], "ohne Filter alle");
+  assert.deepEqual(keys("kritisch"), ["a"]);
+  assert.deepEqual(keys("gesund"), ["b"]);
+  assert.deepEqual(keys("aufmerksamkeit"), ["c"]);
+  assert.deepEqual(keys("offline"), ["d"]);
+  assert.deepEqual(keys("av-fehlt"), ["a"]);
+  assert.deepEqual(keys("updates"), ["a"]);
+  assert.deepEqual(keys("server-offline"), ["d"]);
+  assert.deepEqual(keys("online"), ["b"]);
+  assert.deepEqual(keys("freigabe"), ["c"]);
+  assert.deepEqual(keys("quarantaene"), ["d"]);
+  assert.deepEqual(keys("ohne-geraet"), ["c"]);
+  assert.deepEqual(keys("backup"), [], "Zeilen ohne Merker fehlen, kein Fehler");
 });
 
 test("Sortierung: Dringlichkeit (offline, kritisch, Warnung, gut, ohne Agent), dann Name", () => {

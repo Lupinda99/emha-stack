@@ -1765,3 +1765,34 @@ a.tab-btn { display: inline-flex; align-items: center; }
   .dp-body .card-head { flex-wrap: wrap; }
   .dp-body .card-meta { margin-left: 0; white-space: normal; }
 }
+
+/* ============================================================================
+   RMM-Dashboard und Kunden-Überblick (Ninja-Umbau Welle 2, Paket C)
+   rmm-fleet-ui.js · rmm-dashboard-ui.js · customer-tabs-ui.js · customer-overview-ui.js
+   Aufbau aus den Bausteinen der Arbeitsfläche (tokens.css Abschnitt 11); hier nur, was doku-eigen ist.
+   ========================================================================= */
+/* Kopf mit Reitern: eng unter dem Titel, nicht in der Höhe eines .view-header + .tabs (weiter oben). */
+.view-header.page-head + .tabs { margin-top: var(--space-2); margin-bottom: var(--space-3); }
+/* Hinweise über den Spalten (Notaus, Eingangslücke) — leer nimmt der Behälter keinen Platz. */
+.rmm-banners:empty { display: none; }
+.rmm-banners > .callout:last-child { margin-bottom: var(--space-3); }
+/* Zahlen der Legende und der Kundenzeilen sind Links, die aussehen wie ihr Text. */
+.health-legend a { color: inherit; text-decoration: none; }
+.health-legend a:hover { text-decoration: underline; }
+.health-legend a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+/* Zusatz hinter der Beschriftung einer Zeile der Gerätegesundheit („auf 3 Geräten"). */
+.problem-row > .muted { flex: none; }
+/* Kundentabelle (RMM › Dashboard › Kunden): Name und Verstöße gekürzt, Zellen enger — zwölf Spalten passen so bei
+   1366 px neben die offene Seitenleiste. */
+/* Kundenname: bricht auf zwei Zeilen um, statt mit „…" zu enden — er ist die Spalte, nach der man sucht. */
+.dt-clip-custname { --clip: 9.5rem; white-space: normal; text-overflow: clip; }
+.dt-clip-viol { --clip: 5.5rem; }
+@media (min-width: 641px) {
+  .data-table.is-dense.is-tight :is(th, td):not(.st-cell) { padding-inline: 0.45rem; }
+  .data-table.is-dense.is-tight thead th { letter-spacing: 0.02em; }
+}
+/* Der Antrag, auf den ein Glocken-Link zeigt (#/rmm?bedenkzeit=<id>). */
+.rel-item[aria-current="true"] { background: var(--accent-wash); border-radius: 6px; padding-inline: var(--space-2); }
+/* Werte der Karte Dokumentation im Kunden-Überblick: lange Angaben umbrechen statt die Spalte zu weiten. */
+#co-docu .kv-list > dd { overflow-wrap: anywhere; }
+#co-docu .reifegrad-details { margin: var(--space-2) 0 var(--space-3); }

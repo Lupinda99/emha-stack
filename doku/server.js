@@ -4599,6 +4599,8 @@ rmmHold.configure({
 require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 // Reiter Patching · Software · Aktivitäten und Karte „Ausgeführte Aktionen“ (lesend, Paket D).
 require("./rmm-overview-routes").register(app, { pool, requirePermission });
+// Betriebszustand und Gerätegesundheit für RMM-Dashboard und Kunden-Überblick (Paket C).
+require("./lib/rmm-health-routes").register(app, { pool, requirePermission });
 require("./flag-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemoteForLock });
 const incidentRoutes = require("./incident-routes").register(app, {
   pool, requirePermission, hasPermission, logAudit, currentUser,

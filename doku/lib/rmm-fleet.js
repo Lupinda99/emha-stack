@@ -133,6 +133,12 @@ async function queryFleet(pool, { customerId = null, now = Date.now() } = {}) {
       id: r.id, name: r.name, os: r.os || "", kind: r.kind || "",
       customerId: r.customer_id, customerName: r.customer_name, location: r.location || "",
       agentVersion: r.agent_version || "",
+      // Für Gesundheit und Filter (lib/rmm-health.js): welcher Agent, Freigabe, Quarantäne, Neustart, schlimmster Alarm.
+      agentId: r.agent_id,
+      pendingApproval: Boolean(r.approval_pending_at),
+      quarantined: r.agent_status === "quarantined",
+      pendingReboot: r.pending_reboot === true || r.heartbeat_state === "pending_reboot",
+      worstSeverity: r.worst_severity || null,
       cpu: r.cpu_percent == null ? null : Math.round(r.cpu_percent),
       mem: r.mem_percent == null ? null : Math.round(r.mem_percent),
       disk: verdict.disk,
@@ -144,6 +150,27 @@ async function queryFleet(pool, { customerId = null, now = Date.now() } = {}) {
       ...verdict,
     };
   }).sort(compareFleet);
+}
+
+// Das Lagebild liefert je Agent eine Zeile — ein Gerät mit zwei Agenten zählt einmal, mit dem
+// schlechteren Zustand (Review Abschluss-Fixrunde M2; dieselbe Regel wie fleetStateIndex in
+// device-file-routes.js). Reihenfolge der Eingabe bleibt.
+function dedupeByDevice(items) {
+  const best = new Map();
+  for (const i of items || []) {
+    const prev = best.get(i.id);
+    if (!prev || (STATE_RANK[i.state] ?? 9) < (STATE_RANK[prev.state] ?? 9)) best.set(i.id, i);
+  }
+  return [...best.values()];
+}
+
+// Betriebszustand (Ninja-Umbau Welle 2): Geräte mit Agent in vier Eimern — gesund, Aufmerksamkeit
+// (Warnung), kritisch, offline. Grundlage der Leiste „Geräte-Betriebszustand" im RMM-Dashboard und im
+// Kunden-Überblick; jede Zahl führt in die passend gefilterte Geräteliste.
+function healthBuckets(items) {
+  const out = { ok: 0, warning: 0, critical: 0, offline: 0 };
+  for (const i of dedupeByDevice(items)) if (out[i.state] !== undefined) out[i.state] += 1;
+  return out;
 }
 
 // Filter, Zähler je Zustand (für die Schalter) und eine Seite. device: genau ein Doku-Gerät (die
@@ -162,4 +189,4 @@ function pageFleet(items, { state = "", q = "", page = 1, pageSize = 100, device
   return { items: filtered.slice((p - 1) * size, p * size), total: filtered.length, page: p, pageSize: size, counts };
 }
 
-module.exports = { classify, compareFleet, worstDisk, loadFleet, pageFleet, LIMITS };
+module.exports = { classify, compareFleet, worstDisk, loadFleet, pageFleet, dedupeByDevice, healthBuckets, LIMITS };

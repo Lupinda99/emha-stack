@@ -18,6 +18,24 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   `.page-head`, `.work-body`/`.work-cols`, `.stripe-list`, `.health-bar`, `.problem-list`, `.kv-list`,
   `.feed-list`, `.data-table.is-dense`, `.hint-bar`, Zustandsklassen `.st-*`.
 
+### Hinzugefügt (doku RMM-Dashboard und Kunden-Überblick, Ninja-Umbau Welle 2, Paket C, 2026-09-30)
+- **RMM › Dashboard** (`#/rmm`) dreispaltig: Kundenliste (schlimmste zuerst, Zähler ✕ ! ○ als Links), Geräte-Betriebszustand
+  (gesund · Aufmerksamkeit · kritisch · offline, Balken und Legende) und Gerätegesundheit (Fehlerhaft · Erfordert
+  Aufmerksamkeit · Routine · Bestand), rechts Ausgeführte Aktionen, Bedenkzeit-Warteschlange (mit Abbrechen) und
+  Neu gemeldet (Freigeben). **Jede Zahl ist ein Link** auf die passend gefilterte Geräteliste
+  (`?filter=<Schlüssel>` in RMM › Geräte und Kunde › Geräte, Katalog `public/rmm-health-map.js`), auf die Alarme
+  (`?schwere=`) oder die Kundenliste. Die Kacheln des früheren Lagebilds sind Zeilen dieser Karte.
+- **Eigene Adressen** `#/rmm/kunden` (Tabelle „Nach Kunden" mit Compliance, Suche, CSV) und `#/rmm/geraete` (globale
+  Gerätetabelle); `#/rmm?ansicht=kunden|geraete` und `#/geraete-alle` leiten dorthin um.
+- **Kunde › Überblick** dreispaltig: Geräteliste, Betriebszustand/Gerätegesundheit/Geräte nach Typ, Ausgeführte Aktionen,
+  Dokumentation (alle bisherigen Kacheln, Reifegrad mit Prüfliste), Standorte (Importieren je Standort), Lizenzen,
+  Änderungen. Ohne RMM-Recht nur der Dokumentationsteil, auf drei Spalten verteilt.
+- **Kopf** `.page-head` für RMM (Dashboard mit Reitern, Knopf Konfiguration) und Kunde (Symbol, Nummer, Stern,
+  Einleitung, RMM-Einstellungen · Bearbeiten · Mehr); Kundenreiter Überblick · Geräte · Patching · Software · Alarme ·
+  Aktivitäten · IT-Doku · Tickets mit Zahlen.
+- **Server**: `GET /api/rmm/fleet-summary[?customer=]` (`lib/rmm-health.js`, 30 s Zwischenspeicher, eine Anfrage je Seite);
+  `/api/rmm/fleet?flags=1` und `/api/device-file-list-all?flag=` liefern/filtern die Merker je Gerät.
+
 ### Geändert (doku RMM-Einrichtung, Nutzerwunsch 2026-09-29 „soll richtig einfach werden")
 - **Schnellaktionen am Gerät** direkt unter „Aufwecken"/„Bearbeiten": Fernsteuerung, Terminal,
   Skript ausführen, Dienste, Nach Updates suchen, Nachricht an Benutzer, Neu starten …,
