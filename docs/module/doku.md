@@ -865,6 +865,94 @@ kann der Agent seit 2.5; die Richtlinie wertet nur der Server aus.
   Agenten (`data.raw`), `--source winget` beim Aktualisieren, Ergebnis je Paket strukturiert statt
   aus Exitcode/Text.
 
+## Backup-Überwachung als Integration (seit 30.09.2026, Welle 2)
+
+Strukturierte Überwachung von Veeam Backup & Replication, Veeam Agent for Windows und der
+Windows-Server-Sicherung je Gerät und Job. **Kein Agent-Update nötig**: der Server reiht das
+Bibliotheksskript `backup-monitor` (`data/script-library/backup-monitor.ps1`, nur lesend, **ohne
+Parameter**, ASCII) als `RUN_SCRIPT` mit einer übernommenen Fassung ein (`lib/library-adopt.js`,
+wie Prüfskripte der Checks, `source 'check'`) und wertet die Ausgabe aus.
+
+- **Skript**: Veeam B&R über `Import-Module Veeam.Backup.PowerShell` bzw. `VeeamPSSnapIn`
+  (`Get-VBRJob`, `Get-VBRBackupSession` der letzten 30 Tage, Ziel-Repository, `ScheduleOptions.NextRun`,
+  `IsScheduleEnabled`, `BackupStats.BackupSize`); ohne Modul das Protokoll „Veeam Backup"
+  (Quelle Veeam MP, 110/190). Veeam Agent über das Protokoll „Veeam Agent" (110 Start, 190 Ende,
+  Jobname aus dem Meldungstext). Windows-Server-Sicherung über `Get-WBSummary` + `Get-WBJob
+  -Previous 14`, sonst Protokoll `Microsoft-Windows-Backup` (4/14 ok; 5, 9, 17, 19, 20, 49, 50,
+  517, 521, 546, 561 Fehler). Ausgabe: je Job eine Zeile `EMHA-BACKUP {json}` (Kopf `hdr` mit
+  Produktzustand ok/not_installed/not_configured/error, Jobs `job`, Schluss `end` mit Jobzahl,
+  `err` bei Skriptfehler); Zeiten als Unix-Sekunden, Läufe je Job so gekürzt, dass die 16 KB
+  Ausgabe reichen (3–14).
+- **Parser** (`lib/backup-parse.js`, rein, wirft nie): eine Zeile je Job, damit Kürzung und
+  Schwärzung (`command-state.redactOutput`) höchstens einen Job kosten; fehlt `end` oder ist eine
+  Zeile kaputt → `complete: false` (dann gilt kein Job als gelöscht). Ergebnisse aus Veeam-Enum
+  (auch 0/1/2/-1), deutschen/englischen Wörtern, Ereignisstufe, WSB-Ereignis-ID, HRESULT und
+  Meldungstext; Zeiten aus Unix, ISO, `/Date()/`, „30.09.2026 22:00", „9/30/2026 10:00 PM" (ohne
+  Zone = Europe/Berlin, doppelte Herbststunde = erste, fehlende Frühjahrsstunde = +1 h);
+  „Modul/Cmdlet fehlt" (EN/DE) → Produkte „nicht installiert".
+- **Daten** (Migration 053): `rmm_backup_agents` (Produkte, eigener letzter Befehl
+  `last_command_id`, `next_due_at`, `last_result_at`, `last_error`), `rmm_backup_jobs` (je Agent ×
+  `job_key` = Produkt:Name; Stand aus den Läufen, Serien, `max_age_hours` je Job, `monitored`,
+  `missing`, `alert_state`), `rmm_backup_runs` (eindeutig je Job × Start, Aufbewahrung 45 Tage —
+  der Monatsbericht braucht den ganzen Vormonat; Oberfläche zeigt 30). Nicht mehr gemeldete Jobs
+  werden nach 30 Tagen gelöscht (`retention.js`).
+- **Regeln** (`backups.js`, rein): Fehler (letzter Lauf fehlgeschlagen, Alarm Fehler) vor
+  Überfällig (letzte erfolgreiche — Warnung zählt — älter als `max_age_hours` bzw.
+  `backupMaxAgeHours`, Vorgabe 26 h, Alarm Fehler; noch nie erfolgreich: ab Erstsichtung + Schwelle)
+  vor Warnung (Alarm Warnung ab `backupWarnAfter` in Folge, Vorgabe 3) vor Erfolgreich.
+  Unbekannt: kein Ergebnis seit 3 × Intervall + 15 min (Erfolgreich/Warnung werden unbekannt,
+  Fehler/Überfällig bleiben; `hold`: Alarm weder öffnen noch schließen). Nicht überwacht: von
+  Hand, Zeitplan aus (außer bei Fehler), nicht mehr gemeldet. Alle Vergleiche in absoluten
+  Millisekunden — die Zeitumstellung verschiebt nichts; 26 h tragen die 25-h-Nacht.
+  `alarmDecision`: öffnen nur bei neuem Grund (`alert_state`), deshalb öffnet ein von Hand
+  aufgelöster Alarm nicht je Takt neu.
+- **Takt** (`backup-engine.js`, alle 5 min, Lock 7763): je aktivem Agent (ohne Demo-Kunden,
+  nur online, höchstens 200 je Takt, nie zwei offene) nach `pollInterval`: Richtlinie
+  `backupMonitor` off/auto/on — auto = Server-Rollen im Intervall `backupIntervalMinutes`
+  (Vorgabe 120), andere Geräte einmal am Tag, bis ein Produkt gefunden ist. Danach Ampel und
+  Alarme aller Jobs (Überfällig entsteht durch Zeitablauf). Verweigert `command-queue` (Notaus
+  „Skripte und Automatik", Vorfall, `scriptsEnabled`), steht der Grund in `last_error`.
+- **Ergebnis** (`agent-api.js` → `ingestIfOwn`): nur der eigene Befehl des Agenten zählt (ein von
+  Hand gestartetes `backup-monitor` bleibt Rohausgabe). Jobs/Läufe per Upsert, `summarize`
+  (letzter Lauf, Serien, letzte erfolgreiche inkl. `LastSuccessfulBackupTime`), `missing` bei
+  vollständigem Ergebnis, dann `evaluateAgent`.
+- **Alarme**: `rmm_alerts kind 'backup'`, Titel „Datensicherung: <Job>", `ticket_external_id =
+  backup:job:<id>` (stabil je Job: ein neuer Alarm landet im offenen Ticket; `alertWhereFor` in
+  `lib/alert-tickets.js` kennt die Form, damit „Ticket geschlossen" den Alarm auflöst). Ticket über
+  `alertTickets.flush` mit `force` = Richtlinie `backupTicket` (Vorgabe an). Normal von Hand
+  auflösbar, steht im Monatsbericht.
+- **Routen** (`backup-routes.js`): `GET /api/rmm/backups?customerId=|deviceId=` (rmm.view; Jobs mit
+  Ampel und Laufleiste, Geräte mit Produkten, Richtlinie), `GET /api/rmm/backups/jobs/:id`
+  (Verlauf 30 Tage, Alarme), `PATCH /api/rmm/backups/jobs/:id` (rmm.checks.edit; `maxAgeHours`
+  1–720 oder null, `monitored`; bewertet sofort neu), `POST /api/rmm/backups/poll`
+  (rmm.command.inventory; Demo-Kunde 409), `GET /api/rmm/backups/summary` (Lagebild). Audit.
+- **Oberfläche** (`public/rmm-backup-ui.js`): Kunde › RMM-Einstellungen › Datensicherung
+  (`?abschnitt=datensicherung`), Geräteansicht › Überblick (nur mit gefundenem Programm), Kachel
+  „Sicherungen mit Problemen" und Spalte „Datensicherung" im Lagebild (`app.js`). Laufleiste
+  `.run-strip` zentral in `shared/tokens.css` (Katalog `design.html`), jede Zelle mit Zeichen.
+- **Monatsbericht** (`rmm-monthly-report-routes.js backupStats`): Kennzahl in der Übersicht und
+  Abschnitt „Datensicherung" (Läufe, Erfolgsquote, Warnung, Fehler, letzte erfolgreiche, Stand heute).
+- **Demo**: Musterbau HV-01 (Veeam: „Server täglich" ok, „Exchange und SQL" 3 Warnungen → Alarm,
+  „Offsite-Kopie" 3 Tage ohne Lauf, Schwelle 48 h → Überfällig-Alarm), SRV-DC01 (WSB ok),
+  SRV-FILE01 ohne Programm. Nachzug für schon befüllte Demo-Kunden: `seed-demo.js runBackups`
+  (Marke `rmm_demo_backups`).
+- **Tests**: `lib/backup-parse.test.js` (DE/EN, leer, Modul fehlt, gekürzt, Schwärzung, Zeiten
+  über die Zeitumstellung, Skript nur lesend), `backups.test.js` (Ampel, Überfällig inkl.
+  Zeitumstellung, Frische, Alarmentscheidung), `backup-db.test.js` (Ende-zu-Ende gegen Wegwerf-DB,
+  in `ci.sh`), `seed-demo-rmm.test.js` (Demo passt zur Regel).
+- **Grenzen**: Veeam-Agent-Jobs, die ein B&R-Server verwaltet, erscheinen dort nur, soweit
+  `Get-VBRJob` sie liefert; Veeam Agent standalone ohne Ziel/Größe (nur Ereignisprotokoll).
+- **Doppelt überwacht**: Checks mit `template_key 'backup'` (ältere Vorlage „Backup-Überwachung
+  Server") urteilen auf Geräten, die die Datensicherung überwacht (`backup-engine.coveredDevices`:
+  überwachter Job, `rmm_backup_agents.monitoring` = Richtlinie nicht aus, Ergebnis < 2 Tage),
+  „in Ordnung" mit Wert „unterdrückt: …" (`backups.supersedes`, `rmm-monitor.js`) — kein Skript,
+  kein Alarm, ein offener schließt sich. Hinweis „Doppelt überwacht" im Abschnitt (Route `legacy`).
+  Gewählt statt eines bloßen Hinweises, weil die Unterdrückung an der Quelle auch greift, wenn
+  niemand die Vorlage entfernt.
+- **Demo fortschreiben** (`backup-engine.refreshDemo`, im Takt, nur Kunden aus
+  `lib/demo-customers.js`): je Tag ein Lauf mit dem Ergebnis des letzten, Meldung „[Demo] …",
+  Job mit Seed-`alert_state 'overdue'` bleibt ohne Lauf; `last_result_at` bleibt frisch.
+
 ## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
 
 PDF je Kunde (Geräte, Patchstand, Speicherplatz, Sicherheit, Alarme des Monats) aus vorhandenen

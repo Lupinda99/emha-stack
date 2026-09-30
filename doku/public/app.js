@@ -8751,6 +8751,8 @@ async function renderDeviceDetail(deviceId, keepTab) {
     renderDeviceDetail(deviceId, true).then(() => document.getElementById(`rmmtool-${toolKey}`)?.focus());
   });
   mountDeviceSnmp(document.getElementById("dev-snmp"), device);
+  // Datensicherung (rmm-backup-ui.js, Welle 2): nur sichtbar, wenn am Gerät etwas gefunden wurde.
+  mountDeviceBackup(document.getElementById("dev-backup"), device);
   mountDevicePolicy(document.getElementById("rmm-policy"), data);
   wireMoreMenuActions(customerId, deviceKey, { host: ip, deviceName: device.name, centralId });
   // Wartungsmodus und Vorfall (rmm-worklist-ui.js / rmm-incident-ui.js) über allen Reitern,
@@ -8960,6 +8962,7 @@ function deviceUeberblickHtml({ device, agent, metrics, relations, audit, sugges
         <div class="dash-subsection" id="dev-snmp"></div>
       </section>
     </div>
+    ${agent ? `<section class="dash-card mt-4" id="dev-backup" hidden></section>` : ""}
     ${agent ? `<section class="dash-card mt-4"><header class="dash-card-head"><h2>Leistungsverlauf</h2></header><div id="device-file-perf"></div></section>` : ""}`;
 }
 
@@ -9740,6 +9743,18 @@ function swUpdatesTileHtml(sw) {
   return kpiTileHtml({ label: "Software-Updates ausstehend", value: sw.open, href, sub, tone: sw.failed ? "danger" : sw.open ? "warn" : "" });
 }
 
+// Kachel „Sicherungen mit Problemen" (Backup-Überwachung, rmm-backup-ui.js): Jobs mit Fehler,
+// Überfällig oder Warnung. Ein Kunde → direkt zu seiner Datensicherung; mehrere → Spalte unten.
+function backupsTileHtml(bk) {
+  const list = (bk.customers || []).filter((c) => c.problems);
+  const href = list.length === 1 ? `#/kunden/${list[0].id}/rmm?abschnitt=datensicherung` : "#/rmm?ansicht=kunden";
+  const hard = bk.failed + bk.overdue;
+  const sub = bk.problems
+    ? [bk.failed ? `${bk.failed} Fehler` : "", bk.overdue ? `${bk.overdue} überfällig` : "", bk.warning ? `${bk.warning} Warnung` : ""].filter(Boolean).join(" · ")
+    : `${bk.jobs} ${bk.jobs === 1 ? "Job" : "Jobs"} in Ordnung`;
+  return kpiTileHtml({ label: "Sicherungen mit Problemen", value: bk.problems, href, sub, tone: hard ? "danger" : bk.problems ? "warn" : "" });
+}
+
 // RMM › Lagebild (#/rmm, Navigations-Umbau Welle 2): Kennzahlen + Umschalter „nach Kunden" /
 // „alle Geräte" (?ansicht=kunden|geraete). Die frühere Übersicht zeigte zusätzlich die aktuellen
 // Alarme (jetzt nur unter RMM › Alarme) und die dringendsten Geräte (= „alle Geräte", Mit Befund).
@@ -9763,12 +9778,15 @@ async function renderRmmOverview(query) {
     return;
   }
   view.innerHTML = loadingHtml("Lädt RMM-Lagebild...");
-  const [o, flagState, sw] = await Promise.all([
+  const [o, flagState, sw, bkRaw] = await Promise.all([
     api("/api/rmm/overview"),
     api("/api/rmm/flags").catch(() => null),
     // Software-Updates (Drittanbieter, rmm-swupdates-ui.js): darf fehlen, dann ohne Kachel.
     api("/api/rmm/swupdates/summary").catch(() => null),
+    // Datensicherung (rmm-backup-ui.js): ohne überwachte Jobs keine Kachel und keine Spalte.
+    api("/api/rmm/backups/summary").catch(() => null),
   ]);
+  const bk = bkRaw && bkRaw.jobs ? bkRaw : null;
   setHeaderPath("RMM");
   const a = o.agents;
   const alertTotal = Object.values(o.alerts).reduce((n, x) => n + x, 0);
@@ -9790,13 +9808,14 @@ async function renderRmmOverview(query) {
       ${kpiTileHtml({ label: "Warten auf Freigabe", value: a.pending_approval || 0, href: "#/rmm/agenten", sub: a.quarantined ? `${a.quarantined} in Quarantäne` : "neue Agenten", tone: a.pending_approval ? "warn" : "" })}
       ${kpiTileHtml({ label: "Updates ausstehend", value: updatesPending, href: can("rmm.patch.approve") ? "#/rmm/updates" : "#/rmm?ansicht=kunden", sub: "Gerät × Update" })}
       ${sw ? swUpdatesTileHtml(sw) : ""}
+      ${bk ? backupsTileHtml(bk) : ""}
       ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: geraeteHref({ neustart: "1" }), sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}
       ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm/konfiguration", sub: "global und kundeneigen" })}
       ${kpiTileHtml({ label: "Gerätegruppen", value: o.groups.length, href: can("rmm.checks.edit") ? "#/rmm/gruppen" : "#/rmm/konfiguration", sub: "dynamisch, je Regel" })}
     </div>
     <div class="mt-4">${rmmLageViewsHtml(ansicht)}</div>
-    <div id="rmm-lage-body">${rmmLageCustomersHtml(o, sw)}</div>`;
+    <div id="rmm-lage-body">${rmmLageCustomersHtml(o, sw, bk)}</div>`;
   // Bedenkzeit (rmm-hold-ui.js): wartende riskante Aktionen, nur sichtbar, wenn es welche gibt.
   mountHoldsOverview(document.getElementById("rmm-holds"));
   // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit das Lagebild nicht darauf wartet.
@@ -9805,8 +9824,18 @@ async function renderRmmOverview(query) {
 
 // „Nach Kunden": je Kunde eine Zeile; die Zeile führt in Kunde › Geräte › Probleme, die Zahlen
 // in den passenden Reiter des Kunden.
-function rmmLageCustomersHtml(o, sw) {
+function rmmLageCustomersHtml(o, sw, bk = null) {
   const swOf = new Map(((sw && sw.customers) || []).map((c) => [c.id, c]));
+  const bkOf = new Map(((bk && bk.customers) || []).map((c) => [c.id, c]));
+  // Datensicherung: Jobs mit Problemen (✕ bei Fehler/Überfällig, ! bei Warnung), sonst „✓ n Jobs".
+  const bkCell = (c) => {
+    const x = bkOf.get(c.id);
+    if (!x) return `<span class="muted">–</span>`;
+    const href = `#/kunden/${c.id}/rmm?abschnitt=datensicherung`;
+    if (!x.problems) return `<a href="${href}" class="status-ok"><span aria-hidden="true">✓</span> ${x.jobs}</a><span class="sr-only"> Jobs in Ordnung</span>`;
+    const hard = x.failed + x.overdue;
+    return `<a href="${href}" class="status-${hard ? "fail" : "warn"}"><span aria-hidden="true">${hard ? "✕" : "!"}</span> ${x.problems}</a><span class="sr-only"> von ${x.jobs} Jobs mit Problemen</span>`;
+  };
   const swCell = (c) => {
     const x = swOf.get(c.id);
     if (!x) return `<span class="muted">0</span>`;
@@ -9818,7 +9847,7 @@ function rmmLageCustomersHtml(o, sw) {
       <header class="dash-card-head"><h2>Kunden</h2><span class="muted">${o.customers.length}</span></header>
       ${o.customers.length ? `<div class="table-wrap"><table class="data-table">
         <caption class="sr-only">Kunden mit Agent</caption>
-        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Hinweise</th><th class="num">Warnungen</th><th class="num">Fehler/Kritisch</th><th class="num">Updates ausstehend</th>${sw ? '<th class="num">Software-Updates</th>' : ""}<th class="num">Ohne Gerät</th></tr></thead>
+        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Hinweise</th><th class="num">Warnungen</th><th class="num">Fehler/Kritisch</th><th class="num">Updates ausstehend</th>${sw ? '<th class="num">Software-Updates</th>' : ""}${bk ? '<th class="num">Datensicherung</th>' : ""}<th class="num">Ohne Gerät</th></tr></thead>
         <tbody>${o.customers.map((c) => `<tr data-row-menu="">
           <td data-label="Kunde"><a class="row-link" href="#/kunden/${c.id}/geraete?filter=probleme">${escapeHtml(c.name)}</a></td>
           <td data-label="Agenten" class="num">${c.agents}</td>
@@ -9828,6 +9857,7 @@ function rmmLageCustomersHtml(o, sw) {
           <td data-label="Fehler/Kritisch" class="num">${num(c.critical, `#/kunden/${c.id}/alarme`, "fail")}</td>
           <td data-label="Updates ausstehend" class="num">${num(c.updates_pending, `#/kunden/${c.id}/rmm?abschnitt=updates`, "")}</td>
           ${sw ? `<td data-label="Software-Updates" class="num">${swCell(c)}</td>` : ""}
+          ${bk ? `<td data-label="Datensicherung" class="num">${bkCell(c)}</td>` : ""}
           <td data-label="Ohne Gerät" class="num">${num(c.unlinked, `#/kunden/${c.id}/geraete?filter=agent`, "warn")}</td>
         </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><p>Noch kein Kunde mit Agent.</p></div>`}
     </section>

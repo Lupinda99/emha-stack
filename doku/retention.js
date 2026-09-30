@@ -65,6 +65,10 @@ function buildRetention(env = process.env) {
     { table: "rmm_network_scans",      days: 180, sql: `DELETE FROM rmm_network_scans WHERE created_at < now() - interval '180 days'` },
     // Software-Updates (Migration 052): Verlauf ein Jahr (Monatsbericht, Rückfragen „seit wann").
     { table: "rmm_swupdate_log",       days: 365, sql: `DELETE FROM rmm_swupdate_log WHERE created_at < now() - interval '365 days'` },
+    // Backup-Überwachung (Migration 053): Läufe 45 Tage (Oberfläche zeigt 30, der Monatsbericht
+    // braucht den ganzen Vormonat), Jobs, die seit 30 Tagen niemand mehr meldet (gelöscht/umbenannt).
+    { table: "rmm_backup_runs",        days: 45,  sql: `DELETE FROM rmm_backup_runs WHERE started_at < now() - interval '45 days'` },
+    { table: "rmm_backup_jobs",        days: 30,  sql: `DELETE FROM rmm_backup_jobs WHERE missing AND last_seen_at < now() - interval '30 days'` },
     // Werkzeug-Ergebnisse (Migration 022): Dienst-, Prozess-, Ereignislisten sind Momentaufnahmen und
     // können Befehlszeilen oder Benutzernamen enthalten (Kap. 83, 163). Der Befehl selbst bleibt die
     // 90 Tage oben stehen — wer wann was angesehen hat —, nur die Liste wird nach einem Tag geleert.

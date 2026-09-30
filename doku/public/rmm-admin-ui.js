@@ -284,7 +284,7 @@ async function renderRmmAdmin() {
 //
 // Abschnitte, per ?abschnitt=<key> direkt anspringbar (Kacheln, „Agent installieren" in der
 // Geräteliste, alte Adresse #/kunden/:id?agent=1):
-//   richtlinie · installation · updates · software-updates · notaus · bedenkzeit · kunde
+//   richtlinie · installation · updates · software-updates · datensicherung · notaus · bedenkzeit · kunde
 // Die Agenten selbst (Aktionen, Freigabe, Neuanmeldungen, eingegangenes Inventar) liegen seit der
 // Abschluss-Fixrunde beim Gerät bzw. als Hinweisleiste über Kunde › Geräte — hier nur die Kennzahl.
 const RMM_SETTINGS_SECTIONS = {
@@ -292,6 +292,7 @@ const RMM_SETTINGS_SECTIONS = {
   installation: "agent",
   updates: "rmm-sec-updates",
   "software-updates": "rmm-sec-swupdates",
+  datensicherung: "rmm-sec-backup",
   notaus: "rmm-sec-notaus",
   bedenkzeit: "rmm-bedenkzeit",
   kunde: "rmm-sec-kunde",
@@ -508,6 +509,7 @@ async function renderCustomerRmmSettings(customerId) {
       </section>
     </div>
     <section class="dash-card mt-4" id="rmm-sec-swupdates"></section>
+    <section class="dash-card mt-4" id="rmm-sec-backup"></section>
     <section class="dash-card mt-4" id="rmm-sec-notaus">
       <header class="dash-card-head"><h2>Notaus des Kunden</h2></header>
       <p class="mt-0 mb-3 mx-0 text-sm measure muted">Hält die Befehle, die Automatik oder die Updates nur bei diesem Kunden, einem Standort oder einem Gerät an. Ein AUS auf irgendeiner Ebene gewinnt immer. Auslösen darf, wer das Recht „Feature Flags“ hat, die Patch-Notbremse auch mit dem Recht „Updates freigeben“; lösen darf nur, wer zusätzlich „Notaus lösen“ hat. Für alle Kunden: <a href="#/rmm/flags">Funktionsschalter und Notaus</a>.</p>
@@ -607,4 +609,6 @@ ${def.help}`, { title: "Notaus", confirmLabel: "Auslösen", danger: true })) ret
   mountBedenkzeitCard(document.getElementById("rmm-bedenkzeit"), cid);
   // Software-Updates (rmm-swupdates-ui.js, Welle 1) — lädt ebenfalls nach.
   mountSwUpdates(document.getElementById("rmm-sec-swupdates"), cid);
+  // Datensicherung (rmm-backup-ui.js, Welle 2) — lädt ebenfalls nach.
+  mountBackups(document.getElementById("rmm-sec-backup"), cid);
 }

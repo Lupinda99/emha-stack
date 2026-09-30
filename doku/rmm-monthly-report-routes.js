@@ -115,13 +115,44 @@ async function alertStats(db, customerId, bounds) {
   return { byMonthSeverity, monthTotal, byOpenSeverity, openNow, list: listRes.rows };
 }
 
+// Datensicherung im Monat (Backup-Überwachung, Migration 053): je überwachtem Job die Läufe im
+// Monat, die Erfolgsquote, die letzte erfolgreiche Sicherung und der Stand heute (Ampelwort).
+// Später geladen: backup-routes.js zieht die Richtlinie (policy-store) nach.
+async function backupStats(db, customerId, bounds, now) {
+  const backups = require("./backups");
+  const { loadJobs } = require("./backup-routes");
+  const agents = (await db.query(
+    `SELECT a.*, gd.name AS device_name FROM rmm_agents a LEFT JOIN general_devices gd ON gd.id = a.general_device_id
+      WHERE a.customer_id = $1 AND a.status <> 'revoked' AND EXISTS (SELECT 1 FROM rmm_backup_jobs j WHERE j.agent_id = a.id)
+      ORDER BY lower(a.hostname)`, [customerId])).rows;
+  if (!agents.length) return { jobs: [], total: 0, success: 0, warning: 0, failed: 0, rate: null, problems: 0 };
+  const { jobs } = await loadJobs(db, agents, { now: new Date(now), withStrip: false });
+  const shown = jobs.filter((j) => j.status !== "off");
+  const runs = shown.length ? (await db.query(
+    `SELECT job_id, started_at, result FROM rmm_backup_runs WHERE job_id = ANY($1::int[]) AND started_at >= $2 AND started_at < $3`,
+    [shown.map((j) => j.id), bounds.start, bounds.end])).rows : [];
+  const list = shown.map((j) => ({
+    hostname: j.hostname, name: j.name, product: j.productLabel, status: j.statusLabel, lastSuccessAt: j.lastSuccessAt,
+    ...backups.monthStats(runs.filter((r) => r.job_id === j.id), { from: bounds.start, to: bounds.end }),
+  }));
+  const sum = (k) => list.reduce((n, x) => n + x[k], 0);
+  const total = sum("total");
+  return {
+    jobs: list, total, success: sum("success"), warning: sum("warning"), failed: sum("failed"),
+    rate: total ? Math.round(((sum("success") + sum("warning")) / total) * 100) : null,
+    problems: shown.filter((j) => ["failed", "overdue", "warning"].includes(j.status)).length,
+  };
+}
+
 async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() } = {}) {
   const customer = await customerFor(db, customerId);
   if (!customer) return null;
   const bounds = R.monthBounds(monthKey);
-  const [agentRows, alerts] = await Promise.all([
+  const [agentRows, alerts, backupsMonth] = await Promise.all([
     agentsWithData(db, customerId, bounds),
     alertStats(db, customerId, bounds),
+    // Darf den Bericht nie verhindern: ohne Tabelle/Daten einfach ohne Abschnittsinhalt.
+    backupStats(db, customerId, bounds, now).catch((err) => { console.error("Monatsbericht, Datensicherung:", err.message); return null; }),
   ]);
 
   const devices = agentRows.map((row) => ({
@@ -167,6 +198,7 @@ async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() }
     },
     alerts,
     disk: { count: diskRows.length, rows: diskRows },
+    backups: backupsMonth,
   };
 }
 
@@ -195,6 +227,9 @@ async function buildReportPdf(pdf, report) {
     `Updates ausstehend: ${report.patching.openTotal}${report.patching.criticalTotal ? ` (davon ${report.patching.criticalTotal} kritisch)` : ""}, fehlgeschlagen: ${report.patching.failedTotal}`,
     `Alarme im Monat: ${report.alerts.monthTotal}${bySeverity ? ` (${bySeverity})` : ""}, aktuell offen: ${report.alerts.openNow}`,
     `Speicherplatz knapp: ${report.disk.count} Laufwerk${report.disk.count === 1 ? "" : "e"}`,
+    ...(report.backups && report.backups.jobs.length ? [
+      `Datensicherung: ${report.backups.total} Läufe${report.backups.rate !== null ? ` (${report.backups.rate} % erfolgreich)` : ""}, ${report.backups.failed} fehlgeschlagen; heute ${report.backups.problems ? `${report.backups.problems} Job${report.backups.problems === 1 ? "" : "s"} mit Problemen` : "alle Jobs in Ordnung"}`,
+    ] : []),
   ];
   doc.font("Body").fontSize(9.5).fillColor(colors.text);
   for (const line of kpis) {
@@ -238,6 +273,28 @@ async function buildReportPdf(pdf, report) {
       cells: [r.hostname, r.drive, `${Math.round(r.pct)} % (${r.freeGb.toFixed(1)} / ${r.totalGb.toFixed(1)} GB)`, r.status === "fail" ? "Kritisch" : "Warnung"],
     })),
   });
+
+  sectionHeading(doc, "Datensicherung");
+  if (report.backups && report.backups.jobs.length) {
+    table(doc, {
+      x: margin, width,
+      columns: [
+        { label: "Gerät", weight: 2 }, { label: "Job", weight: 3 }, { label: "Läufe", weight: 1 }, { label: "Erfolgreich", weight: 2 },
+        { label: "Warnung", weight: 1.5 }, { label: "Fehler", weight: 1.5 }, { label: "Letzte erfolgreiche", weight: 2.5 }, { label: "Stand heute", weight: 2 },
+      ],
+      rows: report.backups.jobs.map((j) => ({
+        cells: [
+          j.hostname, `${j.name} (${j.product})`, j.total, j.rate === null ? "–" : `${j.success} (${j.rate} %)`, j.warning, j.failed,
+          j.lastSuccessAt ? new Date(j.lastSuccessAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "–",
+          j.status,
+        ],
+      })),
+    });
+  } else {
+    doc.font("Body").fontSize(9).fillColor(colors.muted)
+      .text("Keine überwachten Sicherungsjobs (Veeam, Windows-Server-Sicherung) bei diesem Kunden.", margin, doc.y, { width });
+    doc.moveDown(0.5);
+  }
 
   sectionHeading(doc, "Sicherheit");
   // Firewall-Spalte: Entscheidung Betreiber (rmm-bericht2). Gleiche Reihenfolge wie im

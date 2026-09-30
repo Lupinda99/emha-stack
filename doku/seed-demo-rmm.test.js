@@ -135,3 +135,35 @@ test("Software-Updates der Demo: Geräte mit Agent, gültige Paket-IDs, Richtlin
   assert.equal(policies.validateLayer(rmm.SW_POLICY.customer).error, undefined);
   for (const s of Object.values(rmm.SW_POLICY.devices)) assert.equal(policies.validateLayer(s).error, undefined);
 });
+
+test("Datensicherung der Demo: Server mit Agent, 1 ok, 1 Warnung, 1 überfällig (Veeam) plus Windows-Server-Sicherung", () => {
+  const backups = require("./backups");
+  const DAY = 86400000;
+  for (const [name, bk] of Object.entries(rmm.BACKUPS)) {
+    const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS[name] || {}));
+    const hosts = [...Object.keys(bk.agents), ...bk.jobs.map((j) => j.host)];
+    assert.deepStrictEqual(hosts.filter((h) => !withAgent.has(h)), [], `${name}: ohne Agent`);
+    for (const a of bk.alerts) assert.ok(bk.jobs.some((j) => j.name === a.job), `Alarm ohne Job: ${a.job}`);
+    // Dieselbe Rechnung wie im Seed (seedBackupRows) und auf dem Server (backups.evaluate).
+    const now = Date.parse("2026-09-30T08:00:00Z");
+    const status = {};
+    for (const j of bk.jobs) {
+      const runs = [];
+      [...j.pattern].forEach((ch, i) => {
+        if (ch === "-") return;
+        const end = now - ((j.pattern.length - 1 - i) * DAY + j.lagMin * 60000);
+        runs.push({ started_at: new Date(end - j.minutes * 60000), ended_at: new Date(end), result: ch === "S" ? "success" : ch === "W" ? "warning" : "failed" });
+      });
+      const s = backups.summarize(runs);
+      const v = backups.evaluate({ ...j, monitored: true, missing: false, schedule_enabled: true, last_result: s.lastResult, last_success_at: s.lastSuccessAt,
+        warn_streak: s.warnStreak, fail_streak: s.failStreak, max_age_hours: j.maxAgeHours || null, first_seen_at: new Date(now - 40 * DAY) },
+      { now: new Date(now), lastResultAt: new Date(now - 10 * 60000) });
+      status[j.name] = v.status;
+      const alert = bk.alerts.find((a) => a.job === j.name);
+      assert.equal(alert ? alert.type : null, v.alert ? v.alert.type : null, `${j.name}: Demo-Alarm passt zur Regel`);
+    }
+    const veeam = bk.jobs.filter((j) => j.product === "veeam_br").map((j) => status[j.name]).sort();
+    assert.deepStrictEqual(veeam, ["ok", "overdue", "warning"]);
+    assert.ok(bk.jobs.some((j) => j.product === "wsb" && status[j.name] === "ok"));
+  }
+});
