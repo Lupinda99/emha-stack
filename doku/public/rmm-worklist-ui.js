@@ -599,7 +599,8 @@ async function mountDeviceMaintenance(container, customerId, deviceId, deviceNam
 // Schwellenlinie aus den geltenden Checks, Fadenkreuz mit Wert beim Überfahren und einer Tabelle
 // (Ø/min/max) für Screenreader. Zustand steht in Worten und Zeichen daneben, nie nur als Farbe.
 
-const PERF_RANGES = [["24h", "24 Stunden"], ["7d", "7 Tage"], ["30d", "30 Tage"], ["1y", "1 Jahr"]];
+// „1 Stunde" seit der Geräteseite (2026-09-30, Details › Prozessor und Speicher).
+const PERF_RANGES = [["1h", "1 Stunde"], ["24h", "24 Stunden"], ["7d", "7 Tage"], ["30d", "30 Tage"], ["1y", "1 Jahr"]];
 const PERF_SERIES = [
   { key: "cpu", label: "CPU-Auslastung", worse: "above" },
   { key: "mem", label: "Arbeitsspeicher", worse: "above" },
@@ -615,7 +616,7 @@ function perfChartHtml(series, points, threshold, range) {
   const x = (t) => ((new Date(t).getTime() - t0) / (t1 - t0)) * W;
   const y = (v) => H - (Math.max(0, Math.min(100, v)) / 100) * H;
   // Lücken (Gerät aus) nicht überbrücken: neuer Linienzug, wenn der Abstand > 3 Takte ist.
-  const step = range === "24h" ? 5 * 60000 : range === "1y" ? 86400000 : 3600000;
+  const step = range === "24h" || range === "1h" ? 5 * 60000 : range === "1y" ? 86400000 : 3600000;
   let d = "";
   let prev = null;
   for (const p of vals) {
@@ -690,13 +691,16 @@ async function mountDevicePerformance(container, deviceId, range = "24h") {
   try { data = await api(`/api/devices/${deviceId}/metrics?range=${range}`); }
   catch (err) { container.innerHTML = `<p class="muted">${escapeHtml(err.message)}</p>`; return; }
   const pts = data.points;
+  // Kennt der Server einen Zeitraum nicht (älterer Stand ohne „1h"), liefert er 24 h — gewählt ist
+  // dann das, was wirklich angezeigt wird.
+  range = data.range || range;
   const fc = data.forecast && data.forecast.diskFullDays;
   // P1-6: Prognose je Laufwerk (C: steht schon oben, falls knapp).
   const drives = ((data.forecast && data.forecast.drives) || []).filter((x) => !(x.drive === "C:" && fc !== null && fc !== undefined));
   container.innerHTML = `
     <div class="stack">
       <div class="tabs is-pills" role="group" aria-label="Zeitraum">
-        ${PERF_RANGES.map(([k, l]) => `<button type="button" class="tab-btn" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}
+        ${PERF_RANGES.map(([k, l]) => `<button type="button" class="tab-btn${k === range ? " active" : ""}" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}
       </div>
       ${fc !== null && fc !== undefined ? `<div class="callout callout-warn" role="status"><p class="m-0"><span aria-hidden="true">!</span> <strong>C: ist bei diesem Trend in etwa ${fc} ${fc === 1 ? "Tag" : "Tagen"} voll.</strong></p></div>` : ""}
       ${drives.length ? `<div class="callout callout-warn" role="status"><p class="m-0"><span aria-hidden="true">!</span> <strong>Bei diesem Trend voll:</strong> ${drives.map((x) => `${escapeHtml(x.drive)} in etwa ${x.days} ${x.days === 1 ? "Tag" : "Tagen"}${x.freeGb !== null ? ` (jetzt ${String(x.freeGb).replace(".", ",")} GB frei)` : ""}`).join(" · ")}</p></div>` : ""}

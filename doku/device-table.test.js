@@ -1,0 +1,69 @@
+"use strict";
+// Gerätetabelle (Ninja-Umbau Welle 1, 2026-09-30): reiner Teil von public/device-table-ui.js —
+// Spaltenwahl, Segmente, Sortierung nach Dringlichkeit, CSV.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const T = require("./public/device-table-ui.js");
+
+const row = (o) => ({ name: "X", health: { st: "st-ok", sign: "✓", word: "In Ordnung" }, agentId: 1, ...o });
+
+test("Spalten: Vorgabe je Modus, Kunde nur global, Tags/Tickets nur beim Kunden", () => {
+  assert.deepEqual(T.defaultColumns("customer"), ["zustand", "verbindung", "typ", "os", "standort", "ip", "updates"]);
+  assert.deepEqual(T.defaultColumns("global"), ["zustand", "verbindung", "kunde", "typ", "os", "standort", "ip", "updates"]);
+  assert.ok(T.columnsFor("customer").some((c) => c.key === "tags"));
+  assert.ok(!T.columnsFor("global").some((c) => c.key === "tags" || c.key === "tickets"));
+});
+
+test("normalizeColumns: gespeicherte Wahl je Modus, feste Reihenfolge, Unbekanntes fällt weg", () => {
+  assert.deepEqual(T.normalizeColumns(null, "customer"), T.defaultColumns("customer"));
+  assert.deepEqual(T.normalizeColumns({ customer: ["ip", "zustand", "quatsch", "kunde"] }, "customer"), ["zustand", "ip"]);
+  assert.deepEqual(T.normalizeColumns({ customer: ["ip"] }, "global"), T.defaultColumns("global"), "andere Wahl gilt nicht für diesen Modus");
+  assert.deepEqual(T.normalizeColumns(["garantie", "kunde"], "global"), ["kunde", "garantie"]);
+  assert.deepEqual(T.normalizeColumns({ global: [] }, "global"), [], "leere Wahl bleibt leer (Name steht immer da)");
+});
+
+test("Segmente: Mit Agent, Ohne Agent, Probleme = offline, kritisch, Warnung", () => {
+  const rows = [
+    row({ key: "a", agentId: 1, health: { st: "st-crit" } }),
+    row({ key: "b", agentId: 2, health: { st: "st-ok" } }),
+    row({ key: "c", agentId: null, health: { st: "st-none" } }),
+    row({ key: "d", agentId: 3, health: { st: "st-off" } }),
+    row({ key: "e", agentId: 4, health: { st: "st-warn" } }),
+  ];
+  assert.equal(T.filterSegment(rows, "").length, 5);
+  assert.deepEqual(T.filterSegment(rows, "agent").map((r) => r.key), ["a", "b", "d", "e"]);
+  assert.deepEqual(T.filterSegment(rows, "ohne").map((r) => r.key), ["c"]);
+  assert.deepEqual(T.filterSegment(rows, "probleme").map((r) => r.key), ["a", "d", "e"]);
+});
+
+test("Sortierung: Dringlichkeit (offline, kritisch, Warnung, gut, ohne Agent), dann Name", () => {
+  const rows = [
+    row({ name: "PC-B", health: { st: "st-ok" } }),
+    row({ name: "PC-A", health: { st: "st-none" } }),
+    row({ name: "SRV", health: { st: "st-warn" } }),
+    row({ name: "NB-2", health: { st: "st-off" } }),
+    row({ name: "HV", health: { st: "st-crit" } }),
+    row({ name: "PC-A2", health: { st: "st-ok" } }),
+  ];
+  assert.deepEqual(T.sortRows(rows).map((r) => r.name), ["NB-2", "HV", "SRV", "PC-A2", "PC-B", "PC-A"]);
+  assert.deepEqual(T.sortRows(rows, "name").map((r) => r.name), ["HV", "NB-2", "PC-A", "PC-A2", "PC-B", "SRV"]);
+  assert.deepEqual(T.sortRows(rows, "name", "desc").map((r) => r.name)[0], "SRV");
+});
+
+test("Sortierung: IP numerisch, leere Werte hinten, Zahlen als Zahl", () => {
+  const rows = [row({ name: "a", ip: "10.0.0.10" }), row({ name: "b", ip: "" }), row({ name: "c", ip: "10.0.0.9" })];
+  assert.deepEqual(T.sortRows(rows, "ip").map((r) => r.name), ["c", "a", "b"]);
+  assert.deepEqual(T.sortRows(rows, "ip", "desc").map((r) => r.name), ["a", "c", "b"], "leer auch absteigend hinten");
+  const up = [row({ name: "a", updates: 2 }), row({ name: "b", updates: null }), row({ name: "c", updates: 17 })];
+  assert.deepEqual(T.sortRows(up, "updates", "desc").map((r) => r.name), ["c", "a", "b"]);
+});
+
+test("CSV: Semikolon, Kopf mit Beschriftung, Zustand mit Zeichen, Formeln entschärft", () => {
+  const rows = [row({ name: "SRV-DC01", ip: "10.10.0.10", os: "Windows Server 2022", updates: 1, health: { st: "st-warn", sign: "!", word: "1 Update offen" } }),
+    row({ name: "=CMD()", ip: "", os: 'Linu"x;', updates: null })];
+  const csv = T.toCsv(rows, ["zustand", "os", "ip", "updates"]);
+  const lines = csv.split("\r\n");
+  assert.equal(lines[0], "Name;Zustand;Betriebssystem;IP;Updates offen");
+  assert.equal(lines[1], "SRV-DC01;! 1 Update offen;Windows Server 2022;10.10.0.10;1");
+  assert.equal(lines[2], "'=CMD();✓ In Ordnung;\"Linu\"\"x;\";;");
+});

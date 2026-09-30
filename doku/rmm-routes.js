@@ -868,7 +868,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                              THEN (d->>'freeGb')::real / NULLIF((d->>'totalGb')::real, 0) * 100 END
                         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(disks) = 'array' THEN disks ELSE '[]'::jsonb END) d
                        WHERE jsonb_typeof(d) = 'object' AND upper(d->>'drive') = 'C:' LIMIT 1)`;
-  const RANGES = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30, "1y": 24 * 365 };
+  // 1h (Geräteseite, Ninja-Umbau 2026-09-30): Überblick und Details › Prozessor und Speicher.
+  const RANGES = { "1h": 1, "24h": 24, "7d": 24 * 7, "30d": 24 * 30, "1y": 24 * 365 };
 
   app.get("/api/devices/:id/metrics", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
@@ -879,12 +880,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       `SELECT gd.id, gd.customer_id, gd.location_id, gd.os FROM general_devices gd WHERE gd.id = $1 AND ${alive("gd.customer_id")}`, [id])).rows[0] : null;
     if (!dev) return res.status(404).json({ error: "Gerät nicht gefunden." });
     let points;
-    if (range === "24h") {
+    if (range === "24h" || range === "1h") {
+      // 24h in 5-Minuten-Eimern, 1h in Minuten-Eimern (praktisch die Rohwerte). bucket ist eine
+      // feste Zahl aus dieser Zeile, keine Eingabe.
+      const bucket = range === "1h" ? 60 : 300;
       points = (await pool.query(
-        `SELECT to_timestamp(floor(extract(epoch FROM collected_at) / 300) * 300) AS t,
+        `SELECT to_timestamp(floor(extract(epoch FROM collected_at) / ${bucket}) * ${bucket}) AS t,
                 avg(cpu_percent) AS cpu, avg(mem_percent) AS mem, min(${DISK_C_SQL}) AS disk
-           FROM rmm_device_metrics WHERE general_device_id = $1 AND collected_at > now() - interval '24 hours'
-          GROUP BY 1 ORDER BY 1`, [id])).rows;
+           FROM rmm_device_metrics WHERE general_device_id = $1 AND collected_at > now() - ($2 || ' hours')::interval
+          GROUP BY 1 ORDER BY 1`, [id, String(hours)])).rows;
     } else if (range === "1y") {
       // Tageswerte (Migration 040); Tage, die noch nicht verdichtet sind, aus den Stundenwerten.
       points = (await pool.query(

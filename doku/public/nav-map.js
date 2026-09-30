@@ -47,7 +47,31 @@
     if (agent === "ohne" || agent === "none") return "ohne";
     return "";
   }
+  // Geräteseite (Ninja-Umbau Welle 1, 2026-09-30): Reiter und Unterpunkt stehen im Pfad
+  // (#/kunden/:id/geraete/:dev/:reiter/:unter). Alte Links trugen den Reiter als ?tab= (Werkzeuge,
+  // Inventar, Dokumentation, Richtlinie, Verlauf) — sie landen auf dem neuen Ort. [reiter, unter].
+  const LEGACY_DEVICE_TABS = {
+    ueberblick: ["", ""],
+    werkzeuge: ["werkzeuge", ""],
+    inventar: ["details", "hardware"],
+    doku: ["doku", ""],
+    richtlinie: ["einstellungen", "richtlinie"],
+    verlauf: ["aktivitaeten", ""],
+  };
+  // Geräteschlüssel wie in der Route: Zahl = Doku-Gerät, agent-<id> = Agent ohne Gerät, r<id> =
+  // Schrankgerät. a<id> (Kurzform, z. B. in Favoriten/Verlauf) ist nur ein Alias für agent-<id>.
+  function deviceTarget(kunde, dev, q) {
+    const p = new URLSearchParams(q || "");
+    const [reiter, unter] = LEGACY_DEVICE_TABS[p.get("tab")] || ["", ""];
+    p.delete("tab");
+    return withQuery(`/kunden/${kunde}/geraete/${dev}${reiter ? `/${reiter}` : ""}${unter ? `/${unter}` : ""}`, p.toString());
+  }
   const RULES = [
+    // Alias a<id> → agent-<id>, auch mit Reiter/Unterpunkt dahinter.
+    [/^kunden\/(\d+)\/geraete\/a(\d+)((?:\/[a-z-]+){0,2})$/, (m, q) => (m[3]
+      ? withQuery(`/kunden/${m[1]}/geraete/agent-${m[2]}${m[3]}`, q)
+      : deviceTarget(m[1], `agent-${m[2]}`, q))],
+    [/^kunden\/(\d+)\/geraete\/(\d+|agent-\d+)$/, (m, q) => (new URLSearchParams(q || "").has("tab") ? deviceTarget(m[1], m[2], q) : null)],
     // Welle 2: „Agent installieren" lebt in Kunde › RMM-Einstellungen (Karte Installation); die
     // alte Dashboard-Adresse ?agent=1 springt dorthin. Ohne agent=1 bleibt #/kunden/:id unberührt.
     [/^kunden\/(\d+)$/, (m, q) => {
@@ -92,7 +116,7 @@
     }],
     // Geräteakte: g<id> = Geräteseite, r<id> = Schrankgerät ohne Doku-Datensatz (F1: jetzt ebenfalls
     // eine Zeile in Kunde › Geräte).
-    [/^kunden\/(\d+)\/geraet\/g(\d+)$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete/${m[2]}`, q)],
+    [/^kunden\/(\d+)\/geraet\/g(\d+)$/, (m, q) => deviceTarget(m[1], m[2], q)],
     [/^kunden\/(\d+)\/geraet\/r(\d+)$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete/r${m[2]}`, q)],
     [/^rmm\/verwaltung\/kunde\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q, { filter: "agent" })],
     [/^rmm\/verwaltung\/kunde\/(\d+)$/, (m, q) => withQuery(`/kunden/${m[1]}/rmm`, q)],
@@ -181,7 +205,7 @@
     const m = /^kunden\/(\d+)(?:\/|$)/.exec(raw);
     return m ? m[1] : null;
   }
-  const api = { CUSTOMER_TABS, IT_DOKU_SECTIONS, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash };
+  const api = { CUSTOMER_TABS, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuNav = api;
 })(typeof window !== "undefined" ? window : globalThis);

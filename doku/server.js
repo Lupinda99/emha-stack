@@ -2917,7 +2917,7 @@ app.get("/api/customers/:id/devices-overview", async (req, res) => {
   params.push(limit, offset);
   const { rows } = await pool.query(
     `SELECT gd.id, gd.name, gd.geraetetyp, gd.ip_adresse, gd.location_id,
-            gd.last_seen_at, gd.last_source,
+            gd.last_seen_at, gd.last_source, NULLIF(btrim(gd.os), '') AS os,
             COALESCE(l.name, '') AS location_name,
             (SELECT count(*)::int FROM rmm_sync_suggestions s
               WHERE s.general_device_id = gd.id AND s.status = 'pending') AS pending_suggestions,
@@ -2976,17 +2976,23 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
       [device.id]
     ),
     pool.query(
+      // entity_type wie beim Speichern (RECORD_TYPES „general_device", setEntityTags) — bis
+      // 2026-09-30 stand hier „general_devices", die Tags des Geräts kamen nie an.
       `SELECT t.id, t.name FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id
-        WHERE ta.entity_type = 'general_devices' AND ta.entity_id = $1 ORDER BY lower(t.name)`,
+        WHERE ta.entity_type = 'general_device' AND ta.entity_id = $1 ORDER BY lower(t.name)`,
       [device.id]
     ),
     // Der Verlauf dieses einen Geräts. entity_name statt einer Fremdschlüsselbeziehung, weil das
     // Audit bewusst denormalisiert ist und einen Löschvorgang überleben soll (Kap. 113).
+    // Geräteseite › Aktivitäten (2026-09-30): beide Schreibweisen des Datensatztyps (Bearbeiten
+    // schreibt „general_device", das Anlegen aus einem Agenten „general_devices") und alles, was
+    // Befehle, Agenten und Wartung mit device_id an dieses Gerät gehängt haben; 50 statt 15.
     pool.query(
-      `SELECT action, detail, actor, created_at FROM audit_log
-        WHERE customer_id = $1 AND entity_type = 'general_devices' AND entity_name = $2
-        ORDER BY created_at DESC LIMIT 15`,
-      [device.customer_id, device.name]
+      `SELECT action, detail, actor, created_at, entity_type FROM audit_log
+        WHERE customer_id = $1
+          AND ((entity_type IN ('general_device', 'general_devices') AND entity_name = $2) OR device_id = $3)
+        ORDER BY created_at DESC LIMIT 50`,
+      [device.customer_id, device.name, device.id]
     ),
     // Der jeweils neueste Messwert — mehr braucht die Geräteansicht nicht. Ein Verlauf über die
     // letzten Stunden kommt, wenn es etwas zu zeichnen gibt; jetzt wäre es eine leere Kurve.

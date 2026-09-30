@@ -435,7 +435,7 @@ test("Zähler-Helfer: Farben, style-Attribute, Tabellen, Reiter in Karten", () =
 const COLOR_ALLOWLIST = {
   "customers/public/styles.css": 1,
   "dashboard/dashboard.css": 1, // Abdunklung hinter dem Dialog (Übergabe d3-dashboard)
-  "doku/public/styles.css": 18, // Rest: --type-*-Kennfarben (bewusst themenunabhängig), .dev-group-Schatten, Druck-Marken-Reset (#fff/#111/#444/#999, muss die Werte selbst definieren) und .terminal-screen (feste Konsolenfarbe)
+  "doku/public/styles.css": 16, // Rest: --type-*-Kennfarben (bewusst themenunabhängig), Druck-Marken-Reset (#fff/#111/#444/#999, muss die Werte selbst definieren) und .terminal-screen (feste Konsolenfarbe)
   "emergency/public/styles.css": 13, // komplett der Druck-Marken-Reset (@media print: --bg/--card/--text/--muted/--border/--danger/--ok/--warn/--accent/--accent-solid auf #fff/#000, dazu html/body und .data-table-Rand) — analog doku
   "go/public/styles.css": 3,
   "pass/public/styles.css": 1, // @media print: 1px dashed #999, wie shared/tokens.css eigener Druck-Block
@@ -454,7 +454,7 @@ const STYLE_ALLOWLIST = {
   "convert/public/shared.js": 3,
   "convert/public/tools/charset.js": 2,
   "convert/public/tools/pdf.js": 2,
-  "doku/public/app.js": 14, // Rest: Balken-/Legendenfarben und -breiten aus Gerätedaten (Rack, Dashboard, Ressourcen), keine festen Werte
+  "doku/public/app.js": 12, // Rest: Balken-/Legendenfarben und -breiten aus Gerätedaten (Rack, Dashboard), keine festen Werte
   "doku/public/documents-ui.js": 1, // Baumtiefe der Dokumente (padding-left aus f.depth)
   "doku/public/rack-tools.js": 1, // Fortschrittsbalken-Breite aus Daten
   "go/public/charts.js": 2, // Diagrammfarbe/-breite pro Balken, aus Daten berechnet

@@ -1,5 +1,7 @@
 "use strict";
 // Geräteansicht ohne RMM-Rechte (Rollen-Nachtest N1–N4): Quelltext-Prüfungen, kein Browser nötig.
+// Seit dem Ninja-Umbau (2026-09-30) ist die Geräteseite device-page-ui.js und Kunde › Geräte die
+// Tabelle device-table-ui.js; die Reiter-/Unterpunkt-Regeln selbst prüft device-page.test.js.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -7,31 +9,46 @@ const path = require("node:path");
 
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
 const app = read("public/app.js");
-const detail = app.slice(app.indexOf("async function renderDeviceDetail("));
-const body = detail.slice(0, detail.indexOf("\nasync function ", 10));
+const page = read("public/device-page-ui.js");
+const table = read("public/device-table-ui.js");
+const fnBody = (src, name) => {
+  const start = src.indexOf(`function ${name}(`);
+  assert.ok(start > 0, `${name} fehlt`);
+  const next = src.slice(start + 10).search(/\n(async )?function /);
+  return src.slice(start, next < 0 ? undefined : start + 10 + next);
+};
 
-test("N1: alle RMM-Hintergrundaufrufe der Geräteansicht hängen an can(rmm.view)", () => {
-  const gate = body.indexOf('const rmmView = can("rmm.view")');
+test("N1: alle RMM-Hintergrundaufrufe der Geräteseite hängen an can(rmm.view)", () => {
+  const load = fnBody(page, "dpLoadDevice");
+  const gate = load.indexOf('const rmm = can("rmm.view")');
   assert.ok(gate > 0, "Gate fehlt");
-  for (const fn of ["mountDeviceQuickActions", "mountDeviceSnmp", "mountDeviceBackup", "mountDeviceAv", "mountDevicePolicy", "mountDeviceMaintenance", "mountDeviceIncident", "mountDevicePerformance"]) {
-    const at = body.indexOf(`${fn}(`);
-    assert.ok(at > gate, `${fn} muss nach dem Gate stehen`);
-    const before = body.slice(gate, at);
-    assert.match(before, /if \((data\.agent && )?rmmView\)|if \(rmmView\)/, `${fn} nicht durch rmmView geschützt`);
+  for (const route of ["/agents`", "/api/rmm/fleet", "/quick-actions", "/incident`", "/api/rmm/maintenance"]) {
+    const at = load.indexOf(route);
+    assert.ok(at > gate, `${route} muss nach dem Gate stehen`);
+    const line = load.slice(load.lastIndexOf("\n", at), at);
+    assert.match(line, /rmm (\?|&&)/, `${route} nicht durch rmm geschützt`);
   }
-  // Nichts anderes ruft RMM-Routen ungeschützt auf.
-  assert.doesNotMatch(body.replace(/if \(rmmView\) \{[\s\S]*?\n  \}\n/g, ""), /mountDevice(QuickActions|Snmp|Backup|Av|Policy|Maintenance|Incident)\(/);
+  // Agenten ohne Gerät: ohne Recht gar kein Abruf, sondern ein Leerzustand.
+  assert.match(fnBody(page, "dpLoadAgent"), /if \(!can\("rmm\.view"\)\) \{[\s\S]{0,200}dpNotFound/);
+  // Reiter-Inhalte mit RMM-Abrufen nur, wenn der Reiter/Unterpunkt existiert (Recht in dpCaps).
+  assert.match(fnBody(page, "dpCaps"), /rmm: ctx\.rmm/);
+  assert.match(fnBody(page, "dpLoadSparks"), /if \(!ctx\.rmm \|\| !ctx\.agent/);
+  assert.match(fnBody(page, "dpRenderDoku"), /if \(ctx\.rmm\) \{\s*const snmp[\s\S]{0,80}mountDeviceSnmp/);
+  // Details › Leistung/Virenschutz/Datensicherung, Einstellungen › Richtlinie/Wartung verlangen rmm.
+  for (const key of ["leistung", "virenschutz", "datensicherung", "richtlinie", "wartung"]) {
+    assert.match(page, new RegExp(`\\{ key: "${key}",[^}]*need: \\[[^\\]]*"rmm"`), key);
+  }
 });
 
 test("N2: Reiter Werkzeuge und Richtlinie fehlen ohne RMM-Recht", () => {
-  assert.match(body, /data\.agent && rmmToolsAvailable\(\)\s*\?\s*\[\{ key: "werkzeuge"/);
-  assert.match(body, /can\("rmm\.view"\)\s*\?\s*\[\{ key: "richtlinie"/);
-  assert.match(read("public/rmm-tools-ui.js"), /function rmmToolsAvailable\(\)\s*\{\s*return RMM_TOOLS\.some\(\(t\) => can\(t\.perm\)\)/);
+  assert.match(page, /\{ key: "werkzeuge", label: "Werkzeuge", need: \["agent", "tools"\]/);
+  assert.match(page, /RMM_TOOLS\.some\(\(t\) => t\.key === k && can\(t\.perm\)\)/);
+  assert.match(page, /\{ key: "richtlinie", label: "Richtlinie", need: \["device", "rmm"\] \}/);
 });
 
 test("N3: Ticket anlegen nur über den geprüften Knopf (Kopf und Schrankgerät)", () => {
-  assert.doesNotMatch(body, /href="\$\{ticketHref\}">Ticket anlegen/);
-  assert.match(body, /mountNewTicketButton\(document\.getElementById\("dev-ticket-new"\)/);
+  assert.doesNotMatch(page, /href="\$\{ticketHref\}">Ticket anlegen/);
+  assert.match(page, /mountNewTicketButton\(document\.getElementById\("dp-ticket-new"\)/);
   const file = read("public/device-file-ui.js");
   assert.doesNotMatch(file, /href="\$\{ticketHref\}">Ticket anlegen/);
   assert.match(file, /mountNewTicketButton\(target\.querySelector\("#dev-ticket-new"\)/);
@@ -52,5 +69,17 @@ test("N4: ohne Aktionsknopf heißt der Verlauf „Befehle ansehen“", () => {
 
 // Regressionslauf 2026-09-30 (F2): Compliance-Bericht nur mit rmm.view.
 test("F2: Knopf Compliance-Bericht der Geräteliste hängt an can(rmm.view)", () => {
-  assert.match(app, /\$\{can\("rmm\.view"\) \? `<a class="btn btn-ghost" href="#\/kunden\/\$\{customerId\}\/geraete\/bericht">Compliance-Bericht<\/a>` : ""\}/);
+  const bar = fnBody(table, "dtToolbarHtml");
+  assert.match(bar, /const rmm = can\("rmm\.view"\)/);
+  assert.match(bar, /\$\{rmm \? `<a class="btn btn-ghost" href="#\/kunden\/\$\{cid\}\/geraete\/bericht">Compliance-Bericht<\/a>` : ""\}/);
+});
+
+test("Gerätetabelle: Agenten, Freigaben, Inventar und Lagebild nur mit rmm.view", () => {
+  const load = fnBody(table, "renderCustomerDeviceTable");
+  assert.match(load, /const rmm = can\("rmm\.view"\)/);
+  for (const route of ["/agents`", "/agent-reenrollments`", "/inventory-uploads`", "/api/rmm/fleet"]) {
+    const at = load.indexOf(route);
+    assert.ok(at > 0, route);
+    assert.match(load.slice(load.lastIndexOf("\n", at), at), /rmm \?/, `${route} nicht durch rmm geschützt`);
+  }
 });

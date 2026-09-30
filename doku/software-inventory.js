@@ -311,20 +311,24 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   app.get("/api/rmm/vulnerabilities", async (req, res) => {
     if (!requirePermission(req, res, "rmm.software.read")) return;
     const customerId = Number(req.query.customer) || null;
+    // Geräteseite › Details › Schwachstellen (2026-09-30): nur die Programme eines Doku-Geräts. Die
+    // Antwort nennt das Gerät zurück (`device`), damit die Oberfläche eine ungefilterte Liste eines
+    // älteren Servers nicht als Liste dieses Geräts ausgibt.
+    const deviceId = Number.isInteger(Number(req.query.device)) && Number(req.query.device) > 0 ? Number(req.query.device) : null;
     const { rows } = await pool.query(
       `SELECT v.name_key, min(s.name) AS name, v.version, v.cve_id, max(v.cvss) AS cvss, max(v.severity) AS severity, bool_or(v.kev) AS kev,
               max(v.summary) AS summary, count(DISTINCT s.agent_id)::int AS devices
          FROM rmm_software_cves v
          JOIN rmm_device_software s ON s.name_key = v.name_key AND s.version = v.version
          JOIN rmm_agents a ON a.id = s.agent_id AND a.status <> 'revoked'
-        WHERE ($1::int IS NULL OR a.customer_id = $1)
+        WHERE ($1::int IS NULL OR a.customer_id = $1) AND ($2::int IS NULL OR a.general_device_id = $2)
         GROUP BY v.name_key, v.version, v.cve_id
-        ORDER BY bool_or(v.kev) DESC, max(v.cvss) DESC NULLS LAST LIMIT 500`, [customerId]);
+        ORDER BY bool_or(v.kev) DESC, max(v.cvss) DESC NULLS LAST LIMIT 500`, [customerId, deviceId]);
     const status = (await pool.query(
       `SELECT (SELECT count(*)::int FROM rmm_software_cpe WHERE status = 'mapped') AS mapped,
               (SELECT count(*)::int FROM rmm_software_cve_checks) AS checked,
               (SELECT max(checked_at) FROM rmm_software_cve_checks) AS last_check`)).rows[0];
-    res.json({ items: rows, ...status });
+    res.json({ items: rows, ...status, device: deviceId });
   });
 
   // Zuordnung von Hand: ausschließen oder auf vendor:product festlegen.

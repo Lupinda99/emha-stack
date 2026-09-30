@@ -20,7 +20,8 @@ function rackDeviceHitLink(customerId, rackDeviceId) {
   return `/kunden/${customerId}/geraete/r${rackDeviceId}`;
 }
 
-// Agent ohne Doku-Gerät: die Geräteansicht kennt ihn als „agent-<id>" (app.js, deviceRowKeyFor).
+// Agent ohne Doku-Gerät: seine Geräteseite heißt agent-<id> (Routenschlüssel; die Kurzform a<id>
+// leitet nav-map.js dorthin um).
 function agentHitLink(customerId, agentId) {
   return `/kunden/${customerId}/geraete/agent-${agentId}`;
 }

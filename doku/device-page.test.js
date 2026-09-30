@@ -1,0 +1,129 @@
+"use strict";
+// Geräteseite (Ninja-Umbau Welle 1, 2026-09-30): reiner Teil von public/device-page-ui.js —
+// Reiter und Unterpunkte je Gerät und Recht, Adressen, Zustand, Symbolwahl, Verlaufslinie.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const P = require("./public/device-page-ui.js");
+
+const ALL_TOOLS = P.TOOL_SUBS.map((s) => s.key);
+const full = { device: true, agent: true, rmm: true, software: true, hyperv: false, tools: ALL_TOOLS, alerts: 2 };
+const keys = (tabs) => tabs.map((t) => t.key);
+
+test("Reiter eines Geräts mit Agent und allen Rechten: neun in fester Reihenfolge, Alarme mit Zahl", () => {
+  const tabs = P.tabsFor(full);
+  assert.deepEqual(keys(tabs), ["ueberblick", "details", "patching", "software", "werkzeuge", "alarme", "aktivitaeten", "doku", "einstellungen"]);
+  assert.equal(tabs.find((t) => t.key === "alarme").count, 2);
+  assert.ok(tabs.find((t) => t.key === "patching").menu);
+  assert.ok(tabs.find((t) => t.key === "werkzeuge").menu);
+});
+
+test("Gerät ohne Agent: kein Patching, keine Software, keine Werkzeuge; Details ohne Agent-Punkte", () => {
+  const c = { ...full, agent: false, software: false, tools: [] };
+  assert.deepEqual(keys(P.tabsFor(c)), ["ueberblick", "details", "alarme", "aktivitaeten", "doku", "einstellungen"]);
+  const details = P.tabsFor(c).find((t) => t.key === "details");
+  assert.deepEqual(keys(details.subs), ["laufwerke", "netzwerk", "hardware"]);
+  const settings = P.tabsFor(c).find((t) => t.key === "einstellungen");
+  assert.deepEqual(keys(settings.subs), ["allgemein", "richtlinie", "wartung"]);
+});
+
+test("ohne rmm.view: keine RMM-Reiter und -Unterpunkte (kein Knopf, kein Abruf)", () => {
+  const c = { device: true, agent: true, rmm: false, software: false, hyperv: false, tools: [], alerts: 0 };
+  assert.deepEqual(keys(P.tabsFor(c)), ["ueberblick", "details", "alarme", "aktivitaeten", "doku", "einstellungen"]);
+  const details = P.tabsFor(c).find((t) => t.key === "details");
+  assert.deepEqual(keys(details.subs), ["laufwerke", "netzwerk", "hardware"]);
+  assert.deepEqual(keys(P.tabsFor(c).find((t) => t.key === "einstellungen").subs), ["allgemein"]);
+});
+
+test("Agent ohne Doku-Gerät (agent-<id>): keine Alarme/Aktivitäten/Dokumentation, Einstellungen nur Agent", () => {
+  const c = { device: false, agent: true, rmm: true, software: true, hyperv: false, tools: ALL_TOOLS, alerts: 0 };
+  assert.deepEqual(keys(P.tabsFor(c)), ["ueberblick", "details", "patching", "software", "werkzeuge", "einstellungen"]);
+  assert.deepEqual(keys(P.tabsFor(c).find((t) => t.key === "einstellungen").subs), ["agent"]);
+  assert.deepEqual(keys(P.tabsFor(c).find((t) => t.key === "details").subs), ["laufwerke", "netzwerk", "hardware", "benutzer"]);
+});
+
+test("Hyper-V nur für Hosts; Werkzeuge nur mit Recht je Werkzeug, gruppiert", () => {
+  assert.ok(!keys(P.tabsFor(full).find((t) => t.key === "details").subs).includes("hyper-v"));
+  assert.ok(keys(P.tabsFor({ ...full, hyperv: true }).find((t) => t.key === "details").subs).includes("hyper-v"));
+  const tools = P.tabsFor({ ...full, tools: ["dienste", "terminal"] }).find((t) => t.key === "werkzeuge").subs;
+  assert.deepEqual(keys(tools), ["terminal", "dienste"]);
+  assert.deepEqual(tools.map((t) => t.group), ["Zugriff", "System"]);
+  // Die übrigen RMM_TOOLS (Windows Update, Software, Hardware, Benutzer, Netzwerk) stehen woanders.
+  for (const k of ["updates", "software", "hardware", "benutzer", "netzwerk"]) assert.ok(!ALL_TOOLS.includes(k), k);
+});
+
+test("resolve: Standard-Unterpunkt, Werkzeuge beginnen bei Dienste, Unbekanntes fällt zurück", () => {
+  assert.deepEqual((({ tab, sub, valid }) => ({ tab, sub, valid }))(P.resolve("", "", full)), { tab: "ueberblick", sub: "", valid: true });
+  assert.equal(P.resolve("details", "", full).sub, "leistung");
+  assert.equal(P.resolve("werkzeuge", "", full).sub, "dienste");
+  assert.equal(P.resolve("werkzeuge", "registry", full).sub, "registry");
+  assert.equal(P.resolve("patching", "", full).sub, "windows-updates");
+  const bad = P.resolve("quatsch", "", full);
+  assert.equal(bad.tab, "ueberblick");
+  assert.equal(bad.valid, false);
+  const badSub = P.resolve("details", "gibtsnicht", full);
+  assert.equal(badSub.sub, "leistung");
+  assert.equal(badSub.valid, false);
+  // Ohne Agent gibt es Werkzeuge nicht — ein Lesezeichen darauf landet im Überblick.
+  assert.equal(P.resolve("werkzeuge", "dienste", { ...full, agent: false, tools: [] }).tab, "ueberblick");
+});
+
+test("pageHref: Reiter und Unterpunkt im Pfad, Überblick ohne Zusatz", () => {
+  assert.equal(P.pageHref(33, 513), "#/kunden/33/geraete/513");
+  assert.equal(P.pageHref(33, 513, "ueberblick", "x"), "#/kunden/33/geraete/513");
+  assert.equal(P.pageHref(33, 513, "details"), "#/kunden/33/geraete/513/details");
+  assert.equal(P.pageHref(33, "agent-12", "werkzeuge", "terminal"), "#/kunden/33/geraete/agent-12/werkzeuge/terminal");
+});
+
+test("healthOf: Zeichen und Wort je Zustand, Befund aus dem Lagebild", () => {
+  assert.deepEqual(P.healthOf({ hasAgent: false }), { st: "st-none", sign: "–", word: "ohne Agent" });
+  assert.equal(P.healthOf({ hasAgent: true, pending: true }).word, "wartet auf Freigabe");
+  const crit = P.healthOf({ hasAgent: true, fleet: { state: "critical", issues: [{ level: "warning", text: "2 Updates offen" }, { level: "critical", text: "Virenschutz aus" }] } });
+  assert.deepEqual(crit, { st: "st-crit", sign: "✕", word: "Virenschutz aus" });
+  // Offline: nur das Wort — „seit wann" steht in der Verbindung daneben (nicht zweimal dasselbe).
+  assert.deepEqual(P.healthOf({ hasAgent: true, fleet: { state: "offline", issues: [{ level: "critical", text: "offline seit 3 h" }] } }), { st: "st-off", sign: "○", word: "Offline" });
+  assert.equal(P.healthOf({ hasAgent: true, fleet: { state: "offline", issues: [{ level: "critical", text: "hat sich noch nie gemeldet" }] } }).word, "Noch nie gemeldet");
+  assert.equal(P.healthOf({ hasAgent: true, fleet: { state: "warning", issues: [{ level: "warning", text: "Laufwerk D: 91 % voll" }] } }).word, "Laufwerk D: 91 % voll");
+  assert.deepEqual(P.healthOf({ hasAgent: true, fleet: { state: "ok", issues: [] } }), { st: "st-ok", sign: "✓", word: "In Ordnung" });
+  // Ohne Lagebild: Kontakt und Alarme.
+  assert.equal(P.healthOf({ hasAgent: true, contact: "never" }).word, "Noch nie gemeldet");
+  assert.equal(P.healthOf({ hasAgent: true, contact: "online", worstAlert: "error" }).st, "st-crit");
+  assert.equal(P.healthOf({ hasAgent: true, contact: "stale" }).st, "st-warn");
+  assert.equal(P.healthOf({ hasAgent: true, contact: "online" }).st, "st-ok");
+});
+
+test("kindOf: Symbol aus Gerätetyp, sonst aus dem Betriebssystem", () => {
+  assert.equal(P.kindOf("Server"), "server");
+  assert.equal(P.kindOf("Hyper-V-Host"), "server");
+  assert.equal(P.kindOf("Notebook"), "notebook");
+  assert.equal(P.kindOf("PC"), "pc");
+  assert.equal(P.kindOf("Multifunktionsdrucker"), "printer");
+  assert.equal(P.kindOf("Firewall"), "network");
+  assert.equal(P.kindOf("Access Point"), "network");
+  assert.equal(P.kindOf("USV"), "ups");
+  assert.equal(P.kindOf("", "Windows Server 2022"), "server");
+  assert.equal(P.kindOf("", "Windows 11 Pro"), "pc");
+  assert.equal(P.kindOf("Sonstiges", ""), "device");
+});
+
+test("sparkPath: Punkte im Feld, Werte begrenzt, Lücken (null) übersprungen, leer → null", () => {
+  assert.equal(P.sparkPath([]), null);
+  assert.equal(P.sparkPath([null, undefined]), null);
+  const p = P.sparkPath([0, 50, 100, 150], 200, 40);
+  const pts = p.line.split(" ").map((x) => x.split(",").map(Number));
+  assert.equal(pts.length, 4);
+  assert.equal(pts[0][0], 0);
+  assert.equal(pts[3][0], 200);
+  assert.equal(pts[0][1], 38);
+  assert.equal(pts[2][1], 2);
+  assert.equal(pts[3][1], 2, "über 100 wird auf 100 begrenzt");
+  assert.ok(p.area.startsWith("0,38 ") && p.area.endsWith(" 200,38"));
+  assert.equal(P.sparkPath([42]).line.split(" ").length, 2, "ein Wert wird eine waagerechte Linie");
+});
+
+test("feedTime: heute, gestern, sonst Datum mit Zeit", () => {
+  const now = new Date(2026, 8, 30, 15, 0);
+  assert.equal(P.feedTime(new Date(2026, 8, 30, 14, 12).toISOString(), now), "heute 14:12");
+  assert.equal(P.feedTime(new Date(2026, 8, 29, 17, 5).toISOString(), now), "gestern 17:05");
+  assert.equal(P.feedTime(new Date(2026, 8, 28, 20, 14).toISOString(), now), "28.09.2026, 20:14");
+  assert.equal(P.feedTime("kein Datum", now), "");
+});

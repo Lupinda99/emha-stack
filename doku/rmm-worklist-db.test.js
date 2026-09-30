@@ -312,6 +312,11 @@ if (!enabled) {
     assert.ok(day.body.points.length >= 5 && day.body.points.length <= 6);
     assert.equal(day.body.points[day.body.points.length - 1].disk, 40);
     assert.equal(day.body.thresholds.cpu, 80, "der Server-Check gilt für den Arbeitsplatz nicht");
+    // Geräteseite (2026-09-30): letzte Stunde in Minuten-Eimern — die sechs Rohwerte der letzten 50 Minuten.
+    const hour = await call("GET", `/api/devices/${dev.id}/metrics?range=1h`);
+    assert.equal(hour.body.range, "1h");
+    assert.equal(hour.body.points.length, 6);
+    assert.equal(hour.body.points[hour.body.points.length - 1].cpu, 20);
     const week = await call("GET", `/api/devices/${dev.id}/metrics?range=7d`);
     assert.ok(week.body.points.length >= 6, "Stundenwerte plus die jüngsten Rohwerte");
     assert.equal(typeof week.body.forecast.diskFullDays, "number");

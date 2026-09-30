@@ -490,9 +490,9 @@ async function renderCustomerRmmSettings(customerId) {
         <caption class="sr-only">Geräte mit eigener Richtlinie</caption>
         <thead><tr><th scope="col">Gerät</th><th scope="col">Weicht ab</th></tr></thead>
         <tbody>${devRows.map((p) => `<tr>
-          <th scope="row" data-label="Gerät"><a class="row-link" href="#/kunden/${cid}/geraete/${p.general_device_id}?tab=richtlinie">${escapeHtml(p.device_name || `Gerät #${p.general_device_id}`)}</a></th>
+          <th scope="row" data-label="Gerät"><a class="row-link" href="#/kunden/${cid}/geraete/${p.general_device_id}/einstellungen/richtlinie">${escapeHtml(p.device_name || `Gerät #${p.general_device_id}`)}</a></th>
           <td data-label="Weicht ab" class="text-sm">${summary(p.settings)}</td></tr>`).join("")}</tbody></table>`
-        : `<div class="empty-state"><p>Kein Gerät hat eine eigene Richtlinie. Das legst du am Gerät im Reiter Richtlinie fest oder über RMM › Globale RMM-Einstellungen › Richtlinien › Richtlinie anlegen.</p></div>`}
+        : `<div class="empty-state"><p>Kein Gerät hat eine eigene Richtlinie. Das legst du auf der Geräteseite unter Einstellungen › Richtlinie fest oder über RMM › Globale RMM-Einstellungen › Richtlinien › Richtlinie anlegen.</p></div>`}
     </section>
     <div class="mt-4">${agentCardHtml(cid, agentInfo, tokenRes.items, locations)}</div>
     <div class="dash-grid mt-4">

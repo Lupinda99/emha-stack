@@ -19,6 +19,8 @@ test("übrige Treffer: IT-Doku-Reiter bzw. VLANs wie bisher", () => {
 test("Agent ohne Doku-Gerät: Treffer führt auf agent-<id>, ohne Umleitung", () => {
   assert.equal(agentHitLink(4, 12), "/kunden/4/geraete/agent-12");
   assert.equal(nav.legacyRedirect("/kunden/4/geraete/agent-12"), null);
+  // Die Kurzform a<id> (Favoriten/Verlauf) landet auf derselben Seite.
+  assert.equal(nav.legacyRedirect("/kunden/4/geraete/a12"), "/kunden/4/geraete/agent-12");
 });
 
 test("globalSearch: Agent-Suche nur mit Recht, nur ohne verknüpftes Gerät", () => {
