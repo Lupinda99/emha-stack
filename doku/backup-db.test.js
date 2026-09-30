@@ -292,4 +292,75 @@ if (!enabled) {
     assert.equal((await backupCommands(a)).length, 0);
     assert.equal((await http("POST", "/api/rmm/backups/poll", { customerId: demo })).status, 409);
   });
+
+  test("Demo fortschreiben: ok bleibt erfolgreich, Warnung bleibt Warnung, überfällig bleibt überfällig — [Demo]-markiert, nur Demo-Kunden", async () => {
+    const demo = await customer("Demo Fortschreiben GmbH");
+    await q(`INSERT INTO audit_log (customer_id, entity_type, entity_name, action, detail, actor) VALUES ($1, $2, 'Demo', 'created', '', 'seed-demo')`,
+      [demo, require("./lib/demo-customers").MARKER_TYPE]);
+    const a = await agent(demo, { online: false });
+    await q(`INSERT INTO rmm_backup_agents (agent_id, products, last_result_at) VALUES ($1, '{"veeam_br":{"state":"ok","detail":""}}', now() - interval '3 days')`, [a.id]);
+    const mk = async (name, hoursAgo, result, extra = {}) => {
+      const j = (await q(`INSERT INTO rmm_backup_jobs (agent_id, job_key, product, name, alert_state, max_age_hours, next_run_at, first_seen_at)
+                          VALUES ($1, $2, 'veeam_br', $3, $4, $5, now() - interval '1 hour', now() - interval '40 days') RETURNING id`,
+        [a.id, `veeam_br:${name.toLowerCase()}`, name, extra.alertState || "", extra.maxAge || null])).rows[0].id;
+      await q(`INSERT INTO rmm_backup_runs (job_id, started_at, ended_at, result, duration_seconds, size_bytes, message)
+               VALUES ($1, now() - ($2 || ' hours')::interval, now() - ($2 || ' hours')::interval + interval '30 minutes', $3, 1800, 5, $4)`,
+        [j, String(hoursAgo), result, extra.message || ""]);
+      await engine.refreshJob(db.pool, j);
+      return j;
+    };
+    const ok = await mk("Täglich", 70, "success");
+    const warn = await mk("Mit Warnung", 70, "warning", { message: "Log nicht gekürzt", alertState: "warning" });
+    const overdue = await mk("Offsite", 79, "success", { alertState: "overdue", maxAge: 48 });
+    const real = (await jobsOf(srv)).find((j) => j.name === "Server täglich");
+    const realRuns = (await q(`SELECT count(*)::int AS n FROM rmm_backup_runs WHERE job_id = $1`, [real.id])).rows[0].n;
+
+    const r = await engine.tick(db.pool, { logAudit });
+    assert.equal(r.demoRuns, 4, "je zwei Tage nachgeholt für die beiden laufenden Jobs");
+    const runs = async (id) => (await q(`SELECT * FROM rmm_backup_runs WHERE job_id = $1 ORDER BY started_at`, [id])).rows;
+    const okRuns = await runs(ok);
+    assert.equal(okRuns.length, 3);
+    assert.ok(okRuns.slice(1).every((x) => x.result === "success" && x.message.startsWith(engine.DEMO_PREFIX)));
+    const warnRuns = await runs(warn);
+    assert.deepEqual(warnRuns.map((x) => x.result), ["warning", "warning", "warning"]);
+    assert.equal(warnRuns[2].message, "[Demo] Log nicht gekürzt");
+    assert.equal((await runs(overdue)).length, 1, "das Überfällig-Szenario bekommt keinen Lauf");
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_backup_runs WHERE job_id = $1`, [real.id])).rows[0].n, realRuns, "echter Kunde unberührt");
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_backup_runs WHERE message LIKE '[Demo]%' AND job_id IN (SELECT j.id FROM rmm_backup_jobs j JOIN rmm_agents x ON x.id = j.agent_id WHERE x.customer_id <> $1)`, [demo])).rows[0].n, 0);
+
+    const view = (await http("GET", `/api/rmm/backups?customerId=${demo}`)).body;
+    const st = Object.fromEntries(view.jobs.map((j) => [j.name, j.status]));
+    assert.deepEqual(st, { "Täglich": "ok", "Mit Warnung": "warning", "Offsite": "overdue" }, "kein „Unbekannt“ trotz alter Abfrage");
+    assert.equal((await engine.tick(db.pool, { logAudit })).demoRuns, 0, "einmal täglich — nicht je Takt");
+    assert.equal(await engine.refreshDemo(db.pool, [kunde]), 0, "echter Kunde: nie");
+  });
+
+  test("doppelt überwacht: die alte Vorlage „Backup-Überwachung Server“ schweigt auf Geräten mit Datensicherung, sonst alarmiert sie", async () => {
+    const rmmMonitor = require("./rmm-monitor");
+    // Frisches Ergebnis für srv (überwacht); pc hat keine Jobs.
+    await report(srv, output(T0));
+    await q(`UPDATE rmm_backup_jobs SET monitored = true WHERE agent_id = $1`, [srv.id]);
+    const covered = await engine.coveredDevices(db.pool);
+    assert.ok(covered.has(srv.general_device_id));
+    assert.ok(!covered.has(pc.general_device_id));
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, template_key)
+                            VALUES ($1, 'Vorlage (Probe)', 'cpu_percent', '{"greaterThan":90}', 'error', 1, 'backup') RETURNING id`, [kunde])).rows[0].id;
+    for (const a of [srv, pc]) {
+      await q(`INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent) VALUES ($1, $2, now(), 99)`, [a.general_device_id, a.id]);
+    }
+    await rmmMonitor.runChecks(db.pool, { logAudit });
+    const alertsFor = async (a) => (await q(`SELECT * FROM rmm_alerts WHERE check_id = $1 AND general_device_id = $2 AND status = 'open'`, [check, a.general_device_id])).rows;
+    assert.equal((await alertsFor(srv)).length, 0, "überwachtes Gerät: kein zweiter Alarm");
+    assert.equal((await alertsFor(pc)).length, 1, "Gerät ohne Datensicherung: alter Check alarmiert");
+    const st = (await q(`SELECT last_value FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [check, srv.general_device_id])).rows[0];
+    assert.match(st.last_value, /^unterdrückt: /, "sichtbarer Hinweis am Check");
+    const view = (await http("GET", `/api/rmm/backups?customerId=${kunde}`)).body;
+    assert.deepEqual(view.legacy, { checks: 1, suppressedDevices: 1 });
+    // Richtlinie aus → der alte Check darf wieder.
+    await q(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"backupMonitor":"off"}')`, [kunde]);
+    await engine.tick(db.pool, { logAudit });
+    assert.ok(!(await engine.coveredDevices(db.pool)).has(srv.general_device_id));
+    await q(`DELETE FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1`, [kunde]);
+    await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [check]);
+  });
 }

@@ -127,7 +127,16 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const { jobs, agentViews } = await loadJobs(pool, agents);
     const custEff = policies.effectivePolicy(await policyStore.loadLayers(pool, { customerId: customer.id }));
     const demo = (await demoCustomers.among(pool, [customer.id])).has(customer.id);
-    res.json({ customer, demo, policy: policyView(custEff), agents: agentViews, jobs, counts: countsOf(jobs) });
+    // Doppelt überwacht: die ältere Check-Vorlage „Backup-Überwachung Server" gilt auch hier — auf
+    // den von der Datensicherung überwachten Geräten schweigt sie (rmm-monitor.js); die Oberfläche
+    // sagt das und verlinkt zum Entfernen.
+    const legacyChecks = (await pool.query(
+      `SELECT count(*)::int AS n FROM rmm_checks WHERE enabled AND template_key = $1 AND (customer_id IS NULL OR customer_id = $2)`,
+      [backups.LEGACY_TEMPLATE, customer.id])).rows[0].n;
+    const covered = legacyChecks ? await engine.coveredDevices(pool, { customerId: customer.id }) : new Set();
+    const coveredHere = deviceId ? (covered.has(deviceId) ? 1 : 0) : covered.size;
+    res.json({ customer, demo, policy: policyView(custEff), agents: agentViews, jobs, counts: countsOf(jobs),
+      legacy: { checks: legacyChecks, suppressedDevices: coveredHere } });
   });
 
   // Ein Job mit Verlauf (30 Tage) und den Alarmen dazu.

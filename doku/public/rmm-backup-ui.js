@@ -116,6 +116,15 @@ function bkFilterJobs(jobs, filter) {
   return jobs;
 }
 
+// Die ältere Check-Vorlage läuft zusätzlich: ihre Alarme sind auf diesen Geräten unterdrückt.
+function bkLegacyHtml(data, customerId) {
+  const l = data.legacy;
+  if (!l || !l.checks || !l.suppressedDevices) return "";
+  return `<div class="callout callout-warn mt-3" role="note"><p class="m-0"><span aria-hidden="true">!</span> <strong>Doppelt überwacht:</strong>
+    Die ältere Check-Vorlage „Backup-Überwachung Server“ (${bkPlural(l.checks, "Check", "Checks")}) gilt auch hier. Auf ${bkPlural(l.suppressedDevices, "Gerät", "Geräten")}, die die Datensicherung überwacht, sind ihre Alarme unterdrückt — der Check zeigt dort „unterdrückt“.
+    ${can("rmm.checks.edit") ? `<a href="#/rmm/checks">Checks der Vorlage entfernen</a>` : "Entfernen kann, wer Checks bearbeiten darf."}</p></div>`;
+}
+
 function bkEmptyHtml(data) {
   if (!data.agents.length) return `<div class="empty-state"><p>Dieser Kunde hat noch keinen aktiven Agenten.</p></div>`;
   if (data.policy.mode === "off") return `<div class="empty-state"><p>Die Backup-Überwachung ist in der Richtlinie ausgeschaltet.</p></div>`;
@@ -164,6 +173,7 @@ async function mountBackups(el, customerId, { filter = "alle" } = {}) {
       ${bkKpiHtml({ label: "Unbekannt oder aus", value: c.unknown + c.off, sub: "kein aktueller Stand", filter: "unbekannt" })}
     </div>` : ""}
     ${bkFactsHtml(data.policy)}
+    ${bkLegacyHtml(data, customerId)}
     ${data.jobs.length ? `
       <div class="segmented mt-3 mb-3" role="group" aria-label="Filter">${BK_FILTERS.map(([k, label]) =>
         `<button type="button" class="seg-btn${k === filter ? " is-active" : ""}" aria-pressed="${k === filter}" data-bk-filter="${k}">${label} <span class="chip-count">${bkFilterJobs(data.jobs, k).length}</span></button>`).join("")}</div>

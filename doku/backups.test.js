@@ -185,3 +185,16 @@ test("Alarmtext: Titel stabil je Job, Text mit Grund, Produkt, Ziel, Gerät", ()
   assert.equal(b.jobTypeLabel("EpAgentBackup"), "Agent-Sicherung");
   assert.equal(b.jobTypeLabel("Unbekannt42"), "Unbekannt42");
 });
+
+test("doppelt überwacht: nur Checks der Vorlage „Backup-Überwachung Server“ auf überwachten Geräten schweigen", () => {
+  const covered = new Set([7]);
+  assert.equal(b.supersedes({ template_key: "backup" }, 7, covered), true);
+  assert.equal(b.supersedes({ template_key: "backup" }, 8, covered), false, "Gerät ohne Datensicherung: alter Check alarmiert weiter");
+  assert.equal(b.supersedes({ template_key: "security" }, 7, covered), false);
+  assert.equal(b.supersedes({ template_key: "" }, 7, covered), false, "eigene Checks bleiben unberührt");
+  const v = b.supersededVerdict(new Date("2026-09-30T08:00:00Z"));
+  assert.equal(v.failed, false);
+  assert.match(v.value, /^unterdrückt: /);
+  assert.equal(v.sampleAt.toISOString(), "2026-09-30T08:00:00.000Z");
+  assert.equal(require("./checks").CHECK_TEMPLATES[b.LEGACY_TEMPLATE].label, "Backup-Überwachung Server");
+});

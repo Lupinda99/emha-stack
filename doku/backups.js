@@ -34,6 +34,20 @@ const JOB_TYPE_LABELS = {
   nasbackup: "Dateifreigaben", nasbackupcopy: "Dateifreigaben (Kopie)", vmtapebackup: "Band", filetapebackup: "Band",
   zeitplan: "Sicherungsplan",
 };
+// Die ältere Check-Vorlage „Backup-Überwachung Server" (checks.js CHECK_TEMPLATES.backup,
+// rmm_checks.template_key 'backup'). Überwacht die Datensicherung ein Gerät schon, schweigt sie dort:
+// ihr Urteil wird „in Ordnung" mit diesem Wert (sichtbar am Check-Zustand), ein offener Alarm
+// schließt sich — so gibt es je Sicherungsproblem genau einen Alarm, auch wenn niemand die Vorlage
+// entfernt.
+const LEGACY_TEMPLATE = "backup";
+const SUPERSEDED_VALUE = "unterdrückt: die Datensicherung (RMM › Datensicherung) überwacht dieses Gerät — die Check-Vorlage ist hier entbehrlich";
+function supersedes(check, deviceId, covered) {
+  return Boolean(check && check.template_key === LEGACY_TEMPLATE && covered && covered.has(deviceId));
+}
+function supersededVerdict(now = new Date()) {
+  return { failed: false, value: SUPERSEDED_VALUE, sampleAt: now };
+}
+
 const SERVER_ROLES = new Set(["windows-server", "domain-controller", "terminal-server", "hyper-v-host"]);
 const DISCOVERY_MINUTES = 24 * 60;
 const STRIP_RUNS = 14;
@@ -217,4 +231,5 @@ module.exports = {
   STATUS, RESULT_LABELS, PRODUCT_STATE_LABELS, JOB_TYPE_LABELS, SERVER_ROLES, DISCOVERY_MINUTES, STRIP_RUNS,
   settingsFrom, staleAfterMs, hasProducts, pollInterval, monitoringLabel, evaluate, alarmDecision,
   alertTitle, alertDetail, summarize, strip, monthStats, jobTypeLabel, hoursText, fmt,
+  LEGACY_TEMPLATE, SUPERSEDED_VALUE, supersedes, supersededVerdict,
 };

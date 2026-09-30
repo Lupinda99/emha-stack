@@ -10,6 +10,7 @@ const deviceGroups = require("./device-groups");
 const retention = require("./retention");
 const commandState = require("./command-state");
 const featureFlags = require("./feature-flags");
+const backups = require("./backups");
 const alertTickets = require("./lib/alert-tickets");
 const policyStore = require("./policy-store");
 const demoCustomers = require("./lib/demo-customers");
@@ -277,6 +278,11 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
     // hold_id: Check in der Bedenkzeit (lib/rmm-hold.js) — läuft erst nach Ablauf.
     const checkRows = await client.query(`SELECT * FROM rmm_checks WHERE enabled AND hold_id IS NULL`);
     const stateRows = await client.query(`SELECT * FROM rmm_check_state`);
+    // Doppelt überwacht (Backup-Überwachung, Welle 2): wo die Datensicherung ein Gerät schon
+    // überwacht, schweigt die ältere Check-Vorlage „Backup-Überwachung Server" (backups.supersedes).
+    const backupCovered = checkRows.rows.some((c) => c.template_key === backups.LEGACY_TEMPLATE)
+      ? await require("./backup-engine").coveredDevices(client).catch(() => new Set())
+      : new Set();
     // Lebende Alarme (höchstens einer je Check×Gerät, idx_alerts_live_unique) samt Behebung —
     // für Wiederöffnen, Auflösen und die Eskalation (Kap. 71) in EINER Abfrage.
     const aliveRows = await client.query(
@@ -464,6 +470,12 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
           const check = checks.applyOverride(baseCheck, overrides.get(`${baseCheck.id}:${dev.id}`));
           if (!check) {
             await resolveOutOfScope(baseCheck, target, "Gerät ist von diesem Check ausgenommen");
+            continue;
+          }
+          if (backups.supersedes(check, dev.id, backupCovered)) {
+            // Kein Prüfskript mehr, kein Alarm; der Wert am Check-Zustand sagt, warum. Ein offener
+            // Alarm dieses Checks schließt sich (Urteil „in Ordnung").
+            await apply(check, target, backups.supersededVerdict(now));
             continue;
           }
           const st = state.get(`${check.id}:${dev.id}`);

@@ -23,7 +23,11 @@ CREATE TABLE IF NOT EXISTS rmm_backup_agents (
   last_requested_at TIMESTAMPTZ,
   next_due_at       TIMESTAMPTZ,
   last_result_at    TIMESTAMPTZ,
-  last_error        TEXT NOT NULL DEFAULT ''
+  last_error        TEXT NOT NULL DEFAULT '',
+  -- Richtlinie backupMonitor für dieses Gerät nicht „aus" (setzt der Takt). Zusammen mit frischen
+  -- Ergebnissen: das Gerät ist „durch die Datensicherung überwacht" — dann schweigt die ältere
+  -- Check-Vorlage „Backup-Überwachung Server" dort (rmm-monitor.js, keine doppelten Alarme).
+  monitoring        BOOLEAN NOT NULL DEFAULT true
 );
 
 CREATE TABLE IF NOT EXISTS rmm_backup_jobs (

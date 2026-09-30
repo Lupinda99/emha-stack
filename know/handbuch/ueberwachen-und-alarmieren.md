@@ -538,9 +538,14 @@ aufgelösten Alarm öffnet die Überwachung erst wieder, wenn sich der Grund än
 > und der **Notaus „Skripte und Automatik“** sowie der Vorfall-Modus halten es an. Offline-Geräte
 > werden nicht gefragt. Das geht mit den heutigen Agenten ohne Update.
 
-> [!hinweis] Die Vorlage **Backup-Überwachung Server** unter Checks (Ereignisse 190/5/49/517 und
-> das ältere Prüfskript „letzte erfolgreiche Sicherung“) gibt es weiter. Wer die Datensicherung
-> hier nutzt, braucht sie nicht zusätzlich — sonst kommen doppelte Alarme.
+> [!hinweis] Die ältere Vorlage **Backup-Überwachung Server** unter Checks (Ereignisse 190/5/49/517
+> und das Prüfskript „letzte erfolgreiche Sicherung“) gibt es weiter. Auf Geräten, die die
+> Datensicherung überwacht, schweigt sie: ihre Checks zeigen dort „unterdrückt: …“ und öffnen keinen
+> Alarm, damit es je Problem nur einen Alarm gibt. Der Abschnitt Datensicherung weist mit
+> **Doppelt überwacht** darauf hin und verlinkt zu den Checks, wo man die Vorlage entfernen kann.
+
+> [!hinweis] Bei Demo-Kunden schreibt der Server die erfundenen Läufe einmal am Tag fort (Meldung
+> „[Demo] …“), damit die Vorführung nicht veraltet; der überfällige Demo-Job bleibt überfällig.
 
 ## RMM: Lagebild, Alarme, Globale Einstellungen
 

@@ -254,23 +254,91 @@ async function pollAgents(pool, agents, { createdBy, logAudit = null } = {}) {
   return { queued, running, offline, refused };
 }
 
+// --- Doppelt überwacht -------------------------------------------------------------------------------
+//
+// Geräte, die die Datensicherung gerade wirklich überwacht: mindestens ein überwachter, noch
+// gemeldeter Job, Richtlinie nicht aus, ein Ergebnis aus den letzten zwei Tagen. Dort schweigt die
+// ältere Check-Vorlage „Backup-Überwachung Server" (rmm-monitor.js, backups.supersedes).
+const COVERED_SQL = `
+  SELECT DISTINCT a.general_device_id FROM rmm_backup_jobs j
+    JOIN rmm_agents a ON a.id = j.agent_id AND a.status = 'active' AND a.general_device_id IS NOT NULL
+    JOIN rmm_backup_agents b ON b.agent_id = a.id AND b.monitoring AND b.last_result_at > now() - interval '2 days'
+   WHERE j.monitored AND NOT j.missing`;
+async function coveredDevices(db, { customerId = null } = {}) {
+  const sql = customerId ? `SELECT x.general_device_id FROM (${COVERED_SQL}) x JOIN general_devices d ON d.id = x.general_device_id WHERE d.customer_id = $1` : COVERED_SQL;
+  return new Set((await db.query(sql, customerId ? [customerId] : [])).rows.map((r) => r.general_device_id));
+}
+
+// --- Demo fortschreiben --------------------------------------------------------------------------
+//
+// Demo-Kunden (seed-demo.js) haben erfundene Agenten, die sich nie melden. Ohne Nachschub würden
+// ihre grünen Jobs nach ein paar Stunden „Unbekannt" und nach 26 h „Überfällig" — eine Vorführung
+// zeigte dann das Falsche. Deshalb schreibt der Takt NUR für Demo-Kunden die Läufe nach dem
+// Seed-Muster fort: je Tag ein Lauf mit dem Ergebnis des letzten (erfolgreich bleibt erfolgreich,
+// Warnung bleibt Warnung), Meldung mit „[Demo]" markiert. Der absichtlich überfällige Job
+// (alert_state 'overdue' aus dem Seed) bekommt keinen Lauf — seine Lücke ist das Szenario. Der Stand
+// „zuletzt abgefragt" wird frisch gehalten. Echte Kunden erreicht diese Funktion nie: der Aufrufer
+// übergibt nur Kunden aus lib/demo-customers.js, und die Abfrage filtert noch einmal darauf.
+const DEMO_PREFIX = "[Demo] ";
+const DAY_MS = 24 * 3600000;
+async function refreshDemo(db, customerIds, { now = new Date() } = {}) {
+  if (!customerIds.length) return 0;
+  const demo = await demoCustomers.among(db, customerIds);
+  const ids = customerIds.filter((c) => demo.has(c));
+  if (!ids.length) return 0;
+  const t = now.getTime();
+  const jobs = (await db.query(
+    `SELECT j.* FROM rmm_backup_jobs j JOIN rmm_agents a ON a.id = j.agent_id
+      WHERE a.customer_id = ANY($1::int[]) AND j.monitored AND NOT j.missing AND j.alert_state <> 'overdue'`, [ids])).rows;
+  let added = 0;
+  for (const j of jobs) {
+    const last = (await db.query(
+      `SELECT * FROM rmm_backup_runs WHERE job_id = $1 AND result <> 'running' ORDER BY started_at DESC LIMIT 1`, [j.id])).rows[0];
+    if (!last) continue;
+    const durMs = Math.max(60, Number(last.duration_seconds) || 1800) * 1000;
+    const base = String(last.message || "").replace(/^\[Demo\] /, "");
+    const message = `${DEMO_PREFIX}${last.result === "success" ? "fortgeschriebener Lauf (erfunden)" : base || "fortgeschriebener Lauf (erfunden)"}`.slice(0, 300);
+    let start = new Date(last.started_at).getTime() + DAY_MS;
+    let n = 0;
+    while (start + durMs <= t && n < 14) {
+      await db.query(
+        `INSERT INTO rmm_backup_runs (job_id, started_at, ended_at, result, duration_seconds, size_bytes, message)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (job_id, started_at) DO NOTHING`,
+        [j.id, new Date(start), new Date(start + durMs), last.result, Math.round(durMs / 1000), last.size_bytes, message]);
+      start += DAY_MS;
+      n++;
+    }
+    if (n) {
+      added += n;
+      await refreshJob(db, j.id);
+      if (j.next_run_at) await db.query(`UPDATE rmm_backup_jobs SET next_run_at = $2, last_seen_at = $3 WHERE id = $1`, [j.id, new Date(start), now]);
+    }
+  }
+  await db.query(
+    `UPDATE rmm_backup_agents b SET last_result_at = $2, last_requested_at = $2
+       FROM rmm_agents a WHERE a.id = b.agent_id AND a.customer_id = ANY($1::int[])`, [ids, now]);
+  return added;
+}
+
 // --- Takt ----------------------------------------------------------------------------------------
 
 async function tick(pool, { logAudit = null, now = new Date() } = {}) {
   const client = await pool.connect();
   const events = [];
-  let polls = 0, opened = 0, resolved = 0;
+  let polls = 0, opened = 0, resolved = 0, demoRuns = 0;
   try {
     if (!(await client.query(`SELECT pg_try_advisory_lock($1) AS ok`, [LOCK])).rows[0].ok) return null;
     try {
       const all = (await client.query(
-        `SELECT a.*, b.products, b.next_due_at, b.last_command_id, (b.agent_id IS NOT NULL) AS has_state
+        `SELECT a.*, b.products, b.next_due_at, b.last_command_id, b.monitoring, (b.agent_id IS NOT NULL) AS has_state
            FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
            LEFT JOIN rmm_backup_agents b ON b.agent_id = a.id
           WHERE a.status = 'active'`)).rows;
       // Demo-Kunden (seed-demo.js) bekommen keine Befehle und keine Alarme — ihre Agenten gibt es nicht.
       const demo = await demoCustomers.among(client, all.map((a) => a.customer_id));
       const agents = all.filter((a) => !demo.has(a.customer_id));
+      demoRuns = await refreshDemo(client, [...new Set(all.filter((a) => demo.has(a.customer_id)).map((a) => a.customer_id))], { now })
+        .catch((err) => { console.error("Datensicherung, Demo fortschreiben:", err.message); return 0; });
       const withJobs = new Set((await client.query(`SELECT DISTINCT agent_id FROM rmm_backup_jobs`)).rows.map((r) => r.agent_id));
       let version = null;
       for (const agent of agents) {
@@ -280,6 +348,10 @@ async function tick(pool, { logAudit = null, now = new Date() } = {}) {
         if (!withJobs.has(agent.id) && !(dueByTime && online)) continue;
         const eff = await policyStore.effectiveForAgent(client, agent);
         const iv = backups.pollInterval(eff.values, { role: eff.role, products: agent.products });
+        // Richtlinie aus/an merken — daran hängt, ob die ältere Check-Vorlage hier schweigt.
+        if (agent.has_state && agent.monitoring !== (iv !== null)) {
+          await client.query(`UPDATE rmm_backup_agents SET monitoring = $2 WHERE agent_id = $1`, [agent.id, iv !== null]);
+        }
         if (iv === null && dueByTime) {
           // Überwachung aus: in einer Stunde wieder nachsehen (Richtlinie kann sich ändern).
           await client.query(
@@ -310,11 +382,11 @@ async function tick(pool, { logAudit = null, now = new Date() } = {}) {
     client.release();
   }
   await flushTickets(pool, events, logAudit);
-  return { polls, opened, resolved };
+  return { polls, opened, resolved, demoRuns };
 }
 
 module.exports = {
-  tick, ingestIfOwn, storeParsed, refreshJob, evaluateAgent, pollAgents, pollAgent, isOnline,
+  tick, ingestIfOwn, storeParsed, refreshDemo, coveredDevices, DEMO_PREFIX, refreshJob, evaluateAgent, pollAgents, pollAgent, isOnline,
   externalId, ALERT_KIND, LIBRARY_ID, CREATED_BY, LOCK,
   _resetLibraryCache: () => { libraryCache = null; },
 };

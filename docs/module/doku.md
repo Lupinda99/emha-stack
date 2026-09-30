@@ -941,8 +941,17 @@ wie Prüfskripte der Checks, `source 'check'`) und wertet die Ausgabe aus.
   Zeitumstellung, Frische, Alarmentscheidung), `backup-db.test.js` (Ende-zu-Ende gegen Wegwerf-DB,
   in `ci.sh`), `seed-demo-rmm.test.js` (Demo passt zur Regel).
 - **Grenzen**: Veeam-Agent-Jobs, die ein B&R-Server verwaltet, erscheinen dort nur, soweit
-  `Get-VBRJob` sie liefert; Veeam Agent standalone ohne Ziel/Größe (nur Ereignisprotokoll). Die
-  ältere Check-Vorlage „Backup-Überwachung Server" bleibt bestehen — nicht beides zugleich nutzen.
+  `Get-VBRJob` sie liefert; Veeam Agent standalone ohne Ziel/Größe (nur Ereignisprotokoll).
+- **Doppelt überwacht**: Checks mit `template_key 'backup'` (ältere Vorlage „Backup-Überwachung
+  Server") urteilen auf Geräten, die die Datensicherung überwacht (`backup-engine.coveredDevices`:
+  überwachter Job, `rmm_backup_agents.monitoring` = Richtlinie nicht aus, Ergebnis < 2 Tage),
+  „in Ordnung" mit Wert „unterdrückt: …" (`backups.supersedes`, `rmm-monitor.js`) — kein Skript,
+  kein Alarm, ein offener schließt sich. Hinweis „Doppelt überwacht" im Abschnitt (Route `legacy`).
+  Gewählt statt eines bloßen Hinweises, weil die Unterdrückung an der Quelle auch greift, wenn
+  niemand die Vorlage entfernt.
+- **Demo fortschreiben** (`backup-engine.refreshDemo`, im Takt, nur Kunden aus
+  `lib/demo-customers.js`): je Tag ein Lauf mit dem Ergebnis des letzten, Meldung „[Demo] …",
+  Job mit Seed-`alert_state 'overdue'` bleibt ohne Lauf; `last_result_at` bleibt frisch.
 
 ## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
 
