@@ -38,6 +38,7 @@
 .disp-tick { position: absolute; top: 4px; left: calc(var(--l) * 1%); padding-left: 3px; }
 .disp-dayhead { padding: var(--space-2); font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); border-left: 1px solid var(--border); display: grid; gap: 2px; align-content: start; }
 .disp-dayhead.is-today { background: var(--accent-wash); color: var(--text); }
+.disp-dayhead .plan-today { justify-self: start; }
 .disp-free-word { font-weight: var(--fw-normal); }
 
 /* Zeitachse (Tag): eine Zeile je Techniker, Blöcke stehen nach Uhrzeit */
@@ -90,6 +91,11 @@ body.disp-dragging { -webkit-user-select: none; user-select: none; cursor: grabb
 
 /* Handy: Tagesliste je Techniker statt der Tafel (kein Querscroll) */
 .disp-mobile { display: none; grid-template-columns: minmax(0, 1fr); }
+/* Arbeitsfläche (Umbau 2026-09-30): ab 1181 px höchstens so hoch wie das Fenster, damit die Tageszeile
+   (.disp-head, sticky) beim Scrollen in der Tafel stehen bleibt. */
+@media (min-width: 1181px) {
+  .disp-scroll { max-height: calc(100dvh - var(--shell-header-h, var(--header-h, 56px)) - var(--space-5)); overflow: auto; }
+}
 @media (max-width: 1000px) {
   .disp-layout { grid-template-columns: minmax(0, 1fr); }
   .disp-side { position: static; max-height: 18rem; }

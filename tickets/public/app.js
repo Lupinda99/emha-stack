@@ -1411,14 +1411,14 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
 // angehoben. Ein zusätzlicher Klick-Zuhörer auf der <tr> wäre toter Code — sein Klickziel ist
 // immer schon der <a> (Review 1 Frontend, B20), deshalb gibt es ihn hier nicht mehr.
 
-// Spaltenwahl: Knopf „Spalten" ganz rechts in der Werkzeugleiste der Liste (Umbau
+// Spaltenwahl: Symbolknopf „Spalten wählen" rechts in der Werkzeugleiste der Liste (Umbau
 // Arbeitsansichten 2026-09-30 — vorher Symbolknopf über der Tabelle, die jetzt ohne eigene Kopfzeile
 // direkt unter der Werkzeugleiste steht). Gespeichert wird je Benutzer (saveTablePrefs).
 const COLUMNS_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg>';
 function tableMenuHtml() {
   return `<div class="table-menu no-print">
-    <button type="button" class="btn btn-secondary btn-sm" id="cols-btn" aria-expanded="false" aria-haspopup="true" aria-controls="cols-panel" title="Spalten wählen">${COLUMNS_ICON}<span class="cols-btn-label">Spalten</span></button>
+    <button type="button" class="btn btn-secondary btn-sm cols-btn" id="cols-btn" aria-expanded="false" aria-haspopup="true" aria-controls="cols-panel" aria-label="Spalten wählen" title="Spalten wählen">${COLUMNS_ICON}</button>
     <div class="table-menu-panel hidden" id="cols-panel" role="group" aria-label="Spalten">
       <p class="muted">Nr., Titel und Status bleiben immer sichtbar.</p>
       ${TICKET_COLUMNS.filter((c) => !c.core)
@@ -3003,7 +3003,7 @@ async function renderTicketDetail(id) {
   try {
     t = await api(`/api/tickets/${id}`);
   } catch (err) {
-    setHeader({ crumb: `<a href="#/tickets">Tickets</a>`, crumbs: [{ label: "Service Desk", href: "#/tickets" }, { label: "Ticket nicht gefunden" }], title: "Ticket nicht gefunden" });
+    setHeader({ crumbs: [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: "Ticket nicht gefunden" }], title: "Ticket nicht gefunden" });
     view.innerHTML = `<div class="empty-state"><h2>Ticket nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
@@ -3034,13 +3034,10 @@ async function renderTicketDetail(id) {
   // Kopf (Umbau Arbeitsansichten 2026-09-30, Kopf-Vertrag mit Paket R): Pfad Service Desk › Umfang
   // der zuletzt geöffneten Liste › T-…, Titel (Strg+Klick/F2 direkt bearbeiten), Zustandsstreifen
   // nach SLA, Stern, Schnellsymbole, Statuszeile; rechts „Tätigkeit erfassen", der nächste
-  // Statusschritt und „Aktionen" (das frühere Mehr der Akte). `crumb` bleibt für die alte Kopfform.
-  const crumbs = [{ label: "Service Desk", href: "#/tickets" }];
-  if (lastListHash) crumbs.push({ label: listScopeLabel(lastListHash.split("?")[1] || "", builtinViews(), savedViews), href: lastListHash });
-  crumbs.push({ label: t.label });
+  // Statusschritt und „Aktionen" (das frühere Mehr der Akte).
+  const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label }];
   const next = nextStatusOf(t);
   setHeader({
-    crumb: `<a href="#/tickets">Tickets</a> / ${escapeHtml(t.label)}`,
     crumbs,
     title: t.title,
     titleHtml: `<span class="sr-only">${escapeHtml(t.label)}: </span><span class="inline-field" ${inlineAttrs("title")}>${escapeHtml(t.title)}</span>`,

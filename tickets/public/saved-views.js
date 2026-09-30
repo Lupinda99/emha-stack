@@ -264,24 +264,6 @@ function sidebarViewItems() {
   return sidebarViewItemsFrom(builtinViews(), savedViews, location.hash);
 }
 
-// Name des Umfangs einer Listenadresse — für den Pfad der Akte („Service Desk › Mir zugewiesen ›
-// T-1035"). Reihenfolge wie in hashListFilter: Ansicht vor SLA vor „Nicht zugewiesen" vor Umfang.
-const SCOPE_LABELS = { mir: "Mir zugewiesen", gruppen: "Meine Gruppen", alle: "Alle Tickets" };
-const SLA_SCOPE_LABELS = { verletzt: "SLA gerissen", gefahr: "SLA gefährdet", bald_faellig: "SLA bald fällig" };
-function listScopeLabel(query, views, own) {
-  const params = new URLSearchParams(query || "");
-  const viewKey = (params.get("view") || "").trim();
-  if (viewKey) {
-    const hit = (views || []).find((v) => v.key === viewKey) || (own || []).find((v) => `u${v.id}` === viewKey);
-    if (hit) return hit.name;
-  }
-  const sla = HASH_SLA[(params.get("sla") || "").trim().toLowerCase()];
-  if (sla) return SLA_SCOPE_LABELS[sla];
-  if (params.get("unassigned") === "1") return "Nicht zugewiesen";
-  if (ISO_DAY_RE.test((params.get("timeDay") || "").trim())) return "Erfasste Zeit";
-  return SCOPE_LABELS[(params.get("umfang") || "").trim()] || "Tickets";
-}
-
 // Klartext der aktuellen Filter für den Speichern-Dialog.
 function describeListFilter() {
   const f = ticketFilter;

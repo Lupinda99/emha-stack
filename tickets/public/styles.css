@@ -157,6 +157,7 @@
 .board-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .board-card.is-dragging { opacity: 0.5; }
 .board-card-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
+.board-card-head > .ticket-number { white-space: nowrap; }
 .board-card-menu { margin-left: auto; }
 .board-card-menu .row-menu-btn { min-width: 28px; min-height: 28px; padding: 0.2rem; }
 .board-card-title { margin: 0 0 var(--space-1); font-weight: var(--fw-semibold); font-size: var(--fs-sm); overflow-wrap: anywhere; }
@@ -285,27 +286,12 @@
 .list-count strong { color: var(--text); }
 .page-intro { max-width: var(--measure); margin-top: 0; }
 
-/* --- Ticketakte: Faktenzeile ------------------------------------------------------------------- */
-.fact-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--card);
-}
-/* „Im Kundenportal" als eigene, flache Karte unter der Faktenzeile statt loser Textzeile. */
-.portal-mode-card { margin-top: var(--space-3); padding: var(--space-3) var(--space-4); }
+/* --- Ticketakte: sofort speichernde Felder (Karte „Eigenschaften", Abschnitt Arbeitsfläche unten) - */
+/* „Im Kundenportal" als eigene, flache Karte unter den Eigenschaften. */
+.portal-mode-card { padding: var(--space-3) var(--space-4); }
 .portal-mode-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--fs-sm); }
 .portal-mode-line > label { font-weight: var(--fw-semibold); }
-.fact-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.fact-label { font-size: var(--fs-xs); color: var(--muted); font-weight: var(--fw-medium); }
-.fact-value { font-size: var(--fs-sm); display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
-.fact-value .btn-sm { min-height: 28px; padding: 0 var(--space-2); }
 .fact-select { width: auto; min-width: 9rem; min-height: 36px; padding-block: 2px; font-size: var(--fs-sm); }
-.fact-tags { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.fact-tags .fact-label { flex-basis: 100%; }
 .fact-tags .fact-select { min-width: 7rem; }
 .autosave-line { display: flex; flex-wrap: wrap; gap: var(--space-3); min-height: 1.4em; margin: var(--space-1) 0 0; font-size: var(--fs-sm); }
 .autosave-line .field-error { margin: 0; }
@@ -315,20 +301,15 @@
 section.card > .card-title { margin-bottom: var(--space-3); }
 .desc-clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .desc-clamp.is-open { display: block; -webkit-line-clamp: unset; overflow: visible; }
-.ticket-fold > .fold-body > * + * { margin-top: var(--space-3); }
-.ticket-fold > .fold-body > .toolbar { margin-top: var(--space-3); }
 .comment-options { display: grid; gap: var(--space-2); }
 .file-line input { font-size: var(--fs-sm); }
 
-/* Seitenspalte: schmal, kleine Überschriften. */
+/* Karten „Details" und „Hilfen" der Akte. */
 .side-card { padding: var(--space-3) var(--space-4); }
-.side-title { margin: 0 0 var(--space-2); font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .side-hint { font-size: var(--fs-xs); margin: 0 0 var(--space-2); }
-.side-card .facts { font-size: var(--fs-sm); }
 .side-card .kb-list + .btn { margin-top: var(--space-3); }
-/* Unterabschnitt einer zusammengelegten Seitenkarte („Details" mit SLA darunter, „Hilfen" mit
-   Wissen/Runbook/Statuslink) — kleine Zwischenüberschrift, etwas Abstand zum Abschnitt davor. */
-.side-card .facts + .side-subtitle { margin-top: var(--space-3); }
+/* Unterabschnitt der Karte „Hilfen" (Wissen/Runbook/Freigaben/Statuslink) — kleine Zwischenüberschrift,
+   etwas Abstand zum Abschnitt davor. */
 .side-subtitle { margin: 0 0 var(--space-1); font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); }
 .side-sub + .side-sub { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
 
@@ -448,11 +429,8 @@ tr.is-inactive td { color: var(--muted); }
 
 .scope-note { margin: 0 0 var(--space-3); }
 
-/* Akte: Karten ein-/ausklappen kommt jetzt aus shared/fold.js + shared/tokens.css (.fold-head,
-   .fold-toggle, .is-folded). Hier nur noch, was für .side-card zusätzlich gilt — andere Kopfstruktur
-   (h2.side-title statt h2.card-title). */
-.side-card > .fold-head { margin-bottom: var(--space-2); }
-.side-card.is-folded .side-title { border-bottom: 0; padding-bottom: 0; margin-bottom: 0; }
+/* Akte: Karten ein-/ausklappen kommt aus shared/fold.js + shared/tokens.css (.fold-head, .fold-toggle,
+   .is-folded); seit dem Umbau 2026-09-30 haben alle Karten denselben Kopf (h2.card-title). */
 
 /* Datei-Auswahl im Stil der übrigen Knöpfe statt des nackten Browser-Knopfs. */
 .ticket-body input[type="file"]::file-selector-button {
@@ -627,14 +605,22 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
    Hier nur, was es nur in tickets gibt. */
 main.page-work > #view { margin-top: 0; }
 .list-count.is-inline { margin: 0 0 0 var(--space-1); white-space: nowrap; }
-.cols-btn-label { margin-left: 4px; }
+.cols-btn { min-width: 34px; padding-inline: 0.45rem; }
 #cols-btn > svg { flex: none; }
 .board-help { max-width: none; margin: 0 0 var(--space-2); }
 .list-pager { margin: 0; }
 /* Die .sr-only-Texte der Zeilen (Zustand, Auswahl) sind absolut positioniert — ohne Bezugsrahmen
    liefen sie am Scrollrahmen der Tabelle vorbei und verlängerten die Seite (wie doku, Playbook 1d). */
 .ticket-table-wrap, .plan-scroll, .plan-month { position: relative; }
-/* Karte „Eigenschaften" der Akte: Beschriftung links, das sofort speichernde Feld rechts. */
+/* Karte „Eigenschaften" der Akte: Beschriftung links, das sofort speichernde Feld rechts.
+   Ist die linke Spalte schmal (1181–1529 px: rund 250–300 px), steht die Beschriftung über dem Feld —
+   sonst blieben für „Anna Schmidt" oder ein Datum keine 100 px. (Keine Container-Abfrage: sie machte die
+   Spalte zum Bezug von position: fixed, und die Zeilenmenüs (more-menu.js) würden an ihr abgeschnitten.) */
+@media (min-width: 1181px) and (max-width: 1529px) {
+  .ticket-col .kv-list { grid-template-columns: minmax(0, 1fr); }
+  .ticket-col .kv-list > dt { padding: 6px 0 0; border-bottom: 0; font-size: var(--fs-xs); }
+  .ticket-col .kv-list > dd { padding-top: 2px; }
+}
 .ticket-props > dt { align-self: center; }
 .ticket-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .ticket-props .fact-select { width: 100%; min-width: 0; min-height: 32px; }
@@ -646,6 +632,8 @@ main.page-work > #view { margin-top: 0; }
 .ticket-col > .portal-mode-card { margin-top: 0; }
 .portal-mode-line .muted.small { flex-basis: 100%; }
 .ticket-fold-card .timeline .when { flex-basis: 8.5rem; }
+/* Kontingent in der schmalen linken Spalte: Text unter den Balken statt über den Rand. */
+.ticket-body .quota-text { white-space: normal; }
 /* Die schwebende Aktionsleiste gibt es nur, solange der Kopf wegscrollen kann (unter 1181 px);
    darüber stehen dieselben Knöpfe im Kopf. Platz am Seitenende, damit sie nichts verdeckt. */
 @media (max-width: 1180px) {
@@ -675,7 +663,6 @@ main.page-work > #view { margin-top: 0; }
 @media (max-width: 640px) {
   .plan-bar .plan-toolbar { flex-wrap: wrap; }
   .plan-bar .plan-week { flex-basis: 100%; margin-left: 0; white-space: normal; }
-  .cols-btn-label { display: none; }
 }
 
 /* --- Einsatzprotokoll (public/protocol.js) ---------------------------------------------------

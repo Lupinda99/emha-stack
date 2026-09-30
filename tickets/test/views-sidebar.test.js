@@ -1,5 +1,5 @@
 // Umbau Arbeitsansichten (2026-09-30): Vertrag mit der Seitenleiste (sidebarViewItems), eigene
-// Ansichten über `view=u<id>` und der Name des Umfangs für den Pfad der Akte — reine Funktionen aus
+// Ansichten über `view=u<id>` — reine Funktionen aus
 // public/saved-views.js, im vm-Kontext geladen (Browser-Datei ohne Exporte).
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -9,8 +9,8 @@ const vm = require("vm");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
 const ctx = vm.createContext({ URLSearchParams });
-vm.runInContext(`${src}\nthis.api = { hashListFilter, sidebarViewItemsFrom, listScopeLabel };`, ctx);
-const { hashListFilter, sidebarViewItemsFrom, listScopeLabel } = ctx.api;
+vm.runInContext(`${src}\nthis.api = { hashListFilter, sidebarViewItemsFrom };`, ctx);
+const { hashListFilter, sidebarViewItemsFrom } = ctx.api;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const BUILTIN = [
@@ -50,19 +50,4 @@ test("view=u<id> merkt die eigene Ansicht zum späteren Auflösen vor", () => {
   assert.equal(hashListFilter("view=u", BUILTIN), null);
   assert.equal(hashListFilter("view=ux7", BUILTIN), null);
   assert.equal(hashListFilter("view=u12345678901", BUILTIN), null, "keine beliebig langen Kennungen");
-});
-
-test("listScopeLabel: Name des Umfangs der letzten Liste für den Pfad der Akte", () => {
-  assert.equal(listScopeLabel("umfang=mir", BUILTIN, OWN), "Mir zugewiesen");
-  assert.equal(listScopeLabel("umfang=gruppen", BUILTIN, OWN), "Meine Gruppen");
-  assert.equal(listScopeLabel("umfang=alle", BUILTIN, OWN), "Alle Tickets");
-  assert.equal(listScopeLabel("umfang=alle&unassigned=1", BUILTIN, OWN), "Nicht zugewiesen");
-  assert.equal(listScopeLabel("umfang=alle&sla=gerissen", BUILTIN, OWN), "SLA gerissen");
-  assert.equal(listScopeLabel("sla=gefaehrdet", BUILTIN, OWN), "SLA gefährdet");
-  assert.equal(listScopeLabel("umfang=alle&timeDay=2026-09-30&timeAuthor=me", BUILTIN, OWN), "Erfasste Zeit");
-  assert.equal(listScopeLabel("view=sla", BUILTIN, OWN), "SLA in Gefahr");
-  assert.equal(listScopeLabel("view=u12", BUILTIN, OWN), "Werkstatt offen");
-  assert.equal(listScopeLabel("view=u99&umfang=alle", BUILTIN, OWN), "Alle Tickets", "unbekannte Ansicht: weiter mit dem Umfang");
-  assert.equal(listScopeLabel("", BUILTIN, OWN), "Tickets");
-  assert.equal(listScopeLabel("customer=5", BUILTIN, OWN), "Tickets");
 });
