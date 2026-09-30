@@ -41,9 +41,8 @@ test("N3: tickets meldet canCreate, doku reicht es fail-closed durch", () => {
   const routes = read("device-file-routes.js");
   assert.match(routes, /canCreate: !!\(data && data\.canCreate === true\)/);
   assert.match(routes, /out\.canCreate = results\.some\(\(r\) => r\.canCreate === true\)/);
-  const tickets = fs.readFileSync(path.join(__dirname, "..", "..", "tickets", "server.js"), "utf8");
-  assert.match(tickets, /const canCreate = await consoleHasPerm\(req, "tickets\.anlegen"\)/);
-  assert.match(tickets, /res\.json\(\{ open, closed, canCreate \}\)/);
+  // Die tickets-Seite prüft scripts/test/device-tickets-cancreate.test.js: im CI-Container von doku
+  // gibt es kein ../tickets.
 });
 
 test("N4: ohne Aktionsknopf heißt der Verlauf „Befehle ansehen“", () => {
