@@ -1,0 +1,236 @@
+// Reine Logik der Arbeitsfläche des Service Desk (public/work-shell-map.js): Breite je Adresse, Umfang einer Liste,
+// aktiver Eintrag der Seitenleiste, Verlaufsziel, Stern, Einträge, Reiter und Einstellungs-Unternavigation.
+// Ohne DOM und ohne node_modules (läuft auch im nackten node-Image der CI).
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const path = require("path");
+const M = require("../public/work-shell-map.js");
+
+const ALL = () => true;
+
+test("isWorkRoute: Liste, Akte, Board, Planung und die Startansicht bekommen volle Breite, die übrigen Seiten nicht", () => {
+  for (const h of ["", "#", "#/", "#/tickets", "#/tickets?umfang=mir", "#/tickets/35", "#/board", "#/board?umfang=alle", "#/planung", "#/new?customer=5", "#/zeit?ticket=3", "#/kalender", "#/overview", "#/unbekannt"]) {
+    assert.equal(M.isWorkRoute(h), true, h);
+  }
+  for (const h of ["#/projekte", "#/projekte/5", "#/angebote?id=6", "#/contracts", "#/abrechnung", "#/abrechnung/3", "#/report", "#/verwaltung", "#/stats", "#/monatsbericht",
+    "#/admin", "#/email", "#/telefonie", "#/api", "#/automationen", "#/wartungsplaene", "#/kategorien", "#/zeitarten", "#/textvorlagen", "#/customers"]) {
+    assert.equal(M.isWorkRoute(h), false, h);
+  }
+});
+
+test("scopeOf: Umfang aus der Query — mir/gruppen/alle, Nicht zugewiesen, SLA gerissen, Ansicht, Extras", () => {
+  const s = (q) => M.scopeOf(q);
+  assert.equal(s("").key, "mir");
+  assert.equal(s("umfang=mir").key, "mir");
+  assert.equal(s("umfang=gruppen").key, "gruppen");
+  assert.equal(s("umfang=alle").key, "alle");
+  assert.equal(s("umfang=gibtsnicht").key, "mir", "unbekannter Wert: die Liste fällt auf mir zurück");
+  assert.equal(s("customer=5").key, "alle", "Kunden-Link ohne Umfang: render() macht daraus alle");
+  assert.equal(s("umfang=alle&unassigned=1").key, "unassigned");
+  assert.equal(s("umfang=alle&sla=gerissen").key, "sla");
+  assert.equal(s("umfang=alle&sla=verletzt").key, "sla");
+  assert.equal(s("umfang=alle&sla=gefahr").key, "alle");
+  assert.equal(s("umfang=mir&sla=gerissen").key, "mir", "gerissen gilt nur unter alle");
+  assert.deepEqual({ k: s("view=waiting").key, v: s("view=waiting").view }, { k: "view", v: "waiting" });
+  assert.equal(s("view=mine").key, "mir");
+  assert.equal(s("view=unassigned").key, "unassigned");
+  assert.equal(s("umfang=alle&assignee=b.keller").extras, true);
+  assert.equal(s("umfang=alle&timeDay=2026-09-30&timeAuthor=me").extras, true);
+  assert.equal(s("umfang=alle&customer=5").extras, false);
+});
+
+test("scopeInfo: Name des Umfangs für Titel und Pfad", () => {
+  const ctx = { today: "2026-09-30", viewLabel: (k) => ({ waiting: "Wartet auf Kunde > 3 Tage" }[k] || ""), nameOf: (u) => ({ "b.keller": "Ben Keller" }[u] || "") };
+  const label = (q) => M.scopeInfo(q, ctx).label;
+  assert.equal(label("umfang=mir"), "Mir zugewiesen");
+  assert.equal(label(""), "Mir zugewiesen");
+  assert.equal(label("umfang=gruppen"), "Meine Gruppen");
+  assert.equal(label("umfang=alle"), "Alle Tickets");
+  assert.equal(label("umfang=alle&unassigned=1"), "Nicht zugewiesen");
+  assert.equal(label("umfang=alle&sla=gerissen"), "SLA gerissen");
+  assert.equal(label("umfang=alle&sla=gefaehrdet"), "SLA in Gefahr");
+  assert.equal(label("umfang=alle&sla=bald"), "SLA bald fällig");
+  assert.equal(label("view=waiting"), "Wartet auf Kunde > 3 Tage");
+  assert.equal(label("view=unbekannt"), "Ansicht");
+  assert.equal(label("umfang=alle&assignee=b.keller"), "Tickets von Ben Keller");
+  assert.equal(label("umfang=alle&assignee=x.y"), "Tickets von x.y");
+  assert.equal(label("umfang=alle&timeDay=2026-09-30&timeAuthor=me"), "Heute erfasst");
+  assert.equal(label("umfang=alle&timeDay=2026-09-28&timeAuthor=me"), "Erfasst am 28.09.2026");
+  assert.equal(M.scopeInfo("umfang=alle", {}).label, "Alle Tickets", "ohne Kontext");
+});
+
+test("activeNav: Liste, Board, Planung nach Umfang; Akte unter dem Umfang der letzten Liste; Seiten unter ihrem Eintrag", () => {
+  const a = (h, last) => M.activeNav(h, { lastListHash: last || "" });
+  assert.deepEqual(a("#/tickets?umfang=mir"), { key: "mir", exact: true, view: "" });
+  assert.deepEqual(a("#/board?umfang=gruppen"), { key: "gruppen", exact: true, view: "" });
+  assert.deepEqual(a("#/planung?umfang=alle"), { key: "alle", exact: true, view: "" });
+  assert.equal(a("#/tickets?umfang=alle&unassigned=1").key, "unassigned");
+  assert.equal(a("#/tickets?umfang=alle&sla=gerissen").key, "sla");
+  assert.deepEqual(a("#/tickets?umfang=alle&assignee=b.keller"), { key: "alle", exact: false, view: "" });
+  assert.deepEqual(a("#/tickets?view=sla"), { key: "view", exact: true, view: "sla" });
+  // Akte: Umfang der zuletzt geöffneten Liste, aria-current="true"
+  assert.deepEqual(a("#/tickets/35", "#/tickets?umfang=gruppen"), { key: "gruppen", exact: false, view: "" });
+  assert.deepEqual(a("#/tickets/35", "#/board?umfang=alle&sla=gerissen"), { key: "sla", exact: false, view: "" });
+  assert.deepEqual(a("#/tickets/35", "#/tickets?view=waiting"), { key: "view", exact: false, view: "waiting" });
+  assert.deepEqual(a("#/tickets/35"), { key: null, exact: false, view: "" }, "ohne vorherige Liste ist nichts aktiv");
+  // Seiten
+  assert.deepEqual(a("#/projekte"), { key: "projekte", exact: true });
+  assert.deepEqual(a("#/projekte/5"), { key: "projekte", exact: false });
+  assert.deepEqual(a("#/angebote"), { key: "angebote", exact: true });
+  assert.deepEqual(a("#/angebote?id=6"), { key: "angebote", exact: false });
+  assert.deepEqual(a("#/angebote/6"), { key: "angebote", exact: false });
+  assert.deepEqual(a("#/contracts"), { key: "contracts", exact: true });
+  for (const h of ["#/abrechnung", "#/report", "#/verwaltung", "#/stats", "#/monatsbericht"]) assert.equal(a(h).key, "auswertung", h);
+  assert.equal(a("#/abrechnung/3").exact, false);
+  assert.equal(a("#/report").exact, true);
+  for (const h of ["#/admin", "#/email", "#/telefonie", "#/api", "#/automationen", "#/wartungsplaene", "#/kategorien", "#/zeitarten", "#/textvorlagen", "#/customers"]) assert.deepEqual(a(h), { key: "settings", exact: true }, h);
+});
+
+test("historyTarget und parseFav: nur Tickets", () => {
+  assert.deepEqual(M.historyTarget("#/tickets/35"), { kind: "ticket", ref: "35" });
+  assert.deepEqual(M.historyTarget("#/tickets/1035?x=1"), { kind: "ticket", ref: "1035" });
+  for (const h of ["", "#/tickets", "#/tickets?umfang=mir", "#/tickets/0", "#/tickets/abc", "#/tickets/35/x", "#/board/35", "#/projekte/5", "#/tickets/1234567890"]) assert.equal(M.historyTarget(h), null, h);
+  assert.deepEqual(M.parseFav("ticket:35"), { kind: "ticket", ref: "35", key: "ticket:35" });
+  assert.deepEqual(M.parseFav(" ticket:7 "), { kind: "ticket", ref: "7", key: "ticket:7" });
+  for (const v of ["", null, undefined, "ticket:", "ticket:0", "ticket:abc", "ticket:1:2", "customer:3", "device:1:2", "ticket:35; DROP"]) assert.equal(M.parseFav(v), null, String(v));
+});
+
+test("navModel: Einträge, Zahlen (neutral, SLA gerissen rot mit Zeichen), aktiver Eintrag, Rechte", () => {
+  const counts = { mineCount: 3, groupsCount: 0, allActiveCount: 25, unassignedCount: 1, slaViolatedCount: 4 };
+  const m = M.navModel({ hash: "#/tickets?umfang=alle", counts, allowed: ALL });
+  assert.deepEqual(m.main.map((i) => i.key), ["mir", "gruppen", "alle", "unassigned", "sla", "projekte", "angebote", "contracts", "auswertung"]);
+  assert.deepEqual(m.main.map((i) => i.count).slice(0, 5), [3, 0, 25, 1, 4]);
+  assert.deepEqual(m.main.find((i) => i.key === "alle").current, "page");
+  assert.equal(m.main.filter((i) => i.current).length, 1);
+  const sla = m.main.find((i) => i.key === "sla");
+  assert.equal(sla.tone, "danger");
+  assert.equal(sla.glyph, "✕");
+  assert.equal(m.main.find((i) => i.key === "mir").tone, undefined, "neutral");
+  assert.equal(m.main.every((i) => i.count == null || i.showZero), true);
+  assert.deepEqual(m.main.find((i) => i.key === "mir").href, "#/tickets?umfang=mir");
+  assert.equal(m.main.find((i) => i.key === "unassigned").href, "#/tickets?umfang=alle&unassigned=1");
+  assert.equal(m.main.find((i) => i.key === "sla").href, "#/tickets?umfang=alle&sla=gerissen");
+  assert.deepEqual(m.bottom.map((i) => [i.key, i.href]), [["settings", "#/admin"]]);
+  // SLA gerissen 0 bleibt neutral
+  const zero = M.navModel({ hash: "", counts: { ...counts, slaViolatedCount: 0 }, allowed: ALL });
+  assert.equal(zero.main.find((i) => i.key === "sla").tone, undefined);
+  assert.equal(zero.main.find((i) => i.key === "sla").count, 0);
+  // Ohne Zahlen (noch nicht geladen / alter Server) keine Zahl; openTotal ersetzt allActiveCount
+  assert.equal(M.navModel({ hash: "", counts: null, allowed: ALL }).main[0].count, null);
+  assert.equal(M.navModel({ hash: "", counts: { openTotal: 7 }, allowed: ALL }).main[2].count, 7);
+  // Akte: Umfang der letzten Liste, nicht exakt
+  const akte = M.navModel({ hash: "#/tickets/35", lastListHash: "#/tickets?umfang=gruppen", counts, allowed: ALL });
+  assert.equal(akte.main.find((i) => i.key === "gruppen").current, "true");
+  // Rechte: ohne Projekte/Angebote/Auswertung fehlen die Einträge, Einstellungen bleibt (Zeitarten für alle)
+  const limited = M.navModel({ hash: "#/contracts", counts, allowed: (k) => ["contracts", "zeitarten", "textvorlagen", "customers"].includes(k) });
+  assert.deepEqual(limited.main.map((i) => i.key), ["mir", "gruppen", "alle", "unassigned", "sla", "contracts"]);
+  assert.equal(limited.main.find((i) => i.key === "contracts").current, "page");
+  assert.deepEqual(limited.bottom.map((i) => i.href), ["#/zeitarten"], "erste erlaubte Einstellungsseite");
+  // Auswertung: erste erlaubte Seite
+  const ev = M.navModel({ hash: "", counts, allowed: (k) => ["monatsbericht", "stats"].includes(k) });
+  assert.equal(ev.main.find((i) => i.key === "auswertung").href, "#/stats");
+  assert.equal(M.navModel({ hash: "", counts, allowed: () => false }).bottom.length, 0);
+  // Ansicht aktiv: kein Umfang-Eintrag
+  assert.equal(M.navModel({ hash: "#/tickets?view=sla", counts, allowed: ALL }).main.filter((i) => i.current).length, 0);
+});
+
+test("viewItems: Gruppe Ansichten aus sidebarViewItems, aktiv nach view= der Adresse", () => {
+  const items = [
+    { key: "sla", label: "SLA in Gefahr", href: "#/tickets?view=sla", current: false },
+    { key: "own-3", label: "Meine kritischen", href: "#/tickets?view=u3", current: false },
+    { key: "ohne", label: "Ohne Schlüssel im Link", href: "#/tickets", current: true },
+  ];
+  const v = M.viewItems(items, "#/tickets?view=u3");
+  assert.deepEqual(v.map((i) => [i.key, i.current]), [["sla", null], ["own-3", "page"], ["ohne", "page"]]);
+  assert.equal(M.viewItems(items, "#/board?view=sla")[0].current, "page", "auch auf Board/Planung");
+  assert.equal(M.viewItems(items, "#/tickets/35?view=sla")[0].current, null, "nicht in der Akte");
+  assert.equal(M.viewItems(items, "#/projekte")[2].current, null);
+  assert.deepEqual(M.viewItems(null, ""), []);
+  assert.deepEqual(M.viewItems([{ key: "x" }, null, { label: "a", href: "#/tickets?view=a" }], "").map((i) => i.key), ["a"].map(() => "#/tickets?view=a"), "Einträge ohne Namen oder Adresse fallen weg; fehlender key = href");
+  assert.equal(v.every((i) => i.icon === "eye"), true);
+});
+
+test("listTabs: Liste · Board · Planung nehmen den Query-Teil mit", () => {
+  const t = M.listTabs("board", "umfang=alle&sla=gerissen");
+  assert.deepEqual(t.map((x) => [x.label, x.href, x.current]), [
+    ["Liste", "#/tickets?umfang=alle&sla=gerissen", false],
+    ["Board", "#/board?umfang=alle&sla=gerissen", true],
+    ["Planung", "#/planung?umfang=alle&sla=gerissen", false],
+  ]);
+  assert.equal(M.listTabs("tickets", "")[1].href, "#/board");
+  assert.equal(M.listTabs("tickets", "?umfang=mir")[0].href, "#/tickets?umfang=mir");
+});
+
+const PAGES = {
+  abrechnung: { title: "Abrechnung", perm: "abrechnung.laeufe" }, report: { title: "Leistungsnachweis", perm: "abrechnung.sehen" },
+  stats: { title: "Berichte", perm: "abrechnung.sehen" }, monatsbericht: { title: "Monatsberichte", perm: "abrechnung.sehen" },
+  admin: { title: "Einstellungen" }, email: { title: "E-Mail-Eingang" }, telefonie: { title: "Telefonie (3CX)" }, api: { title: "API & Webhooks" },
+  automationen: { title: "Automationen" }, wartungsplaene: { title: "Wartungspläne" },
+  kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen" }, zeitarten: { title: "Zeitarten" }, textvorlagen: { title: "Textvorlagen" }, customers: { title: "Kunden-Meldeformulare" },
+  projekte: { title: "Projekte" }, angebote: { title: "Angebote" }, contracts: { title: "Serviceverträge" },
+};
+
+test("evalTabs: Abrechnung · Leistungsnachweis · Berichte · Monatsberichte, je Recht, Adressen bleiben", () => {
+  const t = M.evalTabs("report", PAGES, ALL);
+  assert.deepEqual(t.map((x) => [x.key, x.label, x.href, x.current]), [
+    ["abrechnung", "Abrechnung", "#/abrechnung", false], ["report", "Leistungsnachweis", "#/report", true],
+    ["stats", "Berichte", "#/stats", false], ["monatsbericht", "Monatsberichte", "#/monatsbericht", false],
+  ]);
+  assert.deepEqual(M.evalTabs("stats", PAGES, (k) => k !== "abrechnung").map((x) => x.key), ["report", "stats", "monatsbericht"]);
+  assert.deepEqual(M.evalTabs("stats", PAGES, () => false), []);
+});
+
+test("settingsNav: Gruppen Allgemein · Abläufe · Stammdaten, nur erlaubte Seiten, Papierkorb zum Kundenstamm", () => {
+  const g = M.settingsNav("zeitarten", PAGES, ALL, "https://kunden.example/#/papierkorb");
+  assert.deepEqual(g.map((x) => x.title), ["Allgemein", "Abläufe", "Stammdaten", ""]);
+  assert.deepEqual(g[0].items.map((i) => i.href), ["#/admin", "#/email", "#/telefonie", "#/api"]);
+  assert.deepEqual(g[1].items.map((i) => i.href), ["#/automationen", "#/wartungsplaene"]);
+  assert.deepEqual(g[2].items.map((i) => i.href), ["#/kategorien", "#/zeitarten", "#/textvorlagen", "#/customers"]);
+  assert.equal(g[2].items.find((i) => i.key === "zeitarten").current, true);
+  assert.equal(g.flatMap((x) => x.items).filter((i) => i.current).length, 1);
+  assert.deepEqual(g[3].items, [{ key: "trash", label: "Papierkorb", href: "https://kunden.example/#/papierkorb", external: true, hint: "im Kundenstamm" }]);
+  // Nur erlaubte Seiten; leere Gruppen fallen weg; ohne Papierkorb-Adresse kein Eintrag
+  const few = M.settingsNav("zeitarten", PAGES, (k) => ["zeitarten", "textvorlagen", "customers"].includes(k), "");
+  assert.deepEqual(few.map((x) => x.title), ["Stammdaten"]);
+  assert.deepEqual(few[0].items.map((i) => i.key), ["zeitarten", "textvorlagen", "customers"]);
+});
+
+test("Zuordnung ist vollständig: jede Seite aus PAGES (app.js) gehört zu Reitern, Unternavigation oder Leiste", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  const block = /const PAGES = \{([\s\S]*?)\n\};/.exec(app);
+  assert.ok(block, "PAGES in app.js gefunden");
+  const keys = [...block[1].matchAll(/^\s{2}(\w+): \{ title:/gm)].map((m) => m[1]);
+  assert.ok(keys.length >= 15, `PAGES hat ${keys.length} Seiten`);
+  const covered = new Set([...M.EVAL_KEYS, ...M.SETTINGS_KEYS, ...M.PLAIN_KEYS]);
+  for (const k of keys) assert.ok(covered.has(k), `PAGES.${k} fehlt in work-shell-map.js (Reiter, Einstellungen oder Leiste)`);
+  for (const k of covered) assert.ok(keys.includes(k), `work-shell-map.js kennt ${k}, PAGES nicht`);
+  // Wo jede Seite steht, ist in der Breite und im aktiven Eintrag gleich: keine Arbeitsansicht, ein Leisteneintrag
+  for (const k of keys) {
+    assert.equal(M.isWorkRoute(`#/${k}`), false, k);
+    assert.ok(["projekte", "angebote", "contracts", "auswertung", "settings"].includes(M.activeNav(`#/${k}`, {}).key), k);
+  }
+});
+
+test("Kopf-Vertrag: setHeader() in app.js kennt die Felder aus dem Auftrag (Quelltext-Prüfung)", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  const head = /function setHeader\(o = \{\}\) \{([\s\S]*?)\n\}\n/.exec(app);
+  assert.ok(head, "setHeader gefunden");
+  for (const f of ["crumb", "crumbs", "title", "titleHtml", "icon", "stripe", "fav", "quick", "intro", "after", "status", "primary", "secondary", "actions", "menuHtml", "menuLabel", "tabs"]) {
+    assert.match(head[1], new RegExp(`\\b${f}\\b`), `setHeader liest ${f}`);
+  }
+  assert.doesNotMatch(app, /function moduleMenuItemsHtml/, "das Modul-Menü gibt es nicht mehr");
+  assert.doesNotMatch(app, /menuHtml = moduleMenuItemsHtml\(\)/);
+});
+
+test("Gerüst: index.html hat Leiste, Schubladenknopf, Reiter-Container und die Skripte in der richtigen Reihenfolge", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  for (const id of ["work-shell", "work-side", "work-side-backdrop", "work-side-open", "view-head", "view-tabs", "page-body", "settings-nav", "view", "timer-bar", 'id="main"']) assert.ok(html.includes(id.includes("=") ? id : `id="${id}"`), id);
+  assert.match(html, /<a class="skip-link" href="#main">/);
+  const at = (s) => html.indexOf(s);
+  assert.ok(at("/shared/work-shell.js") > 0 && at("/shared/work-shell.js") < at("/app.js"), "Motor vor app.js");
+  assert.ok(at("/work-shell-map.js") > 0 && at("/work-shell-map.js") < at("/app.js"), "Map vor app.js");
+  assert.ok(at("/work-shell-ui.js") > at("/app.js"), "Konfiguration nach app.js");
+  assert.ok(at("/shared/dialog.js") < at("/shared/app-shell.js") && at("/shared/app-shell.js") < at("/shared/assistant-widget.js"), "Head-Reihenfolge der Shell bleibt");
+});

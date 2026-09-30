@@ -3853,20 +3853,27 @@ main.page-work {
 :root[data-theme="dark"] .work-nav-link[aria-current] { box-shadow: inset 2px 0 0 var(--accent); }
 .work-nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .work-nav-meta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--fs-2xs); font-weight: var(--fw-normal); }
-/* Zahl offener Alarme: eine Zahl, kein Symbol — das Wort „Alarme" steht daneben. */
+/* Zahl am Eintrag: neutral (grau), die Bezeichnung steht daneben. `.is-danger` nur für das, was Aufmerksamkeit
+   braucht (offene Alarme, gerissene SLA) — dort steht zusätzlich ein Zeichen (✕) in der Zahl, nie nur die Farbe.
+   Der Motor (shared/work-shell.js) zeigt 0 nur, wenn die App es verlangt (showZero). */
 .work-nav-count {
   margin-left: auto;
   min-width: 20px;
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  color: var(--muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
   line-height: 18px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+.work-nav-count.is-danger {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.work-nav-count > [aria-hidden="true"] { margin-right: 2px; }
 .work-nav-group { margin-top: var(--space-3); }
 /* Die Pflege (Datenpflege) steht ganz unten, über dem Einklapp-Knopf. */
 .work-nav.is-bottom { margin-top: auto; padding-top: var(--space-3); }

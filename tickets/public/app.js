@@ -555,32 +555,35 @@ function flash(message, kind = "ok") {
 }
 
 // --- Routing (Hash) -----------------------------------------------------------------------------
-// Standardaufbau (Spec 2026-09-22-uebersicht-design.md, Abschnitt 1+2.5): drei Reiter für das
-// Tägliche (Übersicht · Tickets · Board). Alles andere ist eine eigene Seite, erreichbar über das
-// Mehr-Menü im Kopf, mit Brotkrume „Service Desk / ‹Seite›" und ohne aktiven Reiter. Die alten
-// Adressen bleiben gültig: #/contracts, #/customers, #/report, #/stats, #/admin, und #/verwaltung
-// (früherer Sammelreiter) führt zum Leistungsnachweis.
+// Standardaufbau (Tickets-Leiste 2026-09-30): die Seitenleiste links (public/work-shell-ui.js) sagt „wo“
+// (Umfang: Mir zugewiesen · Meine Gruppen · Alle Tickets · Nicht zugewiesen · SLA gerissen, dazu Projekte,
+// Angebote, Serviceverträge, Auswertung, Einstellungen), die Reiter unter dem Kopf sagen „wie“ (Liste · Board ·
+// Planung, und in der Auswertung Abrechnung · Leistungsnachweis · Berichte · Monatsberichte). Alle Seiten der
+// früheren Mehr-Menüs haben ihre Adresse behalten: #/contracts, #/customers, #/report, #/stats, #/admin, und
+// #/verwaltung (früherer Sammelreiter) führt zum Leistungsnachweis.
 const DAILY_TABS = ["tickets", "board", "planung"];
-// Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
-// Gruppen (Task 11, Mehr-Menü neu gegliedert): Arbeit · Stammdaten · Auswertung · Einstellungen.
+// Seiten außer Liste/Board/Planung: Titel, Gruppe (Einstellungen: Allgemein · Abläufe · Stammdaten; dazu Service
+// Desk und Auswertung) und das Recht, das sie öffnet (ohne Angabe: alle). Die Zuordnung zu Leiste, Reitern und
+// Einstellungs-Unternavigation steht in work-shell-map.js (test/work-shell-map.test.js prüft, dass hier keine
+// Seite fehlt).
 const PAGES = {
-  projekte: { title: "Projekte", group: "Arbeit", perm: "projekte.sehen" },
-  wartungsplaene: { title: "Wartungspläne", group: "Arbeit", perm: "wartungsplaene.verwalten" },
-  automationen: { title: "Automationen", group: "Arbeit", perm: "automatisierungen.verwalten" },
-  angebote: { title: "Angebote", group: "Arbeit", perm: "angebote.sehen" },
-  email: { title: "E-Mail-Eingang", group: "Arbeit", perm: "einstellungen.verwalten" },
+  projekte: { title: "Projekte", group: "Service Desk", perm: "projekte.sehen" },
+  wartungsplaene: { title: "Wartungspläne", group: "Abläufe", perm: "wartungsplaene.verwalten" },
+  automationen: { title: "Automationen", group: "Abläufe", perm: "automatisierungen.verwalten" },
+  angebote: { title: "Angebote", group: "Service Desk", perm: "angebote.sehen" },
+  email: { title: "E-Mail-Eingang", group: "Allgemein", perm: "einstellungen.verwalten" },
   kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
   textvorlagen: { title: "Textvorlagen", group: "Stammdaten" },
-  contracts: { title: "Serviceverträge", group: "Stammdaten" },
+  contracts: { title: "Serviceverträge", group: "Service Desk" },
   customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
   abrechnung: { title: "Abrechnung", group: "Auswertung", perm: "abrechnung.laeufe" },
   report: { title: "Leistungsnachweis", group: "Auswertung", perm: "abrechnung.sehen" },
   stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
   monatsbericht: { title: "Monatsberichte", group: "Auswertung", perm: "abrechnung.sehen" },
-  telefonie: { title: "Telefonie (3CX)", group: "Einstellungen", perm: "einstellungen.verwalten" },
-  api: { title: "API & Webhooks", group: "Einstellungen", perm: "einstellungen.verwalten" },
-  admin: { title: "Einstellungen", group: "Einstellungen", perm: "einstellungen.verwalten" },
+  telefonie: { title: "Telefonie (3CX)", group: "Allgemein", perm: "einstellungen.verwalten" },
+  api: { title: "API & Webhooks", group: "Allgemein", perm: "einstellungen.verwalten" },
+  admin: { title: "Einstellungen", group: "Allgemein", perm: "einstellungen.verwalten" },
 };
 const PAGE_ALIASES = { verwaltung: "report" };
 const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new", "zeit"];
@@ -655,8 +658,25 @@ async function resolveCustomerParam(raw) {
 }
 
 // --- Kopf der Ansicht ------------------------------------------------------------------------------
-// Links Brotkrume + H1 (+ optionale Etiketten), rechts höchstens zwei Knöpfe und genau ein
-// Mehr-Menü (shared/more-menu.js). Jede Ansicht ruft setHeader() genau einmal.
+// Kompakte Kopfform .view-header.page-head (shared/tokens.css 11.2): Pfad, Titelzeile (Symbol, Name, Stern,
+// Schnellsymbole, rechts die Aktionen), darunter Einleitung und Statuszeile, dann die Reiter (#view-tabs).
+// Jede Ansicht ruft setHeader() genau einmal. Vertrag Paket R → Paket W (Tickets-Leiste 2026-09-30):
+//   setHeader({
+//     crumbs: [{ label, href }],   Pfad; der letzte Eintrag ohne href ist die aktuelle Seite (ersetzt crumb)
+//     title | titleHtml,           H1
+//     icon: "<svg …>",             Symbol vor dem Titel (.page-icon)
+//     stripe: "st-ok|st-warn|st-crit|st-off|st-none",   Zustandsstreifen links vom Titel
+//     fav: "ticket:35",            Stern (button.fav-star; Zustand und Klick verdrahtet shared/work-shell.js)
+//     quick: [{ id, label, icon, attrs }],   Symbolknöpfe neben dem Titel (aria-label = label)
+//     intro (Text, wird escaped) | introHtml (fertiges HTML),   Einleitung unter dem Titel
+//     status: ["<span …>…</span>"],  Statuszeile: je Eintrag ein fertiges, escaptes HTML-Stück
+//     primary, secondary, actions: [{ id, label, icon, attrs }],   Knöpfe rechts (actions, secondary, primary)
+//     menuHtml, menuLabel = "Aktionen",   ein Menü rechts — KEIN Modul-Menü mehr als Vorgabe
+//     tabs: [{ key, label, href, count, current }], tabsLabel,    Reiter unter dem Kopf (Links, aria-current)
+//     docTitle,                    Text für document.title, wenn er vom Titel abweicht
+//   })
+// Bestehende Aufrufe (crumb als HTML mit „ / “, title, titleHtml, after, primary, secondary, menuHtml) bleiben
+// gültig: crumb wird zu crumbs, after zur Einleitung.
 const MORE_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
 
@@ -674,77 +694,196 @@ function moreMenuHtml(itemsHtml, { id = "hdr-more", label = "Mehr" } = {}) {
   </div>`;
 }
 
-// Das Mehr-Menü des Moduls: Arbeit · Stammdaten · Auswertung · Einstellungen (Task 11, Navigation
-// Welle 3). Verwaltungsseiten, die nur Administratoren öffnen dürfen, erscheinen gar nicht erst für
-// andere. Der Wartungskalender ist keine eigene Seite mehr (→ Planung, Ebene „Wartungen einblenden").
-function moduleMenuItemsHtml() {
-  const link = (hash, label, hint) => `<a class="menu-item" role="menuitem" href="${hash}"${activeTab === hash.slice(2).split("?")[0] ? ' aria-current="page"' : ""}>${escapeHtml(label)}${hint ? `<span class="menu-hint">${escapeHtml(hint)}</span>` : ""}</a>`;
-  const allowed = (key) => !PAGES[key].perm || can(PAGES[key].perm);
-  const trashUrl = moduleUrl("customers", "/#/papierkorb");
-  const groups = [
-    ["Arbeit", [
-      allowed("projekte") ? link("#/projekte", "Projekte", "Budget, Aufgaben, Fortschritt") : "",
-      allowed("wartungsplaene") ? link("#/wartungsplaene", "Wartungspläne") : "",
-      allowed("automationen") ? link("#/automationen", "Automationen") : "",
-      allowed("angebote") ? link("#/angebote", "Angebote", "Angebot, Annahme, Beschaffung") : "",
-      allowed("email") ? link("#/email", "E-Mail-Eingang") : "",
-    ]],
-    ["Stammdaten", [
-      allowed("kategorien") ? link("#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen") : "",
-      link("#/zeitarten", "Zeitarten"),
-      link("#/textvorlagen", "Textvorlagen"),
-      link("#/contracts", "Serviceverträge"),
-      link("#/customers", "Kunden-Meldeformulare"),
-    ]],
-    ["Auswertung", [
-      allowed("abrechnung") ? link("#/abrechnung", "Abrechnung", "Monatsabschluss, Läufe") : "",
-      allowed("report") ? link("#/report", "Leistungsnachweis") : "",
-      allowed("report") && can("abrechnung.export") && can("preise.sehen") ? link("#/report?export=invoice", "Rechnungs-Export (CSV)") : "",
-      allowed("stats") ? link("#/stats", "Berichte") : "",
-      allowed("monatsbericht") ? link("#/monatsbericht", "Monatsberichte", "SLA, Kennzahlen, PDF") : "",
-    ]],
-    ["Einstellungen", [
-      allowed("admin") ? link("#/admin", "Einstellungen") : "",
-      allowed("telefonie") ? link("#/telefonie", "Telefonie (3CX)", "Anrufer erkennen, Anrufe protokollieren") : "",
-      allowed("api") ? link("#/api", "API & Webhooks", "Schnittstelle für n8n und eigene Skripte") : "",
-      trashUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(trashUrl)}">Papierkorb<span class="menu-hint">im Kundenstamm</span></a>` : "",
-    ]],
-  ];
-  return groups
-    .map(([label, items]) => items.filter(Boolean))
-    .map((items, i) => (items.length ? `${i ? '<div class="menu-sep" role="separator"></div>' : ""}<div class="menu-label">${groups[i][0]}</div>${items.join("")}` : ""))
-    .join("");
+// Alte Form: crumb = `<a href="#/tickets">Service Desk</a> / Arbeit` → crumbs (Label bleibt fertiges HTML).
+function legacyCrumbs(html) {
+  return String(html).split(" / ").map((seg) => {
+    const m = /^<a href="([^"]*)">([\s\S]*)<\/a>$/.exec(seg.trim());
+    return m ? { labelHtml: m[2], href: m[1].replace(/&amp;/g, "&") } : { labelHtml: seg.trim() };
+  });
+}
+function crumbsHtml(crumbs) {
+  const last = crumbs.length - 1;
+  return `<nav class="page-crumbs" aria-label="Pfad">${crumbs.map((c, i) => {
+    const label = c.labelHtml != null ? c.labelHtml : escapeHtml(c.label);
+    if (c.href) return `<a href="${escapeHtml(c.href)}">${label}</a>`;
+    return i === last ? `<span aria-current="page">${label}</span>` : `<span>${label}</span>`;
+  }).join('<span aria-hidden="true">›</span>')}</nav>`;
+}
+function quickButtonsHtml(list) {
+  return `<span class="page-quick no-print">${list.map((b) => `<button type="button" class="btn-icon" id="${b.id}" aria-label="${escapeHtml(b.label)}" title="${escapeHtml(b.label)}"${b.attrs ? ` ${b.attrs}` : ""}>${b.icon || ""}</button>`).join("")}</span>`;
+}
+function headTabsHtml(tabs) {
+  return tabs.map((t) => `<a class="tab-btn${t.current ? " active" : ""}" href="${escapeHtml(t.href)}"${t.current ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}${t.count != null && t.count !== "" ? ` <span class="tab-count">${escapeHtml(String(t.count))}</span>` : ""}</a>`).join("");
+}
+// Die Reiter stehen direkt nach dem Kopf (Geschwister, damit .page-head + .tabs greift); ohne Reiter ist der
+// Container verborgen.
+function setHeadTabs(tabs, label) {
+  const el = document.getElementById("view-tabs");
+  if (!el) return;
+  const list = Array.isArray(tabs) ? tabs : [];
+  el.hidden = !list.length;
+  el.setAttribute("aria-label", label || "Bereiche");
+  el.innerHTML = headTabsHtml(list);
 }
 
-function setHeader({ crumb = null, title, titleHtml = null, after = "", primary = null, secondary = null, menuHtml = moduleMenuItemsHtml() } = {}) {
+// Zahl der Kopfzeile „Heute geplant · Heute erfasst" (Module-Kopf): ist die Kopfzeile aktuell ein Modul-Kopf,
+// zieht sie mit, sobald die Zahlen der Seitenleiste da sind oder sich ändern (Ereignis tickets:counts).
+let moduleHeaderLive = false;
+
+function setHeader(o = {}) {
   const head = document.getElementById("view-head");
   if (!head) return;
+  const {
+    crumb = null, crumbs = null, title = "", titleHtml = null, icon = "", stripe = "", fav = "", quick = null,
+    intro = "", introHtml = "", after = "", status = null, primary = null, secondary = null, actions = null,
+    menuHtml = null, menuLabel = "Aktionen", tabs = null, tabsLabel = "Bereiche", docTitle = "",
+  } = o;
+  moduleHeaderLive = false;
+  const trail = Array.isArray(crumbs) && crumbs.length ? crumbs : crumb ? legacyCrumbs(crumb) : [];
+  const introParts = [intro ? escapeHtml(intro) : "", introHtml, after].filter(Boolean).join(" ");
+  const stripeClass = /^st-(ok|warn|crit|off|none)$/.test(stripe) ? ` has-stripe ${stripe}` : "";
+  const buttons = [
+    ...(Array.isArray(actions) ? actions.map((a) => headerButtonHtml(a, "btn-secondary")) : []),
+    headerButtonHtml(secondary, "btn-secondary"),
+    headerButtonHtml(primary, "btn-primary"),
+    menuHtml ? moreMenuHtml(menuHtml, { label: menuLabel }) : "",
+  ].filter(Boolean).join("");
   head.innerHTML = `
-    <div class="view-title">
-      ${crumb ? `<p class="crumb">${crumb}</p>` : ""}
-      <h1>${titleHtml || escapeHtml(title)}</h1>
-      ${after ? `<div class="view-title-after">${after}</div>` : ""}
-    </div>
-    <div class="view-actions no-print">
-      ${headerButtonHtml(secondary, "btn-secondary")}
-      ${headerButtonHtml(primary, "btn-primary")}
-      ${menuHtml ? moreMenuHtml(menuHtml) : ""}
+    ${trail.length ? crumbsHtml(trail) : ""}
+    <div class="page-title-row">
+      <div class="page-title${stripeClass}">
+        ${icon ? `<span class="page-icon">${icon}</span>` : ""}
+        <div>
+          <div class="page-title-line">
+            <h1>${titleHtml || escapeHtml(title)}</h1>${fav ? `<button type="button" class="fav-star" data-fav="${escapeHtml(fav)}" aria-pressed="false" title="Zu Favoriten" aria-label="Favorit"></button>` : ""}${Array.isArray(quick) && quick.length ? quickButtonsHtml(quick) : ""}
+          </div>
+          ${introParts ? `<p class="page-intro">${introParts}</p>` : ""}
+          ${Array.isArray(status) ? `<p class="page-status" id="hdr-status"${status.length ? "" : " hidden"}>${status.map((s) => `<span>${s}</span>`).join("")}</p>` : ""}
+        </div>
+      </div>
+      ${buttons ? `<div class="page-actions no-print">${buttons}</div>` : ""}
     </div>`;
+  setHeadTabs(tabs, tabsLabel);
   // Marke am Ende, wie know/handbuch.js es vormacht -- nicht hart codiert (window.stack.name).
   const brand = (window.stack && window.stack.name) || "";
-  document.title = [title && title !== APP_TITLE ? title : null, APP_TITLE, brand].filter(Boolean).join(" · ");
+  const docName = docTitle || title;
+  document.title = [docName && docName !== APP_TITLE ? docName : null, APP_TITLE, brand].filter(Boolean).join(" · ");
 }
 
-// Kopf der Arbeitsansichten (Übersicht, Tickets, Board): Modulname, „Ticket anlegen", Mehr-Menü.
+// Darf die Person die Seite öffnen? (PAGES[key].perm; nur zum Ausblenden — entscheiden tut der Server.)
+function pageAllowed(key) {
+  return !!PAGES[key] && (!PAGES[key].perm || can(PAGES[key].perm));
+}
+const SERVICE_DESK_CRUMB = { label: "Service Desk", href: "#/tickets" };
+
+// Name des Umfangs (Titel der Liste, Pfad der Akte). Die Ansichten-Namen liefert saved-views.js.
+function viewLabelOf(viewKey) {
+  try {
+    const list = typeof sidebarViewItems === "function" ? sidebarViewItems() : [];
+    const hit = list.find((v) => new URLSearchParams(String(v.href || "").split("?")[1] || "").get("view") === viewKey);
+    if (hit) return hit.label;
+    const all = [...(typeof ownViews === "function" ? ownViews() : []), ...(typeof builtinViews === "function" ? builtinViews() : [])];
+    const v = all.find((x) => x.key === viewKey);
+    return v ? v.name : "";
+  } catch { return ""; }
+}
+function scopeInfoOf(query) {
+  return window.ticketsWorkShell.scopeInfo(query, {
+    today: todayIso(),
+    viewLabel: viewLabelOf,
+    nameOf: (username) => { const u = usersCache.find((x) => x.username === username); return u ? (u.name || u.username) : ""; },
+  });
+}
+// Der Umfang der zuletzt geöffneten Liste als Pfadglied: { label, href } — die Akte setzt damit ihren Pfad
+// „Service Desk › ‹Umfang› › T-…“; ohne vorherige Liste „Alle Tickets“.
+function listScopeCrumb() {
+  if (!lastListHash) return { label: "Alle Tickets", href: "#/tickets?umfang=alle" };
+  const info = scopeInfoOf(lastListHash.split("?")[1] || "");
+  return { label: info.label, href: lastListHash };
+}
+
+// Kennzahlen der Statuszeile: dieselben Ziele wie die früheren Kacheln (Heute geplant → Planung, Heute erfasst →
+// die Liste mit den Tickets, auf die ich heute Zeit gebucht habe). Quelle: die Zahlen der Seitenleiste
+// (work-shell-ui.js, window.ticketsCounts) — eine Anfrage für beide.
+function moduleStatusParts() {
+  const c = window.ticketsCounts && window.ticketsCounts.get();
+  if (!c || !Number.isFinite(Number(c.todayPlannedCount))) return [];
+  return [
+    `<a href="#/planung">Heute geplant <b>${Number(c.todayPlannedCount)}</b></a>`,
+    `<a href="#/tickets?umfang=alle&timeDay=${encodeURIComponent(c.today || todayIso())}&timeAuthor=me">Heute erfasst <b>${fmtHm(c.todayMinutes)} h</b></a>`,
+  ];
+}
+function refreshModuleStatus() {
+  if (!moduleHeaderLive) return;
+  const el = document.getElementById("hdr-status");
+  if (!el) return;
+  const parts = moduleStatusParts();
+  el.innerHTML = parts.map((s) => `<span>${s}</span>`).join("");
+  el.hidden = !parts.length;
+}
+document.addEventListener("tickets:counts", refreshModuleStatus);
+
+// Kopf der Arbeitsansichten (Liste, Board, Planung): Titel = Umfang bzw. Ansicht, Pfad „Service Desk › Liste“,
+// Statuszeile Heute geplant/erfasst, „Ticket anlegen“, Reiter Liste · Board · Planung (mit Query-Teil).
+const TAB_WORD = { tickets: "Liste", board: "Board", planung: "Planung" };
 function setModuleHeader() {
-  setHeader({ title: "Service Desk", primary: can("tickets.anlegen") ? { id: "hdr-new-ticket", label: "Ticket anlegen", icon: PLUS_ICON } : null });
+  const tab = DAILY_TABS.includes(activeTab) ? activeTab : "tickets";
+  const info = scopeInfoOf(currentQuery);
+  setHeader({
+    crumbs: [SERVICE_DESK_CRUMB, { label: TAB_WORD[tab] }],
+    title: info.label,
+    status: moduleStatusParts(),
+    primary: can("tickets.anlegen") ? { id: "hdr-new-ticket", label: "Ticket anlegen", icon: PLUS_ICON } : null,
+    tabs: window.ticketsWorkShell.listTabs(tab, currentQuery),
+    tabsLabel: "Ansicht",
+  });
+  moduleHeaderLive = true;
   document.getElementById("hdr-new-ticket")?.addEventListener("click", () => openTicketDialog());
 }
 
-// Kopf einer Seite aus dem Mehr-Menü: Brotkrume zurück zum Modul, H1 = Seitenname.
-function setPageHeader(key, { primary = null } = {}) {
+// Reiter der Auswertung (Abrechnung · Leistungsnachweis · Berichte · Monatsberichte, je nach Recht); billing.js
+// übernimmt sie in seinen Kopf.
+function evalHeaderTabs(activeKey) {
+  return window.ticketsWorkShell.evalTabs(activeKey, PAGES, pageAllowed);
+}
+// Einstellungen: .side-nav links neben dem Inhalt (vorhandenes Bauteil, design.html „Seitenleiste“) mit den
+// erlaubten Seiten; ohne activeKey wird sie weggenommen (alle anderen Seiten).
+function setSettingsNav(activeKey) {
+  const body = document.getElementById("page-body");
+  const nav = document.getElementById("settings-nav");
+  if (!body || !nav) return;
+  body.classList.toggle("side-nav-layout", !!activeKey);
+  view.classList.toggle("side-nav-main", !!activeKey);
+  nav.hidden = !activeKey;
+  if (!activeKey) { nav.innerHTML = ""; return; }
+  const groups = window.ticketsWorkShell.settingsNav(activeKey, PAGES, pageAllowed, moduleUrl("customers", "/#/papierkorb"));
+  const link = (it) => `<a class="side-nav-link" href="${escapeHtml(it.href)}"${it.current ? ' aria-current="page"' : ""}>${escapeHtml(it.label)}${it.external ? '<span aria-hidden="true">↗</span><span class="sr-only"> (öffnet den Kundenstamm)</span>' : ""}</a>`;
+  nav.innerHTML = groups.map((g) => `<div class="side-nav-group">${g.title ? `<p class="side-nav-title">${escapeHtml(g.title)}</p>` : ""}${g.items.map(link).join("")}</div>`).join("");
+}
+// Erste erlaubte Einstellungsseite (Ziel des Pfadglieds „Einstellungen“).
+function settingsHomeHref() {
+  const key = window.ticketsWorkShell.SETTINGS_KEYS.find(pageAllowed);
+  return key ? `#/${key}` : "#/tickets";
+}
+
+// Kopf einer Seite außer Liste/Board/Planung. Auswertung: ein Kopf „Auswertung“ mit den Reitern; Einstellungen:
+// Pfad „Service Desk › Einstellungen › Seite“ (und die .side-nav links); sonst „Service Desk › Seite“.
+function setPageHeader(key, { primary = null, secondary = null } = {}) {
   const page = PAGES[key];
-  setHeader({ crumb: `<a href="#/tickets">Service Desk</a> / ${escapeHtml(page.group)}`, title: page.title, primary });
+  const M = window.ticketsWorkShell;
+  if (M.isEvalPage(key)) {
+    setHeader({ crumbs: [SERVICE_DESK_CRUMB, { label: "Auswertung" }], title: "Auswertung", docTitle: page.title, primary, secondary, tabs: evalHeaderTabs(key), tabsLabel: "Auswertung" });
+    setSettingsNav(null);
+  } else if (M.isSettingsPage(key)) {
+    setHeader({
+      crumbs: key === "admin" ? [SERVICE_DESK_CRUMB, { label: "Einstellungen" }] : [SERVICE_DESK_CRUMB, { label: "Einstellungen", href: settingsHomeHref() }, { label: page.title }],
+      title: page.title, primary, secondary,
+    });
+    setSettingsNav(key);
+  } else {
+    setHeader({ crumbs: [SERVICE_DESK_CRUMB, { label: page.title }], title: page.title, primary, secondary });
+    setSettingsNav(null);
+  }
 }
 
 // Wer einen Kunden öffnet (Ticketliste mit Kundenfilter, Ticketakte), meldet ihn an die Shell.
@@ -874,6 +1013,8 @@ async function render() {
   // Ein offener Dialog gehört zur vorigen Ansicht — beim Wechsel (auch per Zurück-Taste) schließen.
   closeAllDialogs();
   if (window.stackMoreMenu) window.stackMoreMenu.close();
+  // Die Einstellungs-Unternavigation gehört nur den Einstellungsseiten (setPageHeader setzt sie dort neu).
+  if (!(PAGES[tab] && window.ticketsWorkShell.isSettingsPage(tab))) setSettingsNav(null);
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Service-Desk-Ansicht …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
     if (tab === "new") { setModuleHeader(); await renderNewTicketRoute(query); }
@@ -924,7 +1065,10 @@ async function renderPage(tab, query) {
   } else if (tab === "angebote") {
     await renderQuotesPage(query); // quotes.js, setzt den Kopf selbst
   } else if (tab === "report") {
-    setPageHeader(tab);
+    // Rechnungs-Export: war ein Punkt im Mehr-Menü (#/report?export=invoice) — jetzt ein Knopf im Kopf des
+    // Leistungsnachweises, dieselbe Adresse.
+    setPageHeader(tab, can("abrechnung.export") && can("preise.sehen") ? { secondary: { id: "hdr-invoice-export", label: "Rechnungs-Export (CSV)", icon: DOWNLOAD_ICON } } : {});
+    document.getElementById("hdr-invoice-export")?.addEventListener("click", () => navigate("#/report?export=invoice"));
     await renderReport({ focusInvoice: params.get("export") === "invoice" });
   } else if (tab === "monatsbericht") {
     setPageHeader(tab);
@@ -6194,6 +6338,11 @@ window.opsAssistantAllowedActions = [
 // Der Assistent bekommt mit, welches Ticket gerade offen ist.
 window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId } : undefined);
 
+// Wird erfüllt, sobald /api/me und /api/meta geladen sind (Rechte): public/work-shell-ui.js baut die Seitenleiste
+// erst dann auf.
+let resolveAppReady = () => {};
+const appReady = new Promise((resolve) => { resolveAppReady = resolve; });
+
 (async function init() {
   window.addEventListener("hashchange", render);
   try {
@@ -6202,6 +6351,7 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     meta = { ...meta, ...mt };
     if (["stammdaten.verwalten", "wartungsplaene.verwalten", "automatisierungen.verwalten", "einstellungen.verwalten"].some(can)) document.getElementById("admin-link")?.classList.remove("hidden");
   } catch {}
+  resolveAppReady();
   // Die App-Shell meldet einen Kundenwechsel. Die Ticketliste zieht dann mit; steht schon derselbe
   // Kunde im Filter, passiert nichts (kein unnötiges Neuladen).
   document.addEventListener("stack:customer", async (ev) => {

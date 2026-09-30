@@ -1,0 +1,381 @@
+// work-shell.js — gemeinsamer Motor der Arbeitsfläche (Seitenleiste links, Schublade, Stern, Verlauf).
+// Herausgelöst aus doku/public/work-shell-ui.js (Ninja-Rahmen Welle 1, 2026-09-30), damit doku und tickets
+// dasselbe Verhalten haben und nur ihr Modell (Einträge, Gruppen, Verlaufsziel) und ihre Endpunkte liefern.
+//
+// Der Motor macht:
+//   1. Seitenleiste #work-side rendern: Haupteinträge mit Zahl, auf-/zuklappbare Gruppen (Ansichten, Favoriten,
+//      Zuletzt besucht …), Einträge unten. Fokus bleibt beim Neuaufbau erhalten (data-fid).
+//   2. Einklappen (Symbolleiste; bis 1319 px ohne eigene Wahl eingeklappt) und Speichern je Benutzer auf dem Server
+//      (Einstellung work-side-collapsed) mit localStorage-Cache gegen das Aufblitzen.
+//   3. Schublade unter 900 px: Knopf #work-side-open, Escape, Klick daneben und Navigation schließen sie, Fokusfalle,
+//      der Hauptbereich ist dabei inert.
+//   4. Stern: button.fav-star[data-fav] überall in der App — Zustand, Titel, Symbol, Umschalten und die Leiste.
+//   5. Verlauf: beim Öffnen eines Ziels (historyTarget) wird der Besuch entprellt an den Server gemeldet.
+//   6. --work-top (Abstand des ersten .work-body.is-fit zum Fensteroberrand; tokens.css rechnet damit die feste Höhe)
+//      und .health-bar > [data-w] (Anteil aus data-w, kein style="" im Markup).
+//   7. Zahlen an den Einträgen (counts): der Motor fragt nur, wenn die App es will, höchstens einmal je everyMs, und
+//      beim Wechsel eines Schlüssels (z. B. Kundenfilter) sofort.
+// Fehlt die Serverseite (alter Stand), bleibt alles still: keine Favoriten, keine Meldung.
+//
+// Benutzung (Skript nach dem app-eigenen Skript, das request/can/… liefert):
+//   const shell = window.stackWorkShell.init({
+//     main: document.getElementById("main"),                 // Hauptbereich: page-work/page-wide, inert in der Schublade
+//     mainClass: { work: "page-work", other: "page-wide" },  // Klassen je nach isWorkRoute()
+//     request: (method, path, body) => Promise<json>,        // JSON-Aufruf der App (Fehler = Ablehnung)
+//     ready: Promise,                                        // z. B. Rechte geladen; davor rendert die Leiste nicht
+//     model: (hash, state) => ({ main: [item], bottom: [item] }),   // item: siehe unten
+//     groups: [{ key, title, icon, empty, source: "favorites" | "recent" | "items", items?: (hash, state) => [item], show?: () => bool }],
+//     entry: (favOrRecentEntry) => ({ icon, title? }),       // Symbol (und Titel) eines Favoriten/Verlaufseintrags
+//     isWorkRoute: (hash) => bool, parseFav: (attr) => ({ kind, ref, key }) | null, historyTarget: (hash) => ({ kind, ref }) | null,
+//     counts: { load: () => Promise<any>, everyMs, key?: () => string, enabled?: () => bool },   // Ergebnis landet in state.counts
+//     cacheKey: "app.workSide", icons: { name: "<svg-Inhalt>" }, labels: { … }, endpoints: { favorites, recent, prefs },
+//   });  // → { render, refreshCounts, recheckCounts, refreshStars, state }
+// item (Haupteintrag/Gruppeneintrag): { key, label, href, icon, current: "page"|"true"|null, count, showZero, tone: "danger"|"",
+//   glyph, srPrefix, title, sub }. Zahl 0 zeigt der Motor nur mit showZero.
+(function (root) {
+  "use strict";
+
+  // --- Symbole (Inline-SVG im Strichstil des Stacks) -----------------------------------------
+  const ICONS = {
+    dash: '<rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/>',
+    devices: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+    building: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    tool: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
+    star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    left: '<path d="m15 18-6-6 6-6"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  };
+
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // Zahl für die Anzeige: 1–99 wörtlich, darüber „99+".
+  const countLabel = (n) => (n > 99 ? "99+" : String(n));
+  const pathOf = (hash) => String(hash || "").split("?")[0];
+
+  const DEFAULT_LABELS = {
+    title: "Navigation",
+    closeDrawer: "Navigation schließen",
+    openDrawer: "Navigation öffnen",
+    main: "Bereiche",
+    bottom: "Pflege",
+    collapse: "Seitenleiste einklappen",
+    expand: "Seitenleiste ausklappen",
+    favoriteOn: "Aus Favoriten entfernen",
+    favoriteOff: "Zu Favoriten",
+    favoriteError: "Favorit konnte nicht gespeichert werden.",
+  };
+
+  function init(cfg) {
+    cfg = cfg || {};
+    const doc = root.document;
+    const byId = (v) => (typeof v === "string" ? doc.getElementById(v) : v || null);
+    const shell = byId(cfg.shell || "work-shell");
+    const side = byId(cfg.side || "work-side");
+    const main = byId(cfg.main);
+    if (!shell || !side || !main || typeof cfg.request !== "function" || typeof cfg.model !== "function") return null;
+    const backdrop = byId(cfg.backdrop || "work-side-backdrop");
+    const opener = byId(cfg.opener || "work-side-open");
+    const request = cfg.request;
+    const icons = { ...ICONS, ...(cfg.icons || {}) };
+    const labels = { ...DEFAULT_LABELS, ...(cfg.labels || {}) };
+    const endpoints = { favorites: "/api/me/favorites", recent: "/api/me/recent", prefs: "/api/me/prefs/work-side-collapsed", ...(cfg.endpoints || {}) };
+    const mainClass = { work: "page-work", other: "page-wide", ...(cfg.mainClass || {}) };
+    const groups = Array.isArray(cfg.groups) && cfg.groups.length
+      ? cfg.groups
+      : [
+        { key: "fav", title: "Favoriten", icon: "star", source: "favorites", empty: "Kein Favorit." },
+        { key: "rec", title: "Zuletzt besucht", icon: "clock", source: "recent", empty: "Noch nichts besucht." },
+      ];
+    const drawerQuery = root.matchMedia("(max-width: 899px)");
+    // Bis 1319 px lässt die 220 px breite Leiste breiten Tabellen zu wenig Platz: ohne eigene Wahl der Person ist
+    // sie dort eingeklappt (Symbole). Wer selbst umschaltet, behält seine Wahl.
+    const narrowQuery = root.matchMedia("(max-width: 1319px)");
+    const svg = (name, cls) => `<svg${cls ? ` class="${cls}"` : ""} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || ""}</svg>`;
+    const favKey = cfg.favKey || ((item) => `${item.kind}:${item.ref}`);
+
+    // --- Zustand -----------------------------------------------------------------------------
+    // collapsed: null = keine eigene Wahl (bei schmalem Fenster eingeklappt), sonst die Wahl der Person.
+    const state = { collapsed: null, groups: {}, favorites: [], recent: [], counts: null, drawer: false };
+    for (const g of groups) state.groups[g.key] = true;
+    const isCollapsed = () => (state.collapsed === null ? narrowQuery.matches : state.collapsed);
+    const cacheKey = cfg.cacheKey || "workSide";
+    try {
+      const c = JSON.parse(root.localStorage.getItem(cacheKey) || "null");
+      if (c && typeof c === "object") {
+        if (typeof c.collapsed === "boolean") state.collapsed = c.collapsed;
+        if (c.groups && typeof c.groups === "object") for (const g of groups) state.groups[g.key] = c.groups[g.key] !== false;
+      }
+    } catch { /* nur Komfort */ }
+
+    function applyPrefValue(v) {
+      if (typeof v === "boolean") v = { collapsed: v };
+      if (!v || typeof v !== "object") return;
+      if (typeof v.collapsed === "boolean") state.collapsed = v.collapsed;
+      if (v.groups && typeof v.groups === "object") for (const g of groups) if (typeof v.groups[g.key] === "boolean") state.groups[g.key] = v.groups[g.key];
+    }
+    let saveTimer = 0;
+    function persistPrefs() {
+      const value = { groups: {} };
+      for (const g of groups) value.groups[g.key] = state.groups[g.key];
+      if (state.collapsed !== null) value.collapsed = state.collapsed;
+      try { root.localStorage.setItem(cacheKey, JSON.stringify(value)); } catch { /* nur Komfort */ }
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => { request("PUT", endpoints.prefs, { value }).catch(() => {}); }, 400);
+    }
+
+    // --- Seitenleiste ------------------------------------------------------------------------
+    function countHtml(it) {
+      const n = Number(it.count);
+      if (!Number.isFinite(n) || (n <= 0 && !it.showZero)) return "";
+      return `<span class="work-nav-count${it.tone ? ` is-${esc(it.tone)}` : ""}">${it.glyph ? `<span aria-hidden="true">${esc(it.glyph)} </span>` : ""}<span class="sr-only">${esc(it.srPrefix || "Anzahl: ")}</span>${countLabel(n)}</span>`;
+    }
+    function navLinkHtml(it) {
+      const title = it.title || it.label;
+      return `<a class="work-nav-link" href="${esc(it.href)}" data-fid="n:${esc(it.key)}" title="${esc(title)}"${it.current ? ` aria-current="${it.current}"` : ""}>${svg(it.icon)}<span class="work-nav-label">${esc(it.label)}</span>${countHtml(it)}</a>`;
+    }
+    // Eintrag in einer Gruppe: Favorit, Verlauf oder ein Link des Modells (Ansichten …).
+    function itemHtml(item, group, hash) {
+      const view = item.kind != null && item.ref != null ? (cfg.entry ? cfg.entry(item) : {}) || {} : {};
+      const fid = item.kind != null && item.ref != null ? `i:${esc(item.kind)}:${esc(item.ref)}` : `${esc(group.key)}:${esc(item.key)}`;
+      const sub = item.sub || "";
+      const title = item.title || view.title || (sub ? `${item.label} · ${sub}` : item.label);
+      const current = item.current !== undefined ? item.current : (pathOf(item.href) === pathOf(hash) ? "page" : null);
+      return `<li><a class="work-nav-link" href="${esc(item.href)}" data-fid="${fid}" title="${esc(title)}"${current ? ` aria-current="${current}"` : ""}>${svg(item.icon || view.icon)}<span class="work-nav-label">${esc(item.label)}</span>${sub ? `<span class="work-nav-meta">${esc(sub)}</span>` : ""}${countHtml(item)}</a></li>`;
+    }
+    function groupHtml(group, items, hash) {
+      const key = group.key;
+      const open = state.groups[key];
+      return `<div class="work-nav-group"><button type="button" class="work-nav-group-head" data-fid="g:${esc(key)}" data-group="${esc(key)}" aria-expanded="${open}" aria-controls="work-list-${esc(key)}">${svg(group.icon)}<span class="work-nav-label">${esc(group.title)}</span>${svg("down", "work-nav-chevron")}</button>` +
+        `<ul class="work-nav-sublist" id="work-list-${esc(key)}"${open ? "" : " hidden"}>${items.length ? items.map((it) => itemHtml(it, group, hash)).join("") : `<li><p class="work-nav-empty">${esc(group.empty || "")}</p></li>`}</ul></div>`;
+    }
+    function groupItems(group, hash) {
+      if (group.source === "favorites") return state.favorites;
+      if (group.source === "recent") return state.recent;
+      return typeof group.items === "function" ? group.items(hash, state) || [] : [];
+    }
+    let lastHtml = "";
+    function render() {
+      const collapsed = isCollapsed();
+      shell.classList.toggle("is-collapsed", collapsed);
+      const hash = root.location.hash;
+      const model = cfg.model(hash, state) || { main: [], bottom: [] };
+      const toggleLabel = collapsed ? labels.expand : labels.collapse;
+      const groupsHtml = groups.filter((g) => typeof g.show !== "function" || g.show(state)).map((g) => groupHtml(g, groupItems(g, hash), hash)).join("\n      ");
+      const html = `<div class="work-side-head"><span class="work-side-title">${esc(labels.title)}</span><button type="button" class="icon-btn work-side-close" data-fid="c" data-side-close aria-label="${esc(labels.closeDrawer)}" title="${esc(labels.closeDrawer)}">${svg("close")}</button></div>
+    <div class="work-side-scroll">
+      <nav class="work-nav" aria-label="${esc(labels.main)}">${(model.main || []).map(navLinkHtml).join("")}</nav>
+      ${groupsHtml}
+      <nav class="work-nav is-bottom" aria-label="${esc(labels.bottom)}">${(model.bottom || []).map(navLinkHtml).join("")}</nav>
+    </div>
+    <div class="work-side-foot"><button type="button" class="icon-btn work-side-toggle" data-fid="t" data-side-toggle aria-label="${toggleLabel}" title="${toggleLabel}" aria-expanded="${!collapsed}">${svg("left")}</button></div>`;
+      if (html === lastHtml) return;
+      lastHtml = html;
+      const active = doc.activeElement;
+      const fid = active && side.contains(active) ? active.getAttribute("data-fid") : null;
+      side.innerHTML = html;
+      if (fid) { const again = side.querySelector(`[data-fid="${root.CSS.escape(fid)}"]`); if (again) again.focus({ preventScroll: true }); }
+    }
+
+    side.addEventListener("click", (ev) => {
+      const g = ev.target.closest("[data-group]");
+      if (g) { state.groups[g.dataset.group] = !state.groups[g.dataset.group]; persistPrefs(); render(); return; }
+      if (ev.target.closest("[data-side-close]")) { closeDrawer(true); return; }
+      if (ev.target.closest("[data-side-toggle]")) { state.collapsed = !isCollapsed(); persistPrefs(); render(); return; }
+      if (ev.target.closest("a.work-nav-link") && state.drawer) closeDrawer(false);
+    });
+
+    // --- Schublade (unter 900 px) ------------------------------------------------------------
+    function setDrawer(open, focus) {
+      state.drawer = open;
+      shell.classList.toggle("is-drawer-open", open);
+      if (backdrop) backdrop.hidden = !open;
+      if (opener) { opener.setAttribute("aria-expanded", String(open)); opener.setAttribute("aria-label", open ? labels.closeDrawer : labels.openDrawer); }
+      main.inert = open;
+      if (open) { const first = side.querySelector("a[href]"); if (first) first.focus({ preventScroll: true }); }
+      else if (focus && opener) opener.focus({ preventScroll: true });
+    }
+    function closeDrawer(focusOpener) { if (state.drawer) setDrawer(false, focusOpener); }
+    if (opener) opener.addEventListener("click", () => setDrawer(!state.drawer, true));
+    if (backdrop) backdrop.addEventListener("click", () => closeDrawer(true));
+    doc.addEventListener("keydown", (ev) => {
+      if (!state.drawer) return;
+      if (ev.key === "Escape") { ev.preventDefault(); closeDrawer(true); return; }
+      if (ev.key !== "Tab") return;
+      const items = [...side.querySelectorAll("a[href], button:not([disabled])")].filter((el) => el.offsetParent !== null || el === doc.activeElement);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (ev.shiftKey && (doc.activeElement === first || !side.contains(doc.activeElement))) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && (doc.activeElement === last || !side.contains(doc.activeElement))) { ev.preventDefault(); first.focus(); }
+    });
+    drawerQuery.addEventListener("change", () => { if (!drawerQuery.matches) closeDrawer(false); });
+    narrowQuery.addEventListener("change", () => { if (state.collapsed === null) render(); });
+
+    // --- Zahlen an den Einträgen ---------------------------------------------------------------
+    const counts = cfg.counts && typeof cfg.counts.load === "function" ? cfg.counts : null;
+    const countsEvery = (counts && counts.everyMs) || 60000;
+    let countsAt = 0, countsBusy = false, countsKey = null;
+    async function refreshCounts(force) {
+      if (!counts || countsBusy || (typeof counts.enabled === "function" && !counts.enabled())) return;
+      if (!force && Date.now() - countsAt < countsEvery) return;
+      countsBusy = true;
+      countsAt = Date.now();
+      if (typeof counts.key === "function") countsKey = counts.key();
+      try {
+        const result = await counts.load();
+        if (result !== undefined && JSON.stringify(result) !== JSON.stringify(state.counts)) { state.counts = result; render(); }
+      } catch { /* Zahl bleibt, wie sie war */ }
+      countsBusy = false;
+    }
+    // Schlüssel geändert (z. B. Kundenfilter): sofort neu laden; läuft gerade eine Abfrage, danach noch einmal.
+    function checkCountsKey() {
+      if (!counts || typeof counts.key !== "function" || countsKey === null || counts.key() === countsKey) return;
+      if (countsBusy) { setTimeout(checkCountsKey, 300); return; }
+      refreshCounts(true);
+    }
+    if (counts) setInterval(() => { if (!doc.hidden) refreshCounts(false); }, countsEvery);
+
+    // --- Favoriten und Verlauf ---------------------------------------------------------------
+    const favKeys = () => new Set(state.favorites.map(favKey));
+    function applyStar(btn, keys) {
+      const f = cfg.parseFav && cfg.parseFav(btn.dataset.fav);
+      if (!f) return;
+      const on = keys.has(f.key);
+      if (!btn.querySelector("svg")) btn.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 24 24" aria-hidden="true">${icons.star}</svg>`);
+      btn.setAttribute("aria-pressed", String(on));
+      btn.setAttribute("aria-label", "Favorit");
+      btn.title = on ? labels.favoriteOn : labels.favoriteOff;
+      btn.dataset.favReady = "1";
+    }
+    function refreshStars() {
+      const keys = favKeys();
+      doc.querySelectorAll("button.fav-star[data-fav]").forEach((b) => applyStar(b, keys));
+    }
+    doc.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest && ev.target.closest("button.fav-star[data-fav]");
+      if (!btn) return;
+      ev.preventDefault();
+      const f = cfg.parseFav && cfg.parseFav(btn.dataset.fav);
+      if (!f || btn.getAttribute("aria-busy") === "true") return;
+      btn.setAttribute("aria-busy", "true");
+      const on = btn.getAttribute("aria-pressed") === "true";
+      try {
+        const r = on
+          ? await request("DELETE", `${endpoints.favorites}/${f.kind}/${encodeURIComponent(f.ref)}`)
+          : await request("POST", endpoints.favorites, { kind: f.kind, ref: f.ref });
+        if (r && Array.isArray(r.items)) state.favorites = r.items;
+        refreshStars();
+        render();
+      } catch (err) {
+        if (root.stackDialog) root.stackDialog.error((err && err.message) || labels.favoriteError);
+      } finally {
+        btn.removeAttribute("aria-busy");
+      }
+    });
+
+    let recentTimer = 0, lastRecentKey = "", lastRecentAt = 0;
+    function scheduleRecent() {
+      clearTimeout(recentTimer);
+      const target = cfg.historyTarget && cfg.historyTarget(root.location.hash);
+      if (!target) return;
+      recentTimer = setTimeout(async () => {
+        const key = `${target.kind}:${target.ref}`;
+        if (key === lastRecentKey && Date.now() - lastRecentAt < 30000) return;
+        const now = cfg.historyTarget(root.location.hash);
+        if (!now || now.kind !== target.kind || now.ref !== target.ref) return;
+        try {
+          const r = await request("POST", endpoints.recent, target);
+          lastRecentKey = key;
+          lastRecentAt = Date.now();
+          if (r && Array.isArray(r.items)) { state.recent = r.items; render(); }
+        } catch { /* Verlauf ist Komfort */ }
+      }, 1000);
+    }
+
+    // --- Breite, Höhe, Anteile -----------------------------------------------------------------
+    let lastTop = null, measureQueued = false;
+    function measure() {
+      measureQueued = false;
+      const body = main.querySelector(".work-body.is-fit");
+      if (!body) return;
+      const top = Math.round(body.getBoundingClientRect().top + root.scrollY);
+      if (top !== lastTop) { lastTop = top; doc.documentElement.style.setProperty("--work-top", `${top}px`); }
+    }
+    function scheduleMeasure() {
+      if (measureQueued) return;
+      measureQueued = true;
+      root.requestAnimationFrame(measure);
+    }
+    function wireDom() {
+      doc.querySelectorAll(".health-bar > [data-w]:not([data-w-ready])").forEach((el) => {
+        const n = Number(el.dataset.w);
+        el.style.setProperty("--w", String(Number.isFinite(n) && n > 0 ? n : 0));
+        el.dataset.wReady = "1";
+      });
+      const keys = favKeys();
+      doc.querySelectorAll("button.fav-star[data-fav]:not([data-fav-ready])").forEach((b) => applyStar(b, keys));
+    }
+    function setWidth(hash) {
+      const work = !!(cfg.isWorkRoute && cfg.isWorkRoute(hash));
+      main.classList.toggle(mainClass.work, work);
+      main.classList.toggle(mainClass.other, !work);
+    }
+
+    let lastHash = null, booted = false;
+    function onRoute() {
+      const hash = root.location.hash;
+      if (!booted || hash === lastHash) return;
+      lastHash = hash;
+      setWidth(hash);
+      closeDrawer(false);
+      render();
+      scheduleRecent();
+      refreshCounts(false);
+      scheduleMeasure();
+      if (typeof cfg.onRoute === "function") cfg.onRoute(hash);
+    }
+    root.addEventListener("hashchange", onRoute);
+    root.addEventListener("resize", scheduleMeasure);
+    if (typeof root.ResizeObserver === "function") new root.ResizeObserver(scheduleMeasure).observe(main);
+    // Die Ansichten bauen ihr Markup an vielen Stellen nach: Sterne, Balken und die Höhe werden nach jeder
+    // Änderung nachgezogen (eine Adresse, die nur per replaceState wechselt, meldet kein hashchange — hier fällt
+    // sie auf).
+    let wireQueued = false;
+    new root.MutationObserver(() => {
+      if (wireQueued) return;
+      wireQueued = true;
+      root.requestAnimationFrame(() => { wireQueued = false; if (root.location.hash !== lastHash) onRoute(); wireDom(); scheduleMeasure(); checkCountsKey(); });
+    }).observe(doc.body, { childList: true, subtree: true });
+
+    // Erster Aufbau: Breite sofort (vor dem ersten Rendern der Ansicht), die Leiste nach ready (Rechte), dann
+    // Favoriten, Verlauf, Einstellung und Zahlen.
+    (function boot() {
+      setWidth(root.location.hash);
+      shell.classList.toggle("is-collapsed", isCollapsed());
+      Promise.resolve(typeof cfg.ready === "function" ? cfg.ready() : cfg.ready).catch(() => {}).then(async () => {
+        booted = true;
+        onRoute();
+        const [fav, rec, pref] = await Promise.all([
+          request("GET", endpoints.favorites).catch(() => null),
+          request("GET", endpoints.recent).catch(() => null),
+          request("GET", endpoints.prefs).catch(() => null),
+        ]);
+        if (fav && Array.isArray(fav.items)) state.favorites = fav.items;
+        if (rec && Array.isArray(rec.items)) state.recent = rec.items;
+        if (pref && pref.value != null) applyPrefValue(pref.value);
+        render();
+        refreshStars();
+        wireDom();
+      });
+    })();
+
+    return { render, refreshCounts, recheckCounts: checkCountsKey, refreshStars, state };
+  }
+
+  const api = { init, ICONS, countLabel };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.stackWorkShell = api;
+})(typeof window !== "undefined" ? window : globalThis);

@@ -22,6 +22,9 @@
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
   <header class="app-header">
+    <!-- Nur unter 900 px sichtbar (tokens.css .work-drawer-btn): öffnet die Seitenleiste als Schublade
+         (shared/work-shell.js, konfiguriert in work-shell-ui.js). -->
+    <button type="button" class="icon-btn work-drawer-btn" id="work-side-open" aria-label="Navigation öffnen" aria-expanded="false" aria-controls="work-side"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"></path></svg></button>
     <span class="brand"><a href="#" data-link="dashboard" data-brand="wordmark">emha</a><span class="sep">/</span><a href="/" data-brand="app">Service Desk</a></span>
     <!-- app-shell.js hängt hier die globale <nav class="shell-nav"> ein (Vertrag 2.5). -->
     <!-- „← Dashboard" ist hier entfallen: die Shell bringt „Übersicht" als ersten Bereich der
@@ -54,34 +57,43 @@
     </nav>
   </header>
 
-  <main class="page-full" id="main">
-    <!-- Standardaufbau (Spec 2026-09-22-uebersicht-design.md, Abschnitt 1): Kopf mit Brotkrume,
-         H1, Hauptaktion und genau einem „Mehr"-Menü — app.js füllt ihn je Ansicht. -->
-    <div class="view-header" id="view-head">
-      <div class="view-title"><h1>Service Desk</h1></div>
-    </div>
-    <!-- Nur die täglichen Ansichten (Tickets, Board, Planung — Start ist die Liste, Navigation Welle 3).
-         Der Umschalter zwischen ihnen ist das Segment "Liste · Board · Planung" in der Werkzeugleiste
-         jeder Ansicht (app.js, viewSegmentHtml) — kein eigener Kopf-Reiter mehr (Fix-Runde 1, I-2:
-         zwei gleichwertige Umschalter widersprachen sich, der Kopf-Reiter verwarf dabei die Adresse).
-         Serviceverträge, Leistungsnachweis, Berichte, Stammdaten und Einstellungen liegen im
-         Mehr-Menü (Arbeit/Stammdaten/Auswertung/Einstellungen); ihre alten Hash-Adressen
-         (#/contracts, #/report, #/stats, #/customers, #/admin, #/verwaltung) bleiben gültig. -->
-    <div id="view"></div>
-    <!-- Laufende Stoppuhr: sitzt am unteren Rand, bleibt beim Wechsel der Ansicht stehen und
-         meldet sich höflich alle 60 Sekunden bei Screenreadern (siehe app.js). -->
-    <div id="timer-bar" class="timer-bar hidden no-print" role="region" aria-label="Laufende Zeitmessung">
-      <span class="timer-dot" aria-hidden="true"></span>
-      <span class="timer-text">Zeitmessung läuft:</span>
-      <button type="button" class="btn btn-ghost btn-sm" id="timer-ticket"></button>
-      <!-- Zwei getrennte Elemente mit Absicht: die Ziffern laufen jede Sekunde, dürfen aber nicht
-           in der Live-Region stehen (sonst spricht ein Screenreader im Sekundentakt). Angesagt
-           wird nur die volle Minute aus dem unsichtbaren Feld daneben. -->
-      <span class="timer-clock" id="timer-clock" aria-hidden="true">00:00</span>
-      <output class="sr-only" id="timer-live" aria-live="polite"></output>
-      <button type="button" class="btn btn-primary btn-sm" id="timer-stop">Stoppen und erfassen</button>
-    </div>
-  </main>
+  <!-- Arbeitsfläche (Tickets-Leiste 2026-09-30): Seitenleiste links (shared/work-shell.js, konfiguriert in
+       work-shell-ui.js), rechts der Hauptbereich. main#main bleibt das Ziel des Skip-Links; der Motor setzt je
+       Adresse page-work (volle Breite: Liste, Akte, Board, Planung) oder page-full (heutige Breite). -->
+  <div class="work-shell" id="work-shell">
+    <aside class="work-side" id="work-side" aria-label="Navigation"></aside>
+    <div class="work-side-backdrop" id="work-side-backdrop" hidden></div>
+    <main class="page-full" id="main">
+      <!-- Kompakter Kopf (.view-header.page-head, tokens.css 11.2): Pfad, Titelzeile mit Aktionen, Einleitung,
+           Statuszeile — setHeader() in app.js füllt ihn je Ansicht. Direkt danach die Reiter (Liste · Board ·
+           Planung bzw. die der Auswertung), verborgen, wenn die Ansicht keine hat. -->
+      <div class="view-header page-head" id="view-head">
+        <div class="page-title-row"><div class="page-title"><div><div class="page-title-line"><h1>Service Desk</h1></div></div></div></div>
+      </div>
+      <nav class="tabs" id="view-tabs" aria-label="Bereiche" hidden></nav>
+      <!-- Nur Einstellungsseiten: links die .side-nav, rechts der Inhalt (setSettingsNav in app.js); sonst ist
+           #page-body ein einfacher Block um #view. Serviceverträge, Auswertung, Stammdaten und Einstellungen
+           haben ihre alten Hash-Adressen behalten (#/contracts, #/report, #/stats, #/customers, #/admin,
+           #/verwaltung). -->
+      <div id="page-body">
+        <nav class="side-nav" id="settings-nav" aria-label="Einstellungen" hidden></nav>
+        <div id="view"></div>
+      </div>
+      <!-- Laufende Stoppuhr: sitzt am unteren Rand, bleibt beim Wechsel der Ansicht stehen und
+           meldet sich höflich alle 60 Sekunden bei Screenreadern (siehe app.js). -->
+      <div id="timer-bar" class="timer-bar hidden no-print" role="region" aria-label="Laufende Zeitmessung">
+        <span class="timer-dot" aria-hidden="true"></span>
+        <span class="timer-text">Zeitmessung läuft:</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="timer-ticket"></button>
+        <!-- Zwei getrennte Elemente mit Absicht: die Ziffern laufen jede Sekunde, dürfen aber nicht
+             in der Live-Region stehen (sonst spricht ein Screenreader im Sekundentakt). Angesagt
+             wird nur die volle Minute aus dem unsichtbaren Feld daneben. -->
+        <span class="timer-clock" id="timer-clock" aria-hidden="true">00:00</span>
+        <output class="sr-only" id="timer-live" aria-live="polite"></output>
+        <button type="button" class="btn btn-primary btn-sm" id="timer-stop">Stoppen und erfassen</button>
+      </div>
+    </main>
+  </div>
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/more-menu.js"></script>
@@ -100,13 +112,19 @@
   <script src="/dispatch.js?v=20260930-tl1"></script>
   <script src="/travel.js?v=20260930-w5"></script>
   <script src="/materials.js?v=20260929-w2"></script>
-  <script src="/billing.js?v=20260930-w4a"></script>
-  <script src="/projects.js?v=20260930-w4b"></script>
-  <script src="/quotes.js?v=20260930-w4b"></script>
+  <script src="/billing.js?v=20260930-tl1"></script>
+  <script src="/projects.js?v=20260930-tl1"></script>
+  <script src="/quotes.js?v=20260930-tl1"></script>
   <script src="/unit-pricing.js?v=20260930-w3b"></script>
   <script src="/protocol.js?v=20260929-w2"></script>
   <!-- Klappkarten der Akte (shared/fold.js) — vor app.js, das window.stackFold beim Rendern ruft. -->
   <script src="/shared/fold.js"></script>
+  <!-- Gemeinsamer Motor der Arbeitsfläche (Seitenleiste, Schublade, Stern, Verlauf) — vor dem app-eigenen Skript;
+       konfiguriert wird er in work-shell-ui.js (nach app.js). -->
+  <script src="/shared/work-shell.js"></script>
+  <!-- Reine Logik der Arbeitsfläche (window.ticketsWorkShell): Umfang, aktiver Eintrag, Reiter, Unternavigation.
+       Vor app.js, das sie beim Rendern des Kopfes benutzt. Geprüft in test/work-shell-map.test.js. -->
+  <script src="/work-shell-map.js?v=20260930-tl1"></script>
   <script src="/saved-views.js?v=20260930-tl1"></script>
   <script src="/text-templates.js?v=20260930-w5"></script>
   <script src="/rmm-rules.js?v=20260930-w5"></script>
@@ -115,5 +133,7 @@
   <script src="/api-webhooks.js?v=20260930-w4b"></script>
   <script src="/ai-triage-ui.js?v=20260930-w0c"></script>
   <script src="/app.js?v=20260930-tl1"></script>
+  <!-- Seitenleiste, Favoriten, Verlauf, Zahlen (Tickets-Leiste 2026-09-30). Nach app.js (api, can, appReady, PAGES). -->
+  <script src="/work-shell-ui.js?v=20260930-tl1"></script>
 </body>
 </html>
