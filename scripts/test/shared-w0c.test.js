@@ -15,3 +15,7 @@ test("N1: stackDialog.prompt kennt required: false (leere Eingabe erlaubt)", () 
 test("N3: Raster-Formularzeilen erzwingen keine Mindestbreite über die Kartenbreite hinaus", () => {
   assert.match(read("shared", "tokens.css"), /\.field-row \{\s*display: grid;\s*grid-template-columns: repeat\(auto-fit, minmax\(min\(var\(--col-min, 220px\), 100%\), 1fr\)\);/);
 });
+
+test("F6 (w4d): Kombi-Auswahl zeigt jeden Vorschlag nur einmal", () => {
+  assert.match(read("shared", "combobox.js"), /jeder Vorschlag nur einmal/);
+});

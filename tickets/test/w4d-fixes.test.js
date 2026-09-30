@@ -42,8 +42,7 @@ test("F6: Kategorie-Vorschläge erscheinen je Name genau einmal", () => {
 test("F6: /api/meta liefert Kategorien ohne Doppelte", () => {
   const server = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
   assert.match(server, /seenCategory/);
-  const combo = fs.readFileSync(path.join(__dirname, "..", "..", "shared", "combobox.js"), "utf8");
-  assert.match(combo, /jeder Vorschlag nur einmal/);
+  // shared/combobox.js prüft scripts/test/shared-w0c.test.js (App-Tests sehen ../shared in der CI nicht).
 });
 
 test("F3: #/new ohne Recht tickets.anlegen öffnet keinen Anlegedialog", () => {
