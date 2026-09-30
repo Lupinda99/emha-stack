@@ -92,7 +92,19 @@ test("Seed enthält ein SLA-verletztes Ticket, alle drei Vertragsarten und ein a
 test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweiten Lauf nichts doppelt", () => {
   const db = getDb();
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM recurring_tickets").get().n, 2);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM automations").get().n, 3);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM automations").get().n, 5);
+  // Zwei Workflow-Demoregeln (Version 2, Bedingungsgruppen und mehrere Aktionen): AUS, auf Musterbau beschränkt.
+  const workflow = db.prepare("SELECT * FROM automations WHERE name LIKE 'Demo: %' AND \"trigger\" IN ('kunden_kommentar', 'anlage')").all();
+  assert.equal(workflow.length, 2);
+  for (const r of workflow) {
+    assert.equal(r.active, 0, "Demo-Regeln sind aus");
+    const c = JSON.parse(r.conditions_json);
+    assert.equal(c.v, 2);
+    assert.ok(c.groups.every((g) => g[0].type === "customer"), "jede Gruppe ist auf den Demo-Kunden beschränkt");
+    assert.ok(JSON.parse(r.actions_json).steps.length >= 3);
+  }
+  // Die älteren Demo-Regeln stehen in der Form 2 in der Datenbank.
+  assert.equal(JSON.parse(db.prepare("SELECT conditions_json FROM automations WHERE name = ?").get("Liegengebliebene Tickets melden").conditions_json).v, 2);
   // Die RMM-Regel ist nur zum Ausprobieren da: AUS, sonst legte sie in Produktion echte Tickets an.
   assert.equal(db.prepare("SELECT active FROM automations WHERE \"trigger\" = 'rmm_offline'").get().active, 0);
   const plan = db.prepare("SELECT * FROM recurring_tickets WHERE title = ?").get("Monatliche Serverprüfung");
@@ -106,6 +118,7 @@ test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweit
   assert.equal(again.recurringCreated, 0);
   assert.equal(again.recurringExisting, 2);
   assert.equal(again.automationsCreated, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM automations").get().n, 5, "zweiter Lauf legt keine Regel doppelt an");
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM recurring_tickets").get().n, 2);
 });
 

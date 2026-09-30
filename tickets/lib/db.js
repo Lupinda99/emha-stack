@@ -1122,6 +1122,50 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-30: Workflow-Automationen (lib/automations.js). Bedingungsgruppen (UND/ODER) und eine
+  // Schrittliste statt einer flachen Bedingungsebene. Bestehende Ticket-Regeln werden verlustfrei
+  // umgeschrieben: die alte Einzelbedingung wird EINE Gruppe, die alten Aktionsfelder werden Schritte
+  // in derselben Reihenfolge, in der sie bisher liefen (Zuständig, Priorität, Tags, Notiz). Das
+  // Gedächtnis „Regel lief schon auf diesem Ticket" (automation_runs) bleibt unberührt, damit keine
+  // Regel auf alten Tickets neu anläuft. RMM-Regeln bleiben, wie sie sind.
+  // automation_log: Protokoll je Ausführung (Regel, Ticket, Ergebnis) für die Regel-Ansicht.
+  // automation_delayed: verzögerte Schritte („nach x Minuten, wenn die Bedingung noch gilt").
+  {
+    version: 41,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS automation_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          automation_id INTEGER NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+          ticket_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE,
+          "trigger" TEXT NOT NULL,
+          outcome TEXT NOT NULL,
+          detail_json TEXT NOT NULL DEFAULT '[]',
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_automation_log_rule ON automation_log(automation_id, id);
+        CREATE INDEX IF NOT EXISTS idx_automation_log_ticket ON automation_log(ticket_id);
+        CREATE TABLE IF NOT EXISTS automation_delayed (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          automation_id INTEGER NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+          ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+          "trigger" TEXT NOT NULL,
+          next_step INTEGER NOT NULL,
+          due_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          comment_body TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_automation_delayed_due ON automation_delayed(due_at);
+      `);
+      const AU = require("./automations");
+      const rows = db.prepare('SELECT id, "trigger", conditions_json, actions_json FROM automations').all();
+      const update = db.prepare("UPDATE automations SET conditions_json = ?, actions_json = ? WHERE id = ?");
+      for (const row of rows) {
+        const moved = AU.migrateStored(row.trigger, row.conditions_json, row.actions_json);
+        if (moved) update.run(moved.conditionsJson, moved.actionsJson, row.id);
+      }
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

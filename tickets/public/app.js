@@ -191,7 +191,7 @@ const RENEWAL_CLASS = { abgelaufen: "status-fail", laeuft_ab: "status-warn", ok:
 const LINK_KIND_LABELS = { bezug: "Bezug", duplikat: "Duplikat", blockiert: "Blockiert", reklamation: "Reklamation" };
 const INTERVAL_LABELS = { woechentlich: "Wöchentlich", monatlich: "Monatlich", quartal: "Alle drei Monate", jaehrlich: "Jährlich" };
 const WEEKDAY_LABELS = { 1: "Montag", 2: "Dienstag", 3: "Mittwoch", 4: "Donnerstag", 5: "Freitag", 6: "Samstag", 7: "Sonntag" };
-const TRIGGER_LABELS = { anlage: "Beim Anlegen", inaktiv: "Bei Inaktivität", ...RMM_TRIGGER_LABELS };
+const TRIGGER_LABELS = { anlage: "Beim Anlegen", geaendert: "Bei Änderung", kunden_kommentar: "Kunde antwortet", zeit: "Zeitgesteuert", inaktiv: "Bei Inaktivität", ...RMM_TRIGGER_LABELS };
 
 function statusBadge(status) {
   return `<span class="badge ${STATUS_BADGE[status] || ""}">${STATUS_SIGN[status] || ""} ${STATUS_LABELS[status] || status}</span>`;
@@ -2433,7 +2433,11 @@ function eventTextFor(e) {
   if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
   if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
   if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en)${p.materials ? `, ${p.materials} Material(ien)` : ""}${p.appointments ? `, ${p.appointments} Termin(e)` : ""})` : `In T-${p.other} zusammengeführt`;
-  if (e.kind === "automation") return `Automatisierungsregel „${p.name}“ hat gegriffen`;
+  if (e.kind === "automation") {
+    const steps = Array.isArray(p.schritte) && p.schritte.length ? `: ${p.schritte.join("; ")}` : "";
+    const lead = ({ wartet: "wartet, danach laufen die weiteren Schritte", fortgesetzt: "hat nach der Wartezeit weitergemacht", abgebrochen: "wurde nach der Wartezeit abgebrochen", gebremst: "wurde gebremst (Rate-Bremse)", fehler: "hatte einen Fehler" })[p.ergebnis] || "hat gegriffen";
+    return `Automatisierungsregel „${p.name}“ ${lead}${steps}`;
+  }
   if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
   if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
   if (e.kind === "public_reply") return p.quelle === "portal" ? `Antwort über das Kundenportal${p.author ? ` (${p.author})` : ""}` : "Antwort des Melders über den Statuslink";
@@ -4872,14 +4876,15 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="aut">
       <div class="card-head"><h2>Automatisierungsregeln</h2><span class="muted">${rules.automations.length}</span></div>
-      <p class="muted">Eine Regel führt beim Anlegen eines Tickets oder bei längerer Inaktivität eine kleine Handlung aus — zuweisen, Priorität setzen, Tag vergeben, interne Notiz schreiben. Ohne Bedingung gilt sie für jedes Ticket. RMM-Regeln (Auslöser „RMM: …") prüfen einmal je Minute die Geräte aus der IT-Dokumentation und legen bei einem Treffer ein Ticket an.</p>
+      <p class="muted">Eine Regel prüft Bedingungen (Gruppen mit UND, untereinander ODER) und führt dann mehrere Aktionen der Reihe nach aus — Gruppe, Zuständig, Priorität, Kategorie, Tag setzen, Notiz schreiben, dem Melder mit einer Vorlage antworten, Beobachter ergänzen, Status setzen, benachrichtigen, zwischendurch warten. Auslöser: Anlegen, Änderung, Antwort des Kunden, Zeitsteuerung. Ohne Bedingung gilt sie für jedes Ticket. Aktionen einer Regel lösen keine weitere Regel aus; je Regel und Ticket bremst sie nach 3 Ausführungen pro Stunde. Im Dialog probierst du eine Regel gegen ein Ticket, ohne etwas zu ändern. RMM-Regeln (Auslöser „RMM: …") prüfen einmal je Minute die Geräte aus der IT-Dokumentation und legen bei einem Treffer ein Ticket an.</p>
       ${rmmStatusHtml(rmmStatus, hasRmmRules)}
       ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
-        <thead><tr><th scope="col">Name</th><th scope="col">Auslöser</th><th scope="col">Wirkung</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Auslöser</th><th scope="col">Wirkung</th><th scope="col">Zuletzt</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${rules.automations.map((a) => `<tr data-row-menu="">
           <td><button type="button" class="row-link aut-edit" data-id="${a.id}">${escapeHtml(a.name)}</button>${a.customerName ? `<br><span class="muted text-xs">nur ${escapeHtml(a.customerName)}</span>` : ""}</td>
           <td>${escapeHtml(TRIGGER_LABELS[a.trigger] || a.trigger)}</td>
           <td>${escapeHtml(a.summary)}</td>
+          <td>${a.lastRunAt ? `${escapeHtml(fmtDate(a.lastRunAt))}<br><span class="muted text-xs">${escapeHtml(AUT_OUTCOMES[a.lastOutcome] || a.lastOutcome || "")}</span>` : '<span class="muted">—</span>'}</td>
           <td>${a.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${a.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm aut-del" data-id="${a.id}" data-name="${escapeHtml(a.name)}">Löschen</button>
@@ -5473,54 +5478,337 @@ function openRecurringDialog(existing) {
   });
 }
 
-function openAutomationDialog(existing) {
+// --- Regel-Editor (Workflow-Automationen, lib/automations.js) ----------------------------------------
+// Eine Ticket-Regel besteht aus Bedingungsgruppen (in einer Gruppe müssen ALLE Bedingungen zutreffen,
+// zwischen den Gruppen genügt EINE) und einer Schrittliste, die der Reihe nach läuft. Der Stand lebt
+// als `state` im Dialog; die Zeilen werden aus ihm gezeichnet und geben jede Eingabe an ihn zurück.
+const AUT_TRIGGER_OPTIONS = [
+  ["anlage", "Beim Anlegen (sofort)"],
+  ["geaendert", "Bei Änderung durch einen Nutzer (sofort)"],
+  ["kunden_kommentar", "Wenn der Kunde antwortet (sofort)"],
+  ["zeit", "Zeitgesteuert (jede Minute)"],
+  ["inaktiv", "Bei Inaktivität (jede Minute)"],
+];
+const AUT_TRIGGER_HINTS = {
+  anlage: "Läuft, sobald ein Ticket entsteht (intern, Formular, E-Mail, Wartungsplan).",
+  geaendert: "Läuft nach jeder Änderung eines Nutzers am Ticket (Status, Zuständig, Gruppe, Priorität, Titel …), nie durch eine Regel selbst.",
+  kunden_kommentar: "Läuft, wenn der Kunde per E-Mail, Statuslink oder Portal antwortet. „Text“ prüft dann auch diese Antwort.",
+  zeit: "Prüft jede Minute alle offenen Tickets — für Bedingungen mit Zeitbezug wie „Status seit x Stunden“ oder „SLA wird knapp“. Je Ticket höchstens einmal.",
+  inaktiv: "Prüft jede Minute, an welchen offenen Tickets seit n Tagen nichts passiert ist. Je Ticket höchstens einmal.",
+};
+const AUT_COND_TYPES = [
+  ["customer", "Kunde"], ["contract", "Vertrag"], ["category", "Kategorie"], ["priority", "Priorität"], ["team", "Gruppe"],
+  ["source", "Quelle"], ["text", "Betreff/Text enthält"], ["status_since", "Status seit x Stunden"], ["sla", "SLA"], ["time", "Tag/Uhrzeit"],
+];
+const AUT_STEP_TYPES = [
+  ["assignee", "Zuständig setzen"], ["team", "Gruppe setzen"], ["priority", "Priorität setzen"], ["category", "Kategorie setzen"],
+  ["tag", "Tag hinzufügen"], ["note", "Interne Notiz schreiben"], ["reply", "Vorlage-Antwort an den Melder"], ["watcher", "Beobachter hinzufügen"],
+  ["status", "Status setzen"], ["notify", "Benachrichtigen (Person oder Gruppe)"], ["wait", "Warten, dann weiter wenn Bedingung noch gilt"],
+];
+const AUT_CONTRACT_KINDS = [["stundenpaket", "Stundenpaket"], ["flatrate", "Flatrate"], ["einzelabrechnung", "Einzelabrechnung"]];
+const AUT_SOURCE_LABELS = { ...SOURCE_LABELS, monitoring: "Alarm (Monitoring)" };
+const AUT_OUTCOMES = {
+  ausgefuehrt: "✓ Ausgeführt", wartet: "⏸ Wartet auf die Wartezeit", fortgesetzt: "✓ Nach Wartezeit fortgesetzt",
+  abgebrochen: "– Abgebrochen (Bedingung gilt nicht mehr)", gebremst: "! Gebremst (Rate-Bremse)", fehler: "✕ Fehler",
+};
+const AUT_WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+function autNewCondition(type) {
+  switch (type) {
+    case "customer": return { type, customerId: "" };
+    case "contract": return { type, mode: "vorhanden", kind: "stundenpaket" };
+    case "category": return { type, value: "" };
+    case "priority": return { type, value: "hoch" };
+    case "team": return { type, teamId: 0 };
+    case "source": return { type, value: "email" };
+    case "text": return { type, field: "beides", contains: "" };
+    case "status_since": return { type, status: "offen", hours: 4 };
+    case "sla": return { type, state: "knapp" };
+    default: return { type: "time", when: "geschaeftszeit", weekdays: [] };
+  }
+}
+function autNewStep(type) {
+  switch (type) {
+    case "assignee": return { type, username: "" };
+    case "team": return { type, teamId: "" };
+    case "priority": return { type, value: "hoch" };
+    case "category": return { type, value: "" };
+    case "tag": return { type, tagId: "" };
+    case "note": return { type, text: "" };
+    case "reply": return { type, templateId: "", toCustomer: false };
+    case "watcher": return { type, username: "" };
+    case "status": return { type, value: "offen" };
+    case "notify": return { type, teamId: 0, username: "" };
+    default: return { type: "wait", minutes: 30 };
+  }
+}
+
+// Ein Feld einer Zeile. Die Zeile trägt data-g/data-i (Bedingung) bzw. data-s (Aktion); jedes Feld
+// hat ein Etikett mit `for` (kein Feld nur über aria-label).
+let autSeq = 0;
+function autControl(spec, obj, ctx) {
+  const opt = (v, l, sel) => `<option value="${escapeHtml(String(v))}" ${sel ? "selected" : ""}>${escapeHtml(l)}</option>`;
+  const id = `auf${++autSeq}`;
+  const label = `<label for="${id}">${escapeHtml(spec.label)}</label>`;
+  const key = `id="${id}" data-k="${spec.k}"`;
+  const val = obj[spec.k];
+  let control;
+  switch (spec.kind) {
+    case "select": control = `<select ${key}>${spec.options.map(([v, l]) => opt(v, l, String(val) === String(v))).join("")}</select>`; break;
+    case "customer": control = `<select ${key}>${customerOptionsHtml(val || "", { empty: "— Kunde wählen —" })}</select>`; break;
+    case "team": control = `<select ${key}>${teamOptionsHtml(val || "", { empty: spec.empty || "— Gruppe wählen —" })}</select>`; break;
+    case "user": control = `<select ${key}>${userOptionsHtml(val || "", { empty: "— Person wählen —" })}</select>`; break;
+    case "tag": control = `<select ${key}><option value="">— Tag wählen —</option>${tagsCache.map((t) => opt(t.id, t.name, String(val) === String(t.id))).join("")}</select>`; break;
+    case "template": control = `<select ${key}><option value="">— Vorlage wählen —</option>${ctx.templates.map((t) => opt(t.id, t.title, String(val) === String(t.id))).join("")}</select>`; break;
+    case "number": control = `<input ${key} type="number" min="${spec.min}" max="${spec.max}" step="1" value="${escapeHtml(String(val ?? ""))}">`; break;
+    case "textarea": control = `<textarea ${key} rows="2" maxlength="2000" placeholder="Steht als interne Notiz am Ticket.">${escapeHtml(val || "")}</textarea>`; break;
+    case "weekdays":
+      return `<fieldset class="field-group"><legend>${escapeHtml(spec.label)}</legend><div class="chips">${AUT_WEEKDAYS.map((d, n) => `<label class="check"><input type="checkbox" data-k="weekday" value="${n + 1}" ${(val || []).includes(n + 1) ? "checked" : ""}> ${d}</label>`).join("")}</div></fieldset>`;
+    default: control = `<input ${key} maxlength="${spec.maxlength || 200}" value="${escapeHtml(val || "")}"${spec.list ? ` list="${spec.list}"` : ""}>`;
+  }
+  return `<div class="field">${label}${control}</div>`;
+}
+
+function autFields(scope, obj, ctx) {
+  const prios = meta.priorities.map((p) => [p, PRIORITY_LABELS[p]]);
+  const statuses = Object.entries(STATUS_LABELS);
+  const sources = (meta.sources || Object.keys(AUT_SOURCE_LABELS)).map((s) => [s, AUT_SOURCE_LABELS[s] || s]);
+  if (scope === "c") {
+    switch (obj.type) {
+      case "customer": return [{ k: "customerId", label: "Kunde", kind: "customer" }];
+      case "contract": return [{ k: "mode", label: "Vertrag", kind: "select", options: [["vorhanden", "hat einen Vertrag"], ["keiner", "hat keinen Vertrag"], ["art", "hat einen Vertrag der Art …"]] }, ...(obj.mode === "art" ? [{ k: "kind", label: "Vertragsart", kind: "select", options: AUT_CONTRACT_KINDS }] : [])];
+      case "category": return [{ k: "value", label: "Kategorie ist", kind: "text", list: "au-cats", maxlength: 60 }];
+      case "priority": return [{ k: "value", label: "Priorität ist", kind: "select", options: prios }];
+      case "team": return [{ k: "teamId", label: "Gruppe ist", kind: "team", empty: "— ohne Gruppe —" }];
+      case "source": return [{ k: "value", label: "Quelle ist", kind: "select", options: sources }];
+      case "text": return [{ k: "field", label: "Suchen in", kind: "select", options: [["betreff", "Betreff"], ["text", "Text (und Kundenantwort)"], ["beides", "Betreff oder Text"]] }, { k: "contains", label: "enthält", kind: "text", maxlength: 200 }];
+      case "status_since": return [{ k: "status", label: "Status ist", kind: "select", options: statuses }, { k: "hours", label: "seit mindestens (Stunden)", kind: "number", min: 1, max: 8760 }];
+      case "sla": return [{ k: "state", label: "SLA", kind: "select", options: [["knapp", "wird knapp (unter 25 % der Zeit)"], ["gerissen", "ist gerissen"]] }];
+      default: return [{ k: "when", label: "Zeitpunkt (SLA-Kalender)", kind: "select", options: [["geschaeftszeit", "innerhalb der Geschäftszeit"], ["ausserhalb", "außerhalb der Geschäftszeit"], ["", "egal"]] }, { k: "weekdays", label: "Wochentage", kind: "weekdays" }];
+    }
+  }
+  switch (obj.type) {
+    case "assignee": return [{ k: "username", label: "Zuständig", kind: "user" }];
+    case "team": return [{ k: "teamId", label: "Gruppe", kind: "team" }];
+    case "priority": return [{ k: "value", label: "Priorität", kind: "select", options: prios }];
+    case "category": return [{ k: "value", label: "Kategorie", kind: "text", list: "au-cats", maxlength: 60 }];
+    case "tag": return [{ k: "tagId", label: "Tag", kind: "tag" }];
+    case "note": return [{ k: "text", label: "Interne Notiz", kind: "textarea" }];
+    case "reply": return [{ k: "templateId", label: "Antwortvorlage", kind: "template" }];
+    case "watcher": return [{ k: "username", label: "Beobachter", kind: "user" }];
+    case "status": return [{ k: "value", label: "Status", kind: "select", options: statuses }];
+    case "notify": return [{ k: "teamId", label: "Gruppe benachrichtigen", kind: "team", empty: "— stattdessen eine Person —" }, ...(obj.teamId ? [] : [{ k: "username", label: "Person benachrichtigen", kind: "user" }])];
+    default: return [{ k: "minutes", label: "Minuten warten", kind: "number", min: 1, max: 10080 }];
+  }
+}
+
+function autConditionRowHtml(c, g, i, ctx) {
+  const tid = `auf${++autSeq}`;
+  const typeSel = `<div class="field"><label for="${tid}">Bedingung</label><select id="${tid}" data-k="type">${AUT_COND_TYPES.map(([v, l]) => `<option value="${v}" ${c.type === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+  return `<div class="field-row aut-row" data-g="${g}" data-i="${i}">
+    ${typeSel}
+    ${autFields("c", c, ctx).map((spec) => autControl(spec, c, ctx)).join("")}
+    <div class="field"><label class="check"><input type="checkbox" data-k="not" ${c.not ? "checked" : ""}> nicht (Bedingung umdrehen)</label>
+      <button type="button" class="btn btn-ghost btn-sm aut-cond-del" data-g="${g}" data-i="${i}" aria-label="Bedingung ${i + 1} in Gruppe ${g + 1} entfernen">Entfernen</button></div>
+  </div>`;
+}
+
+function autStepRowHtml(s, i, total, ctx) {
+  const tid = `auf${++autSeq}`;
+  const typeSel = `<div class="field"><label for="${tid}">Aktion ${i + 1}</label><select id="${tid}" data-k="type">${AUT_STEP_TYPES.map(([v, l]) => `<option value="${v}" ${s.type === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+  const notes = [];
+  if (s.type === "reply") {
+    notes.push(`<p class="hint">! Geht an den Kunden: die Vorlage wird als öffentliche Antwort ans Ticket geschrieben und per E-Mail an den Melder gesendet (Platzhalter {kunde}, {ticket}, {melder}, {ich} werden ersetzt). Ohne Melder-E-Mail oder E-Mail-Versand wird der Schritt übersprungen.</p>`);
+    notes.push(`<label class="check"><input type="checkbox" data-k="toCustomer" ${s.toCustomer ? "checked" : ""}> Ja, diese Antwort geht an den Kunden</label>`);
+  }
+  if (s.type === "wait") notes.push(`<p class="hint">Danach laufen die weiteren Aktionen nur, wenn die Bedingungen der Regel dann noch gelten (sonst Abbruch mit Eintrag im Protokoll).</p>`);
+  return `<div class="field-row aut-row" data-s="${i}">
+    ${typeSel}
+    ${autFields("s", s, ctx).map((spec) => autControl(spec, s, ctx)).join("")}
+    <div class="field">
+      <span class="btn-row">
+        <button type="button" class="btn btn-ghost btn-sm aut-step-up" data-i="${i}" ${i === 0 ? "disabled" : ""} aria-label="Aktion ${i + 1} nach oben">Nach oben</button>
+        <button type="button" class="btn btn-ghost btn-sm aut-step-down" data-i="${i}" ${i === total - 1 ? "disabled" : ""} aria-label="Aktion ${i + 1} nach unten">Nach unten</button>
+        <button type="button" class="btn btn-ghost btn-sm aut-step-del" data-i="${i}" aria-label="Aktion ${i + 1} entfernen">Entfernen</button>
+      </span>
+    </div>
+    ${notes.join("")}
+  </div>`;
+}
+
+// Was der Server bekommt: nur ausgefüllte, sauber typisierte Felder.
+function autCleanCondition(c) {
+  const out = { type: c.type };
+  if (c.type === "customer") out.customerId = Number(c.customerId) || 0;
+  else if (c.type === "contract") { out.mode = c.mode; if (c.mode === "art") out.kind = c.kind; }
+  else if (c.type === "category" || c.type === "priority" || c.type === "source") out.value = c.type === "category" ? String(c.value || "").trim() : c.value;
+  else if (c.type === "team") out.teamId = Number(c.teamId) || 0;
+  else if (c.type === "text") { out.field = c.field; out.contains = String(c.contains || "").trim(); }
+  else if (c.type === "status_since") { out.status = c.status; out.hours = Number(c.hours); }
+  else if (c.type === "sla") out.state = c.state;
+  else if (c.type === "time") { out.when = c.when || ""; out.weekdays = [...(c.weekdays || [])].sort((a, b) => a - b); }
+  if (c.not) out.not = true;
+  return out;
+}
+function autCleanStep(s) {
+  const out = { type: s.type };
+  if (s.type === "assignee" || s.type === "watcher") out.username = s.username;
+  else if (s.type === "team") out.teamId = Number(s.teamId) || 0;
+  else if (s.type === "priority" || s.type === "status") out.value = s.value;
+  else if (s.type === "category") out.value = String(s.value || "").trim();
+  else if (s.type === "tag") out.tagId = Number(s.tagId) || 0;
+  else if (s.type === "note") out.text = String(s.text || "").trim();
+  else if (s.type === "reply") { out.templateId = Number(s.templateId) || 0; out.toCustomer = !!s.toCustomer; }
+  else if (s.type === "notify") { if (Number(s.teamId)) out.teamId = Number(s.teamId); else out.username = s.username; }
+  else if (s.type === "wait") out.minutes = Number(s.minutes);
+  return out;
+}
+
+// Vollständigkeit, wie der Server sie verlangt — ein Zwischenstand mit Lücke wird nicht gespeichert.
+function autFlowProblem(state, trigger) {
+  const groups = state.groups.filter((g) => g.length);
+  for (let g = 0; g < groups.length; g++) {
+    for (let i = 0; i < groups[g].length; i++) {
+      const c = groups[g][i];
+      const at = `Bedingung ${g + 1}.${i + 1}`;
+      if (c.type === "customer" && !Number(c.customerId)) return `${at}: Kunde wählen.`;
+      if (c.type === "category" && !String(c.value || "").trim()) return `${at}: Kategorie fehlt.`;
+      if (c.type === "text" && !String(c.contains || "").trim()) return `${at}: Suchtext fehlt.`;
+      if (c.type === "status_since" && !(Number(c.hours) >= 1 && Number(c.hours) <= 8760)) return `${at}: Stunden zwischen 1 und 8760.`;
+      if (c.type === "time" && !c.when && !(c.weekdays || []).length) return `${at}: Geschäftszeit oder Wochentage wählen.`;
+    }
+  }
+  for (let i = 0; i < state.steps.length; i++) {
+    const s = state.steps[i];
+    const at = `Aktion ${i + 1}`;
+    if ((s.type === "assignee" || s.type === "watcher") && !s.username) return `${at}: Person wählen.`;
+    if (s.type === "team" && !Number(s.teamId)) return `${at}: Gruppe wählen.`;
+    if (s.type === "category" && !String(s.value || "").trim()) return `${at}: Kategorie fehlt.`;
+    if (s.type === "tag" && !Number(s.tagId)) return `${at}: Tag wählen.`;
+    if (s.type === "note" && !String(s.text || "").trim()) return `${at}: Text der Notiz fehlt.`;
+    if (s.type === "reply" && !Number(s.templateId)) return `${at}: Antwortvorlage wählen.`;
+    if (s.type === "reply" && !s.toCustomer) return `${at}: „Geht an den Kunden“ bitte ausdrücklich bestätigen.`;
+    if (s.type === "notify" && !Number(s.teamId) && !s.username) return `${at}: Person oder Gruppe wählen.`;
+    if (s.type === "wait" && !(Number(s.minutes) >= 1 && Number(s.minutes) <= 10080)) return `${at}: Wartezeit zwischen 1 und 10080 Minuten.`;
+  }
+  if (!state.steps.some((s) => s.type !== "wait")) return "Mindestens eine Aktion angeben.";
+  if (state.steps[state.steps.length - 1].type === "wait") return "Nach der Wartezeit muss noch eine Aktion folgen.";
+  return "";
+}
+
+function autProbeHtml(r) {
+  const yes = (ok) => (ok ? '<span class="status-ok">✓</span>' : '<span class="status-fail">✗</span>');
+  const effects = { wirkt: '<span class="status-ok">✓ würde ausgeführt:</span>', ohne_wirkung: '<span class="status-unknown">– ohne Wirkung (schon so):</span>', wartet: '<span class="status-warn">⏸ wartet:</span>', spaeter: '<span class="status-unknown">… danach, falls die Bedingung noch gilt:</span>', uebersprungen: '<span class="status-warn">! übersprungen:</span>' };
+  const conds = r.groups.length === 0 && !r.daysCheck
+    ? `<p class="muted">Keine Bedingung — die Regel gilt für jedes Ticket.</p>`
+    : `${r.groups.map((g, gi) => `<div class="stack"><strong>${g.ok ? "✓" : "✗"} Gruppe ${gi + 1}: ${g.ok ? "alle Bedingungen treffen zu" : "nicht alle Bedingungen treffen zu"}</strong><ul>${g.conditions.map((c) => `<li>${yes(c.ok)} ${escapeHtml(c.text)}</li>`).join("")}</ul></div>`).join(r.groups.length > 1 ? '<p class="hint">ODER</p>' : "")}
+       ${r.daysCheck ? `<p>${yes(r.daysCheck.ok)} Seit ${r.daysCheck.days} Tag(en) unverändert</p>` : ""}`;
+  return `
+    <p><strong>${escapeHtml(r.ticket.label)}</strong> ${escapeHtml(r.ticket.title)} — Auslöser „${escapeHtml(r.triggerLabel)}“</p>
+    <p><strong>${r.matched ? '<span class="status-ok">✓ Die Regel würde greifen.</span>' : '<span class="status-fail">✗ Die Regel würde nicht greifen.</span>'}</strong>${r.alreadyRan ? " Sie ist an diesem Ticket aber schon gelaufen („höchstens einmal je Ticket“)." : ""}</p>
+    ${conds}
+    ${r.matched ? `<p><strong>Aktionen</strong></p><ol>${r.steps.map((s) => `<li>${effects[s.effect] || ""} ${escapeHtml(s.text)}${s.note ? ` — ${escapeHtml(s.note)}` : ""}</li>`).join("")}</ol>` : ""}
+    <p class="hint">Probelauf: es wurde nichts geändert.</p>`;
+}
+
+function autLogHtml(data) {
+  if (!data.log.length) return `<p class="muted">Noch keine Ausführung.${data.pending ? ` ${data.pending} Schritt(e) warten auf ihre Wartezeit.` : ""}</p>`;
+  return `${data.pending ? `<p class="muted">${data.pending} Schritt(e) warten auf ihre Wartezeit.</p>` : ""}
+    <div class="table-wrap"><table class="data-table"><caption class="sr-only">Protokoll der Regel</caption>
+      <thead><tr><th scope="col">Zeit</th><th scope="col">Ticket</th><th scope="col">Ergebnis</th><th scope="col">Was</th></tr></thead>
+      <tbody>${data.log.map((l) => `<tr>
+        <td>${escapeHtml(fmtDate(l.at))}</td>
+        <td>${l.ticketId && l.ticketLabel ? `<a class="row-link" href="#/tickets/${l.ticketId}">${escapeHtml(l.ticketLabel)}</a>` : "—"}${l.ticketTitle ? `<br><span class="muted text-xs">${escapeHtml(l.ticketTitle)}</span>` : ""}</td>
+        <td>${escapeHtml(AUT_OUTCOMES[l.outcome] || l.outcome)}</td>
+        <td>${l.details.map((d) => escapeHtml(d)).join("<br>")}</td>
+      </tr>`).join("")}</tbody>
+    </table></div>`;
+}
+
+async function openAutomationDialog(existing) {
   // RMM-Regeln haben eine eigene, einfache Maske (public/rmm-rules.js).
   if (existing && isRmmTrigger(existing.trigger)) return openRmmRuleDialog(existing);
-  const a = existing || { trigger: "anlage", conditions: {}, actions: {}, active: true };
-  const c = a.conditions || {};
-  const act = a.actions || {};
+  const templates = (await loadTextTemplates().catch(() => [])).filter((t) => t.kind === "reply");
+  await Promise.all([loadTeams().catch(() => []), loadTags().catch(() => [])]);
+  const ctx = { templates };
+  const a = existing || { trigger: "anlage", active: true };
+  const flow = existing && existing.flow ? existing.flow : { groups: [], steps: [], once: false };
+  const state = {
+    groups: (flow.groups || []).map((g) => g.map((c) => ({ ...autNewCondition(c.type), ...c }))),
+    steps: (flow.steps || []).map((s) => ({ ...autNewStep(s.type), ...s })),
+    once: !!flow.once,
+  };
+  if (!state.groups.length) state.groups = [[]];
+  if (!state.steps.length) state.steps = [autNewStep("note")];
+  const days = flow.days || 7;
   const overlay = openDialog(`
     <h2>${existing ? "Regel bearbeiten" : "Regel anlegen"}</h2>
-    <form id="aut-form" class="stack">
+    <form id="aut-form" class="stack" novalidate data-search-selects>
       ${field(`<label for="au-name">Name <span aria-hidden="true">*</span></label>`, `<input id="au-name" required maxlength="120" value="${escapeHtml(a.name || "")}" placeholder="Kritische Störungen sofort zuweisen">`)}
-      ${field(`<label for="au-trigger">Auslöser</label>`, `<select id="au-trigger"><optgroup label="Tickets">${["anlage", "inaktiv"].map((t) => `<option value="${t}" ${a.trigger === t ? "selected" : ""}>${TRIGGER_LABELS[t] || t}</option>`).join("")}</optgroup><optgroup label="Geräte (RMM)">${RMM_TRIGGERS.map((t) => `<option value="${t}">${escapeHtml(RMM_TRIGGER_LABELS[t])}</option>`).join("")}</optgroup></select>`, `<span class="hint">„Beim Anlegen“ läuft sofort, „Bei Inaktivität“ und die RMM-Auslöser jede Minute im Hintergrund.</span>`)}
       <fieldset class="field-group">
-        <legend>Bedingungen (leer = gilt für jedes Ticket)</legend>
+        <legend>Auslöser</legend>
         <div class="field-row">
-          ${field(`<label for="au-customer">Kunde</label>`, `<select id="au-customer">${customerOptionsHtml(c.customerId || "", { empty: "Alle Kunden" })}</select>`)}
-          ${field(`<label for="au-category">Kategorie</label>`, `<input id="au-category" list="au-cats" maxlength="60" value="${escapeHtml(c.category || "")}" placeholder="alle"><datalist id="au-cats">${meta.categories.map((x) => `<option value="${escapeHtml(x)}"></option>`).join("")}</datalist>`)}
-        </div>
-        <div class="field-row">
-          ${field(`<label for="au-priority">Priorität</label>`, `<select id="au-priority"><option value="">Alle</option>${meta.priorities.map((p) => `<option value="${p}" ${c.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
-          ${field(`<label for="au-source">Quelle</label>`, `<select id="au-source"><option value="">Alle</option>${(meta.sources || ["intern", "formular", "email", "wartungsplan", "portal", "monitoring"]).map((s) => `<option value="${s}" ${c.source === s ? "selected" : ""}>${SOURCE_LABELS[s] || s}</option>`).join("")}</select>`)}
+          ${field(`<label for="au-trigger">Wann</label>`, `<select id="au-trigger"><optgroup label="Tickets">${AUT_TRIGGER_OPTIONS.map(([t, l]) => `<option value="${t}" ${a.trigger === t ? "selected" : ""}>${l}</option>`).join("")}</optgroup><optgroup label="Geräte (RMM)">${RMM_TRIGGERS.map((t) => `<option value="${t}">${escapeHtml(RMM_TRIGGER_LABELS[t])}</option>`).join("")}</optgroup></select>`)}
           <div class="field" id="au-days-field">
             <label for="au-days">Unverändert seit (Tagen) <span aria-hidden="true">*</span></label>
-            <input id="au-days" type="number" min="1" max="365" step="1" required value="${c.days || 7}">
+            <input id="au-days" type="number" min="1" max="365" step="1" value="${days}">
           </div>
         </div>
+        <p class="hint" id="au-trigger-hint"></p>
+        <label class="check"><input type="checkbox" id="au-once" ${state.once ? "checked" : ""}> Höchstens einmal je Ticket</label>
       </fieldset>
       <fieldset class="field-group">
-        <legend>Aktionen (mindestens eine)</legend>
-        <div class="field-row">
-          ${field(`<label for="au-assignee">Zuständig setzen</label>`, `<select id="au-assignee">${userOptionsHtml(act.assignee || "")}</select>`)}
-          ${field(`<label for="au-set-priority">Priorität setzen</label>`, `<select id="au-set-priority"><option value="">unverändert</option>${meta.priorities.map((p) => `<option value="${p}" ${act.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
-        </div>
-        ${tagsCache.length ? `<div class="chips">${tagsCache.map((x) => `<label class="check-line"><input type="checkbox" class="au-tag" value="${x.id}" ${(act.addTags || []).includes(x.id) ? "checked" : ""}> Tag ${escapeHtml(x.name)}</label>`).join("")}</div>` : ""}
-        ${field(`<label for="au-comment">Interne Notiz</label>`, `<textarea id="au-comment" rows="2" maxlength="2000" placeholder="Steht als interne Notiz am Ticket.">${escapeHtml(act.comment || "")}</textarea>`)}
+        <legend>Bedingungen (keine Bedingung = gilt für jedes Ticket)</legend>
+        <p class="hint">In einer Gruppe müssen alle Bedingungen zutreffen (UND). Es genügt, wenn eine der Gruppen zutrifft (ODER).</p>
+        <datalist id="au-cats">${meta.categories.map((x) => `<option value="${escapeHtml(x)}"></option>`).join("")}</datalist>
+        <div id="au-groups" class="stack"></div>
+        <div class="toolbar"><button type="button" class="btn btn-ghost btn-sm" id="au-group-add">${PLUS_ICON} Weitere Gruppe (ODER)</button></div>
       </fieldset>
-      <label class="check-line"><input type="checkbox" id="au-active" ${a.active !== false ? "checked" : ""}> Aktiv</label>
+      <fieldset class="field-group">
+        <legend>Aktionen (der Reihe nach, mindestens eine)</legend>
+        <div id="au-steps" class="stack"></div>
+        <div class="toolbar"><button type="button" class="btn btn-ghost btn-sm" id="au-step-add">${PLUS_ICON} Aktion hinzufügen</button></div>
+      </fieldset>
+      <input type="hidden" id="au-struct" value="">
+      <fieldset class="field-group" id="au-probe-box">
+        <legend>Regel probieren</legend>
+        <p class="hint">Prüft die Regel, wie sie hier steht, gegen ein Ticket und zeigt, welche Bedingungen zutreffen und was passieren würde. Es wird nichts geändert.</p>
+        <div class="field-row">
+          ${field(`<label for="au-probe-ticket">Ticketnummer</label>`, `<input id="au-probe-ticket" inputmode="numeric" maxlength="20" placeholder="z. B. T-1001">`)}
+          <div class="field"><label class="sr-only" for="au-probe-go">Probelauf starten</label><button type="button" class="btn btn-ghost" id="au-probe-go">Probelauf</button></div>
+        </div>
+        <div id="au-probe-out" role="status" aria-live="polite"></div>
+      </fieldset>
+      ${existing ? `<fieldset class="field-group"><legend>Protokoll (letzte Ausführungen)</legend><div id="au-log"><p class="muted">Wird geladen …</p></div></fieldset>` : ""}
+      <label class="switch-line"><input type="checkbox" role="switch" id="au-active" ${a.active !== false ? "checked" : ""}> Aktiv</label>
       ${existing ? `<p class="hint" id="au-live"${a.active !== false ? "" : " hidden"}>! Die Regel ist aktiv: Änderungen an Auslöser, Bedingungen und Aktionen werden erst mit „Fertig“ gespeichert (der Name sofort), sonst würde sie schon mit jedem Zwischenstand auf alle Tickets wirken.</p>` : ""}
       <p class="field-error form-error" hidden></p>
       ${existing ? autosaveActionsHtml("au") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Regel anlegen</button></div>`}
     </form>
   `);
-  const triggerSel = overlay.querySelector("#au-trigger");
-  // „Unverändert seit" ergibt nur bei „Bei Inaktivität" Sinn und ist dort Pflicht. Ein RMM-Auslöser
-  // wechselt in die RMM-Maske und nimmt den schon getippten Namen mit.
+  const $ = (sel) => overlay.querySelector(sel);
+  const triggerSel = $("#au-trigger");
+  const struct = $("#au-struct");
+  // Eine Änderung am Aufbau (Zeile dazu/weg) geht als Eingabe-Ereignis am versteckten Feld durch den
+  // Autosave: bei einer AKTIVEN Regel wird es zurückgehalten (erst „Fertig“), sonst gespeichert.
+  const touched = () => struct.dispatchEvent(new Event("input", { bubbles: true }));
+  const draw = () => {
+    $("#au-groups").innerHTML = state.groups.map((g, gi) => `
+      ${gi > 0 ? '<p class="hint aut-or">ODER</p>' : ""}
+      <fieldset class="field-group aut-group" data-g="${gi}">
+        <legend>Gruppe ${gi + 1}${state.groups.length > 1 ? ` — alle folgenden müssen zutreffen` : ""}</legend>
+        ${g.length ? g.map((c, i) => autConditionRowHtml(c, gi, i, ctx)).join("") : '<p class="muted">Keine Bedingung — trifft jedes Ticket.</p>'}
+        <div class="toolbar">
+          <button type="button" class="btn btn-ghost btn-sm aut-cond-add" data-g="${gi}">${PLUS_ICON} Bedingung hinzufügen</button>
+          ${state.groups.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm aut-group-del" data-g="${gi}">Gruppe ${gi + 1} entfernen</button>` : ""}
+        </div>
+      </fieldset>`).join("");
+    $("#au-steps").innerHTML = state.steps.map((s, i) => autStepRowHtml(s, i, state.steps.length, ctx)).join("");
+  };
   const syncTrigger = () => {
-    if (isRmmTrigger(triggerSel.value)) {
-      const name = overlay.querySelector("#au-name").value;
-      const trigger = triggerSel.value;
+    const trigger = triggerSel.value;
+    if (isRmmTrigger(trigger)) {
+      const name = $("#au-name").value;
       // Eine bestehende Regel wird zur RMM-Regel (gleiche Kennung, Bedingungen und Aktionen neu);
       // gespeichert wird das mit „Fertig". Die halb getippten Werte dieser Maske gehen nicht mit.
       if (overlay.forceRemove) overlay.forceRemove(); else overlay.remove();
@@ -5528,35 +5816,115 @@ function openAutomationDialog(existing) {
       else openRmmRuleDialog(null, { name, trigger });
       return;
     }
-    overlay.querySelector("#au-days-field").hidden = triggerSel.value !== "inaktiv";
+    $("#au-days-field").hidden = trigger !== "inaktiv";
+    $("#au-trigger-hint").textContent = AUT_TRIGGER_HINTS[trigger] || "";
+    const timed = trigger === "inaktiv" || trigger === "zeit";
+    const once = $("#au-once");
+    if (timed) { once.checked = true; state.once = true; }
+    once.disabled = timed;
   };
   triggerSel.addEventListener("change", syncTrigger);
-  syncTrigger();
+
+  // Eingaben einer Zeile → Stand. Ein Wechsel der Art ersetzt die Zeile durch eine frische.
+  const applyInput = (row, el) => {
+    const k = el.dataset.k;
+    if (!k) return false;
+    const target = row.dataset.s != null ? state.steps[Number(row.dataset.s)] : state.groups[Number(row.dataset.g)][Number(row.dataset.i)];
+    if (!target) return false;
+    if (k === "type") {
+      const fresh = row.dataset.s != null ? autNewStep(el.value) : autNewCondition(el.value);
+      if (row.dataset.s != null) state.steps[Number(row.dataset.s)] = fresh; else state.groups[Number(row.dataset.g)][Number(row.dataset.i)] = fresh;
+      return true; // neu zeichnen
+    }
+    if (k === "weekday") {
+      const set = new Set(target.weekdays || []);
+      if (el.checked) set.add(Number(el.value)); else set.delete(Number(el.value));
+      target.weekdays = [...set].sort((x, y) => x - y);
+      return false;
+    }
+    if (el.type === "checkbox") target[k] = el.checked;
+    else target[k] = el.value;
+    // Vertragsart erscheint erst bei „Art“, „Person“ erst ohne Gruppe: dann neu zeichnen.
+    return (k === "mode" && target.type === "contract") || (k === "teamId" && target.type === "notify");
+  };
+  const onRowEvent = (ev) => {
+    const row = ev.target.closest && ev.target.closest(".aut-row");
+    if (!row || !ev.target.dataset || !ev.target.dataset.k) return;
+    if (ev.type === "input" && ev.target.tagName === "SELECT") return; // select meldet sich über „change“
+    if (ev.type === "input" && ev.target.type === "checkbox") return;
+    const redraw = applyInput(row, ev.target);
+    if (redraw) {
+      const focusKey = ev.target.dataset.k;
+      draw();
+      const again = row.dataset.s != null ? $(`#au-steps [data-s="${row.dataset.s}"]`) : $(`#au-groups [data-g="${row.dataset.g}"][data-i="${row.dataset.i}"]`);
+      const next = again && (again.querySelector(`[data-k="${focusKey}"]`) || again.querySelector("select"));
+      if (next) next.focus();
+    }
+  };
+  $("#au-groups").addEventListener("input", onRowEvent);
+  $("#au-groups").addEventListener("change", onRowEvent);
+  $("#au-steps").addEventListener("input", onRowEvent);
+  $("#au-steps").addEventListener("change", onRowEvent);
+  $("#au-once").addEventListener("change", () => { state.once = $("#au-once").checked; });
+  const restructure = (fn) => { fn(); draw(); touched(); };
+  overlay.addEventListener("click", (ev) => {
+    const btn = ev.target.closest && ev.target.closest("button");
+    if (!btn) return;
+    const g = Number(btn.dataset.g);
+    const i = Number(btn.dataset.i);
+    if (btn.classList.contains("aut-cond-add")) restructure(() => state.groups[g].push(autNewCondition("priority")));
+    else if (btn.classList.contains("aut-cond-del")) restructure(() => state.groups[g].splice(i, 1));
+    else if (btn.classList.contains("aut-group-del")) restructure(() => state.groups.splice(g, 1));
+    else if (btn.id === "au-group-add") restructure(() => state.groups.push([autNewCondition("priority")]));
+    else if (btn.id === "au-step-add") restructure(() => state.steps.push(autNewStep("note")));
+    else if (btn.classList.contains("aut-step-del")) restructure(() => state.steps.splice(i, 1));
+    else if (btn.classList.contains("aut-step-up") && i > 0) restructure(() => { [state.steps[i - 1], state.steps[i]] = [state.steps[i], state.steps[i - 1]]; });
+    else if (btn.classList.contains("aut-step-down") && i < state.steps.length - 1) restructure(() => { [state.steps[i + 1], state.steps[i]] = [state.steps[i], state.steps[i + 1]]; });
+  });
+
   const readAutomation = () => {
     const trigger = triggerSel.value;
-    const conditions = {};
-    if (overlay.querySelector("#au-customer").value) conditions.customerId = Number(overlay.querySelector("#au-customer").value);
-    if (overlay.querySelector("#au-category").value.trim()) conditions.category = overlay.querySelector("#au-category").value.trim();
-    if (overlay.querySelector("#au-priority").value) conditions.priority = overlay.querySelector("#au-priority").value;
-    if (overlay.querySelector("#au-source").value) conditions.source = overlay.querySelector("#au-source").value;
-    if (trigger === "inaktiv") conditions.days = Number(overlay.querySelector("#au-days").value);
-    const actions = {};
-    if (overlay.querySelector("#au-assignee").value) actions.assignee = overlay.querySelector("#au-assignee").value;
-    if (overlay.querySelector("#au-set-priority").value) actions.priority = overlay.querySelector("#au-set-priority").value;
-    const addTags = [...overlay.querySelectorAll(".au-tag")].filter((x) => x.checked).map((x) => Number(x.value));
-    if (addTags.length) actions.addTags = addTags;
-    if (overlay.querySelector("#au-comment").value.trim()) actions.comment = overlay.querySelector("#au-comment").value.trim();
-    return { name: overlay.querySelector("#au-name").value, trigger, conditions, actions, active: overlay.querySelector("#au-active").checked };
+    const conditions = { v: 2, groups: state.groups.filter((g) => g.length).map((g) => g.map(autCleanCondition)), once: state.once };
+    if (trigger === "inaktiv") conditions.days = Number($("#au-days").value);
+    return { name: $("#au-name").value, trigger, conditions, actions: { v: 2, steps: state.steps.map(autCleanStep) }, active: $("#au-active").checked };
   };
   // Eine Regel wird nur vollständig gespeichert: Name da, „Unverändert seit" bei Inaktivität gültig,
-  // mindestens eine Aktion.
+  // jede Zeile ausgefüllt, mindestens eine Aktion.
   const automationProblem = (body) => {
     if (!body.name.trim()) return "Name: erforderlich.";
-    if (!Object.keys(body.actions).length) return "Mindestens eine Aktion angeben (Zuständiger, Priorität, Tag oder Notiz).";
-    return "";
+    if (body.trigger === "inaktiv" && !(Number(body.conditions.days) >= 1 && Number(body.conditions.days) <= 365)) return "Unverändert seit: Tage zwischen 1 und 365.";
+    return autFlowProblem(state, body.trigger);
   };
+
+  // Probelauf: der Entwurf geht direkt mit, gespeichert wird nichts. Eingaben hier lösen kein Autosave aus.
+  $("#au-probe-box").addEventListener("input", (ev) => ev.stopPropagation());
+  $("#au-probe-box").addEventListener("change", (ev) => ev.stopPropagation());
+  const runProbe = async () => {
+    const out = $("#au-probe-out");
+    const number = $("#au-probe-ticket").value.trim();
+    if (!number) { out.innerHTML = '<p class="status-fail">! Bitte eine Ticketnummer angeben.</p>'; return; }
+    const problem = automationProblem(readAutomation());
+    if (problem) { out.innerHTML = `<p class="status-fail">! Die Regel ist noch nicht vollständig: ${escapeHtml(problem)}</p>`; return; }
+    out.innerHTML = '<p class="muted">Läuft …</p>';
+    try {
+      const r = await api("/api/automations/probe", { method: "POST", body: { ticket: number, rule: readAutomation(), id: existing ? existing.id : undefined } });
+      out.innerHTML = autProbeHtml(r);
+    } catch (err) {
+      out.innerHTML = `<p class="status-fail">! ${escapeHtml(err.message)}</p>`;
+    }
+  };
+  $("#au-probe-go").addEventListener("click", runProbe);
+  $("#au-probe-ticket").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); ev.stopPropagation(); runProbe(); } });
   if (existing) {
-    const form = overlay.querySelector("#aut-form");
+    api(`/api/automations/${existing.id}/log?limit=20`)
+      .then((data) => { $("#au-log").innerHTML = autLogHtml(data); })
+      .catch((err) => { $("#au-log").innerHTML = `<p class="status-fail">! Protokoll nicht geladen: ${escapeHtml(err.message)}</p>`; });
+  }
+
+  draw();
+  syncTrigger();
+  if (existing) {
+    const form = $("#aut-form");
     // Eine AKTIVE Regel wirkt mit jeder Änderung von Auslöser, Bedingungen oder Aktionen sofort (und
     // vergisst dabei, was sie schon angewandt hat): dann nur der Name von selbst, der Rest erst mit
     // „Fertig“. Eine ausgeschaltete Regel speichert alles selbst, nur der Aktiv-Schalter wartet.
@@ -5567,7 +5935,7 @@ function openAutomationDialog(existing) {
       deferred: () => (liveActive ? "input:not(#au-name), select, textarea" : "#au-active"),
       delay: () => (liveActive ? 2000 : 1000),
       validate: ({ final }) => {
-        if (!final && liveActive) return overlay.querySelector("#au-name").value.trim() ? "" : "Name: erforderlich.";
+        if (!final && liveActive) return $("#au-name").value.trim() ? "" : "Name: erforderlich.";
         return formValidityMessage(form) || automationProblem(readAutomation());
       },
       save: async ({ final }) => {
@@ -5578,14 +5946,17 @@ function openAutomationDialog(existing) {
       },
       afterClose: () => render(),
     });
-    return;
+    return undefined;
   }
   wireDialogForm(overlay, "#aut-form", async () => {
     const body = readAutomation();
+    const problem = automationProblem(body);
+    if (problem) throw new Error(problem);
     await saveRecord("/api/automations", null, body);
     overlay.remove();
     render();
   });
+  return undefined;
 }
 
 // --- Benachrichtigungen ----------------------------------------------------------------------------

@@ -974,20 +974,64 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   steht am Ticket, ein Purge nimmt die Zeilen per `ON DELETE CASCADE` mit.
 - Tests: `test/alerts.test.js`.
 
-### Automatisierungsregeln
-- Regel = Name + Auslöser + Bedingungen + Aktionen, gepflegt auf der Seite „Automationen“ (Mehr-Menü → Arbeit).
-- Auslöser **„Beim Anlegen“** (`anlage`) läuft synchron bei jeder Ticketanlage — intern, über das
-  Meldeformular, per E-Mail und aus einem Wartungsplan. Das Ticket trägt seinen Zuständigen also
-  schon, wenn es zum ersten Mal geöffnet wird.
-- Auslöser **„Bei Inaktivität“** (`inaktiv`) läuft im Minutenjob über offene Tickets, an denen
-  seit *n* Tagen nichts passiert ist, und benachrichtigt den Zuständigen. Je Regel und Ticket
-  greift er **genau einmal**; eine Änderung an der Regel setzt dieses Gedächtnis zurück.
-- Bedingungen (alle optional, leer = gilt für jedes Ticket): Kunde, Kategorie, Priorität, Quelle,
-  bei „Bei Inaktivität“ zusätzlich **Tage** (Pflicht).
-- Aktionen (mindestens eine): Zuständigen setzen, Priorität setzen, Tags vergeben, interne Notiz
-  schreiben. Angewandt wird nur, was sich wirklich ändert — eine Regel, die einen Zuständigen
-  setzt, der schon dran steht, erzeugt keinen Verlaufseintrag und keine Mail.
-- Jede Wirkung steht mit Regelnamen im Verlauf (`automation`, `auto: true`).
+### Automatisierungsregeln (Workflow-Automationen, Migration 41, `lib/automations.js`)
+- Regel = Name + Auslöser + **Bedingungsgruppen** + **Schrittliste**, gepflegt auf der Seite „Automationen“
+  (Mehr-Menü → Arbeit). Gespeichert wird Version 2: `conditions_json = {v:2, groups:[[…],[…]], days?, once}`,
+  `actions_json = {v:2, steps:[…]}`. **Innerhalb einer Gruppe gilt UND, zwischen den Gruppen ODER**
+  (eine Verschachtelungsebene); keine Gruppe = gilt für jedes Ticket. Jede Bedingung kann mit „nicht“
+  umgedreht werden.
+- Auslöser: **„Beim Anlegen“** (`anlage`, synchron in der Anlage-Transaktion), **„Bei Änderung“**
+  (`geaendert`, nach PATCH/PUT eines Nutzers am Ticket, nie durch eine Regel), **„Kunde antwortet“**
+  (`kunden_kommentar`, in `onCustomerReply` für Mail, Statuslink und Portal; „Text“ prüft auch diese
+  Antwort), **„Zeitgesteuert“** (`zeit`, Minutenjob über alle offenen Tickets, für Bedingungen mit
+  Zeitbezug) und **„Bei Inaktivität“** (`inaktiv`, Minutenjob, seit *n* Tagen keine Änderung, Tage
+  Pflicht). Die beiden Minutenjob-Auslöser laufen je Regel und Ticket **genau einmal**
+  (`automation_runs`); bei den anderen ist „Höchstens einmal je Ticket“ ein Schalter der Regel.
+- Bedingungen: Kunde, Vertrag (vorhanden / keiner / Art Stundenpaket, Flatrate, Einzelabrechnung),
+  Kategorie, Priorität, Gruppe (auch „ohne Gruppe“), Quelle (E-Mail, Portal, Telefon, Alarm/Monitoring,
+  Formular, intern, Wartungsplan), Betreff/Text enthält (Text = Beschreibung + bei „Kunde antwortet“ die
+  Antwort), Status seit mindestens *x* Stunden (letzter Statuswechsel aus dem Verlauf), SLA wird knapp
+  (`bald_faellig`) / gerissen (`verletzt`, pausierte SLA zählt nicht), Tag/Uhrzeit (Geschäftszeit ja/nein
+  nach dem SLA-Kalender aus den Einstellungen, plus Wochentage).
+- Aktionen der Reihe nach: Zuständig, Gruppe, Priorität (mit SLA-Neuberechnung), Kategorie setzen; Tag
+  hinzufügen; interne Notiz; **Vorlage-Antwort an den Melder** (öffentlicher Kommentar + E-Mail über
+  denselben Weg wie „An Melder senden“; nur mit ausdrücklichem Haken „geht an den Kunden“ — der Server
+  lehnt die Regel sonst ab; ohne Melder-E-Mail oder Mailversand wird der Schritt übersprungen und im
+  Protokoll begründet; Platzhalter `{kunde}`, `{ticket}`, `{melder}`, `{ich}` = „Ihr Support-Team“);
+  Beobachter hinzufügen; Status setzen; Benachrichtigung an Person oder Gruppe (Glocke/Posteingang);
+  **Warten** (*x* Minuten): die weiteren Schritte liegen in `automation_delayed` und laufen im
+  Minutenjob, aber nur, wenn die Bedingungen der Regel dann **noch gelten** (sonst Abbruch mit
+  Protokoll- und Verlaufseintrag; Regel aus, Ticket geschlossen oder Kunde im Papierkorb brechen
+  ebenfalls ab). Ein Schritt ohne Wirkung („war schon so“) erzeugt nichts. Nach dem Warten muss noch
+  eine Aktion folgen; höchstens 8 Gruppen, 12 Bedingungen je Gruppe, 20 Aktionen.
+- **Schleifenschutz**: (1) Solange eine Regel läuft (`automationBusy`), löst nichts, was sie tut, eine
+  weitere Regel aus — die Schritte schreiben direkt in die Datenbank, nie über die Routen; in einer
+  Runde laufen die Regeln eines Auslösers der Reihe nach (Kennung), Änderungen einer Regel starten
+  keine zweite Runde. (2) **Rate-Bremse**: höchstens 30 Ausführungen je Regel in 10 Minuten und 3 je
+  Regel und Ticket in einer Stunde (fängt auch das Hin und Her mit dem Autoresponder eines Kunden ab);
+  die Bremse steht einmal je Fenster im Protokoll und im Ticketverlauf. (3) „Einmal je Ticket“.
+- **Protokoll**: jede Ausführung schreibt `automation_log` (Regel, Ticket, Auslöser, Ergebnis
+  `ausgefuehrt | wartet | fortgesetzt | abgebrochen | gebremst | fehler`, Schritte als deutsche Sätze;
+  je Regel die letzten 500) und einen Verlaufseintrag `automation` am Ticket (`ergebnis`, `schritte`;
+  Text in `eventTextFor`, Test `test/event-texts.test.js`). Sichtbar im Dialog der Regel („Protokoll“,
+  `GET /api/automations/:id/log`) und in der Liste („Zuletzt“). Wirkungen an Zuständig/Priorität
+  schreiben zusätzlich ihre eigenen Einträge (`assignee`, `priority`, `team`, `status` mit `auto`/`regel`).
+- **Probelauf** („Regel probieren“, `POST /api/automations/probe {ticket, rule | id}`): wertet den Entwurf
+  aus dem Dialog (oder die gespeicherte Regel) gegen ein Ticket aus, zeigt je Gruppe und Bedingung
+  ✓/✗ und je Schritt „würde ausgeführt / ohne Wirkung / wartet / übersprungen“ — **schreibt nichts**
+  (kein Verlauf, Protokoll, Wartezeit, keine Mail; Test `test/workflow-automations.test.js`).
+- **Migration 41**: legt `automation_log` und `automation_delayed` an und schreibt bestehende
+  Ticket-Regeln um: die alte Einzelbedingung wird EINE Gruppe, die Aktionsfelder werden Schritte in der
+  bisherigen Reihenfolge (Zuständig, Priorität, Tags, Notiz); `automation_runs` bleibt unberührt. Die
+  alte flache Form wird von `fromLegacy()` weiter gelesen und beim Speichern umgewandelt; „hat sich die
+  Regel geändert?“ (Gedächtnis leeren) vergleicht den Inhalt, nicht den JSON-Text. RMM-Regeln bleiben.
+- Bei einer **aktiven** Regel gehen Änderungen an Auslöser, Bedingungen und Aktionen erst mit „Fertig“
+  an den Server (Autosave sendet `X-Autosave`, das nie ein Gedächtnis leert).
+- Demo: `seed-demo.js` legt zwei ausgeschaltete Regeln für die Musterbau GmbH an („Dringende
+  Kundenantwort eskalieren“, „Außerhalb der Geschäftszeit nachfassen“).
+- Grenzen: die Statusänderung durch eine Regel schickt keine „Gelöst“-Mail an den Kunden (nur die
+  ausdrückliche Vorlage-Antwort geht an ihn); Massenaktionen und Kommentare lösen „Bei Änderung“ nicht
+  aus; es gibt keine Aktion „Ticket anlegen“ oder „Kunde wechseln“.
 
 #### RMM-Regeln (seit 2026-09-29, Migration 34)
 - Auslöser `rmm_offline` (Gerät *n* min nicht erreichbar), `rmm_check` (Monitor fehlgeschlagen,
@@ -1386,7 +1430,7 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
   `ticket_events`, `users_seen`, `schema_version` sowie `settings`, `tags`, `ticket_tags`,
   `categories`, `ticket_templates`, `ticket_checklist`, `attachments`, `mail_messages`,
   `ticket_watchers`, `notifications`, `notify_throttle`, `ticket_links`, `recurring_tickets`,
-  `time_timers`, `automations`, `automation_runs`. Zeitstempel in Unix-Millisekunden,
+  `time_timers`, `automations`, `automation_runs`, `automation_log`, `automation_delayed`. Zeitstempel in Unix-Millisekunden,
   Datumsfelder als `JJJJ-MM-TT`.
 - Migration Version 4 ergänzt `tickets.public_token` (eindeutig, Statuslink) und
   `tickets.device_ref_json` (Verweis auf ein Gerät in `doku`) und trägt den bestehenden Tickets
@@ -1449,8 +1493,9 @@ bleiben unangetastet.
   Kennung), keine Swimlanes, kein Limit je Spalte, höchstens 50 Karten je Spalte sichtbar.
 - Wartungspläne: der Takt kennt nur Wochentag bzw. Tag im Monat, keine Uhrzeit (immer 07:00 UTC),
   keine Feiertagsregeln und kein „am letzten Werktag“.
-- Automatisierungsregeln: eine Bedingungsebene ohne UND/ODER-Verschachtelung, keine Aktion
-  „E-Mail an den Kunden“, kein Verschieben auf einen anderen Kunden.
+- Automatisierungsregeln: Gruppen (UND) mit ODER dazwischen, aber keine tiefere Verschachtelung; keine
+  Aktion „Ticket anlegen“ und kein Verschieben auf einen anderen Kunden; Antworten an den Kunden nur
+  über eine Antwortvorlage und mit ausdrücklichem Haken.
 - Timer: keine Zeitmessung über mehrere Geräte hinweg (die Uhr läuft serverseitig je Benutzername,
   aber es gibt keine Warnung, wenn sie über Nacht weiterläuft — der Vorschlag im Dialog ist
   deshalb änderbar).

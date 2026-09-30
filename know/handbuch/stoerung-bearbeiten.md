@@ -245,6 +245,36 @@ Ticketakte:
 Der Eintrag zeigt danach „Entstanden aus Ticket T-…“, das Ticket verlinkt auf den Eintrag. Mehr
 dazu unter [Wissen festhalten](kapitel:wissen-festhalten).
 
+# Regeln, die Tickets von selbst bearbeiten
+
+Unter **Automationen** (Mehr-Menü, Bereich Arbeit) legst du Regeln an, die Routinearbeit an Tickets
+übernehmen. Eine Regel besteht aus einem **Auslöser**, **Bedingungen** und **Aktionen**.
+
+- **Auslöser:** Ticket angelegt, Ticket geändert, Kunde antwortet, zeitgesteuert (jede Minute, für
+  Bedingungen wie „Status seit 4 Stunden“) oder bei Inaktivität (seit n Tagen nichts passiert).
+- **Bedingungen** stehen in **Gruppen**: In einer Gruppe müssen alle Bedingungen zutreffen (UND), zwischen
+  den Gruppen genügt eine (ODER). Zur Wahl stehen Kunde, Vertrag (vorhanden, keiner, Art), Kategorie,
+  Priorität, Gruppe, Quelle (E-Mail, Portal, Telefon, Alarm …), Betreff/Text enthält, Status seit x
+  Stunden, SLA wird knapp oder ist gerissen und Tag/Uhrzeit (innerhalb oder außerhalb der Geschäftszeit
+  aus dem SLA-Kalender). Jede Bedingung lässt sich mit „nicht“ umdrehen. Ohne Bedingung gilt die Regel
+  für jedes Ticket.
+- **Aktionen** laufen der Reihe nach: Zuständig, Gruppe, Priorität, Kategorie oder Tag setzen, interne
+  Notiz schreiben, Beobachter hinzufügen, Status setzen, Person oder Gruppe benachrichtigen und
+  **Warten** („nach 30 Minuten weiter, wenn die Bedingung noch gilt“).
+- **Antwort an den Melder:** Eine Regel kann eine Antwortvorlage an den Kunden schicken. Das geht nur mit
+  dem ausdrücklichen Haken „Ja, diese Antwort geht an den Kunden“. Fehlt dem Ticket die Melder-Adresse,
+  wird der Schritt übersprungen.
+
+Bevor du eine Regel einschaltest, klickst du im Dialog auf **Probelauf**: Du gibst eine Ticketnummer ein
+und siehst, welche Bedingungen zutreffen und was passieren würde. Dabei wird nichts geändert.
+
+**Was die Regel getan hat, steht immer da:** im Verlauf des Tickets („Automatisierungsregel … hat
+gegriffen: …“) und im **Protokoll** der Regel (welches Ticket, welches Ergebnis). Die Liste zeigt die
+letzte Ausführung. Zum Schutz vor Endlosschleifen lösen die Aktionen einer Regel keine weitere Regel
+aus, und eine Regel bremst sich selbst (höchstens 3 Ausführungen je Ticket und Stunde, 30 je Regel in 10
+Minuten). Solange eine Regel **aktiv** ist, gelten Änderungen an Auslöser, Bedingungen und Aktionen erst
+mit „Fertig“.
+
 # Benachrichtigungen
 
 Wer ein Ticket anlegt, kommentiert oder zugewiesen bekommt, **beobachtet** es automatisch. Die

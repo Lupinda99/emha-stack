@@ -67,14 +67,13 @@ test("matches: „inaktiv“ braucht Tage und zählt ab der letzten Änderung", 
   assert.equal(AU.matches({ ...rule, conditions: {} }, ticket({ updated_at: 0 }), { now }), false);
 });
 
-test("plan: nur echte Änderungen, bereits vorhandene Tags und gleicher Zuständiger fallen weg", () => {
+test("dryRun: nur echte Änderungen, bereits vorhandene Tags und gleicher Zuständiger fallen weg", () => {
   const rule = { id: 3, name: "Eskalation", trigger: "anlage", active: true, conditions: {}, actions: { assignee: "a.schmidt", priority: "hoch", addTags: [7, 8], comment: "  " } };
-  const first = AU.plan(rule, ticket(), { existingTagIds: [8] });
-  assert.deepEqual(first.changes, { assignee: "a.schmidt", priority: "hoch", addTags: [7] });
-  assert.equal(first.changes.comment, undefined, "ein Kommentar aus Leerzeichen ist keine Änderung");
-  const second = AU.plan(rule, ticket({ assignee: "a.schmidt", priority: "hoch" }), { existingTagIds: [7, 8] });
-  assert.equal(second, null, "nichts zu tun → kein Vorschlag");
-  assert.equal(AU.plan({ ...rule, active: false }, ticket()), null);
+  const first = AU.dryRun(rule, ticket(), {}, { tagIds: [8] });
+  assert.deepEqual(first.steps.map((s) => s.effect), ["wirkt", "wirkt", "wirkt", "ohne_wirkung"], "Zuständig, Priorität, Tag 7 wirken; Tag 8 hat das Ticket schon");
+  assert.equal(first.steps.length, 4, "ein Kommentar aus Leerzeichen ist keine Aktion");
+  const second = AU.dryRun(rule, ticket({ assignee: "a.schmidt", priority: "hoch" }), {}, { tagIds: [7, 8] });
+  assert.ok(second.steps.every((s) => s.effect === "ohne_wirkung"), "nichts zu tun");
 });
 
 test("describe: jede Regel bekommt einen deutschen Satz", () => {
@@ -82,7 +81,7 @@ test("describe: jede Regel bekommt einen deutschen Satz", () => {
   const text = AU.describe(rule);
   assert.match(text, /Bei Inaktivität/);
   assert.match(text, /seit 5 Tag/);
-  assert.match(text, /Zuständig a.schmidt/);
+  assert.match(text, /Zuständig setzen auf a.schmidt/);
 });
 
 // --- Verwaltung ----------------------------------------------------------------------------------
