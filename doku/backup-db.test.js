@@ -333,6 +333,17 @@ if (!enabled) {
     assert.deepEqual(st, { "Täglich": "ok", "Mit Warnung": "warning", "Offsite": "overdue" }, "kein „Unbekannt“ trotz alter Abfrage");
     assert.equal((await engine.tick(db.pool, { logAudit })).demoRuns, 0, "einmal täglich — nicht je Takt");
     assert.equal(await engine.refreshDemo(db.pool, [kunde]), 0, "echter Kunde: nie");
+
+    // Schwelle/Überwachung an einem Demo-Job ändern: Werte gespeichert, aber keine Neubewertung —
+    // kein Alarm (und damit kein Ticket) für den erfundenen Kunden.
+    const before = (await q(`SELECT count(*)::int AS n FROM rmm_alerts WHERE customer_id = $1`, [demo])).rows[0].n;
+    const p1 = await http("PATCH", `/api/rmm/backups/jobs/${ok}`, { maxAgeHours: 1 });
+    assert.equal(p1.status, 200);
+    assert.equal((await q(`SELECT max_age_hours FROM rmm_backup_jobs WHERE id = $1`, [ok])).rows[0].max_age_hours, 1);
+    const p2 = await http("PATCH", `/api/rmm/backups/jobs/${warn}`, { monitored: false });
+    assert.equal(p2.status, 200);
+    assert.equal((await q(`SELECT monitored, alert_state FROM rmm_backup_jobs WHERE id = $1`, [warn])).rows[0].alert_state, "warning", "alert_state unverändert");
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_alerts WHERE customer_id = $1`, [demo])).rows[0].n, before, "kein Alarm für den Demo-Kunden");
   });
 
   test("doppelt überwacht: die alte Vorlage „Backup-Überwachung Server“ schweigt auf Geräten mit Datensicherung, sonst alarmiert sie", async () => {
