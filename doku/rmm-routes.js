@@ -68,11 +68,12 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   // Alarm-Arbeitsliste (Tiefe-Runde R4): kundenübergreifend, gefiltert, seitenweise, mit
   // Gesamtzahl. Ohne Filter verhält sich die Route wie bisher (lebende Alarme, nach Schwere).
-  //   status    live (Vorgabe: offen/bestätigt/unterdrückt) | open | acknowledged | suppressed | resolved | all
+  //   status    live (offen/bestätigt/unterdrückt; Vorgabe der API) | active (offen/bestätigt — so zählen Seitenleiste, Reiter und
+  //             Karten: ein unterdrückter Alarm ruht und zählt nicht) | open | acknowledged | suppressed | resolved | all
   //   severity  Liste mit Komma (critical,error)       check_type  Check-Art (rmm_checks.type)
   //   customer_id, device_id, age_hours (älter als … Stunden), q (Titel, Gerät, Kunde), id (genau einer)
   const STATUS_SQL = {
-    live: "al.status IN ('open','acknowledged','suppressed')", all: "TRUE",
+    live: "al.status IN ('open','acknowledged','suppressed')", active: "al.status IN ('open','acknowledged')", all: "TRUE",
     open: "al.status = 'open'", acknowledged: "al.status = 'acknowledged'", suppressed: "al.status = 'suppressed'", resolved: "al.status = 'resolved'",
   };
   function alertFilter(query) {

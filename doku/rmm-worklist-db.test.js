@@ -114,6 +114,10 @@ if (!enabled) {
     const row = (await q(`SELECT status, suppressed_until FROM rmm_alerts WHERE id = $1`, [ids[0]])).rows[0];
     assert.equal(row.status, "suppressed");
     assert.ok(Math.abs(new Date(row.suppressed_until) - new Date(until)) < 5000);
+    // Abnahme M2: active = offen + bestätigt, die Menge, die Seitenleiste, Reiter und Dashboard zählen; ein unterdrückter Alarm ruht.
+    assert.equal((await call("GET", `/api/rmm/alerts?status=active&q=LISTE`)).body.total, 1, "active: ohne den unterdrückten");
+    assert.equal((await call("GET", `/api/rmm/alerts?status=live&q=LISTE`)).body.total, 2, "live: mit unterdrückten");
+    assert.equal((await call("GET", `/api/rmm/alerts?status=suppressed&q=LISTE`)).body.total, 1);
     assert.equal((await call("POST", "/api/rmm/alerts/bulk", { ids, action: "suppress", until: new Date(Date.now() + 40 * 86400000).toISOString() })).status, 400);
 
     const noted = await call("PATCH", `/api/alerts/${ids[1]}`, { assignee: "Moritz" });

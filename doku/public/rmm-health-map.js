@@ -21,7 +21,8 @@
   ];
 
   // kind: device = gefilterte Geräteliste · alerts = Alarme (schwere) · agents = Agenten (Freigaben und
-  // Lebenszyklus) · customers = Kundenliste mit Filter · config = Seite der Konfiguration.
+  // Lebenszyklus) · customers = Kundenliste mit Filter (Agenten, die die globale Geräteliste nicht kennt: ohne Gerät,
+  // Quarantäne, Inventar) · config = Seite der Konfiguration.
   // source: welche Überwachung die Zeile braucht (ohne sie steht die Zeile nicht da: keine überwachte
   // Sicherung, kein ausgewertetes Gerät). scope: nur "global" oder überall.
   // Reihenfolge = Anzeige.
@@ -36,7 +37,7 @@
     { key: "alarme-hinweis", group: "warn", kind: "alerts", label: "Hinweise", severity: "info" },
     { key: "offline", group: "warn", kind: "device", label: "Offline länger als 30 Minuten" },
     { key: "freigabe", group: "warn", kind: "agents", label: "Warten auf Freigabe" },
-    { key: "quarantaene", group: "warn", kind: "agents", label: "In Quarantäne" },
+    { key: "quarantaene", group: "warn", kind: "customers", label: "In Quarantäne" },
     { key: "ohne-geraet", group: "warn", kind: "customers", label: "Agent ohne Gerät" },
     { key: "inventar", group: "warn", kind: "customers", label: "Inventar wartet auf Prüfung" },
     { key: "av-veraltet", group: "warn", kind: "device", source: "av", label: "Virenschutz-Signaturen veraltet" },
@@ -106,12 +107,15 @@
       case "agents":
         // Freigabe und Quarantäne entscheidet man in der Agentenliste des RMM; beim Kunden steht sie in der Tabelle.
         return scope === "customer" ? list(`filter=${key}`) : "#/rmm/agenten";
-      case "customers":
-        // Inventar prüft man in Kunde › Geräte (Hinweisleiste über der Tabelle), Agenten ohne Gerät stehen dort als Zeilen.
-        if (scope === "customer") return list(key === "ohne-geraet" ? "filter=ohne-geraet" : "");
+      case "customers": {
+        // Inventar prüft man in Kunde › Geräte (Hinweisleiste über der Tabelle); Agenten ohne Gerät und in Quarantäne stehen
+        // dort als Zeilen (?filter=). Mehrere Kunden: die Kundenliste mit demselben Filter, ein Kunde: dessen Geräte.
+        const kept = key === "ohne-geraet" || key === "quarantaene" ? `filter=${key}` : "";
+        if (scope === "customer") return list(kept);
         return ctx.customerCount === 1 && ctx.firstCustomerId
-          ? (key === "ohne-geraet" ? `#/kunden/${ctx.firstCustomerId}/geraete?filter=ohne-geraet` : `#/kunden/${ctx.firstCustomerId}/geraete`)
+          ? `#/kunden/${ctx.firstCustomerId}/geraete${kept ? `?${kept}` : ""}`
           : `#/rmm/kunden?filter=${key}`;
+      }
       case "config":
         if (key === "checks") return can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm/konfiguration";
         return can("rmm.checks.edit") ? "#/rmm/gruppen" : "#/rmm/konfiguration";
@@ -122,7 +126,30 @@
     }
   }
 
-  const api = { GROUPS, ROWS, STATES, DEVICE_FILTERS, CUSTOMER_FILTERS, rowsFor, hrefFor, isDeviceFilter, filterLabel };
+  // Zusatz hinter der Beschriftung einer Zeile: die Einheit, wo die Zahl nicht die Zeilen der Liste zählt — Gerät × Update,
+  // Agenten (einer ohne Gerät fehlt in der Geräteliste), Zeilen, die auf eine Kundenliste führen. ctx: { n (angezeigte Zahl),
+  // devices (Geräte in der Liste), agents ({ service, unlinked }), customerCount }. Leer, wenn nichts zu erklären ist.
+  function noteFor(scope, key, ctx = {}) {
+    const row = ROWS.find((r) => r.key === key);
+    const n = Number(ctx.n) || 0;
+    if (!row) return "";
+    if (key === "agenten") {
+      const a = ctx.agents || {};
+      return [a.service ? `${a.service} als Dienst` : "", a.unlinked ? `${a.unlinked} ohne Gerät` : ""].filter(Boolean).join(", ");
+    }
+    if (row.unit) {
+      const d = Number(ctx.devices) || 0;
+      return n > 0 ? `auf ${d} ${d === 1 ? "Gerät" : "Geräten"}` : "";
+    }
+    if (row.kind === "customers" && n > 0) {
+      if (scope === "customer") return key === "inventar" ? "Hinweisleiste über der Geräteliste" : "";
+      const c = Number(ctx.customerCount) || 0;
+      return c > 0 ? `bei ${c} ${c === 1 ? "Kunde" : "Kunden"}` : "";
+    }
+    return "";
+  }
+
+  const api = { GROUPS, ROWS, STATES, DEVICE_FILTERS, CUSTOMER_FILTERS, rowsFor, hrefFor, noteFor, isDeviceFilter, filterLabel };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRmmHealth = api;
 })(typeof window !== "undefined" ? window : globalThis);

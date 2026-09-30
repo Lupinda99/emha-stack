@@ -2095,6 +2095,16 @@ zu bemerken.
   `type` ignoriert die Schreibweise. Tabellenzustand (Suche, Typ, Standort, Sortierung, Filter, Seite) kommt allein aus der Adresse;
   `seite` wird auf die letzte Seite begrenzt. `#/rmm/geraete` startet ohne Filter. Tabellenkopf und Auswahlleiste kleben beim
   Scrollen (Kopf unter der Leiste); wird die Tabelle breiter als die Seite, bekommt sie einen eigenen Bildlaufbereich (`.is-scrolling`).
+- **Abnahme Welle 2** (Runde 3): *Eine Definition für Alarme*: offen + bestätigt (`status IN ('open','acknowledged')`) zählen Dashboard,
+  Kunden-Tabelle, Reiter und Seitenleiste; die Alarmliste (`rmm-worklist-ui.js`) öffnet mit `status=active` (API `GET /api/rmm/alerts`,
+  Vorgabe der API bleibt `live` inkl. unterdrückter), unterdrückte stehen hinter `?status=mit-unterdrueckten` und `?status=unterdrueckt`;
+  `lib/rmm-health.test.js` hält die Stellen zusammen. Die Tabelle `#/rmm/kunden` liest die Zahlen aus `fleet-summary` (`customers[].values`,
+  gleiche Definitionen wie die Karte) und verlinkt mit `hrefFor("customer", <Schlüssel>)` — nie auf `#/kunden/<id>/rmm?abschnitt=…` (Einstellungen)
+  außer beim grünen Haken; `rmm-health-map.test.js` prüft Schlüssel und Ziele. `noteFor(scope, key, ctx)` (Katalog) liefert den Zusatz
+  hinter der Beschriftung, wo die Zahl nicht die Zeilen zählt (Gerät × Update, Agent ohne Gerät, „bei n Kunden"). „In Quarantäne" ist wie
+  „Agent ohne Gerät" eine Zeile der Art `customers`. `/api/customers/:id/dashboard` liefert `recent[].title` aus
+  `lib/rmm-overview-text.js` (`auditActivity`) für „Letzte Änderungen". Die Konfigurationszeilen (`checks`, `gruppen`) bekommen ihren Wert
+  über `extra` im Dashboard — Schlüssel wie im Katalog (Test).
 - Tests: `rmm-health-map.test.js`, `lib/rmm-health.test.js`, `lib/rmm-health-routes.test.js` (Serverfälle mit express),
   `lib/rmm-health-db.test.js` (`TEST_DB=1`), `nav-map.test.js`, `device-table.test.js`, `device-file-routes.test.js`.
 

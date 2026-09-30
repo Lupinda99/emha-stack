@@ -205,3 +205,22 @@ test("loadHealth: Zwischenspeicher, ?frisch umgeht ihn (gedrosselt)", async () =
   assert.equal(rebuilds(), 2, "und aktualisiert den Speicher");
   health.resetHealthCache();
 });
+
+test("Alarme zählen überall gleich: offen + bestätigt, unterdrückte ruhen (Abnahme M2)", () => {
+  // Eine Definition für Zahl (Dashboard, Kunden-Tabelle), Reiter, Seitenleiste und die Liste dahinter (status=active). Steht
+  // hier, weil die Stellen in fünf Dateien leben und eine einzelne Abweichung eine Zahl ≠ Zeilen der Liste ergibt.
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const read = (...p) => fs.readFileSync(path.join(__dirname, "..", ...p), "utf8");
+  const two = /status IN \('open', ?'acknowledged'\)/;
+  assert.match(read("lib", "rmm-health.js"), two, "Zahlen je Kunde (Gerätegesundheit)");
+  assert.match(read("lib", "rmm-health-routes.js"), two, "Reiter Alarme (tab-counts)");
+  assert.match(read("customer-tab-counts.js"), two, "Reiter Alarme beim Kunden");
+  assert.match(read("rmm-routes.js"), /active: "al\.status IN \('open','acknowledged'\)"/, "Liste: status=active");
+  // Seitenleiste: zwei Abfragen, offen + bestätigt.
+  const shell = read("public", "work-shell-ui.js");
+  assert.match(shell, /status=open/);
+  assert.match(shell, /status=acknowledged/);
+  // Die Arbeitsliste öffnet mit status=active, nicht mit den unterdrückten.
+  assert.match(read("public", "rmm-worklist-ui.js"), /\|\| "active"/);
+});
