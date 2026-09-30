@@ -721,7 +721,8 @@ function requirePermission(req, res, name) {
     entityType: "request", entityName: `${req.method} ${req.path}`, action: "denied",
     detail: `Recht ${name} fehlt`, actor: currentUser(req), result: "denied",
   }).catch((e) => console.error("audit:", e.message));
-  res.status(403).json({ error: "Dafür fehlt das Recht." });
+  // permission/permissionLabel: die 403-Seite der Oberfläche nennt damit das fehlende Recht (Live-Check H6).
+  res.status(403).json({ error: "Dafür fehlt das Recht.", permission: name, permissionLabel: stackPerms.labelOf(name) });
   return false;
 }
 

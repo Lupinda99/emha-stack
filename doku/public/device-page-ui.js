@@ -388,7 +388,8 @@ function dpCaps(ctx) {
     software: Boolean(agent) && can("rmm.software.read"),
     hyperv: Boolean((metrics && Array.isArray(metrics.vms)) || (inv && inv.n_vms > 0) || /hyper-?v/i.test(roles)),
     tools: agent && typeof RMM_TOOLS !== "undefined"
-      ? window.dokuDevicePage.TOOL_SUBS.map((s) => s.key).filter((k) => RMM_TOOLS.some((t) => t.key === k && can(t.perm)))
+      ? window.dokuDevicePage.TOOL_SUBS.map((s) => s.key)
+        .filter((k) => RMM_TOOLS.some((t) => t.key === k && can(t.perm)) && (k !== "fernsteuerung" || can("rmm.remote.desktop")))
       : [],
     alerts: ctx.data ? (ctx.data.alerts || []).length : 0,
   };
@@ -476,7 +477,8 @@ function dpHeadHtml(ctx, tab, sub) {
   const inMaint = (ctx.maint || []).some((m) => m.active);
   const status = [
     `<span class="dp-health ${health.st}"><span aria-hidden="true">${health.sign}</span> ${escapeHtml(health.word)}</span>`,
-    contactText ? `<span class="dp-contact"><span class="dot ${contact.dot}" aria-hidden="true"></span>${escapeHtml(contactText)}</span>` : "",
+    // Der Punkt nur für online/zuletzt: bei „Offline“/„noch nie“ steht das ○ des Zustandswortes schon davor (Live-Check H7).
+    contactText ? `<span class="dp-contact">${contact.dot === "is-never" || health.st === "st-off" ? "" : `<span class="dot ${contact.dot}" aria-hidden="true"></span>`}${escapeHtml(contactText)}</span>` : "",
     inMaint ? `<span class="badge badge-info">‖ Wartung</span>` : "",
     `<span class="muted">${escapeHtml(facts.join(" · "))}</span>`,
   ].filter(Boolean);
@@ -918,6 +920,8 @@ function dpRenderOverview(ctx, body) {
   </div></div>`;
   dpWireAlerts(ctx, body);
   dpWireSuggestions(ctx, body);
+  const activityCard = body.querySelector("#dp-activity-card");
+  if (activityCard) renderDeviceActivityCard(activityCard, ctx.customerId, ctx.dev);
   if (d) {
     dpFillTickets(ctx, "dp-ov-tickets");
     dpLoadSparks(ctx);
@@ -1193,22 +1197,34 @@ const DP_AUDIT_WORDS = {
   merged: "Zusammengeführt", linked: "Verknüpft", unlinked: "Verknüpfung gelöst", imported: "Importiert",
   "secret-revealed": "Kennwort angezeigt", "secret-copied": "Kennwort kopiert", command: "Befehl", "command-cancelled": "Befehl abgebrochen",
   approved: "Freigegeben", quarantined: "In Quarantäne", revoked: "Gesperrt",
+  "command-created": "Befehl angelegt", "alert-noted": "Alarm: Notiz ergänzt", "alert-ticket": "Alarm: Ticket angelegt",
+  "alert-opened": "Alarm geöffnet", "alert-acknowledged": "Alarm bestätigt", "alert-resolved": "Alarm behoben", "remote-session": "Fernsteuerung",
+  "command-success": "Befehl erledigt", "command-failed": "Befehl fehlgeschlagen", "command-warning": "Befehl mit Warnung erledigt", "command-expired": "Befehl abgelaufen",
 };
+// Befehls-Einträge tragen Befehlscode und Parameter als Rohtext („SERVICE_LIST {…} [check]“): ohne rmm.view nur der Rest.
+function dpFeedDetail(x) {
+  const d = String(x.detail || "");
+  if (!/^command-/.test(x.action || "")) return d;
+  return d.replace(/^[A-Z][A-Z0-9_]{2,}\s*/, "").replace(/^\{.*?\}\s*/, "").replace(/\s*\[\w+\]\s*$/, "").trim();
+}
 function dpFeedHtml(audit, limit) {
   const items = (audit || []).slice(0, limit);
   if (!items.length) return `<p class="m-0 text-sm muted">Für dieses Gerät wurde noch nichts aufgezeichnet.</p>`;
   const P = window.dokuDevicePage;
   return `<ul class="feed-list">${items.map((x) => `<li>
     <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><b>${escapeHtml(DP_AUDIT_WORDS[x.action] || x.action)}</b><time datetime="${escapeHtml(String(x.created_at))}" title="${escapeHtml(window.stackFormat.dateTimeSeconds(x.created_at))}">${escapeHtml(P.feedTime(x.created_at))}</time></div>
-    <p>${escapeHtml([x.detail, x.actor || "unbekannt"].filter(Boolean).join(" · "))}</p>
+    <p>${escapeHtml([dpFeedDetail(x), x.actor || "unbekannt"].filter(Boolean).join(" · "))}</p>
   </li>`).join("")}</ul>`;
 }
 
+// Mit rmm.view speist der Feed (rmm-overview-ui.js) die Karte: dieselben deutschen Texte wie der Reiter (Live-Check N1, vorher
+// standen hier Aktionscodes wie „command-created“). Ohne das Recht bleibt der Verlauf der Geräteseite.
 function dpActivityCardHtml(ctx) {
   if (ctx.kind !== "device") return "";
+  const inner = ctx.rmm && typeof renderDeviceActivityCard === "function" ? `<div id="dp-activity-card"></div>` : dpFeedHtml(ctx.data.audit, 15);
   return `<section class="card is-fill dp-activity">
     <div class="card-head"><h2>Aktivitäten</h2><span class="card-meta"><a href="${dpHref(ctx, "aktivitaeten")}">alle</a></span></div>
-    <div class="card-scroll">${dpFeedHtml(ctx.data.audit, 15)}</div>
+    <div class="card-scroll">${inner}</div>
   </section>`;
 }
 
@@ -1371,7 +1387,9 @@ function dpRenderAlarms(ctx, body) {
 function dpRenderActivity(ctx, body) {
   if (ctx.rmm && typeof renderDeviceActivity === "function") {
     body.innerHTML = `<div class="work-body" id="dp-activity-host"></div>`;
-    renderDeviceActivity(body.querySelector("#dp-activity-host"), ctx.customerId, ctx.dev);
+    // Art und Zeitraum stehen in der Adresse (?kind=…&days=…): Zurück und Neuladen behalten sie (Live-Check N4).
+    const query = new URLSearchParams(location.hash.split("?")[1] || "");
+    renderDeviceActivity(body.querySelector("#dp-activity-host"), ctx.customerId, ctx.dev, query, dpName(ctx));
     return;
   }
   body.innerHTML = `<div class="work-body"><section class="card">

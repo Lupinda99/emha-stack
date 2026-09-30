@@ -328,9 +328,86 @@ test("Geräteseite: der Feed ersetzt den Verlauf nur mit rmm.view, sonst bleibt 
   const dp = read("device-page-ui.js");
   const i = dp.indexOf("function dpRenderActivity(ctx, body)");
   const fn = dp.slice(i, dp.indexOf("// Reiter „Dokumentation“", i));
-  assert.ok(fn.includes("ctx.rmm") && fn.includes('renderDeviceActivity(body.querySelector("#dp-activity-host"), ctx.customerId, ctx.dev)'));
+  assert.ok(fn.includes("ctx.rmm") && fn.includes('renderDeviceActivity(body.querySelector("#dp-activity-host"), ctx.customerId, ctx.dev, query, dpName(ctx))'));
+  assert.ok(fn.includes('new URLSearchParams(location.hash.split("?")[1] || "")'), "Art und Zeitraum aus der Adresse");
   assert.ok(fn.includes("dpFeedHtml(ctx.data.audit, 50)"), "Rückfall ohne Recht");
   assert.ok(fn.includes("Alle Änderungen des Kunden"));
+});
+
+test("Geräte-Überblick: die Karte Aktivitäten kommt aus dem Feed (deutsche Texte), ohne rmm.view bleibt der Verlauf ohne Rohcode", () => {
+  const dp = read("device-page-ui.js");
+  const card = dp.slice(dp.indexOf("function dpActivityCardHtml(ctx)"), dp.indexOf("function dpWireAlerts"));
+  assert.ok(card.includes("ctx.rmm && typeof renderDeviceActivityCard") && card.includes('id="dp-activity-card"'), "Feed speist die Karte");
+  assert.ok(card.includes("dpFeedHtml(ctx.data.audit, 15)"), "Rückfall ohne Recht");
+  const overview = dp.slice(dp.indexOf("function dpRenderOverview("), dp.indexOf("function dpAgentShortcutsHtml"));
+  assert.ok(overview.includes('renderDeviceActivityCard(activityCard, ctx.customerId, ctx.dev)'));
+  // Der Rückfall zeigt nie „command-created“ oder einen Befehlscode.
+  const words = dp.slice(dp.indexOf("const DP_AUDIT_WORDS"), dp.indexOf("function dpFeedHtml"));
+  for (const code of ["command-created", "alert-noted", "alert-ticket", "remote-session"]) assert.ok(words.includes(`"${code}": "`), code);
+  const detail = new Function(`${words.slice(words.indexOf("function dpFeedDetail"))}; return dpFeedDetail;`)();
+  assert.equal(detail({ action: "command-created", detail: 'SERVICE_LIST {"x":1} [check]' }), "");
+  assert.equal(detail({ action: "command-created", detail: "RESTART_SERVICE" }), "");
+  assert.equal(detail({ action: "updated", detail: "Standort gesetzt: Bauhof" }), "Standort gesetzt: Bauhof", "andere Einträge unverändert");
+});
+
+test("Geräteseite: Fernsteuerung im Werkzeuge-Menü nur mit dem Recht zur Fernsteuerung; Statuszeile ohne zweiten Offline-Punkt", () => {
+  const dp = read("device-page-ui.js");
+  assert.ok(dp.includes('(k !== "fernsteuerung" || can("rmm.remote.desktop"))'));
+  const i = dp.indexOf('<span class="dp-contact">');
+  const line = dp.slice(i, dp.indexOf("\n", i));
+  assert.ok(line.includes('contact.dot === "is-never" || health.st === "st-off" ? ""'), "kein blasser Punkt hinter dem Zustandswort ○ Offline");
+});
+
+test("Aktivitäten auf dem Gerät: Adresse der Geräteseite, Art und Zeitraum bleiben in der Adresse", () => {
+  assert.equal(O.baseHash("activity", D), "#/kunden/33/geraete/513/aktivitaeten");
+  assert.equal(O.baseHash("activity", O.scopeOf(33, "agent-42")), "#/kunden/33/geraete/agent-42/aktivitaeten");
+  assert.equal(O.baseHash("activity", C), "#/kunden/33/aktivitaeten", "Kunde unverändert");
+  assert.equal(O.baseHash("activity", G), "#/rmm/aktivitaeten");
+  const src = read("rmm-overview-ui.js");
+  const sync = src.slice(src.indexOf("function ovSyncHash("), src.indexOf("// Alle Einträge eines Feeds"));
+  assert.ok(sync.includes('scope.level === "device" && kind !== "activity"'), "nur die Aktivitäten schreiben auf dem Gerät in die Adresse");
+  assert.ok(sync.includes("history.replaceState(history.state,"), "gemerkte Scrollposition des Verlaufseintrags bleibt");
+  // Rundlauf Gerät: ohne Zeitgrenze ist die Vorgabe, abweichende Auswahl steht in der Adresse.
+  assert.equal(O.activityQuery({ kind: "changes", days: null }, null), "kind=changes");
+  assert.deepEqual(O.parseActivityState("kind=changes&days=30", null), { kind: "changes", days: 30 });
+});
+
+test("CSV der Alarme: Spalten wie die Tabelle, Wörter statt Codes, Formeln entschärft, Knopf holt alle Seiten der Filter", () => {
+  const rows = [{ title: "=Laufwerk D: voll", detail: "Check Speicherplatz", severity: "critical", status: "acknowledged", device_name: "PC-1", customer_name: "Muster GmbH",
+    opened_at: "2026-09-30T12:05:00.000Z", assignee: "J. Weber", note: "Kunde informiert; Rückruf", ticket_label: "T-1042" }];
+  const lines = O.alertCsv(rows).split("\r\n");
+  assert.equal(lines[0], "Alarm;Details;Schwere;Status;Gerät;Kunde;Seit;Zuständig;Notiz;Ticket");
+  assert.equal(lines[1], "'=Laufwerk D: voll;Check Speicherplatz;Kritisch;bestätigt;PC-1;Muster GmbH;30.09.2026 14:05;J. Weber;\"Kunde informiert; Rückruf\";T-1042");
+  assert.equal(O.alertCsv([]), "Alarm;Details;Schwere;Status;Gerät;Kunde;Seit;Zuständig;Notiz;Ticket");
+  const wl = read("rmm-worklist-ui.js");
+  assert.ok(wl.includes('id="wl-csv"') && wl.includes("window.dokuOverview.alertCsv(rows)"));
+  assert.ok(wl.includes("wlApiUrl(wlState.filters, offset, 200)"), "alle Seiten, gleiche Filter");
+  assert.ok(wl.includes("function wlApiUrl(f, offset = (f.page - 1) * WL_PAGE, limit = WL_PAGE)"), "Liste selbst unverändert (Seite × 50)");
+});
+
+test("CSV der Aktivitäten: Spalten je Ebene, Zeit in Berlin, Stufe als Wort, Formeln entschärft", () => {
+  const rows = [
+    { at: "2026-09-30T12:05:00.000Z", kind: "commands", level: "ok", title: "=SUMME(A1)", detail: "Erfolg; mit Semikolon", actor: "M. Häberle", deviceName: "PC-1", customerName: "Muster GmbH" },
+    { at: "2026-09-30T10:00:00.000Z", kind: "alerts", level: "ok", title: "Alarm behoben: Laufwerk D", detail: "", actor: "", deviceName: "SRV-1", customerName: "Muster GmbH" },
+    { at: "2026-09-29T09:00:00.000Z", kind: "changes", level: "info", title: "Gerät „PC-1“ geändert", detail: "@Standort", actor: "A. Weber", deviceName: "PC-1", customerName: "Muster GmbH" },
+    { at: "2026-09-29T08:00:00.000Z", kind: "remote", level: "crit", title: "Fernsteuerung abgelehnt", detail: "", actor: "J. Weber", deviceName: "PC-1", customerName: "Muster GmbH" },
+  ];
+  const g = O.activityCsv(rows, G).split("\r\n");
+  assert.equal(g[0], "Zeit;Art;Stufe;Titel;Details;Person;Gerät;Kunde");
+  assert.ok(g[1].startsWith("30.09.2026 14:05;Befehle und Skripte;Erfolgreich;'=SUMME(A1);\"Erfolg; mit Semikolon\";M. Häberle;PC-1;Muster GmbH"), g[1]);
+  assert.ok(g[2].includes(";Alarme;Behoben;"), "Alarm: Behoben statt Erfolgreich");
+  assert.ok(g[3].includes(";Änderungen;;") && g[3].includes(";'@Standort;"), "Information ohne Wort, Formel am Zellanfang entschärft");
+  assert.ok(g[4].includes(";Fernsteuerung;Fehler;"));
+  assert.equal(O.activityCsv(rows, C).split("\r\n")[0], "Zeit;Art;Stufe;Titel;Details;Person;Gerät", "Kunde: ohne Kundenspalte");
+  assert.equal(O.activityCsv(rows, D).split("\r\n")[0], "Zeit;Art;Stufe;Titel;Details;Person", "Gerät: ohne Geräte- und Kundenspalte");
+  assert.equal(O.activityCsv([], G), "Zeit;Art;Stufe;Titel;Details;Person;Gerät;Kunde");
+  // Extra-Arten der Karte „Ausgeführte Aktionen“ tragen ihren Namen.
+  assert.ok(O.activityCsv([{ ...rows[0], kind: "scripts" }], G).includes(";Skripte und Jobs;"));
+  // Der Knopf holt alle Seiten über die Marke (nicht nur die angezeigten) und meldet die Obergrenze ohne bekannte Gesamtzahl.
+  const src = read("rmm-overview-ui.js");
+  assert.ok(src.includes("ovFetchAllActivity((before) => api(O.activityUrl(scope, st, before, 200)))"));
+  assert.ok(src.includes('cut === true ? "weitere"'));
+  assert.ok(src.includes('id="ov-csv"'));
 });
 
 test("index.html: Skript nach device-table-ui.js, geänderte Dateien mit neuer Version", () => {
