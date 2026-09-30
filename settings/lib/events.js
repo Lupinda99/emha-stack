@@ -7,7 +7,9 @@
 // Werkseinstellung; der Admin setzt Vorgaben, jeder Nutzer seine eigene Wahl, je Kanal getrennt.
 // In-App ist für alles an, was eine Person direkt betrifft (Zuweisung, Kundenantwort, Kommentar/
 // Erwähnung auf einem beobachteten Ticket, SLA, Alarm); Sammel- und Berichtsereignisse bleiben aus,
-// damit die Glocke nicht zum zweiten Postfach wird. `tickets.watch_update` seit Re-Audit R4/D1
+// damit die Glocke nicht zum zweiten Postfach wird. Ausnahme tickets.new_unassigned (Live-Test
+// 2026-09-30): ein neues Ticket ohne Zuständigen betrifft die Bereitschaft direkt und muss auch in
+// der Glocke erscheinen, nicht nur (wenn ueberhaupt) per Mail — jeder kann es in „Mein Konto" abwaehlen. `tickets.watch_update` seit Re-Audit R4/D1
 // zusätzlich in-app (nicht mail — das bliebe sonst ein Postfach voller Kommentar-Mails): der
 // Posteingang ist jetzt der einzige Weg, auf dem tickets Beobachter erreicht, die app-eigene
 // zweite Glocke (#notif-btn) ist entfernt.
@@ -24,7 +26,7 @@
 
 const EVENTS = [
   { event: "tickets.assigned", app: "tickets", label: "Ticket mir zugewiesen", audience: "Der neue Zuständige", mail: true, inapp: true },
-  { event: "tickets.new_unassigned", app: "tickets", label: "Neues Ticket ohne Zuständigen", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: false },
+  { event: "tickets.new_unassigned", app: "tickets", label: "Neues Ticket ohne Zuständigen", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: true },
   { event: "tickets.customer_reply", app: "tickets", label: "Kunde hat geantwortet", audience: "Zuständiger und Beobachter", mail: true, inapp: true },
   { event: "tickets.watch_update", app: "tickets", label: "Beobachtetes Ticket geändert", audience: "Beobachter (Status, Kommentar)", mail: false, inapp: true },
   { event: "tickets.appointment_changed", app: "tickets", label: "Termin geplant/verschoben/abgesagt", audience: "Zugeteilter Techniker (nicht bei eigener Änderung)", mail: false, inapp: true },

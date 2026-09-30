@@ -208,6 +208,21 @@ function summarize(runs, { lsHint = null, prevLastSuccess = null } = {}) {
   };
 }
 
+// Anzeige „Letzte erfolgreiche Sicherung" (Live-Test 2026-09-30, B7): der Start des letzten Laufs mit
+// Ergebnis Erfolg — eine Warnung ist keine erfolgreiche Sicherung und steht getrennt. `agg` kommt aus
+// rmm_backup_runs: { clean: Start des letzten Erfolgs, warn: Start der letzten Warnung } (oder null).
+// Ohne Lauf im Verlauf (Windows-Server-Sicherung nennt nur „zuletzt erfolgreich") gilt der Wert des
+// Programms; ist er nur durch eine Warnung erklaerbar, bleibt es bei „keine". `last_success_at` in der
+// Tabelle bleibt unveraendert: sie treibt die Ueberfaellig-Pruefung (Warnung zaehlt als durchgefuehrt).
+function successView(agg, lastSuccessAt) {
+  const clean = agg && agg.clean ? new Date(agg.clean) : null;
+  const warn = agg && agg.warn ? new Date(agg.warn) : null;
+  let lastSuccess = clean;
+  if (!clean && !warn && lastSuccessAt) lastSuccess = new Date(lastSuccessAt);
+  const warningAfter = Boolean(warn && (!lastSuccess || warn > lastSuccess));
+  return { lastSuccessAt: lastSuccess, lastWarningAt: warn, warningAfterSuccess: warningAfter };
+}
+
 // Die letzten 14 Läufe als Leiste, ältester links. Jede Zelle trägt ein Zeichen und ein Wort.
 const STRIP_SIGN = { success: "✓", warning: "!", failed: "✕", running: "▸" };
 function strip(runs, n = STRIP_RUNS) {
@@ -228,6 +243,7 @@ function monthStats(runs, { from, to }) {
 }
 
 module.exports = {
+  successView,
   STATUS, RESULT_LABELS, PRODUCT_STATE_LABELS, JOB_TYPE_LABELS, SERVER_ROLES, DISCOVERY_MINUTES, STRIP_RUNS,
   settingsFrom, staleAfterMs, hasProducts, pollInterval, monitoringLabel, evaluate, alarmDecision,
   alertTitle, alertDetail, summarize, strip, monthStats, jobTypeLabel, hoursText, fmt,

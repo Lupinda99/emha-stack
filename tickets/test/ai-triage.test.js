@@ -426,3 +426,45 @@ test("Demo-Daten: zwei Musterbau-Tickets mit Beispiel-Vorschlag, idempotent, ohn
   assert.ok(d.aiSuggestion.fields.length >= 1);
   assert.equal(d.customerName, "Musterbau GmbH");
 });
+
+test("Kopfzeile: nach der Übernahme eines Feldes meldet der Server, was schon übernommen ist", async () => {
+  reply = good();
+  const id = await newTicket("Router blinkt rot", "Der Router im Lager blinkt seit dem Morgen rot.");
+  assert.deepEqual((await detail(id)).aiSuggestion.applied, [], "vorher nichts übernommen");
+  assert.equal((await call("POST", `/api/tickets/${id}/ai-suggestion/apply`, { body: { fields: ["priority"] } })).status, 200);
+  const d = await detail(id);
+  assert.deepEqual(d.aiSuggestion.applied, ["priority"]);
+  assert.ok(d.aiSuggestion.fields.length >= 1, "Rest bleibt offen");
+  // Die Oberfläche zeigt daraus die Kopfzeile „teilweise übernommen“.
+  const ui = fs.readFileSync(path.join(__dirname, "..", "public", "ai-triage-ui.js"), "utf8");
+  assert.match(ui, /s\.applied && s\.applied\.length \? "Vorschlag · teilweise übernommen"/);
+});
+
+test("Ist-Wert der Gruppe kommt live aus dem Ticket, nicht aus dem gespeicherten Vorschlag", async () => {
+  reply = good({ team: "Werkstatt" });
+  const id = await newTicket("Lüfter laut", "Der Lüfter im Serverschrank ist sehr laut.");
+  const adhoc = db.prepare("SELECT id FROM teams WHERE name = 'Ad-hoc'").get();
+  assert.ok(adhoc);
+  db.prepare("UPDATE tickets SET team_id = ? WHERE id = ?").run(adhoc.id, id);
+  const f = (await detail(id)).aiSuggestion.fields.find((x) => x.key === "team");
+  assert.equal(f.suggested, "Werkstatt");
+  assert.equal(f.current, "Ad-hoc");
+});
+
+test("Demo-Vorschlag enthält eine Zeile Kategorie und wird bei älterem Stand nachgezogen", async () => {
+  const { run } = require("../seed-demo");
+  run();
+  const row = db.prepare("SELECT s.ticket_id FROM ticket_ai_suggestions s JOIN tickets t ON t.id = s.ticket_id WHERE s.demo = 1 AND t.title LIKE 'VPN-Zugang%'").get();
+  assert.ok(row, "VPN-Demo-Ticket mit Vorschlag");
+  const before = await detail(row.ticket_id);
+  const cat = before.aiSuggestion.fields.find((f) => f.key === "category");
+  assert.ok(cat, "Kategorie wird vorgeschlagen");
+  assert.notEqual(cat.current, cat.suggested);
+  // Älterer Stand (Kategorie = Ticket-Kategorie) wird beim nächsten Lauf nachgezogen.
+  const old = JSON.parse(db.prepare("SELECT suggestion_json FROM ticket_ai_suggestions WHERE ticket_id = ?").get(row.ticket_id).suggestion_json);
+  db.prepare("UPDATE ticket_ai_suggestions SET suggestion_json = ? WHERE ticket_id = ?").run(JSON.stringify({ ...old, category: "Anfrage" }), row.ticket_id);
+  const again = run();
+  assert.equal(again.aiSuggestionsUpdated, 1);
+  assert.equal(run().aiSuggestionsUpdated || 0, 0, "idempotent");
+  assert.equal(JSON.parse(db.prepare("SELECT suggestion_json FROM ticket_ai_suggestions WHERE ticket_id = ?").get(row.ticket_id).suggestion_json).category, "Änderung");
+});

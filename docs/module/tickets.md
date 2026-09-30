@@ -838,6 +838,20 @@ der Eingang über `TICKETS_IMAP_*` bzw. den zentralen Konnektor, Priorität norm
   **eine Mail je Nutzer, Ticket und 10 Minuten**. Ohne eigenes SMTP läuft Zuweisung/Kundenantwort/
   Kommentar stattdessen über `settings` `/api/internal/notify` (Kanal „In-App", `tickets.assigned`/
   `tickets.customer_reply`/`tickets.watch_update`) in den Posteingang der Shell-Glocke.
+- **Neue Tickets ohne Zuständigen** (`tickets.new_unassigned`) gehen an dieselben Empfänger wie die Mail
+  (`lib/staff-recipients.js`) und stehen seit 2026-09-30 auch in der Glocke: Werkseinstellung im
+  settings-Ereigniskatalog (`settings/lib/events.js`) `inapp: true` (vorher `false`, deshalb kam nur
+  die Mail). Wer sie nicht will, schaltet den Kanal unter „Mein Konto“ ab; eine vom Admin gesetzte
+  Vorgabe (`notification_inapp_defaults`) hat Vorrang vor der Werkseinstellung.
+- **Ansprechpartner-Cache** (`lib/customers-sync.js`, in allen Apps byte-identisch): Kontakte liegen nur
+  im Arbeitsspeicher. Der erste Abgleich nach dem Start holt deshalb alles (`since=0`), erst danach
+  Deltas; `sync.ensureContacts()` wartet darauf (Middleware auf `/api`, Mail-Abruf `ready`), höchstens
+  ein Wiederholversuch je 10 s. Ohne das fanden 3CX-Suche, Popup und Mail-Zuordnung nach jedem Neustart
+  bekannte Kontakte nicht (Live-Test 2026-09-30, B1).
+- **KI-Karte**: Kopfzeile „Vorschlag · teilweise übernommen“, sobald ein Feld übernommen ist
+  (`aiSuggestion.applied`); Ist-Werte von Gruppe/Kunde live aus dem Ticket (`pendingFields(..., names)`).
+  Demo-Seed: Kontakt-Verknüpfung der Demo-Tickets/-Anrufe (`linkDemoContacts`, holt die Kontaktliste aus
+  dem Kundenstamm) und ein Beispiel-Vorschlag mit abweichender Kategorie („Änderung“).
 
 ### Gerät und Wissenseinträge (optional, aus anderen Apps)
 - **Betroffenes Gerät**: im Ticketdetail lässt sich ein Gerät aus der IT-Dokumentation (`doku`)

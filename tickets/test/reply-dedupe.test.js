@@ -127,8 +127,12 @@ before(async () => {
   // CUSTOMERS_INTERNAL_SECRET gesetzt würde POST /api/customers sonst versuchen, den Kunden aktiv
   // beim (Fake-)Kundenstamm anzulegen -- hier soll nur der PULL (Kontaktliste) geprüft werden.
   const db = getDb();
-  const info = db.prepare("INSERT INTO customers (name, central_id, active, created_at) VALUES (?, ?, 1, ?)").run("Musterbau GmbH", customerCentralId, Date.now());
-  customerId = info.lastInsertRowid;
+  // Seit dem Ansprechpartner-Fix wartet die erste API-Anfrage (/api/me oben) auf den ersten Abgleich;
+  // der hat den Kunden dann schon uebernommen -- also nur anlegen, wenn er noch fehlt.
+  const existing = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(customerCentralId);
+  customerId = existing
+    ? existing.id
+    : db.prepare("INSERT INTO customers (name, central_id, active, created_at) VALUES (?, ?, 1, ?)").run("Musterbau GmbH", customerCentralId, Date.now()).lastInsertRowid;
   await app.customerSync.pull();
 });
 after(async () => {

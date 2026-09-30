@@ -133,11 +133,18 @@ function maskedFieldHtml(id, value) {
 }
 function wireMaskedFields(scopeEl) {
   scopeEl.querySelectorAll(".reveal-btn").forEach((btn) => {
+    // Beschriftung im verborgenen Zustand merken ("X anzeigen") und daraus "X verbergen" bilden;
+    // aria-pressed sagt Screenreadern, ob der Klartext gerade sichtbar ist (Bauregel 4).
+    const showLabel = btn.getAttribute("aria-label") || "Anzeigen";
+    const hideLabel = /anzeigen/i.test(showLabel) ? showLabel.replace(/anzeigen/, "verbergen").replace(/Anzeigen/, "Verbergen") : "Verbergen";
+    btn.setAttribute("aria-pressed", "false");
     btn.addEventListener("click", () => {
       const input = document.getElementById(btn.dataset.target);
       const showing = input.type === "text";
       input.type = showing ? "password" : "text";
       btn.classList.toggle("active", !showing);
+      btn.setAttribute("aria-pressed", showing ? "false" : "true");
+      btn.setAttribute("aria-label", showing ? showLabel : hideLabel);
       btn.title = showing ? "Anzeigen" : "Verbergen";
     });
   });

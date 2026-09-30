@@ -318,14 +318,15 @@ function saveSuggestion(db, ticketId, suggestion, { model, now, demo = 0 }) {
 // Felder, die noch etwas ändern würden (Vorschlag ≠ aktueller Stand, noch nicht übernommen).
 const PRIORITY_WORDS = { niedrig: "Niedrig", normal: "Normal", hoch: "Hoch", kritisch: "Kritisch" };
 const FIELD_LABELS = { category: "Kategorie", priority: "Priorität", team: "Gruppe", customer: "Kunde", device: "Gerät" };
-function pendingFields(stored, ticket, deviceRef) {
+// `names` (optional): { team(id), customer(id) } liefert den Ist-Wert von Gruppe/Kunde live aus dem Ticket.
+function pendingFields(stored, ticket, deviceRef, names = {}) {
   const s = stored.suggestion;
   const done = new Set(stored.applied);
   const out = [];
   if (s.category && !done.has("category") && s.category !== (ticket.category || null)) out.push({ key: "category", label: FIELD_LABELS.category, current: ticket.category || null, suggested: s.category });
   if (s.priority && !done.has("priority") && s.priority !== ticket.priority) out.push({ key: "priority", label: FIELD_LABELS.priority, current: ticket.priority, suggested: s.priority });
-  if (s.teamId && !done.has("team") && s.teamId !== (ticket.team_id || null)) out.push({ key: "team", label: FIELD_LABELS.team, current: null, suggested: s.teamName });
-  if (s.customer && !done.has("customer") && s.customer.id !== ticket.customer_id) out.push({ key: "customer", label: FIELD_LABELS.customer, current: null, suggested: s.customer.name });
+  if (s.teamId && !done.has("team") && s.teamId !== (ticket.team_id || null)) out.push({ key: "team", label: FIELD_LABELS.team, current: ticket.team_id && names.team ? names.team(ticket.team_id) : null, suggested: s.teamName });
+  if (s.customer && !done.has("customer") && s.customer.id !== ticket.customer_id) out.push({ key: "customer", label: FIELD_LABELS.customer, current: ticket.customer_id && names.customer ? names.customer(ticket.customer_id) : null, suggested: s.customer.name });
   if (s.device && !done.has("device") && !(deviceRef && deviceRef.key === s.device.key)) out.push({ key: "device", label: FIELD_LABELS.device, current: deviceRef ? deviceRef.name : null, suggested: s.device.name });
   return out;
 }

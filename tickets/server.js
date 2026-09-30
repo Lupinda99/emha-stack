@@ -220,6 +220,16 @@ function createApp(options = {}) {
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
   const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
 
+  // Ansprechpartner liegen nur im Arbeitsspeicher der Sync-Bibliothek. Solange der erste
+  // vollstaendige Abgleich nach einem Neustart nicht fertig ist, wartet jede API-Anfrage darauf
+  // (3CX-Kontaktsuche, Anrufer-Popup, Ansprechpartner-Auswahl) -- sonst hiesse es "unbekannt",
+  // obwohl der Kontakt im Kundenstamm steht (Live-Test 2026-09-30, B1). Wirft nie; ist der
+  // Kundenstamm nicht erreichbar, geht die Anfrage nach hoechstens einem Timeout weiter.
+  app.use("/api", (req, res, next) => {
+    if (!CUSTOMERS_INTERNAL_SECRET || !app.customerSync || app.customerSync.status().contactsLoaded) return next();
+    app.customerSync.ensureContacts().then(() => next(), () => next());
+  });
+
   // Dieselbe Prüfung für alle drei Console-Endpunkte. Immer 404, nie 403 (siehe oben).
   function consoleAuthOk(req) {
     if (!CUSTOMERS_INTERNAL_SECRET) return false;
@@ -1490,8 +1500,8 @@ function createApp(options = {}) {
   // Mail-Ereignis zu einem frisch angelegten Ticket (Vertrag Einstellungen 4), NACH dem Commit
   // aufzurufen: trägt das Ticket schon einen Zuständigen (Formularwahl, Wartungsplan oder
   // Anlage-Regel), bekommt er `tickets.assigned` — außer er hat es selbst angelegt. Sonst geht
-  // `tickets.new_unassigned` an die Gruppe tool-tickets. Nur über den zentralen Weg; die Glocke
-  // bleibt wie sie ist (dort gibt es für die Anlage keinen Eintrag).
+  // `tickets.new_unassigned` an "das Team" (siehe unten). Nur über den zentralen Weg (settings);
+  // der Posteingang der Glocke haengt am Ereigniskatalog dort (settings/lib/events.js: inapp).
   // Mail an "das Team": Mitglieder der Ticket-Gruppe, sonst alle mit dem Recht, Pool-Tickets zu sehen,
   // dazu immer admins und tool-tickets (lib/staff-recipients.js). Liefert das Versprechen (für Tests).
   const POOL_PERMS = ["tickets.offene-pool-sehen", "tickets.alle-sehen"];
@@ -1655,13 +1665,14 @@ function createApp(options = {}) {
     const stored = AI.parseStored(AI.getRow(db, row.id));
     if (!stored || stored.state !== "offen") return null;
     const s = stored.suggestion;
-    const fields = AI.pendingFields(stored, row, parseJsonObject(row.device_ref_json));
+    // Ist-Werte live aus dem Ticket (nicht aus dem gespeicherten Vorschlag): Gruppe und Kunde per Name.
+    const fields = AI.pendingFields(stored, row, parseJsonObject(row.device_ref_json), { team: teamName, customer: customerName });
     const similar = (Array.isArray(s.similar) ? s.similar : [])
       .map((x) => db.prepare("SELECT id, number, title, status, customer_id, assignee, created_by FROM tickets WHERE id = ? AND status NOT IN ('geloest','geschlossen')").get(Number(x && x.id)))
       // Nur Tickets, die der Nutzer auch sonst sehen dürfte (ohne „Alle Tickets sehen“ kein Fremdtitel).
       .filter((r) => r && VIS.isActiveCustomerId(db, r.customer_id) && PERMISSIONS.ticketVisible(req, r, authUser(req).username))
       .map((r) => ({ id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title, status: r.status }));
-    return { summary: s.summary || "", fields, similar, createdAt: stored.created_at, model: stored.model, demo: !!stored.demo };
+    return { summary: s.summary || "", fields, applied: Array.isArray(stored.applied) ? stored.applied : [], similar, createdAt: stored.created_at, model: stored.model, demo: !!stored.demo };
   }
 
   app.post("/api/tickets/:id/ai-suggestion/apply", (req, res) => {
@@ -5757,15 +5768,17 @@ function start() {
   // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
   const PORT = Number(process.env.PORT) || 3000;
   const app = createApp();
+  // Der Mail-Abruf ordnet Absender ueber den Ansprechpartner-Cache zu: erst abrufen, wenn er voll ist.
+  const contactsReady = process.env.CUSTOMERS_INTERNAL_SECRET && app.customerSync ? () => app.customerSync.ensureContacts() : undefined;
   // E-Mail-Abruf nur, wenn ein IMAP-Host gesetzt ist. Der Timer ist unref'd: er hält den Prozess
   // nicht am Leben und verhindert kein sauberes Beenden.
   if (inbound.imapConfigured()) {
-    inbound.startPolling(app.mailHooks);
+    inbound.startPolling(app.mailHooks, { ready: contactsReady });
     console.log("tickets: E-Mail-Eingang aktiv (Abruf alle 60 s)");
   }
   // Eingerichtete Postfächer (Verwaltung → E-Mail-Eingang): je aktivem IMAP-Postfach ein Abruf im
   // Minutentakt; ohne Postfach-Zeile passiert nichts.
-  mailboxPoll.startMailboxPolling(getDb(), app.mailHooks);
+  mailboxPoll.startMailboxPolling(getDb(), app.mailHooks, { ready: contactsReady });
   // Zentraler Konnektor (settings): Zustand im Minutentakt merken, damit emailAvailable() ohne
   // Netzaufruf antworten kann. Mit eigenem Umgebungs-SMTP unnötig, aber harmlos.
   if (!envSmtpAvailable()) startCentralStatusPolling();

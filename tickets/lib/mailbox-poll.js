@@ -41,12 +41,13 @@ async function pollAll(db, hooks, deps = {}) {
   return out;
 }
 
-function startMailboxPolling(db, hooks, { intervalMs = POLL_INTERVAL_MS, deps } = {}) {
+function startMailboxPolling(db, hooks, { intervalMs = POLL_INTERVAL_MS, deps, ready } = {}) {
   let running = false;
   const tick = async () => {
     if (running) return;
     running = true;
     try {
+      if (ready) await ready();
       await pollAll(db, hooks, deps);
     } catch (err) {
       console.error("tickets: Postfach-Abruf fehlgeschlagen:", (err && err.message) || err);

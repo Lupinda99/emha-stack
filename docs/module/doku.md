@@ -930,6 +930,10 @@ wie Prüfskripte der Checks, `source 'check'`) und wertet die Ausgabe aus.
   (`?abschnitt=datensicherung`), Geräteansicht › Überblick (nur mit gefundenem Programm), Kachel
   „Sicherungen mit Problemen" und Spalte „Datensicherung" im Lagebild (`app.js`). Laufleiste
   `.run-strip` zentral in `shared/tokens.css` (Katalog `design.html`), jede Zelle mit Zeichen.
+  Spalte „Letzte erfolgreiche Sicherung“ = Start des letzten Laufs mit Ergebnis Erfolg
+  (`backups.successView`, aus `rmm_backup_runs`); Warnungen stehen getrennt („danach nur Warnung …“,
+  im Detail „Letzte Warnung“). `rmm_backup_jobs.last_success_at` bleibt unverändert und treibt die
+  Überfällig-Prüfung (eine Warnung zählt dort als durchgeführte Sicherung).
 - **Monatsbericht** (`rmm-monthly-report-routes.js backupStats`): Kennzahl in der Übersicht und
   Abschnitt „Datensicherung" (Läufe, Erfolgsquote, Warnung, Fehler, letzte erfolgreiche, Stand heute).
 - **Demo**: Musterbau HV-01 (Veeam: „Server täglich" ok, „Exchange und SQL" 3 Warnungen → Alarm,

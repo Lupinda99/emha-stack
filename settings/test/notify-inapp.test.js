@@ -50,6 +50,7 @@ function payload(extra = {}) {
 test("Katalog: jedes Ereignis hat eine In-App-Vorgabe, Zuweisungen sind an", () => {
   for (const e of EVENTS) assert.equal(typeof e.inapp, "boolean", e.event);
   assert.equal(EVENTS.find((e) => e.event === "tickets.assigned").inapp, true);
+  assert.equal(EVENTS.find((e) => e.event === "tickets.new_unassigned").inapp, true, "neue unzugewiesene Tickets erscheinen in der Glocke");
   assert.equal(EVENTS.find((e) => e.event === "tickets.report_monthly").inapp, false);
 });
 

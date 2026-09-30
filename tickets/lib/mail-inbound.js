@@ -533,13 +533,14 @@ async function pollOnce(hooks, deps = {}, target = {}) {
 
 // Takt alle 60 s, unref() — ein laufender Timer darf den Prozess nicht am Beenden hindern
 // (Tests, `docker stop`). Läuft nie zwei Durchläufe parallel.
-function startPolling(hooks, { intervalMs = POLL_INTERVAL_MS, deps } = {}) {
+function startPolling(hooks, { intervalMs = POLL_INTERVAL_MS, deps, ready } = {}) {
   if (!imapConfigured()) return null;
   let running = false;
   const tick = async () => {
     if (running) return;
     running = true;
     try {
+      if (ready) await ready();
       await pollOnce(hooks, deps);
     } catch (err) {
       console.error("tickets: E-Mail-Abruf fehlgeschlagen:", err.message);

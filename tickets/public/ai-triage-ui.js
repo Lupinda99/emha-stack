@@ -24,7 +24,7 @@ function aiSuggestionCardHtml(t) {
     ? `<p class="ai-similar"><strong>Ähnliche offene Tickets:</strong> ${s.similar.map((x) => `<a href="#/tickets/${x.id}" class="mono">${escapeHtml(x.label)}</a> <span class="muted">${escapeHtml(x.title)}</span> <span class="badge">${escapeHtml(STATUS_SIGN[x.status] || "")} ${escapeHtml(STATUS_LABELS[x.status] || x.status)}</span>`).join(" · ")}</p>`
     : "";
   return `<section class="card no-print ai-card" id="ai-card" aria-labelledby="h-ai">
-    <div class="card-head"><h2 class="card-title" id="h-ai">KI-Vorschlag</h2><span class="badge badge-info">Vorschlag · noch nichts geändert</span></div>
+    <div class="card-head"><h2 class="card-title" id="h-ai">KI-Vorschlag</h2><span class="badge badge-info">${s.applied && s.applied.length ? "Vorschlag · teilweise übernommen" : "Vorschlag · noch nichts geändert"}</span></div>
     <p class="ai-summary">${escapeHtml(s.summary)}</p>
     ${rows ? `<ul class="ai-fields">${rows}</ul>` : `<p class="muted">Der Vorschlag deckt sich mit dem, was schon am Ticket steht.</p>`}
     ${similar}

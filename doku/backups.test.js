@@ -198,3 +198,36 @@ test("doppelt überwacht: nur Checks der Vorlage „Backup-Überwachung Server�
   assert.equal(v.sampleAt.toISOString(), "2026-09-30T08:00:00.000Z");
   assert.equal(require("./checks").CHECK_TEMPLATES[b.LEGACY_TEMPLATE].label, "Backup-Überwachung Server");
 });
+
+test("Letzte erfolgreiche Sicherung = Start des letzten Erfolgs; Warnungen stehen getrennt (B7)", () => {
+  const b = require("./backups");
+  // Drei Warnungen nach dem letzten Erfolg: Erfolg bleibt der ältere, die Warnung wird gemeldet.
+  const v = b.successView({ clean: "2026-09-26T19:30:00Z", warn: "2026-09-29T19:00:00Z" }, "2026-09-29T19:22:00Z");
+  assert.equal(v.lastSuccessAt.toISOString(), "2026-09-26T19:30:00.000Z");
+  assert.equal(v.lastWarningAt.toISOString(), "2026-09-29T19:00:00.000Z");
+  assert.equal(v.warningAfterSuccess, true);
+  // Erfolg nach der Warnung: keine Warnhinweis-Zeile.
+  const ok = b.successView({ clean: "2026-09-29T19:30:00Z", warn: "2026-09-28T19:00:00Z" }, null);
+  assert.equal(ok.warningAfterSuccess, false);
+  // Nur Warnungen, nie ein Erfolg: keine "erfolgreiche" Zeit, der Programmwert (Warnung) zählt nicht.
+  const onlyWarn = b.successView({ clean: null, warn: "2026-09-29T19:00:00Z" }, "2026-09-29T19:22:00Z");
+  assert.equal(onlyWarn.lastSuccessAt, null);
+  assert.equal(onlyWarn.warningAfterSuccess, true);
+  // Ohne jeden Lauf im Verlauf (Windows-Server-Sicherung): Wert des Programms.
+  const wsb = b.successView(undefined, "2026-09-29T19:18:07Z");
+  assert.equal(wsb.lastSuccessAt.toISOString(), "2026-09-29T19:18:07.000Z");
+  assert.equal(wsb.lastWarningAt, null);
+  // Die Überfällig-Prüfung bleibt bei last_success_at (Warnung zählt als durchgeführt).
+  const now = at("2026-09-30T08:00:00Z");
+  const warnRun = b.evaluate(job({ last_result: "warning", warn_streak: 1, last_success_at: "2026-09-30T07:00:00Z" }), { now, lastResultAt: fresh(now) });
+  assert.equal(warnRun.status, "warning");
+});
+
+test("Oberfläche: Spalte heißt „Letzte erfolgreiche Sicherung“, Warnung getrennt, Kacheln haben Abstand zur Tabelle (B6/B7)", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "public", "rmm-backup-ui.js"), "utf8");
+  assert.match(src, /<th scope="col">Letzte erfolgreiche Sicherung<\/th>/);
+  assert.match(src, /danach nur Warnung/);
+  assert.match(src, /<dt>Letzte Warnung<\/dt>/);
+  assert.match(src, /return `<dl class="facts mt-3">/, "zentrale Abstandsklasse statt Inline-Style");
+  assert.doesNotMatch(src, /Letzte erfolgreiche<\/th>/);
+});

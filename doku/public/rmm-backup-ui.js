@@ -56,14 +56,14 @@ function bkNextRunText(j) {
 function bkJobsTableHtml(jobs, customerId, { device = false } = {}) {
   return `<div class="table-wrap"><table class="data-table is-cards">
     <caption class="sr-only">Sicherungsjobs</caption>
-    <thead><tr><th scope="col">Stand</th><th scope="col">Job</th>${device ? "" : '<th scope="col">Gerät</th>'}<th scope="col">Letzte Läufe</th><th scope="col">Letzte erfolgreiche</th><th scope="col">Nächster Lauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <thead><tr><th scope="col">Stand</th><th scope="col">Job</th>${device ? "" : '<th scope="col">Gerät</th>'}<th scope="col">Letzte Läufe</th><th scope="col">Letzte erfolgreiche Sicherung</th><th scope="col">Nächster Lauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${jobs.map((j) => `<tr>
       <td data-label="Stand">${bkStatusHtml(j)}${j.running ? `<div class="text-xs">${rmmStatusBadge("info", "läuft gerade")}</div>` : ""}${j.alertOpen ? `<div class="text-xs muted">Alarm offen</div>` : ""}</td>
       <th scope="row" data-label="Job">${escapeHtml(j.name)}<div class="text-xs fw-normal muted">${escapeHtml([BK_PRODUCT_SHORT[j.product] || j.productLabel, j.typeLabel, j.target ? `Ziel ${j.target}` : ""].filter(Boolean).join(" · "))}</div>
         <div class="text-xs fw-normal">${escapeHtml(j.reason)}</div></th>
       ${device ? "" : `<td data-label="Gerät">${j.deviceId ? `<a href="#/kunden/${customerId}/geraete/${j.deviceId}">${escapeHtml(j.deviceName)}</a>` : escapeHtml(j.deviceName)}</td>`}
       <td data-label="Letzte Läufe">${bkStripHtml(j.strip)}</td>
-      <td data-label="Letzte erfolgreiche" class="nowrap">${bkTime(j.lastSuccessAt)}<div class="text-xs muted">Schwelle ${escapeHtml(String(j.maxAgeHours))} h${j.ownMaxAge ? " (eigene)" : ""}</div></td>
+      <td data-label="Letzte erfolgreiche Sicherung" class="nowrap">${j.lastSuccessAt ? bkTime(j.lastSuccessAt) : `<span class="muted">keine im Verlauf</span>`}${j.warningAfterSuccess ? `<div class="text-xs"><span class="status-warn"><span aria-hidden="true">!</span> danach nur Warnung ${bkTime(j.lastWarningAt)}</span></div>` : ""}<div class="text-xs muted">Schwelle ${escapeHtml(String(j.maxAgeHours))} h${j.ownMaxAge ? " (eigene)" : ""}</div></td>
       <td data-label="Nächster Lauf" class="text-sm">${escapeHtml(bkNextRunText(j))}</td>
       <td data-label="Aktionen"><button type="button" class="btn btn-ghost btn-sm" data-bk-job="${j.id}">Details …</button></td>
     </tr>`).join("")}</tbody></table></div>`;
@@ -91,11 +91,11 @@ function bkAgentsTableHtml(agents, customerId) {
 }
 
 function bkFactsHtml(p) {
-  return `<dl class="facts">
+  return `<dl class="facts mt-3">
     <div><dt>Überwachung</dt><dd><strong>${escapeHtml(p.modeLabel)}</strong>${p.source ? ` <span class="text-xs muted">(${escapeHtml(p.source)})</span>` : ""}</dd></div>
     ${p.mode === "off" ? "" : `
     <div><dt>Abfrage</dt><dd>alle ${p.intervalMinutes % 60 === 0 ? `${p.intervalMinutes / 60} h` : `${p.intervalMinutes} min`}</dd></div>
-    <div><dt>Überfällig nach</dt><dd>${escapeHtml(String(p.maxAgeHours))} h ohne erfolgreiche Sicherung (je Job änderbar)</dd></div>
+    <div><dt>Überfällig nach</dt><dd>${escapeHtml(String(p.maxAgeHours))} h ohne abgeschlossene Sicherung, eine Sicherung mit Warnung zählt als abgeschlossen (je Job änderbar)</dd></div>
     <div><dt>Alarm</dt><dd>Fehler sofort, Warnung nach ${escapeHtml(String(p.warnAfter))}× in Folge${p.ticket ? ", mit Ticket" : ", ohne Ticket"}</dd></div>`}
   </dl>`;
 }
@@ -238,7 +238,8 @@ async function openBackupJob(jobId, onChange) {
         <div><dt>Programm</dt><dd>${escapeHtml(j.productLabel)}${j.typeLabel ? ` · ${escapeHtml(j.typeLabel)}` : ""}</dd></div>
         <div><dt>Ziel</dt><dd>${escapeHtml(j.target || "–")}</dd></div>
         <div><dt>Letzter Lauf</dt><dd>${bkTime(j.lastRunAt, { year: true })} · ${escapeHtml(j.lastResultLabel)} · ${bkDuration(j.durationSeconds)} · ${bkSize(j.sizeBytes)}</dd></div>
-        <div><dt>Letzte erfolgreiche</dt><dd>${bkTime(j.lastSuccessAt, { year: true })}</dd></div>
+        <div><dt>Letzte erfolgreiche Sicherung</dt><dd>${j.lastSuccessAt ? `${bkTime(j.lastSuccessAt, { year: true })} <span class="text-xs muted">(Start des Laufs)</span>` : "keine im Verlauf"}</dd></div>
+        ${j.lastWarningAt ? `<div><dt>Letzte Warnung</dt><dd>${bkTime(j.lastWarningAt, { year: true })} <span class="text-xs muted">(Start des Laufs)</span></dd></div>` : ""}
         <div><dt>Nächster Lauf</dt><dd>${escapeHtml(bkNextRunText(j))}</dd></div>
         ${j.lastMessage ? `<div><dt>Meldung</dt><dd>${escapeHtml(j.lastMessage)}</dd></div>` : ""}
       </dl>

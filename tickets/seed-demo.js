@@ -286,7 +286,7 @@ function findTicket(db, customerId, title) {
   return db.prepare("SELECT * FROM tickets WHERE customer_id = ? AND title = ?").get(customerId, title);
 }
 
-function run({ dryRun = false } = {}) {
+function run({ dryRun = false, contacts = null } = {}) {
   const db = getDb();
   const now = Date.now();
   const today = todayIso(now);
@@ -561,6 +561,7 @@ function run({ dryRun = false } = {}) {
   seedMailboxes(db, now, dryRun, summary);
   seedTelefonie(db, now, dryRun, summary);
   seedAiSuggestions(db, now, dryRun, summary);
+  linkDemoContacts(db, contacts, dryRun, summary);
   return summary;
 }
 
@@ -571,13 +572,54 @@ function run({ dryRun = false } = {}) {
 const DEMO_AI_SUGGESTIONS = [
   {
     title: "VPN-Zugang für neuen Polier einrichten",
-    suggestion: { summary: "Ein neuer Polier braucht einen VPN-Zugang für den Zugriff auf die Bauprojekte von unterwegs.", category: "Anfrage", priority: "normal", team: "Ad-hoc", similar: [] },
+    suggestion: { summary: "Ein neuer Polier braucht einen VPN-Zugang für den Zugriff auf die Bauprojekte von unterwegs.", category: "Änderung", priority: "normal", team: "Ad-hoc", similar: [] },
   },
   {
     title: "Server: Backup-Job seit 3 Tagen fehlgeschlagen",
     suggestion: { summary: "Der nächtliche Backup-Job des Servers schlägt seit drei Tagen fehl; es gibt derzeit keine aktuelle Datensicherung.", category: "Störung", priority: "kritisch", team: "Werkstatt", similar: [] },
   },
 ];
+
+// Demo-Tickets und Demo-Anrufe der Ansprechpartner-Verknuepfung nachziehen: `contacts` ist die
+// Kontaktliste des Kundenstamms ({ id, customerId, name, email } wie in GET /api/internal/customers).
+// Ein Demo-Ticket (Beschreibung = demoDescription) bekommt contact_central_id, wenn Kunde (central_id)
+// und Melder-E-Mail zu genau einem Kontakt passen; ohne Verknuepfung haengt der 3CX-Ablauf "am letzten
+// offenen Ticket des Kontakts vermerken" nie an einem Demo-Ticket. Idempotent: nur wo NULL.
+function linkDemoContacts(db, contacts, dryRun, summary) {
+  summary.contactLinksSet = 0;
+  if (!Array.isArray(contacts) || !contacts.length) return;
+  const byCustomer = new Map();
+  for (const c of contacts) {
+    if (!c || !c.id || c.deletedAt) continue;
+    const list = byCustomer.get(c.customerId) || [];
+    list.push(c);
+    byCustomer.set(c.customerId, list);
+  }
+  const tickets = db.prepare(
+    `SELECT t.id, t.title, t.description, t.reporter_email, c.central_id
+       FROM tickets t JOIN customers c ON c.id = t.customer_id
+      WHERE t.contact_central_id IS NULL AND c.central_id IS NOT NULL AND t.reporter_email IS NOT NULL`
+  ).all();
+  for (const t of tickets) {
+    if (t.description !== demoDescription(t.title)) continue;
+    const email = String(t.reporter_email).trim().toLowerCase();
+    const matches = (byCustomer.get(t.central_id) || []).filter((c) => c.email && String(c.email).trim().toLowerCase() === email);
+    if (matches.length !== 1) continue;
+    summary.contactLinksSet++;
+    if (!dryRun) db.prepare("UPDATE tickets SET contact_central_id = ? WHERE id = ? AND contact_central_id IS NULL").run(String(matches[0].id), t.id);
+  }
+  // Demo-Anrufe: Kontakt ueber den gespeicherten Namen am Kunden des Anrufs.
+  const calls = db.prepare(
+    `SELECT p.id, p.contact_name, c.central_id FROM phone_calls p JOIN customers c ON c.id = p.customer_id
+      WHERE p.contact_central_id IS NULL AND p.dedupe_key LIKE 'demo-3cx-%' AND c.central_id IS NOT NULL`
+  ).all();
+  for (const p of calls) {
+    const matches = (byCustomer.get(p.central_id) || []).filter((c) => c.name === p.contact_name);
+    if (matches.length !== 1) continue;
+    summary.contactLinksSet++;
+    if (!dryRun) db.prepare("UPDATE phone_calls SET contact_central_id = ? WHERE id = ? AND contact_central_id IS NULL").run(String(matches[0].id), p.id);
+  }
+}
 
 function seedAiSuggestions(db, now, dryRun, summary) {
   summary.aiSuggestionsCreated = 0;
@@ -589,7 +631,20 @@ function seedAiSuggestions(db, now, dryRun, summary) {
       if (dryRun && !customer) summary.aiSuggestionsCreated++;
       continue;
     }
-    if (db.prepare("SELECT 1 FROM ticket_ai_suggestions WHERE ticket_id = ?").get(ticket.id)) continue;
+    const existing = db.prepare("SELECT suggestion_json, applied_json, state, demo FROM ticket_ai_suggestions WHERE ticket_id = ?").get(ticket.id);
+    if (existing) {
+      // Nachziehen: ein noch unberuehrter Beispiel-Vorschlag bekommt die Kategorie der aktuellen
+      // Vorlage (der aeltere Stand stimmte mit der Ticket-Kategorie ueberein, die Karte zeigte also
+      // keine Zeile "Kategorie"). Angewandte/verworfene Vorschlaege bleiben, wie sie sind.
+      if (!existing.demo || existing.state !== "offen" || existing.applied_json !== "[]") continue;
+      let old = null;
+      try { old = JSON.parse(existing.suggestion_json); } catch { old = null; }
+      const wanted = db.prepare("SELECT name FROM categories WHERE name = ?").get(d.suggestion.category);
+      if (!old || !wanted || old.category === wanted.name) continue;
+      summary.aiSuggestionsUpdated = (summary.aiSuggestionsUpdated || 0) + 1;
+      if (!dryRun) db.prepare("UPDATE ticket_ai_suggestions SET suggestion_json = ? WHERE ticket_id = ?").run(JSON.stringify({ ...old, category: wanted.name }), ticket.id);
+      continue;
+    }
     summary.aiSuggestionsCreated++;
     if (dryRun) continue;
     const team = d.suggestion.team ? db.prepare("SELECT id, name FROM teams WHERE name = ?").get(d.suggestion.team) : null;
@@ -706,9 +761,27 @@ function printSummary(summary, dryRun) {
   console.log(`  E-Mail-Eingang ${verb}: ${summary.mailboxesCreated || 0} Demo-Postfächer (inaktiv, example.invalid) · ${summary.mailRulesCreated || 0} Routing-Regeln (aus)`);
   console.log(`  3CX ${verb}: ${summary.threecxSystemsCreated || 0} Demo-Anlage (ohne gültigen Schlüssel) · ${summary.callsCreated || 0} Anrufe`);
   console.log(`  KI-Vorschläge (Beispiel, ohne API-Aufruf) ${verb}: ${summary.aiSuggestionsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
+  console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
+  }
+}
+
+// Kontaktliste aus dem Kundenstamm (nur lesen). Ohne Secret oder bei Fehler: null -- der Seed laeuft
+// dann ohne Kontakt-Verknuepfung weiter und meldet das.
+async function fetchContacts() {
+  const secret = process.env.CUSTOMERS_INTERNAL_SECRET;
+  if (!secret) return null;
+  try {
+    const base = String(process.env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
+    const res = await fetch(`${base}/api/internal/customers?since=0`, { headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return Array.isArray(data.contacts) ? data.contacts : null;
+  } catch (err) {
+    console.warn(`  Hinweis: Ansprechpartner nicht abrufbar (${err.message}) — Kontakt-Verknüpfung übersprungen.`);
+    return null;
   }
 }
 
@@ -719,12 +792,12 @@ if (require.main === module) {
     process.exit(0);
   }
   const dryRun = args.includes("--dry-run");
-  try {
-    printSummary(run({ dryRun }), dryRun);
-  } catch (err) {
-    console.error("Demo-Seed fehlgeschlagen:", err.message);
-    process.exit(1);
-  }
+  fetchContacts()
+    .then((contacts) => printSummary(run({ dryRun, contacts }), dryRun))
+    .catch((err) => {
+      console.error("Demo-Seed fehlgeschlagen:", err.message);
+      process.exit(1);
+    });
 }
 
-module.exports = { run, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+module.exports = { run, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };

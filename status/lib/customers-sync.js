@@ -29,6 +29,7 @@
 const DEFAULT_INTERVAL_MS = 60000;
 const DEFAULT_FRESH_MS = 30000;
 const DEFAULT_TIMEOUT_MS = 5000;
+const CONTACTS_RETRY_MS = 10000;
 const UNAVAILABLE_MESSAGE = "Kundenstamm nicht erreichbar";
 
 // Der Dienst antwortet nicht (Netz, Timeout, 5xx). Die App antwortet darauf mit 503 { error }.
@@ -213,7 +214,7 @@ function createCustomerSync({
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
 
-  const state = { lastPullAt: 0, lastError: null, version: 0, reachable: false, contacts: new Map() };
+  const state = { lastPullAt: 0, lastError: null, version: 0, reachable: false, contacts: new Map(), contactsLoaded: false, lastContactAttempt: 0 };
   let timer = null;
   let running = null;
 
@@ -287,7 +288,10 @@ function createCustomerSync({
 
   async function pull() {
     const rows = await localRows();
-    const since = sinceOf(rows);
+    // Ansprechpartner liegen nur im Arbeitsspeicher, `since` aber im persistierten Cache: nach
+    // einem Neustart lieferte der Kundenstamm deshalb nur geaenderte Kontakte. Bis der erste
+    // vollstaendige Durchgang gelungen ist, wird darum alles (since=0) geholt.
+    const since = state.contactsLoaded ? sinceOf(rows) : 0;
     const data = await call("GET", `/api/internal/customers?since=${since}`);
     const customers = Array.isArray(data.customers) ? data.customers : [];
 
@@ -354,6 +358,7 @@ function createCustomerSync({
       }
     }
 
+    if (Array.isArray(data.contacts)) state.contactsLoaded = true;
     state.version = Number(data.version) || state.version;
     state.lastPullAt = Date.now();
     return { customers: customers.length, merges, purges, version: state.version };
@@ -420,6 +425,7 @@ function createCustomerSync({
   // die App bedient weiter Anfragen.
   async function safePull(reason) {
     if (running) return running;
+    state.lastContactAttempt = Date.now();
     running = (async () => {
       try {
         return await pull();
@@ -464,6 +470,20 @@ function createCustomerSync({
       return true;
     },
 
+    // Vor jedem Zugriff auf listContacts() aufrufen, der nicht auf den Start warten kann: holt den
+    // vollstaendigen Kontaktbestand nach, falls der erste Abgleich noch nicht gelang. Wirft nie.
+    async ensureContacts() {
+      if (state.contactsLoaded) return true;
+      // Ein laufender Abgleich (z. B. der Start) wird abgewartet; sonst hoechstens alle 10 s ein
+      // neuer Versuch, damit ein stehender Kundenstamm nicht jede Anfrage um den Timeout bremst.
+      if (!running) {
+        if (Date.now() - state.lastContactAttempt < CONTACTS_RETRY_MS) return false;
+        state.lastContactAttempt = Date.now();
+      }
+      await safePull("ensureContacts");
+      return state.contactsLoaded;
+    },
+
     pull,
     adopt,
 
@@ -495,13 +515,13 @@ function createCustomerSync({
     },
 
     // Ansprechpartner hält die Bibliothek nur im Arbeitsspeicher — sie sind Beiwerk und keine
-    // Fremdschlüssel; nach einem Neustart füllt der erste Pull sie wieder.
+    // Fremdschlüssel; nach einem Neustart füllt der erste (vollständige) Pull sie wieder.
     listContacts(centralId) {
       return (state.contacts.get(centralId) || []).slice();
     },
 
     status() {
-      return { lastPullAt: state.lastPullAt, lastError: state.lastError, version: state.version, reachable: state.reachable };
+      return { lastPullAt: state.lastPullAt, lastError: state.lastError, version: state.version, reachable: state.reachable, contactsLoaded: state.contactsLoaded };
     },
   };
 }

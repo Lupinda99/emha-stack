@@ -16,6 +16,7 @@ Nummer hat, wird nie erkannt. Deutsche Schreibweisen sind egal (0731 1234561, +4
 
 - **Anrufer erkennen:** 3CX fragt beim Klingeln nach der Rufnummer und zeigt den Namen des Kontakts
   samt Firma an.
+- **Nach einem Neustart:** der Service Desk holt zuerst alle Ansprechpartner aus dem Kundenstamm, bevor er Anrufer sucht; bekannte Anrufer werden also auch direkt nach einem Update erkannt.
 - **Anruf-Popup:** eine Seite im Service Desk mit Kontakt, Kundenakte, offenen Tickets und dem Knopf
   **„Neues Ticket für diesen Anrufer“**.
 - **Anruf-Journal:** endet ein Gespräch, landet ein Eintrag am letzten offenen Ticket des Kontakts

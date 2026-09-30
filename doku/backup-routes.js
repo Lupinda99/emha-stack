@@ -39,6 +39,14 @@ async function loadJobs(db, agents, { now = new Date(), withStrip = true } = {})
       runsBy.get(r.job_id).push(r);
     }
   }
+  // Letzter Erfolg / letzte Warnung je Job aus dem gesamten Verlauf (nicht nur den 14 der Leiste).
+  const aggBy = new Map();
+  if (rows.length) {
+    const agg = (await db.query(
+      `SELECT job_id, max(started_at) FILTER (WHERE result = 'success') AS clean, max(started_at) FILTER (WHERE result = 'warning') AS warn
+         FROM rmm_backup_runs WHERE job_id = ANY($1::int[]) GROUP BY job_id`, [rows.map((r) => r.id)])).rows;
+    for (const r of agg) aggBy.set(r.job_id, r);
+  }
   const open = rows.length ? new Set((await db.query(
     `SELECT ticket_external_id FROM rmm_alerts WHERE kind = $1 AND ticket_external_id = ANY($2::text[]) AND status IN ('open', 'acknowledged', 'suppressed')`,
     [engine.ALERT_KIND, rows.map((r) => engine.externalId(r.id))])).rows.map((r) => r.ticket_external_id)) : new Set();
@@ -54,6 +62,7 @@ async function loadJobs(db, agents, { now = new Date(), withStrip = true } = {})
     const v = s.mode === "off"
       ? { status: "off", label: backups.STATUS.off.label, kind: "info", reason: "Backup-Überwachung in der Richtlinie ausgeschaltet", maxAgeHours: j.max_age_hours || s.maxAgeHours }
       : backups.evaluate(j, { values: eff.values, now, lastResultAt: st && st.last_result_at });
+    const sv = backups.successView(aggBy.get(j.id), j.last_success_at);
     return {
       id: j.id, agentId: j.agent_id, hostname: a.hostname, deviceId: a.general_device_id, deviceName: a.device_name || a.hostname,
       customerId: a.customer_id,
@@ -62,7 +71,7 @@ async function loadJobs(db, agents, { now = new Date(), withStrip = true } = {})
       scheduleEnabled: j.schedule_enabled, nextRunAt: j.next_run_at, nextRunNote: j.next_run_note,
       lastRunAt: j.last_run_at, lastResult: j.last_result, lastResultLabel: backups.RESULT_LABELS[j.last_result] || j.last_result,
       durationSeconds: j.last_duration_seconds, sizeBytes: j.last_size_bytes === null ? null : Number(j.last_size_bytes),
-      lastSuccessAt: j.last_success_at, lastMessage: j.last_message, running: j.running,
+      lastSuccessAt: sv.lastSuccessAt, lastWarningAt: sv.lastWarningAt, warningAfterSuccess: sv.warningAfterSuccess, lastMessage: j.last_message, running: j.running,
       failStreak: j.fail_streak, warnStreak: j.warn_streak,
       maxAgeHours: v.maxAgeHours, ownMaxAge: j.max_age_hours, policyMaxAgeHours: s.maxAgeHours, monitored: j.monitored, missing: j.missing,
       status: v.status, statusLabel: backups.STATUS[v.status].label, statusKind: backups.STATUS[v.status].kind, reason: v.reason,

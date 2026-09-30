@@ -261,3 +261,32 @@ test("Demo-Postfächer und Routing-Regeln: 2 + 2, inaktiv, ohne Zugangsdaten, id
     db.prepare("UPDATE mailboxes SET active = 0").run();
   });
 });
+
+test("Demo-Tickets und -Anrufe bekommen die Ansprechpartner-Verknüpfung (idempotent, nur wo leer)", () => {
+  const { linkDemoContacts } = require("../seed-demo");
+  const db = getDb();
+  const cust = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get();
+  db.prepare("UPDATE customers SET central_id = 'cc-musterbau' WHERE id = ?").run(cust.id);
+  const contacts = [
+    { id: "k-petra", customerId: "cc-musterbau", name: "Petra Musterfrau", email: "it@musterbau.example" },
+    { id: "k-jonas", customerId: "cc-musterbau", name: "Jonas Musterbauer", email: "jonas@musterbau.example" },
+    { id: "k-fremd", customerId: "cc-anderer", name: "Petra Musterfrau", email: "it@musterbau.example" },
+  ];
+  const dry = {};
+  linkDemoContacts(db, contacts, true, dry);
+  assert.ok(dry.contactLinksSet >= 3, "Trockenlauf zählt Tickets und Anrufe");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE contact_central_id IS NOT NULL").get().n, 0, "Trockenlauf schreibt nichts");
+  const s1 = run({ contacts });
+  assert.ok(s1.contactLinksSet >= 3);
+  const t1001 = db.prepare("SELECT contact_central_id FROM tickets WHERE customer_id = ? AND reporter_email = 'it@musterbau.example' AND description LIKE '%Demo-Ticket%' ORDER BY id LIMIT 1").get(cust.id);
+  assert.equal(t1001.contact_central_id, "k-petra");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE contact_central_id = 'k-fremd'").get().n, 0, "Kontakt eines anderen Kunden wird nie gesetzt");
+  assert.equal(db.prepare("SELECT contact_central_id FROM phone_calls WHERE dedupe_key = 'demo-3cx-2'").get().contact_central_id, "k-jonas");
+  assert.equal(run({ contacts }).contactLinksSet, 0, "zweiter Lauf ändert nichts");
+  // Ohne Kontaktliste (Kundenstamm nicht erreichbar) bleibt alles, wie es ist.
+  assert.equal(run({ contacts: null }).contactLinksSet, 0);
+  // Ein von Hand gesetzter Kontakt bleibt.
+  db.prepare("UPDATE tickets SET contact_central_id = 'k-hand' WHERE customer_id = ? AND id = (SELECT MIN(id) FROM tickets WHERE customer_id = ?)").run(cust.id, cust.id);
+  run({ contacts });
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE contact_central_id = 'k-hand'").get().n, 1);
+});
