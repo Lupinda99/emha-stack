@@ -20,7 +20,9 @@
 .disp-empty { padding: var(--space-2); }
 
 /* --- Tafel --- */
-.disp-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+/* position: relative: die .sr-only-Texte der Zellen sind absolut positioniert und liefen sonst am
+   Scroll-Rahmen vorbei bis an den Seitenrand (Querscroll der ganzen Seite, Live-Test 2026-09-30). */
+.disp-scroll { position: relative; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
 .disp-board { min-width: 760px; }
 .disp-board.is-week { min-width: 980px; }
 .disp-row { display: grid; grid-template-columns: 11rem minmax(0, 1fr); border-bottom: 1px solid var(--border); }
@@ -87,7 +89,7 @@ body.disp-dragging { -webkit-user-select: none; user-select: none; cursor: grabb
 .disp-help h3 { margin: var(--space-2) 0 0; font-size: var(--fs-sm); }
 
 /* Handy: Tagesliste je Techniker statt der Tafel (kein Querscroll) */
-.disp-mobile { display: none; }
+.disp-mobile { display: none; grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 1000px) {
   .disp-layout { grid-template-columns: minmax(0, 1fr); }
   .disp-side { position: static; max-height: 18rem; }
