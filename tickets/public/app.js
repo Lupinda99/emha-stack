@@ -722,7 +722,7 @@ function setHeadTabs(tabs, label) {
   if (!el) return;
   const list = Array.isArray(tabs) ? tabs : [];
   el.hidden = !list.length;
-  el.setAttribute("aria-label", label || "Bereiche");
+  el.setAttribute("aria-label", label || "Reiter");
   el.innerHTML = headTabsHtml(list);
 }
 
@@ -736,7 +736,7 @@ function setHeader(o = {}) {
   const {
     crumb = null, crumbs = null, title = "", titleHtml = null, icon = "", stripe = "", fav = "", quick = null,
     intro = "", introHtml = "", after = "", status = null, primary = null, secondary = null, actions = null,
-    menuHtml = null, menuLabel = "Aktionen", tabs = null, tabsLabel = "Bereiche", docTitle = "",
+    menuHtml = null, menuLabel = "Aktionen", tabs = null, tabsLabel = "Reiter", docTitle = "",
   } = o;
   moduleHeaderLive = false;
   const trail = Array.isArray(crumbs) && crumbs.length ? crumbs : crumb ? legacyCrumbs(crumb) : [];
@@ -859,6 +859,9 @@ function setSettingsNav(activeKey) {
   const groups = window.ticketsWorkShell.settingsNav(activeKey, PAGES, pageAllowed, moduleUrl("customers", "/#/papierkorb"));
   const link = (it) => `<a class="side-nav-link" href="${escapeHtml(it.href)}"${it.current ? ' aria-current="page"' : ""}>${escapeHtml(it.label)}${it.external ? '<span aria-hidden="true">↗</span><span class="sr-only"> (öffnet den Kundenstamm)</span>' : ""}</a>`;
   nav.innerHTML = groups.map((g) => `<div class="side-nav-group">${g.title ? `<p class="side-nav-title">${escapeHtml(g.title)}</p>` : ""}${g.items.map(link).join("")}</div>`).join("");
+  // Unter 900 px ist die Unternavigation eine wischbare Zeile: die aktuelle Seite soll darin sichtbar sein.
+  const here = nav.querySelector('[aria-current="page"]');
+  if (here && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = Math.max(0, here.getBoundingClientRect().left - nav.getBoundingClientRect().left + nav.scrollLeft - (nav.clientWidth - here.offsetWidth) / 2);
 }
 // Erste erlaubte Einstellungsseite (Ziel des Pfadglieds „Einstellungen“).
 function settingsHomeHref() {

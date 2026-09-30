@@ -42,7 +42,7 @@
     const d = await api(`/api/dashboard?${new URLSearchParams({ today: todayIso(), customerId: contextCustomerId || "", counts: "1" })}`);
     latest = d;
     document.dispatchEvent(new Event("tickets:counts"));
-    return { mineCount: d.mineCount, groupsCount: d.groupsCount, allActiveCount: d.allActiveCount != null ? d.allActiveCount : d.openTotal, unassignedCount: d.unassignedCount, slaViolatedCount: d.slaViolatedCount };
+    return { mineCount: d.mineCount, groupsCount: d.groupsCount, allActiveCount: d.allActiveCount != null ? d.allActiveCount : d.openTotal, unassignedCount: d.unassignedCount, slaViolatedCount: d.slaViolatedCount, slaSoonCount: d.slaSoonCount };
   }
 
   const shell = W.init({
@@ -51,6 +51,7 @@
     request: (method, path, body) => api(path, { method, body }),
     ready: appReady,
     cacheKey: "tickets.workSide",
+    labels: { bottom: "Verwaltung" },
     icons: ICONS,
     model: (hash, state) => M.navModel({ hash, lastListHash, counts: state.counts, allowed: pageAllowed }),
     groups: [

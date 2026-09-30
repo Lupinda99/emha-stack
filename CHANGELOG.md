@@ -8,6 +8,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (tickets Rahmen, Tickets-Leiste Paket R, 2026-09-30)
+- **Seitenleiste** im Service Desk (gemeinsamer Motor `shared/work-shell.js`, herausgelöst aus doku): Mir zugewiesen ·
+  Meine Gruppen · Alle Tickets · Nicht zugewiesen · SLA gerissen (Zahlen aus `/api/dashboard?counts=1`), Projekte ·
+  Angebote · Serviceverträge · Auswertung, Ansichten, Favoriten, Zuletzt besucht, Einstellungen; einklappbar, unter
+  900 px Schublade. Das Mehr-Menü des Moduls entfällt, jede Seite behält ihre Adresse.
+- **Kompakter Kopf** (`setHeader()`: Pfad, Titel, Stern, Schnellsymbole, Statuszeile, Aktionen, Reiter); Reiter
+  Liste · Board · Planung und in der Auswertung Abrechnung · Leistungsnachweis · Berichte · Monatsberichte;
+  Einstellungen mit `.side-nav`.
+- **Favoriten, Verlauf und Einstellungen je Benutzer** (Migration 46, `/api/me/favorites`, `/api/me/recent`,
+  `/api/me/prefs/:key`; `lib/user-nav.js`).
+
+### Geändert
+- doku nutzt für die Seitenleiste denselben Motor (verhaltens- und pixelgleich). Die Zahl an einem Leisteneintrag ist
+  neutral (`.work-nav-count`), rot nur mit `.is-danger` (Alarme, gerissene SLA, dazu ein ✕).
+
 ### Hinzugefügt (doku Arbeitsfläche, Ninja-Rahmen Welle 1, 2026-09-30)
 - **Seitenleiste** in doku: Dashboard · Geräte · Alarme (Zahl offener Alarme) · Kunden · Konfiguration ·
   Favoriten · Zuletzt besucht · Datenpflege; einklappbar, unter 900 px als Schublade; RMM-Einträge nur mit

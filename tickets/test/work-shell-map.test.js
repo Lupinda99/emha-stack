@@ -107,6 +107,8 @@ test("navModel: Einträge, Zahlen (neutral, SLA gerissen rot mit Zeichen), aktiv
   const sla = m.main.find((i) => i.key === "sla");
   assert.equal(sla.tone, "danger");
   assert.equal(sla.glyph, "✕");
+  assert.equal(sla.title, "SLA gerissen (4)");
+  assert.equal(M.navModel({ hash: "", counts: { ...counts, slaSoonCount: 2 }, allowed: ALL }).main.find((i) => i.key === "sla").title, "SLA gerissen (4, 2 bald fällig)", "die frühere Meta „bald fällig“ steht im Hinweistext");
   assert.equal(m.main.find((i) => i.key === "mir").tone, undefined, "neutral");
   assert.equal(m.main.every((i) => i.count == null || i.showZero), true);
   assert.deepEqual(m.main.find((i) => i.key === "mir").href, "#/tickets?umfang=mir");

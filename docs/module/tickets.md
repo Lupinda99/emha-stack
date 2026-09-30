@@ -18,8 +18,8 @@ Wartungspläne, eine Stoppuhr, Berichte und ein Statuslink für den Melder.
 
 Alle angemeldeten Nutzer der Gruppe `tool-tickets` (und Superuser) dürfen Tickets, Kunden und
 Verträge anlegen und bearbeiten, Tags vergeben, Checklisten führen und Dateien anhängen. Nur
-Mitglieder der Gruppe `admins` dürfen Kunden und Verträge löschen und die Verwaltungsseiten im
-Mehr-Menü öffnen (Kategorien/Gruppen/Tags/Vorlagen, Wartungspläne, Automatisierungsregeln,
+Mitglieder der Gruppe `admins` dürfen Kunden und Verträge löschen und die Verwaltungsseiten in den
+Einstellungen öffnen (Kategorien/Gruppen/Tags/Vorlagen, Wartungspläne, Automatisierungsregeln,
 Einstellungen mit SLA-Standard/E-Mail-Konto/Signatur); Zeiteinträge und Anhänge löscht oder ändert
 nur der Ersteller oder ein Admin. Fein einstellbar über Rollen (`stammdaten.verwalten`,
 `wartungsplaene.verwalten`, `automatisierungen.verwalten`, `einstellungen.verwalten` …) statt nur
@@ -49,28 +49,42 @@ der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstam
    Drucken.
 8. **Berichte** → Zeitraum wählen → Tickets je Kunde und Monat, Durchlaufzeit, SLA-Quote,
    Auslastung, Top-Kategorien, jede Tabelle einzeln als CSV.
-9. **Mehr-Menü** (Navigation Welle 3, 2026-09-28) → vier Gruppen: **Arbeit** (Wartungspläne,
-   Automationen, E-Mail-Eingang), **Stammdaten** (Kategorien/Gruppen/Tags/Vorlagen,
-   Zeitarten, Textvorlagen, Serviceverträge, Kunden-Meldeformulare), **Auswertung** (Abrechnung,
-   Leistungsnachweis, Rechnungs-Export, Berichte, Monatsberichte) und **Einstellungen**
-   (Einstellungen selbst — SLA-Standardwerte, E-Mail-Konto, Signatur — sowie „Papierkorb“ im
-   Kundenstamm). Jede Seite steht direkt im Menü, kein Sammelreiter mehr davor.
+9. **Seitenleiste links** (Tickets-Leiste, 2026-09-30; gemeinsamer Motor `shared/work-shell.js` mit doku) → das
+   Mehr-Menü des Moduls gibt es nicht mehr. Die Leiste sagt „wo“: **Mir zugewiesen · Meine Gruppen · Alle Tickets ·
+   Nicht zugewiesen · SLA gerissen** (je mit Zahl; dieselbe Quelle und derselbe Kundenfilter wie die Liste,
+   `/api/dashboard?counts=1`, höchstens einmal je 30 s und nach eigenen Änderungen; neutral grau, nur „SLA gerissen“
+   > 0 rot mit ✕), dann **Projekte · Angebote · Serviceverträge · Auswertung** (je Recht) und unten **Einstellungen**.
+   Dazu die Gruppen **Ansichten** (eingebaute und eigene gespeicherte Ansichten, nur wenn `sidebarViewItems()` aus
+   `saved-views.js` sie liefert), **Favoriten** (Tickets mit Stern, Stern im Kopf der Akte, `ticket:<id>`) und
+   **Zuletzt besucht** (die zehn zuletzt geöffneten Tickets). Einklappbar (bis 1319 px ohne eigene Wahl
+   eingeklappt), unter 900 px eine Schublade. Zustand, Favoriten und Verlauf liegen je Benutzer auf dem Server
+   (Migration 46: `user_favorites`, `user_recent`, `user_prefs`; `lib/user-nav.js`: `GET/POST /api/me/favorites`,
+   `DELETE /api/me/favorites/ticket/:id`, `GET/POST /api/me/recent`, `GET/PUT /api/me/prefs/:key` mit
+   `work-side-collapsed` und `ticket-table-columns`, JSON bis 4 KB; Gelöschtes, Papierkorb und nicht sichtbare
+   Tickets fehlen, auch Lesende dürfen Stern und Verlauf setzen).
+   Die Reiter unter dem Kopf sagen „wie“: **Liste · Board · Planung** (nehmen den Query-Teil der Auswahl mit; Kopf =
+   Name des Umfangs, Statuszeile „Heute geplant · Heute erfasst“ mit denselben Zielen wie die früheren Kacheln) und in
+   der **Auswertung** **Abrechnung · Leistungsnachweis · Berichte · Monatsberichte** (Recht je Reiter; der
+   Rechnungs-Export ist ein Knopf im Kopf des Leistungsnachweises, Adresse `#/report?export=invoice`). Die
+   **Einstellungen** haben links eine Unternavigation (`.side-nav`): **Allgemein** (Einstellungen, E-Mail-Eingang,
+   Telefonie, API & Webhooks), **Abläufe** (Automationen, Wartungspläne), **Stammdaten** (Kategorien/Gruppen/
+   Tags/Vorlagen, Zeitarten, Textvorlagen, Kunden-Meldeformulare) und „Papierkorb ↗“ im Kundenstamm. Jede Seite hat
+   ihre alte Adresse behalten. Der Kopf jeder Ansicht ist `setHeader({ crumbs, title, icon, stripe, fav, quick,
+   intro, status, actions, menuHtml, tabs })` in `public/app.js` (kompakte Form `.view-header.page-head`,
+   `shared/tokens.css` 11.2); Logik der Leiste in `public/work-shell-map.js`.
 
-Start ist die Ticketliste, mit einer Kennzahlen-Leiste darüber: **Mir zugewiesen, Meine Gruppen,
-Nicht zugewiesen, SLA gerissen, Heute geplant, Heute erfasst** (eigene Minuten des heutigen Tages,
-`fmtHm`; Listen auf 50 Zeilen gekappt, die Zähler nicht). Jede Kachel ist ein Filter: der Klick
-setzt genau den Umfang/Filter, den die Kachel zählt, in der Adresse (kein In-Memory-Filter) —
-„Heute erfasst“ setzt `?umfang=alle&timeDay=<heute>&timeAuthor=me`, denselben Filter wie der Chip
-„Tätigkeit am“ unter „Weitere Filter“. Darunter der Umschalter **Mir zugewiesen · Meine Gruppen · Alle**
-(`?umfang=mir|gruppen|alle`, Vorgabe „mir“) — „Meine Gruppen“ sind die Gruppen, in denen der
-Angemeldete Mitglied ist (siehe „Gruppenmitglieder“ unten); ohne Mitgliedschaft zeigt der
-Umschalter einen Hinweis mit Link zur Gruppenpflege statt einer leeren Liste.
+Start ist die Ticketliste. Die frühere Kennzahlen-Leiste ist in die Seitenleiste (Zahlen an den Einträgen) und die
+Statuszeile des Kopfes (**Heute geplant** → `#/planung`, **Heute erfasst** →
+`?umfang=alle&timeDay=<heute>&timeAuthor=me`, derselbe Filter wie der Chip „Tätigkeit am“ unter „Weitere Filter“)
+umgezogen; „N bald fällig“ steht im Hinweistext von „SLA gerissen“. Der Umfang (`?umfang=mir|gruppen|alle`, Vorgabe
+„mir“) ist der Eintrag der Leiste — „Meine Gruppen“ sind die Gruppen, in denen der Angemeldete Mitglied ist (siehe
+„Gruppenmitglieder“ unten); ohne Mitgliedschaft zeigt die Ansicht einen Hinweis mit Link zur Gruppenpflege statt einer
+leeren Liste.
 
 ### Ansichten und Adressen
 
-Liste, Board und Planung sind **Ansichten derselben Auswahl**: ein Segment „Liste · Board ·
-Planung“ in der Werkzeugleiste wechselt zwischen ihnen und nimmt Umfang/Filter dabei mit. Kein
-eigener Kopf-Reiter mehr dafür. Unter 640 px wird die Ticketliste zur Kartenliste (Nr., Titel,
+Liste, Board und Planung sind **Ansichten derselben Auswahl**: die Reiter **Liste · Board · Planung** unter dem Kopf
+wechseln zwischen ihnen und nehmen Umfang/Filter dabei mit. Unter 640 px wird die Ticketliste zur Kartenliste (Nr., Titel,
 Kunde, Status, Priorität, SLA-Rest — die übrigen Spalten sind dort ausgeblendet).
 
 | Adresse | Ansicht |
@@ -95,7 +109,7 @@ Aufruf → `#/tickets?umfang=mir`; `#/tickets?view=mine` → `?umfang=mir`;
 `#/tickets?view=unassigned` → `?umfang=alle&unassigned=1`; `#/kalender` (auch mit `?customer=…`)
 → `#/planung?wartungen=1`, Query bleibt erhalten; `#/verwaltung` → `#/report` (`PAGE_ALIASES`,
 unverändert). `#/customers`, `#/report`, `#/stats` und `#/admin` bleiben ohnehin gültig — sie sind
-jetzt reguläre, direkte Mehr-Menü-Adressen, kein Sammelreiter mit Pillen mehr dahinter.
+jetzt reguläre, direkte Adressen, kein Sammelreiter mit Pillen mehr dahinter.
 
 **Kundenparameter**: jede Ansicht mit Kundenbezug akzeptiert `?customer=` — sowohl im Hash
 (`#/tickets?customer=…`) als auch vor dem Rautezeichen (`/?customer=…`, so hängt die App-Shell ihn
@@ -283,7 +297,7 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
 - **Kundenantwort** (Mail-Eingang, Statuslink, Kundenportal) läuft an EINER Stelle,
   `onCustomerReply()` in `server.js`, über `setStatus()` (Tiefe-Audit A3 Paket 4):
   `wartet_kunde` → `offen`, `geloest` → `offen`; `geschlossen` → wieder `offen`, solange das
-  Schließen höchstens N Tage zurückliegt (Mehr-Menü → Einstellungen, „Kundenantwort auf erledigte Tickets",
+  Schließen höchstens N Tage zurückliegt (Einstellungen, „Kundenantwort auf erledigte Tickets",
   Schlüssel `reopen_window_days`, Vorgabe 14, 0 = immer), sonst ein **Folgevorgang**
   („Folgevorgang zu T-…", Verknüpfung `bezug`, Quelle nach Kanal, gleicher Kunde/Vertrag/Zuständiger,
   Ereignis `folgevorgang` an beiden Tickets); die Antwort und ihre Anhänge hängen dann am
@@ -345,7 +359,7 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   derselben Quelle ist 409.
 
 ### Wartungspläne (wiederkehrende Tickets)
-- Auf der Seite „Wartungspläne“ (Mehr-Menü → Arbeit): Titel, Beschreibung, Kunde, Vertrag, Priorität, Kategorie, Zuständiger, Tags
+- Auf der Seite „Wartungspläne“ (Einstellungen › Abläufe): Titel, Beschreibung, Kunde, Vertrag, Priorität, Kategorie, Zuständiger, Tags
   und Checkliste, dazu ein Takt — **wöchentlich** (Wochentag) oder **monatlich / alle drei Monate
   / jährlich** (Tag im Monat).
 - Fälligkeit liegt immer auf **07:00 UTC**; ein Tag über der Monatslänge rutscht auf den letzten
@@ -379,10 +393,10 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   bei Terminen). Karten mit gestricheltem statt farbigem Rand (`.plan-card.is-wartung` in der
   Woche, `.plan-month-event.is-wartung` im Monat) — eine eigene Terminart, kein Ziehen.
 - **Klick auf eine Wartung öffnet den konkreten Plan**: die Karte verlinkt
-  `#/wartungsplaene?plan=<recurringId>`; die Seite **Wartungspläne** (Mehr-Menü → Arbeit) öffnet
+  `#/wartungsplaene?plan=<recurringId>`; die Seite **Wartungspläne** (Einstellungen › Abläufe) öffnet
   bei `?plan=` automatisch den Bearbeiten-Dialog dieses Plans (wie früher
   `openPlanFromCalendar()`). Nur erreichbar mit dem Recht `wartungsplaene.verwalten` — ohne das
-  Recht zeigt schon die Seite selbst „Kein Zugriff“ (gilt für jede Mehr-Menü-Seite gleich, seit die
+  Recht zeigt schon die Seite selbst „Kein Zugriff“ (gilt für jede Seite der Leiste gleich, seit die
   frühere „Verwaltung“ kein gemeinsamer Reiter mehr ist).
 - Kunde oben in der Shell filtert die Ebene mit (`?customer=` reicht in `customer=` an die Route
   durch); pausierte Pläne und Pläne von Kunden im Papierkorb bleiben aus, wie überall sonst
@@ -487,7 +501,7 @@ Benachrichtigung); neu sind `lib/dispatch.js`, `lib/ical.js`, `public/dispatch.j
 
 ### SLA
 - Fristen aus dem Vertrag (Stunden je Priorität, Reaktion und Lösung) oder aus dem Standard, der
-  auf der Seite „Einstellungen“ (Mehr-Menü) gepflegt wird; ab Werk kritisch 1 h / 8 h, hoch 4 h / 24 h,
+  auf der Seite „Einstellungen“ gepflegt wird; ab Werk kritisch 1 h / 8 h, hoch 4 h / 24 h,
   normal 8 h / 72 h, niedrig 24 h / 168 h.
 - Berechnung ab Anlagezeit; Prioritätswechsel berechnet die Fristen neu.
 - **Basiszeit** (Re-Audit R2, R-T1, Migration 25): öffnet der Kunde ein erledigtes Ticket wieder,
@@ -603,7 +617,7 @@ Benachrichtigung); neu sind `lib/dispatch.js`, `lib/ical.js`, `public/dispatch.j
 - Druckansicht über den Knopf „Drucken“ (`@media print` blendet Kopfzeile, Reiter und Formular aus).
 
 ### Abrechnungslauf (Tiefe-Audit A3, Pakete 1 und 2)
-Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Auswertung → Abrechnung; Rechte `abrechnung.laeufe` und
+Seite **Abrechnung** (`#/abrechnung`, Auswertung → Abrechnung; Rechte `abrechnung.laeufe` und
 `preise.sehen`, Storno zusätzlich `abrechnung.storno`, beide ab Werk aus).
 - Tabellen (Migration 22): `billing_runs` (Laufnummer, `customer_ref` **ohne** Fremdschlüssel und
   bewusst nicht in `CUSTOMER_REFS`, Kunde zusätzlich als `customer_json`, Zeitraum, Status
@@ -764,7 +778,7 @@ Abgerechnet wird unverändert an Ticket und Vertrag; das Projekt ist Zuordnung u
   `customerChanged`). **Prüfung vor dem Schreiben** (`checkAssignment`): Projekt existiert, gleicher
   Kunde, nicht abgeschlossen (außer es ist schon das aktuelle). Wechselt ein Ticket den Kunden (PUT,
   Massenaktion), fällt `project_id` weg.
-- **Oberfläche** (`#/projekte`, Mehr-Menü → Arbeit → Projekte, `?customer=`/`?status=` gelten):
+- **Oberfläche** (`#/projekte`, Seitenleiste → Projekte, `?customer=`/`?status=` gelten):
   Liste mit Filtern Kunde/Status/Suche und Balken je Zeile; Projektseite `#/projekte/<id>` mit
   Fortschritt, Projektdaten, Aufgaben (Häkchen/Auswahl/Datum sofort, Titel entprellt über
   `createAutosave`, „Aufgabe hinzufügen“), Tickets („Ticket zuordnen …“ mit Mehrfachauswahl,
@@ -887,7 +901,7 @@ Portal `portal/public/angebote.{html,js}`. Handbuch: Kapitel „Angebote und Bes
   (`lib/reports.js#activityBreakdown`, jetzt mit optionalem `customerId`), damit beide Ansichten
   für denselben Kunden und Zeitraum dieselben Zahlen zeigen.
 - Aufruf: „Monatsbericht“ an jedem Kunden in den Kunden-Meldeformularen
-  (`#/monatsbericht?customer=<id>`) oder über das Mehr-Menü → „Monatsberichte“; Monat wählbar
+  (`#/monatsbericht?customer=<id>`) oder über Auswertung → „Monatsberichte“; Monat wählbar
   (`<input type="month">`), Vorgabe **Vormonat**. Sammel-ZIP über „Alle als ZIP“ — nur Kunden mit
   Aktivität im Monat bekommen ein PDF, sonst wäre die Datei nur leeres Papier.
 - **PDF** (`?format=pdf`): dasselbe Kopfband wie der Leistungsnachweis (Logos, Titel, Markenname),
@@ -929,7 +943,7 @@ Portal `portal/public/angebote.{html,js}`. Handbuch: Kapitel „Angebote und Bes
 
 ### Tags, Kategorien, Vorlagen und Checklisten
 - **Tags** sind frei vergebbare Etiketten (Name + Farbe aus einer festen Palette: grau, blau,
-  grün, gelb, rot). Angelegt werden sie auf der Seite „Kategorien, Gruppen, Tags & Vorlagen“ (Mehr-Menü → Stammdaten), vergeben im Ticket (Auswahlliste +
+  grün, gelb, rot). Angelegt werden sie auf der Seite „Kategorien, Gruppen, Tags & Vorlagen“ (Einstellungen › Stammdaten), vergeben im Ticket (Auswahlliste +
   „Hinzufügen“, Entfernen über das ✕ am Etikett, beides mit der Tastatur bedienbar). Die
   Ticketliste filtert nach Tag; in jeder Zeile stehen die Tags unter dem Titel. Die Farbe ist
   immer nur Verstärkung — der Name steht überall dabei. Höchstens 20 Tags je Ticket.
@@ -1233,7 +1247,7 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   sich Nummer und Link und zeigen sie am Alarm/Monitor/Eintrag (Rückverweis).
 - **Ticketakte:** Kasten „Aus Alarm entstanden“ (bzw. „Gesammelte Alarme“) mit Zustand (Zeichen +
   Wort), Quelle, Schwere, Zähler, Zeit und „Zum Alarm“.
-- **Einstellungen:** Mehr-Menü → Einstellungen → „Alarme als Tickets“ (`GET /api/settings` →
+- **Einstellungen:** Einstellungen → „Alarme als Tickets“ (`GET /api/settings` →
   `alerts`, `PUT /api/settings/alerts`, Recht `einstellungen.verwalten`); zeigt auch, ob der
   Eingang bereit ist.
 - **Daten:** Tabelle `ticket_alerts` (Migration 23), eine Zeile je Alarm und Ticket; die
@@ -1243,7 +1257,7 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
 
 ### Automatisierungsregeln (Workflow-Automationen, Migration 41, `lib/automations.js`)
 - Regel = Name + Auslöser + **Bedingungsgruppen** + **Schrittliste**, gepflegt auf der Seite „Automationen“
-  (Mehr-Menü → Arbeit). Gespeichert wird Version 2: `conditions_json = {v:2, groups:[[…],[…]], days?, once}`,
+  (Einstellungen › Abläufe). Gespeichert wird Version 2: `conditions_json = {v:2, groups:[[…],[…]], days?, once}`,
   `actions_json = {v:2, steps:[…]}`. **Innerhalb einer Gruppe gilt UND, zwischen den Gruppen ODER**
   (eine Verschachtelungsebene); keine Gruppe = gilt für jedes Ticket. Jede Bedingung kann mit „nicht“
   umgedreht werden.
@@ -1457,7 +1471,7 @@ unbekannt. Modus `append` hängt einen internen Kommentar (Autor `3cx`) an das j
 als `suggested_minutes` gemerkt; `POST /api/tickets/:id/calls/:callId/book` (Recht „Zeiten erfassen“) legt erst dann eine Tätigkeit
 an (einmal, sonst 409), Ereignis `call_booked`.
 
-**Oberfläche:** Mehr → Einstellungen → „Telefonie (3CX)“ (`#/telefonie`, Recht „Einstellungen verwalten“): Anlagen, Einrichtung in
+**Oberfläche:** Einstellungen › Allgemein → „Telefonie (3CX)“ (`#/telefonie`, Recht „Einstellungen verwalten“): Anlagen, Einrichtung in
 3CX mit Vorlagen-Download (`GET /api/settings/threecx/template.xml`, Adresse aus `PUBLIC_BASE_URL`), letzte Anrufe. Ticketakte:
 Karte „Telefonate“, Zeile „Telefon“ des Ansprechpartners als `tel:`-Links (auch in der Kundenakte). Popup:
 `/anrufer?number=` bzw. `?contact=` (`GET /api/calls/lookup`, nur sichtbare Tickets); „Neues Ticket für diesen Anrufer“ öffnet
@@ -1474,7 +1488,7 @@ Rate-Limit, Besitzerprüfung, Audit, Idempotenz), `lib/public-api.js` (Routen `/
 `lib/api-dto.js` (öffentliche Datenform), `lib/webhooks.js` (Ereignisse, Zustellung, Signatur),
 `lib/api-admin.js` (Verwaltung), `lib/api-db.js` (Migration 44), `lib/public-api-openapi.json`
 (OpenAPI 3.1, ausgeliefert unter `GET /api/public/v1/openapi.json` ohne Schlüssel),
-`public/api-webhooks.js` (Seite **API & Webhooks**, Mehr-Menü → Einstellungen, Recht
+`public/api-webhooks.js` (Seite **API & Webhooks**, Einstellungen › Allgemein, Recht
 `einstellungen.verwalten`). Handbuch: `know/handbuch/api-und-webhooks.md` (mit curl-Beispielen).
 Tests: `test/api-keys.test.js`, `test/public-api.test.js`, `test/webhooks.test.js`.
 
@@ -1546,8 +1560,8 @@ aus** + Glocke und Mail an den Besitzer (settings-Ereignis `tickets.webhook_disa
 nicht zur Serie), Zustell-Log (50, „Erneut senden“ für gescheiterte), Geheimnis erneuern.
 Zustellungen werden 30 Tage aufbewahrt.
 
-### Verwaltungsseiten im Mehr-Menü
-Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht direkt im Mehr-Menü, Recht
+### Verwaltungsseiten (Einstellungen)
+Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht in der Unternavigation der Einstellungen, Recht
 `stammdaten.verwalten`/`wartungsplaene.verwalten`/`automatisierungen.verwalten`/
 `einstellungen.verwalten` (Admins immer):
 
@@ -1568,7 +1582,7 @@ Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht direkt im Mehr-
 
 **Automationen** (Arbeit): Automatisierungsregeln (Auslöser, Bedingungen, Aktionen, aktiv/pausiert).
 
-**Einstellungen** (eigene Gruppe im Mehr-Menü):
+**Einstellungen** (Gruppe Allgemein):
 - **SLA-Standardwerte** je Priorität für Reaktion und Lösung; gelten sofort für neue Tickets und
   für Prioritäten, die ein Vertrag nicht regelt.
 - **E-Mail-Konto**: nur der Zustand „eingerichtet / nicht eingerichtet“ samt Host, Benutzer und
