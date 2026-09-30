@@ -216,7 +216,28 @@
     const m = /^kunden\/(\d+)(?:\/|$)/.exec(raw);
     return m ? m[1] : null;
   }
-  const api = { CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash };
+  // Titel der RMM-Ansichten für die Sperrseite ohne RMM-Recht (Abnahme Welle 2, H6): die Route prüft das Recht
+  // VOR dem Laden der Ansicht, damit weder Anfragen (403 in der Konsole) noch Reiter- oder Navigationsgerüst
+  // entstehen. Schlüssel = zweites Adresssegment unter #/rmm.
+  const RMM_LOCK_TITLES = {
+    "": "Dashboard", kunden: "Kunden", geraete: "Geräte", patching: "Patching", programme: "Software", aktivitaeten: "Aktivitäten",
+    alarme: "Alarme", vorfaelle: "Vorfälle", konfiguration: "Konfiguration", richtlinien: "Richtlinien", checks: "Checks und Vorlagen",
+    benachrichtigungen: "Benachrichtigungen", wartung: "Wartungsfenster", software: "Softwarekatalog", updates: "Windows Update",
+    skripte: "Skripte und Bibliothek", jobs: "Jobs", agenten: "Freigaben und Lebenszyklus", "agent-versionen": "Agent-Versionen",
+    gruppen: "Gerätegruppen", flags: "Funktionsschalter und Notaus", monatsberichte: "Monatsberichte",
+  };
+  // parts: die Segmente der Adresse ohne Query (["rmm", "alarme"], ["kunden", "33", "rmm"]). Liefert den Titel der Ansicht,
+  // wenn sie das Recht rmm.view verlangt (jede Adresse unter #/rmm und die Kundenreiter mit perm rmm.view), sonst null.
+  function rmmLockTitle(parts) {
+    const p = Array.isArray(parts) ? parts : [];
+    if (p[0] === "rmm") return RMM_LOCK_TITLES[p[1] || ""] || "RMM";
+    if (p[0] === "kunden" && /^\d+$/.test(p[1] || "") && p.length === 3) {
+      const page = CUSTOMER_PAGES.find((t) => t.key === p[2] && t.perm === "rmm.view");
+      return page ? page.label : null;
+    }
+    return null;
+  }
+  const api = { CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash, rmmLockTitle };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuNav = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -590,7 +590,8 @@ test("allDevicesOrder: Dringlichkeit als Vorgabe, Name als Alternative (Abschlus
   const params = ["x"];
   const idx = fleetStateIndex([{ id: 1, state: "offline", issues: [] }, { id: 2, state: "critical", issues: [] }, { id: 3, state: "ok", issues: [] }], "");
   const sql = allDevicesOrder({ rankKeys: idx.rankKeys }, params);
-  assert.match(sql, /^CASE WHEN e\.key = ANY\(\$2::text\[\]\) THEN 0/);
+  // Die Liste offline steht zuerst in den Parametern ($2), ihr Rang ist aber der dritte: kritisch 0, Warnung 1, offline 2 (Abnahme H7).
+  assert.match(sql, /^CASE WHEN e\.key = ANY\(\$2::text\[\]\) THEN 2\s+WHEN e\.key = ANY\(\$3::text\[\]\) THEN 0\s+WHEN e\.key = ANY\(\$4::text\[\]\) THEN 1 /);
   assert.match(sql, /lower\(e\.name\), e\.key$/);
   assert.deepEqual(params.slice(1), [["g1"], ["g2"], []]);
   const p2 = [];

@@ -178,6 +178,7 @@ function defRow(label, value, html) {
 
 // Seit der Abschluss-Fixrunde (F1) nur noch eingebettet: Kunde › Geräte › Zeile „nur Schrank"
 // (#/kunden/:id/geraete/r<id>, device-page-ui.js renderRackDevicePage) zeichnet hier in opts.container.
+// Die eine H1 der Seite ist der Kundenname im Kundenkopf (withCustomerTabs); der Gerätename ist H2 (Abnahme Welle 2, H7).
 async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}) {
   const d = detail.device;
   const target = opts.container || view;
@@ -192,7 +193,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
     <div class="dev-head">
       <div>
         <div class="page-title-line">
-          <h1 class="dev-title">${escapeHtml(d.name)}</h1>
+          <h2 class="dev-title">${escapeHtml(d.name)}</h2>
           <!-- Stern wie auf der Geräteseite (Live-Check B1): Schlüssel = Routenschlüssel r<id>. -->
           <button type="button" class="fav-star" data-fav="device:${escapeHtml(customerId)}:${escapeHtml(key)}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${typeof dpIcon === "function" ? dpIcon("star", 18) : ""}</button>
         </div>

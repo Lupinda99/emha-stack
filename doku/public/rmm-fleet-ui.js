@@ -180,6 +180,28 @@ function withRmmTabs(active, rendering) {
   return Promise.resolve(rendering).then((result) => { ensureRmmTabs(); return result; });
 }
 
+// --- Sperrseite ohne RMM-Recht -----------------------------------------------------------------------
+// Eine Form für jede RMM-Ansicht ohne rmm.view (Abnahme Welle 2, H6): Seitenkopf mit dem Titel der Ansicht und der Leerzustand
+// „Kein Zugriff" — wie Patching, Software und Aktivitäten (ovNoAccessHtml). Die Route (app.js) zeigt sie, bevor die Ansicht
+// irgendetwas lädt: keine Anfrage (kein 403 in der Konsole), kein Reiter- oder Navigationsgerüst.
+const RMM_VIEW_RIGHT = "RMM ansehen (rmm.view)";
+function rmmNoAccessHtml(title, { right = RMM_VIEW_RIGHT, head = true } = {}) {
+  const header = head ? `<div class="view-header"><div><h1>${escapeHtml(title)}</h1></div></div>` : "";
+  return `${header}<div class="empty-state"><h2>Kein Zugriff</h2><p>${escapeHtml(title)} ist nur mit dem Recht „${escapeHtml(right)}“ sichtbar. Frag bei Bedarf einen Administrator.</p></div>`;
+}
+// Zeichnet die Sperrseite. Mit customerId im Kundenrahmen (withCustomerTabs setzt den Kundenkopf und die Reiter darüber).
+async function rmmRenderDenied(title, customerId = null) {
+  if (customerId) {
+    let name = "";
+    try { name = (await api(`/api/customers/${encodeURIComponent(customerId)}`)).customer.name; } catch { /* der Kopf heißt dann nur nach der Ansicht */ }
+    setHeaderPath(...(name ? [[name, `#/kunden/${customerId}`], title] : [title]));
+  } else {
+    setHeaderPath(["RMM", "#/rmm"], title);
+    setShellCustomer(null);
+  }
+  view.innerHTML = rmmNoAccessHtml(title);
+}
+
 // --- Karten der Gerätegesundheit -------------------------------------------------------------------
 
 const RMM_PLURAL_DEVICES = (n) => `${n} ${n === 1 ? "Gerät" : "Geräte"}`;

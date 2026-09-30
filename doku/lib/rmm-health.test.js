@@ -113,9 +113,9 @@ test("summaryFor (alle Kunden): Summen, Werte je Zeile, Kundenliste dringendste 
   assert.equal(s.values["ohne-geraet"], 1);
   assert.equal(s.values.inventar, 1);
   assert.equal(s.values["server-offline"], 0, "Zeilen ohne Treffer stehen mit 0 da");
-  assert.deepStrictEqual(s.customers.map((c) => c.name), ["Alpha", "Gamma", "Beta"]);
-  assert.equal(s.customers[0].buckets.offline, 1);
-  assert.equal(s.customers[0].devices, 9);
+  assert.deepStrictEqual(s.customers.map((c) => c.name), ["Gamma", "Alpha", "Beta"], "kritisch (Gamma) vor Warnung und offline (Alpha)");
+  assert.equal(s.customers[1].buckets.offline, 1);
+  assert.equal(s.customers[1].devices, 9);
   assert.equal(s.available.backup, false);
 });
 
@@ -137,13 +137,13 @@ test("summaryFor (ein Kunde): nur seine Geräte und Zahlen, keine Kundenliste", 
   assert.equal(none.values.updates, 0);
 });
 
-test("Kundenliste: Dringlichkeit wie bei den Geräten — offline, kritisch, Warnung, dann Name", () => {
+test("Kundenliste: Dringlichkeit wie bei den Geräten — kritisch, Warnung, offline, dann Name", () => {
   const b = (offline, critical, warning) => ({ buckets: { offline, critical, warning, ok: 0 } });
   const list = [
     { name: "Z", ...b(0, 0, 0) }, { name: "A", ...b(0, 0, 0) }, { name: "K", ...b(0, 2, 0) },
     { name: "W", ...b(0, 0, 3) }, { name: "O", ...b(1, 0, 0) },
   ].sort(health.compareCustomers);
-  assert.deepStrictEqual(list.map((c) => c.name), ["O", "K", "W", "A", "Z"]);
+  assert.deepStrictEqual(list.map((c) => c.name), ["K", "W", "O", "A", "Z"]);
 });
 
 test("keysWithFlag: Schlüssel g<id> für die globale Liste", () => {

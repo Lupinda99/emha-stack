@@ -61,9 +61,16 @@ Der Überblick hat drei Spalten, die einzeln scrollen:
   **Doku-Reifegrad**: die Lücken stehen offen da, jede führt zu dem Bereich, der sie schließt;
   „Alle … Prüfungen anzeigen“ klappt die volle Prüfliste auf. Darunter stehen die Zahlen zu Geräten,
   erkannten Änderungen (Vorschläge des Agenten), Benutzern, MFA, Lizenzen, Schränken und Abläufen in
-  90 Tagen, jede mit Link.
+  90 Tagen, jede mit Link. Jede Zahl führt auf eine Liste mit genau so vielen Einträgen oder nennt
+  daneben ihre Einheit: **Geräte** ist die Länge der Geräteliste (dokumentierte Geräte, dazu Geräte
+  nur im Schrank und Agenten ohne Gerät, einzeln aufgeführt); bei **Erkannten Änderungen** öffnet
+  die Zahl die Geräteliste, gefiltert auf die Geräte mit offenen Vorschlägen (ein Gerät kann
+  mehrere haben, der Zusatz nennt beide Zahlen).
 
-Ohne das Recht „RMM ansehen“ bleibt nur der Dokumentationsteil, auf drei Spalten verteilt.
+Ohne das Recht „RMM ansehen“ bleibt nur der Dokumentationsteil, auf drei Spalten verteilt. Öffnest du
+eine RMM-Seite trotzdem von Hand (etwa über ein Lesezeichen), steht dort der Titel der Seite und
+**Kein Zugriff** mit dem fehlenden Recht — ohne Reiter, ohne Navigation und ohne dass die Seite
+etwas abfragt.
 
 ## Die IT-Doku
 
@@ -149,7 +156,7 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
   einem solchen Filter hierher; die Hinweisleiste „Filter: …“ über der Tabelle hat dafür **Filter
   entfernen**.
 - **Sortieren**: Klick auf eine Spaltenüberschrift. Die Vorgabe „Zustand“ stellt die dringendsten
-  Geräte nach oben (offline, kritisch, Warnung, in Ordnung, ohne Agent).
+  Geräte nach oben (kritisch, Warnung, offline, in Ordnung, ohne Agent).
 - **Spalten wählen** (Symbol oben rechts): Zustand, Verbindung, Kunde (nur über alle Kunden), Typ,
   Betriebssystem, Standort, IP, Updates offen, Alarme offen, Tags und Tickets offen (nur beim Kunden),
   Überwachung, Garantie bis. Name, Zustandsstreifen, Auswahl und Zeilenmenü stehen immer da;
@@ -285,7 +292,9 @@ Beispiel „Ohne MFA“ oder „Deaktiviert, aber lizenziert“. „Unbekannt“
 Entra ID P1, Microsoft liefert den MFA-Stand dann nicht.
 
 Unter **Lizenzen & Verträge** stehen die gekauften Abonnements mit Menge und Verlängerungsdatum.
-Der Überblick des Kunden zeigt in der Karte Dokumentation die Zeile **MFA (Microsoft 365)** mit x/y, und Verlängerungen erscheinen unter
+Der Überblick des Kunden zeigt in der Karte Dokumentation die Zeile **MFA (Microsoft 365)**: „6 von 12 aktiven Konten“ mit MFA,
+dazu, wie viele keine haben (**ohne MFA** öffnet genau diese Konten hier im Reiter Microsoft 365) und wie viele unbekannt sind.
+Verlängerungen erscheinen unter
 **Datenpflege → Fristen und Abläufe** und in den Fristen-Erinnerungen.
 
 Der Abgleich läuft jede Nacht und auf Knopfdruck (**Jetzt abgleichen**). Er ändert deine

@@ -940,7 +940,8 @@ button.summary-row:hover { background: var(--accent-wash); }
 .agent-panel + .agent-panel { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .agent-facts { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .dev-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
-.dev-title { margin: 0; }
+/* H2 (die H1 der Seite ist der Kundenname im Kundenkopf), aussehen wie eine Seitenüberschrift */
+.dev-title { margin: 0; font-size: var(--fs-xl); letter-spacing: -0.012em; }
 .dev-meta {
   display: flex;
   flex-wrap: wrap;

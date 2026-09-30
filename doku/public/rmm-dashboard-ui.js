@@ -115,7 +115,7 @@ function rmmWireDashboard(root) {
 
 async function renderRmmOverview() {
   if (!can("rmm.view")) {
-    view.innerHTML = `<div class="view-header"><div><h1>Dashboard</h1></div></div><div class="empty-state"><p>Für das RMM-Dashboard fehlt das Recht.</p></div>`;
+    view.innerHTML = rmmNoAccessHtml("Dashboard");
     return;
   }
   const token = dpRouteToken();
@@ -171,7 +171,7 @@ function rmmCustomersCsv(rows, head) {
 
 async function renderRmmCustomers(query) {
   if (!can("rmm.view")) {
-    view.innerHTML = `<div class="view-header"><div><h1>Kunden</h1></div></div><div class="empty-state"><p>Für das RMM fehlt das Recht.</p></div>`;
+    view.innerHTML = rmmNoAccessHtml("Kunden");
     return;
   }
   const token = dpRouteToken();

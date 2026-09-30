@@ -105,7 +105,7 @@ test("alle Kunden: Eimer, Werte, Kundenliste, no-store", { skip: SKIP }, async (
   assert.equal(b.values["wu-fehler"], 1);
   assert.equal(b.values.freigabe, 1);
   assert.equal(b.values.inventar, 1);
-  assert.deepEqual(b.customers.map((c) => c.name), ["Beta", "Alpha"], "offline zuerst");
+  assert.deepEqual(b.customers.map((c) => c.name), ["Alpha", "Beta"], "Warnung (Alpha) vor offline (Beta)");
   assert.equal(typeof b.generatedAt, "string");
 });
 

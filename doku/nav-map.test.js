@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { CUSTOMER_TABS, CUSTOMER_PAGES, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash } = require("./public/nav-map.js");
+const { CUSTOMER_TABS, CUSTOMER_PAGES, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash, rmmLockTitle } = require("./public/nav-map.js");
 
 test("Kundenreiter in fester Reihenfolge (Ninja-Umbau Welle 2)", () => {
   assert.deepEqual(CUSTOMER_TABS.map((t) => t.key), ["ueberblick", "geraete", "patching", "software", "alarme", "aktivitaeten", "it-doku", "tickets"]);
@@ -274,4 +274,30 @@ test("Live-Check N3: alte Adresse als echter Pfad wird zum Hash und dann umgelei
 test("Durchklick K2: die alte Schränke-Adresse führt in den IT-Doku-Reiter Standorte & Schränke", () => {
   assert.equal(legacyRedirect("/kunden/33/schraenke"), "/kunden/33/it-doku?tab=racks");
   assert.equal(legacyRedirect("/kunden/33/it-doku?tab=racks"), null);
+});
+
+// Abnahme Welle 2, H6: ohne rmm.view zeigt die Route sofort die Sperrseite — jede RMM-Adresse hat einen Titel, und die Kundenreiter mit
+// rmm.view auch; alles andere (Kundenliste, Überblick, Geräteseite, IT-Doku, Software-Reiter) bleibt offen.
+test("rmmLockTitle: Titel jeder RMM-Ansicht und der Kundenreiter, die rmm.view verlangen", () => {
+  const t = (p) => rmmLockTitle(p.split("/").filter(Boolean));
+  assert.equal(t("rmm"), "Dashboard");
+  assert.equal(t("rmm/alarme"), "Alarme");
+  assert.equal(t("rmm/vorfaelle/12"), "Vorfälle");
+  assert.equal(t("rmm/konfiguration"), "Konfiguration");
+  assert.equal(t("rmm/flags"), "Funktionsschalter und Notaus");
+  assert.equal(t("rmm/programme"), "Software");
+  assert.equal(t("rmm/irgendwas"), "RMM", "unbekannte RMM-Adresse: trotzdem gesperrt, Titel RMM");
+  assert.equal(t("kunden/33/rmm"), "RMM-Einstellungen");
+  assert.equal(t("kunden/33/alarme"), "Alarme");
+  assert.equal(t("kunden/33/patching"), "Patching");
+  assert.equal(t("kunden/33/aktivitaeten"), "Aktivitäten");
+  for (const open of ["kunden", "kunden/33", "kunden/33/geraete", "kunden/33/geraete/511", "kunden/33/it-doku", "kunden/33/tickets", "kunden/33/software", "datenpflege", "schrank/4", ""]) {
+    assert.equal(t(open), null, open || "(leer)");
+  }
+  assert.equal(rmmLockTitle(undefined), null);
+  // Jede Seite unter #/rmm, die app.js kennt, hat einen eigenen Titel (nicht nur den Rückfall).
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "public", "app.js"), "utf8");
+  const keys = new Set([...src.matchAll(/parts\[0\] === "rmm"[^\n]*?parts\[1\] === "([a-z-]+)"/g)].map((m) => m[1]));
+  assert.ok(keys.size >= 15, "die Routen unter #/rmm wurden gefunden");
+  for (const k of keys) assert.notEqual(t("rmm/" + k), "RMM", `rmm/${k} hat einen Titel`);
 });

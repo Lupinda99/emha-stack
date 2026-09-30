@@ -15,6 +15,9 @@ const ONLINE_MINUTES = 10;
 const OFFLINE_MINUTES = 30;
 const SEVERITY_RANK = { critical: 0, error: 1, warning: 2, info: 3 };
 const STATE_RANK = { offline: 0, critical: 1, warning: 2, ok: 3 };
+// Reihenfolge der Listen („Zustand" = Dringlichkeit, Abnahme Welle 2, H7): kritisch, Warnung/Hinweis, offline, in Ordnung. Ein
+// Gerät, das online ist und etwas zu melden hat, rutscht so nicht hinter alle Offline-Geräte (im Bestand sind das die meisten).
+const URGENCY_RANK = { critical: 0, warning: 1, offline: 2, ok: 3 };
 
 function ageText(minutes) {
   if (minutes < 60) return `${Math.max(1, Math.round(minutes))} min`;
@@ -76,9 +79,9 @@ function classify(row, now = Date.now()) {
   };
 }
 
-// Reihenfolge der Liste: das Dringendste oben, bei Gleichstand mehr Befunde zuerst, dann Name.
+// Reihenfolge der Liste: das Dringendste oben (URGENCY_RANK), bei Gleichstand mehr Befunde zuerst, dann Name.
 function compareFleet(a, b) {
-  return (STATE_RANK[a.state] - STATE_RANK[b.state])
+  return (URGENCY_RANK[a.state] - URGENCY_RANK[b.state])
     || (b.issues.length - a.issues.length)
     || String(a.name).localeCompare(String(b.name), "de");
 }

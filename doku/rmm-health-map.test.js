@@ -97,7 +97,8 @@ test("noteFor: Einheit dort, wo die Zahl nicht die Zeilen der Liste zählt (Abna
   assert.equal(M.noteFor("customer", "updates", { n: 1, devices: 1 }), "auf 1 Gerät");
   assert.equal(M.noteFor("global", "sw-updates", { n: 0, devices: 0 }), "");
   // Agenten gesamt 26, die Geräteliste 25: einer hat kein Gerät.
-  assert.equal(M.noteFor("global", "agenten", { agents: { service: 26, unlinked: 1 } }), "26 als Dienst, 1 ohne Gerät");
+  assert.equal(M.noteFor("global", "agenten", { agents: { service: 26, unlinked: 1 } }), "26 als Dienst, 1 ohne Gerät (nicht in der Geräteliste)");
+  assert.equal(M.noteFor("customer", "agenten", { agents: { service: 15, unlinked: 1 } }), "15 als Dienst, 1 ohne Gerät", "beim Kunden ist er eine Zeile der Liste");
   assert.equal(M.noteFor("customer", "agenten", { agents: { service: 0, unlinked: 0 } }), "");
   // Zeilen, die auf eine Kundenliste führen: bei wie vielen Kunden; Inventar beim Kunden verweist auf die Hinweisleiste.
   assert.equal(M.noteFor("global", "inventar", { n: 1, customerCount: 1 }), "bei 1 Kunde");

@@ -146,3 +146,20 @@ test("contactText: Verbindung wiederholt das Zustandswort nicht (Live-Check B15)
   assert.equal(P.contactText("Kontakt unregelmäßig", "Zuletzt vor 2 Stunden"), "Zuletzt vor 2 Stunden");
   assert.equal(P.contactText("ohne Agent", ""), "");
 });
+
+// Abnahme Welle 2, H5: ein wartender Agent (NB-NEU-01) meldete in Patching/Software/Werkzeuge nur „läuft nur als geplante Aufgabe" —
+// der wichtigere Grund „wartet auf Freigabe" steht jetzt zuerst.
+test("toolBlock: wartet auf Freigabe vor geplanter Aufgabe; freigegebener Dienst blockiert nichts", () => {
+  assert.equal(P.toolBlock(null), null, "ohne Agent kein Hinweis (die Reiter fehlen dann ohnehin)");
+  assert.equal(P.toolBlock({ service_mode: true, approval_pending_at: null }), null);
+  const wait = P.toolBlock({ service_mode: false, approval_pending_at: "2026-09-30T10:00:00Z" });
+  assert.deepEqual([wait.pending, wait.taskOnly], [true, true]);
+  assert.match(wait.reason, /wartet auf Freigabe/, "der Grund nennt zuerst die Freigabe");
+  assert.doesNotMatch(wait.reason, /geplante Aufgabe/);
+  const task = P.toolBlock({ service_mode: false, approval_pending_at: null });
+  assert.deepEqual([task.pending, task.taskOnly], [false, true]);
+  assert.match(task.reason, /geplante Aufgabe \(Dienst ab Version 2\.0\)/);
+  // Ein wartender Agent als Dienst bekommt trotzdem keine Befehle: die Freigabe blockiert allein.
+  const svc = P.toolBlock({ service_mode: true, approval_pending_at: "2026-09-30T10:00:00Z" });
+  assert.deepEqual([svc.pending, svc.taskOnly], [true, false]);
+});

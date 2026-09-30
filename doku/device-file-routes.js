@@ -423,16 +423,16 @@ function allDevicesFilter(f) {
 }
 
 // Sortierung der einen Geräteliste (Abschluss-Fixrunde 2, D1): Vorgabe „Dringlichkeit" —
-// offline, kritisch, Warnung (Lagebild), dann offene Alarme, offene Patches, dann Name; Alternative
-// „name". Rein, hängt die Schlüssellisten an params an (getestet).
+// kritisch, Warnung, offline (Lagebild, Abnahme Welle 2 H7: wie lib/rmm-fleet.js URGENCY_RANK), dann offene Alarme,
+// offene Patches, dann Name; Alternative „name". Rein, hängt die Schlüssellisten an params an (getestet).
 function allDevicesOrder(opts, params) {
   if (opts.sort === "name") return "lower(e.name), e.key";
   const add = (v) => { params.push(v); return `$${params.length}`; };
   // Ohne Lagebild (kein rmm.view) nur Alarme und Patches.
   const r = opts.rankKeys;
-  const fleetArms = r ? `WHEN e.key = ANY(${add(r.offline)}::text[]) THEN 0
-                 WHEN e.key = ANY(${add(r.critical)}::text[]) THEN 1
-                 WHEN e.key = ANY(${add(r.warning)}::text[]) THEN 2 ` : "";
+  const fleetArms = r ? `WHEN e.key = ANY(${add(r.offline)}::text[]) THEN 2
+                 WHEN e.key = ANY(${add(r.critical)}::text[]) THEN 0
+                 WHEN e.key = ANY(${add(r.warning)}::text[]) THEN 1 ` : "";
   return `CASE ${fleetArms}WHEN e.open_alerts > 0 THEN 3
                  WHEN e.patches_open > 0 THEN 4 ELSE 5 END, lower(e.name), e.key`;
 }

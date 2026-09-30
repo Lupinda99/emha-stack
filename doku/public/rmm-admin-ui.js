@@ -76,6 +76,8 @@ async function rmmAdminFillCounts(nav) {
 // alles andere wandert in die rechte Spalte. Läuft nach jedem Neuzeichnen der Seite erneut.
 function ensureRmmAdmin() {
   if (!rmmAdminActive || !window.location.hash.startsWith("#/rmm")) return;
+  // Ohne RMM-Recht gibt es keine Navigationsliste (die Route zeigt die Sperrseite, Abnahme H6).
+  if (!can("rmm.view")) return;
   let layout = view.querySelector(":scope > .side-nav-layout.rmm-admin");
   const stray = [...view.children].filter((el) => !el.matches(".view-header, .rmm-tabs, .side-nav-layout.rmm-admin"));
   if (!layout) {

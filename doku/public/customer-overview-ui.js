@@ -55,8 +55,10 @@ function coDeviceRows({ devices, agents, fileItems, fleetItems, customerId }) {
 function coDeviceStatusHtml(r) {
   const h = r.health;
   if (h.st === "st-off" && r.connection.label) return `<span class="dp-health ${h.st}"><span aria-hidden="true">${h.sign}</span> ${escapeHtml(r.connection.label)}</span>`;
-  const more = r.issue || r.connection.label;
-  return `<span class="dp-health ${h.st}"><span aria-hidden="true">${h.sign}</span> ${escapeHtml(h.word)}</span>${more ? ` · <span class="dp-contact">${r.issue ? "" : `<span class="dot ${r.connection.dot}" aria-hidden="true"></span>`}${escapeHtml(more)}</span>` : ""}`;
+  // Der Zustand nennt den ersten Befund schon als Wort („! 1 offener Alarm (Info)"): dann folgt die Verbindung statt derselben Zeile noch einmal.
+  const issue = r.issue && r.issue.trim().toLowerCase() !== String(h.word).trim().toLowerCase() ? r.issue : "";
+  const more = issue || r.connection.label;
+  return `<span class="dp-health ${h.st}"><span aria-hidden="true">${h.sign}</span> ${escapeHtml(h.word)}</span>${more ? ` · <span class="dp-contact">${issue ? "" : `<span class="dot ${r.connection.dot}" aria-hidden="true"></span>`}${escapeHtml(more)}</span>` : ""}`;
 }
 
 function coDeviceRowHtml(r) {
@@ -135,20 +137,28 @@ function coWireBars(root) {
 
 // --- Dokumentation -----------------------------------------------------------------------------------
 
-function coDocuCardHtml({ customerId, counts, expiring }) {
+// Jede Zahl der Karte führt auf eine Liste, die genau so viele Einträge zeigt — oder nennt ihre Einheit (Abnahme Welle 2, N3):
+// Geräte = Zeilen der Geräteliste (dokumentiert, nur im Schrank, nur Agent), Erkannte Änderungen = Vorschläge mit der Zahl der
+// Geräte, auf die die Liste gefiltert ist, MFA = Konten mit MFA von allen aktiven Konten, „ohne MFA" öffnet genau diese Konten.
+// deviceRows: die Zeilen der Geräteliste (coDeviceRows); suggestionDevices: Geräte mit offenen Vorschlägen.
+function coDocuCardHtml({ customerId, counts, expiring, deviceRows = null, suggestionDevices = 0 }) {
   const id = customerId;
   const link = (href, text) => `<a href="${href}">${text}</a>`;
   const note = (text) => (text ? ` <span class="muted text-xs">· ${escapeHtml(text)}</span>` : "");
   const rows = [];
-  // Geräte: die Zahl der Tabelle, dazu was Aufmerksamkeit verlangt bzw. den Bestand beschreibt.
-  const devNotes = [
-    counts.devices_without_location > 0 ? `${counts.devices_without_location} ohne Standort` : "",
-    `${counts.rack_devices} davon im Schrank`,
-  ].filter(Boolean).join(" · ");
-  rows.push(["Geräte", `${link(`#/kunden/${id}/geraete`, counts.devices)}${note(devNotes)}`]);
-  // Offene Vorschläge des Agenten zuerst (Kap. 122): das ist die Zahl, die eine Handlung verlangt.
+  // Geräte: die Zahl der Liste, dazu woraus sie besteht — ein Schrankgerät ohne Doku-Datensatz kommt zum dokumentierten Bestand dazu.
+  const kinds = { device: 0, rack: 0, agent: 0 };
+  for (const r of deviceRows || []) kinds[r.rowKind] = (kinds[r.rowKind] || 0) + 1;
+  const devNotes = deviceRows
+    ? [`${kinds.device} dokumentiert`, kinds.rack ? `${kinds.rack} nur im Schrank` : "", kinds.agent ? `${kinds.agent} nur Agent` : "",
+      counts.devices_without_location > 0 ? `${counts.devices_without_location} ohne Standort` : ""].filter(Boolean).join(" · ")
+    : [counts.devices_without_location > 0 ? `${counts.devices_without_location} ohne Standort` : "", counts.rack_devices ? `${counts.rack_devices} im Schrank` : ""].filter(Boolean).join(" · ");
+  rows.push(["Geräte", `${link(`#/kunden/${id}/geraete`, deviceRows ? deviceRows.length : counts.devices)}${note(devNotes)}`]);
+  // Offene Vorschläge des Agenten zuerst (Kap. 122): das ist die Zahl, die eine Handlung verlangt. Die Liste ist auf die Geräte
+  // mit Vorschlägen gefiltert (?filter=vorschlaege); ein Gerät kann mehrere haben, deshalb nennt der Zusatz beide Zahlen.
   rows.push(["Erkannte Änderungen", counts.pending_suggestions > 0
-    ? `${link(`#/kunden/${id}/geraete`, counts.pending_suggestions)}${note("Vorschläge des Agenten prüfen")}`
+    ? `${link(suggestionDevices > 0 ? `#/kunden/${id}/geraete?filter=vorschlaege` : `#/kunden/${id}/geraete`, counts.pending_suggestions)}${
+      note(suggestionDevices > 0 ? `Vorschläge des Agenten auf ${suggestionDevices} ${suggestionDevices === 1 ? "Gerät" : "Geräten"} prüfen` : "Vorschläge des Agenten prüfen")}`
     : `<span class="muted">keine</span>`]);
   rows.push(["Benutzer", `${link(`#/kunden/${id}/it-doku?tab=users`, counts.users)}${note(counts.users > 0 ? `${counts.linked_users} mit Gerät verknüpft` : "")}`]);
   if (counts.m365_members > 0) {
@@ -156,10 +166,13 @@ function coDocuCardHtml({ customerId, counts, expiring }) {
     // Microsoft keinen Registrierungsbericht — dann steht das als Wort da, nicht als 0.
     const missing = counts.m365_members - counts.m365_mfa - counts.m365_mfa_unknown;
     const allUnknown = counts.m365_mfa_unknown === counts.m365_members;
-    const text = allUnknown ? "Status unbekannt (ohne Entra ID P1)" : `${counts.m365_mfa}/${counts.m365_members}`;
-    const state = allUnknown ? "" : missing > 0
-      ? ` <span class="status-fail"><span aria-hidden="true">✕</span> ${missing} ohne MFA</span>` : ` <span class="status-ok"><span aria-hidden="true">✓</span> alle mit MFA</span>`;
-    rows.push(["MFA (Microsoft 365)", `${link(`#/kunden/${id}/it-doku?tab=users`, escapeHtml(text))}${state}`]);
+    const text = allUnknown ? "Status unbekannt (ohne Entra ID P1)" : `${counts.m365_mfa} von ${counts.m365_members} aktiven Konten`;
+    const m365 = `#/kunden/${id}/it-doku?tab=m365`;
+    // Mit MFA + ohne MFA + unbekannt = alle Konten: nichts bleibt unerklärt. „ohne MFA" führt auf genau diese Konten.
+    const unknown = !allUnknown && counts.m365_mfa_unknown > 0 ? ` <span class="muted text-xs">· <span aria-hidden="true">?</span> ${counts.m365_mfa_unknown} unbekannt</span>` : "";
+    const state = allUnknown ? "" : (missing > 0
+      ? ` <span class="status-fail"><span aria-hidden="true">✕</span> <a href="${m365}&amp;filter=ohne-mfa">${missing} ohne MFA</a></span>` : ` <span class="status-ok"><span aria-hidden="true">✓</span> alle mit MFA</span>`) + unknown;
+    rows.push(["MFA (Microsoft 365)", `${link(m365, escapeHtml(text))}${state}`]);
   }
   const expiringSoon = (expiring.licenses || []).filter((l) => l.days_left <= 30).length;
   rows.push(["Lizenzen", `${link(`#/kunden/${id}/it-doku?tab=licenses`, counts.licenses)}${expiringSoon > 0
@@ -311,7 +324,8 @@ async function renderCustomerDashboard(customerId) {
   }), "zustand");
   const left = coDevicesCardHtml(rows, customerId);
   const types = coTypesCardHtml(deviceTypes, topTags);
-  const docu = coDocuCardHtml({ customerId, counts, expiring: { licenses: expiringLicenses, all: expiring } });
+  const suggestionDevices = (overview.items || []).filter((d) => (d.pending_suggestions || 0) > 0).length;
+  const docu = coDocuCardHtml({ customerId, counts, expiring: { licenses: expiringLicenses, all: expiring }, deviceRows: rows, suggestionDevices });
   const locs = coLocationsCardHtml({ customerId, locations, counts });
   const lics = coLicensesCardHtml(customerId, expiringLicenses);
   const changes = coRecentCardHtml(customerId, recent);

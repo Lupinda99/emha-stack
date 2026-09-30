@@ -35,14 +35,14 @@ test("Warnungs-Alarm nur Warnung, Fehler-Alarm kritisch; Virenschutz aus kritisc
   assert.equal(fleet.classify({ ...base, defender_ok: false }, NOW).issues[0].text, "Virenschutz aus");
 });
 
-test("Sortierung: offline, kritisch, Warnung, ok; Filter und Zähler", () => {
+test("Sortierung: kritisch, Warnung, offline, ok; Filter und Zähler", () => {
   const items = [
     { name: "B", ...fleet.classify(base, NOW) },
     { name: "A", ...fleet.classify({ ...base, patches_open: 1 }, NOW) },
     { name: "C", ...fleet.classify({ ...base, seen: null }, NOW) },
     { name: "D", ...fleet.classify({ ...base, firewall_ok: false }, NOW) },
   ].sort(fleet.compareFleet);
-  assert.deepStrictEqual(items.map((i) => i.name), ["C", "D", "A", "B"]);
+  assert.deepStrictEqual(items.map((i) => i.name), ["D", "A", "C", "B"], "das Gerät mit Hinweis steht vor dem ausgeschalteten");
   const p = fleet.pageFleet(items, { state: "problems" });
   assert.equal(p.total, 3);
   assert.deepStrictEqual(p.counts, { all: 4, problems: 3, offline: 1, critical: 1, warning: 1, ok: 1 });

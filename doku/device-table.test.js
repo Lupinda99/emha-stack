@@ -94,7 +94,7 @@ test("Sortierung in der Adresse: ?sort=ip / ?sort=-ip, Unbekanntes und die Vorga
   for (const s of [{ key: "ip", dir: "desc" }, { key: "name", dir: "asc" }]) assert.deepEqual(T.parseSort(T.sortParam(s)), s, "hin und zurück");
 });
 
-test("Sortierung: Dringlichkeit (offline, kritisch, Warnung, gut, ohne Agent), dann Name", () => {
+test("Sortierung: Dringlichkeit (kritisch, Warnung, offline, gut, ohne Agent), dann Name", () => {
   const rows = [
     row({ name: "PC-B", health: { st: "st-ok" } }),
     row({ name: "PC-A", health: { st: "st-none" } }),
@@ -103,7 +103,8 @@ test("Sortierung: Dringlichkeit (offline, kritisch, Warnung, gut, ohne Agent), d
     row({ name: "HV", health: { st: "st-crit" } }),
     row({ name: "PC-A2", health: { st: "st-ok" } }),
   ];
-  assert.deepEqual(T.sortRows(rows).map((r) => r.name), ["NB-2", "HV", "SRV", "PC-A2", "PC-B", "PC-A"]);
+  // Ein Online-Gerät mit Hinweis (SRV) steht vor dem Offline-Gerät (NB-2) — Abnahme Welle 2, H7.
+  assert.deepEqual(T.sortRows(rows).map((r) => r.name), ["HV", "SRV", "NB-2", "PC-A2", "PC-B", "PC-A"]);
   assert.deepEqual(T.sortRows(rows, "name").map((r) => r.name), ["HV", "NB-2", "PC-A", "PC-A2", "PC-B", "SRV"]);
   assert.deepEqual(T.sortRows(rows, "name", "desc").map((r) => r.name)[0], "SRV");
 });
@@ -132,4 +133,16 @@ test("CSV: Semikolon, Kopf mit Beschriftung, Zustand mit Zeichen, Formeln entsch
   assert.equal(lines[0], "Name;Zustand;Betriebssystem;IP;Updates offen");
   assert.equal(lines[1], "SRV-DC01;! 1 Update offen;Windows Server 2022;10.10.0.10;1");
   assert.equal(lines[2], "'=CMD();✓ In Ordnung;\"Linu\"\"x;\";;");
+});
+
+// Abnahme Welle 2: Karte Dokumentation im Kunden-Überblick — „Erkannte Änderungen 3" führt auf die Geräte mit offenen Vorschlägen.
+test("Filter Erkannte Änderungen: nur Geräte mit offenen Vorschlägen, auch ohne Merker aus dem Lagebild", () => {
+  assert.deepEqual(Object.keys(T.EXTRA_FILTERS), ["vorschlaege"]);
+  const rows = [
+    row({ key: "a", suggestions: 2, flags: [] }),
+    row({ key: "b", suggestions: 0, flags: ["gesund"] }),
+    row({ key: "c", suggestions: 1, flags: ["offline"], rowKind: "device" }),
+    row({ key: "d", agentId: 4, rowKind: "agent" }),
+  ];
+  assert.deepEqual(T.filterProblem(rows, "vorschlaege").map((r) => r.key), ["a", "c"]);
 });

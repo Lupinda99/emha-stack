@@ -266,6 +266,20 @@
     renderItDoku(customerId);
   }
 
+  // ?filter=<Schlüssel> der Adresse (Karte Dokumentation: „6 ohne MFA" öffnet genau diese Konten). Unbekanntes wird ignoriert.
+  function presetFilter(customerId, key) {
+    if (key && FILTERS.some((f) => f.key === key)) filterState.set(String(customerId), key);
+  }
+  // Die Adresse folgt dem Filter (Neuladen und Zurück zeigen dasselbe) — ohne Neuaufbau (replaceState).
+  function syncFilterHash(key) {
+    const [path, qs = ""] = window.location.hash.split("?");
+    if (!path.endsWith("/it-doku")) return;
+    const p = new URLSearchParams(qs);
+    if (key && key !== "alle") p.set("filter", key); else p.delete("filter");
+    const q = p.toString();
+    history.replaceState(history.state, "", `${path}${q ? `?${q}` : ""}`);
+  }
+
   function wire(el, customerId, redraw, data) {
     const syncBtn = el.querySelector("[data-m365-sync]");
     if (syncBtn) syncBtn.addEventListener("click", () => syncNow(syncBtn, customerId));
@@ -276,6 +290,7 @@
     el.querySelectorAll("[data-m365-filter]").forEach((b) =>
       b.addEventListener("click", () => {
         filterState.set(String(customerId), b.dataset.m365Filter);
+        syncFilterHash(b.dataset.m365Filter);
         redraw();
       })
     );
@@ -338,5 +353,5 @@
     wire(el, customerId, () => mountLicenses(el, customerId), data);
   }
 
-  window.dokuM365 = { mountUsers, mountLicenses };
+  window.dokuM365 = { mountUsers, mountLicenses, presetFilter };
 })();

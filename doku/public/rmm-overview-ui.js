@@ -451,7 +451,7 @@ if (typeof window !== "undefined" && window.stackRowMenu) {
 }
 
 function ovNoAccessHtml(title, right) {
-  return `<div class="empty-state"><h2>Kein Zugriff</h2><p>${escapeHtml(title)} ist nur mit dem Recht „${escapeHtml(right)}“ sichtbar. Frag bei Bedarf einen Administrator.</p></div>`;
+  return rmmNoAccessHtml(title, { right, head: false });
 }
 
 function ovErrorHtml(err) {

@@ -89,7 +89,7 @@ if (!enabled) {
   test("Kundenliste und Kundenbereich stimmen mit der Gesamtzahl überein", async () => {
     const h = await health.loadHealth(db.pool);
     const all = health.summaryFor(h);
-    assert.deepEqual(all.customers.map((c) => c.name), ["Alpha GmbH", "Beta AG"], "offline zuerst; gelöschter Kunde fehlt");
+    assert.deepEqual(all.customers.map((c) => c.name), ["Alpha GmbH", "Beta AG"], "kritisch (Alpha) vor Warnung (Beta); gelöschter Kunde fehlt");
     const a = health.summaryFor(h, ids.A);
     const b = health.summaryFor(h, ids.B);
     assert.equal(a.agentDevices + b.agentDevices, all.agentDevices);

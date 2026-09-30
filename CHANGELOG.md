@@ -18,6 +18,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   `.page-head`, `.work-body`/`.work-cols`, `.stripe-list`, `.health-bar`, `.problem-list`, `.kv-list`,
   `.feed-list`, `.data-table.is-dense`, `.hint-bar`, Zustandsklassen `.st-*`.
 
+### Behoben (doku Feinschliff nach der Abnahme Welle 2, 2026-09-30)
+- **Ohne RMM-Recht** zeigt jede RMM-Adresse (`#/rmm…`, Kunde › RMM-Einstellungen/Alarme/Patching/Aktivitäten) sofort dieselbe
+  Sperrseite — Seitenkopf mit dem Titel der Ansicht und „Kein Zugriff" —, bevor die Ansicht etwas lädt: keine Anfrage (kein 403 in
+  der Konsole), kein Reiter- und kein Navigationsgerüst (die Konfiguration zeigte trotz Sperre ihre Navigationsliste).
+- **Wartender Agent**: Patching, Software und Werkzeuge nennen zuerst „Agent wartet auf Freigabe" mit dem Knopf **Freigeben …**
+  (Recht wie in der Hinweisleiste), erst danach, dass er nur als geplante Aufgabe läuft.
+- **Sortierung „Zustand"** (Geräteliste, Kunden-Überblick, globale Liste, Kundenliste im Dashboard): kritisch, Warnung/Hinweis,
+  offline, in Ordnung, ohne Agent — ein Online-Gerät mit Hinweis steht nicht mehr hinter allen Offline-Geräten.
+- **Geräteseite**: Schrankgerät mit einer H1 (Kundenname; der Gerätename ist H2); im Kunden-Überblick steht der erste Befund
+  nicht doppelt in der Zeile.
+- **Karte Dokumentation** im Kunden-Überblick: Geräte = Länge der Liste („33 · 27 dokumentiert · 5 nur im Schrank · 1 nur Agent");
+  Erkannte Änderungen öffnet die Geräteliste gefiltert auf die Geräte mit Vorschlägen (`?filter=vorschlaege`); MFA nennt „6 von 12
+  aktiven Konten", „3 ohne MFA" öffnet genau diese Konten (Reiter Microsoft 365, `?filter=ohne-mfa`), dazu die unbekannten.
+  „Agenten gesamt" im Dashboard: „… 1 ohne Gerät (nicht in der Geräteliste)".
+
 ### Behoben (doku Abnahme Welle 2, Paket C, 2026-09-30)
 - **Dashboard**: die Zeile „Gerätegruppen" (Bestand) steht wieder da (der Schlüssel hieß im Dashboard `groups`, im Katalog `gruppen`).
 - **Alarme zählen überall gleich**: offen + bestätigt, unterdrückte ruhen. Die Alarmliste öffnet mit „Offen oder bestätigt"

@@ -928,6 +928,15 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     window.opsAssistantContext = { customerId: Number(parts[1]), customer: activeCentralCustomerId || undefined };
   }
   if (parts.length === 0) return dispatchRoute(renderCustomerList());
+  // Ohne RMM-Recht (rmm.view) zuerst die Sperrseite — bevor die Ansicht etwas lädt (Abnahme Welle 2, H6): keine Anfrage
+  // (kein 403 in der Konsole), kein Reiter- und kein Navigationsgerüst, überall derselbe Kopf mit „Kein Zugriff".
+  // Gilt für alles unter #/rmm und die Kundenreiter, die das Recht verlangen (Alarme, RMM-Einstellungen …).
+  const lockTitle = window.dokuNav && !can("rmm.view") ? window.dokuNav.rmmLockTitle(parts) : null;
+  if (lockTitle) {
+    const lockedCustomer = parts[0] === "kunden" ? parts[1] : null;
+    const denied = rmmRenderDenied(lockTitle, lockedCustomer);
+    return dispatchRoute(lockedCustomer ? withCustomerTabs(lockedCustomer, parts[2], denied) : denied);
+  }
   // Datenpflege (Navigations-Umbau Welle 2; vorher „Verwaltung" plus die Einzelseiten #/ablauf,
   // #/vorlagen, #/verlauf): seltene, kundenübergreifende Pflege. Alte Adressen leitet nav-map.js um.
   if (parts[0] === "datenpflege") {
@@ -1061,7 +1070,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "assets")
     return dispatchRoute(renderAssetPage(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
-    return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"), query.get("geraet"))));
+    return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"), query.get("geraet"), query.get("filter"))));
   if (parts[0] === "schrank" && parts.length === 2) {
     pendingPortId = null;
     return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet") }));
@@ -3843,7 +3852,7 @@ function itDokuTabKeys() {
   return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key).filter((k) => k !== "general-devices"), "m365", "assets", "documents", "racks"];
 }
 
-async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId, initialGeraet) {
+async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId, initialGeraet, initialFilter) {
   view.innerHTML = loadingHtml("Lädt IT-Dokumentation...");
   const { customer, locations } = await api(`/api/customers/${customerId}`);
   // Only overrides the (otherwise sticky-across-visits) active tab when a specific one was asked
@@ -3855,6 +3864,8 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
     // /verbindungen, /vlans) meint im Netzwerk-Reiter einen aufzuklappenden Abschnitt, nirgends
     // sonst einen Datensatz — die beiden Bedeutungen von `open` überschneiden sich nie: der
     // Netzwerk-Reiter kennt keine RECORD_TYPES-Liste, die itDokuOpenRecordId läse.
+    // Microsoft 365: `filter=ohne-mfa` zeigt nur die Konten ohne MFA (m365-ui.js); ohne Angabe gilt wieder „Alle".
+    if (wantedTab === "m365" && window.dokuM365) window.dokuM365.presetFilter(customerId, initialFilter || "alle");
     if (wantedTab === "network-overview" && ["plan", "conn", "vlan"].includes(initialOpenId)) {
       itDokuFocusNetzFold = initialOpenId;
       itDokuFocusGeraet = initialGeraet || null;

@@ -182,7 +182,22 @@
     return l;
   }
 
-  const api = { TABS, DETAIL_SUBS, PATCH_SUBS, TOOL_SUBS, SETTINGS_SUBS, tabsFor, subsFor, resolve, pageHref, kindOf, healthOf, sparkPath, feedTime, startsOnTop, contactText };
+  // Warum Werkzeuge, Windows-Updates und Software eines Agenten nicht zur Verfügung stehen (Abnahme Welle 2, H5). Der wichtigere
+  // Grund zuerst: „wartet auf Freigabe" — er lässt sich mit einem Klick beheben und gilt vor allem anderen; dahinter, dass der
+  // Agent nur als geplante Aufgabe läuft (Dienst erst ab Version 2.0). null = nichts steht im Weg.
+  function toolBlock(agent) {
+    if (!agent) return null;
+    const pending = Boolean(agent.approval_pending_at);
+    const taskOnly = !agent.service_mode;
+    if (!pending && !taskOnly) return null;
+    return {
+      pending,
+      taskOnly,
+      reason: pending ? "Der Agent wartet auf Freigabe." : "Der Agent läuft nur als geplante Aufgabe (Dienst ab Version 2.0).",
+    };
+  }
+
+  const api = { TABS, DETAIL_SUBS, PATCH_SUBS, TOOL_SUBS, SETTINGS_SUBS, tabsFor, subsFor, resolve, pageHref, kindOf, healthOf, sparkPath, feedTime, startsOnTop, contactText, toolBlock };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDevicePage = api;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -543,7 +558,8 @@ function dpQuickHtml(ctx) {
   const out = [];
   const off = (icon, label, why) => `<button type="button" class="btn-icon" aria-disabled="true" data-dp-why="${escapeHtml(`${label} gerade nicht verfügbar: ${why}`)}" title="${escapeHtml(`${label}: ${why}`)}" aria-label="${escapeHtml(`${label} (nicht verfügbar: ${why})`)}">${dpIcon(icon)}</button>`;
   const toolLink = (icon, label, tool) => `<a class="btn-icon" href="${dpHref(ctx, "werkzeuge", tool)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${dpIcon(icon)}</a>`;
-  const noService = a && !a.service_mode ? "Der Agent läuft nur als geplante Aufgabe (Dienst ab Version 2.0)." : "";
+  // Steht der Agent nur als geplante Aufgabe da, nennt das Symbol den wichtigeren Grund zuerst („wartet auf Freigabe").
+  const noService = a && !a.service_mode ? window.dokuDevicePage.toolBlock(a).reason : "";
   if (a && ctx.rmm) {
     const quick = (key, icon, label, tool, perm) => {
       if (!can(perm)) return;
@@ -818,12 +834,27 @@ function dpSubLayout(ctx, body, tab, sub, label, render) {
   render(ctx, sub, document.getElementById("dp-sub"));
 }
 
-// Werkzeuge, Patching und Software brauchen den Agenten als Windows-Dienst (ab 2.0).
+// Werkzeuge, Patching und Software brauchen einen freigegebenen Agenten, der als Windows-Dienst läuft (ab 2.0). Der wichtigere
+// Grund steht zuerst: ein Agent, der auf Freigabe wartet, bekommt keine Befehle — dort steht derselbe Knopf und dasselbe Recht
+// wie in der Hinweisleiste oben, die geplante Aufgabe nur als zweiter Satz (Abnahme Welle 2, H5).
 function dpNeedsService(ctx, el) {
   const a = ctx.agent;
-  if (a && a.service_mode) return false;
-  el.innerHTML = `<div class="empty-state"><h2>Agent läuft nur als geplante Aufgabe</h2>
-    <p>Die Werkzeuge brauchen den Agenten als Windows-Dienst (ab Version 2.0). Eine aktuelle Installationsdatei stellt das um.</p></div>`;
+  const block = window.dokuDevicePage.toolBlock(a);
+  if (!block) return false;
+  const task = `Die Werkzeuge brauchen den Agenten als Windows-Dienst (ab Version 2.0). Eine aktuelle Installationsdatei stellt das um.`;
+  if (!block.pending) {
+    el.innerHTML = `<div class="empty-state"><h2>Agent läuft nur als geplante Aufgabe</h2><p>${task}</p></div>`;
+    return true;
+  }
+  const may = can("rmm.agent.quarantine");
+  el.innerHTML = `<div class="empty-state" data-dp-pending-block>
+    <h2><span aria-hidden="true">!</span> Agent wartet auf Freigabe</h2>
+    <p>Er meldet sich schon, bekommt aber keine Befehle, bis er freigegeben ist — Werkzeuge, Windows-Updates und Software stehen erst danach bereit. Nur freigeben, was wirklich zu diesem Kunden gehört.${block.taskOnly ? " Dazu läuft er nur als geplante Aufgabe; die Werkzeuge brauchen ihn als Windows-Dienst (ab Version 2.0) — eine aktuelle Installationsdatei stellt das um." : ""}</p>
+    ${may ? `<button type="button" class="btn btn-primary" data-dp-approve-here="${a.id}">Freigeben …</button>` : `<p class="text-xs muted m-0">Zum Freigeben fehlt das Recht.</p>`}
+  </div>`;
+  el.querySelector("[data-dp-approve-here]")?.addEventListener("click", async (e) => {
+    if (await approveAgents([Number(e.currentTarget.dataset.dpApproveHere)])) dpReload();
+  });
   return true;
 }
 

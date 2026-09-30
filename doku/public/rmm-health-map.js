@@ -135,7 +135,9 @@
     if (!row) return "";
     if (key === "agenten") {
       const a = ctx.agents || {};
-      return [a.service ? `${a.service} als Dienst` : "", a.unlinked ? `${a.unlinked} ohne Gerät` : ""].filter(Boolean).join(", ");
+      // Die globale Geräteliste kennt einen Agenten ohne Gerät nicht (sie zeigt eine Zeile weniger); beim Kunden steht er als Zeile da.
+      const loose = a.unlinked ? `${a.unlinked} ohne Gerät${scope === "customer" ? "" : " (nicht in der Geräteliste)"}` : "";
+      return [a.service ? `${a.service} als Dienst` : "", loose].filter(Boolean).join(", ");
     }
     if (row.unit) {
       const d = Number(ctx.devices) || 0;

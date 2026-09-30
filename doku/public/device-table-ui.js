@@ -36,7 +36,11 @@
     { key: "garantie", label: "Garantie bis", def: false, sort: true },
   ];
   const SEGMENTS = [["", "Alle"], ["agent", "Mit Agent"], ["ohne", "Ohne Agent"], ["probleme", "Probleme"]];
-  const STATE_RANK = { "st-off": 0, "st-crit": 1, "st-warn": 2, "st-ok": 3, "st-none": 4 };
+  // Weitere ?filter=-Schlüssel der Kunden-Geräteliste, die nicht aus dem Lagebild kommen (also auch ohne RMM-Recht gelten):
+  // „Erkannte Änderungen" = Geräte mit offenen Vorschlägen des Agenten (Karte Dokumentation im Kunden-Überblick, Abnahme Welle 2).
+  const EXTRA_FILTERS = { vorschlaege: "Erkannte Änderungen" };
+  // Dringlichkeit (Abnahme Welle 2, H7): kritisch, Aufmerksamkeit, offline, in Ordnung, ohne Agent — wie lib/rmm-fleet.js.
+  const STATE_RANK = { "st-crit": 0, "st-warn": 1, "st-off": 2, "st-ok": 3, "st-none": 4 };
 
   function columnsFor(mode) {
     return COLUMNS.filter((c) => !c.modes || c.modes.includes(mode));
@@ -64,6 +68,7 @@
     if (key === "freigabe") return Boolean(r.pendingApproval);
     if (key === "quarantaene") return Boolean(r.quarantined);
     if (key === "ohne-geraet") return r.rowKind === "agent";
+    if (key === "vorschlaege") return (r.suggestions || 0) > 0;
     return (r.flags || []).includes(key);
   }
   function filterProblem(rows, key) {
@@ -99,7 +104,7 @@
     }
   }
   // Leere Werte stehen immer hinten; bei Gleichstand nach Name. Zustand heißt Dringlichkeit:
-  // offline, kritisch, Warnung, in Ordnung, ohne Agent.
+  // kritisch, Warnung, offline, in Ordnung, ohne Agent.
   function sortRows(rows, key = "zustand", dir = "asc") {
     const sign = dir === "desc" ? -1 : 1;
     const empty = (v) => v === "" || v === -1;
@@ -159,7 +164,7 @@
     if (!sort || (sort.key === "zustand" && sort.dir === "asc")) return "";
     return `${sort.dir === "desc" ? "-" : ""}${sort.key}`;
   }
-  const api = { COLUMNS, SEGMENTS, parseSort, sortParam, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, matchesProblem, filterProblem, sortRows, cellText, csvCell, toCsv };
+  const api = { COLUMNS, SEGMENTS, EXTRA_FILTERS, parseSort, sortParam, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, matchesProblem, filterProblem, sortRows, cellText, csvCell, toCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceTable = api;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -259,6 +264,7 @@ function dtCustomerRows() {
         pendingReboot: Boolean(a && a.heartbeat_state === "pending_reboot"),
         // Filter der Gerätegesundheit (?filter=…): Merker aus dem Lagebild, Freigabe und Quarantäne vom Agenten.
         flags: fleet ? fleet.flags || [] : [],
+        suggestions: d ? d.pending_suggestions || 0 : 0,
         pendingApproval: Boolean(a && a.approval_pending_at),
         quarantined: Boolean(a && a.status === "quarantined"),
         origin: r.deviceId != null ? "" : rack ? (rack.rackName ? `in ${rack.rackName}` : "") : "nur Agent",
@@ -321,7 +327,7 @@ async function renderCustomerDeviceTable(customerId, query) {
   const segment = T.SEGMENTS.some(([k]) => k === filterParam) ? filterParam : "";
   const rmm = can("rmm.view");
   // Filter der Gerätegesundheit (Katalog public/rmm-health-map.js): nur mit RMM-Recht, denn die Merker kommen aus dem Lagebild.
-  const problem = rmm && window.dokuRmmHealth && window.dokuRmmHealth.isDeviceFilter(filterParam) ? filterParam : "";
+  const problem = (rmm && window.dokuRmmHealth && window.dokuRmmHealth.isDeviceFilter(filterParam)) || Object.prototype.hasOwnProperty.call(T.EXTRA_FILTERS, filterParam) ? filterParam : "";
   // ?q= und ?standort= aus der Adresse (auch von alten Links und aus dem Pfad der Geräteseite).
   const qFromHash = (q0.get("q") || "").trim();
   const standort = (q0.get("standort") || "").trim();
@@ -416,7 +422,7 @@ function dtNames(htmlNames) {
 
 // Hinweisleiste „Filter: …" über der Tabelle (Filter der Gerätegesundheit aus dem Dashboard).
 function dtFilterHintHtml(key) {
-  const label = window.dokuRmmHealth ? window.dokuRmmHealth.filterLabel(key) : key;
+  const label = window.dokuDeviceTable.EXTRA_FILTERS[key] || (window.dokuRmmHealth ? window.dokuRmmHealth.filterLabel(key) : key);
   return `<div class="hint-bar" role="status"><span class="hint-bar-text"><strong>Filter:</strong> ${escapeHtml(label)}</span>
     <button type="button" class="btn btn-secondary btn-sm" data-dt-clear-filter>Filter entfernen</button></div>`;
 }

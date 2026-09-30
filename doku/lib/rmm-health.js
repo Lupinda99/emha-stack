@@ -96,10 +96,11 @@ function tally(items) {
 const EMPTY_AGENTS = { total: 0, online: 0, service: 0, unlinked: 0, pending: 0, quarantined: 0 };
 const EMPTY_ALERTS = { critical: 0, warning: 0, info: 0 };
 
-// Dringlichkeit einer Kundenzeile wie bei den Geräten: offline, kritisch, Warnung (mehr zuerst), dann Name.
+// Dringlichkeit einer Kundenzeile wie bei den Geräten (lib/rmm-fleet.js URGENCY_RANK): kritisch, Warnung, offline (je mehr zuerst),
+// dann Name — ein Kunde mit einem Hinweis steht vor einem, bei dem nur Geräte aus sind.
 function compareCustomers(a, b) {
-  return (b.buckets.offline - a.buckets.offline) || (b.buckets.critical - a.buckets.critical)
-    || (b.buckets.warning - a.buckets.warning) || String(a.name).localeCompare(String(b.name), "de");
+  return (b.buckets.critical - a.buckets.critical) || (b.buckets.warning - a.buckets.warning)
+    || (b.buckets.offline - a.buckets.offline) || String(a.name).localeCompare(String(b.name), "de");
 }
 
 // Die Zahlen, die eine Zeile der Karte zeigt (Schlüssel wie in rmm-health-map.js). Zeilen, deren Zahl kein

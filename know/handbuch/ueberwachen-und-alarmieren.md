@@ -850,7 +850,10 @@ Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade 
   Onboarding-Jobs und keine Kennwörter und werden mit keinem Gerät verknüpft. Unter Konfiguration →
   Freigaben und Lebenszyklus → **Wartet auf Freigabe** stehen Name, Kunde, Zugang, Netz (IP, MAC, Herkunft),
   Hardware und das vermutlich passende Gerät; ankreuzen und **Freigeben …** (auch gesammelt, bis
-  1.000 auf einmal) oder beim Kunden im Reiter Geräte in der Hinweisleiste **Freigeben …**. Für einen geplanten Rollout
+  1.000 auf einmal) oder beim Kunden im Reiter Geräte in der Hinweisleiste **Freigeben …**. Auf der
+  Geräteseite eines wartenden Agenten nennen auch die Reiter Patching, Software und Werkzeuge als
+  Erstes „Agent wartet auf Freigabe“ — mit demselben Knopf **Freigeben …**, sofern du das Recht hast —
+  und erst danach, falls er noch als geplante Aufgabe läuft, dass die Werkzeuge einen Dienst brauchen. Für einen geplanten Rollout
   lässt sich ein Zugang unter „Zugänge verwalten“ auf **Sofort aktivieren** stellen; Zugänge von
   vor diesem Update laufen weiter wie bisher (sofort aktiv).
 - **Token geleakt?** Unter Kunde → RMM-Einstellungen → Agent installieren → Zugänge verwalten → **Token geleakt …**: der Zugang wird
