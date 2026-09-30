@@ -73,7 +73,7 @@ Durchläufe nicht.
   „Bei Abschluss Ticket auf ‚gelöst‘ setzen“ (oder später im Durchlauf unter „Bei Abschluss“)
   setzt der fertige Durchlauf das Ticket selbst auf gelöst.
 
-Ein Durchlauf kann ein Gerät tragen. Er erscheint dann in dessen Geräteakte.
+Ein Durchlauf kann ein Gerät tragen. Er erscheint dann im Reiter Dokumentation der Geräteseite.
 
 # Wartungspläne im Service Desk
 

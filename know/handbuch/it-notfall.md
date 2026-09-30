@@ -110,7 +110,7 @@ Die Karte gehört gut sichtbar neben Server oder Empfang. Was die Karte dem Kund
 
 1. **Notfallhandbuch** des Kunden öffnen. Kontakte, Alarmierungskette, Systeme und
    Sofortmaßnahmen stehen dort. Bei einem Sicherheitsvorfall auf einem Gerät mit Agent
-   (Ransomware-Verdacht) zuerst in der Geräteakte **„Vorfall melden …“**: das isoliert das Gerät,
+   (Ransomware-Verdacht) zuerst auf der Geräteseite unter **Aktionen › „Vorfall melden …“**: das isoliert das Gerät,
    sichert Beweise und legt das kritische Ticket mit Link zu diesem Handbuch an
    ([Sicherheitsvorfall](kapitel:ueberwachen-und-alarmieren)).
 2. **Meldefristen im Blick behalten.** Mit dem Vorfall startet die **Fristen-Uhr**: die Karte
@@ -136,8 +136,8 @@ Die Karte gehört gut sichtbar neben Server oder Empfang. Was die Karte dem Kund
 6. Danach: Handbuch nachziehen (was hat gefehlt?), die Lösung in der Wissensdatenbank festhalten
    und den Vorfall als Übung auswerten (Reiter Übungen, Ergebnis und Maßnahmen).
 
-# Verbindung zur Geräteakte
+# Verbindung zur Geräteseite
 
-Steht ein Gerät im Notfallhandbuch als System, zeigt seine Geräteakte in der Dokumentation die
-Karte **„Notfallplan“** mit Kritikalität und Wiederanlauf-Position. Umgekehrt verlinkt das
+Steht ein Gerät im Notfallhandbuch als System, zeigt seine Geräteseite in der Dokumentation im Reiter
+Dokumentation die Karte **„Notfallplan“** mit Kritikalität und Wiederanlauf-Position. Umgekehrt verlinkt das
 Notfallblatt der Dokumentation auf das Notfallhandbuch.

@@ -12,7 +12,15 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Cockpit | Kacheln in der Kundenakte, je App eine, mit Zahlen und Link („Offene Tickets 3“). |
 | Hauptkontakt | Der eine Ansprechpartner je Kunde, der in Listen erscheint und beim Kundenportal automatisch Zugang bekommt. |
 | Kunde wählen | Die bewusste Auswahl eines Kunden oben in der Kopfzeile. Danach zeigen alle Apps nur diesen Kunden. |
-| Geräteakte | Die Seite eines Geräts in der Dokumentation, auf der Tickets, Überwachung, Runbooks, Notfallplan und Wissen zu diesem Gerät zusammenlaufen. |
+| Geräteseite | Die eigene Seite eines Geräts in der Dokumentation (früher Geräteakte). Sie hat einen Kopf mit Symbolen und dem Menü Aktionen und die Reiter Überblick, Details, Patching, Software, Werkzeuge, Alarme, Aktivitäten, Dokumentation und Einstellungen; in der Dokumentation laufen Tickets, Überwachung, Runbooks, Notfallplan und Wissen zu diesem Gerät zusammen. |
+| Seitenleiste | Die Navigation links in der Dokumentation: Dashboard, Geräte, Alarme, Kunden, Konfiguration, Favoriten, Zuletzt besucht und Datenpflege. |
+| Favorit | Ein Kunde oder Gerät, das du mit dem Stern neben dem Namen markiert hast. Favoriten stehen in der Seitenleiste und gehören dir. |
+| Zuletzt besucht | Die zehn Kunden und Geräte, die du zuletzt in der Dokumentation geöffnet hast (Seitenleiste). |
+| Dashboard | Die Startseite des RMM: Zustand aller Geräte aller Kunden mit Geräte-Betriebszustand, Gerätegesundheit, Ausgeführten Aktionen, Bedenkzeit und Neu gemeldet. Jede Zahl führt in die passende Liste. |
+| Geräte-Betriebszustand | Der Anteil der Geräte mit Agent, die gesund sind, in vier Stufen: ✓ Gesund, ! Aufmerksamkeit, ✕ Kritisch, ○ Offline. |
+| Gerätegesundheit | Die Zeilen im Dashboard, die zählen, was zu tun ist (Fehlerhaft, Erfordert Aufmerksamkeit, Routine, Bestand). Jede Zahl ist ein Link auf die Liste dahinter. |
+| Bedenkzeit | Eine Wartezeit von 10 Minuten, bevor riskante Aktionen bei einem Kunden laufen; bis dahin lassen sie sich im Dashboard abbrechen. |
+| Gerätetabelle | Die Liste der Geräte eines Kunden (Reiter Geräte) oder aller Kunden (Seitenleiste Geräte) mit Filtern, Suche, Spaltenwahl, CSV-Export, Auswahlleiste und Zeilenmenü. |
 | Zugänge | Zugangsdaten und Provider eines Kunden in der Dokumentation. Passwörter sind verschlüsselt gespeichert und nur mit Recht sichtbar. |
 | Ticket | Eine Störung oder Anfrage im Service Desk, Nummer `T-1001` und folgende. |
 | SLA | Die vereinbarte Reaktions- und Lösungsfrist. Sie kommt aus dem Vertrag oder aus dem Standard. Reaktion gilt mit dem ersten öffentlichen Kommentar. Der Vertrag rechnet in Geschäftszeit (ohne Wochenenden, Feiertage, freie Tage) oder rund um die Uhr (24/7). |
@@ -35,7 +43,7 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Papierkorb | Gelöschte Kunden und Datensätze liegen dort 30 Tage, bevor sie endgültig verschwinden. |
 | Rolle | Bündel von Rechten („Techniker“, „Buchhaltung“ …), das ein Administrator Benutzern zuweist. |
 | Agent | Kleines Programm auf Windows-Geräten der Kunden, das Inventar und Messwerte an die Dokumentation meldet. Derzeit im Pilotbetrieb. |
-| Globale RMM-Einstellungen | Alles, was im RMM für alle Kunden gilt (Richtlinien, Checks, Benachrichtigungen, Skripte …). Dokumentation → RMM → Globale Einstellungen. |
+| Globale RMM-Einstellungen | Alles, was im RMM für alle Kunden gilt (Richtlinien, Checks, Benachrichtigungen, Skripte …). Dokumentation → Seitenleiste → Konfiguration. |
 | Globale Einstellungen | Die Grund-Richtlinie für alle Geräte: was der Agent darf und wie Windows-Updates laufen. |
 | Richtlinie | Ändert einzelne Werte der Globalen Einstellungen für eine Geräterolle (z. B. alle Server), einen Kunden, einen Standort oder ein Gerät. |
 | geerbt | Ein Wert ist an dieser Stelle nicht eigens eingestellt und kommt von weiter oben. „geerbt von: …“ nennt die Stelle, ein Klick führt hin. |

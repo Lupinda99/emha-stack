@@ -2,7 +2,7 @@
 titel: Anmelden und bedienen
 teil: einstieg
 reihenfolge: 2
-kurz: Anmeldung mit zweitem Faktor, Kontomenü, Navigation, Suche mit Strg+K, Tastenkürzel, die Glocke mit „Heute“ und Posteingang, Kundenauswahl und Zeilenmenüs.
+kurz: Anmeldung mit zweitem Faktor, Kontomenü, Navigation, die Seitenleiste der Dokumentation mit Favoriten, Suche mit Strg+K, Tastenkürzel, die Glocke mit „Heute“ und Posteingang, Kundenauswahl und Zeilenmenüs.
 ---
 
 # Anmelden
@@ -68,6 +68,29 @@ unten:
 
 Antwortet eine Quelle nicht, steht darüber ein Hinweis mit „Erneut versuchen“; die übrigen
 Blöcke und alle Apps bleiben bedienbar.
+
+# Seitenleiste in der Dokumentation
+
+In der [Dokumentation](app:doku) steht links eine **Seitenleiste**. Sie bringt dich mit einem Klick an die großen Orte und merkt sich, was du oft brauchst:
+
+| Eintrag | Führt zu |
+|---|---|
+| **Dashboard** | dem Zustand aller Geräte aller Kunden ([RMM-Dashboard](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien)) |
+| **Geräte** | allen Geräten aller Kunden in einer Tabelle |
+| **Alarme** | allen Alarmen. Die Zahl daneben zählt offene und bestätigte Alarme (unterdrückte nicht), ab 100 steht „99+“; sie frischt sich höchstens einmal je Minute auf |
+| **Kunden** | der Kundenliste |
+| **Konfiguration** | den Globalen RMM-Einstellungen (Richtlinien, Checks, Skripte …) |
+| **Favoriten** | den Kunden und Geräten, die du mit dem **Stern** markiert hast |
+| **Zuletzt besucht** | den zehn Kunden und Geräten, die du zuletzt geöffnet hast, neueste oben |
+| **Datenpflege** | ganz unten: Fristen, Änderungsverlauf, Papierkorb und die übrigen Pflegelisten |
+
+- **Stern**: Er steht im Kopf jeder Kundenseite und jeder Geräteseite, gleich hinter dem Namen. Ein Klick nimmt den Kunden oder das Gerät in die Favoriten auf („Zu Favoriten“), ein zweiter Klick nimmt ihn wieder heraus („Aus Favoriten entfernen“). Es passen höchstens 100 Favoriten hinein.
+- Favoriten und „Zuletzt besucht“ gehören dir und liegen auf dem Server: Du findest sie an jedem Rechner und in jedem Browser wieder. Die beiden Überschriften klappen einzeln auf und zu.
+- **Einklappen**: Der Pfeil ganz unten in der Leiste macht sie schmal (nur Symbole) und wieder breit. Die Wahl gilt für dein Konto. Hast du nie selbst umgeschaltet, ist die Leiste in Fenstern unter 1320 Pixel Breite eingeklappt, damit breite Tabellen Platz haben.
+- **Auf dem Handy** (unter 900 Pixel Breite) ist die Leiste eine **Schublade**: Der Knopf mit den drei Strichen ganz links in der Kopfleiste („Navigation öffnen“) schiebt sie auf. Ein Klick auf einen Eintrag, ein Klick daneben oder <kbd>Esc</kbd> schließt sie wieder.
+- **Rechte**: Ohne das Recht „RMM ansehen“ zeigt die Leiste nur Kunden, Favoriten, Zuletzt besucht und Datenpflege.
+
+Die RMM-Seiten und alles unter einem Kunden nutzen die **volle Bildschirmbreite**; ab etwa 1180 Pixel Breite scrollen die Spalten einzeln, Kopf und Reiter bleiben stehen. Die Kundenliste und die Datenpflege bleiben so schmal wie bisher.
 
 # Suche mit Strg+K
 
@@ -165,6 +188,10 @@ In allen Listen gilt dieselbe Bedienung:
   Tabellen“** ein. Die Wahl gilt für alle Apps und bleibt in diesem Browser gespeichert.
 - Auf dem Handy werden Listen zu Karten: oben der Name, rechts der Status, darunter eine Zeile mit
   den wichtigsten Angaben.
+
+Die Gerätetabellen der Dokumentation können mehr: Spalten wählen, als CSV exportieren und über eine
+Auswahlleiste viele Geräte auf einmal bedienen. Das steht unter
+[Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite).
 
 Links in eine andere App öffnen im selben Tab. Mit dem Zurück-Knopf des Browsers kommst du
 zurück.

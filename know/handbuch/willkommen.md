@@ -35,7 +35,7 @@ Oben links steht die Suche. Sie findet Wörter in allen Kapiteln, auch ohne Umla
 | Übersicht | Startseite „Dein Arbeitsplatz“: Kennzahlen, meine Tickets, offene Probleme, zuletzt geöffnete Kunden, alle Apps | [Übersicht](app:dashboard) |
 | Kunden | Der zentrale Kundenstamm: Stammdaten, Ansprechpartner, Logo, Cockpit | [Kunden](app:customers) |
 | Service Desk | Tickets, Zeiterfassung, Serviceverträge, Leistungsnachweis | [Service Desk](app:tickets) |
-| Dokumentation | IT-Dokumentation je Kunde: Netze, Geräte, Zugänge, Lizenzen, Schränke | [Dokumentation](app:doku) |
+| Dokumentation | IT-Dokumentation je Kunde: Netze, Geräte, Zugänge, Lizenzen, Schränke; dazu das RMM-Dashboard für Geräte mit Agent | [Dokumentation](app:doku) |
 | Runbooks | Wiederkehrende Abläufe als Checkliste mit Nachweis | [Runbooks](app:runbooks) |
 | Wissen | Wissensdatenbank mit Problem und Lösung, dazu dieses Handbuch | [Wissen](app:know) |
 | Notfallhandbuch | IT-Notfallkarte und Notfallhandbuch je Kunde | [Notfallhandbuch](app:emergency) |

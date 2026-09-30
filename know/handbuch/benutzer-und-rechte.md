@@ -70,6 +70,14 @@ Status), braucht es zusätzlich dieselben Rechte wie im [Kundenstamm](kapitel:ku
 In den Apps sind Knöpfe ohne passendes Recht **ausgegraut**; der Hinweis beim Darüberfahren nennt den
 Grund. Manche Aktionen erscheinen ohne Recht gar nicht erst (etwa „Löschen“ im Wissenseintrag).
 
+In der Dokumentation bestimmt das Recht **„RMM ansehen“**, was die Seitenleiste und die Kundenseite
+zeigen: Ohne es bleiben in der Seitenleiste nur Kunden, Favoriten, Zuletzt besucht und Datenpflege, und
+am Kunden fehlen die Reiter Patching, Alarme und Aktivitäten sowie der Knopf RMM-Einstellungen. Der
+Reiter **Software** (beim Kunden, im RMM-Dashboard und am Gerät) braucht zusätzlich „Software-Bestand
+ansehen“. Die Symbole und Menüpunkte auf der Geräteseite (Fernsteuerung, Terminal, Skripte, Dateien,
+Aufwecken, Nach Updates suchen, Nachricht an Benutzer, Neustart, Wartungsmodus …) gibt es jeweils nur
+mit ihrem eigenen Recht.
+
 **So wirken Rollen:**
 
 - Hat jemand eine oder mehrere Rollen, gelten **genau** die Rechte dieser Rollen zusammen.

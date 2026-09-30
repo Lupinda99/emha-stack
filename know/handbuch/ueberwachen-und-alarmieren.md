@@ -2,7 +2,7 @@
 titel: Überwachen und alarmieren
 teil: ablaeufe
 reihenfolge: 5
-kurz: Monitore und Heartbeats anlegen, Alarme richtig zustellen, Alarmkarten abarbeiten, Wartungsfenster und Statusseiten für Kunden.
+kurz: Monitore und Heartbeats anlegen, Alarme richtig zustellen, Alarmkarten abarbeiten, Wartungsfenster, Statusseiten für Kunden und das RMM mit Dashboard, Gerätegesundheit und Richtlinien.
 ---
 
 Das [Monitoring](app:status) prüft dauerhaft, ob die Dienste unserer Kunden und unser eigener
@@ -76,9 +76,9 @@ ist es zunächst **aus**:
 | Wo | Schalter |
 |---|---|
 | Monitoring, Monitor bearbeiten | „Ticket anlegen bei Störung“ |
-| Dokumentation, RMM → Globale Einstellungen → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
+| Dokumentation, Konfiguration → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
 | Dokumentation, an einem einzelnen RMM-Alarm | Knopf „Ticket anlegen“ |
-| Dokumentation, RMM → Globale Einstellungen → Funktionsschalter und Notaus | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
+| Dokumentation, Konfiguration → Funktionsschalter und Notaus | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
 | Netzwerkanalyse, Watchlist | „Ticket bei Befund“ (Zertifikat oder Domain läuft bald ab, Blacklist) |
 
 So verhält es sich:
@@ -187,7 +187,7 @@ DKIM dabei passen.
 # Checks auf Geräten mit Agent
 
 Neben den Monitoren prüft die [Dokumentation](app:doku) auf jedem Gerät mit Agent die
-eingerichteten **Checks** (RMM → Globale Einstellungen → Checks), etwa Plattenplatz, CPU, Dienste oder Prüfskripte. So
+eingerichteten **Checks** (Konfiguration → Checks), etwa Plattenplatz, CPU, Dienste oder Prüfskripte. So
 entsteht daraus ein Alarm:
 
 - Der Agent misst alle fünf Minuten. Die **Fehlerschwelle** zählt Messungen, nicht Minuten:
@@ -200,7 +200,7 @@ entsteht daraus ein Alarm:
 - Maßgeblich ist unsere Uhr, nicht die des Geräts: die Messzeit wird um die übliche Abweichung
   des Geräts korrigiert. Geht die Uhr eines Geräts falsch, prüfen die Checks trotzdem weiter, und
   Messwerte, die ein Gerät nach einer Störung nachreicht, zählen als alt; der Check „Uhrzeit weicht ab" (in beiden
-  Grundschutz-Vorlagen, ab 5 Minuten) meldet das, und die Geräteakte zeigt ab 2 Minuten „Uhrzeit:
+  Grundschutz-Vorlagen, ab 5 Minuten) meldet das, und die Geräteseite (Überblick) zeigt ab 2 Minuten „Uhrzeit:
   geht … vor/nach". Eine falsche Uhr lässt Befehle an das Gerät verfallen.
 - Löst du einen Alarm von Hand auf und der Fehler besteht weiter, öffnet die nächste Messung einen
   neuen Alarm. Ein **unterdrückter** Alarm öffnet sich wieder, sobald die Frist abläuft und der
@@ -213,7 +213,7 @@ entsteht daraus ein Alarm:
 
 - **Nach einem Ausfall oder Neustart des Servers** zählt „Agent offline" erst ab dem Moment, ab
   dem wir wieder zuhören. Die ersten drei Minuten öffnet sich gar kein Offline-Alarm; die
-  RMM-Lagebild zeigt „Schonfrist nach Wiederanlauf". Ein Gerät, das wirklich fehlt, meldet sich
+  das RMM-Dashboard zeigt oben „Schonfrist nach Wiederanlauf". Ein Gerät, das wirklich fehlt, meldet sich
   nach der üblichen Schwelle (etwa 15 Minuten) ab dem Neustart.
 - **Kommt bei uns nichts mehr an** (Zertifikat, Netz des Servers), obwohl der Server läuft, gibt
   es keine Offline-Alarme je Gerät, sondern eine Meldung „Agent-Eingang gestört" an die Alarmregeln
@@ -221,7 +221,7 @@ entsteht daraus ein Alarm:
 - **Fällt ein ganzer Standort aus** (Strom, Leitung), gibt es einen Alarm „Standort offline"
   statt eines Alarms je Server — und höchstens ein Ticket. Er nennt die betroffenen Server und
   schließt sich, sobald der Standort wieder meldet. Wer dann noch fehlt, alarmiert einzeln.
-- **Nach einem Restore** kommen einzelne Agenten nicht von selbst zurück. Unter **RMM → Globale Einstellungen →
+- **Nach einem Restore** kommen einzelne Agenten nicht von selbst zurück. Unter **Konfiguration →
   Freigaben und Lebenszyklus → Wiederanlauf nach Ausfall** stehen sie in einer Liste; „Neu registrieren
   über MeshCentral" liefert ein Skript, das du in MeshCentral ausführst (der Token darin gilt
   4 Stunden und nur für die gewählten Geräte). Gerät, Verlauf und Checks bleiben erhalten. Einzelheiten stehen im Betriebshandbuch („Wiederanlauf nach Ausfall").
@@ -232,7 +232,7 @@ entsteht daraus ein Alarm:
 ## Checks anlegen und eingrenzen
 
 Am schnellsten geht es mit einer **Vorlage** (siehe unten). Einen einzelnen Check legst du unter
-**RMM → Globale Einstellungen → Checks** mit **Check anlegen** an. Ein Dialog führt in drei
+**Konfiguration → Checks** mit **Check anlegen** an. Ein Dialog führt in drei
 Schritten durch:
 
 1. **Was soll geprüft werden?** Art wählen; die passenden Felder erscheinen (Laufwerk und Grenze,
@@ -274,16 +274,18 @@ Abschnitten untereinander; dort lässt sich jeder Check auch **duplizieren** ode
 
 ## RMM-Alarme abarbeiten
 
-Unter **RMM → Alarme** (und beim Kunden im Reiter Alarme) hat jeder offene Alarm genau einen Knopf für den nächsten Schritt —
+Unter **Alarme** in der Seitenleiste (und beim Kunden im Reiter Alarme) hat jeder offene Alarm genau einen Knopf für den nächsten Schritt —
 bei einem offenen Alarm **Bestätigen**, bei einem bestätigten **Auflösen**, bei einem
 unterdrückten **Wieder öffnen**, bei einer Hilfeanfrage ohne Ticket **Ticket anlegen**, bei
 einem Vorfall **Vorfall öffnen**. Alles andere (Unterdrücken, Ticket anlegen, Arbeitsliste mit
-Notiz und Verlauf) steht im Menü **⋯** daneben. Alarme lassen sich unter RMM → Alarme ankreuzen
+Notiz und Verlauf) steht im Menü **⋯** daneben. Alarme lassen sich in der Alarmliste ankreuzen
 und gemeinsam bestätigen, unterdrücken oder auflösen.
 
-**RMM → Alarme** (auch über die Kachel „Alarme“ im RMM-Lagebild) listet alle Alarme aller Kunden.
-Filtern kannst du nach Kunde, Schwere, Check-Art, Zustand und Alter; die Filter stehen in der
-Adresse, ein Link führt also genau zu dieser Ansicht.
+**Alarme** in der Seitenleiste (derselbe Ort wie der Reiter Alarme im RMM-Dashboard; die Zeilen
+„Kritische Alarme und Fehler“, „Warnungen“ und „Hinweise“ der Gerätegesundheit führen nach Schwere
+gefiltert dorthin) listet alle Alarme aller Kunden in drei Teilen: **Offen**, **Vorfälle** und
+**Erledigt**. Filtern kannst du nach Kunde, Schwere, Check-Art, Zustand und Alter; die Filter stehen
+in der Adresse, ein Link führt also genau zu dieser Ansicht.
 
 - Mehrere Alarme ankreuzen und gemeinsam **bestätigen** (mit Notiz), **unterdrücken** (für eine
   Dauer oder bis zu einem Zeitpunkt) oder **auflösen**.
@@ -293,8 +295,9 @@ Adresse, ein Link führt also genau zu dieser Ansicht.
 ## Wartungsmodus
 
 Vor geplanten Arbeiten (Serverumzug, Updates) setzt du ein Gerät, einen Standort oder einen ganzen
-Kunden **in Wartung** — in der Geräteakte („Wartungsmodus …“), per Mehrfachauswahl in „Alle
-Geräte“ oder unter **RMM → Globale Einstellungen → Wartungsfenster**. Während der Wartung zählen die Checks weiter, es
+Kunden **in Wartung** — auf der Geräteseite (Aktionen › „Wartungsmodus …“ oder
+Einstellungen › Wartung), per Auswahlleiste der Gerätetabelle („Wartungsmodus …“) oder unter
+**Konfiguration → Wartungsfenster**. Während der Wartung zählen die Checks weiter, es
 öffnet sich aber kein Alarm, nichts eskaliert, keine automatische Behebung startet und keine
 Benachrichtigung geht hinaus. Geräte in Wartung tragen das Zeichen „‖ Wartung“. Ein Fenster endet
 von selbst (höchstens 30 Tage) oder vorzeitig über „Wartung beenden“; besteht ein Fehler danach
@@ -310,15 +313,17 @@ anschalten; die Checkliste zeigt „meldet auch in Wartung“. Ebenso melden **V
 
 ## Leistungsverlauf
 
-Die Geräteakte zeigt für Geräte mit Agent CPU, Arbeitsspeicher und freien Platz auf C: über
-24 Stunden, 7 oder 30 Tage, mit der Schwelle aus den geltenden Checks als gestrichelter Linie.
-Fällt der Plattenplatz stetig, steht dort eine Prognose („C: in etwa 12 Tagen voll“) — auch für
-die anderen Laufwerke („D: in etwa 5 Tagen, jetzt 40 GB frei“).
+Die Geräteseite zeigt für Geräte mit Agent im Überblick Prozessor und Arbeitsspeicher als Verlaufslinie
+der letzten Stunde. Unter **Details › Prozessor und Speicher** steht der **Verlauf** für CPU,
+Arbeitsspeicher und freien Platz auf C: mit Zeitraum nach Wahl (1 Stunde, 24 Stunden, 7 Tage, 30 Tage
+oder 1 Jahr) und der Schwelle aus den geltenden Checks als gestrichelter Linie; „Als Tabelle“ nennt
+Durchschnitt, Minimum und Maximum. Fällt der Plattenplatz stetig, steht dort eine Prognose („C: ist
+bei diesem Trend in etwa 12 Tagen voll“) — auch für die anderen Laufwerke („D: in etwa 5 Tagen“).
 
 ## Sicherheitsvorfall (Ransomware-Verdacht)
 
-Meldet Defender eine Bedrohung oder benennt jemand massenhaft Dateien um, zählt jede Minute. In der
-Geräteakte steht dafür **„Vorfall melden …“** (nur mit dem Recht „Vorfall-Modus: Gerät isolieren und
+Meldet Defender eine Bedrohung oder benennt jemand massenhaft Dateien um, zählt jede Minute. Auf der
+Geräteseite steht dafür **Aktionen › „Vorfall melden …“** (nur mit dem Recht „Vorfall-Modus: Gerät isolieren und
 Beweise sichern“). Nach Eintippen des Gerätenamens passiert auf einmal:
 
 1. **Beweise sichern**: Prozessliste mit Pfaden, Defender-, Sicherheits- und Systemereignisse der
@@ -346,7 +351,7 @@ Liegt der Agent schon in **Quarantäne** (etwa weil er dir verdächtig vorkam), 
 nicht aufheben: Isolieren und Beweise sichern kommen trotzdem an, sonst nichts. Nur ein Agent, der
 noch auf seine Freigabe wartet, bekommt gar nichts — den vor Ort vom Netz trennen.
 
-Die Geräteakte zeigt danach „Vorfall offen seit …“ und den Stand der Isolierung. Unter **RMM →
+Die Geräteseite zeigt danach in einer Hinweisleiste „Vorfall offen seit …“ und den Stand der Isolierung. Unter **Alarme →
 Vorfälle** stehen alle Vorfälle; ein Vorfall zeigt eine **Zeitleiste** mit seinen Schritten,
 den Alarmen, Befehlen und Updates des Geräts ab 24 Stunden vorher, und die Beweise („Beweis
 ansehen“). Dort lassen sich Beweise erneut sichern, Notizen festhalten, die Isolierung aufheben und
@@ -375,7 +380,7 @@ aufgesetzt wird).
 
 ## Windows Update: Notbremse und Gesundheits-Tor
 
-- **Notbremse** (RMM → Globale Einstellungen → Windows Update, oben): hält jede Update-Installation sofort an —
+- **Notbremse** (Konfiguration → Windows Update, oben): hält jede Update-Installation sofort an —
   automatisch wie von Hand — für alle Kunden. Für einen einzelnen Kunden, Standort oder ein Gerät
   ziehst du sie beim Kunden unter RMM-Einstellungen → Notaus. Wo immer sie gezogen wird: Wartende
   Installationen werden abgebrochen, schon laufende laufen zu Ende, Suchen laufen weiter. „Notbremse lösen“ gibt wieder
@@ -450,8 +455,11 @@ Modus, Fenster, Ringe, Listen und Notbremse; darunter drei Ansichten:
   Hand am Gerät.
 
 **Jetzt suchen** holt die WinGet-Liste sofort von allen erreichbaren Geräten; sonst meldet jedes
-Gerät sie einmal am Tag. Im Lagebild zeigt die Kachel **Software-Updates ausstehend** die Summe
-(Gerät × Paket), die Kundentabelle eine Spalte je Kunde.
+Gerät sie einmal am Tag. Im RMM-Dashboard zeigt die Zeile **Ausstehende Software-Updates** der
+Gerätegesundheit die Summe (Gerät × Paket), die Tabelle im Reiter Kunden eine Spalte je Kunde; die
+Zeile **Fehlgeschlagene Software-Updates** führt in die Geräte mit Fehlern. Am Gerät stehen sie unter
+Patching › Software-Updates (WinGet), beim Kunden und im Dashboard zeigt der Reiter **Software** die
+Programme mit verfügbaren Updates.
 
 **Sicherheitsnetze**: Die **Patch-Notbremse** hält auch die Software-Updates an (auch von Hand am
 Gerät), wartende werden abgebrochen. Der **Notaus „Skripte und Automatik“** und der
@@ -492,9 +500,10 @@ Die Kennzahlen oben filtern die Liste (*Mit Problemen*, *Erfolgreich*, *Unbekann
 Unter **Sicherungsprogramme je Gerät** steht, was auf jedem Gerät gefunden wurde, wann zuletzt
 abgefragt wurde und warum eine Abfrage nicht lief (etwa „Richtlinie erlaubt das nicht“).
 **Jetzt abfragen** holt den Stand sofort von allen erreichbaren Geräten (Recht „Inventar und
-Messwerte abrufen“). Am **Gerät** (Überblick) steht derselbe Abschnitt, sobald dort ein
-Sicherungsprogramm gefunden wurde; im **Lagebild** zeigt die Kachel **Sicherungen mit Problemen**
-die Summe, die Kundentabelle eine Spalte **Datensicherung**. Der **Monatsbericht** hat einen
+Messwerte abrufen“). Am **Gerät** steht derselbe Abschnitt unter Details › Datensicherung, sobald
+dort ein Sicherungsprogramm gefunden wurde (im Überblick ein Kurzstatus); im **RMM-Dashboard** zeigen
+die Zeilen **Datensicherung fehlgeschlagen oder überfällig** und **Datensicherung mit Warnung** der
+Gerätegesundheit die Summen, die Tabelle im Reiter Kunden eine Spalte **Datensicherung**. Der **Monatsbericht** hat einen
 Abschnitt Datensicherung mit Läufen, Erfolgsquote und Stand je Job.
 
 **So wird bewertet**:
@@ -582,9 +591,10 @@ Je Gerät eine Zeile mit:
 
 Die Kennzahlen oben filtern die Liste (*Ohne wirksamen Virenschutz*, *Signaturen veraltet*,
 *Bedrohungen*, *Geschützt*). **Jetzt abfragen** holt den Stand sofort von allen erreichbaren Geräten
-(Recht „Inventar und Messwerte abrufen“). Am **Gerät** (Überblick) steht derselbe Abschnitt; im
-**Lagebild** zeigt die Kachel **Geräte ohne wirksamen Virenschutz** die Summe, die Kundentabelle
-eine Spalte **Virenschutz**. Der **Monatsbericht** hat einen Abschnitt Virenschutz: wie viele Geräte
+(Recht „Inventar und Messwerte abrufen“). Am **Gerät** steht derselbe Abschnitt unter
+Details › Virenschutz; im **RMM-Dashboard** zeigen die Zeilen **Ohne wirksamen Virenschutz**,
+**Virenschutz: aktive Bedrohungen** und **Virenschutz-Signaturen veraltet** der Gerätegesundheit die
+Summen, die Tabelle im Reiter Kunden eine Spalte **Virenschutz**. Der **Monatsbericht** hat einen Abschnitt Virenschutz: wie viele Geräte
 wirksam geschützt sind, Stand und Signaturen je Gerät und die Erkennungen im Monat.
 
 **So wird bewertet**:
@@ -642,32 +652,99 @@ Abfrage rückt auf 30 Minuten danach, dann stehen letzter Scan und Funde in der 
 > [!hinweis] Bei Demo-Kunden wandern alle Zeitpunkte mit (Signaturen, letzter Scan, Funde), damit die
 > Vorführung nicht veraltet; die absichtlich veralteten Demo-Signaturen bleiben veraltet.
 
-## RMM: Lagebild, Alarme, Globale Einstellungen
+# RMM: Dashboard, Geräte und Richtlinien
 
-RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei Reiter:
+Das RMM steckt in der [Dokumentation](app:doku). Du erreichst es über die **Seitenleiste** (siehe
+[Seitenleiste](kapitel:anmelden-und-bedienen#seitenleiste-in-der-dokumentation)): **Dashboard**,
+**Geräte**, **Alarme** und **Konfiguration** gelten für alle Kunden, was nur einen Kunden betrifft,
+steht bei diesem Kunden. Dafür brauchst du das Recht „RMM ansehen“.
 
-- **Lagebild**: Kennzahlen (Agenten, offline, Alarme, Warten auf Freigabe, Updates,
-  Software-Updates und Neustart ausstehend, nicht zugeordnete Agenten) und ein Umschalter.
-  **Nach Kunden** zeigt je Kunde Agenten, offline, Hinweise, Warnungen, Fehler/kritische Alarme,
-  ausstehende Updates und Software-Updates; ein Klick
-  öffnet den Kunden bei Geräte › Probleme. Darunter wartende Aktionen der **Bedenkzeit** (dort
-  abbrechen). **Alle Geräte** ist eine Liste aller Geräte mit und ohne Agent: Spalte und Filter
-  **Zustand** (Mit Befund, Offline, Kritisch, Warnung, In Ordnung) mit den Befunden, dazu Filter und
-  Mehrfachauswahl für Sammelaktionen; sortiert nach Dringlichkeit (dringendste zuerst) oder Name.
-  Die Geräte eines einzelnen Kunden stehen beim Kunden.
-- **Alarme**: Offen · Vorfälle · Erledigt über alle Kunden; ein Klick auf den Kundennamen öffnet
-  die Alarme dieses Kunden (dort dieselbe Liste mit Filtern und Sammelaktionen).
-- **Globale Einstellungen** (bis September 2026 „Konfiguration“): alles, was für alle Kunden gilt,
-  links nach Bereichen — **Überblick**; **Regeln** (Richtlinien, Checks und Vorlagen,
-  Benachrichtigungen, Wartungsfenster); **Software** (Softwarekatalog, Windows Update);
-  **Automatisierung** (Skripte und Bibliothek, Jobs); **Agent** (Freigaben und Lebenszyklus,
-  Agent-Versionen, Gerätegruppen, Funktionsschalter und Notaus); **Berichte** (Monatsberichte).
-  Der **Überblick** beginnt mit **„So richtest du das RMM ein“** — vier Schritte mit Zustand und
-  Link: Globale Einstellungen prüfen, Checks per Vorlage anlegen, Benachrichtigungen einrichten,
-  Agent beim Kunden installieren. Darunter der Stand jedes Bereichs: Stufe der Fernwartung, ob ein
-  Notaus oder die Patch-Notbremse greift, wer auf Freigabe wartet, laufende Wartungsfenster.
+## Das Dashboard
 
-Was nur für einen Kunden gilt, steht **beim Kunden im Reiter RMM-Einstellungen**: seine Richtlinie
+Das **Dashboard** zeigt den Zustand aller Kunden auf einen Blick. **Jede Zahl ist ein Link** auf die
+Liste, aus der sie stammt, mit demselben Filter; die Zahl und die Zeilen der Liste stimmen überein. Im
+Kopf stehen der Pfad (RMM › Dashboard) und rechts der Knopf **Konfiguration**, darunter die Reiter.
+Über den Spalten erscheinen bei Bedarf Hinweise: ein gezogener Notaus, die „Schonfrist nach
+Wiederanlauf“ oder ein gestörter Agent-Eingang (siehe „Wenn wir selbst weg waren oder ein ganzer
+Standort ausfällt“). Drei Spalten, jede scrollt für sich:
+
+- **Links, Kunden**: alle Kunden mit Agent, die mit den meisten Problemen zuerst, dazu das Suchfeld
+  „Nach Kunden suchen“. Jede Zeile nennt die Geräte, davon mit Agent und online, und die Zähler
+  ✕ kritisch, ! Aufmerksamkeit und ○ offline; jeder Zähler öffnet die so gefilterte Gerätetabelle
+  dieses Kunden, ✓ heißt „alle in Ordnung“. Der Name öffnet die Kundenseite.
+- **Mitte, Geräte-Betriebszustand**: „44 % gesund“ mit Balken und der Legende
+  **✓ Gesund · ! Aufmerksamkeit · ✕ Kritisch · ○ Offline**, je mit Zahl und Prozent. Jeder Eintrag
+  öffnet die Gerätetabelle mit diesem Zustand. Die Uhrzeit „Aktualisiert …“ sagt, wie frisch die
+  Zahlen sind (höchstens etwa 30 Sekunden alt); der Knopf **Neu laden** rechnet neu.
+- **Mitte, Gerätegesundheit**: die Zahlen in vier Gruppen, jede Zeile mit Zeichen, Zahl und Link
+  (Tabelle unten).
+- **Rechts, Ausgeführte Aktionen** der letzten 7 Tage: Windows-Updates installiert (führt in
+  Patching), Software-Updates, Skripte und Jobs, Fernsteuerungen und Neustarts (führen in
+  Aktivitäten, passend gefiltert).
+- **Rechts, Bedenkzeit**: die Karte erscheint nur, wenn etwas wartet. Riskante Aktionen, die ein
+  Mensch anstößt, laufen bei Kunden mit eingeschalteter Bedenkzeit erst nach 10 Minuten
+  (Einzelheiten im Abschnitt „Viele Geräte auf einmal“ weiter unten). Hier steht jede mit
+  Restzeit, und jeder mit dem passenden Recht kann sie mit **Abbrechen** stoppen. Ein Link aus der
+  Glocke hebt den betreffenden Antrag hervor.
+- **Rechts, Neu gemeldet**: Agenten, die auf Freigabe warten, mit Gerät, Kunde, Standort, Version und
+  Alter. **Freigeben …** gibt sie gleich hier frei (mit dem Recht „Agenten unter Quarantäne
+  stellen“), sonst steht dort „Zum Freigeben fehlt das Recht.“; mehr als sechs führen über „und n
+  weitere in der Agentenliste“ in die Konfiguration. Wartet keiner: „✓ Kein Agent wartet auf
+  Freigabe.“
+
+**Gerätegesundheit**, die Zeilen im Einzelnen:
+
+| Gruppe | Zeilen |
+|---|---|
+| ✕ Fehlerhaft | Server offline · Kritische Alarme und Fehler · Datensicherung fehlgeschlagen oder überfällig · Ohne wirksamen Virenschutz · Virenschutz: aktive Bedrohungen · Fehlgeschlagene Windows-Updates |
+| ! Erfordert Aufmerksamkeit | Warnungen · Hinweise · Offline länger als 30 Minuten · Warten auf Freigabe · In Quarantäne · Agent ohne Gerät · Inventar wartet auf Prüfung · Virenschutz-Signaturen veraltet · Datensicherung mit Warnung · Fehlgeschlagene Software-Updates · Im Wartungsmodus |
+| ↻ Routine | Ausstehende Windows-Updates · Ausstehende Software-Updates · Neustart ausstehend |
+| · Bestand | Checks aktiv · Gerätegruppen · Agenten gesamt · Geräte online |
+
+Zur Gerätegesundheit: Eine Zeile mit der Zahl 0 steht blass da. Die Zeilen zu Datensicherung, Virenschutz und
+Software-Updates erscheinen nur, wenn es dort etwas auszuwerten gibt. **Wohin eine Zahl führt**:
+Alarmzeilen in die Alarmliste (nach Schwere gefiltert), Gerätezahlen in die Gerätetabelle mit dem
+passenden Filter, „Ausstehende Windows-Updates“ in den Reiter Patching (Status „Alle offenen“),
+„Warten auf Freigabe“ und „In Quarantäne“ in die Agentenliste der Konfiguration, „Agent ohne Gerät“
+und „Inventar wartet auf Prüfung“ in die Kundenliste mit Filter (ist nur ein Kunde betroffen, gleich
+in seine Geräte), „Checks aktiv“ und „Gerätegruppen“ in die Konfiguration.
+
+Fällt die Auswertung einmal aus, steht an ihrer Stelle „… konnte nicht geladen werden“ mit **Erneut
+versuchen**; Bedenkzeit und Neu gemeldet bleiben trotzdem bedienbar.
+
+## Die Reiter des Dashboards
+
+| Reiter | Zeigt |
+|---|---|
+| Überblick | das Dashboard selbst |
+| Kunden | die Tabelle aller Kunden mit Agent: Agenten, Offline, Hinweise, Warnungen, Fehler/Kritisch, Updates ausstehend, Software-Updates, Datensicherung, Virenschutz, Ohne Gerät und Compliance (die Spalten, für die es Daten gibt). Jede Zahl führt in die passende Liste des Kunden. Mit Suche „Kunde suchen“ und CSV-Export; kommst du über eine Zahl des Dashboards, zeigt sie nur die Kunden, bei denen es zutrifft, und **Filter entfernen** zeigt wieder alle |
+| Geräte | die Gerätetabelle über alle Kunden, siehe [Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite) |
+| Patching | die Windows-Updates aller Geräte, je Zeile Update, Schwere, Freigabe, Veröffentlicht, Gerät, Kunde und Status. Umschalter Ausstehend · Installiert · Fehlgeschlagen · Abgelehnt, dazu Kategorie, Suche nach KB-Nummer oder Name und CSV-Export. Freigeben und Ablehnen gibt es hier nicht: **Freigaben und Regeln** führt in die Konfiguration (Windows Update) bzw. zu den RMM-Einstellungen des Kunden |
+| Software | die Programme aller Kunden, zusammengefasst: Programm, Versionen, Verfügbar, Schwachstellen, WinGet-ID, Geräte. Filter Alle · Update verfügbar · Mit Schwachstellen; die Gerätezahl öffnet die Geräte mit diesem Programm, **Softwarekatalog** führt in die Konfiguration. Nur mit dem Recht „Software-Bestand ansehen“ |
+| Alarme | die Alarmliste, siehe „RMM-Alarme abarbeiten“; die Zahl am Reiter zählt die offenen |
+| Aktivitäten | was zuletzt geschah: Befehle und Skripte, Alarme, Updates, Änderungen an der Dokumentation, Fernsteuerungen. Umschalter Alle · Befehle und Skripte · Alarme · Updates · Änderungen · Fernsteuerung, Zeitraum von 24 Stunden bis 90 Tage (Vorgabe 7 Tage), **Mehr laden** |
+
+Die Zahlen an den Reitern Kunden, Geräte und Alarme zählen die Zeilen der Liste dahinter. Dieselben
+Listen Patching, Software und Aktivitäten gibt es beim Kunden als gleichnamige Reiter (nur dieser
+Kunde) und am Gerät (nur dieses Gerät).
+
+## Alarme und Konfiguration
+
+- **Alarme**: Offen · Vorfälle · Erledigt über alle Kunden; ein Klick auf den Kundennamen öffnet die
+  Alarme dieses Kunden (dort dieselbe Liste mit Filtern und Sammelaktionen).
+- **Konfiguration** (Seitenleiste oder der Knopf im Kopf des Dashboards) öffnet die **Globalen
+  RMM-Einstellungen**: alles, was für alle Kunden gilt, links nach Bereichen — **Überblick**;
+  **Regeln** (Richtlinien, Checks und Vorlagen, Benachrichtigungen, Wartungsfenster); **Software**
+  (Softwarekatalog, Windows Update); **Automatisierung** (Skripte und Bibliothek, Jobs); **Agent**
+  (Freigaben und Lebenszyklus, Agent-Versionen, Gerätegruppen, Funktionsschalter und Notaus);
+  **Berichte** (Monatsberichte). Der **Überblick** beginnt mit **„So richtest du das RMM ein“** — vier
+  Schritte mit Zustand und Link: Globale Einstellungen prüfen, Checks per Vorlage anlegen,
+  Benachrichtigungen einrichten, Agent beim Kunden installieren. Darunter der Stand jedes Bereichs:
+  Stufe der Fernwartung, ob ein Notaus oder die Patch-Notbremse greift, wer auf Freigabe wartet,
+  laufende Wartungsfenster.
+
+Was nur für einen Kunden gilt, steht **beim Kunden hinter dem Knopf RMM-Einstellungen** (oben rechts
+im Kundenkopf): seine Richtlinie
 mit der Spalte **Woher** je Einstellung (dort **Richtlinie anlegen …** bzw. **Richtlinie bearbeiten
 …**), die Richtlinien seiner Standorte und Geräte, **Agent installieren** (Installationsdatei je
 Standort, Zugänge verwalten), die Zahl der Agenten (Link auf Geräte › Mit Agent), Windows Update
@@ -676,20 +753,22 @@ Standorte oder Geräte (auslösen und lösen), die Bedenkzeit (an/aus) und „Nu
 eigene Checks, Benachrichtigungen, Software, Skripte und Gerätegruppen. Deren Links öffnen die
 Globalen Einstellungen **gefiltert auf den Kunden** („Filter entfernen“ zeigt wieder alles).
 
-## Schnellaktionen am Gerät
+## Aktionen am Gerät
 
-Auf der Geräteseite steht direkt unter „Aufwecken“ und „Bearbeiten“ die Zeile **Schnellaktionen**:
-**Fernsteuerung** (öffnet den Bildschirm sofort, ist sie noch nicht eingerichtet, das Werkzeug
-Fernsteuerung), **Terminal**, **Skript ausführen**, **Dienste**, **Nach Updates suchen**,
-**Nachricht an Benutzer**, **Neu starten …** und **Herunterfahren …**. Werkzeuge öffnen den Reiter
-Werkzeuge an der richtigen Stelle; Neu starten und Herunterfahren fragen vorher nach und laufen ohne
-Rückfrage an den Benutzer (mit Rückfrage: Werkzeuge → Benutzer → Neustart anfragen).
+Die Geräteseite hat im Kopf **Symbole** (Fernsteuerung, Terminal, Skript ausführen, Dateien,
+Aufwecken) und das Menü **Aktionen**; den Aufbau der Seite beschreibt
+[Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite). Die Symbole öffnen
+nur das Werkzeug (bzw. Details › Netzwerkadapter beim Aufwecken); was wirkt, startest du dort mit einem
+eigenen Knopf. Im Menü **Aktionen** stehen **Nach Updates suchen**, **Nachricht an Benutzer …** (öffnet
+Details › Benutzer und Anmeldungen), **Neustart …** und **Herunterfahren …**, **Wartungsmodus …** und
+**Vorfall melden …**. Neustart und Herunterfahren fragen vorher nach und laufen ohne Rückfrage an den
+Benutzer; mit Rückfrage: Details › Benutzer und Anmeldungen › Neustart anfragen.
 
-Angeboten wird nur, was auf diesem Gerät gerade wirklich geht: dein Recht, der Agent (online, als
-Dienst, Version), der Funktionsschalter (Neustart und Herunterfahren sind standardmäßig aus), die
-Richtlinie des Geräts und ein Notaus. Was fehlt, steht unter **„Nicht verfügbar — warum?“** mit dem
-Grund, etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale
-Einstellungen)“.
+Angeboten wird nur, was du darfst. Was gerade nicht geht — wegen des Rechts, des Agenten (offline, nur
+als geplante Aufgabe, Version), des Funktionsschalters (Neustart und Herunterfahren sind standardmäßig
+aus), der Richtlinie des Geräts oder eines Notaus —, steht ausgegraut da. Ein Klick auf das Symbol,
+der Hinweis am Menüeintrag und die gelbe Hinweisleiste über dem geöffneten Werkzeug nennen den Grund,
+etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale Einstellungen)“.
 
 ## Richtlinien: was der Agent darf
 
@@ -704,11 +783,11 @@ Windows-Updates, BitLocker, LAPS und das Taskleistensymbol laufen. Es gibt nur d
   Muster GmbH“**, und ein Klick führt dorthin. Sagt niemand etwas, gilt die **Werkseinstellung**.
 
 Gibt es mehrere, gewinnt die genaueste: **Gerät vor Standort vor Kunde vor Geräterolle vor Globale
-Einstellungen**. Der Reiter **Richtlinie** am Gerät zeigt für jede Einstellung Wert und Herkunft
+Einstellungen**. Auf der Geräteseite zeigt Einstellungen › **Richtlinie** für jede Einstellung Wert und Herkunft
 („an diesem Gerät eingestellt“ oder „geerbt von …“), beim Kunden unter RMM-Einstellungen dasselbe
 für den Kunden.
 
-**Richtlinie anlegen** (RMM → Globale Einstellungen → Richtlinien, beim Kunden „Richtlinie anlegen
+**Richtlinie anlegen** (Konfiguration → Richtlinien, beim Kunden „Richtlinie anlegen
 …“, am Gerät „Richtlinie für dieses Gerät anlegen …“) führt in drei Schritten durch:
 
 1. **Für welche Geräte?** Geräterolle bei allen Kunden, alle Geräte eines Kunden, ein Standort oder
@@ -748,9 +827,10 @@ Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade 
 
 ## Viele Geräte auf einmal
 
-- **Alle Geräte** (RMM → Lagebild → Alle Geräte): Geräte ankreuzen und gemeinsam ein Skript oder einen Befehl starten, die
-  Geräterolle (und damit die Richtlinie der Geräterolle) setzen, einen Tag vergeben oder sie in Wartung
-  setzen.
+- **Gerätetabelle** (Seitenleiste → Geräte, oder beim Kunden der Reiter Geräte): Geräte ankreuzen,
+  dann erscheint die Auswahlleiste. Mit ihr startest du gemeinsam ein Skript oder einen Befehl, setzt
+  die Geräterolle (und damit die Richtlinie der Geräterolle), vergibst einen Tag oder setzt die Geräte
+  in Wartung.
 - **Stufenweise ausrollen** (bei Job-Start und Massenaktion): erst eine Testgruppe, der Rest wartet.
   Scheitern in der Testgruppe mehr Geräte als erlaubt, wird der Rest gestoppt; sonst gibst du ihn
   frei (oder er läuft automatisch weiter). Ein laufender Lauf lässt sich **abbrechen**; ein
@@ -761,13 +841,13 @@ Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade 
   Monatsfreigabe, ohne bestehende Ablehnungen anzutasten. Ein Klick auf ein Update zeigt, auf
   welchen Geräten es fehlt oder gescheitert ist (Fehlercode im Klartext), und installiert es dort
   auf Wunsch sofort.
-- **Agent-Lebenszyklus** (RMM → Globale Einstellungen → Freigaben und Lebenszyklus): Agenten, die seit 30/90/180 Tagen still sind,
+- **Agent-Lebenszyklus** (Konfiguration → Freigaben und Lebenszyklus): Agenten, die seit 30/90/180 Tagen still sind,
   doppelt registrierte Geräte (geklonte Images) und ablaufende Enrollment-Profile. Nicht mehr
   gebrauchte Agenten nimmst du dort **außer Betrieb**; sie liegen 30 Tage im Papierkorb und
   kommen beim Wiederherstellen erst einmal in Quarantäne.
 - **Neue Agenten freigeben**: Ein neu angelegter Installationszugang lässt neue Agenten erst einmal
   **warten** („wartet auf Freigabe“). Sie melden schon, bekommen aber keine Befehle, keine
-  Onboarding-Jobs und keine Kennwörter und werden mit keinem Gerät verknüpft. Unter RMM → Globale Einstellungen →
+  Onboarding-Jobs und keine Kennwörter und werden mit keinem Gerät verknüpft. Unter Konfiguration →
   Freigaben und Lebenszyklus → **Wartet auf Freigabe** stehen Name, Kunde, Zugang, Netz (IP, MAC, Herkunft),
   Hardware und das vermutlich passende Gerät; ankreuzen und **Freigeben …** (auch gesammelt, bis
   1.000 auf einmal) oder beim Kunden im Reiter Geräte in der Hinweisleiste **Freigeben …**. Für einen geplanten Rollout
@@ -789,7 +869,7 @@ Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade 
   die Rückfrage auf die Geschäftszeit hin. Dasselbe gilt für **Updates mit Neustart** (auf vielen
   Geräten installieren) und für **Jobs mit Neustart-Schritt**: Server und DCs bleiben außen vor,
   außer der Job erlaubt sie ausdrücklich.
-- **Notaus in zwei Stufen** (RMM → Globale Einstellungen → Funktionsschalter und Notaus): **„Skripte und Automatik ausliefern“ aus** hält
+- **Notaus in zwei Stufen** (Konfiguration → Funktionsschalter und Notaus): **„Skripte und Automatik ausliefern“ aus** hält
   Skripte und alles an, was Jobs, Checks, Automatik und Patchverwaltung anlegen — die Werkzeuge am
   Gerät gehen weiter. **„Befehle ausliefern“ aus** hält alles an, außer **Prozesse anzeigen** und
   **Prozess beenden**: so lässt sich ein Skript, das auf vielen Geräten Amok läuft, trotzdem
@@ -805,9 +885,9 @@ Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade 
   20 Geräten (auch „Update auf vielen Geräten installieren“), ein Update mit Neustart oder eine
   Neustart-Rückfrage an einen Server, Agent sperren, außer Betrieb nehmen oder deinstallieren. Beim Anlegen steht „wird um … ausgeführt“, alle
   Admins und das doku-Team (auch wer die Aktion ausgelöst hat) bekommen eine Mail und eine Nachricht in der Glocke mit Link. In der Wartezeit steht die
-  Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten und im RMM-Lagebild (die
-  Karte beim Kunden nennt die Zahl und verlinkt dorthin); im Lagebild kann jeder mit dem passenden
-  Recht sie **abbrechen**. Eine
+  Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten und im RMM-Dashboard in der
+  Karte **Bedenkzeit** (die Karte beim Kunden nennt die Zahl und verlinkt dorthin); im Dashboard kann
+  jeder mit dem passenden Recht sie **abbrechen**. Eine
   Umgehung gibt es nicht. Nach Ablauf wird alles noch einmal geprüft (Richtlinie, Feature Flag,
   Agent noch aktiv, Neustart-Bremse), ein gezogener Notaus hält die Aktion weiter zurück.
   Automatik (Zeitpläne, Patches, Checks, automatische Behebung) läuft unverändert; stattdessen
@@ -815,14 +895,14 @@ Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade 
   mit einem Prüf- oder Behebungsskript, das beim Kunden noch nie erfolgreich lief (auch aus einer
   Vorlage) — bis dahin laufen sie nicht, ein Abbruch schaltet sie aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
   (einschalten wirkt sofort). Im Änderungsverlauf stehen Anlage, Abbruch (mit Namen) und Ablauf.
-- **Laufenden Befehl abbrechen** (ab Agent 2.7): Unter Kunde → Geräte → Gerät → Block Agent → **Befehle** hat auch ein
+- **Laufenden Befehl abbrechen** (ab Agent 2.7): Auf der Geräteseite unter Einstellungen › Agent › **Befehle** hat auch ein
   zugestellter oder laufender Befehl den Knopf **Abbrechen**. Der Agent beendet dann alle
   Prozesse, die der Befehl gestartet hat, und meldet ihn als „abgebrochen“. Was bis dahin
   geändert wurde, bleibt geändert. Auch bei Notaus kommt der Abbruch an. Ältere Agenten können
   nur wartende Befehle abbrechen — die Agentenliste zeigt unter der Version, was ein Agent kann.
   (Agent 2.7 ist gebaut und wird verteilt, sobald das Code-Signing-Zertifikat da ist.)
-- **Agent deinstallieren** (ab Agent 2.7, Recht „Agenten per Befehl deinstallieren“): Unter
-  Kunde → Geräte → Gerät → Block Agent → **Deinstallieren…**, zur Bestätigung den Rechnernamen eingeben. Der Agent
+- **Agent deinstallieren** (ab Agent 2.7, Recht „Agenten per Befehl deinstallieren“): Auf der
+  Geräteseite unter Einstellungen › Agent › **Deinstallieren…**, zur Bestätigung den Rechnernamen eingeben. Der Agent
   entfernt Dienst, Aufgaben, Registry-Einträge, Zugangsdaten und Programmdateien und meldet sich
   danach ab; in der Liste steht er dann auf „abgemeldet (deinstalliert)“. Das Gerät bleibt in der
   Dokumentation. Holt der Agent den Befehl nicht innerhalb von drei Tagen ab, verfällt er.
