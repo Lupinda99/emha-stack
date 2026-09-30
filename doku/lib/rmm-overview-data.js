@@ -44,6 +44,35 @@ function colConds(scope, p, { customer, agent }) {
 const AGENT_LIVE = `a.status IN ('active', 'quarantined')`;
 const CUSTOMER_ALIVE = (col) => `${col} IN (SELECT id FROM customers WHERE deleted_at IS NULL)`;
 
+// --- Mengen, die Karte „Ausgeführte Aktionen“ und Listen gemeinsam benutzen -----------------------------
+// Jede Zahl der Karte führt auf eine Liste mit genau dieser Menge (Patching status=installed&days=, Aktivitäten
+// kind=scripts|reboots|swupdates|remote&days=). Damit das nicht auseinanderläuft, bauen Zählung UND Liste ihre
+// Bedingungen aus denselben Funktionen (Aliase: p Update, c Befehl, l Software-Update-Verlauf, s Fernsitzung,
+// r Neustart-Rückfrage). Die Test-Suite hält Summe = Listenlänge je Bereich.
+
+// „Skripte und Jobs“: erfolgreiche Skripte/Befehle und alles, was ein Job ausführt — außer dem, was eine eigene
+// Zeile der Karte hat (Windows-/Software-Updates, Neustarts).
+const SCRIPT_TYPES = ["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD"];
+const OWN_LINE_TYPES = ["PATCH_INSTALL", "PATCH_SCAN", "WINGET_UPGRADE", "REBOOT", "REBOOT_PROMPT"];
+function scriptsConds(p) {
+  return [`c.status = 'success'`, `(c.type = ANY(${p.add(SCRIPT_TYPES)}::text[]) OR c.job_run_id IS NOT NULL)`, `c.type <> ALL(${p.add(OWN_LINE_TYPES)}::text[])`];
+}
+// „Neustarts“: erfolgreiche REBOOT-Befehle plus abgeschlossene Neustart-Rückfragen. Der REBOOT, den die
+// Neustart-Steuerung nach Fristablauf selbst anlegt (source 'reboot'), gehört zu genau dieser Rückfrage
+// und zählt nicht ein zweites Mal.
+const rebootCommandConds = () => [`c.status = 'success'`, `c.type = 'REBOOT'`, `c.source <> 'reboot'`];
+function rebootRequestConds(sinceP) {
+  const w = [`r.status = 'done'`, `r.finished_at IS NOT NULL`];
+  if (sinceP) w.push(`r.finished_at >= ${sinceP}::timestamptz`);
+  return w;
+}
+// „Software-Updates“: erfolgreich (auch mit Neustart) aktualisierte Pakete.
+const swupdateOkConds = () => [`l.outcome IN ('success', 'reboot')`];
+// „Fernsteuerungen“: Sitzungen, die im Zeitraum endeten oder (noch offen) begannen.
+const REMOTE_AT = "COALESCE(s.closed_at, s.opened_at)";
+// „Windows-Updates installiert“: im Zeitraum installiert (Zeit der Installation, sonst der letzten Meldung).
+const patchInstalledCond = (sinceP) => `(p.status IN ('installed', 'reboot_required') AND COALESCE(p.installed_at, p.last_seen_at) >= ${sinceP}::timestamptz)`;
+
 // --- Bereich auflösen -------------------------------------------------------------------------------
 
 // scope aus den geprüften Parametern → { scope } oder { notFound: true }.
@@ -130,8 +159,7 @@ const sqlList = (words) => words.map((w) => `'${w}'`).join(", ");
 // Abfrage je Zeile.
 function patchBaseSql(scope, query, p, { withCategory = true, rawStatuses = null, installedSince }) {
   const where = [
-    `(p.status IN ('detected', 'installing', 'failed')
-      OR (p.status IN ('installed', 'reboot_required') AND COALESCE(p.installed_at, p.last_seen_at) >= ${p.add(installedSince)}::timestamptz))`,
+    `(p.status IN ('detected', 'installing', 'failed') OR ${patchInstalledCond(p.add(installedSince))})`,
     AGENT_LIVE,
     ...agentConds(scope, p),
   ];
@@ -209,7 +237,9 @@ function patchRow(r, { now, valuesFor }) {
 }
 
 async function loadPatches(pool, scope, query, { now = new Date() } = {}) {
-  const installedSince = new Date(now.getTime() - text.INSTALLED_WINDOW_DAYS * 86400000);
+  // days: Zeitraum der installierten Updates (Karte „Ausgeführte Aktionen“ führt mit status=installed&days=7 hierher).
+  const windowDays = query.days || text.INSTALLED_WINDOW_DAYS;
+  const installedSince = new Date(now.getTime() - windowDays * 86400000);
   const statuses = ["pending", "installed", "failed", "rejected"];
 
   const pc = makeParams();
@@ -248,7 +278,7 @@ async function loadPatches(pool, scope, query, { now = new Date() } = {}) {
       rows = page.map((r) => patchRow(r, { now, valuesFor }));
     }
   }
-  return { total, counts, categories, installedWindowDays: text.INSTALLED_WINDOW_DAYS, rows };
+  return { total, counts, categories, installedWindowDays: windowDays, rows };
 }
 
 // --- Software --------------------------------------------------------------------------------------
@@ -529,7 +559,8 @@ const AT_US = (col) => `to_char((${col}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:
 
 // Zeitraum und Blätter-Marke als Bedingungen. col = Zeitspalte, tieExpr = SQL-Ausdruck der Kennung.
 function timeConds(col, tieExpr, { sinceP, beforeP, tieP }) {
-  const w = [`${col} >= ${sinceP}::timestamptz`];
+  // Ohne Untergrenze (days=all) bleiben Zeilen ohne diesen Zeitpunkt (Alarm nie bestätigt/behoben) draußen.
+  const w = sinceP ? [`${col} >= ${sinceP}::timestamptz`] : [`${col} IS NOT NULL`];
   if (beforeP && tieP) {
     w.push(`(${col} < ${beforeP}::timestamptz OR (${col} = ${beforeP}::timestamptz AND (${tieExpr}) COLLATE "C" < ${tieP}::text COLLATE "C"))`);
   } else if (beforeP) {
@@ -541,7 +572,7 @@ function timeConds(col, tieExpr, { sinceP, beforeP, tieP }) {
 // Platzhalter für Zeitraum und Marke einer Quelle.
 function timeParams(p, since, before) {
   return {
-    sinceP: p.add(since),
+    sinceP: since ? p.add(since) : null,   // null: ohne Zeitgrenze (days=all)
     beforeP: before ? p.add(before.at) : null,
     tieP: before && before.tie ? p.add(before.tie) : null,
   };
@@ -559,19 +590,29 @@ function row(r, tie, a, d, customerId, customerName, href) {
   return { at: r.at, atUs: r.at_us, tie, ...a, customerId, customerName, ...d, href };
 }
 
+// kind: commands | updates | scripts | reboots. scripts und reboots sind die Mengen der Karte (alle Typen, nur erfolgreich).
 async function commandRows(pool, scope, q, { since, kind }) {
-  let types = text.activityCommandTypes({ device: Boolean(scope.device) });
-  if (kind === "commands") types = types.filter((t) => !text.UPDATE_COMMAND_TYPES.includes(t));
-  else if (kind === "updates") types = types.filter((t) => text.UPDATE_COMMAND_TYPES.includes(t));
-  if (!types.length) return [];
+  const special = kind === "scripts" || kind === "reboots";
+  let kindConds;
   const p = makeParams();
   const tie = `'cmd:' || c.id::text`;
+  if (special) {
+    kindConds = kind === "scripts" ? scriptsConds(p) : rebootCommandConds();
+  } else {
+    let types = text.activityCommandTypes({ device: Boolean(scope.device) });
+    if (kind === "commands") types = types.filter((t) => !text.UPDATE_COMMAND_TYPES.includes(t));
+    else if (kind === "updates") types = types.filter((t) => text.UPDATE_COMMAND_TYPES.includes(t));
+    if (!types.length) return [];
+    kindConds = [
+      `c.type = ANY(${p.add(types)}::text[])`,
+      // WinGet-Aktualisierungen mit Verlaufszeile erscheinen dort je Paket (swupdateRows), nicht doppelt.
+      `NOT (c.type = 'WINGET_UPGRADE' AND EXISTS (SELECT 1 FROM rmm_swupdate_log l WHERE l.command_id = c.id))`,
+    ];
+  }
   const w = [
     `c.finished_at IS NOT NULL`, `c.source NOT IN ('inventory', 'check')`,
     ...timeConds("c.finished_at", tie, timeParams(p, since, q.before)),
-    `c.type = ANY(${p.add(types)}::text[])`,
-    // WinGet-Aktualisierungen mit Verlaufszeile erscheinen dort je Paket (swupdateRows), nicht doppelt.
-    `NOT (c.type = 'WINGET_UPGRADE' AND EXISTS (SELECT 1 FROM rmm_swupdate_log l WHERE l.command_id = c.id))`,
+    ...kindConds,
     ...colConds(scope, p, { customer: "c.customer_id", agent: "c.agent_id" }),
   ];
   const sql = `SELECT c.id::text AS id, c.type, c.status, c.exit_code, c.created_by, c.source, c.params, c.finished_at AS at, ${AT_US("c.finished_at")} AS at_us,
@@ -607,11 +648,36 @@ async function commandRows(pool, scope, q, { since, kind }) {
   });
 }
 
-async function swupdateRows(pool, scope, q, { since }) {
+// Abgeschlossene Neustart-Rückfragen (Karte „Neustarts“, Art reboots; auch in Alle und Befehle und Skripte).
+async function rebootRequestRows(pool, scope, q, { since }) {
+  const p = makeParams();
+  const tie = `'reboot:' || r.id::text`;
+  const tp = timeParams(p, since, q.before);
+  const w = [
+    ...rebootRequestConds(null),
+    ...timeConds("r.finished_at", tie, tp),
+    ...colConds(scope, p, { customer: "r.customer_id", agent: "r.agent_id" }),
+  ];
+  const sql = `SELECT r.id, r.reason, r.requested_by, r.finished_at AS at, ${AT_US("r.finished_at")} AS at_us, r.customer_id, cu.name AS customer_name,
+        r.agent_id, a.hostname, a.general_device_id, gd.name AS gd_name
+      FROM rmm_reboot_requests r
+      JOIN rmm_agents a ON a.id = r.agent_id
+      JOIN customers cu ON cu.id = r.customer_id AND cu.deleted_at IS NULL
+      LEFT JOIN general_devices gd ON gd.id = a.general_device_id
+     WHERE ${w.join(" AND ")}
+     ORDER BY ${order("r.finished_at", tie)} LIMIT ${p.add(q.limit + 1)}::int`;
+  return (await pool.query(sql, p.list)).rows.map((r) => {
+    const d = deviceFields(scope, r);
+    return row(r, `reboot:${r.id}`, text.rebootRequestActivity(r), d, r.customer_id, r.customer_name, text.deviceHref(r.customer_id, d.device));
+  });
+}
+
+async function swupdateRows(pool, scope, q, { since, okOnly = false }) {
   const p = makeParams();
   const tie = `'swu:' || l.id::text`;
   const w = [
     ...timeConds("l.created_at", tie, timeParams(p, since, q.before)),
+    ...(okOnly ? swupdateOkConds() : []),
     ...colConds(scope, p, { customer: "l.customer_id", agent: "l.agent_id" }),
   ];
   const sql = `SELECT l.id, l.customer_id, cu.name AS customer_name, l.agent_id, a.general_device_id, l.hostname, gd.name AS gd_name,
@@ -659,7 +725,7 @@ async function alertRows(pool, scope, q, { since }) {
 
 async function remoteRows(pool, scope, q, { since, now }) {
   const p = makeParams();
-  const at = "COALESCE(s.closed_at, s.opened_at)";
+  const at = REMOTE_AT;
   const tie = `'remote:' || s.id::text`;
   const w = [
     ...timeConds(at, tie, timeParams(p, since, q.before)),
@@ -684,8 +750,10 @@ async function changeRows(pool, scope, q, { since }) {
   const tie = `'audit:' || al.id::text`;
   const w = [
     ...timeConds("al.created_at", tie, timeParams(p, since, q.before)),
-    `al.entity_type <> ALL(${p.add(text.AUDIT_EXCLUDED_ENTITIES)}::text[])`,
+    `al.entity_type <> ALL(${p.add(scope.device ? text.AUDIT_DEVICE_EXCLUDED_ENTITIES : text.AUDIT_EXCLUDED_ENTITIES)}::text[])`,
     `al.action <> ALL(${p.add(scope.device ? text.AUDIT_DEVICE_EXCLUDED_ACTIONS : text.AUDIT_EXCLUDED_ACTIONS)}::text[])`,
+    // Auf dem Gerät: alles, was nicht schon als Alarm-, Fernsteuerungs- oder Befehlszeile erscheint (früherer Verlauf).
+    ...(scope.device ? [text.AUDIT_DEVICE_COVERED_SQL] : []),
     // Auf einem Gerät auch abgelehnte Versuche (früherer Verlauf der Geräteakte), sonst nur Vollzogenes.
     scope.device ? `al.result IN ('ok', 'error', 'denied')` : `al.result IN ('ok', 'error')`,
     `(al.customer_id IS NULL OR cu.deleted_at IS NULL)`,
@@ -717,11 +785,22 @@ async function changeRows(pool, scope, q, { since }) {
 }
 
 async function loadActivity(pool, scope, q, { now = new Date(), canChanges = true } = {}) {
-  const since = new Date(now.getTime() - q.days * 86400000);
+  // days null (days=all): ohne Zeitgrenze — die Geräteseite zeigt so wie der frühere Verlauf mindestens die letzten Einträge.
+  const since = q.days ? new Date(now.getTime() - q.days * 86400000) : null;
   const ctx = { since, now };
   const wants = (k) => q.kind === "all" || q.kind === k;
   const jobs = [];
-  if (wants("commands")) jobs.push(commandRows(pool, scope, q, { ...ctx, kind: "commands" }));
+  if (wants("commands")) {
+    jobs.push(commandRows(pool, scope, q, { ...ctx, kind: "commands" }));
+    jobs.push(rebootRequestRows(pool, scope, q, ctx));
+  }
+  // Mengen der Karte „Ausgeführte Aktionen“ (nur erfolgreich Ausgeführtes).
+  if (q.kind === "scripts") jobs.push(commandRows(pool, scope, q, { ...ctx, kind: "scripts" }));
+  if (q.kind === "reboots") {
+    jobs.push(commandRows(pool, scope, q, { ...ctx, kind: "reboots" }));
+    jobs.push(rebootRequestRows(pool, scope, q, ctx));
+  }
+  if (q.kind === "swupdates") jobs.push(swupdateRows(pool, scope, q, { ...ctx, okOnly: true }));
   if (wants("updates")) {
     jobs.push(commandRows(pool, scope, q, { ...ctx, kind: "updates" }));
     jobs.push(swupdateRows(pool, scope, q, ctx));
@@ -752,36 +831,27 @@ function mergeActivity(lists, limit) {
 
 // --- Ausgeführte Aktionen ----------------------------------------------------------------------------
 
-// „Skripte und Jobs": Skripte und Befehle sowie alles, was ein Job ausführt — außer dem, was eine
-// eigene Zeile der Karte hat (Windows-/Software-Updates, Neustarts).
-// Neustarts: erfolgreiche REBOOT-Befehle plus abgeschlossene Neustart-Rückfragen. Der REBOOT, den die
-// Neustart-Steuerung nach Fristablauf selbst anlegt (source 'reboot'), gehört zu genau dieser Rückfrage
-// und zählt nicht ein zweites Mal.
-const SCRIPT_TYPES = ["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD"];
-const OWN_LINE_TYPES = ["PATCH_INSTALL", "PATCH_SCAN", "WINGET_UPGRADE", "REBOOT", "REBOOT_PROMPT"];
-
+// Zählung aus denselben Bedingungen wie die Listen (siehe oben): Karte und Liste können nicht auseinanderlaufen.
 async function loadActionsSummary(pool, scope, { days }, { now = new Date() } = {}) {
   const since = new Date(now.getTime() - days * 86400000);
   const p = makeParams();
   const s = p.add(since);
-  const patchW = [`p.installed_at >= ${s}::timestamptz`, `p.status IN ('installed', 'reboot_required')`, AGENT_LIVE, CUSTOMER_ALIVE("a.customer_id"), ...agentConds(scope, p)];
-  const logW = [`l.created_at >= ${s}::timestamptz`, `l.outcome IN ('success', 'reboot')`, CUSTOMER_ALIVE("l.customer_id"),
+  const patchW = [patchInstalledCond(s), AGENT_LIVE, CUSTOMER_ALIVE("a.customer_id"), ...agentConds(scope, p)];
+  const logW = [`l.created_at >= ${s}::timestamptz`, ...swupdateOkConds(), CUSTOMER_ALIVE("l.customer_id"),
     ...colConds(scope, p, { customer: "l.customer_id", agent: "l.agent_id" })];
-  const cmdW = [`c.finished_at >= ${s}::timestamptz`, `c.source NOT IN ('inventory', 'check')`, `c.status = 'success'`, CUSTOMER_ALIVE("c.customer_id"),
+  const cmdBase = () => [`c.finished_at IS NOT NULL`, `c.source NOT IN ('inventory', 'check')`, `c.finished_at >= ${s}::timestamptz`, CUSTOMER_ALIVE("c.customer_id"),
     ...colConds(scope, p, { customer: "c.customer_id", agent: "c.agent_id" })];
-  const scriptTypes = p.add(SCRIPT_TYPES);
-  const ownTypes = p.add(OWN_LINE_TYPES);
-  const remoteW = [`s.opened_at >= ${s}::timestamptz`, CUSTOMER_ALIVE("s.customer_id"), ...colConds(scope, p, { customer: "s.customer_id", agent: "s.agent_id" })];
-  const rebootW = [`r.status = 'done'`, `r.finished_at >= ${s}::timestamptz`, CUSTOMER_ALIVE("r.customer_id"),
-    ...colConds(scope, p, { customer: "r.customer_id", agent: "r.agent_id" })];
+  const scriptsW = [...cmdBase(), ...scriptsConds(p)];
+  const rebootCmdW = [...cmdBase(), ...rebootCommandConds()];
+  const remoteW = [`${REMOTE_AT} >= ${s}::timestamptz`, CUSTOMER_ALIVE("s.customer_id"), ...colConds(scope, p, { customer: "s.customer_id", agent: "s.agent_id" })];
+  const rebootReqW = [...rebootRequestConds(s), CUSTOMER_ALIVE("r.customer_id"), ...colConds(scope, p, { customer: "r.customer_id", agent: "r.agent_id" })];
   const sql = `SELECT
       (SELECT count(*)::int FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id WHERE ${patchW.join(" AND ")}) AS windows_updates,
       (SELECT count(*)::int FROM rmm_swupdate_log l WHERE ${logW.join(" AND ")}) AS software_updates,
-      (SELECT count(*)::int FROM rmm_commands c WHERE ${cmdW.join(" AND ")}
-          AND (c.type = ANY(${scriptTypes}::text[]) OR c.job_run_id IS NOT NULL) AND c.type <> ALL(${ownTypes}::text[])) AS scripts_and_jobs,
+      (SELECT count(*)::int FROM rmm_commands c WHERE ${scriptsW.join(" AND ")}) AS scripts_and_jobs,
       (SELECT count(*)::int FROM rmm_remote_sessions s WHERE ${remoteW.join(" AND ")}) AS remote_sessions,
-      (SELECT count(*)::int FROM rmm_commands c WHERE ${cmdW.join(" AND ")} AND c.type = 'REBOOT' AND c.source <> 'reboot')
-        + (SELECT count(*)::int FROM rmm_reboot_requests r WHERE ${rebootW.join(" AND ")}) AS reboots`;
+      (SELECT count(*)::int FROM rmm_commands c WHERE ${rebootCmdW.join(" AND ")})
+        + (SELECT count(*)::int FROM rmm_reboot_requests r WHERE ${rebootReqW.join(" AND ")}) AS reboots`;
   const r = (await pool.query(sql, p.list)).rows[0];
   return {
     days, since: since.toISOString(),

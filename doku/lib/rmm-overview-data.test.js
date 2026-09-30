@@ -110,16 +110,20 @@ test("Aktivitäten: welche Quellen laufen bei welcher Art", async () => {
     const pool = fakePool();
     await data.loadActivity(pool, SCOPES.kunde, { customerId: 7, kind, days: 7, before: null, limit: 10 }, { now: new Date(), ...opts });
     return pool.calls.map((c) => (/FROM rmm_commands/.test(c.sql) ? "commands" : /FROM rmm_swupdate_log/.test(c.sql) ? "swupdate" : /FROM rmm_alerts/.test(c.sql)
-      ? "alerts" : /FROM rmm_remote_sessions/.test(c.sql) ? "remote" : /FROM audit_log/.test(c.sql) ? "audit" : "sonst"));
+      ? "alerts" : /FROM rmm_remote_sessions/.test(c.sql) ? "remote" : /FROM audit_log/.test(c.sql) ? "audit" : /FROM rmm_reboot_requests/.test(c.sql) ? "reboot" : "sonst"));
   };
-  assert.deepEqual((await run("commands")).sort(), ["commands"]);
+  assert.deepEqual((await run("commands")).sort(), ["commands", "reboot"]);
   assert.deepEqual((await run("updates")).sort(), ["commands", "swupdate"]);
   assert.deepEqual((await run("alerts")).sort(), ["alerts"]);
   assert.deepEqual((await run("remote")).sort(), ["remote"]);
   assert.deepEqual((await run("changes")).sort(), ["audit"]);
-  assert.deepEqual((await run("all")).sort(), ["alerts", "audit", "commands", "commands", "remote", "swupdate"]);
+  assert.deepEqual((await run("all")).sort(), ["alerts", "audit", "commands", "commands", "reboot", "remote", "swupdate"]);
+  // Mengen der Karte „Ausgeführte Aktionen“.
+  assert.deepEqual((await run("scripts")).sort(), ["commands"]);
+  assert.deepEqual((await run("reboots")).sort(), ["commands", "reboot"]);
+  assert.deepEqual((await run("swupdates")).sort(), ["swupdate"]);
   // Ohne Verlaufsrecht fehlt „changes" in „all" und läuft für „changes" gar nicht erst.
-  assert.deepEqual((await run("all", { canChanges: false })).sort(), ["alerts", "commands", "commands", "remote", "swupdate"]);
+  assert.deepEqual((await run("all", { canChanges: false })).sort(), ["alerts", "commands", "commands", "reboot", "remote", "swupdate"]);
   assert.deepEqual(await run("changes", { canChanges: false }), []);
 });
 
@@ -231,4 +235,49 @@ test("Neustarts der Karte: der REBOOT der Neustart-Steuerung zählt nicht neben 
   await data.loadActionsSummary(pool, SCOPES.global, { days: 7 }, { now: new Date() });
   assert.match(pool.calls[0].sql, /c\.type = 'REBOOT' AND c\.source <> 'reboot'/);
   assert.match(pool.calls[0].sql, /FROM rmm_reboot_requests r WHERE r\.status = 'done'/);
+});
+
+test("Karte ↔ Listen: dieselben Bedingungen, Zeitgrenze optional (days=all)", async () => {
+  // Skripte und Jobs: Zählung und Liste (kind=scripts) tragen dieselben Bedingungen.
+  const sum = fakePool({ windows_updates: [{ windows_updates: 0, software_updates: 0, scripts_and_jobs: 0, remote_sessions: 0, reboots: 0 }] });
+  await data.loadActionsSummary(sum, SCOPES.global, { days: 7 }, { now: new Date() });
+  const list = fakePool();
+  await data.loadActivity(list, SCOPES.global, { customerId: null, kind: "scripts", days: 7, before: null, limit: 10 }, { now: new Date() });
+  const norm = (sql) => sql.replace(/\$\d+/g, "$").replace(/\s+/g, " ");
+  for (const frag of ["c.status = 'success'", "(c.type = ANY($::text[]) OR c.job_run_id IS NOT NULL)", "c.type <> ALL($::text[])", "c.source NOT IN ('inventory', 'check')"]) {
+    assert.ok(norm(sum.calls[0].sql).includes(frag), "Zählung: " + frag);
+    assert.ok(norm(list.calls[0].sql).includes(frag), "Liste: " + frag);
+  }
+  const ins = "(p.status IN ('installed', 'reboot_required') AND COALESCE(p.installed_at, p.last_seen_at) >= $::timestamptz)";
+  assert.ok(norm(sum.calls[0].sql).includes(ins));
+  const pat = fakePool(patchAnswers);
+  await data.loadPatches(pat, SCOPES.global, { status: "installed", q: "", category: "", days: 7, limit: 10, offset: 0 }, { now: new Date("2026-09-30T12:00:00Z") });
+  assert.ok(norm(pat.calls[0].sql).includes(ins), "Patching: dieselbe Installationsbedingung");
+  assert.ok(pat.calls[0].list.some((v) => v instanceof Date && v.toISOString() === "2026-09-23T12:00:00.000Z"), "Fenster = days");
+  const dflt = fakePool(patchAnswers);
+  await data.loadPatches(dflt, SCOPES.global, { status: "installed", q: "", category: "", days: null, limit: 10, offset: 0 }, { now: new Date("2026-09-30T12:00:00Z") });
+  assert.ok(dflt.calls[0].list.some((v) => v instanceof Date && v.toISOString() === "2026-07-02T12:00:00.000Z"), "Vorgabe 90 Tage");
+  // days=null: keine Untergrenze in irgendeiner Quelle.
+  const all = fakePool();
+  await data.loadActivity(all, SCOPES.geraet, { customerId: 7, kind: "all", days: null, before: null, limit: 50 }, { now: new Date() });
+  assert.ok(all.calls.length >= 5);
+  for (const c of all.calls) assert.ok(!/>= \$\d+::timestamptz/.test(c.sql), "ohne Zeitgrenze: " + c.sql.slice(0, 60));
+  // ...aber Zeilen ohne den Zeitpunkt (nie bestätigter Alarm) bleiben draußen.
+  assert.ok(all.calls.some((c) => /al\.acknowledged_at IS NOT NULL/.test(c.sql) && /al\.resolved_at IS NOT NULL/.test(c.sql)), "Alarm-Zweige ohne NULL-Zeiten");
+});
+
+test("Geräte-Feed: alles außer dem, was schon als eigene Zeile steht", async () => {
+  const dev = fakePool();
+  await data.loadActivity(dev, SCOPES.geraet, { customerId: 7, kind: "changes", days: null, before: null, limit: 50 }, { now: new Date() });
+  const sql = dev.calls[0].sql;
+  assert.ok(sql.includes("al.entity_type = 'rmm_alerts' AND al.action IN ('alert-opened', 'alert-acknowledged', 'alert-resolved')"));
+  assert.ok(sql.includes("al.entity_type = 'rmm_remote_sessions' AND al.action = 'remote-session' AND al.result = 'ok'"));
+  assert.ok(sql.includes("al.action = 'command-created' AND (al.detail LIKE '% [check]' OR al.detail LIKE '% [inventory]')"));
+  const ex = dev.calls[0].list.find((v) => Array.isArray(v) && v.includes("request"));
+  assert.deepEqual(ex, ["request"], "Einträge über alle Entitäten, nur Zugriffsspuren der Anwendung nicht");
+  const cust = fakePool();
+  await data.loadActivity(cust, SCOPES.kunde, { customerId: 7, kind: "changes", days: 7, before: null, limit: 50 }, { now: new Date() });
+  assert.ok(!cust.calls[0].sql.includes("alert-opened"), "Kunde und alle Kunden: Alarme, Befehle und Fernsteuerung nur als eigene Arten");
+  const ex2 = cust.calls[0].list.find((v) => Array.isArray(v) && v.includes("request"));
+  assert.ok(ex2.includes("rmm_alerts") && ex2.includes("rmm_commands") && ex2.includes("rmm_remote_sessions"));
 });

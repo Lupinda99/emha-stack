@@ -227,6 +227,16 @@ if (!enabled) {
     // Nur auf dem Gerät selbst zu sehen (früherer Verlauf der Geräteakte): angesehenes Kennwort, abgelehnter Versuch.
     await audit(ids.A, "general_device", "PC-1", "secret-revealed", "Kennwort aufgedeckt (Anzeigen)", 100, { device: ids.g1, actor: "J. Weber" });
     await audit(ids.A, "general_device", "PC-1", "updated", "Keine Schreibrechte", 110, { device: ids.g1, result: "denied" });
+    // Was der frühere Verlauf sonst noch zeigte (nur auf dem Gerät; als eigene Zeile schon vorhanden = nicht doppelt):
+    await audit(ids.A, "rmm_alerts", "PC-1", "alert-noted", "Laufwerk D: über 90 % (Alarm #1) — Notiz: Kunde informiert", 105, { device: ids.g1, actor: "J. Weber" });
+    await audit(ids.A, "rmm_alerts", "PC-1", "alert-ticket", "Ticket T-1042 angelegt", 106, { device: ids.g1 });
+    await audit(ids.A, "rmm_alerts", "PC-1", "alert-acknowledged", "Laufwerk D: über 90 % (Alarm #1)", 107, { device: ids.g1 });
+    await audit(ids.A, "rmm_remote_sessions", "PC-1", "remote-session", "Fernsteuerung (desktop) abgelehnt: Fernsteuerung ist für dieses Gerät gesperrt", 108, { device: ids.g1, result: "denied", actor: "J. Weber" });
+    await audit(ids.A, "rmm_remote_sessions", "PC-1", "remote-session", "Fernsteuerung (desktop), Einwilligung: user-consent", 109, { device: ids.g1 });
+    await audit(ids.A, "rmm_commands", "PC-1", "command-created", 'RESTART_SERVICE {"service":"Spooler"}', 111, { device: ids.g1, actor: "M. Häberle" });
+    await audit(ids.A, "rmm_commands", "PC-1", "command-created", "RUN_SCRIPT (abcd1234) [check]", 112, { device: ids.g1, actor: "system" });
+    await audit(ids.A, "rmm_commands", "PC-1", "command-success", "RUN_SCRIPT (abcd1234) exit=0", 113, { device: ids.g1, actor: "agent" });
+    await audit(ids.A, "general_device", "PC-1", "created", "Gerät angelegt", 200 * 1440, { device: ids.g1 });
   }
 
   // --- Rechte, Prüfung, Bereich ---------------------------------------------------------------------
@@ -509,16 +519,16 @@ if (!enabled) {
   test("Aktivitäten: Befehle — nur Ausgeführtes, deutsch, ohne Abfragen, Inventur und Prüfläufe", async () => {
     const r = await ok(`/api/rmm/activity?kind=commands&customerId=${ids.A}&days=7&limit=200`);
     assert.deepEqual(titles(r), [
-      "Skript ausgeführt: Temp-Ordner bereinigen", "PowerShell-Befehl fehlgeschlagen", "Neustart ausgeführt", "CMD-Befehl ausgeführt",
+      "Skript ausgeführt: Temp-Ordner bereinigen", "Neustart nach Rückfrage durchgeführt", "PowerShell-Befehl fehlgeschlagen", "Neustart ausgeführt", "CMD-Befehl ausgeführt",
     ]);
     assert.equal(r.next, null);
-    const [script, failed, , job] = r.rows;
+    const [script, , failed, , job] = r.rows;
     assert.deepEqual([script.kind, script.level, script.actor, script.device, script.deviceName, script.customerName], ["commands", "ok", "M. Häberle", String(ids.g1), "PC-1", "Muster GmbH"]);
     assert.equal(script.href, `#/kunden/${ids.A}/geraete/${ids.g1}`);
     assert.deepEqual([failed.level, failed.detail], ["crit", "fehlgeschlagen · Exit-Code 1"]);
     assert.equal(job.detail, "Erfolg · Job „Nachtlauf“");
     // Der 10 Tage alte Lauf steht nicht im Zeitraum von 7 Tagen, aber in 30.
-    assert.equal((await ok(`/api/rmm/activity?kind=commands&customerId=${ids.A}&days=30&limit=200`)).rows.length, 5);
+    assert.equal((await ok(`/api/rmm/activity?kind=commands&customerId=${ids.A}&days=30&limit=200`)).rows.length, 6);
     // Der gelöschte Kunde fehlt überall.
     const all = await ok("/api/rmm/activity?kind=all&limit=200");
     assert.ok(!all.rows.some((x) => x.customerName === "Gelöscht AG" || /Gelöscht/.test(x.title + x.detail)));
@@ -572,12 +582,17 @@ if (!enabled) {
     const dev = await ok(`/api/rmm/activity?kind=changes&customerId=${ids.A}&device=${ids.g1}&limit=200`);
     // Auf dem Gerät ersetzt der Feed den früheren Verlauf: auch Kennwortzugriffe und abgelehnte Versuche.
     assert.deepEqual(titles(dev), [
-      "Gerät „PC-1“ geändert — fehlgeschlagen", "Gerät „PC-1“ Kennwort angesehen", "Gerät „PC-1“ geändert — abgelehnt", "Gerät „PC-1“ geändert",
+      "Gerät „PC-1“ geändert — fehlgeschlagen", "Gerät „PC-1“ Kennwort angesehen", "Alarm „PC-1“ Notiz ergänzt", "Alarm „PC-1“ Ticket angelegt",
+      "Fernsteuerung „PC-1“ Sitzung — abgelehnt", "Gerät „PC-1“ geändert — abgelehnt", "Befehl angelegt: Dienst-Neustart", "Gerät „PC-1“ geändert",
     ]);
-    assert.deepEqual(dev.rows.map((x) => x.level), ["warn", "info", "warn", "info"]);
+    assert.deepEqual(dev.rows.map((x) => x.level), ["warn", "info", "info", "info", "warn", "warn", "info", "info"]);
     assert.equal(dev.rows[1].actor, "J. Weber");
-    assert.equal(dev.rows[3].detail, "Standort gesetzt: Bauhof");
-    assert.equal(dev.rows[3].actor, "A. Weber");
+    assert.equal(dev.rows[6].detail, "Dienst: Spooler", "Befehl in Worten, ohne Rohcode");
+    assert.equal(dev.rows[7].detail, "Standort gesetzt: Bauhof");
+    assert.equal(dev.rows[7].actor, "A. Weber");
+    // Nicht doppelt: Alarm bestätigt (steht als eigene Zeile), zustande gekommene Fernsteuerung, fertiger Befehl, Prüfabfrage.
+    const all = titles(dev).join("|");
+    assert.ok(!/bestätigt|erledigt|\[check\]/.test(all) && dev.rows.every((x) => !/RESTART_SERVICE|RUN_SCRIPT|command-/.test(x.title + x.detail)));
     // Über Kunde und alle Kunden bleiben sie draußen.
     assert.ok(!(await ok(`/api/rmm/activity?kind=changes&days=7&limit=200`)).rows.some((x) => /Kennwort|abgelehnt/.test(x.title)));
     // Über alle Kunden: Gerätename und Verweis kommen aus dem Doku-Gerät, Zeilen ohne Gerät haben keinen.
@@ -588,6 +603,31 @@ if (!enabled) {
     assert.deepEqual([site.device, site.deviceName, site.href], [null, "", `#/kunden/${ids.A}`]);
     const rack = await ok(`/api/rmm/activity?kind=all&customerId=${ids.A}&device=r${ids.r1}&limit=200`);
     assert.deepEqual(titles(rack), ["Gerät im Schrank „Switch-1“ angelegt"]);
+  });
+
+  test("Geräte-Feed vollständig: ohne Zeitgrenze (days=all), mindestens die letzten Einträge, Mehr laden darüber hinaus", async () => {
+    const week = await ok(`/api/rmm/activity?kind=changes&customerId=${ids.A}&device=${ids.g1}&limit=200`);
+    assert.ok(!titles(week).includes("Gerät „PC-1“ angelegt"), "7 Tage: der 200 Tage alte Eintrag fehlt");
+    const everything = await ok(`/api/rmm/activity?kind=changes&customerId=${ids.A}&device=${ids.g1}&days=all&limit=200`);
+    assert.equal(everything.rows.length, week.rows.length + 1);
+    assert.equal(titles(everything)[titles(everything).length - 1], "Gerät „PC-1“ angelegt", "ältester zuletzt, ohne 90-Tage-Grenze");
+    // Alle Arten zusammen, in Seiten zu 5 lückenlos.
+    const full = (await ok(`/api/rmm/activity?kind=all&customerId=${ids.A}&device=${ids.g1}&days=all&limit=200`)).rows;
+    assert.ok(full.length >= 12);
+    const got = [];
+    let next = null;
+    do {
+      const page = await ok(`/api/rmm/activity?kind=all&customerId=${ids.A}&device=${ids.g1}&days=all&limit=5${next ? `&before=${encodeURIComponent(next)}` : ""}`);
+      got.push(...page.rows);
+      next = page.next;
+    } while (next);
+    assert.deepEqual(got, full);
+    // Was schon als eigene Zeile erscheint, kommt nicht doppelt vor (Alarm: geöffnet/bestätigt/behoben je einmal).
+    assert.equal(full.filter((x) => /^Alarm bestätigt/.test(x.title)).length, 1, "ein bestätigter Alarm, einmal (die Audit-Zeile dazu ist verdeckt)");
+    assert.ok(full.every((x) => x.at), "keine Zeile ohne Zeitpunkt (nie bestätigte/behobene Alarme)");
+    // Über alle Kunden bleibt es bei 90 Tagen als größtem Zeitraum, days=all ist dort trotzdem erlaubt (kein 400).
+    assert.equal((await get("/api/rmm/activity?days=all&limit=5")).status, 200);
+    assert.equal((await get("/api/rmm/activity?days=91")).status, 400);
   });
 
   test("Aktivitäten: Blättern über next lückenlos — auch mitten in Einträgen mit derselben Zeit", async () => {
@@ -658,6 +698,91 @@ if (!enabled) {
     // Schrankgerät: kein Agent, nichts.
     const rack = await ok(`/api/rmm/actions-summary?customerId=${ids.A}&device=r${ids.r1}`);
     assert.deepEqual([rack.windowsUpdates, rack.softwareUpdates, rack.scriptsAndJobs, rack.remoteSessions, rack.reboots], [0, 0, 0, 0, 0]);
+  });
+
+  // Zahl der Karte „Ausgeführte Aktionen“ ↔ Länge der Liste, auf die sie führt: gleiche Bedingungen, gleiche Menge.
+  async function countAll(kind, scopeQ, days) {
+    let n = 0;
+    let next = null;
+    do {
+      const page = await ok(`/api/rmm/activity?kind=${kind}&days=${days}&limit=200${scopeQ}${next ? `&before=${encodeURIComponent(next)}` : ""}`);
+      n += page.rows.length;
+      next = page.next;
+    } while (next);
+    return n;
+  }
+  async function cardVsLists(scopeQ, days, label) {
+    const sum = await ok(`/api/rmm/actions-summary?days=${days}${scopeQ}`);
+    const patch = await ok(`/api/rmm/patching?status=installed&days=${days}&limit=1${scopeQ}`);
+    assert.equal(sum.windowsUpdates, patch.total, `${label} ${days} Tage: Windows-Updates`);
+    assert.equal(sum.softwareUpdates, await countAll("swupdates", scopeQ, days), `${label} ${days} Tage: Software-Updates`);
+    assert.equal(sum.scriptsAndJobs, await countAll("scripts", scopeQ, days), `${label} ${days} Tage: Skripte und Jobs`);
+    assert.equal(sum.remoteSessions, await countAll("remote", scopeQ, days), `${label} ${days} Tage: Fernsteuerungen`);
+    assert.equal(sum.reboots, await countAll("reboots", scopeQ, days), `${label} ${days} Tage: Neustarts`);
+    return sum;
+  }
+
+  test("Karte „Ausgeführte Aktionen“: jede Zahl ist die Länge der Liste, auf die sie führt (Bereiche und Zeiträume)", async () => {
+    const scopes = [
+      ["gesamt", ""], ["Kunde A", `&customerId=${ids.A}`], ["Kunde B", `&customerId=${ids.B}`],
+      ["Gerät g1", `&customerId=${ids.A}&device=${ids.g1}`], ["Gerät g2", `&customerId=${ids.A}&device=${ids.g2}`],
+      ["Agent a4", `&customerId=${ids.B}&device=${ids.g3}`], ["Agent ohne Gerät", `&customerId=${ids.A}&device=agent-${ids.a3}`],
+      ["Schrankgerät", `&customerId=${ids.A}&device=r${ids.r1}`],
+    ];
+    let nonZero = 0;
+    for (const [label, q1] of scopes) {
+      for (const days of [1, 7, 30, 90]) {
+        const sum = await cardVsLists(q1, days, label);
+        nonZero += Object.values(sum).filter((v) => typeof v === "number" && v > 0 && v !== days).length;
+      }
+    }
+    assert.ok(nonZero > 10, "die Prüfung sieht echte Zahlen, nicht nur Nullen");
+  });
+
+  test("Karte ↔ Listen an den Rändern: Fernsitzung über die Zeitgrenze, Installation vor und im Fenster, Job-Befehle mit lesendem Typ", async () => {
+    const c = await customer("Rand GmbH");
+    try {
+      const g = await gdev(c, "PC-RAND");
+      const a = await agent(c, g, "PC-RAND");
+      const day = 1440;
+      await patch(a, U1, { status: "installed", title: "Rand 1 (KB1)", kb: "1", installedMin: 3 * day });
+      await patch(a, U2, { status: "installed", title: "Rand 2 (KB2)", kb: "2", installedMin: 20 * day });
+      await patch(a, U3, { status: "reboot_required", title: "Rand 3 (KB3)", kb: "3", installedMin: 6 * day });
+      // Fernsitzungen: öffnete vor 8 Tagen, endete vor 6 (zählt im 7-Tage-Fenster mit dem Ende); vor 10 Tagen beendet (nur 30 Tage); noch offen.
+      const rs = (openedMin, closedMin) => q(`INSERT INTO rmm_remote_sessions (agent_id, customer_id, opened_by, mode, consent, opened_at, closed_at) VALUES ($1, $2, 'J. Weber', 'desktop', 'user-consent', $3, $4)`,
+        [a, c, ago(openedMin), closedMin == null ? null : ago(closedMin)]);
+      await rs(8 * day, 6 * day);
+      await rs(11 * day, 10 * day);
+      await rs(30, null);
+      // Neustarts: Befehl (zählt), Befehl der Neustart-Steuerung (zählt nicht), Rückfrage abgeschlossen (zählt), offene Rückfrage (nicht).
+      const cmd = (type, status, minutes, o = {}) => q(
+        `INSERT INTO rmm_commands (customer_id, agent_id, type, params, status, created_by, created_at, expires_at, finished_at, source, job_run_id)
+         VALUES ($1, $2, $3, '{}', $4, 'x', $5, now() + interval '1 day', $6, $7, $8)`,
+        [c, a, type, status, ago(minutes + 5), ago(minutes), o.source || "manual", o.run || null]);
+      await cmd("REBOOT", "success", 2 * day);
+      await cmd("REBOOT", "success", 3 * day, { source: "reboot" });
+      await cmd("REBOOT", "failed", 4 * day);
+      await q(`INSERT INTO rmm_reboot_requests (agent_id, customer_id, status, finished_at, reason, requested_by) VALUES ($1, $2, 'done', $3, 'Windows-Updates', 'Patchverwaltung')`, [a, c, ago(2 * day)]);
+      await q(`INSERT INTO rmm_reboot_requests (agent_id, customer_id, status) VALUES ($1, $2, 'prompting')`, [a, c]);
+      // Skripte und Jobs: Skript (zählt), Skript fehlgeschlagen (nicht), Prüfskript (nicht), lesender Typ innerhalb eines Jobs (zählt), Update-Befehl in einem Job (eigene Zeile, nicht).
+      const run = (await q(`INSERT INTO rmm_job_runs (customer_id, job_name, steps, expires_at) VALUES ($1, 'Rand-Job', '[]', now() + interval '1 day') RETURNING id`, [c])).rows[0].id;
+      await cmd("RUN_SCRIPT", "success", day);
+      await cmd("RUN_SCRIPT", "failed", day);
+      await cmd("RUN_SCRIPT", "success", day, { source: "check" });
+      await cmd("SERVICE_LIST", "success", day, { source: "job", run });
+      await cmd("PATCH_INSTALL", "success", day, { source: "job", run });
+      await q(`INSERT INTO rmm_swupdate_log (customer_id, agent_id, hostname, package_id, name, outcome, created_at) VALUES ($1, $2, 'PC-RAND', 'X.Y', 'Xy', 'success', $3), ($1, $2, 'PC-RAND', 'X.Z', 'Xz', 'reboot', $4), ($1, $2, 'PC-RAND', 'X.F', 'Xf', 'failed', $3)`,
+        [c, a, ago(day), ago(9 * day)]);
+      for (const days of [1, 7, 30, 90]) {
+        for (const q1 of [`&customerId=${c}`, `&customerId=${c}&device=${g}`, ""]) await cardVsLists(q1, days, `Rand ${q1}`);
+      }
+      const s7 = await ok(`/api/rmm/actions-summary?customerId=${c}&days=7`);
+      assert.deepEqual([s7.windowsUpdates, s7.softwareUpdates, s7.scriptsAndJobs, s7.remoteSessions, s7.reboots], [2, 1, 2, 2, 2], "Werte der Fixture");
+      const s30 = await ok(`/api/rmm/actions-summary?customerId=${c}&days=30`);
+      assert.deepEqual([s30.windowsUpdates, s30.softwareUpdates, s30.scriptsAndJobs, s30.remoteSessions, s30.reboots], [3, 2, 2, 3, 2]);
+    } finally {
+      await q(`DELETE FROM customers WHERE id = $1`, [c]);
+    }
   });
 
   test("Migration 058 ist wiederholbar (IF NOT EXISTS) und legt die Indizes an", async () => {

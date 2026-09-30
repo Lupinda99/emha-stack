@@ -14,7 +14,9 @@ const DEFAULT_DAYS = 7;
 
 const PATCH_STATUS = ["pending", "installed", "failed", "rejected", "open", "all"];
 const SOFTWARE_FILTER = ["all", "updates", "vulns"];
-const ACTIVITY_KINDS = ["all", "commands", "alerts", "updates", "changes", "remote"];
+// scripts, reboots und swupdates sind die Mengen der Karte „Ausgeführte Aktionen“ (erfolgreich Ausgeführtes im Zeitraum):
+// jede Zahl der Karte führt auf die Liste mit genau dieser Menge (gleiche Bedingungen, lib/rmm-overview-data.js).
+const ACTIVITY_KINDS = ["all", "commands", "alerts", "updates", "changes", "remote", "scripts", "reboots", "swupdates"];
 
 // Express liefert bei ?a=1&a=2 ein Array und bei ?a[x]=1 ein Objekt: beides ist hier ungültig.
 function single(query, name) {
@@ -112,7 +114,10 @@ function parsePatchQuery(query) {
   if (q.error) return q;
   const category = textParam(query, "category", 60, "Die Kategorie");
   if (category.error) return category;
-  return { value: { ...base.value, status: status.value, q: q.value, category: category.value } };
+  // days: Zeitraum der installierten Updates (Vorgabe null = 90 Tage); so stimmt die Liste mit der Zahl der Karte überein.
+  const days = intParam(query, "days", { min: 1, max: MAX_DAYS, fallback: null, label: "Der Zeitraum (days)" });
+  if (days.error) return days;
+  return { value: { ...base.value, status: status.value, q: q.value, category: category.value, days: days.value } };
 }
 
 function parseSoftwareQuery(query) {
@@ -149,8 +154,15 @@ function parseActivityQuery(query) {
   if (base.error) return base;
   const kind = enumParam(query, "kind", ACTIVITY_KINDS, "all", "Die Art");
   if (kind.error) return kind;
-  const days = intParam(query, "days", { min: 1, max: MAX_DAYS, fallback: DEFAULT_DAYS, label: "Der Zeitraum (days)" });
-  if (days.error) return days;
+  // days=all: ohne Zeitgrenze (die Geräteseite zeigt so mindestens die letzten Einträge wie der frühere Verlauf); days = null.
+  const raw = single(query, "days");
+  if (raw.error) return raw;
+  let days;
+  if (raw.value === "all") days = { value: null };
+  else {
+    days = intParam(query, "days", { min: 1, max: MAX_DAYS, fallback: DEFAULT_DAYS, label: "Der Zeitraum (days)" });
+    if (days.error) return days;
+  }
   const before = parseBefore(query);
   if (before.error) return before;
   // Blättern läuft über before/next; ein offset gibt es hier nicht.

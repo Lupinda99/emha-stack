@@ -183,3 +183,26 @@ test("Geräteverweis: Doku-Gerät vor Agent", () => {
   assert.equal(t.deviceHref(33, null), "#/kunden/33");
   assert.equal(t.deviceHref(null, "5"), null);
 });
+
+test("Geräte-Feed: Befehl angelegt in Worten, Alarm-Notiz, abgelehnte Fernsteuerung, Neustart nach Rückfrage", () => {
+  let a = t.auditActivity({ entity_type: "rmm_commands", entity_name: "PC-1", action: "command-created", detail: 'RESTART_SERVICE {"service":"Spooler"}', actor: "M. Häberle" });
+  assert.deepEqual([a.kind, a.title, a.detail, a.actor], ["changes", "Befehl angelegt: Dienst-Neustart", "Dienst: Spooler", "M. Häberle"]);
+  a = t.auditActivity({ entity_type: "rmm_commands", entity_name: "PC-1", action: "command-created", detail: 'PATCH_INSTALL {"updateIds":["a","b"],"reboot":"notify"} [patch]', actor: "x" });
+  assert.match(a.detail, /2 Updates/);
+  assert.ok(!/PATCH_INSTALL|updateIds|\{/.test(a.title + a.detail), "kein Rohcode");
+  a = t.auditActivity({ entity_type: "rmm_commands", entity_name: "PC-1", action: "command-created", detail: 'RUN_POWERSHELL {"command":"Get-Date"} + geheim: token [job]', actor: "x" });
+  assert.match(a.detail, /mit geheimen Parametern/);
+  assert.ok(!/token/.test(a.detail));
+  a = t.auditActivity({ entity_type: "rmm_alerts", entity_name: "PC-1", action: "alert-noted", detail: "Kunde informiert", actor: "J. Weber" });
+  assert.equal(a.title, "Alarm „PC-1“ Notiz ergänzt");
+  a = t.auditActivity({ entity_type: "rmm_remote_sessions", entity_name: "PC-1", action: "remote-session", detail: "abgelehnt: gesperrt", result: "denied", actor: "a" });
+  assert.deepEqual([a.level, a.title], ["warn", "Fernsteuerung „PC-1“ Sitzung — abgelehnt"]);
+  assert.equal(t.auditActionLabel("rejected-quarantine"), "abgelehnt");
+  assert.equal(t.auditActionLabel("nie-gehoert"), "geändert");
+  const r = t.rebootRequestActivity({ reason: "Windows-Updates", requested_by: "Patchverwaltung" });
+  assert.deepEqual([r.kind, r.level, r.title, r.actor], ["commands", "ok", "Neustart nach Rückfrage durchgeführt", "Patchverwaltung"]);
+  assert.match(r.detail, /Windows-Updates/);
+  // Am Gerät nur Zugriffsspuren der Anwendung ausgenommen; die Bedingung für „steht schon als eigene Zeile“ nennt feste Wörter.
+  assert.deepEqual(t.AUDIT_DEVICE_EXCLUDED_ENTITIES, ["request"]);
+  assert.ok(/alert-opened.*alert-acknowledged.*alert-resolved/.test(t.AUDIT_DEVICE_COVERED_SQL));
+});
