@@ -19,6 +19,7 @@ const { CustomersUnavailableError } = require("./lib/customers-sync");
 // Tiefen-Audit A1, Befund 18: die Garantie-Wache castete „2026-02-30" und lieferte einen 500er.
 const { safeDateSql } = require("./lib/field-validate");
 const trash = require("./trash");
+const demoCustomers = require("./lib/demo-customers");
 // Nur Node-Bordmittel darunter (crypto), kein node_modules — diese Datei muss auch im nackten
 // node:20-alpine ladbar bleiben (siehe Dateikopf).
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
@@ -240,6 +241,76 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
     url: deep(`&device=${encodeURIComponent(`g${r.id}`)}#/geraet`),
   }));
   return { devices: [...rack, ...general] };
+}
+
+// --- Zählbasis für Pauschalen je Gerät/Benutzer (Welle 3, tickets lib/unit-pricing.js) -----------
+//
+// tickets rechnet Monatspauschalen je Geräteklasse und je Benutzer. Geliefert wird nur, was zum
+// Zählen nötig ist — Namen, Rolle/Typ, Betriebssystem; keine IPs, Seriennummern, Hardware-IDs,
+// Zugangsdaten und keine Benutzernamen (Benutzer nur als Zahl):
+//   agents   aktive UND freigegebene RMM-Agenten (status 'active' — Quarantäne/Warten auf Freigabe
+//            ist 'quarantined' —, ohne approval_pending_at, nicht ausgemustert)
+//   devices  dokumentierte Geräte OHNE aktiven Agenten (general_devices ohne gezählten Agenten und
+//            das Rack-Inventar), damit ein Gerät nie doppelt zählt
+//   users    documented = it_users; m365Licensed = aktive Mitglieder mit mindestens einer
+//            kostenpflichtigen Lizenz in einem verbundenen Tenant, null ohne verbundenen Tenant
+//   demo     Demo-Kunde (lib/demo-customers.js) — tickets schreibt dessen Zählung nie fest.
+async function buildBillingCounts(pool, centralId, { isDemo } = {}) {
+  const customerId = await findLocalId(pool, centralId, { activeOnly: true });
+  if (!customerId) return null;
+  const [agentRes, generalRes, rackRes, usersRes, tenantRes, licensedRes] = await Promise.all([
+    pool.query(
+      `SELECT a.id, COALESCE(NULLIF(btrim(gd.name), ''), NULLIF(btrim(a.hostname), ''), 'Agent ' || a.id) AS name,
+              COALESCE(NULLIF(btrim(a.role), ''), a.detected_role, '') AS role, a.device_type, a.os, a.general_device_id
+         FROM rmm_agents a LEFT JOIN general_devices gd ON gd.id = a.general_device_id
+        WHERE a.customer_id = $1 AND a.status = 'active' AND a.approval_pending_at IS NULL AND a.retired_at IS NULL
+        ORDER BY name`,
+      [customerId]
+    ),
+    pool.query(
+      `SELECT gd.id, gd.name, NULLIF(btrim(gd.geraetetyp), '') AS kind FROM general_devices gd
+        WHERE gd.customer_id = $1 ORDER BY gd.name`,
+      [customerId]
+    ),
+    pool.query(
+      `SELECT d.id, d.name, COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind
+         FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.name`,
+      [customerId]
+    ),
+    pool.query(`SELECT COUNT(*)::int AS n FROM it_users WHERE customer_id = $1`, [customerId]),
+    pool.query(`SELECT COUNT(*)::int AS n FROM m365_tenants WHERE customer_id = $1 AND connected`, [customerId]),
+    pool.query(
+      `SELECT COUNT(DISTINCT u.id)::int AS n
+         FROM m365_users u
+         JOIN m365_tenants t ON t.id = u.tenant_row_id AND t.connected
+         JOIN m365_user_licenses ul ON ul.user_row_id = u.id
+         JOIN m365_subscriptions s ON s.id = ul.subscription_row_id AND NOT s.free AND s.removed_in_tenant_at IS NULL
+        WHERE u.customer_id = $1 AND u.account_enabled AND u.user_type = 'Member' AND u.removed_in_tenant_at IS NULL`,
+      [customerId]
+    ),
+  ]);
+  const withAgent = new Set(agentRes.rows.map((a) => a.general_device_id).filter((id) => id != null));
+  const agents = agentRes.rows.map((a) => ({ name: a.name, role: a.role || "", deviceType: a.device_type || "", os: a.os || "" }));
+  const devices = [
+    ...generalRes.rows.filter((d) => !withAgent.has(d.id)).map((d) => ({ name: d.name || `Gerät ${d.id}`, kind: d.kind || "" })),
+    ...rackRes.rows.map((d) => ({ name: d.name || `Rack-Gerät ${d.id}`, kind: d.kind || "" })),
+  ];
+  const n = (res) => (res.rows[0] && Number.isInteger(res.rows[0].n) ? res.rows[0].n : 0);
+  let demo = false;
+  if (typeof isDemo === "function") {
+    try {
+      demo = !!(await isDemo(customerId));
+    } catch {
+      // Unklar ist wie Demo: tickets schreibt dann nicht fest (fail-closed).
+      demo = true;
+    }
+  }
+  return {
+    demo,
+    agents,
+    devices,
+    users: { documented: n(usersRes), m365Licensed: n(tenantRes) > 0 ? n(licensedRes) : null },
+  };
 }
 
 // --- Notfallplan-Übernahme (Paket K, 2026-09-24, emergency „Aus doku übernehmen") --------------
@@ -1144,10 +1215,11 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
 // `/api/internal/customers` eingehängt zu sein (server.js) — `req.path` ist dann bereits relativ
 // dazu, genau wie es ein echter Router liefern würde. Alles, was hier nicht passt (falsche Methode,
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
-// die drei bekannten Pfade (summary, devices, users) werden von dieser Funktion überhaupt beantwortet.
+// die bekannten Pfade (summary, devices, users, emergency-facts, billing-counts) werden von dieser
+// Funktion überhaupt beantwortet.
 function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts }) {
   return function internalCustomersMiddleware(req, res, next) {
-    const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts)$/.exec(req.path);
+    const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts|billing-counts)$/.exec(req.path);
     if (!m) return next();
     if (!secretMatches(req, secret)) return res.status(404).end();
     // Kaputte %-Folge (URIError) ist eine unbekannte ID, kein 500 (Audit 2026-09-23).
@@ -1165,7 +1237,9 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
           ? buildUsers(pool, centralId)
           : m[2] === "emergency-facts"
             ? buildEmergencyFacts(pool, centralId, { domain, fetchCentralContacts })
-            : buildDevices(pool, centralId, { domain });
+            : m[2] === "billing-counts"
+              ? buildBillingCounts(pool, centralId, { isDemo: async (id) => (await demoCustomers.among(pool, [id])).has(id) })
+              : buildDevices(pool, centralId, { domain });
     // .then/.catch statt async/await: Express 4 fängt eine abgelehnte Promise aus einer async-
     // Handlerfunktion nicht ab (dieselbe Falle, gegen die server.js seine app.get/post-Hülle
     // schreibt) — hier gibt es diese Hülle nicht, also wird die Ablehnung ausdrücklich an next()
@@ -1234,6 +1308,7 @@ module.exports = {
   findLocalId,
   buildSummary,
   buildDevices,
+  buildBillingCounts,
   buildEmergencyFacts,
   buildUsers,
   USER_FIELDS,

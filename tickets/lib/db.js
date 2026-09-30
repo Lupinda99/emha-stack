@@ -1122,6 +1122,49 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-30 (Welle 3): Pauschalen je Gerät/Benutzer (lib/unit-pricing.js). Nummer 40 (39 und 41
+  // gehören Disposition und Workflows). Rein additiv. contracts.unit_pricing: JSON-Konfiguration
+  // oder NULL. device_counts: je Vertrag und Monat höchstens EINE offene Zählung (Teilindex); mit
+  // billing_run_id ist sie an einen festgeschriebenen Lauf gebunden und per Trigger unveränderlich
+  // (kein UPDATE, kein DELETE). Bewusst ohne Fremdschlüssel: die Zählliste eines Laufs bleibt, auch
+  // wenn Vertrag oder Kunde später gehen (GoBD, wie billing_runs: customer_ref statt customer_id,
+  // also nicht in VIS.CUSTOMER_REFS — Purge und Zusammenführung behandelt server.js).
+  {
+    version: 40,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE contracts ADD COLUMN unit_pricing TEXT;
+        CREATE TABLE IF NOT EXISTS device_counts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_ref INTEGER NOT NULL,
+          contract_id INTEGER NOT NULL,
+          period_start TEXT NOT NULL,
+          period_end TEXT NOT NULL,
+          count_day TEXT NOT NULL,
+          provisional INTEGER NOT NULL DEFAULT 0,
+          demo INTEGER NOT NULL DEFAULT 0,
+          source TEXT NOT NULL,
+          classes_json TEXT NOT NULL,
+          users_json TEXT NOT NULL DEFAULT '{}',
+          list_json TEXT NOT NULL DEFAULT '[]',
+          content_sha256 TEXT NOT NULL,
+          taken_at INTEGER NOT NULL,
+          taken_by TEXT,
+          billing_run_id INTEGER,
+          copied_from INTEGER
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_device_counts_open ON device_counts(contract_id, period_start) WHERE billing_run_id IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_device_counts_run ON device_counts(billing_run_id);
+        CREATE INDEX IF NOT EXISTS idx_device_counts_customer ON device_counts(customer_ref, period_start);
+        CREATE TRIGGER IF NOT EXISTS device_counts_locked_update BEFORE UPDATE ON device_counts
+          WHEN OLD.billing_run_id IS NOT NULL
+          BEGIN SELECT RAISE(ABORT, 'Gerätezählung ist festgeschrieben und unveränderlich'); END;
+        CREATE TRIGGER IF NOT EXISTS device_counts_locked_delete BEFORE DELETE ON device_counts
+          WHEN OLD.billing_run_id IS NOT NULL
+          BEGIN SELECT RAISE(ABORT, 'Gerätezählung ist festgeschrieben und unveränderlich'); END;
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

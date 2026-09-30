@@ -69,6 +69,43 @@ async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fet
   }
 }
 
+// Zählbasis für die Pauschalen je Gerät/Benutzer (lib/unit-pricing.js, Welle 3): doku liefert
+// unter /billing-counts die aktiven, freigegebenen RMM-Agenten (Name, Rolle, Gerätetyp, OS), die
+// dokumentierten Geräte OHNE aktiven Agenten (Name, Typ), die Benutzerzahlen (dokumentiert,
+// M365 lizenziert) und ob der Kunde dort ein Demo-Kunde ist. Nie ein Fehler nach außen — wie oben.
+async function fetchBillingCounts(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (!secret) return { available: false, reason: "kein-secret" };
+  if (!centralId) return { available: false, reason: "keine-central-id" };
+  const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
+  const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(centralId)}/billing-counts`, {
+      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (res.status === 404) return { available: false, reason: "nicht-gefunden" };
+    if (!res.ok) return { available: false, reason: `http-${res.status}` };
+    const data = await res.json().catch(() => null);
+    if (!data || typeof data !== "object" || !Array.isArray(data.agents)) return { available: false, reason: "antwort-ungueltig" };
+    const str = (v, n) => (v == null ? "" : String(v).slice(0, n));
+    const nat = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+    const users = data.users && typeof data.users === "object" ? data.users : {};
+    return {
+      available: true,
+      demo: data.demo === true,
+      agents: data.agents.slice(0, 5000).map((a) => ({ name: str(a && a.name, 200), role: str(a && a.role, 60), deviceType: str(a && a.deviceType, 60), os: str(a && a.os, 120) })),
+      devices: (Array.isArray(data.devices) ? data.devices : []).slice(0, 5000).map((d) => ({ name: str(d && d.name, 200), kind: str(d && d.kind, 120) })),
+      users: { documented: nat(users.documented), m365Licensed: nat(users.m365Licensed) },
+    };
+  } catch (err) {
+    return { available: false, reason: err && err.name === "AbortError" ? "zeitueberschreitung" : "nicht-erreichbar" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Nur `g<id>`/`r<id>` — alles andere ist entweder Unfug oder eine nackte Zahl aus einem alten
 // Eintrag (siehe unten).
 const KEY_RE = /^[gr][1-9][0-9]*$/;
@@ -100,4 +137,4 @@ function sanitizeRef(raw) {
   return { value: { app: "doku", customerCentralId: centralId, deviceId, name, key, source } };
 }
 
-module.exports = { fetchDevices, sanitizeRef, cleanDevice, normalizeKey, DEFAULT_BASE_URL, MAX_DEVICES };
+module.exports = { fetchDevices, fetchBillingCounts, sanitizeRef, cleanDevice, normalizeKey, DEFAULT_BASE_URL, MAX_DEVICES };

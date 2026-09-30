@@ -96,6 +96,14 @@ funktioniert wie vor der Anbindung — ohne den Dienst laufen alle bestehenden T
   gegen `CUSTOMERS_INTERNAL_SECRET`, nie gegen doku's eigenes `INTERNAL_SECRET` (eigene, früh
   eingehängte Middleware in `doku/server.js`, Logik in `doku/central-customers.js`). Jede Kachel
   trägt ein `kind` (`count`/`alarm`/`license`/`device`), jede URL die zentrale Kunden-ID.
+- **Zählbasis für Pauschalen je Gerät/Benutzer** (Welle 3, 2026-09-30, für tickets'
+  `lib/unit-pricing.js`): `GET /api/internal/customers/:centralId/billing-counts` (gleiches Secret,
+  `central-customers.js` `buildBillingCounts`) liefert aktive, freigegebene, nicht ausgemusterte
+  RMM-Agenten (Name, Rolle, Gerätetyp, OS), dokumentierte Geräte ohne aktiven Agenten (Name, Typ;
+  `general_devices` und Rack-Inventar), `users.documented` (`it_users`) und `users.m365Licensed`
+  (aktive Mitglieder mit kostenpflichtiger Lizenz in verbundenen Tenants, `null` ohne Tenant) sowie
+  `demo` (`lib/demo-customers.js`; Fehler der Prüfung gilt als Demo). Keine IPs, Seriennummern,
+  Hardware-IDs, Zugangsdaten oder Benutzernamen.
 
 ## Ops-Console: Fan-out-Endpunkte und Deep-Links (seit 22.09.2026)
 

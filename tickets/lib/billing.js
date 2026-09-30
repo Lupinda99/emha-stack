@@ -28,10 +28,13 @@ const crypto = require("crypto");
 const AT = require("./activity-types");
 const PRICING = require("./pricing");
 const CT = require("./contracts");
+const UP = require("./unit-pricing");
 
 const LOCKED_STATES = ["festgeschrieben", "uebertragen"];
 const DONE_TICKET = ["geloest", "geschlossen"];
-const KIND_ORDER = { pauschale: 0, zeit: 1, mehrstunden: 2, material: 3 };
+// geraete/benutzer (Pauschalen je Gerät/Benutzer, lib/unit-pricing.js) direkt nach der Pauschale;
+// die Zahlen der bisherigen Arten bleiben, damit sich die Reihenfolge alter Entwürfe nicht ändert.
+const KIND_ORDER = { pauschale: 0, geraete: 0.1, benutzer: 0.2, zeit: 1, mehrstunden: 2, material: 3 };
 const MIN_REASON = 5;
 
 function label(number) {
@@ -78,7 +81,8 @@ function overlaps(a, b) {
 }
 
 // Hat der Vertrag festgeschriebene Pauschalen oder Mehrstunden? Dann sind Periode und
-// Periodenbeginn gesperrt (PUT /api/contracts/:id).
+// Periodenbeginn gesperrt (PUT /api/contracts/:id). Geräte-/Benutzerpauschalen laufen nach
+// Kalendermonaten und hängen nicht an der Periode.
 function contractHasBilledPeriods(db, contractId) {
   return !!db.prepare(
     `SELECT 1 FROM billing_run_items i JOIN billing_runs r ON r.id = i.run_id
@@ -247,6 +251,9 @@ function computeDraft(db, { customerId, from, to, billing = null, billingUnknown
       if (o.late) warn("nachberechnung", `Vertrag „${c.name}“: Nachberechnung Mehrstunden für ${periodText(o.window)} (Nachzügler)`, { once: `late:${c.id}:${o.window.start}` });
       if (amount == null) warn("preis_offen", `Kein Mehrstunden- oder Stundensatz am Vertrag „${c.name}“`, { blocking: true, once: `over:${c.id}` });
     }
+    // Pauschalen je Gerät/Benutzer aus der gespeicherten Zählung (Welle 3). Doppelt ausgeschlossen
+    // über Vertrag + Klasse + Monat schon festgeschriebener Läufe (lib/unit-pricing.js billedUnits).
+    items.push(...UP.draftItems(db, c, from, to, { money: m, warn }));
   }
 
   const timers = db.prepare("SELECT t.number FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id WHERE t.customer_id = ?").all(customerId);
@@ -378,6 +385,8 @@ function finalize(db, runId, { sha256: clientSha = null, actor, now, template = 
         perTicket.set(it.ticketId, t);
       }
     }
+    // Zählungen der Geräte-/Benutzerpauschalen an den Lauf binden — ab hier unveränderlich.
+    if (!UP.lockCounts(db, run.id, draft.items)) throw new BillingError(409, "Eine Gerätezählung wurde inzwischen geändert oder schon abgerechnet — bitte den Entwurf aktualisieren.", { code: "geaendert" });
     const runNo = nextRunNo(db, run.period_to);
     const billing = pickBilling(customerBilling);
     const customer = billing ? { ...draft.customer, billing } : draft.customer;

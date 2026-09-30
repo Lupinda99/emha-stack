@@ -61,11 +61,12 @@ const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
 const PRICING = require("./lib/pricing");
 const BILLING = require("./lib/billing");
+const UP = require("./lib/unit-pricing");
 const CONTACT_SCRUB = require("./lib/contact-scrub");
 const { registerBillingRoutes } = require("./lib/billing-routes");
 const { createTemplateClient } = require("./lib/billing-templates");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
-const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null };
+const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null, unitPricing: null };
 const MR = require("./lib/monthly-report");
 const monthlyReportPdf = require("./lib/monthly-report-pdf");
 const { buildZip } = require("./lib/simple-zip");
@@ -328,6 +329,14 @@ function createApp(options = {}) {
     },
   });
 
+  // Zählbasis der Pauschalen je Gerät/Benutzer aus doku (lib/doku-devices.js fetchBillingCounts).
+  // Tests ersetzen sie über options.fetchUnitCounts.
+  const fetchUnitCounts = options.fetchUnitCounts || (async (customerId) => {
+    const customer = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(customerId);
+    if (!customer || !customer.central_id) return { available: false, reason: "keine-central-id" };
+    return dokuDevices.fetchBillingCounts(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: CUSTOMERS_INTERNAL_SECRET, timeoutMs: 5000 });
+  });
+
   app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
     logConsoleCaller(req, "summary");
@@ -336,8 +345,42 @@ function createApp(options = {}) {
     const visible = await consoleVisibility(req);
     let items = CONSOLE.summaryItems(db, { customer: row, baseUrl: PUBLIC_BASE_URL });
     if (visible) items = items.filter((it) => { const m = /#\/tickets\/(\d+)/.exec(String(it.url || "")); return !m || visible(m[1]); });
+    // Kundenakte (Welle 3): aktuelle Gerätezählung und voraussichtlicher Monatsbetrag je Vertrag mit
+    // Pauschalen je Gerät/Benutzer — direkt hinter den Verträgen (Acht-Elemente-Kappung). Den Betrag
+    // nur mit „Preise sehen" des Aufrufers.
+    const unitItems = await unitSummaryItems(req, row);
+    if (unitItems.length) {
+      let at = items.map((it) => it.kind).lastIndexOf("contract");
+      at = at < 0 ? items.length : at + 1;
+      items.splice(at, 0, ...unitItems);
+    }
     res.json({ items });
   });
+
+  async function unitSummaryItems(req, customer) {
+    const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 AND unit_pricing IS NOT NULL ORDER BY id").all(customer.id);
+    if (!contracts.length) return [];
+    const actor = headerUtf8(req, "X-Console-Actor");
+    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    let withPrices = false;
+    if (actor) {
+      try {
+        withPrices = groups.includes("admins") || (await PERMISSIONS.PERMS.permissionsFor(actor)).permissions.has("preise.sehen");
+      } catch {
+        withPrices = false;
+      }
+    }
+    const today = todayIso();
+    const url = `${PUBLIC_BASE_URL}/#/contracts`;
+    return contracts.map((c) => {
+      const ov = UP.currentOverview(db, c, today);
+      if (!ov) return null;
+      return {
+        kind: "contract", label: `${c.name}: Pauschalen je Gerät/Benutzer`, value: UP.summaryText(ov, { withPrices }), url,
+        meta: { unitCounts: Object.fromEntries(ov.lines.map((l) => [l.cls, l.counted])), countDay: ov.count ? ov.count.countDay : null, provisional: ov.count ? ov.count.provisional : null },
+      };
+    }).filter(Boolean);
+  }
 
   // --- DSGVO-Auskunft (customers, Tiefe-Runde 2026-09-26) ----------------------------------------
   // Welche Tickets hängen an diesem zentralen Kontakt (Ansprechpartner, Portal-Antworten) oder an
@@ -752,11 +795,15 @@ function createApp(options = {}) {
         db.transaction(() => {
           adapter.remapRefs(fromLocalId, toLocalId);
           BILLING.remapCustomer(db, fromLocalId, toLocalId);
+          // Offene Gerätezählungen ziehen mit (die Verträge tun es über CUSTOMER_REFS); festgeschriebene
+          // bleiben unverändert beim Lauf (Trigger).
+          db.prepare("UPDATE device_counts SET customer_ref = ? WHERE customer_ref = ? AND billing_run_id IS NULL").run(toLocalId, fromLocalId);
         })();
       },
       purge(localId) {
         // Abrechnungsläufe: nur Entwürfe gehen mit, festgeschriebene bleiben als Snapshot (GoBD).
         BILLING.purgeDraftsOf(db, localId);
+        db.prepare("DELETE FROM device_counts WHERE customer_ref = ? AND billing_run_id IS NULL").run(localId);
         const paths = db
           .prepare("SELECT a.path FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE t.customer_id = ?")
           .all(localId)
@@ -953,6 +1000,10 @@ function createApp(options = {}) {
       notes: row.notes,
       defaultActivityType: row.default_activity_type || null,
       usage,
+      // Pauschalen je Gerät/Benutzer (lib/unit-pricing.js): Konfiguration (ohne „Preise sehen"
+      // ausgeblendet, PRICE_KEYS) und die aktuelle Zählung mit voraussichtlichem Monatsbetrag.
+      unitPricing: UP.configOf(row),
+      unitOverview: UP.currentOverview(db, row, today),
       createdAt: row.created_at,
     };
   }
@@ -2283,6 +2334,26 @@ function createApp(options = {}) {
 
   // Ein Durchlauf des Minutenjobs. Exportiert (app.runMinuteJob), damit die Tests ihn mit
   // gestellter Zeit aufrufen können, ohne auf einen Timer zu warten.
+  // Tageslauf der Gerätezählungen (Welle 3): einmal je Tag für jeden aktiven, echten Kunden mit
+  // Pauschalen je Gerät/Benutzer — vorläufige Zählung des laufenden Monats auffrischen, am/nach dem
+  // Stichtag die feste Zählung nehmen (auch für den Vormonat, falls sie dort noch fehlt).
+  // Demo-Kunden nie (deren Zählung entsteht nur auf Zuruf in der Vorschau).
+  let unitJobDay = null;
+  app.runUnitCountJob = async (now = Date.now()) => {
+    const today = todayIso(now);
+    if (unitJobDay === today) return { skipped: true };
+    unitJobDay = today;
+    const from = UP.previousMonthStart(today);
+    const ids = db.prepare(`SELECT DISTINCT c.customer_id AS id FROM contracts c WHERE c.active = 1 AND c.unit_pricing IS NOT NULL AND ${VIS.activeCustomerSql("c.customer_id")}`).all().map((r) => r.id);
+    let taken = 0;
+    for (const id of ids) {
+      if (BILLING.isDemoCustomer(db, id)) continue;
+      const r = await UP.ensureCounts(db, { customerId: id, from, to: today, fetchCounts: fetchUnitCounts, now, actor: "tageslauf" });
+      taken += r.taken;
+    }
+    return { customers: ids.length, taken };
+  };
+
   app.runMinuteJob = async (now = Date.now()) => {
     const out = { recurring: [], automations: [], slaAtRisk: [], slaBreached: [], monthlyReportSend: null };
     try {
@@ -3064,15 +3135,17 @@ function createApp(options = {}) {
     const c = v.value;
     const typeErr = checkContractActivityType(c.defaultActivityType, null);
     if (typeErr) return res.status(400).json({ error: typeErr });
+    const unit = UP.validate(req.body.unitPricing);
+    if (unit.error) return res.status(400).json({ error: unit.error });
     const info = db
       .prepare(
         `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
-           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover, sla_pause_waiting, sla_calendar, sla_24x7_priorities)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover, sla_pause_waiting, sla_calendar, sla_24x7_priorities, unit_pricing)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now(),
         c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting,
-        c.slaCalendar, c.sla24x7Priorities ? JSON.stringify(c.sla24x7Priorities) : null);
+        c.slaCalendar, c.sla24x7Priorities ? JSON.stringify(c.sla24x7Priorities) : null, unit.value ? JSON.stringify(unit.value) : null);
     res.status(201).json({ id: info.lastInsertRowid });
   });
 
@@ -3085,8 +3158,10 @@ function createApp(options = {}) {
     // Ohne „Preise sehen" bleiben alle Beträge, wie sie sind (die Oberfläche kennt sie nicht).
     if (!authUser(req).can("preise.sehen")) {
       const m = PRICING.money(row);
-      Object.assign(body, { hourlyRate: undefined, hourlyRateCents: m.hourlyRateCents, periodFeeCents: m.periodFeeCents, overageRateCents: m.overageRateCents });
+      Object.assign(body, { hourlyRate: undefined, hourlyRateCents: m.hourlyRateCents, periodFeeCents: m.periodFeeCents, overageRateCents: m.overageRateCents, unitPricing: undefined });
     }
+    // Pauschalen je Gerät/Benutzer: ohne Angabe (ältere Oberfläche, ohne „Preise sehen") bleibt die gespeicherte.
+    if (body.unitPricing === undefined) body.unitPricing = UP.configOf(row);
     // Ein Client, der die neuen Felder noch nicht kennt, soll sie nicht versehentlich leeren.
     if (body.periodFeeCents === undefined) body.periodFeeCents = row.period_fee_cents;
     if (body.overageRateCents === undefined) body.overageRateCents = row.overage_rate_cents;
@@ -3102,6 +3177,8 @@ function createApp(options = {}) {
     const c = v.value;
     const typeErr = checkContractActivityType(c.defaultActivityType, row.default_activity_type);
     if (typeErr) return res.status(400).json({ error: typeErr });
+    const unit = UP.validate(body.unitPricing);
+    if (unit.error) return res.status(400).json({ error: unit.error });
     // Periode und Periodenbeginn bestimmen, welche Pauschale/Mehrstunden zu welcher Periode gehören.
     // Sind dafür schon Positionen festgeschrieben, würde eine Änderung die Fenster verschieben und
     // eine zweite Pauschale erzeugen (Review 2026-09-26) — dann gesperrt.
@@ -3110,10 +3187,10 @@ function createApp(options = {}) {
     }
     db.prepare(
       `UPDATE contracts SET name = ?, kind = ?, hours_included = ?, period = ?, period_start = ?, renews_at = ?, hourly_rate = ?, sla_response_hours = ?, sla_resolve_hours = ?, active = ?, notes = ?, default_activity_type = ?,
-         hourly_rate_cents = ?, period_fee_cents = ?, overage_rate_cents = ?, tax_rate_bp = ?, billing_article = ?, quota_carryover = ?, sla_pause_waiting = ?, sla_calendar = ?, sla_24x7_priorities = ? WHERE id = ?`
+         hourly_rate_cents = ?, period_fee_cents = ?, overage_rate_cents = ?, tax_rate_bp = ?, billing_article = ?, quota_carryover = ?, sla_pause_waiting = ?, sla_calendar = ?, sla_24x7_priorities = ?, unit_pricing = ? WHERE id = ?`
     ).run(c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType,
       c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting,
-      c.slaCalendar, c.sla24x7Priorities ? JSON.stringify(c.sla24x7Priorities) : null, row.id);
+      c.slaCalendar, c.sla24x7Priorities ? JSON.stringify(c.sla24x7Priorities) : null, unit.value ? JSON.stringify(unit.value) : null, row.id);
     res.json({ ok: true });
   });
 
@@ -3126,7 +3203,39 @@ function createApp(options = {}) {
       return res.status(409).json({ error: "Dieser Vertrag hat abgerechnete Positionen und lässt sich nicht löschen — bitte stattdessen auf „inaktiv“ setzen (archivieren)." });
     }
     db.prepare("DELETE FROM contracts WHERE id = ?").run(row.id);
+    // Offene (noch nicht festgeschriebene) Zählungen gehen mit; festgeschriebene gibt es ohne
+    // abgerechnete Positionen nicht, und sie wären per Trigger ohnehin gesperrt.
+    db.prepare("DELETE FROM device_counts WHERE contract_id = ? AND billing_run_id IS NULL").run(row.id);
     res.json({ ok: true });
+  });
+
+  // Pauschalen je Gerät/Benutzer: aktuelle Zählung des Vertrags mit Zählliste und voraussichtlichem
+  // Monatsbetrag (Beträge ohne „Preise sehen" ausgeblendet). POST zählt den laufenden Monat neu —
+  // nur solange die Zählung nicht festgeschrieben ist (lib/unit-pricing.js).
+  app.get("/api/contracts/:id/unit-count", (req, res) => {
+    const row = q.contract.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const overview = UP.currentOverview(db, row, todayIso());
+    if (!overview) return res.status(404).json({ error: "Dieser Vertrag hat keine Pauschalen je Gerät/Benutzer" });
+    const list = overview.count ? UP.countRow(db.prepare("SELECT * FROM device_counts WHERE id = ?").get(overview.count.id), { withList: true }).list : [];
+    res.json({ contractId: row.id, contractName: row.name, ...overview, list });
+  });
+
+  app.post("/api/contracts/:id/unit-count", async (req, res) => {
+    const row = q.contract.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!UP.configOf(row)) return res.status(404).json({ error: "Dieser Vertrag hat keine Pauschalen je Gerät/Benutzer" });
+    const today = todayIso();
+    const r = await UP.ensureCounts(db, {
+      customerId: row.customer_id, from: UP.monthStartOf(today), to: today, fetchCounts: fetchUnitCounts,
+      isDemo: BILLING.isDemoCustomer(db, row.customer_id), actor: authUser(req).username, force: true, onlyContractId: row.id,
+    });
+    if (!r.taken && r.failed) return res.status(503).json({ error: `Zählung aus doku nicht möglich (${r.failed}). Ist der Kunde in doku angelegt und doku erreichbar?` });
+    const overview = UP.currentOverview(db, q.contract.get(row.id), today);
+    const list = overview.count ? UP.countRow(db.prepare("SELECT * FROM device_counts WHERE id = ?").get(overview.count.id), { withList: true }).list : [];
+    res.json({ contractId: row.id, contractName: row.name, ...overview, list });
   });
 
   // --- Tickets --------------------------------------------------------------------------------------
@@ -4847,6 +4956,8 @@ function createApp(options = {}) {
   app.billingTemplates = billingTemplates;
   registerBillingRoutes(app, {
     db, authUser, sendAsAttachment, brandName: BRAND_NAME, branding, drawLogos, templates: billingTemplates,
+    // Pauschalen je Gerät/Benutzer: Zählungen vor Vorschau/Entwurf sicherstellen (lib/unit-pricing.js).
+    ensureUnitCounts: (customerId, from, to, actor) => UP.ensureCounts(db, { customerId, from, to, fetchCounts: fetchUnitCounts, isDemo: BILLING.isDemoCustomer(db, customerId), actor }),
     // Abrechnungsstamm aus customers (GET /api/internal/customers/:id/billing). Ohne Anbindung
     // (kein Secret) null; bei Ausfall oder unerwarteter Antwort wirft es — die Route antwortet
     // dann 503 statt ohne Stamm festzuschreiben. 410 (endgültig gelöscht) trägt die Debitorennummer.
@@ -5791,6 +5902,10 @@ function start() {
   setInterval(() => {
     app.runMinuteJob().catch((err) => console.error("tickets: Minutenjob fehlgeschlagen:", err.message));
   }, 60000).unref();
+  // Gerätezählungen: stündlich prüfen, tatsächlich gezählt wird höchstens einmal am Tag.
+  setInterval(() => {
+    app.runUnitCountJob().catch((err) => console.error("tickets: Gerätezählung fehlgeschlagen:", err.message));
+  }, 3600000).unref();
   return app.listen(PORT, () => console.log(`tickets listening on ${PORT}`));
 }
 
