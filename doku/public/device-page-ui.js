@@ -363,7 +363,8 @@ function dpDraw(ctx, tabKey, subKey) {
   const name = dpName(ctx);
   const tab = r.tabs.find((t) => t.key === r.tab);
   const sub = tab.subs.find((s) => s.key === r.sub);
-  setHeaderPath([ctx.customer.name, `#/kunden/${ctx.customerId}`], ["Geräte", `#/kunden/${ctx.customerId}/geraete`], name);
+  // Kopfleiste kurz halten (der volle Pfad steht im Seitenkopf) — auf dem Handy bricht sie sonst mehrfach um.
+  setHeaderPath([ctx.customer.name, `#/kunden/${ctx.customerId}/geraete`], name);
   setShellCustomer(ctx.customer);
   view.innerHTML = `
     ${dpHeadHtml(ctx, tab, sub)}
@@ -1053,9 +1054,17 @@ function dpAlarmsCardHtml(ctx) {
   const alerts = ctx.data.alerts || [];
   const d = ctx.device;
   const rows = alerts.map((a) => alertRowHtml({ ...a, customer_id: d.customer_id, general_device_id: d.id, device_name: d.name }, { showCustomer: false, showDevice: false })).join("");
-  return `<section class="card dp-alarms">
-    <div class="card-head"><h2>Offene Alarme</h2><span class="card-meta"><a href="${dpHref(ctx, "alarme")}">alle</a></span></div>
-    ${alerts.length ? `<ul class="alert-list">${rows}</ul>` : `<p class="m-0 text-sm"><span class="status-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span></p>`}
+  // Mit Alarmen teilt sich die Karte die Spalte mit den Aktivitäten (beide .is-fill, scrollen innen);
+  // ohne bleibt sie eine Zeile hoch.
+  if (!alerts.length) {
+    return `<section class="card dp-alarms">
+      <div class="card-head"><h2>Offene Alarme</h2><span class="card-meta"><a href="${dpHref(ctx, "alarme")}">alle</a></span></div>
+      <p class="m-0 text-sm"><span class="status-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span></p>
+    </section>`;
+  }
+  return `<section class="card is-fill dp-alarms">
+    <div class="card-head"><h2>Offene Alarme</h2><span class="card-meta">${alerts.length} · <a href="${dpHref(ctx, "alarme")}">alle</a></span></div>
+    <div class="card-scroll"><ul class="alert-list">${rows}</ul></div>
   </section>`;
 }
 

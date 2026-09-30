@@ -202,9 +202,9 @@ function dtCustomerRows() {
       const extras = s.extras ? s.extras.get(fileKey) : null;
       const rack = r.rackDeviceId != null ? (s.racks || []).find((x) => x.id === r.rackDeviceId) : null;
       const health = rack
-        ? { st: "st-none", sign: "–", word: `nur Schrank${rack.rackName ? ` (${rack.rackName})` : ""}` }
+        ? { st: "st-none", sign: "–", word: "nur Schrank" }
         : P.healthOf({ hasAgent: Boolean(a), pending: Boolean(a && a.approval_pending_at), fleet, contact: a ? dtContactOf(a) : null, worstAlert: d && d.open_alerts ? "warning" : null });
-      const conn = a ? agentContact(a) : d ? deviceStatus(d, null) : { dot: "is-never", label: "Schrankgerät" };
+      const conn = a ? agentContact(a) : d ? deviceStatus(d, null) : { dot: "is-never", label: "" };
       return {
         key: r.key,
         dev: r.deviceId != null ? String(r.deviceId) : r.agentId != null ? `a${r.agentId}` : `r${r.rackDeviceId}`,
@@ -214,7 +214,8 @@ function dtCustomerRows() {
         type: r.type, os: (fleet && fleet.os) || (d && d.os) || (a && a.os) || "",
         location: r.location || "", ip: (d && d.ip_adresse) || (a && a.ip_address) || "",
         health, issues: fleet ? fleet.issues || [] : [],
-        connection: { dot: conn.dot, label: a || (d && (d.last_seen_at || d.last_source)) ? conn.label : rack ? "Schrankgerät" : "kein Kontakt (nur Dokumentation)" },
+        // Nur dokumentiert, nie gemeldet: kein Kontakt („–"), der Zustand sagt schon „ohne Agent".
+        connection: { dot: conn.dot, label: a || (d && d.last_seen_at) ? conn.label : "" },
         seenMs: dtSeenMs(a, d),
         updates: fleet ? fleet.patchesOpen : a && file ? file.patchesOpen : null,
         alerts: d ? d.open_alerts || 0 : 0,
@@ -222,8 +223,11 @@ function dtCustomerRows() {
         warranty: file ? file.warrantyUntil || "" : "",
         maintenance: Boolean(fleet && fleet.inMaintenance),
         pendingReboot: Boolean(a && a.heartbeat_state === "pending_reboot"),
-        origin: r.deviceId != null ? "" : r.rackDeviceId != null ? "nur Schrank" : "nur Agent",
-        monitor: extras ? extras.monitor : undefined, tickets: extras ? extras.tickets : undefined,
+        origin: r.deviceId != null ? "" : rack ? (rack.rackName ? `in ${rack.rackName}` : "") : "nur Agent",
+        rowKind: r.deviceId != null ? "device" : rack ? "rack" : "agent",
+        // undefined = lädt noch („…"); nach dem Sammelaufruf ohne Eintrag (Agent ohne Gerät) → null („–").
+        monitor: s.extras ? (extras ? extras.monitor : null) : undefined,
+        tickets: s.extras ? (extras ? extras.tickets : null) : undefined,
         selectable: r.deviceId != null || r.agentId != null,
       };
     });
@@ -247,10 +251,10 @@ function dtGlobalRows() {
       rackDeviceId: rack ? Number(i.key.slice(1)) : null, customerId: i.customerId, customerName: i.customerName || "",
       name: i.name, kind: P.kindOf(i.kind, i.os), type: typeLabel(i.kind), os: i.os || "", location: i.location || "", ip: i.ip || "",
       health, issues: i.issues || [],
-      connection: on ? { dot: on.kind === "ok" ? "is-ok" : on.kind === "stale" ? "is-stale" : "is-never", label: on.label } : { dot: "is-never", label: rack ? "Schrankgerät" : "kein Agent" },
+      connection: on ? { dot: on.kind === "ok" ? "is-ok" : on.kind === "stale" ? "is-stale" : "is-never", label: on.label } : { dot: "is-never", label: "" },
       seenMs: seen, updates: i.hasAgent ? i.patchesOpen || 0 : null, alerts: i.openAlerts || 0, tags: [],
       warranty: i.warrantyUntil || "", maintenance: Boolean(i.inMaintenance), pendingReboot: Boolean(i.pendingReboot),
-      origin: rack ? "nur Schrank" : "", monitor: e ? e.monitor : undefined, tickets: undefined,
+      origin: "", rowKind: rack ? "rack" : "device", monitor: ext ? (e ? e.monitor : null) : undefined, tickets: null,
       selectable: !rack, source: i.source,
     };
   });
@@ -789,9 +793,17 @@ function dtHeadCell(key, label, num) {
   const dir = s.mode === "global" ? "asc" : s.sort.dir;
   const on = cur === key;
   const aria = on ? ` aria-sort="${dir === "asc" ? "ascending" : "descending"}"` : "";
-  if (!sortable) return `<th scope="col"${num ? ' class="num"' : ""}>${escapeHtml(label)}</th>`;
+  // Zahlenspalten mit zweiwortigem Kopf („Updates offen") dürfen im Kopf umbrechen — die Werte sind schmal.
+  const cls = num ? ' class="num dt-th-wrap"' : "";
+  if (!sortable) return `<th scope="col"${cls}>${escapeHtml(label)}</th>`;
   const hint = key === "zustand" ? "Dringlichkeit" : label;
-  return `<th scope="col"${num ? ' class="num"' : ""}${aria}><button type="button" class="th-sort${on ? " is-active" : ""}" data-dt-sort="${key}" title="Nach ${escapeHtml(hint)} sortieren">${escapeHtml(label)}<span class="th-arrow" aria-hidden="true">${on ? (dir === "asc" ? "↑" : "↓") : ""}</span></button></th>`;
+  return `<th scope="col"${cls}${aria}><button type="button" class="th-sort${on ? " is-active" : ""}" data-dt-sort="${key}" title="Nach ${escapeHtml(hint)} sortieren">${escapeHtml(label)}<span class="th-arrow" aria-hidden="true">${on ? (dir === "asc" ? "↑" : "↓") : ""}</span></button></th>`;
+}
+
+// Lange Werte kürzt die Zelle mit „…" (voller Text im title), damit die dichte Tabelle bei 1280 px
+// möglichst ohne waagerechtes Scrollen auskommt (Playbook 7d).
+function dtClip(value, cls) {
+  return `<span class="dt-clip ${cls}" title="${escapeHtml(value)}">${escapeHtml(value)}</span>`;
 }
 
 function dtCellHtml(r, key) {
@@ -800,29 +812,33 @@ function dtCellHtml(r, key) {
     case "zustand": {
       const extra = [
         r.maintenance ? `<span class="badge badge-info">‖ Wartung</span>` : "",
-        r.pendingReboot && !(r.issues || []).some((i) => /Neustart/.test(i.text)) ? `<span class="badge">Neustart ausstehend</span>` : "",
+        r.pendingReboot && !(r.issues || []).some((i) => /Neustart/.test(i.text)) ? `<span class="badge" title="Neustart ausstehend">Neustart</span>` : "",
       ].filter(Boolean).join("");
-      const more = (r.issues || []).length > 1 ? ` title="${escapeHtml(r.issues.map((i) => i.text).join(" · "))}"` : "";
-      return `<td data-label="Zustand" data-card="status"><span class="cluster dt-state"><span class="dp-health ${r.health.st}"${more}><span aria-hidden="true">${r.health.sign}</span> ${escapeHtml(r.health.word)}</span>${extra}</span></td>`;
+      const all = (r.issues || []).map((i) => i.text).join(" · ");
+      return `<td data-label="Zustand" data-card="status"><span class="cluster dt-state"><span class="dp-health dt-clip dt-clip-state ${r.health.st}" title="${escapeHtml(all || r.health.word)}"><span aria-hidden="true">${r.health.sign}</span> ${escapeHtml(r.health.word)}</span>${extra}</span></td>`;
     }
-    case "verbindung": return `<td data-label="Verbindung" data-card="meta"><span class="dp-contact"><span class="dot ${r.connection.dot}" aria-hidden="true"></span>${escapeHtml(r.connection.label)}</span></td>`;
-    case "kunde": return `<td data-label="Kunde">${r.customerId ? `<a class="row-sublink" href="#/kunden/${r.customerId}">${escapeHtml(r.customerName)}</a>` : escapeHtml(r.customerName || "–")}</td>`;
-    case "typ": return `<td data-label="Typ">${r.type ? escapeHtml(r.type) : dash}</td>`;
-    case "os": return `<td data-label="Betriebssystem" class="dt-os">${r.os ? escapeHtml(r.os) : dash}</td>`;
-    case "standort": return `<td data-label="Standort">${r.location ? escapeHtml(r.location) : dash}</td>`;
-    case "ip": return `<td data-label="IP" class="mono">${r.ip ? escapeHtml(r.ip) : dash}</td>`;
-    case "updates": return `<td data-label="Updates offen" class="num">${r.updates == null ? dash : r.updates ? `<span class="status-warn">${r.updates}</span>` : "0"}</td>`;
-    case "alarme": return `<td data-label="Alarme offen" class="num">${r.alerts ? `<span class="status-warn">${r.alerts}</span>` : "0"}</td>`;
-    case "tags": return `<td data-label="Tags">${(r.tags || []).length ? `<span class="cluster">${r.tags.map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}</span>` : dash}</td>`;
+    case "verbindung": return `<td data-label="Verbindung" data-card="meta">${r.connection.label
+      ? `<span class="dp-contact"><span class="dot ${r.connection.dot}" aria-hidden="true"></span>${dtClip(r.connection.label, "dt-clip-conn")}</span>`
+      : `<span class="muted" title="kein Kontakt">–</span><span class="sr-only">kein Kontakt</span>`}</td>`;
+    // Handy-Karte (Playbook 7d): Kunde, Typ, Betriebssystem, Standort, IP in EINER gedämpften Zeile;
+    // Zahlen nur, wenn es etwas zu sagen gibt (sonst data-card="hide").
+    case "kunde": return `<td data-label="Kunde" data-card="meta">${r.customerId ? `<a class="row-sublink dt-clip dt-clip-customer" href="#/kunden/${r.customerId}" title="${escapeHtml(r.customerName)}">${escapeHtml(r.customerName)}</a>` : escapeHtml(r.customerName || "–")}</td>`;
+    case "typ": return `<td data-label="Typ"${r.type ? ' data-card="meta"' : ' data-card="hide"'}>${r.type ? escapeHtml(r.type) : dash}</td>`;
+    case "os": return `<td data-label="Betriebssystem"${r.os ? ' data-card="meta"' : ' data-card="hide"'}>${r.os ? dtClip(r.os, "dt-clip-os") : dash}</td>`;
+    case "standort": return `<td data-label="Standort"${r.location ? ' data-card="meta"' : ' data-card="hide"'}>${r.location ? dtClip(r.location, "dt-clip-loc") : dash}</td>`;
+    case "ip": return `<td data-label="IP" class="mono"${r.ip ? ' data-card="meta"' : ' data-card="hide"'}>${r.ip ? escapeHtml(r.ip) : dash}</td>`;
+    case "updates": return `<td data-label="Updates offen" class="num"${r.updates ? "" : ' data-card="hide"'}>${r.updates == null ? dash : r.updates ? `<span class="status-warn">${r.updates}</span>` : "0"}</td>`;
+    case "alarme": return `<td data-label="Alarme offen" class="num"${r.alerts ? "" : ' data-card="hide"'}>${r.alerts ? `<span class="status-warn">${r.alerts}</span>` : "0"}</td>`;
+    case "tags": return `<td data-label="Tags"${(r.tags || []).length ? "" : ' data-card="hide"'}>${(r.tags || []).length ? `<span class="cluster">${r.tags.map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}</span>` : dash}</td>`;
     case "ueberwachung": {
-      if (r.monitor === undefined) return `<td data-label="Überwachung"><span class="muted">…</span></td>`;
-      if (!r.monitor) return `<td data-label="Überwachung">${dash}</td>`;
+      if (r.monitor === undefined) return `<td data-label="Überwachung" data-card="hide"><span class="muted">…</span></td>`;
+      if (!r.monitor) return `<td data-label="Überwachung" data-card="hide">${dash}</td>`;
       const st = r.monitor.state;
       return `<td data-label="Überwachung">${r.monitor.url ? `<a class="row-sublink" href="${escapeHtml(r.monitor.url)}">` : ""}${stateBadge(st === "up" ? "ok" : st === "down" ? "bad" : "unknown", st)}${r.monitor.url ? "</a>" : ""}</td>`;
     }
-    case "tickets": return `<td data-label="Tickets offen" class="num">${r.tickets === undefined ? `<span class="muted">…</span>` : r.tickets == null ? dash : String(r.tickets)}</td>`;
+    case "tickets": return `<td data-label="Tickets offen" class="num"${r.tickets ? "" : ' data-card="hide"'}>${r.tickets === undefined ? `<span class="muted">…</span>` : r.tickets == null ? dash : String(r.tickets)}</td>`;
     case "garantie": {
-      if (!r.warranty) return `<td data-label="Garantie bis">${dash}</td>`;
+      if (!r.warranty) return `<td data-label="Garantie bis" data-card="hide">${dash}</td>`;
       const expired = new Date(r.warranty).getTime() < Date.now();
       return `<td data-label="Garantie bis">${escapeHtml(formatDateDe(r.warranty))}${expired ? ` <span class="status-fail"><span aria-hidden="true">✕</span> abgelaufen</span>` : ""}</td>`;
     }
@@ -838,8 +854,8 @@ function dtRowHtml(r) {
   return `<tr class="${r.health.st}" data-row-menu="doku-device-row" data-customer-id="${escapeHtml(r.customerId)}" data-dev="${escapeHtml(r.dev)}"
       data-device-id="${r.deviceId != null ? r.deviceId : ""}" data-agent="${r.agentId != null ? "1" : ""}" data-name="${escapeHtml(r.name)}">
     <td class="st-cell" data-card="hide"></td>
-    <td class="select-cell" data-card="hide">${pick}</td>
-    <th scope="row" data-card="title"><span class="cell-name">${dtIcon(r.origin === "nur Agent" ? "agent" : r.origin === "nur Schrank" ? "rack" : r.kind)}<a class="row-link" href="${href}">${escapeHtml(r.name)}</a></span>${r.origin ? ` <span class="text-xs muted">${escapeHtml(r.origin)}</span>` : ""}</th>
+    <td class="select-cell">${pick}</td>
+    <th scope="row" data-card="title"><span class="cell-name">${dtIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" ? "rack" : r.kind)}<a class="row-link dt-clip dt-clip-name" href="${href}" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</a></span>${r.origin ? `<span class="dt-origin">${escapeHtml(r.origin)}</span>` : ""}</th>
     ${s.columns.map((k) => dtCellHtml(r, k)).join("")}
     <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}</td>
   </tr>`;

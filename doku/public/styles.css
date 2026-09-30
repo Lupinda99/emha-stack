@@ -890,7 +890,8 @@ button.summary-row:hover { background: var(--accent-wash); }
 .dp-disk.st-warn .dp-meter > span,
 .dp-disk.st-crit .dp-meter > span { background: var(--st); }
 .dp-info .card-scroll,
-.dp-activity .card-scroll { padding-inline: var(--space-4); }
+.dp-activity .card-scroll,
+.dp-alarms .card-scroll { padding-inline: var(--space-4); }
 /* Offene Alarme in der schmalen rechten Spalte: Text über die ganze Breite, Knöpfe darunter. */
 .dp-alarms .alert-row { grid-template-columns: minmax(0, 1fr); }
 .dp-alarms .alert-actions { grid-column: 1; grid-row: auto; }
@@ -898,8 +899,17 @@ button.summary-row:hover { background: var(--accent-wash); }
 /* Gerätetabelle: Werkzeugleiste, Fußzeile (Zahl, „Weitere laden", Seiten). */
 .dt-body { gap: var(--space-3); }
 .dt-toolbar { margin: 0; }
-.dt-state { gap: 4px var(--space-2); }
-.data-table td.dt-os { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
+.dt-state { gap: 4px var(--space-2); flex-wrap: nowrap; }
+/* Lange Werte mit „…" kürzen (voller Text im title), damit die Tabelle bei 1280 px möglichst passt. */
+.dt-clip { display: inline-block; max-width: var(--clip, 12rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.dt-clip-name { --clip: 12rem; }
+.dt-clip-state { --clip: 12rem; }
+.dt-clip-conn { --clip: 9rem; }
+.dt-clip-os { --clip: 8rem; }
+.dt-clip-loc { --clip: 7rem; }
+.dt-clip-customer { --clip: 11rem; }
+.data-table thead th.dt-th-wrap { white-space: normal; }
+.dt-origin { display: block; margin-left: 24px; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-normal); line-height: 1.2; }
 .dt-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .dt-foot > .cluster { margin-left: auto; }
 
@@ -1728,7 +1738,6 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .perf-tip { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 .agent-cmd-script { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-
 /* RMM-Reiterleiste (rmm-fleet-ui.js). */
 .rmm-tabs { margin-bottom: var(--space-4); }
 
@@ -1736,3 +1745,9 @@ a.tab-btn { display: inline-flex; align-items: center; }
    auch bei umbrochenem Namen auf dem Text liegt und nicht in der Lücke zwischen zwei Zeilen unter der
    Zeilen-Fläche (Durchklick 2026-09-30, B3). */
 .data-table .row-sublink { display: inline-block; }
+
+/* Gerätetabelle auf dem Handy (Karten, mobile.js): nichts kürzen, die Karte hat Platz nach unten. */
+@media (max-width: 640px) {
+  .dt-clip { max-width: none; white-space: normal; }
+  .dt-origin { margin-left: 0; }
+}
