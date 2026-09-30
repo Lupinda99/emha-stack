@@ -242,7 +242,7 @@ function renderNetworkTool(panel, agent) {
             <div class="text-sm muted">MAC ${escapeHtml(wake.mac || "unbekannt")} · ${wake.relay
               ? `weckt über ${escapeHtml(wake.relay.hostname)}` : escapeHtml(wake.blocked || "kein anderer Agent an diesem Standort online")}</div></div>
         </div>
-        <p class="m-0 hint">Aufwecken: Symbol „Aufwecken“ oben im Kopf der Geräteseite. Ein ausgeschaltetes Gerät kann keinen Auftrag abholen. Ein anderer Agent im selben Netz schickt das Weck-Paket; im BIOS und an der Netzwerkkarte muss Wake-on-LAN an sein.</p>
+        <p class="m-0 hint">Aufwecken: Karte „Aufwecken“ oben auf dieser Seite (auch über das Symbol im Kopf der Geräteseite). Ein ausgeschaltetes Gerät kann keinen Auftrag abholen. Ein anderer Agent im selben Netz schickt das Weck-Paket; im BIOS und an der Netzwerkkarte muss Wake-on-LAN an sein.</p>
       </section>
       <section class="mt-4 card stack">
         <div class="toolbar"><strong>Netzwerksuche von diesem Gerät aus</strong></div>
@@ -466,8 +466,9 @@ async function adoptScannedDevice(agent, d, scan) {
 
 // Mit Agent: dessen MAC; ohne Agent: die dokumentierte MAC. Geweckt wird über einen anderen Agenten
 // am Standort, der gerade online ist.
-// Seit dem Ninja-Umbau (2026-09-30) ein Symbol im Kopf der Geräteseite: der Inhalt des Knopfs bleibt,
-// während des Weckens zeigt aria-busy/title, dass etwas läuft.
+// Seit dem Live-Check nach Welle 1 (B5) ein Knopf in Details › Netzwerkadapter (das Symbol im Kopf
+// führt nur dorthin): der Inhalt des Knopfs bleibt, während des Weckens zeigt aria-busy/title, dass
+// etwas läuft.
 function wireDeviceWake(btn, device, agent) {
   if (!btn) return;
   btn.addEventListener("click", async () => {

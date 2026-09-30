@@ -1419,6 +1419,14 @@ tr.is-disabled td { opacity: .55; }
   .app-header .brand { flex-wrap: wrap; }
   .view-header { flex-wrap: wrap; }
 }
+/* Telefon: seit Schubladenknopf, Glocke und Suche in der Leiste stehen brach der Pfad dort auf vier
+   Zeilen um (Live-Check Welle 1, B15). Den Kunden nennt unter 641 px die eigene Kundenzeile darunter,
+   Pfad und Titel stehen im Seitenkopf — die Leiste zeigt nur noch den letzten Teil, einzeilig mit „…". */
+@media (max-width: 640px) {
+  .app-header .brand { flex-wrap: nowrap; }
+  .app-header .brand > :not(:last-child) { display: none; }
+  .app-header .brand > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 
 /* --- Runde 3, Paket C: IP-Plan, Reifegrad, Zeilenaktionen ------------------------------------ */
 
@@ -1580,8 +1588,12 @@ a.tab-btn { display: inline-flex; align-items: center; }
 
 /* --- Fernwartung am Gerät (rmm-tools-ui.js) ------------------------------------------------- */
 /* Breite Werkzeug-Tabellen dürfen auf schmalen Bildschirmen waagerecht scrollen (Playbook §2);
-   unter 640 px werden sie ohnehin zu Karten (.is-cards). */
-.table-scroll { overflow-x: auto; }
+   unter 640 px werden sie ohnehin zu Karten (.is-cards). position: relative wie .table-wrap in
+   tokens.css: sonst bemessen sich .sr-only-Beschriftungen in den Zellen an einem Vorfahren außerhalb
+   des Scrollbereichs, werden nicht mitgeschnitten und schieben die ganze Seite waagerecht
+   (Live-Check Welle 1, B4: #/rmm/checks +173 px bei 1366). .table-scroll ist eine doku-eigene Kopie
+   von .table-wrap — beim nächsten Aufräumen zusammenlegen. */
+.table-scroll { overflow-x: auto; position: relative; }
 .tool-search { min-width: 14rem; flex: 0 1 22rem; }
 .ev-message {
   white-space: pre-wrap;
@@ -1606,7 +1618,11 @@ a.tab-btn { display: inline-flex; align-items: center; }
   margin: var(--space-2) 0 0;
 }
 .run-output.is-command { border-style: dashed; }
-.run-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+/* Eine Spalte, die nie breiter als der Rahmen wird: ohne minmax(0, 1fr) wuchs die Spur auf die
+   Mindestbreite der längsten Zeile (Befehlstext) — 375 px: +37 px Querscroll (Live-Check B6). */
+.run-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.run-item { min-width: 0; }
+.run-item summary code { overflow-wrap: anywhere; }
 .run-item summary { cursor: pointer; }
 
 /* Live-Terminal (rmm-access-ui.js): fester dunkler Grund in beiden Themes — eine Konsole ist dunkel,
@@ -1638,7 +1654,6 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .def-row dt { color: var(--muted); font-size: var(--fs-sm); }
 .def-row dd { margin: 0; word-break: break-word; }
 .plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
-.table-scroll { overflow-x: auto; }
 
 /* Netzwerkplan (Paket R, Ausbau-Playbook 2026-09-24, network-plan-ui.js): selbst gerendertes SVG,
    Zoom/Pan über das viewBox-Attribut. Alle Farben über Tokens statt fester Werte — hell/dunkel

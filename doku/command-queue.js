@@ -49,7 +49,7 @@ async function refusal(db, agent, type, { source = "manual", powerOverride = fal
   }
   const ctx = { customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id };
   if (def.flag && !(await featureFlags.isEnabled(db, def.flag, ctx))) {
-    return featureFlags.FLAGS[def.flag]?.offText || `Funktion ${def.flag} ist für dieses Gerät nicht freigeschaltet.`;
+    return featureFlags.offSentence(def.flag);
   }
   if (source !== "manual") {
     const halted = commandGuard.creationRefusal(await commandGuard.haltState(db, agent), { source });

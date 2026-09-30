@@ -191,7 +191,11 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
     <a class="btn btn-ghost btn-sm dev-back" href="#/kunden/${customerId}/geraete">Zurück zur Liste</a>
     <div class="dev-head">
       <div>
-        <h1 class="dev-title">${escapeHtml(d.name)}</h1>
+        <div class="page-title-line">
+          <h1 class="dev-title">${escapeHtml(d.name)}</h1>
+          <!-- Stern wie auf der Geräteseite (Live-Check B1): Schlüssel = Routenschlüssel r<id>. -->
+          <button type="button" class="fav-star" data-fav="device:${escapeHtml(customerId)}:${escapeHtml(key)}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${typeof dpIcon === "function" ? dpIcon("star", 18) : ""}</button>
+        </div>
         <div class="dev-meta">${[typeLabel(d.type), d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")} · ${stateBadge("unknown", "Kein RMM-Agent")} · Schrankgerät ohne Doku-Datensatz</div>
       </div>
       <div class="cluster">

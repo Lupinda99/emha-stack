@@ -127,3 +127,12 @@ test("eine Ebenen-Zeile ohne scope_id passt auf nichts — auch nicht auf Kunde 
   // Umgekehrt: eine echte Zeile für Kunde 7 trifft weiterhin.
   assert.equal(resolve([{ scope: "customer", scope_id: 7, enabled: false }], ctx, NOTAUS), false);
 });
+
+test("offSentence: deutscher Satz mit Namen statt internem Schlüssel (Live-Check B10)", () => {
+  const { offSentence } = require("./feature-flags");
+  const s = offSentence("reboot_command");
+  assert.match(s, /^„Neustart-Befehl“ ist für dieses Gerät nicht freigeschaltet/);
+  assert.doesNotMatch(s, /reboot_command/);
+  assert.equal(offSentence("patch_rollout"), "Patch-Ausrollung ist angehalten (Notbremse).");
+  assert.match(offSentence("gibt_es_nicht"), /^Diese Funktion ist/);
+});

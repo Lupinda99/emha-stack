@@ -3935,6 +3935,11 @@ main.page-work {
     z-index: 81;
     width: min(280px, 86vw);
     height: auto;
+    /* stretch statt des start aus der Grundregel: bei einem fest positionierten Kasten macht
+       align-self: start ihn inhaltshoch, top/bottom spannten ihn dann nicht mehr auf — die
+       Schublade endete mitten im Bild bzw. ragte mit langer Liste über Kopfleiste und Fensterrand
+       (Live-Check Welle 1, B15). */
+    align-self: stretch;
     box-shadow: var(--shadow-lg);
     transform: translateX(-102%);
     visibility: hidden;
