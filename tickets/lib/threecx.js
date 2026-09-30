@@ -320,7 +320,9 @@ function createThreecx(deps) {
     const numberRaw = clip(b.number, 60);
     if (!numberRaw) return { status: 400, error: "number erforderlich" };
     const seconds = Math.max(0, Math.min(86400, Math.round(Number(b.durationSeconds) || 0)));
-    const startedAt = Number(b.startedAt) > 0 ? Math.round(Number(b.startedAt)) : now();
+    // Ohne Beginn greift die Dublettenprüfung nie (jeder Bericht wäre "neu"); die Vorlage sendet ihn immer.
+    if (!(Number(b.startedAt) > 0)) return { status: 400, error: "startedAt erforderlich" };
+    const startedAt = Math.round(Number(b.startedAt));
     const extension = clip(b.agent, 20);
     const direction = callType === "Outbound" || callType === "Notanswered" ? "ausgehend" : "eingehend";
     if (system.journal_mode === "off") return { status: 200, ok: true, action: "ignoriert" };
@@ -348,7 +350,9 @@ function createThreecx(deps) {
     const text = journalText({ direction, callType, number: num.e164 || numberRaw, name, seconds, extension, agentName });
     const t = now();
 
-    const wantsTicket = !(callType === "Missed" || callType === "Notanswered") || !!system.journal_missed;
+    const answered0 = !(callType === "Missed" || callType === "Notanswered");
+    // Verpasste Anrufe unbekannter Nummern nur protokollieren: sonst füllen Werbe-/Robocalls die Ticketliste.
+    const wantsTicket = answered0 ? true : !!system.journal_missed && !!customer;
     let ticketId = null;
     let action = "nur-journal";
 
@@ -358,6 +362,21 @@ function createThreecx(deps) {
           const open = db
             .prepare("SELECT id FROM tickets WHERE contact_central_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY updated_at DESC, id DESC LIMIT 1")
             .get(String(contact.id));
+          if (open) {
+            ticketId = open.id;
+            action = "angehaengt";
+          }
+        }
+        if (!customer) {
+          // Unbekannter Anrufer: an das offene Telefon-Ticket derselben Nummer anhängen, nie ein zweites anlegen.
+          const key = num.e164 || numberRaw;
+          const open = db
+            .prepare(
+              `SELECT p.ticket_id AS id FROM phone_calls p JOIN tickets t ON t.id = p.ticket_id
+                WHERE COALESCE(p.number_e164, p.number_raw) = ? AND p.customer_id IS NULL AND t.status NOT IN ('geloest','geschlossen')
+                ORDER BY p.started_at DESC, p.id DESC LIMIT 1`
+            )
+            .get(key);
           if (open) {
             ticketId = open.id;
             action = "angehaengt";
@@ -413,7 +432,8 @@ function createThreecx(deps) {
       }
       return { callId };
     })();
-    return { status: 200, ok: true, action, ticketId, callId: result.callId, suggestedMinutes: suggested };
+    // Neues Ticket eines unbekannten Anrufers: Zuständige/Gruppe intern benachrichtigen (wie bei Mail-Tickets), keine Mail an den Anrufer.
+    return { status: 200, ok: true, action, ticketId, callId: result.callId, suggestedMinutes: suggested, announce: action === "neues-ticket" && !customer };
   }
 
   // ---- Verwaltung der Anlagen ----
