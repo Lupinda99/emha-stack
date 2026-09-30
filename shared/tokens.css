@@ -633,6 +633,9 @@ main.page-full { --page-max: var(--w-full); }
      wird (die Zeichen selbst bleiben lesbar, da lateinischer Text ein zusammenhängender
      LTR-Teilstrang in der bidi-Berechnung ist) — übrig bleibt „… letzte Ebene", die einzig noch
      anklickbare Ebene ist damit auch die einzig sichtbare. */
+  /* Nachtest 2026-09-30: steht die Brotkrume in einem Flex-Kind des Kopfes, wächst dieses Kind
+     ohne min-width: 0 auf die volle Pfadlänge, und max-width: 100% greift nie (534 px bei 375). */
+  .view-header > * { min-width: 0; }
   .view-header .crumb {
     display: block;
     max-width: 100%;
