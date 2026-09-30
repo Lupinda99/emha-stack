@@ -190,10 +190,14 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     }
     if (!sets.length) return res.status(400).json({ error: "Nichts zu ändern." });
     await pool.query(`UPDATE rmm_backup_jobs SET ${sets.join(", ")} WHERE id = $1`, params);
-    // Sofort neu bewerten: eine größere Schwelle schließt einen Überfällig-Alarm gleich.
-    const events = [];
-    await engine.evaluateAgent(pool, agent, { events, logAudit });
-    if (events.length) await require("./lib/alert-tickets").flush(pool, events, { logAudit }).catch(() => 0);
+    // Sofort neu bewerten: eine größere Schwelle schließt einen Überfällig-Alarm gleich. Nicht bei
+    // Demo-Kunden — wie der Takt: ihre Alarme sind gesät, eine Neubewertung öffnete echte Alarme
+    // und über flush Tickets für erfundene Geräte. Die Werte sind trotzdem gespeichert.
+    if (!(await demoCustomers.among(pool, [agent.customer_id])).has(agent.customer_id)) {
+      const events = [];
+      await engine.evaluateAgent(pool, agent, { events, logAudit });
+      if (events.length) await require("./lib/alert-tickets").flush(pool, events, { logAudit }).catch(() => 0);
+    }
     await logAudit(pool, {
       customerId: agent.customer_id, entityType: "rmm_backup_jobs", entityName: job.name, action: "updated",
       agentId: agent.id, deviceId: agent.general_device_id || undefined, detail: `Datensicherung „${job.name}" (${agent.hostname}): ${changes.join(", ")}`,
