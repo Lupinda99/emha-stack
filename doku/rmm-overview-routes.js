@@ -22,10 +22,11 @@
 const params = require("./lib/rmm-overview-params");
 const data = require("./lib/rmm-overview-data");
 
-// Welches Recht jede Route verlangt. Alle vier: rmm.view (Auftrag Paket D). Der Softwarebestand
-// verlangt an den älteren Routen (/api/rmm/software-inventory) rmm.software.read; wer das auch hier
-// will, übergibt rights: { software: "rmm.software.read" } — sonst ändert sich nichts.
-const RIGHTS = { patching: "rmm.view", software: "rmm.view", activity: "rmm.view", summary: "rmm.view" };
+// Welches Recht jede Route verlangt. Rechte wie heute 1:1: der Softwarebestand mit Schwachstellen
+// (installierte Programme je Gerät, verwundbare Versionen) verlangt an den älteren Routen
+// (/api/rmm/software-inventory, /api/rmm/vulnerabilities, software-routes.js) rmm.software.read — ein
+// Lesender mit nur rmm.view sieht ihn auch hier nicht. Der Rest ist wie beauftragt rmm.view.
+const RIGHTS = { patching: "rmm.view", software: "rmm.software.read", activity: "rmm.view", summary: "rmm.view" };
 
 function register(app, { pool, requirePermission, canViewHistory = () => true, rights = {} }) {
   const need = { ...RIGHTS, ...rights };

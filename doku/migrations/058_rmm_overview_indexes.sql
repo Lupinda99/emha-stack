@@ -27,9 +27,12 @@ CREATE INDEX IF NOT EXISTS idx_alerts_customer_opened ON rmm_alerts (customer_id
 CREATE INDEX IF NOT EXISTS idx_alerts_acknowledged ON rmm_alerts (acknowledged_at DESC) WHERE acknowledged_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_alerts_resolved ON rmm_alerts (resolved_at DESC) WHERE resolved_at IS NOT NULL;
 
--- Software-Update-Verlauf: global und je Gerät (je Kunde gibt es idx_swupdate_log_customer).
+-- Software-Update-Verlauf: global und je Gerät (je Kunde gibt es idx_swupdate_log_customer). Dazu command_id:
+-- die Befehlsabfrage schließt WinGet-Aktualisierungen mit Verlaufszeile aus und schlägt je Befehl nach; ohne
+-- Index wäre das ein Lauf über den ganzen Verlauf je Befehl.
 CREATE INDEX IF NOT EXISTS idx_swupdate_log_created ON rmm_swupdate_log (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_swupdate_log_agent ON rmm_swupdate_log (agent_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_swupdate_log_command ON rmm_swupdate_log (command_id) WHERE command_id IS NOT NULL;
 
 -- Doku-Verlauf je Kunde nach Zeit (bisher nur idx_audit_created global und idx_audit_customer ohne Zeit).
 CREATE INDEX IF NOT EXISTS idx_audit_customer_created ON audit_log (customer_id, created_at DESC);

@@ -27,7 +27,8 @@ if (!enabled) {
     app.use(express.json());
     // Wie server.js: Rechte kommen aus dem Header (leer = kein Recht), Verlauf abschaltbar.
     const requirePermission = (req, res, name) => {
-      const have = String(req.get("x-perms") ?? "rmm.view").split(",");
+      // Vorgabe: Lesen samt Softwarebestand; einzelne Tests überschreiben es.
+      const have = String(req.get("x-perms") ?? "rmm.view,rmm.software.read").split(",");
       if (have.includes(name)) return true;
       res.status(403).json({ error: "Dafür fehlt das Recht." });
       return false;
@@ -173,6 +174,8 @@ if (!enabled) {
     await cmd(ids.a1, ids.A, "SOFTWARE_LIST", "success", 20, { source: "inventory" });
     await cmd(ids.a1, ids.A, "RUN_SCRIPT", "success", 25, { source: "check", script: version });
     await cmd(ids.a1, ids.A, "REBOOT", "success", 200);
+    // Der Neustart nach Fristablauf, den die Neustart-Steuerung selbst anlegt (gehört zur Rückfrage, zählt nicht doppelt).
+    await cmd(ids.a4, ids.B, "REBOOT", "success", 95, { source: "reboot", by: "Neustart-Steuerung (Frist)" });
     await cmd(ids.a1, ids.A, "RUN_CMD", "success", 210, { source: "job", run });
     await cmd(ids.a1, ids.A, "PATCH_SCAN", "success", 5, { source: "patch" });
     await cmd(ids.a1, ids.A, "RUN_SCRIPT", "success", 10 * 1440, { script: version });
@@ -230,6 +233,15 @@ if (!enabled) {
       const r = await get(p, { "x-perms": "doku.write" });
       assert.equal(r.status, 403, p);
     }
+  });
+
+  test("Rechte wie heute: Softwarebestand nur mit rmm.software.read, der Rest mit rmm.view", async () => {
+    const only = { "x-perms": "rmm.view" };
+    for (const p of [
+      "/api/rmm/software", `/api/rmm/software?customerId=${ids.A}&device=${ids.g1}`, "/api/rmm/software?program=Google%20Chrome", "/api/rmm/software?filter=vulns",
+    ]) assert.equal((await get(p, only)).status, 403, p);
+    for (const p of ["/api/rmm/patching", "/api/rmm/activity", "/api/rmm/actions-summary"]) assert.equal((await get(p, only)).status, 200, p);
+    assert.equal((await get("/api/rmm/software", { "x-perms": "rmm.view,rmm.software.read" })).status, 200);
   });
 
   test("ungültige Parameter: 400 mit deutscher Meldung, ohne dass eine Abfrage läuft", async () => {
@@ -387,6 +399,26 @@ if (!enabled) {
     }
     assert.deepEqual(got, full);
     assert.equal((await ok(`/api/rmm/patching?status=all&limit=4&offset=1000`)).rows.length, 0);
+  });
+
+  test("Seiten bleiben stabil, auch bei gleichem Hostnamen und gleichem Update/Programm auf zwei Agenten", async () => {
+    const c = await customer("Doppel GmbH");
+    try {
+      const g1 = await gdev(c, "PC-DUP");
+      const g2 = await gdev(c, "PC-DUP");
+      const x = await agent(c, g1, "PC-DUP");
+      const y = await agent(c, g2, "PC-DUP");
+      for (const a of [y, x]) {
+        await patch(a, U1, { status: "detected", title: "Doppelt (KB5043050)", kb: "5043050", severity: "Critical", categories: ["Security Updates"] });
+        await q(`INSERT INTO rmm_device_software (agent_id, name, version, publisher, name_key) VALUES ($1, 'Doppel-Programm', '1.0', 'Dup', $2)`, [a, nameKey("Doppel-Programm")]);
+      }
+      const patchPage = async (offset) => (await ok(`/api/rmm/patching?status=all&customerId=${c}&limit=1&offset=${offset}`)).rows.map((r) => r.device);
+      assert.deepEqual([...(await patchPage(0)), ...(await patchPage(1))], [String(g1), String(g2)], "gleichrangige Zeilen: nach Agent geordnet");
+      const progPage = async (offset) => (await ok(`/api/rmm/software?program=Doppel-Programm&customerId=${c}&limit=1&offset=${offset}`)).rows.map((r) => r.device);
+      assert.deepEqual([...(await progPage(0)), ...(await progPage(1))], [String(g1), String(g2)]);
+    } finally {
+      await q(`DELETE FROM customers WHERE id = $1`, [c]);
+    }
   });
 
   // --- Software ------------------------------------------------------------------------------------
@@ -611,6 +643,8 @@ if (!enabled) {
     assert.deepEqual([other.windowsUpdates, other.softwareUpdates, other.scriptsAndJobs, other.remoteSessions, other.reboots], [1, 0, 0, 0, 0]);
     // Ein längerer Zeitraum holt den 10 Tage alten Skriptlauf dazu.
     assert.equal((await ok(`/api/rmm/actions-summary?customerId=${ids.A}&days=30`)).scriptsAndJobs, 3);
+    // Der REBOOT der Neustart-Steuerung nach Fristablauf (Kunde B, source 'reboot') zählt nicht neben der Rückfrage.
+    assert.equal((await ok(`/api/rmm/actions-summary?customerId=${ids.B}&days=7`)).reboots, 0);
     // Schrankgerät: kein Agent, nichts.
     const rack = await ok(`/api/rmm/actions-summary?customerId=${ids.A}&device=r${ids.r1}`);
     assert.deepEqual([rack.windowsUpdates, rack.softwareUpdates, rack.scriptsAndJobs, rack.remoteSessions, rack.reboots], [0, 0, 0, 0, 0]);

@@ -175,7 +175,7 @@ const PATCH_ORDER = `
   CASE b.status WHEN 'failed' THEN 0 WHEN 'pending' THEN 1 WHEN 'rejected' THEN 2 ELSE 3 END,
   CASE WHEN b.status = 'installed' THEN 0 ELSE CASE b.severity WHEN 'Critical' THEN 1 WHEN 'Important' THEN 2 WHEN 'Moderate' THEN 3 WHEN 'Low' THEN 4 ELSE 5 END END,
   CASE WHEN b.status = 'installed' THEN b.installed_at ELSE COALESCE(b.released_at, b.first_seen_at) END DESC NULLS LAST,
-  lower(b.customer_name), lower(COALESCE(b.gd_name, b.hostname)), b.update_id`;
+  lower(b.customer_name), lower(COALESCE(b.gd_name, b.hostname)), b.agent_id, b.update_id`;
 
 function patchRow(r, { now, valuesFor }) {
   const approvals = r.ap_decision
@@ -472,7 +472,7 @@ async function loadProgramDevices(pool, scope, query) {
       JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
       LEFT JOIN general_devices gd ON gd.id = a.general_device_id
      WHERE ${w.join(" AND ")}
-     ORDER BY lower(c.name), lower(COALESCE(gd.name, a.hostname)), s.version
+     ORDER BY lower(c.name), lower(COALESCE(gd.name, a.hostname)), s.agent_id, s.version, s.name
      LIMIT ${p.add(query.limit)}::int OFFSET ${p.add(query.offset)}::int`;
   const rows = (await pool.query(sql, p.list)).rows;
   if (!rows.length) return none;
@@ -753,6 +753,9 @@ function mergeActivity(lists, limit) {
 
 // „Skripte und Jobs": Skripte und Befehle sowie alles, was ein Job ausführt — außer dem, was eine
 // eigene Zeile der Karte hat (Windows-/Software-Updates, Neustarts).
+// Neustarts: erfolgreiche REBOOT-Befehle plus abgeschlossene Neustart-Rückfragen. Der REBOOT, den die
+// Neustart-Steuerung nach Fristablauf selbst anlegt (source 'reboot'), gehört zu genau dieser Rückfrage
+// und zählt nicht ein zweites Mal.
 const SCRIPT_TYPES = ["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD"];
 const OWN_LINE_TYPES = ["PATCH_INSTALL", "PATCH_SCAN", "WINGET_UPGRADE", "REBOOT", "REBOOT_PROMPT"];
 
@@ -776,7 +779,7 @@ async function loadActionsSummary(pool, scope, { days }, { now = new Date() } = 
       (SELECT count(*)::int FROM rmm_commands c WHERE ${cmdW.join(" AND ")}
           AND (c.type = ANY(${scriptTypes}::text[]) OR c.job_run_id IS NOT NULL) AND c.type <> ALL(${ownTypes}::text[])) AS scripts_and_jobs,
       (SELECT count(*)::int FROM rmm_remote_sessions s WHERE ${remoteW.join(" AND ")}) AS remote_sessions,
-      (SELECT count(*)::int FROM rmm_commands c WHERE ${cmdW.join(" AND ")} AND c.type = 'REBOOT')
+      (SELECT count(*)::int FROM rmm_commands c WHERE ${cmdW.join(" AND ")} AND c.type = 'REBOOT' AND c.source <> 'reboot')
         + (SELECT count(*)::int FROM rmm_reboot_requests r WHERE ${rebootW.join(" AND ")}) AS reboots`;
   const r = (await pool.query(sql, p.list)).rows[0];
   return {

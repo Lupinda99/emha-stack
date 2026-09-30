@@ -215,3 +215,20 @@ test("Richtlinie je Zeile: Ebenen wie policy-store (global < Rolle < Kunde < Sta
   // Gemerkt: derselbe Schlüssel liefert dasselbe Objekt.
   assert.equal(valuesFor(pc), valuesFor({ ...pc }));
 });
+
+test("Seiten (OFFSET) haben einen eindeutigen letzten Sortierschlüssel", async () => {
+  const pool = fakePool(patchAnswers);
+  await data.loadPatches(pool, SCOPES.kunde, { customerId: 7, status: "all", q: "", category: "", limit: 10, offset: 10 });
+  const page = pool.calls.find((c) => /LIMIT \$\d+::int OFFSET/.test(c.sql));
+  assert.match(page.sql, /b\.agent_id, b\.update_id\s+LIMIT/, "Patching: Agent + Update (Primärschlüssel) am Ende");
+  const prog = fakePool({ "count(*) OVER ()": [] });
+  await data.loadSoftware(prog, SCOPES.kunde, { customerId: 7, filter: "all", q: "", program: "Google Chrome", limit: 10, offset: 10 });
+  assert.match(prog.calls[0].sql, /s\.agent_id, s\.version, s\.name\s+LIMIT/, "Programm-Geräte: Agent + Name + Version (Primärschlüssel) am Ende");
+});
+
+test("Neustarts der Karte: der REBOOT der Neustart-Steuerung zählt nicht neben der Rückfrage", async () => {
+  const pool = fakePool({ windows_updates: [{ windows_updates: 0, software_updates: 0, scripts_and_jobs: 0, remote_sessions: 0, reboots: 0 }] });
+  await data.loadActionsSummary(pool, SCOPES.global, { days: 7 }, { now: new Date() });
+  assert.match(pool.calls[0].sql, /c\.type = 'REBOOT' AND c\.source <> 'reboot'/);
+  assert.match(pool.calls[0].sql, /FROM rmm_reboot_requests r WHERE r\.status = 'done'/);
+});

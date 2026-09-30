@@ -26,7 +26,7 @@ let server, base;
 before(async () => {
   const app = express();
   const requirePermission = (req, res, name) => {
-    const have = String(req.get("x-perms") ?? "rmm.view").split(",");
+    const have = String(req.get("x-perms") ?? "rmm.view,rmm.software.read").split(",");
     if (have.includes(name)) return true;
     res.status(403).json({ error: "Dafür fehlt das Recht." });
     return false;
@@ -120,26 +120,35 @@ test("Seitengröße und Versatz landen als Parameter in der Abfrage", async () =
   assert.match(c.sql, /LIMIT \$\d+::int OFFSET \$\d+::int/);
 });
 
-test("Rechte lassen sich je Route anheben (Softwarebestand mit rmm.software.read), ohne die übrigen zu berühren", async () => {
+test("Rechte wie heute: Softwarebestand nur mit rmm.software.read, alles andere mit rmm.view", async () => {
   const { RIGHTS } = require("./rmm-overview-routes");
-  assert.deepEqual(Object.values(RIGHTS), ["rmm.view", "rmm.view", "rmm.view", "rmm.view"], "Vorgabe laut Auftrag: überall rmm.view");
+  assert.deepEqual(RIGHTS, { patching: "rmm.view", software: "rmm.software.read", activity: "rmm.view", summary: "rmm.view" });
+  calls.length = 0;
+  const only = { "x-perms": "rmm.view" };
+  for (const p of ["/api/rmm/software", "/api/rmm/software?customerId=7&device=5", "/api/rmm/software?program=Chrome"]) assert.equal((await get(p, only)).status, 403, p);
+  assert.equal(calls.length, 0, "abgelehnt, bevor die Datenbank etwas sieht");
+  for (const p of ["/api/rmm/patching", "/api/rmm/activity", "/api/rmm/actions-summary"]) assert.equal((await get(p, only)).status, 200, p);
+  assert.equal((await get("/api/rmm/software", { "x-perms": "rmm.view,rmm.software.read" })).status, 200);
+});
+
+test("Rechte lassen sich je Route ändern (Option rights), ohne die übrigen zu berühren", async () => {
   const app = express();
   const requirePermission = (req, res, name) => {
     if (String(req.get("x-perms") ?? "").split(",").includes(name)) return true;
     res.status(403).json({ error: "Dafür fehlt das Recht." });
     return false;
   };
-  require("./rmm-overview-routes").register(app, { pool: pool(), requirePermission, rights: { software: "rmm.software.read" } });
-  const srv = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+  require("./rmm-overview-routes").register(app, { pool: pool(), requirePermission, rights: { patching: "rmm.patch.approve" } });
+  const srv = await new Promise((res) => { const s = app.listen(0, "127.0.0.1", () => res(s)); });
   try {
     const url = (p) => `http://127.0.0.1:${srv.address().port}${p}`;
     const status = async (p, perms) => (await fetch(url(p), { headers: { "x-perms": perms } })).status;
+    assert.equal(await status("/api/rmm/patching", "rmm.view"), 403);
+    assert.equal(await status("/api/rmm/patching", "rmm.patch.approve"), 200);
+    assert.equal(await status("/api/rmm/software", "rmm.software.read"), 200);
     assert.equal(await status("/api/rmm/software", "rmm.view"), 403);
-    assert.equal(await status("/api/rmm/software", "rmm.view,rmm.software.read"), 200);
-    assert.equal(await status("/api/rmm/patching", "rmm.view"), 200);
     assert.equal(await status("/api/rmm/activity", "rmm.view"), 200);
-    assert.equal(await status("/api/rmm/actions-summary", "rmm.view"), 200);
   } finally {
-    await new Promise((r) => srv.close(r));
+    await new Promise((res) => srv.close(res));
   }
 });
