@@ -62,6 +62,8 @@ const CUSTOMER_REFS = [
   // Routing-Regeln „Absender-Domain → Kunde“ (lib/mailboxes.js): beim endgültigen Löschen gehen sie mit,
   // beim Zusammenführen ziehen sie zum Zielkunden.
   ["mail_rules", "customer_id"],
+  // 3CX-Anrufprotokoll (lib/threecx.js): Name und Rufnummer sind personenbezogen — mit dem Kunden weg.
+  ["phone_calls", "customer_id"],
 ];
 
 module.exports = { TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };

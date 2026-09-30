@@ -40,12 +40,12 @@ const RULES = [
   [/^POST$/, /^\/api\/tickets$/, "tickets.anlegen"],
   [/^POST$/, /^\/api\/tickets\/\d+\/merge$/, "tickets.zusammenfuehren"],
   [/^POST$/, /^\/api\/tickets\/\d+\/comments$/, "tickets.kommentieren"],
-  [WRITE, /^\/api\/(tickets\/\d+\/time(\/\d+)?|tickets\/\d+\/timer\/start|timer\/stop|time-entries\/\d+)$/, "zeiten.erfassen"],
+  [WRITE, /^\/api\/(tickets\/\d+\/time(\/\d+)?|tickets\/\d+\/calls\/\d+\/book|tickets\/\d+\/timer\/start|timer\/stop|time-entries\/\d+)$/, "zeiten.erfassen"],
   [WRITE, /^\/api\/(tickets\/\d+\/materials|materials\/\d+)$/, "material.erfassen"],
   [WRITE, /^\/api\/(tickets\/\d+\/appointments|appointments\/\d+)$/, "tickets.planen"],
   [/^DELETE$/, /^\/api\/protocols\/\d+$/, "tickets.protokolle-loeschen"],
   [/^(PUT|PATCH)$/, /^\/api\/tickets\/\d+$/, "tickets.bearbeiten"],
-  [WRITE, /^\/api\/(tickets\/\d+\/(tags|links|complaint|device|checklist|attachments|know-entry|runbook-start|protocols)(\/.*)?|checklist\/\d+)$/, "tickets.bearbeiten"],
+  [WRITE, /^\/api\/(tickets\/\d+\/(tags|links|complaint|device|checklist|attachments|know-entry|runbook-start|protocols|ai-suggestion)(\/.*)?|checklist\/\d+)$/, "tickets.bearbeiten"],
 ];
 
 // Express vergleicht Pfade ohne Groß-/Kleinschreibung und ignoriert einen Schrägstrich am Ende —

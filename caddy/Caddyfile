@@ -118,6 +118,8 @@
 				request>headers>Cookie delete
 				request>headers>Authorization delete
 				request>headers>X-Internal-Auth delete
+				# API-Schluessel der 3CX-Anbindung (tickets /api/public/3cx/*, Kopf X-Api-Key).
+				request>headers>X-Api-Key delete
 				# Die Dateien der MeshCentral-Seite tragen deren Adresse (mit ?login=) als Referer, die
 				# Unterressourcen einer öffentlichen Linkseite deren Pfad-Token.
 				request>headers>Referer regexp "(://[^/]+/(?:d|u|s|share|f|t|h|p)/[A-Za-z0-9_-]{4})[A-Za-z0-9_-]+|([?&](?:login|auth|rauth|rd)=)[^&#]*" "${1}${2}***"
@@ -128,7 +130,7 @@
 				# Query-Schlüssel: _gk (Treffer-Token von go), login/auth/rauth (Fernsteuerung: Login-Token aus
 				# doku, Sitzungscookies der MeshCentral-Relays), rd (Authentik-Umweg ohne Proxy-Sitzung, trägt
 				# die Zieladresse samt ?login= URL-kodiert).
-				request>uri regexp "^(/(?:d|u|s|share|f|t|h|p)/[A-Za-z0-9_-]{4})[A-Za-z0-9_-]+|([?&](?:_gk|login|auth|rauth|rd)=)[^&#]*" "${1}${2}***"
+				request>uri regexp "^(/(?:d|u|s|share|f|t|h|p)/[A-Za-z0-9_-]{4})[A-Za-z0-9_-]+|([?&](?:_gk|login|auth|rauth|rd|number)=)[^&#]*" "${1}${2}***"
 			}
 		}
 	}
@@ -789,6 +791,9 @@ tickets.{$DOMAIN} {
 	}
 
 	# /t/<token>: Statuslink fuer Melder (tickets Stufe 2), /f/<token>: Meldeformular.
+	# /api/public/* umfasst auch die 3CX-Anbindung (/api/public/3cx/*): 3CX ruft serverseitig, ohne
+	# Authentik; tickets prueft dort den API-Schluessel je Anlage (lib/threecx-routes.js). Der
+	# Anrufer-Popup /anrufer bleibt bewusst hinter SSO (Zweig unten).
 	@public path /f/* /t/* /api/public/* /form.css /form.js /status.css /status.js
 	handle @public {
 		reverse_proxy tickets:3000 {

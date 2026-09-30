@@ -166,7 +166,7 @@ const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig
 const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok", pausiert: "" };
 // Zeichen vor der Restzeit: der Zustand darf nie allein an der Farbe des Etiketts hängen.
 const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓", pausiert: "‖" };
-const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal", monitoring: "Monitoring" };
+const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal", monitoring: "Monitoring", telefon: "Telefon (3CX)" };
 // Bugfix 2026-09-24, Befund 5: die vier Anzeigezustaende des Schalters "Im Kundenportal
 // sichtbar" (server-seitig berechnet, siehe lib/portal-link.js portalVisibilityState()).
 const PORTAL_VISIBILITY_LABELS = { stichtag: "✓ sichtbar (neu seit Freischaltung)", freigegeben: "✓ sichtbar (freigegeben)", nicht_sichtbar: "– nicht sichtbar", verborgen: "✕ verborgen" };
@@ -561,6 +561,7 @@ const PAGES = {
   report: { title: "Leistungsnachweis", group: "Auswertung", perm: "abrechnung.sehen" },
   stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
   monatsbericht: { title: "Monatsberichte", group: "Auswertung", perm: "abrechnung.sehen" },
+  telefonie: { title: "Telefonie (3CX)", group: "Einstellungen", perm: "einstellungen.verwalten" },
   admin: { title: "Einstellungen", group: "Einstellungen", perm: "einstellungen.verwalten" },
 };
 const PAGE_ALIASES = { verwaltung: "report" };
@@ -681,6 +682,7 @@ function moduleMenuItemsHtml() {
     ]],
     ["Einstellungen", [
       allowed("admin") ? link("#/admin", "Einstellungen") : "",
+      allowed("telefonie") ? link("#/telefonie", "Telefonie (3CX)", "Anrufer erkennen, Anrufe protokollieren") : "",
       trashUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(trashUrl)}">Papierkorb<span class="menu-hint">im Kundenstamm</span></a>` : "",
     ]],
   ];
@@ -903,6 +905,9 @@ async function renderPage(tab, query) {
     setPageHeader(tab, can("stammdaten.verwalten") ? { primary: { id: "hdr-new-type", label: "Zeitart anlegen", icon: PLUS_ICON } } : {});
     document.getElementById("hdr-new-type")?.addEventListener("click", () => openActivityTypeDialog(null));
     await renderActivityTypesPage();
+  } else if (tab === "telefonie") {
+    setPageHeader(tab, { primary: { id: "hdr-new-3cx", label: "3CX-Anlage anlegen", icon: PLUS_ICON } });
+    await renderTelefonie(); // threecx.js
   } else if (tab === "textvorlagen") {
     // Für alle Nutzer (Rechte siehe lib/text-templates.js), deshalb nicht auf der Admin-Seite.
     setPageHeader(tab, { primary: { id: "hdr-new-text-tpl", label: "Vorlage anlegen", icon: PLUS_ICON } });
@@ -935,7 +940,7 @@ async function renderPage(tab, query) {
     if (can("einstellungen.verwalten")) await renderMailboxes();
   } else {
     setPageHeader(tab);
-    await renderAdmin(["sla", "reopen", "alerts", "reportauto"]);
+    await renderAdmin(["sla", "reopen", "alerts", "ai", "reportauto"]);
   }
 }
 
@@ -953,6 +958,8 @@ async function renderNewTicketRoute(query) {
     customerId,
     title: (params.get("title") || "").slice(0, 200),
     source: (params.get("source") || "").slice(0, 40),
+    reporterName: (params.get("reporter") || "").slice(0, 200),
+    reporterEmail: (params.get("reporterEmail") || "").slice(0, 254),
     deviceKey: (params.get("device") || "").trim().slice(0, 40),
   };
   // Die Liste darunter ist die Ansicht, zu der der Dialog gehört — und die bleibt, wenn er
@@ -1935,7 +1942,7 @@ function openMoveDialog(ticketId, fromStatus) {
 
 // Woher ein über `#/new?source=…` vorbelegtes Ticket kommt. Die Liste ist offen (jeder Wert wird
 // angezeigt), diese hier bekommen nur eine deutsche Beschriftung und eine passende Kategorie.
-const NEW_SOURCE_LABELS = { monitoring: "Monitoring", manual: "manuell", status: "Monitoring", doku: "Dokumentation", runbooks: "Runbooks", know: "Wissen" };
+const NEW_SOURCE_LABELS = { monitoring: "Monitoring", manual: "manuell", status: "Monitoring", doku: "Dokumentation", runbooks: "Runbooks", know: "Wissen", telefon: "Telefon (3CX)" };
 const NEW_SOURCE_CATEGORY = { monitoring: "Störung", status: "Störung" };
 
 // Vorbelegung des Kunden im Anlegen-Dialog: ausdrücklich übergeben → aktiver Kunde der Shell
@@ -1970,13 +1977,15 @@ async function openTicketDialog(existing, template, prefill) {
   if (!existing) {
     t.customerId = defaultCustomerId(p.customerId);
     if (p.title) t.title = p.title;
+    if (p.reporterName) t.reporterName = p.reporterName;
+    if (p.reporterEmail) t.reporterEmail = p.reporterEmail;
     if (!t.category && p.source && NEW_SOURCE_CATEGORY[p.source]) t.category = NEW_SOURCE_CATEGORY[p.source];
   }
   const sourceHint = !existing && p.source
     ? `<p class="callout" role="status">Vorbelegt aus <strong>${escapeHtml(NEW_SOURCE_LABELS[p.source] || p.source)}</strong>. Bitte prüfen und ergänzen — angelegt wird das Ticket erst mit „Ticket anlegen“.</p>`
     : "";
   // „Erweitert" ist offen, wenn dort beim Bearbeiten schon etwas steht — sonst zu.
-  const extrasFilled = !!(existing && (t.category || t.reporterName || t.reporterEmail || t.dueAt));
+  const extrasFilled = !!((existing && (t.category || t.reporterName || t.reporterEmail || t.dueAt)) || p.reporterName || p.reporterEmail);
   const overlay = openDialog(`
     <h2>${existing ? "Ticket bearbeiten" : "Ticket anlegen"}</h2>
     ${existing ? "" : `<p class="dialog-subtitle muted">Leistung für einen Kunden</p>`}
@@ -2409,6 +2418,8 @@ function alertEventSuffix(p) {
 function eventTextFor(e) {
   const p = e.payload || {};
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
+  if (e.kind === "call") return `Anruf ${p.richtung === "ausgehend" ? "an" : "von"} ${p.nummer || "unbekannt"} (${({ Inbound: "eingehend", Outbound: "ausgehend", Missed: "verpasst", Notanswered: "nicht angenommen" })[p.art] || p.art}${p.dauerSekunden ? `, ${Math.floor(p.dauerSekunden / 60)}:${String(p.dauerSekunden % 60).padStart(2, "0")} min` : ""}${p.nebenstelle ? `, Nebenstelle ${p.nebenstelle}` : ""}) protokolliert`;
+  if (e.kind === "call_booked") return `Tätigkeit aus Anruf erfasst (${p.minutes} Minuten)`;
   if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}`;
   if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
   if (e.kind === "team") return `Gruppe: ${p.from || "keine"} → ${p.to || "keine"}`;
@@ -2437,6 +2448,9 @@ function eventTextFor(e) {
   if (e.kind === "abrechnung_storniert") return `✕ Abrechnungslauf ${p.lauf || ""} storniert: ${p.grund || ""} — Positionen wieder frei`;
   if (e.kind === "sla_reset") return `Lösungsfrist nach Wiedereröffnung neu berechnet (bis ${fmtDate(p.neu)})`;
   if (e.kind === "contact") return p.to ? `Ansprechpartner: ${p.name || "geändert"}` : "Ansprechpartner entfernt";
+  if (e.kind === "ai_suggested") return "KI-Vorschlag erstellt (noch nichts geändert)";
+  if (e.kind === "ai_applied") return `KI-Vorschlag ${p.auto ? "automatisch übernommen" : `übernommen${e.actorName ? ` von ${e.actorName}` : ""}`}${Array.isArray(p.felder) && p.felder.length ? `: ${p.felder.map((f) => `${f.feld} ${f.von ? `${f.von} → ` : ""}${f.nach}`).join(", ")}` : ""}`;
+  if (e.kind === "ai_discarded") return `KI-Vorschlag verworfen${e.actorName ? ` von ${e.actorName}` : ""}`;
   if (e.kind === "attachment_visibility") return `Anhang „${p.filename}“ ${p.public ? "für den Kunden sichtbar gemacht" : "wieder intern gemacht"}`;
   if (e.kind === "time_added") return `Tätigkeit erfasst: ${fmtHm(p.minutes)}${p.zeitart ? ` ${p.zeitart}` : p.billable === false ? " ohne Berechnung" : ""}${p.fuer ? ` für ${userLabel(p.fuer)}` : ""}${p.viaAssistant ? " (über den Assistenten)" : ""}`;
   if (e.kind === "time_changed") return `Tätigkeit geändert${p.minutes ? `: ${fmtHm(p.minutes.from)} → ${fmtHm(p.minutes.to)}` : ""}${p.zeitart ? ` (${p.zeitart.from} → ${p.zeitart.to})` : ""}`;
@@ -2801,6 +2815,8 @@ async function renderTicketDetail(id) {
       <span class="muted small">${t.portalVisibility === "verborgen" ? "Der Kunde sieht dieses Ticket nie, auch nicht nach dem Stichtag." : t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar. „Verborgen“ nimmt dieses Ticket heraus." : "Ältere Tickets sind erst sichtbar, wenn sie freigegeben werden."}</span>
     </p></section>` : ""}
 
+    ${aiSuggestionCardHtml(t)}
+
     <div class="ticket-layout">
       <div class="stack">
         <section class="card" data-fold="desc" aria-labelledby="h-desc">
@@ -2900,6 +2916,7 @@ async function renderTicketDetail(id) {
           <ul class="timeline" id="timeline">${timelineHtml(t, "alle", eventTextFor)}</ul>`)}
 
         <!-- Ans Ende der Hauptspalte (Nutzerwunsch 2026-09-23: „Planung kann runter"). -->
+        ${callsCardHtml(t)}
         ${appointmentCardHtml(t)}
       </div>
 
@@ -2911,6 +2928,7 @@ async function renderTicketDetail(id) {
           <dl class="facts">
             <div><dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd></div>
             <div><dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd></div>
+            ${t.contactPhones ? `<div><dt>Telefon</dt><dd>${t.contactPhones.phone ? telLinkHtml(t.contactPhones.phone, t.contactPhones.phoneHref) : ""}${t.contactPhones.phone && t.contactPhones.mobile ? "<br>" : ""}${t.contactPhones.mobile ? `${telLinkHtml(t.contactPhones.mobile, t.contactPhones.mobileHref)} <span class="muted">(mobil)</span>` : ""}</dd></div>` : ""}
             <div><dt>Kategorie</dt><dd><span class="inline-field" ${inlineAttrs("category")}>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</span></dd></div>
             <div><dt>Quelle</dt><dd>${escapeHtml(SOURCE_LABELS[t.source] || t.source)}</dd></div>
             <div><dt>Angelegt</dt><dd>${fmtDate(t.createdAt)}${t.createdBy ? ` <span class="muted">von ${escapeHtml(userLabel(t.createdBy))}</span>` : ""}</dd></div>
@@ -3114,6 +3132,8 @@ async function renderTicketDetail(id) {
     const ok = await patch({ portalMode: t.portalMode });
     if (!ok) { t.portalMode = previous; t.portalVisibility = previousState; render(); }
   });
+
+  wireAiSuggestionCard(t, () => renderTicketDetail(t.id));
 
   // --- Aktionsleiste unten ---
   // Aktionsleiste und Mehr-Menü öffnen denselben Reisezeit-Dialog.
@@ -4722,22 +4742,22 @@ function calHolidaysHtml(calCfg) {
   return years.map((y) => `<h3 class="side-subtitle">${y}</h3><dl class="facts">${calCfg.holidays[y].map((h) => `<div><dt>${escapeHtml(fmtDay(h.date))}</dt><dd>${escapeHtml(h.name)}</dd></div>`).join("")}</dl>`).join("");
 }
 
-async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "alerts", "mail", "sig", "reportauto"]) {
+async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "alerts", "mail", "sig", "reportauto", "ai"]) {
   // Je Abschnitt ein eigenes Recht (Einstellungen → „Rollen“); nur was erlaubt ist, wird geladen
   // und gezeigt.
-  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", alerts: "einstellungen.verwalten", reportauto: "einstellungen.verwalten" };
+  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", alerts: "einstellungen.verwalten", reportauto: "einstellungen.verwalten", ai: "einstellungen.verwalten" };
   sections = sections.filter((s) => can(SEC_PERM[s]));
   if (!sections.length) {
     view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Einstellungen fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
   const needs = (...secs) => secs.some((s) => sections.includes(s));
-  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, slaCalendar: { hours: {}, state: "BW", days: [], defaultMode: "24x7", states: {}, holidays: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14, alerts: null };
+  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, slaCalendar: { hours: {}, state: "BW", days: [], defaultMode: "24x7", states: {}, holidays: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14, alerts: null, aiTriage: null };
   const [cats, tags, templates, cfg, plans, rules] = await Promise.all([
     needs("cat", "team", "tag", "tpl") ? api("/api/categories") : { categories: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/tags") : { tags: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/templates") : { templates: [] },
-    needs("sla", "reopen", "alerts", "mail", "sig", "reportauto") ? api("/api/settings") : noCfg,
+    needs("sla", "reopen", "alerts", "mail", "sig", "reportauto", "ai") ? api("/api/settings") : noCfg,
     needs("rec") ? api("/api/recurring") : { recurring: [] },
     needs("aut") ? api("/api/automations") : { automations: [] },
   ]);
@@ -4933,6 +4953,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     ${alertSettingsHtml(cfg.alerts)}
 
+    ${aiSettingsHtml(cfg.aiTriage)}
+
     <section class="card admin-sec" data-sec="reportauto">
       <h2>Monatsbericht</h2>
       <p class="muted">Verschickt am 1. jedes Monats, 06:00–07:59 Uhr, automatisch den <a href="#/monatsbericht">Monatsbericht</a> jedes Kunden mit Aktivität im Vormonat an <code>tool-tickets</code> (PDF-Anhang). Vorgabe: aus.</p>
@@ -5084,6 +5106,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
   });
 
   wireAlertSettings(view);
+  wireAiSettings(view);
 
   const raSection = view.querySelector("#ra-enabled")?.closest("section");
   view.querySelector("#ra-enabled")?.addEventListener("change", async (e) => {
