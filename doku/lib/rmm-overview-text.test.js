@@ -175,6 +175,23 @@ test("Doku-Verlauf: deutsch, unbekannte Codes fallen auf „geändert“ zurück
   assert.deepEqual([a.level, a.title], ["warn", "Gerät „PC-1“ geändert — abgelehnt"]);
 });
 
+test("Kunde › Überblick „Letzte Änderungen“ (Abnahme N1): Befehle als Satz, nie „command-created“ oder „rmm_commands“", () => {
+  // So liest der Kunden-Überblick die Zeilen des Verlaufs (server.js, /api/customers/:id/dashboard → title).
+  const rows = [
+    { entity_type: "rmm_commands", entity_name: "PC-VOGEL", action: "command-created", detail: "SERVICE_LIST [inventory]", actor: "e2e-admin" },
+    { entity_type: "rmm_commands", entity_name: "PC-VOGEL", action: "command-cancelled", detail: "PROCESS_LIST", actor: "e2e-admin" },
+    { entity_type: "rmm_commands", entity_name: "PC-VOGEL", action: "command-expired", detail: "", actor: "" },
+    { entity_type: "rmm_remote_sessions", entity_name: "PC-VOGEL", action: "remote-session", detail: "", actor: "" },
+    { entity_type: "rmm_alerts", entity_name: "Defender", action: "alert-suppressed", detail: "", actor: "" },
+  ];
+  for (const r of rows) {
+    const title = t.auditActivity(r).title;
+    assert.ok(title && !/command-|rmm_|alert-|remote-session/.test(title), title);
+  }
+  assert.match(t.auditActivity(rows[0]).title, /^Befehl angelegt: /);
+  assert.match(t.auditActivity(rows[1]).title, /^Befehl abgebrochen: /);
+});
+
 test("Geräteverweis: Doku-Gerät vor Agent", () => {
   assert.equal(t.deviceKey({ generalDeviceId: 513, agentId: 9 }), "513");
   assert.equal(t.deviceKey({ generalDeviceId: null, agentId: 9 }), "agent-9");

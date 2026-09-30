@@ -18,6 +18,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   `.page-head`, `.work-body`/`.work-cols`, `.stripe-list`, `.health-bar`, `.problem-list`, `.kv-list`,
   `.feed-list`, `.data-table.is-dense`, `.hint-bar`, Zustandsklassen `.st-*`.
 
+### Behoben (doku Abnahme Welle 2, Paket C, 2026-09-30)
+- **Dashboard**: die Zeile „Gerätegruppen" (Bestand) steht wieder da (der Schlüssel hieß im Dashboard `groups`, im Katalog `gruppen`).
+- **Alarme zählen überall gleich**: offen + bestätigt, unterdrückte ruhen. Die Alarmliste öffnet mit „Offen oder bestätigt"
+  (`status=active`), unterdrückte stehen unter „Mit unterdrückten" und „Nur unterdrückt" — so entspricht jede Zahl (Dashboard,
+  Kunden-Tabelle, Reiter, Seitenleiste) den Zeilen der Liste.
+- **Kunden-Tabelle** (`#/rmm/kunden`): dieselben Zahlen wie das Dashboard (Geräte statt Agenten oder Jobs) und dieselben Ziele —
+  Offline, Updates, Software-Updates, Datensicherung, Virenschutz und Ohne Gerät führen in die Liste des Kunden statt auf die
+  RMM-Einstellungen; Offline mit „○".
+- **In Quarantäne** führt auf die Kundenliste mit Filter bzw. auf Kunde › Geräte mit `?filter=quarantaene`.
+- **Einheiten**: Zeilen, deren Zahl nicht die Zeilen der Liste zählt, nennen es („auf 6 Geräten", „26 als Dienst, 1 ohne Gerät",
+  „bei 1 Kunde", „Hinweisleiste über der Geräteliste"); die Kunden-Tabelle zeigt die Geräte unter den Software-Updates.
+- **Kunde › Überblick › Letzte Änderungen**: Befehle als deutscher Satz („Befehl angelegt: Ordner anzeigen") wie im Feed.
+- **RMM › Geräte**: das Segment „Alle" nimmt den Filter aus der Gesundheitskarte (`?filter=`) zurück.
+- **Bedenkzeit** steht auch ohne Antrag als Karte („Keine Aktion wartet").
+
 ### Behoben (doku Review Welle 2 und Live-Check Welle 1, Paket C, 2026-09-30)
 - **Zahl = Zeilenzahl**: `?filter=offline|kritisch|gesund|aufmerksamkeit` und die Merker filtern in Kunde › Geräte nach denselben
   Kriterien wie die Zahlen (auch Freigabe wartend, Agent ohne Gerät). „Inventar wartet auf Prüfung" führt beim Kunden auf Kunde › Geräte

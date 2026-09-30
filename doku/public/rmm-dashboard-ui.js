@@ -52,14 +52,15 @@ function rmmWireCustomerSearch() {
   });
 }
 
-// Bedenkzeit-Warteschlange: nur, wenn etwas wartet (oder ein Glocken-Link ?bedenkzeit=<id> auf einen Antrag zeigt).
+// Bedenkzeit-Warteschlange: die Karte steht immer da (der einzige Ort zum Abbrechen); wartet nichts, sagt sie es in einer Zeile.
 function rmmHoldsCardHtml(holds) {
   if (!holds) return "";
   const focusId = typeof holdFocusId === "function" ? holdFocusId() : null;
   if (!holds.items.length) {
-    return focusId
-      ? `<section class="card"><div class="card-head"><h2>Bedenkzeit</h2></div><p class="m-0 muted">Dieser Antrag wartet nicht mehr — er ist schon ausgeführt oder abgebrochen. Der Verlauf steht im Änderungsverlauf.</p></section>`
-      : "";
+    const text = focusId
+      ? "Dieser Antrag wartet nicht mehr — er ist schon ausgeführt oder abgebrochen. Der Verlauf steht im Änderungsverlauf."
+      : `<span aria-hidden="true">✓</span> Keine Aktion wartet.${holds.holdMinutes ? ` Riskante Aktionen laufen erst nach ${holds.holdMinutes} Minuten; bis dahin lassen sie sich hier abbrechen.` : ""}`;
+    return `<section class="card"><div class="card-head"><h2>Bedenkzeit</h2></div><p class="m-0 muted">${text}</p></section>`;
   }
   const rows = holds.items.map((h) => `<li class="rel-item gap-3 flex-wrap" data-hold-row="${h.id}"${String(h.id) === String(focusId) ? ' aria-current="true"' : ""}>
     <div>
@@ -131,7 +132,8 @@ async function renderRmmOverview() {
   ]);
   if (dpRouteMoved(token)) return;
   setHeaderPath("RMM");
-  const extra = sum ? { checks: o ? o.checks : undefined, groups: o ? o.groups.length : undefined, customersWith: rmmCustomersWith(sum) } : {};
+  // Schlüssel wie im Katalog (rmm-health-map.js, Zeilen der Art config); ein anderer ließe die Zeile lautlos entfallen.
+  const extra = sum ? { checks: o ? o.checks : undefined, gruppen: o ? o.groups.length : undefined, customersWith: rmmCustomersWith(sum) } : {};
   view.innerHTML = `
     <div class="view-header"><div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Dashboard</h1>
       <p>${escapeHtml("Alle Kunden auf einen Blick. Jede Zahl führt zur passenden Geräteliste.")}</p></div></div>
@@ -199,31 +201,62 @@ async function renderRmmCustomers(query) {
   const withFilter = (c) => !filterKey || !sum || ((stateOf.get(c.id) || { values: {} }).values[filterKey] || 0) > 0;
   const customers = o.customers.filter(withFilter);
 
-  // Virenschutz: Geräte ohne wirksamen Schutz (✕), sonst veraltete Signaturen (!), sonst „✓ n Geräte".
-  const avCell = (c) => {
-    const x = avOf.get(c.id);
-    if (!x) return `<span class="muted">–</span>`;
-    const href = `#/kunden/${c.id}/rmm?abschnitt=virenschutz`;
-    const hard = x.noEffective + x.threatsOpen;
-    if (hard) return `<a href="${href}" class="status-fail"><span aria-hidden="true">✕</span> ${hard}</a><span class="sr-only"> Geräte ohne wirksamen Virenschutz oder mit offener Bedrohung</span>`;
-    if (x.outdated) return `<a href="${href}" class="status-warn"><span aria-hidden="true">!</span> ${x.outdated}</a><span class="sr-only"> Geräte mit veralteten Signaturen</span>`;
-    return `<a href="${href}" class="status-ok"><span aria-hidden="true">✓</span> ${x.devices}</a><span class="sr-only"> Geräte geschützt oder ohne Befund</span>`;
+  // Zahlen je Kunde: dieselben Definitionen wie auf dem Dashboard (Auswertung fleet-summary: Geräte mit dem Merker, nicht Agenten
+  // oder Jobs) und dieselben Ziele (rmm-health-map.js hrefFor) — Zahl = Zeilen der Liste (Abnahme M3). Fehlt die Auswertung,
+  // stehen die Zahlen der Übersicht da, die Ziele bleiben.
+  const model = (c) => {
+    const st = stateOf.get(c.id);
+    const s = swOf.get(c.id);
+    const b = bkOf.get(c.id);
+    const a = avOf.get(c.id);
+    const v = (key, fallback) => (st ? st.values[key] || 0 : fallback || 0);
+    return {
+      st, agents: st ? st.agents.total : c.agents,
+      offline: v("offline", c.offline), hints: v("alarme-hinweis", c.hints), warnings: v("alarme-warnung", c.warnings), critical: v("alarme-kritisch", c.critical),
+      updates: v("updates", c.updates_pending),
+      swUpdates: v("sw-updates", s ? s.open : 0), swDevices: st ? st.counts["sw-updates"] || 0 : 0, swFailed: v("sw-fehler", s ? s.failed : 0),
+      bkFail: v("backup", b ? b.failed + b.overdue : 0), bkWarn: v("backup-warnung", b ? b.warning : 0),
+      avNone: v("av-fehlt", a ? a.noEffective : 0), avThreat: v("av-bedrohung", a ? a.threatsOpen : 0), avOld: v("av-veraltet", a ? a.outdated : 0),
+      unlinked: v("ohne-geraet", c.unlinked),
+    };
   };
-  // Datensicherung: Jobs mit Problemen (✕ bei Fehler/Überfällig, ! bei Warnung), sonst „✓ n Jobs".
-  const bkCell = (c) => {
+  const hrefOf = (c, key) => H.hrefFor("customer", key, { customerId: c.id, can });
+  const GLYPH = { fail: "✕", warn: "!", off: "○" };
+  // Zahl als Link in die Liste; Null ist gedämpft. what = Wort dazu (Vorlesehilfe und Tooltip), nie nur Farbe: Zeichen + Zahl.
+  const num = (n, href, tone, what) => {
+    if (!n) return `<span class="muted">0</span>`;
+    const cls = tone ? ` class="status-${tone === "off" ? "unknown" : tone}"` : "";
+    const body = `${tone ? `<span aria-hidden="true">${GLYPH[tone]}</span> ` : ""}${n}`;
+    const title = what ? ` title="${escapeHtml(`${n} ${what}`)}"` : "";
+    return `<a href="${href}"${cls}${title}>${body}</a>${what ? `<span class="sr-only"> ${escapeHtml(what)}</span>` : ""}`;
+  };
+  // Software-Updates: Pakete (wie auf dem Dashboard), die Liste zeigt die Geräte dazu; der Tooltip nennt beide Zahlen.
+  const swCell = (c, m) => {
+    if (!m.st && !swOf.get(c.id)) return `<span class="muted">0</span>`;
+    const on = m.swDevices ? ` auf ${m.swDevices} ${m.swDevices === 1 ? "Gerät" : "Geräten"}` : "";
+    const cell = num(m.swUpdates, hrefOf(c, "sw-updates"), m.swFailed ? "fail" : "", `ausstehende Software-Updates${on}${m.swFailed ? `, ${m.swFailed} ${m.swFailed === 1 ? "Gerät" : "Geräte"} mit fehlgeschlagenem Update` : ""}`);
+    // Die Liste zeigt die Geräte, die Zahl die Updates: die Einheit steht sichtbar darunter, damit Zahl und Liste nicht widersprüchlich wirken.
+    return m.swUpdates && m.swDevices ? `${cell}<div class="text-xs muted">auf ${m.swDevices} ${m.swDevices === 1 ? "Gerät" : "Geräten"}</div>` : cell;
+  };
+  // Datensicherung: Geräte mit fehlgeschlagener/überfälliger Sicherung (✕), sonst mit Warnung (!), sonst „✓ n Jobs".
+  const bkCell = (c, m) => {
     const x = bkOf.get(c.id);
+    if (m.bkFail) return num(m.bkFail, hrefOf(c, "backup"), "fail", "Geräte mit fehlgeschlagener oder überfälliger Datensicherung");
+    if (m.bkWarn) return num(m.bkWarn, hrefOf(c, "backup-warnung"), "warn", "Geräte mit Datensicherung mit Warnung");
     if (!x) return `<span class="muted">–</span>`;
-    const href = `#/kunden/${c.id}/rmm?abschnitt=datensicherung`;
-    if (!x.problems) return `<a href="${href}" class="status-ok"><span aria-hidden="true">✓</span> ${x.jobs}</a><span class="sr-only"> Jobs in Ordnung</span>`;
-    const hard = x.failed + x.overdue;
-    return `<a href="${href}" class="status-${hard ? "fail" : "warn"}"><span aria-hidden="true">${hard ? "✕" : "!"}</span> ${x.problems}</a><span class="sr-only"> von ${x.jobs} Jobs mit Problemen</span>`;
+    return `<a href="#/kunden/${c.id}/rmm?abschnitt=datensicherung" class="status-ok"><span aria-hidden="true">✓</span> ${x.jobs}</a><span class="sr-only"> Jobs in Ordnung</span>`;
   };
-  const swCell = (c) => {
-    const x = swOf.get(c.id);
-    if (!x) return `<span class="muted">0</span>`;
-    return `<a href="#/kunden/${c.id}/rmm?abschnitt=software-updates"${x.failed ? ' class="status-fail"' : ""}>${x.failed ? '<span aria-hidden="true">✕</span> ' : ""}${x.open}</a>${x.failed ? `<span class="sr-only">, davon ${x.failed} fehlgeschlagen</span>` : ""}`;
+  // Virenschutz: Geräte ohne wirksamen Schutz (✕), mit aktiver Bedrohung (✕ + Wort), sonst mit veralteten Signaturen (!), sonst „✓ n Geräte".
+  const avCell = (c, m) => {
+    const x = avOf.get(c.id);
+    const hard = [];
+    if (m.avNone) hard.push(num(m.avNone, hrefOf(c, "av-fehlt"), "fail", "Geräte ohne wirksamen Virenschutz"));
+    if (m.avThreat) hard.push(`${num(m.avThreat, hrefOf(c, "av-bedrohung"), "fail", "Geräte mit aktiver Bedrohung")} <span class="text-xs">Bedrohung</span>`);
+    if (hard.length) return hard.map((h) => `<div>${h}</div>`).join("");
+    if (m.avOld) return num(m.avOld, hrefOf(c, "av-veraltet"), "warn", "Geräte mit veralteten Signaturen");
+    if (!x) return `<span class="muted">–</span>`;
+    return `<a href="#/kunden/${c.id}/rmm?abschnitt=virenschutz" class="status-ok"><span aria-hidden="true">✓</span> ${x.devices}</a><span class="sr-only"> Geräte geschützt oder ohne Befund</span>`;
   };
-  const num = (n, href, tone) => (n ? `<a href="${href}"${tone ? ` class="status-${tone}"` : ""}>${tone ? `<span aria-hidden="true">${tone === "fail" ? "✕" : "!"}</span> ` : ""}${n}</a>` : `<span class="muted">0</span>`);
   const compCell = (c) => {
     const x = compOf.get(c.id);
     if (!x || !x.total) return `<span class="muted">–</span>`;
@@ -235,39 +268,42 @@ async function renderRmmCustomers(query) {
     const x = compOf.get(c.id);
     return x && x.failing && x.failing.length ? x.failing.map((f) => `${f.label} ${f.n}`).join(" · ") : "";
   };
-  // Text der CSV-Datei je Kunde (gleiche Spalten wie die Tabelle, Verstöße als eigene Spalte).
+  // Text der CSV-Datei je Kunde (gleiche Spalten und Zahlen wie die Tabelle, Verstöße als eigene Spalte).
   const csvOf = (c) => {
     const x = compOf.get(c.id);
+    const m = model(c);
     const b = bkOf.get(c.id);
     const a = avOf.get(c.id);
-    const s = swOf.get(c.id);
-    return [c.name, c.agents, c.offline, c.hints, c.warnings, c.critical, c.updates_pending,
-      ...(sw ? [s ? `${s.open}${s.failed ? ` (davon ${s.failed} fehlgeschlagen)` : ""}` : "0"] : []),
-      ...(bk ? [b ? (b.problems ? `${b.problems} von ${b.jobs} Jobs mit Problemen` : `${b.jobs} Jobs in Ordnung`) : ""] : []),
-      ...(avs ? [a ? (a.noEffective + a.threatsOpen ? `${a.noEffective + a.threatsOpen} ohne wirksamen Schutz oder mit Bedrohung` : a.outdated ? `${a.outdated} Signaturen veraltet` : `${a.devices} in Ordnung`) : ""] : []),
-      c.unlinked,
+    const devs = (n) => `${n} ${n === 1 ? "Gerät" : "Geräte"}`;
+    const swText = `${m.swUpdates}${m.swDevices ? ` auf ${devs(m.swDevices)}` : ""}${m.swFailed ? ` (${devs(m.swFailed)} mit fehlgeschlagenem Update)` : ""}`;
+    const bkText = m.bkFail ? `${devs(m.bkFail)} mit fehlgeschlagener oder überfälliger Sicherung` : m.bkWarn ? `${devs(m.bkWarn)} mit Warnung` : b ? `${b.jobs} Jobs in Ordnung` : "";
+    const avParts = [m.avNone ? `${devs(m.avNone)} ohne wirksamen Schutz` : "", m.avThreat ? `${devs(m.avThreat)} mit Bedrohung` : ""].filter(Boolean);
+    const avText = avParts.length ? avParts.join(", ") : m.avOld ? `${devs(m.avOld)} Signaturen veraltet` : a ? `${a.devices} in Ordnung` : "";
+    return [c.name, m.agents, m.offline, m.hints, m.warnings, m.critical, m.updates,
+      ...(sw ? [swText] : []), ...(bk ? [bkText] : []), ...(avs ? [avText] : []), m.unlinked,
       ...(comp ? [x && x.total ? `${Math.round((x.compliant / x.total) * 100)} %` : "", failsText(c)] : [])];
   };
   const csvData = customers.map(csvOf);
 
-  // Mit Filter „Agent ohne Gerät" / „Inventar" führt der Name dorthin, wo es zu tun ist (Kunde › Geräte), nicht erst auf den Überblick.
-  const nameHref = (c) => (filterKey === "ohne-geraet" ? `#/kunden/${c.id}/geraete?filter=ohne-geraet` : filterKey === "inventar" ? `#/kunden/${c.id}/geraete` : `#/kunden/${c.id}`);
+  // Mit Filter „Agent ohne Gerät" / „In Quarantäne" / „Inventar" führt der Name dorthin, wo es zu tun ist (Kunde › Geräte), nicht erst auf den Überblick.
+  const nameHref = (c) => (filterKey === "ohne-geraet" || filterKey === "quarantaene" ? `#/kunden/${c.id}/geraete?filter=${filterKey}` : filterKey === "inventar" ? `#/kunden/${c.id}/geraete` : `#/kunden/${c.id}`);
   const rowHtml = (c, i) => {
     const st = stateOf.get(c.id);
+    const m = model(c);
     const fails = failsText(c);
     return `<tr class="${st ? rmmCustomerStripe(st) : "st-none"}" data-name="${escapeHtml(String(c.name).toLowerCase())}" data-i="${i}">
       <td class="st-cell" data-card="hide"></td>
       <th scope="row" data-card="title"><a class="row-link cell-name" href="${nameHref(c)}" title="${escapeHtml(c.name)}">${rmmIcon("building", 16)}<span class="dt-clip dt-clip-custname">${escapeHtml(c.name)}</span></a></th>
-      <td data-label="Agenten" class="num"${comp ? "" : ' data-card="status"'}>${c.agents}</td>
-      <td data-label="Offline" class="num">${num(c.offline, `#/kunden/${c.id}/geraete?filter=offline`, "warn")}</td>
-      <td data-label="Hinweise" class="num">${num(c.hints, `#/kunden/${c.id}/alarme?schwere=info`, "")}</td>
-      <td data-label="Warnungen" class="num">${num(c.warnings, `#/kunden/${c.id}/alarme?schwere=warning`, "warn")}</td>
-      <td data-label="Fehler/Kritisch" class="num">${num(c.critical, `#/kunden/${c.id}/alarme?schwere=critical,error`, "fail")}</td>
-      <td data-label="Updates ausstehend" class="num">${num(c.updates_pending, `#/kunden/${c.id}/rmm?abschnitt=updates`, "")}</td>
-      ${sw ? `<td data-label="Software-Updates" class="num">${swCell(c)}</td>` : ""}
-      ${bk ? `<td data-label="Datensicherung" class="num">${bkCell(c)}</td>` : ""}
-      ${avs ? `<td data-label="Virenschutz" class="num">${avCell(c)}</td>` : ""}
-      <td data-label="Ohne Gerät" class="num">${num(c.unlinked, `#/kunden/${c.id}/geraete?filter=ohne-geraet`, "warn")}</td>
+      <td data-label="Agenten" class="num"${comp ? "" : ' data-card="status"'}>${m.agents}</td>
+      <td data-label="Offline" class="num">${num(m.offline, hrefOf(c, "offline"), "off", "Geräte offline")}</td>
+      <td data-label="Hinweise" class="num">${num(m.hints, hrefOf(c, "alarme-hinweis"), "", "offene Hinweise")}</td>
+      <td data-label="Warnungen" class="num">${num(m.warnings, hrefOf(c, "alarme-warnung"), "warn", "offene Warnungen")}</td>
+      <td data-label="Fehler/Kritisch" class="num">${num(m.critical, hrefOf(c, "alarme-kritisch"), "fail", "offene kritische Alarme und Fehler")}</td>
+      <td data-label="Updates ausstehend" class="num">${num(m.updates, hrefOf(c, "updates"), "", "ausstehende Windows-Updates (Gerät × Update)")}</td>
+      ${sw ? `<td data-label="Software-Updates" class="num">${swCell(c, m)}</td>` : ""}
+      ${bk ? `<td data-label="Datensicherung" class="num">${bkCell(c, m)}</td>` : ""}
+      ${avs ? `<td data-label="Virenschutz" class="num">${avCell(c, m)}</td>` : ""}
+      <td data-label="Ohne Gerät" class="num">${num(m.unlinked, hrefOf(c, "ohne-geraet"), "warn", "Agenten ohne Gerät")}</td>
       ${comp ? `<td data-label="Compliance" data-card="status">${compCell(c)}${fails ? `<div class="text-xs muted"><span class="dt-clip dt-clip-viol" title="${escapeHtml(fails)}">${escapeHtml(fails)}</span></div>` : ""}</td>` : ""}
     </tr>`;
   };
@@ -284,7 +320,7 @@ async function renderRmmCustomers(query) {
     : `<div class="empty-state"><p>${filterKey ? "Bei keinem Kunden trifft dieser Filter zu." : "Noch kein Kunde mit Agent."}</p></div>`;
   view.innerHTML = `
     <div class="view-header"><div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Kunden</h1>
-      <p>Alle Kunden mit Agent und ihre Zahlen nebeneinander. Jede Zahl führt in die passende Liste des Kunden.</p></div></div>
+      <p>Alle Kunden mit Agent und ihre Zahlen nebeneinander — dieselben wie auf dem Dashboard. Jede Zahl führt in die passende Liste des Kunden.</p></div></div>
     <div class="work-body dt-body">
       ${filterKey ? rmmCustomersFilterHtml(filterKey, !sum) : ""}
       <div class="list-toolbar dt-toolbar" role="search">

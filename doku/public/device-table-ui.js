@@ -1207,7 +1207,8 @@ function dtRenderStates() {
     const n = k ? counts[k] : null;
     return `<button type="button" class="seg-btn${on ? " is-active" : ""}" data-state="${k}" aria-pressed="${on}">${escapeHtml(label)}${n == null ? "" : ` <span class="chip-count">${n}</span>`}</button>`;
   }).join("")}</div>`;
-  el.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => { f.state = b.dataset.state; f.page = 1; dtReloadGlobal(); }));
+  // Ein Segment ersetzt den Filter aus der Gesundheitskarte (?filter=), wie in Kunde › Geräte — sonst bliebe der Chip stehen (Abnahme N5).
+  el.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => { f.state = b.dataset.state; f.flag = ""; f.page = 1; dtReloadGlobal(); }));
   el.querySelector("[data-dt-clear-filter]")?.addEventListener("click", () => { f.flag = ""; f.page = 1; dtReloadGlobal(); });
 }
 

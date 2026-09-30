@@ -27,6 +27,7 @@ const commandState = require("./command-state");
 const commandBus = require("./lib/command-bus");
 const commandGuard = require("./lib/command-guard");
 const rmmHold = require("./lib/rmm-hold");
+const overviewText = require("./lib/rmm-overview-text");
 const commandQueue = require("./command-queue");
 const enrollGuard = require("./lib/enroll-guard");
 const policyStore = require("./policy-store");
@@ -2366,7 +2367,7 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
       [customerId]
     ),
     pool.query(
-      `SELECT id, entity_type, entity_name, action, detail, actor, created_at FROM audit_log
+      `SELECT id, entity_type, entity_name, action, detail, result, actor, created_at FROM audit_log
        WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 8`,
       [customerId]
     ),
@@ -2396,7 +2397,8 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
       total: licenseExpiries.length + assetExpiries.length,
       assets: assetExpiries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8),
     },
-    recent: recentRes.rows,
+    // Die Zeile „Letzte Änderungen" als deutscher Satz — dieselben Texte wie der Feed der Aktivitäten (lib/rmm-overview-text.js), nie „command-created".
+    recent: recentRes.rows.map((r) => { const a = overviewText.auditActivity(r); return { ...r, title: a.title, text_detail: a.detail }; }),
     topTags: tagsRes.rows,
   });
 });

@@ -53,6 +53,10 @@ test("hrefFor: Alarme mit Schwere, Freigaben, Kundenliste, Konfiguration", () =>
   assert.equal(M.hrefFor("global", "alarme-hinweis"), "#/rmm/alarme?schwere=info");
   assert.equal(M.hrefFor("global", "freigabe"), "#/rmm/agenten");
   assert.equal(M.hrefFor("customer", "quarantaene", { customerId: 7 }), "#/kunden/7/geraete?filter=quarantaene");
+  // In Quarantäne (Abnahme N2): die Agentenliste des RMM kennt keine Quarantäne-Liste, also wie „Agent ohne Gerät":
+  // mehrere Kunden → Kundenliste mit Filter, einer → dessen Geräteliste mit dem Quarantäne-Filter.
+  assert.equal(M.hrefFor("global", "quarantaene", { customerCount: 2 }), "#/rmm/kunden?filter=quarantaene");
+  assert.equal(M.hrefFor("global", "quarantaene", { customerCount: 1, firstCustomerId: 4 }), "#/kunden/4/geraete?filter=quarantaene");
   // Kein Gerät in der globalen Liste: mehrere Kunden → Kundenliste mit Filter, einer → dessen Seite.
   assert.equal(M.hrefFor("global", "ohne-geraet", { customerCount: 3 }), "#/rmm/kunden?filter=ohne-geraet");
   assert.equal(M.hrefFor("global", "ohne-geraet", { customerCount: 1, firstCustomerId: 4 }), "#/kunden/4/geraete?filter=ohne-geraet");
@@ -84,5 +88,46 @@ test("Geräte-Filter: Schlüssel und Beschriftung", () => {
   assert.equal(M.filterLabel("kritisch"), "Kritisch");
   assert.equal(M.filterLabel("offline"), "Offline länger als 30 Minuten", "die Zeile der Liste nennt die Schwelle");
   assert.equal(M.filterLabel("av-fehlt"), "Ohne wirksamen Virenschutz");
-  assert.deepStrictEqual(M.CUSTOMER_FILTERS, ["ohne-geraet", "inventar"]);
+  assert.deepStrictEqual(M.CUSTOMER_FILTERS, ["quarantaene", "ohne-geraet", "inventar"]);
+});
+
+test("noteFor: Einheit dort, wo die Zahl nicht die Zeilen der Liste zählt (Abnahme N3)", () => {
+  // Gerät × Update: 17 Updates auf 6 Geräten — die Liste zeigt die 6 Geräte.
+  assert.equal(M.noteFor("global", "sw-updates", { n: 17, devices: 6 }), "auf 6 Geräten");
+  assert.equal(M.noteFor("customer", "updates", { n: 1, devices: 1 }), "auf 1 Gerät");
+  assert.equal(M.noteFor("global", "sw-updates", { n: 0, devices: 0 }), "");
+  // Agenten gesamt 26, die Geräteliste 25: einer hat kein Gerät.
+  assert.equal(M.noteFor("global", "agenten", { agents: { service: 26, unlinked: 1 } }), "26 als Dienst, 1 ohne Gerät");
+  assert.equal(M.noteFor("customer", "agenten", { agents: { service: 0, unlinked: 0 } }), "");
+  // Zeilen, die auf eine Kundenliste führen: bei wie vielen Kunden; Inventar beim Kunden verweist auf die Hinweisleiste.
+  assert.equal(M.noteFor("global", "inventar", { n: 1, customerCount: 1 }), "bei 1 Kunde");
+  assert.equal(M.noteFor("global", "quarantaene", { n: 3, customerCount: 2 }), "bei 2 Kunden");
+  assert.equal(M.noteFor("customer", "inventar", { n: 1 }), "Hinweisleiste über der Geräteliste");
+  assert.equal(M.noteFor("customer", "quarantaene", { n: 1 }), "");
+  assert.equal(M.noteFor("global", "offline", { n: 5 }), "");
+  assert.equal(M.noteFor("global", "gibt-es-nicht", { n: 5 }), "");
+});
+
+test("Konfigurationszeilen: das Dashboard liefert für jede einen Wert (Abnahme M1: `groups` statt `gruppen`)", () => {
+  // extra[r.key] ist die Zahl einer Zeile ohne Gerätezahl; ein falscher Schlüssel ließ „Gerätegruppen" lautlos entfallen.
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "public", "rmm-dashboard-ui.js"), "utf8");
+  const extra = /const extra = [^\n]*\{([^\n]*)\} : \{\};/.exec(src);
+  assert.ok(extra, "Zeile const extra = … im Dashboard");
+  for (const r of M.ROWS.filter((x) => x.kind === "config")) {
+    assert.match(extra[1], new RegExp(`\\b${r.key}:`), `extra.${r.key}`);
+  }
+});
+
+test("Tabelle „Kunden“ (Abnahme M3): jede Zahl führt in eine Liste des Kunden, mit Schlüsseln des Katalogs", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "public", "rmm-dashboard-ui.js"), "utf8");
+  const used = [...src.matchAll(/hrefOf\(c, "([a-z-]+)"\)/g)].map((m) => m[1]);
+  assert.ok(used.length >= 10, `Schlüssel in der Tabelle: ${used}`);
+  const known = new Set(M.ROWS.map((r) => r.key));
+  for (const key of new Set(used)) {
+    assert.ok(known.has(key), `Schlüssel ${key} steht im Katalog`);
+    // Nie die Einstellungsseite des Kunden (#/kunden/7/rmm?abschnitt=…), sondern Geräteliste, Patching oder Alarme.
+    assert.match(M.hrefFor("customer", key, { customerId: 7 }), /^#\/kunden\/7\/(geraete|patching|alarme)(\?|$)/, key);
+  }
+  // Die Zellen mit Zahlen lesen die Werte des Dashboards (values), nicht die Zähler der Übersicht.
+  for (const k of ["offline", "alarme-kritisch", "updates", "sw-updates", "backup", "av-fehlt", "ohne-geraet"]) assert.ok(used.includes(k), `Spalte für ${k}`);
 });

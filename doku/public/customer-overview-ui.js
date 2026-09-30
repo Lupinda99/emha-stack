@@ -262,11 +262,22 @@ function coLicensesCardHtml(customerId, licenses) {
   return `<section class="card"><div class="card-head"><h2>Ablaufende Lizenzen</h2><span class="card-meta"><a href="#/kunden/${customerId}/it-doku?tab=licenses">Alle</a></span></div>${body}</section>`;
 }
 
+// Ein Eintrag des Verlaufs als deutscher Satz (Text vom Server, derselbe wie im Feed der Aktivitäten). Ein Befehl ohne eigenen
+// Namen („Befehl angelegt: Befehl") nennt stattdessen sein Ziel und seinen Anlass.
+function coRecentText(e) {
+  if (!e.title) return `${AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type)} „${escapeHtml(e.entity_name)}" ${AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action)}`;
+  const generic = /: Befehl$/.test(e.title);
+  const title = generic ? e.title.replace(/: Befehl$/, "") : e.title;
+  const who = e.entity_name && !title.includes(e.entity_name) ? ` · ${e.entity_name}` : "";
+  const why = generic && e.text_detail ? `: ${e.text_detail}` : "";
+  return escapeHtml(`${title}${who}${why}`);
+}
+
 function coRecentCardHtml(customerId, recent) {
   const body = recent.length === 0
     ? `<p class="muted m-0">Noch nichts protokolliert.</p>`
     : `<ul class="dash-list">${recent.map((e) => `<li>
-        <span class="dash-list-main">${AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type)} „${escapeHtml(e.entity_name)}" ${AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action)}</span>
+        <span class="dash-list-main">${coRecentText(e)}</span>
         <span class="dash-list-meta muted">${window.stackFormat.dateTimeSeconds(e.created_at)} · ${escapeHtml(e.actor)}</span>
       </li>`).join("")}</ul>`;
   return `<section class="card"><div class="card-head"><h2>Letzte Änderungen</h2><span class="card-meta"><a href="#/datenpflege/verlauf/${customerId}">Verlauf</a></span></div>${body}</section>`;

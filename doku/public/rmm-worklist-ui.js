@@ -8,9 +8,10 @@
 "use strict";
 
 const WL_STATUS = { open: ["danger", "offen"], acknowledged: ["warn", "bestätigt"], suppressed: ["info", "unterdrückt"], resolved: ["ok", "aufgelöst"] };
-// Status in der Adresse (deutsch, lesbar) ↔ API. "" = lebende Alarme (Vorgabe).
-const WL_STATUS_HASH = { live: "", open: "offen", acknowledged: "bestaetigt", suppressed: "unterdrueckt", resolved: "aufgeloest", all: "alle" };
-const WL_STATUS_LABEL = { live: "Offen, bestätigt oder unterdrückt", open: "Nur offen", acknowledged: "Nur bestätigt", suppressed: "Nur unterdrückt", resolved: "Aufgelöst", all: "Alle" };
+// Status in der Adresse (deutsch, lesbar) ↔ API. "" = offene und bestätigte Alarme (Vorgabe): genau die, die die Seitenleiste, die Reiter
+// und die Zahlen des Dashboards zählen — unterdrückte Alarme ruhen und stehen erst unter „Mit unterdrückten" / „Nur unterdrückt" (Abnahme M2).
+const WL_STATUS_HASH = { active: "", live: "mit-unterdrueckten", open: "offen", acknowledged: "bestaetigt", suppressed: "unterdrueckt", resolved: "aufgeloest", all: "alle" };
+const WL_STATUS_LABEL = { active: "Offen oder bestätigt", live: "Mit unterdrückten", open: "Nur offen", acknowledged: "Nur bestätigt", suppressed: "Nur unterdrückt", resolved: "Aufgelöst", all: "Alle" };
 const WL_AGES = [["", "Jedes Alter"], ["1", "Älter als 1 Stunde"], ["24", "Älter als 1 Tag"], ["72", "Älter als 3 Tage"], ["168", "Älter als 7 Tage"]];
 const WL_PAGE = 50;
 const WL_SUPPRESS = [["1", "1 Stunde"], ["4", "4 Stunden"], ["24", "1 Tag"], ["72", "3 Tage"], ["168", "7 Tage"], ["until", "bis Zeitpunkt …"]];
@@ -56,7 +57,7 @@ function wlFiltersFromQuery(query) {
   return {
     q: q.get("q") || "", customer: q.get("kunde") || "", type: q.get("art") || "",
     severity: (q.get("schwere") || "").split(",").filter((s) => SEVERITY_LABELS[s]),
-    status: statusByHash[q.get("status") || ""] || "live", age: q.get("alter") || "",
+    status: statusByHash[q.get("status") || ""] || "active", age: q.get("alter") || "",
     page: Math.max(1, Number.parseInt(q.get("seite"), 10) || 1), alarm: q.get("alarm") || "",
   };
 }
@@ -69,7 +70,7 @@ function wlHash(f) {
   if (f.q) p.set("q", f.q);
   if (f.type) p.set("art", f.type);
   if (f.severity.length) p.set("schwere", f.severity.join(","));
-  if (f.status !== "live") p.set("status", WL_STATUS_HASH[f.status]);
+  if (f.status !== "active") p.set("status", WL_STATUS_HASH[f.status]);
   if (f.age) p.set("alter", f.age);
   if (f.page > 1) p.set("seite", String(f.page));
   const qs = p.toString();
@@ -86,7 +87,7 @@ function wlApiUrl(f) {
 }
 
 // RMM › Alarme (Navigations-Umbau Welle 2): Segment Offen · Vorfälle · Erledigt über der Liste.
-// Offen = Arbeitsliste (Status offen/bestätigt/unterdrückt), Erledigt = dieselbe Liste mit
+// Offen = Arbeitsliste (Status offen/bestätigt; unterdrückte über den Statusfilter), Erledigt = dieselbe Liste mit
 // status=aufgeloest, Vorfälle = renderRmmIncidents (rmm-incident-ui.js; vorher #/rmm/vorfaelle).
 function rmmAlarmSegmentHtml(mode, base = "#/rmm/alarme") {
   const items = [["offen", "Offen", base], ["vorfaelle", "Vorfälle", `${base}?ansicht=vorfaelle`], ["erledigt", "Erledigt", `${base}?status=${WL_STATUS_HASH.resolved}`]];
@@ -238,7 +239,7 @@ function wlRenderTable() {
   const mayAck = can("rmm.alerts.ack");
   const cols = mayAck ? 9 : 8;
   if (!s.data.items.length) {
-    tbody.innerHTML = `<tr><td colspan="${cols}" class="muted">${s.filters.status === "live" && !s.filters.q ? "✓ Kein offener Alarm." : "Kein Alarm passt zu den Filtern."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${cols}" class="muted">${s.filters.status === "active" && !s.filters.q ? "✓ Kein offener Alarm." : "Kein Alarm passt zu den Filtern."}</td></tr>`;
   } else {
     tbody.innerHTML = s.data.items.map((a) => {
       const acts = mayAck ? [
