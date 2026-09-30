@@ -29,11 +29,17 @@ function contactRolesCompactHtml(k) {
 
 // Eine Zeile Erreichbarkeit für die kompakte Liste: E-Mail · Telefon · Mobil. Der bevorzugte Kanal
 // und die Erreichbarkeitszeiten stehen als Tooltip dabei und vollständig im Dialog.
+function telHref(raw) {
+  let c = String(raw || "").replace(/\(\s*0\s*\)/g, "").replace(/[^\d+]/g, "");
+  if (c.startsWith("00")) c = "+" + c.slice(2);
+  return `tel:${c}`;
+}
 function contactLineHtml(k) {
   const parts = [];
   if (k.email) parts.push(`<a href="mailto:${escapeHtml(k.email)}">${escapeHtml(k.email)}</a>`);
-  if (k.phone) parts.push(`<span class="mono nowrap">${escapeHtml(k.phone)}</span>`);
-  if (k.mobile) parts.push(`<span class="mono nowrap">${escapeHtml(k.mobile)}</span>`);
+  // tel:-Links: der 3CX-Client (oder ein anderes Telefonprogramm) übernimmt den Anruf.
+  if (k.phone) parts.push(`<a class="mono nowrap" href="${escapeHtml(telHref(k.phone))}">${escapeHtml(k.phone)}</a>`);
+  if (k.mobile) parts.push(`<a class="mono nowrap" href="${escapeHtml(telHref(k.mobile))}">${escapeHtml(k.mobile)}</a>`);
   if (!parts.length) return '<span class="is-empty">keine Kontaktdaten</span>';
   const reach = [];
   if (k.preferredChannel) reach.push(`bevorzugt: ${channelLabels()[k.preferredChannel] || k.preferredChannel}`);

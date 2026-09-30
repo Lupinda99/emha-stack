@@ -17,6 +17,9 @@
 //                      Kontakt", contact_email → NULL (Nahtstellen R3)
 //   ticket_protocols   signer_name → „Ehemaliger Kontakt"; Unterschrift und Zeitpunkt bleiben (M2)
 //   ticket_ratings     comment → leer, contact_central_id → NULL (die Note bleibt für die Statistik)
+//   phone_calls        (3CX-Anrufprotokoll) Name und Rufnummer → „Ehemaliger Kontakt“ / „(gelöscht)“; Richtung,
+//                      Zeit und Dauer bleiben. Ebenso Name und Nummer in den von 3CX geschriebenen Kommentaren
+//                      und in Titel/Beschreibung der per Anruf angelegten Tickets sowie im Verlauf (call).
 //   ticket_events      contactName/author/name/reporterName/reporterEmail in den Payloads der
 //                      betroffenen Tickets, wenn sie den Kontakt nennen → „Ehemaliger Kontakt"
 // Was bleibt: Nachrichtentexte (berechtigtes Interesse, Nachvollziehbarkeit des Vorgangs) und die
@@ -147,6 +150,36 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
     // 3) Bewertungen: Note bleibt, Freitext und Personenbezug gehen.
     const ratings = db.prepare("UPDATE ticket_ratings SET comment = '', contact_central_id = NULL WHERE contact_central_id = ?").run(id).changes;
 
+    // 3b) 3CX-Anrufprotokoll: Name und Rufnummer der Person gehen, Richtung/Zeit/Dauer bleiben.
+    let calls = 0;
+    const callIds = new Set();
+    {
+      const rows = db.prepare("SELECT id, ticket_id, contact_name, number_raw, number_e164 FROM phone_calls WHERE contact_central_id = ?").all(id);
+      const terms = new Set();
+      for (const r of rows) {
+        callIds.add(r.id);
+        if (r.ticket_id) ticketIds.add(r.ticket_id);
+        for (const v of [r.contact_name, r.number_raw, r.number_e164]) if (v && v !== ANONYMIZED && v !== "(gelöscht)") terms.add(String(v));
+      }
+      calls = db.prepare("UPDATE phone_calls SET contact_name = ?, number_raw = '(gelöscht)', number_e164 = NULL WHERE contact_central_id = ?").run(ANONYMIZED, id).changes;
+      if (terms.size) {
+        const escapeTerm = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const re = new RegExp([...terms].sort((a, b) => b.length - a.length).map(escapeTerm).join("|"), "g");
+        const ids = [...new Set(rows.map((r) => r.ticket_id).filter(Boolean))];
+        for (const tid of ids) {
+          for (const c of db.prepare("SELECT id, body FROM ticket_comments WHERE ticket_id = ? AND author = '3cx'").all(tid)) {
+            const next = String(c.body).replace(re, ANONYMIZED);
+            if (next !== c.body) db.prepare("UPDATE ticket_comments SET body = ? WHERE id = ?").run(next, c.id);
+          }
+        }
+        for (const t of db.prepare("SELECT id, title, description FROM tickets WHERE source = 'telefon' AND contact_central_id = ?").all(id)) {
+          const title = String(t.title).replace(re, ANONYMIZED);
+          const description = t.description == null ? null : String(t.description).replace(re, ANONYMIZED);
+          if (title !== t.title || description !== t.description) db.prepare("UPDATE tickets SET title = ?, description = ? WHERE id = ?").run(title, description, t.id);
+        }
+      }
+    }
+
     // 4) Ereignisse der betroffenen Tickets.
     let events = 0;
     if (ticketIds.size) {
@@ -162,6 +195,7 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
         // War er Melder dieses Tickets, gehört auch der Melder-Verlauf (frühere Schreibweisen) weg.
         const wasReporter = reported.has(e.ticket_id);
         let changed = false;
+        if (e.kind === "call" && callIds.has(Number(p.callId)) && p.nummer && p.nummer !== "(gelöscht)") { p.nummer = "(gelöscht)"; changed = true; }
         // Rekursiv, damit auch ticket_changed { felder: { melder: { from, to } } } erfasst wird.
         // Ein Name wird nur unter Namens-Schlüsseln ersetzt (nie im Titel), eine Adresse überall.
         const walk = (obj, ctx) => {
@@ -186,7 +220,7 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
       const payload = JSON.stringify({ grund: "DSGVO-Löschung im Kundenstamm" });
       for (const tid of ticketIds) if (!had.get(tid, payload)) ins.run(tid, payload, now);
     }
-    return { tickets, comments, ratings, events, mails: mailsScrubbed, subjects, customers: mirror, protocols, affectedTickets: ticketIds.size };
+    return { tickets, comments, ratings, events, calls, mails: mailsScrubbed, subjects, customers: mirror, protocols, affectedTickets: ticketIds.size };
   })();
 }
 

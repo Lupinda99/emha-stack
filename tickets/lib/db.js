@@ -1037,6 +1037,60 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 3CX-Anbindung (Lückenanalyse 2026-09-30, Paket 3CX): eine Zeile je 3CX-Anlage mit dem Hash ihres
+  // API-Schlüssels (der Klartext wird nie gespeichert) und dem Journal-Verhalten, dazu ein Eintrag
+  // je protokolliertem Anruf. dedupe_key verhindert Doppelbuchungen, wenn 3CX einen Bericht wiederholt.
+  // suggested_minutes ist NUR ein Vorschlag; erst „Als Tätigkeit buchen“ legt einen Zeiteintrag an.
+  {
+    version: 37,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS threecx_systems (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          key_hash TEXT NOT NULL UNIQUE,
+          key_hint TEXT NOT NULL,
+          journal_mode TEXT NOT NULL DEFAULT 'append' CHECK (journal_mode IN ('append', 'append_only', 'new', 'off')),
+          journal_missed INTEGER NOT NULL DEFAULT 1,
+          journal_unknown TEXT NOT NULL DEFAULT 'log' CHECK (journal_unknown IN ('log', 'ticket')),
+          create_contacts INTEGER NOT NULL DEFAULT 0,
+          default_customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          demo INTEGER NOT NULL DEFAULT 0,
+          last_seen_at INTEGER,
+          created_by TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS phone_calls (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          system_id INTEGER REFERENCES threecx_systems(id) ON DELETE SET NULL,
+          dedupe_key TEXT NOT NULL UNIQUE,
+          direction TEXT NOT NULL,
+          call_type TEXT NOT NULL,
+          number_raw TEXT NOT NULL,
+          number_e164 TEXT,
+          contact_central_id TEXT,
+          contact_name TEXT,
+          customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+          ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+          extension TEXT,
+          agent_username TEXT,
+          agent_name TEXT,
+          duration_s INTEGER NOT NULL DEFAULT 0,
+          started_at INTEGER NOT NULL,
+          suggested_minutes INTEGER,
+          booked_entry_id INTEGER,
+          booked_by TEXT,
+          booked_at INTEGER,
+          result TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_phone_calls_ticket ON phone_calls(ticket_id);
+        CREATE INDEX IF NOT EXISTS idx_phone_calls_started ON phone_calls(started_at);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

@@ -166,7 +166,7 @@ const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig
 const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok", pausiert: "" };
 // Zeichen vor der Restzeit: der Zustand darf nie allein an der Farbe des Etiketts hängen.
 const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓", pausiert: "‖" };
-const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal", monitoring: "Monitoring" };
+const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal", monitoring: "Monitoring", telefon: "Telefon (3CX)" };
 // Bugfix 2026-09-24, Befund 5: die vier Anzeigezustaende des Schalters "Im Kundenportal
 // sichtbar" (server-seitig berechnet, siehe lib/portal-link.js portalVisibilityState()).
 const PORTAL_VISIBILITY_LABELS = { stichtag: "✓ sichtbar (neu seit Freischaltung)", freigegeben: "✓ sichtbar (freigegeben)", nicht_sichtbar: "– nicht sichtbar", verborgen: "✕ verborgen" };
@@ -561,6 +561,7 @@ const PAGES = {
   report: { title: "Leistungsnachweis", group: "Auswertung", perm: "abrechnung.sehen" },
   stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
   monatsbericht: { title: "Monatsberichte", group: "Auswertung", perm: "abrechnung.sehen" },
+  telefonie: { title: "Telefonie (3CX)", group: "Einstellungen", perm: "einstellungen.verwalten" },
   admin: { title: "Einstellungen", group: "Einstellungen", perm: "einstellungen.verwalten" },
 };
 const PAGE_ALIASES = { verwaltung: "report" };
@@ -681,6 +682,7 @@ function moduleMenuItemsHtml() {
     ]],
     ["Einstellungen", [
       allowed("admin") ? link("#/admin", "Einstellungen") : "",
+      allowed("telefonie") ? link("#/telefonie", "Telefonie (3CX)", "Anrufer erkennen, Anrufe protokollieren") : "",
       trashUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(trashUrl)}">Papierkorb<span class="menu-hint">im Kundenstamm</span></a>` : "",
     ]],
   ];
@@ -903,6 +905,9 @@ async function renderPage(tab, query) {
     setPageHeader(tab, can("stammdaten.verwalten") ? { primary: { id: "hdr-new-type", label: "Zeitart anlegen", icon: PLUS_ICON } } : {});
     document.getElementById("hdr-new-type")?.addEventListener("click", () => openActivityTypeDialog(null));
     await renderActivityTypesPage();
+  } else if (tab === "telefonie") {
+    setPageHeader(tab, { primary: { id: "hdr-new-3cx", label: "3CX-Anlage anlegen", icon: PLUS_ICON } });
+    await renderTelefonie(); // threecx.js
   } else if (tab === "textvorlagen") {
     // Für alle Nutzer (Rechte siehe lib/text-templates.js), deshalb nicht auf der Admin-Seite.
     setPageHeader(tab, { primary: { id: "hdr-new-text-tpl", label: "Vorlage anlegen", icon: PLUS_ICON } });
@@ -953,6 +958,8 @@ async function renderNewTicketRoute(query) {
     customerId,
     title: (params.get("title") || "").slice(0, 200),
     source: (params.get("source") || "").slice(0, 40),
+    reporterName: (params.get("reporter") || "").slice(0, 200),
+    reporterEmail: (params.get("reporterEmail") || "").slice(0, 254),
     deviceKey: (params.get("device") || "").trim().slice(0, 40),
   };
   // Die Liste darunter ist die Ansicht, zu der der Dialog gehört — und die bleibt, wenn er
@@ -1935,7 +1942,7 @@ function openMoveDialog(ticketId, fromStatus) {
 
 // Woher ein über `#/new?source=…` vorbelegtes Ticket kommt. Die Liste ist offen (jeder Wert wird
 // angezeigt), diese hier bekommen nur eine deutsche Beschriftung und eine passende Kategorie.
-const NEW_SOURCE_LABELS = { monitoring: "Monitoring", manual: "manuell", status: "Monitoring", doku: "Dokumentation", runbooks: "Runbooks", know: "Wissen" };
+const NEW_SOURCE_LABELS = { monitoring: "Monitoring", manual: "manuell", status: "Monitoring", doku: "Dokumentation", runbooks: "Runbooks", know: "Wissen", telefon: "Telefon (3CX)" };
 const NEW_SOURCE_CATEGORY = { monitoring: "Störung", status: "Störung" };
 
 // Vorbelegung des Kunden im Anlegen-Dialog: ausdrücklich übergeben → aktiver Kunde der Shell
@@ -1970,13 +1977,15 @@ async function openTicketDialog(existing, template, prefill) {
   if (!existing) {
     t.customerId = defaultCustomerId(p.customerId);
     if (p.title) t.title = p.title;
+    if (p.reporterName) t.reporterName = p.reporterName;
+    if (p.reporterEmail) t.reporterEmail = p.reporterEmail;
     if (!t.category && p.source && NEW_SOURCE_CATEGORY[p.source]) t.category = NEW_SOURCE_CATEGORY[p.source];
   }
   const sourceHint = !existing && p.source
     ? `<p class="callout" role="status">Vorbelegt aus <strong>${escapeHtml(NEW_SOURCE_LABELS[p.source] || p.source)}</strong>. Bitte prüfen und ergänzen — angelegt wird das Ticket erst mit „Ticket anlegen“.</p>`
     : "";
   // „Erweitert" ist offen, wenn dort beim Bearbeiten schon etwas steht — sonst zu.
-  const extrasFilled = !!(existing && (t.category || t.reporterName || t.reporterEmail || t.dueAt));
+  const extrasFilled = !!((existing && (t.category || t.reporterName || t.reporterEmail || t.dueAt)) || p.reporterName || p.reporterEmail);
   const overlay = openDialog(`
     <h2>${existing ? "Ticket bearbeiten" : "Ticket anlegen"}</h2>
     ${existing ? "" : `<p class="dialog-subtitle muted">Leistung für einen Kunden</p>`}
@@ -2409,6 +2418,8 @@ function alertEventSuffix(p) {
 function eventTextFor(e) {
   const p = e.payload || {};
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
+  if (e.kind === "call") return `Anruf ${p.richtung === "ausgehend" ? "an" : "von"} ${p.nummer || "unbekannt"} (${({ Inbound: "eingehend", Outbound: "ausgehend", Missed: "verpasst", Notanswered: "nicht angenommen" })[p.art] || p.art}${p.dauerSekunden ? `, ${Math.floor(p.dauerSekunden / 60)}:${String(p.dauerSekunden % 60).padStart(2, "0")} min` : ""}${p.nebenstelle ? `, Nebenstelle ${p.nebenstelle}` : ""}) protokolliert`;
+  if (e.kind === "call_booked") return `Tätigkeit aus Anruf erfasst (${p.minutes} Minuten)`;
   if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}`;
   if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
   if (e.kind === "team") return `Gruppe: ${p.from || "keine"} → ${p.to || "keine"}`;
@@ -2900,6 +2911,7 @@ async function renderTicketDetail(id) {
           <ul class="timeline" id="timeline">${timelineHtml(t, "alle", eventTextFor)}</ul>`)}
 
         <!-- Ans Ende der Hauptspalte (Nutzerwunsch 2026-09-23: „Planung kann runter"). -->
+        ${callsCardHtml(t)}
         ${appointmentCardHtml(t)}
       </div>
 
@@ -2911,6 +2923,7 @@ async function renderTicketDetail(id) {
           <dl class="facts">
             <div><dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd></div>
             <div><dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd></div>
+            ${t.contactPhones ? `<div><dt>Telefon</dt><dd>${t.contactPhones.phone ? telLinkHtml(t.contactPhones.phone, t.contactPhones.phoneHref) : ""}${t.contactPhones.phone && t.contactPhones.mobile ? "<br>" : ""}${t.contactPhones.mobile ? `${telLinkHtml(t.contactPhones.mobile, t.contactPhones.mobileHref)} <span class="muted">(mobil)</span>` : ""}</dd></div>` : ""}
             <div><dt>Kategorie</dt><dd><span class="inline-field" ${inlineAttrs("category")}>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</span></dd></div>
             <div><dt>Quelle</dt><dd>${escapeHtml(SOURCE_LABELS[t.source] || t.source)}</dd></div>
             <div><dt>Angelegt</dt><dd>${fmtDate(t.createdAt)}${t.createdBy ? ` <span class="muted">von ${escapeHtml(userLabel(t.createdBy))}</span>` : ""}</dd></div>

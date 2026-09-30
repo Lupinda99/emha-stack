@@ -40,6 +40,8 @@ const A = require("./lib/attachments");
 const { lookupCustomerByEmail, GENERIC_DOMAINS } = require("./lib/customer-lookup");
 const inbound = require("./lib/mail-inbound");
 const MB = require("./lib/mailboxes");
+const THREECX = require("./lib/threecx-routes");
+const PHONE = require("./lib/phone");
 const mailboxPoll = require("./lib/mailbox-poll");
 const mailboxSecrets = require("./lib/mailbox-secrets");
 const N = require("./lib/notify");
@@ -3207,6 +3209,13 @@ function createApp(options = {}) {
     // Kontakt" statt nichts (customers löscht Kontakte nicht mehr hart, Tiefe-Runde 2026-09-26).
     t.contactName = t.contactCentralId ? (customerContacts.find((c) => String(c.id) === String(t.contactCentralId)) || {}).name || "Ehemaliger Kontakt" : null;
     t.contacts = customerContacts.map((c) => ({ id: String(c.id), name: c.name }));
+    // 3CX: Rufnummern des Ansprechpartners (für tel:-Links, Click-to-Call im 3CX-Client) und die
+    // protokollierten Anrufe samt Tätigkeitsvorschlag.
+    const phoneContact = t.contactCentralId ? customerContacts.find((c) => String(c.id) === String(t.contactCentralId)) : null;
+    t.contactPhones = phoneContact && (phoneContact.phone || phoneContact.mobile)
+      ? { phone: phoneContact.phone || null, mobile: phoneContact.mobile || null, phoneHref: PHONE.telHref(phoneContact.phone), mobileHref: PHONE.telHref(phoneContact.mobile) }
+      : null;
+    t.calls = app.threecx ? app.threecx.callsForTicket(row.id) : [];
     // "Als Wissensartikel übernehmen" (Mehr-Menü): welcher know-Eintrag schon aus diesem Ticket
     // entstanden ist, falls einer -- steuert, ob das Menü die Aktion oder den fertigen Link zeigt.
     t.knowEntryId = row.know_entry_id || null;
@@ -5092,6 +5101,24 @@ function createApp(options = {}) {
       newUnassigned: newUnassigned.slice(0, 50),
       overdue: overdue.slice(0, 50),
     });
+  });
+
+  // --- 3CX-Anbindung (lib/threecx-routes.js): /api/public/3cx/* mit API-Schlüssel, Verwaltung, Anrufer-Popup ---
+  THREECX.install(app, {
+    db, sync, authUser, requireAdmin, addEvent, ticketLabel, V, VIS, PERMISSIONS, resolveActivity, insertActivity, q,
+    createTicket: (...args) => createTicket(...args),
+    unassignedCustomerId: () => unassignedCustomerId(db),
+    baseUrl: PUBLIC_BASE_URL,
+    brand: BRAND_NAME,
+    customersUrl: CUSTOMERS_PUBLIC_URL,
+    customersBase: CUSTOMERS_URL,
+    customersSecret: CUSTOMERS_INTERNAL_SECRET,
+    rateMax: Number(process.env.THREECX_RATE_MAX) || 240,
+    failMax: Number(process.env.THREECX_FAIL_MAX) || 10,
+  });
+  app.get("/anrufer", (req, res) => {
+    res.set("X-Robots-Tag", "noindex, nofollow");
+    res.sendFile(path.join(__dirname, "public", "anrufer.html"));
   });
 
   // --- Public form ----------------------------------------------------------------------------------

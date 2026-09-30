@@ -559,6 +559,7 @@ function run({ dryRun = false } = {}) {
   }
 
   seedMailboxes(db, now, dryRun, summary);
+  seedTelefonie(db, now, dryRun, summary);
   return summary;
 }
 
@@ -602,6 +603,58 @@ function seedMailboxes(db, now, dryRun, summary) {
   });
 }
 
+// 3CX-Anbindung: eine Demo-Anlage OHNE gültigen Schlüssel (der Hash stammt von Zufallsbytes, die nie
+// ausgegeben werden — 3CX kann sich damit nicht anmelden) und zwei protokollierte Anrufe der
+// Musterbau GmbH an deren erstem offenen Demo-Ticket, damit die Karte „Telefonate“ samt
+// Tätigkeitsvorschlag und das Anrufprotokoll gefüllt aussehen. Die Rufnummern der Ansprechpartner
+// (Petra Musterfrau 0731 1234561, Jonas Musterbauer 0731 1234562) stehen im Kundenstamm-Seed.
+// Erkannt über den Anlagennamen bzw. den Dedupe-Schlüssel; ein zweiter Lauf legt nichts doppelt an.
+const DEMO_3CX_SYSTEM = "3CX Demo-Anlage";
+const DEMO_3CX_CALLS = [
+  { key: "demo-3cx-1", type: "Inbound", direction: "eingehend", number: "+49 731 1234561", name: "Petra Musterfrau", seconds: 312, ext: "105", agent: "Anna Schmidt", hoursAgo: 26 },
+  { key: "demo-3cx-2", type: "Outbound", direction: "ausgehend", number: "+49 731 1234562", name: "Jonas Musterbauer", seconds: 95, ext: "106", agent: "Ben Keller", hoursAgo: 3 },
+];
+
+function seedTelefonie(db, now, dryRun, summary) {
+  summary.threecxSystemsCreated = 0;
+  summary.callsCreated = 0;
+  let system = db.prepare("SELECT id FROM threecx_systems WHERE name = ?").get(DEMO_3CX_SYSTEM);
+  if (!system) {
+    summary.threecxSystemsCreated++;
+    if (!dryRun) {
+      const hash = crypto.createHash("sha256").update(crypto.randomBytes(32)).digest("hex");
+      const info = db
+        .prepare(
+          `INSERT INTO threecx_systems (name, key_hash, key_hint, journal_mode, journal_missed, journal_unknown, create_contacts, active, demo, created_by, created_at, updated_at)
+           VALUES (?, ?, 'tcx_demo…000', 'append', 1, 'log', 0, 0, 1, 'demo', ?, ?)`
+        )
+        .run(DEMO_3CX_SYSTEM, hash, now, now);
+      system = { id: Number(info.lastInsertRowid) };
+    }
+  }
+  const customer = db.prepare("SELECT id FROM customers WHERE name = ?").get(DEMO_BILLING_CUSTOMER);
+  const ticket = customer
+    ? db.prepare("SELECT id FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY id LIMIT 1").get(customer.id)
+    : null;
+  if (!ticket) return;
+  for (const c of DEMO_3CX_CALLS) {
+    if (db.prepare("SELECT 1 FROM phone_calls WHERE dedupe_key = ?").get(c.key)) continue;
+    summary.callsCreated++;
+    if (dryRun || !system) continue;
+    const started = now - c.hoursAgo * HOUR;
+    const suggested = Math.max(1, Math.ceil(c.seconds / 60));
+    const e164 = c.number.replace(/\s/g, "");
+    db.prepare(
+      `INSERT INTO phone_calls (system_id, dedupe_key, direction, call_type, number_raw, number_e164, contact_central_id, contact_name, customer_id, ticket_id,
+         extension, agent_username, agent_name, duration_s, started_at, suggested_minutes, result, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'angehaengt', ?)`
+    ).run(system.id, c.key, c.direction, c.type, c.number, e164, c.name, customer.id, ticket.id, c.ext, c.agent, c.seconds, started, suggested, started);
+    db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, '3cx', 'call', ?, ?)").run(
+      ticket.id, JSON.stringify({ richtung: c.direction, art: c.type, dauerSekunden: c.seconds, nummer: e164, nebenstelle: c.ext, vorschlagMinuten: suggested }), started
+    );
+  }
+}
+
 function printSummary(summary, dryRun) {
   const verb = dryRun ? "würden angelegt" : "angelegt";
   console.log(`tickets Demo-Seed${dryRun ? " (--dry-run)" : ""}`);
@@ -614,8 +667,9 @@ function printSummary(summary, dryRun) {
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
   console.log(`  Material-Positionen ${verb}: ${summary.materialsCreated || 0} · Termine ${verb}: ${summary.appointmentsCreated || 0} (Demo-Tickets der ${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  E-Mail-Eingang ${verb}: ${summary.mailboxesCreated || 0} Demo-Postfächer (inaktiv, example.invalid) · ${summary.mailRulesCreated || 0} Routing-Regeln (aus)`);
+  console.log(`  3CX ${verb}: ${summary.threecxSystemsCreated || 0} Demo-Anlage (ohne gültigen Schlüssel) · ${summary.callsCreated || 0} Anrufe`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

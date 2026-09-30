@@ -1048,6 +1048,60 @@ Reaktionswarnung, nach einer Prioritätserhöhung oder Wiedereröffnung nie wied
 Fälligkeit, darf erneut gemeldet werden. Alteinträge ohne `frist` sperren die Frist, die damals
 lief (keine Mailwelle nach dem Update). Der Mail-`dedupeKey` enthält Frist und Fälligkeit.
 
+### 3CX-Anbindung (Lückenanalyse 2026-09-30, Migration 37)
+
+3CX V20 ruft den Service Desk über eine „Server Side CRM“-Vorlage auf: Kontaktsuche per Rufnummer, Kontaktanlage aus dem
+3CX-Client und Anruf-Journal. Code: `lib/phone.js` (Rufnummern), `lib/threecx.js` (Fachlogik, XML-Vorlage),
+`lib/threecx-routes.js` (Routen), `public/threecx.js` (Verwaltungsseite, Karte „Telefonate“), `public/anrufer.html` +
+`anrufer.js` (Popup). Handbuch: `know/handbuch/telefonie-3cx.md`. Tests: `test/phone.test.js`, `test/threecx.test.js`.
+
+**Tabellen:** `threecx_systems` (eine Zeile je 3CX-Anlage: Name, `key_hash` = SHA-256 des Schlüssels, `key_hint`, Journal-Modus
+`append | append_only | new | off`, `journal_missed`, `journal_unknown` `log | ticket`, `create_contacts`, `default_customer_id`,
+`active`, `demo`, `last_seen_at`) und `phone_calls` (ein Anruf: Richtung, Art, Nummer roh/E.164, Kontakt, Ticket, Nebenstelle,
+Mitarbeiter, Dauer, `suggested_minutes`, `booked_entry_id`, `dedupe_key` UNIQUE). `phone_calls` steht in
+`VIS.CUSTOMER_REFS` (mit dem Kunden weg) und wird von `lib/contact-scrub.js` anonymisiert.
+
+**Endpunkte für 3CX** (ohne Authentik, Kopf `X-Api-Key` oder `Authorization: Bearer`):
+
+| Methode, Pfad | Zweck |
+|---|---|
+| `GET /api/public/3cx/ping` | Schlüssel prüfen |
+| `GET /api/public/3cx/contact?number=` | Suche → `{ contacts: [{ id, firstName, lastName, company, email, phoneBusiness, phoneMobile, phoneOther, url, openTickets }] }`, leer = kein Treffer (200) |
+| `POST /api/public/3cx/contact` | Kontakt anlegen (nur mit „Kontaktanlage erlaubt“; Kunde per Firmenname oder Standardkunde) |
+| `POST /api/public/3cx/journal` | `{ callType, number, name, entityId, agent, agentName, agentEmail, durationSeconds, startedAt }` |
+
+**Schlüssel:** `tcx_` + 256 Bit Zufall, nur der Hash liegt in der Datenbank, der Klartext wird genau einmal beim Anlegen bzw.
+Erneuern geliefert (`Cache-Control: no-store`). Rate-Limit: 240 Anfragen/min je Schlüssel, 10 Fehlversuche/min je IP
+(`THREECX_RATE_MAX`, `THREECX_FAIL_MAX`), danach 429 mit `Retry-After`.
+
+**Ausnahme zu Bauregel 13 und Caddy:** Die Pfade liegen unter `/api/public/*`, das im Block `tickets.{$DOMAIN}` schon offen ist
+(`@public`, gleiches Muster wie Meldeformular/Statuslink); Caddy setzt dort das interne Geheimnis selbst, die allgemeine Sperre
+bleibt also die erste Middleware. Die zusätzliche Prüfung ist der API-Schlüssel je Anlage (`keyAuth` in
+`lib/threecx-routes.js`). Caddy schneidet `X-Api-Key` und die Query `number=` (Rufnummer) aus dem Zugriffsprotokoll.
+`/anrufer` und alles andere bleibt hinter SSO.
+
+**Rufnummern:** `normalizePhone` bringt 0731…, +49…, 0049…, „+49 (0) 731“, Bindestriche, „Durchwahl 61“ auf E.164; nackte Ziffern
+(3CX kürzt je nach Einstellung) gelten als „bare“. `matchNumber`: 1. gleiche Ziffernfolge, 2. Nebenstelle (1–4 Ziffern Unterschied
+zu einer gespeicherten Zentrale, ab 8 Ziffern), 3. nackte Ziffern über die Endziffern (ab 6). Ein schwächerer Treffer verdrängt nie
+einen exakten. Kontakte kommen aus dem Sync-Zwischenspeicher (`sync.listContacts`), es gibt keinen Netzaufruf je Anruf.
+
+**Journal:** Zuordnung über `entityId` (Kontakt-Kennung aus der Suche), sonst über die Nummer; mehrdeutig (verschiedene Kunden) =
+unbekannt. Modus `append` hängt einen internen Kommentar (Autor `3cx`) an das jüngste offene Ticket des Kontakts
+(`contact_central_id`), sonst neues Ticket über `createTicket` (Quelle `telefon`, Zuständig = Mitarbeiter mit passender
+`users_seen.email`). Ereignis `call` im Verlauf. Dublette = gleiche Anlage, Beginn, Nummer, Nebenstelle, Art. Die Dauer wird nur
+als `suggested_minutes` gemerkt; `POST /api/tickets/:id/calls/:callId/book` (Recht „Zeiten erfassen“) legt erst dann eine Tätigkeit
+an (einmal, sonst 409), Ereignis `call_booked`.
+
+**Oberfläche:** Mehr → Einstellungen → „Telefonie (3CX)“ (`#/telefonie`, Recht „Einstellungen verwalten“): Anlagen, Einrichtung in
+3CX mit Vorlagen-Download (`GET /api/settings/threecx/template.xml`, Adresse aus `PUBLIC_BASE_URL`), letzte Anrufe. Ticketakte:
+Karte „Telefonate“, Zeile „Telefon“ des Ansprechpartners als `tel:`-Links (auch in der Kundenakte). Popup:
+`/anrufer?number=` bzw. `?contact=` (`GET /api/calls/lookup`, nur sichtbare Tickets); „Neues Ticket für diesen Anrufer“ öffnet
+`#/new` mit Kunde, Titel, Melder.
+
+**Grenzen:** Die Vorlage folgt der dokumentierten XML-Beschreibung von 3CX V20, ist aber nicht gegen eine echte Anlage getestet
+(3CX-Test-Knopf verwenden). Ein per Popup angelegtes Ticket bekommt den Ansprechpartner nicht automatisch (der Dialog kennt nur
+Melder-Name und -E-Mail). Rate-Limits sind prozesslokal. Kein Chat-Journal (`ReportChat`), keine Freitextsuche aus 3CX.
+
 ### Verwaltungsseiten im Mehr-Menü
 Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht direkt im Mehr-Menü, Recht
 `stammdaten.verwalten`/`wartungsplaene.verwalten`/`automatisierungen.verwalten`/
@@ -1075,6 +1129,7 @@ Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht direkt im Mehr-
   Ordner. Zugangsdaten stehen ausschließlich in der Umgebung und werden **nie** angezeigt oder
   über die Oberfläche geändert.
 - **Signatur** unter allen E-Mails an den Melder (höchstens 1000 Zeichen).
+- **Telefonie (3CX)** (`#/telefonie`): 3CX-Anlagen mit API-Schlüssel, Vorlagen-Download, Anleitung, letzte Anrufe — siehe „3CX-Anbindung“ oben.
 
 ## Kundenportal: Ticketliste, Bestätigen/Schließen, Zufriedenheit, Monatsberichte (Tiefe-Runde portal-inhalte)
 
