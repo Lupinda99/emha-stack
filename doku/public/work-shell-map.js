@@ -1,0 +1,115 @@
+// work-shell-map.js — reine Logik der Arbeitsfläche (Ninja-Rahmen Welle 1, 2026-09-30): welche Adresse
+// volle Breite bekommt, welcher Eintrag der Seitenleiste aktiv ist, was in „Zuletzt besucht"
+// geschrieben wird, wie ein Stern (data-fav) gelesen wird und welche Einträge die Leiste zeigt.
+// Ohne DOM, geprüft in work-shell-map.test.js (window.dokuWorkShell im Browser, module.exports in Node).
+(function (root) {
+  "use strict";
+
+  const ID = "[1-9]\\d{0,8}";
+  const FAV_CUSTOMER = new RegExp(`^customer:(${ID})$`);
+  const FAV_DEVICE = new RegExp(`^device:(${ID}):(${ID}|a${ID}|agent-${ID}|r${ID})$`);
+  const DEVICE_KEY = new RegExp(`^(?:${ID}|a${ID}|agent-${ID}|r${ID})$`);
+
+  // Hash → { parts, query }. Alles vor „?" ist der Pfad; ein leerer Hash ist die Startansicht.
+  function parseHash(hash) {
+    const raw = String(hash || "").replace(/^#/, "");
+    const qi = raw.indexOf("?");
+    const path = qi < 0 ? raw : raw.slice(0, qi);
+    const query = new URLSearchParams(qi < 0 ? "" : raw.slice(qi + 1));
+    return { parts: path.split("/").filter(Boolean), query };
+  }
+
+  // Volle Breite (main.page-work): der RMM-Bereich und alles unter einem Kunden. Kundenliste,
+  // Datenpflege, Schrank-Editor und Start bleiben, wie sie waren.
+  function isWorkRoute(hash) {
+    const { parts } = parseHash(hash);
+    if (parts[0] === "rmm") return true;
+    return parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1]);
+  }
+
+  // Die Adressen der RMM-Konfiguration: jede Seite mit der Seitenleiste „Globale RMM-Einstellungen".
+  // Alles andere unter #/rmm, das nicht Dashboard, Geräte oder Alarme ist, gehört dorthin. Achtung
+  // Welle 2: #/rmm/software ist heute noch der Softwarekatalog (Konfiguration); wird daraus der
+  // Reiter „Software" des Dashboards, gehört „software" in RMM_DASHBOARD_PAGES.
+  const RMM_DASHBOARD_PAGES = new Set(["kunden", "patching", "aktivitaeten"]);
+
+  // Aktiver Eintrag der Seitenleiste zu einer Adresse: { key, exact }. exact = die Seite ist genau
+  // die des Eintrags (aria-current="page"), sonst liegt sie darunter (aria-current="true").
+  function activeNav(hash) {
+    const { parts, query } = parseHash(hash);
+    const [a, b] = parts;
+    if (!a) return { key: "kunden", exact: true };
+    if (a === "kunden") return { key: "kunden", exact: parts.length === 1 };
+    if (a === "datenpflege") return { key: "datenpflege", exact: parts.length === 1 };
+    if (a === "rmm") {
+      if (!b) {
+        if (query.get("ansicht") === "geraete") return { key: "geraete", exact: true };
+        return { key: "dashboard", exact: true };
+      }
+      if (b === "geraete") return { key: "geraete", exact: parts.length === 2 };
+      if (b === "alarme") return { key: "alarme", exact: parts.length === 2 };
+      if (b === "vorfaelle") return { key: "alarme", exact: false };
+      if (RMM_DASHBOARD_PAGES.has(b)) return { key: "dashboard", exact: false };
+      return { key: "konfiguration", exact: b === "konfiguration" && parts.length === 2 };
+    }
+    return { key: null, exact: false };
+  }
+
+  // Was beim Öffnen einer Adresse in „Zuletzt besucht" gehört: ein Gerät (auch die alte Adresse für einen
+  // Agenten ohne Gerät, agent-<id>, wird a<id>) oder sonst der Kunde. Sonst null (Liste, RMM, Datenpflege).
+  function historyTarget(hash) {
+    const { parts } = parseHash(hash);
+    if (parts[0] !== "kunden" || parts.length < 2 || !/^[1-9]\d{0,8}$/.test(parts[1])) return null;
+    if (parts[2] === "geraete" && parts[3] && DEVICE_KEY.test(parts[3])) {
+      const key = parts[3].startsWith("agent-") ? `a${parts[3].slice(6)}` : parts[3];
+      return { kind: "device", ref: `${parts[1]}:${key}` };
+    }
+    if (parts[2] === "abbau") return null;
+    return { kind: "customer", ref: parts[1] };
+  }
+
+  // data-fav="customer:33" | "device:33:513" | "device:33:a12" → { kind, ref, key } oder null.
+  function parseFav(attr) {
+    const s = String(attr || "").trim();
+    let m = FAV_CUSTOMER.exec(s);
+    if (m) return { kind: "customer", ref: m[1], key: `customer:${m[1]}` };
+    m = FAV_DEVICE.exec(s);
+    if (m) {
+      const key = m[2].startsWith("agent-") ? `a${m[2].slice(6)}` : m[2];
+      return { kind: "device", ref: `${m[1]}:${key}`, key: `device:${m[1]}:${key}` };
+    }
+    return null;
+  }
+  const favKey = (item) => `${item.kind}:${item.ref}`;
+
+  // Die Einträge der Seitenleiste. can: Rechtsprüfung der App (can("rmm.view")). Ohne RMM-Recht nur
+  // Kunden und Datenpflege; Favoriten/Verlauf kommen vom Server (der lässt Agenten ohne Recht weg).
+  const NAV_ITEMS = [
+    { key: "dashboard", label: "Dashboard", href: "#/rmm", icon: "dash", rmm: true },
+    { key: "geraete", label: "Geräte", href: "#/rmm/geraete", icon: "devices", rmm: true },
+    { key: "alarme", label: "Alarme", href: "#/rmm/alarme", icon: "alert", rmm: true, count: true },
+    { key: "kunden", label: "Kunden", href: "#/kunden", icon: "building" },
+    { key: "konfiguration", label: "Konfiguration", href: "#/rmm/konfiguration", icon: "gear", rmm: true },
+  ];
+  const NAV_BOTTOM = [{ key: "datenpflege", label: "Datenpflege", href: "#/datenpflege", icon: "tool" }];
+
+  function navModel({ can, hash, alerts }) {
+    const cur = activeNav(hash);
+    const allowed = (it) => !it.rmm || (typeof can === "function" && can("rmm.view"));
+    const build = (it) => ({
+      key: it.key, label: it.label, href: it.href, icon: it.icon,
+      current: cur.key === it.key ? (cur.exact ? "page" : "true") : null,
+      count: it.count && Number.isFinite(alerts) && alerts > 0 ? alerts : 0,
+    });
+    return { main: NAV_ITEMS.filter(allowed).map(build), bottom: NAV_BOTTOM.filter(allowed).map(build) };
+  }
+
+  // Zahl für die Anzeige: 1–99 wörtlich, darüber „99+".
+  function countLabel(n) {
+    return n > 99 ? "99+" : String(n);
+  }
+
+  const api = { parseHash, isWorkRoute, activeNav, historyTarget, parseFav, favKey, navModel, countLabel, NAV_ITEMS, NAV_BOTTOM };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.dokuWorkShell = api;
+})(typeof window !== "undefined" ? window : globalThis);
