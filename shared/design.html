@@ -794,16 +794,21 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
        (<code>.work-shell.is-collapsed</code>: nur Symbole, Beschriftung bleibt für Vorlesehilfen);
        unter 900&nbsp;px ist sie eine Schublade (Knopf <code>.work-drawer-btn</code> in der Kopfleiste,
        Escape und Klick daneben schließen). Der Hauptbereich trägt <code>main.page-work</code> (volle
-       Breite, Playbook 1a); das Fenster bleibt der Scroll-Container. Die Leiste füllt
-       <code>doku/public/work-shell-ui.js</code>; hier steht sie statisch.</p>
+       Breite, Playbook 1a); das Fenster bleibt der Scroll-Container. Verhalten (Rendern, Einklappen,
+       Schublade, Stern, Verlauf, Zahlen) steckt im gemeinsamen Motor <code>shared/work-shell.js</code>;
+       doku und tickets liefern nur ihr Modell (Einträge, Gruppen, Endpunkte) in
+       <code>work-shell-ui.js</code>. Hier steht die Leiste statisch.</p>
+    <p>Eine <strong>Zahl am Eintrag</strong> (<code>.work-nav-count</code>) ist neutral (grau) und steht
+       hinter der Bezeichnung; nur was Aufmerksamkeit braucht, bekommt <code>.is-danger</code> — und dann
+       steht ein Zeichen (✕) in der Zahl, nie nur die Farbe (doku: offene Alarme, tickets: gerissene SLA).</p>
     <div class="demo block">
       <div class="work-shell demo-work-shell">
         <aside class="work-side" aria-label="Beispiel-Navigation">
           <div class="work-side-scroll">
             <nav class="work-nav" aria-label="Bereiche">
               <a class="work-nav-link" href="#arbeitsflaeche" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg><span class="work-nav-label">Dashboard</span></a>
-              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="work-nav-label">Geräte</span></a>
-              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span class="work-nav-label">Alarme</span><span class="work-nav-count" aria-label="11 offen">11</span></a>
+              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="work-nav-label">Geräte</span><span class="work-nav-count"><span class="sr-only">Anzahl: </span>72</span></a>
+              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span class="work-nav-label">Alarme</span><span class="work-nav-count is-danger"><span aria-hidden="true">✕</span> <span class="sr-only">Offen: </span>11</span></a>
               <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/></svg><span class="work-nav-label">Kunden</span></a>
             </nav>
             <div class="work-nav-group">
@@ -829,9 +834,11 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
        Schnellsymbole; rechts die Aktionen), Einleitung, Statuszeile, darunter die vorhandenen
        <code>.tabs</code>. Der Streifen links am Titel (<code>.has-stripe</code> + <code>.st-*</code>)
        ist Zustand nur zusätzlich — die Statuszeile nennt ihn mit Zeichen und Wort. Der Stern
-       (<code>button.fav-star[data-fav]</code>) wird von <code>work-shell-ui.js</code> verdrahtet:
-       <code>customer:&lt;id&gt;</code> oder <code>device:&lt;kunde&gt;:&lt;schlüssel&gt;</code>
-       (Schlüssel wie in der Adresse: Zahl, <code>agent-&lt;id&gt;</code>, <code>r&lt;id&gt;</code>).</p>
+       (<code>button.fav-star[data-fav]</code>) wird vom Motor <code>shared/work-shell.js</code> verdrahtet:
+       doku <code>customer:&lt;id&gt;</code> oder <code>device:&lt;kunde&gt;:&lt;schlüssel&gt;</code>
+       (Schlüssel wie in der Adresse: Zahl, <code>agent-&lt;id&gt;</code>, <code>r&lt;id&gt;</code>), tickets
+       <code>ticket:&lt;id&gt;</code>. Den Kopf setzt der Code einer App aus einer Beschreibung (tickets:
+       <code>setHeader({ crumbs, title, icon, stripe, fav, quick, intro, status, actions, menuHtml, tabs })</code>).</p>
     <div class="demo block">
       <div class="view-header page-head">
         <nav class="page-crumbs" aria-label="Pfad"><a href="#arbeitsflaeche">Kunden</a><span aria-hidden="true">›</span><a href="#arbeitsflaeche">Musterbau GmbH</a><span aria-hidden="true">›</span><a href="#arbeitsflaeche">Zentrale Ulm</a><span aria-hidden="true">›</span><a href="#arbeitsflaeche">SRV-FILE01</a><span aria-hidden="true">›</span><span aria-current="page">Überblick</span></nav>
@@ -878,7 +885,7 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
     <h3>Körper: Spalten, Listen mit Streifen, Betriebszustand</h3>
     <p><code>.work-body</code> trägt die Ansicht unter den Reitern; mit <code>.is-fit</code> hat er ab
        1181&nbsp;px eine feste Höhe bis zum Fensterunterrand (<code>--work-top</code> misst
-       <code>work-shell-ui.js</code>), die Spalten (<code>.work-col.is-scroll</code>) scrollen einzeln,
+       <code>shared/work-shell.js</code>), die Spalten (<code>.work-col.is-scroll</code>) scrollen einzeln,
        <code>.card.is-fill</code> + <code>.card-scroll</code> füllen den Rest. Drei gleiche Spalten:
        <code>.work-cols.cols-3</code>; schmal–breit–mittel: <code>.work-cols.cols-121</code>. Unter
        1181&nbsp;px steht alles untereinander und die Seite scrollt normal. Karten im Körper sind dichter

@@ -3757,7 +3757,7 @@ input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
 
    Das Fenster bleibt der Scroll-Container (Code, der window.scrollTo/scrollBy nutzt, geht weiter).
    Die Seitenleiste klebt (position: sticky) unter der Kopfleiste. Für .is-fit misst
-   doku/public/work-shell-ui.js den Abstand zum Fensteroberrand und setzt --work-top.
+   shared/work-shell.js den Abstand zum Fensteroberrand und setzt --work-top.
    Unter 1181 px scrollt alles normal, unter 900 px wird die Seitenleiste eine Schublade.
 
    Zustand: .st-ok · .st-warn · .st-crit · .st-off · .st-none setzen --st (Fläche/Streifen) und
@@ -3929,7 +3929,7 @@ main.page-work {
 }
 
 /* Schublade unter 900 px: Knopf in der Kopfleiste (.work-drawer-btn), Leiste gleitet von links,
-   Klick daneben, Escape und Navigation schließen sie (work-shell-ui.js). visibility statt bloßem
+   Klick daneben, Escape und Navigation schließen sie (shared/work-shell.js). visibility statt bloßem
    Verschieben, damit nichts Verstecktes den Fokus bekommt. */
 @media (max-width: 899px) {
   .work-shell { display: block; }
@@ -4057,7 +4057,7 @@ main.page-work {
 }
 
 /* Favoriten-Stern: <button class="fav-star" data-fav="customer:33|device:33:513|device:33:agent-12">.
-   Zustand (aria-pressed), Titel, Symbol und die Seitenleiste verdrahtet work-shell-ui.js
+   Zustand (aria-pressed), Titel, Symbol und die Seitenleiste verdrahtet shared/work-shell.js
    global — die Ansicht liefert nur den Knopf. Gefüllt = Favorit (Zeichen UND Titel, nie nur Farbe). */
 .fav-star {
   display: inline-flex;
@@ -4087,7 +4087,7 @@ main.page-work {
   .work-cols.cols-3, .work-cols.cols-121 { grid-template-columns: minmax(0, 1fr); }
 }
 /* Ab 1181 px: feste Höhe bis zum Fensterunterrand, die Spalten scrollen einzeln. --work-top setzt
-   work-shell-ui.js (Abstand des Körpers zum Fensteroberrand); der Rückfall reicht für eine Seite
+   shared/work-shell.js (Abstand des Körpers zum Fensteroberrand); der Rückfall reicht für eine Seite
    ohne das Skript, ein Kopf mit Reitern ist rund 14 rem hoch. */
 @media (min-width: 1181px) {
   .work-body.is-fit {
@@ -4169,7 +4169,7 @@ main.page-work {
 /* --- 11.5 Betriebszustand: Balken, Legende, Problemliste ------------------------------------
    Balken: <div class="health-bar" role="img" aria-label="Gesund 12, …">
              <span class="st-ok" data-w="12"></span><span class="st-warn" data-w="6"></span>…</div>
-   data-w ist der Anteil; work-shell-ui.js setzt --w daraus (kein style="" im Markup). role="img" mit
+   data-w ist der Anteil; shared/work-shell.js setzt --w daraus (kein style="" im Markup). role="img" mit
    Textalternative gehört dazu (ein Balken ohne Zahlen sagt Vorlesehilfen nichts) und unterscheidet
    ihn zugleich vom schmalen Fortschrittsbalken .health-bar in doku/styles.css (Auslastung, 3 px).
    Legende: <ul class="health-legend"><li class="st-ok">✓ Gesund <b>12</b> (44 %)</li>…</ul>   */
