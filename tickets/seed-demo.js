@@ -7,6 +7,9 @@
 // nichts doppelt an. Läuft im Container per `node seed-demo.js`.
 "use strict";
 
+// Wie server.js: jeder fetch() an customers bekommt das dienst-eigene Kundenstamm-Geheimnis
+// (lib/customers-caller.js). Ohne das lehnt customers die Kontaktliste mit 401 ab.
+require("./lib/customers-caller").install({ app: "tickets" });
 const crypto = require("crypto");
 const { getDb, nextTicketNumber, newPublicToken } = require("./lib/db");
 const { computeDueDates } = require("./lib/sla");
