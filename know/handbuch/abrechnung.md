@@ -12,8 +12,8 @@ daraus die Datei oder den Rechnungsentwurf.
 
 # Zeit erfassen
 
-- An jedem Ticket: **„Zeit erfassen“** (Minuten, Datum, Beschreibung, abrechenbar ja/nein) oder
-  die Stoppuhr **„Zeit messen“**.
+- An jedem Ticket: **„Tätigkeit erfassen“** im Kopf der Akte (Minuten, Datum, Beschreibung, abrechenbar ja/nein) oder
+  die Stoppuhr **„Zeit messen“** (Uhr-Symbol neben dem Titel).
 - Die Beschreibung steht später beim Kunden auf dem Leistungsnachweis. Schreib sie so, dass er sie
   versteht.
 - **Nicht abrechenbar** (Kulanz, eigener Fehler) steht trotzdem auf dem Nachweis, mit Betrag null.
@@ -100,7 +100,7 @@ werden sie nie.
 
 # Zum Monatsende: der Abrechnungslauf
 
-Mehr → **Abrechnung** (Recht „Abrechnungsläufe“).
+Seitenleiste → **Auswertung** → Reiter **Abrechnung** (Recht „Abrechnungsläufe“).
 
 1. Monat wählen. Die Liste zeigt je Kunde, was offen ist: Zeit, Material, Pauschale, Mehrstunden,
    Betrag, dazu Hinweise.
@@ -113,7 +113,7 @@ Mehr → **Abrechnung** (Recht „Abrechnungsläufe“).
    (AB-JJJJ-MM-nnnn). Seine Zeiten und Materialien sind ab dann gesperrt, erkennbar an
    „✓ festgeschrieben“. Hat sich seit dem Entwurf etwas geändert, kommt eine Meldung. Dann den
    Entwurf neu rechnen.
-5. **Export** (Mehr-Menü der Laufakte, Recht „Exportieren“): Beleg als PDF, CSV oder
+5. **Export** (Menü **Aktionen** der Laufakte, Recht „Exportieren“): Beleg als PDF, CSV oder
    DATEV-Buchungsstapel. Wurde der Lauf schon einmal als CSV oder DATEV exportiert, fragt die Seite
    nach — ein zweiter Import bucht doppelt (ein PDF zum Nachsehen dazwischen ändert daran nichts). Lag beim Festschreiben kein Abrechnungsstamm vor, weist
    die Laufakte darauf hin (Debitor ist dann die Kundennummer bzw. der Sammeldebitor). Oder
@@ -152,11 +152,12 @@ eines stornierten Laufs ist die Gegenbuchung.
 > dem Kundenstamm gelöscht wird (Aufbewahrung, GoBD). Es verschwinden nur die Rohdaten (Zeiten,
 > Material). Die Prüfsumme in der Laufakte zeigt, ob der gespeicherte Lauf unverändert ist.
 
-Weiterhin da: der **Leistungsnachweis** (Kunde und Zeitraum; Tabelle, PDF, CSV,
-Rechnungs-CSV mit Pauschale und Mehrstunden) und der **Monatsbericht** (Mehr → Monatsberichte, PDF
-je Kunde, „Alle als ZIP“, auf Wunsch automatisch am Monatsersten).
+Weiterhin da: der **Leistungsnachweis** (Auswertung → Leistungsnachweis; Kunde und Zeitraum;
+Tabelle, PDF, CSV, Rechnungs-CSV mit Pauschale und Mehrstunden, dazu der Knopf
+**Rechnungs-Export (CSV)** im Kopf der Seite) und der **Monatsbericht** (Auswertung →
+Monatsberichte, PDF je Kunde, „Alle als ZIP“, auf Wunsch automatisch am Monatsersten).
 
-**Berichte** (Verwaltung → Berichte) zeigen über alle Kunden: Tickets je Kunde und Monat,
+**Berichte** (Auswertung → Berichte) zeigen über alle Kunden: Tickets je Kunde und Monat,
 Durchlaufzeit, SLA-Quote, Auslastung und häufigste Kategorien.
 
 # Exportvorlagen einrichten (Administration)

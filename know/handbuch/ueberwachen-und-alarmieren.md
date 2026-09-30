@@ -86,7 +86,7 @@ So verhält es sich:
 - Je Alarm gibt es **ein** offenes Ticket. Kommt der Alarm nach einer Erholung wieder, steht
   „Alarm erneut ausgelöst (2×)“ als interne Notiz darin, statt dass ein neues Ticket entsteht.
 - Erholt sich der Dienst, steht „Erholt um …“ im Ticket. Gelöst wird von Hand, außer du schaltest
-  im Service Desk unter Verwaltung → Einstellungen → „Alarme als Tickets“ das automatische Lösen
+  im Service Desk unter Einstellungen → Allgemein → Einstellungen → „Alarme als Tickets“ das automatische Lösen
   ein.
 - Schließt sich ein RMM-Alarm nur, weil das Gerät sich 24 Stunden nicht gemeldet hat („Zustand
   unbekannt“), ist das **keine** Erholung: im Ticket steht „Alarm ohne Erholung geschlossen“, und

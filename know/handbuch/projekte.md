@@ -12,7 +12,7 @@ und Verträgen. Das Projekt sortiert und zeigt nur an.
 
 # Projekt anlegen
 
-Mehr → **Projekte** → **„Projekt anlegen“** (Recht „Projekte bearbeiten“).
+Seitenleiste → **Projekte** → **„Projekt anlegen“** (Recht „Projekte bearbeiten“).
 
 - **Kunde** und **Projektname** sind Pflicht. Der Kunde lässt sich später nur ändern, solange noch
   keine Tickets zum Projekt gehören.
@@ -76,5 +76,5 @@ Arbeitszeit kostet, gehört in ein Ticket des Projekts.
   **„Nach Projekt“** Stunden und Betrag zusammen. Das ist reine Anzeige: Beträge, Beleg und
   Prüfsumme ändern sich nicht.
 
-> [!hinweis] Ein Projekt löschen (Mehr-Menü der Projektseite) löscht **keine** Tickets. Sie verlieren
+> [!hinweis] Ein Projekt löschen (Menü **Aktionen** im Kopf der Projektseite) löscht **keine** Tickets. Sie verlieren
 > nur die Zuordnung, die Aufgaben des Projekts gehen mit.

@@ -13,9 +13,9 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Hauptkontakt | Der eine Ansprechpartner je Kunde, der in Listen erscheint und beim Kundenportal automatisch Zugang bekommt. |
 | Kunde wählen | Die bewusste Auswahl eines Kunden oben in der Kopfzeile. Danach zeigen alle Apps nur diesen Kunden. |
 | Geräteseite | Die eigene Seite eines Geräts in der Dokumentation (früher Geräteakte). Sie hat einen Kopf mit Symbolen und dem Menü Aktionen und die Reiter Überblick, Details, Patching, Software, Werkzeuge, Alarme, Aktivitäten, Dokumentation und Einstellungen; in der Dokumentation laufen Tickets, Überwachung, Runbooks, Notfallplan und Wissen zu diesem Gerät zusammen. |
-| Seitenleiste | Die Navigation links in der Dokumentation: Dashboard, Geräte, Alarme, Kunden, Konfiguration, Favoriten, Zuletzt besucht und Datenpflege. |
-| Favorit | Ein Kunde oder Gerät, das du mit dem Stern neben dem Namen markiert hast. Favoriten stehen in der Seitenleiste und gehören dir. |
-| Zuletzt besucht | Die zehn Kunden und Geräte, die du zuletzt in der Dokumentation geöffnet hast (Seitenleiste). |
+| Seitenleiste | Die Navigation links in der Dokumentation (Dashboard, Geräte, Alarme, Kunden, Konfiguration, Favoriten, Zuletzt besucht, Datenpflege) und im Service Desk (Mir zugewiesen, Meine Gruppen, Alle Tickets, Nicht zugewiesen, SLA gerissen, Projekte, Angebote, Serviceverträge, Auswertung, Ansichten, Favoriten, Zuletzt besucht, Einstellungen). Die Zahlen daran sind die Zahlen der Listen dahinter. |
+| Favorit | Ein Kunde oder Gerät (Dokumentation) bzw. ein Ticket (Service Desk), das du mit dem Stern neben dem Namen markiert hast. Favoriten stehen in der Seitenleiste und gehören dir. |
+| Zuletzt besucht | Die zehn Kunden und Geräte, die du zuletzt in der Dokumentation geöffnet hast, bzw. die zehn Tickets, die du zuletzt im Service Desk geöffnet hast (Seitenleiste). |
 | Dashboard | Die Startseite des RMM: Zustand aller Geräte aller Kunden mit Geräte-Betriebszustand, Gerätegesundheit, Ausgeführten Aktionen, Bedenkzeit und Neu gemeldet. Jede Zahl führt in die passende Liste. |
 | Geräte-Betriebszustand | Der Anteil der Geräte mit Agent, die gesund sind, in vier Stufen: ✓ Gesund, ! Aufmerksamkeit, ✕ Kritisch, ○ Offline. |
 | Gerätegesundheit | Die Zeilen im Dashboard, die zählen, was zu tun ist (Fehlerhaft, Erfordert Aufmerksamkeit, Routine, Bestand). Jede Zahl ist ein Link auf die Liste dahinter. |
@@ -23,6 +23,8 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Gerätetabelle | Die Liste der Geräte eines Kunden (Reiter Geräte) oder aller Kunden (Seitenleiste Geräte) mit Filtern, Suche, Spaltenwahl, CSV-Export, Auswahlleiste und Zeilenmenü. |
 | Zugänge | Zugangsdaten und Provider eines Kunden in der Dokumentation. Passwörter sind verschlüsselt gespeichert und nur mit Recht sichtbar. |
 | Ticket | Eine Störung oder Anfrage im Service Desk, Nummer `T-1001` und folgende. |
+| Ticketakte | Die Seite eines Tickets: drei Spalten (Eigenschaften, Arbeit, Planung und Hilfen), im Kopf Stern, Schnellsymbole und das Menü Aktionen. |
+| Ansicht | Ein gespeicherter Filter der Ticketliste, eingebaut (zum Beispiel „SLA in Gefahr“) oder von dir angelegt. Ansichten stehen in der Seitenleiste des Service Desks. |
 | SLA | Die vereinbarte Reaktions- und Lösungsfrist. Sie kommt aus dem Vertrag oder aus dem Standard. Reaktion gilt mit dem ersten öffentlichen Kommentar. Der Vertrag rechnet in Geschäftszeit (ohne Wochenenden, Feiertage, freie Tage) oder rund um die Uhr (24/7). |
 | Öffentlicher Kommentar / interne Notiz | Öffentlich sieht der Melder (Statuslink, Portal, Mail), intern nur das Team. |
 | Kontingent | Stundenpaket eines Vertrags. Erfasste abrechenbare Zeit läuft dagegen. |

@@ -29,7 +29,7 @@ Nummer hat, wird nie erkannt. Deutsche Schreibweisen sind egal (0731 1234561, +4
 
 # Einrichten
 
-Die Seite dafür heißt **Telefonie (3CX)**: im Service Desk **Mehr → Einstellungen → Telefonie (3CX)**
+Die Seite dafür heißt **Telefonie (3CX)**: im Service Desk **Einstellungen → Allgemein → Telefonie (3CX)**
 (nur für Administratoren).
 
 1. **3CX-Anlage anlegen.** Name (z. B. „3CX Hauptstelle“), Anruf-Journal, Umgang mit unbekannten
