@@ -127,3 +127,14 @@ test("feedTime: heute, gestern, sonst Datum mit Zeit", () => {
   assert.equal(P.feedTime(new Date(2026, 8, 28, 20, 14).toISOString(), now), "28.09.2026, 20:14");
   assert.equal(P.feedTime("kein Datum", now), "");
 });
+
+test("startsOnTop: anderes Gerät oder Tabelle ↔ Gerät oben, Reiterwechsel und Zurück mit Position nicht (Review B, M1)", () => {
+  assert.equal(P.startsOnTop(null, "33:511"), false, "erster Aufruf: scroll-memory entscheidet (Neuladen)");
+  assert.equal(P.startsOnTop("33:511", "33:511"), false, "Reiterwechsel desselben Geräts hält die Position");
+  assert.equal(P.startsOnTop("33:geraete", "33:511"), true, "Tabelle → Gerät");
+  assert.equal(P.startsOnTop("33:511", "33:513"), true, "Gerät → Gerät");
+  assert.equal(P.startsOnTop("33:511", "33:geraete"), true, "Gerät → Tabelle");
+  assert.equal(P.startsOnTop("33:geraete", "33:511", 2400), false, "Zurück/Vorwärts: gemerkte Position gilt");
+  assert.equal(P.startsOnTop("33:geraete", "33:511", 0), false, "gemerkte 0 ist auch eine Position");
+  assert.equal(P.startsOnTop("33:geraete", "33:agent-42", undefined), true);
+});

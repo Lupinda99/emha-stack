@@ -163,7 +163,16 @@
     return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}, ${hm}`;
   }
 
-  const api = { TABS, DETAIL_SUBS, PATCH_SUBS, TOOL_SUBS, SETTINGS_SUBS, tabsFor, subsFor, resolve, pageHref, kindOf, healthOf, sparkPath, feedTime };
+  // Scrollposition beim Öffnen (Review B, M1): ein anderer Ort unter Kunde › Geräte (anderes Gerät,
+  // Tabelle → Gerät, Gerät → Tabelle) beginnt oben — außer Zurück/Vorwärts bringt eine gemerkte
+  // Position mit. prev: Ort der vorigen Geräte-Route (null beim ersten Aufruf); savedY: die im
+  // Verlaufseintrag gemerkte Position (history.state.stackScroll, shared/scroll-memory.js).
+  function startsOnTop(prev, next, savedY) {
+    if (prev == null || prev === next) return false;
+    return !(typeof savedY === "number" && Number.isFinite(savedY) && savedY >= 0);
+  }
+
+  const api = { TABS, DETAIL_SUBS, PATCH_SUBS, TOOL_SUBS, SETTINGS_SUBS, tabsFor, subsFor, resolve, pageHref, kindOf, healthOf, sparkPath, feedTime, startsOnTop };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDevicePage = api;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -207,16 +216,51 @@ function dpReload() {
   if (dpCurrent) dpCurrent.stale = true;
   route();
 }
+// Nach einer Aktion, die den Stand ändert, ohne dass die Seite gleich neu zeichnet: der nächste
+// Reiterwechsel lädt frisch (Review B, L2).
+function dpMarkStale() {
+  if (dpCurrent) dpCurrent.stale = true;
+}
+
+// Routenstand (Review B, M2): jeder Routenwechsel zählt customerTabsGeneration hoch
+// (resetCustomerTabs in routeAfterCustomer, customer-tabs-ui.js). Wer lädt, merkt sich den Stand
+// vorher und zeichnet danach nur, wenn keine neuere Route dazwischenkam — sonst setzt eine späte
+// Antwort (Gerät B antwortet nach „Zurück“ zu A) Kopf, Aktionen und Cache von B unter die Adresse von A.
+function dpRouteToken() {
+  return typeof customerTabsGeneration === "number" ? customerTabsGeneration : 0;
+}
+function dpRouteMoved(token) {
+  return dpRouteToken() !== token;
+}
+
+// Scrollposition (Review B, M1): shared/scroll-memory.js hält die Position innerhalb einer Ansicht —
+// bei Kundenadressen heißt das Kunde + Reiter, also Tabelle und jede Geräteseite zusammen. Ein
+// anderes Gerät und der Wechsel Tabelle ↔ Gerät sind aber neue Seiten: oben beginnen, damit Kopf und
+// Reiter zu sehen sind. Reiterwechsel desselben Geräts und Zurück/Vorwärts mit gemerkter Position
+// bleiben scroll-memory überlassen.
+let dpPlace = null;
+function dpEnterPlace(place) {
+  const prev = dpPlace;
+  dpPlace = place;
+  const st = history.state;
+  if (!window.dokuDevicePage.startsOnTop(prev, place, st && st.stackScroll)) return;
+  if (window.stackScroll) window.stackScroll.settled();   // gehaltene Position freigeben …
+  window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  window.dispatchEvent(new Event("scroll"));              // … und die neue sofort melden
+}
 
 async function renderDevicePage(customerId, dev, tabKey, subKey) {
   const key = `${customerId}:${dev}`;
+  dpEnterPlace(key);
   const reuse = dpCurrent && dpCurrent.key === key && !dpCurrent.stale && Date.now() - dpCurrent.loadedAt < DP_FRESH_MS
     && document.getElementById("dp-body");
   if (!reuse) {
+    const token = dpRouteToken();
     view.innerHTML = loadingHtml("Lädt Gerät...");
     const agentKey = /^agent-(\d+)$/.exec(String(dev));
-    const ctx = agentKey ? await dpLoadAgent(customerId, agentKey[1]) : await dpLoadDevice(customerId, dev);
-    if (!ctx) return;   // umgeleitet oder Leerzustand gezeichnet
+    const ctx = agentKey ? await dpLoadAgent(customerId, agentKey[1], token) : await dpLoadDevice(customerId, dev, token);
+    // Umgeleitet, Leerzustand gezeichnet oder inzwischen woanders: nichts zeichnen, nichts merken.
+    if (!ctx || dpRouteMoved(token)) return;
     ctx.key = key;
     dpCurrent = ctx;
   }
@@ -224,8 +268,9 @@ async function renderDevicePage(customerId, dev, tabKey, subKey) {
 }
 
 // Gerät im Papierkorb, gelöscht oder unbekannt: sauberer Leerzustand mit Weg zurück.
-async function dpNotFound(customerId, title, text) {
+async function dpNotFound(customerId, title, text, token) {
   const customer = await api(`/api/customers/${customerId}`).then((r) => r.customer).catch(() => null);
+  if (token !== undefined && dpRouteMoved(token)) return;
   setHeaderPath(...(customer ? [[customer.name, `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete`]] : [["Kunden", "#/kunden"]]), title);
   if (customer) setShellCustomer(customer);
   view.innerHTML = `
@@ -241,23 +286,26 @@ async function dpNotFound(customerId, title, text) {
     </div>`;
 }
 
-async function dpLoadDevice(customerId, dev) {
+async function dpLoadDevice(customerId, dev, token) {
   if (!/^\d+$/.test(String(dev))) {
-    await dpNotFound(customerId, "Gerät nicht gefunden", "Diese Adresse nennt kein Gerät.");
+    await dpNotFound(customerId, "Gerät nicht gefunden", "Diese Adresse nennt kein Gerät.", token);
     return null;
   }
   let data;
   try {
     data = await api(`/api/general-devices/${dev}/detail`);
   } catch (err) {
+    if (dpRouteMoved(token)) return null;
     if (err.status !== 404) throw err;
     // Alter Link auf ein zusammengeführtes Gerät (device_key_aliases, Migration 034): zum behaltenen.
     const resolved = await api(`/api/customers/${customerId}/device-file/g${encodeURIComponent(dev)}/resolve`).catch(() => null);
+    if (dpRouteMoved(token)) return null;
     const m = resolved && /^g(\d+)$/.exec(String(resolved.key || ""));
     if (m && m[1] !== String(dev)) { window.location.replace(`#/kunden/${customerId}/geraete/${m[1]}`); return null; }
-    await dpNotFound(customerId, "Gerät nicht gefunden", "Es wurde gelöscht, liegt im Papierkorb oder wurde mit einem anderen Gerät zusammengeführt.");
+    await dpNotFound(customerId, "Gerät nicht gefunden", "Es wurde gelöscht, liegt im Papierkorb oder wurde mit einem anderen Gerät zusammengeführt.", token);
     return null;
   }
+  if (dpRouteMoved(token)) return null;
   const device = data.device;
   // Ein Gerät eines anderen Kunden gehört in dessen Pfad (alte oder falsch gebaute Links).
   if (String(device.customer_id) !== String(customerId)) {
@@ -267,11 +315,13 @@ async function dpLoadDevice(customerId, dev) {
   const rmm = can("rmm.view");
   const agentId = data.agent ? data.agent.id : null;
   // Alle RMM-Abrufe hängen an rmm.view (die Routen verlangen es): ohne das Recht kein Aufruf, also
-  // auch keine 403 in Konsole und Netzwerk.
+  // auch keine 403 in Konsole und Netzwerk. Lagebild-Zeile gezielt nach ID (Review B, L5: die Suche
+  // nach dem Namen traf auch Kunde/Standort/Betriebssystem); pageSize=500 hält es mit einem Server,
+  // der `device` noch nicht kennt, beim Suchen in der ganzen Liste.
   const [customer, agentsRes, fleetRes, quick, incident, maint] = await Promise.all([
     api(`/api/customers/${customerId}`).then((r) => r.customer),
     rmm ? api(`/api/customers/${customerId}/agents`).catch(() => null) : null,
-    rmm && agentId ? api(`/api/rmm/fleet?customer=${customerId}&q=${encodeURIComponent(device.name || "")}&pageSize=100`).catch(() => null) : null,
+    rmm && agentId ? api(`/api/rmm/fleet?customer=${customerId}&device=${device.id}&pageSize=500`).catch(() => null) : null,
     rmm && agentId ? api(`/api/agents/${agentId}/quick-actions`).catch(() => null) : null,
     rmm ? api(`/api/devices/${device.id}/incident`).catch(() => null) : null,
     rmm ? api(`/api/rmm/maintenance?device_id=${device.id}`).catch(() => null) : null,
@@ -288,10 +338,10 @@ async function dpLoadDevice(customerId, dev) {
   };
 }
 
-async function dpLoadAgent(customerId, agentId) {
+async function dpLoadAgent(customerId, agentId, token) {
   // Agenten ohne Gerät kennt nur, wer RMM sehen darf (die Agentenliste verlangt rmm.view).
   if (!can("rmm.view")) {
-    await dpNotFound(customerId, "Agent nicht gefunden", "Agenten ohne Doku-Gerät sieht nur, wer das RMM sehen darf.");
+    await dpNotFound(customerId, "Agent nicht gefunden", "Agenten ohne Doku-Gerät sieht nur, wer das RMM sehen darf.", token);
     return null;
   }
   const [customer, agentsRes, devicesRes] = await Promise.all([
@@ -299,9 +349,10 @@ async function dpLoadAgent(customerId, agentId) {
     api(`/api/customers/${customerId}/agents`),
     api(`/api/customers/${customerId}/devices-overview?limit=500`).catch(() => ({ items: [] })),
   ]);
+  if (dpRouteMoved(token)) return null;
   const agent = (agentsRes.items || []).find((a) => String(a.id) === String(agentId));
   if (!agent) {
-    await dpNotFound(customerId, "Agent nicht gefunden", "Er wurde vielleicht inzwischen verknüpft, gesperrt oder entfernt.");
+    await dpNotFound(customerId, "Agent nicht gefunden", "Er wurde vielleicht inzwischen verknüpft, gesperrt oder entfernt.", token);
     return null;
   }
   // Inzwischen verknüpft: die Seite des Geräts.
@@ -444,19 +495,34 @@ function dpTicketHref(ctx) {
   return moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${ctx.device.name}`, source: "doku-geraeteakte", device: `g${ctx.device.id}` });
 }
 
+// Tickets des Geräts: EIN Abruf je geladenem Stand — „Ticket anlegen" im Kopf, die Tickets im
+// Überblick und im Reiter Dokumentation teilen ihn, auch über Reiterwechsel (Review B, L7).
+function dpTickets(ctx) {
+  if (!ctx.ticketsPromise) {
+    ctx.ticketsPromise = api(`/api/customers/${ctx.customerId}/device-file/g${ctx.device.id}/tickets`).catch(() => null);
+  }
+  return ctx.ticketsPromise;
+}
+function dpFillTickets(ctx, id) {
+  dpTickets(ctx).then((data) => {
+    const el = document.getElementById(id);
+    if (el && ctx === dpCurrent) el.innerHTML = window.deviceTickets.ticketsHtml(data);
+  });
+}
+
 // Schnellaktion aus /api/agents/:id/quick-actions (Recht, Agent, Flag, Richtlinie, Notaus).
 function dpQuickItem(ctx, key) {
   return (ctx.quick || []).find((i) => i.key === key) || null;
 }
 
 // Schnellsymbole neben dem Namen: Fernsteuerung · Terminal · Skript ausführen · Dateien · Aufwecken.
-// Ohne Recht kein Symbol; geht es gerade nicht (Richtlinie, Notaus, Agent aus), steht es deaktiviert
-// mit dem Grund da.
+// Ohne Recht kein Symbol; geht es gerade nicht (Richtlinie, Notaus, Agent aus), steht es gesperrt da —
+// fokussierbar (aria-disabled statt disabled), ein Klick oder Enter nennt den Grund (Review B, L6).
 function dpQuickHtml(ctx) {
   const a = ctx.agent;
   const d = ctx.device;
   const out = [];
-  const off = (icon, label, why) => `<button type="button" class="btn-icon" disabled title="${escapeHtml(`${label}: ${why}`)}" aria-label="${escapeHtml(`${label} (nicht verfügbar: ${why})`)}">${dpIcon(icon)}</button>`;
+  const off = (icon, label, why) => `<button type="button" class="btn-icon" aria-disabled="true" data-dp-why="${escapeHtml(`${label} gerade nicht verfügbar: ${why}`)}" title="${escapeHtml(`${label}: ${why}`)}" aria-label="${escapeHtml(`${label} (nicht verfügbar: ${why})`)}">${dpIcon(icon)}</button>`;
   const toolLink = (icon, label, tool) => `<a class="btn-icon" href="${dpHref(ctx, "werkzeuge", tool)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${dpIcon(icon)}</a>`;
   const noService = a && !a.service_mode ? "Der Agent läuft nur als geplante Aufgabe (Dienst ab Version 2.0)." : "";
   if (a && ctx.rmm) {
@@ -564,7 +630,12 @@ async function dpWireHead(ctx) {
   const cid = ctx.customerId;
   // Ticket anlegen: Recht kommt aus tickets (canCreate), bis zur Antwort deaktiviert.
   const ticketHref = dpTicketHref(ctx);
-  if (ticketHref) mountNewTicketButton(document.getElementById("dp-ticket-new"), cid, `g${d.id}`, ticketHref, "btn btn-secondary");
+  const ticketEl = document.getElementById("dp-ticket-new");
+  if (ticketHref && ticketEl) {
+    ticketEl.innerHTML = window.deviceTickets.newTicketHtml(ticketHref, null, "btn btn-secondary");
+    dpTickets(ctx).then((data) => { if (ticketEl.isConnected) ticketEl.innerHTML = window.deviceTickets.newTicketHtml(ticketHref, data, "btn btn-secondary"); });
+  }
+  view.querySelectorAll(".page-quick [data-dp-why]").forEach((b) => b.addEventListener("click", () => stackDialog.warn(b.dataset.dpWhy)));
   // Aufwecken (rmm-software-ui.js): mit Agent über dessen MAC, sonst über die dokumentierte.
   wireDeviceWake(document.getElementById("dp-wake-btn"), d || { id: null }, a);
   // Fernsteuerung mit installiertem Mesh-Agenten: Fenster sofort öffnen (sonst blockiert der
@@ -583,7 +654,8 @@ async function dpWireHead(ctx) {
   const menu = document.getElementById("dp-actions-list");
   if (!menu) return;
   const host = dpName(ctx);
-  const done = (out, text) => { if (!rmmHoldNotice(out)) stackDialog.notice(text); };
+  // Eingereihte Befehle stehen unter Einstellungen › Agent (Befehlsverlauf): dort frisch laden.
+  const done = (out, text) => { dpMarkStale(); if (!rmmHoldNotice(out)) stackDialog.notice(text); };
   const run = async (fn) => { try { await fn(); } catch (err) { stackDialog.error(err.message); } };
   menu.querySelectorAll("[data-dp-action]").forEach((b) => b.addEventListener("click", () => run(async () => {
     const action = b.dataset.dpAction;
@@ -748,9 +820,18 @@ function dpToolPanel(el, toolKey, agent) {
   tool.render(el, agent);
 }
 
+// Gesperrte Schnellaktion (Richtlinie, Notaus, Agent aus …) sichtbar mit Grund über dem Werkzeug —
+// früher „Nicht verfügbar — warum?" unter der Schnellaktionszeile (Review B, L6).
+const DP_QUICK_OF_SUB = { fernsteuerung: "remote", terminal: "terminal", skripte: "script", dienste: "services", benutzer: "message" };
+function dpBlockedHtml(ctx, sub) {
+  const q = DP_QUICK_OF_SUB[sub] ? dpQuickItem(ctx, DP_QUICK_OF_SUB[sub]) : null;
+  if (!q || q.ok) return "";
+  return `<div class="hint-bar is-warn" role="status"><span class="hint-bar-text"><strong><span aria-hidden="true">!</span> ${escapeHtml(q.label || "Diese Aktion")} gerade nicht verfügbar:</strong> ${escapeHtml(q.reason || "")}</span></div>`;
+}
+
 function dpRenderTool(ctx, sub, el) {
   if (dpNeedsService(ctx, el)) return;
-  el.innerHTML = `<section class="card"><div id="rmm-tool-panel" data-tool="${escapeHtml(sub)}"></div></section>`;
+  el.innerHTML = `${dpBlockedHtml(ctx, sub)}<section class="card"><div id="rmm-tool-panel" data-tool="${escapeHtml(sub)}"></div></section>`;
   dpToolPanel(el.querySelector("#rmm-tool-panel"), sub, ctx.agent);
 }
 
@@ -809,7 +890,7 @@ function dpRenderOverview(ctx, body) {
   dpWireAlerts(ctx, body);
   dpWireSuggestions(ctx, body);
   if (d) {
-    loadTicketsCard(ctx.customerId, `g${d.id}`, "dp-ov-tickets");
+    dpFillTickets(ctx, "dp-ov-tickets");
     dpLoadSparks(ctx);
     dpLoadBackupShort(ctx);
   }
@@ -876,18 +957,21 @@ function dpMetricsCardsHtml(ctx) {
   const tone = (v, warn, fail) => (v === null ? "" : v >= fail ? "st-crit" : v >= warn ? "st-warn" : "");
   const sign = (t) => (t === "st-crit" ? "✕ " : t === "st-warn" ? "! " : "");
   const memUsed = m.mem_total_gb && mem !== null ? `${dpNum(((mem || 0) / 100) * m.mem_total_gb)} von ${dpNum(m.mem_total_gb)} GB` : "ausgelastet";
-  const meta = stale ? `<span class="card-meta">Stand ${escapeHtml(window.stackFormat.dateTime(m.collected_at))}</span>` : `<span class="card-meta" data-dp-range>letzte Stunde</span>`;
+  // Verlaufslinie und Verlauf nur mit rmm.view (der Messwert-Verlauf verlangt es); ohne das Recht
+  // steht der letzte Wert mit seinem Stand da, ohne leere Linie und ohne Link ins Leere (Review B, L1).
+  const live = ctx.rmm && !stale;
+  const meta = live ? `<span class="card-meta" data-dp-range>letzte Stunde</span>` : `<span class="card-meta">Stand ${escapeHtml(window.stackFormat.dateTime(m.collected_at))}</span>`;
   const perf = (id, title, value, sub, t) => `<section class="card dp-perf">
     <div class="card-head"><h2>${title}</h2>${meta}</div>
     <p class="dp-perf-value ${t}"><b>${value === null ? "–" : `${sign(t)}${value} %`}</b> <span class="muted">${escapeHtml(sub)}</span></p>
-    ${stale ? `<p class="m-0 text-xs muted">Letzter gemeldeter Wert — das Gerät meldet gerade keine Messwerte.</p>` : `<div class="dp-spark" id="${id}"></div>`}
+    ${stale ? `<p class="m-0 text-xs muted">Letzter gemeldeter Wert — das Gerät meldet gerade keine Messwerte.</p>` : live ? `<div class="dp-spark" id="${id}"></div>` : ""}
   </section>`;
   return `
     ${perf("dp-spark-cpu", "Prozessor", cpu, "ausgelastet", tone(cpu, 80, 92))}
     ${perf("dp-spark-mem", "Arbeitsspeicher", mem, memUsed, tone(mem, 85, 95))}
     ${dpDisksCardHtml(ctx)}
     ${dpNetCardHtml(ctx)}
-    <p class="m-0 text-sm"><a href="${dpHref(ctx, "details", "leistung")}">Verlauf mit Zeitraum (1 Stunde bis 1 Jahr)</a></p>`;
+    ${ctx.rmm ? `<p class="m-0 text-sm"><a href="${dpHref(ctx, "details", "leistung")}">Verlauf mit Zeitraum (1 Stunde bis 1 Jahr)</a></p>` : ""}`;
 }
 
 // SMART-Zusammenfassung aus den letzten Messwerten (disk_health, ab Agent 2.6).
@@ -937,14 +1021,19 @@ function dpNetCardHtml(ctx) {
 // Verlaufslinien der letzten Stunde (Endpunkt …/metrics?range=1h; ein älterer Server liefert 24 h —
 // die Karte sagt dann, was sie zeigt).
 async function dpLoadSparks(ctx) {
-  if (!ctx.rmm || !ctx.agent || !document.getElementById("dp-spark-cpu")) return;
+  // Ziele VOR dem Abruf festhalten: eine späte Antwort gehört zu genau diesen Elementen, nie in die
+  // Seite eines inzwischen geöffneten anderen Geräts (Review B, M2).
+  const targets = { cpu: document.getElementById("dp-spark-cpu"), mem: document.getElementById("dp-spark-mem") };
+  if (!ctx.rmm || !ctx.agent || !targets.cpu) return;
+  const ranges = [...view.querySelectorAll("[data-dp-range]")];
   let data;
   try { data = await api(`/api/devices/${ctx.device.id}/metrics?range=1h`); } catch { return; }
+  if (ctx !== dpCurrent || !targets.cpu.isConnected) return;
   const P = window.dokuDevicePage;
   const label = data.range === "1h" ? "letzte Stunde" : "letzte 24 Stunden";
-  view.querySelectorAll("[data-dp-range]").forEach((el) => { el.textContent = label; });
-  const draw = (id, key) => {
-    const el = document.getElementById(id);
+  ranges.forEach((el) => { el.textContent = label; });
+  const draw = (key) => {
+    const el = targets[key];
     if (!el) return;
     const p = P.sparkPath((data.points || []).map((x) => x[key]));
     el.innerHTML = p ? `<svg class="spark" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true">
@@ -952,8 +1041,8 @@ async function dpLoadSparks(ctx) {
       <polygon class="spark-area" points="${p.area}"></polygon><polyline class="spark-line" points="${p.line}"></polyline></svg>`
       : `<p class="m-0 text-xs muted">Keine Messwerte in diesem Zeitraum.</p>`;
   };
-  draw("dp-spark-cpu", "cpu");
-  draw("dp-spark-mem", "mem");
+  draw("cpu");
+  draw("mem");
 }
 
 function dpKv(label, value, { html = false, mono = false } = {}) {
@@ -1168,6 +1257,7 @@ function dpRenderDetail(ctx, sub, el) {
   }
   if (sub === "benutzer") {
     el.innerHTML = `
+      ${dpBlockedHtml(ctx, "benutzer")}
       ${m ? card("Angemeldet", `<p class="m-0">${escapeHtml(m.logged_on_user || "Kein Benutzer angemeldet")}</p>`, `Stand ${escapeHtml(window.stackFormat.dateTime(m.collected_at))}`) : ""}
       <div id="dp-usertool"></div>`;
     const box = el.querySelector("#dp-usertool");
@@ -1269,12 +1359,13 @@ function dpRenderDoku(ctx, body) {
   wireFolds();
   wireSensitiveDisplays(body);
   loadRackLinkCard(cid, key, d);
-  loadTicketsCard(cid, key);
+  dpFillTickets(ctx, "device-file-tickets");
   loadRunbooksCard(cid, key);
   loadEmergencyCard(cid, key);
   loadMonitorsCard(cid, [ip, d.name].filter(Boolean));
   loadKnowledgeCard(cid, key, [d.name, d.geraetetyp, d.os].filter(Boolean).join(" "));
-  mountRelations(document.getElementById("dp-relations"), { customerId: cid, type: "general_device", id: d.id, canEdit: meState.canWrite });
+  // Geänderte Verknüpfungen: Überblick › Abhängigkeiten beim nächsten Reiterwechsel frisch (L2).
+  mountRelations(document.getElementById("dp-relations"), { customerId: cid, type: "general_device", id: d.id, canEdit: meState.canWrite, onChange: dpMarkStale });
   if (ctx.rmm) {
     const snmp = document.getElementById("dp-snmp");
     mountDeviceSnmp(snmp, d).then(() => { if (!snmp.innerHTML.trim()) snmp.closest(".card").hidden = true; });
@@ -1287,15 +1378,17 @@ function dpRenderSettings(ctx, sub, el) {
   const d = ctx.device;
   const cid = ctx.customerId;
   if (sub === "richtlinie") {
+    // Richtlinie und Rolle bestimmen, welche Schnellaktionen gehen: nach dem Speichern alles frisch.
     el.innerHTML = `<div id="rmm-policy"></div>`;
-    mountDevicePolicy(el.querySelector("#rmm-policy"), ctx.data);
+    mountDevicePolicy(el.querySelector("#rmm-policy"), ctx.data, { onChange: dpReload });
     return;
   }
   if (sub === "agent") {
     // Block „Agent" (app.js agentPanelHtml/wireAgentsView): Inventar/Messwerte jetzt, Dienst neu
-    // starten, Quarantäne, Sperren, Deinstallieren, Befehle.
-    el.innerHTML = `<div id="dp-agent-block">${deviceAgentBlockHtml(cid, ctx.agents)}</div>`;
-    wireAgentsView(cid, dpReload, el.querySelector("#dp-agent-block"));
+    // starten, Quarantäne, Sperren, Deinstallieren, Befehle. Befehle aus Werkzeugen und „Aktionen"
+    // landen hier im Verlauf — also die Agenten bei jedem Öffnen frisch holen (L2).
+    el.innerHTML = `<div id="dp-agent-block">${loadingTextHtml("Lädt Agent …")}</div>`;
+    dpRenderAgentBlock(ctx, el.querySelector("#dp-agent-block"));
     return;
   }
   if (sub === "wartung") {
@@ -1305,7 +1398,8 @@ function dpRenderSettings(ctx, sub, el) {
         <p class="m-0 text-sm">${ctx.agent ? `Neustart mit Rückfrage an den Benutzer oder sofort: <a href="${dpHref(ctx, "details", "benutzer")}">Details › Benutzer und Anmeldungen</a>. Sofort neu starten oder herunterfahren geht auch über „Aktionen“ oben.` : "Neustart und Herunterfahren gehen über den Agenten — dieses Gerät hat keinen."}</p>
         <p class="mb-0 mt-2 text-sm muted">Wartungsfenster für Updates und Neustarts legt die Richtlinie fest (Einstellungen › Richtlinie, Kunde › RMM-Einstellungen).</p>
       </section>`;
-    mountDeviceMaintenance(el.querySelector("#dp-maint"), cid, d.id, d.name).then(() => {
+    // Wartung beginnen/beenden ändert Kopf-Plakette und Hinweisleiste: danach die ganze Seite neu (L2).
+    mountDeviceMaintenance(el.querySelector("#dp-maint"), cid, d.id, d.name, { onChange: dpReload }).then(() => {
       const box = el.querySelector("#dp-maint");
       if (box && !box.innerHTML.trim()) box.innerHTML = `<p class="m-0 text-sm muted">Nicht in Wartung.</p>`;
     });
@@ -1336,6 +1430,20 @@ function dpRenderSettings(ctx, sub, el) {
 
 // Block „Agent": alle Agenten dieses Geräts bzw. der eine Agent einer „nur Agent"-Zeile. Neustart
 // steht im Werkzeug „Benutzer" (Details), Freigeben in der Hinweisleiste.
+async function dpRenderAgentBlock(ctx, box) {
+  const cid = ctx.customerId;
+  let agents = ctx.agents;
+  try {
+    const items = (await api(`/api/customers/${cid}/agents`)).items || [];
+    agents = ctx.kind === "device"
+      ? items.filter((a) => a.general_device_id === ctx.device.id && a.status !== "revoked")
+      : items.filter((a) => a.id === ctx.agent.id);
+  } catch { /* dann der Stand der Seite */ }
+  if (!box.isConnected) return;
+  box.innerHTML = deviceAgentBlockHtml(cid, agents);
+  wireAgentsView(cid, dpReload, box);
+}
+
 function deviceAgentBlockHtml(customerId, agents) {
   if (!agents.length) return `<p class="text-sm muted">Kein Agent an diesem Gerät.</p>`;
   return `<section class="dash-card" data-agent-block>
@@ -1347,15 +1455,19 @@ function deviceAgentBlockHtml(customerId, agents) {
 // --- Schrankgerät ohne Doku-Datensatz (r<id>): wie heute im Kundenrahmen ----------------------------
 
 async function renderRackDevicePage(customerId, rackDeviceId) {
+  dpEnterPlace(`${customerId}:r${rackDeviceId}`);
+  const token = dpRouteToken();
   view.innerHTML = loadingHtml("Lädt Schrankgerät...");
   let detail;
   try {
     detail = await api(`/api/devices/${rackDeviceId}/detail`);
   } catch {
+    if (dpRouteMoved(token)) return;
     view.innerHTML = `<div class="empty-state"><h2>Gerät nicht gefunden</h2><p>Dieses Schrankgerät gibt es nicht (mehr).</p>
       <a class="btn btn-primary" href="#/kunden/${escapeHtml(customerId)}/geraete">Zur Geräteliste</a></div>`;
     return;
   }
+  if (dpRouteMoved(token)) return;
   // Verknüpft: die Seite des Doku-Geräts. Anderer Kunde: in dessen Rahmen (Review N2).
   if (detail.linkedGeneralDevice && detail.linkedGeneralDevice.id) {
     window.location.replace(`#/kunden/${customerId}/geraete/${detail.linkedGeneralDevice.id}`);
@@ -1366,6 +1478,7 @@ async function renderRackDevicePage(customerId, rackDeviceId) {
     return;
   }
   const { customer } = await api(`/api/customers/${customerId}`);
+  if (dpRouteMoved(token)) return;
   setHeaderPath([customer.name, `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete`], detail.device ? detail.device.name : "Schrankgerät");
   view.innerHTML = `<div class="dev-detail" id="dp-rack"></div>`;
   await renderRackDeviceFile(customerId, customer, `r${rackDeviceId}`, detail, { container: document.getElementById("dp-rack") });

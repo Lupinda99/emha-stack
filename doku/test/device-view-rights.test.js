@@ -48,7 +48,11 @@ test("N2: Reiter Werkzeuge und Richtlinie fehlen ohne RMM-Recht", () => {
 
 test("N3: Ticket anlegen nur über den geprüften Knopf (Kopf und Schrankgerät)", () => {
   assert.doesNotMatch(page, /href="\$\{ticketHref\}">Ticket anlegen/);
-  assert.match(page, /mountNewTicketButton\(document\.getElementById\("dp-ticket-new"\)/);
+  // Geräteseite: derselbe geprüfte Knopf (deviceTickets.newTicketHtml), erst ohne Antwort
+  // (deaktiviert), dann mit der Antwort des einen geteilten Ticket-Abrufs (Review B, L7).
+  const head = fnBody(page, "dpWireHead");
+  assert.match(head, /newTicketHtml\(ticketHref, null, "btn btn-secondary"\)/);
+  assert.match(head, /dpTickets\(ctx\)\.then\(\(data\) => \{[^}]*newTicketHtml\(ticketHref, data, "btn btn-secondary"\)/);
   const file = read("public/device-file-ui.js");
   assert.doesNotMatch(file, /href="\$\{ticketHref\}">Ticket anlegen/);
   assert.match(file, /mountNewTicketButton\(target\.querySelector\("#dev-ticket-new"\)/);

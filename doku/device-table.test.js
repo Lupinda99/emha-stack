@@ -8,8 +8,10 @@ const T = require("./public/device-table-ui.js");
 const row = (o) => ({ name: "X", health: { st: "st-ok", sign: "✓", word: "In Ordnung" }, agentId: 1, ...o });
 
 test("Spalten: Vorgabe je Modus, Kunde nur global, Tags/Tickets nur beim Kunden", () => {
-  assert.deepEqual(T.defaultColumns("customer"), ["zustand", "verbindung", "typ", "os", "standort", "ip", "updates"]);
-  assert.deepEqual(T.defaultColumns("global"), ["zustand", "verbindung", "kunde", "typ", "os", "standort", "ip", "updates"]);
+  // Typ ist nicht in der Vorgabe (das Symbol am Namen zeigt ihn, Entscheidung Review B), bleibt wählbar.
+  assert.deepEqual(T.defaultColumns("customer"), ["zustand", "verbindung", "os", "standort", "ip", "updates"]);
+  assert.deepEqual(T.defaultColumns("global"), ["zustand", "verbindung", "kunde", "os", "standort", "ip", "updates"]);
+  assert.ok(T.columnsFor("customer").some((c) => c.key === "typ"));
   assert.ok(T.columnsFor("customer").some((c) => c.key === "tags"));
   assert.ok(!T.columnsFor("global").some((c) => c.key === "tags" || c.key === "tickets"));
 });
@@ -56,6 +58,14 @@ test("Sortierung: IP numerisch, leere Werte hinten, Zahlen als Zahl", () => {
   assert.deepEqual(T.sortRows(rows, "ip", "desc").map((r) => r.name), ["a", "c", "b"], "leer auch absteigend hinten");
   const up = [row({ name: "a", updates: 2 }), row({ name: "b", updates: null }), row({ name: "c", updates: 17 })];
   assert.deepEqual(T.sortRows(up, "updates", "desc").map((r) => r.name), ["c", "a", "b"]);
+});
+
+test("Alarme ohne Doku-Gerät: „–“ statt einer geratenen 0, hinten sortiert, leer in der CSV (Review B, L4)", () => {
+  const rows = [row({ name: "agent", alerts: null }), row({ name: "none", alerts: 0 }), row({ name: "two", alerts: 2 })];
+  assert.deepEqual(T.sortRows(rows, "alarme", "desc").map((r) => r.name), ["two", "none", "agent"]);
+  assert.deepEqual(T.sortRows(rows, "alarme", "asc").map((r) => r.name), ["none", "two", "agent"]);
+  assert.equal(T.cellText(rows[0], "alarme"), "");
+  assert.equal(T.cellText(rows[1], "alarme"), "0");
 });
 
 test("CSV: Semikolon, Kopf mit Beschriftung, Zustand mit Zeichen, Formeln entschärft", () => {

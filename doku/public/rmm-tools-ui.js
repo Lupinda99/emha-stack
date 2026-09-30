@@ -662,8 +662,11 @@ function policySummaryHtml(settings, obj, empty = "ändert nichts") {
 
 // --- Richtlinie am Gerät (Geräteseite › Einstellungen › Richtlinie) -------------------------------
 
-async function mountDevicePolicy(el, data) {
+// opts.onChange: nach Speichern/Rollenwechsel statt nur neu zu zeichnen (die Geräteseite lädt dann
+// ganz neu — die Richtlinie entscheidet mit, welche Schnellaktionen im Kopf gehen).
+async function mountDevicePolicy(el, data, opts = {}) {
   if (!el) return;
+  const changed = () => (opts.onChange ? opts.onChange() : mountDevicePolicy(el, data, opts));
   el.innerHTML = loadingHtml("Lädt Richtlinie …");
   let eff;
   try {
@@ -721,14 +724,14 @@ async function mountDevicePolicy(el, data) {
       inherited: policyResolve(eff.settings, eff.layers.filter((l) => l.scope !== "device")), settings: eff.settings,
       removable: Boolean(ownLayer),
     });
-    if (saved) mountDevicePolicy(el, data);
+    if (saved) changed();
   });
   el.querySelector("[data-role]")?.addEventListener("click", async () => {
     const role = await rmmChooseRole(eff.roles, eff.explicitRole, eff.detectedRole);
     if (role === null) return;
     try {
       await api(`/api/agents/${eff.agentId}/role`, { method: "PUT", body: JSON.stringify({ role }) });
-      mountDevicePolicy(el, data);
+      changed();
     } catch (err) {
       stackDialog.error(err.message);
     }

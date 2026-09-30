@@ -1,5 +1,6 @@
 // Vorfall-Modus (Tiefen-Audit A8, P1-1, Szenario 1 „Ransomware-Verdacht"):
-//   Geräteakte   Banner „Vorfall offen seit …" bzw. Knopf „Vorfall melden …" (mountDeviceIncident)
+//   Geräteseite  Hinweisleiste „Vorfall offen seit …" und „Aktionen › Vorfall melden …" (device-page-ui.js,
+//                mit openIncidentDialog von hier)
 //   #/rmm/alarme?ansicht=vorfaelle  Liste aller Vorfälle (RMM › Alarme, Segment Vorfälle)
 //   #/rmm/vorfaelle/<id>   Vorfall mit Zeitleiste, Beweisen und Aktionen
 //
@@ -33,31 +34,9 @@ function incIsolationText(inc) {
   return `${incBadge(INC_ISOLATION_BADGE, inc.isolation)}${inc.isolation === "isolated" && inc.isolated_at ? ` <span class="muted">seit ${escapeHtml(wlDateTime(inc.isolated_at))}</span>` : ""}`;
 }
 
-// --- Geräteakte --------------------------------------------------------------------------------
-
-async function mountDeviceIncident(container, customerId, deviceId, deviceName) {
-  if (!container) return;
-  let data;
-  try { data = await api(`/api/devices/${deviceId}/incident`); } catch { container.innerHTML = ""; return; }
-  const inc = data.incident;
-  if (inc) {
-    container.innerHTML = `
-      <div class="callout callout-danger" role="status">
-        <p class="m-0"><span aria-hidden="true">✕</span> <strong>Vorfall offen seit ${escapeHtml(wlDateTime(inc.opened_at))}</strong> — ${escapeHtml(inc.kindLabel)}, gemeldet von ${escapeHtml(inc.opened_by)}.</p>
-        <p class="mt-2 mb-0 mx-0 cluster">${incIsolationText(inc)}
-          ${inc.automation_paused ? rmmStatusBadge("warn", "Automatik angehalten") : ""}
-          ${inc.ticket_url ? `<a href="${escapeHtml(inc.ticket_url)}" target="_blank" rel="noopener">Ticket ${escapeHtml(inc.ticket_label)}</a>` : ""}
-          <a class="btn btn-secondary btn-sm" href="#/rmm/vorfaelle/${inc.id}">Vorfall öffnen</a></p>
-      </div>`;
-    return;
-  }
-  if (!data.may || !data.prepare) { container.innerHTML = ""; return; }
-  container.innerHTML = `<div class="cluster"><button type="button" class="btn btn-danger btn-sm" data-inc-start>Vorfall melden …</button></div>`;
-  container.querySelector("[data-inc-start]").addEventListener("click", async () => {
-    const id = await openIncidentDialog(deviceId, deviceName, data.prepare);
-    if (id) location.hash = `#/rmm/vorfaelle/${id}`;
-  });
-}
+// --- Geräteseite ---------------------------------------------------------------------------------
+// Banner und „Vorfall melden …“ zeichnet die Geräteseite selbst (device-page-ui.js: Hinweisleiste,
+// „Aktionen“); von hier kommt nur der Dialog.
 
 async function openIncidentDialog(deviceId, deviceName, p) {
   const scriptsOk = p.agent && p.scripts;

@@ -146,11 +146,13 @@ async function queryFleet(pool, { customerId = null, now = Date.now() } = {}) {
   }).sort(compareFleet);
 }
 
-// Filter, Zähler je Zustand (für die Schalter) und eine Seite.
-function pageFleet(items, { state = "", q = "", page = 1, pageSize = 100 } = {}) {
+// Filter, Zähler je Zustand (für die Schalter) und eine Seite. device: genau ein Doku-Gerät (die
+// Geräteseite holt ihre Zeile gezielt, statt nach dem Namen zu suchen — Review B, L5).
+function pageFleet(items, { state = "", q = "", page = 1, pageSize = 100, device = null } = {}) {
   const needle = String(q || "").trim().toLowerCase();
+  const deviceId = Number.parseInt(device, 10);
   const matchQ = (i) => !needle || [i.name, i.customerName, i.location, i.os].some((v) => String(v || "").toLowerCase().includes(needle));
-  const searched = items.filter(matchQ);
+  const searched = items.filter((i) => (!(deviceId > 0) || i.id === deviceId) && matchQ(i));
   const counts = { all: searched.length, problems: 0, offline: 0, critical: 0, warning: 0, ok: 0 };
   for (const i of searched) { counts[i.state] += 1; if (i.state !== "ok") counts.problems += 1; }
   const filtered = state === "problems" ? searched.filter((i) => i.state !== "ok")
