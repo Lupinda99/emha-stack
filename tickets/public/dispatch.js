@@ -300,17 +300,20 @@ async function renderDispatch() {
   const freeDay = mode === "tag" && info(from) && info(from).freeLabel ? `<p class="callout callout-warn disp-dayinfo">! ${escapeHtml(dayHead(from))} ist kein Geschäftstag (${escapeHtml(info(from).freeLabel)}).</p>` : "";
 
   view.innerHTML = `<div class="disp" id="disp-page">
-    <div class="list-toolbar-filters mb-3">
-      ${viewSegmentHtml("planung")}
-      <div class="segmented" role="group" aria-label="Woche, Monat oder Tafel">${seg3("woche", "Woche", false)}${seg3("monat", "Monat", false)}${seg3("tafel", "Tafel", true)}</div>
-      ${narrow ? "" : `<div class="segmented" role="group" aria-label="Tag oder Woche">${segZ("tag", "Tag")}${segZ("woche", "Woche")}</div>`}
-      <button type="button" class="btn btn-secondary btn-sm" id="disp-feed">${PLAN_CAL_ICON} Kalender abonnieren (Outlook)</button>
-    </div>
-    <div class="plan-toolbar no-print" role="group" aria-label="${mode === "tag" ? "Tag wählen" : "Woche wählen"}">
-      <button type="button" class="btn btn-secondary btn-sm" id="disp-prev" aria-label="${mode === "tag" ? "Voriger Tag" : "Vorige Woche"}">${PLAN_PREV_ICON} Zurück</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="disp-today"${(mode === "tag" ? from === today : from === planMonday(today)) ? ' aria-pressed="true"' : ""}>Heute</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="disp-next" aria-label="${mode === "tag" ? "Folgender Tag" : "Nächste Woche"}">Weiter ${PLAN_NEXT_ICON}</button>
-      <h2 class="plan-week" id="disp-title" aria-live="polite">${title}</h2>
+    <div class="list-toolbar is-dense plan-bar no-print">
+      <div class="list-toolbar-filters">
+        <div class="segmented" role="group" aria-label="Woche, Monat oder Tafel">${seg3("woche", "Woche", false)}${seg3("monat", "Monat", false)}${seg3("tafel", "Tafel", true)}</div>
+        ${narrow ? "" : `<div class="segmented" role="group" aria-label="Tag oder Woche">${segZ("tag", "Tag")}${segZ("woche", "Woche")}</div>`}
+        <div class="plan-toolbar" role="group" aria-label="${mode === "tag" ? "Tag wählen" : "Woche wählen"}">
+          <button type="button" class="btn btn-secondary btn-sm" id="disp-prev" aria-label="${mode === "tag" ? "Voriger Tag" : "Vorige Woche"}">${PLAN_PREV_ICON} Zurück</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="disp-today"${(mode === "tag" ? from === today : from === planMonday(today)) ? ' aria-pressed="true"' : ""}>Heute</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="disp-next" aria-label="${mode === "tag" ? "Folgender Tag" : "Nächste Woche"}">Weiter ${PLAN_NEXT_ICON}</button>
+          <h2 class="plan-week" id="disp-title" aria-live="polite">${title}</h2>
+        </div>
+      </div>
+      <div class="list-toolbar-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="disp-feed">${PLAN_CAL_ICON} Kalender abonnieren (Outlook)</button>
+      </div>
     </div>
     <div class="bar-row resp-bar plan-filter no-print" role="group" aria-label="Techniker (Mehrfachauswahl)">
       <span class="chip-group-label">Zeigen</span>
@@ -473,7 +476,6 @@ function wireDispatch(s) {
     dispMode = b.dataset.zeit;
     render().then(() => document.querySelector(`[data-zeit="${b.dataset.zeit}"]`)?.focus());
   }));
-  wireViewSegment(view);
   const go = (iso, focusId) => {
     dispAnchor = iso;
     render().then(() => document.getElementById(focusId)?.focus());

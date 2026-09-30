@@ -28,20 +28,6 @@
    Wird die Tabelle dadurch breiter als die Seite, scrollt .table-wrap waagerecht. */
 .data-table td.name-cell { min-width: 16rem; }
 
-/* In der schmalen Seitenspalte darf die Beschriftung nicht 11rem beanspruchen. */
-.ticket-layout aside .facts dt { flex-basis: 6.5rem; }
-.ticket-layout aside .facts > div { flex-wrap: wrap; }
-/* Stapelt tokens.css die Faktenzeile auf schmalen Schirmen (flex-direction: column), würde die
-   Basisbreite der Beschriftung zur Höhe — 6,5 rem Leerraum unter jedem Wort. */
-@media (max-width: 640px) { .ticket-layout aside .facts dt { flex-basis: auto; } }
-/* Platz am Seitenende für die schwebende Aktionsleiste (.detail-bar, position: fixed) — sonst
-   deckt sie ab, was gerade zuunterst steht (z. B. die Tätigkeitenliste, wenn sie lang ist). */
-.ticket-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: var(--space-5); margin-top: var(--space-4); padding-bottom: 5rem; }
-/* minmax(0, 1fr) statt 1fr: eine 1fr-Spur hat sonst den min-content ihres Inhalts als Untergrenze,
-   und ein einzelnes langes Element (der Statuslink im maskierten Feld) macht die ganze Seite
-   breiter als das Fenster. min-width: 0 an den Kindern lässt sie ebenfalls schrumpfen. */
-@media (max-width: 800px) { .ticket-layout { grid-template-columns: minmax(0, 1fr); } }
-.ticket-layout > * { min-width: 0; }
 .ticket-description { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .comment { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); background: var(--card); }
@@ -136,16 +122,18 @@
 /* Die app-eigene Glocke (.notif-menu/.notif-dropdown/…) ist entfernt (Re-Audit R4, D1) — eine
    Glocke statt zwei, siehe public/index.html und app.js. */
 
-/* Board (Kanban). Eine Spalte je Status; auf schmalen Schirmen wird waagerecht gescrollt, damit
-   die Spalten nicht auf Briefmarkenbreite schrumpfen. */
+/* Board (Kanban). Eine Spalte je Status, alle fünf nebeneinander in der vollen Breite (Umbau
+   Arbeitsansichten 2026-09-30: 10,5 rem Mindestbreite statt 250 px — mit Seitenleiste passte
+   „Geschlossen" sonst nicht mehr ins Bild). Erst darunter wird waagerecht gescrollt, damit die
+   Spalten nicht auf Briefmarkenbreite schrumpfen. Ab 1181 px scrollt jede Spalte für sich
+   (unten, Abschnitt Arbeitsfläche). */
 .board {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(250px, 1fr);
+  grid-auto-columns: minmax(10.5rem, 1fr);
   gap: var(--space-3);
   overflow-x: auto;
   padding-bottom: var(--space-2);
-  margin-top: var(--space-4);
 }
 .board-col {
   border: 1px solid var(--border);
@@ -467,7 +455,7 @@ tr.is-inactive td { color: var(--muted); }
 .side-card.is-folded .side-title { border-bottom: 0; padding-bottom: 0; margin-bottom: 0; }
 
 /* Datei-Auswahl im Stil der übrigen Knöpfe statt des nackten Browser-Knopfs. */
-.ticket-layout input[type="file"]::file-selector-button {
+.ticket-body input[type="file"]::file-selector-button {
   font: inherit;
   font-size: var(--fs-sm);
   margin-right: var(--space-2);
@@ -478,7 +466,7 @@ tr.is-inactive td { color: var(--muted); }
   color: var(--text);
   cursor: pointer;
 }
-.ticket-layout input[type="file"] { color: var(--muted); font-size: var(--fs-sm); }
+.ticket-body input[type="file"] { color: var(--muted); font-size: var(--fs-sm); min-width: 0; max-width: 100%; }
 
 /* Strg+Klick: direkt bearbeitbare Felder. Bei gehaltener Strg-Taste gestrichelt umrandet. */
 .inline-field { border-radius: 4px; }
@@ -631,6 +619,65 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
   .plan-grid { min-width: 0; }
 }
 
+/* === Arbeitsfläche (Umbau Arbeitsansichten 2026-09-30) ===========================================
+   Liste, Board, Planung und Akte in main.page-work (volle Breite neben der Seitenleiste, Paket R).
+   Bausteine aus tokens.css Abschnitt 11: .work-body.is-fit (ab 1181 px feste Höhe bis zum
+   Fensterrand, --work-top misst shared/work-shell.js), .work-cols.cols-121, .work-col.is-scroll,
+   .table-wrap.is-framed.is-fill, .data-table.is-dense, .kv-list, .list-toolbar.is-dense (11.8).
+   Hier nur, was es nur in tickets gibt. */
+main.page-work > #view { margin-top: 0; }
+.list-count.is-inline { margin: 0 0 0 var(--space-1); white-space: nowrap; }
+.cols-btn-label { margin-left: 4px; }
+#cols-btn > svg { flex: none; }
+.board-help { max-width: none; margin: 0 0 var(--space-2); }
+.list-pager { margin: 0; }
+/* Die .sr-only-Texte der Zeilen (Zustand, Auswahl) sind absolut positioniert — ohne Bezugsrahmen
+   liefen sie am Scrollrahmen der Tabelle vorbei und verlängerten die Seite (wie doku, Playbook 1d). */
+.ticket-table-wrap, .plan-scroll, .plan-month { position: relative; }
+/* Karte „Eigenschaften" der Akte: Beschriftung links, das sofort speichernde Feld rechts. */
+.ticket-props > dt { align-self: center; }
+.ticket-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.ticket-props .fact-select { width: 100%; min-width: 0; min-height: 32px; }
+.ticket-props #td-assignee-hint:empty { display: none; }
+.ticket-props #td-assignee-hint { flex-basis: 100%; }
+.ticket-props .tag-add, .ticket-props .tag-add select { width: 100%; }
+.ticket-props .prop-open { min-height: 28px; padding: 0 var(--space-2); }
+.ticket-col > .autosave-line { margin: 0; }
+.ticket-col > .portal-mode-card { margin-top: 0; }
+.portal-mode-line .muted.small { flex-basis: 100%; }
+.ticket-fold-card .timeline .when { flex-basis: 8.5rem; }
+/* Die schwebende Aktionsleiste gibt es nur, solange der Kopf wegscrollen kann (unter 1181 px);
+   darüber stehen dieselben Knöpfe im Kopf. Platz am Seitenende, damit sie nichts verdeckt. */
+@media (max-width: 1180px) {
+  .ticket-body { padding-bottom: 5rem; }
+}
+@media (min-width: 1181px) {
+  .detail-bar { display: none; }
+  /* Board: jede Spalte scrollt für sich, der Spaltenkopf bleibt stehen. */
+  .work-body.is-fit > .board { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); padding-bottom: 0; }
+  .work-body.is-fit .board-col { display: flex; flex-direction: column; min-height: 0; }
+  .work-body.is-fit .board-list { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; align-content: start; padding: 2px; margin: -2px; }
+  /* Planung: der Kalender füllt den Rest, die Tageszeile klebt oben. */
+  .work-body.is-fit > :is(.plan-scroll, .plan-month) { flex: 1 1 0; min-height: 0; overflow: auto; }
+  .plan-month .plan-month-weekdays { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+  /* Die Tätigkeiten- und Materialtabelle in der Mittelspalte: waagerecht im eigenen Rahmen statt über
+     den Spaltenrand (die Zeilenmenüs öffnen fest positioniert, more-menu.js — nichts wird abgeschnitten). */
+  .ticket-body .table-wrap:has(> :is(.act-table, .mat-table)) { overflow-x: auto; }
+  /* Läuft eine Zeitmessung, steht ihre Leiste unter dem Körper — der Körper wird um sie kürzer. */
+  body:has(#timer-bar:not(.hidden)) .work-body.is-fit { height: calc(100dvh - var(--work-top, 14rem) - var(--space-5) - 4.5rem); }
+  main.page-work > .timer-bar { margin-top: 0; }
+}
+.plan-grid thead th { z-index: 2; }
+.plan-bar .plan-toolbar { margin: 0; flex-wrap: nowrap; }
+.plan-bar .plan-week { margin: 0 0 0 var(--space-1); font-size: var(--fs-base); white-space: nowrap; }
+.plan-body > .list-count { margin: 0; }
+.plan-hint { margin: 0; }
+@media (max-width: 640px) {
+  .plan-bar .plan-toolbar { flex-wrap: wrap; }
+  .plan-bar .plan-week { flex-basis: 100%; margin-left: 0; white-space: normal; }
+  .cols-btn-label { display: none; }
+}
+
 /* --- Einsatzprotokoll (public/protocol.js) ---------------------------------------------------
    Unterschriftsfeld: volle Breite, touch-action: none, damit Finger und Stift zeichnen statt die
    Seite zu scrollen. Die Tinte folgt `color` (Theme), der Grund ist die Fläche des Dialogs. */
@@ -661,7 +708,7 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
   body:has(.report-head) .view-header { display: none !important; }
   .act-form { display: none !important; }
   .card { border: 0; padding: 0; }
-  .ticket-layout { padding-bottom: 0; }
+  .ticket-body { padding-bottom: 0; }
   .data-table { font-size: 10pt; }
   .board { grid-auto-flow: row; grid-auto-columns: auto; overflow: visible; }
 }
@@ -681,7 +728,7 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
    Dichte" abwählbar/zuschaltbar und stehen in der Akte. Wer die Spaltenwahl dort einmal
    ausdrücklich gespeichert hat (tablePrefs.customized), bekommt keine Spalte mehr weggenommen —
    MID_HIDE greift dann nicht (Nachbesserung e1-fix). Ab 1480 px wieder die volle Spaltenauswahl. */
-@media (min-width: 641px) and (max-width: 1480px) {
+@media (min-width: 641px) and (max-width: 1180px) {
   .data-table.is-cards .col-mid { display: none; }
 }
 
