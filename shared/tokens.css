@@ -4206,7 +4206,7 @@ main.page-work {
 }
 .problem-row:hover { background: var(--accent-wash); }
 .problem-glyph { width: 16px; color: var(--st-text, var(--muted)); font-weight: var(--fw-bold); text-align: center; }
-.problem-count { margin-left: auto; font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.problem-count { flex: none; margin-left: auto; font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
 .problem-row.is-zero { color: var(--muted); }
 .problem-row.is-zero .problem-glyph { color: var(--muted); font-weight: var(--fw-normal); }
 

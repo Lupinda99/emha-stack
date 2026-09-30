@@ -1799,8 +1799,9 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .health-legend a { color: inherit; text-decoration: none; }
 .health-legend a:hover { text-decoration: underline; }
 .health-legend a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-/* Zusatz hinter der Beschriftung einer Zeile der Gerätegesundheit („auf 3 Geräten"). */
-.problem-row > .muted { flex: none; }
+/* Zusatz hinter der Beschriftung einer Zeile der Gerätegesundheit („auf 3 Geräten"). Darf schrumpfen und umbrechen —
+   mit flex: none schob ein langer Zusatz („1 ohne Gerät (nicht in der Geräteliste)") die Zahl aus der Karte (Nachtest V1). */
+.problem-row > .muted { flex: 0 1 auto; min-width: 0; }
 /* Gerätetabellen (Kunde › Geräte, RMM › Geräte): Tabellenkopf und Auswahlleiste bleiben beim Scrollen der Seite sichtbar
    (Live-Check B7). Die Tabelle bildet dafür keinen eigenen Bildlaufbereich (clip statt auto); ist sie breiter als die
    Seite, schaltet dtFitCheck (device-table-ui.js) .is-scrolling zu: dann hat sie einen eigenen Bildlaufbereich mit klebendem Kopf. */
