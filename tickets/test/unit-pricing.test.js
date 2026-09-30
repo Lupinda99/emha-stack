@@ -198,6 +198,8 @@ test("Festschreiben bindet die Zählung; sie ist danach unveränderlich, der Mon
   assert.equal(csv.status, 200);
   const text = await csv.text();
   assert.match(text, /SRV1;RMM-Agent/);
+  // Der Test zählt März 2026 erst heute: nach dem Stichtag 31.03. — als nachträglich gekennzeichnet.
+  assert.match(text, /;31\.03\.2026;\d\d\.\d\d\.\d{4};nachträglich am \d\d\.\d\d\.\d{4};Server;SRV1;/);
   assert.match(text, /SW-Core;Dokumentation;Switch/);
   assert.ok(!text.includes("SRV-NEU"), "die Zählliste ist der Stand zum Stichtag");
 });
@@ -228,6 +230,8 @@ test("Storno: die Zählung bleibt am stornierten Lauf, der neue Entwurf übernim
   assert.equal(rows[0].billing_run_id, runId, "alte Zählung hängt weiter am stornierten Lauf");
   assert.equal(rows[1].source, "uebernommen");
   assert.equal(rows[1].copied_from, rows[0].id);
+  assert.equal(rows[1].taken_at, rows[0].taken_at, "übernommene Zählung trägt den Zähltag der Vorlage");
+  assert.ok(p.data.warnings.some((w) => w.code === "zaehlung_nachtraeglich" && !w.blocking), "Hinweis, nicht blockierend");
 });
 
 test("Vor dem Stichtag: vorläufige Zählung blockiert das Festschreiben", async () => {
@@ -310,16 +314,38 @@ test("Zuordnung der Geräteklassen: speichern, prüfen, gilt ab der nächsten Z�
   assert.deepEqual((await call("GET", "/api/billing/unit-classes")).data.terms.netzwerk, ["switch", "firewall", "drucker"]);
 });
 
-test("Tageslauf: zählt echte Kunden, überspringt Demo, zählt höchstens einmal am Tag", async () => {
+test("Tageslauf: zählt echte Kunden, überspringt Demo, wiederholt Fehlgeschlagene am selben Tag", async () => {
   const app = createApp({ fetchUnitCounts });
   const first = await app.runUnitCountJob(Date.parse("2026-04-30T10:00:00Z"));
   assert.ok(first.customers >= 1);
-  const again = await app.runUnitCountJob(Date.parse("2026-04-30T11:00:00Z"));
-  assert.deepEqual(again, { skipped: true });
+  assert.ok(first.failed >= 1, "„Ohne Doku GmbH“ ist in doku unbekannt");
   const april = UP.openCount(db(), contractId, "2026-04-01");
   assert.ok(april, "April-Zählung am Stichtag genommen");
   assert.equal(april.provisional, 0);
   assert.equal(april.taken_by, "tageslauf");
+  assert.equal(UP.lateOf(april), null, "am Stichtag gezählt, nicht nachträglich");
+  // Eine Stunde später: nur die Fehlgeschlagenen noch einmal, nicht alle.
+  const retry = await app.runUnitCountJob(Date.parse("2026-04-30T11:00:00Z"));
+  assert.equal(retry.skipped, undefined);
+  assert.equal(retry.customers, first.failed);
+  // doku wieder erreichbar: noch am Stichtag gezählt, danach ist der Tag erledigt.
+  const ohne = db().prepare("SELECT id FROM customers WHERE name = 'Ohne Doku GmbH'").get().id;
+  dokuData.set(ohne, { agents: agents(1, "windows-server", "OD") });
+  const ok = await app.runUnitCountJob(Date.parse("2026-04-30T12:00:00Z"));
+  assert.equal(ok.failed, 0);
+  const late = UP.openCount(db(), db().prepare("SELECT id FROM contracts WHERE customer_id = ?").get(ohne).id, "2026-04-01");
+  assert.equal(UP.lateOf(late), null);
+  assert.deepEqual(await app.runUnitCountJob(Date.parse("2026-04-30T13:00:00Z")), { skipped: true });
+  // Am nächsten Tag wieder ein voller Lauf.
+  const next = await app.runUnitCountJob(Date.parse("2026-05-01T10:00:00Z"));
+  assert.equal(next.customers, first.customers);
+});
+
+test("Nachträglich: Zählung nach dem Stichtag trägt den Zähltag", () => {
+  assert.equal(UP.lateOf({ provisional: 0, source: "doku", count_day: "2026-04-30", taken_at: Date.parse("2026-05-03T09:00:00Z") }), "2026-05-03");
+  assert.equal(UP.lateOf({ provisional: 0, source: "doku", count_day: "2026-04-30", taken_at: Date.parse("2026-04-30T22:00:00Z") }), null);
+  assert.equal(UP.lateOf({ provisional: 1, source: "doku", count_day: "2026-04-30", taken_at: Date.parse("2026-05-03T09:00:00Z") }), null);
+  assert.equal(UP.lateOf({ provisional: 0, source: "demo", count_day: "2026-04-30", taken_at: Date.parse("2026-05-03T09:00:00Z") }), null);
 });
 
 test("Kundenakte-Text: Zählung je Klasse, Betrag nur mit Preisrecht", () => {

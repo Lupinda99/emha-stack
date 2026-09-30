@@ -683,7 +683,11 @@ Vertragsliste, Abrechnung → Geräteklassen).
   `provisional = 1` (bei jeder Vorschau, jedem Entwurf und im Tageslauf aufgefrischt, blockiert das
   Festschreiben), ab dem Stichtag einmal genommen und fest. `UP.ensureCounts` läuft vor Vorschau,
   Entwurf und „Neu rechnen“ (nicht vor dem Festschreiben) und im Tageslauf
-  (`app.runUnitCountJob`, stündlicher Takt, einmal je Tag, Demo-Kunden nie).
+  (`app.runUnitCountJob`, stündlicher Takt, einmal je Tag, Demo-Kunden nie; Kunden, bei denen
+  doku nicht erreichbar war, kommen stündlich erneut dran, bis es klappt). Eine feste Zählung mit
+  Zähltag nach dem Stichtag heißt „nachträglich“ (`UP.lateOf`): nicht blockierender Hinweis
+  `zaehlung_nachtraeglich` im Entwurf, Spalte „Hinweis“ in der Zählliste, Kennzeichen im Zähldialog.
+  Eine nach Storno übernommene Zählung behält den Zähltag ihrer Vorlage.
 - **Positionen** `kind` `geraete`/`benutzer` (nach der Pauschale): je Monat, dessen Beginn im
   Zeitraum liegt, ab Monat des Vertragsbeginns, nicht nach Ablauf. Menge = max(Zählung,
   Mindestmenge), Einzelpreis = Stufe der Mengenstaffel, Betrag = Menge × Einzelpreis (centgenau für

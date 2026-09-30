@@ -98,7 +98,9 @@ function unitOverviewHintHtml(c) {
   const parts = ov.lines.filter((l) => l.counted != null).map((l) => `${l.counted} ${l.cls === "benutzer" ? "Benutzer" : l.label}`);
   const state = !ov.count && ov.lines.some((l) => l.cls !== "benutzer" || ov.userSource !== "manuell")
     ? "noch keine Zählung"
-    : ov.count && ov.count.provisional ? `vorläufig, Stichtag ${fmtDay(ov.count.countDay)}` : ov.count ? `Stichtag ${fmtDay(ov.count.countDay)}` : "";
+    : ov.count && ov.count.provisional ? `vorläufig, Stichtag ${fmtDay(ov.count.countDay)}`
+      : ov.count && ov.count.lateOn ? `Stichtag ${fmtDay(ov.count.countDay)}, nachträglich gezählt am ${fmtDay(ov.count.lateOn)}`
+        : ov.count ? `Stichtag ${fmtDay(ov.count.countDay)}` : "";
   const amount = ov.netCents != null && can("preise.sehen") ? ` · ≈ ${fmtEuroCents(ov.netCents)}/Monat` : "";
   return `<br><span class="muted text-xs">Pauschalen je Gerät/Benutzer: ${escapeHtml(parts.join(" · ") || "—")}${escapeHtml(amount)}${state ? ` (${escapeHtml(state)})` : ""}</span>
     <br><button type="button" class="btn btn-ghost btn-sm" data-unit-count="${c.id}">Zählung ansehen</button>`;
@@ -108,7 +110,7 @@ function unitCountHtml(d) {
   const withPrices = can("preise.sehen");
   const c = d.count;
   const head = c
-    ? `<p>${c.provisional ? '<span class="badge badge-warn">! vorläufig</span>' : '<span class="badge badge-ok">✓ Stichtag erreicht</span>'}${c.demo ? ' <span class="badge">– Demo-Daten</span>' : ""}${c.billingRunId ? ' <span class="badge badge-ok">✓ festgeschrieben</span>' : ""}
+    ? `<p>${c.provisional ? '<span class="badge badge-warn">! vorläufig</span>' : '<span class="badge badge-ok">✓ Stichtag erreicht</span>'}${c.demo ? ' <span class="badge">– Demo-Daten</span>' : ""}${c.billingRunId ? ' <span class="badge badge-ok">✓ festgeschrieben</span>' : ""}${c.lateOn ? ` <span class="badge badge-warn">! nachträglich am ${fmtDay(c.lateOn)}</span>` : ""}
         Monat ${escapeHtml(c.periodStart.slice(5, 7))}/${escapeHtml(c.periodStart.slice(0, 4))}, Stichtag ${fmtDay(c.countDay)}, gezählt ${escapeHtml(fmtDate(c.takenAt))}${c.takenBy ? ` von ${escapeHtml(c.takenBy)}` : ""}${c.source === "uebernommen" ? " (aus stornierter Abrechnung übernommen)" : ""}.</p>`
     : `<p class="callout callout-warn" role="status">! Noch keine Zählung. „Jetzt zählen“ holt den Stand aus doku.</p>`;
   const lines = `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Zählung je Klasse</caption>

@@ -2646,20 +2646,34 @@ function createApp(options = {}) {
   // Pauschalen je Gerät/Benutzer — vorläufige Zählung des laufenden Monats auffrischen, am/nach dem
   // Stichtag die feste Zählung nehmen (auch für den Vormonat, falls sie dort noch fehlt).
   // Demo-Kunden nie (deren Zählung entsteht nur auf Zuruf in der Vorschau).
-  let unitJobDay = null;
+  // Review Welle 3: der Tag gilt erst als erledigt, wenn kein Kunde mehr fehlgeschlagen ist. Kunden,
+  // bei denen doku nicht erreichbar war, kommen bei jedem (stündlichen) Aufruf desselben Tages erneut
+  // dran, bis es klappt — sonst würde eine am Stichtag verpasste Zählung erst Tage später mit anderem
+  // Gerätestand genommen (die dann als „nachträglich“ gekennzeichnet ist, lib/unit-pricing.js).
+  const unitJob = { day: null, pending: null, running: false };
   app.runUnitCountJob = async (now = Date.now()) => {
     const today = todayIso(now);
-    if (unitJobDay === today) return { skipped: true };
-    unitJobDay = today;
-    const from = UP.previousMonthStart(today);
-    const ids = db.prepare(`SELECT DISTINCT c.customer_id AS id FROM contracts c WHERE c.active = 1 AND c.unit_pricing IS NOT NULL AND ${VIS.activeCustomerSql("c.customer_id")}`).all().map((r) => r.id);
-    let taken = 0;
-    for (const id of ids) {
-      if (BILLING.isDemoCustomer(db, id)) continue;
-      const r = await UP.ensureCounts(db, { customerId: id, from, to: today, fetchCounts: fetchUnitCounts, now, actor: "tageslauf" });
-      taken += r.taken;
+    if (unitJob.running) return { skipped: true, running: true };
+    if (unitJob.day === today && unitJob.pending && !unitJob.pending.size) return { skipped: true };
+    unitJob.running = true;
+    try {
+      const from = UP.previousMonthStart(today);
+      let ids = db.prepare(`SELECT DISTINCT c.customer_id AS id FROM contracts c WHERE c.active = 1 AND c.unit_pricing IS NOT NULL AND ${VIS.activeCustomerSql("c.customer_id")}`).all().map((r) => r.id);
+      if (unitJob.day === today && unitJob.pending) ids = ids.filter((id) => unitJob.pending.has(id));
+      const failed = new Set();
+      let taken = 0;
+      for (const id of ids) {
+        if (BILLING.isDemoCustomer(db, id)) continue;
+        const r = await UP.ensureCounts(db, { customerId: id, from, to: today, fetchCounts: fetchUnitCounts, now, actor: "tageslauf" });
+        taken += r.taken;
+        if (r.failed) failed.add(id);
+      }
+      unitJob.day = today;
+      unitJob.pending = failed;
+      return { customers: ids.length, taken, failed: failed.size };
+    } finally {
+      unitJob.running = false;
     }
-    return { customers: ids.length, taken };
   };
 
   app.runMinuteJob = async (now = Date.now()) => {

@@ -246,23 +246,35 @@ function openCount(db, contractId, monthStart) {
   return db.prepare("SELECT * FROM device_counts WHERE contract_id = ? AND period_start = ? AND billing_run_id IS NULL").get(contractId, monthStart) || null;
 }
 
+// Nachträglich gezählt (Review Welle 3): eine feste Zählung, deren Zähltag NACH dem Stichtag liegt
+// (Tageslauf am Stichtag fehlgeschlagen, erster Entwurf erst später, „Jetzt zählen“ nach dem
+// Stichtag). Sie zeigt den Gerätestand des Zähltags, nicht den des Stichtags — Vorschau, Entwurf,
+// Zählliste und Zähldialog sagen das dazu. Liefert den Zähltag (JJJJ-MM-TT) oder null. Eine
+// übernommene Zählung (Storno) trägt den Zähltag ihrer Vorlage.
+function lateOf(r) {
+  if (!r || r.provisional || r.source === "demo") return null;
+  const day = CT.todayIso(r.taken_at);
+  return day > r.count_day ? day : null;
+}
+
 function countRow(r, { withList = false } = {}) {
   if (!r) return null;
   const out = {
     id: r.id, contractId: r.contract_id, customerId: r.customer_ref, periodStart: r.period_start, periodEnd: r.period_end, countDay: r.count_day,
     provisional: !!r.provisional, demo: !!r.demo, source: r.source, classes: parse(r.classes_json, {}), users: parse(r.users_json, {}),
     sha256: r.content_sha256, takenAt: r.taken_at, takenBy: r.taken_by, billingRunId: r.billing_run_id || null, copiedFrom: r.copied_from || null,
+    lateOn: lateOf(r),
   };
   if (withList) out.list = parse(r.list_json, []);
   return out;
 }
 
-function storeCount(db, { contract, window, count, provisional, demo, source, now, actor, copiedFrom = null }) {
+function storeCount(db, { contract, window, count, provisional, demo, source, now, actor, copiedFrom = null, takenAt = null }) {
   const content = { classes: count.classes, users: count.users, list: count.list, countDay: window.countDay, provisional: !!provisional, demo: !!demo };
   const hash = sha(content);
   return db.transaction(() => {
     const open = openCount(db, contract.id, window.start);
-    const vals = [window.end, window.countDay, provisional ? 1 : 0, demo ? 1 : 0, source, JSON.stringify(count.classes), JSON.stringify(count.users), JSON.stringify(count.list), hash, now, actor || null, copiedFrom];
+    const vals = [window.end, window.countDay, provisional ? 1 : 0, demo ? 1 : 0, source, JSON.stringify(count.classes), JSON.stringify(count.users), JSON.stringify(count.list), hash, takenAt || now, actor || null, copiedFrom];
     if (open) {
       db.prepare(
         `UPDATE device_counts SET period_end = ?, count_day = ?, provisional = ?, demo = ?, source = ?, classes_json = ?, users_json = ?, list_json = ?, content_sha256 = ?, taken_at = ?, taken_by = ?, copied_from = ?
@@ -330,7 +342,7 @@ async function ensureCounts(db, { customerId, from, to, fetchCounts, isDemo = fa
         if (prior) {
           storeCount(db, {
             contract, window: w, count: { classes: parse(prior.classes_json, {}), users: parse(prior.users_json, {}), list: parse(prior.list_json, []) },
-            provisional: false, demo: !!prior.demo, source: "uebernommen", now, actor, copiedFrom: prior.id,
+            provisional: false, demo: !!prior.demo, source: "uebernommen", now, actor, copiedFrom: prior.id, takenAt: prior.taken_at,
           });
           result.taken += 1;
           continue;
@@ -363,6 +375,10 @@ function draftItems(db, contract, from, to, { money, warn }) {
     if (count && count.provisional) {
       warn("zaehlung_vorlaeufig", `Vertrag „${contract.name}“: Stichtag ${isoDe(w.countDay)} für ${label} noch nicht erreicht — vorläufige Zählung, Festschreiben erst ab dem Stichtag.`, { blocking: true, once: `prov:${contract.id}:${w.start}` });
     }
+    const late = lateOf(count);
+    if (late) {
+      warn("zaehlung_nachtraeglich", `Vertrag „${contract.name}“: Zählung für ${label} nachträglich am ${isoDe(late)} genommen (Stichtag ${isoDe(w.countDay)}) — Gerätestand des Zähltags. Bitte prüfen.`, { once: `late:${contract.id}:${w.start}` });
+    }
     if (count && count.demo) {
       warn("zaehlung_demo", `Vertrag „${contract.name}“: Zählung eines Demo-Kunden — nur Vorschau, wird nie festgeschrieben.`, { blocking: true, once: `demo:${contract.id}` });
     }
@@ -389,7 +405,7 @@ function draftItems(db, contract, from, to, { money, warn }) {
         text: `${contract.name}: ${word} ${label}${p.minApplied ? ` (gezählt ${n}, Mindestmenge ${line.minQty})` : ""}`,
         detail: {
           periodStart: w.start, periodEnd: w.end, cls, counted: n, minQty: line.minQty, countDay: w.countDay,
-          countId: count ? count.id : null, countSha: count ? count.content_sha256 : null, userSource: cls === "benutzer" ? cfg.userSource : null,
+          countId: count ? count.id : null, countSha: count ? count.content_sha256 : null, lateOn: late, userSource: cls === "benutzer" ? cfg.userSource : null,
         },
         minutes: null, qtyMilli: p.qty * 1000, unit: cls === "benutzer" ? "Benutzer" : "Gerät", unitPriceCents: p.unitPriceCents, amountCents: p.amountCents,
         taxRateBp: money.taxRateBp, articleRef: line.article || money.billingArticle, mode: "einheit",
@@ -453,15 +469,17 @@ function listCsv(rows, contractNames) {
     if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const lines = [["Vertrag", "Monat", "Stichtag", "Gezählt am", "Klasse", "Gerät", "Quelle", "Typ"].join(";")];
+  const lines = [["Vertrag", "Monat", "Stichtag", "Gezählt am", "Hinweis", "Klasse", "Gerät", "Quelle", "Typ"].join(";")];
   for (const r of rows) {
     const taken = new Date(r.taken_at).toISOString().slice(0, 10);
+    const late = lateOf(r);
+    const note = late ? `nachträglich am ${isoDe(late)}` : r.provisional ? "vorläufig" : "";
     for (const d of parse(r.list_json, [])) {
-      lines.push([contractNames.get(r.contract_id) || `Vertrag ${r.contract_id}`, monthLabel(r.period_start), isoDe(r.count_day), isoDe(taken), CLASS_LABELS[d.cls] || d.cls, d.name, d.source === "agent" ? "RMM-Agent" : "Dokumentation", d.kind].map(cell).join(";"));
+      lines.push([contractNames.get(r.contract_id) || `Vertrag ${r.contract_id}`, monthLabel(r.period_start), isoDe(r.count_day), isoDe(taken), note, CLASS_LABELS[d.cls] || d.cls, d.name, d.source === "agent" ? "RMM-Agent" : "Dokumentation", d.kind].map(cell).join(";"));
     }
     const users = parse(r.users_json, {});
     if (users.documented != null || users.m365Licensed != null) {
-      lines.push([contractNames.get(r.contract_id) || "", monthLabel(r.period_start), isoDe(r.count_day), isoDe(taken), "Benutzer", `doku: ${users.documented ?? "—"}, M365 lizenziert: ${users.m365Licensed ?? "—"}`, "Zählwert", ""].map(cell).join(";"));
+      lines.push([contractNames.get(r.contract_id) || "", monthLabel(r.period_start), isoDe(r.count_day), isoDe(taken), note, "Benutzer", `doku: ${users.documented ?? "—"}, M365 lizenziert: ${users.m365Licensed ?? "—"}`, "Zählwert", ""].map(cell).join(";"));
     }
   }
   return Buffer.from(`﻿${lines.join("\r\n")}\r\n`, "utf8");
@@ -469,7 +487,7 @@ function listCsv(rows, contractNames) {
 
 module.exports = {
   CLASSES, DEVICE_CLASSES, CLASS_LABELS, DEFAULT_TERMS, TERMS_KEY, BASES, USER_SOURCES,
-  validate, configOf, needsCount, normalizeTerms, validateTerms, readTerms, writeTerms, classify, buildCount,
+  validate, configOf, lateOf, needsCount, normalizeTerms, validateTerms, readTerms, writeTerms, classify, buildCount,
   countDayOf, monthStartOf, previousMonthStart, unitWindows, priceFor, openCount, countRow, storeCount, ensureCounts, draftItems, lockCounts,
   currentOverview, summaryText, listCsv, unitContracts,
 };
