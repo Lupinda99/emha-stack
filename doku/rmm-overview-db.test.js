@@ -224,6 +224,9 @@ if (!enabled) {
     for (let i = 1; i <= 5; i++) await audit(ids.A, "note", `Notiz ${i}`, "created", `gleiche Zeit ${i}`, 0, { at: same });
     // Die Fehlschläge eines Vorgangs sind Verlauf, kein Rauschen.
     await audit(ids.A, "general_device", "PC-1", "updated", "Import teilweise", 90, { result: "error", device: ids.g1 });
+    // Nur auf dem Gerät selbst zu sehen (früherer Verlauf der Geräteakte): angesehenes Kennwort, abgelehnter Versuch.
+    await audit(ids.A, "general_device", "PC-1", "secret-revealed", "Kennwort aufgedeckt (Anzeigen)", 100, { device: ids.g1, actor: "J. Weber" });
+    await audit(ids.A, "general_device", "PC-1", "updated", "Keine Schreibrechte", 110, { device: ids.g1, result: "denied" });
   }
 
   // --- Rechte, Prüfung, Bereich ---------------------------------------------------------------------
@@ -567,9 +570,16 @@ if (!enabled) {
       assert.ok(!r.rows.some((x) => (x.title + x.detail).includes(excluded)), excluded);
     }
     const dev = await ok(`/api/rmm/activity?kind=changes&customerId=${ids.A}&device=${ids.g1}&limit=200`);
-    assert.deepEqual(titles(dev), ["Gerät „PC-1“ geändert — fehlgeschlagen", "Gerät „PC-1“ geändert"]);
-    assert.equal(dev.rows[1].detail, "Standort gesetzt: Bauhof");
-    assert.equal(dev.rows[1].actor, "A. Weber");
+    // Auf dem Gerät ersetzt der Feed den früheren Verlauf: auch Kennwortzugriffe und abgelehnte Versuche.
+    assert.deepEqual(titles(dev), [
+      "Gerät „PC-1“ geändert — fehlgeschlagen", "Gerät „PC-1“ Kennwort angesehen", "Gerät „PC-1“ geändert — abgelehnt", "Gerät „PC-1“ geändert",
+    ]);
+    assert.deepEqual(dev.rows.map((x) => x.level), ["warn", "info", "warn", "info"]);
+    assert.equal(dev.rows[1].actor, "J. Weber");
+    assert.equal(dev.rows[3].detail, "Standort gesetzt: Bauhof");
+    assert.equal(dev.rows[3].actor, "A. Weber");
+    // Über Kunde und alle Kunden bleiben sie draußen.
+    assert.ok(!(await ok(`/api/rmm/activity?kind=changes&days=7&limit=200`)).rows.some((x) => /Kennwort|abgelehnt/.test(x.title)));
     // Über alle Kunden: Gerätename und Verweis kommen aus dem Doku-Gerät, Zeilen ohne Gerät haben keinen.
     const global = (await ok("/api/rmm/activity?kind=changes&days=7&limit=200")).rows;
     const other = global.find((x) => x.title === "Gerät „PC-B1“ geändert");

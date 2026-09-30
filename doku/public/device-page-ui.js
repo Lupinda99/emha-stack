@@ -1331,7 +1331,14 @@ function dpRenderAlarms(ctx, body) {
   dpWireAlerts(ctx, body);
 }
 
+// Reiter „Aktivitäten“: der Feed aus rmm-overview-ui.js (Befehle und Skripte, Alarme, Updates, Änderungen, Fernsteuerung) ersetzt
+// den früheren Verlauf. Ohne rmm.view (die API verlangt es) bleibt der bisherige Verlauf: nur die Änderungen am Gerät.
 function dpRenderActivity(ctx, body) {
+  if (ctx.rmm && typeof renderDeviceActivity === "function") {
+    body.innerHTML = `<div class="work-body" id="dp-activity-host"></div>`;
+    renderDeviceActivity(body.querySelector("#dp-activity-host"), ctx.customerId, ctx.dev);
+    return;
+  }
   body.innerHTML = `<div class="work-body"><section class="card">
     <div class="card-head"><h2>Aktivitäten</h2><span class="card-meta">neueste zuerst · <a href="#/datenpflege/verlauf/${ctx.customerId}">Alle Änderungen des Kunden</a></span></div>
     ${dpFeedHtml(ctx.data.audit, 50)}

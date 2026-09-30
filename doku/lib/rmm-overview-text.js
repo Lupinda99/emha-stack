@@ -401,13 +401,19 @@ const AUDIT_ACTION = {
   "suggestion-accepted": "Vorschlag übernommen", "suggestion-ignored": "Vorschlag ignoriert", "link-suggested": "Verknüpfung vorgeschlagen",
   "reenroll-requested": "Neuanmeldung angefordert", "mass-power": "Massen-Neustart", "cpe-mapped": "zugeordnet", "cpe-ignored": "ausgeschlossen",
   "bedenkzeit-on": "Bedenkzeit eingeschaltet", "alert-noted": "Notiz ergänzt", "alert-ticket": "Ticket angelegt", "help-requested": "Hilfe angefordert",
+  "secret-revealed": "Kennwort angesehen", "secret-copied": "Kennwort kopiert", trashed: "in den Papierkorb gelegt", merged: "zusammengeführt",
+  unlinked: "Verknüpfung gelöst", imported: "importiert",
 };
 
-// Diese Einträge zeigt der Reiter nicht: Ablehnungen sind Zugriffsspuren (Datenpflege ›
-// Änderungsverlauf), Alarme/Befehle/Fernsteuerung stehen in ihren eigenen Arten, und wer welches
-// Passwort angesehen hat, gehört nicht in einen Verlauf, den jeder mit RMM-Recht sieht.
+// Diese Einträge zeigt die Übersicht über alle Geräte und Kunden nicht: Ablehnungen sind Zugriffsspuren
+// (Datenpflege › Änderungsverlauf), Alarme/Befehle/Fernsteuerung stehen in ihren eigenen Arten, und wer
+// welches Passwort angesehen hat, gehört nicht in einen Feed über alle Kunden.
 const AUDIT_EXCLUDED_ENTITIES = ["request", "rmm_alerts", "rmm_commands", "rmm_remote_sessions"];
 const AUDIT_EXCLUDED_ACTIONS = ["denied", "secret-revealed", "secret-copied", "downloaded", "script_downloaded", "package_downloaded"];
+// Auf EINEM Gerät ersetzt der Feed den früheren Reiter „Verlauf“ der Geräteakte — und der zeigte alles, was
+// dem Gerät geschah, auch angesehene/kopierte Kennwörter und abgelehnte Versuche. Also bleiben sie dort.
+const AUDIT_DEVICE_ACTIONS = ["denied", "secret-revealed", "secret-copied"];
+const AUDIT_DEVICE_EXCLUDED_ACTIONS = AUDIT_EXCLUDED_ACTIONS.filter((a) => !AUDIT_DEVICE_ACTIONS.includes(a));
 
 function auditActivity(r) {
   const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
@@ -415,8 +421,10 @@ function auditActivity(r) {
   const name = clean(r.entity_name, 120);
   const title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
   const failed = r.result === "error";
+  const denied = r.result === "denied";
   return {
-    kind: "changes", level: failed ? LEVEL.warn : LEVEL.info, title: failed ? `${title} — fehlgeschlagen` : title,
+    kind: "changes", level: failed || denied ? LEVEL.warn : LEVEL.info,
+    title: failed ? `${title} — fehlgeschlagen` : denied ? `${title} — abgelehnt` : title,
     detail: clean(r.detail, 240), actor: clean(r.actor, 80),
   };
 }
@@ -428,5 +436,5 @@ module.exports = {
   APPROVAL_LABELS, approvalLabel, patchStatus, patchDetail,
   installDateIso, compareVersions, maxVersion,
   UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity,
-  AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
+  AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ACTIONS, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
 };
