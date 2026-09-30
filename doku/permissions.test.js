@@ -53,3 +53,14 @@ test("unbekannte Gruppen und kaputte Eingaben sind harmlos", () => {
   assert.equal(permissionsFor(["tool-doku", "irgendwas"]).has("rmm.command.inventory"), false);
   assert.equal(permissionsFor(null).has("doku.write"), true);
 });
+
+test("permissionsFromRoles nimmt das Set aus lib/stack-perms.js an (vorher 500 für Nutzer mit Rolle)", () => {
+  const { permissionsFromRoles } = require("./permissions");
+  const fromSet = permissionsFromRoles(new Set(["doku.write", "rmm.view", "gibt.es.nicht"]));
+  assert.ok(fromSet.has("doku.write"));
+  assert.ok(fromSet.has("rmm.view"));
+  assert.ok(!fromSet.has("gibt.es.nicht"));
+  const fromArray = permissionsFromRoles(["rmm.view"]);
+  assert.ok(fromArray.has("rmm.view"));
+  assert.equal(permissionsFromRoles(undefined).size, 0);
+});

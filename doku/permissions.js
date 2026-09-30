@@ -80,7 +80,10 @@ function permissionsFor(groups) {
 // Schreibrecht fallen alle ändernden Rechte weg — wie bei doku-readonly —, damit eine Rolle nicht
 // „nur lesen“ und zugleich „Dateien löschen“ sein kann.
 function permissionsFromRoles(keys) {
-  const set = new Set((keys || []).filter((k) => ALL.has(k)));
+  // lib/stack-perms.js liefert die Rollenrechte als Set, ältere Aufrufer als Array: beides annehmen.
+  // (Bis 2026-09-30 warf ein Set hier „filter is not a function“ → doku antwortete 500 für jeden
+  // Nutzer mit zugewiesener Rolle.)
+  const set = new Set([...(keys || [])].filter((k) => ALL.has(k)));
   if (!set.has("doku.write")) for (const p of [...set]) if (!READ_ONLY_SAFE.has(p)) set.delete(p);
   return set;
 }
