@@ -202,8 +202,84 @@ fälligen Wartungspläne dazu: mit Zuständigem in dessen Zeile (der „Zeigen�
 auch für sie), ohne Zuständigen in einer eigenen Sammelzeile. Ein Klick auf eine Wartung öffnet
 direkt ihren Wartungsplan zum Bearbeiten.
 
+Die Ansicht **Tafel** (Umschalter **Woche · Monat · Tafel**) ist die Dispositionstafel mit Uhrzeiten,
+Ticketliste und Ziehen — siehe unten „Disposition“.
+
 > [!hinweis] Je nach Rolle siehst du nur Tickets, die dir oder deiner Gruppe zugewiesen sind oder
 > die du angelegt hast. Das stellt ein Administrator in den Rollen ein.
+
+# Disposition: Techniker planen und Outlook abgleichen
+
+In der **Planung** wählst du oben **Tafel**. Sie ist die Arbeitsfläche für alle, die Einsätze
+verteilen: Jede Zeile ist ein Techniker, die Spalten sind die Stunden eines Tages oder die Tage
+einer Woche (Umschalter **Tag · Woche**), die Termine stehen als Blöcke darin. Links steht die
+Liste **Zu planende Tickets**: offene Tickets ohne bevorstehenden Termin, nach der SLA-Frist
+sortiert. Ganz oben steht, was am dringendsten ist, mit Wort und Zeichen („! Überfällig seit
+2 Std“, „○ Fällig in 3 Std“, „– Keine Frist“). Über der Liste kannst du suchen und „Wartet auf
+Kunde“ dazuschalten.
+
+**Ein Ticket einplanen**
+
+1. Das Ticket aus der Liste auf die Zeile des Technikers ziehen (in der Tagesansicht genau auf
+   die Uhrzeit, in der Wochenansicht auf den Tag). Oder in der Liste **Einplanen…** wählen.
+2. Es öffnet sich der Termindialog mit Techniker, Beginn und einer Stunde Dauer vorbelegt.
+   Mit den Knöpfen **30 Min · 1 Std · 2 Std …** stellst du die Dauer ein. Erst **Termin planen**
+   speichert.
+
+**Einen Termin verschieben oder verlängern**
+
+- **Ziehen:** den Block auf eine andere Zeit oder Zeile legen. In der Tagesansicht rastet die Zeit
+  auf 15 Minuten ein; am rechten Rand des Blocks (Griff) änderst du die Länge. Während du
+  ziehst, zeigt eine Leiste über der Tafel das Ziel samt Hinweisen. **Gespeichert wird erst beim
+  Loslassen**, der Techniker bekommt also genau eine Benachrichtigung — nicht eine je Zwischenstand.
+  **Esc** bricht das Ziehen ab.
+- **Tastatur:** Termin mit Tab ansteuern, **Leertaste** nimmt ihn auf, **Pfeiltasten** verschieben
+  (in der Tagesansicht 15 Minuten; hoch/runter wechselt den Techniker; **Umschalt + Pfeil
+  links/rechts** ändert die Länge), **Enter** legt ab, **Esc** bricht ab. Ein Screenreader liest
+  jeden Zwischenstand samt Hinweisen vor. **Enter** auf einem nicht aufgenommenen Termin wählt ihn
+  aus; die Aktionsleiste darunter bietet **Verschieben nach…**, **Bearbeiten** und **Ticket öffnen**.
+  Die Taste **M** öffnet **Verschieben nach…** direkt.
+- **Verschieben nach…:** ein Dialog mit Datum, Von, Bis und Techniker — der Weg für Tablet und
+  Handy, wenn das Ziehen zu fummelig ist.
+- **Tablet:** Termin oder Ticket kurz gedrückt halten, dann ziehen. Wischen ohne Halten scrollt
+  wie gewohnt.
+- **Handy (unter 640 px):** statt der Tafel eine Tagesliste je Techniker mit dem Knopf
+  **Verschieben nach…**; Zurück/Weiter wechselt den Tag.
+
+Ziehen darfst du nur Termine, die du ändern darfst (Recht *Planen*; außerdem gilt wie bisher: wer
+den Termin angelegt hat, der eingeplante Techniker oder ein Administrator).
+
+**Hinweise, die nie blockieren**
+
+Die Tafel warnt mit Zeichen und Wort — gespeichert wird trotzdem:
+
+- **! Überschneidung** — der Techniker hat zur selben Zeit einen anderen Termin.
+- **! Abwesend** — laut „Mein Konto“ ist er abwesend; steht dort eine Vertretung, wird sie genannt.
+- **! Außerhalb der Geschäftszeit** — vor oder nach den Geschäftszeiten, über die Mittagspause, an
+  einem Feiertag, einem freien Tag oder am Wochenende. Grundlage ist der Geschäftszeiten-Kalender
+  der SLA (Verwaltung → SLA).
+
+Alle Hinweise des Zeitraums stehen zusammengefasst in einem Kasten über der Tafel.
+
+## Termine in Outlook (Kalender-Abo)
+
+Ohne Anmeldung bei Microsoft 365 bekommt jeder Techniker einen **privaten Kalender-Link**. Outlook
+holt darüber seine Termine.
+
+1. In der Tafel **Kalender abonnieren (Outlook)** wählen und **Link erzeugen**.
+2. Den Link mit dem Kopieren-Knopf übernehmen. Er steht nur jetzt komplett da (mit dem Auge kannst
+   du ihn einblenden), danach nur noch als Kürzel.
+3. In Outlook: **Kalender hinzufügen → Aus dem Internet abonnieren** (klassisch: Datei →
+   Kontoeinstellungen → Internetkalender → Neu) und die Adresse einfügen. Auf dem iPhone oder Mac
+   genügt ein Tipp auf den webcal-Link.
+
+> [!hinweis] Der Abgleich läuft in **eine** Richtung: Termine aus dem Service Desk erscheinen in
+> Outlook, Änderungen in Outlook kommen nicht zurück. Outlook aktualisiert abonnierte Kalender
+> selbst, meist nach einigen Stunden — eine Verschiebung ist dort nicht sofort zu sehen.
+
+> [!warnung] Wer den Link kennt, sieht deine Termine (nur Ticketnummer, Titel, Kunde, Ort und
+> Ticketlink; nie die Notiz des Termins). Behandle ihn wie ein Passwort. Ist er in falsche Hände
+> geraten, **Neuen Link erzeugen** — der alte funktioniert sofort nicht mehr — oder **Widerrufen**.
 
 # Die Ticketakte
 

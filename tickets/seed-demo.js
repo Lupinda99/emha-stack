@@ -152,6 +152,28 @@ const DEMO_APPOINTMENTS = {
   ],
 };
 
+// Disposition (Dispositionstafel): Termine der Demo-Techniker in der AKTUELLEN Woche, egal an welchem
+// Wochentag der Seed läuft. weekday: 0 = Montag … 4 = Freitag. Mittwoch 10–12 bei b.keller überschneidet
+// sich absichtlich mit 9–11 (Konflikthinweis zum Vorführen); Tickets ohne Termin (Zahnarztpraxis,
+// Kanzlei) bleiben in der Liste „zu planende Tickets". Die Notiz ist die Demo-Marke (idempotent).
+const DEMO_DISPO_APPOINTMENTS = {
+  "Drucker im Bauleiterbüro druckt nicht": [
+    { username: "a.schmidt", weekday: 0, from: 8, to: 9, location: "remote", status: "geplant", note: "Demo-Dispo: Remote-Vorprüfung Drucker" },
+    { username: "a.schmidt", weekday: 3, from: 13, to: 14.5, location: "vor_ort", status: "geplant", note: "Demo-Dispo: Treiber vor Ort neu installieren" },
+  ],
+  "VPN-Zugang für neuen Polier einrichten": [
+    { username: "b.keller", weekday: 0, from: 10, to: 11, location: "remote", status: "geplant", note: "Demo-Dispo: VPN-Zugang vorbereiten" },
+    { username: "b.keller", weekday: 2, from: 9, to: 11, location: "vor_ort", status: "geplant", note: "Demo-Dispo: Token beim Polier einrichten" },
+  ],
+  "Server: Backup-Job seit 3 Tagen fehlgeschlagen": [
+    { username: "b.keller", weekday: 2, from: 10, to: 12, location: "vor_ort", status: "geplant", note: "Demo-Dispo: Sicherungsmedium prüfen (überschneidet sich absichtlich)" },
+    { username: "a.schmidt", weekday: 4, from: 14, to: 16, location: "remote", status: "geplant", note: "Demo-Dispo: Backup-Nachkontrolle" },
+  ],
+  "Office-Lizenzen verlängern": [
+    { username: "b.keller", weekday: 1, from: 15, to: 16, location: "remote", status: "erledigt", note: "Demo-Dispo: Lizenzen zuweisen (erledigt)" },
+  ],
+};
+
 const DEMO_AUTOMATIONS = [
   {
     name: "Meldungen aus dem Formular übernehmen",
@@ -545,14 +567,15 @@ function run({ dryRun = false, contacts = null } = {}) {
         insertEvent.run(ticket.id, m.by, "material_added", JSON.stringify({ name: m.name, quantity: m.quantity, unit: m.unit }), at);
       }
     }
-    for (const [title, items] of Object.entries(DEMO_APPOINTMENTS)) {
+    const weekdayIndex = (new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 = Montag
+    for (const [title, items] of [...Object.entries(DEMO_APPOINTMENTS), ...Object.entries(DEMO_DISPO_APPOINTMENTS)]) {
       const ticket = demoTicket(title);
       if (!ticket) { if (wouldCreate(title)) summary.appointmentsCreated += items.length; continue; }
       for (const a of items) {
         if (db.prepare("SELECT 1 FROM ticket_appointments WHERE ticket_id = ? AND note = ?").get(ticket.id, a.note)) continue;
         summary.appointmentsCreated++;
         if (dryRun) continue;
-        const day = zonedDayStart(addDays(today, a.dayOffset));
+        const day = zonedDayStart(addDays(today, a.weekday != null ? a.weekday - weekdayIndex : a.dayOffset));
         const startsAt = day + Math.round(a.from * HOUR);
         const endsAt = day + Math.round(a.to * HOUR);
         insertAppointment.run(ticket.id, a.username, startsAt, endsAt, a.location, a.note, a.status, "a.schmidt", now, now);
@@ -803,4 +826,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+module.exports = { run, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };

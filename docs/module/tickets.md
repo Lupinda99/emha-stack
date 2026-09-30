@@ -393,6 +393,71 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
 - **Nicht enthalten**: runbooks' automatisch gestartete Zeitpläne desselben Kunden — unverändert
   gegenüber der früheren Kalenderseite (siehe Auftrag „sonst weglassen und im Bericht nennen“).
 
+### Disposition: Dispositionstafel und Outlook-Abo (Welle 3, 2026-09-30, Migration 39)
+Paket „Disposition mit Drag&Drop und Outlook-Abgleich“ der Lückenanalyse. Termine legt und
+verschiebt weiterhin `lib/appointments.js` an (POST/PATCH mit `tickets.planen`, Verlauf,
+Benachrichtigung); neu sind `lib/dispatch.js`, `lib/ical.js`, `public/dispatch.js`,
+`public/dispatch-core.js`, `public/dispatch.css`.
+
+- **Ansicht „Tafel“** in der Planung (`#/planung?ansicht=tafel`, Schalter Woche · Monat · Tafel;
+  darin Tag · Woche). Zeilen = Techniker (`GET /api/dispatch/board?from=&to=`: wer Tickets,
+  Tätigkeiten, Kommentare oder Termine im Zeitraum hat oder man selbst ist; ein ausdrücklich
+  ohne `tickets.bearbeiten`/`tickets.planen` bestätigtes Konto ohne Termine fällt heraus, eine
+  gesperrte Rechteverwaltung lässt alle drin), dazu eine Zeile „Gruppentermine“. Tag: Zeitachse
+  (Standard 7–19 Uhr, weitet sich auf Geschäftszeit und Termine, Bahnen für Überlappungen);
+  Woche: Tage nebeneinander, Termine gestapelt. Filter „Zeigen“ teilt sich den Merker mit der
+  Wochenansicht; Kunde in der Shell und „Mir zugewiesen“ gelten wie dort.
+- **Zu planende Tickets** (`GET /api/dispatch/unplanned?q=&wartend=1&customerId=`, dieselbe Liste
+  steckt im Board): Status neu/offen (mit „wartend“ auch `wartet_kunde`), kein geplanter Termin
+  mit Ende in der Zukunft, Sichtbarkeit wie die Liste. Sortierung nach der laufenden SLA-Frist
+  (Reaktions-, dann Lösungsfrist; ohne Frist zuletzt), dann Alter. `dueWord`: „Überfällig seit …“,
+  „Fällig in … (Geschäftszeit)“, „Frist pausiert“, „Keine Frist“ (Zeichen `!` `◔` `○` `‖` `–`).
+  Suche nach Nummer, Titel, Kunde (LIKE-Platzhalter maskiert), höchstens 100.
+- **Ziehen** (Zeigerereignisse, gleich für Maus, Stift, Finger; Finger nach 350 ms Halten): Ticket →
+  Zelle öffnet den Termindialog (`openAppointmentDialog({ prefill })`: Techniker, Zeit, 60 Minuten;
+  Dialog um Dauer-Knöpfe und Live-Hinweise erweitert); Termin → Zelle oder Länge über den Griff
+  ändert per **einem** `PATCH /api/appointments/:id` beim Loslassen — also eine Glocke/Mail und
+  ein Verlaufseintrag (kein `X-Autosave`). Zeitraster 15 Minuten. Tastatur: Leertaste nimmt auf,
+  Pfeile verschieben (Umschalt+links/rechts Länge), Enter legt ab, Esc bricht ab, `M` = Dialog
+  „Verschieben nach…“; Ansagen über eine `aria-live`-Region. Auswahl (Enter/Klick) zeigt eine
+  Aktionsleiste (Verschieben nach…, Bearbeiten, Ticket öffnen). Unter 640 px statt der Tafel eine
+  Tagesliste je Techniker (kein Querscroll).
+- **Hinweise** (`public/dispatch-core.js#analyze`, eine Datei für Server und Browser, nie
+  blockierend): `ueberschneidung` (andere nicht abgesagte Termine derselben Person),
+  `abwesend` (Abwesenheit aus profile `/api/internal/absences`, mit Vertretung),
+  `ausserhalb` (Geschäftsfenster des SLA-Kalenders je Tag aus `settings.slaCalendar`; Mittagspause,
+  Feiertag, freier Tag, Wochenende; ohne bekannte Tage oder ohne jede Geschäftszeit wird nichts
+  behauptet). `POST /api/dispatch/check` {username, startsAt, endsAt, excludeId} liefert dieselben
+  Hinweise für Dialoge; Termine an nicht sichtbaren Tickets zählen mit, ohne Ticketnummer.
+- **Outlook-Abgleich ohne M365-Registrierung** (Tabelle `ical_feeds`, Migration 39: je Person
+  höchstens ein Link, nur `key_hash` = SHA-256 und `key_hint`): `GET|POST|DELETE /api/ical/feed`
+  (eigener Link: Stand ohne Schlüssel / neu erzeugen — Klartext genau einmal, alter Link sofort
+  ungültig / widerrufen). Der Kalender selbst: `GET /api/public/ical/ics_<43 Zeichen>.ics` (auch
+  ohne `.ics`), **ohne SSO** über den bestehenden Caddy-Zweig `@public` (`/api/public/*`, wie
+  3CX) — geschützt allein durch den Schlüssel im Pfad (256 Bit). Bremsen: 60 Anfragen/min je
+  Adresse (`ICAL_RATE_MAX`) und Sperre nach 20 falschen Schlüsseln in 10 Minuten
+  (`ICAL_FAIL_MAX`, dann 429 nur für diese Adresse). Antwort `text/calendar`, `Cache-Control:
+  private, max-age=300`, `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer` (am Ursprung
+  gesetzt). Inhalt: geplante und erledigte Termine der Person, 14 Tage zurück bis 180 voraus, nur
+  Ticketnummer + Titel + Kunde (SUMMARY), „Remote“ / „Vor Ort: Kunde“ (LOCATION), Ticketlink
+  (URL, DESCRIPTION) — **nie die Notiz** des Termins. Format RFC 5545: CRLF, Zeilen auf 75 Oktette
+  gefaltet (nie im UTF-8-Zeichen), Backslash, Semikolon, Komma und Zeilenumbruch maskiert,
+  `VTIMEZONE Europe/Berlin` mit Sommer-/Winterzeit-Regeln, `DTSTART;TZID=Europe/Berlin`,
+  `UID appt-<id>@<host>`, `SEQUENCE` aus der Änderungszeit, `REFRESH-INTERVAL PT1H`. Ein
+  Widerruf oder Erneuern wirkt sofort; der Schlüssel steht im Caddy-Zugriffslog gekürzt
+  (`request>uri`-Filter in `caddy/Caddyfile`, dritte Alternative). Nur lesend, eine Richtung;
+  Termine aus Outlook kommen **nicht** zurück (Grenze; ein Zwei-Wege-Abgleich bräuchte die
+  M365-Registrierung und Graph-Rechte).
+- **Demo** (`seed-demo.js`, `DEMO_DISPO_APPOINTMENTS`): sieben Termine von a.schmidt/b.keller in der
+  **aktuellen** Woche (`weekday` 0–4, unabhängig vom Tag des Laufs), Mittwoch bei b.keller mit
+  absichtlicher Überschneidung; die Tickets der Zahnarztpraxis und der Kanzlei bleiben in der Liste
+  „Zu planende Tickets“. Idempotent über die Notiz „Demo-Dispo: …“.
+- **Tests** `test/dispatch.test.js`: Konfliktlogik (Überschneidung, Abwesenheit, Geschäftszeit,
+  Bahnen, Raster), Tage des Betriebs, Techniker-Filter, ICS-Format (VTIMEZONE, Ortszeit über die
+  Zeitumstellung, Escaping, Faltung), Schlüssel (Hash, Ersetzen, Widerruf, Format), Abo über HTTP
+  (ohne SSO, nur eigene Termine, keine Notiz, 404/429), Tafel-API, zu planende Tickets, Prüfung,
+  Verschieben mit Rechten (403, eine Glocke, ein Verlaufseintrag), Demo.
+
 ### Timer (Stoppuhr)
 - Im Ticketkopf „Zeit messen“. Je Nutzer läuft höchstens **eine** Uhr; ein Start auf einem anderen
   Ticket löst die vorige ab und sagt das in der Antwort, statt sie stillschweigend zu verwerfen.

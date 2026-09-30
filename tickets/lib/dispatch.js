@@ -1,0 +1,308 @@
+// Disposition: Dispositionstafel (Techniker × Tage/Stunden), Liste „zu planende Tickets",
+// Konfliktprüfung und der private Kalender-Abo-Link (ICS) für Outlook & Co.
+//
+// Termine selbst legt und verschiebt weiterhin lib/appointments.js an (POST/PATCH mit denselben
+// Rechten, Verlauf und Benachrichtigungen). Diese Datei liefert nur, was die Tafel zusätzlich
+// braucht: die Zeilen (Techniker), Abwesenheiten, Geschäftszeiten je Tag und die Ticketliste
+// „noch nicht eingeplant", plus die Prüfung eines gedachten Zeitfensters vor dem Speichern.
+//
+// Routen:
+//   GET    /api/dispatch/board?from&to[&customerId]   Techniker, Abwesenheit, Tage, zu planende Tickets
+//   GET    /api/dispatch/unplanned?q&wartend&customerId   nur die Ticketliste (Suche)
+//   POST   /api/dispatch/check                        Hinweise für ein Zeitfenster (nicht blockierend)
+//   GET    /api/ical/feed                             Stand meines Abo-Links (ohne Schlüssel)
+//   POST   /api/ical/feed                             Link neu erzeugen; Klartext genau einmal
+//   DELETE /api/ical/feed                             Link widerrufen
+//   GET    /api/public/ical/<schlüssel>.ics           der Kalender selbst (ohne SSO, Caddy-Zweig /api/public/*)
+"use strict";
+
+const BC = require("./business-calendar");
+const APPT = require("./appointments");
+const ICAL = require("./ical");
+const VIS = require("./visibility");
+const PERMISSIONS = require("./permissions");
+const CORE = require("../public/dispatch-core");
+const { remainingOf } = require("./sla");
+const { rateLimiter } = require("./ratelimit");
+
+const MAX_BOARD_DAYS = 14;
+const DAY_MS = 24 * 3600 * 1000;
+const UNPLANNED_LIMIT = 100;
+const PLAN_STATUSES = ["neu", "offen"];
+
+// --- Geschäftszeit je Tag -------------------------------------------------------------------------
+// Ein Eintrag je Tag von `from` bis `to` (inklusive, JJJJ-MM-TT): absolute Geschäftsfenster und, wenn
+// keine da sind, der Grund (Feiertag, freier Tag, Wochenende). Ein Kalender ganz ohne Geschäftszeit
+// liefert eine leere Liste — dann ist „außerhalb" nicht aussagekräftig und wird nie gemeldet.
+function dayInfos(cal, from, to) {
+  if (!cal || !Object.values(cal.hours || {}).some((b) => b.length)) return [];
+  const out = [];
+  for (let iso = from, guard = 0; iso <= to && guard < 400; iso = APPT.addDays(iso, 1), guard++) {
+    const [y, m, d] = iso.split("-").map(Number);
+    const windows = BC.intervalsOfDay(cal, y, m - 1, d);
+    let freeLabel = null;
+    if (!windows.length) {
+      const holiday = BC.holidaysOf(y, cal.state).get(iso);
+      const custom = (cal.days || []).find((r) => iso >= r.from && iso <= r.to);
+      const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+      freeLabel = holiday ? `Feiertag: ${holiday}` : custom ? `freier Tag${custom.label ? `: ${custom.label}` : ""}` : weekday === 0 || weekday === 6 ? "Wochenende" : "kein Geschäftstag";
+    }
+    out.push({ iso, fromMs: APPT.zonedDayStart(iso), toMs: APPT.zonedDayStart(APPT.addDays(iso, 1)), windows, freeLabel });
+  }
+  return out;
+}
+
+function absencesPayload(map) {
+  const out = {};
+  for (const [username, a] of map) {
+    out[username] = {
+      von: a.von, bis: a.bis, fromMs: APPT.zonedDayStart(a.von), toMs: APPT.zonedDayStart(APPT.addDays(a.bis, 1)),
+      vertreter: a.vertreter || null, vertreterName: a.vertreterName || null,
+    };
+  }
+  return out;
+}
+
+// --- Frist mit Wort ---------------------------------------------------------------------------------
+function durWord(ms) {
+  const min = Math.max(1, Math.round(ms / 60000));
+  if (min < 60) return `${min} Min`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} Std`;
+  return `${Math.round(min / 1440)} Tg`;
+}
+// „Überfällig seit 2 Std" / „Fällig in 3 Std (Geschäftszeit)" / „Frist pausiert" / „Keine Frist".
+function dueOf(row, now, calendar) {
+  const dueAt = row.open_due || null;
+  if (!dueAt) return { dueAt: null, dueState: "keine", dueWord: "Keine Frist" };
+  if (row.sla_paused_at) return { dueAt, dueState: "pausiert", dueWord: "Frist pausiert" };
+  const remaining = remainingOf(row, dueAt, now, calendar);
+  const suffix = row.sla_calendar === "business" ? " (Geschäftszeit)" : "";
+  if (remaining <= 0) return { dueAt, dueState: "ueberfaellig", dueWord: `Überfällig seit ${durWord(-remaining)}${suffix}` };
+  return { dueAt, dueState: remaining < 4 * 3600 * 1000 ? "bald" : "ok", dueWord: `Fällig in ${durWord(remaining)}${suffix}` };
+}
+
+function like(v) {
+  return `%${String(v).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+// Offene Tickets ohne bevorstehenden geplanten Termin, nach Fälligkeit der laufenden SLA-Frist
+// (Ticket ohne Frist zuletzt), dann nach Alter. Sichtbarkeit wie in der Liste.
+function unplannedTickets(db, req, { now, calendar, ticketLabel, username, q = "", wartend = false, customerId = null }) {
+  const statuses = wartend ? [...PLAN_STATUSES, "wartet_kunde"] : PLAN_STATUSES;
+  const where = [`t.status IN (${statuses.map(() => "?").join(",")})`, VIS.activeCustomerSql("t.customer_id"),
+    "NOT EXISTS (SELECT 1 FROM ticket_appointments a WHERE a.ticket_id = t.id AND a.status = 'geplant' AND a.ends_at > ?)"];
+  const params = [...statuses, now];
+  const cid = Number(customerId);
+  if (Number.isInteger(cid) && cid > 0) { where.push("t.customer_id = ?"); params.push(cid); }
+  const text = String(q || "").trim().slice(0, 100);
+  if (text) {
+    const num = /^t?-?(\d{1,9})$/i.exec(text);
+    if (num) { where.push("(t.number = ? OR t.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')"); params.push(Number(num[1]), like(text), like(text)); }
+    else { where.push("(t.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')"); params.push(like(text), like(text)); }
+  }
+  const vis = PERMISSIONS.visibilityCondition(req, username);
+  if (vis) { where.push(vis.sql); params.push(...vis.values); }
+  const rows = db
+    .prepare(
+      `SELECT t.*, c.name AS customer_name, tm.name AS team_name,
+              COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, t.sla_resolve_due_at) AS open_due
+         FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN teams tm ON tm.id = t.team_id
+        WHERE ${where.join(" AND ")}
+        ORDER BY (open_due IS NULL) ASC, open_due ASC, t.created_at ASC, t.id ASC LIMIT ${UNPLANNED_LIMIT}`
+    )
+    .all(...params);
+  return rows.map((r) => ({
+    id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title, status: r.status, priority: r.priority,
+    customerId: r.customer_id, customerName: r.customer_name, assignee: r.assignee || null, teamId: r.team_id == null ? null : r.team_id, teamName: r.team_name || null,
+    ...dueOf(r, now, calendar),
+  }));
+}
+
+// Zeilen der Tafel: wer im Service Desk arbeitet (hat Tickets/Tätigkeiten/Kommentare oder Termine im
+// Zeitraum) und nicht ausdrücklich ohne Ticketrechte ist. Ist die Rechteverwaltung nicht erreichbar,
+// bleibt jeder drin — lieber eine Zeile zu viel als ein Techniker, der nicht verplant werden kann.
+async function technicians(db, { from, to, me, permsFor, isLocked, names }) {
+  const start = APPT.zonedDayStart(from);
+  const end = APPT.zonedDayStart(APPT.addDays(to, 1));
+  const rows = db
+    .prepare(
+      `SELECT u.username, u.name,
+              (EXISTS (SELECT 1 FROM tickets WHERE assignee = u.username)
+               OR EXISTS (SELECT 1 FROM time_entries WHERE author = u.username)
+               OR EXISTS (SELECT 1 FROM ticket_comments WHERE author = u.username)) AS works,
+              EXISTS (SELECT 1 FROM ticket_appointments WHERE username = u.username AND starts_at < ? AND ends_at > ?) AS planned
+         FROM users_seen u ORDER BY u.name COLLATE NOCASE ASC, u.username ASC`
+    )
+    .all(end, start)
+    .filter((r) => r.works || r.planned || r.username === me);
+  const kept = await Promise.all(rows.map(async (r) => {
+    if (r.planned || r.username === me || typeof permsFor !== "function") return r;
+    try {
+      const answer = await permsFor(r.username);
+      if (!answer || (isLocked && isLocked(answer))) return r;
+      const p = answer.permissions;
+      return p && (p.has("tickets.bearbeiten") || p.has("tickets.planen")) ? r : null;
+    } catch {
+      return r;
+    }
+  }));
+  return kept.filter(Boolean).map((r) => ({ username: r.username, name: (names && names.get(r.username)) || r.name || r.username, isMe: r.username === me }));
+}
+
+function registerDispatchRoutes(app, deps) {
+  const { db, authUser, userDisplayNames, ticketLabel, ticketUrl, slaCalendar, absences, permsFor, isLocked, baseUrl, brandName } = deps;
+  const base = String(baseUrl || "").replace(/\/+$/, "");
+
+  function rangeOf(f) {
+    if (!APPT.isIsoDay(f.from) || !APPT.isIsoDay(f.to)) return { error: "Zeitraum als from/to im Format JJJJ-MM-TT angeben" };
+    if (f.to < f.from) return { error: "„bis“ liegt vor „von“" };
+    const days = Math.round((Date.parse(f.to) - Date.parse(f.from)) / DAY_MS) + 1;
+    if (days > MAX_BOARD_DAYS) return { error: `Höchstens ${MAX_BOARD_DAYS} Tage auf einmal` };
+    return { from: f.from, to: f.to };
+  }
+
+  app.get("/api/dispatch/board", async (req, res, next) => {
+    try {
+      const r = rangeOf(req.query);
+      if (r.error) return res.status(400).json({ error: r.error });
+      const u = authUser(req);
+      const now = Date.now();
+      const calendar = slaCalendar();
+      const names = userDisplayNames();
+      const [techs, absent] = await Promise.all([
+        technicians(db, { from: r.from, to: r.to, me: u.username, permsFor, isLocked, names }),
+        absences(),
+      ]);
+      res.json({
+        from: r.from, to: r.to, now, timeZone: process.env.TICKETS_TZ || "Europe/Berlin", me: u.username,
+        technicians: techs,
+        absences: absencesPayload(absent),
+        days: dayInfos(calendar, r.from, r.to),
+        unplanned: unplannedTickets(db, req, { now, calendar, ticketLabel, username: u.username, q: req.query.q, wartend: req.query.wartend === "1", customerId: req.query.customerId }),
+      });
+    } catch (err) { next(err); }
+  });
+
+  app.get("/api/dispatch/unplanned", (req, res) => {
+    const u = authUser(req);
+    res.json({
+      unplanned: unplannedTickets(db, req, { now: Date.now(), calendar: slaCalendar(), ticketLabel, username: u.username, q: req.query.q, wartend: req.query.wartend === "1", customerId: req.query.customerId }),
+    });
+  });
+
+  // Hinweise für ein gedachtes Zeitfenster. Nichts wird gespeichert, nichts blockiert; der Dialog
+  // „Verschieben nach…" und der Termindialog fragen damit, bevor der Nutzer speichert.
+  app.post("/api/dispatch/check", async (req, res, next) => {
+    try {
+      const b = req.body && typeof req.body === "object" ? req.body : {};
+      const startsAt = Number(b.startsAt);
+      const endsAt = Number(b.endsAt);
+      const username = b.username == null || b.username === "" ? null : String(b.username).slice(0, 150);
+      const excludeId = Number.isInteger(Number(b.excludeId)) && Number(b.excludeId) > 0 ? Number(b.excludeId) : null;
+      if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || endsAt <= startsAt || endsAt - startsAt > APPT.MAX_DURATION_MS) {
+        return res.status(400).json({ error: "Zeitraum ungültig" });
+      }
+      const u = authUser(req);
+      const appts = username
+        ? db.prepare(
+            `SELECT a.id, a.username, a.starts_at, a.ends_at, a.status, t.number
+               FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id
+              WHERE a.username = ? AND a.status <> 'abgesagt' AND a.starts_at < ? AND a.ends_at > ? AND ${VIS.activeCustomerSql("t.customer_id")}
+              ORDER BY a.starts_at ASC LIMIT 20`
+          ).all(username, endsAt, startsAt)
+        : [];
+      // Sichtbarkeit: Termine an Tickets, die die Person nicht sehen darf, zählen mit, tragen aber
+      // keine Ticketnummer im Text (nur „Termin").
+      const vis = PERMISSIONS.visibilityCondition(req, u.username);
+      const visibleIds = new Set();
+      if (vis && appts.length) {
+        const ids = appts.map((a) => a.id);
+        const rows = db.prepare(`SELECT a.id FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id IN (${ids.map(() => "?").join(",")}) AND ${vis.sql}`).all(...ids, ...vis.values);
+        for (const row of rows) visibleIds.add(row.id);
+      }
+      const ctxAppts = appts.map((a) => ({
+        id: a.id, username: a.username, startsAt: a.starts_at, endsAt: a.ends_at, status: a.status,
+        ticketLabel: !vis || visibleIds.has(a.id) ? ticketLabel(a.number) : "Termin",
+      }));
+      const fromIso = new Date(startsAt - DAY_MS).toISOString().slice(0, 10);
+      const toIso = new Date(endsAt + DAY_MS).toISOString().slice(0, 10);
+      const absent = username ? absencesPayload(await absences()) : {};
+      const warnings = CORE.analyze({ username, startsAt, endsAt, excludeId }, {
+        appts: ctxAppts, absences: absent, days: dayInfos(slaCalendar(), fromIso, toIso),
+        fmtClock: (ts) => new Intl.DateTimeFormat("de-DE", { timeZone: process.env.TICKETS_TZ || "Europe/Berlin", hour: "2-digit", minute: "2-digit" }).format(new Date(ts)),
+      });
+      res.json({ warnings });
+    } catch (err) { next(err); }
+  });
+
+  // --- Kalender-Abo-Link (ICS) --------------------------------------------------------------------
+  function linksFor(key) {
+    const url = `${base}/api/public/ical/${key}.ics`;
+    return { url, webcal: url.replace(/^https?:/i, "webcal:") };
+  }
+  function ownUsername(req, res) {
+    const u = authUser(req);
+    if (!u.username) { res.status(400).json({ error: "Kein Benutzer erkannt" }); return null; }
+    return u.username;
+  }
+  app.get("/api/ical/feed", (req, res) => {
+    const username = ownUsername(req, res);
+    if (!username) return undefined;
+    res.json({ ...ICAL.feedStatus(db, username), host: base.replace(/^https?:\/\//i, "") });
+  });
+  app.post("/api/ical/feed", (req, res) => {
+    const username = ownUsername(req, res);
+    if (!username) return undefined;
+    const key = ICAL.createFeed(db, username, Date.now());
+    res.set("Cache-Control", "no-store");
+    res.status(201).json({ ...linksFor(key), hint: ICAL.keyHint(key) });
+  });
+  app.delete("/api/ical/feed", (req, res) => {
+    const username = ownUsername(req, res);
+    if (!username) return undefined;
+    res.json({ ok: true, revoked: ICAL.revokeFeed(db, username) });
+  });
+
+  // Der Kalender selbst. Ohne SSO (Caddy lässt /api/public/* durch), geschützt allein durch den
+  // Schlüssel im Pfad. Zwei Bremsen: allgemein je IP, und zusätzlich zählen falsche Schlüssel —
+  // wer zu oft rät, bekommt eine Weile nur noch 429.
+  const feedLimiter = rateLimiter({ windowMs: 60 * 1000, max: Number(process.env.ICAL_RATE_MAX) || 60 });
+  const failMax = Number(process.env.ICAL_FAIL_MAX) || 20;
+  const failWindowMs = 10 * 60 * 1000;
+  const fails = new Map();
+  setInterval(() => { const t = Date.now(); for (const [k, v] of fails) if (v.resetAt <= t) fails.delete(k); }, failWindowMs).unref();
+  app.get("/api/public/ical/:file", feedLimiter, (req, res) => {
+    const ip = req.ip || "unknown";
+    const now = Date.now();
+    const f = fails.get(ip);
+    if (f && f.resetAt > now && f.count >= failMax) return res.status(429).type("text/plain").send("Zu viele Anfragen");
+    const deny = () => {
+      const cur = fails.get(ip);
+      if (!cur || cur.resetAt <= now) fails.set(ip, { count: 1, resetAt: now + failWindowMs });
+      else cur.count += 1;
+      res.status(404).type("text/plain").send("Nicht gefunden");
+    };
+    const key = ICAL.keyFromParam(req.params.file);
+    if (!key) return deny();
+    const username = ICAL.usernameForKey(db, key);
+    if (!username) return deny();
+    ICAL.touchFeed(db, username, now);
+    const names = userDisplayNames();
+    const body = ICAL.buildCalendar({
+      name: `${brandName ? `${brandName} ` : ""}Einsätze ${names.get(username) || username}`.trim(),
+      events: ICAL.eventsFor(db, username, { now, ticketLabel, ticketUrl, activeCustomerSql: VIS.activeCustomerSql }),
+      now,
+      uidDomain: base.replace(/^https?:\/\//i, "") || "tickets",
+    });
+    res.set({
+      "Content-Type": "text/calendar; charset=utf-8",
+      "Content-Disposition": 'inline; filename="einsaetze.ics"',
+      "Cache-Control": "private, max-age=300",
+      "X-Robots-Tag": "noindex, nofollow",
+      "Referrer-Policy": "no-referrer",
+    });
+    res.send(body);
+  });
+}
+
+module.exports = { dayInfos, absencesPayload, dueOf, unplannedTickets, technicians, registerDispatchRoutes, MAX_BOARD_DAYS };

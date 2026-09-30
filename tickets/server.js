@@ -76,6 +76,7 @@ const AI = require("./lib/ai-triage");
 const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
 const APPT = require("./lib/appointments");
+const DISPATCH = require("./lib/dispatch");
 const PROT = require("./lib/protocols");
 const PERMISSIONS = require("./lib/permissions");
 const { createProfileClient, renderSignature } = require("./lib/profile-client");
@@ -4733,6 +4734,14 @@ function createApp(options = {}) {
 
   // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
   apptApi = APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl });
+  // Dispositionstafel, „zu planende Tickets", Konfliktprüfung und der private ICS-Abo-Link (lib/dispatch.js).
+  DISPATCH.registerDispatchRoutes(app, {
+    db, authUser, userDisplayNames, ticketLabel, ticketUrl,
+    slaCalendar: () => settings.slaCalendar(db),
+    absences: () => profileClient.absences(),
+    permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked,
+    baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME,
+  });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
   PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin: (req, res, next) => next() /* Recht „Einsatzprotokolle löschen" prüft lib/permissions.js */, brandName: BRAND_NAME, todayIso, branding, drawLogos });
   // --- Gespeicherte Ansichten (je Benutzer) und Textvorlagen (für alle) ----------------------------

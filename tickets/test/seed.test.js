@@ -32,7 +32,7 @@ test("--dry-run schreibt nichts", () => {
   assert.equal(summary.customersCreated, 3);
   assert.equal(summary.ticketsCreated, 12);
   assert.equal(summary.materialsCreated, 10, "Trockenlauf zählt Material der noch nicht vorhandenen Demo-Tickets");
-  assert.equal(summary.appointmentsCreated, 4);
+  assert.equal(summary.appointmentsCreated, 11, "4 mit Tagesversatz + 7 Wochentermine der Disposition");
   assert.equal(counts(db).customers, BASE_CUSTOMERS);
 });
 
@@ -187,8 +187,17 @@ test("Seed legt Material und Termine an den Musterbau-Demo-Tickets an, nur dort,
 
   const appts = db.prepare("SELECT status, COUNT(*) AS n FROM ticket_appointments GROUP BY status").all();
   const byStatus = Object.fromEntries(appts.map((r) => [r.status, r.n]));
-  assert.equal(byStatus.geplant, 3);
-  assert.equal(byStatus.erledigt, 1);
+  assert.equal(byStatus.geplant, 9);
+  assert.equal(byStatus.erledigt, 2);
+  // Disposition: die Wochentermine der Demo-Techniker liegen in der AKTUELLEN Woche (Mo 00:00 bis So 24:00)
+  const { zonedDayStart, addDays } = require("../lib/appointments");
+  const today = require("../lib/contracts").todayIso(Date.now());
+  const wd = (new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7;
+  const monday = addDays(today, -wd);
+  const dispo = db.prepare("SELECT username, starts_at FROM ticket_appointments WHERE note LIKE 'Demo-Dispo:%'").all();
+  assert.equal(dispo.length, 7);
+  assert.deepEqual([...new Set(dispo.map((r) => r.username))].sort(), ["a.schmidt", "b.keller"]);
+  for (const r of dispo) assert.ok(r.starts_at >= zonedDayStart(monday) && r.starts_at < zonedDayStart(addDays(monday, 7)), "in der aktuellen Woche");
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments WHERE ends_at <= starts_at").get().n, 0);
   assert.ok(db.prepare("SELECT COUNT(*) AS n FROM ticket_events WHERE kind IN ('material_added','appointment_added')").get().n >= 14);
 

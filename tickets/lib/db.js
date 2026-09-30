@@ -1122,6 +1122,23 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-30: Disposition (Dispositionstafel, Outlook-Abgleich per ICS-Abo-Link). Nummer 39 laut
+  // Vorabvergabe (40 = Preis je Gerät, 41 = Workflows). Rein additiv: je Techniker höchstens ein
+  // privater Kalender-Link; der Schlüssel steht nur als SHA-256-Hash hier (Klartext nur im Link).
+  {
+    version: 39,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ical_feeds (
+          username TEXT PRIMARY KEY,
+          key_hash TEXT NOT NULL UNIQUE,
+          key_hint TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          last_used_at INTEGER
+        );
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

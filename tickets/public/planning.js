@@ -241,7 +241,7 @@ function apptTechOptionsHtml(selected) {
     list.map((u) => `<option value="${escapeHtml(u.username)}" ${u.username === selected ? "selected" : ""}>${escapeHtml(u.name || u.username)}${u.username === me.username ? " (ich)" : ""}</option>`).join("");
 }
 
-async function openAppointmentDialog({ ticket, appointment = null, onSaved = null }) {
+async function openAppointmentDialog({ ticket, appointment = null, onSaved = null, prefill = null }) {
   await Promise.all([usersCache.length ? null : loadUsers().catch(() => []), teamsCache.length ? null : loadTeams().catch(() => [])]);
   const a = appointment;
   // Vorschlag für einen neuen Termin: nächste volle Stunde, eine Stunde lang, beim Zuständigen des
@@ -249,10 +249,12 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
   const nextHour = new Date();
   nextHour.setMinutes(0, 0, 0);
   nextHour.setHours(nextHour.getHours() + 1);
-  const startsAt = a ? a.startsAt : nextHour.getTime();
-  const endsAt = a ? a.endsAt : startsAt + 3600 * 1000;
-  const tech = a ? a.username || "" : ticket.assignee || (ticket.teamId ? "" : me.username);
-  const teamId = a ? a.teamId || "" : ticket.assignee ? "" : ticket.teamId || "";
+  // `prefill` (Dispositionstafel, dispatch.js): Zeit und Techniker des Zieldrops bzw. des Vorschlags.
+  const pre = !a && prefill ? prefill : null;
+  const startsAt = a ? a.startsAt : pre && pre.startsAt ? pre.startsAt : nextHour.getTime();
+  const endsAt = a ? a.endsAt : pre && pre.endsAt ? pre.endsAt : startsAt + 3600 * 1000;
+  const tech = a ? a.username || "" : pre && pre.username ? pre.username : ticket.assignee || (ticket.teamId ? "" : me.username);
+  const teamId = a ? a.teamId || "" : pre && pre.username ? "" : ticket.assignee ? "" : ticket.teamId || "";
   const overlay = openDialog(`
     <h2>${a ? "Termin bearbeiten" : "Termin planen"}</h2>
     <p class="muted">${escapeHtml(`${ticket.label} · ${ticket.title}`)}</p>
@@ -263,6 +265,8 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
         ${field('<label for="apd-to">Bis <span aria-hidden="true">*</span></label>', `<input id="apd-to" type="time" required step="300" value="${apptClock(endsAt)}">`)}
       </div>
       <p class="hint" id="apd-span-hint">Endet „Bis" vor „Von", gilt der Folgetag (z. B. Nachtarbeit 22:00–02:00). Höchstens 24 Stunden.</p>
+      <div class="cluster" role="group" aria-label="Dauer setzen"><span class="chip-group-label">Dauer</span>${[30, 60, 90, 120, 240].map((m) => `<button type="button" class="btn btn-ghost btn-sm" data-apd-dur="${m}">${m < 60 ? `${m} Min` : `${m / 60} Std`}</button>`).join("")}</div>
+      <p class="callout callout-warn" id="apd-warn" role="status" hidden></p>
       <div class="field-row">
         ${field('<label for="apd-user">Techniker</label>', `<select id="apd-user">${apptTechOptionsHtml(tech)}</select>`)}
         ${teamsCache.length ? field('<label for="apd-team">Gruppe</label>', `<select id="apd-team">${teamOptionsHtml(teamId, { empty: "— keine Gruppe —" })}</select>`) : ""}
@@ -304,6 +308,37 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
     if (a) body.status = val("apd-status") || a.status;
     return { body };
   };
+
+  // Dauer-Knöpfe setzen „Bis" ab „Von"; die Hinweise (Überschneidung, Abwesenheit, außerhalb der
+  // Geschäftszeit) fragt der Server ab, bevor gespeichert wird — sie blockieren nie.
+  overlay.querySelectorAll("[data-apd-dur]").forEach((b) => b.addEventListener("click", () => {
+    const from = overlay.querySelector("#apd-from").value;
+    const date = overlay.querySelector("#apd-date").value;
+    if (!from || !date) return;
+    const end = new Date(new Date(`${date}T${from}:00`).getTime() + Number(b.dataset.apdDur) * 60000);
+    overlay.querySelector("#apd-to").value = apptClock(end.getTime());
+    overlay.querySelector("#apd-to").dispatchEvent(new Event("input", { bubbles: true }));
+  }));
+  let warnTimer = null;
+  let warnSeq = 0;
+  const checkWarn = () => {
+    clearTimeout(warnTimer);
+    warnTimer = setTimeout(async () => {
+      const box = overlay.querySelector("#apd-warn");
+      const r = readAppointment();
+      if (!box) return;
+      if (r.error) { box.hidden = true; return; }
+      const mine = ++warnSeq;
+      try {
+        const res = await api("/api/dispatch/check", { method: "POST", body: { startsAt: r.body.startsAt, endsAt: r.body.endsAt, username: r.body.username, excludeId: a ? a.id : null } });
+        if (mine !== warnSeq || !box.isConnected) return;
+        box.hidden = !res.warnings.length;
+        box.innerHTML = res.warnings.map((w) => `<span class="disp-warn-line">! ${escapeHtml(w.text)}</span>`).join("<br>");
+      } catch { box.hidden = true; }
+    }, 250);
+  };
+  ["apd-date", "apd-from", "apd-to", "apd-user"].forEach((id) => overlay.querySelector(`#${id}`)?.addEventListener("input", checkWarn));
+  checkWarn();
 
   // Bestehender Termin: jede Änderung speichert sich selbst (Nutzerwunsch 2026-09-29). Der Server
   // fasst Änderungen desselben Termins im Verlauf zusammen und benachrichtigt den Techniker nicht
@@ -422,6 +457,8 @@ async function renderPlanning() {
     return;
   }
   const qp0 = new URLSearchParams(currentQuery || "");
+  // Ansicht „Tafel" (Disposition, dispatch.js): eigene Seite mit Ticketliste, Ziehen und Hinweisen.
+  if (qp0.get("ansicht") === "tafel") return renderDispatch();
   const wartungenOn = qp0.get("wartungen") === "1";
   // Woche/Monat-Umschalter (F5, Fix-Runde: „nichts vom alten Wartungskalender darf fehlen" — der
   // hatte eine Monatsansicht). `?ansicht=monat`, Vorgabe Woche.
@@ -558,7 +595,10 @@ async function renderPlanning() {
     const [y, m] = planMonthAnchor.split("-").map(Number);
     return new Date(y, m - 1, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
   };
-  const seg = (key, label) => `<button type="button" class="seg-btn${monthView === (key === "monat") ? " is-active" : ""}" data-ansicht="${key}" aria-pressed="${monthView === (key === "monat")}">${label}</button>`;
+  const seg = (key, label) => {
+    const on = key === "tafel" ? false : monthView === (key === "monat");
+    return `<button type="button" class="seg-btn${on ? " is-active" : ""}" data-ansicht="${key}" aria-pressed="${on}">${label}</button>`;
+  };
 
   const monthGridHtml = () => {
     const cellDays = planMonthGridDays(planMonthAnchor);
@@ -583,7 +623,7 @@ async function renderPlanning() {
   view.innerHTML = `
     <div class="list-toolbar-filters mb-3">
       ${viewSegmentHtml("planung")}
-      <div class="segmented" role="group" aria-label="Woche oder Monat">${seg("woche", "Woche")}${seg("monat", "Monat")}</div>
+      <div class="segmented" role="group" aria-label="Woche, Monat oder Tafel">${seg("woche", "Woche")}${seg("monat", "Monat")}${seg("tafel", "Tafel")}</div>
       <label class="switch-line"><input type="checkbox" role="switch" id="plan-wartungen" ${wartungenOn ? "checked" : ""}> Wartungen einblenden</label>
     </div>
     <div class="plan-toolbar no-print" role="group" aria-label="${monthView ? "Monat wählen" : "Woche wählen"}">
@@ -624,7 +664,7 @@ async function renderPlanning() {
         ${events.length ? `<ul class="plan-cards">${events.map((e) => `<li>${wartungCardHtml(e)}</li>`).join("")}</ul>` : ""}
       </section>`;
     }).join("")}</div>`}
-    <p class="hint">Termine werden in der Ticketakte unter „Planung" angelegt.${monthView ? "" : " In der Tabelle lässt sich ein Termin mit der Maus auf einen anderen Tag oder Techniker ziehen (per Tastatur: in der Ticketakte „Bearbeiten“)."} Zeichen: ${Object.values(APPT_STATUS).map((s) => `${s.sign} ${s.word}`).join(", ")}.</p>
+    <p class="hint">Termine werden in der Ticketakte unter „Planung" angelegt.${monthView ? "" : " In der Tabelle lässt sich ein Termin mit der Maus auf einen anderen Tag oder Techniker ziehen; die Ansicht „Tafel“ bietet zusätzlich Uhrzeiten, Ticketliste und Bedienung per Tastatur."} Zeichen: ${Object.values(APPT_STATUS).map((s) => `${s.sign} ${s.word}`).join(", ")}.</p>
   `;
 
   document.getElementById("plan-wartungen").addEventListener("change", (e) => {
@@ -634,7 +674,7 @@ async function renderPlanning() {
   });
   view.querySelectorAll("[data-ansicht]").forEach((b) => b.addEventListener("click", () => {
     const qp = new URLSearchParams(currentQuery || "");
-    if (b.dataset.ansicht === "monat") qp.set("ansicht", "monat"); else qp.delete("ansicht");
+    if (b.dataset.ansicht === "monat" || b.dataset.ansicht === "tafel") qp.set("ansicht", b.dataset.ansicht); else qp.delete("ansicht");
     navigate(`#/planung${qp.toString() ? `?${qp}` : ""}`);
   }));
   wireViewSegment(view);
