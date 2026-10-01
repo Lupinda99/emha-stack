@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Demo-Daten für settings: nur fiktive Unternehmensdaten und die Benachrichtigungs-Einstellungen
 // der beiden Demo-Mitarbeiter a.schmidt/b.keller (dieselben Benutzernamen wie tickets/seed-demo.js
-// und settings/lib/authentik/fake.js). Legt KEINE Geheimnisse an (kein Konnektor, keine
-// Passwörter) und ändert nichts, was schon gepflegt ist.
+// und settings/lib/authentik/fake.js). Legt KEINE echten Geheimnisse an (kein Konnektor, keine
+// Passwörter) und ändert nichts, was schon gepflegt ist. Einzige Ausnahme: ein ABGESCHALTETER
+// Demo-Chat-Kanal mit einer Fantasie-Adresse (verschlüsselt wie jeder Kanal) — es geht nie etwas hinaus.
 //
 //   node seed-demo.js            Firmendaten + Benachrichtigungen anlegen, falls noch nicht da
 //   node seed-demo.js --m365     zusätzlich Microsoft-365-Demo: Demo-Modus an und Demo-Tenants für
@@ -29,7 +30,11 @@ if (args.includes("--help") || args.includes("-h")) {
       "  --dry-run   nichts schreiben, nur berichten",
       "  --help      diese Hilfe",
       "",
-      "Schreibt in SETTINGS_DATA_DIR (Vorgabe /data). Keine Geheimnisse, kein Mail-Konnektor.",
+      "Legt außerdem einen abgeschalteten Demo-Chat-Kanal an (Fantasie-Adresse, verschlüsselt; nur wenn",
+      "es noch keinen Chat-Kanal gibt und SETTINGS_ENCRYPTION_KEY gesetzt ist) — damit der Reiter",
+      "„Chat-Kanäle“ in der Vorführung etwas zeigt, ohne dass je etwas hinausgeht.",
+      "",
+      "Schreibt in SETTINGS_DATA_DIR (Vorgabe /data). Keine echten Geheimnisse, kein Mail-Konnektor.",
     ].join("\n")
   );
   process.exit(0);
@@ -151,6 +156,43 @@ async function seedNotifications(db) {
   return 0;
 }
 
+// Chat-Kanal-Demo (P14): ein Kanal, abgeschaltet, Fantasie-Adresse. Nur wenn noch kein Kanal existiert
+// (nie neben echten Kanälen) und nur mit Schlüssel — die Adresse wird wie jede andere verschlüsselt.
+const DEMO_CHAT = {
+  name: "Demo: Alarme in Slack (nicht aktiv)",
+  kind: "slack",
+  url: "https://chat.beispiel.example/hooks/demo-nicht-aktiv",
+  events: ["tickets.sla_breached", "status.outage", "doku.rmm_alert"],
+  customers: [],
+};
+
+function seedChat(db) {
+  const C = require("./lib/chat");
+  const secrets = require("./lib/secrets");
+  if (db.prepare("SELECT 1 FROM chat_channels LIMIT 1").get()) {
+    console.log("Chat-Kanäle vorhanden — nichts zu tun.");
+    return 0;
+  }
+  if (!secrets.keyAvailable()) {
+    console.log("Demo-Chat-Kanal übersprungen: SETTINGS_ENCRYPTION_KEY fehlt (die Adresse wird verschlüsselt gespeichert).");
+    return 0;
+  }
+  const v = C.validateChannel(DEMO_CHAT);
+  if (v.errors) {
+    console.error("Demo-Chat-Kanal ungültig:", v.errors);
+    return 1;
+  }
+  if (dryRun) {
+    console.log(`[dry-run] würde einen Demo-Chat-Kanal „${v.value.name}“ anlegen (abgeschaltet).`);
+    return 0;
+  }
+  const chat = C.createChat({ db });
+  const channel = chat.create(v.value, "seed-demo");
+  chat.setActive(channel.id, false);
+  console.log(`Demo-Chat-Kanal angelegt: „${channel.name}“ (abgeschaltet, Fantasie-Adresse).`);
+  return 0;
+}
+
 // Microsoft-365-Demo: nur Kunden ohne Tenant, höchstens drei, nie ein echter Tenant überschrieben.
 async function seedM365(db) {
   const store = require("./lib/m365/store");
@@ -187,6 +229,7 @@ async function seedM365(db) {
   const db = getDb();
   let code = seedCompany(db);
   code = (await seedNotifications(db)) || code;
+  code = seedChat(db) || code;
   if (withM365) code = (await seedM365(db)) || code;
   process.exit(code);
 })().catch((err) => {
