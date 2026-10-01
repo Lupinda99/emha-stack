@@ -98,6 +98,19 @@ test("buildDeadlines: Tage werden aus dem Datum neu gerechnet (Berliner Kalender
   assert.equal(asset.url, `https://doku.example.test/?customer=${CENTRAL_A}#/ablauf`);
 });
 
+test("buildDeadlines zählt an der Tagesgrenze wie die Ablauf-Ansicht (22:30 und 03:00 UTC, Berliner Kalendertag)", async () => {
+  const assets = require("./assets");
+  // 22:30 UTC am 01.10. ist in Berlin schon der 02.10.; 03:00 UTC am 02.10. ebenso. Garantie am 17.10.
+  for (const now of [Date.parse("2026-10-01T22:30:00Z"), Date.parse("2026-10-02T03:00:00Z")]) {
+    const raw = [{ ...rows()[3], date: "2026-10-17" }];
+    // So rechnet collectAblaufItems (assets.daysUntil) für die Ablauf-Ansicht.
+    const view = raw.map((i) => ({ ...i, daysLeft: assets.daysUntil(i.date, now) }));
+    const r = await buildDeadlines(fakePool(customers), { customerCentralId: CENTRAL_A, days: 90, domain: "example.test", collectAblauf: collectFrom(view), now });
+    assert.equal(view[0].daysLeft, 15, new Date(now).toISOString());
+    assert.equal(r.items[0].daysLeft, 15, new Date(now).toISOString());
+  }
+});
+
 test("buildDeadlines: Zeitraum begrenzt, überfällige bleiben, unbekannter Kunde ergibt eine leere Liste", async () => {
   const short = await buildDeadlines(fakePool(customers), { customerCentralId: CENTRAL_A, days: 20, domain: "example.test", collectAblauf: collectFrom(rows()), now: NOW });
   assert.deepEqual(short.items.map((i) => i.kind), ["license", "warranty"]);

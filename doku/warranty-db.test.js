@@ -25,7 +25,12 @@ if (!enabled) {
   let db, server, base, consoleServer, consoleBase;
   const fx = {};
 
-  const inTagen = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  // „Heute + n“ nach Berliner Kalendertag, wie die Fristen rechnen (assets.daysUntil, Fristen-Route) —
+  // mit dem UTC-Tag stand die Route zwischen 22 und 24 Uhr UTC auf 14 statt 15.
+  const inTagen = (n) => {
+    const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date()).split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+  };
 
   async function customer(name, { active = true, central = null, deleted = false } = {}) {
     const { rows } = await db.pool.query(
@@ -244,7 +249,8 @@ if (!enabled) {
     assert.equal(w.daysLeft, 15);
     assert.equal(w.severity, "warning");
     assert.equal(w.url, `https://doku.example.test/?customer=${CENTRAL}&device=g${fx.in15}#/geraet`);
-    assert.equal((await json(`${consoleBase}/api/internal/deadlines?customer=${CENTRAL}&days=90`, {})).status, 404);
+    // Ohne Geheimnis 404 mit leerem Körper (res.status(404).end()) — kein JSON zum Lesen.
+    assert.equal((await fetch(`${consoleBase}/api/internal/deadlines?customer=${CENTRAL}&days=90`)).status, 404);
   });
 
   test("Attention enthält die Garantie in 15 Tagen (nur bis 30 Tage vor Ablauf), nicht die abgelaufene", async () => {

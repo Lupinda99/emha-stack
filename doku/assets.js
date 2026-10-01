@@ -327,17 +327,24 @@ function validateValues(fields, input, options) {
 
 // --- Ablauf ---------------------------------------------------------------------------------------
 
-// Ganze Tage zwischen heute und dem Datum, gerechnet in UTC-Mitternachten. Bewusst nicht über
+// Ganze Kalendertage zwischen heute und dem Datum. „Heute“ ist der Kalendertag in Europe/Berlin,
+// unabhängig von der Zeitzone des Containers — dieselbe Lesart wie die Fristen-Route, die
+// Erinnerungen und der Wochen-Digest (lib/deadline-digest.js nutzt diese Funktion) und die
+// Fristen-Routen von status, tickets und emergency. Mit dem UTC-Tag zeigte die Ablauf-Ansicht
+// zwischen 0 und 2 Uhr Berliner Zeit einen Tag mehr als die Fristen-Zentrale. Bewusst nicht über
 // Date.now() minus Datum: das ist abhängig von der Uhrzeit und der Sommerzeit und liefert dann
 // einmal im Jahr für dasselbe Datum 29 oder 31 statt 30.
+const BERLIN_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" });
+
 function daysUntil(isoDate, today) {
   if (!isIsoDate(isoDate)) return null;
   const [y, m, d] = isoDate.split("-").map(Number);
-  const target = Date.UTC(y, m - 1, d);
   const base = today instanceof Date ? today : today ? new Date(today) : new Date();
   if (Number.isNaN(base.getTime())) return null;
-  const from = Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate());
-  return Math.round((target - from) / 86400000);
+  const parts = BERLIN_DAY.formatToParts(base);
+  const part = (type) => Number(parts.find((p) => p.type === type).value);
+  const from = Date.UTC(part("year"), part("month") - 1, part("day"));
+  return Math.round((Date.UTC(y, m - 1, d) - from) / 86400000);
 }
 
 // Der Zustand steht IMMER als Wort da, nie nur als Farbe (Barrierefreiheits-Regel).

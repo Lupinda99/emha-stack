@@ -12,6 +12,8 @@
 // Europe/Berlin, je Kalenderwoche einmal (Merker im Speicher). Ein Neustart im Fenster schützt der
 // dedupeKey je Woche (settings dedupliziert eine Stunde); ist der Dienst im ganzen Fenster aus,
 // entfällt der Digest dieser Woche — die Ablauf-Ansicht bleibt ja da.
+const assets = require("../assets");
+
 const WINDOW_DAYS = 30;
 const MAX_LINES_PER_CUSTOMER = 15;
 const EVENT = "doku.deadlines_weekly";
@@ -45,11 +47,10 @@ function inSendWindow(now) {
   return p.weekday === "Mon" && p.hour >= 6 && p.hour < 8;
 }
 
+// Resttage nach Berliner Kalendertag. Eine Rechnung für alle Fristen in doku (Ablauf-Ansicht,
+// Attention, Fristen-Route, Erinnerungen, Digest), sonst weichen sie an der Tagesgrenze ab.
 function daysUntil(isoDate, now) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ""))) return null;
-  const [y, m, d] = isoDate.split("-").map(Number);
-  const p = berlinParts(now);
-  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(p.year, p.month - 1, p.day)) / 86400000);
+  return assets.daysUntil(isoDate, now);
 }
 
 function whenWord(daysLeft) {
