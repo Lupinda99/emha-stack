@@ -428,6 +428,7 @@ module.exports = {
   isStrict,
   startupCheck,
   publicKeys,
+  logLimited,
   _reset,
   _jtiCount,
 };

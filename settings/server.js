@@ -204,10 +204,10 @@ function createApp(options = {}) {
         return next();
       }
       if (serviceAuth.isStrict("settings")) {
-        console.warn(`service-auth: ${token.iss} darf ${req.method} ${p} nicht aufrufen — abgelehnt.`);
+        serviceAuth.logLimited(`deny:${token.iss}:${req.method}:${p}`, `service-auth: ${token.iss} darf ${req.method} ${p} nicht aufrufen — abgelehnt.`);
         return res.status(403).type("text/plain").send("Forbidden");
       }
-      console.warn(`service-auth: ${token.iss} steht nicht in der Allowlist von ${req.method} ${p} (würde ablehnen).`);
+      serviceAuth.logLimited(`would:${token.iss}:${req.method}:${p}`, `service-auth: ${token.iss} steht nicht in der Allowlist von ${req.method} ${p} (würde ablehnen).`);
     }
     if (!legacyInternalAllowed(req, p, matches)) return res.status(403).type("text/plain").send("Forbidden");
     if (!serviceAuth.admitLegacy(req, { app: "settings" })) return res.status(401).type("text/plain").send("Unauthorized");
