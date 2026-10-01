@@ -2823,10 +2823,12 @@ button.row-link {
    Tippfläche des Chips (.chip::before) überschreiben. */
 .page-related { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 0; }
 .page-related:empty { display: none; }
-.related-chip { max-width: 100%; }
+.related-chip { max-width: 100%; text-align: left; }
 .related-chip[hidden] { display: none; }
 .related-chip > svg { flex: 0 0 auto; color: var(--muted); }
-.related-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Darf umbrechen: sonst gäbe der Chip auf dem Handy seine volle Textbreite als Mindestbreite an den
+   Seitenkopf weiter und die Seite liefe waagerecht über. */
+.related-chip-text { min-width: 0; overflow-wrap: anywhere; }
 .related-chip[aria-busy="true"] .related-chip-text { color: var(--muted); }
 .related-chip[aria-expanded="true"] { border-color: var(--accent); }
 .related-pop { position: fixed; z-index: 205; min-width: 18rem; max-width: min(28rem, calc(100vw - 16px)); max-height: min(70vh, calc(100dvh - 6rem)); overflow-y: auto; }
