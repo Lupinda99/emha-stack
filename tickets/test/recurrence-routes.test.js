@@ -28,7 +28,7 @@ delete process.env.TICKETS_SMTP_HOST;
 delete process.env.ANTHROPIC_API_KEY;
 
 // Nachgebautes settings (Rechte): c.lesen sieht alles, darf aber nichts bearbeiten.
-const ROLES = { "c.lesen": ["tickets.alle-sehen", "tickets.kommentieren"] };
+const ROLES = { "c.lesen": ["tickets.alle-sehen", "tickets.kommentieren"], "c.bericht": ["tickets.alle-sehen", "abrechnung.sehen"] };
 const settings = http.createServer((req, res) => {
   const user = new URL(req.url, "http://x").searchParams.get("user");
   res.setHeader("content-type", "application/json");
@@ -147,7 +147,12 @@ test("Rechte: ohne „Tickets bearbeiten“ kein Problem-Ticket, kein Ignorieren
     assert.equal(r.status, 403, `${method} ${url}`);
     assert.equal(r.data.permission, "tickets.bearbeiten");
   }
-  assert.equal((await call("GET", "/api/recurrences", { headers: READER })).status, 200);
+  // Die Übersicht gehört zur Auswertung (Recht „abrechnung.sehen“); ein einzelnes Muster bleibt lesbar.
+  const list = await call("GET", "/api/recurrences", { headers: READER });
+  assert.equal(list.status, 403);
+  assert.equal(list.data.permission, "abrechnung.sehen");
+  assert.equal((await call("GET", `/api/recurrences/${state.recId}`, { headers: READER })).status, 200);
+  assert.equal((await call("GET", "/api/recurrences", { headers: who("c.bericht") })).status, 200);
 });
 
 test("Problem-Ticket anlegen: Kategorie Problem, Kinder verknüpft, im Portal verborgen; kein zweites", async () => {

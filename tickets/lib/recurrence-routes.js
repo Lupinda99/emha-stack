@@ -4,7 +4,8 @@
 // hereinreicht — ein Problem-Ticket entsteht so genau wie jedes andere Ticket.
 //
 // Rechte stehen in lib/permissions.js (RULES): Problem-Ticket anlegen braucht „Tickets bearbeiten“
-// und „Tickets anlegen“, Hinzufügen/Ignorieren/Einhängen „Tickets bearbeiten“; Lesen braucht keins.
+// und „Tickets anlegen“, Hinzufügen/Ignorieren/Einhängen „Tickets bearbeiten“; die Übersicht (GET
+// /api/recurrences) braucht wie die übrige Auswertung „abrechnung.sehen“, ein einzelnes Muster keins.
 // Die Sichtbarkeit (ohne „Alle Tickets sehen“) gilt für die Vorfälle eines Musters wie in der Liste.
 "use strict";
 

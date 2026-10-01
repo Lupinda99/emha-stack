@@ -588,8 +588,9 @@ const PAGES = {
   report: { title: "Leistungsnachweis", group: "Auswertung", perm: "abrechnung.sehen" },
   stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
   monatsbericht: { title: "Monatsberichte", group: "Auswertung", perm: "abrechnung.sehen" },
-  // Paket D2: Muster wiederkehrender Störungen (public/recurrences.js); lesen darf jeder, Aktionen brauchen „Tickets bearbeiten“.
-  wiederkehrend: { title: "Wiederkehrende Störungen", group: "Auswertung" },
+  // Paket D2: Muster wiederkehrender Störungen (public/recurrences.js); die Übersicht ist Teil der Auswertung
+  // und braucht deren Recht (Marker und Einzelfälle in der Ticketakte sieht jeder), Aktionen „Tickets bearbeiten“.
+  wiederkehrend: { title: "Wiederkehrende Störungen", group: "Auswertung", perm: "abrechnung.sehen" },
   telefonie: { title: "Telefonie (3CX)", group: "Allgemein", perm: "einstellungen.verwalten" },
   api: { title: "API & Webhooks", group: "Allgemein", perm: "einstellungen.verwalten" },
   admin: { title: "Einstellungen", group: "Allgemein", perm: "einstellungen.verwalten" },

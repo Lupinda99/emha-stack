@@ -46,6 +46,9 @@ const RULES = [
   [/^GET$/, /^\/api\/reports\//, "abrechnung.sehen"],
   // Zufriedenheit (P16 csat): die Auswertung braucht dasselbe Recht wie die Berichte.
   [/^GET$/, /^\/api\/csat\//, "abrechnung.sehen"],
+  // Wiederkehrende Störungen (Paket D2): die Übersicht (Liste aller Muster) gehört zur Auswertung;
+  // einzelne Muster, Wissenssuche und der Marker in der Ticketakte bleiben ohne Recht lesbar.
+  [/^GET$/, /^\/api\/recurrences$/, "abrechnung.sehen"],
   // Projekte light (Welle 4): Lesen mit „Projekte sehen“, Schreiben mit „Projekte bearbeiten“
   // (Aufgaben inklusive). Die Zuordnung eines Tickets prüft server.js zusätzlich im PATCH.
   [WRITE, /^\/api\/(projects(\/\d+(\/tasks)?)?|project-tasks\/\d+)$/, "projekte.bearbeiten"],

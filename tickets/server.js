@@ -459,9 +459,9 @@ function createApp(options = {}) {
       items.splice(at, 0, csatItem);
     }
     // Kundenakte (Paket D2): „Wiederkehrende Muster" hinter den Zählern, nur wenn es welche gibt
-    // (Acht-Elemente-Kappung des Cockpits).
+    // (Acht-Elemente-Kappung des Cockpits); der Link führt in die Auswertung, deshalb nur mit deren Recht.
     const recurrences = RECUR.activeCount(db, row.id);
-    if (recurrences) {
+    if (recurrences && await consoleHasPerm(req, "abrechnung.sehen")) {
       let at = items.map((it) => it.kind).lastIndexOf("count");
       at = at < 0 ? 0 : at + 1;
       items.splice(at, 0, { kind: "count", label: "Wiederkehrende Muster", value: recurrences, url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/wiederkehrend", row.central_id) });
