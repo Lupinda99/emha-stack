@@ -1179,6 +1179,12 @@ async function openMonitorDialog(monitor) {
       )}
       <label class="switch-line"><input type="checkbox" role="switch" id="mf-create-ticket" ${monitor?.createTicket ? "checked" : ""}> Ticket anlegen bei Störung</label>
       <p class="muted">Meldet eine Störung als Ticket im Service Desk und vermerkt dort die Erholung. Nicht im Wartungsfenster und nicht für Folgestörungen. Vorgabe: aus.</p>
+      <label class="switch-line"><input type="checkbox" role="switch" id="mf-portal-visible" ${monitor?.portalVisible ? "checked" : ""}> Im Kundenportal zeigen</label>
+      ${field(
+        `<label for="mf-portal-name">Name im Kundenportal</label>`,
+        `<input id="mf-portal-name" maxlength="120" value="${escapeHtml(monitor?.portalName || "")}" placeholder="${escapeHtml(monitor?.name || "z. B. Website")}">
+         <p class="muted">Nur mit Kunde. Der Kunde sieht im Portal diesen Namen, den Zustand als Wort und die Verfügbarkeit der letzten 30 Tage — nie Ziel, Adresse oder Fehlertext. Leer = Monitorname. Der Bereich „Status“ muss in der Kundenakte eingeschaltet sein.</p>`
+      )}
       <p id="mf-test-result" class="muted"></p>
       <div class="actions">
         <button type="button" class="btn" id="mf-test-btn">Verbindung testen</button>
@@ -1236,6 +1242,8 @@ async function openMonitorDialog(monitor) {
       retriesBeforeDown: Number(overlay.querySelector("#mf-retries").value),
       dependsOnId: overlay.querySelector("#mf-depends-on").value || null,
       createTicket: overlay.querySelector("#mf-create-ticket").checked,
+      portalVisible: overlay.querySelector("#mf-portal-visible").checked,
+      portalName: overlay.querySelector("#mf-portal-name").value.trim() || null,
     };
     try {
       if (monitor) await api(`/api/monitors/${monitor.id}`, { method: "PUT", body });
@@ -1388,6 +1396,7 @@ async function openMonitorDetail(id) {
       <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
       <div><dt>Zuständig</dt><dd${m.ownerName ? "" : ' class="is-empty"'}>${m.ownerName ? escapeHtml(m.ownerName) : "nicht zugewiesen"}</dd></div>
       <div><dt>Ticket</dt><dd${m.ticketRef ? "" : ' class="is-empty"'}>${m.ticketRef ? ticketRefHtml(m.ticketRef, m.ticketUrl) : "nicht verknüpft"}${m.createTicket ? ' <span class="muted">· bei Störung automatisch</span>' : ""}</dd></div>
+      <div><dt>Kundenportal</dt><dd${m.portalVisible ? "" : ' class="is-empty"'}>${m.portalVisible ? `✓ sichtbar als „${escapeHtml(m.portalName || m.name)}“` : "nicht sichtbar"}</dd></div>
       <div><dt>Verfügbarkeit 24 h</dt><dd>${fmtPct(m.availability.h24)}</dd></div>
       <div><dt>Verfügbarkeit 7 Tage</dt><dd>${fmtPct(m.availability.d7)}</dd></div>
       <div><dt>Verfügbarkeit 30 Tage</dt><dd>${fmtPct(m.availability.d30)}</dd></div>
