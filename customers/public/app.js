@@ -1281,7 +1281,12 @@ async function loadEvents(id, app = "") {
     return;
   }
   if (!document.getElementById("events-body")) return;
-  if (!app) {
+  // App-Filter aus ALLEN Apps mit Ereignissen dieses Kunden (data.apps, Server), nicht nur aus den
+  // zehn neuesten Einträgen; ältere Server ohne `apps` liefern die Liste wie bisher aus den Einträgen.
+  if (Array.isArray(data.apps)) {
+    eventApps.clear();
+    for (const a of data.apps) eventApps.set(a.app, a.label || a.app);
+  } else if (!app) {
     eventApps.clear();
     for (const e of data.events || []) eventApps.set(e.app, e.appLabel || e.app);
   }
