@@ -8,6 +8,24 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Zentrales Protokoll, Nachtlauf „Verbundenheit“ P12, 2026-10-01)
+- **Einstellungen → Protokoll → „Alle Apps“**: settings sammelt jede Minute die Prüfprotokolle aus
+  doku, customers, tickets, runbooks, know, portal, lookup, status, emergency und das eigene in
+  `audit_central` — mit fortlaufender Hash-Kette (`prev_hash`/`hash`, Start 64 × „0“), Akteur auf den
+  Benutzernamen normalisiert (unbekannt bleibt roh), Filter als Raster-Formular (App, Kunde, Akteur,
+  Aktion, Zeitraum), Volltextsuche (FTS5), Detail zum Aufklappen, CSV-Export (gefiltert, bis 50 000
+  Zeilen, mit Kettenende und Tagesanker, extern nachrechenbar) und „Kette prüfen“ (rein lesend,
+  Ergebnis als Wort). Nur Administratoren. Die App-Protokolle bleiben führend.
+- **Export-Route je App** `GET /api/internal/audit-export?since=<cursor>&limit=500` neben den
+  Console-Routen (gleiche Geheimnisprüfung), Aufrufer nur settings, Feld-Allowlist je App
+  (`lib/audit-source.js`), Geheimnis-Scrubber und IP nur /24 in der gemeinsamen Bibliothek
+  `settings/client/audit-export.js` (byte-identische Kopien, Wächter in
+  `settings/test/client-copies.test.js`). Keine Kontaktdaten in der zentralen Kopie.
+- **Tagesanker** (`audit_anchors`) und **Aufbewahrung** (`audit_central_retention_days`, Vorgabe 730,
+  nur Anzeige; täglich gezählt, gelöscht nur mit Schalter und Anker — Vorgabe aus).
+- Neues Geheimnis **`PORTAL_AUDIT_SECRET`** (nur portal + settings; leer = portal nicht angebunden).
+  Betrieb: `docs/betrieb/protokoll.md`.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten
