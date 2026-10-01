@@ -839,6 +839,7 @@ async function renderCustomerDetail(id) {
     </section>
     <div class="detail-layout">
       <div class="stack">
+        ${paused || c.purgedAt || c.mergedInto ? "" : onboardingSlotHtml()}
         <section class="card" data-fold="contacts">
           <div class="card-head"><h2>Ansprechpartner</h2>${c.purgedAt || !can("customers.kontakte") ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="new-contact-btn">${PLUS_ICON} Hinzufügen</button>`}</div>
           ${data.contacts.length === 0
@@ -909,6 +910,7 @@ async function renderCustomerDetail(id) {
           <div id="cockpit-body"><div class="loading-state" role="status"><span class="sr-only">Cockpit lädt …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
         </div>
       </details>`}
+      ${me.isAdmin && !c.purgedAt ? exportFoldHtml(c) : ""}
       ${changeLogFoldHtml(data)}
       ${data.mergedFrom.length ? `<details class="fold">
         <summary>Hierher zusammengeführt <span class="fold-count">(${data.mergedFrom.length})</span></summary>
@@ -1036,7 +1038,10 @@ async function renderCustomerDetail(id) {
     loadCockpit(c.id);
     loadEvents(c.id);
     setShellCustomer(c);
+    // P13 on-offboarding: „Kunde einrichten" (lifecycle.js).
+    if (!c.purgedAt && !c.mergedInto) loadOnboarding(c);
   }
+  if (me.isAdmin && !c.purgedAt) wireExport(c);
 }
 
 // Kundenkontext: die Kundenakte meldet ihren Kunden an die Shell. Seit 2026-09-23 setzt das den
