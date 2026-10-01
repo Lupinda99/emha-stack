@@ -372,6 +372,17 @@ app.use((req, res, next) => {
   return globalJson(req, res, next);
 });
 
+// Rückkanal doku → Ticket (Paket rmm-im-ticket, D4): kommt eine Handlung (Neustart anfragen, Skript
+// starten, Fernzugriff öffnen) mit dem Kopf X-Via-Ticket aus der Ticketakte, meldet doku sie nach
+// der erfolgreichen Antwort an tickets (interne Notiz im Ticket). Best effort — ein Ausfall von
+// tickets berührt die Handlung nicht (lib/ticket-note.js).
+const ticketNote = require("./lib/ticket-note");
+app.use(ticketNote.viaTicketMiddleware({
+  getPool: () => pool,
+  currentUser: (req) => currentUser(req),
+  notify: (note) => ticketNote.notifyTicket(note, { ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
+}));
+
 // Everything under /api is doku's own data — block any mutation for a "doku-readonly" user here,
 // once, instead of at each of the ~30 individual routes below (missing even one there would be a
 // real permission bypass). /api/assistant/interpret is the one deliberate exception: it's a POST
