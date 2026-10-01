@@ -78,6 +78,8 @@ const anthropicGuard = require("./lib/anthropic-guard");
 const AI = require("./lib/ai-triage");
 const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
+const OBJECT_REF = require("./lib/object-ref");
+const RELATED = require("./lib/related");
 const APPT = require("./lib/appointments");
 const DISPATCH = require("./lib/dispatch");
 const PROT = require("./lib/protocols");
@@ -517,6 +519,23 @@ function createApp(options = {}) {
       .slice(0, 10)
       .map(toItem);
     res.json({ open, closed, canCreate });
+  });
+
+  // --- „Verknüpft" (Paket objektref, 2026-10-01): Verknüpfungen einer Objektreferenz ------------
+  // Fan-out des Kundenstamms (customers/lib/console/related.js). Dieselbe Auth wie die Console-
+  // Endpunkte oben (immer 404), die Abfrage wird als eigener Schritt geprüft (ungültig: 400). Ohne
+  // Aufrufer gibt es nichts — die Console fragt immer mit X-Console-Actor; ohne Recht antwortet die
+  // Route leer statt mit 403 (lib/related.js: ein unsichtbares Ticket verrät nicht einmal den Kunden).
+  app.get("/api/internal/related", async (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    const query = OBJECT_REF.parseRelatedQuery(req.query);
+    if (!query.ok) return res.status(400).json({ error: query.error });
+    if (!headerUtf8(req, "X-Console-Actor")) return res.json({ groups: [] });
+    logConsoleCaller(req, "related");
+    const [visible, canQuotes, canProjects] = await Promise.all([
+      consoleVisibility(req), consoleHasPerm(req, "angebote.sehen"), consoleHasPerm(req, "projekte.sehen"),
+    ]);
+    res.json({ groups: RELATED.relatedGroups(db, query, { baseUrl: PUBLIC_BASE_URL, domain: DOMAIN, visible, canQuotes, canProjects }) });
   });
 
   // --- Offboarding (doku, Paket rmm-p1-offboarding): offene Tickets eines Technikers -----------
