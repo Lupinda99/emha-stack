@@ -34,6 +34,7 @@ const V = require("./lib/validate");
 const connector = require("./lib/connector");
 const secrets = require("./lib/secrets");
 const notify = require("./lib/notify");
+const { createChat } = require("./lib/chat");
 const inbound = require("./lib/inbound");
 const dmarc = require("./lib/dmarc");
 const { createDirectory } = require("./lib/directory");
@@ -377,12 +378,54 @@ function createApp(options = {}) {
   }
   app.settleInbox = () => Promise.all([...inboxPending]);
 
+  // --- Chat-Kanäle (P14 chat-kanaele): dritter Kanal neben Mail und Glocke ------------------------------
+  // dispatch() läuft im Hintergrund und ohne Einfluss auf die Antwort (Teams/Slack können 5 s brauchen);
+  // lib/chat.js hält Filter, Dedupe je Kanal, Wiederholung und Abschaltung. Die Abschalt-Meldung geht als
+  // gewöhnliches Ereignis an die Administratoren (Mail + Glocke laut Katalog) und, wenn gewählt, in
+  // andere Chat-Kanäle — nie in den abgeschalteten.
+  const chatPending = new Set();
+  function runChat(n, opts) {
+    const p = Promise.resolve()
+      .then(() => chat.dispatch(n, opts))
+      .catch((err) => console.error("settings: Chat-Zustellung fehlgeschlagen:", err && err.message))
+      .finally(() => chatPending.delete(p));
+    chatPending.add(p);
+  }
+  // Wartet auch auf Zustellungen, die währenddessen neue anstoßen (Abschalt-Meldung → andere Kanäle).
+  app.settleChat = async () => {
+    while (chatPending.size) await Promise.all([...chatPending]);
+  };
+  async function notifyChatDisabled({ channel, error, failCount }) {
+    audit({ actor: "system", action: "chat.channel.disabled", target: `Chat-Kanal „${channel.name}“`, after: { host: channel.url.hint, fehler: error, fehlschlaege: failCount } });
+    const v = V.validateNotify(
+      {
+        app: "settings",
+        event: "settings.chat_channel_disabled",
+        recipients: { groups: ["admins"] },
+        subject: `Chat-Kanal „${channel.name}“ abgeschaltet`,
+        text: `Der Chat-Kanal „${channel.name}“ (${channel.kindLabel}) wurde nach ${failCount} Fehlschlägen in Folge abgeschaltet. Letzter Fehler: ${error}. Unter Einstellungen → Chat-Kanäle lässt er sich mit einer Testnachricht prüfen und wieder aktivieren.`,
+        url: `${notify.settingsUrl()}/#/chat`,
+        // Zeitanteil: die Glocke entdoppelt sonst 90 Tage lang (Vertrag in customers/lib/console/inbox.js).
+        dedupeKey: `chat-disabled:${channel.id}:${Date.now()}`,
+      },
+      getEvent
+    );
+    if (v.errors) return;
+    const n = v.value;
+    const planned = await notify.plan(db, n, { directory });
+    pushInbox(n, planned.inappTargets);
+    runChat(n, { exclude: [channel.id] });
+    await notify.deliver(db, n, planned.targets, { sendFn: (msg) => sendValidated(msg) });
+  }
+  const chat = createChat({ db, sender: options.chatSender, schedule: options.chatSchedule, now: options.chatNow, onDisabled: notifyChatDisabled });
+
   app.post("/api/internal/notify", limit("notify"), async (req, res) => {
     const v = V.validateNotify(req.body, getEvent);
     if (v.errors) return badRequest(res, v.errors);
     const n = v.value;
     const planned = await notify.plan(db, n, { directory });
     pushInbox(n, planned.inappTargets);
+    runChat(n); // dritter Kanal „Chat": unabhängig von Mail und Glocke, auch bei „nur Posteingang"
     // Nur Posteingang (Nahtstellen R3): die App verschickt ihre Mails selbst.
     if (n.inappOnly) return res.json({ ok: true, inappOnly: true, recipients: planned.inappTargets.length, sent: 0, skipped: planned.skipped });
     const sendFn = (msg) => sendValidated(msg);
@@ -828,6 +871,8 @@ function createApp(options = {}) {
   }
   // Rollen (Rechtegruppen): Kippschalter je Recht, Zuordnung zu Nutzern.
   app.use("/api/roles", require("./routes/roles")({ db, requireAdmin, audit }));
+  // Chat-Kanäle (P14): Teams, Slack, Mattermost, generisch.
+  app.use("/api/chat", require("./routes/chat")({ db, requireAdmin, audit, chat, customers }));
 
   // Exportvorlagen der Abrechnung (Tiefe-Audit A3 Paket 2): Verwaltung für Admins, für tickets
   // intern lesbar — nie mit Geheimnis (routes/billing.js, lib/billing.js).
