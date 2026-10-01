@@ -24,23 +24,27 @@ function memoryAdapter() {
   };
 }
 
-// Pool-Attrappe: beantwortet genau die Abfragen von lib/doku-events.js.
+// Pool-Attrappe: beantwortet genau die Abfragen von lib/doku-events.js. connect() liefert einen
+// Client derselben Attrappe (trackPresence schreibt je Wechsel in einer eigenen Transaktion).
 function fakePool({ alerts = [], agents = [], presence = [] } = {}) {
   const calls = [];
   const pres = new Map(presence.map((p) => [p.agent_id, p.online]));
+  async function query(sql, params = []) {
+    calls.push(sql);
+    if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(sql)) return { rows: [], command: sql };
+    if (/SELECT central_id FROM customers/.test(sql)) return { rows: [{ central_id: `central-${params[0]}` }] };
+    if (/SELECT name FROM general_devices/.test(sql)) return { rows: [{ name: `PC-${params[0]}` }] };
+    if (/FROM rmm_alerts al/.test(sql)) return { rows: alerts.filter((a) => params[0].includes(a.id)) };
+    if (/FROM rmm_agents a JOIN general_devices/.test(sql)) return { rows: agents };
+    if (/SELECT agent_id, online FROM rmm_agent_presence/.test(sql)) return { rows: [...pres.entries()].map(([agent_id, online]) => ({ agent_id, online })) };
+    if (/INSERT INTO rmm_agent_presence/.test(sql)) { pres.set(params[0], params[1]); return { rows: [] }; }
+    return { rows: [] };
+  }
   return {
     calls,
     pres,
-    async query(sql, params = []) {
-      calls.push(sql);
-      if (/SELECT central_id FROM customers/.test(sql)) return { rows: [{ central_id: `central-${params[0]}` }] };
-      if (/SELECT name FROM general_devices/.test(sql)) return { rows: [{ name: `PC-${params[0]}` }] };
-      if (/FROM rmm_alerts al/.test(sql)) return { rows: alerts.filter((a) => params[0].includes(a.id)) };
-      if (/FROM rmm_agents a JOIN general_devices/.test(sql)) return { rows: agents };
-      if (/SELECT agent_id, online FROM rmm_agent_presence/.test(sql)) return { rows: [...pres.entries()].map(([agent_id, online]) => ({ agent_id, online })) };
-      if (/INSERT INTO rmm_agent_presence/.test(sql)) { pres.set(params[0], params[1]); return { rows: [] }; }
-      return { rows: [] };
-    },
+    query,
+    async connect() { return { query, release() {} }; },
   };
 }
 
