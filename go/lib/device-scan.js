@@ -34,9 +34,10 @@ function scanTarget(domain, token) {
 
 function scanRedirect({ domain = DOMAIN } = {}) {
   return (req, res) => {
-    // Nie in Zwischenspeichern oder Suchindizes halten, nie den Token als Referrer weitergeben.
+    // Nie in Zwischenspeichern oder Suchindizes halten. Referrer-Policy setzt Caddy am go-Host
+    // (security_headers, strict-origin-when-cross-origin: an doku geht höchstens der Ursprung, nie
+    // der Pfad mit dem Token) — ein zweiter Header hier ergäbe zwei Werte (Live-Befund Welle B).
     res.set("Cache-Control", "no-store");
-    res.set("Referrer-Policy", "no-referrer");
     res.set("X-Robots-Tag", "noindex, nofollow");
     const token = req.params.token;
     if (!isScanToken(token)) return res.status(404).type("html").send(notFoundPage());
