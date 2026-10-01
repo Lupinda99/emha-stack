@@ -608,7 +608,7 @@ function createApp(options = {}) {
     if (!centralId || !/^[gr][1-9][0-9]{0,11}$/.test(deviceKey)) return res.status(404).end();
     logConsoleCaller(req, "recurrences");
     const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
-    if (!customer) return res.json({ items: [] });
+    if (!customer || !VIS.isActiveCustomerId(db, customer.id)) return res.json({ items: [] });
     const visible = await consoleVisibility(req);
     const now = Date.now();
     const rows = db
@@ -4658,7 +4658,12 @@ function createApp(options = {}) {
         // Zukünftige Termine nur mit ausdrücklicher Zustimmung absagen (Rückfrage in der Akte).
         if (p.appointmentsOnClose === "absagen" && (p.status === "geloest" || p.status === "geschlossen")) sendAppointmentNotices = apptApi.cancelFutureOnClose(row, u, now);
         // Problem-Ticket (Paket D2): offene Einzelfälle nur auf ausdrückliche Rückfrage mitlösen.
-        if (p.resolveChildren === true) resolvedChildren = recurrenceApi.resolveChildrenInTx(row, p.status, u.username, now);
+        // Unsichtbare Einzelfälle und solche mit offenen Pflicht-Aufgaben bleiben offen (Review Welle D).
+        if (p.resolveChildren === true) {
+          resolvedChildren = recurrenceApi.resolveChildrenInTx(row, p.status, u.username, now, {
+            skip: (child) => !PERMISSIONS.ticketVisible(req, child, u.username) || openRequiredTasks(child) > 0,
+          });
+        }
         if (viaAssistant(req)) addEvent(row.id, u.username, "assistant", { was: "status", to: p.status }, now);
         notices.push(statusNotice(p.status));
       }

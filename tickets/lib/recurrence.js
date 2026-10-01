@@ -141,32 +141,36 @@ function detectAlarmPatterns(db, { now = Date.now(), source = null, externalId =
         WHERE e.kind = 'alarm_erneut' AND e.created_at >= ?${one ? " AND json_extract(e.payload, '$.quelle') = ? AND json_extract(e.payload, '$.alarm') = ?" : ""}`
     )
     .all(...(one ? [since, source, externalId, since, source, externalId] : [since, since]));
-  const groups = new Map();
-  for (const r of rows) {
-    if (!r.source || !r.externalId) continue;
-    const k = `${r.source}|${r.externalId}`;
-    if (!groups.has(k)) groups.set(k, { source: r.source, externalId: r.externalId, items: [] });
-    groups.get(k).items.push(r);
-  }
   const ticketQ = db.prepare(`SELECT id, customer_id, device_ref_json FROM tickets t WHERE id = ? AND ${activeCustomerSql("t.customer_id")}`);
   const titleQ = db.prepare("SELECT title FROM ticket_alerts WHERE source = ? AND external_id = ? ORDER BY id DESC LIMIT 1");
   const skip = unassignedId(db);
+  const ticketCache = new Map();
+  const ticketOf = (id) => {
+    if (!ticketCache.has(id)) ticketCache.set(id, ticketQ.get(id) || null);
+    return ticketCache.get(id);
+  };
+  // Je Kunde des Tickets gruppiert (Review Welle D): derselbe Alarmschlüssel bei zwei Kunden oder ein
+  // umgehängtes Ticket ergibt nie ein gemeinsames Muster — sonst stünden Vorfälle eines fremden Kunden
+  // in der Liste. Vorfälle im Papierkorb oder bei „Nicht zugeordnet“ zählen nicht.
+  const groups = new Map();
+  for (const r of rows) {
+    if (!r.source || !r.externalId) continue;
+    const t = ticketOf(r.ticketId);
+    if (!t || t.customer_id === skip) continue;
+    const k = `${t.customer_id}|${r.source}|${r.externalId}`;
+    if (!groups.has(k)) groups.set(k, { customerId: t.customer_id, source: r.source, externalId: r.externalId, items: [] });
+    groups.get(k).items.push(r);
+  }
   const out = [];
-  for (const [key, g] of groups) {
+  for (const g of groups.values()) {
     if (g.items.length < MIN_COUNT) continue;
     g.items.sort((x, y) => x.at - y.at || x.ticketId - y.ticketId);
     const ticketIds = mergeIds(g.items.map((i) => i.ticketId));
-    // Kunde und Gerät vom jüngsten Vorkommen (ein Ticket kann inzwischen umgehängt worden sein).
-    let latest = null;
-    for (let i = g.items.length - 1; i >= 0 && !latest; i--) latest = ticketQ.get(g.items[i].ticketId) || null;
-    if (!latest || latest.customer_id === skip) continue;
+    // Gerät vom jüngsten Vorkommen, das eines hat.
     let deviceKey = null;
-    for (let i = g.items.length - 1; i >= 0 && !deviceKey; i--) {
-      const t = ticketQ.get(g.items[i].ticketId);
-      deviceKey = t ? deviceKeyOf(t.device_ref_json) : null;
-    }
+    for (let i = g.items.length - 1; i >= 0 && !deviceKey; i--) deviceKey = deviceKeyOf(ticketOf(g.items[i].ticketId).device_ref_json);
     out.push({
-      kind: "alarm", customerId: latest.customer_id, key, title: ((titleQ.get(g.source, g.externalId) || {}).title || g.externalId).slice(0, LIMITS.title),
+      kind: "alarm", customerId: g.customerId, key: `${g.source}|${g.externalId}`, title: ((titleQ.get(g.source, g.externalId) || {}).title || g.externalId).slice(0, LIMITS.title),
       category: null, deviceKey, count: g.items.length, windowDays: ALARM_WINDOW_DAYS,
       firstAt: g.items[0].at, lastAt: g.items[g.items.length - 1].at, ticketIds,
     });
@@ -343,7 +347,8 @@ function viewRecurrence(db, row, ctx = {}) {
   const word = ctx.statusWord || ((s) => s);
   const ids = parseIds(row.ticket_ids_json);
   const incidents = (ids.length
-    ? db.prepare(`SELECT id, number, title, status, created_at, parent_id, assignee, created_by FROM tickets WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC, id DESC`).all(...ids)
+    // Nur Vorfälle beim Kunden des Musters (ein Ticket kann inzwischen umgehängt worden sein).
+    ? db.prepare(`SELECT id, number, title, status, created_at, parent_id, assignee, created_by FROM tickets WHERE customer_id = ? AND id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC, id DESC`).all(row.customer_id, ...ids)
     : []).filter((t) => typeof ctx.visible !== "function" || ctx.visible(t));
   const problemRow = row.problem_ticket_id ? db.prepare("SELECT id, number, title, status FROM tickets WHERE id = ?").get(row.problem_ticket_id) : null;
   const customer = db.prepare("SELECT name, central_id FROM customers WHERE id = ?").get(row.customer_id) || {};

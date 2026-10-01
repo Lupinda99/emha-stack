@@ -154,6 +154,31 @@ test("Alarm wiederholt: älter als 30 Tage, reine Wiederholungen des Senders und
   assert.equal(R.detectAlarmPatterns(db, { now: NOW }).length, 0);
 });
 
+test("Alarm wiederholt: derselbe Schlüssel bei zwei Kunden ergibt kein gemeinsames Muster, die Ansicht zeigt nur eigene Vorfälle", () => {
+  const db = freshDb();
+  const a = customer(db, "Musterbau GmbH", "c-1");
+  const b = customer(db, "Fremd AG", "c-2");
+  const key = "disk-full";
+  const ta1 = ticket(db, a, "Festplatte voll", { daysAgo: 20, source: "monitoring", category: "Alarm", status: "geloest" });
+  alertRow(db, ta1, "webhook", key, 20, { active: 0 });
+  const ta2 = ticket(db, a, "Festplatte voll", { daysAgo: 10, source: "monitoring", category: "Alarm", status: "geloest" });
+  alertRow(db, ta2, "webhook", key, 10, { active: 0 });
+  const tb = ticket(db, b, "Festplatte voll bei Fremd", { daysAgo: 2, source: "monitoring", category: "Alarm" });
+  alertRow(db, tb, "webhook", key, 2);
+  assert.equal(R.detectAlarmPatterns(db, { now: NOW }).length, 0, "2 + 1 Vorkommen bei zwei Kunden sind kein Muster");
+  refire(db, ta2, "webhook", key, 5);
+  const found = R.detectAlarmPatterns(db, { now: NOW });
+  assert.equal(found.length, 1);
+  assert.equal(found[0].customerId, a);
+  assert.deepEqual(found[0].ticketIds, [ta1, ta2]);
+  // Altbestand: eine Zeile mit einem fremden Vorfall zeigt ihn nicht an.
+  R.runAll(db, { now: NOW });
+  const row = db.prepare("SELECT * FROM ticket_recurrences WHERE customer_id = ?").get(a);
+  db.prepare("UPDATE ticket_recurrences SET ticket_ids_json = ? WHERE id = ?").run(JSON.stringify([ta1, ta2, tb]), row.id);
+  const view = R.viewRecurrence(db, R.getRecurrence(db, row.id));
+  assert.deepEqual(view.incidents.map((i) => i.id).sort(), [ta1, ta2].sort());
+});
+
 // --- Fortschreiben: idempotent ----------------------------------------------------------------------
 
 test("runAll legt Muster an, ein zweiter Lauf ändert nichts (idempotent)", () => {

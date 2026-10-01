@@ -233,8 +233,15 @@ test("Zu Problem hinzufügen: Auswahl offener Problem-Tickets des Kunden, Vorfä
 
 test("Lösen des Problem-Tickets mit „Kinder mitlösen“: Einzelfälle gelöst, Lösung als interne Notiz übernommen", async () => {
   await call("POST", `/api/tickets/${state.problem}/comments`, { body: { body: "Ursache: Druckertreiber nach Update. Treiber zurückgesetzt.", internal: true } });
+  // Ein Einzelfall mit offener Pflicht-Aufgabe (D3) bleibt offen — der geht nur einzeln mit Bestätigung.
+  const blocked = await newTicket("Monitor flackert im Empfang", { category: "Hardware" });
+  const db = getDb();
+  db.prepare("UPDATE tickets SET require_checklist_before_close = 1 WHERE id = ?").run(blocked);
+  db.prepare("INSERT INTO ticket_checklist (ticket_id, text, done, position, created_at) VALUES (?, 'Treiber prüfen', 0, 10, ?)").run(blocked, Date.now());
+  assert.equal((await call("PUT", `/api/tickets/${blocked}/parent`, { body: { parentId: state.problem } })).status, 200);
   const r = await call("PATCH", `/api/tickets/${state.problem}`, { body: { status: "geloest", resolveChildren: true } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.notEqual((await call("GET", `/api/tickets/${blocked}`)).data.status, "geloest", "Pflicht-Aufgabe offen: nicht mitgelöst");
   for (const id of state.incidents) {
     const c = (await call("GET", `/api/tickets/${id}`)).data;
     assert.equal(c.status, "geloest", `T ${id}`);

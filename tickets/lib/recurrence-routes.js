@@ -88,7 +88,9 @@ function createRecurrenceApi(deps) {
   // Transaktion): jedes offene Kind bekommt denselben Status und eine interne Notiz mit der Lösung
   // (der jüngste Kommentar des Problem-Tickets). Die Melder-Benachrichtigung läuft danach wie bei
   // jedem Lösen (afterTicketChange in server.js) — Rückgabe: die geänderten Kinder.
-  function resolveChildrenInTx(parent, status, actor, now) {
+  // skip(child) → true: dieses Kind bleibt offen (server.js: für den Nutzer unsichtbar oder mit offenen
+  // Pflicht-Aufgaben — die lassen sich nur einzeln mit Bestätigung abschließen, wie bei der Massenaktion).
+  function resolveChildrenInTx(parent, status, actor, now, { skip = null } = {}) {
     if (!CLOSED.includes(status)) return [];
     const solution = q.lastComment.get(parent.id);
     const label = ticketLabel(parent.number);
@@ -96,6 +98,7 @@ function createRecurrenceApi(deps) {
     const out = [];
     for (const child of REC.childrenOf(db, parent.id)) {
       if (CLOSED.includes(child.status)) continue;
+      if (typeof skip === "function" && skip(child)) continue;
       q.note.run(child.id, actor || "unbekannt", text, now);
       const r = deps.setStatus(child, status, actor, now, { problem: parent.number });
       deps.addEvent(child.id, actor, "problem", { aktion: "mitgeloest", other: parent.number, status }, now);
