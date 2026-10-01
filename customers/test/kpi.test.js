@@ -166,3 +166,21 @@ test("Kundenakte: Alarm-Zeile nur mit rmm.view, Neues Ticket nur mit tickets.anl
   assert.match(src, /can\("tickets\.anlegen"\) \? \{ label: "Neues Ticket", href: at\("tickets", "\/#\/new"\) \} : null/);
   assert.match(src, /customerModuleLinks[\s\S]{0,900}\]\.filter\(Boolean\)/);
 });
+
+// Gesundheitsscore (Paket D1): Kachel aus doku — nur mit rmm.view, Stufe als Zeichen, Trend und
+// kritische Geräte als lesbare Metazeile statt roher Schlüssel; erscheint als Risiko, wenn kritisch.
+test("Gesundheitsscore-Kachel: nur mit rmm.view, Zeichen aus der Schwere, Trend und kritische Geräte lesbar", () => {
+  const { withoutRmmItems, cockpitRow, metaText, riskItems } = require("../public/kpi");
+  const tile = { kind: "count", label: "Gesundheitsscore", value: "58 · kritisch", url: "https://doku.example/?customer=c#/kunde", severity: "critical",
+    meta: { score: 58, level: "kritisch", critical: 2, devices: 6, trend: "▼ schlechter" } };
+  const out = withoutRmmItems([{ slug: "doku", ok: true, items: [{ kind: "count", label: "Geräte", value: 15 }, tile] }]);
+  assert.deepEqual(out[0].items.map((i) => i.label), ["Geräte"]);
+  const row = cockpitRow(tile);
+  assert.equal(row.sign, "✕");
+  assert.equal(row.tone, "danger");
+  assert.equal(row.value, "58 · kritisch");
+  assert.equal(row.meta, "▼ schlechter · 2 Geräte kritisch");
+  assert.equal(metaText({ meta: { critical: 1 } }), "1 Gerät kritisch");
+  assert.equal(metaText({ meta: { critical: 0, trend: "▲ besser" } }), "▲ besser");
+  assert.equal(riskItems([{ slug: "doku", label: "Dokumentation", ok: true, items: [tile] }])[0].label, "Gesundheitsscore");
+});

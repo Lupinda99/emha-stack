@@ -122,13 +122,15 @@ async function renderRmmOverview() {
   view.innerHTML = loadingHtml("Lädt Dashboard...");
   // Die Auswertung (fleet-summary) und die Übersicht dürfen ausfallen: dann sagt es die Seite auf Deutsch, und die Karten
   // Bedenkzeit (der einzige Ort zum Abbrechen) und Neu gemeldet bleiben nutzbar (Review M5).
-  const [sum, o, flagState, actions, pending, holds] = await Promise.all([
+  const [sum, o, flagState, actions, pending, holds, health] = await Promise.all([
     rmmFleetSummary().catch(() => null),
     api("/api/rmm/overview").catch(() => null),
     api("/api/rmm/flags").catch(() => null),
     api("/api/rmm/actions-summary?days=7").catch(() => null),
     api("/api/rmm/agents/pending").catch(() => null),
     api("/api/rmm/holds").catch(() => null),
+    // Gesundheitsscore (Paket D1): Verteilung und schlechteste zehn Geräte; fällt er aus, fehlt nur die Karte.
+    api("/api/rmm/health-score/overview").catch(() => null),
   ]);
   if (dpRouteMoved(token)) return;
   setHeaderPath("RMM");
@@ -142,7 +144,9 @@ async function renderRmmOverview() {
       <div class="work-cols cols-3">
         <div class="work-col">${sum ? rmmCustomerListCardHtml(sum) : rmmSummaryFailedHtml("Die Kundenliste")}</div>
         <div class="work-col is-scroll">
-          ${sum ? rmmBucketCardHtml(sum, { scope: "global" }) + rmmProblemCardHtml(sum, { scope: "global", extra }) : rmmSummaryFailedHtml("Betriebszustand und Gerätegesundheit")}
+          ${sum ? rmmBucketCardHtml(sum, { scope: "global" }) : rmmSummaryFailedHtml("Betriebszustand und Gerätegesundheit")}
+          ${health && window.dokuHealthScore ? window.dokuHealthScore.overviewCardHtml(health) : ""}
+          ${sum ? rmmProblemCardHtml(sum, { scope: "global", extra }) : ""}
         </div>
         <div class="work-col is-scroll">
           ${rmmActionsCardHtml(actions, { scope: "global" })}

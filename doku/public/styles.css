@@ -1872,3 +1872,7 @@ a.tab-btn { display: inline-flex; align-items: center; }
 @media (max-width: 640px) {
   .scan-actions > .btn { flex: 1 1 100%; justify-content: center; }
 }
+
+/* Gesundheitsscore (Paket D1, health-score-ui.js): Schwellen 85 und 60 im Mini-Verlauf, gestrichelt. */
+.health-spark .health-threshold { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.health-spark { margin-bottom: var(--space-1); }
