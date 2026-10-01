@@ -23,7 +23,9 @@ const portalContext = require("../lib/portal-context");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" };
 const ALERT_AUTH = { "X-Internal-Auth": "alerts-test-secret" };
-const PORTAL = { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "contact-petra", customerCentralId: "cent-portal", scope: "all", portalEnabledAt: 1, name: "Petra Musterfrau", email: null }, process.env.PORTAL_CONTEXT_SECRET) };
+// Der Portal-Kontext läuft nach 30 s ab -- unter einer festen Uhr (mock.timers) neu ausstellen.
+const portalHeaders = () => ({ "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "contact-petra", customerCentralId: "cent-portal", scope: "all", portalEnabledAt: 1, name: "Petra Musterfrau", email: null }, process.env.PORTAL_CONTEXT_SECRET) });
+const PORTAL = portalHeaders();
 
 let server;
 let base;
@@ -38,6 +40,27 @@ async function call(method, url, { body, headers = ADMIN } = {}) {
 }
 const alert = (body) => call("POST", "/api/internal/alerts", { body, headers: ALERT_AUTH });
 const share = (id) => call("PATCH", `/api/tickets/${id}`, { body: { portalMode: "freigegeben" } });
+
+// Alle Texte einer Portal-Antwort, rekursiv, nur Strings. Zahlen (Zeitstempel in Millisekunden) und die
+// opake Kennung `ref` (UUID) bleiben draußen: sie enthalten zufällig jede Ziffernfolge -- „503“ etwa in
+// 1790909450312 (2026-10-02 02:50:50 UTC) -- und sind kein Alarmtext. Ein JSON.stringify(...).includes("503")
+// über die ganze Antwort war deshalb zeitabhängig rot.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function portalTexts(value, key = "") {
+  if (typeof value === "string") {
+    if (key !== "ref") return [value];
+    assert.match(value, UUID_RE, "ref ist eine opake UUID");
+    return [];
+  }
+  if (Array.isArray(value)) return value.flatMap((v) => portalTexts(v));
+  if (value && typeof value === "object") return Object.entries(value).flatMap(([k, v]) => portalTexts(v, k));
+  return [];
+}
+function assertNoRawText(value, fragments) {
+  for (const text of portalTexts(value)) {
+    for (const raw of fragments) assert.ok(!text.includes(raw), `roher Alarmtext im Portal: ${raw} in „${text}“`);
+  }
+}
 
 before(async () => {
   const app = createApp();
@@ -70,16 +93,20 @@ test("Freigegebenes Alarm-Ticket: Kunde sieht Titel und Text in Sie-Form, nie de
   for (const raw of ["unter 10 %", "Schwelle", "check:1", "RMM", "doku-rmm", "Fehler", "monitoring"]) assert.ok(!everything.includes(raw), `roher Alarmtext im Portal: ${raw}`);
 });
 
-test("Nach dem Lösen: Vergangenheitsform, weiterhin ohne Rohtext", async () => {
+test("Nach dem Lösen: Vergangenheitsform, weiterhin ohne Rohtext", async (tc) => {
+  // Feste Uhr in dem Fenster, in dem der alte Gesamt-JSON-Vergleich zufällig traf (Zeitstempel enthalten „503“).
+  tc.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 9, 2, 2, 50, 50, 312) });
   const t = (await alert({ source: "status", externalId: "monitor:7", customerCentralId: "cent-portal", severity: "critical", title: "HTTP 503 auf https://intern.example" })).data.ticket.id;
   await share(t);
   await call("PATCH", `/api/tickets/${t}`, { body: { status: "geloest" } });
-  const list = (await call("GET", "/api/internal/portal/tickets?state=erledigt", { headers: PORTAL })).data.tickets;
+  const portal = portalHeaders();
+  const list = (await call("GET", "/api/internal/portal/tickets?state=erledigt", { headers: portal })).data.tickets;
   const item = list.find((x) => x.title === "Hinweis unserer IT-Überwachung");
   assert.ok(item, JSON.stringify(list.map((x) => x.title)));
-  const detail = (await call("GET", `/api/internal/portal/tickets/${item.ref}`, { headers: PORTAL })).data;
+  const detail = (await call("GET", `/api/internal/portal/tickets/${item.ref}`, { headers: portal })).data;
   assert.equal(detail.description, "Unsere Überwachung hatte eine Auffälligkeit gemeldet. Wir haben sie bearbeitet.");
-  assert.ok(!JSON.stringify(detail).includes("503"));
+  assert.ok(String(detail.createdAt).includes("503"), "die feste Uhr trifft das Fenster wirklich");
+  assertNoRawText({ item, detail }, ["503", "HTTP", "intern.example", "monitor:7"]);
 });
 
 test("Vom Techniker selbst geänderter Titel und Text gilt unverändert", async () => {
