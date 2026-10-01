@@ -102,3 +102,34 @@ test("showNotice ohne Herkunft oder Anker tut nichts", () => {
   assert.equal(H.showNotice(null, anchor, { doc }), null);
   assert.equal(H.showNotice({ app: "doku", ref: "" }, null, { doc }), null);
 });
+
+// --- Nachbesserungen aus dem Review (Sicherheit) -------------------------------------------------------
+test("read: nur bekannte Apps (und „assistant“) als Herkunft — Datumswerte und Fremdwörter aktivieren nichts", () => {
+  for (const from of ["2026-09-01", "evil", "evil:x", "heute"]) assert.deepEqual(H.read("?title=X&from=" + from, ""), { from: null, values: {} }, from);
+  for (const from of ["doku", "assistant", "tickets:T-1", "know"]) assert.equal(H.read("?from=" + from, "").from.app, from.split(":")[0]);
+});
+
+test("read: Bidi- und Nullbreiten-Zeichen werden entfernt", () => {
+  const rlo = encodeURIComponent(String.fromCharCode(0x202e));
+  const zw = encodeURIComponent(String.fromCharCode(0x200b));
+  assert.equal(H.read(`?from=doku&title=abc${rlo}gpj.exe`, "").values.title, "abcgpj.exe");
+  assert.equal(H.read(`?from=doku&title=a${zw}b`, "").values.title, "ab");
+});
+
+test("urlAfterConsume: from und die Übergabe-Felder verschwinden, Kunde und Hash-Route bleiben", () => {
+  assert.equal(H.urlAfterConsume("/", "?from=tickets%3AT-1&title=X&text=Y&customer=abc12345&ticket=1", ""), "/?customer=abc12345");
+  assert.equal(H.urlAfterConsume("/", "?from=doku&title=X", ""), "/");
+  assert.equal(H.urlAfterConsume("/", "", "#/runs/new?from=doku&title=X&customer=abc12345&device=g1"), "/#/runs/new?customer=abc12345");
+  assert.equal(H.urlAfterConsume("/", "?other=1&from=doku", "#/runs/new?from=doku"), "/?other=1#/runs/new");
+  assert.equal(H.urlAfterConsume("/x", "?other=1", "#/a"), "/x?other=1#/a", "ohne Übergabe unverändert");
+});
+
+test("consume: ersetzt die Adresse per replaceState, ohne Verlauf anzulegen", () => {
+  const calls = [];
+  const loc = { pathname: "/", search: "?from=doku&title=X", hash: "" };
+  H.consume(loc, { replaceState: (...args) => calls.push(args) });
+  assert.deepEqual(calls, [[null, "", "/"]]);
+  const none = [];
+  H.consume({ pathname: "/", search: "?a=1", hash: "" }, { replaceState: (...args) => none.push(args) });
+  assert.deepEqual(none, [], "ohne Übergabe wird die Adresse nicht angefasst");
+});

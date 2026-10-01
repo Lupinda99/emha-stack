@@ -22,9 +22,22 @@
     device: /^[gr][1-9]\d{0,9}$/,
   };
   const FROM_RE = /^([a-z0-9-]{2,20})(?::([A-Za-z0-9._-]{1,40}))?$/;
+  // Herkunft nur von einer App dieses Stacks (oder dem Assistenten): `from` ist ein verbreiteter Name
+  // (tickets nutzt ihn als Datumsfilter) — ein Datum oder Fremdwort darf keine Übernahme auslösen.
+  const FROM_APPS = ["assistant", "customers", "doku", "know", "labels", "pass", "runbooks", "share", "status", "tickets"];
+  // Felder, die nur eine Übergabe mitbringt und die nach dem Anwenden aus der Adresse verschwinden
+  // (customer bleibt: er ist auch der Kundenkontext der Shell).
+  const CONSUMED = ["from", "title", "text", "device", "ticket"];
+  // Unsichtbare Formatzeichen (Nullbreite, Bidi-Steuerung, BOM) fliegen ersatzlos raus; die Bereiche
+  // stehen als Text, kein Literal im Quelltext.
+  const INVISIBLE = new RegExp(
+    "[" + ["200b-200f", "202a-202e", "2060-2064", "2066-2069", "feff"].map((r) => r.split("-").map((h) => "\\u" + h).join("-")).join("") + "]",
+    "g"
+  );
 
   function oneLine(value) {
     return String(value == null ? "" : value)
+      .replace(INVISIBLE, "")
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
       .replace(/\s+/g, " ")
@@ -45,7 +58,7 @@
     if (hash === undefined && typeof location !== "undefined") hash = location.hash;
     const params = paramsOf(search, hash);
     const m = FROM_RE.exec(params.get("from") || "");
-    if (!m) return { from: null, values: {} };
+    if (!m || !FROM_APPS.includes(m[1])) return { from: null, values: {} };
     const values = {};
     for (const key of Object.keys(LIMITS)) {
       const v = oneLine(params.get(key));
@@ -89,7 +102,32 @@
     return node;
   }
 
-  const api = { read, sourceLabel, showNotice, LIMITS };
+  // Die Adresse ohne die Übergabe-Felder (Search und Hash-Query), sonst unverändert.
+  function urlAfterConsume(pathname, search, hash) {
+    const params = new URLSearchParams(String(search || "").replace(/^\?/, ""));
+    for (const k of CONSUMED) params.delete(k);
+    let h = String(hash || "");
+    const q = h.indexOf("?");
+    if (q >= 0) {
+      const hp = new URLSearchParams(h.slice(q + 1));
+      for (const k of CONSUMED) hp.delete(k);
+      h = h.slice(0, q) + (hp.toString() ? "?" + hp.toString() : "");
+    }
+    const qs = params.toString();
+    return String(pathname || "/") + (qs ? "?" + qs : "") + h;
+  }
+
+  // Nach dem Anwenden: die Übergabe-Felder aus der Adresse nehmen (replaceState, kein neuer
+  // Verlaufseintrag). Ein Neuladen nach dem Speichern öffnet das Formular so nicht noch einmal
+  // vorbefüllt. Ohne Übergabe in der Adresse wird nichts angefasst.
+  function consume(loc, hist) {
+    const l = loc || (typeof location !== "undefined" ? location : null);
+    const h = hist || (typeof history !== "undefined" ? history : null);
+    if (!l || !h || typeof h.replaceState !== "function" || !read(l.search, l.hash).from) return;
+    h.replaceState(null, "", urlAfterConsume(l.pathname, l.search, l.hash));
+  }
+
+  const api = { read, sourceLabel, showNotice, urlAfterConsume, consume, LIMITS };
   if (typeof module === "object" && module.exports) module.exports = api;
   if (typeof window !== "undefined") root.stackHandoff = api;
 })(typeof window !== "undefined" ? window : globalThis);

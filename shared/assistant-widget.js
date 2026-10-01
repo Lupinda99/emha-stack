@@ -191,6 +191,8 @@
   const MAX_HANDOFF_URL = 2600;
   const MAX_CATALOG_BYTES = 24000;
   const CATALOG_TTL_MS = 5 * 60 * 1000;
+  const CATALOG_TIMEOUT_MS = 4000;
+  const CATALOG_RETRY_MS = 30 * 1000;
 
   // Darf diese URL als Übergabe geöffnet werden? https, genau `<app>.<Basisdomain>` mit der Basis
   // der aktuellen Seite (tickets.example.org → example.org), eine bekannte App, keine Anmeldedaten,
@@ -451,14 +453,25 @@
       if (catalog.pending) return catalog.pending;
       if (catalog.at && Date.now() - catalog.at < CATALOG_TTL_MS) return Promise.resolve(catalog.entries);
       catalog.pending = (async () => {
+        // Höchstens ein paar Sekunden warten: hängt customers, soll das nie den Assistenten dieser
+        // Seite aufhalten. Ein Fehlschlag wird nach 30 s noch einmal versucht (nicht erst nach 5 min).
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), CATALOG_TIMEOUT_MS) : null;
+        let ok = false;
         try {
-          const res = await fetch("/api/console/assistant-catalog", { credentials: "same-origin", headers: { Accept: "application/json" } });
+          const res = await fetch("/api/console/assistant-catalog", {
+            credentials: "same-origin",
+            headers: { Accept: "application/json" },
+            signal: controller ? controller.signal : undefined,
+          });
           const data = res.ok ? await res.json().catch(() => ({})) : {};
           catalog.entries = catalogForRequest(data && data.catalog);
+          ok = res.ok;
         } catch (err) {
           catalog.entries = [];
         }
-        catalog.at = Date.now();
+        if (timer) clearTimeout(timer);
+        catalog.at = ok ? Date.now() : Date.now() - CATALOG_TTL_MS + CATALOG_RETRY_MS;
         catalog.pending = null;
         return catalog.entries;
       })();
