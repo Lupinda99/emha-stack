@@ -1298,8 +1298,8 @@ dokuImportApplyBtn.addEventListener("click", () => {
 // openLabelsForDevices: "Etiketten drucken" in der Geräteliste bzw. im Mehr-Menü eines Geräts).
 // Etiketten-Art wechselt nur auf „Asset-Tag", wenn die aktuelle (Vorgabe beim Laden: „Asset-Label")
 // gar nicht zu doku passt — steht sie schon auf einer unterstützten Art, bleibt sie stehen.
-function applyDokuUrlParams() {
-  const params = dokuParamsFromUrl();
+function applyDokuUrlParams(override) {
+  const params = override || dokuParamsFromUrl();
   if (!params) return;
   if (!DOKU_IMPORT_TYPES.has(labelType)) {
     labelType = "asset";
@@ -1312,9 +1312,37 @@ function applyDokuUrlParams() {
   loadDokuDevices(params.centralId, params.deviceIds);
 }
 
+// Übergabe aus dem Assistenten einer anderen App (Paket P5, shared/handoff.js, public/handoff-prefill.js):
+// `?from=…&customer=…&device=…` übernimmt das Gerät aus der Dokumentation (derselbe Weg wie der Link
+// aus doku), `?from=…&title=…&text=…` füllt eine Zeile im Asset-Label. Erzeugt und gedruckt wird nichts —
+// das bleibt der Klick auf „Erzeugen“.
+function applyHandoff() {
+  const handoff = window.stackHandoff && window.stackHandoffPrefill
+    ? window.stackHandoffPrefill.fromHandoff(window.stackHandoff.read())
+    : null;
+  if (!handoff || handoff.mode === "none") return;
+  if (handoff.mode === "doku") {
+    applyDokuUrlParams({ centralId: handoff.centralId, deviceIds: handoff.deviceKeys });
+  } else {
+    labelType = "text";
+    typeSelect.value = "text";
+    onTypeChanged();
+    rowsEl.innerHTML = "";
+    addRow();
+    const row = rowsEl.lastElementChild;
+    const title = row.querySelector(".f-title");
+    const subtitle = row.querySelector(".f-subtitle");
+    if (title) title.value = handoff.title;
+    if (subtitle) subtitle.value = handoff.subtitle;
+    renumberRows();
+  }
+  window.stackHandoff.showNotice(handoff.from, rowsWrap);
+}
+
 loadCentralCustomers().then(() => {
   applyUrlCustomer();
   applyDokuUrlParams();
+  applyHandoff();
 });
 
 templateLoadBtn.addEventListener("click", async () => {
