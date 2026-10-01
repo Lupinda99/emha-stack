@@ -23,6 +23,7 @@ const { touchHeartbeat } = require("./lib/heartbeat");
 const { sendToChannel, emailAvailable, validateWebhookTarget, startCentralStatusPolling, mailRoute } = require("./lib/alerts");
 const { exposedMessage } = require("./lib/errors");
 const { renderSlaPdf } = require("./lib/sla");
+const monthlyReport = require("./lib/monthly-report");
 const { diskUsage } = require("./lib/disk");
 const { rateLimiter } = require("./lib/ratelimit");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
@@ -363,6 +364,20 @@ function createApp() {
     const publicPage = db.prepare("SELECT token FROM public_pages WHERE customer_id = ? AND revoked_at IS NULL LIMIT 1").get(customer.id);
     if (publicPage) items.push({ kind: "count", label: "Öffentliche Statusseite", value: "aktiv", url: `${PUBLIC_BASE_URL}/p/${publicPage.token}` });
     res.json({ items });
+  });
+
+  // Kundenbericht (P10 monatsbericht): Verfügbarkeit und Störungen eines Kunden für einen Kalendermonat
+  // (Europe/Berlin). Aufrufer ist der Service Desk (tickets), Geheimnis wie die übrigen Fan-out-Routen;
+  // unbekannter Kunde, Kunde im Papierkorb und fehlendes Geheimnis sind gleichermaßen 404 (Vertrag 2.2).
+  // Ein ungültiger oder zukünftiger Monat ist 400 — das Geheimnis ist da schon geprüft.
+  app.get("/api/internal/report/monthly", requireConsoleSecret, (req, res) => {
+    const centralId = String(req.query.customer || "").trim();
+    const customer = centralId ? db.prepare("SELECT id, central_id, name, active FROM customers WHERE central_id = ?").get(centralId) : null;
+    if (!customer || !customer.active) return res.status(404).json({ error: "Nicht gefunden" });
+    const month = String(req.query.month || "");
+    if (!monthlyReport.parseMonthKey(month)) return res.status(400).json({ error: "Monat muss im Format JJJJ-MM sein." });
+    if (monthlyReport.isFutureMonth(month)) return res.status(400).json({ error: "Monat liegt in der Zukunft." });
+    res.json(monthlyReport.buildMonthlyAvailability(db, customer, month));
   });
 
   // P9 portal-eins: Statusseite im Kundenportal -- eigene Sperre (PORTAL_API_SECRET + signierter

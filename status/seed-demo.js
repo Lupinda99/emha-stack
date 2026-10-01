@@ -10,13 +10,15 @@ const crypto = require("crypto");
 const { getDb } = require("./lib/db");
 // Direkt aus dem Checker-Modul statt über lib/checkers — dnsdrift lädt keine npm-Pakete.
 const { snapshotDns, DEFAULT_DRIFT_TYPES } = require("./lib/checkers/dnsdrift");
+const { berlinMonthBounds, previousMonthKey } = require("./lib/monthly-report");
 
 const HELP = `Demo-Seed für status
 
 Legt drei fiktive Demo-Kunden mit je acht Monitoren (Website, Mailserver, Zertifikat, Blacklist,
 Domain-Ablauf, E-Mail-Sicherheit, DNS-Änderung, SMTP), einem inaktiven Backup-Heartbeat-Monitor
 und einer öffentlichen Statusseite an. Bei Musterbau GmbH erscheinen Website und Mailserver
-zusätzlich im Kundenportal („Im Kundenportal zeigen“). Erkennt vorhandene Demo-Daten am
+zusätzlich im Kundenportal („Im Kundenportal zeigen“) und mit einem Verfügbarkeitsverlauf für den
+Vormonat (Kundenbericht: Website, Mailserver, je eine kurze Störung). Erkennt vorhandene Demo-Daten am
 Kundennamen/Monitor-/Seitentitel und legt nichts doppelt an.
 
 Aufruf:
@@ -33,6 +35,41 @@ const DEMO_CUSTOMERS = [
 ];
 
 const HEARTBEAT_NAME = "Nächtliches Backup";
+
+// Kundenbericht (P10 monatsbericht): Verfügbarkeitsverlauf des Vormonats für Musterbau, damit der
+// Abschnitt „Verfügbarkeit“ im Monatsbericht echte Werte zeigt. Je Stunde 12 Prüfungen (5-Minuten-
+// Takt); in einer Stunde fallen ein paar aus, dazu passt je eine Störung. Nur für die Monitore
+// Website und Mailserver, nur wenn für den Vormonat noch keine Stundenzeilen da sind.
+const HISTORY_CUSTOMER = "Musterbau GmbH";
+const HISTORY_OUTAGES = [
+  // Monitor, Stunde im Monat (0 = erste Stunde), Prüfungen „oben“ von 12, Störung von/bis (Minuten in der Stunde)
+  { monitor: "Website", hour: 11 * 24 + 2, up: 6, fromMin: 10, toMin: 40, cause: "HTTP 503 (Wartungsfenster des Hosters)" },
+  { monitor: "Mailserver", hour: 19 * 24 + 8, up: 9, fromMin: 20, toMin: 35, cause: "Zeitüberschreitung beim Verbindungsaufbau" },
+];
+const HOUR_MS = 60 * 60 * 1000;
+
+function seedMonthlyHistory(db, customerId, dryRun, summary) {
+  const key = previousMonthKey();
+  const bounds = berlinMonthBounds(key);
+  const hours = Math.round((bounds.end - bounds.start) / HOUR_MS);
+  for (const spec of HISTORY_OUTAGES) {
+    const m = findMonitorByName(db, customerId, spec.monitor);
+    if (!m) continue;
+    const have = db.prepare("SELECT COUNT(*) AS n FROM checks_hourly WHERE monitor_id = ? AND hour_ts >= ? AND hour_ts < ?").get(m.id, bounds.start, bounds.end).n;
+    if (have > 0) {
+      summary.historyExisting++;
+      continue;
+    }
+    summary.historyCreated++;
+    if (dryRun) continue;
+    const insertHour = db.prepare("INSERT INTO checks_hourly (monitor_id, hour_ts, up_count, total_count, avg_latency_ms) VALUES (?, ?, ?, 12, ?)");
+    db.transaction(() => {
+      for (let h = 0; h < hours; h += 1) insertHour.run(m.id, bounds.start + h * HOUR_MS, h === spec.hour ? spec.up : 12, 40 + (h % 7) * 3);
+      const at = bounds.start + spec.hour * HOUR_MS;
+      db.prepare("INSERT INTO incidents (monitor_id, started_at, resolved_at, cause) VALUES (?, ?, ?, ?)").run(m.id, at + spec.fromMin * 60000, at + spec.toMin * 60000, spec.cause);
+    })();
+  }
+}
 
 // P9 portal-eins: im Demo-Kundenportal zeigt Musterbau GmbH genau diese zwei Monitore (Monitorname
 // → Anzeigename im Portal). Die übrigen bleiben intern -- Vorgabe ist „nicht im Portal“.
@@ -91,6 +128,7 @@ async function run({ dryRun = false } = {}) {
     heartbeatsCreated: 0, heartbeatsExisting: 0,
     pagesCreated: 0, pagesExisting: 0,
     portalMarked: 0,
+    historyCreated: 0, historyExisting: 0,
   };
 
   for (const customerDef of DEMO_CUSTOMERS) {
@@ -145,6 +183,8 @@ async function run({ dryRun = false } = {}) {
       }
     }
 
+    if (customerDef.name === HISTORY_CUSTOMER && customerId) seedMonthlyHistory(db, customerId, dryRun, summary);
+
     // Backup-Heartbeat startet inaktiv (active = 0), damit er nicht sofort als gestört auffällt —
     // er würde erst rot, sobald jemand ihn aktiviert und die erste Frist ohne Signal verstreicht.
     const existingHeartbeat = customerId ? findMonitorByName(db, customerId, HEARTBEAT_NAME) : null;
@@ -195,8 +235,9 @@ function printSummary(summary, dryRun) {
   console.log(`  Monitore ${verb}: ${summary.monitorsCreated} (bereits vorhanden: ${summary.monitorsExisting})`);
   console.log(`  Backup-Heartbeats ${verb}: ${summary.heartbeatsCreated} (bereits vorhanden: ${summary.heartbeatsExisting})`);
   console.log(`  Öffentliche Statusseiten ${verb}: ${summary.pagesCreated} (bereits vorhanden: ${summary.pagesExisting})`);
+  if (summary.historyCreated) console.log(`  Verfügbarkeitsverlauf Vormonat ${dryRun ? "würde angelegt" : "angelegt"}: ${summary.historyCreated} Monitor(e) von ${HISTORY_CUSTOMER}`);
   if (summary.portalMarked) console.log(`  Im Kundenportal ${dryRun ? "würden gezeigt" : "gezeigt"}: ${summary.portalMarked} Monitor(e) von ${PORTAL_DEMO_CUSTOMER}`);
-  if (!dryRun && summary.customersCreated === 0 && summary.monitorsCreated === 0 && summary.heartbeatsCreated === 0 && summary.pagesCreated === 0 && summary.portalMarked === 0) {
+  if (!dryRun && summary.customersCreated === 0 && summary.monitorsCreated === 0 && summary.heartbeatsCreated === 0 && summary.pagesCreated === 0 && summary.portalMarked === 0 && summary.historyCreated === 0) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
