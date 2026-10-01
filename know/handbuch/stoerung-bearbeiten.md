@@ -431,6 +431,33 @@ Wer ein Ticket anlegt, kommentiert oder zugewiesen bekommt, **beobachtet** es au
 höchstens eine Mail je Ticket und zehn Minuten. Welche Mails du bekommst, stellst du in den
 Einstellungen unter „Mein Konto“ ein.
 
+# Zufriedenheit
+
+Das Kundenportal kann Tickets schon bewerten (1 bis 5 mit Wort, Kommentar bis 500 Zeichen, einmal
+je Ticket, nur der Melder, siehe [Kundenportal einrichten](kapitel:kundenportal-einrichten)).
+Damit der Kunde daran erinnert wird und du die Zahlen im Blick hast, gibt es:
+
+- **Abfrage per Mail.** Unter **Kunden → Kunde bearbeiten** schaltest du je Kunde
+  **„Zufriedenheitsabfrage per Mail nach Abschluss“** ein (Vorgabe: aus). Schließt du dann ein
+  Ticket, bekommt der Ansprechpartner des Tickets eine Mail mit Ticketnummer, Betreff und Link ins
+  Portal. Bedingung: der Kunde hat das Portal, der Ansprechpartner hat Zugang und hat die Mails
+  unter „Mein Profil“ nicht abgeschaltet, und das Ticket ist im Portal sichtbar. Höchstens **eine
+  Abfrage je Ticket** und **eine je Kontakt in 7 Tagen**; hat der Kunde das Ticket selbst im Portal
+  geschlossen, kommt keine. Im Verlauf steht „Zufriedenheitsabfrage per Mail gesendet“. Wer die
+  Mail grundsätzlich abstellen will, schaltet in den Einstellungen unter **E-Mail → Vorgaben**
+  „Zufriedenheitsabfrage an den Kunden“ aus.
+- **Auswertung.** In der **Kundenakte** zeigt die Kachel **„Zufriedenheit (90 Tage)“** den
+  Durchschnitt („3,2 von 5 · 5 Bewertungen“, bei niedrigem Schnitt mit Warnzeichen). Sie ist, wie
+  die Berichte, nur mit dem Recht **„Abrechnung sehen“** sichtbar. Die Zahlen (Durchschnitt,
+  Verteilung 1 bis 5, Antwortquote = beantwortete Abfragen durch gesendete, Zeile je Techniker)
+  liefert `GET /api/csat/summary?customer=&from=&to=`.
+- **Schlechte Bewertung.** Bei **1 oder 2 von 5** steht 14 Tage lang ein Eintrag mit Warnung in der
+  Attention Queue der Übersicht (ohne den Kommentar; der steht als interne Notiz im Ticket), und
+  die zentrale Ereignisbasis bekommt `ticket.csat_answered` mit der Note.
+
+Der Kommentar bleibt intern. Wird ein Ansprechpartner aus dem Kundenstamm gelöscht, verschwinden
+sein Kommentar und der Personenbezug, die Note zählt weiter.
+
 # Zusammenführen und verknüpfen
 
 Hat ein Kunde dieselbe Störung zweimal gemeldet: **Zusammenführen** über das Menü **Aktionen**

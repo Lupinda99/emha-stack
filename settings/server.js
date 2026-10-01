@@ -49,6 +49,7 @@ const { createCustomersClient } = require("./lib/customers");
 const settingsEvents = require("./lib/settings-events");
 const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
 const { replyMail, validReplyLink } = require("./lib/portal-reply-mail");
+const { csatMail, validNumber: validCsatNumber, validSubject: validCsatSubject } = require("./lib/portal-csat-mail");
 const { inviteMail, validInviteLink } = require("./lib/portal-invite-mail");
 const { addressChangedMail } = require("./lib/portal-address-mail");
 
@@ -177,6 +178,8 @@ function createApp(options = {}) {
     // NICHT PORTAL_API_SECRET, sonst könnte das Portal (kennt PORTAL_API_SECRET für login-mail)
     // diesen Pfad ebenfalls selbst erreichen.
     if (req.method === "POST" && p === "/api/internal/portal/reply-notify" && matches(notifySecretOf())) return true;
+    // P16 csat: dieselbe Seite (tickets) und dasselbe enge Geheimnis für die Zufriedenheitsabfrage.
+    if (req.method === "POST" && p === "/api/internal/portal/csat-request" && matches(notifySecretOf())) return true;
     // Kundenportal Schritt 4: customers verschickt die Einladungsmail für einen Kontakt. Review
     // 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_INVITE_SECRET -- NICHT CUSTOMERS_INTERNAL_SECRET
     // (das kennen mehrere Apps fürs Firmenlogo) und NICHT das breite SETTINGS_INTERNAL_SECRET.
@@ -511,6 +514,31 @@ function createApp(options = {}) {
     const { domain, brandName } = brandInfo();
     if (!validReplyLink(body.link, domain)) return badRequest(res, { link: "Ungültiger Link." });
     const mail = replyMail({ brandName, link: body.link });
+    const r = await sendValidated({ app: "portal", to: [to], subject: mail.subject, text: mail.text });
+    if (r.ok) return res.json({ ok: true });
+    return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });
+  });
+
+  // P16 csat: Zufriedenheitsabfrage nach Abschluss eines Tickets. Rumpf NUR {to, link, number, subject};
+  // der Text kommt aus lib/portal-csat-mail.js (Sie-Form, vom Ticket nur Nummer und Betreff). Erst wird
+  // alles geprüft (400), dann gilt die globale Admin-Vorgabe für `tickets.csat_request` (aus -> 200 mit
+  // skipped, tickets gibt seine Reservierung frei), dann die Mengenbremse je Empfänger (5/h).
+  const portalCsatMailLimiter = options.portalCsatMailLimiter || createLimiter({ perApp: 5, total: 100, windowMs: 60 * 60 * 1000 });
+  app.post("/api/internal/portal/csat-request", async (req, res) => {
+    const body = req.body || {};
+    const to = typeof body.to === "string" ? body.to.trim().toLowerCase() : "";
+    if (!V.isEmail(to)) return badRequest(res, { to: "Ungültige Adresse." });
+    const { domain, brandName } = brandInfo();
+    if (!validReplyLink(body.link, domain)) return badRequest(res, { link: "Ungültiger Link." });
+    if (!validCsatNumber(body.number)) return badRequest(res, { number: "Ungültige Ticketnummer." });
+    if (!validCsatSubject(body.subject)) return badRequest(res, { subject: "Ungültiger Betreff." });
+    if (!notify.defaultsMap(db, "mail")["tickets.csat_request"]) return res.json({ ok: true, skipped: "abgeschaltet" });
+    const wait = portalCsatMailLimiter.check("portal-csat-request", to);
+    if (wait) {
+      res.setHeader("Retry-After", String(wait));
+      return res.status(429).json({ error: `Zu viele Zufriedenheitsabfragen an diese Adresse — bitte in ${wait} s erneut versuchen.` });
+    }
+    const mail = csatMail({ brandName, link: body.link, number: body.number, subject: body.subject });
     const r = await sendValidated({ app: "portal", to: [to], subject: mail.subject, text: mail.text });
     if (r.ok) return res.json({ ok: true });
     return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });

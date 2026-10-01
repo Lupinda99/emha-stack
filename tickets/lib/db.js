@@ -1326,6 +1326,34 @@ const MIGRATIONS = [
   // (lib/report-runs.js) — der Doppelversand-Schutz steht damit in der Datenbank statt im Speicher.
   // Rein additiv.
   { version: 50, up: (db) => require("./report-runs").migrate50(db) },
+  // P16 csat (2026-10-01), rein additiv. Das Portal bewertet seit Migration 24 (ticket_ratings); hier
+  // die Lücken: (1) customers.csat_enabled — Schalter je Kunde „Zufriedenheitsabfrage per Mail nach
+  // Abschluss“, Vorgabe AUS. (2) ticket_ratings.assignee — der Zuständige zum Zeitpunkt der Bewertung
+  // (Auswertung je Techniker, bleibt stabil, wenn das Ticket später umgehängt wird); alte Zeilen
+  // bekommen den heutigen Zuständigen nachgetragen. (3) csat_requests — je Ticket höchstens eine
+  // Abfrage-Mail (UNIQUE) und je Kontakt eine pro 7 Tage (Index auf contact + sent_at). Bewusst ohne
+  // customer_id (hängt über ticket_id an tickets, ON DELETE CASCADE) -- damit gehört die Tabelle nicht
+  // in VIS.CUSTOMER_REFS und blockiert kein Zusammenführen. contact_central_id ist nullable: die
+  // DSGVO-Anonymisierung (lib/contact-scrub.js) setzt ihn auf NULL. Idempotent (Spalten nur bei Bedarf).
+  {
+    version: 51,
+    up: (db) => {
+      const hasColumn = (table, column) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+      if (!hasColumn("customers", "csat_enabled")) db.exec("ALTER TABLE customers ADD COLUMN csat_enabled INTEGER NOT NULL DEFAULT 0");
+      if (!hasColumn("ticket_ratings", "assignee")) db.exec("ALTER TABLE ticket_ratings ADD COLUMN assignee TEXT");
+      db.exec(`
+        UPDATE ticket_ratings SET assignee = (SELECT t.assignee FROM tickets t WHERE t.id = ticket_ratings.ticket_id) WHERE assignee IS NULL;
+        CREATE TABLE IF NOT EXISTS csat_requests (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ticket_id INTEGER NOT NULL UNIQUE REFERENCES tickets(id) ON DELETE CASCADE,
+          contact_central_id TEXT,
+          sent_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_csat_requests_contact ON csat_requests(contact_central_id, sent_at);
+        CREATE INDEX IF NOT EXISTS idx_csat_requests_sent ON csat_requests(sent_at);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

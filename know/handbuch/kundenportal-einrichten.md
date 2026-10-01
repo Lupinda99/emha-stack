@@ -134,7 +134,9 @@ einmal je Ticket **1 bis 5** vergeben, mit Kommentar. Bestätigen und schließen
 Kollege mit „alle Tickets“ (im Verlauf steht, wer es war), **bewerten nur, wer das Ticket gemeldet
 hat**. Die Bewertung landet als **interne Notiz** im
 Ticket; der Zuständige und die Beobachter bekommen bei Bestätigen und Schließen eine
-Benachrichtigung.
+Benachrichtigung. Der Kommentar zur Bewertung ist auf **500 Zeichen** begrenzt. Eine Mail, die zur
+Bewertung einlädt, schickt der Service Desk nur, wenn du die **Zufriedenheitsabfrage** beim Kunden
+eingeschaltet hast (Kapitel „Zufriedenheit“ in [Eine Störung bearbeiten](kapitel:stoerung-bearbeiten)).
 
 # Benachrichtigungen
 
