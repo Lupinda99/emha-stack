@@ -440,6 +440,11 @@ function dpDraw(ctx, tabKey, subKey) {
   // Fokus nach einem Reiter- oder Unterpunktwechsel wieder auf den gewählten Eintrag.
   const refocus = document.activeElement && document.activeElement.closest ? (document.activeElement.closest(".dp-tabs") ? "tab" : document.activeElement.closest(".side-nav") ? "sub" : "") : "";
   const name = dpName(ctx);
+  // Assistent (shared/assistant-widget.js): das geöffnete Gerät mitgeben, damit „Lege ein Ticket zu diesem
+  // Gerät an“ den Schlüssel kennt. Der Server prüft, ob das Gerät zum Kunden gehört.
+  if (ctx.kind === "device") {
+    window.opsAssistantContext = { ...(window.opsAssistantContext || {}), customerId: Number(ctx.customerId), device: { key: `g${ctx.device.id}`, name } };
+  }
   const tab = r.tabs.find((t) => t.key === r.tab);
   const sub = tab.subs.find((s) => s.key === r.sub);
   // Kopfleiste kurz halten (der volle Pfad steht im Seitenkopf) — auf dem Handy bricht sie sonst mehrfach um.

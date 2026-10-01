@@ -7093,6 +7093,47 @@ function assistantRateKey(req) {
 // Plain fixed-window counter, not a sliding log — doesn't need to retain individual request
 // timestamps (bounded memory per key), at the cost of allowing a short burst right at a window
 // boundary. That trade-off is fine for "stop runaway/accidental cost", which is what this is for.
+// Zweiter Versuch, wenn die Modellantwort kein JSON war (einmal, zählt im Mengenbegrenzer mit).
+const ASSISTANT_JSON_RETRY =
+  "Deine letzte Antwort war kein gültiges JSON. Antworte jetzt NUR mit dem JSON-Objekt nach den Regeln oben — " +
+  "ohne Text davor oder danach, ohne Markdown.";
+
+// Geöffnetes Gerät aus dem Seitenkontext gegen die Datenbank: nur ein Gerät DIESES Kunden zählt.
+// device = { key, name } aus assistantForeign.pageDevice(); Ergebnis { key, name } mit dem Namen aus
+// der Datenbank, sonst null.
+async function assistantDeviceOfCustomer(customerId, device) {
+  if (!device) return null;
+  const id = Number(device.key.slice(1));
+  const { rows } = device.key[0] === "g"
+    ? await pool.query(`SELECT name FROM general_devices WHERE id = $1 AND customer_id = $2`, [id, customerId])
+    : await pool.query(`SELECT d.name FROM devices d JOIN racks r ON r.id = d.rack_id WHERE d.id = $1 AND r.customer_id = $2`, [id, customerId]);
+  return rows[0] ? { key: device.key, name: String(rows[0].name || "") } : null;
+}
+
+// Gerätename → Schlüssel innerhalb eines Kunden (Übergaben des Assistenten, assistant-handoff.js
+// nameResolvers): genau ein Gerät mit diesem Namen (ohne Groß-/Kleinschreibung) → { key }; mehrere
+// oder nur ähnliche → { candidates } für die Rückfrage; nichts → null.
+async function assistantDeviceByName(customerId, name) {
+  const text = String(name || "").trim();
+  if (!text) return null;
+  const { rows } = await pool.query(
+    `SELECT 'g' || gd.id AS key, gd.name, lower(btrim(gd.name)) = lower($2) AS exact
+       FROM general_devices gd
+      WHERE gd.customer_id = $1 AND gd.name ILIKE '%' || $3 || '%'
+     UNION ALL
+     SELECT 'r' || d.id AS key, d.name, lower(btrim(d.name)) = lower($2) AS exact
+       FROM devices d JOIN racks r ON r.id = d.rack_id
+      WHERE r.customer_id = $1 AND d.name ILIKE '%' || $3 || '%'
+      ORDER BY 3 DESC, 2 LIMIT 6`,
+    [customerId, text, text.replace(/[\\%_]/g, (c) => `\\${c}`)]
+  );
+  const exact = rows.filter((r) => r.exact);
+  if (exact.length === 1) return { key: exact[0].key };
+  const list = exact.length ? exact : rows;
+  const names = list.map((r) => r.name);
+  return { candidates: list.map((r) => (names.filter((n) => n === r.name).length > 1 ? `${r.name} (${r.key})` : r.name)) };
+}
+
 function assistantRateLimited(req) {
   const key = assistantRateKey(req);
   const now = Date.now();
@@ -7154,6 +7195,11 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
       scopeCustomerId = await centralCustomers.findLocalId(pool, pageContext.customer);
     }
     const context = await buildAssistantContext(Number.isInteger(scopeCustomerId) ? scopeCustomerId : undefined);
+    // Geöffnetes Gerät (device-page-ui.js): zählt nur, wenn es zum Kunden im Blick gehört — sonst
+    // weiß der Assistent nichts davon („dieses Gerät“ führt dann zur Rückfrage).
+    const openDevice = Number.isInteger(scopeCustomerId)
+      ? await assistantDeviceOfCustomer(scopeCustomerId, assistantForeign.pageDevice(pageContext.device))
+      : null;
     // Audit 2026-09-23: history kam ungeprüft durch — kein Array ergab einen TypeError, ein Objekt
     // als content einen 400 der API, und die Länge war nur durch die 1-MB-Grenze gedeckelt (Kosten).
     const history = (Array.isArray(req.body.history) ? req.body.history : [])
@@ -7161,10 +7207,7 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
       .filter((m) => m && typeof m.content === "string" && m.content.trim())
       .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content.slice(0, ASSISTANT_MAX_CHARS) }));
 
-    const msg = await anthropic.messages.create({
-      model: "claude-haiku-4-5-20251001",
-      max_tokens: 800,
-      system:
+    const system =
         "Du bist ein Aktions-Assistent für \"doku\", eine interne App zur Dokumentation von Kunden-Serverschränken " +
         "(Patchfelder, Switches, Verbindungen, VLANs). Du FÜHRST NIE selbst etwas aus — du übersetzt eine Anfrage in " +
         "GENAU EINEN konkreten Vorschlag, den ein Mensch danach noch bestätigen muss.\n\n" +
@@ -7191,21 +7234,33 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         assistantForeign.promptSection(assistantEntries) +
         "Aktuelle Daten (Kunden/Schränke/Geräte/Ports mit ihren echten IDs, sowie bestehende Verbindungen):\n" +
         context +
+        assistantForeign.deviceContextText(openDevice) +
         "\nRegeln:\n" +
         "- Antworte AUSSCHLIESSLICH mit validem JSON, kein Markdown drumherum.\n" +
         "- Erfinde NIEMALS eine ID, die nicht oben im Kontext steht.\n" +
+        "- Nenne in description und message NIE interne IDs (wie customer_id=33 oder port_a_id=4) — nur Namen, " +
+        "die ein Mensch kennt. IDs gehören ausschließlich in params.\n" +
         "- Ist ein belegter Port als Ziel für create_connection gemeint, oder ist ein Kunde/Schrank/Gerät nicht " +
         "eindeutig auflösbar, oder passt die Anfrage zu keiner der obigen Aktionen: " +
         '{"understood": false, "message": "<kurze, freundliche Erklärung oder Rückfrage auf Deutsch>"}\n' +
         "- Kannst du eindeutig auflösen: " +
         '{"understood": true, "action": "<einer der obigen Aktionsnamen>", ' +
         '"description": "<eine für Menschen verständliche Zusammenfassung auf Deutsch, was passieren würde>", ' +
-        '"params": {...}}',
-      messages: [...history, { role: "user", content: message }],
-    });
-
-    const raw = ((msg.content && msg.content[0] && msg.content[0].text) || "").trim();
-    const parsed = parseModelJson(raw);
+        '"params": {...}}';
+    const ask = async (turns) => {
+      const msg = await anthropic.messages.create({ model: "claude-haiku-4-5-20251001", max_tokens: 800, system, messages: turns });
+      return ((msg.content && msg.content[0] && msg.content[0].text) || "").trim();
+    };
+    const turns = [...history, { role: "user", content: message }];
+    let raw = await ask(turns);
+    let parsed = parseModelJson(raw);
+    // Nicht verwertbar: EINMAL mit dem ausdrücklichen Hinweis „nur JSON“ nachfragen. Der zweite
+    // Aufruf zählt im Mengenbegrenzer mit — ist das Kontingent erschöpft, bleibt es bei der Meldung.
+    if (!parsed && !assistantRateLimited(req)) {
+      console.error("assistant JSON parse failed, retrying once; raw model output was:", raw.slice(0, 500));
+      raw = await ask([...turns, { role: "assistant", content: raw.slice(0, 2000) || "(leer)" }, { role: "user", content: ASSISTANT_JSON_RETRY }]);
+      parsed = parseModelJson(raw);
+    }
     if (!parsed) {
       // Kaputte oder abgeschnittene Modellantwort weich abfangen statt als 500 zu enden (Bauregel
       // 17): die Anfrage war legitim, nur die Antwort nicht verwertbar. Gleiche Form wie eine
@@ -7216,6 +7271,9 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         message: "Die Antwort des Assistenten war nicht verwertbar. Bitte die Anfrage anders formulieren oder erneut versuchen.",
       });
     }
+    // Interne Kennungen nie im Text für Menschen (Prompt-Regel oben, hier der Nachfilter).
+    if (typeof parsed.description === "string") parsed.description = ASSISTANT_HANDOFF.scrubIds(parsed.description);
+    if (typeof parsed.message === "string") parsed.message = ASSISTANT_HANDOFF.scrubIds(parsed.message);
 
     // Aktion einer ANDEREN App („know.create_entry“): Übergabe statt API-Aufruf. Name und Parameter
     // gegen den Katalog geprüft, URL aus Slug + DOMAIN gebaut — nie aus dem Modelltext (Paket P5).
@@ -7227,6 +7285,8 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         const { rows } = await pool.query(`SELECT central_id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [localId]);
         return rows[0] && rows[0].central_id ? String(rows[0].central_id) : null;
       },
+      // Gerätename statt Schlüssel: nur innerhalb des Kunden im Blick, sonst Rückfrage.
+      deviceByName: Number.isInteger(scopeCustomerId) ? (name) => assistantDeviceByName(scopeCustomerId, name) : null,
     });
     if (handoffBody) return res.json(handoffBody);
 
