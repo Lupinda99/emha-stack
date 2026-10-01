@@ -149,7 +149,7 @@ test("Ein kürzlich gelöstes Ticket lässt sich für eine Übergabe benennen (W
   model({ understood: true, action: "know.create_entry", description: "Lösung festhalten", params: { title: "VPN bricht ab", text: "MTU auf 1400 gesetzt", ticket: t.id } });
   const r = await ask("Lege aus der Lösung des VPN-Tickets einen Wissenseintrag an");
   assert.equal(r.data.kind, "handoff");
-  assert.match(lastRequest.system, /Kürzlich gelöste Tickets/);
+  assert.match(lastRequest.system, /Gelöste Tickets der letzten 90 Tage/);
   assert.ok(lastRequest.system.includes(`ticketId=${t.id} (T-${t.number}`), "das gelöste Ticket steht mit Kennung im Prompt");
   const u = new URL(r.data.url);
   assert.equal(u.searchParams.get("ticket"), String(t.number));
@@ -161,10 +161,12 @@ test("Ein kürzlich gelöstes Ticket lässt sich für eine Übergabe benennen (W
   assert.equal(own.data.api, undefined);
 });
 
-test("Ohne Katalog steht keine Liste gelöster Tickets im Prompt", async () => {
+// Seit dem Live-Check Welle A (2026-10-02) auch ohne Katalog: draft_knowledge (Wissenseintrag aus der
+// Lösung) braucht die gelösten Tickets ebenfalls; die eigenen Schreibaktionen erreichen sie weiter nicht.
+test("Auch ohne Katalog stehen die gelösten Tickets (für den Wissenseintrag) im Prompt", async () => {
   model({ understood: false, message: "?" });
   await withCatalog([], () => ask("Hallo"));
-  assert.doesNotMatch(lastRequest.system, /Kürzlich gelöste/);
+  assert.ok(lastRequest.system.includes("Gelöste Tickets der letzten 90 Tage (nur für draft_knowledge und Übergaben"));
 });
 
 test("Eine erfundene Kunden- oder Ticket-Kennung kommt nicht in die URL", async () => {
