@@ -72,6 +72,22 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - Demo: Musterbau GmbH mit beiden Bereichen, zwei Monitoren und einer Freigabe im Portal. Handbuch: Kundenportal
   einrichten, Das Kundenportal, Überwachen und alarmieren, Dateien und Passwörter übergeben, Sichere Übergabe.
 
+### Hinzugefügt (settings Chat-Kanäle, Paket P14, 2026-10-01)
+- **Dritter Benachrichtigungskanal „Chat“**: Teams (Adaptive Card 1.4), Slack (Blocks), Mattermost (Markdown) und ein
+  generischer JSON-Empfänger. Neuer Reiter **Chat-Kanäle** in den Einstellungen (nur Administratoren): Liste mit
+  Zustand als Wort (aktiv, fehlerhaft, abgeschaltet), Formular mit maskierter Webhook-Adresse, Ereignissen je App,
+  optionalem Kundenfilter, Knöpfen „Testnachricht“ und „Erneut aktivieren“.
+- **Zustellung** in `notify`: nach Mail und Glocke gehen die aktiven Kanäle zum Zug, die das Ereignis gewählt haben
+  (Kundenfilter serverseitig, ohne Kundenbezug bleibt ein gefilterter Kanal stumm). Dedupe (1 h) gilt je Kanal.
+  Optional im Aufruf: `customerId`, `customerName`, `severity`.
+- **Robustheit**: nur https, keine privaten/lokalen Adressen, DNS-Pinning, keine Weiterleitungen, 5 s, Antwort bis
+  64 KB. Wiederholung nach 30 s / 2 min / 10 min; nach 3 gescheiterten Zustellungen in Folge wird der Kanal
+  abgeschaltet und die Administration benachrichtigt (neues Ereignis `settings.chat_channel_disabled`: Mail + Glocke).
+- **Sicherheit**: Adresse AES-256-GCM (wie die Konnektor-Geheimnisse, in Inventur und Umschlüsselung), nie zurück an
+  den Browser und nie im Protokoll (nur Host); Titel + höchstens 200 Zeichen Text, Geheimnis-Scrubber, entschärfte
+  Massen-Erwähnungen. Neue Tabellen `chat_channels`, `notification_chat_defaults`; `seed-demo.js` legt einen
+  abgeschalteten Demo-Kanal an. Handbuch „Einstellungen“ → „Chat-Kanäle“.
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals

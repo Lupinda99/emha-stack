@@ -57,7 +57,17 @@ const EVENTS = [
   { event: "emergency.review_due", app: "emergency", label: "Notfallhandbücher fällig (monatlich: abgelaufen, läuft bald ab, Prüfung überfällig)", audience: "Alle mit Zugriff auf das Notfallhandbuch", mail: false, inapp: false },
 ];
 
-const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiversand", runbooks: "Runbooks", emergency: "Notfallhandbuch" };
+// --- Chat-Kanäle (P14 chat-kanaele) ----------------------------------------------------------------
+// Eigener Block, bewusst außerhalb der Liste oben (gut mergbar). settings meldet zwei Ereignisse:
+// die Abschalt-Meldung (Administratoren, Mail + Glocke) und die Testnachricht eines Kanals
+// (`chatOnly`: geht nur in den Chat-Kanal selbst, nie an Personen — deshalb weder in „Mein Konto"
+// noch in den Vorgaben sichtbar, siehe lib/notify.js listForUser).
+EVENTS.push(
+  { event: "settings.chat_channel_disabled", app: "settings", label: "Chat-Kanal nach Fehlern abgeschaltet", audience: "Administratoren", mail: true, inapp: true },
+  { event: "settings.chat_channel_test", app: "settings", label: "Testnachricht eines Chat-Kanals", audience: "Nur der Chat-Kanal selbst (Knopf „Testnachricht“)", mail: false, inapp: false, chatOnly: true },
+);
+
+const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiversand", runbooks: "Runbooks", emergency: "Notfallhandbuch", settings: "Einstellungen" };
 
 const BY_EVENT = new Map(EVENTS.map((e) => [e.event, e]));
 

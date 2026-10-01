@@ -1,6 +1,6 @@
 // settings — Oberfläche der Einstellungen. Vanilla JS, kein Build-Schritt, keine Inline-Skripte
 // (CSP script-src 'self'). Reiter oben (Standardaufbau): Mein Konto (alle) · Unternehmen · E-Mail ·
-// Benutzer & Rechte · Rollen · Werkzeuge · Abrechnung · Microsoft 365 (public/m365.js) · Protokoll (nur
+// Chat-Kanäle (public/chat.js) · Benutzer & Rechte · Rollen · Werkzeuge · Abrechnung · Microsoft 365 (public/m365.js) · Protokoll (nur
 // Administratoren; der Server prüft jede Admin-Route
 // selbst). „Werkzeuge" bündelt die Einstellungen der Apps: den Kundenstamm direkt hier, die übrigen
 // als Karte mit Sprung in die Einstellungsseite der jeweiligen App.
@@ -104,7 +104,8 @@
 
   // Passwort-/Geheimnisfeld (Bauregel 4): maskiert, Auge zum Aufdecken, Kopieren. Gespeicherte
   // Werte kommen nie zurück — das Feld zeigt nur „gespeichert", leer lassen = unverändert.
-  function secretField(name, label, isSet, clearName) {
+  function secretField(name, label, isSet, clearName, opts) {
+    const o = opts || {};
     const id = "f-" + name.replace(/\W/g, "-");
     return (
       '<div class="field">' +
@@ -116,7 +117,7 @@
       '<button type="button" class="btn-icon" data-copy="' + id + '" aria-label="' + escapeHtml(label) + ' kopieren"' +
       (isSet ? ' data-stored="1" disabled aria-disabled="true" title="Gespeichert – nur neu setzen möglich (der Wert wird nie wieder angezeigt)"' : "") + ">" + ICON.copy + "</button>" +
       "</div>" +
-      '<span class="hint">' + (isSet ? "✓ Gespeichert (verschlüsselt). Wird nie wieder angezeigt und beim Ändern von Server, Port, Benutzer oder Verschlüsselung verworfen." : "– Noch nicht gespeichert.") + "</span>" +
+      '<span class="hint">' + (o.hint != null ? escapeHtml(o.hint) : isSet ? "✓ Gespeichert (verschlüsselt). Wird nie wieder angezeigt und beim Ändern von Server, Port, Benutzer oder Verschlüsselung verworfen." : "– Noch nicht gespeichert.") + "</span>" +
       (isSet && clearName ? '<label class="check"><input type="checkbox" name="' + escapeHtml(clearName) + '"> Gespeicherten Wert entfernen</label>' : "") +
       "</div>"
     );
@@ -168,6 +169,7 @@
     { id: "konto", label: "Mein Konto", admin: false, render: renderKonto },
     { id: "unternehmen", label: "Unternehmen", admin: true, render: renderCompany },
     { id: "email", label: "E-Mail", admin: true, render: renderMail },
+    { id: "chat", label: "Chat-Kanäle", admin: true, render: renderChat },
     { id: "benutzer", label: "Benutzer & Rechte", admin: true, render: renderUsers },
     { id: "rollen", label: "Rollen", admin: true, render: renderRoles },
     { id: "werkzeuge", label: "Werkzeuge", admin: true, render: renderTools },
@@ -807,6 +809,30 @@
       return;
     }
     window.settingsBilling.render(view, { api, escapeHtml, toast, secretField, showFieldErrors, formError, fmtDate });
+  }
+
+  // Chat-Kanäle (P14: Teams, Slack, Mattermost, generisch als dritter Benachrichtigungskanal): eigene
+  // Datei wie billing.js, erst beim Öffnen des Reiters geladen.
+  let chatScript = null;
+  function loadChatScript() {
+    if (window.settingsChat) return Promise.resolve(true);
+    if (!chatScript) {
+      chatScript = new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "/chat.js?v=20261001-chat";
+        s.onload = () => resolve(!!window.settingsChat);
+        s.onerror = () => resolve(false);
+        document.body.appendChild(s);
+      });
+    }
+    return chatScript;
+  }
+  async function renderChat() {
+    if (!(await loadChatScript())) {
+      view.innerHTML = '<p class="field-error">Die Chat-Kanäle konnten nicht geladen werden.</p>';
+      return;
+    }
+    await window.settingsChat.render(view, { api, escapeHtml, toast, fmtDate, secretField, showFieldErrors, formError, actionsEl });
   }
 
   // Microsoft 365 (App-Registrierung, Tenant je Kunde): eigene Datei wie roles.js.

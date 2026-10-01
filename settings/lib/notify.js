@@ -63,7 +63,7 @@ function listForUser(db, username) {
   const prefs = prefsOf(db, username, "mail");
   const inDefaults = defaultsMap(db, "inapp");
   const inPrefs = prefsOf(db, username, "inapp");
-  return EVENTS.map((e) => ({
+  return EVENTS.filter((e) => !e.chatOnly).map((e) => ({
     event: e.event,
     app: e.app,
     appLabel: APP_LABELS[e.app] || e.app,
@@ -237,5 +237,5 @@ function inboxPayload(n, usernames) {
 
 module.exports = {
   DEDUPE_MS, CHANNELS, INAPP_PREFIX, defaultsMap, defaultsSnapshot, prefsOf, effective, effectiveMail, listForUser,
-  setPrefs, setDefaults, validatePrefChanges, plan, deliver, mailFor, inboxPayload,
+  setPrefs, setDefaults, validatePrefChanges, plan, deliver, mailFor, inboxPayload, settingsUrl,
 };
