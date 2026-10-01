@@ -239,6 +239,15 @@ function createApp(options = {}) {
     res.setHeader("Retry-After", String(r.retryAfter));
     return res.status(429).json({ error: "Zu viele Anfragen. Bitte einen Moment warten." });
   };
+  // Die Fristen-Karte der Kundenakte (Paket P17 fristen) lädt zusätzlich zum Cockpit: eigener Topf, damit
+  // eine geöffnete Kundenakte das Kontingent des Cockpits nicht halbiert.
+  const deadlinesLimiter = createRateLimiter({ limit: COCKPIT_LIMIT_PER_MIN });
+  const limitDeadlines = (req, res, next) => {
+    const r = deadlinesLimiter(authUser(req).username || "(anonym)");
+    if (r.ok) return next();
+    res.setHeader("Retry-After", String(r.retryAfter));
+    return res.status(429).json({ error: "Zu viele Anfragen. Bitte einen Moment warten." });
+  };
   app.use("/api/internal", createInternalConsoleRouter({ db, headerUtf8 }));
   app.use("/api/console", createConsoleRouter({
     db,
@@ -1796,7 +1805,7 @@ function createApp(options = {}) {
   // emergency in einer Liste (lib/console/deadlines.js). Dieselben Regeln wie das Cockpit darüber:
   // nur Module, die der Nutzer sehen darf, Cache je Gruppenzuschnitt, Mengenbremse; ein Ausfall
   // degradiert nur dieses Modul. `days` 1–365 (Vorgabe 90).
-  app.get("/api/customers/:id/deadlines", limitCockpit, async (req, res) => {
+  app.get("/api/customers/:id/deadlines", limitDeadlines, async (req, res) => {
     const row = liveCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const parsed = parseFristenDays(req.query.days);
