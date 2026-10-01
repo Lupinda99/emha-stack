@@ -38,15 +38,23 @@ before(async () => {
 });
 after(() => server.close());
 
-test("Token ohne jedes Geheimnis: Aufrufer = iss, Allowlist gilt (403 außerhalb)", async () => {
+test("Token ohne jedes Geheimnis: Aufrufer = iss, Allowlist gilt (Übergang: alter Weg, strict: 403)", async () => {
   assert.equal((await call("GET", "/api/internal/customers?since=0", { headers: T("tickets") })).status, 200);
   assert.equal((await call("GET", "/api/internal/tags", { headers: T("settings") })).status, 200);
-  const denied = await call("POST", "/api/internal/tags", { headers: T("go"), body: { name: "vip" } });
-  assert.equal(denied.status, 403);
-  assert.match(denied.data.error, /Dienst go darf/);
-  // Glocke: nur settings — der Name kommt jetzt aus dem Token, nicht aus X-Origin-App.
-  assert.equal((await call("POST", "/api/internal/inbox", { headers: { ...T("tickets"), "X-Origin-App": "settings" }, body: {} })).status, 403);
+  // Nicht erlaubt: im Übergang entscheidet der alte Weg (hier kein Geheimnis → 401) und es wird protokolliert.
+  assert.equal((await call("POST", "/api/internal/tags", { headers: T("go"), body: { name: "vip" } })).status, 401);
+  assert.ok(log.msgs.some((m) => /Allowlist würde go \(Dienst-Token\)/.test(m)));
+  // Glocke: nur settings — der Name kommt aus dem Token, ein X-Origin-App: settings hilft tickets nicht.
+  assert.equal((await call("POST", "/api/internal/inbox", { headers: { ...T("tickets"), "X-Origin-App": "settings" }, body: {} })).status, 401);
   assert.notEqual((await call("POST", "/api/internal/inbox", { headers: T("settings"), body: {} })).status, 403);
+  process.env.SERVICE_AUTH_STRICT = "1";
+  try {
+    const denied = await call("POST", "/api/internal/tags", { headers: T("go"), body: { name: "vip" } });
+    assert.equal(denied.status, 403);
+    assert.match(denied.data.error, /Dienst go darf/);
+  } finally {
+    delete process.env.SERVICE_AUTH_STRICT;
+  }
 });
 
 test("abgelaufenes, wiederholtes oder fremd adressiertes Token öffnet nichts", async () => {

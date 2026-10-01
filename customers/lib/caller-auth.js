@@ -136,11 +136,17 @@ function createCallerAuth({ legacySecret = "", appSecrets = parseAppSecrets(), k
     const token = serviceAuth.verifyRequestToken(req, { app: "customers", env, log });
     if (token && token.ok) {
       const route = matchRoute(req.method, relPath);
-      if (!route || !route.apps.includes(token.iss)) return res.status(403).json({ error: `Dienst ${token.iss} darf diesen Endpunkt nicht aufrufen.` });
-      req.stackCaller = { app: token.iss, verified: true, via: "token" };
-      req.serviceCaller = token.iss;
-      req.serviceAuthVia = "token";
-      return next();
+      if (route && route.apps.includes(token.iss)) {
+        req.stackCaller = { app: token.iss, verified: true, via: "token" };
+        req.serviceCaller = token.iss;
+        req.serviceAuthVia = "token";
+        return next();
+      }
+      // Nicht erlaubt: strict → 403. Im Übergang nur protokollieren und den alten Weg prüfen lassen
+      // (der setzt die Allowlist für Dienste mit eigenem Geheimnis ohnehin durch) — sonst fiele beim
+      // Einspielen der Schlüssel ein bisher nur protokollierter Aufruf sofort aus.
+      if (serviceAuth.isStrict("customers", env)) return res.status(403).json({ error: `Dienst ${token.iss} darf diesen Endpunkt nicht aufrufen.` });
+      warnOnce(`token-would:${token.iss}:${req.method}:${route ? route.name : relPath}`, `customers: Allowlist würde ${token.iss} (Dienst-Token) für ${req.method} /api/internal${relPath} ablehnen (Übergang, daher alter Weg).`);
     }
     const { secret, claimed } = serviceAuth.legacyCredentials(req);
     const result = check({ method: req.method, relPath, secret, claimed });
