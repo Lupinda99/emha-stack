@@ -959,13 +959,16 @@ async function dpRenderSwUpdates(ctx, el) {
 function dpRenderOverview(ctx, body) {
   const d = ctx.device;
   const sugg = d && ctx.data.suggestions && ctx.data.suggestions.length ? suggestionsPanelHtml(ctx.data.suggestions) : "";
+  // Gesundheitsscore (Paket D1): Karte oben in der ersten Spalte, lädt nach (health-score-ui.js).
+  const health = ctx.rmm && ctx.agent && !ctx.agent.approval_pending_at && typeof hsDevicePlaceholderHtml === "function";
   body.innerHTML = `<div class="work-body is-fit"><div class="work-cols cols-121 dp-overview">
-    <div class="work-col is-scroll">${dpPerfColHtml(ctx)}</div>
+    <div class="work-col is-scroll">${health ? hsDevicePlaceholderHtml() : ""}${dpPerfColHtml(ctx)}</div>
     <div class="work-col">${sugg}${dpInfoCardHtml(ctx)}</div>
     <div class="work-col">${dpAlarmsCardHtml(ctx)}${dpActivityCardHtml(ctx)}${ctx.kind === "agent" ? dpAgentShortcutsHtml(ctx) : ""}</div>
   </div></div>`;
   dpWireAlerts(ctx, body);
   dpWireSuggestions(ctx, body);
+  if (health) hsFillDeviceCard(ctx);
   const activityCard = body.querySelector("#dp-activity-card");
   if (activityCard) renderDeviceActivityCard(activityCard, ctx.customerId, ctx.dev);
   if (d) {

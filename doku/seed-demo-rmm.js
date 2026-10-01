@@ -58,6 +58,7 @@ const SEEDED_TABLES = [
   "rmm_swupdate_state", "rmm_swupdate_approvals", "rmm_swupdate_log",
   "rmm_backup_agents", "rmm_backup_jobs", "rmm_backup_runs",
   "rmm_av_agents", "rmm_av_threats",
+  "rmm_health_daily", "rmm_health_customer_daily",
   "rmm_device_secrets", "rmm_device_software", "rmm_device_software_upgrades", "rmm_software_catalog",
   "rmm_file_transfers", "rmm_incidents", "rmm_incident_events",
   "rmm_jobs", "rmm_job_runs", "rmm_job_run_targets", "rmm_scripts", "rmm_script_versions",
@@ -394,6 +395,87 @@ async function seedAvRows(w, { c, agents, at, alertTime, customerId }) {
         kind: "av", location_id: a.location_id || null, ticket_external_id: `av:agent:${a.id}`,
       });
     }
+  }
+}
+
+// --- Gesundheitsscore (Paket D1, 2026-10-01) ------------------------------------------------------
+//
+// Musterbau: PC-KRUEGER ist das kritische Gerät — ein kritisches Windows-Update steht seit 41 Tagen
+// aus und Defender meldet einen offenen Fund (mit Bedrohungsalarm); sein Wert fällt in den letzten
+// Tagen unter 60. SRV-DC01 ist das gesunde Gerät (gemeldet, nichts offen außer dem allgemeinen
+// .NET-Update). Dazu 30 Tage Verlauf je Agent (Anfang → Ende, leicht schwankend) und je Tag das
+// Kundenmittel daraus — den heutigen Wert rechnet der Tagesjob bzw. die Geräteseite selbst.
+const HEALTH = {
+  "Musterbau GmbH": {
+    critical: {
+      host: "PC-KRUEGER",
+      patch: { kb: "KB5098801", title: "2026-08 Kumulatives Update für Windows 11 Version 24H2 für x64-basierte Systeme (KB5098801)", days: 41 },
+      threat: { name: "Trojan:Win32/Demo.K!ml", path: "C:\\…\\AppData\\Local\\Temp\\setup_tool.exe", hoursAgo: 20 },
+    },
+    good: "SRV-DC01",
+    // Verlauf: [Wert vor 30 Tagen, Wert gestern]; nicht genannte Agenten [96, 95].
+    history: {
+      "PC-KRUEGER": [88, 40], "SRV-DC01": [97, 96], "SRV-FILE01": [80, 62], "NB-HOFFMANN": [78, 52],
+      "PC-BAUER": [92, 66], "NB-POLIER": [90, 64], "PC-BAUHOF-01": [88, 80], "PC-EMPFANG": [94, 82], "PC-VOGEL": [90, 86],
+    },
+  },
+};
+
+// Verlauf eines Agenten: von start nach end über `days` Tage, deterministisch schwankend (± 3).
+function healthCurve(host, [start, end], days = 30) {
+  const out = [];
+  for (let i = days; i >= 1; i -= 1) {
+    const t = (days - i) / (days - 1);
+    const wobble = ((nodeCrypto.createHash("md5").update(`${host}/${i}`).digest()[0] % 7) - 3);
+    const v = Math.round(start + (end - start) * t + (i > 2 ? wobble : 0));
+    out.push({ daysAgo: i, score: Math.max(0, Math.min(100, v)) });
+  }
+  return out;
+}
+
+// Schreibt die Gesundheitsscore-Demo EINES Kunden (Erst-Seed und Nachzug seedHealthForCustomer).
+async function seedHealthRows(w, { c, customerId, agents, at, alertTime, now }) {
+  const sc = HEALTH[c.name];
+  if (!sc) return;
+  const hs = require("./lib/health-score");
+  const av = require("./av");
+  const crit = agents.get(sc.critical.host);
+  if (crit) {
+    const p = sc.critical.patch;
+    await w.ins("rmm_device_patches", {
+      agent_id: crit.id, update_id: demoGuid(`update/${p.kb}`), revision: 200, title: p.title, kb: p.kb, severity: "Critical", categories: ["Security Updates"],
+      update_type: 1, size_mb: 790, reboot_behavior: 1, released_at: at((p.days + 1) * 24 * 60), status: "detected",
+      first_seen_at: at(p.days * 24 * 60), last_seen_at: at(6 * 60), installed_at: null, attempts: 0, last_result: "", last_attempt_at: null,
+    });
+    const t = sc.critical.threat;
+    await w.ins("rmm_av_threats", {
+      agent_id: crit.id, detection_key: demoGuid(`av:${sc.critical.host}:${t.name}`), threat_id: 2147735512, name: t.name, severity: "schwerwiegend",
+      path: t.path, status: "active", detected_at: at(t.hoursAgo * 60), remediated_at: null,
+      first_seen_at: at(t.hoursAgo * 60 - 20), last_seen_at: at(8), alerted: true,
+    });
+    await w.ins("rmm_alerts", {
+      customer_id: customerId, general_device_id: crit.general_device_id, device_name: sc.critical.host, check_id: null,
+      title: av.threatAlertTitle([{ name: t.name }]),
+      detail: av.threatAlertDetail([{ name: t.name, status: "active", path: t.path }], { hostname: sc.critical.host }),
+      severity: "critical", status: "open", opened_at: alertTime(t.hoursAgo * 60 - 20), kind: "av", location_id: crit.location_id || null,
+      ticket_external_id: `av:threats:${crit.id}`,
+    });
+  }
+  // Verlauf: nur Agenten, die einen Wert bekommen (aktiv, nicht auf Freigabe wartend).
+  const today = hs.berlinDay(now);
+  const perDay = new Map();
+  for (const [host, a] of agents) {
+    if (a.status !== "active" || a.approval_pending_at) continue;
+    for (const pt of healthCurve(host, sc.history[host] || [96, 95])) {
+      const day = hs.addDays(today, -pt.daysAgo);
+      await w.ins("rmm_health_daily", { agent_id: a.id, day, score: pt.score, reasons_json: J([]), created_at: at(pt.daysAgo * 24 * 60 - 330) });
+      if (!perDay.has(day)) perDay.set(day, []);
+      perDay.get(day).push(pt.score);
+    }
+  }
+  for (const [day, list] of perDay) {
+    const agg = hs.customerScore(list);
+    await w.ins("rmm_health_customer_daily", { customer_id: customerId, day, score: agg.score, devices: agg.devices });
   }
 }
 
@@ -850,6 +932,7 @@ const COUNT_LABELS = {
   rmm_swupdate_state: "Software-Updates je Gerät", rmm_swupdate_approvals: "Software-Update-Freigaben", rmm_swupdate_log: "Software-Update-Verlauf",
   rmm_backup_agents: "Backup-Abfragestand", rmm_backup_jobs: "Sicherungsjobs", rmm_backup_runs: "Sicherungsläufe",
   rmm_av_agents: "Virenschutz-Stand", rmm_av_threats: "Virenschutz-Erkennungen",
+  rmm_health_daily: "Gesundheitsscore je Gerät (Tage)", rmm_health_customer_daily: "Gesundheitsscore je Kunde (Tage)",
   rmm_device_secrets: "BitLocker/LAPS", rmm_device_software: "Software je Gerät", rmm_device_software_upgrades: "Software-Updates",
   rmm_software_catalog: "Softwarekatalog", rmm_file_transfers: "Dateiübertragungen", rmm_incidents: "Vorfälle",
   rmm_incident_events: "Vorfall-Ereignisse", rmm_jobs: "Jobs", rmm_job_runs: "Job-Läufe", rmm_job_run_targets: "Job-Ziele",
@@ -1414,6 +1497,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   await seedSwUpdateRows(w, { c, customerId, agents, at, alertTime });
   await seedBackupRows(w, { c, customerId, agents, at, alertTime });
   await seedAvRows(w, { c, customerId, agents, at, alertTime });
+  await seedHealthRows(w, { c, customerId, agents, at, alertTime, now });
 
   // --- Netzwerk-Scan, SNMP -----------------------------------------------------------------------
   if (sc.networkScan) {
@@ -1783,6 +1867,29 @@ async function seedReportHistoryForCustomer(db, customerId, { now = Date.now() }
   return { counts };
 }
 
+// Nachzug Gesundheitsscore (Paket D1) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über
+// das, was da ist: gibt es schon Tageswerte oder den Demo-Fund, passiert nichts.
+async function seedHealthForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  const sc = HEALTH[c.name];
+  if (!sc) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const at = (minAgo) => new Date(now - minAgo * MIN);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const ids = [...agents.values()].map((a) => a.id);
+  const have = await db.query(
+    `SELECT 1 FROM rmm_health_daily WHERE agent_id = ANY($1::int[])
+     UNION ALL SELECT 1 FROM rmm_av_threats WHERE agent_id = ANY($1::int[]) AND detection_key = $2 LIMIT 1`,
+    [ids, demoGuid(`av:${sc.critical.host}:${sc.critical.threat.name}`)]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  const r = await db.query(`SELECT min(created_at) AS t FROM rmm_notification_rules WHERE enabled AND (customer_id IS NULL OR customer_id = $1)`, [customerId]);
+  const floor = r.rows[0] && r.rows[0].t ? new Date(r.rows[0].t).getTime() : null;
+  const alertTime = (minAgo) => { const t = now - minAgo * MIN; return new Date(floor !== null && t >= floor ? floor - MIN : t); };
+  await seedHealthRows(w, { c, customerId, agents, at, alertTime, now });
+  return { counts };
+}
+
 // Zahlen für --dry-run: derselbe Code ohne Datenbank.
 async function dryRunCounts(customers) {
   const per = [];
@@ -1799,7 +1906,7 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
-  seedReconcileForCustomer, seedReportHistoryForCustomer,
+  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, healthCurve,
   dryRunCounts, demoGuid, enrollToken,
 };

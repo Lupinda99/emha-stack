@@ -194,6 +194,8 @@ app.use(
     fetchCentralContacts,
     // Kachel „RMM-Abdeckung" (Inventar-Abgleich, Paket P6). Erst beim Request ausgewertet (pool, TDZ).
     rmmCoverage: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
+    // Kachel „Gesundheitsscore" und Feld `health` (Paket D1). Erst beim Request ausgewertet (pool, TDZ).
+    healthScore: (customerId, url) => require("./lib/health-score-store").summaryTile(pool, customerId, { url }),
   })
 );
 
@@ -246,6 +248,8 @@ app.use(
     rmmOrphanCounts: () => rmmReconcile.orphanCountsByCustomer(pool),
     // Zentrales Protokoll (P12): settings holt audit_log ab (Feld-Allowlist lib/audit-source.js).
     auditExport: createAuditExport({ app: "doku", sources: auditSources(() => pool) }),
+    // „Kunde unter 60: n Geräte kritisch" (Gesundheitsscore, Paket D1).
+    healthAttention: (opts) => require("./lib/health-score-store").attentionItems(pool, opts),
   })
 );
 
@@ -1311,6 +1315,10 @@ app.post("/api/customers/:id/uebernehmen", async (req, res) => {
                        WHERE t.customer_id = $2 AND t.general_device_id IS NULL AND t.field_name = s.field_name)`,
       [sourceId, targetId]
     );
+    // 3. rmm_health_customer_daily (customer_id, day): abgeleitete Tageswerte des Gesundheitsscores
+    //    (Migration 065). Der Verlauf der Quelle entfällt — beide Kunden hätten für denselben Tag
+    //    eine Zeile; der nächste Tageslauf rechnet den zusammengeführten Kunden neu.
+    await client.query(`DELETE FROM rmm_health_customer_daily WHERE customer_id = $1`, [sourceId]);
     const tables = await takeoverTables(client);
     for (const table of tables) {
       const r = await client.query(`UPDATE "${table}" SET customer_id = $1 WHERE customer_id = $2`, [targetId, sourceId]);
@@ -4722,6 +4730,8 @@ require("./rmm-overview-routes").register(app, { pool, requirePermission });
 require("./rmm-reconcile-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 // Betriebszustand und Gerätegesundheit für RMM-Dashboard und Kunden-Überblick (Paket C).
 require("./lib/rmm-health-routes").register(app, { pool, requirePermission });
+// Gesundheitsscore je Gerät und Kunde (Paket D1): Geräteseite, Kundenakte, Lagebild.
+require("./lib/health-score-routes").register(app, { pool, requirePermission });
 require("./flag-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemoteForLock });
 const incidentRoutes = require("./incident-routes").register(app, {
   pool, requirePermission, hasPermission, logAudit, currentUser,
@@ -4949,6 +4959,16 @@ setTimeout(() => {
   runCve();
   setInterval(runCve, 2 * 60 * 60 * 1000).unref();
 }, 5 * 60 * 1000).unref();
+// Gesundheitsscore (Paket D1, lib/health-score-store.js): Tageswert je Gerät und Kunde um 05:30 Berlin;
+// fehlt beim Start schon der von gestern, sofort (Nachholen). Der Takt fragt alle 10 Minuten, ob
+// heute noch nichts gespeichert ist — ein Lauf je Tag, Advisory-Lock im Lauf.
+const healthScoreJob = require("./lib/health-score-store").createDailyJob({ pool });
+function runHealthScore() {
+  return healthScoreJob.tick()
+    .then((r) => { if (r && r.ran && r.dropped) console.log(`Gesundheitsscore: ${r.dropped} Gerät(e) unter 60 gefallen`); })
+    .catch((err) => console.error("Gesundheitsscore fehlgeschlagen:", err.message));
+}
+setInterval(runHealthScore, 10 * 60 * 1000).unref();
 // Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
 const jobEngine = require("./job-engine");
 setInterval(async () => {
@@ -8079,6 +8099,8 @@ initDb()
     // der Zeit vor einem Neustart soll nicht bis zu 5 Minuten in MeshCentral gelten.
     runMeshCleanup();
     runJobOwnerGuard();
+    // Gesundheitsscore: beim ersten Start des Tages nachholen (nach den Migrationen, Ereignisse laufen schon).
+    runHealthScore();
     // Feinschliff A (E11): Abschlüsse von Vorfällen an emergency nachtragen (idempotent) — beim
     // Start alles der letzten 400 Tage, danach täglich die der letzten zwei Tage (Abschluss während
     // emergency nicht erreichbar war).

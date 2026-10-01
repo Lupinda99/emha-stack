@@ -9,6 +9,8 @@
 //   patch.failed                                          Installationsergebnis (patch-engine.js)
 //   device.offline / device.online                        Zustandswechsel, nicht je Herzschlag
 //                                                         (rmm-monitor.js → trackPresence())
+//   device.health_dropped                                 Gesundheitsscore fällt unter 60, einmal je
+//                                                         Unterschreitung (lib/health-score-store.js)
 //
 // Grundsätze: Ereignisse sind Anzeige, kein Audit. Nichts hier darf eine Fachänderung kippen —
 // jede Funktion fängt ihre Fehler, und geschrieben wird über den Pool, nie über den Transaktions-
@@ -240,6 +242,30 @@ async function patchFailed(db, agent, items) {
   }
 }
 
+// --- Gesundheitsscore (Paket D1) ------------------------------------------------------------------
+// row = Gerätezeile aus lib/health-score-store.js ({ agentId, customerId, deviceId, name, score,
+// reasons, previous }). Der Tagesjob ruft das mit { client } in SEINER Transaktion: Tageswert und
+// Ereignis entstehen zusammen oder gar nicht — ein zweiter Lauf am selben Tag meldet nicht erneut.
+async function healthDropped(db, row, outbox = {}) {
+  try {
+    if (!state.emitter || !row) return null;
+    const subject = row.deviceId
+      ? deviceSubject(row.customerId, row.deviceId, row.name)
+      : { type: "agent", id: String(row.agentId), label: String(row.name || `Agent ${row.agentId}`).slice(0, 300) };
+    const main = Array.isArray(row.reasons) && row.reasons.length ? row.reasons[0] : null;
+    const data = {
+      device: String(row.name || "").slice(0, 200) || `Gerät ${row.deviceId || row.agentId}`,
+      score: Number(row.score),
+      ...(Number.isFinite(Number(row.previous)) && row.previous !== null ? { previous: Number(row.previous) } : {}),
+      ...(main ? { reason: `−${main.points} ${String(main.text || "")}`.slice(0, 200) } : {}),
+    };
+    return emit(db || state.pool, { type: "device.health_dropped", customerId: row.customerId, subject, data }, outbox);
+  } catch (err) {
+    console.warn("doku: device.health_dropped nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
 // --- Online/Offline aus dem Herzschlag ------------------------------------------------------------
 function isOnline(agent, now) {
   const t = Math.max(new Date(agent.last_heartbeat_at || 0).getTime(), new Date(agent.last_seen_at || 0).getTime());
@@ -325,6 +351,6 @@ function outboxHandlers() {
 }
 
 module.exports = {
-  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, trackPresence, diffPresence, isOnline,
+  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, trackPresence, diffPresence, isOnline,
   outboxHandlers, centralIdOf, ONLINE_MS,
 };

@@ -8,6 +8,26 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Gesundheitsscore je Gerät und Kunde, Paket D1, 2026-10-01)
+- **Gesundheitsscore 0–100 je Gerät** wie NinjaOne „Device Health“: Start 100, Abzüge mit Grund für
+  Erreichbarkeit (offline > 24 h −30, Woche > 20 % offline −10), Windows-Updates (kritisch/wichtig > 30 Tage
+  −20, > 7 Tage −10, fehlgeschlagen −10; abgelehnte zählen nicht), Virenschutz (kein Schutz/Echtzeitschutz aus
+  −20, offener Fund −25, Signaturen > 7 Tage −10), Datensicherung (fehlgeschlagen −20, > 3 Tage ohne Erfolg
+  −15), Systemlaufwerk (< 10 % −15, < 20 % −5), Alarme (hoch −15, mittel −5, höchstens −25), Neustart > 14 Tage
+  −5; Garantie abgelaufen nur als Hinweis. Stufen **✓ gut** (≥ 85), **! beobachten** (≥ 60), **✕ kritisch**.
+  Kundenwert = Mittel der aktiven, nicht ausgenommenen Geräte (`doku/lib/health-score.js`).
+- **Sichtbar** auf der Geräteseite (Karte „Gesundheit“ mit Abzügen und Verlauf 30 Tage, Titel je Tag,
+  Schwellen 85/60), in Kunde › Überblick (Kundenwert, Trend ▲ besser/▼ schlechter, Zähler je Stufe,
+  schlechteste Geräte), im RMM-Dashboard (Verteilung über alle Kunden, schlechteste 10 Geräte mit Hauptgrund)
+  und als Zeile „Gesundheitsscore“ in der Doku-Kachel der Kundenakte im Kundenstamm (Summary-Fan-out, Feld
+  `health`; nur mit `rmm.view`). Routen `GET /api/rmm/health-score/agents/:id|customers/:id|overview` (`rmm.view`).
+- **doku Migration 065**: `rmm_health_daily` (Agent × Tag, Gründe als JSON) und `rmm_health_customer_daily`;
+  Tageslauf 05:30 Berlin, beim Start nachgeholt, idempotent; Aufbewahrung 400 Tage.
+- **Ereignis `device.health_dropped`** (Katalog, Kopien neu gezogen): einmal je Unterschreitung von 60, nie für
+  Demo-Kunden; Attention „Kunde unter 60: n Geräte kritisch“ (Warnung, Schlüssel mit Tag).
+- Demo: Musterbau mit PC-KRUEGER kritisch (Update seit 41 Tagen, offener Fund) und SRV-DC01 gut, 30 Tage Verlauf.
+  Handbuch: Überwachen und alarmieren › „Gesundheitsscore“.
+
 ### Sicherheit (Welle C an Dienst-Auth und Ereigniskatalog angeschlossen, 2026-10-02)
 - Alle neuen internen Routen der Welle C prüfen das Dienst-Token mit Absender-Allowlist:
   `GET /api/internal/audit-export` nur settings (9 Apps), `GET /api/internal/export` nur customers

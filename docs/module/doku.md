@@ -2164,3 +2164,32 @@ zu bemerken.
   bleibt. Die globale Schreibsperre für Lesende (`server.js`) nimmt diese Pfade aus (`isUserNavPath`) — ein
   Stern ist keine Doku-Änderung. Tests: `work-shell-map.test.js`, `user-nav-routes.test.js`,
   `user-nav-db.test.js` (`TEST_DB=1`).
+
+## Gesundheitsscore je Gerät und Kunde (Paket D1, 2026-10-01)
+
+- **Berechnung** `lib/health-score.js` (rein): Start 100, Abzüge als Konstanten (`WEIGHTS`, Grenzen `LIMITS`), Untergrenze 0,
+  Gründe `[{ key, points, text }]` absteigend, Garantie nur als Hinweis (`hints`). Stufen `LEVELS`: gut ≥ 85 (✓), beobachten ≥ 60
+  (!), kritisch (✕). `customerScore` (Mittel), `trendOf` (▲ besser / ▼ schlechter / – unverändert), `droppedBelow` (≥ 60 → < 60).
+- **Eingaben** `lib/health-score-store.js`: aktive Agenten (nicht Quarantäne/Freigabe) lebender Kunden; Offline-Anteil aus
+  `rmm_device_metrics_hourly` (letzte 168 Stunden, ohne Stundenwerte keine Aussage), Patches `severity IN (Critical, Important)` im
+  Zustand ausstehend nach `first_seen_at`, abgelehnte (Kunde vor global) zählen nicht; Virenschutz über `av.evaluate` mit der
+  wirksamen Richtlinie (`bulkPolicyResolver`), Funde `av.threatSummary().open`; überwachte Sicherungsaufträge (`monitored`, nicht
+  `missing`, Backup-Überwachung nicht aus); Systemlaufwerk (C:, sonst /) aus dem letzten Messwert; offene Alarme je Gerät;
+  Neustart seit dem ersten Messwert der laufenden `pending_reboot`-Strecke; `warranty_until`. Ausgenommene Geräte (`rmm_exempt`)
+  haben einen Wert, zählen aber weder im Kundenmittel noch im Lagebild; ein Gerät mit zwei Agenten zählt einmal (schlechterer Wert).
+- **Speicher** (Migration 065): `rmm_health_daily (agent_id, day)` mit `reasons_json`, `rmm_health_customer_daily (customer_id, day)`
+  mit `devices`. Tageslauf `runDaily` (05:30 Berlin; fehlt gestern, sofort; `createDailyJob().tick()` alle 10 min und beim Start),
+  eine Transaktion mit Advisory-Lock, Upsert je Tag (idempotent), heute nicht mehr Zählendes wird gelöscht. Aufbewahrung 400 Tage
+  (`retention.js`). Kundenübernahme verwirft die Tageswerte der Quelle (PK-Konflikt, server.js).
+- **Ereignis** `device.health_dropped` (`lib/doku-events.js healthDropped`, `data: { device, score, previous?, reason? }`): einmal je
+  Unterschreitung (Vergleich mit dem heutigen Stand, sonst dem letzten früheren Tag), in der Transaktion des Tageslaufs, nie für
+  Demo-Kunden, nie ohne Vortag.
+- **Lesen**: `GET /api/rmm/health-score/agents/:id` (live, `stored`, Verlauf 30 Tage), `/customers/:id` (Kundenwert, Trend gegen vor
+  7 Tagen, Zähler, schlechteste Geräte; ohne Tageswert live), `/overview` (Verteilung, schlechteste 10; vor dem ersten Lauf live,
+  5 min gemerkt) — alles `rmm.view`. Summary-Fan-out: Kachel „Gesundheitsscore“ (`value` „58 · kritisch“, Schwere aus der Stufe,
+  `meta` mit Trend und kritischen Geräten) und Feld `health`; Attention `doku:health-low:<kunde>:<tag>` „Kunde unter 60: n Geräte
+  kritisch“ (warning). Oberfläche `public/health-score-ui.js`.
+- Demo: `seed-demo-rmm.js` `HEALTH` (Musterbau: PC-KRUEGER kritisch mit Update seit 41 Tagen und offenem Fund samt
+  Bedrohungsalarm, SRV-DC01 gut, 30 Tage Verlauf je Agent und Kunde), Nachzug `seed-demo.js runHealth` (Marke `rmm_demo_health`).
+- Tests: `lib/health-score.test.js`, `lib/health-score-store.test.js`, `lib/health-score-routes.test.js` (express),
+  `lib/health-score-db.test.js` (`TEST_DB=1`), `health-score-ui.test.js`, `central-customers.test.js`, `console-api.test.js`.
