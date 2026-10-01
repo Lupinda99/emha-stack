@@ -92,7 +92,7 @@ function sanitizeBrief(raw, key) {
 }
 
 // --- Zwischenspeicher -------------------------------------------------------------------------------
-const cache = new Map(); // `${user}\n${key}` → { until, result }
+const cache = new Map(); // `${user}\n${customer}\n${key}` → { until, result }
 function cacheGet(id, now) {
   const hit = cache.get(id);
   if (!hit) return null;
@@ -112,7 +112,9 @@ const latin1 = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
 async function fetchBrief({ key, customerCentralId, user, groups } = {}, { baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = {}) {
   const name = str(user, 150);
   if (!KEY_RE.test(String(key || "")) || !CENTRAL_RE.test(String(customerCentralId || "")) || !name) return { available: false, reason: "ungueltig" };
-  const id = `${name}\n${key}`;
+  // Mit Kunde im Schlüssel: dasselbe Gerät an einem Ticket eines anderen Kunden fragt doku neu
+  // (dort gilt die Kundenbindung), statt eine gemerkte Antwort zu bekommen.
+  const id = `${name}\n${customerCentralId}\n${key}`;
   const t = now();
   const hit = cacheGet(id, t);
   if (hit) return hit;
