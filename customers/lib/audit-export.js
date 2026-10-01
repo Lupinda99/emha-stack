@@ -17,6 +17,7 @@
 "use strict";
 
 const net = require("net");
+const serviceAuth = require("./service-auth");
 
 const MAX_LIMIT = 500;
 const DETAIL_MAX_BYTES = 1024;
@@ -225,11 +226,12 @@ function parseQuery(query, { tables }) {
 }
 
 // --- Aufrufer -----------------------------------------------------------------------------------
+// Per Dienst-Token bestätigt (req.serviceCaller), im Kundenstamm die geprüfte Absenderkennung, sonst
+// (Übergang) der alte, unbestätigte Name aus der Bibliothek (lib/service-auth.js callerApp).
 function callerOf(req) {
   if (req.serviceCaller) return String(req.serviceCaller).toLowerCase();
   if (req.stackCaller && req.stackCaller.app) return String(req.stackCaller.app).toLowerCase();
-  const h = typeof req.get === "function" ? req.get("X-Stack-Caller") || req.get("X-Origin-App") : "";
-  return String(h || "").trim().toLowerCase();
+  return String(serviceAuth.callerApp(req) || "").toLowerCase();
 }
 function callerAllowed(req) {
   return callerOf(req) === ALLOWED_CALLER;

@@ -26,6 +26,7 @@
 // Deep-Links tragen keinen Hostnamen: { app, path, params } — die Oberfläche baut daraus mit
 // window.stack.url(app) die Adresse (Bauregel: kein Hostname im Code).
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 const STEPS = [
   { key: "stammdaten", label: "Stammdaten vollständig", required: true, mode: "check", skippable: false, hint: "Name, Straße, PLZ, Ort und E-Mail oder Telefon im Stammsatz." },
@@ -115,11 +116,13 @@ async function callApp(slug, pathname, { method = "GET", body, fetchImpl, secret
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(`http://${slug}:3000${pathname}`, {
+    // Dienst-Token (aud = App, iss customers), im Übergang zusätzlich das Fan-out-Geheimnis.
+    const res = await serviceFetch(slug, `http://${slug}:3000${pathname}`, {
+      fetch: fetchImpl,
+      iss: "customers",
+      legacySecret: secret || "",
       method,
       headers: {
-        "X-Internal-Auth": secret || "",
-        "X-Origin-App": "customers",
         accept: "application/json",
         ...(body ? { "content-type": "application/json" } : {}),
       },

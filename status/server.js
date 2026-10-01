@@ -168,7 +168,7 @@ function createApp() {
   };
   // Nur für Tests: DNS-Basis ohne Netz (app.locals.snapshotDns = async () => ({ A: ["203.0.113.5"] })).
   app.locals.snapshotDns = undefined;
-  app.post("/api/internal/monitors/from-lookup", consoleFrom("lookup"), express.json({ limit: "8kb" }), async (req, res) => {
+  app.post("/api/internal/monitors/from-lookup", consoleFrom("lookup", "customers"), express.json({ limit: "8kb" }), async (req, res) => {
     const body = req.body || {};
     const spec = Object.prototype.hasOwnProperty.call(FROM_LOOKUP_KINDS, body.type) ? FROM_LOOKUP_KINDS[body.type] : null;
     if (!spec) return res.status(400).json({ error: "Unbekannter Typ" });

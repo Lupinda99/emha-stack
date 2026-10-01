@@ -22,6 +22,7 @@
 // Jede App filtert serverseitig auf genau diesen einen Kunden. Freitexte aus Tickets und Wissen
 // laufen durch scrubText(): Zugangsdaten-Klartexte werden zu „[entfernt]" (Muster wie P8).
 "use strict";
+const serviceAuth = require("./service-auth");
 
 const FORMAT = "stack.customer-export/1";
 const MAX_FILES = 5000;
@@ -41,14 +42,10 @@ function parseCentralId(raw) {
 }
 
 // Nur der Kundenstamm darf exportieren. Per Dienst-Token bestätigt (Paket service-auth:
-// req.serviceCaller) zählt das zuerst; im Übergang der von customers-caller umgestempelte Name
-// (X-Stack-Caller) vor dem selbst erklärten (X-Origin-App). Die Prüfung selbst macht die App vorher.
+// req.serviceCaller), im Übergang der alte, unbestätigte Name (callerApp der Bibliothek). Die
+// Prüfung selbst macht die App vorher.
 function isCustomersCaller(req) {
-  if (req && req.serviceCaller) return String(req.serviceCaller).toLowerCase() === "customers";
-  const get = (name) => String((req && typeof req.get === "function" && req.get(name)) || "").trim().toLowerCase();
-  const stamped = get("X-Stack-Caller");
-  if (stamped) return stamped === "customers";
-  return get("X-Origin-App") === "customers";
+  return serviceAuth.callerApp(req || {}) === "customers";
 }
 
 // --- Rate-Limit: 3 je Kunde und Stunde, 20 je Stunde insgesamt (gegen Abziehen aller Kunden) --------
