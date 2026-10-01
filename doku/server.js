@@ -1,6 +1,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "doku" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const nodeCrypto = require("crypto");
 const path = require("path");
@@ -155,8 +157,10 @@ const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
 async function fetchCentralContacts(centralId) {
   if (!CUSTOMERS_INTERNAL_SECRET || !centralId) return [];
   try {
-    const res = await fetch(`${CUSTOMERS_URL.replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(centralId)}/contacts`, {
-      headers: { "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET, "X-Origin-App": "doku", accept: "application/json" },
+    const res = await serviceAuth.serviceFetch("customers", `${CUSTOMERS_URL.replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(centralId)}/contacts`, {
+      iss: "doku",
+      legacySecret: CUSTOMERS_INTERNAL_SECRET,
+      headers: { accept: "application/json" },
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return [];
@@ -218,10 +222,11 @@ app.use(
 );
 
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+// App-Sperre (Caddy → doku): dauerhaft das Geheimnis INTERNAL_SECRET (= DOKU_INTERNAL_SECRET),
+// kein Dienst-Token — Ausnahme nur GET /metrics für status (lib/metrics-access.js).
+const { metricsByService } = require("./lib/metrics-access");
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !nodeCrypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET) && !metricsByService(req, { customersSecret: CUSTOMERS_INTERNAL_SECRET })) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();
@@ -6505,6 +6510,8 @@ async function globalSearch(q, { includeAgents = false } = {}) {
 // Dieselbe Rechteberechnung wie getPermissions() (Gruppen + Rolle aus den Einstellungen,
 // fail-closed) — nur für die reinen Agent-Treffer, die sonst an rmm.view hängen.
 async function consoleMayViewAgents(req) {
+  // Nutzer/Gruppen nur vom Kundenstamm (Dienst-Token iss customers; im Übergang wie bisher).
+  if (!serviceAuth.trustCallerContext(req, ["customers"])) return false;
   const username = headerUtf8(req, "X-Console-Actor");
   if (!username) return false;
   const rawGroups = req.header("X-Console-Groups") || "";
@@ -6765,12 +6772,12 @@ async function searchKnow(question, askedBy) {
   const timer = setTimeout(() => controller.abort(), KNOW_TIMEOUT_MS);
   let res;
   try {
-    res = await fetch(`${process.env.KNOW_URL || "http://know:3000"}/api/internal/assistant`, {
+    res = await serviceAuth.serviceFetch("know", `${process.env.KNOW_URL || "http://know:3000"}/api/internal/assistant`, {
+      iss: "doku",
+      legacySecret: CUSTOMERS_INTERNAL_SECRET,
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET,
-        "X-Origin-App": "doku",
         // Wie die Authentik-Header: UTF-8-Bytes als latin1, know liest sie mit headerUtf8().
         "X-Asked-By": Buffer.from(String(askedBy || "unbekannt").slice(0, 200), "utf8").toString("latin1"),
       },

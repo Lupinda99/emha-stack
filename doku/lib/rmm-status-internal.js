@@ -18,7 +18,7 @@
 //   failedChecks [{ checkId, name, type, severity }], openAlerts [{ id, severity, title, kind }].
 "use strict";
 
-const crypto = require("crypto");
+const serviceAuth = require("./service-auth");
 const policyStore = require("../policy-store");
 const { alive } = require("./alive-customer");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
@@ -118,12 +118,9 @@ async function loadDevices(pool, now = Date.now()) {
   return devices.rows.map((r) => shapeDevice(r, { failed: failedBy.get(r.id) || [], alerts: alertsBy.get(r.id) || [] }, now));
 }
 
+// Dienst-Token von tickets (Paket service-auth), im Übergang TICKETS_ALERTS_SECRET.
 function secretOk(req) {
-  const secret = process.env.TICKETS_ALERTS_SECRET || "";
-  if (!secret) return false;
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(secret);
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
+  return serviceAuth.authenticateService(req, { app: "doku", allow: ["tickets"], legacy: process.env.TICKETS_ALERTS_SECRET || "" }).ok;
 }
 
 function rmmStatusRouter({ express, getPool }) {

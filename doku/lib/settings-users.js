@@ -3,6 +3,7 @@
 // Grundsatz: nie werfen. null = unbekannt (settings nicht erreichbar oder nicht eingerichtet) —
 // dann löscht der Aufräumlauf NICHTS wegen Authentik, lieber zu spät als ein aktives Konto zu früh.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 async function fetchUsers({ fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}) {
   const secret = process.env.SETTINGS_INTERNAL_SECRET || "";
@@ -11,8 +12,11 @@ async function fetchUsers({ fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(`${base}/api/internal/users`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" },
+    const res = await serviceFetch("settings", `${base}/api/internal/users`, {
+      fetch: fetchImpl,
+      iss: "doku",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: ctrl.signal,
     });
     if (!res.ok) return null;

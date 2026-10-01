@@ -14,7 +14,7 @@
 // längst geladen, wenn es diese Funktion per `app.use(pfad, fn)` einhängt.
 "use strict";
 
-const nodeCrypto = require("crypto");
+const serviceAuth = require("./lib/service-auth");
 const { CustomersUnavailableError } = require("./lib/customers-sync");
 // Tiefen-Audit A1, Befund 18: die Garantie-Wache castete „2026-02-30" und lieferte einen 500er.
 const { safeDateSql } = require("./lib/field-validate");
@@ -24,14 +24,19 @@ const demoCustomers = require("./lib/demo-customers");
 // node:20-alpine ladbar bleiben (siehe Dateikopf).
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
 
-// Timing-sicherer Vergleich, wie an jeder anderen Stelle im Stack mit einem gemeinsamen Geheimnis
-// (server.js' eigene Internal-Auth-Sperre, tickets/server.js' Cockpit-Endpunkt).
-function secretMatches(req, secret) {
-  if (!secret) return false;
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(secret);
-  return got.length === want.length && nodeCrypto.timingSafeEqual(got, want);
+// Dienst-Token (Paket service-auth, lib/service-auth.js) mit erlaubten Absendern `allow`; im
+// Übergang das gemeinsame Geheimnis (zeitkonstant, unter SERVICE_AUTH_STRICT=1 nicht mehr).
+function secretMatches(req, secret, allow) {
+  return serviceAuth.authenticateService(req, { app: "doku", allow, legacy: secret }).ok;
 }
+// Wer welchen internen Kundenpfad aufruft (Kanten-Tabelle, Inventar 2026-10-01).
+const CUSTOMER_PATH_CALLERS = {
+  summary: ["customers"],
+  devices: ["customers", "tickets", "labels", "runbooks"],
+  users: ["tickets"],
+  "emergency-facts": ["emergency"],
+  "billing-counts": ["tickets"],
+};
 
 // central_id -> lokale customers.id, nur unter lebenden (nicht in dokus eigenem Papierkorb
 // liegenden) Kunden. Eine unbekannte central_id liefert null — beide Aufrufer (Router unten,
@@ -1176,7 +1181,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
     if (req.method !== "GET") return next();
     const path = req.path;
     if (path !== "/attention" && path !== "/search" && path !== "/reconcile") return next();
-    if (!secretMatches(req, secret)) return res.status(404).end();
+    if (!secretMatches(req, secret, ["customers"])) return res.status(404).end();
     const pool = getPool();
 
     if (path === "/reconcile") {
@@ -1221,7 +1226,7 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
   return function internalCustomersMiddleware(req, res, next) {
     const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts|billing-counts)$/.exec(req.path);
     if (!m) return next();
-    if (!secretMatches(req, secret)) return res.status(404).end();
+    if (!secretMatches(req, secret, CUSTOMER_PATH_CALLERS[m[2]])) return res.status(404).end();
     // Kaputte %-Folge (URIError) ist eine unbekannte ID, kein 500 (Audit 2026-09-23).
     let centralId;
     try {
@@ -1271,8 +1276,9 @@ async function reactivateCentral({ baseUrl, secret, centralId, actor, app = "dok
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const headers = { "X-Internal-Auth": secret || "", "X-Origin-App": app, "content-type": "application/json", accept: "application/json" };
-  if (actor) headers["X-Actor"] = String(actor).slice(0, 150);
+  const extra = { "content-type": "application/json", accept: "application/json" };
+  if (actor) extra["X-Actor"] = String(actor).slice(0, 150);
+  const headers = serviceAuth.serviceHeaders("customers", { legacySecret: secret, iss: app, headers: extra });
   let res;
   try {
     // Echter Undelete im Kundenstamm (seit 2026-09-21 abends: POST …/restore); ein PUT status=aktiv

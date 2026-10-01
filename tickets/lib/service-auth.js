@@ -194,7 +194,10 @@ function verifyServiceToken(token, { aud, now = Date.now(), env = process.env } 
 
 // ---- Anfragen lesen ---------------------------------------------------------------------------
 function headerOf(req, name) {
-  let v = typeof req.get === "function" ? req.get(name) : req.headers && req.headers[name.toLowerCase()];
+  let v;
+  if (typeof req.get === "function") v = req.get(name);
+  else if (typeof req.header === "function") v = req.header(name);
+  else v = req.headers && req.headers[name.toLowerCase()];
   if (Array.isArray(v)) v = v[0];
   return v == null ? "" : String(v);
 }
