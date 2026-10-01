@@ -8,6 +8,27 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Fristen-Zentrale, Vertragsablauf, Garantie, Nachtlauf „Verbundenheit“ P17)
+- **Fristen-Zentrale in der Kundenakte** (customers): neue Karte „Fristen“ führt alle Fristen eines Kunden aus doku
+  (Lizenzen, Zugangsdaten-Erneuerung, Asset-Ablauffelder, Microsoft 365, Garantie), status (Domain, Zertifikat),
+  tickets (Verträge) und emergency (Notfallkarte, Gültig bis, Übung) zusammen: sortiert nach Fälligkeit, Spalten Art,
+  Titel, Fällig, Resttage („in 12 Tagen“, „überfällig seit 3 Tagen“, Zeichen ✕/! zusätzlich zur Farbe), Link je Zeile,
+  Filter Art und Zeitraum (30/90/365). Rechtefilter je Modul wie im Cockpit, Ausfall eines Werkzeugs als Wort statt
+  stiller Leere. Kachel „Fristen ≤ 30 Tage“ im Überblick der Kundenakte und auf dem Dashboard (über alle Kunden,
+  `GET /api/console/deadlines?count=1`, nur Zahlen). Neue Fähigkeit `deadlines` in der Modultabelle.
+- **Interne Fristen-Route** `GET /api/internal/deadlines?customer=<zentrale Kennung>&days=90` in doku, status, tickets
+  und emergency, immer in der Normalform `{kind, title, due, daysLeft, url, severity}` (+ `customer`); ohne `customer`
+  über alle Kunden. Zugangsdaten nur mit dem Dienst, nie mit Benutzername/Inhalt, für `doku-no-secrets` ausgeblendet.
+- **Vertragsablauf in Stufen** (tickets, Migration 52): Verträge mit Ablaufdatum melden sich 60/30/7 Tage vorher —
+  Ereignis `tickets.contract_renewal_due` (Mail + Glocke, Empfänger: Recht „Abrechnung ansehen“ und Administratoren),
+  Protokoll `contract_reminder_log` je Vertrag, Stufe und Ablaufdatum (kein Doppelversand, nach Verlängerung von vorn),
+  Eintrag in der Attention Queue (Schwere nach Stufe, dedupeKey mit Stufe und Datum), Stufe als Wort in der
+  Vertragsliste. Demo: der Vertrag der Musterbau GmbH läuft in 20 Tagen ab.
+- **Garantie als Fristart** (doku, Migration 064): `general_devices.warranty_until` läuft wie Lizenzen durch Ablauf-Ansicht,
+  Fristen-Erinnerungen (Vorgabe 90/30 Tage, eigene Zeile in `doku_reminder_settings`), Wochen-Digest und Attention
+  (ab 30 Tagen vor Ablauf; bis 30 Tage nach Ablauf noch in der Liste). Demo: ein Musterbau-Notebook mit Garantie in 15 Tagen.
+- **Katalog**: `tickets.contract_renewal_due` in settings (eigener Block am Ende der Liste).
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten

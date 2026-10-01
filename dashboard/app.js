@@ -3,7 +3,8 @@
 // meinen Gruppen) und „Offene Probleme" je Bereich (Kritisch/Warnung/Info) —, dann direkt der
 // App-Katalog. Datenquellen sind NUR die Console-Routen (same-origin, CSP connect-src 'self'):
 // /api/console/attention (ein Fan-out liefert „alles" und „meine Arbeit"), /api/console/my-tickets
-// (die zwei Ticketzahlen) und /api/console/nav (Rechte, Favoriten). Jeder Block lädt und scheitert
+// (die zwei Ticketzahlen), /api/console/deadlines (Kachel „Fristen ≤ 30 Tage", nur Zahlen) und
+// /api/console/nav (Rechte, Favoriten). Jeder Block lädt und scheitert
 // für sich — fällt die Attention Queue aus, bleibt der Katalog bedienbar.
 (function () {
   "use strict";
@@ -34,7 +35,10 @@
   if (!activeCustomer && initialCustomerId) activeCustomer = { id: initialCustomerId };
   const queue = { items: [], mine: [], degraded: [], available: false, mineAvailable: false, mineOn: false, page: 0, severity: "all", preset: "all", area: "all", loaded: false };
   const myTickets = { loaded: false, available: false, assigned: 0, groups: 0, hasGroups: false };
-  let requestNumber = 0, currentRequest = null, dialogOpener = null, ticketsRequest = 0;
+  let requestNumber = 0, currentRequest = null, dialogOpener = null, ticketsRequest = 0, deadlinesRequest = 0;
+  // Fristen ≤ 30 Tage (Paket P17 fristen): Zahl über alle Kunden (oder den gewählten) aus doku, status,
+  // tickets und emergency. Eigene Abfrage, weil die Zahl ein Kalender ist, keine Meldung der Queue.
+  const deadlines = { loaded: false, available: false, due30: 0, overdue: 0, degraded: [] };
 
   const nameOf = (card) => card.querySelector(".name").textContent.trim();
   const allowed = (card) => card.dataset.allowed !== "false";
@@ -232,8 +236,29 @@
         : "offen" + (activeCustomer ? " · " + (activeCustomer.name || "gewählter Kunde") : "");
     });
   }
+  function renderDeadlines() {
+    const tile = $("kpi-fristen");
+    if (!tile) return;
+    const value = tile.querySelector(".kpi-value"), meta = tile.querySelector(".kpi-meta");
+    tile.classList.remove("is-danger", "is-warn", "is-ok", "is-muted");
+    // Ziel der Kachel: mit gewähltem Kunden dessen Akte (Karte „Fristen"), sonst die Fristen-Ansicht in doku
+    // (nur mit Zugriff darauf; ohne bleibt die Kachel eine reine Zahl).
+    const to = activeCustomer?.id ? appUrl("customers") + "/#/kunden/" + encodeURIComponent(activeCustomer.id)
+      : moduleAllowed("doku") ? appUrl("doku") + "/#/datenpflege/fristen?tage=30" : "";
+    if (to) tile.href = to; else tile.removeAttribute("href");
+    if (!deadlines.loaded) { value.textContent = "…"; meta.textContent = "Wird geladen …"; return; }
+    if (!deadlines.available) { value.textContent = "–"; meta.textContent = "Nicht verfügbar"; tile.classList.add("is-muted"); return; }
+    const partial = deadlines.degraded.length > 0;
+    const names = deadlines.degraded.map((d) => d.label || d.module).join(", ");
+    value.textContent = deadlines.due30;
+    let text = !deadlines.due30 ? "Nichts in Sicht" : deadlines.overdue ? deadlines.overdue + " überfällig" : "in den nächsten 30 Tagen";
+    if (partial) text += " · nicht vollständig (" + names + " nicht erreichbar)";
+    meta.textContent = text;
+    tile.classList.add(deadlines.overdue ? "is-danger" : deadlines.due30 ? "is-warn" : partial ? "is-muted" : "is-ok");
+  }
   function renderPanels() {
     renderMyTickets();
+    renderDeadlines();
     const areasList = $("areas-list");
     areasList.replaceChildren();
     if (!queue.loaded) skeletons(areasList, 2);
@@ -408,8 +433,25 @@
     renderMyTickets();
   }
 
+  async function loadDeadlines() {
+    const id = ++deadlinesRequest;
+    const params = new URLSearchParams({ days: "30", count: "1" });
+    if (activeCustomer?.id) params.set("customer", activeCustomer.id);
+    try {
+      const data = await json("/api/console/deadlines?" + params);
+      if (id !== deadlinesRequest) return;
+      const ok = Number.isInteger(data.due30) && Array.isArray(data.degraded);
+      Object.assign(deadlines, { loaded: true, available: ok, due30: ok ? data.due30 : 0, overdue: Number.isInteger(data.overdue) ? data.overdue : 0, degraded: ok ? data.degraded : [] });
+    } catch {
+      if (id !== deadlinesRequest) return;
+      Object.assign(deadlines, { loaded: true, available: false });
+    }
+    renderDeadlines();
+  }
+
   async function loadAttention() {
     loadMyTickets();
+    loadDeadlines();
     const id = ++requestNumber;
     currentRequest?.abort();
     const controller = new AbortController();

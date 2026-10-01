@@ -40,6 +40,14 @@ Der Kontingentbalken zeigt Prozent und Wort: „verfügbar“, „fast aufgebrau
 **abgelaufener** Vertrag wird neuen Tickets nicht mehr automatisch zugeordnet; ausdrücklich
 wählen geht weiter.
 
+**Vertragsablauf in Stufen**: Hat ein Vertrag ein Ablaufdatum, meldet er sich **60, 30 und 7 Tage vorher**.
+In der Vertragsliste steht die Stufe als Wort unter dem Datum („läuft in 20 Tagen ab · Stufe 30 Tage“). Je Stufe
+geht einmal eine Sammelmail mit Glocke an alle mit dem Recht „Abrechnung ansehen“ und an die Administratoren
+(Ereignis „Vertrag läuft bald ab“, in „Mein Konto“ je Kanal abwählbar); zusätzlich steht der Vertrag in „Heute“ und
+in der Aufmerksamkeitsliste des Dashboards. Wird das Ablaufdatum verlängert, laufen die Stufen von vorn. Verträge,
+die schon länger als 14 Tage abgelaufen sind, melden nichts mehr — sie stehen weiter als „überfällig“ in den
+Fristen der Kundenakte; ein nicht mehr benötigter Vertrag lässt sich deaktivieren.
+
 ## Kunde oder Vertrag am Ticket ändern
 
 Wechselt am Ticket der Kunde oder der Vertrag, gilt das für **neue** Zeiten und neues Material.

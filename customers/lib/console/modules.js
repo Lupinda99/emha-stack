@@ -26,21 +26,24 @@
 
 // policy: "open"   = Authentik-Ausdruck `return True` (jeder angemeldete Nutzer)
 //         "group"  = Superuser-Bypass + Gruppenmitgliedschaft
-// capabilities: interne Endpunkte, die die Console anfragen darf. Fehlt ein Endpunkt noch,
+// capabilities: interne Endpunkte, die die Console anfragen darf. `deadlines` (Paket P17 fristen):
+//   GET /api/internal/deadlines?customer=&days= — Fristen in der Normalform für die Fristen-Zentrale
+//   der Kundenakte (lib/console/deadlines.js); doku, tickets, status und emergency liefern sie.
+// Fehlt ein Endpunkt noch,
 //   antwortet das Modul mit 404 und landet im Negativ-Cache (5 min) — das ist der geplante Weg,
 //   damit Phase B Modul für Modul nachziehen kann, ohne diese Tabelle erneut anzufassen.
 const MODULES = [
   { slug: "customers", label: "Kunden", group: "kunden", authGroup: "tool-customers", policy: "open", customerAware: true, capabilities: [] },
-  { slug: "doku", label: "Dokumentation", group: "kunden", authGroup: "tool-doku", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "doku", label: "Dokumentation", group: "kunden", authGroup: "tool-doku", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "deadlines"] },
 
-  { slug: "tickets", label: "Service Desk", group: "service", authGroup: "tool-tickets", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "tickets", label: "Service Desk", group: "service", authGroup: "tool-tickets", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "deadlines"] },
   { slug: "runbooks", label: "Runbooks", group: "service", authGroup: "tool-runbooks", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
   // know: die bestehende /api/internal/search ist bewusst OHNE Sichtbarkeitsfilter (nur für
   // tickets als Backend) — die Console benutzt die gefilterte Schwesterroute (Sicherheitsbericht 3.2).
   { slug: "know", label: "Wissen", group: "service", authGroup: "tool-know", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"], searchPath: "/api/internal/console-search" },
-  { slug: "emergency", label: "Notfallhandbuch", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "emergency", label: "Notfallhandbuch", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "deadlines"] },
 
-  { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "deadlines"] },
 
   // lookup (Tiefe-Paket lookup-go-tiefe, L-3): der Shell-Kunde (?customer=) ist dort der Prüfkontext
   // (Prüfungen landen am Kunden im Verlauf), dazu die Kachel in der Kundenakte (summary).

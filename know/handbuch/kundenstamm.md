@@ -35,12 +35,36 @@ Zuständigen“). Der Status steht immer als Wort in der Liste.
 | Tags | aus der Vorschlagsliste mit Farbe oder frei |
 | Zusatzfelder | vom Administrator festgelegte eigene Felder, etwa „Wartungsvertrag“ |
 | Notizen | freier Text |
+| Fristen | alles, was für diesen Kunden abläuft oder fällig wird, aus allen Werkzeugen in einer Tabelle, siehe [Fristen der Kundenakte](kapitel:kundenstamm#fristen-der-kundenakte) |
 | Cockpit | je App eine Kachel mit Zahl und Link |
 | Kundenportal | Schalter und Zugänge, siehe [Kundenportal einrichten](kapitel:kundenportal-einrichten) |
 | Änderungsprotokoll | wer wann was geändert hat, auch aus anderen Apps heraus — je Feld alt → neu, filterbar |
 
 Von der Kundenakte führen Links zur **IT-Dokumentation**, zu den **Tickets** und zu
 **Neues Ticket** für diesen Kunden.
+
+# Fristen der Kundenakte
+
+Die Karte **Fristen** in der Kundenakte führt zusammen, was bei diesem Kunden in den nächsten Tagen abläuft.
+Sie fragt dieselben Werkzeuge wie das Cockpit und zeigt nur, was du dort auch sehen darfst:
+
+| Art | Quelle |
+|---|---|
+| Vertrag | Service Desk: Verträge mit Ablaufdatum |
+| Lizenz, Zugangsdaten, Asset, Microsoft 365, Garantie | Dokumentation: Ablaufdaten, fällige Erneuerungen, Garantieende der Geräte |
+| Domain, Zertifikat | Monitoring: Ablauf laut letzter Prüfung |
+| Notfallkarte, Notfallhandbuch, Notfallübung | Notfallhandbuch: jährliche Prüfung, „Gültig bis“, jährliche Übung |
+
+Die Tabelle ist nach Fälligkeit sortiert und nennt die **Resttage in Worten**: „in 12 Tagen“, „morgen“, „heute“,
+„überfällig seit 3 Tagen“. Kritisches (bis 7 Tage oder überfällig) trägt ein ✕, Warnungen (bis 30 Tage) ein !. Ein
+Klick auf den Titel öffnet die Stelle im jeweiligen Werkzeug, im selben Tab. Oben wählst du die **Art** und den
+**Zeitraum** (30, 90 oder 365 Tage). Zugangsdaten erscheinen nur mit dem Dienst, nie mit Benutzername oder Passwort;
+wer „Dokumentation ohne Passwörter“ hat, sieht sie gar nicht. Antwortet ein Werkzeug nicht, steht es in Worten unter
+der Tabelle („nicht erreichbar — die Liste ist nicht vollständig“), nie als stille Leere.
+
+Die Kachel **Fristen ≤ 30 Tage** im Überblick der Kundenakte zählt alles, was in den nächsten 30 Tagen fällig oder
+schon überfällig ist. Dieselbe Kachel steht auf dem Dashboard und zählt über alle Kunden (mit gewähltem Kunden nur
+dessen Fristen).
 
 # Ansprechpartner
 
