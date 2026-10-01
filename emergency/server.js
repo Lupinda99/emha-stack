@@ -22,6 +22,8 @@ const { withMergeDedupe } = require("./lib/merge-dedupe");
 const { validityState, reviewState, reminderLines, fmtDay, STALE_REVIEW_MS } = require("./lib/reminders");
 const stackMail = require("./lib/stack-mail");
 const { buildHandbookPdf } = require("./lib/pdf");
+// Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
+const EXPORT_KIT = require("./lib/customer-export-kit");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const {
@@ -218,6 +220,45 @@ function createApp() {
         { kind: "count", label: "Kritische Systeme", value: data.systems.filter((s) => s.criticality === "hoch").length, url },
       ],
     });
+  });
+
+  // Export-Paket der Kundenakte (Paket P13 on-offboarding): das aktuelle Notfallhandbuch eines
+  // Kunden als JSON + PDF (dieselbe Erzeugung wie „PDF herunterladen", Einwilligungs-Schwärzung
+  // inklusive). Geheimnis wie oben (404), dann nur der Kundenstamm, 3 Exporte je Kunde und Stunde.
+  const exportCustomer = EXPORT_KIT.exportHandler({
+    app: "emergency",
+    version: require("./package.json").version,
+    build: async (centralId, envelope) => {
+      const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(centralId);
+      if (!row) return envelope.notFound();
+      const data = staffConsent.redactContacts(loadAll(row.id), revokedContactIds(row.id));
+      envelope.addJson("notfallhandbuch.json", {
+        kunde: { name: row.name, anschrift: row.address || null, aktiv: isActiveCustomer(row) },
+        stand: data.meta || null,
+        vollstaendigkeit: computeCompleteness(data),
+        freigabe: data.release || null,
+        kontakte: data.contacts,
+        systeme: data.systems,
+        szenarien: data.scenarios,
+        alarmierung: data.alarm || [],
+        prozesse: data.processes || [],
+        prozessSysteme: data.processLinks || [],
+        uebungen: data.exercises || [],
+        meldeprofil: data.profile || null,
+        meldepflichten: data.duties || [],
+      });
+      try {
+        const { pdf } = await currentHandbook(row);
+        envelope.addBinary("Notfallhandbuch.pdf", pdf, "application/pdf");
+      } catch (err) {
+        envelope.skip("Notfallhandbuch.pdf", `PDF konnte nicht erzeugt werden (${String(err && err.message).slice(0, 80)})`);
+      }
+      write(() => logRevision(row.id, null, "Notfallhandbuch für das Export-Paket des Kundenstamms exportiert", { entity: "export" }, "Kundenstamm"));
+    },
+  });
+  app.get("/api/internal/export", (req, res) => {
+    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    return exportCustomer(req, res);
   });
 
   // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
@@ -2030,22 +2071,28 @@ function createApp() {
   // Serverraum, mit Logo IT-Betrieb + Kundenlogo (lib/stack-branding.js, wie in doku). Der
   // Firmenname kommt aus BRAND_NAME (emergency hat keine eigene Kopie von lib/stack-mail.js'
   // companyName()) statt aus dem Hostnamen.
-  app.get("/api/customers/:id/handbook.pdf", loadCustomer, async (req, res) => {
-    // E13: das PDF geht an den Kunden — Nummern mit widerrufener Einwilligung geschwärzt.
-    const data = staffConsent.redactContacts(loadAll(req.customer.id), revokedContactIds(req.customer.id));
-    const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
+  // Inhalt + PDF des aktuellen Stands; geteilt von dieser Route und dem Export-Paket (P13).
+  // E13: das PDF geht an den Kunden — Nummern mit widerrufener Einwilligung geschwärzt.
+  async function currentHandbook(customer) {
+    const data = staffConsent.redactContacts(loadAll(customer.id), revokedContactIds(customer.id));
+    const stackBranding = await branding.load(customer.central_id).catch(() => null);
     const pdf = await buildHandbookPdf({
       ...pdfPartsOf(data),
-      customer: req.customer,
+      customer,
       contacts: data.contacts,
       systems: data.systems,
       scenarios: data.scenarios,
       meta: data.meta,
-      revisions: q.revisions.all(req.customer.id),
+      revisions: q.revisions.all(customer.id),
       scenarioKindLabel: (kind) => SCENARIO_KIND_LABELS[kind] || kind,
       branding: { ...(stackBranding || {}), companyName: (stackBranding && stackBranding.companyName) || BRAND_NAME },
       releaseNote: releaseNoteOf(data.release),
     });
+    return { data, pdf };
+  }
+
+  app.get("/api/customers/:id/handbook.pdf", loadCustomer, async (req, res) => {
+    const { pdf } = await currentHandbook(req.customer);
     write(() => logRevision(req.customer.id, req, "Notfallhandbuch als PDF exportiert", { entity: "export" }));
     res.set("Content-Type", "application/pdf");
     res.set("Content-Disposition", `attachment; filename="Notfallhandbuch-${req.customer.name.replace(/[^\w.-]+/g, "_")}.pdf"`);

@@ -186,6 +186,24 @@ app.use(
   })
 );
 
+// --- Export-Paket der Kundenakte (Paket P13 on-offboarding) ------------------------------------
+// Dieselben PDFs wie „Alles exportieren" (IT-Doku + Schränke), IMMER ohne Passwörter, nur für den
+// Kundenstamm (lib/customer-export-internal.js). VOR der App-Sperre, Geheimnis wie die Cockpit-
+// Routen. Die PDF-Helfer stehen weiter unten — die Pfeilfunktionen werden erst beim Request
+// ausgewertet (TDZ, wie getPool).
+app.get(
+  "/api/internal/export",
+  require("./lib/customer-export-internal").customerExportHandler({
+    getPool: () => pool,
+    secret: CUSTOMERS_INTERNAL_SECRET,
+    version: require("./package.json").version,
+    buildItDokuPdf: (req, customerId, customerName) => buildItDokuPdfBuffer(req, customerId, customerName),
+    getRackFullData: (rackId) => getRackFullData(rackId),
+    buildRackPdf: (data, customerName) => buildRackPdfBuffer(data, customerName),
+    logAudit: (...args) => logAudit(...args),
+  })
+);
+
 // --- Ops-Console: Fan-out-Endpunkte (Vertrag 2.2, 2026-09-22) -----------------------------------
 // Dasselbe Muster und dasselbe Geheimnis wie der Cockpit-Router darüber: der Kundenstamm ruft an,
 // stempelt mit CUSTOMERS_INTERNAL_SECRET, und alles, was nicht passt, bekommt 404. Muss ebenfalls

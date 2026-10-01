@@ -37,6 +37,9 @@ const rawRender = require("./lib/render");
 const { createCustomersProxy } = require("./lib/customersProxy");
 const { sanitizeAssignment } = require("./lib/assignment");
 const shareConsole = require("./lib/console");
+// Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
+const EXPORT_KIT = require("./lib/customer-export-kit");
+const { buildShareExport } = require("./lib/customer-export");
 // P9 portal-eins: Dateien im Kundenportal (Liste, Download, „Datei an uns senden“).
 const sharePortal = require("./lib/portal");
 
@@ -128,6 +131,19 @@ app.get("/api/internal/customers/:centralId/summary", (req, res) => {
   const active = items.filter((s) => shareStatus(s, now) === "active");
   const url = `${PUBLIC_BASE_URL}/?customer=${encodeURIComponent(centralId)}`;
   res.json({ items: [{ kind: "count", label: "Aktive Freigaben", value: active.length, url }] });
+});
+
+// Export-Paket der Kundenakte (Paket P13 on-offboarding): Liste der aktiven Freigaben eines Kunden
+// (lib/customer-export.js), keine Dateiinhalte. Geheimnis wie oben (404), dann nur der Kundenstamm,
+// 3 Exporte je Kunde und Stunde.
+const exportCustomer = EXPORT_KIT.exportHandler({
+  app: "share",
+  version: require("./package.json").version,
+  build: async (centralId, envelope) => buildShareExport(store.loadIndex(), centralId, envelope),
+});
+app.get("/api/internal/export", (req, res) => {
+  if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+  return exportCustomer(req, res);
 });
 
 // "Freigaben zu diesem Ticket" (tickets' Ticketakte): alle nicht gelöschten Freigaben mit

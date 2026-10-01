@@ -33,6 +33,8 @@ const { search: searchStatus } = require("./lib/search");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { createPortalRouter } = require("./lib/portal-routes");
+const EXPORT_KIT = require("./lib/customer-export-kit");
+const { buildStatusExport } = require("./lib/customer-export");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
@@ -364,6 +366,15 @@ function createApp() {
     if (publicPage) items.push({ kind: "count", label: "Öffentliche Statusseite", value: "aktiv", url: `${PUBLIC_BASE_URL}/p/${publicPage.token}` });
     res.json({ items });
   });
+
+  // Export-Paket der Kundenakte (Paket P13 on-offboarding): Monitore + 90 Tage Verlauf eines
+  // Kunden (lib/customer-export.js). Geheimnis wie oben (404), dann nur der Kundenstamm, 3/h je Kunde.
+  const exportCustomer = EXPORT_KIT.exportHandler({
+    app: "status",
+    version: require("./package.json").version,
+    build: async (centralId, envelope) => buildStatusExport(db, centralId, envelope),
+  });
+  app.get("/api/internal/export", requireConsoleSecret, (req, res) => exportCustomer(req, res));
 
   // P9 portal-eins: Statusseite im Kundenportal -- eigene Sperre (PORTAL_API_SECRET + signierter
   // Kontext mit Abschnitt „status“), deshalb VOR der App-Sperre; immer 404 bei falschem Aufrufer.

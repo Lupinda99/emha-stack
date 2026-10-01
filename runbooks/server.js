@@ -28,6 +28,8 @@ const runsQuery = require("./lib/runs-query");
 const reminders = require("./lib/reminders");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("./lib/customers-sync");
 const { sameOriginGuard } = require("./lib/sameOrigin");
+const EXPORT_KIT = require("./lib/customer-export-kit");
+const { buildRunbooksExport } = require("./lib/customer-export");
 const { RULES: PERM_RULES, guard: perms, mayChangeCompleted, NACHWEIS } = require("./lib/permissions");
 const schedule = require("./lib/schedule");
 const { notifyAutoStart } = require("./lib/notify");
@@ -569,6 +571,18 @@ function createApp() {
       ],
       listUrl: `${PUBLIC_BASE_URL}/#/runs?assignee=${encodeURIComponent(user)}`,
     });
+  });
+
+  // Export-Paket der Kundenakte (Paket P13 on-offboarding): Durchläufe eines Kunden. Dasselbe
+  // Geheimnis wie oben (404), danach nur der Kundenstamm, 3 Exporte je Kunde und Stunde.
+  const exportCustomer = EXPORT_KIT.exportHandler({
+    app: "runbooks",
+    version: require("./package.json").version,
+    build: async (centralId, envelope) => buildRunbooksExport(db, centralId, envelope),
+  });
+  app.get("/api/internal/export", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    return exportCustomer(req, res);
   });
 
   // Welche Durchläufe betreffen dieses Gerät (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag
