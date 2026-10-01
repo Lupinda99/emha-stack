@@ -56,7 +56,9 @@ turnusmäßig.
    `… nicht lesbar` mit einer Zahl größer 0. Dann den Schlüssel in `_RETIRED` prüfen, die
    Werte sind unverändert stehen geblieben.
 6. In der Oberfläche unter E-Mail: „Verschlüsselung der Geheimnisse“ zeigt „✓ in Ordnung“,
-   0 ausstehend. „Verbindung testen“ klicken.
+   0 ausstehend. „Verbindung testen“ klicken. Danach die Rotation vermerken:
+   `scripts/secrets/rotation-log.sh SETTINGS_ENCRYPTION_KEY` (Einstellungen → System,
+   `docs/betrieb/secrets.md`).
 7. Den alten Schlüssel **erst nach 14 Tagen** aus `SETTINGS_ENCRYPTION_KEYS_RETIRED` entfernen.
    So lange hebt `backup.sh` Sicherungen auf. Wer in der Zeit nur die settings-Datenbank aus einer
    älteren Sicherung zurückspielt (ohne die dazugehörige `.env`), braucht ihn noch. Danach

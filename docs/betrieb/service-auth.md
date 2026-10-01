@@ -69,6 +69,9 @@ scripts/secrets/add-service-keys.sh .env --retire doku    # _OLD entfernen, SERV
 docker compose up -d
 ```
 
+Neu erzeugte Schlüssel und `--promote` landen im Rotationsprotokoll neben der `.env`
+(`secrets-rotation/rotation.log`, Einstellungen → System, `docs/betrieb/secrets.md`); `--rotate` allein noch nicht.
+
 `SERVICE_PUBKEYS` darf eine App mehrfach enthalten; der Empfänger nimmt jeden ihrer Schlüssel. Bei
 Verdacht auf einen kompromittierten Schlüssel: `--rotate`, `--promote` und `--retire` direkt
 hintereinander (kurze Fehler während der Neuerzeugung möglich, im Übergang fängt sie das alte Geheimnis ab).

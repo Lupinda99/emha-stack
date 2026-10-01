@@ -25,6 +25,22 @@ Ordner `docs/betrieb/`, die Beschreibung jeder App in `docs/module/`.
 > der Einstellungen **für immer unlesbar**, auch mit perfekt wiederhergestellter Datenbank. Diese
 > Datei gehört zusätzlich getrennt und sicher verwahrt.
 
+# Geheimnisse und ihre Rotation
+
+Jedes Geheimnis des Servers (Schlüssel, Passwörter der Apps untereinander) ist mit Zweck,
+Herkunft und empfohlenem Wechselintervall beschrieben (`docs/betrieb/secrets.md`). Gewechselt wird
+auf dem Server mit fertigen Skripten; jede Rotation wird mit Datum vermerkt, nie mit dem Wert.
+
+- **[Einstellungen](kapitel:einstellungen) → System** zeigt je Schlüssel, wann er zuletzt gewechselt
+  wurde, und markiert mit **„! fällig“**, was älter als empfohlen ist. Fällige Schlüssel stehen für
+  Administratoren zusätzlich in der Aufmerksamkeit.
+- **„– nur bei Verdacht“** heißt: Dieser Schlüssel wird nicht turnusmäßig gewechselt, weil ein
+  Wechsel Daten unlesbar machen kann (etwa der Schlüssel der verschlüsselten Passwörter).
+- **„– nicht protokolliert“** heißt: Für diesen Schlüssel gibt es noch keinen Eintrag, oft weil er
+  gar nicht gesetzt ist.
+- Kein Geheimnis landet im Protokoll der Apps: Werte werden vor dem Schreiben durch `[entfernt]`
+  ersetzt.
+
 # Updates
 
 Neue Fassungen kommen als Versionen (`v2026.09`, Nachlieferungen `v2026.09.1`). Was sich geändert
