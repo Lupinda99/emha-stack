@@ -130,6 +130,8 @@ async function evaluateAgent(db, agent, { values = null, now = new Date(), event
         await audit(`${av.threatAlertTitle(fresh)}`);
       }
     }
+    // Ereignis-Rückgrat: av.threat für neue alarmwürdige Funde — in beiden Zweigen oben.
+    if (fresh.length) await require("./lib/doku-events").avThreat(db, agent, fresh);
   }
   return { opened, resolved, status: verdict.status };
 }

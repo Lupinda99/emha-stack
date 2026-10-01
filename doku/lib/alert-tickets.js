@@ -192,6 +192,9 @@ async function runLimited(items, limit, fn) {
 // Check-Lauf hat schon entschieden, dass einer der angehaltenen Checks die Auto-Regel trägt.
 // Meldungen desselben Alarms bleiben in Reihenfolge (eine Kette je externer ID).
 async function flush(db, events, { logAudit } = {}) {
+  // Ereignis-Rückgrat (2026-10-01): JEDER Alarmwechsel läuft hier durch — auch ohne Ticket-Regel
+  // und ohne TICKETS_ALERTS_SECRET. Wirft nie (lib/doku-events.js).
+  await require("./doku-events").fromAlerts(db, events);
   if (!events.length || !enabled()) return 0;
   const chains = new Map();
   for (const ev of events) {

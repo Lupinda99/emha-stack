@@ -45,6 +45,7 @@ const userNavRoutes = require("./user-nav-routes");
 const registerRackRoutes = require("./rack-routes");
 const toolsRoutes = require("./tools-routes");
 const centralCustomers = require("./central-customers");
+const dokuEvents = require("./lib/doku-events");
 const { runDataMigrations } = require("./data-migrations");
 const searchLinks = require("./lib/search-links");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
@@ -216,6 +217,26 @@ app.use(
   "/api/internal/rmm/devices",
   require("./lib/rmm-status-internal").rmmStatusRouter({ express, getPool: () => pool })
 );
+
+// Ereignis-Rückgrat (2026-10-01): Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse"
+// in settings über customers). Dasselbe Geheimnis wie die Fan-out-Endpunkte darüber
+// (CUSTOMERS_INTERNAL_SECRET, zeitkonstant, sonst 404) — daher ebenfalls VOR der Sperre.
+{
+  const outboxRoutes = dokuEvents.outboxHandlers();
+  const fanoutSecretOk = (req) => {
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET || "");
+    return want.length > 0 && got.length === want.length && nodeCrypto.timingSafeEqual(got, want);
+  };
+  app.get("/api/internal/events/outbox-status", (req, res) => {
+    if (!outboxRoutes || !fanoutSecretOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    outboxRoutes.status(req, res);
+  });
+  app.post("/api/internal/events/outbox-retry", (req, res) => {
+    if (!outboxRoutes || !fanoutSecretOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    outboxRoutes.retry(req, res);
+  });
+}
 
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
@@ -655,6 +676,8 @@ async function initDb() {
   await runDataMigrations(pool, { encryptField, decryptField, fieldAad, logAudit });
   await encryptionSelfTest();
   migrationsReady = true;
+  // Ereignis-Rückgrat: Outbox (Migration 059) und Versand an den Kundenstamm (lib/doku-events.js).
+  dokuEvents.start(pool);
   // Nach den Migrationen (Auftrag Punkt 1): erst ab hier existieren central_id/number/active.
   // Läuft absichtlich fire-and-forget-artig weiter, aber awaited: startCentralCustomerSync() wirft
   // nie (Fehler werden intern geloggt), ein Scheitern des Kundenstamm-Abgleichs darf den Start von
@@ -820,6 +843,10 @@ async function logAudit(db, { customerId, customerName, entityType, entityName, 
      Number.isInteger(locationId) ? locationId : null,
      recordTable ? String(recordTable) : null, Number.isInteger(recordId) ? recordId : null]
   );
+  // Ereignis-Rückgrat (2026-10-01): device.created, device.linked, credential.viewed entstehen aus
+  // dem Verlauf — so erfasst jeder Weg (Formular, Import, Agent, Netzwerk-Scan) sie ohne eigene
+  // Aufrufstelle. Über den Pool, nicht über die Transaktion des Aufrufers; nicht abgewartet.
+  dokuEvents.fromAudit({ customerId, entityType, entityName, action, actor, deviceId, recordTable, recordId });
 }
 
 // Rendered as a real <a href> in the rack view — restrict to http(s) so a saved value can never
@@ -2528,6 +2555,9 @@ async function insertRecordRow(req, rt, customerId, customerName, body, actor, d
     action: "created",
     detail,
     actor,
+    recordTable: rt.table,
+    recordId: rows[0].id,
+    ...(rt.table === "general_devices" ? { deviceId: rows[0].id } : {}),
   });
   return item;
 }
@@ -3762,6 +3792,9 @@ app.post("/api/agents/:id/create-device", async (req, res) => {
     action: "created",
     detail: "Aus einem gemeldeten Agenten angelegt",
     actor,
+    deviceId: device.id,
+    recordTable: "general_devices",
+    recordId: device.id,
   });
 
   res.json({ id: device.id, name: device.name });
@@ -5073,6 +5106,9 @@ app.post("/api/customers/:id/general-devices/import-commit", async (req, res) =>
       action: "created",
       detail: "Import via Netzwerk-Scan",
       actor,
+      deviceId: item.id,
+      recordTable: "general_devices",
+      recordId: item.id,
     });
     created++;
   }

@@ -66,6 +66,13 @@ async function ingestInstall(db, agent, command, data) {
   }
   // Angefragt, aber nicht im Ergebnis (Befehl scheiterte ganz, Update war schon weg): zurück auf
   // "detected" — der nächste Scan klärt es. Ein Fehlschlag zählt als Versuch.
+  // Ereignis-Rückgrat: patch.failed je Installationslauf mit gescheiterten Updates (Verweis + KB).
+  const failedIds = res.items.filter((i) => !i.ok).map((i) => i.update_id);
+  if (failedIds.length) {
+    const kb = await db.query(`SELECT update_id, kb FROM rmm_device_patches WHERE agent_id = $1 AND update_id = ANY($2::text[])`, [agent.id, failedIds])
+      .then((r) => r.rows).catch(() => []);
+    await require("./lib/doku-events").patchFailed(db, agent, failedIds.map((id) => ({ update_id: id, kb: (kb.find((k) => k.update_id === id) || {}).kb })));
+  }
   const missing = asked.filter((id) => !reported.has(id));
   if (missing.length) {
     await db.query(
