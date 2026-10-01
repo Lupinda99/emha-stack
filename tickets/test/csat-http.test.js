@@ -32,6 +32,7 @@ const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", 
 const who = (username) => ({ "X-Internal-Auth": "test", "X-Authentik-Username": username, "X-Authentik-Name": username, "X-Authentik-Email": `${username}@example.test`, "X-Authentik-Groups": "tool-tickets" });
 const CONSOLE_ADMIN = { "X-Internal-Auth": "customers-test-secret", "X-Console-Actor": "a.schmidt", "X-Console-Groups": "admins|tool-tickets" };
 const CONSOLE_LESER = { "X-Internal-Auth": "customers-test-secret", "X-Console-Actor": "e.leser", "X-Console-Groups": "tool-tickets" };
+const CONSOLE_FREMD = { "X-Internal-Auth": "customers-test-secret", "X-Console-Actor": "f.fremd", "X-Console-Groups": "tool-tickets" };
 
 const CENTRAL = "cust-csat-1";
 const CONTACTS = {
@@ -44,6 +45,7 @@ const CONTACTS = {
 const ROLES = {
   "e.leser": ["tickets.alle-sehen", "tickets.kommentieren"],
   "b.berichte": ["tickets.alle-sehen", "abrechnung.sehen"],
+  "f.fremd": ["tickets.kommentieren"], // sieht nur eigene Tickets
 };
 
 let app, server, base, db, customersSvc, settingsSvc;
@@ -316,9 +318,13 @@ test("Attention: nur die schlechte Bewertung steht in /api/internal/attention (W
   assert.match(csat[0].problem, /2 von 5/);
   assert.equal(csat[0].owner, "a.schmidt");
   assert.ok(!JSON.stringify(csat[0]).includes("Passwort"));
-  // Sichtbarkeit je Ticket gilt auch hier: e.leser sieht ohne „Alle Tickets sehen“ nichts; mit dem Recht schon
+  // Sichtbarkeit je Ticket gilt auch hier: mit „Alle Tickets sehen“ steht der Eintrag drin, ohne das Recht
+  // (fremdes Ticket) nicht.
   const leser = await call("GET", "/api/internal/attention", { headers: CONSOLE_LESER });
   assert.equal(leser.data.items.filter((i) => i.id.startsWith("tickets:csat:")).length, 1);
+  const fremd = await call("GET", "/api/internal/attention", { headers: CONSOLE_FREMD });
+  assert.equal(fremd.status, 200);
+  assert.equal(fremd.data.items.filter((i) => i.id.startsWith("tickets:csat:")).length, 0, "fremdes Ticket bleibt unsichtbar");
 });
 
 // --- (4) Auswertung ---------------------------------------------------------------------------------
