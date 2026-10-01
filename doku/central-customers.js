@@ -1231,12 +1231,16 @@ async function buildReconcile(pool) {
 // Aufruferkontext kommt ausschließlich aus `X-Console-Groups`, und auch der entscheidet nichts —
 // er darf nur weiter einschränken. Für doku ist das Ergebnis identisch, weil die Suche ohnehin
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts }) {
+// `auditExport` (P12, zentrales Protokoll): Handler aus lib/audit-export.js für /audit-export —
+// dieselbe Geheimnisprüfung wie die drei Console-Pfade, die Aufrufer-Allowlist (nur settings)
+// prüft der Handler selbst.
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts, auditExport = null }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
-    if (path !== "/attention" && path !== "/search" && path !== "/reconcile") return next();
+    if (path !== "/attention" && path !== "/search" && path !== "/reconcile" && path !== "/audit-export") return next();
     if (!secretMatches(req, secret)) return res.status(404).end();
+    if (path === "/audit-export") return auditExport ? auditExport(req, res, next) : res.status(404).end();
     const pool = getPool();
 
     if (path === "/reconcile") {
