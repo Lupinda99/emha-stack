@@ -29,18 +29,21 @@
 // capabilities: interne Endpunkte, die die Console anfragen darf. Fehlt ein Endpunkt noch,
 //   antwortet das Modul mit 404 und landet im Negativ-Cache (5 min) — das ist der geplante Weg,
 //   damit Phase B Modul für Modul nachziehen kann, ohne diese Tabelle erneut anzufassen.
+//   `related` (Paket objektref, 2026-10-01): GET /api/internal/related?ref=emha:<app>:<typ>:<id> —
+//   Verknüpfungen eines Objekts für den Chip „Verknüpft" (lib/console/related.js). pass hat keinen
+//   Tresor und labels nichts Eigenes, beide fehlen deshalb bewusst.
 const MODULES = [
   { slug: "customers", label: "Kunden", group: "kunden", authGroup: "tool-customers", policy: "open", customerAware: true, capabilities: [] },
-  { slug: "doku", label: "Dokumentation", group: "kunden", authGroup: "tool-doku", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "doku", label: "Dokumentation", group: "kunden", authGroup: "tool-doku", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
 
-  { slug: "tickets", label: "Service Desk", group: "service", authGroup: "tool-tickets", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
-  { slug: "runbooks", label: "Runbooks", group: "service", authGroup: "tool-runbooks", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "tickets", label: "Service Desk", group: "service", authGroup: "tool-tickets", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
+  { slug: "runbooks", label: "Runbooks", group: "service", authGroup: "tool-runbooks", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
   // know: die bestehende /api/internal/search ist bewusst OHNE Sichtbarkeitsfilter (nur für
   // tickets als Backend) — die Console benutzt die gefilterte Schwesterroute (Sicherheitsbericht 3.2).
-  { slug: "know", label: "Wissen", group: "service", authGroup: "tool-know", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"], searchPath: "/api/internal/console-search" },
-  { slug: "emergency", label: "Notfallhandbuch", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "know", label: "Wissen", group: "service", authGroup: "tool-know", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "related"], searchPath: "/api/internal/console-search" },
+  { slug: "emergency", label: "Notfallhandbuch", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
 
-  { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
 
   // lookup (Tiefe-Paket lookup-go-tiefe, L-3): der Shell-Kunde (?customer=) ist dort der Prüfkontext
   // (Prüfungen landen am Kunden im Verlauf), dazu die Kachel in der Kundenakte (summary).
@@ -54,7 +57,7 @@ const MODULES = [
   // pro Freigabe, nicht "diese ganze Ansicht gehört zu einem Kunden".
   // Re-Audit S4: dazu attention (Kunden-Uploads als kind "eingang", ablaufende leere Anfragen als
   // "frist") und search (Titel, Dateinamen, Kunde, Ticket) — beide mit der Sichtbarkeit der Liste.
-  { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: ["summary", "attention", "search"] },
+  { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: ["summary", "attention", "search", "related"] },
   // speak hat `summary` und seit dem 22.09.2026 auch `/api/internal/search` (als Unter-Router
   // unter `/api/internal` eingehängt, speak/server.js). Die Fähigkeit stand hier zwischenzeitlich
   // nicht drin, weil die Route noch fehlte — beides ist jetzt vorhanden und vom Wächter in
