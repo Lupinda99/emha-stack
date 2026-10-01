@@ -89,7 +89,7 @@ Danach gibt es nur noch eine Geräteseite dafür.
 | Von | Nach | Was passiert |
 |---|---|---|
 | Service Desk | Dokumentation | Im Ticket „Gerät zuordnen“: das betroffene Gerät wird verlinkt, nicht kopiert. |
-| Service Desk | Wissen | Die Ticketakte zeigt in der Karte „Hilfen“ „Passendes Wissen“. Über das Menü „Aktionen“ → „Als Wissensartikel übernehmen …“ entsteht aus einem gelösten Ticket ein KI-Entwurf, „Aus Ticket dokumentieren“ öffnet einen leeren Eintrag mit Titel und Kunde. Der Eintrag zeigt danach „Entstanden aus Ticket T-…“. |
+| Service Desk | Wissen | Die Ticketakte zeigt in der Karte „Hilfen“ „Passendes Wissen“. Über das Menü „Aktionen“ → „Als Wissensartikel übernehmen …“ entsteht aus einem gelösten Ticket ein KI-Entwurf, „Aus Ticket dokumentieren“ öffnet einen leeren Eintrag mit Titel und Kunde. Bei ausführlicher Lösung bietet die Karte „Wissen sichern?“ das von selbst an, Passwörter und Schlüssel werden vorher entfernt. Der Entwurf ist intern und steht sofort unter „Prüfung fällig“. Der Eintrag zeigt danach „Entstanden aus Ticket T-…“. |
 | Service Desk | Runbooks | „Runbook empfehlen“ bzw. „Runbook starten“ in der Karte „Hilfen“, wenn eine Regel zur Ticket-Kategorie passt. Gestartet wird nur auf Klick. |
 | Service Desk | Dateiversand | „Datei sicher teilen“ öffnet eine Freigabe mit Kunde und Ticket vorbelegt. Die Ticketakte listet die Freigaben zum Ticket. |
 | Service Desk | Kundenportal | Tickets von Kunden mit Portal erscheinen dort. Ältere Tickets gibt der Schalter „Im Kundenportal sichtbar“ einzeln frei. |
