@@ -151,3 +151,10 @@ test("Ungültige Verweise (Form) 400, unbekanntes Ticket 404, Kunde im Papierkor
   db.prepare("UPDATE tickets SET customer_id = ? WHERE id = ?").run(trashed, id);
   assert.equal((await call("PUT", `/api/tickets/${id}/device`, { body: { deviceRef: ref({ customerCentralId: OTHER }) } })).status, 404);
 });
+
+test("pickerState: auch mehrstellige Indizes (lange Geräteliste)", () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ deviceId: String(i + 1), key: `g${i + 1}`, source: "general", customerCentralId: CENTRAL, name: `PC-${i + 1}` }));
+  assert.equal(C.pickerState(many, "17", null).ref.name, "PC-18");
+  assert.equal(C.pickerState(many, "29", null).ref.name, "PC-30");
+  assert.deepEqual(C.pickerState(many, "30", null), { ref: null, changed: false }, "hinter dem Ende");
+});

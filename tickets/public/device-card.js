@@ -189,7 +189,7 @@
   // anderes Gerät als das aktuelle ist.
   function pickerState(devices, value, currentKey) {
     const list = Array.isArray(devices) ? devices : [];
-    if (typeof value !== "string" || !/^(0|[1-9]d{0,5})$/.test(value) || Number(value) >= list.length) return { ref: null, changed: false };
+    if (typeof value !== "string" || !/^(0|[1-9]\d{0,5})$/.test(value) || Number(value) >= list.length) return { ref: null, changed: false };
     const d = list[Number(value)];
     const key = d.key || `g${d.deviceId}`;
     return {

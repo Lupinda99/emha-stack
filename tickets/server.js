@@ -799,6 +799,52 @@ function createApp(options = {}) {
     res.json({ ok: true, statusChanged: result.changed });
   });
 
+  // --- Rückkanal doku → Ticket (Paket rmm-im-ticket, D4) ------------------------------------------
+  // Wer in doku aus einer Ticket-Übergabe heraus handelt (Neustart anfragen, Skript starten,
+  // Fernzugriff öffnen), lässt doku hier eine interne Notiz anlegen. Absender nur doku (Dienst-Token,
+  // im Übergang CUSTOMERS_INTERNAL_SECRET), VOR der App-Sperre, ohne Ausweis immer 404. Den Wortlaut baut
+  // tickets selbst aus Art, Ausgang und Nutzer (doku liefert keinen Freitext), die Notiz gilt nur für das
+  // Gerät und den Kunden dieses Tickets, zählt nicht als Reaktion, ändert nichts am Status und löst keine
+  // Benachrichtigung aus. Höchstens 40 Notizen je Ticket und Stunde.
+  const RMM_NOTE_KINDS = ["reboot", "script", "remote"];
+  const RMM_NOTE_LIMIT_PER_HOUR = 40;
+  app.post("/api/internal/tickets/:id/rmm-note", serviceAuth.serviceAuth({ app: "tickets", allow: ["doku"], legacy: () => CUSTOMERS_INTERNAL_SECRET, rejectStatus: 404 }), express.json({ limit: "4kb" }), (req, res) => {
+    const id = /^[1-9]\d{0,9}$/.test(req.params.id) ? Number(req.params.id) : 0;
+    if (!id) return res.status(404).end();
+    // Prüfung: eigener, ablehnender Schritt vor dem Schreiben.
+    const b = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    const oneLine = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(v);
+    const kind = typeof b.kind === "string" && RMM_NOTE_KINDS.includes(b.kind) ? b.kind : "";
+    const outcome = b.outcome === undefined ? "done" : b.outcome;
+    const detail = b.detail === undefined ? "" : b.detail;
+    if (!kind || !["done", "held"].includes(outcome) || !deviceBrief.KEY_RE.test(String(b.deviceKey || "")) || !deviceBrief.CENTRAL_RE.test(String(b.customer || ""))
+      || !oneLine(b.actor, 150) || (detail !== "" && !oneLine(detail, 120))) {
+      return res.status(400).json({ error: "kind, deviceKey, customer und actor erforderlich (outcome done|held, detail höchstens 120 Zeichen)" });
+    }
+    const row = q.ticket.get(id);
+    if (!row) return res.status(410).json({ error: "Ticket nicht gefunden" });
+    const ref = parseJsonObject(row.device_ref_json);
+    const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    if (!ref || dokuDevices.normalizeKey(ref.key, ref.deviceId) !== b.deviceKey || !centralId || centralId !== b.customer) {
+      return res.status(409).json({ error: "Gerät und Kunde gehören nicht zu diesem Ticket" });
+    }
+    const now = Date.now();
+    const recent = db.prepare("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ? AND author = 'doku' AND internal = 1 AND created_at > ?").get(id, now - 3600 * 1000).n;
+    if (recent >= RMM_NOTE_LIMIT_PER_HOUR) return res.status(429).json({ error: "Zu viele Notizen für dieses Ticket" });
+    const who = userDisplayNames().get(b.actor) || b.actor;
+    const where = `(Gerät ${ref.name || b.deviceKey})`;
+    const text = {
+      reboot: outcome === "held" ? `Neustart-Rückfrage von ${who} vorgemerkt, die Bedenkzeit läuft ${where}` : `Neustart angefragt von ${who} ${where}`,
+      script: `Skript ${detail ? `„${detail}“ ` : ""}gestartet von ${who} ${where}`,
+      remote: `Fernzugriff${detail ? ` (${detail})` : ""} gestartet von ${who} ${where}`,
+    }[kind];
+    db.transaction(() => {
+      db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'doku', ?, 1, ?)").run(id, text, now);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, id);
+    })();
+    res.json({ ok: true });
+  });
+
   // --- Ereignis-Rückgrat (2026-10-01) -----------------------------------------------------------
   // Abonnent: customers liefert Ereignisse aller Apps (Katalog in lib/stack-events.js), tickets
   // reicht sie an die externen Webhooks weiter, die den Typ abonniert haben (lib/webhooks.js).
