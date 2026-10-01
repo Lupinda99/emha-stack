@@ -3,7 +3,8 @@ const view = document.getElementById("view");
 function escapeHtml(str) {
   const d = document.createElement("div");
   d.textContent = str ?? "";
-  return d.innerHTML;
+  // Auch " und ': Werte landen in value="…" (Vorbefüllung aus der Adresse, Übergabe aus dem Assistenten).
+  return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function formatSize(bytes) {
@@ -111,6 +112,9 @@ if (handoff) {
   filters.customer = "";
   filters.customerName = "";
   filters.ticket = "";
+  // Die Übergabe steckt jetzt in prefill — aus der Adresse nehmen, sonst öffnet ein Neuladen nach dem
+  // Speichern das Formular noch einmal vorbefüllt.
+  window.stackHandoff.consume();
 }
 
 async function loadMe() {

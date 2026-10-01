@@ -291,11 +291,13 @@ async function render() {
           const handoff = window.stackHandoff && window.stackHandoffPrefill
             ? window.stackHandoffPrefill.fromHandoff(window.stackHandoff.read("?" + route.params.toString(), ""))
             : null;
-          openNewRunDialog({
+          const preset = {
             customerId: resolveCustomerId(route.params.get("customer") || ""),
             templateId: templateId || undefined,
             ...(handoff ? { subject: handoff.subject, deviceKey: handoff.deviceKey, handoffFrom: handoff.from } : {}),
-          });
+          };
+          if (handoff) window.stackHandoff.consume(); // ein Neuladen öffnet den Dialog nicht noch einmal vorbefüllt
+          openNewRunDialog(preset);
           break;
         }
         if (route.id) {

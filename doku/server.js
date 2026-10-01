@@ -7036,6 +7036,8 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
     // gegen den Katalog geprüft, URL aus Slug + DOMAIN gebaut — nie aus dem Modelltext (Paket P5).
     const handoffBody = await assistantForeign.handoffResponse({
       parsed, entries: assistantEntries, domain: DOMAIN,
+      // Dieselbe Menge wie die Kundenliste im Prompt (buildAssistantContext: deleted_at IS NULL) — nie
+      // eine Kennung, die das Modell nicht gesehen haben kann.
       centralIdOf: async (localId) => {
         const { rows } = await pool.query(`SELECT central_id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [localId]);
         return rows[0] && rows[0].central_id ? String(rows[0].central_id) : null;

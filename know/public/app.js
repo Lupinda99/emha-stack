@@ -214,6 +214,7 @@ function applyComposerDeepLink() {
       } catch {}
     }
     window.stackHandoff.showNotice(handoff.from, rawInput);
+    window.stackHandoff.consume();
     rawInput.focus();
     return;
   }
@@ -245,13 +246,20 @@ function restoreComposerState() {
     draft = sessionStorage.getItem(COMPOSER_DRAFT_KEY) || "";
     wasOpen = sessionStorage.getItem(COMPOSER_STATE_KEY) === "1";
   } catch {}
+  // Übergabe aus dem Assistenten (Paket P5): ein früher geöffneter Editor darf sie nicht still verschlucken.
+  // Ein ungesendeter Entwurf bleibt dagegen unangetastet — mit Hinweis, dass die Übergabe nicht eingefügt wurde.
+  const hasHandoff = !!(window.stackHandoff && window.stackHandoff.read().from);
   if (draft) {
     rawInput.value = draft;
     updateCharCount();
     openComposer({ focus: false });
+    if (hasHandoff) {
+      window.stackHandoff.consume();
+      window.stackDialog.notice("Die Übergabe wurde nicht eingefügt, weil im Editor noch ein ungespeicherter Entwurf steht. Speichere oder verwirf ihn und starte die Übergabe dann noch einmal.");
+    }
     return;
   }
-  if (wasOpen) {
+  if (wasOpen && !hasHandoff) {
     openComposer({ focus: false });
     return;
   }

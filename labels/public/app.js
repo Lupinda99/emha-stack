@@ -1321,6 +1321,10 @@ function applyHandoff() {
     ? window.stackHandoffPrefill.fromHandoff(window.stackHandoff.read())
     : null;
   if (!handoff || handoff.mode === "none") return;
+  // loadCentralCustomers() ist asynchron: hat der Mensch in der Zwischenzeit schon Zeilen getippt, bleiben sie.
+  const typed = Array.from(rowsEl.querySelectorAll("input")).some((input) => input.type !== "checkbox" && input.type !== "hidden" && input.value);
+  window.stackHandoff.consume();
+  if (typed) return;
   if (handoff.mode === "doku") {
     applyDokuUrlParams({ centralId: handoff.centralId, deviceIds: handoff.deviceKeys });
   } else {

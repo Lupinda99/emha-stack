@@ -42,6 +42,9 @@ for (const app of APPS) {
     // tickets baut den Hinweis als Text im Dialog (noticeHtml), alle anderen setzen ihn per showNotice.
     const shows = app === "tickets" ? /stackHandoffPrefill\.noticeHtml\(/ : /stackHandoff\.showNotice\(/;
     assert.ok(shows.test(js), "app.js zeigt keinen Hinweis „Vorbefüllt aus …“");
+    // Ein Neuladen nach dem Speichern darf das Formular nicht noch einmal vorbefüllt öffnen: die
+    // Übergabe-Felder verlassen die Adresse (tickets ersetzt die Adresse ohnehin durch #/tickets…).
+    if (app !== "tickets") assert.ok(/stackHandoff\.consume\(\)/.test(js), "app.js nimmt die Übergabe nach dem Anwenden nicht aus der Adresse (stackHandoff.consume)");
   });
 
   test(`${app}: jeder Parameter des Katalogs kommt in der Abbildung an`, () => {

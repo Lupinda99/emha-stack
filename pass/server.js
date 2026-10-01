@@ -78,10 +78,12 @@ function authUser(req) {
   };
 }
 
-// Aktionskatalog für den Assistenten (Paket P5). Liegt hinter der Sperre oben (PASS_INTERNAL_SECRET):
-// pass kennt kein Fan-out-Geheimnis und ist bewusst von den übrigen Apps getrennt, customers
-// sammelt diesen Katalog daher (noch) nicht ein. Die Datei steht bereit, falls das einmal gewollt
-// ist (dann genügt ein Geheimnis in der compose-Datei und eine frühe Route wie in labels).
+// Aktionskatalog für den Assistenten (Paket P5). Liegt hinter der App-Sperre oben — das ist das
+// Geheimnis, das Caddy für jeden angemeldeten pass-Nutzer stempelt, kein Dienst-Geheimnis. Der
+// Inhalt ist statisch (Titel, Pfad, keine Felder) und damit harmlos. pass kennt kein
+// Fan-out-Geheimnis und ist bewusst von den übrigen Apps getrennt, customers sammelt diesen Katalog
+// daher (noch) nicht ein. Die Datei steht bereit, falls das einmal gewollt ist (dann genügt ein
+// Geheimnis in der compose-Datei und eine frühe Route wie in labels).
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 app.get("/api/internal/assistant-catalog", (req, res) => {
   res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
