@@ -169,7 +169,7 @@ zeigt sie nach Werkzeug gruppiert. Sie kommen über den Kundenstamm (das gemeins
 
 | Werkzeug | Ereignisse | Recht des Besitzers |
 |---|---|---|
-| Service Desk | `ticket.closed`, `ticket.sla_at_risk`, `ticket.assigned`, `ticket.csat_answered` | Ticket sichtbar wie in der Liste |
+| Service Desk | `ticket.closed`, `ticket.sla_at_risk`, `ticket.assigned`, `ticket.csat_answered`, `ticket.recurrence_detected` (wiederkehrende Störung erkannt) | Ticket sichtbar wie in der Liste |
 | Dokumentation | `device.offline`, `device.online`, `device.created`, `device.linked`, `alarm.raised`, `alarm.resolved`, `backup.failed`, `backup.ok_again`, `av.threat`, `patch.failed` | RMM ansehen |
 | Dokumentation | `credential.viewed` (nur wer welche Zugangsdaten aufgedeckt hat, nie der Inhalt) | Passwörter sehen |
 | Monitoring | `monitor.failed`, `monitor.recovered`, `backup.heartbeat.missed` | – |

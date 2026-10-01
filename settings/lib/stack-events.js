@@ -100,6 +100,7 @@ const EVENT_CATALOG = [
   { type: "ticket.assigned", title: "Ticket zugewiesen", producer: "tickets", severity: "info", fields: { number: "string", assignee: "string" }, perm: null },
   { type: "ticket.commented", title: "Ticket kommentiert", producer: "tickets", severity: "info", fields: { number: "string", internal: "boolean" }, perm: null },
   { type: "ticket.csat_answered", title: "Zufriedenheit bewertet", producer: "tickets", severity: "info", fields: { number: "string", score: "number" }, perm: null },
+  { type: "ticket.recurrence_detected", title: "Wiederkehrende Störung erkannt", producer: "tickets", severity: "info", fields: { kind: "string", count: "number" }, perm: null },
   // Monitoring
   { type: "monitor.failed", title: "Monitor meldet Ausfall", producer: "status", severity: "critical", fields: {}, perm: null },
   { type: "monitor.recovered", title: "Monitor wieder in Ordnung", producer: "status", severity: "ok", fields: {}, perm: null },
