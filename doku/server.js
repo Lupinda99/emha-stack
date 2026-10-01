@@ -238,7 +238,8 @@ app.get("/api/internal/assistant-catalog", (req, res) => {
   require("./lib/customer-report").monthlyReportRouter({
     getPool: () => pool,
     secret: CUSTOMERS_INTERNAL_SECRET,
-    secretMatches: centralCustomers.secretMatches,
+    // Absender nur der Service Desk (Kanten-Tabelle, Paket service-auth).
+    secretMatches: (req, secret) => centralCustomers.secretMatches(req, secret, ["tickets"]),
     findLocalId: centralCustomers.findLocalId,
     buildReport: (db, customerId, month, opts) => require("./rmm-monthly-report-routes").buildMonthlyReport(db, customerId, month, opts),
     coverageFor: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),

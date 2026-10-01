@@ -12,6 +12,8 @@
 // den Abschnitt weg.
 "use strict";
 
+const { serviceFetch } = require("./service-auth");
+
 const DEFAULT_TIMEOUT_MS = 5000;
 const SEVERITIES = new Set(["info", "warning", "critical"]);
 const MAX_DEADLINES = 200;
@@ -22,16 +24,20 @@ const num = (v) => (v != null && v !== "" && Number.isFinite(Number(v)) ? Number
 const nat = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 
-// GET <baseUrl><path>?<query> mit Geheimnis → { ok: true, data } | { ok: false, reason }
-async function getJson(baseUrl, path, query, { secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+// GET <baseUrl><path>?<query> an den Dienst `target` (Dienst-Token, im Übergang zusätzlich das
+// Geheimnis; lib/service-auth.js) → { ok: true, data } | { ok: false, reason }
+async function getJson(target, baseUrl, path, query, { secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const qs = Object.entries(query).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}${path}?${qs}`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+    const res = await serviceFetch(target, `${root}${path}?${qs}`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     // 404: Kunde dort unbekannt, falsches Geheimnis oder die Route gibt es (noch) nicht — für den
@@ -73,7 +79,7 @@ function cleanAvailability(data) {
 async function fetchAvailability(centralId, month, { baseUrl, secret, fetchImpl, timeoutMs } = {}) {
   const pre = preflight(centralId, secret);
   if (pre) return pre;
-  const r = await getJson(baseUrl, "/api/internal/report/monthly", { customer: centralId, month }, { secret, fetchImpl, timeoutMs });
+  const r = await getJson("status", baseUrl, "/api/internal/report/monthly", { customer: centralId, month }, { secret, fetchImpl, timeoutMs });
   if (!r.ok) return { available: false, reason: r.reason };
   return cleanAvailability(r.data) || { available: false, reason: "antwort-ungueltig" };
 }
@@ -101,7 +107,7 @@ function cleanSecurity(data) {
 async function fetchSecurity(centralId, month, { baseUrl, secret, fetchImpl, timeoutMs } = {}) {
   const pre = preflight(centralId, secret);
   if (pre) return pre;
-  const r = await getJson(baseUrl, "/api/internal/report/monthly", { customer: centralId, month }, { secret, fetchImpl, timeoutMs });
+  const r = await getJson("doku", baseUrl, "/api/internal/report/monthly", { customer: centralId, month }, { secret, fetchImpl, timeoutMs });
   if (!r.ok) return { available: false, reason: r.reason };
   return cleanSecurity(r.data) || { available: false, reason: "antwort-ungueltig" };
 }
@@ -144,7 +150,7 @@ function normalizeDeadlines(raw, { days = 90, today } = {}) {
 async function fetchDeadlines(centralId, days, { baseUrl, secret, fetchImpl, timeoutMs, today } = {}) {
   const pre = preflight(centralId, secret);
   if (pre) return { ...pre, items: [] };
-  const r = await getJson(baseUrl, "/api/internal/deadlines", { customer: centralId, days: String(days) }, { secret, fetchImpl, timeoutMs });
+  const r = await getJson("doku", baseUrl, "/api/internal/deadlines", { customer: centralId, days: String(days) }, { secret, fetchImpl, timeoutMs });
   if (!r.ok) return { available: false, reason: r.reason, items: [] };
   const looksRight = Array.isArray(r.data) || (isObj(r.data) && (Array.isArray(r.data.items) || Array.isArray(r.data.deadlines)));
   if (!looksRight) return { available: false, reason: "antwort-ungueltig", items: [] };

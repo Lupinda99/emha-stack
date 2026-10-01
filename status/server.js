@@ -404,7 +404,7 @@ function createApp() {
   // (Europe/Berlin). Aufrufer ist der Service Desk (tickets), Geheimnis wie die übrigen Fan-out-Routen;
   // unbekannter Kunde, Kunde im Papierkorb und fehlendes Geheimnis sind gleichermaßen 404 (Vertrag 2.2).
   // Ein ungültiger oder zukünftiger Monat ist 400 — das Geheimnis ist da schon geprüft.
-  app.get("/api/internal/report/monthly", requireConsoleSecret, (req, res) => {
+  app.get("/api/internal/report/monthly", consoleFrom("tickets"), (req, res) => {
     const centralId = String(req.query.customer || "").trim();
     const customer = centralId ? db.prepare("SELECT id, central_id, name, active FROM customers WHERE central_id = ?").get(centralId) : null;
     if (!customer || !customer.active) return res.status(404).json({ error: "Nicht gefunden" });
