@@ -64,7 +64,8 @@ const ACTIVITY = [
   { at: "2026-09-30T08:00:00.000Z", title: "Fernsteuerung (Desktop)", detail: "", actor: "m.weber", kind: "remote" },
 ];
 const activityOf = async () => ACTIVITY;
-const brief = (pool, key, opts = {}) => buildBrief(pool, key, { perms: ALL, now: NOW, activityOf, ...opts });
+const healthOf = async () => null;
+const brief = (pool, key, opts = {}) => buildBrief(pool, key, { perms: ALL, now: NOW, activityOf, healthOf, ...opts });
 const rmmQueries = (pool) => pool.calls.filter((c) => /rmm_/.test(c.sql));
 
 test("Schlüssel: nur g<zahl> oder r<zahl>", () => {
@@ -219,6 +220,25 @@ test("Aktivitäten: höchstens fünf, neueste zuerst, nur Titel und Zeit — kei
   const broken = await brief(fakePool(), "g12", { activityOf: async () => { throw new Error("kaputt"); } });
   assert.deepEqual(broken.activity, []);
   assert.equal(broken.name, "FW-01");
+});
+
+test("Gesundheitsscore (D1): Zahl und Wort der Stufe mit rmm.view und Agent; sonst fehlt das Feld", async () => {
+  const asked = [];
+  const live = async (pool, { agentId, now }) => { asked.push([agentId, now]); return { score: 42, level: "kritisch", word: "kritisch", sign: "✕", reasons: [{ points: 25, text: "geheim?" }] }; };
+  const b = await brief(fakePool(), "g12", { healthOf: live });
+  assert.deepEqual(b.health, { score: 42, label: "kritisch", level: "kritisch" }, "nur Zahl, Wort und Stufe — keine Gründe");
+  assert.deepEqual(asked, [[AGENT.id, NOW]]);
+  // Ohne rmm.view, ohne Agent und für Schrankgeräte wird gar nicht gerechnet.
+  asked.length = 0;
+  assert.equal((await brief(fakePool(), "g12", { perms: new Set(["doku.secrets"]), healthOf: live })).health, undefined);
+  assert.equal((await brief(fakePool({ agent: [] }), "g12", { healthOf: live })).health, undefined);
+  assert.equal((await brief(fakePool({ general: [], rack: [{ ...DEVICE, rack_name: "R1" }] }), "r3", { healthOf: live })).health, undefined);
+  assert.equal(asked.length, 0);
+  // Kein Wert (Agent wartet) oder eine kaputte Rechnung: Feld fehlt, die Karte steht.
+  assert.equal((await brief(fakePool(), "g12", { healthOf: async () => null })).health, undefined);
+  const broken = await brief(fakePool(), "g12", { healthOf: async () => { throw new Error("kaputt"); } });
+  assert.equal(broken.health, undefined);
+  assert.equal(broken.agent.word, "online");
 });
 
 test("activityFor: Befehle, Updates und Fernsitzungen — nie Alarme oder Doku-Änderungen — des einen Geräts", async () => {

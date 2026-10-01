@@ -9,7 +9,7 @@
 // server.js (briefPermissionSet) wie beim Verknüpft-Chip. Was darin steht, bestimmt die Antwort:
 //   - kein Aufrufer / kein tool-doku  → `{}` (ohne eine einzige Abfrage)
 //   - Gerät, Typ, Kunde, Standort     → jeder doku-Nutzer
-//   - Agent, Alarme, Aktivitäten, Neustart, Knöpfe → nur mit rmm.view
+//   - Agent, Alarme, Aktivitäten, Neustart, Knöpfe, Gesundheitsscore (D1) → nur mit rmm.view
 //   - Zugangsdaten nur als ZAHL       → nur mit doku.secrets (wie lib/related.js)
 // Nie ein Geheimnis: die Zugangsdaten-Abfrage zählt nur (count(*)), das Gerätekennwort wird nur auf
 // Vorhandensein verglichen, Agent-Kennungen (Hash, GUID, Seriennummer, MAC) stehen in keiner Abfrage.
@@ -99,10 +99,17 @@ async function activityFor(pool, { customerId, deviceId }, { overview } = {}) {
   return lists.flatMap((l) => (l && Array.isArray(l.rows) ? l.rows : []));
 }
 
+// Gesundheitsscore (Paket D1) des Agenten, live gerechnet wie auf der Geräteseite
+// (lib/health-score-store.js computeLive). null: kein Wert (Agent wartet, gesperrt, widerrufen).
+async function healthFor(pool, { agentId, now = Date.now() }) {
+  const [live] = await require("./health-score-store").computeLive(pool, { agentIds: [agentId], now });
+  return live && Number.isInteger(live.score) ? live : null;
+}
+
 const when = (row) => Date.parse(row.at) || 0;
 
 // key: g<id> | r<id>. perms: Set der Rechte des Aufrufers oder null (→ `{}`).
-async function buildBrief(pool, key, { perms, customer = null, now = Date.now(), activityOf = activityFor } = {}) {
+async function buildBrief(pool, key, { perms, customer = null, now = Date.now(), activityOf = activityFor, healthOf = healthFor } = {}) {
   if (!(perms instanceof Set) || !KEY_RE.test(String(key || ""))) return {};
   const general = key[0] === "g";
   const id = Number(key.slice(1));
@@ -140,6 +147,9 @@ async function buildBrief(pool, key, { perms, customer = null, now = Date.now(),
       const metric = metricsRes && metricsRes.rows[0];
       out.pendingReboot = (metric && metric.pending_reboot === true) || agent.heartbeat_state === "pending_reboot";
       out.can = { remote: perms.has("rmm.remote.desktop"), reboot: perms.has("rmm.command.reboot"), script: perms.has("rmm.script.run") };
+      // Zahl und Wort der Stufe; scheitert die Rechnung, fehlt nur diese Zeile der Karte.
+      const health = await Promise.resolve().then(() => healthOf(pool, { agentId: agent.id, now })).catch(() => null);
+      if (health && Number.isInteger(health.score)) out.health = { score: health.score, label: health.word || "", level: health.level || null };
     } else {
       out.pendingReboot = null;
     }
@@ -168,7 +178,7 @@ async function buildBrief(pool, key, { perms, customer = null, now = Date.now(),
 // Dienst-Endpunkte: Dienst-Token von tickets (im Übergang CUSTOMERS_INTERNAL_SECRET), sonst 404.
 // permissionsOf(req) → Promise<Set|null>; ?customer= (zentrale Kundenkennung) bindet das Gerät an den
 // Kunden des Tickets, passt es nicht, ist die Antwort `{}`.
-function briefRouter({ getPool, secret, permissionsOf, activityOf }) {
+function briefRouter({ getPool, secret, permissionsOf, activityOf, healthOf }) {
   return function briefMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const m = /^\/([^/]+)\/brief\/?$/.exec(req.path || "");
@@ -177,7 +187,7 @@ function briefRouter({ getPool, secret, permissionsOf, activityOf }) {
     if (!KEY_RE.test(m[1])) return res.status(400).json({ error: "Ungültiger Geräteschlüssel." });
     const customer = req.query && req.query.customer ? String(req.query.customer).trim().slice(0, 64) : null;
     Promise.resolve(permissionsOf(req))
-      .then((perms) => buildBrief(getPool(), m[1], { perms, customer, activityOf: activityOf || undefined }))
+      .then((perms) => buildBrief(getPool(), m[1], { perms, customer, activityOf: activityOf || undefined, healthOf: healthOf || undefined }))
       .then((brief) => {
         res.set("Cache-Control", "no-store");
         res.json(brief);
@@ -186,4 +196,4 @@ function briefRouter({ getPool, secret, permissionsOf, activityOf }) {
   };
 }
 
-module.exports = { buildBrief, briefRouter, activityFor, agentWord, KEY_RE };
+module.exports = { buildBrief, briefRouter, activityFor, healthFor, agentWord, KEY_RE };

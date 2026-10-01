@@ -476,6 +476,8 @@ was die IT-Dokumentation und das RMM über das Gerät wissen:
 
 - den **Zustand des Agenten** mit Zeichen und Wort (online, verzögert, offline, noch nie gemeldet,
   Quarantäne, wartet auf Freigabe) samt **letztem Kontakt**,
+- den **Gesundheitsscore** des Geräts als Zahl von 100 mit Stufe (✓ gut, ! beobachten, ✕ kritisch),
+  derselbe Wert wie auf der Geräteseite der IT-Dokumentation,
 - Kunde, Standort, **System** und **letzte IP**, ob ein **Neustart aussteht**,
 - die **offenen Alarme** mit Schwere (kritisch, Fehler, Warnung, Info) und Zeit,
 - die **letzten fünf Aktivitäten** (Skripte, Updates, Fernsitzungen) und
@@ -651,8 +653,10 @@ Wer das Problem-Ticket **löst oder schließt**, wird gefragt, ob die offenen Ei
 Mit „Ja“ bekommt jeder Einzelfall den jüngsten Kommentar des Problem-Tickets als interne Notiz und
 denselben Status; die Melder werden wie bei jedem Lösen benachrichtigt.
 
-Die Übersicht steht unter **Auswertung → Wiederkehrende Störungen** (Filter Kunde und Art). In
-der Kundenakte zählt die Kachel „Wiederkehrende Muster“ mit; die Startseite meldet „Wiederkehrende
+Die Übersicht steht unter **Auswertung → Wiederkehrende Störungen** (Filter Kunde und Art) und braucht
+wie die übrige Auswertung das Recht „Leistungsnachweis, Monatsberichte und Auswertungen sehen“; Marker und
+Einzelfälle in der Ticketakte sieht jeder. In der Kundenakte zählt die Kachel „Wiederkehrende Muster“ mit
+(ebenfalls nur mit diesem Recht); die Startseite meldet „Wiederkehrende
 Störung bei <Kunde>“, solange es noch kein Problem-Ticket gibt. Auf der Geräteseite in der
 Dokumentation steht über den Tickets „Alarm 4× in 30 Tagen – Problem-Ticket T-…“. Für alles, was
 etwas ändert, braucht es das Recht „Tickets bearbeiten“, fürs Anlegen zusätzlich „Tickets anlegen“.

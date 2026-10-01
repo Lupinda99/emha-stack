@@ -228,6 +228,16 @@ if (!enabled) {
     assert.equal(await store.agentDetail(db.pool, 999999, { now: Date.now() }), null);
   });
 
+  test("Gerätekarte der Ticketakte (D4): healthFor rechnet denselben Wert wie die Geräteseite, ohne Wert null", async () => {
+    const { healthFor } = require("./device-brief");
+    const d = await store.agentDetail(db.pool, ids.aKrank, { now: Date.now() });
+    const h = await healthFor(db.pool, { agentId: ids.aKrank, now: Date.now() });
+    assert.equal(h.score, d.score);
+    assert.equal(h.word, "kritisch");
+    assert.equal(h.level, "kritisch");
+    assert.equal(await healthFor(db.pool, { agentId: ids.aQuar, now: Date.now() }), null);
+  });
+
   test("Kunde: Wert, Wort, Trend gegen vor 7 Tagen, schlechteste Geräte mit Hauptgrund", async () => {
     await q(`INSERT INTO rmm_health_customer_daily (customer_id, day, score, devices) VALUES ($1, $2, 75, 3)`, [ids.A, hs.addDays(TODAY, -7)]);
     const c = await store.customerHealth(db.pool, ids.A, { now: Date.now() });

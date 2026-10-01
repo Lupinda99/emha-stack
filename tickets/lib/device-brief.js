@@ -26,6 +26,8 @@ const KEY_RE = /^[gr][1-9]\d{0,9}$/;
 const CENTRAL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const AGENT_STATES = new Set(["online", "delayed", "offline", "never", "quarantined", "pending"]);
 const SEVERITIES = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Info" };
+// Stufen des Gesundheitsscores (doku lib/health-score.js LEVELS, Paket D1).
+const HEALTH_LEVELS = new Set(["gut", "beobachten", "kritisch"]);
 const MAX_ITEMS = 5;
 
 const str = (v, n) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, n) : "");
@@ -60,6 +62,11 @@ function sanitizeBrief(raw, key) {
       word: str(a.word, 40), state: AGENT_STATES.has(a.state) ? a.state : "unknown", online: bool(a.online) && a.state === "online",
       hostname: str(a.hostname, 200), version: str(a.version, 40), lastContactAt: isoOrNull(a.lastContactAt),
     };
+  }
+  const h = raw.health && typeof raw.health === "object" ? raw.health : null;
+  if (h && Number.isInteger(h.score) && h.score >= 0 && h.score <= 100) {
+    const level = HEALTH_LEVELS.has(h.level) ? h.level : null;
+    out.health = { score: h.score, label: str(h.label, 20) || level || "", level };
   }
   if (raw.pendingReboot === true || raw.pendingReboot === false) out.pendingReboot = raw.pendingReboot;
   else if (raw.pendingReboot !== undefined) out.pendingReboot = null;

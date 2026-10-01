@@ -35,6 +35,8 @@
     pending: ["status-warn", "!"],
   };
   const SEVERITY_SIGNS = { critical: ["status-fail", "!"], error: ["status-fail", "!"], warning: ["status-warn", "!"], info: ["status-unknown", "i"] };
+  // Stufen des Gesundheitsscores (doku, Paket D1): Zeichen wie auf der Geräteseite in doku.
+  const HEALTH_SIGNS = { gut: ["status-ok", "✓"], beobachten: ["status-warn", "!"], kritisch: ["status-fail", "✕"] };
   const WHY_NOT_ONLINE = {
     delayed: "das Gerät hat sich zuletzt vor einigen Minuten gemeldet und gilt noch nicht als online.",
     offline: "das Gerät ist offline.",
@@ -116,6 +118,10 @@
       row("Zustand", '<span class="muted">RMM-Angaben sind für dich nicht freigegeben</span>');
     } else {
       row("Zustand", '<span class="muted">Kein RMM-Agent auf diesem Gerät</span>');
+    }
+    if (brief.health) {
+      const h = brief.health;
+      row("Gesundheit", `<strong>${esc(h.score)}</strong> <span class="muted">von 100</span> · ${sign(HEALTH_SIGNS, h.level, h.label || "unbekannt", esc)}`);
     }
     if (brief.customer && brief.customer.name) row("Kunde", esc(brief.customer.name));
     if (brief.location) row("Standort", esc(brief.location));

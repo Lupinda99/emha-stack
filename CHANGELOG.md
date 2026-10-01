@@ -90,6 +90,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **doku `GET /api/internal/devices/:key/brief`** (nur Absender tickets, Dienst-Token): Kurzfassung des Geräts mit den
   Rechten des Ticket-Nutzers — ohne Recht `{}`, RMM nur mit `rmm.view`, Zugangsdaten-Zahl nur mit `doku.secrets`, nie ein
   Geheimnis. tickets bereinigt die Antwort und merkt sie 30 s je Gerät und Nutzer.
+- **Gesundheitsscore in der Karte „Gerät“** (Zusammenführung D1 + D4): das Brief liefert mit `rmm.view` das Feld
+  `health { score, label, level }`, live gerechnet wie die Geräteseite (`healthFor` in `doku/lib/device-brief.js`); tickets
+  reicht nur ganze Zahlen 0–100 mit bekannter Stufe durch, die Karte zeigt Zahl, Zeichen und Wort.
 - **Übergabe `action=`**: `shared/handoff.js` liest zusätzlich `action`; doku (`public/ticket-handoff.js`) kennt nur `remote`,
   `reboot`, `script`, führt zu Fernsteuerung / Details › Benutzer und Anmeldungen / Skripte, zeigt „Aus Ticket T-… geöffnet,
   noch nichts ausgeführt“ und setzt den Fokus — nie ein Klick, kein Netzzugriff.

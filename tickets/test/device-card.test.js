@@ -97,6 +97,17 @@ test("Zustandswörter: jedes mit eigenem Zeichen und Wort, offline und Quarantä
   assert.match(none, /Kein RMM-Agent/);
 });
 
+test("Gesundheitsscore (D1): Zahl UND Stufe mit Zeichen und Wort; ohne Wert keine Zeile", () => {
+  const card = (health) => html(ok({ ...BRIEF, health }));
+  const crit = card({ score: 42, label: "kritisch", level: "kritisch" });
+  assert.match(crit, /<dt>Gesundheit<\/dt><dd><strong>42<\/strong> <span class="muted">von 100<\/span> · <span class="status-fail"><span aria-hidden="true">✕<\/span> kritisch<\/span><\/dd>/);
+  assert.match(card({ score: 72, label: "beobachten", level: "beobachten" }), /<strong>72<\/strong>.*<span class="status-warn"><span aria-hidden="true">!<\/span> beobachten<\/span>/);
+  assert.match(card({ score: 96, label: "gut", level: "gut" }), /<strong>96<\/strong>.*<span class="status-ok"><span aria-hidden="true">✓<\/span> gut<\/span>/);
+  assert.match(card({ score: 50, label: "", level: null }), /<strong>50<\/strong>.*<span class="status-unknown"><span aria-hidden="true">\?<\/span> unbekannt<\/span>/);
+  assert.match(card({ score: 50, label: "<img>", level: "kritisch" }), /&lt;img&gt;/);
+  assert.doesNotMatch(html(ok(BRIEF)), /Gesundheit/);
+});
+
 test("Ausstehender Neustart: ja mit Warnzeichen, unbekannt ohne Aussage", () => {
   assert.match(html(ok({ ...BRIEF, pendingReboot: true })), /<span class="status-warn"><span aria-hidden="true">!<\/span> ausstehend<\/span>/);
   const unknown = html(ok({ ...BRIEF, agent: null, pendingReboot: null, can: { remote: false, reboot: false, script: false } }));

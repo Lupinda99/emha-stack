@@ -28,6 +28,7 @@ const RAW = {
   key: "g12", name: "FW-01", kind: "Firewall", os: "FreeBSD 14", ip: "10.10.0.77",
   customer: { centralId: CENTRAL, name: "Musterbau GmbH" }, location: "Zentrale Ulm",
   agent: { word: "online", state: "online", online: true, hostname: "FW-01", version: "2.7.3", lastContactAt: "2026-10-01T11:58:00.000Z" },
+  health: { score: 72, label: "beobachten", level: "beobachten" },
   pendingReboot: false,
   alerts: { total: 1, items: [{ id: 9, severity: "critical", severityWord: "kritisch", title: "Festplatte C: voll", since: "2026-10-01T10:30:00.000Z", state: "offen" }] },
   activity: [{ at: "2026-10-01T11:30:00.000Z", title: "Windows-Updates installiert" }],
@@ -80,12 +81,25 @@ test("sanitizeBrief: Längen begrenzt, Typen streng, Knöpfe nur bei echtem true
   assert.deepEqual(out.can, { remote: false, reboot: false, script: true });
 });
 
+test("sanitizeBrief: Gesundheitsscore (D1) nur als ganze Zahl 0–100 mit bekannter Stufe, Wort begrenzt", () => {
+  const h = (health) => B.sanitizeBrief({ ...RAW, health }, "g12").health;
+  assert.deepEqual(h({ score: 42, label: "kritisch", level: "kritisch", reasons: [{ text: "x" }] }), { score: 42, label: "kritisch", level: "kritisch" });
+  assert.deepEqual(h({ score: 90, level: "gut" }), { score: 90, label: "gut", level: "gut" }, "ohne Wort steht die Stufe");
+  assert.deepEqual(h({ score: 61, label: "beobachten", level: "<b>" }), { score: 61, label: "beobachten", level: null });
+  assert.equal(h({ score: 101, label: "gut", level: "gut" }), undefined);
+  assert.equal(h({ score: 7.5, label: "kritisch", level: "kritisch" }), undefined);
+  assert.equal(h({ score: "80", label: "gut", level: "gut" }), undefined);
+  assert.equal(h(null), undefined);
+  assert.equal(h({ score: 50, label: "x".repeat(50), level: "kritisch" }).label.length, 20);
+});
+
 test("sanitizeBrief: ohne RMM-Block (kein Recht) bleiben Agent, Alarme und Aktivitäten weg", () => {
   const out = B.sanitizeBrief({ key: "g12", name: "FW-01", kind: "Firewall", os: "", ip: "", customer: { centralId: CENTRAL, name: "Musterbau GmbH" }, location: "", agent: null, can: { remote: false, reboot: false, script: false } }, "g12");
   assert.equal(out.agent, null);
   assert.equal(out.alerts, undefined);
   assert.equal(out.activity, undefined);
   assert.equal(out.pendingReboot, undefined);
+  assert.equal(out.health, undefined);
 });
 
 // --- Aufruf, Zwischenspeicher, Ausfall --------------------------------------------------------------
