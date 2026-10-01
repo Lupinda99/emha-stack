@@ -63,6 +63,21 @@ exit 0
   return { bin: fwd(bin), calls: () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8") : ""), meshPass: () => (fs.existsSync(state) ? fs.readFileSync(state, "utf8") : "") };
 }
 
+test("rotate-secret.js (ohne bash, läuft auch in der CI): doppelte Zeilen, Länge, Ablehnung, Dienste", () => {
+  const { rotateEnv } = require(path.join(root, "scripts", "secrets", "rotate-secret.js"));
+  let n = 0;
+  const random = (bytes) => `${"x".repeat(bytes * 2 - 1)}${++n}`;
+  const r = rotateEnv("# Kopf\nTICKETS_ALERTS_SECRET=a\nDOMAIN=d\nTICKETS_ALERTS_SECRET=b\n", ["TICKETS_ALERTS_SECRET", "REMOTE_LOGIN_KEY"], { manifest, random });
+  const lines = r.text.split("\n");
+  assert.equal(lines.filter((l) => l.startsWith("TICKETS_ALERTS_SECRET=")).length, 2, "beide Zeilen ersetzt, keine entfernt");
+  assert.ok(lines.filter((l) => l.startsWith("TICKETS_ALERTS_SECRET=")).every((l) => l === `TICKETS_ALERTS_SECRET=${"x".repeat(63)}1`));
+  assert.equal(envValue(r.text, "REMOTE_LOGIN_KEY").length, 160, "80 Byte laut Manifest");
+  assert.deepEqual(r.added, ["REMOTE_LOGIN_KEY"]);
+  assert.deepEqual(r.services, [...new Set([...manifest.geheimnisse.TICKETS_ALERTS_SECRET.dienste, ...manifest.geheimnisse.REMOTE_LOGIN_KEY.dienste])].sort());
+  assert.equal(lines[0], "# Kopf");
+  for (const name of ["DOKU_ENCRYPTION_KEY", "SERVICE_KEY_DOKU", "DOMAIN", "GIBT_ES_NICHT"]) assert.throws(() => rotateEnv("", [name], { manifest }), /kein Geheimnis|nicht einfach tauschen/, name);
+});
+
 test("rotation-log.sh: schreibt <datum> <name>, --date, lehnt Unbekanntes ab, --init als Grundstand", { skip: skipBash }, () => {
   const t = tmpEnv("CONVERT_INTERNAL_SECRET=abc\nDOKU_PG_PASS=x\nDOMAIN=beispiel.test\nANTHROPIC_API_KEY=\n");
   try {

@@ -37,12 +37,17 @@ function rotateEnv(text, names, { manifest, random = (n) => crypto.randomBytes(n
     const r = rotatable(manifest, name);
     if (r.error) throw new Error(r.error);
     const value = random(r.bytes);
-    const i = lines.findIndex((l) => l.startsWith(`${name}=`));
-    if (i < 0) {
+    // Jede Zeile des Namens: steht er doppelt in der .env, nimmt docker compose die letzte.
+    let found = false;
+    lines.forEach((l, i) => {
+      if (l.startsWith(`${name}=`)) {
+        lines[i] = `${name}=${value}`;
+        found = true;
+      }
+    });
+    if (!found) {
       lines.push(`${name}=${value}`);
       added.push(name);
-    } else {
-      lines[i] = `${name}=${value}`;
     }
     rotated.push(name);
     for (const s of r.entry.dienste) services.add(s);
