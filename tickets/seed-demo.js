@@ -650,10 +650,55 @@ function run({ dryRun = false, contacts = null } = {}) {
   seedTelefonie(db, now, dryRun, summary);
   seedApi(db, now, dryRun, summary);
   seedAiSuggestions(db, now, dryRun, summary);
+  seedCsat(db, { now, dryRun, summary });
   // Angebote (Welle 4): ein Entwurf, ein versendetes, ein angenommenes Angebot der Musterbau GmbH.
   summary.quotesCreated = seedQuotes(db, { now, dryRun, contacts }).created;
   linkDemoContacts(db, contacts, dryRun, summary);
   return summary;
+}
+
+// Zufriedenheit (P16 csat): Bewertungen zu erledigten Demo-Tickets, wie sie das Kundenportal anlegt
+// (Bewertung, interne Notiz, Verlaufseintrag) -- darunter eine schlechte (steht 14 Tage in der Attention
+// Queue) und eine Abfrage-Mail zum geschlossenen Ticket der Zahnarztpraxis. Nur Tickets mit exakt dem
+// Demo-Titel und nur, wenn noch keine Bewertung existiert; ein zweiter Lauf legt nichts doppelt an. Den
+// Schalter „Zufriedenheitsabfrage“ bekommt nur der Portal-Demo-Kunde (Musterbau), und nur beim ersten
+// Anlegen -- ein später bewusst ausgeschalteter Schalter bleibt aus.
+const DEMO_CSAT = [
+  { customer: "Musterbau GmbH", title: "Office-Lizenzen verlängern", score: 5, comment: "Schnell erledigt, vielen Dank.", ageHours: 30 },
+  { customer: "Zahnarztpraxis Dr. Beispiel", title: "Neuer Mitarbeiter-Account Empfang", score: 4, comment: "", ageHours: 150, request: true },
+  { customer: "Zahnarztpraxis Dr. Beispiel", title: "Passwort am Empfang zurückgesetzt", score: 2, comment: "Es hat zu lange gedauert, bis sich jemand gemeldet hat.", ageHours: 20 },
+  { customer: "Kanzlei Muster & Partner", title: "Outlook-Regel für Fristenpostfach", score: 3, comment: "", ageHours: 40 },
+  { customer: "Kanzlei Muster & Partner", title: "Garantiefall: Netzteil Scanner getauscht", score: 5, comment: "", ageHours: 25 },
+];
+
+function seedCsat(db, { now, dryRun, summary }) {
+  summary.csatRatingsCreated = 0;
+  for (const d of DEMO_CSAT) {
+    const customer = findCustomer(db, d.customer);
+    const ticket = customer ? findTicket(db, customer.id, d.title) : null;
+    if (!ticket) {
+      if (dryRun) summary.csatRatingsCreated++; // würde mit den Demo-Tickets entstehen
+      continue;
+    }
+    if (db.prepare("SELECT 1 FROM ticket_ratings WHERE ticket_id = ?").get(ticket.id)) continue;
+    summary.csatRatingsCreated++;
+    if (dryRun) continue;
+    const at = now - d.ageHours * HOUR;
+    const who = ticket.reporter_name || "Kontakt im Kundenportal";
+    db.transaction(() => {
+      db.prepare("INSERT INTO ticket_ratings (ticket_id, contact_central_id, score, comment, created_at, assignee) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(ticket.id, ticket.contact_central_id || null, d.score, d.comment, at, ticket.assignee || null);
+      db.prepare("INSERT INTO ticket_comments (ticket_id, author, origin, origin_contact_id, body, internal, created_at) VALUES (?, ?, 'portal', ?, ?, 1, ?)")
+        .run(ticket.id, who, ticket.contact_central_id || null, `Zufriedenheit aus dem Kundenportal: ${d.score} von 5${d.comment ? `\nKommentar: ${d.comment}` : ""}`, at);
+      db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, NULL, 'portal_rating', ?, ?)")
+        .run(ticket.id, JSON.stringify({ contactName: who, score: d.score }), at);
+      if (d.request) {
+        db.prepare("INSERT OR IGNORE INTO csat_requests (ticket_id, contact_central_id, sent_at) VALUES (?, ?, ?)")
+          .run(ticket.id, ticket.contact_central_id || null, at - 2 * HOUR);
+      }
+      if (d.customer === PORTAL_DEMO_CUSTOMER) db.prepare("UPDATE customers SET csat_enabled = 1 WHERE id = ?").run(customer.id);
+    })();
+  }
 }
 
 // Zwei Musterbau-Tickets mit gespeichertem Beispiel-Vorschlag der KI-Einordnung (Karte „KI-Vorschlag"
@@ -1051,9 +1096,10 @@ function printSummary(summary, dryRun) {
   console.log(`  API & Webhooks ${verb}: ${summary.apiKeysCreated || 0} Demo-Schlüssel (ohne gültigen Klartext) · ${summary.webhooksCreated || 0} Demo-Webhook (aus, example.com)`);
   console.log(`  KI-Vorschläge (Beispiel, ohne API-Aufruf) ${verb}: ${summary.aiSuggestionsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Angebote (Demo: Entwurf, versendet, angenommen) ${verb}: ${summary.quotesCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
+  console.log(`  Zufriedenheit (Demo-Bewertungen aus dem Kundenportal, eine davon schlecht) ${verb}: ${summary.csatRatingsCreated || 0}`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -1090,4 +1136,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, seedProjects, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+module.exports = { run, seedProjects, seedCsat, DEMO_CSAT, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
