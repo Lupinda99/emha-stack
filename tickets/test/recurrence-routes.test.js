@@ -214,6 +214,16 @@ test("Zu Problem hinzufügen: Auswahl offener Problem-Tickets des Kunden, Vorfä
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.attached, 3);
   assert.equal((await call("GET", `/api/tickets/${state.problem2}`)).data.children.length, 3);
+  // Ein neuer Vorfall nach dem Anlegen: derselbe Weg hängt nur ihn nach.
+  const late = await newTicket("VPN Verbindung bricht wieder ab");
+  const lateRec = (await call("GET", `/api/tickets/${late}`)).data.recurrence;
+  assert.equal(lateRec.id, rec.id);
+  assert.equal(lateRec.count, 4);
+  assert.equal(lateRec.problem.id, state.problem2);
+  assert.ok(lateRec.incidents.some((i) => i.id === late && i.parentId === null));
+  const join = await call("POST", `/api/recurrences/${rec.id}/attach`, { body: { problemId: state.problem2 } });
+  assert.equal(join.data.attached, 1);
+  assert.equal((await call("GET", `/api/tickets/${late}`)).data.parent.id, state.problem2);
 });
 
 test("Lösen des Problem-Tickets mit „Kinder mitlösen“: Einzelfälle gelöst, Lösung als interne Notiz übernommen", async () => {

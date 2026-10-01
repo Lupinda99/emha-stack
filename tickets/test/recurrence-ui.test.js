@@ -44,6 +44,10 @@ test("Marker: mit Problem-Ticket ein Link mit Wort statt der Anlegen-Knöpfe; oh
   assert.match(withProblem, /offen/);
   assert.doesNotMatch(withProblem, /rec-problem-new/);
   assert.doesNotMatch(withProblem, /rec-problem-add/);
+  assert.match(withProblem, /id="rec-problem-join"[^>]*>Neue Vorfälle an T-1040 hängen/, "Vorfälle ohne Problem-Ticket lassen sich nachziehen");
+  const allAttached = { ...REC, incidents: REC.incidents.map((i) => ({ ...i, parentId: 40 })), problem: { id: 40, label: "T-1040", word: "offen" } };
+  assert.doesNotMatch(UI.markerHtml(allAttached, { canEdit: true, fmt }), /rec-problem-join/);
+  assert.doesNotMatch(UI.markerHtml({ ...REC, problem: { id: 40, label: "T-1040", word: "gelöst" } }, { canEdit: true, fmt }), /rec-problem-join/, "an ein gelöstes Problem nicht");
   const readOnly = UI.markerHtml(REC, { canEdit: false, fmt });
   assert.doesNotMatch(readOnly, /rec-problem-new|rec-problem-add|rec-dismiss/);
   assert.match(readOnly, /rec-kb/, "Wissen prüfen darf jeder");
@@ -92,6 +96,8 @@ test("Übersicht: Tabelle Muster, Kunde, Anzahl, zuletzt, Problem-Ticket (Wort o
   assert.match(html, /bekannt/);
   assert.match(html, /data-rec-problem="7"/);
   assert.doesNotMatch(html, /data-rec-problem="8"/, "mit Problem-Ticket kein zweites");
+  assert.doesNotMatch(html, /data-rec-join="8"/, "gelöstes Problem-Ticket: nichts nachzuziehen");
+  assert.match(UI.overviewTableHtml([{ ...REC, id: 10, problem: { id: 43, label: "T-1043", word: "offen" } }], { canEdit: true, fmt }), /data-rec-join="10"/);
   assert.doesNotMatch(UI.overviewTableHtml(items, { canEdit: false, fmt }), /data-rec-dismiss|data-rec-problem|data-rec-restore/);
   assert.match(UI.overviewTableHtml([], { canEdit: true, fmt }), /class="empty-state"/);
 });

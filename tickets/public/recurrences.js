@@ -13,6 +13,8 @@
   const defaultFmt = (ms) => (ms ? new Date(ms).toLocaleDateString("de-DE") : "–");
   const fmtOf = (opts) => (opts && typeof opts.fmt === "function" ? opts.fmt : defaultFmt);
   const ticketHref = (id) => `#/tickets/${Number(id)}`;
+  // „⋯“ des gemeinsamen Zeilenmenüs (shared/row-menu.js); ohne das Skript (Tests) leer.
+  const menuButton = (label) => (root.stackRowMenu && typeof root.stackRowMenu.buttonHtml === "function" ? root.stackRowMenu.buttonHtml(label) : "");
 
   function countText(rec) {
     return rec.countText || `${rec.count}× in ${rec.windowDays} Tagen`;
@@ -21,6 +23,10 @@
   function problemWord(rec) {
     if (!rec || !rec.problem) return "–";
     return rec.problem.word || rec.problemWord || "offen";
+  }
+  // Ein offenes Problem-Ticket, an dem noch nicht alle Vorfälle hängen (neue Vorfälle nach dem Anlegen).
+  function hasLooseIncidents(rec) {
+    return !!(rec && rec.problem && problemWord(rec) === "offen" && (rec.incidents || []).some((i) => i.parentId !== rec.problem.id));
   }
   function newestIncident(rec) {
     return (rec.incidents || []).reduce((best, i) => (!best || (i.createdAt || 0) > (best.createdAt || 0) ? i : best), null);
@@ -42,6 +48,7 @@
       ? `<div class="toolbar no-print">
           ${rec.problem ? "" : `<button type="button" class="btn btn-secondary btn-sm" id="rec-problem-new">Problem-Ticket anlegen</button>
           <button type="button" class="btn btn-ghost btn-sm" id="rec-problem-add">Zu Problem hinzufügen</button>`}
+          ${hasLooseIncidents(rec) ? `<button type="button" class="btn btn-secondary btn-sm" id="rec-problem-join">Neue Vorfälle an ${esc(rec.problem.label)} hängen</button>` : ""}
           <button type="button" class="btn btn-ghost btn-sm" id="rec-dismiss">Ignorieren</button>
         </div>`
       : "";
@@ -80,11 +87,12 @@
         <td>${esc(c.title)}</td>
         <td>${esc(c.statusWord || c.status)}</td>
         <td>${esc(fmt(c.createdAt))}</td>
+        <td class="row-menu-cell no-print">${menuButton(`Aktionen für ${c.label}`)}</td>
       </tr>`).join("");
     return `<section class="card" data-fold="children" aria-labelledby="h-children">
       <div class="card-head"><h2 class="card-title" id="h-children">Einzelfälle <span class="muted">(${list.length})</span></h2></div>
       <div class="table-wrap"><table class="data-table">
-        <thead><tr><th scope="col">Ticket</th><th scope="col">Titel</th><th scope="col">Status</th><th scope="col">Angelegt</th></tr></thead>
+        <thead><tr><th scope="col">Ticket</th><th scope="col">Titel</th><th scope="col">Status</th><th scope="col">Angelegt</th><th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
       <p class="hint">Beim Lösen dieses Problem-Tickets fragt der Service Desk, ob die offenen Einzelfälle mitgelöst werden.</p>
@@ -114,17 +122,21 @@
         if (!rec.problem) {
           acts.push(`<button type="button" class="btn btn-secondary btn-sm" data-rec-problem="${Number(rec.id)}">Problem-Ticket anlegen</button>`);
           acts.push(`<button type="button" class="btn btn-ghost btn-sm" data-rec-attach="${Number(rec.id)}" data-customer="${Number(rec.customerId)}">Zu Problem</button>`);
+        } else if (hasLooseIncidents(rec)) {
+          acts.push(`<button type="button" class="btn btn-secondary btn-sm" data-rec-join="${Number(rec.id)}">Neue Vorfälle anhängen</button>`);
         }
         acts.push(`<button type="button" class="btn btn-ghost btn-sm" data-rec-dismiss="${Number(rec.id)}">Ignorieren</button>`);
       }
     }
-    return `<tr data-rec-row="${Number(rec.id)}">
+    // Aktionen als Einträge des Zeilenmenüs (Playbook 7a): die Knöpfe liegen verborgen in
+    // data-row-actions, Rechtsklick und „⋯“ machen daraus Menüeinträge.
+    return `<tr data-row-menu="" data-rec-row="${Number(rec.id)}">
       <th scope="row">${name}<div class="muted small">${esc(rec.kindWord || "")}${rec.dismissed ? ` · ignoriert${rec.dismissReason ? `: ${esc(rec.dismissReason)}` : ""}` : ""}</div></th>
       <td>${esc(rec.customerName || "")}</td>
       <td>${esc(countText(rec))}</td>
       <td>${esc(fmt(rec.lastAt))}</td>
       <td>${problem}</td>
-      <td><div class="cluster">${acts.join("")}</div></td>
+      <td class="row-menu-cell no-print">${menuButton(`Aktionen für ${rec.title}`)}<div data-row-actions hidden>${acts.join("")}</div></td>
     </tr>`;
   }
   function overviewTableHtml(items, opts = {}) {
@@ -132,7 +144,7 @@
       return `<div class="empty-state"><h2>Keine wiederkehrenden Störungen</h2><p>Erkannt wird derselbe Alarm 3× in 30 Tagen und eine ähnliche Anfrage eines Kunden (gleiche Kategorie) 3× in 60 Tagen.</p></div>`;
     }
     return `<div class="table-wrap"><table class="data-table">
-      <thead><tr><th scope="col">Muster</th><th scope="col">Kunde</th><th scope="col">Anzahl</th><th scope="col">Zuletzt</th><th scope="col">Problem-Ticket</th><th scope="col">Aktionen</th></tr></thead>
+      <thead><tr><th scope="col">Muster</th><th scope="col">Kunde</th><th scope="col">Anzahl</th><th scope="col">Zuletzt</th><th scope="col">Problem-Ticket</th><th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${items.map((r) => overviewRowHtml(r, opts)).join("")}</tbody>
     </table></div>`;
   }
@@ -188,6 +200,17 @@
     });
   }
 
+  // Neue Vorfälle an das schon vorhandene, offene Problem-Ticket des Musters hängen.
+  async function joinProblem(rec, after) {
+    try {
+      const r = await api(`/api/recurrences/${rec.id}/attach`, { method: "POST", body: { problemId: rec.problem.id } });
+      flash(`${r.attached} ${r.attached === 1 ? "Vorfall" : "Vorfälle"} an ${r.label} gehängt.`);
+      if (after) after();
+    } catch (err) {
+      root.stackDialog.error(err.message);
+    }
+  }
+
   async function dismissPattern(rec, after) {
     const reason = await root.stackDialog.prompt("Warum ist dieses Muster kein Problem? Der Grund steht in der Übersicht unter „Ignorierte zeigen“.", { title: "Muster ignorieren", value: "", confirmLabel: "Ignorieren" });
     if (reason == null) return;
@@ -219,6 +242,7 @@
     if (rec) {
       document.getElementById("rec-problem-new")?.addEventListener("click", () => createProblem(rec, rerender));
       document.getElementById("rec-problem-add")?.addEventListener("click", () => attachToProblem(rec, rerender));
+      document.getElementById("rec-problem-join")?.addEventListener("click", () => joinProblem(rec, rerender));
       document.getElementById("rec-dismiss")?.addEventListener("click", () => dismissPattern(rec, rerender));
       const kb = document.getElementById("rec-kb");
       const list = document.getElementById("rec-kb-list");
@@ -282,6 +306,7 @@
       const byId = new Map(items.map((r) => [String(r.id), r]));
       box.querySelectorAll("[data-rec-problem]").forEach((b) => b.addEventListener("click", () => createProblem(byId.get(b.dataset.recProblem), load)));
       box.querySelectorAll("[data-rec-attach]").forEach((b) => b.addEventListener("click", () => attachToProblem(byId.get(b.dataset.recAttach), load)));
+      box.querySelectorAll("[data-rec-join]").forEach((b) => b.addEventListener("click", () => joinProblem(byId.get(b.dataset.recJoin), load)));
       box.querySelectorAll("[data-rec-dismiss]").forEach((b) => b.addEventListener("click", () => dismissPattern(byId.get(b.dataset.recDismiss), load)));
       box.querySelectorAll("[data-rec-restore]").forEach((b) => b.addEventListener("click", async () => {
         try {
@@ -309,7 +334,7 @@
     await load();
   }
 
-  const api_ = { countText, problemWord, markerHtml, parentHtml, childrenHtml, childrenQuestion, overviewRowHtml, overviewTableHtml, wireTicket, renderPage };
+  const api_ = { countText, problemWord, hasLooseIncidents, markerHtml, parentHtml, childrenHtml, childrenQuestion, overviewRowHtml, overviewTableHtml, wireTicket, renderPage };
   if (typeof module !== "undefined" && module.exports) module.exports = api_;
   else root.ticketsRecurrence = api_;
 })(typeof window !== "undefined" ? window : globalThis);
