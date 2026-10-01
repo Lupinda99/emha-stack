@@ -47,7 +47,7 @@ test("Katalog: die bisherigen zwölf Typen und die neuen der Spec sind enthalten
     "backup.ok_again", "av.threat", "patch.failed", "credential.viewed", "knowledge.created", "knowledge.updated",
     "knowledge.review_due", "share.created", "share.downloaded", "secret.viewed", "user.role_changed", "portal.login",
     "portal.request", "runbook.started", "runbook.finished", "ticket.assigned", "ticket.commented", "ticket.csat_answered",
-    "events.dead_letter",
+    "events.dead_letter", "ticket.recurrence_detected",
   ];
   for (const t of must) assert.ok(catalogEntry(t), t);
 });

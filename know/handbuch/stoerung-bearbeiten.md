@@ -496,3 +496,42 @@ der Ticketakte. Die Vorschau zeigt, was wandert (Kommentare, Zeiten, Anhänge �
 bestätigst. Zusammenhängende, aber verschiedene Tickets werden stattdessen **verknüpft**.
 
 Tickets werden nicht gelöscht. Erledigtes wird geschlossen.
+
+# Wiederkehrende Störungen und Problem-Tickets
+
+Der Service Desk merkt selbst, wenn dieselbe Störung immer wieder kommt:
+
+- **Alarm wiederholt**: derselbe Alarm (gleiche Quelle, gleicher Prüfpunkt am gleichen Gerät)
+  hat in 30 Tagen mindestens dreimal ausgelöst. Zählt nur, wenn er dazwischen erholt war — ein
+  Alarm, der einfach weiterläuft, ist keine Wiederholung.
+- **Anfrage wiederholt**: derselbe Kunde hat in 60 Tagen mindestens dreimal ein ähnliches Ticket
+  in derselben Kategorie gemeldet („Outlook startet nicht“, „AW: Outlook startet wieder nicht“).
+  Ticketnummern, Zahlen und „AW:“/„RE:“ zählen beim Vergleich nicht.
+
+Geprüft wird beim Anlegen eines Tickets, bei jedem Alarm und einmal am Tag. Gehört ein Ticket zu
+so einem Muster, zeigt die Ticketakte oben die Karte **Wiederkehrend (4× in 30 Tagen)** mit allen
+Vorfällen. Dort hast du drei Wege:
+
+- **Problem-Ticket anlegen**: ein neues Ticket der Kategorie „Problem“ (im Kundenportal immer
+  verborgen) mit vorbefülltem Titel. Alle Vorfälle hängen daran als **Einzelfälle**.
+- **Zu Problem hinzufügen**: die Vorfälle unter ein schon offenes Problem-Ticket desselben Kunden
+  hängen (Auswahl mit Suchfeld).
+- **Ignorieren**: das Muster ist kein Problem (z. B. eine Störung beim Provider). Ein Grund ist
+  Pflicht; er steht in der Übersicht unter „Ignorierte zeigen“, dort lässt es sich auch wieder
+  anzeigen.
+
+**Passenden Wissenseintrag prüfen** sucht im Wissensportal nach dem Muster — vielleicht ist die
+Lösung schon dokumentiert.
+
+Ein Einzelfall zeigt oben „Einzelfall von Problem-Ticket T-…“ (mit „Vom Problem lösen“), das
+Problem-Ticket die Tabelle **Einzelfälle** mit dem Status jedes Falls. Ein Problem-Ticket ist nie
+selbst Einzelfall, und ein Ticket mit Einzelfällen kann nicht unter ein anderes gehängt werden.
+Wer das Problem-Ticket **löst oder schließt**, wird gefragt, ob die offenen Einzelfälle mitgehen.
+Mit „Ja“ bekommt jeder Einzelfall den jüngsten Kommentar des Problem-Tickets als interne Notiz und
+denselben Status; die Melder werden wie bei jedem Lösen benachrichtigt.
+
+Die Übersicht steht unter **Auswertung → Wiederkehrende Störungen** (Filter Kunde und Art). In
+der Kundenakte zählt die Kachel „Wiederkehrende Muster“ mit; die Startseite meldet „Wiederkehrende
+Störung bei <Kunde>“, solange es noch kein Problem-Ticket gibt. Auf der Geräteseite in der
+Dokumentation steht über den Tickets „Alarm 4× in 30 Tagen – Problem-Ticket T-…“. Für alles, was
+etwas ändert, braucht es das Recht „Tickets bearbeiten“, fürs Anlegen zusätzlich „Tickets anlegen“.

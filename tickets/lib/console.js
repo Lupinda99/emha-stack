@@ -22,6 +22,7 @@ const PROJECTS = require("./projects");
 const CSAT = require("./csat");
 const { HOURLY_TICKET_CAP, sourceLabel } = require("./alerts");
 const CONTRACT_REMINDERS = require("./contract-reminders");
+const RECUR = require("./recurrence");
 
 const MODULE = "tickets";
 const HOUR = 60 * 60 * 1000;
@@ -200,6 +201,8 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
   for (const it of CONTRACT_REMINDERS.attentionItems(db, { now, baseUrl })) {
     items.push({ ...it, _rank: RULE_RANK.faellig_ueberfaellig, _since: Date.parse(it.dueAt) });
   }
+  // Wiederkehrende Störungen (Paket D2, lib/recurrence.js): Schwere info, ganz hinten in der Rangfolge.
+  items.push(...RECUR.attentionItems(db, { now, baseUrl }).map((it) => ({ ...it, _rank: RULES.length, _since: Date.parse(it.since) || now })));
   items.sort((a, b) => a._rank - b._rank || a._since - b._since);
   return items.slice(0, limit).map(({ _rank, _since, ...rest }) => rest);
 }

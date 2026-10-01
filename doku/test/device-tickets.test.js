@@ -38,3 +38,30 @@ test("Ticket anlegen am Gerät: Link nur bei ausdrücklichem canCreate, sonst de
   assert.match(newTicketHtml(href, null), /nicht prüfbar/);
   assert.equal(newTicketHtml("", { canCreate: true }), "");
 });
+
+// Paket D2 wiederkehrend (2026-10-01): Hinweis „Alarm 4× in 30 Tagen – Problem-Ticket T-…“.
+const { recurrenceHintHtml } = require("../public/device-tickets");
+
+test("Wiederkehrend am Gerät: Art, Anzahl, Problem-Ticket mit Wort und Link, Muster-Link", () => {
+  const html = recurrenceHintHtml({ recurrences: [{ kind: "alarm", title: "Dienst <Spooler> gestoppt", countText: "4× in 30 Tagen", url: "https://tickets.example/#/wiederkehrend?id=7", problem: { label: "T-1040", word: "offen", url: "https://tickets.example/#/tickets/40" } }] });
+  assert.match(html, /Alarm 4× in 30 Tagen – Problem-Ticket <a href="https:\/\/tickets\.example\/#\/tickets\/40">T-1040<\/a> \(offen\)/);
+  assert.match(html, /Dienst &lt;Spooler&gt; gestoppt/);
+  assert.match(html, /<a href="https:\/\/tickets\.example\/#\/wiederkehrend\?id=7">Muster ansehen<\/a>/);
+  assert.match(html, /^<p class="callout callout-warn[^"]*">! /, "Zeichen und Wort, nicht nur Farbe");
+});
+
+test("Wiederkehrend am Gerät: ohne Problem-Ticket, Anfrage, unsichere Links, nichts da", () => {
+  const html = recurrenceHintHtml({ recurrences: [{ kind: "anfrage", title: "x", countText: "3× in 60 Tagen", url: "javascript:alert(1)", problem: null }] });
+  assert.match(html, /Anfrage 3× in 60 Tagen – noch kein Problem-Ticket/);
+  assert.doesNotMatch(html, /<a /);
+  assert.equal(recurrenceHintHtml({ recurrences: [] }), "");
+  assert.equal(recurrenceHintHtml(null), "");
+  assert.equal(recurrenceHintHtml({ available: false, recurrences: [{ kind: "alarm", countText: "3× in 30 Tagen" }] }), "");
+});
+
+test("Tickets am Gerät: der Hinweis steht über der Ticketliste, auch ohne Tickets", () => {
+  const rec = { kind: "alarm", title: "t", countText: "3× in 30 Tagen", problem: null };
+  const html = ticketsHtml({ available: true, open: [{ label: "T-1", title: "a", statusWord: "Offen", url: "https://t/#/tickets/1" }], closed: [], recurrences: [rec] });
+  assert.ok(html.indexOf("Alarm 3× in 30 Tagen") < html.indexOf("T-1"));
+  assert.match(ticketsHtml({ available: true, open: [], closed: [], recurrences: [rec] }), /Alarm 3× in 30 Tagen[\s\S]*Keine Tickets/);
+});

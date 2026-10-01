@@ -588,6 +588,8 @@ const PAGES = {
   report: { title: "Leistungsnachweis", group: "Auswertung", perm: "abrechnung.sehen" },
   stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
   monatsbericht: { title: "Monatsberichte", group: "Auswertung", perm: "abrechnung.sehen" },
+  // Paket D2: Muster wiederkehrender Störungen (public/recurrences.js); lesen darf jeder, Aktionen brauchen „Tickets bearbeiten“.
+  wiederkehrend: { title: "Wiederkehrende Störungen", group: "Auswertung" },
   telefonie: { title: "Telefonie (3CX)", group: "Allgemein", perm: "einstellungen.verwalten" },
   api: { title: "API & Webhooks", group: "Allgemein", perm: "einstellungen.verwalten" },
   admin: { title: "Einstellungen", group: "Allgemein", perm: "einstellungen.verwalten" },
@@ -1118,6 +1120,9 @@ async function renderPage(tab, query) {
   } else if (tab === "stats") {
     setPageHeader(tab);
     await renderStats();
+  } else if (tab === "wiederkehrend") {
+    setPageHeader(tab);
+    await window.ticketsRecurrence.renderPage(query); // recurrences.js
   } else if (tab === "contracts") {
     setPageHeader(tab, can("vertraege.verwalten") ? { primary: { id: "hdr-new-contract", label: "Vertrag anlegen", icon: PLUS_ICON } } : {});
     document.getElementById("hdr-new-contract")?.addEventListener("click", () => openContractDialog(null));
@@ -2656,6 +2661,22 @@ function deviceLinkHtml(t) {
   const url = t.customerCentralId ? moduleUrl("doku", "/#/geraet", { customer: t.customerCentralId, device: key }) : null;
   return url ? `<a href="${url}">${name}</a>` : name;
 }
+// Wiederkehrende Störungen (Paket D2, public/recurrences.js): Eltern-Chip, Marker und Kinder-Tabelle.
+function recurrenceCardsHtml(t) {
+  const R = window.ticketsRecurrence;
+  if (!R) return "";
+  const canEdit = can("tickets.bearbeiten");
+  return `${R.parentHtml(t, { canEdit })}${R.markerHtml(t.recurrence, { canEdit, fmt: fmtDate })}${R.childrenHtml(t, { fmt: fmtDate })}`;
+}
+function problemEventText(p) {
+  const other = p.other != null ? `T-${p.other}` : "einem Problem-Ticket";
+  if (p.aktion === "eingehaengt") return `Als Einzelfall an Problem-Ticket ${other} gehängt`;
+  if (p.aktion === "einzelfall") return `Einzelfall ${other} angehängt`;
+  if (p.aktion === "ausgehaengt") return `Vom Problem-Ticket ${other} gelöst`;
+  if (p.aktion === "einzelfall_entfernt") return `Einzelfall ${other} entfernt`;
+  if (p.aktion === "mitgeloest") return `Mit Problem-Ticket ${other} ${p.status === "geschlossen" ? "geschlossen" : "gelöst"}`;
+  return `Problem-Ticket ${other}`;
+}
 // Alarm → Ticket (Paket alarm-ticket): woher das Ticket kam. Zustand mit Zeichen UND Wort, nicht
 // nur Farbe; der Link führt zurück zum Alarm (Monitor in status, Alarm in doku, Watchlist in lookup).
 const ALERT_STATE_HTML = { firing: '<span class="status-fail">! ausgelöst</span>', resolved: '<span class="status-ok">✓ erholt</span>' };
@@ -2805,6 +2826,7 @@ function eventTextFor(e) {
   if (e.kind === "project") return `Projekt: ${p.from || "keins"} → ${p.to || "keins"}${p.deleted ? " (Projekt gelöscht)" : ""}${p.customerChanged ? " (Kundenwechsel)" : ""}`;
   if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
   if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
+  if (e.kind === "problem") return problemEventText(p);
   if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en)${p.materials ? `, ${p.materials} Material(ien)` : ""}${p.appointments ? `, ${p.appointments} Termin(e)` : ""})` : `In T-${p.other} zusammengeführt`;
   if (e.kind === "automation") {
     const steps = Array.isArray(p.schritte) && p.schritte.length ? `: ${p.schritte.join("; ")}` : "";
@@ -3314,6 +3336,7 @@ async function renderTicketDetail(id) {
 
       <div class="work-col is-scroll ticket-col" role="region" aria-label="Arbeit am Ticket">
         ${alertOriginHtml(t)}
+        ${recurrenceCardsHtml(t)}
         ${aiSuggestionCardHtml(t)}
         ${knowPromptCardHtml(t)}
         <section class="card" data-fold="desc" aria-labelledby="h-desc">
@@ -3567,6 +3590,14 @@ async function renderTicketDetail(id) {
     const actForm = document.getElementById("act-form");
     const pendingActivity = actForm && ["act-desc", "act-dur"].some((id) => String(actForm.querySelector(`#${id}`)?.value || "").trim());
     if (pendingActivity && !(await window.stackDialog.confirm("Im Feld „Tätigkeit erfassen“ steht noch eine nicht erfasste Tätigkeit. Trotzdem abschließen? Der Entwurf bleibt erhalten, erscheint aber nicht im Leistungsnachweis.", { title: "Tätigkeit noch nicht erfasst", confirmLabel: "Trotzdem abschließen" }))) return false;
+    // Problem-Ticket (Paket D2): offene Einzelfälle nur auf ausdrückliche Rückfrage mitlösen. „Nein“
+    // bricht nicht ab — dann wird nur dieses Ticket gelöst bzw. geschlossen.
+    const openChildren = (t.children || []).filter((c) => c.status !== "geloest" && c.status !== "geschlossen");
+    if (openChildren.length && window.ticketsRecurrence) {
+      extra.resolveChildren = await window.stackDialog.confirm(window.ticketsRecurrence.childrenQuestion(openChildren.length, status), {
+        title: "Einzelfälle mitnehmen?", confirmLabel: `Ja, ${status === "geloest" ? "mitlösen" : "mitschließen"}`, cancelLabel: "Nein, nur dieses Ticket", danger: false,
+      });
+    }
     const ok = confirmed || await confirmCloseDialog({
       title: status === "geloest" ? "Ticket lösen?" : "Ticket schließen?",
       primaryLabel: status === "geloest" ? "Lösen" : "Schließen",
@@ -3619,6 +3650,7 @@ async function renderTicketDetail(id) {
 
   wireAiSuggestionCard(t, () => renderTicketDetail(t.id));
   wireKnowPromptCard(t, render);
+  window.ticketsRecurrence?.wireTicket(t, { rerender: () => renderTicketDetail(t.id) });
 
   // --- Gemeinsame Wege für Kopf, Aktionsleiste und Menü „Aktionen" ---
   // Kopf (ab 1181 px immer sichtbar) und Aktionsleiste unten (nur darunter) lösen dieselben

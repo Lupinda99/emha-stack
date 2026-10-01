@@ -112,6 +112,8 @@ const ALERTS = require("./lib/alerts");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
 const EXPORT_KIT = require("./lib/customer-export-kit");
 const { buildTicketsExport } = require("./lib/customer-export");
+const RECUR = require("./lib/recurrence");
+const { createRecurrenceApi } = require("./lib/recurrence-routes");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
@@ -300,7 +302,10 @@ function createApp(options = {}) {
     logConsoleCaller(req, "attention");
     const visible = await consoleVisibility(req);
     let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames() });
-    if (visible) items = items.filter((it) => { const m = /:ticket:(\d+)$/.exec(String(it.id || "")); return !m || visible(m[1]); });
+    // Wiederkehrende Störungen (Paket D2) tragen ihre Vorfälle in ticketIds: sichtbar, wenn einer davon
+    // sichtbar ist. Das Feld bleibt intern.
+    if (visible) items = items.filter((it) => { if (Array.isArray(it.ticketIds)) return it.ticketIds.some((id) => visible(id)); const m = /:ticket:(\d+)$/.exec(String(it.id || "")); return !m || visible(m[1]); });
+    items = items.map(({ ticketIds, ...rest }) => rest);
     res.json({ items });
   });
 
@@ -453,6 +458,14 @@ function createApp(options = {}) {
       at = at < 0 ? 0 : at + 1;
       items.splice(at, 0, csatItem);
     }
+    // Kundenakte (Paket D2): „Wiederkehrende Muster" hinter den Zählern, nur wenn es welche gibt
+    // (Acht-Elemente-Kappung des Cockpits).
+    const recurrences = RECUR.activeCount(db, row.id);
+    if (recurrences) {
+      let at = items.map((it) => it.kind).lastIndexOf("count");
+      at = at < 0 ? 0 : at + 1;
+      items.splice(at, 0, { kind: "count", label: "Wiederkehrende Muster", value: recurrences, url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/wiederkehrend", row.central_id) });
+    }
     const unitItems = await unitSummaryItems(req, row);
     if (unitItems.length) {
       let at = items.map((it) => it.kind).lastIndexOf("contract");
@@ -579,6 +592,39 @@ function createApp(options = {}) {
       .slice(0, 10)
       .map(toItem);
     res.json({ open, closed, canCreate });
+  });
+
+  // --- Wiederkehrende Störungen (Paket D2): Hinweis auf der doku-Geräteseite ----------------------
+  // „Alarm 4× in 30 Tagen – Problem-Ticket T-…“. Nur Absender doku (Dienst-Token, im Übergang das
+  // Console-Geheimnis), immer 404 statt 403; Kunde UND Gerät sind Pflicht (ohne Kunde gibt es nichts).
+  // Nur nicht ignorierte Muster, deren letztes Vorkommen im Zeitfenster liegt; Vorfälle und das
+  // Problem-Ticket nach der Sichtbarkeit des durchgereichten Aufrufers (wie devices/tickets).
+  app.get("/api/internal/recurrences", async (req, res) => {
+    if (!consoleAuthOk(req, ["doku"])) return res.status(404).end();
+    const centralId = String(req.query.customer || "").trim().slice(0, 64);
+    const deviceKey = String(req.query.device || "").trim().toLowerCase();
+    if (!centralId || !/^[gr][1-9][0-9]{0,11}$/.test(deviceKey)) return res.status(404).end();
+    logConsoleCaller(req, "recurrences");
+    const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
+    if (!customer) return res.json({ items: [] });
+    const visible = await consoleVisibility(req);
+    const now = Date.now();
+    const rows = db
+      .prepare(`SELECT * FROM ticket_recurrences WHERE customer_id = ? AND device_key = ? AND dismissed_at IS NULL AND last_at >= ? - window_days * 86400000 ORDER BY last_at DESC LIMIT 10`)
+      .all(customer.id, deviceKey, now);
+    const items = [];
+    for (const row of rows) {
+      const view = RECUR.viewRecurrence(db, row, { ticketLabel, statusWord: (s) => STATUS_WORDS[s] || s, visible: visible ? (t) => visible(t.id) : null });
+      if (!view.incidents.length) continue;
+      const problem = view.problem && (!visible || visible(view.problem.id))
+        ? { label: view.problem.label, title: view.problem.title, word: view.problem.word, statusWord: view.problem.statusWord, url: `${PUBLIC_BASE_URL}/#/tickets/${view.problem.id}` }
+        : null;
+      items.push({
+        id: view.id, kind: view.kind, kindWord: view.kindWord, title: view.title, count: view.count, windowDays: view.windowDays, countText: view.countText,
+        lastAt: view.lastAt, problem, url: `${PUBLIC_BASE_URL}/#/wiederkehrend?id=${view.id}`,
+      });
+    }
+    res.json({ items });
   });
 
   // --- „Verknüpft" (Paket objektref, 2026-10-01): Verknüpfungen einer Objektreferenz ------------
@@ -787,6 +833,8 @@ function createApp(options = {}) {
       if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message });
       return next(err);
     }
+    // Wiederkehrende Störungen (Paket D2): derselbe Alarm 3× in 30 Tagen → Muster „Alarm wiederholt".
+    if (out.ticketId && ["created", "refired", "grouped"].includes(out.action)) detectRecurrence((opts) => RECUR.checkAlarm(db, v.value.source, v.value.externalId, opts));
     res.json({ ok: true, action: out.action, ticket: out.ticket });
     // Anlage-Mail wie bei jedem neuen Ticket, NACH dem Commit (announceNewTicket fängt selbst ab).
     if (out.created && out.ticketId) announceNewTicket(out.ticketId, null);
@@ -1081,6 +1129,59 @@ function createApp(options = {}) {
     }
   }
   app.emitTicketEvent = emitTicketEvent;
+
+  // Wiederkehrende Störung erkannt (Paket D2): einmal je NEUEM Muster, in der Transaktion, die die
+  // Zeile anlegt (lib/recurrence.js apply → onCreated). data ohne Freitext außer dem gekürzten Titel.
+  function emitRecurrenceEvent(row) {
+    if (!events || !row) return;
+    try {
+      const customer = q.customer.get(row.customer_id) || {};
+      events.emit({
+        schema: "stack.event/1",
+        event_id: crypto.randomUUID(),
+        type: "ticket.recurrence_detected",
+        ts: new Date(row.created_at || Date.now()).toISOString(),
+        customer_id: customer.central_id || null,
+        actor: { kind: "system", name: "tickets" },
+        subject: { type: "recurrence", id: String(row.id), label: String(row.title || "").slice(0, 120), url: `${PUBLIC_BASE_URL}/#/wiederkehrend?id=${row.id}`, ref: `emha:tickets:recurrence:${row.id}` },
+        data: { kind: row.kind, count: row.count, windowDays: row.window_days, title: String(row.title || "").slice(0, 120) },
+      });
+    } catch (err) {
+      console.error("tickets: Ereignis „Wiederkehrende Störung“ konnte nicht abgelegt werden:", err.message);
+    }
+  }
+  // Routen, Akte-Zusätze (Eltern, Kinder, Muster) und „Einzelfälle mitlösen“ (lib/recurrence-routes.js).
+  const recurrenceApi = createRecurrenceApi({
+    db, authUser, ticketLabel, statusWord: (s) => STATUS_WORDS[s] || s, PERMISSIONS, VIS, LIMITS: V.LIMITS,
+    createTicket: (...args) => createTicket(...args),
+    setStatus: (...args) => setStatus(...args),
+    addEvent: (...args) => addEvent(...args),
+    announceNewTicket: (...args) => announceNewTicket(...args),
+    knowSearch: (query) => knowSearch.search(query, { baseUrl: process.env.KNOW_URL || "http://know:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
+  });
+  // Tageslauf: höchstens einmal am Tag alle Muster neu bewerten (Zeitfenster rücken weiter).
+  const recurrenceJob = { day: null, running: false };
+  app.runRecurrenceJob = async (now = Date.now()) => {
+    const today = todayIso(now);
+    if (recurrenceJob.running || recurrenceJob.day === today) return { skipped: true };
+    recurrenceJob.running = true;
+    try {
+      const out = RECUR.runAll(db, { now, onCreated: emitRecurrenceEvent });
+      recurrenceJob.day = today;
+      return out;
+    } finally {
+      recurrenceJob.running = false;
+    }
+  };
+  // Erkennung beim Anlegen und beim Alarm-Eingang: darf das Anlegen nie scheitern lassen.
+  function detectRecurrence(fn) {
+    try {
+      return fn({ onCreated: emitRecurrenceEvent });
+    } catch (err) {
+      console.error("tickets: Erkennung wiederkehrender Störungen fehlgeschlagen:", err.message);
+      return null;
+    }
+  }
 
   function customerName(id) {
     const c = id ? q.customer.get(id) : null;
@@ -1736,6 +1837,9 @@ function createApp(options = {}) {
     })();
     // KI-Einordnung (lib/ai-triage.js): im Hintergrund NACH dem Anlegen, wirft nie und blockiert nie.
     if (!value.skipAi) triage.schedule(id);
+    // Wiederkehrende Störungen (Paket D2): Kunde + Kategorie dieses Tickets neu bewerten (Alarm-Tickets
+    // laufen über den Alarm-Eingang, Problem-Tickets zählen nicht).
+    detectRecurrence((opts) => RECUR.checkTicket(db, id, opts));
     return { ticket: q.ticket.get(id), template };
   }
 
@@ -4117,6 +4221,8 @@ function createApp(options = {}) {
     t.knowPrompt = knowPrompt.shouldPromptKnow(row, t.comments);
     // Alarm → Ticket: woher das Ticket kam (Quelle, Zustand, Zähler, Link zum Alarm).
     t.alerts = alertIntake.alertsForTicket(row.id);
+    // Wiederkehrende Störungen (Paket D2): Problem-Ticket (parent), Einzelfälle (children), Muster (recurrence).
+    Object.assign(t, recurrenceApi.ticketExtras(req, row));
     const timer = u.username ? db.prepare("SELECT ticket_id AS ticketId, started_at AS startedAt FROM time_timers WHERE username = ?").get(u.username) : null;
     t.timer = timer ? { ticketId: timer.ticketId, startedAt: timer.startedAt, running: timer.ticketId === row.id } : null;
     // Tätigkeiten (Zeiteinträge) mit Zeitart, dazu die Summen je Zeitart für die Summenzeile und
@@ -4415,11 +4521,14 @@ function createApp(options = {}) {
     let resolvedNow = false;
     const notices = [];
     let sendAppointmentNotices = null;
+    let resolvedChildren = [];
     db.transaction(() => {
       if (p.status !== undefined && p.status !== row.status) {
         resolvedNow = setStatus(row, p.status, u.username, now).resolvedNow;
         // Zukünftige Termine nur mit ausdrücklicher Zustimmung absagen (Rückfrage in der Akte).
         if (p.appointmentsOnClose === "absagen" && (p.status === "geloest" || p.status === "geschlossen")) sendAppointmentNotices = apptApi.cancelFutureOnClose(row, u, now);
+        // Problem-Ticket (Paket D2): offene Einzelfälle nur auf ausdrückliche Rückfrage mitlösen.
+        if (p.resolveChildren === true) resolvedChildren = recurrenceApi.resolveChildrenInTx(row, p.status, u.username, now);
         if (viaAssistant(req)) addEvent(row.id, u.username, "assistant", { was: "status", to: p.status }, now);
         notices.push(statusNotice(p.status));
       }
@@ -4482,6 +4591,11 @@ function createApp(options = {}) {
     const updated = q.ticket.get(row.id);
     res.json(ticketRow(updated, now, userDisplayNames()));
     afterTicketChangeInBackground(updated, { resolvedNow, notices, actor: u.username, now });
+    // Mitgelöste Einzelfälle: Melder-Mail und Glocke wie bei jedem Lösen.
+    for (const c of resolvedChildren) {
+      const child = q.ticket.get(c.id);
+      if (child) afterTicketChangeInBackground(child, { resolvedNow: c.resolvedNow, notices: [statusNotice(p.status)], actor: u.username, now });
+    }
   });
 
   app.post("/api/tickets/:id/comments", async (req, res) => {
@@ -4892,6 +5006,14 @@ function createApp(options = {}) {
       attachTags(target.id, tagIds, now);
 
       db.prepare("INSERT OR IGNORE INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'duplikat', ?, ?)").run(source.id, target.id, u.username || null, now);
+      // Problem-Ticket (Paket D2): Einzelfälle der Quelle hängen künftig am Ziel — sofern das Ziel
+      // selbst kein Einzelfall eines anderen Problem-Tickets ist (eine Ebene). War das Ziel Einzelfall
+      // der Quelle, wird es dabei selbst zum Problem-Ticket.
+      if (!target.parent_id || target.parent_id === source.id) {
+        if (target.parent_id === source.id) db.prepare("UPDATE tickets SET parent_id = NULL WHERE id = ?").run(target.id);
+        db.prepare("UPDATE tickets SET parent_id = ? WHERE parent_id = ? AND id <> ?").run(target.id, source.id, target.id);
+        db.prepare("UPDATE ticket_recurrences SET problem_ticket_id = ?, updated_at = ? WHERE problem_ticket_id = ?").run(target.id, now, source.id);
+      }
       setStatus(source, "geschlossen", u.username, now);
       addEvent(source.id, u.username, "merge", { richtung: "quelle", other: target.number, comments, times, materials, appointments, attachments }, now);
       addEvent(target.id, u.username, "merge", { richtung: "ziel", other: source.number, comments, times, materials, appointments, attachments }, now);
@@ -4910,6 +5032,9 @@ function createApp(options = {}) {
     });
     res.json({ ok: true, targetId: target.id, moved });
   });
+
+  // --- Wiederkehrende Störungen und Problem-Tickets (Paket D2, lib/recurrence-routes.js) ----------
+  recurrenceApi.mount(app);
 
   // --- Ticket ↔ Gerät (doku) ----------------------------------------------------------------------
   // tickets kennt selbst keine Geräte. Die Auswahlliste kommt aus doku und braucht die ZENTRALE
@@ -6837,6 +6962,10 @@ function start() {
   // Vertragsablauf-Erinnerungen: stündlich prüfen, gesendet wird höchstens einmal am Tag (ab 06:00 Berlin).
   setInterval(() => {
     app.runContractReminderJob().catch((err) => console.error("tickets: Vertragsablauf-Erinnerung fehlgeschlagen:", err.message));
+  }, 3600000).unref();
+  // Wiederkehrende Störungen (Paket D2): stündlich prüfen, neu bewertet wird höchstens einmal am Tag.
+  setInterval(() => {
+    app.runRecurrenceJob().catch((err) => console.error("tickets: Tageslauf wiederkehrende Störungen fehlgeschlagen:", err.message));
   }, 3600000).unref();
   return app.listen(PORT, () => console.log(`tickets listening on ${PORT}`));
 }

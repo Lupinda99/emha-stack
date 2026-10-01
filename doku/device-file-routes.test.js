@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 const {
   register,
   fetchDeviceTickets,
+  fetchDeviceRecurrences,
   fetchDeviceRuns,
   fetchEmergencySystem,
   fetchMonitorsByTarget,
@@ -104,6 +105,48 @@ test("fetchDeviceTickets: canCreate kommt nur bei ausdrücklichem true durch (fa
   assert.equal((await ask({ open: [], closed: [], canCreate: false })).canCreate, false);
   assert.equal((await ask({ open: [], closed: [] })).canCreate, false);
   assert.equal((await ask({ open: [], closed: [], canCreate: "true" })).canCreate, false);
+});
+
+// --- fetchDeviceRecurrences (Paket D2 wiederkehrend, 2026-10-01) ---------------------------
+
+test("fetchDeviceRecurrences: ohne Secret/centralId/deviceKey wird gar nicht erst gefragt", async () => {
+  const impl = fakeFetch(() => json(200, { items: [] }));
+  assert.deepEqual(await fetchDeviceRecurrences({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl }), { available: false, items: [] });
+  assert.equal((await fetchDeviceRecurrences({ secret: "s", centralId: "", deviceKey: "g1", fetchImpl: impl })).available, false);
+  assert.equal((await fetchDeviceRecurrences({ secret: "s", centralId: "c-1", deviceKey: "", fetchImpl: impl })).available, false);
+  assert.equal(impl.calls.length, 0);
+});
+
+test("fetchDeviceRecurrences: richtiger Pfad (Kunde + Gerät), Aufrufer-Header, Muster durchgereicht", async () => {
+  const item = { id: 7, kind: "alarm", countText: "4× in 30 Tagen", problem: { label: "T-1040", word: "offen" } };
+  const impl = fakeFetch(() => json(200, { items: [item] }));
+  const r = await fetchDeviceRecurrences({ ticketsUrl: "http://tickets:3000", secret: "s3cret", centralId: "c-7", deviceKey: "r5", caller: { actor: "a.schmidt", groups: ["admins"] }, fetchImpl: impl });
+  assert.deepEqual(r, { available: true, items: [item] });
+  assert.equal(impl.calls[0].url, "http://tickets:3000/api/internal/recurrences?customer=c-7&device=r5");
+  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+  assert.equal(impl.calls[0].options.headers["X-Console-Actor"], "a.schmidt");
+});
+
+test("fetchDeviceRecurrences: 404/500/Ausfall/Unsinn enden in available=false bzw. leerer Liste, nie in einer Ausnahme", async () => {
+  const ask = (handler) => fetchDeviceRecurrences({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(handler) });
+  assert.equal((await ask(() => json(404, {}))).available, false);
+  assert.equal((await ask(() => json(500, {}))).available, false);
+  assert.deepEqual(await ask(() => { throw new Error("ECONNREFUSED"); }), { available: false, items: [] });
+  assert.deepEqual(await ask(() => json(200, { items: "kaputt" })), { available: true, items: [] });
+});
+
+test("device-file/:key/tickets: hängt die Muster wiederkehrender Störungen an (auch alte Schlüssel, entdoppelt)", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, [{ old_id: 7 }]]]);
+  const app = fakeApp();
+  const impl = fakeFetch((url) => (/\/recurrences\?/.test(url) ? json(200, { items: [{ id: 9, countText: "3× in 30 Tagen" }] }) : json(200, { open: [], closed: [] })));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "1", key: "g2" } }, res);
+  assert.deepEqual(impl.calls.filter((c) => /\/recurrences\?/.test(c.url)).map((c) => new URL(c.url).searchParams.get("device")).sort(), ["g2", "g7"]);
+  assert.deepEqual(res.body.recurrences, [{ id: 9, countText: "3× in 30 Tagen" }]);
+  assert.equal(res.body.available, true);
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
 });
 
 // --- fetchDeviceRuns (Ausbau-Runde 2026-09-24 "Rückverweise") -------------------------------
@@ -285,7 +328,7 @@ test("device-file/:key/tickets: fragt auch alte Schlüssel zusammengeführter Ge
   register(app, { pool, fetchImpl: impl });
   const res = mockRes();
   await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "1", key: "g2" } }, res);
-  assert.deepEqual(impl.calls.map((c) => new URL(c.url).searchParams.get("device")).sort(), ["g2", "g7"]);
+  assert.deepEqual(impl.calls.filter((c) => /\/devices\/tickets\?/.test(c.url)).map((c) => new URL(c.url).searchParams.get("device")).sort(), ["g2", "g7"]);
   assert.deepEqual(res.body.open.map((t) => t.id), [1, 2]);
   assert.deepEqual(res.body.closed.map((t) => t.id), [3]);
   delete process.env.CUSTOMERS_INTERNAL_SECRET;
