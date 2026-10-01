@@ -419,10 +419,11 @@ Die Karte verschwindet auch von selbst, sobald ein Eintrag mit dem Ticket verkn�
 > E-Mail-Adressen, Ticketnummern und Dateinamen bleiben unverändert. Das ist eine Hilfe, kein
 > Freibrief: Lies den Entwurf trotzdem durch.
 
-Der neue Eintrag ist **intern** (ohne Kundenbezug), nutzt die Vorlage *Störung und Lösung* und
-steht sofort unter **Prüfung fällig**. Erst wenn du ihn mit „Als geprüft markieren“ bestätigst,
-gilt wieder der normale Prüfzyklus. Sichtbarkeit und Kunde setzt, wer ihn prüft und freigibt. Im
-Verlauf des Tickets steht, wie viele Stellen entfernt wurden.
+Der neue Eintrag gehört zum Kunden des Tickets (ohne bekannten Kunden ist er intern), erscheint
+nie von selbst im Kundenportal, nutzt die Vorlage *Störung und Lösung* und steht sofort unter
+**Prüfung fällig**. Erst wenn du ihn mit „Als geprüft markieren“ bestätigst, gilt wieder der
+normale Prüfzyklus. Ob er ins Portal darf, entscheidest du beim Prüfen. Im Verlauf des Tickets
+steht, wie viele Stellen entfernt wurden.
 
 # Regeln, die Tickets von selbst bearbeiten
 

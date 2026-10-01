@@ -22,9 +22,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Sätze, Hostnamen, IPs, Ticketnummern, E-Mail-Adressen, UUIDs und Dateinamen bleiben unberührt.
 
 ### Geändert (Wissen aus Tickets, P8)
-- **know**: Einträge aus Tickets (`POST /api/internal/entries/from-ticket`) entstehen immer **intern und ohne
-  Kundenbezug** (vorher „kunde“, wenn das Ticket einen Kunden hatte) und stehen **sofort in „Prüfung fällig“**
-  (auch in der Attention Queue), bis sie jemand prüft. Die Fälligkeit rechnen beide Abfragen aus denselben
+- **know**: Einträge aus Tickets (`POST /api/internal/entries/from-ticket`) behalten den Kundenbezug wie bisher
+  (Sichtbarkeit „kunde“ mit Kunde und zentraler Kennung, ohne bekannten Kunden „intern“), `portal_visible` bleibt
+  ausdrücklich aus, und sie stehen **sofort in „Prüfung fällig“** (auch in der Attention Queue), bis sie jemand prüft. Die Fälligkeit rechnen beide Abfragen aus denselben
   SQL-Fragmenten (`know/lib/review-due.js`); die Oberfläche zeigt „Prüfung ausstehend“ und „aus Ticket T-…“.
   Der Rückverweis auf das Ticket bleibt.
 - Handbuch: Abschnitt „Wissen aus Tickets“ im Kapitel „Eine Störung bearbeiten“.

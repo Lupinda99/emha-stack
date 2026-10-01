@@ -313,11 +313,11 @@ app.get("/api/internal/attention", async (req, res) => {
 // Ausbau-Playbook Paket B "know-aus-ticket"): tickets schickt Titel/Beschreibung/Kommentare EINES
 // EIGENEN Tickets -- nie Zeitbuchungen, nie Anhänge, die kennt dieser Pfad gar nicht --, know lässt
 // daraus wie beim manuellen "Strukturieren lassen" im Composer (/api/structure oben) einen Entwurf
-// bauen und legt ihn an. Seit P8 "wissen-aus-ticket" IMMER mit Sichtbarkeit "intern" und ohne
-// Kundenbezug (lib/ticketEntry.ticketEntryPlacement): ein automatisch erzeugter Entwurf gehört nicht
-// ungeprüft in die Kundenliste, und er steht sofort in "Prüfung fällig" (lib/review-due.js). Die
-// Kundendaten, die tickets mitschickt (siehe lib/ticketEntry.validateTicketPayload), werden weiter
-// geprüft, aber nicht gespeichert; der Rückverweis bleibt über ticket_number/ticket_url.
+// bauen und legt ihn an. Sichtbarkeit "kunde" mit dem Kunden des Tickets, wenn tickets einen
+// mitschickt (zentrale ID UND Name, siehe lib/ticketEntry.validateTicketPayload), sonst "intern"
+// (lib/ticketEntry.ticketEntryPlacement); portal_visible bleibt ausdrücklich false, und der Entwurf
+// steht seit P8 "wissen-aus-ticket" sofort in "Prüfung fällig" (lib/review-due.js). Der Rückverweis
+// bleibt über ticket_number/ticket_url.
 // tickets bereinigt Passwörter, Zugangsdaten und Schlüssel schon vor dem Senden (lib/secret-scrub.js).
 //
 // Ohne ANTHROPIC_API_KEY (frische Installation, Bauregel/CLAUDE.md "Ohne ANTHROPIC_API_KEY: Eintrag
@@ -394,8 +394,8 @@ app.post(
     // Entwurf direkt aus Titel/Text ist besser als ein Fehlschlag ohne jedes Ergebnis.
     if (!structured) structured = fallbackStructured({ title, description, comments }, rawInput);
 
-    // Immer intern, ohne Kundenbezug, noch nie geprüft: der Entwurf steht sofort in "Prüfung fällig"
-    // und bekommt Sichtbarkeit/Kunde von dem, der ihn prüft (lib/ticketEntry.ticketEntryPlacement).
+    // Mit bekanntem Ticket-Kunden "kunde" (Kundenbezug bleibt), sonst "intern"; nie im Portal, nie
+    // geprüft: der Entwurf steht sofort in "Prüfung fällig" (lib/ticketEntry.ticketEntryPlacement).
     const place = ticketEntryPlacement(customer);
 
     // Ablehnender Schritt VOR dem Persistieren (Bauregel 16) -- derselbe wie /api/entries oben,
@@ -418,8 +418,8 @@ app.post(
     const createdBy = `${askedBy || "unbekannt"}${ticket.number ? ` (Ticket ${ticket.number})` : ""}`.slice(0, 200);
     try {
       const result = await pool.query(
-        `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, customer_central_id, template, ticket_number, ticket_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, title`,
+        `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, customer_central_id, template, ticket_number, ticket_url, portal_visible)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id, title`,
         [
           v.title,
           v.category || "Sonstiges",
@@ -434,6 +434,7 @@ app.post(
           place.template,
           ticket.number || null,
           ticket.url || null,
+          place.portalVisible,
         ]
       );
       const row = result.rows[0];

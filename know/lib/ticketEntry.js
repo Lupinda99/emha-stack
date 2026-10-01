@@ -88,13 +88,23 @@ function fallbackStructured({ title, description, comments }, rawInput) {
   };
 }
 
-// Wohin ein Eintrag aus einem Ticket kommt (P8 "wissen-aus-ticket"): immer INTERN und ohne
-// Kundenbezug, Vorlage Störung/Lösung, noch nie geprüft -- er steht damit sofort in "Prüfung fällig"
-// (lib/review-due.js). Der Entwurf ist automatisch aus Ticket-Text entstanden; Sichtbarkeit und
-// Kunde setzt, wer ihn prüft und freigibt. Der Rückverweis bleibt über ticket_number/ticket_url. Ein
-// Kunde im Ticket ändert daran nichts (Parameter nur, damit der Aufrufer es nicht entscheiden muss).
-function ticketEntryPlacement(_customer) {
-  return { visibility: "intern", customer: "", centralId: null, template: getTemplate("stoerung_loesung").key, lastVerifiedAt: null };
+// Wohin ein Eintrag aus einem Ticket kommt (P8 "wissen-aus-ticket"): Vorlage Störung/Lösung, noch nie
+// geprüft -- er steht damit sofort in "Prüfung fällig" (lib/review-due.js) -- und NIE im Kundenportal
+// (portal_visible bleibt ausdrücklich false; das Portal sieht Einträge nur mit portal_visible). Mit
+// bekanntem Ticket-Kunden (zentrale Kennung UND Name, siehe validateTicketPayload) bleibt der
+// Kundenbezug erhalten: Sichtbarkeit "kunde" mit customer/customer_central_id, wie vor P8 -- daran
+// hängen Verknüpft-Chip, Kundenzähler und Papierkorb-Filter. Sonst "intern" ohne Kundenbezug.
+// Der Rückverweis bleibt über ticket_number/ticket_url.
+function ticketEntryPlacement(customer) {
+  const known = !!(customer && customer.centralId && customer.name);
+  return {
+    visibility: known ? "kunde" : "intern",
+    customer: known ? customer.name : "",
+    centralId: known ? customer.centralId : null,
+    template: getTemplate("stoerung_loesung").key,
+    lastVerifiedAt: null,
+    portalVisible: false,
+  };
 }
 
 module.exports = {

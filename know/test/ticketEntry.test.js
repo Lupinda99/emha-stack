@@ -95,27 +95,48 @@ test("Entwurf ohne KI: ganz ohne Beschreibung/Kommentare-Text bleibt trotzdem mi
 });
 
 // --- Platzierung (P8 "wissen-aus-ticket") ----------------------------------------------------------
-test("Platzierung: Einträge aus Tickets sind intern, mit Vorlage Störung/Lösung und noch nie geprüft", () => {
-  const p = ticketEntryPlacement({ centralId: "c-1", name: "Musterbau GmbH" });
-  assert.equal(p.visibility, "intern");
-  assert.equal(p.template, "stoerung_loesung");
-  assert.equal(p.lastVerifiedAt, null);
+const KUNDE = { centralId: "c-1", name: "Musterbau GmbH" };
+
+test("Platzierung: Vorlage Störung/Lösung, noch nie geprüft, nicht im Kundenportal", () => {
+  for (const customer of [KUNDE, null]) {
+    const p = ticketEntryPlacement(customer);
+    assert.equal(p.template, "stoerung_loesung");
+    assert.equal(p.lastVerifiedAt, null);
+    assert.equal(p.portalVisible, false, "portal_visible bleibt ausdrücklich aus");
+  }
 });
 
-test("Platzierung: auch mit Kunde im Ticket bleibt der Eintrag intern, ohne Kundenbezug", () => {
-  // „kunde“ würde den Entwurf ungeprüft in die gefilterte Kundenliste stellen; der Kundenbezug
-  // gehört zur Prüfung (Sichtbarkeit und Kunde setzt, wer ihn freigibt). Die Ticketnummer bleibt
-  // als Rückverweis am Eintrag.
-  const p = ticketEntryPlacement({ centralId: "c-1", name: "Musterbau GmbH" });
-  assert.equal(p.customer, "");
-  assert.equal(p.centralId, null);
-  assert.deepEqual(ticketEntryPlacement(null), p);
-  assert.deepEqual(ticketEntryPlacement(undefined), p);
+test("Platzierung: mit bekanntem Ticket-Kunden \"kunde\" samt Name und zentraler Kennung (Kundenbezug bleibt)", () => {
+  // Verknüpft-Chip, Kundenzähler und Papierkorb-Filter hängen an customer/customer_central_id.
+  const p = ticketEntryPlacement(KUNDE);
+  assert.equal(p.visibility, "kunde");
+  assert.equal(p.customer, "Musterbau GmbH");
+  assert.equal(p.centralId, "c-1");
+});
+
+test("Platzierung: ohne bekannten Kunden intern und ohne Kundenbezug", () => {
+  for (const customer of [null, undefined, {}, { centralId: "c-1" }, { name: "Nur Name" }]) {
+    const p = ticketEntryPlacement(customer);
+    assert.equal(p.visibility, "intern");
+    assert.equal(p.customer, "");
+    assert.equal(p.centralId, null);
+  }
 });
 
 test("Platzierung stimmt mit den Regeln von lib/visibility.js überein", () => {
   const { normalizeVisibility, normalizeCustomerCentralId } = require("../lib/visibility");
-  const p = ticketEntryPlacement({ centralId: "c-1", name: "X" });
-  assert.deepEqual(normalizeVisibility(p.visibility, p.customer), { visibility: "intern", customer: "" });
-  assert.equal(normalizeCustomerCentralId(p.visibility, "c-1"), p.centralId);
+  for (const customer of [KUNDE, null]) {
+    const p = ticketEntryPlacement(customer);
+    assert.deepEqual(normalizeVisibility(p.visibility, p.customer), { visibility: p.visibility, customer: p.customer });
+    assert.equal(normalizeCustomerCentralId(p.visibility, p.centralId), p.centralId);
+  }
+});
+
+test("server.js: Einfügen setzt portal_visible ausdrücklich auf false und nimmt die Platzierung", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "server.js"), "utf8");
+  const start = src.indexOf('"/api/internal/entries/from-ticket"');
+  const block = src.slice(start, src.indexOf("// --- Interne Aufruf-Sperre", start));
+  assert.ok(block.includes("ticketEntryPlacement(customer)"));
+  assert.match(block, /portal_visible/);
+  assert.ok(block.includes("place.portalVisible"));
 });
