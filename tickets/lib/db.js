@@ -1318,6 +1318,16 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Paket P8 wissen-aus-ticket (2026-10-01): „Nicht für dieses Ticket" an der Karte „Wissen sichern?"
+  // der Ticketakte merkt den Zeitpunkt (ms), ab dem die Karte nicht mehr erscheint. NULL = nicht
+  // abgelehnt. Rein additiv; geprüft wird die Spalte, damit ein halb gelaufener Start nichts zerstört.
+  {
+    version: 49,
+    up: (db) => {
+      const has = db.prepare("PRAGMA table_info(tickets)").all().some((c) => c.name === "know_dismissed_at");
+      if (!has) db.exec("ALTER TABLE tickets ADD COLUMN know_dismissed_at INTEGER;");
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
