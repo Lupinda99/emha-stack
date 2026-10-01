@@ -44,6 +44,8 @@ const RULES = [
   // PDF mit Beträgen nach außen -- dieselben Rechte wie ein PDF-Export.
   [WRITE, /^\/api\/reports\/monatsbericht\/portal$/, ["abrechnung.sehen", "abrechnung.export", "preise.sehen"]],
   [/^GET$/, /^\/api\/reports\//, "abrechnung.sehen"],
+  // Zufriedenheit (P16 csat): die Auswertung braucht dasselbe Recht wie die Berichte.
+  [/^GET$/, /^\/api\/csat\//, "abrechnung.sehen"],
   // Projekte light (Welle 4): Lesen mit „Projekte sehen“, Schreiben mit „Projekte bearbeiten“
   // (Aufgaben inklusive). Die Zuordnung eines Tickets prüft server.js zusätzlich im PATCH.
   [WRITE, /^\/api\/(projects(\/\d+(\/tasks)?)?|project-tasks\/\d+)$/, "projekte.bearbeiten"],
