@@ -166,6 +166,30 @@ test("exportCsv: Kopf, Zeilen, Formelschutz, Kettenende und Anker, Obergrenze", 
   const head = db.prepare("SELECT id, hash FROM audit_central ORDER BY id DESC LIMIT 1").get();
   assert.ok(lines.some((l) => l.includes("Kettenende") && l.includes(head.hash)));
   assert.ok(lines.some((l) => l.includes("Tagesanker")));
+  // Nachrechnen allein aus dem CSV (docs/betrieb/protokoll.md): die Rohspalten reichen.
+  const cells = (line) => {
+    const out = [];
+    let cur = "";
+    let q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (q && ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = !q; else if (ch === ";" && !q) { out.push(cur); cur = ""; } else cur += ch;
+    }
+    out.push(cur);
+    return out;
+  };
+  const head2 = cells(lines[0].replace(/^﻿/, ""));
+  const col = (row, name) => row[head2.indexOf(name)];
+  const row2 = cells(lines[2]);
+  const nul = (v) => (v === "" ? null : v);
+  const core = {
+    id: Number(col(row2, "id")), app: col(row2, "App"), source_id: col(row2, "source_id"), ts: Number(col(row2, "ts")),
+    actor_username: nul(col(row2, "Akteur")), actor_raw: nul(col(row2, "Akteur (roh)")), customer_central_id: nul(col(row2, "Kunde")),
+    entity_type: nul(col(row2, "Objektart")), entity_id: nul(col(row2, "Objekt")), action: col(row2, "Aktion"),
+    detail_sha256: col(row2, "detail_sha256"), prev_hash: col(row2, "prev_hash"), imported_at: Number(col(row2, "imported_at")),
+  };
+  assert.equal(C.rowHash(core.prev_hash, core), col(row2, "hash"));
+  assert.equal(crypto.createHash("sha256").update(col(row2, "Detail")).digest("hex"), core.detail_sha256);
   const capped = C.exportCsv(db, C.parseFilters({}).filters, { max: 1 });
   assert.equal(capped.rows, 1);
   assert.equal(capped.truncated, true);

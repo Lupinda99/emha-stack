@@ -349,10 +349,13 @@ function exportCsv(db, f, { max = EXPORT_MAX } = {}) {
   const rows = db.prepare(`SELECT * FROM audit_central ${sql} ORDER BY id ASC LIMIT ?`).all(...args, max + 1);
   const truncated = rows.length > max;
   const page = rows.slice(0, max);
-  const lines = [["id", "Zeitpunkt", "App", "Akteur", "Akteur (roh)", "Kunde", "Objektart", "Objekt", "Aktion", "Detail", "prev_hash", "hash"].join(";")];
+  // Hinter den lesbaren Spalten stehen alle Felder, die in den Hash eingehen (roh) — damit lässt
+  // sich die Kette auch außerhalb von settings nachrechnen (docs/betrieb/protokoll.md).
+  const lines = [["id", "Zeitpunkt", "App", "Akteur", "Akteur (roh)", "Kunde", "Objektart", "Objekt", "Aktion", "Detail",
+    "source_id", "ts", "imported_at", "detail_sha256", "prev_hash", "hash"].join(";")];
   for (const r of page) {
     lines.push([r.id, new Date(r.ts).toISOString(), r.app, r.actor_username, r.actor_raw, r.customer_central_id, r.entity_type, r.entity_id, r.action,
-      r.detail === null ? "(geschwärzt)" : r.detail, r.prev_hash, r.hash].map(csvCell).join(";"));
+      r.detail === null ? "(geschwärzt)" : r.detail, r.source_id, r.ts, r.imported_at, r.detail_sha256, r.prev_hash, r.hash].map(csvCell).join(";"));
   }
   const head = chainHead(db);
   lines.push(["# Kettenende", head.lastId, head.hash].map(csvCell).join(";"));
