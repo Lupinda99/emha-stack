@@ -40,9 +40,11 @@ function parseCentralId(raw) {
   return /^[0-9a-f-]{8,64}$/i.test(s) ? s : null;
 }
 
-// Nur der Kundenstamm darf exportieren. Der von customers-caller umgestempelte Name (X-Stack-Caller)
-// zählt vor dem selbst erklärten (X-Origin-App). Das Geheimnis prüft die App vorher.
+// Nur der Kundenstamm darf exportieren. Per Dienst-Token bestätigt (Paket service-auth:
+// req.serviceCaller) zählt das zuerst; im Übergang der von customers-caller umgestempelte Name
+// (X-Stack-Caller) vor dem selbst erklärten (X-Origin-App). Die Prüfung selbst macht die App vorher.
 function isCustomersCaller(req) {
+  if (req && req.serviceCaller) return String(req.serviceCaller).toLowerCase() === "customers";
   const get = (name) => String((req && typeof req.get === "function" && req.get(name)) || "").trim().toLowerCase();
   const stamped = get("X-Stack-Caller");
   if (stamped) return stamped === "customers";

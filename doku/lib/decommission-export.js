@@ -2,16 +2,18 @@
 //
 // 1. Der Schritt „export" verweist auf das Export-Paket im Kundenstamm (alle Apps, nicht nur doku)
 //    und gilt als erledigt, sobald es dort ein Paket gibt, das jünger als 7 Tage ist. Gefragt wird
-//    customers GET /api/internal/customers/:central/export-package/latest (Allowlist nur doku,
-//    customers-caller stempelt das eigene Geheimnis). Kein Feld in doku nötig (keine Migration).
-// 2. Ist die Checkliste vollständig, meldet doku EINMAL `customer.offboarded` an die Ereignisbasis
-//    (POST customers /api/internal/events, geprüft mit validateEvent aus lib/stack-events.js).
-//    Der Merker ist eine Zeile `abgeschlossen` in customer_offboarding (nicht in DECOMMISSION_STEPS,
-//    erscheint also nicht in der Liste); wird ein Schritt wieder geöffnet, fällt der Merker weg.
-//    Sobald doku eine eigene Outbox hat (Paket P2), gehört der Versand dorthin.
+//    customers GET /api/internal/customers/:central/export-package/latest (Allowlist nur doku;
+//    Dienst-Token, im Übergang stempelt customers-caller das eigene Geheimnis). Kein Feld in doku
+//    nötig (keine Migration).
+// 2. Ist die Checkliste vollständig, meldet doku EINMAL `customer.offboarded` an die Ereignisbasis —
+//    über die Outbox von doku (Paket P2, lib/doku-events.js; Zustellung mit Wiederholung, geprüft
+//    mit validateEvent aus lib/stack-events.js). Der Merker ist eine Zeile `abgeschlossen` in
+//    customer_offboarding (nicht in DECOMMISSION_STEPS, erscheint also nicht in der Liste); wird ein
+//    Schritt wieder geöffnet, fällt der Merker weg.
 // Nur Node-Bordmittel (läuft im nackten Testcontainer).
 "use strict";
 const { validateEvent } = require("./stack-events");
+const { serviceFetch } = require("./service-auth");
 
 const FRESH_MS = 7 * 24 * 3600 * 1000;
 const DONE_MARKER = "abgeschlossen";
@@ -31,8 +33,12 @@ async function latestExportPackage(centralId, { fetchImpl = globalThis.fetch, en
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(`${baseUrl}/api/internal/customers/${encodeURIComponent(centralId)}/export-package/latest`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" },
+    const res = await serviceFetch("customers", `${baseUrl}/api/internal/customers/${encodeURIComponent(centralId)}/export-package/latest`, {
+      fetch: fetchImpl,
+      iss: "doku",
+      env,
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: ctrl.signal,
     });
     if (!res.ok) return { available: false, reason: `Kundenstamm antwortet mit ${res.status}` };
@@ -75,31 +81,24 @@ function offboardedEvent({ centralId, name, actor, steps }) {
   };
 }
 
-// Best effort: ein nicht zugestelltes Ereignis darf den Abbau nie aufhalten.
-async function sendEvent(event, { fetchImpl = globalThis.fetch, env = process.env, timeoutMs = TIMEOUT_MS, log = console } = {}) {
-  const v = validateEvent(event);
+// Best effort: ein nicht zugestelltes Ereignis darf den Abbau nie aufhalten. Abgelegt wird in der
+// Outbox von doku (Welle C, statt eines direkten POST an customers): die Outbox stellt mit
+// Wiederholung zu und zeigt Ausfälle in der Karte „Ereignisse". Ohne gestartete Outbox (Ereignisse
+// aus, Tests) wird nichts abgelegt.
+async function sendEvent(event, { emitter = require("./doku-events").emitter(), log = console } = {}) {
+  const v = validateEvent(event, { app: "doku" });
   if (v.error) {
     if (log && log.warn) log.warn(`doku: Ereignis ${event && event.type} verworfen — ${v.error}`);
     return { ok: false, error: v.error };
   }
-  const { baseUrl, secret } = config(env);
-  if (!secret || !fetchImpl) return { ok: false, error: "Kundenstamm nicht angebunden" };
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  if (!emitter) return { ok: false, error: "Ereignis-Outbox nicht gestartet" };
   try {
-    const res = await fetchImpl(`${baseUrl}/api/internal/events`, {
-      method: "POST",
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ events: [v.value] }),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) throw new Error(`Status ${res.status}`);
-    return { ok: true, eventId: v.value.event_id };
+    const eventId = await emitter.emit(v.value);
+    if (!eventId) return { ok: false, error: "von der Outbox verworfen" };
+    return { ok: true, eventId };
   } catch (err) {
-    if (log && log.warn) log.warn(`doku: Ereignis ${event.type} nicht zugestellt: ${err && err.message}`);
+    if (log && log.warn) log.warn(`doku: Ereignis ${event.type} nicht abgelegt: ${err && err.message}`);
     return { ok: false, error: String((err && err.message) || err) };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

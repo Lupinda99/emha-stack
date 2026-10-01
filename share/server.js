@@ -147,7 +147,7 @@ const exportCustomer = EXPORT_KIT.exportHandler({
   build: async (centralId, envelope) => buildShareExport(store.loadIndex(), centralId, envelope),
 });
 app.get("/api/internal/export", (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
   return exportCustomer(req, res);
 });
 

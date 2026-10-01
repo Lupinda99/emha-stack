@@ -614,7 +614,7 @@ function createApp() {
     build: async (centralId, envelope) => buildRunbooksExport(db, centralId, envelope),
   });
   app.get("/api/internal/export", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
     return exportCustomer(req, res);
   });
 

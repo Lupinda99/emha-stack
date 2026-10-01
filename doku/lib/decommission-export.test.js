@@ -66,22 +66,26 @@ test("allDone + offboardedEvent: gültiges Ereignis nach Katalog, Versand mit Ge
   assert.equal(ev.type, "customer.offboarded");
   assert.equal(ev.customer_id, C);
   assert.equal(ev.data.exportPackage, true);
-  const f = fakeFetch(() => ({ body: { accepted: 1 } }));
-  const r = await X.sendEvent(ev, { fetchImpl: f, env: ENV, log: { warn() {} } });
+  // Welle C: abgelegt wird in der Outbox von doku (P2), nicht mehr direkt an customers gesendet.
+  const sent = [];
+  const emitter = { emit: (e) => { sent.push(e); return e.event_id; } };
+  const r = await X.sendEvent(ev, { emitter, log: { warn() {} } });
   assert.equal(r.ok, true);
-  const sent = JSON.parse(f.calls[0].init.body);
-  assert.equal(f.calls[0].url, "http://customers.test:3000/api/internal/events");
-  assert.equal(sent.events.length, 1);
-  assert.equal(sent.events[0].type, "customer.offboarded");
-  assert.equal(sent.events[0].schema, "stack.event/1");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, "customer.offboarded");
+  assert.equal(sent[0].schema, "stack.event/1");
+  assert.equal(r.eventId, sent[0].event_id);
 });
 
-test("sendEvent: unbekannter Typ verworfen, Netzfehler kein Wurf", async () => {
-  const f = fakeFetch(() => ({ body: {} }));
-  const bad = await X.sendEvent({ type: "customer.gibtsnicht" }, { fetchImpl: f, env: ENV, log: { warn() {} } });
+test("sendEvent: unbekannter Typ verworfen, ohne Outbox und bei Outbox-Fehler kein Wurf", async () => {
+  const sent = [];
+  const emitter = { emit: (e) => { sent.push(e); return e.event_id; } };
+  const bad = await X.sendEvent({ type: "customer.gibtsnicht" }, { emitter, log: { warn() {} } });
   assert.equal(bad.ok, false);
-  assert.equal(f.calls.length, 0);
-  const broken = async () => { throw new Error("weg"); };
-  const r = await X.sendEvent(X.offboardedEvent({ centralId: C, name: "X", actor: null, steps: [] }), { fetchImpl: broken, env: ENV, log: { warn() {} } });
-  assert.equal(r.ok, false);
+  assert.equal(sent.length, 0);
+  const ev = X.offboardedEvent({ centralId: C, name: "X", actor: null, steps: [] });
+  assert.equal((await X.sendEvent(ev, { emitter: null, log: { warn() {} } })).ok, false, "Outbox nicht gestartet");
+  const broken = { emit: () => { throw new Error("weg"); } };
+  assert.equal((await X.sendEvent(ev, { emitter: broken, log: { warn() {} } })).ok, false);
+  assert.equal((await X.sendEvent(ev, { emitter: { emit: () => null }, log: { warn() {} } })).ok, false, "verworfen");
 });

@@ -20,6 +20,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const KIT = require("../client/customer-export-kit");
+const { serviceFetch } = require("./service-auth");
 const { createZipWriter } = require("./zip");
 
 const EXPORT_APPS = [
@@ -82,8 +83,12 @@ async function fetchAppExport(app, centralId, { fetchImpl, secret, timeoutMs = A
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(`http://${app.slug}:3000/api/internal/export?customer=${encodeURIComponent(centralId)}`, {
-      headers: { "X-Internal-Auth": secret || "", "X-Origin-App": "customers", accept: "application/json" },
+    // Dienst-Token (aud = App, iss customers), im Übergang zusätzlich das Fan-out-Geheimnis.
+    const res = await serviceFetch(app.slug, `http://${app.slug}:3000/api/internal/export?customer=${encodeURIComponent(centralId)}`, {
+      fetch: fetchImpl,
+      iss: "customers",
+      legacySecret: secret || "",
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     if (res.status === 429) return { ok: false, reason: "zu viele Exporte in der letzten Stunde — später erneut versuchen" };

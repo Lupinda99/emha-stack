@@ -634,7 +634,7 @@ function createApp(options = {}) {
     build: (centralId, envelope) => buildTicketsExport(db, centralId, envelope, { brandName: BRAND_NAME }),
   });
   app.get("/api/internal/export", (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "export");
     return exportCustomer(req, res);
   });

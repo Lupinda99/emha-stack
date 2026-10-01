@@ -14,14 +14,12 @@
 // Läuft VOR der App-Sperre (eigenes Geheimnis wie die Cockpit-Routen, 404 bei falschem), danach
 // nur der Kundenstamm als Aufrufer, 3 Exporte je Kunde und Stunde. Ohne node_modules ladbar.
 "use strict";
-const nodeCrypto = require("crypto");
 const KIT = require("./customer-export-kit");
+const serviceAuth = require("./service-auth");
 
+// Dienst-Token (Paket service-auth) nur vom Kundenstamm; im Übergang das Fan-out-Geheimnis.
 function secretMatches(req, secret) {
-  if (!secret) return false;
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(secret);
-  return got.length === want.length && nodeCrypto.timingSafeEqual(got, want);
+  return serviceAuth.authenticateService(req, { app: "doku", allow: ["customers"], legacy: secret }).ok;
 }
 
 // Anfrage-Ersatz für die PDF-Bausteine: keine Authentik-Kopfzeilen, Rechtequelle „gesperrt".
