@@ -568,6 +568,16 @@ main.page-full { --page-max: var(--w-full); }
 .toolbar > .spacer, .actions > .spacer { flex: 1; }
 .toolbar > h2, .toolbar > h3 { margin: 0 auto 0 0; }
 
+/* Knopfleiste unter einem Formular (Abbrechen · weitere Aktionen · Speichern): bricht auf
+   schmalen Schirmen um statt quer zu scrollen (settings › Chat-Kanal bei 390 px, 2026-10-02). */
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.form-actions .btn { min-height: 44px; }
+
 /* Filterleiste über einer Liste: eine ruhige Fläche, Felder in Fingerhöhe. */
 .filter-bar {
   padding: var(--space-3);
