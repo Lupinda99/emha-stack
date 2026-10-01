@@ -4636,6 +4636,8 @@ require("./remote-routes").register(app, { pool, requirePermission, hasPermissio
 require("./lib/quick-actions").register(app, {
   pool, requirePermission, hasPermission, commandQueue, policyStore, policies, remoteRoutes: require("./remote-routes"),
 });
+// Scan-Seite (Paket P11): Token vom Geräte-Etikett (QR → go /d/<token> → #/scan/<token>) → Gerät.
+require("./lib/scan-routes").register(app, { pool, hasPermission, rateLimit, currentUser });
 // Beim Start (nach den Migrationen, siehe app.listen unten) und dann alle 5 Minuten: abgelaufene
 // Fernsteuerungs-Rechte zurücknehmen, Unbestätigtes in MeshCentral nachziehen, MeshCentral-Konten
 // deaktivierter Authentik-Nutzer und lange unbenutzte löschen (lib/mesh-users.js; Advisory-Lock

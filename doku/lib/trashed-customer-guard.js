@@ -70,6 +70,7 @@ const NOT_CUSTOMER_SCOPED = {
   "document-templates": "global, ohne Kunde",
   "device-templates": "global, ohne Kunde",
   "asset-types": "global, ohne Kunde",
+  scan: "löst den Token vom Geräte-Etikett selbst auf und schließt Kunden im Papierkorb in der Abfrage aus (lib/scan-routes.js)",
 };
 
 // Methode + Pfadrest nach /api/customers/:id, die für einen Papierkorb-Kunden erlaubt bleiben.

@@ -285,6 +285,16 @@ async function mergeDevices(client, { customerId, keepId, dropIds, actor }) {
     );
   }
 
+  // 9b. Aufkleber (Scan-Token, Migration 062): der QR-Code eines entfernten Geräts führt weiter zum
+  //     Behalter, auch über ältere Weiterleitungen, die schon auf die entfernten Zeilen zeigten.
+  await client.query(`UPDATE device_scan_aliases SET new_id = $1 WHERE new_id = ANY($2::int[])`, [keepId, loserIds]);
+  await client.query(
+    `INSERT INTO device_scan_aliases (scan_token, new_id, customer_id)
+     SELECT scan_token, $1, customer_id FROM general_devices WHERE id = ANY($2::int[])
+     ON CONFLICT (scan_token) DO UPDATE SET new_id = EXCLUDED.new_id, created_at = now()`,
+    [keepId, loserIds]
+  );
+
   // 10. Die entfernten Zeilen in den Papierkorb (mit dem, was noch an ihnen hängt — nach den
   //     Schritten oben ist das fast immer nichts mehr).
   for (const loser of losers) {
