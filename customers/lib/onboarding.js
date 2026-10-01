@@ -16,7 +16,8 @@
 //                         erledigt, sobald know Einträge zählt
 //   notfall               Deep-Link in emergency (Szenarien aus Vorlage), erledigt, sobald das
 //                         Notfallhandbuch > 0 % hat
-//   enrollment            Deep-Link in doku (Agenten → Registrierungs-Profil, 30 Tage) — doku
+//   enrollment            Deep-Link in doku (Kunde › RMM › Installation: Registrierungs-Profil,
+//                         30 Tage; Route /agent-installieren in doku/public/deep-link.js) — doku
 //                         meldet Profile nicht nach außen, deshalb von Hand abhaken
 // Pflicht sind stammdaten, kontakte, doku, vertrag (vertrag darf übersprungen werden). Sind alle
 // Pflichtschritte erledigt/übersprungen, schreibt der Ablauf EINMAL die Zeile „abschluss" und das
@@ -65,7 +66,7 @@ function linkFor(key, customer) {
     case "monitore": return { app: "status", path: "/#/monitors", params: { customer: id }, label: "In status öffnen" };
     case "wissen": return { app: "know", path: "/", params: { from, customer: id, title: `Kundenüberblick ${customer.name}` }, label: "Ersten Eintrag anlegen" };
     case "notfall": return { app: "emergency", path: "/#/kunden", params: { customer: id, vorlage: "standard" }, label: "Notfallkarte in emergency" };
-    case "enrollment": return { app: "doku", path: "/#/agenten", params: { customer: id, profil: "30" }, label: "Profil in doku anlegen" };
+    case "enrollment": return { app: "doku", path: "/#/agent-installieren", params: { customer: id }, label: "Profil in doku anlegen" };
     default: return null;
   }
 }

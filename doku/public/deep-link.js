@@ -28,6 +28,9 @@
     "/dokumente": (id) => `/kunden/${id}/it-doku?tab=dokumente`,
     "/assets": (id) => `/kunden/${id}/it-doku?tab=assets`,
     "/agenten": (id) => `/kunden/${id}/geraete?filter=agent`,
+    // Einrichtung in der Kundenakte (Paket P13): „Agent-Registrierung" führt auf die Karte
+    // Installation (Registrierungs-Profil anlegen) in Kunde › RMM-Einstellungen.
+    "/agent-installieren": (id) => `/kunden/${id}/rmm?abschnitt=installation`,
     "/alarme": (id) => `/kunden/${id}/alarme`,
     "/it-doku": (id) => `/kunden/${id}/it-doku`,
     // „Zugangsdaten öffnen" aus dem Kundenchip: die vorhandene Ansicht, nicht eine neue. Die

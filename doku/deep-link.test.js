@@ -118,3 +118,9 @@ test("planDeepLink: leerer Hash (Reiter „Dokumentation“ der Kundenleiste) ö
   assert.equal(plan.kind, "resolve");
   assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9");
 });
+
+test("planDeepLink: /agent-installieren führt zur Karte Installation (Einrichtung in der Kundenakte, P13)", () => {
+  const plan = planDeepLink("/agent-installieren", `?customer=${UUID}`, "");
+  assert.equal(plan.kind, "resolve");
+  assert.equal(plan.toHash(7), "/kunden/7/rmm?abschnitt=installation");
+});
