@@ -349,3 +349,29 @@ test("Seed legt das Demo-Projekt „Serverumzug“ an: 4 Aufgaben, 2 Tickets mit
   // Die Demo-Zeiten liegen nicht im Demo-Abrechnungslauf (angelegt nach dem Lauf, bleiben offen).
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM time_entries e JOIN tickets t ON t.id = e.ticket_id WHERE t.project_id = ? AND e.billing_run_id IS NOT NULL").get(project.id).n, 0);
 });
+
+// P17 fristen: der Demo-Vertrag der Musterbau GmbH läuft in 20 Tagen ab (Stufe 30 Tage); ein
+// Bestandsvertrag mit weit entferntem Datum wird nachgezogen, ein naher Termin bleibt unverändert.
+test("Musterbau-Vertrag läuft in 20 Tagen ab und der Seed zieht ein fernes Datum nach", () => {
+  const { berlinToday, renewalInfo, daysLeft } = require("../lib/contract-reminders");
+  const db = getDb();
+  run();
+  const today = berlinToday();
+  const row = () => db.prepare("SELECT c.* FROM contracts c JOIN customers k ON k.id = c.customer_id WHERE k.name = 'Musterbau GmbH' AND c.name = 'Wartung Basis 10 h'").get();
+  const first = row();
+  assert.ok(first.renews_at, "Ablaufdatum gesetzt");
+  const left = daysLeft(first.renews_at, today);
+  assert.ok(left >= 19 && left <= 21, `in etwa 20 Tagen, ist ${left}`);
+  assert.equal(renewalInfo(first, today).stage, 30);
+
+  // naher Termin bleibt
+  db.prepare("UPDATE contracts SET renews_at = ? WHERE id = ?").run(first.renews_at, first.id);
+  assert.equal(run().contractRenewalsSet, 0);
+  assert.equal(row().renews_at, first.renews_at);
+  // fernes Datum wird nachgezogen
+  db.prepare("UPDATE contracts SET renews_at = '2099-01-01' WHERE id = ?").run(first.id);
+  assert.equal(run({ dryRun: true }).contractRenewalsSet, 1);
+  assert.equal(row().renews_at, "2099-01-01", "Trockenlauf ändert nichts");
+  assert.equal(run().contractRenewalsSet, 1);
+  assert.ok(daysLeft(row().renews_at, today) <= 21);
+});

@@ -188,6 +188,13 @@ const KIND_LABELS = { stundenpaket: "Stundenpaket", flatrate: "Flatrate", einzel
 const PERIOD_LABELS = { monat: "je Monat", quartal: "je Quartal", jahr: "je Jahr", einmalig: "einmalig" };
 const RENEWAL_LABELS = { abgelaufen: "✕ abgelaufen", laeuft_ab: "! läuft bald ab", ok: "✓ gültig" };
 const RENEWAL_CLASS = { abgelaufen: "status-fail", laeuft_ab: "status-warn", ok: "status-ok" };
+// Paket P17 fristen: die Erinnerungsstufe des Vertragsablaufs als Wort („läuft in 20 Tagen ab · Stufe 30 Tage"),
+// unter dem Zustand in der Vertragsliste. Leer, solange mehr als 60 Tage bleiben.
+function renewalStageHtml(c) {
+  const st = c && c.renewalStage;
+  if (!st) return "";
+  return `<br><span class="muted text-xs" data-renewal-stage="${escapeHtml(String(st.stage))}">${escapeHtml(st.word)} · ${escapeHtml(st.stageWord)}</span>`;
+}
 const LINK_KIND_LABELS = { bezug: "Bezug", duplikat: "Duplikat", blockiert: "Blockiert", reklamation: "Reklamation" };
 const INTERVAL_LABELS = { woechentlich: "Wöchentlich", monatlich: "Monatlich", quartal: "Alle drei Monate", jaehrlich: "Jährlich" };
 const WEEKDAY_LABELS = { 1: "Montag", 2: "Dienstag", 3: "Mittwoch", 4: "Donnerstag", 5: "Freitag", 6: "Samstag", 7: "Sonntag" };
@@ -4380,7 +4387,7 @@ async function renderContracts() {
           <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}${c.defaultActivityType ? `<br><span class="muted text-xs">Vorgabe ${activityPillHtml(c.defaultActivityType, { withWord: false })}</span>` : ""}</td>
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted text-xs">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
-          <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : '<span class="muted">unbefristet</span>'}</td>
+          <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>${renewalStageHtml(c)}` : '<span class="muted">unbefristet</span>'}</td>
           <td>${c.active ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– Inaktiv</span>`}</td>
 <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>${can("vertraege.loeschen") ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>

@@ -32,6 +32,7 @@ const { rateLimiter } = require("./lib/ratelimit");
 const { computeDueDates, slaBaseOf, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours, calendarModeFor, remainingOf } = require("./lib/sla");
 const BC = require("./lib/business-calendar");
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
+const CONTRACT_REMINDERS = require("./lib/contract-reminders");
 const V = require("./lib/validate");
 const mailModule = require("./lib/mail");
 const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddress, mailRoute, envSmtpAvailable, startCentralStatusPolling, refreshCentralStatus, centralStatus } = require("./lib/mail");
@@ -275,6 +276,22 @@ function createApp(options = {}) {
     let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames() });
     if (visible) items = items.filter((it) => { const m = /:ticket:(\d+)$/.exec(String(it.id || "")); return !m || visible(m[1]); });
     res.json({ items });
+  });
+
+  // Fristen der Verträge (Paket P17 fristen): Normalform {kind, title, due, daysLeft, url, severity}
+  // je Vertrag mit Ablaufdatum, für die Fristen-Zentrale der Kundenakte und den Monatsbericht.
+  // Ohne `customer` alle Kunden (Dashboard-Kachel). Keine Beträge, keine Konditionen.
+  app.get("/api/internal/deadlines", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    const raw = String(req.query.customer || "").trim();
+    if (raw && !/^[0-9a-f-]{8,64}$/i.test(raw)) return res.status(400).json({ error: "Ungültiger Kunde" });
+    const rawDays = req.query.days === undefined ? "90" : String(req.query.days);
+    const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
+    if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
+    logConsoleCaller(req, "deadlines");
+    const items = CONTRACT_REMINDERS.deadlineItems(db, { customerCentralId: raw || null, days, baseUrl: PUBLIC_BASE_URL });
+    items.sort((a, b) => a.daysLeft - b.daysLeft || a.title.localeCompare(b.title, "de"));
+    res.json({ items, days, customer: raw || null });
   });
 
   // Startseite „Meine Tickets": zwei Zahlen für den Aufrufer (X-Console-Actor). Ohne Aufrufer gibt
@@ -1055,6 +1072,8 @@ function createApp(options = {}) {
       periodStart: row.period_start,
       renewsAt: row.renews_at,
       renewalState: renewalState(row, today),
+      // Stufe des Vertragsablaufs als Wort (lib/contract-reminders.js): null, solange mehr als 60 Tage bleiben.
+      renewalStage: CONTRACT_REMINDERS.renewalInfo(row, CONTRACT_REMINDERS.berlinToday()),
       hourlyRate: row.hourly_rate_cents != null ? row.hourly_rate_cents / 100 : row.hourly_rate,
       hourlyRateCents: PRICING.money(row).hourlyRateCents,
       periodFeeCents: row.period_fee_cents,
@@ -2769,6 +2788,21 @@ function createApp(options = {}) {
     } finally {
       unitJob.running = false;
     }
+  };
+
+  // Vertragsablauf-Erinnerungen (Paket P17 fristen): einmal je Tag Mail + Glocke an alle mit
+  // „Abrechnung ansehen" (und Admins), je Vertrag und Stufe 60/30/7 genau einmal (Protokoll
+  // contract_reminder_log). Stündlich angestoßen wie die Gerätezählung; ohne settings-Geheimnis passiert nichts.
+  const contractReminderJob = CONTRACT_REMINDERS.createContractReminderJob({
+    db,
+    notify: (payload) => stackMail.notify(payload),
+    recipients: () => staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked }),
+    baseUrl: PUBLIC_BASE_URL,
+    isDemoCustomer: (database, customerId) => BILLING.isDemoCustomer(database, customerId),
+  });
+  app.runContractReminderJob = async (now = Date.now(), opts = {}) => {
+    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    return contractReminderJob.runOnce({ now, ...opts });
   };
 
   app.runMinuteJob = async (now = Date.now()) => {
@@ -6528,6 +6562,10 @@ function start() {
   // Gerätezählungen: stündlich prüfen, tatsächlich gezählt wird höchstens einmal am Tag.
   setInterval(() => {
     app.runUnitCountJob().catch((err) => console.error("tickets: Gerätezählung fehlgeschlagen:", err.message));
+  }, 3600000).unref();
+  // Vertragsablauf-Erinnerungen: stündlich prüfen, gesendet wird höchstens einmal am Tag (ab 06:00 Berlin).
+  setInterval(() => {
+    app.runContractReminderJob().catch((err) => console.error("tickets: Vertragsablauf-Erinnerung fehlgeschlagen:", err.message));
   }, 3600000).unref();
   return app.listen(PORT, () => console.log(`tickets listening on ${PORT}`));
 }
