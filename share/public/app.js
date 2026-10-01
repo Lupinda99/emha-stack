@@ -232,6 +232,12 @@ function renderCreatePanel() {
         <!-- Die Ticket-URL setzt nur der Sprung aus tickets („Datei sicher teilen“); von Hand reicht die Nummer. -->
         <input type="hidden" id="opt-ticket-url" value="${escapeHtml(prefill.ticketUrl)}">
         ${
+          isSend
+            ? `<label class="switch-line"><input type="checkbox" role="switch" id="opt-portal"> Im Kundenportal anzeigen für den gewählten Kunden</label>
+               <p class="hint">Die Ansprechpartner des Kunden sehen die Freigabe dann zusätzlich im Kundenportal (Bereich „Dateien“, in der Kundenakte einzuschalten) und laden sie dort ohne Link herunter. Nur mit einem Kunden aus der Vorschlagsliste.</p>`
+            : ""
+        }
+        ${
           me.smtpConfigured
             ? `<label class="checkbox-row-single"><input type="checkbox" id="opt-notify-download"> Per E-Mail benachrichtigen${isSend ? ", wenn heruntergeladen wird" : ", wenn eine Datei eingeht"}</label>`
             : ""
@@ -278,6 +284,8 @@ function renderShareCard(s) {
     `<span class="badge ${statusBadgeClass(s.status)}">${statusLabel(s.status)}</span>`,
     s.hasPassword ? `<span class="badge" title="Passwortgeschützt">${ICON_LOCK}</span>` : "",
     s.newCount > 0 ? `<span class="badge badge-info badge-solid">${s.newCount} neu</span>` : "",
+    s.portalVisible ? `<span class="badge badge-info">✓ Im Kundenportal</span>` : "",
+    s.portalInbox ? `<span class="badge">Eingang Kundenportal</span>` : "",
   ].join("");
   return `
     <div class="share-item" data-id="${s.id}">
@@ -314,6 +322,8 @@ const EVENT_LABELS = {
   "staff-download": "Intern heruntergeladen",
   "unlock-fail": "Falsches Passwort",
   locked: "Gesperrt nach zu vielen Fehlversuchen",
+  "portal-download": "Im Kundenportal heruntergeladen",
+  "portal-upload": "Über das Kundenportal eingegangen",
 };
 function renderEventLog(s) {
   const events = s.events || [];
@@ -357,10 +367,19 @@ function renderShareDetail(s) {
           ? `<p class="muted">Ticket: ${escapeHtml(s.ticketNumber)}</p>`
           : ""
       }
-      <div class="share-link-row">
+      ${
+        s.portalInbox
+          ? `<p class="muted">Eingang aus dem Kundenportal („Datei an uns senden“) — ohne öffentlichen Link. Dateien bitte abholen und in der Dokumentation ablegen; ein Eingang ohne neue Datei läuft nach 30 Tagen ab und wird 30 Tage später entfernt.</p>`
+          : `<div class="share-link-row">
         <input type="text" readonly value="${escapeHtml(s.url)}" id="link-${s.id}">
         <button type="button" class="btn btn-ghost" data-copy-link="${s.id}">Kopieren</button>
-      </div>
+      </div>`
+      }
+      ${
+        s.kind === "send" && s.customerCentralId
+          ? `<p class="muted">Kundenportal: ${s.portalVisible ? `✓ sichtbar für ${escapeHtml(s.customerName || "den Kunden")}` : "– nicht sichtbar"}</p>`
+          : ""
+      }
       ${
         s.kind === "send" && s.canManage !== false
           ? `<div id="add-files-${s.id}" class="add-files-panel">
@@ -378,6 +397,7 @@ function renderShareDetail(s) {
       <div class="detail-actions" ${s.canManage === false ? "hidden" : ""}>
         ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-extend="${s.id}">+24 Std.</button>` : ""}
         ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-toggle-disabled="${s.id}">${s.disabled ? "Aktivieren" : "Deaktivieren"}</button>` : ""}
+        ${s.status !== "trash" && s.kind === "send" && s.customerCentralId ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-portal-toggle="${s.id}">${s.portalVisible ? "Aus dem Kundenportal nehmen" : "Im Kundenportal anzeigen"}</button>` : ""}
         <button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-branding="${s.id}">Logo…</button>
         ${
           s.status === "trash"
@@ -412,7 +432,9 @@ function currentQueueOptions() {
   const notifyOnDownload = document.getElementById("opt-notify-download")?.checked || false;
   const assignment = currentAssignmentOptions();
   if (createKind === "send") {
-    return { kind: "send", title, message, ttl, password, maxDownloads: document.getElementById("opt-max-downloads")?.value || null, notifyOnDownload, ...assignment };
+    // P9 portal-eins: der Server prüft verbindlich (nur mit Kunde aus dem Kundenstamm).
+    const portalVisible = document.getElementById("opt-portal")?.checked || false;
+    return { kind: "send", title, message, ttl, password, maxDownloads: document.getElementById("opt-max-downloads")?.value || null, notifyOnDownload, portalVisible, ...assignment };
   }
   return { kind: "request", title, message, ttl, password, maxFiles: document.getElementById("opt-max-files")?.value || null, notifyOnUpload: notifyOnDownload, ...assignment };
 }
@@ -693,6 +715,22 @@ function wireListEvents(el) {
         apiFetch(`/api/shares/${btn.dataset.extend}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ extendHours: 24 }) })
       )
     )
+  );
+  // P9 portal-eins: Sichtbarkeit im Kundenportal für den zugeordneten Kunden umschalten.
+  el.querySelectorAll("[data-portal-toggle]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const s = shares.find((x) => x.id === btn.dataset.portalToggle);
+      if (!s.portalVisible) {
+        const confirmed = await stackDialog.confirm(
+          `Diese Freigabe im Kundenportal für „${s.customerName || "den Kunden"}“ anzeigen? Alle Ansprechpartner mit Portalzugang können sie dort herunterladen, solange sie gültig ist.`,
+          { title: "Kundenportal", confirmLabel: "Anzeigen" }
+        );
+        if (!confirmed) return;
+      }
+      runShareAction(() =>
+        apiFetch(`/api/shares/${btn.dataset.portalToggle}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ portalVisible: !s.portalVisible }) })
+      );
+    })
   );
   el.querySelectorAll("[data-toggle-disabled]").forEach((btn) =>
     btn.addEventListener("click", async () => {
