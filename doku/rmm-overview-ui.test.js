@@ -416,9 +416,11 @@ test("index.html: Skript nach device-table-ui.js, geänderte Dateien mit neuer V
   assert.ok(at("rmm-overview-ui.js") > at("device-table-ui.js") && at("device-table-ui.js") > 0);
   assert.ok(at("rmm-overview-ui.js") > at("app.js"));
   // Genaue Versionsnummern ändern sich bei jedem Zusammenführen; geprüft wird nur, dass die in dieser Runde
-  // geänderten Dateien eine Version aus dieser Runde tragen (sonst liefert der Browser die alte aus dem Cache).
+  // geänderten Dateien eine Version aus dieser Runde oder einer späteren tragen (sonst liefert der Browser die
+  // alte aus dem Cache) — spätere Wellen zählen sie weiter hoch (Welle D: 20261002-wD).
   for (const f of ["app.js", "device-page-ui.js", "styles.css", "rmm-overview-ui.js"]) {
-    assert.match(html, new RegExp(`/${f.replace(".", "\\.")}\\?v=20260930-ninja\\d+[a-z]?"`), f);
+    const m = new RegExp(`/${f.replace(".", "\\.")}\\?v=(\\d{8})-[A-Za-z0-9]+"`).exec(html);
+    assert.ok(m && m[1] >= "20260930", f);
   }
 });
 
