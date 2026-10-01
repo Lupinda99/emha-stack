@@ -2644,6 +2644,32 @@ function deviceLinkHtml(t) {
   const url = t.customerCentralId ? moduleUrl("doku", "/#/geraet", { customer: t.customerCentralId, device: key }) : null;
   return url ? `<a href="${url}">${name}</a>` : name;
 }
+// Karte „Gerät“ in der rechten Spalte (Paket rmm-im-ticket, D4; Markup und Adressen in device-card.js):
+// Zustand des Geräts aus doku und Knöpfe, die als Übergabe in doku weiterführen. Die Karte entsteht
+// sofort mit Ladezustand und wird nach der Antwort von GET /api/tickets/:id/device-brief ersetzt.
+function deviceCardHtml(t, result) {
+  if (!t.deviceRef || !window.ticketDeviceCard) return "";
+  return window.ticketDeviceCard.cardHtml({
+    ticket: { id: t.id, number: t.number, deviceKey: t.deviceRef.key || `g${t.deviceRef.deviceId}`, deviceName: t.deviceRef.name || "", customerCentralId: t.customerCentralId || "" },
+    result,
+    base: window.stack && window.stack.url ? window.stack.url("doku") : null,
+    escape: escapeHtml,
+    fmt: window.stackFormat,
+  });
+}
+async function loadDeviceCard(t) {
+  if (!document.getElementById("ticket-device-card")) return;
+  let result;
+  try {
+    result = await api(`/api/tickets/${t.id}/device-brief`);
+  } catch {
+    result = { available: false, degraded: true, word: "Gerätedaten gerade nicht verfügbar" };
+  }
+  const card = document.getElementById("ticket-device-card");
+  if (!card || String(activeTicketId) !== String(t.id)) return; // inzwischen eine andere Akte
+  card.outerHTML = deviceCardHtml(t, result);
+  document.querySelectorAll("#ticket-device-card [data-device-why]").forEach((b) => b.addEventListener("click", () => window.stackDialog.warn(b.dataset.deviceWhy)));
+}
 // Alarm → Ticket (Paket alarm-ticket): woher das Ticket kam. Zustand mit Zeichen UND Wort, nicht
 // nur Farbe; der Link führt zurück zum Alarm (Monitor in status, Alarm in doku, Watchlist in lookup).
 const ALERT_STATE_HTML = { firing: '<span class="status-fail">! ausgelöst</span>', resolved: '<span class="status-ok">✓ erholt</span>' };
@@ -3360,6 +3386,8 @@ async function renderTicketDetail(id) {
       </div>
 
       <div class="work-col is-scroll ticket-col" role="region" aria-label="Planung, Anhänge und Hilfen">
+        ${deviceCardHtml(t, null)}
+
         ${appointmentCardHtml(t)}
 
         ${foldCardHtml("fold-check", "Checkliste", t.checklist.length === 0 ? "0" : `${t.checklistDone} von ${t.checklist.length} erledigt`, `
@@ -3933,6 +3961,7 @@ async function renderTicketDetail(id) {
   loadKnowledge(t.id);
   loadRunbooks(t);
   loadTicketShares(t);
+  if (t.deviceRef) loadDeviceCard(t);
   // Ein laufender Timer, der hier gestoppt wurde, hat seine Minuten ins Schnellformular gelegt.
   applyPendingTimerPrefill(t.id);
   gateTicketWrites();

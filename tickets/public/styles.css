@@ -177,6 +177,9 @@
 /* Wissensvorschläge aus know. */
 .kb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); font-size: var(--fs-sm); }
 .kb-list li { display: flex; align-items: flex-start; gap: var(--space-2); }
+/* Karte „Gerät“ in der Ticketakte (device-card.js): Alarme und Aktivitäten als schlichte Liste. */
+.device-card-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); font-size: var(--fs-sm); }
+.ticket-device-card .device-card-actions { margin-top: var(--space-3); }
 
 /* Laufende Zeitmessung: bleibt am unteren Rand stehen, auch beim Ansichtswechsel. */
 .timer-bar {
