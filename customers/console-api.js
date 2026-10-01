@@ -280,15 +280,27 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     res.json({ prefs: result.value });
   });
 
-  router.get("/timeline", (req, res) => {
+  router.get("/timeline", safe(async (req, res) => {
     const c = ctx(req);
+    // Ereignisse mit eigenem Recht im Katalog (Zugangsdaten eingesehen, Einmal-Geheimnis abgerufen …)
+    // nur mit diesem Recht (lib/console/timeline.js). Ohne Rechteauskunft: gesperrt (fail-closed).
+    let perms = null;
+    if (!c.groups.includes("admins")) {
+      try {
+        const answer = await permissionsFor(c.username);
+        perms = answer && answer.permissions instanceof Set ? answer.permissions : new Set();
+      } catch {
+        perms = new Set();
+      }
+    }
     res.json(timeline(db, {
       customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
       limit: req.query.limit,
       groups: c.groups,
       app: typeof req.query.app === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(req.query.app) ? req.query.app : null,
+      perms,
     }));
-  });
+  }));
 
   // --- Glocke: „Heute" und Posteingang (Heute-Runde 2026-09-26) -------------------------------
   // „Heute" ist die Attention Queue nach Fälligkeit, mit dem Nutzerzustand quittiert/zurückgestellt

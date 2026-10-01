@@ -6,13 +6,25 @@
 "use strict";
 
 const { allowedSlugs } = require("./modules");
-const { catalogEntry, PRODUCER_LABELS } = require("../../client/stack-events");
+const { catalogEntry, PRODUCER_LABELS, EVENT_CATALOG } = require("../../client/stack-events");
 
 // Erzeuger ohne eigenes Console-Modul: ihre Ereignisse sieht, wer das genannte Modul sehen darf.
 // Das Portal ist Teil der Kundenpflege (Kundenakte › Portal) — wer Kunden sieht, sieht Portal-Anmeldungen.
 const VISIBLE_VIA = { portal: "customers" };
 // Betriebs-Ereignisse (Rollen, nicht zugestellte Ereignisse) nur für admins.
 const ADMIN_ONLY_TYPES = ["user.role_changed", "events.dead_letter"];
+// Typen mit eigenem Recht im Katalog (credential.viewed → doku.secrets, secret.viewed →
+// pass.alle-sehen, Geräte/Alarme → rmm.view …) zeigt die Timeline nur mit diesem Recht — dieselbe
+// Regel wie bei den Webhooks (tickets/lib/webhooks.js). Ausnahme: Erzeuger aus VISIBLE_VIA, deren
+// Sichtbarkeit oben ausdrücklich geregelt ist. Admins sehen alles.
+const PERM_TYPES = EVENT_CATALOG.filter((e) => e.perm && !VISIBLE_VIA[e.producer]).map((e) => ({ type: e.type, perm: e.perm }));
+
+// `perms`: Rechte des Nutzers (Set). Fehlt die Auskunft, gilt die leere Menge (fail-closed).
+function hiddenTypes(groups, perms) {
+  if (groups.includes("admins")) return [];
+  const have = perms instanceof Set ? perms : new Set();
+  return [...new Set([...ADMIN_ONLY_TYPES, ...PERM_TYPES.filter((t) => !have.has(t.perm)).map((t) => t.type)])];
+}
 
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
@@ -50,7 +62,7 @@ function eventOut(row) {
   };
 }
 
-function timeline(db, { customer = null, limit: rawLimit, groups = [], app = null } = {}) {
+function timeline(db, { customer = null, limit: rawLimit, groups = [], app = null, perms = null } = {}) {
   const visible = allowedSlugs(groups);
   for (const [producer, via] of Object.entries(VISIBLE_VIA)) if (visible.includes(via)) visible.push(producer);
   // Filter nach App: nur innerhalb dessen, was der Nutzer ohnehin sehen darf.
@@ -60,9 +72,10 @@ function timeline(db, { customer = null, limit: rawLimit, groups = [], app = nul
   const placeholders = allowed.map(() => "?").join(", ");
   const where = [`app IN (${placeholders})`];
   const params = [...allowed];
-  if (!groups.includes("admins")) {
-    where.push(`type NOT IN (${ADMIN_ONLY_TYPES.map(() => "?").join(", ")})`);
-    params.push(...ADMIN_ONLY_TYPES);
+  const hidden = hiddenTypes(groups, perms);
+  if (hidden.length) {
+    where.push(`type NOT IN (${hidden.map(() => "?").join(", ")})`);
+    params.push(...hidden);
   }
   if (customer) {
     where.push("customer_id = ?");
@@ -77,4 +90,4 @@ function timeline(db, { customer = null, limit: rawLimit, groups = [], app = nul
   return { events: rows.map(eventOut) };
 }
 
-module.exports = { timeline, eventOut, normalizeLimit, MAX_LIMIT, DEFAULT_LIMIT };
+module.exports = { timeline, eventOut, normalizeLimit, hiddenTypes, MAX_LIMIT, DEFAULT_LIMIT };

@@ -270,6 +270,42 @@ test("Timeline: Titel und Schwere aus dem Katalog, Filter nach App, Portal über
   assert.ok(r.data.events.some((e) => e.type === "events.dead_letter"));
 });
 
+test("Timeline: Typen mit eigenem Recht im Katalog (Zugangsdaten, Einmal-Geheimnis) nur mit diesem Recht", async () => {
+  await call("POST", "/api/internal/events", { headers: app("doku"), body: { events: [ev("credential.viewed"), ev("backup.failed")] } });
+  await call("POST", "/api/internal/events", { headers: app("pass"), body: { events: [ev("secret.viewed", { customer_id: null })] } });
+  let perms = new Set(["rmm.view"]);
+  const restricted = await listen(createApp({ fetch: fetchMock, permissionsFor: async () => ({ source: "rollen", roles: [], permissions: perms }) }));
+  try {
+    const callR = caller(() => `http://127.0.0.1:${restricted.address().port}`);
+    const staff = { ...CONSOLE, "X-Authentik-Username": "b.keller", "X-Authentik-Groups": "tool-customers|tool-doku|tool-pass" };
+    let types = (await callR("GET", "/api/console/timeline?limit=200", { headers: staff })).data.events.map((e) => e.type);
+    assert.ok(types.includes("backup.failed"), "rmm.view vorhanden → Alarme sichtbar");
+    assert.ok(!types.includes("credential.viewed"), "ohne doku.secrets keine Zugangsdaten-Ereignisse");
+    assert.ok(!types.includes("secret.viewed"), "ohne pass.alle-sehen keine Einmal-Geheimnisse anderer");
+    assert.ok(types.includes("portal.login"), "Portal bleibt über die Kundenpflege sichtbar");
+    types = (await callR("GET", `/api/console/timeline?customer=${customerId}&limit=200`, { headers: staff })).data.events.map((e) => e.type);
+    assert.ok(!types.includes("credential.viewed"), "auch nicht in der Kundenakte");
+    perms = new Set(["rmm.view", "doku.secrets", "pass.alle-sehen"]);
+    types = (await callR("GET", "/api/console/timeline?limit=200", { headers: staff })).data.events.map((e) => e.type);
+    assert.ok(types.includes("credential.viewed") && types.includes("secret.viewed"), "mit Recht sichtbar");
+    // Rechteauskunft wirft → gesperrt (fail-closed), Typen ohne Recht bleiben.
+    perms = null;
+    const broken = await listen(createApp({ fetch: fetchMock, permissionsFor: async () => { throw new Error("settings weg"); } }));
+    try {
+      const callB = caller(() => `http://127.0.0.1:${broken.address().port}`);
+      types = (await callB("GET", "/api/console/timeline?limit=200", { headers: staff })).data.events.map((e) => e.type);
+      assert.ok(!types.includes("credential.viewed") && !types.includes("backup.failed"));
+      assert.ok(types.includes("portal.login"));
+    } finally {
+      broken.close();
+    }
+  } finally {
+    restricted.close();
+  }
+  const admin = (await call("GET", "/api/console/timeline?limit=200", { headers: CONSOLE })).data.events.map((e) => e.type);
+  assert.ok(admin.includes("credential.viewed") && admin.includes("secret.viewed"), "admins sehen alles");
+});
+
 test("Aufbewahrung: Abweisungen nach 30 Tagen, verwaiste Zustellungen mit ihrem Ereignis", () => {
   const db = getDb();
   const now = Date.now();
