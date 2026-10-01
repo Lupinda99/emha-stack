@@ -28,6 +28,7 @@ const { rateLimiter } = require("./lib/ratelimit");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { visibleCustomerSql, isCustomerVisible, inactiveCustomerIds, filterVisibleRows } = require("./lib/customer-visibility");
 const { collectAlerts, groupAlerts, toAttentionItems } = require("./lib/attention");
+const { deadlineItems } = require("./lib/deadlines");
 const { validateDependsOn } = require("./lib/dependencies");
 const { search: searchStatus } = require("./lib/search");
 const { sameOriginGuard } = require("./lib/sameOrigin");
@@ -300,6 +301,18 @@ function createApp() {
   app.get("/api/internal/attention", requireConsoleSecret, (req, res) => {
     const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL });
     res.json({ items: toAttentionItems(alerts) });
+  });
+
+  // Fristen (Paket P17 fristen): Domain-Ablauf und Zertifikat-Resttage je Monitor mit Kunde in der
+  // Normalform {kind, title, due, daysLeft, url, severity} — Quelle ist die letzte Messung, kein
+  // Netzaufruf. Ohne `customer` über alle Kunden (Dashboard-Kachel), `days` 1–365 (Vorgabe 90).
+  app.get("/api/internal/deadlines", requireConsoleSecret, (req, res) => {
+    const rawCustomer = String(req.query.customer || "").trim();
+    if (rawCustomer && !/^[0-9a-f-]{8,64}$/i.test(rawCustomer)) return res.status(400).json({ error: "Ungültiger Kunde" });
+    const rawDays = req.query.days === undefined ? "90" : String(req.query.days);
+    const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
+    if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
+    res.json({ items: deadlineItems(db, { customerCentralId: rawCustomer || null, days, baseUrl: PUBLIC_BASE_URL }), days, customer: rawCustomer || null });
   });
 
   app.get("/api/internal/search", requireConsoleSecret, (req, res) => {
