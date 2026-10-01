@@ -120,6 +120,30 @@ test("Fremd-Aktion → Übergabe mit URL aus Katalog-Ziel, kodierten Parametern 
   assert.equal(u.searchParams.get("from"), `tickets:T-${ticketNumber}`);
 });
 
+test("Ein kürzlich gelöstes Ticket lässt sich für eine Übergabe benennen (Wissenseintrag aus der Lösung)", async () => {
+  const t = (await call("POST", "/api/tickets", { body: { customerId, title: "VPN bricht nach 10 Minuten ab" } })).data;
+  require("../lib/db").getDb().prepare("UPDATE tickets SET status = 'geloest', updated_at = ? WHERE id = ?").run(Date.now(), t.id);
+  model({ understood: true, action: "know.create_entry", description: "Lösung festhalten", params: { title: "VPN bricht ab", text: "MTU auf 1400 gesetzt", ticket: t.id } });
+  const r = await ask("Lege aus der Lösung des VPN-Tickets einen Wissenseintrag an");
+  assert.equal(r.data.kind, "handoff");
+  assert.match(lastRequest.system, /Kürzlich gelöste Tickets/);
+  assert.ok(lastRequest.system.includes(`ticketId=${t.id} (T-${t.number}`), "das gelöste Ticket steht mit Kennung im Prompt");
+  const u = new URL(r.data.url);
+  assert.equal(u.searchParams.get("ticket"), String(t.number));
+  assert.equal(u.searchParams.get("from"), `tickets:T-${t.number}`);
+  // Für die eigenen Aktionen bleibt das gelöste Ticket unerreichbar (nur offene stehen in ticketIds).
+  model({ understood: true, action: "set_status", description: "Wieder öffnen", params: { ticketId: t.id, status: "offen" } });
+  const own = await ask("Öffne das VPN-Ticket wieder");
+  assert.equal(own.data.understood, false);
+  assert.equal(own.data.api, undefined);
+});
+
+test("Ohne Katalog steht keine Liste gelöster Tickets im Prompt", async () => {
+  model({ understood: false, message: "?" });
+  await call("POST", "/api/assistant/interpret", { body: { message: "Hallo" } });
+  assert.doesNotMatch(lastRequest.system, /Kürzlich gelöste/);
+});
+
 test("Eine erfundene Kunden- oder Ticket-Kennung kommt nicht in die URL", async () => {
   model({ understood: true, action: "know.create_entry", description: "x", params: { title: "t", customer: 999999, ticket: 999999 } });
   const r = await ask("Wissenseintrag");
