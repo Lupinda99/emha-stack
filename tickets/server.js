@@ -834,7 +834,7 @@ function createApp(options = {}) {
     const who = userDisplayNames().get(b.actor) || b.actor;
     const where = `(Gerät ${ref.name || b.deviceKey})`;
     const text = {
-      reboot: outcome === "held" ? `Neustart-Rückfrage von ${who} vorgemerkt, die Bedenkzeit läuft ${where}` : `Neustart angefragt von ${who} ${where}`,
+      reboot: outcome === "held" ? `Neustart von ${who} vorgemerkt, die Bedenkzeit läuft ${where}` : `Neustart angefragt von ${who} ${where}`,
       script: `Skript ${detail ? `„${detail}“ ` : ""}gestartet von ${who} ${where}`,
       remote: `Fernzugriff${detail ? ` (${detail})` : ""} gestartet von ${who} ${where}`,
     }[kind];

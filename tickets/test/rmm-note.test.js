@@ -94,7 +94,7 @@ test("Neustart angefragt: interne Notiz von „doku“ mit Anzeigename des Nutze
   assert.deepEqual(comments(id), [{ author: "doku", body: "Neustart angefragt von Anna Schmidt (Gerät FW-01)", internal: 1 }]);
 });
 
-test("Wortlaut je Art und Ausgang: Neustart/Bedenkzeit, Skript mit Name, Fernzugriff mit Modus", async () => {
+test("Wortlaut je Art und Ausgang: Neustart / Bedenkzeit, Skript mit Name, Fernzugriff mit Modus", async () => {
   const id = await ticket();
   await post(id, note({ outcome: "held" }));
   await post(id, note({ kind: "script", detail: "Bereinigung Temp-Dateien" }));
@@ -102,7 +102,7 @@ test("Wortlaut je Art und Ausgang: Neustart/Bedenkzeit, Skript mit Name, Fernzug
   await post(id, note({ kind: "remote", detail: "Desktop" }));
   await post(id, note({ kind: "remote" }));
   assert.deepEqual(comments(id).map((c) => c.body), [
-    "Neustart-Rückfrage von Anna Schmidt vorgemerkt, die Bedenkzeit läuft (Gerät FW-01)",
+    "Neustart von Anna Schmidt vorgemerkt, die Bedenkzeit läuft (Gerät FW-01)",
     "Skript „Bereinigung Temp-Dateien“ gestartet von Anna Schmidt (Gerät FW-01)",
     "Skript gestartet von Anna Schmidt (Gerät FW-01)",
     "Fernzugriff (Desktop) gestartet von Anna Schmidt (Gerät FW-01)",
