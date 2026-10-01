@@ -349,3 +349,24 @@ test("Seed legt das Demo-Projekt „Serverumzug“ an: 4 Aufgaben, 2 Tickets mit
   // Die Demo-Zeiten liegen nicht im Demo-Abrechnungslauf (angelegt nach dem Lauf, bleiben offen).
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM time_entries e JOIN tickets t ON t.id = e.ticket_id WHERE t.project_id = ? AND e.billing_run_id IS NOT NULL").get(project.id).n, 0);
 });
+
+// P8 "wissen-aus-ticket": die Demo zeigt die Karte „Wissen sichern?" an gelösten Tickets und den
+// Geheimnis-Scrubber (ein Demo-Passwort im Kommentar, das vor der Übergabe an know entfernt wird).
+test("Seed: gelöste Demo-Tickets lösen die Karte „Wissen sichern?“ aus, eines zeigt den Scrubber", () => {
+  const db = getDb();
+  const { shouldPromptKnow } = require("../lib/know-prompt");
+  const { scrubTicketPayload } = require("../lib/secret-scrub");
+  const rows = db.prepare("SELECT * FROM tickets WHERE status IN ('geloest','geschlossen')").all();
+  const commentsOf = (id) => db.prepare("SELECT author, origin, body, internal FROM ticket_comments WHERE ticket_id = ? ORDER BY id").all(id);
+  const prompting = rows.filter((t) => shouldPromptKnow(t, commentsOf(t.id)));
+  assert.ok(prompting.length >= 2, "mindestens zwei gelöste Demo-Tickets mit ausführlicher Lösung");
+  const withSecret = prompting.filter((t) => {
+    const payload = { title: t.title, description: t.description || "", comments: commentsOf(t.id) };
+    return scrubTicketPayload(payload).redactions.length > 0;
+  });
+  assert.equal(withSecret.length, 1, "genau ein Demo-Ticket mit einem Passwort im Kommentar");
+  assert.match(withSecret[0].title, /Passwort/);
+  // Zweiter Lauf ändert daran nichts (idempotent).
+  run();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE know_entry_id IS NOT NULL").get().n, 0, "kein Demo-Ticket ist schon verknüpft");
+});
