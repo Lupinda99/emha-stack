@@ -294,8 +294,14 @@ function createApp(options = {}) {
       portalEnabledAt: row.portal_enabled_at || null,
       owner: row.owner || null,
       billing: billingOut(row),
+      automation: automationOut(row),
       version: row.version,
     };
+  }
+  // Kundenschalter „Automatische Vorgänge" (Paket P7, Migration 16). Fehlt die Spalte (Zeile aus
+  // der Zeit davor), gilt die Vorgabe an.
+  function automationOut(row) {
+    return { autoTickets: row.auto_tickets !== 0, autoResolve: row.auto_tickets_resolve !== 0 };
   }
   // Abrechnungsstamm (Tiefe-Runde 2026-09-26, Paket 5). Geht mit in den Sync, damit Apps wie
   // tickets ihn ohne zusätzlichen Aufruf kennen; `addressDiffers` sagt, ob die Rechnung an eine
@@ -686,6 +692,47 @@ function createApp(options = {}) {
     return { customer: updated };
   }
 
+  // Kundenschalter „Automatische Vorgänge" (Paket P7). Ablehnende Prüfung als eigener Schritt:
+  // nur Wahrheitswerte, mindestens einer. Nur echte Änderungen werden geschrieben und protokolliert.
+  const AUTOMATION_FIELDS = [
+    ["autoTickets", "auto_tickets", "Automatische Vorgänge aus Störungen und Alarmen"],
+    ["autoResolve", "auto_tickets_resolve", "Automatisch schließen bei Entwarnung"],
+  ];
+  function validateAutomation(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Rumpf muss ein Objekt sein" };
+    const value = {};
+    for (const [key, , label] of AUTOMATION_FIELDS) {
+      if (body[key] === undefined) continue;
+      if (typeof body[key] !== "boolean") return { error: `„${label}“ muss an oder aus sein (true/false)` };
+      value[key] = body[key];
+    }
+    if (!Object.keys(value).length) return { error: "autoTickets oder autoResolve fehlt" };
+    return { value };
+  }
+  function updateAutomation(row, value, { actor = null, app = null } = {}) {
+    const onOff = (v) => (v ? "an" : "aus");
+    const diff = CHANGES.diffValues(automationOut(row), value, AUTOMATION_FIELDS.map(([key, , label]) => [key, label, onOff]));
+    if (!diff.length) return { customer: row };
+    const now = Date.now();
+    const sets = [];
+    const params = [];
+    for (const [key, column] of AUTOMATION_FIELDS) {
+      if (value[key] === undefined) continue;
+      sets.push(`${column} = ?`);
+      params.push(value[key] ? 1 : 0);
+    }
+    const updated = db.transaction(() => {
+      sets.push("updated_at = ?", "version = ?");
+      params.push(now, nextVersion(db), row.id);
+      db.prepare(`UPDATE customers SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+      logChange(db, row.id, { actor, app, ts: now, kind: "automatik", diff, summary: `Automatik geändert: ${CHANGES.labelsOf(diff)}` });
+      const next = q.customer.get(row.id);
+      emitCustomerEvent("customer.updated", next, { actor }, { fields: diff.map((d) => d.label) });
+      return next;
+    })();
+    return { customer: updated };
+  }
+
   function deleteContact(row, { actor = null, app = null } = {}) {
     const result = CONTACTS.softDeleteContact(db, row, { actor, app });
     // DSGVO (Kundenportal Schritt 4, Spec §6.4): "Löschen eines Kontakts pseudonymisiert
@@ -827,6 +874,17 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     if (row.purged_at) return res.status(410).json({ error: "Endgültig gelöscht", billing: { debtorNumber: row.debtor_number || null } });
     res.json({ customerId: row.id, number: row.number, name: row.name, billing: billingOut(row) });
+  });
+
+  // Kundenschalter „Automatische Vorgänge" (Paket P7) für doku, status und tickets (Allowlist in
+  // lib/caller-auth.js). Die Apps halten das Ergebnis 60 s (client/customer-automation.js).
+  // Zusammengeführt → die Schalter des Ziels; endgültig gelöscht → 410.
+  app.get("/api/internal/customers/:id/automation", (req, res) => {
+    let row = q.customer.get(req.params.id);
+    if (row && row.merged_into) row = q.customer.get(row.merged_into) || row;
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (row.purged_at) return res.status(410).json({ error: "Endgültig gelöscht" });
+    res.json({ customerId: row.id, ...automationOut(row) });
   });
 
   // Verweis auf einen Kontakt auflösen (tickets, portal, know): lebend → Name; im Papierkorb →
@@ -1179,6 +1237,17 @@ function createApp(options = {}) {
     if (v.error) return res.status(400).json({ error: v.error });
     const result = updateBilling(row, v.value, { actor: ctx.actor, app: "customers" });
     if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
+    res.json({ customer: customerOut(result.customer) });
+  });
+
+  // Kundenschalter „Automatische Vorgänge" (Paket P7). Recht „Kunden bearbeiten" (lib/permissions.js).
+  app.put("/api/customers/:id/automation", (req, res) => {
+    const ctx = ctxOf(req);
+    const v = validateAutomation(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const row = writableCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const result = updateAutomation(row, v.value, { actor: ctx.actor, app: "customers" });
     res.json({ customer: customerOut(result.customer) });
   });
 

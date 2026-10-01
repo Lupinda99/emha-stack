@@ -34,6 +34,8 @@ const ROUTES = [
   { methods: ["POST"], re: /^\/customers\/?$/, apps: SYNC, name: "Kunde anlegen" },
   { methods: ["GET"], re: /^\/customers\/[^/]+\/logo\/?$/, apps: BRANDING, name: "Kundenlogo" },
   { methods: ["GET"], re: /^\/customers\/[^/]+\/billing\/?$/, apps: ["tickets"], name: "Abrechnungsdaten" },
+  // Paket P7 auto-vorgaenge: Kundenschalter für Alarm-Tickets (doku, status) und Auto-Lösen (tickets).
+  { methods: ["GET"], re: /^\/customers\/[^/]+\/automation\/?$/, apps: ["doku", "status", "tickets"], name: "Automatik-Schalter" },
   { methods: ["GET"], re: /^\/customers\/[^/]+\/contacts\/?$/, apps: ["doku"], name: "Ansprechpartner eines Kunden" },
   { methods: ["POST"], re: /^\/customers\/[^/]+\/restore\/?$/, apps: ["doku"], name: "Kunde wiederherstellen" },
   { methods: ["GET"], re: /^\/customers\/[^/]+\/?$/, apps: ["tickets", "settings"], name: "Einzelner Kunde" },

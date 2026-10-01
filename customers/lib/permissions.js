@@ -13,7 +13,7 @@ const LABELS = new Map(PERMS.CATALOG.flatMap((a) => a.groups.flatMap((g) => g.pe
 
 const RULES = [
   [/^POST$/, /^\/api\/customers$/, "customers.anlegen"],
-  [/^(PUT|DELETE)$/, /^\/api\/customers\/[^/]+\/(logo|custom-fields)$/, "customers.bearbeiten"],
+  [/^(PUT|DELETE)$/, /^\/api\/customers\/[^/]+\/(logo|custom-fields|automation)$/, "customers.bearbeiten"],
   [/^PUT$/, /^\/api\/customers\/[^/]+$/, "customers.bearbeiten"],
   [/^DELETE$/, /^\/api\/customers\/[^/]+$/, "customers.deaktivieren"],
   [/^POST$/, /^\/api\/customers\/[^/]+\/restore$/, "customers.deaktivieren"],
