@@ -158,3 +158,68 @@ test("Der Verlauf wird auf sechs Züge gekürzt und die Rollen normalisiert", as
   assert.ok(lastRequest.messages.every((m) => m.role === "user" || m.role === "assistant"));
   assert.equal(lastRequest.messages[6].content, "Hilf mir");
 });
+
+test("Nicht verwertbar: einmal mit „nur JSON“ nachgefragt — die zweite Antwort zählt", async () => {
+  process.env.ANTHROPIC_API_KEY = "test-key";
+  const seen = [];
+  reply = (request) => {
+    seen.push(request.messages[request.messages.length - 1].content);
+    return seen.length === 1 ? "Gern! Hier mein Vorschlag:" : JSON.stringify({ understood: false, message: "Welcher Kunde?" });
+  };
+  const r = await call("POST", "/api/assistant/interpret", { body: { message: "Leg ein Ticket an" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.message, "Welcher Kunde?");
+  assert.equal(seen.length, 2);
+  assert.match(seen[1], /kein gültiges JSON/);
+  // Ohne Kontingent kein zweiter Aufruf (retryAllowed → false).
+  let calls = 0;
+  const out = await assistant.interpret({
+    message: "Tu was", ctx: assistant.buildContext(require("../lib/db").getDb()), callModel: async () => { calls += 1; return "kein JSON"; }, retryAllowed: () => false,
+  });
+  assert.equal(calls, 1);
+  assert.match(out.body.message, /nicht verwertbar/);
+});
+
+// Direkt über assistant.interpret (nicht über HTTP): der Mengenbegrenzer der Route (15/min) wäre
+// sonst nach den übrigen Tests dieser Datei erschöpft.
+const direct = (message, callModel) => {
+  const db = require("../lib/db").getDb();
+  return assistant.interpret({
+    message, ctx: assistant.buildContext(db), brandName: "X", callModel,
+    read: { loadTicket: (id) => assistant.buildTicketContext(db, id), links: { know: "https://know.example.test" } },
+  });
+};
+
+test("Interne Kennungen erscheinen nie im Text der Karte", async () => {
+  let system = "";
+  const card = await direct("Ticket für Musterbau", async (request) => {
+    system = request.system;
+    return JSON.stringify({ understood: true, action: "create_ticket", description: `Neues Ticket für Musterbau GmbH (customerId=${customerId}) anlegen`, params: { customerId, title: "Test" } });
+  });
+  assert.equal(card.body.description, "Neues Ticket für Musterbau GmbH anlegen");
+  assert.match(system, /NIE interne IDs/);
+  const ask = await direct("x", async () => JSON.stringify({ understood: false, message: `Meinst du ticketId=${ticketId}?` }));
+  assert.doesNotMatch(ask.body.message, /ticketId=/);
+});
+
+test("Wissenseintrag aus einem gelösten Ticket der letzten 90 Tage geht; andere Lese-Aktionen fragen nicht „Zu welchem Ticket?“", async () => {
+  const done = (await call("POST", "/api/tickets", { body: { customerId, title: "VPN bricht ab" } })).data;
+  assert.equal((await call("PATCH", `/api/tickets/${done.id}`, { body: { status: "geloest" } })).status, 200);
+  const ctx = assistant.buildContext(require("../lib/db").getDb());
+  assert.ok(!ctx.ticketIds.includes(done.id));
+  assert.ok(ctx.recentIds.includes(done.id));
+  assert.ok(assistant.systemPrompt(ctx, "X", "").includes(`ticketId=${done.id} (T-${done.number}, geloest`), "steht auch ohne Übergabe-Katalog im Prompt");
+  const k = await direct(`Wissenseintrag aus T-${done.number}`, async (request) => (/Aktions-Assistent/.test(request.system)
+    ? JSON.stringify({ understood: true, action: "draft_knowledge", description: "Wissenseintrag", params: { ticketId: done.id } })
+    : "Titel: VPN bricht ab\n\nLösung: Zertifikat erneuert."));
+  assert.equal(k.body.understood, true);
+  assert.ok(k.body.message.startsWith(`Entwurf eines Wissenseintrags aus T-${done.number}`), k.body.message);
+  const s = await direct(`Fasse T-${done.number} zusammen`, async () => JSON.stringify({ understood: true, action: "summarize_ticket", description: "Zusammenfassung", params: { ticketId: done.id } }));
+  assert.equal(s.body.understood, false);
+  assert.ok(s.body.message.startsWith(`T-${done.number} ist bereits gelöst`), s.body.message);
+  // Älter als 90 Tage: nicht im Kontext.
+  const old = assistant.buildContext(require("../lib/db").getDb(), { now: Date.now() + 91 * 86400000 });
+  assert.ok(!old.recentIds.includes(done.id));
+  const unknown = await direct("Wissenseintrag aus T-9", async () => JSON.stringify({ understood: true, action: "draft_knowledge", description: "x", params: { ticketId: 999999 } }));
+  assert.match(unknown.body.message, /Zu welchem Ticket/);
+});

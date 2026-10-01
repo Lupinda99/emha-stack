@@ -6929,6 +6929,8 @@ function createApp(options = {}) {
       // Sammel-Katalog vom Kundenstamm (oben): wird hier noch einmal vollständig geprüft; der Host
       // entsteht aus Slug + DOMAIN, nie aus einer Antwort oder dem Request.
       handoff: { entries: ASSISTANT_HANDOFF.sanitizeCatalog(catalog), domain: DOMAIN },
+      // Der zweite Modellaufruf nach einer nicht verwertbaren Antwort zählt im Mengenbegrenzer mit.
+      retryAllowed: () => assistantLimiter.consume(req),
     });
     res.status(result.status).json(result.body);
   });
