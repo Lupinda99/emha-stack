@@ -214,6 +214,10 @@ if (!enabled) {
   });
 
   test("Grenze je Nutzer: nach 60 Abrufen in der Minute 429", async () => {
+    // rate-limit.js zählt im festen Minutenfenster: kurz vor der Minutengrenze begonnen, zählte der
+    // Rest der Schleife im neuen Fenster wieder ab 1 (rote CI 2026-10-01). Dann erst danach starten.
+    const rest = 60000 - (Date.now() % 60000);
+    if (rest < 15000) await new Promise((r) => setTimeout(r, rest + 100));
     let last;
     for (let i = 0; i <= secretRoutes.REVEAL_PER_MINUTE; i++) {
       last = await call("POST", `/api/access-credentials/${fx.cred}/reveal`, { body: {}, user: "schleife" });
