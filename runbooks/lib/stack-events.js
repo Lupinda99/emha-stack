@@ -115,6 +115,7 @@ const EVENT_CATALOG = [
   { type: "backup.ok_again", title: "Datensicherung wieder in Ordnung", producer: "doku", severity: "ok", fields: { alarm: "string" }, perm: "rmm.view" },
   { type: "av.threat", title: "Virenschutz: Bedrohung erkannt", producer: "doku", severity: "critical", fields: { count: "number" }, perm: "rmm.view" },
   { type: "patch.failed", title: "Update-Installation fehlgeschlagen", producer: "doku", severity: "warning", fields: { count: "number" }, perm: "rmm.view" },
+  { type: "device.health_dropped", title: "Gesundheitsscore unter 60", producer: "doku", severity: "warning", fields: { device: "string", score: "number" }, perm: "rmm.view" },
   { type: "credential.viewed", title: "Zugangsdaten eingesehen", producer: "doku", severity: "info", fields: { record: "string" }, perm: "doku.secrets" },
   // Wissen
   { type: "knowledge.created", title: "Wissenseintrag angelegt", producer: "know", severity: "info", fields: { entry: "string" }, perm: "know.lesen" },

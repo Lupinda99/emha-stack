@@ -52,6 +52,17 @@ test("Katalog: die bisherigen zwölf Typen und die neuen der Spec sind enthalten
   for (const t of must) assert.ok(catalogEntry(t), t);
 });
 
+test("Katalog: device.health_dropped (Gesundheitsscore, Paket D1) gehört doku, braucht Gerät und Wert, Recht rmm.view", () => {
+  const e = catalogEntry("device.health_dropped");
+  assert.ok(e);
+  assert.equal(e.producer, "doku");
+  assert.equal(e.severity, "warning");
+  assert.deepEqual(e.fields, { device: "string", score: "number" });
+  assert.equal(e.perm, "rmm.view");
+  assert.equal(validateEvent(ev("device.health_dropped"), { app: "doku" }).error, undefined);
+  assert.match(validateEvent(ev("device.health_dropped", { data: { device: "PC-1", score: "40" } })).error, /data.score muss vom Typ number/);
+});
+
 // --- Validierung ----------------------------------------------------------------------------------
 test("Erzeuger: eine App darf nur ihre eigenen Typen senden", () => {
   assert.equal(validateEvent(ev("device.offline"), { app: "doku" }).error, undefined);

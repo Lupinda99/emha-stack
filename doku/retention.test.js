@@ -79,3 +79,13 @@ test("Befehle: das Löschen trägt created_at mit (BRIN-Index), am Ergebnis änd
   const sql = r.RETENTION.find((x) => x.table === "rmm_commands").sql;
   assert.match(sql, /created_at < now\(\) - interval '90 days' AND COALESCE\(finished_at, created_at\) < now\(\) - interval '90 days'/);
 });
+
+// Gesundheitsscore (Paket D1, Migration 065): Tageswerte 400 Tage.
+test("Gesundheitsscore: Tageswerte je Gerät und Kunde 400 Tage", () => {
+  for (const t of ["rmm_health_daily", "rmm_health_customer_daily"]) {
+    const rule = r.RETENTION.find((x) => x.table === t);
+    assert.ok(rule, t);
+    assert.equal(rule.days, 400);
+    assert.equal(rule.sql, `DELETE FROM ${t} WHERE day < (now() - interval '400 days')::date`);
+  }
+});

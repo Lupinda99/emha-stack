@@ -1262,6 +1262,10 @@ app.post("/api/customers/:id/uebernehmen", async (req, res) => {
                        WHERE t.customer_id = $2 AND t.general_device_id IS NULL AND t.field_name = s.field_name)`,
       [sourceId, targetId]
     );
+    // 3. rmm_health_customer_daily (customer_id, day): abgeleitete Tageswerte des Gesundheitsscores
+    //    (Migration 065). Der Verlauf der Quelle entfällt — beide Kunden hätten für denselben Tag
+    //    eine Zeile; der nächste Tageslauf rechnet den zusammengeführten Kunden neu.
+    await client.query(`DELETE FROM rmm_health_customer_daily WHERE customer_id = $1`, [sourceId]);
     const tables = await takeoverTables(client);
     for (const table of tables) {
       const r = await client.query(`UPDATE "${table}" SET customer_id = $1 WHERE customer_id = $2`, [targetId, sourceId]);
