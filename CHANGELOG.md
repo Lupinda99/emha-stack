@@ -8,6 +8,70 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
+- **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
+  schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten
+  RMM-Status, Verknüpft (Zugangsdaten nur als Zahl, offene Tickets, Platzhalter für den Chip „Verknüpft“) und
+  Letzte Aktivitäten, Knöpfe Ticket anlegen (Kunde und Gerät vorbelegt), Fernzugriff (nur mit Recht, online und
+  freier Richtlinie) und Zur Geräteakte. Unbekannt, im Papierkorb oder ohne Recht: „Nicht gefunden“.
+  `GET /api/scan/:token` liefert RMM-Angaben nur mit `rmm.view`, nie Zugangsdaten-Inhalte.
+- **Kurzadresse über go**: `GET /d/<token>` leitet auf die Scan-Seite (reine Weiterleitung, Muster
+  `^[A-Za-z0-9_-]{22}$`, ohne Datenbank, ohne Treffer, Besucher oder Kampagne). Ziel
+  `https://doku.<DOMAIN>/?scan=<token>#/scan/<token>`: der Token steht auch als Query, weil der #-Teil die
+  Anmeldung über Authentik nicht übersteht (doku macht aus `?scan=` wieder `#/scan/`). Öffentlich wie die Kurzcodes,
+  keine Caddy-Änderung. labels druckt im QR-Code nur noch diese Adresse (Asset-, S/N- und Link-Etiketten aus
+  „Aus doku übernehmen“); Etiketten mit der langen Adresse bleiben gültig.
+- **doku Migration 062**: `general_devices.scan_token` und `devices.scan_token` (16 Byte base64url, eindeutig,
+  per CHECK im Muster) als Spaltenvorgabe der Datenbank, vorhandene Geräte werden beim Anlegen der Spalte
+  befüllt; `device_scan_aliases` leitet das Etikett eines zusammengeführten Geräts auf den Behalter. Demo-Geräte
+  tragen feste, abgeleitete Tokens (`seed-demo.js`).
+
+### Hinzugefügt (Inventar-Abgleich, Paket P6, 2026-10-01)
+- **RMM › Abgleich** (`#/rmm/abgleich`, neuer Eintrag der Seitenleiste) mit drei Reitern: **Unverknüpfte Agenten**
+  mit Vorschlägen aus Geräten desselben Kunden („✓ Seriennummer stimmt", Treffer hoch; Hostname/MAC mittel),
+  **Verknüpfen**, **Gerät aus Agent anlegen** (Typ aus der erkannten Rolle) und „Mit anderem Gerät verknüpfen";
+  **Verwaiste Geräte** (Arbeitsplätze, Notebooks, Server ohne Agent) mit **Enrollment vorbereiten** und
+  **Ohne Agent (begründet)**; **Konflikte** mit beiden Seiten nebeneinander, behalten, umhängen und dem Link
+  „Geräte zusammenführen" in die vorhandene Doppel-Einträge-Suche. Server prüft gleicher Kunde, Gerät frei, keine
+  Quarantäne (sonst 409 mit Grund); jede Handlung im Verlauf. Schreiben mit „Agenten zuordnen" (rmm-operator),
+  nur lesend ohne Knöpfe. Neue Routen `GET /api/rmm/reconcile`, `POST /api/rmm/agents/:id/{link,create-device,
+  conflict/keep}`, `POST /api/rmm/devices/:key/rmm-exempt`; Migration doku 060 (`general_devices.rmm_exempt*`).
+- **Kachel „RMM-Abdeckung"** in der Kundenakte („12/15 Geräte · 2 ohne Agent", Klick in den Abgleich des Kunden;
+  `rmmCoverage` im Summary-Fan-out) und Attention „n Geräte ohne Agent" ab vier verwaisten Geräten (info, je Woche).
+  Demo: Musterbau mit Lagerrechner PC-LAGER und unverknüpftem Agenten „pc-lager". Handbuch: Überwachen und
+  alarmieren › Abgleich.
+
+### Geändert (Automatische Vorgänge je Kunde, Paket P7, Nutzerentscheidung 2026-10-01)
+- **Kundenschalter**: Kundenakte → Karte „Automatik“ mit „Automatische Vorgänge aus Störungen und Alarmen“
+  und „Automatisch schließen bei Entwarnung“, beide Vorgabe an (auch für Bestandskunden; customers
+  Migration 16, Recht „Kunden bearbeiten“, Protokoll-Bereich „Automatik“). doku, status und tickets fragen
+  die Schalter über `GET /api/internal/customers/:id/automation` (Allowlist doku/status/tickets) und halten
+  sie 60 s; ist der Kundenstamm weg, gilt der letzte bekannte Wert, sonst an.
+- **Dreistufe statt an/aus**: RMM-Checks (doku Migration 061) und Monitore (status Migration 15) stehen auf
+  „Kundenvorgabe“, „immer“ oder „nie“; bisher an → immer, aus → Kundenvorgabe. Damit legen Störungen und
+  Alarme bei Kunden mit eingeschaltetem Schalter jetzt **standardmäßig Tickets an**. Backup- und
+  Virenschutz-Alarme: Richtlinie an → Kundenvorgabe, aus → nie. Monitor ohne Kunden: nur „immer“.
+- **Auto-Lösen je Kunde** in tickets: der Kundenschalter entscheidet; die globale Einstellung gilt nur noch
+  für Alarm-Tickets ohne Kunden.
+- **Obergrenze**: höchstens 20 neue Alarm-Tickets je Kunde und Quelle in einer Stunde, darüber Sammelticket
+  und „Alarmflut bei …: n Alarme/h“ unter „Offene Probleme“ (tickets Migration 48).
+
+### Hinzugefügt (Kundenportal: Status und Dateien, P9 portal-eins, 2026-10-01)
+- **Bereiche je Kunde schaltbar**: In der Kundenakte (Karte Kundenportal) schalten „Bereiche im Portal“ **Status**
+  und **Dateien** einzeln ein, Vorgabe aus (customers Migration 17, Recht „Kundenportal freischalten“, Protokoll).
+  Der signierte Portal-Kontext trägt die Bereiche (`sections`); status und share prüfen sie selbst, ausgeschaltet
+  antwortet alles mit 404, Navigation und Kacheln fehlen.
+- **Status im Portal**: Monitor-Schalter „Im Kundenportal zeigen“ mit eigenem Anzeigenamen (status Migration 16).
+  Der Kunde sieht Zustand als Zeichen und Wort, seit wann, Verfügbarkeit 30 Tage, offene Störungsmeldungen und
+  Wartungsfenster, nie Ziel, Adresse oder Fehlertext.
+- **Dateien im Portal**: Freigaben „Im Kundenportal anzeigen“ (nur mit Kunde aus dem Kundenstamm) erscheinen mit
+  Größe, Ablauf und „verfügbar/abgelaufen“; Download nur über das Portal (Anhang, 10/min je Kontakt, Zählung und
+  Protokoll in share, Prüfprotokoll im Portal). **„Datei an uns senden“**: bis 50 MB je Datei, dieselben Prüfungen
+  wie jeder Upload-Link, landet im neuen „Kundenportal-Eingang \<Kunde\>“ (ohne öffentlichen Link) mit Hinweis im
+  Posteingang; 20 Dateien/Stunde und 500 MB/Tag je Kunde. Startseite mit Kacheln für beide Bereiche.
+- Demo: Musterbau GmbH mit beiden Bereichen, zwei Monitoren und einer Freigabe im Portal. Handbuch: Kundenportal
+  einrichten, Das Kundenportal, Überwachen und alarmieren, Dateien und Passwörter übergeben, Sichere Übergabe.
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals

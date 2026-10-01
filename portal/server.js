@@ -168,6 +168,8 @@ function createApp(options = {}) {
       // Tiefe-Runde portal-inhalte
       ticket_confirmed: "Lösung bestätigt", ticket_closed: "Vorgang selbst geschlossen", ticket_rated: "Vorgang bewertet",
       document_download: "Dokument heruntergeladen", profile_update: "Eigene Angaben geändert",
+      // P9 portal-eins
+      file_download: "Datei heruntergeladen", file_sent: "Datei an uns gesendet",
     };
     router.get("/:id/activity", (req, res) => {
       const contactId = String(req.params.id || "");
@@ -196,7 +198,8 @@ function createApp(options = {}) {
       // (portal-ticket:<contactId>/portal-reply:<contactId>) stehen, bis er nach 2 Tagen (§6.4)
       // regulär verfällt.
       db.prepare("DELETE FROM login_tokens WHERE contact_id = ?").run(contactId);
-      db.prepare("DELETE FROM rate_events WHERE bucket = ? OR bucket = ?").run(`portal-ticket:${contactId}`, `portal-reply:${contactId}`);
+      // P9 portal-eins: dazu der Download-Zähler je Kontakt (Bereich „Dateien“).
+      db.prepare("DELETE FROM rate_events WHERE bucket IN (?, ?, ?)").run(`portal-ticket:${contactId}`, `portal-reply:${contactId}`, `portal-download:${contactId}`);
       db.prepare("UPDATE audit SET contact_id = 'geloescht' WHERE contact_id = ?").run(contactId);
       res.json({ ok: true });
     });
@@ -246,7 +249,10 @@ function createApp(options = {}) {
     res.type("text/plain; charset=utf-8").send("User-agent: *\nDisallow: /\n");
   });
 
-  app.use(express.json({ limit: "8kb" }));
+  // „Datei an uns senden“ (P9) reicht den Rumpf ungelesen an share weiter: dort darf der JSON-Parser
+  // nie laufen -- eine .json-Datei kommt als application/json und wäre danach leer (Review Welle B).
+  const jsonBody = express.json({ limit: "8kb" });
+  app.use((req, res, next) => (req.path === "/api/dateien/senden" ? next() : jsonBody(req, res, next)));
 
   // --- CSRF: Origin-Prüfung für JEDE schreibende Anfrage (Spec §2.4) ------------------------------
   app.use((req, res, next) => {
@@ -475,11 +481,27 @@ function createApp(options = {}) {
     next();
   }
 
+  // P9 portal-eins: freigeschaltete Bereiche (Status, Dateien) aus dem Live-Check -- nur für die
+  // Navigation; die Ziel-Apps prüfen den Bereich selbst im signierten Kontext.
+  const KNOWN_SECTIONS = ["status", "files"];
+  function sectionsOf(contact) {
+    const list = contact && Array.isArray(contact.sections) ? contact.sections : [];
+    return list.filter((s, i) => KNOWN_SECTIONS.includes(s) && list.indexOf(s) === i);
+  }
+  // Bereich aus: 404 wie ein unbekannter Pfad, ohne Aufruf der Ziel-App.
+  function requireSection(name) {
+    return (req, res, next) => {
+      if (!sectionsOf(req.portalContact).includes(name)) return res.status(404).json({ error: "Nicht gefunden" });
+      next();
+    };
+  }
+
   app.get("/api/me", requireSession, (req, res) => {
     res.json({
       name: req.portalContact.name,
       customerName: (req.portalContact.customer && req.portalContact.customer.name) || "",
       access: req.portalContact.access,
+      sections: sectionsOf(req.portalContact),
       csrfToken: req.portalSession.csrf_token,
       brandName: BRAND_NAME,
     });
@@ -710,10 +732,11 @@ function createApp(options = {}) {
   const NOT_FOUND = { error: "Diesen Inhalt gibt es nicht (mehr) oder er ist nicht freigegeben." };
 
   // Download weiterreichen (PDF, Anhang): immer als Anhang, nie inline, Länge und Name aus der
-  // Ziel-App; kein Puffern im Speicher.
-  function pipeDownload(req, res, r) {
-    if (!r.ok) return res.status(r.status === 404 ? 404 : 503).json(r.status === 404 ? NOT_FOUND : UNAVAILABLE);
-    auditOf(req, "document_download");
+  // Ziel-App; kein Puffern im Speicher. 410 (abgelaufen, P9 share) gilt wie 404.
+  function pipeDownload(req, res, r, kind = "document_download") {
+    const gone = r.status === 404 || r.status === 410;
+    if (!r.ok) return res.status(gone ? 404 : 503).json(gone ? NOT_FOUND : UNAVAILABLE);
+    auditOf(req, kind);
     res.set("Content-Type", r.response.headers.get("content-type") || "application/octet-stream");
     const disposition = r.response.headers.get("content-disposition") || "attachment";
     res.set("Content-Disposition", disposition.replace(/^inline/i, "attachment"));
@@ -908,6 +931,88 @@ function createApp(options = {}) {
     }
     if (r.data && Array.isArray(r.data.changed) && r.data.changed.length) auditOf(req, "profile_update");
     res.json(r.data);
+  });
+
+  // ================================================================================================
+  // P9 portal-eins: Status (status) und Dateien (share). Beide Bereiche sind je Kunde in der
+  // Kundenakte einzeln freizuschalten (Vorgabe aus) -- requireSection() prüft hier für die
+  // Navigation, die Ziel-App prüft verbindlich im signierten Kontext. Kundenkennungen kommen nie
+  // aus der Anfrage: der Kontext der Sitzung geht unverändert weiter.
+  // ================================================================================================
+  app.get("/api/status", requireSession, requireSection("status"), async (req, res) => {
+    sendJson(res, await content.getJson("status", ctxOf(req), "/monitors"));
+  });
+
+  app.get("/api/dateien", requireSession, requireSection("files"), async (req, res) => {
+    const [shares, uploads] = await Promise.all([
+      content.getJson("share", ctxOf(req), "/shares"),
+      content.getJson("share", ctxOf(req), "/uploads"),
+    ]);
+    if (!shares.ok && !uploads.ok) return res.status(shares.status === 404 ? 404 : 503).json(shares.status === 404 ? NOT_FOUND : UNAVAILABLE);
+    res.json({
+      shares: shares.ok ? shares.data.shares || [] : [],
+      send: uploads.ok ? { open: uploads.data.open !== false, uploads: uploads.data.uploads || [], limits: uploads.data.limits || null } : null,
+      partial: !shares.ok || !uploads.ok,
+    });
+  });
+
+  // Download über das Portal (nie ein Direktlink auf share): je Kontakt höchstens 10 je Minute --
+  // jeder Versuch zählt, auch ein abgelehnter (Raten von Kennungen).
+  const FILE_DOWNLOAD_LIMITS = [{ windowMs: 60 * 1000, limit: 10 }];
+  app.get("/api/dateien/:id/download", requireSession, requireSection("files"), async (req, res) => {
+    const id = opaqueRef(req.params.id);
+    const file = req.query.file === undefined ? "" : opaqueRef(req.query.file);
+    if (!id || file === null) return res.status(404).json(NOT_FOUND);
+    if (!RL.allow(db, `portal-download:${req.portalSession.contact_id}`, FILE_DOWNLOAD_LIMITS)) {
+      return res.status(429).json({ error: "Zu viele Downloads in kurzer Zeit. Bitte warten Sie einen Moment und versuchen Sie es dann erneut." });
+    }
+    pipeDownload(req, res, await content.stream("share", ctxOf(req), `/shares/${id}/download${file ? `?file=${encodeURIComponent(file)}` : ""}`), "file_download");
+  });
+
+  // „Datei an uns senden“: Rumpf = Datei (application/octet-stream), Name im Kopf X-File-Name
+  // (encodeURIComponent). Größe vorab aus Content-Length (höchstens 50 MB, ohne Länge kein Upload),
+  // dann ungepuffert an share -- share prüft Typ und Inhalt mit denselben Regeln wie jeden
+  // öffentlichen Upload. Mengenbremse je KUNDE (20 Dateien/Stunde, 500 MB/Tag), gebucht erst nach
+  // Annahme durch share (wie bei Tickets: abgelehnte Versuche verbrauchen nichts).
+  const FILE_SEND_MAX_BYTES = 50 * 1024 * 1024;
+  const FILE_SEND_COUNT_LIMITS = [{ windowMs: 60 * 60 * 1000, limit: 20 }];
+  const FILE_SEND_BYTE_LIMITS = [{ windowMs: 24 * 60 * 60 * 1000, limit: 500 * 1024 * 1024 }];
+  const MIME_RE = /^[a-z0-9][a-z0-9.+-]{0,63}\/[a-z0-9][a-z0-9.+-]{0,63}$/i;
+  app.post("/api/dateien/senden", requireSession, requireCsrf, requireSection("files"), limitConcurrentUploads, async (req, res) => {
+    // Jede Ablehnung vor dem Weiterreichen schließt die Verbindung: der Rumpf wird nie gelesen.
+    const refuse = (status, error) => {
+      res.set("Connection", "close");
+      return res.status(status).json({ error });
+    };
+    const len = Number(req.header("content-length"));
+    if (!Number.isFinite(len) || len <= 0) return refuse(411, "Bitte wählen Sie eine Datei aus.");
+    if (len > FILE_SEND_MAX_BYTES) return refuse(413, `Die Datei ist zu groß – höchstens ${FILE_SEND_MAX_BYTES / (1024 * 1024)} MB je Datei.`);
+    const name = String(req.header("X-File-Name") || "");
+    if (!name || name.length > 1024) return refuse(400, "Der Dateiname fehlt.");
+    const countBucket = `portal-file-send:${req.portalSession.customer_id}`;
+    const byteBucket = `portal-file-bytes:${req.portalSession.customer_id}`;
+    if (!RL.peekAll(db, countBucket, FILE_SEND_COUNT_LIMITS) || !RL.peekAll(db, byteBucket, FILE_SEND_BYTE_LIMITS, Date.now(), len)) {
+      return refuse(429, "Sie haben in kurzer Zeit sehr viele Dateien gesendet. Bitte versuchen Sie es später erneut.");
+    }
+    const type = String(req.header("content-type") || "").split(";")[0].trim();
+    const r = await content.upload("share", ctxOf(req), "/uploads", req, {
+      length: len,
+      headers: { "X-File-Name": name, "Content-Type": MIME_RE.test(type) ? type : "application/octet-stream" },
+    });
+    if (!r.ok) {
+      res.set("Connection", "close");
+      if ([400, 409, 411, 413, 507].includes(r.status)) {
+        const text = r.data && typeof r.data.error === "string" ? r.data.error.slice(0, 300) : "";
+        return res.status(r.status).json({ error: text || "Die Datei konnte nicht angenommen werden." });
+      }
+      if (r.status === 404) return res.status(404).json(NOT_FOUND);
+      return res.status(503).json(UNAVAILABLE);
+    }
+    RL.allow(db, countBucket, FILE_SEND_COUNT_LIMITS);
+    RL.allow(db, byteBucket, FILE_SEND_BYTE_LIMITS, Date.now(), len);
+    auditOf(req, "file_sent");
+    const f = r.data && r.data.file ? r.data.file : {};
+    res.status(201).json({ ok: true, file: { name: String(f.name || ""), size: Number(f.size) || len, uploadedAt: Number(f.uploadedAt) || Date.now() } });
   });
 
   // ================================================================================================

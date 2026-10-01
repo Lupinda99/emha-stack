@@ -1152,6 +1152,36 @@ function dependsOnOptionsHtml(monitors, excludeId, selectedId) {
   );
 }
 
+// Paket P7 auto-vorgaenge: „Ticket bei Störung" als Dreistufe. customerAuto: Kundenschalter
+// „Automatische Vorgänge" (true/false), null = Monitor ohne Kunden, undefined = noch unbekannt.
+const TICKET_MODE_WORDS = { inherit: "Kundenvorgabe", always: "immer", never: "nie" };
+function ticketModeOptionsHtml(mode, customerAuto) {
+  const inheritHint = customerAuto === true ? " (derzeit an)" : customerAuto === false ? " (derzeit aus)" : customerAuto === null ? " (ohne Kunde: kein Ticket)" : "";
+  return Object.entries(TICKET_MODE_WORDS)
+    .map(([value, word]) => `<option value="${value}"${value === mode ? " selected" : ""}>${escapeHtml(word + (value === "inherit" ? inheritHint : ""))}</option>`)
+    .join("");
+}
+
+function ticketModeText(m) {
+  return `bei Störung: ${TICKET_MODE_WORDS[m.ticketMode] || TICKET_MODE_WORDS.inherit}`;
+}
+
+// Zusatz „(derzeit an/aus)" an „Kundenvorgabe" nach dem gewählten Kunden nachziehen.
+async function refreshTicketModeOptions(overlay) {
+  const select = overlay.querySelector("#mf-ticket-mode");
+  const customerId = overlay.querySelector("#mf-customer").value;
+  let auto = null;
+  if (customerId) {
+    try {
+      auto = (await api(`/api/automation?customerId=${encodeURIComponent(customerId)}`)).autoTickets;
+    } catch {
+      auto = undefined;
+    }
+  }
+  const current = select.value;
+  select.innerHTML = ticketModeOptionsHtml(current, auto);
+}
+
 async function openMonitorDialog(monitor) {
   // Für „Hängt ab von" gebraucht — vor dem Öffnen laden, damit das Formular gleich vollständig
   // dasteht statt nachträglich zu springen.
@@ -1177,8 +1207,17 @@ async function openMonitorDialog(monitor) {
         `<select id="mf-depends-on">${dependsOnOptionsHtml(allMonitors, monitor?.id ?? null, monitor?.dependsOnId ?? "")}</select>
          <p class="muted">Ist der gewählte Monitor gestört, gilt eine Störung hier als Folge davon: kein eigener Alarm über Kanäle oder Mail, aber weiterhin ein Ausfall (zählt in die Verfügbarkeit, in Listen als „Folge von …“ zu sehen).</p>`
       )}
-      <label class="switch-line"><input type="checkbox" role="switch" id="mf-create-ticket" ${monitor?.createTicket ? "checked" : ""}> Ticket anlegen bei Störung</label>
-      <p class="muted">Meldet eine Störung als Ticket im Service Desk und vermerkt dort die Erholung. Nicht im Wartungsfenster und nicht für Folgestörungen. Vorgabe: aus.</p>
+      ${field(
+        `<label for="mf-ticket-mode">Ticket bei Störung</label>`,
+        `<select id="mf-ticket-mode">${ticketModeOptionsHtml(monitor?.ticketMode || "inherit", undefined)}</select>
+         <p class="muted">Meldet eine Störung als Ticket im Service Desk und vermerkt dort die Erholung. Nicht im Wartungsfenster und nicht für Folgestörungen. „Kundenvorgabe“ folgt dem Schalter „Automatische Vorgänge“ in der Kundenakte; ohne Kunden entsteht dann kein Ticket.</p>`
+      )}
+      <label class="switch-line"><input type="checkbox" role="switch" id="mf-portal-visible" ${monitor?.portalVisible ? "checked" : ""}> Im Kundenportal zeigen</label>
+      ${field(
+        `<label for="mf-portal-name">Name im Kundenportal</label>`,
+        `<input id="mf-portal-name" maxlength="120" value="${escapeHtml(monitor?.portalName || "")}" placeholder="${escapeHtml(monitor?.name || "z. B. Website")}">
+         <p class="muted">Nur mit Kunde. Der Kunde sieht im Portal diesen Namen, den Zustand als Wort und die Verfügbarkeit der letzten 30 Tage — nie Ziel, Adresse oder Fehlertext. Leer = Monitorname. Der Bereich „Status“ muss in der Kundenakte eingeschaltet sein.</p>`
+      )}
       <p id="mf-test-result" class="muted"></p>
       <div class="actions">
         <button type="button" class="btn" id="mf-test-btn">Verbindung testen</button>
@@ -1210,6 +1249,8 @@ async function openMonitorDialog(monitor) {
     applyIntervalBounds(true);
   });
   overlay.querySelector("#mf-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#mf-customer").addEventListener("change", () => refreshTicketModeOptions(overlay));
+  refreshTicketModeOptions(overlay);
   overlay.querySelector("#mf-test-btn").addEventListener("click", async () => {
     const resultEl = overlay.querySelector("#mf-test-result");
     resultEl.textContent = "Prüfe...";
@@ -1235,7 +1276,9 @@ async function openMonitorDialog(monitor) {
       intervalSeconds: Number(overlay.querySelector("#mf-interval").value) * 60,
       retriesBeforeDown: Number(overlay.querySelector("#mf-retries").value),
       dependsOnId: overlay.querySelector("#mf-depends-on").value || null,
-      createTicket: overlay.querySelector("#mf-create-ticket").checked,
+      ticketMode: overlay.querySelector("#mf-ticket-mode").value,
+      portalVisible: overlay.querySelector("#mf-portal-visible").checked,
+      portalName: overlay.querySelector("#mf-portal-name").value.trim() || null,
     };
     try {
       if (monitor) await api(`/api/monitors/${monitor.id}`, { method: "PUT", body });
@@ -1387,7 +1430,8 @@ async function openMonitorDetail(id) {
     <dl class="facts">
       <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
       <div><dt>Zuständig</dt><dd${m.ownerName ? "" : ' class="is-empty"'}>${m.ownerName ? escapeHtml(m.ownerName) : "nicht zugewiesen"}</dd></div>
-      <div><dt>Ticket</dt><dd${m.ticketRef ? "" : ' class="is-empty"'}>${m.ticketRef ? ticketRefHtml(m.ticketRef, m.ticketUrl) : "nicht verknüpft"}${m.createTicket ? ' <span class="muted">· bei Störung automatisch</span>' : ""}</dd></div>
+      <div><dt>Ticket</dt><dd${m.ticketRef ? "" : ' class="is-empty"'}>${m.ticketRef ? ticketRefHtml(m.ticketRef, m.ticketUrl) : "nicht verknüpft"} <span class="muted">· ${escapeHtml(ticketModeText(m))}</span></dd></div>
+      <div><dt>Kundenportal</dt><dd${m.portalVisible ? "" : ' class="is-empty"'}>${m.portalVisible ? `✓ sichtbar als „${escapeHtml(m.portalName || m.name)}“` : "nicht sichtbar"}</dd></div>
       <div><dt>Verfügbarkeit 24 h</dt><dd>${fmtPct(m.availability.h24)}</dd></div>
       <div><dt>Verfügbarkeit 7 Tage</dt><dd>${fmtPct(m.availability.d7)}</dd></div>
       <div><dt>Verfügbarkeit 30 Tage</dt><dd>${fmtPct(m.availability.d30)}</dd></div>

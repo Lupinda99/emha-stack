@@ -482,6 +482,26 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     assert.equal(last.status, 429, "die 21. Anfrage derselben echten Adresse muss gebremst werden");
   });
 
+  // P9 portal-eins: „Im Kundenportal anzeigen“ beim Anlegen/Ändern, interne Portal-Routen gesperrt.
+  await t("p9: Portal-Sichtbarkeit nur für send mit Kunde aus dem Kundenstamm", async () => {
+    assert.equal((await api("POST", "/api/shares", { kind: "send", title: "__itest__p9a", ttl: "1h", portalVisible: true })).status, 400);
+    assert.equal((await api("POST", "/api/shares", { kind: "request", title: "__itest__p9b", ttl: "1h", portalVisible: true, customer: { name: "__itest__ Kunde", centralId: "itest-central" } })).status, 400);
+    const ok = await api("POST", "/api/shares", { kind: "send", title: "__itest__p9c", ttl: "1h", portalVisible: true, customer: { name: "__itest__ Kunde", centralId: "itest-central" } });
+    created.push(ok.json.id);
+    assert.equal(ok.status, 201);
+    assert.equal(ok.json.portalVisible, true);
+    assert.equal(ok.json.portalCustomerId, "itest-central");
+    const cleared = await api("PATCH", `/api/shares/${ok.json.id}`, { customer: null });
+    assert.equal(cleared.json.portalVisible, false, "ohne Kunde nicht mehr im Portal");
+  });
+
+  await t("p9: /api/internal/portal/* ohne Portal-Geheimnis und Kontext ist 404", async () => {
+    for (const p of ["/api/internal/portal/shares", "/api/internal/portal/uploads"]) {
+      const r = await fetch(BASE + p, { headers: PUB() });
+      assert.equal(r.status, 404, p);
+    }
+  });
+
   // Aufraeumen: alle im Test angelegten Freigaben wieder entfernen.
   for (const id of created) {
     await api("DELETE", `/api/shares/${id}/purge`).catch(() => {});

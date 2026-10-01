@@ -10,6 +10,7 @@ const { normalizeName } = require("./lib/normalize");
 const { nextNumber } = require("./lib/numbers");
 const V = require("./lib/validate");
 const { recordEvent } = require("./lib/console/events");
+const PORTAL_SECTIONS = require("./lib/portal-sections");
 
 const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || `https://customers.${process.env.DOMAIN || "localhost"}`).replace(/\/+$/, "");
 
@@ -28,7 +29,10 @@ Kundennamen und legt nichts doppelt an. Rollen der Ansprechpartner und den Abrec
 (Debitorennummer, Zahlungsziel …) trägt er nur in leere Felder ein. Schaltet außerdem das
 Kundenportal für Musterbau GmbH ein (idempotent) und vergibt dabei automatisch "Alle Tickets"
 an ihren Hauptansprechpartner Petra Musterfrau -- dieselbe Regel wie beim Einschalten in der
-Kundenakte -- damit portal/seed-demo.js einen Demo-Anmeldelink minten kann.
+Kundenakte -- damit portal/seed-demo.js einen Demo-Anmeldelink minten kann. Im Demo-Portal sind
+zusätzlich die Bereiche Status und Dateien eingeschaltet (Vorgabe für echte Kunden: aus).
+Setzt einmalig die Automatik-Schalter (Musterbau an/an, Zahnarztpraxis an/aus, Kanzlei aus/aus);
+steht dazu schon ein Eintrag im Änderungsprotokoll, bleibt der Schalter, wie er ist.
 
 Aufruf:
   node seed-demo.js [--dry-run] [--help]
@@ -67,6 +71,7 @@ function demoCustomers() {
         { name: "Jonas Musterbauer", role: "Geschäftsführung", email: "gf@musterbau.example", phone: "0731 1234562", mobile: null, isPrimary: 0, notes: "Entscheidet über Anschaffungen.", roles: ["entscheider", "notfall"], mainRoles: ["entscheider", "notfall"], preferredChannel: "mobil", availability: "werktags, im Notfall auch abends" },
       ],
       billing: { debtor_number: "10001", ext_datev_account: "10001", payment_terms_days: 14, billing_email: "buchhaltung@musterbau.example" },
+      automation: { autoTickets: true, autoResolve: true },
     },
     {
       name: "Zahnarztpraxis Dr. Beispiel",
@@ -87,6 +92,7 @@ function demoCustomers() {
         { name: "Dr. Clara Beispiel", role: "Praxisinhaberin", email: "praxis@dr-beispiel.example", phone: "0821 9876540", mobile: null, isPrimary: 1, notes: null, roles: ["entscheider", "technik", "notfall"], mainRoles: ["entscheider", "technik", "notfall"], preferredChannel: "telefon", availability: "Mo, Di, Do 8–12 Uhr (außerhalb der Sprechstunde)" },
       ],
       billing: { debtor_number: "10002", ext_datev_account: "10002", payment_terms_days: 10, billing_name: "Dr. Clara Beispiel", billing_street: "Postfach 1122", billing_zip: "86001", billing_city: "Augsburg", billing_country: "DE" },
+      automation: { autoTickets: true, autoResolve: false },
     },
     {
       name: "Kanzlei Muster & Partner",
@@ -107,6 +113,7 @@ function demoCustomers() {
         { name: "Max Muster", role: "Rechtsanwalt, Partner", email: "kanzlei@muster-partner.example", phone: "0711 4455661", mobile: "0171 4455661", isPrimary: 1, notes: null, roles: ["entscheider", "buchhaltung"], mainRoles: ["entscheider", "buchhaltung"], preferredChannel: "email", availability: null },
       ],
       billing: { debtor_number: "10003", payment_terms_days: 30, billing_email: "buchhaltung@muster-partner.example" },
+      automation: { autoTickets: false, autoResolve: false },
     },
   ];
 }
@@ -114,7 +121,7 @@ function demoCustomers() {
 function run({ dryRun = false } = {}) {
   const db = getDb();
   const now = Date.now();
-  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0, enriched: 0, portalEnabled: 0, portalGranted: 0 };
+  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0, enriched: 0, portalEnabled: 0, portalGranted: 0, automation: 0, portalSections: 0 };
 
   const insertTag = db.prepare("INSERT INTO tags (name, color) VALUES (?, ?) ON CONFLICT(name) DO NOTHING");
   if (!dryRun) {
@@ -152,6 +159,38 @@ function run({ dryRun = false } = {}) {
     if (!sets.length) return;
     db.prepare(`UPDATE customers SET ${sets.join(", ")}, updated_at = ?, version = ? WHERE id = ?`).run(...params, now, nextVersion(db), customerId);
     summary.enriched++;
+  }
+
+  // Paket P7 auto-vorgaenge: Automatik-Schalter der Demo-Kunden (Vorführung der drei Fälle). Nur
+  // an „unseren" Kunden (origin_app 'seed-demo', wie beim Portal unten) und nur, solange es zu dem
+  // Kunden noch KEINEN Automatik-Eintrag im Änderungsprotokoll gibt — danach (vom Seed selbst oder
+  // von Hand in der Kundenakte) bleibt der Schalter, wie er ist.
+  const AUTOMATION_COLUMNS = [
+    ["autoTickets", "auto_tickets", "Automatische Vorgänge aus Störungen und Alarmen"],
+    ["autoResolve", "auto_tickets_resolve", "Automatisch schließen bei Entwarnung"],
+  ];
+  function applyAutomation(customerId, automation) {
+    if (!automation) return;
+    const want = (key) => (automation[key] ? 1 : 0);
+    const row = customerId ? db.prepare("SELECT * FROM customers WHERE id = ?").get(customerId) : null;
+    if (!row) {
+      // Frischer --dry-run: der Kunde entsteht erst; gesetzt würde, was von der Vorgabe (an/an) abweicht.
+      if (dryRun && AUTOMATION_COLUMNS.some(([key]) => !want(key))) summary.automation++;
+      return;
+    }
+    if (row.origin_app !== "seed-demo") return;
+    if (db.prepare("SELECT 1 FROM changes WHERE customer_id = ? AND kind = 'automatik' LIMIT 1").get(customerId)) return;
+    const diff = AUTOMATION_COLUMNS
+      .filter(([key, col]) => row[col] !== want(key))
+      .map(([key, col, label]) => ({ field: key, label, from: row[col] ? "an" : "aus", to: want(key) ? "an" : "aus" }));
+    if (!diff.length) return;
+    summary.automation++;
+    if (dryRun) return;
+    db.transaction(() => {
+      db.prepare("UPDATE customers SET auto_tickets = ?, auto_tickets_resolve = ?, updated_at = ?, version = ? WHERE id = ?")
+        .run(want("autoTickets"), want("autoResolve"), now, nextVersion(db), customerId);
+      logChange(db, customerId, { actor: "seed-demo", app: "customers", ts: now, kind: "automatik", diff, summary: `Automatik geändert: ${diff.map((d) => d.label).join(", ")}` });
+    })();
   }
 
   for (const def of demoCustomers()) {
@@ -216,6 +255,7 @@ function run({ dryRun = false } = {}) {
       })();
     }
     if (customerId) enrichCustomer(customerId, def.billing);
+    applyAutomation(customerId, def.automation);
   }
 
   // Kundenportal-Vorführung: dieselben Spalten/dieselbe Reihenfolge wie server.js#updateCustomer
@@ -274,6 +314,19 @@ function run({ dryRun = false } = {}) {
         })();
       }
     }
+    // P9 portal-eins: im Demo-Portal sind Status und Dateien eingeschaltet (Vorführung der neuen
+    // Bereiche; status/share-Seeds markieren dazu je zwei Monitore bzw. eine Freigabe). Idempotent:
+    // schon an -> nichts zu tun.
+    const sections = PORTAL_SECTIONS.parse(portalCustomer.portal_sections_json);
+    if (!sections.status || !sections.files) {
+      summary.portalSections++;
+      if (!dryRun) {
+        db.transaction(() => {
+          db.prepare("UPDATE customers SET portal_sections_json = ?, updated_at = ? WHERE id = ?").run(PORTAL_SECTIONS.serialize({ status: true, files: true }), now, portalCustomer.id);
+          logChange(db, portalCustomer.id, { actor: "seed-demo", app: "customers", ts: now, kind: "portal", summary: "Kundenportal-Abschnitte geändert: Status: an, Dateien: an" });
+        })();
+      }
+    }
   } else {
     // Kein eigener Demo-Kunde gefunden. Existiert einer mit demselben Namen, der aber NICHT von
     // diesem Seed stammt (echte Kundendaten oder ein fremder Testbestand), NICHTS anfassen, nur
@@ -287,6 +340,7 @@ function run({ dryRun = false } = {}) {
       console.log(`  Kundenportal NICHT verändert: ein Kunde "${PORTAL_DEMO_CUSTOMER}" existiert, wurde aber nicht von diesem Seed angelegt (keine Demo-Marke) — echte Kundendaten bleiben unangetastet.`);
     } else {
       summary.portalEnabled++;
+      summary.portalSections++;
     }
   }
 
@@ -300,10 +354,14 @@ function printSummary(summary, dryRun) {
   console.log(`  Ansprechpartner ${verb}: ${summary.contactsCreated} (bereits vorhanden: ${summary.contactsExisting})`);
   console.log(`  Tag-Vorschläge ${verb}: ${summary.tagsCreated}`);
   if (summary.enriched) console.log(`  Ergänzt (Rollen/Abrechnung in leere Felder): ${summary.enriched}`);
+  if (summary.automation) console.log(`  Automatik-Schalter ${dryRun ? "würden gesetzt" : "gesetzt"}: ${summary.automation} Kunde(n)`);
   if (summary.portalEnabled) {
     console.log(`  Kundenportal ${dryRun ? "würde eingeschaltet" : "eingeschaltet"} für "${PORTAL_DEMO_CUSTOMER}"${summary.portalGranted ? " (Hauptansprechpartner bekommt \"Alle Tickets\")" : ""}`);
   }
-  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched && !summary.portalEnabled) {
+  if (summary.portalSections) {
+    console.log(`  Portal-Bereiche Status und Dateien ${dryRun ? "würden eingeschaltet" : "eingeschaltet"} für "${PORTAL_DEMO_CUSTOMER}"`);
+  }
+  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched && !summary.portalEnabled && !summary.portalSections && !summary.automation) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

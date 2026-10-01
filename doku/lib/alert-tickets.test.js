@@ -1,5 +1,5 @@
 // RMM-Alarm → Ticket, ohne Datenbank (Paket alarm-ticket): Nutzlast, Dedupe-Schlüssel, Regeln von
-// flush() (firing nur mit Auto-Regel, resolved nur mit vorhandenem Ticket), Fehlerpfad.
+// flush() (firing nach der Ticket-Regel des Checks, resolved nur mit vorhandenem Ticket), Fehlerpfad.
 "use strict";
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
@@ -55,32 +55,32 @@ test("Nutzlast: Schwere, Gerät nur mit Kunde, Link auf die Geräteakte", () => 
   assert.equal(noCust.severity, "warning");
 });
 
-test("flush: firing nur mit Auto-Regel, resolved nur mit Ticket am Alarm", async () => {
-  assert.equal(await T.flush(fakeDb({ ...base, check_create_ticket: false }), [{ alertId: 3, state: "firing" }]), 0);
-  assert.equal(await T.flush(fakeDb({ ...base, check_create_ticket: true, ticket_url: "" }), [{ alertId: 3, state: "resolved" }]), 0);
+test("flush: firing nur mit Ticket-Regel „immer“ (hier), resolved nur mit Ticket am Alarm", async () => {
+  assert.equal(await T.flush(fakeDb({ ...base, check_ticket_mode: "never" }), [{ alertId: 3, state: "firing" }]), 0);
+  assert.equal(await T.flush(fakeDb({ ...base, check_ticket_mode: "always", ticket_url: "" }), [{ alertId: 3, state: "resolved" }]), 0);
   assert.equal(calls.length, 0);
-  const db = fakeDb({ ...base, check_create_ticket: true, ticket_url: "" });
+  const db = fakeDb({ ...base, check_ticket_mode: "always", ticket_url: "" });
   assert.equal(await T.flush(db, [{ alertId: 3, state: "firing" }]), 1);
   assert.deepEqual(db.updates[0], [3, "T-9", "https://tickets.example.test/#/tickets/9"]);
   assert.equal(await T.flush(fakeDb({ ...base, ticket_url: "https://tickets.example.test/#/tickets/9" }), [{ alertId: 3, state: "resolved" }]), 1);
   assert.equal(calls[1].state, "resolved");
   // Kunde im Papierkorb: nichts.
-  assert.equal(await T.flush(fakeDb({ ...base, check_create_ticket: true, customer_deleted_at: new Date() }), [{ alertId: 3, state: "firing" }]), 1 - 1);
+  assert.equal(await T.flush(fakeDb({ ...base, check_ticket_mode: "always", customer_deleted_at: new Date() }), [{ alertId: 3, state: "firing" }]), 1 - 1);
 });
 
 test("flush: vorübergehender Fehler → Outbox mit Backoff; wartende Meldung wird nicht überholt; 4xx nicht", async () => {
   T.setFetch(async () => { throw new Error("ECONNREFUSED"); });
-  const db = fakeDb({ ...base, check_create_ticket: true, ticket_url: "" });
+  const db = fakeDb({ ...base, check_ticket_mode: "always", ticket_url: "" });
   assert.equal(await T.flush(db, [{ alertId: 3, state: "firing" }]), 0);
   assert.equal(db.queued.length, 1);
   assert.deepEqual(db.queued[0].slice(0, 5), ["check:4:device:12", 3, "firing", 1, String(T.backoffMs(1))]);
-  const waiting = fakeDb({ ...base, check_create_ticket: true }, { waiting: true });
+  const waiting = fakeDb({ ...base, check_ticket_mode: "always" }, { waiting: true });
   T.setFetch(async () => { throw new Error("darf nicht senden"); });
   await T.flush(waiting, [{ alertId: 3, state: "firing" }]);
   assert.equal(waiting.queued.length, 1, "reiht sich hinter die wartende ein");
   assert.equal(waiting.queued[0][3], 0);
   T.setFetch(async () => ({ ok: false, status: 400, json: async () => ({ error: "kaputt" }) }));
-  const rejected = fakeDb({ ...base, check_create_ticket: true });
+  const rejected = fakeDb({ ...base, check_ticket_mode: "always" });
   await T.flush(rejected, [{ alertId: 3, state: "firing" }]);
   assert.equal(rejected.queued.length, 0);
   assert.equal(T.backoffMs(1), 30000);

@@ -39,6 +39,11 @@ Brauchen wir Dateien von Ihnen (Rechnungen, Protokolle, Fotos), schicken wir Ihn
 **Upload-Link**. Darüber laden Sie auch große Dateien hoch, der Fortschritt wird angezeigt. Wir
 bekommen automatisch Bescheid, sobald etwas angekommen ist.
 
+Haben Sie Zugang zum **Kundenportal** und ist dort der Bereich **Dateien** für Ihr Unternehmen
+eingerichtet, finden Sie unsere Dateien auch dort und können uns unter **„Datei an uns senden“**
+jederzeit selbst eine Datei bis 50 MB schicken, ganz ohne Link
+([Das Kundenportal](kapitel:kunden-portal)).
+
 # Was Sie tun können
 
 - Links nicht weiterleiten und nicht in Gruppenchats teilen.

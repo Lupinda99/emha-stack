@@ -37,6 +37,7 @@ const rateLimit = require("./rate-limit");
 const metrics = require("./metrics");
 const rmmMonitor = require("./rmm-monitor");
 const rmmRoutes = require("./rmm-routes");
+const rmmReconcile = require("./lib/rmm-reconcile");
 const agentApi = require("./agent-api");
 const documentsRoutes = require("./documents-routes");
 const assetsRoutes = require("./assets-routes");
@@ -180,6 +181,8 @@ app.use(
     // (toolsRoutes.register) - die Pfeilfunktion wird aber erst beim Request ausgewertet.
     completenessScore: (customerId) => toolsApi.completenessScore(customerId),
     fetchCentralContacts,
+    // Kachel „RMM-Abdeckung" (Inventar-Abgleich, Paket P6). Erst beim Request ausgewertet (pool, TDZ).
+    rmmCoverage: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
   })
 );
 
@@ -199,6 +202,8 @@ app.use(
     expiringAssets: assetsRoutes.expiringAssets,
     expiringLicenses: expiringLicenseRows,
     expiringCredentials: expiringCredentialRows,
+    // „n Geräte ohne Agent" je Kunde (Inventar-Abgleich, Paket P6).
+    rmmOrphanCounts: () => rmmReconcile.orphanCountsByCustomer(pool),
   })
 );
 
@@ -4612,6 +4617,8 @@ rmmHold.configure({
 require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 // Reiter Patching · Software · Aktivitäten und Karte „Ausgeführte Aktionen“ (lesend, Paket D).
 require("./rmm-overview-routes").register(app, { pool, requirePermission });
+// RMM › Abgleich (Paket P6): unverknüpfte Agenten, verwaiste Geräte, Konflikte (rmm-reconcile-routes.js).
+require("./rmm-reconcile-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 // Betriebszustand und Gerätegesundheit für RMM-Dashboard und Kunden-Überblick (Paket C).
 require("./lib/rmm-health-routes").register(app, { pool, requirePermission });
 require("./flag-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemoteForLock });
@@ -4636,6 +4643,8 @@ require("./remote-routes").register(app, { pool, requirePermission, hasPermissio
 require("./lib/quick-actions").register(app, {
   pool, requirePermission, hasPermission, commandQueue, policyStore, policies, remoteRoutes: require("./remote-routes"),
 });
+// Scan-Seite (Paket P11): Token vom Geräte-Etikett (QR → go /d/<token> → #/scan/<token>) → Gerät.
+require("./lib/scan-routes").register(app, { pool, hasPermission, rateLimit, currentUser });
 // Beim Start (nach den Migrationen, siehe app.listen unten) und dann alle 5 Minuten: abgelaufene
 // Fernsteuerungs-Rechte zurücknehmen, Unbestätigtes in MeshCentral nachziehen, MeshCentral-Konten
 // deaktivierter Authentik-Nutzer und lange unbenutzte löschen (lib/mesh-users.js; Advisory-Lock

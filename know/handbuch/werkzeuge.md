@@ -66,6 +66,12 @@ WLAN-Zugang, Visitenkarte, Text. Als Serie mit fortlaufenden Nummern, per CSV od
 Geräteseite der Dokumentation (Aktionen › Etikett drucken). Ausgabe als PDF, PNG oder für Zebra-Drucker. Vorlagen lassen sich
 speichern, eine Kalibrierseite hilft beim Ausrichten.
 
+Der QR-Code eines Geräte-Etiketts trägt nur eine kurze, nichtssagende Adresse, keinen Namen und keine
+Zugangsdaten. Wer ihn scannt, meldet sich wie immer an und sieht die **Scan-Seite** des Geräts:
+Zustand, offene Alarme, Zahl der Zugangsdaten und die letzten Aktivitäten, dazu **Ticket anlegen**,
+**Fernzugriff** (nur mit Recht und wenn das Gerät online ist) und **Zur Geräteakte**. Etiketten mit der
+früheren langen Adresse funktionieren weiter.
+
 # Kampagnen
 
 [Kampagnen](app:go) macht Kurzlinks und QR-Codes und zählt, wer sie aufruft (Gerät, Land,

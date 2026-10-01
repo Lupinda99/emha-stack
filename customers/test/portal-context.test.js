@@ -3,7 +3,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { sign, verify } = require("../lib/portal-context");
+const { sign, verify, hasSection } = require("../lib/portal-context");
 
 const SECRET = "test-geheimnis-eins";
 const OTHER_SECRET = "test-geheimnis-zwei";
@@ -18,7 +18,48 @@ test("gültiger Kontext lässt sich verifizieren und liefert die Nutzlast zurüc
   // Signieren keiner mitgegeben wurde) -- tickets braucht ihn als Autor einer Portal-Antwort.
   // Bugfix 2026-09-24, Befund 4: dieselbe Regel fuer `email` (Melder/Melder-E-Mail eines im
   // Portal angelegten Tickets).
-  assert.deepEqual(out, { ...BASE, name: null, email: null });
+  // P9 portal-eins: `sections` (freigeschaltete Portal-Abschnitte) ist seither immer dabei, ohne
+  // Angabe beim Signieren als leere Liste.
+  assert.deepEqual(out, { ...BASE, name: null, email: null, sections: [] });
+});
+
+test("P9: die freigeschalteten Abschnitte reisen signiert mit (bereinigt, ohne Doppelte)", () => {
+  const now = 1_000_000;
+  const token = sign({ ...BASE, sections: ["status", "files", "status", "Böse Liste", 7] }, SECRET, { now });
+  const out = verify(token, SECRET, { now });
+  assert.deepEqual(out.sections, ["status", "files"]);
+  assert.equal(hasSection(out, "files"), true);
+  assert.equal(hasSection(out, "tickets"), false);
+  assert.equal(hasSection(null, "status"), false);
+});
+
+test("P9: ein manipulierter Abschnitt (nachträglich eingefügt) bricht die Signatur", () => {
+  const now = 1_000_000;
+  const token = sign({ ...BASE, sections: ["status"] }, SECRET, { now });
+  const [payloadB64, sig] = token.split(".");
+  const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+  payload.sections = ["status", "files"];
+  const tampered = `${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}.${sig}`;
+  assert.equal(verify(tampered, SECRET, { now }), null);
+});
+
+test("P9: ein Kontext ohne Abschnittsfeld (ältere Aussteller) gilt als „nichts freigeschaltet“", () => {
+  const now = 1_000_000;
+  // Nutzlast so, wie sie vor P9 signiert wurde -- ohne `sections`.
+  const payload = { ...BASE, name: null, email: null, exp: now + 1000 };
+  const b64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = require("crypto").createHmac("sha256", SECRET).update(b64, "utf8").digest("hex");
+  const out = verify(`${b64}.${sig}`, SECRET, { now });
+  assert.deepEqual(out.sections, []);
+  assert.equal(hasSection(out, "status"), false);
+});
+
+test("P9: ein Abschnittsfeld, das keine Liste ist, macht den Kontext ungültig", () => {
+  const now = 1_000_000;
+  const payload = { ...BASE, name: null, email: null, sections: "status", exp: now + 1000 };
+  const b64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = require("crypto").createHmac("sha256", SECRET).update(b64, "utf8").digest("hex");
+  assert.equal(verify(`${b64}.${sig}`, SECRET, { now }), null);
 });
 
 test("der Kontaktname reist mit, wenn er beim Signieren mitgegeben wird, und wird auf 200 Zeichen gekappt", () => {

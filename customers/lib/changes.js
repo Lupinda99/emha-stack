@@ -8,8 +8,8 @@
 // sonst hielte das Protokoll personenbezogene Daten länger fest als der Datensatz selbst.
 "use strict";
 
-const KINDS = ["kunde", "kontakt", "abrechnung", "felder", "portal", "system"];
-const KIND_LABELS = { kunde: "Stammdaten", kontakt: "Ansprechpartner", abrechnung: "Abrechnung", felder: "Weitere Angaben", portal: "Kundenportal", system: "Sonstiges" };
+const KINDS = ["kunde", "kontakt", "abrechnung", "felder", "portal", "automatik", "system"];
+const KIND_LABELS = { kunde: "Stammdaten", kontakt: "Ansprechpartner", abrechnung: "Abrechnung", felder: "Weitere Angaben", portal: "Kundenportal", automatik: "Automatik", system: "Sonstiges" };
 const MAX_VALUE = 300;
 const ANONYMIZED = "Ehemaliger Kontakt";
 

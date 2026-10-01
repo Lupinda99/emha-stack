@@ -10,6 +10,7 @@ const path = require("path");
 const { getDb } = require("./lib/db");
 const { start: startScheduler, evaluateMonitor, acquire, release, inMaintenanceWithParents, monitorUrl: schedulerMonitorUrl } = require("./lib/scheduler");
 const ticketAlerts = require("./lib/ticket-alerts");
+const { normalizeTicketMode, ticketModeFromLegacy } = require("./lib/customer-automation");
 const { runCheck, snapshotDns, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./lib/checkers");
 const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor, validateKindConfig, pickKnownConfigKeys } = require("./lib/kinds");
 const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
@@ -31,6 +32,7 @@ const { validateDependsOn } = require("./lib/dependencies");
 const { search: searchStatus } = require("./lib/search");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
+const { createPortalRouter } = require("./lib/portal-routes");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
@@ -168,12 +170,13 @@ function createApp() {
     // Dubletten je Kunde, nicht kundenübergreifend: dieselbe Domain bei zwei Kunden sind zwei
     // Monitore, sonst zeigte die Verknüpfung auf den Monitor des falschen Kunden.
     // Vorhandener Monitor: „Ticket bei Befund“ aus lookup nicht still verlieren — ist es gesetzt und
-    // der Monitor legt noch keine Tickets an, wird „Ticket anlegen“ eingeschaltet (nie ausgeschaltet)
-    // und eine schon offene Störung sofort gemeldet, wie beim Einschalten in status selbst.
+    // steht der Monitor auf „Kundenvorgabe“, wird er auf „immer“ gestellt (nie zurück, und ein
+    // ausdrückliches „nie“ in status bleibt), und eine schon offene Störung wird sofort gemeldet,
+    // wie beim Umstellen in status selbst (P7: Dreistufe statt an/aus).
     const adoptExisting = async (found) => {
       let ticketEnabled = false;
       if (body.createTicket === true) {
-        const upd = db.prepare("UPDATE monitors SET create_ticket = 1, updated_at = ? WHERE id = ? AND create_ticket = 0").run(Date.now(), found.id);
+        const upd = db.prepare("UPDATE monitors SET ticket_mode = 'always', updated_at = ? WHERE id = ? AND ticket_mode = 'inherit'").run(Date.now(), found.id);
         if (upd.changes) {
           ticketEnabled = true;
           await reportOpenOutage(found.id).catch((err) => console.error("ticket on enable failed", found.id, err));
@@ -203,10 +206,10 @@ function createApp() {
     const now = Date.now();
     const info = db
       .prepare(
-        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, create_ticket, created_at, updated_at)
+        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, ticket_mode, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 2, 1, 0, 0, ?, ?, ?)`
       )
-      .run(kind, name, customer ? customer.id : null, host, JSON.stringify(config), intervalBoundsFor(kind).default, body.createTicket ? 1 : 0, now, now);
+      .run(kind, name, customer ? customer.id : null, host, JSON.stringify(config), intervalBoundsFor(kind).default, ticketModeFromLegacy(body.createTicket === true), now, now);
     db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
     res.status(201).json({ monitor: { id: info.lastInsertRowid, name }, existing: false });
   });
@@ -362,6 +365,10 @@ function createApp() {
     res.json({ items });
   });
 
+  // P9 portal-eins: Statusseite im Kundenportal -- eigene Sperre (PORTAL_API_SECRET + signierter
+  // Kontext mit Abschnitt „status“), deshalb VOR der App-Sperre; immer 404 bei falschem Aufrufer.
+  app.use("/api/internal/portal", createPortalRouter({ db }));
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
@@ -468,8 +475,12 @@ function createApp() {
       escalatedTo: row.escalated_to || null,
       ticketRef: row.ticket_ref || null,
       ticketUrl: row.ticket_url || null,
-      createTicket: !!row.create_ticket,
+      // Paket P7: Dreistufe „Ticket bei Störung" (inherit = Kundenvorgabe, always, never).
+      ticketMode: normalizeTicketMode(row.ticket_mode) || "inherit",
       dependsOnId: row.depends_on_id ?? null,
+      // P9 portal-eins: „Im Kundenportal zeigen“ und der Anzeigename dort.
+      portalVisible: !!row.portal_visible,
+      portalName: row.portal_name || null,
     };
   }
   // `dependsOnId` allein sagt der Oberfläche nicht, WIE der Eltern-Monitor heißt — für eine
@@ -651,11 +662,58 @@ function createApp() {
     return null;
   }
 
-  // „Ticket anlegen bei Störung" (Paket alarm-ticket): Wahrheitswert; fehlt er, gilt `fallback`.
-  function validateCreateTicket(raw, fallback) {
-    if (raw === undefined) return { value: fallback };
-    if (typeof raw !== "boolean") return { error: "createTicket muss ein Wahrheitswert sein" };
-    return { value: raw };
+  // „Ticket bei Störung" (Paket P7): ticketMode inherit|always|never. Der alte Wahrheitswert
+  // createTicket (lookup, ältere Oberflächen) gilt weiter: an → always, aus → inherit. Fehlt beides,
+  // gilt `fallback`. Ablehnender Schritt vor dem Speichern.
+  function validateTicketMode(body, fallback) {
+    if (body.ticketMode !== undefined) {
+      const mode = normalizeTicketMode(body.ticketMode);
+      if (!mode || typeof body.ticketMode !== "string") return { error: "ticketMode muss inherit, always oder never sein" };
+      return { value: mode };
+    }
+    if (body.createTicket !== undefined) {
+      if (typeof body.createTicket !== "boolean") return { error: "createTicket muss ein Wahrheitswert sein" };
+      return { value: ticketModeFromLegacy(body.createTicket) };
+    }
+    return { value: fallback };
+  }
+
+  // Kundenschalter „Automatische Vorgänge" für die Auswahl im Monitor-Editor („Kundenvorgabe
+  // (derzeit an/aus)"). customerId ist die lokale Kennung; ohne Kunden gibt es keine Vorgabe.
+  app.get("/api/automation", async (req, res) => {
+    const raw = req.query.customerId;
+    if (raw == null || raw === "") return res.json({ customerId: null, autoTickets: null, source: "none" });
+    const id = Number(raw);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Ungültiger Kunde" });
+    const row = db.prepare("SELECT id, central_id FROM customers WHERE id = ?").get(id);
+    if (!row) return res.status(404).json({ error: "Unbekannter Kunde" });
+    if (!row.central_id) return res.json({ customerId: id, autoTickets: null, source: "none" });
+    const sw = await ticketAlerts.getAutomation().get(row.central_id);
+    res.json({ customerId: id, autoTickets: sw.autoTickets !== false, source: sw.source });
+  });
+
+  // P9 portal-eins: „Im Kundenportal zeigen“ + Anzeigename, ablehnend vor dem Persistieren. Fehlt
+  // ein Feld (z. B. „Pausieren“), gilt der bisherige Wert. Sichtbar nur MIT Kunde (ohne Kunde
+  // erschiene er ohnehin in keinem Portal). Ohne eigenen Namen wird beim Einschalten der Monitorname
+  // übernommen -- so steht im Editor ausdrücklich, was der Kunde liest (nie das Ziel).
+  const PORTAL_NAME_MAX = 120;
+  function validatePortalFields(body, { visible: prevVisible = false, name: prevName = null } = {}, customerId) {
+    let visible = prevVisible;
+    if (body.portalVisible !== undefined) {
+      if (typeof body.portalVisible !== "boolean") return { error: "portalVisible muss ein Wahrheitswert sein" };
+      visible = body.portalVisible;
+    }
+    let name = prevName;
+    if (body.portalName !== undefined) {
+      if (body.portalName !== null && typeof body.portalName !== "string") return { error: "Ungültiger Name im Kundenportal" };
+      const v = String(body.portalName || "").trim();
+      if (v.length > PORTAL_NAME_MAX) return { error: `Der Name im Kundenportal darf höchstens ${PORTAL_NAME_MAX} Zeichen lang sein` };
+      if (/[\u0000-\u001f\u007f]/.test(v)) return { error: "Der Name im Kundenportal enthält ungültige Zeichen" };
+      name = v || null;
+    }
+    if (visible && customerId == null) return { error: "Im Kundenportal erscheint ein Monitor nur mit zugeordnetem Kunden" };
+    if (visible && !name) name = String(body.name || "").trim().slice(0, PORTAL_NAME_MAX) || null;
+    return { value: { visible, name } };
   }
 
   app.post("/api/monitors", requireAdmin, async (req, res) => {
@@ -666,10 +724,12 @@ function createApp() {
     // die Prüfung bleibt trotzdem hier, damit POST und PUT genau denselben Weg nehmen.
     const dependsOnCheck = validateDependsOn(db, null, req.body.dependsOnId);
     if (dependsOnCheck.error) return res.status(400).json({ error: dependsOnCheck.error });
-    const createTicketCheck = validateCreateTicket(req.body.createTicket, false);
-    if (createTicketCheck.error) return res.status(400).json({ error: createTicketCheck.error });
+    const ticketModeCheck = validateTicketMode(req.body, "inherit");
+    if (ticketModeCheck.error) return res.status(400).json({ error: ticketModeCheck.error });
     const customerId = checkedCustomerId(req.body.customerId, res);
     if (customerId === undefined) return;
+    const portalCheck = validatePortalFields(req.body, {}, customerId);
+    if (portalCheck.error) return res.status(400).json({ error: portalCheck.error });
     const now = Date.now();
     const kind = req.body.kind;
     // Ablehnender Schritt vor dem Persistieren: erst prüfen, dann auf die bekannten Schlüssel der
@@ -700,10 +760,10 @@ function createApp() {
     }
     const info = db
       .prepare(
-        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, create_ticket, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?, ?)`
+        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, ticket_mode, portal_visible, portal_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?, ?, ?, ?)`
       )
-      .run(kind, String(req.body.name).trim(), customerId, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), dependsOnCheck.value, createTicketCheck.value ? 1 : 0, now, now);
+      .run(kind, String(req.body.name).trim(), customerId, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), dependsOnCheck.value, ticketModeCheck.value, portalCheck.value.visible ? 1 : 0, portalCheck.value.name, now, now);
     db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
     res.status(201).json({ id: info.lastInsertRowid });
   });
@@ -720,11 +780,17 @@ function createApp() {
     const dependsOnInput = req.body.dependsOnId !== undefined ? req.body.dependsOnId : row.depends_on_id;
     const dependsOnCheck = validateDependsOn(db, row.id, dependsOnInput);
     if (dependsOnCheck.error) return res.status(400).json({ error: dependsOnCheck.error });
-    // Wie dependsOnId: fehlt das Feld (z. B. „Pausieren"), bleibt der Schalter, wie er ist.
-    const createTicketCheck = validateCreateTicket(req.body.createTicket, !!row.create_ticket);
-    if (createTicketCheck.error) return res.status(400).json({ error: createTicketCheck.error });
+    // Wie dependsOnId: fehlt das Feld (z. B. „Pausieren"), bleibt die Stufe, wie sie ist.
+    const previousMode = normalizeTicketMode(row.ticket_mode) || "inherit";
+    const ticketModeCheck = validateTicketMode(req.body, previousMode);
+    if (ticketModeCheck.error) return res.status(400).json({ error: ticketModeCheck.error });
     const customerId = checkedCustomerId(req.body.customerId, res);
     if (customerId === undefined) return;
+    // Ein Monitor, dessen Kunde entfernt wird, verschwindet zugleich aus dem Portal (sonst stünde
+    // „sichtbar“ ohne Kunde in der Datenbank); alles andere prüft validatePortalFields.
+    const portalPrev = { visible: !!row.portal_visible && !(customerId == null && req.body.portalVisible === undefined), name: row.portal_name || null };
+    const portalCheck = validatePortalFields(req.body, portalPrev, customerId);
+    if (portalCheck.error) return res.status(400).json({ error: portalCheck.error });
     const existingConfig = JSON.parse(row.config || "{}");
     const configErr = validateKindConfig(row.kind, req.body.config);
     if (configErr) return res.status(400).json({ error: configErr });
@@ -754,7 +820,7 @@ function createApp() {
       }
     }
     db.prepare(
-      `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, depends_on_id = ?, create_ticket = ?, updated_at = ? WHERE id = ?`
+      `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, depends_on_id = ?, ticket_mode = ?, portal_visible = ?, portal_name = ?, updated_at = ? WHERE id = ?`
     ).run(
       String(req.body.name).trim(),
       customerId,
@@ -764,14 +830,17 @@ function createApp() {
       Math.min(Math.max(Number(req.body.retriesBeforeDown) || row.retries_before_down, 1), 10),
       req.body.active === false ? 0 : 1,
       dependsOnCheck.value,
-      createTicketCheck.value ? 1 : 0,
+      ticketModeCheck.value,
+      portalCheck.value.visible ? 1 : 0,
+      portalCheck.value.name,
       Date.now(),
       row.id
     );
-    // Re-Audit R3 S-R1: „Ticket anlegen bei Störung“ auf einem GERADE gestörten Monitor einschalten
-    // meldet sofort — sonst entstünde das Ticket erst beim nächsten Zustandswechsel (also nie für
-    // diesen Ausfall). Nicht für eine noch ungelöste Folgestörung und nicht in Wartung.
-    if (!row.create_ticket && createTicketCheck.value && req.body.active !== false) {
+    // Re-Audit R3 S-R1: „Ticket bei Störung“ auf einem GERADE gestörten Monitor umstellen meldet
+    // sofort — sonst entstünde das Ticket erst beim nächsten Zustandswechsel (also nie für diesen
+    // Ausfall). Nicht für eine noch ungelöste Folgestörung und nicht in Wartung. Ob die neue Stufe
+    // ein Ticket will, entscheidet reportMonitor (P7); tickets entdoppelt eine Wiederholung.
+    if (ticketModeCheck.value !== previousMode && ticketModeCheck.value !== "never" && req.body.active !== false) {
       await reportOpenOutage(row.id).catch((err) => console.error("ticket on enable failed", row.id, err));
     }
     res.json({ ok: true });

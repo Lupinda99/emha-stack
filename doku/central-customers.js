@@ -20,9 +20,12 @@ const { CustomersUnavailableError } = require("./lib/customers-sync");
 const { safeDateSql } = require("./lib/field-validate");
 const trash = require("./trash");
 const demoCustomers = require("./lib/demo-customers");
+const { scanShortUrl } = require("./lib/scan-token");
 // Nur Node-Bordmittel darunter (crypto), kein node_modules — diese Datei muss auch im nackten
 // node:20-alpine ladbar bleiben (siehe Dateikopf).
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
+// RMM-Abdeckung und „Geräte ohne Agent" (Inventar-Abgleich, Paket P6) — ebenfalls ohne node_modules.
+const rmmReconcile = require("./lib/rmm-reconcile");
 
 // Timing-sicherer Vergleich, wie an jeder anderen Stelle im Stack mit einem gemeinsamen Geheimnis
 // (server.js' eigene Internal-Auth-Sperre, tickets/server.js' Cockpit-Endpunkt).
@@ -58,7 +61,7 @@ async function findLocalId(pool, centralId, { activeOnly = false } = {}) {
 // assetsRoutes.expiringAssets bzw. expiringLicenseRows durch) statt hier ein drittes Mal
 // geschrieben zu werden — dieselbe Begründung wie beim Ablauf-Dashboard selbst
 // (assets-routes.js, GET /api/ablauf).
-async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, completenessScore } = {}) {
+async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage } = {}) {
   const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
   // Deep-Link-Konvention der Ops-Console (Vertrag Punkt 4, Architektur Z5): jede URL, die diese
@@ -107,7 +110,11 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
   const alerts = alertsRes.rows[0].n;
   const deviceProblems = devicesRes.rows[0].problems;
   const reifegrad = await completenessItem(completenessScore, customerId, deep);
+  const coverage = await coverageItem(rmmCoverage, customerId, deep);
   return {
+    // Die Zahlen der Kachel „RMM-Abdeckung" auch strukturiert (Inventar-Abgleich, Paket P6); null, wenn
+    // nicht berechnet. Der Kundenstamm liest die Kachel aus `items`, dieses Feld ist für Aufrufer, die rechnen.
+    rmmCoverage: coverage ? coverage.numbers : null,
     items: [
       {
         kind: "count",
@@ -136,6 +143,8 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
         url: deep("/ablauf"),
       },
       ...(reifegrad ? [reifegrad] : []),
+      // Vor den einzelnen offline-Agenten: der Kundenstamm nimmt höchstens acht Kacheln je Modul.
+      ...(coverage ? [coverage.item] : []),
       ...offlineRes.rows.map((a) => ({
         kind: "device",
         label: a.hostname || `Agent ${a.id}`,
@@ -163,6 +172,35 @@ async function completenessItem(completenessScore, customerId, deep) {
   const n = Math.round(Number(score));
   if (!Number.isFinite(n)) return null;
   return { kind: "count", label: "Doku-Reifegrad", value: `${n} %`, url: deep("/it-doku") };
+}
+
+// Kachel „RMM-Abdeckung" (Inventar-Abgleich, Paket P6): „12/15 Geräte · 3 ohne Agent", Klick in
+// RMM › Abgleich dieses Kunden. Gezählt werden Arbeitsplätze, Notebooks und Server (lib/rmm-reconcile.js);
+// ein Kunde ohne solche Geräte bekommt keine Kachel. Die Zahlen kommen von außen herein (server.js:
+// rmmCoverage), wie der Reifegrad — scheitert die Berechnung, fehlt nur diese Kachel.
+async function coverageItem(rmmCoverage, customerId, deep) {
+  if (typeof rmmCoverage !== "function") return null;
+  let c;
+  try {
+    c = await rmmCoverage(customerId);
+  } catch (err) {
+    console.error("RMM-Abdeckung:", err.message);
+    return null;
+  }
+  if (!c || !(c.total > 0)) return null;
+  const numbers = { withAgent: c.withAgent, total: c.total, exempt: c.exempt, orphaned: c.orphaned };
+  return {
+    numbers,
+    item: {
+      kind: "count",
+      label: "RMM-Abdeckung",
+      value: rmmReconcile.coverageText(numbers),
+      url: deep("/rmm/abgleich"),
+      // Lücken als Hinweis (Zeichen „•" und die Wörter „ohne Agent" in der Kachel), nie als Störung.
+      ...(c.orphaned > 0 ? { severity: "info" } : {}),
+      meta: numbers,
+    },
+  };
 }
 
 // Derselbe Ausdruck, den rmm-routes.js für „zuletzt gesehen" benutzt (Dienstmodus meldet sich per
@@ -198,13 +236,18 @@ function agentSeverity(lastContact) {
 // `key` ist der bevorzugte, eindeutige Bezug. `url` zeigt bei BEIDEN Quellen auf die Geräteakte
 // (deep-link.js "/geraet" löst `key` seither auf `#/kunden/<id>/geraet/<key>` auf, nicht mehr auf
 // den alten Datensatz-Dialog bzw. die bloße Liste).
+//
+// Paket P11 (scan-seite): `scanUrl` ist die Kurzadresse für den QR-Code (go: /d/<token>) — nur der
+// opake Scan-Token des Geräts (Migration 062), kein Kunden- und kein Gerätename. `url` bleibt für
+// ältere labels-Stände; labels druckt `scanUrl`, wo es sie gibt.
 async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
   const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
   const deep = (hash) => `https://doku.${domain}/?customer=${encodeURIComponent(centralId)}${hash}`;
   const [rackRes, generalRes] = await Promise.all([
     pool.query(
-      `SELECT d.id, d.name, COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind, r.name AS location
+      `SELECT d.id, d.name, COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind, r.name AS location,
+              d.scan_token
        FROM devices d JOIN racks r ON r.id = d.rack_id
        WHERE r.customer_id = $1 ORDER BY d.name`,
       [customerId]
@@ -212,7 +255,8 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
     pool.query(
       `SELECT gd.id, gd.name, NULLIF(btrim(gd.geraetetyp), '') AS kind,
               COALESCE(l.name, NULLIF(btrim(gd.standort), '')) AS location,
-              NULLIF(btrim(gd.ip_adresse), '') AS ip, NULLIF(btrim(gd.serial), '') AS serial
+              NULLIF(btrim(gd.ip_adresse), '') AS ip, NULLIF(btrim(gd.serial), '') AS serial,
+              gd.scan_token
        FROM general_devices gd LEFT JOIN locations l ON l.id = gd.location_id
        WHERE gd.customer_id = $1 ORDER BY gd.name`,
       [customerId]
@@ -228,6 +272,7 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
     ip: "",
     serial: "",
     url: deep(`&device=${encodeURIComponent(`r${r.id}`)}#/geraet`),
+    scanUrl: scanShortUrl(domain, r.scan_token),
   }));
   const general = generalRes.rows.map((r) => ({
     id: r.id,
@@ -239,6 +284,7 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
     ip: r.ip || "",
     serial: r.serial || "",
     url: deep(`&device=${encodeURIComponent(`g${r.id}`)}#/geraet`),
+    scanUrl: scanShortUrl(domain, r.scan_token),
   }));
   return { devices: [...rack, ...general] };
 }
@@ -599,7 +645,7 @@ function sortAttentionItems(items) {
   });
 }
 
-async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials } = {}) {
+async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts } = {}) {
   const index = await customerIndex(pool);
   const items = [];
 
@@ -823,6 +869,20 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       kind: "frist",
       dueAt: dringend ? new Date(p.expires_at).toISOString() : null,
     });
+  }
+
+  // Inventar-Abgleich (Paket P6): Kunde mit mehr als drei verwaisten Geräten → „n Geräte ohne Agent"
+  // (info, Schlüssel mit Kalenderwoche). Die Zählung kommt von außen (server.js: rmmOrphanCounts);
+  // scheitert sie, fehlt nur dieser Befund.
+  if (typeof rmmOrphanCounts === "function") {
+    try {
+      items.push(...rmmReconcile.orphanAttention(await rmmOrphanCounts(), {
+        link: (localId) => deepLink(domain, index, localId, "/rmm/abgleich"),
+        customer: (localId) => attentionCustomer(index, localId),
+      }));
+    } catch (err) {
+      console.error("Attention (Geräte ohne Agent):", err.message);
+    }
   }
 
   // Sortiert, bevor die Console kappt (Review 1, Befund 3).
@@ -1171,7 +1231,7 @@ async function buildReconcile(pool) {
 // Aufruferkontext kommt ausschließlich aus `X-Console-Groups`, und auch der entscheidet nichts —
 // er darf nur weiter einschränken. Für doku ist das Ergebnis identisch, weil die Suche ohnehin
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials }) {
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
@@ -1185,7 +1245,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
         .catch(next);
     }
     if (path === "/attention") {
-      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials })
+      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts })
         .then((data) => res.json(data))
         .catch(next);
     }
@@ -1217,7 +1277,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
 // die bekannten Pfade (summary, devices, users, emergency-facts, billing-counts) werden von dieser
 // Funktion überhaupt beantwortet.
-function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts }) {
+function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage }) {
   return function internalCustomersMiddleware(req, res, next) {
     const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts|billing-counts)$/.exec(req.path);
     if (!m) return next();
@@ -1232,7 +1292,7 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
     const pool = getPool();
     const work =
       m[2] === "summary"
-        ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore })
+        ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage })
         : m[2] === "users"
           ? buildUsers(pool, centralId)
           : m[2] === "emergency-facts"

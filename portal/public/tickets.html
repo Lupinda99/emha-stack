@@ -10,7 +10,7 @@
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
 <script src="/shared/dialog.js"></script>
-<link rel="stylesheet" href="/portal.css?v=20260930-w0d">
+<link rel="stylesheet" href="/portal.css?v=20261001-p9">
 </head>
 <body>
 <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -33,6 +33,8 @@
     <p>Hier sehen Sie den Stand Ihrer gemeldeten Vorgänge.</p>
     <a class="btn btn-primary" href="/neues-ticket.html">Neues Ticket</a>
   </div>
+
+  <ul class="kpi-grid portal-tiles" id="portal-tiles" aria-label="Ihre Bereiche" hidden></ul>
 
   <div class="tabs is-pills" role="tablist" aria-label="Status">
     <button type="button" class="tab-btn active" id="tab-offen" role="tab" aria-selected="true">Offen</button>
@@ -73,6 +75,7 @@
 </main>
 <script src="/common.js"></script>
 <script src="/tickets.js"></script>
+<script src="/tiles.js"></script>
 <script src="/footer.js"></script>
 </body>
 </html>

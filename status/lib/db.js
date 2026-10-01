@@ -354,6 +354,36 @@ const MIGRATIONS = [
       `);
     },
   },
+  // (14 belegt das parallele Paket „Ereignisse".)
+  {
+    // Paket P7 auto-vorgaenge (2026-10-01): „Ticket bei Störung" als Dreistufe statt an/aus —
+    // inherit (Kundenvorgabe: Kundenschalter „Automatische Vorgänge" in customers), always, never.
+    // Verlustfrei: an → always, aus → inherit. Die alte Spalte entfällt, damit kein Code mehr
+    // versehentlich den Wahrheitswert liest (lib/ticket-alerts.js entscheidet über ticket_mode).
+    version: 15,
+    up: (db) => {
+      db.exec("ALTER TABLE monitors ADD COLUMN ticket_mode TEXT NOT NULL DEFAULT 'inherit' CHECK (ticket_mode IN ('inherit', 'always', 'never'))");
+      const cols = db.prepare("PRAGMA table_info(monitors)").all().map((c) => c.name);
+      if (cols.includes("create_ticket")) {
+        db.exec(`
+          UPDATE monitors SET ticket_mode = CASE WHEN create_ticket = 1 THEN 'always' ELSE 'inherit' END;
+          ALTER TABLE monitors DROP COLUMN create_ticket;
+        `);
+      }
+    },
+  },
+  // P9 portal-eins (Welle 3), rein additiv: „Im Kundenportal zeigen“ je Monitor (Vorgabe aus) und
+  // ein eigener Anzeigename fürs Portal (lib/portal-routes.js zeigt nie Ziel/URL, nur diesen Namen).
+  // Nummer 16 vorab vergeben; 14/15 belegen parallele Pakete.
+  {
+    version: 16,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE monitors ADD COLUMN portal_visible INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE monitors ADD COLUMN portal_name TEXT;
+      `);
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne

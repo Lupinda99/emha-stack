@@ -10,8 +10,8 @@ Stack laufen, und meldet sich, wenn nicht. Für eine **einmalige** Prüfung („
 SPF-Eintrag?“) ist dagegen die [Netzwerkanalyse](app:lookup) da. Eine Prüfung von dort lässt sich
 als dauerhafter Monitor übernehmen: Zertifikat, Domain-Ablauf, Blacklist, Mail-Konfiguration
 (SPF/DKIM/DMARC) und DNS-Änderungen, einzeln oder gesammelt. Dort übernommene Watchlist-Einträge
-prüft die Netzwerkanalyse nicht mehr doppelt; ein eingeschaltetes „Ticket bei Befund“ wird am
-Monitor zu „Ticket anlegen bei Störung“.
+prüft die Netzwerkanalyse nicht mehr doppelt; ein eingeschaltetes „Ticket bei Befund“ stellt den
+Monitor auf „Ticket bei Störung: immer“.
 
 > [!hinweis] Ansehen darf jeder. Monitore anlegen und ändern, Alarme quittieren, zuweisen und
 > eskalieren dürfen Administratoren.
@@ -69,15 +69,33 @@ dessen Statusseite, Cockpit und Bericht.
 
 # Alarme als Tickets
 
-Damit kein Ausfall liegen bleibt, kann ein Alarm von selbst ein Ticket im
-[Service Desk](app:tickets) anlegen. Das schaltest du dort ein, wo der Alarm entsteht — überall
-ist es zunächst **aus**:
+Damit kein Ausfall liegen bleibt, legen Störungen aus dem Monitoring und Alarme aus dem RMM von
+selbst ein Ticket im [Service Desk](app:tickets) an. Ob das bei einem Kunden passiert, entscheidet
+zuerst der Kunde selbst: In der [Kundenakte](app:customers) stehen unter **Automatik** zwei
+Schalter, beide zunächst **an**:
 
-| Wo | Schalter |
+- **Automatische Vorgänge aus Störungen und Alarmen**: Störungen und Alarme dieses Kunden werden
+  zu Tickets.
+- **Automatisch schließen bei Entwarnung**: Erholen sich alle Alarme eines Alarm-Tickets, löst der
+  Service Desk das Ticket selbst.
+
+Jeder Monitor und jeder Check hat dazu eine eigene Stufe mit drei Wörtern:
+
+| Stufe | Wirkung |
 |---|---|
-| Monitoring, Monitor bearbeiten | „Ticket anlegen bei Störung“ |
-| Dokumentation, Konfiguration → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
-| Dokumentation, an einem einzelnen RMM-Alarm | Knopf „Ticket anlegen“ |
+| **Kundenvorgabe** (Vorgabe) | folgt dem Kundenschalter. Im Editor steht dahinter „(derzeit an)“ oder „(derzeit aus)“. Ein Monitor ohne Kunden legt so kein Ticket an. |
+| **immer** | legt immer ein Ticket an, auch wenn der Kunde automatische Vorgänge aus hat (etwa für die Datensicherung). |
+| **nie** | legt nie ein Ticket an (etwa für eine laute CPU-Prüfung). |
+
+Was früher eingeschaltet war, steht jetzt auf „immer“, was aus war, auf „Kundenvorgabe“.
+
+| Wo | Einstellung |
+|---|---|
+| Kundenstamm, Kundenakte → Automatik | die beiden Kundenschalter (Recht „Kunden bearbeiten“) |
+| Monitoring, Monitor bearbeiten | „Ticket bei Störung“: Kundenvorgabe, immer oder nie |
+| Dokumentation, Konfiguration → Checks | „Ticket im Service Desk bei Alarm“ im Check-Dialog, oder im Zeilenmenü „Ticket bei Alarm: …“ |
+| Dokumentation, Richtlinien → Datensicherung bzw. Virenschutz | „bei Alarm ein Ticket anlegen“: an = Kundenvorgabe, aus = nie |
+| Dokumentation, an einem einzelnen RMM-Alarm | Knopf „Ticket anlegen“ (gilt immer, unabhängig vom Kunden) |
 | Dokumentation, Konfiguration → Funktionsschalter und Notaus | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
 | Netzwerkanalyse, Watchlist | „Ticket bei Befund“ (Zertifikat oder Domain läuft bald ab, Blacklist) |
 
@@ -85,9 +103,12 @@ So verhält es sich:
 
 - Je Alarm gibt es **ein** offenes Ticket. Kommt der Alarm nach einer Erholung wieder, steht
   „Alarm erneut ausgelöst (2×)“ als interne Notiz darin, statt dass ein neues Ticket entsteht.
-- Erholt sich der Dienst, steht „Erholt um …“ im Ticket. Gelöst wird von Hand, außer du schaltest
-  im Service Desk unter Einstellungen → Allgemein → Einstellungen → „Alarme als Tickets“ das automatische Lösen
-  ein.
+- Erholt sich der Dienst, steht „Erholt um …“ im Ticket. Ob das Ticket dann von selbst gelöst
+  wird, sagt der Kundenschalter „Automatisch schließen bei Entwarnung“ des Ticket-Kunden. Nur für
+  Alarm-Tickets ohne Kunden (Unzugeordnet) gilt weiter die Einstellung im Service Desk unter
+  Einstellungen → Allgemein → Einstellungen → „Alarme als Tickets“.
+- Ist der Kundenstamm kurz nicht erreichbar, gilt der zuletzt bekannte Schalter des Kunden, sonst
+  die Vorgabe (an). Eine Änderung in der Kundenakte wirkt nach spätestens einer Minute.
 - Schließt sich ein RMM-Alarm nur, weil das Gerät sich 24 Stunden nicht gemeldet hat („Zustand
   unbekannt“), ist das **keine** Erholung: im Ticket steht „Alarm ohne Erholung geschlossen“, und
   es bleibt offen — die Platte kann immer noch voll sein.
@@ -101,11 +122,17 @@ So verhält es sich:
   gelten wie bei jedem Ticket.
 - Fallen bei einem Kunden viele Dinge gleichzeitig aus (Vorgabe: mehr als 5 neue Alarm-Tickets in
   5 Minuten), sammelt ein **Sammelticket** alle weiteren Alarme als Notizen.
+- Fest dazu gilt: höchstens **20 neue Alarm-Tickets je Kunde und Quelle in einer Stunde**. Darüber
+  landen weitere Alarme ebenfalls im Sammelticket, und auf der Startseite steht unter „Offene
+  Probleme“ die **Alarmflut** („Alarmflut bei Kunde: n Alarme/h“, Warnung), solange das
+  Sammelticket offen ist.
 - Im Wartungsfenster (auch dem eines Eltern-Monitors) und für Folgestörungen („Folge von …“)
   entsteht kein Ticket. Bleibt ein Monitor gestört, nachdem sich sein Eltern-Monitor erholt hat,
   kommt das Ticket nach.
-- Schaltest du „Ticket anlegen bei Störung“ an einem gerade gestörten Monitor ein, entsteht das
-  Ticket sofort.
+- Stellst du einen gerade gestörten Monitor auf „immer“ (oder auf „Kundenvorgabe“ bei einem Kunden
+  mit automatischen Vorgängen), entsteht das Ticket sofort.
+- Steht am Monitor schon ein Ticket, wird die Erholung auch dann noch gemeldet, wenn der
+  Kundenschalter inzwischen aus ist.
 - Solange ein Sammelticket offen ist, landen alle neuen Alarme dieses Kunden dort.
 - Im Kundenportal sind Alarm-Tickets zunächst verborgen. Freigeben geht einzeln in der Ticketakte
   oder für alle unter „Alarme als Tickets“ → „Alarm-Tickets im Kundenportal zeigen“.
@@ -124,7 +151,7 @@ So verhält es sich:
 > internen Alarme erscheinen auch nicht im Monatsbericht für den Kunden.
 
 > [!hinweis] Die Anbindung braucht das Geheimnis `TICKETS_ALERTS_SECRET` in der Umgebung. Fehlt
-> es, zeigt der Service Desk unter „Alarme als Tickets“ „Eingang aus“, und die Schalter wirken
+> es, zeigt der Service Desk unter „Alarme als Tickets“ „Eingang aus“, und die Einstellungen wirken
 > nicht.
 
 # Heartbeats für Backups und Skripte
@@ -167,6 +194,15 @@ Unter **Kunden-Seiten** bekommt ein Kunde eine öffentliche Statusseite mit ausg
 90 Tagen Verlauf, offenen Störungen und Wartungsfenstern, oben mit seinem Logo. Auswählen lassen
 sich nur Monitore dieses Kunden oder ohne Kunde. Den Link geben wir dem Kunden. Wird er
 weitergereicht, lässt er sich zurückziehen und neu erzeugen.
+
+**Im Kundenportal** gibt es zusätzlich den Bereich **Status**, ohne öffentlichen Link, nur für
+angemeldete Ansprechpartner. Im Monitor-Dialog schaltest du **„Im Kundenportal zeigen“** ein und
+vergibst einen **„Name im Kundenportal“** (leer = Monitorname). Das geht nur mit zugeordnetem
+Kunden. Der Kunde sieht Name, Zustand als Wort (In Betrieb, Gestört, Eingeschränkt, Wartung, Noch
+keine Daten), seit wann, die Verfügbarkeit der letzten 30 Tage, offene Störungsmeldungen und
+laufende oder geplante Wartungsfenster, nie Ziel, Adresse oder Fehlertext. Pausierte Monitore
+erscheinen nicht. In der Monitor-Ansicht steht „Kundenportal: ✓ sichtbar als …“. Den Bereich selbst
+schaltet die Kundenakte frei ([Kundenportal einrichten](kapitel:kundenportal-einrichten)).
 
 # Berichte
 
@@ -242,7 +278,8 @@ Schritten durch:
    kannst du auf einen Kunden und eine Geräterolle, unter „Weiter eingrenzen“ auch auf eine
    Gerätegruppe oder einen Standort.
 3. **Was passiert bei einem Problem?** Schwere, nach wie vielen Fehlern hintereinander ein Alarm
-   entsteht (Vorgabe 3, also rund 15 Minuten), Ticket bei Alarm, Melden im Wartungsfenster und
+   entsteht (Vorgabe 3, also rund 15 Minuten), Ticket bei Alarm (Kundenvorgabe, immer oder nie,
+   siehe „Alarme als Tickets“), Melden im Wartungsfenster und
    eine automatische Behebung (Dienst starten oder ein Skript aus der Bibliothek).
 
 Ein Klick auf den Namen oder **Bearbeiten** im Zeilenmenü öffnet denselben Dialog mit allen drei
@@ -539,7 +576,8 @@ aufgelösten Alarm öffnet die Überwachung erst wieder, wenn sich der Grund än
   Tag abgesucht und erst dann regelmäßig gefragt, wenn dort ein Sicherungsprogramm gefunden
   wurde), *alle Geräte* oder *aus*.
 - **Abfrage alle … Minuten** (Vorgabe 120), **Schwelle** in Stunden (Vorgabe 26),
-  **Alarm nach … Warnungen in Folge** (Vorgabe 3), **bei Alarm ein Ticket anlegen** (Vorgabe an).
+  **Alarm nach … Warnungen in Folge** (Vorgabe 3), **bei Alarm ein Ticket anlegen** (Vorgabe an; an
+  heißt: der Kundenschalter „Automatische Vorgänge“ entscheidet, aus heißt: nie).
 
 > [!hinweis] Das Prüfskript läuft wie die Prüfskripte der Checks: Es braucht in der Fernwartung
 > „Skripte und Befehle“ (Stufe *Standard* oder *Voll*; bei *Eingeschränkt* bzw. der Vorlage „Nur
@@ -630,7 +668,8 @@ Abfrage rückt auf 30 Minuten danach, dann stehen letzter Scan und Funde in der 
 
 **Richtlinie** (Gruppe „Virenschutz“ — global, je Geräterolle, Kunde, Standort oder Gerät):
 **Virenschutz-Überwachung** an/aus (Vorgabe an), **Abfrage alle … Minuten** (Vorgabe 240),
-**Signaturen älter als … Tage** (Vorgabe 3), **bei Alarm ein Ticket anlegen** (Vorgabe an).
+**Signaturen älter als … Tage** (Vorgabe 3), **bei Alarm ein Ticket anlegen** (Vorgabe an; an heißt:
+der Kundenschalter „Automatische Vorgänge“ entscheidet, aus heißt: nie).
 
 > [!hinweis] Wie bei der Datensicherung braucht das Prüfskript in der Fernwartung „Skripte und
 > Befehle“, und der **Notaus „Skripte und Automatik“** sowie der Vorfall-Modus halten es an.
@@ -752,6 +791,45 @@ Standort, Zugänge verwalten), die Zahl der Agenten (Link auf Geräte › Mit Ag
 Standorte oder Geräte (auslösen und lösen), die Bedenkzeit (an/aus) und „Nur für diesen Kunden“:
 eigene Checks, Benachrichtigungen, Software, Skripte und Gerätegruppen. Deren Links öffnen die
 Globalen Einstellungen **gefiltert auf den Kunden** („Filter entfernen“ zeigt wieder alles).
+
+## Abgleich: Agenten und Geräte zusammenbringen
+
+**RMM › Abgleich** (Seitenleiste) zeigt, wo RMM und Dokumentation nicht zusammenpassen. Oben wählst du
+einen Kunden oder „Alle Kunden“; mit Kunde steht darunter seine **RMM-Abdeckung**, etwa „12/15 Geräte ·
+2 ohne Agent · 1 bewusst ohne“. Gezählt werden Arbeitsplätze, Notebooks und Server (der Gerätetyp wie
+auf der Geräteseite; NAS, Drucker und Netzwerkgeräte zählen nicht). Drei Reiter:
+
+| Reiter | Zeigt | Was du tun kannst |
+|---|---|---|
+| Unverknüpfte Agenten | Agenten, die sich melden, aber an keinem Doku-Gerät hängen (nicht in Quarantäne, nicht außer Betrieb) | **Verknüpfen** beim passenden Vorschlag; im Zeilenmenü (⋯) **Gerät aus Agent anlegen** und **Mit anderem Gerät verknüpfen …** |
+| Verwaiste Geräte | Arbeitsplätze, Notebooks und Server der Dokumentation ohne Agent | **Enrollment vorbereiten** (öffnet „Agent installieren“ beim Kunden, mit dem Recht „Enrollment verwalten“ gleich die Installationsdatei des Standorts); im Zeilenmenü **Ohne Agent (begründet) …** |
+| Konflikte | ein Agent, der einem Gerät zugeordnet werden sollte, an dem schon ein anderer aktiver Agent hängt | **Bestehende Verknüpfung behalten**, **Auf anderes Gerät umhängen …**, **Geräte zusammenführen** |
+
+- **Vorschläge** kommen nur aus Geräten desselben Kunden und stehen als Wort da: „✓ Seriennummer
+  stimmt“ (Treffer hoch), „✓ Hostname stimmt“ oder „✓ MAC-Adresse stimmt“ (Treffer mittel). Hängt am
+  vorgeschlagenen Gerät schon ein Agent, steht „! belegt von …“ statt des Knopfs. Verknüpft wird nur
+  auf Knopfdruck — der Abgleich schreibt nie von selbst in die Dokumentation.
+- **Verknüpfen geht nicht**, wenn das Gerät zu einem anderen Kunden gehört, schon einen Agenten hat,
+  der Agent in Quarantäne steht (erst unter Konfiguration › Freigaben freigeben) oder außer Betrieb
+  ist. Die Meldung nennt den Grund.
+- **Gerät aus Agent anlegen** legt ein Doku-Gerät mit Name = Rechnername, Typ aus der erkannten Rolle
+  (PC, Notebook, Server), Seriennummer, Betriebssystem, IP und MAC an und verknüpft es sofort. Gibt es
+  das Gerät schon (gleiche Hardware-Kennung), bietet die Meldung an, stattdessen dort zu verknüpfen.
+- **Ohne Agent (begründet)** verlangt einen Grund (etwa „Messrechner ohne Netz“). Das Gerät verschwindet
+  aus der Liste, steht unter „Bewusst ohne Agent“ (aufklappen) und zählt in der Abdeckung als „bewusst
+  ohne“; auf der Geräteseite steht „○ bewusst ohne Agent — Grund“. **Ausnahme aufheben** im Zeilenmenü
+  nimmt es zurück; wird später ein Agent verknüpft, fällt die Ausnahme von selbst weg.
+- **Konflikte** zeigen beide Seiten nebeneinander (Rechnername, Betriebssystem, Seriennummer, IP, MAC,
+  zuletzt gemeldet, Zustand) und markieren Abweichungen mit „≠ abweichend“. „Behalten“ lässt das Gerät
+  beim bisherigen Agenten; der andere steht danach unter „Unverknüpfte Agenten“. „Geräte
+  zusammenführen“ öffnet die vorhandene Suche nach Doppel-Einträgen in den Geräten des Kunden.
+
+Jede Handlung steht im Verlauf (Datenpflege › Verlauf) mit Agent und Gerät. Sehen darf die Listen, wer
+das RMM sehen darf; Knöpfe hat nur, wer Agenten zuordnen darf (Gruppe rmm-operator oder Admin) — wer
+nur lesen darf, sieht die Listen ohne Knöpfe. In der Kundenakte im Kundenstamm steht dieselbe Zahl als
+Kachel **RMM-Abdeckung**, ein Klick öffnet den Abgleich dieses Kunden. Hat ein Kunde mehr als drei
+Geräte ohne Agent, erscheint auf der Startseite unter **Offene Probleme** der Hinweis „n Geräte ohne Agent“ (einmal
+je Woche, auch nach dem Quittieren).
 
 ## Aktionen am Gerät
 

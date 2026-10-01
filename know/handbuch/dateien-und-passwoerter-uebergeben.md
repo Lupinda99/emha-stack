@@ -43,6 +43,11 @@ In [Dateiversand](app:share) → **Neue Freigabe**:
 3. Optional **Kunde** und **Ticket** zuordnen. Die Freigabe erscheint dann im Cockpit des Kunden und
    in der Ticketakte.
 4. Link oder QR-Code weitergeben.
+5. Optional **„Im Kundenportal anzeigen für den gewählten Kunden“**: Die Ansprechpartner des
+   Kunden finden die Freigabe dann zusätzlich im Kundenportal unter **Dateien** und laden sie dort
+   ohne Link und ohne Passwort herunter. Geht nur mit einem Kunden aus der Vorschlagsliste. In der
+   aufgeklappten Freigabe schaltest du das später mit **„Im Kundenportal anzeigen“ / „Aus dem
+   Kundenportal nehmen“** um; wechselst du den Kunden, ist sie aus dem Portal heraus.
 
 Aus einem Ticket geht es direkt: Karte „Hilfen“ → **„Datei sicher teilen“**.
 
@@ -55,6 +60,13 @@ kommt zusätzlich eine Mail. Ungesehene Eingänge gelten nach 4 Stunden als fäl
 Eingegangene Dateien lädst du in der aufgeklappten Anfrage über den Pfeil neben der Datei herunter;
 danach gilt sie als gesehen. Eine gesperrte oder abgelaufene Anfrage nimmt auch angefangene Uploads
 nicht mehr an.
+
+Schickt ein Kunde über **„Datei an uns senden“** im Kundenportal etwas, landet es in der Freigabe
+**„Kundenportal-Eingang \<Kunde\>“** (Kennzeichen „Eingang Kundenportal“, ohne öffentlichen Link),
+mit dem Namen des Ansprechpartners als Absender und einem Hinweis im Posteingang an alle mit
+Zugang zum Dateiversand. Es gelten dieselben Sperren wie bei jeder Datei-Anfrage (keine Programme
+oder Skripte, auch nicht im ZIP), je Datei höchstens 50 MB. Nach 30 Tagen ohne neue Datei läuft der
+Eingang ab und wird 30 Tage später entfernt; **Deaktivieren** hält neue Eingänge an.
 
 Unter **Protokoll** in jeder Freigabe steht, wann was heruntergeladen oder hochgeladen wurde und
 wann jemand ein falsches Passwort eingegeben hat — mit gekürzter IP-Adresse und Browser. Das ist

@@ -90,12 +90,31 @@ in den Stammdaten) oder **Drittland** (0 %, nicht steuerbar).
 Ändern darf die Karte, wer das Recht „Abrechnungsstamm bearbeiten“ hat (Rollenvorlage
 „Buchhaltung“, sonst Administration).
 
+# Automatik
+
+Die Karte **Automatik** sagt, was Störungen und Alarme bei diesem Kunden selbst tun. Beide
+Schalter stehen zunächst auf **an**, der Zustand steht immer als Wort daneben („✓ an“ bzw. „– aus“):
+
+- **Automatische Vorgänge aus Störungen und Alarmen**: Störungen aus dem [Monitoring](app:status)
+  und Alarme aus dem RMM der [Dokumentation](app:doku) legen ein Ticket im
+  [Service Desk](app:tickets) an.
+- **Automatisch schließen bei Entwarnung**: Erholen sich alle Alarme eines Alarm-Tickets, löst der
+  Service Desk das Ticket selbst. „Zustand unbekannt“ (Gerät meldet sich nicht) zählt nie als
+  Entwarnung.
+
+Das gilt für jeden Monitor und jeden Check dieses Kunden, der auf **Kundenvorgabe** steht. Einzelne
+Monitore und Checks lassen sich davon abweichend auf **immer** oder **nie** stellen — etwa die
+Datensicherung auf „immer“, auch wenn der Kunde sonst keine automatischen Tickets möchte. Mehr dazu
+in [Überwachen und alarmieren](kapitel:ueberwachen-und-alarmieren). Eine Änderung wirkt nach
+spätestens einer Minute; sie steht im Änderungsprotokoll unter „Automatik“. Ändern darf, wer das
+Recht „Kunden bearbeiten“ hat.
+
 # Änderungsprotokoll
 
 Jede Änderung steht mit Zeitpunkt, Person und Herkunft (auch aus anderen Apps) im Protokoll unten in
 der Kundenakte. Ein Klick auf „… Felder: alt → neu“ zeigt je Feld den alten und den neuen Wert.
 Filter nach **Bereich** (Stammdaten, Ansprechpartner, Abrechnung, Weitere Angaben, Kundenportal,
-Sonstiges), nach **Ansprechpartner** und Suche im Text. Wird ein Ansprechpartner anonymisiert oder
+Automatik, Sonstiges), nach **Ansprechpartner** und Suche im Text. Wird ein Ansprechpartner anonymisiert oder
 ein Kunde endgültig gelöscht, verschwinden seine Werte auch aus dem Protokoll.
 
 # Wer darf was

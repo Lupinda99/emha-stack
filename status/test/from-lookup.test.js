@@ -147,13 +147,13 @@ test("L-1: Blacklist (auch IPv4), Mail-Konfiguration, DNS-Änderungen mit Basis;
     const bl = await post(base, { host: "203.0.113.7", type: "blacklist", createTicket: true });
     assert.equal(bl.status, 201);
     const blRow = db.prepare("SELECT * FROM monitors WHERE id = ?").get((await bl.json()).monitor.id);
-    assert.deepEqual([blRow.kind, blRow.target, blRow.create_ticket, blRow.interval_seconds], ["blacklist", "203.0.113.7", 1, 6 * 3600]);
+    assert.deepEqual([blRow.kind, blRow.target, blRow.ticket_mode, blRow.interval_seconds], ["blacklist", "203.0.113.7", "always", 6 * 3600]);
 
     const mail = await post(base, { host: "mail-l1.example.org", type: "emailsec" });
     assert.equal(mail.status, 201);
     const mailJ = await mail.json();
     assert.equal(mailJ.monitor.name, "Mail-Konfiguration mail-l1.example.org");
-    assert.equal(db.prepare("SELECT create_ticket FROM monitors WHERE id = ?").get(mailJ.monitor.id).create_ticket, 0);
+    assert.equal(db.prepare("SELECT ticket_mode FROM monitors WHERE id = ?").get(mailJ.monitor.id).ticket_mode, "inherit");
 
     app.locals.snapshotDns = async () => ({ A: ["203.0.113.5"], AAAA: [], MX: ["10 mx.example.org"], NS: [], TXT: [], CNAME: [] });
     const dns = await post(base, { host: "dns-l1.example.org", type: "dns" });
@@ -179,15 +179,15 @@ test("L-1: IP nur für Blacklist, createTicket nur als Wahrheitswert, leere DNS-
   });
 });
 
-test("L-1: vorhandener Monitor übernimmt „Ticket bei Befund“ (einschalten, nie ausschalten)", async () => {
+test("L-1: vorhandener Monitor übernimmt „Ticket bei Befund“ (Kundenvorgabe → immer, nie zurück)", async () => {
   await withApp(async (base) => {
     const first = await (await post(base, { host: "ticket-l1.example.org", type: "emailsec" })).json();
-    assert.equal(db.prepare("SELECT create_ticket FROM monitors WHERE id = ?").get(first.monitor.id).create_ticket, 0);
+    assert.equal(db.prepare("SELECT ticket_mode FROM monitors WHERE id = ?").get(first.monitor.id).ticket_mode, "inherit");
     const again = await (await post(base, { host: "ticket-l1.example.org", type: "emailsec", createTicket: true })).json();
     assert.deepEqual([again.existing, again.ticketEnabled, again.monitor.id], [true, true, first.monitor.id]);
-    assert.equal(db.prepare("SELECT create_ticket FROM monitors WHERE id = ?").get(first.monitor.id).create_ticket, 1);
+    assert.equal(db.prepare("SELECT ticket_mode FROM monitors WHERE id = ?").get(first.monitor.id).ticket_mode, "always");
     const off = await (await post(base, { host: "ticket-l1.example.org", type: "emailsec", createTicket: false })).json();
     assert.equal(off.ticketEnabled, false);
-    assert.equal(db.prepare("SELECT create_ticket FROM monitors WHERE id = ?").get(first.monitor.id).create_ticket, 1, "bleibt an");
+    assert.equal(db.prepare("SELECT ticket_mode FROM monitors WHERE id = ?").get(first.monitor.id).ticket_mode, "always", "bleibt immer");
   });
 });

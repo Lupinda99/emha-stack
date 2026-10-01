@@ -389,6 +389,13 @@ async function renderCustomerDeviceTable(customerId, query) {
     pendingCombinedImport = null;
     dtStartFlow((host, cid, r) => renderCombinedImportStep1(host, cid, r, locationId));
   }
+  // „Geräte zusammenführen" aus RMM › Abgleich (rmm-reconcile-ui.js): ?werkzeug=dubletten öffnet die
+  // vorhandene Doppel-Einträge-Suche (Importieren › Werkzeuge) direkt. Das Merkmal verschwindet aus der
+  // Adresse, damit die Liste nach dem Zusammenführen nicht erneut in die Suche springt.
+  if (q0.get("werkzeug") === "dubletten" && meState.canWrite) {
+    history.replaceState(null, "", `#/kunden/${customerId}/geraete`);
+    dtStartFlow(renderDuplicatesScreen);
+  }
 }
 
 // Import-/Werkzeug-Abläufe zeichnen sich in einen eigenen Behälter; nach dem Ablauf

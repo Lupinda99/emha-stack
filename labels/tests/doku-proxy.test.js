@@ -58,6 +58,8 @@ test("erfolgreicher Abruf: richtige URL/Header, Felder auf feste Form gebracht",
     ip: "10.0.0.5",
     serial: "SN-42",
     url: "https://doku.example.test/?customer=c-1&device=2#/geraet",
+    scanUrl: "",
+    qrUrl: "https://doku.example.test/?customer=c-1&device=2#/geraet",
   });
   assert.deepEqual(result.devices[1], {
     id: "1",
@@ -68,6 +70,8 @@ test("erfolgreicher Abruf: richtige URL/Header, Felder auf feste Form gebracht",
     ip: "",
     serial: "",
     url: "https://doku.example.test/?customer=c-1#/geraete",
+    scanUrl: "",
+    qrUrl: "https://doku.example.test/?customer=c-1#/geraete",
   });
   const [{ opts }] = fetchImpl.calls;
   assert.equal(opts.headers["X-Internal-Auth"], "s3cr3t");

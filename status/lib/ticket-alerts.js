@@ -1,7 +1,13 @@
-// Störung → Ticket (Tiefe-Runde, Paket alarm-ticket). Je Monitor schaltbar („Ticket anlegen bei
-// Störung", monitors.create_ticket, Vorgabe aus). Der Scheduler ruft das bei einem echten
+// Störung → Ticket (Tiefe-Runde, Paket alarm-ticket). Der Scheduler ruft das bei einem echten
 // Zustandswechsel auf — nie je Prüflauf, nie im Wartungsfenster (dort gibt es keinen Wechsel, siehe
 // lib/scheduler.js) und nie für eine Folgestörung (die hängt am Ticket des Eltern-Monitors).
+//
+// Ob gemeldet wird, entscheidet seit Paket P7 auto-vorgaenge die Dreistufe je Monitor
+// (monitors.ticket_mode, Migration 15) — wantsTicket() unten:
+//   always → immer, never → nie, inherit (Kundenvorgabe) → Kundenschalter „Automatische Vorgänge"
+//   des Monitor-Kunden (customers, lib/customer-automation.js: Cache 60 s, Ausfall → letzter Wert,
+//   sonst an). Monitor ohne Kunde: nur „always". Eine Erholung geht auch dann raus, wenn am Monitor
+//   schon ein Ticket vermerkt ist (ticket_ref) — sonst bliebe es nach einem Umschalten ohne Notiz.
 //
 // Ziel ist der zentrale Alarm-Eingang von tickets (POST /api/internal/alerts, tickets/lib/alerts.js)
 // mit eigenem Geheimnis TICKETS_ALERTS_SECRET. Ohne Geheimnis ist die Funktion aus (kein Fehler).
@@ -27,10 +33,49 @@ const BATCH = 20;
 // Meldung bleiben, die Abfolge firing/resolved bleibt gültig.
 const MAX_QUEUED_PER_ID = 20;
 
+const { createCustomerAutomation, decide, normalizeTicketMode } = require("./customer-automation");
+
 let fetchImpl = (...args) => globalThis.fetch(...args);
 // Nur für Tests: Netzaufruf ersetzen.
 function setFetch(fn) {
   fetchImpl = fn || ((...args) => globalThis.fetch(...args));
+}
+
+// Kundenschalter (P7). Erst beim ersten Bedarf angelegt; Tests ersetzen ihn über setAutomation().
+let automation = null;
+function getAutomation() {
+  if (!automation) automation = createCustomerAutomation({ app: "status" });
+  return automation;
+}
+function setAutomation(a) {
+  automation = a || null;
+}
+
+function centralIdOf(db, monitor) {
+  if (monitor.customer_id == null) return null;
+  const row = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(monitor.customer_id);
+  return row && row.central_id ? row.central_id : null;
+}
+
+// Kundenschalter „Automatische Vorgänge" eines Monitor-Kunden: true/false, null ohne zentralen Kunden.
+async function customerAutoTickets(db, monitor) {
+  const central = centralIdOf(db, monitor);
+  if (!central) return null;
+  const sw = await getAutomation().get(central);
+  return sw.autoTickets !== false;
+}
+
+// Entsteht für diese Meldung ein Ticket bzw. geht sie an tickets? Wirft nie.
+async function wantsTicket(db, monitor, state) {
+  try {
+    const mode = normalizeTicketMode(monitor.ticket_mode) || "inherit";
+    if (state !== "firing" && monitor.ticket_ref) return true;
+    if (mode !== "inherit") return decide(mode, null);
+    return decide(mode, await customerAutoTickets(db, monitor));
+  } catch (err) {
+    console.error("Ticket-Regel des Monitors nicht auswertbar:", err.message);
+    return false;
+  }
 }
 
 function config() {
@@ -136,13 +181,18 @@ function enqueue(db, monitorId, externalId, msg, now, attempts, error) {
 }
 
 // monitor: Zeile aus `monitors`; state: "firing" | "resolved". Wirft nie — ein nicht erreichbares
-// tickets darf den Prüflauf nicht aufhalten.
+// tickets darf den Prüflauf nicht aufhalten. Die Ticket-Regel des Monitors (wantsTicket) gilt für
+// jeden Aufrufer: Zustandswechsel, nachgeholte Folgestörung, Umschalten auf einem gestörten Monitor.
 async function reportMonitor(db, monitor, state, { detail = null, now = Date.now(), url = null } = {}) {
   if (!enabled()) return { skipped: true };
   const externalId = externalIdOf(monitor);
   const msg = { state, detail, url, at: now };
+  const waiting = !!db.prepare("SELECT 1 FROM ticket_outbox_queue WHERE external_id = ?").get(externalId);
+  // Wartet schon eine Meldung (etwa die Störung, während tickets weg war), gehört die Folgemeldung
+  // dahinter — unabhängig davon, ob die Regel inzwischen anders entscheiden würde.
+  if (!waiting && !(await wantsTicket(db, monitor, state))) return { skipped: true, reason: "regel" };
   // Wartet schon eine Meldung zu diesem Monitor: dahinter einreihen, nicht überholen.
-  if (db.prepare("SELECT 1 FROM ticket_outbox_queue WHERE external_id = ?").get(externalId)) {
+  if (waiting) {
     enqueue(db, monitor.id, externalId, msg, now, 0, "wartet hinter einer älteren Meldung");
     return { ok: false, queued: true };
   }
@@ -199,4 +249,7 @@ async function retryPending(db, now = Date.now()) {
   return sent;
 }
 
-module.exports = { reportMonitor, retryPending, enabled, setFetch, backoffMs, MAX_ATTEMPTS, MAX_QUEUED_PER_ID };
+module.exports = {
+  reportMonitor, retryPending, enabled, setFetch, setAutomation, getAutomation, wantsTicket, customerAutoTickets,
+  backoffMs, MAX_ATTEMPTS, MAX_QUEUED_PER_ID,
+};

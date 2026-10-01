@@ -19,10 +19,19 @@
 //   • Rückkanal (Einstellung „Alarm beim Lösen des Tickets auflösen", Vorgabe AN): wird ein
 //     Alarm-Ticket von Hand gelöst oder geschlossen, meldet server.js die noch nicht erholten
 //     doku-Alarme an doku (closeSourceAlerts) und vermerkt das Ergebnis als interne Notiz.
+//   • Auto-Lösen je Kunde (Paket P7 auto-vorgaenge): ob ein Alarm-Ticket bei der Erholung gelöst
+//     wird, entscheidet der Kundenschalter „Automatisch schließen bei Entwarnung" des Ticket-Kunden
+//     (customers, lib/customer-automation.js: Cache 60 s, Ausfall → letzter Wert, sonst an). Die
+//     globale Einstellung gilt nur noch als Rückfall: Ticket ohne zentralen Kunden (Unzugeordnet)
+//     oder Kundenstamm nicht eingerichtet.
 //   • Sturmschutz: mehr als N neue Alarm-Tickets je Kunde in M Minuten → weitere Alarme landen in
 //     EINEM Sammelticket des Kunden (je Alarm eine Notiz). Solange es offen ist, gehen ALLE neuen
 //     Alarme des Kunden dorthin, auch nach dem Zeitfenster. Für den Sammelkunden „Unzugeordnet"
 //     zählt und sammelt jede Quelle getrennt (ein Sturm aus lookup legt status nicht still).
+//   • Obergrenze (P7): höchstens HOURLY_TICKET_CAP (20) neue Alarm-Tickets je Kunde und Quelle in
+//     60 Minuten — darüber greift derselbe Sammelticket-Weg. Kommen mehr als 20 Alarme einer Quelle
+//     in 60 Minuten, steht die Alarmflut zusätzlich in der Attention Queue (Tabelle alert_floods,
+//     Migration 48; Anzeige lib/console.js), Schlüssel mit Stundenanteil.
 //   • Kundenportal: Alarm-Tickets (auch das Sammelticket) entstehen verborgen (portal_hidden),
 //     außer die Einstellung „im Kundenportal zeigen" ist an. Interne Links stehen nie in der
 //     Beschreibung (die sieht der Kunde), nur in der Alarm-Tabelle und internen Notizen.
@@ -55,6 +64,14 @@ const DEFAULT_SETTINGS = Object.freeze({
 });
 const STORM_LIMIT_MAX = 100;
 const STORM_WINDOW_MAX = 240;
+// Paket P7: feste Obergrenze je Kunde und Quelle (nicht einstellbar, Spec).
+const HOURLY_TICKET_CAP = 20;
+const FLOOD_WINDOW_MS = 60 * 60 * 1000;
+
+// Stundenanteil des Flut-Schlüssels, UTC: "2026-10-01T13".
+function floodHourKey(ms) {
+  return new Date(ms).toISOString().slice(0, 13);
+}
 
 const LIMITS = { externalId: 200, title: 200, text: 4000, url: 500, ref: 200, centralId: 64, note: 500 };
 const EXTERNAL_ID_RE = /^[A-Za-z0-9._:\-\/]+$/;
@@ -190,7 +207,8 @@ function ticketDescription(a) {
   return lines.join("\n");
 }
 
-// deps: { db, createTicket, setStatus, addEvent, unassignedCustomerId, ticketLabel, ticketUrl, linkTickets }
+// deps: { db, createTicket, setStatus, addEvent, unassignedCustomerId, ticketLabel, ticketUrl, linkTickets,
+//         automation } — automation: lib/customer-automation.js (get(centralId)), optional (P7).
 function createAlertIntake(deps) {
   const { db } = deps;
   const q = {
@@ -232,6 +250,24 @@ function createAlertIntake(deps) {
     stillFiring: db.prepare("SELECT COUNT(*) AS n FROM ticket_alerts WHERE ticket_id = ? AND source <> 'sammel' AND state IN ('firing', 'stale')"),
     // Rückkanal: noch nicht erholte Alarme eines Tickets je Quelle.
     unresolvedFor: db.prepare("SELECT external_id FROM ticket_alerts WHERE ticket_id = ? AND source = ? AND active = 1 AND state IN ('firing', 'stale') ORDER BY id LIMIT 50"),
+    // P7 Obergrenze: Einzeltickets bzw. alle Alarme (auch gesammelte) je Kunde und Quelle seit …
+    hourTickets: db.prepare(
+      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
+        WHERE t.customer_id = ? AND a.source = ? AND a.grouped = 0 AND a.first_at >= ?`
+    ),
+    hourAlerts: db.prepare(
+      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
+        WHERE t.customer_id = ? AND a.source = ? AND a.first_at >= ?`
+    ),
+    floodFind: db.prepare("SELECT id FROM alert_floods WHERE customer_id = ? AND source = ? AND hour_key = ? ORDER BY id DESC LIMIT 1"),
+    floodInsert: db.prepare("INSERT INTO alert_floods (customer_id, source, hour_key, alert_count, storm_ticket_id, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?, ?)"),
+    floodUpdate: db.prepare("UPDATE alert_floods SET alert_count = MAX(alert_count, ?), storm_ticket_id = ?, last_at = ? WHERE id = ?"),
+    // P7 Auto-Lösen je Kunde: der Kunde des Tickets, an dem der offene Alarm hängt.
+    openTicketCentral: db.prepare(
+      `SELECT c.central_id FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id JOIN customers c ON c.id = t.customer_id
+        WHERE a.source = ? AND a.external_id = ? AND a.active = 1 AND t.status NOT IN ('geloest', 'geschlossen')
+        ORDER BY a.id DESC LIMIT 1`
+    ),
   };
 
   function addNote(ticketId, body, now) {
@@ -287,29 +323,42 @@ function createAlertIntake(deps) {
     return customer.matched ? `kunde:${customer.id}` : `kunde:${customer.id}:${a.source}`;
   }
 
-  function stormTicketFor(customer, a, settings, now) {
+  // capped: die Obergrenze je Quelle und Stunde (P7) hat gegriffen, nicht der einstellbare Sturmschutz.
+  function stormTicketFor(customer, a, settings, now, { capped = false } = {}) {
     const key = stormKey(customer, a);
     const open = q.openFor.get(STORM_SOURCE, key);
     if (open) return { ticketId: open.ticket_id, markerId: open.id, created: false };
     q.deactivate.run(STORM_SOURCE, key);
     const name = (q.customer.get(customer.id) || {}).name || "Kunde";
+    const reason = capped
+      ? `Mehr als ${HOURLY_TICKET_CAP} neue Alarm-Tickets in einer Stunde (Quelle: ${sourceLabel(a.source)}). `
+      : `Mehr als ${settings.stormLimit} neue Alarm-Tickets in ${settings.stormWindowMin} Minuten. `;
     const ticket = newTicket(a, customer, settings, now, {
       title: `Alarmsturm bei ${name}: weitere Alarme gesammelt`,
-      description:
-        `Mehr als ${settings.stormLimit} neue Alarm-Tickets in ${settings.stormWindowMin} Minuten. ` +
-        "Weitere Alarme dieses Kunden landen als Notiz in diesem Sammelticket, bis es gelöst oder geschlossen ist.",
+      description: reason + "Weitere Alarme dieses Kunden landen als Notiz in diesem Sammelticket, bis es gelöst oder geschlossen ist.",
       severity: a.severity,
     });
     const info = q.insert.run(ticket.id, STORM_SOURCE, key, 0, a.severity, "Sammelticket", name, null, now, now);
-    deps.addEvent(ticket.id, null, "alarm_sammel", { limit: settings.stormLimit, minuten: settings.stormWindowMin }, now);
+    deps.addEvent(ticket.id, null, "alarm_sammel", capped ? { limit: HOURLY_TICKET_CAP, minuten: 60 } : { limit: settings.stormLimit, minuten: settings.stormWindowMin }, now);
     return { ticketId: ticket.id, markerId: info.lastInsertRowid, created: true };
   }
 
+  // Alarmflut (P7): mehr als HOURLY_TICKET_CAP Alarme einer Quelle in 60 Minuten. Eine Zeile je
+  // Kunde, Quelle und Stunde; innerhalb der Stunde wird sie fortgeschrieben.
+  function recordFlood(customerId, source, count, stormTicketId, now) {
+    const hourKey = floodHourKey(now);
+    const row = q.floodFind.get(customerId, source, hourKey);
+    if (row) q.floodUpdate.run(count, stormTicketId, now, row.id);
+    else q.floodInsert.run(customerId, source, hourKey, count, stormTicketId, now, now);
+  }
+
   // Liefert { action, ticketId, created } — created: ein neues Ticket ist entstanden (für die
-  // Anlage-Mail NACH dem Commit).
-  function handleInTx(a, now) {
+  // Anlage-Mail NACH dem Commit). opts.autoResolve: Kundenschalter (policyFor); fehlt er, gilt die
+  // globale Einstellung.
+  function handleInTx(a, now, opts = {}) {
     const at = a.at || now;
     const settings = readSettings(db);
+    const autoResolve = typeof opts.autoResolve === "boolean" ? opts.autoResolve : settings.autoResolve;
     const open = q.openFor.get(a.source, a.externalId);
 
     if (a.state === "stale") {
@@ -331,7 +380,7 @@ function createAlertIntake(deps) {
         : `Erholt um ${fmtTime(at)}: ${alertLine({ ...a, ref: a.ref || open.ref_label })}`, now);
       deps.addEvent(open.ticket_id, null, a.note ? "alarm_aufgeloest" : "alarm_erholt", { quelle: a.source, alarm: a.externalId }, now);
       let resolvedTicket = false;
-      if (settings.autoResolve && !open.grouped && q.stillFiring.get(open.ticket_id).n === 0) {
+      if (autoResolve && !open.grouped && q.stillFiring.get(open.ticket_id).n === 0) {
         const row = q.ticket.get(open.ticket_id);
         if (row && !CLOSED.includes(row.status)) {
           deps.setStatus(row, "geloest", null, now, { grund: "Alarm erholt" });
@@ -367,12 +416,17 @@ function createAlertIntake(deps) {
     // ist; erst wenn es erledigt ist, entstehen wieder Einzeltickets.
     const openStorm = q.openFor.get(STORM_SOURCE, stormKey(customer, a));
     const recent = customer.matched ? q.stormCount.get(customer.id, windowStart).n : q.stormCountBySource.get(customer.id, a.source, windowStart).n;
-    if (openStorm || recent >= settings.stormLimit) {
-      const storm = stormTicketFor(customer, a, settings, now);
+    // P7 Obergrenze je Kunde UND Quelle in 60 Minuten (zusätzlich zum einstellbaren Sturmschutz).
+    const hourStart = now - FLOOD_WINDOW_MS;
+    const capped = q.hourTickets.get(customer.id, a.source, hourStart).n >= HOURLY_TICKET_CAP;
+    if (openStorm || recent >= settings.stormLimit || capped) {
+      const storm = stormTicketFor(customer, a, settings, now, { capped: capped && !openStorm && recent < settings.stormLimit });
       q.deactivate.run(a.source, a.externalId);
       q.insert.run(storm.ticketId, a.source, a.externalId, 1, a.severity, a.title, a.ref, a.url, now, now);
       q.bump.run(now, storm.markerId);
       addNote(storm.ticketId, `Weiterer Alarm um ${fmtTime(at)}: ${alertLine(a)}${a.url ? `\nZum Alarm: ${a.url}` : ""}${a.text ? `\n${a.text}` : ""}`, now);
+      const perHour = q.hourAlerts.get(customer.id, a.source, hourStart).n;
+      if (perHour > HOURLY_TICKET_CAP) recordFlood(customer.id, a.source, perHour, storm.ticketId, now);
       return { action: "grouped", ticketId: storm.ticketId, created: storm.created };
     }
 
@@ -393,9 +447,31 @@ function createAlertIntake(deps) {
     return { action: "created", ticketId: ticket.id, created: true };
   }
 
-  function handle(a, now = Date.now()) {
-    const out = db.transaction(() => handleInTx(a, now))();
+  function handle(a, now = Date.now(), opts = {}) {
+    const out = db.transaction(() => handleInTx(a, now, opts))();
     return { ...out, ticket: out.ticketId ? ticketInfo(out.ticketId) : null };
+  }
+
+  // P7: Kundenschalter VOR der (synchronen) Transaktion holen. Nur eine Erholung braucht ihn; es
+  // zählt der Kunde des Tickets, an dem der offene Alarm hängt (es kann umgehängt worden sein).
+  // Kein zentraler Kunde oder Kundenstamm nicht eingerichtet → {} (globale Einstellung). Wirft nie.
+  async function policyFor(a) {
+    if (a.state !== "resolved" || !deps.automation || typeof deps.automation.get !== "function") return {};
+    try {
+      const row = q.openTicketCentral.get(a.source, a.externalId);
+      if (!row || !row.central_id) return {};
+      const sw = await deps.automation.get(row.central_id);
+      if (!sw || sw.source === "unconfigured" || sw.source === "none" || typeof sw.autoResolve !== "boolean") return {};
+      return { autoResolve: sw.autoResolve };
+    } catch (err) {
+      console.error("Alarm: Kundenschalter Auto-Lösen nicht lesbar:", err.message);
+      return {};
+    }
+  }
+
+  async function receive(a, now) {
+    const opts = await policyFor(a);
+    return handle(a, now == null ? Date.now() : now, opts);
   }
 
   // Für die Ticketakte: die Alarme eines Tickets (beim Sammelticket die gesammelten).
@@ -455,10 +531,11 @@ function createAlertIntake(deps) {
     }
   }
 
-  return { handle, alertsForTicket, closeSourceAlerts };
+  return { handle, receive, policyFor, alertsForTicket, closeSourceAlerts };
 }
 
 module.exports = {
   SOURCES, SOURCE_LABELS, SEVERITIES, SEVERITY_LABELS, CATEGORY, TICKET_SOURCE, DEFAULT_SETTINGS, SETTINGS_KEY,
+  HOURLY_TICKET_CAP, FLOOD_WINDOW_MS, floodHourKey, sourceLabel,
   validateAlert, readSettings, validateSettings, writeSettings, createAlertIntake, fmtTime, allowedLink,
 };

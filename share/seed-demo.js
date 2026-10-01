@@ -172,13 +172,35 @@ function createRequestShare(def, now) {
   };
 }
 
+// P9 portal-eins: im Demo-Kundenportal sieht Musterbau GmbH genau diese Freigabe (Bereich „Dateien“).
+const PORTAL_DEMO_TITLE = "Angebot Netzwerkerneuerung Musterbau.pdf";
+const PORTAL_DEMO_CUSTOMER = "Musterbau GmbH";
+
+// central_id des Demo-Kunden aus dem Kundenstamm -- NUR, wenn der Kunde dort vom customers-Seed
+// stammt (originApp „seed-demo“). Ein echter Kunde, der zufällig genauso heißt, bekommt die
+// Demo-Freigabe nie in sein Portal. Ohne Kundenstamm: null (Markierung wird übersprungen).
+async function findPortalDemoCustomer({ fetchImpl = globalThis.fetch, env = process.env } = {}) {
+  const secret = env.CUSTOMERS_INTERNAL_SECRET || "";
+  if (!secret) return null;
+  const base = String(env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
+  try {
+    const res = await fetchImpl(`${base}/api/internal/customers?since=0`, { headers: { "X-Internal-Auth": secret, accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const hit = (Array.isArray(data.customers) ? data.customers : []).find((c) => c && c.name === PORTAL_DEMO_CUSTOMER && c.originApp === "seed-demo" && !c.deletedAt && !c.mergedInto);
+    return hit ? String(hit.id) : null;
+  } catch {
+    return null;
+  }
+}
+
 // `store` is null/unused when dryRun is true, so --dry-run never touches DATA_DIR (see main()).
-function runSeed(store, { dryRun = false } = {}) {
+function runSeed(store, { dryRun = false, portalCustomerId = null } = {}) {
   const shareDefs = buildDemoShares();
   const requestDefs = buildDemoRequests();
   const allTitles = [...shareDefs, ...requestDefs].map((d) => d.title);
   if (dryRun) {
-    return { dryRun: true, titles: allTitles };
+    return { dryRun: true, titles: allTitles, portalTitle: PORTAL_DEMO_TITLE };
   }
   const items = store.loadIndex();
   const now = Date.now();
@@ -200,8 +222,17 @@ function runSeed(store, { dryRun = false } = {}) {
     items.push(createRequestShare(def, now));
     created++;
   }
+  // Portal-Markierung (idempotent): nur die eine Demo-Freigabe, nur mit bekanntem Demo-Kunden.
+  let portalMarked = 0;
+  if (portalCustomerId) {
+    const target = items.find((s) => s.title === PORTAL_DEMO_TITLE && s.kind === "send" && !s.deletedAt);
+    if (target && !(target.portalVisible && target.portalCustomerId === portalCustomerId)) {
+      Object.assign(target, { customerCentralId: portalCustomerId, customerName: PORTAL_DEMO_CUSTOMER, portalVisible: true, portalCustomerId });
+      portalMarked++;
+    }
+  }
   store.saveIndex(items);
-  return { dryRun: false, created, skipped, total: allTitles.length };
+  return { dryRun: false, created, skipped, total: allTitles.length, portalMarked };
 }
 
 function printHelp() {
@@ -216,11 +247,13 @@ function printHelp() {
       "",
       "Ablagepfad kommt wie beim Server selbst aus SHARE_DATA_DIR (Default /data/shares).",
       `Eine der Freigaben ist mit dem Demo-Passwort "${DEMO_PASSWORD}" geschützt.`,
+      `„${PORTAL_DEMO_TITLE}“ erscheint zusätzlich im Kundenportal von ${PORTAL_DEMO_CUSTOMER} -- nur wenn`,
+      "der Kundenstamm erreichbar ist und den Kunden als Demo-Kunden (customers-Seed) kennt.",
     ].join("\n")
   );
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
     printHelp();
@@ -232,20 +265,29 @@ function main() {
     const result = runSeed(null, { dryRun: true });
     console.log(`[dry-run] ${result.titles.length} Demo-Freigabe(n)/-Anfrage(n) würden geprüft/angelegt (bereits vorhandene Titel werden übersprungen):`);
     for (const title of result.titles) console.log(`  - ${title}`);
+    console.log(`  „${result.portalTitle}“ würde im Kundenportal von ${PORTAL_DEMO_CUSTOMER} angezeigt (falls der Demo-Kunde im Kundenstamm steht).`);
     return;
   }
 
+  // Wie server.js: Aufrufe an customers mit dem eigenen Kundenstamm-Geheimnis dieses Dienstes.
+  require("./lib/customers-caller").install({ app: "share" });
+  const portalCustomerId = await findPortalDemoCustomer();
   const store = createStore(DATA_DIR);
-  const result = runSeed(store, { dryRun: false });
+  const result = runSeed(store, { dryRun: false, portalCustomerId });
   if (result.created === 0) {
     console.log(`share-Demo-Seed: bereits vorhanden (0 von ${result.total} neu angelegt).`);
   } else {
     console.log(`share-Demo-Seed: ${result.created} neu angelegt, ${result.skipped} bereits vorhanden (von ${result.total}).`);
   }
+  if (result.portalMarked) console.log(`  „${PORTAL_DEMO_TITLE}“ jetzt im Kundenportal von ${PORTAL_DEMO_CUSTOMER} sichtbar.`);
+  else if (!portalCustomerId) console.log(`  Kundenportal: Demo-Kunde ${PORTAL_DEMO_CUSTOMER} im Kundenstamm nicht gefunden -- Portal-Markierung übersprungen (erst customers-Seed laufen lassen).`);
 }
 
-module.exports = { buildDemoShares, buildDemoRequests, runSeed, DEMO_PASSWORD };
+module.exports = { buildDemoShares, buildDemoRequests, runSeed, findPortalDemoCustomer, DEMO_PASSWORD, PORTAL_DEMO_TITLE };
 
 if (require.main === module) {
-  main();
+  main().catch((err) => {
+    console.error("Demo-Seed fehlgeschlagen:", err.message);
+    process.exit(1);
+  });
 }

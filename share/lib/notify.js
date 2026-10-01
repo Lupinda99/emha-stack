@@ -59,9 +59,13 @@ function createNotifier(env = process.env, deps = {}) {
   // `username` = Ersteller der Freigabe. Ohne ihn (Freigaben von vor dem Update tragen nur die
   // Adresse) gibt es auf diesem Weg keine Mail — settings adressiert Nutzer, keine Adressen.
   // `event`: share.activity (Vorgabe) oder share.upload.received (Kunden-Upload ohne Mail-Häkchen).
-  async function notify({ username, subject, text, url, dedupeKey, event = "share.activity" }) {
-    if (!username) return { ok: false, reason: "kein-benutzer" };
-    const payload = { app: "share", event, recipients: { users: [username] }, subject, text };
+  // P9 portal-eins: `groups` für den Kundenportal-Eingang, der keinen Ersteller hat (settings löst
+  // Gruppen selbst auf, wie bei doku tool-doku).
+  async function notify({ username, groups, subject, text, url, dedupeKey, event = "share.activity" }) {
+    const groupList = Array.isArray(groups) ? groups.filter((g) => typeof g === "string" && g) : [];
+    if (!username && !groupList.length) return { ok: false, reason: "kein-benutzer" };
+    const recipients = groupList.length ? { users: username ? [username] : [], groups: groupList } : { users: [username] };
+    const payload = { app: "share", event, recipients, subject, text };
     if (url) payload.url = url;
     if (dedupeKey) payload.dedupeKey = dedupeKey;
     const r = await stackMail.notify(payload);

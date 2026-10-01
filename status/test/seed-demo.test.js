@@ -72,4 +72,14 @@ test("first real run creates all demo data, second run is a no-op", async () => 
   assert.equal(db.prepare("SELECT COUNT(*) as n FROM customers").get().n, customersBefore, "Bestand unverändert");
   assert.equal(db.prepare("SELECT COUNT(*) as n FROM monitors").get().n, monitorsBefore, "Bestand unverändert");
   assert.equal(db.prepare("SELECT COUNT(*) as n FROM public_pages").get().n, pagesBefore, "Bestand unverändert");
+  assert.equal(second.portalMarked, 0, "Portal-Markierung idempotent");
+});
+
+test("P9: genau zwei Musterbau-Monitore erscheinen im Kundenportal, mit Anzeigenamen", () => {
+  const db = getDb();
+  const visible = db.prepare("SELECT m.name, m.portal_name, c.name AS customer FROM monitors m JOIN customers c ON c.id = m.customer_id WHERE m.portal_visible = 1 ORDER BY m.name").all();
+  assert.deepEqual(visible, [
+    { name: "Mailserver", portal_name: "E-Mail-Server", customer: "Musterbau GmbH" },
+    { name: "Website", portal_name: "Website", customer: "Musterbau GmbH" },
+  ]);
 });

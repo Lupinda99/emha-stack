@@ -34,7 +34,17 @@ const assetsLib = require("./assets");
 // erst im Schreiblauf, --dry-run und --help bleiben ohne node_modules lauffähig.
 const rmmSeed = require("./seed-demo-rmm");
 
+const nodeCrypto = require("crypto");
+
 const ACTOR = "seed-demo";
+
+// Scan-Token (Migration 062, Etikett → #/scan/<token>) je Demo-Gerät aus Kunde und Gerätename abgeleitet
+// statt zufällig: nach einem Werks-Reset der Demo-Daten tragen dieselben Geräte wieder dieselben Tokens,
+// ein gedrucktes Demo-Etikett bleibt also gültig. 16 Byte base64url = 22 Zeichen, das Muster der Spalte.
+// Nur für Demo-Geräte; echte Geräte bekommen ihren Token zufällig von der Datenbank.
+function demoScanToken(customerName, deviceName, kind) {
+  return nodeCrypto.createHash("sha256").update(`demo-scan:${kind}:${customerName}:${deviceName}`).digest().subarray(0, 16).toString("base64url");
+}
 
 // Ablaufdaten der Demo-Assets liegen RELATIV zum Lauf, nicht als feste Zeichenkette wie die
 // Lizenz-Ablaufdaten weiter unten. Grund: die Ablauf-Ansicht ist das, was ein Demo-Bestand
@@ -1031,6 +1041,8 @@ function countCustomer(c) {
     ports,
     connections,
     general_devices: c.devices.length,
+    // Je Gerät (Doku-Gerät und Schrankgerät) ein Scan-Token für das Etikett (Migration 062).
+    scan_tokens: c.devices.length + rackDevices,
     it_users: c.users.length,
     // Ein Datensatztyp seit Migration 021: die Provider-Liste sind Zugänge der Kategorie
     // "provider", die Zugangsdaten-Liste die übrigen Kategorien.
@@ -1069,6 +1081,7 @@ const COUNT_LABELS = {
   ports: "Ports",
   connections: "Verbindungen",
   general_devices: "Geräte (IT-Dokumentation)",
+  scan_tokens: "Scan-Tokens (Geräte-Etiketten)",
   it_users: "Benutzer",
   access_credentials: "Zugänge",
   licenses: "Lizenzen",
@@ -1223,8 +1236,8 @@ async function insertCustomer(client, c) {
     const res = await client.query(
       `INSERT INTO general_devices
          (customer_id, ip_adresse, name, geraetetyp, standort, username, passwort, os, mac_adresse,
-          bemerkungen, location_id, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+          bemerkungen, location_id, created_by, scan_token)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
       [
         customerId,
         d.ip,
@@ -1238,6 +1251,7 @@ async function insertCustomer(client, c) {
         d.hersteller ? `Hersteller: ${d.hersteller}. ${d.note || ""}`.trim() : d.note || "",
         locationIds.get(d.ort) || null,
         ACTOR,
+        demoScanToken(c.name, d.name, "general"),
       ]
     );
     generalDeviceIds.set(d.name, res.rows[0].id);
@@ -1451,9 +1465,9 @@ async function insertCustomer(client, c) {
       const sfpCount = d.sfp_port_count || 0;
       const devRes = await client.query(
         `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count,
-                              poe, know_url, power_source)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9) RETURNING id`,
-        [rackId, d.name, d.type, d.position_u, d.height_u || 1, portCount, sfpCount, !!d.poe, d.power_source || ""]
+                              poe, know_url, power_source, scan_token)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $10) RETURNING id`,
+        [rackId, d.name, d.type, d.position_u, d.height_u || 1, portCount, sfpCount, !!d.poe, d.power_source || "", demoScanToken(c.name, d.name, "rack")]
       );
       const deviceId = devRes.rows[0].id;
       // Dieselben zwei Sammel-INSERTs wie die Geräte-Route in server.js (nicht eine Abfrage je Port).
@@ -1538,6 +1552,7 @@ async function run() {
     await runSwUpdates(pool);
     await runBackups(pool);
     await runAv(pool);
+    await runReconcile(pool);
     await runBedenkzeit(pool);
     await runTicketLabelFix(pool);
   } finally {
@@ -1694,6 +1709,46 @@ async function runAv(pool) {
   }
 }
 
+// Achte Stufe (Inventar-Abgleich, Paket P6, 2026-10-01): ein Gerät ohne Agent und ein Agent ohne
+// Gerät bei Musterbau (seed-demo-rmm.js seedReconcileForCustomer) für Demo-Kunden, deren RMM-Daten
+// schon standen. Eigene Marke 'rmm_demo_reconcile'; beim Erst-Seed legt seedRmmForCustomer die
+// Zeilen schon an — dann setzt diese Stufe nur die Marke.
+const RECONCILE_MARKER = "rmm_demo_reconcile";
+async function runReconcile(pool) {
+  for (const c of DEMO_CUSTOMERS) {
+    if (!rmmSeed.RECONCILE[c.name]) continue;
+    const own = await pool.query(
+      `SELECT c.id FROM customers c
+        WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2 AND a.entity_type = $3)
+        ORDER BY c.id LIMIT 1`, [c.name, ACTOR, RMM_MARKER]);
+    if (!own.rows.length) continue;
+    const customerId = own.rows[0].id;
+    const done = await pool.query(`SELECT 1 FROM audit_log WHERE customer_id = $1 AND actor = $2 AND entity_type = $3 LIMIT 1`, [customerId, ACTOR, RECONCILE_MARKER]);
+    if (done.rows.length) {
+      console.log(`Abgleich übersprungen: "${c.name}" hat die Demo-Daten bereits.`);
+      continue;
+    }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const out = await rmmSeed.seedReconcileForCustomer(client, c, customerId, { counts: {} });
+      await client.query(
+        `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+         VALUES ($1, $2, $3, 'Abgleich-Demo', 'created', $4, $5)`,
+        [customerId, c.name, RECONCILE_MARKER, `Abgleich-Demo aus seed-demo-rmm.js (frei erfunden)${out.skipped ? ` — ${out.skipped}` : ""}`, ACTOR]);
+      await client.query("COMMIT");
+      console.log(out.skipped ? `Abgleich: "${c.name}" ${out.skipped}.` : `Abgleich angelegt: "${c.name}"`);
+      if (!out.skipped) console.log(formatRmmCounts(out.counts, "    "));
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+}
+
 // Vierte Stufe: frühere Läufe haben Demo-Alarmen und dem Demo-Vorfall Ticketnummern (T-2026-0417,
 // T-2026-0421) als reinen Freitext mitgegeben; im Service Desk gibt es diese Tickets nicht (dort
 // zählt der Kreis T-10xx). Der Verweis wird bei Demo-Kunden dieses Seeds entfernt (idempotent:
@@ -1830,4 +1885,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { runTicketLabelFix, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };
+module.exports = { demoScanToken, runTicketLabelFix, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };

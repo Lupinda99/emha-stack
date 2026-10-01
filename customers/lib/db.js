@@ -358,6 +358,29 @@ const MIGRATIONS = [
       `);
     },
   },
+  // (15 belegt das parallele Paket „Ereignisse".)
+  // Paket P7 auto-vorgaenge (2026-10-01): Kundenschalter „Automatische Vorgänge aus Störungen und
+  // Alarmen" und „Automatisch schließen bei Entwarnung", Vorgabe beide AN (Nutzerentscheidung) —
+  // auch für Bestandskunden. doku, status und tickets lesen sie über
+  // GET /api/internal/customers/:id/automation (client/customer-automation.js). Rein additiv.
+  {
+    version: 16,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE customers ADD COLUMN auto_tickets INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE customers ADD COLUMN auto_tickets_resolve INTEGER NOT NULL DEFAULT 1;
+      `);
+    },
+  },
+  // P9 portal-eins (Welle 3): Abschnittsschalter des Kundenportals je Kunde (lib/portal-sections.js).
+  // Vorgabe ALLES AUS -- auch für Bestandskunden mit eingeschaltetem Portal ändert sich nichts.
+  // Rein additiv. (Nummer 17 vorab vergeben; 15/16 belegen parallele Pakete.)
+  {
+    version: 17,
+    up: (db) => {
+      db.exec(`ALTER TABLE customers ADD COLUMN portal_sections_json TEXT NOT NULL DEFAULT '{"status":false,"files":false}'`);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.
@@ -552,7 +575,7 @@ function findByNormalizedName(db, name) {
 }
 
 module.exports = {
-  getDb, openDb, migrate, dataDir,
+  getDb, openDb, migrate, dataDir, MIGRATIONS,
   getMeta, setMeta, currentVersion, nextVersion, newId, logChange, findByNormalizedName,
   upsertFinding, ensureNameUniqueIndex, ensureDebtorUniqueIndex, debtorConflicts, effectiveDebtor,
 };

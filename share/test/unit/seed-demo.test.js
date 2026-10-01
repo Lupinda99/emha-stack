@@ -83,3 +83,29 @@ test("runSeed is idempotent: a second run creates nothing new and leaves the ind
     afterFirst.map((s) => s.id).sort()
   );
 });
+
+// P9 portal-eins: genau eine Demo-Freigabe erscheint im Kundenportal von Musterbau -- und nur, wenn
+// der Kundenstamm den Kunden als Demo-Kunden (customers-Seed, originApp „seed-demo“) kennt.
+test("P9: Portal-Markierung der Musterbau-Freigabe, idempotent, ohne Demo-Kunden übersprungen", async () => {
+  const { findPortalDemoCustomer, PORTAL_DEMO_TITLE } = require("../../seed-demo");
+  const store = createStore(tmpDir());
+  const none = runSeed(store, { dryRun: false });
+  assert.equal(none.portalMarked, 0);
+  assert.ok(store.loadIndex().every((s) => !s.portalVisible), "ohne Kunden-ID nichts im Portal");
+
+  const first = runSeed(store, { dryRun: false, portalCustomerId: "cent-musterbau" });
+  assert.equal(first.portalMarked, 1);
+  const visible = store.loadIndex().filter((s) => s.portalVisible);
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0].title, PORTAL_DEMO_TITLE);
+  assert.equal(visible[0].portalCustomerId, "cent-musterbau");
+  assert.equal(visible[0].customerCentralId, "cent-musterbau");
+  assert.equal(runSeed(store, { dryRun: false, portalCustomerId: "cent-musterbau" }).portalMarked, 0, "zweiter Lauf ändert nichts");
+
+  const answer = (customers) => async () => ({ ok: true, json: async () => ({ customers }) });
+  const env = { CUSTOMERS_INTERNAL_SECRET: "x", CUSTOMERS_URL: "http://customers.test" };
+  assert.equal(await findPortalDemoCustomer({ env, fetchImpl: answer([{ id: "c1", name: "Musterbau GmbH", originApp: "seed-demo" }]) }), "c1");
+  assert.equal(await findPortalDemoCustomer({ env, fetchImpl: answer([{ id: "c2", name: "Musterbau GmbH", originApp: "customers" }]) }), null, "echter Kunde gleichen Namens");
+  assert.equal(await findPortalDemoCustomer({ env: {}, fetchImpl: answer([]) }), null, "ohne Geheimnis");
+  assert.equal(await findPortalDemoCustomer({ env, fetchImpl: async () => { throw new Error("weg"); } }), null);
+});

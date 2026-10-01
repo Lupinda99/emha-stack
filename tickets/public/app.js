@@ -5654,10 +5654,10 @@ function alertSettingsHtml(a) {
             ${field(`<label for="al-storm-limit">Neue Alarm-Tickets je Kunde, höchstens</label>`, `<input id="al-storm-limit" type="number" min="1" max="100" step="1" required value="${a.stormLimit}">`)}
             ${field(`<label for="al-storm-window">innerhalb von (Minuten)</label>`, `<input id="al-storm-window" type="number" min="1" max="240" step="1" required value="${a.stormWindowMin}">`)}
           </div>
-          <p class="hint">Darüber hinaus landen weitere Alarme dieses Kunden als Notiz in einem Sammelticket. Vorgabe: 5 in 5 Minuten.</p>
+          <p class="hint">Darüber hinaus landen weitere Alarme dieses Kunden als Notiz in einem Sammelticket. Vorgabe: 5 in 5 Minuten. Fest dazu: höchstens 20 neue Alarm-Tickets je Kunde und Quelle in einer Stunde; darüber gilt dasselbe Sammelticket, und die Alarmflut steht auf der Startseite unter „Offene Probleme“.</p>
         </fieldset>
-        <label class="switch-line"><input type="checkbox" role="switch" id="al-auto-resolve" ${a.autoResolve ? "checked" : ""}> Ticket automatisch lösen, wenn sich alle seine Alarme erholt haben</label>
-        <p class="hint">Vorgabe: aus — die Erholung steht dann nur als Notiz im Ticket, gelöst wird von Hand. „Zustand unbekannt“ (Gerät meldet sich nicht) zählt nie als Erholung.</p>
+        <label class="switch-line"><input type="checkbox" role="switch" id="al-auto-resolve" ${a.autoResolve ? "checked" : ""}> Ticket automatisch lösen, wenn sich alle seine Alarme erholt haben (nur Tickets ohne zugeordneten Kunden)</label>
+        <p class="hint">Für Kunden entscheidet der Schalter „Automatisch schließen bei Entwarnung“ in der Kundenakte (Vorgabe: an). Diese Einstellung gilt nur noch für Alarm-Tickets ohne Kunden (Unzugeordnet). „Zustand unbekannt“ (Gerät meldet sich nicht) zählt nie als Erholung.</p>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-resolve-source" ${a.resolveSourceOnClose ? "checked" : ""}> RMM-Alarm auflösen, wenn das Ticket gelöst oder geschlossen wird</label>
         <p class="hint">Vorgabe: an. Wer ein Alarm-Ticket löst oder schließt, löst die noch offenen RMM-Alarme dazu in doku mit auf; aus: der Alarm bleibt in doku offen. Vorfall-, Gesundheits-Tor- und Standort-Alarme bleiben offen, bis ihr Zustand endet; das Ergebnis steht als interne Notiz im Ticket.</p>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-portal" ${a.portalVisible ? "checked" : ""}> Alarm-Tickets im Kundenportal zeigen</label>

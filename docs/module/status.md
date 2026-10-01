@@ -187,8 +187,14 @@ Bedienhandlung an einem Alarm (Quittieren, Quittierung aufheben, Zuständigkeit,
 Ticketbezug) mit Zeitpunkt, Person und Erfolg, dazu gelöschte Monitore (Name, Art, Ziel, wer).
 
 ### Störung → Ticket (Tiefe-Runde, Paket alarm-ticket)
-Je Monitor „Ticket anlegen bei Störung“ (Monitor-Formular, `monitors.create_ticket`, Vorgabe aus,
-Migration 12). Der Scheduler meldet einen **Zustandswechsel** an den Alarm-Eingang von tickets
+Je Monitor „Ticket bei Störung“ als Dreistufe (Paket P7, Migration 15: `monitors.ticket_mode` =
+`inherit` Kundenvorgabe (Vorgabe) | `always` | `never`; vorher `create_ticket` aus Migration 12,
+an → always, aus → inherit). „Kundenvorgabe“ folgt dem Kundenschalter „Automatische Vorgänge“ aus
+customers (`lib/customer-automation.js`, Cache 60 s, Ausfall → letzter Wert, sonst an); Monitor
+ohne Kunden nur bei „immer“. Entscheidung in `lib/ticket-alerts.js wantsTicket` für jeden Aufrufer;
+eine Erholung geht auch raus, wenn am Monitor schon ein Ticket steht. API `ticketMode` (alter
+Wahrheitswert `createTicket` weiter angenommen), `GET /api/automation?customerId=` für den Editor.
+Der Scheduler meldet einen **Zustandswechsel** an den Alarm-Eingang von tickets
 (`lib/ticket-alerts.js`, `TICKETS_ALERTS_SECRET`): gestört → `firing`, wieder da → `resolved`,
 externe ID `monitor:<id>`, Schwere kritisch, Deep-Link auf den Monitor, Kunde über `central_id`.
 - Keine Meldung im **Wartungsfenster** (dort gibt es keinen Wechsel) und keine für
@@ -202,7 +208,7 @@ externe ID `monitor:<id>`, Schwere kritisch, Deep-Link auf den Monitor, Kunde ü
   mindestens `retries_before_down` weitere Fehlprüfungen hatte → `incidents.consequence_released_at`
   (Migration 13), Änderungslog „Folge aufgehoben — Alarm nachgeholt" (`consequence_released`), Mail,
   Kanal-Alarm und `firing`; die spätere Erholung meldet wieder `up`/`resolved`.
-- „Ticket anlegen bei Störung" an einem gerade gestörten Monitor einschalten (PUT) meldet sofort
+- Die Stufe an einem gerade gestörten Monitor auf „immer“ bzw. „Kundenvorgabe“ umstellen (PUT) meldet sofort
   `firing` (nicht für ungelöste Folgen, nicht in Wartung).
 - Dedupe, Sturmschutz und Priorität macht tickets. Die Antwort (Nummer + Link) steht danach am
   Monitor (`ticket_ref`, `ticket_url`) und in der Alarmkarte als Link; ein von Hand gesetzter

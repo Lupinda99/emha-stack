@@ -66,6 +66,8 @@ const CUSTOMER_REFS = [
   ["mail_rules", "customer_id"],
   // 3CX-Anrufprotokoll (lib/threecx.js): Name und Rufnummer sind personenbezogen — mit dem Kunden weg.
   ["phone_calls", "customer_id"],
+  // Alarmflut je Kunde und Quelle (Migration 48, lib/alerts.js): beim Löschen weg, beim Zusammenführen mit.
+  ["alert_floods", "customer_id"],
 ];
 
 module.exports = { TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };

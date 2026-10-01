@@ -74,3 +74,13 @@ test("zentral: share.activity an den Ersteller (Benutzername), mit Link und dedu
   assert.equal(r.reason, "kein-benutzer");
   assert.equal(stackMail.calls.length, 1);
 });
+
+test("P9: zentral an Gruppen (Kundenportal-Eingang ohne Ersteller)", async () => {
+  const stackMail = fakeStackMail();
+  const n = createNotifier({ SETTINGS_INTERNAL_SECRET: "x" }, { stackMail });
+  await n.notify({ groups: ["admins", "tool-share", ""], subject: "Neue Datei aus dem Kundenportal", text: "Text", event: "share.upload.received", dedupeKey: "k" });
+  assert.deepEqual(stackMail.calls, [{
+    app: "share", event: "share.upload.received", recipients: { users: [], groups: ["admins", "tool-share"] }, subject: "Neue Datei aus dem Kundenportal", text: "Text", dedupeKey: "k",
+  }]);
+  assert.equal((await n.notify({ groups: [], subject: "x", text: "y" })).reason, "kein-benutzer");
+});

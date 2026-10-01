@@ -230,11 +230,13 @@
   }
 
   // Nutzer ohne Recht „RMM ansehen“ (rmm.view): die Alarm-Zeile der Doku-Kachel („Offene Alarme“,
-  // Link nach doku #/alarme) endet dort in „Kein Zugriff“ — sie fällt aus der Antwort heraus.
+  // Link nach doku #/alarme) endet dort in „Kein Zugriff“ — sie fällt aus der Antwort heraus. Ebenso
+  // „RMM-Abdeckung“ (Link nach doku #/rmm/abgleich, Inventar-Abgleich 2026-10-01).
+  const RMM_ONLY = (i) => (i.kind === "alarm" && /offene alarme/i.test(i.label || "")) || /^rmm-abdeckung$/i.test(i.label || "");
   function withoutRmmItems(apps) {
     return (Array.isArray(apps) ? apps : []).map((a) => (
       a && a.slug === "doku" && Array.isArray(a.items)
-        ? { ...a, items: a.items.filter((i) => !(i.kind === "alarm" && /offene alarme/i.test(i.label || ""))) }
+        ? { ...a, items: a.items.filter((i) => !RMM_ONLY(i)) }
         : a
     ));
   }

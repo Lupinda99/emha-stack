@@ -228,6 +228,37 @@ test("buildSummary: scheitert der Reifegrad, fehlt nur diese Kachel", async () =
 test("buildSummary: ohne completenessScore bleibt es bei den fünf Kacheln", async () => {
   const summary = await buildSummary(summaryPool(), "c-1", { domain: "example.test" });
   assert.equal(summary.items.length, 5);
+  assert.equal(summary.rmmCoverage, null);
+});
+
+// Kachel „RMM-Abdeckung" (Inventar-Abgleich, Paket P6).
+test("buildSummary: RMM-Abdeckung als Zahl + Wort, Link in RMM › Abgleich, rmmCoverage strukturiert", async () => {
+  const seen = [];
+  const summary = await buildSummary(summaryPool(), "c-1", {
+    domain: "example.test",
+    rmmCoverage: async (id) => { seen.push(id); return { withAgent: 12, total: 15, exempt: 1, orphaned: 2 }; },
+  });
+  assert.deepEqual(seen, [7], "mit der lokalen id gefragt");
+  const tile = summary.items.find((i) => i.label === "RMM-Abdeckung");
+  assert.equal(tile.value, "12/15 Geräte · 2 ohne Agent · 1 bewusst ohne");
+  assert.equal(tile.url, "https://doku.example.test/?customer=c-1#/rmm/abgleich");
+  assert.equal(tile.kind, "count");
+  assert.equal(tile.severity, "info");
+  assert.deepEqual(summary.rmmCoverage, { withAgent: 12, total: 15, exempt: 1, orphaned: 2 });
+  // Vor den einzelnen offline-Agenten (der Kundenstamm nimmt höchstens acht Kacheln).
+  assert.equal(summary.items.indexOf(tile), 5);
+});
+
+test("buildSummary: RMM-Abdeckung ohne Lücke ohne Hinweis; ohne agentenfähige Geräte oder bei Fehler keine Kachel", async () => {
+  const full = await buildSummary(summaryPool(), "c-1", { domain: "example.test", rmmCoverage: async () => ({ withAgent: 4, total: 4, exempt: 0, orphaned: 0 }) });
+  const tile = full.items.find((i) => i.label === "RMM-Abdeckung");
+  assert.equal(tile.value, "4/4 Geräte · vollständig");
+  assert.equal(tile.severity, undefined);
+  const none = await buildSummary(summaryPool(), "c-1", { domain: "example.test", rmmCoverage: async () => ({ withAgent: 0, total: 0, exempt: 0, orphaned: 0 }) });
+  assert.equal(none.items.length, 5);
+  assert.equal(none.rmmCoverage, null);
+  const broken = await buildSummary(summaryPool(), "c-1", { domain: "example.test", rmmCoverage: async () => { throw new Error("kaputt"); } });
+  assert.equal(broken.items.length, 5);
 });
 
 test("buildDevices: unbekannte central_id liefert null", async () => {
@@ -248,7 +279,7 @@ test("buildDevices: Rack-Geräte und general_devices zusammengeführt, keine Zug
   assert.equal(devices.length, 2);
   assert.deepEqual(
     Object.keys(devices[0]).sort(),
-    ["id", "ip", "key", "kind", "location", "name", "serial", "source", "url"].sort()
+    ["id", "ip", "key", "kind", "location", "name", "scanUrl", "serial", "source", "url"].sort()
   );
   assert.ok(!("passwort" in devices[0]) && !("username" in devices[0]));
   // Rack-Geräte: `key` ist `r<id>` (die nackte id ist über devices/general_devices NICHT
@@ -264,6 +295,41 @@ test("buildDevices: Rack-Geräte und general_devices zusammengeführt, keine Zug
   assert.equal(gd.ip, "10.0.0.5");
   assert.equal(gd.serial, "SN-42");
   assert.equal(gd.url, "https://doku.example.test/?customer=central-x&device=g2#/geraet");
+});
+
+// Paket P11 (scan-seite): jedes Gerät trägt die Kurzadresse für den QR-Code (go: /d/<token>) — nur
+// der opake Token, nie Name oder Kunde; die lange Adresse bleibt für ältere labels-Stände.
+const TOKEN_G = "AbCdEfGhIjKlMnOpQrSt-_";
+const TOKEN_R = "ZyXwVuTsRqPoNmLkJiHg-0";
+
+test("buildDevices: scanUrl = go-Kurzadresse mit dem Token des Geräts (Schrank- und Doku-Gerät)", async () => {
+  const pool = fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM devices d/, [{ id: 1, name: "SRV-01", kind: "Rack-Gerät", location: "Serverraum", scan_token: TOKEN_R }]],
+    [/FROM general_devices/, [{ id: 2, name: "PC-Buero1", kind: "Client", location: "Büro", scan_token: TOKEN_G }]],
+  ]);
+  const { devices } = await buildDevices(pool, "central-x", { domain: "example.test" });
+  assert.equal(devices[0].scanUrl, `https://go.example.test/d/${TOKEN_R}`);
+  assert.equal(devices[1].scanUrl, `https://go.example.test/d/${TOKEN_G}`);
+  for (const d of devices) {
+    assert.ok(!d.scanUrl.includes("central-x") && !d.scanUrl.includes(encodeURIComponent(d.name)), "weder Kunde noch Name in der Kurzadresse");
+  }
+  // Die SQL liest den Token, mehr nicht von Geheimem (keine Passwort-Spalten).
+  const sqls = pool.calls.map((c) => c.sql).join(" ");
+  assert.match(sqls, /d\.scan_token/);
+  assert.match(sqls, /gd\.scan_token/);
+});
+
+test("buildDevices: fehlt der Token (älterer Stand) oder ist er ungültig, bleibt scanUrl leer und labels nimmt die lange Adresse", async () => {
+  const pool = fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM devices d/, [{ id: 1, name: "SRV-01", kind: "Rack-Gerät", location: "Serverraum" }]],
+    [/FROM general_devices/, [{ id: 2, name: "PC-Buero1", kind: "Client", location: "Büro", scan_token: "kurz" }]],
+  ]);
+  const { devices } = await buildDevices(pool, "central-x", { domain: "example.test" });
+  assert.equal(devices[0].scanUrl, "");
+  assert.equal(devices[1].scanUrl, "");
+  assert.ok(devices[0].url && devices[1].url);
 });
 
 test("buildDevices: ohne domain fällt der Deep-Link auf localhost zurück statt zu crashen", async () => {

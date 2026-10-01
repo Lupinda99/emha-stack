@@ -39,15 +39,15 @@ beforeEach(() => {
 
 const customerId = db.prepare("INSERT INTO customers (name, central_id, active, created_at) VALUES ('Kunde T', 'cent-t', 1, 0)").run().lastInsertRowid;
 
-function insertMonitor(name, { createTicket = 1, dependsOnId = null, kind = "heartbeat" } = {}) {
+function insertMonitor(name, { ticketMode = "always", dependsOnId = null, kind = "heartbeat" } = {}) {
   const now = Date.now();
   const config = kind === "heartbeat" ? JSON.stringify({ heartbeatIntervalSec: 3600, heartbeatGraceSec: 60 }) : "{}";
   const id = db
     .prepare(
-      `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, create_ticket, created_at, updated_at)
+      `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, ticket_mode, created_at, updated_at)
        VALUES (?, ?, ?, NULL, ?, 300, 1, 1, 0, 0, ?, ?, ?, ?)`
     )
-    .run(kind, name, customerId, config, dependsOnId, createTicket, now, now).lastInsertRowid;
+    .run(kind, name, customerId, config, dependsOnId, ticketMode, now, now).lastInsertRowid;
   db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(id);
   return id;
 }
@@ -88,8 +88,8 @@ test("Störung meldet firing, Erholung resolved; Ticketnummer und Link stehen da
   reply = { status: 200, body: { ok: true, action: "created", ticket: { id: 7, number: 1007, label: "T-1007", url: "https://tickets.example.test/#/tickets/7" } } };
 });
 
-test("Schalter aus (Vorgabe): keine Meldung", async () => {
-  const id = insertMonitor("Ohne Ticket", { createTicket: 0 });
+test("Stufe „nie“: keine Meldung", async () => {
+  const id = insertMonitor("Ohne Ticket", { ticketMode: "never" });
   await evaluateMonitor(db, { id }, Date.now(), []);
   assert.equal(db.prepare("SELECT state FROM monitor_state WHERE monitor_id = ?").get(id).state, "down");
   assert.equal(calls.length, 0);
@@ -104,7 +104,7 @@ test("Wartungsfenster: kein Wechsel, keine Meldung", async () => {
 });
 
 test("Folgestörung (Eltern-Monitor gestört): keine Meldung, auch nicht bei der Erholung", async () => {
-  const parent = insertMonitor("Firewall", { createTicket: 0, kind: "internal" });
+  const parent = insertMonitor("Firewall", { ticketMode: "never", kind: "internal" });
   db.prepare("UPDATE monitor_state SET state = 'down' WHERE monitor_id = ?").run(parent);
   const child = insertMonitor("Server hinter Firewall", { dependsOnId: parent });
   await evaluateMonitor(db, { id: child }, Date.now(), []);
@@ -176,7 +176,7 @@ test("ohne TICKETS_ALERTS_SECRET ist die Meldung aus", async () => {
   }
 });
 
-test("Routen: createTicket anlegen, beim Pausieren erhalten, ungültig → 400; Link-Ticket von Hand löscht den Link", async () => {
+test("Routen: alter Schalter createTicket (an → immer, aus → Kundenvorgabe), beim Pausieren erhalten, ungültig → 400; Link-Ticket von Hand löscht den Link", async () => {
   const app = createApp();
   const server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
@@ -188,14 +188,14 @@ test("Routen: createTicket anlegen, beim Pausieren erhalten, ungültig → 400; 
     assert.equal((await call("POST", "/api/monitors", { ...body, createTicket: "ja" })).status, 400);
     const created = await (await call("POST", "/api/monitors", { ...body, createTicket: true })).json();
     let m = await (await call("GET", `/api/monitors/${created.id}`)).json();
-    assert.equal(m.createTicket, true);
-    // Pausieren schickt createTicket nicht mit — der Schalter bleibt.
+    assert.equal(m.ticketMode, "always");
+    // Pausieren schickt die Stufe nicht mit — sie bleibt.
     assert.equal((await call("PUT", `/api/monitors/${created.id}`, { name: m.name, customerId: null, config: m.config, intervalSeconds: 300, retriesBeforeDown: 2, active: false })).status, 200);
     m = await (await call("GET", `/api/monitors/${created.id}`)).json();
-    assert.equal(m.createTicket, true);
+    assert.equal(m.ticketMode, "always");
     assert.equal((await call("PUT", `/api/monitors/${created.id}`, { name: m.name, customerId: null, config: m.config, intervalSeconds: 300, retriesBeforeDown: 2, createTicket: false })).status, 200);
     m = await (await call("GET", `/api/monitors/${created.id}`)).json();
-    assert.equal(m.createTicket, false);
+    assert.equal(m.ticketMode, "inherit");
     db.prepare("UPDATE monitors SET ticket_ref = 'T-1', ticket_url = 'https://tickets.example.test/#/tickets/1' WHERE id = ?").run(created.id);
     assert.equal((await call("POST", `/api/monitors/${created.id}/link-ticket`, { ticketRef: "T-2" })).status, 200);
     const row = db.prepare("SELECT ticket_ref, ticket_url FROM monitors WHERE id = ?").get(created.id);
@@ -209,7 +209,7 @@ test("Routen: createTicket anlegen, beim Pausieren erhalten, ungültig → 400; 
 // --- Re-Audit R3 S-R1: Abhängigkeiten, Wartung, Einschalten bei offener Störung -------------------
 
 test("S-R1: Kind bleibt gestört, Eltern-Monitor erholt sich → Folge-Markierung gelöst, Alarm + Ticket nachgeholt", async () => {
-  const parent = insertMonitor("Firewall S-R1", { createTicket: 0, kind: "internal" });
+  const parent = insertMonitor("Firewall S-R1", { ticketMode: "never", kind: "internal" });
   db.prepare("UPDATE monitor_state SET state = 'down', last_change_at = ? WHERE monitor_id = ?").run(Date.now() - 600000, parent);
   const child = insertMonitor("Server S-R1", { dependsOnId: parent });
   const t0 = Date.now() - 300000;
@@ -243,7 +243,7 @@ test("S-R1: Kind bleibt gestört, Eltern-Monitor erholt sich → Folge-Markierun
 });
 
 test("S-R1: Wartung am Eltern-Monitor gilt für abhängige — kein Wechsel, kein Ticket", async () => {
-  const parent = insertMonitor("Firewall Patchday", { createTicket: 0, kind: "internal" });
+  const parent = insertMonitor("Firewall Patchday", { ticketMode: "never", kind: "internal" });
   const child = insertMonitor("Server Patchday", { dependsOnId: parent });
   const grandchild = insertMonitor("Dienst Patchday", { dependsOnId: child });
   const now = Date.now();
@@ -260,7 +260,7 @@ test("S-R1: Wartung am Eltern-Monitor gilt für abhängige — kein Wechsel, kei
 });
 
 test("S-R1: „Ticket anlegen“ auf einem gestörten Monitor einschalten meldet sofort", async () => {
-  const id = insertMonitor("Später eingeschaltet", { createTicket: 0 });
+  const id = insertMonitor("Später eingeschaltet", { ticketMode: "never" });
   await evaluateMonitor(db, { id }, Date.now(), []);
   assert.equal(db.prepare("SELECT state FROM monitor_state WHERE monitor_id = ?").get(id).state, "down");
   assert.equal(calls.length, 0);
@@ -306,7 +306,7 @@ test("S-R1: Migration 13 zieht wartende Outbox-Zeilen in die Warteschlange um", 
 // Tiefe-Audit S3 (Paket lookup-go-tiefe): Fehlprüfungen des Kinds IM Wartungsfenster des Eltern-
 // Monitors zählen nicht für das Lösen der Folge-Markierung — sonst fiel sie direkt nach Fensterende.
 test("S3: Folge-Markierung löst erst nach Fehlprüfungen außerhalb der Wartung", async () => {
-  const parent = insertMonitor("Router S3", { createTicket: 0, kind: "internal" });
+  const parent = insertMonitor("Router S3", { ticketMode: "never", kind: "internal" });
   const now = Date.now();
   db.prepare("UPDATE monitor_state SET state = 'down', last_change_at = ? WHERE monitor_id = ?").run(now - 900000, parent);
   const child = insertMonitor("Server S3", { dependsOnId: parent });
