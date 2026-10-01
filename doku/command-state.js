@@ -383,6 +383,7 @@ const FEATURES = [
   { key: "fallback",   label: "Rückfall auf vorheriges Credential", minAgent: "2.7.0" },
   { key: "serverTime", label: "Ablaufzeiten nach Serverzeit",    minAgent: "2.7.0" },
   { key: "reenroll",   label: "Registrierung nachholen",         minAgent: "2.7.0" },
+  { key: "remoteReset", label: "Offene Fernsteuerung trennen",    minAgent: "2.7.4" },
 ];
 function agentFeatures(version) {
   const v = String(version || "");

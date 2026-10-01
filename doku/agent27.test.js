@@ -43,7 +43,8 @@ test("Zustände: 'cancelled' aus zugestellt/laufend nur vom Agenten, abgeschloss
 });
 
 test("Notaus-Ausnahme: nur die Gegenmittel, dieselbe Liste wie lib/command-guard.js", () => {
-  assert.deepEqual([...commandState.KILL_SWITCH_EXEMPT].sort(), ["CANCEL_COMMAND", "PROCESS_KILL", "PROCESS_LIST"]);
+  // Seit 2.7.4 dazu REMOTE_RESET: offene Fernsteuerung trennen nimmt nur Zugriff weg.
+  assert.deepEqual([...commandState.KILL_SWITCH_EXEMPT].sort(), ["CANCEL_COMMAND", "PROCESS_KILL", "PROCESS_LIST", "REMOTE_RESET"]);
   assert.deepEqual([...require("./lib/command-guard").ALWAYS_DELIVER].sort(), [...commandState.KILL_SWITCH_EXEMPT].sort());
 });
 
@@ -56,8 +57,12 @@ test("Fähigkeiten je Version: 2.6 kann weder abbrechen noch sich deinstallieren
   const neu = commandState.agentFeatures("2.7.0");
   assert.equal(neu.cancel, true);
   assert.equal(neu.uninstall, true);
-  assert.equal(neu.knownTypes, neu.totalTypes);
+  assert.equal(neu.remoteReset, false, "Trennen der Fernsteuerung erst ab 2.7.4");
+  assert.equal(neu.knownTypes, neu.totalTypes - 1);
   assert.ok(neu.list.includes("Laufende Befehle abbrechen"));
+  const aktuell = commandState.agentFeatures("2.7.4");
+  assert.equal(aktuell.remoteReset, true);
+  assert.equal(aktuell.knownTypes, aktuell.totalTypes);
   assert.equal(commandState.agentFeatures(null).version, null);
   // publicCatalog nennt die Mindestversion, damit die Oberfläche nichts Unmögliches anbietet.
   assert.equal(commandState.publicCatalog().CANCEL_COMMAND.minAgent, "2.7.0");
