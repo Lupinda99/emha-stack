@@ -18,6 +18,7 @@ const assets = require("./assets");
 const docs = require("./documents");
 const { attachmentHeader } = require("./lib/content-disposition");
 const deadlineReminder = require("./lib/deadline-reminder");
+const warranty = require("./lib/warranty");
 
 // Muss WÖRTLICH dem Indexausdruck aus 015_assets_relations.sql entsprechen, sonst liest Postgres
 // die Tabelle vollständig statt den GIN-Index zu benutzen (dieselbe Falle wie DOC_TSVECTOR).
@@ -38,6 +39,8 @@ const OWNER_SQL = {
   it_user: `SELECT customer_id FROM it_users WHERE id = $1`,
   // Fristen-Überschreibung für die Verlängerung eines M365-Abonnements (Migration 037).
   m365: `SELECT customer_id FROM m365_subscriptions WHERE id = $1`,
+  // Fristen-Überschreibung für ein Garantieende (Migration 064, Paket P17 fristen): das Gerät.
+  warranty: `SELECT customer_id FROM general_devices WHERE id = $1`,
 };
 
 // Namen für die Anzeige. rack_id kommt nur bei Rack-Geräten mit: die Schrank-Ansicht adressiert den
@@ -189,13 +192,17 @@ async function collectAblaufItems(pool, { days, customerId, kind, expiringLicens
   // Verlängerung der Microsoft-365-Abonnements (M365-Import, Migration 037) — kommt direkt aus
   // lib/m365-sync.js, dort liegt die einzige Abfrage dafür.
   const wantM365 = !kind || kind === "m365";
+  // Garantieende der Geräte (Paket P17 fristen, lib/warranty.js): eigene Fristart 'warranty'.
+  const wantWarranty = !kind || kind === "warranty";
 
-  const [assetItems, licenseRows, credentialRows, m365Rows] = await Promise.all([
+  const [assetItems, licenseRows, credentialRows, m365Rows, warrantyRows] = await Promise.all([
     wantAssets ? expiringAssets(pool, { days, customerId, activeOnly }) : [],
     wantLicenses && typeof expiringLicenses === "function" ? expiringLicenses(days, customerId, activeOnly) : [],
     wantCredentials && typeof expiringCredentials === "function" ? expiringCredentials(days, customerId, activeOnly) : [],
     wantM365 ? require("./lib/m365-sync").expiringSubscriptions(pool, { days, customerId, activeOnly }) : [],
+    wantWarranty ? warranty.expiringWarranties(pool, { days, customerId, activeOnly }) : [],
   ]);
+  const warrantyItems = (warrantyRows || []).map((w) => warranty.toAblaufItem(w));
 
   const m365Items = (m365Rows || []).map((s) => {
     const daysLeft = assets.daysUntil(s.date);
@@ -260,7 +267,7 @@ async function collectAblaufItems(pool, { days, customerId, kind, expiringLicens
     };
   });
 
-  return [...assetItems, ...licenseItems, ...credentialItems, ...m365Items].sort(
+  return [...assetItems, ...licenseItems, ...credentialItems, ...m365Items, ...warrantyItems].sort(
     (a, b) => String(a.date).localeCompare(String(b.date)) || a.customer.localeCompare(b.customer, "de")
   );
 }
@@ -781,7 +788,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
   app.get("/api/ablauf", async (req, res) => {
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 90, 1), 365);
     const customerId = /^\d+$/.test(String(req.query.customerId || "")) ? Number(req.query.customerId) : null;
-    const kind = ["asset", "license", "credential", "m365"].includes(String(req.query.art || "")) ? String(req.query.art) : "";
+    const kind = ["asset", "license", "credential", "m365", "warranty"].includes(String(req.query.art || "")) ? String(req.query.art) : "";
 
     const [items, reminderConfig] = await Promise.all([
       collectAblaufItems(pool, { days, customerId, kind, expiringLicenses, expiringCredentials }),

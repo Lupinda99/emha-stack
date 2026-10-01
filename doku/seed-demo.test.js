@@ -233,3 +233,13 @@ test("Demo-Geräte tragen feste, eindeutige Scan-Tokens im Muster der Spalte", (
 test("--dry-run nennt die Scan-Tokens", () => {
   assert.match(runSeed(["--dry-run"]), /Scan-Tokens \(Geräte-Etiketten\)\s+\d+/);
 });
+
+test("Musterbau: ein Notebook mit Garantieende in 15 Tagen (Fristart Garantie), sonst keine Garantie im Seed", () => {
+  const musterbau = seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH");
+  const mitGarantie = musterbau.devices.filter((d) => d.garantie);
+  assert.equal(mitGarantie.length, 1);
+  assert.equal(mitGarantie[0].name, "NB-HOFFMANN");
+  assert.match(mitGarantie[0].garantie, /^\d{4}-\d{2}-\d{2}$/);
+  const tage = Math.round((Date.parse(`${mitGarantie[0].garantie}T00:00:00Z`) - Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z")) / 86400000);
+  assert.ok(tage >= 14 && tage <= 16, `Garantie in etwa 15 Tagen, ist ${tage}`);
+});

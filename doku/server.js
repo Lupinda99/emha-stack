@@ -202,6 +202,17 @@ app.use(
     expiringAssets: assetsRoutes.expiringAssets,
     expiringLicenses: expiringLicenseRows,
     expiringCredentials: expiringCredentialRows,
+    // Garantieende der Geräte (Paket P17 fristen): Attention ab 30 Tagen vor Ablauf. Erst beim Request
+    // ausgewertet (pool, TDZ).
+    expiringWarranties: (days, customerId) => require("./lib/warranty").expiringWarranties(pool, { days, customerId }),
+    // GET /api/internal/deadlines (Paket P17 fristen): dieselbe Zusammenstellung wie GET /api/ablauf,
+    // nur aktive Kunden (Papierkorb und inaktive fallen weg, wie im Erinnerungstakt).
+    collectAblauf: (opts) => assetsRoutes.collectAblaufItems(pool, {
+      ...opts,
+      expiringLicenses: expiringLicenseRows,
+      expiringCredentials: expiringCredentialRows,
+      activeOnly: true,
+    }),
     // „n Geräte ohne Agent" je Kunde (Inventar-Abgleich, Paket P6).
     rmmOrphanCounts: () => rmmReconcile.orphanCountsByCustomer(pool),
   })
@@ -4737,6 +4748,8 @@ const deadlineDigest = require("./lib/deadline-digest").createDigestJob({
     expiringAssets: (opts) => assetsRoutes.expiringAssets(pool, opts),
     expiringLicenses: (days) => expiringLicenseRows(days, null),
     expiringCredentials: (days) => expiringCredentialRows(days, null),
+    // Garantieende der Geräte (Paket P17 fristen).
+    expiringWarranties: (days) => require("./lib/warranty").expiringWarranties(pool, { days }),
   },
   notify: require("./lib/stack-mail").notify,
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),

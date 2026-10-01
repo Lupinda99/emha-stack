@@ -177,7 +177,7 @@ const MUSTERBAU = {
     { name: "PC-VOGEL", ip: "10.10.0.102", typ: "PC", os: "Windows 11 Pro", mac: "8C:16:45:0A:00:66", ort: "Zentrale Ulm", hersteller: "Lenovo ThinkCentre M70q", note: "Kalkulation, zwei Bildschirme", user: "", pw: "" },
     { name: "PC-KRUEGER", ip: "10.10.0.103", typ: "PC", os: "Windows 11 Pro", mac: "8C:16:45:0A:00:67", ort: "Zentrale Ulm", hersteller: "Lenovo ThinkCentre M70q", note: "Buchhaltung, DATEV-Arbeitsplatz", user: "", pw: "" },
     { name: "PC-BAUER", ip: "10.10.0.104", typ: "PC", os: "Windows 11 Pro", mac: "F8:BC:12:0A:00:68", ort: "Zentrale Ulm", hersteller: "Dell OptiPlex 7010", note: "Bauleitung", user: "", pw: "" },
-    { name: "NB-HOFFMANN", ip: "10.10.0.105", typ: "Notebook", os: "Windows 11 Pro", mac: "F8:BC:12:0A:00:69", ort: "Zentrale Ulm", hersteller: "Dell Latitude 5440", note: "Bauleitung, VPN-Zugang", user: "", pw: "" },
+    { name: "NB-HOFFMANN", ip: "10.10.0.105", typ: "Notebook", os: "Windows 11 Pro", mac: "F8:BC:12:0A:00:69", ort: "Zentrale Ulm", hersteller: "Dell Latitude 5440", note: "Bauleitung, VPN-Zugang", user: "", pw: "", garantie: datumInTagen(15) },
     { name: "NB-SCHMITT", ip: "10.10.0.106", typ: "Notebook", os: "Windows 11 Pro", mac: "F8:BC:12:0A:00:6A", ort: "Zentrale Ulm", hersteller: "Dell Latitude 5440", note: "Bauleitung Außendienst, VPN-Zugang", user: "", pw: "" },
     { name: "PC-EMPFANG", ip: "10.10.0.107", typ: "PC", os: "Windows 11 Pro", mac: "8C:16:45:0A:00:6B", ort: "Zentrale Ulm", hersteller: "Lenovo ThinkCentre M70q", note: "Empfang, Telefonzentrale", user: "", pw: "" },
     { name: "ROUTER-BAUHOF", ip: "10.11.0.1", typ: "Router", os: "FRITZ!OS 7.57", mac: "34:31:C4:0B:00:01", ort: "Bauhof Neu-Ulm", hersteller: "AVM FRITZ!Box 7590", note: "VDSL 100/40, IPsec-Tunnel zur Zentrale", user: "fritzadmin", pw: "Demo-2026!Bauhof-Router" },
@@ -1158,7 +1158,8 @@ Verhalten:
   * Passwortfelder werden wie in der App über crypto-fields.js verschlüsselt (AES-256-GCM
     mit AAD-Bindung an Tabelle, Spalte und Kunde). Dafür muss DOKU_ENCRYPTION_KEY gesetzt sein.
   * Die Ablaufdaten der Assets liegen relativ zum Lauf (z. B. Domain in 40 Tagen), damit die
-    Ablauf-Ansicht in einer Vorführung immer etwas zu zeigen hat.
+    Ablauf-Ansicht in einer Vorführung immer etwas zu zeigen hat. Dasselbe gilt für die Garantie
+    eines Musterbau-Notebooks (in 15 Tagen, Fristart „Garantie“, Paket P17 fristen).
 
 Umgebung (wie bei server.js): PGHOST, PGUSER, PGPASSWORD, PGDATABASE, DOKU_ENCRYPTION_KEY.
 `;
@@ -1236,8 +1237,8 @@ async function insertCustomer(client, c) {
     const res = await client.query(
       `INSERT INTO general_devices
          (customer_id, ip_adresse, name, geraetetyp, standort, username, passwort, os, mac_adresse,
-          bemerkungen, location_id, created_by, scan_token)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+          bemerkungen, location_id, created_by, scan_token, warranty_until)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
       [
         customerId,
         d.ip,
@@ -1252,6 +1253,8 @@ async function insertCustomer(client, c) {
         locationIds.get(d.ort) || null,
         ACTOR,
         demoScanToken(c.name, d.name, "general"),
+        // Garantieende (P17 fristen): relativ zum Lauf, damit die Fristen-Zentrale etwas zeigt.
+        d.garantie || "",
       ]
     );
     generalDeviceIds.set(d.name, res.rows[0].id);
