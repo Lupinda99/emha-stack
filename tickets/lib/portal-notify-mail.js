@@ -58,9 +58,10 @@ async function sendCsatRequest({ to, link, number, subject }, { timeoutMs = 8000
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await fetch(`${baseUrl}/api/internal/portal/csat-request`, {
+    const res = await serviceFetch("settings", `${baseUrl}/api/internal/portal/csat-request`, {
+      legacySecret: secret,
       method: "POST",
-      headers: { "X-Internal-Auth": secret, "Content-Type": "application/json", Accept: "application/json" },
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ to, link, number, subject }),
       signal: AbortSignal.timeout(timeoutMs),
     });

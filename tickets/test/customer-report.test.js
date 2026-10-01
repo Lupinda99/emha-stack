@@ -216,6 +216,25 @@ test("fetchCsat: 404 = Abschnitt weglassen (null), anderer Fehler = keine Daten,
   assert.equal(seen, "/api/csat/summary?customer=10&customerId=10&from=2026-09-01&to=2026-09-30");
 });
 
+test("csatFromSummary: liest lib/csat.js summary() (Welle C) — Bewertungen aus ratings, Quote in Prozent, keine Techniker", () => {
+  const CSAT = require("../lib/csat");
+  const s = { ratings: 4, average: 4.25, distribution: { 1: 0, 2: 1, 3: 0, 4: 0, 5: 3 }, bad: 1, requests: 8, answered: 3, responseRate: 0.375, technicians: [{ name: "Anna", count: 4, average: 4.25 }] };
+  const r = RS.csatFromSummary(s);
+  assert.deepEqual(r, { available: true, average: 4.25, answered: 4, requested: 8, responseRate: 37.5, distribution: { 1: 0, 2: 1, 3: 0, 4: 0, 5: 3 } });
+  assert.equal(r.technicians, undefined, "keine Technikernamen im Kundenbericht");
+  const empty = RS.csatFromSummary({ ratings: 0, average: null, distribution: {}, requests: 2, answered: 0, responseRate: 0 });
+  assert.equal(empty.available, true);
+  assert.equal(empty.average, null);
+  assert.equal(empty.requested, 2);
+  assert.deepEqual(RS.csatFromSummary(null), { available: false, reason: "antwort-ungueltig" });
+  // Gegen die echte Auswertung: die Schlüssel von summary() passen zur Abbildung.
+  const db = new (require("better-sqlite3"))(":memory:");
+  migrate(db);
+  const live = RS.csatFromSummary(CSAT.summary(db, { customerId: null, startMs: 0, endMs: Date.now() }));
+  assert.deepEqual(live, { available: true, average: null, answered: 0, requested: 0, responseRate: null, distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } });
+  db.close();
+});
+
 test("mapLimit: Reihenfolge bleibt, es laufen nie mehr als limit Aufgaben gleichzeitig", async () => {
   let running = 0;
   let peak = 0;

@@ -41,11 +41,16 @@ test("Migration 50: Tabelle report_runs, eindeutig je Monat und Art, idempotent"
   assert.deepEqual(JSON.parse(row.detail), { customers: 3 });
 });
 
-test("Migration 50 liegt hinter allen anderen und ändert keine bestehende Tabelle", () => {
+test("Migration 50 ist angewendet, die Liste bleibt aufsteigend und ohne Doppel", () => {
+  // Welle C: hinter 50 folgen 51 (csat) und 52 (fristen) — „die letzte" ist 50 nicht mehr.
   const db = openDb(":memory:");
   migrate(db);
   const versions = db.prepare("SELECT version FROM schema_version ORDER BY version").all().map((r) => r.version);
-  assert.equal(versions[versions.length - 1], 50);
+  assert.ok(versions.includes(50));
+  const list = require("../lib/db").MIGRATIONS.map((m) => m.version);
+  assert.deepEqual(list, [...list].sort((a, b) => a - b), "MIGRATIONS aufsteigend");
+  assert.equal(new Set(list).size, list.length, "keine Nummer doppelt");
+  assert.deepEqual(versions, list);
 });
 
 // --- Attrappe settings ---------------------------------------------------------------------------------

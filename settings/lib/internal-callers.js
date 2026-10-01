@@ -20,6 +20,8 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/company\/privacy-url\/?$/, apps: ["portal"] },
   { methods: ["POST"], re: /^\/portal\/login-mail\/?$/, apps: ["portal"] },
   { methods: ["POST"], re: /^\/portal\/reply-notify\/?$/, apps: ["tickets"] },
+  // P16 csat: Zufriedenheitsabfrage nach dem Schließen (gleiche Seite wie reply-notify).
+  { methods: ["POST"], re: /^\/portal\/csat-request\/?$/, apps: ["tickets"] },
   { methods: ["POST"], re: /^\/portal\/(invite-mail|address-changed-mail)\/?$/, apps: ["customers"] },
   { methods: ["GET"], re: /^\/users\/?$/, apps: ["doku", "profile", "customers"], staffOnly: ["customers"] },
   { methods: ["GET"], re: /^\/user-security\/?$/, apps: ["tickets", "profile"] },

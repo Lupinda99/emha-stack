@@ -57,8 +57,8 @@ Das Kundenportal konnte Tickets schon bewerten (1–5 mit Wort, Kommentar, einma
   Techniker. **Kachel „Zufriedenheit (90 Tage)“** in der Kundenakte (Summary-Fan-out, `meta.csat`, Warnung bei
   niedrigem Schnitt, Wert mit Zahl und Wort). Die Funktion (`lib/csat.js summary`) ist für den Monatsbericht
   (P10) gedacht.
-- **Ereignis `ticket.csat_answered`** (Score und Kennzeichen schlecht, nie der Kommentar) über stack-events; der
-  Katalog der Bibliothek kommt mit P2, bis dahin verwirft `emit()` es mit Warnung. Bei **1 oder 2 von 5**
+- **Ereignis `ticket.csat_answered`** (Score und Kennzeichen schlecht, nie der Kommentar) über stack-events (im
+  Ereigniskatalog aus P2 mit Pflichtfeldern `number`, `score`). Bei **1 oder 2 von 5**
   Attention-Eintrag (Warnung, 14 Tage, Eigentümer = Zuständiger, ohne Kommentar).
 - **Portal-Formular**: Kommentar höchstens **500** Zeichen (vorher 1000) mit Zähler und Prüfung vor dem Senden,
   Dankeseite „Vielen Dank für Ihre Rückmeldung“ mit Note und Wort, neue `rating.js` mit den reinen Hilfen.

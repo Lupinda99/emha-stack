@@ -2788,7 +2788,7 @@ function createApp(options = {}) {
       let sentCustomers = 0;
       let allOk = true;
       for (const c of customers) {
-        const report = await activeCustomerReport(c.id, month, { now, actor: "tageslauf" });
+        const report = await activeCustomerReport(c.id, month, { now });
         if (!report) continue;
         const buffer = await monthlyReportPdfBuffer(report);
         const reportRecipients = await staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked });
@@ -5962,36 +5962,37 @@ function createApp(options = {}) {
   }
 
   // Datenquellen des Kundenberichts (P10 monatsbericht): Verfügbarkeit aus status, RMM-Kennzahlen und
-  // Fristen aus doku (Geheimnis wie die übrigen Fan-out-Aufrufe), Zufriedenheit über die eigene Route
-  // /api/csat/summary (P16). Im Test durch options.reportSources ersetzt. `actor` ist der Nutzer, der
-  // den Bericht abruft (oder "tageslauf"): die Zufriedenheit wird in seinem Namen gelesen — ohne Recht
-  // oder ohne Route entfällt der Abschnitt, der Bericht entsteht trotzdem.
-  function reportSourcesFor(actor) {
+  // Fristen aus doku (Dienst-Token, im Übergang mit dem Geheimnis der Fan-out-Aufrufe), Zufriedenheit
+  // direkt aus lib/csat.js (P16) für den Berliner Kalendermonat des Berichts — ohne Umweg über die
+  // Route im Namen eines Nutzers, damit auch der automatische Versand sie enthält. Im Test durch
+  // options.reportSources ersetzt.
+  function reportSourcesFor() {
     if (options.reportSources) return options.reportSources;
     const dokuUrl = process.env.DOKU_URL || "http://doku:3000";
     return {
       availability: (central, month) => REPORT_SOURCES.fetchAvailability(central, month, { baseUrl: process.env.STATUS_URL || "http://status:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
       security: (central, month) => REPORT_SOURCES.fetchSecurity(central, month, { baseUrl: dokuUrl, secret: CUSTOMERS_INTERNAL_SECRET }),
       deadlines: (central, days) => REPORT_SOURCES.fetchDeadlines(central, days, { baseUrl: dokuUrl, secret: CUSTOMERS_INTERNAL_SECRET, today: CUSTOMER_REPORT.berlinToday(Date.now()) }),
-      csat: (args) => REPORT_SOURCES.fetchCsat(
-        (p) => (app.publicApi && app.publicApi.dispatcher ? app.publicApi.dispatcher.call({ method: "GET", path: p, user: { username: actor || "tageslauf" } }) : { status: 404, data: null }),
-        args
-      ),
+      csat: ({ customerId, from }) => {
+        const bounds = MR.monthBounds(String(from || "").slice(0, 7));
+        if (!bounds) return { available: false, reason: "antwort-ungueltig" };
+        return REPORT_SOURCES.csatFromSummary(CSAT.summary(db, { customerId, startMs: bounds.start, endMs: bounds.end }));
+      },
     };
   }
   // Der eine Kundenbericht: Ticket-/SLA-/Zeitenteil plus die Fan-out-Abschnitte. null = Kunde unbekannt.
-  async function fullMonthlyReport(customerId, month, { now = Date.now(), actor = "tageslauf" } = {}) {
+  async function fullMonthlyReport(customerId, month, { now = Date.now() } = {}) {
     const report = MR.buildMonthlyReport(db, customerId, month, { now });
     if (!report) return null;
-    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(actor), { now });
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(), { now });
     return report;
   }
   // Wie fullMonthlyReport, aber nur für Kunden mit Aktivität im Monat (ZIP, Versand) — für die anderen
   // wird nicht einmal im Fan-out nachgefragt.
-  async function activeCustomerReport(customerId, month, { now = Date.now(), actor = "tageslauf" } = {}) {
+  async function activeCustomerReport(customerId, month, { now = Date.now() } = {}) {
     const report = MR.buildMonthlyReport(db, customerId, month, { now });
     if (!report || !CUSTOMER_REPORT.hasActivity(report)) return null;
-    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(actor), { now });
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(), { now });
     return report;
   }
 
@@ -6014,7 +6015,7 @@ function createApp(options = {}) {
     if (!VIS.guardCustomer(db, customerId, res)) return undefined;
     const month = resolveMonth(req, res);
     if (!month) return undefined;
-    const report = await fullMonthlyReport(customerId, month, { actor: authUser(req).username });
+    const report = await fullMonthlyReport(customerId, month);
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (req.query.format === "pdf") {
       const buffer = await monthlyReportPdfBuffer(report);
@@ -6078,7 +6079,7 @@ function createApp(options = {}) {
     // Portal-Fassung: nicht sichtbare Vorgänge nur als Sammelzeile, Technikernamen nur auf Wunsch
     // („Techniker anzeigen“, Vorgabe aus). Die interne Fassung (/api/reports/monatsbericht) bleibt vollständig.
     // Die Abschnitte aus status/doku/CSAT stehen auch in der Kundenfassung (der eine Kundenbericht).
-    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(authUser(req).username));
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor());
     const showTechnicians = (req.body || {}).showTechnicians === true;
     const portalReport = MR.portalVersion(report, { withheldIds: await withheldTicketIds(report), showTechnicians });
     const buffer = await monthlyReportPdfBuffer(portalReport);
@@ -6105,9 +6106,8 @@ function createApp(options = {}) {
     const month = resolveMonth(req, res);
     if (!month) return undefined;
     const customers = activeCustomerRows();
-    const actor = authUser(req).username;
     const built = await CUSTOMER_REPORT.mapLimit(customers, 4, async (c) => {
-      const report = await activeCustomerReport(c.id, month, { actor });
+      const report = await activeCustomerReport(c.id, month);
       return report ? { name: MR.reportFileName(report.customer.name, month), data: await monthlyReportPdfBuffer(report) } : null;
     });
     const files = built.filter(Boolean);
@@ -6127,9 +6127,8 @@ function createApp(options = {}) {
     const month = resolveMonth(req, res);
     if (!month) return undefined;
     const customers = activeCustomerRows();
-    const actor = authUser(req).username;
     const reports = (await CUSTOMER_REPORT.mapLimit(customers, 4, async (c) => {
-      const report = await fullMonthlyReport(c.id, month, { actor });
+      const report = await fullMonthlyReport(c.id, month);
       if (!report) return null;
       if (c.name === UNASSIGNED_CUSTOMER && !CUSTOMER_REPORT.hasActivity(report)) return null;
       return report;

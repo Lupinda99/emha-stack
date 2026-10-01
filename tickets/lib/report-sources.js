@@ -186,4 +186,25 @@ async function fetchCsat(call, { customerId, from, to }) {
   };
 }
 
-module.exports = { fetchAvailability, fetchSecurity, fetchDeadlines, fetchCsat, normalizeDeadlines, cleanAvailability, cleanSecurity, isoDay, dayDiff, DEFAULT_TIMEOUT_MS };
+// Welle C: der Bericht liest die Zufriedenheit direkt aus lib/csat.js summary() (P16) statt über die
+// Route im Namen eines Nutzers — der automatische Versand („tageslauf“) hat keine Nutzerrechte. Dort
+// heißt die Zahl der Bewertungen `ratings`, die der verschickten Abfragen `requests` (`answered` sind
+// beantwortete Abfragen), die Antwortquote ist ein Anteil 0..1; hier in die Form von fetchCsat
+// (Quote in Prozent). Nur Summen, nie die Zeilen je Techniker.
+function csatFromSummary(s) {
+  if (!isObj(s)) return { available: false, reason: "antwort-ungueltig" };
+  const distribution = {};
+  if (isObj(s.distribution)) for (const [k, v] of Object.entries(s.distribution)) if (nat(v) != null && /^\d{1,2}$/.test(k)) distribution[k] = v;
+  const answered = nat(s.ratings) ?? 0;
+  const rate = num(s.responseRate);
+  return {
+    available: true,
+    average: answered > 0 ? num(s.average) : null,
+    answered,
+    requested: nat(s.requests),
+    responseRate: rate == null ? null : Math.round(rate * 1000) / 10,
+    distribution,
+  };
+}
+
+module.exports = { fetchAvailability, fetchSecurity, fetchDeadlines, fetchCsat, csatFromSummary, normalizeDeadlines, cleanAvailability, cleanSecurity, isoDay, dayDiff, DEFAULT_TIMEOUT_MS };
