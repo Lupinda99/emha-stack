@@ -62,12 +62,16 @@
       </fieldset>
       <div class="field">
         <label for="rating-comment">Kommentar (optional)</label>
-        <textarea id="rating-comment" name="comment" rows="3" maxlength="1000" placeholder="Was war gut, was können wir besser machen?"></textarea>
+        <textarea id="rating-comment" name="comment" rows="3" maxlength="500" aria-describedby="rating-count" placeholder="Was war gut, was können wir besser machen?"></textarea>
+        <p class="muted text-xs" id="rating-count" aria-live="polite">0 von 500 Zeichen</p>
       </div>
       <p class="field-error" id="rating-error" hidden></p>
       <div class="actions"><button type="submit" class="btn btn-primary" id="rating-submit">Bewertung senden</button></div>
     </form>
-    <p id="rating-done" class="callout callout-ok" role="status" hidden></p>
+    <div id="rating-done" class="callout callout-ok" role="status" tabindex="-1" hidden>
+      <p><strong id="rating-done-title">✓ Vielen Dank für Ihre Rückmeldung!</strong></p>
+      <p id="rating-done-text"></p>
+    </div>
 
     <h2>Verlauf</h2>
     <div id="messages" class="stack"></div>
@@ -101,6 +105,7 @@
   </footer>
 </main>
 <script src="/common.js"></script>
+<script src="/rating.js"></script>
 <script src="/ticket.js"></script>
 <script src="/footer.js"></script>
 </body>

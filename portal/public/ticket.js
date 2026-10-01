@@ -28,6 +28,10 @@
   const closeBtn = document.getElementById("close-btn");
   const ratingCard = document.getElementById("rating-card");
   const ratingDone = document.getElementById("rating-done");
+  const ratingDoneText = document.getElementById("rating-done-text");
+  const ratingComment = document.getElementById("rating-comment");
+  const ratingCount = document.getElementById("rating-count");
+  const RATING = window.portalRating;
 
   function formatDate(ms) {
     if (!ms) return "";
@@ -126,7 +130,7 @@
     resolutionCard.hidden = !(t.canConfirm || t.canClose);
     ratingCard.hidden = !t.canRate;
     if (t.rating) {
-      ratingDone.textContent = `✓ Ihre Bewertung: ${t.rating.score} von 5${t.rating.comment ? ` · „${t.rating.comment}“` : ""}. Vielen Dank!`;
+      ratingDoneText.textContent = RATING.doneText(t.rating);
       ratingDone.hidden = false;
     } else {
       ratingDone.hidden = true;
@@ -162,22 +166,32 @@
     ev.preventDefault();
     setError("rating-error", "");
     const picked = ratingCard.querySelector("input[name=score]:checked");
-    if (!picked) {
-      setError("rating-error", "Bitte wählen Sie eine Bewertung von 1 bis 5.");
-      ratingCard.querySelector("input[name=score]").focus();
+    const answer = { score: picked ? Number(picked.value) : null, comment: ratingComment.value.trim() };
+    const problem = RATING.check(answer);
+    if (problem) {
+      setError("rating-error", problem);
+      // Ohne Auswahl springt der Fokus auf die erste Stufe, bei zu langem Kommentar ins Feld.
+      if (!picked) ratingCard.querySelector("input[name=score]").focus();
+      else ratingComment.focus();
       return;
     }
     const submit = document.getElementById("rating-submit");
     submit.disabled = true;
     try {
-      const r = await C.api("POST", `/api/tickets/${encodeURIComponent(ref)}/rating`, { score: Number(picked.value), comment: document.getElementById("rating-comment").value.trim() });
+      const r = await C.api("POST", `/api/tickets/${encodeURIComponent(ref)}/rating`, answer);
       if (!r.ok) throw new Error(r.data.error || `Fehler (${r.status})`);
       await load();
+      // Dankeseite: Screenreader und Tastatur landen dort, nicht im verschwundenen Formular.
+      if (!ratingDone.hidden) ratingDone.focus();
     } catch (err) {
       setError("rating-error", err.message);
     } finally {
       submit.disabled = false;
     }
+  });
+
+  ratingComment.addEventListener("input", () => {
+    ratingCount.textContent = RATING.counterText(ratingComment.value.length);
   });
 
   function setError(id, message) {
