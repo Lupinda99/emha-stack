@@ -27,13 +27,13 @@ function register(app, { express, db, secret, internalAuthOk, getQ, createRun, r
   const json = express.json({ limit: "16kb" });
 
   app.get("/api/internal/exercise-templates", (req, res) => {
-    if (!internalAuthOk(req, secret)) return res.status(404).end();
+    if (!internalAuthOk(req, secret, ["emergency"])) return res.status(404).end();
     const templates = getQ().templates.all().filter(isExerciseTemplate).map((t) => ({ id: t.id, name: t.name }));
     res.json({ templates });
   });
 
   app.post("/api/internal/exercise-runs", json, (req, res) => {
-    if (!internalAuthOk(req, secret)) return res.status(404).end();
+    if (!internalAuthOk(req, secret, ["emergency"])) return res.status(404).end();
     const q = getQ();
     const body = req.body || {};
     const templateId = Number(body.templateId);
@@ -62,7 +62,7 @@ function register(app, { express, db, secret, internalAuthOk, getQ, createRun, r
   });
 
   app.get("/api/internal/runs/:id/summary", (req, res) => {
-    if (!internalAuthOk(req, secret)) return res.status(404).end();
+    if (!internalAuthOk(req, secret, ["emergency"])) return res.status(404).end();
     const id = Number(req.params.id);
     const row = Number.isInteger(id) && id > 0 ? getQ().runById.get(id) : null;
     // Review: nur mit passender Kundenkennung (?customer=) — emergency sieht so nie den Durchlauf

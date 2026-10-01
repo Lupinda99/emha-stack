@@ -1,4 +1,5 @@
 "use strict";
+const { serviceFetch } = require("./service-auth");
 // Geräte eines Kunden aus doku holen (Kopie der Leseseite von tickets/lib/doku-devices.js,
 // Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2). runbooks kennt selbst keine Geräte;
 // die Auswahlliste beim Anlegen eines Durchlaufs kommt bei Bedarf über doku's internen Endpunkt.
@@ -45,8 +46,11 @@ async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fet
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "runbooks", accept: "application/json" },
+    const res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
+      fetch: doFetch,
+      iss: "runbooks",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     // 404 heißt bei doku sowohl „Kunde dort unbekannt" als auch „Endpunkt gibt es noch nicht" —
