@@ -59,6 +59,9 @@ const EVENT_TYPES = [
   "customer.deleted",
   "customer.restored",
   "customer.purged",
+  // P13 on-offboarding: Einrichtung abgeschlossen (customers) / Abbau-Checkliste abgeschlossen (doku).
+  "customer.onboarded",
+  "customer.offboarded",
   "ticket.created",
   "ticket.closed",
   "ticket.sla_at_risk",

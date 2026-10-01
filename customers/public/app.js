@@ -1185,6 +1185,8 @@ const EVENT_LABELS = {
   "customer.deleted": "In den Papierkorb gelegt",
   "customer.restored": "Wiederhergestellt",
   "customer.purged": "Endgültig gelöscht",
+  "customer.onboarded": "Einrichtung abgeschlossen",
+  "customer.offboarded": "Abbau abgeschlossen",
   "ticket.created": "Ticket angelegt",
   "ticket.closed": "Ticket geschlossen",
   "ticket.sla_at_risk": "SLA in Gefahr",
