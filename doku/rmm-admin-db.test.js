@@ -44,6 +44,9 @@ if (!enabled) {
   after(async () => { if (db) await db.drop(); });
 
   test("Zähler global und je Kunde, Stufe aus Global + Kunde", async () => {
+    // Migration 011 legt fünf globale Standard-Checks an (Review Welle C: der Test erwartete 1 und
+    // war auf einer frischen Datenbank rot) — gezählt wird der Zuwachs gegenüber diesem Grundstand.
+    const seededGlobal = (await q(`SELECT count(*)::int AS n FROM rmm_checks WHERE customer_id IS NULL AND enabled`)).rows[0].n;
     const a = (await q(`INSERT INTO customers (name) VALUES ('Admin A') RETURNING id`)).rows[0].id;
     const b = (await q(`INSERT INTO customers (name) VALUES ('Admin B') RETURNING id`)).rows[0].id;
     await q(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"remoteLevel":"full"}')`, [a]);
@@ -61,7 +64,7 @@ if (!enabled) {
     const g = await admin.summary(db.pool, null);
     assert.equal(g.policy.level, "standard");
     assert.equal(g.policy.customers, 1);
-    assert.equal(g.checks.global, 1);
+    assert.equal(g.checks.global, seededGlobal + 1);
     assert.equal(g.checks.customers, 1);            // der deaktivierte zählt nicht
     assert.equal(g.stops.length, 2);
     assert.ok(g.stops.some((x) => x.flag === "patch_rollout" && x.customerName === "Admin B"));
