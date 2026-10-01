@@ -315,3 +315,47 @@ test("B6: Aktionsleiste auf dem Handy in einer Zeile — Kommentar und Statussch
   assert.ok(css.includes(".detail-bar .menu-item.is-phone { display: none; }"));
   assert.ok(css.includes(".detail-bar-label, .detail-bar .bar-desk { display: none; }"));
 });
+
+// --- Fixrunde 3 (Abnahme/Nachtest 2026-10-01) -------------------------------------------------------------
+test("F4: ohne Recht keine Mehrfachauswahl/Sammelleiste und kein Ziehen auf dem Board", () => {
+  const list = fn("renderTickets");
+  assert.ok(list.includes('const bulk = can("tickets.massenaktionen");'));
+  assert.ok(list.includes("(bulk ? bulkBarHtml() : \"\")"));
+  assert.ok(list.includes("selectable: bulk, showTime: true"));
+  assert.ok(list.includes("if (bulk) wireBulkBar(body);"));
+  assert.ok(fn("ticketTableHtml").includes("visibleColumns({ showCustomer, showTime })"), "Zeitspalte hängt nicht mehr an der Auswahl");
+  assert.ok(fn("boardCardHtml").includes('draggable="${can("tickets.bearbeiten")}"'));
+  const wire = fn("wireBoard");
+  assert.ok(wire.includes('const canMove = can("tickets.bearbeiten");'));
+  assert.ok(wire.indexOf("if (!canMove) return;") < wire.indexOf('col.addEventListener("drop"'), "keine Ablage ohne Recht");
+  assert.ok(fn("renderBoard").includes('can("tickets.bearbeiten") ? `<p class="hint board-help" id="board-help">'));
+});
+
+test("F5: Aktionen aus Liste/Board laden dieselbe Ansicht neu, statt die Adresse neu anzuwenden", () => {
+  const refresh = fn("refreshWorkView");
+  assert.ok(refresh.includes("renderTickets()") && refresh.includes("renderBoard()") && refresh.includes("return render();"));
+  assert.ok(refresh.includes("scrollTop") && refresh.includes("window.scrollTo(0, winY)"), "Scrollstand bleibt");
+  const move = fn("moveCard");
+  assert.equal((move.match(/refreshWorkView\(\);/g) || []).length, 2);
+  assert.ok(!/\brender\(\)/.test(move));
+  assert.ok(fn("wireBulkBar").includes("refreshWorkView();"));
+  assert.ok(fn("addActivityFromList").includes("refreshWorkView();"));
+});
+
+test("N2: Woche/Monat nennen abgesagte Termine, die Tafel die ausgelassenen", () => {
+  assert.ok(planningSrc.includes('const cancelledShown = shown.filter((a) => a.status === "abgesagt").length;'));
+  assert.ok(planningSrc.includes("davon ${cancelledShown} abgesagt"));
+  const disp = fs.readFileSync(path.join(__dirname, "..", "public", "dispatch.js"), "utf8");
+  assert.ok(disp.includes("(ohne ${cancelledCount} abgesagte)"));
+});
+
+test("F2/F3/B7: Stoppuhr-Leiste und Spalten weichen dem Assistenten aus, Handy gestapelt", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "public", "styles.css"), "utf8");
+  assert.ok(css.includes(".timer-bar { margin-right: 60px; }"));
+  assert.ok(/@media \(max-width: 640px\) \{\n  \/\*[\s\S]*?\*\/\n  \.timer-bar \{\n    position: fixed;/.test(css), "Handy: Stoppuhr fest unten");
+  assert.ok(css.includes("body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }"));
+  assert.ok(fn("paintTimerBar").includes('setProperty("--timer-bar-h", h)'));
+  // shared/ sieht die CI der App nicht immer (vgl. w4d-fixes) — dann nur die App-Regeln.
+  const tokensPath = path.join(__dirname, "..", "..", "shared", "tokens.css");
+  if (fs.existsSync(tokensPath)) assert.ok(fs.readFileSync(tokensPath, "utf8").includes(".work-body.is-fit .work-cols > .work-col.is-scroll:last-child { margin-bottom: 3.75rem; }"));
+});
