@@ -41,7 +41,8 @@ function formatDateTime(ms) {
 //   ticket: Zeile aus `tickets` (number, title, sla_resolve_due_at, due_at)
 //   contactName: Name des Ansprechpartners (Kontakt des Kunden), reporterName: Melder des Tickets
 //   actorName: wer den Baustein einfügt; companyName/brandName: eigene Firma
-function contextFrom({ ticket = null, customerName = "", contactName = "", reporterName = "", actorName = "", companyName = "", brandName = "", now = Date.now() } = {}) {
+//   ticketLabel: Nummer ohne Ticket (z. B. die Angebotsnummer, wenn der Baustein in einem Angebot eingefügt wird)
+function contextFrom({ ticket = null, customerName = "", contactName = "", reporterName = "", actorName = "", companyName = "", brandName = "", ticketLabel = "", now = Date.now() } = {}) {
   const person = clean(contactName) || clean(reporterName);
   const contact = CORE.splitName(person);
   const me = CORE.splitName(actorName);
@@ -52,7 +53,7 @@ function contextFrom({ ticket = null, customerName = "", contactName = "", repor
     "ansprechpartner.name": person,
     // Der Kundenstamm kennt keine Anrede (Herr/Frau): neutral „Guten Tag" + Name, nie geraten.
     "ansprechpartner.anrede": person ? clean(`Guten Tag ${person}`) : "Guten Tag",
-    "ticket.nummer": ticket && ticket.number != null ? `T-${ticket.number}` : "",
+    "ticket.nummer": ticket && ticket.number != null ? `T-${ticket.number}` : clean(ticketLabel),
     "ticket.betreff": clean(ticket && ticket.title),
     "techniker.name": clean(actorName),
     "techniker.vorname": clean(me.first),

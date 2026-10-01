@@ -2176,7 +2176,7 @@ function createApp(options = {}) {
   }
 
   // Werte für die Variablen eines Textbausteins (Vorschau): nur Tickets, die der Nutzer sehen darf.
-  async function replyTemplateContext(req, ticketId) {
+  async function replyTemplateContext(req, ticketId, fallback = null) {
     const u = authUser(req);
     let ticket = null;
     let customer = null;
@@ -2185,11 +2185,15 @@ function createApp(options = {}) {
       if (!ticket || !VIS.isActiveCustomerId(db, ticket.customer_id) || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return { status: 404, error: "Ticket nicht gefunden" };
       customer = q.customer.get(ticket.customer_id);
     }
+    // Kein Ticket (z. B. im Angebot): die Oberfläche nennt Kunde, Ansprechpartner und Nummer selbst.
+    const own = ticket ? null : fallback;
     let companyName = "";
     try { companyName = ((await stackMail.companyInfo()) || {}).name || ""; } catch { /* dann der Markenname */ }
     return {
       ctx: REPLY.contextFrom({
-        ticket, customerName: customer ? customer.name : "", contactName: contactNameOf(ticket, customer), reporterName: ticket ? ticket.reporter_name : "",
+        ticket, customerName: customer ? customer.name : own ? own.customerName : "",
+        contactName: ticket ? contactNameOf(ticket, customer) : own ? own.contactName : "", reporterName: ticket ? ticket.reporter_name : "",
+        ticketLabel: own ? own.ticketLabel : "",
         actorName: userDisplayNames().get(u.username) || u.name || u.username, companyName, brandName: BRAND_NAME,
       }),
     };
@@ -5498,7 +5502,7 @@ function createApp(options = {}) {
   VIEWS.registerSavedViewRoutes(app, { db, authUser });
   // --- Favoriten (Tickets mit Stern), „Zuletzt besucht“ und Einstellungen der Seitenleiste (je Benutzer) ---
   USER_NAV.register(app, { db, authUser, PERMISSIONS, VIS, ticketLabel });
-  TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames, renderContext: (req, ticketId) => replyTemplateContext(req, ticketId) });
+  TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames, renderContext: (req, ticketId, fallback) => replyTemplateContext(req, ticketId, fallback) });
   // --- Materialien -----------------------------------------------------------------------------
   // Vorschläge vor den ":id"-Routen registriert: bei gleichem Verb entschiede sonst die
   // Reihenfolge, ob "suggest" als Kennung gelesen wird (heute gibt es kein GET /api/materials/:id).

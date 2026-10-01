@@ -210,7 +210,15 @@ function registerTextTemplateRoutes(app, { db, authUser, userDisplayNames, rende
         ticketId = Number(b.ticketId);
         if (!Number.isInteger(ticketId) || ticketId < 1) return res.status(400).json({ error: "Ticket ungültig" });
       }
-      const c = await renderContext(req, ticketId);
+      // Ohne Ticket (z. B. im Angebot) darf die Oberfläche Kunde, Ansprechpartner und Nummer mitgeben —
+      // reine Texte, die contextFrom wie jeden Wert bereinigt. Mit Ticket zählt das Ticket.
+      let fallback = null;
+      if (b.fallback !== undefined && b.fallback !== null) {
+        if (typeof b.fallback !== "object" || Array.isArray(b.fallback)) return res.status(400).json({ error: "Rückfallwerte ungültig" });
+        const str = (v) => (typeof v === "string" ? v.slice(0, 300) : "");
+        fallback = { customerName: str(b.fallback.customerName), contactName: str(b.fallback.contactName), ticketLabel: str(b.fallback.ticketLabel) };
+      }
+      const c = await renderContext(req, ticketId, fallback);
       if (c.error) return res.status(c.status || 400).json({ error: c.error });
       const r = R.resolve(row.body, c.ctx);
       res.json({ id: row.id, title: row.title, text: r.text, used: r.used, unknown: r.unknown, missing: r.missing });

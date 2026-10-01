@@ -68,6 +68,11 @@ test("Ohne Ticket: nur Datum, Techniker und Firma sind bekannt", () => {
   assert.equal(r.text, "31.10.2026 Ben emha [?kunde] [?ticket.nummer]");
 });
 
+test("Nummer ohne Ticket: ticketLabel (Angebot) füllt {{ticket.nummer}}, ein echtes Ticket geht vor", () => {
+  assert.equal(R.resolve("{{ticket.nummer}}", R.contextFrom({ ticketLabel: "A-2026-007", now: NOW })).text, "A-2026-007");
+  assert.equal(R.resolve("{{ticket.nummer}}", R.contextFrom({ ticket: { number: 5 }, ticketLabel: "A-1", now: NOW })).text, "T-5");
+});
+
 test("Automatik: nicht Auflösbares verschwindet statt [?name] in einer Kundenmail zu stehen", () => {
   const r = R.resolve("Hallo {{ansprechpartner.vorname}}{{quatsch}}!", R.contextFrom({ customerName: "A", now: NOW }), { markMissing: false });
   assert.equal(r.text, "Hallo !");

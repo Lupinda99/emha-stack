@@ -246,6 +246,26 @@ test("Vorschau ohne Ticket: nur Datum, Techniker, Firma; das Ticket muss für de
   assert.equal((await call("POST", "/api/text-templates/99999/render", { headers: BEN, body: {} })).status, 404);
 });
 
+test("Ohne Ticket (z. B. im Angebot): die Oberfläche kann Kunde, Ansprechpartner und Nummer als Rückfall mitgeben", async () => {
+  const r = await call("POST", `/api/text-templates/${teamId}/render`, {
+    headers: BEN, body: { fallback: { customerName: "Musterbau GmbH", contactName: "Petra Ostermann", ticketLabel: "A-2026-007" } },
+  });
+  assert.equal(r.status, 200);
+  assert.match(r.data.text, /^Guten Tag Petra Ostermann,/);
+  assert.match(r.data.text, /zu A-2026-007 \(\[\?ticket\.betreff\]\)/, "der Betreff bleibt unbekannt");
+  assert.deepEqual(r.data.missing, ["ticket.betreff"]);
+  const k = await call("POST", `/api/text-templates/${(await post({ kind: "reply", title: "Kundenzeile", body: "{{kunde}} / {{ansprechpartner.vorname}}" }, BEN)).data.id}/render`, {
+    headers: BEN, body: { fallback: { customerName: "A\r\n{{heute}} <b>GmbH</b>", contactName: "Petra Ostermann" } },
+  });
+  assert.equal(k.data.text, "A {{heute}} <b>GmbH</b> / Petra", "Rückfall wird wie jeder Wert bereinigt und nie ausgewertet");
+  // Mit Ticket zählt das Ticket, nicht der Rückfall.
+  const t = await call("POST", `/api/text-templates/${teamId}/render`, { headers: BEN, body: { ticketId: benTicket, fallback: { customerName: "Falsch", contactName: "Falsch" } } });
+  assert.match(t.data.text, /^Guten Tag Rezeption,/);
+  for (const bad of ["x", 5, ["a"]]) {
+    assert.equal((await call("POST", `/api/text-templates/${teamId}/render`, { headers: BEN, body: { fallback: bad } })).status, 400, JSON.stringify(bad));
+  }
+});
+
 test("Technikername kommt vom Einfügenden, nicht vom Zuständigen", async () => {
   const r = await call("POST", `/api/text-templates/${teamId}/render`, { headers: CARLA, body: { ticketId: benTicket } });
   assert.equal(r.status, 200);
