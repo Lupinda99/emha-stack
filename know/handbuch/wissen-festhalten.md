@@ -55,7 +55,8 @@ unseren Einträgen, nie aus allgemeinem Wissen, und sagen dazu, wie verlässlich
 # Aktuell halten
 
 - Jeder Eintrag hat einen **Prüfzyklus** je Kategorie (Vorgabe zwölf Monate). Überfällige Einträge
-  tragen „Prüfung fällig“. „Als geprüft markieren“ setzt den Zyklus neu.
+  tragen „Prüfung fällig“. „Als geprüft markieren“ setzt den Zyklus neu. Einträge, die aus einem
+  Ticket entstanden sind, stehen sofort dort und bleiben es, bis jemand sie geprüft hat.
 - Unter **Mehr** gibt es die Listen *Prüfung fällig*, *Kritisches Feedback* (als nicht hilfreich
   bewertet) und *Wissenslücken* (Fragen an den Assistenten, zu denen es keinen Eintrag gab).
 - Jede Bearbeitung legt eine **Version** an. Die Versionsliste zeigt Wort für Wort, was sich

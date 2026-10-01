@@ -88,6 +88,27 @@ Das Kundenportal konnte Tickets schon bewerten (1–5 mit Wort, Kommentar, einma
   (ab 30 Tagen vor Ablauf; bis 30 Tage nach Ablauf noch in der Liste). Demo: ein Musterbau-Notebook mit Garantie in 15 Tagen.
 - **Katalog**: `tickets.contract_renewal_due` in settings (eigener Block am Ende der Liste).
 
+### Hinzugefügt (Wissen aus Tickets, Nachtlauf „Verbundenheit“ P8)
+- **Karte „Wissen sichern?“ in der Ticketakte** (tickets): nach dem Lösen/Schließen mit ausführlicher Lösung
+  (Kommentare der Mitarbeiter ab 80 Zeichen; Kunden-, Portal- und Automatik-Kommentare zählen nicht), solange noch
+  kein Wissenseintrag verknüpft ist. Knöpfe **Wissenseintrag vorschlagen** (nutzt den vorhandenen Weg zu know) und
+  **Nicht für dieses Ticket**; die Karte blockiert nichts. `know_dismissed_at` am Ticket (**tickets Migration 49**).
+  Routen `POST /api/tickets/:id/know-entry/preview` und `…/dismiss` (Recht `tickets.bearbeiten`); die Ticketakte
+  liefert `knowPrompt`/`knowDismissedAt`.
+- **Geheimnis-Scrubber** `tickets/lib/secret-scrub.js`: vor der Übergabe an know werden Passwort/PIN/Token/
+  API-Key-Angaben, Zugangsdaten in URLs, PEM-Blöcke, Lizenzschlüssel (5×5), bekannte Token-Formate und lange
+  zufällige Zeichenketten durch `[entfernt]` ersetzt, in Titel, Beschreibung und Kommentaren. Die Bestätigung nennt
+  die Zahl („3 Stellen entfernt“) und zeigt die Stellen ohne Werte; der Ticketverlauf merkt sich die Zahl. Normale
+  Sätze, Hostnamen, IPs, Ticketnummern, E-Mail-Adressen, UUIDs und Dateinamen bleiben unberührt.
+
+### Geändert (Wissen aus Tickets, P8)
+- **know**: Einträge aus Tickets (`POST /api/internal/entries/from-ticket`) behalten den Kundenbezug wie bisher
+  (Sichtbarkeit „kunde“ mit Kunde und zentraler Kennung, ohne bekannten Kunden „intern“), `portal_visible` bleibt
+  ausdrücklich aus, und sie stehen **sofort in „Prüfung fällig“** (auch in der Attention Queue), bis sie jemand prüft. Die Fälligkeit rechnen beide Abfragen aus denselben
+  SQL-Fragmenten (`know/lib/review-due.js`); die Oberfläche zeigt „Prüfung ausstehend“ und „aus Ticket T-…“.
+  Der Rückverweis auf das Ticket bleibt.
+- Handbuch: Abschnitt „Wissen aus Tickets“ im Kapitel „Eine Störung bearbeiten“.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten

@@ -389,10 +389,41 @@ Ticketakte:
 
 - **„Als Wissensartikel übernehmen …“** (nur an gelösten oder geschlossenen Tickets): die KI
   schreibt aus dem Ticketverlauf einen Entwurf mit Problem und Lösung, du prüfst und speicherst.
+  Bei ausführlicher Lösung bietet dir die Akte das auch von selbst an, siehe
+  [Wissen aus Tickets](kapitel:stoerung-bearbeiten#wissen-aus-tickets).
 - **„Aus Ticket dokumentieren“**: öffnet einen neuen, leeren Eintrag mit Titel und Kunde.
 
 Der Eintrag zeigt danach „Entstanden aus Ticket T-…“, das Ticket verlinkt auf den Eintrag. Mehr
 dazu unter [Wissen festhalten](kapitel:wissen-festhalten).
+
+# Wissen aus Tickets
+
+Wird ein Ticket **gelöst oder geschlossen** und steht die Lösung ausführlich in den Kommentaren
+(ab etwa 80 Zeichen von Mitarbeitern; Kommentare des Kunden, aus dem Portal und der Automatik
+zählen nicht), erscheint in der Mittelspalte der Akte die Karte **„Wissen sichern?“**. Sie
+blockiert nichts, du arbeitest einfach weiter.
+
+- **Wissenseintrag vorschlagen** zeigt vorher, wie viele Stellen entfernt werden („3 Stellen
+  entfernt“) und welche, ohne die Werte. Nach deiner Bestätigung legt die Wissensdatenbank den
+  Entwurf an.
+- **Nicht für dieses Ticket** blendet die Karte für dieses Ticket dauerhaft aus. Der Weg über
+  **Aktionen → „Als Wissensartikel übernehmen …“** bleibt trotzdem offen.
+
+Die Karte verschwindet auch von selbst, sobald ein Eintrag mit dem Ticket verknüpft ist.
+
+> [!hinweis] Passwörter und Schlüssel verlassen den Service Desk nicht. Vor der Übergabe ersetzt
+> der Service Desk in Titel, Beschreibung und Kommentaren folgendes durch `[entfernt]`: Angaben
+> wie „Passwort: …“, „PIN …“, Token und API-Schlüssel, Zugangsdaten in Adressen
+> (`https://benutzer:passwort@…`), PEM-Schlüsselblöcke, Lizenzschlüssel (fünf Blöcke zu je fünf
+> Zeichen) und lange zufällige Zeichenketten. Normale Sätze, Rechnernamen, IP-Adressen,
+> E-Mail-Adressen, Ticketnummern und Dateinamen bleiben unverändert. Das ist eine Hilfe, kein
+> Freibrief: Lies den Entwurf trotzdem durch.
+
+Der neue Eintrag gehört zum Kunden des Tickets (ohne bekannten Kunden ist er intern), erscheint
+nie von selbst im Kundenportal, nutzt die Vorlage *Störung und Lösung* und steht sofort unter
+**Prüfung fällig**. Erst wenn du ihn mit „Als geprüft markieren“ bestätigst, gilt wieder der
+normale Prüfzyklus. Ob er ins Portal darf, entscheidest du beim Prüfen. Im Verlauf des Tickets
+steht, wie viele Stellen entfernt wurden.
 
 # Regeln, die Tickets von selbst bearbeiten
 

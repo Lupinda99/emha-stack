@@ -331,11 +331,13 @@ function demoTickets() {
       ] },
     { customer: "Kanzlei Muster & Partner", title: "Outlook-Regel für Fristenpostfach", priority: "niedrig", category: "Anfrage", status: "geloest", assignee: "a.schmidt", ageHours: 60, responseAfterHours: 5, resolvedAfterHours: 8,
       reporter: { name: "RA Max Muster", email: "kanzlei@muster-partner.example" }, source: "intern",
-      comments: [{ author: "a.schmidt", internal: 0, body: "Regel ist eingerichtet und getestet.", afterHours: 8 }],
+      comments: [{ author: "a.schmidt", internal: 0, body: "Regel ist eingerichtet und getestet: Mails mit dem Betreff „Frist“ landen jetzt im Ordner „Fristen“. Die Regel läuft serverseitig in Exchange und gilt damit auch auf dem Handy und im Webmail.", afterHours: 8 }],
       time: [{ author: "a.schmidt", minutes: 20, type: "AZ0", description: "Regel angelegt, Test" }] },
     // „Schon erledigt": kleine Leistungen, beim Anlegen gleich mit Tätigkeit und Status „Gelöst".
     { customer: "Zahnarztpraxis Dr. Beispiel", title: "Passwort am Empfang zurückgesetzt", priority: "normal", category: "Anfrage", status: "geloest", assignee: "b.keller", ageHours: 26, responseAfterHours: 0, resolvedAfterHours: 0.2,
-      reporter: { name: "Dr. Beispiel", email: "praxis@dr-beispiel.example" }, source: "intern", comments: [],
+      reporter: { name: "Dr. Beispiel", email: "praxis@dr-beispiel.example" }, source: "intern",
+      // Demo-Passwort mit Absicht im Text: die Karte „Wissen sichern?" entfernt es vor der Übergabe an know.
+      comments: [{ author: "b.keller", internal: 1, body: "Temporäres Passwort: Empfang2026! (Demo), beim ersten Anmelden ändern lassen. Anmeldung am Empfangsrechner mit der Kollegin getestet, danach das Profil im Browser neu synchronisiert.", afterHours: 0.2 }],
       time: [{ author: "b.keller", minutes: 10, type: "MSP1", description: "Passwort zurückgesetzt, Anmeldung mit der Kollegin getestet", subject: { kind: "user", id: "demo-empfang", name: "Empfang (neu)" } }] },
     { customer: "Kanzlei Muster & Partner", title: "Garantiefall: Netzteil Scanner getauscht", priority: "normal", category: "Störung", status: "geloest", assignee: "a.schmidt", ageHours: 30, responseAfterHours: 1, resolvedAfterHours: 3,
       reporter: { name: "RA Max Muster", email: "kanzlei@muster-partner.example" }, source: "intern", comments: [],

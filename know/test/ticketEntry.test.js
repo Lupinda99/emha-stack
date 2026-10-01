@@ -7,7 +7,7 @@
 // jeder Route in diesem Präfix, siehe auch test/rateLimit.test.js für die geteilte Ratenbegrenzung).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { validateTicketPayload, buildRawInput, fallbackStructured, TITLE_MAX } = require("../lib/ticketEntry");
+const { validateTicketPayload, buildRawInput, fallbackStructured, ticketEntryPlacement, TITLE_MAX } = require("../lib/ticketEntry");
 
 test("Validierung: title fehlt lehnt ab", () => {
   assert.equal(validateTicketPayload({}).error, "title fehlt");
@@ -92,4 +92,51 @@ test("Entwurf ohne KI: ganz ohne Beschreibung/Kommentare-Text bleibt trotzdem mi
   const s = fallbackStructured({ title: "T", description: "", comments: [] }, raw);
   assert.equal(s.solution_steps.length, 1);
   assert.ok(s.solution_steps[0].length > 0);
+});
+
+// --- Platzierung (P8 "wissen-aus-ticket") ----------------------------------------------------------
+const KUNDE = { centralId: "c-1", name: "Musterbau GmbH" };
+
+test("Platzierung: Vorlage Störung/Lösung, noch nie geprüft, nicht im Kundenportal", () => {
+  for (const customer of [KUNDE, null]) {
+    const p = ticketEntryPlacement(customer);
+    assert.equal(p.template, "stoerung_loesung");
+    assert.equal(p.lastVerifiedAt, null);
+    assert.equal(p.portalVisible, false, "portal_visible bleibt ausdrücklich aus");
+  }
+});
+
+test("Platzierung: mit bekanntem Ticket-Kunden \"kunde\" samt Name und zentraler Kennung (Kundenbezug bleibt)", () => {
+  // Verknüpft-Chip, Kundenzähler und Papierkorb-Filter hängen an customer/customer_central_id.
+  const p = ticketEntryPlacement(KUNDE);
+  assert.equal(p.visibility, "kunde");
+  assert.equal(p.customer, "Musterbau GmbH");
+  assert.equal(p.centralId, "c-1");
+});
+
+test("Platzierung: ohne bekannten Kunden intern und ohne Kundenbezug", () => {
+  for (const customer of [null, undefined, {}, { centralId: "c-1" }, { name: "Nur Name" }]) {
+    const p = ticketEntryPlacement(customer);
+    assert.equal(p.visibility, "intern");
+    assert.equal(p.customer, "");
+    assert.equal(p.centralId, null);
+  }
+});
+
+test("Platzierung stimmt mit den Regeln von lib/visibility.js überein", () => {
+  const { normalizeVisibility, normalizeCustomerCentralId } = require("../lib/visibility");
+  for (const customer of [KUNDE, null]) {
+    const p = ticketEntryPlacement(customer);
+    assert.deepEqual(normalizeVisibility(p.visibility, p.customer), { visibility: p.visibility, customer: p.customer });
+    assert.equal(normalizeCustomerCentralId(p.visibility, p.centralId), p.centralId);
+  }
+});
+
+test("server.js: Einfügen setzt portal_visible ausdrücklich auf false und nimmt die Platzierung", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "server.js"), "utf8");
+  const start = src.indexOf('"/api/internal/entries/from-ticket"');
+  const block = src.slice(start, src.indexOf("// --- Interne Aufruf-Sperre", start));
+  assert.ok(block.includes("ticketEntryPlacement(customer)"));
+  assert.match(block, /portal_visible/);
+  assert.ok(block.includes("place.portalVisible"));
 });
