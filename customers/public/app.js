@@ -703,11 +703,13 @@ const PORTAL_SECTION_LABELS = {
 };
 function portalSectionsFieldHtml(c) {
   const keys = Object.keys(PORTAL_SECTION_LABELS);
+  // Zustand immer als Zeichen UND Wort, auch neben dem Schalter (wie die Karte Automatik).
+  const state = (key) => `<span class="badge ${c.portalSections[key] ? "badge-ok" : ""}">${c.portalSections[key] ? "✓ an" : "– aus"}</span>`;
   return `<div class="field">
       <span class="field-label">Bereiche im Portal</span>
       ${can("customers.portal")
-        ? keys.map((key) => `<label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="${key}" ${c.portalSections[key] ? "checked" : ""}> ${escapeHtml(PORTAL_SECTION_LABELS[key])}</label>`).join("")
-        : `<ul class="list">${keys.map((key) => `<li class="list-row"><span>${escapeHtml(PORTAL_SECTION_LABELS[key])}</span><span class="spacer"></span><span class="badge ${c.portalSections[key] ? "badge-ok" : ""}">${c.portalSections[key] ? "✓ an" : "– aus"}</span></li>`).join("")}</ul>`}
+        ? keys.map((key) => `<div class="cluster"><label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="${key}" ${c.portalSections[key] ? "checked" : ""}> ${escapeHtml(PORTAL_SECTION_LABELS[key])}</label>${state(key)}</div>`).join("")
+        : `<ul class="list">${keys.map((key) => `<li class="list-row"><span>${escapeHtml(PORTAL_SECTION_LABELS[key])}</span><span class="spacer"></span>${state(key)}</li>`).join("")}</ul>`}
       <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich in status („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist.</p>
     </div>`;
 }

@@ -146,6 +146,8 @@ test("Kundenakte: je Abschnitt ein zentraler Schalter, nur mit Recht, Status mit
   assert.match(js, /portalSections\[[^\]]+\] \? "✓ an" : "– aus"/);
   const field = js.slice(js.indexOf("function portalSectionsFieldHtml"), js.indexOf("function portalCardHtml"));
   assert.match(field, /can\("customers\.portal"\)[\s\S]{0,400}portal-section-toggle/);
+  // Live-Befund Welle B: auch neben dem Schalter steht das Zustandswort (wie die Karte Automatik).
+  assert.match(field, /portal-section-toggle[^`]*<\/label>\$\{state\(key\)\}/);
   const card = js.slice(js.indexOf("function portalCardHtml"), js.indexOf("async function renderCustomerDetail"));
   assert.match(card, /c\.portalEnabled \? portalSectionsFieldHtml\(c\)/, "nur bei eingeschaltetem Portal");
 });
