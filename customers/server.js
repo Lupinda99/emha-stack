@@ -23,6 +23,8 @@ const { normalizeName, normalizeEmail } = require("./lib/normalize");
 const { nextNumber, numberPrefix, setNumberPrefix, validatePrefix } = require("./lib/numbers");
 const { COCKPIT_APPS } = require("./lib/apps");
 const { cockpit } = require("./lib/cockpit");
+// Dieselbe Regel wie im Browser (public/kpi.js, UMD): RMM-Zeilen der Doku-Kachel nur mit rmm.view.
+const { withoutRmmItems } = require("./public/kpi");
 const { deadlines: fristenDeadlines, parseDays: parseFristenDays } = require("./lib/console/deadlines");
 const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = require("./lib/merge");
 const { parseCustomerCsv, customersToCsv, csvTemplate, csvCell } = require("./lib/csv");
@@ -2005,7 +2007,10 @@ function createApp(options = {}) {
     const apps = cockpitApps.filter((a) => allowed.has(a.slug));
     const caller = authUser(req);
     const result = await cockpit(row.id, { apps, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups });
-    res.json(result);
+    // Ohne Recht „RMM ansehen" fallen „Offene Alarme" und „RMM-Abdeckung" schon hier weg (Live-Befund
+    // Welle B: vorher nur im Browser gefiltert, die Zahlen standen trotzdem in der Antwort). Neue
+    // Hülle statt Änderung — das Ergebnis kann aus dem Zwischenspeicher stammen.
+    res.json(caller.can("rmm.view") ? result : { ...result, apps: withoutRmmItems(result.apps) });
   });
 
   // Fristen-Zentrale (Paket P17 fristen): alle Fristen dieses Kunden aus doku, status, tickets und
