@@ -548,6 +548,11 @@ services:
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_SHARE:-}
       CUSTOMERS_URL: http://customers:3000
+      # Kundenportal (P9 portal-eins): Dateien unter /api/internal/portal/* (Liste, Download,
+      # „Datei an uns senden“). PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET
+      # prüft den von customers signierten Kontext samt Abschnitt „files“.
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
@@ -649,6 +654,11 @@ services:
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_STATUS:-}
       CUSTOMERS_URL: http://customers:3000
+      # Kundenportal (P9 portal-eins): Statusseite unter /api/internal/portal/monitors.
+      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext samt Abschnitt „status“ (das Portal selbst kennt es nie).
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
@@ -1127,6 +1137,9 @@ services:
       KNOW_URL: http://know:3000
       EMERGENCY_URL: http://emergency:3000
       RUNBOOKS_URL: http://runbooks:3000
+      # P9 portal-eins: Bereiche Status (status) und Dateien (share) -- Vorgabewerte wie hier.
+      STATUS_URL: http://status:3000
+      SHARE_URL: http://share:3000
       PUBLIC_BASE_URL: https://portal.${DOMAIN}
       # Re-Audit R2 (R-P1): Kontakt in /.well-known/security.txt (mailto:… oder https://…);
       # leer = mailto:security@<DOMAIN>.

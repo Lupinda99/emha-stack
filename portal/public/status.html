@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Status -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=20261001-p9">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1>Status</h1>
+    <p>Hier sehen Sie den aktuellen Zustand der Dienste, die wir für Ihr Unternehmen überwachen.</p>
+  </div>
+
+  <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt den Status …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
+  <p id="summary" class="callout" role="status" hidden></p>
+
+  <section id="monitors-section" aria-labelledby="monitors-title" hidden>
+    <h2 id="monitors-title">Dienste</h2>
+    <div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Überwachte Dienste mit Zustand und Verfügbarkeit</caption>
+      <thead><tr><th scope="col">Dienst</th><th scope="col">Zustand</th><th scope="col">Seit</th><th scope="col" class="num">Verfügbarkeit (30 Tage)</th></tr></thead>
+      <tbody id="monitors"></tbody>
+    </table></div>
+  </section>
+
+  <section id="incidents-section" aria-labelledby="incidents-title" hidden>
+    <h2 id="incidents-title">Aktuelle Störungsmeldungen</h2>
+    <div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Offene Störungsmeldungen</caption>
+      <thead><tr><th scope="col">Meldung</th><th scope="col">Gemeldet</th><th scope="col">Stand</th></tr></thead>
+      <tbody id="incidents"></tbody>
+    </table></div>
+  </section>
+
+  <section id="maintenance-section" aria-labelledby="maintenance-title" hidden>
+    <h2 id="maintenance-title">Wartungsfenster</h2>
+    <div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Laufende und geplante Wartungsfenster</caption>
+      <thead><tr><th scope="col">Wartung</th><th scope="col">Zeitraum</th><th scope="col">Betrifft</th><th scope="col">Stand</th></tr></thead>
+      <tbody id="maintenance"></tbody>
+    </table></div>
+  </section>
+
+  <div id="off" class="empty-state" hidden>
+    <h2>Status nicht freigeschaltet</h2>
+    <p>Dieser Bereich ist für Ihr Unternehmen gerade nicht freigeschaltet. Bei Fragen erreichen Sie uns über ein Ticket.</p>
+    <a class="btn btn-ghost" href="/tickets.html">Zu Ihren Vorgängen</a>
+  </div>
+
+  <p class="muted" id="status-hint" hidden>Die Anzeige aktualisiert sich jede Minute (Stand: <span id="status-time"></span>). Bemerken Sie eine Störung, die hier noch nicht steht? Bitte melden Sie sie über <a href="/neues-ticket.html">Neues Ticket</a>.</p>
+  <footer class="app-footer" id="app-footer" hidden>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+  </footer>
+</main>
+<script src="/common.js"></script>
+<script src="/status.js"></script>
+<script src="/footer.js"></script>
+</body>
+</html>

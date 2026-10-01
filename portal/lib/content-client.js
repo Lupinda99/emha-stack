@@ -6,13 +6,20 @@
 // Sichtbarkeit, es reicht nur durch.
 //
 // Grundsatz: nie werfen. {ok:false, status?} bei jedem Fehler, der Aufrufer macht daraus 404/503.
+//
+// P9 portal-eins: dazu status (Statusseite) und share (Dateien, „Datei an uns senden“). Der Upload
+// an share läuft als Stream (upload() unten) -- das Portal puffert keine Datei im Speicher.
 "use strict";
+const http = require("http");
+const https = require("https");
 
 const TARGETS = {
   know: () => process.env.KNOW_URL || "http://know:3000",
   emergency: () => process.env.EMERGENCY_URL || "http://emergency:3000",
   runbooks: () => process.env.RUNBOOKS_URL || "http://runbooks:3000",
   tickets: () => process.env.TICKETS_URL || "http://tickets:3000",
+  status: () => process.env.STATUS_URL || "http://status:3000",
+  share: () => process.env.SHARE_URL || "http://share:3000",
 };
 
 function urlFor(target, path) {
@@ -50,4 +57,55 @@ async function stream(target, ctx, path, { timeoutMs = 20000 } = {}) {
   }
 }
 
-module.exports = { getJson, stream, TARGETS };
+// Reicht den Rumpf von `source` (die Anfrage des Browsers) ungepuffert als POST weiter. `length` ist
+// die vom Aufrufer geprüfte Content-Length -- sie geht unverändert mit, die Ziel-App prüft Größe und
+// Inhalt selbst noch einmal. Liefert {ok, status, data} mit der (kleinen) JSON-Antwort.
+const MAX_ANSWER_BYTES = 64 * 1024;
+function upload(target, ctx, path, source, { length, headers = {}, timeoutMs = 120000 } = {}) {
+  return new Promise((resolve) => {
+    if (!process.env.PORTAL_API_SECRET || !TARGETS[target]) return resolve({ ok: false, reason: "kein-secret" });
+    let url;
+    try {
+      url = new URL(urlFor(target, path));
+    } catch {
+      return resolve({ ok: false, reason: "nicht-erreichbar" });
+    }
+    let settled = false;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const lib = url.protocol === "https:" ? https : http;
+    const out = lib.request(url, {
+      method: "POST",
+      timeout: timeoutMs,
+      headers: { ...headers, "X-Internal-Auth": process.env.PORTAL_API_SECRET, "X-Portal-Context": ctx.context || "", "Content-Length": String(length), Accept: "application/json" },
+    }, (res) => {
+      const chunks = [];
+      let size = 0;
+      res.on("data", (c) => {
+        size += c.length;
+        if (size <= MAX_ANSWER_BYTES) chunks.push(c);
+      });
+      res.on("end", () => {
+        let data = null;
+        try {
+          data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          data = null;
+        }
+        done({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, data });
+      });
+      res.on("error", () => done({ ok: false, reason: "nicht-erreichbar" }));
+    });
+    out.on("timeout", () => out.destroy(new Error("zeitueberschreitung")));
+    out.on("error", () => done({ ok: false, reason: "nicht-erreichbar" }));
+    // Bricht der Browser ab, bricht auch die Weiterleitung ab (die Ziel-App verwirft den Rest).
+    source.on("aborted", () => out.destroy());
+    source.on("error", () => out.destroy());
+    source.pipe(out);
+  });
+}
+
+module.exports = { getJson, stream, upload, TARGETS };

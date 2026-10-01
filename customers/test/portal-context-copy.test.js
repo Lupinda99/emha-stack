@@ -15,12 +15,15 @@ const fs = require("fs");
 const path = require("path");
 
 const CANONICAL = path.join(__dirname, "..", "lib", "portal-context.js");
-const COPIES = ["tickets", "know", "runbooks", "emergency"].map((app) => [app, path.join(__dirname, "..", "..", app, "lib", "portal-context.js")]);
+// P9 portal-eins: status (Statusseite im Portal) und share (Dateien im Portal) prüfen den Kontext
+// seither ebenfalls selbst.
+const COPIES = ["tickets", "know", "runbooks", "emergency", "status", "share"].map((app) => [app, path.join(__dirname, "..", "..", app, "lib", "portal-context.js")]);
 
 test("lib/portal-context.js exportiert die vereinbarten Namen", () => {
   const mod = require(CANONICAL);
   assert.equal(typeof mod.sign, "function");
   assert.equal(typeof mod.verify, "function");
+  assert.equal(typeof mod.hasSection, "function");
 });
 
 for (const [app, copy] of COPIES) {

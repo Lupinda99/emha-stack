@@ -37,6 +37,8 @@ const rawRender = require("./lib/render");
 const { createCustomersProxy } = require("./lib/customersProxy");
 const { sanitizeAssignment } = require("./lib/assignment");
 const shareConsole = require("./lib/console");
+// P9 portal-eins: Dateien im Kundenportal (Liste, Download, „Datei an uns senden“).
+const sharePortal = require("./lib/portal");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -177,6 +179,30 @@ app.get("/api/internal/search", async (req, res) => {
   res.json(shareConsole.buildSearch(store.loadIndex(), req.query.q, { baseUrl: PUBLIC_BASE_URL, visible, limit }));
 });
 
+// --- Kundenportal (P9 portal-eins) -----------------------------------------------------------------
+// Eigene Sperre (lib/portal.js: PORTAL_API_SECRET + von customers signierter Kontext mit Abschnitt
+// „files“, Kunde nur aus dem Kontext), deshalb VOR der App-Sperre; jede Ablehnung ist 404. Der
+// Router entsteht beim ersten Aufruf, weil Store und Grenzen weiter unten in dieser Datei stehen.
+let portalRouter = null;
+app.use("/api/internal/portal", (req, res, next) => {
+  if (!portalRouter) {
+    portalRouter = sharePortal.createPortalRouter({
+      store,
+      filesDir: FILES_DIR,
+      tmpDir: TMP_DIR,
+      hasRoom: (bytes) => activeStorageBytes(store.loadIndex()) + totalRunningSize() + bytes <= MAX_TOTAL_SIZE && bytes <= freeDiskBytes() - MIN_FREE_DISK,
+      customerName: async (centralId) => {
+        const { customers } = await customersProxy.list();
+        const hit = (customers || []).find((c) => c && c.id === centralId);
+        return hit ? hit.name : null;
+      },
+      onDownload: notifyPortalDownload,
+      onUpload: announcePortalUpload,
+    });
+  }
+  portalRouter(req, res, next);
+});
+
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
 // nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
@@ -273,6 +299,34 @@ function announceUpload(entry, { senderName, count, filename }) {
   return notifyCreator(entry, { subject, text, url, event: "share.upload.received", dedupeKey: `share.upload.received:${entry.id}:${bucket}` });
 }
 
+// P9 portal-eins: Eingang „Datei an uns senden“ aus dem Kundenportal. Der Eingang hat keinen
+// Ersteller -- Hinweis an alle mit share-Zugang (share.upload.received, Werkseinstellung nur
+// Posteingang). Eine Serie wird über den 10-Minuten-dedupeKey zu einem Eintrag.
+function announcePortalUpload(inbox, file) {
+  if (notifier.via !== "zentral") return null;
+  const bucket = Math.floor(Date.now() / ACTIVITY_BUCKET_MS);
+  const url = `${PUBLIC_BASE_URL}/?share=${encodeURIComponent(inbox.id)}`;
+  return notifier.notify({
+    groups: ["admins", "tool-share"],
+    subject: `Neue Datei aus dem Kundenportal (${inbox.customerName})`,
+    text: `${file.uploaderName || "Ein Ansprechpartner"} (${inbox.customerName}) hat im Kundenportal eine Datei geschickt: ${file.filename}\n\nZur Übersicht: ${url}\n\n${BRAND_NAME}`,
+    url,
+    event: "share.upload.received",
+    dedupeKey: `share.upload.received:${inbox.id}:${bucket}`,
+  });
+}
+
+// P9 portal-eins: Download im Kundenportal -- dieselbe Benachrichtigung wie beim öffentlichen Link,
+// wenn der Ersteller sie eingeschaltet hat.
+function notifyPortalDownload(entry, ctx) {
+  if (!entry.notifyOnDownload) return null;
+  return notifyCreator(entry, {
+    subject: `Freigabe „${entry.title}“ wurde im Kundenportal heruntergeladen`,
+    text: `Deine Freigabe „${entry.title}“ wurde soeben im Kundenportal heruntergeladen${ctx && ctx.name ? ` (${ctx.name})` : ""}.`,
+    dedupeKey: `share.activity:${entry.id}:download:${Math.floor(Date.now() / ACTIVITY_BUCKET_MS)}`,
+  });
+}
+
 function freeDiskBytes() {
   const stat = fs.statfsSync(FILES_DIR);
   return stat.bavail * stat.bsize;
@@ -323,8 +377,10 @@ function shareStatus(entry, now = Date.now()) {
   if (entry.expiresAt <= now) return "expired";
   return "active";
 }
+// Der Kundenportal-Eingang (P9, lib/portal.js) hat nie einen öffentlichen Link -- nur das Portal
+// schreibt hinein.
 function isPubliclyServable(entry, now = Date.now()) {
-  return shareStatus(entry, now) === "active" && !(entry.passwordHash && (entry.passwordAttempts || 0) >= MAX_PASSWORD_ATTEMPTS);
+  return shareStatus(entry, now) === "active" && !entry.portalInbox && !(entry.passwordHash && (entry.passwordAttempts || 0) >= MAX_PASSWORD_ATTEMPTS);
 }
 function activeStorageBytes(shares, now = Date.now()) {
   return shares
@@ -605,6 +661,10 @@ function toApiShare(req, entry) {
     customerName: entry.customerName || null,
     ticketNumber: entry.ticketNumber || null,
     ticketUrl: entry.ticketUrl || null,
+    // P9 portal-eins: im Kundenportal sichtbar (für welchen Kunden) bzw. Eingang aus dem Portal.
+    portalVisible: !!entry.portalVisible,
+    portalCustomerId: entry.portalCustomerId || null,
+    portalInbox: !!entry.portalInbox,
     size: entry.files.reduce((s, f) => s + f.size, 0),
     fileCount: entry.files.length,
     newCount: entry.files.filter((f) => !f.seenAt).length,
@@ -678,6 +738,10 @@ app.post("/api/shares", async (req, res) => {
   for (const [key, v] of Object.entries(limits)) {
     if (v !== null && (!Number.isInteger(v) || v < 1)) return res.status(400).json({ error: `Ungueltiger Wert fuer ${key}.` });
   }
+  // P9 portal-eins: „Im Kundenportal anzeigen“ -- nur „send“, nur mit Kunde aus dem Kundenstamm.
+  const assignment = sanitizeAssignment(req.body);
+  const portal = sharePortal.portalCreateFields(req.body, { kind, customerCentralId: assignment.customerCentralId });
+  if (portal.error) return res.status(400).json({ error: portal.error });
   const now = Date.now();
   const entry = {
     id: crypto.randomUUID(),
@@ -704,7 +768,8 @@ app.post("/api/shares", async (req, res) => {
     maxTotalSize: kind === "request" ? limits.maxTotalSize : null,
     deletedAt: null,
     files: [],
-    ...sanitizeAssignment(req.body),
+    ...assignment,
+    ...portal.value,
     ...(password ? hashPassword(String(password)) : {}),
   };
   await store.mutate((items) => {
@@ -762,6 +827,21 @@ app.patch("/api/shares/:id", async (req, res) => {
   await mutateOwnedShare(req, res, { includeTrash: true }, (items, idx) => {
     const entry = items[idx];
     const b = req.body || {};
+    // P9 portal-eins: Portal-Sichtbarkeit gegen die Zuordnung NACH diesem PATCH prüfen -- vor jeder
+    // anderen Änderung, damit eine Ablehnung nichts halb geschrieben zurücklässt.
+    let nextCustomerCentralId = entry.customerCentralId || null;
+    if (b.customer === null) nextCustomerCentralId = null;
+    else if (b.customer !== undefined) {
+      const a = sanitizeAssignment({ customer: b.customer });
+      if (a.customerName) nextCustomerCentralId = a.customerCentralId;
+    }
+    const portal = sharePortal.portalPatchFields(entry, b, nextCustomerCentralId);
+    if (portal.error) {
+      res.status(400).json({ error: portal.error });
+      return store.UNCHANGED;
+    }
+    entry.portalVisible = portal.value.portalVisible;
+    entry.portalCustomerId = portal.value.portalCustomerId;
     if (b.extendHours !== undefined && b.extendHours !== null && b.extendHours !== "") {
       // Validierung vor dem Schreiben: "abc" ergab NaN als Ablaufzeit — shareStatus() wertete
       // das als "aktiv", die Freigabe lief nie mehr ab. Negative Werte kuerzten sie stillschweigend.

@@ -3,7 +3,7 @@ titel: Kundenportal einrichten
 teil: verwaltung
 reihenfolge: 3
 zielgruppe: admin
-kurz: Portal je Kunde einschalten, Ansprechpartner freischalten und einladen, Stichtag, Kategorien, Inhalte freigeben, Sitzungen beenden und Datenschutz.
+kurz: Portal je Kunde einschalten, Ansprechpartner freischalten und einladen, Stichtag, Kategorien, Inhalte freigeben, Bereiche Status und Dateien, Sitzungen beenden und Datenschutz.
 ---
 
 Im **Kundenportal** sehen Ansprechpartner unserer Kunden ihre Tickets, melden neue und antworten.
@@ -87,6 +87,43 @@ Worauf es ankommt:
   freigegeben), stehen nur als Sammelzeile „N vertrauliche/interne Vorgänge, X Min.“ darin; ihre
   Minuten zählen in den Summen mit. Technikernamen erscheinen nur mit **„Techniker anzeigen“**,
   sonst „Unser Team“. Die interne Fassung (PDF-Knopf) bleibt vollständig.
+
+# Bereiche Status und Dateien
+
+Zwei Bereiche schaltest du **je Kunde** zusätzlich ein, Vorgabe **aus**: In der Kundenakte, Karte
+**Kundenportal** (nur bei eingeschaltetem Portal), unter **„Bereiche im Portal“** je ein Schalter.
+Dafür brauchst du das Recht „Kundenportal freischalten“; jede Änderung steht im Protokoll der
+Kundenakte. Ist ein Bereich aus, fehlt er im Portal ganz (keine Navigation, keine Kachel, die
+Adresse antwortet „nicht gefunden“). Ausschalten wirkt beim nächsten Seitenaufruf des Kunden.
+
+| Bereich | Was der Kunde sieht | Was du zusätzlich markierst |
+|---|---|---|
+| **Status** | Liste seiner Dienste mit Zustand als Zeichen und Wort (In Betrieb, Gestört, Eingeschränkt, Wartung, Noch keine Daten), seit wann, Verfügbarkeit der letzten 30 Tage, offene Störungsmeldungen und laufende oder geplante Wartungsfenster | In [Status](app:status) im Monitor: **„Im Kundenportal zeigen“** und **„Name im Kundenportal“** |
+| **Dateien** | Freigaben zum Herunterladen mit Name, Größe, Ablauf und „verfügbar/abgelaufen“, dazu **„Datei an uns senden“** | Im [Dateiversand](app:share) beim Anlegen oder in der Freigabe: **„Im Kundenportal anzeigen“** |
+
+Worauf es ankommt:
+
+- **Status** zeigt nur Monitore **dieses Kunden** mit dem Schalter, nie Ziel, Adresse, Messwert
+  oder Fehlertext. Der Kunde liest den **Namen im Kundenportal** (Vorgabe: der Monitorname). Stehen
+  im Monitornamen interne Adressen, vergib hier einen sprechenden Namen wie „Website“.
+  Störungsmeldungen erscheinen mit Titel und letzter Nachricht. Schreib sie so, wie du sie dem
+  Kunden sagen würdest.
+- **Dateien**: Nur Freigaben der Art **„Datei(en) senden“** mit einem **aus dem Kundenstamm
+  gewählten** Kunden. Wechselst oder entfernst du den Kunden, verschwindet die Freigabe aus dem
+  Portal. Download-Grenze, Ablauf und Sperren gelten wie beim Link; ein Download im Portal zählt
+  mit und steht im Protokoll der Freigabe („Im Kundenportal heruntergeladen“, mit Name des
+  Ansprechpartners). Sichtbar ist sie für **alle** Portal-Kontakte des Kunden; ein Passwort der
+  Freigabe fragt das Portal nicht ab, die Anmeldung ersetzt es. Je Ansprechpartner sind 10 Downloads
+  pro Minute möglich.
+- **Datei an uns senden** (je Datei bis 50 MB, Programme und Skripte nicht): Eingänge landen im
+  Dateiversand in der Freigabe **„Kundenportal-Eingang \<Kunde\>“**, die beim ersten Eingang
+  automatisch entsteht, ohne öffentlichen Link. Neue Dateien sind als „neu“ markiert; es gibt einen
+  Hinweis im Posteingang an alle mit Zugang zum Dateiversand. Dateien bitte abholen und in der
+  Dokumentation ablegen: Ein Eingang ohne neue Datei läuft nach 30 Tagen ab und wird 30 Tage später
+  samt Dateien entfernt. **Deaktivierst** du den Eingang, kann der Kunde vorerst nichts mehr senden
+  und sieht einen Hinweis auf ein Ticket. Mengengrenze je Kunde: 20 Dateien pro Stunde, 500 MB pro Tag.
+
+Im Demo-Bestand sind bei Musterbau GmbH beide Bereiche an.
 
 # Lösung bestätigen und Zufriedenheit
 

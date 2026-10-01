@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Dateien -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=20261001-p9">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1>Dateien</h1>
+    <p>Hier finden Sie Dateien, die wir für Sie bereitgestellt haben, und können uns selbst sicher eine Datei schicken.</p>
+  </div>
+
+  <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Ihre Dateien …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
+
+  <section id="shares-section" aria-labelledby="shares-title" hidden>
+    <h2 id="shares-title">Für Sie bereitgestellt</h2>
+    <div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Für Sie bereitgestellte Dateien</caption>
+      <thead><tr><th scope="col">Datei</th><th scope="col" class="num">Größe</th><th scope="col">Verfügbar bis</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Herunterladen</span></th></tr></thead>
+      <tbody id="shares"></tbody>
+    </table></div>
+    <p id="shares-empty" class="muted" hidden>Gerade liegen keine Dateien für Sie bereit.</p>
+  </section>
+
+  <section id="send-section" aria-labelledby="send-title" hidden>
+    <h2 id="send-title">Datei an uns senden</h2>
+    <p>Schicken Sie uns eine Datei, statt sie per E-Mail anzuhängen. Je Datei höchstens <span id="send-max">50 MB</span>; Programme und Skripte (z. B. .exe, .bat, .js) nehmen wir aus Sicherheitsgründen nicht an.</p>
+    <form id="send-form" class="stack" method="post" novalidate>
+      <div class="field">
+        <label for="send-file">Datei</label>
+        <label for="send-file" class="drop-zone" id="send-drop-zone"><span>Datei hierher ziehen oder hier klicken</span><input id="send-file" name="file" type="file" class="sr-only" aria-describedby="send-error"></label>
+        <ul class="file-queue" id="send-queue" aria-live="polite"></ul>
+        <p class="field-error" id="send-error" role="alert"></p>
+      </div>
+      <div class="actions actions-start">
+        <button type="submit" class="btn btn-primary" id="send-submit" disabled>Datei senden</button>
+      </div>
+    </form>
+    <p id="send-done" class="callout callout-ok" role="status" hidden></p>
+    <p id="send-closed" class="callout callout-warn" hidden>Der Versand ist gerade nicht möglich. Bitte melden Sie sich über <a href="/neues-ticket.html">ein Ticket</a> bei uns.</p>
+    <div id="sent-wrap" hidden>
+      <h3>Bereits gesendet</h3>
+      <div class="table-wrap"><table class="data-table">
+        <caption class="sr-only">Dateien, die an uns gesendet wurden</caption>
+        <thead><tr><th scope="col">Datei</th><th scope="col" class="num">Größe</th><th scope="col">Gesendet</th><th scope="col">Von</th></tr></thead>
+        <tbody id="sent"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <p id="partial" class="callout" role="status" hidden>Ein Teil dieses Bereichs ist gerade nicht erreichbar. Bitte versuchen Sie es später erneut.</p>
+  <div id="off" class="empty-state" hidden>
+    <h2>Dateien nicht freigeschaltet</h2>
+    <p>Dieser Bereich ist für Ihr Unternehmen gerade nicht freigeschaltet. Bei Fragen erreichen Sie uns über ein Ticket.</p>
+    <a class="btn btn-ghost" href="/tickets.html">Zu Ihren Vorgängen</a>
+  </div>
+  <footer class="app-footer" id="app-footer" hidden>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+  </footer>
+</main>
+<script src="/common.js"></script>
+<script src="/dateien.js"></script>
+<script src="/footer.js"></script>
+</body>
+</html>

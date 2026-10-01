@@ -32,6 +32,7 @@ const { validateDependsOn } = require("./lib/dependencies");
 const { search: searchStatus } = require("./lib/search");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
+const { createPortalRouter } = require("./lib/portal-routes");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
@@ -364,6 +365,10 @@ function createApp() {
     res.json({ items });
   });
 
+  // P9 portal-eins: Statusseite im Kundenportal -- eigene Sperre (PORTAL_API_SECRET + signierter
+  // Kontext mit Abschnitt „status“), deshalb VOR der App-Sperre; immer 404 bei falschem Aufrufer.
+  app.use("/api/internal/portal", createPortalRouter({ db }));
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
@@ -473,6 +478,9 @@ function createApp() {
       // Paket P7: Dreistufe „Ticket bei Störung" (inherit = Kundenvorgabe, always, never).
       ticketMode: normalizeTicketMode(row.ticket_mode) || "inherit",
       dependsOnId: row.depends_on_id ?? null,
+      // P9 portal-eins: „Im Kundenportal zeigen“ und der Anzeigename dort.
+      portalVisible: !!row.portal_visible,
+      portalName: row.portal_name || null,
     };
   }
   // `dependsOnId` allein sagt der Oberfläche nicht, WIE der Eltern-Monitor heißt — für eine
@@ -684,6 +692,30 @@ function createApp() {
     res.json({ customerId: id, autoTickets: sw.autoTickets !== false, source: sw.source });
   });
 
+  // P9 portal-eins: „Im Kundenportal zeigen“ + Anzeigename, ablehnend vor dem Persistieren. Fehlt
+  // ein Feld (z. B. „Pausieren“), gilt der bisherige Wert. Sichtbar nur MIT Kunde (ohne Kunde
+  // erschiene er ohnehin in keinem Portal). Ohne eigenen Namen wird beim Einschalten der Monitorname
+  // übernommen -- so steht im Editor ausdrücklich, was der Kunde liest (nie das Ziel).
+  const PORTAL_NAME_MAX = 120;
+  function validatePortalFields(body, { visible: prevVisible = false, name: prevName = null } = {}, customerId) {
+    let visible = prevVisible;
+    if (body.portalVisible !== undefined) {
+      if (typeof body.portalVisible !== "boolean") return { error: "portalVisible muss ein Wahrheitswert sein" };
+      visible = body.portalVisible;
+    }
+    let name = prevName;
+    if (body.portalName !== undefined) {
+      if (body.portalName !== null && typeof body.portalName !== "string") return { error: "Ungültiger Name im Kundenportal" };
+      const v = String(body.portalName || "").trim();
+      if (v.length > PORTAL_NAME_MAX) return { error: `Der Name im Kundenportal darf höchstens ${PORTAL_NAME_MAX} Zeichen lang sein` };
+      if (/[\u0000-\u001f\u007f]/.test(v)) return { error: "Der Name im Kundenportal enthält ungültige Zeichen" };
+      name = v || null;
+    }
+    if (visible && customerId == null) return { error: "Im Kundenportal erscheint ein Monitor nur mit zugeordnetem Kunden" };
+    if (visible && !name) name = String(body.name || "").trim().slice(0, PORTAL_NAME_MAX) || null;
+    return { value: { visible, name } };
+  }
+
   app.post("/api/monitors", requireAdmin, async (req, res) => {
     const err = validateMonitorInput(req.body);
     if (err) return res.status(400).json({ error: err });
@@ -696,6 +728,8 @@ function createApp() {
     if (ticketModeCheck.error) return res.status(400).json({ error: ticketModeCheck.error });
     const customerId = checkedCustomerId(req.body.customerId, res);
     if (customerId === undefined) return;
+    const portalCheck = validatePortalFields(req.body, {}, customerId);
+    if (portalCheck.error) return res.status(400).json({ error: portalCheck.error });
     const now = Date.now();
     const kind = req.body.kind;
     // Ablehnender Schritt vor dem Persistieren: erst prüfen, dann auf die bekannten Schlüssel der
@@ -726,10 +760,10 @@ function createApp() {
     }
     const info = db
       .prepare(
-        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, ticket_mode, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?, ?)`
+        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, ticket_mode, portal_visible, portal_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?, ?, ?, ?)`
       )
-      .run(kind, String(req.body.name).trim(), customerId, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), dependsOnCheck.value, ticketModeCheck.value, now, now);
+      .run(kind, String(req.body.name).trim(), customerId, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), dependsOnCheck.value, ticketModeCheck.value, portalCheck.value.visible ? 1 : 0, portalCheck.value.name, now, now);
     db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
     res.status(201).json({ id: info.lastInsertRowid });
   });
@@ -752,6 +786,11 @@ function createApp() {
     if (ticketModeCheck.error) return res.status(400).json({ error: ticketModeCheck.error });
     const customerId = checkedCustomerId(req.body.customerId, res);
     if (customerId === undefined) return;
+    // Ein Monitor, dessen Kunde entfernt wird, verschwindet zugleich aus dem Portal (sonst stünde
+    // „sichtbar“ ohne Kunde in der Datenbank); alles andere prüft validatePortalFields.
+    const portalPrev = { visible: !!row.portal_visible && !(customerId == null && req.body.portalVisible === undefined), name: row.portal_name || null };
+    const portalCheck = validatePortalFields(req.body, portalPrev, customerId);
+    if (portalCheck.error) return res.status(400).json({ error: portalCheck.error });
     const existingConfig = JSON.parse(row.config || "{}");
     const configErr = validateKindConfig(row.kind, req.body.config);
     if (configErr) return res.status(400).json({ error: configErr });
@@ -781,7 +820,7 @@ function createApp() {
       }
     }
     db.prepare(
-      `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, depends_on_id = ?, ticket_mode = ?, updated_at = ? WHERE id = ?`
+      `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, depends_on_id = ?, ticket_mode = ?, portal_visible = ?, portal_name = ?, updated_at = ? WHERE id = ?`
     ).run(
       String(req.body.name).trim(),
       customerId,
@@ -792,6 +831,8 @@ function createApp() {
       req.body.active === false ? 0 : 1,
       dependsOnCheck.value,
       ticketModeCheck.value,
+      portalCheck.value.visible ? 1 : 0,
+      portalCheck.value.name,
       Date.now(),
       row.id
     );

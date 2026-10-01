@@ -50,6 +50,9 @@ window.portalCommon = (function () {
     }
     me = r.data;
     renderHeader();
+    // P9 portal-eins: andere Skripte der Seite (z. B. tiles.js) brauchen dieselbe Sitzung, ohne
+    // /api/me (und damit den Live-Check) ein zweites Mal aufzurufen.
+    document.dispatchEvent(new CustomEvent("portal:me", { detail: me }));
     return me;
   }
 
@@ -74,8 +77,12 @@ window.portalCommon = (function () {
   // Bereichsnavigation (Tiefe-Runde portal-inhalte) oben in <main>. „Berichte & Nachweise“ und
   // „IT-Notfall“ nur für Kontakte mit Zugang „alle Tickets“ -- die Inhalte prüfen die Ziel-Apps
   // ohnehin selbst, die Navigation soll nur keine leeren Bereiche anbieten.
+  // P9 portal-eins: „Status“ und „Dateien“ nur, wenn der Bereich für den Kunden freigeschaltet ist
+  // (me.sections aus dem Live-Check; Vorgabe aus).
   const NAV = [
     { href: "/tickets.html", label: "Vorgänge", match: ["/tickets.html", "/ticket.html", "/neues-ticket.html"] },
+    { href: "/status.html", label: "Status", match: ["/status.html"], section: "status" },
+    { href: "/dateien.html", label: "Dateien", match: ["/dateien.html"], section: "files" },
     { href: "/anleitungen.html", label: "Anleitungen", match: ["/anleitungen.html", "/anleitung.html"] },
     { href: "/angebote.html", label: "Angebote", match: ["/angebote.html"] },
     { href: "/berichte.html", label: "Berichte & Nachweise", match: ["/berichte.html", "/nachweis.html"], all: true },
@@ -91,6 +98,7 @@ window.portalCommon = (function () {
     nav.setAttribute("aria-label", "Bereiche");
     for (const item of NAV) {
       if (item.all && me.access !== "all") continue;
+      if (item.section && !(me.sections || []).includes(item.section)) continue;
       const a = document.createElement("a");
       a.className = "tab-btn";
       a.href = item.href;

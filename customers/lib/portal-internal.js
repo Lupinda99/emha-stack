@@ -15,6 +15,7 @@ const crypto = require("crypto");
 const { normalizeEmail } = require("./normalize");
 const logos = require("./customer-logos");
 const portalContext = require("./portal-context");
+const portalSections = require("./portal-sections");
 const { nextVersion, logChange } = require("./db");
 
 const EMAIL_MAX = 254;
@@ -46,7 +47,8 @@ function createPortalInternalRouter({ db, contextSecret = PORTAL_CONTEXT_SECRET 
     `SELECT c.id, c.customer_id, c.name, c.email, c.phone, c.mobile, c.portal_notify, c.deleted_at, c.portal_access,
             cu.name AS customer_name, cu.number AS customer_number, cu.status AS customer_status,
             cu.deleted_at AS customer_deleted_at, cu.merged_into AS customer_merged_into,
-            cu.portal_enabled AS customer_portal_enabled, cu.portal_enabled_at AS customer_portal_enabled_at
+            cu.portal_enabled AS customer_portal_enabled, cu.portal_enabled_at AS customer_portal_enabled_at,
+            cu.portal_sections_json AS customer_portal_sections_json
        FROM contacts c JOIN customers cu ON cu.id = c.customer_id
       WHERE c.id = ?`
   );
@@ -83,6 +85,9 @@ function createPortalInternalRouter({ db, contextSecret = PORTAL_CONTEXT_SECRET 
     // PORTAL_CONTEXT_SECRET (fehlkonfiguriert) gibt es keinen Kontext -- portal kann dann nichts
     // mehr bei tickets abrufen, statt mit einem Klartext-Ersatz weiterzumachen.
     const scope = row.portal_access === "all" ? "all" : "own";
+    // P9 portal-eins: freigeschaltete Abschnitte (Vorgabe keine). Signiert für die Ziel-Apps, die
+    // sie selbst prüfen; im Klartext unten NUR für die Navigation des Portals.
+    const sections = portalSections.enabledKeys(portalSections.parse(row.customer_portal_sections_json));
     const context = portalContext.sign(
       {
         contactCentralId: row.id,
@@ -95,6 +100,7 @@ function createPortalInternalRouter({ db, contextSecret = PORTAL_CONTEXT_SECRET 
         // Bugfix 2026-09-24, Befund 4: dieselbe Regel fuer die E-Mail -- ein im Portal angelegtes
         // Ticket braucht Melder/Melder-E-Mail, nie aus dem Rumpf, nur von hier.
         email: row.email || null,
+        sections,
       },
       contextSecret
     );
@@ -107,6 +113,7 @@ function createPortalInternalRouter({ db, contextSecret = PORTAL_CONTEXT_SECRET 
       // Tiefe-Runde portal-inhalte („Mein Profil“): die eigenen Angaben des Kontakts -- nur für
       // genau diesen, gerade geprüften Kontakt, nie für andere.
       profile: { email: row.email || null, phone: row.phone || null, mobile: row.mobile || null, notify: row.portal_notify !== 0 },
+      sections,
       context,
       customer: {
         id: row.customer_id,

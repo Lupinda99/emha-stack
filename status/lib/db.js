@@ -372,6 +372,18 @@ const MIGRATIONS = [
       }
     },
   },
+  // P9 portal-eins (Welle 3), rein additiv: „Im Kundenportal zeigen“ je Monitor (Vorgabe aus) und
+  // ein eigener Anzeigename fürs Portal (lib/portal-routes.js zeigt nie Ziel/URL, nur diesen Namen).
+  // Nummer 16 vorab vergeben; 14/15 belegen parallele Pakete.
+  {
+    version: 16,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE monitors ADD COLUMN portal_visible INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE monitors ADD COLUMN portal_name TEXT;
+      `);
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne

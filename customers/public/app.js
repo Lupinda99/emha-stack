@@ -691,6 +691,24 @@ if (window.stackRowMenu) {
 // Ansprechpartner der Zugriffsumfang, Anzeige des Stichtags. Schalter und Zugriffsumfang sind nur
 // für Administratoren änderbar (wie Zusammenführen/Deaktivieren oben) -- der Status ist nie nur an
 // der Farbe erkennbar, immer mit Zeichen UND Wort.
+//
+// P9 portal-eins: Bereiche des Portals je Kunde (Vorgabe aus). Ein Bereich zeigt im Portal nur, was
+// zusätzlich in der Ziel-App für das Portal markiert ist (status: Monitor, share: Freigabe).
+const PORTAL_SECTION_LABELS = {
+  status: "Status der überwachten Dienste",
+  files: "Dateien (Freigaben und „Datei an uns senden“)",
+};
+function portalSectionsFieldHtml(c) {
+  const keys = Object.keys(PORTAL_SECTION_LABELS);
+  return `<div class="field">
+      <span class="field-label">Bereiche im Portal</span>
+      ${can("customers.portal")
+        ? keys.map((key) => `<label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="${key}" ${c.portalSections[key] ? "checked" : ""}> ${escapeHtml(PORTAL_SECTION_LABELS[key])}</label>`).join("")
+        : `<ul class="list">${keys.map((key) => `<li class="list-row"><span>${escapeHtml(PORTAL_SECTION_LABELS[key])}</span><span class="spacer"></span><span class="badge ${c.portalSections[key] ? "badge-ok" : ""}">${c.portalSections[key] ? "✓ an" : "– aus"}</span></li>`).join("")}</ul>`}
+      <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich in status („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist.</p>
+    </div>`;
+}
+
 function portalCardHtml(c, contacts) {
   return `
     <section class="card" data-fold="portal">
@@ -703,6 +721,7 @@ function portalCardHtml(c, contacts) {
         </div>
         ${can("customers.portal") ? `<label class="switch-line"><input type="checkbox" id="portal-toggle" role="switch" ${c.portalEnabled ? "checked" : ""}> Portal für diesen Kunden</label>` : ""}
       </div>
+      ${c.portalEnabled ? portalSectionsFieldHtml(c) : ""}
       ${c.portalEnabled
         ? `<div class="field">
             <span class="field-label">Zugang je Ansprechpartner</span>
@@ -959,6 +978,23 @@ async function renderCustomerDetail(id) {
       stackDialog.error(err.message);
     }
   });
+  // P9 portal-eins: Bereiche des Portals einzeln schalten. Einschalten fragt nach (macht Inhalte für
+  // die Ansprechpartner des Kunden sichtbar), Ausschalten wirkt sofort beim nächsten Portal-Aufruf.
+  view.querySelectorAll(".portal-section-toggle").forEach((box) => box.addEventListener("change", async (ev) => {
+    const key = ev.target.dataset.section;
+    const on = ev.target.checked;
+    if (on && !(await stackDialog.confirm(`Bereich „${PORTAL_SECTION_LABELS[key]}“ im Kundenportal von „${c.name}“ einschalten? Sichtbar wird nur, was in der jeweiligen App ausdrücklich für das Kundenportal markiert ist.`, { title: "Kundenportal", confirmLabel: "Einschalten" }))) {
+      ev.target.checked = false;
+      return;
+    }
+    try {
+      await api(`/api/customers/${encodeURIComponent(c.id)}/portal-sections`, { method: "PUT", body: { [key]: on } });
+      render();
+    } catch (err) {
+      ev.target.checked = !on;
+      stackDialog.error(err.message);
+    }
+  }));
   view.querySelectorAll(".portal-access-select").forEach((sel) => sel.addEventListener("change", async (ev) => {
     try {
       await api(`/api/contacts/${encodeURIComponent(ev.target.dataset.id)}`, { method: "PUT", body: { portalAccess: ev.target.value } });

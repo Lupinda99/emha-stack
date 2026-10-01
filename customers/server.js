@@ -28,6 +28,7 @@ const V = require("./lib/validate");
 const fields = require("./lib/fields");
 const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = require("./console-api");
 const { createPortalInternalRouter } = require("./lib/portal-internal");
+const PORTAL_SECTIONS = require("./lib/portal-sections");
 const portalAdmin = require("./lib/portal-admin-client");
 const settingsMail = require("./lib/settings-mail-client");
 const { createStaffDirectory, mergeStaff } = require("./lib/staff-directory");
@@ -292,6 +293,8 @@ function createApp(options = {}) {
       // Review 2026-09-24, Befund 1 ("Stichtag"): wann das Portal für diesen Kunden zum ersten Mal
       // eingeschaltet wurde -- die Kundenakte zeigt das als "freigeschaltet seit …" an.
       portalEnabledAt: row.portal_enabled_at || null,
+      // P9 portal-eins: Abschnittsschalter (Vorgabe alles aus), siehe lib/portal-sections.js.
+      portalSections: PORTAL_SECTIONS.parse(row.portal_sections_json),
       owner: row.owner || null,
       billing: billingOut(row),
       automation: automationOut(row),
@@ -1249,6 +1252,36 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const result = updateAutomation(row, v.value, { actor: ctx.actor, app: "customers" });
     res.json({ customer: customerOut(result.customer) });
+  });
+
+  // P9 portal-eins: Abschnittsschalter des Kundenportals (Status, Dateien), Vorgabe aus. Dasselbe
+  // Recht wie das Portal selbst („Kundenportal freischalten“) -- in der Regeltabelle
+  // (lib/permissions.js) UND hier im Handler geprüft. Teilaktualisierung: nur die genannten
+  // Schalter ändern sich. Kein Sync-Feld (andere Apps brauchen es nicht) -- die Ziel-Apps sehen den
+  // Stand ausschließlich im signierten Kontext des nächsten Live-Checks.
+  app.put("/api/customers/:id/portal-sections", (req, res) => {
+    const ctx = ctxOf(req);
+    if (!ctx.user.isAdmin && !ctx.user.can("customers.portal")) return res.status(403).json({ error: "Die Bereiche des Kundenportals schaltet nur, wer das Recht „Kundenportal freischalten“ hat." });
+    const row = writableCustomer(req.params.id);
+    if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = PORTAL_SECTIONS.validate(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const before = PORTAL_SECTIONS.parse(row.portal_sections_json);
+    const next = { ...before, ...v.value };
+    const diff = PORTAL_SECTIONS.KEYS.filter((k) => before[k] !== next[k]).map((k) => ({
+      field: `portalSections.${k}`, label: `Portal-Bereich ${PORTAL_SECTIONS.labelOf(k)}`, from: before[k] ? "an" : "aus", to: next[k] ? "an" : "aus",
+    }));
+    if (diff.length) {
+      const now = Date.now();
+      db.transaction(() => {
+        db.prepare("UPDATE customers SET portal_sections_json = ?, updated_at = ? WHERE id = ?").run(PORTAL_SECTIONS.serialize(next), now, row.id);
+        logChange(db, row.id, {
+          actor: ctx.actor, app: "customers", ts: now, kind: "portal", diff,
+          summary: `Kundenportal-Abschnitte geändert: ${diff.map((d) => `${PORTAL_SECTIONS.labelOf(d.field.split(".")[1])}: ${d.to}`).join(", ")}`,
+        });
+      })();
+    }
+    res.json({ customer: customerOut(q.customer.get(row.id)) });
   });
 
   // Änderungsprotokoll einer Akte mit Filtern (Bereich, Ansprechpartner, Suchtext).

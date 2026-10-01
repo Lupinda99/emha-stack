@@ -372,6 +372,15 @@ const MIGRATIONS = [
       `);
     },
   },
+  // P9 portal-eins (Welle 3): Abschnittsschalter des Kundenportals je Kunde (lib/portal-sections.js).
+  // Vorgabe ALLES AUS -- auch für Bestandskunden mit eingeschaltetem Portal ändert sich nichts.
+  // Rein additiv. (Nummer 17 vorab vergeben; 15/16 belegen parallele Pakete.)
+  {
+    version: 17,
+    up: (db) => {
+      db.exec(`ALTER TABLE customers ADD COLUMN portal_sections_json TEXT NOT NULL DEFAULT '{"status":false,"files":false}'`);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

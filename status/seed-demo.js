@@ -15,7 +15,8 @@ const HELP = `Demo-Seed für status
 
 Legt drei fiktive Demo-Kunden mit je acht Monitoren (Website, Mailserver, Zertifikat, Blacklist,
 Domain-Ablauf, E-Mail-Sicherheit, DNS-Änderung, SMTP), einem inaktiven Backup-Heartbeat-Monitor
-und einer öffentlichen Statusseite an. Erkennt vorhandene Demo-Daten am
+und einer öffentlichen Statusseite an. Bei Musterbau GmbH erscheinen Website und Mailserver
+zusätzlich im Kundenportal („Im Kundenportal zeigen“). Erkennt vorhandene Demo-Daten am
 Kundennamen/Monitor-/Seitentitel und legt nichts doppelt an.
 
 Aufruf:
@@ -32,6 +33,11 @@ const DEMO_CUSTOMERS = [
 ];
 
 const HEARTBEAT_NAME = "Nächtliches Backup";
+
+// P9 portal-eins: im Demo-Kundenportal zeigt Musterbau GmbH genau diese zwei Monitore (Monitorname
+// → Anzeigename im Portal). Die übrigen bleiben intern -- Vorgabe ist „nicht im Portal“.
+const PORTAL_DEMO_CUSTOMER = "Musterbau GmbH";
+const PORTAL_DEMO_MONITORS = { Website: "Website", Mailserver: "E-Mail-Server" };
 
 // Gleiche, garantiert erreichbare Ziele (RFC 2606 .example/.com/.org) für alle drei Kunden — nur
 // der Kunde unterscheidet die Monitore, nicht das Ziel. Neuer Aufruf pro Kunde, damit niemand
@@ -84,6 +90,7 @@ async function run({ dryRun = false } = {}) {
     monitorsCreated: 0, monitorsExisting: 0,
     heartbeatsCreated: 0, heartbeatsExisting: 0,
     pagesCreated: 0, pagesExisting: 0,
+    portalMarked: 0,
   };
 
   for (const customerDef of DEMO_CUSTOMERS) {
@@ -125,6 +132,16 @@ async function run({ dryRun = false } = {}) {
           .run(m.kind, m.name, customerId, m.target, JSON.stringify(config), m.intervalSeconds, now, now);
         db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
         linkedMonitorIds.push(info.lastInsertRowid);
+      }
+    }
+
+    // Im Kundenportal zeigen (nur Musterbau, nur die zwei Demo-Monitore; idempotent).
+    if (customerDef.name === PORTAL_DEMO_CUSTOMER) {
+      for (const [monitorName, portalName] of Object.entries(PORTAL_DEMO_MONITORS)) {
+        const m = customerId ? findMonitorByName(db, customerId, monitorName) : null;
+        if (m && m.portal_visible && m.portal_name) continue;
+        summary.portalMarked++;
+        if (!dryRun && m) db.prepare("UPDATE monitors SET portal_visible = 1, portal_name = COALESCE(NULLIF(portal_name, ''), ?), updated_at = ? WHERE id = ?").run(portalName, Date.now(), m.id);
       }
     }
 
@@ -178,7 +195,8 @@ function printSummary(summary, dryRun) {
   console.log(`  Monitore ${verb}: ${summary.monitorsCreated} (bereits vorhanden: ${summary.monitorsExisting})`);
   console.log(`  Backup-Heartbeats ${verb}: ${summary.heartbeatsCreated} (bereits vorhanden: ${summary.heartbeatsExisting})`);
   console.log(`  Öffentliche Statusseiten ${verb}: ${summary.pagesCreated} (bereits vorhanden: ${summary.pagesExisting})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.monitorsCreated === 0 && summary.heartbeatsCreated === 0 && summary.pagesCreated === 0) {
+  if (summary.portalMarked) console.log(`  Im Kundenportal ${dryRun ? "würden gezeigt" : "gezeigt"}: ${summary.portalMarked} Monitor(e) von ${PORTAL_DEMO_CUSTOMER}`);
+  if (!dryRun && summary.customersCreated === 0 && summary.monitorsCreated === 0 && summary.heartbeatsCreated === 0 && summary.pagesCreated === 0 && summary.portalMarked === 0) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
