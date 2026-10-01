@@ -38,8 +38,9 @@ async function refusal(db, agent, type, { source = "manual", powerOverride = fal
   if (!def) return "Unbekannter Befehlstyp.";
   if (!agent) return "Agent nicht gefunden.";
   // Vorfall-Befehle auch an Agenten in Sicherheits-Quarantäne (Re-Audit R1, N13) — nie an einen,
-  // der auf Freigabe wartet. Zugestellt wird dort nur source 'incident' (agent-api.js).
-  const incidentOk = source === commandGuard.INCIDENT_SOURCE && commandGuard.incidentReachable(agent);
+  // der auf Freigabe wartet. Zugestellt wird dort nur source 'incident' (agent-api.js) und die
+  // Notfall-Typen (def.emergency: Fernsteuerung trennen, lib/command-guard.js EMERGENCY_TYPES).
+  const incidentOk = (source === commandGuard.INCIDENT_SOURCE || def.emergency) && commandGuard.incidentReachable(agent);
   if (agent.status !== "active" && !incidentOk) {
     return agentStatusSentence(agent);
   }

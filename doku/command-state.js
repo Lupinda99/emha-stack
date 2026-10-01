@@ -212,12 +212,20 @@ const COMMAND_TYPES = {
   UNINSTALL_AGENT:  { label: "Agent deinstallieren", expiresMinutes: 3 * 24 * 60, permission: "rmm.agent.uninstall", lane: "job", dedicatedRoute: true,
                       minAgent: "2.7.0", runLimitSeconds: 30 * 60,
                       params: { hostname: { kind: "text", max: 255, re: /^[A-Za-z0-9._-]{1,255}$/ } } },
+
+  // Seit Agent 2.7.4 (Nutzerentscheidung 2026-10-01): offene Fernsteuerungs-Sitzungen trennen, indem
+  // der Agent den Mesh-Agent-Dienst neu startet. MeshCentral selbst trennt ohne seinen
+  // Desktop-Multiplexer nichts, und der schließt WebRTC aus. Angelegt nur von doku selbst
+  // (remote-routes.js resetSessions, beim Entziehen von Rechten) — dedicatedRoute, kein Knopf.
+  // emergency: auch an Agenten in Quarantäne und bei Notaus (lib/command-guard.js EMERGENCY_TYPES).
+  REMOTE_RESET:     { label: "Fernsteuerung trennen", expiresMinutes: 15, permission: "rmm.remote.desktop", lane: "interactive", dedicatedRoute: true,
+                      emergency: true, minAgent: "2.7.4", params: {} },
 };
 
 // Notaus (agent_commands AUS): was trotzdem zugestellt wird, entscheidet lib/command-guard.js
-// (ALWAYS_DELIVER: PROCESS_LIST, PROCESS_KILL, CANCEL_COMMAND). Dieselbe Liste steht im Agenten
-// (Core/AgentCommands.cs); hier nur als Spiegel für Tests und Anzeige.
-const KILL_SWITCH_EXEMPT = new Set(["PROCESS_LIST", "PROCESS_KILL", "CANCEL_COMMAND"]);
+// (ALWAYS_DELIVER: PROCESS_LIST, PROCESS_KILL, CANCEL_COMMAND, REMOTE_RESET). Dieselbe Liste steht
+// im Agenten (Core/AgentCommands.cs); hier nur als Spiegel für Tests und Anzeige.
+const KILL_SWITCH_EXEMPT = new Set(["PROCESS_LIST", "PROCESS_KILL", "CANCEL_COMMAND", "REMOTE_RESET"]);
 
 // Ab welcher Agent-Version ein Typ bekannt ist. Die ersten vier kann jeder Agent seit 2.0; alles
 // andere kam mit dem Ausbau. Der Server lehnt einen Befehl an einen zu alten Agenten mit einer

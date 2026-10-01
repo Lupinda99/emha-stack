@@ -156,6 +156,8 @@ public sealed class AgentCommandsTests
     [InlineData("CANCEL_COMMAND", true)]
     [InlineData("PROCESS_KILL", true)]
     [InlineData("PROCESS_LIST", true)]
+    [InlineData("REMOTE_RESET", true)]
+    [InlineData("REMOTE_INSTALL", false)]
     [InlineData("RUN_SCRIPT", false)]
     [InlineData("UNINSTALL_AGENT", false)]
     public void KillSwitchExempt(string type, bool expected) => Assert.Equal(expected, AgentCommands.KillSwitchExempt(type));

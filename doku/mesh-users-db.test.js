@@ -276,4 +276,58 @@ if (!enabled) {
     await db.pool.query(`UPDATE rmm_agents SET status = 'active' WHERE id = $1`, [agentB.id]);
   });
 
+  // Nutzerentscheidung 2026-10-01: offene Sitzungen trennt der EMHA-Agent (REMOTE_RESET) — welche
+  // Geräte der Haken bekommt.
+  test("Trennen: Offboarding trifft Gerät mit Recht und Gerät mit Sitzung der letzten 48 h; Ablauf trennt nicht; Notaus auch ohne gültiges Recht", async () => {
+    const calls = [];
+    meshUsers.onSessionReset(async (_db, ids, ctx) => {
+      calls.push({ ids: [...ids].sort((a, b) => a - b), reason: ctx.reason });
+      return ids.length;
+    });
+    try {
+      const IDA = { uid: "1d1d1d1d1d1d0000", username: "ida", email: "ida@example.test", name: "Ida" };
+      const meshUser = "user//t-1d1d1d1d1d1d";
+      const sid = (await db.pool.query(
+        `INSERT INTO rmm_remote_sessions (agent_id, customer_id, opened_by, mode, mesh_user) VALUES ($1, $2, $3, 'desktop', $4) RETURNING id`,
+        [agentA.id, agentA.customer_id, IDA.email, meshUser])).rows[0].id;
+      await meshUsers.openGrant(db.pool, fakeMesh(), { identity: IDA, agent: agentA, mode: "desktop", sessionId: sid });
+      // Auf B vor drei Stunden geöffnet, Recht längst weg — die Sitzung kann trotzdem noch laufen.
+      await db.pool.query(
+        `INSERT INTO rmm_remote_sessions (agent_id, customer_id, opened_by, mode, mesh_user, opened_at) VALUES ($1, $2, $3, 'desktop', $4, now() - interval '3 hours')`,
+        [agentB.id, agentB.customer_id, IDA.email, meshUser]);
+
+      const r = await meshUsers.deleteMeshUser(db.pool, fakeMesh(), { meshUser, reason: "authentik-deaktiviert", actor: "Aufräumlauf" });
+      assert.equal(r.deleted, true);
+      assert.deepEqual(calls.at(-1), { ids: [agentA.id, agentB.id].sort((a, b) => a - b), reason: "authentik-deaktiviert" });
+
+      const before = calls.length;
+      await meshUsers.revokeGrants(db.pool, fakeMesh(), { filter: { expired: true }, reason: "abgelaufen" });
+      assert.equal(calls.length, before, "Ablauf trennt nicht");
+
+      const byNode = await meshUsers.revokeGrants(db.pool, fakeMesh(), { filter: { nodeId: "node//bbbb" }, reason: "entzogen", endSessions: true });
+      assert.deepEqual(calls.at(-1).ids, [agentB.id], "von Hand je Gerät: genau dieses Gerät");
+      assert.equal(byNode.reset, 1);
+
+      const lock = await meshUsers.revokeForLock(db.pool, fakeMesh(), { scope: "agent", id: agentB.id, level: "all", reason: "notaus" });
+      assert.equal(lock.requested, 0, "kein gültiges Recht mehr");
+      assert.equal(lock.reset, 1, "aber eine Sitzung der letzten 48 h — trennen");
+      assert.deepEqual(calls.at(-1), { ids: [agentB.id], reason: "notaus" });
+
+      // Review 2026-10-01: die Vorgabe erlaubt keine Konsole — ein reines Bildschirm-Recht darf der
+      // Aufräumlauf (revokeByPolicy) weder entziehen noch trennen.
+      const remote = require("./remote-routes");
+      const JO = { uid: "10101010101010aa", username: "jo", email: "jo@example.test", name: "Jo" };
+      await meshUsers.openGrant(db.pool, fakeMesh(), { identity: JO, agent: agentA, mode: "desktop", sessionId: await session(agentA, JO, "desktop") });
+      const beforePolicy = calls.length;
+      await remote.revokeByPolicy(db.pool, fakeMesh(), meshUsers, { actor: "Aufräumlauf" });
+      await remote.revokeByPolicy(db.pool, fakeMesh(), meshUsers, { actor: "Aufräumlauf" });
+      assert.equal(calls.length, beforePolicy, "nichts zu trennen");
+      const joLive = (await db.pool.query(
+        `SELECT count(*)::int AS n FROM rmm_remote_grants WHERE mesh_user = 'user//t-101010101010' AND revoked_at IS NULL`)).rows[0].n;
+      assert.equal(joLive, 1, "Bildschirm-Recht bleibt");
+    } finally {
+      meshUsers.onSessionReset(null);
+    }
+  });
+
 }

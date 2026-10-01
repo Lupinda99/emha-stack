@@ -3783,10 +3783,10 @@ function revokeRemoteForAgents(ids, reason, actor = "system") {
 function revokeRemoteForLock(opts, auditBase) {
   if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
   meshUsers.revokeForLock(pool, meshClient, opts).then((r) => {
-    if (!r.requested) return null;
+    if (!r.requested && !r.reset) return null;
     return logAudit(pool, {
       ...auditBase, entityType: "rmm_remote_sessions", action: "remote-revoke", result: r.errors.length ? "error" : "ok", actor: opts.actor,
-      detail: `Fernsteuerungs-Rechte entzogen (${opts.reason === "notaus" ? `Notaus ${opts.level === "all" ? "alles" : "Skripte und Automatik"}` : ({ gesperrt: "Agent gesperrt", vorfall: "Vorfall geöffnet", abgemeldet: "Agent abgemeldet", profil: "Registrierungsprofil widerrufen" }[opts.reason] || "Quarantäne")}): ${r.revoked} von ${r.requested} von MeshCentral bestätigt`,
+      detail: `Fernsteuerungs-Rechte entzogen (${opts.reason === "notaus" ? `Notaus ${opts.level === "all" ? "alles" : "Skripte und Automatik"}` : ({ gesperrt: "Agent gesperrt", vorfall: "Vorfall geöffnet", abgemeldet: "Agent abgemeldet", profil: "Registrierungsprofil widerrufen" }[opts.reason] || "Quarantäne")}): ${r.revoked} von ${r.requested} von MeshCentral bestätigt${r.reset ? `; offene Sitzungen auf ${r.reset} Gerät(en) werden getrennt` : ""}`,
     });
   }).catch((err) => console.error("Fernsteuerung entziehen:", err.message));
 }
@@ -4627,6 +4627,10 @@ const fileTransfers = require("./files-routes").register(app, {
 // Steuerkanal-Client für Sitzungsstart, Offboarding und den Aufräumlauf unten.
 const meshClient = require("./lib/mesh-control").createClient();
 const meshUsers = require("./lib/mesh-users");
+// Offene Sitzungen trennen, wenn Rechte mit endSessions entzogen werden (Notaus, Quarantäne,
+// Rechte entziehen, Offboarding, verschärfte Richtlinie): REMOTE_RESET an den EMHA-Agenten.
+meshUsers.onSessionReset((db, agentIds, ctx) =>
+  require("./remote-routes").resetSessions(db, agentIds, { ...ctx, logAudit }).then((r) => r.commandIds.length));
 require("./remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8, isAdminReq, mesh: meshClient, meshUsers });
 // Schnellaktionen am Gerät (lib/quick-actions.js): was von den häufigen Befehlen gerade wirklich geht.
 require("./lib/quick-actions").register(app, {

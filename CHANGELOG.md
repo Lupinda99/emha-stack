@@ -8,6 +8,14 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
+- **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
+  eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals
+  Desktop-Multiplexer (aus, schließt WebRTC aus), das Löschen des Benutzers lässt Relays offen. Jetzt startet der
+  EMHA-Agent den Dienst „Mesh Agent" neu (neuer Befehl `REMOTE_RESET`, Agent 2.7.4): jede Sitzung auf dem Gerät
+  endet, auch WebRTC. Zustellung auch bei Notaus und in der Quarantäne; Notaus „Skripte" trennt jetzt ebenfalls
+  (Konsole/Dateien). Ältere Agenten: Verlaufseintrag statt stillem Weiterlaufen. Handbuch korrigiert.
+
 ### Geändert (Fernsteuerung WebRTC, Nutzerentscheidung 2026-10-01)
 - **Direkte Verbindung**: MeshCentral `WebRTC: true` mit STUN von Cloudflare und Google (`webrtcConfig`). Nach dem
   Aufbau über den Server wechselt der Bildschirm, wenn das Netz es zulässt, auf eine direkte Verbindung Browser–Agent

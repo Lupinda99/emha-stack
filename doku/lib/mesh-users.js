@@ -22,13 +22,32 @@
 //
 // Laufende Sitzungen bei Ablauf: das Recht wird entzogen (kein neuer Verbindungsaufbau), eine
 // schon offene Verbindung trennt der Ablauf NICHT — sonst bräche eine lange Arbeit nach zwei
-// Stunden mitten ab. Getrennt wird beim Entziehen von Hand und beim Offboarding.
+// Stunden mitten ab. Getrennt wird beim Entziehen von Hand, beim Offboarding, bei Notaus und
+// Quarantäne und bei einer verschärften Richtlinie (endSessions).
+//
+// Trennen (Nutzerentscheidung 2026-10-01): MeshCentral beendet eine offene Sitzung nur mit seinem
+// Desktop-Multiplexer (endDesktopMultiplex) — der ist aus, weil er die direkte Verbindung (WebRTC)
+// ausschließt —, und das Löschen eines Benutzers lässt seine offenen Verbindungen stehen. Deshalb
+// ruft revokeGrants mit endSessions den Haken onSessionReset (server.js → remote-routes.js
+// resetSessions): der EMHA-Agent startet den Mesh-Agent-Dienst neu (REMOTE_RESET, ab 2.7.4). Das
+// trennt JEDE Sitzung auf dem Gerät, auch die anderer Techniker — die verbinden mit ihrem noch
+// gültigen Recht einfach neu.
 "use strict";
 
 const { rightsFor, meshUserFor } = require("./mesh-control");
 
 const GRANT_MINUTES = Math.min(Math.max(Number(process.env.REMOTE_GRANT_MINUTES) || 120, 10), 720);
 const IDLE_DAYS = 30;
+// Eine offene Sitzung überdauert den Ablauf ihres Rechts. Wie lange zurück eine Sitzung als
+// „vielleicht noch offen“ zählt, wenn getrennt werden soll.
+const RECENT_SESSION_HOURS = 48;
+
+// Haken zum Trennen offener Sitzungen: (db, agentIds, {actor, reason}) → Zahl angelegter Befehle.
+// Ohne Haken (Tests, Werkzeuge) wird nur entzogen.
+let sessionReset = null;
+function onSessionReset(fn) {
+  sessionReset = typeof fn === "function" ? fn : null;
+}
 const CLEANUP_LOCK = 450451; // pg_try_advisory_lock-Schlüssel des Aufräumlaufs
 
 // Ein Recht, das in MeshCentral (noch) gelten kann: gewünscht und gültig, oder entzogen, aber
@@ -154,7 +173,8 @@ async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor }) 
 // Rechte zurücknehmen. `filter`: { meshUser } | { nodeId } | { grantIds } | { expired: true } |
 // { agentIds, modes? } (Notaus/Quarantäne, revokeForLock). Der Wunsch steht sofort in der
 // Datenbank; als entzogen gilt er erst, wenn MeshCentral den neuen Stand bestätigt (mesh_synced).
-// endSessions: offene Desktop-Betrachter trennen.
+// endSessions: offene Sitzungen trennen (MeshCentral-Multiplexer, falls an, und REMOTE_RESET über
+// den Haken für jedes Gerät, auf dem zu diesem Filter eine Sitzung offen sein kann).
 async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions = false }) {
   let where;
   let params;
@@ -170,7 +190,7 @@ async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions 
   const { rows } = await db.query(
     `UPDATE rmm_remote_grants SET revoked_at = now(), revoked_by = $${params.length + 1}, revoke_reason = $${params.length + 2}, mesh_synced = false
       WHERE revoked_at IS NULL AND ${where}
-      RETURNING id, session_id, mesh_user, node_id`,
+      RETURNING id, session_id, mesh_user, node_id, agent_id`,
     [...params, actor, reason]
   );
   const pairs = new Map();
@@ -185,23 +205,68 @@ async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions 
   await closeSessionsWithoutGrants(db, rows.map((r) => r.session_id).filter(Boolean));
   const confirmed = rows.length ? (await db.query(
     `SELECT count(*)::int AS n FROM rmm_remote_grants WHERE id = ANY($1::bigint[]) AND mesh_synced`, [rows.map((r) => r.id)])).rows[0].n : 0;
-  return { revoked: confirmed, requested: rows.length, pairs: pairs.size, errors };
+  // Unabhängig davon, ob MeshCentral den Entzug bestätigt hat: das Trennen läuft über den Agenten.
+  let reset = 0;
+  if (endSessions && sessionReset) {
+    try {
+      const ids = await agentsToReset(db, filter, rows);
+      if (ids.length) reset = (await sessionReset(db, ids, { actor, reason })) || 0;
+    } catch (err) {
+      errors.push(`Sitzungen trennen: ${err.message}`);
+    }
+  }
+  return { revoked: confirmed, requested: rows.length, pairs: pairs.size, errors, reset };
+}
+
+// Geräte, auf denen zu diesem Filter eine Sitzung offen sein kann: die der eben entzogenen Rechte,
+// dazu je nach Filter das Gerät selbst (nodeId, agentIds) bzw. die Geräte, auf denen der Benutzer
+// in den letzten RECENT_SESSION_HOURS eine Sitzung geöffnet hat (meshUser, z. B. Offboarding).
+async function agentsToReset(db, filter, rows) {
+  const ids = new Set(rows.map((r) => Number(r.agent_id)).filter(Boolean));
+  let extra = [];
+  if (filter.meshUser) {
+    extra = (await db.query(
+      `SELECT DISTINCT agent_id FROM rmm_remote_sessions
+        WHERE mesh_user = $1 AND agent_id IS NOT NULL AND opened_at > now() - make_interval(hours => $2)`,
+      [filter.meshUser, RECENT_SESSION_HOURS])).rows.map((r) => r.agent_id);
+  } else if (filter.nodeId) {
+    extra = (await db.query(`SELECT id FROM rmm_agents WHERE mesh_node_id = $1`, [filter.nodeId])).rows.map((r) => r.id);
+  } else if (Array.isArray(filter.agentIds) && filter.agentIds.length) {
+    // Nur Agenten mit einer Sitzung der letzten RECENT_SESSION_HOURS in genau diesen Modi — ein
+    // Agent ohne entzogenes Recht und ohne solche Sitzung hat nichts zu trennen (Review 2026-10-01).
+    const modes = Array.isArray(filter.modes) && filter.modes.length ? filter.modes : ["desktop", "terminal", "files"];
+    extra = (await db.query(
+      `SELECT DISTINCT agent_id FROM rmm_remote_sessions
+        WHERE agent_id = ANY($1::int[]) AND mode = ANY($2::text[]) AND opened_at > now() - make_interval(hours => $3)`,
+      [filter.agentIds, modes, RECENT_SESSION_HOURS])).rows.map((r) => r.agent_id);
+  }
+  for (const id of extra) if (Number(id)) ids.add(Number(id));
+  return [...ids];
 }
 
 // Notaus umgelegt bzw. Agent in Quarantäne gestellt (Re-Audit R1, N12): laufende Rechte der
-// betroffenen Agenten entziehen. level "all" (Notaus „alles", Quarantäne): alle Modi, offene
-// Desktop-Sitzungen werden getrennt; "scripts" (Notaus „Skripte und Automatik"): Konsole und
-// Dateien. scope: global | customer | location | device | agent, id dazu. Eine neue Sitzung prüft
-// danach remote-routes.js sessionRefusal (auf gesperrten Geräten nur Desktop mit rmm.incident).
+// betroffenen Agenten entziehen und offene Sitzungen trennen. level "all" (Notaus „alles",
+// Quarantäne): alle Modi; "scripts" (Notaus „Skripte und Automatik"): Konsole und Dateien — das
+// Trennen beendet dort auch einen offenen Bildschirm (der Neustart des Mesh-Agenten trifft alles),
+// der Bildschirm lässt sich mit dem weiter gültigen Recht sofort neu öffnen.
+// Betroffen sind Agenten mit gültigem Recht ODER einer Sitzung der letzten RECENT_SESSION_HOURS in
+// diesen Modi: eine offene Sitzung überdauert den Ablauf ihres Rechts.
+// scope: global | customer | location | device | agent, id dazu. Eine neue Sitzung prüft danach
+// remote-routes.js sessionRefusal (auf gesperrten Geräten nur Desktop mit rmm.incident).
 async function revokeForLock(db, mesh, { scope, id = null, level = "all", reason, actor = "" }) {
   const col = { customer: "customer_id", location: "location_id", device: "general_device_id", agent: "id" }[scope];
   if (scope !== "global" && !col) throw new Error("revokeForLock: unbekannte Ebene");
-  const { rows } = await db.query(
-    `SELECT DISTINCT a.id FROM rmm_agents a JOIN rmm_remote_grants g ON g.agent_id = a.id
-      WHERE g.revoked_at IS NULL AND g.expires_at > now()${col ? ` AND a.${col} = $1` : ""}`, col ? [id] : []);
-  if (!rows.length) return { revoked: 0, requested: 0, pairs: 0, errors: [] };
   const modes = level === "all" ? ["desktop", "terminal", "files"] : ["terminal", "files"];
-  return revokeGrants(db, mesh, { filter: { agentIds: rows.map((r) => r.id), modes }, reason, actor, endSessions: level === "all" });
+  const { rows } = await db.query(
+    `SELECT a.id FROM rmm_agents a
+      WHERE ${col ? `a.${col} = $3 AND ` : ""}(
+        EXISTS (SELECT 1 FROM rmm_remote_grants g
+                 WHERE g.agent_id = a.id AND g.revoked_at IS NULL AND g.expires_at > now() AND g.mode = ANY($1::text[]))
+        OR EXISTS (SELECT 1 FROM rmm_remote_sessions s
+                    WHERE s.agent_id = a.id AND s.mode = ANY($1::text[]) AND s.opened_at > now() - make_interval(hours => $2)))`,
+    col ? [modes, RECENT_SESSION_HOURS, id] : [modes, RECENT_SESSION_HOURS]);
+  if (!rows.length) return { revoked: 0, requested: 0, pairs: 0, errors: [], reset: 0 };
+  return revokeGrants(db, mesh, { filter: { agentIds: rows.map((r) => r.id), modes }, reason, actor, endSessions: true });
 }
 
 // Eine Sitzung gilt als beendet, sobald keins ihrer Rechte mehr (möglicherweise) gilt.
@@ -312,5 +377,5 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
 
 module.exports = {
   identityOf, openGrant, revokeGrants, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
-  GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL,
+  onSessionReset, agentsToReset, GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL, RECENT_SESSION_HOURS,
 };

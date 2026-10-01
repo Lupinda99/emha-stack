@@ -6,8 +6,9 @@ internal static class AgentCommands
     // Was auch bei Notaus (agent_commands AUS) noch ausgeführt wird: die Gegenmittel. Ein Notaus
     // hält Skripte an, die gerade auf allen Geräten Schaden anrichten — dann muss man sie
     // abbrechen, die PID finden und den Prozess beenden können (Tiefen-Audit A8, Szenario 15).
-    // Dieselbe Liste steht serverseitig in lib/command-guard.js (ALWAYS_DELIVER).
-    public static bool KillSwitchExempt(string type) => type is "CANCEL_COMMAND" or "PROCESS_KILL" or "PROCESS_LIST";
+    // Seit 2.7.4 dazu REMOTE_RESET: offene Fernsteuerungs-Sitzungen trennen — beim Notaus genau das,
+    // was gewollt ist. Dieselbe Liste steht serverseitig in lib/command-guard.js (ALWAYS_DELIVER).
+    public static bool KillSwitchExempt(string type) => type is "CANCEL_COMMAND" or "PROCESS_KILL" or "PROCESS_LIST" or "REMOTE_RESET";
 
     // UNINSTALL_AGENT trägt den Rechnernamen, den der Techniker bestätigt hat. Passt er nicht zu
     // diesem Rechner, wird nichts entfernt — ein falsch zugeordneter Agent (geklonte VM, gleicher

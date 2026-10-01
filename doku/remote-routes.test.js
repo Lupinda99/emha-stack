@@ -123,7 +123,7 @@ function fakeMesh(moves, { moveError = null, moveResult = "unchanged" } = {}) {
   };
 }
 
-function harness({ perms = [], agent = null, grantError = null, admin = false, flags = [], incidentOpen = false, moveError = null, moveResult = "unchanged", revokeErrors = [] } = {}) {
+function harness({ perms = [], agent = null, grantError = null, admin = false, flags = [], incidentOpen = false, moveError = null, moveResult = "unchanged", revokeErrors = [], revokeReset = 0, resetStatuses = [] } = {}) {
   const routes = {};
   const app = {
     get: (p, h) => { routes[`GET ${p}`] = h; },
@@ -140,6 +140,8 @@ function harness({ perms = [], agent = null, grantError = null, admin = false, f
       if (/FROM rmm_feature_flags/.test(sql)) return { rows: flags };
       if (/FROM rmm_incidents/.test(sql)) return { rows: incidentOpen ? [{ "?column?": 1 }] : [] };
       if (/INSERT INTO rmm_remote_sessions/.test(sql)) return { rows: [{ id: 55 }] };
+      // waitForReset: Zustand des letzten REMOTE_RESET, der Reihe nach.
+      if (/SELECT status FROM rmm_commands/.test(sql)) return { rows: resetStatuses.length ? [{ status: resetStatuses.shift() }] : [] };
       return { rows: [] };
     },
   };
@@ -148,7 +150,7 @@ function harness({ perms = [], agent = null, grantError = null, admin = false, f
   const meshUsers = {
     identityOf: realUsers.identityOf,
     GRANT_MINUTES: realUsers.GRANT_MINUTES,
-    async revokeGrants(_pool, _mesh, args) { grants.push({ revoke: args }); return { revoked: 1, requested: 1, pairs: 1, errors: revokeErrors }; },
+    async revokeGrants(_pool, _mesh, args) { grants.push({ revoke: args }); return { revoked: 1, requested: 1, pairs: 1, errors: revokeErrors, reset: revokeReset }; },
     async openGrant(_pool, _mesh, args) {
       grants.push(args);
       if (grantError) throw grantError;
@@ -164,7 +166,7 @@ function harness({ perms = [], agent = null, grantError = null, admin = false, f
   const logAudit = async (_pool, entry) => { audits.push(entry); };
   const currentUser = (req) => req.header("X-Authentik-Email") || "unbekannt";
   const moves = [];
-  remote.register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, isAdminReq: () => admin, mesh: fakeMesh(moves, { moveError, moveResult }), meshUsers });
+  remote.register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, isAdminReq: () => admin, mesh: fakeMesh(moves, { moveError, moveResult }), meshUsers, resetWaitMs: 3000 });
   return { routes, queries, audits, grants, moves };
 }
 
@@ -540,4 +542,114 @@ test("Review S5: disallowedModes — was eine verschärfte Richtlinie bzw. der A
   assert.deepEqual(d({ status: "revoked" }, {}), ["desktop", "terminal", "files"]);
   assert.deepEqual(d({ status: "quarantined", approval_pending_at: "2026-09-26T10:00:00Z" }, {}), ["desktop", "terminal", "files"]);
   assert.deepEqual(d({ status: "quarantined" }, {}), [], "Quarantäne entscheidet der Sitzungsstart (rmm.incident), nicht der Aufräumlauf");
+});
+
+// ---- Offene Sitzungen trennen (REMOTE_RESET, Nutzerentscheidung 2026-10-01) --------------------
+
+const commandQueue = require("./command-queue");
+const commandStateMod = require("./command-state");
+const commandGuardMod = require("./lib/command-guard");
+
+test("REMOTE_RESET: nur von doku selbst, ab Agent 2.7.4, auch bei Notaus und in der Quarantäne", () => {
+  const def = commandStateMod.COMMAND_TYPES.REMOTE_RESET;
+  assert.equal(def.dedicatedRoute, true, "kein Knopf über die allgemeine Befehlsroute");
+  assert.equal(def.emergency, true);
+  assert.equal(def.minAgent, "2.7.4");
+  assert.equal(def.capability, undefined, "nimmt nur Zugriff weg — keine Fähigkeit der Richtlinie");
+  assert.ok(commandStateMod.KILL_SWITCH_EXEMPT.has("REMOTE_RESET"));
+  assert.ok(commandGuardMod.ALWAYS_DELIVER.includes("REMOTE_RESET"));
+  assert.equal(commandGuardMod.isDeliverable({ type: "REMOTE_RESET", source: "revoke" }, { all: true, scripts: true, incident: true }), true);
+  assert.match(commandGuardMod.quarantineDeliverableSql().sql, /type IN \('REMOTE_RESET'\)/);
+  // Spiegel: Server und Notaus-Ausnahme sind dieselbe Menge.
+  assert.deepEqual([...commandStateMod.KILL_SWITCH_EXEMPT].sort(), [...commandGuardMod.ALWAYS_DELIVER].sort());
+});
+
+function resetPool({ agents = [], running = null } = {}) {
+  const queries = [];
+  return {
+    queries,
+    async query(sql, params) {
+      queries.push({ sql, params });
+      if (/FROM rmm_agents WHERE id = ANY/.test(sql)) return { rows: agents.filter((a) => params[0].includes(a.id)) };
+      if (/type = 'REMOTE_RESET' AND status IN/.test(sql)) return { rows: running && running.agentId === params[0] ? [{ id: running.id }] : [] };
+      return { rows: [] };
+    },
+  };
+}
+
+test("resetSessions: je Gerät ein REMOTE_RESET, laufendes Trennen nicht doppelt, zu alter Agent steht im Verlauf", async (t) => {
+  const A = { id: 1, customer_id: 3, hostname: "PC-1", mesh_node_id: "node//a", general_device_id: 11, status: "active" };
+  const B = { id: 2, customer_id: 3, hostname: "PC-2", mesh_node_id: "node//b", general_device_id: 12, status: "active" };
+  const C = { id: 3, customer_id: 3, hostname: "PC-3", mesh_node_id: "node//c", general_device_id: 13, status: "active" };
+  const enq = [];
+  t.mock.method(commandQueue, "enqueue", async (_db, args) => {
+    enq.push(args);
+    return args.agent.id === 3 ? { error: "Agent 2.7.3 ist zu alt (nötig 2.7.4)." } : { id: `cmd-${args.agent.id}` };
+  });
+  const audits = [];
+  const pool = resetPool({ agents: [A, B, C], running: { agentId: 2, id: "cmd-alt" } });
+  const r = await remote.resetSessions(pool, [1, 2, 3, 3, 0, "x"], { actor: "anna@example.test", reason: "notaus", logAudit: async (_p, e) => { audits.push(e); } });
+  assert.deepEqual(enq.map((e) => e.agent.id), [1, 3], "B hat schon ein laufendes Trennen");
+  assert.ok(enq.every((e) => e.type === "REMOTE_RESET" && e.source === "revoke" && e.createdBy === "anna@example.test"));
+  assert.match(enq[0].auditDetail, /Notaus/);
+  assert.equal(r.queued, 1);
+  assert.deepEqual(r.commandIds, ["cmd-1", "cmd-alt"]);
+  assert.deepEqual(r.refused.map((x) => x.agentId), [3]);
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].result, "error");
+  assert.match(audits[0].detail, /nicht getrennt.*zu alt/);
+  // Nur Geräte mit eingerichteter Fernsteuerung (mesh_node_id) kommen aus der Abfrage.
+  assert.match(pool.queries[0].sql, /mesh_node_id <> ''/);
+});
+
+test("waitForReset: wartet bis zum Endzustand, sonst Zeitüberschreitung", async () => {
+  const seq = (statuses) => ({ async query() { return { rows: statuses.length ? [{ status: statuses.shift() }] : [] }; } });
+  assert.equal(await remote.waitForReset(seq(["queued", "delivered", "success"]), 1, 5000), "success");
+  assert.equal(await remote.waitForReset(seq([]), 1, 5000), "none");
+  const t0 = Date.now();
+  assert.equal(await remote.waitForReset(seq(["queued", "queued", "queued", "queued"]), 1, 600), "timeout");
+  assert.ok(Date.now() - t0 < 3000);
+});
+
+test("Sitzung: verschärfte Richtlinie → erst trennen lassen, dann Recht und Token", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: SET_BY_CUSTOMER }));
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: { ...AGENT, mesh_group: "unattended" }, moveResult: "moved", revokeReset: 1, resetStatuses: ["delivered", "running", "success"] });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 200);
+  const waits = h.queries.filter((q) => /SELECT status FROM rmm_commands/.test(q.sql)).length;
+  assert.equal(waits, 3, "bis zum Erfolg gewartet");
+  const lastWait = h.queries.map((q) => q.sql).lastIndexOf(h.queries.filter((q) => /SELECT status FROM rmm_commands/.test(q.sql)).at(-1).sql);
+  assert.ok(lastWait < h.queries.findIndex((q) => /INSERT INTO rmm_remote_sessions/.test(q.sql)), "vor dem Sitzungseintrag");
+  assert.equal(h.grants.at(-1).mode, "desktop");
+});
+
+test("resetSessions: ein Fehler bei einem Gerät hält die übrigen nicht auf; Aufräumlauf trennt dasselbe Gerät höchstens stündlich", async (t) => {
+  const A = { id: 1, customer_id: 3, hostname: "PC-1", mesh_node_id: "node//a", status: "active" };
+  const B = { id: 2, customer_id: 3, hostname: "PC-2", mesh_node_id: "node//b", status: "active" };
+  t.mock.method(commandQueue, "enqueue", async (_db, args) => {
+    if (args.agent.id === 1) throw new Error("Verbindung zur Datenbank weg");
+    return { id: `cmd-${args.agent.id}` };
+  });
+  const audits = [];
+  const pool = resetPool({ agents: [A, B] });
+  const r = await remote.resetSessions(pool, [1, 2], { reason: "notaus", logAudit: async (_p, e) => { audits.push(e); } });
+  assert.equal(r.queued, 1);
+  assert.deepEqual(r.commandIds, ["cmd-2"]);
+  assert.match(audits[0].detail, /nicht getrennt.*Datenbank weg/);
+
+  const dedupe = (q) => q.find((x) => /type = 'REMOTE_RESET' AND status IN/.test(x.sql));
+  assert.doesNotMatch(dedupe(pool.queries).sql, /'success'/);
+  assert.equal(dedupe(pool.queries).params[1], 2, "sonst nur ein laufendes Trennen der letzten 2 Minuten");
+  const cleanup = resetPool({ agents: [B] });
+  await remote.resetSessions(cleanup, [2], { actor: "Aufräumlauf", reason: "authentik-deaktiviert" });
+  assert.match(dedupe(cleanup.queries).sql, /'success'/);
+  assert.equal(dedupe(cleanup.queries).params[1], 60);
+});
+
+test("Trennen lässt sich nicht abbrechen (auch nicht vom Techniker, dem gerade entzogen wurde)", async () => {
+  const lifecycle = require("./agent-lifecycle");
+  const out = await lifecycle.requestCancel({ query: async () => assert.fail("keine Datenbank nötig") },
+    { cmd: { id: "x", type: "REMOTE_RESET", status: "queued" }, agent: null, user: "tech" });
+  assert.equal(out.status, 409);
+  assert.match(out.body.error, /nicht abbrechen/);
 });

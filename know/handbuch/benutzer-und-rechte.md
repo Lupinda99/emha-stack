@@ -110,8 +110,16 @@ mit ihrem eigenen Recht.
 > Quarantäne oder ist der Notaus „alles“ gezogen, geht nur noch der Bildschirm — und nur mit dem
 > Recht „Vorfall-Modus“; dasselbe Recht braucht jede Fernsteuerung eines Geräts mit offenem Vorfall.
 > Beim Ziehen des Notaus und beim Sperren oder In-Quarantäne-Stellen eines Agenten werden laufende
-> Rechte entzogen, ein offener Bildschirm wird getrennt. Warum ein Knopf ausgegraut ist, steht im
-> Reiter Fernsteuerung darunter.
+> Rechte entzogen und offene Sitzungen getrennt. Warum ein Knopf ausgegraut ist, steht im Reiter
+> Fernsteuerung darunter.
+>
+> **Getrennt** wird, indem der Agent auf dem Gerät die Fernsteuerung neu startet (ab Agent 2.7.4).
+> Das beendet jede offene Sitzung auf diesem Gerät — Bildschirm, Konsole, Dateien, auch die anderer
+> Techniker; wer noch ein gültiges Recht hat, verbindet einfach neu. Es passiert beim Notaus (beide
+> Stufen), bei Quarantäne und Sperre, bei „Rechte jetzt entziehen“, beim Ausscheiden und wenn die
+> Richtlinie neu eine Zustimmung verlangt. Meist in Sekunden; ein Agent in Quarantäne meldet sich
+> bis zu einer Minute später. Ist ein Agent älter als 2.7.4, kann er das nicht — dann steht im
+> Verlauf „Offene Fernsteuerungs-Sitzungen nicht getrennt“, und eine offene Sitzung läuft weiter.
 
 # Passwort zurücksetzen
 
@@ -124,8 +132,8 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
    Sitzungen. Gelöscht wird niemand, damit Verlauf, Tickets und Zeiten ihren Namen behalten.
 2. Darunter **„Ausscheiden in doku vorbereiten“** öffnen. Die Seite zeigt alles, was an der
    Person hängt, und erledigt es Schritt für Schritt:
-   - **Fernsteuerung entziehen**: alle Rechte auf Geräte weg, offene Bildschirm-Sitzungen getrennt,
-     ihr Konto in der Fernsteuerung gelöscht. (Das passiert nach dem Deaktivieren ohnehin innerhalb
+   - **Fernsteuerung entziehen**: alle Rechte auf Geräte weg, offene Sitzungen auf den Geräten der
+     letzten zwei Tage getrennt, ihr Konto in der Fernsteuerung gelöscht. (Das passiert nach dem Deaktivieren ohnehin innerhalb
      von fünf Minuten von selbst — der Knopf macht es sofort.)
    - **Jobs mit Zeitplan** einem Kollegen übergeben oder pausieren — sonst laufen sie weiter unter
      ihrem Namen.

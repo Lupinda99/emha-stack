@@ -27,6 +27,9 @@ function ok(status, body) {
 // cmd: Zeile aus rmm_commands (mit hostname); agent: Zeile aus rmm_agents.
 async function requestCancel(db, { cmd, agent, user, logAudit }) {
   if (!cmd) return ok(404, { error: "Befehl nicht gefunden." });
+  // Fernsteuerung trennen (REMOTE_RESET) nimmt nur Zugriff weg; abbrechen könnte gerade der
+  // Techniker, dessen Rechte eben entzogen wurden (Review 2026-10-01).
+  if (cmd.type === "REMOTE_RESET") return ok(409, { error: "Das Trennen der Fernsteuerung lässt sich nicht abbrechen." });
   // Bedenkzeit: ein gehaltener Befehl wird mit seinem Antrag abgebrochen (lib/rmm-hold.js) — er
   // war nie beim Agenten. Das Recht (das des Befehlstyps) hat die Route schon geprüft.
   if (cmd.status === "held") {

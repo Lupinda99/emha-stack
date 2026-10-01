@@ -36,6 +36,7 @@ const crypto = require("crypto");
 const policyStore = require("./policy-store");
 const policies = require("./policies");
 const commandQueue = require("./command-queue");
+const commandState = require("./command-state");
 const commandGuard = require("./lib/command-guard");
 const meshControl = require("./lib/mesh-control");
 const meshUsersLib = require("./lib/mesh-users");
@@ -149,12 +150,89 @@ async function moveToGroup(pool, client, agent, group) {
   return r === "moved";
 }
 
-// Nach dem Wechsel in die Gruppe mit Zustimmung: laufende Rechte entziehen und Bildschirme trennen.
-// MeshCentral fragt nur beim Aufbau des Tunnels zum Agenten; wer sich an einen laufenden Bildschirm
-// anhängt (meshdesktopmultiplex.js addPeer), sähe sonst ohne Rückfrage zu. Scheitert das, wirft es.
+// Nach dem Wechsel in die Gruppe mit Zustimmung: laufende Rechte entziehen und offene Sitzungen
+// trennen — eine Sitzung, die ohne Rückfrage aufgebaut wurde, liefe sonst einfach weiter.
+// Scheitert das Entziehen in MeshCentral, wirft es. Rückgabe wie revokeGrants (reset = angelegte
+// REMOTE_RESET-Befehle).
 async function endUnattendedSessions(pool, mesh, meshUsers, agent, actor) {
   const r = await meshUsers.revokeGrants(pool, mesh, { filter: { nodeId: agent.mesh_node_id }, reason: "richtlinie", actor, endSessions: true });
   if (r.errors.length) throw new Error(`laufende Sitzungen ließen sich nicht trennen (${r.errors[0]})`);
+  return r;
+}
+
+// --- Offene Sitzungen trennen (Nutzerentscheidung 2026-10-01) ------------------------------------
+// MeshCentral beendet eine offene Sitzung nur mit seinem Desktop-Multiplexer, und der schließt die
+// direkte Verbindung (WebRTC) aus. Deshalb trennt der EMHA-Agent: REMOTE_RESET startet den
+// Mesh-Agent-Dienst neu (Agent ab 2.7.4) und beendet damit JEDE Sitzung auf dem Gerät. Aufruf über
+// den Haken in lib/mesh-users.js (revokeGrants mit endSessions), verdrahtet in server.js.
+// Auch bei Notaus und in der Quarantäne (command-state.js emergency, lib/command-guard.js).
+const RESET_REASONS = {
+  entzogen: "Rechte von Hand entzogen", richtlinie: "Richtlinie geändert", notaus: "Notaus", gesperrt: "Agent gesperrt",
+  vorfall: "Vorfall geöffnet", abgemeldet: "Agent abgemeldet", profil: "Registrierungsprofil widerrufen",
+  "authentik-deaktiviert": "Konto deaktiviert", "authentik-geloescht": "Konto gelöscht", offboarding: "Offboarding",
+};
+
+async function resetSessions(pool, agentIds, { actor = "", reason = "", logAudit = null } = {}) {
+  const ids = [...new Set((agentIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  const out = { queued: 0, commandIds: [], refused: [] };
+  if (!ids.length) return out;
+  const { rows } = await pool.query(`SELECT * FROM rmm_agents WHERE id = ANY($1::int[]) AND mesh_node_id <> ''`, [ids]);
+  const why = RESET_REASONS[reason] || reason || "Rechte entzogen";
+  // Der Aufräumlauf versucht das Löschen eines deaktivierten Kontos alle fünf Minuten erneut, solange
+  // MeshCentral es nicht bestätigt — dann nicht jedes Mal wieder trennen (Review 2026-10-01). Die
+  // Person kommt per SSO ohnehin nicht mehr hinein.
+  const cleanupRetry = actor === "Aufräumlauf" && String(reason).startsWith("authentik-");
+  const reuse = cleanupRetry ? "('queued', 'delivered', 'running', 'success')" : "('queued', 'delivered', 'running')";
+  for (const agent of rows) {
+    let r;
+    try {
+      // Läuft für dieses Gerät gerade schon ein Trennen (Notaus und Quarantäne kurz nacheinander),
+      // reicht das eine.
+      const running = (await pool.query(
+        `SELECT id FROM rmm_commands WHERE agent_id = $1 AND type = 'REMOTE_RESET' AND status IN ${reuse}
+            AND created_at > now() - make_interval(mins => $2) ORDER BY created_at DESC LIMIT 1`,
+        [agent.id, cleanupRetry ? 60 : 2])).rows[0];
+      if (running) { out.commandIds.push(running.id); continue; }
+      r = await commandQueue.enqueue(pool, {
+        agent, type: "REMOTE_RESET", params: {}, createdBy: actor || "system", source: "revoke", logAudit,
+        auditDetail: `Fernsteuerung trennen (${why})`,
+      });
+    } catch (err) {
+      // Ein Gerät darf beim globalen Notaus nicht die übrigen aufhalten.
+      r = { error: `Fehler beim Anlegen: ${err.message}` };
+    }
+    if (r.error) {
+      // Zu alter Agent, kein Dienst, wartet auf Freigabe …: dort bleibt eine offene Sitzung offen,
+      // bis der Techniker sie schließt — das muss im Verlauf stehen.
+      out.refused.push({ agentId: agent.id, error: r.error });
+      if (logAudit) {
+        await logAudit(pool, {
+          customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "remote-revoke",
+          agentId: agent.id, deviceId: agent.general_device_id || undefined, result: "error", actor: actor || "system",
+          detail: `Offene Fernsteuerungs-Sitzungen nicht getrennt (${why}): ${r.error}`,
+        }).catch(() => {});
+      }
+      continue;
+    }
+    out.queued++;
+    out.commandIds.push(r.id);
+  }
+  return out;
+}
+
+// Auf das Trennen warten (Sitzungsstart nach verschärfter Richtlinie): sonst startet der Agent den
+// Mesh-Agent-Dienst neu, während der Techniker gerade verbindet. Liefert den letzten Zustand oder
+// "timeout"; danach geht es in jedem Fall weiter.
+async function waitForReset(pool, agentId, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const row = (await pool.query(
+      `SELECT status FROM rmm_commands WHERE agent_id = $1 AND type = 'REMOTE_RESET' AND created_at > now() - interval '5 minutes'
+        ORDER BY created_at DESC LIMIT 1`, [agentId])).rows[0];
+    if (!row || commandState.FINAL_STATUSES.includes(row.status)) return row ? row.status : "none";
+    if (Date.now() >= until) return "timeout";
+    await new Promise((r) => setTimeout(r, 500));
+  }
 }
 
 function groupAudit(agent, group, detail, actor) {
@@ -194,7 +272,7 @@ function forwardedPath(req) {
 
 function register(app, {
   pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8 = null, isAdminReq = () => false,
-  mesh = meshControl.createClient(), meshUsers = meshUsersLib,
+  mesh = meshControl.createClient(), meshUsers = meshUsersLib, resetWaitMs = 25000,
 }) {
   // Schranke vor der MeshCentral-Oberfläche (Caddy: forward_auth nach Authentik, dann hierher).
   // 204 = durchlassen, sonst antwortet Caddy dem Browser mit genau dieser Antwort. Kein
@@ -291,7 +369,7 @@ function register(app, {
     await logAudit(pool, {
       customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "remote-revoke",
       agentId: agent.id, deviceId: agent.general_device_id || undefined, result: r.errors.length ? "error" : "ok",
-      detail: `Fernsteuerungs-Rechte entzogen: ${r.revoked} von ${r.requested} von MeshCentral bestätigt${r.errors.length ? ` — ${r.errors[0].slice(0, 200)}` : ""}`,
+      detail: `Fernsteuerungs-Rechte entzogen: ${r.revoked} von ${r.requested} von MeshCentral bestätigt${r.reset ? "; offene Sitzungen werden getrennt" : ""}${r.errors.length ? ` — ${r.errors[0].slice(0, 200)}` : ""}`,
       actor: currentUser(req),
     });
     res.json(r);
@@ -333,7 +411,11 @@ function register(app, {
       const moved = await mesh.withSession((c) => moveToGroup(pool, c, agent, group));
       if (moved) {
         await logAudit(pool, groupAudit(agent, group, `Richtlinie: ${consent}`, actor)).catch(() => {});
-        if (group === "consent") await endUnattendedSessions(pool, mesh, meshUsers, agent, actor);
+        if (group === "consent") {
+          const r = await endUnattendedSessions(pool, mesh, meshUsers, agent, actor);
+          // Erst trennen lassen, dann verbinden — sonst träfe der Neustart die neue Sitzung.
+          if (r.reset) await waitForReset(pool, agent.id, resetWaitMs);
+        }
       }
     } catch (err) {
       await logAudit(pool, {
@@ -397,8 +479,15 @@ async function revokeByPolicy(pool, mesh, meshUsers, { actor = "Richtlinie" } = 
     const eff = await policyStore.effectiveForAgent(pool, agent);
     const modes = disallowedModes(agent, eff.values);
     if (!modes.length) continue;
+    // Nur wenn in einem nicht mehr erlaubten Modus wirklich ein Recht läuft — sonst trennte der
+    // Aufräumlauf alle fünf Minuten einen Bildschirm, nur weil die Vorgabe keine Konsole erlaubt
+    // (Review 2026-10-01).
+    const live = await pool.query(
+      `SELECT 1 FROM rmm_remote_grants WHERE agent_id = $1 AND revoked_at IS NULL AND expires_at > now() AND mode = ANY($2::text[]) LIMIT 1`,
+      [agent.id, modes]);
+    if (!live.rows.length) continue;
     const r = await meshUsers.revokeGrants(pool, mesh, {
-      filter: { agentIds: [agent.id], modes }, reason: "richtlinie", actor, endSessions: modes.includes("desktop"),
+      filter: { agentIds: [agent.id], modes }, reason: "richtlinie", actor, endSessions: true,
     });
     out.requested += r.requested;
     out.revoked += r.revoked;
@@ -472,4 +561,4 @@ async function ingestResult(pool, agent, command, status, data) {
   }
 }
 
-module.exports = { register, ingestResult, loginToken, groupFor, wantedGroup, autoInstall, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, syncGroups, TOKEN_MINUTES, MODES };
+module.exports = { register, ingestResult, loginToken, groupFor, wantedGroup, autoInstall, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, syncGroups, resetSessions, waitForReset, TOKEN_MINUTES, MODES };

@@ -1893,16 +1893,30 @@ Als gesetzt bzw. entzogen gilt ein Recht erst, wenn MeshCentral es bestätigt ha
 offen) und der Aufräumlauf setzt es erneut. Scheitert das Öffnen (auch Zeitüberschreitung), wird das
 Recht sofort entzogen und MeshCentral auf den Soll-Stand zurückgesetzt. Von Hand: `POST
 /api/agents/:id/remote/revoke` (nur Admins) nimmt alle Techniker-Rechte auf dem Gerät zurück und
-trennt Desktop-Sitzungen.
+trennt offene Sitzungen (siehe unten).
 
 Aufräumlauf beim Start und alle 5 Minuten (`lib/mesh-users.js cleanup`, Advisory-Lock): abgelaufene Rechte
 zurücknehmen (eine schon offene Verbindung trennt der Ablauf nicht), Konten löschen, deren
 Authentik-Nutzer deaktiviert oder gelöscht ist (aus settings `GET /api/internal/users`; ist settings
 nicht erreichbar, wird deswegen nichts gelöscht), und Konten, die 30 Tage unbenutzt sind (entstehen
-beim nächsten Sitzungsstart neu). MeshCentral trennt beim Löschen die Web-Sitzungen des Benutzers;
-Desktop-Betrachter trennt doku vorher mit `endDesktopMultiplex`. **Grenze:** eine schon laufende
-Terminal- oder Dateisitzung (Relay) beendet MeshCentral beim Entziehen nicht selbst — sie endet
-mit dem Schließen des Browserfensters; neue Verbindungen sind sofort unmöglich.
+beim nächsten Sitzungsstart neu). MeshCentral trennt beim Löschen die Web-Sitzungen des Benutzers,
+aber keine offenen Relays.
+
+**Offene Sitzungen trennen (2026-10-01, Agent 2.7.4):** `endDesktopMultiplex` wirkt nur mit
+`settings.desktopMultiplex` — das ist aus, weil der Multiplexer WebRTC ausschließt. Deshalb ruft
+`revokeGrants` mit `endSessions` den Haken `onSessionReset` (`server.js` → `remote-routes.js
+resetSessions`): je betroffenem Gerät ein `REMOTE_RESET` an den EMHA-Agenten, der den Dienst
+„Mesh Agent" neu startet (über den Programmpfad gefunden, Resthelfer beendet). Das trennt jede
+Sitzung auf dem Gerät. Betroffen: die Geräte der entzogenen Rechte, bei `nodeId` das Gerät, bei
+`meshUser` (Offboarding, Aufräumlauf) alle Geräte mit Sitzung des Benutzers in den letzten 48 h,
+bei Notaus/Quarantäne (`revokeForLock`, beide Stufen) alle Agenten im Bereich mit gültigem Recht
+oder Sitzung der letzten 48 h. `REMOTE_RESET` ist `emergency` (`command-state.js`): zugestellt auch
+bei Notaus (`ALWAYS_DELIVER`) und in der Quarantäne (`quarantineDeliverableSql`, Heartbeat lässt den
+Agenten dafür abfragen); kein Knopf (`dedicatedRoute`), Quelle `revoke`, ein laufendes Trennen je
+Gerät wird nicht doppelt angelegt. Agenten unter 2.7.4: Verlaufseintrag „Offene
+Fernsteuerungs-Sitzungen nicht getrennt". Ablauf eines Rechts trennt weiterhin nicht. Beim
+Sitzungsstart nach verschärfter Richtlinie wartet doku bis 25 s auf das Trennen, damit der Neustart
+nicht die neue Sitzung trifft.
 
 Geprüft gegen ein Wegwerf-MeshCentral 1.2.5: `doku/lib/mesh-control.live.test.js` (nur mit
 `MESH_LIVE_URL`/`MESH_LIVE_KEY`), dazu `lib/mesh-control.test.js` und `mesh-users-db.test.js`.

@@ -24,7 +24,10 @@ const policyStore = require("../policy-store");
 
 // CANCEL_COMMAND (Agent 2.7): einen laufenden Befehl samt Prozessbaum beenden — das eigentliche
 // Gegenmittel. Wird nur an Agenten ab 2.7 angelegt (minAgent), älteren fehlt es also nie.
-const ALWAYS_DELIVER = ["PROCESS_LIST", "PROCESS_KILL", "CANCEL_COMMAND"];
+// REMOTE_RESET (Agent 2.7.4): offene Fernsteuerungs-Sitzungen trennen — nimmt nur Zugriff weg und
+// ist beim Notaus und in der Quarantäne genau das, was passieren soll (EMERGENCY_TYPES).
+const EMERGENCY_TYPES = ["REMOTE_RESET"];
+const ALWAYS_DELIVER = ["PROCESS_LIST", "PROCESS_KILL", "CANCEL_COMMAND", ...EMERGENCY_TYPES];
 // TERMINAL_OPEN (Review M2): eine interaktive Shell ist ein Skript in Raten.
 const SCRIPT_TYPES = ["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD", "TERMINAL_OPEN"];
 // Alles, was ohne Menschen entsteht. Gemeinsame Liste für die Notaus-Stufe „Skripte und Automatik"
@@ -132,8 +135,11 @@ function deliverableSql(state, first) {
 // Agent in Sicherheits-Quarantäne (nicht: wartet auf Freigabe): zugestellt werden nur die Befehle
 // eines Vorfalls (Isolieren, Aufheben, Beweise; Re-Audit R1, N13). Wer einen verdächtigen Agenten
 // zuerst in Quarantäne legt, muss ihn sonst erst wieder freilassen, um ihn einzudämmen.
+// In Sicherheits-Quarantäne nur Vorfall-Befehle und die Notfall-Typen (Sitzungen trennen). Die
+// Typen sind Konstanten dieser Datei, deshalb direkt im SQL.
+const EMERGENCY_SQL = EMERGENCY_TYPES.map((t) => `'${t}'`).join(", ");
 function quarantineDeliverableSql() {
-  return { sql: `(not_before IS NULL OR not_before <= now()) AND source = '${INCIDENT_SOURCE}'`, params: [] };
+  return { sql: `(not_before IS NULL OR not_before <= now()) AND (source = '${INCIDENT_SOURCE}' OR type IN (${EMERGENCY_SQL}))`, params: [] };
 }
 
 // Darf dieser Agent Vorfall-Befehle bekommen? Aktiv, oder in Quarantäne, ohne auf Freigabe zu
@@ -295,6 +301,6 @@ module.exports = {
   ALWAYS_DELIVER, SCRIPT_TYPES, AUTOMATION_SOURCES, INCIDENT_SOURCE, POWER_TYPES, POWER_REBOOT_MODES, POWER_SQL,
   isPowerCommand, brakeApplies, channelStop, withPowerLock, massPowerCheck,
   POWER_WINDOW_MINUTES, POWER_PER_CUSTOMER, POWER_GLOBAL, MASS_POWER_MAX, MASS_POWER_DELAY_DEFAULT, MASS_POWER_DELAY_MAX,
-  haltState, deliveryState, isDeliverable, deliverableSql, quarantineDeliverableSql, incidentReachable, creationRefusal,
+  haltState, deliveryState, isDeliverable, deliverableSql, quarantineDeliverableSql, incidentReachable, creationRefusal, EMERGENCY_TYPES,
   powerUsage, powerBrake, planPower, isServerAgent, businessHours,
 };

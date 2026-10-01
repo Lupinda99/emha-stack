@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using System.ServiceProcess;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -56,6 +57,95 @@ internal static class RemoteTools
         if (!File.Exists(MeshExe)) return new(true, 0, "Fernsteuerung war nicht installiert");
         var code = Run(MeshExe, "-fulluninstall", TimeSpan.FromMinutes(2));
         return new(code == 0 || !File.Exists(MeshExe), code, "Fernsteuerung entfernt");
+    }
+
+    // Seit 2.7.4: alle offenen Fernsteuerungs-Sitzungen auf diesem Gerät beenden (REMOTE_RESET).
+    // MeshCentral kann eine laufende Sitzung ohne seinen Desktop-Multiplexer nicht selbst trennen —
+    // und der schließt die direkte Verbindung (WebRTC) aus. Der Neustart des Mesh-Agent-Dienstes
+    // beendet jede Sitzung, auch direkte und die anderer Techniker; danach verbindet sich der
+    // Mesh-Agent neu, und hinein kommt nur, wer noch ein gültiges Recht hat (das setzt doku).
+    // Der Dienst wird über seinen Programmpfad gefunden, nicht über den Namen „Mesh Agent".
+    public static CommandRunner.Outcome Reset()
+    {
+        if (!File.Exists(MeshExe)) return new(true, 0, "Fernsteuerung ist nicht installiert — keine Sitzung offen");
+        var name = MeshServiceName();
+        if (name is null) return new(false, 1, "Dienst der Fernsteuerung nicht gefunden");
+        var wait = TimeSpan.FromSeconds(30);
+        using var sc = new ServiceController(name);
+        try
+        {
+            if (sc.Status != ServiceControllerStatus.Stopped)
+            {
+                sc.Stop();
+                sc.WaitForStatus(ServiceControllerStatus.Stopped, wait);
+            }
+        }
+        catch (Exception ex) when (ex is System.ServiceProcess.TimeoutException or InvalidOperationException)
+        {
+            Config.Log($"REMOTE_RESET: Dienst {name} hält nicht sauber an ({ex.Message}) — Prozesse werden beendet");
+        }
+        // Hilfsprozesse in den Benutzersitzungen (Bildschirm, Konsole) und ein hängender Dienst.
+        var killed = KillMeshProcesses();
+        // Immer wieder starten: angehalten wäre die Fernsteuerung bis zum nächsten Neustart des
+        // Rechners tot. Nach dem Beenden der Prozesse braucht der Dienstmanager einen Moment, bis
+        // er „angehalten" meldet — darum warten und den Start ein paar Mal versuchen. Startet die
+        // Wiederherstellung des Dienstes ihn schon selbst, ist das recht.
+        try { sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(15)); }
+        catch (System.ServiceProcess.TimeoutException) { }
+        Exception? last = null;
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            sc.Refresh();
+            if (sc.Status is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending) { last = null; break; }
+            try { sc.Start(); last = null; break; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                last = ex;
+                Thread.Sleep(TimeSpan.FromSeconds(3));
+            }
+        }
+        if (last is not null) return new(false, 1, $"Sitzungen getrennt, aber {name} startet nicht wieder: {last.Message}");
+        sc.WaitForStatus(ServiceControllerStatus.Running, wait);
+        var text = killed > 0 ? $"Sitzungen getrennt: {name} neu gestartet, {killed} Prozess(e) beendet" : $"Sitzungen getrennt: {name} neu gestartet";
+        Config.Log($"REMOTE_RESET: {text}");
+        return new(true, 0, text);
+    }
+
+    private static string? MeshServiceName()
+    {
+        using var services = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services");
+        if (services is null) return null;
+        foreach (var name in services.GetSubKeyNames())
+        {
+            using var key = services.OpenSubKey(name);
+            var image = (key?.GetValue("ImagePath") as string ?? "").Trim().Trim('"');
+            if (image.StartsWith(MeshExe, StringComparison.OrdinalIgnoreCase)) return name;
+        }
+        return null;
+    }
+
+    private static int KillMeshProcesses()
+    {
+        var killed = 0;
+        foreach (var p in Process.GetProcessesByName("MeshAgent"))
+        {
+            using (p)
+            {
+                try
+                {
+                    var path = p.MainModule?.FileName ?? "";
+                    if (!string.Equals(path, MeshExe, StringComparison.OrdinalIgnoreCase)) continue;
+                    p.Kill(true);
+                    p.WaitForExit(10000);
+                    killed++;
+                }
+                catch (Exception ex)
+                {
+                    Config.Log($"REMOTE_RESET: Prozess {p.Id} nicht beendet ({ex.Message})");
+                }
+            }
+        }
+        return killed;
     }
 
     // "MeshAgent.exe -nodeid" gibt die Kennung aus, unter der MeshCentral das Gerät führt.

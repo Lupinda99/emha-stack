@@ -71,6 +71,10 @@ internal static class CommandRunner
         ["TERMINAL_OPEN"] = new("interactive", "terminalEnabled", "", TimeSpan.FromMinutes(1)),
         ["REMOTE_INSTALL"] = new("job", "", "", TimeSpan.FromMinutes(15)),
         ["REMOTE_UNINSTALL"] = new("job", "", "", TimeSpan.FromMinutes(5)),
+        // Seit 2.7.4: offene Fernsteuerungs-Sitzungen beenden (Mesh-Agent-Dienst neu starten).
+        // Interaktive Spur, damit ein laufender Job das Trennen nicht aufhält; keine Fähigkeit der
+        // Richtlinie — es nimmt nur Zugriff weg. Auch bei Notaus (AgentCommands.KillSwitchExempt).
+        ["REMOTE_RESET"] = new("interactive", "", "", TimeSpan.FromMinutes(2)),
         ["SOFTWARE_LIST"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(2)),
         ["SOFTWARE_UPGRADES"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(6)),
         ["WINGET_INSTALL"] = new("job", "softwareEnabled", "", TimeSpan.FromMinutes(35)),
@@ -216,6 +220,8 @@ internal static class CommandRunner
                     return await RemoteTools.InstallAsync(pars, serverUrl, ct);
                 case "REMOTE_UNINSTALL":
                     return RemoteTools.Uninstall();
+                case "REMOTE_RESET":
+                    return RemoteTools.Reset();
                 case "SOFTWARE_LIST":
                     return SoftwareTools.ListInstalled();
                 case "SOFTWARE_UPGRADES":

@@ -203,6 +203,7 @@ const COMMAND_TEXT = {
   WINGET_UNINSTALL: { noun: "Software-Entfernung", done: "Software entfernt", subject: (r) => r.params && r.params.packageId },
   REMOTE_INSTALL: { noun: "Einrichtung der Fernsteuerung", done: "Fernsteuerung eingerichtet" },
   REMOTE_UNINSTALL: { noun: "Entfernen der Fernsteuerung", done: "Fernsteuerung entfernt" },
+  REMOTE_RESET: { noun: "Trennen der Fernsteuerung", done: "Fernsteuerungs-Sitzungen getrennt" },
   USER_MESSAGE: { noun: "Nachricht an den Benutzer", done: "Nachricht an den Benutzer angezeigt" },
   WAKE_ON_LAN: { noun: "Aufwecken", done: "Gerät aufgeweckt" },
   NETWORK_SCAN: { noun: "Netzwerksuche", done: "Netzwerk abgesucht" },
@@ -251,7 +252,7 @@ function activityCommandTypes({ device = false } = {}) {
 
 const SOURCE_TEXT = {
   automation: "Automatik", patch: "Patchverwaltung", onboarding: "Einrichtung", incident: "Vorfall-Modus",
-  offboarding: "Ausscheiden", reboot: "Neustart-Steuerung",
+  offboarding: "Ausscheiden", reboot: "Neustart-Steuerung", revoke: "Rechte entzogen",
 };
 
 const STATUS_WORD = {

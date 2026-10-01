@@ -1244,9 +1244,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // in Sicherheits-Quarantäne oder im Notaus, meldet der Heartbeat weder Quarantäne noch Notaus —
       // der Agent fragt ab und bekommt GENAU diese Befehle (GET /commands filtert serverseitig).
       // Ein Agent, der auf Freigabe wartet, bleibt ausgenommen.
+      // Dasselbe für die Notfall-Typen (Fernsteuerung trennen, Agent 2.7.4): auch in der Quarantäne
+      // soll eine offene Sitzung enden — der Agent fragt ab und bekommt nur diese Befehle.
       const incidentWaiting = (halted || agent.status === "quarantined") && commandGuard.incidentReachable(agent) && (await pool.query(
         `SELECT 1 FROM rmm_commands WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at >= now()
-            AND source = $2 LIMIT 1`, [agent.id, commandGuard.INCIDENT_SOURCE])).rows.length > 0;
+            AND (source = $2 OR ($4::boolean AND type = ANY($3::text[]))) LIMIT 1`,
+        [agent.id, commandGuard.INCIDENT_SOURCE, commandGuard.EMERGENCY_TYPES, agent.status === "quarantined"])).rows.length > 0;
 
       // AP-6: Rotation. ZWEI Anlässe (Befund A2, Review 1):
       //
