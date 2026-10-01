@@ -246,6 +246,7 @@ function createApp(options = {}) {
     timeoutMs: options.consoleTimeoutMs || cockpitTimeoutMs,
     cache: consoleCache,
     authUser,
+    permissionsFor: options.permissionsFor,
   }));
 
   function requireAdmin(req, res, next) {
