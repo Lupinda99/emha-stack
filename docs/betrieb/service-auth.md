@@ -22,9 +22,11 @@ App-Sperre Caddy → App (`<APP>_INTERNAL_SECRET`), Caddy → customers (`CUSTOM
 
 ```sh
 cd /opt/stack
-scripts/backup.sh                      # sichert auch .env
-scripts/secrets/add-service-keys.sh    # ergänzt fehlende SERVICE_KEY_<APP>, baut SERVICE_PUBKEYS; gibt nur Namen aus
-docker compose up -d                   # ALLE Dienste neu erzeugen (jeder braucht SERVICE_PUBKEYS)
+scripts/backup.sh                         # sichert auch .env
+scripts/secrets/add-customers-secrets.sh  # Welle A: CUSTOMERS_SECRET_PASS (ohne bleiben pass-Ereignisse aus)
+scripts/secrets/add-service-keys.sh       # ergänzt fehlende SERVICE_KEY_<APP>, baut SERVICE_PUBKEYS; gibt nur Namen aus
+docker compose up -d                      # ALLE Dienste neu erzeugen (jeder braucht SERVICE_PUBKEYS)
+docker compose logs --since 10m | grep -E 'service-auth \(.*\): SERVICE_(KEY_|PUBKEYS)|kein gültiger Ed25519|in SERVICE_PUBKEYS ist ungültig'   # muss leer sein
 ```
 
 Das Skript ist idempotent (vorhandene Schlüssel bleiben) und nutzt `node` vom Host oder, falls es
