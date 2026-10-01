@@ -204,3 +204,32 @@ test("in keinem Demo-Dokument steht ein Passwort — dafür gibt es die Zugangsd
     }
   }
 });
+
+// Scan-Token je Demo-Gerät (Migration 062): fest abgeleitet, im Muster der Spalte, eindeutig.
+test("Demo-Geräte tragen feste, eindeutige Scan-Tokens im Muster der Spalte", () => {
+  const seen = new Set();
+  let n = 0;
+  for (const c of seed.DEMO_CUSTOMERS) {
+    const names = [
+      ...c.devices.map((d) => ["general", d.name]),
+      ...c.racks.flatMap((r) => r.devices.map((d) => ["rack", d.name])),
+    ];
+    for (const [kind, name] of names) {
+      const token = seed.demoScanToken(c.name, name, kind);
+      assert.match(token, /^[A-Za-z0-9_-]{22}$/, `${c.name}/${name}`);
+      assert.equal(token, seed.demoScanToken(c.name, name, kind), "nicht stabil");
+      assert.ok(!seen.has(token), `doppelter Token: ${c.name}/${name}`);
+      seen.add(token);
+      n++;
+    }
+  }
+  assert.ok(n > 10, "zu wenige Demo-Geräte geprüft");
+  assert.equal(seed.totals(seed.DEMO_CUSTOMERS).scan_tokens, n);
+  // Gleicher Name bei anderem Kunden oder in der anderen Tabelle gibt einen anderen Token.
+  assert.notEqual(seed.demoScanToken("A", "x", "general"), seed.demoScanToken("B", "x", "general"));
+  assert.notEqual(seed.demoScanToken("A", "x", "general"), seed.demoScanToken("A", "x", "rack"));
+});
+
+test("--dry-run nennt die Scan-Tokens", () => {
+  assert.match(runSeed(["--dry-run"]), /Scan-Tokens \(Geräte-Etiketten\)\s+\d+/);
+});

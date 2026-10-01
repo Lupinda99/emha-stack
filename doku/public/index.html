@@ -18,7 +18,7 @@
 <!-- Shell der Ops-Console (Vertrag 2.5). Die Datei gehört dem Shell/Design-Agenten; fehlt sie,
      lädt der Browser sie einfach nicht und doku sieht aus wie bisher. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260930-ninja8">
+<link rel="stylesheet" href="/styles.css?v=20260930-ninja9">
 </head>
 <body>
   <!-- Erstes fokussierbares Element der Seite (Vertrag 2.5). Ziel ist die bestehende id des
@@ -121,7 +121,7 @@
   <script src="/device-list-merge.js?v=20260928-nav6"></script>
   <!-- Sortierung/Filter der Kundenliste (reine Logik, customer-list.test.js). Vor app.js. -->
   <script src="/customer-list.js?v=20260928-d2"></script>
-  <script src="/app.js?v=20260930-ninja7"></script>
+  <script src="/app.js?v=20260930-ninja9"></script>
   <!-- Seitenleiste, Favoriten, Verlauf, Stern, volle Breite (Ninja-Rahmen 2026-09-30). Nach app.js (api, can,
        loadMe, escapeHtml) und work-shell-map.js. -->
   <script src="/work-shell-ui.js?v=20261001-tl2"></script>
@@ -210,6 +210,9 @@
        device-file-ui.js und den rmm-*-ui.js, deren Bausteine sie zur Laufzeit benutzen. -->
   <script src="/device-page-ui.js?v=20260930-ninja7"></script>
   <script src="/device-table-ui.js?v=20260930-ninja7"></script>
+  <!-- Scan-Seite (Paket P11): #/scan/<token>, das Ziel des QR-Codes auf dem Geräte-Etikett. Nach
+       device-page-ui.js (dpFeedHtml) und device-file-ui.js (moduleUrlDF); aufgerufen aus route(). -->
+  <script src="/scan-ui.js?v=20261001-scan1"></script>
   <!-- Reiter Patching · Software · Aktivitäten (Ninja-Umbau Welle 2, Paket D): #/rmm/patching, #/rmm/programme,
        #/rmm/aktivitaeten, #/kunden/:id/patching|software|aktivitaeten und der Feed der Geräteseite. Nach
        device-table-ui.js (dpEnterPlace) und app.js; aufgerufen wird sie erst aus route(). -->

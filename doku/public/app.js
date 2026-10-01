@@ -892,6 +892,18 @@ function route() {
     rackEscHandler = null;
   }
   window.opsAssistantContext = null;
+  // Scan-Token aus der Adresse (Paket P11): go leitet auf …/?scan=<token>#/scan/<token>. Bei der Anmeldung geht
+  // der #-Teil verloren, die Query kommt mit zurück — fehlt der Hash, wird daraus wieder #/scan/<token>.
+  {
+    const q = new URLSearchParams(window.location.search);
+    const scanParam = q.get("scan");
+    if (scanParam !== null) {
+      q.delete("scan");
+      const rest = q.toString();
+      const hash = /^[A-Za-z0-9_-]{22}$/.test(scanParam) && !window.location.hash.startsWith("#/scan/") ? `#/scan/${scanParam}` : window.location.hash;
+      history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : "") + hash);
+    }
+  }
   const [rawHash, queryString] = window.location.hash.slice(1).split("?");
   const hash = rawHash || "/";
   const query = new URLSearchParams(queryString || "");
@@ -1005,6 +1017,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     window.location.hash = "/kunden";
     return;
   }
+  // Scan-Seite (scan-ui.js, Paket P11): #/scan/<token> ist das Ziel des QR-Codes auf dem Geräte-Etikett.
+  if (parts[0] === "scan" && parts.length === 2) return dispatchRoute(renderScanPage(parts[1]));
   if (parts[0] === "kunden" && parts.length === 1) return dispatchRoute(renderCustomerList());
   // /kunden/:id is the Kunden-Dashboard (2026-09-15): the overview you want when you open a
   // customer — wie viele Geräte, welche Standorte, was läuft ab, was hat sich geändert — with the

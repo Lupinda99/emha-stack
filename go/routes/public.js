@@ -23,6 +23,7 @@ async function trashedCarrier(row) {
   return Boolean(row && row.customer_central_id) && isTrashed(row, await sharedCustomersProxy().trashedIds());
 }
 const { BASE_URL, appendParam } = require("../lib/util");
+const { mountDeviceScan } = require("../lib/device-scan");
 
 const TRANSPARENT_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -120,6 +121,10 @@ function mount(app) {
   app.get("/pixel.js", serveJs(T_JS));
   app.get("/interstitial.js", serveJs(INTERSTITIAL_JS));
   app.get("/gps-redirect.js", serveJs(GPS_JS));
+
+  // --- Geräte-Etiketten (labels): /d/<token> → Scan-Seite in doku. Reine Weiterleitung, kein
+  // Treffer, kein Besucher (lib/device-scan.js).
+  mountDeviceScan(app);
 
   // --- conversions ---
   app.options("/api/conversions", (req, res) => {

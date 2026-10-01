@@ -20,6 +20,7 @@ const { CustomersUnavailableError } = require("./lib/customers-sync");
 const { safeDateSql } = require("./lib/field-validate");
 const trash = require("./trash");
 const demoCustomers = require("./lib/demo-customers");
+const { scanShortUrl } = require("./lib/scan-token");
 // Nur Node-Bordmittel darunter (crypto), kein node_modules — diese Datei muss auch im nackten
 // node:20-alpine ladbar bleiben (siehe Dateikopf).
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
@@ -198,13 +199,18 @@ function agentSeverity(lastContact) {
 // `key` ist der bevorzugte, eindeutige Bezug. `url` zeigt bei BEIDEN Quellen auf die Geräteakte
 // (deep-link.js "/geraet" löst `key` seither auf `#/kunden/<id>/geraet/<key>` auf, nicht mehr auf
 // den alten Datensatz-Dialog bzw. die bloße Liste).
+//
+// Paket P11 (scan-seite): `scanUrl` ist die Kurzadresse für den QR-Code (go: /d/<token>) — nur der
+// opake Scan-Token des Geräts (Migration 062), kein Kunden- und kein Gerätename. `url` bleibt für
+// ältere labels-Stände; labels druckt `scanUrl`, wo es sie gibt.
 async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
   const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
   const deep = (hash) => `https://doku.${domain}/?customer=${encodeURIComponent(centralId)}${hash}`;
   const [rackRes, generalRes] = await Promise.all([
     pool.query(
-      `SELECT d.id, d.name, COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind, r.name AS location
+      `SELECT d.id, d.name, COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind, r.name AS location,
+              d.scan_token
        FROM devices d JOIN racks r ON r.id = d.rack_id
        WHERE r.customer_id = $1 ORDER BY d.name`,
       [customerId]
@@ -212,7 +218,8 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
     pool.query(
       `SELECT gd.id, gd.name, NULLIF(btrim(gd.geraetetyp), '') AS kind,
               COALESCE(l.name, NULLIF(btrim(gd.standort), '')) AS location,
-              NULLIF(btrim(gd.ip_adresse), '') AS ip, NULLIF(btrim(gd.serial), '') AS serial
+              NULLIF(btrim(gd.ip_adresse), '') AS ip, NULLIF(btrim(gd.serial), '') AS serial,
+              gd.scan_token
        FROM general_devices gd LEFT JOIN locations l ON l.id = gd.location_id
        WHERE gd.customer_id = $1 ORDER BY gd.name`,
       [customerId]
@@ -228,6 +235,7 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
     ip: "",
     serial: "",
     url: deep(`&device=${encodeURIComponent(`r${r.id}`)}#/geraet`),
+    scanUrl: scanShortUrl(domain, r.scan_token),
   }));
   const general = generalRes.rows.map((r) => ({
     id: r.id,
@@ -239,6 +247,7 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
     ip: r.ip || "",
     serial: r.serial || "",
     url: deep(`&device=${encodeURIComponent(`g${r.id}`)}#/geraet`),
+    scanUrl: scanShortUrl(domain, r.scan_token),
   }));
   return { devices: [...rack, ...general] };
 }

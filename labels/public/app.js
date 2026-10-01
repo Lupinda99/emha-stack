@@ -1192,9 +1192,11 @@ function dokuImportSkipReason() {
 
 // Füllt die Etikettenzeilen passend zur gewählten Art (Auftrag Paket C): bestehende Zeilen werden
 // ersetzt, wie beim CSV-Import (csvApplyBtn oben) — dieselbe Erwartung, dieselbe Stelle im Ablauf.
-// asset/serial bekommen den Deep-Link als QR-Inhalt (qrContentOverride/lib/labelEntries.js) statt
-// der Inventar-/Seriennummer als Klartext im Code; Geräte ohne Seriennummer bzw. ohne Link werden
-// übersprungen und gezählt, nicht stillschweigend mit einer leeren Pflichtangabe eingetragen.
+// asset/serial bekommen die Kurzadresse der Scan-Seite (go /d/<token>, d.qrUrl; ältere doku-Stände
+// liefern die lange Adresse) als QR-Inhalt (qrContentOverride/lib/labelEntries.js) statt der
+// Inventar-/Seriennummer als Klartext im Code — der Code trägt nur die opake ID, nie Namen.
+// Geräte ohne Seriennummer bzw. ohne Link werden übersprungen und gezählt, nicht stillschweigend
+// mit einer leeren Pflichtangabe eingetragen.
 function applyDokuDevicesToRows(devices) {
   const values = [];
   let skipped = 0;
@@ -1204,21 +1206,22 @@ function applyDokuDevicesToRows(devices) {
         skipped++;
         continue;
       }
-      values.push({ inventarnummer: d.serial, bezeichnung: d.name, eigentuemer: "", qrContent: d.url || "" });
+      values.push({ inventarnummer: d.serial, bezeichnung: d.name, eigentuemer: "", qrContent: d.qrUrl || d.url || "" });
     } else if (labelType === "serial") {
       if (!d.serial) {
         skipped++;
         continue;
       }
-      values.push({ seriennummer: d.serial, geraet: d.name, qrContent: d.url || "" });
+      values.push({ seriennummer: d.serial, geraet: d.name, qrContent: d.qrUrl || d.url || "" });
     } else if (labelType === "device") {
       values.push({ hostname: d.name, ip: d.ip || "" });
     } else if (labelType === "url") {
-      if (!d.url) {
+      const link = d.qrUrl || d.url;
+      if (!link) {
         skipped++;
         continue;
       }
-      values.push({ title: d.name, url: d.url });
+      values.push({ title: d.name, url: link });
     }
   }
   if (values.length === 0) {
