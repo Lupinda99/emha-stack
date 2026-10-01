@@ -231,7 +231,10 @@ immer erst zentral.
    `customers/client/customers-caller.js`). Die App in die Allowlist von
    `customers/lib/caller-auth.js` eintragen, `CUSTOMERS_SECRET_<APP>` bei customers durchreichen
    und in `scripts/secrets/add-customers-secrets.sh` ergänzen — `scripts/test/customers-secrets-env.test.js`
-   prüft die ganze Kette.
+   prüft die ganze Kette. Seit 2026-10-01 außerdem Dienst-Tokens: Kopie von
+   `customers/client/service-auth.js` nach `<app>/lib/`, die App in `scripts/secrets/service-keys.js`
+   (`APPS`) und compose (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`, `SERVICE_AUTH_STRICT`) eintragen —
+   `scripts/test/service-auth-env.test.js`; Betrieb in `docs/betrieb/service-auth.md`.
 4. **Sync beim Start**: `await sync.start()` — Übernahme der vorhandenen Zeilen, erster Pull,
    Timer (60 s, `unref()`). Vor jeder Kundenliste `await sync.ensureFresh()` (Pull, wenn der
    letzte älter als 30 s ist; Fehler werden dabei geschluckt). Ein Kunde mit `purgedAt` im Pull
@@ -242,9 +245,11 @@ immer erst zentral.
    `sync.rename()`, `sync.remove()`. Ein `CustomersUnavailableError` wird zu
    `503 { error: "Kundenstamm nicht erreichbar" }`, ein Fehler mit `status === 409` zu einem 409
    mit `existing`.
-6. **Cockpit-Endpunkt anbieten**: `GET /api/internal/customers/:centralId/summary`, geprüft
-   ausschließlich gegen `CUSTOMERS_INTERNAL_SECRET` (nicht gegen das app-eigene Geheimnis),
-   Antwort `{ items: [{ label, value, url }] }`.
+6. **Cockpit-Endpunkt anbieten**: `GET /api/internal/customers/:centralId/summary`, geprüft mit
+   `serviceAuth.authenticateService(req, { app: "<app>", allow: ["customers"], legacy: CUSTOMERS_INTERNAL_SECRET })`
+   (Dienst-Token vom Kundenstamm; das gemeinsame Geheimnis nur im Übergang, nie das app-eigene),
+   Antwort `{ items: [{ label, value, url }] }`. Aufrufe anderer Dienste immer über
+   `serviceFetch("<ziel>", url, { legacySecret, … })` — nie eigene `X-Internal-Auth`-Header.
 
 ### Codebeispiel (SQLite-App, z. B. tickets)
 

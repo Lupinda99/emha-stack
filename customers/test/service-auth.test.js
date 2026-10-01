@@ -308,3 +308,14 @@ test("startupCheck warnt einmal bei fehlendem Schlüssel bzw. fehlenden SERVICE_
   sa.startupCheck({ app: "tickets", env: { SERVICE_KEY_TICKETS: K.tickets.priv }, log });
   assert.match(log.lines[1], /SERVICE_PUBKEYS fehlt/);
 });
+
+test("dieselbe Anfrage zweimal geprüft (Router + Route): kein Fehlalarm der Wiederholsperre", () => {
+  const log = quietLog();
+  const token = sa.signServiceToken({ iss: "doku", aud: "tickets", env: envOf("doku") });
+  const req = fakeReq({ "X-Service-Token": token });
+  const opts = { app: "tickets", allow: ["doku"], env: envOf("tickets", { SERVICE_AUTH_STRICT: "1" }), log };
+  assert.equal(sa.authenticateService(req, opts).via, "token");
+  assert.equal(sa.authenticateService(req, opts).via, "token");
+  // Eine NEUE Anfrage mit demselben Token bleibt eine Wiederholung.
+  assert.equal(sa.authenticateService(fakeReq({ "X-Service-Token": token }), opts).ok, false);
+});

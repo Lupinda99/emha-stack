@@ -245,12 +245,18 @@ function accept(req, iss, via) {
 
 // Bausteine für Empfänger mit eigener Übergangslogik (customers/lib/caller-auth.js):
 // Token der Anfrage prüfen (null = keins mitgeschickt; ein ungültiges wird protokolliert) …
+// Das Ergebnis hängt an der Anfrage: prüfen zwei Stellen dieselbe Anfrage (Router + Route), darf die
+// zweite nicht an der eigenen Wiederholsperre (jti) scheitern.
+const CHECKED = Symbol.for("stack.serviceAuth.checked");
 function verifyRequestToken(req, { app, env = process.env, log = console } = {}) {
   const me = normalizeApp(app) || currentApp(env);
   const token = headerOf(req, TOKEN_HEADER);
   if (!token || !me) return null;
+  const prev = req[CHECKED];
+  if (prev && prev.token === token && prev.aud === me) return prev.result;
   const v = verifyServiceToken(token, { aud: me, env });
   if (!v.ok) logLimited(`bad:${v.reason}:${ipOf(req)}:${logPath(req)}`, `service-auth: Token abgelehnt (${v.reason}) ${ipOf(req)} ${logPath(req)}`, log);
+  try { req[CHECKED] = { token, aud: me, result: v }; } catch { /* eingefrorenes Test-Double */ }
   return v;
 }
 // … die alten Zugangsdaten lesen (Geheimnis + unbestätigter Name) …
