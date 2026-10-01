@@ -79,6 +79,22 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
   Antwort von notify bleibt unverändert, ein nicht erreichbarer Kundenstamm kostet nur den Eintrag. Der
   `dedupeKey` eines notify-Aufrufs gilt dort 90 Tage (Mail-Dedupe hier: 1 h) — er muss also je
   Ereignis für genau eine Meldung stehen, sonst fehlen spätere Einträge im Posteingang.
+- **Kanal „Chat"** (P14 chat-kanaele, seit 2026-10-01): Teams, Slack, Mattermost oder ein generischer
+  JSON-Empfänger als dritter Weg neben Mail und Glocke. Reiter „Chat-Kanäle" (nur Admins,
+  `public/chat.js`, Routen `/api/chat/*` in `routes/chat.js`), Modell `lib/chat.js`, Formate
+  `lib/chat-format.js`, Versand `lib/chat-send.js` (+ `lib/ssrf-guard.js`, Kopie aus tickets). Tabellen
+  `chat_channels` (Adresse AES-256-GCM, AAD `chat_channels.url:<id>`, in Inventur und Umschlüsselung
+  von `lib/secrets.js` registriert) und `notification_chat_defaults` (Vorauswahl für neue Kanäle).
+  `/api/internal/notify` stößt nach Mail und Glocke `chat.dispatch()` an, im Hintergrund und auch bei
+  `channels: ["inapp"]`: aktive Kanäle mit gewähltem Ereignis; Kundenfilter nach der optionalen
+  `customerId` des Aufrufs (fail-closed: ohne Kundenbezug bleibt ein gefilterter Kanal stumm);
+  `dedupeKey` gilt je Kanal (1 h). Dazu optional `customerName` und `severity` (`info|warning|critical`).
+  Nur https, DNS-Pinning, keine Weiterleitungen, 5 s, Antwort ≤ 64 KB; Wiederholung 30 s/2 min/10 min
+  (im Speicher, ein Neustart verwirft offene), dauerhafte Fehler (4xx, gesperrtes Ziel) ohne Wiederholung;
+  3 endgültig gescheiterte Zustellungen in Folge → `active = 0`, Ereignis `settings.chat_channel_disabled`
+  (Mail + Glocke an die Gruppe `admins`, auch in andere Chat-Kanäle). `settings.chat_channel_test` ist
+  `chatOnly` (nur der Knopf „Testnachricht", nie in „Mein Konto"). Die Adresse steht nie in einer Antwort,
+  einem Protokolleintrag oder Log — nur der Host.
 - Eingang (IMAP oder Microsoft 365): settings holt ungelesene Mails ab und übergibt sie an
   tickets; Mails, die dreimal scheitern, werden als „giftig" übersprungen. Gelöscht wird im
   Postfach nichts. Übersprungene Mails listet E-Mail → „Übersprungene Eingangsmails“ (Schlüssel
