@@ -210,7 +210,12 @@
   }
 
   function open(chip, focusFirst) {
-    if (!chip._related) return;
+    // Noch nicht geladen (Klick, bevor der Chip sichtbar wurde): jetzt laden, dann öffnen — oder er
+    // verschwindet, wenn nichts verknüpft ist.
+    if (!chip._related) {
+      load(chip).then((data) => { if (data && document.contains(chip)) open(chip, focusFirst); });
+      return;
+    }
     ensurePop();
     if (openChip && openChip !== chip) close(false);
     // Steht der Chip in einem Dialog oder einer Seitenleiste (know: Eintrag im Overlay), hängt die
