@@ -18,6 +18,7 @@
 // GLEICHEM Zustand wie die letzte wartende ersetzt diese (Dedupe). Zugestellt wird je externer ID
 // immer nur die älteste Meldung; neue Meldungen überholen wartende nie.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 const TIMEOUT_MS = 5000;
 const MAX_ATTEMPTS = 20;
@@ -79,9 +80,12 @@ async function deliver(body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetchImpl(`${baseUrl}/api/internal/alerts`, {
+    const res = await serviceFetch("tickets", `${baseUrl}/api/internal/alerts`, {
+      fetch: fetchImpl,
+      iss: "status",
+      legacySecret: secret,
       method: "POST",
-      headers: { "content-type": "application/json", "X-Internal-Auth": secret, "X-Origin-App": "status" },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
       signal: controller.signal,
     });

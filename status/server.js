@@ -3,6 +3,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "status" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
@@ -103,10 +105,10 @@ function createApp() {
   // durch, weil er dieses Geheimnis nicht kennt. Ohne CUSTOMERS_INTERNAL_SECRET in der Umgebung
   // oder mit unbekannter central_id: 404, nie 403 — die Route soll nicht verraten, ob es sie gibt.
   const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-  function consoleSecretOk(req) {
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-    return want.length > 0 && got.length === want.length && crypto.timingSafeEqual(got, want);
+  // Seit Paket service-auth: Dienst-Token, dessen Absender in `allow` steht (ohne allow: jede App
+  // aus SERVICE_PUBKEYS); CUSTOMERS_INTERNAL_SECRET nur noch Übergang (strict → abgelehnt).
+  function consoleSecretOk(req, allow) {
+    return serviceAuth.authenticateService(req, { app: "status", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
   }
   // Fehlersemantik einheitlich (Vertrag 2.2): falsches/fehlendes Geheimnis und unbekannter Kunde
   // sind beide 404 — die Routen verraten weder ihre Existenz noch den Kundenbestand.
@@ -114,6 +116,8 @@ function createApp() {
     if (!consoleSecretOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
     next();
   }
+  // Dasselbe mit erlaubten Absendern je Route (Kanten-Tabelle, Inventar 2026-10-01).
+  const consoleFrom = (...allow) => (req, res, next) => (consoleSecretOk(req, allow) ? next() : res.status(404).json({ error: "Nicht gefunden" }));
 
   // Kunde aus einer zentralen uuid für die internen Übernahme-Routen. Ohne Angabe oder ohne lokalen
   // Treffer: null (Monitor ohne Kunde, wie bisher). Ein Kunde im Papierkorb wird abgelehnt statt
@@ -152,7 +156,7 @@ function createApp() {
   };
   // Nur für Tests: DNS-Basis ohne Netz (app.locals.snapshotDns = async () => ({ A: ["203.0.113.5"] })).
   app.locals.snapshotDns = undefined;
-  app.post("/api/internal/monitors/from-lookup", requireConsoleSecret, express.json({ limit: "8kb" }), async (req, res) => {
+  app.post("/api/internal/monitors/from-lookup", consoleFrom("lookup"), express.json({ limit: "8kb" }), async (req, res) => {
     const body = req.body || {};
     const spec = Object.prototype.hasOwnProperty.call(FROM_LOOKUP_KINDS, body.type) ? FROM_LOOKUP_KINDS[body.type] : null;
     if (!spec) return res.status(400).json({ error: "Unbekannter Typ" });
@@ -217,7 +221,7 @@ function createApp() {
   // `host` ist hier bewusst eine IP ODER ein Hostname (Ping-Monitore prüfen beides), anders als
   // …/from-lookup, das nur Hostnamen für TLS/Domain-Prüfungen kennt — deshalb keine isPlainHost-
   // Prüfung hier, nur "nicht leer, nicht zu lang".
-  app.post("/api/internal/monitors/from-device", requireConsoleSecret, express.json({ limit: "8kb" }), async (req, res) => {
+  app.post("/api/internal/monitors/from-device", consoleFrom("doku"), express.json({ limit: "8kb" }), async (req, res) => {
     const body = req.body || {};
     const host = String(body.host || "").trim();
     if (!host || host.length > 253 || /\s/.test(host)) return res.status(400).json({ error: "Ungültiges Ziel" });
@@ -250,7 +254,7 @@ function createApp() {
   // nur ein einzelnes Gerät; ein einzelnes Gerät braucht weiter nur IP/ein bis zwei Hostnamen).
   // `target` wird kleingeschrieben verglichen: die Watchlist speichert Hosts ohne Schema/Port
   // bereits klein (isPlainHost oben verlangt es), eine IP ist ohnehin case-unabhängig.
-  app.get("/api/internal/monitors/by-target", requireConsoleSecret, (req, res) => {
+  app.get("/api/internal/monitors/by-target", consoleFrom("doku"), (req, res) => {
     const targets = String(req.query.targets || "")
       .split(",")
       .map((t) => t.trim().toLowerCase())
@@ -277,7 +281,7 @@ function createApp() {
   // Abgleich mit lookup (L-9, Tiefe-Audit T1): lookup fragt für seine nach status übernommenen
   // Watchlist-Einträge, ob die Monitore noch bestehen und aktiv sind. Fehlt eine Kennung in der
   // Antwort, ist der Monitor gelöscht — lookup prüft dann wieder selbst. Höchstens 200 Kennungen.
-  app.get("/api/internal/monitors/states", requireConsoleSecret, (req, res) => {
+  app.get("/api/internal/monitors/states", consoleFrom("doku", "lookup"), (req, res) => {
     const ids = [...new Set(String(req.query.ids || "")
       .split(",")
       .map((t) => Number(t.trim()))
@@ -294,16 +298,16 @@ function createApp() {
   // `X-Console-Actor`/`X-Console-Groups` werden hier bewusst nicht ausgewertet: status zeigt
   // jedem angemeldeten Nutzer dieselbe Monitorlage, eine Sichtbarkeitsregel je Nutzer gibt es
   // in dieser App nicht (anders als in know). Kunden im Papierkorb bleiben überall ausgeblendet.
-  app.get("/api/internal/attention", requireConsoleSecret, (req, res) => {
+  app.get("/api/internal/attention", consoleFrom("customers"), (req, res) => {
     const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL });
     res.json({ items: toAttentionItems(alerts) });
   });
 
-  app.get("/api/internal/search", requireConsoleSecret, (req, res) => {
+  app.get("/api/internal/search", consoleFrom("customers"), (req, res) => {
     res.json(searchStatus(db, req.query.q, req.query.limit, { baseUrl: PUBLIC_BASE_URL }));
   });
 
-  app.get("/api/internal/customers/:centralId/summary", requireConsoleSecret, (req, res) => {
+  app.get("/api/internal/customers/:centralId/summary", consoleFrom("customers"), (req, res) => {
     const customer = db.prepare("SELECT id, central_id, name FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
     const monitorCount = db.prepare("SELECT COUNT(*) AS n FROM monitors WHERE customer_id = ? AND active = 1").get(customer.id).n;
@@ -362,11 +366,10 @@ function createApp() {
     res.json({ items });
   });
 
+  // App-Sperre (Caddy → status): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(INTERNAL_SECRET);
-    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+    if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
       return res.status(403).type("text/plain").send("Forbidden");
     }
     next();
