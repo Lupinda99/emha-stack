@@ -6,6 +6,7 @@
 // erledigte" kleine Leistungen; ein Kunde hat das Meldeformular aktiv. Idempotent über den Kundennamen bzw. den Tickettitel je Kunde: ein zweiter Lauf legt
 // nichts doppelt an. Läuft im Container per `node seed-demo.js`.
 "use strict";
+const { serviceFetch } = require("./lib/service-auth");
 
 // Wie server.js: jeder fetch() an customers bekommt das dienst-eigene Kundenstamm-Geheimnis
 // (lib/customers-caller.js). Ohne das lehnt customers die Kontaktliste mit 401 ab.
@@ -1065,7 +1066,7 @@ async function fetchContacts() {
   if (!secret) return null;
   try {
     const base = String(process.env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
-    const res = await fetch(`${base}/api/internal/customers?since=0`, { headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+    const res = await serviceFetch("customers", `${base}/api/internal/customers?since=0`, { iss: "tickets", legacySecret: secret, headers: { accept: "application/json" }, signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return Array.isArray(data.contacts) ? data.contacts : null;

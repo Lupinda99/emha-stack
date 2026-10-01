@@ -1,6 +1,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "lookup" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const nodeCrypto = require("crypto");
 const path = require("path");
@@ -60,11 +62,13 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // stempelt dabei CUSTOMERS_INTERNAL_SECRET, nicht lookups eigenes INTERNAL_SECRET — deshalb eine
 // eigene Sperre VOR der normalen (Muster go/routes/internal.js). Falsches Geheimnis, unbekannter
 // Kunde oder Kunde im Papierkorb: 404, nie 403.
+// Seit Paket service-auth: Dienst-Token, Kachel und attention nur vom Kundenstamm (übrige Pfade:
+// jede App aus SERVICE_PUBKEYS); CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
 const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+const INTERNAL_CALLERS = [[/^\/customers\/[^/]+\/summary\/?$/, ["customers"]], [/^\/attention\/?$/, ["customers"]]];
 app.use("/api/internal", (req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(CUSTOMERS_SECRET);
-  if (want.length === 0 || got.length !== want.length || !nodeCrypto.timingSafeEqual(got, want)) {
+  const hit = INTERNAL_CALLERS.find(([re]) => re.test(req.path));
+  if (!serviceAuth.authenticateService(req, { app: "lookup", allow: hit ? hit[1] : undefined, legacy: CUSTOMERS_SECRET }).ok) {
     return res.status(404).json({ error: "Nicht gefunden" });
   }
   next();
@@ -104,11 +108,10 @@ app.get("/api/internal/attention", async (req, res) => {
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
 // zu laufen.
+// App-Sperre (Caddy → lookup): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !nodeCrypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();

@@ -7,6 +7,7 @@
 // 404/500), endet in { available: false, shares: [] } — nie in einem Fehler, der die Ticketansicht
 // sprengt.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 const DEFAULT_BASE_URL = "http://share:3000";
 const DEFAULT_TIMEOUT_MS = 3000;
 
@@ -33,8 +34,11 @@ async function sharesForTicket(number, overrides = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/tickets/${encodeURIComponent(num)}/shares`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+    const res = await serviceFetch("share", `${root}/api/internal/tickets/${encodeURIComponent(num)}/shares`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     if (!res.ok) return { available: false, shares: [] };

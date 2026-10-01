@@ -136,6 +136,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   App-Slug + DOMAIN; das Widget prüft sie im Browser noch einmal. Bibliothek `customers/client/assistant-handoff.js`
   (Kopien in doku/lib und tickets/lib, Wächter-Test). Die Mengengrenze der Interpret-Routen gilt auch für Fremd-Vorschläge.
 - **tickets**: für Übergaben stehen die 15 zuletzt gelösten Tickets im Prompt („Wissenseintrag aus der Lösung“).
+### Sicherheit (Dienst-zu-Dienst-Auth, Paket service-auth 2026-10-01)
+- **Signierte Kurzzeit-Tokens statt geteilter Geheimnisse**: jede App hat ein eigenes Ed25519-Paar
+  (`SERVICE_KEY_<APP>`, öffentliche Schlüssel in `SERVICE_PUBKEYS`) und signiert je Aufruf ein Token
+  (`X-Service-Token`, höchstens 5 Minuten, einmal verwendbar). Alle Kanten der Inventar-Tabelle sind
+  umgestellt; jede interne Route prüft den Absender gegen eine Allowlist. Bibliothek `lib/service-auth.js`
+  (byte-identische Kopien, nur `node:crypto`), Schlüssel per `scripts/secrets/add-service-keys.sh`
+  (idempotent, Rotation über `--rotate/--promote/--retire`), Betrieb in `docs/betrieb/service-auth.md`.
+- **Übergang ohne Ausfall**: Absender schicken die alten Geheimnisse mit, Empfänger nehmen sie weiter an und
+  protokollieren `service-auth: legacy akzeptiert (würde ablehnen)`. `SERVICE_AUTH_STRICT=1` schaltet den alten
+  Weg ab. Ohne eigenen Schlüssel arbeitet eine App wie bisher (Warnung beim Start).
+- **Nutzer-Kopfzeilen nur vom legitimen Absender**: `X-Console-Actor`/`X-Console-Groups` gelten in tickets,
+  doku und share nur von customers (tickets auch von doku für die Geräteakte), `X-Doku-Actor` in emergency nur
+  von doku — von jedem anderen Dienst ignoriert und protokolliert.
+- **status ohne doku-App-Geheimnis**: status liest doku `/metrics` per Token (`iss status`); `DOKU_INTERNAL_SECRET`
+  (öffnete mit gefälschten Authentik-Headern ganz doku) steht nicht mehr im status-Container.
 
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und

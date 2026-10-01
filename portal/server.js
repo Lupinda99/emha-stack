@@ -4,6 +4,9 @@
 // nicht Teil dieser Version). Öffentlich erreichbar, ohne SSO -- deshalb die strengsten Header und
 // die knappste Fläche im ganzen Stack.
 "use strict";
+// Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität und Prüfung eingehender Aufrufe.
+const serviceAuth = require("./lib/service-auth");
+serviceAuth.configure({ app: "portal" });
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
@@ -117,12 +120,9 @@ function createApp(options = {}) {
   {
     const router = express.Router();
     router.use(express.json({ limit: "8kb" }));
+    // Seit Paket service-auth: Dienst-Token von customers, PORTAL_ADMIN_SECRET nur Übergang.
     function adminAuthOk(req) {
-      const secret = process.env.PORTAL_ADMIN_SECRET || "";
-      if (!secret) return false;
-      const got = Buffer.from(req.header("X-Internal-Auth") || "");
-      const want = Buffer.from(secret);
-      return got.length === want.length && crypto.timingSafeEqual(got, want);
+      return serviceAuth.authenticateService(req, { app: "portal", allow: ["customers"], legacy: process.env.PORTAL_ADMIN_SECRET || "" }).ok;
     }
     router.use((req, res, next) => {
       if (!adminAuthOk(req)) return res.status(404).end();
@@ -212,11 +212,10 @@ function createApp(options = {}) {
   // --- Bauregel 13: Internal-Auth-Middleware als ERSTE Middleware jeder App -----------------------
   // Ohne eigene Anmeldung (kein Authentik) prüft nur dieses gemeinsame Geheimnis, dass die Anfrage
   // tatsächlich über Caddy kam und nicht direkt gegen den Container im Docker-Netz.
+  // App-Sperre (Caddy → portal): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(INTERNAL_SECRET);
-    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+    if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
       return res.status(403).type("text/plain").send("Forbidden");
     }
     next();
@@ -289,8 +288,9 @@ function createApp(options = {}) {
     const secret = process.env.PORTAL_API_SECRET || "";
     if (!secret) return null;
     try {
-      const res = await fetch(`${SETTINGS_URL}/api/internal/company/privacy-url`, {
-        headers: { "X-Internal-Auth": secret },
+      const res = await serviceAuth.serviceFetch("settings", `${SETTINGS_URL}/api/internal/company/privacy-url`, {
+        legacySecret: secret,
+        headers: {},
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return null;

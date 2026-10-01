@@ -7,10 +7,11 @@
 // Zustellung über eine geordnete Outbox (Tabelle ticket_outbox, Migration 10) statt „feuern und
 // vergessen": der Eintrag entsteht in DERSELBEN Transaktion wie der Statuswechsel und wird danach
 // (und alle paar Minuten erneut) an tickets geschickt — POST /api/internal/tickets/:id/runbook-note
-// mit X-Internal-Auth = TICKETS_RUNBOOKS_SECRET. Ohne Secret bleibt der Rückkanal aus (es entstehen
+// mit Dienst-Token (Übergang: TICKETS_RUNBOOKS_SECRET). Ohne Secret bleibt der Rückkanal aus (es entstehen
 // gar keine Einträge). tickets erkennt Wiederholungen am `key` (idempotent).
 "use strict";
 
+const { serviceFetch } = require("./service-auth");
 const KINDS = {
   started: "Durchlauf begonnen",
   completed: "Durchlauf abgeschlossen",
@@ -87,9 +88,12 @@ function createTicketOutbox(db, { baseUrl, secret, fetchImpl, timeoutMs = DEFAUL
     let status = 0;
     let error = "";
     try {
-      const res = await (fetchImpl || globalThis.fetch)(`${root}/api/internal/tickets/${Number(row.ticket_id)}/runbook-note`, {
+      const res = await serviceFetch("tickets", `${root}/api/internal/tickets/${Number(row.ticket_id)}/runbook-note`, {
+        fetch: fetchImpl || globalThis.fetch,
+        iss: "runbooks",
+        legacySecret: secretValue(),
         method: "POST",
-        headers: { "X-Internal-Auth": secretValue(), "X-Origin-App": "runbooks", "content-type": "application/json", accept: "application/json" },
+        headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify(payload),
         signal: controller.signal,
       });

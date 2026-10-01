@@ -5,7 +5,8 @@
 // status/lib/, share/lib/ (und doku/lib/); settings/test/client-copies.test.js wacht darüber.
 // Nie eine Kopie allein ändern.
 //
-// Keine npm-Abhängigkeiten, nur das eingebaute `fetch` (Node >= 18). Konfiguration aus der
+// Keine npm-Abhängigkeiten, nur das eingebaute `fetch` (Node >= 18) über serviceFetch aus
+// service-auth.js (Dienst-Token, Kopie liegt daneben, Paket service-auth 2026-10-01). Konfiguration aus der
 // Umgebung, bei jedem Aufruf frisch gelesen (Tests und Neustarts ohne Modul-Cache-Falle):
 //   SETTINGS_INTERNAL_SECRET   Pflicht; ohne ihn ist jeder Aufruf ein stilles {ok:false}
 //   SETTINGS_URL               Vorgabe http://settings:3000 (Docker-Netz)
@@ -13,6 +14,8 @@
 // Grundsatz: NIE werfen. Ein fehlender Konnektor, ein nicht erreichbarer Dienst oder eine
 // kaputte Antwort ergibt {ok:false, reason}, damit der Aufrufer (Ticketanlage, Prüflauf,
 // Freigabe) nie an einer Mail scheitert.
+
+const { serviceFetch } = require("./service-auth");
 
 const DEFAULT_URL = "http://settings:3000";
 const TIMEOUT_STATUS_MS = 5000;
@@ -33,14 +36,15 @@ async function call(method, path, body, timeoutMs) {
   try {
     const init = {
       method,
-      headers: { "X-Internal-Auth": secret, Accept: "application/json" },
+      headers: { Accept: "application/json" },
+      legacySecret: secret,
       signal: AbortSignal.timeout(timeoutMs),
     };
     if (body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }
-    res = await fetch(`${baseUrl}${path}`, init);
+    res = await serviceFetch("settings", `${baseUrl}${path}`, init);
   } catch (err) {
     const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
     return { ok: false, reason: timedOut ? "zeitueberschreitung" : "nicht-erreichbar" };

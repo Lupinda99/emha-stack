@@ -8,7 +8,7 @@
 // Postgres testbar sind (siehe test/customersInternal.test.js) -- die eigentlichen pool.query()-
 // Aufrufe bleiben in server.js.
 
-const crypto = require("crypto");
+const serviceAuth = require("./service-auth");
 
 // Eigene Prüfung NUR gegen CUSTOMERS_INTERNAL_SECRET (nicht gegen das INTERNAL_SECRET dieser App
 // selbst) -- der Kundenstamm kennt ausschließlich dieses eine, stackweite Geheimnis. Muss in
@@ -19,16 +19,30 @@ const crypto = require("crypto");
 // Fehlt CUSTOMERS_INTERNAL_SECRET in der Umgebung, antwortet JEDER Pfad unter /api/internal/* mit
 // 404 (der Endpunkt existiert dann praktisch nicht) statt mit 403 -- eine falsch/gar nicht
 // konfigurierte Installation soll nicht verraten, dass es diese Route überhaupt gibt.
-function createInternalAuthMiddleware(secret) {
+//
+// Seit Paket service-auth (2026-10-01) zuerst ein Dienst-Token (lib/service-auth.js); `allowFor(req)`
+// nennt die erlaubten Absender je Pfad (undefined = jede App aus SERVICE_PUBKEYS). Das Geheimnis
+// ist nur noch Übergang (SERVICE_AUTH_STRICT=1 → abgelehnt).
+function createInternalAuthMiddleware(secret, allowFor = () => undefined) {
   return function internalAuth(req, res, next) {
+    if (serviceAuth.authenticateService(req, { app: "know", allow: allowFor(req), legacy: secret }).ok) return next();
     if (!secret) return res.status(404).end();
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(secret);
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
-      return res.status(403).type("text/plain").send("Forbidden");
-    }
-    next();
+    return res.status(403).type("text/plain").send("Forbidden");
   };
+}
+
+// Wer welchen internen Pfad aufruft (Kanten-Tabelle, Inventar 2026-10-01); Pfad relativ zu /api/internal.
+const INTERNAL_CALLERS = [
+  [/^\/customers\/[^/]+\/summary\/?$/, ["customers"]],
+  [/^\/search\/?$/, ["tickets", "doku"]],
+  [/^\/assistant\/?$/, ["doku"]],
+  [/^\/console-search\/?$/, ["customers"]],
+  [/^\/attention\/?$/, ["customers"]],
+  [/^\/entries\/from-ticket\/?$/, ["tickets"]],
+];
+function internalCallersFor(req) {
+  const hit = INTERNAL_CALLERS.find(([re]) => re.test(req.path));
+  return hit ? hit[1] : undefined;
 }
 
 // Zählt Einträge, die zu einem Kunden gehören: entweder schon über `customer_central_id`
@@ -83,4 +97,4 @@ function searchEntryUrl(publicBaseUrl, entryId) {
   return `${base}/?entry=${encodeURIComponent(String(entryId))}`;
 }
 
-module.exports = { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl };
+module.exports = { createInternalAuthMiddleware, internalCallersFor, buildSummaryWhere, summaryUrl, searchEntryUrl };

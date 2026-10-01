@@ -5,6 +5,7 @@
 //
 // Diese Datei enthält die Fachlogik ohne Express: Schlüssel, Rate-Limit, Suche, Journal, Vorlage.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 const crypto = require("crypto");
 const { normalizePhone, matchNumber } = require("./phone");
@@ -286,9 +287,12 @@ function createThreecx(deps) {
     const doFetch = deps.fetchImpl || ((...a) => globalThis.fetch(...a));
     let res;
     try {
-      res = await doFetch(`${String(deps.customersBase || "http://customers:3000").replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(customer.central_id)}/contacts`, {
+      res = await serviceFetch("customers", `${String(deps.customersBase || "http://customers:3000").replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(customer.central_id)}/contacts`, {
+        fetch: doFetch,
+        iss: "tickets",
+        legacySecret: deps.customersSecret || "",
         method: "POST",
-        headers: { "content-type": "application/json", "X-Internal-Auth": deps.customersSecret || "", "X-Origin-App": "tickets", "X-Actor": "3cx" },
+        headers: { "content-type": "application/json", "X-Actor": "3cx" },
         body: JSON.stringify(payload),
       });
     } catch {

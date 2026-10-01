@@ -1,4 +1,5 @@
 "use strict";
+const { serviceFetch } = require("./service-auth");
 // customersProxy -- Server-Proxy für den zentralen Kundenstamm (`customers`). Kopie von
 // know/lib/customersProxy.js (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): share
 // bekommt wie know KEINE lokale Kundentabelle/Kopie von customers/client/customers-sync.js --
@@ -61,8 +62,10 @@ function createCustomersProxy({
   let failedAt = null;
 
   async function fetchCustomers() {
-    const res = await doFetch(`${root}/api/internal/customers?since=0`, {
-      headers: { "X-Internal-Auth": secret, accept: "application/json" },
+    const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
+      fetch: doFetch,
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`Kundenstamm antwortet mit ${res.status}`);

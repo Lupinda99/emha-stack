@@ -370,6 +370,8 @@ function keysOfApp(app) {
   return entry ? entry.groups.flatMap((g) => g.perms.map((p) => p.key)) : [];
 }
 
+// Dienst-Token für settings (Paket service-auth 2026-10-01); Kopie von service-auth.js liegt daneben.
+const { serviceFetch } = require("./service-auth");
 const DEFAULT_URL = "http://settings:3000";
 const TIMEOUT_MS = 3000;
 const FRESH_MS = 60 * 1000;
@@ -423,8 +425,9 @@ async function permissionsFor(username) {
   const hit = cache.get(user);
   if (hit && Date.now() - hit.at < FRESH_MS) return hit.value;
   try {
-    const res = await fetch(`${baseUrl}/api/internal/permissions?user=${encodeURIComponent(user)}`, {
-      headers: { "X-Internal-Auth": secret, Accept: "application/json" },
+    const res = await serviceFetch("settings", `${baseUrl}/api/internal/permissions?user=${encodeURIComponent(user)}`, {
+      headers: { Accept: "application/json" },
+      legacySecret: secret,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`http-${res.status}`);

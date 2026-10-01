@@ -12,6 +12,7 @@
 // Grundsatz wie die übrigen internen Clients: NIE werfen.
 "use strict";
 
+const { serviceFetch } = require("./service-auth");
 function config() {
   return {
     secret: process.env.PORTAL_INVITE_SECRET || "",
@@ -30,9 +31,10 @@ async function post(path, body, { timeoutMs = 8000 } = {}) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await fetch(`${baseUrl}${path}`, {
+    const res = await serviceFetch("settings", `${baseUrl}${path}`, {
       method: "POST",
-      headers: { "X-Internal-Auth": secret, "Content-Type": "application/json", Accept: "application/json" },
+      legacySecret: secret,
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });

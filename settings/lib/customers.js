@@ -1,13 +1,14 @@
 // Kundenstamm-Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) für den Reiter „Werkzeuge".
 //
 // settings spricht customers ausschließlich über dessen interne API im Docker-Netz an
-// (http://customers:3000/api/internal/{settings,tags}, Header X-Internal-Auth =
+// (http://customers:3000/api/internal/{settings,tags}, Dienst-Token; im Übergang altes Geheimnis =
 // CUSTOMERS_INTERNAL_SECRET — dasselbe Geheimnis, mit dem schon tickets, doku, status … den
 // Kundenstamm abgleichen). Die Admin-Prüfung macht settings VORHER selbst (requireAdmin, frische
 // Authentik-Auskunft); customers vertraut dem Aufrufer und schreibt X-Actor als Akteur ins
 // Änderungsprotokoll. Caddy beantwortet /api/internal/* von außen mit 404.
 "use strict";
 
+const { serviceFetch } = require("./service-auth");
 const TIMEOUT_MS = 5000;
 
 // HTTP-Header sind Latin-1; customers dekodiert sie mit headerUtf8() zurück (Bauregel 11).
@@ -25,12 +26,15 @@ function createCustomersClient({ baseUrl, secret, fetch: fetchImpl, timeoutMs = 
   async function request(method, path, { actor = "", body } = {}) {
     const key = secretOf();
     if (!key) return { status: 503, data: { error: "Kundenstamm nicht angebunden (CUSTOMERS_INTERNAL_SECRET fehlt bei settings)." } };
-    const headers = { "x-internal-auth": key, "x-origin-app": "settings", accept: "application/json" };
+    const headers = { accept: "application/json" };
     if (actor) headers["x-actor"] = latin1(actor);
     if (body !== undefined) headers["content-type"] = "application/json";
     let res;
     try {
-      res = await f(`${urlOf()}/api/internal${path}`, {
+      res = await serviceFetch("customers", `${urlOf()}/api/internal${path}`, {
+        fetch: f,
+        iss: "settings",
+        legacySecret: key,
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,

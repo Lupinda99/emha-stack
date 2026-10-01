@@ -19,6 +19,7 @@
 // Hintergrund an (fehlertolerant), die Anzeige holt mit kurzem Zeitlimit und meldet bei Bedarf nach.
 "use strict";
 
+const { serviceFetch } = require("./service-auth");
 const DEFAULT_TIMEOUT_MS = 3000;
 
 class EmergencyUnavailableError extends Error {
@@ -36,9 +37,12 @@ function createDutiesClient({ baseUrl = process.env.EMERGENCY_URL || "http://eme
   async function call(method, path, body, actor = "") {
     let res;
     try {
-      res = await fetchImpl(`${String(baseUrl).replace(/\/+$/, "")}${path}`, {
+      res = await serviceFetch("emergency", `${String(baseUrl).replace(/\/+$/, "")}${path}`, {
+        fetch: fetchImpl,
+        iss: "doku",
+        legacySecret: secret,
         method,
-        headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", "X-Doku-Actor": encodeURIComponent(String(actor || "").slice(0, 100)), accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+        headers: { "X-Doku-Actor": encodeURIComponent(String(actor || "").slice(0, 100)), accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(timeoutMs),
       });

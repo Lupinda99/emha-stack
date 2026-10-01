@@ -1,6 +1,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "speak" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const path = require("path");
 const fs = require("fs");
@@ -136,13 +138,8 @@ const sync = createCustomerSync({
 // später, würde die dortige Prüfung (die ein anderes Geheimnis erwartet) jeden Cockpit-Aufruf
 // schon mit 403 abweisen, bevor er hier ankommt.
 const customersInternalRouter = express.Router();
-customersInternalRouter.use((req, res, next) => {
-  if (!CUSTOMERS_INTERNAL_SECRET) return res.status(404).end();
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
-  next();
-});
+// Seit Paket service-auth: Dienst-Token vom Kundenstamm, CUSTOMERS_INTERNAL_SECRET nur Übergang.
+customersInternalRouter.use(serviceAuth.serviceAuth({ app: "speak", allow: ["customers"], legacy: () => CUSTOMERS_INTERNAL_SECRET, rejectStatus: 404 }));
 customersInternalRouter.get("/customers/:centralId/summary", (req, res) => {
   const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
   if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
@@ -197,11 +194,10 @@ app.use("/api/internal", customersInternalRouter);
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
 // zu laufen.
+// App-Sperre (Caddy → speak): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();

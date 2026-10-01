@@ -15,6 +15,7 @@
 // NIE werfen. Ein Fehler ergibt {ok:false, reason} mit einer groben Klasse -- nie der rohe Text der
 // Gegenstelle (der könnte von einem SMTP-Server/einer Bounce-Nachricht stammen).
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 function config() {
   return {
@@ -34,9 +35,10 @@ async function sendReplyNotify({ to, link }, { timeoutMs = 8000 } = {}) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await fetch(`${baseUrl}/api/internal/portal/reply-notify`, {
+    const res = await serviceFetch("settings", `${baseUrl}/api/internal/portal/reply-notify`, {
+      legacySecret: secret,
       method: "POST",
-      headers: { "X-Internal-Auth": secret, "Content-Type": "application/json", Accept: "application/json" },
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ to, link }),
       signal: AbortSignal.timeout(timeoutMs),
     });

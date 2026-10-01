@@ -9,9 +9,11 @@
 //                    Geheimnis bei den Apps CUSTOMERS_INTERNAL_SECRET, hier INTERNAL_SECRET.
 //   /api/*           für die eigene Oberfläche hinter Authentik (Caddy setzt denselben Header).
 "use strict";
+// Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität für lib/service-auth.js.
+const serviceAuth = require("./lib/service-auth");
+serviceAuth.configure({ app: "customers" });
 const express = require("express");
 const PERMISSIONS = require("./lib/permissions");
-const crypto = require("crypto");
 const path = require("path");
 
 const { getDb, currentVersion, nextVersion, newId, logChange, findByNormalizedName, getMeta } = require("./lib/db");
@@ -160,15 +162,9 @@ function createApp(options = {}) {
   // ganzen Kundenstamm kommen; umgekehrt soll CUSTOMERS_INTERNAL_SECRET (das jede andere App
   // kennt) diese Endpunkte nie öffnen. Immer 404, nie 403 — ein falsches Secret soll sich wie ein
   // unbekannter Pfad anfühlen, nicht wie "hier ist etwas, nur nicht für dich".
+  // Seit Paket service-auth zusätzlich per Dienst-Token, nur iss portal (PORTAL_API_SECRET = Übergang).
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
-  app.use("/api/internal/portal", (req, res, next) => {
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(PORTAL_API_SECRET);
-    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
-      return res.status(404).end();
-    }
-    next();
-  });
+  app.use("/api/internal/portal", serviceAuth.serviceAuth({ app: "customers", allow: ["portal"], legacy: () => PORTAL_API_SECRET, rejectStatus: 404, log: options.log || console }));
   // Übrige interne API: je aufrufendem Dienst ein eigenes Geheimnis + Allowlist je Route
   // (lib/caller-auth.js, Härtung 2026-09-26). Das gemeinsame INTERNAL_SECRET gilt dort nur noch
   // als Übergang für Dienste ohne eigenes Geheimnis.
@@ -187,15 +183,14 @@ function createApp(options = {}) {
   if (!UI_SECRET && INTERNAL_SECRET) {
     (options.log || console).warn("customers: CUSTOMERS_UI_SECRET fehlt — die Oberfläche akzeptiert übergangsweise das gemeinsame CUSTOMERS_INTERNAL_SECRET (scripts/secrets/add-customers-secrets.sh).");
   }
-  const uiWant = Buffer.from(UI_SECRET || INTERNAL_SECRET);
+  const uiWant = UI_SECRET || INTERNAL_SECRET;
   app.use((req, res, next) => {
     // Bereits oben geprüft (eigenes Geheimnis bzw. Aufrufer-Prüfung) — die allgemeine Sperre
     // unten gilt nur noch für Oberfläche und /api/* (Caddy stempelt UI_SECRET).
     const lower = req.path.toLowerCase();
     if (lower === "/api/internal" || lower.startsWith("/api/internal/")) return next();
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = uiWant;
-    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+    // App-Sperre (Caddy → customers): bleibt dauerhaft beim Geheimnis, kein Dienst-Token.
+    if (!serviceAuth.hasLegacySecret(req, uiWant)) {
       return res.status(403).type("text/plain").send("Forbidden");
     }
     next();
@@ -347,7 +342,7 @@ function createApp(options = {}) {
     const user = authUser(req);
     return {
       actor: (headerUtf8(req, "X-Actor") || user.username || "").slice(0, V.LIMITS.actor) || null,
-      app: (headerUtf8(req, "X-Origin-App") || "").slice(0, V.LIMITS.app) || null,
+      app: serviceAuth.callerApp(req).slice(0, V.LIMITS.app) || null,
       user,
     };
   }
@@ -1457,7 +1452,7 @@ function createApp(options = {}) {
     let tickets;
     try {
       const url = `${TICKETS_INTERNAL_URL}/api/internal/contacts/${encodeURIComponent(row.id)}/auskunft${row.email ? `?email=${encodeURIComponent(row.email)}` : ""}`;
-      const r = await fetchImpl(url, { headers: { "X-Internal-Auth": INTERNAL_SECRET, "X-Console-Actor": ctx.actor || "" }, signal: AbortSignal.timeout(5000) });
+      const r = await serviceAuth.serviceFetch("tickets", url, { fetch: fetchImpl, legacySecret: INTERNAL_SECRET, headers: { "X-Console-Actor": ctx.actor || "" }, signal: AbortSignal.timeout(5000) });
       tickets = r.ok ? await r.json() : { fehler: `Service Desk antwortet mit ${r.status}` };
     } catch {
       tickets = { fehler: "Service Desk nicht erreichbar" };

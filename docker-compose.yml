@@ -288,6 +288,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_PASS: ${SERVICE_KEY_PASS:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       INTERNAL_SECRET: ${PASS_INTERNAL_SECRET}
       # Rechte aus den Rollen (lib/stack-perms.js, Rechte-Katalog 2026-09-26): eigenes, enges
       # Geheimnis, öffnet in settings NUR GET /api/internal/permissions. Leer = Standardrechte.
@@ -356,6 +361,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_KNOW: ${SERVICE_KEY_KNOW:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -396,6 +406,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_DOKU: ${SERVICE_KEY_DOKU:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -483,6 +498,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_LOOKUP: ${SERVICE_KEY_LOOKUP:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -516,6 +536,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_SPEAK: ${SERVICE_KEY_SPEAK:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -545,6 +570,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_SHARE: ${SERVICE_KEY_SHARE:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       INTERNAL_SECRET: ${SHARE_INTERNAL_SECRET}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/. Ausbau-Runde
       # 2026-09-24 "Rückverweise": share bekommt erstmals eine Kundenstamm-Anbindung (Zuordnung
@@ -588,6 +618,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_GO: ${SERVICE_KEY_GO:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -625,6 +660,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_PROFILE: ${SERVICE_KEY_PROFILE:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       INTERNAL_SECRET: ${PROFILE_INTERNAL_SECRET}
       # Mein Konto (Re-Audit S4): Benachrichtigungen, Sicherheit und Kollegenliste über settings
       # (breites internes Geheimnis wie bei den anderen Apps), Lesepfade für tickets/emergency
@@ -654,6 +694,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_STATUS: ${SERVICE_KEY_STATUS:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -673,8 +718,9 @@ services:
       # /api/internal/alerts; kennen nur tickets, status, doku und lookup. Leer = Anbindung aus.
       TICKETS_ALERTS_SECRET: ${TICKETS_ALERTS_SECRET:-}
       TICKETS_URL: http://tickets:3000
-      # Nur zum Lesen von doku:3000/metrics (Warteschlangentiefe fuer die Statusseite).
-      DOKU_INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
+      # doku:3000/metrics (Warteschlangentiefe) liest status seit 2026-10-01 mit Dienst-Token
+      # (iss status); im Übergang mit CUSTOMERS_INTERNAL_SECRET. DOKU_INTERNAL_SECRET (die komplette
+      # doku-App-Sperre) gehört nicht mehr in diesen Container.
       # Optional: E-Mail-Alarmkanal. Fehlt eine dieser Variablen in .env, bleibt der Kanaltyp in
       # der UI schlicht ausgeblendet (lib/alerts.js) -- kein Fehler, kein Crash.
       STATUS_SMTP_HOST: ${STATUS_SMTP_HOST:-}
@@ -708,6 +754,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_LABELS: ${SERVICE_KEY_LABELS:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -746,6 +797,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_SITES: ${SERVICE_KEY_SITES:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       SITE_DOMAIN_SUFFIX: .sites.${DOMAIN}
       # emha-spezifisch (Staging-Delegation); bei einem Kunden ohne Staging-Stack wirkungslos.
       STAGING_DELEGATE_SUFFIX: .sites.staging.${DOMAIN}
@@ -815,6 +871,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_CUSTOMERS: ${SERVICE_KEY_CUSTOMERS:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Nur Caddy und customers kennen es (Oberflaeche, /api/*, /api/console/*). Leer = Uebergang,
       # customers akzeptiert dort weiter INTERNAL_SECRET (Warnung im Log).
@@ -884,6 +945,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_TICKETS: ${SERVICE_KEY_TICKETS:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -966,6 +1032,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_RUNBOOKS: ${SERVICE_KEY_RUNBOOKS:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -1007,6 +1078,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_EMERGENCY: ${SERVICE_KEY_EMERGENCY:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
@@ -1050,6 +1126,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_SETTINGS: ${SERVICE_KEY_SETTINGS:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       # Zwei getrennte Geheimnisse (siehe Kopf von settings/server.js):
       #   SETTINGS_INTERNAL_SECRET oeffnet NUR /api/internal/* (App-Backends; zugleich das Secret,
       #                            mit dem settings den Mail-Eingang von tickets aufruft),
@@ -1128,6 +1209,11 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
+      # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
+      # Schlüssel nur hier, öffentliche aller Apps, strict erst nach dem Übergang. Leer = alter Weg.
+      SERVICE_KEY_PORTAL: ${SERVICE_KEY_PORTAL:-}
+      SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       INTERNAL_SECRET: ${PORTAL_INTERNAL_SECRET}
       # Eigenes Geheimnis fuer die nur lesenden Portal-Endpunkte in customers/tickets UND (seit
       # Befund 3) fuer den einen engen Mailversand-Pfad in settings.

@@ -12,6 +12,7 @@
 // existingSystems) — dieselbe Trennung wie doku/central-customers.js: server.js lädt, diese Datei
 // entscheidet, api.test.js prüft die Entscheidung ohne echte SQLite-Datei.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 const crypto = require("crypto");
 
@@ -55,8 +56,11 @@ async function fetchDokuFacts({ baseUrl, secret, centralId, fetchImpl, timeoutMs
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
   try {
-    res = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(centralId)}/emergency-facts`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "emergency", accept: "application/json" },
+    res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/emergency-facts`, {
+      fetch: doFetch,
+      iss: "emergency",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
   } catch (err) {

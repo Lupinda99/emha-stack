@@ -5,6 +5,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "emergency" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
@@ -198,14 +200,13 @@ function createApp() {
   // app-eigene INTERNAL_SECRET weiter unten. Fehlersemantik einheitlich mit den anderen Apps
   // (Vertrag 2.2): ohne konfiguriertes Secret, bei falschem Secret UND bei unbekannter central_id
   // jeweils 404 — nie 403, das würde einem Angreifer verraten, dass es die Route überhaupt gibt.
-  function customersAuthOk(req) {
-    if (!CUSTOMERS_INTERNAL_SECRET) return false;
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  // Seit Paket service-auth: Dienst-Token mit Absender je Route (`allow`; ohne: jede App aus
+  // SERVICE_PUBKEYS), CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
+  function customersAuthOk(req, allow) {
+    return serviceAuth.authenticateService(req, { app: "emergency", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
   }
   app.get("/api/internal/customers/:centralId/summary", (req, res) => {
-    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
     const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!isActiveCustomer(row)) return res.status(404).json({ error: "Kunde im Papierkorb" });
@@ -238,7 +239,7 @@ function createApp() {
 
   // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
   app.get("/api/internal/attention", (req, res) => {
-    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
     const now = Date.now();
     const items = [];
     const rows = db.prepare("SELECT * FROM customers WHERE active = 1 AND central_id IS NOT NULL").all();
@@ -416,7 +417,7 @@ function createApp() {
   // Schlüssel (g<id>/r<id>), mit dem ein aus doku übernommenes System hier ankam ("Aus doku
   // übernehmen", Paket K, oben). Dieselbe Auth/Antwortregel wie /summary oben.
   app.get("/api/internal/customers/:centralId/systems/by-source", (req, res) => {
-    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!customersAuthOk(req, ["doku"])) return res.status(404).json({ error: "Nicht gefunden" });
     const row = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).json({ error: "Kunde nicht gefunden" });
     // doku fragt mit dem Geräteakte-Schlüssel (g12 / r44), die Übernahme speichert aber den
@@ -441,7 +442,7 @@ function createApp() {
   });
 
   app.get("/api/internal/search", (req, res) => {
-    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
     const qText = String(req.query.q || "").trim();
     const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 20));
     if (qText.length < 2) return res.json({ results: [] });
@@ -474,11 +475,9 @@ function createApp() {
   // angemeldet und mit rmm.incident geprüft); emergency übernimmt ihn nur über den geprüften doku-Weg
   // und kennzeichnet ihn im Protokoll als „über doku: <Name>“ — ein Body-Feld zählt nicht.
   const EMERGENCY_INCIDENT_SECRET = process.env.EMERGENCY_INCIDENT_SECRET || "";
+  // Seit Paket service-auth: Dienst-Token von doku, EMERGENCY_INCIDENT_SECRET nur Übergang.
   function incidentAuthOk(req) {
-    if (!EMERGENCY_INCIDENT_SECRET) return false;
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(EMERGENCY_INCIDENT_SECRET);
-    return got.length === want.length && crypto.timingSafeEqual(got, want);
+    return serviceAuth.authenticateService(req, { app: "emergency", allow: ["doku"], legacy: EMERGENCY_INCIDENT_SECRET }).ok;
   }
   const internalJson = express.json({ limit: "32kb" });
   function internalCustomer(req, res) {
@@ -497,7 +496,8 @@ function createApp() {
   function internalActor(req) {
     let name = "";
     try {
-      name = decodeURIComponent(req.header("X-Doku-Actor") || "");
+      // Nur vom legitimen Absender doku (Dienst-Token; im Übergang wie bisher).
+      name = serviceAuth.trustCallerContext(req, ["doku"]) ? decodeURIComponent(req.header("X-Doku-Actor") || "") : "";
     } catch {
       name = "";
     }
@@ -610,11 +610,9 @@ function createApp() {
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
   const PORTAL_CONTEXT_SECRET = process.env.PORTAL_CONTEXT_SECRET || "";
   const portalContext = require("./lib/portal-context");
+  // Seit Paket service-auth: Dienst-Token von portal, PORTAL_API_SECRET nur Übergang.
   function portalAuthOk(req) {
-    if (!PORTAL_API_SECRET) return false;
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(PORTAL_API_SECRET);
-    return got.length === want.length && crypto.timingSafeEqual(got, want);
+    return serviceAuth.authenticateService(req, { app: "emergency", allow: ["portal"], legacy: PORTAL_API_SECRET }).ok;
   }
   // Liefert die freigegebene Fassung für den Kunden des Kontexts oder null. Filter in SQL: Kunde über
   // die signierte zentrale Kennung, aktiv, Schalter an, jüngste Freigabe. Re-Audit R3 E-R1: NIE eine
@@ -710,11 +708,10 @@ function createApp() {
   portalRouter.use((req, res) => res.status(404).end());
   app.use("/api/internal/portal", portalRouter);
 
+  // App-Sperre (Caddy → emergency): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(INTERNAL_SECRET);
-    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+    if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
       return res.status(403).type("text/plain").send("Forbidden");
     }
     next();
@@ -1153,8 +1150,10 @@ function createApp() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
     try {
-      const r = await fetch(`${PROFILE_URL}/api/internal/staff-contacts`, {
-        headers: { "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET, "X-Origin-App": "emergency", accept: "application/json" },
+      const r = await serviceAuth.serviceFetch("profile", `${PROFILE_URL}/api/internal/staff-contacts`, {
+        iss: "emergency",
+        legacySecret: CUSTOMERS_INTERNAL_SECRET,
+        headers: { accept: "application/json" },
         signal: controller.signal,
       });
       if (!r.ok) return { available: false, contacts: [] };

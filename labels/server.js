@@ -6,6 +6,9 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "labels" });
+// Dienst-Tokens (Paket service-auth 2026-10-01); labels nimmt nur den Aktionskatalog als
+// Dienstaufruf an (vom Kundenstamm, siehe /api/internal/assistant-catalog unten).
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
@@ -75,23 +78,22 @@ app.param("id", (req, res, next, value) => {
 
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
-// Aktionskatalog für den Assistenten (Paket P5): customers sammelt die Kataloge aller Apps mit
-// CUSTOMERS_INTERNAL_SECRET ein (Fan-out-Muster der übrigen Apps) — deshalb VOR der Sperre unten,
-// die nur Caddys Geheimnis kennt. Jede andere Anfrage bekommt 404. Der Katalog enthält nur
-// Übergabe-Ziele (Titel, Felder, Pfad), keine Daten und keine Geheimnisse.
+// Aktionskatalog für den Assistenten (Paket P5): customers sammelt die Kataloge aller Apps ein
+// (Fan-out-Muster der übrigen Apps) — deshalb VOR der Sperre unten, die nur Caddys Geheimnis kennt.
+// Seit Paket service-auth: Dienst-Token nur vom Kundenstamm (allow), im Übergang weiter
+// CUSTOMERS_INTERNAL_SECRET (unter SERVICE_AUTH_STRICT=1 nicht). Jede andere Anfrage bekommt 404.
+// Der Katalog enthält nur Übergabe-Ziele (Titel, Felder, Pfad), keine Daten und keine Geheimnisse.
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
-app.get("/api/internal/assistant-catalog", (req, res) => {
-  const want = Buffer.from(process.env.CUSTOMERS_INTERNAL_SECRET || "");
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
-  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
-});
+app.get(
+  "/api/internal/assistant-catalog",
+  serviceAuth.serviceAuth({ app: "labels", allow: ["customers"], legacy: () => process.env.CUSTOMERS_INTERNAL_SECRET || "", rejectStatus: 404 }),
+  (req, res) => res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS })
+);
 
+// App-Sperre (Caddy → labels): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();

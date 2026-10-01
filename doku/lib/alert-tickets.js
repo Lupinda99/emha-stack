@@ -29,8 +29,9 @@
 // Dedupe-Schlüssel: je Check×Gerät (`check:<id>:device:<id>`) — ein wieder aufgehender Alarm
 // desselben Checks landet im offenen Ticket; Hilfe-Anfragen je Gerät, sonst je Alarm.
 "use strict";
+const serviceAuth = require("./service-auth");
+const { serviceFetch } = serviceAuth;
 
-const crypto = require("crypto");
 const alertKinds = require("./alert-kinds");
 const { createCustomerAutomation, decide, normalizeTicketMode, ticketModeFromLegacy } = require("./customer-automation");
 
@@ -180,9 +181,12 @@ async function report(db, alert, state, { now = Date.now(), note = "" } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetchImpl(`${baseUrl}/api/internal/alerts`, {
+    const res = await serviceFetch("tickets", `${baseUrl}/api/internal/alerts`, {
+      fetch: fetchImpl,
+      iss: "doku",
+      legacySecret: secret,
       method: "POST",
-      headers: { "content-type": "application/json", "X-Internal-Auth": secret, "X-Origin-App": "doku" },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(payloadFor(alert, state, { publicBase, now, note })),
       signal: controller.signal,
     });
@@ -394,14 +398,8 @@ async function resolveForTicket(db, { externalIds, status, ticketLabel, actor },
 function ticketClosedRouter({ express, getPool, logAudit = null }) {
   const router = express.Router();
   // Erst das Geheimnis, dann der Rumpf — ein Fremder bekommt 404 und keinen Parser.
-  router.use((req, res, next) => {
-    const secret = config().secret;
-    if (!secret) return res.status(404).end();
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(secret);
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
-    next();
-  });
+  // Dienst-Token von tickets (Paket service-auth), im Übergang TICKETS_ALERTS_SECRET.
+  router.use(serviceAuth.serviceAuth({ app: "doku", allow: ["tickets"], legacy: () => config().secret, rejectStatus: 404 }));
   router.post("/", express.json({ limit: "16kb" }), async (req, res) => {
     const v = validateTicketClosed(req.body);
     if (v.error) return res.status(400).json({ error: v.error });

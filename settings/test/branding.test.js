@@ -48,7 +48,7 @@ test("createBranding: lädt beide Logos mit Geheimnis, merkt sie sich, scheitert
   const calls = [];
   const logo = png(10, 10);
   const fetchImpl = async (url, opts) => {
-    calls.push([url, opts.headers["x-internal-auth"]]);
+    calls.push([url, opts.headers["X-Internal-Auth"]]);
     if (url.includes("/customers/kaputt/")) return { ok: false, arrayBuffer: async () => new ArrayBuffer(0) };
     return { ok: true, arrayBuffer: async () => logo.buffer.slice(logo.byteOffset, logo.byteOffset + logo.length) };
   };

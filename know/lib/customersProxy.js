@@ -1,4 +1,5 @@
 "use strict";
+const { serviceFetch } = require("./service-auth");
 // customersProxy -- Server-Proxy für den zentralen Kundenstamm (`customers`), für know
 // (Variante B des Integrations-Auftrags docs/superpowers/plans/2026-09-21-kundenstamm-integration-
 // auftrag.md: know speichert Kundennamen nur als Text, KEINE lokale Kundentabelle, KEINE Kopie der
@@ -106,8 +107,10 @@ function createCustomersProxy({
   // Papierkorb, deren Einträge know ausblendet (lib/customerTrash.js). AbortSignal.timeout gilt
   // für die ganze Antwort einschließlich Body -- ein hängender Body blockiert nicht ewig.
   async function fetchCustomers() {
-    const res = await doFetch(`${root}/api/internal/customers?since=0`, {
-      headers: { "X-Internal-Auth": secret, accept: "application/json" },
+    const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
+      fetch: doFetch,
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`Kundenstamm antwortet mit ${res.status}`);

@@ -17,6 +17,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "tickets" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const crypto = require("crypto");
 const fs = require("fs");
@@ -241,21 +243,24 @@ function createApp(options = {}) {
     app.customerSync.ensureContacts().then(() => next(), () => next());
   });
 
-  // Dieselbe Prüfung für alle drei Console-Endpunkte. Immer 404, nie 403 (siehe oben).
-  function consoleAuthOk(req) {
-    if (!CUSTOMERS_INTERNAL_SECRET) return false;
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  // Dieselbe Prüfung für alle Console-Endpunkte. Immer 404, nie 403 (siehe oben). Seit Paket
+  // service-auth: Dienst-Token, dessen Absender in `allow` steht (ohne allow: jede App aus
+  // SERVICE_PUBKEYS); im Übergang weiter CUSTOMERS_INTERNAL_SECRET (unter SERVICE_AUTH_STRICT=1 nicht).
+  function consoleAuthOk(req, allow) {
+    return serviceAuth.authenticateService(req, { app: "tickets", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
   }
+  // Nutzer/Gruppen (X-Console-Actor/-Groups) gelten nur vom legitimen Absender: customers (Console)
+  // und doku (reicht sie für die Geräteakte durch). Von jedem anderen Dienst: ignoriert und protokolliert.
+  const CONSOLE_CONTEXT_FROM = ["customers", "doku"];
+  const consoleHeader = (req, name) => (serviceAuth.trustCallerContext(req, CONSOLE_CONTEXT_FROM) ? headerUtf8(req, name) : "");
   // Der Kundenstamm reicht den Aufrufer durch (X-Console-Actor/-Groups, Vertrag 1.1). tickets hat
   // keine feinere Sichtbarkeit als „darf die App sehen" — wer hier ankommt, darf alles sehen, was
   // auf einer Ticketliste steht. Der Kontext wird deshalb nur protokolliert, damit im Zweifel
   // nachvollziehbar ist, für wen der Kundenstamm gefragt hat.
   function logConsoleCaller(req, what) {
-    const actor = headerUtf8(req, "X-Console-Actor");
+    const actor = consoleHeader(req, "X-Console-Actor");
     if (!actor) return;
-    const groups = headerUtf8(req, "X-Console-Groups");
+    const groups = consoleHeader(req, "X-Console-Groups");
     console.log(`tickets: ${what} für ${actor}${groups ? ` (${groups})` : ""}`);
   }
 
@@ -263,8 +268,8 @@ function createApp(options = {}) {
   // filtert die Console dieselben Tickets heraus wie die Liste (lib/permissions.js). Liefert eine
   // Prüffunktion je Ticket-ID oder null (alles sichtbar).
   async function consoleVisibility(req) {
-    const actor = headerUtf8(req, "X-Console-Actor");
-    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    const actor = consoleHeader(req, "X-Console-Actor");
+    const groups = consoleHeader(req, "X-Console-Groups").split("|").filter(Boolean);
     if (!actor || groups.includes("admins")) return null;
     const perms = (await PERMISSIONS.PERMS.permissionsFor(actor)).permissions;
     if (perms.has("tickets.alle-sehen")) return null;
@@ -273,7 +278,7 @@ function createApp(options = {}) {
   }
 
   app.get("/api/internal/attention", async (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "attention");
     const visible = await consoleVisibility(req);
     let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames() });
@@ -291,8 +296,8 @@ function createApp(options = {}) {
   // Startseite „Meine Tickets": zwei Zahlen für den Aufrufer (X-Console-Actor). Ohne Aufrufer gibt
   // es nichts zu zählen — 404 wie bei jedem anderen Fehlschlag dieser Endpunkte.
   app.get("/api/internal/my-tickets", async (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
-    const actor = headerUtf8(req, "X-Console-Actor");
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
+    const actor = consoleHeader(req, "X-Console-Actor");
     if (!actor) return res.status(404).end();
     const raw = String(req.query.customer || "").trim();
     const customerCentralId = /^[0-9a-f-]{8,64}$/i.test(raw) ? raw : null;
@@ -302,7 +307,7 @@ function createApp(options = {}) {
   });
 
   app.get("/api/internal/search", async (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "search");
     const q = String(req.query.q || "").trim();
     if (q.length < 2) return res.json({ results: [] });
@@ -382,7 +387,7 @@ function createApp(options = {}) {
   });
 
   app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "summary");
     const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).end();
@@ -415,9 +420,9 @@ function createApp(options = {}) {
   // Recht des Aufrufers der Console-Endpunkte (Kundenstamm reicht Nutzer und Gruppen durch); Admins
   // immer, bei nicht erreichbarer Rechteverwaltung fail-closed.
   async function consoleHasPerm(req, key) {
-    const actor = headerUtf8(req, "X-Console-Actor");
+    const actor = consoleHeader(req, "X-Console-Actor");
     if (!actor) return false;
-    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    const groups = consoleHeader(req, "X-Console-Groups").split("|").filter(Boolean);
     if (groups.includes("admins")) return true;
     try {
       const answer = await PERMISSIONS.PERMS.permissionsFor(actor);
@@ -430,8 +435,8 @@ function createApp(options = {}) {
   async function unitSummaryItems(req, customer) {
     const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 AND unit_pricing IS NOT NULL ORDER BY id").all(customer.id);
     if (!contracts.length) return [];
-    const actor = headerUtf8(req, "X-Console-Actor");
-    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    const actor = consoleHeader(req, "X-Console-Actor");
+    const groups = consoleHeader(req, "X-Console-Groups").split("|").filter(Boolean);
     let withPrices = false;
     if (actor) {
       try {
@@ -462,7 +467,7 @@ function createApp(options = {}) {
   // seiner Adresse (Melder)? Nur Nummer, Titel, Status und Rolle — keine Inhalte; die Auskunft
   // nennt, WO Daten liegen. Dieselbe Auth wie die Console-Endpunkte oben (immer 404).
   app.get("/api/internal/contacts/:contactId/auskunft", (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "auskunft");
     const id = String(req.params.contactId || "").slice(0, 64);
     const email = String(req.query.email || "").trim().toLowerCase().slice(0, 254);
@@ -497,7 +502,7 @@ function createApp(options = {}) {
   // Klassiker-Ticket ohne erneutes Speichern gefunden wird.
   const DEVICE_TICKET_CLOSED = new Set(["geloest", "geschlossen"]);
   app.get("/api/internal/devices/tickets", async (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["doku"])) return res.status(404).end();
     const centralId = String(req.query.customer || "").trim();
     const deviceKey = String(req.query.device || "").trim().slice(0, 40);
     if (!centralId || !deviceKey) return res.status(404).end();
@@ -553,7 +558,7 @@ function createApp(options = {}) {
   // Umgehängt wird in tickets selbst (Liste gefiltert nach Zuständigem → Sammelaktion), deshalb
   // liefert die Antwort den passenden Link mit.
   app.get("/api/internal/offboarding", (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["doku"])) return res.status(404).end();
     const user = String(req.query.user || "").trim().slice(0, 150);
     if (!user) return res.status(404).end();
     logConsoleCaller(req, "offboarding");
@@ -582,7 +587,7 @@ function createApp(options = {}) {
   // (Spec „Zentrale Geräteliste") braucht EINEN Sammelaufruf für die Spalte „offene Tickets" statt
   // eines Aufrufs je Zeile. Nur die Zahl, keine Titel/Nummern: mehr braucht die Listenspalte nicht.
   app.get("/api/internal/devices/tickets-by-device", async (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["doku"])) return res.status(404).end();
     const centralId = String(req.query.customer || "").trim();
     const keys = String(req.query.devices || "")
       .split(",")
@@ -622,7 +627,7 @@ function createApp(options = {}) {
   // sich daran künftig nichts ändern müsste, sollte ein Artikel einmal von mehreren Tickets aus
   // referenziert werden können.
   app.get("/api/internal/tickets/by-know-entry/:entryId", (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["know"])) return res.status(404).end();
     const entryId = Number(req.params.entryId);
     if (!Number.isInteger(entryId) || entryId <= 0) return res.status(404).end();
     logConsoleCaller(req, "tickets/by-know-entry");
@@ -654,14 +659,9 @@ function createApp(options = {}) {
   // dann ungelesen liegen — zeigen beide auf dasselbe Postfach, holt der eigene Abruf sie ab, statt
   // dass settings sie als gelesen markiert und sie so dem eigenen Abruf entzieht.
   const TICKETS_INBOUND_SECRET = process.env.TICKETS_INBOUND_SECRET || "";
+  // Seit Paket service-auth: Dienst-Token von settings, im Übergang TICKETS_INBOUND_SECRET.
   function settingsAuth(req, res) {
-    if (!TICKETS_INBOUND_SECRET) {
-      res.status(404).end();
-      return false;
-    }
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(TICKETS_INBOUND_SECRET);
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+    if (!serviceAuth.authenticateService(req, { app: "tickets", allow: ["settings"], legacy: TICKETS_INBOUND_SECRET }).ok) {
       res.status(404).end();
       return false;
     }
@@ -702,13 +702,8 @@ function createApp(options = {}) {
   // allgemeinen Sperre und immer 404 statt 403: ohne Secret ist der Endpunkt schlicht nicht da.
   // Erst das Secret, dann der (kleine) Rumpf; dazu eine Mengenbremse je Aufrufer.
   const TICKETS_ALERTS_SECRET = process.env.TICKETS_ALERTS_SECRET || "";
-  function alertsAuthFirst(req, res, next) {
-    if (!TICKETS_ALERTS_SECRET) return res.status(404).end();
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(TICKETS_ALERTS_SECRET);
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
-    next();
-  }
+  // Seit Paket service-auth: Dienst-Token von status, doku oder lookup, im Übergang TICKETS_ALERTS_SECRET.
+  const alertsAuthFirst = serviceAuth.serviceAuth({ app: "tickets", allow: ["status", "doku", "lookup"], legacy: () => TICKETS_ALERTS_SECRET, rejectStatus: 404 });
   const alertIntake = ALERTS.createAlertIntake({
     db,
     createTicket: (...args) => createTicket(...args),
@@ -743,13 +738,8 @@ function createApp(options = {}) {
   // nicht an CUSTOMERS_INTERNAL_SECRET, das fast jede App kennt. Wie die Endpunkte oben VOR der
   // allgemeinen Sperre und immer 404 statt 403. Rumpf: { emailHash } (SHA-256 der Adresse, optional).
   const CONTACT_SCRUB_SECRET = process.env.CONTACT_SCRUB_SECRET || "";
-  app.post("/api/internal/contacts/:contactId/anonymize", (req, res, next) => {
-    if (!CONTACT_SCRUB_SECRET) return res.status(404).end();
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(CONTACT_SCRUB_SECRET);
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
-    next();
-  }, express.json({ limit: "4kb" }), (req, res) => {
+  // Seit Paket service-auth: Dienst-Token von customers, im Übergang CONTACT_SCRUB_SECRET.
+  app.post("/api/internal/contacts/:contactId/anonymize", serviceAuth.serviceAuth({ app: "tickets", allow: ["customers"], legacy: () => CONTACT_SCRUB_SECRET, rejectStatus: 404 }), express.json({ limit: "4kb" }), (req, res) => {
     const contactId = String(req.params.contactId || "").trim().slice(0, 64);
     const hash = (req.body || {}).emailHash;
     if (!contactId) return res.status(400).json({ error: "Kontakt fehlt" });
@@ -768,13 +758,8 @@ function createApp(options = {}) {
   // Antwort 410, wenn es das Ticket nicht (mehr) gibt — runbooks versucht es dann nicht erneut.
   const TICKETS_RUNBOOKS_SECRET = process.env.TICKETS_RUNBOOKS_SECRET || "";
   const RUNBOOK_NOTE_KINDS = ["started", "completed", "reopened", "cancelled", "resumed"];
-  app.post("/api/internal/tickets/:id/runbook-note", (req, res, next) => {
-    if (!TICKETS_RUNBOOKS_SECRET) return res.status(404).end();
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(TICKETS_RUNBOOKS_SECRET);
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
-    next();
-  }, express.json({ limit: "16kb" }), (req, res) => {
+  // Seit Paket service-auth: Dienst-Token von runbooks, im Übergang TICKETS_RUNBOOKS_SECRET.
+  app.post("/api/internal/tickets/:id/runbook-note", serviceAuth.serviceAuth({ app: "tickets", allow: ["runbooks"], legacy: () => TICKETS_RUNBOOKS_SECRET, rejectStatus: 404 }), express.json({ limit: "16kb" }), (req, res) => {
     const b = req.body || {};
     const key = typeof b.key === "string" ? b.key.trim().slice(0, 120) : "";
     const text = typeof b.text === "string" ? b.text.trim().slice(0, 4000) : "";
@@ -816,9 +801,10 @@ function createApp(options = {}) {
   // --- Ereignis-Rückgrat (2026-10-01) -----------------------------------------------------------
   // Abonnent: customers liefert Ereignisse aller Apps (Katalog in lib/stack-events.js), tickets
   // reicht sie an die externen Webhooks weiter, die den Typ abonniert haben (lib/webhooks.js).
-  // Dieselbe Prüfung wie die Console-Endpunkte (consoleAuthOk, immer 404), VOR der App-Sperre.
+  // Dieselbe Prüfung wie die Console-Endpunkte (consoleAuthOk, nur von customers, immer 404), VOR
+  // der App-Sperre.
   app.post("/api/internal/events/ingest", (req, res, next) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     next();
   }, express.json({ limit: "512kb" }), async (req, res) => {
     if (!app.webhooks) return res.status(503).json({ error: "Webhooks noch nicht bereit" });
@@ -833,19 +819,19 @@ function createApp(options = {}) {
   // Zustand der eigenen Outbox und „Erneut zustellen" (Karte „Ereignisse" in settings über customers).
   const outboxRoutes = stackEvents ? stackEvents.outboxHandlers({ app: "tickets", getEmitter: () => app.stackEvents }) : null;
   app.get("/api/internal/events/outbox-status", (req, res) => {
-    if (!consoleAuthOk(req) || !outboxRoutes) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"]) || !outboxRoutes) return res.status(404).end();
     outboxRoutes.status(req, res);
   });
   app.post("/api/internal/events/outbox-retry", (req, res) => {
-    if (!consoleAuthOk(req) || !outboxRoutes) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"]) || !outboxRoutes) return res.status(404).end();
     outboxRoutes.retry(req, res);
   });
 
+  // App-Sperre (Caddy → tickets; auch der Selbstaufruf der öffentlichen API): dauerhaft das
+  // Geheimnis INTERNAL_SECRET, kein Dienst-Token (Nutzer-Auth, nicht Übergang).
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(INTERNAL_SECRET);
-    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+    if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
       return res.status(403).type("text/plain").send("Forbidden");
     }
     next();
@@ -5494,8 +5480,8 @@ function createApp(options = {}) {
     // (kein Secret) null; bei Ausfall oder unerwarteter Antwort wirft es — die Route antwortet
     // dann 503 statt ohne Stamm festzuschreiben. 410 (endgültig gelöscht) trägt die Debitorennummer.
     centralBilling: CUSTOMERS_INTERNAL_SECRET ? async (centralId) => {
-      const r = await fetch(`${CUSTOMERS_URL}/api/internal/customers/${encodeURIComponent(centralId)}/billing`, {
-        headers: { "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET, "X-Origin-App": "tickets" }, signal: AbortSignal.timeout(5000),
+      const r = await serviceAuth.serviceFetch("customers", `${CUSTOMERS_URL}/api/internal/customers/${encodeURIComponent(centralId)}/billing`, {
+        iss: "tickets", legacySecret: CUSTOMERS_INTERNAL_SECRET, signal: AbortSignal.timeout(5000),
       });
       if (!r.ok && r.status !== 410) throw new Error(`customers antwortet ${r.status}`);
       const data = await r.json();

@@ -113,6 +113,10 @@ env_werte_vorbereiten
 env_rendern "$STACK_DIR/.env.example" "$ENV_DATEI"
 env_pflicht_pruefen "$ENV_DATEI" || abbruch "In .env sind Pflichtwerte leer geblieben." \
     "Die fehlenden Zeilen von Hand füllen und ./install.sh erneut aufrufen."
+# Dienst-zu-Dienst-Tokens: Ed25519-Paare je App (idempotent, gibt nur Namen aus). Scheitert es,
+# laufen die Dienste mit den alten Geheimnissen weiter (docs/betrieb/service-auth.md).
+"$STACK_DIR/scripts/secrets/add-service-keys.sh" "$ENV_DATEI" >/dev/null \
+  || warnung "Dienstschlüssel nicht erzeugt — später scripts/secrets/add-service-keys.sh aufrufen."
 hinweis "$ENV_DATEI (600), vorhandene Werte unverändert"
 
 set -a

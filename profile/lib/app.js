@@ -11,8 +11,8 @@
 //     über die interne settings-API (lib/settings-client.js).
 //   - Sicherheit: letzte Anmeldung aus Authentik (über settings), Links zu Passwort/MFA/Sitzungen.
 //   - Abwesenheit & Vertretung: Zeitraum + Vertreter; tickets zeigt beim Zuweisen einen Hinweis.
+const serviceAuth = require("./service-auth");
 const express = require("express");
-const crypto = require("crypto");
 const path = require("path");
 const QRCode = require("qrcode");
 const { createSettingsClient } = require("./settings-client");
@@ -139,12 +139,13 @@ const SELECT_OWN = `SELECT strasse, plz, ort, telefon, mobil, signatur_freigabe,
        vertreter, anzeige_name, email FROM user_profiles WHERE authentik_username = $1`;
 const EMPTY_ROW = { strasse: "", plz: "", ort: "", telefon: "", mobil: "", signatur_freigabe: false, notfall_freigabe: false, abwesend_von: null, abwesend_bis: null, vertreter: "", anzeige_name: "", email: "" };
 
-function timingSafeMatch(header, secret) {
-  if (!secret) return false;
-  const got = Buffer.from(header || "");
-  const want = Buffer.from(secret);
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
-}
+// Wer welchen internen Lesepfad aufruft (Kanten-Tabelle, Inventar 2026-10-01); Pfad relativ zu /api/internal.
+const INTERNAL_CALLERS = [
+  [/^\/profiles\/[^/]+\/?$/, ["tickets"]],
+  [/^\/absences\/?$/, ["tickets"]],
+  [/^\/staff-contacts\/?$/, ["emergency"]],
+];
+const internalCallersFor = (p) => (INTERNAL_CALLERS.find(([re]) => re.test(p)) || [null, undefined])[1];
 
 function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", customersSecret = process.env.CUSTOMERS_INTERNAL_SECRET || "", settings, publicDir } = {}) {
   if (!pool) throw new Error("createApp: pool fehlt");
@@ -195,8 +196,9 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", c
   // der anderen Apps), immer 404 statt 403 bei falschem Geheimnis. Registriert VOR der App-Sperre,
   // weil die Aufrufer (tickets, emergency) das app-eigene INTERNAL_SECRET nicht kennen. Nur lesend,
   // und nur, was der Nutzer ausdrücklich freigegeben hat.
+  // Seit Paket service-auth: Dienst-Token mit Absender je Pfad, CUSTOMERS_INTERNAL_SECRET nur Übergang.
   app.use("/api/internal", (req, res, next) => {
-    if (!timingSafeMatch(req.header("X-Internal-Auth"), customersSecret)) return res.status(404).end();
+    if (!serviceAuth.authenticateService(req, { app: "profile", allow: internalCallersFor(req.path), legacy: customersSecret }).ok) return res.status(404).end();
     res.set("Cache-Control", "no-store");
     next();
   });
@@ -273,10 +275,9 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", c
   // nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
   // direkt auf Port 3000 erreichen und damit die Pruefung komplett umgehen. Caddy stempelt daher
   // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
+  // App-Sperre (Caddy → profile): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
   app.use((req, res, next) => {
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(internalSecret);
-    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+    if (!serviceAuth.hasLegacySecret(req, internalSecret)) {
       return res.status(403).type("text/plain").send("Forbidden");
     }
     next();

@@ -4,6 +4,7 @@
 // Solange know den Endpunkt noch nicht hat, kommt ein 404 zurück — dann ist { available: false }
 // die Antwort und die Oberfläche blendet den Kasten aus. Ein Wissensvorschlag ist Beiwerk; er
 // darf ein Ticketdetail niemals aufhalten oder mit einer Fehlermeldung zumüllen.
+const { serviceFetch } = require("./service-auth");
 const DEFAULT_BASE_URL = "http://know:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 const MAX_HITS = 5;
@@ -29,8 +30,11 @@ async function search(query, { baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, ti
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/search?q=${encodeURIComponent(q)}`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+    const res = await serviceFetch("know", `${root}/api/internal/search?q=${encodeURIComponent(q)}`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     if (res.status === 404) return { available: false, reason: "nicht-gefunden", items: [] };

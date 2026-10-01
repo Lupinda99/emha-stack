@@ -15,6 +15,7 @@
 
 const crypto = require("crypto");
 const { internalUrl } = require("./modules");
+const { serviceFetch } = require("../service-auth");
 
 const TIMEOUT_MS = 3000;
 const MAX_ITEMS = 25;
@@ -235,14 +236,17 @@ function groupScope(groups, actor = "") {
 // Ein Aufruf an ein Modul. Liefert nie einen Fehler zurück, sondern immer ein Ergebnis mit
 // `reason`: "timeout" (Zeitbudget), "unavailable" (404 — Endpunkt gibt es dort noch nicht),
 // "error" (alles andere: 5xx, kaputtes JSON, Verbindung abgelehnt).
-async function callModule(slug, pathname, { secret, actor = "", groups = [], timeoutMs = TIMEOUT_MS, fetchImpl = fetch } = {}) {
+// `slug` ist der Docker-Dienstname, `aud` der App-Name im Dienst-Token (Vorgabe: derselbe; bei
+// sites heißt der Dienst sites-gateway). Header setzt serviceFetch (lib/service-auth.js).
+async function callModule(slug, pathname, { secret, actor = "", groups = [], timeoutMs = TIMEOUT_MS, fetchImpl = fetch, aud = slug } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(internalUrl(slug, pathname), {
+    const res = await serviceFetch(aud, internalUrl(slug, pathname), {
+      fetch: fetchImpl,
+      legacySecret: secret,
+      iss: "customers",
       headers: {
-        "X-Internal-Auth": secret || "",
-        "X-Origin-App": "customers",
         // Header-Werte sind Byte-Folgen: fetch wirft bei Zeichen über U+00FF (etwa „ł" im
         // Benutzernamen) und das Modul fiele für diesen Nutzer als „nicht erreichbar" aus. Deshalb
         // UTF-8-Bytes als Latin-1 verpacken — genau das dekodieren die Apps mit headerUtf8().
@@ -321,7 +325,7 @@ async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret,
     }
     // `mod.containerName` überschreibt den Docker-Dienstnamen, wenn er vom Slug abweicht (siehe
     // "sites" in modules.js -- es gibt keinen Dienst, der so heißt).
-    const r = await callModule(mod.containerName || mod.slug, typeof pathname === "function" ? pathname(mod) : pathname, { secret, actor, groups, timeoutMs, fetchImpl });
+    const r = await callModule(mod.containerName || mod.slug, typeof pathname === "function" ? pathname(mod) : pathname, { secret, actor, groups, timeoutMs, fetchImpl, aud: mod.slug });
     if (!r.ok) {
       if (r.reason === "unavailable" && cache) cache.markMissing(mod.slug, capability);
       if (r.reason === "timeout" && cache) cache.noteTimeout(mod.slug);
