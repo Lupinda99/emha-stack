@@ -223,6 +223,14 @@ app.use(
   "/api/internal/related",
   require("./lib/related").relatedRouter({ getPool: () => pool, secret: CUSTOMERS_INTERNAL_SECRET, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
 );
+// Gerätekarte der Ticketakte (Paket rmm-im-ticket, D4): GET /api/internal/devices/:key/brief. Absender
+// nur tickets (Dienst-Token, im Übergang CUSTOMERS_INTERNAL_SECRET), VOR der Sperre wie die Endpunkte
+// darüber. Der Nutzer des Tickets kommt als ?user= und X-Console-Groups; die Rechtemenge rechnet
+// briefPermissionSet() — ohne Aufrufer oder tool-doku antwortet die Route `{}` (lib/device-brief.js).
+app.use(
+  "/api/internal/devices",
+  require("./lib/device-brief").briefRouter({ getPool: () => pool, secret: CUSTOMERS_INTERNAL_SECRET, permissionsOf: (req) => briefPermissionSet(req) })
+);
 // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleiches Geheimnis und
 // gleiche Stelle wie die Fan-out-Endpunkte darüber (vor der App-Sperre), sonst 404.
 app.get("/api/internal/assistant-catalog", (req, res) => {
@@ -6591,9 +6599,18 @@ async function consoleMayViewAgents(req) {
 async function consolePermissionSet(req) {
   // Nutzer-Kopfzeilen gelten nur vom Kundenstamm (Paket service-auth, wie consoleMayViewAgents).
   if (!serviceAuth.trustCallerContext(req, ["customers"])) return null;
-  const username = headerUtf8(req, "X-Console-Actor");
+  return permissionSetFor(headerUtf8(req, "X-Console-Actor"), req.header("X-Console-Groups") || "");
+}
+
+// Gerätekarte der Ticketakte (Paket rmm-im-ticket): dieselbe Rechtemenge, nur kommt der Nutzer von
+// tickets als ?user= (seine Gruppen als X-Console-Groups) — und nur tickets darf ihn benennen.
+async function briefPermissionSet(req) {
+  if (!serviceAuth.trustCallerContext(req, ["tickets"])) return null;
+  return permissionSetFor(String((req.query && req.query.user) || "").trim().slice(0, 150), req.header("X-Console-Groups") || "");
+}
+
+async function permissionSetFor(username, rawGroups) {
   if (!username) return null;
-  const rawGroups = req.header("X-Console-Groups") || "";
   const view = { header: (name) => (/^x-authentik-groups$/i.test(name) ? rawGroups : "") };
   const groups = headerUtf8(view, "X-Authentik-Groups").split("|").filter(Boolean);
   if (!groups.includes("admins") && !groups.includes("tool-doku")) return null;
