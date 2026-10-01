@@ -58,6 +58,10 @@ const RULES = [
   [/^DELETE$/, /^\/api\/protocols\/\d+$/, "tickets.protokolle-loeschen"],
   [/^(PUT|PATCH)$/, /^\/api\/tickets\/\d+$/, "tickets.bearbeiten"],
   [WRITE, /^\/api\/(tickets\/\d+\/(tags|links|complaint|device|checklist|attachments|know-entry|runbook-start|protocols|ai-suggestion)(\/.*)?|checklist\/\d+)$/, "tickets.bearbeiten"],
+  // Wiederkehrende Störungen (Paket D2): ein Problem-Ticket anlegen ist Bearbeiten UND Anlegen;
+  // Hinzufügen, Ignorieren und Einhängen (Eltern/Kind) sind Bearbeiten.
+  [/^POST$/, /^\/api\/recurrences\/\d+\/problem$/, ["tickets.bearbeiten", "tickets.anlegen"]],
+  [WRITE, /^\/api\/(recurrences\/\d+\/(attach|dismiss)|tickets\/\d+\/parent)$/, "tickets.bearbeiten"],
 ];
 
 // Express vergleicht Pfade ohne Groß-/Kleinschreibung und ignoriert einen Schrägstrich am Ende —

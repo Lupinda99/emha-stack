@@ -335,15 +335,16 @@ function problemWordOf(status) {
   return CLOSED.includes(status) ? "gelöst" : "offen";
 }
 
-// Anzeigeform für API und Oberfläche. ctx: { ticketLabel, statusWord(status), customerName(id) }.
+// Anzeigeform für API und Oberfläche. ctx: { ticketLabel(number), statusWord(status), visible(ticketRow) }
+// — visible filtert die Vorfälle nach der Sichtbarkeit des Aufrufers (ohne: alle).
 function viewRecurrence(db, row, ctx = {}) {
   if (!row) return null;
   const label = ctx.ticketLabel || ((n) => `T-${n}`);
   const word = ctx.statusWord || ((s) => s);
   const ids = parseIds(row.ticket_ids_json);
-  const incidents = ids.length
-    ? db.prepare(`SELECT id, number, title, status, created_at, parent_id FROM tickets WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC, id DESC`).all(...ids)
-    : [];
+  const incidents = (ids.length
+    ? db.prepare(`SELECT id, number, title, status, created_at, parent_id, assignee, created_by FROM tickets WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC, id DESC`).all(...ids)
+    : []).filter((t) => typeof ctx.visible !== "function" || ctx.visible(t));
   const problemRow = row.problem_ticket_id ? db.prepare("SELECT id, number, title, status FROM tickets WHERE id = ?").get(row.problem_ticket_id) : null;
   const customer = db.prepare("SELECT name, central_id FROM customers WHERE id = ?").get(row.customer_id) || {};
   return {

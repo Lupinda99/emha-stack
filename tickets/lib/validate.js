@@ -307,6 +307,11 @@ function validateTicketPatch(body) {
     if (!["absagen", "belassen"].includes(b.appointmentsOnClose)) return { error: "Termine beim Abschließen: absagen oder belassen" };
     out.appointmentsOnClose = b.appointmentsOnClose;
   }
+  // Problem-Ticket (Paket D2): offene Einzelfälle beim Lösen/Schließen mitnehmen — nur ausdrücklich.
+  if (b.resolveChildren !== undefined) {
+    if (typeof b.resolveChildren !== "boolean") return { error: "resolveChildren muss true oder false sein" };
+    out.resolveChildren = b.resolveChildren;
+  }
   if (b.priority !== undefined) {
     if (!PRIORITIES.includes(b.priority)) return { error: "Priorität muss niedrig, normal, hoch oder kritisch sein" };
     out.priority = b.priority;
