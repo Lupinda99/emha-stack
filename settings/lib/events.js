@@ -55,6 +55,12 @@ const EVENTS = [
   { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan oder neuer Kunde)", audience: "Zuständige Person/Gruppe des Zeitplans bzw. der Regel, sonst alle mit Zugriff auf Runbooks", mail: true, inapp: true },
   { event: "runbooks.run_due", app: "runbooks", label: "Durchlauf morgen fällig oder überfällig (je Frist einmal)", audience: "Zuständige Person oder Gruppe des Durchlaufs, sonst alle mit Zugriff auf Runbooks", mail: false, inapp: false },
   { event: "emergency.review_due", app: "emergency", label: "Notfallhandbücher fällig (monatlich: abgelaufen, läuft bald ab, Prüfung überfällig)", audience: "Alle mit Zugriff auf das Notfallhandbuch", mail: false, inapp: false },
+
+  // --- Paket P17 fristen (eigener Block, damit parallele Katalogänderungen nicht kollidieren) ----------
+  // Vertragsablauf im Service Desk: 60/30/7 Tage vor dem Ablaufdatum, je Stufe einmal (tickets,
+  // lib/contract-reminders.js). Mail UND Glocke an — ein auslaufender Vertrag ist ein Geschäftstermin,
+  // der nicht im Posteingang untergehen darf; jeder kann es in „Mein Konto" abwählen.
+  { event: "tickets.contract_renewal_due", app: "tickets", label: "Vertrag läuft bald ab (60/30/7 Tage vorher)", audience: "Alle mit dem Recht „Abrechnung ansehen“ und Administratoren", mail: true, inapp: true },
 ];
 
 const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiversand", runbooks: "Runbooks", emergency: "Notfallhandbuch" };
