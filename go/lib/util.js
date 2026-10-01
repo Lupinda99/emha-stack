@@ -3,7 +3,7 @@ const crypto = require("crypto");
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const BASE_URL = process.env.BASE_URL || `https://go.${DOMAIN}`;
-const RESERVED_CODES = new Set(["app", "api", "pixel.js", "t.js", "gps-redirect.js", "interstitial.js", "healthz", "favicon.ico", "px", "i", "f", "datenschutz", "settings"]);
+const RESERVED_CODES = new Set(["app", "api", "pixel.js", "t.js", "gps-redirect.js", "interstitial.js", "healthz", "favicon.ico", "px", "i", "f", "d", "datenschutz", "settings"]);
 const CODE_RE = /^[A-Za-z0-9_-]{3,32}$/;
 const CODE_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
