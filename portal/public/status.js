@@ -58,7 +58,11 @@
 
   function windowText(w) {
     if (w.kind === "weekly") {
-      return `Jeden ${WEEKDAYS[w.weekday] || "Tag"}, ${hhmm(w.startMinute)}–${hhmm(Number(w.startMinute) + Number(w.durationMinutes))} Uhr`;
+      // Wöchentliche Fenster gelten in ihrer Zeitzone (status: Vorgabe Europe/Berlin). Ältere Fenster
+      // laufen noch in Weltzeit -- dann steht die Zone dabei, sonst läse der Kunde eine um 1–2 Stunden
+      // falsche Uhrzeit (Review Welle B).
+      const zone = w.tz && w.tz !== "Europe/Berlin" ? (w.tz === "UTC" ? " (Weltzeit, UTC)" : ` (${w.tz})`) : "";
+      return `Jeden ${WEEKDAYS[w.weekday] || "Tag"}, ${hhmm(w.startMinute)}–${hhmm(Number(w.startMinute) + Number(w.durationMinutes))} Uhr${zone}`;
     }
     return `${dateTime(w.startTs)} bis ${dateTime(w.endTs)}`;
   }
