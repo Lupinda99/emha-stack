@@ -221,6 +221,20 @@ test("Problem gelöst/Schließen/Bewertung: CSRF Pflicht, Fehlertexte von ticket
   assert.deepEqual(kinds, ["ticket_confirmed", "ticket_rated"]);
 });
 
+test("Bewertung: Kommentar über 500 Zeichen wird im Portal abgewiesen (Sie-Form), ohne tickets zu fragen; genau 500 gehen durch", async () => {
+  // Der Live-Check der Sitzung (Kontakt bei customers) ist ein anderer Aufruf -- gezählt wird nur Bewerten.
+  const ratingCalls = () => seen.filter((x) => x.method === "POST" && x.path.endsWith("/rating")).length;
+  const before = ratingCalls();
+  const tooLong = await call("POST", "/api/tickets/geloest/rating", { body: { score: 4, comment: "x".repeat(501) } });
+  assert.equal(tooLong.status, 400);
+  assert.match(tooLong.data.error, /Bitte fassen Sie Ihren Kommentar auf höchstens 500 Zeichen zusammen/);
+  assert.equal(ratingCalls(), before, "kein Aufruf an tickets");
+  // Leerraum am Rand zählt nicht mit (tickets schneidet ihn ab)
+  const ok = await call("POST", "/api/tickets/geloest/rating", { body: { score: 4, comment: `  ${"y".repeat(500)}  ` } });
+  assert.equal(ok.status, 201);
+  assert.equal(ratingCalls(), before + 1);
+});
+
 test("Mein Profil: Lesen aus dem Live-Check, Ändern nur mit CSRF, nur erlaubte Felder, Kontakt aus der Sitzung", async () => {
   const p = await call("GET", "/api/profil");
   assert.deepEqual(p.data, { name: "Petra Kunde", customerName: "Kunde GmbH", access: "all", email: "petra@kunde.example", phone: "0731 1", mobile: "", notify: true });
