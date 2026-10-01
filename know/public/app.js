@@ -1382,6 +1382,20 @@ async function loadSimilarEntries(entryId) {
   }
 }
 
+// Chips „Verknüpft" (Paket objektref, shared/related-chip.js): zum Eintrag (verknüpfte Tickets) und
+// zu seinem Kunden (Tickets, Geräte, Durchläufe … aus allen Apps). Der Kunden-Chip nur mit zentraler
+// Kennung — ein Freitext-Kunde hat keine Identität im Stack.
+function entryRelatedHtml(e) {
+  const R = window.stackRelated;
+  const O = window.stackObjectRef;
+  if (!R || !O) return "";
+  const customer = e.customer_central_id || null;
+  const chips = [R.chipHtml({ ref: O.formatRef({ app: "know", type: "entry", id: e.id }), customer, context: "Eintrag" })];
+  if (customer) chips.push(R.chipHtml({ ref: O.formatRef({ app: "customers", type: "customer", id: customer }), customer, context: "Kunde" }));
+  const html = chips.filter(Boolean).join("");
+  return html ? `<div class="page-related">${html}</div>` : "";
+}
+
 async function openDetail(id) {
   const wasOpen = !overlay.classList.contains("hidden");
   const res = await fetch(`/api/entries/${id}`);
@@ -1431,6 +1445,7 @@ async function openDetail(id) {
     <h2>${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</h2>
     <div class="meta">${escapeHtml(e.category)} · erstellt von ${escapeHtml(authorName(e.created_by))} am ${new Date(e.created_at).toLocaleDateString("de-DE")}</div>
     <div class="meta">${visibilityLabel(e)}</div>
+    ${entryRelatedHtml(e)}
     ${canPortal ? `<div class="meta portal-row">
       <label class="switch-line"><input type="checkbox" role="switch" id="detail-customer-portal"${e.portal_visible ? " checked" : ""}${portalAllowed ? "" : " disabled"}> Im Kundenportal zeigen</label>
       <span class="muted">${portalAllowed ? (e.visibility === "alle" ? "für alle Kunden mit Portalzugang" : "nur für diesen Kunden") : "nur bei „alle Kunden“ oder einem aus dem Kundenstamm gewählten Kunden"}${e.portal_visible ? " · Anhänge einzeln freigeben" : ""}</span>
