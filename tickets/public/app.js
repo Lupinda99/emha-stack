@@ -917,6 +917,9 @@ function categoryOptionsHtml() {
   }).map((c) => `<option value="${escapeHtml(c)}"></option>`).join("");
 }
 let renderedHash = null;
+function showLoadingState() {
+  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Service-Desk-Ansicht …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
+}
 async function render() {
   // Kein Datenverlust beim Seitenwechsel (Nutzerwunsch 2026-09-29): Ausstehendes aus Feldern der
   // bisherigen Ansicht erst speichern, bevor sie ersetzt wird (public/autosave.js). Ließ sich etwas
@@ -978,6 +981,15 @@ async function render() {
     }
   }
 
+  // Erstladen: auf den Kunden der Shell warten, bevor eine Ansicht lädt, die ihn nutzt (die Shell holt ihn aus
+  // /api/console/nav). Danach ist die Zusage sofort erfüllt. onShellCustomer() übernimmt den Kunden in dieser Phase nur
+  // in die Filter und lässt das Rendern diesem Aufruf.
+  const hashAtStart = renderedHash;
+  if (!shellCustomerSettled && ((tab === "tickets" && !activeTicketId) || tab === "board" || tab === "planung" || tab === "contracts")) {
+    showLoadingState();
+    await shellCustomerPromise;
+    if (renderedHash !== hashAtStart) return; // inzwischen eine andere Adresse
+  }
   const rawCustomer = customerParamRaw(query);
   if (rawCustomer) {
     const localId = await resolveCustomerParam(rawCustomer);
@@ -1031,7 +1043,7 @@ async function render() {
   if (window.stackMoreMenu) window.stackMoreMenu.close();
   // Die Einstellungs-Unternavigation gehört nur den Einstellungsseiten (setPageHeader setzt sie dort neu).
   if (!(PAGES[tab] && window.ticketsWorkShell.isSettingsPage(tab))) setSettingsNav(null);
-  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Service-Desk-Ansicht …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
+  showLoadingState();
   try {
     if (tab === "new") { setModuleHeader(); await renderNewTicketRoute(query); }
     else if (tab === "zeit") { await renderZeitRoute(query); }
@@ -6442,13 +6454,22 @@ let resolveCustomerContext = () => {};
 const customerContextReady = new Promise((resolve) => { resolveCustomerContext = resolve; });
 let renderResolvedCustomer = false;
 let shellCustomerSettled = !window.stackShell || !!window.stackShell.customer || window.stackShell.apiAvailable === true;
+// Dasselbe als Versprechen: render() wartet beim Erstladen darauf (Liste, Board, Planung, Verträge), damit die Liste nicht
+// erst ohne und dann mit dem Kunden der Shell geladen wird (zwei Abrufe, kurz zehn statt sechs Zeilen).
+let resolveShellSettled = () => {};
+const shellCustomerPromise = new Promise((resolve) => { resolveShellSettled = resolve; });
 let customerHandling = Promise.resolve();
 function settleCustomerContext() {
   if (renderResolvedCustomer && shellCustomerSettled) resolveCustomerContext();
 }
-document.addEventListener("stack:shell-api", () => {
-  customerHandling.then(() => { shellCustomerSettled = true; settleCustomerContext(); });
-});
+function markShellCustomerSettled() {
+  shellCustomerSettled = true;
+  resolveShellSettled();
+  settleCustomerContext();
+}
+if (shellCustomerSettled) resolveShellSettled();
+document.addEventListener("stack:shell-api", () => { customerHandling.then(markShellCustomerSettled); });
+setTimeout(markShellCustomerSettled, 3000);
 setTimeout(() => resolveCustomerContext(), 3000);
 
 (async function init() {
@@ -6468,15 +6489,26 @@ setTimeout(() => resolveCustomerContext(), 3000);
     const changedContext = String(contextCustomerId || "") !== String(localId || "");
     contextCustomerId = localId ? String(localId) : "";
     boardFilter = { ...boardFilter, customerId: contextCustomerId };
-    if (changedContext && !activeTicketId && (activeTab === "board" || activeTab === "planung")) render();
-    if (String(ticketFilter.customerId || "") === String(localId || "")) return;
-    // Fix-Runde 1, M-8: listPrefsOf() kennt „sla" nicht (kein LIST_PREF_FIELD) — ohne die
-    // Ausnahme verschwände z. B. der Filter aus „#/tickets?umfang=alle&sla=gerissen" bei einer
-    // Kundenwahl oben in der Leiste, obwohl die Adresse ihn weiter behauptet.
-    ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), sla: ticketFilter.sla, customerId: localId };
-    contractFilter = { customerId: localId };
-    if (activeTab === "tickets" && !activeTicketId) renderTickets();
-    else if (activeTab === "contracts") renderContracts();
+    // Erstladen: render() wartet auf die Shell (shellCustomerPromise) und wendet danach die Adresse an — hier nur den
+    // Kunden merken. Würde der Filter hier neu gebaut und die Liste gleich geladen, gingen die Adressfilter (Ansicht,
+    // Heute erfasst, Nicht zugewiesen …) verloren: die Liste zeigte alle Tickets, Kopf und Leiste nannten die Ansicht.
+    if (!shellCustomerSettled) {
+      ticketFilter = { ...ticketFilter, customerId: localId };
+      contractFilter = { customerId: localId };
+      return;
+    }
+    const listCustomerChanged = String(ticketFilter.customerId || "") !== String(localId || "");
+    if (listCustomerChanged) {
+      // Fix-Runde 1, M-8: listPrefsOf() kennt „sla“ nicht (kein LIST_PREF_FIELD) — ohne die Ausnahme verschwände z. B. der
+      // Filter aus „#/tickets?umfang=alle&sla=gerissen“ bei einer Kundenwahl oben in der Leiste.
+      ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), sla: ticketFilter.sla, customerId: localId };
+      contractFilter = { customerId: localId };
+    }
+    // Liste, Board und Planung laden über render() neu: es wendet die Adresse (Ansicht, SLA, Heute erfasst, Person …) auf
+    // den neuen Kunden an, statt die Liste mit einem leeren Filter zu laden.
+    const onListView = !activeTicketId && (activeTab === "board" || activeTab === "planung" ? changedContext : activeTab === "tickets" && listCustomerChanged);
+    if (onListView) render();
+    else if (listCustomerChanged && activeTab === "contracts") renderContracts();
   }
   // Umbenannte oder gelöschte Ansicht: Kopf von Liste/Board/Planung trägt sonst den alten Namen
   // (Review 2026-10-01, Befund 3). setModuleHeader liest Adresse und Ansichten neu.

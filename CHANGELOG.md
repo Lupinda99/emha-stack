@@ -19,6 +19,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **Favoriten, Verlauf und Einstellungen je Benutzer** (Migration 46, `/api/me/favorites`, `/api/me/recent`,
   `/api/me/prefs/:key`; `lib/user-nav.js`).
 
+### Geändert (Fixrunde 3 nach der Abnahme)
+- Erstladen einer Adresse mit Filter (`?view=unbilled|due`, `timeDay`, `unassigned`, `assignee` …) bei gewähltem Kunden der
+  Shell zeigt die gefilterte Liste statt aller Tickets: `render()` wartet beim Erstladen auf den Kunden der Shell, die
+  Liste lädt einmal (nicht ohne, dann mit Kunden); ein späterer Kundenwechsel lädt über `render()` und behält die Adresse.
+- „Heute erfasst“ (Statuszeile) führt auf alle Status — auch ein am selben Tag gelöstes Ticket steht in der Liste.
+
 ### Geändert (Fixrunde 2 nach dem Live-Check)
 - Akte ohne vorherige Liste: Leiste und Pfad nennen beide „Alle Tickets“ (eine Quelle, `DEFAULT_LIST_HASH`).
 - Zahlen der Seitenleiste zählen erst, wenn der Kundenkontext feststeht (eine Abfrage statt drei, kein Sprung 9 → 5); nur

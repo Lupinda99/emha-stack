@@ -159,3 +159,17 @@ test("Zahlen der Seitenleiste: erst nach feststehendem Kundenkontext, nur Anfrag
   assert.match(app, /document\.addEventListener\("stack:shell-api", \(\) => \{\s+customerHandling\.then/);
   assert.match(app, /renderResolvedCustomer = true;\s+settleCustomerContext\(\);/);
 });
+
+test("Erstladen mit Kunde der Shell: render() wartet auf die Shell, onShellCustomer baut den Filter in dieser Phase nicht neu und lädt nicht selbst (Quelltext)", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(app, /if \(!shellCustomerSettled && \(\(tab === "tickets" && !activeTicketId\) \|\| tab === "board" \|\| tab === "planung" \|\| tab === "contracts"\)\) \{\s+showLoadingState\(\);\s+await shellCustomerPromise;/);
+  const handler = /async function onShellCustomer\(ev\) \{([\s\S]*?)\n  \}\n/.exec(app);
+  assert.ok(handler, "onShellCustomer gefunden");
+  // Beim Erstladen: nur den Kunden merken und zurückkehren — vor jedem Rendern
+  const initial = handler[1].indexOf("if (!shellCustomerSettled) {");
+  assert.ok(initial >= 0 && initial < handler[1].indexOf("if (onListView) render();"), "Erstladen-Zweig steht vor dem Rendern");
+  assert.match(handler[1], /if \(!shellCustomerSettled\) \{\s+ticketFilter = \{ \.\.\.ticketFilter, customerId: localId \};[\s\S]*?return;\s+\}/);
+  // Danach lädt render() neu (wendet die Adresse an) statt renderTickets() mit einem leeren Filter
+  assert.doesNotMatch(handler[1], /renderTickets\(\)/);
+  assert.match(handler[1], /if \(onListView\) render\(\);/);
+});

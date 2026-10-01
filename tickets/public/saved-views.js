@@ -81,7 +81,9 @@ function hashListFilter(query, views, me) {
   if (sla) out.sla = sla;
   if (params.get("unassigned") === "1") out.unassigned = "1";
   const timeDay = (params.get("timeDay") || "").trim();
-  if (ISO_DAY_RE.test(timeDay)) out.timeDay = timeDay;
+  // „Heute erfasst“ zählt die Zeit des Tages über ALLE Status (auch ein am selben Tag gelöstes Ticket) — das Ziel zeigt
+  // dieselbe Menge, nicht nur die aktiven (Zahl = Liste).
+  if (ISO_DAY_RE.test(timeDay)) { out.timeDay = timeDay; out.status = ""; }
   if (params.get("timeAuthor") === "me") out.timeAuthor = "me";
   return Object.keys(out).length ? out : null;
 }

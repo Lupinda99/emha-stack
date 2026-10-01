@@ -54,8 +54,8 @@ test("umfang= kombiniert mit unassigned=", () => {
 });
 
 test("F4: timeDay=/timeAuthor= setzen die Kennzahl „Heute erfasst“", () => {
-  assert.deepEqual(plain(hashListFilter("umfang=alle&timeDay=2026-09-28&timeAuthor=me", VIEWS, ME)), { status: "open", timeDay: "2026-09-28", timeAuthor: "me" });
+  assert.deepEqual(plain(hashListFilter("umfang=alle&timeDay=2026-09-28&timeAuthor=me", VIEWS, ME)), { status: "", timeDay: "2026-09-28", timeAuthor: "me" });
   // Ungültiges Datum bzw. anderer Autor als "me" werden ignoriert statt ungeprüft übernommen.
   assert.deepEqual(plain(hashListFilter("umfang=alle&timeDay=morgen&timeAuthor=x", VIEWS, ME)), { status: "open" });
-  assert.deepEqual(plain(hashListFilter("timeDay=2026-09-28", VIEWS, ME)), { timeDay: "2026-09-28" });
+  assert.deepEqual(plain(hashListFilter("timeDay=2026-09-28", VIEWS, ME)), { status: "", timeDay: "2026-09-28" });
 });
