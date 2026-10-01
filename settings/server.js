@@ -1,3 +1,4 @@
+"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // settings — Einstellungen des Werkzeug-Stacks: persönliche Benachrichtigungen, Unternehmensdaten,
 // zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benutzer & Rechte (über die
 // Authentik-API, routes/users.js), Werkzeuge (Kundenstamm-Einstellungen über lib/customers.js,

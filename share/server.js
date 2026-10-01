@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // File sharing for sending files to customers without email attachments, and for receiving
 // files from them (upload requests) — both directions, chunked/resumable for large files.
 //
