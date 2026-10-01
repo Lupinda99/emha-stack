@@ -8,6 +8,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Geändert (Fernsteuerungs-Fenster, Nutzerwunsch 2026-10-01)
+- **Bild immer in höchster Qualität**: Qualität 100 %, Skalierung 100 %, Bildrate „Schnell“ (50 ms) bei jedem
+  Öffnen (vorher MeshCentral-Vorgabe 40 %). Im Dialog Einstellungen änderbar bis zum nächsten Öffnen.
+- **Verbindet sofort**: Bildschirm, Konsole oder Dateien verbinden nach dem Öffnen aus doku von selbst, sobald
+  MeshCentral den Knopf freigibt (einmal je Fenster).
+- **Look der Apps**: Kopfleiste mit Logo, Gerätename und Status-Etikett (Punkt und Wort), ruhige Knöpfe, nur
+  „Verbinden“ gefüllt; Bild bis an den Rand; Fußleiste mit Symbolknöpfen; Dialoge mit neutralem Kopf;
+  IBM Plex Sans; Hell/Dunkel folgt dem Cookie `emha_theme` der Apps. Umsetzung als Theme-Pack „emha“:
+  `remote/theme/theme.css` und `theme.js`, `remote/emha-init.sh` ergänzt Schriften (aus `shared/tokens.css`),
+  Akzentfarben (hell und dunkel aus `brand.css`) und Logo; neue Volumes `./remote/theme` und `./shared` (nur lesend).
+
 ### Behoben (doku Fernsteuerung, Nutzermeldung 2026-10-01)
 - **„Ohne Rückfrage“ fragte trotzdem**: Ob MeshCentral den Benutzer fragt, hängt an der Gerätegruppe, in die der
   Agent eingerichtet wurde — nicht an der Richtlinie. Wurde die Richtlinie nach dem Einrichten auf „ohne Rückfrage“

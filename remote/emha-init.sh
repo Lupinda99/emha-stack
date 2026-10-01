@@ -38,8 +38,14 @@ fi
 BRAND_DIR=/branding
 # Kommentare zuerst entfernen: brand.css führt ein Beispiel mit anderer Farbe im Kommentar.
 BRAND_CSS="$(tr '\n' ' ' < "$BRAND_DIR/brand.css" 2>/dev/null | sed 's#/\*\([^*]\|\*[^/]\)*\*/##g' || true)"
-ACCENT="$(printf '%s' "$BRAND_CSS" | grep -o -- '--accent-solid:[[:space:]]*#[0-9A-Fa-f]\{6\}' | head -1 | grep -o '#[0-9A-Fa-f]\{6\}' || true)"
+# Hell aus den Blöcken ohne „dark“, Dunkel aus dem Block [data-theme="dark"] — wie in den Apps:
+# setzt brand.css nur die helle Farbe, bleibt Dunkel bei der Vorgabe aus shared/tokens.css.
+accent_from() { grep -o -- '--accent-solid:[[:space:]]*#[0-9A-Fa-f]\{6\}' | head -1 | grep -o '#[0-9A-Fa-f]\{6\}' || true; }
+# (pipefail: grep ohne Treffer endet mit 1 — darum || true hinter der ganzen Kette.)
+ACCENT="$(printf '%s' "$BRAND_CSS" | tr '}' '\n' | grep -v 'dark' | accent_from || true)"
 ACCENT="${ACCENT:-#1f4e79}"
+ACCENT_DARK="$(printf '%s' "$BRAND_CSS" | tr '}' '\n' | grep 'data-theme="dark"' | accent_from || true)"
+ACCENT_DARK="${ACCENT_DARK:-#2f6fae}"
 LOGO_OK=false
 if [[ -f "$BRAND_DIR/logo.svg" ]] && command -v rsvg-convert >/dev/null 2>&1; then
   LOGO_B64="$(base64 -w0 "$BRAND_DIR/logo.svg")"
@@ -59,20 +65,28 @@ SVG
   fi
 fi
 
-THEME="$DATA/theme-pack/emha/public/styles"
-mkdir -p "$THEME"
-cat > "$THEME/theme.css" <<CSS
-/* Erzeugt von remote/emha-init.sh — nicht von Hand ändern. */
-:root, [data-bs-theme] {
-  --bs-primary: ${ACCENT};
-  --bs-link-color: ${ACCENT};
-  --bs-font-sans-serif: "IBM Plex Sans", Inter, "Segoe UI", system-ui, sans-serif;
-}
-[data-bs-theme="dark"] { --bs-link-color: #9cc3e6; }
-body { font-family: var(--bs-font-sans-serif); }
-.masthead-container, #masthead { background: ${ACCENT} !important; color: #fff; }
-.btn-primary { --bs-btn-bg: ${ACCENT}; --bs-btn-border-color: ${ACCENT}; --bs-btn-hover-bg: ${ACCENT}; --bs-btn-hover-border-color: ${ACCENT}; }
-CSS
+# --- Theme-Pack „emha" (2026-10-01: Fenster im Look der Apps) --------------------------------
+# MeshCentral liefert alles unter theme-pack/emha/public/ selbst aus (styles/theme.css und
+# scripts/theme.js bindet es in jede Seite ein). Gestaltung und Verhalten stehen in remote/theme/
+# (theme.css, theme.js); hier kommen nur dazu: die Schriften der Apps (die @font-face-Regeln aus
+# shared/tokens.css samt Dateien), die Akzentfarben aus brand.css und das Logo.
+PACK="$DATA/theme-pack/emha/public"
+rm -rf "$PACK"
+mkdir -p "$PACK/styles/fonts" "$PACK/scripts" "$PACK/emha"
+SHARED=/emha-shared
+{
+  echo "/* Erzeugt von remote/emha-init.sh aus remote/theme/theme.css — nicht von Hand ändern. */"
+  if [[ -f "$SHARED/tokens.css" ]]; then
+    awk '/@font-face[[:space:]]*\{/{f=1} f{print} f&&/\}/{f=0}' "$SHARED/tokens.css"
+  fi
+  printf ':root { --emha-accent: %s; --emha-accent-dark: %s; }\n' "$ACCENT" "$ACCENT_DARK"
+  # Fehlt der Ordner (ältere docker-compose.yml ohne Volume), startet MeshCentral trotzdem —
+  # dann eben im Standard-Look.
+  cat /emha-theme/theme.css 2>/dev/null || echo "Branding: remote/theme fehlt — Standard-Look." >&2
+} > "$PACK/styles/theme.css"
+cp "$SHARED"/fonts/*.woff2 "$PACK/styles/fonts/" 2>/dev/null || echo "Branding: keine Schriften in shared/fonts — Systemschrift." >&2
+cp /emha-theme/theme.js "$PACK/scripts/theme.js" 2>/dev/null || true
+if [[ -f "$BRAND_DIR/logo.svg" ]]; then cp "$BRAND_DIR/logo.svg" "$PACK/emha/logo.svg"; fi
 
 jq -n \
   --arg host "$REMOTE_HOST" \

@@ -216,6 +216,12 @@ Agent-Version. Rechts oben stehen **Ticket anlegen** (das Gerät ist schon gewä
   Details › Benutzer und Anmeldungen › Neustart anfragen. Was nicht geht, steht ausgegraut mit dem
   Grund daneben. Was Vorfall, Wartungsmodus und Notaus bedeuten, steht unter
   [Überwachen und alarmieren](kapitel:ueberwachen-und-alarmieren#checks-auf-geraeten-mit-agent).
+- **Das Fenster der Fernsteuerung** verbindet sich nach dem Öffnen von selbst mit Bildschirm,
+  Konsole oder Dateien, je nachdem, was du gewählt hast. Der Bildschirm läuft immer in höchster
+  Qualität, voller Größe und mit der schnellsten Bildrate. Unter **Einstellungen** kannst du das für
+  die laufende Sitzung ändern, beim nächsten Öffnen gilt wieder das Höchste. Unten rechts stehen die
+  Dauer der Sitzung und, sobald gemessen, die Verzögerung in Millisekunden. Hell oder dunkel richtet
+  sich nach deiner Einstellung in den Apps.
 - **Hinweisleisten** unter dem Kopf: ein offener Vorfall (**Vorfall öffnen**), eine laufende Wartung
   (**Wartung beenden**), ein Agent, der auf **Freigabe** wartet, ein Agent in Quarantäne und „Meldet
   sich, ist aber keinem Doku-Gerät zugeordnet“ (dort ordnest du den Agenten einem Gerät zu oder legst

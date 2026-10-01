@@ -1,0 +1,420 @@
+/* Fernsteuerungs-Fenster (MeshCentral 1.2.5, Bootstrap-Oberfläche default3) im Look der Apps.
+   remote/emha-init.sh setzt davor die Schriften (aus shared/tokens.css) und die Akzentfarben
+   (--emha-accent / --emha-accent-dark aus shared/branding/brand.css) und legt das Ergebnis als
+   theme-pack/emha/public/styles/theme.css ab. Werte wie in shared/tokens.css; MeshCentral lädt
+   tokens.css nicht, darum stehen sie hier noch einmal.
+
+   Gestaltet wird vor allem die Geräteansicht, die doku öffnet (hide=31: nur Bildschirm, Konsole
+   oder Dateien): Kopfleiste mit Marke, Gerät und Status, Bild bis an den Rand, Fußleiste mit
+   Werkzeugen. !important nur dort, wo MeshCentral Inline-Stile setzt (Höhe der Bildfläche,
+   Abstände im Markup). */
+
+:root,
+[data-bs-theme="light"] {
+  --emha-accent-solid: var(--emha-accent, #1f4e79);
+  --emha-bar: #ffffff;
+  --emha-bar-border: #dce2e8;
+  --emha-text: #171b20;
+  --emha-muted: #586573;
+  --emha-hover: rgba(23, 27, 32, 0.06);
+  --emha-field: #ffffff;
+  --emha-ok: #3f7d4e;
+  --emha-warn: #856009;
+  --emha-danger: #b42332;
+  --emha-stage: #0d1014;
+  --emha-radius-sm: 8px;
+  --emha-radius-lg: 14px;
+  --emha-shadow-lg: 0 8px 24px rgba(23, 27, 32, 0.12);
+  --emha-font: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --emha-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Höhe von Kopf- und Fußleiste zusammen (48 + 44, Linien eingerechnet). */
+  --emha-bars: 92px;
+
+  --bs-primary: var(--emha-accent-solid);
+  --bs-link-color: var(--emha-accent-solid);
+  --bs-font-sans-serif: var(--emha-font);
+  --bs-body-font-family: var(--emha-font);
+}
+
+[data-bs-theme="dark"] {
+  --emha-accent-solid: var(--emha-accent-dark, #2f6fae);
+  --emha-bar: #1b2128;
+  --emha-bar-border: #36414d;
+  --emha-text: #eef0ea;
+  --emha-muted: #afbdca;
+  --emha-hover: rgba(255, 255, 255, 0.08);
+  --emha-field: #14191f;
+  --emha-ok: #6aae7c;
+  --emha-warn: #e6c271;
+  --emha-danger: #ff9b9e;
+  --emha-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --bs-link-color: #5b9bd5;
+}
+
+body {
+  font-family: var(--emha-font);
+}
+/* Kopf der übrigen MeshCentral-Seiten (Anmeldung, Meldungen) — im Fenster aus doku ausgeblendet. */
+.masthead-container,
+#masthead {
+  background: var(--emha-accent-solid) !important;
+  color: #fff;
+}
+
+/* --- Knöpfe ------------------------------------------------------------------------------- */
+
+.btn {
+  --bs-btn-border-radius: var(--emha-radius-sm);
+  --bs-btn-font-weight: 500;
+  font-family: var(--emha-font);
+}
+.btn-primary {
+  --bs-btn-bg: var(--emha-accent-solid);
+  --bs-btn-border-color: var(--emha-accent-solid);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--emha-accent-solid) 84%, #000);
+  --bs-btn-hover-border-color: color-mix(in srgb, var(--emha-accent-solid) 84%, #000);
+  --bs-btn-active-bg: color-mix(in srgb, var(--emha-accent-solid) 76%, #000);
+  --bs-btn-active-border-color: color-mix(in srgb, var(--emha-accent-solid) 76%, #000);
+  --bs-btn-disabled-bg: var(--emha-accent-solid);
+  --bs-btn-disabled-border-color: var(--emha-accent-solid);
+}
+
+/* --- Dialoge -------------------------------------------------------------------------------- */
+
+.modal-content {
+  border: 1px solid var(--emha-bar-border);
+  border-radius: var(--emha-radius-lg);
+  box-shadow: var(--emha-shadow-lg);
+  overflow: hidden;
+}
+#dialogHeader,
+.modal-header {
+  background: var(--emha-bar);
+  color: var(--emha-text);
+  border-bottom: 1px solid var(--emha-bar-border);
+}
+#dialogHeader .modal-title,
+.modal-title {
+  color: var(--emha-text) !important;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.modal-footer {
+  border-top: 1px solid var(--emha-bar-border);
+}
+/* Schließen-Kreuz: ruhig wie in den Apps statt weißer Kachel (MeshCentral setzt den Hintergrund
+   mit !important). */
+#dialogHeader .btn-close,
+.modal-header .btn-close {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--emha-radius-sm);
+  background-color: transparent !important;
+  background-size: 12px auto !important;
+  box-shadow: none;
+  opacity: 0.75 !important;
+}
+[data-bs-theme="dark"] #dialogHeader .btn-close,
+[data-bs-theme="dark"] .modal-header .btn-close {
+  opacity: 1 !important;
+}
+#dialogHeader .btn-close:hover,
+.modal-header .btn-close:hover {
+  background-color: var(--emha-hover) !important;
+}
+.modal-footer .btn-secondary {
+  --bs-btn-color: var(--emha-text);
+  --bs-btn-bg: transparent;
+  --bs-btn-border-color: var(--emha-bar-border);
+  --bs-btn-hover-color: var(--emha-text);
+  --bs-btn-hover-bg: var(--emha-hover);
+  --bs-btn-hover-border-color: var(--emha-bar-border);
+  --bs-btn-active-color: var(--emha-text);
+  --bs-btn-active-bg: var(--emha-hover);
+  --bs-btn-active-border-color: var(--emha-bar-border);
+}
+.form-select,
+.form-control {
+  border-radius: var(--emha-radius-sm);
+}
+.form-check-input:checked {
+  background-color: var(--emha-accent-solid);
+  border-color: var(--emha-accent-solid);
+}
+.nav-pills .nav-link.active {
+  background-color: var(--emha-accent-solid);
+}
+
+/* --- Geräteansicht: Rahmen ------------------------------------------------------------------- */
+
+body.arg_hide #column_l {
+  padding: 0;
+  background: var(--emha-stage);
+}
+
+/* Leisten der drei Ansichten: Bildschirm (#deskarea1/4), Konsole (#termTable) und Dateien
+   (#p13toolbar). Kopf 48 px, Fuß 44 px. */
+#deskarea1,
+#deskarea4,
+#termTable .areaHead,
+#termTable .areaFoot,
+#p13toolbar .areaHead,
+#p13toolbar .areaHead2 {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  background: var(--emha-bar);
+  color: var(--emha-text);
+  font-size: 14px;
+}
+#deskarea1,
+#termTable .areaHead,
+#p13toolbar .areaHead {
+  height: 48px;
+  border: 0;
+  border-bottom: 1px solid var(--emha-bar-border);
+}
+#deskarea4,
+#termTable .areaFoot {
+  height: 44px;
+  border-top: 1px solid var(--emha-bar-border);
+}
+#p13toolbar {
+  width: 100%;
+}
+#p13toolbar .areaHead2 {
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--emha-bar-border);
+}
+#deskarea1 > div,
+#deskarea4 > div,
+#termTable .areaHead > div,
+#termTable .areaFoot > div,
+#p13toolbar .areaHead > div,
+#p13toolbar .areaHead2 > div {
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Bild- und Konsolenfläche: bis an den Rand, Höhe passend zu den Leisten (MeshCentral setzt sie
+   inline auf 100vh - 74px). Vollbild (.fulldesk) und Handy-Ansicht regelt MeshCentral selbst. */
+body:not(.fulldesk):not(.is-mobile).arg_hide #deskarea3x,
+body:not(.fulldesk):not(.is-mobile).arg_hide #termarea3x,
+body:not(.fulldesk):not(.is-mobile).arg_hide #termarea3xdiv {
+  height: calc(100vh - var(--emha-bars)) !important;
+  max-height: calc(100vh - var(--emha-bars)) !important;
+}
+#deskarea3x {
+  background: var(--emha-stage);
+}
+
+/* Marke, Gerät und Status — eingefügt von theme.js. */
+.emha-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 8px;
+  padding-right: 14px;
+  border-right: 1px solid var(--emha-bar-border);
+  min-width: 0;
+}
+.emha-brand img {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  flex: none;
+}
+[data-bs-theme="dark"] .emha-brand img {
+  box-shadow: 0 0 0 1px var(--emha-bar-border);
+}
+.emha-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  min-width: 0;
+}
+.emha-brand-device {
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 28vw;
+}
+.emha-brand-sub {
+  font-size: 12px;
+  color: var(--emha-muted);
+  white-space: nowrap;
+}
+
+/* Status als Etikett mit Punkt; das Wort steht immer dabei (nie nur Farbe). */
+#deskstatus,
+#termstatus,
+#p13Status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--emha-hover);
+  color: var(--emha-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 26px !important;
+  white-space: nowrap;
+}
+#deskstatus::before,
+#termstatus::before,
+#p13Status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+[data-emha-state="connecting"] {
+  color: var(--emha-warn) !important;
+}
+[data-emha-state="connected"] {
+  color: var(--emha-ok) !important;
+}
+#deskmetadata:empty {
+  display: none;
+}
+
+/* Knöpfe in den Leisten: ruhig, gleich hoch; nur „Verbinden“ ist gefüllt. */
+#deskarea1 .btn,
+#deskarea4 .btn,
+#termTable .areaHead .btn,
+#termTable .areaFoot .btn,
+#p13toolbar .btn {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 14px;
+  line-height: 30px;
+  margin-right: 0 !important;
+  --bs-btn-color: var(--emha-text);
+  --bs-btn-bg: transparent;
+  --bs-btn-border-color: var(--emha-bar-border);
+  --bs-btn-hover-color: var(--emha-text);
+  --bs-btn-hover-bg: var(--emha-hover);
+  --bs-btn-hover-border-color: var(--emha-bar-border);
+  --bs-btn-active-color: var(--emha-text);
+  --bs-btn-active-bg: var(--emha-hover);
+  --bs-btn-active-border-color: var(--emha-bar-border);
+  --bs-btn-disabled-color: var(--emha-muted);
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-border-color: var(--emha-bar-border);
+}
+#deskarea1 .btn-group > .btn.dropdown-toggle-split,
+#deskarea4 .btn-group > .btn.dropdown-toggle-split,
+#termTable .btn-group > .btn.dropdown-toggle-split,
+#p13toolbar .btn-group > .btn.dropdown-toggle-split {
+  padding: 0 8px;
+}
+#deskarea1 #connectbutton1span .btn,
+#termTable #connectbutton2span .btn,
+#p13toolbar #p13Connectspan .btn {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: var(--emha-accent-solid);
+  --bs-btn-border-color: var(--emha-accent-solid);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: color-mix(in srgb, var(--emha-accent-solid) 84%, #000);
+  --bs-btn-hover-border-color: color-mix(in srgb, var(--emha-accent-solid) 84%, #000);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: color-mix(in srgb, var(--emha-accent-solid) 76%, #000);
+  --bs-btn-active-border-color: color-mix(in srgb, var(--emha-accent-solid) 76%, #000);
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-bg: var(--emha-accent-solid);
+  --bs-btn-disabled-border-color: var(--emha-accent-solid);
+}
+#deskarea1 #disconnectbutton1span .btn,
+#termTable #disconnectbutton2span .btn,
+#p13toolbar #p13Disconnect {
+  --bs-btn-color: var(--emha-danger);
+  --bs-btn-hover-color: var(--emha-danger);
+  --bs-btn-active-color: var(--emha-danger);
+}
+.btn:disabled,
+.btn.disabled {
+  --bs-btn-disabled-opacity: 0.5;
+}
+
+/* Symbol-Knöpfe (Drehen, Ansicht, Werkzeuge der Fußleiste): 32 px Trefferfläche. */
+#deskarea1 .deskareaicon,
+#deskarea4Icons > span[role="button"],
+#deskarea4Icons > span[title] > i,
+.fulldesk #idx_deskFullBtn2,
+.fulldesk #idx_termFullBtn2 {
+  float: none !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  margin: 0 !important;
+  border-radius: var(--emha-radius-sm);
+  color: var(--emha-muted);
+  font-size: 15px;
+  cursor: pointer;
+}
+#deskarea1 .deskareaicon:hover,
+#deskarea4Icons > span[role="button"]:hover,
+#idx_deskFullBtn2:hover,
+#idx_termFullBtn2:hover {
+  background: var(--emha-hover);
+  color: var(--emha-text);
+}
+#deskarea4Icons > span[role="button"] > i {
+  min-width: 0;
+  height: auto;
+}
+#deskarea4Icons {
+  gap: 2px;
+}
+#DeskLatency,
+#DeskTimer,
+#TermTimer {
+  color: var(--emha-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#DeskLatency:empty,
+#DeskTimer:empty {
+  display: none;
+}
+
+/* Auswahllisten in den Leisten („Alt + Strg + Entf“, Sondertasten, Konsolengröße) und
+   Eingabe-Schalter */
+#deskkeys,
+#specialkeylist,
+#termSizeList {
+  height: 32px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--emha-bar-border);
+  border-radius: var(--emha-radius-sm);
+  background-color: var(--emha-field);
+  color: var(--emha-text);
+  font-size: 14px;
+  margin-right: 0 !important;
+}
+#DeskControlSpan {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 0 4px;
+  padding-left: 0;
+  min-height: 0;
+}
+#DeskControlSpan .form-check-input {
+  float: none;
+  margin: 0;
+}
