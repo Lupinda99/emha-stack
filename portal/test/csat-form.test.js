@@ -42,8 +42,9 @@ test("ticket.html: Dankeseite mit Zeichen und Wort, Fehlerzeile, keine Inline-Sk
   assert.match(html, /Vielen Dank für Ihre Rückmeldung/);
   assert.match(html, /<p class="field-error" id="rating-error" hidden><\/p>/);
   assert.doesNotMatch(html, /<script>(?!<\/script>)|onclick=|style="/);
-  const at = (needle) => html.indexOf(`<script src="${needle}"></script>`);
-  assert.ok(at("/rating.js") > at("/common.js") && at("/rating.js") < at("/ticket.js"), "Reihenfolge common.js, rating.js, ticket.js");
+  // Mit oder ohne Cache-Kennung (?v=…); -1 = fehlt.
+  const at = (needle) => html.search(new RegExp(`<script src="${needle.replace(/[.]/g, "\\.")}(\\?v=[\\w-]+)?"></script>`));
+  assert.ok(at("/common.js") >= 0 && at("/rating.js") > at("/common.js") && at("/rating.js") < at("/ticket.js"), "Reihenfolge common.js, rating.js, ticket.js");
 });
 
 // --- rating.js: reine Hilfen ------------------------------------------------------------------------
