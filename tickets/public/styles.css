@@ -780,3 +780,8 @@ main.page-work #page-body > #view { margin-top: 0; }
 @media (min-width: 641px) {
   main.page-full .data-table td.num { white-space: nowrap; }
 }
+
+/* Wiederkehrende Störungen (Paket D2, recurrences.js): Ticketnummer und Datum der Tabelle „Einzelfälle“
+   brechen nicht um (die Mittelspalte der Akte ist schmal). */
+.recurrence-children .ticket-number,
+.recurrence-children .cell-date { white-space: nowrap; }

@@ -83,13 +83,13 @@
     if (!list.length) return "";
     const fmt = fmtOf(opts);
     const rows = list.map((c) => `<tr>
-        <th scope="row"><a class="row-link" href="${ticketHref(c.id)}">${esc(c.label)}</a></th>
+        <th scope="row"><a class="row-link mono ticket-number" href="${ticketHref(c.id)}">${esc(c.label)}</a></th>
         <td>${esc(c.title)}</td>
         <td>${esc(c.statusWord || c.status)}</td>
-        <td>${esc(fmt(c.createdAt))}</td>
+        <td class="cell-date">${esc(fmt(c.createdAt))}</td>
         <td class="row-menu-cell no-print">${menuButton(`Aktionen für ${c.label}`)}</td>
       </tr>`).join("");
-    return `<section class="card" data-fold="children" aria-labelledby="h-children">
+    return `<section class="card recurrence-children" data-fold="children" aria-labelledby="h-children">
       <div class="card-head"><h2 class="card-title" id="h-children">Einzelfälle <span class="muted">(${list.length})</span></h2></div>
       <div class="table-wrap"><table class="data-table">
         <thead><tr><th scope="col">Ticket</th><th scope="col">Titel</th><th scope="col">Status</th><th scope="col">Angelegt</th><th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>

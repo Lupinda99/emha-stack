@@ -70,7 +70,7 @@ test("Kinder-Tabelle am Eltern: data-table, Zeile öffnet über .row-link, Statu
   assert.match(html, /Einzelfälle/);
   assert.match(html, /\(2\)/);
   assert.match(html, /<table class="data-table/);
-  assert.equal((html.match(/class="row-link"/g) || []).length, 2);
+  assert.equal((html.match(/class="row-link[ "]/g) || []).length, 2);
   assert.match(html, /gelöst/);
   assert.match(html, /offen/);
   assert.equal(UI.childrenHtml({ children: [] }, { fmt }), "");
