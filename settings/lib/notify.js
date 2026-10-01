@@ -237,5 +237,5 @@ function inboxPayload(n, usernames) {
 
 module.exports = {
   DEDUPE_MS, CHANNELS, INAPP_PREFIX, defaultsMap, defaultsSnapshot, prefsOf, effective, effectiveMail, listForUser,
-  setPrefs, setDefaults, validatePrefChanges, plan, deliver, mailFor, inboxPayload,
+  setPrefs, setDefaults, validatePrefChanges, plan, deliver, mailFor, inboxPayload, settingsUrl,
 };
