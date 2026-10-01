@@ -13,6 +13,8 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb, withPurgeMarker, DATA_DIR } = require("./lib/db");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const {
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
   validateScheduleCreate, validateSchedulePatch, validateRuleCreate, validateCustomerRule, validateBulk, validateDueAt,
@@ -220,6 +222,10 @@ function createApp() {
       : r.assignee_group
         ? { owner: null, ownerName: `Gruppe ${r.assignee_group}` }
         : { owner: null, ownerName: null };
+
+  // Zentrales Protokoll (P12): settings holt audit_log ab — dieselbe Prüfung wie /attention, dazu
+  // die Aufrufer-Allowlist (nur settings) in lib/audit-export.js; Feld-Allowlist in lib/audit-source.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "runbooks", auth: (req) => internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET), sources: auditSources(db) }));
 
   app.get("/api/internal/attention", (req, res) => {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
