@@ -95,7 +95,7 @@
     const back = ticketUrl ? ` <a href="${esc(ticketUrl)}">Zurück zum Ticket</a>` : "";
     return `<div class="callout" role="status" data-ticket-handoff><p class="m-0">Aus Ticket <strong>${esc(h.ticketLabel)}</strong> geöffnet: `
       + `<strong>${esc(ACTIONS[h.action].label)}</strong>. Hier ist noch nichts ausgeführt — das passiert erst mit deinem Klick, mit den Rechten, `
-      + `Prüfungen und dem Verlauf von doku. Danach steht eine Notiz im Ticket.${back}</p></div>`;
+      + `Prüfungen und dem Verlauf der IT-Dokumentation. Danach steht eine Notiz im Ticket.${back}</p></div>`;
   }
 
   function unavailableHtml(h, { escape, ticketUrl } = {}) {
