@@ -20,6 +20,7 @@ const RL = require("./lib/ratelimit");
 const { bucketIp } = require("./lib/net");
 const audit = require("./lib/audit");
 const customersClient = require("./lib/customers-client");
+const portalEvents = require("./lib/portal-events");
 const ticketsClient = require("./lib/tickets-client");
 const content = require("./lib/content-client");
 const { createBranding } = require("./lib/stack-branding");
@@ -392,6 +393,7 @@ function createApp(options = {}) {
     // Die Nonce hat ihren Zweck erfüllt.
     res.append("Set-Cookie", `${LOGIN_NONCE_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
     audit.record(db, { contactId: result.contactId, customerId: result.customerId, kind: "login", ip: req.ip, detail: via });
+    portalEvents.login({ customerId: result.customerId, contactId: result.contactId, name: result.name, via });
     res.json({ ok: true, csrfToken, name: result.name, customerName: result.customerName });
   }
 
@@ -667,6 +669,7 @@ function createApp(options = {}) {
     RL.allow(db, ticketBucket, TICKET_LIMITS);
     bookUpload(req, files);
     audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "ticket_created", ip: req.ip });
+    portalEvents.request({ customerId: req.portalSession.customer_id, contactId: req.portalSession.contact_id, ticketLabel: r.data && r.data.label });
     res.status(201).json(r.data);
   });
 
@@ -986,6 +989,8 @@ if (require.main === module) {
   const db = getDb();
   const app = createApp({ db });
   startMaintenance(db);
+  // Ereignis-Rückgrat: Versand über den vorhandenen Kundenstamm-Client (PORTAL_API_SECRET).
+  portalEvents.start(db, { transport: customersClient.postEvents });
   const port = process.env.PORT || 3000;
   app.listen(port, () => console.log(`portal: läuft auf Port ${port}`));
 }

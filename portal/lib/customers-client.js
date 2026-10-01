@@ -79,4 +79,12 @@ function updateProfile(contactId, context, body) {
   return call("PATCH", `/api/internal/portal/contacts/${encodeURIComponent(contactId)}/profile`, { body, headers: { "X-Portal-Context": context || "" } });
 }
 
-module.exports = { updateProfile, loginCandidates, liveContact, customerLogo };
+// Ereignis-Rückgrat (2026-10-01): portal.login/portal.request an den eigenen Pfad des Portals
+// (customers nimmt dort nur portal.*-Typen an). Rückgabe in der Form, die lib/stack-events.js als
+// `transport` erwartet: { ok, status, body }.
+async function postEvents(payload) {
+  const r = await call("POST", "/api/internal/portal/events", { body: payload, timeoutMs: 4000 });
+  return { ok: !!r.ok, status: r.ok ? 200 : r.status || 0, body: r.ok ? r.data : null, error: r.ok ? null : r.reason || null };
+}
+
+module.exports = { updateProfile, loginCandidates, liveContact, customerLogo, postEvents };
