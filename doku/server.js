@@ -37,6 +37,7 @@ const rateLimit = require("./rate-limit");
 const metrics = require("./metrics");
 const rmmMonitor = require("./rmm-monitor");
 const rmmRoutes = require("./rmm-routes");
+const rmmReconcile = require("./lib/rmm-reconcile");
 const agentApi = require("./agent-api");
 const documentsRoutes = require("./documents-routes");
 const assetsRoutes = require("./assets-routes");
@@ -180,6 +181,8 @@ app.use(
     // (toolsRoutes.register) - die Pfeilfunktion wird aber erst beim Request ausgewertet.
     completenessScore: (customerId) => toolsApi.completenessScore(customerId),
     fetchCentralContacts,
+    // Kachel „RMM-Abdeckung" (Inventar-Abgleich, Paket P6). Erst beim Request ausgewertet (pool, TDZ).
+    rmmCoverage: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
   })
 );
 
@@ -199,6 +202,8 @@ app.use(
     expiringAssets: assetsRoutes.expiringAssets,
     expiringLicenses: expiringLicenseRows,
     expiringCredentials: expiringCredentialRows,
+    // „n Geräte ohne Agent" je Kunde (Inventar-Abgleich, Paket P6).
+    rmmOrphanCounts: () => rmmReconcile.orphanCountsByCustomer(pool),
   })
 );
 

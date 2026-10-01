@@ -301,6 +301,24 @@ test("buildAttention: Zugangsdaten nur als Anzahl — nie der Name der Anwendung
   assert.ok(!dump.includes("Firewall-Admin"), "Anwendungsname darf nicht in der Antwort stehen");
 });
 
+// Inventar-Abgleich (Paket P6): „n Geräte ohne Agent" erst ab vier verwaisten Geräten je Kunde.
+test("buildAttention: mehr als drei Geräte ohne Agent → info-Eintrag mit Wochenschlüssel und Link in den Abgleich", async () => {
+  const { items } = await buildAttention(attentionPool(), { domain: "example.test", rmmOrphanCounts: async () => new Map([[7, 5]]) });
+  const hit = items.find((i) => i.id.startsWith("doku:rmm-orphaned:7:"));
+  assert.ok(hit, "Befund fehlt");
+  assert.match(hit.id, /^doku:rmm-orphaned:7:\d{4}-W\d{2}$/);
+  assert.equal(hit.severity, "info");
+  assert.equal(hit.problem, "5 Geräte ohne Agent");
+  assert.equal(hit.kind, "abgleich");
+  assert.equal(hit.action.url, `https://doku.example.test/?customer=${CENTRAL}#/rmm/abgleich`);
+  assert.deepEqual(hit.customer, { id: CENTRAL, name: "Musterfirma" });
+  const few = await buildAttention(attentionPool(), { domain: "example.test", rmmOrphanCounts: async () => new Map([[7, 3]]) });
+  assert.ok(!few.items.some((i) => i.id.startsWith("doku:rmm-orphaned:")), "drei sind noch kein Befund");
+  // Scheitert die Zählung, bleiben die übrigen Befunde.
+  const broken = await buildAttention(attentionPool(), { domain: "example.test", rmmOrphanCounts: async () => { throw new Error("kaputt"); } });
+  assert.ok(broken.items.some((i) => i.id === "doku:alert:9"));
+});
+
 test("buildAttention: ablaufende Lizenz ist <= 7 Tagen kritisch, sonst Warnung", async () => {
   const in3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
   const in20 = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
