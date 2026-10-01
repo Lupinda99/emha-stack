@@ -87,6 +87,7 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   den Browser und nie im Protokoll (nur Host); Titel + höchstens 200 Zeichen Text, Geheimnis-Scrubber, entschärfte
   Massen-Erwähnungen. Neue Tabellen `chat_channels`, `notification_chat_defaults`; `seed-demo.js` legt einen
   abgeschalteten Demo-Kanal an. Handbuch „Einstellungen“ → „Chat-Kanäle“.
+
 ### Hinzugefügt (Ereignis-Rückgrat, Paket P2 events, 2026-10-01)
 - **Ein Katalog für alle Ereignisse** (`customers/client/stack-events.js`, 38 Typen mit Titel, Erzeuger, Schwere,
   Pflichtfeldern und Webhook-Recht). customers prüft beim Annehmen ablehnend: unbekannter oder fremder Typ, fehlende
@@ -107,6 +108,7 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Katalog. Behoben dabei: `doku.deadline_reminder` und `go.links_weekly` fehlten (settings antwortete 400).
 - pass bekommt ein eigenes Kundenstamm-Geheimnis `CUSTOMERS_SECRET_PASS` (nur für Ereignisse) —
   `scripts/secrets/add-customers-secrets.sh` einmal ausführen.
+
 ### Hinzugefügt (Objektreferenz und Chip „Verknüpft", Paket objektref, 2026-10-01)
 - **Eine Identität je Objekt**: Referenz `emha:<app>:<typ>:<id>` (`customers/client/object-ref.js`, byte-identische
   Kopien in doku, tickets, know, runbooks, share, status, emergency und als `shared/object-ref.js`): Typtabelle je App,
@@ -120,6 +122,7 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   nach App mit Deep-Links, Zustand als Zeichen + Wort. Eingehängt in doku (Kunden- und Geräteseite), tickets
   (Ticketakte: Kunde, Gerät), know (Eintrag, Kunde) und labels (Gerätewahl). Nicht in der Kundenakte, nicht im
   Portal. Handbuch „Anmelden und bedienen" → Navigation → Verknüpft.
+
 ### Hinzugefügt (Assistent: Aktionskatalog und Übergabe an andere Apps, 2026-10-01)
 - **Der Assistent kennt auch Aktionen anderer Apps**: „Lege zu T-1035 einen Wissenseintrag an“, „Etikett für dieses
   Gerät drucken“, „Runbook starten“, „Datei freigeben“. Der Assistent führt dabei nichts aus; er zeigt eine Karte
@@ -136,6 +139,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   App-Slug + DOMAIN; das Widget prüft sie im Browser noch einmal. Bibliothek `customers/client/assistant-handoff.js`
   (Kopien in doku/lib und tickets/lib, Wächter-Test). Die Mengengrenze der Interpret-Routen gilt auch für Fremd-Vorschläge.
 - **tickets**: für Übergaben stehen die 15 zuletzt gelösten Tickets im Prompt („Wissenseintrag aus der Lösung“).
+- **Katalog serverseitig** (Welle A): doku und tickets holen den Sammel-Katalog für den angemeldeten Nutzer selbst
+  beim Kundenstamm (`GET /api/internal/assistant-catalog`, Dienst-Token, Allowlist doku/tickets); das Widget schickt
+  keinen Katalog mehr mit, ein Feld `assistantCatalog` im Request wird ignoriert.
+- **Scan-Seite**: die Karte „Verknüpft“ zeigt jetzt den Chip „Verknüpft“ (vorher Platzhalter).
+
 ### Sicherheit (Dienst-zu-Dienst-Auth, Paket service-auth 2026-10-01)
 - **Signierte Kurzzeit-Tokens statt geteilter Geheimnisse**: jede App hat ein eigenes Ed25519-Paar
   (`SERVICE_KEY_<APP>`, öffentliche Schlüssel in `SERVICE_PUBKEYS`) und signiert je Aufruf ein Token
@@ -151,6 +159,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   von doku — von jedem anderen Dienst ignoriert und protokolliert.
 - **status ohne doku-App-Geheimnis**: status liest doku `/metrics` per Token (`iss status`); `DOKU_INTERNAL_SECRET`
   (öffnete mit gefälschten Authentik-Headern ganz doku) steht nicht mehr im status-Container.
+- **Welle A**: auch die neuen internen Routen (Ereignis-Outbox, Webhook-Ingest, „Verknüpft“, Aktionskatalog) und die
+  Portal-Routen von share und status prüfen Dienst-Token mit Absenderliste; Kundenschalter-Abfrage, Portal-Upload und
+  Ereignis-Zustellung senden über `serviceFetch`/`serviceHeaders`.
 
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
