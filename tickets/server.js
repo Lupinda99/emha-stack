@@ -782,6 +782,34 @@ function createApp(options = {}) {
     res.json({ ok: true, statusChanged: result.changed });
   });
 
+  // --- Ereignis-Rückgrat (2026-10-01) -----------------------------------------------------------
+  // Abonnent: customers liefert Ereignisse aller Apps (Katalog in lib/stack-events.js), tickets
+  // reicht sie an die externen Webhooks weiter, die den Typ abonniert haben (lib/webhooks.js).
+  // Dieselbe Prüfung wie die Console-Endpunkte (consoleAuthOk, immer 404), VOR der App-Sperre.
+  app.post("/api/internal/events/ingest", (req, res, next) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    next();
+  }, express.json({ limit: "512kb" }), async (req, res) => {
+    if (!app.webhooks) return res.status(503).json({ error: "Webhooks noch nicht bereit" });
+    try {
+      const r = await app.webhooks.ingestStackEvents(req.body && req.body.events);
+      res.status(r.status).json(r.body);
+    } catch (err) {
+      console.error("tickets: Ereignisse aus dem Rückgrat nicht verarbeitet:", err.message);
+      res.status(500).json({ error: "Verarbeitung fehlgeschlagen" });
+    }
+  });
+  // Zustand der eigenen Outbox und „Erneut zustellen" (Karte „Ereignisse" in settings über customers).
+  const outboxRoutes = stackEvents ? stackEvents.outboxHandlers({ app: "tickets", getEmitter: () => app.stackEvents }) : null;
+  app.get("/api/internal/events/outbox-status", (req, res) => {
+    if (!consoleAuthOk(req) || !outboxRoutes) return res.status(404).end();
+    outboxRoutes.status(req, res);
+  });
+  app.post("/api/internal/events/outbox-retry", (req, res) => {
+    if (!consoleAuthOk(req) || !outboxRoutes) return res.status(404).end();
+    outboxRoutes.retry(req, res);
+  });
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
@@ -951,6 +979,9 @@ function createApp(options = {}) {
     }
   }
   app.stackEvents = events;
+  // Zuweisungen und Kommentare aus den eigenen Tabellen als Ereignisse (lib/stack-relay.js); der
+  // Takt läuft in start() alle 15 s.
+  app.stackRelay = require("./lib/stack-relay").createStackRelay({ db, getEmitter: () => app.stackEvents, ticketUrl, ticketLabel });
 
   // Ein Ereignis zu einem Ticket. `data` trägt bewusst KEINE Beschreibung und keine Melderdaten:
   // nur Nummer, gekürzter Titel, Priorität, Status (Vertrag 2.3).
@@ -965,7 +996,7 @@ function createApp(options = {}) {
         ts: new Date(now).toISOString(),
         customer_id: customer.central_id || null,
         actor: { kind: actor ? "user" : "system", name: actor || "tickets" },
-        subject: { type: "ticket", id: String(ticket.id), label: ticketLabel(ticket.number), url: ticketUrl(ticket) },
+        subject: { type: "ticket", id: String(ticket.id), label: ticketLabel(ticket.number), url: ticketUrl(ticket), ref: `emha:tickets:ticket:${ticket.id}` },
         data: { number: ticket.number, title: String(ticket.title || "").slice(0, 120), priority: ticket.priority, status: ticket.status },
       });
     } catch (err) {
@@ -6519,6 +6550,8 @@ function start() {
   setInterval(() => {
     app.webhooks.tick().catch((err) => console.error("tickets: Webhook-Takt fehlgeschlagen:", err.message));
   }, 5000).unref();
+  // Ereignis-Relais: Zuweisungen und Kommentare → ticket.assigned/ticket.commented (lib/stack-relay.js).
+  setInterval(() => { app.stackRelay.tick(); }, 15000).unref();
   setInterval(() => {
     try { app.webhooks.prune(); app.publicApi.store.prune(); } catch (err) { console.error("tickets: Aufräumen API/Webhooks fehlgeschlagen:", err.message); }
   }, 3600000).unref();

@@ -1292,6 +1292,8 @@ const MIGRATIONS = [
   // Eintrag verweist per Text auf die Ticket-ID; die Routen lösen beim Lesen auf und lassen Gelöschtes, Papierkorb
   // und Unsichtbares weg.
   { version: 46, up: (db) => require("./user-nav").migrate46(db) },
+  // Ereignis-Rückgrat (P2 events, 2026-10-01): Webhook-Zustellungen aus dem Rückgrat + Relais-Stand.
+  { version: 47, up: (db) => require("./api-db").migrate47(db) },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
