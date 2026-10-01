@@ -8,6 +8,22 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Behoben (Live-Check Welle A, 2026-10-02)
+- **Assistent doku**: kennt das geöffnete Gerät (Schlüssel und Name aus der Geräteseite, serverseitig gegen
+  den Kunden geprüft) — „Lege ein Ticket zu diesem Gerät an“ klappt. Nennt das Modell einen Gerätenamen statt
+  des Schlüssels, wird er innerhalb des Kunden aufgelöst (eindeutig → Schlüssel, sonst Rückfrage „Welches Gerät
+  meinst du …“) statt die Übergabe abzulehnen (`assistant-handoff.js` `nameResolvers`).
+- **Assistent tickets**: Wissenseintrag aus gelösten/geschlossenen Tickets der letzten 90 Tage; „Zu welchem
+  Ticket?“ nur noch bei fehlender oder unbekannter Nummer.
+- **Assistent doku/tickets**: keine internen IDs („customer_id=33“) mehr im Kartentext (Prompt-Regel und
+  Nachfilter `scrubIds`); eine nicht verwertbare Modellantwort wird einmal mit „nur JSON“ nachgefragt, der
+  zweite Aufruf zählt im Mengenbegrenzer.
+- **settings**: Knopfleiste des Chat-Kanal-Formulars bricht auf dem Handy um (`.form-actions` jetzt zentral in
+  tokens.css); Protokoll › Ereignisse nennt bei „Zustellung an …“ den App-Namen statt des Slugs.
+- **know/shared**: Esc bei offenem „Verknüpft“-Popover schließt nur das Popover, nicht den Eintrag.
+- **customers**: der App-Filter der Kundenakte-Ereignisse kennt alle Apps des Kunden, nicht nur die der
+  zehn neuesten Einträge.
+
 ### Hinzugefügt (Gesundheitsscore je Gerät und Kunde, Paket D1, 2026-10-01)
 - **Gesundheitsscore 0–100 je Gerät** wie NinjaOne „Device Health“: Start 100, Abzüge mit Grund für
   Erreichbarkeit (offline > 24 h −30, Woche > 20 % offline −10), Windows-Updates (kritisch/wichtig > 30 Tage
