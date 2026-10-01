@@ -358,6 +358,61 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Ereignis-Rückgrat (P2 events, 2026-10-01). Rein additiv:
+  //   events.subject_ref   app-übergreifende Kennung emha:<app>:<typ>:<id> (P4)
+  //   event_rejects        abgewiesene Ereignisse mit Grund (Schema, Rate), 30 Tage
+  //   event_subscriptions  Abonnenten (im Code gesät, lib/console/dispatch.js), kein UI
+  //   event_deliveries     Zustellung je (Ereignis, Abonnent) mit Backoff, tot nach 8 Versuchen
+  //   event_producers      letzter gemeldeter Outbox-Zustand je Erzeuger + angeforderte Wiederholung
+  {
+    version: 15,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE events ADD COLUMN subject_ref TEXT;
+        CREATE TABLE IF NOT EXISTS event_rejects (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          app TEXT NOT NULL,
+          event_id TEXT,
+          type TEXT,
+          reason TEXT NOT NULL,
+          count INTEGER NOT NULL DEFAULT 1,
+          received_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_event_rejects_received ON event_rejects(received_at);
+        CREATE INDEX IF NOT EXISTS idx_event_rejects_app ON event_rejects(app, id DESC);
+        CREATE TABLE IF NOT EXISTS event_subscriptions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          consumer_app TEXT NOT NULL,
+          types_json TEXT NOT NULL DEFAULT '["*"]',
+          path TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          UNIQUE (consumer_app, path)
+        );
+        CREATE TABLE IF NOT EXISTS event_deliveries (
+          event_id TEXT NOT NULL,
+          subscription_id INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_at INTEGER NOT NULL,
+          delivered_at INTEGER,
+          dead_at INTEGER,
+          last_error TEXT,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (event_id, subscription_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_event_deliveries_due ON event_deliveries(subscription_id, delivered_at, dead_at, next_at);
+        CREATE TABLE IF NOT EXISTS event_producers (
+          app TEXT PRIMARY KEY,
+          pending INTEGER NOT NULL DEFAULT 0,
+          dead INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          last_dead_at INTEGER,
+          reported_at INTEGER NOT NULL,
+          retry_requested_at INTEGER,
+          dead_since INTEGER
+        );
+      `);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

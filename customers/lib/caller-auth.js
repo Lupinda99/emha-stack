@@ -24,7 +24,9 @@ const crypto = require("crypto");
 const SYNC = ["doku", "emergency", "runbooks", "speak", "status", "tickets"];
 const PULL = [...SYNC, "go", "know", "labels", "lookup", "share", "settings"];
 const BRANDING = ["doku", "emergency", "go", "know", "lookup", "runbooks", "status", "tickets", "settings"];
-const EVENTS = ["doku", "status", "tickets"];
+// Erzeuger des Ereigniskatalogs (client/stack-events.js PRODUCERS, ohne customers selbst und ohne
+// portal — das Portal hat seinen eigenen Pfad /api/internal/portal/events).
+const EVENTS = ["doku", "know", "pass", "runbooks", "settings", "share", "status", "tickets"];
 const SETTINGS_ONLY = ["settings"];
 
 // Reihenfolge zählt: die erste passende Regel gilt. Pfade relativ zu /api/internal.
@@ -43,6 +45,8 @@ const ROUTES = [
   { methods: ["GET", "PUT"], re: /^\/settings\/?$/, apps: SETTINGS_ONLY, name: "Kundenstamm-Einstellungen" },
   { methods: ["POST"], re: /^\/inbox\/?$/, apps: SETTINGS_ONLY, name: "Posteingang der Glocke" },
   { methods: ["POST"], re: /^\/events\/?$/, apps: EVENTS, name: "Ereignisse" },
+  { methods: ["GET"], re: /^\/events\/overview\/?$/, apps: SETTINGS_ONLY, name: "Ereignis-Übersicht (Karte Ereignisse)" },
+  { methods: ["POST"], re: /^\/events\/outbox-retry\/?$/, apps: SETTINGS_ONLY, name: "Ereignisse erneut zustellen" },
   { methods: ["POST"], re: /^\/sync-status\/?$/, apps: SYNC, name: "Sync-Status" },
   // Ansprechpartner einzeln lesen/anlegen/ändern/löschen: im Code ruft das derzeit KEIN Dienst auf.
   { methods: ["GET", "POST", "PUT", "DELETE"], re: /^\/(contacts\/[^/]+|customers\/[^/]+\/contacts)\/?$/, apps: [], name: "Ansprechpartner schreiben" },

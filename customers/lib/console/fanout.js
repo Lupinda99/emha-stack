@@ -264,6 +264,37 @@ async function callModule(slug, pathname, { secret, actor = "", groups = [], tim
   }
 }
 
+// Schreibender Aufruf an ein Modul (Ereignis-Rückgrat: Zustellung an Abonnenten, „Erneut
+// zustellen"). Dieselben Kopfzeilen wie callModule, aber ohne Nutzerkontext — hier spricht der
+// Kundenstamm selbst, kein Mensch. Wirft nie; Rückgabe wie callModule.
+async function postModule(slug, pathname, body, { secret, timeoutMs = TIMEOUT_MS, fetchImpl = fetch } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(internalUrl(slug, pathname), {
+      method: "POST",
+      headers: {
+        "X-Internal-Auth": secret || "",
+        "X-Origin-App": "customers",
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify(body || {}),
+      signal: controller.signal,
+    });
+    if (res.status === 404) return { ok: false, reason: "unavailable", status: 404 };
+    if (!res.ok) return { ok: false, reason: "error", status: res.status };
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    return { ok: true, data };
+  } catch (err) {
+    const aborted = controller.signal.aborted || (err && (err.name === "AbortError" || /abort/i.test(String(err.message || ""))));
+    return { ok: false, reason: aborted ? "timeout" : "error" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Fan-out an mehrere Module. `mods` sind bereits auf die Rechte des Nutzers gefiltert — was hier
 // ankommt, darf angefragt werden. Nicht berechtigte Module tauchen weder in `results` noch in
 // `degraded` auf (Sicherheitsbericht 3.8: „kein Zugriff" ist nicht „nicht erreichbar").
@@ -312,7 +343,7 @@ async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret,
 }
 
 module.exports = {
-  fanout, callModule, groupScope, bySeverityThenSince,
+  fanout, callModule, postModule, groupScope, bySeverityThenSince,
   sanitizeAttentionItems, sanitizeSearchResults, sanitizeSummaryItems, sanitizeActions,
   text, httpUrl, customerRef,
   TIMEOUT_MS, SEVERITIES, SEVERITY_ORDER, SUMMARY_KINDS, ATTENTION_KINDS, MAX_ITEMS, MAX_ATTENTION_ITEMS,

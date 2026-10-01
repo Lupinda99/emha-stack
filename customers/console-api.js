@@ -25,6 +25,7 @@ const { search } = require("./lib/console/search");
 const { readPrefs, mergePrefs, pushRecent } = require("./lib/console/prefs");
 const { timeline } = require("./lib/console/timeline");
 const { ingest } = require("./lib/console/events");
+const { overview, retry: retryOutbox } = require("./lib/console/event-overview");
 const { today } = require("./lib/console/today");
 const attentionState = require("./lib/console/attention-state");
 const inbox = require("./lib/console/inbox");
@@ -254,6 +255,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
       customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
       limit: req.query.limit,
       groups: c.groups,
+      app: typeof req.query.app === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(req.query.app) ? req.query.app : null,
     }));
   });
 
@@ -328,14 +330,39 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
 
 // Interne Endpunkte der Console-Grundlage. Sie hängen am Kundenstamm-Secret wie `summary` und
 // ignorieren jeden Identitätsheader — hier spricht eine App, kein Mensch.
-function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
+function createInternalConsoleRouter({ db, headerUtf8, log = console, secret = "", fetchImpl } = {}) {
   const router = express.Router();
 
   router.post("/events", (req, res) => {
-    const app = headerUtf8(req, "X-Origin-App");
-    const result = ingest(db, req.body, { app });
-    if (result.error) return res.status(400).json({ error: result.error });
+    // Bestätigter Dienstname (caller-auth) vor dem selbst erklärten Kopf.
+    const app = (req.stackCaller && req.stackCaller.verified && req.stackCaller.app) || headerUtf8(req, "X-Origin-App");
+    // Das Portal hat einen eigenen Weg (/api/internal/portal/events, eigenes Geheimnis).
+    if (app === "portal") return res.status(400).json({ error: "portal sendet über /api/internal/portal/events" });
+    const result = ingest(db, req.body, { app, log });
+    if (result.error) return res.status(result.status || 400).json({ error: result.error });
     res.json(result.value);
+  });
+
+  // Karte „Ereignisse" in settings (Allowlist: nur settings, lib/caller-auth.js).
+  router.get("/events/overview", async (req, res) => {
+    try {
+      res.json(await overview(db, { secret, fetchImpl }));
+    } catch (err) {
+      log.error("customers: Ereignis-Übersicht fehlgeschlagen:", err && err.message);
+      res.status(500).json({ error: "Übersicht nicht verfügbar" });
+    }
+  });
+
+  router.post("/events/outbox-retry", async (req, res) => {
+    const app = req.body && typeof req.body.app === "string" ? req.body.app.trim().slice(0, 32) : "";
+    if (!app) return res.status(400).json({ error: "Feld app erforderlich" });
+    try {
+      const r = await retryOutbox(db, app, { secret, fetchImpl });
+      res.status(r.status).json(r.body);
+    } catch (err) {
+      log.error("customers: Erneut zustellen fehlgeschlagen:", err && err.message);
+      res.status(500).json({ error: "Erneut zustellen fehlgeschlagen" });
+    }
   });
 
   // Posteingang der Glocke: NUR settings schreibt hierher (lib/console/inbox.js, Kopf). settings

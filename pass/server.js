@@ -10,6 +10,10 @@
 // link has a hard expiry, a read-count budget, and an optional passphrase with a rate-limited
 // attempt cap; and GET /s/:id never consumes a read (so a Teams/Outlook/Slack link-preview bot
 // can't silently burn a single-read link before the real recipient opens it).
+// Eigenes Kundenstamm-Geheimnis dieses Dienstes (Ereignis-Rückgrat 2026-10-01, Muster der
+// Härtung 2026-09-26): vor allen anderen Modulen, damit der Versand der Ereignisse an customers
+// umgestempelt wird (lib/customers-caller.js). Ohne CUSTOMERS_CALLER_SECRET ein No-op.
+require("./lib/customers-caller").install({ app: "pass" });
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
