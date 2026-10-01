@@ -98,6 +98,7 @@ const portalNotifyMail = require("./lib/portal-notify-mail");
 const VIEWS = require("./lib/saved-views");
 const USER_NAV = require("./lib/user-nav");
 const TXT = require("./lib/text-templates");
+const REPLY = require("./lib/reply-templates");
 const ALERTS = require("./lib/alerts");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
@@ -2127,10 +2128,49 @@ function createApp(options = {}) {
     autoPending.add(p);
   }
 
-  // Antwortvorlage einsetzen: dieselben Platzhalter wie im Browser; {ich} ist hier das Team.
+  // Antwortvorlage einsetzen (Automatik): dieselben Variablen wie in der Oberfläche (lib/reply-templates.js);
+  // der „Techniker“ ist hier das Team. Was sich nicht auflösen lässt, verschwindet — in einer Mail an den
+  // Kunden soll nie ein [?name] stehen, und vorher schaut kein Mensch drauf.
   function fillReplyTemplate(body, ticket) {
-    const values = { "{kunde}": customerName(ticket.customer_id) || "", "{ticket}": ticketLabel(ticket.number), "{melder}": ticket.reporter_name || "", "{ich}": "Ihr Support-Team" };
-    return String(body).replace(/\{(kunde|ticket|melder|ich)\}/g, (m) => values[m]);
+    const customer = q.customer.get(ticket.customer_id);
+    const ctx = REPLY.contextFrom({
+      ticket, customerName: customer ? customer.name : "", contactName: contactNameOf(ticket, customer), reporterName: ticket.reporter_name,
+      actorName: "Ihr Support-Team", brandName: BRAND_NAME,
+    });
+    ctx["techniker.vorname"] = ""; // das Team hat keinen Vornamen
+    return REPLY.resolve(body, ctx, { markMissing: false }).text;
+  }
+
+  // Name des Ansprechpartners (Kontakt des Kunden) eines Tickets; leer, wenn keiner gesetzt ist oder der
+  // Kundenstamm ihn nicht kennt. Der Melder des Tickets ist der Rückfall (contextFrom).
+  function contactNameOf(ticket, customer) {
+    if (!ticket || !ticket.contact_central_id || !customer || !customer.central_id) return "";
+    try {
+      const c = sync.listContacts(customer.central_id).find((x) => x && !x.deletedAt && String(x.id) === String(ticket.contact_central_id));
+      return c ? String(c.name || "") : "";
+    } catch {
+      return "";
+    }
+  }
+
+  // Werte für die Variablen eines Textbausteins (Vorschau): nur Tickets, die der Nutzer sehen darf.
+  async function replyTemplateContext(req, ticketId) {
+    const u = authUser(req);
+    let ticket = null;
+    let customer = null;
+    if (ticketId != null) {
+      ticket = q.ticket.get(ticketId);
+      if (!ticket || !VIS.isActiveCustomerId(db, ticket.customer_id) || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return { status: 404, error: "Ticket nicht gefunden" };
+      customer = q.customer.get(ticket.customer_id);
+    }
+    let companyName = "";
+    try { companyName = ((await stackMail.companyInfo()) || {}).name || ""; } catch { /* dann der Markenname */ }
+    return {
+      ctx: REPLY.contextFrom({
+        ticket, customerName: customer ? customer.name : "", contactName: contactNameOf(ticket, customer), reporterName: ticket ? ticket.reporter_name : "",
+        actorName: userDisplayNames().get(u.username) || u.name || u.username, companyName, brandName: BRAND_NAME,
+      }),
+    };
   }
 
   // Ein Schritt. Liefert { done, note }: done = das Ticket hat sich wirklich geändert (oder es ging
@@ -2210,7 +2250,7 @@ function createApp(options = {}) {
       case "reply": {
         const blocker = replyBlocker(ticket);
         if (blocker) return { done: false, note: `übersprungen: ${blocker}` };
-        const tpl = db.prepare("SELECT * FROM text_templates WHERE id = ? AND kind = 'reply'").get(step.templateId);
+        const tpl = db.prepare("SELECT * FROM text_templates WHERE id = ? AND kind = 'reply' AND scope = 'team'").get(step.templateId);
         if (!tpl) return { done: false, note: "Antwortvorlage nicht (mehr) vorhanden" };
         const body = fillReplyTemplate(tpl.body, ticket);
         const commentId = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 0, ?)").run(ticketId, "automatik", body, now).lastInsertRowid;
@@ -5361,7 +5401,7 @@ function createApp(options = {}) {
   VIEWS.registerSavedViewRoutes(app, { db, authUser });
   // --- Favoriten (Tickets mit Stern), „Zuletzt besucht“ und Einstellungen der Seitenleiste (je Benutzer) ---
   USER_NAV.register(app, { db, authUser, PERMISSIONS, VIS, ticketLabel });
-  TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames });
+  TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames, renderContext: (req, ticketId) => replyTemplateContext(req, ticketId) });
   // --- Materialien -----------------------------------------------------------------------------
   // Vorschläge vor den ":id"-Routen registriert: bei gleichem Verb entschiede sonst die
   // Reihenfolge, ob "suggest" als Kennung gelesen wird (heute gibt es kein GET /api/materials/:id).
@@ -5645,7 +5685,7 @@ function createApp(options = {}) {
     for (const s of flow.steps) {
       if ((s.type === "team" || s.type === "notify") && s.teamId && teamError(s.teamId)) return { status: 400, error: "Gruppe der Aktion nicht gefunden" };
       if (s.type === "tag" && !db.prepare("SELECT 1 FROM tags WHERE id = ?").get(s.tagId)) return { status: 400, error: "Tag der Aktion nicht gefunden" };
-      if (s.type === "reply" && !db.prepare("SELECT 1 FROM text_templates WHERE id = ? AND kind = 'reply'").get(s.templateId)) return { status: 400, error: "Antwortvorlage der Aktion nicht gefunden" };
+      if (s.type === "reply" && !db.prepare("SELECT 1 FROM text_templates WHERE id = ? AND kind = 'reply' AND scope = 'team'").get(s.templateId)) return { status: 400, error: "Antwortvorlage der Aktion nicht gefunden" };
     }
     return null;
   }
