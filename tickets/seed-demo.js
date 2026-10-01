@@ -28,8 +28,8 @@ const HELP = `Demo-Seed für tickets
 Legt drei fiktive Demo-Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanzlei Muster &
 Partner) mit je einem Wartungsvertrag, zwölf Tickets mit Kommentaren, Tätigkeiten (Zeitarten
 AZ0, AZN, MSP1/MSP2, AZG, AZOB, ANF mit „Betrifft" und Ort) und Verlauf sowie einem aktiven
-Meldeformular an. Dazu vier Tags an einigen Tickets, fünf Textvorlagen und eine Ticket-Vorlage
-mit Checkliste, zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
+Meldeformular an. Dazu vier Tags an einigen Tickets, acht Textbausteine (Team und persönlich, mit Kürzel und Variablen) und drei Ticket-Vorlagen
+mit Aufgaben (Neuer Mitarbeiter einrichten, Gerät austauschen, Störung Drucker), zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
 vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
 geplant, einer erledigt). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
 example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). Dazu drei Angebote der Musterbau GmbH (Entwurf, versendet, angenommen mit Auftrag). So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
@@ -70,24 +70,63 @@ const DEMO_TICKET_TAGS = {
   "beA-Anbindung: Signaturkarte wird nicht erkannt": ["Hardware", "Rückruf"],
 };
 
-const DEMO_TEMPLATE = {
-  name: "Neuer Mitarbeiter",
-  title: "Arbeitsplatz für neue Kollegin/neuen Kollegen einrichten",
-  description: "Bitte Name, Abteilung, Starttermin und benötigte Software ergänzen.",
-  priority: "normal",
-  category: "Änderung",
-  tags: ["Hardware"],
-  checklist: ["Benutzerkonto anlegen", "Postfach einrichten", "Notebook aufsetzen und übergeben", "Telefon/Durchwahl zuweisen", "Einweisung terminieren"],
-};
+// Ticket-Vorlagen mit Aufgaben (D3): beim Anlegen eines Tickets werden die Aufgaben mit angelegt; „Pflicht“ =
+// die Aufgaben müssen vor dem Schließen erledigt sein (Rückfrage). Die erste Vorlage hieß früher „Neuer
+// Mitarbeiter“ (5 Punkte): ein vorhandener Bestand wird umbenannt und erweitert, nicht doppelt angelegt.
+const DEMO_TEMPLATES = [
+  {
+    name: "Neuer Mitarbeiter einrichten",
+    legacyName: "Neuer Mitarbeiter",
+    title: "Arbeitsplatz für neue Kollegin/neuen Kollegen einrichten",
+    description: "Bitte Name, Abteilung, Starttermin und benötigte Software ergänzen.",
+    priority: "normal",
+    category: "Änderung",
+    tags: ["Hardware"],
+    requireChecklistBeforeClose: true,
+    checklist: [
+      "Benutzerkonto anlegen", "Postfach einrichten", "Notebook aufsetzen und übergeben", "Telefon/Durchwahl zuweisen",
+      "Zugang zu Fachanwendungen und Freigaben einrichten", "Einweisung terminieren", "Übergabeprotokoll unterschreiben lassen", "Gerät im Bestand erfassen",
+    ],
+  },
+  {
+    name: "Gerät austauschen",
+    title: "Gerät austauschen",
+    description: "Bitte Gerät, Standort, Ansprechpartner und gewünschten Termin ergänzen.",
+    priority: "normal",
+    category: "Änderung",
+    tags: ["Hardware", "Vor Ort"],
+    requireChecklistBeforeClose: true,
+    checklist: [
+      "Ersatzgerät vorbereiten und aktualisieren", "Daten und Einstellungen sichern", "Gerät tauschen und anschließen",
+      "Daten zurückspielen und Funktion prüfen", "Altgerät zurücknehmen und sicher löschen", "Gerätebestand und Dokumentation aktualisieren",
+    ],
+  },
+  {
+    name: "Störung Drucker",
+    title: "Drucker druckt nicht",
+    description: "Bitte Gerät, Standort und Fehlerbild (Meldung am Display, betroffene Arbeitsplätze) ergänzen.",
+    priority: "normal",
+    category: "Störung",
+    tags: ["Hardware"],
+    requireChecklistBeforeClose: false,
+    checklist: ["Druckerstatus und Netzwerkverbindung prüfen", "Treiber und Druckwarteschlange prüfen", "Testseite drucken", "Ergebnis mit dem Anwender bestätigen"],
+  },
+];
+const DEMO_TEMPLATE = DEMO_TEMPLATES[0];
 
-// Textvorlagen (Migration 12): Antworten an den Melder und Tätigkeitsbeschreibungen. Idempotent
-// über Art + Titel. Platzhalter ersetzt der Browser beim Einfügen.
+// Textbausteine (Migration 12, Bereiche seit 54): Antworten an den Melder und Tätigkeitsbeschreibungen. Idempotent
+// über Art + Titel (bei persönlichen zusätzlich der Besitzer). Variablen löst der Server beim Einfügen auf
+// (lib/reply-templates.js); Texte an Kunden stehen in Sie-Form. Bestehende Zeilen behalten ihren Text und
+// bekommen nur Kürzel und Kategorie, wenn dort noch nichts steht.
 const DEMO_TEXT_TEMPLATES = [
-  { kind: "reply", title: "Eingangsbestätigung", body: "Hallo {melder},\n\nvielen Dank für Ihre Meldung. Wir haben sie unter {ticket} aufgenommen und melden uns, sobald wir mehr wissen.\n\nViele Grüße\n{ich}" },
-  { kind: "reply", title: "Rückfrage: Erreichbarkeit", body: "Hallo {melder},\n\nwann sind Sie heute telefonisch erreichbar? Dann schauen wir uns das Problem gemeinsam per Fernwartung an.\n\nViele Grüße\n{ich}" },
-  { kind: "reply", title: "Erledigt — bitte bestätigen", body: "Hallo {melder},\n\nwir haben das Problem behoben. Bitte prüfen Sie kurz, ob alles wieder funktioniert. Wenn wir nichts von Ihnen hören, schließen wir {ticket} in drei Tagen.\n\nViele Grüße\n{ich}" },
-  { kind: "activity", title: "Windows-Updates", body: "Windows-Updates installiert, Neustart durchgeführt, Funktion geprüft." },
-  { kind: "activity", title: "Fernwartung Analyse", body: "Fernwartung: Fehlerbild mit dem Anwender nachgestellt, Ereignisprotokolle geprüft, Ursache eingegrenzt." },
+  { kind: "reply", scope: "team", title: "Eingangsbestätigung", shortcut: "eingang", category: "Eingang", body: "{{ansprechpartner.anrede}},\n\nvielen Dank für Ihre Meldung. Wir haben sie unter {{ticket.nummer}} ({{ticket.betreff}}) aufgenommen und melden uns, sobald wir mehr wissen.\n\nMit freundlichen Grüßen\n{{techniker.name}}\n{{firma}}" },
+  { kind: "reply", scope: "team", title: "Rückfrage: Erreichbarkeit", shortcut: "erreichbar", category: "Rückfrage", body: "{{ansprechpartner.anrede}},\n\nwann sind Sie heute telefonisch erreichbar? Dann schauen wir uns das Problem gemeinsam per Fernwartung an.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "team", title: "Erledigt — bitte bestätigen", shortcut: "erledigt", category: "Abschluss", body: "{{ansprechpartner.anrede}},\n\nwir haben das Problem behoben. Bitte prüfen Sie kurz, ob alles wieder funktioniert. Wenn wir nichts von Ihnen hören, schließen wir {{ticket.nummer}} in drei Tagen.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "team", title: "Fernwartung vorschlagen", shortcut: "fernwartung", category: "Termin", body: "{{ansprechpartner.anrede}},\n\nwir würden das Problem gern per Fernwartung lösen. Bitte halten Sie dafür Ihren Rechner bereit und melden Sie sich kurz bei uns, wenn es Ihnen passt.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "team", title: "Frist nennen", shortcut: "frist", category: "Information", body: "{{ansprechpartner.anrede}},\n\nwir kümmern uns um {{ticket.nummer}} und rechnen mit einer Lösung bis {{frist}}. Sollte sich daran etwas ändern, melden wir uns bei Ihnen.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "personal", owner: "a.schmidt", title: "Nicht erreicht", shortcut: "nichterreicht", category: "Rückruf", body: "{{ansprechpartner.anrede}},\n\nwir haben Sie telefonisch leider nicht erreicht. Wir versuchen es morgen erneut; Sie können uns auch gern zurückrufen.\n\nMit freundlichen Grüßen\n{{techniker.vorname}}" },
+  { kind: "activity", scope: "team", title: "Windows-Updates", shortcut: "updates", category: "Wartung", body: "Windows-Updates installiert, Neustart durchgeführt, Funktion geprüft." },
+  { kind: "activity", scope: "team", title: "Fernwartung Analyse", shortcut: "analyse", category: "Wartung", body: "Fernwartung: Fehlerbild mit dem Anwender nachgestellt, Ereignisprotokolle geprüft, Ursache eingegrenzt." },
 ];
 
 // Wartungspläne und Automatisierungsregeln, damit Board, Verwaltung und der Minutenjob in einer
@@ -376,21 +415,44 @@ function run({ dryRun = false, contacts = null } = {}) {
     if (!dryRun) tagIds.set(tag.name, db.prepare("INSERT INTO tags (name, color, created_at) VALUES (?, ?, ?)").run(tag.name, tag.color, now).lastInsertRowid);
   }
 
-  if (!db.prepare("SELECT id FROM ticket_templates WHERE name = ?").get(DEMO_TEMPLATE.name)) {
+  // Ticket-Vorlagen mit Aufgaben. Die erste hieß früher „Neuer Mitarbeiter“: ein vorhandener Bestand wird
+  // in derselben Zeile umbenannt und erweitert (Tickets daraus bleiben unberührt).
+  for (const tpl of DEMO_TEMPLATES) {
+    const ids = tpl.tags.map((n) => tagIds.get(n)).filter(Boolean);
+    const fields = [tpl.title, tpl.description, tpl.priority, tpl.category, JSON.stringify(ids), JSON.stringify(tpl.checklist), tpl.requireChecklistBeforeClose ? 1 : 0];
+    if (db.prepare("SELECT id FROM ticket_templates WHERE name = ?").get(tpl.name)) continue;
+    const legacy = tpl.legacyName ? db.prepare("SELECT id FROM ticket_templates WHERE name = ?").get(tpl.legacyName) : null;
+    if (legacy) {
+      if (!dryRun) {
+        db.prepare("UPDATE ticket_templates SET name = ?, title = ?, description = ?, priority = ?, category = ?, tags_json = ?, checklist_json = ?, require_checklist_before_close = ?, updated_at = ? WHERE id = ?")
+          .run(tpl.name, ...fields, now, legacy.id);
+      }
+      continue;
+    }
     summary.templatesCreated++;
     if (!dryRun) {
-      const ids = DEMO_TEMPLATE.tags.map((n) => tagIds.get(n)).filter(Boolean);
-      db.prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(DEMO_TEMPLATE.name, DEMO_TEMPLATE.title, DEMO_TEMPLATE.description, DEMO_TEMPLATE.priority, DEMO_TEMPLATE.category, JSON.stringify(ids), JSON.stringify(DEMO_TEMPLATE.checklist), now);
+      db.prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, require_checklist_before_close, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)")
+        .run(tpl.name, ...fields, now, now);
     }
   }
 
+  // Textbausteine. Gleiche Art + Titel (bei persönlichen auch der Besitzer) gilt als vorhanden: dann nur Kürzel und
+  // Kategorie nachtragen, wo noch nichts steht (und das Kürzel nicht schon vergeben ist) — der Text bleibt.
   for (const tt of DEMO_TEXT_TEMPLATES) {
-    if (db.prepare("SELECT id FROM text_templates WHERE kind = ? AND title = ?").get(tt.kind, tt.title)) continue;
+    const owner = tt.scope === "personal" ? tt.owner : null;
+    const existing = db.prepare("SELECT id, shortcut, category FROM text_templates WHERE kind = ? AND title = ? AND scope = ? AND owner IS ?").get(tt.kind, tt.title, tt.scope, owner);
+    if (existing) {
+      if (!dryRun && (!existing.shortcut || !existing.category)) {
+        const taken = !existing.shortcut && tt.shortcut && db.prepare("SELECT 1 FROM text_templates WHERE shortcut = ? AND scope = ? AND owner IS ?").get(tt.shortcut, tt.scope, owner);
+        db.prepare("UPDATE text_templates SET shortcut = ?, category = ? WHERE id = ?")
+          .run(existing.shortcut || (taken ? null : tt.shortcut || null), existing.category || tt.category || null, existing.id);
+      }
+      continue;
+    }
     summary.textTemplatesCreated++;
     if (!dryRun) {
-      db.prepare("INSERT INTO text_templates (kind, title, body, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(tt.kind, tt.title, tt.body, DEMO_USERS[0].username, now, now);
+      db.prepare("INSERT INTO text_templates (kind, scope, owner, title, body, category, shortcut, active, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)")
+        .run(tt.kind, tt.scope, owner, tt.title, tt.body, tt.category || null, tt.shortcut || null, owner || DEMO_USERS[0].username, now, now);
     }
   }
 
@@ -1040,7 +1102,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Kunden ${verb}: ${summary.customersCreated} (bereits vorhanden: ${summary.customersExisting})`);
   console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting}${summary.contractsUpdated ? `, auf Geschäftszeiten umgestellt: ${summary.contractsUpdated}` : ""})`);
   console.log(`  Tickets ${verb}: ${summary.ticketsCreated} (bereits vorhanden: ${summary.ticketsExisting})`);
-  console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated} · Textvorlagen ${verb}: ${summary.textTemplatesCreated}`);
+  console.log(`  Tags ${verb}: ${summary.tagsCreated} · Ticket-Vorlagen ${verb}: ${summary.templatesCreated} · Textbausteine ${verb}: ${summary.textTemplatesCreated}`);
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
@@ -1091,4 +1153,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, seedProjects, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+module.exports = { run, seedProjects, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_TEMPLATES, DEMO_TEXT_TEMPLATES, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };

@@ -36,6 +36,10 @@ test("--dry-run schreibt nichts", () => {
   assert.equal(summary.materialsCreated, 10, "Trockenlauf zählt Material der noch nicht vorhandenen Demo-Tickets");
   assert.equal(summary.appointmentsCreated, 11, "4 mit Tagesversatz + 7 Wochentermine der Disposition");
   assert.equal(counts(db).customers, BASE_CUSTOMERS);
+  assert.equal(summary.templatesCreated, 3, "drei Ticket-Vorlagen mit Aufgaben (D3)");
+  assert.equal(summary.textTemplatesCreated, 8, "Textbausteine: 6 Antworten (5 Team, 1 persönlich), 2 Tätigkeiten");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_templates").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 0);
 });
 
 test("Seed ist idempotent: zweiter Lauf legt nichts doppelt an", () => {
@@ -59,22 +63,85 @@ test("Seed ist idempotent: zweiter Lauf legt nichts doppelt an", () => {
   assert.deepEqual(counts(db), after1);
 });
 
-test("Seed legt Tags, Ticket-Tags und eine Vorlage an — beim zweiten Lauf nichts doppelt", () => {
+test("Seed legt Tags, Ticket-Tags und drei Vorlagen mit Aufgaben an — beim zweiten Lauf nichts doppelt", () => {
   const db = getDb();
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tags").get().n, 4);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_templates").get().n, 1);
-  const template = db.prepare("SELECT * FROM ticket_templates").get();
-  assert.equal(JSON.parse(template.checklist_json).length, 5);
-  assert.equal(JSON.parse(template.tags_json).length, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_templates").get().n, 3);
+  const byName = Object.fromEntries(db.prepare("SELECT * FROM ticket_templates").all().map((t) => [t.name, t]));
+  assert.deepEqual(Object.keys(byName).sort(), ["Gerät austauschen", "Neuer Mitarbeiter einrichten", "Störung Drucker"]);
+  assert.equal(JSON.parse(byName["Neuer Mitarbeiter einrichten"].checklist_json).length, 8);
+  assert.equal(JSON.parse(byName["Gerät austauschen"].checklist_json).length, 6);
+  assert.equal(JSON.parse(byName["Störung Drucker"].checklist_json).length, 4);
+  assert.equal(JSON.parse(byName["Neuer Mitarbeiter einrichten"].tags_json).length, 1);
+  // Beide Fälle zeigen: Pflicht vor dem Schließen an (Onboarding, Tausch), aus (Störung).
+  assert.deepEqual(Object.values(byName).map((t) => [t.name, t.require_checklist_before_close, t.active]).sort(), [["Gerät austauschen", 1, 1], ["Neuer Mitarbeiter einrichten", 1, 1], ["Störung Drucker", 0, 1]]);
+  assert.ok(Object.values(byName).every((t) => t.updated_at > 0));
   const tagged = db.prepare("SELECT COUNT(*) AS n FROM ticket_tags").get().n;
   assert.ok(tagged >= 5, "mehrere Tickets tragen Tags");
   const again = run();
   assert.equal(again.tagsCreated, 0);
   assert.equal(again.templatesCreated, 0);
   assert.equal(again.textTemplatesCreated, 0);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 5);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 8);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_templates").get().n, 3);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tags").get().n, 4);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_tags").get().n, tagged);
+});
+
+test("Demo-Textbausteine: Team und persönlich, Kürzel eindeutig, nur bekannte Variablen, Kundentexte in Sie-Form", () => {
+  const db = getDb();
+  const R = require("../lib/reply-templates");
+  const rows = db.prepare("SELECT * FROM text_templates").all();
+  assert.equal(rows.filter((t) => t.scope === "team").length, 7);
+  const personal = rows.filter((t) => t.scope === "personal");
+  assert.equal(personal.length, 1);
+  assert.equal(personal[0].owner, "a.schmidt");
+  assert.ok(rows.every((t) => t.active === 1 && t.usage_count === 0));
+  const shortcuts = rows.filter((t) => t.scope === "team" && t.shortcut).map((t) => t.shortcut);
+  assert.equal(new Set(shortcuts).size, shortcuts.length, "Team-Kürzel eindeutig");
+  assert.ok(shortcuts.includes("eingang") && shortcuts.includes("erledigt") && shortcuts.includes("frist"));
+  for (const t of rows) {
+    assert.deepEqual(R.resolve(t.body, {}).unknown, [], `${t.title}: nur Variablen aus dem Katalog`);
+    if (t.kind === "reply") {
+      assert.doesNotMatch(t.body, /\b(du|dir|dich|dein\w*|euch|eure?\w*)\b/i, `${t.title}: Kundentext in Sie-Form`);
+      assert.match(t.body, /\b(Sie|Ihr\w*|Ihnen)\b/, `${t.title}: spricht den Kunden mit Sie an`);
+    }
+  }
+  // Die Variablen lassen sich für ein Demo-Ticket auflösen.
+  const ticket = db.prepare("SELECT t.*, c.name AS customer_name FROM tickets t JOIN customers c ON c.id = t.customer_id ORDER BY t.number LIMIT 1").get();
+  const ctx = R.contextFrom({ ticket, customerName: ticket.customer_name, reporterName: ticket.reporter_name || "Petra Ostermann", actorName: "Anna Schmidt", brandName: "Beispiel IT" });
+  const eingang = rows.find((t) => t.shortcut === "eingang");
+  const out = R.resolve(eingang.body, ctx);
+  assert.deepEqual(out.unknown, []);
+  assert.match(out.text, /Anna Schmidt/);
+  assert.doesNotMatch(out.text, /\{\{/);
+});
+
+test("Seed zieht Bestand nach: alte Vorlage „Neuer Mitarbeiter“ wird umbenannt und erweitert, alte Textbausteine bekommen Kürzel — ohne Dubletten", () => {
+  const db = getDb();
+  db.prepare("DELETE FROM ticket_templates").run();
+  db.prepare("DELETE FROM text_templates").run();
+  const legacy = db.prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, created_at) VALUES ('Neuer Mitarbeiter', 'Arbeitsplatz einrichten', 'alt', 'normal', 'Änderung', '[]', ?, 1)")
+    .run(JSON.stringify(["Benutzerkonto anlegen", "Postfach einrichten"])).lastInsertRowid;
+  db.prepare("INSERT INTO text_templates (kind, title, body, created_by, created_at, updated_at) VALUES ('reply', 'Eingangsbestätigung', 'Hallo {melder}, Ihre Meldung {ticket}.', 'x', 1, 1)").run();
+  const sum = run();
+  assert.equal(sum.templatesCreated, 2, "nur Gerät und Drucker sind neu — die alte Vorlage wird umgebaut");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_templates").get().n, 3);
+  const upgraded = db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(legacy);
+  assert.equal(upgraded.name, "Neuer Mitarbeiter einrichten");
+  assert.equal(JSON.parse(upgraded.checklist_json).length, 8);
+  assert.equal(upgraded.require_checklist_before_close, 1);
+  const old = db.prepare("SELECT * FROM text_templates WHERE title = 'Eingangsbestätigung'").all();
+  assert.equal(old.length, 1, "keine Dublette");
+  assert.equal(old[0].shortcut, "eingang");
+  assert.equal(old[0].category, "Eingang");
+  assert.equal(old[0].body, "Hallo {melder}, Ihre Meldung {ticket}.", "Text bleibt, wie er ist");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 8);
+  // Ein selbst vergebenes Kürzel bleibt unangetastet.
+  db.prepare("UPDATE text_templates SET shortcut = 'mein-kuerzel' WHERE title = 'Eingangsbestätigung'").run();
+  run();
+  assert.equal(db.prepare("SELECT shortcut FROM text_templates WHERE title = 'Eingangsbestätigung'").get().shortcut, "mein-kuerzel");
+  assert.equal(run().templatesCreated + run().textTemplatesCreated, 0);
 });
 
 test("Seed enthält ein SLA-verletztes Ticket, alle drei Vertragsarten und ein aktives Formular", () => {
