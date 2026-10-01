@@ -1713,7 +1713,15 @@ function createApp(options = {}) {
     res.setHeader("Content-Length", String(fs.statSync(full).size));
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Disposition", `attachment; filename="${safeName.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
-    fs.createReadStream(full).pipe(res);
+    const stream = fs.createReadStream(full);
+    // Lesefehler mitten im Download: Verbindung abbrechen statt den Dienst mit einem unbehandelten
+    // 'error' zu beenden.
+    stream.on("error", (err) => {
+      console.error("customers: Export-Paket nicht lesbar:", err && err.message);
+      if (!res.headersSent) res.status(500).end();
+      else res.destroy();
+    });
+    stream.pipe(res);
   });
 
   // Anzeige "zuletzt angemeldet" + Liste für die Kundenakte.
