@@ -120,6 +120,26 @@ async function fetchDeviceTickets({ ticketsUrl, secret, centralId, deviceKey, ca
   }
 }
 
+// Muster wiederkehrender Störungen eines Geräts über tickets' `GET /api/internal/recurrences`
+// (Paket D2 wiederkehrend, 2026-10-01): „Alarm 4× in 30 Tagen – Problem-Ticket T-…“. Nur Anzeige;
+// dieselbe Rückwärtsregel wie fetchDeviceTickets — nie eine Ausnahme, die die Akte sprengt.
+async function fetchDeviceRecurrences({ ticketsUrl, secret, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  if (!secret || !centralId || !deviceKey) return { available: false, items: [] };
+  try {
+    const res = await timeoutFetch(
+      `${ticketsUrl}/api/internal/recurrences?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
+      { aud: "tickets", legacySecret: secret, headers: { ...callerHeaders(caller), accept: "application/json" } },
+      timeoutMs,
+      fetchImpl
+    );
+    if (!res.ok) return { available: false, items: [] };
+    const data = await res.json().catch(() => null);
+    return { available: true, items: Array.isArray(data && data.items) ? data.items : [] };
+  } catch {
+    return { available: false, items: [] };
+  }
+}
+
 // Monitore zu bis zu `maxTargets` Zielen über status' `GET /api/internal/monitors/by-target`
 // (Paket T). Vorgabe 10 (ein einzelnes Gerät: IP, ein bis zwei Hostnamen) — die Geräteliste
 // (Paket T2) ruft mit `maxTargets: LIST_TARGET_LIMIT` (200, status' eigener Deckel dort) alle
@@ -655,22 +675,18 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     );
   });
 
+  // Seit Paket D2 (wiederkehrend) mit den Mustern wiederkehrender Störungen des Geräts
+  // (`recurrences`), parallel abgefragt — die Karte zeigt sie als Hinweis über der Ticketliste.
   app.get("/api/customers/:id/device-file/:key/tickets", async (req, res) => {
     const centralId = await centralIdFor(pool, req.params.id);
     const keys = await keysWithAliases(req.params.id, req.params.key);
-    const results = await Promise.all(
-      keys.map((deviceKey) =>
-        fetchDeviceTickets({
-          ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000",
-          secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
-          centralId,
-          deviceKey,
-          caller: callerOf(req),
-          fetchImpl,
-        })
-      )
-    );
-    res.json(combineFanout(results, ["open", "closed"]));
+    const base = { ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000", secret: process.env.CUSTOMERS_INTERNAL_SECRET || "", centralId, caller: callerOf(req), fetchImpl };
+    const [results, patterns] = await Promise.all([
+      Promise.all(keys.map((deviceKey) => fetchDeviceTickets({ ...base, deviceKey }))),
+      Promise.all(keys.map((deviceKey) => fetchDeviceRecurrences({ ...base, deviceKey }))),
+    ]);
+    const out = combineFanout(results, ["open", "closed"]);
+    res.json({ ...out, recurrences: combineFanout(patterns, ["items"]).items || [] });
   });
 
   // Karte "Runbooks" der Akte (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2).
@@ -819,6 +835,7 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
 module.exports = {
   register,
   fetchDeviceTickets,
+  fetchDeviceRecurrences,
   fetchDeviceRuns,
   fetchEmergencySystem,
   fetchMonitorsByTarget,

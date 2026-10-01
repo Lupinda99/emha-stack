@@ -14,13 +14,31 @@
     return `<li>${link} ${esc(t.title)} <span class="muted">— ${esc(t.statusWord || t.status || "")}</span></li>`;
   }
 
-  // data: { available, open: [], closed: [] } wie /api/customers/:id/device-file/:key/tickets.
+  // Paket D2 (wiederkehrend): „Alarm 4× in 30 Tagen – Problem-Ticket T-… (offen)“ je Muster, mit
+  // Zeichen und Wort (nie nur Farbe). Links kommen fertig von tickets; nur http(s).
+  function recurrenceHintHtml(data) {
+    if (!data || data.available === false) return "";
+    const list = Array.isArray(data.recurrences) ? data.recurrences : [];
+    return list.map((r) => {
+      const what = r.kind === "alarm" ? "Alarm" : "Anfrage";
+      const p = r.problem;
+      const pHref = p ? okUrl(p.url) : "";
+      const problem = p
+        ? `Problem-Ticket ${pHref ? `<a href="${esc(pHref)}">${esc(p.label)}</a>` : esc(p.label)} (${esc(p.word || p.statusWord || "")})`
+        : "noch kein Problem-Ticket";
+      const href = okUrl(r.url);
+      return `<p class="callout callout-warn m-0 text-sm">! ${what} ${esc(r.countText || "")} – ${problem}${r.title ? ` · „${esc(r.title)}“` : ""}${href ? ` · <a href="${esc(href)}">Muster ansehen</a>` : ""}</p>`;
+    }).join("");
+  }
+
+  // data: { available, open: [], closed: [], recurrences: [] } wie /api/customers/:id/device-file/:key/tickets.
   function ticketsHtml(data) {
     if (!data || data.available === false) return `<p class="m-0 text-sm muted">Nicht verfügbar.</p>`;
     const open = data.open || [];
     const closed = data.closed || [];
-    if (!open.length && !closed.length) return `<p class="m-0 text-sm muted">Keine Tickets zu diesem Gerät.</p>`;
-    return `
+    const hint = recurrenceHintHtml(data);
+    if (!open.length && !closed.length) return `${hint}<p class="m-0 text-sm muted">Keine Tickets zu diesem Gerät.</p>`;
+    return `${hint}
     ${open.length ? `<p><strong>Offen</strong></p><ul class="plain-list">${open.map(rowHtml).join("")}</ul>` : `<p class="muted">Keine offenen Tickets.</p>`}
     ${closed.length ? `<p><strong>Zuletzt erledigt</strong></p><ul class="plain-list">${closed.slice(0, 5).map(rowHtml).join("")}</ul>` : ""}
   `;
@@ -40,7 +58,7 @@
     return `<button type="button" class="${c}" disabled title="${esc(why)}" aria-label="Ticket anlegen (nicht möglich: ${esc(why)})">Ticket anlegen</button>`;
   }
 
-  const api = { ticketsHtml, rowHtml, newTicketHtml };
+  const api = { ticketsHtml, rowHtml, newTicketHtml, recurrenceHintHtml };
   root.deviceTickets = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
