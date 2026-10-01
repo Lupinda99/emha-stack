@@ -226,7 +226,9 @@ zurück.
 
 In den meisten Apps sitzt unten rechts ein **Assistent** (Blitz-Symbol). Du schreibst, was du
 willst („Ticket für Musterbau: Drucker druckt nicht“), er schlägt die Aktion vor, und erst wenn du
-bestätigst, wird sie ausgeführt. Er tut nie etwas ohne deine Bestätigung.
+bestätigst, wird sie ausgeführt. Er tut nie etwas ohne deine Bestätigung. Gehört die Aktion in eine
+andere App, öffnet er diese mit vorbefüllten Feldern, siehe
+[Der Assistent und die Übergabe](kapitel:assistent).
 
 In der Wissensdatenbank gibt es stattdessen einen eigenen Assistenten (Sprechblase). Er beantwortet
 Fragen ausschließlich aus unseren gespeicherten Einträgen.

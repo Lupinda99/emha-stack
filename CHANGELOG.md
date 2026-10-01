@@ -8,6 +8,23 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Assistent: Aktionskatalog und Übergabe an andere Apps, 2026-10-01)
+- **Der Assistent kennt auch Aktionen anderer Apps**: „Lege zu T-1035 einen Wissenseintrag an“, „Etikett für dieses
+  Gerät drucken“, „Runbook starten“, „Datei freigeben“. Der Assistent führt dabei nichts aus; er zeigt eine Karte
+  „Öffnet Wissen“ mit dem Knopf „Weiter in Wissen“. Ein Klick öffnet die Ziel-App im selben Tab mit vorbefüllten
+  Feldern und der Zeile „Vorbefüllt aus …“; gespeichert wird erst dort, mit der eigenen Sitzung und den eigenen
+  Rechten. Ziel-Apps: know (Neuer Eintrag), tickets (Neues Ticket), labels (Etikett), runbooks (Durchlauf anlegen),
+  share (Neue Freigabe). Handbuch: neues Kapitel „Der Assistent und die Übergabe“.
+- **Katalog je App** (`lib/assistant-catalog.js` in doku, tickets, know, labels, runbooks, share, status, pass,
+  customers, Route `GET /api/internal/assistant-catalog`) und **Sammel-Katalog** `GET /api/console/assistant-catalog`
+  in customers (Fan-out, 5 Minuten Cache, nach Gruppen und Rechten des Nutzers gefiltert; nicht erlaubte Aktionen
+  werden nicht geliefert). pass hat Datei und Route, hängt aber nicht am Fan-out (kennt das Geheimnis nicht).
+- **Sicherheit**: Das Modell liefert nur einen Namen und Parameter, nie eine URL. Der Server prüft den Namen gegen den
+  Katalog, die Parameter gegen das Schema (bekannte Felder, Längen, einzeilig, nie gekürzt) und baut die URL aus
+  App-Slug + DOMAIN; das Widget prüft sie im Browser noch einmal. Bibliothek `customers/client/assistant-handoff.js`
+  (Kopien in doku/lib und tickets/lib, Wächter-Test). Die Mengengrenze der Interpret-Routen gilt auch für Fremd-Vorschläge.
+- **tickets**: für Übergaben stehen die 15 zuletzt gelösten Tickets im Prompt („Wissenseintrag aus der Lösung“).
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals
