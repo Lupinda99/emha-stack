@@ -381,6 +381,18 @@ an jede Kundenwebsite mit. **Invariante: der aktive Kunde ist niemals eine Autor
 Jede Prüfung leitet den Kunden aus dem eigenen Pfad- oder Query-Parameter ab; dafür gibt es einen
 Regressionstest.
 
+### Sammel-Katalog des Assistenten (Paket P5, 2026-10-01)
+
+`GET /api/console/assistant-catalog` liefert die Übergabe-Ziele aller Apps, die der Nutzer sehen und benutzen darf:
+`{ catalog: [{ app, label, host, actions[] }], degraded }`. Quelle je App ist `GET /api/internal/assistant-catalog`
+(`lib/assistant-catalog.js` der App; Fähigkeit `assistant` in `lib/console/modules.js`, derselbe Fan-out wie `/attention`,
+5 Minuten Cache, Mengenbremse 30/min je Nutzer). Der Kundenstamm führt seine eigenen Aktionen lokal. Antworten der Apps
+werden misstrauisch gelesen (`client/assistant-handoff.js`: bekannte App, bekannte Felder, wohlgeformtes Ziel; der Host
+entsteht nur aus Slug + `DOMAIN`). Rechtefilter serverseitig: Authentik-Gruppe für den Zugang, `stack-perms` für die
+Aktion (Admins immer); nicht erlaubte Aktionen werden nicht geliefert, ohne Rechteauskunft fallen Aktionen mit Recht weg.
+Eine Aktion ist ein Übergabe-Ziel (Deep-Link mit vorbefüllten Feldern), nie eine Ausführung. pass hat Datei und Route,
+hängt aber nicht am Fan-out (kein Fan-out-Geheimnis).
+
 ## Abgleich
 
 Reiter **Abgleich** (`#/abgleich`) zeigt, wo Kundenzuordnungen auseinanderlaufen. Befunde stehen in
