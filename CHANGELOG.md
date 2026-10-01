@@ -8,6 +8,22 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
+- **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
+  schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten
+  RMM-Status, Verknüpft (Zugangsdaten nur als Zahl, offene Tickets, Platzhalter für den Chip „Verknüpft“) und
+  Letzte Aktivitäten, Knöpfe Ticket anlegen (Kunde und Gerät vorbelegt), Fernzugriff (nur mit Recht, online und
+  freier Richtlinie) und Zur Geräteakte. Unbekannt, im Papierkorb oder ohne Recht: „Nicht gefunden“.
+  `GET /api/scan/:token` liefert RMM-Angaben nur mit `rmm.view`, nie Zugangsdaten-Inhalte.
+- **Kurzadresse über go**: `GET /d/<token>` leitet auf die Scan-Seite (reine Weiterleitung, Muster
+  `^[A-Za-z0-9_-]{22}$`, ohne Datenbank, ohne Treffer, Besucher oder Kampagne). Öffentlich wie die Kurzcodes,
+  keine Caddy-Änderung. labels druckt im QR-Code nur noch diese Adresse (Asset-, S/N- und Link-Etiketten aus
+  „Aus doku übernehmen“); Etiketten mit der langen Adresse bleiben gültig.
+- **doku Migration 062**: `general_devices.scan_token` und `devices.scan_token` (16 Byte base64url, eindeutig,
+  per CHECK im Muster) als Spaltenvorgabe der Datenbank, vorhandene Geräte werden beim Anlegen der Spalte
+  befüllt; `device_scan_aliases` leitet das Etikett eines zusammengeführten Geräts auf den Behalter. Demo-Geräte
+  tragen feste, abgeleitete Tokens (`seed-demo.js`).
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals

@@ -216,6 +216,13 @@ Agent-Version. Rechts oben stehen **Ticket anlegen** (das Gerät ist schon gewä
   Details › Benutzer und Anmeldungen › Neustart anfragen. Was nicht geht, steht ausgegraut mit dem
   Grund daneben. Was Vorfall, Wartungsmodus und Notaus bedeuten, steht unter
   [Überwachen und alarmieren](kapitel:ueberwachen-und-alarmieren#checks-auf-geraeten-mit-agent).
+- **Der QR-Code vom Etikett** (Aktionen › Etikett drucken) führt auf die **Scan-Seite** des Geräts, gebaut
+  fürs Handy: oben Gerätename, Kunde, Standort und der Zustand mit Zeichen und Wort (✓ Online, ○ Offline),
+  darunter RMM-Status, Verknüpftes (Zugangsdaten nur als Zahl, offene Tickets) und die letzten fünf
+  Aktivitäten. **Ticket anlegen** öffnet ein Ticket mit Kunde und Gerät; **Fernzugriff** erscheint nur mit
+  Recht und wenn das Gerät online ist und öffnet die Fernsteuerung, ohne etwas zu starten. Die Anmeldung
+  bleibt Pflicht. Zu einem unbekannten oder gelöschten Etikett heißt es „Nicht gefunden“; das Etikett eines
+  zusammengeführten Geräts führt zum behaltenen Gerät.
 - **Das Fenster der Fernsteuerung** verbindet sich nach dem Öffnen von selbst mit Bildschirm,
   Konsole oder Dateien, je nachdem, was du gewählt hast. Der Bildschirm läuft immer in höchster
   Qualität, voller Größe und mit der schnellsten Bildrate. Unter **Einstellungen** kannst du das für
