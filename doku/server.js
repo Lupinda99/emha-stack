@@ -28,6 +28,9 @@ const commandBus = require("./lib/command-bus");
 const commandGuard = require("./lib/command-guard");
 const rmmHold = require("./lib/rmm-hold");
 const overviewText = require("./lib/rmm-overview-text");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
+const assistantForeign = require("./lib/assistant-foreign");
 const commandQueue = require("./command-queue");
 const enrollGuard = require("./lib/enroll-guard");
 const policyStore = require("./policy-store");
@@ -216,6 +219,12 @@ app.use(
   "/api/internal/related",
   require("./lib/related").relatedRouter({ getPool: () => pool, secret: CUSTOMERS_INTERNAL_SECRET, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
 );
+// Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleiches Geheimnis und
+// gleiche Stelle wie die Fan-out-Endpunkte darüber (vor der App-Sperre), sonst 404.
+app.get("/api/internal/assistant-catalog", (req, res) => {
+  if (!centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
+});
 
 // Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
 // auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der
@@ -6678,6 +6687,7 @@ app.get("/api/assistant/profile", (req, res) => {
       "Welche Dokumentation von <Kunde> ist veraltet?",
       "Bereite einen Neustart von <Gerät> vor (nur Vorschlag)",
       "Welche Systeme hängen an <Switch>?",
+      "Öffne die Etikettenerstellung für <Gerät>",
     ],
     capabilities,
   });
@@ -7018,6 +7028,9 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
     // at, if any — only a bare integer id is trusted from it, and buildAssistantContext filters via
     // a parameterized WHERE, so a garbage/forged value just falls back to "no scope" (= customer
     // names only, no topology) rather than being usable to probe anything.
+    // Sammel-Katalog aus dem Widget (Paket P5), hier vollständig geprüft — der Host entsteht später
+    // aus Slug + DOMAIN, nie aus dem Request.
+    const assistantEntries = ASSISTANT_HANDOFF.sanitizeCatalog(req.body.assistantCatalog);
     const pageContext = req.body.pageContext || {};
     const rawCustomerId = pageContext.customerId;
     let scopeCustomerId = Number.isInteger(rawCustomerId) ? rawCustomerId : parseInt(rawCustomerId, 10);
@@ -7062,6 +7075,8 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         "- prepare_reboot: agent_id (Pflicht, Zahl), type (Pflicht, REBOOT oder RESTART_SERVICE), " +
         "service (Pflicht NUR bei RESTART_SERVICE, string) — bereitet den Befehl VOR; ausgeführt " +
         "wird er erst nach ausdrücklicher Bestätigung durch den Menschen\n\n" +
+        // Aktionen anderer Apps (Paket P5): nur, wenn das Widget den Sammel-Katalog mitgeschickt hat.
+        assistantForeign.promptSection(assistantEntries) +
         "Aktuelle Daten (Kunden/Schränke/Geräte/Ports mit ihren echten IDs, sowie bestehende Verbindungen):\n" +
         context +
         "\nRegeln:\n" +
@@ -7089,6 +7104,19 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         message: "Die Antwort des Assistenten war nicht verwertbar. Bitte die Anfrage anders formulieren oder erneut versuchen.",
       });
     }
+
+    // Aktion einer ANDEREN App („know.create_entry“): Übergabe statt API-Aufruf. Name und Parameter
+    // gegen den Katalog geprüft, URL aus Slug + DOMAIN gebaut — nie aus dem Modelltext (Paket P5).
+    const handoffBody = await assistantForeign.handoffResponse({
+      parsed, entries: assistantEntries, domain: DOMAIN,
+      // Dieselbe Menge wie die Kundenliste im Prompt (buildAssistantContext: deleted_at IS NULL) — nie
+      // eine Kennung, die das Modell nicht gesehen haben kann.
+      centralIdOf: async (localId) => {
+        const { rows } = await pool.query(`SELECT central_id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [localId]);
+        return rows[0] && rows[0].central_id ? String(rows[0].central_id) : null;
+      },
+    });
+    if (handoffBody) return res.json(handoffBody);
 
     if (parsed.understood && typeof parsed.action === "string" && Object.prototype.hasOwnProperty.call(ASSISTANT_ACTIONS, parsed.action)) {
       const endpoint = ASSISTANT_ACTIONS[parsed.action];

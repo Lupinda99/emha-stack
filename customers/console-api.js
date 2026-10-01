@@ -34,6 +34,8 @@ const { recordSyncStatus } = require("./lib/reconcile");
 const { callModule } = require("./lib/console/fanout");
 const { related } = require("./lib/console/related");
 const { parseRelatedQuery } = require("./client/object-ref");
+const { assistantCatalog } = require("./lib/console/assistant-catalog");
+const STACK_PERMS = require("./lib/stack-perms");
 
 const QUICK_TTL_MS = 15000;
 // Startseite „Meine Tickets": zwei Zahlen je Nutzer, das Dashboard fragt sie einmal je Minute ab.
@@ -120,7 +122,7 @@ function liveCustomer(db, id) {
   return row;
 }
 
-function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, env = process.env, cache = createCache(), authUser } = {}) {
+function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, env = process.env, cache = createCache(), authUser, permissionsFor = STACK_PERMS.permissionsFor } = {}) {
   const router = express.Router();
 
   // Fail-closed: ohne konfiguriertes Console-Geheimnis antwortet die Console gar nicht. Das ist
@@ -135,6 +137,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
   const searchLimiter = createRateLimiter({ limit: SEARCH_LIMIT_PER_MIN });
   const attentionLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
   const myTicketsLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
+  const assistantLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
   // Ohne Benutzernamen (theoretisch: Caddy hat ihn nicht gesetzt) zählt die Anfrage auf einen
   // gemeinsamen Topf — nie gar nicht.
   const limitBy = (limiter) => (req, res, next) => {
@@ -211,6 +214,15 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     const v = parseRelatedQuery(req.query);
     if (!v.ok) return res.status(400).json({ error: v.error });
     res.json(await related(db, { ...fanoutOpts(c), query: v, isLiveCustomer: (id) => !!liveCustomer(db, id) }));
+  }));
+
+  // Sammel-Katalog des Assistenten (Paket P5): die Übergabe-Ziele aller Apps, die dieser Nutzer
+  // sehen und benutzen darf (Gruppen für den Zugang, Rechte aus den Rollen für die Aktion). Der
+  // Browser (shared/assistant-widget.js) holt ihn einmal je Sitzung und reicht ihn an
+  // /api/assistant/interpret der App weiter; ausgeführt wird dadurch nichts — es sind nur Ziele.
+  router.get("/assistant-catalog", limitBy(assistantLimiter), safe(async (req, res) => {
+    const c = ctx(req);
+    res.json(await assistantCatalog({ ...fanoutOpts(c), permissionsFor }));
   }));
 
   router.get("/search", limitBy(searchLimiter), safe(async (req, res) => {

@@ -75,6 +75,8 @@ const monthlyReportPdf = require("./lib/monthly-report-pdf");
 const { buildZip } = require("./lib/simple-zip");
 const stackMail = require("./lib/stack-mail");
 const assistant = require("./lib/assistant");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
 const anthropicGuard = require("./lib/anthropic-guard");
 const AI = require("./lib/ai-triage");
 const VIS = require("./lib/visibility");
@@ -277,6 +279,13 @@ function createApp(options = {}) {
     let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames() });
     if (visible) items = items.filter((it) => { const m = /:ticket:(\d+)$/.exec(String(it.id || "")); return !m || visible(m[1]); });
     res.json({ items });
+  });
+
+  // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleicher Schutz wie
+  // attention/search (CUSTOMERS_INTERNAL_SECRET, sonst 404); customers sammelt die Kataloge ein.
+  app.get("/api/internal/assistant-catalog", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
   });
 
   // Startseite „Meine Tickets": zwei Zahlen für den Aufrufer (X-Console-Actor). Ohne Aufrufer gibt
@@ -6332,6 +6341,9 @@ function createApp(options = {}) {
       callModel: callAssistantModel,
       runSearch: assistantSearch,
       read: assistantRead,
+      // Sammel-Katalog aus dem Widget (Paket P5): wird hier vollständig geprüft; der Host entsteht
+      // aus Slug + DOMAIN, nie aus dem Request.
+      handoff: { entries: ASSISTANT_HANDOFF.sanitizeCatalog(body.assistantCatalog), domain: DOMAIN },
     });
     res.status(result.status).json(result.body);
   });

@@ -197,6 +197,27 @@ window.addEventListener("beforeunload", (ev) => {
 // übernommen (siehe structureBtn-Handler), weil Sichtbarkeit/Kunde erst dort im Formular existieren.
 let pendingComposerDeepLink = null;
 function applyComposerDeepLink() {
+  // Übergabe aus dem Assistenten einer anderen App (Paket P5, shared/handoff.js): Editor offen, Rohtext
+  // und Kunde vorbefüllt, Hinweis „Vorbefüllt aus …“. Gestrukturiert und gespeichert wird erst nach
+  // den Klicks des Menschen. Nur mit gültigem `from` — die Deep-Links unten bleiben, wie sie sind.
+  const handoff = window.stackHandoff && window.stackHandoffPrefill
+    ? window.stackHandoffPrefill.fromHandoff(window.stackHandoff.read())
+    : null;
+  if (handoff) {
+    pendingComposerDeepLink = { title: handoff.title, fromTicket: handoff.fromTicket, customer: handoff.customer };
+    openComposer({ focus: false });
+    if (!rawInput.value.trim() && handoff.rawText) {
+      rawInput.value = handoff.rawText;
+      updateCharCount();
+      try {
+        sessionStorage.setItem(COMPOSER_DRAFT_KEY, rawInput.value);
+      } catch {}
+    }
+    window.stackHandoff.showNotice(handoff.from, rawInput);
+    window.stackHandoff.consume();
+    rawInput.focus();
+    return;
+  }
   const params = new URLSearchParams(location.search);
   const title = params.get("title");
   const fromTicket = params.get("fromTicket");
@@ -225,13 +246,20 @@ function restoreComposerState() {
     draft = sessionStorage.getItem(COMPOSER_DRAFT_KEY) || "";
     wasOpen = sessionStorage.getItem(COMPOSER_STATE_KEY) === "1";
   } catch {}
+  // Übergabe aus dem Assistenten (Paket P5): ein früher geöffneter Editor darf sie nicht still verschlucken.
+  // Ein ungesendeter Entwurf bleibt dagegen unangetastet — mit Hinweis, dass die Übergabe nicht eingefügt wurde.
+  const hasHandoff = !!(window.stackHandoff && window.stackHandoff.read().from);
   if (draft) {
     rawInput.value = draft;
     updateCharCount();
     openComposer({ focus: false });
+    if (hasHandoff) {
+      window.stackHandoff.consume();
+      window.stackDialog.notice("Die Übergabe wurde nicht eingefügt, weil im Editor noch ein ungespeicherter Entwurf steht. Speichere oder verwirf ihn und starte die Übergabe dann noch einmal.");
+    }
     return;
   }
-  if (wasOpen) {
+  if (wasOpen && !hasHandoff) {
     openComposer({ focus: false });
     return;
   }

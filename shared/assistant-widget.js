@@ -17,6 +17,17 @@
 // to the description, and this script checks the call against its own allowlist before it offers a
 // confirm button at all — see the block around DEFAULT_ALLOWED_ACTIONS below.
 //
+// Übergabe an andere Apps (Paket P5): schlägt der Assistent eine Aktion einer ANDEREN App vor
+// („Wissenseintrag anlegen", „Etikett drucken"), kommt statt eines API-Aufrufs eine Übergabe
+// `{ understood, kind: "handoff", app, title, description, params, url }` zurück. Die Karte sagt in
+// Worten, welche App sich öffnet; „Weiter in …“ öffnet die Ziel-App im SELBEN Tab (der Kundenkontext
+// der Shell bleibt), dort bestätigt der Mensch mit seiner eigenen Sitzung — hier wird nichts
+// ausgeführt und gespeichert. Die URL baut der Server aus einem Katalog (nie aus Modelltext) und
+// wird hier trotzdem noch einmal geprüft (isSafeHandoffUrl: https, eine Stack-App derselben
+// Basisdomain, keine Anmeldedaten/Ports). Den Katalog aller Apps holt das Widget einmal je
+// Sitzung bei /api/console/assistant-catalog (nach Rechten des Nutzers gefiltert) und reicht ihn
+// mit jeder Anfrage als `assistantCatalog` weiter.
+//
 // Deliberately not added to know.emha.app — it already has its own distinct KI-Assistent FAB
 // (💬, bottom-right) for KB question-answering; a second competing floating button in the same
 // corner would clash. Add this script to every OTHER new app from the start.
@@ -100,6 +111,7 @@
       margin: 0.4rem 0 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border);
       border-radius: var(--radius-sm); max-height: 11rem; overflow: auto; white-space: pre-wrap; word-break: break-all;
     }
+    .ops-assistant-handoff .ops-assistant-intro { margin-bottom: 0.6rem; font-size: 0.78rem; }
     .ops-assistant-proposal .actions { display: flex; gap: 0.5rem; }
     .ops-assistant-proposal button { font-size: 0.82rem; padding: 0.35rem 0.7rem; }
     .ops-assistant-form { display: flex; gap: 0.5rem; padding: 0.8rem; border-top: 1px solid var(--border); flex-wrap: wrap; }
@@ -170,6 +182,98 @@
       else out[k] = v;
     }
     return out;
+  }
+
+  // --- Übergabe an andere Apps (Paket P5) ------------------------------------------------------------
+  // Dieselbe Liste wie APP_SLUGS in customers/client/assistant-handoff.js (der Server baut die URL,
+  // dies ist die zweite Instanz auf dem Rechner des Nutzers, keine Ablösung).
+  const HANDOFF_APPS = ["customers", "doku", "know", "labels", "pass", "runbooks", "share", "status", "tickets"];
+  const MAX_HANDOFF_URL = 2600;
+  const MAX_CATALOG_BYTES = 24000;
+  const CATALOG_TTL_MS = 5 * 60 * 1000;
+  const CATALOG_TIMEOUT_MS = 4000;
+  const CATALOG_RETRY_MS = 30 * 1000;
+
+  // Darf diese URL als Übergabe geöffnet werden? https, genau `<app>.<Basisdomain>` mit der Basis
+  // der aktuellen Seite (tickets.example.org → example.org), eine bekannte App, keine Anmeldedaten,
+  // kein Port. Leerraum und "\" fliegen vorab raus: ein Browser liest "\" wie "/".
+  function isSafeHandoffUrl(value, loc) {
+    if (typeof value !== "string" || !value || value.length > MAX_HANDOFF_URL || /[\\\s]/.test(value)) return { ok: false };
+    const here = loc || window.location;
+    let u;
+    try {
+      u = new URL(value);
+    } catch (err) {
+      return { ok: false };
+    }
+    if (u.protocol !== "https:" || here.protocol !== "https:" || u.username || u.password || u.port) return { ok: false };
+    const parts = String(here.hostname || "").toLowerCase().split(".");
+    if (parts.length < 3) return { ok: false };
+    const base = parts.slice(1).join(".");
+    const host = u.hostname.toLowerCase();
+    const dot = host.indexOf(".");
+    if (dot < 1 || host.slice(dot + 1) !== base) return { ok: false };
+    const app = host.slice(0, dot);
+    if (!HANDOFF_APPS.includes(app)) return { ok: false };
+    return { ok: true, app, url: u.href };
+  }
+
+  function describeTarget(url) {
+    const s = String(url || "").replace(/^https?:\/\//, "");
+    return s.length > 140 ? s.slice(0, 139) + "…" : s;
+  }
+
+  // Was vom Sammel-Katalog an den Server geht: nur app + actions (kein Host, keine Beschriftung),
+  // und nur, wenn es eine vernünftige Größe hat — der Server prüft ihn noch einmal vollständig.
+  function catalogForRequest(entries) {
+    if (!Array.isArray(entries)) return [];
+    const out = entries
+      .filter((e) => e && typeof e.app === "string" && Array.isArray(e.actions))
+      .map((e) => ({ app: e.app, actions: e.actions }));
+    try {
+      return JSON.stringify(out).length > MAX_CATALOG_BYTES ? [] : out;
+    } catch (err) {
+      return [];
+    }
+  }
+
+  // Die Übergabe-Karte, nur mit createElement/textContent gebaut: Titel, Beschreibung und Parameter
+  // kommen aus Modellausgabe und Katalog und werden nie als Markup gesetzt.
+  function buildHandoffCard(doc, data, opts) {
+    const o = opts || {};
+    const name = typeof o.appName === "function" ? o.appName(data.app) : data.app;
+    const make = (tag, className, text) => {
+      const node = doc.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    };
+    const card = make("div", "ops-assistant-proposal ops-assistant-handoff");
+    const risk = make("div", "ops-assistant-risk");
+    const glyph = make("span", "", "→");
+    glyph.setAttribute("aria-hidden", "true");
+    risk.append(glyph, make("span", "risk-word", "Öffnet " + name));
+    const desc = make("div", "desc");
+    desc.append(make("strong", "", data.title), make("br"), data.description);
+    const hint = make("div", "ops-assistant-intro", "Du bestätigst dort selbst — hier wird nichts gespeichert.");
+    const details = make("details", "call");
+    const summary = make("summary");
+    summary.append(make("code", "", describeTarget(data.url)));
+    details.append(summary, make("pre", "", JSON.stringify(maskParams(data.params), null, 2)));
+    const actions = make("div", "actions");
+    const cancel = make("button", "btn btn-ghost cancel-btn", "Verwerfen");
+    cancel.setAttribute("type", "button");
+    const go = make("button", "btn btn-primary confirm-btn", "Weiter in " + name);
+    go.setAttribute("type", "button");
+    cancel.addEventListener("click", () => {
+      if (typeof o.onCancel === "function") o.onCancel();
+    });
+    go.addEventListener("click", () => {
+      if (typeof o.onOpen === "function") o.onOpen(data.url);
+    });
+    actions.append(cancel, go);
+    card.append(risk, desc, hint, details, actions);
+    return card;
   }
 
   // --- Gibt es auf dieser Herkunft überhaupt ein Backend? -----------------------------------------
@@ -342,6 +446,37 @@
 
     let history = [];
     let greeted = false;
+    // Sammel-Katalog aller Apps (Paket P5): einmal je Sitzung, danach alle 5 Minuten neu. Ein
+    // Fehler heißt nur „keine Fremd-Aktionen"; die eigenen Aktionen der Seite laufen unverändert.
+    let catalog = { at: 0, entries: [], pending: null };
+    function loadCatalog() {
+      if (catalog.pending) return catalog.pending;
+      if (catalog.at && Date.now() - catalog.at < CATALOG_TTL_MS) return Promise.resolve(catalog.entries);
+      catalog.pending = (async () => {
+        // Höchstens ein paar Sekunden warten: hängt customers, soll das nie den Assistenten dieser
+        // Seite aufhalten. Ein Fehlschlag wird nach 30 s noch einmal versucht (nicht erst nach 5 min).
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), CATALOG_TIMEOUT_MS) : null;
+        let ok = false;
+        try {
+          const res = await fetch("/api/console/assistant-catalog", {
+            credentials: "same-origin",
+            headers: { Accept: "application/json" },
+            signal: controller ? controller.signal : undefined,
+          });
+          const data = res.ok ? await res.json().catch(() => ({})) : {};
+          catalog.entries = catalogForRequest(data && data.catalog);
+          ok = res.ok;
+        } catch (err) {
+          catalog.entries = [];
+        }
+        if (timer) clearTimeout(timer);
+        catalog.at = ok ? Date.now() : Date.now() - CATALOG_TTL_MS + CATALOG_RETRY_MS;
+        catalog.pending = null;
+        return catalog.entries;
+      })();
+      return catalog.pending;
+    }
     let gateSeq = 0;
     // Non-modal by design: the panel has no backdrop and never traps focus, so the rest of the page
     // stays reachable while it's open (a deliberate choice, not an oversight — see the header
@@ -360,6 +495,7 @@
         messagesEl.appendChild(intro);
       }
       input.focus();
+      loadCatalog();
     }
     function close() {
       panel.classList.add("hidden");
@@ -381,6 +517,26 @@
     }
     function addBotMessage(text) {
       messagesEl.appendChild(el(`<div class="ops-assistant-msg ops-assistant-msg-bot">${escapeHtml(text)}</div>`));
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+    function addHandoff(data) {
+      const check = isSafeHandoffUrl(data.url);
+      if (!check.ok || check.app !== data.app) {
+        // Bewusst nicht als Karte: für ein Ziel, das nicht zu dieser Installation gehört, darf es
+        // keinen „Weiter"-Knopf geben (wie bei einem nicht erlaubten API-Aufruf unten).
+        addBotMessage("Abgelehnt: Der Assistent hat eine Übergabe vorgeschlagen, deren Ziel nicht zu dieser Installation gehört. Es wurde nichts geöffnet.");
+        return;
+      }
+      const card = buildHandoffCard(document, { ...data, url: check.url }, {
+        appName: (slug) => (window.stack && typeof window.stack.appName === "function" ? window.stack.appName(slug) : slug),
+        onCancel: () => {
+          card.remove();
+          addBotMessage("Verworfen — nichts wurde geöffnet.");
+        },
+        // Im selben Tab: der aktive Kunde der Shell (Einstellung des Nutzers) bleibt erhalten.
+        onOpen: (url) => window.location.assign(url),
+      });
+      messagesEl.appendChild(card);
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
     function addProposal(data) {
@@ -500,6 +656,7 @@
         } catch (err) {
           activeCustomer = null;
         }
+        const assistantCatalog = await loadCatalog();
         const res = await fetch("/api/assistant/interpret", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -508,6 +665,7 @@
             history,
             pageContext,
             context: { customer: activeCustomer },
+            assistantCatalog,
           }),
         });
         typing.remove();
@@ -516,7 +674,10 @@
           return;
         }
         const data = await res.json().catch(() => ({}));
-        if (data.understood && data.api) {
+        if (data.understood && data.kind === "handoff") {
+          history.push({ role: "assistant", content: String(data.description || "") });
+          addHandoff(data);
+        } else if (data.understood && data.api) {
           if (!isAllowedCall(data.api)) {
             // Bewusst nicht als Karte: für einen Aufruf, den diese Seite nicht kennt, darf es gar
             // keinen Bestätigen-Knopf geben. Der Aufruf wird im Klartext genannt, damit ein
@@ -547,6 +708,14 @@
         addBotMessage("Der Assistent ist gerade nicht erreichbar.");
       }
     });
+  }
+
+  // Ohne document (Node-Test): die reinen Teile herausgeben, nichts starten.
+  if (typeof document === "undefined") {
+    if (typeof module === "object" && module.exports) {
+      module.exports = { isSafeHandoffUrl, describeTarget, catalogForRequest, buildHandoffCard, maskParams };
+    }
+    return;
   }
 
   if (document.readyState === "loading") {

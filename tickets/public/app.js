@@ -1189,6 +1189,15 @@ async function renderNewTicketRoute(query) {
     reporterEmail: (params.get("reporterEmail") || "").slice(0, 254),
     deviceKey: (params.get("device") || "").trim().slice(0, 40),
   };
+  // Übergabe aus dem Assistenten (Paket P5, shared/handoff.js): Beschreibung und Herkunft. Betreff,
+  // Kunde und Gerät stehen oben schon; gespeichert wird erst mit dem Klick im Dialog.
+  const handoff = window.stackHandoff && window.stackHandoffPrefill
+    ? window.stackHandoffPrefill.fromHandoff(window.stackHandoff.read("?" + (query || ""), ""))
+    : null;
+  if (handoff) {
+    prefill.description = handoff.description;
+    prefill.handoffFrom = handoff.from;
+  }
   // Die Liste darunter ist die Ansicht, zu der der Dialog gehört — und die bleibt, wenn er
   // abgebrochen wird. Die Adresse wird dabei auf #/tickets gesetzt, damit ein Neuladen nicht
   // erneut den Dialog öffnet.
@@ -2331,13 +2340,17 @@ async function openTicketDialog(existing, template, prefill) {
   if (!existing) {
     t.customerId = defaultCustomerId(p.customerId);
     if (p.title) t.title = p.title;
+    if (p.description) t.description = p.description;
     if (p.reporterName) t.reporterName = p.reporterName;
     if (p.reporterEmail) t.reporterEmail = p.reporterEmail;
     if (!t.category && p.source && NEW_SOURCE_CATEGORY[p.source]) t.category = NEW_SOURCE_CATEGORY[p.source];
   }
-  const sourceHint = !existing && p.source
-    ? `<p class="callout" role="status">Vorbelegt aus <strong>${escapeHtml(NEW_SOURCE_LABELS[p.source] || p.source)}</strong>. Bitte prüfen und ergänzen — angelegt wird das Ticket erst mit „Ticket anlegen“.</p>`
+  const handoffHint = !existing && p.handoffFrom && window.stackHandoffPrefill
+    ? window.stackHandoffPrefill.noticeHtml(window.stackHandoff.sourceLabel(p.handoffFrom, window.stack && window.stack.appName), escapeHtml)
     : "";
+  const sourceHint = handoffHint || (!existing && p.source
+    ? `<p class="callout" role="status">Vorbelegt aus <strong>${escapeHtml(NEW_SOURCE_LABELS[p.source] || p.source)}</strong>. Bitte prüfen und ergänzen — angelegt wird das Ticket erst mit „Ticket anlegen“.</p>`
+    : "");
   // „Erweitert" ist offen, wenn dort beim Bearbeiten schon etwas steht — sonst zu.
   const extrasFilled = !!((existing && (t.category || t.reporterName || t.reporterEmail || t.dueAt)) || p.reporterName || p.reporterEmail);
   const overlay = openDialog(`

@@ -13,6 +13,7 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb, withPurgeMarker, DATA_DIR } = require("./lib/db");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const {
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
   validateScheduleCreate, validateSchedulePatch, validateRuleCreate, validateCustomerRule, validateBulk, validateDueAt,
@@ -238,6 +239,12 @@ function createApp() {
   app.post("/api/internal/events/outbox-retry", (req, res) => {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET) || !eventOutboxRoutes) return res.status(404).end();
     eventOutboxRoutes.retry(req, res);
+  });
+
+  // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App, gleicher Schutz.
+  app.get("/api/internal/assistant-catalog", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
   });
 
   app.get("/api/internal/attention", (req, res) => {

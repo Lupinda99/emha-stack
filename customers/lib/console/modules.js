@@ -26,7 +26,11 @@
 
 // policy: "open"   = Authentik-Ausdruck `return True` (jeder angemeldete Nutzer)
 //         "group"  = Superuser-Bypass + Gruppenmitgliedschaft
-// capabilities: interne Endpunkte, die die Console anfragen darf. Fehlt ein Endpunkt noch,
+// capabilities: interne Endpunkte, die die Console anfragen darf. `assistant` (Paket P5) ist
+//   GET /api/internal/assistant-catalog: der Aktionskatalog der App für den Assistenten (siehe
+//   lib/console/assistant-catalog.js). pass hat die Datei und die Route, kennt aber kein
+//   Fan-out-Geheimnis und steht deshalb bewusst NICHT in dieser Liste; customers führt seinen
+//   Katalog lokal. Fehlt ein Endpunkt noch,
 //   antwortet das Modul mit 404 und landet im Negativ-Cache (5 min) — das ist der geplante Weg,
 //   damit Phase B Modul für Modul nachziehen kann, ohne diese Tabelle erneut anzufassen.
 //   `related` (Paket objektref, 2026-10-01): GET /api/internal/related?ref=emha:<app>:<typ>:<id> —
@@ -34,16 +38,16 @@
 //   Tresor und labels nichts Eigenes, beide fehlen deshalb bewusst.
 const MODULES = [
   { slug: "customers", label: "Kunden", group: "kunden", authGroup: "tool-customers", policy: "open", customerAware: true, capabilities: [] },
-  { slug: "doku", label: "Dokumentation", group: "kunden", authGroup: "tool-doku", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
+  { slug: "doku", label: "Dokumentation", group: "kunden", authGroup: "tool-doku", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"] },
 
-  { slug: "tickets", label: "Service Desk", group: "service", authGroup: "tool-tickets", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
-  { slug: "runbooks", label: "Runbooks", group: "service", authGroup: "tool-runbooks", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
+  { slug: "tickets", label: "Service Desk", group: "service", authGroup: "tool-tickets", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"] },
+  { slug: "runbooks", label: "Runbooks", group: "service", authGroup: "tool-runbooks", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"] },
   // know: die bestehende /api/internal/search ist bewusst OHNE Sichtbarkeitsfilter (nur für
   // tickets als Backend) — die Console benutzt die gefilterte Schwesterroute (Sicherheitsbericht 3.2).
-  { slug: "know", label: "Wissen", group: "service", authGroup: "tool-know", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "related"], searchPath: "/api/internal/console-search" },
+  { slug: "know", label: "Wissen", group: "service", authGroup: "tool-know", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"], searchPath: "/api/internal/console-search" },
   { slug: "emergency", label: "Notfallhandbuch", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
 
-  { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
+  { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"] },
 
   // lookup (Tiefe-Paket lookup-go-tiefe, L-3): der Shell-Kunde (?customer=) ist dort der Prüfkontext
   // (Prüfungen landen am Kunden im Verlauf), dazu die Kachel in der Kundenakte (summary).
@@ -57,14 +61,14 @@ const MODULES = [
   // pro Freigabe, nicht "diese ganze Ansicht gehört zu einem Kunden".
   // Re-Audit S4: dazu attention (Kunden-Uploads als kind "eingang", ablaufende leere Anfragen als
   // "frist") und search (Titel, Dateinamen, Kunde, Ticket) — beide mit der Sichtbarkeit der Liste.
-  { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: ["summary", "attention", "search", "related"] },
+  { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: ["summary", "attention", "search", "related", "assistant"] },
   // speak hat `summary` und seit dem 22.09.2026 auch `/api/internal/search` (als Unter-Router
   // unter `/api/internal` eingehängt, speak/server.js). Die Fähigkeit stand hier zwischenzeitlich
   // nicht drin, weil die Route noch fehlte — beides ist jetzt vorhanden und vom Wächter in
   // console-modules.test.js aneinander gebunden. Eine Attention-Route gibt es dort nicht.
   { slug: "speak", label: "Ansagen", group: "toolbox", authGroup: "tool-speak", policy: "group", customerAware: true, capabilities: ["summary", "search"] },
   { slug: "convert", label: "Umwandeln", group: "toolbox", authGroup: "tool-convert", policy: "group", customerAware: false, capabilities: [] },
-  { slug: "labels", label: "Etiketten", group: "toolbox", authGroup: "tool-labels", policy: "open", customerAware: true, capabilities: [] },
+  { slug: "labels", label: "Etiketten", group: "toolbox", authGroup: "tool-labels", policy: "open", customerAware: true, capabilities: ["assistant"] },
   { slug: "go", label: "Kampagnen", group: "toolbox", authGroup: "tool-go", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"] },
   // attention (Tiefe-Audit T2, T-S2): eine Karte je Website mit gescheitertem Kontaktformular-
   // Versand -- vorher nur ein Badge in der zugeklappten "Verwalten"-Zeile in sites-admin, unbemerkt

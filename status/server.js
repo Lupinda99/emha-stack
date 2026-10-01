@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const { start: startScheduler, evaluateMonitor, acquire, release, inMaintenanceWithParents, monitorUrl: schedulerMonitorUrl } = require("./lib/scheduler");
 const ticketAlerts = require("./lib/ticket-alerts");
 const { normalizeTicketMode, ticketModeFromLegacy } = require("./lib/customer-automation");
@@ -314,6 +315,11 @@ function createApp() {
   app.get("/api/internal/attention", requireConsoleSecret, (req, res) => {
     const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL });
     res.json({ items: toAttentionItems(alerts) });
+  });
+
+  // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App, gleicher Schutz.
+  app.get("/api/internal/assistant-catalog", requireConsoleSecret, (req, res) => {
+    res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
   });
 
   app.get("/api/internal/search", requireConsoleSecret, (req, res) => {

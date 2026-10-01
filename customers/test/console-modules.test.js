@@ -122,6 +122,7 @@ test("Jede deklarierte Fähigkeit hat im Zielmodul auch eine Route", (t) => {
   const patterns = (mod, cap) => {
     if (cap === "attention") return [/["'`][^"'`]*\/attention["'`]/];
     if (cap === "related") return [/["'`][^"'`]*\/related["'`]/];
+    if (cap === "assistant") return [/["'`][^"'`]*\/assistant-catalog["'`]/];
     if (cap === "search") {
       const segment = (mod.searchPath || "/api/internal/search").split("/").pop();
       return [new RegExp("[\"'`][^\"'`]*/" + segment + "[\"'`]")];
@@ -157,7 +158,7 @@ test("Die Tabelle selbst ist in sich stimmig", () => {
     assert.ok(GROUPS.includes(m.group), `${m.slug}: unbekannte Gruppe ${m.group}`);
     assert.ok(m.label && m.label.length < 40, `${m.slug}: Label fehlt`);
     if (m.policy === "group") assert.ok(m.authGroup, `${m.slug}: Policy "group" ohne Gruppe`);
-    for (const c of m.capabilities) assert.ok(["summary", "attention", "search", "related"].includes(c), `${m.slug}: unbekannte Fähigkeit ${c}`);
+    for (const c of m.capabilities) assert.ok(["summary", "attention", "search", "related", "assistant"].includes(c), `${m.slug}: unbekannte Fähigkeit ${c}`);
   }
   assert.deepEqual(
     MODULES.filter((m) => m.group === "kunden").map((m) => m.slug),

@@ -1348,6 +1348,13 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   `POST /api/assistant/interpret` **führt nie etwas aus**: es übersetzt eine Anfrage in genau einen
   Vorschlag, den ein Mensch bestätigt; ausgeführt wird danach über die normale Schnittstelle mit
   den Rechten des angemeldeten Nutzers.
+- **Übergabe an andere Apps** (Paket P5): das Widget schickt den Sammel-Katalog (`assistantCatalog`, aus
+  `/api/console/assistant-catalog`) mit; er wird mit `lib/assistant-handoff.js` vollständig geprüft. Antwortet das Modell
+  mit `app.aktion` (z. B. `know.create_entry`), prüft der Server Name und Parameter gegen den Katalog, löst Kunde und
+  Ticket aus der Liste im Prompt auf (zentrale Kennung, Ticketnummer; für Übergaben stehen auch die 15 zuletzt gelösten
+  Tickets darin) und antwortet `{ kind: "handoff", app, url, title, description }`. Die URL baut die Bibliothek aus
+  Slug + `DOMAIN`, nie aus dem Modelltext. Die Ziel-App befüllt ihr Formular (`from=tickets:T-<nr>`), gespeichert wird
+  erst dort. Katalog der App selbst: `lib/assistant-catalog.js` (Ticket anlegen, Tickets eines Kunden öffnen).
 - `GET /api/assistant/profile` liefert dem Widget Titel („Service-Desk-Assistent“), Einleitung,
   Beispiele und die Fähigkeiten mit ihrem Risiko (`read`/`write`).
 - **Lesende Fähigkeiten** (Antwort sofort als Text, keine Bestätigungskarte): Ticket

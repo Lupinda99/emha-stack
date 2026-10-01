@@ -286,7 +286,18 @@ async function render() {
           await renderRuns();
           if (isStale(gen)) return;
           const templateId = parseId(route.params.get("template") || "");
-          openNewRunDialog({ customerId: resolveCustomerId(route.params.get("customer") || ""), templateId: templateId || undefined });
+          // Übergabe aus dem Assistenten (Paket P5, shared/handoff.js): Betreff, Gerät und Herkunft kommen
+          // zusätzlich zum Kunden; angelegt wird erst mit dem Klick auf „Anlegen“.
+          const handoff = window.stackHandoff && window.stackHandoffPrefill
+            ? window.stackHandoffPrefill.fromHandoff(window.stackHandoff.read("?" + route.params.toString(), ""))
+            : null;
+          const preset = {
+            customerId: resolveCustomerId(route.params.get("customer") || ""),
+            templateId: templateId || undefined,
+            ...(handoff ? { subject: handoff.subject, deviceKey: handoff.deviceKey, handoffFrom: handoff.from } : {}),
+          };
+          if (handoff) window.stackHandoff.consume(); // ein Neuladen öffnet den Dialog nicht noch einmal vorbefüllt
+          openNewRunDialog(preset);
           break;
         }
         if (route.id) {
@@ -692,7 +703,7 @@ async function openNewRunDialog(preset = {}) {
       ${field(`<label for="rf-template">Vorlage *</label>`, `<select id="rf-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: `${t.name} (${t.stepCount} Schritte, v${t.version})` })), preset.templateId)}</select>`)}
       ${field(`<label for="rf-customer">Kunde</label>`, `<select id="rf-customer">${selectOptions(activeCustomers().map((c) => ({ value: c.id, label: c.name })), preset.customerId, { emptyLabel: "— kein Kunde —" })}</select>`)}
       ${field(`<label for="rf-device">Gerät (optional)</label>`, `<select id="rf-device" disabled><option value="">— kein Gerät —</option></select><span class="hint" id="rf-device-hint"></span>`)}
-      ${field(`<label for="rf-subject">Betreff</label>`, `<input id="rf-subject" maxlength="200" placeholder="z. B. Name des Mitarbeiters, Monat der Wartung"><span class="hint">Wird an den Vorlagennamen angehängt und bildet den Titel.</span>`)}
+      ${field(`<label for="rf-subject">Betreff</label>`, `<input id="rf-subject" maxlength="200" value="${escapeHtml(preset.subject || "")}" placeholder="z. B. Name des Mitarbeiters, Monat der Wartung"><span class="hint">Wird an den Vorlagennamen angehängt und bildet den Titel.</span>`)}
       <div class="field-row">
         ${field(`<label for="rf-assignee">Zuständig</label>`, `<select id="rf-assignee">${assigneeOptions(preset.assignee ?? me.username)}</select>`)}
         ${field(`<label for="rf-due">Fällig am</label>`, `<input id="rf-due" type="date">`)}
@@ -710,7 +721,7 @@ async function openNewRunDialog(preset = {}) {
   // Kennung bleibt das Feld deaktiviert, statt eine leere Liste vorzugaukeln.
   const deviceSelect = overlay.querySelector("#rf-device");
   const deviceHint = overlay.querySelector("#rf-device-hint");
-  async function loadDeviceOptions(customerId) {
+  async function loadDeviceOptions(customerId, preselect) {
     deviceSelect.innerHTML = `<option value="">— kein Gerät —</option>`;
     deviceSelect.disabled = true;
     deviceHint.textContent = "";
@@ -733,9 +744,12 @@ async function openNewRunDialog(preset = {}) {
     }
     deviceSelect.innerHTML += devices.map((d) => `<option value="${escapeHtml(d.key)}" data-name="${escapeHtml(d.name)}">${escapeHtml(d.name)}${d.location ? ` (${escapeHtml(d.location)})` : ""}</option>`).join("");
     deviceSelect.disabled = false;
+    // Vorauswahl aus einer Übergabe: nur, wenn das Gerät in der Liste dieses Kunden steht.
+    if (preselect && Array.from(deviceSelect.options).some((o) => o.value === preselect)) deviceSelect.value = preselect;
   }
   overlay.querySelector("#rf-customer").addEventListener("change", (ev) => loadDeviceOptions(ev.target.value || null));
-  if (preset.customerId) loadDeviceOptions(preset.customerId);
+  if (preset.customerId) loadDeviceOptions(preset.customerId, preset.deviceKey);
+  if (preset.handoffFrom && window.stackHandoff) window.stackHandoff.showNotice(preset.handoffFrom, overlay.querySelector("#run-form"));
   overlay.querySelector("#run-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const errEl = overlay.querySelector("#rf-error");

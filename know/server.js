@@ -39,6 +39,7 @@ const knowEvents = require("./lib/know-events");
 const { PERMS } = require("./lib/permissions");
 const OBJECT_REF = require("./lib/object-ref");
 const RELATED = require("./lib/related");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged, keepPortalSql } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
@@ -310,6 +311,13 @@ app.get("/api/internal/related", async (req, res) => {
     console.error("related error", err);
     res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
+});
+
+// Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Liegt hinter der
+// Sperre für /api/internal oben (CUSTOMERS_INTERNAL_SECRET), wie attention/search; customers
+// sammelt die Kataloge ein und filtert sie nach den Rechten des Nutzers.
+app.get("/api/internal/assistant-catalog", (req, res) => {
+  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
 });
 
 // Attention Queue (Vertrag 2.1/2.2): Einträge mit überfälliger Prüfung, dieselbe Fälligkeitsregel
