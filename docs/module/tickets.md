@@ -1220,8 +1220,12 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   zählt beim Auto-Lösen als nicht erholt; ein späteres `firing` gilt als erneut ausgelöst. Kein offenes
   Ticket → `ignored`. Ein neuer Alarm nach erledigtem Ticket gibt ein neues Ticket, verknüpft als
   „Bezug“ mit dem alten.
-- **Auto-Lösen:** Einstellung, Vorgabe aus. An: das Ticket geht auf „Gelöst“, sobald alle seine
-  Alarme erholt sind (`resolved-ticket`, Verlauf „Alarm erholt“).
+- **Auto-Lösen je Kunde** (Paket P7): das Ticket geht auf „Gelöst“, sobald alle seine Alarme
+  erholt sind (`resolved-ticket`, Verlauf „Alarm erholt“), wenn der Kundenschalter
+  „Automatisch schließen bei Entwarnung“ des Ticket-Kunden an ist (customers, Vorgabe an;
+  `lib/customer-automation.js`, Cache 60 s, Ausfall → letzter Wert, sonst an; geholt VOR der
+  Transaktion in `alerts.js policyFor`). Die globale Einstellung `autoResolve` (Vorgabe aus) gilt
+  nur noch für Tickets ohne zentralen Kunden (Unzugeordnet) bzw. ohne eingerichteten Kundenstamm.
 - **Rückkanal nach doku** (Re-Audit R1, N9): Einstellung `resolveSourceOnClose` („RMM-Alarm
   auflösen, wenn das Ticket gelöst oder geschlossen wird“, Vorgabe seit W0 (2026-09-30) AN; eine früher ausdrücklich gespeicherte Einstellung `false` bleibt unangetastet, nur der Default hat sich geändert — bestehende Installationen prüfen). An: setzt ein Mensch ein
   Alarm-Ticket (`source = monitoring`) auf gelöst/geschlossen, schickt `setStatus` nach dem Commit
@@ -1235,6 +1239,12 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   (`grouped`). Solange es offen ist, gehen alle neuen Alarme des Kunden dorthin, auch nach dem
   Zeitfenster; Erholungen gesammelter Alarme ebenfalls. Beim Sammelkunden „Unzugeordnet“ zählt
   und sammelt jede Quelle getrennt.
+- **Obergrenze** (Paket P7, fest): höchstens `HOURLY_TICKET_CAP` = 20 neue Alarm-Tickets je Kunde und
+  Quelle in 60 Minuten, darüber derselbe Sammelticket-Weg. Mehr als 20 Alarme einer Quelle in
+  60 Minuten → Zeile in `alert_floods` (Migration 48, in `VIS.CUSTOMER_REFS`, ohne UNIQUE wegen
+  Zusammenführen) und Attention-Eintrag „Alarmflut bei <Kunde>: n Alarme/h“ (`warning`,
+  `id` = `dedupeKey` = `tickets:alarmflut:<central>:<quelle>:<JJJJ-MM-TTThh>`), je Kunde und Quelle
+  der jüngste der letzten 24 h, solange das Sammelticket offen ist (`lib/console.js`).
 - **Kundenportal:** Alarm-Tickets (auch Sammeltickets) entstehen mit `portal_hidden = 1`, außer
   „Alarm-Tickets im Kundenportal zeigen“ ist an (Vorgabe aus). Die Beschreibung enthält nie einen
   internen Link; der steht nur in der Alarm-Tabelle der Akte und in internen Notizen.
