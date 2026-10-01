@@ -473,15 +473,18 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
    Mehr-Menüs sonst immer nach unten) — die Leiste selbst schwebt am unteren Rand, nach unten wäre
    die Liste größtenteils außerhalb des sichtbaren Bereichs. */
 .detail-bar .more-menu-list { top: auto; bottom: calc(100% + 4px); }
+/* Kommentar und Statusschritt stehen auf dem Handy im Menü statt als Knopf (Live-Check 2026-10-01, B6). */
+.detail-bar .menu-item.is-phone { display: none; }
 @media (max-width: 640px) {
-  /* Nur noch drei Knöpfe plus Mehr-Menü (Nutzerwunsch 2026-09-23): passt jetzt mit Ticketnummer in
-     eine Zeile, statt sie wie zuvor bei acht Knöpfen zu verstecken. */
   /* Kein overflow-x: das würde auch senkrecht beschneiden und das nach oben öffnende Mehr-Menü kappen. */
-  /* Schmal (375 px): Leiste umbrechen statt abschneiden — Abschließen und Mehr blieben sonst
-     außerhalb des Bildschirms (Nachtest F3). Rechts bleibt Platz für den Assistenten-Knopf. */
+  /* Handy: EINE Zeile — „Tätigkeit erfassen" und „Mehr" (darin Kommentar und Abschließen; umbrechen statt
+     abschneiden bleibt als Sicherung, Nachtest F3); vorher vier Zeilen
+     (174 px), die am Seitenende die letzte Karte verdeckten. Rechts bleibt Platz für den Assistenten-Knopf. */
   .detail-bar { left: var(--space-2); right: 76px; margin-inline: 0; width: auto; max-width: none; flex-wrap: wrap; }
   .detail-bar .btn, .detail-bar .more-menu { flex: none; }
-  .detail-bar-label { flex: 1 1 100%; }
+  .detail-bar > .btn-primary { flex: 1 1 auto; justify-content: center; min-width: 0; }
+  .detail-bar-label, .detail-bar .bar-desk { display: none; }
+  .detail-bar .menu-item.is-phone { display: block; }
 }
 
 /* Planung (2026-09-23): Karte „Planung" in der Akte, Hinweis in der Ticketliste, Wochenansicht.
@@ -627,6 +630,7 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
    darüber stehen dieselben Knöpfe im Kopf. Platz am Seitenende, damit sie nichts verdeckt. */
 @media (max-width: 1180px) {
   .ticket-body { padding-bottom: 5rem; }
+  body:has(#timer-bar:not(.hidden)) .ticket-body { padding-bottom: 9rem; }
 }
 @media (min-width: 1181px) {
   .detail-bar { display: none; }
@@ -634,8 +638,10 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
   .work-body.is-fit > .board { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); padding-bottom: 0; }
   .work-body.is-fit .board-col { display: flex; flex-direction: column; min-height: 0; }
   .work-body.is-fit .board-list { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; align-content: start; padding: 2px; margin: -2px; }
+  /* Letzte Spalte, Kalender: unten Luft für den schwebenden Assistenten (wie tokens.css 11.8). */
+  .work-body.is-fit .board-col:last-child .board-list { padding-bottom: 4.5rem; }
   /* Planung: der Kalender füllt den Rest, die Tageszeile klebt oben. */
-  .work-body.is-fit > :is(.plan-scroll, .plan-month) { flex: 1 1 0; min-height: 0; overflow: auto; }
+  .work-body.is-fit > :is(.plan-scroll, .plan-month) { flex: 1 1 0; min-height: 0; overflow: auto; padding-bottom: 4.5rem; }
   .plan-month .plan-month-weekdays { position: sticky; top: 0; z-index: 2; background: var(--bg); }
   /* Die Tätigkeiten- und Materialtabelle in der Mittelspalte: waagerecht im eigenen Rahmen statt über
      den Spaltenrand (die Zeilenmenüs öffnen fest positioniert, more-menu.js — nichts wird abgeschnitten). */

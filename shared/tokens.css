@@ -4330,3 +4330,10 @@ main.page-work {
   .list-toolbar.is-dense :where(select, input[type="search"], input[type="text"], input:not([type])) { min-height: 44px; font-size: 16px; }
   .list-toolbar.is-dense .seg-btn, .list-toolbar.is-dense :where(.btn) { min-height: 40px; }
 }
+/* Unten rechts schwebt der Assistent (shared/assistant-widget.js, rund 52 px): was in der Arbeitsfläche bis an
+   den unteren Rand scrollt und rechts endet, bekommt unten Luft — so scrollt der letzte Eintrag (Klappknopf der
+   letzten Karte, „⋯" der letzten Zeile) unter ihm hervor (Live-Check tickets 2026-10-01, B7). */
+@media (min-width: 1181px) {
+  .work-body.is-fit .work-cols > .work-col.is-scroll:last-child,
+  .work-body.is-fit > .table-wrap.is-fill { padding-bottom: 4.5rem; }
+}

@@ -58,6 +58,13 @@ function planAddDays(iso, n) {
   const d = planDayDate(iso);
   return localIsoDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
 }
+// Monat für den Wechsel Woche → Monat (Live-Check 2026-10-01, B10): die Woche vom 28.09. enthält den 01.10.,
+// der Montag lag aber im September — der Monat zeigte am Monatsersten den Vormonat. Enthält die Woche heute,
+// gilt der heutige Monat, sonst der Monat ihres Donnerstags (wie die Kalenderwoche nach ISO).
+function planMonthAnchorFor(weekStart, today) {
+  const inWeek = today >= weekStart && today <= planAddDays(weekStart, 6);
+  return `${(inWeek ? today : planAddDays(weekStart, 3)).slice(0, 7)}-01`;
+}
 function planMonday(iso) {
   const d = planDayDate(iso);
   return planAddDays(iso, -((d.getDay() + 6) % 7));
@@ -478,7 +485,10 @@ function planSelection({ usersOnly = false } = {}) {
 // Filter der Auswahl, die es für Termine nicht gibt (Priorität, SLA …): ein Satz statt stiller Abweichung.
 function planSelectionNote() {
   const sel = boardSelection(ticketFilter, {});
-  return sel.note ? `<p class="hint plan-hint">Termine je Person — nicht angewandt: ${escapeHtml(sel.note)} (gilt in Liste und Board).</p>` : "";
+  // „Nicht zugewiesen" (Leiste) meint Tickets ohne Zuständigen — ein Termin hat immer eine Person oder Gruppe
+  // (Live-Check 2026-10-01, B1).
+  const words = [ticketFilter.unassigned === "1" ? "Nicht zugewiesen" : "", sel.note].filter(Boolean).join(" · ");
+  return words ? `<p class="hint plan-hint">Termine je Person — nicht angewandt: ${escapeHtml(words)} (gilt in Liste und Board).</p>` : "";
 }
 
 async function renderPlanning() {
@@ -496,7 +506,7 @@ async function renderPlanning() {
   // hatte eine Monatsansicht). `?ansicht=monat`, Vorgabe Woche.
   const monthView = qp0.get("ansicht") === "monat";
   if (!planWeekStart) planWeekStart = planMonday(todayIso());
-  if (!planMonthAnchor) planMonthAnchor = `${planWeekStart.slice(0, 7)}-01`;
+  if (!planMonthAnchor) planMonthAnchor = planMonthAnchorFor(planWeekStart, todayIso());
   const monthAnchorAtRender = planMonthAnchor; // vor einer Navigation gemerkt, für den Fokus danach
   const { from, to } = monthView ? planMonthBounds(planMonthAnchor) : { from: planWeekStart, to: planAddDays(planWeekStart, 6) };
   // Kunde oben in der Shell filtert Woche/Monat wie Liste und Board (Navigation Welle 3).
