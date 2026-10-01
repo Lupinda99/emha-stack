@@ -55,6 +55,7 @@ const AU = require("./lib/automations");
 const RMM_RULES = require("./lib/rmm-rules");
 const DOKU_RMM = require("./lib/doku-rmm");
 const dokuDevices = require("./lib/doku-devices");
+const deviceBrief = require("./lib/device-brief");
 const runbooksClient = require("./lib/runbooks-client");
 const dokuSubjects = require("./lib/doku-subjects");
 const AT = require("./lib/activity-types");
@@ -4804,6 +4805,26 @@ function createApp(options = {}) {
     db.prepare("UPDATE tickets SET device_ref_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(v.value), now, row.id);
     addEvent(row.id, authUser(req).username, "device", { name: v.value.name }, now);
     res.json({ deviceRef: v.value });
+  });
+
+  // Gerätekarte der Ticketakte (Paket rmm-im-ticket, D4): Zustand des Geräts aus doku (Agent, Alarme,
+  // letzte Aktivitäten, ausstehender Neustart) und welche Knöpfe der Nutzer dort hätte. doku prüft die
+  // Rechte des Nutzers selbst (er reist als ?user= mit); die Antwort wird 30 s je Gerät und Nutzer
+  // gemerkt (lib/device-brief.js) und bei Ausfall zum Wort „nicht verfügbar“ — nie zu einem Fehler.
+  app.get("/api/tickets/:id/device-brief", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const ref = parseJsonObject(row.device_ref_json);
+    if (!ref) return res.json({ available: false, reason: "kein-geraet" });
+    const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    if (!centralId) return res.json({ available: false, reason: "keine-central-id" });
+    const u = authUser(req);
+    res.set("Cache-Control", "no-store");
+    return res.json(await deviceBrief.fetchBrief(
+      { key: dokuDevices.normalizeKey(ref.key, ref.deviceId), customerCentralId: centralId, user: u.username, groups: u.groups },
+      { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: CUSTOMERS_INTERNAL_SECRET }
+    ));
   });
 
   // „Betrifft" einer Tätigkeit: Geräte und Benutzer des Kunden aus doku (Spec 2.5/2.6). Ohne
