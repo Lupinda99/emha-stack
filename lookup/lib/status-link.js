@@ -1,4 +1,5 @@
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 // Watchlist-Eintrag → dauerhafter Monitor in status (Ausbau-Playbook 2026-09-24, Paket F).
 // Spricht status intern an (POST /api/internal/monitors/from-lookup, gesichert mit
@@ -25,9 +26,10 @@ function createStatusLink({ baseUrl = "http://status:3000", secret, timeoutMs = 
     if (!secret) return { ok: false, error: "status ist nicht angebunden (CUSTOMERS_INTERNAL_SECRET fehlt)" };
     let res;
     try {
-      res = await fetch(`${baseUrl}/api/internal/monitors/from-lookup`, {
+      res = await serviceFetch("status", `${baseUrl}/api/internal/monitors/from-lookup`, {
+        legacySecret: secret,
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Internal-Auth": secret },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ host, type, customerCentralId: customerCentralId || null, createTicket: !!createTicket }),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -67,8 +69,9 @@ function createStatusLink({ baseUrl = "http://status:3000", secret, timeoutMs = 
       const chunk = unique.slice(i, i + 200);
       let data = null;
       try {
-        const res = await fetch(`${baseUrl}/api/internal/monitors/states?ids=${chunk.join(",")}`, {
-          headers: { "X-Internal-Auth": secret, accept: "application/json" },
+        const res = await serviceFetch("status", `${baseUrl}/api/internal/monitors/states?ids=${chunk.join(",")}`, {
+          legacySecret: secret,
+          headers: { accept: "application/json" },
           signal: AbortSignal.timeout(timeoutMs),
         });
         if (!res.ok) return { ok: false, error: `status antwortet mit ${res.status}` };
