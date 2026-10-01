@@ -55,6 +55,7 @@
         <li data-kpi="alarms"><a class="kpi" href="#probleme=alarms"><span class="kpi-value">…</span><span class="kpi-label">Offene Alarme</span><span class="kpi-meta">Wird geladen …</span></a></li>
         <li data-kpi="runbooks" data-module="runbooks"><a class="kpi" href="#probleme=runbooks"><span class="kpi-value">…</span><span class="kpi-label">Runbooks fällig</span><span class="kpi-meta">Wird geladen …</span></a></li>
         <li data-kpi="offline" data-module="doku"><a class="kpi" href="#probleme=offline"><span class="kpi-value">…</span><span class="kpi-label">Geräte offline</span><span class="kpi-meta">Wird geladen …</span></a></li>
+        <li data-fristen><a class="kpi" id="kpi-fristen" href="https://doku.{{env "DOMAIN" | html}}/#/datenpflege/fristen?tage=30"><span class="kpi-value">…</span><span class="kpi-label">Fristen ≤ 30 Tage</span><span class="kpi-meta">Wird geladen …</span></a></li>
       </ul>
       <div id="worklist-degraded"></div>
       <div class="dash-columns">
@@ -275,6 +276,6 @@
   <script src="/shared/dialog.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/app.js?v=20260929-d4"></script>
+  <script src="/app.js?v=20261002-p17"></script>
 </body>
 </html>

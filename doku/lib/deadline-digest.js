@@ -64,14 +64,17 @@ function germanDate(iso) {
   return `${d}.${m}.${y}`;
 }
 
-// Fristen einsammeln. Die drei Quellen sind dieselben wie in GET /api/ablauf (assets-routes.js):
-// Assets mit Ablauffeld, Lizenzen, Zugangsdaten mit Erneuerungsintervall. Alle drei lassen Kunden
+// Fristen einsammeln. Die Quellen sind dieselben wie in GET /api/ablauf (assets-routes.js):
+// Assets mit Ablauffeld, Lizenzen, Zugangsdaten mit Erneuerungsintervall, Garantie. Alle lassen Kunden
 // im Papierkorb bereits weg. Die Zeilen werden hier auf das Nötigste reduziert.
-async function collect({ expiringAssets, expiringLicenses, expiringCredentials, now = Date.now() }) {
-  const [assetItems, licenseRows, credentialRows] = await Promise.all([
+// Vierte Quelle (Paket P17 fristen): Garantieende der Geräte, optional — ohne die Abhängigkeit
+// bleibt der Digest, wie er war. Nur Gerätename und Datum, nie Seriennummer oder IP.
+async function collect({ expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, now = Date.now() }) {
+  const [assetItems, licenseRows, credentialRows, warrantyRows] = await Promise.all([
     expiringAssets({ days: WINDOW_DAYS }),
     expiringLicenses(WINDOW_DAYS),
     expiringCredentials(WINDOW_DAYS),
+    typeof expiringWarranties === "function" ? expiringWarranties(WINDOW_DAYS) : [],
   ]);
   const items = [];
   for (const a of assetItems || []) {
@@ -82,6 +85,9 @@ async function collect({ expiringAssets, expiringLicenses, expiringCredentials, 
   }
   for (const c of credentialRows || []) {
     items.push({ customerId: c.customer_id, customer: c.customer_name, kind: "credential", label: null, date: c.rotate_date });
+  }
+  for (const w of warrantyRows || []) {
+    items.push({ customerId: w.customer_id, customer: w.customer_name, kind: "warranty", label: `Garantie „${w.name || "ohne Name"}“`, date: w.warranty_until });
   }
   return items
     .map((i) => ({ ...i, daysLeft: daysUntil(i.date, now) }))

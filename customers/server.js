@@ -21,6 +21,7 @@ const { normalizeName, normalizeEmail } = require("./lib/normalize");
 const { nextNumber, numberPrefix, setNumberPrefix, validatePrefix } = require("./lib/numbers");
 const { COCKPIT_APPS } = require("./lib/apps");
 const { cockpit } = require("./lib/cockpit");
+const { deadlines: fristenDeadlines, parseDays: parseFristenDays } = require("./lib/console/deadlines");
 const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = require("./lib/merge");
 const { parseCustomerCsv, customersToCsv, csvTemplate, csvCell } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
@@ -239,6 +240,15 @@ function createApp(options = {}) {
   const cockpitLimiter = createRateLimiter({ limit: COCKPIT_LIMIT_PER_MIN });
   const limitCockpit = (req, res, next) => {
     const r = cockpitLimiter(authUser(req).username || "(anonym)");
+    if (r.ok) return next();
+    res.setHeader("Retry-After", String(r.retryAfter));
+    return res.status(429).json({ error: "Zu viele Anfragen. Bitte einen Moment warten." });
+  };
+  // Die Fristen-Karte der Kundenakte (Paket P17 fristen) lädt zusätzlich zum Cockpit: eigener Topf, damit
+  // eine geöffnete Kundenakte das Kontingent des Cockpits nicht halbiert.
+  const deadlinesLimiter = createRateLimiter({ limit: COCKPIT_LIMIT_PER_MIN });
+  const limitDeadlines = (req, res, next) => {
+    const r = deadlinesLimiter(authUser(req).username || "(anonym)");
     if (r.ok) return next();
     res.setHeader("Retry-After", String(r.retryAfter));
     return res.status(429).json({ error: "Zu viele Anfragen. Bitte einen Moment warten." });
@@ -1807,6 +1817,20 @@ function createApp(options = {}) {
     const caller = authUser(req);
     const result = await cockpit(row.id, { apps, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups });
     res.json(result);
+  });
+
+  // Fristen-Zentrale (Paket P17 fristen): alle Fristen dieses Kunden aus doku, status, tickets und
+  // emergency in einer Liste (lib/console/deadlines.js). Dieselben Regeln wie das Cockpit darüber:
+  // nur Module, die der Nutzer sehen darf, Cache je Gruppenzuschnitt, Mengenbremse; ein Ausfall
+  // degradiert nur dieses Modul. `days` 1–365 (Vorgabe 90).
+  app.get("/api/customers/:id/deadlines", limitDeadlines, async (req, res) => {
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const parsed = parseFristenDays(req.query.days);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const caller = authUser(req);
+    const mods = allowedWithCapability("deadlines", caller.groups);
+    res.json(await fristenDeadlines({ mods, customer: row.id, days: parsed.days, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, cache: consoleCache, actor: caller.username, groups: caller.groups }));
   });
 
   app.post("/api/customers/:id/merge-preview", (req, res) => {

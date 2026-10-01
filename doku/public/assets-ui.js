@@ -869,7 +869,7 @@ async function renderAblaufView(query) {
   // Spec §4.1 — beide gelten, damit ein Link aus der Spezifikation nicht auf „Alle Kunden" landet.
   const rawCustomer = String(query.get("kunde") || query.get("customerId") || "");
   const customerId = /^\d+$/.test(rawCustomer) ? rawCustomer : "";
-  const art = ["asset", "license", "credential", "m365"].includes(String(query.get("art") || "")) ? String(query.get("art")) : "";
+  const art = ["asset", "license", "credential", "m365", "warranty"].includes(String(query.get("art") || "")) ? String(query.get("art")) : "";
 
   const params = new URLSearchParams({ days: String(days) });
   if (customerId) params.set("customerId", customerId);
@@ -890,7 +890,7 @@ async function renderAblaufView(query) {
         <h1>Abläufe</h1>
         <p class="mt-1 mb-0 mx-0 muted">
           Alles, was in den nächsten ${days} Tagen abläuft oder schon abgelaufen ist — Ablauffelder der Assets,
-          Ablaufdaten der Lizenzen und fällige Erneuerungen von Zugangsdaten, über alle Kunden.
+          Ablaufdaten der Lizenzen, fällige Erneuerungen von Zugangsdaten und das Garantieende der Geräte, über alle Kunden.
         </p>
       </div>
     </div>
@@ -909,11 +909,12 @@ async function renderAblaufView(query) {
       </select>
       <label for="ablauf-art">Art</label>
       <select id="ablauf-art">
-        <option value="" ${art === "" ? "selected" : ""}>Assets, Lizenzen und Zugangsdaten</option>
+        <option value="" ${art === "" ? "selected" : ""}>Assets, Lizenzen, Zugangsdaten und Garantien</option>
         <option value="asset" ${art === "asset" ? "selected" : ""}>nur Assets</option>
         <option value="license" ${art === "license" ? "selected" : ""}>nur Lizenzen</option>
         <option value="credential" ${art === "credential" ? "selected" : ""}>nur Zugangsdaten</option>
         <option value="m365" ${art === "m365" ? "selected" : ""}>nur Microsoft-365-Verlängerungen</option>
+        <option value="warranty" ${art === "warranty" ? "selected" : ""}>nur Garantien (Geräte)</option>
       </select>
     </form>
 

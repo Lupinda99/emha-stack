@@ -21,6 +21,7 @@ const { contractUsage, todayIso } = require("./contracts");
 const PROJECTS = require("./projects");
 const CSAT = require("./csat");
 const { HOURLY_TICKET_CAP, sourceLabel } = require("./alerts");
+const CONTRACT_REMINDERS = require("./contract-reminders");
 
 const MODULE = "tickets";
 const HOUR = 60 * 60 * 1000;
@@ -194,6 +195,11 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
   }
   items.push(...floodAttentionItems(db, { now, baseUrl }));
   items.push(...csatAttentionItems(db, { now, baseUrl, names }));
+  // Vertragsablauf (Paket P17 fristen): ein Eintrag je Vertrag ab der Stufe 60 Tage; wie ein überfälliges
+  // Fälligkeitsdatum einsortiert, älteste Frist zuerst.
+  for (const it of CONTRACT_REMINDERS.attentionItems(db, { now, baseUrl })) {
+    items.push({ ...it, _rank: RULE_RANK.faellig_ueberfaellig, _since: Date.parse(it.dueAt) });
+  }
   items.sort((a, b) => a._rank - b._rank || a._since - b._since);
   return items.slice(0, limit).map(({ _rank, _since, ...rest }) => rest);
 }

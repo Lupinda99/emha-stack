@@ -265,7 +265,7 @@ function demoCustomers(today) {
       notes: "Bauunternehmen in Ulm, 25 Arbeitsplätze, ein Server, Baustellen-Tablets.",
       formEnabled: true,
       // slaCalendar: Musterbau rechnet Fristen in Geschäftszeit (Mo–Fr 8–17, Feiertage Baden-Württemberg).
-      contract: { slaCalendar: "business", name: "Wartung Basis 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: monthStart(today), renewsAt: addDays(today, 200), hourlyRate: 95, feeCents: 85000, overageCents: 11000, sla: { response: { kritisch: 1, hoch: 4, normal: 8, niedrig: 24 }, resolve: { kritisch: 8, hoch: 24, normal: 48, niedrig: 120 } } },
+      contract: { slaCalendar: "business", stagedRenewal: true, name: "Wartung Basis 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: monthStart(today), renewsAt: addDays(today, 20), hourlyRate: 95, feeCents: 85000, overageCents: 11000, sla: { response: { kritisch: 1, hoch: 4, normal: 8, niedrig: 24 }, resolve: { kritisch: 8, hoch: 24, normal: 48, niedrig: 120 } } },
     },
     {
       name: "Zahnarztpraxis Dr. Beispiel",
@@ -385,7 +385,7 @@ function run({ dryRun = false, contacts = null } = {}) {
   const now = Date.now();
   const today = todayIso(now);
   const summary = {
-    customersCreated: 0, customersExisting: 0, contractsCreated: 0, contractsExisting: 0, contractsUpdated: 0, ticketsCreated: 0, ticketsExisting: 0,
+    customersCreated: 0, customersExisting: 0, contractsCreated: 0, contractsExisting: 0, contractsUpdated: 0, contractRenewalsSet: 0, ticketsCreated: 0, ticketsExisting: 0,
     tagsCreated: 0, templatesCreated: 0, textTemplatesCreated: 0, recurringCreated: 0, recurringExisting: 0, automationsCreated: 0, automationsExisting: 0,
   };
 
@@ -443,6 +443,19 @@ function run({ dryRun = false, contacts = null } = {}) {
       summary.contractsExisting++;
       // Bestand aus der Zeit vor dem Geschäftszeiten-Kalender (Migration 35 setzt 24/7): der
       // Demo-Vertrag wird nachgezogen. Nur der Vertrag — bestehende Tickets behalten ihre Fristen.
+      // P17 fristen: der Demo-Vertrag der Musterbau GmbH läuft „in 20 Tagen“ ab, damit Vertragsstufe,
+      // Attention und Fristen-Zentrale etwas zeigen. Ein Bestandsvertrag ohne nahes Ablaufdatum (leer,
+      // abgelaufen oder > 60 Tage) wird nachgezogen; ein bereits naher Termin bleibt, wie er ist.
+      if (def.contract.renewsAt && def.contract.stagedRenewal) {
+        const left = contract.renews_at ? Math.round((Date.parse(contract.renews_at) - Date.parse(today)) / 86400000) : null;
+        if (left === null || left < 0 || left > 60) {
+          summary.contractRenewalsSet++;
+          if (!dryRun) {
+            db.prepare("UPDATE contracts SET renews_at = ? WHERE id = ?").run(def.contract.renewsAt, contract.id);
+            contract = { ...contract, renews_at: def.contract.renewsAt };
+          }
+        }
+      }
       if (!dryRun && def.contract.slaCalendar && contract.sla_calendar !== def.contract.slaCalendar) {
         db.prepare("UPDATE contracts SET sla_calendar = ? WHERE id = ?").run(def.contract.slaCalendar, contract.id);
         contract = { ...contract, sla_calendar: def.contract.slaCalendar };
@@ -1121,7 +1134,7 @@ function printSummary(summary, dryRun) {
   const verb = dryRun ? "würden angelegt" : "angelegt";
   console.log(`tickets Demo-Seed${dryRun ? " (--dry-run)" : ""}`);
   console.log(`  Kunden ${verb}: ${summary.customersCreated} (bereits vorhanden: ${summary.customersExisting})`);
-  console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting}${summary.contractsUpdated ? `, auf Geschäftszeiten umgestellt: ${summary.contractsUpdated}` : ""})`);
+  console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting}${summary.contractsUpdated ? `, auf Geschäftszeiten umgestellt: ${summary.contractsUpdated}` : ""}${summary.contractRenewalsSet ? `, Ablaufdatum auf „in 20 Tagen“ gesetzt: ${summary.contractRenewalsSet}` : ""})`);
   console.log(`  Tickets ${verb}: ${summary.ticketsCreated} (bereits vorhanden: ${summary.ticketsExisting})`);
   console.log(`  Verlaufs-Tickets des Vormonats (Kundenbericht) ${verb}: ${summary.historyTicketsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated} · Textvorlagen ${verb}: ${summary.textTemplatesCreated}`);
@@ -1139,7 +1152,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Zufriedenheit (Demo-Bewertungen aus dem Kundenportal, eine davon schlecht) ${verb}: ${summary.csatRatingsCreated || 0}`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && !summary.contractRenewalsSet && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

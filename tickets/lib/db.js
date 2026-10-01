@@ -1354,6 +1354,27 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Paket P17 fristen (2026-10-01): Protokoll der Vertragsablauf-Erinnerungen (lib/contract-reminders.js).
+  // Eine Zeile je (Vertrag, Stufe 60/30/7, Ablaufdatum): das Datum gehört in den Schlüssel, damit die
+  // Stufen nach einer Verlängerung neu laufen — ohne es blockierte die Zeile des Vorjahres jede
+  // Erinnerung für immer. Folgt dem Vertrag (ON DELETE CASCADE); alte Zeilen bleiben als Verlauf.
+  // Rein additiv.
+  {
+    version: 52,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS contract_reminder_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          contract_id INTEGER NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+          stage INTEGER NOT NULL,
+          renews_at TEXT NOT NULL,
+          sent_at INTEGER NOT NULL,
+          UNIQUE (contract_id, stage, renews_at)
+        );
+        CREATE INDEX IF NOT EXISTS idx_contract_reminder_log_contract ON contract_reminder_log(contract_id);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
