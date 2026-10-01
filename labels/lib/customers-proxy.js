@@ -1,4 +1,5 @@
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 // Server-Proxy zum zentralen Kundenstamm (Variante B, siehe
 // docs/superpowers/specs/2026-09-21-kundenstamm-design.md und docs/module/customers.md).
@@ -70,8 +71,11 @@ function createCustomersProxy({
 
   // AbortSignal.timeout gilt für die ganze Antwort einschließlich Body.
   async function fetchFresh() {
-    const res = await doFetch(`${root}/api/internal/customers?since=0`, {
-      headers: { "X-Internal-Auth": secret || "", "X-Origin-App": app, accept: "application/json" },
+    const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
+      fetch: doFetch,
+      iss: app,
+      legacySecret: secret || "",
+      headers: { accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
