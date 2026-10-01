@@ -2188,5 +2188,7 @@ zu bemerken.
   5 min gemerkt) — alles `rmm.view`. Summary-Fan-out: Kachel „Gesundheitsscore“ (`value` „58 · kritisch“, Schwere aus der Stufe,
   `meta` mit Trend und kritischen Geräten) und Feld `health`; Attention `doku:health-low:<kunde>:<tag>` „Kunde unter 60: n Geräte
   kritisch“ (warning). Oberfläche `public/health-score-ui.js`.
+- Demo: `seed-demo-rmm.js` `HEALTH` (Musterbau: PC-KRUEGER kritisch mit Update seit 41 Tagen und offenem Fund samt
+  Bedrohungsalarm, SRV-DC01 gut, 30 Tage Verlauf je Agent und Kunde), Nachzug `seed-demo.js runHealth` (Marke `rmm_demo_health`).
 - Tests: `lib/health-score.test.js`, `lib/health-score-store.test.js`, `lib/health-score-routes.test.js` (express),
   `lib/health-score-db.test.js` (`TEST_DB=1`), `health-score-ui.test.js`, `central-customers.test.js`, `console-api.test.js`.
