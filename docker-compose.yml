@@ -1137,6 +1137,9 @@ services:
       KNOW_URL: http://know:3000
       EMERGENCY_URL: http://emergency:3000
       RUNBOOKS_URL: http://runbooks:3000
+      # P9 portal-eins: Bereiche Status (status) und Dateien (share) -- Vorgabewerte wie hier.
+      STATUS_URL: http://status:3000
+      SHARE_URL: http://share:3000
       PUBLIC_BASE_URL: https://portal.${DOMAIN}
       # Re-Audit R2 (R-P1): Kontakt in /.well-known/security.txt (mailto:… oder https://…);
       # leer = mailto:security@<DOMAIN>.

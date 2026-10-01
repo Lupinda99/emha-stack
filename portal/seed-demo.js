@@ -45,6 +45,10 @@ kann, ohne den Anmeldepfad zu ändern).
 Voraussetzung: einer der Demo-Kontakte hat in customers schon Portalzugang gesetzt (einmaliger
 Klick in der Kundenakte, außerhalb dieses Pakets) -- sonst meldet das Skript das.
 
+Bereiche Status und Dateien (P9): bei Musterbau GmbH schaltet customers/seed-demo.js beide ein,
+status/seed-demo.js zeigt zwei Monitore und share/seed-demo.js eine Freigabe im Portal -- das
+Portal selbst speichert dafür nichts.
+
 Aufruf:
   node seed-demo.js [--dry-run] [--help]
 
