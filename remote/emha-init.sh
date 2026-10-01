@@ -88,6 +88,16 @@ cp "$SHARED"/fonts/*.woff2 "$PACK/styles/fonts/" 2>/dev/null || echo "Branding: 
 cp /emha-theme/theme.js "$PACK/scripts/theme.js" 2>/dev/null || true
 if [[ -f "$BRAND_DIR/logo.svg" ]]; then cp "$BRAND_DIR/logo.svg" "$PACK/emha/logo.svg"; fi
 
+# --- WebRTC (Nutzerentscheidung 2026-10-01: „fast live“) -----------------------------------
+# Bild und Eingaben gehen nach dem Aufbau direkt zwischen Browser und Agent statt über diesen
+# Server. Dafür fragt der Browser einen STUN-Server nach seiner öffentlichen Adresse (Cloudflare,
+# Google — die sehen dabei die IP von Techniker und Kunden-PC; vom Nutzer so abgenickt). Klappt
+# keine direkte Verbindung, bleibt die Sitzung auf dem Weg über den Server. Die Konsole nutzt
+# WebRTC nie (der Agent lehnt es dort ab). REMOTE_WEBRTC=0 schaltet es aus (z. B. für eine
+# Installation, die keine fremden STUN-Server will).
+WEBRTC=true
+[[ "${REMOTE_WEBRTC:-1}" == "0" ]] && WEBRTC=false
+
 jq -n \
   --arg host "$REMOTE_HOST" \
   --arg key "${REMOTE_LOGIN_KEY:-}" \
@@ -95,6 +105,7 @@ jq -n \
   --arg brand "${BRAND_NAME:-emha.app}" \
   --arg accent "$ACCENT" \
   --argjson logo "$LOGO_OK" \
+  --argjson webrtc "$WEBRTC" \
   '{
     "$schema": "https://raw.githubusercontent.com/Ylianst/MeshCentral/master/meshcentral-config-schema.json",
     settings: ({
@@ -108,7 +119,8 @@ jq -n \
       selfUpdate: false,
       AgentPong: 300,
       AllowFraming: false,
-      WebRTC: false,
+      WebRTC: $webrtc,
+      webrtcConfig: { iceServers: [ { urls: "stun:stun.cloudflare.com:3478" }, { urls: "stun:stun.l.google.com:19302" } ] },
       plugins: { enabled: false },
       # MPS (Intel AMT) braucht hier niemand und soll keinen Port öffnen.
       mpsPort: 0

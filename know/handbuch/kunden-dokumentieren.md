@@ -220,7 +220,9 @@ Agent-Version. Rechts oben stehen **Ticket anlegen** (das Gerät ist schon gewä
   Konsole oder Dateien, je nachdem, was du gewählt hast. Der Bildschirm läuft immer in höchster
   Qualität, voller Größe und mit der schnellsten Bildrate. Unter **Einstellungen** kannst du das für
   die laufende Sitzung ändern, beim nächsten Öffnen gilt wieder das Höchste. Unten rechts stehen die
-  Dauer der Sitzung und, sobald gemessen, die Verzögerung in Millisekunden. Hell oder dunkel richtet
+  Dauer der Sitzung und, sobald gemessen, die Verzögerung in Millisekunden. Wenn es das Netz zulässt,
+  läuft das Bild direkt zwischen deinem Browser und dem Gerät statt über unseren Server; der Status
+  zeigt dann „Verbunden, WebRTC“. Sonst bleibt es beim Weg über den Server. Hell oder dunkel richtet
   sich nach deiner Einstellung in den Apps.
 - **Hinweisleisten** unter dem Kopf: ein offener Vorfall (**Vorfall öffnen**), eine laufende Wartung
   (**Wartung beenden**), ein Agent, der auf **Freigabe** wartet, ein Agent in Quarantäne und „Meldet

@@ -1958,6 +1958,7 @@ ab Agent 2.7.0, Recht `rmm.agent.uninstall`); ältere Agenten nennt die Antwort 
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
 | `REMOTE_GRANT_MINUTES` | wie lange das Fernsteuerungs-Recht eines Technikers auf ein Gerät gilt, Vorgabe 120 (10–720) — kein Geheimnis, optional |
 | `REMOTE_CONTROL_URL` | Steuerkanal zu MeshCentral, Vorgabe `ws://remote:4430/control.ashx` — optional |
+| `REMOTE_WEBRTC` | (Container remote) `0` schaltet WebRTC aus, Vorgabe an: der Bildschirm läuft dann, wenn möglich, direkt Browser–Agent, der Browser fragt dafür STUN bei Cloudflare/Google — kein Geheimnis, optional |
 | `RUNBOOKS_URL` | Basisadresse von runbooks für die Offboarding-Liste, Vorgabe `http://runbooks:3000` |
 | `PORT` | Standard 3000 |
 

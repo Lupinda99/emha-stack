@@ -8,6 +8,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Geändert (Fernsteuerung WebRTC, Nutzerentscheidung 2026-10-01)
+- **Direkte Verbindung**: MeshCentral `WebRTC: true` mit STUN von Cloudflare und Google (`webrtcConfig`). Nach dem
+  Aufbau über den Server wechselt der Bildschirm, wenn das Netz es zulässt, auf eine direkte Verbindung Browser–Agent
+  (Status „Verbunden, WebRTC“); sonst bleibt er auf dem Server-Weg. Die Konsole bleibt immer auf dem Server-Weg
+  (Agent lehnt WebRTC dort ab). Abschaltbar mit `REMOTE_WEBRTC=0` im Container remote.
+
 ### Geändert (Fernsteuerungs-Fenster, Nutzerwunsch 2026-10-01)
 - **Bild immer in höchster Qualität**: Qualität 100 %, Skalierung 100 %, Bildrate „Schnell“ (50 ms) bei jedem
   Öffnen (vorher MeshCentral-Vorgabe 40 %). Im Dialog Einstellungen änderbar bis zum nächsten Öffnen.
