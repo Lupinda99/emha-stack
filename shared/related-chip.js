@@ -59,13 +59,14 @@
   }
 
   // --- Markup (rein) ----------------------------------------------------------------------------
-  function summaryText(data) {
+  // `context` (z. B. „Kunde", „Gerät PC-12") unterscheidet zwei Chips in einem Kopf.
+  function summaryText(data, context) {
     const groups = data && Array.isArray(data.groups) ? data.groups : [];
     const parts = groups.map((g) => g && g.summary).filter(Boolean);
     if (!parts.length) return "";
     const shown = parts.length > MAX_PARTS + 1 ? parts.slice(0, MAX_PARTS) : parts;
     const rest = parts.length - shown.length;
-    return `Verknüpft: ${shown.join(" · ")}${rest ? ` · +${rest} weitere` : ""}`;
+    return `Verknüpft${context ? ` (${String(context).slice(0, 60)})` : ""}: ${shown.join(" · ")}${rest ? ` · +${rest} weitere` : ""}`;
   }
 
   function requestUrl({ ref, customer, label } = {}) {
@@ -77,12 +78,13 @@
     return `/api/console/related?${params.toString()}`;
   }
 
-  function chipHtml({ ref, customer, label } = {}) {
+  function chipHtml({ ref, customer, label, context } = {}) {
     const r = validRef(ref);
     if (!r) return "";
     const attrs = [`data-ref="${escapeHtml(r)}"`];
     if (customer && UUID_RE.test(customer)) attrs.push(`data-customer="${escapeHtml(customer.toLowerCase())}"`);
     if (label) attrs.push(`data-label="${escapeHtml(String(label).slice(0, 80))}"`);
+    if (context) attrs.push(`data-context="${escapeHtml(String(context).slice(0, 60))}"`);
     return `<button type="button" class="chip related-chip" ${attrs.join(" ")} aria-haspopup="dialog" aria-expanded="false" aria-busy="true">${LINK_ICON}<span class="related-chip-text">Verknüpft …</span></button>`;
   }
 
@@ -125,11 +127,11 @@
     return slug;
   }
 
-  function popoverHtml(data) {
+  function popoverHtml(data, { context } = {}) {
     const groups = data && Array.isArray(data.groups) ? data.groups : [];
     const degraded = data && Array.isArray(data.degraded) ? data.degraded : [];
     return (
-      '<div class="related-pop-head">Verknüpft</div>' +
+      `<div class="related-pop-head">Verknüpft${context ? ` (${escapeHtml(String(context).slice(0, 60))})` : ""}</div>` +
       groups.map(groupHtml).join("") +
       (degraded.length ? `<p class="related-degraded" role="status">Nicht erreichbar: ${escapeHtml(degraded.map((d) => appName(d.module)).join(", "))}</p>` : "")
     );
@@ -155,7 +157,7 @@
   async function load(chip, { fetchImpl = typeof fetch === "function" ? fetch : null, memo = pageMemo } = {}) {
     const url = requestUrl({ ref: chip.getAttribute("data-ref"), customer: chip.getAttribute("data-customer"), label: chip.getAttribute("data-label") });
     const data = url && fetchImpl ? await fetchRelated(url, { fetchImpl, memo }) : null;
-    const text = summaryText(data);
+    const text = summaryText(data, chip.getAttribute("data-context"));
     chip.removeAttribute("aria-busy");
     if (!text) {
       chip.hidden = true;
@@ -211,7 +213,12 @@
     if (!chip._related) return;
     ensurePop();
     if (openChip && openChip !== chip) close(false);
-    pop.innerHTML = popoverHtml(chip._related);
+    // Steht der Chip in einem Dialog oder einer Seitenleiste (know: Eintrag im Overlay), hängt die
+    // Liste dort — sonst hielte deren Fokusfalle die Tastatur fest und ein Klick hineinzu zählte
+    // als „außerhalb".
+    const host = chip.closest(".overlay, dialog, [role='dialog'], .sheet, .sidepanel") || document.body;
+    if (pop.parentNode !== host) host.appendChild(pop);
+    pop.innerHTML = popoverHtml(chip._related, { context: chip.getAttribute("data-context") });
     pop.hidden = false;
     chip.setAttribute("aria-expanded", "true");
     chip.setAttribute("aria-controls", pop.id);

@@ -28,6 +28,10 @@ test("summaryText: Verknüpft mit Trennpunkten, ab vier Teilen „+N weitere“,
   assert.equal(R.summaryText(many), "Verknüpft: 1 Dinge · 2 Dinge · 3 Dinge · +2 weitere");
   assert.equal(R.summaryText({ groups: [] }), "");
   assert.equal(R.summaryText(null), "");
+  // Zwei Chips in einem Kopf (Ticketakte: Kunde und Gerät) unterscheidet der Kontext.
+  assert.equal(R.summaryText({ groups: [{ summary: "Agent online" }] }, "Gerät PC-12"), "Verknüpft (Gerät PC-12): Agent online");
+  assert.match(R.chipHtml({ ref: "emha:doku:device:g12", context: "Gerät <PC>" }), /data-context="Gerät &lt;PC&gt;"/);
+  assert.match(R.popoverHtml({ groups: [] }, { context: "Kunde" }), /^<div class="related-pop-head">Verknüpft \(Kunde\)<\/div>/);
 });
 
 test("requestUrl: same-origin Console-API, Referenz und Kontext als Parameter", () => {
