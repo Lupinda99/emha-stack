@@ -37,6 +37,7 @@ const V = require("./validate");
 const N = require("./notify");
 const portalContext = require("./portal-context");
 const { STATUS_WORDS, PRIORITY_WORDS } = require("./console");
+const CSAT = require("./csat");
 
 const PAGE_SIZE = 50;
 const NUMBER_FILTER_MAX = 10;
@@ -92,6 +93,8 @@ function registerPortalRoutes(
     notifyStaff = () => {},
     // Welle 4: Angebote im Portal (lib/quotes-routes.js portalExtension) hängen sich hier in den Router.
     extend = null,
+    // P16 csat: wird in der Transaktion der Bewertung aufgerufen (Ereignis ticket.csat_answered).
+    onRated = () => {},
   }
 ) {
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
@@ -547,7 +550,8 @@ function registerPortalRoutes(
   // ================================================================================================
   const smallJson = express.json({ limit: "8kb" });
   const REASON_MAX = 1000;
-  const RATING_COMMENT_MAX = 1000;
+  // P16 csat: Kommentar zur Bewertung höchstens 500 Zeichen (vorher 1000; die Oberfläche zählt mit).
+  const RATING_COMMENT_MAX = CSAT.COMMENT_MAX;
   function cleanText(value, max) {
     return typeof value === "string" ? value.replace(/\r\n/g, "\n").trim().slice(0, max) : "";
   }
@@ -570,7 +574,7 @@ function registerPortalRoutes(
         // Status in der Transaktion neu lesen: zwei gleichzeitige Klicks sollen nichts doppelt anlegen.
         const fresh = q1(ticket.id);
         if (!fresh || fresh.status !== "geloest") return false;
-        setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal bestätigt" });
+        setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal bestätigt", portal: true });
         addEvent(ticket.id, null, "portal_confirmed", { contactName: who, contactCentralId: ctx.contactId, eigenerVorgang: ticket.contact_central_id === ctx.contactId }, now);
         return true;
       })();
@@ -586,7 +590,7 @@ function registerPortalRoutes(
         const text = reason ? `Vorgang im Kundenportal geschlossen. Begründung: ${reason}` : "Vorgang im Kundenportal geschlossen.";
         db.prepare("INSERT INTO ticket_comments (ticket_id, author, origin, origin_contact_id, body, internal, created_at) VALUES (?, ?, 'portal', ?, ?, 0, ?)")
           .run(ticket.id, who, ctx.contactId, text, now);
-        setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal geschlossen" });
+        setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal geschlossen", portal: true });
         addEvent(ticket.id, null, "portal_closed", { contactName: who, contactCentralId: ctx.contactId, eigenerVorgang: ticket.contact_central_id === ctx.contactId, grund: reason || null }, now);
         return true;
       })();
@@ -612,8 +616,9 @@ function registerPortalRoutes(
     const now = Date.now();
     const who = (ctx.name || "").trim().slice(0, 200) || "Kontakt im Kundenportal";
     const inserted = db.transaction(() => {
-      const info = db.prepare("INSERT OR IGNORE INTO ticket_ratings (ticket_id, contact_central_id, score, comment, created_at) VALUES (?, ?, ?, ?, ?)")
-        .run(ticket.id, ctx.contactId, score, comment, now);
+      // assignee: der Zuständige zum Zeitpunkt der Bewertung (Auswertung je Techniker, P16 csat).
+      const info = db.prepare("INSERT OR IGNORE INTO ticket_ratings (ticket_id, contact_central_id, score, comment, created_at, assignee) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(ticket.id, ctx.contactId, score, comment, now, ticket.assignee || null);
       if (!info.changes) return false;
       // „Landet im Ticket“: als interne Notiz im Verlauf (Techniker sehen sie, der Kunde sieht
       // seine Bewertung im Portal ohnehin über `rating`).
@@ -621,6 +626,11 @@ function registerPortalRoutes(
       db.prepare("INSERT INTO ticket_comments (ticket_id, author, origin, origin_contact_id, body, internal, created_at) VALUES (?, ?, 'portal', ?, ?, 1, ?)")
         .run(ticket.id, who, ctx.contactId, text, now);
       addEvent(ticket.id, null, "portal_rating", { contactName: who, score }, now);
+      try {
+        onRated({ ticket: q1(ticket.id), score, now });
+      } catch (err) {
+        console.error("tickets: Ereignis zur Bewertung fehlgeschlagen:", err && err.message);
+      }
       return true;
     })();
     if (!inserted) return res.status(409).json({ error: "Dieser Vorgang wurde bereits bewertet." });

@@ -89,6 +89,7 @@ const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
 const PORTAL_LINK = require("./lib/portal-link");
 const portalNotifyMail = require("./lib/portal-notify-mail");
+const CSAT = require("./lib/csat");
 const VIEWS = require("./lib/saved-views");
 const USER_NAV = require("./lib/user-nav");
 const TXT = require("./lib/text-templates");
@@ -360,6 +361,9 @@ function createApp(options = {}) {
       N.notifyTicket(db, { ticket, kind: "mail", event: N.EVENTS.customerReply, text, actor: null, url: ticketUrl(ticket), now: Date.now() })
         .catch((err) => console.error("tickets: Hinweis zur Portal-Aktion fehlgeschlagen:", err && err.message));
     },
+    // P16 csat: Bewertung im Portal -> Ereignis ticket.csat_answered (Score und Kennzeichen "schlecht",
+    // nie der Kommentar). Läuft in der Transaktion der Bewertung (Outbox), wirft nie.
+    onRated: ({ ticket, score, now }) => emitTicketEvent("ticket.csat_answered", ticket, { actor: null, now, data: { score, bad: CSAT.isBad(score) } }),
   });
 
   // Zählbasis der Pauschalen je Gerät/Benutzer aus doku (lib/doku-devices.js fetchBillingCounts).
@@ -391,6 +395,14 @@ function createApp(options = {}) {
       let at = items.map((it) => it.kind).lastIndexOf("count");
       at = at < 0 ? 0 : at + 1;
       items.splice(at, 0, { kind: "count", label: "Offene Angebote", value: quoteInfo.open, url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/angebote", row.central_id) });
+    }
+    // Zufriedenheit (P16 csat): Kachel direkt hinter den Zählern, nur mit dem Recht der Berichte (wie die
+    // Auswertung selbst) und nur, wenn es etwas zu zeigen gibt.
+    const csatItem = CSAT.summaryItem(db, row, { url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/stats", row.central_id) });
+    if (csatItem && await consoleHasPerm(req, "abrechnung.sehen")) {
+      let at = items.map((it) => it.kind).lastIndexOf("count");
+      at = at < 0 ? 0 : at + 1;
+      items.splice(at, 0, csatItem);
     }
     const unitItems = await unitSummaryItems(req, row);
     if (unitItems.length) {
@@ -957,7 +969,7 @@ function createApp(options = {}) {
 
   // Ein Ereignis zu einem Ticket. `data` trägt bewusst KEINE Beschreibung und keine Melderdaten:
   // nur Nummer, gekürzter Titel, Priorität, Status (Vertrag 2.3).
-  function emitTicketEvent(type, ticket, { actor, now = Date.now() } = {}) {
+  function emitTicketEvent(type, ticket, { actor, now = Date.now(), data: extraData = null } = {}) {
     if (!events || !ticket) return;
     try {
       const customer = q.customer.get(ticket.customer_id) || {};
@@ -969,7 +981,7 @@ function createApp(options = {}) {
         customer_id: customer.central_id || null,
         actor: { kind: actor ? "user" : "system", name: actor || "tickets" },
         subject: { type: "ticket", id: String(ticket.id), label: ticketLabel(ticket.number), url: ticketUrl(ticket) },
-        data: { number: ticket.number, title: String(ticket.title || "").slice(0, 120), priority: ticket.priority, status: ticket.status },
+        data: { number: ticket.number, title: String(ticket.title || "").slice(0, 120), priority: ticket.priority, status: ticket.status, ...(extraData || {}) },
       });
     } catch (err) {
       console.error("tickets: Ereignis konnte nicht abgelegt werden:", err.message);
@@ -1025,6 +1037,8 @@ function createApp(options = {}) {
       contactEmail: row.contact_email,
       notes: row.notes,
       formEnabled: !!row.form_enabled,
+      // P16 csat: Zufriedenheitsabfrage per Mail nach Abschluss (Vorgabe aus).
+      csatEnabled: !!row.csat_enabled,
       // Token nur, wenn aktiv — ein deaktiviertes Formular hat keinen nutzbaren Link.
       formToken: row.form_enabled ? row.form_token : null,
       formUrl: row.form_enabled && row.form_token ? `${PUBLIC_BASE_URL}/f/${row.form_token}` : null,
@@ -1407,6 +1421,9 @@ function createApp(options = {}) {
     // `ticket.closed` gilt für den endgültigen Abschluss — „gelöst" ist im Service Desk noch ein
     // offener Zustand (der Melder kann widersprechen, siehe lib/mail-inbound.js).
     if (status === "geschlossen") emitTicketEvent("ticket.closed", { ...row, status }, { actor, now });
+    // P16 csat: Zufriedenheitsabfrage per Mail -- nicht, wenn der Kunde selbst im Portal geschlossen hat
+    // (dort steht die Bewertung schon bereit; portal-internal.js übergibt extra.portal).
+    if (status === "geschlossen" && !(extra && extra.portal)) requestCsatInBackground({ ...row, status }, now);
     // Alarm-Rückkanal (Re-Audit R1, N9): von Hand gelöst/geschlossen → noch offene doku-Alarme
     // auflösen, wenn die Einstellung an ist (lib/alerts.js closeSourceAlerts). Erst nach dem
     // Commit der laufenden Transaktion, nie blockierend.
@@ -3471,6 +3488,7 @@ function createApp(options = {}) {
     if (!CUSTOMERS_INTERNAL_SECRET) {
       try {
         db.prepare("UPDATE customers SET name = ?, contact_name = ?, contact_email = ?, notes = ? WHERE id = ?").run(v.value.name, v.value.contactName, v.value.contactEmail, v.value.notes, row.id);
+        if (v.value.csatEnabled !== undefined) db.prepare("UPDATE customers SET csat_enabled = ? WHERE id = ?").run(v.value.csatEnabled ? 1 : 0, row.id);
         return res.json({ ok: true });
       } catch (err) {
         if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Kunde mit diesem Namen existiert bereits" });
@@ -3482,6 +3500,7 @@ function createApp(options = {}) {
       // danach lokal — nie den central-gelieferten Namen mit einer zweiten Anweisung überschreiben.
       if (v.value.name !== row.name) await sync.rename(row.id, v.value.name, authUser(req).username);
       db.prepare("UPDATE customers SET contact_name = ?, contact_email = ?, notes = ? WHERE id = ?").run(v.value.contactName, v.value.contactEmail, v.value.notes, row.id);
+      if (v.value.csatEnabled !== undefined) db.prepare("UPDATE customers SET csat_enabled = ? WHERE id = ?").run(v.value.csatEnabled ? 1 : 0, row.id);
       res.json({ ok: true });
     } catch (err) {
       if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
@@ -4196,6 +4215,37 @@ function createApp(options = {}) {
   function afterTicketChangeInBackground(ticket, opts) {
     const p = afterTicketChange(ticket, opts)
       .catch((err) => console.error(`tickets: Folgen der Änderung an ${ticketLabel(ticket.number)} fehlgeschlagen:`, (err && err.message) || err))
+      .finally(() => followUps.delete(p));
+    followUps.add(p);
+  }
+  // P16 csat: Zufriedenheitsabfrage nach dem Schließen. Die billigen Vorbedingungen (Schalter am Kunden,
+  // Ansprechpartner am Ticket) werden sofort geprüft, damit nicht jedes Schließen einen Netzaufruf
+  // kostet; danach läuft alles im Hintergrund wie die übrigen Folgen und wirft nie. Reihenfolge:
+  // Portal-Kontakt auflösen (Zugang, Ticket im Portal sichtbar, Melder = Kontakt), Status nach dem Commit
+  // neu lesen, atomar reservieren (lib/csat.js: je Ticket eine, je Kontakt eine in 7 Tagen), senden,
+  // bei Fehler oder abgeschalteter Mail die Reservierung zurücknehmen.
+  async function maybeRequestCsat(ticket, now) {
+    const customer = q.customer.get(ticket.customer_id);
+    const contact = await resolvePortalContact(ticket);
+    const fresh = q.ticket.get(ticket.id);
+    if (!fresh || fresh.status !== "geschlossen") return { sent: false, reason: "nicht-geschlossen" };
+    const verdict = CSAT.tryReserveRequest(db, { ticket: fresh, customer, contact, now });
+    if (!verdict.ok) return { sent: false, reason: verdict.reason };
+    const link = `${PORTAL_PUBLIC_URL}/ticket.html?ref=${fresh.portal_ref}`;
+    const result = await portalNotifyMail.sendCsatRequest({ to: contact.email, link, number: ticketLabel(fresh.number), subject: fresh.title });
+    if (!result.ok || result.skipped) {
+      CSAT.releaseRequest(db, fresh.id);
+      if (!result.ok && result.reason !== "kein-secret") console.warn("tickets: Zufriedenheitsabfrage nicht versendet:", result.reason);
+      return { sent: false, reason: result.skipped ? "abgeschaltet" : result.reason };
+    }
+    addEvent(fresh.id, null, "csat_requested", { contactName: contact.name || null }, Date.now());
+    return { sent: true };
+  }
+  function requestCsatInBackground(ticket, now) {
+    const customer = q.customer.get(ticket.customer_id);
+    if (!customer || !customer.csat_enabled || !ticket.contact_central_id) return;
+    const p = maybeRequestCsat(ticket, now)
+      .catch((err) => console.error(`tickets: Zufriedenheitsabfrage zu ${ticketLabel(ticket.number)} fehlgeschlagen:`, (err && err.message) || err))
       .finally(() => followUps.delete(p));
     followUps.add(p);
   }
@@ -5760,6 +5810,32 @@ function createApp(options = {}) {
       return res.send(R.toCsv(report, table));
     }
     res.json(report);
+  });
+
+  // Zufriedenheit (P16 csat): Durchschnitt, Verteilung, Antwortquote und Zeile je Techniker. Recht wie die
+  // Berichte (lib/permissions.js: abrechnung.sehen). `customer` optional (lokale Id oder zentrale
+  // Kennung; Papierkorb -> 404), `from`/`to` als ISO-Tage (UTC wie /api/reports/overview), beide oder
+  // keins -- ohne Angabe die letzten 90 Tage. Dieselbe Funktion (lib/csat.js summary) bedient die Kachel der
+  // Kundenakte und den Monatsbericht.
+  app.get("/api/csat/summary", (req, res) => {
+    let customerId = null;
+    const rawCustomer = String(req.query.customer || "").trim();
+    if (rawCustomer) {
+      const customer = /^\d{1,12}$/.test(rawCustomer) ? q.customer.get(Number(rawCustomer)) : db.prepare("SELECT * FROM customers WHERE central_id = ?").get(rawCustomer.slice(0, 64));
+      if (!customer) return res.status(404).json({ error: "Kunde nicht gefunden" });
+      if (!VIS.guardCustomer(db, customer.id, res)) return undefined;
+      customerId = customer.id;
+    }
+    let from = String(req.query.from || "");
+    let to = String(req.query.to || "");
+    if (!from && !to) {
+      const today = new Date();
+      to = today.toISOString().slice(0, 10);
+      from = new Date(today.getTime() - 89 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    }
+    const out = CSAT.summaryForDays(db, { customerId, from, to, names: userDisplayNames() });
+    if (out.error) return res.status(400).json({ error: out.error });
+    res.json(out.summary);
   });
 
   app.get("/api/reports/leistungsnachweis", async (req, res) => {

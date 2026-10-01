@@ -48,4 +48,29 @@ async function sendReplyNotify({ to, link }, { timeoutMs = 8000 } = {}) {
   }
 }
 
-module.exports = { sendReplyNotify };
+// P16 csat: Zufriedenheitsabfrage nach dem Schließen. Gleicher enger Pfad und dasselbe Geheimnis wie
+// oben; der Rumpf trägt NUR {to, link, number, subject} -- Text und Betreff der Mail baut settings
+// (lib/portal-csat-mail.js), vom Ticket stehen darin Nummer und Betreff, sonst nichts. Antwort von
+// settings kann { ok: true, skipped: "abgeschaltet" } sein (Admin hat die Mail global abgeschaltet).
+async function sendCsatRequest({ to, link, number, subject }, { timeoutMs = 8000 } = {}) {
+  const { secret, baseUrl } = config();
+  if (!secret) return { ok: false, reason: "kein-secret" };
+  try {
+    const res = await fetch(`${baseUrl}/api/internal/portal/csat-request`, {
+      method: "POST",
+      headers: { "X-Internal-Auth": secret, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ to, link, number, subject }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status >= 200 && res.status < 300) {
+      const data = await res.json().catch(() => ({}));
+      return data && data.skipped ? { ok: true, skipped: true } : { ok: true };
+    }
+    return { ok: false, status: res.status, reason: reasonFor(res.status) };
+  } catch (err) {
+    const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
+    return { ok: false, reason: timedOut ? "zeitueberschreitung" : "nicht-erreichbar" };
+  }
+}
+
+module.exports = { sendReplyNotify, sendCsatRequest };

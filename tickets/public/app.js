@@ -2833,6 +2833,7 @@ function eventTextFor(e) {
   if (e.kind === "portal_confirmed") return `Im Kundenportal als behoben bestätigt${p.contactName ? ` von ${p.contactName}` : ""}`;
   if (e.kind === "portal_closed") return `Im Kundenportal geschlossen${p.contactName ? ` von ${p.contactName}` : ""}${p.grund ? `: ${p.grund}` : ""}`;
   if (e.kind === "portal_rating") return `Bewertung aus dem Kundenportal: ${p.score} von 5${p.contactName ? ` (${p.contactName})` : ""}`;
+  if (e.kind === "csat_requested") return `Zufriedenheitsabfrage per Mail gesendet${p.contactName ? ` an ${p.contactName}` : ""}`;
   if (e.kind === "kontakt_anonymisiert") return `Kontaktdaten anonymisiert${p.grund ? ` (${p.grund})` : ""}`;
   if (e.kind.startsWith("appointment_")) return appointmentEventText(e); // planning.js
   if (e.kind.startsWith("protocol_")) return protocolEventText(e); // protocol.js
@@ -4277,6 +4278,10 @@ function openCustomerDialog(existing) {
         ${field(`<label for="cu-email">E-Mail</label>`, `<input id="cu-email" type="email" maxlength="254" value="${escapeHtml(c.contactEmail || "")}">`)}
       </div>
       ${field(`<label for="cu-notes">Notizen</label>`, `<textarea id="cu-notes" rows="3" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
+      ${existing ? `<div class="field">
+        <label class="switch-line"><input type="checkbox" role="switch" id="cu-csat" aria-describedby="cu-csat-hint" ${c.csatEnabled ? "checked" : ""}> <span>Zufriedenheitsabfrage per Mail nach Abschluss</span></label>
+        <p class="muted text-xs" id="cu-csat-hint">Beim Schließen eines Tickets bekommt der Ansprechpartner mit Portalzugang eine Mail mit Link zur Bewertung im Kundenportal (höchstens eine je Ticket und je Kontakt in 7 Tagen). Vorgabe: aus.</p>
+      </div>` : ""}
       <p class="field-error form-error" hidden></p>
       ${existing ? autosaveActionsHtml("cu") : `<div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
@@ -4284,7 +4289,7 @@ function openCustomerDialog(existing) {
       </div>`}
     </form>
   `);
-  const readCustomer = () => ({ name: overlay.querySelector("#cu-name").value, contactName: overlay.querySelector("#cu-contact").value, contactEmail: overlay.querySelector("#cu-email").value, notes: overlay.querySelector("#cu-notes").value });
+  const readCustomer = () => ({ name: overlay.querySelector("#cu-name").value, contactName: overlay.querySelector("#cu-contact").value, contactEmail: overlay.querySelector("#cu-email").value, notes: overlay.querySelector("#cu-notes").value, csatEnabled: overlay.querySelector("#cu-csat") ? overlay.querySelector("#cu-csat").checked : undefined });
   // Bestehender Kunde: Ansprechpartner und Notizen speichern sich selbst. Name (geht als Umbenennung
   // an den Kundenstamm und damit an alle Apps) und E-Mail (Zuordnung eingehender Mails) erst mit
   // „Fertig" — bis dahin geht der bisherige Wert mit, der Abgleich läuft also höchstens einmal.

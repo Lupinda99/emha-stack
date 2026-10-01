@@ -118,12 +118,15 @@ function validateCustomer(body) {
   const contactEmail = optStr(b.contactEmail, LIMITS.email);
   if (contactEmail && !EMAIL_RE.test(contactEmail)) return { error: "Kontakt-E-Mail ist keine gültige Adresse" };
   if (tooLong(b.notes, LIMITS.notes)) return { error: `Notizen dürfen höchstens ${LIMITS.notes} Zeichen haben` };
+  // P16 csat: Schalter „Zufriedenheitsabfrage per Mail“; fehlt das Feld, bleibt der Wert unberührt.
+  if (b.csatEnabled !== undefined && typeof b.csatEnabled !== "boolean") return { error: "csatEnabled muss true oder false sein" };
   return {
     value: {
       name,
       contactName: optLine(b.contactName, LIMITS.short),
       contactEmail,
       notes: optStr(b.notes, LIMITS.notes),
+      csatEnabled: b.csatEnabled,
     },
   };
 }
