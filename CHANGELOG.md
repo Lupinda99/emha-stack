@@ -8,6 +8,41 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Textbausteine und Ticketvorlagen mit Aufgaben, Paket D3 vorlagen, 2026-10-01)
+- **tickets Migration 54** (rein additiv): `text_templates` bekommt Bereich (`team`/`personal`), Besitzer, Kategorie,
+  Kürzel, aktiv und Einfüge-Zähler (statt einer zweiten Tabelle; alte Zeilen bleiben Team-Bausteine);
+  `ticket_templates` bekommt Gruppe, „Aufgaben vor dem Schließen erledigen“, aktiv und Änderungszeit; `tickets`
+  trägt die Pflicht aus der Vorlage mit (`require_checklist_before_close`). Die Aufgaben selbst bleiben in
+  `ticket_checklist` (je Ticket) bzw. `checklist_json` (Vorlage).
+- **Textbausteine**: Knopf „Textbaustein“ im Kommentarfeld, bei Tätigkeiten und in Angeboten öffnet eine Auswahl mit
+  Suche und eine **Vorschau mit serverseitig aufgelösten Variablen** (`{{kunde}}`, `{{ansprechpartner.vorname|name|anrede}}`,
+  `{{ticket.nummer|betreff}}`, `{{techniker.name|vorname}}`, `{{firma}}`, `{{heute}}`, `{{frist}}`; Unbekanntes bleibt
+  sichtbar als `[?name]`, nie HTML, nie Zugangsdaten). **/kürzel + Tab** im Textfeld öffnet die Auswahl mit diesem
+  Baustein; `usage_count` zählt das tatsächliche Einfügen. Die alten Platzhalter `{kunde}` `{ticket}` `{melder}`
+  `{ich}` gelten weiter. Neue Routen `POST /api/text-templates/:id/render` und `/:id/use`
+  (`lib/reply-templates.js`, gemeinsamer Kern `public/reply-template-core.js`).
+- **Bereiche und Rechte**: Team-Bausteine pflegt nur, wer „Stammdaten verwalten“ hat (bisher konnte jeder anlegen, der
+  Ersteller ändern); persönliche Bausteine sind für alle anderen, auch Administratoren, nicht vorhanden (404).
+  Pflegeseite `#/textvorlagen` heißt jetzt „Textbausteine“ mit den Karten „Meine Textbausteine“ und
+  „Team-Textbausteine“. Automatisierungsregeln (Schritt „Antwort an den Melder“) nehmen nur Team-Bausteine und lösen
+  die Variablen ohne `[?name]` auf.
+- **Aufgaben im Ticket**: die Karte heißt „Aufgaben“ (vorher „Checkliste“) mit `label.check`, Fortschritt als Wort
+  („3 von 5 erledigt“), Pfeilknöpfen für die Reihenfolge, freien Aufgaben und **„Aufgaben aus Vorlage hinzufügen“**
+  (`POST /api/tickets/:id/checklist/from-template`). Abhaken und Anhängen schreiben einen Verlaufseintrag
+  (`task`, `tasks_template`); das Kundenportal und der Statuslink zeigen Aufgaben nie.
+- **Pflicht vor dem Schließen**: ist sie an der Vorlage gesetzt und etwas offen, fragt das Lösen/Schließen
+  („Trotzdem schließen?“, nur mit „Tickets bearbeiten“; Ticketakte, Brett und Liste). Der Server antwortet ohne
+  `confirmOpenTasks` mit 409 `tasks_open`; Massenaktion, API und „sofort erledigt“ beim Anlegen lehnen ab; Automatik,
+  Mail-Eingang, Zusammenführen und Portal sind nicht betroffen. Der Verlauf nennt „trotz n offener Aufgaben“.
+- **Ticketvorlagen**: Zeilen-Editor für die Aufgaben, Gruppe, Pflicht-Schalter, aktiv; im Dialog „Ticket anlegen“
+  steht „Vorlage“ jetzt direkt unter dem Kunden (nur aktive; füllt auch die Gruppe).
+- **API v1**: `GET /tickets/:id/tasks` (Bereich `tickets:read`) und `POST /tickets/:id/tasks/:taskId/done`
+  (Bereich `tickets:write`, Recht „Tickets bearbeiten“, idempotent); `POST /tickets/:id/status` antwortet bei offenen
+  Pflicht-Aufgaben mit 409. OpenAPI nachgezogen; Webhook-Ereignis `ticket.updated` genügt.
+- **Demo-Daten**: Ticket-Vorlagen „Neuer Mitarbeiter einrichten“ (8 Aufgaben), „Gerät austauschen“ (6), „Störung
+  Drucker“ (4) und acht Textbausteine in Sie-Form (die alte Vorlage „Neuer Mitarbeiter“ wird umbenannt und erweitert).
+  Handbuch: Abschnitte „Textbausteine“ und „Ticketvorlagen und Aufgaben“ in „Eine Störung bearbeiten“.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten
