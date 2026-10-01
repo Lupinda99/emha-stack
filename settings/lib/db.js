@@ -9,6 +9,8 @@
 //   notify_dedupe          dedupeKey je Empfänger, 1 h
 //   audit                  Protokoll (Reiter „Protokoll"), nie mit Geheimnissen
 //   inbound_failures       Mail-Eingang: Fehlversuche je Nachricht, nach 3 übersprungen
+//   audit_central (+ _fts, audit_cursors, audit_anchors, audit_central_archive_log)
+//                          zentrales Protokoll aller Apps mit Hash-Kette (Reiter Protokoll → Alle Apps)
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -78,7 +80,74 @@ CREATE TABLE IF NOT EXISTS inbound_failures (
   last_at INTEGER NOT NULL,
   skipped INTEGER NOT NULL DEFAULT 0
 );
+-- Zentrales Protokoll aller Apps (P12, lib/audit-central.js + lib/audit-collector.js): Kopie der
+-- App-Protokolle mit fortlaufender Hash-Kette. Die Kette läuft über detail_sha256 statt über
+-- detail selbst, damit ein Detail aus Datenschutzgründen geschwärzt werden kann, ohne die Kette zu
+-- brechen. Nie UPDATE außer der Schwärzung (detail = NULL, redacted_at).
+CREATE TABLE IF NOT EXISTS audit_central (
+  id INTEGER PRIMARY KEY,
+  app TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  actor_username TEXT,
+  actor_raw TEXT,
+  customer_central_id TEXT,
+  entity_type TEXT,
+  entity_id TEXT,
+  action TEXT NOT NULL,
+  detail TEXT,
+  detail_sha256 TEXT NOT NULL,
+  redacted_at INTEGER,
+  prev_hash TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  imported_at INTEGER NOT NULL,
+  UNIQUE (app, source_id)
+);
+CREATE INDEX IF NOT EXISTS audit_central_ts ON audit_central (ts);
+CREATE INDEX IF NOT EXISTS audit_central_app ON audit_central (app, ts);
+CREATE INDEX IF NOT EXISTS audit_central_customer ON audit_central (customer_central_id, ts);
+CREATE INDEX IF NOT EXISTS audit_central_actor ON audit_central (actor_username, ts);
+-- Je App: undurchsichtiger Cursor der Export-Route und Stand des letzten Abrufs.
+CREATE TABLE IF NOT EXISTS audit_cursors (
+  app TEXT PRIMARY KEY,
+  cursor TEXT NOT NULL DEFAULT '',
+  last_run_at INTEGER,
+  last_ok_at INTEGER,
+  last_error TEXT,
+  imported INTEGER NOT NULL DEFAULT 0,
+  rejected INTEGER NOT NULL DEFAULT 0
+);
+-- Tagesanker: einmal täglich letzte Zeile und ihr Hash (auch im CSV-Export).
+CREATE TABLE IF NOT EXISTS audit_anchors (
+  day TEXT PRIMARY KEY,
+  last_id INTEGER NOT NULL,
+  hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+-- Aufbewahrung: jeder Lauf (gezählt / gelöscht / warum nicht) mit Ende der gelöschten Strecke.
+CREATE TABLE IF NOT EXISTS audit_central_archive_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  cutoff_ts INTEGER NOT NULL,
+  eligible INTEGER NOT NULL,
+  deleted INTEGER NOT NULL,
+  through_id INTEGER,
+  through_hash TEXT,
+  anchor_day TEXT,
+  mode TEXT NOT NULL
+);
 `;
+
+// Volltextsuche des zentralen Protokolls (FTS5, in better-sqlite3 enthalten). Ohne FTS5 sucht
+// lib/audit-central.js mit LIKE weiter.
+function ensureAuditFts(db) {
+  try {
+    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS audit_central_fts USING fts5(body, tokenize = 'unicode61 remove_diacritics 2')");
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 let singleton = null;
 
@@ -91,6 +160,7 @@ function openDb(file) {
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.exec(SCHEMA);
+  ensureAuditFts(db);
   const has = db.prepare("SELECT 1 FROM schema_version WHERE version = 1").get();
   if (!has) db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (1, ?)").run(Date.now());
   return db;
