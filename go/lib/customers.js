@@ -6,6 +6,7 @@
 // Anlegen-Dialogen der Carrier/Kampagnen. Gecacht für 60s, damit ein mehrfach geöffnetes Formular
 // den Kundenstamm nicht bei jedem Klick erneut anfragt.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 const DEFAULT_CACHE_MS = 60000;
 const DEFAULT_TIMEOUT_MS = 3000;
@@ -52,8 +53,11 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
     if (!secret) return { customers: [], available: false };
     if (cache.at && Date.now() - cache.at < cacheMs) return { customers: cache.customers, available: true };
     try {
-      const res = await doFetch(`${root}/api/internal/customers?since=0`, {
-        headers: { "X-Internal-Auth": secret, "X-Origin-App": app, accept: "application/json" },
+      const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
+        fetch: doFetch,
+        iss: app,
+        legacySecret: secret,
+        headers: { accept: "application/json" },
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -103,8 +107,11 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
       let ids = new Set();
       let dir = EMPTY_DIRECTORY;
       try {
-        const res = await doFetch(`${root}/api/internal/customers?since=0`, {
-          headers: { "X-Internal-Auth": secret, "X-Origin-App": app, accept: "application/json" },
+        const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
+          fetch: doFetch,
+          iss: app,
+          legacySecret: secret,
+          headers: { accept: "application/json" },
           signal: AbortSignal.timeout(timeoutMs),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
