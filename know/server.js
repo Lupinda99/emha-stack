@@ -1,6 +1,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "know" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const multer = require("multer");
 const path = require("path");
@@ -33,7 +35,7 @@ const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomersProxy, normalizeCustomerName } = require("./lib/customersProxy");
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
-const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
+const { createInternalAuthMiddleware, internalCallersFor, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
 const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged, keepPortalSql } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
@@ -150,7 +152,7 @@ app.use(
     streamEntryPdf: (res, entry, attachmentNames) => streamEntryPdf(res, entry, attachmentNames, { customerView: true }),
   })
 );
-app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET));
+app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET, internalCallersFor));
 
 // Cockpit-Kachel im Kundenstamm: Anzahl KB-Einträge dieses Kunden + Link zurück in die gefilterte
 // Liste. know hat keine lokale Kundentabelle (Variante B des Integrations-Auftrags) -- gezählt
@@ -215,7 +217,7 @@ app.get("/api/internal/search", async (req, res) => {
 // wie bei den anderen Pfaden hier nur CUSTOMERS_INTERNAL_SECRET. Die Grenze gilt je aufrufender App
 // und Person (X-Origin-App/X-Asked-By), damit ein Nutzer das Modellbudget nicht über doku umgeht.
 function internalAsker(req) {
-  const app = String(req.header("X-Origin-App") || "intern").replace(/[^a-z0-9-]/gi, "").slice(0, 20) || "intern";
+  const app = String(serviceAuth.callerApp(req) || "intern").replace(/[^a-z0-9-]/gi, "").slice(0, 20) || "intern";
   const who = headerUtf8(req, "X-Asked-By").slice(0, 200) || "unbekannt";
   return `${app}:${who}`;
 }
@@ -449,11 +451,10 @@ app.post(
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
 // zu laufen.
+// App-Sperre (Caddy → know): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();
