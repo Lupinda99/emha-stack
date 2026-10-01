@@ -228,6 +228,37 @@ test("buildSummary: scheitert der Reifegrad, fehlt nur diese Kachel", async () =
 test("buildSummary: ohne completenessScore bleibt es bei den fünf Kacheln", async () => {
   const summary = await buildSummary(summaryPool(), "c-1", { domain: "example.test" });
   assert.equal(summary.items.length, 5);
+  assert.equal(summary.rmmCoverage, null);
+});
+
+// Kachel „RMM-Abdeckung" (Inventar-Abgleich, Paket P6).
+test("buildSummary: RMM-Abdeckung als Zahl + Wort, Link in RMM › Abgleich, rmmCoverage strukturiert", async () => {
+  const seen = [];
+  const summary = await buildSummary(summaryPool(), "c-1", {
+    domain: "example.test",
+    rmmCoverage: async (id) => { seen.push(id); return { withAgent: 12, total: 15, exempt: 1, orphaned: 2 }; },
+  });
+  assert.deepEqual(seen, [7], "mit der lokalen id gefragt");
+  const tile = summary.items.find((i) => i.label === "RMM-Abdeckung");
+  assert.equal(tile.value, "12/15 Geräte · 2 ohne Agent · 1 bewusst ohne");
+  assert.equal(tile.url, "https://doku.example.test/?customer=c-1#/rmm/abgleich");
+  assert.equal(tile.kind, "count");
+  assert.equal(tile.severity, "info");
+  assert.deepEqual(summary.rmmCoverage, { withAgent: 12, total: 15, exempt: 1, orphaned: 2 });
+  // Vor den einzelnen offline-Agenten (der Kundenstamm nimmt höchstens acht Kacheln).
+  assert.equal(summary.items.indexOf(tile), 5);
+});
+
+test("buildSummary: RMM-Abdeckung ohne Lücke ohne Hinweis; ohne agentenfähige Geräte oder bei Fehler keine Kachel", async () => {
+  const full = await buildSummary(summaryPool(), "c-1", { domain: "example.test", rmmCoverage: async () => ({ withAgent: 4, total: 4, exempt: 0, orphaned: 0 }) });
+  const tile = full.items.find((i) => i.label === "RMM-Abdeckung");
+  assert.equal(tile.value, "4/4 Geräte · vollständig");
+  assert.equal(tile.severity, undefined);
+  const none = await buildSummary(summaryPool(), "c-1", { domain: "example.test", rmmCoverage: async () => ({ withAgent: 0, total: 0, exempt: 0, orphaned: 0 }) });
+  assert.equal(none.items.length, 5);
+  assert.equal(none.rmmCoverage, null);
+  const broken = await buildSummary(summaryPool(), "c-1", { domain: "example.test", rmmCoverage: async () => { throw new Error("kaputt"); } });
+  assert.equal(broken.items.length, 5);
 });
 
 test("buildDevices: unbekannte central_id liefert null", async () => {

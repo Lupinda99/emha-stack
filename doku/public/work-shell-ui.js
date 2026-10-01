@@ -31,6 +31,8 @@
     request: (method, path, body) => api(path, { method, body: body === undefined ? undefined : JSON.stringify(body) }),
     ready: () => (typeof loadMe === "function" ? loadMe() : null),
     cacheKey: "doku.workSide",
+    // Kettenglied für „Abgleich" (Agent ↔ Gerät); die übrigen Symbole liefert shared/work-shell.js.
+    icons: { match: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>' },
     // Die Alarmzahl ist rot (is-danger) und sagt „offen“; die Leiste selbst kennt nur Zahlen mit Bezeichnung.
     model: (hash, state) => {
       const m = M.navModel({ can: typeof can === "function" ? can : () => false, hash, alerts: state.counts });

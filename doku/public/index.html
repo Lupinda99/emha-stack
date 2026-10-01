@@ -217,6 +217,9 @@
        #/rmm/aktivitaeten, #/kunden/:id/patching|software|aktivitaeten und der Feed der Geräteseite. Nach
        device-table-ui.js (dpEnterPlace) und app.js; aufgerufen wird sie erst aus route(). -->
   <script src="/rmm-overview-ui.js?v=20260930-ninja7"></script>
+  <!-- RMM › Abgleich (Inventar-Abgleich, Paket P6): #/rmm/abgleich mit den Reitern Unverknüpfte Agenten,
+       Verwaiste Geräte, Konflikte. Nach app.js und rmm-tools-ui.js (rmmDialog); aufgerufen erst aus route(). -->
+  <script src="/rmm-reconcile-ui.js?v=20261001-abgl1"></script>
   <!-- Netzwerkplan (Paket R, Ausbau-Playbook 2026-09-24): #/kunden/:id/netzwerkplan. Nach
        device-file-ui.js, weil ein Knoten dorthin verlinkt und weil beide Dateien dieselben
        globalen Bausteine aus app.js benutzen; aufgerufen wird sie erst aus dispatchRoute(). -->

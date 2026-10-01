@@ -26,6 +26,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   befüllt; `device_scan_aliases` leitet das Etikett eines zusammengeführten Geräts auf den Behalter. Demo-Geräte
   tragen feste, abgeleitete Tokens (`seed-demo.js`).
 
+### Hinzugefügt (Inventar-Abgleich, Paket P6, 2026-10-01)
+- **RMM › Abgleich** (`#/rmm/abgleich`, neuer Eintrag der Seitenleiste) mit drei Reitern: **Unverknüpfte Agenten**
+  mit Vorschlägen aus Geräten desselben Kunden („✓ Seriennummer stimmt", Treffer hoch; Hostname/MAC mittel),
+  **Verknüpfen**, **Gerät aus Agent anlegen** (Typ aus der erkannten Rolle) und „Mit anderem Gerät verknüpfen";
+  **Verwaiste Geräte** (Arbeitsplätze, Notebooks, Server ohne Agent) mit **Enrollment vorbereiten** und
+  **Ohne Agent (begründet)**; **Konflikte** mit beiden Seiten nebeneinander, behalten, umhängen und dem Link
+  „Geräte zusammenführen" in die vorhandene Doppel-Einträge-Suche. Server prüft gleicher Kunde, Gerät frei, keine
+  Quarantäne (sonst 409 mit Grund); jede Handlung im Verlauf. Schreiben mit „Agenten zuordnen" (rmm-operator),
+  nur lesend ohne Knöpfe. Neue Routen `GET /api/rmm/reconcile`, `POST /api/rmm/agents/:id/{link,create-device,
+  conflict/keep}`, `POST /api/rmm/devices/:key/rmm-exempt`; Migration doku 060 (`general_devices.rmm_exempt*`).
+- **Kachel „RMM-Abdeckung"** in der Kundenakte („12/15 Geräte · 2 ohne Agent", Klick in den Abgleich des Kunden;
+  `rmmCoverage` im Summary-Fan-out) und Attention „n Geräte ohne Agent" ab vier verwaisten Geräten (info, je Woche).
+  Demo: Musterbau mit Lagerrechner PC-LAGER und unverknüpftem Agenten „pc-lager". Handbuch: Überwachen und
+  alarmieren › Abgleich.
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals

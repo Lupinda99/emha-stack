@@ -430,6 +430,59 @@ const PATCHES = [
   { kb: "KB5099400", title: "Intel Corporation - Display - 31.0.101.9999 (Demo-Treiber)", severity: "", categories: ["Drivers"], size: 480, reboot: 1, days: 20 },
 ];
 
+// --- Inventar-Abgleich (Paket P6, 2026-10-01) -------------------------------------------------------
+//
+// Musterbau: ein Lagerrechner, den die Dokumentation kennt (PC-LAGER, ohne Agent → RMM › Abgleich ›
+// „Verwaiste Geräte"), und ein Agent, der sich als „pc-lager" meldet, aber nicht von selbst verknüpft
+// wurde — Seriennummer und MAC stehen außen am Gerät und verknüpfen deshalb nie automatisch
+// (device-match.js AUTO_LINK_FIELDS). Er steht unter „Unverknüpfte Agenten" mit dem Vorschlag
+// „Seriennummer stimmt · Hostname stimmt · MAC-Adresse stimmt"; ein Klick auf „Verknüpfen" löst beides.
+// Zahnarztpraxis und Kanzlei haben ohnehin Arbeitsplätze ohne Agent (nicht in AGENT_STAMPS).
+const RECONCILE = {
+  "Musterbau GmbH": {
+    device: { name: "PC-LAGER", typ: "PC", os: "Windows 11 Pro", ort: "Bauhof Neu-Ulm", ip: "10.11.0.110", mac: "F8:BC:12:0B:00:6E", serial: "DEMO-LAGER-0001", note: "Lagerrechner Bauhof (Demo für den Abgleich)" },
+    agent: { hostname: "pc-lager", stamp: 40, ort: "Bauhof Neu-Ulm" },
+  },
+};
+
+async function seedReconcileRows(w, { c, customerId, locations, profileId, at }) {
+  const sc = RECONCILE[c.name];
+  if (!sc) return;
+  const loc = locations.get(sc.device.ort) || null;
+  await w.ins("general_devices", {
+    customer_id: customerId, location_id: loc, name: sc.device.name, geraetetyp: sc.device.typ, os: sc.device.os,
+    ip_adresse: sc.device.ip, mac_adresse: sc.device.mac, serial: sc.device.serial, bemerkungen: sc.device.note, created_by: TECH.a,
+  });
+  const a = await w.ins("rmm_agents", {
+    customer_id: customerId, location_id: locations.get(sc.agent.ort) || null, profile_id: profileId,
+    hostname: sc.agent.hostname, machine_guid: demoGuid(`${c.name}/${sc.agent.hostname}/mg`), smbios_uuid: demoGuid(`${c.name}/${sc.agent.hostname}/smbios`).toUpperCase(),
+    serial: sc.device.serial, credential_hash: randomHash(), agent_version: "2.7.0", status: "active",
+    enrolled_at: at(sc.agent.stamp + 60), last_seen_at: at(sc.agent.stamp), last_heartbeat_at: at(sc.agent.stamp), heartbeat_state: "ok", service_mode: true,
+    os: sc.device.os, device_type: "desktop", detected_role: "windows-workstation", ip_address: sc.device.ip, mac_address: sc.device.mac,
+  });
+  await w.ins("rmm_agent_credentials", { agent_id: a.id, credential_hash: a.credential_hash, valid_from: at(sc.agent.stamp + 60), reason: "enroll" });
+}
+
+// Nachzug für Demo-Kunden, deren RMM-Daten schon vor dem Abgleich standen. Idempotent über das, was
+// da ist: gibt es das Gerät oder den Agenten schon, passiert nichts. Aufrufer: seed-demo.js
+// runReconcile (Transaktion und Marke dort).
+async function seedReconcileForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  const sc = RECONCILE[c.name];
+  if (!sc) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const at = (minAgo) => new Date(now - minAgo * MIN);
+  const have = await db.query(
+    `SELECT 1 FROM general_devices WHERE customer_id = $1 AND name = $2
+     UNION ALL SELECT 1 FROM rmm_agents WHERE customer_id = $1 AND hostname = $3 LIMIT 1`,
+    [customerId, sc.device.name, sc.agent.hostname]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  const locations = await loadNames(w, customerId, `SELECT id, name FROM locations WHERE customer_id = $1`);
+  const profile = (await db.query(
+    `SELECT id FROM rmm_enrollment_profiles WHERE customer_id = $1 AND revoked_at IS NULL ORDER BY id LIMIT 1`, [customerId])).rows[0];
+  await seedReconcileRows(w, { c, customerId, locations, profileId: profile ? profile.id : null, at });
+  return { counts };
+}
+
 // --- Die Demo-Szenarien je Kunde ------------------------------------------------------------------
 //
 // Als Daten, damit --dry-run und der Unit-Test dieselben Zahlen sehen wie der Schreiblauf.
@@ -806,7 +859,7 @@ const COUNT_LABELS = {
   m365_subscriptions: "M365-Abonnements", m365_user_licenses: "M365-Lizenzzuordnungen", m365_suggestions: "M365-Vorschläge",
   m365_sync_runs: "M365-Abgleichläufe", doku_reminder_log: "Fristen-Erinnerungen", doku_reminder_overrides: "Fristen-Ausnahmen",
   record_trash: "Papierkorb", customer_offboarding: "Offboarding-Schritte", secret_history: "Passwort-Historie",
-  secret_rotation_flags: "Rotations-Hinweise", licenses: "Lizenzen (zusätzlich)", general_devices: "Geräte (für den Papierkorb)",
+  secret_rotation_flags: "Rotations-Hinweise", licenses: "Lizenzen (zusätzlich)", general_devices: "Geräte (Papierkorb und Abgleich)",
   it_users: "Benutzer (für den Papierkorb)",
 };
 
@@ -986,6 +1039,8 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
       await w.ins("rmm_agent_credentials", { agent_id: a.id, credential_hash: a.credential_hash, valid_from: at(x.stamp + 60), reason: "enroll" });
     }
   }
+  // Inventar-Abgleich: ein Gerät ohne Agent und ein Agent ohne Gerät (RECONCILE oben).
+  await seedReconcileRows(w, { c, customerId, locations, profileId: profile.id, at });
   for (const r of sc.reenrollments || []) {
     const a = agents.get(r.host);
     if (!a) continue;
@@ -1655,6 +1710,7 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, BACKUPS, AV, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  seedReconcileForCustomer,
   dryRunCounts, demoGuid, enrollToken,
 };

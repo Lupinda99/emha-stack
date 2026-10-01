@@ -35,6 +35,9 @@ test("activeNav: Dashboard, Geräte, Alarme, Kunden, Konfiguration, Datenpflege 
     ["#/rmm/alarme", "alarme", true],
     ["#/rmm/alarme?ansicht=vorfaelle", "alarme", true],
     ["#/rmm/vorfaelle/3", "alarme", false],
+    // Inventar-Abgleich (Paket P6): eigener Eintrag, nicht „Konfiguration“
+    ["#/rmm/abgleich", "abgleich", true],
+    ["#/rmm/abgleich?reiter=konflikte&kunde=3", "abgleich", true],
     ["#/rmm/konfiguration", "konfiguration", true],
     ["#/rmm/checks", "konfiguration", false],
     ["#/rmm/richtlinien", "konfiguration", false],
@@ -86,7 +89,7 @@ test("parseFav: customer:<id> und device:<kunde>:<schlüssel>", () => {
 
 test("navModel: mit RMM-Recht alle Einträge, ohne nur Kunden und Datenpflege", () => {
   const full = M.navModel({ can: (p) => p === "rmm.view", hash: "#/rmm/alarme", alerts: 11 });
-  assert.deepEqual(full.main.map((i) => i.key), ["dashboard", "geraete", "alarme", "kunden", "konfiguration"]);
+  assert.deepEqual(full.main.map((i) => i.key), ["dashboard", "geraete", "alarme", "abgleich", "kunden", "konfiguration"]);
   assert.deepEqual(full.bottom.map((i) => i.key), ["datenpflege"]);
   assert.deepEqual(full.main.find((i) => i.key === "alarme"), { key: "alarme", label: "Alarme", href: "#/rmm/alarme", icon: "alert", current: "page", count: 11 });
   assert.equal(full.main.filter((i) => i.current).length, 1);

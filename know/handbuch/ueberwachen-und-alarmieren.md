@@ -753,6 +753,45 @@ Standorte oder Geräte (auslösen und lösen), die Bedenkzeit (an/aus) und „Nu
 eigene Checks, Benachrichtigungen, Software, Skripte und Gerätegruppen. Deren Links öffnen die
 Globalen Einstellungen **gefiltert auf den Kunden** („Filter entfernen“ zeigt wieder alles).
 
+## Abgleich: Agenten und Geräte zusammenbringen
+
+**RMM › Abgleich** (Seitenleiste) zeigt, wo RMM und Dokumentation nicht zusammenpassen. Oben wählst du
+einen Kunden oder „Alle Kunden“; mit Kunde steht darunter seine **RMM-Abdeckung**, etwa „12/15 Geräte ·
+2 ohne Agent · 1 bewusst ohne“. Gezählt werden Arbeitsplätze, Notebooks und Server (der Gerätetyp wie
+auf der Geräteseite; NAS, Drucker und Netzwerkgeräte zählen nicht). Drei Reiter:
+
+| Reiter | Zeigt | Was du tun kannst |
+|---|---|---|
+| Unverknüpfte Agenten | Agenten, die sich melden, aber an keinem Doku-Gerät hängen (nicht in Quarantäne, nicht außer Betrieb) | **Verknüpfen** beim passenden Vorschlag; im Zeilenmenü (⋯) **Gerät aus Agent anlegen** und **Mit anderem Gerät verknüpfen …** |
+| Verwaiste Geräte | Arbeitsplätze, Notebooks und Server der Dokumentation ohne Agent | **Enrollment vorbereiten** (öffnet „Agent installieren“ beim Kunden, mit dem Recht „Enrollment verwalten“ gleich die Installationsdatei des Standorts); im Zeilenmenü **Ohne Agent (begründet) …** |
+| Konflikte | ein Agent, der einem Gerät zugeordnet werden sollte, an dem schon ein anderer aktiver Agent hängt | **Bestehende Verknüpfung behalten**, **Auf anderes Gerät umhängen …**, **Geräte zusammenführen** |
+
+- **Vorschläge** kommen nur aus Geräten desselben Kunden und stehen als Wort da: „✓ Seriennummer
+  stimmt“ (Treffer hoch), „✓ Hostname stimmt“ oder „✓ MAC-Adresse stimmt“ (Treffer mittel). Hängt am
+  vorgeschlagenen Gerät schon ein Agent, steht „! belegt von …“ statt des Knopfs. Verknüpft wird nur
+  auf Knopfdruck — der Abgleich schreibt nie von selbst in die Dokumentation.
+- **Verknüpfen geht nicht**, wenn das Gerät zu einem anderen Kunden gehört, schon einen Agenten hat,
+  der Agent in Quarantäne steht (erst unter Konfiguration › Freigaben freigeben) oder außer Betrieb
+  ist. Die Meldung nennt den Grund.
+- **Gerät aus Agent anlegen** legt ein Doku-Gerät mit Name = Rechnername, Typ aus der erkannten Rolle
+  (PC, Notebook, Server), Seriennummer, Betriebssystem, IP und MAC an und verknüpft es sofort. Gibt es
+  das Gerät schon (gleiche Hardware-Kennung), bietet die Meldung an, stattdessen dort zu verknüpfen.
+- **Ohne Agent (begründet)** verlangt einen Grund (etwa „Messrechner ohne Netz“). Das Gerät verschwindet
+  aus der Liste, steht unter „Bewusst ohne Agent“ (aufklappen) und zählt in der Abdeckung als „bewusst
+  ohne“; auf der Geräteseite steht „○ bewusst ohne Agent — Grund“. **Ausnahme aufheben** im Zeilenmenü
+  nimmt es zurück; wird später ein Agent verknüpft, fällt die Ausnahme von selbst weg.
+- **Konflikte** zeigen beide Seiten nebeneinander (Rechnername, Betriebssystem, Seriennummer, IP, MAC,
+  zuletzt gemeldet, Zustand) und markieren Abweichungen mit „≠ abweichend“. „Behalten“ lässt das Gerät
+  beim bisherigen Agenten; der andere steht danach unter „Unverknüpfte Agenten“. „Geräte
+  zusammenführen“ öffnet die vorhandene Suche nach Doppel-Einträgen in den Geräten des Kunden.
+
+Jede Handlung steht im Verlauf (Datenpflege › Verlauf) mit Agent und Gerät. Sehen darf die Listen, wer
+das RMM sehen darf; Knöpfe hat nur, wer Agenten zuordnen darf (Gruppe rmm-operator oder Admin) — wer
+nur lesen darf, sieht die Listen ohne Knöpfe. In der Kundenakte im Kundenstamm steht dieselbe Zahl als
+Kachel **RMM-Abdeckung**, ein Klick öffnet den Abgleich dieses Kunden. Hat ein Kunde mehr als drei
+Geräte ohne Agent, erscheint auf der Startseite unter **Offene Probleme** der Hinweis „n Geräte ohne Agent“ (einmal
+je Woche, auch nach dem Quittieren).
+
 ## Aktionen am Gerät
 
 Die Geräteseite hat im Kopf **Symbole** (Fernsteuerung, Terminal, Skript ausführen, Dateien,

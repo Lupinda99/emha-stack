@@ -49,6 +49,7 @@
       if (b === "geraete") return { key: "geraete", exact: parts.length === 2 };
       if (b === "alarme") return { key: "alarme", exact: parts.length === 2 };
       if (b === "vorfaelle") return { key: "alarme", exact: false };
+      if (b === "abgleich") return { key: "abgleich", exact: parts.length === 2 };
       if (RMM_DASHBOARD_PAGES.has(b)) return { key: "dashboard", exact: false };
       return { key: "konfiguration", exact: b === "konfiguration" && parts.length === 2 };
     }
@@ -89,6 +90,8 @@
     { key: "dashboard", label: "Dashboard", href: "#/rmm", icon: "dash", rmm: true },
     { key: "geraete", label: "Geräte", href: "#/rmm/geraete", icon: "devices", rmm: true },
     { key: "alarme", label: "Alarme", href: "#/rmm/alarme", icon: "alert", rmm: true, count: true },
+    // Inventar-Abgleich (Paket P6): Agenten ohne Gerät, Geräte ohne Agent, Konflikte. Symbol aus work-shell-ui.js.
+    { key: "abgleich", label: "Abgleich", href: "#/rmm/abgleich", icon: "match", rmm: true },
     { key: "kunden", label: "Kunden", href: "#/kunden", icon: "building" },
     { key: "konfiguration", label: "Konfiguration", href: "#/rmm/konfiguration", icon: "gear", rmm: true },
   ];
