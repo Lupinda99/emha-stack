@@ -29,3 +29,31 @@ test("isReviewDue is true exactly at the due date (inclusive)", () => {
 test("isReviewDue defaults 'now' to the current time when omitted", () => {
   assert.equal(isReviewDue("2000-01-01T00:00:00Z", 12), true);
 });
+
+// --- Einträge aus Tickets (P8 "wissen-aus-ticket"): sofort fällig, bis jemand sie geprüft hat -------
+const { needsInitialReview, isEntryReviewDue } = require("../public/review.js");
+
+test("needsInitialReview: Eintrag aus einem Ticket, noch nie geprüft", () => {
+  assert.equal(needsInitialReview({ ticket_number: "1042", last_verified_at: null }), true);
+  assert.equal(needsInitialReview({ ticket_number: "1042" }), true);
+});
+
+test("needsInitialReview: nicht bei geprüften Einträgen, Einträgen ohne Ticket oder ohne Angaben", () => {
+  assert.equal(needsInitialReview({ ticket_number: "1042", last_verified_at: "2026-10-01T08:00:00Z" }), false);
+  assert.equal(needsInitialReview({ ticket_number: null, last_verified_at: null }), false);
+  assert.equal(needsInitialReview({ ticket_number: "", last_verified_at: null }), false);
+  assert.equal(needsInitialReview({}), false);
+  assert.equal(needsInitialReview(null), false);
+});
+
+test("isEntryReviewDue: Ticket-Eintrag ist am Erstelltag schon fällig, ein gewöhnlicher Eintrag nicht", () => {
+  const now = "2026-10-01T12:00:00Z";
+  assert.equal(isEntryReviewDue({ ticket_number: "1042", created_at: now, last_verified_at: null }, 12, now), true);
+  assert.equal(isEntryReviewDue({ ticket_number: null, created_at: now, last_verified_at: null }, 12, now), false);
+});
+
+test("isEntryReviewDue: nach „Als geprüft markieren“ gilt wieder das Kategorie-Intervall", () => {
+  const entry = { ticket_number: "1042", created_at: "2026-10-01T08:00:00Z", last_verified_at: "2026-10-01T09:00:00Z" };
+  assert.equal(isEntryReviewDue(entry, 12, "2026-10-02T00:00:00Z"), false);
+  assert.equal(isEntryReviewDue(entry, 12, "2027-10-02T00:00:00Z"), true);
+});

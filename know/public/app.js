@@ -1279,7 +1279,7 @@ function renderResults(entries, hasMore) {
     if (linkCount > 0) metaParts.push(`${linkCount} Verknüpfung${linkCount === 1 ? "" : "en"}`);
     const feedbackLabel = feedbackSummaryLabel(e.helpful_count);
     if (feedbackLabel) metaParts.push(escapeHtml(feedbackLabel));
-    const reviewOverdue = isReviewDue(e.last_verified_at || e.created_at, reviewIntervalMonthsFor(e.category));
+    const reviewOverdue = isEntryReviewDue(e, reviewIntervalMonthsFor(e.category));
     const overdueBadge = reviewOverdue ? `<span class="badge badge-warn">${WARN_ICON}Prüfung fällig</span>` : "";
     item.innerHTML = `
       <span class="result-line">
@@ -1422,8 +1422,8 @@ async function openDetail(id) {
     : "";
   const canWrite = can("know.schreiben");
   const canShare = can("know.freigeben") && (meState.isAdmin || (e.created_by && e.created_by === meState.user));
-  const reviewReference = e.last_verified_at || e.created_at;
-  const reviewOverdue = isReviewDue(reviewReference, e.review_interval_months);
+  const reviewOverdue = isEntryReviewDue(e, e.review_interval_months);
+  const reviewPending = needsInitialReview(e);
   const verifiedLine = e.last_verified_at
     ? `Zuletzt geprüft am ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}${e.last_verified_by ? ` von ${escapeHtml(e.last_verified_by)}` : ""}`
     : "Noch nie geprüft";
@@ -1440,7 +1440,7 @@ async function openDetail(id) {
     ${ticketOriginLine(e)}
     ${
       reviewOverdue
-        ? `<div class="review-overdue-banner">${WARN_ICON}Prüfung überfällig (Intervall: ${e.review_interval_months} Monate)</div>`
+        ? `<div class="review-overdue-banner">${WARN_ICON}${reviewPending ? "Prüfung ausstehend: automatisch aus einem Ticket erstellt, noch von niemandem geprüft" : `Prüfung überfällig (Intervall: ${e.review_interval_months} Monate)`}</div>`
         : ""
     }
     <div class="meta verify-row">
@@ -2056,7 +2056,7 @@ async function openReviewDuePanel() {
       <div class="result-row">
         <span>
           <button type="button" class="link-btn review-due-open" data-id="${e.id}">${escapeHtml(e.title)}</button>
-          <span class="muted"> · ${escapeHtml(e.category)} · ${e.last_verified_at ? `zuletzt geprüft ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}` : "noch nie geprüft"}</span>
+          <span class="muted"> · ${escapeHtml(e.category)} · ${e.last_verified_at ? `zuletzt geprüft ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}` : "noch nie geprüft"}${e.ticket_number ? ` · aus Ticket ${escapeHtml(e.ticket_number)}` : ""}</span>
         </span>
         <button type="button" class="btn btn-ghost review-due-confirm" data-id="${e.id}">Bestätigen</button>
       </div>`

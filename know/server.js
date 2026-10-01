@@ -40,7 +40,8 @@ const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { decodeUploadName } = require("./lib/uploadName");
 const { normalizeStructured, normalizeAssistantAnswer, validateEntryInput } = require("./lib/entryInput");
-const { validateTicketPayload, buildRawInput, fallbackStructured } = require("./lib/ticketEntry");
+const { validateTicketPayload, buildRawInput, fallbackStructured, ticketEntryPlacement } = require("./lib/ticketEntry");
+const { reviewDueSql } = require("./lib/review-due");
 // "Verwendet in Tickets" (Ausbau-Runde 2026-09-24 "Rückverweise"): fragt tickets' internen
 // Endpunkt live an, siehe lib/ticketsInternal.js.
 const ticketsInternal = require("./lib/ticketsInternal");
@@ -289,14 +290,13 @@ app.get("/api/internal/console-search", async (req, res) => {
 app.get("/api/internal/attention", async (req, res) => {
   try {
     const trash = trashFilterClause(await trashedIds(), 1, "e.customer_central_id");
+    const due = reviewDueSql(DEFAULT_REVIEW_MONTHS);
     const { rows } = await pool.query(
       `SELECT e.id, e.title, e.customer, e.customer_central_id,
-              COALESCE(e.last_verified_at, e.created_at)
-                + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval AS due_since
+              ${due.dueSinceSql} AS due_since
        FROM entries e
        LEFT JOIN review_intervals ri ON ri.category = e.category
-       WHERE COALESCE(e.last_verified_at, e.created_at)
-               + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval <= now()
+       WHERE ${due.whereSql}
          AND ${trash.sql}
        ORDER BY due_since ASC
        LIMIT 10`,
@@ -313,10 +313,12 @@ app.get("/api/internal/attention", async (req, res) => {
 // Ausbau-Playbook Paket B "know-aus-ticket"): tickets schickt Titel/Beschreibung/Kommentare EINES
 // EIGENEN Tickets -- nie Zeitbuchungen, nie Anhänge, die kennt dieser Pfad gar nicht --, know lässt
 // daraus wie beim manuellen "Strukturieren lassen" im Composer (/api/structure oben) einen Entwurf
-// bauen und legt ihn an. Sichtbarkeit "kunde" mit dem Kunden des Tickets, wenn tickets einen
-// mitschickt (zentrale ID UND Name, siehe lib/ticketEntry.validateTicketPayload), sonst "intern" --
-// know entscheidet selbst über visibility/customer_central_id wie überall sonst in diesem Modul,
-// tickets liefert nur die Kundendaten.
+// bauen und legt ihn an. Seit P8 "wissen-aus-ticket" IMMER mit Sichtbarkeit "intern" und ohne
+// Kundenbezug (lib/ticketEntry.ticketEntryPlacement): ein automatisch erzeugter Entwurf gehört nicht
+// ungeprüft in die Kundenliste, und er steht sofort in "Prüfung fällig" (lib/review-due.js). Die
+// Kundendaten, die tickets mitschickt (siehe lib/ticketEntry.validateTicketPayload), werden weiter
+// geprüft, aber nicht gespeichert; der Rückverweis bleibt über ticket_number/ticket_url.
+// tickets bereinigt Passwörter, Zugangsdaten und Schlüssel schon vor dem Senden (lib/secret-scrub.js).
 //
 // Ohne ANTHROPIC_API_KEY (frische Installation, Bauregel/CLAUDE.md "Ohne ANTHROPIC_API_KEY: Eintrag
 // ohne KI aus Titel/Text anlegen") und wenn die KI-Antwort einmal nicht verwertbar ist, entsteht
@@ -392,8 +394,9 @@ app.post(
     // Entwurf direkt aus Titel/Text ist besser als ein Fehlschlag ohne jedes Ergebnis.
     if (!structured) structured = fallbackStructured({ title, description, comments }, rawInput);
 
-    const vis = customer ? { visibility: "kunde", customer: customer.name } : { visibility: "intern", customer: "" };
-    const centralId = normalizeCustomerCentralId(vis.visibility, customer ? customer.centralId : null);
+    // Immer intern, ohne Kundenbezug, noch nie geprüft: der Entwurf steht sofort in "Prüfung fällig"
+    // und bekommt Sichtbarkeit/Kunde von dem, der ihn prüft (lib/ticketEntry.ticketEntryPlacement).
+    const place = ticketEntryPlacement(customer);
 
     // Ablehnender Schritt VOR dem Persistieren (Bauregel 16) -- derselbe wie /api/entries oben,
     // damit eine KI-Antwort, die trotz normalizeStructured() irgendwie unbrauchbar durchrutscht,
@@ -425,10 +428,10 @@ app.post(
           JSON.stringify(v.solution_steps),
           v.raw_input,
           createdBy,
-          vis.visibility,
-          vis.customer,
-          centralId,
-          getTemplate("stoerung_loesung").key,
+          place.visibility,
+          place.customer,
+          place.centralId,
+          place.template,
           ticket.number || null,
           ticket.url || null,
         ]
@@ -1425,18 +1428,19 @@ app.patch("/api/review-intervals/:category", async (req, res) => {
 
 // Fällig, wenn (zuletzt geprüft, sonst erstellt) + Kategorie-Intervall in der Vergangenheit liegt --
 // nie geprüfte Einträge zählen ab ihrem Erstelldatum, nicht als sofort "schon lange überfällig".
+// Ausnahme: ein aus einem Ticket entstandener Entwurf ohne erste Prüfung ist sofort fällig
+// (lib/review-due.js, geteilt mit der Attention Queue oben).
 app.get("/api/entries-review-due", async (req, res) => {
   try {
     const trash = trashFilterClause(await trashedIds(), 1, "e.customer_central_id");
+    const due = reviewDueSql(DEFAULT_REVIEW_MONTHS);
     const { rows } = await pool.query(
-      `SELECT e.id, e.title, e.category, e.last_verified_at, e.last_verified_by, e.created_at,
+      `SELECT e.id, e.title, e.category, e.last_verified_at, e.last_verified_by, e.created_at, e.ticket_number,
               COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) AS interval_months,
-              COALESCE(e.last_verified_at, e.created_at)
-                + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval AS due_since
+              ${due.dueSinceSql} AS due_since
        FROM entries e
        LEFT JOIN review_intervals ri ON ri.category = e.category
-       WHERE COALESCE(e.last_verified_at, e.created_at)
-               + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval <= now()
+       WHERE ${due.whereSql}
          AND ${trash.sql}
        ORDER BY due_since ASC
        LIMIT 100`,

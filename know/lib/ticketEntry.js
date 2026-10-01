@@ -7,6 +7,7 @@
 // sind (gleiche Bauart wie lib/entryInput.js, lib/customersInternal.js) -- server.js ruft nur diese
 // und die schon vorhandenen normalizeStructured()/validateEntryInput() auf.
 const { maskText } = require("../public/sensitiveData");
+const { getTemplate } = require("./templates");
 
 const TITLE_MAX = 200; // wie entries.title / entryInput.LIMITS.title
 const COMMENT_MAX = 4000; // je Kommentar, damit ein einzelner Wall-of-Text nicht den ganzen Rohtext frisst
@@ -87,10 +88,20 @@ function fallbackStructured({ title, description, comments }, rawInput) {
   };
 }
 
+// Wohin ein Eintrag aus einem Ticket kommt (P8 "wissen-aus-ticket"): immer INTERN und ohne
+// Kundenbezug, Vorlage Störung/Lösung, noch nie geprüft -- er steht damit sofort in "Prüfung fällig"
+// (lib/review-due.js). Der Entwurf ist automatisch aus Ticket-Text entstanden; Sichtbarkeit und
+// Kunde setzt, wer ihn prüft und freigibt. Der Rückverweis bleibt über ticket_number/ticket_url. Ein
+// Kunde im Ticket ändert daran nichts (Parameter nur, damit der Aufrufer es nicht entscheiden muss).
+function ticketEntryPlacement(_customer) {
+  return { visibility: "intern", customer: "", centralId: null, template: getTemplate("stoerung_loesung").key, lastVerifiedAt: null };
+}
+
 module.exports = {
   validateTicketPayload,
   buildRawInput,
   fallbackStructured,
+  ticketEntryPlacement,
   TITLE_MAX,
   MIN_TEXT_LEN,
 };

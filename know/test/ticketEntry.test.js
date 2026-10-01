@@ -7,7 +7,7 @@
 // jeder Route in diesem Präfix, siehe auch test/rateLimit.test.js für die geteilte Ratenbegrenzung).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { validateTicketPayload, buildRawInput, fallbackStructured, TITLE_MAX } = require("../lib/ticketEntry");
+const { validateTicketPayload, buildRawInput, fallbackStructured, ticketEntryPlacement, TITLE_MAX } = require("../lib/ticketEntry");
 
 test("Validierung: title fehlt lehnt ab", () => {
   assert.equal(validateTicketPayload({}).error, "title fehlt");
@@ -92,4 +92,30 @@ test("Entwurf ohne KI: ganz ohne Beschreibung/Kommentare-Text bleibt trotzdem mi
   const s = fallbackStructured({ title: "T", description: "", comments: [] }, raw);
   assert.equal(s.solution_steps.length, 1);
   assert.ok(s.solution_steps[0].length > 0);
+});
+
+// --- Platzierung (P8 "wissen-aus-ticket") ----------------------------------------------------------
+test("Platzierung: Einträge aus Tickets sind intern, mit Vorlage Störung/Lösung und noch nie geprüft", () => {
+  const p = ticketEntryPlacement({ centralId: "c-1", name: "Musterbau GmbH" });
+  assert.equal(p.visibility, "intern");
+  assert.equal(p.template, "stoerung_loesung");
+  assert.equal(p.lastVerifiedAt, null);
+});
+
+test("Platzierung: auch mit Kunde im Ticket bleibt der Eintrag intern, ohne Kundenbezug", () => {
+  // „kunde“ würde den Entwurf ungeprüft in die gefilterte Kundenliste stellen; der Kundenbezug
+  // gehört zur Prüfung (Sichtbarkeit und Kunde setzt, wer ihn freigibt). Die Ticketnummer bleibt
+  // als Rückverweis am Eintrag.
+  const p = ticketEntryPlacement({ centralId: "c-1", name: "Musterbau GmbH" });
+  assert.equal(p.customer, "");
+  assert.equal(p.centralId, null);
+  assert.deepEqual(ticketEntryPlacement(null), p);
+  assert.deepEqual(ticketEntryPlacement(undefined), p);
+});
+
+test("Platzierung stimmt mit den Regeln von lib/visibility.js überein", () => {
+  const { normalizeVisibility, normalizeCustomerCentralId } = require("../lib/visibility");
+  const p = ticketEntryPlacement({ centralId: "c-1", name: "X" });
+  assert.deepEqual(normalizeVisibility(p.visibility, p.customer), { visibility: "intern", customer: "" });
+  assert.equal(normalizeCustomerCentralId(p.visibility, "c-1"), p.centralId);
 });
