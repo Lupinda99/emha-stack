@@ -55,6 +55,18 @@ function customerTabsNavHtml() {
     .join("")}</nav>`;
 }
 
+// Chip „Verknüpft" (Paket objektref, shared/related-chip.js) im Kopf der Kundenseite: Tickets,
+// Verträge, Wissen, Durchläufe, Monitore, Notfallkarte, Freigaben dieses Kunden aus allen Apps. Nur
+// mit zentraler Kennung — ein noch nicht übernommener Kunde hat keine Identität im Stack.
+function customerRelatedHtml(customer) {
+  if (!customer.central_id || !window.stackRelated || !window.stackObjectRef) return "";
+  const chip = window.stackRelated.chipHtml({
+    ref: window.stackObjectRef.formatRef({ app: "customers", type: "customer", id: customer.central_id }),
+    customer: customer.central_id,
+  });
+  return chip ? `<div class="page-related">${chip}</div>` : "";
+}
+
 // Kopf der Kundenseite (.page-head): Pfad, Symbol, Name mit Nummer und Stern, Einleitung (die Notiz),
 // rechts RMM-Einstellungen (Adresse #/kunden/:id/rmm, kein Reiter mehr), Bearbeiten und das Mehr-Menü
 // (Vertrag Punkt 3 der Welle-1-Entscheidungen: Daten importieren, Alles exportieren, Änderungsverlauf,
@@ -86,6 +98,7 @@ function customerHeaderHtml(customer) {
             <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>
           </div>
           ${customer.notes ? `<p class="page-intro">${escapeHtml(customer.notes)}</p>` : ""}
+          ${customerRelatedHtml(customer)}
         </div>
       </div>
       <div class="page-actions">

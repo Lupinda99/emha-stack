@@ -510,6 +510,7 @@ function dpHeadHtml(ctx, tab, sub) {
               ${dpQuickHtml(ctx)}
             </div>
             <p class="page-status">${status.join("")}</p>
+            ${dpRelatedHtml(ctx)}
           </div>
         </div>
         <div class="page-actions">
@@ -518,6 +519,20 @@ function dpHeadHtml(ctx, tab, sub) {
         </div>
       </div>
     </div>`;
+}
+
+// Chip „Verknüpft" (Paket objektref, shared/related-chip.js): Tickets, Durchläufe, Wissen, Agent,
+// Alarme und Zugangsdaten (nur als Zahl) zu diesem Gerät aus allen Apps. Nur für dokumentierte
+// Geräte (g<id>) mit übernommenem Kunden — ein reiner Agent hat noch keine Geräte-Identität.
+function dpRelatedHtml(ctx) {
+  if (ctx.kind !== "device" || !ctx.device || !ctx.customer || !ctx.customer.central_id) return "";
+  if (!window.stackRelated || !window.stackObjectRef) return "";
+  const chip = window.stackRelated.chipHtml({
+    ref: window.stackObjectRef.formatRef({ app: "doku", type: "device", id: `g${ctx.device.id}` }),
+    customer: ctx.customer.central_id,
+    label: ctx.device.name,
+  });
+  return chip ? `<div class="page-related">${chip}</div>` : "";
 }
 
 function dpTicketHref(ctx) {
