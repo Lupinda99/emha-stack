@@ -77,7 +77,7 @@ Ein Durchlauf kann ein Gerät tragen. Er erscheint dann im Reiter Dokumentation 
 
 # Wartungspläne im Service Desk
 
-Im [Service Desk](app:tickets) unter „Mehr“ → Arbeit → Wartungspläne: Titel, Kunde, Takt
+Im [Service Desk](app:tickets) unter **Einstellungen → Abläufe → Wartungspläne**: Titel, Kunde, Takt
 (wöchentlich, monatlich, vierteljährlich, jährlich), optional ein Zuständiger. Zum Termin entsteht
 ein Ticket mit der Quelle „wartungsplan“. In der **Planung** (Woche oder Monat) zeigt der Schalter
 „Wartungen einblenden“ alle fälligen Wartungen — mit Zuständigem in dessen Zeile neben seinen

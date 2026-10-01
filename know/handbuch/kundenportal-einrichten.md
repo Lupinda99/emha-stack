@@ -21,7 +21,7 @@ Zugang**. Beides schaltest du gezielt ein.
 3. Weiteren Ansprechpartnern Zugang geben: **kein Zugang**, **eigene Tickets** (nur selbst
    gemeldete) oder **alle Tickets** des Kunden.
 4. Je Ansprechpartner **„Einladung senden“**. Das verschickt eine Mail mit Anmeldelink.
-5. Im [Service Desk](app:tickets) unter Verwaltung → Kategorien festlegen, welche Kategorien im
+5. Im [Service Desk](app:tickets) unter **Einstellungen → Stammdaten → Kategorien, Gruppen, Tags & Vorlagen** festlegen, welche Kategorien im
    Portal wählbar sind („Im Kundenportal wählbar“), etwa nur „Störung“ und „Anfrage“.
 
 Ein freigeschalteter Ansprechpartner kann sich auch ohne Einladung jederzeit selbst auf der
@@ -57,7 +57,7 @@ Protokoll der jeweiligen App.
 | Handbuch-Kapitel „Für Kunden“ | [Handbuch](app:know/handbuch) → Kapitel → „Im Kundenportal zeigen“ | jeder Portal-Kontakt | Anleitungen im Kundenportal freigeben |
 | Notfallkarte und -handbuch | [Notfall](app:emergency) → Kunde → Reiter Handbuch → Freigabe | nur Kontakte mit **alle Tickets** | Notfallhandbücher freigeben |
 | Wartungsnachweis | [Runbooks](app:runbooks) → erledigter Durchlauf → Schalter | nur Kontakte mit **alle Tickets** | Wartungsnachweise im Kundenportal freigeben |
-| Monatsbericht | [Service Desk](app:tickets#/monatsbericht) → Kunde und Monat → Schalter | nur Kontakte mit **alle Tickets** | Abrechnung sehen + exportieren + Preise |
+| Monatsbericht | [Service Desk](app:tickets#/monatsbericht) → Auswertung → Monatsberichte → Kunde und Monat → Schalter | nur Kontakte mit **alle Tickets** | Abrechnung sehen + exportieren + Preise |
 
 Worauf es ankommt:
 

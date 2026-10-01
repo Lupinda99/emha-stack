@@ -2,7 +2,7 @@
 titel: Anmelden und bedienen
 teil: einstieg
 reihenfolge: 2
-kurz: Anmeldung mit zweitem Faktor, Kontomenü, Navigation, die Seitenleiste der Dokumentation mit Favoriten, Suche mit Strg+K, Tastenkürzel, die Glocke mit „Heute“ und Posteingang, Kundenauswahl und Zeilenmenüs.
+kurz: Anmeldung mit zweitem Faktor, Kontomenü, Navigation, die Seitenleisten von Dokumentation und Service Desk mit Favoriten, Suche mit Strg+K, Tastenkürzel, die Glocke mit „Heute“ und Posteingang, Kundenauswahl und Zeilenmenüs.
 ---
 
 # Anmelden
@@ -86,11 +86,37 @@ In der [Dokumentation](app:doku) steht links eine **Seitenleiste**. Sie bringt d
 
 - **Stern**: Er steht im Kopf jeder Kundenseite und jeder Geräteseite, gleich hinter dem Namen. Ein Klick nimmt den Kunden oder das Gerät in die Favoriten auf („Zu Favoriten“), ein zweiter Klick nimmt ihn wieder heraus („Aus Favoriten entfernen“). Es passen höchstens 100 Favoriten hinein.
 - Favoriten und „Zuletzt besucht“ gehören dir und liegen auf dem Server: Du findest sie an jedem Rechner und in jedem Browser wieder. Die beiden Überschriften klappen einzeln auf und zu.
-- **Einklappen**: Der Pfeil ganz unten in der Leiste macht sie schmal (nur Symbole) und wieder breit. Die Wahl gilt für dein Konto. Hast du nie selbst umgeschaltet, ist die Leiste in Fenstern unter 1320 Pixel Breite eingeklappt, damit breite Tabellen Platz haben.
+- **Einklappen**: Der Pfeil ganz unten in der Leiste macht sie schmal (nur Symbole) und wieder breit. Die Wahl gilt für dein Konto. Hast du nie selbst umgeschaltet, ist die Leiste in Fenstern unter 1320 Pixel Breite eingeklappt, damit breite Tabellen Platz haben. Auch **Favoriten** und **Zuletzt besucht** stehen in der schmalen Leiste als Symbol da (der Name steht im Hinweistext); ein Klick darauf klappt die Leiste aus und öffnet die Gruppe.
 - **Auf dem Handy** (unter 900 Pixel Breite) ist die Leiste eine **Schublade**: Der Knopf mit den drei Strichen ganz links in der Kopfleiste („Navigation öffnen“) schiebt sie auf. Ein Klick auf einen Eintrag, ein Klick daneben oder <kbd>Esc</kbd> schließt sie wieder.
 - **Rechte**: Ohne das Recht „RMM ansehen“ zeigt die Leiste nur Kunden, Favoriten, Zuletzt besucht und Datenpflege.
 
 Die RMM-Seiten und alles unter einem Kunden nutzen die **volle Bildschirmbreite**; ab etwa 1180 Pixel Breite scrollen die Spalten einzeln, Kopf und Reiter bleiben stehen. Die Kundenliste und die Datenpflege bleiben so schmal wie bisher.
+
+# Seitenleiste im Service Desk
+
+Auch der [Service Desk](app:tickets) hat links eine **Seitenleiste**, dasselbe Bauteil wie in der Dokumentation, nur mit anderen Einträgen. Sie sagt, **wo** du arbeitest, also welche Tickets du siehst. **Wie** du sie siehst (Liste, Board oder Planung), wählst du mit den Reitern im Kopf der Seite. Ein Mehr-Menü und Kennzahlen-Kacheln gibt es dort nicht mehr: Die Zahlen stehen an den Einträgen der Leiste.
+
+| Eintrag | Führt zu |
+|---|---|
+| **Mir zugewiesen** | den aktiven Tickets, die dir zugewiesen sind. Das ist die Startseite des Service Desks |
+| **Meine Gruppen** | den aktiven Tickets der Gruppen, in denen du Mitglied bist |
+| **Alle Tickets** | allen aktiven Tickets (Status Neu, Offen oder Wartet) |
+| **Nicht zugewiesen** | den Tickets ohne Zuständigen und ohne Gruppe |
+| **SLA gerissen** | den Tickets mit überschrittener SLA-Frist. Ist die Zahl größer als 0, steht sie rot mit ✕; der Hinweistext nennt auch, wie viele bald fällig sind |
+| **Projekte**, **Angebote**, **Serviceverträge** | den gleichnamigen Seiten ([Projekte](kapitel:projekte), [Angebote](kapitel:angebote)) |
+| **Auswertung** | Abrechnung, Leistungsnachweis, Berichte und Monatsberichte, als vier Reiter im Kopf der Seite |
+| **Ansichten** | den eingebauten und deinen eigenen gespeicherten Ansichten, zum Beispiel „SLA in Gefahr“; die gerade offene ist markiert |
+| **Favoriten** | den Tickets, die du mit dem **Stern** markiert hast |
+| **Zuletzt besucht** | den zehn Tickets, die du zuletzt geöffnet hast, neueste oben |
+| **Einstellungen** | ganz unten: die Einstellungen des Service Desks mit E-Mail-Eingang, Telefonie, API, Automationen, Wartungsplänen und den Stammdaten |
+
+- **Die Zahl zählt wie die Liste**: Die Zahl an einem Eintrag ist genau die Zahl der Tickets, die du nach dem Klick in der Liste siehst. Ist oben in der Kopfleiste ein Kunde gewählt, zählen nur seine Tickets. Die Zahlen werden höchstens einmal je 30 Sekunden neu geladen, außerdem kurz nach deinen eigenen Änderungen.
+- **Stern**: Er steht im Kopf jeder Ticketakte, gleich hinter dem Titel. Ein Klick nimmt das Ticket in die Favoriten auf („Zu Favoriten“), ein zweiter nimmt es wieder heraus („Aus Favoriten entfernen“). Es passen höchstens 100 Favoriten hinein. Tickets, die du nicht mehr sehen darfst, erscheinen in Favoriten und Zuletzt besucht nicht.
+- Favoriten und „Zuletzt besucht“ gehören dir und liegen auf dem Server: Du findest sie an jedem Rechner wieder. Die Überschriften der Gruppen klappen einzeln auf und zu.
+- **Einklappen und Handy** funktionieren wie in der Dokumentation: Der Pfeil ganz unten macht die Leiste schmal (nur Symbole; unter 1320 Pixel Breite ohne eigene Wahl von selbst), und die Symbole der Gruppen Ansichten, Favoriten und Zuletzt besucht klappen sie wieder aus. Unter 900 Pixel Breite ist sie eine Schublade hinter dem Knopf „Navigation öffnen“.
+- **Rechte**: Projekte, Angebote, Auswertung und die Einstellungsseiten erscheinen nur, wenn du sie öffnen darfst. Auch die Reiter der Auswertung und die Seiten der Einstellungen richten sich nach deinen Rechten.
+
+Liste, Board, Planung und Ticketakte nutzen die **volle Bildschirmbreite**; ab etwa 1180 Pixel Breite scrollen die Spalten einzeln, Kopf und Reiter bleiben stehen. Projekte, Angebote, Serviceverträge, Auswertung und Einstellungen bleiben so schmal wie bisher. Was in der Liste, im Kopf und in der Ticketakte steht, beschreibt [Die Ticketliste](kapitel:stoerung-bearbeiten#die-ticketliste).
 
 # Suche mit Strg+K
 

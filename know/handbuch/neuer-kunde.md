@@ -33,7 +33,7 @@ Flatrate oder Einzelabrechnung), Periode, Beginn, Stundensatz und bei Bedarf eig
 SLA-Fristen je Priorität. Leere Fristen übernehmen den Standard. Neue Tickets des Kunden bekommen
 den ersten aktiven Vertrag automatisch.
 
-Soll der Kunde Störungen selbst melden, unter Verwaltung → Kunden das **Meldeformular**
+Soll der Kunde Störungen selbst melden, im Service Desk unter **Einstellungen → Stammdaten → Kunden-Meldeformulare** das **Meldeformular**
 aktivieren und den Link weitergeben (siehe [Störung melden](kapitel:kunden-stoerung-melden)).
 
 # 3. IT-Dokumentation beginnen

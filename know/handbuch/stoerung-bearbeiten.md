@@ -54,14 +54,15 @@ Tickets des Sammelkunden „Unzugeordnet“, für den Kunden sowie ein Gerät de
 > gekürzt), keine Anhänge; E-Mail-Adressen, Telefonnummern und IBAN werden vorher durch Platzhalter
 > ersetzt. Die Verarbeitung durch Anthropic ist eine Auftragsverarbeitung. Deshalb ist die Funktion
 > ab Werk **aus**: erst den Auftragsverarbeitungsvertrag abschließen, die Kunden informieren, dann
-> einschalten. In der Verwaltung stehen Aufrufe, Fehler und die geschätzten Kosten; eine
+> einschalten. Im Abschnitt „KI-Einordnung neuer Tickets“ unter Einstellungen → Allgemein →
+> Einstellungen stehen Aufrufe, Fehler und die geschätzten Kosten; eine
 > einstellbare Stundengrenze bremst die Kosten.
 
 # Mehrere Postfächer und Regeln für den E-Mail-Eingang
 
 Wer mehrere Adressen betreibt (`support@`, `rechnung@` …), richtet sie im [Service Desk](app:tickets)
-unter Mehr → **E-Mail-Eingang** als eigene **Postfächer** ein. Das Recht dazu heißt „Einstellungen
-verwalten“.
+unter **Einstellungen → Allgemein → E-Mail-Eingang** (Seitenleiste ganz unten) als eigene
+**Postfächer** ein. Das Recht dazu heißt „Einstellungen verwalten“.
 
 Ein Postfach hat:
 
@@ -117,7 +118,8 @@ Ein Ticket durchläuft diese Zustände:
   dann neu.
 - Antwortet er auf ein **geschlossenes** Ticket, wird es wieder geöffnet, solange das Schließen
   höchstens 14 Tage zurückliegt. Danach entsteht ein neues Ticket „Folgevorgang zu T-…“, verknüpft
-  mit dem alten, und die Antwort steht dort. Die Frist stellst du unter Verwaltung → SLA ein.
+  mit dem alten, und die Antwort steht dort. Die Frist stellst du unter Einstellungen → Allgemein →
+  Einstellungen im Abschnitt „Kundenantwort auf erledigte Tickets“ ein.
 - Jeder Wechsel steht im Verlauf.
 
 Aus Vertrag und Priorität ergeben sich zwei **SLA-Fristen**: Reaktion und Lösung. Ohne eigenen
@@ -137,8 +139,9 @@ Wird eine Frist knapp (weniger als zwei Stunden) oder überschritten, bekommt de
 Mail, und zwar je Frist: erst zur Reaktion, später noch einmal zur Lösung. Ändert sich eine Frist
 (andere Priorität, Wiedereröffnung), meldet sie sich erneut.
 
-> [!warnung] „Bald fällig“ heißt: weniger als ein Viertel der Frist übrig. Die gespeicherte
-> Ansicht **„SLA kritisch“** zeigt alles, was schon überschritten ist.
+> [!warnung] „Bald fällig“ heißt: weniger als ein Viertel der Frist übrig. Der Eintrag
+> **SLA gerissen** in der Seitenleiste zeigt alles, was schon überschritten ist; die Ansicht
+> **SLA in Gefahr** zeigt zusätzlich, was bald fällig ist.
 
 ## Geschäftszeiten und Feiertage
 
@@ -150,7 +153,8 @@ vorausgewählt auf Geschäftszeiten. Bestehende Verträge stehen weiter auf 24/7
 sich also nicht von allein. Einzelne Prioritäten, zum Beispiel **Kritisch**, kannst du am Vertrag
 trotzdem rund um die Uhr laufen lassen.
 
-Die Zeiten pflegst du unter **Verwaltung → Geschäftszeiten und Feiertage**:
+Die Zeiten pflegst du unter **Einstellungen → Allgemein → Einstellungen** im Abschnitt
+**Geschäftszeiten und Feiertage**:
 
 - **Geschäftszeiten je Wochentag**, auch mehrere Blöcke, etwa `08:00–12:00, 13:00–17:00`.
   Leer heißt geschlossen. Die Zeitzone ist fest Europe/Berlin, die Umstellung auf Sommer- und
@@ -173,31 +177,50 @@ Pause über das Wochenende verschiebt die Frist nur um die Stunden, die in deine
 
 # Die Ticketliste
 
-Die Liste ist die Startseite des Service Desk. Darüber steht eine Kennzahlen-Leiste (*Mir
-zugewiesen*, *Meine Gruppen*, *Nicht zugewiesen*, *SLA gerissen*, *Heute geplant*, *Heute
-erfasst*) — ein Klick öffnet die Liste mit genau diesem Filter. Der Umschalter **Mir zugewiesen · Meine Gruppen · Alle**
-darunter legt fest, wessen Tickets du siehst; „Meine Gruppen“ meint die Gruppen, in denen du
-Mitglied bist (Kategorien, Gruppen, Tags & Vorlagen → Gruppen). Das Segment **Liste · Board ·
-Planung** wechselt zwischen den drei Ansichten derselben Auswahl — Umfang und Filter bleiben dabei
+Die Liste ist die Startseite des Service Desk. Links steht die **Seitenleiste** (alle Einträge
+stehen unter [Seitenleiste im Service Desk](kapitel:anmelden-und-bedienen#seitenleiste-im-service-desk)).
+Sie legt fest, **wessen** Tickets du siehst: *Mir zugewiesen*, *Meine Gruppen*, *Alle Tickets*,
+*Nicht zugewiesen* oder *SLA gerissen*. Die Zahl daneben ist genau die Zahl der Tickets in der
+Liste dahinter. „Meine Gruppen“ meint die Gruppen, in denen du Mitglied bist (Einstellungen →
+Stammdaten → Kategorien, Gruppen, Tags & Vorlagen → Gruppen).
+
+Der **Kopf** der Seite nennt den gewählten Umfang als Überschrift, bei einer gewählten Ansicht
+deren Namen. Darunter steht die Statuszeile mit *Heute geplant* (die heutigen Termine; ein Klick
+öffnet die Planung) und *Heute erfasst* (deine heute gebuchte Zeit; ein Klick zeigt die Tickets,
+auf die du heute Zeit gebucht hast). Rechts steht **Ticket anlegen**. Die Reiter **Liste · Board ·
+Planung** zeigen dieselbe Auswahl in drei Darstellungen — Umfang und Filter bleiben beim Wechsel
 erhalten.
 
-Über der Liste steht außerdem eine Werkzeugleiste. Die Auswahl **Ansicht**: gespeicherte Ansichten
-(*SLA in Gefahr*, *Wartet auf Kunde > 3 Tage*, *Heute fällig*, *Gelöst, nicht abgerechnet*), deine
-eigenen Ansichten und darunter die Gruppen und Personen, nach denen du zusätzlich zum Umfang
-filterst. Daneben der Status (*Aktiv*, einzelne Status oder *Alle*) und die Suche. Unter „Weitere
-Filter“ gibt es Kunde, Sortierung, Priorität, Tag, Kategorie, Vertrag, Quelle und Zeitraum. Eine
-eigene Ansicht legst du über **„⋯“ → Aktuellen Filter als Ansicht speichern** an; dort benennst du
-sie auch um oder löschst sie.
+Gespeicherte **Ansichten** stehen in der Seitenleiste in der Gruppe **Ansichten**: die eingebauten
+(*SLA in Gefahr*, *Wartet auf Kunde > 3 Tage*, *Heute fällig*, *Gelöst, nicht abgerechnet*) und
+deine eigenen. Ein Klick wählt sie, der Kopf nennt sie dann beim Namen. Eine eigene Ansicht legst
+du in der Werkzeugleiste der Liste über **Ansicht → Aktuellen Filter als Ansicht speichern …** an;
+ist sie gerade gewählt, stehen im selben Menü auch *„Name“ umbenennen …* und *„Name“ löschen*
+(die Tickets bleiben unberührt).
+
+Über der Tabelle steht eine Werkzeugleiste in einer Zeile: links der **Status** (*Aktiv*,
+einzelne Status, auch mehrere zugleich, oder *Alle*, jeweils mit Zahl) und die **Suche**, rechts
+**Weitere Filter**, **Zurücksetzen**, das Menü **Ansicht**, das Symbol **Spalten wählen** und die
+Zahl der Treffer. Unter „Weitere Filter“ gibt es Kunde, Sortierung und Richtung, Gruppe und
+Person (zusätzlich zum Umfang), Priorität, Tag, Kategorie, Vertrag, Quelle und den Zeitraum der
+Anlage. **Zurücksetzen** erscheint nur, wenn die Auswahl vom Umfang abweicht, und führt auf den
+Umfang der Seitenleiste zurück, nicht auf „alles“; alle Status siehst du mit *Alle*. Bei **Spalten
+wählen** bleiben Nr., Titel und Status immer sichtbar; deine Wahl wird auf dem Server gespeichert.
+Am Zeilenanfang zeigt ein schmaler Streifen den SLA-Zustand; sein Hinweistext nennt ihn in Worten
+(„SLA gerissen“, „SLA gefährdet“, „SLA im Rahmen“).
 
 *Tätigkeit erfassen* und *Zeit messen* für ein Ticket stehen im Zeilenmenü (**„⋯“** am
 Zeilenende oder Rechtsklick).
 
-Das **Board** zeigt dieselben Tickets als Spalten je Status. Karten lassen sich mit der Maus, der
-Tastatur oder über das Menü verschieben. Für viele Tickets auf einmal (Status, Zuständig, Tags …)
-gibt es die **Mehrfachauswahl** in der Liste.
+Das **Board** zeigt dieselben Tickets als Spalten je Status, über die volle Breite; ab etwa 1180
+Pixel scrollt jede Spalte für sich. Oben steht die Zeile **Zuständig** (Alle, Meine, Nicht
+zugewiesen, Gruppen, Personen), darunter die Werkzeugleiste mit Kunde, Priorität und Suche. Karten
+lassen sich mit der Maus, der Tastatur oder über das Menü verschieben. Für viele Tickets auf einmal
+(Status, Zuständig, Tags …) gibt es die **Mehrfachauswahl** in der Liste.
 
 Die **Planung** zeigt dieselben Termine je Techniker und Gruppe, wahlweise als Wochentabelle oder
-— Umschalter **Woche · Monat** — als Monatskalender. Der Schalter „Wartungen einblenden“ legt die
+— Umschalter **Woche · Monat** — als Monatskalender; **Zurück · Heute · Weiter** blättern durch
+den Zeitraum. Der Schalter „Wartungen einblenden“ legt die
 fälligen Wartungspläne dazu: mit Zuständigem in dessen Zeile (der „Zeigen“-Filter greift also
 auch für sie), ohne Zuständigen in einer eigenen Sammelzeile. Ein Klick auf eine Wartung öffnet
 direkt ihren Wartungsplan zum Bearbeiten.
@@ -207,6 +230,24 @@ Ticketliste und Ziehen — siehe unten „Disposition“.
 
 > [!hinweis] Je nach Rolle siehst du nur Tickets, die dir oder deiner Gruppe zugewiesen sind oder
 > die du angelegt hast. Das stellt ein Administrator in den Rollen ein.
+
+## Auswertung und Einstellungen
+
+Zwei Einträge der Seitenleiste führen auf Seiten mit eigener Unternavigation:
+
+- **Auswertung** hat im Kopf vier Reiter: **Abrechnung** (die Abrechnungsläufe, siehe
+  [Zeiten und Abrechnung](kapitel:abrechnung)), **Leistungsnachweis**, **Berichte** und
+  **Monatsberichte**. Jeder Reiter erscheint nur mit dem passenden Recht; der Eintrag der
+  Seitenleiste öffnet den ersten erlaubten. Der Rechnungs-Export (CSV) ist ein Knopf im Kopf des
+  Leistungsnachweises.
+- **Einstellungen** (ganz unten in der Seitenleiste) haben links eine Unternavigation in drei
+  Gruppen: **Allgemein** mit *Einstellungen* (SLA-Standardwerte, Geschäftszeiten und Feiertage,
+  Kundenantwort auf erledigte Tickets, Alarme als Tickets, KI-Einordnung, Monatsbericht),
+  *E-Mail-Eingang*, *Telefonie (3CX)* und *API & Webhooks*; **Abläufe** mit *Automationen* und
+  *Wartungspläne*; **Stammdaten** mit *Kategorien, Gruppen, Tags & Vorlagen*, *Zeitarten*,
+  *Textvorlagen* und *Kunden-Meldeformulare*. Ganz am Ende führt **Papierkorb ↗** in den
+  Kundenstamm. Du siehst nur die Seiten, die du öffnen darfst. In diesem Handbuch heißen die
+  Wege deshalb zum Beispiel „Einstellungen → Abläufe → Automationen“.
 
 # Disposition: Techniker planen und Outlook abgleichen
 
@@ -257,7 +298,7 @@ Die Tafel warnt mit Zeichen und Wort — gespeichert wird trotzdem:
 - **! Abwesend** — laut „Mein Konto“ ist er abwesend; steht dort eine Vertretung, wird sie genannt.
 - **! Außerhalb der Geschäftszeit** — vor oder nach den Geschäftszeiten, über die Mittagspause, an
   einem Feiertag, einem freien Tag oder am Wochenende. Grundlage ist der Geschäftszeiten-Kalender
-  der SLA (Verwaltung → SLA).
+  der SLA (Einstellungen → Allgemein → Einstellungen, Abschnitt „Geschäftszeiten und Feiertage“).
 
 Alle Hinweise des Zeitraums stehen zusammengefasst in einem Kasten über der Tafel.
 
@@ -283,22 +324,54 @@ holt darüber seine Termine.
 
 # Die Ticketakte
 
-Oben stehen Nummer, Titel, Status und Priorität, darunter Kunde, Gerät, Vertrag mit Restkontingent
-und SLA-Rest. Status, Zuständigkeit und Priorität speichern sofort.
+Die Akte hat keine Reiter: Alles steht auf einer Seite in **drei Spalten**. Ab etwa 1180 Pixel
+Breite scrollt jede Spalte für sich, der Kopf bleibt stehen; auf dem Handy stehen die Karten
+untereinander.
+
+**Der Kopf** zeigt den Pfad (Service Desk › Umfang der zuletzt geöffneten Liste › T-1035), den
+Titel mit einem schmalen Streifen für den SLA-Zustand, dahinter den **Stern** (Favorit) und drei
+Schnellsymbole: **Zeit messen**, **Kommentar schreiben** und **Termin planen**. Darunter steht
+die Statuszeile mit Status, Kunde, Zuständigem, SLA und Vertrag. Rechts stehen **Tätigkeit
+erfassen**, der nächste Schritt (**Abschließen**; bei einem gelösten Ticket **Schließen**, bei
+einem geschlossenen **Wieder öffnen**) und das Menü **Aktionen**.
+
+**Die Spalten:**
+
+- **Links** die **Eigenschaften** (Status, Zuständig, Gruppe, Priorität, Kunde, Ansprechpartner,
+  Vertrag mit Restkontingent, Gerät, Projekt, Tags, SLA-Rest; sie speichern sofort), bei Kunden
+  mit Portal die Karte **Im Kundenportal** und die **Details** (Melder, Kategorie, Quelle,
+  Zeitpunkte) samt den SLA-Fristen.
+- **In der Mitte** die Arbeit: **Beschreibung**, **Tätigkeiten**, **Kommunikation**,
+  **Materialien**, der **Verlauf** und, mit 3CX, die Telefonate.
+- **Rechts** **Planung** (Termine), **Checkliste**, **Anhänge**, **Verknüpfte Tickets**,
+  **Protokolle** und **Hilfen**.
+
+Jede Karte lässt sich ein- und ausklappen; ob sie offen ist, merkt sich der Browser je Karte.
+Protokolle und Hilfen starten eingeklappt. Unter 1181 Pixel Breite steht unten zusätzlich eine
+Aktionsleiste mit **Tätigkeit erfassen**, **Kommentar**, dem nächsten Schritt und dem Menü
+**Mehr** (Reisezeit, Material, Zeit messen, Termin planen).
 
 **So gehst du vor:**
 
-1. **Zuständig**: dich eintragen. Damit beobachtest du das Ticket automatisch.
+1. **Zuständig**: dich in den Eigenschaften eintragen. Damit beobachtest du das Ticket
+   automatisch.
 2. **Gerät zuordnen**, wenn ein bestimmtes Gerät betroffen ist. Es kommt aus der Dokumentation und
    wird verlinkt.
-3. In der Seitenspalte **„Passendes Wissen“** ansehen. Oft gibt es die Lösung schon.
+3. In der Karte **Hilfen** (rechts, zunächst eingeklappt) unter **„Passendes Wissen“** nachsehen.
+   Oft gibt es die Lösung schon.
 4. **Antworten**: *öffentlich* sieht der Kunde (und das stellt die Reaktion her), *intern* ist eine
-   Notiz fürs Team. Mit „An Melder senden“ geht der Kommentar zusätzlich per Mail raus.
-5. **Zeit erfassen**: Minuten, abrechenbar ja oder nein, kurze Beschreibung. Oder mit **„Zeit
-   messen“** die Stoppuhr starten. „Stoppen und erfassen“ öffnet nur den Dialog, gebucht wird erst
-   beim Absenden.
-6. **Lösen**: der Hauptknopf oben. Der Melder bekommt die Lösungsmeldung, sofern Mailversand
-   eingerichtet ist.
+   Notiz fürs Team. Mit „An Melder senden“ geht der Kommentar zusätzlich per Mail raus. Das
+   Symbol **Kommentar schreiben** im Kopf springt zum Formular.
+5. **Zeit erfassen**: **Tätigkeit erfassen** im Kopf, Minuten, abrechenbar ja oder nein, kurze
+   Beschreibung. Oder mit dem Uhr-Symbol **„Zeit messen“** neben dem Titel die Stoppuhr starten.
+   „Stoppen und erfassen“ öffnet nur den Dialog, gebucht wird erst beim Absenden.
+6. **Lösen**: der Knopf **Abschließen** im Kopf. Der Melder bekommt die Lösungsmeldung, sofern
+   Mailversand eingerichtet ist.
+
+Das Menü **Aktionen** bündelt den Rest: Beobachten, Bearbeiten, Termin planen, Reisezeit, Material,
+Protokoll, Verknüpfen, Zusammenführen, Angebot erstellen, Reklamation, Statuslink kopieren, den
+Leistungsnachweis dieses Tickets als PDF und die Wege ins Wissen und zu den Runbooks (siehe
+unten).
 
 Ein nicht abgeschickter Kommentar bleibt als Entwurf im Browser erhalten.
 
@@ -311,7 +384,7 @@ Ein nicht abgeschickter Kommentar bleibt als Entwurf im Browser erhalten.
 
 # Nach der Lösung: Wissen festhalten
 
-War die Lösung nicht offensichtlich, gehört sie in die Wissensdatenbank. Im Menü **„⋯“** der
+War die Lösung nicht offensichtlich, gehört sie in die Wissensdatenbank. Im Menü **Aktionen** der
 Ticketakte:
 
 - **„Als Wissensartikel übernehmen …“** (nur an gelösten oder geschlossenen Tickets): die KI
@@ -323,7 +396,7 @@ dazu unter [Wissen festhalten](kapitel:wissen-festhalten).
 
 # Regeln, die Tickets von selbst bearbeiten
 
-Unter **Automationen** (Mehr-Menü, Bereich Arbeit) legst du Regeln an, die Routinearbeit an Tickets
+Unter **Einstellungen → Abläufe → Automationen** legst du Regeln an, die Routinearbeit an Tickets
 übernehmen. Eine Regel besteht aus einem **Auslöser**, **Bedingungen** und **Aktionen**.
 
 - **Auslöser:** Ticket angelegt, Ticket geändert, Kunde antwortet, zeitgesteuert (jede Minute, für
@@ -360,8 +433,8 @@ Einstellungen unter „Mein Konto“ ein.
 
 # Zusammenführen und verknüpfen
 
-Hat ein Kunde dieselbe Störung zweimal gemeldet: **Zusammenführen** über das Menü „⋯“. Die
-Vorschau zeigt, was wandert (Kommentare, Zeiten, Anhänge …), bevor du bestätigst. Zusammenhängende,
-aber verschiedene Tickets werden stattdessen **verknüpft**.
+Hat ein Kunde dieselbe Störung zweimal gemeldet: **Zusammenführen** über das Menü **Aktionen**
+der Ticketakte. Die Vorschau zeigt, was wandert (Kommentare, Zeiten, Anhänge …), bevor du
+bestätigst. Zusammenhängende, aber verschiedene Tickets werden stattdessen **verknüpft**.
 
 Tickets werden nicht gelöscht. Erledigtes wird geschlossen.

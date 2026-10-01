@@ -5,8 +5,8 @@ reihenfolge: 10
 kurz: Angebot mit Positionen erstellen, als PDF per E-Mail senden, Annahme im Kundenportal oder von Hand eintragen, daraus Auftrag und Material am Ticket, Beschaffung je Position.
 ---
 
-Ein Angebot entsteht im [Service Desk](app:tickets) unter **Mehr → Arbeit → Angebote** oder direkt
-aus einem Ticket (**Mehr → Angebot erstellen**). Es bekommt beim ersten Versand eine eigene Nummer, hat Positionen mit Preisen,
+Ein Angebot entsteht im [Service Desk](app:tickets) über **Angebote** in der Seitenleiste oder direkt
+aus einem Ticket (Menü **Aktionen → Angebot erstellen …**). Es bekommt beim ersten Versand eine eigene Nummer, hat Positionen mit Preisen,
 ein Datum „Gültig bis“ und einen Status. Nimmt der Kunde es an, wird daraus ein Auftrag: die
 Positionen stehen als Material am Ticket und laufen in den nächsten [Abrechnungslauf](kapitel:abrechnung).
 
@@ -66,8 +66,8 @@ endgültig: Änderungen gehören dann an den Auftrag (das Ticket).
 
 # PDF und Versand
 
-- **PDF ansehen** (Mehr-Menü und in der Versionsliste): öffnet das Angebot im Firmen-Layout in einem
-  neuen Browser-Tab; **PDF herunterladen** (Mehr-Menü) speichert die Datei. Ein Entwurf ist eine
+- **PDF ansehen** (Menü **Aktionen** und in der Versionsliste): öffnet das Angebot im Firmen-Layout in einem
+  neuen Browser-Tab; **PDF herunterladen** (Menü **Aktionen**) speichert die Datei. Ein Entwurf ist eine
   Vorschau mit dem Vermerk „ENTWURF“. In der Versionsliste steht bei der gerade angezeigten Version
   „✓ Wird angezeigt“, die übrigen öffnest du mit **Ansehen**.
 - **Versenden …** öffnet die Rückfrage: Empfänger, Betreff und Text der Mail (mit Anhang, PDF) stehen
@@ -83,7 +83,7 @@ endgültig: Änderungen gehören dann an den Auftrag (das Ticket).
   Nummernkreis bleibt lückenlos) und der Fehler steht im Verlauf. Der Dialog schließt mit der
   Fehlermeldung, die Akte zeigt einen Hinweis und **Erneut senden …** als Hauptaktion; das
   wiederholt genau diese Version, auch an eine andere Adresse. Auch als Erinnerung nutzbar
-  (Mehr-Menü).
+  (Menü **Aktionen**).
 
 # Annahme
 
@@ -123,7 +123,7 @@ und sperrt nichts: die Abrechnung des Materials hängt nicht vom Stand ab.
 
 # Liste und Kundenakte
 
-- **Angebote** (Mehr → Arbeit) zeigt alle Angebote mit Zählern je Status (**Offen**, Entwurf,
+- Die Seite **Angebote** (Seitenleiste) zeigt alle Angebote mit Zählern je Status (**Offen**, Entwurf,
   Versendet, Angenommen, Abgelehnt, Abgelaufen, Storniert, Alle), Suche nach Nummer, Betreff und
   Kunde sowie Filter nach Kunde. Vom Ticket aus zeigt **Angebote zu diesem Ticket** die zugehörigen.
 - In der [Kundenakte](kapitel:kundenstamm) steht die Kachel **Offene Angebote** (Entwürfe und
