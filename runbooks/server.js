@@ -1,3 +1,4 @@
+"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // runbooks — Prozessvorlagen und Durchläufe mit Nachweis (Onboarding, Offboarding, Wartung …).
 // Logik in lib/, hier nur Routen und Verdrahtung. Keine eigene Anmeldung: Identität kommt aus den
 // X-Authentik-*-Headern, die Caddy nach forward_auth setzt; X-Internal-Auth sperrt Direktzugriffe.
@@ -16,6 +17,8 @@ const path = require("path");
 
 const { getDb, withPurgeMarker, DATA_DIR } = require("./lib/db");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const {
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
   validateScheduleCreate, validateSchedulePatch, validateRuleCreate, validateCustomerRule, validateBulk, validateDueAt,
@@ -32,6 +35,8 @@ const runsQuery = require("./lib/runs-query");
 const reminders = require("./lib/reminders");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("./lib/customers-sync");
 const { sameOriginGuard } = require("./lib/sameOrigin");
+const EXPORT_KIT = require("./lib/customer-export-kit");
+const { buildRunbooksExport } = require("./lib/customer-export");
 const { RULES: PERM_RULES, guard: perms, mayChangeCompleted, NACHWEIS } = require("./lib/permissions");
 const schedule = require("./lib/schedule");
 const { notifyAutoStart } = require("./lib/notify");
@@ -247,6 +252,10 @@ function createApp() {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
     res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
   });
+
+  // Zentrales Protokoll (P12): settings holt audit_log ab — dieselbe Prüfung wie /attention, dazu
+  // die Aufrufer-Allowlist (nur settings) in lib/audit-export.js; Feld-Allowlist in lib/audit-source.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "runbooks", auth: (req, allow) => internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, allow), sources: auditSources(db) }));
 
   app.get("/api/internal/attention", (req, res) => {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
@@ -596,6 +605,18 @@ function createApp() {
       ],
       listUrl: `${PUBLIC_BASE_URL}/#/runs?assignee=${encodeURIComponent(user)}`,
     });
+  });
+
+  // Export-Paket der Kundenakte (Paket P13 on-offboarding): Durchläufe eines Kunden. Dasselbe
+  // Geheimnis wie oben (404), danach nur der Kundenstamm, 3 Exporte je Kunde und Stunde.
+  const exportCustomer = EXPORT_KIT.exportHandler({
+    app: "runbooks",
+    version: require("./package.json").version,
+    build: async (centralId, envelope) => buildRunbooksExport(db, centralId, envelope),
+  });
+  app.get("/api/internal/export", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
+    return exportCustomer(req, res);
   });
 
   // Welche Durchläufe betreffen dieses Gerät (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag

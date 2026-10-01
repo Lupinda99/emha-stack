@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // tickets — Service Desk mit Zeiterfassung, Wartungsverträgen und Leistungsnachweis. Routen und
 // Verdrahtung; die Logik (SLA, Periodenfenster, Validierung, Bericht) liegt in lib/.
 //
@@ -27,13 +28,14 @@ const multer = require("multer");
 
 const PDFDocument = require("pdfkit");
 
-const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken } = require("./lib/db");
+const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken, UNASSIGNED_CUSTOMER } = require("./lib/db");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { createCustomerAutomation } = require("./lib/customer-automation");
 const { rateLimiter } = require("./lib/ratelimit");
 const { computeDueDates, slaBaseOf, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours, calendarModeFor, remainingOf } = require("./lib/sla");
 const BC = require("./lib/business-calendar");
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
+const CONTRACT_REMINDERS = require("./lib/contract-reminders");
 const V = require("./lib/validate");
 const mailModule = require("./lib/mail");
 const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddress, mailRoute, envSmtpAvailable, startCentralStatusPolling, refreshCentralStatus, centralStatus } = require("./lib/mail");
@@ -61,6 +63,8 @@ const AT = require("./lib/activity-types");
 const knowSearch = require("./lib/know-search");
 const sharesClient = require("./lib/shares-client");
 const knowEntry = require("./lib/know-entry");
+const secretScrub = require("./lib/secret-scrub");
+const knowPrompt = require("./lib/know-prompt");
 const nachweisPdf = require("./lib/nachweis-pdf");
 const PRICING = require("./lib/pricing");
 const BILLING = require("./lib/billing");
@@ -74,6 +78,9 @@ const { createTemplateClient } = require("./lib/billing-templates");
 const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null, unitPricing: null };
 const MR = require("./lib/monthly-report");
 const monthlyReportPdf = require("./lib/monthly-report-pdf");
+const CUSTOMER_REPORT = require("./lib/customer-report");
+const REPORT_SOURCES = require("./lib/report-sources");
+const REPORT_RUNS = require("./lib/report-runs");
 const { buildZip } = require("./lib/simple-zip");
 const stackMail = require("./lib/stack-mail");
 const assistant = require("./lib/assistant");
@@ -85,6 +92,8 @@ const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
 const OBJECT_REF = require("./lib/object-ref");
 const RELATED = require("./lib/related");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const APPT = require("./lib/appointments");
 const DISPATCH = require("./lib/dispatch");
 const PROT = require("./lib/protocols");
@@ -95,10 +104,14 @@ const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
 const PORTAL_LINK = require("./lib/portal-link");
 const portalNotifyMail = require("./lib/portal-notify-mail");
+const CSAT = require("./lib/csat");
 const VIEWS = require("./lib/saved-views");
 const USER_NAV = require("./lib/user-nav");
 const TXT = require("./lib/text-templates");
 const ALERTS = require("./lib/alerts");
+// Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
+const EXPORT_KIT = require("./lib/customer-export-kit");
+const { buildTicketsExport } = require("./lib/customer-export");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
@@ -277,6 +290,11 @@ function createApp(options = {}) {
     return (id) => PERMISSIONS.ticketVisible({ perms }, row.get(Number(id)), actor);
   }
 
+  // Zentrales Protokoll (P12): settings holt ticket_events (Änderungsarten), api_audit,
+  // webhook_admin_log und automation_log ab — dieselbe Prüfung wie die Console-Routen, dazu die
+  // Aufrufer-Allowlist (nur settings) in lib/audit-export.js; Feld-Allowlist in lib/audit-source.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "tickets", auth: consoleAuthOk, sources: auditSources(db) }));
+
   app.get("/api/internal/attention", async (req, res) => {
     if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "attention");
@@ -291,6 +309,22 @@ function createApp(options = {}) {
   app.get("/api/internal/assistant-catalog", (req, res) => {
     if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
+  });
+
+  // Fristen der Verträge (Paket P17 fristen): Normalform {kind, title, due, daysLeft, url, severity}
+  // je Vertrag mit Ablaufdatum, für die Fristen-Zentrale der Kundenakte und den Monatsbericht.
+  // Ohne `customer` alle Kunden (Dashboard-Kachel). Keine Beträge, keine Konditionen.
+  app.get("/api/internal/deadlines", (req, res) => {
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
+    const raw = String(req.query.customer || "").trim();
+    if (raw && !/^[0-9a-f-]{8,64}$/i.test(raw)) return res.status(400).json({ error: "Ungültiger Kunde" });
+    const rawDays = req.query.days === undefined ? "90" : String(req.query.days);
+    const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
+    if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
+    logConsoleCaller(req, "deadlines");
+    const items = CONTRACT_REMINDERS.deadlineItems(db, { customerCentralId: raw || null, days, baseUrl: PUBLIC_BASE_URL });
+    items.sort((a, b) => a.daysLeft - b.daysLeft || a.title.localeCompare(b.title, "de"));
+    res.json({ items, days, customer: raw || null });
   });
 
   // Startseite „Meine Tickets": zwei Zahlen für den Aufrufer (X-Console-Actor). Ohne Aufrufer gibt
@@ -376,6 +410,9 @@ function createApp(options = {}) {
       N.notifyTicket(db, { ticket, kind: "mail", event: N.EVENTS.customerReply, text, actor: null, url: ticketUrl(ticket), now: Date.now() })
         .catch((err) => console.error("tickets: Hinweis zur Portal-Aktion fehlgeschlagen:", err && err.message));
     },
+    // P16 csat: Bewertung im Portal -> Ereignis ticket.csat_answered (Score und Kennzeichen "schlecht",
+    // nie der Kommentar). Läuft in der Transaktion der Bewertung (Outbox), wirft nie.
+    onRated: ({ ticket, score, now }) => emitTicketEvent("ticket.csat_answered", ticket, { actor: null, now, data: { score, bad: CSAT.isBad(score) } }),
   });
 
   // Zählbasis der Pauschalen je Gerät/Benutzer aus doku (lib/doku-devices.js fetchBillingCounts).
@@ -407,6 +444,14 @@ function createApp(options = {}) {
       let at = items.map((it) => it.kind).lastIndexOf("count");
       at = at < 0 ? 0 : at + 1;
       items.splice(at, 0, { kind: "count", label: "Offene Angebote", value: quoteInfo.open, url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/angebote", row.central_id) });
+    }
+    // Zufriedenheit (P16 csat): Kachel direkt hinter den Zählern, nur mit dem Recht der Berichte (wie die
+    // Auswertung selbst) und nur, wenn es etwas zu zeigen gibt.
+    const csatItem = CSAT.summaryItem(db, row, { url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/stats", row.central_id) });
+    if (csatItem && await consoleHasPerm(req, "abrechnung.sehen")) {
+      let at = items.map((it) => it.kind).lastIndexOf("count");
+      at = at < 0 ? 0 : at + 1;
+      items.splice(at, 0, csatItem);
     }
     const unitItems = await unitSummaryItems(req, row);
     if (unitItems.length) {
@@ -578,6 +623,21 @@ function createApp(options = {}) {
       })),
       listUrl: `${PUBLIC_BASE_URL}/#/tickets?assignee=${encodeURIComponent(user)}`,
     });
+  });
+
+  // --- Export-Paket der Kundenakte (Paket P13 on-offboarding) -----------------------------------
+  // Tickets, Kommentare (ohne interne), Zeiten, Verträge, Angebote (JSON + CSV) und
+  // Einsatzprotokolle (PDF) eines Kunden. Geheimnis wie oben (404), danach nur der Kundenstamm als
+  // Aufrufer, 3 Exporte je Kunde und Stunde (lib/customer-export-kit.js).
+  const exportCustomer = EXPORT_KIT.exportHandler({
+    app: "tickets",
+    version: require("./package.json").version,
+    build: (centralId, envelope) => buildTicketsExport(db, centralId, envelope, { brandName: BRAND_NAME }),
+  });
+  app.get("/api/internal/export", (req, res) => {
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
+    logConsoleCaller(req, "export");
+    return exportCustomer(req, res);
   });
 
   // --- Geräteliste (doku, Paket T2 2026-09-24): offene Tickets je Gerät, gebündelt ---------------
@@ -1002,7 +1062,7 @@ function createApp(options = {}) {
 
   // Ein Ereignis zu einem Ticket. `data` trägt bewusst KEINE Beschreibung und keine Melderdaten:
   // nur Nummer, gekürzter Titel, Priorität, Status (Vertrag 2.3).
-  function emitTicketEvent(type, ticket, { actor, now = Date.now() } = {}) {
+  function emitTicketEvent(type, ticket, { actor, now = Date.now(), data: extraData = null } = {}) {
     if (!events || !ticket) return;
     try {
       const customer = q.customer.get(ticket.customer_id) || {};
@@ -1014,7 +1074,7 @@ function createApp(options = {}) {
         customer_id: customer.central_id || null,
         actor: { kind: actor ? "user" : "system", name: actor || "tickets" },
         subject: { type: "ticket", id: String(ticket.id), label: ticketLabel(ticket.number), url: ticketUrl(ticket), ref: `emha:tickets:ticket:${ticket.id}` },
-        data: { number: ticket.number, title: String(ticket.title || "").slice(0, 120), priority: ticket.priority, status: ticket.status },
+        data: { number: ticket.number, title: String(ticket.title || "").slice(0, 120), priority: ticket.priority, status: ticket.status, ...(extraData || {}) },
       });
     } catch (err) {
       console.error("tickets: Ereignis konnte nicht abgelegt werden:", err.message);
@@ -1070,6 +1130,8 @@ function createApp(options = {}) {
       contactEmail: row.contact_email,
       notes: row.notes,
       formEnabled: !!row.form_enabled,
+      // P16 csat: Zufriedenheitsabfrage per Mail nach Abschluss (Vorgabe aus).
+      csatEnabled: !!row.csat_enabled,
       // Token nur, wenn aktiv — ein deaktiviertes Formular hat keinen nutzbaren Link.
       formToken: row.form_enabled ? row.form_token : null,
       formUrl: row.form_enabled && row.form_token ? `${PUBLIC_BASE_URL}/f/${row.form_token}` : null,
@@ -1100,6 +1162,8 @@ function createApp(options = {}) {
       periodStart: row.period_start,
       renewsAt: row.renews_at,
       renewalState: renewalState(row, today),
+      // Stufe des Vertragsablaufs als Wort (lib/contract-reminders.js): null, solange mehr als 60 Tage bleiben.
+      renewalStage: CONTRACT_REMINDERS.renewalInfo(row, CONTRACT_REMINDERS.berlinToday()),
       hourlyRate: row.hourly_rate_cents != null ? row.hourly_rate_cents / 100 : row.hourly_rate,
       hourlyRateCents: PRICING.money(row).hourlyRateCents,
       periodFeeCents: row.period_fee_cents,
@@ -1452,6 +1516,9 @@ function createApp(options = {}) {
     // `ticket.closed` gilt für den endgültigen Abschluss — „gelöst" ist im Service Desk noch ein
     // offener Zustand (der Melder kann widersprechen, siehe lib/mail-inbound.js).
     if (status === "geschlossen") emitTicketEvent("ticket.closed", { ...row, status }, { actor, now });
+    // P16 csat: Zufriedenheitsabfrage per Mail -- nicht, wenn der Kunde selbst im Portal geschlossen hat
+    // (dort steht die Bewertung schon bereit; portal-internal.js übergibt extra.portal).
+    if (status === "geschlossen" && !(extra && extra.portal)) requestCsatInBackground({ ...row, status }, now);
     // Alarm-Rückkanal (Re-Audit R1, N9): von Hand gelöst/geschlossen → noch offene doku-Alarme
     // auflösen, wenn die Einstellung an ist (lib/alerts.js closeSourceAlerts). Erst nach dem
     // Commit der laufenden Transaktion, nie blockierend.
@@ -2739,46 +2806,61 @@ function createApp(options = {}) {
 
   // Automatischer Monatsbericht-Versand (Paket Q, Ausbau-Runde 2026-09-24): am 1. jedes Monats an
   // tool-tickets, nur wenn in der Verwaltung eingeschaltet (Vorgabe: aus,
-  // settings.reportMonthlyAuto). Merkt sich den zuletzt verschickten Monat im Speicher (ein
-  // Prozess) als erste Bremse; settings' dedupeKey wirkt als zweite gegen Doppelversand nach einem
-  // Neustart im selben Zeitfenster — gleiches Muster wie der RMM-Monatsbericht in doku
+  // settings.reportMonthlyAuto). Den schon verschickten Monat merkt sich die Tabelle report_runs
+  // (P10 monatsbericht, Migration 50, lib/report-runs.js) — nicht mehr der Speicher: ein Neustart im
+  // Sendefenster, später als settings' Entdoppelung von 1 h, schickte sonst alles noch einmal. Vermerkt
+  // wird erst nach vollständigem Erfolg; scheitert ein Kunde, versucht es der nächste Takt im Fenster
+  // erneut, und settings' dedupeKey schützt dabei die schon zugestellten. Ein Lauf zur Zeit
+  // (monthlyReportSendRunning). Gleiches Muster wie der RMM-Monatsbericht in doku
   // (rmm-monthly-report-routes.js createMonthlyReportJob). Kunden ohne Aktivität im Monat bleiben
-  // ohne Mail — ein leeres PDF hilft niemandem.
-  let lastMonthlyReportMonth = null;
+  // ohne Mail — ein leeres PDF hilft niemandem. Kein Versand an Kunden, nur intern.
+  // Aktive Kunden (nicht im Papierkorb) für ZIP, Versand und Management-CSV. Bewusst ohne
+  // VIS.activeCustomerSql("id"): in `SELECT … FROM customers WHERE EXISTS (… vc_.id = id …)` bindet das
+  // unqualifizierte `id` an die innere Tabelle — die Bedingung wäre immer wahr und Kunden im Papierkorb
+  // bekämen weiter einen Bericht.
+  function activeCustomerRows() {
+    return db.prepare("SELECT id, name FROM customers WHERE COALESCE(active, 1) = 1 ORDER BY name COLLATE NOCASE").all();
+  }
+  let monthlyReportSendRunning = false;
   async function runMonthlyReportSend(now = Date.now()) {
     if (!settings.reportMonthlyAuto(db)) return { skipped: "aus" };
     if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
     if (!MR.inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const month = MR.previousMonthKey(now);
-    if (lastMonthlyReportMonth === month) return { skipped: "schon-gesendet" };
-    const customers = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")} ORDER BY name`).all();
-    let sentCustomers = 0;
-    let allOk = true;
-    for (const c of customers) {
-      const report = MR.buildMonthlyReport(db, c.id, month, { now });
-      if (!report) continue;
-      const hasActivity = report.tickets.new > 0 || report.tickets.closed > 0 || report.tickets.list.length > 0 || report.activities.totals.entries > 0;
-      if (!hasActivity) continue;
-      const buffer = await monthlyReportPdfBuffer(report);
-      const reportRecipients = await staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked });
-      const r = await stackMail.notify({
-        app: "tickets",
-        event: "tickets.report_monthly",
-        recipients: reportRecipients,
-        subject: `Monatsbericht ${report.customer.name} — ${report.monthLabel}`,
-        text: `Monatsbericht für ${report.customer.name} (${report.monthLabel}): ${report.tickets.new} neue, ${report.tickets.closed} gelöste Tickets. Anhang: PDF.`,
-        dedupeKey: `tickets.report_monthly:${month}:${c.id}`,
-        attachments: [{ filename: MR.reportFileName(report.customer.name, month), contentType: "application/pdf", contentBase64: buffer.toString("base64") }],
-      });
-      if (r && r.ok) sentCustomers += 1;
-      else {
-        allOk = false;
-        console.error(`tickets: Monatsbericht (${report.customer.name}) nicht zugestellt:`, (r && r.reason) || "unbekannt");
+    if (REPORT_RUNS.hasRun(db, month, REPORT_RUNS.KIND_MONTHLY_SEND)) return { skipped: "schon-gesendet" };
+    if (monthlyReportSendRunning) return { skipped: "laeuft" };
+    monthlyReportSendRunning = true;
+    try {
+      const customers = activeCustomerRows();
+      let sentCustomers = 0;
+      let allOk = true;
+      for (const c of customers) {
+        const report = await activeCustomerReport(c.id, month, { now });
+        if (!report) continue;
+        const buffer = await monthlyReportPdfBuffer(report);
+        const reportRecipients = await staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked });
+        const r = await stackMail.notify({
+          app: "tickets",
+          event: "tickets.report_monthly",
+          recipients: reportRecipients,
+          subject: `Monatsbericht ${report.customer.name} — ${report.monthLabel}`,
+          text: `Monatsbericht für ${report.customer.name} (${report.monthLabel}): ${report.tickets.new} neue, ${report.tickets.closed} gelöste Tickets. Anhang: PDF.`,
+          dedupeKey: `tickets.report_monthly:${month}:${c.id}`,
+          attachments: [{ filename: MR.reportFileName(report.customer.name, month), contentType: "application/pdf", contentBase64: buffer.toString("base64") }],
+        });
+        if (r && r.ok) sentCustomers += 1;
+        else {
+          allOk = false;
+          console.error(`tickets: Monatsbericht (${report.customer.name}) nicht zugestellt:`, (r && r.reason) || "unbekannt");
+        }
       }
+      if (allOk) REPORT_RUNS.recordRun(db, { month, kind: REPORT_RUNS.KIND_MONTHLY_SEND, by: "tageslauf", now, detail: { customers: sentCustomers } });
+      return { sent: allOk, month, customers: sentCustomers };
+    } finally {
+      monthlyReportSendRunning = false;
     }
-    if (allOk) lastMonthlyReportMonth = month;
-    return { sent: allOk, month, customers: sentCustomers };
   }
+  app.runMonthlyReportSend = runMonthlyReportSend;
 
   // Ein Durchlauf des Minutenjobs. Exportiert (app.runMinuteJob), damit die Tests ihn mit
   // gestellter Zeit aufrufen können, ohne auf einen Timer zu warten.
@@ -2814,6 +2896,21 @@ function createApp(options = {}) {
     } finally {
       unitJob.running = false;
     }
+  };
+
+  // Vertragsablauf-Erinnerungen (Paket P17 fristen): einmal je Tag Mail + Glocke an alle mit
+  // „Abrechnung ansehen" (und Admins), je Vertrag und Stufe 60/30/7 genau einmal (Protokoll
+  // contract_reminder_log). Stündlich angestoßen wie die Gerätezählung; ohne settings-Geheimnis passiert nichts.
+  const contractReminderJob = CONTRACT_REMINDERS.createContractReminderJob({
+    db,
+    notify: (payload) => stackMail.notify(payload),
+    recipients: () => staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked }),
+    baseUrl: PUBLIC_BASE_URL,
+    isDemoCustomer: (database, customerId) => BILLING.isDemoCustomer(database, customerId),
+  });
+  app.runContractReminderJob = async (now = Date.now(), opts = {}) => {
+    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    return contractReminderJob.runOnce({ now, ...opts });
   };
 
   app.runMinuteJob = async (now = Date.now()) => {
@@ -3516,6 +3613,7 @@ function createApp(options = {}) {
     if (!CUSTOMERS_INTERNAL_SECRET) {
       try {
         db.prepare("UPDATE customers SET name = ?, contact_name = ?, contact_email = ?, notes = ? WHERE id = ?").run(v.value.name, v.value.contactName, v.value.contactEmail, v.value.notes, row.id);
+        if (v.value.csatEnabled !== undefined) db.prepare("UPDATE customers SET csat_enabled = ? WHERE id = ?").run(v.value.csatEnabled ? 1 : 0, row.id);
         return res.json({ ok: true });
       } catch (err) {
         if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Kunde mit diesem Namen existiert bereits" });
@@ -3527,6 +3625,7 @@ function createApp(options = {}) {
       // danach lokal — nie den central-gelieferten Namen mit einer zweiten Anweisung überschreiben.
       if (v.value.name !== row.name) await sync.rename(row.id, v.value.name, authUser(req).username);
       db.prepare("UPDATE customers SET contact_name = ?, contact_email = ?, notes = ? WHERE id = ?").run(v.value.contactName, v.value.contactEmail, v.value.notes, row.id);
+      if (v.value.csatEnabled !== undefined) db.prepare("UPDATE customers SET csat_enabled = ? WHERE id = ?").run(v.value.csatEnabled ? 1 : 0, row.id);
       res.json({ ok: true });
     } catch (err) {
       if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
@@ -4012,6 +4111,10 @@ function createApp(options = {}) {
     // entstanden ist, falls einer -- steuert, ob das Menü die Aktion oder den fertigen Link zeigt.
     t.knowEntryId = row.know_entry_id || null;
     t.knowEntryUrl = row.know_entry_url || null;
+    // Karte „Wissen sichern?" (P8): nach dem Lösen/Schließen mit ausführlicher Lösung, solange kein Eintrag
+    // verknüpft ist und niemand „Nicht für dieses Ticket" gewählt hat (lib/know-prompt.js).
+    t.knowDismissedAt = row.know_dismissed_at || null;
+    t.knowPrompt = knowPrompt.shouldPromptKnow(row, t.comments);
     // Alarm → Ticket: woher das Ticket kam (Quelle, Zustand, Zähler, Link zum Alarm).
     t.alerts = alertIntake.alertsForTicket(row.id);
     const timer = u.username ? db.prepare("SELECT ticket_id AS ticketId, started_at AS startedAt FROM time_timers WHERE username = ?").get(u.username) : null;
@@ -4241,6 +4344,37 @@ function createApp(options = {}) {
   function afterTicketChangeInBackground(ticket, opts) {
     const p = afterTicketChange(ticket, opts)
       .catch((err) => console.error(`tickets: Folgen der Änderung an ${ticketLabel(ticket.number)} fehlgeschlagen:`, (err && err.message) || err))
+      .finally(() => followUps.delete(p));
+    followUps.add(p);
+  }
+  // P16 csat: Zufriedenheitsabfrage nach dem Schließen. Die billigen Vorbedingungen (Schalter am Kunden,
+  // Ansprechpartner am Ticket) werden sofort geprüft, damit nicht jedes Schließen einen Netzaufruf
+  // kostet; danach läuft alles im Hintergrund wie die übrigen Folgen und wirft nie. Reihenfolge:
+  // Portal-Kontakt auflösen (Zugang, Ticket im Portal sichtbar, Melder = Kontakt), Status nach dem Commit
+  // neu lesen, atomar reservieren (lib/csat.js: je Ticket eine, je Kontakt eine in 7 Tagen), senden,
+  // bei Fehler oder abgeschalteter Mail die Reservierung zurücknehmen.
+  async function maybeRequestCsat(ticket, now) {
+    const customer = q.customer.get(ticket.customer_id);
+    const contact = await resolvePortalContact(ticket);
+    const fresh = q.ticket.get(ticket.id);
+    if (!fresh || fresh.status !== "geschlossen") return { sent: false, reason: "nicht-geschlossen" };
+    const verdict = CSAT.tryReserveRequest(db, { ticket: fresh, customer, contact, now });
+    if (!verdict.ok) return { sent: false, reason: verdict.reason };
+    const link = `${PORTAL_PUBLIC_URL}/ticket.html?ref=${fresh.portal_ref}`;
+    const result = await portalNotifyMail.sendCsatRequest({ to: contact.email, link, number: ticketLabel(fresh.number), subject: fresh.title });
+    if (!result.ok || result.skipped) {
+      CSAT.releaseRequest(db, fresh.id);
+      if (!result.ok && result.reason !== "kein-secret") console.warn("tickets: Zufriedenheitsabfrage nicht versendet:", result.reason);
+      return { sent: false, reason: result.skipped ? "abgeschaltet" : result.reason };
+    }
+    addEvent(fresh.id, null, "csat_requested", { contactName: contact.name || null }, Date.now());
+    return { sent: true };
+  }
+  function requestCsatInBackground(ticket, now) {
+    const customer = q.customer.get(ticket.customer_id);
+    if (!customer || !customer.csat_enabled || !ticket.contact_central_id) return;
+    const p = maybeRequestCsat(ticket, now)
+      .catch((err) => console.error(`tickets: Zufriedenheitsabfrage zu ${ticketLabel(ticket.number)} fehlgeschlagen:`, (err && err.message) || err))
       .finally(() => followUps.delete(p));
     followUps.add(p);
   }
@@ -4910,17 +5044,23 @@ function createApp(options = {}) {
   });
 
   // "Als Wissensartikel übernehmen" (Mehr-Menü, nur bei gelöst/geschlossen -- Ausbau-Playbook Paket
-  // B "know-aus-ticket"): schickt Titel/Beschreibung/Kommentare an know (NIE Zeitbuchungen/Anhänge,
-  // die fragt diese Route gar nicht erst ab), know strukturiert per KI (oder degradiert ohne Key)
-  // und legt den Eintrag an. Idempotent über know_entry_id: ein zweiter Klick (Doppelklick, zwei
-  // Browser-Tabs) fragt know kein zweites Mal, sondern gibt denselben Eintrag zurück -- sonst
-  // entstünde bei jedem erneuten Versuch ein weiterer Wissenseintrag zum selben Ticket.
-  app.post("/api/tickets/:id/know-entry", async (req, res) => {
+  // B "know-aus-ticket") und die Karte "Wissen sichern?" (P8 "wissen-aus-ticket"): schickt Titel/
+  // Beschreibung/Kommentare an know (NIE Zeitbuchungen/Anhänge, die fragt diese Route gar nicht erst
+  // ab), know strukturiert per KI (oder degradiert ohne Key) und legt den Eintrag an -- intern
+  // sichtbar und zur Prüfung vorgemerkt. VORHER entfernt lib/secret-scrub.js Passwörter, Zugangsdaten,
+  // Schlüssel und Lizenzschlüssel aus allen Texten; know sieht nie einen Rohwert. Idempotent über
+  // know_entry_id: ein zweiter Klick (Doppelklick, zwei Browser-Tabs) fragt know kein zweites Mal,
+  // sondern gibt denselben Eintrag zurück -- sonst entstünde bei jedem erneuten Versuch ein weiterer
+  // Wissenseintrag zum selben Ticket.
+  // Gemeinsame Vorprüfung + Nutzlast für Vorschau und Übernahme; liefert { row, payload } oder
+  // beantwortet die Anfrage selbst (404, Kundensichtbarkeit, falscher Status).
+  function knowEntryPayloadFor(req, res) {
     const row = q.ticket.get(req.params.id);
-    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!row) { res.status(404).json({ error: "Nicht gefunden" }); return null; }
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return null;
     if (row.status !== "geloest" && row.status !== "geschlossen") {
-      return res.status(400).json({ error: "Nur gelöste oder geschlossene Tickets lassen sich als Wissensartikel übernehmen." });
+      res.status(400).json({ error: "Nur gelöste oder geschlossene Tickets lassen sich als Wissensartikel übernehmen." });
+      return null;
     }
     const customer = q.customer.get(row.customer_id);
     const names = userDisplayNames();
@@ -4928,24 +5068,46 @@ function createApp(options = {}) {
       .prepare("SELECT author, body, internal FROM ticket_comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC")
       .all(row.id)
       .map((c) => ({ author: names.get(c.author) || c.author || "", body: c.body, internal: !!c.internal }));
+    const scrubbed = secretScrub.scrubTicketPayload({
+      title: row.title,
+      description: row.description || "",
+      comments,
+      customer: customer && customer.central_id ? { centralId: customer.central_id, name: customer.name } : null,
+      ticket: { number: row.number, url: `${PUBLIC_BASE_URL}/#/tickets/${row.id}` },
+      // Schon verknüpft: know gibt den vorhandenen Eintrag zurück oder legt neu an, falls er dort
+      // gelöscht wurde (siehe know/server.js). So entsteht nie ein zweiter Artikel zum Ticket.
+      existingEntryId: row.know_entry_id || null,
+    });
+    return { row, payload: scrubbed.payload, redactions: scrubbed.redactions };
+  }
+
+  // Vorschau für die Bestätigung im Browser: was würde entfernt, ohne Werte, ohne know zu fragen.
+  app.post("/api/tickets/:id/know-entry/preview", (req, res) => {
+    const prepared = knowEntryPayloadFor(req, res);
+    if (!prepared) return undefined;
+    res.json({ redactionCount: prepared.redactions.length, redactions: prepared.redactions });
+  });
+
+  // „Nicht für dieses Ticket" an der Karte „Wissen sichern?": die Karte erscheint nicht wieder. Der
+  // Menüweg "Als Wissensartikel übernehmen" bleibt davon unberührt.
+  app.post("/api/tickets/:id/know-entry/dismiss", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    db.prepare("UPDATE tickets SET know_dismissed_at = COALESCE(know_dismissed_at, ?) WHERE id = ?").run(Date.now(), row.id);
+    res.json({ ok: true });
+  });
+
+  app.post("/api/tickets/:id/know-entry", async (req, res) => {
+    const prepared = knowEntryPayloadFor(req, res);
+    if (!prepared) return undefined;
+    const { row, payload, redactions } = prepared;
     const u = authUser(req);
-    const result = await knowEntry.createFromTicket(
-      {
-        title: row.title,
-        description: row.description || "",
-        comments,
-        customer: customer && customer.central_id ? { centralId: customer.central_id, name: customer.name } : null,
-        ticket: { number: row.number, url: `${PUBLIC_BASE_URL}/#/tickets/${row.id}` },
-        // Schon verknüpft: know gibt den vorhandenen Eintrag zurück oder legt neu an, falls er dort
-        // gelöscht wurde (siehe know/server.js). So entsteht nie ein zweiter Artikel zum Ticket.
-        existingEntryId: row.know_entry_id || null,
-      },
-      {
-        baseUrl: process.env.KNOW_URL || "http://know:3000",
-        secret: CUSTOMERS_INTERNAL_SECRET,
-        askedBy: u.name || u.username || "",
-      }
-    );
+    const result = await knowEntry.createFromTicket(payload, {
+      baseUrl: process.env.KNOW_URL || "http://know:3000",
+      secret: CUSTOMERS_INTERNAL_SECRET,
+      askedBy: u.name || u.username || "",
+    });
     if (!result.ok) {
       const message =
         result.reason === "kein-secret" || result.reason === "nicht-gefunden"
@@ -4956,12 +5118,13 @@ function createApp(options = {}) {
       return res.status(502).json({ error: message });
     }
     if (result.entry.id === row.know_entry_id) {
-      return res.json({ entry: { id: result.entry.id, url: result.entry.url || row.know_entry_url || "" } });
+      return res.json({ entry: { id: result.entry.id, url: result.entry.url || row.know_entry_url || "" }, redactionCount: redactions.length });
     }
     const now = Date.now();
     db.prepare("UPDATE tickets SET know_entry_id = ?, know_entry_url = ? WHERE id = ?").run(result.entry.id, result.entry.url, row.id);
-    addEvent(row.id, u.username, "know_entry", { entryId: result.entry.id, title: result.entry.title }, now);
-    res.json({ entry: { id: result.entry.id, url: result.entry.url } });
+    // Die Zahl der entfernten Stellen steht nur im Verlauf, wenn es welche gab (nie die Werte).
+    addEvent(row.id, u.username, "know_entry", { entryId: result.entry.id, title: result.entry.title, ...(redactions.length ? { entfernt: redactions.length } : {}) }, now);
+    res.json({ entry: { id: result.entry.id, url: result.entry.url }, redactionCount: redactions.length });
   });
 
   // --- Checkliste ---------------------------------------------------------------------------------
@@ -5807,6 +5970,32 @@ function createApp(options = {}) {
     res.json(report);
   });
 
+  // Zufriedenheit (P16 csat): Durchschnitt, Verteilung, Antwortquote und Zeile je Techniker. Recht wie die
+  // Berichte (lib/permissions.js: abrechnung.sehen). `customer` optional (lokale Id oder zentrale
+  // Kennung; Papierkorb -> 404), `from`/`to` als ISO-Tage (UTC wie /api/reports/overview), beide oder
+  // keins -- ohne Angabe die letzten 90 Tage. Dieselbe Funktion (lib/csat.js summary) bedient die Kachel der
+  // Kundenakte und den Monatsbericht.
+  app.get("/api/csat/summary", (req, res) => {
+    let customerId = null;
+    const rawCustomer = String(req.query.customer || "").trim();
+    if (rawCustomer) {
+      const customer = /^\d{1,12}$/.test(rawCustomer) ? q.customer.get(Number(rawCustomer)) : db.prepare("SELECT * FROM customers WHERE central_id = ?").get(rawCustomer.slice(0, 64));
+      if (!customer) return res.status(404).json({ error: "Kunde nicht gefunden" });
+      if (!VIS.guardCustomer(db, customer.id, res)) return undefined;
+      customerId = customer.id;
+    }
+    let from = String(req.query.from || "");
+    let to = String(req.query.to || "");
+    if (!from && !to) {
+      const today = new Date();
+      to = today.toISOString().slice(0, 10);
+      from = new Date(today.getTime() - 89 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    }
+    const out = CSAT.summaryForDays(db, { customerId, from, to, names: userDisplayNames() });
+    if (out.error) return res.status(400).json({ error: out.error });
+    res.json(out.summary);
+  });
+
   app.get("/api/reports/leistungsnachweis", async (req, res) => {
     const customerId = Number(req.query.customerId);
     if (!Number.isInteger(customerId) || customerId <= 0) return res.status(400).json({ error: "customerId erforderlich" });
@@ -5867,6 +6056,41 @@ function createApp(options = {}) {
     return key;
   }
 
+  // Datenquellen des Kundenberichts (P10 monatsbericht): Verfügbarkeit aus status, RMM-Kennzahlen und
+  // Fristen aus doku (Dienst-Token, im Übergang mit dem Geheimnis der Fan-out-Aufrufe), Zufriedenheit
+  // direkt aus lib/csat.js (P16) für den Berliner Kalendermonat des Berichts — ohne Umweg über die
+  // Route im Namen eines Nutzers, damit auch der automatische Versand sie enthält. Im Test durch
+  // options.reportSources ersetzt.
+  function reportSourcesFor() {
+    if (options.reportSources) return options.reportSources;
+    const dokuUrl = process.env.DOKU_URL || "http://doku:3000";
+    return {
+      availability: (central, month) => REPORT_SOURCES.fetchAvailability(central, month, { baseUrl: process.env.STATUS_URL || "http://status:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
+      security: (central, month) => REPORT_SOURCES.fetchSecurity(central, month, { baseUrl: dokuUrl, secret: CUSTOMERS_INTERNAL_SECRET }),
+      deadlines: (central, days) => REPORT_SOURCES.fetchDeadlines(central, days, { baseUrl: dokuUrl, secret: CUSTOMERS_INTERNAL_SECRET, today: CUSTOMER_REPORT.berlinToday(Date.now()) }),
+      csat: ({ customerId, from }) => {
+        const bounds = MR.monthBounds(String(from || "").slice(0, 7));
+        if (!bounds) return { available: false, reason: "antwort-ungueltig" };
+        return REPORT_SOURCES.csatFromSummary(CSAT.summary(db, { customerId, startMs: bounds.start, endMs: bounds.end }));
+      },
+    };
+  }
+  // Der eine Kundenbericht: Ticket-/SLA-/Zeitenteil plus die Fan-out-Abschnitte. null = Kunde unbekannt.
+  async function fullMonthlyReport(customerId, month, { now = Date.now() } = {}) {
+    const report = MR.buildMonthlyReport(db, customerId, month, { now });
+    if (!report) return null;
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(), { now });
+    return report;
+  }
+  // Wie fullMonthlyReport, aber nur für Kunden mit Aktivität im Monat (ZIP, Versand) — für die anderen
+  // wird nicht einmal im Fan-out nachgefragt.
+  async function activeCustomerReport(customerId, month, { now = Date.now() } = {}) {
+    const report = MR.buildMonthlyReport(db, customerId, month, { now });
+    if (!report || !CUSTOMER_REPORT.hasActivity(report)) return null;
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(), { now });
+    return report;
+  }
+
   async function monthlyReportPdfBuffer(report) {
     const centralRow = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(report.customer.id);
     const logos = await branding.load(centralRow ? centralRow.central_id : null).catch(() => null);
@@ -5886,7 +6110,7 @@ function createApp(options = {}) {
     if (!VIS.guardCustomer(db, customerId, res)) return undefined;
     const month = resolveMonth(req, res);
     if (!month) return undefined;
-    const report = MR.buildMonthlyReport(db, customerId, month);
+    const report = await fullMonthlyReport(customerId, month);
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (req.query.format === "pdf") {
       const buffer = await monthlyReportPdfBuffer(report);
@@ -5949,6 +6173,8 @@ function createApp(options = {}) {
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     // Portal-Fassung: nicht sichtbare Vorgänge nur als Sammelzeile, Technikernamen nur auf Wunsch
     // („Techniker anzeigen“, Vorgabe aus). Die interne Fassung (/api/reports/monatsbericht) bleibt vollständig.
+    // Die Abschnitte aus status/doku/CSAT stehen auch in der Kundenfassung (der eine Kundenbericht).
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor());
     const showTechnicians = (req.body || {}).showTechnicians === true;
     const portalReport = MR.portalVersion(report, { withheldIds: await withheldTicketIds(report), showTechnicians });
     const buffer = await monthlyReportPdfBuffer(portalReport);
@@ -5974,21 +6200,36 @@ function createApp(options = {}) {
   app.get("/api/reports/monatsberichte.zip", async (req, res) => {
     const month = resolveMonth(req, res);
     if (!month) return undefined;
-    const customers = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")} ORDER BY name`).all();
-    const files = [];
-    for (const c of customers) {
-      const report = MR.buildMonthlyReport(db, c.id, month);
-      if (!report) continue;
-      const hasActivity = report.tickets.new > 0 || report.tickets.closed > 0 || report.tickets.list.length > 0 || report.activities.totals.entries > 0;
-      if (!hasActivity) continue;
-      const buffer = await monthlyReportPdfBuffer(report);
-      files.push({ name: MR.reportFileName(report.customer.name, month), data: buffer });
-    }
+    const customers = activeCustomerRows();
+    const built = await CUSTOMER_REPORT.mapLimit(customers, 4, async (c) => {
+      const report = await activeCustomerReport(c.id, month);
+      return report ? { name: MR.reportFileName(report.customer.name, month), data: await monthlyReportPdfBuffer(report) } : null;
+    });
+    const files = built.filter(Boolean);
     sendAsAttachment(res, `Monatsberichte_${month}.zip`, "application/zip");
     if (files.length === 0) {
       return res.send(buildZip([{ name: "keine_Aktivitaet.txt", data: Buffer.from(`Kein Kunde hatte im Monat ${MR.monthLabel(month)} Ticket-Aktivität.`, "utf8") }]));
     }
     res.send(buildZip(files));
+  });
+
+  // Management-Übersicht (P10 monatsbericht): eine Zeile je Kunde mit allen Kennzahlen des Kundenberichts,
+  // BOM/Semikolon/CRLF wie der Leistungsnachweis. Recht „Berichte sehen“ (GET /api/reports/…, ohne
+  // Beträge, deshalb kein Export-/Preisrecht). Alle aktiven Kunden, auch ohne Aktivität im Monat (die
+  // Übersicht soll Ruhe zeigen, nicht verschweigen); nur der Sammelkunde „Unzugeordnet“ erscheint nur
+  // mit Aktivität. Fehlende Quellen sind leere Zellen und der Vermerk in „Datenstand“.
+  app.get("/api/reports/monatsuebersicht.csv", async (req, res) => {
+    const month = resolveMonth(req, res);
+    if (!month) return undefined;
+    const customers = activeCustomerRows();
+    const reports = (await CUSTOMER_REPORT.mapLimit(customers, 4, async (c) => {
+      const report = await fullMonthlyReport(c.id, month);
+      if (!report) return null;
+      if (c.name === UNASSIGNED_CUSTOMER && !CUSTOMER_REPORT.hasActivity(report)) return null;
+      return report;
+    })).filter(Boolean);
+    sendAsAttachment(res, `Monatsuebersicht_${month}.csv`, "text/csv; charset=utf-8");
+    return res.send(CUSTOMER_REPORT.monatsuebersichtCsv(reports));
   });
 
   // --- Dashboard ------------------------------------------------------------------------------------
@@ -6592,6 +6833,10 @@ function start() {
   // Gerätezählungen: stündlich prüfen, tatsächlich gezählt wird höchstens einmal am Tag.
   setInterval(() => {
     app.runUnitCountJob().catch((err) => console.error("tickets: Gerätezählung fehlgeschlagen:", err.message));
+  }, 3600000).unref();
+  // Vertragsablauf-Erinnerungen: stündlich prüfen, gesendet wird höchstens einmal am Tag (ab 06:00 Berlin).
+  setInterval(() => {
+    app.runContractReminderJob().catch((err) => console.error("tickets: Vertragsablauf-Erinnerung fehlgeschlagen:", err.message));
   }, 3600000).unref();
   return app.listen(PORT, () => console.log(`tickets listening on ${PORT}`));
 }

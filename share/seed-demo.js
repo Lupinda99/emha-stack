@@ -248,7 +248,7 @@ function printHelp() {
       "  node seed-demo.js --help     Diese Hilfe anzeigen.",
       "",
       "Ablagepfad kommt wie beim Server selbst aus SHARE_DATA_DIR (Default /data/shares).",
-      `Eine der Freigaben ist mit dem Demo-Passwort "${DEMO_PASSWORD}" geschützt.`,
+      `Eine der Freigaben ist mit dem Demo-Passwort "${DEMO_PASSWORD}" geschützt.`, // log-scrub: ok öffentliches Demo-Passwort der Hilfe
       `„${PORTAL_DEMO_TITLE}“ erscheint zusätzlich im Kundenportal von ${PORTAL_DEMO_CUSTOMER} -- nur wenn`,
       "der Kundenstamm erreichbar ist und den Kunden als Demo-Kunden (customers-Seed) kennt.",
     ].join("\n")

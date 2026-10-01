@@ -389,10 +389,41 @@ Ticketakte:
 
 - **„Als Wissensartikel übernehmen …“** (nur an gelösten oder geschlossenen Tickets): die KI
   schreibt aus dem Ticketverlauf einen Entwurf mit Problem und Lösung, du prüfst und speicherst.
+  Bei ausführlicher Lösung bietet dir die Akte das auch von selbst an, siehe
+  [Wissen aus Tickets](kapitel:stoerung-bearbeiten#wissen-aus-tickets).
 - **„Aus Ticket dokumentieren“**: öffnet einen neuen, leeren Eintrag mit Titel und Kunde.
 
 Der Eintrag zeigt danach „Entstanden aus Ticket T-…“, das Ticket verlinkt auf den Eintrag. Mehr
 dazu unter [Wissen festhalten](kapitel:wissen-festhalten).
+
+# Wissen aus Tickets
+
+Wird ein Ticket **gelöst oder geschlossen** und steht die Lösung ausführlich in den Kommentaren
+(ab etwa 80 Zeichen von Mitarbeitern; Kommentare des Kunden, aus dem Portal und der Automatik
+zählen nicht), erscheint in der Mittelspalte der Akte die Karte **„Wissen sichern?“**. Sie
+blockiert nichts, du arbeitest einfach weiter.
+
+- **Wissenseintrag vorschlagen** zeigt vorher, wie viele Stellen entfernt werden („3 Stellen
+  entfernt“) und welche, ohne die Werte. Nach deiner Bestätigung legt die Wissensdatenbank den
+  Entwurf an.
+- **Nicht für dieses Ticket** blendet die Karte für dieses Ticket dauerhaft aus. Der Weg über
+  **Aktionen → „Als Wissensartikel übernehmen …“** bleibt trotzdem offen.
+
+Die Karte verschwindet auch von selbst, sobald ein Eintrag mit dem Ticket verknüpft ist.
+
+> [!hinweis] Passwörter und Schlüssel verlassen den Service Desk nicht. Vor der Übergabe ersetzt
+> der Service Desk in Titel, Beschreibung und Kommentaren folgendes durch `[entfernt]`: Angaben
+> wie „Passwort: …“, „PIN …“, Token und API-Schlüssel, Zugangsdaten in Adressen
+> (`https://benutzer:passwort@…`), PEM-Schlüsselblöcke, Lizenzschlüssel (fünf Blöcke zu je fünf
+> Zeichen) und lange zufällige Zeichenketten. Normale Sätze, Rechnernamen, IP-Adressen,
+> E-Mail-Adressen, Ticketnummern und Dateinamen bleiben unverändert. Das ist eine Hilfe, kein
+> Freibrief: Lies den Entwurf trotzdem durch.
+
+Der neue Eintrag gehört zum Kunden des Tickets (ohne bekannten Kunden ist er intern), erscheint
+nie von selbst im Kundenportal, nutzt die Vorlage *Störung und Lösung* und steht sofort unter
+**Prüfung fällig**. Erst wenn du ihn mit „Als geprüft markieren“ bestätigst, gilt wieder der
+normale Prüfzyklus. Ob er ins Portal darf, entscheidest du beim Prüfen. Im Verlauf des Tickets
+steht, wie viele Stellen entfernt wurden.
 
 # Regeln, die Tickets von selbst bearbeiten
 
@@ -430,6 +461,33 @@ Wer ein Ticket anlegt, kommentiert oder zugewiesen bekommt, **beobachtet** es au
 **Glocke** oben im Service Desk sammelt, was sich an beobachteten Tickets tut. Zusätzlich kommt
 höchstens eine Mail je Ticket und zehn Minuten. Welche Mails du bekommst, stellst du in den
 Einstellungen unter „Mein Konto“ ein.
+
+# Zufriedenheit
+
+Das Kundenportal kann Tickets schon bewerten (1 bis 5 mit Wort, Kommentar bis 500 Zeichen, einmal
+je Ticket, nur der Melder, siehe [Kundenportal einrichten](kapitel:kundenportal-einrichten)).
+Damit der Kunde daran erinnert wird und du die Zahlen im Blick hast, gibt es:
+
+- **Abfrage per Mail.** Unter **Kunden → Kunde bearbeiten** schaltest du je Kunde
+  **„Zufriedenheitsabfrage per Mail nach Abschluss“** ein (Vorgabe: aus). Schließt du dann ein
+  Ticket, bekommt der Ansprechpartner des Tickets eine Mail mit Ticketnummer, Betreff und Link ins
+  Portal. Bedingung: der Kunde hat das Portal, der Ansprechpartner hat Zugang und hat die Mails
+  unter „Mein Profil“ nicht abgeschaltet, und das Ticket ist im Portal sichtbar. Höchstens **eine
+  Abfrage je Ticket** und **eine je Kontakt in 7 Tagen**; hat der Kunde das Ticket selbst im Portal
+  geschlossen, kommt keine. Im Verlauf steht „Zufriedenheitsabfrage per Mail gesendet“. Wer die
+  Mail grundsätzlich abstellen will, schaltet in den Einstellungen unter **E-Mail → Vorgaben**
+  „Zufriedenheitsabfrage an den Kunden“ aus.
+- **Auswertung.** In der **Kundenakte** zeigt die Kachel **„Zufriedenheit (90 Tage)“** den
+  Durchschnitt („3,2 von 5 · 5 Bewertungen“, bei niedrigem Schnitt mit Warnzeichen). Sie ist, wie
+  die Berichte, nur mit dem Recht **„Abrechnung sehen“** sichtbar. Die Zahlen (Durchschnitt,
+  Verteilung 1 bis 5, Antwortquote = beantwortete Abfragen durch gesendete, Zeile je Techniker)
+  liefert `GET /api/csat/summary?customer=&from=&to=`.
+- **Schlechte Bewertung.** Bei **1 oder 2 von 5** steht 14 Tage lang ein Eintrag mit Warnung in der
+  Attention Queue der Übersicht (ohne den Kommentar; der steht als interne Notiz im Ticket), und
+  die zentrale Ereignisbasis bekommt `ticket.csat_answered` mit der Note.
+
+Der Kommentar bleibt intern. Wird ein Ansprechpartner aus dem Kundenstamm gelöscht, verschwinden
+sein Kommentar und der Personenbezug, die Note zählt weiter.
 
 # Zusammenführen und verknüpfen
 

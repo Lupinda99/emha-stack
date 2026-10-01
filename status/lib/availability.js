@@ -58,7 +58,9 @@ function setWatermark(db, ts) {
   db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(WATERMARK_KEY, String(ts));
 }
 
-function windowAvailability(db, monitorId, sinceTs, untilTs, now = Date.now()) {
+// Die Zeilen eines Fensters, getrennt am Wasserstand (siehe Kopfkommentar) — gemeinsame Grundlage
+// für Prozent und Zählwerte, damit beide nie auseinanderlaufen.
+function windowRows(db, monitorId, sinceTs, untilTs, now = Date.now()) {
   const watermark = getWatermark(db, now);
   const hourlyRows = db
     .prepare("SELECT up_count as upCount, total_count as totalCount FROM checks_hourly WHERE monitor_id = ? AND hour_ts >= ? AND hour_ts < ?")
@@ -66,7 +68,30 @@ function windowAvailability(db, monitorId, sinceTs, untilTs, now = Date.now()) {
   const rawRows = db
     .prepare("SELECT up, counted FROM checks_raw WHERE monitor_id = ? AND ts >= ? AND ts <= ?")
     .all(monitorId, Math.max(sinceTs, watermark), untilTs);
+  return { rawRows, hourlyRows };
+}
+
+function windowAvailability(db, monitorId, sinceTs, untilTs, now = Date.now()) {
+  const { rawRows, hourlyRows } = windowRows(db, monitorId, sinceTs, untilTs, now);
   return percentFromRows(rawRows, hourlyRows);
+}
+
+// Gezählte Prüfungen im Fenster ({ up, total }) — für den Gesamtwert mehrerer Monitore im
+// Monatsbericht, der nach Prüfungen gewichtet wird statt Prozentwerte zu mitteln.
+function windowCounts(db, monitorId, sinceTs, untilTs, now = Date.now()) {
+  const { rawRows, hourlyRows } = windowRows(db, monitorId, sinceTs, untilTs, now);
+  let up = 0;
+  let total = 0;
+  for (const r of hourlyRows) {
+    up += r.upCount;
+    total += r.totalCount;
+  }
+  for (const r of rawRows) {
+    if (!r.counted) continue;
+    total += 1;
+    if (r.up) up += 1;
+  }
+  return { up, total };
 }
 
 const SUMMARY_WINDOWS = { h24: DAY_MS, d7: 7 * DAY_MS, d30: 30 * DAY_MS, d90: 90 * DAY_MS };
@@ -209,6 +234,6 @@ function dailySeries(db, monitorId, days = 90, now = Date.now()) {
 }
 
 module.exports = {
-  windowAvailability, summarizeMonitor, summarizeMonitors, percentFromRows, compact, repairHourly, dailySeries,
-  getWatermark, RAW_RETENTION_MS, HOURLY_RETENTION_MS, WATERMARK_KEY,
+  windowAvailability, windowCounts, summarizeMonitor, summarizeMonitors, percentFromRows, compact, repairHourly, dailySeries,
+  getWatermark, setWatermark, RAW_RETENTION_MS, HOURLY_RETENTION_MS, WATERMARK_KEY,
 };

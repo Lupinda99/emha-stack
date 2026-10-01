@@ -181,7 +181,7 @@ test("unbekannte Schlüssel eines Neuanlegens fallen weg", () => {
 
 // --- Ablauf ---------------------------------------------------------------------------------------
 
-const HEUTE = new Date("2026-09-21T22:30:00Z"); // späte Uhrzeit: die Rechnung darf davon nicht abhängen
+const HEUTE = new Date("2026-09-21T21:30:00Z"); // 23:30 Berlin, späte Uhrzeit: die Rechnung darf davon nicht abhängen
 
 test("daysUntil zählt ganze Tage, unabhängig von der Uhrzeit", () => {
   assert.equal(assets.daysUntil("2026-09-21", HEUTE), 0);
@@ -192,6 +192,21 @@ test("daysUntil zählt ganze Tage, unabhängig von der Uhrzeit", () => {
   assert.equal(assets.daysUntil("2026-11-21", HEUTE), 61);
   assert.equal(assets.daysUntil("kein Datum", HEUTE), null);
   assert.equal(assets.daysUntil("", HEUTE), null);
+});
+
+test("daysUntil zählt ab dem Berliner Kalendertag, nicht ab dem UTC-Tag (wie die Fristen-Route)", () => {
+  // 22:30 UTC ist in Berlin schon der nächste Tag (Sommerzeit), 03:00 UTC derselbe Tag wie in UTC.
+  assert.equal(assets.daysUntil("2026-10-17", new Date("2026-10-01T21:59:00Z")), 16);
+  assert.equal(assets.daysUntil("2026-10-17", new Date("2026-10-01T22:30:00Z")), 15);
+  assert.equal(assets.daysUntil("2026-10-17", new Date("2026-10-02T03:00:00Z")), 15);
+  assert.equal(assets.daysUntil("2026-10-17", Date.parse("2026-10-02T03:00:00Z")), 15);
+  // Winterzeit: erst ab 23:00 UTC ist in Berlin der nächste Tag; über den Jahreswechsel.
+  assert.equal(assets.daysUntil("2027-01-01", new Date("2026-12-31T22:59:00Z")), 1);
+  assert.equal(assets.daysUntil("2027-01-01", new Date("2026-12-31T23:30:00Z")), 0);
+  // Ein reines Datum als „heute“ (UTC-Mitternacht) ist in Berlin derselbe Tag.
+  assert.equal(assets.daysUntil("2026-10-16", "2026-10-01"), 15);
+  // Unmögliches Datum: keine Rechnung.
+  assert.equal(assets.daysUntil("2026-02-30", HEUTE), null);
 });
 
 test("expiryWord sagt den Zustand immer als Wort (nie nur als Farbe)", () => {

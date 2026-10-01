@@ -89,8 +89,11 @@ test("Befund 17: Verbindungen, Verknüpfungen, Tags, Sync-Regeln und Merge sind 
 });
 
 test("jede Export-Route braucht doku.export", () => {
+  // /api/internal/* sind Dienst-zu-Dienst-Routen VOR der App-Sperre (ohne Benutzer, eigenes
+  // Geheimnis) — etwa das Export-Paket des Kundenstamms (P13, lib/customer-export-internal.js,
+  // immer ohne Passwörter). Ein Benutzerrecht gibt es dort nicht.
   const exportLike = routesOf("get").filter(({ route }) =>
-    /(export|notfallblatt)/i.test(route) && !route.startsWith("/api/rmm/")
+    /(export|notfallblatt)/i.test(route) && !route.startsWith("/api/rmm/") && !route.startsWith("/api/internal/")
   );
   assert.ok(exportLike.length >= 6, "Exportrouten gefunden");
   const missing = [];

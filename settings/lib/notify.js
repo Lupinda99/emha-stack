@@ -63,7 +63,8 @@ function listForUser(db, username) {
   const prefs = prefsOf(db, username, "mail");
   const inDefaults = defaultsMap(db, "inapp");
   const inPrefs = prefsOf(db, username, "inapp");
-  return EVENTS.filter((e) => !e.chatOnly).map((e) => ({
+  // `external`-Ereignisse (Empfänger ist ein Kunde, kein Mitarbeiter) haben keinen persönlichen Schalter.
+  return EVENTS.filter((e) => !e.chatOnly && !e.external).map((e) => ({
     event: e.event,
     app: e.app,
     appLabel: APP_LABELS[e.app] || e.app,

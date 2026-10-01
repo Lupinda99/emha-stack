@@ -27,6 +27,8 @@ function counts(db) {
 const BASE_CUSTOMERS = counts(getDb()).customers;
 // Projekte light (Welle 4): zwei zusätzliche Demo-Tickets des Projekts „Serverumzug“ (nach den zwölf Standard-Tickets).
 const PROJECT_TICKETS = 2;
+// Kundenbericht (P10): Verlaufs-Tickets der Musterbau GmbH im Vormonat (seed-demo.js demoHistoryTickets).
+const HISTORY_TICKETS = require("../seed-demo").demoHistoryTickets().length;
 
 test("--dry-run schreibt nichts", () => {
   const db = getDb();
@@ -46,7 +48,7 @@ test("Seed ist idempotent: zweiter Lauf legt nichts doppelt an", () => {
   assert.equal(first.ticketsCreated, 12);
   const after1 = counts(db);
   assert.equal(after1.customers, BASE_CUSTOMERS + 3);
-  assert.equal(after1.tickets, 12 + PROJECT_TICKETS);
+  assert.equal(after1.tickets, 12 + PROJECT_TICKETS + HISTORY_TICKETS);
   assert.ok(after1.comments >= 8);
   assert.ok(after1.time >= 8);
   assert.ok(after1.events >= 10);
@@ -88,7 +90,7 @@ test("Seed enthält ein SLA-verletztes Ticket, alle drei Vertragsarten und ein a
   assert.equal(withForm, 1);
   const numbers = db.prepare("SELECT number FROM tickets ORDER BY number").all().map((r) => r.number);
   assert.equal(numbers[0], 1001);
-  assert.equal(numbers[numbers.length - 1], 1012 + PROJECT_TICKETS);
+  assert.equal(numbers[numbers.length - 1], 1012 + PROJECT_TICKETS + HISTORY_TICKETS);
 });
 
 test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweiten Lauf nichts doppelt", () => {
@@ -114,8 +116,8 @@ test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweit
   assert.equal(JSON.parse(plan.checklist_json).length, 4);
   // Jedes Ticket hat einen eigenen Statuslink, keiner doppelt.
   const tokens = db.prepare("SELECT public_token FROM tickets").all().map((r) => r.public_token);
-  assert.equal(tokens.filter(Boolean).length, 12 + PROJECT_TICKETS);
-  assert.equal(new Set(tokens).size, 12 + PROJECT_TICKETS);
+  assert.equal(tokens.filter(Boolean).length, 12 + PROJECT_TICKETS + HISTORY_TICKETS);
+  assert.equal(new Set(tokens).size, 12 + PROJECT_TICKETS + HISTORY_TICKETS);
   const again = run();
   assert.equal(again.recurringCreated, 0);
   assert.equal(again.recurringExisting, 2);
@@ -348,4 +350,69 @@ test("Seed legt das Demo-Projekt „Serverumzug“ an: 4 Aufgaben, 2 Tickets mit
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id WHERE t.project_id = ?").get(project.id).n, 1);
   // Die Demo-Zeiten liegen nicht im Demo-Abrechnungslauf (angelegt nach dem Lauf, bleiben offen).
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM time_entries e JOIN tickets t ON t.id = e.ticket_id WHERE t.project_id = ? AND e.billing_run_id IS NOT NULL").get(project.id).n, 0);
+});
+
+test("Verlaufs-Tickets (Kundenbericht): fünf Tickets der Musterbau GmbH im Vormonat, im Monatsbericht mit Zeiten und gelösten Fällen sichtbar", () => {
+  const db = getDb();
+  const MR = require("../lib/monthly-report");
+  const key = MR.previousMonthKey();
+  const bounds = MR.monthBounds(key);
+  const muster = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get();
+  const history = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND created_at >= ? AND created_at < ? AND title LIKE '%(Verlauf %'").get(muster.id, bounds.start, bounds.end).n;
+  assert.equal(history, HISTORY_TICKETS, "alle Verlaufs-Tickets liegen im Vormonat");
+  const report = MR.buildMonthlyReport(db, muster.id, key);
+  assert.ok(report.tickets.new >= HISTORY_TICKETS, "mindestens die Verlaufs-Tickets (früh im Monat kommen ältere Demo-Tickets dazu)");
+  assert.ok(report.tickets.closed >= 3, "gelöste Tickets im Monat");
+  assert.ok(report.activities.totals.minutes >= 200, "erfasste Zeit im Monat");
+  assert.ok(report.responseTime.count >= 3 && report.resolutionTime.count >= 3);
+  // andere Demo-Kunden bekommen keine Verlaufs-Tickets
+  const other = db.prepare("SELECT id FROM customers WHERE name = 'Zahnarztpraxis Dr. Beispiel'").get();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND title LIKE '%(Verlauf %'").get(other.id).n, 0);
+});
+
+// P17 fristen: der Demo-Vertrag der Musterbau GmbH läuft in 20 Tagen ab (Stufe 30 Tage); ein
+// Bestandsvertrag mit weit entferntem Datum wird nachgezogen, ein naher Termin bleibt unverändert.
+test("Musterbau-Vertrag läuft in 20 Tagen ab und der Seed zieht ein fernes Datum nach", () => {
+  const { berlinToday, renewalInfo, daysLeft } = require("../lib/contract-reminders");
+  const db = getDb();
+  run();
+  const today = berlinToday();
+  const row = () => db.prepare("SELECT c.* FROM contracts c JOIN customers k ON k.id = c.customer_id WHERE k.name = 'Musterbau GmbH' AND c.name = 'Wartung Basis 10 h'").get();
+  const first = row();
+  assert.ok(first.renews_at, "Ablaufdatum gesetzt");
+  const left = daysLeft(first.renews_at, today);
+  assert.ok(left >= 19 && left <= 21, `in etwa 20 Tagen, ist ${left}`);
+  assert.equal(renewalInfo(first, today).stage, 30);
+
+  // naher Termin bleibt
+  db.prepare("UPDATE contracts SET renews_at = ? WHERE id = ?").run(first.renews_at, first.id);
+  assert.equal(run().contractRenewalsSet, 0);
+  assert.equal(row().renews_at, first.renews_at);
+  // fernes Datum wird nachgezogen
+  db.prepare("UPDATE contracts SET renews_at = '2099-01-01' WHERE id = ?").run(first.id);
+  assert.equal(run({ dryRun: true }).contractRenewalsSet, 1);
+  assert.equal(row().renews_at, "2099-01-01", "Trockenlauf ändert nichts");
+  assert.equal(run().contractRenewalsSet, 1);
+  assert.ok(daysLeft(row().renews_at, today) <= 21);
+});
+
+// P8 "wissen-aus-ticket": die Demo zeigt die Karte „Wissen sichern?" an gelösten Tickets und den
+// Geheimnis-Scrubber (ein Demo-Passwort im Kommentar, das vor der Übergabe an know entfernt wird).
+test("Seed: gelöste Demo-Tickets lösen die Karte „Wissen sichern?“ aus, eines zeigt den Scrubber", () => {
+  const db = getDb();
+  const { shouldPromptKnow } = require("../lib/know-prompt");
+  const { scrubTicketPayload } = require("../lib/secret-scrub");
+  const rows = db.prepare("SELECT * FROM tickets WHERE status IN ('geloest','geschlossen')").all();
+  const commentsOf = (id) => db.prepare("SELECT author, origin, body, internal FROM ticket_comments WHERE ticket_id = ? ORDER BY id").all(id);
+  const prompting = rows.filter((t) => shouldPromptKnow(t, commentsOf(t.id)));
+  assert.ok(prompting.length >= 2, "mindestens zwei gelöste Demo-Tickets mit ausführlicher Lösung");
+  const withSecret = prompting.filter((t) => {
+    const payload = { title: t.title, description: t.description || "", comments: commentsOf(t.id) };
+    return scrubTicketPayload(payload).redactions.length > 0;
+  });
+  assert.equal(withSecret.length, 1, "genau ein Demo-Ticket mit einem Passwort im Kommentar");
+  assert.match(withSecret[0].title, /Passwort/);
+  // Zweiter Lauf ändert daran nichts (idempotent).
+  run();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE know_entry_id IS NOT NULL").get().n, 0, "kein Demo-Ticket ist schon verknüpft");
 });

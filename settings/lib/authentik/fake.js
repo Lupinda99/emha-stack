@@ -199,5 +199,6 @@ if (require.main === module) {
   const token = process.argv[3] || "dev-token";
   createFakeAuthentik({ token })
     .listen(port)
-    .then(() => console.log(`Authentik-Attrappe auf http://127.0.0.1:${port} (Token: ${token})`));
+    // Den Token nicht ausgeben (no-secret-logging): er steht im Aufruf bzw. ist „dev-token".
+    .then(() => console.log(`Authentik-Attrappe auf http://127.0.0.1:${port} (Token wie beim Aufruf, Vorgabe dev-token)`));
 }

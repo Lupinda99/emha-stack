@@ -438,6 +438,41 @@ const MIGRATIONS = [
       db.exec(`ALTER TABLE customers ADD COLUMN portal_sections_json TEXT NOT NULL DEFAULT '{"status":false,"files":false}'`);
     },
   },
+  // P13 on-offboarding (Welle 4): Ablauf „Kunde einrichten" (Zustand je Schritt, lib/onboarding.js;
+  // Schlüssel „abschluss" = Ablauf einmal abgeschlossen) und Export-Pakete der Kundenakte
+  // (lib/export-package.js: Datei im Volume, Ablauf 24 h, Zeile bleibt als Nachweis). Rein additiv.
+  // (Nummer 18 vorab vergeben.)
+  {
+    version: 18,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS onboarding_steps (
+          customer_id TEXT NOT NULL,
+          key TEXT NOT NULL,
+          state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'skipped')),
+          detail TEXT,
+          done_at INTEGER,
+          by TEXT,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (customer_id, key)
+        );
+        CREATE TABLE IF NOT EXISTS export_packages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id TEXT NOT NULL,
+          file TEXT NOT NULL UNIQUE,
+          bytes INTEGER NOT NULL DEFAULT 0,
+          sha256 TEXT,
+          manifest_json TEXT,
+          created_at INTEGER NOT NULL,
+          created_by TEXT,
+          expires_at INTEGER NOT NULL,
+          deleted_at INTEGER,
+          downloads INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_export_packages_customer ON export_packages(customer_id, created_at);
+      `);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

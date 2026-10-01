@@ -1,3 +1,4 @@
+"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // settings — Einstellungen des Werkzeug-Stacks: persönliche Benachrichtigungen, Unternehmensdaten,
 // zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benutzer & Rechte (über die
 // Authentik-API, routes/users.js), Werkzeuge (Kundenstamm-Einstellungen über lib/customers.js,
@@ -42,6 +43,8 @@ const inbound = require("./lib/inbound");
 const dmarc = require("./lib/dmarc");
 const { createDirectory } = require("./lib/directory");
 const { createAudit, listAudit } = require("./lib/audit");
+const auditCentral = require("./lib/audit-central");
+const { createCollector } = require("./lib/audit-collector");
 const { getCompany, saveCompany, brandInfo, getLogo, logoInfo, saveLogo, deleteLogo } = require("./lib/company");
 const { checkLogo } = require("./client/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
@@ -49,6 +52,7 @@ const { createCustomersClient } = require("./lib/customers");
 const settingsEvents = require("./lib/settings-events");
 const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
 const { replyMail, validReplyLink } = require("./lib/portal-reply-mail");
+const { csatMail, validNumber: validCsatNumber, validSubject: validCsatSubject } = require("./lib/portal-csat-mail");
 const { inviteMail, validInviteLink } = require("./lib/portal-invite-mail");
 const { addressChangedMail } = require("./lib/portal-address-mail");
 
@@ -122,6 +126,10 @@ function createApp(options = {}) {
   // Buchhaltungsanbieter (POST /api/internal/billing/push|cancel) NUR mit BILLING_PUSH_SECRET, das
   // allein tickets kennt — vorher genügte SETTINGS_INTERNAL_SECRET (neun Container). Leer = zu.
   const billingPushSecretOf = () => (options.billingPushSecret !== undefined ? options.billingPushSecret : process.env.BILLING_PUSH_SECRET || "");
+  // Rotationsprotokoll (Paket secret-hygiene): Pfad im Container, leer = Reiter „System“ aus.
+  const secretRotationLogOf = () => (options.secretRotationLog !== undefined ? options.secretRotationLog : process.env.SECRETS_ROTATION_LOG || "").trim();
+  const settingsPublicBase = () => (options.publicBase !== undefined ? options.publicBase
+    : process.env.SETTINGS_PUBLIC_URL || process.env.PUBLIC_BASE_URL || (process.env.DOMAIN ? `https://settings.${process.env.DOMAIN}` : ""));
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -147,6 +155,8 @@ function createApp(options = {}) {
   function legacyInternalAllowed(req, p, matches) {
     // Vor der allgemeinen Prüfung: hier gilt NUR das eigene Geheimnis, nie SETTINGS_INTERNAL_SECRET.
     if (p === "/api/internal/m365" || p.startsWith("/api/internal/m365/")) return req.method === "GET" && matches(m365SecretOf());
+    // Aufmerksamkeit der Console (Paket secret-hygiene): nur der Fan-out des Kundenstamms.
+    if (p === "/api/internal/attention") return req.method === "GET" && matches(customersSecretOf());
     // Dasselbe für den Buchhaltungsweg (R-S1): nur BILLING_PUSH_SECRET, timing-safe (matches).
     // Auch mit Schrägstrich am Ende (Express routet /push/ auf /push) — sonst ginge es am Gate vorbei.
     if (/^\/api\/internal\/billing\/(push|cancel)\/*$/.test(p)) return req.method === "POST" && matches(billingPushSecretOf());
@@ -177,6 +187,8 @@ function createApp(options = {}) {
     // NICHT PORTAL_API_SECRET, sonst könnte das Portal (kennt PORTAL_API_SECRET für login-mail)
     // diesen Pfad ebenfalls selbst erreichen.
     if (req.method === "POST" && p === "/api/internal/portal/reply-notify" && matches(notifySecretOf())) return true;
+    // P16 csat: dieselbe Seite (tickets) und dasselbe enge Geheimnis für die Zufriedenheitsabfrage.
+    if (req.method === "POST" && p === "/api/internal/portal/csat-request" && matches(notifySecretOf())) return true;
     // Kundenportal Schritt 4: customers verschickt die Einladungsmail für einen Kontakt. Review
     // 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_INVITE_SECRET -- NICHT CUSTOMERS_INTERNAL_SECRET
     // (das kennen mehrere Apps fürs Firmenlogo) und NICHT das breite SETTINGS_INTERNAL_SECRET.
@@ -516,6 +528,31 @@ function createApp(options = {}) {
     return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });
   });
 
+  // P16 csat: Zufriedenheitsabfrage nach Abschluss eines Tickets. Rumpf NUR {to, link, number, subject};
+  // der Text kommt aus lib/portal-csat-mail.js (Sie-Form, vom Ticket nur Nummer und Betreff). Erst wird
+  // alles geprüft (400), dann gilt die globale Admin-Vorgabe für `tickets.csat_request` (aus -> 200 mit
+  // skipped, tickets gibt seine Reservierung frei), dann die Mengenbremse je Empfänger (5/h).
+  const portalCsatMailLimiter = options.portalCsatMailLimiter || createLimiter({ perApp: 5, total: 100, windowMs: 60 * 60 * 1000 });
+  app.post("/api/internal/portal/csat-request", async (req, res) => {
+    const body = req.body || {};
+    const to = typeof body.to === "string" ? body.to.trim().toLowerCase() : "";
+    if (!V.isEmail(to)) return badRequest(res, { to: "Ungültige Adresse." });
+    const { domain, brandName } = brandInfo();
+    if (!validReplyLink(body.link, domain)) return badRequest(res, { link: "Ungültiger Link." });
+    if (!validCsatNumber(body.number)) return badRequest(res, { number: "Ungültige Ticketnummer." });
+    if (!validCsatSubject(body.subject)) return badRequest(res, { subject: "Ungültiger Betreff." });
+    if (!notify.defaultsMap(db, "mail")["tickets.csat_request"]) return res.json({ ok: true, skipped: "abgeschaltet" });
+    const wait = portalCsatMailLimiter.check("portal-csat-request", to);
+    if (wait) {
+      res.setHeader("Retry-After", String(wait));
+      return res.status(429).json({ error: `Zu viele Zufriedenheitsabfragen an diese Adresse — bitte in ${wait} s erneut versuchen.` });
+    }
+    const mail = csatMail({ brandName, link: body.link, number: body.number, subject: body.subject });
+    const r = await sendValidated({ app: "portal", to: [to], subject: mail.subject, text: mail.text });
+    if (r.ok) return res.json({ ok: true });
+    return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });
+  });
+
   // Kundenportal Schritt 4: "Einladung senden" je Kontakt in der Kundenakte. Ausgelöst von
   // customers (Auth: CUSTOMERS_INTERNAL_SECRET, dasselbe wie beim Firmenlogo oben), `link` kommt
   // von einem engen Endpunkt im Portal selbst (portal/server.js, POST
@@ -586,6 +623,7 @@ function createApp(options = {}) {
       isAdmin: u.isAdmin,
       mailConfigured: st.configured,
       usersModule: fs.existsSync(path.join(__dirname, "routes", "users.js")),
+      secretRotation: !!secretRotationLogOf(),
       ...brandInfo(),
     });
   });
@@ -909,6 +947,62 @@ function createApp(options = {}) {
     res.json({ entries: listAudit(db, { limit: req.query.limit, before: req.query.before, action: req.query.action }) });
   });
 
+  // --- Zentrales Protokoll aller Apps (P12, lib/audit-central.js + lib/audit-collector.js) ---------
+  // Nur Administratoren: der Rechte-Katalog kennt für settings keine eigenen Rechte (Inventar 18).
+  // Prüfen und Exportieren stehen im eigenen Protokoll; die Prüfung ist rein lesend.
+  const collector = options.auditCollector || createCollector({ db, usersDirectory: options.usersDirectory || null });
+  const centralFilters = (req, res) => {
+    const p = auditCentral.parseFilters(req.query);
+    if (p.error) {
+      badRequest(res, { [p.field]: p.error });
+      return null;
+    }
+    return p.filters;
+  };
+  app.get("/api/audit/central", requireAdmin, (req, res) => {
+    const f = centralFilters(req, res);
+    if (f) res.json(auditCentral.list(db, f));
+  });
+  app.get("/api/audit/central/meta", requireAdmin, async (req, res) => {
+    const ids = db.prepare("SELECT DISTINCT customer_central_id AS id FROM audit_central WHERE customer_central_id IS NOT NULL").all().map((r) => r.id);
+    const names = new Map();
+    if (ids.length) {
+      const r = await customers.list();
+      if (r.status === 200) for (const c of r.data.customers || []) if (c && c.id) names.set(c.id, c.name || "");
+    }
+    const apps = db.prepare("SELECT DISTINCT app FROM audit_central ORDER BY app").all().map((r) => r.app);
+    res.json({
+      ...collector.status(),
+      apps,
+      customers: ids.map((id) => ({ id, name: names.get(id) || "" })).sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, "de")),
+      retention: auditCentral.retentionSettings(db),
+      anchor: auditCentral.latestAnchor(db),
+      head: auditCentral.chainHead(db),
+      fts: auditCentral.hasFts(db),
+      exportMax: auditCentral.EXPORT_MAX,
+    });
+  });
+  app.get("/api/audit/central/export.csv", requireAdmin, (req, res) => {
+    const f = centralFilters(req, res);
+    if (!f) return;
+    const out = auditCentral.exportCsv(db, f);
+    const { limit, before, ...filter } = f;
+    audit(req, { action: "audit.central.export", target: "Zentrales Protokoll", after: { zeilen: out.rows, gekuerzt: out.truncated, filter } });
+    res.set("Cache-Control", "no-store");
+    res.type("text/csv; charset=utf-8");
+    res.attachment(`protokoll-alle-apps-${auditCentral.berlinDay(Date.now())}.csv`);
+    res.send(out.csv);
+  });
+  app.post("/api/audit/verify", requireAdmin, async (req, res) => {
+    const v = await auditCentral.verify(db);
+    audit(req, { action: "audit.central.verify", target: "Zentrales Protokoll", after: { ergebnis: v.ok ? "unverändert" : "verändert", zeilen: v.rows, ab: v.firstBrokenId, anker: v.anchors } });
+    res.json(v);
+  });
+  app.post("/api/audit/central/collect", requireAdmin, async (req, res) => {
+    const result = await collector.runOnce();
+    res.json({ result, ...collector.status() });
+  });
+
   // --- Benutzer & Rechte (Agent B, Vertrag 8) ------------------------------------------------------
   // Eingebunden, sobald die Datei existiert; bis dahin zeigt die Oberfläche einen leeren Zustand.
   const usersRoute = path.join(__dirname, "routes", "users.js");
@@ -957,6 +1051,12 @@ function createApp(options = {}) {
     env: options.env || process.env,
   });
 
+  // System (Paket secret-hygiene): Rotationsstand der Geheimnisse, Aufmerksamkeit für Fällige.
+  require("./routes/system").register(app, {
+    requireAdmin, directory, logFileOf: secretRotationLogOf, publicBase: settingsPublicBase(),
+    isCustomersCaller: (req) => req.serviceCaller === "customers" || (req.serviceAuthVia === "legacy" && serviceAuth.hasLegacySecret(req, customersSecretOf())),
+  });
+
   app.get("*", (req, res) => {
     if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Nicht gefunden" });
     res.sendFile(path.join(__dirname, "public", "index.html"));
@@ -974,6 +1074,7 @@ function createApp(options = {}) {
   app.locals.mail = mail;
   app.locals.audit = audit;
   app.locals.db = db;
+  app.locals.auditCollector = collector;
   return app;
 }
 
@@ -1012,6 +1113,8 @@ function start() {
   // die Prüfung passiert in jedem Takt neu, ein Umschalten braucht keinen Neustart).
   inbound.startPolling(app.locals.db, { audit: app.locals.audit });
   dmarc.startPolling(app.locals.db);
+  // Zentrales Protokoll: jede Minute aus allen Apps abholen, danach Tagesanker/Aufbewahrung.
+  app.locals.auditCollector.start();
   const PORT = Number(process.env.PORT) || 3000;
   return app.listen(PORT, () => console.log(`settings listening on ${PORT}`));
 }

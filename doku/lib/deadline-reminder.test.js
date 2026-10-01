@@ -297,3 +297,54 @@ test("effectiveStages: Override > Fristart-Vorgabe > DEFAULT_STAGES", () => {
   const disabled = new Map([["license", { enabled: false, stages_json: [14, 3] }]]);
   assert.deepEqual(R.effectiveStages({ fristart: "license", override: null, settingsByFristart: disabled }), []);
 });
+
+// --- Garantie als Fristart (Paket P17 fristen) -----------------------------------------------
+
+function warrantyItem(overrides) {
+  return item({ kind: "warranty", id: 9, fieldKey: "warranty_until", typeId: null, typeName: "Garantie", title: "Notebook Vertrieb 3", field: "Garantie bis", ...overrides });
+}
+
+test("Garantie: 85 Tage vor Ende löst Stufe 90 aus, 25 Tage vor Ende Stufe 30 — je einmal, eigener Mailtext", async () => {
+  const state = {};
+  const base = Date.UTC(2026, 8, 28, 6, 0); // 28.09.2026 08:00 Berlin
+  const at = (offsetDays, date) => job({ items: [warrantyItem({ date })], state });
+  // Ablauf 2026-12-22 → am 28.09. noch 85 Tage Rest
+  const a = at(0, "2026-12-22");
+  const r1 = await a.j.runOnce({ now: base });
+  assert.equal(r1.sent, true);
+  assert.deepEqual(state.log.map((l) => [l.kind, l.stage_days]), [["warranty", 90]]);
+  assert.match(a.calls[0].text, /Garantie „Notebook Vertrieb 3“: Garantie bis/);
+  assert.match(a.calls[0].text, /Vorlauf 90 Tage/);
+
+  // derselbe Tag noch einmal (neuer Prozess): nichts
+  const again = at(0, "2026-12-22");
+  assert.equal((await again.j.runOnce({ now: base, force: true })).skipped, "keine-faelligen-stufen");
+  assert.equal(again.calls.length, 0);
+
+  // 56 Tage später: noch 29 Tage Rest → Stufe 30
+  const later = at(56, "2026-12-22");
+  const r2 = await later.j.runOnce({ now: base + 56 * 86400000 });
+  assert.equal(r2.sent, true);
+  assert.deepEqual(state.log.map((l) => l.stage_days).sort((x, y) => y - x), [90, 30]);
+});
+
+test("Garantie: mehr als 90 Tage Rest meldet nichts; der Abfragezeitraum reicht bis 90 Tage ohne Einstellungszeile", async () => {
+  const wide = job({ items: [warrantyItem({ date: "2027-01-31" })] }); // 125 Tage Rest
+  assert.equal((await wide.j.runOnce({ now: DAY1_MORNING })).skipped, "keine-faelligen-stufen");
+  // Der Takt fragt `collect` mit days >= 90, auch wenn doku_reminder_settings leer ist (nach „Zurücksetzen“).
+  let asked = 0;
+  const pool = fakePool({});
+  const j = R.createReminderJob({
+    pool, collectDeps: { collect: async ({ days }) => { asked = days; return []; } },
+    notify: async () => ({ ok: true }), baseUrl: "", log: { error() {} },
+  });
+  await j.runOnce({ now: DAY1_MORNING });
+  assert.ok(asked >= 90, `Fenster ${asked} Tage`);
+});
+
+test("Garantie: abgeschaltete Fristart oder leere Überschreibung meldet nichts", async () => {
+  const off = job({ items: [warrantyItem({ date: "2026-12-22" })], state: { settings: [{ fristart: "warranty", stages_json: [90, 30], enabled: false }] } });
+  assert.equal((await off.j.runOnce({ now: DAY1_MORNING })).skipped, "keine-faelligen-stufen");
+  const ov = job({ items: [warrantyItem({ date: "2026-12-22" })], state: { overrides: [{ kind: "warranty", record_id: 9, field_key: "warranty_until", stages_json: [] }] } });
+  assert.equal((await ov.j.runOnce({ now: DAY1_MORNING })).skipped, "keine-faelligen-stufen");
+});

@@ -80,8 +80,19 @@ Hat sich ein offenes Anliegen von selbst erledigt, schließen Sie es mit **„Vo
 Ein kurzer Grund ist freiwillig und erscheint im Verlauf.
 
 Nach der Lösung können Sie uns **einmal je Ticket** eine Bewertung von **1** (gar nicht
-zufrieden) bis **5** (sehr zufrieden) geben, gern mit Kommentar. Die Bewertung lesen nur wir; sie
-hilft uns, besser zu werden.
+zufrieden) bis **5** (sehr zufrieden) geben. Jede Stufe steht mit Zahl und Wort da: 1 gar nicht
+zufrieden, 2 wenig zufrieden, 3 teils, teils, 4 zufrieden, 5 sehr zufrieden. Einen Kommentar
+(**höchstens 500 Zeichen**, ein Zähler zeigt, wie viel noch frei ist) können Sie dazuschreiben,
+müssen es aber nicht. Nach dem Absenden bedanken wir uns und zeigen Ihre Bewertung noch einmal an.
+Bewerten kann nur, wer das Ticket gemeldet hat. Die Bewertung lesen nur wir; sie hilft uns, besser
+zu werden.
+
+Haben wir die Zufriedenheitsabfrage für Ihr Unternehmen eingeschaltet, bekommen Sie nach dem
+Abschluss eines Tickets eine kurze Mail mit der Ticketnummer, dem Betreff und einem Link zur
+Bewertung im Portal. Mehr aus dem Ticket steht nicht in der Mail. Wir fragen höchstens einmal je
+Ticket und höchstens einmal in sieben Tagen nach; wer unter **Mein Profil** die Mails abgeschaltet
+hat, bekommt keine. Haben Sie das Ticket selbst im Portal geschlossen, kommt keine Mail, die
+Bewertung steht dann schon bereit.
 
 # Angebote
 

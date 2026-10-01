@@ -17,6 +17,17 @@ function isReviewDue(referenceDate, intervalMonths, now) {
   return reviewDueDate(referenceDate, intervalMonths).getTime() <= nowDate.getTime();
 }
 
+// Aus einem Ticket entstandener Entwurf (ticket_number), den noch niemand geprüft hat: sofort fällig
+// (dieselbe Regel wie lib/review-due.js im Server).
+function needsInitialReview(entry) {
+  return !!(entry && entry.ticket_number && !entry.last_verified_at);
+}
+
+function isEntryReviewDue(entry, intervalMonths, now) {
+  if (needsInitialReview(entry)) return true;
+  return isReviewDue(entry.last_verified_at || entry.created_at, intervalMonths, now);
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { addMonths, reviewDueDate, isReviewDue };
+  module.exports = { addMonths, reviewDueDate, isReviewDue, needsInitialReview, isEntryReviewDue };
 }

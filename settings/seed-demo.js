@@ -8,6 +8,9 @@
 //   node seed-demo.js            Firmendaten + Benachrichtigungen anlegen, falls noch nicht da
 //   node seed-demo.js --m365     zusätzlich Microsoft-365-Demo: Demo-Modus an und Demo-Tenants für
 //                                bis zu drei Kunden ohne Tenant (braucht den Kundenstamm)
+//   node seed-demo.js --protokoll  zusätzlich das zentrale Protokoll sofort einmal aus allen Apps
+//                                abholen (deren Demo-Daten) und den Tagesanker setzen — statt bis zu
+//                                einer Minute auf den Sammler zu warten. Erfindet keine Einträge.
 //   node seed-demo.js --dry-run  nur anzeigen, was passieren würde
 //   node seed-demo.js --help
 //
@@ -27,6 +30,7 @@ if (args.includes("--help") || args.includes("-h")) {
       "betroffenen Ereignisse noch keine eigene Wahl gespeichert ist.",
       "",
       "  --m365      zusätzlich Microsoft-365-Demo (Demo-Modus, Demo-Tenants für bis zu drei Kunden)",
+      "  --protokoll zusätzlich das zentrale Protokoll einmal aus allen Apps abholen (keine erfundenen Einträge)",
       "  --dry-run   nichts schreiben, nur berichten",
       "  --help      diese Hilfe",
       "",
@@ -41,6 +45,7 @@ if (args.includes("--help") || args.includes("-h")) {
 }
 const dryRun = args.includes("--dry-run");
 const withM365 = args.includes("--m365");
+const withProtokoll = args.includes("--protokoll");
 
 const { getDb, kvGet } = require("./lib/db");
 const { validateCompany, defaultHours } = require("./lib/validate");
@@ -225,12 +230,28 @@ async function seedM365(db) {
   return 0;
 }
 
+// Zentrales Protokoll (P12): kein eigener Demo-Bestand — die Kette soll nur echte Kopien der
+// App-Protokolle enthalten. Stattdessen einmal abholen (Dedupe macht es idempotent).
+async function seedProtokoll(db) {
+  const { createCollector, DEFAULT_SOURCES } = require("./lib/audit-collector");
+  const ready = DEFAULT_SOURCES.filter((s) => process.env[s.secretEnv]);
+  if (dryRun) {
+    console.log(`[dry-run] Zentrales Protokoll: würde aus ${ready.length} von ${DEFAULT_SOURCES.length} Apps abholen (${ready.map((s) => s.app).join(", ") || "keine — Geheimnisse fehlen"}) und den Tagesanker setzen.`);
+    return 0;
+  }
+  const result = await createCollector({ db }).runOnce();
+  const lines = Object.entries(result).map(([app, r]) => `${app}: ${r.imported} neu${r.skipped ? `, ${r.skipped} schon da` : ""}${r.error ? ` (${r.error})` : ""}`);
+  console.log(`Zentrales Protokoll abgeholt — ${lines.join("; ")}.`);
+  return 0;
+}
+
 (async () => {
   const db = getDb();
   let code = seedCompany(db);
   code = (await seedNotifications(db)) || code;
   code = seedChat(db) || code;
   if (withM365) code = (await seedM365(db)) || code;
+  if (withProtokoll) code = (await seedProtokoll(db)) || code;
   process.exit(code);
 })().catch((err) => {
   console.error("seed-demo:", err.message);

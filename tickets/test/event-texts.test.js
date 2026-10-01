@@ -109,6 +109,8 @@ test("Alarm- und Portal-Ereignisse lesen sich auf Deutsch", () => {
   assert.equal(text("portal_confirmed", { contactName: "Petra Musterfrau" }), "Im Kundenportal als behoben bestätigt von Petra Musterfrau");
   assert.equal(text("portal_closed", { contactName: "Petra", grund: "erledigt" }), "Im Kundenportal geschlossen von Petra: erledigt");
   assert.equal(text("portal_rating", { score: 5, contactName: "Petra" }), "Bewertung aus dem Kundenportal: 5 von 5 (Petra)");
+  assert.equal(text("csat_requested", { contactName: "Petra" }), "Zufriedenheitsabfrage per Mail gesendet an Petra");
+  assert.equal(text("csat_requested", {}), "Zufriedenheitsabfrage per Mail gesendet");
   assert.match(text("kontakt_anonymisiert", { grund: "DSGVO-Löschung im Kundenstamm" }), /^Kontaktdaten anonymisiert/);
   for (const k of ["alarm", "portal_confirmed"]) assert.notEqual(text(k, {}), k);
   assert.equal(text("unbekannte_art", {}), "Weiteres Ereignis (unbekannte art)");

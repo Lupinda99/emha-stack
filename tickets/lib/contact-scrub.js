@@ -17,6 +17,7 @@
 //                      Kontakt", contact_email → NULL (Nahtstellen R3)
 //   ticket_protocols   signer_name → „Ehemaliger Kontakt"; Unterschrift und Zeitpunkt bleiben (M2)
 //   ticket_ratings     comment → leer, contact_central_id → NULL (die Note bleibt für die Statistik)
+//   csat_requests      contact_central_id → NULL (die Abfrage-Mail an diese Person; Zeitpunkt bleibt)
 //   phone_calls        (3CX-Anrufprotokoll) Name und Rufnummer → „Ehemaliger Kontakt“ / „(gelöscht)“; Richtung,
 //                      Zeit und Dauer bleiben. Ebenso Name und Nummer in den von 3CX geschriebenen Kommentaren
 //                      und in Titel/Beschreibung der per Anruf angelegten Tickets sowie im Verlauf (call).
@@ -149,6 +150,8 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
 
     // 3) Bewertungen: Note bleibt, Freitext und Personenbezug gehen.
     const ratings = db.prepare("UPDATE ticket_ratings SET comment = '', contact_central_id = NULL WHERE contact_central_id = ?").run(id).changes;
+    // P16 csat: die Abfrage-Mail an diese Person -- Zeitpunkt bleibt (Antwortquote), die Person geht.
+    db.prepare("UPDATE csat_requests SET contact_central_id = NULL WHERE contact_central_id = ?").run(id);
 
     // 3b) 3CX-Anrufprotokoll: Name und Rufnummer der Person gehen, Richtung/Zeit/Dauer bleiben.
     let calls = 0;

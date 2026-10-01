@@ -92,6 +92,10 @@ const EVENT_CATALOG = [
   { type: "customer.deleted", title: "In den Papierkorb gelegt", producer: "customers", severity: "warning", fields: {}, perm: null },
   { type: "customer.restored", title: "Wiederhergestellt", producer: "customers", severity: "ok", fields: {}, perm: null },
   { type: "customer.purged", title: "Endgültig gelöscht", producer: "customers", severity: "warning", fields: {}, perm: null },
+  // P13 on-offboarding: Einrichtung abgeschlossen (customers, letzter Pflichtschritt der Karte
+  // „Einrichtung") / Abbau-Checkliste abgeschlossen (doku, Offboarding vollständig).
+  { type: "customer.onboarded", title: "Einrichtung abgeschlossen", producer: "customers", severity: "ok", fields: { steps: "array" }, perm: null },
+  { type: "customer.offboarded", title: "Abbau abgeschlossen", producer: "doku", severity: "info", fields: {}, perm: null },
   { type: "events.dead_letter", title: "Ereignisse nicht zugestellt", producer: "customers", severity: "warning", fields: { app: "string", count: "number" }, perm: "einstellungen.verwalten" },
   // Service Desk
   { type: "ticket.created", title: "Ticket angelegt", producer: "tickets", severity: "info", fields: {}, perm: null },

@@ -30,7 +30,9 @@
 //   GET /api/internal/assistant-catalog: der Aktionskatalog der App für den Assistenten (siehe
 //   lib/console/assistant-catalog.js). pass hat die Datei und die Route, kennt aber kein
 //   Fan-out-Geheimnis und steht deshalb bewusst NICHT in dieser Liste; customers führt seinen
-//   Katalog lokal. Fehlt ein Endpunkt noch,
+//   Katalog lokal. `deadlines` (Paket P17 fristen): GET /api/internal/deadlines?customer=&days= —
+//   Fristen in der Normalform für die Fristen-Zentrale der Kundenakte (lib/console/deadlines.js);
+//   doku, tickets, status und emergency liefern sie. Fehlt ein Endpunkt noch,
 //   antwortet das Modul mit 404 und landet im Negativ-Cache (5 min) — das ist der geplante Weg,
 //   damit Phase B Modul für Modul nachziehen kann, ohne diese Tabelle erneut anzufassen.
 //   `related` (Paket objektref, 2026-10-01): GET /api/internal/related?ref=emha:<app>:<typ>:<id> —
@@ -38,16 +40,16 @@
 //   Tresor und labels nichts Eigenes, beide fehlen deshalb bewusst.
 const MODULES = [
   { slug: "customers", label: "Kunden", group: "kunden", authGroup: "tool-customers", policy: "open", customerAware: true, capabilities: [] },
-  { slug: "doku", label: "Dokumentation", group: "kunden", authGroup: "tool-doku", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"] },
+  { slug: "doku", label: "Dokumentation", group: "kunden", authGroup: "tool-doku", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant", "deadlines"] },
 
-  { slug: "tickets", label: "Service Desk", group: "service", authGroup: "tool-tickets", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"] },
+  { slug: "tickets", label: "Service Desk", group: "service", authGroup: "tool-tickets", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant", "deadlines"] },
   { slug: "runbooks", label: "Runbooks", group: "service", authGroup: "tool-runbooks", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"] },
   // know: die bestehende /api/internal/search ist bewusst OHNE Sichtbarkeitsfilter (nur für
   // tickets als Backend) — die Console benutzt die gefilterte Schwesterroute (Sicherheitsbericht 3.2).
   { slug: "know", label: "Wissen", group: "service", authGroup: "tool-know", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"], searchPath: "/api/internal/console-search" },
-  { slug: "emergency", label: "Notfallhandbuch", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related"] },
+  { slug: "emergency", label: "Notfallhandbuch", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related", "deadlines"] },
 
-  { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant"] },
+  { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search", "related", "assistant", "deadlines"] },
 
   // lookup (Tiefe-Paket lookup-go-tiefe, L-3): der Shell-Kunde (?customer=) ist dort der Prüfkontext
   // (Prüfungen landen am Kunden im Verlauf), dazu die Kachel in der Kundenakte (summary).
@@ -84,7 +86,9 @@ const MODULES = [
   // profile hat keinen Blueprint-Eintrag: die Selbstauskunft steht jedem offen.
   { slug: "profile", label: "Mein Profil", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
   // settings (2026-09-23): offen für alle (eigene Benachrichtigungen); Admin-Bereiche prüft die App.
-  { slug: "settings", label: "Einstellungen", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
+  // attention (Paket secret-hygiene, 2026-10-01): fällige Schlüsselrotationen, nur für Superuser
+  // (settings/routes/system.js prüft das selbst über die frische Authentik-Auskunft).
+  { slug: "settings", label: "Einstellungen", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: ["attention"] },
 ];
 
 // Authentik-Anwendungen, die bewusst KEIN Console-Modul sind (nicht in der Navigation, nie

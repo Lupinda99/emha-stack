@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // pass.emha.app — password/passphrase generator (static, see public/) plus the Einmal-
 // Geheimnis-Link, which is what turns this into a real backend. Trust boundary: /api/* is only
 // ever reached through Caddy's forward_auth on pass.emha.app — only logged-in staff can create,

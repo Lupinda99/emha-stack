@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // emergency — IT-Notfallhandbuch und Notfallkarte je Kunde (angelehnt an das BSI-Muster
 // „IT-Notfallkarte“). Routen + Verdrahtung; die Logik liegt in lib/.
 //
@@ -12,6 +13,8 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { computeCompleteness } = require("./lib/completeness");
 const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./lib/templates");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
@@ -24,8 +27,11 @@ const { withMergeDedupe } = require("./lib/merge-dedupe");
 // STALE_REVIEW_MS fehlte hier (Heute-Runde): der Attention-Punkt „seit über 12 Monaten nicht
 // geprüft“ warf einen ReferenceError und die ganze Liste antwortete 500.
 const { validityState, reviewState, reminderLines, fmtDay, STALE_REVIEW_MS } = require("./lib/reminders");
+const deadlinesLib = require("./lib/deadlines");
 const stackMail = require("./lib/stack-mail");
 const { buildHandbookPdf } = require("./lib/pdf");
+// Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
+const EXPORT_KIT = require("./lib/customer-export-kit");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const {
@@ -237,6 +243,49 @@ function createApp() {
     res.json({ groups: RELATED.relatedGroups({ customer: row, release: data.release, percent: computeCompleteness(data).percent, baseUrl: PUBLIC_BASE_URL }) });
   });
 
+  // Zentrales Protokoll (P12): settings holt revisions ab — dieselbe Prüfung wie /attention, dazu die
+  // Aufrufer-Allowlist (nur settings) in lib/audit-export.js; Feld-Allowlist in lib/audit-source.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "emergency", auth: customersAuthOk, sources: auditSources(db) }));
+
+  // Export-Paket der Kundenakte (Paket P13 on-offboarding): das aktuelle Notfallhandbuch eines
+  // Kunden als JSON + PDF (dieselbe Erzeugung wie „PDF herunterladen", Einwilligungs-Schwärzung
+  // inklusive). Geheimnis wie oben (404), dann nur der Kundenstamm, 3 Exporte je Kunde und Stunde.
+  const exportCustomer = EXPORT_KIT.exportHandler({
+    app: "emergency",
+    version: require("./package.json").version,
+    build: async (centralId, envelope) => {
+      const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(centralId);
+      if (!row) return envelope.notFound();
+      const data = staffConsent.redactContacts(loadAll(row.id), revokedContactIds(row.id));
+      envelope.addJson("notfallhandbuch.json", {
+        kunde: { name: row.name, anschrift: row.address || null, aktiv: isActiveCustomer(row) },
+        stand: data.meta || null,
+        vollstaendigkeit: computeCompleteness(data),
+        freigabe: data.release || null,
+        kontakte: data.contacts,
+        systeme: data.systems,
+        szenarien: data.scenarios,
+        alarmierung: data.alarm || [],
+        prozesse: data.processes || [],
+        prozessSysteme: data.processLinks || [],
+        uebungen: data.exercises || [],
+        meldeprofil: data.profile || null,
+        meldepflichten: data.duties || [],
+      });
+      try {
+        const { pdf } = await currentHandbook(row);
+        envelope.addBinary("Notfallhandbuch.pdf", pdf, "application/pdf");
+      } catch (err) {
+        envelope.skip("Notfallhandbuch.pdf", `PDF konnte nicht erzeugt werden (${String(err && err.message).slice(0, 80)})`);
+      }
+      write(() => logRevision(row.id, null, "Notfallhandbuch für das Export-Paket des Kundenstamms exportiert", { entity: "export" }, "Kundenstamm"));
+    },
+  });
+  app.get("/api/internal/export", (req, res) => {
+    if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
+    return exportCustomer(req, res);
+  });
+
   // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
   app.get("/api/internal/attention", (req, res) => {
     if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
@@ -347,6 +396,26 @@ function createApp() {
       if (ex) items.push(ex);
     }
     res.json({ items });
+  });
+
+  // Fristen (Paket P17 fristen): jährliche Prüfung der Notfallkarte, „Gültig bis“ und jährliche Übung je
+  // Kunde in der Normalform {kind, title, due, daysLeft, url, severity} (lib/deadlines.js). Ohne
+  // `customer` über alle Kunden (Dashboard-Kachel); Kunden im Papierkorb fallen weg.
+  app.get("/api/internal/deadlines", (req, res) => {
+    if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
+    const rawCustomer = String(req.query.customer || "").trim();
+    if (rawCustomer && !/^[0-9a-f-]{8,64}$/i.test(rawCustomer)) return res.status(400).json({ error: "Ungültiger Kunde" });
+    const rawDays = req.query.days === undefined ? "90" : String(req.query.days);
+    const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
+    if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
+    const now = Date.now();
+    const rows = rawCustomer
+      ? db.prepare("SELECT * FROM customers WHERE active = 1 AND central_id = ?").all(rawCustomer)
+      : db.prepare("SELECT * FROM customers WHERE active = 1 AND central_id IS NOT NULL").all();
+    const items = [];
+    for (const c of rows) items.push(...deadlinesLib.deadlineItems({ customer: c, data: loadAll(c.id), now, baseUrl: PUBLIC_BASE_URL, days }));
+    items.sort((x, y) => x.daysLeft - y.daysLeft || x.title.localeCompare(y.title, "de"));
+    res.json({ items, days, customer: rawCustomer || null });
   });
 
   function dutyAttentionItems(c, data, customer, handbookUrl, now) {
@@ -2045,22 +2114,28 @@ function createApp() {
   // Serverraum, mit Logo IT-Betrieb + Kundenlogo (lib/stack-branding.js, wie in doku). Der
   // Firmenname kommt aus BRAND_NAME (emergency hat keine eigene Kopie von lib/stack-mail.js'
   // companyName()) statt aus dem Hostnamen.
-  app.get("/api/customers/:id/handbook.pdf", loadCustomer, async (req, res) => {
-    // E13: das PDF geht an den Kunden — Nummern mit widerrufener Einwilligung geschwärzt.
-    const data = staffConsent.redactContacts(loadAll(req.customer.id), revokedContactIds(req.customer.id));
-    const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
+  // Inhalt + PDF des aktuellen Stands; geteilt von dieser Route und dem Export-Paket (P13).
+  // E13: das PDF geht an den Kunden — Nummern mit widerrufener Einwilligung geschwärzt.
+  async function currentHandbook(customer) {
+    const data = staffConsent.redactContacts(loadAll(customer.id), revokedContactIds(customer.id));
+    const stackBranding = await branding.load(customer.central_id).catch(() => null);
     const pdf = await buildHandbookPdf({
       ...pdfPartsOf(data),
-      customer: req.customer,
+      customer,
       contacts: data.contacts,
       systems: data.systems,
       scenarios: data.scenarios,
       meta: data.meta,
-      revisions: q.revisions.all(req.customer.id),
+      revisions: q.revisions.all(customer.id),
       scenarioKindLabel: (kind) => SCENARIO_KIND_LABELS[kind] || kind,
       branding: { ...(stackBranding || {}), companyName: (stackBranding && stackBranding.companyName) || BRAND_NAME },
       releaseNote: releaseNoteOf(data.release),
     });
+    return { data, pdf };
+  }
+
+  app.get("/api/customers/:id/handbook.pdf", loadCustomer, async (req, res) => {
+    const { pdf } = await currentHandbook(req.customer);
     write(() => logRevision(req.customer.id, req, "Notfallhandbuch als PDF exportiert", { entity: "export" }));
     res.set("Content-Type", "application/pdf");
     res.set("Content-Disposition", `attachment; filename="Notfallhandbuch-${req.customer.name.replace(/[^\w.-]+/g, "_")}.pdf"`);

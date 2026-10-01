@@ -925,6 +925,10 @@ services:
       # (tickets POST /api/internal/contacts/:id/anonymize). Kennen nur customers und tickets.
       # Leer = der Auftrag bleibt in pending_ticket_scrubs liegen, bis das Geheimnis gesetzt ist.
       CONTACT_SCRUB_SECRET: ${CONTACT_SCRUB_SECRET:-}
+      # P13 on-offboarding: Ablage der Export-Pakete der Kundenakte (lib/export-package.js) im
+      # customers-Volume, Rechte 600, Ablauf 24 h (stuendlicher Aufraeumjob). Kein Geheimnis.
+      # Leer = Export-Paket aus (klare Fehlermeldung, nichts wird ins Image geschrieben).
+      CUSTOMERS_EXPORT_DIR: /data/exports
     volumes:
       - customers_data:/data
     networks:
@@ -1174,9 +1178,19 @@ services:
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_SETTINGS:-}
       CUSTOMERS_URL: http://customers:3000
+      # P12 (zentrales Protokoll, lib/audit-collector.js): settings holt jede Minute
+      # GET /api/internal/audit-export aus doku, customers, tickets, runbooks, know, lookup, status,
+      # emergency (mit CUSTOMERS_INTERNAL_SECRET wie die Console) und portal (nur mit diesem eigenen
+      # Geheimnis, kennt sonst nur portal). Ziel-URLs: http://<app>:3000, Override <APP>_URL.
+      PORTAL_AUDIT_SECRET: ${PORTAL_AUDIT_SECRET:-}
       PUBLIC_BASE_URL: https://settings.${DOMAIN}
+      # Rotationsprotokoll (scripts/secrets/rotation-log.sh, nur Namen und Daten) für Einstellungen →
+      # System; leer = Reiter aus. Gemountet ist das Verzeichnis, nicht die Datei: fehlt sie, legte
+      # Docker an ihrer Stelle sonst ein Verzeichnis an (docs/betrieb/secrets.md).
+      SECRETS_ROTATION_LOG: /run/secrets-rotation/rotation.log
     volumes:
       - settings_data:/data
+      - ./secrets-rotation:/run/secrets-rotation:ro
     networks:
       - web
 
@@ -1222,6 +1236,9 @@ services:
       # Endpunkte (/api/internal/contacts/*, nur customers ruft sie auf) -- getrennt von
       # PORTAL_API_SECRET, das die lesenden Endpunkte in customers/tickets oeffnet.
       PORTAL_ADMIN_SECRET: ${PORTAL_ADMIN_SECRET}
+      # P12 (zentrales Protokoll): EIGENES Geheimnis nur fuer GET /api/internal/audit-export, das
+      # allein settings aufruft. Leer = Export zu (404), settings zeigt "nicht angebunden".
+      PORTAL_AUDIT_SECRET: ${PORTAL_AUDIT_SECRET:-}
       CUSTOMERS_URL: http://customers:3000
       TICKETS_URL: http://tickets:3000
       SETTINGS_URL: http://settings:3000

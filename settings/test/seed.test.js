@@ -18,3 +18,13 @@ test("seed-demo: --help, --dry-run schreibt nichts, zweiter Lauf ist idempotent,
   const keys = getDb().prepare("SELECT key FROM kv").all().map((r) => r.key);
   assert.deepEqual(keys, ["company"]);
 });
+
+test("seed-demo --protokoll --dry-run: nennt die Apps, schreibt nichts ins zentrale Protokoll", () => {
+  const out = execFileSync(process.execPath, [path.join(__dirname, "..", "seed-demo.js"), "--protokoll", "--dry-run"], {
+    env: { ...process.env, SETTINGS_DATA_DIR: dir, CUSTOMERS_INTERNAL_SECRET: "x", PORTAL_AUDIT_SECRET: "" },
+    encoding: "utf8",
+  });
+  assert.match(out, /\[dry-run\] Zentrales Protokoll: würde aus 8 von 9 Apps abholen/);
+  const { getDb } = require("../lib/db");
+  assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM audit_central").get().n, 0);
+});

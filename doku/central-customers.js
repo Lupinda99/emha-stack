@@ -26,6 +26,8 @@ const { scanShortUrl } = require("./lib/scan-token");
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
 // RMM-Abdeckung und „Geräte ohne Agent" (Inventar-Abgleich, Paket P6) — ebenfalls ohne node_modules.
 const rmmReconcile = require("./lib/rmm-reconcile");
+// Resttage der Fristen (daysUntil, Berliner Kalendertag) — ebenfalls ohne node_modules.
+const assets = require("./assets");
 
 // Dienst-Token (Paket service-auth, lib/service-auth.js) mit erlaubten Absendern `allow`; im
 // Übergang das gemeinsame Geheimnis (zeitkonstant, unter SERVICE_AUTH_STRICT=1 nicht mehr).
@@ -593,21 +595,78 @@ function expirySeverity(daysLeft) {
   return daysLeft <= 7 ? "critical" : "warning";
 }
 
-function daysUntilIso(iso) {
+// Resttage nach Berliner Kalendertag — dieselbe Rechnung wie Ablauf-Ansicht und Fristen-Route
+// (assets.daysUntil), sonst stünde nachts in der Attention ein Tag mehr als in der Fristen-Zentrale.
+function daysUntilIso(iso, now) {
   if (!iso) return null;
-  const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return null;
-  const today = new Date();
-  const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  return Math.round((d.getTime() - todayUtc) / 86400000);
+  return assets.daysUntil(String(iso).slice(0, 10), now);
 }
 
-// Vertrag 2.3 (Heute-Runde 2026-09-26): ein Ablaufdatum (YYYY-MM-DD) als Fälligkeit. Beginn des
-// Tages in UTC — dieselbe Lesart wie daysUntilIso() oben.
+// Vertrag 2.3 (Heute-Runde 2026-09-26): ein Ablaufdatum (YYYY-MM-DD) als Fälligkeit, dargestellt als
+// Beginn des Tages in UTC (nur die Darstellung des Datums; die Resttage zählt daysUntilIso()).
 function dueDate(iso) {
   if (!iso) return null;
   const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+// Deep-Link auf die Geräteseite eines Geräts (general_devices). Ohne zentrale Kennung nur der Pfad.
+function deepLinkDevice(domain, index, localId, deviceId) {
+  const c = index.get(localId);
+  return c && c.id
+    ? `https://doku.${domain}/?customer=${encodeURIComponent(c.id)}&device=g${deviceId}#/geraet`
+    : `https://doku.${domain}/#/geraete`;
+}
+
+// --- Fristen-Route (Paket P17 fristen) -----------------------------------------------------------
+//
+// GET /api/internal/deadlines?customer=<zentrale Kennung>&days=90 — alle Fristen dieses Kunden in
+// der Normalform {kind, title, due, daysLeft, url, severity} für die Fristen-Zentrale der Kundenakte
+// (customers) und den Monatsbericht (tickets). Ohne `customer` über alle Kunden (Dashboard-Kachel).
+// Keine zweite Abfrage: die Zeilen kommen aus derselben Zusammenstellung wie die Ablauf-Ansicht
+// (assets-routes.js collectAblaufItems: Assets mit Ablauffeld, Lizenzen, Zugangsdaten-Erneuerung,
+// Microsoft-365-Verlängerungen, Garantie), hier nur auf die Normalform abgebildet.
+//
+// Zugangsdaten: Titel ist die Anwendung (der Dienst, z. B. „Firewall-Admin“), NIE Benutzername,
+// Passwort oder ein anderer Inhalt; wer in `doku-no-secrets` steht, sieht die Zeilen gar nicht.
+// Schwere nach Resttagen: <= 7 (und überfällig) kritisch, <= 30 Warnung, sonst Hinweis.
+function deadlineSeverity(daysLeft) {
+  if (daysLeft === null || daysLeft === undefined) return "info";
+  if (daysLeft <= 7) return "critical";
+  if (daysLeft <= 30) return "warning";
+  return "info";
+}
+
+function deadlineTitle(item) {
+  if (item.kind === "asset") return `${item.title} (${item.field})`;
+  if (item.kind === "m365") return `${item.title} (Verlängerung)`;
+  return item.title;
+}
+
+async function buildDeadlines(pool, { customerCentralId = null, days = 90, domain = "localhost", collectAblauf, hideCredentials = false, now = Date.now() } = {}) {
+  const index = await customerIndex(pool);
+  let customerId = null;
+  if (customerCentralId) {
+    for (const [localId, c] of index) {
+      if (c.id === customerCentralId) customerId = localId;
+    }
+    if (customerId === null) return { items: [], days, customer: customerCentralId };
+  }
+  const raw = (await collectAblauf({ days, customerId })) || [];
+  const items = [];
+  for (const item of raw) {
+    if (hideCredentials && item.kind === "credential") continue;
+    const date = String(item.date || "").slice(0, 10);
+    const daysLeft = daysUntilIso(date, now);
+    if (daysLeft === null || daysLeft > days) continue;
+    const customer = attentionCustomer(index, item.customerId);
+    const url = item.kind === "warranty"
+      ? deepLinkDevice(domain, index, item.customerId, item.id)
+      : deepLink(domain, index, item.customerId, item.kind === "credential" ? "/zugangsdaten" : "/ablauf");
+    items.push({ kind: item.kind, title: deadlineTitle(item), due: date, daysLeft, url, severity: deadlineSeverity(daysLeft), customer });
+  }
+  items.sort((a, b) => a.due.localeCompare(b.due) || a.title.localeCompare(b.title, "de"));
+  return { items, days, customer: customerCentralId };
 }
 
 const ALERT_SEVERITY_MAP = { critical: "critical", error: "critical", warning: "warning", info: "info" };
@@ -650,11 +709,11 @@ function sortAttentionItems(items) {
   });
 }
 
-async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts } = {}) {
+async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts } = {}) {
   const index = await customerIndex(pool);
   const items = [];
 
-  const [offline, alerts, suggestions, profiles, credentials, assetItems, licenseRows] = await Promise.all([
+  const [offline, alerts, suggestions, profiles, credentials, assetItems, licenseRows, warrantyRows] = await Promise.all([
     pool.query(
       `SELECT a.id, a.hostname, a.customer_id, ${OFFLINE_CONTACT_SQL("a")} AS last_contact
          FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
@@ -698,6 +757,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
     typeof expiringCredentials === "function" ? expiringCredentials(30, null) : Promise.resolve([]),
     typeof expiringAssets === "function" ? expiringAssets(pool, { days: 30 }) : Promise.resolve([]),
     typeof expiringLicenses === "function" ? expiringLicenses(30, null) : Promise.resolve([]),
+    // Garantieende der Geräte (Paket P17 fristen): optional, ein Ausfall der Quelle kippt die Queue nicht.
+    typeof expiringWarranties === "function" ? Promise.resolve(expiringWarranties(30, null)).catch(() => []) : Promise.resolve([]),
   ]);
 
   for (const a of offline.rows) {
@@ -752,6 +813,30 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       action: { label: "Abläufe ansehen", url: deepLink(domain, index, l.customer_id, "/ablauf") },
       kind: "frist",
       dueAt: dueDate(l.ablaufdatum),
+    });
+  }
+
+  // Garantie (Paket P17 fristen): ab 30 Tagen vor Ablauf bis zum Ablauftag. Eine seit Tagen abgelaufene
+  // Garantie ist kein Termin mehr, den man noch einhalten könnte — sie bleibt in der Ablauf-Ansicht
+  // (30 Tage zurück), steht aber nicht in der Queue (sonst ein Dauer-Eintrag je Altgerät).
+  // Nur Gerätename und Datum, nie Seriennummer oder IP.
+  for (const w of warrantyRows || []) {
+    const daysLeft = daysUntilIso(w.warranty_until);
+    if (daysLeft === null || daysLeft < 0 || daysLeft > 30) continue;
+    items.push({
+      id: `doku:warranty:${w.id}`,
+      severity: expirySeverity(daysLeft),
+      module: "doku",
+      customer: attentionCustomer(index, w.customer_id),
+      object: { type: "Garantie", label: w.name || "Gerät", url: deepLinkDevice(domain, index, w.customer_id, w.id) },
+      problem: `Garantie läuft ab am ${String(w.warranty_until).slice(0, 10)}`,
+      since: null,
+      impact: null,
+      owner: null,
+      ownerName: null,
+      action: { label: "Gerät öffnen", url: deepLinkDevice(domain, index, w.customer_id, w.id) },
+      kind: "frist",
+      dueAt: dueDate(w.warranty_until),
     });
   }
 
@@ -1236,13 +1321,34 @@ async function buildReconcile(pool) {
 // Aufruferkontext kommt ausschließlich aus `X-Console-Groups`, und auch der entscheidet nichts —
 // er darf nur weiter einschränken. Für doku ist das Ergebnis identisch, weil die Suche ohnehin
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts }) {
+// `auditExport` (P12, zentrales Protokoll): Handler aus lib/audit-export.js für /audit-export —
+// dieselbe Prüfung wie die Console-Pfade, Absender aber nur settings.
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
-    if (path !== "/attention" && path !== "/search" && path !== "/reconcile") return next();
-    if (!secretMatches(req, secret, ["customers"])) return res.status(404).end();
+    if (path !== "/attention" && path !== "/search" && path !== "/reconcile" && path !== "/deadlines" && path !== "/audit-export") return next();
+    // Fristen (P17) liest außer der Console auch der Monatsbericht im Service Desk (P10); das
+    // zentrale Protokoll (P12) holt nur settings ab.
+    const allow = path === "/deadlines" ? ["customers", "tickets"] : path === "/audit-export" ? ["settings"] : ["customers"];
+    if (!secretMatches(req, secret, allow)) return res.status(404).end();
+    if (path === "/audit-export") return auditExport ? auditExport(req, res, next) : res.status(404).end();
     const pool = getPool();
+
+    if (path === "/deadlines") {
+      if (typeof collectAblauf !== "function") return res.status(404).end();
+      const rawCustomer = String(req.query.customer || "").trim();
+      if (rawCustomer && !/^[0-9a-f-]{8,64}$/i.test(rawCustomer)) return res.status(400).json({ error: "Ungültiger Kunde" });
+      const rawDays = req.query.days === undefined ? "90" : String(req.query.days);
+      const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
+      if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
+      // Wie die Quick-Action „Zugangsdaten“ der Console: wer in doku-no-secrets steht, sieht die
+      // Erneuerungs-Fristen der Zugangsdaten nicht. Ohne Header (Systemaufruf) bleiben sie drin.
+      const groups = String(req.header("X-Console-Groups") || "").split("|").filter(Boolean);
+      return buildDeadlines(pool, { customerCentralId: rawCustomer || null, days, domain, collectAblauf, hideCredentials: groups.includes("doku-no-secrets") })
+        .then((data) => res.json(data))
+        .catch(next);
+    }
 
     if (path === "/reconcile") {
       return buildReconcile(pool)
@@ -1250,7 +1356,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
         .catch(next);
     }
     if (path === "/attention") {
-      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts })
+      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts })
         .then((data) => res.json(data))
         .catch(next);
     }
@@ -1383,6 +1489,8 @@ module.exports = {
   // Console-Fan-out (Ops-Console 2026-09-22)
   internalConsoleRouter,
   buildAttention,
+  buildDeadlines,
+  deadlineSeverity,
   buildReconcile,
   redactConsoleSearch,
   countRowsFor,

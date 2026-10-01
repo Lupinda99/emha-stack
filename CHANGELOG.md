@@ -8,6 +8,182 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Sicherheit (Welle C an Dienst-Auth und Ereigniskatalog angeschlossen, 2026-10-02)
+- Alle neuen internen Routen der Welle C prüfen das Dienst-Token mit Absender-Allowlist:
+  `GET /api/internal/audit-export` nur settings (9 Apps), `GET /api/internal/export` nur customers
+  (7 Apps), `GET /api/internal/deadlines` nur customers (doku zusätzlich tickets für den
+  Monatsbericht), `GET /api/internal/report/monthly` in status/doku nur tickets, settings
+  `POST /api/internal/portal/csat-request` nur tickets, customers
+  `GET /api/internal/customers/:id/export-package/latest` nur doku. Aufrufer (Protokoll-Sammler,
+  Export-Orchestrator, Einrichtung, Monatsbericht-Fan-out, Zufriedenheitsabfrage, Abbau-Checkliste)
+  senden über `serviceFetch`; Absendernamen liest nur noch die Bibliothek (`callerApp`).
+- Der Monatsbericht liest die Zufriedenheit direkt aus der Auswertung (auch im automatischen Versand).
+- `customer.onboarded`/`customer.offboarded` stehen im Ereigniskatalog; doku meldet den Abbau über
+  die eigene Outbox statt per direktem Aufruf.
+
+### Behoben (Live-Check Welle B)
+- customers-Seed: vorhandene Demo-Kunden (von doku zuerst angelegt) bekommen Automatik, Portal und
+  Portal-Bereiche auf den Sollwert; ein Kunde mit eigenen Daten unter einem Demo-Namen bleibt unberührt.
+- customers: Kundenakte-Cockpit liefert „Offene Alarme“ und „RMM-Abdeckung“ nur mit „RMM ansehen“.
+- go: `/d/<token>` sendet `Referrer-Policy` nur noch einmal (Caddy).
+- Kundenportal: Abstand unter „Anmeldelink anfordern“, Gedankenstrich im Anmeldetext; Portal-Bereiche
+  in der Kundenakte zeigen „✓ an“/„– aus“.
+
+### Hinzugefügt (Kundenbericht, Nachtlauf „Verbundenheit“ P10)
+- **Der Monatsbericht im Service Desk ist jetzt der eine Kundenbericht.** Neben Tickets, SLA und Zeiten enthält
+  er **Verfügbarkeit** (Überwachung: je Dienst und gesamt, Störungen und Ausfallminuten), **Geräte und
+  Sicherheit** (doku: Geräte gesamt/mit Agent, Patch-Compliance, Datensicherungsläufe erfolgreich/fehlgeschlagen,
+  Virenschutz-Funde, am Monatsende offene Alarme), **Fristen der nächsten 90 Tage** (Verträge und doku) und, wenn die
+  Auswertung existiert, die **Zufriedenheit**. PDF-Reihenfolge: Zusammenfassung, Tickets und SLA, Zeiten,
+  Verfügbarkeit, Geräte und Sicherheit, Fristen, Zufriedenheit, Hinweise; Zahlen mit Einheit, Daten de-DE, Zeiten
+  Europe/Berlin. Dieselben Abschnitte stehen auf dem Bildschirm. Eine ausgefallene Quelle wird zu „Keine Daten
+  verfügbar“ mit Grund, der Bericht entsteht trotzdem (nie eine geratene Zahl).
+- **Management-CSV** `GET /api/reports/monatsuebersicht.csv?month=` (Recht „Berichte sehen“, Knopf „Monatsübersicht
+  (CSV)“ neben „Alle als ZIP“): eine Zeile je aktivem Kunde mit allen Kennzahlen, BOM, Semikolon, Dezimalkomma,
+  leere Zelle statt 0 bei fehlenden Daten, Spalte „Datenstand“, keine Beträge.
+- **Interne Quellen-Routen** (Geheimnis `CUSTOMERS_INTERNAL_SECRET`, sonst 404): status
+  `GET /api/internal/report/monthly?customer=&month=` (Verfügbarkeit und Störungen je Monitor, nur http/tcp/ping/dns/smtp,
+  Monatsgrenzen Europe/Berlin) und doku `GET /api/internal/report/monthly?customer=&month=` (aus dem vorhandenen
+  RMM-Monatsbericht verdichtet, `buildMonthlyReport` bekommt die Option `bounds`; neu `berlinMonthBounds`, die UTC-
+  Grenzen des RMM-PDFs bleiben). Fristen und Zufriedenheit werden nur über die Routen
+  `GET /api/internal/deadlines?customer=&days=` (P17) und `GET /api/csat/summary` (P16) abgerufen: 404 heißt „Keine
+  Daten“ bzw. Abschnitt entfällt.
+- **tickets Migration 50** `report_runs(month, kind, sent_at, sent_by, detail)`, eindeutig je Monat und Art: der
+  automatische Versand merkt sich den Monat in der Datenbank statt im Speicher (Neustart im Sendefenster verschickt
+  nicht noch einmal), vermerkt wird erst nach vollständigem Erfolg, ein Lauf zur Zeit. Versand weiter nur intern.
+- **Demo-Daten für Musterbau**: Verfügbarkeitsverlauf und zwei Störungen im Vormonat (status), Sicherungsläufe, eine
+  beseitigte Bedrohung, installierte Updates und zwei Alarme im Vormonat (doku), fünf Tickets im Vormonat (tickets).
+- Handbuch: neues Kapitel „Berichte und Monatsbericht“.
+
+### Behoben (Kundenbericht)
+- ZIP der Monatsberichte, automatischer Versand und die neue Übersicht nahmen **Kunden im Papierkorb** mit:
+  `activeCustomerSql("id")` ohne Tabellenkürzel bindet an die innere Tabelle und ist immer wahr. Jetzt
+  `COALESCE(active, 1) = 1`.
+
+### Hinzugefügt (Zufriedenheit, Nachtlauf „Verbundenheit“ P16 csat, 2026-10-01)
+Das Kundenportal konnte Tickets schon bewerten (1–5 mit Wort, Kommentar, einmal je Ticket, nur der Melder; Tabelle
+`ticket_ratings` seit tickets-Migration 24). Neu sind nur die Lücken:
+- **Abfrage per Mail beim Schließen**: Schalter je Kunde „Zufriedenheitsabfrage per Mail nach Abschluss“ (Kunde
+  bearbeiten, Vorgabe aus, `customers.csat_enabled`). Schließt jemand ein Ticket, bekommt der Ansprechpartner mit
+  Portalzugang (Mail-Benachrichtigung an, Ticket im Portal sichtbar) eine Mail in Sie-Form mit **Nummer und Betreff**
+  und dem Portal-Link, sonst nichts aus dem Ticket. Höchstens **eine Abfrage je Ticket** und **eine je Kontakt in
+  7 Tagen**; nicht, wenn der Kunde selbst im Portal geschlossen hat; bei Versandfehler wird die Reservierung
+  freigegeben. Verlaufseintrag „Zufriedenheitsabfrage per Mail gesendet“. Neuer enger settings-Pfad
+  `POST /api/internal/portal/csat-request` (PORTAL_NOTIFY_SECRET wie reply-notify, nur `{to, link, number, subject}`,
+  fester Text, 5/h je Empfänger) und Katalog-Ereignis `tickets.csat_request` (Vorgabe Mail an, `external`: kein
+  persönlicher Schalter in „Mein Konto“, der Admin schaltet global ab: Antwort `skipped`).
+- **Auswertung**: `GET /api/csat/summary?customer=&from=&to=` in tickets (Recht wie die Berichte,
+  `abrechnung.sehen`; `customer` als lokale Id oder zentrale Kennung, ohne Zeitraum die letzten 90 Tage) mit
+  Durchschnitt, Verteilung 1–5, schlecht (1–2), Antwortquote (beantwortete durch gesendete Abfragen) und Zeile je
+  Techniker. **Kachel „Zufriedenheit (90 Tage)“** in der Kundenakte (Summary-Fan-out, `meta.csat`, Warnung bei
+  niedrigem Schnitt, Wert mit Zahl und Wort). Die Funktion (`lib/csat.js summary`) ist für den Monatsbericht
+  (P10) gedacht.
+- **Ereignis `ticket.csat_answered`** (Score und Kennzeichen schlecht, nie der Kommentar) über stack-events (im
+  Ereigniskatalog aus P2 mit Pflichtfeldern `number`, `score`). Bei **1 oder 2 von 5**
+  Attention-Eintrag (Warnung, 14 Tage, Eigentümer = Zuständiger, ohne Kommentar).
+- **Portal-Formular**: Kommentar höchstens **500** Zeichen (vorher 1000) mit Zähler und Prüfung vor dem Senden,
+  Dankeseite „Vielen Dank für Ihre Rückmeldung“ mit Note und Wort, neue `rating.js` mit den reinen Hilfen.
+- tickets **Migration 51** (`customers.csat_enabled`, `ticket_ratings.assignee` mit Nachfüllung, `csat_requests`);
+  die DSGVO-Anonymisierung löst `csat_requests` vom Kontakt. Demo-Seed um fünf Bewertungen (eine schlechte) und eine
+  Abfrage erweitert. Handbuch: „Zufriedenheit“ (Eine Störung bearbeiten), Kundenportal, Kundenportal einrichten.
+  Keine portal-Migration nötig.
+
+### Hinzugefügt (Fristen-Zentrale, Vertragsablauf, Garantie, Nachtlauf „Verbundenheit“ P17)
+- **Fristen-Zentrale in der Kundenakte** (customers): neue Karte „Fristen“ führt alle Fristen eines Kunden aus doku
+  (Lizenzen, Zugangsdaten-Erneuerung, Asset-Ablauffelder, Microsoft 365, Garantie), status (Domain, Zertifikat),
+  tickets (Verträge) und emergency (Notfallkarte, Gültig bis, Übung) zusammen: sortiert nach Fälligkeit, Spalten Art,
+  Titel, Fällig, Resttage („in 12 Tagen“, „überfällig seit 3 Tagen“, Zeichen ✕/! zusätzlich zur Farbe), Link je Zeile,
+  Filter Art und Zeitraum (30/90/365). Rechtefilter je Modul wie im Cockpit, Ausfall eines Werkzeugs als Wort statt
+  stiller Leere. Kachel „Fristen ≤ 30 Tage“ im Überblick der Kundenakte und auf dem Dashboard (über alle Kunden,
+  `GET /api/console/deadlines?count=1`, nur Zahlen). Neue Fähigkeit `deadlines` in der Modultabelle.
+- **Interne Fristen-Route** `GET /api/internal/deadlines?customer=<zentrale Kennung>&days=90` in doku, status, tickets
+  und emergency, immer in der Normalform `{kind, title, due, daysLeft, url, severity}` (+ `customer`); ohne `customer`
+  über alle Kunden. Zugangsdaten nur mit dem Dienst, nie mit Benutzername/Inhalt, für `doku-no-secrets` ausgeblendet.
+- **Vertragsablauf in Stufen** (tickets, Migration 52): Verträge mit Ablaufdatum melden sich 60/30/7 Tage vorher —
+  Ereignis `tickets.contract_renewal_due` (Mail + Glocke, Empfänger: Recht „Abrechnung ansehen“ und Administratoren),
+  Protokoll `contract_reminder_log` je Vertrag, Stufe und Ablaufdatum (kein Doppelversand, nach Verlängerung von vorn),
+  Eintrag in der Attention Queue (Schwere nach Stufe, dedupeKey mit Stufe und Datum), Stufe als Wort in der
+  Vertragsliste. Demo: der Vertrag der Musterbau GmbH läuft in 20 Tagen ab.
+- **Garantie als Fristart** (doku, Migration 064): `general_devices.warranty_until` läuft wie Lizenzen durch Ablauf-Ansicht,
+  Fristen-Erinnerungen (Vorgabe 90/30 Tage, eigene Zeile in `doku_reminder_settings`), Wochen-Digest und Attention
+  (ab 30 Tagen vor Ablauf; bis 30 Tage nach Ablauf noch in der Liste). Demo: ein Musterbau-Notebook mit Garantie in 15 Tagen.
+- **Katalog**: `tickets.contract_renewal_due` in settings (eigener Block am Ende der Liste).
+
+### Hinzugefügt (Wissen aus Tickets, Nachtlauf „Verbundenheit“ P8)
+- **Karte „Wissen sichern?“ in der Ticketakte** (tickets): nach dem Lösen/Schließen mit ausführlicher Lösung
+  (Kommentare der Mitarbeiter ab 80 Zeichen; Kunden-, Portal- und Automatik-Kommentare zählen nicht), solange noch
+  kein Wissenseintrag verknüpft ist. Knöpfe **Wissenseintrag vorschlagen** (nutzt den vorhandenen Weg zu know) und
+  **Nicht für dieses Ticket**; die Karte blockiert nichts. `know_dismissed_at` am Ticket (**tickets Migration 49**).
+  Routen `POST /api/tickets/:id/know-entry/preview` und `…/dismiss` (Recht `tickets.bearbeiten`); die Ticketakte
+  liefert `knowPrompt`/`knowDismissedAt`.
+- **Geheimnis-Scrubber** `tickets/lib/secret-scrub.js`: vor der Übergabe an know werden Passwort/PIN/Token/
+  API-Key-Angaben, Zugangsdaten in URLs, PEM-Blöcke, Lizenzschlüssel (5×5), bekannte Token-Formate und lange
+  zufällige Zeichenketten durch `[entfernt]` ersetzt, in Titel, Beschreibung und Kommentaren. Die Bestätigung nennt
+  die Zahl („3 Stellen entfernt“) und zeigt die Stellen ohne Werte; der Ticketverlauf merkt sich die Zahl. Normale
+  Sätze, Hostnamen, IPs, Ticketnummern, E-Mail-Adressen, UUIDs und Dateinamen bleiben unberührt.
+
+### Geändert (Wissen aus Tickets, P8)
+- **know**: Einträge aus Tickets (`POST /api/internal/entries/from-ticket`) behalten den Kundenbezug wie bisher
+  (Sichtbarkeit „kunde“ mit Kunde und zentraler Kennung, ohne bekannten Kunden „intern“), `portal_visible` bleibt
+  ausdrücklich aus, und sie stehen **sofort in „Prüfung fällig“** (auch in der Attention Queue), bis sie jemand prüft. Die Fälligkeit rechnen beide Abfragen aus denselben
+  SQL-Fragmenten (`know/lib/review-due.js`); die Oberfläche zeigt „Prüfung ausstehend“ und „aus Ticket T-…“.
+  Der Rückverweis auf das Ticket bleibt.
+- Handbuch: Abschnitt „Wissen aus Tickets“ im Kapitel „Eine Störung bearbeiten“.
+
+### Hinzugefügt (Zentrales Protokoll, Nachtlauf „Verbundenheit“ P12, 2026-10-01)
+- **Einstellungen → Protokoll → „Alle Apps“**: settings sammelt jede Minute die Prüfprotokolle aus
+  doku, customers, tickets, runbooks, know, portal, lookup, status, emergency und das eigene in
+  `audit_central` — mit fortlaufender Hash-Kette (`prev_hash`/`hash`, Start 64 × „0“), Akteur auf den
+  Benutzernamen normalisiert (unbekannt bleibt roh), Filter als Raster-Formular (App, Kunde, Akteur,
+  Aktion, Zeitraum), Volltextsuche (FTS5), Detail zum Aufklappen, CSV-Export (gefiltert, bis 50 000
+  Zeilen, mit Kettenende und Tagesanker, extern nachrechenbar) und „Kette prüfen“ (rein lesend,
+  Ergebnis als Wort). Nur Administratoren. Die App-Protokolle bleiben führend.
+- **Export-Route je App** `GET /api/internal/audit-export?since=<cursor>&limit=500` neben den
+  Console-Routen (gleiche Geheimnisprüfung), Aufrufer nur settings, Feld-Allowlist je App
+  (`lib/audit-source.js`), Geheimnis-Scrubber und IP nur /24 in der gemeinsamen Bibliothek
+  `settings/client/audit-export.js` (byte-identische Kopien, Wächter in
+  `settings/test/client-copies.test.js`). Keine Kontaktdaten in der zentralen Kopie.
+- **Tagesanker** (`audit_anchors`) und **Aufbewahrung** (`audit_central_retention_days`, Vorgabe 730,
+  nur Anzeige; täglich gezählt, gelöscht nur mit Schalter und Anker — Vorgabe aus).
+- Neues Geheimnis **`PORTAL_AUDIT_SECRET`** (nur portal + settings; leer = portal nicht angebunden).
+  Betrieb: `docs/betrieb/protokoll.md`.
+
+### Hinzugefügt (Kunde einrichten und Export-Paket, Nachtlauf „Verbundenheit“ P13, 2026-10-01)
+- **Kundenakte → Karte „Einrichtung“**: neun Schritte (Stammdaten, Ansprechpartner mit E-Mail, Kunde in doku,
+  Vertrag aus Vorlage „Standard“, Kundenportal + Einladung, Domain- und Zertifikatsüberwachung, Wissensbereich,
+  Notfallkarte, Agent-Profil 30 Tage), jeder idempotent, Zustand mit Zeichen und Wort, Ausführen/Prüfen/Öffnen/
+  Abhaken/Überspringen. Nur vorhandene Wege (summary-Fan-out, status `from-lookup`, Portal-Einladung), sonst
+  Deep-Link mit Vorbefüllung (Muster P5). Letzter Pflichtschritt → einmal `customer.onboarded`.
+  Routen `GET/POST /api/customers/:id/onboarding[/check|/steps/:key[/run]]`. **customers Migration 18**:
+  `onboarding_steps`, `export_packages`.
+- **Export-Paket** (Kundenakte → „Abbau und Export-Paket“, nur Administratoren):
+  `POST /api/customers/:id/export-package` fragt die neuen internen Routen `GET /api/internal/export?customer=`
+  in tickets, doku, know, runbooks, emergency, share und status ab (Vertrag `customer-export-kit.js`,
+  byte-identische Kopien, Wächter `scripts/test/customer-export-kit-copies.test.js`; nur Kundenstamm als
+  Aufrufer, 3/h je Kunde, Zugangsdaten-Klartexte entfernt, IT-Doku ohne Passwörter) und baut EIN ZIP mit Ordner je
+  App, `kundenstamm/`, `manifest.json` (SHA-256 je Datei, Versionen, Zustand je App) und `LIESMICH.txt`.
+  Ablage unter `CUSTOMERS_EXPORT_DIR` (compose: `/data/exports` im customers-Volume, Rechte 600), Ablauf 24 h mit
+  stündlichem Aufräumjob, Download `GET /api/customers/:id/export-package/:file`, alles im Änderungsprotokoll.
+- **doku „Kunde abbauen“**: Schritt „Export“ verweist auf das Export-Paket und gilt bei einem Paket jünger als
+  7 Tage als erledigt (`GET customers /api/internal/customers/:id/export-package/latest`, Allowlist nur doku);
+  vollständige Checkliste → einmal `customer.offboarded`. Ereignistypen `customer.onboarded`/`customer.offboarded`
+  im Katalog. Handbuch: Kunden (Einrichtung, Abbau und Export-Paket), Neuer Kunde, Papierkorb und Löschen.
+
+### Hinzugefügt (Secret-Hygiene, Nachtlauf „Verbundenheit“ P15, 2026-10-01)
+- **Secret-Manifest** `scripts/secrets/manifest.json` (lesbar: `docs/betrieb/secrets.md`): 88 Geheimnisse mit
+  Zweck, Diensten laut compose, Herkunft, Rotationsweg, Folgen bei Verlust und Intervall, dazu 39
+  Konfigurationsschlüssel. Wächter `scripts/test/secrets-manifest.test.js`: jeder `${NAME}` aus
+  `docker-compose.yml` steht im Manifest und umgekehrt.
+- **Log-Wächter** `lib/log-scrub.js` als erste Zeile jeder `server.js` (19 Apps, byte-identische Kopien von
+  `customers/client/log-scrub.js`): Werte geheimer Umgebungsvariablen, Authorization-/X-Service-Token-Werte,
+  Bearer-Werte und Dienst-Tokens werden im Log zu `[entfernt]`. CI-Wächter `scripts/test/no-secret-logging.test.js`.
+- **Rotationsprotokoll** `scripts/secrets/rotation-log.sh` (Datum + Name je Rotation, `--init` als Grundstand) und
+  **Einstellungen → System** mit dem Rotationsstand je Schlüssel („! fällig“, „✓ aktuell“, „– nur bei Verdacht“,
+  „– nicht protokolliert“); fällige Schlüssel als Eintrag in der Aufmerksamkeit (nur Superuser).
+- **Rotationsskripte**: `rotate-secret.sh` (einfache App-Geheimnisse, Dienste laut Manifest in einem
+  `docker compose up -d`), `rotate-meshcentral-admin.sh` (Kennwort des MeshCentral-Dienstkontos, Prüfung per
+  meshctrl); `add-customers-secrets.sh` und `add-service-keys.sh` vermerken ihre Schlüssel im Protokoll.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten

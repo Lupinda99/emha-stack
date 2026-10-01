@@ -37,7 +37,7 @@ test("Ziel: doku-Scan-Seite auf der Domain aus der Umgebung, Token unverändert 
   assert.equal(scanTarget("example.test", TOKEN), `https://doku.example.test/?scan=${TOKEN}#/scan/${TOKEN}`);
 });
 
-test("GET /d/<token> leitet mit 302 auf doku, ohne Cache und ohne Referrer", async () => {
+test("GET /d/<token> leitet mit 302 auf doku, ohne Cache; Referrer-Policy nur von Caddy", async () => {
   const app = express();
   mountDeviceScan(app, { domain: "example.test" });
   const server = await listen(app);
@@ -46,7 +46,7 @@ test("GET /d/<token> leitet mit 302 auf doku, ohne Cache und ohne Referrer", asy
     assert.equal(res.status, 302);
     assert.equal(res.headers.get("location"), `https://doku.example.test/?scan=${TOKEN}#/scan/${TOKEN}`);
     assert.match(res.headers.get("cache-control"), /no-store/);
-    assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(res.headers.get("referrer-policy"), null, "Caddy setzt Referrer-Policy am go-Host, die App nicht (sonst doppelt)");
     assert.match(res.headers.get("x-robots-tag"), /noindex/);
     // Auch mit Schrägstrich am Ende und als HEAD (Link-Vorschau): dieselbe Weiterleitung.
     assert.equal((await get(server, `/d/${TOKEN}/`)).status, 302);

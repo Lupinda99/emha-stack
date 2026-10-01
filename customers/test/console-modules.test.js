@@ -123,6 +123,9 @@ test("Jede deklarierte Fähigkeit hat im Zielmodul auch eine Route", (t) => {
     if (cap === "attention") return [/["'`][^"'`]*\/attention["'`]/];
     if (cap === "related") return [/["'`][^"'`]*\/related["'`]/];
     if (cap === "assistant") return [/["'`][^"'`]*\/assistant-catalog["'`]/];
+    // Paket P17 fristen: doku hängt `/deadlines` in die Weiche der Console-Pfade (path === "/deadlines"),
+    // die übrigen als eigene Route — in beiden Fällen steht ein Pfad-Literal auf `/deadlines`.
+    if (cap === "deadlines") return [/["'`][^"'`]*\/deadlines["'`]/];
     if (cap === "search") {
       const segment = (mod.searchPath || "/api/internal/search").split("/").pop();
       return [new RegExp("[\"'`][^\"'`]*/" + segment + "[\"'`]")];
@@ -158,7 +161,7 @@ test("Die Tabelle selbst ist in sich stimmig", () => {
     assert.ok(GROUPS.includes(m.group), `${m.slug}: unbekannte Gruppe ${m.group}`);
     assert.ok(m.label && m.label.length < 40, `${m.slug}: Label fehlt`);
     if (m.policy === "group") assert.ok(m.authGroup, `${m.slug}: Policy "group" ohne Gruppe`);
-    for (const c of m.capabilities) assert.ok(["summary", "attention", "search", "related", "assistant"].includes(c), `${m.slug}: unbekannte Fähigkeit ${c}`);
+    for (const c of m.capabilities) assert.ok(["summary", "attention", "search", "related", "assistant", "deadlines"].includes(c), `${m.slug}: unbekannte Fähigkeit ${c}`);
   }
   assert.deepEqual(
     MODULES.filter((m) => m.group === "kunden").map((m) => m.slug),

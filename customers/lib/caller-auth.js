@@ -46,12 +46,16 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/customers\/[^/]+\/automation\/?$/, apps: ["doku", "status", "tickets"], name: "Automatik-Schalter" },
   { methods: ["GET"], re: /^\/customers\/[^/]+\/contacts\/?$/, apps: ["doku"], name: "Ansprechpartner eines Kunden" },
   { methods: ["POST"], re: /^\/customers\/[^/]+\/restore\/?$/, apps: ["doku"], name: "Kunde wiederherstellen" },
+  // Paket P13 on-offboarding: doku-Abbau-Checkliste fragt, ob es ein frisches Export-Paket gibt.
+  { methods: ["GET"], re: /^\/customers\/[^/]+\/export-package\/latest\/?$/, apps: ["doku"], name: "Letztes Export-Paket" },
   { methods: ["GET"], re: /^\/customers\/[^/]+\/?$/, apps: ["tickets", "settings"], name: "Einzelner Kunde" },
   { methods: ["PUT", "DELETE"], re: /^\/customers\/[^/]+\/?$/, apps: SYNC, name: "Kunde ändern/löschen" },
   { methods: ["GET"], re: /^\/lookup\/?$/, apps: ["tickets"], name: "Kunde per E-Mail" },
   { methods: ["GET", "POST", "PUT", "DELETE"], re: /^\/(tags|fields)(\/[^/]+)?\/?$/, apps: SETTINGS_ONLY, name: "Tags/Zusatzfelder" },
   { methods: ["GET", "PUT"], re: /^\/settings\/?$/, apps: SETTINGS_ONLY, name: "Kundenstamm-Einstellungen" },
   { methods: ["POST"], re: /^\/inbox\/?$/, apps: SETTINGS_ONLY, name: "Posteingang der Glocke" },
+  // P12: zentrales Protokoll — settings holt das Änderungsprotokoll ab.
+  { methods: ["GET"], re: /^\/audit-export\/?$/, apps: SETTINGS_ONLY, name: "Protokoll-Export" },
   { methods: ["POST"], re: /^\/events\/?$/, apps: EVENTS, name: "Ereignisse" },
   { methods: ["GET"], re: /^\/events\/overview\/?$/, apps: SETTINGS_ONLY, name: "Ereignis-Übersicht (Karte Ereignisse)" },
   { methods: ["POST"], re: /^\/events\/outbox-retry\/?$/, apps: SETTINGS_ONLY, name: "Ereignisse erneut zustellen" },

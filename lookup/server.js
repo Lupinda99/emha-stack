@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "lookup" });
@@ -32,6 +33,8 @@ const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-g
 const { createStatusLink, TRANSFER_TYPES, MAX_BULK: MAX_TRANSFER_BULK } = require("./lib/status-link");
 const statusReconcile = require("./lib/status-reconcile");
 const { createHistoryDb } = require("./lib/history-db");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { resolveCheckCustomer } = require("./lib/check-context");
 const customerSummary = require("./lib/customer-summary");
 const { createDigestSchedule } = require("./lib/digest-schedule");
@@ -65,7 +68,8 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // Seit Paket service-auth: Dienst-Token, Kachel und attention nur vom Kundenstamm (übrige Pfade:
 // jede App aus SERVICE_PUBKEYS); CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
 const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-const INTERNAL_CALLERS = [[/^\/customers\/[^/]+\/summary\/?$/, ["customers"]], [/^\/attention\/?$/, ["customers"]]];
+// Welle C: das zentrale Protokoll (P12) holt nur settings ab.
+const INTERNAL_CALLERS = [[/^\/customers\/[^/]+\/summary\/?$/, ["customers"]], [/^\/attention\/?$/, ["customers"]], [/^\/audit-export\/?$/, ["settings"]]];
 app.use("/api/internal", (req, res, next) => {
   const hit = INTERNAL_CALLERS.find(([re]) => re.test(req.path));
   if (!serviceAuth.authenticateService(req, { app: "lookup", allow: hit ? hit[1] : undefined, legacy: CUSTOMERS_SECRET }).ok) {
@@ -100,6 +104,10 @@ app.get("/api/internal/attention", async (req, res) => {
   });
   res.json({ items });
 });
+// Zentrales Protokoll (P12): settings holt den Prüfverlauf ab — hinter derselben Sperre wie
+// /attention (CUSTOMERS_INTERNAL_SECRET), dazu die Aufrufer-Allowlist (nur settings) in
+// lib/audit-export.js. historyDb entsteht weiter unten, deshalb erst beim Aufruf ausgewertet.
+app.get("/api/internal/audit-export", createAuditExport({ app: "lookup", sources: () => auditSources(historyDb) }));
 
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy

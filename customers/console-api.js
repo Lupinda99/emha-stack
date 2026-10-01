@@ -19,7 +19,8 @@ const express = require("express");
 const crypto = require("crypto");
 const { callerApp } = require("./lib/service-auth");
 
-const { listModules, allowedSlugs, bySlug, isAllowed, moduleUrl } = require("./lib/console/modules");
+const { listModules, allowedSlugs, bySlug, isAllowed, moduleUrl, allowedWithCapability } = require("./lib/console/modules");
+const { deadlines: fristenDeadlines, parseDays: parseFristenDays } = require("./lib/console/deadlines");
 const { createCache } = require("./lib/console/cache");
 const { attention } = require("./lib/console/attention");
 const { search } = require("./lib/console/search");
@@ -239,6 +240,28 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
       active = activeCustomerOf(db, c.username);
     }
     const result = await search(db, { ...fanoutOpts(c), q: req.query.q, limit: req.query.limit, customer: active });
+    res.json(result);
+  }));
+
+  // Fristen-Zentrale (Paket P17 fristen): dieselbe Zusammenführung wie in der Kundenakte, hier für das
+  // Dashboard (Kachel „Fristen ≤ 30 Tage" über ALLE Kunden — ohne `customer`). `count=1` reicht nur Zahlen
+  // weiter (kein Zeilenmaterial an eine Kachel). Nur Module, die der Nutzer sehen darf; ein Ausfall steht in
+  // `degraded`, nie als stille Null.
+  router.get("/deadlines", limitBy(attentionLimiter), safe(async (req, res) => {
+    const c = ctx(req);
+    const parsed = parseFristenDays(req.query.days);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    let customer = null;
+    if (req.query.customer) {
+      const row = liveCustomer(db, String(req.query.customer).slice(0, 64));
+      if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+      customer = row.id;
+    }
+    const mods = allowedWithCapability("deadlines", c.groups);
+    const result = await fristenDeadlines({ mods, customer, days: parsed.days, secret, fetchImpl, timeoutMs, cache, actor: c.username, groups: c.groups });
+    if (req.query.count === "1" || req.query.count === "true") {
+      return res.json({ due30: result.due30, overdue: result.overdue, total: result.total, degraded: result.degraded, days: result.days, checkedAt: result.checkedAt });
+    }
     res.json(result);
   }));
 

@@ -276,6 +276,16 @@ Fristen-Erinnerungen ein. Erinnerungen kommen gestaffelt vorher als Sammelmail.
 Ablaufdatum und Garantie nehmen `2026-12-31` oder `31.12.2026` an und speichern immer das erste
 Format. Ein Datum, das es nicht gibt (etwa der 30. Februar), wird beim Speichern abgelehnt.
 
+**Garantie als Frist**: Das Feld „Garantie bis“ eines Geräts ist eine eigene Fristart („Garantie“). Sie erscheint in
+**Datenpflege → Fristen und Abläufe** (Art „nur Garantien“), im Wochen-Digest und in „Heute“, sobald sie in 30 Tagen
+abläuft. Die Vorlaufstufen der Erinnerung sind **90 und 30 Tage** (eine Garantie verlängert man früh und mit
+Angebot); Admins stellen sie wie bei den anderen Fristarten unter „Fristen-Erinnerungen“ ein, einzelne Geräte lassen
+sich über den Stift in der Liste abweichend einstellen oder abschalten. Garantien, die länger als 30 Tage
+abgelaufen sind, zählen nicht mehr als Termin und stehen nicht in der Liste.
+
+Alle Fristen **eines Kunden** aus allen Werkzeugen (Verträge, Domains, Zertifikate, Notfallkarte) stehen gesammelt in
+der Kundenakte, siehe [Fristen der Kundenakte](kapitel:kundenstamm#fristen-der-kundenakte).
+
 # Werkzeuge aus dem Bestand
 
 - **Doku-Reifegrad**: eine Kennzahl, wie vollständig die Dokumentation eines Kunden ist, mit Prüfliste in der Karte Dokumentation im Überblick.

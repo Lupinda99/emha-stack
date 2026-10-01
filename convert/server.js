@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 const express = require("express");
 const path = require("path");
 const fs = require("fs");

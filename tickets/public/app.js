@@ -188,6 +188,13 @@ const KIND_LABELS = { stundenpaket: "Stundenpaket", flatrate: "Flatrate", einzel
 const PERIOD_LABELS = { monat: "je Monat", quartal: "je Quartal", jahr: "je Jahr", einmalig: "einmalig" };
 const RENEWAL_LABELS = { abgelaufen: "✕ abgelaufen", laeuft_ab: "! läuft bald ab", ok: "✓ gültig" };
 const RENEWAL_CLASS = { abgelaufen: "status-fail", laeuft_ab: "status-warn", ok: "status-ok" };
+// Paket P17 fristen: die Erinnerungsstufe des Vertragsablaufs als Wort („läuft in 20 Tagen ab · Stufe 30 Tage"),
+// unter dem Zustand in der Vertragsliste. Leer, solange mehr als 60 Tage bleiben.
+function renewalStageHtml(c) {
+  const st = c && c.renewalStage;
+  if (!st) return "";
+  return `<br><span class="muted text-xs" data-renewal-stage="${escapeHtml(String(st.stage))}">${escapeHtml(st.word)} · ${escapeHtml(st.stageWord)}</span>`;
+}
 const LINK_KIND_LABELS = { bezug: "Bezug", duplikat: "Duplikat", blockiert: "Blockiert", reklamation: "Reklamation" };
 const INTERVAL_LABELS = { woechentlich: "Wöchentlich", monatlich: "Monatlich", quartal: "Alle drei Monate", jaehrlich: "Jährlich" };
 const WEEKDAY_LABELS = { 1: "Montag", 2: "Dienstag", 3: "Mittwoch", 4: "Donnerstag", 5: "Freitag", 6: "Samstag", 7: "Sonntag" };
@@ -997,7 +1004,12 @@ async function render() {
     contextCustomerId = localId ? String(localId) : "";
     boardFilter = { ...boardFilter, customerId: contextCustomerId };
     if (tab === "tickets" && !activeTicketId) ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
-    else if (tab === "contracts") contractFilter = { customerId: localId };
+    else if (tab === "contracts") {
+      contractFilter = { customerId: localId };
+      // Einrichtung in der Kundenakte (Paket P13): `vorlage=standard` öffnet „Vertrag anlegen“
+      // vorbefüllt (Kunde, Bezeichnung „Standard“); gespeichert wird erst mit Klick.
+      if (localId && new URLSearchParams(query || "").get("vorlage") === "standard") contractPrefill = { customerId: String(localId), name: "Standard" };
+    }
     else if (tab === "report") reportState = { ...reportState, customerId: localId };
   }
   renderResolvedCustomer = true;
@@ -2834,7 +2846,7 @@ function eventTextFor(e) {
   if (e.kind === "sla_at_risk") return p.frist === "reaktion" ? "SLA-Reaktionsfrist wird knapp" : p.frist === "loesung" ? "SLA-Lösungsfrist wird knapp" : "SLA-Frist wird knapp";
   if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
   if (e.kind === "assistant") return "Änderung über den Assistenten";
-  if (e.kind === "know_entry") return `Als Wissensartikel übernommen: „${p.title || "Eintrag"}“`;
+  if (e.kind === "know_entry") return `Als Wissensartikel übernommen: „${p.title || "Eintrag"}“${p.entfernt ? ` (${p.entfernt} ${p.entfernt === 1 ? "Stelle" : "Stellen"} vorher entfernt)` : ""}`;
   if (e.kind === "runbook") return `Runbook „${p.name || "Durchlauf"}“ gestartet`;
   if (e.kind === "runbook_update") return `Runbook „${p.name || "Durchlauf"}“: ${RUNBOOK_UPDATE_WORDS[p.kind] || "Rückmeldung"}${p.progress ? ` (${p.progress})` : ""}`;
   if (e.kind === "alarm") return `Alarm eingegangen${alertEventSuffix(p)}`;
@@ -2847,6 +2859,7 @@ function eventTextFor(e) {
   if (e.kind === "portal_confirmed") return `Im Kundenportal als behoben bestätigt${p.contactName ? ` von ${p.contactName}` : ""}`;
   if (e.kind === "portal_closed") return `Im Kundenportal geschlossen${p.contactName ? ` von ${p.contactName}` : ""}${p.grund ? `: ${p.grund}` : ""}`;
   if (e.kind === "portal_rating") return `Bewertung aus dem Kundenportal: ${p.score} von 5${p.contactName ? ` (${p.contactName})` : ""}`;
+  if (e.kind === "csat_requested") return `Zufriedenheitsabfrage per Mail gesendet${p.contactName ? ` an ${p.contactName}` : ""}`;
   if (e.kind === "kontakt_anonymisiert") return `Kontaktdaten anonymisiert${p.grund ? ` (${p.grund})` : ""}`;
   if (e.kind.startsWith("appointment_")) return appointmentEventText(e); // planning.js
   if (e.kind.startsWith("protocol_")) return protocolEventText(e); // protocol.js
@@ -3302,6 +3315,7 @@ async function renderTicketDetail(id) {
       <div class="work-col is-scroll ticket-col" role="region" aria-label="Arbeit am Ticket">
         ${alertOriginHtml(t)}
         ${aiSuggestionCardHtml(t)}
+        ${knowPromptCardHtml(t)}
         <section class="card" data-fold="desc" aria-labelledby="h-desc">
           <h2 class="card-title" id="h-desc">Beschreibung</h2>
           ${t.description
@@ -3604,6 +3618,7 @@ async function renderTicketDetail(id) {
   });
 
   wireAiSuggestionCard(t, () => renderTicketDetail(t.id));
+  wireKnowPromptCard(t, render);
 
   // --- Gemeinsame Wege für Kopf, Aktionsleiste und Menü „Aktionen" ---
   // Kopf (ab 1181 px immer sichtbar) und Aktionsleiste unten (nur darunter) lösen dieselben
@@ -3688,27 +3703,10 @@ async function renderTicketDetail(id) {
     }
   });
   // "Als Wissensartikel übernehmen" (nur sichtbar an gelösten/geschlossenen Tickets ohne
-  // vorhandenen Eintrag, siehe ticketMenuItemsHtml): know braucht ein paar Sekunden für die
-  // KI-Strukturierung, deshalb erst eine Rückfrage (kostenpflichtiger Modellaufruf, dieselbe
-  // Art Rückfrage wie vorm Lösen/Schließen), dann ein Hinweis, dass es dauert.
-  document.getElementById("m-know-entry")?.addEventListener("click", async () => {
-    if (
-      !(await window.stackDialog.confirm(
-        `„${t.title}“ als Wissensartikel übernehmen? know erstellt daraus per KI einen Entwurf (Sichtbarkeit „kunde“/„intern“ je nachdem, ob das Ticket einen Kunden hat).`,
-        { title: "Wissensartikel anlegen", confirmLabel: "Übernehmen" }
-      ))
-    )
-      return;
-    window.stackDialog.notice("Wissensartikel wird erstellt — das kann einen Moment dauern …");
-    try {
-      const result = await api(`/api/tickets/${t.id}/know-entry`, { method: "POST" });
-      flash("Wissensartikel angelegt — im Menü „Aktionen“ verlinkt.");
-      render();
-      if (result.entry && result.entry.url) window.open(result.entry.url, "_blank", "noopener");
-    } catch (err) {
-      window.stackDialog.error(err.message);
-    }
-  });
+  // vorhandenen Eintrag, siehe ticketMenuItemsHtml): derselbe Ablauf wie die Karte „Wissen sichern?"
+  // (public/know-prompt-ui.js) -- Vorschau der entfernten Stellen, Bestätigung (kostenpflichtiger
+  // Modellaufruf, dieselbe Art Rückfrage wie vorm Lösen/Schließen), dann know.
+  document.getElementById("m-know-entry")?.addEventListener("click", () => startKnowEntry(t, { reload: render }));
 
   // --- Beschreibung: gekürzt auf ~6 Zeilen, „mehr anzeigen" nur, wenn wirklich etwas fehlt ---
   const descText = document.getElementById("desc-text");
@@ -3948,7 +3946,7 @@ const TICKET_WRITE_GATES = [
   ["tickets.kommentieren", '#hdr-comment, [data-bar="comment"], #comment-form'],
   ["material.erfassen", '#mat-add, [data-bar="material"], #m-material, [aria-controls^="mm-"]'],
   ["tickets.planen", '#hdr-plan, [data-bar="plan"], #m-plan, #appt-new, [aria-controls^="apm-"]'],
-  ["tickets.bearbeiten", '#hdr-close, [data-bar="status"], #m-edit, #m-link, #m-complaint, #m-protocol, #m-know-entry, #prot-add, #check-form, .check-del, #attach-form, #link-form, .link-del, #device-pick, #device-clear, .tag-add, .tag-remove, .inline-tip, [data-ai-apply], .rb-start, .attach-del, .attach-portal-toggle'],
+  ["tickets.bearbeiten", '#hdr-close, [data-bar="status"], #m-edit, #m-link, #m-complaint, #m-protocol, #m-know-entry, #know-prompt, #prot-add, #check-form, .check-del, #attach-form, #link-form, .link-del, #device-pick, #device-clear, .tag-add, .tag-remove, .inline-tip, [data-ai-apply], .rb-start, .attach-del, .attach-portal-toggle'],
 ];
 function applyTicketWriteGates(root) {
   for (const [perm, selector] of TICKET_WRITE_GATES) {
@@ -4307,6 +4305,10 @@ function openCustomerDialog(existing) {
         ${field(`<label for="cu-email">E-Mail</label>`, `<input id="cu-email" type="email" maxlength="254" value="${escapeHtml(c.contactEmail || "")}">`)}
       </div>
       ${field(`<label for="cu-notes">Notizen</label>`, `<textarea id="cu-notes" rows="3" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
+      ${existing ? `<div class="field">
+        <label class="switch-line"><input type="checkbox" role="switch" id="cu-csat" aria-describedby="cu-csat-hint" ${c.csatEnabled ? "checked" : ""}> <span>Zufriedenheitsabfrage per Mail nach Abschluss</span></label>
+        <p class="muted text-xs" id="cu-csat-hint">Beim Schließen eines Tickets bekommt der Ansprechpartner mit Portalzugang eine Mail mit Link zur Bewertung im Kundenportal (höchstens eine je Ticket und je Kontakt in 7 Tagen). Vorgabe: aus.</p>
+      </div>` : ""}
       <p class="field-error form-error" hidden></p>
       ${existing ? autosaveActionsHtml("cu") : `<div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
@@ -4314,7 +4316,7 @@ function openCustomerDialog(existing) {
       </div>`}
     </form>
   `);
-  const readCustomer = () => ({ name: overlay.querySelector("#cu-name").value, contactName: overlay.querySelector("#cu-contact").value, contactEmail: overlay.querySelector("#cu-email").value, notes: overlay.querySelector("#cu-notes").value });
+  const readCustomer = () => ({ name: overlay.querySelector("#cu-name").value, contactName: overlay.querySelector("#cu-contact").value, contactEmail: overlay.querySelector("#cu-email").value, notes: overlay.querySelector("#cu-notes").value, csatEnabled: overlay.querySelector("#cu-csat") ? overlay.querySelector("#cu-csat").checked : undefined });
   // Bestehender Kunde: Ansprechpartner und Notizen speichern sich selbst. Name (geht als Umbenennung
   // an den Kundenstamm und damit an alle Apps) und E-Mail (Zuordnung eingehender Mails) erst mit
   // „Fertig" — bis dahin geht der bisherige Wert mit, der Abgleich läuft also höchstens einmal.
@@ -4375,6 +4377,19 @@ async function openFormTokenDialog(customerId) {
 
 // --- Verträge -----------------------------------------------------------------------------------
 let contractFilter = { customerId: "" };
+// Vorbefüllung aus der Einrichtung der Kundenakte (P13), einmalig; danach verschwindet `vorlage`
+// aus der Adresse, damit ein erneutes Rendern den Dialog nicht wieder öffnet.
+let contractPrefill = null;
+function takeContractPrefill() {
+  const p = contractPrefill;
+  contractPrefill = null;
+  if (!p) return null;
+  const [hashPath, hashQuery] = location.hash.split("?");
+  const qs = new URLSearchParams(hashQuery || "");
+  qs.delete("vorlage");
+  history.replaceState(null, "", `${location.pathname}${location.search}${hashPath}${qs.toString() ? `?${qs}` : ""}`);
+  return p;
+}
 
 async function renderContracts() {
   await loadCustomers();
@@ -4390,6 +4405,8 @@ async function renderContracts() {
   `;
   document.getElementById("cf-customer").addEventListener("change", (e) => { contractFilter.customerId = e.target.value; renderContracts(); });
   const body = document.getElementById("contracts-body");
+  const prefill = takeContractPrefill();
+  if (prefill) openContractDialog(null, prefill);
   if (data.contracts.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.</p><button type="button" class="btn btn-primary" id="empty-new-contract">Ersten Vertrag anlegen</button></div>`;
     document.getElementById("empty-new-contract").addEventListener("click", () => openContractDialog(null));
@@ -4410,7 +4427,7 @@ async function renderContracts() {
           <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}${c.defaultActivityType ? `<br><span class="muted text-xs">Vorgabe ${activityPillHtml(c.defaultActivityType, { withWord: false })}</span>` : ""}</td>
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted text-xs">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
-          <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : '<span class="muted">unbefristet</span>'}</td>
+          <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>${renewalStageHtml(c)}` : '<span class="muted">unbefristet</span>'}</td>
           <td>${c.active ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– Inaktiv</span>`}</td>
 <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>${can("vertraege.loeschen") ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
@@ -4446,16 +4463,17 @@ function contractMoneyHint(c) {
   return parts.length ? `<br><span class="muted text-xs">${escapeHtml(parts.join(" · "))}</span>` : "";
 }
 
-async function openContractDialog(existing) {
+async function openContractDialog(existing, prefill = null) {
   await loadActivityTypes().catch(() => ({}));
-  const c = existing || {};
+  const c = existing || prefill || {};
   // Neuer Vertrag: Vorgabe Geschäftszeiten; ein bestehender zeigt seinen gespeicherten Kalender.
   const slaCal = existing ? (c.slaCalendar === "business" ? "business" : "24x7") : "business";
   const slaInputs = (prefix, values) => `<div class="field-row">${meta.priorities.map((p) => field(`<label for="${prefix}-${p}">${PRIORITY_LABELS[p]}</label>`, `<input id="${prefix}-${p}" type="number" min="0.25" step="0.25" value="${values && values[p] != null ? values[p] : ""}" placeholder="Std.">`)).join("")}</div>`;
   const overlay = openDialog(`
     <h2>${existing ? "Vertrag bearbeiten" : "Vertrag anlegen"}</h2>
     <form id="contract-form" class="stack">
-      ${existing ? `<p class="muted">Kunde: <strong>${escapeHtml(customerName(c.customerId))}</strong></p>` : field(`<label for="co-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="co-customer" required>${customerOptionsHtml("")}</select>`)}
+      ${existing ? `<p class="muted">Kunde: <strong>${escapeHtml(customerName(c.customerId))}</strong></p>` : field(`<label for="co-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="co-customer" required>${customerOptionsHtml(prefill && prefill.customerId ? prefill.customerId : "")}</select>`)}
+      ${prefill ? `<p class="muted small">Vorbefüllt aus der Einrichtung in der Kundenakte — erst „Speichern“ legt den Vertrag an.</p>` : ""}
       ${field(`<label for="co-name">Bezeichnung <span aria-hidden="true">*</span></label>`, `<input id="co-name" required maxlength="120" value="${escapeHtml(c.name || "")}" placeholder="Wartung Basis 10 h">`)}
       <div class="field-row">
         ${field(`<label for="co-kind">Art</label>`, `<select id="co-kind">${Object.entries(KIND_LABELS).map(([v, l]) => `<option value="${v}" ${(c.kind || "stundenpaket") === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
@@ -4733,7 +4751,7 @@ async function renderMonatsbericht(customerParam) {
   if (!monatsberichtState.month) monatsberichtState.month = defaultReportMonth();
   view.innerHTML = `
     <form class="card report-form" id="mb-form">
-      <p class="muted">SLA- und Leistungsbericht eines Kunden für einen Kalendermonat: Kennzahlen, Ticketliste, Kontingent und Tätigkeiten je Mitarbeiter — mit Logos als PDF, wie der Leistungsnachweis.</p>
+      <p class="muted">Der Kundenbericht für einen Kalendermonat: Tickets und SLA, Zeiten, Verfügbarkeit, Geräte und Sicherheit, Fristen der nächsten 90 Tage und Zufriedenheit — mit Logos als PDF, wie der Leistungsnachweis. Die Monatsübersicht (CSV) zeigt alle Kunden in einer Tabelle.</p>
       <div class="field-row">
         ${field(`<label for="mb-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="mb-customer" required>${customerOptionsHtml(monatsberichtState.customerId)}</select>`)}
         ${field(`<label for="mb-month">Monat</label>`, `<input id="mb-month" type="month" required value="${monatsberichtState.month}" max="${todayIso().slice(0, 7)}">`)}
@@ -4742,6 +4760,7 @@ async function renderMonatsbericht(customerParam) {
       <div class="actions" style="justify-content:flex-start;">
         <button type="submit" class="btn btn-primary">Anzeigen</button>
         <a class="btn btn-ghost" id="mb-zip" href="/api/reports/monatsberichte.zip?month=${monatsberichtState.month}">${DOWNLOAD_ICON} Alle als ZIP</a>
+        <a class="btn btn-ghost" id="mb-csv" href="/api/reports/monatsuebersicht.csv?month=${monatsberichtState.month}">${DOWNLOAD_ICON} Monatsübersicht (CSV)</a>
       </div>
     </form>
     <div id="mb-body" class="mt-5"></div>
@@ -4751,12 +4770,14 @@ async function renderMonatsbericht(customerParam) {
     e.preventDefault();
     monatsberichtState = { customerId: document.getElementById("mb-customer").value, month: document.getElementById("mb-month").value };
     document.getElementById("mb-zip").href = `/api/reports/monatsberichte.zip?month=${monatsberichtState.month}`;
+    document.getElementById("mb-csv").href = `/api/reports/monatsuebersicht.csv?month=${monatsberichtState.month}`;
     if (!monatsberichtState.customerId) { showFormError(form, "Bitte einen Kunden wählen."); return; }
     showFormError(form, "");
     await loadMonatsbericht();
   });
   document.getElementById("mb-month").addEventListener("change", (e) => {
     document.getElementById("mb-zip").href = `/api/reports/monatsberichte.zip?month=${e.target.value}`;
+    document.getElementById("mb-csv").href = `/api/reports/monatsuebersicht.csv?month=${e.target.value}`;
   });
   if (monatsberichtState.customerId) {
     await loadMonatsbericht();
@@ -4772,6 +4793,100 @@ function monthlySlaHtml(s, label) {
   const key = s.percent >= 100 ? "erfuellt" : "teilweise";
   const cls = s.percent >= 100 ? "status-ok" : "status-warn";
   return `<div><dt>SLA ${label}</dt><dd><span class="${cls}">${MONTHLY_SLA_LABELS[key]}</span> ${s.percent.toLocaleString("de-DE", { maximumFractionDigits: 1 })} % <span class="muted">(${s.met} von ${s.decided} entschieden)</span></dd></div>`;
+}
+
+// --- Kundenbericht: Abschnitte aus status, doku und CSAT (P10 monatsbericht) ----------------------------------
+// Dieselben Inhalte wie im PDF (lib/monthly-report-pdf.js): Zustände mit Zeichen und Wort, ausgefallene
+// Quellen als „Keine Daten verfügbar“ mit Grund, die Zufriedenheit nur, wenn es die Auswertung gibt.
+const MB_REASONS = {
+  "keine-central-id": "der Kunde ist nicht mit dem Kundenstamm verknüpft",
+  "nicht-gefunden": "die Quelle kennt den Kunden nicht oder bietet die Auswertung noch nicht an",
+  "kein-secret": "die Verbindung zur Quelle ist nicht eingerichtet",
+};
+const MB_MONITOR_KINDS = { http: "Website (HTTP)", tcp: "TCP-Port", ping: "Ping", dns: "DNS", smtp: "Mailserver (SMTP)" };
+const MB_DEADLINE_KINDS = { contract: "Vertrag", license: "Lizenz", credential: "Zugangsdaten", warranty: "Garantie", domain: "Domain", certificate: "Zertifikat", tls: "Zertifikat", asset: "Asset" };
+const MB_SEVERITY_WORDS = { critical: "kritisch", warning: "Warnung", error: "Fehler", info: "Hinweis" };
+function mbPct(v, digits = 1) {
+  return v == null ? "keine Daten" : `${v.toLocaleString("de-DE", { maximumFractionDigits: digits })} %`;
+}
+function mbNoData(reason) {
+  return `<p class="muted"><span class="status-unknown">– Keine Daten verfügbar</span> (${escapeHtml(MB_REASONS[reason] || "die Quelle war bei der Berichtserstellung nicht erreichbar")}).</p>`;
+}
+function mbFact(label, valueHtml) {
+  return `<div><dt>${escapeHtml(label)}</dt><dd>${valueHtml}</dd></div>`;
+}
+function mbRestHtml(daysLeft) {
+  if (daysLeft < 0) return `<span class="status-fail">✕ überfällig seit ${-daysLeft} ${-daysLeft === 1 ? "Tag" : "Tagen"}</span>`;
+  if (daysLeft === 0) return `<span class="status-warn">! heute fällig</span>`;
+  if (daysLeft <= 30) return `<span class="status-warn">! in ${daysLeft} ${daysLeft === 1 ? "Tag" : "Tagen"}</span>`;
+  return `<span class="status-ok">✓ in ${daysLeft} Tagen</span>`;
+}
+function mbAvailabilityHtml(a) {
+  if (!a) return "";
+  let body;
+  if (!a.available) body = mbNoData(a.reason);
+  else if (!a.monitors.length) body = `<p class="muted">Für diesen Kunden sind keine überwachten Dienste eingerichtet.</p>`;
+  else {
+    body = `<div class="facts">${mbFact("Gesamtverfügbarkeit", `${escapeHtml(mbPct(a.total.availabilityPercent, 2))} <span class="muted">(${a.total.incidents} ${a.total.incidents === 1 ? "Störung" : "Störungen"}, ${a.total.downMinutes} Min. Ausfall)</span>`)}</div>
+      <div class="table-wrap"><table class="data-table"><caption class="sr-only">Verfügbarkeit je überwachtem Dienst</caption>
+        <thead><tr><th scope="col">Dienst</th><th scope="col">Art</th><th scope="col" class="num">Verfügbarkeit</th><th scope="col" class="num">Störungen</th><th scope="col" class="num">Ausfall (Min.)</th><th scope="col" class="num">Längste (Min.)</th></tr></thead>
+        <tbody>${a.monitors.map((m) => `<tr><td>${escapeHtml(m.name)}</td><td>${escapeHtml(MB_MONITOR_KINDS[m.kind] || m.kind)}</td><td class="num">${escapeHtml(mbPct(m.availabilityPercent, 2))}</td><td class="num">${m.incidents}</td><td class="num">${m.downMinutes}</td><td class="num">${m.longestMinutes}</td></tr>`).join("")}</tbody>
+      </table></div>`;
+  }
+  return `<section class="card mt-4" id="mb-availability"><h3>Verfügbarkeit</h3>${body}</section>`;
+}
+function mbSecurityHtml(s) {
+  if (!s) return "";
+  let body;
+  if (!s.available) body = mbNoData(s.reason);
+  else {
+    const d = s.devices;
+    const p = s.patching;
+    const b = s.backups;
+    const av = s.antivirus;
+    const sev = Object.entries(s.alerts.bySeverityOpen).map(([k, n]) => `${n} ${MB_SEVERITY_WORDS[k] || k}`).join(", ");
+    body = `<div class="facts">
+      ${mbFact("Geräte", d.total != null ? `${d.total} gesamt, ${d.withAgent} mit Agent${d.agents ? ` <span class="muted">(${d.online} online, ${d.offline} offline${d.unknown ? `, ${d.unknown} ohne Meldung` : ""})</span>` : ""}${d.orphaned ? `; ${d.orphaned} ohne Agent` : ""}` : `${d.agents} mit Agent (${d.online} online, ${d.offline} offline)`)}
+      ${mbFact("Patch-Stand", p.devicesTotal ? `${escapeHtml(mbPct(p.complianceRate, 0))} der Geräte ohne ausstehende Updates (${p.devicesCompliant} von ${p.devicesTotal}) <span class="muted">· ${p.installedMonth} im Monat installiert, ${p.open} ausstehend${p.critical ? ` (${p.critical} kritisch)` : ""}, ${p.failed} fehlgeschlagen</span>` : "keine Geräte mit Agent")}
+      ${mbFact("Datensicherung", b && b.jobs ? `${b.runs} ${b.runs === 1 ? "Lauf" : "Läufe"}: ${b.ok} erfolgreich, ${b.warning} mit Warnung, ${b.failed} fehlgeschlagen${b.rate != null ? ` (${b.rate} % erfolgreich)` : ""} <span class="muted">· ${b.problems ? `${b.problems} ${b.problems === 1 ? "Job" : "Jobs"} mit Problemen` : "alle Jobs in Ordnung"} (Stand heute)</span>` : "keine überwachten Sicherungsjobs")}
+      ${mbFact("Virenschutz", av ? `${av.protected} von ${av.devices} ${av.devices === 1 ? "Gerät" : "Geräten"} wirksam geschützt, ${av.noEffective} ohne wirksamen Schutz${av.outdated ? `, ${av.outdated} mit veralteten Signaturen` : ""}; ${av.threatsMonth} ${av.threatsMonth === 1 ? "Fund" : "Funde"} im Monat${av.threatsMonth ? (av.threatsOpen ? ` (${av.threatsOpen} nicht beseitigt)` : " (alle beseitigt)") : ""}` : "keine überwachten Geräte")}
+      ${mbFact("Offene Alarme am Monatsende", s.alerts.openAtMonthEnd == null ? "keine Daten" : `${s.alerts.openAtMonthEnd}${sev ? ` (${escapeHtml(sev)})` : ""} <span class="muted">· im Monat geöffnet: ${s.alerts.openedInMonth}</span>`)}
+    </div>`;
+  }
+  return `<section class="card mt-4" id="mb-security"><h3>Geräte und Sicherheit</h3>${body}</section>`;
+}
+function mbDeadlinesHtml(d) {
+  if (!d) return "";
+  let body;
+  if (!d.available) body = mbNoData(d.sources && d.sources.doku ? d.sources.doku.reason : "fehler");
+  else {
+    body = d.items.length
+      ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Fristen der nächsten ${d.days} Tage</caption>
+        <thead><tr><th scope="col">Art</th><th scope="col">Frist</th><th scope="col">Fällig am</th><th scope="col">Rest</th></tr></thead>
+        <tbody>${d.items.map((it) => `<tr><td>${escapeHtml(MB_DEADLINE_KINDS[String(it.kind).split(":")[0]] || String(it.kind).split(":")[0])}</td><td>${it.url ? `<a href="${escapeHtml(it.url)}">${escapeHtml(it.title)}</a>` : escapeHtml(it.title)}</td><td>${escapeHtml(fmtDay(it.due))}</td><td>${mbRestHtml(it.daysLeft)}</td></tr>`).join("")}</tbody>
+      </table></div>`
+      : `<p class="muted">Keine Fristen in den nächsten ${d.days} Tagen.</p>`;
+    if (d.sources && d.sources.doku && !d.sources.doku.available) body += `<p class="muted"><span class="status-unknown">– Keine Daten verfügbar</span> für die Fristen aus der Dokumentation.</p>`;
+  }
+  return `<section class="card mt-4" id="mb-deadlines"><h3>Fristen <span class="muted">(nächste ${d.days || 90} Tage)</span></h3>${body}</section>`;
+}
+function mbCsatHtml(c) {
+  if (!c) return "";
+  let body;
+  if (!c.available) body = mbNoData(c.reason);
+  else if (c.average == null) body = `<p class="muted">Im Monat liegt noch keine Bewertung vor${c.requested ? ` (${c.requested} ${c.requested === 1 ? "Anfrage" : "Anfragen"} verschickt)` : ""}.</p>`;
+  else {
+    const dist = Object.entries(c.distribution).sort((x, y) => Number(y[0]) - Number(x[0])).map(([k, n]) => `${k} Punkte: ${n}`).join(", ");
+    body = `<div class="facts">${mbFact("Durchschnitt", `${c.average.toLocaleString("de-DE", { maximumFractionDigits: 1 })} <span class="muted">(${c.answered} ${c.answered === 1 ? "Bewertung" : "Bewertungen"}${c.responseRate != null ? `, Antwortquote ${mbPct(c.responseRate, 0)}` : ""})</span>`)}${dist ? mbFact("Verteilung", escapeHtml(dist)) : ""}</div>`;
+  }
+  return `<section class="card mt-4" id="mb-csat"><h3>Zufriedenheit</h3>${body}</section>`;
+}
+function mbNotesHtml(notes) {
+  if (!notes || !notes.length) return "";
+  return `<section class="card mt-4" id="mb-notes"><h3>Hinweise</h3><ul class="muted">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul></section>`;
+}
+function monthlyExtraHtml(r) {
+  return mbAvailabilityHtml(r.availability) + mbSecurityHtml(r.security) + mbDeadlinesHtml(r.deadlines) + mbCsatHtml(r.csat) + mbNotesHtml(r.notes);
 }
 
 async function loadMonatsbericht() {
@@ -4844,6 +4959,7 @@ async function loadMonatsbericht() {
         <tbody>${activityRows.map((a) => `<tr><td>${escapeHtml(a.author)}</td><td>${activityPillHtml(a.code, { label: a.label })}</td><td>${a.billable ? "abrechenbar" : "ohne Berechnung"}</td><td class="num">${fmtHm(a.minutes)}</td><td class="num">${a.billable ? fmtHm(a.billedMinutes) : "—"}</td></tr>`).join("")}</tbody>
       </table></div>`}
     </section>
+    ${monthlyExtraHtml(r)}
   `;
   document.getElementById("mb-print").addEventListener("click", () => window.print());
   if (document.getElementById("mb-portal")) setupMonatsberichtPortal(qs);

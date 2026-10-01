@@ -19,7 +19,9 @@ const settings = require("./settings");
 const { activeCustomerSql } = require("./visibility");
 const { contractUsage, todayIso } = require("./contracts");
 const PROJECTS = require("./projects");
+const CSAT = require("./csat");
 const { HOURLY_TICKET_CAP, sourceLabel } = require("./alerts");
+const CONTRACT_REMINDERS = require("./contract-reminders");
 
 const MODULE = "tickets";
 const HOUR = 60 * 60 * 1000;
@@ -192,6 +194,12 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
     });
   }
   items.push(...floodAttentionItems(db, { now, baseUrl }));
+  items.push(...csatAttentionItems(db, { now, baseUrl, names }));
+  // Vertragsablauf (Paket P17 fristen): ein Eintrag je Vertrag ab der Stufe 60 Tage; wie ein überfälliges
+  // Fälligkeitsdatum einsortiert, älteste Frist zuerst.
+  for (const it of CONTRACT_REMINDERS.attentionItems(db, { now, baseUrl })) {
+    items.push({ ...it, _rank: RULE_RANK.faellig_ueberfaellig, _since: Date.parse(it.dueAt) });
+  }
   items.sort((a, b) => a._rank - b._rank || a._since - b._since);
   return items.slice(0, limit).map(({ _rank, _since, ...rest }) => rest);
 }
@@ -231,6 +239,31 @@ function floodAttentionItems(db, { now = Date.now(), baseUrl } = {}) {
       action: { label: "Sammelticket öffnen", url },
       _rank: RULE_RANK.sla_bald,
       _since: row.first_at,
+    };
+  });
+}
+
+// Schlechte Bewertung im Kundenportal (P16 csat): 1 oder 2 von 5, 14 Tage lang, Warnung (severity
+// "warning") ans Team; Eigentümer ist der aktuelle Zuständige. Id mit Ticketkennung am Ende, damit die
+// Sichtbarkeitsprüfung der Route (server.js, /:ticket:(d+)$/) auch diesen Eintrag je Ticket filtert.
+// Kein Kommentar des Kunden in der Antwort -- er steht als interne Notiz im Ticket.
+function csatAttentionItems(db, { now = Date.now(), baseUrl, names = new Map() } = {}) {
+  return CSAT.badRatings(db, { now }).map((row) => {
+    const url = absUrl(baseUrl, ticketPath({ id: row.ticket_id }), row.customer_central_id);
+    return {
+      id: `${MODULE}:csat:ticket:${row.ticket_id}`,
+      severity: "warning",
+      module: MODULE,
+      customer: row.customer_central_id ? { id: row.customer_central_id, name: row.customer_name } : null,
+      object: { type: "ticket", label: `${ticketLabel(row.number)} · ${row.title}`, url },
+      problem: `Schlechte Bewertung im Kundenportal: ${row.score} von 5 (${CSAT.SCORE_WORDS[row.score]})`,
+      since: iso(row.created_at),
+      impact: "Der Kunde ist unzufrieden – der Kommentar steht als interne Notiz im Ticket.",
+      owner: row.assignee || null,
+      ownerName: row.assignee ? names.get(row.assignee) || row.assignee : null,
+      action: { label: "Ticket öffnen", url },
+      _rank: RULE_RANK.sla_bald,
+      _since: row.created_at,
     };
   });
 }
@@ -426,4 +459,4 @@ function hmm(minutes) {
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 }
 
-module.exports = { MODULE, attentionItems, myTicketCounts, searchResults, summaryItems, classify, dueFor, absUrl, dayBounds, hmm, SUMMARY_TICKET_LIMIT, SUMMARY_ACTIVITY_LIMIT, STATUS_WORDS, PRIORITY_WORDS };
+module.exports = { MODULE, attentionItems, csatAttentionItems, myTicketCounts, searchResults, summaryItems, classify, dueFor, absUrl, dayBounds, hmm, SUMMARY_TICKET_LIMIT, SUMMARY_ACTIVITY_LIMIT, STATUS_WORDS, PRIORITY_WORDS };

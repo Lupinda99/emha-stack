@@ -83,6 +83,29 @@ function monthBounds(key) {
   return { start, end };
 }
 
+// Echte Europe/Berlin-Mitternacht des 1. des Monats und des Folgemonats (Sommer-/Winterzeit
+// inbegriffen), end exklusiv — für den Kundenbericht im Service Desk, der Monatsgrenzen wie die
+// Ticket-Zahlen in Ortszeit braucht. monthBounds() oben bleibt bewusst bei UTC (RMM-Bericht, Test
+// pinnt es); die Verschiebung ist für Kennzahlen eines ganzen Monats sonst unerheblich.
+// Die Verschiebung ist stückweise konstant (60/120 min) und wechselt nie um Mitternacht eines
+// Monatsersten, daher genügen wenige Annäherungsschritte.
+function berlinMidnightUtc(year, month1to12) {
+  const target = Date.UTC(year, month1to12 - 1, 1, 0, 0);
+  let guess = target;
+  for (let i = 0; i < 3; i += 1) {
+    const p = berlinParts(guess);
+    guess -= Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - target;
+  }
+  return guess;
+}
+function berlinMonthBounds(key) {
+  const p = parseMonthKey(key);
+  if (!p) return null;
+  const nextYear = p.month === 12 ? p.year + 1 : p.year;
+  const nextMonth = p.month === 12 ? 1 : p.month + 1;
+  return { start: new Date(berlinMidnightUtc(p.year, p.month)), end: new Date(berlinMidnightUtc(nextYear, nextMonth)) };
+}
+
 // "in der Zukunft" heißt: der Monat liegt nach dem laufenden Berliner Monat.
 function isFutureMonth(key, now = Date.now()) {
   const p = parseMonthKey(key);
@@ -231,7 +254,7 @@ function packReportsByLimit(items, { maxBytes = MAX_ATTACHMENT_BYTES, maxAttachm
 module.exports = {
   MONTH_RE, SEVERITY_LABEL, SEVERITY_ORDER, ONLINE_THRESHOLD_MIN, DISK_FAIL_PCT, DISK_WARN_PCT,
   MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, STATUS_GLYPH,
-  berlinParts, parseMonthKey, monthKeyOf, previousMonthKey, monthLabel, monthBounds, isFutureMonth,
+  berlinParts, parseMonthKey, monthKeyOf, previousMonthKey, monthLabel, monthBounds, berlinMonthBounds, isFutureMonth,
   classifyOnline, diskWarnings, bitlockerStatus, boolStatus, firewallStatus, statusCell,
   sanitizeFilePart, reportFileName, customerOverviewLine, collectiveMailSubject, buildCollectiveMailText,
   packReportsByLimit,

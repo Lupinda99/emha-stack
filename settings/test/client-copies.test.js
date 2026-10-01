@@ -95,6 +95,31 @@ test("Kopien von stack-perms.js in allen Apps mit Rechten sind byteweise identis
   }
 });
 
+// Zentrales Protokoll (P12 „protokoll", 2026-10-01): Export-Route GET /api/internal/audit-export
+// in jeder App mit Prüfprotokoll — gleiche Regel wie stack-mail. pass hat kein Prüfprotokoll.
+const AUDIT_APPS = ["doku", "customers", "tickets", "runbooks", "know", "portal", "lookup", "status", "emergency"];
+const AUDIT_CANONICAL = path.join(__dirname, "..", "client", "audit-export.js");
+
+test("client/audit-export.js exportiert die vereinbarten Namen", () => {
+  const mod = require(AUDIT_CANONICAL);
+  for (const name of ["createExportHandler", "normalizeEntry", "validateEntry", "cleanDetail", "scrubText", "maskIp", "encodeCursor", "decodeCursor", "pageSources"]) {
+    assert.equal(typeof mod[name], "function", name);
+  }
+});
+
+test("Kopien von audit-export.js sind byteweise identisch", (t) => {
+  if (!repoAvailable()) {
+    t.skip("Repo liegt nicht daneben (Image-Kontext)");
+    return;
+  }
+  const bytes = fs.readFileSync(AUDIT_CANONICAL);
+  for (const app of AUDIT_APPS) {
+    const copy = path.join(REPO, app, "lib", "audit-export.js");
+    assert.ok(fs.existsSync(copy), `${app}/lib/audit-export.js fehlt — aus settings/client/ kopieren`);
+    assert.ok(bytes.equals(fs.readFileSync(copy)), `${app}/lib/audit-export.js weicht vom Original ab`);
+  }
+});
+
 // Exportformate der Abrechnung (Tiefe-Audit A3 Paket 2): settings prüft Vorlagen damit, tickets
 // rendert daraus die Dateien eines Laufs — gleiche Regel wie stack-mail.
 const FORMATS_APPS = ["tickets"];

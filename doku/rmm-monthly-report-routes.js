@@ -172,10 +172,11 @@ async function avStats(db, customerId, bounds, now) {
   };
 }
 
-async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() } = {}) {
+// `bounds`: Voreinstellung die UTC-Monatsgrenzen des RMM-PDFs; der Kundenbericht im Service Desk
+// (lib/customer-report.js) reicht Europe/Berlin-Grenzen herein und nutzt damit dieselben Abfragen.
+async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now(), bounds = R.monthBounds(monthKey) } = {}) {
   const customer = await customerFor(db, customerId);
   if (!customer) return null;
-  const bounds = R.monthBounds(monthKey);
   const [agentRows, alerts, backupsMonth, avMonth] = await Promise.all([
     agentsWithData(db, customerId, bounds),
     alertStats(db, customerId, bounds),

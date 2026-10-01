@@ -7,6 +7,9 @@
 //   'license'          alle Lizenzen
 //   'credential'       alle Zugangsdaten-Erneuerungen
 //   'm365'             Verlängerungen der Microsoft-365-Abonnements (M365-Import, Migration 037)
+//   'warranty'         Garantieende eines Geräts (general_devices.warranty_until, lib/warranty.js,
+//                      Paket P17 fristen) — Vorgabe 90/30 Tage statt 60/30/7: eine Garantie
+//                      verlängert man nicht in der Woche vor Ablauf, sondern früh und mit Angebot.
 //   'asset:<type_id>'  alle Assets EINES Asset-Typs — ein SSL-Zertifikat braucht eine andere
 //                      Reaktionszeit als ein Wartungsvertrag, deshalb je Typ statt nur "asset".
 //                      Ein neu angelegter Typ ohne eigene Zeile läuft automatisch mit
@@ -32,6 +35,9 @@
 const { berlinParts, daysUntil } = require("./deadline-digest");
 
 const DEFAULT_STAGES = [60, 30, 7];
+// Abweichende Vorgaben je Fristart (ohne Zeile in doku_reminder_settings bzw. nach „Zurücksetzen“).
+// Migration 064 legt für 'warranty' zusätzlich eine Zeile mit denselben Werten an.
+const DEFAULT_STAGES_BY_FRISTART = { warranty: [90, 30] };
 const STAGE_MIN = 1;
 const STAGE_MAX = 365;
 const MAX_STAGES = 6;
@@ -68,6 +74,10 @@ function fristartKey(kind, typeId) {
   return kind === "asset" ? `asset:${typeId}` : kind;
 }
 
+function defaultStagesFor(fristart) {
+  return DEFAULT_STAGES_BY_FRISTART[fristart] || DEFAULT_STAGES;
+}
+
 // Welche Stufen gelten für GENAU DIESE EINE Frist? Eine Überschreibung (auch eine leere = "nicht
 // erinnern") sticht immer. Sonst die Fristart-Vorgabe; eine abgeschaltete Fristart liefert keine
 // Stufen. Ohne Zeile für die Fristart (noch nicht konfiguriert, z. B. ein frisch angelegter
@@ -75,9 +85,9 @@ function fristartKey(kind, typeId) {
 function effectiveStages({ fristart, override, settingsByFristart }) {
   if (override && Array.isArray(override.stages_json)) return override.stages_json;
   const s = settingsByFristart.get(fristart);
-  if (!s) return DEFAULT_STAGES;
+  if (!s) return defaultStagesFor(fristart);
   if (!s.enabled) return [];
-  return Array.isArray(s.stages_json) && s.stages_json.length ? s.stages_json : DEFAULT_STAGES;
+  return Array.isArray(s.stages_json) && s.stages_json.length ? s.stages_json : defaultStagesFor(fristart);
 }
 
 // Welche Stufe kommt als Nächstes, wenn `daysLeft` weiter herunterzählt? Die größte noch nicht
@@ -143,6 +153,7 @@ function typeLabel(kind, typeName) {
   if (kind === "license") return "Lizenz";
   if (kind === "credential") return "Zugangsdaten";
   if (kind === "m365") return "Microsoft 365";
+  if (kind === "warranty") return "Garantie";
   return typeName || "Asset";
 }
 
@@ -211,6 +222,7 @@ function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log 
         const maxOf = (arr) => (arr && arr.length ? Math.max(...arr) : 0);
         const window = Math.max(
           DEFAULT_STAGES[0],
+          maxOf(Object.values(DEFAULT_STAGES_BY_FRISTART).flat()),
           maxOf(settingsRows.rows.flatMap((r) => r.stages_json || [])),
           maxOf(overrideRows.rows.flatMap((r) => r.stages_json || []))
         );
@@ -299,7 +311,7 @@ function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log 
 }
 
 module.exports = {
-  EVENT, DEFAULT_STAGES, STAGE_MIN, STAGE_MAX, MAX_STAGES,
-  inSendWindow, normalizeStages, fristartKey, effectiveStages, nextStageInfo, dueStages,
+  EVENT, DEFAULT_STAGES, DEFAULT_STAGES_BY_FRISTART, STAGE_MIN, STAGE_MAX, MAX_STAGES,
+  inSendWindow, normalizeStages, fristartKey, defaultStagesFor, effectiveStages, nextStageInfo, dueStages,
   reminderInfoFor, loadReminderConfig, buildReminderMail, createReminderJob,
 };

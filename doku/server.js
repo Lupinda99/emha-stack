@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "doku" });
@@ -52,6 +53,8 @@ const registerRackRoutes = require("./rack-routes");
 const toolsRoutes = require("./tools-routes");
 const centralCustomers = require("./central-customers");
 const dokuEvents = require("./lib/doku-events");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { runDataMigrations } = require("./data-migrations");
 const searchLinks = require("./lib/search-links");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
@@ -194,6 +197,24 @@ app.use(
   })
 );
 
+// --- Export-Paket der Kundenakte (Paket P13 on-offboarding) ------------------------------------
+// Dieselben PDFs wie „Alles exportieren" (IT-Doku + Schränke), IMMER ohne Passwörter, nur für den
+// Kundenstamm (lib/customer-export-internal.js). VOR der App-Sperre, Geheimnis wie die Cockpit-
+// Routen. Die PDF-Helfer stehen weiter unten — die Pfeilfunktionen werden erst beim Request
+// ausgewertet (TDZ, wie getPool).
+app.get(
+  "/api/internal/export",
+  require("./lib/customer-export-internal").customerExportHandler({
+    getPool: () => pool,
+    secret: CUSTOMERS_INTERNAL_SECRET,
+    version: require("./package.json").version,
+    buildItDokuPdf: (req, customerId, customerName) => buildItDokuPdfBuffer(req, customerId, customerName),
+    getRackFullData: (rackId) => getRackFullData(rackId),
+    buildRackPdf: (data, customerName) => buildRackPdfBuffer(data, customerName),
+    logAudit: (...args) => logAudit(...args),
+  })
+);
+
 // --- Ops-Console: Fan-out-Endpunkte (Vertrag 2.2, 2026-09-22) -----------------------------------
 // Dasselbe Muster und dasselbe Geheimnis wie der Cockpit-Router darüber: der Kundenstamm ruft an,
 // stempelt mit CUSTOMERS_INTERNAL_SECRET, und alles, was nicht passt, bekommt 404. Muss ebenfalls
@@ -210,8 +231,21 @@ app.use(
     expiringAssets: assetsRoutes.expiringAssets,
     expiringLicenses: expiringLicenseRows,
     expiringCredentials: expiringCredentialRows,
+    // Garantieende der Geräte (Paket P17 fristen): Attention ab 30 Tagen vor Ablauf. Erst beim Request
+    // ausgewertet (pool, TDZ).
+    expiringWarranties: (days, customerId) => require("./lib/warranty").expiringWarranties(pool, { days, customerId }),
+    // GET /api/internal/deadlines (Paket P17 fristen): dieselbe Zusammenstellung wie GET /api/ablauf,
+    // nur aktive Kunden (Papierkorb und inaktive fallen weg, wie im Erinnerungstakt).
+    collectAblauf: (opts) => assetsRoutes.collectAblaufItems(pool, {
+      ...opts,
+      expiringLicenses: expiringLicenseRows,
+      expiringCredentials: expiringCredentialRows,
+      activeOnly: true,
+    }),
     // „n Geräte ohne Agent" je Kunde (Inventar-Abgleich, Paket P6).
     rmmOrphanCounts: () => rmmReconcile.orphanCountsByCustomer(pool),
+    // Zentrales Protokoll (P12): settings holt audit_log ab (Feld-Allowlist lib/audit-source.js).
+    auditExport: createAuditExport({ app: "doku", sources: auditSources(() => pool) }),
   })
 );
 
@@ -229,6 +263,21 @@ app.get("/api/internal/assistant-catalog", (req, res) => {
   if (!centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
   res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
 });
+// Kundenbericht (P10 monatsbericht): RMM-Kennzahlen eines Kunden und Monats für den Monatsbericht im
+// Service Desk, GET /api/internal/report/monthly?customer=<central>&month=JJJJ-MM. Gleiches Muster und
+// Geheimnis wie die Fan-out-Routen darüber, also ebenfalls VOR der App-Sperre. Die Zahlen kommen aus
+// dem vorhandenen RMM-Monatsbericht (lib/customer-report.js); require erst beim Request (TDZ von
+// rmmMonthlyReportRoutes weiter unten, schwere Module erst bei Bedarf).
+  "/api/internal/report",
+  require("./lib/customer-report").monthlyReportRouter({
+    getPool: () => pool,
+    secret: CUSTOMERS_INTERNAL_SECRET,
+    // Absender nur der Service Desk (Kanten-Tabelle, Paket service-auth).
+    secretMatches: (req, secret) => centralCustomers.secretMatches(req, secret, ["tickets"]),
+    findLocalId: centralCustomers.findLocalId,
+    buildReport: (db, customerId, month, opts) => require("./rmm-monthly-report-routes").buildMonthlyReport(db, customerId, month, opts),
+    coverageFor: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
+  })
 
 // Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
 // auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der
@@ -4789,6 +4838,8 @@ const deadlineDigest = require("./lib/deadline-digest").createDigestJob({
     expiringAssets: (opts) => assetsRoutes.expiringAssets(pool, opts),
     expiringLicenses: (days) => expiringLicenseRows(days, null),
     expiringCredentials: (days) => expiringCredentialRows(days, null),
+    // Garantieende der Geräte (Paket P17 fristen).
+    expiringWarranties: (days) => require("./lib/warranty").expiringWarranties(pool, { days }),
   },
   notify: require("./lib/stack-mail").notify,
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),

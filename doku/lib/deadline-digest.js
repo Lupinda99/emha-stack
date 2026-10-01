@@ -12,6 +12,8 @@
 // Europe/Berlin, je Kalenderwoche einmal (Merker im Speicher). Ein Neustart im Fenster schützt der
 // dedupeKey je Woche (settings dedupliziert eine Stunde); ist der Dienst im ganzen Fenster aus,
 // entfällt der Digest dieser Woche — die Ablauf-Ansicht bleibt ja da.
+const assets = require("../assets");
+
 const WINDOW_DAYS = 30;
 const MAX_LINES_PER_CUSTOMER = 15;
 const EVENT = "doku.deadlines_weekly";
@@ -45,11 +47,10 @@ function inSendWindow(now) {
   return p.weekday === "Mon" && p.hour >= 6 && p.hour < 8;
 }
 
+// Resttage nach Berliner Kalendertag. Eine Rechnung für alle Fristen in doku (Ablauf-Ansicht,
+// Attention, Fristen-Route, Erinnerungen, Digest), sonst weichen sie an der Tagesgrenze ab.
 function daysUntil(isoDate, now) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ""))) return null;
-  const [y, m, d] = isoDate.split("-").map(Number);
-  const p = berlinParts(now);
-  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(p.year, p.month - 1, p.day)) / 86400000);
+  return assets.daysUntil(isoDate, now);
 }
 
 function whenWord(daysLeft) {
@@ -64,14 +65,17 @@ function germanDate(iso) {
   return `${d}.${m}.${y}`;
 }
 
-// Fristen einsammeln. Die drei Quellen sind dieselben wie in GET /api/ablauf (assets-routes.js):
-// Assets mit Ablauffeld, Lizenzen, Zugangsdaten mit Erneuerungsintervall. Alle drei lassen Kunden
+// Fristen einsammeln. Die Quellen sind dieselben wie in GET /api/ablauf (assets-routes.js):
+// Assets mit Ablauffeld, Lizenzen, Zugangsdaten mit Erneuerungsintervall, Garantie. Alle lassen Kunden
 // im Papierkorb bereits weg. Die Zeilen werden hier auf das Nötigste reduziert.
-async function collect({ expiringAssets, expiringLicenses, expiringCredentials, now = Date.now() }) {
-  const [assetItems, licenseRows, credentialRows] = await Promise.all([
+// Vierte Quelle (Paket P17 fristen): Garantieende der Geräte, optional — ohne die Abhängigkeit
+// bleibt der Digest, wie er war. Nur Gerätename und Datum, nie Seriennummer oder IP.
+async function collect({ expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, now = Date.now() }) {
+  const [assetItems, licenseRows, credentialRows, warrantyRows] = await Promise.all([
     expiringAssets({ days: WINDOW_DAYS }),
     expiringLicenses(WINDOW_DAYS),
     expiringCredentials(WINDOW_DAYS),
+    typeof expiringWarranties === "function" ? expiringWarranties(WINDOW_DAYS) : [],
   ]);
   const items = [];
   for (const a of assetItems || []) {
@@ -82,6 +86,9 @@ async function collect({ expiringAssets, expiringLicenses, expiringCredentials, 
   }
   for (const c of credentialRows || []) {
     items.push({ customerId: c.customer_id, customer: c.customer_name, kind: "credential", label: null, date: c.rotate_date });
+  }
+  for (const w of warrantyRows || []) {
+    items.push({ customerId: w.customer_id, customer: w.customer_name, kind: "warranty", label: `Garantie „${w.name || "ohne Name"}“`, date: w.warranty_until });
   }
   return items
     .map((i) => ({ ...i, daysLeft: daysUntil(i.date, now) }))

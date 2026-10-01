@@ -37,6 +37,12 @@ const EVENTS = [
   { event: "tickets.sla_at_risk", app: "tickets", label: "SLA droht zu reißen", audience: "Zuständiger, sonst alle mit Zugriff auf den Service Desk", mail: true, inapp: true },
   { event: "tickets.sla_breached", app: "tickets", label: "SLA gerissen", audience: "Zuständiger und Administratoren (ohne Zuständigen: Ticket-Team)", mail: true, inapp: true },
   { event: "tickets.report_monthly", app: "tickets", label: "Monatsbericht (PDF)", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: false },
+  // P16 csat: Zufriedenheitsabfrage an den Kontakt eines abgeschlossenen Tickets. `external`: der
+  // Empfänger ist ein Kunde (Portal-Kontakt), kein Mitarbeiter -- deshalb kein persönlicher Schalter in
+  // „Mein Konto“ (notify.listForUser blendet das Ereignis aus); der Admin schaltet die Mail hier global
+  // ab oder an, je Kunde entscheidet der Schalter „Zufriedenheitsabfrage“ im Service Desk. Nur Mail,
+  // nie Posteingang.
+  { event: "tickets.csat_request", app: "tickets", label: "Zufriedenheitsabfrage an den Kunden (Mail nach Abschluss)", audience: "Kontakt des Tickets mit Portalzugang (Kunde, nicht Mitarbeiter)", mail: true, inapp: false, external: true },
   { event: "status.outage", app: "status", label: "Monitor ausgefallen", audience: "Alle mit Zugriff auf das Monitoring", mail: true, inapp: true },
   { event: "status.recovered", app: "status", label: "Monitor wieder erreichbar", audience: "Alle mit Zugriff auf das Monitoring", mail: false, inapp: false },
   { event: "doku.deadlines_weekly", app: "doku", label: "Wöchentliche Fristen-Übersicht", audience: "Alle mit Zugriff auf die Dokumentation", mail: false, inapp: false },
@@ -60,6 +66,12 @@ const EVENTS = [
   { event: "runbooks.run_due", app: "runbooks", label: "Durchlauf morgen fällig oder überfällig (je Frist einmal)", audience: "Zuständige Person oder Gruppe des Durchlaufs, sonst alle mit Zugriff auf Runbooks", mail: false, inapp: false },
   { event: "go.links_weekly", app: "go", label: "Wöchentlicher Link-Bericht (Klicks der letzten 7 Tage)", audience: "Alle mit Zugriff auf Kampagnen (tool-go)", mail: true, inapp: true },
   { event: "emergency.review_due", app: "emergency", label: "Notfallhandbücher fällig (monatlich: abgelaufen, läuft bald ab, Prüfung überfällig)", audience: "Alle mit Zugriff auf das Notfallhandbuch", mail: false, inapp: false },
+
+  // --- Paket P17 fristen (eigener Block, damit parallele Katalogänderungen nicht kollidieren) ----------
+  // Vertragsablauf im Service Desk: 60/30/7 Tage vor dem Ablaufdatum, je Stufe einmal (tickets,
+  // lib/contract-reminders.js). Mail UND Glocke an — ein auslaufender Vertrag ist ein Geschäftstermin,
+  // der nicht im Posteingang untergehen darf; jeder kann es in „Mein Konto" abwählen.
+  { event: "tickets.contract_renewal_due", app: "tickets", label: "Vertrag läuft bald ab (60/30/7 Tage vorher)", audience: "Alle mit dem Recht „Abrechnung ansehen“ und Administratoren", mail: true, inapp: true },
 ];
 
 // --- Chat-Kanäle (P14 chat-kanaele) ----------------------------------------------------------------

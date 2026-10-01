@@ -212,6 +212,6 @@ test("Hinweis oben: abgeschaltete Kanäle mit Grund, Wort „abgeschaltet“ und
 test("Seite: Reiterkopf lädt chat.js nicht vorab, Cache-Marke ist hochgezählt", () => {
   const index = read("index.html");
   assert.doesNotMatch(index, /chat\.js/, "chat.js wird erst beim Öffnen des Reiters geladen");
-  assert.match(index, /app\.js\?v=20261001-wA/);
+  assert.match(index, /app\.js\?v=20261002-wC/);
   assert.match(appJs, /\/chat\.js\?v=20261001-wA/);
 });

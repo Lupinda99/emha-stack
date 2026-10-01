@@ -15,6 +15,9 @@ let tagsCache = [];
 let customFieldDefs = [];
 const FIELD_TYPE_LABELS = { text: "Text", multiline: "Mehrzeilig", number: "Zahl", date: "Datum", bool: "Ja/Nein", select: "Auswahl mit Werten", link: "Link" };
 const { KPI_TILES, buildKpis, activityItems, cockpitRow, riskItems, withoutRmmItems } = window.customersKpi;
+// Fristen-Zentrale (Paket P17 fristen): Tabelle und Kennzahl aus public/fristen.js.
+const FRISTEN = window.customersFristen;
+let fristenKpiTile = null;
 
 // textContent/innerHTML escaped nur & < > — Anführungszeichen bleiben stehen. Die Formularfelder
 // setzen Fremddaten aber in value="…", wo ein " aus dem Attribut ausbräche; deshalb hier beide.
@@ -700,11 +703,13 @@ const PORTAL_SECTION_LABELS = {
 };
 function portalSectionsFieldHtml(c) {
   const keys = Object.keys(PORTAL_SECTION_LABELS);
+  // Zustand immer als Zeichen UND Wort, auch neben dem Schalter (wie die Karte Automatik).
+  const state = (key) => `<span class="badge ${c.portalSections[key] ? "badge-ok" : ""}">${c.portalSections[key] ? "✓ an" : "– aus"}</span>`;
   return `<div class="field">
       <span class="field-label">Bereiche im Portal</span>
       ${can("customers.portal")
-        ? keys.map((key) => `<label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="${key}" ${c.portalSections[key] ? "checked" : ""}> ${escapeHtml(PORTAL_SECTION_LABELS[key])}</label>`).join("")
-        : `<ul class="list">${keys.map((key) => `<li class="list-row"><span>${escapeHtml(PORTAL_SECTION_LABELS[key])}</span><span class="spacer"></span><span class="badge ${c.portalSections[key] ? "badge-ok" : ""}">${c.portalSections[key] ? "✓ an" : "– aus"}</span></li>`).join("")}</ul>`}
+        ? keys.map((key) => `<div class="cluster"><label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="${key}" ${c.portalSections[key] ? "checked" : ""}> ${escapeHtml(PORTAL_SECTION_LABELS[key])}</label>${state(key)}</div>`).join("")
+        : `<ul class="list">${keys.map((key) => `<li class="list-row"><span>${escapeHtml(PORTAL_SECTION_LABELS[key])}</span><span class="spacer"></span>${state(key)}</li>`).join("")}</ul>`}
       <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich in status („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist.</p>
     </div>`;
 }
@@ -749,6 +754,7 @@ function portalCardHtml(c, contacts) {
 }
 
 async function renderCustomerDetail(id) {
+  fristenKpiTile = null;
   let data;
   try {
     data = await api(`/api/customers/${encodeURIComponent(id)}`);
@@ -839,6 +845,7 @@ async function renderCustomerDetail(id) {
     </section>
     <div class="detail-layout">
       <div class="stack">
+        ${paused || c.purgedAt || c.mergedInto ? "" : onboardingSlotHtml()}
         <section class="card" data-fold="contacts">
           <div class="card-head"><h2>Ansprechpartner</h2>${c.purgedAt || !can("customers.kontakte") ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="new-contact-btn">${PLUS_ICON} Hinzufügen</button>`}</div>
           ${data.contacts.length === 0
@@ -856,6 +863,8 @@ async function renderCustomerDetail(id) {
               </tr>`).join("")}</tbody>
             </table></div>`}
         </section>
+
+        ${paused ? "" : fristenCardHtml()}
 
         <section class="card" data-fold="masterdata">
           <div class="card-head"><h2>Stammdaten</h2></div>
@@ -909,6 +918,7 @@ async function renderCustomerDetail(id) {
           <div id="cockpit-body"><div class="loading-state" role="status"><span class="sr-only">Cockpit lädt …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
         </div>
       </details>`}
+      ${me.isAdmin && !c.purgedAt ? exportFoldHtml(c) : ""}
       ${changeLogFoldHtml(data)}
       ${data.mergedFrom.length ? `<details class="fold">
         <summary>Hierher zusammengeführt <span class="fold-count">(${data.mergedFrom.length})</span></summary>
@@ -1034,9 +1044,13 @@ async function renderCustomerDetail(id) {
 
   if (!paused) {
     loadCockpit(c.id);
+    loadDeadlines(c.id);
     loadEvents(c.id);
     setShellCustomer(c);
+    // P13 on-offboarding: „Kunde einrichten" (lifecycle.js).
+    if (!c.purgedAt && !c.mergedInto) loadOnboarding(c);
   }
+  if (me.isAdmin && !c.purgedAt) wireExport(c);
 }
 
 // Kundenkontext: die Kundenakte meldet ihren Kunden an die Shell. Seit 2026-09-23 setzt das den
@@ -1144,19 +1158,82 @@ async function loadCockpit(id) {
 // darunter, Zustandswort als Metazeile. Bei crit/warn setzt tokens.css das Zeichen (✕ / !) vor das
 // Wort; die übrigen Zeichen aus kpi.js (✓, –) bleiben vor dem Wert.
 const KPI_TONE = { crit: "is-danger", warn: "is-warn", ok: "is-ok", neutral: "is-info", none: "is-muted", down: "is-muted" };
+function kpiItemHtml(t) {
+  const tone = KPI_TONE[t.state] || "";
+  const sign = t.sign && t.state !== "crit" && t.state !== "warn" ? `<span aria-hidden="true">${escapeHtml(t.sign)} </span>` : "";
+  const inner = `<span class="kpi-value">${sign}${escapeHtml(t.value)}</span>
+      <span class="kpi-label">${escapeHtml(t.label)}</span>
+      ${t.sub ? `<span class="kpi-meta">${escapeHtml(t.sub)}</span>` : ""}`;
+  const cls = `kpi${tone ? ` ${tone}` : ""}`;
+  return `<li${t.key === "fristen" ? ' data-kpi="fristen"' : ""}>${t.url ? `<a class="${cls}" href="${escapeHtml(t.url)}">${inner}</a>` : `<div class="${cls}">${inner}</div>`}</li>`;
+}
 function renderKpis(tiles) {
   const row = document.getElementById("kpi-row");
   if (!row) return;
   row.removeAttribute("aria-busy");
-  row.innerHTML = tiles.map((t) => {
-    const tone = KPI_TONE[t.state] || "";
-    const sign = t.sign && t.state !== "crit" && t.state !== "warn" ? `<span aria-hidden="true">${escapeHtml(t.sign)} </span>` : "";
-    const inner = `<span class="kpi-value">${sign}${escapeHtml(t.value)}</span>
-      <span class="kpi-label">${escapeHtml(t.label)}</span>
-      ${t.sub ? `<span class="kpi-meta">${escapeHtml(t.sub)}</span>` : ""}`;
-    const cls = `kpi${tone ? ` ${tone}` : ""}`;
-    return `<li>${t.url ? `<a class="${cls}" href="${escapeHtml(t.url)}">${inner}</a>` : `<div class="${cls}">${inner}</div>`}</li>`;
-  }).join("");
+  // Die Fristen-Kachel kommt aus einer eigenen Abfrage (loadDeadlines) und bleibt bei jedem Neuzeichnen erhalten.
+  row.innerHTML = (fristenKpiTile ? tiles.concat([fristenKpiTile]) : tiles).map(kpiItemHtml).join("");
+}
+// Setzt/ersetzt die Fristen-Kachel, sobald die Cockpit-Kacheln schon stehen; sonst zeichnet renderKpis sie mit.
+function setFristenKpi(tile) {
+  fristenKpiTile = tile;
+  const row = document.getElementById("kpi-row");
+  if (!row || row.hasAttribute("aria-busy")) return;
+  const existing = row.querySelector('li[data-kpi="fristen"]');
+  if (existing) existing.remove();
+  row.insertAdjacentHTML("beforeend", kpiItemHtml(tile));
+}
+
+// --- Fristen (Paket P17 fristen) ---------------------------------------------------------------------
+// Alle Fristen dieses Kunden aus doku, status, tickets und emergency in einer Tabelle. Geladen wird
+// einmal für 365 Tage; Art und Zeitraum filtern im Browser, die Kennzahl „≤ 30 Tage" zählt aus
+// derselben Antwort. Ein Modul, das nicht antwortet, steht als Wort unter der Tabelle (nie eine stille
+// Null); Module ohne Berechtigung des Nutzers werden serverseitig gar nicht erst gefragt.
+function fristenCardHtml() {
+  return `<section class="card" id="deadlines-card" data-fold="deadlines" aria-labelledby="deadlines-heading">
+          <div class="card-head"><h2 id="deadlines-heading">Fristen</h2><span class="muted small" id="deadlines-note"></span></div>
+          <div class="list-toolbar no-print" id="deadlines-filter" role="group" aria-label="Fristen filtern" hidden>
+            <div class="list-toolbar-filters">
+              <label class="sr-only" for="dl-kind">Art</label>
+              <select id="dl-kind"><option value="">Alle Arten</option></select>
+              <label class="sr-only" for="dl-days">Zeitraum</label>
+              <select id="dl-days">${FRISTEN.RANGES.map((d) => `<option value="${d}"${d === 90 ? " selected" : ""}>nächste ${d} Tage</option>`).join("")}</select>
+            </div>
+          </div>
+          <div id="deadlines-body"><div class="loading-state" role="status"><span class="sr-only">Fristen laden …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
+        </section>`;
+}
+
+async function loadDeadlines(id) {
+  const body = document.getElementById("deadlines-body");
+  if (!body) return;
+  let data;
+  try {
+    data = await api(`/api/customers/${encodeURIComponent(id)}/deadlines?days=365`);
+  } catch (err) {
+    body.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    setFristenKpi({ key: "fristen", label: "Fristen ≤ 30 Tage", url: null, state: "down", sign: "✕", value: "—", sub: "nicht erreichbar" });
+    return;
+  }
+  if (!document.getElementById("deadlines-body")) return;
+  const items = Array.isArray(data.items) ? data.items : [];
+  const degraded = Array.isArray(data.degraded) ? data.degraded : [];
+  setFristenKpi(FRISTEN.kpiTile({ due30: data.due30, overdue: data.overdue, degraded, total: data.total }));
+  const kindSel = document.getElementById("dl-kind");
+  const daysSel = document.getElementById("dl-days");
+  const note = document.getElementById("deadlines-note");
+  kindSel.innerHTML = `<option value="">Alle Arten</option>${FRISTEN.kindsOf(items).map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(FRISTEN.kindLabel(k))}</option>`).join("")}`;
+  document.getElementById("deadlines-filter").hidden = false;
+  const draw = () => {
+    const days = Number(daysSel.value) || 90;
+    const list = FRISTEN.filterItems(items, { kind: kindSel.value, days });
+    const warn = FRISTEN.degradedText(degraded);
+    body.innerHTML = `${list.length ? FRISTEN.tableHtml(list) : FRISTEN.emptyHtml({ days, degraded: [] })}${warn ? `<p class="muted small" role="status">✕ ${escapeHtml(warn)}</p>` : ""}`;
+    if (note) note.textContent = `${list.length} ${list.length === 1 ? "Frist" : "Fristen"} · Stand ${fmtDate(data.checkedAt)}`;
+  };
+  kindSel.addEventListener("change", draw);
+  daysSel.addEventListener("change", draw);
+  draw();
 }
 
 // „Letzte Tätigkeiten" aus der tickets-Antwort (kind "activity"). Liefert tickets keine, bleibt

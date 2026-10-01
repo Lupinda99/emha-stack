@@ -13,7 +13,10 @@ Weil alle Apps am Kundenstamm hängen, wirkt Löschen **überall**. Deshalb gibt
 Kündigt ein Kunde, öffne in der Dokumentation im Kopf der Kundenseite im Mehr-Menü **„Kunde abbauen
 (Kündigung)“**. Die Seite ist eine Checkliste mit Haken und Notiz je Schritt:
 
-1. **Daten-Export** — die IT-Dokumentation als ZIP für den Kunden herunterladen.
+1. **Export-Paket** — in der Kundenakte unter „Abbau und Export-Paket“ ein Paket mit den Daten
+   aus allen Apps erstellen (siehe [Kunden](kapitel:kundenstamm)). Ein Paket jünger als 7 Tage
+   hakt den Schritt hier von selbst ab; der Link „Export-Paket in der Kundenakte“ führt direkt
+   hin. Die IT-Dokumentation **mit** Passwörtern gibt es weiter als ZIP über den Knopf daneben.
 2. **Übergabe** — Kennwörter, LAPS- und BitLocker-Werte übergebt ihr von Hand mit Protokoll.
 3. **Abrechnung** — die Seite nennt, wie viele Geräte sich diesen Monat gemeldet haben;
    abgerechnet wird im Service Desk.
@@ -22,6 +25,9 @@ Kündigt ein Kunde, öffne in der Dokumentation im Kopf der Kundenseite im Mehr-
    Agenten bekommen nach dem Papierkorb nur noch Absagen und müssen am Gerät deinstalliert werden.
 5. **Registrierungs-Profile widerrufen** — damit sich kein neues Gerät mehr anmeldet.
 6. **Papierkorb** — erst jetzt, siehe Stufe 1.
+
+Sind alle sechs Schritte erledigt, zeigt die Seite „Checkliste vollständig — Abbau abgeschlossen“
+und meldet das einmal als Ereignis an die Zeitleiste der Kundenakte.
 
 # Stufe 1: Papierkorb
 

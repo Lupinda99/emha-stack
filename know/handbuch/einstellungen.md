@@ -151,11 +151,29 @@ einmal zu, ein Kundenpasswort braucht es dafür nicht.
 Mit dem Schalter **Demo-Modus** entsteht beim Verbinden ohne Microsoft ein Demo-Tenant mit
 erfundenen Beispieldaten, gekennzeichnet mit „Demo“. Das eignet sich für Vorführungen.
 
+# System
+
+Nur für Administratoren und nur, wenn der Server das Rotationsprotokoll bereitstellt. Die Tabelle
+**Schlüsselrotation** zeigt je Geheimnis des Servers den Zweck, wann es zuletzt gewechselt wurde,
+das Alter und das empfohlene Intervall. Werte sind hier nie zu sehen.
+
+- **! fällig**: älter als das empfohlene Intervall. Steht zusätzlich in der Aufmerksamkeit.
+- **✓ aktuell**: innerhalb des Intervalls. „(erfasst)“ heißt: Das Datum ist der Tag, an dem der
+  Schlüssel zum ersten Mal erfasst wurde, nicht ein echter Wechsel.
+- **– nur bei Verdacht**: kein turnusmäßiger Wechsel (Schlüssel mit Datenbezug).
+- **– nicht protokolliert**: noch kein Eintrag.
+
+Die Auswahl über der Tabelle zeigt nur Fällige oder nur nicht Protokollierte. Gewechselt wird auf
+dem Server ([Betrieb](kapitel:betrieb)); die Skripte tragen jeden Wechsel selbst ein.
+
 # Protokoll
 
-Jede Änderung an Einstellungen, Konnektor, Benutzern und Rollen mit Zeitpunkt und Person.
+Der Reiter hat zwei Ansichten, umgeschaltet oben links:
 
-**Karte „Ereignisse“** (oben im Reiter Protokoll): Die Werkzeuge melden, was passiert (Gerät
+**Einstellungen** zeigt jede Änderung an Einstellungen, Konnektor, Benutzern und Rollen mit
+Zeitpunkt und Person.
+
+**Karte „Ereignisse“** (oben in der Ansicht Einstellungen): Die Werkzeuge melden, was passiert (Gerät
 offline, Backup fehlgeschlagen, Wissenseintrag angelegt …), an den Kundenstamm — daraus entstehen
 die Zeitleiste in der Kundenakte und die Webhooks des Service Desks. Die Tabelle zeigt je Werkzeug,
 wie viele Ereignisse noch unterwegs sind und wie viele **nicht zugestellt** wurden (nach acht
@@ -165,3 +183,28 @@ letzten 24 Stunden mit Grund. **Erneut zustellen** erscheint nur, wenn es nicht 
 bei Passwörtern und Kundenportal wird die Wiederholung vorgemerkt und greift bei der nächsten
 Meldung (spätestens nach fünf Minuten). Liegen nicht zugestellte Ereignisse, steht für Admins
 außerdem „Ereignisse nicht zugestellt: n“ in **Heute**.
+
+**Alle Apps** ist das zentrale Protokoll: eine Kopie der Protokolle aus Dokumentation, Kunden,
+Service Desk, Runbooks, Wissen, Kundenportal, Netzwerkanalyse, Monitoring, Notfallhandbuch und den
+Einstellungen selbst.
+Die Einstellungen holen jede Minute nach, was neu ist. Führend bleiben die Protokolle der Apps —
+hier geht es ums Suchen über alle Apps hinweg und um den Nachweis, dass nichts nachträglich
+geändert wurde.
+
+- **Filtern**: App, Kunde, Akteur (Benutzername oder E-Mail), Aktion (der Anfang genügt, „secret“
+  findet zum Beispiel auch „secret-revealed“), Zeitraum und Volltextsuche. **Filtern** wendet an,
+  **Zurücksetzen** leert alles.
+- **Details** klappt bei jeder Zeile auf, was die App zu dem Ereignis mitgeschickt hat. Werte von
+  Passwörtern, Schlüsseln und Tokens kommen nie mit, IP-Adressen nur gekürzt (letzte Stelle 0).
+  Steht „(nicht zugeordnet)“ hinter dem Akteur, kennt die Benutzerliste diese Adresse nicht.
+- **CSV exportieren** lädt die gefilterten Einträge herunter (höchstens 50 000 Zeilen). Jede Zeile
+  trägt ihren Fingerabdruck; am Ende stehen das Kettenende und der letzte Tagesanker.
+- **Kette prüfen** rechnet alle Fingerabdrücke nach und ändert dabei nichts. Ergebnis:
+  „✓ Kette unverändert“ oder „! Kette verändert ab Zeile …“ — dann bitte die Betriebsanleitung
+  `docs/betrieb/protokoll.md` hinzuziehen.
+- **Jetzt abholen** holt sofort nach, statt auf die nächste Minute zu warten.
+- **Stand je App** zeigt, ob jede App angebunden ist und wann zuletzt abgeholt wurde. „Abgelehnt“
+  zählt Zeilen, die die Prüfung beim Übernehmen nicht bestanden haben.
+
+Das zentrale Protokoll sehen nur Administratoren. Aufbewahrt wird es 730 Tage; ältere Einträge
+werden gezählt, aber derzeit nicht gelöscht.

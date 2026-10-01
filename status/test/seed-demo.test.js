@@ -83,3 +83,28 @@ test("P9: genau zwei Musterbau-Monitore erscheinen im Kundenportal, mit Anzeigen
     { name: "Website", portal_name: "Website", customer: "Musterbau GmbH" },
   ]);
 });
+
+test("Musterbau bekommt Verfügbarkeitsverlauf und zwei Störungen im Vormonat (Kundenbericht), zweiter Lauf ändert nichts", async () => {
+  const db = getDb();
+  const MR = require("../lib/monthly-report");
+  const A = require("../lib/availability");
+  const muster = db.prepare("SELECT id, central_id, name FROM customers WHERE name = 'Musterbau GmbH'").get();
+  const key = MR.previousMonthKey();
+  const b = MR.berlinMonthBounds(key);
+  A.setWatermark(db, Date.now()); // wie nach dem ersten Verdichtungslauf: Stundenzeilen vor „jetzt“ zählen
+  const r = MR.buildMonthlyAvailability(db, muster, key);
+  assert.deepEqual(r.monitors.map((m) => m.name), ["Mailserver", "Website"]);
+  for (const m of r.monitors) {
+    assert.ok(m.availabilityPercent > 99 && m.availabilityPercent < 100, `${m.name}: ${m.availabilityPercent}`);
+    assert.equal(m.incidents, 1);
+    assert.ok(m.downMinutes > 0);
+  }
+  assert.ok(r.total.availabilityPercent > 99 && r.total.availabilityPercent < 100);
+  // andere Kunden bleiben ohne künstlichen Verlauf
+  const other = db.prepare("SELECT id, central_id, name FROM customers WHERE name = 'Zahnarztpraxis Dr. Beispiel'").get();
+  assert.deepEqual(MR.buildMonthlyAvailability(db, other, key).monitors, []);
+  const rows = () => db.prepare("SELECT COUNT(*) AS n FROM checks_hourly WHERE hour_ts >= ? AND hour_ts < ?").get(b.start, b.end).n;
+  const before = rows();
+  await run({ dryRun: false });
+  assert.equal(rows(), before, "idempotent");
+});

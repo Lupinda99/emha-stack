@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // status.emha.app — internal + external monitoring for the whole stack and its customers'
 // endpoints. See lib/ for the actual logic; this file is routes + wiring only.
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
@@ -11,6 +12,8 @@ const path = require("path");
 
 const { getDb } = require("./lib/db");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { start: startScheduler, evaluateMonitor, acquire, release, inMaintenanceWithParents, monitorUrl: schedulerMonitorUrl } = require("./lib/scheduler");
 const ticketAlerts = require("./lib/ticket-alerts");
 const { normalizeTicketMode, ticketModeFromLegacy } = require("./lib/customer-automation");
@@ -26,11 +29,13 @@ const { touchHeartbeat } = require("./lib/heartbeat");
 const { sendToChannel, emailAvailable, validateWebhookTarget, startCentralStatusPolling, mailRoute } = require("./lib/alerts");
 const { exposedMessage } = require("./lib/errors");
 const { renderSlaPdf } = require("./lib/sla");
+const monthlyReport = require("./lib/monthly-report");
 const { diskUsage } = require("./lib/disk");
 const { rateLimiter } = require("./lib/ratelimit");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { visibleCustomerSql, isCustomerVisible, inactiveCustomerIds, filterVisibleRows } = require("./lib/customer-visibility");
 const { collectAlerts, groupAlerts, toAttentionItems } = require("./lib/attention");
+const { deadlineItems } = require("./lib/deadlines");
 const { validateDependsOn } = require("./lib/dependencies");
 const { search: searchStatus } = require("./lib/search");
 const OBJECT_REF = require("./lib/object-ref");
@@ -38,6 +43,8 @@ const RELATED = require("./lib/related");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { createPortalRouter } = require("./lib/portal-routes");
+const EXPORT_KIT = require("./lib/customer-export-kit");
+const { buildStatusExport } = require("./lib/customer-export");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
@@ -161,7 +168,7 @@ function createApp() {
   };
   // Nur für Tests: DNS-Basis ohne Netz (app.locals.snapshotDns = async () => ({ A: ["203.0.113.5"] })).
   app.locals.snapshotDns = undefined;
-  app.post("/api/internal/monitors/from-lookup", consoleFrom("lookup"), express.json({ limit: "8kb" }), async (req, res) => {
+  app.post("/api/internal/monitors/from-lookup", consoleFrom("lookup", "customers"), express.json({ limit: "8kb" }), async (req, res) => {
     const body = req.body || {};
     const spec = Object.prototype.hasOwnProperty.call(FROM_LOOKUP_KINDS, body.type) ? FROM_LOOKUP_KINDS[body.type] : null;
     if (!spec) return res.status(400).json({ error: "Unbekannter Typ" });
@@ -316,6 +323,10 @@ function createApp() {
     outboxRoutes.retry(req, res);
   });
 
+  // Zentrales Protokoll (P12): settings holt die Handlungen aus alert_log ab — dieselbe Prüfung wie
+  // /attention, dazu die Aufrufer-Allowlist (nur settings) in lib/audit-export.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "status", auth: consoleSecretOk, sources: auditSources(db) }));
+
   app.get("/api/internal/attention", consoleFrom("customers"), (req, res) => {
     const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL });
     res.json({ items: toAttentionItems(alerts) });
@@ -324,6 +335,18 @@ function createApp() {
   // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App, gleicher Schutz.
   app.get("/api/internal/assistant-catalog", consoleFrom("customers"), (req, res) => {
     res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
+  });
+
+  // Fristen (Paket P17 fristen): Domain-Ablauf und Zertifikat-Resttage je Monitor mit Kunde in der
+  // Normalform {kind, title, due, daysLeft, url, severity} — Quelle ist die letzte Messung, kein
+  // Netzaufruf. Ohne `customer` über alle Kunden (Dashboard-Kachel), `days` 1–365 (Vorgabe 90).
+  app.get("/api/internal/deadlines", consoleFrom("customers"), (req, res) => {
+    const rawCustomer = String(req.query.customer || "").trim();
+    if (rawCustomer && !/^[0-9a-f-]{8,64}$/i.test(rawCustomer)) return res.status(400).json({ error: "Ungültiger Kunde" });
+    const rawDays = req.query.days === undefined ? "90" : String(req.query.days);
+    const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
+    if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
+    res.json({ items: deadlineItems(db, { customerCentralId: rawCustomer || null, days, baseUrl: PUBLIC_BASE_URL }), days, customer: rawCustomer || null });
   });
 
   app.get("/api/internal/search", consoleFrom("customers"), (req, res) => {
@@ -398,6 +421,29 @@ function createApp() {
     if (publicPage) items.push({ kind: "count", label: "Öffentliche Statusseite", value: "aktiv", url: `${PUBLIC_BASE_URL}/p/${publicPage.token}` });
     res.json({ items });
   });
+
+  // Kundenbericht (P10 monatsbericht): Verfügbarkeit und Störungen eines Kunden für einen Kalendermonat
+  // (Europe/Berlin). Aufrufer ist der Service Desk (tickets), Geheimnis wie die übrigen Fan-out-Routen;
+  // unbekannter Kunde, Kunde im Papierkorb und fehlendes Geheimnis sind gleichermaßen 404 (Vertrag 2.2).
+  // Ein ungültiger oder zukünftiger Monat ist 400 — das Geheimnis ist da schon geprüft.
+  app.get("/api/internal/report/monthly", consoleFrom("tickets"), (req, res) => {
+    const centralId = String(req.query.customer || "").trim();
+    const customer = centralId ? db.prepare("SELECT id, central_id, name, active FROM customers WHERE central_id = ?").get(centralId) : null;
+    if (!customer || !customer.active) return res.status(404).json({ error: "Nicht gefunden" });
+    const month = String(req.query.month || "");
+    if (!monthlyReport.parseMonthKey(month)) return res.status(400).json({ error: "Monat muss im Format JJJJ-MM sein." });
+    if (monthlyReport.isFutureMonth(month)) return res.status(400).json({ error: "Monat liegt in der Zukunft." });
+    res.json(monthlyReport.buildMonthlyAvailability(db, customer, month));
+  });
+
+  // Export-Paket der Kundenakte (Paket P13 on-offboarding): Monitore + 90 Tage Verlauf eines
+  // Kunden (lib/customer-export.js). Geheimnis wie oben (404), dann nur der Kundenstamm, 3/h je Kunde.
+  const exportCustomer = EXPORT_KIT.exportHandler({
+    app: "status",
+    version: require("./package.json").version,
+    build: async (centralId, envelope) => buildStatusExport(db, centralId, envelope),
+  });
+  app.get("/api/internal/export", consoleFrom("customers"), (req, res) => exportCustomer(req, res));
 
   // P9 portal-eins: Statusseite im Kundenportal -- eigene Sperre (PORTAL_API_SECRET + signierter
   // Kontext mit Abschnitt „status“), deshalb VOR der App-Sperre; immer 404 bei falschem Aufrufer.

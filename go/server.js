@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // go.emha.app — multi-carrier tracking service. Short codes live at the site root, so the admin
 // SPA + its API are namespaced under /app and /api; see caddy/Caddyfile's go.emha.app block for the
 // public/authenticated split. This file only wires middleware + routers and starts the jobs; all

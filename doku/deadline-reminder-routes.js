@@ -9,13 +9,15 @@
 "use strict";
 
 const {
-  DEFAULT_STAGES, normalizeStages, fristartKey,
+  DEFAULT_STAGES, normalizeStages, fristartKey, defaultStagesFor,
 } = require("./lib/deadline-reminder");
 const { OWNER_SQL } = require("./assets-routes");
 
 const FRISTART_RE = /^asset:(\d+)$/;
 // m365: Verlängerung eines Microsoft-365-Abonnements (M365-Import, Migration 037).
-const KNOWN_KINDS = new Set(["asset", "license", "credential", "m365"]);
+// warranty: Garantieende eines Geräts (Migration 064, Paket P17 fristen).
+const KNOWN_KINDS = new Set(["asset", "license", "credential", "m365", "warranty"]);
+const KNOWN_FRISTARTEN = new Set(["license", "credential", "m365", "warranty"]);
 
 function register(app, { pool, logAudit, currentUser, isAdminReq }) {
   // Wie requireAdmin in documents-routes.js: eine Fristart-Vorgabe wirkt bei allen Kunden, deshalb
@@ -50,13 +52,14 @@ function register(app, { pool, logAudit, currentUser, isAdminReq }) {
       { fristart: "license", label: "Lizenzen", icon: "file-text" },
       { fristart: "credential", label: "Zugangsdaten-Erneuerung", icon: "lock" },
       { fristart: "m365", label: "Microsoft-365-Verlängerungen", icon: "file-text" },
+      { fristart: "warranty", label: "Garantie (Geräte)", icon: "shield" },
       ...types.rows.map((t) => ({ fristart: fristartKey("asset", t.id), label: t.name, icon: t.icon })),
     ];
     const items = base.map((f) => {
       const s = byFristart.get(f.fristart);
       return {
         ...f,
-        stages: s ? s.stages_json : DEFAULT_STAGES,
+        stages: s ? s.stages_json : defaultStagesFor(f.fristart),
         enabled: s ? s.enabled : true,
         custom: !!s,
         updatedAt: s ? s.updated_at : null,
@@ -69,7 +72,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq }) {
   app.put("/api/fristen/einstellungen/:fristart", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const fristart = String(req.params.fristart || "");
-    if (fristart !== "license" && fristart !== "credential" && fristart !== "m365" && !FRISTART_RE.test(fristart)) {
+    if (!KNOWN_FRISTARTEN.has(fristart) && !FRISTART_RE.test(fristart)) {
       return res.status(400).json({ error: "Unbekannte Fristart." });
     }
     const m = FRISTART_RE.exec(fristart);
@@ -107,7 +110,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq }) {
     const fristart = String(req.params.fristart || "");
     await pool.query(`DELETE FROM doku_reminder_settings WHERE fristart = $1`, [fristart]);
     await logAudit(pool, { entityType: "fristen_einstellung", entityName: fristart, action: "reset", actor: currentUser(req) });
-    res.json({ fristart, stages: DEFAULT_STAGES, enabled: true, custom: false });
+    res.json({ fristart, stages: defaultStagesFor(fristart), enabled: true, custom: false });
   });
 
   // Überschreibung/Abschaltung EINER einzelnen Frist. `stages: null` löscht die Überschreibung
@@ -120,7 +123,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq }) {
     const recordId = Number(req.body.recordId);
     if (!Number.isInteger(recordId) || recordId < 1) return res.status(400).json({ error: "Ungültiger Datensatz." });
     const fieldKey = String(req.body.fieldKey || "").trim().slice(0, 64) ||
-      (kind === "license" ? "ablaufdatum" : kind === "credential" ? "rotation" : kind === "m365" ? "verlaengerung" : "");
+      (kind === "license" ? "ablaufdatum" : kind === "credential" ? "rotation" : kind === "m365" ? "verlaengerung" : kind === "warranty" ? "warranty_until" : "");
     if (!fieldKey) return res.status(400).json({ error: "Feldschlüssel fehlt." });
 
     const owner = await pool.query(OWNER_SQL[kind], [recordId]);

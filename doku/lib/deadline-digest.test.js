@@ -137,3 +137,37 @@ test("Fristen jenseits von 30 Tagen fallen heraus", async () => {
   });
   assert.equal(items.length, 0);
 });
+
+// --- Garantie (Paket P17 fristen) -------------------------------------------------------------
+
+test("Garantie erscheint im Digest mit Gerätename und Datum, nie mit Seriennummer", async () => {
+  const calls = [];
+  const d = deps();
+  d.expiringWarranties = async (days) => {
+    assert.equal(days, 30);
+    return [{ id: 5, name: "Notebook Vertrieb 3", serial: "SN-GEHEIM-1", customer_id: 2, customer_name: "Bäckerei Muster", warranty_until: "2026-10-16" }];
+  };
+  const j = D.createDigestJob({
+    collectDeps: d,
+    notify: async (payload) => { calls.push(payload); return { ok: true, sent: 1, skipped: [] }; },
+    baseUrl: "https://doku.example", brandName: "Beispiel IT", log: { error: () => {} },
+  });
+  await j.runOnce({ now: MONDAY_0630 });
+  const text = calls[0].text;
+  assert.match(text, /Garantie „Notebook Vertrieb 3“ — 16\.10\.2026 \(in 18 Tagen\)/);
+  assert.ok(!text.includes("SN-GEHEIM-1"));
+});
+
+test("Ohne Garantie-Quelle bleibt der Digest unverändert (Abhängigkeit ist optional)", async () => {
+  const items = await D.collect({ ...deps(), now: MONDAY_0630 });
+  assert.ok(!items.some((i) => i.kind === "warranty"));
+});
+
+test("Garantie jenseits von 30 Tagen fällt aus dem Digest", async () => {
+  const items = await D.collect({
+    ...deps(),
+    expiringWarranties: async () => [{ id: 5, name: "NB", customer_id: 2, customer_name: "K", warranty_until: "2027-03-01" }],
+    now: MONDAY_0630,
+  });
+  assert.ok(!items.some((i) => i.kind === "warranty"));
+});

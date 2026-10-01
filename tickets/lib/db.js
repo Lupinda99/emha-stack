@@ -1321,6 +1321,69 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Paket P8 wissen-aus-ticket (2026-10-01): „Nicht für dieses Ticket" an der Karte „Wissen sichern?"
+  // der Ticketakte merkt den Zeitpunkt (ms), ab dem die Karte nicht mehr erscheint. NULL = nicht
+  // abgelehnt. Rein additiv; geprüft wird die Spalte, damit ein halb gelaufener Start nichts zerstört.
+  {
+    version: 49,
+    up: (db) => {
+      const has = db.prepare("PRAGMA table_info(tickets)").all().some((c) => c.name === "know_dismissed_at");
+      if (!has) db.exec("ALTER TABLE tickets ADD COLUMN know_dismissed_at INTEGER;");
+    },
+  },
+  // Paket P10 monatsbericht (2026-10-01): Läufe des automatischen Monatsbericht-Versands
+  // (lib/report-runs.js) — der Doppelversand-Schutz steht damit in der Datenbank statt im Speicher.
+  // Rein additiv.
+  { version: 50, up: (db) => require("./report-runs").migrate50(db) },
+  // P16 csat (2026-10-01), rein additiv. Das Portal bewertet seit Migration 24 (ticket_ratings); hier
+  // die Lücken: (1) customers.csat_enabled — Schalter je Kunde „Zufriedenheitsabfrage per Mail nach
+  // Abschluss“, Vorgabe AUS. (2) ticket_ratings.assignee — der Zuständige zum Zeitpunkt der Bewertung
+  // (Auswertung je Techniker, bleibt stabil, wenn das Ticket später umgehängt wird); alte Zeilen
+  // bekommen den heutigen Zuständigen nachgetragen. (3) csat_requests — je Ticket höchstens eine
+  // Abfrage-Mail (UNIQUE) und je Kontakt eine pro 7 Tage (Index auf contact + sent_at). Bewusst ohne
+  // customer_id (hängt über ticket_id an tickets, ON DELETE CASCADE) -- damit gehört die Tabelle nicht
+  // in VIS.CUSTOMER_REFS und blockiert kein Zusammenführen. contact_central_id ist nullable: die
+  // DSGVO-Anonymisierung (lib/contact-scrub.js) setzt ihn auf NULL. Idempotent (Spalten nur bei Bedarf).
+  {
+    version: 51,
+    up: (db) => {
+      const hasColumn = (table, column) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+      if (!hasColumn("customers", "csat_enabled")) db.exec("ALTER TABLE customers ADD COLUMN csat_enabled INTEGER NOT NULL DEFAULT 0");
+      if (!hasColumn("ticket_ratings", "assignee")) db.exec("ALTER TABLE ticket_ratings ADD COLUMN assignee TEXT");
+      db.exec(`
+        UPDATE ticket_ratings SET assignee = (SELECT t.assignee FROM tickets t WHERE t.id = ticket_ratings.ticket_id) WHERE assignee IS NULL;
+        CREATE TABLE IF NOT EXISTS csat_requests (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ticket_id INTEGER NOT NULL UNIQUE REFERENCES tickets(id) ON DELETE CASCADE,
+          contact_central_id TEXT,
+          sent_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_csat_requests_contact ON csat_requests(contact_central_id, sent_at);
+        CREATE INDEX IF NOT EXISTS idx_csat_requests_sent ON csat_requests(sent_at);
+      `);
+    },
+  },
+  // Paket P17 fristen (2026-10-01): Protokoll der Vertragsablauf-Erinnerungen (lib/contract-reminders.js).
+  // Eine Zeile je (Vertrag, Stufe 60/30/7, Ablaufdatum): das Datum gehört in den Schlüssel, damit die
+  // Stufen nach einer Verlängerung neu laufen — ohne es blockierte die Zeile des Vorjahres jede
+  // Erinnerung für immer. Folgt dem Vertrag (ON DELETE CASCADE); alte Zeilen bleiben als Verlauf.
+  // Rein additiv.
+  {
+    version: 52,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS contract_reminder_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          contract_id INTEGER NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+          stage INTEGER NOT NULL,
+          renews_at TEXT NOT NULL,
+          sent_at INTEGER NOT NULL,
+          UNIQUE (contract_id, stage, renews_at)
+        );
+        CREATE INDEX IF NOT EXISTS idx_contract_reminder_log_contract ON contract_reminder_log(contract_id);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

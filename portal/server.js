@@ -1,3 +1,4 @@
+"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // portal — Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md). Anmeldung
 // per Magic-Link (kein Authentik, kein Konto außer dem Kontakt im zentralen Kundenstamm),
 // Ticketliste und -detail NUR LESEN (Schritt 2 -- Anlegen/Antworten ist Schritt 3, absichtlich
@@ -22,6 +23,8 @@ const invite = require("./lib/invite");
 const RL = require("./lib/ratelimit");
 const { bucketIp } = require("./lib/net");
 const audit = require("./lib/audit");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const customersClient = require("./lib/customers-client");
 const portalEvents = require("./lib/portal-events");
 const ticketsClient = require("./lib/tickets-client");
@@ -208,6 +211,16 @@ function createApp(options = {}) {
     router.use((req, res) => res.status(404).end());
     app.use("/api/internal/contacts", router);
   }
+
+  // Zentrales Protokoll (P12): settings holt das Portal-Prüfprotokoll ab. EIGENES Geheimnis
+  // PORTAL_AUDIT_SECRET (nur portal + settings) — nicht PORTAL_ADMIN_SECRET, das settings sonst
+  // Einladen/Sitzungen beenden/Purge öffnen würde. Vor dem INTERNAL_SECRET-Gate, aus demselben Grund
+  // wie der Verwaltungsrouter darüber. Seit Welle C: Dienst-Token mit Absender nur settings
+  // (lib/service-auth.js); im Übergang zusätzlich PORTAL_AUDIT_SECRET (leer = nur noch per Token).
+  function auditAuthOk(req, allow = ["settings"]) {
+    return serviceAuth.authenticateService(req, { app: "portal", allow, legacy: process.env.PORTAL_AUDIT_SECRET || "" }).ok;
+  }
+  app.get("/api/internal/audit-export", createAuditExport({ app: "portal", auth: auditAuthOk, sources: auditSources(db) }));
 
   // --- Bauregel 13: Internal-Auth-Middleware als ERSTE Middleware jeder App -----------------------
   // Ohne eigene Anmeldung (kein Authentik) prüft nur dieses gemeinsame Geheimnis, dass die Anfrage
@@ -774,10 +787,16 @@ function createApp(options = {}) {
     res.json(r.data);
   });
 
+  // P16 csat: Kommentar zur Bewertung höchstens 500 Zeichen -- dieselbe Grenze wie public/rating.js und
+  // tickets (lib/csat.js COMMENT_MAX). Hier wird zuerst geprüft, damit zu langer Text gar nicht erst an
+  // tickets geht und keinen Aktionszähler verbraucht.
+  const RATING_COMMENT_MAX = 500;
   app.post("/api/tickets/:ref/rating", requireSession, requireCsrf, async (req, res) => {
-    if (!actionAllowed(req)) return res.status(429).json({ error: "Zu viele Aktionen in kurzer Zeit. Bitte später erneut versuchen." });
     const body = req.body || {};
-    const r = await ticketsClient.rating(ctxOf(req), req.params.ref, { score: body.score, comment: typeof body.comment === "string" ? body.comment : "" });
+    const comment = typeof body.comment === "string" ? body.comment : "";
+    if (comment.trim().length > RATING_COMMENT_MAX) return res.status(400).json({ error: `Bitte fassen Sie Ihren Kommentar auf höchstens ${RATING_COMMENT_MAX} Zeichen zusammen.` });
+    if (!actionAllowed(req)) return res.status(429).json({ error: "Zu viele Aktionen in kurzer Zeit. Bitte später erneut versuchen." });
+    const r = await ticketsClient.rating(ctxOf(req), req.params.ref, { score: body.score, comment });
     if (!r.ok) {
       if (r.status === 400 || r.status === 409) return res.status(r.status).json((r.data && r.data.error) ? { error: r.data.error } : { error: "Bitte die Angaben prüfen." });
       if (r.status === 404) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
