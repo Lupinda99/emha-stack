@@ -3174,7 +3174,8 @@ function ticketRelatedHtml(t) {
 async function renderTicketDetail(id) {
   const gen = ++ticketDetailGen;
   const stale = () => gen !== ticketDetailGen || activeTicketId !== id;
-  await Promise.all([loadCustomers(), loadUsers(), loadTeams().catch(() => []), loadTags(), loadActivityTypes().catch(() => ({}))]);
+  // loadTemplates: „Aufgaben aus Vorlage hinzufügen“ (tasks.js) braucht die Ticket-Vorlagen auch beim direkten Öffnen der Akte.
+  await Promise.all([loadCustomers(), loadUsers(), loadTeams().catch(() => []), loadTags(), loadTemplates().catch(() => []), loadActivityTypes().catch(() => ({}))]);
   if (stale()) return false;
   let t;
   try {
@@ -3383,7 +3384,7 @@ async function renderTicketDetail(id) {
       <div class="work-col is-scroll ticket-col" role="region" aria-label="Planung, Anhänge und Hilfen">
         ${appointmentCardHtml(t)}
 
-        ${foldCardHtml("fold-check", "Aufgaben", taskProgressWord(t.checklist.length, t.checklistDone), tasksBodyHtml(t, { editable: can("tickets.bearbeiten"), templates: taskTemplatesAvailable() }), { open: t.checklist.length > 0 })}
+        ${foldCardHtml("fold-check", "Aufgaben", taskFoldCount(t.checklist.length, t.checklistDone), tasksBodyHtml(t, { editable: can("tickets.bearbeiten"), templates: taskTemplatesAvailable() }), { open: t.checklist.length > 0 })}
 
         ${foldCardHtml("fold-files", "Anhänge", t.attachments.length, `
           ${t.attachments.length === 0 ? `<p class="muted">Erlaubt sind ${escapeHtml((meta.limits.attachmentExtensions || []).map((e) => "." + e).join(", "))} bis ${fmtBytes(meta.limits.attachmentBytes)} je Datei.</p>` : `<ul class="file-list">${t.attachments.map((a) => attachmentItemHtml(a, t.customerPortalEnabled)).join("")}</ul>`}

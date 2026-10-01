@@ -20,6 +20,11 @@ function taskProgressWord(total, done) {
   return `${done} von ${total} erledigt`;
 }
 
+// Zahl in der Kartenüberschrift: ohne Aufgaben nur „0“, sonst der Fortschritt als Wort.
+function taskFoldCount(total, done) {
+  return total ? taskProgressWord(total, done) : "0";
+}
+
 function tasksOpenOf(ticket) {
   return (ticket.checklist || []).filter((i) => !i.done);
 }
@@ -210,7 +215,7 @@ function taskEditRowHtml(text, index, count) {
 // items: Liste von Texten; max: Obergrenze je Ticket.
 function taskEditorHtml(items, { id = "task-editor", label = "Aufgaben", max = 50 } = {}) {
   const rows = (items && items.length ? items : []).map((x, i, a) => taskEditRowHtml(x, i, a.length)).join("");
-  return `<div class="field task-editor" id="${id}" data-max="${max}">
+  return `<div class="field task-editor is-full" id="${id}" data-max="${max}">
     <span class="field-label" id="${id}-label">${escapeHtml(label)}</span>
     <ol class="task-edit-list" aria-labelledby="${id}-label">${rows}</ol>
     <div class="toolbar"><button type="button" class="btn btn-ghost btn-sm task-edit-add">${PLUS_ICON} Aufgabe hinzufügen</button></div>

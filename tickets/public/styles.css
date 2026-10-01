@@ -254,7 +254,7 @@
 .tt-table .tt-body { white-space: pre-line; color: var(--muted); max-width: 40rem; }
 /* Textbausteine (D3): Variablenliste, Vorschau vor dem Einfügen. Nicht Aufgelöstes ([?name]) steht
    mit Wort und Rahmen da, nicht nur in einer Farbe. */
-.tt-vars { list-style: none; margin: var(--space-2) 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--space-1) var(--space-4); font-size: var(--fs-sm); }
+.tt-vars { list-style: none; margin: var(--space-2) 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--space-1) var(--space-4); font-size: var(--fs-sm); }
 .rt-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 .rt-missing { background: transparent; color: var(--warn); font-weight: var(--fw-semibold); border-bottom: 2px dashed currentColor; }
 

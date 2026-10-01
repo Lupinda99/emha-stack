@@ -35,7 +35,9 @@ const ITEMS = [
 const ticket = (over = {}) => ({ id: 7, checklist: ITEMS, checklistDone: 1, requireChecklistBeforeClose: false, ...over });
 
 test("Fortschritt steht als Wort, nie nur als Balken", () => {
-  const { taskProgressWord } = load("tasks.js", {}, ["taskProgressWord"]);
+  const { taskProgressWord, taskFoldCount } = load("tasks.js", {}, ["taskProgressWord", "taskFoldCount"]);
+  assert.equal(taskFoldCount(0, 0), "0");
+  assert.equal(taskFoldCount(5, 3), "3 von 5 erledigt");
   assert.equal(taskProgressWord(0, 0), "Keine Aufgaben");
   assert.equal(taskProgressWord(5, 3), "3 von 5 erledigt");
   assert.equal(taskProgressWord(5, 5), "5 von 5 erledigt");
@@ -235,7 +237,7 @@ test("Textbausteine im Quelltext: Auswahl mit Suche, Vorschau vor dem Einfügen,
 
 test("Anbindung in app.js und index.html: Karte „Aufgaben“, Rückfrage vor der Zeitmessung, Brett-Verschieben, Verlauf, Seitentitel, Ladereihenfolge", () => {
   const app = pub("app.js");
-  assert.match(app, /foldCardHtml\("fold-check", "Aufgaben", taskProgressWord\(/);
+  assert.match(app, /foldCardHtml\("fold-check", "Aufgaben", taskFoldCount\(/);
   assert.doesNotMatch(app, /foldCardHtml\("fold-check", "Checkliste"/);
   assert.match(app, /wireTasks\(view, t, \{ rerender: render \}\)/);
   const confirmFn = app.slice(app.indexOf("async function confirmStatusIfNeeded"), app.indexOf("document.getElementById(\"td-status\")"));
