@@ -237,7 +237,10 @@ immer erst zentral.
    `customers/client/customers-caller.js`). Die App in die Allowlist von
    `customers/lib/caller-auth.js` eintragen, `CUSTOMERS_SECRET_<APP>` bei customers durchreichen
    und in `scripts/secrets/add-customers-secrets.sh` ergänzen — `scripts/test/customers-secrets-env.test.js`
-   prüft die ganze Kette.
+   prüft die ganze Kette. Seit 2026-10-01 außerdem Dienst-Tokens: Kopie von
+   `customers/client/service-auth.js` nach `<app>/lib/`, die App in `scripts/secrets/service-keys.js`
+   (`APPS`) und compose (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`, `SERVICE_AUTH_STRICT`) eintragen —
+   `scripts/test/service-auth-env.test.js`; Betrieb in `docs/betrieb/service-auth.md`.
 4. **Sync beim Start**: `await sync.start()` — Übernahme der vorhandenen Zeilen, erster Pull,
    Timer (60 s, `unref()`). Vor jeder Kundenliste `await sync.ensureFresh()` (Pull, wenn der
    letzte älter als 30 s ist; Fehler werden dabei geschluckt). Ein Kunde mit `purgedAt` im Pull
@@ -248,9 +251,11 @@ immer erst zentral.
    `sync.rename()`, `sync.remove()`. Ein `CustomersUnavailableError` wird zu
    `503 { error: "Kundenstamm nicht erreichbar" }`, ein Fehler mit `status === 409` zu einem 409
    mit `existing`.
-6. **Cockpit-Endpunkt anbieten**: `GET /api/internal/customers/:centralId/summary`, geprüft
-   ausschließlich gegen `CUSTOMERS_INTERNAL_SECRET` (nicht gegen das app-eigene Geheimnis),
-   Antwort `{ items: [{ label, value, url }] }`.
+6. **Cockpit-Endpunkt anbieten**: `GET /api/internal/customers/:centralId/summary`, geprüft mit
+   `serviceAuth.authenticateService(req, { app: "<app>", allow: ["customers"], legacy: CUSTOMERS_INTERNAL_SECRET })`
+   (Dienst-Token vom Kundenstamm; das gemeinsame Geheimnis nur im Übergang, nie das app-eigene),
+   Antwort `{ items: [{ label, value, url }] }`. Aufrufe anderer Dienste immer über
+   `serviceFetch("<ziel>", url, { legacySecret, … })` — nie eigene `X-Internal-Auth`-Header.
 
 ### Codebeispiel (SQLite-App, z. B. tickets)
 
@@ -386,6 +391,23 @@ Zustandswechsel, Zertifikat bis `validTo`, Störungsmeldungen), runbooks (Durchl
 an jede Kundenwebsite mit. **Invariante: der aktive Kunde ist niemals eine Autorisierungsquelle.**
 Jede Prüfung leitet den Kunden aus dem eigenen Pfad- oder Query-Parameter ab; dafür gibt es einen
 Regressionstest.
+
+### Sammel-Katalog des Assistenten (Paket P5, 2026-10-01)
+
+`GET /api/console/assistant-catalog` liefert die Übergabe-Ziele aller Apps, die der Nutzer sehen und benutzen darf:
+`{ catalog: [{ app, label, host, actions[] }], degraded }`. Quelle je App ist `GET /api/internal/assistant-catalog`
+(`lib/assistant-catalog.js` der App; Fähigkeit `assistant` in `lib/console/modules.js`, derselbe Fan-out wie `/attention`,
+5 Minuten Cache, Mengenbremse 30/min je Nutzer). Der Kundenstamm führt seine eigenen Aktionen lokal. Antworten der Apps
+werden misstrauisch gelesen (`client/assistant-handoff.js`: bekannte App, bekannte Felder, wohlgeformtes Ziel; der Host
+entsteht nur aus Slug + `DOMAIN`). Rechtefilter serverseitig: Authentik-Gruppe für den Zugang, `stack-perms` für die
+Aktion (Admins immer); nicht erlaubte Aktionen werden nicht geliefert, ohne Rechteauskunft fallen Aktionen mit Recht weg.
+Eine Aktion ist ein Übergabe-Ziel (Deep-Link mit vorbefüllten Feldern), nie eine Ausführung. pass hat Datei und Route,
+hängt aber nicht am Fan-out (kein Fan-out-Geheimnis).
+
+Für den Assistenten von doku und tickets gibt es denselben Katalog serverseitig: `GET /api/internal/assistant-catalog`
+(Allowlist doku/tickets in `lib/caller-auth.js`), Nutzer und Gruppen in `X-Console-Actor`/`X-Console-Groups`, derselbe
+Filter und Cache wie die Console-Route. Die Apps holen ihn mit `createCatalogClient` aus `client/assistant-handoff.js`;
+das Widget schickt seit Welle A keinen Katalog mehr mit.
 
 ## Abgleich
 

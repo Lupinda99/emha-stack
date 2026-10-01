@@ -388,6 +388,7 @@ function validateSend(input) {
 }
 
 // --- interne API: notify ----------------------------------------------------------------------
+const CHAT_SEVERITIES = { info: "info", warning: "warning", warn: "warning", critical: "critical" };
 function validateNotify(input, getEvent) {
   const src = input && typeof input === "object" ? input : {};
   const errors = {};
@@ -407,7 +408,14 @@ function validateNotify(input, getEvent) {
     // Nahtstellen R3: eine App mit eigenem Mailweg (tickets mit TICKETS_SMTP_HOST) will nur den
     // Posteingang füllen — channels: ["inapp"]. Ohne Angabe: Mail und In-App wie bisher.
     inappOnly: false,
+    // P14 chat-kanaele: optionale Zusatzangaben für den dritten Kanal „Chat" (Kundenfilter, Schwere).
+    // Kaputte Werte entfallen (null), statt die Meldung zu kippen — Mail und Glocke laufen weiter.
+    customerId: null,
+    customerName: line(src.customerName, 150) || null,
+    severity: CHAT_SEVERITIES[String(src.severity == null ? "" : src.severity).trim().toLowerCase()] || null,
   };
+  const customerId = line(src.customerId, 80);
+  if (/^[A-Za-z0-9_-]{1,80}$/.test(customerId)) value.customerId = customerId;
   if (src.channels !== undefined) {
     const ch = Array.isArray(src.channels) ? [...new Set(src.channels.map((c) => String(c)))] : null;
     if (!ch || !ch.length || ch.some((c) => c !== "inapp" && c !== "mail")) errors.channels = "channels: Liste aus \"mail\" und/oder \"inapp\".";

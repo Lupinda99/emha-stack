@@ -88,4 +88,19 @@ function emitterAvailable(db) {
   return !!loadEmitter(db);
 }
 
-module.exports = { emitStackEvent, emitterAvailable, stopEmitter, resetEmitterForTests };
+// Für die internen Outbox-Routen (GET /api/internal/events/outbox-status, POST …/outbox-retry):
+// der Emitter oder null, wenn Ereignisse aus sind. Lädt bei Bedarf wie emitStackEvent().
+function currentEmitter(db) {
+  return loadEmitter(db);
+}
+
+// Handler der Bibliothek (lib/stack-events.js outboxHandlers) — ohne Bibliothek null.
+function outboxHandlers(db) {
+  try {
+    return require("./stack-events").outboxHandlers({ app: "status", getEmitter: () => loadEmitter(db) });
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { emitStackEvent, emitterAvailable, stopEmitter, resetEmitterForTests, currentEmitter, outboxHandlers };

@@ -9,6 +9,7 @@
 //     m365: { tenantId, clientId, mailbox, inbound, clientSecretEnc? } }
 // Die *Enc-Felder verlassen dieses Modul nie; publicConfig() ersetzt sie durch { set: true }.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 const { kvGet, kvSet } = require("./db");
 const secrets = require("./secrets");
 const { keyAvailable } = secrets;
@@ -50,7 +51,7 @@ async function refreshTicketsInbound({ fetch: fetchImpl, ticketsUrl, secret } = 
   const url = `${ticketsUrl || process.env.TICKETS_URL || "http://tickets:3000"}/api/internal/mail/inbound`;
   const key = secret !== undefined ? secret : process.env.TICKETS_INBOUND_SECRET || "";
   try {
-    const res = await f(url, { headers: { "x-internal-auth": key, accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+    const res = await serviceFetch("tickets", url, { fetch: f, iss: "settings", legacySecret: key, headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
     const data = await res.json().catch(() => ({}));
     if (res.ok && typeof data.accepting === "boolean") {
       ticketsInbound = { accepting: data.accepting, reason: data.reason || null, checkedAt: Date.now() };

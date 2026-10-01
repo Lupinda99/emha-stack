@@ -9,6 +9,7 @@
 //
 // Übernommen werden ausschließlich Anzeigefelder. Selbst wenn doku mehr schicken sollte
 // (Zugangsdaten o. Ä.), wird es hier weggeworfen, bevor es den Browser erreicht.
+const { serviceFetch } = require("./service-auth");
 const dokuDevices = require("./doku-devices");
 
 const DEFAULT_TIMEOUT_MS = 4000;
@@ -31,8 +32,11 @@ async function fetchUsers(centralId, { baseUrl = dokuDevices.DEFAULT_BASE_URL, s
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(centralId)}/users`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+    const res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/users`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     // 404: Kunde in doku unbekannt ODER Endpunkt noch nicht ausgerollt — beides heißt „keine

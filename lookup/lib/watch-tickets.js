@@ -1,4 +1,5 @@
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 // Watchlist-Befund → Ticket (Tiefe-Runde, Paket alarm-ticket). Je Eintrag schaltbar
 // („Ticket bei Befund", entry.ticketOnFinding, Vorgabe aus). Nach jeder Prüfung (Stundenlauf,
@@ -148,9 +149,12 @@ function createWatchTickets({ baseUrl, secret, publicBase, fetchImpl, outboxFile
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const res = await doFetch(`${root}/api/internal/alerts`, {
+      const res = await serviceFetch("tickets", `${root}/api/internal/alerts`, {
+        fetch: doFetch,
+        iss: "lookup",
+        legacySecret: secret,
         method: "POST",
-        headers: { "content-type": "application/json", "X-Internal-Auth": secret, "X-Origin-App": "lookup" },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
         signal: controller.signal,
       });

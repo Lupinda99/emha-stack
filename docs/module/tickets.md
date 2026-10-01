@@ -1348,6 +1348,15 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   `POST /api/assistant/interpret` **führt nie etwas aus**: es übersetzt eine Anfrage in genau einen
   Vorschlag, den ein Mensch bestätigt; ausgeführt wird danach über die normale Schnittstelle mit
   den Rechten des angemeldeten Nutzers.
+- **Übergabe an andere Apps** (Paket P5): den Sammel-Katalog holt der Server seit Welle A selbst beim Kundenstamm
+  (`GET /api/internal/assistant-catalog` per Dienst-Token für den angemeldeten Nutzer, `createCatalogClient` aus
+  `lib/assistant-handoff.js`, 60 s je Nutzer gecacht); ein Feld `assistantCatalog` im Browser-Request wird ignoriert.
+  Der Katalog wird mit `lib/assistant-handoff.js` noch einmal vollständig geprüft. Antwortet das Modell
+  mit `app.aktion` (z. B. `know.create_entry`), prüft der Server Name und Parameter gegen den Katalog, löst Kunde und
+  Ticket aus der Liste im Prompt auf (zentrale Kennung, Ticketnummer; für Übergaben stehen auch die 15 zuletzt gelösten
+  Tickets darin) und antwortet `{ kind: "handoff", app, url, title, description }`. Die URL baut die Bibliothek aus
+  Slug + `DOMAIN`, nie aus dem Modelltext. Die Ziel-App befüllt ihr Formular (`from=tickets:T-<nr>`), gespeichert wird
+  erst dort. Katalog der App selbst: `lib/assistant-catalog.js` (Ticket anlegen, Tickets eines Kunden öffnen).
 - `GET /api/assistant/profile` liefert dem Widget Titel („Service-Desk-Assistent“), Einleitung,
   Beispiele und die Fähigkeiten mit ihrem Risiko (`read`/`write`).
 - **Lesende Fähigkeiten** (Antwort sofort als Text, keine Bestätigungskarte): Ticket
@@ -1549,7 +1558,14 @@ DNS-Auflösung mit `lib/ssrf-guard.js`, verbunden wird mit genau dieser Adresse 
 `lookup`, TLS prüft den Hostnamen), Weiterleitungen werden nicht verfolgt. Ereignisse
 `ticket.created`, `ticket.updated` (je Takt und Ticket zusammengefasst, `changes` = Arten aus dem
 Verlauf), `ticket.status_changed` (`change.from/to`), `ticket.commented` (interne Notizen nur mit
-Schalter), `alert.created` (neue Zeile in `ticket_alerts`). Ein Takt alle 5 s (`start()`) liest
+Schalter), `alert.created` (neue Zeile in `ticket_alerts`). Seit dem Ereignis-Rückgrat (2026-10-01)
+zusätzlich jeder Typ des Katalogs `lib/stack-events.js` (Geräte, Alarme, Backups, Wissen, Portal …):
+customers liefert sie an `POST /api/internal/events/ingest` (consoleAuthOk), `ingestStackEvents()`
+legt je abonniertem Webhook eine Zustellung an (`stack_event_id`, Migration 47, eindeutig je
+Webhook), Recht `perm` des Katalogeintrags beim Besitzer, Ticket-Typen nach Sichtbarkeit; lokal
+entstehende Namen (`ticket.created`, `ticket.commented`) nie zusätzlich. `lib/stack-relay.js` legt
+`ticket.assigned`/`ticket.commented` aus `ticket_events`/`ticket_comments` in die Outbox
+(`stack_event_cursor`). Ein Takt alle 5 s (`start()`) liest
 `ticket_events`/`ticket_comments`/`ticket_alerts` ab `webhook_cursor` — erfasst damit jeden
 Änderungsweg (Oberfläche, API, Mail, Portal, Regeln, 3CX). Nur Tickets, die der **Besitzer** des
 Webhooks sehen darf; settings nicht erreichbar → Takt wartet, ohne den Stand zu verschieben;

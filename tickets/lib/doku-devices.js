@@ -8,6 +8,7 @@
 //
 // Alles, was schiefgehen kann (kein Secret, doku nicht erreichbar, 404, Zeitüberschreitung),
 // endet in { available: false, reason } — nie in einem Fehler, der eine Ticketansicht sprengt.
+const { serviceFetch } = require("./service-auth");
 const DEFAULT_BASE_URL = "http://doku:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 const MAX_DEVICES = 200;
@@ -51,8 +52,11 @@ async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fet
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+    const res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     // 404 heißt bei doku sowohl „Kunde dort unbekannt" als auch „Endpunkt gibt es noch nicht" —
@@ -81,8 +85,11 @@ async function fetchBillingCounts(centralId, { baseUrl = DEFAULT_BASE_URL, secre
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(centralId)}/billing-counts`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+    const res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/billing-counts`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     if (res.status === 404) return { available: false, reason: "nicht-gefunden" };

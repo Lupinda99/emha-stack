@@ -10,6 +10,7 @@
 // ergibt {ok:false, reason}, der Aufrufer entscheidet über die Fehlermeldung.
 "use strict";
 
+const { serviceFetch } = require("./service-auth");
 function config() {
   return {
     secret: process.env.PORTAL_ADMIN_SECRET || "",
@@ -21,9 +22,10 @@ async function call(method, path, { timeoutMs = 5000 } = {}) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await fetch(`${baseUrl}${path}`, {
+    const res = await serviceFetch("portal", `${baseUrl}${path}`, {
       method,
-      headers: { "X-Internal-Auth": secret, Accept: "application/json" },
+      legacySecret: secret,
+      headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.status === 404) return { ok: false, reason: "nicht-gefunden", status: 404 };

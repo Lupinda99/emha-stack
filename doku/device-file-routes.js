@@ -26,6 +26,7 @@
 // Pool und ruft app.listen() auf — nicht `node --test`-fähig): dieselbe Begründung wie
 // rack-routes.js.
 "use strict";
+const { serviceFetch } = require("./lib/service-auth");
 
 // Weiterleitung alter Schlüssel zusammengeführter Geräte (Migration 034, Tiefen-Audit A1).
 const deviceMerge = require("./device-merge");
@@ -70,12 +71,15 @@ function fleetStateIndex(fleetItems, state) {
 const DEFAULT_TIMEOUT_MS = 3000;
 const LIST_TARGET_LIMIT = 200; // Sammelaufrufe für die Liste (status/tickets) — s. Punkt 3/4 oben.
 
+// opts.aud = Ziel-App des Dienst-Tokens, opts.legacySecret = altes Geheimnis (Übergang); Header
+// setzt serviceFetch (lib/service-auth.js, Paket service-auth).
 async function timeoutFetch(url, opts, timeoutMs, fetchImpl) {
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
+  const { aud, ...init } = opts;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await doFetch(url, { ...opts, signal: controller.signal });
+    return await serviceFetch(aud, url, { ...init, iss: "doku", fetch: doFetch, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
@@ -98,7 +102,7 @@ async function fetchDeviceTickets({ ticketsUrl, secret, centralId, deviceKey, ca
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/devices/tickets?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
-      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", ...callerHeaders(caller), accept: "application/json" } },
+      { aud: "tickets", legacySecret: secret, headers: { ...callerHeaders(caller), accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -126,7 +130,7 @@ async function fetchMonitorsByTarget({ statusUrl, secret, targets, fetchImpl, ti
   try {
     const res = await timeoutFetch(
       `${statusUrl}/api/internal/monitors/by-target?targets=${encodeURIComponent(list.join(","))}`,
-      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" } },
+      { aud: "status", legacySecret: secret, headers: { accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -149,7 +153,9 @@ async function createDeviceMonitor({ statusUrl, secret, host, deviceName, centra
       `${statusUrl}/api/internal/monitors/from-device`,
       {
         method: "POST",
-        headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", "content-type": "application/json", accept: "application/json" },
+        aud: "status",
+        legacySecret: secret,
+        headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify({ host, deviceName: deviceName || "", customerCentralId: centralId || "" }),
       },
       timeoutMs,
@@ -171,7 +177,7 @@ async function fetchDeviceRuns({ runbooksUrl, secret, centralId, deviceKey, fetc
   try {
     const res = await timeoutFetch(
       `${runbooksUrl}/api/internal/devices/runs?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
-      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" } },
+      { aud: "runbooks", legacySecret: secret, headers: { accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -193,7 +199,7 @@ async function fetchEmergencySystem({ emergencyUrl, secret, centralId, deviceKey
   try {
     const res = await timeoutFetch(
       `${emergencyUrl}/api/internal/customers/${encodeURIComponent(centralId)}/systems/by-source?key=${encodeURIComponent(deviceKey)}`,
-      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" } },
+      { aud: "emergency", legacySecret: secret, headers: { accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -215,7 +221,7 @@ async function fetchTicketCountsByDevice({ ticketsUrl, secret, centralId, device
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/devices/tickets-by-device?customer=${encodeURIComponent(centralId)}&devices=${encodeURIComponent(keys.join(","))}`,
-      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", ...callerHeaders(caller), accept: "application/json" } },
+      { aud: "tickets", legacySecret: secret, headers: { ...callerHeaders(caller), accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -235,7 +241,7 @@ async function fetchKnowledge({ knowUrl, secret, query, fetchImpl, timeoutMs = D
   try {
     const res = await timeoutFetch(
       `${knowUrl}/api/internal/search?q=${encodeURIComponent(q)}`,
-      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" } },
+      { aud: "know", legacySecret: secret, headers: { accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );

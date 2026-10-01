@@ -26,8 +26,8 @@
 //   - Handbuch: nur Kapitel mit zielgruppe „kunde“, die zusätzlich freigeschaltet sind
 //     (Tabelle handbook_portal).
 "use strict";
+const serviceAuth = require("./service-auth");
 const express = require("express");
-const crypto = require("crypto");
 const path = require("path");
 const portalContext = require("./portal-context");
 
@@ -39,11 +39,9 @@ function visibleEntrySql(param, prefix = "") {
   return `(${prefix}portal_visible = true AND ${prefix}portal_released_at IS NOT NULL AND (${prefix}visibility = 'alle' OR (${prefix}visibility = 'kunde' AND ${prefix}customer_central_id = ${param})))`;
 }
 
+// Dienst-Token von portal (Paket service-auth), im Übergang PORTAL_API_SECRET.
 function secretOk(req, secret) {
-  if (!secret) return false;
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(secret);
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
+  return serviceAuth.authenticateService(req, { app: "know", allow: ["portal"], legacy: secret }).ok;
 }
 
 function steps(value) {

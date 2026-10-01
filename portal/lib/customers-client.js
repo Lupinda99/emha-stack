@@ -6,6 +6,7 @@
 // {ok:false}, der Aufrufer entscheidet, ob das ein 503 (Live-Check, fail closed) oder ein "keine
 // Kandidaten" (Login) ist.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 function config() {
   return {
@@ -18,12 +19,12 @@ async function call(method, path, { body, timeoutMs = 4000, headers = {} } = {})
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const init = { method, headers: { "X-Internal-Auth": secret, Accept: "application/json", ...headers }, signal: AbortSignal.timeout(timeoutMs) };
+    const init = { method, legacySecret: secret, headers: { Accept: "application/json", ...headers }, signal: AbortSignal.timeout(timeoutMs) };
     if (body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }
-    const res = await fetch(`${baseUrl}${path}`, init);
+    const res = await serviceFetch("customers", `${baseUrl}${path}`, init);
     if (res.status === 404) return { ok: false, reason: "nicht-gefunden", status: 404 };
     if (!res.ok) return { ok: false, reason: `http-${res.status}`, status: res.status, data: await res.json().catch(() => null) };
     const data = await res.json().catch(() => null);
@@ -61,8 +62,9 @@ async function customerLogo(customerId) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false };
   try {
-    const res = await fetch(`${baseUrl}/api/internal/portal/customers/${encodeURIComponent(customerId)}/logo`, {
-      headers: { "X-Internal-Auth": secret },
+    const res = await serviceFetch("customers", `${baseUrl}/api/internal/portal/customers/${encodeURIComponent(customerId)}/logo`, {
+      legacySecret: secret,
+      headers: {},
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) return { ok: false };
@@ -79,4 +81,12 @@ function updateProfile(contactId, context, body) {
   return call("PATCH", `/api/internal/portal/contacts/${encodeURIComponent(contactId)}/profile`, { body, headers: { "X-Portal-Context": context || "" } });
 }
 
-module.exports = { updateProfile, loginCandidates, liveContact, customerLogo };
+// Ereignis-Rückgrat (2026-10-01): portal.login/portal.request an den eigenen Pfad des Portals
+// (customers nimmt dort nur portal.*-Typen an). Rückgabe in der Form, die lib/stack-events.js als
+// `transport` erwartet: { ok, status, body }.
+async function postEvents(payload) {
+  const r = await call("POST", "/api/internal/portal/events", { body: payload, timeoutMs: 4000 });
+  return { ok: !!r.ok, status: r.ok ? 200 : r.status || 0, body: r.ok ? r.data : null, error: r.ok ? null : r.reason || null };
+}
+
+module.exports = { updateProfile, loginCandidates, liveContact, customerLogo, postEvents };

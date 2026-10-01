@@ -2,7 +2,7 @@
 // ihnen im Docker-Netz `web` unter ihrem Dienstnamen nach einer Zusammenfassung zu diesem Kunden:
 //
 //   GET http://<slug>:3000/api/internal/customers/<centralId>/summary
-//   Header: X-Internal-Auth: <CUSTOMERS_INTERNAL_SECRET>
+//   Header: X-Service-Token (lib/service-auth.js; Übergang: CUSTOMERS_INTERNAL_SECRET)
 //   Antwort: { items: [{ kind: "count", label: "Offene Tickets", value: 3, url: "https://tickets.<domain>/…" }] }
 //
 // Die App kennt den Kunden über ihre Spalte `central_id`. Antwortet sie nicht, fehlerhaft oder zu

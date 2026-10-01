@@ -1,6 +1,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "doku" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const nodeCrypto = require("crypto");
 const path = require("path");
@@ -28,6 +30,9 @@ const commandBus = require("./lib/command-bus");
 const commandGuard = require("./lib/command-guard");
 const rmmHold = require("./lib/rmm-hold");
 const overviewText = require("./lib/rmm-overview-text");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
+const assistantForeign = require("./lib/assistant-foreign");
 const commandQueue = require("./command-queue");
 const enrollGuard = require("./lib/enroll-guard");
 const policyStore = require("./policy-store");
@@ -46,6 +51,7 @@ const userNavRoutes = require("./user-nav-routes");
 const registerRackRoutes = require("./rack-routes");
 const toolsRoutes = require("./tools-routes");
 const centralCustomers = require("./central-customers");
+const dokuEvents = require("./lib/doku-events");
 const { runDataMigrations } = require("./data-migrations");
 const searchLinks = require("./lib/search-links");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
@@ -156,8 +162,10 @@ const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
 async function fetchCentralContacts(centralId) {
   if (!CUSTOMERS_INTERNAL_SECRET || !centralId) return [];
   try {
-    const res = await fetch(`${CUSTOMERS_URL.replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(centralId)}/contacts`, {
-      headers: { "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET, "X-Origin-App": "doku", accept: "application/json" },
+    const res = await serviceAuth.serviceFetch("customers", `${CUSTOMERS_URL.replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(centralId)}/contacts`, {
+      iss: "doku",
+      legacySecret: CUSTOMERS_INTERNAL_SECRET,
+      headers: { accept: "application/json" },
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return [];
@@ -207,6 +215,21 @@ app.use(
   })
 );
 
+// „Verknüpft" (Paket objektref, 2026-10-01): Verknüpfungen einer Objektreferenz für den Chip
+// (lib/related.js). Dasselbe Geheimnis und dieselbe Stelle wie die Console-Endpunkte darüber (VOR
+// der Sperre, sonst 404). Rechte des Aufrufers: consolePermissionSet() — ohne tool-doku leer,
+// Alarme/Agent nur mit rmm.view, Zugangsdaten nur als Zahl und nur mit doku.secrets.
+app.use(
+  "/api/internal/related",
+  require("./lib/related").relatedRouter({ getPool: () => pool, secret: CUSTOMERS_INTERNAL_SECRET, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
+);
+// Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleiches Geheimnis und
+// gleiche Stelle wie die Fan-out-Endpunkte darüber (vor der App-Sperre), sonst 404.
+app.get("/api/internal/assistant-catalog", (req, res) => {
+  if (!centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
+  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
+});
+
 // Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
 // auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der
 // App-eigenen Sperre; ohne gesetztes Geheimnis 404.
@@ -222,11 +245,28 @@ app.use(
   require("./lib/rmm-status-internal").rmmStatusRouter({ express, getPool: () => pool })
 );
 
+// Ereignis-Rückgrat (2026-10-01): Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse"
+// in settings über customers). Dieselbe Prüfung wie die Fan-out-Endpunkte darüber (Dienst-Token
+// nur von customers, im Übergang CUSTOMERS_INTERNAL_SECRET, sonst 404) — daher ebenfalls VOR der Sperre.
+{
+  const outboxRoutes = dokuEvents.outboxHandlers();
+  const fanoutSecretOk = (req) => centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET, ["customers"]);
+  app.get("/api/internal/events/outbox-status", (req, res) => {
+    if (!outboxRoutes || !fanoutSecretOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    outboxRoutes.status(req, res);
+  });
+  app.post("/api/internal/events/outbox-retry", (req, res) => {
+    if (!outboxRoutes || !fanoutSecretOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    outboxRoutes.retry(req, res);
+  });
+}
+
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+// App-Sperre (Caddy → doku): dauerhaft das Geheimnis INTERNAL_SECRET (= DOKU_INTERNAL_SECRET),
+// kein Dienst-Token — Ausnahme nur GET /metrics für status (lib/metrics-access.js).
+const { metricsByService } = require("./lib/metrics-access");
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !nodeCrypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET) && !metricsByService(req, { customersSecret: CUSTOMERS_INTERNAL_SECRET })) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();
@@ -660,6 +700,8 @@ async function initDb() {
   await runDataMigrations(pool, { encryptField, decryptField, fieldAad, logAudit });
   await encryptionSelfTest();
   migrationsReady = true;
+  // Ereignis-Rückgrat: Outbox (Migration 059) und Versand an den Kundenstamm (lib/doku-events.js).
+  dokuEvents.start(pool);
   // Nach den Migrationen (Auftrag Punkt 1): erst ab hier existieren central_id/number/active.
   // Läuft absichtlich fire-and-forget-artig weiter, aber awaited: startCentralCustomerSync() wirft
   // nie (Fehler werden intern geloggt), ein Scheitern des Kundenstamm-Abgleichs darf den Start von
@@ -825,6 +867,10 @@ async function logAudit(db, { customerId, customerName, entityType, entityName, 
      Number.isInteger(locationId) ? locationId : null,
      recordTable ? String(recordTable) : null, Number.isInteger(recordId) ? recordId : null]
   );
+  // Ereignis-Rückgrat (2026-10-01): device.created, device.linked, credential.viewed entstehen aus
+  // dem Verlauf — so erfasst jeder Weg (Formular, Import, Agent, Netzwerk-Scan) sie ohne eigene
+  // Aufrufstelle. Über den Pool, nicht über die Transaktion des Aufrufers; nicht abgewartet.
+  dokuEvents.fromAudit({ customerId, entityType, entityName, action, actor, deviceId, recordTable, recordId });
 }
 
 // Rendered as a real <a href> in the rack view — restrict to http(s) so a saved value can never
@@ -2533,6 +2579,9 @@ async function insertRecordRow(req, rt, customerId, customerName, body, actor, d
     action: "created",
     detail,
     actor,
+    recordTable: rt.table,
+    recordId: rows[0].id,
+    ...(rt.table === "general_devices" ? { deviceId: rows[0].id } : {}),
   });
   return item;
 }
@@ -3767,6 +3816,9 @@ app.post("/api/agents/:id/create-device", async (req, res) => {
     action: "created",
     detail: "Aus einem gemeldeten Agenten angelegt",
     actor,
+    deviceId: device.id,
+    recordTable: "general_devices",
+    recordId: device.id,
   });
 
   res.json({ id: device.id, name: device.name });
@@ -5082,6 +5134,9 @@ app.post("/api/customers/:id/general-devices/import-commit", async (req, res) =>
       action: "created",
       detail: "Import via Netzwerk-Scan",
       actor,
+      deviceId: item.id,
+      recordTable: "general_devices",
+      recordId: item.id,
     });
     created++;
   }
@@ -6514,6 +6569,8 @@ async function globalSearch(q, { includeAgents = false } = {}) {
 // Dieselbe Rechteberechnung wie getPermissions() (Gruppen + Rolle aus den Einstellungen,
 // fail-closed) — nur für die reinen Agent-Treffer, die sonst an rmm.view hängen.
 async function consoleMayViewAgents(req) {
+  // Nutzer/Gruppen nur vom Kundenstamm (Dienst-Token iss customers; im Übergang wie bisher).
+  if (!serviceAuth.trustCallerContext(req, ["customers"])) return false;
   const username = headerUtf8(req, "X-Console-Actor");
   if (!username) return false;
   const rawGroups = req.header("X-Console-Groups") || "";
@@ -6526,6 +6583,28 @@ async function consoleMayViewAgents(req) {
     }
   }
   return hasPermission(view, "rmm.view");
+}
+
+// Dieselbe Rechteberechnung für „Verknüpft" (Paket objektref): die ganze Rechtemenge des Aufrufers
+// oder null, wenn keiner genannt ist oder er doku gar nicht sehen darf (admins/tool-doku, zweiter
+// Filter neben dem des Kundenstamms). Fail-closed wie getPermissions().
+async function consolePermissionSet(req) {
+  // Nutzer-Kopfzeilen gelten nur vom Kundenstamm (Paket service-auth, wie consoleMayViewAgents).
+  if (!serviceAuth.trustCallerContext(req, ["customers"])) return null;
+  const username = headerUtf8(req, "X-Console-Actor");
+  if (!username) return null;
+  const rawGroups = req.header("X-Console-Groups") || "";
+  const view = { header: (name) => (/^x-authentik-groups$/i.test(name) ? rawGroups : "") };
+  const groups = headerUtf8(view, "X-Authentik-Groups").split("|").filter(Boolean);
+  if (!groups.includes("admins") && !groups.includes("tool-doku")) return null;
+  if (!groups.includes("admins")) {
+    try {
+      view.rolePerms = await stackPerms.permissionsFor(username);
+    } catch {
+      view.rolePerms = { source: "gesperrt", roles: [], permissions: new Set(), reason: "fehler" };
+    }
+  }
+  return getPermissions(view).set;
 }
 
 app.get("/api/search", async (req, res) => {
@@ -6613,6 +6692,7 @@ app.get("/api/assistant/profile", (req, res) => {
       "Welche Dokumentation von <Kunde> ist veraltet?",
       "Bereite einen Neustart von <Gerät> vor (nur Vorschlag)",
       "Welche Systeme hängen an <Switch>?",
+      "Öffne die Etikettenerstellung für <Gerät>",
     ],
     capabilities,
   });
@@ -6774,12 +6854,12 @@ async function searchKnow(question, askedBy) {
   const timer = setTimeout(() => controller.abort(), KNOW_TIMEOUT_MS);
   let res;
   try {
-    res = await fetch(`${process.env.KNOW_URL || "http://know:3000"}/api/internal/assistant`, {
+    res = await serviceAuth.serviceFetch("know", `${process.env.KNOW_URL || "http://know:3000"}/api/internal/assistant`, {
+      iss: "doku",
+      legacySecret: CUSTOMERS_INTERNAL_SECRET,
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET,
-        "X-Origin-App": "doku",
         // Wie die Authentik-Header: UTF-8-Bytes als latin1, know liest sie mit headerUtf8().
         "X-Asked-By": Buffer.from(String(askedBy || "unbekannt").slice(0, 200), "utf8").toString("latin1"),
       },
@@ -6939,6 +7019,14 @@ setInterval(() => {
 // Obergrenze je Nachricht (und je Verlaufseintrag) an den Assistenten — eine Anfrage ist ein Satz,
 // kein Dokument; ohne Grenze bezahlte jede Anfrage bis zu 1 MB Eingabetokens.
 const ASSISTANT_MAX_CHARS = 4000;
+// Sammel-Katalog des Assistenten (Paket P5, Welle A): serverseitig vom Kundenstamm für den
+// angemeldeten Nutzer (Dienst-Token, Allowlist doku in customers/lib/caller-auth.js), kurz gecacht.
+// Ein Feld `assistantCatalog` im Browser-Request wird ignoriert.
+const assistantCatalogClient = ASSISTANT_HANDOFF.createCatalogClient({ app: "doku" });
+const loadAssistantCatalog = (req) => assistantCatalogClient.forUser(
+  headerUtf8(req, "X-Authentik-Username"),
+  headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean)
+);
 app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentUser), async (req, res) => {
   if (!anthropicGuard.requireConfigured(req, res)) return;
   const message = String(req.body.message || "").trim();
@@ -6953,6 +7041,9 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
     // at, if any — only a bare integer id is trusted from it, and buildAssistantContext filters via
     // a parameterized WHERE, so a garbage/forged value just falls back to "no scope" (= customer
     // names only, no topology) rather than being usable to probe anything.
+    // Sammel-Katalog vom Kundenstamm (Paket P5), hier noch einmal vollständig geprüft — der Host
+    // entsteht später aus Slug + DOMAIN, nie aus einer Antwort oder dem Request.
+    const assistantEntries = ASSISTANT_HANDOFF.sanitizeCatalog(await loadAssistantCatalog(req));
     const pageContext = req.body.pageContext || {};
     const rawCustomerId = pageContext.customerId;
     let scopeCustomerId = Number.isInteger(rawCustomerId) ? rawCustomerId : parseInt(rawCustomerId, 10);
@@ -6997,6 +7088,8 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         "- prepare_reboot: agent_id (Pflicht, Zahl), type (Pflicht, REBOOT oder RESTART_SERVICE), " +
         "service (Pflicht NUR bei RESTART_SERVICE, string) — bereitet den Befehl VOR; ausgeführt " +
         "wird er erst nach ausdrücklicher Bestätigung durch den Menschen\n\n" +
+        // Aktionen anderer Apps (Paket P5): nur, wenn das Widget den Sammel-Katalog mitgeschickt hat.
+        assistantForeign.promptSection(assistantEntries) +
         "Aktuelle Daten (Kunden/Schränke/Geräte/Ports mit ihren echten IDs, sowie bestehende Verbindungen):\n" +
         context +
         "\nRegeln:\n" +
@@ -7024,6 +7117,19 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         message: "Die Antwort des Assistenten war nicht verwertbar. Bitte die Anfrage anders formulieren oder erneut versuchen.",
       });
     }
+
+    // Aktion einer ANDEREN App („know.create_entry“): Übergabe statt API-Aufruf. Name und Parameter
+    // gegen den Katalog geprüft, URL aus Slug + DOMAIN gebaut — nie aus dem Modelltext (Paket P5).
+    const handoffBody = await assistantForeign.handoffResponse({
+      parsed, entries: assistantEntries, domain: DOMAIN,
+      // Dieselbe Menge wie die Kundenliste im Prompt (buildAssistantContext: deleted_at IS NULL) — nie
+      // eine Kennung, die das Modell nicht gesehen haben kann.
+      centralIdOf: async (localId) => {
+        const { rows } = await pool.query(`SELECT central_id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [localId]);
+        return rows[0] && rows[0].central_id ? String(rows[0].central_id) : null;
+      },
+    });
+    if (handoffBody) return res.json(handoffBody);
 
     if (parsed.understood && typeof parsed.action === "string" && Object.prototype.hasOwnProperty.call(ASSISTANT_ACTIONS, parsed.action)) {
       const endpoint = ASSISTANT_ACTIONS[parsed.action];

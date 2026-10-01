@@ -5,9 +5,10 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "go" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const path = require("path");
-const crypto = require("crypto");
 const { pool, initDb, getSetting } = require("./lib/db");
 const { loadAsnDb } = require("./lib/asn");
 const publicRoutes = require("./routes/public");
@@ -67,11 +68,10 @@ internal.mount(app);
 // Caddy sets after forward_auth. Anything on the web network could reach port 3000 directly and
 // bypass that check, so Caddy stamps every legitimate request with a shared secret — in every
 // handle block, including the public ones.
+// App-Sperre (Caddy → go): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(403).type("text/plain").send("Forbidden");
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) return res.status(403).type("text/plain").send("Forbidden");
   next();
 });
 app.set("trust proxy", true);

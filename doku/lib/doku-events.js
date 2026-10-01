@@ -1,0 +1,330 @@
+// Ereignisse aus doku (Ereignis-Rückgrat, 2026-10-01) — die Bibliothek lag hier seit Phase B,
+// emittiert wurde nichts. Jetzt:
+//
+//   device.created / device.linked / credential.viewed   aus dem zentralen Verlauf (logAudit in
+//                                                         server.js ruft fromAudit())
+//   alarm.raised / alarm.resolved, backup.failed /       aus dem einen Weg, den jeder Alarmwechsel
+//   backup.ok_again                                       nimmt (lib/alert-tickets.js flush → fromAlerts())
+//   av.threat                                             neue Bedrohungen (av-engine.js)
+//   patch.failed                                          Installationsergebnis (patch-engine.js)
+//   device.offline / device.online                        Zustandswechsel, nicht je Herzschlag
+//                                                         (rmm-monitor.js → trackPresence())
+//
+// Grundsätze: Ereignisse sind Anzeige, kein Audit. Nichts hier darf eine Fachänderung kippen —
+// jede Funktion fängt ihre Fehler, und geschrieben wird über den Pool, nie über den Transaktions-
+// Client des Aufrufers (ein Fehler dort bräche dessen Transaktion ab). In `data` nur Kennungen,
+// Namen und Zustände — von Zugangsdaten nur der Verweis (Tabelle/Datensatz), nie ein Inhalt.
+"use strict";
+
+const crypto = require("crypto");
+
+let lib = null;
+try {
+  lib = require("./stack-events");
+} catch {
+  lib = null;
+}
+
+const ONLINE_MS = 15 * 60 * 1000; // wie av-engine/backup-engine isOnline()
+
+const state = { emitter: null, pool: null, publicBase: "", centralCache: new Map() };
+
+function publicBase() {
+  if (state.publicBase) return state.publicBase;
+  const domain = process.env.DOMAIN || "localhost";
+  return String(process.env.PUBLIC_BASE_URL || `https://doku.${domain}`).replace(/\/+$/, "");
+}
+
+// Im Dienst: Emitter mit Postgres-Outbox (Migration 059). Ohne Geheimnis oder Bibliothek aus.
+function start(pool, { secret = process.env.CUSTOMERS_INTERNAL_SECRET || "", baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
+  state.pool = pool;
+  if (!lib || !secret) {
+    if (log && typeof log.warn === "function") log.warn("doku: Ereignisse aus (CUSTOMERS_INTERNAL_SECRET oder lib/stack-events.js fehlt).");
+    return null;
+  }
+  state.emitter = lib.createEventEmitter({ app: "doku", baseUrl, secret, adapter: lib.pgOutbox(pool), log });
+  Promise.resolve(state.emitter.start()).catch((err) => log.warn("doku: Ereignis-Outbox konnte nicht starten:", err.message));
+  return state.emitter;
+}
+
+// Für Tests: eigener Emitter (z. B. mit In-Memory-Adapter) und eigener Pool.
+function useForTests({ emitter = null, pool = null, base = "" } = {}) {
+  state.emitter = emitter;
+  state.pool = pool;
+  state.publicBase = base;
+  state.centralCache.clear();
+}
+
+function emitter() {
+  return state.emitter;
+}
+
+// Zentrale Kunden-uuid (customers) zur lokalen Kunden-ID, 5 min gemerkt.
+async function centralIdOf(db, customerId) {
+  if (customerId == null) return null;
+  const key = Number(customerId);
+  const hit = state.centralCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.id;
+  const { rows } = await db.query("SELECT central_id FROM customers WHERE id = $1", [key]);
+  const id = (rows[0] && rows[0].central_id) || null;
+  state.centralCache.set(key, { id, at: Date.now() });
+  return id;
+}
+
+function deviceUrl(customerId, deviceId) {
+  return `${publicBase()}/#/kunden/${customerId}/geraete/${deviceId}`;
+}
+
+function deviceSubject(customerId, deviceId, name) {
+  return {
+    type: "device",
+    id: String(deviceId),
+    label: String(name || `Gerät ${deviceId}`).slice(0, 300),
+    url: deviceUrl(customerId, deviceId),
+    ref: `emha:doku:device:g${deviceId}`,
+  };
+}
+
+// `outbox` geht an die Outbox weiter: { client } legt das Ereignis in die offene Transaktion dieses
+// Clients (nur für eigene Transaktionen wie in trackPresence, nie die eines Aufrufers).
+async function emit(db, { type, customerId, actor, subject, data }, outbox = {}) {
+  const e = state.emitter;
+  if (!e) return null;
+  try {
+    const central = await centralIdOf(db || state.pool, customerId);
+    return e.emit({
+      schema: "stack.event/1",
+      event_id: crypto.randomUUID(),
+      type,
+      ts: new Date().toISOString(),
+      customer_id: central,
+      actor: actor || { kind: "system", name: "doku" },
+      subject,
+      data,
+    }, outbox);
+  } catch (err) {
+    console.warn(`doku: Ereignis ${type} nicht abgelegt:`, err.message);
+    return null;
+  }
+}
+
+function actorOf(name) {
+  const n = String(name || "").trim();
+  if (!n || n === "system" || n === "unbekannt") return { kind: "system", name: "doku" };
+  return { kind: "user", name: n.slice(0, 150) };
+}
+
+// --- aus dem Verlauf (logAudit) -------------------------------------------------------------------
+// entry = Argument von logAudit(). Liefert ein Promise, wirft nie; logAudit wartet nicht darauf.
+async function fromAudit(entry) {
+  try {
+    const e = entry || {};
+    const db = state.pool;
+    if (!state.emitter || !db) return null;
+    const type = String(e.entityType || "");
+    if ((type === "general_device" || type === "general_devices") && e.action === "created") {
+      const id = Number.isInteger(e.recordId) ? e.recordId : Number.isInteger(e.deviceId) ? e.deviceId : null;
+      if (!id) return null;
+      return emit(db, {
+        type: "device.created", customerId: e.customerId, actor: actorOf(e.actor),
+        subject: deviceSubject(e.customerId, id, e.entityName),
+        data: { device: String(e.entityName || `Gerät ${id}`).slice(0, 200) },
+      });
+    }
+    if (type === "rmm_agents" && e.action === "linked" && Number.isInteger(e.deviceId)) {
+      const name = await deviceName(db, e.deviceId);
+      return emit(db, {
+        type: "device.linked", customerId: e.customerId, actor: actorOf(e.actor),
+        subject: deviceSubject(e.customerId, e.deviceId, name),
+        data: { device: String(name || e.entityName || "").slice(0, 200) || `Gerät ${e.deviceId}`, agent: String(e.entityName || "").slice(0, 200) },
+      });
+    }
+    if (e.action === "secret-revealed" || e.action === "secret-copied") {
+      // Nur der Verweis: Tabelle und Datensatz, nie Feldinhalt. Der Name ist die Bezeichnung des
+      // Datensatzes („Firewall Admin", „LAPS SRV-01"), kein Geheimnis.
+      const table = String(e.recordTable || type || "zugang").replace(/[^a-z_]/gi, "").slice(0, 40) || "zugang";
+      const recordId = Number.isInteger(e.recordId) ? e.recordId : null;
+      return emit(db, {
+        type: "credential.viewed", customerId: e.customerId, actor: actorOf(e.actor),
+        subject: {
+          type: "credential",
+          id: recordId ? `${table}:${recordId}` : table,
+          label: String(e.entityName || "Zugangsdaten").slice(0, 300),
+          url: Number.isInteger(e.deviceId) ? deviceUrl(e.customerId, e.deviceId) : null,
+          ...(recordId ? { ref: `emha:doku:credential:${recordId}` } : {}),
+        },
+        data: { record: recordId ? `${table}:${recordId}` : table, purpose: e.action === "secret-copied" ? "kopiert" : "angezeigt" },
+      });
+    }
+  } catch (err) {
+    console.warn("doku: Ereignis aus dem Verlauf nicht abgelegt:", err.message);
+  }
+  return null;
+}
+
+async function deviceName(db, id) {
+  try {
+    const { rows } = await db.query("SELECT name FROM general_devices WHERE id = $1", [id]);
+    return rows[0] ? rows[0].name : null;
+  } catch {
+    return null;
+  }
+}
+
+// --- Alarme (lib/alert-tickets.js flush) ----------------------------------------------------------
+// events = [{ alertId, state: firing | resolved | stale }]. Ein Alarm der Datensicherung heißt
+// backup.failed/backup.ok_again; eine Virenschutz-Bedrohung meldet av.threat selbst (kein zweites
+// alarm.raised); alles andere alarm.raised/alarm.resolved.
+async function fromAlerts(db, events) {
+  try {
+    if (!state.emitter || !Array.isArray(events) || !events.length) return 0;
+    const ids = [...new Set(events.map((e) => Number(e.alertId)).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return 0;
+    const pool = state.pool || db;
+    const { rows } = await pool.query(
+      `SELECT al.id, al.customer_id, al.general_device_id, al.device_name, al.title, al.severity, al.kind, al.ticket_external_id, c.deleted_at
+         FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id WHERE al.id = ANY($1::int[])`, [ids]);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    let n = 0;
+    for (const ev of events) {
+      const a = byId.get(Number(ev.alertId));
+      if (!a || a.deleted_at) continue;
+      const firing = ev.state === "firing";
+      let type;
+      if (a.kind === "backup") type = firing ? "backup.failed" : ev.state === "resolved" ? "backup.ok_again" : "alarm.resolved";
+      else if (firing && String(a.ticket_external_id || "").startsWith("av:threats:")) continue;
+      else type = firing ? "alarm.raised" : "alarm.resolved";
+      const subject = a.general_device_id
+        ? { ...deviceSubject(a.customer_id, a.general_device_id, a.device_name), url: `${publicBase()}/#/rmm/alarme?alarm=${a.id}` }
+        : { type: "alarm", id: String(a.id), label: String(a.title || "Alarm").slice(0, 300), url: `${publicBase()}/#/rmm/alarme?alarm=${a.id}` };
+      const data = { alarm: String(a.title || "Alarm").slice(0, 200), alarmId: a.id };
+      if (type === "alarm.raised") data.severity = String(a.severity || "warning");
+      if (a.kind) data.kind = String(a.kind).slice(0, 30);
+      if (ev.state === "stale") data.reason = "Zustand unbekannt";
+      if (await emit(pool, { type, customerId: a.customer_id, subject, data })) n++;
+    }
+    return n;
+  } catch (err) {
+    console.warn("doku: Alarm-Ereignisse nicht abgelegt:", err.message);
+    return 0;
+  }
+}
+
+// --- Virenschutz / Patches ------------------------------------------------------------------------
+async function avThreat(db, agent, threats) {
+  try {
+    if (!state.emitter || !agent || !Array.isArray(threats) || !threats.length) return null;
+    const names = [...new Set(threats.map((t) => String(t.name || "").trim()).filter(Boolean))].slice(0, 3).map((s) => s.slice(0, 120));
+    const subject = agent.general_device_id
+      ? deviceSubject(agent.customer_id, agent.general_device_id, agent.hostname)
+      : { type: "agent", id: String(agent.id), label: String(agent.hostname || `Agent ${agent.id}`).slice(0, 300) };
+    return emit(state.pool || db, { type: "av.threat", customerId: agent.customer_id, subject, data: { count: threats.length, names } });
+  } catch (err) {
+    console.warn("doku: av.threat nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
+// items = [{ update_id, kb?, title? }] der fehlgeschlagenen Updates eines Installationslaufs.
+async function patchFailed(db, agent, items) {
+  try {
+    if (!state.emitter || !agent || !Array.isArray(items) || !items.length) return null;
+    const kbs = [...new Set(items.map((i) => String(i.kb || "").trim()).filter(Boolean))].slice(0, 5).map((s) => s.slice(0, 20));
+    const subject = agent.general_device_id
+      ? deviceSubject(agent.customer_id, agent.general_device_id, agent.hostname)
+      : { type: "agent", id: String(agent.id), label: String(agent.hostname || `Agent ${agent.id}`).slice(0, 300) };
+    return emit(state.pool || db, { type: "patch.failed", customerId: agent.customer_id, subject, data: { count: items.length, ...(kbs.length ? { kbs } : {}) } });
+  } catch (err) {
+    console.warn("doku: patch.failed nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
+// --- Online/Offline aus dem Herzschlag ------------------------------------------------------------
+function isOnline(agent, now) {
+  const t = Math.max(new Date(agent.last_heartbeat_at || 0).getTime(), new Date(agent.last_seen_at || 0).getTime());
+  return now - t < ONLINE_MS;
+}
+
+// Rein: aus dem gemerkten Zustand (Map agentId → online) und den Agenten die Wechsel.
+// `guard(agent)` (Eingangslage, lib/intake-guard.js) darf einen Offline-Wechsel zurückhalten —
+// hören WIR gerade nicht zu (Neustart, Eingangslücke, stiller Standort), ist das Gerät nicht offline.
+function diffPresence(previous, agents, { now = Date.now(), guard = null } = {}) {
+  const changes = [];
+  for (const a of agents) {
+    const online = isOnline(a, now);
+    const prev = previous.has(a.id) ? previous.get(a.id) : undefined;
+    if (prev === undefined) {
+      changes.push({ agent: a, online, emit: false });
+      continue;
+    }
+    if (prev === online) continue;
+    if (!online && guard && guard(a)) continue;
+    changes.push({ agent: a, online, emit: true });
+  }
+  return changes;
+}
+
+// Ein Lauf (rmm-monitor.js, jede Minute nach dem Check-Lauf). Nur aktive, mit einem Gerät
+// verknüpfte Agenten; Quarantäne zählt nicht (kein „normal offline"), Demo-Kunden nie.
+//
+// Merkzettel und Ereignis je Wechsel in EINER eigenen Transaktion: Die Outbox schreibt über
+// denselben Client, pg führt dessen Abfragen der Reihe nach aus — COMMIT folgt also auf das INSERT
+// und wartet es ab. Erst danach gilt der Wechsel als gemeldet. Ohne das stand der neue Zustand fest,
+// während das Ereignis noch unterwegs war (über eine andere Verbindung des Pools); scheiterte es,
+// war der Wechsel für immer verloren. Scheitert das INSERT jetzt, verwirft Postgres die ganze
+// Transaktion (COMMIT meldet „ROLLBACK"), der alte Zustand bleibt, der nächste Lauf meldet erneut.
+async function trackPresence(pool, { now = Date.now(), guard = null, demoAmong = null } = {}) {
+  try {
+    const { rows } = await pool.query(
+      `SELECT a.id, a.customer_id, a.general_device_id, a.hostname, a.location_id, a.last_seen_at, a.last_heartbeat_at, gd.name AS device_name, gd.location_id AS device_location_id
+         FROM rmm_agents a JOIN general_devices gd ON gd.id = a.general_device_id
+         JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+        WHERE a.status = 'active'`);
+    const demo = demoAmong ? await demoAmong(pool, rows.map((r) => r.customer_id)) : new Set();
+    const agents = rows.filter((r) => !demo.has(r.customer_id));
+    const prev = new Map((await pool.query("SELECT agent_id, online FROM rmm_agent_presence")).rows.map((r) => [r.agent_id, r.online]));
+    const changes = diffPresence(prev, agents, { now, guard });
+    let emitted = 0;
+    for (const c of changes) {
+      const a = c.agent;
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `INSERT INTO rmm_agent_presence (agent_id, online, changed_at) VALUES ($1, $2, now())
+           ON CONFLICT (agent_id) DO UPDATE SET online = EXCLUDED.online, changed_at = now()`, [a.id, c.online]);
+        let id = null;
+        if (c.emit) {
+          const since = new Date(Math.max(new Date(a.last_heartbeat_at || 0).getTime(), new Date(a.last_seen_at || 0).getTime()) || now).toISOString();
+          id = await emit(client, {
+            type: c.online ? "device.online" : "device.offline",
+            customerId: a.customer_id,
+            subject: deviceSubject(a.customer_id, a.general_device_id, a.device_name || a.hostname),
+            data: { device: String(a.device_name || a.hostname || "").slice(0, 200) || `Gerät ${a.general_device_id}`, lastSeen: since },
+          }, { client });
+        }
+        const done = await client.query("COMMIT");
+        if (id && done.command === "COMMIT") emitted++;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        console.warn(`doku: Online-Zustand von Agent ${a.id} nicht gemerkt:`, err.message);
+      } finally {
+        client.release();
+      }
+    }
+    return { changes: changes.length, emitted };
+  } catch (err) {
+    console.warn("doku: Online-Zustand nicht ausgewertet:", err.message);
+    return { changes: 0, emitted: 0 };
+  }
+}
+
+function outboxHandlers() {
+  return lib ? lib.outboxHandlers({ app: "doku", getEmitter: () => state.emitter }) : null;
+}
+
+module.exports = {
+  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, trackPresence, diffPresence, isOnline,
+  outboxHandlers, centralIdOf, ONLINE_MS,
+};

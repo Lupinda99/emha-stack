@@ -13,6 +13,7 @@
 // reason} mit einer GROBEN Fehlerklasse -- nie den rohen Text der Gegenstelle (Review, Befund 11:
 // der könnte von einem SMTP-Server/einer Bounce-Nachricht stammen und gehört nicht ins Protokoll).
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 function config() {
   return {
@@ -37,9 +38,10 @@ async function sendLoginMail({ to, link, code = null }, { timeoutMs = 10000 } = 
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await fetch(`${baseUrl}/api/internal/portal/login-mail`, {
+    const res = await serviceFetch("settings", `${baseUrl}/api/internal/portal/login-mail`, {
+      legacySecret: secret,
       method: "POST",
-      headers: { "X-Internal-Auth": secret, "Content-Type": "application/json", Accept: "application/json" },
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(code ? { to, link, code } : { to, link }),
       signal: AbortSignal.timeout(timeoutMs),
     });

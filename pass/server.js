@@ -10,12 +10,20 @@
 // link has a hard expiry, a read-count budget, and an optional passphrase with a rate-limited
 // attempt cap; and GET /s/:id never consumes a read (so a Teams/Outlook/Slack link-preview bot
 // can't silently burn a single-read link before the real recipient opens it).
+// Eigenes Kundenstamm-Geheimnis dieses Dienstes (Ereignis-Rückgrat 2026-10-01, Muster der
+// Härtung 2026-09-26): vor allen anderen Modulen, damit der Versand der Ereignisse an customers
+// umgestempelt wird (lib/customers-caller.js; legt zugleich die Identität für Dienst-Tokens fest).
+require("./lib/customers-caller").install({ app: "pass" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität (pass ruft settings für Rechte).
+const serviceAuth = require("./lib/service-auth");
+serviceAuth.configure({ app: "pass" });
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
 const secrets = require("./lib/secrets");
+const passEvents = require("./lib/pass-events");
 const { rateLimiter } = require("./lib/ratelimit");
 const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
 const { createHibpLookup, createHibpHandler } = require("./lib/hibp");
@@ -26,6 +34,8 @@ const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
 const db = getDb();
+// Ereignis-Rückgrat (2026-10-01): secret.viewed beim Abruf eines Einmal-Geheimnisses (lib/pass-events.js).
+passEvents.start(db);
 
 // Siehe lib/route-safety.js: leitet eine abgelehnte Zusage aus einem async-Handler an die
 // Fehler-Middleware am Dateiende weiter, statt die Anfrage haengen zu lassen. Synchrone Handler
@@ -42,10 +52,9 @@ const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 if (!INTERNAL_SECRET) {
   console.error("pass: PASS_INTERNAL_SECRET ist nicht gesetzt — jede Anfrage wird mit 403 abgelehnt, bis das nachgeholt wird.");
 }
+// App-Sperre (Caddy → pass): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();
@@ -77,6 +86,17 @@ function authUser(req) {
     isAdmin: groups.includes("admins"),
   };
 }
+
+// Aktionskatalog für den Assistenten (Paket P5). Liegt hinter der App-Sperre oben — das ist das
+// Geheimnis, das Caddy für jeden angemeldeten pass-Nutzer stempelt, kein Dienst-Geheimnis. Der
+// Inhalt ist statisch (Titel, Pfad, keine Felder) und damit harmlos. pass kennt kein
+// Fan-out-Geheimnis und ist bewusst von den übrigen Apps getrennt, customers sammelt diesen Katalog
+// daher (noch) nicht ein. Die Datei steht bereit, falls das einmal gewollt ist (dann genügt ein
+// Geheimnis in der compose-Datei und eine frühe Route wie in labels).
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+app.get("/api/internal/assistant-catalog", (req, res) => {
+  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
+});
 
 app.get("/api/me", async (req, res) => {
   const u = authUser(req);
@@ -240,6 +260,8 @@ app.post("/s/:id/reveal", publicLimiter, (req, res) => {
   if (!result.ok) {
     return res.status(result.reason === "wrong_passphrase" ? 401 : 410).json({ error: result.reason });
   }
+  // Nach dem Abruf (Zähler/consumed_at stehen schon): nur Hash der Kennung, Bezeichnung, Zähler.
+  passEvents.viewed(db.prepare("SELECT id, label, read_count, max_reads, consumed_at FROM secrets WHERE id = ?").get(req.params.id));
   res.json({ ciphertext: result.ciphertext, iv: result.iv });
 });
 

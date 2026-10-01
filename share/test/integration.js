@@ -464,6 +464,15 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     assert.doesNotMatch(page, /198\.51\.100/);
   });
 
+  // Paket service-auth: ein gültiges Dienst-Token eines nicht erlaubten Absenders (hier share an
+  // sich selbst) öffnet die Console-Route nicht. Ohne SERVICE_KEY_SHARE (Übergang) nicht prüfbar.
+  await t("intern (service-auth): Token eines nicht erlaubten Absenders ist 404", async () => {
+    const token = require("../lib/service-auth").signServiceToken({ iss: "share", aud: "share" });
+    if (!token) return;
+    const r = await fetch(BASE + "/api/internal/attention", { headers: { "X-Service-Token": token } });
+    assert.equal(r.status, 404);
+  });
+
   await t("w2: Ticket-URL mit javascript: wird verworfen", async () => {
     const c = await api("POST", "/api/shares", { kind: "send", title: "__itest__w2url", ttl: "1h", ticket: { number: "__itest__w2", url: "javascript:alert(document.cookie)" } });
     created.push(c.json.id);

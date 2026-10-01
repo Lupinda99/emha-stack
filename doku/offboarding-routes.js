@@ -21,6 +21,7 @@
 // Alles hier nur für Admins (Gruppe admins): es greift in fremde Zuständigkeiten ein.
 "use strict";
 
+const { serviceFetch } = require("./lib/service-auth");
 const commandQueue = require("./command-queue");
 const commandState = require("./command-state");
 const agentLifecycle = require("./agent-lifecycle");
@@ -517,8 +518,8 @@ function externalFetcher({ fetchImpl = globalThis.fetch, timeoutMs = 4000 } = {}
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const res = await fetchImpl(`${urls[app].replace(/\/+$/, "")}/api/internal/offboarding?user=${encodeURIComponent(username)}`, {
-        headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" }, signal: ctrl.signal,
+      const res = await serviceFetch(app, `${urls[app].replace(/\/+$/, "")}/api/internal/offboarding?user=${encodeURIComponent(username)}`, {
+        fetch: fetchImpl, iss: "doku", legacySecret: secret, headers: { accept: "application/json" }, signal: ctrl.signal,
       });
       if (!res.ok) return { available: false };
       const data = await res.json().catch(() => null);

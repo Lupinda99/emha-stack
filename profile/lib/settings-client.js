@@ -6,6 +6,7 @@
 // Nie werfen: jede Antwort ist { ok, status, data } bzw. { ok:false, reason }. Ohne Geheimnis
 // (SETTINGS_INTERNAL_SECRET) ist der Client inert (reason "nicht-verbunden").
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 const TIMEOUT_MS = 4000;
 
@@ -15,9 +16,11 @@ function createSettingsClient({ url = process.env.SETTINGS_URL || "http://settin
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetchImpl(url.replace(/\/+$/, "") + path, {
+      const res = await serviceFetch("settings", url.replace(/\/+$/, "") + path, {
+        fetch: fetchImpl,
+        legacySecret: secret,
         method,
-        headers: { "X-Internal-Auth": secret, "Content-Type": "application/json", accept: "application/json" },
+        headers: { "Content-Type": "application/json", accept: "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
       });

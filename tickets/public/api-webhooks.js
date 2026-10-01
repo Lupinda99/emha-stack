@@ -380,16 +380,24 @@ async function openApiKeyAudit(id) {
   overlay.querySelector("#apik-audit-close").addEventListener("click", () => overlay.remove());
 }
 
+// Ereignisse nach App gruppiert (Katalog des Ereignis-Rückgrats). Bisherige Namen ohne eigenen
+// Katalogtyp tragen den Zusatz „bisheriger Name" — sie bleiben gültig.
+function webhookEventGroupsHtml(selected) {
+  const groups = (apiPageData && apiPageData.eventGroups) || [{ app: "tickets", label: "Service Desk", events: (apiPageData && apiPageData.events) || [] }];
+  const check = (e) => `<label class="check"><input type="checkbox" name="apiw-event" value="${escapeHtml(e.key)}" ${selected.includes(e.key) ? "checked" : ""}> <span>${escapeHtml(e.label)}${e.alias ? ' <span class="muted">(bisheriger Name)</span>' : ""}<br><span class="hint mono">${escapeHtml(e.key)}</span></span></label>`;
+  return groups.map((g) => `<p class="chip-group-label" id="apiw-group-${escapeHtml(g.app)}">${escapeHtml(g.label)}</p>
+        <div class="field-row" role="group" aria-labelledby="apiw-group-${escapeHtml(g.app)}">${g.events.map(check).join("")}</div>`).join("");
+}
+
 function openWebhookDialog(existing) {
   const w = existing || { name: "", url: "https://", events: ["ticket.created"], includeInternal: false, active: true };
-  const events = (apiPageData && apiPageData.events) || [];
   const overlay = openDialog(`
     <h2>${existing ? "Webhook bearbeiten" : "Webhook anlegen"}</h2>
     <form id="apiw-form" class="stack form-grid" novalidate autocomplete="off">
       ${field('<label for="apiw-name">Name <span aria-hidden="true">*</span></label>', `<input id="apiw-name" required maxlength="80" value="${escapeHtml(w.name)}" placeholder="n8n neue Tickets">`)}
       ${field('<label for="apiw-url">Ziel-URL <span aria-hidden="true">*</span></label>', `<input id="apiw-url" type="url" required maxlength="500" class="mono" value="${escapeHtml(w.url)}" placeholder="https://hooks.example.com/service-desk">`, '<span class="hint">Nur https. Interne Adressen (Docker-Netz, private Netze, localhost) sind gesperrt.</span>')}
       <fieldset class="field-group is-full"><legend>Ereignisse <span aria-hidden="true">*</span></legend>
-        <div class="field-row">${events.map((e) => `<label class="check"><input type="checkbox" name="apiw-event" value="${escapeHtml(e.key)}" ${w.events.includes(e.key) ? "checked" : ""}> <span>${escapeHtml(e.label)}<br><span class="hint mono">${escapeHtml(e.key)}</span></span></label>`).join("")}</div>
+        ${webhookEventGroupsHtml(w.events)}
       </fieldset>
       <label class="switch-line is-full"><input type="checkbox" role="switch" id="apiw-internal" ${w.includeInternal ? "checked" : ""}> Interne Notizen mitsenden (sonst nur öffentliche Kommentare)</label>
       <label class="switch-line is-full"><input type="checkbox" role="switch" id="apiw-active" ${w.active ? "checked" : ""}> Aktiv${existing && existing.disabledReason ? " (Einschalten setzt die Fehlerserie zurück)" : ""}</label>

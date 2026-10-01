@@ -2,6 +2,7 @@
 // die Liste der gesehenen Nutzer (Zuweisungsliste). Zeitstempel sind Unix-Millisekunden, Datums-
 // felder (period_start, renews_at, worked_on) sind ISO-Tage "YYYY-MM-DD" — die vergleicht man als
 // Text, ohne Zeitzonenfragen.
+const { serviceHeaders } = require("./service-auth");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -1292,6 +1293,8 @@ const MIGRATIONS = [
   // Eintrag verweist per Text auf die Ticket-ID; die Routen lösen beim Lesen auf und lassen Gelöschtes, Papierkorb
   // und Unsichtbares weg.
   { version: 46, up: (db) => require("./user-nav").migrate46(db) },
+  // Ereignis-Rückgrat (P2 events, 2026-10-01): Webhook-Zustellungen aus dem Rückgrat + Relais-Stand.
+  { version: 47, up: (db) => require("./api-db").migrate47(db) },
   // (47 belegt das parallele Paket „Ereignisse".)
   // Paket P7 auto-vorgaenge (2026-10-01): Alarmflut je Kunde und Quelle und Stunde (lib/alerts.js,
   // Obergrenze HOURLY_TICKET_CAP). Eine Zeile je (Kunde, Quelle, Stunde in UTC), fortgeschrieben,
@@ -1386,14 +1389,15 @@ async function deactivateUnassignedCentrally(db, { baseUrl, secret, fetchImpl, t
   if (!row || !row.central_id) return;
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || "http://customers:3000").replace(/\/+$/, "");
-  const headers = { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" };
+  // Je Aufruf neu (das Dienst-Token gilt nur einmal).
+  const headers = () => serviceHeaders("customers", { legacySecret: secret, iss: "tickets", headers: { accept: "application/json" } });
   const warn = (msg) => { if (log && typeof log.warn === "function") log.warn(msg); };
   try {
     const getController = new AbortController();
     const getTimer = setTimeout(() => getController.abort(), timeoutMs);
     let current = null;
     try {
-      const getRes = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(row.central_id)}`, { headers, signal: getController.signal });
+      const getRes = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(row.central_id)}`, { headers: headers(), signal: getController.signal });
       if (getRes.ok) {
         const data = await getRes.json().catch(() => null);
         current = data && data.customer ? data.customer : null;
@@ -1408,7 +1412,7 @@ async function deactivateUnassignedCentrally(db, { baseUrl, secret, fetchImpl, t
     try {
       const putRes = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(row.central_id)}`, {
         method: "PUT",
-        headers: { ...headers, "content-type": "application/json" },
+        headers: { ...headers(), "content-type": "application/json" },
         body: JSON.stringify({ status: "inaktiv" }),
         signal: putController.signal,
       });

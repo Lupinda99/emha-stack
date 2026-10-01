@@ -3,6 +3,7 @@
 // Geheimnis wie Kundenstamm- und doku-Abgleich, kein neues. Nur auf ausdrücklichen Klick.
 "use strict";
 
+const { serviceFetch } = require("./service-auth");
 class RunbooksUnavailableError extends Error {
   constructor(message) {
     super(message || "Prozesse (runbooks) sind gerade nicht erreichbar.");
@@ -17,9 +18,12 @@ function createRunbooksClient({ baseUrl, secret, fetchImpl = globalThis.fetch, t
     if (!enabled) throw new RunbooksUnavailableError("Prozesse (runbooks) sind nicht angebunden.");
     let res;
     try {
-      res = await fetchImpl(`${baseUrl.replace(/\/+$/, "")}${path}`, {
+      res = await serviceFetch("runbooks", `${baseUrl.replace(/\/+$/, "")}${path}`, {
+        fetch: fetchImpl,
+        iss: "emergency",
+        legacySecret: secret,
         method,
-        headers: { "X-Internal-Auth": secret, "X-Origin-App": "emergency", accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+        headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(timeout),
       });

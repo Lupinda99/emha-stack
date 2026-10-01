@@ -5,6 +5,7 @@
 // durchgereicht; tickets verifiziert ihn selbst (PORTAL_CONTEXT_SECRET, das Portal nicht kennt) und
 // filtert selbst in SQL auf den darin enthaltenen Kunden/Kontakt.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 function config() {
   return {
@@ -21,9 +22,10 @@ async function call(ctx, method, path, { timeoutMs = 5000 } = {}) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await fetch(`${baseUrl}${path}`, {
+    const res = await serviceFetch("tickets", `${baseUrl}${path}`, {
+      legacySecret: secret,
       method,
-      headers: { "X-Internal-Auth": secret, Accept: "application/json", ...ctxHeaders(ctx) },
+      headers: { Accept: "application/json", ...ctxHeaders(ctx) },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.status === 404) return { ok: false, reason: "nicht-gefunden", status: 404 };
@@ -55,9 +57,10 @@ async function postJson(ctx, path, body, { timeoutMs = 8000 } = {}) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await fetch(`${baseUrl}${path}`, {
+    const res = await serviceFetch("tickets", `${baseUrl}${path}`, {
+      legacySecret: secret,
       method: "POST",
-      headers: { "X-Internal-Auth": secret, Accept: "application/json", "Content-Type": "application/json", ...ctxHeaders(ctx) },
+      headers: { Accept: "application/json", "Content-Type": "application/json", ...ctxHeaders(ctx) },
       body: JSON.stringify(body || {}),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -107,9 +110,10 @@ async function postMultipart(ctx, path, fields, files, { timeoutMs = 15000 } = {
     const form = new FormData();
     for (const [key, value] of Object.entries(fields || {})) if (value != null) form.append(key, String(value));
     for (const f of files || []) form.append("files", new Blob([f.buffer], { type: f.mimetype || "application/octet-stream" }), f.originalname || "datei");
-    const res = await fetch(`${baseUrl}${path}`, {
+    const res = await serviceFetch("tickets", `${baseUrl}${path}`, {
+      legacySecret: secret,
       method: "POST",
-      headers: { "X-Internal-Auth": secret, Accept: "application/json", ...ctxHeaders(ctx) },
+      headers: { Accept: "application/json", ...ctxHeaders(ctx) },
       body: form,
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -137,8 +141,9 @@ async function attachmentStream(ctx, ref, { timeoutMs = 15000 } = {}) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await fetch(`${baseUrl}/api/internal/portal/attachments/${encodeURIComponent(ref)}`, {
-      headers: { "X-Internal-Auth": secret, ...ctxHeaders(ctx) },
+    const res = await serviceFetch("tickets", `${baseUrl}/api/internal/portal/attachments/${encodeURIComponent(ref)}`, {
+      legacySecret: secret,
+      headers: { ...ctxHeaders(ctx) },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { ok: false, status: res.status };

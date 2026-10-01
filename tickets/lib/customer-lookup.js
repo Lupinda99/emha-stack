@@ -15,6 +15,7 @@
 // Ist der Kundenstamm nicht erreichbar, kein Secret konfiguriert oder liefert er keinen Treffer,
 // läuft die lokale Suche unverändert wie bisher — E-Mail-Zuordnung bleibt also auch ohne
 // Kundenstamm voll funktionsfähig.
+const { serviceFetch } = require("./service-auth");
 
 const GENERIC_DOMAINS = new Set([
   "gmail.com", "googlemail.com", "web.de", "gmx.de", "gmx.net", "gmx.at", "gmx.ch",
@@ -43,8 +44,11 @@ async function lookupCentral(addr, { baseUrl, secret, fetchImpl, timeoutMs = 300
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/lookup?email=${encodeURIComponent(addr)}`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+    const res = await serviceFetch("customers", `${root}/api/internal/lookup?email=${encodeURIComponent(addr)}`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     if (!res.ok) return null;

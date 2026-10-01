@@ -2,6 +2,7 @@
 // input, so it needs none of lib/ssrf.js's guard (see server.js's original header comment, kept
 // below). Now just one more "kind" of monitor feeding the same monitors/checks_raw tables, but
 // the list of which services exist is still hardcoded here, not editable via the UI.
+const { serviceFetch, hasOwnKey } = require("./service-auth");
 const INTERNAL_SERVICES = [
   { name: "dashboard", label: "dashboard", url: "http://dashboard:80/" },
   { name: "authbrand", label: "auth (Login-UI)", url: "http://authbrand:80/" },
@@ -41,14 +42,16 @@ async function checkOne(svc) {
 
 // doku's command queue (Masterplan Kap. 158) as its own tile — "gestört" once a command has sat
 // queued for more than ten minutes (either the agent isn't picking it up, or doku itself is down).
+// Zugang seit Paket service-auth per Dienst-Token (iss status), im Übergang mit
+// CUSTOMERS_INTERNAL_SECRET — DOKU_INTERNAL_SECRET (die ganze doku-App-Sperre) hat status nicht mehr.
 async function checkRmmQueue() {
-  const secret = process.env.DOKU_INTERNAL_SECRET || "";
-  if (!secret) return { up: false, latencyMs: null, detail: "kein Zugang konfiguriert", meta: null };
+  const secret = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+  if (!secret && !hasOwnKey("status")) return { up: false, latencyMs: null, detail: "kein Zugang konfiguriert", meta: null };
   const start = Date.now();
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4000);
-    const r = await fetch("http://doku:3000/metrics", { signal: controller.signal, headers: { "X-Internal-Auth": secret } });
+    const r = await serviceFetch("doku", "http://doku:3000/metrics", { iss: "status", legacySecret: secret, signal: controller.signal });
     clearTimeout(timeout);
     const text = await r.text();
     const num = (n) => Number((text.match(new RegExp(`^${n} (\\d+)`, "m")) || [])[1] || 0);

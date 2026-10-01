@@ -264,3 +264,23 @@ UPDATE entries
    SET portal_title = title, portal_category = category, portal_template = template, portal_context = context,
        portal_steps = solution_steps, portal_released_at = now(), portal_released_by = 'übernommen'
  WHERE portal_visible AND portal_released_at IS NULL;
+
+-- Ereignis-Rückgrat (2026-10-01, lib/know-events.js): Outbox der gemeinsamen Bibliothek
+-- (lib/stack-events.js pgOutbox, Zeitstempel in ms) und der Merkzettel für „Prüfung fällig" —
+-- je Eintrag und Fälligkeitstag genau ein Ereignis knowledge.review_due. Rein additiv.
+CREATE TABLE IF NOT EXISTS event_outbox (
+  event_id TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_try_at BIGINT NOT NULL,
+  dead_at BIGINT,
+  last_error TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_event_outbox_due ON event_outbox (dead_at, next_try_at);
+CREATE TABLE IF NOT EXISTS entry_review_notices (
+  entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  due_key TEXT NOT NULL,
+  noticed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (entry_id, due_key)
+);

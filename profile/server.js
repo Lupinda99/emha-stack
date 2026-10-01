@@ -5,6 +5,8 @@
 // Die Routen liegen in lib/app.js (createApp), damit sie ohne echten Postgres testbar sind.
 // Diese Datei baut nur den Pool, legt das Schema an und lauscht — und das ausschliesslich, wenn
 // sie direkt gestartet wird (require aus einem Test hat keine Nebenwirkung).
+// Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität für lib/service-auth.js.
+require("./lib/service-auth").configure({ app: "profile" });
 const path = require("path");
 const fs = require("fs");
 const { Pool } = require("pg");

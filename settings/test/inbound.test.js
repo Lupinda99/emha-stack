@@ -110,7 +110,7 @@ test("2xx → gelesen; 4xx → gelesen + Protokoll; 5xx → bleibt ungelesen, Du
   assert.deepEqual(imap.flagged.sort(), ["1", "2"]);
   assert.equal(t.posts.length, 3, "nach dem 503 keine weitere Mail");
   assert.equal(t.posts[0].url, "http://tickets:3000/api/internal/mail/inbound");
-  assert.equal(t.posts[0].headers["x-internal-auth"], "s3");
+  assert.equal(t.posts[0].headers["X-Internal-Auth"], "s3");
   assert.equal(logged.length, 1, "503 flutet das Protokoll nicht");
   assert.equal(logged[0].action, "mail.inbound.rejected");
   assert.match(r.error, /tickets antwortet 503/);

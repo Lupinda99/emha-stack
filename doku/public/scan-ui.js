@@ -13,8 +13,10 @@
 // führt der Knopf auf den vorhandenen Weg (Geräteseite › Werkzeuge › Fernsteuerung), der selbst nichts
 // startet. Wer das Gerät nicht sehen darf, bekommt „Nicht gefunden“ (nie „Kein Zugriff“).
 //
-// Der Verknüpft-Chip (Objektreferenz, Paket P4) wird nicht hier eingebunden: die Karte „Verknüpft“
-// trägt nur den Platzhalter <div data-related-ref="emha:doku:device:<key>"> für ihn.
+// Der Verknüpft-Chip (Objektreferenz, Paket P4, shared/related-chip.js) sitzt in der Karte „Verknüpft“
+// in <div class="scan-related" data-related-ref="emha:doku:device:<key>">. Das Markup kommt über
+// env.relatedChip (im Browser stackRelated.chipHtml), geladen wird er beim Sichtbarwerden vom Chip selbst;
+// ohne zentrale Kundenkennung oder ohne das Skript bleibt der Platzhalter leer.
 "use strict";
 
 (function (root) {
@@ -128,13 +130,15 @@
   function relatedCardHtml(data, env) {
     const n = data.credentials.count;
     const creds = n > 0 ? `${n} vorhanden` : "keine";
+    const ref = `emha:doku:device:${data.device.key}`;
+    const chip = env.relatedChip ? env.relatedChip({ ref, customer: data.customer.centralId, label: data.device.name }) || "" : "";
     return `<section class="card">
       <div class="card-head"><h2>Verknüpft</h2></div>
       <dl class="kv-list is-spread">
         <dt>Zugangsdaten</dt><dd class="num">${esc(creds)}</dd>
         <dt>Offene Tickets</dt><dd class="num" id="scan-open-tickets">${esc(openTicketsWord(env.tickets))}</dd>
       </dl>
-      <div class="scan-related" data-related-ref="emha:doku:device:${esc(data.device.key)}"></div>
+      <div class="scan-related" data-related-ref="${esc(ref)}">${chip}</div>
     </section>`;
   }
 
@@ -226,6 +230,8 @@
       ticketHref: data.customer.centralId
         ? moduleUrlDF("tickets", "/#/new", { customer: data.customer.centralId, title: `Gerät: ${data.device.name}`, source: "doku-geraeteakte", device: data.device.key, from: `emha:doku:device:${data.device.key}` })
         : null,
+      // Chip „Verknüpft" (P4): nur mit zentraler Kundenkennung, wie auf der Geräteseite.
+      relatedChip: root.stackRelated && data.customer.centralId ? (o) => root.stackRelated.chipHtml(o) : undefined,
       tickets: undefined,
       remote: null,
       ...extra,

@@ -5,6 +5,7 @@
 // zurück statt ihn zu verschlucken, der Nutzer soll es erneut versuchen können. Gemeinsam mit
 // know-search.js bleibt aber dieselbe Bauart (Zeitlimit per AbortController, kein Wurf nach außen,
 // ein Ergebnisobjekt mit `ok`/`reason`).
+const { serviceFetch } = require("./service-auth");
 const DEFAULT_BASE_URL = "http://know:3000";
 // Die KI-Strukturierung braucht spürbar länger als eine reine Suche (know ruft dafür Anthropic
 // auf, siehe dort /api/structure) -- ein Zeitlimit wie bei know-search.js (4s) würde hier fast
@@ -25,11 +26,12 @@ async function createFromTicket(payload, { baseUrl = DEFAULT_BASE_URL, secret, f
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/entries/from-ticket`, {
+    const res = await serviceFetch("know", `${root}/api/internal/entries/from-ticket`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: secret,
       method: "POST",
       headers: {
-        "X-Internal-Auth": secret,
-        "X-Origin-App": "tickets",
         "X-Asked-By": utf8Header(askedBy || "unbekannt").slice(0, 200),
         "content-type": "application/json",
         accept: "application/json",

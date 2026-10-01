@@ -1,6 +1,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "know" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const multer = require("multer");
 const path = require("path");
@@ -33,8 +35,13 @@ const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomersProxy, normalizeCustomerName } = require("./lib/customersProxy");
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
-const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
+const { createInternalAuthMiddleware, internalCallersFor, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
+const knowEvents = require("./lib/know-events");
+const { PERMS } = require("./lib/permissions");
+const OBJECT_REF = require("./lib/object-ref");
+const RELATED = require("./lib/related");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged, keepPortalSql } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
@@ -150,7 +157,15 @@ app.use(
     streamEntryPdf: (res, entry, attachmentNames) => streamEntryPdf(res, entry, attachmentNames, { customerView: true }),
   })
 );
-app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET));
+app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET, internalCallersFor));
+
+// Ereignis-Rückgrat (2026-10-01): Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse" in
+// settings über customers) — hinter derselben Sperre wie alle internen Routen.
+{
+  const outboxRoutes = knowEvents.outboxHandlers();
+  app.get("/api/internal/events/outbox-status", (req, res) => (outboxRoutes ? outboxRoutes.status(req, res) : res.status(404).json({ error: "nicht gefunden" })));
+  app.post("/api/internal/events/outbox-retry", (req, res) => (outboxRoutes ? outboxRoutes.retry(req, res) : res.status(404).json({ error: "nicht gefunden" })));
+}
 
 // Cockpit-Kachel im Kundenstamm: Anzahl KB-Einträge dieses Kunden + Link zurück in die gefilterte
 // Liste. know hat keine lokale Kundentabelle (Variante B des Integrations-Auftrags) -- gezählt
@@ -215,7 +230,7 @@ app.get("/api/internal/search", async (req, res) => {
 // wie bei den anderen Pfaden hier nur CUSTOMERS_INTERNAL_SECRET. Die Grenze gilt je aufrufender App
 // und Person (X-Origin-App/X-Asked-By), damit ein Nutzer das Modellbudget nicht über doku umgeht.
 function internalAsker(req) {
-  const app = String(req.header("X-Origin-App") || "intern").replace(/[^a-z0-9-]/gi, "").slice(0, 20) || "intern";
+  const app = String(serviceAuth.callerApp(req) || "intern").replace(/[^a-z0-9-]/gi, "").slice(0, 20) || "intern";
   const who = headerUtf8(req, "X-Asked-By").slice(0, 200) || "unbekannt";
   return `${app}:${who}`;
 }
@@ -281,6 +296,30 @@ app.get("/api/internal/console-search", async (req, res) => {
     console.error("console-search error", err);
     res.status(500).json({ error: "Suche fehlgeschlagen" });
   }
+});
+
+// „Verknüpft" (Paket objektref, 2026-10-01): Einträge zu einer Objektreferenz (lib/related.js) —
+// Kunde → seine Einträge, Gerät → Einträge desselben Kunden mit dem Gerätenamen als ganzem Wort.
+// Hinter der /api/internal-Sperre oben (CUSTOMERS_INTERNAL_SECRET). Abfrage als eigener, ablehnender
+// Schritt (400); ohne Aufrufer, ohne tool-know oder ohne „Einträge lesen" leer — nie 403 mit Details.
+app.get("/api/internal/related", async (req, res) => {
+  const query = OBJECT_REF.parseRelatedQuery(req.query);
+  if (!query.ok) return res.status(400).json({ error: query.error });
+  const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+  if (!(await RELATED.mayRead(headerUtf8(req, "X-Console-Actor"), groups, PERMS))) return res.json({ groups: [] });
+  try {
+    res.json({ groups: await RELATED.relatedGroups(pool, query, { baseUrl: PUBLIC_BASE_URL, trashed: await trashedIds() }) });
+  } catch (err) {
+    console.error("related error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+// Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Liegt hinter der
+// Sperre für /api/internal oben (CUSTOMERS_INTERNAL_SECRET), wie attention/search; customers
+// sammelt die Kataloge ein und filtert sie nach den Rechten des Nutzers.
+app.get("/api/internal/assistant-catalog", (req, res) => {
+  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
 });
 
 // Attention Queue (Vertrag 2.1/2.2): Einträge mit überfälliger Prüfung, dieselbe Fälligkeitsregel
@@ -434,6 +473,7 @@ app.post(
         ]
       );
       const row = result.rows[0];
+      knowEvents.entryChanged("knowledge.created", { id: row.id, title: row.title, category: v.category || "Sonstiges", visibility: vis.visibility, customer_central_id: centralId }, askedBy || "tickets");
       res.json({ entry: { id: row.id, title: row.title, url: searchEntryUrl(PUBLIC_BASE_URL, row.id) } });
     } catch (err) {
       console.error("entries/from-ticket insert error", err);
@@ -449,11 +489,10 @@ app.post(
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
 // zu laufen.
+// App-Sperre (Caddy → know): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();
@@ -976,6 +1015,7 @@ app.post("/api/entries", async (req, res) => {
         getTemplate(template).key,
       ]
     );
+    knowEvents.entryChanged("knowledge.created", result.rows[0], currentUser(req));
     res.json(result.rows[0]);
   } catch (err) {
     console.error("insert error", err);
@@ -1274,6 +1314,7 @@ app.patch("/api/entries/:id", async (req, res) => {
       await logEntryEvent(client, existing.id, title, "portal_hidden", { reason: "Sichtbarkeit oder Kunde geändert" }, currentUser(req));
     }
     await client.query("COMMIT");
+    knowEvents.entryChanged("knowledge.updated", result.rows[0], currentUser(req));
     // K-R1: Der Kunde sieht weiter die freigegebene Fassung; die Oberfläche weist auf die Abweichung hin.
     res.json({ ...result.rows[0], portal_changed: portalChanged(result.rows[0]) });
   } catch (err) {
@@ -1326,6 +1367,7 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
     if (existing.portal_visible && !result.rows[0].portal_visible) {
       await logEntryEvent(pool, existing.id, v.title, "portal_hidden", { reason: "Version mit anderer Sichtbarkeit wiederhergestellt" }, currentUser(req));
     }
+    knowEvents.entryChanged("knowledge.updated", result.rows[0], currentUser(req));
     // K-R1: Wiederherstellen ändert nur den Arbeitsstand — das Portal bleibt bei der freigegebenen Fassung.
     res.json({ ...result.rows[0], portal_changed: portalChanged(result.rows[0]) });
   } catch (err) {
@@ -2424,6 +2466,8 @@ async function anonymizeAssistantLog() {
 
 async function runMaintenance() {
   await linkCustomerEntries().catch((err) => console.error("know: Kundenzuordnung fehlgeschlagen:", err.message));
+  // Ereignis-Rückgrat: neu fällige Prüfungen als knowledge.review_due (je Fälligkeit einmal).
+  await knowEvents.runReviewDue(pool, { defaultMonths: DEFAULT_REVIEW_MONTHS });
   await anonymizeAssistantLog().catch((err) => console.error("know: Anonymisierung fehlgeschlagen:", err.message));
 }
 const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -2716,6 +2760,7 @@ const PORT = process.env.PORT || 3000;
 initDb()
   .then(() => portal.ensureSchema())
   .then(() => {
+    knowEvents.start(pool, { publicBase: PUBLIC_BASE_URL });
     app.listen(PORT, () => console.log(`know listening on ${PORT}`));
     // Wartung (K1-Verknüpfung, Anonymisierung) im Hintergrund; hält den Prozess nicht am Leben.
     // Wartung wirft nie nach außen; ein unerwarteter Fehler landet trotzdem im Log statt als

@@ -127,7 +127,8 @@ test("Die Ereignis-Annahme hängt am Kundenstamm-Secret, nicht an Identitätshea
 });
 
 test("Die Timeline filtert serverseitig auf die Module des Nutzers", async () => {
-  await call("POST", "/api/internal/events", { headers: { ...APP_AUTH, "X-Origin-App": "doku" }, body: { events: [ticketEvent({ type: "monitor.failed", subject: { type: "device", id: "7", label: "sw-core-01", url: "https://doku.beispiel.test/" } })] } });
+  // Seit dem Ereignis-Rückgrat (2026-10-01) sendet jede App nur ihre eigenen Katalogtypen.
+  await call("POST", "/api/internal/events", { headers: { ...APP_AUTH, "X-Origin-App": "doku" }, body: { events: [ticketEvent({ type: "device.offline", data: { device: "sw-core-01" }, subject: { type: "device", id: "7", label: "sw-core-01", url: "https://doku.beispiel.test/" } })] } });
   const admin = await call("GET", `/api/console/timeline?customer=${customerId}`, { headers: CONSOLE });
   assert.ok(admin.data.events.some((e) => e.app === "doku"));
 

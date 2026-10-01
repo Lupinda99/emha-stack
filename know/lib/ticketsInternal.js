@@ -1,4 +1,5 @@
 "use strict";
+const { serviceFetch } = require("./service-auth");
 // Client für tickets' GET /api/internal/tickets/by-know-entry/:id ("Verwendet in Tickets" in der
 // Artikelansicht, Ausbau-Runde 2026-09-24 "Rückverweise") -- dasselbe Muster wie
 // lib/customersProxy.js/lib/customersInternal.js: 3 s Zeitlimit, und jeder Fehlschlag (kein
@@ -33,8 +34,11 @@ async function ticketsForEntry(entryId, { baseUrl = DEFAULT_BASE_URL, secret, fe
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/tickets/by-know-entry/${id}`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "know", accept: "application/json" },
+    const res = await serviceFetch("tickets", `${root}/api/internal/tickets/by-know-entry/${id}`, {
+      fetch: doFetch,
+      iss: "know",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     if (!res.ok) return { available: false, tickets: [] };

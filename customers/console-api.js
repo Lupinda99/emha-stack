@@ -17,6 +17,7 @@
 
 const express = require("express");
 const crypto = require("crypto");
+const { callerApp } = require("./lib/service-auth");
 
 const { listModules, allowedSlugs, bySlug, isAllowed, moduleUrl } = require("./lib/console/modules");
 const { createCache } = require("./lib/console/cache");
@@ -25,12 +26,17 @@ const { search } = require("./lib/console/search");
 const { readPrefs, mergePrefs, pushRecent } = require("./lib/console/prefs");
 const { timeline } = require("./lib/console/timeline");
 const { ingest } = require("./lib/console/events");
+const { overview, retry: retryOutbox } = require("./lib/console/event-overview");
 const { today } = require("./lib/console/today");
 const attentionState = require("./lib/console/attention-state");
 const inbox = require("./lib/console/inbox");
 const { zoneOf } = require("./lib/console/clock");
 const { recordSyncStatus } = require("./lib/reconcile");
 const { callModule } = require("./lib/console/fanout");
+const { related } = require("./lib/console/related");
+const { parseRelatedQuery } = require("./client/object-ref");
+const { assistantCatalog } = require("./lib/console/assistant-catalog");
+const STACK_PERMS = require("./lib/stack-perms");
 
 const QUICK_TTL_MS = 15000;
 // Startseite „Meine Tickets": zwei Zahlen je Nutzer, das Dashboard fragt sie einmal je Minute ab.
@@ -46,6 +52,9 @@ const ATTENTION_LIMIT_PER_MIN = 30;
 const BELL_LIMIT_PER_MIN = 240; // Zähler (/bell), eigenes Kontingent; der Client fragt höchstens alle 20 s je Tab, das Limit fängt Tab-Massen und Skripte
 const PANEL_LIMIT_PER_MIN = 60; // Panel (/today, /inbox); die Glocke lädt höchstens alle 30 s neu
 const BELL_WRITE_LIMIT_PER_MIN = 120;
+// Chip „Verknüpft" (Paket objektref): je Ansicht ein bis zwei Chips, jeder lädt einmal beim
+// Sichtbarwerden und dann 30 s aus dem Cache. Die Bremse fängt Skripte und Tab-Massen.
+const RELATED_LIMIT_PER_MIN = 120;
 const RATE_WINDOW_MS = 60000;
 
 // Gleitendes Fenster im Arbeitsspeicher, wie `rateLimit.perUser` in know. Ein Neustart setzt es
@@ -114,7 +123,7 @@ function liveCustomer(db, id) {
   return row;
 }
 
-function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, env = process.env, cache = createCache(), authUser } = {}) {
+function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, env = process.env, cache = createCache(), authUser, permissionsFor = STACK_PERMS.permissionsFor } = {}) {
   const router = express.Router();
 
   // Fail-closed: ohne konfiguriertes Console-Geheimnis antwortet die Console gar nicht. Das ist
@@ -129,6 +138,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
   const searchLimiter = createRateLimiter({ limit: SEARCH_LIMIT_PER_MIN });
   const attentionLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
   const myTicketsLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
+  const assistantLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
   // Ohne Benutzernamen (theoretisch: Caddy hat ihn nicht gesetzt) zählt die Anfrage auf einen
   // gemeinsamen Topf — nie gar nicht.
   const limitBy = (limiter) => (req, res, next) => {
@@ -194,6 +204,28 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     res.json(out);
   }));
 
+  // „Verknüpft" (Paket objektref): zu einer Objektreferenz die Verknüpfungen aus allen Modulen, die
+  // der Nutzer sehen darf (lib/console/related.js). Abfrage als eigener, ablehnender Schritt: eine
+  // ungültige Referenz ist 400 und fragt kein Modul. `customer` ist nur Kontext für Eingrenzung und
+  // Deep-Links, keine Autorisierung — die Module prüfen die Rechte des Aufrufers selbst.
+  const relatedLimiter = createRateLimiter({ limit: RELATED_LIMIT_PER_MIN });
+  router.get("/related", limitBy(relatedLimiter), safe(async (req, res) => {
+    const c = ctx(req);
+    if (!needUser(c, res)) return;
+    const v = parseRelatedQuery(req.query);
+    if (!v.ok) return res.status(400).json({ error: v.error });
+    res.json(await related(db, { ...fanoutOpts(c), query: v, isLiveCustomer: (id) => !!liveCustomer(db, id) }));
+  }));
+
+  // Sammel-Katalog des Assistenten (Paket P5): die Übergabe-Ziele aller Apps, die dieser Nutzer
+  // sehen und benutzen darf (Gruppen für den Zugang, Rechte aus den Rollen für die Aktion). Der
+  // Browser (shared/assistant-widget.js) holt ihn einmal je Sitzung und reicht ihn an
+  // /api/assistant/interpret der App weiter; ausgeführt wird dadurch nichts — es sind nur Ziele.
+  router.get("/assistant-catalog", limitBy(assistantLimiter), safe(async (req, res) => {
+    const c = ctx(req);
+    res.json(await assistantCatalog({ ...fanoutOpts(c), permissionsFor }));
+  }));
+
   router.get("/search", limitBy(searchLimiter), safe(async (req, res) => {
     const c = ctx(req);
     // Der Kunde kommt aus dem Query, sonst aus den Prefs — in beiden Fällen nur als Vorfilter
@@ -248,14 +280,27 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     res.json({ prefs: result.value });
   });
 
-  router.get("/timeline", (req, res) => {
+  router.get("/timeline", safe(async (req, res) => {
     const c = ctx(req);
+    // Ereignisse mit eigenem Recht im Katalog (Zugangsdaten eingesehen, Einmal-Geheimnis abgerufen …)
+    // nur mit diesem Recht (lib/console/timeline.js). Ohne Rechteauskunft: gesperrt (fail-closed).
+    let perms = null;
+    if (!c.groups.includes("admins")) {
+      try {
+        const answer = await permissionsFor(c.username);
+        perms = answer && answer.permissions instanceof Set ? answer.permissions : new Set();
+      } catch {
+        perms = new Set();
+      }
+    }
     res.json(timeline(db, {
       customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
       limit: req.query.limit,
       groups: c.groups,
+      app: typeof req.query.app === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(req.query.app) ? req.query.app : null,
+      perms,
     }));
-  });
+  }));
 
   // --- Glocke: „Heute" und Posteingang (Heute-Runde 2026-09-26) -------------------------------
   // „Heute" ist die Attention Queue nach Fälligkeit, mit dem Nutzerzustand quittiert/zurückgestellt
@@ -326,23 +371,64 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
   return router;
 }
 
-// Interne Endpunkte der Console-Grundlage. Sie hängen am Kundenstamm-Secret wie `summary` und
-// ignorieren jeden Identitätsheader — hier spricht eine App, kein Mensch.
-function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
+// Interne Endpunkte der Console-Grundlage. Sie hängen an der Aufrufer-Prüfung (lib/caller-auth.js)
+// und ignorieren jeden Identitätsheader — hier spricht eine App, kein Mensch. Der Absender ist
+// callerApp(req): per Dienst-Token bestätigt, im Übergang der alte Name.
+function createInternalConsoleRouter({ db, headerUtf8, log = console, secret = "", fetchImpl, cache = createCache(), timeoutMs, env = process.env, permissionsFor = STACK_PERMS.permissionsFor } = {}) {
   const router = express.Router();
 
+  // Sammel-Katalog für den Assistenten einer App (Welle A, Nacharbeit P5): doku und tickets holen
+  // ihn serverseitig für ihren angemeldeten Nutzer (Allowlist doku/tickets, lib/caller-auth.js),
+  // statt ihn aus dem Browser-Request zu nehmen. Nutzer und Gruppen nennt die App wie der Fan-out
+  // in X-Console-Actor/-Groups; gefiltert wird hier genau wie bei GET /api/console/assistant-catalog.
+  router.get("/assistant-catalog", async (req, res) => {
+    const actor = headerUtf8(req, "X-Console-Actor");
+    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    if (!actor) return res.json({ catalog: [], degraded: [] });
+    try {
+      res.json(await assistantCatalog({ secret, fetchImpl, cache, timeoutMs, env, groups, actor, permissionsFor }));
+    } catch (err) {
+      log.error("customers: Sammel-Katalog für eine App fehlgeschlagen:", err && err.message);
+      res.status(500).json({ error: "Katalog nicht verfügbar" });
+    }
+  });
+
   router.post("/events", (req, res) => {
-    const app = headerUtf8(req, "X-Origin-App");
-    const result = ingest(db, req.body, { app });
-    if (result.error) return res.status(400).json({ error: result.error });
+    const app = callerApp(req);
+    // Das Portal hat einen eigenen Weg (/api/internal/portal/events, eigenes Geheimnis).
+    if (app === "portal") return res.status(400).json({ error: "portal sendet über /api/internal/portal/events" });
+    const result = ingest(db, req.body, { app, log });
+    if (result.error) return res.status(result.status || 400).json({ error: result.error });
     res.json(result.value);
+  });
+
+  // Karte „Ereignisse" in settings (Allowlist: nur settings, lib/caller-auth.js).
+  router.get("/events/overview", async (req, res) => {
+    try {
+      res.json(await overview(db, { secret, fetchImpl }));
+    } catch (err) {
+      log.error("customers: Ereignis-Übersicht fehlgeschlagen:", err && err.message);
+      res.status(500).json({ error: "Übersicht nicht verfügbar" });
+    }
+  });
+
+  router.post("/events/outbox-retry", async (req, res) => {
+    const app = req.body && typeof req.body.app === "string" ? req.body.app.trim().slice(0, 32) : "";
+    if (!app) return res.status(400).json({ error: "Feld app erforderlich" });
+    try {
+      const r = await retryOutbox(db, app, { secret, fetchImpl });
+      res.status(r.status).json(r.body);
+    } catch (err) {
+      log.error("customers: Erneut zustellen fehlgeschlagen:", err && err.message);
+      res.status(500).json({ error: "Erneut zustellen fehlgeschlagen" });
+    }
   });
 
   // Posteingang der Glocke: NUR settings schreibt hierher (lib/console/inbox.js, Kopf). settings
   // hat Empfänger und Kanal „In-App" schon aufgelöst; jede andere Herkunft wird abgewiesen, damit
   // kein Modul an den Benachrichtigungs-Vorgaben vorbei in fremde Glocken schreibt.
   router.post("/inbox", (req, res) => {
-    const app = headerUtf8(req, "X-Origin-App");
+    const app = callerApp(req);
     if (app !== "settings") return res.status(403).json({ error: "Nur settings darf den Posteingang füllen" });
     const v = inbox.validatePush(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
@@ -350,7 +436,7 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
   });
 
   router.post("/sync-status", (req, res) => {
-    const app = headerUtf8(req, "X-Origin-App");
+    const app = callerApp(req);
     const result = recordSyncStatus(db, req.body, { app });
     if (result.error) return res.status(400).json({ error: result.error });
     if (result.value.lastError) log.warn(`customers: ${result.value.app} meldet Syncfehler: ${result.value.lastError}`);
@@ -363,5 +449,5 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
 module.exports = {
   createConsoleRouter, createInternalConsoleRouter, createRateLimiter,
   quickActions, maySeeCredentials, timingSafeEqual,
-  QUICK_TTL_MS, SEARCH_LIMIT_PER_MIN, ATTENTION_LIMIT_PER_MIN, BELL_LIMIT_PER_MIN, PANEL_LIMIT_PER_MIN,
+  QUICK_TTL_MS, SEARCH_LIMIT_PER_MIN, ATTENTION_LIMIT_PER_MIN, BELL_LIMIT_PER_MIN, PANEL_LIMIT_PER_MIN, RELATED_LIMIT_PER_MIN,
 };

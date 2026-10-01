@@ -199,6 +199,15 @@ test("Karte Verknüpft: Zugangsdaten nur als Zahl, offene Tickets, Platzhalter f
   assert.doesNotMatch(h, /<input|type="password"|reveal|aufdecken/i);
 });
 
+test("Karte Verknüpft: mit Chip-Baustein (P4) steht der Chip im Platzhalter — Referenz, zentrale Kundenkennung, Gerätename", () => {
+  const seen = [];
+  const relatedChip = (o) => { seen.push(o); return `<button class="chip related-chip" data-ref="${o.ref}"></button>`; };
+  const h = html(DATA, { relatedChip });
+  assert.match(h, /<div class="scan-related" data-related-ref="emha:doku:device:g12"><button class="chip related-chip" data-ref="emha:doku:device:g12"><\/button><\/div>/);
+  assert.deepEqual(seen, [{ ref: "emha:doku:device:g12", customer: "central-7", label: DATA.device.name }]);
+  assert.match(html(DATA, { relatedChip: () => "" }), /<div class="scan-related" data-related-ref="emha:doku:device:g12"><\/div>/, "leerer Chip → leerer Platzhalter");
+});
+
 test("Karte Verknüpft: ist die Ticket-Abfrage nicht möglich, steht „nicht verfügbar“ statt einer erfundenen Zahl", () => {
   assert.match(text(html(DATA, { tickets: { available: false, open: [], closed: [], canCreate: false } })), /Offene Tickets[^.]*nicht verfügbar/);
   assert.match(text(html(DATA, { tickets: null })), /Offene Tickets[^.]*wird geladen|Offene Tickets[^.]*nicht verfügbar/);
@@ -259,11 +268,12 @@ test("Der Token geht nie in die Adresse einer anderen Seite: renderScanPage frag
 const vm = require("node:vm");
 const TOKEN = "AbCdEfGhIjKlMnOpQrSt-_";
 
-function browser({ scan, hash = `#/scan/${TOKEN}`, can = () => true, tickets, quick } = {}) {
+function browser({ scan, hash = `#/scan/${TOKEN}`, can = () => true, tickets, quick, related } = {}) {
   const els = { "scan-actions": { innerHTML: "" }, "scan-hint": { innerHTML: "" }, "scan-open-tickets": { innerHTML: "" } };
   const calls = [];
   const view = { innerHTML: "" };
   const win = { location: { hash }, stackFormat: { dateTime: (x) => `T(${x})` }, deviceTickets: globalThis.deviceTickets };
+  if (related) win.stackRelated = related;
   const ctx = {
     window: win,
     document: { getElementById: (id) => els[id] || null },
@@ -385,4 +395,14 @@ test("?scan=<ungültig> wird verworfen, der Hash bleibt; andere Query-Teile blei
 test("ohne ?scan= passiert nichts", () => {
   assert.equal(scanQueryOutcome("?customer=abc", "#/kunden"), null);
   assert.equal(scanQueryOutcome("", ""), null);
+});
+
+test("Browser: der Verknüpft-Chip kommt aus stackRelated.chipHtml (P4), ohne zentrale Kundenkennung bleibt der Platzhalter leer", async () => {
+  const related = { chipHtml: (o) => `<button class="related-chip" data-ref="${o.ref}" data-customer="${o.customer}"></button>` };
+  const b = browser({ scan: DATA, tickets: { available: true, open: [], closed: [], canCreate: true }, quick: { items: [] }, related });
+  await b.window.renderScanPage(TOKEN);
+  assert.match(b.view.innerHTML, /<div class="scan-related" data-related-ref="emha:doku:device:g12"><button class="related-chip" data-ref="emha:doku:device:g12" data-customer="central-7"><\/button><\/div>/);
+  const c = browser({ scan: { ...DATA, customer: { ...DATA.customer, centralId: null } }, quick: { items: [] }, related });
+  await c.window.renderScanPage(TOKEN);
+  assert.match(c.view.innerHTML, /<div class="scan-related" data-related-ref="emha:doku:device:g12"><\/div>/);
 });

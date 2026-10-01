@@ -19,6 +19,8 @@
 // Rate-Limit je Schlüssel (X-RateLimit-*, 429 mit Retry-After), Idempotency-Key für POST,
 // Audit-Log je Aufruf (Methode, Routenmuster, Status, IP, Dauer — ohne Nutzdaten).
 "use strict";
+const { serviceHeaders } = require("./service-auth");
+const { serviceFetch } = require("./service-auth");
 
 const crypto = require("crypto");
 const fs = require("fs");
@@ -72,13 +74,17 @@ function createDispatcher(app, secret) {
   async function call({ method, path: p, body, user }) {
     const s = await server();
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
-    const headers = {
-      "X-Internal-Auth": secret,
-      "X-Authentik-Username": enc(user.username),
-      "X-Authentik-Name": enc(user.name || user.username),
-      "X-Authentik-Groups": "",
-      Accept: "application/json",
-    };
+    // Selbstaufruf: App-Sperre mit dem eigenen INTERNAL_SECRET (dauerhaft, wie Caddy) plus Dienst-Token.
+    const headers = serviceHeaders("tickets", {
+      legacySecret: secret,
+      iss: "tickets",
+      headers: {
+        "X-Authentik-Username": enc(user.username),
+        "X-Authentik-Name": enc(user.name || user.username),
+        "X-Authentik-Groups": "",
+        Accept: "application/json",
+      },
+    });
     if (payload) {
       headers["Content-Type"] = "application/json";
       headers["Content-Length"] = String(payload.length);
@@ -517,8 +523,11 @@ function install(app, deps) {
     const details = req.apiKey.scopes.has("devices:details");
     let data;
     try {
-      const r = await doFetch(`${String(dokuUrl).replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(row.central_id)}/devices`, {
-        headers: { "X-Internal-Auth": customersSecret, "X-Origin-App": "tickets", accept: "application/json" },
+      const r = await serviceFetch("doku", `${String(dokuUrl).replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(row.central_id)}/devices`, {
+        fetch: doFetch,
+        iss: "tickets",
+        legacySecret: customersSecret,
+        headers: { accept: "application/json" },
         signal: AbortSignal.timeout(5000),
       });
       if (r.status === 404) return res.json({ data: [], available: false, reason: "nicht-in-der-dokumentation" });

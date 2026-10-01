@@ -69,6 +69,32 @@ unten:
 Antwortet eine Quelle nicht, steht darüber ein Hinweis mit „Erneut versuchen“; die übrigen
 Blöcke und alle Apps bleiben bedienbar.
 
+## Verknüpft
+
+Im Kopf vieler Seiten steht ein kleiner Knopf **Verknüpft**. Er sagt in einer Zeile, was die
+anderen Apps zu diesem Kunden oder Gerät wissen, zum Beispiel „Verknüpft: 2 offene Tickets ·
+1 Wissenseintrag · Zugangsdaten vorhanden“. Ein Klick öffnet die Liste, nach App geordnet; jeder
+Eintrag führt direkt dorthin, der Kunde reist mit. Der Zustand steht als Wort und Zeichen dabei
+(„– Offen“, „✓ Gelöst“, „✕ offline“).
+
+Du findest ihn hier:
+
+- [Dokumentation](app:doku): auf der Kundenseite (zum Kunden) und auf jeder Geräteseite (Tickets,
+  Durchläufe und Wissen zu diesem Gerät, Agent online/offline, offene Alarme).
+- [Service Desk](app:tickets): in der Ticketakte zwei Knöpfe, „Verknüpft (Kunde)“ und
+  „Verknüpft (Gerät …)“, wenn ein Gerät zugeordnet ist.
+- [Wissen](app:know): im geöffneten Eintrag „Verknüpft (Eintrag)“ für die Tickets mit diesem
+  Artikel und „Verknüpft (Kunde)“.
+- [Etiketten](app:labels): bei „Aus Dokumentation übernehmen“, sobald ein Kunde gewählt ist.
+
+In der Kundenakte selbst gibt es ihn nicht, dort zeigen die Kacheln dasselbe ausführlicher.
+
+Du siehst nur, was du in der jeweiligen App auch sonst sehen darfst. Zugangsdaten erscheinen nur
+als Zahl („3 vorhanden“) und nur mit dem Recht „Passwörter und Zugangsdaten sehen“, nie mit
+Namen oder Inhalt. Ist nichts verknüpft, bleibt der Knopf weg. Antwortet eine App gerade nicht,
+steht unten in der Liste „Nicht erreichbar: …“. Geräte-Wissen findet der Knopf über den Gerätenamen:
+nur Einträge desselben Kunden, die den Namen als ganzes Wort in Titel oder Schlagwort tragen.
+
 # Seitenleiste in der Dokumentation
 
 In der [Dokumentation](app:doku) steht links eine **Seitenleiste**. Sie bringt dich mit einem Klick an die großen Orte und merkt sich, was du oft brauchst:
@@ -226,7 +252,9 @@ zurück.
 
 In den meisten Apps sitzt unten rechts ein **Assistent** (Blitz-Symbol). Du schreibst, was du
 willst („Ticket für Musterbau: Drucker druckt nicht“), er schlägt die Aktion vor, und erst wenn du
-bestätigst, wird sie ausgeführt. Er tut nie etwas ohne deine Bestätigung.
+bestätigst, wird sie ausgeführt. Er tut nie etwas ohne deine Bestätigung. Gehört die Aktion in eine
+andere App, öffnet er diese mit vorbefüllten Feldern, siehe
+[Der Assistent und die Übergabe](kapitel:assistent).
 
 In der Wissensdatenbank gibt es stattdessen einen eigenen Assistenten (Sprechblase). Er beantwortet
 Fragen ausschließlich aus unseren gespeicherten Einträgen.

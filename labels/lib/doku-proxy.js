@@ -1,4 +1,5 @@
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 // Server-Proxy zu doku: liefert die Geräte eines Kunden für "Aus doku übernehmen" (Paket C,
 // docs/plans/2026-09-24-ausbau-playbook.md). Kein Cache wie lib/customers-proxy.js — das ist kein
@@ -59,8 +60,10 @@ function createDokuProxy({ baseUrl = "http://doku:3000", secret, timeoutMs = DEF
       if (!secret || !centralId) return { devices: [], available: false };
       let res;
       try {
-        res = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
-          headers: { "X-Internal-Auth": secret, accept: "application/json" },
+        res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
+          fetch: doFetch,
+          legacySecret: secret,
+          headers: { accept: "application/json" },
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (err) {

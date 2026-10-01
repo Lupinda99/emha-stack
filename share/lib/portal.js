@@ -20,6 +20,7 @@ const path = require("path");
 const express = require("express");
 const archiver = require("archiver");
 const portalContext = require("./portal-context");
+const serviceAuth = require("./service-auth");
 const transfer = require("./transfer");
 const { createRateLimiter } = require("./ratelimit");
 const { sanitizeFilename, rejectReason: defaultRejectReason, BLOCKED_EXTENSIONS } = require("./uploads");
@@ -195,12 +196,6 @@ function writeLimited(req, tmpPath, limit) {
   });
 }
 
-function secretOk(got, want) {
-  const a = Buffer.from(String(got || ""));
-  const b = Buffer.from(String(want || ""));
-  return b.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
 function createPortalRouter({
   store,
   filesDir,
@@ -222,7 +217,8 @@ function createPortalRouter({
 
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
-    if (!secretOk(req.header("X-Internal-Auth"), apiSecret())) return res.status(404).json({ error: "Nicht gefunden" });
+    // Seit Paket service-auth: Dienst-Token von portal, im Übergang PORTAL_API_SECRET (immer 404).
+    if (!serviceAuth.authenticateService(req, { app: "share", allow: ["portal"], legacy: apiSecret() }).ok) return res.status(404).json({ error: "Nicht gefunden" });
     const ctx = portalContext.verify(req.header("X-Portal-Context"), contextSecret());
     if (!ctx || !portalContext.hasSection(ctx, SECTION)) return res.status(404).json({ error: "Nicht gefunden" });
     req.portalCtx = ctx;

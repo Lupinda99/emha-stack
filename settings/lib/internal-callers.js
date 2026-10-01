@@ -1,0 +1,38 @@
+// Wer darf welchen internen Endpunkt von settings aufrufen — Allowlist für Dienst-Tokens (Paket
+// service-auth 2026-10-01, lib/service-auth.js). Ein gültiges X-Service-Token öffnet einen Pfad nur,
+// wenn sein Absender (iss) hier steht; mit SERVICE_AUTH_STRICT=1 ist das der einzige Weg. Im
+// Übergang gilt daneben weiter die Geheimnis-Matrix in server.js. Inventar aus dem Code vom
+// 2026-10-01 (Kanten-Tabelle, Inventar Punkt 1). Pfade relativ zu /api/internal, klein geschrieben.
+"use strict";
+
+const PERMS = ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "runbooks", "share", "status", "tickets"];
+const MAIL = ["doku", "emergency", "go", "runbooks", "share", "sites", "status", "tickets"];
+const BRANDING = ["customers", "doku", "emergency", "go", "know", "lookup", "portal", "runbooks", "status", "tickets"];
+
+// staffOnly: diese Aufrufer bekommen von /users nur Kennung und Namen aktiver Konten.
+const ROUTES = [
+  { methods: ["GET"], re: /^\/permissions\/?$/, apps: PERMS },
+  { methods: ["GET"], re: /^\/mail\/status\/?$/, apps: MAIL },
+  { methods: ["POST"], re: /^\/mail\/send\/?$/, apps: MAIL },
+  { methods: ["POST"], re: /^\/notify\/?$/, apps: MAIL },
+  { methods: ["GET"], re: /^\/company\/?$/, apps: MAIL },
+  { methods: ["GET"], re: /^\/company\/logo\/?$/, apps: BRANDING },
+  { methods: ["GET"], re: /^\/company\/privacy-url\/?$/, apps: ["portal"] },
+  { methods: ["POST"], re: /^\/portal\/login-mail\/?$/, apps: ["portal"] },
+  { methods: ["POST"], re: /^\/portal\/reply-notify\/?$/, apps: ["tickets"] },
+  { methods: ["POST"], re: /^\/portal\/(invite-mail|address-changed-mail)\/?$/, apps: ["customers"] },
+  { methods: ["GET"], re: /^\/users\/?$/, apps: ["doku", "profile", "customers"], staffOnly: ["customers"] },
+  { methods: ["GET"], re: /^\/user-security\/?$/, apps: ["tickets", "profile"] },
+  { methods: ["GET", "PUT"], re: /^\/user-notifications\/?$/, apps: ["profile"] },
+  { methods: ["GET"], re: /^\/dmarc\/reports\/?$/, apps: ["status"] },
+  { methods: ["GET"], re: /^\/billing\/templates(\/[^/]+)?\/?$/, apps: ["tickets"] },
+  { methods: ["POST"], re: /^\/billing\/(push|cancel)\/*$/, apps: ["tickets"] },
+  { methods: ["GET"], re: /^\/m365(\/.*)?$/, apps: ["doku"] },
+];
+
+function matchInternal(method, relPath) {
+  const m = method === "HEAD" ? "GET" : method;
+  return ROUTES.find((r) => r.methods.includes(m) && r.re.test(relPath)) || null;
+}
+
+module.exports = { ROUTES, matchInternal, PERMS, MAIL, BRANDING };

@@ -15,6 +15,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "share" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const multer = require("multer");
 const fs = require("fs");
@@ -24,8 +26,10 @@ const archiver = require("archiver");
 const QRCode = require("qrcode");
 
 const { createStore } = require("./lib/store");
+const shareEvents = require("./lib/share-events");
 const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
 const transfer = require("./lib/transfer");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const { createRateLimiter } = require("./lib/ratelimit");
 const { sameOriginGuard } = require("./lib/same-origin");
 const { RULES: PERM_RULES, guard: perms, mayManageForeign, canViewShare, PERMS } = require("./lib/permissions");
@@ -39,6 +43,8 @@ const { sanitizeAssignment } = require("./lib/assignment");
 const shareConsole = require("./lib/console");
 // P9 portal-eins: Dateien im Kundenportal (Liste, Download, „Datei an uns senden“).
 const sharePortal = require("./lib/portal");
+const shareRelated = require("./lib/related");
+const OBJECT_REF = require("./lib/object-ref");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -110,18 +116,17 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
 const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
-function customersAuthOk(req) {
-  if (!CUSTOMERS_INTERNAL_SECRET) return false;
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
+// Seit Paket service-auth: Dienst-Token mit Absender je Route (`allow`; ohne: jede App aus
+// SERVICE_PUBKEYS), CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
+function customersAuthOk(req, allow) {
+  return serviceAuth.authenticateService(req, { app: "share", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
 }
 
 // Cockpit-Kachel für customers' Kundenakte ("Alle Werkzeuge", customers/lib/apps.js): Zahl
 // aktiver (nicht gelöschter, nicht abgelaufener/deaktivierter) Freigaben dieses Kunden, mit Link
 // auf die nach diesem Kunden gefilterte Liste. Trägt NUR die Zahl -- keine Titel, keine Tokens.
 app.get("/api/internal/customers/:centralId/summary", (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
   const now = Date.now();
   const centralId = req.params.centralId;
   const items = store.loadIndex().filter((s) => !s.deletedAt && s.customerCentralId === centralId);
@@ -135,7 +140,7 @@ app.get("/api/internal/customers/:centralId/summary", (req, res) => {
 // `url` führt auf die nach diesem Ticket gefilterte Liste (share hat keine Einzelansicht je
 // Freigabe, siehe public/app.js).
 app.get("/api/internal/tickets/:number/shares", (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+  if (!customersAuthOk(req, ["tickets"])) return res.status(404).json({ error: "Nicht gefunden" });
   const number = String(req.params.number || "").trim();
   if (!number) return res.json({ shares: [] });
   const now = Date.now();
@@ -157,6 +162,8 @@ app.get("/api/internal/tickets/:number/shares", (req, res) => {
 // Sichtbar ist dasselbe wie in der Liste: mit „share.alle-sehen" alles, sonst nur eigene Freigaben
 // (createdByUsername). Ohne Aufrufer: nichts — die Console fragt immer mit Aufrufer an.
 async function consoleVisibility(req) {
+  // Nutzer/Gruppen nur vom Kundenstamm (Dienst-Token iss customers; im Übergang wie bisher).
+  if (!serviceAuth.trustCallerContext(req, ["customers"])) return () => false;
   const actor = headerUtf8(req, "X-Console-Actor");
   const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
   if (!actor) return () => false;
@@ -166,14 +173,34 @@ async function consoleVisibility(req) {
   return (entry) => entry.createdByUsername === actor;
 }
 
+// Ereignis-Rückgrat: Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse" in settings
+// über customers) — dieselbe Prüfung wie der Console-Fan-out.
+const shareOutboxRoutes = shareEvents.outboxHandlers();
+app.get("/api/internal/events/outbox-status", (req, res) => {
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
+  if (!shareOutboxRoutes) return res.status(404).end();
+  shareOutboxRoutes.status(req, res);
+});
+app.post("/api/internal/events/outbox-retry", (req, res) => {
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
+  if (!shareOutboxRoutes) return res.status(404).end();
+  shareOutboxRoutes.retry(req, res);
+});
+
 app.get("/api/internal/attention", async (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).end();
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
   const visible = await consoleVisibility(req);
   res.json(shareConsole.buildAttention(store.loadIndex(), { baseUrl: PUBLIC_BASE_URL, visible }));
 });
 
+// Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App, gleicher Schutz.
+app.get("/api/internal/assistant-catalog", (req, res) => {
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
+  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
+});
+
 app.get("/api/internal/search", async (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).end();
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
   const visible = await consoleVisibility(req);
   const limit = Number(req.query.limit) || 20;
   res.json(shareConsole.buildSearch(store.loadIndex(), req.query.q, { baseUrl: PUBLIC_BASE_URL, visible, limit }));
@@ -203,6 +230,18 @@ app.use("/api/internal/portal", (req, res, next) => {
   portalRouter(req, res, next);
 });
 
+// „Verknüpft" (Paket objektref, 2026-10-01): aktive Freigaben eines Kunden (lib/related.js). Abfrage
+// als eigener, ablehnender Schritt (400); ohne Aufrufer oder ohne App-Recht leer, nie 403 mit Details.
+app.get("/api/internal/related", async (req, res) => {
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
+  const query = OBJECT_REF.parseRelatedQuery(req.query);
+  if (!query.ok) return res.status(400).json({ error: query.error });
+  const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+  if (!shareRelated.mayAsk(headerUtf8(req, "X-Console-Actor"), groups)) return res.json({ groups: [] });
+  const visible = await consoleVisibility(req);
+  res.json({ groups: shareRelated.relatedGroups(store.loadIndex(), query, { baseUrl: PUBLIC_BASE_URL, visible }) });
+});
+
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
 // nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
@@ -210,11 +249,10 @@ app.use("/api/internal/portal", (req, res, next) => {
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
 // zu laufen.
+// App-Sperre (Caddy → share): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();
@@ -236,6 +274,8 @@ function headerUtf8(req, name) {
 
 const DATA_DIR = "/data/shares";
 const store = createStore(DATA_DIR);
+// Ereignis-Rückgrat (2026-10-01): share.created/share.downloaded, Outbox als Datei im Volume.
+shareEvents.start({ dataDir: DATA_DIR, publicBase: PUBLIC_BASE_URL });
 const { FILES_DIR, TMP_DIR, BRANDING_DIR } = store;
 
 const TTL_MS = { "1h": 3600e3, "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
@@ -775,6 +815,7 @@ app.post("/api/shares", async (req, res) => {
   await store.mutate((items) => {
     items.push(entry);
   });
+  shareEvents.created(entry);
   res.status(201).json(toApiShare(req, entry));
 });
 
@@ -1146,6 +1187,7 @@ async function reserveDownload(req, res, selectFileIds) {
     return target;
   });
   if (!outcome && entry) {
+    shareEvents.downloaded(entry, Array.isArray(reservedFileIds) ? reservedFileIds.length : 0);
     if (entry.notifyOnDownload) {
       notifyCreator(entry, {
         subject: `Freigabe „${entry.title}“ wurde heruntergeladen`,

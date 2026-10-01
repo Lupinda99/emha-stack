@@ -72,6 +72,99 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - Demo: Musterbau GmbH mit beiden Bereichen, zwei Monitoren und einer Freigabe im Portal. Handbuch: Kundenportal
   einrichten, Das Kundenportal, Überwachen und alarmieren, Dateien und Passwörter übergeben, Sichere Übergabe.
 
+### Hinzugefügt (settings Chat-Kanäle, Paket P14, 2026-10-01)
+- **Dritter Benachrichtigungskanal „Chat“**: Teams (Adaptive Card 1.4), Slack (Blocks), Mattermost (Markdown) und ein
+  generischer JSON-Empfänger. Neuer Reiter **Chat-Kanäle** in den Einstellungen (nur Administratoren): Liste mit
+  Zustand als Wort (aktiv, fehlerhaft, abgeschaltet), Formular mit maskierter Webhook-Adresse, Ereignissen je App,
+  optionalem Kundenfilter, Knöpfen „Testnachricht“ und „Erneut aktivieren“.
+- **Zustellung** in `notify`: nach Mail und Glocke gehen die aktiven Kanäle zum Zug, die das Ereignis gewählt haben
+  (Kundenfilter serverseitig, ohne Kundenbezug bleibt ein gefilterter Kanal stumm). Dedupe (1 h) gilt je Kanal.
+  Optional im Aufruf: `customerId`, `customerName`, `severity`.
+- **Robustheit**: nur https, keine privaten/lokalen Adressen, DNS-Pinning, keine Weiterleitungen, 5 s, Antwort bis
+  64 KB. Wiederholung nach 30 s / 2 min / 10 min; nach 3 gescheiterten Zustellungen in Folge wird der Kanal
+  abgeschaltet und die Administration benachrichtigt (neues Ereignis `settings.chat_channel_disabled`: Mail + Glocke).
+- **Sicherheit**: Adresse AES-256-GCM (wie die Konnektor-Geheimnisse, in Inventur und Umschlüsselung), nie zurück an
+  den Browser und nie im Protokoll (nur Host); Titel + höchstens 200 Zeichen Text, Geheimnis-Scrubber, entschärfte
+  Massen-Erwähnungen. Neue Tabellen `chat_channels`, `notification_chat_defaults`; `seed-demo.js` legt einen
+  abgeschalteten Demo-Kanal an. Handbuch „Einstellungen“ → „Chat-Kanäle“.
+
+### Hinzugefügt (Ereignis-Rückgrat, Paket P2 events, 2026-10-01)
+- **Ein Katalog für alle Ereignisse** (`customers/client/stack-events.js`, 38 Typen mit Titel, Erzeuger, Schwere,
+  Pflichtfeldern und Webhook-Recht). customers prüft beim Annehmen ablehnend: unbekannter oder fremder Typ, fehlende
+  Pflichtfelder, `data` über 4 KB, freie Texte über 500 Zeichen, Feldnamen wie password/secret/token; höchstens 600
+  Ereignisse je Minute und App. Abgewiesenes steht mit Grund in `event_rejects` (30 Tage).
+- **Alle Apps melden**: doku (Gerät offline/online nur beim Wechsel, angelegt/verknüpft, Alarm ausgelöst/aufgelöst,
+  Backup fehlgeschlagen/wieder in Ordnung, Virenschutz-Fund, Update fehlgeschlagen, Zugangsdaten eingesehen — nur
+  als Verweis), know (angelegt/geändert/Prüfung fällig), share (angelegt/heruntergeladen), pass (Einmal-Geheimnis
+  abgerufen), settings (Rollen geändert), Kundenportal (Anmeldung, Anfrage), runbooks (gestartet/beendet), tickets
+  zusätzlich zugewiesen/kommentiert. Neue Outboxen: doku Migration 059, portal Migration 5, tickets Migration 47.
+- **Webhooks für alle Werkzeuge**: customers stellt Ereignisse an Abonnenten zu (Migration 15, alle 5 s, Backoff bis
+  30 min, 8 Versuche); erster Abonnent ist der Service Desk, der jeden Katalogtyp an abonnierte Webhooks liefert
+  (signiert, je Webhook und Ereignis einmal, mit den Rechten des Besitzers). Bisherige Webhook-Namen bleiben.
+- **Zustellfehler sichtbar**: Einstellungen › Protokoll › Karte „Ereignisse" (je App offen/tot/letzter Fehler,
+  „Erneut zustellen"), Attention „Ereignisse nicht zugestellt: n" für Admins, Ereignis `events.dead_letter`.
+- Zeitleiste der Kundenakte mit Titel und Schwere aus dem Katalog (Zeichen + Wort) und Filter nach App.
+  Typen mit eigenem Recht im Katalog (Zugangsdaten eingesehen → doku.secrets, Einmal-Geheimnis abgerufen →
+  pass.alle-sehen, Geräte/Alarme → rmm.view …) zeigt sie nur mit diesem Recht, wie die Webhooks.
+- Wächter `scripts/test/notify-catalog.test.js`: jedes an settings gemeldete Benachrichtigungs-Ereignis steht im
+  Katalog. Behoben dabei: `doku.deadline_reminder` und `go.links_weekly` fehlten (settings antwortete 400).
+- pass bekommt ein eigenes Kundenstamm-Geheimnis `CUSTOMERS_SECRET_PASS` (nur für Ereignisse) —
+  `scripts/secrets/add-customers-secrets.sh` einmal ausführen.
+
+### Hinzugefügt (Objektreferenz und Chip „Verknüpft", Paket objektref, 2026-10-01)
+- **Eine Identität je Objekt**: Referenz `emha:<app>:<typ>:<id>` (`customers/client/object-ref.js`, byte-identische
+  Kopien in doku, tickets, know, runbooks, share, status, emergency und als `shared/object-ref.js`): Typtabelle je App,
+  strenges Parsen (Geräte `g<id>`/`r<id>`, nackte Zahl = `g<id>`), Deep-Link nach dem Schema der Ziel-App mit
+  `customer=`. Wächter `scripts/test/object-ref-copies.test.js`.
+- **Auflöser** `GET /api/console/related?ref=…` (customers): Fan-out an `GET /api/internal/related` aller Module mit
+  der neuen Fähigkeit `related`, nur an Module, die der Nutzer sehen darf; Cache 30 s je Nutzer und Referenz,
+  Mengenbremse 120/min, `degraded` bei Ausfall. Jedes Modul prüft die Rechte des Aufrufers selbst und antwortet ohne
+  Recht leer; Zugangsdaten (doku) nur als Zahl.
+- **Chip „Verknüpft"** (`shared/related-chip.js`): lädt beim Sichtbarwerden, Zusammenfassung mit Trennpunkten, Liste
+  nach App mit Deep-Links, Zustand als Zeichen + Wort. Eingehängt in doku (Kunden- und Geräteseite), tickets
+  (Ticketakte: Kunde, Gerät), know (Eintrag, Kunde) und labels (Gerätewahl). Nicht in der Kundenakte, nicht im
+  Portal. Handbuch „Anmelden und bedienen" → Navigation → Verknüpft.
+
+### Hinzugefügt (Assistent: Aktionskatalog und Übergabe an andere Apps, 2026-10-01)
+- **Der Assistent kennt auch Aktionen anderer Apps**: „Lege zu T-1035 einen Wissenseintrag an“, „Etikett für dieses
+  Gerät drucken“, „Runbook starten“, „Datei freigeben“. Der Assistent führt dabei nichts aus; er zeigt eine Karte
+  „Öffnet Wissen“ mit dem Knopf „Weiter in Wissen“. Ein Klick öffnet die Ziel-App im selben Tab mit vorbefüllten
+  Feldern und der Zeile „Vorbefüllt aus …“; gespeichert wird erst dort, mit der eigenen Sitzung und den eigenen
+  Rechten. Ziel-Apps: know (Neuer Eintrag), tickets (Neues Ticket), labels (Etikett), runbooks (Durchlauf anlegen),
+  share (Neue Freigabe). Handbuch: neues Kapitel „Der Assistent und die Übergabe“.
+- **Katalog je App** (`lib/assistant-catalog.js` in doku, tickets, know, labels, runbooks, share, status, pass,
+  customers, Route `GET /api/internal/assistant-catalog`) und **Sammel-Katalog** `GET /api/console/assistant-catalog`
+  in customers (Fan-out, 5 Minuten Cache, nach Gruppen und Rechten des Nutzers gefiltert; nicht erlaubte Aktionen
+  werden nicht geliefert). pass hat Datei und Route, hängt aber nicht am Fan-out (kennt das Geheimnis nicht).
+- **Sicherheit**: Das Modell liefert nur einen Namen und Parameter, nie eine URL. Der Server prüft den Namen gegen den
+  Katalog, die Parameter gegen das Schema (bekannte Felder, Längen, einzeilig, nie gekürzt) und baut die URL aus
+  App-Slug + DOMAIN; das Widget prüft sie im Browser noch einmal. Bibliothek `customers/client/assistant-handoff.js`
+  (Kopien in doku/lib und tickets/lib, Wächter-Test). Die Mengengrenze der Interpret-Routen gilt auch für Fremd-Vorschläge.
+- **tickets**: für Übergaben stehen die 15 zuletzt gelösten Tickets im Prompt („Wissenseintrag aus der Lösung“).
+- **Katalog serverseitig** (Welle A): doku und tickets holen den Sammel-Katalog für den angemeldeten Nutzer selbst
+  beim Kundenstamm (`GET /api/internal/assistant-catalog`, Dienst-Token, Allowlist doku/tickets); das Widget schickt
+  keinen Katalog mehr mit, ein Feld `assistantCatalog` im Request wird ignoriert.
+- **Scan-Seite**: die Karte „Verknüpft“ zeigt jetzt den Chip „Verknüpft“ (vorher Platzhalter).
+
+### Sicherheit (Dienst-zu-Dienst-Auth, Paket service-auth 2026-10-01)
+- **Signierte Kurzzeit-Tokens statt geteilter Geheimnisse**: jede App hat ein eigenes Ed25519-Paar
+  (`SERVICE_KEY_<APP>`, öffentliche Schlüssel in `SERVICE_PUBKEYS`) und signiert je Aufruf ein Token
+  (`X-Service-Token`, höchstens 5 Minuten, einmal verwendbar). Alle Kanten der Inventar-Tabelle sind
+  umgestellt; jede interne Route prüft den Absender gegen eine Allowlist. Bibliothek `lib/service-auth.js`
+  (byte-identische Kopien, nur `node:crypto`), Schlüssel per `scripts/secrets/add-service-keys.sh`
+  (idempotent, Rotation über `--rotate/--promote/--retire`), Betrieb in `docs/betrieb/service-auth.md`.
+- **Übergang ohne Ausfall**: Absender schicken die alten Geheimnisse mit, Empfänger nehmen sie weiter an und
+  protokollieren `service-auth: legacy akzeptiert (würde ablehnen)`. `SERVICE_AUTH_STRICT=1` schaltet den alten
+  Weg ab. Ohne eigenen Schlüssel arbeitet eine App wie bisher (Warnung beim Start).
+- **Nutzer-Kopfzeilen nur vom legitimen Absender**: `X-Console-Actor`/`X-Console-Groups` gelten in tickets,
+  doku und share nur von customers (tickets auch von doku für die Geräteakte), `X-Doku-Actor` in emergency nur
+  von doku — von jedem anderen Dienst ignoriert und protokolliert.
+- **status ohne doku-App-Geheimnis**: status liest doku `/metrics` per Token (`iss status`); `DOKU_INTERNAL_SECRET`
+  (öffnete mit gefälschten Authentik-Headern ganz doku) steht nicht mehr im status-Container.
+- **Welle A**: auch die neuen internen Routen (Ereignis-Outbox, Webhook-Ingest, „Verknüpft“, Aktionskatalog) und die
+  Portal-Routen von share und status prüfen Dienst-Token mit Absenderliste; Kundenschalter-Abfrage, Portal-Upload und
+  Ereignis-Zustellung senden über `serviceFetch`/`serviceHeaders`.
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals

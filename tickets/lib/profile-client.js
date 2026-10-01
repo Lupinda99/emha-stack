@@ -6,6 +6,7 @@
 // Abwesenheitshinweis. profile liefert Nummern nur, wenn der Techniker sie für die Signatur
 // freigegeben hat. Kleiner Cache (60 s), damit eine Antwortserie nicht jedes Mal fragt.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 const DEFAULT_BASE_URL = "http://profile:3000";
 const DEFAULT_TIMEOUT_MS = 1500;
 const CACHE_MS = 60 * 1000;
@@ -27,8 +28,11 @@ function createProfileClient(overrides = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await doFetch(`${baseUrl}${path}`, {
-        headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+      const res = await serviceFetch("profile", `${baseUrl}${path}`, {
+        fetch: doFetch,
+        iss: "tickets",
+        legacySecret: secret,
+        headers: { accept: "application/json" },
         signal: controller.signal,
       });
       if (!res.ok) return null;

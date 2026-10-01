@@ -3,8 +3,9 @@
 // Zwei Logos: das des IT-Betriebs (Einstellungen → Unternehmen, liegt in settings) und das des
 // Kunden (Kundenakte, liegt im Kundenstamm customers). Jede App mit PDF-Export holt beide über die
 // internen Pfade, merkt sie sich 5 Minuten und setzt sie in die Kopfzeile ihrer PDFs:
-//   GET http://settings:3000/api/internal/company/logo        X-Internal-Auth: SETTINGS_INTERNAL_SECRET
-//   GET http://customers:3000/api/internal/customers/:id/logo X-Internal-Auth: CUSTOMERS_INTERNAL_SECRET
+//   GET http://settings:3000/api/internal/company/logo        Dienst-Token (Übergang: SETTINGS_INTERNAL_SECRET)
+//   GET http://customers:3000/api/internal/customers/:id/logo Dienst-Token (Übergang: CUSTOMERS_INTERNAL_SECRET)
+// Header setzt service-auth.js (Kopie liegt daneben, Paket service-auth 2026-10-01).
 // Fehlt ein Geheimnis, ein Logo oder ein Dienst, gibt es eben kein Logo — ein PDF scheitert nie
 // an seinem Schmuck.
 //
@@ -12,6 +13,7 @@
 // unter lib/stack-branding.js (Drift-Test settings/test/client-copies.test.js). Änderungen nur
 // hier und dann überall gleich ziehen.
 "use strict";
+const { serviceHeaders } = require("./service-auth");
 
 const MAX_LOGO_BYTES = 1024 * 1024;
 const MAX_LOGO_DIM = 4000;
@@ -66,11 +68,11 @@ function createBranding({
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   const cache = new Map(); // key → { at, value }
 
-  async function fetchLogo(url, secret) {
+  async function fetchLogo(url, secret, target) {
     if (!secret) return null;
     try {
       const res = await doFetch(url, {
-        headers: { "x-internal-auth": secret, "x-origin-app": app },
+        headers: serviceHeaders(target, { legacySecret: secret, iss: app }),
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) return null;
@@ -94,11 +96,11 @@ function createBranding({
   const root = (u) => String(u).replace(/\/+$/, "");
   // settings nimmt für genau diesen Lesepfad auch das Kundenstamm-Geheimnis an — Apps ohne
   // SETTINGS_INTERNAL_SECRET (know, lookup …) kommen so ans Firmenlogo, nicht aber an den Mailversand.
-  const companyLogo = () => cached("company", () => fetchLogo(`${root(settingsUrl)}/api/internal/company/logo`, settingsSecret || customersSecret));
+  const companyLogo = () => cached("company", () => fetchLogo(`${root(settingsUrl)}/api/internal/company/logo`, settingsSecret || customersSecret, "settings"));
   const customerLogo = (centralId) => {
     const id = String(centralId || "").trim();
     if (!id || !/^[\w-]{1,100}$/.test(id)) return Promise.resolve(null);
-    return cached(`customer:${id}`, () => fetchLogo(`${root(customersUrl)}/api/internal/customers/${encodeURIComponent(id)}/logo`, customersSecret));
+    return cached(`customer:${id}`, () => fetchLogo(`${root(customersUrl)}/api/internal/customers/${encodeURIComponent(id)}/logo`, customersSecret, "customers"));
   };
 
   // Beide Logos für ein PDF; customerCentralId darf fehlen.

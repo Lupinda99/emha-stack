@@ -344,7 +344,43 @@ function run({ dryRun = false } = {}) {
     }
   }
 
+  summary.eventsCreated = seedTimeline(db, { dryRun, now });
   return summary;
+}
+
+// Ereignis-Rückgrat (2026-10-01): ein paar Ereignisse der neuen Katalogtypen in der Zeitleiste des
+// ersten Demo-Kunden, damit die Kundenakte zeigt, was doku, know, runbooks und das Portal jetzt
+// melden. Feste event_ids → idempotent (INSERT OR IGNORE). Ohne Links: es gibt die Objekte in den
+// anderen Apps nicht wirklich, ein Link liefe ins Leere.
+const DEMO_TIMELINE = [
+  { id: "demo-backbone-01", app: "doku", type: "device.offline", hoursAgo: 30, subject: { type: "device", id: "demo-srv", label: "SRV-DEMO-01" }, data: { device: "SRV-DEMO-01" } },
+  { id: "demo-backbone-02", app: "doku", type: "device.online", hoursAgo: 29, subject: { type: "device", id: "demo-srv", label: "SRV-DEMO-01" }, data: { device: "SRV-DEMO-01" } },
+  { id: "demo-backbone-03", app: "doku", type: "backup.failed", hoursAgo: 20, subject: { type: "device", id: "demo-srv", label: "SRV-DEMO-01" }, data: { alarm: "Datensicherung Veeam (Demo)" } },
+  { id: "demo-backbone-04", app: "doku", type: "backup.ok_again", hoursAgo: 8, subject: { type: "device", id: "demo-srv", label: "SRV-DEMO-01" }, data: { alarm: "Datensicherung Veeam (Demo)" } },
+  { id: "demo-backbone-05", app: "know", type: "knowledge.created", hoursAgo: 6, subject: { type: "entry", id: "demo-kb", label: "VPN-Zugang einrichten (Demo)" }, data: { entry: "VPN-Zugang einrichten (Demo)", visibility: "kunde" } },
+  { id: "demo-backbone-06", app: "runbooks", type: "runbook.finished", hoursAgo: 4, subject: { type: "run", id: "demo-run", label: "Onboarding (Demo)" }, data: { run: "Onboarding (Demo)", outcome: "erledigt" } },
+  { id: "demo-backbone-07", app: "portal", type: "portal.login", hoursAgo: 2, subject: { type: "contact", id: "demo-contact", label: "Demo-Ansprechpartner" }, data: {} },
+];
+
+function seedTimeline(db, { dryRun = false, now = Date.now() } = {}) {
+  const customer = db.prepare("SELECT id FROM customers WHERE origin_app = 'seed-demo' AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1").get();
+  if (!customer) return dryRun ? DEMO_TIMELINE.length : 0;
+  let created = 0;
+  for (const e of DEMO_TIMELINE) {
+    if (db.prepare("SELECT 1 FROM events WHERE event_id = ?").get(e.id)) continue;
+    created++;
+    if (dryRun) continue;
+    recordEvent(db, {
+      event_id: e.id,
+      type: e.type,
+      ts: new Date(now - e.hoursAgo * 3600 * 1000).toISOString(),
+      customer_id: customer.id,
+      actor: { kind: "system", name: "seed-demo" },
+      subject: e.subject,
+      data: e.data,
+    }, { app: e.app });
+  }
+  return created;
 }
 
 function printSummary(summary, dryRun) {
@@ -361,7 +397,8 @@ function printSummary(summary, dryRun) {
   if (summary.portalSections) {
     console.log(`  Portal-Bereiche Status und Dateien ${dryRun ? "würden eingeschaltet" : "eingeschaltet"} für "${PORTAL_DEMO_CUSTOMER}"`);
   }
-  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched && !summary.portalEnabled && !summary.portalSections && !summary.automation) {
+  if (summary.eventsCreated) console.log(`  Zeitleiste: ${summary.eventsCreated} Demo-Ereignis(se) ${verb}`);
+  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched && !summary.portalEnabled && !summary.portalSections && !summary.automation && !summary.eventsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

@@ -4,9 +4,10 @@
 // Verweise in die Einstellungen der übrigen Apps), Protokoll.
 // Vertrag: docs/superpowers/specs/2026-09-23-einstellungen-design.md
 //
-// PUBLIC PATHS: keine. Jeder Pfad (außer /healthz) verlangt X-Internal-Auth.
+// PUBLIC PATHS: keine. Jeder Pfad (außer /healthz) verlangt X-Internal-Auth bzw. ein Dienst-Token.
 //
-// Zwei APIs hinter ZWEI getrennten Geheimnissen (beide im Header X-Internal-Auth):
+// Zwei APIs hinter ZWEI getrennten Geheimnissen (beide im Header X-Internal-Auth; /api/internal/*
+// seit Paket service-auth zuerst per Dienst-Token, lib/internal-callers.js):
 //   /api/internal/*  nur mit SETTINGS_INTERNAL_SECRET — die App-Backends im Docker-Netz (Mail-Status,
 //                    Versand, notify, Firmendaten). Caddy beantwortet diesen Pfad von außen mit 404.
 //   alles andere     nur mit SETTINGS_PROXY_SECRET — die Oberfläche hinter Authentik; das kennen
@@ -20,8 +21,10 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "settings" });
+// Dienst-Tokens (Paket service-auth): Prüfung eingehender Aufrufe, Allowlist je Pfad.
+const serviceAuth = require("./lib/service-auth");
+const { matchInternal } = require("./lib/internal-callers");
 const express = require("express");
-const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
@@ -34,6 +37,7 @@ const V = require("./lib/validate");
 const connector = require("./lib/connector");
 const secrets = require("./lib/secrets");
 const notify = require("./lib/notify");
+const { createChat } = require("./lib/chat");
 const inbound = require("./lib/inbound");
 const dmarc = require("./lib/dmarc");
 const { createDirectory } = require("./lib/directory");
@@ -42,6 +46,7 @@ const { getCompany, saveCompany, brandInfo, getLogo, logoInfo, saveLogo, deleteL
 const { checkLogo } = require("./client/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
+const settingsEvents = require("./lib/settings-events");
 const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
 const { replyMail, validReplyLink } = require("./lib/portal-reply-mail");
 const { inviteMail, validInviteLink } = require("./lib/portal-invite-mail");
@@ -134,62 +139,82 @@ function createApp(options = {}) {
 
   // Internal-Auth als erste Middleware (Bauregel 13). Welches Geheimnis gilt, entscheidet allein
   // der Pfad; das jeweils andere wird abgelehnt, auch wenn es gültig wäre.
-  app.use((req, res, next) => {
-    // Kleingeschrieben vergleichen: Express routet ohne Rücksicht auf Groß-/Kleinschreibung, sonst
-    // erreichte /API/Internal/… die interne Route mit dem Proxy-Geheimnis.
-    const p = req.path.toLowerCase();
-    const internal = p === "/api/internal" || p.startsWith("/api/internal/");
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const matches = (secret) => {
-      const want = Buffer.from(secret || "");
-      return want.length > 0 && got.length === want.length && crypto.timingSafeEqual(got, want);
-    };
+  // Seit Paket service-auth (2026-10-01) öffnet /api/internal/* zuerst ein Dienst-Token, dessen
+  // Absender laut lib/internal-callers.js diesen Pfad nutzen darf. Die Geheimnis-Matrix darunter
+  // ist nur noch Übergang (SERVICE_AUTH_STRICT=1 → 401). Die Oberfläche bleibt dauerhaft am
+  // Proxy-Geheimnis (Caddy).
+  // Alte Geheimnis-Matrix für /api/internal/* (Übergang): true, wenn das Geheimnis diesen Pfad öffnet.
+  function legacyInternalAllowed(req, p, matches) {
     // Vor der allgemeinen Prüfung: hier gilt NUR das eigene Geheimnis, nie SETTINGS_INTERNAL_SECRET.
-    if (p === "/api/internal/m365" || p.startsWith("/api/internal/m365/")) {
-      if (req.method === "GET" && matches(m365SecretOf())) return next();
-      return res.status(403).type("text/plain").send("Forbidden");
-    }
+    if (p === "/api/internal/m365" || p.startsWith("/api/internal/m365/")) return req.method === "GET" && matches(m365SecretOf());
     // Dasselbe für den Buchhaltungsweg (R-S1): nur BILLING_PUSH_SECRET, timing-safe (matches).
     // Auch mit Schrägstrich am Ende (Express routet /push/ auf /push) — sonst ginge es am Gate vorbei.
-    if (/^\/api\/internal\/billing\/(push|cancel)\/*$/.test(p)) {
-      if (req.method === "POST" && matches(billingPushSecretOf())) return next();
-      return res.status(403).type("text/plain").send("Forbidden");
-    }
-    if (matches(internal ? internalSecretOf() : proxySecretOf())) return next();
+    if (/^\/api\/internal\/billing\/(push|cancel)\/*$/.test(p)) return req.method === "POST" && matches(billingPushSecretOf());
+    if (matches(internalSecretOf())) return true;
     // Nur lesend und nur das Firmenlogo: auch mit dem Kundenstamm-Geheimnis (alle Apps mit PDFs).
-    if (req.method === "GET" && p === "/api/internal/company/logo" && matches(customersSecretOf())) return next();
+    if (req.method === "GET" && p === "/api/internal/company/logo" && matches(customersSecretOf())) return true;
     // Rollen/Rechte (client/stack-perms.js): customers hat bewusst nicht das breite interne
     // Geheimnis und fragt mit dem Kundenstamm-Geheimnis — nur lesend und nur dieser eine Pfad.
-    if (req.method === "GET" && p === "/api/internal/permissions" && (matches(customersSecretOf()) || matches(permsReadSecretOf()))) return next();
+    if (req.method === "GET" && p === "/api/internal/permissions" && (matches(customersSecretOf()) || matches(permsReadSecretOf()))) return true;
     // Zuständigen-Auswahl im Kundenstamm (customers/lib/staff-directory.js): dieselbe Stufe, nur
     // lesend und nur die Nutzerliste — die Route gibt dann nur Kennung und Namen aktiver Konten
     // heraus (keine Mail, keine UID), siehe req.staffOnly unten.
     if (req.method === "GET" && p === "/api/internal/users" && matches(customersSecretOf())) {
       req.staffOnly = true;
-      return next();
+      return true;
     }
     // Review 2026-09-24, Befund 3: das Kundenportal öffnet mit PORTAL_API_SECRET ausschließlich
     // diese zwei Pfade -- nie den allgemeinen internen Bereich (Mailversand, Benachrichtigungen,
     // Benutzer & Rechte). Dasselbe Firmenlogo wie oben (nur lesend), plus der eine enge
     // Mailversand-Pfad für die Anmeldemail (Betreff/Text baut settings selbst, siehe unten).
-    if (req.method === "GET" && p === "/api/internal/company/logo" && matches(portalSecretOf())) return next();
+    if (req.method === "GET" && p === "/api/internal/company/logo" && matches(portalSecretOf())) return true;
     // Bugfix 2026-09-24: derselbe enge, lesende Weg wie das Firmenlogo -- der Datenschutz-Link
     // im Fuss des Kundenportals braucht nur diese eine URL, kein neues Geheimnis.
-    if (req.method === "GET" && p === "/api/internal/company/privacy-url" && matches(portalSecretOf())) return next();
-    if (req.method === "POST" && p === "/api/internal/portal/login-mail" && matches(portalSecretOf())) return next();
+    if (req.method === "GET" && p === "/api/internal/company/privacy-url" && matches(portalSecretOf())) return true;
+    if (req.method === "POST" && p === "/api/internal/portal/login-mail" && matches(portalSecretOf())) return true;
     // Kundenportal Schritt 3: tickets benachrichtigt einen Portal-Kontakt über eine neue
     // Techniker-Antwort. Review 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_NOTIFY_SECRET --
     // NICHT PORTAL_API_SECRET, sonst könnte das Portal (kennt PORTAL_API_SECRET für login-mail)
     // diesen Pfad ebenfalls selbst erreichen.
-    if (req.method === "POST" && p === "/api/internal/portal/reply-notify" && matches(notifySecretOf())) return next();
+    if (req.method === "POST" && p === "/api/internal/portal/reply-notify" && matches(notifySecretOf())) return true;
     // Kundenportal Schritt 4: customers verschickt die Einladungsmail für einen Kontakt. Review
     // 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_INVITE_SECRET -- NICHT CUSTOMERS_INTERNAL_SECRET
     // (das kennen mehrere Apps fürs Firmenlogo) und NICHT das breite SETTINGS_INTERNAL_SECRET.
-    if (req.method === "POST" && p === "/api/internal/portal/invite-mail" && matches(inviteSecretOf())) return next();
+    if (req.method === "POST" && p === "/api/internal/portal/invite-mail" && matches(inviteSecretOf())) return true;
     // Tiefe-Audit A4 (customers, Befund 2): Hinweis an die bisherige Adresse eines Portal-Kontakts
     // nach einer Adressänderung -- derselbe Aufrufer (customers) und dasselbe enge Geheimnis.
-    if (req.method === "POST" && p === "/api/internal/portal/address-changed-mail" && matches(inviteSecretOf())) return next();
-    return res.status(403).type("text/plain").send("Forbidden");
+    if (req.method === "POST" && p === "/api/internal/portal/address-changed-mail" && matches(inviteSecretOf())) return true;
+    return false;
+  }
+  app.use((req, res, next) => {
+    // Kleingeschrieben vergleichen: Express routet ohne Rücksicht auf Groß-/Kleinschreibung, sonst
+    // erreichte /API/Internal/… die interne Route mit dem Proxy-Geheimnis.
+    const p = req.path.toLowerCase();
+    const internal = p === "/api/internal" || p.startsWith("/api/internal/");
+    const matches = (secret) => serviceAuth.hasLegacySecret(req, secret);
+    if (!internal) {
+      if (matches(proxySecretOf())) return next();
+      return res.status(403).type("text/plain").send("Forbidden");
+    }
+    const route = matchInternal(req.method, p.slice("/api/internal".length) || "/");
+    const token = serviceAuth.verifyRequestToken(req, { app: "settings" });
+    if (token && token.ok) {
+      if (route && route.apps.includes(token.iss)) {
+        req.serviceCaller = token.iss;
+        req.serviceAuthVia = "token";
+        if (route.staffOnly && route.staffOnly.includes(token.iss)) req.staffOnly = true;
+        return next();
+      }
+      if (serviceAuth.isStrict("settings")) {
+        serviceAuth.logLimited(`deny:${token.iss}:${req.method}:${p}`, `service-auth: ${token.iss} darf ${req.method} ${p} nicht aufrufen — abgelehnt.`);
+        return res.status(403).type("text/plain").send("Forbidden");
+      }
+      serviceAuth.logLimited(`would:${token.iss}:${req.method}:${p}`, `service-auth: ${token.iss} steht nicht in der Allowlist von ${req.method} ${p} (würde ablehnen).`);
+    }
+    if (!legacyInternalAllowed(req, p, matches)) return res.status(403).type("text/plain").send("Forbidden");
+    if (!serviceAuth.admitLegacy(req, { app: "settings" })) return res.status(401).type("text/plain").send("Unauthorized");
+    req.serviceAuthVia = "legacy";
+    next();
   });
   app.set("trust proxy", true);
 
@@ -377,12 +402,54 @@ function createApp(options = {}) {
   }
   app.settleInbox = () => Promise.all([...inboxPending]);
 
+  // --- Chat-Kanäle (P14 chat-kanaele): dritter Kanal neben Mail und Glocke ------------------------------
+  // dispatch() läuft im Hintergrund und ohne Einfluss auf die Antwort (Teams/Slack können 5 s brauchen);
+  // lib/chat.js hält Filter, Dedupe je Kanal, Wiederholung und Abschaltung. Die Abschalt-Meldung geht als
+  // gewöhnliches Ereignis an die Administratoren (Mail + Glocke laut Katalog) und, wenn gewählt, in
+  // andere Chat-Kanäle — nie in den abgeschalteten.
+  const chatPending = new Set();
+  function runChat(n, opts) {
+    const p = Promise.resolve()
+      .then(() => chat.dispatch(n, opts))
+      .catch((err) => console.error("settings: Chat-Zustellung fehlgeschlagen:", err && err.message))
+      .finally(() => chatPending.delete(p));
+    chatPending.add(p);
+  }
+  // Wartet auch auf Zustellungen, die währenddessen neue anstoßen (Abschalt-Meldung → andere Kanäle).
+  app.settleChat = async () => {
+    while (chatPending.size) await Promise.all([...chatPending]);
+  };
+  async function notifyChatDisabled({ channel, error, failCount }) {
+    audit({ actor: "system", action: "chat.channel.disabled", target: `Chat-Kanal „${channel.name}“`, after: { host: channel.url.hint, fehler: error, fehlschlaege: failCount } });
+    const v = V.validateNotify(
+      {
+        app: "settings",
+        event: "settings.chat_channel_disabled",
+        recipients: { groups: ["admins"] },
+        subject: `Chat-Kanal „${channel.name}“ abgeschaltet`,
+        text: `Der Chat-Kanal „${channel.name}“ (${channel.kindLabel}) wurde nach ${failCount} Fehlschlägen in Folge abgeschaltet. Letzter Fehler: ${error}. Unter Einstellungen → Chat-Kanäle lässt er sich mit einer Testnachricht prüfen und wieder aktivieren.`,
+        url: `${notify.settingsUrl()}/#/chat`,
+        // Zeitanteil: die Glocke entdoppelt sonst 90 Tage lang (Vertrag in customers/lib/console/inbox.js).
+        dedupeKey: `chat-disabled:${channel.id}:${Date.now()}`,
+      },
+      getEvent
+    );
+    if (v.errors) return;
+    const n = v.value;
+    const planned = await notify.plan(db, n, { directory });
+    pushInbox(n, planned.inappTargets);
+    runChat(n, { exclude: [channel.id] });
+    await notify.deliver(db, n, planned.targets, { sendFn: (msg) => sendValidated(msg) });
+  }
+  const chat = createChat({ db, sender: options.chatSender, schedule: options.chatSchedule, now: options.chatNow, onDisabled: notifyChatDisabled });
+
   app.post("/api/internal/notify", limit("notify"), async (req, res) => {
     const v = V.validateNotify(req.body, getEvent);
     if (v.errors) return badRequest(res, v.errors);
     const n = v.value;
     const planned = await notify.plan(db, n, { directory });
     pushInbox(n, planned.inappTargets);
+    runChat(n); // dritter Kanal „Chat": unabhängig von Mail und Glocke, auch bei „nur Posteingang"
     // Nur Posteingang (Nahtstellen R3): die App verschickt ihre Mails selbst.
     if (n.inappOnly) return res.json({ ok: true, inappOnly: true, recipients: planned.inappTargets.length, sent: 0, skipped: planned.skipped });
     const sendFn = (msg) => sendValidated(msg);
@@ -727,7 +794,7 @@ function createApp(options = {}) {
     const d = notify.defaultsMap(db, "mail");
     const di = notify.defaultsMap(db, "inapp");
     return {
-      events: EVENTS.map((e) => ({
+      events: EVENTS.filter((e) => !e.chatOnly).map((e) => ({
         ...e, appLabel: APP_LABELS[e.app] || e.app,
         catalogDefault: e.mail, mail: d[e.event],
         catalogInapp: e.inapp, inapp: di[e.event],
@@ -813,6 +880,31 @@ function createApp(options = {}) {
     relay(res, r);
   });
 
+  // --- Ereignis-Rückgrat: Karte „Ereignisse" (Reiter Protokoll) ---------------------------------
+  // Zustand der Outbox je App aus dem Kundenstamm (lib/customers.js eventsOverview), dazu die
+  // eigene Outbox von settings direkt. „Erneut zustellen" ruft für settings die eigene Outbox,
+  // sonst den Kundenstamm, der die App anruft (bzw. für pass/portal die Wiederholung vormerkt).
+  app.get("/api/events", requireAdmin, async (req, res) => {
+    const [r, local] = await Promise.all([customers.eventsOverview(), settingsEvents.localStatus().catch(() => null)]);
+    const own = local ? { app: "settings", label: "Einstellungen", source: local.enabled === false ? "off" : "live", pending: local.pending, dead: local.dead, lastError: local.lastError || null, lastDeadAt: local.lastDeadAt || null, at: Date.now() } : null;
+    if (r.status !== 200) return res.json({ ok: false, error: (r.data && r.data.error) || "Kundenstamm nicht erreichbar.", producers: own ? [own] : [], subscriptions: [], rejects: { last24h: 0, items: [] } });
+    const producers = (r.data.producers || []).map((p) => (p.app === "settings" && own ? { ...own, retryRequestedAt: p.retryRequestedAt || null } : p));
+    res.json({ ok: true, ...r.data, producers });
+  });
+
+  app.post("/api/events/retry", requireAdmin, async (req, res) => {
+    const target = req.body && typeof req.body.app === "string" ? req.body.app.trim().slice(0, 32) : "";
+    if (!/^[a-z][a-z0-9-]{1,31}$/.test(target)) return res.status(400).json({ error: "App fehlt." });
+    let result;
+    if (target === "settings") {
+      result = { status: 200, data: { app: "settings", mode: "direct", revived: await settingsEvents.retryLocal() } };
+    } else {
+      result = await customers.eventsRetry(target, actorOf(req));
+    }
+    if (result.status < 300) audit(req, { action: "events.retry", target: `Ereignisse ${target}`, after: { modus: result.data.mode, erneut: result.data.revived ?? null } });
+    res.status(result.status).json(result.data);
+  });
+
   app.get("/api/audit", requireAdmin, (req, res) => {
     res.json({ entries: listAudit(db, { limit: req.query.limit, before: req.query.before, action: req.query.action }) });
   });
@@ -827,7 +919,12 @@ function createApp(options = {}) {
     app.use("/api/users", factory({ db, requireAdmin, audit, mail, currentUser }));
   }
   // Rollen (Rechtegruppen): Kippschalter je Recht, Zuordnung zu Nutzern.
-  app.use("/api/roles", require("./routes/roles")({ db, requireAdmin, audit }));
+  app.use("/api/roles", require("./routes/roles")({
+    db, requireAdmin, audit,
+    onRolesChanged: (req, info) => settingsEvents.roleChanged({ ...info, actor: actorOf(req) }),
+  }));
+  // Chat-Kanäle (P14): Teams, Slack, Mattermost, generisch.
+  app.use("/api/chat", require("./routes/chat")({ db, requireAdmin, audit, chat, customers }));
 
   // Exportvorlagen der Abrechnung (Tiefe-Audit A3 Paket 2): Verwaltung für Admins, für tickets
   // intern lesbar — nie mit Geheimnis (routes/billing.js, lib/billing.js).
@@ -909,6 +1006,8 @@ function start() {
   });
   const app = createApp();
   startupEncryption(app.locals.db).catch((err) => console.error("VERSCHLUESSELUNG: Startschritt fehlgeschlagen:", err.message));
+  // Ereignis-Rückgrat (2026-10-01): Outbox für user.role_changed (lib/settings-events.js).
+  settingsEvents.start(app.locals.db, { publicBase: process.env.SETTINGS_PUBLIC_URL || `https://settings.${process.env.DOMAIN || "localhost"}` });
   // Zentraler Mail-Eingang für den Service Desk (läuft nur, wenn in der Oberfläche eingeschaltet;
   // die Prüfung passiert in jedem Takt neu, ein Umschalten braucht keinen Neustart).
   inbound.startPolling(app.locals.db, { audit: app.locals.audit });

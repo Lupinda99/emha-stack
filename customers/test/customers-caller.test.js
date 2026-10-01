@@ -81,3 +81,41 @@ test("install(): mit eigenem Geheimnis genau einmal gewickelt", async () => {
   assert.equal(calls[0].init.headers["X-Internal-Auth"], "own");
   assert.equal(calls[0].init.headers["X-Stack-Caller"], "go");
 });
+
+// Paket service-auth: der Wrapper setzt zusätzlich das Dienst-Token (aud customers), wenn die
+// Aufrufstelle keins mitgibt, und legt die Identität für service-auth.js fest.
+const crypto = require("node:crypto");
+const sa = require("../client/service-auth");
+function keyEnv(app) {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
+  return {
+    [`SERVICE_KEY_${app.toUpperCase()}`]: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
+    SERVICE_PUBKEYS: `${app}:${publicKey.export({ format: "der", type: "spki" }).toString("base64")}`,
+  };
+}
+
+test("Dienst-Token: fehlt es, setzt der Wrapper eins für customers; vorhandenes bleibt", async () => {
+  const env = keyEnv("tickets");
+  const { f, calls } = recorder();
+  const w = wrapFetch(f, { ...OPTS, env });
+  await w("http://customers:3000/api/internal/customers", { headers: { accept: "application/json" } });
+  await w("http://customers:3000/api/internal/customers", { headers: { "X-Service-Token": "vom-aufrufer" } });
+  await w("http://customers:3000/api/internal/tags", { headers: new Headers() });
+  const t = calls[0].init.headers["X-Service-Token"];
+  assert.deepEqual(sa.verifyServiceToken(t, { aud: "customers", env }), { ok: true, iss: "tickets" });
+  assert.equal(calls[1].init.headers["X-Service-Token"], "vom-aufrufer");
+  assert.ok(calls[2].init.headers.get("x-service-token"));
+});
+
+test("install(): legt die Identität fest; nur mit Dienstschlüssel (ohne Geheimnis) wird für das Token gewickelt", async () => {
+  sa._reset();
+  const env = { ...keyEnv("labels"), CUSTOMERS_URL: "http://customers:3000" };
+  const { f, calls } = recorder();
+  const t = { fetch: f };
+  const warn = console.warn; console.warn = () => {};
+  try { assert.equal(install({ app: "labels", env, target: t }), true); } finally { console.warn = warn; }
+  assert.equal(sa.currentApp({}), "labels");
+  await t.fetch("http://customers:3000/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "shared" } });
+  assert.equal(calls[0].init.headers["X-Internal-Auth"], "shared", "ohne eigenes Geheimnis bleibt das gemeinsame stehen");
+  assert.ok(calls[0].init.headers["X-Service-Token"]);
+});

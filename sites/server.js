@@ -1,4 +1,6 @@
 'use strict';
+// Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität für lib/service-auth.js.
+require('./lib/service-auth').configure({ app: 'sites' });
 const { createApp } = require('./lib/app');
 
 const PORT = process.env.PORT || 3000;

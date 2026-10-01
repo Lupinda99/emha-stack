@@ -15,6 +15,7 @@
 // Wann: täglich ab 03:00 Berlin (Takt 15 min, Advisory-Lock gegen Mehrfachstart, „schon gelaufen"
 // steht in der Datenbank und übersteht Neustarts) und per Knopf „Jetzt abgleichen" je Kunde.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 const { computeSuggestions } = require("./m365-match");
 const { berlinParts } = require("./deadline-digest");
@@ -43,7 +44,7 @@ function createSettingsM365Client({ fetch: fetchImpl, env = process.env } = {}) 
     if (!secret) throw Object.assign(new Error("M365_SYNC_SECRET ist nicht gesetzt — der Abgleich mit Microsoft 365 ist nicht eingerichtet."), { status: 503, code: "nicht-eingerichtet" });
     let res;
     try {
-      res = await f(`${baseUrl}/api/internal/m365${path}`, { headers: { "X-Internal-Auth": secret, accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+      res = await serviceFetch("settings", `${baseUrl}/api/internal/m365${path}`, { fetch: f, legacySecret: secret, headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       throw Object.assign(new Error(`Einstellungen nicht erreichbar (${err.name === "TimeoutError" ? "Zeitüberschreitung" : err.message}).`), { status: 502 });
     }

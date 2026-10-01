@@ -3,7 +3,7 @@
 // settings holt die Berichts-Mails aus dem Postfach des Konnektors (Ordner „DMARC-Berichte") und
 // legt jeden Bericht ausgewertet ab; status fragt alle 10 Minuten
 //   GET http://settings:3000/api/internal/dmarc/reports?after=<letzte Kennung>
-// (X-Internal-Auth: SETTINGS_INTERNAL_SECRET, dasselbe Geheimnis wie für den Mailversand) und
+// (Dienst-Token, im Übergang SETTINGS_INTERNAL_SECRET wie für den Mailversand) und
 // speichert, was neu ist. Die Monitor-Art „dmarc" (checkers/dmarc.js) wertet dann je Domain die
 // letzten Tage aus: wie viele Mails DMARC bestanden haben, welche Absender durchgefallen sind.
 //
@@ -11,6 +11,7 @@
 // (policy_evaluated.dkim/spf im Bericht — die Ausrichtung hat der Berichtende schon geprüft).
 "use strict";
 
+const { serviceFetch } = require("./service-auth");
 const PULL_INTERVAL_MS = 10 * 60 * 1000;
 const KEEP_MS = 180 * 24 * 60 * 60 * 1000;
 const CURSOR_KEY = "dmarc.cursor";
@@ -134,8 +135,11 @@ async function pullOnce(db, { fetchImpl, settingsUrl, secret } = {}) {
   let added = 0;
   // Höchstens zehn Seiten je Abruf — ein großer Rückstau kommt beim nächsten Takt dran.
   for (let page = 0; page < 10; page++) {
-    const res = await f(`${root}/api/internal/dmarc/reports?after=${after}&limit=200`, {
-      headers: { "x-internal-auth": key, accept: "application/json" },
+    const res = await serviceFetch("settings", `${root}/api/internal/dmarc/reports?after=${after}&limit=200`, {
+      fetch: f,
+      iss: "status",
+      legacySecret: key,
+      headers: { accept: "application/json" },
       signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) throw new Error(`settings antwortet ${res.status}`);

@@ -14,6 +14,7 @@
 // wenn go schlicht noch keine Kampagnen/Links für diesen Kunden hat — siehe Abgabe/Befunde.
 "use strict";
 
+const serviceAuth = require("../lib/service-auth");
 const crypto = require("crypto");
 const { pool } = require("../lib/db");
 const { BASE_URL } = require("../lib/util");
@@ -51,8 +52,10 @@ async function buildSummary(db, centralId, baseUrl = BASE_URL) {
 }
 
 function mount(app) {
+  // Seit Paket service-auth: Dienst-Token vom Kundenstamm (alle drei Routen fragt nur customers an);
+  // CUSTOMERS_INTERNAL_SECRET nur noch Übergang (zeitkonstant, unter SERVICE_AUTH_STRICT=1 abgelehnt).
   app.use("/api/internal", (req, res, next) => {
-    if (!isAuthorized(req.header("X-Internal-Auth"), CUSTOMERS_SECRET)) return res.status(404).end();
+    if (!serviceAuth.authenticateService(req, { app: "go", allow: ["customers"], legacy: CUSTOMERS_SECRET }).ok) return res.status(404).end();
     next();
   });
 
