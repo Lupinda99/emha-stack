@@ -20,6 +20,8 @@ const RULES = [
   [/^POST$/, /^\/api\/customers\/[^/]+\/merge(-preview)?$/, "customers.zusammenfuehren"],
   [/^POST$/, /^\/api\/contacts\/[^/]+\/(invite|revoke-sessions)$/, "customers.portal"],
   [/^GET$/, /^\/api\/contacts\/[^/]+\/activity(\.csv)?$/, "customers.portal"],
+  // P9 portal-eins: Abschnittsschalter (Status/Dateien) des Kundenportals.
+  [/^PUT$/, /^\/api\/customers\/[^/]+\/portal-sections$/, "customers.portal"],
   [/^POST$/, /^\/api\/customers\/[^/]+\/contacts$/, "customers.kontakte"],
   [/^(PUT|DELETE)$/, /^\/api\/contacts\/[^/]+$/, "customers.kontakte"],
   [/^(POST|PUT|DELETE)$/, /^\/api\/tags(\/[^/]+)?$/, "customers.tags-neu"],

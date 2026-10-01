@@ -48,6 +48,14 @@ test("Seed ist idempotent: zweiter Lauf legt nichts doppelt an", () => {
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts").get().n, 4);
 });
 
+test("P9: Musterbau hat im Demo-Portal Status und Dateien an, die anderen Demo-Kunden nicht; zweiter Lauf ändert nichts", () => {
+  const musterbau = db.prepare("SELECT portal_sections_json FROM customers WHERE name = 'Musterbau GmbH'").get();
+  assert.deepEqual(JSON.parse(musterbau.portal_sections_json), { status: true, files: true });
+  const andere = db.prepare("SELECT portal_sections_json FROM customers WHERE name != 'Musterbau GmbH'").all();
+  for (const r of andere) assert.deepEqual(JSON.parse(r.portal_sections_json), { status: false, files: false });
+  assert.equal(run().portalSections, 0, "idempotent");
+});
+
 test("Alle Demo-Daten sind frei erfunden (.example-Domains)", () => {
   for (const c of demoCustomers()) {
     if (c.email) assert.match(c.email, /\.example$/);
