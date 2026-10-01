@@ -68,6 +68,8 @@ const CUSTOMER_REFS = [
   ["phone_calls", "customer_id"],
   // Alarmflut je Kunde und Quelle (Migration 48, lib/alerts.js): beim Löschen weg, beim Zusammenführen mit.
   ["alert_floods", "customer_id"],
+  // Muster wiederkehrender Störungen (Migration 53, lib/recurrence.js): beim Löschen weg, beim Zusammenführen mit.
+  ["ticket_recurrences", "customer_id"],
 ];
 
 module.exports = { TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };
