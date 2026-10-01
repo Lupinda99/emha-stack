@@ -89,12 +89,29 @@ let prefill = {
   customerName: urlParams.get("prefillCustomerName") || "",
   ticketNumber: urlParams.get("prefillTicketNumber") || "",
   ticketUrl: urlParams.get("prefillTicketUrl") || "",
+  title: "",
 };
 filters.customer = urlParams.get("customer") || "";
 filters.customerName = urlParams.get("customerName") || "";
 filters.ticket = urlParams.get("ticket") || "";
 // ?share=<id>: Sprung aus „Heute", Posteingang oder Befehlspalette auf genau eine Freigabe.
 filters.share = urlParams.get("share") || "";
+
+// Übergabe aus dem Assistenten einer anderen App (Paket P5, shared/handoff.js, public/handoff-prefill.js):
+// `?from=…&title=…&customer=…&ticket=…` befüllt das Formular „Neue Freigabe“. `customer` und `ticket`
+// bedeuten sonst „Liste filtern“ (Kundenstamm-Kachel, Ticketakte); bei einer Übergabe will der Mensch
+// anlegen, also fällt der Filter weg. Angelegt wird erst mit dem Klick, die Datei wählt er selbst.
+const handoff = window.stackHandoff && window.stackHandoffPrefill
+  ? window.stackHandoffPrefill.fromHandoff(window.stackHandoff.read())
+  : null;
+if (handoff) {
+  prefill.title = handoff.title;
+  prefill.customerCentralId = handoff.customerCentralId || prefill.customerCentralId;
+  prefill.ticketNumber = handoff.ticketNumber || prefill.ticketNumber;
+  filters.customer = "";
+  filters.customerName = "";
+  filters.ticket = "";
+}
 
 async function loadMe() {
   me = await apiFetch("/api/me");
@@ -112,6 +129,15 @@ async function loadCustomers() {
     knownCustomers = data.customers || [];
   } catch {
     knownCustomers = [];
+  }
+  // Zentrale Kennung aus einer Übergabe → Kundenname (das Feld zeigt Namen); nur bei einem Treffer.
+  if (prefill.customerCentralId && !prefill.customerName) {
+    const hit = knownCustomers.find((c) => c.id === prefill.customerCentralId);
+    if (hit) {
+      prefill.customerName = hit.name;
+      const field = document.getElementById("opt-customer");
+      if (field && !field.value) field.value = hit.name;
+    }
   }
   const list = document.getElementById("opt-customer-datalist");
   if (!list) return;
@@ -185,7 +211,7 @@ function renderCreatePanel() {
       <form id="create-options-form" class="form-grid" novalidate>
         <div class="field">
           <label for="opt-title" class="label">${isSend ? "Titel (optional)" : "Titel der Anfrage"}</label>
-          <input type="text" id="opt-title" placeholder="${isSend ? "z. B. Rechnung September" : "z. B. Bitte Logs hochladen"}">
+          <input type="text" id="opt-title" value="${escapeHtml(prefill.title)}" placeholder="${isSend ? "z. B. Rechnung September" : "z. B. Bitte Logs hochladen"}">
         </div>
         <div class="field">
           <label for="opt-message" class="label">Nachricht ${isSend ? "an den Empfänger" : "an den Absender"} <span class="muted">(optional)</span></label>
@@ -450,6 +476,7 @@ function render() {
   wireCreateForm();
   wireFilterBanner();
   loadCustomers();
+  if (handoff) window.stackHandoff.showNotice(handoff.from, document.getElementById("create-panel"));
   document.getElementById("search-input").addEventListener("input", (ev) => {
     filters.q = ev.target.value;
     clearTimeout(window.__shareSearchDebounce);
