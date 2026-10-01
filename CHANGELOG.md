@@ -104,6 +104,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **Zustellfehler sichtbar**: Einstellungen › Protokoll › Karte „Ereignisse" (je App offen/tot/letzter Fehler,
   „Erneut zustellen"), Attention „Ereignisse nicht zugestellt: n" für Admins, Ereignis `events.dead_letter`.
 - Zeitleiste der Kundenakte mit Titel und Schwere aus dem Katalog (Zeichen + Wort) und Filter nach App.
+  Typen mit eigenem Recht im Katalog (Zugangsdaten eingesehen → doku.secrets, Einmal-Geheimnis abgerufen →
+  pass.alle-sehen, Geräte/Alarme → rmm.view …) zeigt sie nur mit diesem Recht, wie die Webhooks.
 - Wächter `scripts/test/notify-catalog.test.js`: jedes an settings gemeldete Benachrichtigungs-Ereignis steht im
   Katalog. Behoben dabei: `doku.deadline_reminder` und `go.links_weekly` fehlten (settings antwortete 400).
 - pass bekommt ein eigenes Kundenstamm-Geheimnis `CUSTOMERS_SECRET_PASS` (nur für Ereignisse) —
