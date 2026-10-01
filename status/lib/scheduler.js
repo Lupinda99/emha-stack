@@ -342,10 +342,11 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
     await dispatchAlerts(db, monitor, "up", result.detail, now);
   }
 
-  // Störung → Ticket (Paket alarm-ticket), nur wenn am Monitor eingeschaltet. Dieselben Regeln wie
+  // Störung → Ticket (Paket alarm-ticket), nach der Ticket-Regel des Monitors (Dreistufe, P7 — die
+  // Entscheidung fällt in lib/ticket-alerts.js wantsTicket). Dieselben Regeln wie
   // für Kanal-Alarme: ein Wechsel, keine Folgestörung (weder beim Auftreten noch bei der Erholung),
   // im Wartungsfenster ohnehin nie (dort endet diese Funktion oben vor jedem Wechsel).
-  if (monitor.create_ticket && ((transition === "down" && !consequence) || (transition === "up" && !wasConsequence))) {
+  if ((transition === "down" && !consequence) || (transition === "up" && !wasConsequence)) {
     await ticketAlerts.reportMonitor(db, monitor, transition === "down" ? "firing" : "resolved", { detail: result.detail, now, url: monitorUrl(monitor.id) });
   }
 
@@ -397,7 +398,7 @@ async function releaseConsequences(db, now, maintenanceWindows = loadActiveWindo
     const customer = row.customer_id ? db.prepare("SELECT name FROM customers WHERE id = ?").get(row.customer_id) : null;
     notifyTransition({ monitor, transition: "down", detail, customerName: customer ? customer.name : null, now, since: null, baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME });
     await dispatchAlerts(db, monitor, "down", detail, now);
-    if (monitor.create_ticket) await ticketAlerts.reportMonitor(db, monitor, "firing", { detail, now, url: monitorUrl(monitor.id) });
+    await ticketAlerts.reportMonitor(db, monitor, "firing", { detail, now, url: monitorUrl(monitor.id) });
     released.push(row.id);
   }
   return released;

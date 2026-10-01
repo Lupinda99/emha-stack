@@ -91,7 +91,8 @@ async function evaluateAgent(db, agent, { values = null, now = new Date(), event
       await db.query(`UPDATE rmm_backup_jobs SET alert_state = $2 WHERE id = $1`, [job.id, d.state]);
       if (id) {
         opened++;
-        events.push({ alertId: id, state: "firing", force: s.ticket });
+        // Richtlinie „bei Alarm ein Ticket anlegen“: an → Kundenvorgabe (Kundenschalter), aus → nie (P7).
+        events.push({ alertId: id, state: "firing", mode: s.ticket ? "inherit" : "never" });
         if (logAudit) {
           await logAudit(db, { customerId: agent.customer_id, entityType: "rmm_alerts", entityName: agent.hostname, action: "alert-opened",
             agentId: agent.id, deviceId: agent.general_device_id || undefined, detail: `${backups.alertTitle(job)}: ${verdict.reason}`, actor: "system" }).catch(() => {});

@@ -354,6 +354,24 @@ const MIGRATIONS = [
       `);
     },
   },
+  // (14 belegt das parallele Paket „Ereignisse".)
+  {
+    // Paket P7 auto-vorgaenge (2026-10-01): „Ticket bei Störung" als Dreistufe statt an/aus —
+    // inherit (Kundenvorgabe: Kundenschalter „Automatische Vorgänge" in customers), always, never.
+    // Verlustfrei: an → always, aus → inherit. Die alte Spalte entfällt, damit kein Code mehr
+    // versehentlich den Wahrheitswert liest (lib/ticket-alerts.js entscheidet über ticket_mode).
+    version: 15,
+    up: (db) => {
+      db.exec("ALTER TABLE monitors ADD COLUMN ticket_mode TEXT NOT NULL DEFAULT 'inherit' CHECK (ticket_mode IN ('inherit', 'always', 'never'))");
+      const cols = db.prepare("PRAGMA table_info(monitors)").all().map((c) => c.name);
+      if (cols.includes("create_ticket")) {
+        db.exec(`
+          UPDATE monitors SET ticket_mode = CASE WHEN create_ticket = 1 THEN 'always' ELSE 'inherit' END;
+          ALTER TABLE monitors DROP COLUMN create_ticket;
+        `);
+      }
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne

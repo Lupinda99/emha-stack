@@ -5,12 +5,20 @@
 //
 // Drei Wege:
 //   1. Knopf „Ticket anlegen" am Alarm (POST /api/rmm/alerts/:id/ticket, Recht rmm.alerts.ack).
-//   2. Auto-Regel je Check (rmm_checks.create_ticket, Vorgabe aus): der Check-Lauf
-//      (rmm-monitor.js) sammelt geöffnete und aufgelöste Alarme und meldet sie NACH der Freigabe
-//      der Check-Sperre, höchstens 4 parallel. Ein Alarm öffnet sich im Wartungsmodus gar nicht
-//      erst — damit entsteht dort auch kein Ticket.
+//   2. Auto-Regel: der Check-Lauf (rmm-monitor.js), die Backup- und Virenschutz-Überwachung
+//      sammeln geöffnete und aufgelöste Alarme und melden sie NACH der Freigabe der Check-Sperre,
+//      höchstens 4 parallel. Ein Alarm öffnet sich im Wartungsmodus gar nicht erst — damit
+//      entsteht dort auch kein Ticket. Seit Paket P7 auto-vorgaenge entscheidet eine Dreistufe
+//      (modeFor): je Check rmm_checks.ticket_mode (Migration 061) — „inherit" (Kundenvorgabe,
+//      Vorgabe), „always", „never"; Backup/Virenschutz bringen ihre Stufe aus der Richtlinie mit
+//      (backupTicket/avTicket an → Kundenvorgabe, aus → nie), der Standort-Sammelalarm die
+//      stärkste seiner angehaltenen Checks. „Kundenvorgabe" heißt: der Kundenschalter „Automatische
+//      Vorgänge aus Störungen und Alarmen" in der Kundenakte (customers, lib/customer-automation.js,
+//      Cache 60 s, Ausfall → letzter bekannter Wert, sonst an; Kunde ohne zentrale Kennung → an).
 //   3. Hilfe-Anfrage aus dem Tray (agent-extras.js), wenn das Feature Flag
-//      „Hilfe-Anfrage als Ticket" (help_request_ticket) für Kunde/Standort/Gerät an ist.
+//      „Hilfe-Anfrage als Ticket" (help_request_ticket) für Kunde/Standort/Gerät an ist; ebenso der
+//      Vorfall mit „Ticket anlegen" (incident-routes.js) — beides ausdrückliche Entscheidungen,
+//      der Kundenschalter gilt dort nicht.
 // Eine Erholung wird nur gemeldet, wenn am Alarm schon ein Ticket hängt (egal auf welchem Weg).
 //
 // Zustellung mit Wiederholung: vorübergehende Fehler (Netz, Zeitüberschreitung, 5xx, 429) landen
@@ -24,6 +32,7 @@
 
 const crypto = require("crypto");
 const alertKinds = require("./alert-kinds");
+const { createCustomerAutomation, decide, normalizeTicketMode, ticketModeFromLegacy } = require("./customer-automation");
 
 const TIMEOUT_MS = 5000;
 const PARALLEL = 4;
@@ -50,6 +59,61 @@ function enabled() {
 
 function backoffMs(attempts) {
   return Math.min(30000 * 2 ** Math.max(0, attempts - 1), 60 * 60 * 1000);
+}
+
+// --- Ticket-Regel (Paket P7) ----------------------------------------------------------------------
+// Kundenschalter „Automatische Vorgänge"; erst beim ersten Bedarf angelegt, Tests ersetzen ihn.
+let automation = null;
+function getAutomation() {
+  if (!automation) automation = createCustomerAutomation({ app: "doku" });
+  return automation;
+}
+function setAutomation(a) {
+  automation = a || null;
+}
+
+// Dreistufe einer firing-Meldung: ausdrücklich mitgegeben (Backup, Virenschutz, Standort) → diese;
+// force (Sammelalarm alter Art) → immer; sonst die des Checks; Alarm ohne Check oder Check gelöscht → nie.
+function modeFor(ev, alert) {
+  const explicit = normalizeTicketMode(ev && ev.mode);
+  if (explicit) return explicit;
+  if (ev && ev.force) return "always";
+  if (alert && alert.check_id) return normalizeTicketMode(alert.check_ticket_mode) || "never";
+  return "never";
+}
+
+// Standort-Sammelalarm: die stärkste Stufe seiner angehaltenen Checks (immer > Kundenvorgabe), null = kein Ticket.
+function siteTicketMode(modes) {
+  const list = (modes || []).map((m) => normalizeTicketMode(m) || "inherit");
+  if (list.includes("always")) return "always";
+  if (list.includes("inherit")) return "inherit";
+  return null;
+}
+
+// Kundenschalter des Alarm-Kunden; ohne zentrale Kennung (noch nicht im Kundenstamm) gilt die Vorgabe an.
+async function customerAutoTickets(centralId) {
+  if (!centralId) return true;
+  const sw = await getAutomation().get(centralId);
+  return sw.autoTickets !== false;
+}
+
+async function wantsFiring(ev, alert) {
+  const mode = modeFor(ev, alert);
+  if (mode !== "inherit") return decide(mode, null);
+  return decide(mode, await customerAutoTickets(alert.customer_central_id));
+}
+
+// Schalter je Check (PUT …/ticket-rule): { mode } oder der alte Wahrheitswert { enabled }
+// (an → immer, aus → Kundenvorgabe). Ablehnender Schritt vor dem Speichern.
+function validateTicketRule(body) {
+  const b = body && typeof body === "object" && !Array.isArray(body) ? body : null;
+  if (!b) return { error: "Rumpf muss ein Objekt sein." };
+  if (b.mode !== undefined) {
+    const mode = typeof b.mode === "string" ? normalizeTicketMode(b.mode) : null;
+    return mode ? { value: mode } : { error: "mode muss inherit, always oder never sein." };
+  }
+  if (typeof b.enabled === "boolean") return { value: ticketModeFromLegacy(b.enabled) };
+  return { error: "mode fehlt (inherit, always oder never)." };
 }
 
 const SEVERITIES = new Set(["critical", "error", "warning", "info"]);
@@ -102,7 +166,7 @@ function payloadFor(alert, state, { publicBase, now = Date.now(), note = "" } = 
 
 async function loadAlert(db, alertId) {
   const { rows } = await db.query(
-    `SELECT al.*, c.central_id AS customer_central_id, c.deleted_at AS customer_deleted_at, ck.create_ticket AS check_create_ticket
+    `SELECT al.*, c.central_id AS customer_central_id, c.deleted_at AS customer_deleted_at, ck.ticket_mode AS check_ticket_mode
        FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id
        LEFT JOIN rmm_checks ck ON ck.id = al.check_id
       WHERE al.id = $1`, [alertId]);
@@ -186,18 +250,18 @@ async function runLimited(items, limit, fn) {
 }
 
 // Nach dem Check-Lauf (Sperre frei) und nach Handarbeit (von Hand aufgelöst, Vorfall
-// abgeschlossen): events = [{ alertId, state: "firing" | "resolved" | "stale", force?, note? }].
-// firing nur, wenn der Check die Auto-Regel trägt; resolved/stale nur, wenn am Alarm ein Ticket
-// hängt. force: der Sammelalarm „Standort offline" (rmm-monitor.js) hat keinen Check — der
-// Check-Lauf hat schon entschieden, dass einer der angehaltenen Checks die Auto-Regel trägt.
-// Meldungen desselben Alarms bleiben in Reihenfolge (eine Kette je externer ID).
+// abgeschlossen): events = [{ alertId, state: "firing" | "resolved" | "stale", mode?, force?, note? }].
+// firing nur, wenn die Ticket-Regel es will (wantsFiring: Dreistufe × Kundenschalter);
+// resolved/stale nur, wenn am Alarm ein Ticket hängt. mode: Stufe für Alarme ohne Check
+// (Backup, Virenschutz, Standort-Sammelalarm). Meldungen desselben Alarms bleiben in Reihenfolge
+// (eine Kette je externer ID).
 async function flush(db, events, { logAudit } = {}) {
   if (!events.length || !enabled()) return 0;
   const chains = new Map();
   for (const ev of events) {
     const alert = await loadAlert(db, ev.alertId).catch(() => null);
     if (!alert || alert.customer_deleted_at) continue;
-    if (ev.state === "firing" && !alert.check_create_ticket && !ev.force) continue;
+    if (ev.state === "firing" && !(await wantsFiring(ev, alert).catch(() => false))) continue;
     if (ev.state !== "firing" && !alert.ticket_url) continue;
     const key = externalIdOf(alert);
     if (!chains.has(key)) chains.set(key, []);
@@ -368,23 +432,43 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     res.json({ action: out.action, ticket: out.ticket });
   });
 
-  // Auto-Regel je Check (Vorgabe aus). Eigene Route statt eines Felds im Check-PATCH: das Umschalten
-  // braucht nur das Recht, Checks zu bearbeiten, und berührt Parameter/Behebung nicht.
+  // Ticket-Regel je Check (Dreistufe, Paket P7; Vorgabe Kundenvorgabe). Eigene Route statt eines
+  // Felds im Check-PATCH: das Umschalten braucht nur das Recht, Checks zu bearbeiten, und berührt
+  // Parameter/Behebung nicht.
   app.put("/api/rmm/checks/:id/ticket-rule", async (req, res) => {
     if (!requirePermission(req, res, "rmm.checks.edit")) return;
     const id = intId(req.params.id);
-    if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "enabled muss ein Wahrheitswert sein." });
+    const v = validateTicketRule(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
     const { rows } = id
-      ? await pool.query(`UPDATE rmm_checks SET create_ticket = $2 WHERE id = $1 RETURNING id, name, customer_id, create_ticket`, [id, req.body.enabled])
+      ? await pool.query(`UPDATE rmm_checks SET ticket_mode = $2 WHERE id = $1 RETURNING id, name, customer_id, ticket_mode`, [id, v.value])
       : { rows: [] };
     if (!rows.length) return res.status(404).json({ error: "Check nicht gefunden." });
     await logAudit(pool, { customerId: rows[0].customer_id || undefined, entityType: "rmm_checks", entityName: rows[0].name, action: "ticket-rule",
-      detail: req.body.enabled ? "Bei Alarm Ticket anlegen: an" : "Bei Alarm Ticket anlegen: aus", actor: currentUser(req) });
-    res.json({ id: rows[0].id, create_ticket: rows[0].create_ticket, intake: enabled() });
+      detail: `Ticket bei Alarm: ${TICKET_MODE_TEXT[v.value]}`, actor: currentUser(req) });
+    res.json({ id: rows[0].id, ticket_mode: rows[0].ticket_mode, intake: enabled() });
+  });
+
+  // Kundenschalter „Automatische Vorgänge" für die Auswahl im Check-Editor („Kundenvorgabe
+  // (derzeit an/aus)"). customer = doku-Kundennummer; ohne Kunden (Check für alle Kunden) gilt je
+  // Alarm der Schalter seines Kunden.
+  app.get("/api/rmm/customer-automation", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    if (req.query.customer == null || req.query.customer === "") return res.json({ customerId: null, autoTickets: null, source: "none" });
+    const id = intId(req.query.customer);
+    if (!id) return res.status(400).json({ error: "Ungültiger Kunde." });
+    const { rows } = await pool.query(`SELECT id, central_id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [id]);
+    if (!rows.length) return res.status(404).json({ error: "Kunde nicht gefunden." });
+    if (!rows[0].central_id) return res.json({ customerId: id, autoTickets: true, source: "none" });
+    const sw = await getAutomation().get(rows[0].central_id);
+    res.json({ customerId: id, autoTickets: sw.autoTickets !== false, source: sw.source });
   });
 }
+
+const TICKET_MODE_TEXT = { inherit: "Kundenvorgabe", always: "immer", never: "nie" };
 
 module.exports = {
   register, report, send, flush, retryOutbox, payloadFor, externalIdOf, derivedExternalIdOf, enabled, setFetch, loadAlert, backoffMs, PARALLEL,
   ticketClosedRouter, validateTicketClosed, alertWhereFor, resolveForTicket,
+  setAutomation, getAutomation, modeFor, siteTicketMode, wantsFiring, customerAutoTickets, validateTicketRule, TICKET_MODE_TEXT,
 };

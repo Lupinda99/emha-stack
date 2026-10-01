@@ -167,3 +167,16 @@ test("Datensicherung der Demo: Server mit Agent, 1 ok, 1 Warnung, 1 überfällig
     assert.ok(bk.jobs.some((j) => j.product === "wsb" && status[j.name] === "ok"));
   }
 });
+
+// Paket P7 auto-vorgaenge: die Demo zeigt die Dreistufe — je ein Check „immer“ und „nie“, sonst Kundenvorgabe.
+test("Demo-Checks: einer mit Ticket „immer“, einer mit „nie“, Rest Kundenvorgabe", () => {
+  const all = Object.values(rmm.SCENARIOS).flatMap((sc) => sc.checks || []);
+  const modes = all.map((ck) => ck.ticketMode || "inherit");
+  assert.ok(modes.every((m) => ["inherit", "always", "never"].includes(m)));
+  assert.strictEqual(modes.filter((m) => m === "always").length, 1);
+  assert.strictEqual(modes.filter((m) => m === "never").length, 1);
+  assert.strictEqual(rmm.SCENARIOS["Kanzlei Muster & Partner"].checks.find((ck) => ck.key === "backup").ticketMode, "always");
+  const src = fs.readFileSync(path.join(__dirname, "seed-demo-rmm.js"), "utf8");
+  assert.match(src, /ticket_mode: ck\.ticketMode \|\| "inherit"/);
+  assert.doesNotMatch(src, /create_ticket/);
+});

@@ -358,6 +358,20 @@ const MIGRATIONS = [
       `);
     },
   },
+  // (15 belegt das parallele Paket „Ereignisse".)
+  // Paket P7 auto-vorgaenge (2026-10-01): Kundenschalter „Automatische Vorgänge aus Störungen und
+  // Alarmen" und „Automatisch schließen bei Entwarnung", Vorgabe beide AN (Nutzerentscheidung) —
+  // auch für Bestandskunden. doku, status und tickets lesen sie über
+  // GET /api/internal/customers/:id/automation (client/customer-automation.js). Rein additiv.
+  {
+    version: 16,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE customers ADD COLUMN auto_tickets INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE customers ADD COLUMN auto_tickets_resolve INTEGER NOT NULL DEFAULT 1;
+      `);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.
@@ -552,7 +566,7 @@ function findByNormalizedName(db, name) {
 }
 
 module.exports = {
-  getDb, openDb, migrate, dataDir,
+  getDb, openDb, migrate, dataDir, MIGRATIONS,
   getMeta, setMeta, currentVersion, nextVersion, newId, logChange, findByNormalizedName,
   upsertFinding, ensureNameUniqueIndex, ensureDebtorUniqueIndex, debtorConflicts, effectiveDebtor,
 };

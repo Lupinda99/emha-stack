@@ -279,8 +279,8 @@ if (!enabled) {
     const av = rows.find((c) => c.template_key === "sec-av-status");
     const v = (await q(`SELECT s.library_id, s.customer_id FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`, [av.params.versionId])).rows[0];
     assert.deepEqual(v, { library_id: "defender-status-check", customer_id: null });
-    assert.equal(rows.find((c) => c.template_key === "sec-defender-threat").create_ticket, true);
-    assert.equal(rows.find((c) => c.template_key === "sec-defender-off").create_ticket, false);
+    assert.equal(rows.find((c) => c.template_key === "sec-defender-threat").ticket_mode, "always");
+    assert.equal(rows.find((c) => c.template_key === "sec-defender-off").ticket_mode, "inherit");
     assert.equal((await (await http("POST", "/api/rmm/check-templates/security/apply", { customer_id: s.customerId })).json()).created, 0);
     // Backup-Vorlage nutzt dasselbe globale Übernahme-Verfahren, ohne neue Skriptkopien anzulegen.
     const b = await (await http("POST", "/api/rmm/check-templates/backup/apply", { customer_id: s.customerId })).json();

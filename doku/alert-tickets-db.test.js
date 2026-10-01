@@ -70,10 +70,10 @@ if (!enabled) {
   const alertsOf = (dev, checkId) => q(`SELECT * FROM rmm_alerts WHERE general_device_id = $1 AND check_id = $2 ORDER BY id`, [dev.id, checkId]).then((r) => r.rows);
   const mine = (checkId) => calls.filter((c) => c.body.externalId.startsWith(`check:${checkId}:`));
 
-  test("Migration 039: Auto-Regel standardmäßig aus, Ticketspalten leer", async () => {
+  test("Migration 039/061: Ticket-Regel standardmäßig Kundenvorgabe, Ticketspalten leer", async () => {
     const c = (await q(`INSERT INTO customers (name) VALUES ('Spalten GmbH') RETURNING id`)).rows[0].id;
     const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity) VALUES ($1, 'x', 'cpu_percent', '{"greaterThan":90}', 'warning') RETURNING *`, [c])).rows[0];
-    assert.equal(check.create_ticket, false);
+    assert.equal(check.ticket_mode, "inherit");
     const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_name = 'rmm_alerts' AND column_name LIKE 'ticket_%'`)).rows.map((r) => r.column_name).sort();
     // ticket_external_id seit Migration 050 (Nahtstellen R3, B4: Ticket-ID nach Zusammenführung).
     assert.deepEqual(cols, ["ticket_external_id", "ticket_label", "ticket_url"]);
@@ -82,8 +82,8 @@ if (!enabled) {
   test("Auto-Regel: Öffnen meldet firing mit Gerät und Kunde, Erholung meldet resolved; Ticketnummer steht am Alarm", async () => {
     const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Auto GmbH', 'cent-auto') RETURNING id`)).rows[0].id;
     const dev = await device(c, "SRV-AUTO");
-    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, create_ticket)
-                            VALUES ($1, 'CPU hoch', 'cpu_percent', '{"greaterThan":90}', 'critical', 1, true) RETURNING id`, [c])).rows[0].id;
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, ticket_mode)
+                            VALUES ($1, 'CPU hoch', 'cpu_percent', '{"greaterThan":90}', 'critical', 1, 'always') RETURNING id`, [c])).rows[0].id;
     await metric(dev, 99, 2);
     const r = await run();
     const [a] = await alertsOf(dev, check);
@@ -117,11 +117,11 @@ if (!enabled) {
     assert.equal((await alertsOf(dev, check))[0].status, "resolved");
   });
 
-  test("ohne Auto-Regel kein Ticket; Knopf am Alarm legt eins an, danach wird auch die Erholung gemeldet", async () => {
+  test("Ticket-Regel „nie“: kein Ticket; Knopf am Alarm legt eins an, danach wird auch die Erholung gemeldet", async () => {
     const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Knopf GmbH', 'cent-knopf') RETURNING id`)).rows[0].id;
     const dev = await device(c, "PC-KNOPF");
-    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold)
-                            VALUES ($1, 'CPU Knopf', 'cpu_percent', '{"greaterThan":90}', 'warning', 1) RETURNING id`, [c])).rows[0].id;
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, ticket_mode)
+                            VALUES ($1, 'CPU Knopf', 'cpu_percent', '{"greaterThan":90}', 'warning', 1, 'never') RETURNING id`, [c])).rows[0].id;
     await metric(dev, 99, 2);
     await run();
     const [a] = await alertsOf(dev, check);
@@ -153,17 +153,17 @@ if (!enabled) {
     const r = await http("PUT", `/api/rmm/checks/${check}/ticket-rule`, { enabled: true });
     assert.equal(r.status, 200);
     const body = await r.json();
-    assert.equal(body.create_ticket, true);
+    assert.equal(body.ticket_mode, "always", "alter Wahrheitswert an → immer");
     assert.equal(body.intake, true);
-    assert.equal((await q(`SELECT create_ticket FROM rmm_checks WHERE id = $1`, [check])).rows[0].create_ticket, true);
+    assert.equal((await q(`SELECT ticket_mode FROM rmm_checks WHERE id = $1`, [check])).rows[0].ticket_mode, "always");
     await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [check]);
   });
 
   test("Meldung erst nach Freigabe der Check-Sperre; bei Fehler Outbox, Wiederholung im nächsten Lauf", async () => {
     const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Outbox GmbH', 'cent-ob') RETURNING id`)).rows[0].id;
     const dev = await device(c, "SRV-OB");
-    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, create_ticket)
-                            VALUES ($1, 'CPU Outbox', 'cpu_percent', '{"greaterThan":90}', 'warning', 1, true) RETURNING id`, [c])).rows[0].id;
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, ticket_mode)
+                            VALUES ($1, 'CPU Outbox', 'cpu_percent', '{"greaterThan":90}', 'warning', 1, 'always') RETURNING id`, [c])).rows[0].id;
     let lockFree = null;
     alertTickets.setFetch(async (url, opts) => {
       // Während der Meldung ist die Check-Sperre frei (M4).
@@ -205,8 +205,8 @@ if (!enabled) {
     try {
       const c = (await q(`INSERT INTO customers (name) VALUES ('Ohne GmbH') RETURNING id`)).rows[0].id;
       const dev = await device(c, "PC-OHNE");
-      const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, create_ticket)
-                              VALUES ($1, 'CPU ohne', 'cpu_percent', '{"greaterThan":90}', 'warning', 1, true) RETURNING id`, [c])).rows[0].id;
+      const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, ticket_mode)
+                              VALUES ($1, 'CPU ohne', 'cpu_percent', '{"greaterThan":90}', 'warning', 1, 'always') RETURNING id`, [c])).rows[0].id;
       await metric(dev, 99, 1);
       await run();
       assert.equal(calls.length, 0);
@@ -271,7 +271,7 @@ if (!enabled) {
     const c = (await q(`INSERT INTO customers (name) VALUES ('Merge-Ticket GmbH') RETURNING id`)).rows[0].id;
     const keep = await device(c, "PC-NEU");
     const old = (await q(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'PC-ALT') RETURNING id`, [c])).rows[0].id;
-    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, create_ticket) VALUES ($1, 'Platte', 'disk_free_percent', '{}', 'error', true) RETURNING id`, [c])).rows[0].id;
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, ticket_mode) VALUES ($1, 'Platte', 'disk_free_percent', '{}', 'error', 'always') RETURNING id`, [c])).rows[0].id;
     const withTicket = (cols) => q(
       `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, severity, kind, ticket_label, ticket_url)
        VALUES ($1, $2, 'PC-ALT', $3, $4, 'error', $5, 'T-9', 'https://tickets.example.test/#/tickets/9') RETURNING id`,

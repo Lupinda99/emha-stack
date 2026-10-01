@@ -68,3 +68,17 @@ test("Die customers-sync-Kopien der Apps sind byteweise identisch", (t) => {
 test("Die stack-events-Kopien der Apps sind byteweise identisch", (t) => {
   checkCopies(t, "stack-events.js", EVENT_APPS, EVENT_APPS);
 });
+
+// Paket P7 auto-vorgaenge: Kundenschalter „Automatische Vorgänge" (doku, status, tickets fragen sie ab).
+const AUTOMATION_APPS = ["doku", "status", "tickets"];
+
+test("client/customer-automation.js ist vorhanden und exportiert die vereinbarten Namen", () => {
+  const mod = require(path.join(CLIENT_DIR, "customer-automation.js"));
+  for (const name of ["createCustomerAutomation", "decide", "normalizeTicketMode", "ticketModeFromLegacy", "TICKET_MODES"]) {
+    assert.ok(mod[name], `Export ${name} fehlt`);
+  }
+});
+
+test("Die customer-automation-Kopien der Apps sind byteweise identisch", (t) => {
+  checkCopies(t, "customer-automation.js", AUTOMATION_APPS, AUTOMATION_APPS);
+});

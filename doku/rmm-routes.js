@@ -643,9 +643,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const insertAll = async (holdId) => {
       for (const { t, params } of todo) {
         await pool.query(
-          `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, create_ticket, ignore_maintenance, hold_id)
+          `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, ticket_mode, ignore_maintenance, hold_id)
            VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $11, $12)`,
-          [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key, t.create_ticket === true,
+          [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key, t.ticket_mode || "inherit",
            checks.templateAlwaysReports(key, t), t.library && holdId ? holdId : null]);
         created.push(t.name);
       }

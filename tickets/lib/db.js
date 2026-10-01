@@ -1292,6 +1292,32 @@ const MIGRATIONS = [
   // Eintrag verweist per Text auf die Ticket-ID; die Routen lösen beim Lesen auf und lassen Gelöschtes, Papierkorb
   // und Unsichtbares weg.
   { version: 46, up: (db) => require("./user-nav").migrate46(db) },
+  // (47 belegt das parallele Paket „Ereignisse".)
+  // Paket P7 auto-vorgaenge (2026-10-01): Alarmflut je Kunde und Quelle und Stunde (lib/alerts.js,
+  // Obergrenze HOURLY_TICKET_CAP). Eine Zeile je (Kunde, Quelle, Stunde in UTC), fortgeschrieben,
+  // solange die Flut anhält; die Attention Queue zeigt die jüngste je Kunde und Quelle, solange das
+  // Sammelticket offen ist (lib/console.js). Bewusst OHNE UNIQUE-Index: die Tabelle steht in
+  // VIS.CUSTOMER_REFS, und das Zusammenführen zweier Kunden hängt ihre Zeilen um — zwei Fluten in
+  // derselben Stunde dürfen den Merge nicht scheitern lassen. Rein additiv.
+  {
+    version: 48,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS alert_floods (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          source TEXT NOT NULL,
+          hour_key TEXT NOT NULL,
+          alert_count INTEGER NOT NULL DEFAULT 0,
+          storm_ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+          first_at INTEGER NOT NULL,
+          last_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_alert_floods_key ON alert_floods(customer_id, source, hour_key);
+        CREATE INDEX IF NOT EXISTS idx_alert_floods_recent ON alert_floods(last_at);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

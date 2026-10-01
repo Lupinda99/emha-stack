@@ -135,7 +135,7 @@ const SETTINGS = {
   backupWarnAfter:  { showIf: { backupMonitor: ["auto", "on"] }, group: "Datensicherung", label: "Datensicherung: Alarm nach … Warnungen in Folge", type: "int", min: 1, max: 10, default: 3,
                       help: "Ein fehlgeschlagener Lauf alarmiert sofort, eine Warnung erst, wenn sie sich so oft wiederholt." },
   backupTicket:     { showIf: { backupMonitor: ["auto", "on"] }, group: "Datensicherung", label: "Datensicherung: bei Alarm ein Ticket anlegen", type: "bool", default: true,
-                      help: "Über die Ticket-Regeln des Service Desks; ein neuer Alarm desselben Jobs landet im offenen Ticket." },
+                      help: "An: es gilt der Kundenschalter „Automatische Vorgänge“ der Kundenakte (Vorgabe an); aus: nie ein Ticket. Ein neuer Alarm desselben Jobs landet im offenen Ticket." },
 
   // Virenschutz-Überwachung (Welle 4, 2026-09-30; av.js, av-engine.js). Alle Windows-Geräte: der
   // Agent bekommt das lesende Bibliotheksskript av-monitor als RUN_SCRIPT — ohne Agent-Update,
@@ -147,7 +147,7 @@ const SETTINGS = {
   avMaxSignatureAgeDays: { showIf: { avMonitor: ["on"] }, group: "Virenschutz", label: "Virenschutz: Warnung, wenn die Signaturen älter sind als … Tage", type: "int", min: 1, max: 30, default: 3,
                       help: "Gilt für Microsoft Defender (Signaturalter). Bei Drittprodukten zählt, was das Produkt dem Sicherheitscenter meldet (aktuell/veraltet)." },
   avTicket:         { showIf: { avMonitor: ["on"] }, group: "Virenschutz", label: "Virenschutz: bei Alarm ein Ticket anlegen", type: "bool", default: true,
-                      help: "Über die Ticket-Regeln des Service Desks; ein neuer Alarm desselben Geräts landet im offenen Ticket." },
+                      help: "An: es gilt der Kundenschalter „Automatische Vorgänge“ der Kundenakte (Vorgabe an); aus: nie ein Ticket. Ein neuer Alarm desselben Geräts landet im offenen Ticket." },
 
   // Seit Agent 2.6 (Kap. 100): Wiederherstellung.
   bitlockerBackup:  { group: "Sicherheit", label: "BitLocker-Wiederherstellungsschlüssel sichern", type: "bool", default: true, agent: true,

@@ -510,7 +510,8 @@ const SCENARIOS = {
       { name: "Neustart ausstehend", rules: { all: [{ field: "metrics.pending_reboot", operator: "equals", value: "true" }] } },
     ],
     checks: [
-      { key: "cpu", name: "CPU dauerhaft über 90 %", type: "cpu_percent", params: { greaterThan: 90 }, severity: "warning", threshold: 6 },
+      // P7: laute Prüfung ohne Ticket („nie“), obwohl der Kunde automatische Vorgänge an hat.
+      { key: "cpu", name: "CPU dauerhaft über 90 %", type: "cpu_percent", params: { greaterThan: 90 }, severity: "warning", threshold: 6, ticketMode: "never" },
       { key: "spooler", name: "Druckwarteschlange läuft", type: "service_running", params: { service: "Spooler" }, severity: "warning", role: "windows-server" },
     ],
     overrides: [{ check: "cpu", device: "HV-01", mode: "threshold", params: { greaterThan: 97 }, failureThreshold: 10, note: "Hyper-V-Host läuft nachts unter Last (Sicherung)" }],
@@ -756,7 +757,8 @@ const SCENARIOS = {
     groups: [{ name: "Terminalserver", rules: { all: [{ field: "name", operator: "contains", value: "TS" }] } }],
     checks: [
       { key: "cert", name: "Zertifikat Terminalserver", type: "cert_expiry", params: { host: "ts.kanzlei-muster.example", port: 443, days: 30 }, severity: "warning", role: "terminal-server" },
-      { key: "backup", name: "Backup-Fehler im Ereignisprotokoll", type: "eventlog_match", params: { log: "Application", source: "Veeam Agent", level: "Error", minCount: 1, minutes: 1440 }, severity: "error", role: "domain-controller", ignoreMaintenance: true },
+      // P7: Ticket „immer“, obwohl die Kanzlei automatische Vorgänge aus hat.
+      { key: "backup", name: "Backup-Fehler im Ereignisprotokoll", type: "eventlog_match", params: { log: "Application", source: "Veeam Agent", level: "Error", minCount: 1, minutes: 1440 }, severity: "error", role: "domain-controller", ignoreMaintenance: true, ticketMode: "always" },
     ],
     overrides: [],
     alerts: [
@@ -1074,7 +1076,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
     const row = await w.ins("rmm_checks", {
       customer_id: customerId, name: ck.name, type: ck.type, params: J(ck.params), severity: ck.severity,
       failure_threshold: ck.threshold || 3, enabled: true, created_by: TECH.a, created_at: at(50 * 24 * 60),
-      scope_role: ck.role || "", create_ticket: false, ignore_maintenance: ck.ignoreMaintenance === true,
+      scope_role: ck.role || "", ticket_mode: ck.ticketMode || "inherit", ignore_maintenance: ck.ignoreMaintenance === true,
     });
     checks.set(ck.key, row);
   }

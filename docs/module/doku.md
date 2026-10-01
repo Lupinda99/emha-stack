@@ -394,8 +394,8 @@ Runbook: [docs/betrieb/wiederanlauf.md](../betrieb/wiederanlauf.md). Migration
   Offline-Urteile dort `held: "site"`; `syncSiteAlerts()` öffnet je Standort EINEN Alarm
   (`kind = 'site'`, `location_id`, eindeutiger Teilindex `idx_alerts_site_live`; Titel „Standort
   offline", `device_name` = „Standort <Name>" nur zur Anzeige),
-  Schwere = schwerster angehaltener Check, Ticket-Ereignis mit `force`, wenn einer davon
-  `create_ticket` trägt (`lib/alert-tickets.js flush`). Geschlossen, wenn der Standort wieder
+  Schwere = schwerster angehaltener Check, Ticket-Ereignis mit der stärksten Ticket-Regel der
+  angehaltenen Checks (`mode`, `siteTicketMode`; P7). Geschlossen, wenn der Standort wieder
   meldet — nicht in Schonfrist oder Eingangslücke. Rückkehr setzt je Standort ein neues
   `since` (Offline-Zeit der Nachzügler zählt ab dort). `GET /api/rmm/overview` trägt `intake`.
 - **Uhrzeit** (`lib/clock-skew.js`): agenttypische Abweichung `rmm_agents.clock_offset_seconds`
@@ -524,7 +524,7 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
   unterschritten), Wert ohne GB, solange keine GB-Grenze gilt (Schreiblast). Prognose je Laufwerk
   in `GET /api/devices/:id/metrics` (`forecast.drives`, Rohwerte 14 Tage, 6-h-Minimum).
 - **Vorlagen** `security` (alle Geräte) und `backup` (Server): Einträge mit `library` werden beim
-  Anwenden global übernommen (`templateLibraryIds`), `create_ticket` wird mitgesetzt.
+  Anwenden global übernommen (`templateLibraryIds`), `ticket_mode` („always“) wird mitgesetzt.
   Server-/Arbeitsplatz-Vorlage: Plattenchecks mit `*` (bestehende Anwendungen behalten ihre
   C:-Checks).
 - Tests: `incidents.test.js`, `patch-gate.test.js`, `checks-p16.test.js` (rein),
@@ -679,11 +679,18 @@ Beschreibung des Eingangs in `docs/module/tickets.md`). Drei Wege:
 - **Knopf „Ticket anlegen“** an jedem lebenden Alarm (`POST /api/rmm/alerts/:id/ticket`, Recht
   `rmm.alerts.ack`). Danach zeigt die Alarmzeile „Ticket T-…“ als Link; ein zweiter Klick legt
   kein zweites Ticket an (Dedupe in tickets).
-- **Auto-Regel je Check** (`rmm_checks.create_ticket`, Vorgabe aus; Checkliste → Zeilenmenü
-  „Ticket bei Alarm anlegen“, beim Anlegen per Schalter; `PUT /api/rmm/checks/:id/ticket-rule`,
-  Recht `rmm.checks.edit`). Der Check-Lauf (`rmm-monitor.js`) sammelt geöffnete Alarme und meldet
-  sie **nach dem COMMIT**; ein Alarm, der sich im Wartungsmodus nicht öffnet, erzeugt also auch
-  kein Ticket.
+- **Ticket-Regel je Check** (Paket P7, Migration 061: `rmm_checks.ticket_mode` =
+  `inherit` Kundenvorgabe (Vorgabe) | `always` | `never`; Checkliste → Zeilenmenü „Ticket bei
+  Alarm: …“, im Check-Dialog als Auswahl mit „Kundenvorgabe (derzeit an/aus)“;
+  `PUT /api/rmm/checks/:id/ticket-rule` mit `{ mode }` (alter Wahrheitswert `{ enabled }`: an →
+  always, aus → inherit), Recht `rmm.checks.edit`; `GET /api/rmm/customer-automation?customer=`
+  für den Editor, Recht `rmm.view`). „Kundenvorgabe“ = Kundenschalter „Automatische Vorgänge“ aus
+  customers (`lib/customer-automation.js`, Kopie aus `customers/client/`, Cache 60 s, Ausfall →
+  letzter Wert, sonst an; Kunde ohne `central_id` → an). Backup/Virenschutz: Richtlinie
+  `backupTicket`/`avTicket` an → inherit, aus → never. Der Check-Lauf (`rmm-monitor.js`) sammelt
+  geöffnete Alarme und meldet sie **nach dem COMMIT**; ein Alarm, der sich im Wartungsmodus nicht
+  öffnet, erzeugt also auch kein Ticket. Der Gerätezustand für tickets (`lib/rmm-status-internal.js`)
+  lässt Checks weg, die der Alarm-Weg selbst meldet (`ticketedByAlertPath`).
 - **Hilfe-Anfrage aus dem Tray** als Ticket, wenn das Feature Flag „Hilfe-Anfrage als Ticket“
   (`help_request_ticket`, Vorgabe aus) für Kunde/Standort/Gerät greift — im Hintergrund, der Agent
   wartet nicht.
@@ -700,6 +707,8 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
 - Migration `039_alert_tickets.sql` (additiv: `rmm_checks.create_ticket`,
   `rmm_alerts.ticket_label`/`ticket_url`, Tabelle `rmm_ticket_outbox`). Schalter in der
   Checkliste (`public/rmm-checks-ui.js`) und „Ticket anlegen“ in der Alarm-Arbeitsliste.
+- Migration `061_auto_vorgaenge.sql`: `create_ticket` → `ticket_mode` (an → always, aus →
+  inherit, CHECK `rmm_checks_ticket_mode_check`), alte Spalte entfernt.
 - Tests: `lib/alert-tickets.test.js`, `alert-tickets-db.test.js` (TEST_DB).
 - Offen: ein von Hand aufgelöster Alarm meldet (noch) keine Erholung; ein geschlossenes Ticket löst
   den Alarm nicht auf.

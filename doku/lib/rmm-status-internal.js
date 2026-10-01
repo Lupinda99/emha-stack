@@ -22,6 +22,7 @@ const crypto = require("crypto");
 const policyStore = require("../policy-store");
 const { alive } = require("./alive-customer");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
+const alertTickets = require("./alert-tickets");
 
 const SERVER_ROLES = new Set(["windows-server", "domain-controller", "terminal-server", "hyper-v-host"]);
 
@@ -46,19 +47,28 @@ const DEVICES_SQL = `
 
 // Fehlgeschlagen = so oft hintereinander wie die Schwelle des Checks (wie rmm-monitor.js).
 const FAILED_CHECKS_SQL = `
-  SELECT s.general_device_id, k.id AS check_id, k.name, k.type, k.severity
+  SELECT s.general_device_id, k.id AS check_id, k.name, k.type, k.severity, k.ticket_mode
     FROM rmm_check_state s JOIN rmm_checks k ON k.id = s.check_id
-   WHERE k.enabled AND NOT COALESCE(k.create_ticket, false)
+   WHERE k.enabled AND k.ticket_mode <> 'always'
      AND s.consecutive_failures >= GREATEST(k.failure_threshold, 1)`;
 
 // Alarme und Checks, die schon über den eigenen Weg doku → tickets ein Ticket bekommen (Check mit
-// „Ticket anlegen" bzw. Alarm mit ticket_label, lib/alert-tickets.js), fehlen hier bewusst — sonst
-// entstünden mit einer zusätzlichen Regel in tickets zwei Tickets je Alarm.
+// Ticket-Regel „immer" oder „Kundenvorgabe" bei eingeschaltetem Kundenschalter bzw. Alarm mit
+// ticket_label, lib/alert-tickets.js), fehlen hier bewusst — sonst entstünden mit einer
+// zusätzlichen Regel in tickets zwei Tickets je Alarm. „Kundenvorgabe" filtert loadDevices() je
+// Kunde nach (ticketedByAlertPath).
 const OPEN_ALERTS_SQL = `
-  SELECT al.id, al.general_device_id, al.severity, al.title, COALESCE(al.kind, '') AS kind
+  SELECT al.id, al.general_device_id, al.severity, al.title, COALESCE(al.kind, '') AS kind, ck.ticket_mode AS check_ticket_mode
     FROM rmm_alerts al LEFT JOIN rmm_checks ck ON ck.id = al.check_id
    WHERE al.status IN ('open', 'acknowledged') AND al.general_device_id IS NOT NULL
-     AND al.ticket_label = '' AND NOT COALESCE(ck.create_ticket, false)`;
+     AND al.ticket_label = '' AND COALESCE(ck.ticket_mode, '') <> 'always'`;
+
+// Meldet der Alarm-Weg (lib/alert-tickets.js) diesen Check schon selbst als Ticket? Rein.
+// mode null: Alarm ohne Check (bleibt sichtbar, wie bisher).
+function ticketedByAlertPath(mode, customerAuto) {
+  if (mode === "always") return true;
+  return mode === "inherit" && customerAuto === true;
+}
 
 function diskList(disks) {
   const out = [];
@@ -107,7 +117,7 @@ function groupBy(rows, key) {
   return map;
 }
 
-async function loadDevices(pool, now = Date.now()) {
+async function loadDevices(pool, now = Date.now(), { customerAuto = alertTickets.customerAutoTickets } = {}) {
   const [devices, failed, alerts] = await Promise.all([
     pool.query(DEVICES_SQL),
     pool.query(FAILED_CHECKS_SQL),
@@ -115,7 +125,18 @@ async function loadDevices(pool, now = Date.now()) {
   ]);
   const failedBy = groupBy(failed.rows, "general_device_id");
   const alertsBy = groupBy(alerts.rows, "general_device_id");
-  return devices.rows.map((r) => shapeDevice(r, { failed: failedBy.get(r.id) || [], alerts: alertsBy.get(r.id) || [] }, now));
+  // Kundenschalter je Kunde nur einmal (und nur, wenn eine „Kundenvorgabe" überhaupt vorkommt).
+  const autoBy = new Map();
+  const needs = new Set(devices.rows.filter((r) => (failedBy.get(r.id) || []).some((f) => f.ticket_mode === "inherit")
+    || (alertsBy.get(r.id) || []).some((a) => a.check_ticket_mode === "inherit")).map((r) => r.customer_central_id || ""));
+  for (const central of needs) autoBy.set(central, await customerAuto(central || null).catch(() => true));
+  return devices.rows.map((r) => {
+    const auto = autoBy.get(r.customer_central_id || "");
+    return shapeDevice(r, {
+      failed: (failedBy.get(r.id) || []).filter((f) => !ticketedByAlertPath(f.ticket_mode, auto)),
+      alerts: (alertsBy.get(r.id) || []).filter((a) => !ticketedByAlertPath(a.check_ticket_mode, auto)),
+    }, now);
+  });
 }
 
 function secretOk(req) {
@@ -141,4 +162,4 @@ function rmmStatusRouter({ express, getPool }) {
   return router;
 }
 
-module.exports = { rmmStatusRouter, shapeDevice, diskList, loadDevices, SERVER_ROLES };
+module.exports = { rmmStatusRouter, shapeDevice, diskList, loadDevices, ticketedByAlertPath, SERVER_ROLES };

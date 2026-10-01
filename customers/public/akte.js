@@ -264,6 +264,46 @@ function openBillingDialog(c) {
   });
 }
 
+// --- Automatik (Paket P7 auto-vorgaenge) --------------------------------------------------------------
+// Zwei Kundenschalter, Vorgabe an. Zustand immer als Zeichen UND Wort; Schalter nur mit dem Recht
+// „Kunden bearbeiten“ (dasselbe Recht verlangt der Server für PUT …/automation).
+const AUTOMATION_ROWS = [
+  { key: "autoTickets", id: "auto-tickets", label: "Automatische Vorgänge aus Störungen und Alarmen",
+    hint: "Störungen aus dem Monitoring (status) und Alarme aus dem RMM (doku) legen für diesen Kunden selbst ein Ticket an." },
+  { key: "autoResolve", id: "auto-resolve", label: "Automatisch schließen bei Entwarnung",
+    hint: "Erholen sich alle Alarme eines Alarm-Tickets, löst der Service Desk das Ticket selbst. „Zustand unbekannt“ zählt nie als Entwarnung." },
+];
+function automationCardHtml(c) {
+  const a = c.automation || {};
+  const editable = can("customers.bearbeiten");
+  const rows = AUTOMATION_ROWS.map((r) => {
+    const on = a[r.key] !== false;
+    const state = on ? `<span class="badge badge-ok">✓ an</span>` : `<span class="badge">– aus</span>`;
+    const head = editable
+      ? `<label class="switch-line"><input type="checkbox" role="switch" id="${r.id}" data-automation="${r.key}"${on ? " checked" : ""}> ${escapeHtml(r.label)}</label>`
+      : `<span class="field-label">${escapeHtml(r.label)}</span>`;
+    return `<div class="field">${head}<div class="cluster">${state}<span class="hint">${escapeHtml(r.hint)}</span></div></div>`;
+  }).join("");
+  return `<section class="card" data-fold="automation">
+      <div class="card-head"><h2>Automatik</h2></div>
+      ${rows}
+      <p class="muted small">Gilt für jeden Check im RMM und jeden Monitor dieses Kunden, der auf „Kundenvorgabe“ steht. Dort lässt sich je Check bzw. Monitor auch „immer“ oder „nie“ festlegen.${editable ? "" : " Ändern darf, wer das Recht „Kunden bearbeiten“ hat."}</p>
+    </section>`;
+}
+
+function wireAutomationCard(c) {
+  document.querySelectorAll("[data-automation]").forEach((input) => input.addEventListener("change", async () => {
+    const value = input.checked;
+    try {
+      await api(`/api/customers/${encodeURIComponent(c.id)}/automation`, { method: "PUT", body: { [input.dataset.automation]: value } });
+      render();
+    } catch (err) {
+      input.checked = !value;
+      stackDialog.error(err.message);
+    }
+  }));
+}
+
 // --- Änderungsprotokoll mit Filter und Feld-Diff -------------------------------------------------------
 function changeLogFoldHtml(data) {
   const kinds = meta.changeKinds || {};

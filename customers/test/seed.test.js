@@ -55,3 +55,24 @@ test("Alle Demo-Daten sind frei erfunden (.example-Domains)", () => {
     for (const k of c.contacts) if (k.email) assert.match(k.email, /\.example$/);
   }
 });
+
+// Paket P7 auto-vorgaenge: Musterbau an/an, Zahnarztpraxis an/aus, Kanzlei aus/aus — einmal gesetzt,
+// danach nie überschrieben (eine Änderung von Hand bleibt).
+test("Seed setzt die Automatik-Schalter der Demo-Kunden einmal; eine Änderung von Hand bleibt", () => {
+  const sw = (name) => {
+    const r = db.prepare("SELECT auto_tickets, auto_tickets_resolve FROM customers WHERE name = ?").get(name);
+    return [r.auto_tickets, r.auto_tickets_resolve];
+  };
+  assert.deepEqual(sw("Musterbau GmbH"), [1, 1]);
+  assert.deepEqual(sw("Zahnarztpraxis Dr. Beispiel"), [1, 0]);
+  assert.deepEqual(sw("Kanzlei Muster & Partner"), [0, 0]);
+  const kanzlei = db.prepare("SELECT id FROM customers WHERE name = 'Kanzlei Muster & Partner'").get().id;
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM changes WHERE customer_id = ? AND kind = 'automatik'").get(kanzlei).n, 1);
+  // Von Hand wieder eingeschaltet (mit Protokolleintrag wie über die Kundenakte) → der Seed lässt es so.
+  db.prepare("UPDATE customers SET auto_tickets = 1 WHERE id = ?").run(kanzlei);
+  db.prepare("INSERT INTO changes (customer_id, ts, actor, app, summary, kind) VALUES (?, ?, 'a.schmidt', 'customers', 'Automatik geändert', 'automatik')").run(kanzlei, Date.now());
+  const summary = run();
+  assert.equal(summary.automation, 0);
+  assert.deepEqual(sw("Kanzlei Muster & Partner"), [1, 0]);
+  assert.equal(run({ dryRun: true }).automation, 0);
+});

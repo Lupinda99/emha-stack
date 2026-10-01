@@ -36,6 +36,33 @@ function ckScopeText(meta, c) {
 
 const CK_ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
+// Ticket bei Alarm als Dreistufe (Paket P7 auto-vorgaenge; Server: lib/alert-tickets.js modeFor).
+// customerAuto: Kundenschalter „Automatische Vorgänge“ — true/false, null = Check für alle Kunden,
+// undefined = noch unbekannt.
+const CK_TICKET_MODES = { inherit: "Kundenvorgabe", always: "immer", never: "nie" };
+function ckTicketModeOptionsHtml(mode, customerAuto) {
+  const extra = customerAuto === true ? " (derzeit an)" : customerAuto === false ? " (derzeit aus)" : customerAuto === null ? " (je Kunde nach dessen Schalter)" : "";
+  return Object.entries(CK_TICKET_MODES)
+    .map(([value, word]) => `<option value="${value}"${value === mode ? " selected" : ""}>${escapeHtml(word + (value === "inherit" ? extra : ""))}</option>`)
+    .join("");
+}
+// Tabellenzelle: Zustand mit Zeichen UND Wort.
+function ckTicketCellHtml(c) {
+  const mode = CK_TICKET_MODES[c.ticket_mode] ? c.ticket_mode : "inherit";
+  if (mode === "always") return '<span class="status-ok">✓ immer</span>';
+  if (mode === "never") return '<span class="muted">– nie</span>';
+  return '<span>Kundenvorgabe</span>';
+}
+// Kundenschalter für die Auswahl nachladen (Check eines Kunden) bzw. null (alle Kunden).
+async function ckCustomerAuto(customerId) {
+  if (!customerId) return null;
+  try {
+    return (await api(`/api/rmm/customer-automation?customer=${encodeURIComponent(customerId)}`)).autoTickets;
+  } catch {
+    return undefined;
+  }
+}
+
 async function renderRmmChecks() {
   view.innerHTML = loadingHtml("Lädt Checks …");
   setHeaderPath(["RMM", "#/rmm"], "Checks");
@@ -68,14 +95,14 @@ async function renderRmmChecks() {
           <td data-label="Gilt für">${ckScopeText(meta, c)}${c.scope_broken ? ` ${rmmStatusBadge("warn", "Bezug gelöscht — trifft nichts")}` : ""}</td>
           <td data-label="Trifft" class="num">${c.matches} ${c.matches === 1 ? "Gerät" : "Geräte"}${c.override_count ? `<div class="text-xs muted">${c.override_count} ${c.override_count === 1 ? "Ausnahme" : "Ausnahmen"}</div>` : ""}</td>
           <td data-label="Behebung">${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : `<span class="muted">—</span>`}</td>
-          <td data-label="Ticket">${c.create_ticket ? `<span class="status-ok">✓ bei Alarm</span>` : `<span class="muted">– aus</span>`}${c.ignore_maintenance ? `<div class="text-xs muted">meldet auch in Wartung</div>` : ""}</td>
+          <td data-label="Ticket">${ckTicketCellHtml(c)}${c.ignore_maintenance ? `<div class="text-xs muted">meldet auch in Wartung</div>` : ""}</td>
           <td data-label="Offen" class="num">${c.open_alerts ? `<a href="#/rmm/alarme?q=${encodeURIComponent(c.name)}">${c.open_alerts}</a>` : ""}</td>
           <td class="row-menu-cell">${editable ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm" data-ck-edit="${c.id}">Bearbeiten</button>
             <button type="button" class="btn btn-ghost btn-sm" data-ck-dup="${c.id}">Duplizieren</button>
             ${meta.types[c.type]?.snmp ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-ck-ovr="${c.id}">Ausnahmen je Gerät …</button>`}
             <button type="button" class="btn btn-ghost btn-sm" data-ck-toggle="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-ck-ticket="${c.id}" data-enabled="${c.create_ticket ? 0 : 1}">${c.create_ticket ? "Kein Ticket bei Alarm" : "Ticket bei Alarm anlegen"}</button>
+            ${Object.entries(CK_TICKET_MODES).filter(([m]) => m !== (c.ticket_mode || "inherit")).map(([m, w]) => `<button type="button" class="btn btn-ghost btn-sm" data-ck-ticket="${c.id}" data-mode="${m}">Ticket bei Alarm: ${w}</button>`).join("")}
             <button type="button" class="btn btn-danger btn-sm" data-ck-del="${c.id}">Löschen</button></div>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>`
         : `<div class="empty-state"><h2>Noch keine Checks</h2><p>Ohne Check meldet das RMM keine Alarme. Am einfachsten: eine Vorlage anwenden.</p>
@@ -100,10 +127,10 @@ async function ckTableClick(e) {
     try { rmmHoldNotice(await api(`/api/rmm/checks/${c.id}`, { method: "PATCH", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) })); renderRmmChecks(); }
     catch (err) { stackDialog.error(err.message); }
   } else if (t.dataset.ckTicket) {
-    // Alarm → Ticket (Paket alarm-ticket): Auto-Regel je Check.
+    // Alarm → Ticket: Ticket-Regel je Check (Dreistufe, Paket P7).
     try {
-      const r = await api(`/api/rmm/checks/${c.id}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) });
-      if (r.create_ticket && !r.intake) stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt) — bis dahin entsteht kein Ticket.");
+      const r = await api(`/api/rmm/checks/${c.id}/ticket-rule`, { method: "PUT", body: JSON.stringify({ mode: t.dataset.mode }) });
+      if (r.ticket_mode !== "never" && !r.intake) stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt) — bis dahin entsteht kein Ticket.");
       renderRmmChecks();
     } catch (err) { stackDialog.error(err.message); }
   } else if (t.dataset.ckDel) {
@@ -200,7 +227,8 @@ async function ckOpenDialog(c) {
       <div class="field"><label for="ck-th">Alarm nach … Fehlern hintereinander</label><input id="ck-th" type="number" min="1" max="100" required value="${c ? c.failure_threshold : 3}">
         <span class="hint">Der Agent misst etwa alle fünf Minuten: 3 heißt rund 15 Minuten. So löst eine kurze Spitze keinen Alarm aus.</span></div>
     </div>
-    <label class="switch-line"><input type="checkbox" role="switch" id="ck-ticket"${c && c.create_ticket ? " checked" : ""}> Bei Alarm ein Ticket im Service Desk anlegen</label>
+    <div class="field"><label for="ck-ticket-mode">Ticket im Service Desk bei Alarm</label><select id="ck-ticket-mode">${ckTicketModeOptionsHtml((c && c.ticket_mode) || "inherit", undefined)}</select>
+      <span class="hint">„Kundenvorgabe“ folgt dem Schalter „Automatische Vorgänge“ in der Kundenakte (Vorgabe an); „immer“ und „nie“ gelten unabhängig davon.</span></div>
     <label class="switch-line"><input type="checkbox" role="switch" id="ck-maint" aria-describedby="ck-maint-hint"${(c ? c.ignore_maintenance : CK_ALWAYS_REPORT_TYPES.has(type)) ? " checked" : ""}> Auch im Wartungsfenster melden</label>
     <p class="m-0 hint" id="ck-maint-hint">Für Sicherheits- und Backup-Prüfungen: Alarm und Benachrichtigung auch während einer Wartung. Eine automatische Behebung startet in der Wartung trotzdem nicht.</p>
     <div id="ck-rem">${ckRemediationHtml(c ? c.remediation : null, cust)}</div>`;
@@ -249,6 +277,13 @@ async function ckWireForm(form, c) {
     const rt = form.querySelector("#ck-rem-type");
     if (rt) rt.addEventListener("change", () => form.querySelectorAll("[data-rem-for]").forEach((el) => (el.hidden = el.dataset.remFor !== rt.value)));
   };
+  // „Kundenvorgabe (derzeit an/aus)“ nach dem gewählten Kunden (P7).
+  const fillTicketMode = async () => {
+    const sel = form.querySelector("#ck-ticket-mode");
+    if (!sel) return;
+    const auto = await ckCustomerAuto(custSel.value);
+    sel.innerHTML = ckTicketModeOptionsHtml(sel.value, auto);
+  };
   typeSel.addEventListener("change", () => {
     // Neue Checks der Art Defender aus / Firewall aus melden standardmäßig auch in der Wartung.
     if (!c && CK_ALWAYS_REPORT_TYPES.has(typeSel.value)) form.querySelector("#ck-maint").checked = true;
@@ -257,6 +292,7 @@ async function ckWireForm(form, c) {
   });
   custSel.addEventListener("change", () => {
     fillScope();
+    fillTicketMode();
     // Skriptlisten hängen am Kunden (kundeneigene Skripte nur beim selben Kunden).
     form.querySelector("#ck-params").innerHTML = ckParamFieldsHtml(typeSel.value, ckCollectParams(form), custSel.value);
     form.querySelector("#ck-rem").innerHTML = ckRemediationHtml(ckCollectRemediation(form) || null, custSel.value);
@@ -264,6 +300,7 @@ async function ckWireForm(form, c) {
   });
   wireRem();
   applySnmp();
+  fillTicketMode();
   await fillScope();
 }
 
@@ -347,10 +384,11 @@ async function ckSave(form, editing) {
   const saved = editing
     ? await api(`/api/rmm/checks/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) })
     : await api("/api/rmm/checks", { method: "POST", body: JSON.stringify(body) });
-  const wantTicket = !!form.querySelector("#ck-ticket")?.checked;
+  // Ticket-Regel (P7): nur wenn sie sich ändert; ein neuer Check steht ohne Angabe auf Kundenvorgabe.
+  const wantMode = form.querySelector("#ck-ticket-mode")?.value || "inherit";
   const checkId = editing ? editing.id : saved && saved.id;
-  if (checkId && wantTicket !== !!(editing && editing.create_ticket)) {
-    await api(`/api/rmm/checks/${checkId}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: wantTicket }) });
+  if (checkId && wantMode !== ((editing && editing.ticket_mode) || "inherit")) {
+    await api(`/api/rmm/checks/${checkId}/ticket-rule`, { method: "PUT", body: JSON.stringify({ mode: wantMode }) });
   }
   // Bedenkzeit (rmm-hold-ui.js): ein Check mit neuem Skript läuft erst nach Ablauf.
   if (!rmmHoldNotice(saved)) stackDialog.notice(editing ? "Check gespeichert." : `Check „${name}“ angelegt.`);

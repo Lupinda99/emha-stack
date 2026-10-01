@@ -76,6 +76,12 @@ Aufrufer). Der Tag-Filter vergleicht über `lower_u()` (JS-Kleinschreibung, auch
   `lib/ticket-scrub-queue.js` ruft tickets' `POST /api/internal/contacts/:id/anonymize` mit
   `CONTACT_SCRUB_SECRET` sofort („Jetzt anonymisieren“) bzw. im täglichen Aufräumlauf, bis tickets
   bestätigt.
+- **Automatik** (Paket P7, Migration 16): `automation: { autoTickets, autoResolve }` am Kunden
+  (`auto_tickets`, `auto_tickets_resolve`, Vorgabe 1). Ändern: `PUT /api/customers/:id/automation`
+  (Recht `customers.bearbeiten`, Protokoll-Bereich `automatik`). Lesen für doku/status/tickets:
+  `GET /api/internal/customers/:id/automation` (Allowlist in `lib/caller-auth.js`, folgt
+  Zusammenführungen, gepurgt → 410); Client `client/customer-automation.js` (Kopien in
+  doku/status/tickets, Cache 60 s, Ausfall → letzter Wert, sonst an; `decide()` für die Dreistufe).
 - **Abrechnung** (Paket 5): `billing` am Kunden — `debtorNumber` (je lebendem Kunden eindeutig,
   partieller Index `ux_customers_debtor_live`), `datevAccount` (4–9 Ziffern), `paymentTermsDays`
   (0–365), `billingName/Street/Zip/City/Country/Email`, `lexofficeId`, `sevdeskId`, dazu `vatId`

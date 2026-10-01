@@ -865,6 +865,8 @@ async function renderCustomerDetail(id) {
 
         ${c.purgedAt ? "" : billingCardHtml(c)}
 
+        ${c.purgedAt ? "" : automationCardHtml(c)}
+
         ${c.purgedAt ? "" : portalCardHtml(c, data.contacts)}
       </div>
       <aside class="stack" aria-label="Zuletzt beim Kunden">
@@ -924,6 +926,7 @@ async function renderCustomerDetail(id) {
   });
   document.getElementById("customfields-btn")?.addEventListener("click", () => openCustomFieldsDialog(c));
   document.getElementById("billing-btn")?.addEventListener("click", () => openBillingDialog(c));
+  wireAutomationCard(c);
   wireContactRowActions(view, c, data.contacts);
   wireChangeLog(c);
   document.getElementById("new-contact-btn")?.addEventListener("click", () => openContactDialog(c.id, null));

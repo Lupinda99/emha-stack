@@ -41,6 +41,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Demo: Musterbau mit Lagerrechner PC-LAGER und unverknüpftem Agenten „pc-lager". Handbuch: Überwachen und
   alarmieren › Abgleich.
 
+### Geändert (Automatische Vorgänge je Kunde, Paket P7, Nutzerentscheidung 2026-10-01)
+- **Kundenschalter**: Kundenakte → Karte „Automatik“ mit „Automatische Vorgänge aus Störungen und Alarmen“
+  und „Automatisch schließen bei Entwarnung“, beide Vorgabe an (auch für Bestandskunden; customers
+  Migration 16, Recht „Kunden bearbeiten“, Protokoll-Bereich „Automatik“). doku, status und tickets fragen
+  die Schalter über `GET /api/internal/customers/:id/automation` (Allowlist doku/status/tickets) und halten
+  sie 60 s; ist der Kundenstamm weg, gilt der letzte bekannte Wert, sonst an.
+- **Dreistufe statt an/aus**: RMM-Checks (doku Migration 061) und Monitore (status Migration 15) stehen auf
+  „Kundenvorgabe“, „immer“ oder „nie“; bisher an → immer, aus → Kundenvorgabe. Damit legen Störungen und
+  Alarme bei Kunden mit eingeschaltetem Schalter jetzt **standardmäßig Tickets an**. Backup- und
+  Virenschutz-Alarme: Richtlinie an → Kundenvorgabe, aus → nie. Monitor ohne Kunden: nur „immer“.
+- **Auto-Lösen je Kunde** in tickets: der Kundenschalter entscheidet; die globale Einstellung gilt nur noch
+  für Alarm-Tickets ohne Kunden.
+- **Obergrenze**: höchstens 20 neue Alarm-Tickets je Kunde und Quelle in einer Stunde, darüber Sammelticket
+  und „Alarmflut bei …: n Alarme/h“ unter „Offene Probleme“ (tickets Migration 48).
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals

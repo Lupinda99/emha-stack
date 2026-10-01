@@ -117,9 +117,11 @@ async function syncSiteAlerts(client, { siteHeld, events, now, logAudit, ticketE
        VALUES ($1, NULL, $2, NULL, $3, $4, $5, 'site', $6) RETURNING id`,
       [info.customerId, name, SITE_ALERT_TITLE, detail, severity, info.locationId]);
     out.opened++;
-    // Alarm → Ticket: EIN Ticket für den Standort, wenn einer der angehaltenen Checks die
-    // Auto-Regel trägt (force: der Sammelalarm selbst hat keinen Check).
-    if (held.children.some((c) => c.createTicket)) ticketEvents.push({ alertId: res.rows[0].id, state: "firing", force: true });
+    // Alarm → Ticket: EIN Ticket für den Standort nach der stärksten Ticket-Regel seiner angehaltenen
+    // Checks (Paket P7: immer > Kundenvorgabe; nur „nie" → kein Ticket). Der Sammelalarm selbst hat
+    // keinen Check, deshalb reist die Stufe als mode mit (lib/alert-tickets.js flush).
+    const siteMode = alertTickets.siteTicketMode(held.children.map((c) => c.ticketMode));
+    if (siteMode) ticketEvents.push({ alertId: res.rows[0].id, state: "firing", mode: siteMode });
     await audit(info.customerId, name, "alert-opened", `${SITE_ALERT_TITLE} (${severity}): ${detail}`);
   }
   for (const a of existing) {
@@ -398,7 +400,9 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
             [target.customerId, target.deviceId, target.name, check.id, check.name, `Wert: ${v.value}`, check.severity]);
         if (res.rowCount > 0) {
           if (step.action === "reopen") reopened++; else opened++;
-          if (check.create_ticket) ticketEvents.push({ alertId: res.rows[0].id, state: "firing" });
+          // Ticket-Regel des Checks (P7): „nie" gar nicht erst melden; Kundenvorgabe und „immer"
+          // entscheidet flush() nach dem Kundenschalter.
+          if (check.ticket_mode !== "never") ticketEvents.push({ alertId: res.rows[0].id, state: "firing" });
           await audit(step.action === "reopen" ? "alert-reopened" : "alert-opened",
             `${check.name} (${check.severity}): ${v.value}${step.action === "reopen" ? " — Unterdrückung abgelaufen, Problem besteht weiter" : ""}`);
           // Kap. 71: Check → Behebung. Ob sie läuft, entscheiden Feature Flag und Richtlinie des
@@ -513,7 +517,7 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
             heldByIntake++;
             if (v.held === "site" && !inMaintenance.has(dev.id)) {
               if (!siteHeld.has(v.siteKey)) siteHeld.set(v.siteKey, { children: [] });
-              siteHeld.get(v.siteKey).children.push({ device: dev.name, severity: check.severity, createTicket: !!check.create_ticket });
+              siteHeld.get(v.siteKey).children.push({ device: dev.name, severity: check.severity, ticketMode: check.ticket_mode || "inherit" });
             }
           }
           if (v.pending) continue;

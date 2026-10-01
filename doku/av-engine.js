@@ -95,7 +95,7 @@ async function evaluateAgent(db, agent, { values = null, now = new Date(), event
     await db.query(`UPDATE rmm_av_agents SET alert_state = $2 WHERE agent_id = $1`, [agent.id, d.state]);
     if (out) {
       opened++;
-      events.push({ alertId: out.id, state: "firing", force: s.ticket });
+      events.push({ alertId: out.id, state: "firing", mode: s.ticket ? "inherit" : "never" });
       await audit(`${av.alertTitle(d.state)}: ${verdict.reason}`);
     }
   } else if (d.action === "resolve") {
@@ -126,7 +126,7 @@ async function evaluateAgent(db, agent, { values = null, now = new Date(), event
       await db.query(`UPDATE rmm_av_threats SET alerted = true WHERE id = ANY($1::int[])`, [fresh.map((x) => x.id)]);
       if (out) {
         opened += out.fresh ? 1 : 0;
-        events.push({ alertId: out.id, state: "firing", force: s.ticket });
+        events.push({ alertId: out.id, state: "firing", mode: s.ticket ? "inherit" : "never" });
         await audit(`${av.threatAlertTitle(fresh)}`);
       }
     }
