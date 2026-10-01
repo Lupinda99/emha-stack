@@ -8,6 +8,27 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Ereignis-Rückgrat, Paket P2 events, 2026-10-01)
+- **Ein Katalog für alle Ereignisse** (`customers/client/stack-events.js`, 38 Typen mit Titel, Erzeuger, Schwere,
+  Pflichtfeldern und Webhook-Recht). customers prüft beim Annehmen ablehnend: unbekannter oder fremder Typ, fehlende
+  Pflichtfelder, `data` über 4 KB, freie Texte über 500 Zeichen, Feldnamen wie password/secret/token; höchstens 600
+  Ereignisse je Minute und App. Abgewiesenes steht mit Grund in `event_rejects` (30 Tage).
+- **Alle Apps melden**: doku (Gerät offline/online nur beim Wechsel, angelegt/verknüpft, Alarm ausgelöst/aufgelöst,
+  Backup fehlgeschlagen/wieder in Ordnung, Virenschutz-Fund, Update fehlgeschlagen, Zugangsdaten eingesehen — nur
+  als Verweis), know (angelegt/geändert/Prüfung fällig), share (angelegt/heruntergeladen), pass (Einmal-Geheimnis
+  abgerufen), settings (Rollen geändert), Kundenportal (Anmeldung, Anfrage), runbooks (gestartet/beendet), tickets
+  zusätzlich zugewiesen/kommentiert. Neue Outboxen: doku Migration 059, portal Migration 5, tickets Migration 47.
+- **Webhooks für alle Werkzeuge**: customers stellt Ereignisse an Abonnenten zu (Migration 15, alle 5 s, Backoff bis
+  30 min, 8 Versuche); erster Abonnent ist der Service Desk, der jeden Katalogtyp an abonnierte Webhooks liefert
+  (signiert, je Webhook und Ereignis einmal, mit den Rechten des Besitzers). Bisherige Webhook-Namen bleiben.
+- **Zustellfehler sichtbar**: Einstellungen › Protokoll › Karte „Ereignisse" (je App offen/tot/letzter Fehler,
+  „Erneut zustellen"), Attention „Ereignisse nicht zugestellt: n" für Admins, Ereignis `events.dead_letter`.
+- Zeitleiste der Kundenakte mit Titel und Schwere aus dem Katalog (Zeichen + Wort) und Filter nach App.
+- Wächter `scripts/test/notify-catalog.test.js`: jedes an settings gemeldete Benachrichtigungs-Ereignis steht im
+  Katalog. Behoben dabei: `doku.deadline_reminder` und `go.links_weekly` fehlten (settings antwortete 400).
+- pass bekommt ein eigenes Kundenstamm-Geheimnis `CUSTOMERS_SECRET_PASS` (nur für Ereignisse) —
+  `scripts/secrets/add-customers-secrets.sh` einmal ausführen.
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals

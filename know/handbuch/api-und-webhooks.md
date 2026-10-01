@@ -143,14 +143,55 @@ und trägt sein Geheimnis. Fremde **API-Schlüssel** lassen sich ebenso nicht ä
 vorgabemäßig aus (Schalter **Widerrufene ausblenden**); ein widerrufener Schlüssel lässt sich mit
 **Löschen** (mit Rückfrage) aus der Liste entfernen, seine Aufrufe bleiben im Protokoll.
 
-Ereignisse: `ticket.created`, `ticket.updated`, `ticket.status_changed`, `ticket.commented`,
-`alert.created`. Gesendet werden nur Tickets, die **du** sehen darfst; interne Notizen nur, wenn
-der Schalter „Interne Notizen mitsenden“ an ist. Jede Zustellung ist ein POST mit JSON:
+**Ereignisse aus dem Service Desk** (wie bisher): `ticket.created`, `ticket.updated`,
+`ticket.status_changed`, `ticket.commented`, `alert.created`. Gesendet werden nur Tickets, die
+**du** sehen darfst; interne Notizen nur, wenn der Schalter „Interne Notizen mitsenden“ an ist.
+Jede Zustellung ist ein POST mit JSON:
 
 ```
 {"id":"…","event":"ticket.status_changed","createdAt":"2026-09-30T10:15:00.000Z",
  "data":{"ticket":{"id":345,"label":"T-1042","status":"geloest", …},"change":{"from":"offen","to":"geloest"}}}
 ```
+
+## Ereignisse aus allen Werkzeugen (Katalog)
+
+Seit Oktober 2026 kann ein Webhook auch Ereignisse der anderen Werkzeuge abonnieren — der Dialog
+zeigt sie nach Werkzeug gruppiert. Sie kommen über den Kundenstamm (das gemeinsame
+„Ereignis-Rückgrat“) und tragen im Rumpf statt `ticket` ein `event`:
+
+```
+{"id":"…","event":"device.offline","createdAt":"2026-10-01T08:12:00.000Z",
+ "data":{"event":{"id":"…","type":"device.offline","title":"Gerät offline","ts":"…",
+  "customerId":"<Kunden-uuid>","actor":{"kind":"system","name":"doku"},
+  "subject":{"type":"device","id":"41","label":"SRV-01","url":"https://doku…","ref":"…"},
+  "data":{"device":"SRV-01","lastSeen":"…"}}}}
+```
+
+| Werkzeug | Ereignisse | Recht des Besitzers |
+|---|---|---|
+| Service Desk | `ticket.closed`, `ticket.sla_at_risk`, `ticket.assigned`, `ticket.csat_answered` | Ticket sichtbar wie in der Liste |
+| Dokumentation | `device.offline`, `device.online`, `device.created`, `device.linked`, `alarm.raised`, `alarm.resolved`, `backup.failed`, `backup.ok_again`, `av.threat`, `patch.failed` | RMM ansehen |
+| Dokumentation | `credential.viewed` (nur wer welche Zugangsdaten aufgedeckt hat, nie der Inhalt) | Passwörter sehen |
+| Monitoring | `monitor.failed`, `monitor.recovered`, `backup.heartbeat.missed` | – |
+| Kundenstamm | `customer.created`, `customer.updated`, `customer.merged`, `customer.deleted`, `customer.restored`, `customer.purged` | – |
+| Kundenstamm | `events.dead_letter` (Ereignisse einer App nicht zustellbar) | Einstellungen verwalten |
+| Wissen | `knowledge.created`, `knowledge.updated`, `knowledge.review_due` | Wissen lesen |
+| Dateiversand | `share.created`, `share.downloaded` | alle Freigaben sehen |
+| Passwörter | `secret.viewed` (Einmal-Geheimnis abgerufen) | alle Links sehen |
+| Einstellungen | `user.role_changed` | Einstellungen verwalten |
+| Kundenportal | `portal.login`, `portal.request` | Kundenportal verwalten |
+| Runbooks | `runbook.started`, `runbook.finished` | Durchläufe ausführen |
+
+**Bisherige Namen bleiben gültig.** `ticket.status_changed`, `ticket.updated` und `alert.created`
+haben keinen eigenen Katalogtyp, sie entstehen weiter im Service Desk selbst. `ticket.created`
+und `ticket.commented` kommen nur einmal — nie zusätzlich aus dem Rückgrat. Wer „Ticket
+geschlossen“ als eigenes Ereignis will, abonniert `ticket.closed`; wer jeden Statuswechsel will,
+weiter `ticket.status_changed`.
+
+Ereignisse enthalten nur Kennungen, Zustände und kurze Bezeichnungen — nie Passwörter, Inhalte
+von Zugangsdaten oder Ticketbeschreibungen. Dasselbe Ereignis kommt je Webhook höchstens einmal
+(`data.event.id`). Ereignisse sind eine Anzeige, kein Prüfprotokoll: verbindlich ist der Verlauf
+im jeweiligen Werkzeug.
 
 **Signatur prüfen:** `X-Webhook-Signature` ist `sha256=` plus HMAC-SHA256 über
 `<X-Webhook-Timestamp>.<Rumpf>` mit dem Signatur-Geheimnis. Beispiel in Node.js:

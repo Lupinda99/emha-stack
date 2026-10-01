@@ -46,6 +46,16 @@ test("Seed ist idempotent: zweiter Lauf legt nichts doppelt an", () => {
   assert.equal(summary.contactsExisting, 4);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM customers").get().n, 3);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts").get().n, 4);
+  assert.equal(summary.eventsCreated, 0, "Demo-Zeitleiste nur einmal");
+});
+
+// Ereignis-Rückgrat (2026-10-01): Demo-Ereignisse der neuen Katalogtypen in der Zeitleiste.
+test("Seed füllt die Zeitleiste eines Demo-Kunden mit Ereignissen aus doku, know, runbooks und Portal", () => {
+  const rows = db.prepare("SELECT type, app, customer_id FROM events WHERE event_id LIKE 'demo-backbone-%' ORDER BY event_id").all();
+  assert.equal(rows.length, 7);
+  assert.deepEqual([...new Set(rows.map((r) => r.app))].sort(), ["doku", "know", "portal", "runbooks"]);
+  assert.ok(rows.every((r) => r.customer_id), "am Demo-Kunden");
+  assert.ok(rows.some((r) => r.type === "backup.failed"));
 });
 
 test("Alle Demo-Daten sind frei erfunden (.example-Domains)", () => {
