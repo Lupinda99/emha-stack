@@ -42,6 +42,8 @@ const inbound = require("./lib/inbound");
 const dmarc = require("./lib/dmarc");
 const { createDirectory } = require("./lib/directory");
 const { createAudit, listAudit } = require("./lib/audit");
+const auditCentral = require("./lib/audit-central");
+const { createCollector } = require("./lib/audit-collector");
 const { getCompany, saveCompany, brandInfo, getLogo, logoInfo, saveLogo, deleteLogo } = require("./lib/company");
 const { checkLogo } = require("./client/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
@@ -937,6 +939,62 @@ function createApp(options = {}) {
     res.json({ entries: listAudit(db, { limit: req.query.limit, before: req.query.before, action: req.query.action }) });
   });
 
+  // --- Zentrales Protokoll aller Apps (P12, lib/audit-central.js + lib/audit-collector.js) ---------
+  // Nur Administratoren: der Rechte-Katalog kennt für settings keine eigenen Rechte (Inventar 18).
+  // Prüfen und Exportieren stehen im eigenen Protokoll; die Prüfung ist rein lesend.
+  const collector = options.auditCollector || createCollector({ db, usersDirectory: options.usersDirectory || null });
+  const centralFilters = (req, res) => {
+    const p = auditCentral.parseFilters(req.query);
+    if (p.error) {
+      badRequest(res, { [p.field]: p.error });
+      return null;
+    }
+    return p.filters;
+  };
+  app.get("/api/audit/central", requireAdmin, (req, res) => {
+    const f = centralFilters(req, res);
+    if (f) res.json(auditCentral.list(db, f));
+  });
+  app.get("/api/audit/central/meta", requireAdmin, async (req, res) => {
+    const ids = db.prepare("SELECT DISTINCT customer_central_id AS id FROM audit_central WHERE customer_central_id IS NOT NULL").all().map((r) => r.id);
+    const names = new Map();
+    if (ids.length) {
+      const r = await customers.list();
+      if (r.status === 200) for (const c of r.data.customers || []) if (c && c.id) names.set(c.id, c.name || "");
+    }
+    const apps = db.prepare("SELECT DISTINCT app FROM audit_central ORDER BY app").all().map((r) => r.app);
+    res.json({
+      ...collector.status(),
+      apps,
+      customers: ids.map((id) => ({ id, name: names.get(id) || "" })).sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, "de")),
+      retention: auditCentral.retentionSettings(db),
+      anchor: auditCentral.latestAnchor(db),
+      head: auditCentral.chainHead(db),
+      fts: auditCentral.hasFts(db),
+      exportMax: auditCentral.EXPORT_MAX,
+    });
+  });
+  app.get("/api/audit/central/export.csv", requireAdmin, (req, res) => {
+    const f = centralFilters(req, res);
+    if (!f) return;
+    const out = auditCentral.exportCsv(db, f);
+    const { limit, before, ...filter } = f;
+    audit(req, { action: "audit.central.export", target: "Zentrales Protokoll", after: { zeilen: out.rows, gekuerzt: out.truncated, filter } });
+    res.set("Cache-Control", "no-store");
+    res.type("text/csv; charset=utf-8");
+    res.attachment(`protokoll-alle-apps-${auditCentral.berlinDay(Date.now())}.csv`);
+    res.send(out.csv);
+  });
+  app.post("/api/audit/verify", requireAdmin, async (req, res) => {
+    const v = await auditCentral.verify(db);
+    audit(req, { action: "audit.central.verify", target: "Zentrales Protokoll", after: { ergebnis: v.ok ? "unverändert" : "verändert", zeilen: v.rows, ab: v.firstBrokenId, anker: v.anchors } });
+    res.json(v);
+  });
+  app.post("/api/audit/central/collect", requireAdmin, async (req, res) => {
+    const result = await collector.runOnce();
+    res.json({ result, ...collector.status() });
+  });
+
   // --- Benutzer & Rechte (Agent B, Vertrag 8) ------------------------------------------------------
   // Eingebunden, sobald die Datei existiert; bis dahin zeigt die Oberfläche einen leeren Zustand.
   const usersRoute = path.join(__dirname, "routes", "users.js");
@@ -1002,6 +1060,7 @@ function createApp(options = {}) {
   app.locals.mail = mail;
   app.locals.audit = audit;
   app.locals.db = db;
+  app.locals.auditCollector = collector;
   return app;
 }
 
@@ -1040,6 +1099,8 @@ function start() {
   // die Prüfung passiert in jedem Takt neu, ein Umschalten braucht keinen Neustart).
   inbound.startPolling(app.locals.db, { audit: app.locals.audit });
   dmarc.startPolling(app.locals.db);
+  // Zentrales Protokoll: jede Minute aus allen Apps abholen, danach Tagesanker/Aufbewahrung.
+  app.locals.auditCollector.start();
   const PORT = Number(process.env.PORT) || 3000;
   return app.listen(PORT, () => console.log(`settings listening on ${PORT}`));
 }

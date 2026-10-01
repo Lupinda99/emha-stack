@@ -36,6 +36,8 @@ const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomersProxy, normalizeCustomerName } = require("./lib/customersProxy");
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, internalCallersFor, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { buildAttentionItems } = require("./lib/attention");
 const knowEvents = require("./lib/know-events");
 const { PERMS } = require("./lib/permissions");
@@ -322,6 +324,11 @@ app.get("/api/internal/related", async (req, res) => {
 app.get("/api/internal/assistant-catalog", (req, res) => {
   res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
 });
+
+// Zentrales Protokoll (P12): settings holt entry_events ab — hinter derselben Sperre wie /attention,
+// dazu die Aufrufer-Allowlist (nur settings) in lib/audit-export.js. `pool` entsteht weiter unten,
+// deshalb als Getter.
+app.get("/api/internal/audit-export", createAuditExport({ app: "know", sources: auditSources(() => pool) }));
 
 // Attention Queue (Vertrag 2.1/2.2): Einträge mit überfälliger Prüfung, dieselbe Fälligkeitsregel
 // wie /api/entries-review-due weiter unten, aber als AttentionItem (severity "info", max 10) für

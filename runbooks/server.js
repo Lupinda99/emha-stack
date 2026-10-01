@@ -16,6 +16,8 @@ const path = require("path");
 
 const { getDb, withPurgeMarker, DATA_DIR } = require("./lib/db");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const {
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
   validateScheduleCreate, validateSchedulePatch, validateRuleCreate, validateCustomerRule, validateBulk, validateDueAt,
@@ -247,6 +249,10 @@ function createApp() {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
     res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
   });
+
+  // Zentrales Protokoll (P12): settings holt audit_log ab — dieselbe Prüfung wie /attention, dazu
+  // die Aufrufer-Allowlist (nur settings) in lib/audit-export.js; Feld-Allowlist in lib/audit-source.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "runbooks", auth: (req, allow) => internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, allow), sources: auditSources(db) }));
 
   app.get("/api/internal/attention", (req, res) => {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();

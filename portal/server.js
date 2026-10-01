@@ -22,6 +22,8 @@ const invite = require("./lib/invite");
 const RL = require("./lib/ratelimit");
 const { bucketIp } = require("./lib/net");
 const audit = require("./lib/audit");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const customersClient = require("./lib/customers-client");
 const portalEvents = require("./lib/portal-events");
 const ticketsClient = require("./lib/tickets-client");
@@ -208,6 +210,19 @@ function createApp(options = {}) {
     router.use((req, res) => res.status(404).end());
     app.use("/api/internal/contacts", router);
   }
+
+  // Zentrales Protokoll (P12): settings holt das Portal-Prüfprotokoll ab. EIGENES Geheimnis
+  // PORTAL_AUDIT_SECRET (nur portal + settings) — nicht PORTAL_ADMIN_SECRET, das settings sonst
+  // Einladen/Sitzungen beenden/Purge öffnen würde. Leer = zu (404). Vor dem INTERNAL_SECRET-Gate,
+  // aus demselben Grund wie der Verwaltungsrouter darüber; Aufrufer-Allowlist in lib/audit-export.js.
+  function auditAuthOk(req) {
+    const secret = process.env.PORTAL_AUDIT_SECRET || "";
+    if (!secret) return false;
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(secret);
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
+  app.get("/api/internal/audit-export", createAuditExport({ app: "portal", auth: auditAuthOk, sources: auditSources(db) }));
 
   // --- Bauregel 13: Internal-Auth-Middleware als ERSTE Middleware jeder App -----------------------
   // Ohne eigene Anmeldung (kein Authentik) prüft nur dieses gemeinsame Geheimnis, dass die Anfrage

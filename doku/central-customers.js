@@ -1322,13 +1322,18 @@ async function buildReconcile(pool) {
 // Aufruferkontext kommt ausschließlich aus `X-Console-Groups`, und auch der entscheidet nichts —
 // er darf nur weiter einschränken. Für doku ist das Ergebnis identisch, weil die Suche ohnehin
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts }) {
+// `auditExport` (P12, zentrales Protokoll): Handler aus lib/audit-export.js für /audit-export —
+// dieselbe Prüfung wie die Console-Pfade, Absender aber nur settings.
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
-    if (path !== "/attention" && path !== "/search" && path !== "/reconcile" && path !== "/deadlines") return next();
-    // Fristen (P17) liest außer der Console auch der Monatsbericht im Service Desk (P10).
-    if (!secretMatches(req, secret, path === "/deadlines" ? ["customers", "tickets"] : ["customers"])) return res.status(404).end();
+    if (path !== "/attention" && path !== "/search" && path !== "/reconcile" && path !== "/deadlines" && path !== "/audit-export") return next();
+    // Fristen (P17) liest außer der Console auch der Monatsbericht im Service Desk (P10); das
+    // zentrale Protokoll (P12) holt nur settings ab.
+    const allow = path === "/deadlines" ? ["customers", "tickets"] : path === "/audit-export" ? ["settings"] : ["customers"];
+    if (!secretMatches(req, secret, allow)) return res.status(404).end();
+    if (path === "/audit-export") return auditExport ? auditExport(req, res, next) : res.status(404).end();
     const pool = getPool();
 
     if (path === "/deadlines") {

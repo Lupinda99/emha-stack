@@ -52,6 +52,8 @@ const ROUTES = [
   { methods: ["GET", "POST", "PUT", "DELETE"], re: /^\/(tags|fields)(\/[^/]+)?\/?$/, apps: SETTINGS_ONLY, name: "Tags/Zusatzfelder" },
   { methods: ["GET", "PUT"], re: /^\/settings\/?$/, apps: SETTINGS_ONLY, name: "Kundenstamm-Einstellungen" },
   { methods: ["POST"], re: /^\/inbox\/?$/, apps: SETTINGS_ONLY, name: "Posteingang der Glocke" },
+  // P12: zentrales Protokoll — settings holt das Änderungsprotokoll ab.
+  { methods: ["GET"], re: /^\/audit-export\/?$/, apps: SETTINGS_ONLY, name: "Protokoll-Export" },
   { methods: ["POST"], re: /^\/events\/?$/, apps: EVENTS, name: "Ereignisse" },
   { methods: ["GET"], re: /^\/events\/overview\/?$/, apps: SETTINGS_ONLY, name: "Ereignis-Übersicht (Karte Ereignisse)" },
   { methods: ["POST"], re: /^\/events\/outbox-retry\/?$/, apps: SETTINGS_ONLY, name: "Ereignisse erneut zustellen" },

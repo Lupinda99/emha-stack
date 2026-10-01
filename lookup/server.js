@@ -32,6 +32,8 @@ const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-g
 const { createStatusLink, TRANSFER_TYPES, MAX_BULK: MAX_TRANSFER_BULK } = require("./lib/status-link");
 const statusReconcile = require("./lib/status-reconcile");
 const { createHistoryDb } = require("./lib/history-db");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { resolveCheckCustomer } = require("./lib/check-context");
 const customerSummary = require("./lib/customer-summary");
 const { createDigestSchedule } = require("./lib/digest-schedule");
@@ -100,6 +102,10 @@ app.get("/api/internal/attention", async (req, res) => {
   });
   res.json({ items });
 });
+// Zentrales Protokoll (P12): settings holt den Prüfverlauf ab — hinter derselben Sperre wie
+// /attention (CUSTOMERS_INTERNAL_SECRET), dazu die Aufrufer-Allowlist (nur settings) in
+// lib/audit-export.js. historyDb entsteht weiter unten, deshalb erst beim Aufruf ausgewertet.
+app.get("/api/internal/audit-export", createAuditExport({ app: "lookup", sources: () => auditSources(historyDb) }));
 
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy

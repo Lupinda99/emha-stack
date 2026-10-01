@@ -39,6 +39,8 @@ const { createCache } = require("./lib/console/cache");
 const { allowedWithCapability } = require("./lib/console/modules");
 const CONTACTS = require("./lib/contacts");
 const CHANGES = require("./lib/changes");
+const { createExportHandler } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const CONTACTS_CSV = require("./lib/contacts-csv");
 const PREFS = require("./lib/console/prefs");
 const { ALL_KEYS: CATALOG_KEYS } = require("./lib/stack-perms");
@@ -799,6 +801,10 @@ function createApp(options = {}) {
   // --- Interne API ---------------------------------------------------------------------------------
   // Pull: alles mit version > since, inklusive Tombstones (deletedAt/mergedInto). Ohne sie erführe
   // eine App nie, dass ein Kunde gelöscht oder zusammengeführt wurde.
+  // Zentrales Protokoll (P12): Änderungsprotokoll für settings — Allowlist nur settings
+  // (lib/caller-auth.js ROUTES), Feld-Allowlist in lib/audit-source.js.
+  app.get("/api/internal/audit-export", createExportHandler({ app: "customers", sources: auditSources(db) }));
+
   app.get("/api/internal/customers", (req, res) => {
     const since = Math.max(0, Number(req.query.since) || 0);
     const customers = db.prepare("SELECT * FROM customers WHERE version > ? ORDER BY version ASC").all(since).map(customerOut);

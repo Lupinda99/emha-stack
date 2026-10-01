@@ -1269,8 +1269,10 @@
     "tools.customers.field.create": "Kundenstamm: Zusatzfeld angelegt",
     "tools.customers.field.update": "Kundenstamm: Zusatzfeld geändert",
     "tools.customers.field.delete": "Kundenstamm: Zusatzfeld gelöscht",
+    "audit.central.verify": "Zentrales Protokoll: Kette geprüft",
+    "audit.central.export": "Zentrales Protokoll: CSV exportiert",
   };
-  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Werkzeuge"], ["m365", "Microsoft 365"]];
+  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Werkzeuge"], ["m365", "Microsoft 365"], ["audit", "Zentrales Protokoll"]];
   function auditRows(entries) {
     return entries
       .map((e) => {
@@ -1347,7 +1349,42 @@
     }));
   }
 
+  // Zwei Unteransichten: #/protokoll (Änderungen in den Einstellungen) und #/protokoll/alle
+  // (zentrales Protokoll aller Apps mit Hash-Kette, public/protokoll.js).
+  function auditSwitchHtml(active) {
+    const btn = (id, label, hash) =>
+      '<button type="button" class="seg-btn' + (active === id ? " is-active" : "") + '" aria-pressed="' + (active === id) + '" data-audit-view="' + hash + '">' + label + "</button>";
+    return '<div class="toolbar"><div class="segmented" role="group" aria-label="Protokoll">' +
+      btn("settings", "Einstellungen", "#/protokoll") + btn("alle", "Alle Apps", "#/protokoll/alle") + "</div></div>";
+  }
+  function wireAuditSwitch() {
+    view.querySelectorAll("[data-audit-view]").forEach((b) => b.addEventListener("click", () => { location.hash = b.dataset.auditView; }));
+  }
+  let protokollScript = null;
+  function loadProtokollScript() {
+    if (window.settingsProtokoll) return Promise.resolve(true);
+    if (!protokollScript) {
+      protokollScript = new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "/protokoll.js?v=20261001-p12";
+        s.onload = () => resolve(!!window.settingsProtokoll);
+        s.onerror = () => resolve(false);
+        document.body.appendChild(s);
+      });
+    }
+    return protokollScript;
+  }
+  async function renderCentralAudit() {
+    if (!(await loadProtokollScript())) {
+      view.innerHTML = auditSwitchHtml("alle") + '<p class="field-error">Das zentrale Protokoll konnte nicht geladen werden.</p>';
+      wireAuditSwitch();
+      return;
+    }
+    await window.settingsProtokoll.render(view, { api, toast, fmt: fmtDateSeconds }, auditSwitchHtml("alle"));
+    wireAuditSwitch();
+  }
   async function renderAudit(filter) {
+    if (location.hash.replace(/^#\/?/, "").split("/")[1] === "alle") return renderCentralAudit();
     const f = typeof filter === "string" ? filter : "";
     const [data, events] = await Promise.all([
       api("/api/audit?limit=100" + (f ? "&action=" + encodeURIComponent(f) : "")),
@@ -1355,6 +1392,7 @@
     ]);
     let entries = data.entries;
     view.innerHTML =
+      auditSwitchHtml("settings") +
       eventsCard(events) +
       '<div class="toolbar"><label for="audit-filter" class="sr-only">Bereich</label><select id="audit-filter">' +
       AUDIT_FILTERS.map(([v, l]) => '<option value="' + v + '"' + (v === f ? " selected" : "") + ">" + l + "</option>").join("") +
@@ -1365,6 +1403,7 @@
           "</tbody></table></div>" +
           (entries.length >= 100 ? '<p><button type="button" class="btn btn-secondary" id="audit-more">Ältere laden</button></p>' : "")
         : '<div class="empty-state"><p>Noch keine Einträge.</p></div>');
+    wireAuditSwitch();
     wireEventsCard(view);
     document.getElementById("audit-filter").addEventListener("change", (ev) => renderAudit(ev.target.value).catch((err) => toast(err.message, "danger")));
     const more = document.getElementById("audit-more");

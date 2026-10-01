@@ -52,6 +52,8 @@ const registerRackRoutes = require("./rack-routes");
 const toolsRoutes = require("./tools-routes");
 const centralCustomers = require("./central-customers");
 const dokuEvents = require("./lib/doku-events");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { runDataMigrations } = require("./data-migrations");
 const searchLinks = require("./lib/search-links");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
@@ -223,6 +225,8 @@ app.use(
     }),
     // „n Geräte ohne Agent" je Kunde (Inventar-Abgleich, Paket P6).
     rmmOrphanCounts: () => rmmReconcile.orphanCountsByCustomer(pool),
+    // Zentrales Protokoll (P12): settings holt audit_log ab (Feld-Allowlist lib/audit-source.js).
+    auditExport: createAuditExport({ app: "doku", sources: auditSources(() => pool) }),
   })
 );
 

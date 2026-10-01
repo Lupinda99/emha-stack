@@ -11,6 +11,8 @@ const path = require("path");
 
 const { getDb } = require("./lib/db");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { start: startScheduler, evaluateMonitor, acquire, release, inMaintenanceWithParents, monitorUrl: schedulerMonitorUrl } = require("./lib/scheduler");
 const ticketAlerts = require("./lib/ticket-alerts");
 const { normalizeTicketMode, ticketModeFromLegacy } = require("./lib/customer-automation");
@@ -317,6 +319,10 @@ function createApp() {
     if (!outboxRoutes) return res.status(404).json({ error: "Nicht gefunden" });
     outboxRoutes.retry(req, res);
   });
+
+  // Zentrales Protokoll (P12): settings holt die Handlungen aus alert_log ab — dieselbe Prüfung wie
+  // /attention, dazu die Aufrufer-Allowlist (nur settings) in lib/audit-export.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "status", auth: consoleSecretOk, sources: auditSources(db) }));
 
   app.get("/api/internal/attention", consoleFrom("customers"), (req, res) => {
     const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL });
