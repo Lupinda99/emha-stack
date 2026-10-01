@@ -148,6 +148,18 @@ test("withoutRmmItems entfernt nur die Alarm-Zeile der Doku-Kachel", () => {
   assert.deepEqual(withoutRmmItems(null), []);
 });
 
+test("withoutRmmItems entfernt auch „RMM-Abdeckung“ (Link in den RMM-Abgleich), die Zeile selbst bleibt sonst lesbar", () => {
+  const { withoutRmmItems, cockpitRow } = require("../public/kpi");
+  const tile = { kind: "count", label: "RMM-Abdeckung", value: "12/15 Geräte · 3 ohne Agent", url: "https://doku.example/?customer=c#/rmm/abgleich", severity: "info", meta: { withAgent: 12, total: 15, exempt: 0, orphaned: 3 } };
+  const out = withoutRmmItems([{ slug: "doku", ok: true, items: [{ kind: "count", label: "Geräte", value: 15 }, tile] }]);
+  assert.deepEqual(out[0].items.map((i) => i.label), ["Geräte"]);
+  // Mit Recht: Zeile mit Zeichen und Wort, die Zahlen aus meta erscheinen nicht als rohe Schlüssel.
+  const row = cockpitRow(tile);
+  assert.equal(row.sign, "•");
+  assert.equal(row.detail, "12/15 Geräte · 3 ohne Agent");
+  assert.equal(row.meta, "");
+});
+
 test("Kundenakte: Alarm-Zeile nur mit rmm.view, Neues Ticket nur mit tickets.anlegen", () => {
   const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
   assert.match(src, /can\("rmm\.view"\) \? data\.apps : withoutRmmItems\(data\.apps\)/);

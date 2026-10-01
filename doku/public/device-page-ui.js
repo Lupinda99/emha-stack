@@ -1143,7 +1143,8 @@ function dpInfoCardHtml(ctx) {
     dpClockSkew(m),
     dpKv("Zuletzt gemeldet", d.last_seen_at ? window.stackFormat.dateTime(d.last_seen_at) : ""),
     dpKv("Quelle", d.last_source),
-    dpKv("Agent", agentText),
+    // Ohne Agent und im Abgleich als „ohne Agent (begründet)" markiert: Zeichen, Wort und Grund (Paket P6).
+    dpKv("Agent", agentText || (d.rmm_exempt ? `○ bewusst ohne Agent — ${d.rmm_exempt_reason || ""}` : "")),
   ] : [
     dpKv("Rechner", a.hostname),
     dpKv("Betriebssystem", a.os),
