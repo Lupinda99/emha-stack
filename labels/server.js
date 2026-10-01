@@ -75,6 +75,18 @@ app.param("id", (req, res, next, value) => {
 
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
+// Aktionskatalog für den Assistenten (Paket P5): customers sammelt die Kataloge aller Apps mit
+// CUSTOMERS_INTERNAL_SECRET ein (Fan-out-Muster der übrigen Apps) — deshalb VOR der Sperre unten,
+// die nur Caddys Geheimnis kennt. Jede andere Anfrage bekommt 404. Der Katalog enthält nur
+// Übergabe-Ziele (Titel, Felder, Pfad), keine Daten und keine Geheimnisse.
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+app.get("/api/internal/assistant-catalog", (req, res) => {
+  const want = Buffer.from(process.env.CUSTOMERS_INTERNAL_SECRET || "");
+  const got = Buffer.from(req.header("X-Internal-Auth") || "");
+  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
+  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
+});
+
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
   const got = Buffer.from(req.header("X-Internal-Auth") || "");

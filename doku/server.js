@@ -28,6 +28,7 @@ const commandBus = require("./lib/command-bus");
 const commandGuard = require("./lib/command-guard");
 const rmmHold = require("./lib/rmm-hold");
 const overviewText = require("./lib/rmm-overview-text");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const commandQueue = require("./command-queue");
 const enrollGuard = require("./lib/enroll-guard");
 const policyStore = require("./policy-store");
@@ -201,6 +202,13 @@ app.use(
     expiringCredentials: expiringCredentialRows,
   })
 );
+
+// Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleiches Geheimnis und
+// gleiche Stelle wie die Fan-out-Endpunkte darüber (vor der App-Sperre), sonst 404.
+app.get("/api/internal/assistant-catalog", (req, res) => {
+  if (!centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
+});
 
 // Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
 // auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der

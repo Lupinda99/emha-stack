@@ -26,6 +26,7 @@ const QRCode = require("qrcode");
 const { createStore } = require("./lib/store");
 const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
 const transfer = require("./lib/transfer");
+const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const { createRateLimiter } = require("./lib/ratelimit");
 const { sameOriginGuard } = require("./lib/same-origin");
 const { RULES: PERM_RULES, guard: perms, mayManageForeign, canViewShare, PERMS } = require("./lib/permissions");
@@ -168,6 +169,12 @@ app.get("/api/internal/attention", async (req, res) => {
   if (!customersAuthOk(req)) return res.status(404).end();
   const visible = await consoleVisibility(req);
   res.json(shareConsole.buildAttention(store.loadIndex(), { baseUrl: PUBLIC_BASE_URL, visible }));
+});
+
+// Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App, gleicher Schutz.
+app.get("/api/internal/assistant-catalog", (req, res) => {
+  if (!customersAuthOk(req)) return res.status(404).end();
+  res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
 });
 
 app.get("/api/internal/search", async (req, res) => {
