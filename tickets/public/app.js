@@ -2820,7 +2820,7 @@ function eventTextFor(e) {
   if (e.kind === "sla_at_risk") return p.frist === "reaktion" ? "SLA-Reaktionsfrist wird knapp" : p.frist === "loesung" ? "SLA-Lösungsfrist wird knapp" : "SLA-Frist wird knapp";
   if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
   if (e.kind === "assistant") return "Änderung über den Assistenten";
-  if (e.kind === "know_entry") return `Als Wissensartikel übernommen: „${p.title || "Eintrag"}“`;
+  if (e.kind === "know_entry") return `Als Wissensartikel übernommen: „${p.title || "Eintrag"}“${p.entfernt ? ` (${p.entfernt} ${p.entfernt === 1 ? "Stelle" : "Stellen"} vorher entfernt)` : ""}`;
   if (e.kind === "runbook") return `Runbook „${p.name || "Durchlauf"}“ gestartet`;
   if (e.kind === "runbook_update") return `Runbook „${p.name || "Durchlauf"}“: ${RUNBOOK_UPDATE_WORDS[p.kind] || "Rückmeldung"}${p.progress ? ` (${p.progress})` : ""}`;
   if (e.kind === "alarm") return `Alarm eingegangen${alertEventSuffix(p)}`;
@@ -3272,6 +3272,7 @@ async function renderTicketDetail(id) {
       <div class="work-col is-scroll ticket-col" role="region" aria-label="Arbeit am Ticket">
         ${alertOriginHtml(t)}
         ${aiSuggestionCardHtml(t)}
+        ${knowPromptCardHtml(t)}
         <section class="card" data-fold="desc" aria-labelledby="h-desc">
           <h2 class="card-title" id="h-desc">Beschreibung</h2>
           ${t.description
@@ -3574,6 +3575,7 @@ async function renderTicketDetail(id) {
   });
 
   wireAiSuggestionCard(t, () => renderTicketDetail(t.id));
+  wireKnowPromptCard(t, render);
 
   // --- Gemeinsame Wege für Kopf, Aktionsleiste und Menü „Aktionen" ---
   // Kopf (ab 1181 px immer sichtbar) und Aktionsleiste unten (nur darunter) lösen dieselben
@@ -3658,27 +3660,10 @@ async function renderTicketDetail(id) {
     }
   });
   // "Als Wissensartikel übernehmen" (nur sichtbar an gelösten/geschlossenen Tickets ohne
-  // vorhandenen Eintrag, siehe ticketMenuItemsHtml): know braucht ein paar Sekunden für die
-  // KI-Strukturierung, deshalb erst eine Rückfrage (kostenpflichtiger Modellaufruf, dieselbe
-  // Art Rückfrage wie vorm Lösen/Schließen), dann ein Hinweis, dass es dauert.
-  document.getElementById("m-know-entry")?.addEventListener("click", async () => {
-    if (
-      !(await window.stackDialog.confirm(
-        `„${t.title}“ als Wissensartikel übernehmen? know erstellt daraus per KI einen Entwurf (Sichtbarkeit „kunde“/„intern“ je nachdem, ob das Ticket einen Kunden hat).`,
-        { title: "Wissensartikel anlegen", confirmLabel: "Übernehmen" }
-      ))
-    )
-      return;
-    window.stackDialog.notice("Wissensartikel wird erstellt — das kann einen Moment dauern …");
-    try {
-      const result = await api(`/api/tickets/${t.id}/know-entry`, { method: "POST" });
-      flash("Wissensartikel angelegt — im Menü „Aktionen“ verlinkt.");
-      render();
-      if (result.entry && result.entry.url) window.open(result.entry.url, "_blank", "noopener");
-    } catch (err) {
-      window.stackDialog.error(err.message);
-    }
-  });
+  // vorhandenen Eintrag, siehe ticketMenuItemsHtml): derselbe Ablauf wie die Karte „Wissen sichern?"
+  // (public/know-prompt-ui.js) -- Vorschau der entfernten Stellen, Bestätigung (kostenpflichtiger
+  // Modellaufruf, dieselbe Art Rückfrage wie vorm Lösen/Schließen), dann know.
+  document.getElementById("m-know-entry")?.addEventListener("click", () => startKnowEntry(t, { reload: render }));
 
   // --- Beschreibung: gekürzt auf ~6 Zeilen, „mehr anzeigen" nur, wenn wirklich etwas fehlt ---
   const descText = document.getElementById("desc-text");
@@ -3918,7 +3903,7 @@ const TICKET_WRITE_GATES = [
   ["tickets.kommentieren", '#hdr-comment, [data-bar="comment"], #comment-form'],
   ["material.erfassen", '#mat-add, [data-bar="material"], #m-material, [aria-controls^="mm-"]'],
   ["tickets.planen", '#hdr-plan, [data-bar="plan"], #m-plan, #appt-new, [aria-controls^="apm-"]'],
-  ["tickets.bearbeiten", '#hdr-close, [data-bar="status"], #m-edit, #m-link, #m-complaint, #m-protocol, #m-know-entry, #prot-add, #check-form, .check-del, #attach-form, #link-form, .link-del, #device-pick, #device-clear, .tag-add, .tag-remove, .inline-tip, [data-ai-apply], .rb-start, .attach-del, .attach-portal-toggle'],
+  ["tickets.bearbeiten", '#hdr-close, [data-bar="status"], #m-edit, #m-link, #m-complaint, #m-protocol, #m-know-entry, #know-prompt, #prot-add, #check-form, .check-del, #attach-form, #link-form, .link-del, #device-pick, #device-clear, .tag-add, .tag-remove, .inline-tip, [data-ai-apply], .rb-start, .attach-del, .attach-portal-toggle'],
 ];
 function applyTicketWriteGates(root) {
   for (const [perm, selector] of TICKET_WRITE_GATES) {
