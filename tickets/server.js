@@ -4791,19 +4791,30 @@ function createApp(options = {}) {
     res.json(result);
   });
 
+  // Gerät zuordnen, wechseln, entfernen. Das Gerät muss zum Kunden des Tickets gehören (zentrale
+  // Kundenkennung), jede Änderung steht im Verlauf — beim Wechseln mit dem vorherigen Namen
+  // (Paket rmm-im-ticket). Dasselbe Gerät noch einmal ändert nichts und schreibt nichts.
   app.put("/api/tickets/:id/device", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const actor = authUser(req).username;
+    const before = parseJsonObject(row.device_ref_json);
     const raw = (req.body || {}).deviceRef;
+    const now = Date.now();
     if (raw == null || raw === "") {
-      db.prepare("UPDATE tickets SET device_ref_json = NULL, updated_at = ? WHERE id = ?").run(Date.now(), row.id);
+      if (!before) return res.json({ deviceRef: null });
+      db.prepare("UPDATE tickets SET device_ref_json = NULL, updated_at = ? WHERE id = ?").run(now, row.id);
+      addEvent(row.id, actor, "device", { name: null, from: before.name || null, removed: true }, now);
       return res.json({ deviceRef: null });
     }
     const v = dokuDevices.sanitizeRef(raw);
     if (v.error) return res.status(400).json({ error: v.error });
-    const now = Date.now();
+    const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    if (!centralId || v.value.customerCentralId !== centralId) return res.status(400).json({ error: "Das Gerät gehört zu einem anderen Kunden als das Ticket." });
+    if (before && dokuDevices.normalizeKey(before.key, before.deviceId) === v.value.key && before.customerCentralId === v.value.customerCentralId) return res.json({ deviceRef: v.value });
     db.prepare("UPDATE tickets SET device_ref_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(v.value), now, row.id);
-    addEvent(row.id, authUser(req).username, "device", { name: v.value.name }, now);
+    addEvent(row.id, actor, "device", { name: v.value.name, key: v.value.key, from: before ? before.name || null : null }, now);
     res.json({ deviceRef: v.value });
   });
 

@@ -171,7 +171,34 @@
     return wrap(`${head(esc)}${name}`);
   }
 
-  const api = { cardHtml, handoffUrl, deviceUrl, ACTIONS };
+  // --- Auswahl „Gerät zuordnen / wechseln“ ------------------------------------------------------------
+  // Die Optionen eines <select data-search> (shared/select-search.js) aus der Geräteliste des Kunden
+  // (GET /api/customers/:id/devices). value = Index in der Liste; das Gerät des Tickets ist vorgewählt.
+  function pickerOptionsHtml(devices, currentKey, escape) {
+    const esc = escape || defaultEscape;
+    const list = Array.isArray(devices) ? devices : [];
+    return '<option value="">— Gerät wählen —</option>' + list.map((d, i) => {
+      const key = d.key || `g${d.deviceId}`;
+      const current = currentKey && key === currentKey;
+      const label = [d.name, d.type, d.location].filter(Boolean).join(" · ");
+      return `<option value="${i}"${current ? " selected" : ""}>${esc(label)}${current ? " (zugeordnet)" : ""}</option>`;
+    }).join("");
+  }
+
+  // Gewählter Index → Verweis für PUT /api/tickets/:id/device (genau die fünf Felder) und ob das ein
+  // anderes Gerät als das aktuelle ist.
+  function pickerState(devices, value, currentKey) {
+    const list = Array.isArray(devices) ? devices : [];
+    if (typeof value !== "string" || !/^(0|[1-9]d{0,5})$/.test(value) || Number(value) >= list.length) return { ref: null, changed: false };
+    const d = list[Number(value)];
+    const key = d.key || `g${d.deviceId}`;
+    return {
+      ref: { deviceId: String(d.deviceId), customerCentralId: d.customerCentralId, name: d.name, key, source: d.source },
+      changed: key !== currentKey,
+    };
+  }
+
+  const api = { cardHtml, handoffUrl, deviceUrl, pickerOptionsHtml, pickerState, ACTIONS };
   if (typeof module === "object" && module.exports) module.exports = api;
   if (typeof window !== "undefined") root.ticketDeviceCard = api;
 })(typeof window !== "undefined" ? window : globalThis);

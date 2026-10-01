@@ -2826,7 +2826,10 @@ function eventTextFor(e) {
     return `Automatisierungsregel „${p.name}“ ${lead}${steps}`;
   }
   if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
-  if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
+  if (e.kind === "device") {
+    if (p.removed) return `Gerätezuordnung entfernt${p.from ? `: ${p.from}` : ""}`;
+    return p.from ? `Gerät gewechselt: ${p.from} → ${p.name}` : `Gerät zugeordnet: ${p.name}`;
+  }
   if (e.kind === "public_reply") return p.quelle === "portal" ? `Antwort über das Kundenportal${p.author ? ` (${p.author})` : ""}` : "Antwort des Melders über den Statuslink";
   if (e.kind === "customer") return `Kunde geändert${p.von || p.nach ? `: ${p.von || "—"} → ${p.nach || "—"}` : ""}${entryMoveText(p)}`;
   if (e.kind === "ticket_changed") return ticketChangedText(p);
@@ -3283,7 +3286,7 @@ async function renderTicketDetail(id) {
                 ${t.contacts.map((c) => `<option value="${escapeHtml(c.id)}" ${String(t.contactCentralId || "") === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
               </select></dd>` : ""}
             <dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</dd>
-            <dt>Gerät</dt><dd class="prop-inline">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</dd>
+            <dt>Gerät</dt><dd class="prop-inline">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "wechseln" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</dd>
             ${projectFactHtml(t)}
             <dt id="tag-bar-label">Tags</dt><dd class="fact-tags">
               <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
@@ -4141,28 +4144,41 @@ async function openDevicePicker(t) {
     overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
     return;
   }
+  // Auswahl mit Suchfeld (shared/select-search.js): lange Geräteliste, Name · Typ · Standort. Das Gerät
+  // des Tickets ist vorgewählt; „Zuordnen“ geht erst bei einem anderen. Der Server schreibt den Verlauf.
+  const P = window.ticketDeviceCard;
+  const currentKey = t.deviceRef ? t.deviceRef.key || `g${t.deviceRef.deviceId}` : null;
   overlay.querySelector(".dialog-card").innerHTML = `
-    <h2>Gerät zuordnen</h2>
-    <p class="muted">Die Liste kommt aus der IT-Dokumentation. Am Ticket bleibt nur ein Verweis stehen — Gerätedaten werden nicht kopiert.</p>
-    <ul class="pick-list">
-      ${data.devices.map((d) => `<li><button type="button" class="pick-item" data-device="${escapeHtml(JSON.stringify(d))}">
-        <strong>${escapeHtml(d.name)}</strong>
-        <span class="muted">${escapeHtml([d.type, d.location].filter(Boolean).join(" · ") || "ohne weitere Angaben")}</span>
-      </button></li>`).join("")}
-    </ul>
-    <p class="field-error form-error" hidden></p>
-    <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button></div>`;
+    <h2>${t.deviceRef ? "Gerät wechseln" : "Gerät zuordnen"}</h2>
+    <p class="muted">Die Liste kommt aus der IT-Dokumentation. Am Ticket bleibt nur ein Verweis stehen — Gerätedaten werden nicht kopiert. Die Änderung steht im Verlauf.</p>
+    <form id="device-form" class="stack">
+      ${field(`<label for="device-select">Gerät</label>`, `<select id="device-select" data-search>${P.pickerOptionsHtml(data.devices, currentKey, escapeHtml)}</select>`, `<span class="hint">${data.devices.length} ${data.devices.length === 1 ? "Gerät" : "Geräte"} dieses Kunden. Zum Suchen einfach lostippen.</span>`)}
+      <p class="field-error form-error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary" id="device-save" disabled>Zuordnen</button>
+      </div>
+    </form>`;
+  const select = overlay.querySelector("#device-select");
+  const save = overlay.querySelector("#device-save");
+  const refresh = () => { save.disabled = !P.pickerState(data.devices, select.value, currentKey).changed; };
+  select.addEventListener("change", refresh);
   overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
-  overlay.querySelectorAll(".pick-item").forEach((b) => b.addEventListener("click", async () => {
+  overlay.querySelector("#device-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const { ref, changed } = P.pickerState(data.devices, select.value, currentKey);
+    if (!ref || !changed) return;
+    save.disabled = true;
     try {
-      const deviceRef = JSON.parse(b.dataset.device);
-      await api(`/api/tickets/${t.id}/device`, { method: "PUT", body: { deviceRef } });
+      await api(`/api/tickets/${t.id}/device`, { method: "PUT", body: { deviceRef: ref } });
       overlay.remove();
       render();
     } catch (err) {
       showFormError(overlay, err.message);
+      refresh();
     }
-  }));
+  });
+  select.focus();
 }
 
 // Verknüpfen und Zusammenführen sprechen von der Ticketnummer, die Schnittstelle von der
