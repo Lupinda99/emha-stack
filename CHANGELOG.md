@@ -8,6 +8,34 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Zufriedenheit, Nachtlauf „Verbundenheit“ P16 csat, 2026-10-01)
+Das Kundenportal konnte Tickets schon bewerten (1–5 mit Wort, Kommentar, einmal je Ticket, nur der Melder; Tabelle
+`ticket_ratings` seit tickets-Migration 24). Neu sind nur die Lücken:
+- **Abfrage per Mail beim Schließen**: Schalter je Kunde „Zufriedenheitsabfrage per Mail nach Abschluss“ (Kunde
+  bearbeiten, Vorgabe aus, `customers.csat_enabled`). Schließt jemand ein Ticket, bekommt der Ansprechpartner mit
+  Portalzugang (Mail-Benachrichtigung an, Ticket im Portal sichtbar) eine Mail in Sie-Form mit **Nummer und Betreff**
+  und dem Portal-Link, sonst nichts aus dem Ticket. Höchstens **eine Abfrage je Ticket** und **eine je Kontakt in
+  7 Tagen**; nicht, wenn der Kunde selbst im Portal geschlossen hat; bei Versandfehler wird die Reservierung
+  freigegeben. Verlaufseintrag „Zufriedenheitsabfrage per Mail gesendet“. Neuer enger settings-Pfad
+  `POST /api/internal/portal/csat-request` (PORTAL_NOTIFY_SECRET wie reply-notify, nur `{to, link, number, subject}`,
+  fester Text, 5/h je Empfänger) und Katalog-Ereignis `tickets.csat_request` (Vorgabe Mail an, `external`: kein
+  persönlicher Schalter in „Mein Konto“, der Admin schaltet global ab: Antwort `skipped`).
+- **Auswertung**: `GET /api/csat/summary?customer=&from=&to=` in tickets (Recht wie die Berichte,
+  `abrechnung.sehen`; `customer` als lokale Id oder zentrale Kennung, ohne Zeitraum die letzten 90 Tage) mit
+  Durchschnitt, Verteilung 1–5, schlecht (1–2), Antwortquote (beantwortete durch gesendete Abfragen) und Zeile je
+  Techniker. **Kachel „Zufriedenheit (90 Tage)“** in der Kundenakte (Summary-Fan-out, `meta.csat`, Warnung bei
+  niedrigem Schnitt, Wert mit Zahl und Wort). Die Funktion (`lib/csat.js summary`) ist für den Monatsbericht
+  (P10) gedacht.
+- **Ereignis `ticket.csat_answered`** (Score und Kennzeichen schlecht, nie der Kommentar) über stack-events; der
+  Katalog der Bibliothek kommt mit P2, bis dahin verwirft `emit()` es mit Warnung. Bei **1 oder 2 von 5**
+  Attention-Eintrag (Warnung, 14 Tage, Eigentümer = Zuständiger, ohne Kommentar).
+- **Portal-Formular**: Kommentar höchstens **500** Zeichen (vorher 1000) mit Zähler und Prüfung vor dem Senden,
+  Dankeseite „Vielen Dank für Ihre Rückmeldung“ mit Note und Wort, neue `rating.js` mit den reinen Hilfen.
+- tickets **Migration 51** (`customers.csat_enabled`, `ticket_ratings.assignee` mit Nachfüllung, `csat_requests`);
+  die DSGVO-Anonymisierung löst `csat_requests` vom Kontakt. Demo-Seed um fünf Bewertungen (eine schlechte) und eine
+  Abfrage erweitert. Handbuch: „Zufriedenheit“ (Eine Störung bearbeiten), Kundenportal, Kundenportal einrichten.
+  Keine portal-Migration nötig.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten

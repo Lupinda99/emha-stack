@@ -1615,7 +1615,17 @@ Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht in der Unternav
   Hinweis an Zuständige/Beobachter (`tickets.customer_reply`).
 - `POST /api/internal/portal/tickets/:ref/rating`: 1–5 + Kommentar, einmal je Ticket (Migration 24
   `ticket_ratings`, `UNIQUE(ticket_id)`), interne Notiz „Zufriedenheit aus dem Kundenportal: n von 5".
-  Auswertung im Berichte-Reiter ist noch offen.
+  Kommentar seit P16 höchstens 500 Zeichen; die Zeile trägt den Zuständigen zum Zeitpunkt (`assignee`).
+- **Zufriedenheit (P16 csat, Migration 51, `lib/csat.js`)**: Schalter `customers.csat_enabled` (Vorgabe aus,
+  Kunde bearbeiten, `PUT /api/customers/:id` Feld `csatEnabled`). `setStatus(geschlossen)` stößt im
+  Hintergrund die Abfrage-Mail an (`maybeRequestCsat` in server.js): Portal-Kontakt auflösen (wie die
+  Antwort-Hinweise), atomar reservieren (`csat_requests`, `UNIQUE(ticket_id)`; je Kontakt eine in 7 Tagen),
+  settings `POST /api/internal/portal/csat-request` (PORTAL_NOTIFY_SECRET, nur `{to, link, number, subject}`),
+  bei Fehler oder `skipped` Reservierung zurück; nicht bei Schließen im Portal (`extra.portal`).
+  `GET /api/csat/summary?customer=&from=&to=` (Recht `abrechnung.sehen`) liefert Durchschnitt, Verteilung,
+  `bad`, Antwortquote und `technicians[]`; dieselbe Berechnung für die Kachel „Zufriedenheit (90 Tage)“ im
+  Summary-Fan-out (`meta.csat`) und für den Monatsbericht (P10). Schlechte Bewertung (1–2): Attention-Eintrag
+  `tickets:csat:ticket:<id>` (Warnung, 14 Tage) und Ereignis `ticket.csat_answered` (Score, `bad`; nie der Kommentar).
 - Monatsbericht → Portal: Schalter „Im Kundenportal zeigen" im Monatsbericht
   (`GET|PUT|DELETE /api/reports/monatsbericht/portal`, Freigeben braucht `abrechnung.sehen` +
   `abrechnung.export` + `preise.sehen`). Das PDF wird festgeschrieben (Migration 24
