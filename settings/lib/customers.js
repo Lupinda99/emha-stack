@@ -70,6 +70,10 @@ function createCustomersClient({ baseUrl, secret, fetch: fetchImpl, timeoutMs = 
     // Posteingang der Glocke (Kanal „In-App", lib/notify.js inboxPayload): Empfänger sind schon
     // aufgelöst und gefiltert, customers prüft nur noch Form und Herkunft.
     pushInbox: (body) => request("POST", "/inbox", { body }),
+    // Ereignis-Rückgrat (2026-10-01): Karte „Ereignisse" im Reiter Protokoll — Zustand je App
+    // (customers fragt die Apps bzw. kennt ihre letzte Meldung) und „Erneut zustellen".
+    eventsOverview: () => request("GET", "/events/overview"),
+    eventsRetry: (app, actor) => request("POST", "/events/outbox-retry", { body: { app }, actor }),
   };
 }
 
