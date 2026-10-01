@@ -148,6 +148,21 @@ Das Kundenportal konnte Tickets schon bewerten (1–5 mit Wort, Kommentar, einma
   vollständige Checkliste → einmal `customer.offboarded`. Ereignistypen `customer.onboarded`/`customer.offboarded`
   im Katalog. Handbuch: Kunden (Einrichtung, Abbau und Export-Paket), Neuer Kunde, Papierkorb und Löschen.
 
+### Hinzugefügt (Secret-Hygiene, Nachtlauf „Verbundenheit“ P15, 2026-10-01)
+- **Secret-Manifest** `scripts/secrets/manifest.json` (lesbar: `docs/betrieb/secrets.md`): 88 Geheimnisse mit
+  Zweck, Diensten laut compose, Herkunft, Rotationsweg, Folgen bei Verlust und Intervall, dazu 39
+  Konfigurationsschlüssel. Wächter `scripts/test/secrets-manifest.test.js`: jeder `${NAME}` aus
+  `docker-compose.yml` steht im Manifest und umgekehrt.
+- **Log-Wächter** `lib/log-scrub.js` als erste Zeile jeder `server.js` (19 Apps, byte-identische Kopien von
+  `customers/client/log-scrub.js`): Werte geheimer Umgebungsvariablen, Authorization-/X-Service-Token-Werte,
+  Bearer-Werte und Dienst-Tokens werden im Log zu `[entfernt]`. CI-Wächter `scripts/test/no-secret-logging.test.js`.
+- **Rotationsprotokoll** `scripts/secrets/rotation-log.sh` (Datum + Name je Rotation, `--init` als Grundstand) und
+  **Einstellungen → System** mit dem Rotationsstand je Schlüssel („! fällig“, „✓ aktuell“, „– nur bei Verdacht“,
+  „– nicht protokolliert“); fällige Schlüssel als Eintrag in der Aufmerksamkeit (nur Superuser).
+- **Rotationsskripte**: `rotate-secret.sh` (einfache App-Geheimnisse, Dienste laut Manifest in einem
+  `docker compose up -d`), `rotate-meshcentral-admin.sh` (Kennwort des MeshCentral-Dienstkontos, Prüfung per
+  meshctrl); `add-customers-secrets.sh` und `add-service-keys.sh` vermerken ihre Schlüssel im Protokoll.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten

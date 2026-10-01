@@ -151,6 +151,21 @@ einmal zu, ein Kundenpasswort braucht es dafür nicht.
 Mit dem Schalter **Demo-Modus** entsteht beim Verbinden ohne Microsoft ein Demo-Tenant mit
 erfundenen Beispieldaten, gekennzeichnet mit „Demo“. Das eignet sich für Vorführungen.
 
+# System
+
+Nur für Administratoren und nur, wenn der Server das Rotationsprotokoll bereitstellt. Die Tabelle
+**Schlüsselrotation** zeigt je Geheimnis des Servers den Zweck, wann es zuletzt gewechselt wurde,
+das Alter und das empfohlene Intervall. Werte sind hier nie zu sehen.
+
+- **! fällig**: älter als das empfohlene Intervall. Steht zusätzlich in der Aufmerksamkeit.
+- **✓ aktuell**: innerhalb des Intervalls. „(erfasst)“ heißt: Das Datum ist der Tag, an dem der
+  Schlüssel zum ersten Mal erfasst wurde, nicht ein echter Wechsel.
+- **– nur bei Verdacht**: kein turnusmäßiger Wechsel (Schlüssel mit Datenbezug).
+- **– nicht protokolliert**: noch kein Eintrag.
+
+Die Auswahl über der Tabelle zeigt nur Fällige oder nur nicht Protokollierte. Gewechselt wird auf
+dem Server ([Betrieb](kapitel:betrieb)); die Skripte tragen jeden Wechsel selbst ein.
+
 # Protokoll
 
 Der Reiter hat zwei Ansichten, umgeschaltet oben links:

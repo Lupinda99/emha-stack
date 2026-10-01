@@ -1,3 +1,4 @@
+"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // customers — zentraler Kundenstamm des Werkzeug-Stacks: die eine Kundenakte, aus der sich alle
 // anderen Apps bedienen. Routen und Verdrahtung; die Logik (Validierung, Nummernkreis, Cockpit,
 // Zusammenführen, CSV) liegt in lib/.

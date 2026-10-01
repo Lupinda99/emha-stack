@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // profile.emha.app — self-service contact info (Straße/PLZ/Ort/Telefon) that Authentik itself
 // doesn't store. Name/E-Mail stay Authentik's own fields (read-only here, sourced from the
 // forward_auth headers) — this service only ever owns the columns Authentik doesn't have.

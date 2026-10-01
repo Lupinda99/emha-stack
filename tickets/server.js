@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // tickets — Service Desk mit Zeiterfassung, Wartungsverträgen und Leistungsnachweis. Routen und
 // Verdrahtung; die Logik (SLA, Periodenfenster, Validierung, Bericht) liegt in lib/.
 //

@@ -1,3 +1,4 @@
+"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // settings — Einstellungen des Werkzeug-Stacks: persönliche Benachrichtigungen, Unternehmensdaten,
 // zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benutzer & Rechte (über die
 // Authentik-API, routes/users.js), Werkzeuge (Kundenstamm-Einstellungen über lib/customers.js,
@@ -125,6 +126,10 @@ function createApp(options = {}) {
   // Buchhaltungsanbieter (POST /api/internal/billing/push|cancel) NUR mit BILLING_PUSH_SECRET, das
   // allein tickets kennt — vorher genügte SETTINGS_INTERNAL_SECRET (neun Container). Leer = zu.
   const billingPushSecretOf = () => (options.billingPushSecret !== undefined ? options.billingPushSecret : process.env.BILLING_PUSH_SECRET || "");
+  // Rotationsprotokoll (Paket secret-hygiene): Pfad im Container, leer = Reiter „System“ aus.
+  const secretRotationLogOf = () => (options.secretRotationLog !== undefined ? options.secretRotationLog : process.env.SECRETS_ROTATION_LOG || "").trim();
+  const settingsPublicBase = () => (options.publicBase !== undefined ? options.publicBase
+    : process.env.SETTINGS_PUBLIC_URL || process.env.PUBLIC_BASE_URL || (process.env.DOMAIN ? `https://settings.${process.env.DOMAIN}` : ""));
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -150,6 +155,8 @@ function createApp(options = {}) {
   function legacyInternalAllowed(req, p, matches) {
     // Vor der allgemeinen Prüfung: hier gilt NUR das eigene Geheimnis, nie SETTINGS_INTERNAL_SECRET.
     if (p === "/api/internal/m365" || p.startsWith("/api/internal/m365/")) return req.method === "GET" && matches(m365SecretOf());
+    // Aufmerksamkeit der Console (Paket secret-hygiene): nur der Fan-out des Kundenstamms.
+    if (p === "/api/internal/attention") return req.method === "GET" && matches(customersSecretOf());
     // Dasselbe für den Buchhaltungsweg (R-S1): nur BILLING_PUSH_SECRET, timing-safe (matches).
     // Auch mit Schrägstrich am Ende (Express routet /push/ auf /push) — sonst ginge es am Gate vorbei.
     if (/^\/api\/internal\/billing\/(push|cancel)\/*$/.test(p)) return req.method === "POST" && matches(billingPushSecretOf());
@@ -616,6 +623,7 @@ function createApp(options = {}) {
       isAdmin: u.isAdmin,
       mailConfigured: st.configured,
       usersModule: fs.existsSync(path.join(__dirname, "routes", "users.js")),
+      secretRotation: !!secretRotationLogOf(),
       ...brandInfo(),
     });
   });
@@ -1041,6 +1049,12 @@ function createApp(options = {}) {
     db, requireAdmin, isAdmin, audit, actorOf, customers,
     deps: options.m365Deps || {},
     env: options.env || process.env,
+  });
+
+  // System (Paket secret-hygiene): Rotationsstand der Geheimnisse, Aufmerksamkeit für Fällige.
+  require("./routes/system").register(app, {
+    requireAdmin, directory, logFileOf: secretRotationLogOf, publicBase: settingsPublicBase(),
+    isCustomersCaller: (req) => req.serviceCaller === "customers" || (req.serviceAuthVia === "legacy" && serviceAuth.hasLegacySecret(req, customersSecretOf())),
   });
 
   app.get("*", (req, res) => {

@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // status.emha.app — internal + external monitoring for the whole stack and its customers'
 // endpoints. See lib/ for the actual logic; this file is routes + wiring only.
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen

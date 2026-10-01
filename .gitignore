@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+# Rotationsprotokoll (nur Namen und Daten, liegt neben der .env; docs/betrieb/secrets.md).
+/secrets-rotation/
 
 # Manuelle Sicherungskopien aus der Zeit vor der Versionskontrolle.
 # Bleiben auf der Platte liegen, gehören aber nicht in die Historie —

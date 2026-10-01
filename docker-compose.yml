@@ -1184,8 +1184,13 @@ services:
       # Geheimnis, kennt sonst nur portal). Ziel-URLs: http://<app>:3000, Override <APP>_URL.
       PORTAL_AUDIT_SECRET: ${PORTAL_AUDIT_SECRET:-}
       PUBLIC_BASE_URL: https://settings.${DOMAIN}
+      # Rotationsprotokoll (scripts/secrets/rotation-log.sh, nur Namen und Daten) für Einstellungen →
+      # System; leer = Reiter aus. Gemountet ist das Verzeichnis, nicht die Datei: fehlt sie, legte
+      # Docker an ihrer Stelle sonst ein Verzeichnis an (docs/betrieb/secrets.md).
+      SECRETS_ROTATION_LOG: /run/secrets-rotation/rotation.log
     volumes:
       - settings_data:/data
+      - ./secrets-rotation:/run/secrets-rotation:ro
     networks:
       - web
 

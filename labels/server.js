@@ -1,3 +1,4 @@
+require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // labels.emha.app — printable QR/barcode asset-label generator. Stateless per request, like
 // convert: nothing uploaded or generated here is kept beyond the response — mit EINER bewussten
 // Ausnahme, dem Druckprotokoll (lib/printLog.js, Tiefe-Audit A7/S4 "Druckprotokoll je Kunde"): es

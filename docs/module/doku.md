@@ -1887,9 +1887,10 @@ meldet meshctrl mit dem Login-Schlüssel an (`--loginkey`), neue Installationen 
 einem nicht gespeicherten Zufallskennwort an. Ältere Installationen haben noch `REMOTE_ADMIN_PASS` in
 `.env`, das nirgends mehr gelesen wird. Das Kennwort bleibt in MeshCentral gültig, bis es geändert
 wird; hinter SSO und Recht ist das Formular aber nur noch für Techniker mit Fernsteuerungsrecht
-erreichbar. Wer es verwerfen will: `remote` kurz anhalten (Agenten verbinden sich danach von selbst
-neu), `node meshcentral/meshcentral --configfile meshcentral-data/config.json --resetaccount emha
---pass <zufall>` im Container, starten, die Zeile aus `.env` löschen.
+erreichbar. Verwerfen: `scripts/secrets/rotate-meshcentral-admin.sh` (seit 2026-10-01) hält `remote`
+kurz an (Agenten verbinden sich danach von selbst neu), setzt mit `--resetaccount emha` ein neues
+Zufallskennwort, prüft die Anmeldung per meshctrl und ersetzt `REMOTE_ADMIN_PASS` in `.env`, falls die
+Zeile existiert (danach darf sie auch ganz weg). Siehe `docs/betrieb/secrets.md`.
 
 ### Eigener MeshCentral-Benutzer je Techniker (Paket rmm-p1-offboarding, Migration 045)
 

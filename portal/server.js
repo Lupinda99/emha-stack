@@ -1,3 +1,4 @@
+"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // portal — Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md). Anmeldung
 // per Magic-Link (kein Authentik, kein Konto außer dem Kontakt im zentralen Kundenstamm),
 // Ticketliste und -detail NUR LESEN (Schritt 2 -- Anlegen/Antworten ist Schritt 3, absichtlich

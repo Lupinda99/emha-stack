@@ -86,7 +86,9 @@ const MODULES = [
   // profile hat keinen Blueprint-Eintrag: die Selbstauskunft steht jedem offen.
   { slug: "profile", label: "Mein Profil", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
   // settings (2026-09-23): offen für alle (eigene Benachrichtigungen); Admin-Bereiche prüft die App.
-  { slug: "settings", label: "Einstellungen", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
+  // attention (Paket secret-hygiene, 2026-10-01): fällige Schlüsselrotationen, nur für Superuser
+  // (settings/routes/system.js prüft das selbst über die frische Authentik-Auskunft).
+  { slug: "settings", label: "Einstellungen", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: ["attention"] },
 ];
 
 // Authentik-Anwendungen, die bewusst KEIN Console-Modul sind (nicht in der Navigation, nie

@@ -3,6 +3,7 @@
 #   CUSTOMERS_SECRET_<APP>  je aufrufendem Dienst (customers/lib/caller-auth.js)
 #   CUSTOMERS_UI_SECRET     Oberfläche von customers, kennen nur Caddy und customers
 # Idempotent: vorhandene Schlüssel bleiben unangetastet. Gibt KEINE Werte aus, nur Namen.
+# Neu ergänzte Schlüssel landen im Rotationsprotokoll (scripts/secrets/rotation-log.sh).
 #
 #   scripts/secrets/add-customers-secrets.sh [pfad/zur/.env]     (Standard: .env im Repo-Wurzelverzeichnis)
 #
@@ -43,6 +44,10 @@ done
 
 if [ -n "$added" ]; then
   echo "ergänzt:$added"
+  # Rotationsprotokoll (Paket secret-hygiene): Alter der neuen Geheimnisse beginnt heute.
+  # shellcheck disable=SC2086
+  scripts/secrets/rotation-log.sh --env "$ENV_FILE" $added >/dev/null \
+    || echo "Hinweis: Rotationsprotokoll nicht geschrieben (scripts/secrets/rotation-log.sh)." >&2
 else
   echo "nichts zu tun — alle Kundenstamm-Geheimnisse vorhanden."
 fi

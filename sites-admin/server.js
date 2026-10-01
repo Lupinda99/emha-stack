@@ -1,4 +1,4 @@
-'use strict';
+'use strict'; require('./lib/log-scrub').install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 const { createApp } = require('./lib/app');
 
 const PORT = process.env.PORT || 3000;

@@ -175,10 +175,12 @@
     { id: "werkzeuge", label: "Werkzeuge", admin: true, render: renderTools },
     { id: "abrechnung", label: "Abrechnung", admin: true, render: renderBilling },
     { id: "m365", label: "Microsoft 365", admin: true, render: renderM365 },
+    // Rotationsstand der Geheimnisse (public/system.js); nur, wenn das Protokoll eingebunden ist.
+    { id: "system", label: "System", admin: true, render: renderSystem, when: () => !!me.secretRotation },
     { id: "protokoll", label: "Protokoll", admin: true, render: renderAudit },
   ];
   function visibleTabs() {
-    return TABS.filter((t) => !t.admin || me.isAdmin);
+    return TABS.filter((t) => (!t.admin || me.isAdmin) && (!t.when || t.when()));
   }
   function currentTab() {
     const id = (location.hash.replace(/^#\/?/, "").split("/")[0] || "konto").toLowerCase();
@@ -857,6 +859,29 @@
     }
     const rest = location.hash.replace(/^#\/?/, "").split("/").slice(1).join("/");
     await window.settingsM365.render(view, { api, escapeHtml, toast, fmtDate, secretField, showFieldErrors }, rest);
+  }
+
+  // System (Rotationsstand der Geheimnisse): eigene Datei wie chat.js.
+  let systemScript = null;
+  function loadSystemScript() {
+    if (window.settingsSystem) return Promise.resolve(true);
+    if (!systemScript) {
+      systemScript = new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "/system.js?v=20261001-sh";
+        s.onload = () => resolve(!!window.settingsSystem);
+        s.onerror = () => resolve(false);
+        document.body.appendChild(s);
+      });
+    }
+    return systemScript;
+  }
+  async function renderSystem() {
+    if (!(await loadSystemScript())) {
+      view.innerHTML = '<p class="field-error">Der Bereich System konnte nicht geladen werden.</p>';
+      return;
+    }
+    await window.settingsSystem.render(view, { api, escapeHtml });
   }
 
   async function renderUsers() {
