@@ -74,9 +74,9 @@ test("Alle Demo-Daten sind frei erfunden (.example-Domains)", () => {
   }
 });
 
-// Paket P7 auto-vorgaenge: Musterbau an/an, Zahnarztpraxis an/aus, Kanzlei aus/aus — einmal gesetzt,
-// danach nie überschrieben (eine Änderung von Hand bleibt).
-test("Seed setzt die Automatik-Schalter der Demo-Kunden einmal; eine Änderung von Hand bleibt", () => {
+// Paket P7 auto-vorgaenge: Musterbau an/an, Zahnarztpraxis an/aus, Kanzlei aus/aus. Welle C
+// (Live-Befund): idempotent auf den Sollwert — ein verstellter Demo-Kunde wird nachgezogen.
+test("Seed setzt die Automatik-Schalter der Demo-Kunden auf den Sollwert und zieht verstellte nach", () => {
   const sw = (name) => {
     const r = db.prepare("SELECT auto_tickets, auto_tickets_resolve FROM customers WHERE name = ?").get(name);
     return [r.auto_tickets, r.auto_tickets_resolve];
@@ -86,13 +86,23 @@ test("Seed setzt die Automatik-Schalter der Demo-Kunden einmal; eine Änderung v
   assert.deepEqual(sw("Kanzlei Muster & Partner"), [0, 0]);
   const kanzlei = db.prepare("SELECT id FROM customers WHERE name = 'Kanzlei Muster & Partner'").get().id;
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM changes WHERE customer_id = ? AND kind = 'automatik'").get(kanzlei).n, 1);
-  // Von Hand wieder eingeschaltet (mit Protokolleintrag wie über die Kundenakte) → der Seed lässt es so.
+  assert.equal(run().automation, 0, "Sollwert erreicht: nichts zu tun");
+  // Von Hand (z. B. im Live-Check) verstellt → der nächste Lauf setzt die Vorführung zurück.
   db.prepare("UPDATE customers SET auto_tickets = 1 WHERE id = ?").run(kanzlei);
   db.prepare("INSERT INTO changes (customer_id, ts, actor, app, summary, kind) VALUES (?, ?, 'a.schmidt', 'customers', 'Automatik geändert', 'automatik')").run(kanzlei, Date.now());
-  const summary = run();
-  assert.equal(summary.automation, 0);
-  assert.deepEqual(sw("Kanzlei Muster & Partner"), [1, 0]);
-  assert.equal(run({ dryRun: true }).automation, 0);
+  assert.equal(run({ dryRun: true }).automation, 1);
+  assert.deepEqual(sw("Kanzlei Muster & Partner"), [1, 0], "Trockenlauf ändert nichts");
+  assert.equal(run().automation, 1);
+  assert.deepEqual(sw("Kanzlei Muster & Partner"), [0, 0]);
+  assert.equal(run().automation, 0, "idempotent");
+});
+
+test("Seed zieht verstellte Portal-Bereiche von Musterbau wieder an", () => {
+  const PS = require("../lib/portal-sections");
+  db.prepare("UPDATE customers SET portal_sections_json = ? WHERE name = 'Musterbau GmbH'").run(PS.serialize({ status: false, files: false }));
+  assert.equal(run().portalSections, 1);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT portal_sections_json FROM customers WHERE name = 'Musterbau GmbH'").get().portal_sections_json), { status: true, files: true });
+  assert.equal(run().portalSections, 0);
 });
 
 test("P13: Musterbau mit halb erledigter Einrichtung, idempotent, echter Fortschritt bleibt", () => {

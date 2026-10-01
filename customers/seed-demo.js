@@ -120,10 +120,32 @@ function demoCustomers() {
   ];
 }
 
+// „Unser" Demo-Kunde (Welle C, Live-Befund): vom Seed selbst angelegt (origin_app 'seed-demo') ODER —
+// wenn doku ihn zuerst im Kundenstamm angelegt hat (scripts/demo/seed-all.sh: doku läuft vor customers,
+// Anlage über /api/internal/customers/match mit origin_app 'doku') — er trägt die erfundenen Daten
+// dieses Seeds: E-Mail, Website oder ein Ansprechpartner unter einer .example-Domain (RFC 2606, kein
+// echter Kunde hat eine). Ein echter Kunde mit zufällig demselben Namen wird so nie angefasst.
+const isExample = (v) => /\.example(?:[/:?#]|$)/i.test(String(v || "").trim());
+function isDemoCustomer(db, row) {
+  if (!row || row.deleted_at || row.merged_into || row.purged_at) return false;
+  if (row.origin_app === "seed-demo") return true;
+  if (isExample(row.email) || isExample(row.website)) return true;
+  return db.prepare("SELECT email FROM contacts WHERE customer_id = ? AND deleted_at IS NULL").all(row.id).some((c) => isExample(c.email));
+}
+
+// Namens-Stub aus /api/internal/customers/match (so legt doku die Demo-Kunden zuerst an): nur der
+// Name — keine E-Mail, keine Website, keine Ansprechpartner. Den darf der Seed mit den Demo-Daten
+// füllen; ein vorhandener Kunde mit echten Daten unter demselben Namen bleibt unangetastet.
+function isNameStub(db, row) {
+  if (!row || row.deleted_at || row.merged_into || row.purged_at) return false;
+  if (row.email || row.website) return false;
+  return !db.prepare("SELECT 1 FROM contacts WHERE customer_id = ? AND deleted_at IS NULL LIMIT 1").get(row.id);
+}
+
 function run({ dryRun = false } = {}) {
   const db = getDb();
   const now = Date.now();
-  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0, enriched: 0, portalEnabled: 0, portalGranted: 0, automation: 0, portalSections: 0, onboarding: 0 };
+  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0, enriched: 0, portalEnabled: 0, portalGranted: 0, automation: 0, portalSections: 0, onboarding: 0, foreign: 0 };
 
   const insertTag = db.prepare("INSERT INTO tags (name, color) VALUES (?, ?) ON CONFLICT(name) DO NOTHING");
   if (!dryRun) {
@@ -163,10 +185,9 @@ function run({ dryRun = false } = {}) {
     summary.enriched++;
   }
 
-  // Paket P7 auto-vorgaenge: Automatik-Schalter der Demo-Kunden (Vorführung der drei Fälle). Nur
-  // an „unseren" Kunden (origin_app 'seed-demo', wie beim Portal unten) und nur, solange es zu dem
-  // Kunden noch KEINEN Automatik-Eintrag im Änderungsprotokoll gibt — danach (vom Seed selbst oder
-  // von Hand in der Kundenakte) bleibt der Schalter, wie er ist.
+  // Paket P7 auto-vorgaenge: Automatik-Schalter der Demo-Kunden (Vorführung der drei Fälle). Nur an
+  // „unseren" Kunden (isDemoCustomer). Welle C: idempotent auf den Sollwert — auch ein schon
+  // vorhandener Demo-Kunde wird nachgezogen (vorher nur einmal, ein Live-Check ließ ihn verstellt).
   const AUTOMATION_COLUMNS = [
     ["autoTickets", "auto_tickets", "Automatische Vorgänge aus Störungen und Alarmen"],
     ["autoResolve", "auto_tickets_resolve", "Automatisch schließen bei Entwarnung"],
@@ -180,8 +201,7 @@ function run({ dryRun = false } = {}) {
       if (dryRun && AUTOMATION_COLUMNS.some(([key]) => !want(key))) summary.automation++;
       return;
     }
-    if (row.origin_app !== "seed-demo") return;
-    if (db.prepare("SELECT 1 FROM changes WHERE customer_id = ? AND kind = 'automatik' LIMIT 1").get(customerId)) return;
+    if (!isDemoCustomer(db, row)) return;
     const diff = AUTOMATION_COLUMNS
       .filter(([key, col]) => row[col] !== want(key))
       .map(([key, col, label]) => ({ field: key, label, from: row[col] ? "an" : "aus", to: want(key) ? "an" : "aus" }));
@@ -198,6 +218,14 @@ function run({ dryRun = false } = {}) {
   for (const def of demoCustomers()) {
     const existing = findByNormalizedName(db, def.name);
     let customerId = existing ? existing.id : null;
+    if (existing && !isDemoCustomer(db, existing) && !isNameStub(db, existing)) {
+      // Welle C: ein Kunde dieses Namens mit eigenen (echten) Daten — weder Kontakte noch
+      // Abrechnungsstamm noch Schalter anfassen.
+      summary.customersExisting++;
+      summary.foreign++;
+      console.log(`  "${def.name}" NICHT verändert: vorhanden, aber kein Demo-Kunde (keine Demo-Marke) — echte Kundendaten bleiben unangetastet.`);
+      continue;
+    }
     if (existing) {
       summary.customersExisting++;
     } else {
@@ -272,9 +300,11 @@ function run({ dryRun = false } = {}) {
   // ein echter Kunde mit zufaellig demselben Namen bekommt so nie Portalzugang oder "Alle
   // Tickets" fuer seinen Hauptkontakt untergeschoben -- stattdessen nur ein Hinweis, nichts wird
   // angefasst.
-  const portalCustomer = db
-    .prepare("SELECT * FROM customers WHERE name_norm = ? AND origin_app = 'seed-demo' AND deleted_at IS NULL AND merged_into IS NULL AND purged_at IS NULL")
+  // Welle C: „unser" Demo-Kunde über isDemoCustomer (auch, wenn doku ihn zuerst angelegt hat).
+  const portalCandidate = db
+    .prepare("SELECT * FROM customers WHERE name_norm = ? AND deleted_at IS NULL AND merged_into IS NULL AND purged_at IS NULL")
     .get(normalizeName(PORTAL_DEMO_CUSTOMER));
+  const portalCustomer = isDemoCustomer(db, portalCandidate) ? portalCandidate : null;
   if (portalCustomer) {
     // In einem frischen --dry-run existiert unser Demo-Kunde noch gar nicht (wird erst oben
     // eingefuegt, wenn dryRun=false) -- das behandelt der zweite Zweig unten separat.
@@ -353,10 +383,7 @@ function run({ dryRun = false } = {}) {
     // sagen, warum. Existiert er noch gar nicht (frischer --dry-run vor der Anlage oben), zaehlt
     // das wie "wuerde eingeschaltet", genau wie die Zaehlung von Ansprechpartnern weiter oben
     // ohne echte customerId auskommt.
-    const collision = db
-      .prepare("SELECT 1 FROM customers WHERE name_norm = ? AND deleted_at IS NULL AND (origin_app IS NULL OR origin_app != 'seed-demo')")
-      .get(normalizeName(PORTAL_DEMO_CUSTOMER));
-    if (collision) {
+    if (portalCandidate) {
       console.log(`  Kundenportal NICHT verändert: ein Kunde "${PORTAL_DEMO_CUSTOMER}" existiert, wurde aber nicht von diesem Seed angelegt (keine Demo-Marke) — echte Kundendaten bleiben unangetastet.`);
     } else {
       summary.portalEnabled++;
@@ -383,7 +410,8 @@ const DEMO_TIMELINE = [
 ];
 
 function seedTimeline(db, { dryRun = false, now = Date.now() } = {}) {
-  const customer = db.prepare("SELECT id FROM customers WHERE origin_app = 'seed-demo' AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1").get();
+  const byName = db.prepare("SELECT * FROM customers WHERE name_norm = ? AND deleted_at IS NULL AND merged_into IS NULL AND purged_at IS NULL");
+  const customer = demoCustomers().map((d) => byName.get(normalizeName(d.name))).find((row) => isDemoCustomer(db, row));
   if (!customer) return dryRun ? DEMO_TIMELINE.length : 0;
   let created = 0;
   for (const e of DEMO_TIMELINE) {
@@ -439,4 +467,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { run, demoCustomers, DEMO_TAGS };
+module.exports = { run, demoCustomers, isDemoCustomer, DEMO_TAGS };
