@@ -52,19 +52,30 @@ const MAX_MODEL_DESCRIPTION = 300;
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,40}$/;
 const PARAM_NAME_RE = /^[a-z][A-Za-z0-9]{0,23}$/;
+// Von der Bibliothek selbst gesetzte Felder der Adresse — ein Katalog darf sie nicht belegen.
+const RESERVED_PARAMS = ["from"];
 const PERMISSION_RE = /^[a-z][a-z0-9-]*\.[a-z][a-z0-9.-]*$/;
 const CONTEXT_RE = /^[a-z]{2,20}$/;
 const KEY_RE = /^[a-z0-9-]{2,30}\.[a-z][a-z0-9_]{1,40}$/;
-const FROM_RE = /^[a-z0-9-]{2,20}(?::[A-Za-z0-9._-]{1,40})?$/;
+const FROM_RE = /^([a-z0-9-]{2,20})(?::[A-Za-z0-9._-]{1,40})?$/;
 const DOMAIN_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 // Pfad, optional mit Hash-Route. Keine Abfrage, kein Schema, kein "//", kein "..".
 const SEGMENTS = "[A-Za-z0-9._~-]+(?:\\/[A-Za-z0-9._~-]+)*";
 const TARGET_RE = new RegExp(`^\\/(?:${SEGMENTS}\\/?)?(?:#\\/(?:${SEGMENTS})?)?$`);
 const MAX_TARGET = 120;
 
+// Unsichtbare Formatzeichen (Nullbreite, Bidi-Steuerung, BOM) fliegen ersatzlos raus: ein Titel wie
+// "Rechnung<RLO>fdp.exe" würde sonst verdreht in der Ziel-App stehen. Die Bereiche stehen als Text
+// (kein Literal im Quelltext), damit die Datei lesbar bleibt.
+const INVISIBLE = new RegExp(
+  "[" + ["200b-200f", "202a-202e", "2060-2064", "2066-2069", "feff"].map((r) => r.split("-").map((h) => "\\u" + h).join("-")).join("") + "]",
+  "g"
+);
+
 // Alle Steuer- und Zeilentrenner-Zeichen werden zu einem Leerzeichen, Mehrfachleerraum schrumpft.
 function oneLine(value, max) {
   const s = String(value == null ? "" : value)
+    .replace(INVISIBLE, "")
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
     .replace(/\s+/g, " ")
@@ -102,7 +113,7 @@ function validateAction(raw) {
   if (paramNames.length > MAX_PARAMS) return fail("params");
   const params = {};
   for (const key of paramNames) {
-    if (!PARAM_NAME_RE.test(key)) return fail("params");
+    if (!PARAM_NAME_RE.test(key) || RESERVED_PARAMS.includes(key)) return fail("params");
     const def = validateParamDef(raw.params[key]);
     if (!def) return fail("params");
     params[key] = def;
@@ -110,6 +121,9 @@ function validateAction(raw) {
 
   const target = raw.target;
   if (typeof target !== "string" || target.length > MAX_TARGET || !TARGET_RE.test(target) || target.includes("..")) return fail("target");
+  // Ein Übergabe-Ziel ist eine Seite, nie ein Endpunkt: /api/… (z. B. Abmelden) und der Authentik-Outpost
+  // sind keine Ziele. Hash-Routen (/#/api) sind Seiten der App und bleiben erlaubt.
+  if (/^\/(?:api(?:\/|$|#)|outpost\.)/i.test(target)) return fail("target");
   const out = { name: raw.name, title, description, params, target };
   if (raw.place !== undefined) {
     if (raw.place !== "search" && raw.place !== "hash") return fail("place");
@@ -207,7 +221,7 @@ function validateParams(action, raw) {
   const input = isPlainObject(raw) ? raw : {};
   const values = {};
   for (const [name, def] of Object.entries(action.params)) {
-    const v = input[name];
+    const v = Object.prototype.hasOwnProperty.call(input, name) ? input[name] : undefined;
     if (v === undefined || v === null || v === "") {
       if (def.required) return fail("required", name);
       continue;
@@ -283,9 +297,10 @@ async function resolveHandoff({ entries, exclude = "", key, params, description,
     } catch {
       mapped = null;
     }
+    // Das Ergebnis läuft durch dieselbe Normalisierung wie ein Wert aus der Modellausgabe.
     const type = PARAM_TYPES[def.type];
-    mapped = typeof mapped === "string" ? mapped.trim() : "";
-    if (mapped && (!type.re || type.re.test(mapped))) values[name] = mapped;
+    mapped = typeof mapped === "string" ? (type.strict ? mapped.trim() : oneLine(mapped)) : "";
+    if (mapped && mapped.length <= type.max && (!type.re || type.re.test(mapped))) values[name] = mapped;
     else delete values[name];
   }
   for (const [name, def] of Object.entries(action.params)) {
@@ -293,9 +308,10 @@ async function resolveHandoff({ entries, exclude = "", key, params, description,
   }
 
   const extra = {};
-  if (typeof from === "string" && FROM_RE.test(from)) extra.from = from;
+  const fromMatch = typeof from === "string" ? FROM_RE.exec(from) : null;
+  if (fromMatch && (APP_SLUGS.includes(fromMatch[1]) || fromMatch[1] === "assistant")) extra.from = from;
   const built = buildUrl({ app, action, values, extra, domain, scheme });
-  if (!built.ok) return fail("url_failed");
+  if (!built.ok) return fail(built.error === "query_too_long" ? "too_long" : "url_failed");
   return {
     ok: true,
     body: {
@@ -315,6 +331,7 @@ async function resolveHandoff({ entries, exclude = "", key, params, description,
 const FAIL_MESSAGES = {
   unknown_action: "Diese Aktion kenne ich nicht. Bitte die Anfrage anders formulieren.",
   invalid_params: "Der Assistent hat ungültige oder zu lange Angaben vorgeschlagen. Bitte die Anfrage präziser formulieren.",
+  too_long: "Die Angaben sind zu lang für eine Übergabe. Bitte kürzer fassen.",
   url_failed: "Die Übergabe konnte nicht vorbereitet werden.",
 };
 

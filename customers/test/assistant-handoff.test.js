@@ -298,3 +298,53 @@ test("isHandoffKey erkennt volle Namen app.aktion, nicht die eigenen Namen ohne 
   assert.equal(H.isHandoffKey("a.b.c"), false);
   assert.equal(H.isHandoffKey(null), false);
 });
+
+// --- Nachbesserungen aus dem Review (Sicherheit) -------------------------------------------------------
+test("validateAction: reservierter Parametername from und Ziele in /api/ oder /outpost. werden abgelehnt", () => {
+  assert.equal(H.validateAction({ ...KNOW, params: { from: { type: "string", required: false, hint: "" } } }).ok, false, "from ist reserviert");
+  for (const target of ["/api/logout", "/api", "/API/x", "/outpost.goauthentik.io/sign_out", "/#/api/x/../y"]) {
+    assert.equal(H.validateAction({ ...KNOW, target }).ok, false, target);
+  }
+  assert.equal(H.validateAction({ ...KNOW, target: "/#/api" }).ok, true, "Hash-Routen dürfen so heißen");
+});
+
+test("validateParams: nur eigene Eigenschaften zählen — ein Parametername wie constructor bricht nichts", () => {
+  const action = { ...KNOW, params: { ...KNOW.params, constructor: { type: "string", required: false, hint: "" }, toString: { type: "string", required: false, hint: "" } } };
+  const r = H.validateParams(action, { title: "t" });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.values, { title: "t" });
+});
+
+test("oneLine: Bidi- und Nullbreiten-Zeichen werden entfernt (Titel „abc<RLO>gpj.exe“)", () => {
+  const rlo = String.fromCharCode(0x202e);
+  const zw = String.fromCharCode(0x200b);
+  const bom = String.fromCharCode(0xfeff);
+  assert.equal(H.oneLine(`abc${rlo}gpj.exe`), "abcgpj.exe");
+  assert.equal(H.oneLine(`a${zw}b${bom}c`), "abc");
+  const r = H.validateParams(KNOW, { title: `Rechnung${rlo}fdp.exe` });
+  assert.equal(r.values.title, "Rechnungfdp.exe");
+  assert.equal(H.validateAction({ ...KNOW, title: `Ti${zw}tel` }).value.title, "Titel");
+});
+
+test("resolveHandoff: from nur mit bekannter App oder „assistant“, sonst weggelassen (Datumswerte, Fremdwörter)", async () => {
+  const run = async (from) => new URL((await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "know.create_entry", params: { title: "t" }, from })).body.url).searchParams.get("from");
+  assert.equal(await run("tickets:T-1035"), "tickets:T-1035");
+  assert.equal(await run("assistant"), "assistant");
+  for (const from of ["2026-09-01", "evil", "evil:x", "Tickets", ""]) assert.equal(await run(from), null, from);
+});
+
+test("resolveHandoff: das Ergebnis eines Resolvers läuft durch dieselbe Normalisierung (einzeilig, begrenzt)", async () => {
+  const entries = H.sanitizeCatalog([{ app: "know", actions: [{ ...KNOW, params: { title: { type: "string", required: true, hint: "" }, text: { type: "text", required: false, hint: "" } } }] }]);
+  const mk = (value) => H.resolveHandoff({ entries, domain: "example.org", key: "know.create_entry", params: { title: "t", text: "x" }, resolvers: { text: async () => value } });
+  assert.equal(new URL((await mk("zwei\nZeilen")).body.url).searchParams.get("text"), "zwei Zeilen");
+  assert.equal(new URL((await mk("y".repeat(601))).body.url).searchParams.get("text"), null, "zu lang → fällt weg");
+  assert.equal(new URL((await mk(42)).body.url).searchParams.get("text"), null, "kein String → fällt weg");
+});
+
+test("resolveHandoff: zu lange Abfrage (kodiert über 2 KB) hat eine eigene, verständliche Meldung", async () => {
+  const entries = H.sanitizeCatalog([{ app: "know", actions: [{ ...KNOW, params: { title: { type: "string", required: true, hint: "" }, text: { type: "text", required: false, hint: "" }, more: { type: "text", required: false, hint: "" }, extra: { type: "text", required: false, hint: "" } } }] }]);
+  const r = await H.resolveHandoff({ entries, domain: "example.org", key: "know.create_entry", params: { title: "ä".repeat(200), text: "ä".repeat(600), more: "ä".repeat(600), extra: "ä".repeat(600) } });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "too_long");
+  assert.match(H.FAIL_MESSAGES.too_long, /zu lang/);
+});
