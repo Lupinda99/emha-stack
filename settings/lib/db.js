@@ -6,7 +6,9 @@
 //   notification_prefs     persönliche Wahl je Nutzer und Ereignis (überschreibt die Vorgabe)
 //   notification_defaults  vom Admin gesetzte Vorgabe je Ereignis (überschreibt den Katalog)
 //   notification_inapp_*   dasselbe für den Kanal „In-App" (Posteingang der Glocke)
-//   notify_dedupe          dedupeKey je Empfänger, 1 h
+//   notify_dedupe          dedupeKey je Empfänger (und je Chat-Kanal), 1 h
+//   chat_channels          Chat-Kanäle (Teams/Slack/Mattermost/generisch), Adresse verschlüsselt
+//   notification_chat_defaults  Vorgabe je Ereignis für neue Chat-Kanäle
 //   audit                  Protokoll (Reiter „Protokoll"), nie mit Geheimnissen
 //   inbound_failures       Mail-Eingang: Fehlversuche je Nachricht, nach 3 übersprungen
 "use strict";
@@ -57,6 +59,33 @@ CREATE TABLE IF NOT EXISTS notification_inapp_defaults (
 CREATE TABLE IF NOT EXISTS notify_dedupe (
   key TEXT PRIMARY KEY,
   ts INTEGER NOT NULL
+);
+-- Dritter Kanal „Chat" (P14 chat-kanaele): eingehende Webhooks von Teams, Slack, Mattermost oder ein
+-- generischer JSON-Empfänger. url_enc = Adresse, AES-256-GCM (lib/secrets.js, AAD je Kanal), nie im
+-- Klartext und nie zurück an den Browser; url_hint = nur der Host. events_json = Liste von
+-- Ereignisnamen, customer_filter_json = Liste { id, name } (leer = alle Kunden). fail_count zählt
+-- endgültig gescheiterte Zustellungen in Folge; ab 3 wird active = 0 (lib/chat.js).
+CREATE TABLE IF NOT EXISTS chat_channels (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  url_enc TEXT NOT NULL,
+  url_hint TEXT NOT NULL DEFAULT '',
+  events_json TEXT NOT NULL DEFAULT '[]',
+  customer_filter_json TEXT NOT NULL DEFAULT '[]',
+  active INTEGER NOT NULL DEFAULT 1,
+  fail_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  last_ok_at INTEGER,
+  created_by TEXT,
+  created_at INTEGER NOT NULL
+);
+-- Vorgabe je Ereignis für NEUE Kanäle (vorausgewählte Häkchen im Formular), vom Admin änderbar.
+CREATE TABLE IF NOT EXISTS notification_chat_defaults (
+  event TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT
 );
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

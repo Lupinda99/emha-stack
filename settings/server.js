@@ -727,7 +727,7 @@ function createApp(options = {}) {
     const d = notify.defaultsMap(db, "mail");
     const di = notify.defaultsMap(db, "inapp");
     return {
-      events: EVENTS.map((e) => ({
+      events: EVENTS.filter((e) => !e.chatOnly).map((e) => ({
         ...e, appLabel: APP_LABELS[e.app] || e.app,
         catalogDefault: e.mail, mail: d[e.event],
         catalogInapp: e.inapp, inapp: di[e.event],
