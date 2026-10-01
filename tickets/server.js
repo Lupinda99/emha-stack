@@ -79,6 +79,8 @@ const anthropicGuard = require("./lib/anthropic-guard");
 const AI = require("./lib/ai-triage");
 const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const APPT = require("./lib/appointments");
 const DISPATCH = require("./lib/dispatch");
 const PROT = require("./lib/protocols");
@@ -267,6 +269,11 @@ function createApp(options = {}) {
     const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?");
     return (id) => PERMISSIONS.ticketVisible({ perms }, row.get(Number(id)), actor);
   }
+
+  // Zentrales Protokoll (P12): settings holt ticket_events (Änderungsarten), api_audit,
+  // webhook_admin_log und automation_log ab — dieselbe Prüfung wie die Console-Routen, dazu die
+  // Aufrufer-Allowlist (nur settings) in lib/audit-export.js; Feld-Allowlist in lib/audit-source.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "tickets", auth: consoleAuthOk, sources: auditSources(db) }));
 
   app.get("/api/internal/attention", async (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
