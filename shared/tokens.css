@@ -2814,6 +2814,33 @@ button.row-link {
 .row-menu-details .rmm-value { font-size: var(--fs-sm); color: var(--text); word-break: break-word; }
 .data-table td.row-menu-cell { width: 1%; white-space: nowrap; text-align: right; }
 
+/* --- Verknüpft (shared/related-chip.js, Paket objektref 2026-10-01) -----------
+   Ein .chip im Seitenkopf, der die Verknüpfungen eines Objekts zusammenfasst
+   („Verknüpft: 2 offene Tickets · 1 Wissenseintrag"); ein Klick öffnet die Liste
+   als .menu am Fenster (position: fixed, Platz wie das Mehr-Menü). Zustände im
+   Etikett (.badge) immer mit Zeichen und Wort. */
+.related-chip { max-width: 100%; }
+.related-chip[hidden] { display: none; }
+.related-chip > svg { flex: 0 0 auto; color: var(--muted); }
+.related-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.related-chip[aria-busy="true"] .related-chip-text { color: var(--muted); }
+.related-chip[aria-expanded="true"] { border-color: var(--accent); }
+.related-pop { position: fixed; min-width: 18rem; max-width: min(28rem, calc(100vw - 16px)); max-height: min(70vh, calc(100dvh - 6rem)); overflow-y: auto; }
+.related-pop[hidden] { display: none; }
+.related-pop-head { padding: 0.25rem 0.6rem 0.4rem; font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.related-group + .related-group { border-top: 1px solid var(--border); margin-top: var(--space-2); padding-top: var(--space-2); }
+.related-group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding: 0.2rem 0.6rem; font-size: var(--fs-xs); color: var(--muted); }
+.related-group-title { font-weight: var(--fw-semibold); color: var(--text); }
+.related-group-summary { margin-left: auto; }
+.related-list { list-style: none; margin: 0; padding: 0; }
+.related-pop .related-item { display: flex; align-items: center; gap: var(--space-2); }
+.related-item.is-static { padding: 0.5rem 0.6rem; font-size: var(--fs-sm); color: var(--text); }
+.related-item-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.related-item-when { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.related-detail { margin: 0; padding: 0.3rem 0.6rem; font-size: var(--fs-sm); color: var(--text); }
+.related-more { display: inline-block; padding: 0.25rem 0.6rem; font-size: var(--fs-xs); }
+.related-degraded { margin: var(--space-2) 0 0; padding: var(--space-2) 0.6rem 0; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+
 /* --- Kartenliste -----------------------------------------------------------
    Der Ersatz für eine Tabelle auf einem Schirm, auf dem sie nicht lesbar ist.
    Zwei Wege, je nachdem, was die App ohnehin hat:
