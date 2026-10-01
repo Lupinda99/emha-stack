@@ -1,5 +1,6 @@
-// Textvorlagen (Migration 12): für alle lesbar und anlegbar, ändern/löschen nur Ersteller oder
-// Administrator, Validierung als eigener ablehnender Schritt, Filter nach Art.
+// Textvorlagen (Migration 12, Bereiche seit 54): persönliche anlegt jeder, Team-Bausteine nur die
+// Verwaltung; Validierung als eigener ablehnender Schritt, Filter nach Art. Bereiche, Kürzel,
+// Vorschau und Zähler: d3-textbausteine.test.js.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -41,37 +42,44 @@ after(() => server.close());
 
 let benReply;
 
-test("Textvorlage: jeder Nutzer darf anlegen, alle sehen sie", async () => {
+test("Textvorlage: jeder Nutzer darf persönliche anlegen, Team-Bausteine legt die Verwaltung an und alle sehen sie", async () => {
   const r = await call("POST", "/api/text-templates", { headers: BEN, body: { kind: "reply", title: "Rückruf vereinbart", body: "Hallo {melder},\r\nwir rufen Sie heute an.\n\nGruß {ich}" } });
   assert.equal(r.status, 201);
+  assert.equal(r.data.scope, "personal", "ohne Rechte zur Verwaltung ist die Vorgabe persönlich");
   assert.equal(r.data.createdBy, "b.keller");
   assert.equal(r.data.createdByName, "Ben Keller");
   assert.equal(r.data.body, "Hallo {melder},\nwir rufen Sie heute an.\n\nGruß {ich}");
   assert.equal(r.data.canEdit, true);
   benReply = r.data.id;
-  assert.equal((await call("POST", "/api/text-templates", { headers: CARLA, body: { kind: "activity", title: "Updates", body: "Windows-Updates installiert, Neustart durchgeführt." } })).status, 201);
+  const team = await call("POST", "/api/text-templates", { body: { kind: "activity", title: "Updates", body: "Windows-Updates installiert, Neustart durchgeführt." } });
+  assert.equal(team.status, 201);
+  assert.equal(team.data.scope, "team", "Administratoren legen ohne Angabe wie früher einen Team-Baustein an");
 
   const forCarla = (await call("GET", "/api/text-templates", { headers: CARLA })).data.templates;
-  assert.equal(forCarla.length, 2);
-  assert.equal(forCarla.find((t) => t.id === benReply).canEdit, false);
-  assert.equal((await call("GET", "/api/text-templates")).data.templates.every((t) => t.canEdit), true, "Admin darf alle ändern");
+  assert.deepEqual(forCarla.map((t) => t.title), ["Updates"], "Carla sieht den Team-Baustein, nicht den persönlichen von Ben");
+  assert.equal(forCarla[0].canEdit, false);
+  assert.equal((await call("GET", "/api/text-templates")).data.templates.every((t) => t.canEdit), true, "Admin darf alle sichtbaren ändern");
 
-  const replies = (await call("GET", "/api/text-templates?kind=reply")).data.templates;
+  const replies = (await call("GET", "/api/text-templates?kind=reply", { headers: BEN })).data.templates;
   assert.deepEqual(replies.map((t) => t.title), ["Rückruf vereinbart"]);
   assert.equal((await call("GET", "/api/text-templates?kind=quatsch")).status, 400);
 });
 
-test("Textvorlage: ändern und löschen nur Ersteller oder Administrator", async () => {
+test("Textvorlage: persönlich ändert und löscht nur der Besitzer, Team nur die Verwaltung", async () => {
   const body = { kind: "reply", title: "Rückruf", body: "Wir melden uns." };
-  assert.equal((await call("PUT", `/api/text-templates/${benReply}`, { headers: CARLA, body })).status, 403);
-  assert.equal((await call("DELETE", `/api/text-templates/${benReply}`, { headers: CARLA })).status, 403);
+  assert.equal((await call("PUT", `/api/text-templates/${benReply}`, { headers: CARLA, body })).status, 404);
+  assert.equal((await call("DELETE", `/api/text-templates/${benReply}`, { headers: CARLA })).status, 404);
   const own = await call("PUT", `/api/text-templates/${benReply}`, { headers: BEN, body });
   assert.equal(own.status, 200);
   assert.equal(own.data.title, "Rückruf");
-  assert.equal((await call("PUT", `/api/text-templates/${benReply}`, { body: { ...body, title: "Rückruf (Admin)" } })).status, 200);
+  const teamId = (await call("GET", "/api/text-templates?kind=activity")).data.templates[0].id;
+  assert.equal((await call("PUT", `/api/text-templates/${teamId}`, { headers: BEN, body: { kind: "activity", title: "Updates", body: "x" } })).status, 403);
+  assert.equal((await call("DELETE", `/api/text-templates/${teamId}`, { headers: BEN })).status, 403);
+  assert.equal((await call("PUT", `/api/text-templates/${teamId}`, { body: { kind: "activity", title: "Updates (Admin)", body: "x" } })).status, 200);
   assert.equal((await call("PUT", "/api/text-templates/99999", { body })).status, 404);
-  assert.equal((await call("DELETE", `/api/text-templates/${benReply}`)).status, 200);
-  assert.equal((await call("DELETE", `/api/text-templates/${benReply}`)).status, 404);
+  assert.equal((await call("DELETE", `/api/text-templates/${benReply}`, { headers: BEN })).status, 200);
+  assert.equal((await call("DELETE", `/api/text-templates/${benReply}`, { headers: BEN })).status, 404);
+  assert.equal((await call("DELETE", `/api/text-templates/${teamId}`)).status, 200);
 });
 
 test("Textvorlage: Validierung lehnt ab", async () => {

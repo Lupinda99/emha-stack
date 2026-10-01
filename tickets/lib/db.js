@@ -1422,6 +1422,39 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Paket D3 „vorlagen" (2026-10-01): rein
+  // additiv.
+  //  - Textbausteine (text_templates, Migration 12) bekommen einen Bereich (Team/persönlich, Besitzer),
+  //    Kategorie, Kürzel (/kurz im Antwortfeld), aktiv-Schalter und einen Einfüge-Zähler. Bestehende
+  //    Zeilen bleiben Team-Bausteine. Kürzel sind im Team eindeutig und je Besitzer eindeutig.
+  //  - Ticket-Vorlagen (ticket_templates) bekommen Gruppe, „Aufgaben vor dem Schließen erledigen“,
+  //    aktiv und Änderungszeit; die Aufgaben selbst liegen weiter in ticket_checklist (je Ticket) bzw.
+  //    checklist_json (in der Vorlage).
+  //  - tickets.require_checklist_before_close: von der Vorlage übernommen, damit das Schließen auch
+  //    dann fragt, wenn die Vorlage später geändert oder gelöscht wird.
+  {
+    version: 54,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE text_templates ADD COLUMN scope TEXT NOT NULL DEFAULT 'team' CHECK (scope IN ('team','personal'));
+        ALTER TABLE text_templates ADD COLUMN owner TEXT;
+        ALTER TABLE text_templates ADD COLUMN category TEXT;
+        ALTER TABLE text_templates ADD COLUMN shortcut TEXT;
+        ALTER TABLE text_templates ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE text_templates ADD COLUMN usage_count INTEGER NOT NULL DEFAULT 0;
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_text_templates_team_shortcut ON text_templates(shortcut) WHERE scope = 'team' AND shortcut IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_text_templates_personal_shortcut ON text_templates(owner, shortcut) WHERE scope = 'personal' AND shortcut IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_text_templates_owner ON text_templates(owner);
+
+        ALTER TABLE ticket_templates ADD COLUMN team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL;
+        ALTER TABLE ticket_templates ADD COLUMN require_checklist_before_close INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE ticket_templates ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE ticket_templates ADD COLUMN updated_at INTEGER;
+
+        ALTER TABLE tickets ADD COLUMN require_checklist_before_close INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

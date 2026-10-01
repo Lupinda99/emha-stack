@@ -108,6 +108,7 @@ const CSAT = require("./lib/csat");
 const VIEWS = require("./lib/saved-views");
 const USER_NAV = require("./lib/user-nav");
 const TXT = require("./lib/text-templates");
+const REPLY = require("./lib/reply-templates");
 const ALERTS = require("./lib/alerts");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
 const EXPORT_KIT = require("./lib/customer-export-kit");
@@ -1589,6 +1590,19 @@ function createApp(options = {}) {
     return delta;
   }
 
+  // Aufgaben vor dem Schließen (D3): hat die Vorlage „Aufgaben vor dem Schließen erledigen“ gesetzt,
+  // fragt das Lösen/Schließen von Hand nach, solange etwas offen ist. Gilt für den Weg über die
+  // Oberfläche und die API (PATCH), die Massenaktion und „sofort erledigt“ beim Anlegen — nicht für
+  // Automatik, Mail-Eingang, Zusammenführen oder den Kunden im Portal (dort entscheidet kein Techniker).
+  const CLOSING_STATUSES = new Set(["geloest", "geschlossen"]);
+  function openRequiredTasks(row) {
+    if (!row || !row.require_checklist_before_close) return 0;
+    return db.prepare("SELECT COUNT(*) AS n FROM ticket_checklist WHERE ticket_id = ? AND done = 0").get(row.id).n;
+  }
+  function tasksOpenMessage(n) {
+    return `Es ${n === 1 ? "ist noch 1 Aufgabe" : `sind noch ${n} Aufgaben`} offen. Das Ticket lässt sich nur mit ausdrücklicher Bestätigung abschließen.`;
+  }
+
   // Von APPT.registerAppointmentRoutes gesetzt (weiter unten); wird nur zur Laufzeit einer Anfrage gelesen.
   let apptApi = null;
   function setStatus(row, status, actor, now, extra = null) {
@@ -1785,7 +1799,10 @@ function createApp(options = {}) {
     const due = computeDueDates({ createdAt: now, priority: value.priority, contract, defaults: slaDefaults() });
     const template = value.templateId ? db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(value.templateId) : null;
     if (value.templateId && !template) return { error: "Vorlage nicht gefunden", status: 404 };
-    const teamId = value.teamId || null;
+    if (template && template.active != null && !template.active) return { error: "Die Vorlage ist nicht aktiv", status: 400 };
+    // D3: ohne ausdrücklich gewählte Gruppe gilt die der Vorlage (eine inzwischen stillgelegte Gruppe der Vorlage wird übergangen).
+    const templateTeam = template && template.team_id && !teamError(template.team_id) ? template.team_id : null;
+    const teamId = value.teamId || templateTeam || null;
     const badTeam = teamError(teamId);
     if (badTeam) return { error: badTeam, status: 400 };
     const insert = db.prepare(
@@ -1814,6 +1831,8 @@ function createApp(options = {}) {
       if (template) {
         for (const tid of parseJsonArray(template.tags_json)) tagIds.add(Number(tid));
         insertChecklistItems(ticketId, parseJsonArray(template.checklist_json), now);
+        // D3: „Aufgaben vor dem Schließen erledigen“ gehört ab jetzt dem Ticket (auch wenn die Vorlage später geändert wird).
+        if (template.require_checklist_before_close) db.prepare("UPDATE tickets SET require_checklist_before_close = 1 WHERE id = ?").run(ticketId);
         addEvent(ticketId, actor, "template", { name: template.name }, now);
       }
       if (value.checklist && value.checklist.length) insertChecklistItems(ticketId, value.checklist, now);
@@ -2186,6 +2205,10 @@ function createApp(options = {}) {
     return {
       id: row.id, name: row.name, title: row.title, description: row.description, priority: row.priority,
       category: row.category, tagIds, tags: known, checklist: parseJsonArray(row.checklist_json), createdAt: row.created_at,
+      // D3: Gruppe, Pflicht vor dem Schließen, aktiv, Änderungszeit.
+      teamId: row.team_id || null, teamName: row.team_id ? teamName(row.team_id) : null,
+      requireChecklistBeforeClose: !!row.require_checklist_before_close, active: row.active == null ? true : !!row.active,
+      updatedAt: row.updated_at || row.created_at,
     };
   }
 
@@ -2298,10 +2321,53 @@ function createApp(options = {}) {
     autoPending.add(p);
   }
 
-  // Antwortvorlage einsetzen: dieselben Platzhalter wie im Browser; {ich} ist hier das Team.
+  // Antwortvorlage einsetzen (Automatik): dieselben Variablen wie in der Oberfläche (lib/reply-templates.js);
+  // der „Techniker“ ist hier das Team. Was sich nicht auflösen lässt, verschwindet — in einer Mail an den
+  // Kunden soll nie ein [?name] stehen, und vorher schaut kein Mensch drauf.
   function fillReplyTemplate(body, ticket) {
-    const values = { "{kunde}": customerName(ticket.customer_id) || "", "{ticket}": ticketLabel(ticket.number), "{melder}": ticket.reporter_name || "", "{ich}": "Ihr Support-Team" };
-    return String(body).replace(/\{(kunde|ticket|melder|ich)\}/g, (m) => values[m]);
+    const customer = q.customer.get(ticket.customer_id);
+    const ctx = REPLY.contextFrom({
+      ticket, customerName: customer ? customer.name : "", contactName: contactNameOf(ticket, customer), reporterName: ticket.reporter_name,
+      actorName: "Ihr Support-Team", brandName: BRAND_NAME,
+    });
+    ctx["techniker.vorname"] = ""; // das Team hat keinen Vornamen
+    return REPLY.resolve(body, ctx, { markMissing: false }).text;
+  }
+
+  // Name des Ansprechpartners (Kontakt des Kunden) eines Tickets; leer, wenn keiner gesetzt ist oder der
+  // Kundenstamm ihn nicht kennt. Der Melder des Tickets ist der Rückfall (contextFrom).
+  function contactNameOf(ticket, customer) {
+    if (!ticket || !ticket.contact_central_id || !customer || !customer.central_id) return "";
+    try {
+      const c = sync.listContacts(customer.central_id).find((x) => x && !x.deletedAt && String(x.id) === String(ticket.contact_central_id));
+      return c ? String(c.name || "") : "";
+    } catch {
+      return "";
+    }
+  }
+
+  // Werte für die Variablen eines Textbausteins (Vorschau): nur Tickets, die der Nutzer sehen darf.
+  async function replyTemplateContext(req, ticketId, fallback = null) {
+    const u = authUser(req);
+    let ticket = null;
+    let customer = null;
+    if (ticketId != null) {
+      ticket = q.ticket.get(ticketId);
+      if (!ticket || !VIS.isActiveCustomerId(db, ticket.customer_id) || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return { status: 404, error: "Ticket nicht gefunden" };
+      customer = q.customer.get(ticket.customer_id);
+    }
+    // Kein Ticket (z. B. im Angebot): die Oberfläche nennt Kunde, Ansprechpartner und Nummer selbst.
+    const own = ticket ? null : fallback;
+    let companyName = "";
+    try { companyName = ((await stackMail.companyInfo()) || {}).name || ""; } catch { /* dann der Markenname */ }
+    return {
+      ctx: REPLY.contextFrom({
+        ticket, customerName: customer ? customer.name : own ? own.customerName : "",
+        contactName: ticket ? contactNameOf(ticket, customer) : own ? own.contactName : "", reporterName: ticket ? ticket.reporter_name : "",
+        ticketLabel: own ? own.ticketLabel : "",
+        actorName: userDisplayNames().get(u.username) || u.name || u.username, companyName, brandName: BRAND_NAME,
+      }),
+    };
   }
 
   // Ein Schritt. Liefert { done, note }: done = das Ticket hat sich wirklich geändert (oder es ging
@@ -2381,7 +2447,7 @@ function createApp(options = {}) {
       case "reply": {
         const blocker = replyBlocker(ticket);
         if (blocker) return { done: false, note: `übersprungen: ${blocker}` };
-        const tpl = db.prepare("SELECT * FROM text_templates WHERE id = ? AND kind = 'reply'").get(step.templateId);
+        const tpl = db.prepare("SELECT * FROM text_templates WHERE id = ? AND kind = 'reply' AND scope = 'team'").get(step.templateId);
         if (!tpl) return { done: false, note: "Antwortvorlage nicht (mehr) vorhanden" };
         const body = fillReplyTemplate(tpl.body, ticket);
         const commentId = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 0, ?)").run(ticketId, "automatik", body, now).lastInsertRowid;
@@ -3326,10 +3392,12 @@ function createApp(options = {}) {
     const v = V.validateTemplate(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const t = v.value;
+    if (t.teamId != null && !q.team.get(t.teamId)) return res.status(400).json({ error: "Gruppe der Vorlage nicht gefunden" });
     try {
+      const now = Date.now();
       const info = db
-        .prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), Date.now());
+        .prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, team_id, require_checklist_before_close, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), t.teamId, t.requireChecklistBeforeClose ? 1 : 0, t.active ? 1 : 0, now, now);
       res.status(201).json({ id: info.lastInsertRowid });
     } catch (err) {
       if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Eine Vorlage mit diesem Namen existiert bereits" });
@@ -3343,9 +3411,11 @@ function createApp(options = {}) {
     const v = V.validateTemplate(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const t = v.value;
+    // Eine schon gesetzte, inzwischen stillgelegte Gruppe darf stehen bleiben (wie am Ticket).
+    if (t.teamId != null && t.teamId !== row.team_id && !q.team.get(t.teamId)) return res.status(400).json({ error: "Gruppe der Vorlage nicht gefunden" });
     try {
-      db.prepare("UPDATE ticket_templates SET name = ?, title = ?, description = ?, priority = ?, category = ?, tags_json = ?, checklist_json = ? WHERE id = ?")
-        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), row.id);
+      db.prepare("UPDATE ticket_templates SET name = ?, title = ?, description = ?, priority = ?, category = ?, tags_json = ?, checklist_json = ?, team_id = ?, require_checklist_before_close = ?, active = ?, updated_at = ? WHERE id = ?")
+        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), t.teamId, t.requireChecklistBeforeClose ? 1 : 0, t.active ? 1 : 0, Date.now(), row.id);
       res.json({ ok: true });
     } catch (err) {
       if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Eine Vorlage mit diesem Namen existiert bereits" });
@@ -4123,6 +4193,9 @@ function createApp(options = {}) {
           const r = resolveActivity(activity, { ticket, actor: u.username });
           // Wirft, damit die Transaktion samt Ticket zurückrollt (siehe Kommentar oben).
           if (r.error) throw Object.assign(new Error(r.error), { activityError: true });
+          // D3: bringt die Vorlage Pflicht-Aufgaben mit, ist das Ticket nicht „sofort erledigt“.
+          const openTasks = openRequiredTasks(ticket);
+          if (openTasks > 0) throw Object.assign(new Error(tasksOpenMessage(openTasks)), { tasksOpen: openTasks });
           insertActivity(ticket, r.value, { actor: u.username, now });
           // Derselbe Weg wie ein Statuswechsel per PATCH: setStatus schreibt Verlauf und Ereignis,
           // afterTicketChange (nach dem Commit) Gelöst-Mail und Beobachter-Benachrichtigung.
@@ -4132,6 +4205,7 @@ function createApp(options = {}) {
       })();
     } catch (err) {
       if (err.activityError) return res.status(400).json({ error: `Tätigkeit: ${err.message}` });
+      if (err.tasksOpen) return res.status(409).json({ error: err.message, code: "tasks_open", openTasks: err.tasksOpen });
       throw err;
     }
     if (result.error) return res.status(result.status).json({ error: result.error });
@@ -4171,6 +4245,7 @@ function createApp(options = {}) {
     t.tags = tagsForTickets([row.id]).get(row.id) || [];
     t.checklist = checklistFor(row.id, names);
     t.checklistDone = t.checklist.filter((i) => i.done).length;
+    t.requireChecklistBeforeClose = !!row.require_checklist_before_close;
     t.attachments = attachments.filter((a) => !a.commentId);
     t.watching = N.isWatching(db, row.id, u.username);
     t.watcherCount = N.watchers(db, row.id).length;
@@ -4518,13 +4593,21 @@ function createApp(options = {}) {
     }
     const u = authUser(req);
     const now = Date.now();
+    // D3: offene Pflicht-Aufgaben der Vorlage — ohne ausdrückliche Bestätigung kein Lösen/Schließen.
+    // (Das Recht „Tickets bearbeiten“ verlangt die Rechte-Tabelle für jeden PATCH; wer nur lesen oder
+    // kommentieren darf, kommt gar nicht bis hierher.)
+    let openTasks = 0;
+    if (p.status !== undefined && p.status !== row.status && CLOSING_STATUSES.has(p.status)) {
+      openTasks = openRequiredTasks(row);
+      if (openTasks > 0 && p.confirmOpenTasks !== true) return res.status(409).json({ error: tasksOpenMessage(openTasks), code: "tasks_open", openTasks });
+    }
     let resolvedNow = false;
     const notices = [];
     let sendAppointmentNotices = null;
     let resolvedChildren = [];
     db.transaction(() => {
       if (p.status !== undefined && p.status !== row.status) {
-        resolvedNow = setStatus(row, p.status, u.username, now).resolvedNow;
+        resolvedNow = setStatus(row, p.status, u.username, now, openTasks > 0 ? { offeneAufgaben: openTasks } : null).resolvedNow;
         // Zukünftige Termine nur mit ausdrücklicher Zustimmung absagen (Rückfrage in der Akte).
         if (p.appointmentsOnClose === "absagen" && (p.status === "geloest" || p.status === "geschlossen")) sendAppointmentNotices = apptApi.cancelFutureOnClose(row, u, now);
         // Problem-Ticket (Paket D2): offene Einzelfälle nur auf ausdrückliche Rückfrage mitlösen.
@@ -4763,6 +4846,17 @@ function createApp(options = {}) {
       return res.status(404).json({ error: `Nicht gefunden: ${ticketIds.filter((i) => !found.has(i)).join(", ")}` });
     }
 
+    // D3: Tickets mit offenen Pflicht-Aufgaben lassen sich nicht per Massenaktion lösen/schließen
+    // (die Bestätigung gibt es nur in der Ticketakte). Nichts wird halb geändert.
+    if (changes.status !== undefined && CLOSING_STATUSES.has(changes.status)) {
+      const blocked = rows.filter((r) => r.status !== changes.status && openRequiredTasks(r) > 0);
+      if (blocked.length) {
+        return res.status(409).json({
+          error: `Offene Pflicht-Aufgaben bei ${blocked.map((r) => ticketLabel(r.number)).join(", ")}. Diese Tickets lassen sich nur einzeln in der Ticketakte mit Bestätigung abschließen.`,
+          code: "tasks_open", ticketIds: blocked.map((r) => r.id),
+        });
+      }
+    }
     const notices = [];
     const resolvedTickets = [];
     const result = db.transaction(() => {
@@ -5266,23 +5360,70 @@ function createApp(options = {}) {
     res.status(201).json({ checklist: checklistFor(row.id, userDisplayNames()) });
   });
 
+  // Aufgaben aus einer Ticket-Vorlage nachträglich anhängen (D3). Die Pflicht „vor dem Schließen
+  // erledigen“ der Vorlage gilt danach auch für dieses Ticket.
+  app.post("/api/tickets/:id/checklist/from-template", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const templateId = Number((req.body || {}).templateId);
+    if (!Number.isInteger(templateId) || templateId < 1) return res.status(400).json({ error: "Bitte eine Vorlage wählen" });
+    const tpl = db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(templateId);
+    if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden" });
+    if (!tpl.active) return res.status(400).json({ error: "Die Vorlage ist nicht aktiv" });
+    const items = parseJsonArray(tpl.checklist_json).map((x) => String(x || "").trim()).filter(Boolean);
+    if (items.length === 0) return res.status(400).json({ error: "Die Vorlage hat keine Aufgaben" });
+    const count = db.prepare("SELECT COUNT(*) AS n FROM ticket_checklist WHERE ticket_id = ?").get(row.id).n;
+    if (count + items.length > V.LIMITS.checklistItems) {
+      return res.status(400).json({ error: `Höchstens ${V.LIMITS.checklistItems} Punkte je Ticket — es sind schon ${count}, die Vorlage bringt ${items.length} mit` });
+    }
+    const u = authUser(req);
+    const now = Date.now();
+    db.transaction(() => {
+      insertChecklistItems(row.id, items, now);
+      if (tpl.require_checklist_before_close) db.prepare("UPDATE tickets SET require_checklist_before_close = 1 WHERE id = ?").run(row.id);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
+      addEvent(row.id, u.username, "tasks_template", { name: tpl.name, count: items.length }, now);
+    })();
+    res.json({ checklist: checklistFor(row.id, userDisplayNames()), requireChecklistBeforeClose: !!q.ticket.get(row.id).require_checklist_before_close });
+  });
+
+  // Ändern einer Aufgabe: Text, erledigt/offen (schreibt den Verlauf, nur bei echter Änderung — wer
+  // zuerst abgehakt hat, bleibt stehen) und Reihenfolge (move: up|down, eine Stelle).
   app.patch("/api/checklist/:id", (req, res) => {
     const item = db.prepare("SELECT * FROM ticket_checklist WHERE id = ?").get(req.params.id);
     if (!item) return res.status(404).json({ error: "Nicht gefunden" });
     const b = req.body || {};
     const u = authUser(req);
     const now = Date.now();
+    if (b.text === undefined && b.done === undefined && b.move === undefined) return res.status(400).json({ error: "Nichts zu ändern (text, done oder move angeben)" });
+    let text;
     if (b.text !== undefined) {
       const v = V.validateChecklistText(b.text);
       if (v.error) return res.status(400).json({ error: v.error });
-      db.prepare("UPDATE ticket_checklist SET text = ? WHERE id = ?").run(v.value, item.id);
+      text = v.value;
     }
-    if (b.done !== undefined) {
-      const done = b.done === true || b.done === 1 || b.done === "1" ? 1 : 0;
-      db.prepare("UPDATE ticket_checklist SET done = ?, done_by = ?, done_at = ? WHERE id = ?").run(done, done ? u.username || null : null, done ? now : null, item.id);
-    }
-    if (b.text === undefined && b.done === undefined) return res.status(400).json({ error: "Nichts zu ändern (text oder done angeben)" });
-    db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, item.ticket_id);
+    if (b.move !== undefined && !["up", "down"].includes(b.move)) return res.status(400).json({ error: "Verschieben: up oder down" });
+    db.transaction(() => {
+      if (text !== undefined) db.prepare("UPDATE ticket_checklist SET text = ? WHERE id = ?").run(text, item.id);
+      if (b.done !== undefined) {
+        const done = b.done === true || b.done === 1 || b.done === "1" ? 1 : 0;
+        if (done !== (item.done ? 1 : 0)) {
+          db.prepare("UPDATE ticket_checklist SET done = ?, done_by = ?, done_at = ? WHERE id = ?").run(done, done ? u.username || null : null, done ? now : null, item.id);
+          addEvent(item.ticket_id, u.username, "task", { text: text !== undefined ? text : item.text, done: !!done }, now);
+        }
+      }
+      if (b.move !== undefined) {
+        const order = db.prepare("SELECT id FROM ticket_checklist WHERE ticket_id = ? ORDER BY position ASC, id ASC").all(item.ticket_id).map((r) => r.id);
+        const from = order.indexOf(item.id);
+        const to = b.move === "up" ? from - 1 : from + 1;
+        if (to >= 0 && to < order.length) {
+          [order[from], order[to]] = [order[to], order[from]];
+          const setPosition = db.prepare("UPDATE ticket_checklist SET position = ? WHERE id = ?");
+          order.forEach((id, i) => setPosition.run((i + 1) * 10, id)); // durchnummeriert: gleiche Positionen im Altbestand verschwinden
+        }
+      }
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, item.ticket_id);
+    })();
     res.json({ checklist: checklistFor(item.ticket_id, userDisplayNames()) });
   });
 
@@ -5649,7 +5790,7 @@ function createApp(options = {}) {
   VIEWS.registerSavedViewRoutes(app, { db, authUser });
   // --- Favoriten (Tickets mit Stern), „Zuletzt besucht“ und Einstellungen der Seitenleiste (je Benutzer) ---
   USER_NAV.register(app, { db, authUser, PERMISSIONS, VIS, ticketLabel });
-  TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames });
+  TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames, renderContext: (req, ticketId, fallback) => replyTemplateContext(req, ticketId, fallback) });
   // --- Materialien -----------------------------------------------------------------------------
   // Vorschläge vor den ":id"-Routen registriert: bei gleichem Verb entschiede sonst die
   // Reihenfolge, ob "suggest" als Kennung gelesen wird (heute gibt es kein GET /api/materials/:id).
@@ -5933,7 +6074,7 @@ function createApp(options = {}) {
     for (const s of flow.steps) {
       if ((s.type === "team" || s.type === "notify") && s.teamId && teamError(s.teamId)) return { status: 400, error: "Gruppe der Aktion nicht gefunden" };
       if (s.type === "tag" && !db.prepare("SELECT 1 FROM tags WHERE id = ?").get(s.tagId)) return { status: 400, error: "Tag der Aktion nicht gefunden" };
-      if (s.type === "reply" && !db.prepare("SELECT 1 FROM text_templates WHERE id = ? AND kind = 'reply'").get(s.templateId)) return { status: 400, error: "Antwortvorlage der Aktion nicht gefunden" };
+      if (s.type === "reply" && !db.prepare("SELECT 1 FROM text_templates WHERE id = ? AND kind = 'reply' AND scope = 'team'").get(s.templateId)) return { status: 400, error: "Antwortvorlage der Aktion nicht gefunden" };
     }
     return null;
   }

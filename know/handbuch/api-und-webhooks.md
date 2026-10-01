@@ -91,6 +91,23 @@ curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"
   -d '{"status":"geloest"}' "$API/tickets/345/status"
 ```
 
+Hat die Ticket-Vorlage „Aufgaben müssen vor dem Schließen erledigt sein“ eingeschaltet und sind
+noch Aufgaben offen, antwortet der Aufruf mit `409` (`conflict`). Erst die Aufgaben abhaken
+(siehe unten), dann schließen.
+
+**Aufgaben eines Tickets** lesen und abhaken (Bereich `tickets:read` bzw. `tickets:write`; `done`
+ist optional, `false` öffnet die Aufgabe wieder; wiederholen ändert nichts):
+
+```
+curl -H "Authorization: Bearer $KEY" "$API/tickets/345/tasks"
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{}' "$API/tickets/345/tasks/17/done"
+```
+
+Die Antwort nennt je Aufgabe `id`, `position`, `text`, `done`, `doneAt`, `doneBy` und unter `summary`
+den Fortschritt (`total`, `done`, `open`, `requiredBeforeClose`). Webhooks melden das Abhaken als
+`ticket.updated`.
+
 **Zeit erfassen:**
 
 ```
