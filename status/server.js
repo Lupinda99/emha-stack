@@ -8,6 +8,8 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { start: startScheduler, evaluateMonitor, acquire, release, inMaintenanceWithParents, monitorUrl: schedulerMonitorUrl } = require("./lib/scheduler");
 const ticketAlerts = require("./lib/ticket-alerts");
 const { normalizeTicketMode, ticketModeFromLegacy } = require("./lib/customer-automation");
@@ -297,6 +299,9 @@ function createApp() {
   // `X-Console-Actor`/`X-Console-Groups` werden hier bewusst nicht ausgewertet: status zeigt
   // jedem angemeldeten Nutzer dieselbe Monitorlage, eine Sichtbarkeitsregel je Nutzer gibt es
   // in dieser App nicht (anders als in know). Kunden im Papierkorb bleiben überall ausgeblendet.
+  // Zentrales Protokoll (P12): settings holt die Handlungen aus alert_log ab — dieselbe Prüfung wie
+  // /attention, dazu die Aufrufer-Allowlist (nur settings) in lib/audit-export.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "status", auth: consoleSecretOk, sources: auditSources(db) }));
   app.get("/api/internal/attention", requireConsoleSecret, (req, res) => {
     const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL });
     res.json({ items: toAttentionItems(alerts) });
