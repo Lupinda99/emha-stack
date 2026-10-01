@@ -21,8 +21,8 @@ process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`)
 const sa = require("../lib/service-auth");
 const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
 
-test("Verdrahtung: /api/internal per Token (Kachel und attention nur customers), App-Sperre am Caddy-Geheimnis", () => {
-  assert.match(src, /INTERNAL_CALLERS = \[\[\/\^\\\/customers\\\/\[\^\/\]\+\\\/summary\\\/\?\$\/, \["customers"\]\], \[\/\^\\\/attention\\\/\?\$\/, \["customers"\]\]\]/);
+test("Verdrahtung: /api/internal per Token (Kachel und attention nur customers, Protokoll nur settings), App-Sperre am Caddy-Geheimnis", () => {
+  assert.match(src, /INTERNAL_CALLERS = \[\[\/\^\\\/customers\\\/\[\^\/\]\+\\\/summary\\\/\?\$\/, \["customers"\]\], \[\/\^\\\/attention\\\/\?\$\/, \["customers"\]\], \[\/\^\\\/audit-export\\\/\?\$\/, \["settings"\]\]\]/);
   assert.match(src, /serviceAuth\.authenticateService\(req, \{ app: "lookup", allow: hit \? hit\[1\] : undefined, legacy: CUSTOMERS_SECRET \}\)/);
   assert.match(src, /if \(!serviceAuth\.hasLegacySecret\(req, INTERNAL_SECRET\)\) \{/);
   const internalUse = src.indexOf('app.use("/api/internal"');

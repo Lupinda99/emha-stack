@@ -6,16 +6,16 @@
 // Zeilen gespeichert. Danach die Tagesjobs: Tagesanker, Aufbewahrung (zählt; löscht nur mit
 // Schalter audit_central_delete_enabled, per Vorgabe aus).
 //
-// Aufruf settings → App: X-Internal-Auth mit dem Geheimnis, das die Route der App heute prüft
-// (CUSTOMERS_INTERNAL_SECRET wie die übrigen Fan-out-Routen; portal: PORTAL_AUDIT_SECRET), dazu
-// X-Stack-Caller: settings (Allowlist der Route). Der Aufruf an customers läuft über den
-// installierten Wrapper lib/customers-caller.js, der ihn mit CUSTOMERS_CALLER_SECRET umstempelt.
-// Mit den Dienst-Tokens (P1) kommt hier der Token-Header dazu (serviceFetch) — die Routen werten
-// dann req.serviceCaller aus.
+// Aufruf settings → App über serviceFetch (Dienst-Token, Paket service-auth): die Route lässt nur den
+// Absender settings zu (req.serviceCaller). Im Übergang zusätzlich das Geheimnis, das die Route heute
+// prüft (CUSTOMERS_INTERNAL_SECRET wie die übrigen Fan-out-Routen; portal: PORTAL_AUDIT_SECRET) und
+// der eigene Name; der Aufruf an customers läuft über den installierten Wrapper
+// lib/customers-caller.js, der ihn mit CUSTOMERS_CALLER_SECRET umstempelt.
 "use strict";
 const L = require("../client/audit-export");
 const AC = require("./audit-central");
 const { kvGet, kvSet } = require("./db");
+const { serviceFetch } = require("./service-auth");
 
 const DEFAULT_SOURCES = [
   { app: "doku", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
@@ -103,8 +103,11 @@ function createCollector({
       const url = `${baseUrl(app)}/api/internal/audit-export?limit=${L.MAX_LIMIT}${cursor ? `&since=${encodeURIComponent(cursor)}` : ""}`;
       let res;
       try {
-        res = await f(url, {
-          headers: { "X-Internal-Auth": secret, "X-Stack-Caller": LOCAL_APP, accept: "application/json" },
+        res = await serviceFetch(app, url, {
+          fetch: f,
+          iss: LOCAL_APP,
+          legacySecret: secret,
+          headers: { accept: "application/json" },
           redirect: "error",
           signal: AbortSignal.timeout(timeoutMs),
         });

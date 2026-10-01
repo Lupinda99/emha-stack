@@ -213,14 +213,11 @@ function createApp(options = {}) {
 
   // Zentrales Protokoll (P12): settings holt das Portal-Prüfprotokoll ab. EIGENES Geheimnis
   // PORTAL_AUDIT_SECRET (nur portal + settings) — nicht PORTAL_ADMIN_SECRET, das settings sonst
-  // Einladen/Sitzungen beenden/Purge öffnen würde. Leer = zu (404). Vor dem INTERNAL_SECRET-Gate,
-  // aus demselben Grund wie der Verwaltungsrouter darüber; Aufrufer-Allowlist in lib/audit-export.js.
-  function auditAuthOk(req) {
-    const secret = process.env.PORTAL_AUDIT_SECRET || "";
-    if (!secret) return false;
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(secret);
-    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  // Einladen/Sitzungen beenden/Purge öffnen würde. Vor dem INTERNAL_SECRET-Gate, aus demselben Grund
+  // wie der Verwaltungsrouter darüber. Seit Welle C: Dienst-Token mit Absender nur settings
+  // (lib/service-auth.js); im Übergang zusätzlich PORTAL_AUDIT_SECRET (leer = nur noch per Token).
+  function auditAuthOk(req, allow = ["settings"]) {
+    return serviceAuth.authenticateService(req, { app: "portal", allow, legacy: process.env.PORTAL_AUDIT_SECRET || "" }).ok;
   }
   app.get("/api/internal/audit-export", createAuditExport({ app: "portal", auth: auditAuthOk, sources: auditSources(db) }));
 

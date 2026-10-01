@@ -54,9 +54,12 @@ test("nur settings", async () => {
 
 test("Verdrahtung: Route hinter der /api/internal-Sperre, neben /attention", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
-  const gate = src.indexOf('app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET));');
+  // Welle C: die Sperre prüft seit P1 Dienst-Tokens mit Absender-Allowlist (internalCallersFor).
+  const gate = src.indexOf('app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET, internalCallersFor));');
   const route = src.indexOf('app.get("/api/internal/audit-export", createAuditExport({ app: "know", sources: auditSources(() => pool) }));');
   const attention = src.indexOf('app.get("/api/internal/attention"');
   assert.ok(gate > 0 && route > gate, "hinter der Sperre");
   assert.ok(Math.abs(route - attention) < 1500, "neben /attention");
+  const { internalCallersFor } = require("../lib/customersInternal");
+  assert.deepEqual(internalCallersFor({ path: "/audit-export" }), ["settings"], "nur settings (Dienst-Token)");
 });

@@ -67,7 +67,8 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // Seit Paket service-auth: Dienst-Token, Kachel und attention nur vom Kundenstamm (übrige Pfade:
 // jede App aus SERVICE_PUBKEYS); CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
 const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-const INTERNAL_CALLERS = [[/^\/customers\/[^/]+\/summary\/?$/, ["customers"]], [/^\/attention\/?$/, ["customers"]]];
+// Welle C: das zentrale Protokoll (P12) holt nur settings ab.
+const INTERNAL_CALLERS = [[/^\/customers\/[^/]+\/summary\/?$/, ["customers"]], [/^\/attention\/?$/, ["customers"]], [/^\/audit-export\/?$/, ["settings"]]];
 app.use("/api/internal", (req, res, next) => {
   const hit = INTERNAL_CALLERS.find(([re]) => re.test(req.path));
   if (!serviceAuth.authenticateService(req, { app: "lookup", allow: hit ? hit[1] : undefined, legacy: CUSTOMERS_SECRET }).ok) {

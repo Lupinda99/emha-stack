@@ -266,12 +266,13 @@ async function pageSources(cursor, limit, sources) {
   return { entries, cursor: next, hasMore };
 }
 
-// Express-Handler. `auth(req)` = die vorhandene Geheimnisprüfung der App (false → 404 wie bei ihren
-// übrigen internen Routen); `sources` = Liste oder Funktion, die sie liefert.
+// Express-Handler. `auth(req, allow)` = die vorhandene Prüfung der App (Dienst-Token mit erlaubten
+// Absendern `allow` = ["settings"], im Übergang ihr Geheimnis; false → 404 wie bei ihren übrigen
+// internen Routen); `sources` = Liste oder Funktion, die sie liefert.
 function createExportHandler({ app, auth = null, sources }) {
   return async function auditExport(req, res, next) {
     try {
-      if (auth && !auth(req)) return res.status(404).end();
+      if (auth && !auth(req, [ALLOWED_CALLER])) return res.status(404).end();
       if (!callerAllowed(req)) return res.status(403).json({ error: "Nur settings darf das Protokoll abholen." });
       const list = typeof sources === "function" ? sources() : sources;
       const q = parseQuery(req.query, { tables: list.map((s) => s.table) });

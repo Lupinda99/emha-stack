@@ -44,6 +44,8 @@ const INTERNAL_CALLERS = [
   [/^\/related\/?$/, ["customers"]],
   [/^\/assistant-catalog\/?$/, ["customers"]],
   [/^\/events\/outbox-(status|retry)\/?$/, ["customers"]],
+  // Welle C: das zentrale Protokoll (P12) holt nur settings ab.
+  [/^\/audit-export\/?$/, ["settings"]],
 ];
 function internalCallersFor(req) {
   const hit = INTERNAL_CALLERS.find(([re]) => re.test(req.path));
