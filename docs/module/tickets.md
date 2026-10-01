@@ -915,10 +915,40 @@ Portal `portal/public/angebote.{html,js}`. Handbuch: Kapitel „Angebote und Bes
   (Vorgabe **aus**, `lib/settings.js#reportMonthlyAuto`). Eingeschaltet verschickt der Minutenjob
   am 1. jedes Monats, 06:00–07:59 Uhr Ortszeit, an `tool-tickets` je Kunde mit Aktivität im
   Vormonat ein Ereignis `tickets.report_monthly` mit dem PDF als Anhang (settings-notify kann seit
-  2026-09-24 Anhänge, Vertrag Einstellungen 5.3). Merker im Speicher plus settings' `dedupeKey`
-  verhindern Doppelversand, wie beim RMM-Monatsbericht in `doku`
+  2026-09-24 Anhänge, Vertrag Einstellungen 5.3). Gegen Doppelversand schützen die Tabelle
+  `report_runs` (Migration 50, siehe „Kundenbericht“ unten; vorher ein Merker im Speicher) plus
+  settings' `dedupeKey`, wie beim RMM-Monatsbericht in `doku`
   (`rmm-monthly-report-routes.js#createMonthlyReportJob`, dasselbe Muster).
-- Keine Migration: reine Auswertung vorhandener Tabellen (`tickets`, `time_entries`, `contracts`).
+- Die Auswertung selbst braucht keine Migration (`tickets`, `time_entries`, `contracts`); die
+  Tabelle `report_runs` kam mit dem Kundenbericht.
+
+### Kundenbericht (P10 monatsbericht, Nachtlauf „Verbundenheit“ 2026-10-01)
+- Der Monatsbericht ist der **eine Kundenbericht**: `lib/customer-report.js#enrich` ergänzt den Bericht
+  aus `lib/monthly-report.js` um `availability` (status), `security` (doku), `deadlines` (doku +
+  eigene Verträge), `csat` und `notes`. Die Quellen holt `lib/report-sources.js` mit
+  `CUSTOMERS_INTERNAL_SECRET` (`X-Origin-App: tickets`, 5 s Zeitlimit); jeder Fehler ist
+  `{ available: false, reason }` und wird im PDF/auf dem Bildschirm zu „Keine Daten verfügbar“ mit
+  Grund — der Bericht entsteht immer. Ohne zentrale Kundenkennung wird gar nicht erst angefragt.
+  - status `GET /api/internal/report/monthly?customer=<central>&month=JJJJ-MM`: Verfügbarkeit %,
+    Störungen und Ausfallminuten je Monitor (nur http/tcp/ping/dns/smtp) und gesamt, nach Prüfungen
+    gewichtet (`status/lib/monthly-report.js`).
+  - doku `GET /api/internal/report/monthly?customer=&month=`: Geräte, Patch-Compliance, Backup,
+    Virenschutz, Alarme am Monatsende, verdichtet aus dem RMM-Monatsbericht
+    (`doku/lib/customer-report.js`).
+  - doku `GET /api/internal/deadlines?customer=&days=90` (P17, Normalform `{kind, title, due,
+    daysLeft, url, severity}`) und `GET /api/csat/summary` (P16, über `app.publicApi.dispatcher`,
+    404/403 = Abschnitt entfällt). Beide werden nur **aufgerufen**; ihre Routen stehen in den
+    Paketen P17/P16.
+  - Fristen der eigenen Verträge: aktive Verträge mit `renews_at` in den nächsten 90 Tagen oder
+    bereits verstrichen, direkt aus `contracts`.
+- PDF-Reihenfolge: Zusammenfassung, Tickets und SLA, Zeiten, Verfügbarkeit, Geräte und Sicherheit,
+  Fristen, Zufriedenheit, Hinweise. Bildschirm: dieselben Karten (`monthlyExtraHtml` in `app.js`).
+- **Management-CSV** `GET /api/reports/monatsuebersicht.csv?month=`: eine Zeile je aktivem Kunde
+  (`CSV_COLUMNS` in `lib/customer-report.js`), BOM/Semikolon/CRLF, Dezimalkomma, leer statt 0 bei
+  fehlenden Daten, keine Beträge. Rechte wie alle `GET /api/reports/…` (`abrechnung.sehen`).
+- **Migration 50** `report_runs(month, kind, sent_at, sent_by, detail)`, `UNIQUE(month, kind)`:
+  `runMonthlyReportSend` prüft und schreibt dort (erst nach vollständigem Erfolg), ein Lauf zur
+  Zeit. Ablage der freigegebenen PDFs unverändert `portal_reports` (BLOB in der SQLite-Datei).
 
 ### Meldeformular (öffentlich)
 - Je Kunde ein Token (24 Byte, base64url), aktivieren / deaktivieren / erneuern in der
