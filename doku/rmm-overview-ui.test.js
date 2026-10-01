@@ -418,8 +418,7 @@ test("index.html: Skript nach device-table-ui.js, geänderte Dateien mit neuer V
   // Genaue Versionsnummern ändern sich bei jedem Zusammenführen; geprüft wird nur, dass die in dieser Runde
   // geänderten Dateien eine Version aus dieser Runde tragen (sonst liefert der Browser die alte aus dem Cache).
   for (const f of ["app.js", "device-page-ui.js", "styles.css", "rmm-overview-ui.js"]) {
-    // Die Versionsmarke ist eine Runden-Marke (20260930-ninja10, 20261002-d4 …): Datum, Bindestrich, Kennung.
-    assert.match(html, new RegExp(`/${f.replace(".", "\\.")}\\?v=\\d{8}-[a-z]+\\d*[a-z]?"`), f);
+    assert.match(html, new RegExp(`/${f.replace(".", "\\.")}\\?v=20260930-ninja\\d+[a-z]?"`), f);
   }
 });
 
