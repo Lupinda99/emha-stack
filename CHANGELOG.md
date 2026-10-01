@@ -8,6 +8,24 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Wiederkehrende Störungen und Problem-Tickets, Nachtlauf „Verbundenheit“ D2, 2026-10-01)
+- **Erkennung in tickets** (`lib/recurrence.js`): „Alarm wiederholt“ — derselbe Alarmschlüssel (Quelle + externe
+  ID) 3× in 30 Tagen, gezählt werden neue Alarmzeilen und „erneut ausgelöst“ nach einer Erholung, nicht die
+  Wiederholungen des Senders; „Anfrage wiederholt“ — gleicher Kunde, gleiche Kategorie, ähnlicher Titel
+  (normalisiert, Wortmenge oder Trigramme ≥ 0,6) 3× in 60 Tagen. Geprüft beim Anlegen, beim Alarm-Eingang und
+  im Tageslauf; idempotent fortgeschrieben in `ticket_recurrences`.
+- **Problem-Tickets mit Einzelfällen**: `tickets.parent_id` (eine Ebene, keine Zyklen, gleicher Kunde). Ticketakte
+  mit Marker „Wiederkehrend (n× in N Tagen)“, „Problem-Ticket anlegen“ (Kategorie Problem, im Portal verborgen),
+  „Zu Problem hinzufügen“, „Ignorieren“ mit Grund, „Passenden Wissenseintrag prüfen“ (know-Suche); Eltern-Chip am
+  Einzelfall, Tabelle „Einzelfälle“ am Problem-Ticket; beim Lösen Rückfrage „n Einzelfälle mitlösen?“ (Lösung als
+  interne Notiz, Melder-Mail wie immer). Übersicht **Auswertung → Wiederkehrende Störungen** (`#/wiederkehrend`).
+- **Verbunden**: Ereignis `ticket.recurrence_detected` im Katalog (Kopien in allen Apps), Attention „Wiederkehrende
+  Störung bei <Kunde>“ (info, dedupeKey mit Kalenderwoche), Cockpit-Zahl „Wiederkehrende Muster“ in der
+  Kundenakte, Hinweis „Alarm 4× in 30 Tagen – Problem-Ticket T-…“ auf der doku-Geräteseite über
+  `GET /api/internal/recurrences?customer=&device=` (nur Absender doku).
+- **tickets Migration 53**: `tickets.parent_id`, `ticket_recurrences` (in `VIS.CUSTOMER_REFS`). Demo-Daten: drei
+  gleichartige Tickets und ein Alarm 3× bei der Musterbau GmbH.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten
