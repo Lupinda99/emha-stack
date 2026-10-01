@@ -313,7 +313,7 @@
         "type": "object",
         "properties": {
           "id": { "type": "string", "format": "uuid" },
-          "event": { "type": "string", "enum": ["ticket.created", "ticket.updated", "ticket.status_changed", "ticket.commented", "alert.created", "ping"] },
+          "event": { "type": "string", "description": "ticket.created, ticket.updated, ticket.status_changed, ticket.commented, alert.created, ping — oder ein Typ des Ereigniskatalogs (device.offline, alarm.raised, backup.failed, knowledge.created …); dann steht das Ereignis in data.event", "examples": ["ticket.created", "device.offline"] },
           "createdAt": { "type": "string", "format": "date-time" },
           "data": {
             "type": "object",
@@ -322,7 +322,21 @@
               "change": { "type": "object", "properties": { "from": { "type": ["string", "null"] }, "to": { "type": ["string", "null"] } } },
               "changes": { "type": "array", "items": { "type": "string" } },
               "comment": { "$ref": "#/components/schemas/Comment" },
-              "alert": { "type": "object" }
+              "alert": { "type": "object" },
+              "event": {
+                "type": "object",
+                "description": "Nur bei Typen des Ereigniskatalogs (Ereignis-Rückgrat): id, type, title, ts, customerId, actor, subject (type, id, label, url, ref), data",
+                "properties": {
+                  "id": { "type": "string" },
+                  "type": { "type": "string" },
+                  "title": { "type": "string" },
+                  "ts": { "type": "string", "format": "date-time" },
+                  "customerId": { "type": ["string", "null"] },
+                  "actor": { "type": "object" },
+                  "subject": { "type": "object" },
+                  "data": { "type": "object" }
+                }
+              }
             }
           }
         }

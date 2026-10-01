@@ -1539,7 +1539,14 @@ DNS-Auflösung mit `lib/ssrf-guard.js`, verbunden wird mit genau dieser Adresse 
 `lookup`, TLS prüft den Hostnamen), Weiterleitungen werden nicht verfolgt. Ereignisse
 `ticket.created`, `ticket.updated` (je Takt und Ticket zusammengefasst, `changes` = Arten aus dem
 Verlauf), `ticket.status_changed` (`change.from/to`), `ticket.commented` (interne Notizen nur mit
-Schalter), `alert.created` (neue Zeile in `ticket_alerts`). Ein Takt alle 5 s (`start()`) liest
+Schalter), `alert.created` (neue Zeile in `ticket_alerts`). Seit dem Ereignis-Rückgrat (2026-10-01)
+zusätzlich jeder Typ des Katalogs `lib/stack-events.js` (Geräte, Alarme, Backups, Wissen, Portal …):
+customers liefert sie an `POST /api/internal/events/ingest` (consoleAuthOk), `ingestStackEvents()`
+legt je abonniertem Webhook eine Zustellung an (`stack_event_id`, Migration 47, eindeutig je
+Webhook), Recht `perm` des Katalogeintrags beim Besitzer, Ticket-Typen nach Sichtbarkeit; lokal
+entstehende Namen (`ticket.created`, `ticket.commented`) nie zusätzlich. `lib/stack-relay.js` legt
+`ticket.assigned`/`ticket.commented` aus `ticket_events`/`ticket_comments` in die Outbox
+(`stack_event_cursor`). Ein Takt alle 5 s (`start()`) liest
 `ticket_events`/`ticket_comments`/`ticket_alerts` ab `webhook_cursor` — erfasst damit jeden
 Änderungsweg (Oberfläche, API, Mail, Portal, Regeln, 3CX). Nur Tickets, die der **Besitzer** des
 Webhooks sehen darf; settings nicht erreichbar → Takt wartet, ohne den Stand zu verschieben;
