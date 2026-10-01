@@ -10,6 +10,7 @@
 // (die Oberfläche fällt dann auf die bekannten Namen zurück). Ergebnis 5 Minuten im Speicher.
 "use strict";
 
+const { serviceFetch } = require("./service-auth");
 const CACHE_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 4000;
 
@@ -25,8 +26,10 @@ function createStaffDirectory({
     if (!secret) return null;
     if (cache && now() - cache.at < cacheMs) return cache.users;
     try {
-      const res = await fetchImpl(`${String(url).replace(/\/+$/, "")}/api/internal/users`, {
-        headers: { "X-Internal-Auth": secret, accept: "application/json" },
+      const res = await serviceFetch("settings", `${String(url).replace(/\/+$/, "")}/api/internal/users`, {
+        fetch: fetchImpl,
+        legacySecret: secret,
+        headers: { accept: "application/json" },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (!res.ok) return cache ? cache.users : null;

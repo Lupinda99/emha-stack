@@ -7,6 +7,7 @@
 // erreichbarer Service Desk verliert den Auftrag also nicht (täglicher Aufräumlauf, lib/trash.js).
 // Ohne Geheimnis bleibt der Eintrag liegen, bis es gesetzt ist. Wirft nie.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 const crypto = require("crypto");
 
 function emailHash(email) {
@@ -39,9 +40,11 @@ async function scrub(contactCentralId, hash, { fetchImpl = null, timeoutMs = 500
   if (!secret) return { ok: false, reason: "kein-secret" };
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   try {
-    const res = await doFetch(`${baseUrl}/api/internal/contacts/${encodeURIComponent(contactCentralId)}/anonymize`, {
+    const res = await serviceFetch("tickets", `${baseUrl}/api/internal/contacts/${encodeURIComponent(contactCentralId)}/anonymize`, {
+      fetch: doFetch,
       method: "POST",
-      headers: { "X-Internal-Auth": secret, "content-type": "application/json", accept: "application/json" },
+      legacySecret: secret,
+      headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify(hash ? { emailHash: hash } : {}),
       signal: AbortSignal.timeout(timeoutMs),
     });

@@ -4,38 +4,58 @@
 //
 // Einmal ganz oben in server.js:  require("./lib/customers-caller").install({ app: "<app>" });
 //
-// Danach bekommt jeder fetch() an den Kundenstamm (Origin von CUSTOMERS_URL, Pfad /api/internal/*,
-// nicht /api/internal/portal/*) das eigene Geheimnis CUSTOMERS_CALLER_SECRET (compose:
-// ${CUSTOMERS_SECRET_<APP>:-}) als X-Internal-Auth und den Absendernamen als X-Stack-Caller —
-// unabhängig davon, was die Aufrufstelle selbst gesetzt hat (meist das gemeinsame
-// CUSTOMERS_INTERNAL_SECRET, künftig evtl. nichts). So müssen die vielen Aufrufstellen
-// (customers-sync, stack-events, stack-branding, Proxys …) nicht einzeln angefasst werden, und
-// Aufrufe an ANDERE Dienste bleiben unverändert.
+// install() legt zugleich die eigene Identität für service-auth.js fest (Dienst-Tokens, Paket
+// service-auth 2026-10-01; die Kopie liegt daneben). Danach bekommt jeder fetch() an den
+// Kundenstamm (Origin von CUSTOMERS_URL, Pfad /api/internal/*, nicht /api/internal/portal/*) das
+// eigene Geheimnis CUSTOMERS_CALLER_SECRET (compose: ${CUSTOMERS_SECRET_<APP>:-}) als altes
+// Geheimnis, den Absendernamen und — falls die Aufrufstelle keins mitgibt — ein Dienst-Token
+// (aud customers). Aufrufstellen nutzen serviceFetch/serviceHeaders aus service-auth.js; dieser
+// Wrapper ist der Übergang für das Kundenstamm-eigene Geheimnis. Aufrufe an ANDERE Dienste bleiben
+// unverändert.
 //
-// Ist CUSTOMERS_CALLER_SECRET leer, ändert install() nichts (Übergang: customers akzeptiert dann
-// weiter das gemeinsame Geheimnis für diesen Dienst, siehe customers/lib/caller-auth.js).
+// Ist CUSTOMERS_CALLER_SECRET leer und hat der Dienst keinen eigenen Dienstschlüssel, ändert
+// install() an fetch nichts (Übergang: customers akzeptiert dann weiter das gemeinsame Geheimnis für
+// diesen Dienst, siehe customers/lib/caller-auth.js).
 "use strict";
+const serviceAuth = require("./service-auth");
 
 const INSTALLED = Symbol.for("stack.customersCaller");
-const OWN = new Set(["x-internal-auth", "x-stack-caller"]);
+const LEGACY = "X-Internal-Auth";
+const CALLER = "X-Stack-Caller";
+const TOKEN = serviceAuth.TOKEN_HEADER;
+const OWN = new Set([LEGACY, CALLER].map((h) => h.toLowerCase()));
 
-function stampHeaders(headers, { app, secret }) {
+function stampHeaders(headers, { app, secret, env = process.env }) {
+  const token = () => serviceAuth.signServiceToken({ iss: app, aud: "customers", env });
   if (headers && typeof headers.get === "function" && typeof headers.set === "function") {
     const h = new Headers(headers);
-    h.set("X-Internal-Auth", secret);
-    h.set("X-Stack-Caller", app);
+    if (secret) h.set(LEGACY, secret);
+    h.set(CALLER, app);
+    if (!h.get(TOKEN)) {
+      const t = token();
+      if (t) h.set(TOKEN, t);
+    }
     return h;
   }
   const entries = Array.isArray(headers) ? headers : Object.entries(headers || {});
   const out = {};
-  for (const [k, v] of entries) if (!OWN.has(String(k).toLowerCase())) out[k] = v;
-  out["X-Internal-Auth"] = secret;
-  out["X-Stack-Caller"] = app;
+  let hasToken = false;
+  for (const [k, v] of entries) {
+    const lower = String(k).toLowerCase();
+    if (lower === TOKEN.toLowerCase() && v) hasToken = true;
+    if (!OWN.has(lower) || (lower === LEGACY.toLowerCase() && !secret)) out[k] = v;
+  }
+  if (secret) out[LEGACY] = secret;
+  out[CALLER] = app;
+  if (!hasToken) {
+    const t = token();
+    if (t) out[TOKEN] = t;
+  }
   return out;
 }
 
 // Liefert eine fetch-Funktion, die Aufrufe an den Kundenstamm umstempelt. Für Tests exportiert.
-function wrapFetch(baseFetch, { app, secret, baseUrl }) {
+function wrapFetch(baseFetch, { app, secret, baseUrl, env = process.env }) {
   let origin;
   try { origin = new URL(baseUrl).origin; } catch { return baseFetch; }
   return function customersCallerFetch(input, init) {
@@ -45,7 +65,7 @@ function wrapFetch(baseFetch, { app, secret, baseUrl }) {
         const u = new URL(href);
         const p = u.pathname.toLowerCase();
         if (u.origin === origin && p.startsWith("/api/internal/") && !p.startsWith("/api/internal/portal/")) {
-          init = { ...init, headers: stampHeaders(init && init.headers, { app, secret }) };
+          init = { ...init, headers: stampHeaders(init && init.headers, { app, secret, env }) };
         }
       }
     } catch { /* nie den eigentlichen Aufruf verhindern */ }
@@ -54,14 +74,15 @@ function wrapFetch(baseFetch, { app, secret, baseUrl }) {
 }
 
 function install({ app, env = process.env, target = globalThis } = {}) {
-  const secret = env.CUSTOMERS_CALLER_SECRET || "";
-  if (!app || !secret || typeof target.fetch !== "function" || target[INSTALLED]) return false;
-  if (secret === (env.CUSTOMERS_INTERNAL_SECRET || "")) {
+  if (app) serviceAuth.configure({ app, env });
+  let secret = env.CUSTOMERS_CALLER_SECRET || "";
+  if (secret && secret === (env.CUSTOMERS_INTERNAL_SECRET || "")) {
     console.warn(`customers-caller (${app}): CUSTOMERS_CALLER_SECRET gleicht dem gemeinsamen Geheimnis — ignoriert.`);
-    return false;
+    secret = "";
   }
+  if (!app || (!secret && !serviceAuth.hasOwnKey(app, env)) || typeof target.fetch !== "function" || target[INSTALLED]) return false;
   const baseUrl = env.CUSTOMERS_URL || "http://customers:3000";
-  target.fetch = wrapFetch(target.fetch, { app, secret, baseUrl });
+  target.fetch = wrapFetch(target.fetch, { app, secret, baseUrl, env });
   target[INSTALLED] = true;
   return true;
 }

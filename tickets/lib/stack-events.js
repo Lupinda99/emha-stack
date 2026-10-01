@@ -36,6 +36,8 @@
 "use strict";
 
 const crypto = require("crypto");
+// Dienst-Token für den Kundenstamm (Paket service-auth); Kopie von service-auth.js liegt daneben.
+const { serviceHeaders } = require("./service-auth");
 
 const SCHEMA = "stack.event/1";
 const DEFAULT_INTERVAL_MS = 15000;
@@ -390,12 +392,11 @@ function createEventEmitter({
     try {
       const res = await doFetch(`${root}/api/internal/events`, {
         method: "POST",
-        headers: {
-          "X-Internal-Auth": secret || "",
-          "X-Origin-App": app,
-          "content-type": "application/json",
-          accept: "application/json",
-        },
+        headers: serviceHeaders("customers", {
+          legacySecret: secret,
+          iss: app,
+          headers: { "content-type": "application/json", accept: "application/json" },
+        }),
         body: JSON.stringify({ events }),
         signal: controller.signal,
       });

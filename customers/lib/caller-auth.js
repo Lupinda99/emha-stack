@@ -18,8 +18,14 @@
 //      öffnet das alte Geheimnis /api/internal/* nicht mehr.
 // Falsches oder fehlendes Geheimnis → 401. Das alte Geheimnis bleibt INTERNAL_SECRET dieses
 // Dienstes für alles außerhalb von /api/internal/* (Caddy stempelt es auf die Oberfläche).
+//
+// Dienst-Tokens (Paket service-auth 2026-10-01, lib/service-auth.js): Ein gültiges X-Service-Token
+// (aud customers) bestätigt den Aufrufer = iss; die Allowlist wird dann wie beim eigenen Geheimnis
+// durchgesetzt (403). Ohne gültiges Token gilt der Weg oben weiter — unter SERVICE_AUTH_STRICT=1
+// nicht mehr (401, Log „legacy abgelehnt"), sonst mit Log „legacy akzeptiert (würde ablehnen)".
 "use strict";
 const crypto = require("crypto");
+const serviceAuth = require("./service-auth");
 
 const SYNC = ["doku", "emergency", "runbooks", "speak", "status", "tickets"];
 const PULL = [...SYNC, "go", "know", "labels", "lookup", "share", "settings"];
@@ -80,7 +86,7 @@ function matchRoute(method, relPath) {
   return ROUTES.find((r) => r.methods.includes(m) && r.re.test(relPath)) || null;
 }
 
-function createCallerAuth({ legacySecret = "", appSecrets = parseAppSecrets(), knownCallers = KNOWN_CALLERS, log = console } = {}) {
+function createCallerAuth({ legacySecret = "", appSecrets = parseAppSecrets(), knownCallers = KNOWN_CALLERS, log = console, env = process.env } = {}) {
   const warned = new Set();
   const warnOnce = (key, msg) => {
     if (warned.has(key)) return;
@@ -126,15 +132,24 @@ function createCallerAuth({ legacySecret = "", appSecrets = parseAppSecrets(), k
   function middleware(req, res, next) {
     const p = req.path.toLowerCase();
     if (!(p === "/api/internal" || p.startsWith("/api/internal/")) || p.startsWith("/api/internal/portal/")) return next();
-    const result = check({
-      method: req.method,
-      relPath: p.slice("/api/internal".length) || "/",
-      secret: req.header("X-Internal-Auth"),
-      claimed: req.header("X-Stack-Caller") || req.header("X-Origin-App"),
-    });
+    const relPath = p.slice("/api/internal".length) || "/";
+    const token = serviceAuth.verifyRequestToken(req, { app: "customers", env, log });
+    if (token && token.ok) {
+      const route = matchRoute(req.method, relPath);
+      if (!route || !route.apps.includes(token.iss)) return res.status(403).json({ error: `Dienst ${token.iss} darf diesen Endpunkt nicht aufrufen.` });
+      req.stackCaller = { app: token.iss, verified: true, via: "token" };
+      req.serviceCaller = token.iss;
+      req.serviceAuthVia = "token";
+      return next();
+    }
+    const { secret, claimed } = serviceAuth.legacyCredentials(req);
+    const result = check({ method: req.method, relPath, secret, claimed });
     if (result.status === 401) return res.status(401).type("text/plain").send("Unauthorized");
     if (result.status === 403) return res.status(403).json({ error: `Dienst ${result.app} darf diesen Endpunkt nicht aufrufen.` });
-    req.stackCaller = { app: result.app, verified: result.verified };
+    if (!serviceAuth.admitLegacy(req, { app: "customers", env, log, claimed: result.app || claimed })) return res.status(401).type("text/plain").send("Unauthorized");
+    req.stackCaller = { app: result.app, verified: result.verified, via: "legacy" };
+    req.serviceCaller = result.app || null;
+    req.serviceAuthVia = "legacy";
     next();
   }
 

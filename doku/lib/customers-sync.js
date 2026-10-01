@@ -5,7 +5,8 @@
 // Dateisystem). customers/test/client-copies.test.js vergleicht alle Kopien mit dieser Datei —
 // wer hier etwas ändert, kopiert sie in jede App, sonst bricht die CI.
 //
-// Keine npm-Abhängigkeit, nur Node-20-Standard (fetch, AbortController).
+// Keine npm-Abhängigkeit, nur Node-20-Standard (fetch, AbortController). Braucht die Kopie von
+// service-auth.js daneben (Dienst-Token X-Service-Token, Paket service-auth 2026-10-01).
 //
 // Modell: der Kundenstamm ist die Quelle, die lokale Tabelle der App ist ein CACHE. Gelesen wird
 // aus dem Cache (die App läuft also weiter, wenn der Dienst steht), geschrieben wird immer erst
@@ -25,6 +26,7 @@
 //   });
 //   await sync.start();
 "use strict";
+const { serviceHeaders } = require("./service-auth");
 
 const DEFAULT_INTERVAL_MS = 60000;
 const DEFAULT_FRESH_MS = 30000;
@@ -218,10 +220,11 @@ function createCustomerSync({
   let timer = null;
   let running = null;
 
+  // Je Aufruf neu: das Dienst-Token gilt nur einmal (jti) und höchstens 5 Minuten.
   function headers(actor) {
-    const h = { "X-Internal-Auth": secret || "", "X-Origin-App": app, accept: "application/json" };
+    const h = { accept: "application/json" };
     if (actor) h["X-Actor"] = String(actor).slice(0, 150);
-    return h;
+    return serviceHeaders("customers", { legacySecret: secret, iss: app, headers: h });
   }
 
   // Ein Aufruf des Kundenstamms. Netzfehler und Timeout werden zu CustomersUnavailableError;

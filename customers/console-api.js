@@ -17,6 +17,7 @@
 
 const express = require("express");
 const crypto = require("crypto");
+const { callerApp } = require("./lib/service-auth");
 
 const { listModules, allowedSlugs, bySlug, isAllowed, moduleUrl } = require("./lib/console/modules");
 const { createCache } = require("./lib/console/cache");
@@ -326,13 +327,14 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
   return router;
 }
 
-// Interne Endpunkte der Console-Grundlage. Sie hängen am Kundenstamm-Secret wie `summary` und
-// ignorieren jeden Identitätsheader — hier spricht eine App, kein Mensch.
+// Interne Endpunkte der Console-Grundlage. Sie hängen an der Aufrufer-Prüfung (lib/caller-auth.js)
+// und ignorieren jeden Identitätsheader — hier spricht eine App, kein Mensch. Der Absender ist
+// callerApp(req): per Dienst-Token bestätigt, im Übergang der alte Name.
 function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
   const router = express.Router();
 
   router.post("/events", (req, res) => {
-    const app = headerUtf8(req, "X-Origin-App");
+    const app = callerApp(req);
     const result = ingest(db, req.body, { app });
     if (result.error) return res.status(400).json({ error: result.error });
     res.json(result.value);
@@ -342,7 +344,7 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
   // hat Empfänger und Kanal „In-App" schon aufgelöst; jede andere Herkunft wird abgewiesen, damit
   // kein Modul an den Benachrichtigungs-Vorgaben vorbei in fremde Glocken schreibt.
   router.post("/inbox", (req, res) => {
-    const app = headerUtf8(req, "X-Origin-App");
+    const app = callerApp(req);
     if (app !== "settings") return res.status(403).json({ error: "Nur settings darf den Posteingang füllen" });
     const v = inbox.validatePush(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
@@ -350,7 +352,7 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
   });
 
   router.post("/sync-status", (req, res) => {
-    const app = headerUtf8(req, "X-Origin-App");
+    const app = callerApp(req);
     const result = recordSyncStatus(db, req.body, { app });
     if (result.error) return res.status(400).json({ error: result.error });
     if (result.value.lastError) log.warn(`customers: ${result.value.app} meldet Syncfehler: ${result.value.lastError}`);

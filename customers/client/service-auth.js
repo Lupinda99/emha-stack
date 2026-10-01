@@ -240,6 +240,33 @@ function accept(req, iss, via) {
   return { ok: true, iss: iss || null, via };
 }
 
+// Bausteine für Empfänger mit eigener Übergangslogik (customers/lib/caller-auth.js):
+// Token der Anfrage prüfen (null = keins mitgeschickt; ein ungültiges wird protokolliert) …
+function verifyRequestToken(req, { app, env = process.env, log = console } = {}) {
+  const me = normalizeApp(app) || currentApp(env);
+  const token = headerOf(req, TOKEN_HEADER);
+  if (!token || !me) return null;
+  const v = verifyServiceToken(token, { aud: me, env });
+  if (!v.ok) logLimited(`bad:${v.reason}:${ipOf(req)}:${logPath(req)}`, `service-auth: Token abgelehnt (${v.reason}) ${ipOf(req)} ${logPath(req)}`, log);
+  return v;
+}
+// … die alten Zugangsdaten lesen (Geheimnis + unbestätigter Name) …
+function legacyCredentials(req) {
+  return { secret: headerOf(req, LEGACY_HEADER), claimed: legacyCaller(req) };
+}
+// … und eine Anfrage über den alten Weg einordnen: strict → false (abgelehnt, protokolliert),
+// sonst true (angenommen, protokolliert „würde ablehnen").
+function admitLegacy(req, { app, env = process.env, log = console, claimed = legacyCaller(req) } = {}) {
+  const me = normalizeApp(app) || currentApp(env);
+  const path = logPath(req);
+  if (isStrict(me, env)) {
+    logLimited(`legacy-deny:${claimed}:${path}`, `service-auth: legacy abgelehnt ${claimed || "?"} ${path}`, log);
+    return false;
+  }
+  logLimited(`legacy:${ipOf(req)}:${path}`, `service-auth: legacy akzeptiert (würde ablehnen) ${ipOf(req)} ${path}`, log);
+  return true;
+}
+
 // Kern der Empfängerprüfung. allow = erlaubte iss (Standard: jede App aus SERVICE_PUBKEYS),
 // legacy = altes Geheimnis bzw. Liste/Funktion. Setzt bei Erfolg req.serviceCaller/-AuthVia.
 function authenticateService(req, { app, allow, legacy, env = process.env, log = console } = {}) {
@@ -247,31 +274,23 @@ function authenticateService(req, { app, allow, legacy, env = process.env, log =
   const strict = isStrict(me, env);
   const path = logPath(req);
   const allowList = allow == null ? null : [].concat(listOf(allow)).map(normalizeApp).filter(Boolean);
-  const token = headerOf(req, TOKEN_HEADER);
   let notAllowed = "";
   let tokenReason = "";
-  if (token && me) {
-    const v = verifyServiceToken(token, { aud: me, env });
-    if (v.ok) {
-      if (!allowList || allowList.includes(v.iss)) return accept(req, v.iss, "token");
-      if (strict) {
-        logLimited(`deny:${v.iss}:${path}`, `service-auth: ${v.iss} darf ${req.method || ""} ${path} nicht aufrufen — abgelehnt.`, log);
-        return { ok: false, status: 403, reason: "not-allowed", iss: v.iss };
-      }
-      logLimited(`would:${v.iss}:${path}`, `service-auth: ${v.iss} steht nicht in der Allowlist von ${path} (würde ablehnen).`, log);
-      notAllowed = v.iss;
-    } else {
-      tokenReason = v.reason;
-      logLimited(`bad:${v.reason}:${ipOf(req)}:${path}`, `service-auth: Token abgelehnt (${v.reason}) ${ipOf(req)} ${path}`, log);
+  const v = verifyRequestToken(req, { app: me, env, log });
+  if (v && v.ok) {
+    if (!allowList || allowList.includes(v.iss)) return accept(req, v.iss, "token");
+    if (strict) {
+      logLimited(`deny:${v.iss}:${path}`, `service-auth: ${v.iss} darf ${req.method || ""} ${path} nicht aufrufen — abgelehnt.`, log);
+      return { ok: false, status: 403, reason: "not-allowed", iss: v.iss };
     }
+    logLimited(`would:${v.iss}:${path}`, `service-auth: ${v.iss} steht nicht in der Allowlist von ${path} (würde ablehnen).`, log);
+    notAllowed = v.iss;
+  } else if (v) {
+    tokenReason = v.reason;
   }
   if (hasLegacySecret(req, legacy)) {
     const claimed = legacyCaller(req);
-    if (strict) {
-      logLimited(`legacy-deny:${claimed}:${path}`, `service-auth: legacy abgelehnt ${claimed || "?"} ${path}`, log);
-      return { ok: false, status: 401, reason: "legacy" };
-    }
-    logLimited(`legacy:${ipOf(req)}:${path}`, `service-auth: legacy akzeptiert (würde ablehnen) ${ipOf(req)} ${path}`, log);
+    if (!admitLegacy(req, { app: me, env, log, claimed })) return { ok: false, status: 401, reason: "legacy" };
     return accept(req, notAllowed ? "" : claimed, "legacy");
   }
   if (notAllowed) return { ok: false, status: 403, reason: "not-allowed", iss: notAllowed };
@@ -385,6 +404,9 @@ module.exports = {
   signServiceToken,
   verifyServiceToken,
   authenticateService,
+  verifyRequestToken,
+  legacyCredentials,
+  admitLegacy,
   serviceAuth,
   trustCallerContext,
   serviceFetch,
