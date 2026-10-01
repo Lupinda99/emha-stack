@@ -75,6 +75,7 @@ const { buildZip } = require("./lib/simple-zip");
 const stackMail = require("./lib/stack-mail");
 const assistant = require("./lib/assistant");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
+const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
 const anthropicGuard = require("./lib/anthropic-guard");
 const AI = require("./lib/ai-triage");
 const VIS = require("./lib/visibility");
@@ -6287,6 +6288,9 @@ function createApp(options = {}) {
       callModel: callAssistantModel,
       runSearch: assistantSearch,
       read: assistantRead,
+      // Sammel-Katalog aus dem Widget (Paket P5): wird hier vollständig geprüft; der Host entsteht
+      // aus Slug + DOMAIN, nie aus dem Request.
+      handoff: { entries: ASSISTANT_HANDOFF.sanitizeCatalog(body.assistantCatalog), domain: DOMAIN },
     });
     res.status(result.status).json(result.body);
   });
