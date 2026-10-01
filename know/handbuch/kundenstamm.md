@@ -133,6 +133,52 @@ in [Überwachen und alarmieren](kapitel:ueberwachen-und-alarmieren). Eine Änder
 spätestens einer Minute; sie steht im Änderungsprotokoll unter „Automatik“. Ändern darf, wer das
 Recht „Kunden bearbeiten“ hat.
 
+# Einrichtung
+
+Oben in der Kundenakte steht die Karte **Einrichtung**: der Ablauf „Kunde einrichten“ in neun
+Schritten, jeder mit Zustand als Zeichen und Wort (✓ erledigt, – offen, → übersprungen), wer ihn
+wann erledigt hat und einem Knopf.
+
+| Schritt | Pflicht | Was passiert |
+|---|---|---|
+| Stammdaten vollständig | ja | Geprüft: Name, Straße, PLZ, Ort und E-Mail oder Telefon. |
+| Ansprechpartner mit E-Mail | ja | Geprüft: mindestens ein Ansprechpartner mit E-Mail-Adresse. |
+| Kunde in der IT-Dokumentation | ja | Geprüft: doku übernimmt neue Kunden beim nächsten Abgleich (wenige Minuten). |
+| Vertrag aus Vorlage „Standard“ | ja, überspringbar | **Öffnen** führt in die Verträge im Service Desk; erledigt, sobald dort ein Vertrag des Kunden steht. |
+| Kundenportal und Einladung | nein | **Ausführen** schaltet das Portal ein und lädt den Hauptkontakt ein (Recht „Kundenportal freischalten“). |
+| Domain- und Website-Überwachung | nein | **Ausführen** legt im Monitoring Domain-Ablauf und Zertifikat für die Domain aus „Website“ an (nur Administratoren). |
+| Wissensbereich | nein | **Öffnen** startet in Wissen einen neuen Eintrag mit dem Kunden; der Bereich entsteht mit dem ersten Eintrag. |
+| Notfallkarte aus Vorlage | nein | **Öffnen** führt ins Notfallhandbuch; erledigt, sobald es begonnen ist. |
+| Agent-Registrierung | nein | **Öffnen** führt in der Dokumentation zu den Agenten; dort ein Profil mit 30 Tagen Ablauf anlegen und hier **Abhaken**. |
+
+Jeder Schritt lässt sich gefahrlos wiederholen: zweimal **Ausführen** legt nichts doppelt an und
+lädt nicht zweimal ein. Beim Öffnen der Akte und mit **Alle prüfen** fragt die Karte die anderen
+Apps, was dort schon steht. Wer einen Schritt überspringt, kann einen Grund angeben; er steht im
+Änderungsprotokoll. Sind alle Pflichtschritte erledigt, zeigt die Karte „✓ Einrichtung
+abgeschlossen“ und meldet das einmal als Ereignis in der Zeitleiste. Einrichten darf, wer „Kunden
+bearbeiten“ hat.
+
+# Abbau und Export-Paket
+
+Unten in der Kundenakte (nur für Administratoren) steht **Abbau und Export-Paket**. **Export-Paket
+erstellen** holt die Daten dieses Kunden aus allen Apps und packt sie in ein ZIP:
+
+- je App ein Ordner: Tickets mit Kommentaren, Zeiten, Verträgen, Angeboten (JSON und CSV) und
+  Einsatzprotokollen (PDF); IT-Dokumentation und Schränke (PDF, **ohne Passwörter**); Wissenseinträge
+  (Markdown mit Anhängen); Runbook-Durchläufe; Notfallhandbuch (JSON und PDF); aktive Freigaben (nur
+  die Liste); Monitore mit 90 Tagen Verlauf;
+- `kundenstamm/` mit Stammdaten, Ansprechpartnern und Änderungsprotokoll;
+- `manifest.json` mit Zeitpunkt, Versionen, Zustand je App und einer Prüfsumme je Datei, dazu
+  `LIESMICH.txt`.
+
+Zugangsdaten im Klartext (etwa „Passwort: …“ in einem Ticket) stehen im Paket als „[entfernt]“,
+interne Kommentare fehlen. Antwortet eine App nicht, entsteht das Paket trotzdem; die Liste zeigt
+je App ✓ enthalten, – keine Daten oder ✕ fehlt mit Grund. Ein Paket ist **24 Stunden** abrufbar,
+danach wird es gelöscht; höchstens drei Pakete je Kunde und Stunde. Erstellung und jeder Download
+stehen im Änderungsprotokoll. Passwörter übergibt ihr weiter mit „Alles exportieren“ in der
+Dokumentation (eigenes Recht) oder per Übergabeprotokoll. Die übrigen Abbau-Schritte führt die
+Dokumentation, siehe [Papierkorb und Löschen](kapitel:papierkorb-und-loeschen).
+
 # Änderungsprotokoll
 
 Jede Änderung steht mit Zeitpunkt, Person und Herkunft (auch aus anderen Apps) im Protokoll unten in

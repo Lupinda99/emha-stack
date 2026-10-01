@@ -108,6 +108,9 @@ const VIEWS = require("./lib/saved-views");
 const USER_NAV = require("./lib/user-nav");
 const TXT = require("./lib/text-templates");
 const ALERTS = require("./lib/alerts");
+// Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
+const EXPORT_KIT = require("./lib/customer-export-kit");
+const { buildTicketsExport } = require("./lib/customer-export");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
@@ -619,6 +622,21 @@ function createApp(options = {}) {
       })),
       listUrl: `${PUBLIC_BASE_URL}/#/tickets?assignee=${encodeURIComponent(user)}`,
     });
+  });
+
+  // --- Export-Paket der Kundenakte (Paket P13 on-offboarding) -----------------------------------
+  // Tickets, Kommentare (ohne interne), Zeiten, Verträge, Angebote (JSON + CSV) und
+  // Einsatzprotokolle (PDF) eines Kunden. Geheimnis wie oben (404), danach nur der Kundenstamm als
+  // Aufrufer, 3 Exporte je Kunde und Stunde (lib/customer-export-kit.js).
+  const exportCustomer = EXPORT_KIT.exportHandler({
+    app: "tickets",
+    version: require("./package.json").version,
+    build: (centralId, envelope) => buildTicketsExport(db, centralId, envelope, { brandName: BRAND_NAME }),
+  });
+  app.get("/api/internal/export", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    logConsoleCaller(req, "export");
+    return exportCustomer(req, res);
   });
 
   // --- Geräteliste (doku, Paket T2 2026-09-24): offene Tickets je Gerät, gebündelt ---------------

@@ -1004,7 +1004,12 @@ async function render() {
     contextCustomerId = localId ? String(localId) : "";
     boardFilter = { ...boardFilter, customerId: contextCustomerId };
     if (tab === "tickets" && !activeTicketId) ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
-    else if (tab === "contracts") contractFilter = { customerId: localId };
+    else if (tab === "contracts") {
+      contractFilter = { customerId: localId };
+      // Einrichtung in der Kundenakte (Paket P13): `vorlage=standard` öffnet „Vertrag anlegen“
+      // vorbefüllt (Kunde, Bezeichnung „Standard“); gespeichert wird erst mit Klick.
+      if (localId && new URLSearchParams(query || "").get("vorlage") === "standard") contractPrefill = { customerId: String(localId), name: "Standard" };
+    }
     else if (tab === "report") reportState = { ...reportState, customerId: localId };
   }
   renderResolvedCustomer = true;
@@ -4372,6 +4377,19 @@ async function openFormTokenDialog(customerId) {
 
 // --- Verträge -----------------------------------------------------------------------------------
 let contractFilter = { customerId: "" };
+// Vorbefüllung aus der Einrichtung der Kundenakte (P13), einmalig; danach verschwindet `vorlage`
+// aus der Adresse, damit ein erneutes Rendern den Dialog nicht wieder öffnet.
+let contractPrefill = null;
+function takeContractPrefill() {
+  const p = contractPrefill;
+  contractPrefill = null;
+  if (!p) return null;
+  const [hashPath, hashQuery] = location.hash.split("?");
+  const qs = new URLSearchParams(hashQuery || "");
+  qs.delete("vorlage");
+  history.replaceState(null, "", `${location.pathname}${location.search}${hashPath}${qs.toString() ? `?${qs}` : ""}`);
+  return p;
+}
 
 async function renderContracts() {
   await loadCustomers();
@@ -4387,6 +4405,8 @@ async function renderContracts() {
   `;
   document.getElementById("cf-customer").addEventListener("change", (e) => { contractFilter.customerId = e.target.value; renderContracts(); });
   const body = document.getElementById("contracts-body");
+  const prefill = takeContractPrefill();
+  if (prefill) openContractDialog(null, prefill);
   if (data.contracts.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.</p><button type="button" class="btn btn-primary" id="empty-new-contract">Ersten Vertrag anlegen</button></div>`;
     document.getElementById("empty-new-contract").addEventListener("click", () => openContractDialog(null));
@@ -4443,16 +4463,17 @@ function contractMoneyHint(c) {
   return parts.length ? `<br><span class="muted text-xs">${escapeHtml(parts.join(" · "))}</span>` : "";
 }
 
-async function openContractDialog(existing) {
+async function openContractDialog(existing, prefill = null) {
   await loadActivityTypes().catch(() => ({}));
-  const c = existing || {};
+  const c = existing || prefill || {};
   // Neuer Vertrag: Vorgabe Geschäftszeiten; ein bestehender zeigt seinen gespeicherten Kalender.
   const slaCal = existing ? (c.slaCalendar === "business" ? "business" : "24x7") : "business";
   const slaInputs = (prefix, values) => `<div class="field-row">${meta.priorities.map((p) => field(`<label for="${prefix}-${p}">${PRIORITY_LABELS[p]}</label>`, `<input id="${prefix}-${p}" type="number" min="0.25" step="0.25" value="${values && values[p] != null ? values[p] : ""}" placeholder="Std.">`)).join("")}</div>`;
   const overlay = openDialog(`
     <h2>${existing ? "Vertrag bearbeiten" : "Vertrag anlegen"}</h2>
     <form id="contract-form" class="stack">
-      ${existing ? `<p class="muted">Kunde: <strong>${escapeHtml(customerName(c.customerId))}</strong></p>` : field(`<label for="co-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="co-customer" required>${customerOptionsHtml("")}</select>`)}
+      ${existing ? `<p class="muted">Kunde: <strong>${escapeHtml(customerName(c.customerId))}</strong></p>` : field(`<label for="co-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="co-customer" required>${customerOptionsHtml(prefill && prefill.customerId ? prefill.customerId : "")}</select>`)}
+      ${prefill ? `<p class="muted small">Vorbefüllt aus der Einrichtung in der Kundenakte — erst „Speichern“ legt den Vertrag an.</p>` : ""}
       ${field(`<label for="co-name">Bezeichnung <span aria-hidden="true">*</span></label>`, `<input id="co-name" required maxlength="120" value="${escapeHtml(c.name || "")}" placeholder="Wartung Basis 10 h">`)}
       <div class="field-row">
         ${field(`<label for="co-kind">Art</label>`, `<select id="co-kind">${Object.entries(KIND_LABELS).map(([v, l]) => `<option value="${v}" ${(c.kind || "stundenpaket") === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}

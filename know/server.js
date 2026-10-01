@@ -25,6 +25,9 @@ const { planCustomerLinks, centralIdForName } = require("./lib/customerLink");
 const { parseSearchQuery } = require("./lib/search");
 const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
+// Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
+const EXPORT_KIT = require("./lib/customer-export-kit");
+const { buildKnowExport } = require("./lib/customerExport");
 const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
 const { createPortalStore, validateSection, validateItem, canModify, canReorder, canSee, LIMITS: PORTAL_LIMITS } = require("./lib/portal");
@@ -194,6 +197,20 @@ app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
     res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
 });
+
+// Export-Paket der Kundenakte (Paket P13 on-offboarding): Einträge des Kunden als Markdown + JSON
+// mit Anhängen (lib/customerExport.js). Die Sperre davor prüft CUSTOMERS_INTERNAL_SECRET; danach
+// nur der Kundenstamm als Aufrufer, 3 Exporte je Kunde und Stunde (lib/customer-export-kit.js).
+const exportCustomer = EXPORT_KIT.exportHandler({
+  app: "know",
+  version: require("./package.json").version,
+  build: async (centralId, envelope) => {
+    const scope = await customerScopeFor({ centralId }).catch(() => null);
+    const scopeIds = scope && scope.ids && scope.ids.length ? scope.ids : [centralId];
+    await buildKnowExport({ pool, scopeIds, uploadDir: UPLOAD_DIR }, envelope);
+  },
+});
+app.get("/api/internal/export", (req, res) => exportCustomer(req, res));
 
 // KB-Vorschläge für tickets beim Erfassen: dieselbe Volltextsuche wie /api/entries (Titel/Tags/
 // Kontext/Lösung), aber nur die fünf besten Treffer und ohne Sichtbarkeitsfilter -- die interne

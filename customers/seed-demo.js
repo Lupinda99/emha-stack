@@ -33,6 +33,8 @@ Kundenakte -- damit portal/seed-demo.js einen Demo-Anmeldelink minten kann. Im D
 zusätzlich die Bereiche Status und Dateien eingeschaltet (Vorgabe für echte Kunden: aus).
 Setzt einmalig die Automatik-Schalter (Musterbau an/an, Zahnarztpraxis an/aus, Kanzlei aus/aus);
 steht dazu schon ein Eintrag im Änderungsprotokoll, bleibt der Schalter, wie er ist.
+Belegt für Musterbau GmbH die Einrichtung halb vor (Stammdaten, Ansprechpartner, doku, Portal
+erledigt; Vertrag, Monitore, Wissen, Notfall, Agent-Profil offen) — nur fehlende Schritte.
 
 Aufruf:
   node seed-demo.js [--dry-run] [--help]
@@ -121,7 +123,7 @@ function demoCustomers() {
 function run({ dryRun = false } = {}) {
   const db = getDb();
   const now = Date.now();
-  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0, enriched: 0, portalEnabled: 0, portalGranted: 0, automation: 0, portalSections: 0 };
+  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0, enriched: 0, portalEnabled: 0, portalGranted: 0, automation: 0, portalSections: 0, onboarding: 0 };
 
   const insertTag = db.prepare("INSERT INTO tags (name, color) VALUES (?, ?) ON CONFLICT(name) DO NOTHING");
   if (!dryRun) {
@@ -327,6 +329,24 @@ function run({ dryRun = false } = {}) {
         })();
       }
     }
+    // P13 on-offboarding: Musterbau mit HALB erledigter Einrichtung (Stammdaten, Ansprechpartner,
+    // doku, Portal erledigt; Vertrag, Monitore, Wissen, Notfall, Agent-Profil offen). INSERT OR
+    // IGNORE je Schritt: ein zweiter Lauf und echter Fortschritt in der Akte bleiben unangetastet.
+    const onboardingSeed = [
+      ["stammdaten", "done", "Pflichtfelder ausgefüllt"],
+      ["kontakte", "done", "2 Ansprechpartner mit E-Mail"],
+      ["doku", "done", "In doku vorhanden"],
+      ["portal", "done", "Portal an (Demo, ohne Einladungsmail)"],
+    ];
+    const hasStep = db.prepare("SELECT 1 FROM onboarding_steps WHERE customer_id = ? AND key = ?");
+    const missingSteps = onboardingSeed.filter(([key]) => !hasStep.get(portalCustomer.id, key));
+    if (missingSteps.length) {
+      summary.onboarding++;
+      if (!dryRun) {
+        const ins = db.prepare("INSERT OR IGNORE INTO onboarding_steps (customer_id, key, state, detail, done_at, by, updated_at) VALUES (?, ?, ?, ?, ?, 'seed-demo', ?)");
+        db.transaction(() => { for (const [key, state, detail] of missingSteps) ins.run(portalCustomer.id, key, state, detail, now, now); })();
+      }
+    }
   } else {
     // Kein eigener Demo-Kunde gefunden. Existiert einer mit demselben Namen, der aber NICHT von
     // diesem Seed stammt (echte Kundendaten oder ein fremder Testbestand), NICHTS anfassen, nur
@@ -398,7 +418,8 @@ function printSummary(summary, dryRun) {
     console.log(`  Portal-Bereiche Status und Dateien ${dryRun ? "würden eingeschaltet" : "eingeschaltet"} für "${PORTAL_DEMO_CUSTOMER}"`);
   }
   if (summary.eventsCreated) console.log(`  Zeitleiste: ${summary.eventsCreated} Demo-Ereignis(se) ${verb}`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched && !summary.portalEnabled && !summary.portalSections && !summary.automation && !summary.eventsCreated) {
+  if (summary.onboarding) console.log(`  Einrichtung (halb erledigt) ${dryRun ? "würde vorbelegt" : "vorbelegt"} für "${PORTAL_DEMO_CUSTOMER}"`);
+  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched && !summary.portalEnabled && !summary.portalSections && !summary.automation && !summary.eventsCreated && !summary.onboarding) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

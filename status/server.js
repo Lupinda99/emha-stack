@@ -42,6 +42,8 @@ const RELATED = require("./lib/related");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { createPortalRouter } = require("./lib/portal-routes");
+const EXPORT_KIT = require("./lib/customer-export-kit");
+const { buildStatusExport } = require("./lib/customer-export");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
@@ -432,6 +434,15 @@ function createApp() {
     if (monthlyReport.isFutureMonth(month)) return res.status(400).json({ error: "Monat liegt in der Zukunft." });
     res.json(monthlyReport.buildMonthlyAvailability(db, customer, month));
   });
+
+  // Export-Paket der Kundenakte (Paket P13 on-offboarding): Monitore + 90 Tage Verlauf eines
+  // Kunden (lib/customer-export.js). Geheimnis wie oben (404), dann nur der Kundenstamm, 3/h je Kunde.
+  const exportCustomer = EXPORT_KIT.exportHandler({
+    app: "status",
+    version: require("./package.json").version,
+    build: async (centralId, envelope) => buildStatusExport(db, centralId, envelope),
+  });
+  app.get("/api/internal/export", consoleFrom("customers"), (req, res) => exportCustomer(req, res));
 
   // P9 portal-eins: Statusseite im Kundenportal -- eigene Sperre (PORTAL_API_SECRET + signierter
   // Kontext mit Abschnitt „status“), deshalb VOR der App-Sperre; immer 404 bei falschem Aufrufer.

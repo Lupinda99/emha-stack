@@ -925,6 +925,10 @@ services:
       # (tickets POST /api/internal/contacts/:id/anonymize). Kennen nur customers und tickets.
       # Leer = der Auftrag bleibt in pending_ticket_scrubs liegen, bis das Geheimnis gesetzt ist.
       CONTACT_SCRUB_SECRET: ${CONTACT_SCRUB_SECRET:-}
+      # P13 on-offboarding: Ablage der Export-Pakete der Kundenakte (lib/export-package.js) im
+      # customers-Volume, Rechte 600, Ablauf 24 h (stuendlicher Aufraeumjob). Kein Geheimnis.
+      # Leer = Export-Paket aus (klare Fehlermeldung, nichts wird ins Image geschrieben).
+      CUSTOMERS_EXPORT_DIR: /data/exports
     volumes:
       - customers_data:/data
     networks:

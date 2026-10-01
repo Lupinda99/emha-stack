@@ -15,6 +15,7 @@ serviceAuth.configure({ app: "customers" });
 const express = require("express");
 const PERMISSIONS = require("./lib/permissions");
 const path = require("path");
+const fs = require("fs");
 
 const { getDb, currentVersion, nextVersion, newId, logChange, findByNormalizedName, getMeta } = require("./lib/db");
 const { normalizeName, normalizeEmail } = require("./lib/normalize");
@@ -54,6 +55,10 @@ const { purgeInbox } = require("./lib/console/inbox");
 const { purgeAttentionState } = require("./lib/console/attention-state");
 const reconcile = require("./lib/reconcile");
 const { createCallerAuth, parseAppSecrets } = require("./lib/caller-auth");
+// P13 on-offboarding: „Kunde einrichten" und Export-Paket der Kundenakte.
+const ONBOARDING = require("./lib/onboarding");
+const EXPORT_PKG = require("./lib/export-package");
+const KIT = require("./client/customer-export-kit");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -851,6 +856,19 @@ function createApp(options = {}) {
     res.status(404).json({ error: "Keine Zuordnung zu dieser Adresse" });
   });
 
+  // P13 on-offboarding: doku hakt den Abbau-Schritt „Export" ab, sobald es ein Paket gibt, das
+  // jünger als 7 Tage ist (die Datei selbst läuft nach 24 h ab, die Zeile bleibt als Nachweis).
+  // Allowlist: nur doku (lib/caller-auth.js). Keine Datei, kein Pfad — nur Zeitpunkte.
+  app.get("/api/internal/customers/:id/export-package/latest", (req, res) => {
+    const row = q.customer.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const last = db.prepare("SELECT created_at, expires_at, deleted_at FROM export_packages WHERE customer_id = ? ORDER BY created_at DESC LIMIT 1").get(row.id);
+    res.json({
+      latest: last ? { createdAt: last.created_at, expiresAt: last.expires_at, available: !last.deleted_at && last.expires_at > Date.now() } : null,
+      freshDays: Math.round(EXPORT_PKG.FRESH_MS / 86400000),
+    });
+  });
+
   app.get("/api/internal/customers/:id", (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
@@ -1364,6 +1382,11 @@ function createApp(options = {}) {
     // Befund 9: sofortiger Versuch für die gerade eingetragenen (und alle noch offenen) Portal-
     // Purges -- nicht erst beim nächsten täglichen Lauf warten, wenn das Portal gerade erreichbar ist.
     purgeQueue.retry(db, { portalAdmin });
+    // P13: Export-Pakete des Kunden sofort mit löschen (Zeilen sind schon weg, Dateien verwaist).
+    const exportDir = EXPORT_PKG.exportDirFrom(options.exportEnv || process.env);
+    if (exportDir.dir) {
+      try { EXPORT_PKG.cleanupExports(db, exportDir.dir); } catch (err) { console.error("customers: Export-Pakete nach dem Löschen nicht aufgeräumt:", err && err.message); }
+    }
     res.json({ customer: customerOut(updated) });
   });
 
@@ -1548,19 +1571,28 @@ function createApp(options = {}) {
   // "Einladung senden": nur, wenn das Portal beim Kunden an ist UND der Kontakt Zugang hat -- die
   // Oberfläche blendet den Knopf sonst aus, hier steht dieselbe Regel serverseitig durchgesetzt
   // (Bauregel: nie nur in der Oberfläche geprüft).
+  // Geteilt von der Route und dem Einrichtungs-Schritt „portal" (P13). Liefert { ok } oder
+  // { status, error } — dieselben Regeln, dieselbe Protokollzeile.
+  async function inviteContact(row, ctx) {
+    const customer = q.customer.get(row.customer_id);
+    if (!customer || !customer.portal_enabled) return { status: 400, error: "Das Kundenportal ist für diesen Kunden nicht eingeschaltet." };
+    if (!row.portal_access || row.portal_access === "none") return { status: 400, error: "Dieser Ansprechpartner hat keinen Portalzugang." };
+    if (!row.email) return { status: 400, error: "Dieser Ansprechpartner hat keine E-Mail-Adresse hinterlegt." };
+    const link = await portalAdmin.inviteLink(row.id);
+    if (!link.ok) return { status: 503, error: "Das Kundenportal ist gerade nicht erreichbar." };
+    const sent = await settingsMail.sendInviteMail({ to: row.email, link: link.data.link });
+    if (!sent.ok) return { status: 502, error: "Die Einladung konnte nicht verschickt werden." };
+    logChange(db, row.customer_id, { actor: ctx.actor, app: ctx.app || "customers", ts: Date.now(), summary: `Einladung zum Kundenportal an ${row.name} gesendet` });
+    return { ok: true };
+  }
+  const invite = options.inviteContact || inviteContact;
+
   app.post("/api/contacts/:id/invite", async (req, res) => {
     const ctx = ctxOf(req);
     const row = q.contact.get(req.params.id);
     if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
-    const customer = q.customer.get(row.customer_id);
-    if (!customer || !customer.portal_enabled) return res.status(400).json({ error: "Das Kundenportal ist für diesen Kunden nicht eingeschaltet." });
-    if (!row.portal_access || row.portal_access === "none") return res.status(400).json({ error: "Dieser Ansprechpartner hat keinen Portalzugang." });
-    if (!row.email) return res.status(400).json({ error: "Dieser Ansprechpartner hat keine E-Mail-Adresse hinterlegt." });
-    const link = await portalAdmin.inviteLink(row.id);
-    if (!link.ok) return res.status(503).json({ error: "Das Kundenportal ist gerade nicht erreichbar." });
-    const sent = await settingsMail.sendInviteMail({ to: row.email, link: link.data.link });
-    if (!sent.ok) return res.status(502).json({ error: "Die Einladung konnte nicht verschickt werden." });
-    logChange(db, row.customer_id, { actor: ctx.actor, app: ctx.app || "customers", ts: Date.now(), summary: `Einladung zum Kundenportal an ${row.name} gesendet` });
+    const r = await inviteContact(row, ctx);
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
     res.json({ ok: true });
   });
 
@@ -1574,6 +1606,156 @@ function createApp(options = {}) {
     if (!r.ok) return res.status(503).json({ error: "Das Kundenportal ist gerade nicht erreichbar." });
     logChange(db, row.customer_id, { actor: ctx.actor, app: ctx.app || "customers", ts: Date.now(), summary: `Portal-Sitzungen von ${row.name} beendet` });
     res.json({ ok: true });
+  });
+
+  // --- P13 on-offboarding: „Kunde einrichten" (lib/onboarding.js) ---------------------------------
+  // Zustand je Schritt in onboarding_steps; Fremd-Apps nur über vorhandene interne Routen
+  // (summary, status from-lookup) mit dem Fan-out-Geheimnis, sonst Deep-Link.
+  const onboarding = ONBOARDING.createOnboarding({
+    db,
+    fetchImpl,
+    secret: INTERNAL_SECRET,
+    logChange: (customerId, { actor, summary }) => logChange(db, customerId, { actor, app: "customers", kind: "system", ts: Date.now(), summary }),
+    emit: options.emitEvent || ((type, row, ctx, data) => emitCustomerEvent(type, row, ctx, data)),
+    enablePortal: (row, ctx) => {
+      const r = updateCustomer(row, { portalEnabled: 1 }, { actor: ctx.by, app: "customers" });
+      return r && r.customer ? r.customer : q.customer.get(row.id);
+    },
+    setPortalAccess: (contact, access, ctx) => updateContact(contact, { portalAccess: access }, { actor: ctx.by, app: "customers" }),
+    invite: (contact, ctx) => invite(contact, { actor: ctx.by, app: "customers" }),
+  });
+  function onboardingCustomer(req, res) {
+    const row = q.customer.get(req.params.id);
+    if (!row || row.purged_at) {
+      res.status(404).json({ error: "Nicht gefunden" });
+      return null;
+    }
+    if (row.deleted_at || row.merged_into) {
+      res.status(409).json({ error: "Der Kunde ist im Papierkorb oder zusammengeführt — keine Einrichtung." });
+      return null;
+    }
+    return row;
+  }
+  function onboardingCtx(req, row) {
+    const u = authUser(req);
+    return { by: ctxOf(req).actor, isAdmin: u.isAdmin, canPortal: u.can("customers.portal"), reload: () => q.customer.get(row.id) };
+  }
+  app.get("/api/customers/:id/onboarding", (req, res) => {
+    const row = onboardingCustomer(req, res);
+    if (!row) return;
+    res.json(onboarding.view(row));
+  });
+  // Alle Prüfungen (lokal + Fan-out an doku/tickets/status/know/emergency) auf einmal.
+  app.post("/api/customers/:id/onboarding/check", limitCockpit, async (req, res) => {
+    if (!authUser(req).can("customers.bearbeiten")) return res.status(403).json({ error: "Einrichten braucht das Recht „Kunden bearbeiten“." });
+    const row = onboardingCustomer(req, res);
+    if (!row) return;
+    res.json(await onboarding.check(row, { by: ctxOf(req).actor }));
+  });
+  app.post("/api/customers/:id/onboarding/steps/:key/run", async (req, res) => {
+    if (!authUser(req).can("customers.bearbeiten")) return res.status(403).json({ error: "Einrichten braucht das Recht „Kunden bearbeiten“." });
+    const row = onboardingCustomer(req, res);
+    if (!row) return;
+    const r = await onboarding.run(row, req.params.key, onboardingCtx(req, row));
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error, ...(r.view ? { onboarding: r.view } : {}) });
+    res.json({ ok: true, already: !!r.already, onboarding: r.view });
+  });
+  app.post("/api/customers/:id/onboarding/steps/:key", (req, res) => {
+    if (!authUser(req).can("customers.bearbeiten")) return res.status(403).json({ error: "Einrichten braucht das Recht „Kunden bearbeiten“." });
+    const row = onboardingCustomer(req, res);
+    if (!row) return;
+    const body = req.body || {};
+    const r = onboarding.mark(row, req.params.key, String(body.state || ""), { ...onboardingCtx(req, row), note: typeof body.note === "string" ? body.note : "" });
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+    res.json({ ok: true, onboarding: r.view });
+  });
+
+  // --- P13 on-offboarding: Export-Paket (lib/export-package.js) ------------------------------------
+  // Nur Administratoren; 3 Pakete je Kunde und Stunde; eines gleichzeitig je Kunde; jede Erstellung
+  // und jeder Download steht im Änderungsprotokoll (changes, Bereich „System").
+  const exportLimiter = options.exportLimiter || KIT.createExportLimiter();
+  const exportsRunning = new Set();
+  const exportEnv = options.exportEnv || process.env;
+  app.get("/api/customers/:id/export-packages", requireAdmin, (req, res) => {
+    const row = q.customer.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const d = EXPORT_PKG.exportDirFrom(exportEnv);
+    const rows = db.prepare("SELECT * FROM export_packages WHERE customer_id = ? ORDER BY created_at DESC LIMIT 20").all(row.id);
+    res.json({ packages: rows.map(EXPORT_PKG.packageOut), configured: !d.error, configError: d.error || null, ttlHours: EXPORT_PKG.TTL_MS / 3600000, apps: EXPORT_PKG.EXPORT_APPS });
+  });
+  app.post("/api/customers/:id/export-package", requireAdmin, async (req, res) => {
+    const row = q.customer.get(req.params.id);
+    if (!row || row.purged_at) return res.status(404).json({ error: "Nicht gefunden" });
+    const d = EXPORT_PKG.exportDirFrom(exportEnv);
+    if (d.error) return res.status(503).json({ error: d.error });
+    if (exportsRunning.has(row.id)) return res.status(409).json({ error: "Für diesen Kunden läuft gerade schon ein Export." });
+    const limit = exportLimiter(row.id);
+    if (!limit.ok) {
+      res.setHeader("Retry-After", String(limit.retryAfter));
+      return res.status(429).json({ error: "Höchstens drei Export-Pakete je Kunde und Stunde. Bitte später erneut versuchen." });
+    }
+    const ctx = ctxOf(req);
+    exportsRunning.add(row.id);
+    try {
+      const changes = db.prepare("SELECT ts, actor, app, kind, summary FROM changes WHERE customer_id = ? ORDER BY id").all(row.id)
+        .map((c) => ({ zeitpunkt: new Date(c.ts).toISOString(), wer: c.actor, app: c.app, bereich: c.kind, text: c.summary }));
+      const result = await EXPORT_PKG.buildExportPackage({
+        customer: row,
+        customerData: customerOut(row),
+        contacts: q.contactsOf.all(row.id).map(contactOut),
+        changes,
+        actor: ctx.actor,
+        dir: d.dir,
+        fetchImpl,
+        secret: INTERNAL_SECRET,
+        version: require("./package.json").version,
+        timeoutMs: options.exportTimeoutMs,
+      });
+      db.prepare(
+        `INSERT INTO export_packages (customer_id, file, bytes, sha256, manifest_json, created_at, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(row.id, result.file, result.bytes, result.sha256, JSON.stringify(result.manifest), result.createdAt, ctx.actor, result.expiresAt);
+      const missing = result.apps.filter((a) => a.status === "fehler").map((a) => a.app);
+      logChange(db, row.id, {
+        actor: ctx.actor, app: "customers", kind: "system", ts: Date.now(),
+        summary: `Export-Paket erstellt (${result.manifest.dateien.length} Dateien, ${Math.ceil(result.bytes / 1024)} KB${missing.length ? `; fehlt: ${missing.join(", ")}` : ""}), gültig 24 h`,
+      });
+      const out = db.prepare("SELECT * FROM export_packages WHERE file = ?").get(result.file);
+      res.status(201).json({ package: EXPORT_PKG.packageOut(out) });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.status ? err.message : "Das Export-Paket konnte nicht erstellt werden." });
+    } finally {
+      exportsRunning.delete(row.id);
+    }
+  });
+  app.get("/api/customers/:id/export-package/:file", requireAdmin, (req, res) => {
+    const row = q.customer.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const file = String(req.params.file || "");
+    if (!EXPORT_PKG.FILE_RE.test(file)) return res.status(400).json({ error: "Ungültiger Dateiname" });
+    const pkg = db.prepare("SELECT * FROM export_packages WHERE customer_id = ? AND file = ?").get(row.id, file);
+    if (!pkg) return res.status(404).json({ error: "Nicht gefunden" });
+    if (pkg.deleted_at || pkg.expires_at <= Date.now()) return res.status(410).json({ error: "Das Paket ist abgelaufen und gelöscht. Bitte ein neues erstellen." });
+    const d = EXPORT_PKG.exportDirFrom(exportEnv);
+    if (d.error) return res.status(503).json({ error: d.error });
+    const full = path.join(d.dir, file);
+    if (!fs.existsSync(full)) return res.status(410).json({ error: "Die Datei ist nicht mehr vorhanden. Bitte ein neues Paket erstellen." });
+    db.prepare("UPDATE export_packages SET downloads = downloads + 1 WHERE id = ?").run(pkg.id);
+    logChange(db, row.id, { actor: ctxOf(req).actor, app: "customers", kind: "system", ts: Date.now(), summary: `Export-Paket vom ${new Date(pkg.created_at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })} heruntergeladen` });
+    const day = new Date(pkg.created_at).toISOString().slice(0, 10);
+    const safeName = `Export ${String(row.name).replace(/[^\p{L}\p{N} ._-]+/gu, "_").slice(0, 80)} ${day}.zip`;
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Length", String(fs.statSync(full).size));
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+    const stream = fs.createReadStream(full);
+    // Lesefehler mitten im Download: Verbindung abbrechen statt den Dienst mit einem unbehandelten
+    // 'error' zu beenden.
+    stream.on("error", (err) => {
+      console.error("customers: Export-Paket nicht lesbar:", err && err.message);
+      if (!res.headersSent) res.status(500).end();
+      else res.destroy();
+    });
+    stream.pipe(res);
   });
 
   // Anzeige "zuletzt angemeldet" + Liste für die Kundenakte.
@@ -2018,6 +2200,8 @@ function start() {
   reconcile.scheduleReconcile(getDb());
   // Ereignis-Rückgrat: Zustellung an Abonnenten alle 5 s (lib/console/dispatch.js, unref'd).
   app.locals.eventDispatcher.start();
+  // P13: abgelaufene (24 h) und verwaiste Export-Pakete stündlich löschen.
+  EXPORT_PKG.scheduleExportCleanup(getDb());
   // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
   const PORT = Number(process.env.PORT) || 3000;
   return app.listen(PORT, () => console.log(`customers listening on ${PORT}`));

@@ -8,9 +8,11 @@ kurz: Vom Anlegen im Kundenstamm über Vertrag, Dokumentation und Monitoring bis
 Die Reihenfolge ist eine Empfehlung. Wichtig ist nur Schritt 1: Der Kunde entsteht **im
 Kundenstamm**, alles Weitere hängt sich daran.
 
-> [!tipp] Leg dir in [Runbooks](app:runbooks) einmal eine Vorlage „Neukunden-Aufnahme“ mit diesen
-> Schritten an (die Demo-Daten bringen ein Beispiel mit). Als Durchlauf gestartet, hakst du die
-> Schritte ab und hast am Ende einen Nachweis.
+> [!tipp] Die Kundenakte führt dich mit der Karte **Einrichtung** durch diese Schritte: sie prüft,
+> was in den anderen Apps schon steht, legt Portal-Einladung und Überwachung auf Knopfdruck an und
+> öffnet für den Rest die richtige Stelle (siehe [Kunden](kapitel:kundenstamm), Abschnitt
+> Einrichtung). Für eigene Zusatzschritte eignet sich weiter eine Runbook-Vorlage
+> „Neukunden-Aufnahme“ in [Runbooks](app:runbooks).
 
 # 1. Kunden anlegen
 

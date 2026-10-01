@@ -127,6 +127,27 @@ Das Kundenportal konnte Tickets schon bewerten (1–5 mit Wort, Kommentar, einma
 - Neues Geheimnis **`PORTAL_AUDIT_SECRET`** (nur portal + settings; leer = portal nicht angebunden).
   Betrieb: `docs/betrieb/protokoll.md`.
 
+### Hinzugefügt (Kunde einrichten und Export-Paket, Nachtlauf „Verbundenheit“ P13, 2026-10-01)
+- **Kundenakte → Karte „Einrichtung“**: neun Schritte (Stammdaten, Ansprechpartner mit E-Mail, Kunde in doku,
+  Vertrag aus Vorlage „Standard“, Kundenportal + Einladung, Domain- und Zertifikatsüberwachung, Wissensbereich,
+  Notfallkarte, Agent-Profil 30 Tage), jeder idempotent, Zustand mit Zeichen und Wort, Ausführen/Prüfen/Öffnen/
+  Abhaken/Überspringen. Nur vorhandene Wege (summary-Fan-out, status `from-lookup`, Portal-Einladung), sonst
+  Deep-Link mit Vorbefüllung (Muster P5). Letzter Pflichtschritt → einmal `customer.onboarded`.
+  Routen `GET/POST /api/customers/:id/onboarding[/check|/steps/:key[/run]]`. **customers Migration 18**:
+  `onboarding_steps`, `export_packages`.
+- **Export-Paket** (Kundenakte → „Abbau und Export-Paket“, nur Administratoren):
+  `POST /api/customers/:id/export-package` fragt die neuen internen Routen `GET /api/internal/export?customer=`
+  in tickets, doku, know, runbooks, emergency, share und status ab (Vertrag `customer-export-kit.js`,
+  byte-identische Kopien, Wächter `scripts/test/customer-export-kit-copies.test.js`; nur Kundenstamm als
+  Aufrufer, 3/h je Kunde, Zugangsdaten-Klartexte entfernt, IT-Doku ohne Passwörter) und baut EIN ZIP mit Ordner je
+  App, `kundenstamm/`, `manifest.json` (SHA-256 je Datei, Versionen, Zustand je App) und `LIESMICH.txt`.
+  Ablage unter `CUSTOMERS_EXPORT_DIR` (compose: `/data/exports` im customers-Volume, Rechte 600), Ablauf 24 h mit
+  stündlichem Aufräumjob, Download `GET /api/customers/:id/export-package/:file`, alles im Änderungsprotokoll.
+- **doku „Kunde abbauen“**: Schritt „Export“ verweist auf das Export-Paket und gilt bei einem Paket jünger als
+  7 Tage als erledigt (`GET customers /api/internal/customers/:id/export-package/latest`, Allowlist nur doku);
+  vollständige Checkliste → einmal `customer.offboarded`. Ereignistypen `customer.onboarded`/`customer.offboarded`
+  im Katalog. Handbuch: Kunden (Einrichtung, Abbau und Export-Paket), Neuer Kunde, Papierkorb und Löschen.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten
