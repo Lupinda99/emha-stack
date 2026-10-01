@@ -46,6 +46,8 @@ docker build -q -t stack-doku doku >/dev/null
 PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
   -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" \
   -v "$PWD/doku/user-nav-db.test.js:/app/user-nav-db.test.js:ro" \
+  -v "$PWD/doku/user-nav-routes.test.js:/app/user-nav-routes.test.js:ro" \
+  -v "$PWD/doku/rmm-overview-routes.test.js:/app/rmm-overview-routes.test.js:ro" \
   -v "$PWD/doku/bulk-import.test.js:/app/bulk-import.test.js:ro" \
   -v "$PWD/doku/documents.test.js:/app/documents.test.js:ro" \
   -v "$PWD/doku/assets-db.test.js:/app/assets-db.test.js:ro" \
