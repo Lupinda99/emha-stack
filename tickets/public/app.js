@@ -1413,9 +1413,9 @@ function ticketRowState(t) {
 // der Zustandsstreifen. `selectable` ergänzt die Auswahlspalte für die Massenaktionen (eigene
 // Zelle, damit das Kästchen nicht die Zeile öffnet). `sort` ({ sort, dir }) macht die Spaltenköpfe
 // zu Sortierknöpfen.
-function ticketTableHtml(tickets, { showCustomer = true, selectable = false, caption = "Ticketliste", sort = null } = {}) {
+function ticketTableHtml(tickets, { showCustomer = true, selectable = false, showTime = false, caption = "Ticketliste", sort = null } = {}) {
   rememberTickets(tickets);
-  const cols = visibleColumns({ showCustomer, showTime: selectable });
+  const cols = visibleColumns({ showCustomer, showTime });
   return `<div class="table-wrap is-framed is-fill ticket-table-wrap"><table class="data-table is-dense is-cards ticket-table">
     <caption class="sr-only">${escapeHtml(caption)}</caption>
     <thead><tr><th scope="col" class="st-cell"><span class="sr-only">Zustand</span></th>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="bulk-all">Alle auswählen</label><input type="checkbox" id="bulk-all" class="bulk-all"></th>` : ""}${cols
@@ -1885,7 +1885,7 @@ async function renderTickets() {
   if (data.tickets.length === 0) {
     const filtered = filterActive(ticketFilter);
     body.classList.remove("is-fit");
-    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : "Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten."}</p>${filtered ? "" : `<button type="button" class="btn btn-primary" id="empty-new-ticket">Erstes Ticket anlegen</button>`}</div>`;
+    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : "Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten."}</p>${filtered || !can("tickets.anlegen") ? "" : `<button type="button" class="btn btn-primary" id="empty-new-ticket">Erstes Ticket anlegen</button>`}</div>`;
     document.getElementById("empty-new-ticket")?.addEventListener("click", () => openTicketDialog());
     return;
   }
@@ -1894,8 +1894,11 @@ async function renderTickets() {
         <button type="button" class="btn btn-ghost btn-sm" id="pg-prev" ${data.page <= 1 ? "disabled" : ""}>← Zurück</button>
         <button type="button" class="btn btn-ghost btn-sm" id="pg-next" ${data.page >= data.pages ? "disabled" : ""}>Weiter →</button></div>`
     : "";
-  body.innerHTML = bulkBarHtml() + ticketTableHtml(data.tickets, { selectable: true, sort: { sort: ticketFilter.sort, dir: ticketFilter.dir } }) + pager;
-  wireBulkBar(body);
+  // Mehrfachauswahl und Sammelleiste nur mit dem Recht dazu (Abnahme 2026-10-01, F4: Lesende landeten bei
+  // „Auf Auswahl anwenden" in einer 403).
+  const bulk = can("tickets.massenaktionen");
+  body.innerHTML = (bulk ? bulkBarHtml() : "") + ticketTableHtml(data.tickets, { selectable: bulk, showTime: true, sort: { sort: ticketFilter.sort, dir: ticketFilter.dir } }) + pager;
+  if (bulk) wireBulkBar(body);
   body.querySelectorAll(".th-sort").forEach((b) => b.addEventListener("click", () => {
     const key = b.dataset.sort;
     if (ticketFilter.sort === key) setSort(key, ticketFilter.dir === "asc" ? "desc" : "asc");
@@ -2000,7 +2003,7 @@ function wireBulkBar(scope) {
     try {
       const r = await api("/api/tickets/bulk", { method: "POST", body });
       flash(`${r.changed} von ${r.requested} Ticket(s) geändert.`, r.changed === 0 ? "warn" : "ok");
-      render(); // Liste neu laden, damit sie die geänderten Tickets zeigt
+      refreshWorkView(); // Liste neu laden — Filter, Suche, Sortierung und Scrollstand bleiben (F5)
     } catch (err) {
       error.textContent = err.message;
       error.hidden = false;
@@ -2025,7 +2028,7 @@ let boardPending = null;
 function boardCardHtml(t) {
   rememberTickets([t]);
   return `<li>
-    <article class="board-card" tabindex="0" draggable="true" data-id="${t.id}" data-status="${t.status}" data-row-menu="ticket"
+    <article class="board-card" tabindex="0" draggable="${can("tickets.bearbeiten")}" data-id="${t.id}" data-status="${t.status}" data-row-menu="ticket"
       aria-label="${escapeHtml(t.label)}, ${escapeHtml(t.title)}, Priorität ${PRIORITY_LABELS[t.priority] || t.priority}, Status ${STATUS_LABELS[t.status] || t.status}">
       <div class="board-card-head">
         <span class="ticket-number">${escapeHtml(t.label)}</span>
@@ -2119,10 +2122,10 @@ async function renderBoard() {
     </form>
     ${tagsCache.length ? `<div class="filter-more${boardFilter.tagId ? "" : " hidden"}" id="b-more-panel"><div class="field-row">${field(`<label for="b-tag">Tag</label>`, `<select id="b-tag">${tagOptionsHtml(boardFilter.tagId, { empty: "Alle Tags" })}</select>`)}</div></div>` : ""}
     ${sel.note ? `<p class="hint board-help">Aus der Auswahl: ${escapeHtml(sel.note)}</p>` : ""}
-    <p class="hint board-help" id="board-help">Karte ziehen oder mit der Tastatur: Karte mit Tab ansteuern, Pfeil links/rechts wählt die Zielspalte, Enter verschiebt, Escape bricht ab.</p>
+    ${can("tickets.bearbeiten") ? `<p class="hint board-help" id="board-help">Karte ziehen oder mit der Tastatur: Karte mit Tab ansteuern, Pfeil links/rechts wählt die Zielspalte, Enter verschiebt, Escape bricht ab.</p>` : ""}
     <p class="sr-only" id="board-live" role="status" aria-live="polite"></p>
     ${totalAll === 0
-      ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen oder ein Ticket anlegen.</p><button type="button" class="btn btn-primary" id="board-empty-new">Ticket anlegen</button></div>`
+      ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen oder ein Ticket anlegen.</p>${can("tickets.anlegen") ? `<button type="button" class="btn btn-primary" id="board-empty-new">Ticket anlegen</button>` : ""}</div>`
       : `<div class="work-body is-fit board-body"><div class="board">
       ${columns.map((c) => `<section class="board-col" data-status="${c.status}" aria-labelledby="col-${c.status}">
         <h3 class="board-col-head" id="col-${c.status}">${STATUS_SIGN[c.status]} ${STATUS_LABELS[c.status]} <span class="badge">${c.total}</span></h3>
@@ -2166,6 +2169,24 @@ async function renderBoard() {
   wireBoard();
 }
 
+// Nach einer Aktion aus Liste oder Board (Sammelaktion, „Status ändern …", Ziehen, Tätigkeit aus dem
+// Zeilenmenü) dieselbe Ansicht mit demselben Filter neu laden und den Scrollstand halten (Abnahme 2026-10-01,
+// F5: render() wendete die Adresse neu an — Suche, Status-Segment und Chips waren danach weg). Sonst
+// (Akte) wie bisher render().
+async function refreshWorkView() {
+  const onList = activeTab === "tickets" && !activeTicketId;
+  if (!onList && activeTab !== "board") return render();
+  const inner = view.querySelector(".ticket-table-wrap, .board");
+  const innerTop = inner ? inner.scrollTop : 0;
+  const lists = [...view.querySelectorAll(".board-list")].map((l) => l.scrollTop);
+  const winY = window.scrollY;
+  await (onList ? renderTickets() : renderBoard());
+  const again = view.querySelector(".ticket-table-wrap, .board");
+  if (again) again.scrollTop = innerTop;
+  view.querySelectorAll(".board-list").forEach((l, i) => { if (lists[i]) l.scrollTop = lists[i]; });
+  window.scrollTo(0, winY);
+}
+
 async function moveCard(ticketId, status, fromStatus) {
   if (status === fromStatus) return;
   const live = document.getElementById("board-live");
@@ -2173,11 +2194,11 @@ async function moveCard(ticketId, status, fromStatus) {
     await api(`/api/tickets/${ticketId}`, { method: "PATCH", body: { status } });
     flash(`Ticket verschoben nach „${STATUS_LABELS[status]}“.`);
     boardPending = null;
-    render();
+    refreshWorkView();
   } catch (err) {
     if (live) live.textContent = `Verschieben fehlgeschlagen: ${err.message}`;
     flash(`Verschieben fehlgeschlagen: ${err.message}`, "warn");
-    render();
+    refreshWorkView();
   }
 }
 
@@ -2185,11 +2206,18 @@ function wireBoard() {
   const live = document.getElementById("board-live");
   const cards = [...view.querySelectorAll(".board-card")];
   const statuses = meta.statuses;
+  // Ohne „Tickets bearbeiten" (PATCH /api/tickets/:id) kein Ziehen und kein Verschieben per Tastatur — Enter
+  // öffnet die Akte wie bisher (Abnahme 2026-10-01, F4).
+  const canMove = can("tickets.bearbeiten");
 
   cards.forEach((card) => {
     const id = Number(card.dataset.id);
     const from = card.dataset.status;
     const hint = card.querySelector(".board-card-hint");
+    if (!canMove) {
+      card.addEventListener("keydown", (e) => { if (e.target === card && e.key === "Enter") { e.preventDefault(); navigate(`#/tickets/${id}`); } });
+      return;
+    }
 
     card.addEventListener("dragstart", (e) => {
       e.dataTransfer.setData("text/plain", String(id));
@@ -2223,6 +2251,7 @@ function wireBoard() {
     card.addEventListener("blur", () => { hint.hidden = true; });
   });
 
+  if (!canMove) return;
   view.querySelectorAll(".board-col").forEach((col) => {
     col.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; col.classList.add("is-target"); });
     col.addEventListener("dragleave", () => col.classList.remove("is-target"));
@@ -2628,7 +2657,7 @@ function rowMenuButtonHtml(label) {
   return window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "";
 }
 function addActivityFromList(t) {
-  openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash(`Tätigkeit zu ${t.label} erfasst.`); render(); } });
+  openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash(`Tätigkeit zu ${t.label} erfasst.`); refreshWorkView(); } });
 }
 async function startTimerFromList(t) {
   try {
@@ -4837,6 +4866,7 @@ function fmtClock(ms) {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+let timerBarHeight = "";
 function paintTimerBar() {
   const bar = document.getElementById("timer-bar");
   const clock = document.getElementById("timer-clock");
@@ -4851,6 +4881,10 @@ function paintTimerBar() {
   }
   bar.classList.remove("hidden");
   document.getElementById("timer-ticket").textContent = `${timerState.label} · ${timerState.title}`;
+  // Die Aktionsleiste der Akte steht auf dem Handy über dieser Leiste (styles.css, --timer-bar-h): Höhe
+  // weitergeben, sobald sie sich ändert (Umbruch, Drehen) — der Sekundentakt prüft es mit.
+  const h = `${bar.offsetHeight}px`;
+  if (h !== timerBarHeight) { timerBarHeight = h; document.documentElement.style.setProperty("--timer-bar-h", h); }
   const elapsed = Date.now() - timerState.startedAt;
   // Die sichtbaren Ziffern laufen jede Sekunde, stehen aber in einem `aria-hidden`-Element.
   clock.textContent = fmtClock(elapsed);

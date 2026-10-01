@@ -197,6 +197,29 @@
 .timer-bar .timer-dot { width: 10px; height: 10px; border-radius: var(--radius-pill); background: var(--accent); flex: 0 0 10px; }
 .timer-bar .timer-text { font-size: var(--fs-sm); }
 .timer-clock { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-lg); margin-left: auto; }
+/* Rechts endet die Leiste vor dem schwebenden Assistenten (52 px, 1,5 rem vom Rand) — sonst lag er über
+   „Stoppen und erfassen" (Abnahme 2026-10-01, F2). */
+.timer-bar { margin-right: 60px; }
+@media (max-width: 640px) {
+  /* Handy: fest am unteren Rand neben dem Assistenten, eine Zeile (Wort „Zeitmessung läuft" nur für
+     Vorlesehilfen, Ticket gekürzt, „Stoppen und erfassen" darf zweizeilig sein); die Aktionsleiste der Akte
+     steht darüber, nicht darauf (F3) — ihre Höhe kennt sie aus --timer-bar-h (paintTimerBar). */
+  .timer-bar {
+    position: fixed;
+    left: var(--space-2);
+    right: calc(48px + 0.75rem + var(--space-2));
+    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    margin: 0;
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 6px 10px;
+  }
+  .timer-bar .timer-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .timer-bar #timer-ticket { flex: 1 1 auto; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+  .timer-bar .timer-clock { margin-left: 0; font-size: var(--fs-base); }
+  .timer-bar #timer-stop { flex: none; max-width: 7.5rem; white-space: normal; line-height: 1.15; }
+  body:has(#timer-bar:not(.hidden)) main { padding-bottom: calc(max(48px, var(--timer-bar-h, 3.5rem)) + 0.75rem + var(--space-5) + env(safe-area-inset-bottom)); }
+}
 
 /* --- Reiterleiste auf schmalen Schirmen ---------------------------------------------------------
    Unter 640 px wird aus den fünf Reitern ein waagerechter Scroller. Der sichtbare Rand rechts
@@ -480,11 +503,13 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
   /* Handy: EINE Zeile — „Tätigkeit erfassen" und „Mehr" (darin Kommentar und Abschließen; umbrechen statt
      abschneiden bleibt als Sicherung, Nachtest F3); vorher vier Zeilen
      (174 px), die am Seitenende die letzte Karte verdeckten. Rechts bleibt Platz für den Assistenten-Knopf. */
-  .detail-bar { left: var(--space-2); right: 76px; margin-inline: 0; width: auto; max-width: none; flex-wrap: wrap; }
+  .detail-bar { left: var(--space-2); right: calc(48px + 0.75rem + var(--space-2)); margin-inline: 0; width: auto; max-width: none; flex-wrap: wrap; padding-inline: 10px; }
   .detail-bar .btn, .detail-bar .more-menu { flex: none; }
   .detail-bar > .btn-primary { flex: 1 1 auto; justify-content: center; min-width: 0; }
   .detail-bar-label, .detail-bar .bar-desk { display: none; }
   .detail-bar .menu-item.is-phone { display: block; }
+  /* Läuft eine Zeitmessung, steht ihre Leiste fest darunter (F3) — Höhe aus --timer-bar-h (paintTimerBar). */
+  body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }
 }
 
 /* Planung (2026-09-23): Karte „Planung" in der Akte, Hinweis in der Ticketliste, Wochenansicht.
@@ -630,7 +655,7 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
    darüber stehen dieselben Knöpfe im Kopf. Platz am Seitenende, damit sie nichts verdeckt. */
 @media (max-width: 1180px) {
   .ticket-body { padding-bottom: 5rem; }
-  body:has(#timer-bar:not(.hidden)) .ticket-body { padding-bottom: 9rem; }
+  body:has(#timer-bar:not(.hidden)) .ticket-body { padding-bottom: calc(var(--timer-bar-h, 3.5rem) + 6rem); }
 }
 @media (min-width: 1181px) {
   .detail-bar { display: none; }

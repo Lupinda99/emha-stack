@@ -151,6 +151,8 @@ async function renderDispatch() {
     teamsCache.length ? null : loadTeams().catch(() => []),
   ]);
   const appts = (apptData.appointments || []).filter((a) => a.status !== "abgesagt");
+  // Abgesagte stehen nicht auf der Tafel — die Zahl nennt sie (Woche/Monat zeigen sie durchgestrichen, N2).
+  const cancelledCount = (apptData.appointments || []).length - appts.length;
   const days = [];
   for (let d = from; d <= to; d = planAddDays(d, 1)) days.push(d);
   const today = todayIso();
@@ -331,7 +333,7 @@ async function renderDispatch() {
       <div class="disp-main">
         ${warnLines.length ? `<div class="callout callout-warn disp-warnings" id="disp-warnings" role="status"><strong>! ${warnLines.length} ${warnLines.length === 1 ? "Hinweis" : "Hinweise"}</strong><ul>${warnLines.slice(0, 8).map((l) => `<li>${escapeHtml(l)}</li>`).join("")}${warnLines.length > 8 ? `<li>… und ${warnLines.length - 8} weitere</li>` : ""}</ul></div>` : ""}
         <div class="disp-preview-bar is-idle" id="disp-preview" role="status" aria-live="polite">&nbsp;</div>
-        <p class="list-count" role="status"><strong>${appts.length}</strong> ${appts.length === 1 ? "Termin" : "Termine"}${mode === "tag" ? "" : ` in KW ${week}`}</p>
+        <p class="list-count" role="status"><strong>${appts.length}</strong> ${appts.length === 1 ? "Termin" : "Termine"}${mode === "tag" ? "" : ` in KW ${week}`}${cancelledCount ? ` (ohne ${cancelledCount} abgesagte)` : ""}</p>
         <div class="disp-desktop">${gridHtml}</div>
         ${mobileHtml}
         <div class="card disp-actions no-print" id="disp-actions" hidden></div>

@@ -4343,10 +4343,11 @@ main.page-work {
   .list-toolbar.is-dense :where(select, input[type="search"], input[type="text"], input:not([type])) { min-height: 44px; font-size: 16px; }
   .list-toolbar.is-dense .seg-btn, .list-toolbar.is-dense :where(.btn) { min-height: 40px; }
 }
-/* Unten rechts schwebt der Assistent (shared/assistant-widget.js, rund 52 px): was in der Arbeitsfläche bis an
-   den unteren Rand scrollt und rechts endet, bekommt unten Luft — so scrollt der letzte Eintrag (Klappknopf der
-   letzten Karte, „⋯" der letzten Zeile) unter ihm hervor (Live-Check tickets 2026-10-01, B7). */
+/* Unten rechts schwebt der Assistent (shared/assistant-widget.js: 52 px, 1,5 rem vom Rand). Die rechte Spalte
+   einer Arbeitsfläche endet über ihm (3,75 rem kürzer) — so liegt kein Klappknopf ihrer Karten je unter dem Knopf,
+   auch nicht vor dem ersten Scrollen (Live-Check tickets 2026-10-01, B7). Eine Tabelle mit fester Höhe bekommt
+   stattdessen unten Luft, ihr letztes „⋯" scrollt unter ihm hervor. */
 @media (min-width: 1181px) {
-  .work-body.is-fit .work-cols > .work-col.is-scroll:last-child,
+  .work-body.is-fit .work-cols > .work-col.is-scroll:last-child { margin-bottom: 3.75rem; }
   .work-body.is-fit > .table-wrap.is-fill { padding-bottom: 4.5rem; }
 }

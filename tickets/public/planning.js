@@ -569,6 +569,9 @@ async function renderPlanning() {
   const shownKeys = new Set(shownRows.map((r) => r.key));
   const shown = appts.filter((a) => shownKeys.has(planRowKey(a)));
   const shownWartungen = wartungenOn ? wartungen.filter((e) => shownKeys.has(wartungRowKey(e))) : [];
+  // Woche/Monat zeigen abgesagte Termine durchgestrichen mit; die Tafel lässt sie weg — beide Zahlen sagen es
+  // (Nachtest 2026-10-01, N2: 16 hier, 14 dort ohne Erklärung).
+  const cancelledShown = shown.filter((a) => a.status === "abgesagt").length;
 
   // Tag-Schlüssel eines Zeitpunkts (ISO-Tag statt Index — Woche UND Monat nutzen dieselbe Logik).
   // Termine über Mitternacht oder knapp vor dem Zeitraum landen auf dem ersten sichtbaren Tag.
@@ -681,7 +684,7 @@ async function renderPlanning() {
     </div>
     ${planSelectionNote()}
     <div class="work-body is-fit plan-body">
-    <p class="list-count" role="status"><strong>${shown.length}</strong> ${shown.length === 1 ? "Termin" : "Termine"}${monthView ? ` in ${monthLabel()}` : ` in KW ${week}`}${selected.size ? " (gefiltert)" : ""}${wartungenOn ? ` · ${shownWartungen.length} ${shownWartungen.length === 1 ? "Wartung" : "Wartungen"}` : ""}</p>
+    <p class="list-count" role="status"><strong>${shown.length}</strong> ${shown.length === 1 ? "Termin" : "Termine"}${monthView ? ` in ${monthLabel()}` : ` in KW ${week}`}${cancelledShown ? `, davon ${cancelledShown} abgesagt` : ""}${selected.size ? " (gefiltert)" : ""}${wartungenOn ? ` · ${shownWartungen.length} ${shownWartungen.length === 1 ? "Wartung" : "Wartungen"}` : ""}</p>
     ${shownRows.length === 0
       ? '<div class="empty-state"><h2>Niemand ausgewählt</h2><p>Oben „Alle" wählen oder eine Person/Gruppe.</p></div>'
       : monthView ? monthGridHtml() : `<div class="plan-scroll"><table class="plan-grid">
