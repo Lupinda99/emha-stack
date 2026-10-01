@@ -8,7 +8,8 @@ const crypto = require("node:crypto");
 const KEY_HEX = crypto.randomBytes(80).toString("hex");
 process.env.REMOTE_HOST = "remote.example.test";
 process.env.REMOTE_LOGIN_KEY = KEY_HEX;
-process.env.REMOTE_MESH_UNATTENDED = "mesh-u";
+// URL-kodiert wie in .env (remote-setup.sh), echte IDs enthalten $ und @.
+process.env.REMOTE_MESH_UNATTENDED = "mesh%24u%40x";
 process.env.REMOTE_MESH_CONSENT = "mesh-c";
 
 const policyStore = require("./policy-store");
@@ -106,7 +107,23 @@ test("forwardedPath schneidet die Query (mit dem Token) ab", () => {
 
 // ---- Routen mit Attrappen ----------------------------------------------------------------------
 
-function harness({ perms = [], agent = null, grantError = null, admin = false, flags = [], incidentOpen = false } = {}) {
+// Attrappe für den MeshCentral-Steuerkanal (lib/mesh-control.js): merkt sich Verschiebungen und
+// antwortet wie MeshCentral mit „moved“ bzw. „unchanged“ (schon in der Gruppe).
+function fakeMesh(moves, { moveError = null, moveResult = "unchanged" } = {}) {
+  return {
+    async withSession(fn) {
+      return fn({
+        async moveDevice(nodeId, meshId) {
+          moves.push({ nodeId, meshId });
+          if (moveError) throw moveError;
+          return moveResult;
+        },
+      });
+    },
+  };
+}
+
+function harness({ perms = [], agent = null, grantError = null, admin = false, flags = [], incidentOpen = false, moveError = null, moveResult = "unchanged", revokeErrors = [] } = {}) {
   const routes = {};
   const app = {
     get: (p, h) => { routes[`GET ${p}`] = h; },
@@ -131,7 +148,7 @@ function harness({ perms = [], agent = null, grantError = null, admin = false, f
   const meshUsers = {
     identityOf: realUsers.identityOf,
     GRANT_MINUTES: realUsers.GRANT_MINUTES,
-    async revokeGrants(_pool, _mesh, args) { grants.push({ revoke: args }); return { revoked: 1, requested: 1, pairs: 1, errors: [] }; },
+    async revokeGrants(_pool, _mesh, args) { grants.push({ revoke: args }); return { revoked: 1, requested: 1, pairs: 1, errors: revokeErrors }; },
     async openGrant(_pool, _mesh, args) {
       grants.push(args);
       if (grantError) throw grantError;
@@ -146,8 +163,9 @@ function harness({ perms = [], agent = null, grantError = null, admin = false, f
   };
   const logAudit = async (_pool, entry) => { audits.push(entry); };
   const currentUser = (req) => req.header("X-Authentik-Email") || "unbekannt";
-  remote.register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, isAdminReq: () => admin, mesh: {}, meshUsers });
-  return { routes, queries, audits, grants };
+  const moves = [];
+  remote.register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, isAdminReq: () => admin, mesh: fakeMesh(moves, { moveError, moveResult }), meshUsers });
+  return { routes, queries, audits, grants, moves };
 }
 
 function call(handler, { headers = {}, params = {}, body = {} } = {}) {
@@ -276,6 +294,145 @@ test("Sitzung: MeshCentral scheitert → 502, Sitzung geschlossen, Fehler im Ver
   assert.ok(h.queries.some((q) => /UPDATE rmm_remote_sessions SET closed_at/.test(q.sql) && q.params[0] === 55));
   assert.equal(h.audits.length, 1);
   assert.equal(h.audits[0].result, "error");
+});
+
+// ---- Gerätegruppe folgt der Richtlinie (Live-Befund 2026-10-01) -------------------------------
+// MeshCentral fragt nach der Gruppe, nicht nach der Richtlinie: Gerät in „mit Zustimmung“
+// eingerichtet, Richtlinie später „ohne Rückfrage“ → es wurde trotzdem gefragt.
+
+const SET_BY_CUSTOMER = { remoteConsent: { scope: "customer", label: "Kunde" } };
+
+test("Sitzung: Richtlinie „ohne Rückfrage“, Gerät noch in der Gruppe mit Zustimmung → erst umstellen, dann Token", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "unattended" }, sources: SET_BY_CUSTOMER }));
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: AGENT, moveResult: "moved" });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 200);
+  assert.ok(res.body.url);
+  assert.deepEqual(h.moves, [{ nodeId: AGENT.mesh_node_id, meshId: "mesh$u@x" }], "Gruppen-ID dekodiert an MeshCentral");
+  const upd = h.queries.findIndex((q) => /UPDATE rmm_agents SET mesh_group/.test(q.sql));
+  assert.deepEqual(h.queries[upd].params, [7, "unattended"]);
+  assert.ok(upd < h.queries.findIndex((q) => /INSERT INTO rmm_remote_sessions/.test(q.sql)), "vor dem Sitzungseintrag");
+  assert.equal(h.grants.length, 1, "Lockern trennt niemanden");
+  assert.equal(h.grants[0].mode, "desktop");
+  assert.match(h.audits[0].detail, /Gerätegruppe auf „ohne Rückfrage“ umgestellt/);
+  assert.equal(h.audits[1].action, "remote-session");
+});
+
+test("Sitzung: Richtlinie verlangt jetzt Zustimmung → zurück in die Gruppe mit Zustimmung, laufende Bildschirme getrennt", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: SET_BY_CUSTOMER }));
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: { ...AGENT, mesh_group: "unattended" }, moveResult: "moved" });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(h.moves, [{ nodeId: AGENT.mesh_node_id, meshId: "mesh-c" }]);
+  // Wer sich an einen laufenden Bildschirm anhängt, wird von MeshCentral nicht gefragt → erst trennen.
+  assert.deepEqual(h.grants[0].revoke.filter, { nodeId: AGENT.mesh_node_id });
+  assert.equal(h.grants[0].revoke.endSessions, true);
+  assert.equal(h.grants[1].mode, "desktop", "danach das Recht für die neue Sitzung");
+});
+
+test("Sitzung: MeshCentral wird immer gefragt, auch wenn mesh_group schon passt (dort maßgeblich)", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: SET_BY_CUSTOMER }));
+  // doku glaubt „consent“, MeshCentral hat den Knoten aber in „ohne Rückfrage“ (z. B. von Hand verschoben).
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: AGENT, moveResult: "moved" });
+  assert.equal((await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } })).statusCode, 200);
+  assert.deepEqual(h.moves, [{ nodeId: AGENT.mesh_node_id, meshId: "mesh-c" }]);
+  assert.equal(h.grants[0].revoke.endSessions, true);
+  assert.ok(!h.queries.some((q) => /UPDATE rmm_agents/.test(q.sql)), "Spalte stimmte schon");
+
+  const same = harness({ perms: ["rmm.remote.desktop"], agent: AGENT });
+  assert.equal((await call(same.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } })).statusCode, 200);
+  assert.equal(same.moves.length, 1);
+  assert.equal(same.grants.length, 1, "schon dort: nichts getrennt");
+  assert.equal(same.audits.length, 1, "nur die Sitzung im Verlauf");
+});
+
+test("Sitzung: Trennen laufender Bildschirme scheitert → 502, keine neue Sitzung", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: SET_BY_CUSTOMER }));
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: { ...AGENT, mesh_group: "unattended" }, moveResult: "moved", revokeErrors: ["MeshCentral antwortet nicht"] });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 502);
+  assert.match(res.body.error, /nicht trennen/);
+  assert.ok(!h.queries.some((q) => /INSERT INTO rmm_remote_sessions/.test(q.sql)));
+  assert.ok(!h.grants.some((g) => g.mode), "kein neues Recht");
+});
+
+test("Sitzung: Umstellen scheitert → 502, kein Token, kein Sitzungseintrag, kein MeshCentral-Recht", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: SET_BY_CUSTOMER }));
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: { ...AGENT, mesh_group: "unattended" }, moveError: new Error("Device not found") });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.body.url, undefined);
+  assert.match(res.body.error, /mit Zustimmung.*Device not found/);
+  assert.ok(!h.queries.some((q) => /INSERT INTO rmm_remote_sessions|UPDATE rmm_agents/.test(q.sql)));
+  assert.equal(h.grants.length, 0);
+  assert.equal(h.audits.length, 1);
+  assert.equal(h.audits[0].result, "error");
+});
+
+test("syncGroups: vergleicht mit MeshCentral, verschiebt nur Abweichende, trennt beim Verschärfen, Unbekannte still übersprungen", async (t) => {
+  const node = (n) => `node//${n}`;
+  const agents = [
+    { ...AGENT, id: 1, hostname: "A", customer_id: 1, mesh_group: "consent", mesh_node_id: node("a") }, // → ohne Rückfrage
+    { ...AGENT, id: 2, hostname: "B", customer_id: 1, mesh_group: "consent", mesh_node_id: node("b") }, // MeshCentral: schon dort, Spalte veraltet
+    { ...AGENT, id: 3, hostname: "C", customer_id: 2, mesh_group: "consent", mesh_node_id: node("c") }, // gesperrt
+    { ...AGENT, id: 4, hostname: "D", customer_id: 3, mesh_group: "consent", mesh_node_id: node("d") }, // verlangt Zustimmung, steht aber ohne
+    { ...AGENT, id: 5, hostname: "E", customer_id: 1, mesh_group: "consent", mesh_node_id: node("demo1") }, // MeshCentral kennt ihn nicht
+    { ...AGENT, id: 6, hostname: "F", customer_id: 1, mesh_group: "consent", mesh_node_id: node("kaputt") },
+  ];
+  const consentOf = { 1: "unattended", 2: "disabled", 3: "user-consent" };
+  t.mock.method(policyStore, "effectiveForAgent", async (_pool, a) => ({ values: { remoteConsent: consentOf[a.customer_id] }, sources: SET_BY_CUSTOMER }));
+  const queries = [];
+  const pool = { query: async (sql, params) => { queries.push({ sql, params }); return { rows: /FROM rmm_agents/.test(sql) ? agents : [] }; } };
+  const U = "mesh//mesh$u@x";
+  const C = "mesh//mesh-c";
+  const moved = [];
+  const mesh = {
+    async withSession(fn) {
+      return fn({
+        async nodeGroups() { return new Map([[node("a"), C], [node("b"), U], [node("c"), C], [node("d"), U], [node("kaputt"), C]]); },
+        async moveDevice(nodeId, meshId) { moved.push([nodeId, meshId]); if (nodeId === node("kaputt")) throw new Error("Permission denied"); return "moved"; },
+      });
+    },
+  };
+  const revokes = [];
+  const meshUsers = { async revokeGrants(_p, _m, args) { revokes.push(args); return { errors: [] }; } };
+  const audits = [];
+  const r = await remote.syncGroups(pool, mesh, meshUsers, { logAudit: async (_p, e) => { audits.push(e); }, actor: "chef@example.test" });
+  assert.deepEqual(moved, [[node("a"), "mesh$u@x"], [node("d"), "mesh-c"], [node("kaputt"), "mesh$u@x"]]);
+  assert.deepEqual({ requested: r.requested, moved: r.moved, missing: r.missing }, { requested: 3, moved: 2, missing: 1 });
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /^F: Permission denied/);
+  assert.deepEqual(queries.filter((q) => /UPDATE rmm_agents/.test(q.sql)).map((q) => q.params), [[1, "unattended"], [2, "unattended"]], "D stand in der Spalte schon richtig");
+  assert.deepEqual(revokes.map((x) => [x.filter.nodeId, x.endSessions]), [[node("d"), true]], "nur beim Verschärfen getrennt");
+  assert.deepEqual(audits.map((a) => a.entityName), ["A", "D"]);
+  assert.equal(audits[0].actor, "chef@example.test");
+
+  // Keine eingerichteten Geräte → kein Steuerkanal.
+  const none = await remote.syncGroups({ query: async () => ({ rows: [] }) }, { withSession: () => assert.fail("kein Steuerkanal nötig") }, meshUsers);
+  assert.equal(none.requested, 0);
+});
+
+test("syncGroups: Läufe nacheinander, ein Fehler hält den nächsten nicht auf", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "unattended" }, sources: SET_BY_CUSTOMER }));
+  const order = [];
+  let active = 0;
+  const mesh = (name, fail) => ({
+    async withSession() {
+      active++;
+      assert.equal(active, 1, "nie zwei Läufe gleichzeitig");
+      order.push(`${name}:start`);
+      await new Promise((r) => setTimeout(r, 10));
+      order.push(`${name}:end`);
+      active--;
+      if (fail) throw new Error("MeshCentral ist nicht erreichbar.");
+    },
+  });
+  const pool = { query: async () => ({ rows: [AGENT] }) };
+  const first = remote.syncGroups(pool, mesh("eins", true), {});
+  const second = remote.syncGroups(pool, mesh("zwei", false), {});
+  await assert.rejects(first, /nicht erreichbar/);
+  await second;
+  assert.deepEqual(order, ["eins:start", "eins:end", "zwei:start", "zwei:end"]);
 });
 
 test("Rechte jetzt entziehen: nur Admins, je Gerät, trennt Desktop, steht im Verlauf", async () => {

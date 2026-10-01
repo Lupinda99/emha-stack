@@ -122,6 +122,33 @@ test("Steuerkanal: 'existiert schon' und 'gibt es nicht' sind keine Fehler, echt
   });
 });
 
+test("Steuerkanal: Gerät in andere Gruppe verschieben — schon dort ist kein Fehler", async () => {
+  const results = ["ok", "Device already in correct group", "Device not found"];
+  const { FakeWs, sockets } = fakeWs({ respond: () => ({ result: results.shift() }) });
+  const client = mc.createClient({ url: "ws://x/control.ashx", key: KEY, WebSocketImpl: FakeWs });
+  const hex = "C77B4C33502C83CC15F0DBDB52CDBA709B8359A53464B02C74B3B5A10495B9D055A17E71A830FC568D811BF4B0432019";
+  await client.withSession(async (c) => {
+    assert.equal(await c.moveDevice(hex, "abc$@def"), "moved");
+    assert.equal(await c.moveDevice(hex, "abc$@def"), "unchanged");
+    await assert.rejects(c.moveDevice(hex, "abc$@def"), /Device not found/);
+  });
+  const cmd = sockets[0].sent[0];
+  assert.equal(cmd.action, "changeDeviceMesh");
+  assert.deepEqual(cmd.nodeids, [mc.meshNodeId(hex)], "Knoten in node//-Form, nicht als Hex");
+  assert.equal(cmd.meshid, "abc$@def");
+});
+
+test("Steuerkanal: Knoten mit Gerätegruppe lesen", async () => {
+  const { FakeWs } = fakeWs({
+    respond: () => ({ nodes: { "mesh//u": [{ _id: "node//a" }, { _id: "node//b" }], "mesh//c": [{ _id: "node//c" }] } }),
+  });
+  const client = mc.createClient({ url: "ws://x/control.ashx", key: KEY, WebSocketImpl: FakeWs });
+  const map = await client.withSession((c) => c.nodeGroups());
+  assert.deepEqual([...map], [["node//a", "mesh//u"], ["node//b", "mesh//u"], ["node//c", "mesh//c"]]);
+  const denied = mc.createClient({ url: "ws://x/control.ashx", key: KEY, WebSocketImpl: fakeWs({ respond: () => ({ result: "Access denied" }) }).FakeWs });
+  await assert.rejects(denied.withSession((c) => c.nodeGroups()), /Access denied/);
+});
+
 test("Steuerkanal: abgelehnte Anmeldung, nicht erreichbar, keine Antwort", async () => {
   const noauth = mc.createClient({ url: "ws://x/control.ashx", key: KEY, WebSocketImpl: fakeWs({ rejectAuth: true, respond: () => null }).FakeWs });
   await assert.rejects(noauth.withSession((c) => c.ensureUser("user//t-0123456789ab")), /abgelehnt|beendet/);

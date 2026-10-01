@@ -820,6 +820,10 @@ Die Fernwartung stellst du als **Stufe** ein:
 | Standard (Werkseinstellung) | dazu Skripte, Software, Dateien und Registry lesen; Fernsteuerung ohne Rückfrage, wenn niemand angemeldet ist |
 | Voll | alles, auch Live-Terminal und Dateien/Registry ändern; Fernsteuerung immer ohne Rückfrage |
 
+Änderst du, ob die Fernsteuerung fragt, gilt das sofort auch für Geräte, auf denen sie schon
+eingerichtet ist — neu einrichten musst du nichts. Verlangt die Richtlinie neu eine Zustimmung, trennt
+doku laufende Fernsteuerungen dieser Geräte; wer weitermachen will, schaltet neu auf und wird gefragt.
+
 „Individuell — jeden Schalter einzeln …“ zeigt die einzelnen Schalter. Wählst du es nach einer
 Stufe, beginnen die Schalter mit deren Werten. Technisches (Intervalle, Rollout-Ringe,
 Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade nichts bewirken

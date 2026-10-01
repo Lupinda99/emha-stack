@@ -8,6 +8,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Behoben (doku Fernsteuerung, Nutzermeldung 2026-10-01)
+- **„Ohne Rückfrage“ fragte trotzdem**: Ob MeshCentral den Benutzer fragt, hängt an der Gerätegruppe, in die der
+  Agent eingerichtet wurde — nicht an der Richtlinie. Wurde die Richtlinie nach dem Einrichten auf „ohne Rückfrage“
+  gestellt, blieb das Gerät in „mit Zustimmung“. Jetzt verschiebt doku den Knoten über den Steuerkanal
+  (`changeDeviceMesh`, `lib/mesh-control.js moveDevice`) bei jedem Aufschalten in die passende Gruppe, in beide
+  Richtungen, gefragt wird MeshCentral selbst (nicht die Spalte `mesh_group`); scheitert das, startet keine
+  Sitzung. Nach jeder Richtlinienänderung und im 5-Minuten-Aufräumlauf gleicht `syncGroups` alle eingerichteten
+  Geräte mit MeshCentral ab (Läufe nacheinander). Beim Wechsel zu „mit Zustimmung“ werden laufende Rechte
+  entzogen und Bildschirme getrennt — wer sich an einen laufenden Bildschirm anhängt, fragt MeshCentral nicht.
+  Das „bitte neu einrichten“ bei verschärfter Richtlinie entfällt.
+
 ### Hinzugefügt (tickets Rahmen, Tickets-Leiste Paket R, 2026-09-30)
 - **Seitenleiste** im Service Desk (gemeinsamer Motor `shared/work-shell.js`, herausgelöst aus doku): Mir zugewiesen ·
   Meine Gruppen · Alle Tickets · Nicht zugewiesen · SLA gerissen (Zahlen aus `/api/dashboard?counts=1`), Projekte ·

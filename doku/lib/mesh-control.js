@@ -10,6 +10,8 @@
 //               serverCommandAddDeviceUser (adddeviceuser: userids, nodeid, rights, remove)
 //               case 'deleteuser'  (entfernt alle Verknüpfungen, trennt die Sitzungen des Benutzers)
 //               case 'endDesktopMultiplex' (trennt Desktop-Betrachter eines Benutzers auf einem Knoten)
+//               case 'changeDeviceMesh' (verschiebt Knoten in eine andere Gerätegruppe)
+//               case 'nodes' (alle sichtbaren Knoten, nach Gerätegruppe)
 //
 // Nie werfen ohne verständliche Meldung; nie den Schlüssel oder Cookie ausgeben.
 "use strict";
@@ -184,6 +186,23 @@ function createClient({
         if (!rights) cmd.remove = true;
         const r = await request(cmd);
         if (r.result !== "ok") throw new MeshError(`MeshCentral: Rechte auf dem Gerät ließen sich nicht setzen (${r.result}).`, "adddeviceuser");
+      },
+      // Knoten in eine andere Gerätegruppe verschieben (meshuser.js case 'changeDeviceMesh'; die
+      // Gruppen-ID ohne Präfix ergänzt MeshCentral zu mesh//<id>). Schon dort zu sein ist kein Fehler.
+      async moveDevice(nodeId, meshId) {
+        const r = await request({ action: "changeDeviceMesh", nodeids: [meshNodeId(nodeId)], meshid: meshId });
+        if (r.result === "ok" || r.result === "Device already in correct group") return r.result === "ok" ? "moved" : "unchanged";
+        throw new MeshError(`MeshCentral: Gerät ließ sich nicht in die Gerätegruppe verschieben (${r.result}).`, "changeDeviceMesh");
+      },
+      // Alle Knoten mit ihrer Gerätegruppe (meshuser.js case 'nodes'): Map node//… → mesh//….
+      async nodeGroups() {
+        const r = await request({ action: "nodes" });
+        if (!r.nodes || typeof r.nodes !== "object") throw new MeshError(`MeshCentral: Geräteliste nicht lesbar (${r.result || "leer"}).`, "nodes");
+        const out = new Map();
+        for (const [meshId, list] of Object.entries(r.nodes)) {
+          for (const n of Array.isArray(list) ? list : []) if (n && n._id) out.set(n._id, meshId);
+        }
+        return out;
       },
       // Offene Desktop-Betrachter dieses Benutzers auf dem Knoten trennen. MeshCentral antwortet
       // nur im Fehlerfall — deshalb ohne Warten; der nächste request() folgt in derselben Reihenfolge.

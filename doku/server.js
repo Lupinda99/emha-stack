@@ -4582,9 +4582,19 @@ require("./policy-routes").register(app, {
   pool, requirePermission, logAudit, currentUser,
   onPolicyChanged: (actor) => {
     if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
-    require("./remote-routes").revokeByPolicy(pool, meshClient, meshUsers, { actor })
+    const remote = require("./remote-routes");
+    remote.revokeByPolicy(pool, meshClient, meshUsers, { actor })
       .then((r) => r.requested && console.log(`Fernsteuerung: ${r.requested} Rechte nach Richtlinienänderung entzogen`))
       .catch((err) => console.error("Fernsteuerung (Richtlinie):", err.message));
+    // „ohne Rückfrage“ ↔ „mit Zustimmung“: Geräte in MeshCentral gleich in die passende Gruppe.
+    if (remote.configured()) {
+      remote.syncGroups(pool, meshClient, meshUsers, { logAudit, actor })
+        .then((r) => {
+          if (r.moved) console.log(`Fernsteuerung: ${r.moved} Geräte nach Richtlinienänderung in eine andere Gruppe verschoben`);
+          if (r.errors.length) console.error(`Fernsteuerung (Gruppen): ${r.errors.length} Fehler, nächster Versuch im Aufräumlauf — ${r.errors[0]}`);
+        })
+        .catch((err) => console.error("Fernsteuerung (Gruppen):", err.message));
+    }
   },
 });
 require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
@@ -4638,6 +4648,16 @@ async function runMeshCleanup() {
     if (r.errors.length) console.error(`Fernsteuerung: ${r.errors.length} Abgleich-Fehler, nächster Versuch in 5 Minuten`);
   } catch (err) {
     console.error("Fernsteuerung aufräumen:", err.message);
+  }
+  // Gerätegruppe (mit/ohne Rückfrage) gegen die heutige Richtlinie, auch was beim Speichern scheiterte.
+  try {
+    const remote = require("./remote-routes");
+    if (!remote.configured()) return;
+    const g = await remote.syncGroups(pool, meshClient, meshUsers, { logAudit, actor: "Aufräumlauf" });
+    if (g.moved) console.log(`Fernsteuerung: ${g.moved} Geräte in die von der Richtlinie verlangte Gruppe verschoben`);
+    if (g.errors.length) console.error(`Fernsteuerung (Gruppen): ${g.errors.length} Fehler, nächster Versuch in 5 Minuten — ${g.errors[0]}`);
+  } catch (err) {
+    console.error("Fernsteuerung (Gruppen):", err.message);
   }
 }
 setInterval(runMeshCleanup, 5 * 60 * 1000).unref();

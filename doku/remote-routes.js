@@ -134,6 +134,37 @@ function installUrl(group) {
   return `https://${HOST}/meshagents?id=4&meshid=${MESH[group]}&installflags=0`;
 }
 
+const GROUP_LABELS = { unattended: "ohne Rückfrage", consent: "mit Zustimmung" };
+
+// Ob MeshCentral beim Aufschalten fragt, hängt allein an der Gerätegruppe (mesh.consent, in
+// meshdesktopmultiplex.js/meshrelay.js beim Sitzungsaufbau gelesen). Ändert sich die Richtlinie
+// nach dem Einrichten, verschiebt doku den Knoten über den Steuerkanal in die passende Gruppe —
+// ohne Neueinrichten; MeshCentral behält die Gruppe auch, wenn der Agent sich neu verbindet
+// (meshagent.js: die Gruppe des Servers gilt, nicht die des Agenten). Live-Befund 2026-10-01:
+// Richtlinie „ohne Rückfrage“, Gerät noch in „mit Zustimmung“ eingerichtet → MeshCentral fragte.
+// Liefert true, wenn MeshCentral den Knoten wirklich verschoben hat.
+async function moveToGroup(pool, client, agent, group) {
+  const r = await client.moveDevice(agent.mesh_node_id, decodeURIComponent(MESH[group]));
+  if (agent.mesh_group !== group) await pool.query(`UPDATE rmm_agents SET mesh_group = $2 WHERE id = $1`, [agent.id, group]);
+  return r === "moved";
+}
+
+// Nach dem Wechsel in die Gruppe mit Zustimmung: laufende Rechte entziehen und Bildschirme trennen.
+// MeshCentral fragt nur beim Aufbau des Tunnels zum Agenten; wer sich an einen laufenden Bildschirm
+// anhängt (meshdesktopmultiplex.js addPeer), sähe sonst ohne Rückfrage zu. Scheitert das, wirft es.
+async function endUnattendedSessions(pool, mesh, meshUsers, agent, actor) {
+  const r = await meshUsers.revokeGrants(pool, mesh, { filter: { nodeId: agent.mesh_node_id }, reason: "richtlinie", actor, endSessions: true });
+  if (r.errors.length) throw new Error(`laufende Sitzungen ließen sich nicht trennen (${r.errors[0]})`);
+}
+
+function groupAudit(agent, group, detail, actor) {
+  return {
+    customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "updated",
+    agentId: agent.id, deviceId: agent.general_device_id || undefined,
+    detail: `Fernsteuerung: Gerätegruppe auf „${GROUP_LABELS[group]}“ umgestellt (${detail})`, actor,
+  };
+}
+
 // Fernsteuerung gleich mit einrichten (Nutzerwunsch 2026-09-28): beim ersten Heartbeat im
 // Dienstmodus eines aktiven, freigegebenen Agenten ohne MeshAgent reiht der Server REMOTE_INSTALL
 // selbst ein — nicht erst, wenn jemand „Fernsteuerung einrichten" drückt und dann zwei Minuten
@@ -276,10 +307,6 @@ function register(app, {
     const eff = await policyStore.effectiveForAgent(pool, agent);
     const consent = eff.values.remoteConsent;
     if (consent === "disabled") return res.status(403).json({ error: `Fernsteuerung ist für dieses Gerät gesperrt (Richtlinie, ${eff.sources.remoteConsent?.label}).` });
-    // Richtlinie verschärft, Agent steckt noch in der Gruppe ohne Rückfrage → erst neu einrichten.
-    if (agent.mesh_group === "unattended" && wantedGroup(eff, agent) === "consent") {
-      return res.status(409).json({ error: "Die Richtlinie verlangt jetzt eine Zustimmung — die Fernsteuerung auf diesem Gerät bitte neu einrichten." });
-    }
     const mode = MODES.includes(req.body?.mode) ? req.body.mode : "desktop";
     const viewmode = { desktop: 11, terminal: 12, files: 13 }[mode];
     const lock = await lockContext(agent);
@@ -296,6 +323,26 @@ function register(app, {
     const meshUser = meshControl.meshUserFor(identity.uid);
     if (!meshUser) return res.status(403).json({ error: "Keine Authentik-Kennung in der Anfrage — die Fernsteuerung braucht eine SSO-Anmeldung." });
     const actor = currentUser(req);
+    // Gerät in die Gruppe, die die Richtlinie verlangt — in beide Richtungen und immer bei
+    // MeshCentral nachgefragt, nicht nur, wenn die Spalte mesh_group abweicht: MeshCentral ist
+    // maßgeblich (Daten zurückgespielt, Knoten neu angelegt, von Hand verschoben). „Schon dort“
+    // kostet einen Roundtrip. Scheitert es, gibt es keine Sitzung: sonst fragte MeshCentral trotz
+    // „ohne Rückfrage“ bzw. schaltete trotz verlangter Zustimmung ohne Rückfrage auf.
+    const group = wantedGroup(eff, agent);
+    try {
+      const moved = await mesh.withSession((c) => moveToGroup(pool, c, agent, group));
+      if (moved) {
+        await logAudit(pool, groupAudit(agent, group, `Richtlinie: ${consent}`, actor)).catch(() => {});
+        if (group === "consent") await endUnattendedSessions(pool, mesh, meshUsers, agent, actor);
+      }
+    } catch (err) {
+      await logAudit(pool, {
+        customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "remote-session",
+        agentId: agent.id, deviceId: agent.general_device_id || undefined, result: "error",
+        detail: `Fernsteuerung (${mode}) nicht gestartet: Gerätegruppe „${GROUP_LABELS[group]}“ ließ sich nicht setzen — ${String(err.message || err).slice(0, 300)}`, actor,
+      }).catch(() => {});
+      return res.status(502).json({ error: `Die Richtlinie verlangt die Fernsteuerung ${GROUP_LABELS[group]}, das Gerät ließ sich in MeshCentral aber nicht umstellen: ${err.message}` });
+    }
     const sessionId = (await pool.query(
       `INSERT INTO rmm_remote_sessions (agent_id, customer_id, opened_by, mode, consent, mesh_user) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
       [agent.id, agent.customer_id, actor, mode, consent, meshUser])).rows[0]?.id;
@@ -360,6 +407,60 @@ async function revokeByPolicy(pool, mesh, meshUsers, { actor = "Richtlinie" } = 
   return out;
 }
 
+// Alle eingerichteten Geräte in die Gruppe, die ihre Richtlinie heute verlangt — nach jeder
+// Richtlinienänderung und im Aufräumlauf (server.js). Sonst wirkte eine verschärfte Richtlinie erst
+// beim nächsten Aufschalten über doku; Rechte, die noch laufen, könnten MeshCentral bis dahin direkt
+// ohne Rückfrage nutzen. Der Aufräumlauf holt außerdem nach, was beim Speichern scheiterte, und
+// Änderungen der wirksamen Richtlinie ohne Speichern (anderer Kunde/Standort, als Server erkannt).
+// Verglichen wird mit dem Stand in MeshCentral, nicht mit der Spalte mesh_group. Knoten, die
+// MeshCentral nicht kennt (Demo-Agenten), werden übersprungen — ohne Knoten keine Sitzung.
+// Gesperrte Geräte bleiben, wo sie sind: dort entzieht revokeByPolicy die Rechte.
+// Läufe nacheinander: jeder liest die Richtlinie neu, der letzte Stand gewinnt.
+let syncChain = Promise.resolve();
+function syncGroups(pool, mesh, meshUsers, opts = {}) {
+  const run = syncChain.then(() => syncGroupsNow(pool, mesh, meshUsers, opts));
+  syncChain = run.catch(() => {});
+  return run;
+}
+
+async function syncGroupsNow(pool, mesh, meshUsers, { logAudit = null, actor = "Richtlinie" } = {}) {
+  const { rows } = await pool.query(
+    `SELECT * FROM rmm_agents WHERE mesh_node_id <> '' AND status IN ('active', 'quarantined')`);
+  const out = { requested: 0, moved: 0, missing: 0, errors: [] };
+  if (!rows.length) return out;
+  const wanted = [];
+  for (const agent of rows) {
+    const eff = await policyStore.effectiveForAgent(pool, agent);
+    if (eff.values.remoteConsent !== "disabled") wanted.push({ agent, group: wantedGroup(eff, agent), consent: eff.values.remoteConsent });
+  }
+  const tightened = [];
+  await mesh.withSession(async (c) => {
+    const current = await c.nodeGroups();
+    for (const { agent, group, consent } of wanted) {
+      const at = current.get(meshControl.meshNodeId(agent.mesh_node_id));
+      if (!at) { out.missing++; continue; }
+      if (at === `mesh//${decodeURIComponent(MESH[group])}`) {
+        if (agent.mesh_group !== group) await pool.query(`UPDATE rmm_agents SET mesh_group = $2 WHERE id = $1`, [agent.id, group]);
+        continue;
+      }
+      out.requested++;
+      try {
+        await moveToGroup(pool, c, agent, group);
+        out.moved++;
+        if (group === "consent") tightened.push(agent);
+        if (logAudit) await logAudit(pool, groupAudit(agent, group, `Richtlinie: ${consent}`, actor)).catch(() => {});
+      } catch (err) {
+        out.errors.push(`${agent.hostname}: ${err.message}`);
+      }
+    }
+  });
+  // Erst nach dem Steuerkanal oben: revokeGrants öffnet einen eigenen.
+  for (const agent of tightened) {
+    await endUnattendedSessions(pool, mesh, meshUsers, agent, actor).catch((err) => out.errors.push(`${agent.hostname}: ${err.message}`));
+  }
+  return out;
+}
+
 // Ergebnis von REMOTE_INSTALL/REMOTE_UNINSTALL übernehmen (Aufruf aus agent-api.js).
 async function ingestResult(pool, agent, command, status, data) {
   if (command.type === "REMOTE_INSTALL" && status === "success") {
@@ -371,4 +472,4 @@ async function ingestResult(pool, agent, command, status, data) {
   }
 }
 
-module.exports = { register, ingestResult, loginToken, groupFor, wantedGroup, autoInstall, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, TOKEN_MINUTES, MODES };
+module.exports = { register, ingestResult, loginToken, groupFor, wantedGroup, autoInstall, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, syncGroups, TOKEN_MINUTES, MODES };
