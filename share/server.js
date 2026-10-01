@@ -15,6 +15,8 @@
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "share" });
+// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
+const serviceAuth = require("./lib/service-auth");
 const express = require("express");
 const multer = require("multer");
 const fs = require("fs");
@@ -108,18 +110,17 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
 const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
-function customersAuthOk(req) {
-  if (!CUSTOMERS_INTERNAL_SECRET) return false;
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
+// Seit Paket service-auth: Dienst-Token mit Absender je Route (`allow`; ohne: jede App aus
+// SERVICE_PUBKEYS), CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
+function customersAuthOk(req, allow) {
+  return serviceAuth.authenticateService(req, { app: "share", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
 }
 
 // Cockpit-Kachel für customers' Kundenakte ("Alle Werkzeuge", customers/lib/apps.js): Zahl
 // aktiver (nicht gelöschter, nicht abgelaufener/deaktivierter) Freigaben dieses Kunden, mit Link
 // auf die nach diesem Kunden gefilterte Liste. Trägt NUR die Zahl -- keine Titel, keine Tokens.
 app.get("/api/internal/customers/:centralId/summary", (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
   const now = Date.now();
   const centralId = req.params.centralId;
   const items = store.loadIndex().filter((s) => !s.deletedAt && s.customerCentralId === centralId);
@@ -133,7 +134,7 @@ app.get("/api/internal/customers/:centralId/summary", (req, res) => {
 // `url` führt auf die nach diesem Ticket gefilterte Liste (share hat keine Einzelansicht je
 // Freigabe, siehe public/app.js).
 app.get("/api/internal/tickets/:number/shares", (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+  if (!customersAuthOk(req, ["tickets"])) return res.status(404).json({ error: "Nicht gefunden" });
   const number = String(req.params.number || "").trim();
   if (!number) return res.json({ shares: [] });
   const now = Date.now();
@@ -155,6 +156,8 @@ app.get("/api/internal/tickets/:number/shares", (req, res) => {
 // Sichtbar ist dasselbe wie in der Liste: mit „share.alle-sehen" alles, sonst nur eigene Freigaben
 // (createdByUsername). Ohne Aufrufer: nichts — die Console fragt immer mit Aufrufer an.
 async function consoleVisibility(req) {
+  // Nutzer/Gruppen nur vom Kundenstamm (Dienst-Token iss customers; im Übergang wie bisher).
+  if (!serviceAuth.trustCallerContext(req, ["customers"])) return () => false;
   const actor = headerUtf8(req, "X-Console-Actor");
   const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
   if (!actor) return () => false;
@@ -165,13 +168,13 @@ async function consoleVisibility(req) {
 }
 
 app.get("/api/internal/attention", async (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).end();
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
   const visible = await consoleVisibility(req);
   res.json(shareConsole.buildAttention(store.loadIndex(), { baseUrl: PUBLIC_BASE_URL, visible }));
 });
 
 app.get("/api/internal/search", async (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).end();
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
   const visible = await consoleVisibility(req);
   const limit = Number(req.query.limit) || 20;
   res.json(shareConsole.buildSearch(store.loadIndex(), req.query.q, { baseUrl: PUBLIC_BASE_URL, visible, limit }));
@@ -184,11 +187,10 @@ app.get("/api/internal/search", async (req, res) => {
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
 // zu laufen.
+// App-Sperre (Caddy → share): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();
