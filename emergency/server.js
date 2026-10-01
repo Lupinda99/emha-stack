@@ -10,6 +10,8 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
+const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { auditSources } = require("./lib/audit-source");
 const { computeCompleteness } = require("./lib/completeness");
 const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./lib/templates");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
@@ -219,6 +221,10 @@ function createApp() {
       ],
     });
   });
+
+  // Zentrales Protokoll (P12): settings holt revisions ab — dieselbe Prüfung wie /attention, dazu die
+  // Aufrufer-Allowlist (nur settings) in lib/audit-export.js; Feld-Allowlist in lib/audit-source.js.
+  app.get("/api/internal/audit-export", createAuditExport({ app: "emergency", auth: customersAuthOk, sources: auditSources(db) }));
 
   // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
   app.get("/api/internal/attention", (req, res) => {
