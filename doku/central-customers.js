@@ -26,6 +26,8 @@ const { scanShortUrl } = require("./lib/scan-token");
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
 // RMM-Abdeckung und „Geräte ohne Agent" (Inventar-Abgleich, Paket P6) — ebenfalls ohne node_modules.
 const rmmReconcile = require("./lib/rmm-reconcile");
+// Resttage der Fristen (daysUntil, Berliner Kalendertag) — ebenfalls ohne node_modules.
+const assets = require("./assets");
 
 // Dienst-Token (Paket service-auth, lib/service-auth.js) mit erlaubten Absendern `allow`; im
 // Übergang das gemeinsame Geheimnis (zeitkonstant, unter SERVICE_AUTH_STRICT=1 nicht mehr).
@@ -593,17 +595,15 @@ function expirySeverity(daysLeft) {
   return daysLeft <= 7 ? "critical" : "warning";
 }
 
-function daysUntilIso(iso) {
+// Resttage nach Berliner Kalendertag — dieselbe Rechnung wie Ablauf-Ansicht und Fristen-Route
+// (assets.daysUntil), sonst stünde nachts in der Attention ein Tag mehr als in der Fristen-Zentrale.
+function daysUntilIso(iso, now) {
   if (!iso) return null;
-  const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return null;
-  const today = new Date();
-  const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  return Math.round((d.getTime() - todayUtc) / 86400000);
+  return assets.daysUntil(String(iso).slice(0, 10), now);
 }
 
-// Vertrag 2.3 (Heute-Runde 2026-09-26): ein Ablaufdatum (YYYY-MM-DD) als Fälligkeit. Beginn des
-// Tages in UTC — dieselbe Lesart wie daysUntilIso() oben.
+// Vertrag 2.3 (Heute-Runde 2026-09-26): ein Ablaufdatum (YYYY-MM-DD) als Fälligkeit, dargestellt als
+// Beginn des Tages in UTC (nur die Darstellung des Datums; die Resttage zählt daysUntilIso()).
 function dueDate(iso) {
   if (!iso) return null;
   const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
@@ -653,12 +653,11 @@ async function buildDeadlines(pool, { customerCentralId = null, days = 90, domai
     if (customerId === null) return { items: [], days, customer: customerCentralId };
   }
   const raw = (await collectAblauf({ days, customerId })) || [];
-  const { daysUntil } = require("./lib/deadline-digest");
   const items = [];
   for (const item of raw) {
     if (hideCredentials && item.kind === "credential") continue;
     const date = String(item.date || "").slice(0, 10);
-    const daysLeft = daysUntil(date, now);
+    const daysLeft = daysUntilIso(date, now);
     if (daysLeft === null || daysLeft > days) continue;
     const customer = attentionCustomer(index, item.customerId);
     const url = item.kind === "warranty"

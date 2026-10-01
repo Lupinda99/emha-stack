@@ -92,8 +92,11 @@ if (!enabled) {
     return { status: res.status, body: res.status === 204 ? null : await res.json() };
   };
 
+  // „Heute + n“ nach Berliner Kalendertag, wie die Fristen rechnen (assets.daysUntil) — mit dem
+  // UTC-Tag wäre der Test zwischen 22 und 24 Uhr UTC um einen Tag daneben.
   function inTagen(n) {
-    return new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+    const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date()).split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
   }
   async function customer(name) {
     const { rows } = await db.pool.query(`INSERT INTO customers (name) VALUES ($1) RETURNING id`, [name]);

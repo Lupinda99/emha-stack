@@ -63,8 +63,14 @@ test("expirySeverity: <= 7 Tage kritisch, sonst Warnung", () => {
 });
 
 test("daysUntilIso: rechnet auf Tagesgrenzen, krummes Datum ergibt null", () => {
-  const morgen = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  // „Morgen“ nach Berliner Kalendertag — wie die Rechnung selbst; mit dem UTC-Tag wäre der Test
+  // zwischen 22 und 24 Uhr UTC um einen Tag daneben.
+  const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date()).split("-").map(Number);
+  const morgen = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
   assert.equal(daysUntilIso(morgen), 1);
+  // Feste Uhrzeiten: 22:30 UTC ist in Berlin schon der 2. Oktober, 03:00 UTC ebenso.
+  assert.equal(daysUntilIso("2026-10-17", Date.parse("2026-10-01T22:30:00Z")), 15);
+  assert.equal(daysUntilIso("2026-10-17T00:00:00Z", Date.parse("2026-10-02T03:00:00Z")), 15);
   assert.equal(daysUntilIso("kein Datum"), null);
   assert.equal(daysUntilIso(""), null);
 });
