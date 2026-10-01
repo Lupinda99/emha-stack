@@ -197,6 +197,26 @@ window.addEventListener("beforeunload", (ev) => {
 // übernommen (siehe structureBtn-Handler), weil Sichtbarkeit/Kunde erst dort im Formular existieren.
 let pendingComposerDeepLink = null;
 function applyComposerDeepLink() {
+  // Übergabe aus dem Assistenten einer anderen App (Paket P5, shared/handoff.js): Editor offen, Rohtext
+  // und Kunde vorbefüllt, Hinweis „Vorbefüllt aus …“. Gestrukturiert und gespeichert wird erst nach
+  // den Klicks des Menschen. Nur mit gültigem `from` — die Deep-Links unten bleiben, wie sie sind.
+  const handoff = window.stackHandoff && window.stackHandoffPrefill
+    ? window.stackHandoffPrefill.fromHandoff(window.stackHandoff.read())
+    : null;
+  if (handoff) {
+    pendingComposerDeepLink = { title: handoff.title, fromTicket: handoff.fromTicket, customer: handoff.customer };
+    openComposer({ focus: false });
+    if (!rawInput.value.trim() && handoff.rawText) {
+      rawInput.value = handoff.rawText;
+      updateCharCount();
+      try {
+        sessionStorage.setItem(COMPOSER_DRAFT_KEY, rawInput.value);
+      } catch {}
+    }
+    window.stackHandoff.showNotice(handoff.from, rawInput);
+    rawInput.focus();
+    return;
+  }
   const params = new URLSearchParams(location.search);
   const title = params.get("title");
   const fromTicket = params.get("fromTicket");
