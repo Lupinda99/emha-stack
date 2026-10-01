@@ -3,6 +3,7 @@
 // (dasselbe wie Alarm-Eingang und Rückkanal; kennen nur tickets, status, doku und lookup) —
 // kein neues Secret. Fehlt es oder antwortet doku nicht, liefert fetchRmmDevices
 // { available: false } und der Minutenlauf tut NICHTS (vor allem: er löst keine Tickets).
+const { serviceFetch } = require("./service-auth");
 const DEFAULT_BASE_URL = "http://doku:3000";
 const DEFAULT_TIMEOUT_MS = 8000;
 const MAX_DEVICES = 20000;
@@ -45,8 +46,11 @@ async function fetchRmmDevices({ baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await doFetch(`${root}/api/internal/rmm/devices`, {
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+    const res = await serviceFetch("doku", `${root}/api/internal/rmm/devices`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: secret,
+      headers: { accept: "application/json" },
       signal: controller.signal,
     });
     // 404: doku kennt den Endpunkt (noch) nicht oder das Geheimnis passt nicht.

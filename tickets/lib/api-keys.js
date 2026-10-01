@@ -13,6 +13,7 @@
 //   - Deaktivierter Besitzer (Authentik) = Schlüssel ungültig. Geprüft über settings
 //     /api/internal/user-security (60 s zwischengespeichert, fail-closed).
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 const crypto = require("crypto");
 const net = require("net");
@@ -225,8 +226,10 @@ function createOwnerCheck({ fetchImpl, now = () => Date.now() } = {}) {
     const base = String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
     const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
     try {
-      const res = await doFetch(`${base}/api/internal/user-security?user=${encodeURIComponent(user)}`, {
-        headers: { "X-Internal-Auth": secret, Accept: "application/json" },
+      const res = await serviceFetch("settings", `${base}/api/internal/user-security?user=${encodeURIComponent(user)}`, {
+        fetch: doFetch,
+        legacySecret: secret,
+        headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(3000),
       });
       let active;

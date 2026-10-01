@@ -6,6 +6,7 @@
 // nicht. Ohne CSV-Vorlage gibt es ein eingebautes Standard-CSV; DATEV braucht immer eine Vorlage
 // (Berater-/Mandantennummer, Erlöskonten).
 "use strict";
+const { serviceFetch } = require("./service-auth");
 const F = require("./billing-formats");
 const S = require("./settings");
 
@@ -37,9 +38,12 @@ function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http:
 
   async function call(method, path, body, { auth = secret, timeoutMs = TIMEOUT_MS, name = "SETTINGS_INTERNAL_SECRET" } = {}) {
     if (!auth) throw Object.assign(new Error(`${name} fehlt — ${name === "BILLING_PUSH_SECRET" ? "Übertragen an das Buchhaltungssystem ist nicht eingerichtet" : "Vorlagen aus den Einstellungen sind nicht erreichbar"}`), { status: 503, notConfigured: true });
-    const res = await doFetch(`${root}${path}`, {
+    const res = await serviceFetch("settings", `${root}${path}`, {
+      fetch: doFetch,
+      iss: "tickets",
+      legacySecret: auth,
       method,
-      headers: { "X-Internal-Auth": auth, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+      headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(timeoutMs),
     });

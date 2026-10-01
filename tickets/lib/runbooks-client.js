@@ -6,6 +6,7 @@
 // dasselbe Secret, siehe dessen /api/internal/customers/:centralId/summary). Alles, was schiefgehen
 // kann (kein Secret, runbooks nicht erreichbar, Zeitüberschreitung), endet in { available: false,
 // reason } — nie in einem Fehler, der eine Ticketansicht sprengt.
+const { serviceFetch } = require("./service-auth");
 const DEFAULT_BASE_URL = "http://runbooks:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 
@@ -25,9 +26,12 @@ async function doCall(path, { method = "GET", body, ...overrides } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(`${root}${path}`, {
+    const res = await serviceFetch("runbooks", `${root}${path}`, {
+      fetch: fetchImpl,
+      iss: "tickets",
+      legacySecret: secret,
       method,
-      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      headers: { accept: "application/json", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });

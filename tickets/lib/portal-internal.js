@@ -27,8 +27,8 @@
 // Mitarbeiterantwort verwechselt (Autor ist der lesbare Kontaktname, kein "@", kein "melder" —
 // ohne diese Markierung griffe die alte Heuristik "kein @, nicht 'melder' ⇒ Mitarbeiter").
 "use strict";
+const serviceAuth = require("./service-auth");
 const express = require("express");
-const crypto = require("crypto");
 const fs = require("fs");
 const multer = require("multer");
 const VIS = require("./visibility");
@@ -97,11 +97,9 @@ function registerPortalRoutes(
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
   const router = express.Router();
 
+  // Seit Paket service-auth: Dienst-Token von portal, im Übergang PORTAL_API_SECRET.
   function authOk(req) {
-    if (!PORTAL_API_SECRET) return false;
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(PORTAL_API_SECRET);
-    return got.length === want.length && crypto.timingSafeEqual(got, want);
+    return serviceAuth.authenticateService(req, { app: "tickets", allow: ["portal"], legacy: PORTAL_API_SECRET }).ok;
   }
 
   // Kontext aus dem signierten X-Portal-Context-Header (server-zu-server, das Portal reicht ihn nur

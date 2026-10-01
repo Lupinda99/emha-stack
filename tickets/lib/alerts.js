@@ -29,6 +29,7 @@
 //   • Deep-Links nur http(s) auf der eigenen Domain (DOMAIN bzw. *.DOMAIN).
 //   • Priorität aus der Schwere (in der Verwaltung einstellbar), Kategorie „Alarm", Quelle
 //     „monitoring"; Vertrag und SLA wie bei jedem Ticket (createTicket → resolveContract).
+const { serviceFetch } = require("./service-auth");
 const { PRIORITIES } = require("./sla");
 
 const SOURCES = ["status", "doku-rmm", "lookup"];
@@ -429,9 +430,12 @@ function createAlertIntake(deps) {
       let text;
       let out = null;
       try {
-        const res = await doFetch(`${root}/api/internal/rmm/alert-ticket-closed`, {
+        const res = await serviceFetch("doku", `${root}/api/internal/rmm/alert-ticket-closed`, {
+          fetch: doFetch,
+          iss: "tickets",
+          legacySecret: opts.secret,
           method: "POST",
-          headers: { "content-type": "application/json", "X-Internal-Auth": opts.secret, "X-Origin-App": "tickets" },
+          headers: { "content-type": "application/json" },
           body: JSON.stringify({ externalIds: ids, status, ticketLabel: deps.ticketLabel(row.number), actor: String(actor).slice(0, 200) }),
           signal: AbortSignal.timeout(opts.timeoutMs || 5000),
         });
