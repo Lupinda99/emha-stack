@@ -23,6 +23,8 @@
     kritisch: { st: "st-crit", badge: "badge-danger", status: "status-fail", sign: "✕", word: "kritisch" },
   };
   const ORDER = ["gut", "beobachten", "kritisch"];
+  // Inline-SVG im Strichstil der übrigen Symbole (keine Emojis).
+  const DEVICE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>';
   const sign = (s) => `<span aria-hidden="true">${esc(s)}</span>`;
   // "2026-10-01" → "01.10.2026" (Glossar: Datum TT.MM.JJJJ).
   const deDate = (day) => {
@@ -83,6 +85,7 @@
       const l = LEVEL[r.level] || LEVEL.kritisch;
       const sub = [withCustomer ? r.customerName : "", r.reason].filter(Boolean).join(" · ");
       return `<li><div class="stripe-row ${l.st}">
+        <span class="stripe-row-icon">${DEVICE_ICON}</span>
         <span class="stripe-row-main"><a class="row-link stripe-row-name" href="${deviceHref(r, customerId)}">${esc(r.name)}</a>${sub ? `<span class="stripe-row-sub">${esc(sub)}</span>` : ""}</span>
         <span class="stripe-row-counts"><span class="${l.status}">${sign(r.sign || l.sign)} ${Number(r.score)}<span class="sr-only"> ${esc(r.word || l.word)}</span></span></span>
       </div></li>`;
@@ -99,12 +102,12 @@
   function deviceCardHtml(d) {
     const head = `<div class="card-head"><h2>Gesundheit</h2>${d && d.score !== null && d.score !== undefined ? `<span class="card-meta">jetzt gerechnet</span>` : ""}</div>`;
     if (!d || d.score === null || d.score === undefined) {
-      return `<section class="card dp-health" id="dp-health">${head}<p class="m-0 text-sm muted">${esc((d && d.note) || "Für dieses Gerät gibt es noch keinen Wert.")}</p></section>`;
+      return `<section class="card dp-hscore" id="dp-hscore">${head}<p class="m-0 text-sm muted">${esc((d && d.note) || "Für dieses Gerät gibt es noch keinen Wert.")}</p></section>`;
     }
     const hints = (d.hints || []).map((h) => `<p class="mt-2 mb-0 text-xs muted">Hinweis: ${esc(h.text)}</p>`).join("");
     const svg = historySvgHtml(d.history);
     const stored = d.stored !== null && d.stored !== undefined && d.stored !== d.score ? `Tageswert heute früh: ${Number(d.stored)} · ` : "";
-    return `<section class="card dp-health" id="dp-health">${head}
+    return `<section class="card dp-hscore" id="dp-hscore">${head}
       <p class="health-figure m-0"><b>${Number(d.score)}</b> <span class="muted text-xs fw-normal">von 100</span> ${levelBadgeHtml(d)}</p>
       ${reasonsHtml(d.reasons)}${hints}
       ${svg ? `<h3 class="kv-heading">Verlauf 30 Tage</h3>${svg}<p class="m-0 text-xs muted">${stored}gestrichelt: Schwellen 85 (gut) und 60 (kritisch darunter)</p>` : ""}
@@ -170,11 +173,11 @@
 // ================================================================================================
 
 function hsDevicePlaceholderHtml() {
-  return `<section class="card dp-health" id="dp-health"><div class="card-head"><h2>Gesundheit</h2></div>${loadingTextHtml("Rechnet …")}</section>`;
+  return `<section class="card dp-hscore" id="dp-hscore"><div class="card-head"><h2>Gesundheit</h2></div>${loadingTextHtml("Rechnet …")}</section>`;
 }
 
 async function hsFillDeviceCard(ctx) {
-  const el = document.getElementById("dp-health");
+  const el = document.getElementById("dp-hscore");
   if (!el || !ctx || !ctx.agent) return;
   let data;
   try {
