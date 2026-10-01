@@ -248,7 +248,7 @@ test("buildDevices: Rack-Geräte und general_devices zusammengeführt, keine Zug
   assert.equal(devices.length, 2);
   assert.deepEqual(
     Object.keys(devices[0]).sort(),
-    ["id", "ip", "key", "kind", "location", "name", "serial", "source", "url"].sort()
+    ["id", "ip", "key", "kind", "location", "name", "scanUrl", "serial", "source", "url"].sort()
   );
   assert.ok(!("passwort" in devices[0]) && !("username" in devices[0]));
   // Rack-Geräte: `key` ist `r<id>` (die nackte id ist über devices/general_devices NICHT
@@ -264,6 +264,41 @@ test("buildDevices: Rack-Geräte und general_devices zusammengeführt, keine Zug
   assert.equal(gd.ip, "10.0.0.5");
   assert.equal(gd.serial, "SN-42");
   assert.equal(gd.url, "https://doku.example.test/?customer=central-x&device=g2#/geraet");
+});
+
+// Paket P11 (scan-seite): jedes Gerät trägt die Kurzadresse für den QR-Code (go: /d/<token>) — nur
+// der opake Token, nie Name oder Kunde; die lange Adresse bleibt für ältere labels-Stände.
+const TOKEN_G = "AbCdEfGhIjKlMnOpQrSt-_";
+const TOKEN_R = "ZyXwVuTsRqPoNmLkJiHg-0";
+
+test("buildDevices: scanUrl = go-Kurzadresse mit dem Token des Geräts (Schrank- und Doku-Gerät)", async () => {
+  const pool = fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM devices d/, [{ id: 1, name: "SRV-01", kind: "Rack-Gerät", location: "Serverraum", scan_token: TOKEN_R }]],
+    [/FROM general_devices/, [{ id: 2, name: "PC-Buero1", kind: "Client", location: "Büro", scan_token: TOKEN_G }]],
+  ]);
+  const { devices } = await buildDevices(pool, "central-x", { domain: "example.test" });
+  assert.equal(devices[0].scanUrl, `https://go.example.test/d/${TOKEN_R}`);
+  assert.equal(devices[1].scanUrl, `https://go.example.test/d/${TOKEN_G}`);
+  for (const d of devices) {
+    assert.ok(!d.scanUrl.includes("central-x") && !d.scanUrl.includes(encodeURIComponent(d.name)), "weder Kunde noch Name in der Kurzadresse");
+  }
+  // Die SQL liest den Token, mehr nicht von Geheimem (keine Passwort-Spalten).
+  const sqls = pool.calls.map((c) => c.sql).join(" ");
+  assert.match(sqls, /d\.scan_token/);
+  assert.match(sqls, /gd\.scan_token/);
+});
+
+test("buildDevices: fehlt der Token (älterer Stand) oder ist er ungültig, bleibt scanUrl leer und labels nimmt die lange Adresse", async () => {
+  const pool = fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM devices d/, [{ id: 1, name: "SRV-01", kind: "Rack-Gerät", location: "Serverraum" }]],
+    [/FROM general_devices/, [{ id: 2, name: "PC-Buero1", kind: "Client", location: "Büro", scan_token: "kurz" }]],
+  ]);
+  const { devices } = await buildDevices(pool, "central-x", { domain: "example.test" });
+  assert.equal(devices[0].scanUrl, "");
+  assert.equal(devices[1].scanUrl, "");
+  assert.ok(devices[0].url && devices[1].url);
 });
 
 test("buildDevices: ohne domain fällt der Deep-Link auf localhost zurück statt zu crashen", async () => {
