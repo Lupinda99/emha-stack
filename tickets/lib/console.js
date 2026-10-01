@@ -19,6 +19,7 @@ const settings = require("./settings");
 const { activeCustomerSql } = require("./visibility");
 const { contractUsage, todayIso } = require("./contracts");
 const PROJECTS = require("./projects");
+const { HOURLY_TICKET_CAP, sourceLabel } = require("./alerts");
 
 const MODULE = "tickets";
 const HOUR = 60 * 60 * 1000;
@@ -190,8 +191,48 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
       _since: hit.since || row.created_at,
     });
   }
+  items.push(...floodAttentionItems(db, { now, baseUrl }));
   items.sort((a, b) => a._rank - b._rank || a._since - b._since);
   return items.slice(0, limit).map(({ _rank, _since, ...rest }) => rest);
+}
+
+// Alarmflut (Paket P7 auto-vorgaenge, lib/alerts.js): je Kunde und Quelle der jüngste Eintrag der
+// letzten 24 Stunden, solange sein Sammelticket offen ist. Schlüssel (id = dedupeKey) mit
+// Stundenanteil, damit die Console eine neue Flut als neuen Eintrag sieht.
+const FLOOD_MAX_AGE = DAY;
+function floodAttentionItems(db, { now = Date.now(), baseUrl } = {}) {
+  const rows = db
+    .prepare(
+      `SELECT f.*, c.name AS customer_name, c.central_id AS customer_central_id, t.number AS storm_number
+         FROM alert_floods f
+         JOIN customers c ON c.id = f.customer_id
+         JOIN tickets t ON t.id = f.storm_ticket_id
+        WHERE f.last_at >= ? AND t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("f.customer_id")}
+          AND f.id = (SELECT f2.id FROM alert_floods f2 WHERE f2.customer_id = f.customer_id AND f2.source = f.source
+                       ORDER BY f2.last_at DESC, f2.id DESC LIMIT 1)
+        ORDER BY f.last_at DESC LIMIT 50`
+    )
+    .all(now - FLOOD_MAX_AGE);
+  return rows.map((row) => {
+    const key = `${MODULE}:alarmflut:${row.customer_central_id || `kunde-${row.customer_id}`}:${row.source}:${row.hour_key}`;
+    const url = absUrl(baseUrl, `/#/tickets/${row.storm_ticket_id}`, row.customer_central_id);
+    return {
+      id: key,
+      dedupeKey: key,
+      severity: "warning",
+      module: MODULE,
+      customer: row.customer_central_id ? { id: row.customer_central_id, name: row.customer_name } : null,
+      object: { type: "ticket", label: `${ticketLabel(row.storm_number)} · Sammelticket`, url },
+      problem: `Alarmflut bei ${row.customer_name}: ${row.alert_count} Alarme/h`,
+      since: iso(row.first_at),
+      impact: `${sourceLabel(row.source)}: mehr als ${HOURLY_TICKET_CAP} Alarme in einer Stunde, weitere landen im Sammelticket`,
+      owner: null,
+      ownerName: null,
+      action: { label: "Sammelticket öffnen", url },
+      _rank: RULE_RANK.sla_bald,
+      _since: row.first_at,
+    };
+  });
 }
 
 // --- Meine Tickets (Dashboard) ----------------------------------------------------------------------

@@ -27,6 +27,7 @@ const PDFDocument = require("pdfkit");
 
 const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken } = require("./lib/db");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { createCustomerAutomation } = require("./lib/customer-automation");
 const { rateLimiter } = require("./lib/ratelimit");
 const { computeDueDates, slaBaseOf, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours, calendarModeFor, remainingOf } = require("./lib/sla");
 const BC = require("./lib/business-calendar");
@@ -689,17 +690,19 @@ function createApp(options = {}) {
     ticketLabel,
     ticketUrl,
     linkTickets: (a, b, now) => db.prepare("INSERT OR IGNORE INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'bezug', NULL, ?)").run(a, b, now),
+    // Paket P7: Kundenschalter „Automatisch schließen bei Entwarnung" (customers, Cache 60 s).
+    automation: options.customerAutomation || createCustomerAutomation({ app: "tickets" }),
   });
   const alertLimiter = rateLimiter({ windowMs: 60 * 1000, max: 600 });
-  app.post("/api/internal/alerts", alertsAuthFirst, alertLimiter, express.json({ limit: "64kb" }), (req, res) => {
+  app.post("/api/internal/alerts", alertsAuthFirst, alertLimiter, express.json({ limit: "64kb" }), async (req, res, next) => {
     const v = ALERTS.validateAlert(req.body, { sanitizeDevice: dokuDevices.sanitizeRef });
     if (v.error) return res.status(400).json({ error: v.error });
     let out;
     try {
-      out = alertIntake.handle(v.value, Date.now());
+      out = await alertIntake.receive(v.value, Date.now());
     } catch (err) {
       if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message });
-      throw err;
+      return next(err);
     }
     res.json({ ok: true, action: out.action, ticket: out.ticket });
     // Anlage-Mail wie bei jedem neuen Ticket, NACH dem Commit (announceNewTicket fängt selbst ab).
