@@ -1455,10 +1455,13 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
 // direkt unter der Werkzeugleiste steht). Gespeichert wird je Benutzer (saveTablePrefs).
 const COLUMNS_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg>';
+// Offen bleibt die Wahl über das Neuzeichnen der Liste hinweg (Live-Check 2026-10-01, B3: sie klappte nach
+// jedem Haken zu) — zu geht sie mit dem Knopf, einem Klick daneben oder Escape.
+let colsPanelOpen = false;
 function tableMenuHtml() {
   return `<div class="table-menu no-print">
-    <button type="button" class="btn btn-secondary btn-sm cols-btn" id="cols-btn" aria-expanded="false" aria-haspopup="true" aria-controls="cols-panel" aria-label="Spalten wählen" title="Spalten wählen">${COLUMNS_ICON}</button>
-    <div class="table-menu-panel hidden" id="cols-panel" role="group" aria-label="Spalten">
+    <button type="button" class="btn btn-secondary btn-sm cols-btn" id="cols-btn" aria-expanded="${colsPanelOpen}" aria-haspopup="true" aria-controls="cols-panel" aria-label="Spalten wählen" title="Spalten wählen">${COLUMNS_ICON}</button>
+    <div class="table-menu-panel${colsPanelOpen ? "" : " hidden"}" id="cols-panel" role="group" aria-label="Spalten">
       <p class="muted">Nr., Titel und Status bleiben immer sichtbar.</p>
       ${TICKET_COLUMNS.filter((c) => !c.core)
         .map((c) => `<label class="check-line"><input type="checkbox" class="col-box" data-key="${c.key}" ${tablePrefs.columns.includes(c.key) ? "checked" : ""}> ${c.label}</label>`)
@@ -1470,7 +1473,7 @@ function wireTableMenu(onChange) {
   const btn = document.getElementById("cols-btn");
   const panel = document.getElementById("cols-panel");
   if (!btn || !panel) return;
-  const setOpen = (open) => { panel.classList.toggle("hidden", !open); btn.setAttribute("aria-expanded", String(open)); };
+  const setOpen = (open) => { colsPanelOpen = open; panel.classList.toggle("hidden", !open); btn.setAttribute("aria-expanded", String(open)); };
   btn.addEventListener("click", () => setOpen(panel.classList.contains("hidden")));
   // Escape und der Klick daneben hängen am Dokument, weil sie außerhalb des Menüs passieren.
   // Beim nächsten Neuzeichnen ist das Panel nicht mehr im Dokument — dann trägt sich der Hörer
@@ -1492,7 +1495,8 @@ function wireTableMenu(onChange) {
       // Ab hier gilt MID_HIDE nicht mehr (siehe isMidHide) — sofort, nicht erst nach Neuladen.
       tablePrefs.customized = true;
       saveTablePrefs(tablePrefs);
-      onChange();
+      // Nach dem Neuzeichnen steht der Fokus wieder auf demselben Haken.
+      Promise.resolve(onChange()).then(() => document.querySelector(`#cols-panel .col-box[data-key="${key}"]`)?.focus());
     })
   );
 }
@@ -2070,6 +2074,8 @@ async function renderBoard() {
   const sel = boardSelection(ticketFilter, boardFilter);
   for (const [k, v] of sel.params) params.set(k, v);
   const facetQs = new URLSearchParams(params);
+  // Begrenzt die Auswahl die Spalten (Status einer Ansicht), zählen die Chips nur diese (Live-Check B2).
+  if (sel.statuses) facetQs.set("status", sel.statuses.join(","));
   facetQs.set("facets", "1");
   const facetsPromise = api(`/api/tickets?${facetQs}`).then((d) => d.facets).catch(() => null);
   // Eine Abfrage je Spalte: so stimmt der Zähler je Status auch dann, wenn eine Spalte länger ist
@@ -2982,7 +2988,11 @@ function nextStatusOf(t) {
 }
 function detailBarHtml(t, timerRunning) {
   const next = nextStatusOf(t);
+  // Auf dem Handy (< 641 px) steht die Leiste in einer Zeile: „Tätigkeit erfassen" und „Mehr"; Kommentar und
+  // der Statusschritt wandern ins Menü (.is-phone, styles.css) — Live-Check 2026-10-01, B6.
   const moreItems = `
+    <button type="button" class="menu-item is-phone" role="menuitem" data-bar="comment">${MAIL_ICON} Kommentar</button>
+    <button type="button" class="menu-item is-phone" role="menuitem" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="travel">${TRAVEL_ICON} Reisezeit</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="material">${PLUS_ICON} Material hinzufügen</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Zeitmessung stoppen" : "Zeit messen"}</button>
@@ -2991,8 +3001,8 @@ function detailBarHtml(t, timerRunning) {
   return `<div class="detail-bar no-print" id="detail-bar" role="toolbar" aria-label="Aktionen zu ${escapeHtml(t.label)}">
     <span class="detail-bar-label">${escapeHtml(t.label)}</span>
     <button type="button" class="btn btn-primary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
-    <button type="button" class="btn btn-secondary btn-sm" data-bar="comment">${MAIL_ICON} Kommentar</button>
-    <button type="button" class="btn btn-secondary btn-sm" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
+    <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="comment">${MAIL_ICON} Kommentar</button>
+    <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
     ${moreMenuHtml(moreItems, { id: "detail-bar-more" })}
   </div>`;
 }

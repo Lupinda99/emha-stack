@@ -318,6 +318,7 @@ async function renderDispatch() {
       ${me.username ? chip(`user:${me.username}`, "Meine") : ""}
       ${techs.filter((t) => !t.isMe).length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Personen</span>${techs.filter((t) => !t.isMe).map((t) => chip(`user:${t.username}`, t.name || t.username)).join("")}` : ""}
     </div>
+    ${planSelectionNote()}
     ${freeDay}
     <div class="disp-layout">
       <section class="card disp-side" aria-labelledby="disp-u-h">

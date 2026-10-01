@@ -267,3 +267,51 @@ test("Akte: überholter Aufruf zeichnet nichts (schneller Wechsel zwischen Akten
   assert.ok(body.indexOf("if (stale()) return false;") < body.indexOf("setHeader("), "vor dem ersten Zeichnen");
   assert.ok(fn("render").includes("if (openActivityAfterLoad && shown !== false)"));
 });
+
+// --- Fixrunde 2 (Live-Check 2026-10-01) ------------------------------------------------------------------
+const planningSrc = fs.readFileSync(path.join(__dirname, "..", "public", "planning.js"), "utf8");
+function planFn(name) {
+  const at = planningSrc.indexOf(`function ${name}(`);
+  assert.ok(at >= 0, `${name} fehlt`);
+  return planningSrc.slice(at, planningSrc.indexOf("\n}\n", at) + 3);
+}
+
+test("B10: Monat zur gezeigten Woche — am Monatsersten der heutige Monat, sonst der Monat des Donnerstags", () => {
+  const ctx = vm.createContext({});
+  vm.runInContext([fn("localIsoDay"), planFn("planDayDate"), planFn("planAddDays"), planFn("planMonthAnchorFor")].join("\n"), ctx);
+  assert.equal(ctx.planMonthAnchorFor("2026-09-28", "2026-10-01"), "2026-10-01", "Woche ab 28.09., heute 01.10. → Oktober");
+  assert.equal(ctx.planMonthAnchorFor("2026-09-28", "2026-09-29"), "2026-09-01", "heute 29.09. → September");
+  assert.equal(ctx.planMonthAnchorFor("2026-10-26", "2026-10-01"), "2026-10-01", "fremde Woche 26.10.–01.11.: Donnerstag 29.10.");
+  assert.equal(ctx.planMonthAnchorFor("2026-12-28", "2026-10-01"), "2026-12-01", "Donnerstag 31.12.");
+  assert.equal(ctx.planMonthAnchorFor("2026-06-29", "2026-10-01"), "2026-07-01", "Donnerstag 02.07.");
+  assert.ok(planningSrc.includes("planMonthAnchor = planMonthAnchorFor(planWeekStart, todayIso());"));
+});
+
+test("B1: Planung nennt „Nicht zugewiesen“ als nicht angewandt (auch auf der Tafel)", () => {
+  const note = planFn("planSelectionNote");
+  assert.ok(note.includes('ticketFilter.unassigned === "1" ? "Nicht zugewiesen"'));
+  assert.ok(fs.readFileSync(path.join(__dirname, "..", "public", "dispatch.js"), "utf8").includes("${planSelectionNote()}"));
+});
+
+test("B2: Board zählt die Chips aus derselben Auswahl wie die Karten (Status einer Ansicht)", () => {
+  const body = fn("renderBoard");
+  const at = body.indexOf('if (sel.statuses) facetQs.set("status", sel.statuses.join(","));');
+  assert.ok(at > 0 && at < body.indexOf('facetQs.set("facets", "1")'));
+});
+
+test("B3: Spaltenwahl bleibt offen, Fokus bleibt auf dem Haken", () => {
+  assert.ok(src.includes("let colsPanelOpen = false;"));
+  assert.ok(fn("tableMenuHtml").includes('table-menu-panel${colsPanelOpen ? "" : " hidden"}'));
+  assert.ok(fn("wireTableMenu").includes("colsPanelOpen = open;"));
+  assert.ok(fn("wireTableMenu").includes(".col-box[data-key="));
+});
+
+test("B6: Aktionsleiste auf dem Handy in einer Zeile — Kommentar und Statusschritt im Menü", () => {
+  const bar = fn("detailBarHtml");
+  assert.ok(bar.includes('class="menu-item is-phone" role="menuitem" data-bar="comment"'));
+  assert.ok(bar.includes('class="menu-item is-phone" role="menuitem" data-bar="status" data-status='));
+  assert.equal((bar.match(/bar-desk" data-bar="(comment|status)"/g) || []).length, 2);
+  const css = fs.readFileSync(path.join(__dirname, "..", "public", "styles.css"), "utf8");
+  assert.ok(css.includes(".detail-bar .menu-item.is-phone { display: none; }"));
+  assert.ok(css.includes(".detail-bar-label, .detail-bar .bar-desk { display: none; }"));
+});
