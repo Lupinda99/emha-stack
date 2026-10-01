@@ -35,6 +35,9 @@ const { createCustomersProxy, normalizeCustomerName } = require("./lib/customers
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
+const { PERMS } = require("./lib/permissions");
+const OBJECT_REF = require("./lib/object-ref");
+const RELATED = require("./lib/related");
 const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged, keepPortalSql } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
@@ -280,6 +283,23 @@ app.get("/api/internal/console-search", async (req, res) => {
   } catch (err) {
     console.error("console-search error", err);
     res.status(500).json({ error: "Suche fehlgeschlagen" });
+  }
+});
+
+// „Verknüpft" (Paket objektref, 2026-10-01): Einträge zu einer Objektreferenz (lib/related.js) —
+// Kunde → seine Einträge, Gerät → Einträge desselben Kunden mit dem Gerätenamen als ganzem Wort.
+// Hinter der /api/internal-Sperre oben (CUSTOMERS_INTERNAL_SECRET). Abfrage als eigener, ablehnender
+// Schritt (400); ohne Aufrufer, ohne tool-know oder ohne „Einträge lesen" leer — nie 403 mit Details.
+app.get("/api/internal/related", async (req, res) => {
+  const query = OBJECT_REF.parseRelatedQuery(req.query);
+  if (!query.ok) return res.status(400).json({ error: query.error });
+  const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+  if (!(await RELATED.mayRead(headerUtf8(req, "X-Console-Actor"), groups, PERMS))) return res.json({ groups: [] });
+  try {
+    res.json({ groups: await RELATED.relatedGroups(pool, query, { baseUrl: PUBLIC_BASE_URL, trashed: await trashedIds() }) });
+  } catch (err) {
+    console.error("related error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
 });
 
