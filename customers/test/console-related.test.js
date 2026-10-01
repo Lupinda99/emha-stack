@@ -50,7 +50,7 @@ const fakeFetch = async (url, opts) => {
     });
   }
   if (u.includes("//know:")) return json({ groups: [{ key: "entries", title: "Wissenseinträge", count: 1, summary: "1 Wissenseintrag", items: [{ ref: "emha:know:entry:9", title: "VPN einrichten", url: "https://know.beispiel.test/?entry=9" }] }] });
-  if (u.includes("//doku:")) return json({ groups: [{ key: "credentials", title: "Zugangsdaten", count: 3, summary: "Zugangsdaten vorhanden", items: [] }] });
+  if (u.includes("//doku:")) return json({ groups: [{ key: "credentials", title: "Zugangsdaten", count: 3, summary: "Zugangsdaten vorhanden", detail: "3 vorhanden", items: [] }] });
   if (u.includes("//runbooks:")) return new Response("{}", { status: 404 });
   if (u.includes("//status:")) return new Promise((resolve, reject) => { opts.signal.addEventListener("abort", () => reject(new Error("aborted"))); });
   return json({ groups: [] });
@@ -106,6 +106,8 @@ test("related: führt die Gruppen der Module zusammen, misstrauisch gelesen, hö
   assert.equal(byKey["know:entries"].summary, "1 Wissenseintrag");
   assert.equal(byKey["doku:credentials"].count, 3);
   assert.deepEqual(byKey["doku:credentials"].items, []);
+  assert.equal(byKey["doku:credentials"].detail, "3 vorhanden");
+  assert.equal(t.detail, null);
   // Ausfälle: runbooks kennt die Route nicht (404), status hängt.
   assert.deepEqual(r.data.degraded.map((d) => `${d.module}:${d.reason}`).sort(), ["runbooks:unavailable", "status:timeout"]);
   // Abfrage an die Module: normalisierte Referenz, Kunde, Name; Aufrufer reist mit.

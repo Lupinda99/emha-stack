@@ -66,6 +66,8 @@ function sanitizeRelatedGroups(raw, slug, appLabel) {
       title,
       count,
       summary: text(g.summary, 80) || (count !== null ? `${count} ${title}` : title),
+      // Kurzer Zusatz für Gruppen ohne Einträge (doku-Zugangsdaten: „3 vorhanden" — nur die Zahl).
+      detail: text(g.detail, 80),
       items,
       moreUrl: httpUrl(g.moreUrl),
     });
