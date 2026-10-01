@@ -84,3 +84,15 @@ test("Seed setzt die Automatik-Schalter der Demo-Kunden einmal; eine Änderung v
   assert.deepEqual(sw("Kanzlei Muster & Partner"), [1, 0]);
   assert.equal(run({ dryRun: true }).automation, 0);
 });
+
+test("P13: Musterbau mit halb erledigter Einrichtung, idempotent, echter Fortschritt bleibt", () => {
+  run();
+  const id = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get().id;
+  const rows = () => db.prepare("SELECT key, state FROM onboarding_steps WHERE customer_id = ? ORDER BY key").all(id);
+  assert.deepEqual(rows().map((r) => r.key), ["doku", "kontakte", "portal", "stammdaten"]);
+  assert.ok(rows().every((r) => r.state === "done"));
+  db.prepare("UPDATE onboarding_steps SET state = 'open' WHERE customer_id = ? AND key = 'portal'").run(id);
+  assert.equal(run().onboarding, 0, "zweiter Lauf legt nichts an");
+  assert.equal(db.prepare("SELECT state FROM onboarding_steps WHERE customer_id = ? AND key = 'portal'").get(id).state, "open", "von Hand geöffnet bleibt offen");
+  assert.equal(run({ dryRun: true }).onboarding, 0);
+});
