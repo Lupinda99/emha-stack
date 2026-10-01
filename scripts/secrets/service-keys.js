@@ -9,6 +9,8 @@
 //
 // SERVICE_PUBKEYS entsteht immer aus allen privaten Schlüsseln der Datei (aktiv, _NEXT, _OLD).
 // Idempotent: vorhandene Schlüssel bleiben. Gibt NIE einen Schlüssel aus, nur Namen.
+// Neue und beförderte Schlüssel stehen danach im Rotationsprotokoll neben der .env
+// (secrets-rotation/rotation.log, docs/betrieb/secrets.md).
 "use strict";
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -138,7 +140,23 @@ function main(argv) {
   fs.chmodSync(tmp, mode0 || 0o600);
   fs.renameSync(tmp, file);
   console.log(`geändert: ${result.changed.join(" ")}`);
+  logRotation(file, result.changed);
   return 0;
+}
+
+// Rotationsprotokoll (Paket secret-hygiene, scripts/secrets/rotation-log.sh): neu erzeugte und
+// beförderte aktive Schlüssel. _NEXT/_OLD und SERVICE_PUBKEYS (öffentlich) zählen nicht.
+function logRotation(file, changed) {
+  const names = changed.filter((n) => /^SERVICE_KEY_[A-Z0-9]+$/.test(n));
+  if (!names.length) return;
+  const log = process.env.SECRETS_ROTATION_LOG || path.join(path.dirname(path.resolve(file)), "secrets-rotation", "rotation.log");
+  const day = new Date().toISOString().slice(0, 10);
+  try {
+    fs.mkdirSync(path.dirname(log), { recursive: true, mode: 0o755 });
+    fs.appendFileSync(log, names.map((n) => `${day} ${n}\n`).join(""), { mode: 0o644 });
+  } catch (err) {
+    console.error(`Hinweis: Rotationsprotokoll nicht geschrieben (${err.code || err.message}).`);
+  }
 }
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

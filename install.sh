@@ -117,6 +117,10 @@ env_pflicht_pruefen "$ENV_DATEI" || abbruch "In .env sind Pflichtwerte leer gebl
 # laufen die Dienste mit den alten Geheimnissen weiter (docs/betrieb/service-auth.md).
 "$STACK_DIR/scripts/secrets/add-service-keys.sh" "$ENV_DATEI" >/dev/null \
   || warnung "Dienstschlüssel nicht erzeugt — später scripts/secrets/add-service-keys.sh aufrufen."
+# Rotationsprotokoll (docs/betrieb/secrets.md): Grundstand für jedes gesetzte Geheimnis ohne Eintrag.
+# Idempotent; ein zweiter Lauf ändert nichts.
+"$STACK_DIR/scripts/secrets/rotation-log.sh" --init --env "$ENV_DATEI" >/dev/null \
+  || warnung "Rotationsprotokoll nicht angelegt — später scripts/secrets/rotation-log.sh --init aufrufen."
 hinweis "$ENV_DATEI (600), vorhandene Werte unverändert"
 
 set -a
