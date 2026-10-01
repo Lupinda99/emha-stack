@@ -207,6 +207,23 @@ app.use(
   })
 );
 
+// Kundenbericht (P10 monatsbericht): RMM-Kennzahlen eines Kunden und Monats für den Monatsbericht im
+// Service Desk, GET /api/internal/report/monthly?customer=<central>&month=JJJJ-MM. Gleiches Muster und
+// Geheimnis wie die Fan-out-Routen darüber, also ebenfalls VOR der App-Sperre. Die Zahlen kommen aus
+// dem vorhandenen RMM-Monatsbericht (lib/customer-report.js); require erst beim Request (TDZ von
+// rmmMonthlyReportRoutes weiter unten, schwere Module erst bei Bedarf).
+app.use(
+  "/api/internal/report",
+  require("./lib/customer-report").monthlyReportRouter({
+    getPool: () => pool,
+    secret: CUSTOMERS_INTERNAL_SECRET,
+    secretMatches: centralCustomers.secretMatches,
+    findLocalId: centralCustomers.findLocalId,
+    buildReport: (db, customerId, month, opts) => require("./rmm-monthly-report-routes").buildMonthlyReport(db, customerId, month, opts),
+    coverageFor: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
+  })
+);
+
 // Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
 // auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der
 // App-eigenen Sperre; ohne gesetztes Geheimnis 404.

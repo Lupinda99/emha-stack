@@ -1696,6 +1696,92 @@ async function seedAvForCustomer(db, c, customerId, { now = Date.now(), counts =
   return { counts };
 }
 
+// Berichtsverlauf des Vormonats (P10 monatsbericht): damit der Kundenbericht im Service Desk für den
+// Vormonat in jedem Abschnitt Werte zeigt — Datensicherungsläufe, eine beseitigte Bedrohung,
+// installierte Updates und zwei Alarme (einer davon am Monatsende noch offen) —, egal an welchem Tag
+// der Demo-Seed läuft (die übrigen Demo-Daten liegen relativ zum Lauf und reichen nicht in den
+// Vormonat). Je Bereich idempotent über „im Vormonat schon etwas da?“; nur INSERT, nur Tabellen, die
+// der Seed ohnehin füllt, und nur an Agenten/Jobs, die der Seed dem Demo-Kunden angelegt hat.
+// Aufrufer: seed-demo.js runReportHistory (Kunde aus dem Seed, nie ein echter).
+async function seedReportHistoryForCustomer(db, customerId, { now = Date.now() } = {}) {
+  const R = require("./lib/rmm-monthly-report");
+  const bounds = R.berlinMonthBounds(R.previousMonthKey(now));
+  const start = bounds.start.getTime();
+  const end = bounds.end.getTime();
+  const counts = {};
+  const w = createWriter(db, counts);
+  const inMonth = (dayOfMonth, hourUtc = 0) => new Date(start + (dayOfMonth - 1) * DAY + hourUtc * HOUR);
+  const days = Math.round((end - start) / DAY);
+  const agents = (await db.query(`SELECT id, hostname, general_device_id FROM rmm_agents WHERE customer_id = $1 AND status <> 'revoked' ORDER BY id`, [customerId])).rows;
+  if (!agents.length) return { counts, skipped: "keine Agenten" };
+  const ids = agents.map((a) => a.id);
+
+  // Datensicherung: je überwachtem Job ein Lauf pro Nacht; im ersten Job eine Warnung (Tag 9) und
+  // ein Fehler (Tag 17), alle übrigen erfolgreich.
+  const jobs = (await db.query(`SELECT id FROM rmm_backup_jobs WHERE agent_id = ANY($1::int[]) AND monitored ORDER BY id`, [ids])).rows;
+  for (const [ji, job] of jobs.entries()) {
+    const have = (await db.query(`SELECT 1 FROM rmm_backup_runs WHERE job_id = $1 AND started_at >= $2 AND started_at < $3 LIMIT 1`, [job.id, new Date(start), new Date(end)])).rows.length;
+    if (have) continue;
+    for (let d = 1; d <= days; d += 1) {
+      const result = ji === 0 && d === 9 ? "warning" : ji === 0 && d === 17 ? "failed" : "success";
+      await w.ins("rmm_backup_runs", {
+        job_id: job.id, started_at: inMonth(d, 0), ended_at: new Date(inMonth(d, 0).getTime() + 40 * MIN), result, duration_seconds: 40 * 60,
+        size_bytes: result === "failed" ? null : 20 * 1024 ** 3 + d * 1024 ** 2,
+        message: result === "warning" ? "Einzelne Dateien übersprungen (gesperrt)" : result === "failed" ? "Zielspeicher nicht erreichbar" : "",
+      });
+    }
+  }
+
+  // Virenschutz: eine im Monat erkannte und beseitigte Bedrohung am ersten Gerät mit Virenschutz-Stand.
+  const av = (await db.query(`SELECT a.id, a.hostname FROM rmm_av_agents x JOIN rmm_agents a ON a.id = x.agent_id WHERE a.id = ANY($1::int[]) ORDER BY a.id LIMIT 1`, [ids])).rows[0];
+  if (av) {
+    const have = (await db.query(`SELECT 1 FROM rmm_av_threats WHERE agent_id = ANY($1::int[]) AND detected_at >= $2 AND detected_at < $3 LIMIT 1`, [ids, new Date(start), new Date(end)])).rows.length;
+    if (!have) {
+      await w.ins("rmm_av_threats", {
+        agent_id: av.id, detection_key: demoGuid(`av:report-history:${av.hostname}`), threat_id: 2147735503, name: "Trojan:Win32/Wacatac.B!ml", severity: "Severe",
+        path: "C:\Users\Public\Downloads\rechnung.exe", status: "removed", detected_at: inMonth(12, 9), remediated_at: inMonth(12, 9),
+        first_seen_at: inMonth(12, 9), last_seen_at: inMonth(12, 10), alerted: true,
+      });
+    }
+  }
+
+  // Updates: im Vormonat installierte Patches (drei neue Zeilen am ersten Gerät, wenn dort im Vormonat
+  // noch nichts installiert wurde) — nur INSERT, wie der übrige Seed.
+  const haveInstalled = (await db.query(`SELECT 1 FROM rmm_device_patches WHERE agent_id = ANY($1::int[]) AND installed_at >= $2 AND installed_at < $3 LIMIT 1`, [ids, new Date(start), new Date(end)])).rows.length;
+  if (!haveInstalled) {
+    const monthly = [
+      ["KB5099901", "2026-09 Kumulatives Update für Windows 11", "Critical", 2],
+      ["KB5099902", "2026-09 Sicherheitsupdate .NET Framework", "Important", 5],
+      ["KB5099903", "Windows-Tool zum Entfernen schädlicher Software", "Moderate", 9],
+    ];
+    for (const [kb, title, severity, day] of monthly) {
+      await w.ins("rmm_device_patches", {
+        agent_id: agents[0].id, update_id: demoGuid(`update/${kb}`), revision: 200, title, kb, severity, categories: ["Security Updates"], update_type: 1,
+        size_mb: 120, reboot_behavior: 0, released_at: inMonth(day - 1 > 0 ? day - 1 : 1, 0), status: "installed", first_seen_at: inMonth(day, 1), last_seen_at: inMonth(day, 3),
+        installed_at: inMonth(day, 3), attempts: 1, last_result: "", last_attempt_at: inMonth(day, 3),
+      });
+    }
+  }
+
+  // Alarme: einer im Monat geöffnet und behoben, einer im Monat geöffnet und erst im Folgemonat
+  // behoben (am Monatsende noch offen). Beide längst gelöst, stören also die offene Alarmliste nicht.
+  const haveAlert = (await db.query(`SELECT 1 FROM rmm_alerts WHERE customer_id = $1 AND opened_at >= $2 AND opened_at < $3 LIMIT 1`, [customerId, new Date(start), new Date(end)])).rows.length;
+  if (!haveAlert) {
+    const a = agents[0];
+    await w.ins("rmm_alerts", {
+      customer_id: customerId, general_device_id: a.general_device_id, device_name: a.hostname, check_id: null, title: "Laufwerk C: fast voll (unter 10 % frei)",
+      detail: "Frei: 8 % von 237 GB. Alte Profile und Updates bereinigt.", severity: "warning", status: "resolved",
+      opened_at: inMonth(6, 7), resolved_at: inMonth(8, 12), resolved_by: TECH.a,
+    });
+    await w.ins("rmm_alerts", {
+      customer_id: customerId, general_device_id: a.general_device_id, device_name: a.hostname, check_id: null, title: "Windows Update seit 14 Tagen ausstehend",
+      detail: "Ein kritisches Update wartet auf einen Neustart.", severity: "error", status: "resolved",
+      opened_at: inMonth(24, 6), resolved_at: new Date(end + 2 * DAY), resolved_by: TECH.b,
+    });
+  }
+  return { counts };
+}
+
 // Zahlen für --dry-run: derselbe Code ohne Datenbank.
 async function dryRunCounts(customers) {
   const per = [];
@@ -1713,6 +1799,6 @@ async function dryRunCounts(customers) {
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
   SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
-  seedReconcileForCustomer,
+  seedReconcileForCustomer, seedReportHistoryForCustomer,
   dryRunCounts, demoGuid, enrollToken,
 };
