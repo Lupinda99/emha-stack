@@ -400,6 +400,8 @@ const MIGRATIONS = [
           PRIMARY KEY (event_id, subscription_id)
         );
         CREATE INDEX IF NOT EXISTS idx_event_deliveries_due ON event_deliveries(subscription_id, delivered_at, dead_at, next_at);
+        -- Attention „Ereignisse nicht zugestellt" fragt bei jedem Aufruf nach Toten.
+        CREATE INDEX IF NOT EXISTS idx_event_deliveries_dead ON event_deliveries(dead_at) WHERE dead_at IS NOT NULL;
         CREATE TABLE IF NOT EXISTS event_producers (
           app TEXT PRIMARY KEY,
           pending INTEGER NOT NULL DEFAULT 0,
