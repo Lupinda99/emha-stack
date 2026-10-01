@@ -8,6 +8,27 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Sicherheit (Welle C an Dienst-Auth und Ereigniskatalog angeschlossen, 2026-10-02)
+- Alle neuen internen Routen der Welle C prüfen das Dienst-Token mit Absender-Allowlist:
+  `GET /api/internal/audit-export` nur settings (9 Apps), `GET /api/internal/export` nur customers
+  (7 Apps), `GET /api/internal/deadlines` nur customers (doku zusätzlich tickets für den
+  Monatsbericht), `GET /api/internal/report/monthly` in status/doku nur tickets, settings
+  `POST /api/internal/portal/csat-request` nur tickets, customers
+  `GET /api/internal/customers/:id/export-package/latest` nur doku. Aufrufer (Protokoll-Sammler,
+  Export-Orchestrator, Einrichtung, Monatsbericht-Fan-out, Zufriedenheitsabfrage, Abbau-Checkliste)
+  senden über `serviceFetch`; Absendernamen liest nur noch die Bibliothek (`callerApp`).
+- Der Monatsbericht liest die Zufriedenheit direkt aus der Auswertung (auch im automatischen Versand).
+- `customer.onboarded`/`customer.offboarded` stehen im Ereigniskatalog; doku meldet den Abbau über
+  die eigene Outbox statt per direktem Aufruf.
+
+### Behoben (Live-Check Welle B)
+- customers-Seed: vorhandene Demo-Kunden (von doku zuerst angelegt) bekommen Automatik, Portal und
+  Portal-Bereiche auf den Sollwert; ein Kunde mit eigenen Daten unter einem Demo-Namen bleibt unberührt.
+- customers: Kundenakte-Cockpit liefert „Offene Alarme“ und „RMM-Abdeckung“ nur mit „RMM ansehen“.
+- go: `/d/<token>` sendet `Referrer-Policy` nur noch einmal (Caddy).
+- Kundenportal: Abstand unter „Anmeldelink anfordern“, Gedankenstrich im Anmeldetext; Portal-Bereiche
+  in der Kundenakte zeigen „✓ an“/„– aus“.
+
 ### Hinzugefügt (Kundenbericht, Nachtlauf „Verbundenheit“ P10)
 - **Der Monatsbericht im Service Desk ist jetzt der eine Kundenbericht.** Neben Tickets, SLA und Zeiten enthält
   er **Verfügbarkeit** (Überwachung: je Dienst und gesamt, Störungen und Ausfallminuten), **Geräte und
