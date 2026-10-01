@@ -3,7 +3,7 @@ titel: Einstellungen
 teil: verwaltung
 reihenfolge: 2
 zielgruppe: admin
-kurz: Firmendaten und Logo, der E-Mail-Konnektor für Versand und Eingang, Benachrichtigungen, die Einstellungen der einzelnen Apps und die Anbindung an Microsoft 365.
+kurz: Firmendaten und Logo, der E-Mail-Konnektor für Versand und Eingang, Benachrichtigungen per E-Mail, Glocke und Chat (Teams, Slack, Mattermost), die Einstellungen der einzelnen Apps und die Anbindung an Microsoft 365.
 ---
 
 Die [Einstellungen](app:settings) sind die eine Stelle für alles, was einmal eingerichtet wird und
@@ -67,6 +67,61 @@ Beide Schalter sind unabhängig. „Zurück zur Vorgabe“ gilt je Schalter. Adm
 die Vorgaben für alle im Reiter „E-Mail“ unter „Vorgaben für Benachrichtigungen“, ebenfalls je
 Kanal. Ohne eingerichteten Konnektor gibt es keine Mails, der Posteingang und die Glocke im Service
 Desk funktionieren trotzdem.
+
+Ein dritter Weg sind die **Chat-Kanäle** (nächster Abschnitt). Sie gelten für einen Kanal in Teams,
+Slack oder Mattermost, nicht für eine Person, und hängen deshalb nicht an diesen Schaltern.
+
+# Chat-Kanäle
+
+Benachrichtigungen können zusätzlich in **Microsoft Teams**, **Slack** oder **Mattermost**
+erscheinen, oder an einen eigenen Empfänger gehen (**Generisch**, JSON). Der Reiter
+**Chat-Kanäle** ist nur für Administratoren.
+
+**Kanal anlegen** (oben rechts):
+
+1. **Name** und **Art** wählen.
+2. Die **Webhook-Adresse** des Kanals eintragen. Bei Teams ist das die Adresse eines Workflows
+   („Beim Empfang einer Webhook-Anfrage einen Beitrag im Kanal posten“), bei Slack die einer App
+   mit „Incoming Webhooks“, bei Mattermost die eines eingehenden Webhooks unter Integrationen.
+   Unter dem Feld steht je Art eine kurze Anleitung. Das Feld ist maskiert (Auge zum Aufdecken,
+   Kopieren-Knopf).
+3. **Ereignisse** ankreuzen, gruppiert nach App. Vorausgewählt sind „Monitor ausgefallen“, „SLA
+   gerissen“ und „RMM-Alarm“. Mit „Auswahl als Vorgabe für neue Kanäle merken“ änderst du, was bei
+   einem neuen Kanal vorausgewählt ist.
+4. **Kunden** (optional): ohne Auswahl kommen Ereignisse zu allen Kunden. Mit Auswahl kommen nur
+   Ereignisse, die zu einem dieser Kunden gehören. Ereignisse ohne Kundenbezug werden dann nicht
+   gesendet. Gefiltert wird auf dem Server.
+5. Speichern, dann mit **Testnachricht** prüfen. Die Testnachricht geht an die gespeicherte
+   Adresse, zählt nicht als Fehlschlag und geht auch bei einem abgeschalteten Kanal.
+
+**Was in der Nachricht steht**: der Titel, höchstens 200 Zeichen Text, das Ereignis, der Kunde, die
+Schwere, die Zeit und ein Knopf **Öffnen** zum Eintrag in der App. Mehr vom Inhalt eines Tickets
+geht nicht in den Chat. Passwörter, Token, Schlüssel und Zugangsdaten in Adressen werden im Text durch
+„[entfernt]“ ersetzt, Massen-Erwähnungen wie „@channel“ unterdrückt.
+
+**Zustand** in der Liste:
+
+| Zustand | Bedeutung |
+|---|---|
+| ✓ aktiv | Der Kanal bekommt seine Ereignisse. |
+| ! fehlerhaft | Die letzte Zustellung ist gescheitert. Der Kanal versucht es weiter. |
+| ✕ abgeschaltet | Nach drei gescheiterten Zustellungen in Folge abgeschaltet (oder von Hand). Es wird nichts mehr gesendet. |
+
+Schlägt eine Zustellung vorübergehend fehl (Server nicht erreichbar, Zeitüberschreitung, HTTP 5xx),
+wiederholt der Dienst sie nach 30 Sekunden, 2 Minuten und 10 Minuten. Eine abgelehnte Adresse
+(zum Beispiel HTTP 404, weil der Webhook gelöscht wurde) wird nicht wiederholt. Nach drei
+gescheiterten Zustellungen in Folge schaltet sich der Kanal ab. Alle Administratoren bekommen dann
+die Meldung „Chat-Kanal nach Fehlern abgeschaltet“ per E-Mail und in der Glocke, und oben im Reiter
+steht der Grund. Nach der Behebung (neue Adresse eintragen, Webhook im Chat neu anlegen) mit
+**Testnachricht** prüfen und **Erneut aktivieren**.
+
+**Sicherheit**: Die Adresse wird verschlüsselt gespeichert und nie wieder angezeigt; im Protokoll
+steht nur der Host. Es gehen nur https-Adressen. Interne und private Adressen, Weiterleitungen und
+Antworten über 64 KB werden abgelehnt, eine Zustellung bricht nach 5 Sekunden ab.
+
+**Generisch**: der Empfänger bekommt einen POST mit einem JSON-Objekt aus `event` (zum Beispiel
+`tickets.sla_breached`), `title`, `text`, `url`, `customer` (Kennung und Name oder leer), `severity`
+(`info`, `warning`, `critical`) und `at` (Zeitpunkt, ISO 8601).
 
 # Werkzeuge
 
