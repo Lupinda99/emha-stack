@@ -8,6 +8,20 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Objektreferenz und Chip „Verknüpft", Paket objektref, 2026-10-01)
+- **Eine Identität je Objekt**: Referenz `emha:<app>:<typ>:<id>` (`customers/client/object-ref.js`, byte-identische
+  Kopien in doku, tickets, know, runbooks, share, status, emergency und als `shared/object-ref.js`): Typtabelle je App,
+  strenges Parsen (Geräte `g<id>`/`r<id>`, nackte Zahl = `g<id>`), Deep-Link nach dem Schema der Ziel-App mit
+  `customer=`. Wächter `scripts/test/object-ref-copies.test.js`.
+- **Auflöser** `GET /api/console/related?ref=…` (customers): Fan-out an `GET /api/internal/related` aller Module mit
+  der neuen Fähigkeit `related`, nur an Module, die der Nutzer sehen darf; Cache 30 s je Nutzer und Referenz,
+  Mengenbremse 120/min, `degraded` bei Ausfall. Jedes Modul prüft die Rechte des Aufrufers selbst und antwortet ohne
+  Recht leer; Zugangsdaten (doku) nur als Zahl.
+- **Chip „Verknüpft"** (`shared/related-chip.js`): lädt beim Sichtbarwerden, Zusammenfassung mit Trennpunkten, Liste
+  nach App mit Deep-Links, Zustand als Zeichen + Wort. Eingehängt in doku (Kunden- und Geräteseite), tickets
+  (Ticketakte: Kunde, Gerät), know (Eintrag, Kunde) und labels (Gerätewahl). Nicht in der Kundenakte, nicht im
+  Portal. Handbuch „Anmelden und bedienen" → Navigation → Verknüpft.
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals
