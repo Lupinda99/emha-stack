@@ -972,6 +972,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts.length === 2 && parts[1] === "aktivitaeten") return dispatchRoute(withRmmTabs("aktivitaeten", renderRmmActivity(query)));
   // rmm-incident-ui.js (Tiefen-Audit A8, P1-1): ein Vorfall.
   if (parts[0] === "rmm" && parts[1] === "vorfaelle" && parts[2]) return dispatchRoute(withRmmTabs("alarme", renderRmmIncident(parts[2])));
+  // rmm-reconcile-ui.js (Inventar-Abgleich, Paket P6): Unverknüpfte Agenten · Verwaiste Geräte · Konflikte.
+  if (parts[0] === "rmm" && parts.length === 2 && parts[1] === "abgleich") return dispatchRoute(renderRmmReconcile(query));
   // RMM › Konfiguration (rmm-admin-ui.js, 2026-09-28): alles Einstellbare mit Seitenleiste. Die
   // Bereiche sind die bisherigen Seiten unter ihren alten Adressen — Lesezeichen bleiben gültig.
   // Die Kundenseiten (…/verwaltung/kunde/:id und …/agenten) sind seit Welle 2 der Reiter

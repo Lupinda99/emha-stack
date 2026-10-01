@@ -100,6 +100,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     res.set("Cache-Control", "no-store");
     res.json({
       ...data,
+      // Dieselben Wörter wie die Kachel im Kundenstamm (lib/rmm-reconcile.js coverageText).
+      coverageText: data.coverage && data.coverage.total > 0 ? R.coverageText(data.coverage) : "",
       customerId,
       customers: customers.rows,
       // Für die Knöpfe der Oberfläche; der Server prüft jede Handlung trotzdem selbst.
