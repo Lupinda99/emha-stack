@@ -1318,6 +1318,11 @@ const MIGRATIONS = [
       `);
     },
   },
+  // (49 und 51–52 belegen parallele Pakete.)
+  // Paket P10 monatsbericht (2026-10-01): Läufe des automatischen Monatsbericht-Versands
+  // (lib/report-runs.js) — der Doppelversand-Schutz steht damit in der Datenbank statt im Speicher.
+  // Rein additiv.
+  { version: 50, up: (db) => require("./report-runs").migrate50(db) },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
