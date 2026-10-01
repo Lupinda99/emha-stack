@@ -25,11 +25,13 @@ const commandQueue = require("./command-queue");
 const commandState = require("./command-state");
 const agentLifecycle = require("./agent-lifecycle");
 const { meshUserFor } = require("./lib/mesh-control");
+// Paket P13 on-offboarding: Export-Schritt ↔ Export-Paket der Kundenakte, Ereignis customer.offboarded.
+const decommissionExport = require("./lib/decommission-export");
 
 const SECRET_DAYS = 90;
 const MAX_IDS = 500;
 const DECOMMISSION_STEPS = [
-  { key: "export", label: "Daten-Export für den Kunden erstellt (IT-Doku als ZIP)" },
+  { key: "export", label: "Export-Paket für den Kunden erstellt (alle Apps, in der Kundenakte)" },
   { key: "handover", label: "Zugangsdaten und Schlüssel übergeben (Übergabeprotokoll)" },
   { key: "billing", label: "Abrechnung abgeschlossen (letzter Monat, Geräte gezählt)" },
   { key: "agents", label: "Agenten und Fernsteuerung entfernt" },
@@ -52,6 +54,8 @@ const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 function register(app, {
   pool, isAdminReq, logAudit, currentUser, mesh, meshUsers,
   secretKinds = new Map(), fetchUsers = async () => null, fetchExternal = async () => null,
+  exportPackage = (centralId) => decommissionExport.latestExportPackage(centralId),
+  emitEvent = (event) => decommissionExport.sendEvent(event),
 }) {
   function adminOnly(req, res) {
     if (isAdminReq(req)) return true;
@@ -397,16 +401,48 @@ function register(app, {
 
   async function customerOr404(req, res) {
     const id = Number(req.params.id);
-    const c = Number.isInteger(id) ? (await pool.query(`SELECT id, name, deleted_at FROM customers WHERE id = $1`, [id])).rows[0] : null;
+    const c = Number.isInteger(id) ? (await pool.query(`SELECT id, name, deleted_at, central_id FROM customers WHERE id = $1`, [id])).rows[0] : null;
     if (!c) res.status(404).json({ error: "Kunde nicht gefunden." });
     return c || null;
+  }
+
+  // Checkliste mit dem Export-Paket-Zustand aus dem Kundenstamm (P13): ein Paket < 7 Tage hakt
+  // „export" ab. `pkg` ist { available:false } wenn der Kundenstamm fehlt — dann gilt nur das Häkchen.
+  async function checklist(c) {
+    const done = (await pool.query(`SELECT step, done_at, done_by, note FROM customer_offboarding WHERE customer_id = $1`, [c.id])).rows;
+    const pkg = await exportPackage(c.central_id).catch(() => ({ available: false, reason: "Kundenstamm nicht erreichbar" }));
+    const steps = DECOMMISSION_STEPS.map((s) => {
+      const merged = { ...s, ...(done.find((d) => d.step === s.key) || {}) };
+      return s.key === "export" ? decommissionExport.withExportPackage(merged, pkg, c.central_id) : merged;
+    });
+    return { steps, pkg, completed: done.some((d) => d.step === decommissionExport.DONE_MARKER) };
+  }
+
+  // Alle Schritte erledigt → EINMAL customer.offboarded (Merker-Zeile, nie doppelt).
+  async function maybeComplete(c, steps, actor) {
+    if (!c.central_id || !decommissionExport.allDone(steps)) return false;
+    const ins = await pool.query(
+      `INSERT INTO customer_offboarding (customer_id, step, done_by, note) VALUES ($1, $2, $3, 'Checkliste vollständig')
+       ON CONFLICT (customer_id, step) DO NOTHING`,
+      [c.id, decommissionExport.DONE_MARKER, actor]);
+    if (!ins.rowCount) return false;
+    await logAudit(pool, {
+      customerId: c.id, customerName: c.name, entityType: "customer_offboarding", entityName: c.name, action: "decommission-completed",
+      detail: "Kunde abbauen: Checkliste vollständig — Ereignis „Abbau abgeschlossen“ an den Kundenstamm", actor,
+    });
+    try {
+      await emitEvent(decommissionExport.offboardedEvent({ centralId: c.central_id, name: c.name, actor, steps }));
+    } catch { /* best effort, siehe lib/decommission-export.js */ }
+    return true;
   }
 
   app.get("/api/customers/:id/decommission", async (req, res) => {
     if (!adminOnly(req, res)) return;
     const c = await customerOr404(req, res);
     if (!c) return;
-    const done = (await pool.query(`SELECT step, done_at, done_by, note FROM customer_offboarding WHERE customer_id = $1`, [c.id])).rows;
+    const list = await checklist(c);
+    // Ein später erstelltes Export-Paket kann der letzte fehlende Schritt sein — auch das schließt ab.
+    if (!list.completed) list.completed = await maybeComplete(c, list.steps, currentUser(req));
     const agents = (await pool.query(
       `SELECT id, hostname, status, agent_version, mesh_node_id, last_seen_at, service_mode, customer_id, location_id, general_device_id
          FROM rmm_agents WHERE customer_id = $1 ORDER BY hostname`, [c.id])).rows;
@@ -428,8 +464,8 @@ function register(app, {
       `SELECT type, status, count(*)::int AS n FROM rmm_commands WHERE customer_id = $1 AND type IN ('REMOTE_UNINSTALL', 'UNINSTALL_AGENT')
           AND created_at > now() - interval '30 days' GROUP BY type, status`, [c.id])).rows;
     res.json({
-      customer: c,
-      steps: DECOMMISSION_STEPS.map((s) => ({ ...s, ...(done.find((d) => d.step === s.key) || {}) })),
+      customer: { id: c.id, name: c.name, deleted_at: c.deleted_at, central_id: c.central_id || null },
+      steps: list.steps, exportPackage: list.pkg, completed: list.completed,
       agents: out, openProfiles: profiles, agentsSeenThisMonth: seenThisMonth, uninstallCommands: openCommands,
     });
   });
@@ -448,13 +484,14 @@ function register(app, {
          ON CONFLICT (customer_id, step) DO UPDATE SET done_at = now(), done_by = EXCLUDED.done_by, note = EXCLUDED.note`,
         [c.id, step.key, currentUser(req), note]);
     } else {
-      await pool.query(`DELETE FROM customer_offboarding WHERE customer_id = $1 AND step = $2`, [c.id, step.key]);
+      await pool.query(`DELETE FROM customer_offboarding WHERE customer_id = $1 AND step = ANY($2::text[])`, [c.id, [step.key, decommissionExport.DONE_MARKER]]);
     }
     await logAudit(pool, {
       customerId: c.id, customerName: c.name, entityType: "customer_offboarding", entityName: c.name, action: done ? "decommission-step" : "decommission-step-undone",
       detail: `Kunde abbauen: „${step.label}“ ${done ? "erledigt" : "wieder offen"}${note ? ` — ${note}` : ""}`, actor: currentUser(req),
     });
-    res.json({ ok: true });
+    const completed = done ? await maybeComplete(c, (await checklist(c)).steps, currentUser(req)) : false;
+    res.json({ ok: true, completed });
   });
 
   app.post("/api/customers/:id/decommission/uninstall", async (req, res) => {

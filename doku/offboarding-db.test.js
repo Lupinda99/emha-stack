@@ -22,6 +22,9 @@ if (!enabled) {
   const audits = [];
   const meshOps = [];
   let admin = true;
+  // P13: Export-Paket im Kundenstamm (gemockt) und Ereignis customer.offboarded (gemockt).
+  let pkgState = { available: false, reason: "kein Kundenstamm im Test" };
+  const emitted = [];
   const ALICE = { uid: "a1a1a1a1a1a1ffff", username: "alice", email: "alice@example.test", name: "Alice Ausscheid", active: false };
 
   const logAudit = async (dbc, e) => {
@@ -94,6 +97,8 @@ if (!enabled) {
       pool: db.pool, isAdminReq: () => admin, logAudit, currentUser: () => "admin@example.test", mesh, meshUsers, secretKinds,
       fetchUsers: async () => [ALICE, { uid: "b0b0b0b0b0b0", username: "bob", name: "Bob", email: "bob@example.test", active: true }],
       fetchExternal: async (appName, user) => ({ available: true, count: 1, items: [{ title: `${appName} von ${user}`, url: "https://x/#/1" }], listUrl: "https://x/#/?assignee=" + user }),
+      exportPackage: async () => pkgState,
+      emitEvent: async (event) => { emitted.push(event); return { ok: true }; },
     });
     app.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: err.message }); });
     server = app.listen(0);
@@ -254,5 +259,37 @@ if (!enabled) {
     assert.equal(p.status, 200);
     assert.equal(p.data.revoked, 1);
     assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM rmm_enrollment_profiles WHERE customer_id = $1 AND revoked_at IS NULL`, [customerId])).rows[0].n, 0);
+  });
+
+  test("P13: Export-Paket < 7 Tage hakt „export“ ab; vollständige Checkliste meldet customer.offboarded genau einmal", async () => {
+    const central = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
+    await db.pool.query(`UPDATE customers SET central_id = $1 WHERE id = $2`, [central, customerId]);
+    await db.pool.query(`DELETE FROM customer_offboarding WHERE customer_id = $1`, [customerId]);
+    pkgState = { available: true, latest: { createdAt: Date.now() - 3600 * 1000, downloadable: true }, fresh: true };
+    const g = await call("GET", `/api/customers/${customerId}/decommission`);
+    const exp = g.data.steps.find((x) => x.key === "export");
+    assert.equal(exp.auto, true);
+    assert.equal(exp.done_by, "Export-Paket");
+    assert.deepEqual(exp.link, { app: "customers", path: `/#/kunden/${central}/export` });
+    assert.equal(g.data.completed, false);
+    const rest = offboarding.DECOMMISSION_STEPS.map((x) => x.key).filter((k) => k !== "export");
+    let last;
+    for (const key of rest) last = await call("POST", `/api/customers/${customerId}/decommission/steps/${key}`, { done: true });
+    assert.equal(last.data.completed, true);
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].type, "customer.offboarded");
+    assert.equal(emitted[0].customer_id, central);
+    const again = await call("GET", `/api/customers/${customerId}/decommission`);
+    assert.equal(again.data.completed, true);
+    assert.equal(again.data.steps.length, offboarding.DECOMMISSION_STEPS.length, "Merker erscheint nicht als Schritt");
+    assert.equal(emitted.length, 1, "kein zweites Ereignis");
+    await call("POST", `/api/customers/${customerId}/decommission/steps/trash`, { done: false });
+    assert.equal((await call("GET", `/api/customers/${customerId}/decommission`)).data.completed, false);
+    await call("POST", `/api/customers/${customerId}/decommission/steps/trash`, { done: true });
+    assert.equal(emitted.length, 2, "nach Wieder-Öffnen und erneutem Abschluss ein neues Ereignis");
+    pkgState = { available: true, latest: { createdAt: Date.now() - 8 * 24 * 3600 * 1000 }, fresh: false };
+    const stale = (await call("GET", `/api/customers/${customerId}/decommission`)).data.steps.find((x) => x.key === "export");
+    assert.equal(stale.auto, undefined, "älter als 7 Tage hakt nicht ab");
+    pkgState = { available: false, reason: "kein Kundenstamm im Test" };
   });
 }

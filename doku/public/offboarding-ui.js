@@ -219,6 +219,22 @@ async function renderOffboardingPick() {
 
 // --- Kunde kündigt ---------------------------------------------------------------------------------
 
+// Export-Schritt (Paket P13 on-offboarding): das Export-Paket entsteht in der Kundenakte (alle Apps);
+// ein Paket jünger als 7 Tage hakt den Schritt ab. Der ZIP-Knopf hier bleibt für die IT-Doku MIT
+// Passwörtern (eigenes Recht doku.export/doku.secrets), die das Paket bewusst nicht enthält.
+function dcExportExtra(s) {
+  const base = s.link && window.stack && window.stack.url ? window.stack.url(s.link.app) : "";
+  const href = base ? `${String(base).replace(/\/+$/, "")}${s.link.path}` : "";
+  const pkg = s.package || {};
+  const state = pkg.available === false
+    ? obBadge("warn", `Kundenstamm: ${pkg.reason || "nicht erreichbar"}`)
+    : pkg.latest
+      ? obBadge(pkg.fresh ? "ok" : "warn", `Letztes Paket ${obDate(new Date(pkg.latest.createdAt).toISOString())}${pkg.fresh ? "" : " — älter als 7 Tage"}`)
+      : obBadge("info", "noch kein Export-Paket");
+  const link = href ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(href)}">Export-Paket in der Kundenakte</a>` : "";
+  return `${state} ${link} <button type="button" class="btn btn-ghost btn-sm" id="dc-export">Nur IT-Doku als ZIP (mit Passwörtern)</button>`;
+}
+
 async function renderDecommission(customerId) {
   view.innerHTML = loadingHtml("Lädt …");
   if (!meState.isAdmin) {
@@ -234,15 +250,16 @@ async function renderDecommission(customerId) {
   const stepHtml = (s) => {
     const done = Boolean(s.done_at);
     const extra = {
-      export: `<button type="button" class="btn btn-secondary btn-sm" id="dc-export">IT-Doku als ZIP herunterladen</button>`,
+      export: dcExportExtra(s),
       handover: `<span class="muted">Kennwörter, LAPS- und BitLocker-Werte übergibt ihr von Hand (Übergabeprotokoll) — ein Schlüsselpaket gibt es noch nicht.</span>`,
       billing: `<span class="muted">${d.agentsSeenThisMonth} Geräte haben sich diesen Monat gemeldet. Abgerechnet wird in tickets (Abrechnung).</span>`,
       agents: `<span class="muted">${active.length} aktive Agenten, ${withMesh} mit Fernsteuerung.</span>`,
       profiles: d.openProfiles ? `<button type="button" class="btn btn-secondary btn-sm" id="dc-profiles">${d.openProfiles} Profil(e) widerrufen</button>` : `<span class="muted">Keine offenen Profile.</span>`,
       trash: c.deleted_at ? `<span class="muted">Liegt seit ${escapeHtml(obDate(c.deleted_at))} im Papierkorb.</span>` : `<button type="button" class="btn btn-danger btn-sm" id="dc-trash">Kunde in den Papierkorb …</button>`,
     }[s.key] || "";
+    // Automatisch erledigt (Export-Paket): Häkchen gesetzt und gesperrt — abhaken ließe sich nichts.
     return `<li class="gap-1 stack">
-      <label class="check"><input type="checkbox" data-dc-step="${s.key}"${done ? " checked" : ""}> ${escapeHtml(s.label)}</label>
+      <label class="check"><input type="checkbox" data-dc-step="${s.key}"${done ? " checked" : ""}${s.auto ? ' disabled title="erledigt durch das Export-Paket"' : ""}> ${escapeHtml(s.label)}</label>
       <div class="cluster ob-indent">${done ? obBadge("ok", `erledigt ${obDate(s.done_at)} · ${s.done_by}`) : obBadge("info", "offen")} ${extra}</div>
       ${s.note ? `<p class="muted ob-indent">${escapeHtml(s.note)}</p>` : ""}</li>`;
   };
@@ -253,6 +270,7 @@ async function renderDecommission(customerId) {
     </div>
     <section class="card">
       <h2>Checkliste</h2>
+      ${d.completed ? `<p>${obBadge("ok", "Checkliste vollständig — Abbau abgeschlossen")}</p>` : ""}
       <ol class="stack list-plain">${d.steps.map(stepHtml).join("")}</ol>
     </section>
     <section class="mt-4 card">
