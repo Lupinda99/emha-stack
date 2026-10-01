@@ -147,8 +147,10 @@ Catch-all in `server.js` beantwortete auch die OPTIONS-Sonde von `shared/assista
 ohnehin mit 200 beantworten würde) mit 404 statt Express' eigener automatischer OPTIONS-Antwort.
 Der Catch-all lässt OPTIONS jetzt durch (`return next()`), der Rest der Route bleibt unverändert.
 
-Übergabe an andere Apps (Paket P5): Der Prompt bekommt die Fremd-Aktionen aus dem Sammel-Katalog, den das Widget
-mitschickt (`assistantCatalog`, geprüft mit `lib/assistant-handoff.js`). `lib/assistant-foreign.js` wertet eine Modellantwort
+Übergabe an andere Apps (Paket P5): Der Prompt bekommt die Fremd-Aktionen aus dem Sammel-Katalog, den der Server seit
+Welle A selbst beim Kundenstamm holt (`createCatalogClient` aus `lib/assistant-handoff.js`: `GET /api/internal/assistant-catalog`
+per Dienst-Token für den angemeldeten Nutzer, 60 s je Nutzer gecacht, Fehler = keine Fremd-Aktionen); ein Feld
+`assistantCatalog` im Browser-Request wird ignoriert. `lib/assistant-foreign.js` wertet eine Modellantwort
 `app.aktion` aus: Name und Parameter gegen den Katalog, `customer_id` zur zentralen Kennung (Datenbank), URL aus Slug +
 `DOMAIN` — nie aus dem Modelltext. Eigene Aktionen (`ASSISTANT_ACTIONS`) bleiben unverändert. doku liefert selbst
 Übergabe-Ziele (`lib/assistant-catalog.js`: Gerät öffnen, Dokumentation eines Kunden öffnen), Route

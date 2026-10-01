@@ -24,9 +24,9 @@
 // der Shell bleibt), dort bestätigt der Mensch mit seiner eigenen Sitzung — hier wird nichts
 // ausgeführt und gespeichert. Die URL baut der Server aus einem Katalog (nie aus Modelltext) und
 // wird hier trotzdem noch einmal geprüft (isSafeHandoffUrl: https, eine Stack-App derselben
-// Basisdomain, keine Anmeldedaten/Ports). Den Katalog aller Apps holt das Widget einmal je
-// Sitzung bei /api/console/assistant-catalog (nach Rechten des Nutzers gefiltert) und reicht ihn
-// mit jeder Anfrage als `assistantCatalog` weiter.
+// Basisdomain, keine Anmeldedaten/Ports). Den Katalog aller Apps (nach Rechten des Nutzers
+// gefiltert) holt seit Welle A der Server der App selbst beim Kundenstamm — das Widget schickt
+// keinen Katalog mehr mit (ein Feld `assistantCatalog` würde ignoriert).
 //
 // Deliberately not added to know.emha.app — it already has its own distinct KI-Assistent FAB
 // (💬, bottom-right) for KB question-answering; a second competing floating button in the same
@@ -189,10 +189,6 @@
   // dies ist die zweite Instanz auf dem Rechner des Nutzers, keine Ablösung).
   const HANDOFF_APPS = ["customers", "doku", "know", "labels", "pass", "runbooks", "share", "status", "tickets"];
   const MAX_HANDOFF_URL = 2600;
-  const MAX_CATALOG_BYTES = 24000;
-  const CATALOG_TTL_MS = 5 * 60 * 1000;
-  const CATALOG_TIMEOUT_MS = 4000;
-  const CATALOG_RETRY_MS = 30 * 1000;
 
   // Darf diese URL als Übergabe geöffnet werden? https, genau `<app>.<Basisdomain>` mit der Basis
   // der aktuellen Seite (tickets.example.org → example.org), eine bekannte App, keine Anmeldedaten,
@@ -221,20 +217,6 @@
   function describeTarget(url) {
     const s = String(url || "").replace(/^https?:\/\//, "");
     return s.length > 140 ? s.slice(0, 139) + "…" : s;
-  }
-
-  // Was vom Sammel-Katalog an den Server geht: nur app + actions (kein Host, keine Beschriftung),
-  // und nur, wenn es eine vernünftige Größe hat — der Server prüft ihn noch einmal vollständig.
-  function catalogForRequest(entries) {
-    if (!Array.isArray(entries)) return [];
-    const out = entries
-      .filter((e) => e && typeof e.app === "string" && Array.isArray(e.actions))
-      .map((e) => ({ app: e.app, actions: e.actions }));
-    try {
-      return JSON.stringify(out).length > MAX_CATALOG_BYTES ? [] : out;
-    } catch (err) {
-      return [];
-    }
   }
 
   // Die Übergabe-Karte, nur mit createElement/textContent gebaut: Titel, Beschreibung und Parameter
@@ -446,37 +428,6 @@
 
     let history = [];
     let greeted = false;
-    // Sammel-Katalog aller Apps (Paket P5): einmal je Sitzung, danach alle 5 Minuten neu. Ein
-    // Fehler heißt nur „keine Fremd-Aktionen"; die eigenen Aktionen der Seite laufen unverändert.
-    let catalog = { at: 0, entries: [], pending: null };
-    function loadCatalog() {
-      if (catalog.pending) return catalog.pending;
-      if (catalog.at && Date.now() - catalog.at < CATALOG_TTL_MS) return Promise.resolve(catalog.entries);
-      catalog.pending = (async () => {
-        // Höchstens ein paar Sekunden warten: hängt customers, soll das nie den Assistenten dieser
-        // Seite aufhalten. Ein Fehlschlag wird nach 30 s noch einmal versucht (nicht erst nach 5 min).
-        const controller = typeof AbortController === "function" ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), CATALOG_TIMEOUT_MS) : null;
-        let ok = false;
-        try {
-          const res = await fetch("/api/console/assistant-catalog", {
-            credentials: "same-origin",
-            headers: { Accept: "application/json" },
-            signal: controller ? controller.signal : undefined,
-          });
-          const data = res.ok ? await res.json().catch(() => ({})) : {};
-          catalog.entries = catalogForRequest(data && data.catalog);
-          ok = res.ok;
-        } catch (err) {
-          catalog.entries = [];
-        }
-        if (timer) clearTimeout(timer);
-        catalog.at = ok ? Date.now() : Date.now() - CATALOG_TTL_MS + CATALOG_RETRY_MS;
-        catalog.pending = null;
-        return catalog.entries;
-      })();
-      return catalog.pending;
-    }
     let gateSeq = 0;
     // Non-modal by design: the panel has no backdrop and never traps focus, so the rest of the page
     // stays reachable while it's open (a deliberate choice, not an oversight — see the header
@@ -495,7 +446,6 @@
         messagesEl.appendChild(intro);
       }
       input.focus();
-      loadCatalog();
     }
     function close() {
       panel.classList.add("hidden");
@@ -656,7 +606,6 @@
         } catch (err) {
           activeCustomer = null;
         }
-        const assistantCatalog = await loadCatalog();
         const res = await fetch("/api/assistant/interpret", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -665,7 +614,6 @@
             history,
             pageContext,
             context: { customer: activeCustomer },
-            assistantCatalog,
           }),
         });
         typing.remove();
@@ -713,7 +661,7 @@
   // Ohne document (Node-Test): die reinen Teile herausgeben, nichts starten.
   if (typeof document === "undefined") {
     if (typeof module === "object" && module.exports) {
-      module.exports = { isSafeHandoffUrl, describeTarget, catalogForRequest, buildHandoffCard, maskParams };
+      module.exports = { isSafeHandoffUrl, describeTarget, buildHandoffCard, maskParams };
     }
     return;
   }

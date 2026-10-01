@@ -40,15 +40,13 @@ test("describeTarget: Host und Pfad, Parameter gekürzt (steht aufklappbar in de
   assert.ok(W.describeTarget("https://know.example.org/?title=" + "x".repeat(500)).length <= 140);
 });
 
-// --- Katalog für die Anfrage ---------------------------------------------------------------------
-test("catalogForRequest: nur app und actions gehen an den Server, kein Host, keine Fremdfelder, begrenzte Größe", () => {
-  const entry = { app: "know", label: "Wissen", host: "know.example.org", actions: [{ name: "create_entry", title: "t", description: "d", params: {}, target: "/", permission: null, contexts: [] }] };
-  const out = W.catalogForRequest([entry, { app: 5 }, null, "x"]);
-  assert.deepEqual(Object.keys(out[0]).sort(), ["actions", "app"]);
-  assert.equal(out.length, 1);
-  const huge = Array.from({ length: 50 }, () => ({ app: "know", actions: Array.from({ length: 50 }, () => ({ name: "x".repeat(500) })) }));
-  assert.deepEqual(W.catalogForRequest(huge), [], "zu groß → es geht gar nichts mit");
-  assert.deepEqual(W.catalogForRequest(null), []);
+// --- Kein Katalog aus dem Browser (Welle A) ------------------------------------------------------
+test("Das Widget schickt keinen Sammel-Katalog mehr mit (den holt der Server der App selbst)", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "assistant-widget.js"), "utf8");
+  const code = src.split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");
+  assert.doesNotMatch(code, /assistantCatalog/);
+  assert.doesNotMatch(code, /\/api\/console\/assistant-catalog/);
+  assert.equal(W.catalogForRequest, undefined);
 });
 
 // --- Karte gegen eine DOM-Attrappe ---------------------------------------------------------------

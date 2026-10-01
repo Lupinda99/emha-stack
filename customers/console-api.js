@@ -362,8 +362,24 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
 // Interne Endpunkte der Console-Grundlage. Sie hängen an der Aufrufer-Prüfung (lib/caller-auth.js)
 // und ignorieren jeden Identitätsheader — hier spricht eine App, kein Mensch. Der Absender ist
 // callerApp(req): per Dienst-Token bestätigt, im Übergang der alte Name.
-function createInternalConsoleRouter({ db, headerUtf8, log = console, secret = "", fetchImpl } = {}) {
+function createInternalConsoleRouter({ db, headerUtf8, log = console, secret = "", fetchImpl, cache = createCache(), timeoutMs, env = process.env, permissionsFor = STACK_PERMS.permissionsFor } = {}) {
   const router = express.Router();
+
+  // Sammel-Katalog für den Assistenten einer App (Welle A, Nacharbeit P5): doku und tickets holen
+  // ihn serverseitig für ihren angemeldeten Nutzer (Allowlist doku/tickets, lib/caller-auth.js),
+  // statt ihn aus dem Browser-Request zu nehmen. Nutzer und Gruppen nennt die App wie der Fan-out
+  // in X-Console-Actor/-Groups; gefiltert wird hier genau wie bei GET /api/console/assistant-catalog.
+  router.get("/assistant-catalog", async (req, res) => {
+    const actor = headerUtf8(req, "X-Console-Actor");
+    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    if (!actor) return res.json({ catalog: [], degraded: [] });
+    try {
+      res.json(await assistantCatalog({ secret, fetchImpl, cache, timeoutMs, env, groups, actor, permissionsFor }));
+    } catch (err) {
+      log.error("customers: Sammel-Katalog für eine App fehlgeschlagen:", err && err.message);
+      res.status(500).json({ error: "Katalog nicht verfügbar" });
+    }
+  });
 
   router.post("/events", (req, res) => {
     const app = callerApp(req);

@@ -56,6 +56,8 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/events\/overview\/?$/, apps: SETTINGS_ONLY, name: "Ereignis-Übersicht (Karte Ereignisse)" },
   { methods: ["POST"], re: /^\/events\/outbox-retry\/?$/, apps: SETTINGS_ONLY, name: "Ereignisse erneut zustellen" },
   { methods: ["POST"], re: /^\/sync-status\/?$/, apps: SYNC, name: "Sync-Status" },
+  // Welle A (Nacharbeit P5): der Assistent von doku und tickets holt den Sammel-Katalog serverseitig.
+  { methods: ["GET"], re: /^\/assistant-catalog\/?$/, apps: ["doku", "tickets"], name: "Sammel-Katalog des Assistenten" },
   // Ansprechpartner einzeln lesen/anlegen/ändern/löschen: im Code ruft das derzeit KEIN Dienst auf.
   { methods: ["GET", "POST", "PUT", "DELETE"], re: /^\/(contacts\/[^/]+|customers\/[^/]+\/contacts)\/?$/, apps: [], name: "Ansprechpartner schreiben" },
 ];

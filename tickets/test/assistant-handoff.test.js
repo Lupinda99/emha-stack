@@ -1,6 +1,8 @@
 // Übergabe an andere Apps im Service-Desk-Assistenten (Paket P5): Fremd-Aktionen aus dem
 // Sammel-Katalog stehen im Prompt, eine Modellantwort „app.aktion“ wird gegen den Katalog
 // geprüft und zur Übergabe mit gebauter URL — nie mit einer URL aus dem Modelltext.
+// Seit Welle A holt der Server den Sammel-Katalog selbst beim Kundenstamm; hier ersetzt
+// app.setAssistantCatalog() diese Quelle. Ein Katalog im Browser-Request wird ignoriert.
 // Gemocktes Modell, kein Netz.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -48,6 +50,14 @@ let limitServer;
 let customerId, ticketId, ticketNumber, lastRequest;
 let reply = "";
 let turn = 0;
+// Was der Kundenstamm für den Nutzer liefern würde (Standard: CATALOG) und wer gefragt wurde.
+let serverCatalog = CATALOG;
+const catalogCalls = [];
+async function withCatalog(catalog, fn) {
+  const prev = serverCatalog;
+  serverCatalog = catalog;
+  try { return await fn(); } finally { serverCatalog = prev; }
+}
 
 async function call(method, url, { body, headers = AUTH, server = servers[turn++ % servers.length] } = {}) {
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -57,12 +67,13 @@ async function call(method, url, { body, headers = AUTH, server = servers[turn++
   try { data = JSON.parse(text); } catch { data = { text }; }
   return { status: res.status, data };
 }
-const ask = (message, extra = {}) => call("POST", "/api/assistant/interpret", { body: { message, assistantCatalog: CATALOG, ...extra } });
+const ask = (message, extra = {}) => call("POST", "/api/assistant/interpret", { body: { message, ...extra } });
 const model = (obj) => { reply = JSON.stringify(obj); };
 
 async function start() {
   const app = createApp();
   app.setAssistantModel(async (request) => { lastRequest = request; return reply; });
+  app.setAssistantCatalog(async (user) => { catalogCalls.push(user); return serverCatalog; });
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   return server;
@@ -91,11 +102,23 @@ test("Der Prompt nennt die Fremd-Aktionen mit vollem Namen und Parametern, die e
   assert.match(system, /customerId/, "der Prompt erklärt, welche Kennung das Modell für Kunde nennt");
 });
 
-test("Ohne Katalog im Request bleibt der Prompt wie bisher (keine Fremd-Aktionen)", async () => {
+test("Ohne Katalog vom Kundenstamm bleibt der Prompt wie bisher (keine Fremd-Aktionen)", async () => {
   model({ understood: false, message: "?" });
-  await call("POST", "/api/assistant/interpret", { body: { message: "Hallo" } });
+  await withCatalog([], () => ask("Hallo"));
   assert.doesNotMatch(lastRequest.system, /know\.create_entry/);
   assert.doesNotMatch(lastRequest.system, /Aktionen ANDERER Apps/);
+});
+
+test("Der Katalog kommt vom Server für den angemeldeten Nutzer, ein Katalog im Browser-Request zählt nicht", async () => {
+  catalogCalls.length = 0;
+  model({ understood: true, action: "know.create_entry", description: "x", params: { title: "t" } });
+  const r = await withCatalog([], () => ask("Wissenseintrag", { assistantCatalog: CATALOG }));
+  assert.equal(r.data.understood, false, "der mitgeschickte Katalog öffnet keine Übergabe");
+  assert.equal(r.data.url, undefined);
+  assert.doesNotMatch(lastRequest.system, /know\.create_entry/);
+  assert.equal(catalogCalls.length, 1);
+  assert.equal(catalogCalls[0].username, "a.schmidt");
+  assert.deepEqual(catalogCalls[0].groups, ["admins"]);
 });
 
 test("Fremd-Aktion → Übergabe mit URL aus Katalog-Ziel, kodierten Parametern und Herkunft", async () => {
@@ -140,7 +163,7 @@ test("Ein kürzlich gelöstes Ticket lässt sich für eine Übergabe benennen (W
 
 test("Ohne Katalog steht keine Liste gelöster Tickets im Prompt", async () => {
   model({ understood: false, message: "?" });
-  await call("POST", "/api/assistant/interpret", { body: { message: "Hallo" } });
+  await withCatalog([], () => ask("Hallo"));
   assert.doesNotMatch(lastRequest.system, /Kürzlich gelöste/);
 });
 
@@ -164,9 +187,9 @@ test("Unbekannter Name, eigene App und Namen ohne Katalogeintrag werden abgelehn
   }
 });
 
-test("Ohne Katalog im Request ist auch ein bekannter Name nicht gültig", async () => {
+test("Ohne Katalog vom Kundenstamm ist auch ein bekannter Name nicht gültig", async () => {
   model({ understood: true, action: "know.create_entry", description: "x", params: { title: "t" } });
-  const r = await call("POST", "/api/assistant/interpret", { body: { message: "Wissenseintrag" } });
+  const r = await withCatalog([], () => ask("Wissenseintrag"));
   assert.equal(r.data.understood, false);
   assert.equal(r.data.url, undefined);
 });
@@ -190,23 +213,23 @@ test("Eine URL oder ein Host in den Parametern des Modells wird nie übernommen"
   assert.equal(r.data.api, undefined);
 });
 
-test("Ein manipulierter Katalog (fremdes Ziel, fremde App) liefert keine Übergabe", async () => {
+test("Ein manipulierter Katalog vom Kundenstamm (fremdes Ziel, fremde App) liefert keine Übergabe", async () => {
   const evil = [
     { app: "know", actions: [{ ...KNOW, target: "https://evil.example/" }] },
     { app: "evil", actions: [KNOW] },
   ];
   model({ understood: true, action: "know.create_entry", description: "x", params: { title: "t" } });
-  const r = await ask("Wissenseintrag", { assistantCatalog: evil });
+  const r = await withCatalog(evil, () => ask("Wissenseintrag"));
   assert.equal(r.data.understood, false);
   model({ understood: true, action: "evil.create_entry", description: "x", params: { title: "t" } });
-  const r2 = await ask("Wissenseintrag", { assistantCatalog: evil });
+  const r2 = await withCatalog(evil, () => ask("Wissenseintrag"));
   assert.equal(r2.data.understood, false);
 });
 
 test("Ein Katalog, der kein Array ist oder viel zu groß, wird ignoriert statt zu scheitern", async () => {
   model({ understood: false, message: "ok" });
-  for (const assistantCatalog of ["x", { a: 1 }, 5, null, Array.from({ length: 200 }, () => ({ app: "know", actions: [KNOW] }))]) {
-    const r = await ask("Hallo", { assistantCatalog });
+  for (const catalog of ["x", { a: 1 }, 5, null, Array.from({ length: 200 }, () => ({ app: "know", actions: [KNOW] }))]) {
+    const r = await withCatalog(catalog, () => ask("Hallo"));
     assert.equal(r.status, 200);
   }
 });
@@ -221,7 +244,7 @@ test("Eigene Aktionen laufen unverändert weiter (Vorschlag mit api und Bestäti
 test("Fremd-Vorschläge zählen auf das Limit der Route (15 je Minute)", async () => {
   model({ understood: true, action: "know.create_entry", description: "x", params: { title: "t" } });
   let last = 0;
-  for (let i = 0; i < 20; i++) last = (await call("POST", "/api/assistant/interpret", { server: limitServer, body: { message: "Wissenseintrag", assistantCatalog: CATALOG } })).status;
+  for (let i = 0; i < 20; i++) last = (await call("POST", "/api/assistant/interpret", { server: limitServer, body: { message: "Wissenseintrag" } })).status;
   assert.equal(last, 429);
 });
 

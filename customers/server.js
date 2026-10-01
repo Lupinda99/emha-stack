@@ -251,7 +251,11 @@ function createApp(options = {}) {
     console.warn("customers: Ereignis-Abonnenten nicht gesät:", err && err.message);
   }
   app.locals.eventDispatcher = createDispatcher({ db, secret: INTERNAL_SECRET, fetchImpl });
-  app.use("/api/internal", createInternalConsoleRouter({ db, headerUtf8, secret: INTERNAL_SECRET, fetchImpl }));
+  app.use("/api/internal", createInternalConsoleRouter({
+    db, headerUtf8, secret: INTERNAL_SECRET, fetchImpl,
+    // Sammel-Katalog für doku/tickets: derselbe Zwischenspeicher wie die Console-Route.
+    cache: consoleCache, timeoutMs: options.consoleTimeoutMs || cockpitTimeoutMs, permissionsFor: options.permissionsFor,
+  }));
   app.use("/api/console", createConsoleRouter({
     db,
     secret: INTERNAL_SECRET,

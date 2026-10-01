@@ -7019,6 +7019,14 @@ setInterval(() => {
 // Obergrenze je Nachricht (und je Verlaufseintrag) an den Assistenten — eine Anfrage ist ein Satz,
 // kein Dokument; ohne Grenze bezahlte jede Anfrage bis zu 1 MB Eingabetokens.
 const ASSISTANT_MAX_CHARS = 4000;
+// Sammel-Katalog des Assistenten (Paket P5, Welle A): serverseitig vom Kundenstamm für den
+// angemeldeten Nutzer (Dienst-Token, Allowlist doku in customers/lib/caller-auth.js), kurz gecacht.
+// Ein Feld `assistantCatalog` im Browser-Request wird ignoriert.
+const assistantCatalogClient = ASSISTANT_HANDOFF.createCatalogClient({ app: "doku" });
+const loadAssistantCatalog = (req) => assistantCatalogClient.forUser(
+  headerUtf8(req, "X-Authentik-Username"),
+  headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean)
+);
 app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentUser), async (req, res) => {
   if (!anthropicGuard.requireConfigured(req, res)) return;
   const message = String(req.body.message || "").trim();
@@ -7033,9 +7041,9 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
     // at, if any — only a bare integer id is trusted from it, and buildAssistantContext filters via
     // a parameterized WHERE, so a garbage/forged value just falls back to "no scope" (= customer
     // names only, no topology) rather than being usable to probe anything.
-    // Sammel-Katalog aus dem Widget (Paket P5), hier vollständig geprüft — der Host entsteht später
-    // aus Slug + DOMAIN, nie aus dem Request.
-    const assistantEntries = ASSISTANT_HANDOFF.sanitizeCatalog(req.body.assistantCatalog);
+    // Sammel-Katalog vom Kundenstamm (Paket P5), hier noch einmal vollständig geprüft — der Host
+    // entsteht später aus Slug + DOMAIN, nie aus einer Antwort oder dem Request.
+    const assistantEntries = ASSISTANT_HANDOFF.sanitizeCatalog(await loadAssistantCatalog(req));
     const pageContext = req.body.pageContext || {};
     const rawCustomerId = pageContext.customerId;
     let scopeCustomerId = Number.isInteger(rawCustomerId) ? rawCustomerId : parseInt(rawCustomerId, 10);

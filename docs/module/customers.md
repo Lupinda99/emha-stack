@@ -404,6 +404,11 @@ Aktion (Admins immer); nicht erlaubte Aktionen werden nicht geliefert, ohne Rech
 Eine Aktion ist ein Übergabe-Ziel (Deep-Link mit vorbefüllten Feldern), nie eine Ausführung. pass hat Datei und Route,
 hängt aber nicht am Fan-out (kein Fan-out-Geheimnis).
 
+Für den Assistenten von doku und tickets gibt es denselben Katalog serverseitig: `GET /api/internal/assistant-catalog`
+(Allowlist doku/tickets in `lib/caller-auth.js`), Nutzer und Gruppen in `X-Console-Actor`/`X-Console-Groups`, derselbe
+Filter und Cache wie die Console-Route. Die Apps holen ihn mit `createCatalogClient` aus `client/assistant-handoff.js`;
+das Widget schickt seit Welle A keinen Katalog mehr mit.
+
 ## Abgleich
 
 Reiter **Abgleich** (`#/abgleich`) zeigt, wo Kundenzuordnungen auseinanderlaufen. Befunde stehen in

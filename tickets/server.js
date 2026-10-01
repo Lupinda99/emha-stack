@@ -6316,9 +6316,23 @@ function createApp(options = {}) {
     links: { runbooks: `https://runbooks.${DOMAIN}`, know: `https://know.${DOMAIN}` },
   };
 
+  // Sammel-Katalog des Assistenten (Paket P5, Welle A): serverseitig vom Kundenstamm für den
+  // angemeldeten Nutzer (Dienst-Token, Allowlist tickets in customers/lib/caller-auth.js), kurz
+  // gecacht. Ein Feld `assistantCatalog` im Browser-Request wird ignoriert. Tests ersetzen die
+  // Quelle über app.setAssistantCatalog(fn), fn(user) → Katalog.
+  const assistantCatalogClient = ASSISTANT_HANDOFF.createCatalogClient({ app: "tickets" });
+  let loadAssistantCatalog = (user) => assistantCatalogClient.forUser(user.username, user.groups);
+  app.setAssistantCatalog = (fn) => { loadAssistantCatalog = fn; };
+
   app.post("/api/assistant/interpret", assistantLimiter, async (req, res) => {
     if (!anthropicGuard.requireConfigured(req, res)) return;
     const body = req.body || {};
+    let catalog = [];
+    try {
+      catalog = await loadAssistantCatalog(authUser(req));
+    } catch {
+      catalog = [];
+    }
     const result = await assistant.interpret({
       message: body.message,
       history: body.history,
@@ -6327,9 +6341,9 @@ function createApp(options = {}) {
       callModel: callAssistantModel,
       runSearch: assistantSearch,
       read: assistantRead,
-      // Sammel-Katalog aus dem Widget (Paket P5): wird hier vollständig geprüft; der Host entsteht
-      // aus Slug + DOMAIN, nie aus dem Request.
-      handoff: { entries: ASSISTANT_HANDOFF.sanitizeCatalog(body.assistantCatalog), domain: DOMAIN },
+      // Sammel-Katalog vom Kundenstamm (oben): wird hier noch einmal vollständig geprüft; der Host
+      // entsteht aus Slug + DOMAIN, nie aus einer Antwort oder dem Request.
+      handoff: { entries: ASSISTANT_HANDOFF.sanitizeCatalog(catalog), domain: DOMAIN },
     });
     res.status(result.status).json(result.body);
   });

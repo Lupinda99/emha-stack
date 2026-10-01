@@ -24,7 +24,14 @@
 //     target: "/pfad" oder "/#/route" oder "/#/route/unter",
 //     place?: "search" | "hash",       (wohin die Parameter kommen; Vorgabe: Hash-Ziel → hash, sonst search)
 //     permission: "<rechte-schlüssel>" | null, contexts: ["ticket", "customer", …] }
+//
+// Sammel-Katalog für den Assistenten einer App (Welle A, 2026-10-01): doku und tickets holen ihn
+// SERVERSEITIG beim Kundenstamm (createCatalogClient unten, GET /api/internal/assistant-catalog per
+// serviceFetch, Allowlist doku/tickets in customers/lib/caller-auth.js) — nicht mehr aus dem
+// Browser-Request. Braucht dafür die Kopie von service-auth.js daneben.
 "use strict";
+
+const { serviceFetch } = require("./service-auth");
 
 const SCHEMA = "stack.assistant-catalog/1";
 
@@ -335,8 +342,65 @@ const FAIL_MESSAGES = {
   url_failed: "Die Übergabe konnte nicht vorbereitet werden.",
 };
 
+// Sammel-Katalog des angemeldeten Nutzers vom Kundenstamm (nach seinen Gruppen und Rechten
+// gefiltert, lib/console/assistant-catalog.js dort). Nutzer und Gruppen reisen wie beim Fan-out als
+// X-Console-Actor/-Groups (UTF-8-Bytes als Latin-1). Kurz gecacht je Nutzer + Gruppen; gleichzeitige
+// Anfragen teilen sich einen Aufruf. Jeder Fehler (nicht eingerichtet, nicht erreichbar, kaputte
+// Antwort) heißt „keine Fremd-Aktionen": forUser() liefert dann [] und wirft nie.
+const CATALOG_TTL_MS = 60 * 1000;
+const CATALOG_TIMEOUT_MS = 3000;
+const CATALOG_MAX_ENTRIES = 500;
+function createCatalogClient({ app = "", env = process.env, fetchImpl, ttlMs = CATALOG_TTL_MS, timeoutMs = CATALOG_TIMEOUT_MS, now = () => Date.now(), log = console } = {}) {
+  const cache = new Map();
+  const pending = new Map();
+  const latin1 = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
+  const baseUrl = () => String(env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
+  let warned = false;
+
+  async function load(username, groups) {
+    const res = await serviceFetch("customers", `${baseUrl()}/api/internal/assistant-catalog`, {
+      fetch: fetchImpl,
+      env,
+      iss: app || undefined,
+      legacySecret: env.CUSTOMERS_INTERNAL_SECRET || "",
+      timeoutMs,
+      headers: { accept: "application/json", "X-Console-Actor": latin1(username), "X-Console-Groups": latin1(groups.join("|")) },
+    });
+    if (!res.ok) throw new Error(`customers antwortet mit HTTP ${res.status}`);
+    const body = await res.json();
+    return sanitizeCatalog(body && body.catalog);
+  }
+
+  async function forUser(username, groups = []) {
+    const user = String(username || "").trim();
+    const list = (Array.isArray(groups) ? groups : []).map((g) => String(g || "").trim()).filter(Boolean).sort();
+    if (!user) return [];
+    const key = JSON.stringify([user, list]);
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < ttlMs) return hit.entries;
+    if (!pending.has(key)) {
+      pending.set(key, load(user, list)
+        .then((entries) => {
+          if (cache.size >= CATALOG_MAX_ENTRIES && !cache.has(key)) cache.clear();
+          cache.set(key, { entries, at: now() });
+          warned = false;
+          return entries;
+        })
+        .catch((err) => {
+          if (!warned && log && typeof log.warn === "function") log.warn(`assistant-handoff (${app || "?"}): Sammel-Katalog nicht geladen — ${err && err.message}`);
+          warned = true;
+          return hit ? hit.entries : [];
+        })
+        .finally(() => pending.delete(key)));
+    }
+    return pending.get(key);
+  }
+
+  return { forUser, clear: () => cache.clear() };
+}
+
 module.exports = {
   SCHEMA, APP_SLUGS, PARAM_TYPES, MAX_ACTIONS_PER_APP, MAX_QUERY, MAX_TARGET, FAIL_MESSAGES,
   oneLine, validateAction, sanitizeCatalog, actionKey, isHandoffKey, indexCatalog, promptSection,
-  validateParams, buildUrl, resolveHandoff,
+  validateParams, buildUrl, resolveHandoff, createCatalogClient, CATALOG_TTL_MS,
 };

@@ -1348,8 +1348,10 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   `POST /api/assistant/interpret` **führt nie etwas aus**: es übersetzt eine Anfrage in genau einen
   Vorschlag, den ein Mensch bestätigt; ausgeführt wird danach über die normale Schnittstelle mit
   den Rechten des angemeldeten Nutzers.
-- **Übergabe an andere Apps** (Paket P5): das Widget schickt den Sammel-Katalog (`assistantCatalog`, aus
-  `/api/console/assistant-catalog`) mit; er wird mit `lib/assistant-handoff.js` vollständig geprüft. Antwortet das Modell
+- **Übergabe an andere Apps** (Paket P5): den Sammel-Katalog holt der Server seit Welle A selbst beim Kundenstamm
+  (`GET /api/internal/assistant-catalog` per Dienst-Token für den angemeldeten Nutzer, `createCatalogClient` aus
+  `lib/assistant-handoff.js`, 60 s je Nutzer gecacht); ein Feld `assistantCatalog` im Browser-Request wird ignoriert.
+  Der Katalog wird mit `lib/assistant-handoff.js` noch einmal vollständig geprüft. Antwortet das Modell
   mit `app.aktion` (z. B. `know.create_entry`), prüft der Server Name und Parameter gegen den Katalog, löst Kunde und
   Ticket aus der Liste im Prompt auf (zentrale Kennung, Ticketnummer; für Übergaben stehen auch die 15 zuletzt gelösten
   Tickets darin) und antwortet `{ kind: "handoff", app, url, title, description }`. Die URL baut die Bibliothek aus
