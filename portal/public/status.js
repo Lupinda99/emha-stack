@@ -86,7 +86,7 @@
       if (m.incidentSince && m.state !== "maintenance") stateTd.appendChild(C.el("div", { className: "muted" }, `Störung seit ${dateTime(m.incidentSince)}`));
       tr.appendChild(stateTd);
       tr.appendChild(C.el("td", {}, m.since ? dateTime(m.since) : "–"));
-      tr.appendChild(C.el("td", { className: "num" }, percent(m.availability30d)));
+      tr.appendChild(C.el("td", { className: "num cell-nowrap" }, percent(m.availability30d)));
       body.appendChild(tr);
     }
     document.getElementById("monitors-section").hidden = list.length === 0;

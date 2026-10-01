@@ -69,3 +69,8 @@
    tokens.css), Abstand der Abschnitte auf Status- und Dateien-Seite. Nur Anordnung. */
 .portal-tiles { margin-bottom: var(--space-5); }
 main > section + section { margin-top: var(--space-6); }
+#summary { margin-bottom: var(--space-5); }
+#status-hint, #partial { margin-top: var(--space-5); }
+#send-done, #send-closed, #sent-wrap { margin-top: var(--space-4); }
+/* Zahlen mit Einheit („178,1 KB“, „99,98 %“) nicht umbrechen. */
+.cell-nowrap { white-space: nowrap; }

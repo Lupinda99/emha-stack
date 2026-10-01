@@ -74,7 +74,7 @@
         name.appendChild(ul);
       }
       tr.appendChild(name);
-      tr.appendChild(C.el("td", { className: "num" }, size(s.size)));
+      tr.appendChild(C.el("td", { className: "num cell-nowrap" }, size(s.size)));
       tr.appendChild(C.el("td", {}, C.formatDate(s.expiresAt, true)));
       const stateTd = C.el("td");
       stateTd.appendChild(badgeEl(s.status));
@@ -94,7 +94,7 @@
     for (const u of list) {
       const tr = C.el("tr");
       tr.appendChild(C.el("td", {}, u.name));
-      tr.appendChild(C.el("td", { className: "num" }, size(u.size)));
+      tr.appendChild(C.el("td", { className: "num cell-nowrap" }, size(u.size)));
       tr.appendChild(C.el("td", {}, C.formatDate(u.uploadedAt, true)));
       tr.appendChild(C.el("td", {}, u.by || "–"));
       body.appendChild(tr);
