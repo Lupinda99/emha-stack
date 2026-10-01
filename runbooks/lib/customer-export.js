@@ -13,6 +13,21 @@ function parseJson(text, fallback) {
   }
 }
 
+// Formularwerte eines Schritts: der Schlüssel ist der Slug der Feldbeschriftung (lib/step-fields.js).
+// Ein Feld „WLAN-Passwort" (wlan_passwort) trägt den Wert ohne Stichwort davor — scrubText sähe ihn
+// nicht. Solche Werte fallen ganz weg (Review Welle C).
+const SECRET_KEY_RE = /pass|kennwort|secret|geheim|token|pin|schluessel|schlussel|api_?key|zugang/i;
+function stepValues(values, counter) {
+  const out = {};
+  for (const [k, v] of Object.entries(values && typeof values === "object" && !Array.isArray(values) ? values : {})) {
+    if (SECRET_KEY_RE.test(k) && v !== null && v !== "" && typeof v !== "boolean") {
+      out[k] = KIT.REDACTED;
+      counter.count += 1;
+    } else out[k] = v;
+  }
+  return out;
+}
+
 function buildRunbooksExport(db, centralId, envelope) {
   const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
   if (!customer) {
@@ -45,7 +60,7 @@ function buildRunbooksExport(db, centralId, envelope) {
     schritte: steps.all(r.id).map((s) => ({
       position: s.position, titel: s.title, beschreibung: s.description || "", rolle: s.role || null, pflicht: !!s.required,
       erledigt: !!s.done, erledigtVon: s.done_by || null, erledigtAm: iso(s.done_at), uebersprungen: !!s.skipped,
-      grund: s.skip_reason || null, notiz: s.note || "", nachweis: s.proof_url || null, werte: parseJson(s.values_json, {}),
+      grund: s.skip_reason || null, notiz: s.note || "", nachweis: s.proof_url || null, werte: stepValues(parseJson(s.values_json, {}), counter),
     })),
     dateien: files.all(r.id).map((f) => ({ name: f.filename, bytes: f.size, von: f.uploaded_by || null, am: iso(f.uploaded_at) })),
   }, counter));

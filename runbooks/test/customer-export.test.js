@@ -34,7 +34,7 @@ before(async () => {
   const ra = run.run(ca, "Neuer Mitarbeiter A", "erledigt", "Kennwort: Start123! vergeben", now).lastInsertRowid;
   const rb = run.run(cb, "Geheimer Lauf B", "offen", "", now).lastInsertRowid;
   const step = db.prepare("INSERT INTO run_steps (run_id, position, title, done, done_by, values_json) VALUES (?, ?, ?, ?, ?, ?)");
-  step.run(ra, 1, "Konto anlegen", 1, "t.lang", JSON.stringify({ benutzer: "m.muster" }));
+  step.run(ra, 1, "Konto anlegen", 1, "t.lang", JSON.stringify({ benutzer: "m.muster", wlan_passwort: "Fritz7590", erledigt_pin: true }));
   step.run(rb, 1, "Schritt B", 0, null, "{}");
 });
 after(() => server && server.close());
@@ -60,6 +60,11 @@ test("Export A: nur Durchläufe von A, Schritte dabei, Kennwort entfernt", async
   const all = [...files.values()].join("\n");
   assert.ok(!all.includes("Geheimer Lauf B") && !all.includes("Schritt B"));
   assert.ok(!all.includes("Start123!"));
+  // Formularfeld „WLAN-Passwort": Wert ohne Stichwort davor, fällt über den Feldschlüssel weg.
+  assert.ok(!all.includes("Fritz7590"));
+  assert.equal(runs[0].schritte[0].werte.benutzer, "m.muster");
+  assert.equal(runs[0].schritte[0].werte.wlan_passwort, "[entfernt]");
+  assert.equal(runs[0].schritte[0].werte.erledigt_pin, true);
 });
 
 test("unbekannter Kunde → found=false; Schutz: Geheimnis, Aufrufer, Kennung", async () => {
