@@ -354,7 +354,7 @@ function createApp() {
   // Kunde in der Normalform {kind, title, due, daysLeft, url, severity} (lib/deadlines.js). Ohne
   // `customer` über alle Kunden (Dashboard-Kachel); Kunden im Papierkorb fallen weg.
   app.get("/api/internal/deadlines", (req, res) => {
-    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
     const rawCustomer = String(req.query.customer || "").trim();
     if (rawCustomer && !/^[0-9a-f-]{8,64}$/i.test(rawCustomer)) return res.status(400).json({ error: "Ungültiger Kunde" });
     const rawDays = req.query.days === undefined ? "90" : String(req.query.days);
