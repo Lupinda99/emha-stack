@@ -63,6 +63,26 @@ function createDto(db, { baseUrl }) {
       createdAt: iso(row.created_at),
     };
   }
+  // Aufgabe eines Tickets (D3, Tabelle ticket_checklist). Nur Text und Stand — nie Verlauf oder Vorlage.
+  function task(row) {
+    return {
+      id: row.id,
+      position: row.position,
+      text: row.text,
+      done: !!row.done,
+      doneAt: iso(row.done_at),
+      doneBy: row.done_by || null,
+    };
+  }
+  // Aufgaben samt Fortschritt; requiredBeforeClose: die Vorlage verlangt sie vor dem Schließen.
+  function tasks(ticketRow) {
+    const rows = db.prepare("SELECT id, position, text, done, done_by, done_at FROM ticket_checklist WHERE ticket_id = ? ORDER BY position ASC, id ASC").all(ticketRow.id);
+    const done = rows.filter((r) => r.done).length;
+    return {
+      data: rows.map(task),
+      summary: { total: rows.length, done, open: rows.length - done, requiredBeforeClose: !!ticketRow.require_checklist_before_close },
+    };
+  }
   function customer(row, openTickets) {
     return {
       id: row.id,
@@ -72,7 +92,7 @@ function createDto(db, { baseUrl }) {
       ...(openTickets !== undefined ? { openTickets } : {}),
     };
   }
-  return { ticket, comment, customer, iso };
+  return { ticket, comment, task, tasks, customer, iso };
 }
 
 module.exports = { createDto, iso, ticketLabel };

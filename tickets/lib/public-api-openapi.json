@@ -89,6 +89,7 @@
         "tags": ["Tickets"],
         "summary": "Status ändern (Bereich tickets:write, Recht „Tickets bearbeiten“)",
         "operationId": "setTicketStatus",
+        "description": "Verlangt die Ticketvorlage, dass alle Aufgaben vor dem Schließen erledigt sind, antwortet der Aufruf mit 409 (`conflict`), solange Aufgaben offen sind (`GET /tickets/{id}/tasks`).",
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
         "requestBody": {
           "required": true,
@@ -96,6 +97,39 @@
         },
         "responses": {
           "200": { "description": "Ticket nach der Änderung", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/Ticket" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/tickets/{id}/tasks": {
+      "get": {
+        "tags": ["Tickets"],
+        "summary": "Aufgaben eines Tickets mit Fortschritt (Bereich tickets:read)",
+        "operationId": "listTasks",
+        "description": "Die Aufgaben (Checkliste) eines Tickets in der Reihenfolge der Akte. `summary.requiredBeforeClose`: die Ticketvorlage verlangt, dass alles erledigt ist, bevor das Ticket geschlossen wird (`POST /tickets/{id}/status` antwortet sonst mit 409). Das Kundenportal sieht Aufgaben nie.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "Aufgaben", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } }, "summary": { "$ref": "#/components/schemas/TaskSummary" }, "nextCursor": { "type": "null" } } } } } },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/tickets/{id}/tasks/{taskId}/done": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "Aufgabe abhaken (Bereich tickets:write, Recht „Tickets bearbeiten“)",
+        "operationId": "markTaskDone",
+        "description": "Hakt die Aufgabe ab; mit `{ \"done\": false }` wird sie wieder geöffnet. Schreibt einen Verlaufseintrag in der Akte (Webhook-Ereignis `ticket.updated`). Wiederholen ändert nichts: wer zuerst abgehakt hat, bleibt stehen.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "taskId", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": {
+          "required": false,
+          "content": { "application/json": { "schema": { "type": "object", "properties": { "done": { "type": "boolean", "default": true } } } } }
+        },
+        "responses": {
+          "200": { "description": "Aufgabe nach der Änderung", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/Task" }, "summary": { "$ref": "#/components/schemas/TaskSummary" } } } } } },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" }
@@ -270,6 +304,14 @@
           "reporterEmail": { "type": "string", "format": "email" },
           "dueAt": { "type": "string", "format": "date-time" }
         }
+      },
+      "Task": {
+        "type": "object",
+        "properties": { "id": { "type": "integer" }, "position": { "type": "integer" }, "text": { "type": "string" }, "done": { "type": "boolean" }, "doneAt": { "type": ["string", "null"], "format": "date-time" }, "doneBy": { "type": ["string", "null"], "description": "Benutzername" } }
+      },
+      "TaskSummary": {
+        "type": "object",
+        "properties": { "total": { "type": "integer" }, "done": { "type": "integer" }, "open": { "type": "integer" }, "requiredBeforeClose": { "type": "boolean" } }
       },
       "Comment": {
         "type": "object",

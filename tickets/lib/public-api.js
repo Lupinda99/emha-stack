@@ -38,6 +38,7 @@ const PRIORITIES = ["niedrig", "normal", "hoch", "kritisch"];
 const ACTION_PERMS = {
   createTicket: ["tickets.anlegen"],
   setStatus: ["tickets.bearbeiten"],
+  taskDone: ["tickets.bearbeiten"],
   comment: ["tickets.kommentieren"],
   time: ["zeiten.erfassen"],
 };
@@ -399,6 +400,13 @@ function install(app, deps) {
     res.json({ data: page.map((c) => dto.comment(c)), nextCursor: more ? encodeCursor({ i: page[page.length - 1].id }) : null });
   });
 
+  // Aufgaben des Tickets (D3) mit Fortschritt; ohne Verlauf, ohne Vorlage. Das Portal sieht sie nie.
+  app.get(`${BASE}/tickets/:id/tasks`, route("/tickets/:id/tasks"), need("tickets:read"), (req, res) => {
+    const row = visibleTicket(req, req.params.id);
+    if (!row) return fail(res, 404, "not_found", "Ticket nicht gefunden.");
+    res.json({ ...dto.tasks(row), nextCursor: null });
+  });
+
   // --- Tickets schreiben (über die Routen der Oberfläche, als Besitzer) ---
   function bodyOf(req, res) {
     const b = req.body;
@@ -441,6 +449,24 @@ function install(app, deps) {
     const r = await dispatcher.call({ method: "PATCH", path: `/api/tickets/${row.id}`, body: { status: b.status }, user: ownerUser(req) });
     if (r.status !== 200) return internalError(res, r);
     return res.json({ data: dto.ticket(db.prepare("SELECT * FROM tickets WHERE id = ?").get(row.id)) });
+  });
+
+  // Aufgabe abhaken (oder mit { "done": false } wieder öffnen). Läuft über die Route der Oberfläche
+  // (Verlaufseintrag „Aufgabe erledigt“, Rechte des Besitzers); wiederholen ändert nichts.
+  app.post(`${BASE}/tickets/:id/tasks/:taskId/done`, route("/tickets/:id/tasks/:taskId/done"), need("tickets:write", ACTION_PERMS.taskDone), idempotent, async (req, res) => {
+    const row = visibleTicket(req, req.params.id);
+    if (!row) return fail(res, 404, "not_found", "Ticket nicht gefunden.");
+    const taskId = idParam(req.params.taskId);
+    const task = taskId ? db.prepare("SELECT id FROM ticket_checklist WHERE id = ? AND ticket_id = ?").get(taskId, row.id) : null;
+    if (!task) return fail(res, 404, "not_found", "Aufgabe nicht gefunden.");
+    const b = bodyOf(req, res);
+    if (!b) return undefined;
+    if (b.done !== undefined && typeof b.done !== "boolean") return fail(res, 400, "validation_error", "done: true oder false.");
+    const r = await dispatcher.call({ method: "PATCH", path: `/api/checklist/${task.id}`, body: { done: b.done !== false }, user: ownerUser(req) });
+    if (r.status !== 200) return internalError(res, r);
+    const fresh = db.prepare("SELECT * FROM tickets WHERE id = ?").get(row.id);
+    const all = dto.tasks(fresh);
+    return res.json({ data: all.data.find((t) => t.id === task.id), summary: all.summary });
   });
 
   app.post(`${BASE}/tickets/:id/comments`, route("/tickets/:id/comments"), need("comments:write", ACTION_PERMS.comment), idempotent, async (req, res) => {

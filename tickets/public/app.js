@@ -2787,7 +2787,7 @@ function eventTextFor(e) {
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
   if (e.kind === "call") return `Anruf ${p.richtung === "ausgehend" ? "an" : "von"} ${p.nummer || "unbekannt"} (${({ Inbound: "eingehend", Outbound: "ausgehend", Missed: "verpasst", Notanswered: "nicht angenommen" })[p.art] || p.art}${p.dauerSekunden ? `, ${Math.floor(p.dauerSekunden / 60)}:${String(p.dauerSekunden % 60).padStart(2, "0")} min` : ""}${p.nebenstelle ? `, Nebenstelle ${p.nebenstelle}` : ""}) protokolliert`;
   if (e.kind === "call_booked") return `Tätigkeit aus Anruf erfasst (${p.minutes} Minuten)`;
-  if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}`;
+  if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}${p.offeneAufgaben ? ` – trotz ${p.offeneAufgaben} offener ${p.offeneAufgaben === 1 ? "Aufgabe" : "Aufgaben"}` : ""}`;
   if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
   if (e.kind === "team") return `Gruppe: ${p.from || "keine"} → ${p.to || "keine"}`;
   if (e.kind === "project") return `Projekt: ${p.from || "keins"} → ${p.to || "keins"}${p.deleted ? " (Projekt gelöscht)" : ""}${p.customerChanged ? " (Kundenwechsel)" : ""}`;
@@ -2806,6 +2806,8 @@ function eventTextFor(e) {
   if (e.kind === "ticket_changed") return ticketChangedText(p);
   if (e.kind === "tag") return p.added ? "Tag hinzugefügt" : "Tag entfernt";
   if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
+  if (e.kind === "task") return p.done ? `✓ Aufgabe erledigt: ${p.text}` : `Aufgabe wieder geöffnet: ${p.text}`;
+  if (e.kind === "tasks_template") return `${p.count === 1 ? "1 Aufgabe" : `${p.count} Aufgaben`} aus Vorlage „${p.name}“ hinzugefügt`;
   if (e.kind === "mail_in") return `Aus einer E-Mail angelegt${p.postfach ? ` (Postfach „${p.postfach}“${p.regel ? `, Regel „${p.regel}“` : ""})` : p.regel ? ` (Regel „${p.regel}“)` : ""}`;
   if (e.kind === "mail_in_mismatch") return `Betreff nannte T-${p.betreffNummer}, Absender gehört aber nicht zu diesem Vorgang — als neuer Vorgang angelegt`;
   if (e.kind === "mail_attachment_rejected") return `Anhang „${p.filename}“ nicht übernommen: Inhalt passt nicht zur Dateiendung`;
