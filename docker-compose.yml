@@ -1175,8 +1175,13 @@ services:
       CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_SETTINGS:-}
       CUSTOMERS_URL: http://customers:3000
       PUBLIC_BASE_URL: https://settings.${DOMAIN}
+      # Rotationsprotokoll (scripts/secrets/rotation-log.sh, nur Namen und Daten) für Einstellungen →
+      # System; leer = Reiter aus. Gemountet ist das Verzeichnis, nicht die Datei: fehlt sie, legte
+      # Docker an ihrer Stelle sonst ein Verzeichnis an (docs/betrieb/secrets.md).
+      SECRETS_ROTATION_LOG: /run/secrets-rotation/rotation.log
     volumes:
       - settings_data:/data
+      - ./secrets-rotation:/run/secrets-rotation:ro
     networks:
       - web
 

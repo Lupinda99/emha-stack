@@ -28,6 +28,8 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/billing\/templates(\/[^/]+)?\/?$/, apps: ["tickets"] },
   { methods: ["POST"], re: /^\/billing\/(push|cancel)\/*$/, apps: ["tickets"] },
   { methods: ["GET"], re: /^\/m365(\/.*)?$/, apps: ["doku"] },
+  // Aufmerksamkeit der Console (Paket secret-hygiene): fällige Schlüsselrotationen, nur für Superuser.
+  { methods: ["GET"], re: /^\/attention\/?$/, apps: ["customers"] },
 ];
 
 function matchInternal(method, relPath) {
