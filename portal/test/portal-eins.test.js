@@ -235,6 +235,17 @@ test("Senden: ungepuffert an share, Bytes und Name unverändert, Kontext + Gehei
   assert.deepEqual(db.prepare("SELECT kind FROM audit").all().map((a) => a.kind), ["file_sent"]);
 });
 
+// Review Welle B: der Browser schickt den Typ der Datei (file.type). Eine .json-Datei kommt als
+// application/json -- der JSON-Parser des Portals darf ihren Rumpf nicht vorher lesen.
+test("Senden: auch eine JSON-Datei (application/json) kommt unverändert bei share an", async () => {
+  const content = Buffer.from('{"kunde":"Beispiel","werte":[1,2,3]}');
+  const r = await sendFile("export.json", content, { headers: { "Content-Type": "application/json" } });
+  assert.equal(r.status, 201);
+  assert.ok(lastUploadBody && lastUploadBody.equals(content), "Rumpf unverändert weitergereicht");
+  const c = targetCalls().find((s) => s.method === "POST");
+  assert.equal(c.headers["content-type"], "application/json");
+});
+
 test("Senden: CSRF Pflicht, Name Pflicht, über 50 MB sofort 413 -- jeweils ohne Aufruf an share", async () => {
   assert.equal((await sendFile("a.txt", "x", { withCsrf: false })).status, 403);
   assert.equal((await call("POST", "/api/dateien/senden", { raw: Buffer.from("x"), headers: { "Content-Type": "application/octet-stream" } })).status, 400);

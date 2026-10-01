@@ -249,7 +249,10 @@ function createApp(options = {}) {
     res.type("text/plain; charset=utf-8").send("User-agent: *\nDisallow: /\n");
   });
 
-  app.use(express.json({ limit: "8kb" }));
+  // „Datei an uns senden“ (P9) reicht den Rumpf ungelesen an share weiter: dort darf der JSON-Parser
+  // nie laufen -- eine .json-Datei kommt als application/json und wäre danach leer (Review Welle B).
+  const jsonBody = express.json({ limit: "8kb" });
+  app.use((req, res, next) => (req.path === "/api/dateien/senden" ? next() : jsonBody(req, res, next)));
 
   // --- CSRF: Origin-Prüfung für JEDE schreibende Anfrage (Spec §2.4) ------------------------------
   app.use((req, res, next) => {
