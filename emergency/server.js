@@ -20,6 +20,7 @@ const { withMergeDedupe } = require("./lib/merge-dedupe");
 // STALE_REVIEW_MS fehlte hier (Heute-Runde): der Attention-Punkt „seit über 12 Monaten nicht
 // geprüft“ warf einen ReferenceError und die ganze Liste antwortete 500.
 const { validityState, reviewState, reminderLines, fmtDay, STALE_REVIEW_MS } = require("./lib/reminders");
+const deadlinesLib = require("./lib/deadlines");
 const stackMail = require("./lib/stack-mail");
 const { buildHandbookPdf } = require("./lib/pdf");
 const { sameOriginGuard } = require("./lib/sameOrigin");
@@ -330,6 +331,26 @@ function createApp() {
       if (ex) items.push(ex);
     }
     res.json({ items });
+  });
+
+  // Fristen (Paket P17 fristen): jährliche Prüfung der Notfallkarte, „Gültig bis“ und jährliche Übung je
+  // Kunde in der Normalform {kind, title, due, daysLeft, url, severity} (lib/deadlines.js). Ohne
+  // `customer` über alle Kunden (Dashboard-Kachel); Kunden im Papierkorb fallen weg.
+  app.get("/api/internal/deadlines", (req, res) => {
+    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    const rawCustomer = String(req.query.customer || "").trim();
+    if (rawCustomer && !/^[0-9a-f-]{8,64}$/i.test(rawCustomer)) return res.status(400).json({ error: "Ungültiger Kunde" });
+    const rawDays = req.query.days === undefined ? "90" : String(req.query.days);
+    const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
+    if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
+    const now = Date.now();
+    const rows = rawCustomer
+      ? db.prepare("SELECT * FROM customers WHERE active = 1 AND central_id = ?").all(rawCustomer)
+      : db.prepare("SELECT * FROM customers WHERE active = 1 AND central_id IS NOT NULL").all();
+    const items = [];
+    for (const c of rows) items.push(...deadlinesLib.deadlineItems({ customer: c, data: loadAll(c.id), now, baseUrl: PUBLIC_BASE_URL, days }));
+    items.sort((x, y) => x.daysLeft - y.daysLeft || x.title.localeCompare(y.title, "de"));
+    res.json({ items, days, customer: rawCustomer || null });
   });
 
   function dutyAttentionItems(c, data, customer, handbookUrl, now) {
