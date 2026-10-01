@@ -1005,6 +1005,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     window.location.hash = "/kunden";
     return;
   }
+  // Scan-Seite (scan-ui.js, Paket P11): #/scan/<token> ist das Ziel des QR-Codes auf dem Geräte-Etikett.
+  if (parts[0] === "scan" && parts.length === 2) return dispatchRoute(renderScanPage(parts[1]));
   if (parts[0] === "kunden" && parts.length === 1) return dispatchRoute(renderCustomerList());
   // /kunden/:id is the Kunden-Dashboard (2026-09-15): the overview you want when you open a
   // customer — wie viele Geräte, welche Standorte, was läuft ab, was hat sich geändert — with the

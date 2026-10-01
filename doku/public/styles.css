@@ -1862,3 +1862,13 @@ a.tab-btn { display: inline-flex; align-items: center; }
   .ov-clip { max-width: none; white-space: normal; }
   .ov-sub { max-width: none; }
 }
+/* --- Scan-Seite (scan-ui.js, #/scan/<token>) ---------------------------------------------------------
+   Ziel des QR-Codes auf dem Geräte-Etikett, vor allem am Handy benutzt. Kopf, Karten, Listen und Zustand
+   kommen aus shared/tokens.css; hier nur die Knopfleiste und das Kartenraster. */
+.scan-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
+.scan-actions > .btn { min-height: 44px; }
+.scan-cards { display: grid; gap: var(--space-3); margin-top: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); align-items: start; }
+.scan-related:empty { display: none; }
+@media (max-width: 640px) {
+  .scan-actions > .btn { flex: 1 1 100%; justify-content: center; }
+}
