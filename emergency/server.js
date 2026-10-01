@@ -15,6 +15,8 @@ const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { DokuUnavailableError, fetchDokuFacts, checksumOf, buildPreview, openChanges, previewKeys } = require("./lib/doku-import");
 const releases = require("./lib/releases");
+const OBJECT_REF = require("./lib/object-ref");
+const RELATED = require("./lib/related");
 const staffConsent = require("./lib/staff-consent");
 const { withMergeDedupe } = require("./lib/merge-dedupe");
 // STALE_REVIEW_MS fehlte hier (Heute-Runde): der Attention-Punkt „seit über 12 Monaten nicht
@@ -218,6 +220,20 @@ function createApp() {
         { kind: "count", label: "Kritische Systeme", value: data.systems.filter((s) => s.criticality === "hoch").length, url },
       ],
     });
+  });
+
+  // „Verknüpft" (Paket objektref, 2026-10-01): Notfallkarte vorhanden/Stand (lib/related.js). Auth
+  // wie summary (404), Abfrage als eigener, ablehnender Schritt (400), ohne Aufrufer leer. Ein Kunde
+  // im Papierkorb oder ohne Inhalt liefert nichts.
+  app.get("/api/internal/related", (req, res) => {
+    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    const query = OBJECT_REF.parseRelatedQuery(req.query);
+    if (!query.ok) return res.status(400).json({ error: query.error });
+    if (!req.header("X-Console-Actor") || query.ref.app !== "customers" || query.ref.type !== "customer") return res.json({ groups: [] });
+    const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(query.ref.id);
+    if (!row || !isActiveCustomer(row)) return res.json({ groups: [] });
+    const data = loadAll(row.id);
+    res.json({ groups: RELATED.relatedGroups({ customer: row, release: data.release, percent: computeCompleteness(data).percent, baseUrl: PUBLIC_BASE_URL }) });
   });
 
   // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
