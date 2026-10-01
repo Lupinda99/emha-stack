@@ -85,7 +85,9 @@ function deviceSubject(customerId, deviceId, name) {
   };
 }
 
-async function emit(db, { type, customerId, actor, subject, data }) {
+// `outbox` geht an die Outbox weiter: { client } legt das Ereignis in die offene Transaktion dieses
+// Clients (nur für eigene Transaktionen wie in trackPresence, nie die eines Aufrufers).
+async function emit(db, { type, customerId, actor, subject, data }, outbox = {}) {
   const e = state.emitter;
   if (!e) return null;
   try {
@@ -99,7 +101,7 @@ async function emit(db, { type, customerId, actor, subject, data }) {
       actor: actor || { kind: "system", name: "doku" },
       subject,
       data,
-    });
+    }, outbox);
   } catch (err) {
     console.warn(`doku: Ereignis ${type} nicht abgelegt:`, err.message);
     return null;
@@ -265,6 +267,13 @@ function diffPresence(previous, agents, { now = Date.now(), guard = null } = {})
 
 // Ein Lauf (rmm-monitor.js, jede Minute nach dem Check-Lauf). Nur aktive, mit einem Gerät
 // verknüpfte Agenten; Quarantäne zählt nicht (kein „normal offline"), Demo-Kunden nie.
+//
+// Merkzettel und Ereignis je Wechsel in EINER eigenen Transaktion: Die Outbox schreibt über
+// denselben Client, pg führt dessen Abfragen der Reihe nach aus — COMMIT folgt also auf das INSERT
+// und wartet es ab. Erst danach gilt der Wechsel als gemeldet. Ohne das stand der neue Zustand fest,
+// während das Ereignis noch unterwegs war (über eine andere Verbindung des Pools); scheiterte es,
+// war der Wechsel für immer verloren. Scheitert das INSERT jetzt, verwirft Postgres die ganze
+// Transaktion (COMMIT meldet „ROLLBACK"), der alte Zustand bleibt, der nächste Lauf meldet erneut.
 async function trackPresence(pool, { now = Date.now(), guard = null, demoAmong = null } = {}) {
   try {
     const { rows } = await pool.query(
@@ -278,19 +287,31 @@ async function trackPresence(pool, { now = Date.now(), guard = null, demoAmong =
     const changes = diffPresence(prev, agents, { now, guard });
     let emitted = 0;
     for (const c of changes) {
-      await pool.query(
-        `INSERT INTO rmm_agent_presence (agent_id, online, changed_at) VALUES ($1, $2, now())
-         ON CONFLICT (agent_id) DO UPDATE SET online = EXCLUDED.online, changed_at = now()`, [c.agent.id, c.online]);
-      if (!c.emit) continue;
       const a = c.agent;
-      const since = new Date(Math.max(new Date(a.last_heartbeat_at || 0).getTime(), new Date(a.last_seen_at || 0).getTime()) || now).toISOString();
-      const id = await emit(pool, {
-        type: c.online ? "device.online" : "device.offline",
-        customerId: a.customer_id,
-        subject: deviceSubject(a.customer_id, a.general_device_id, a.device_name || a.hostname),
-        data: { device: String(a.device_name || a.hostname || "").slice(0, 200) || `Gerät ${a.general_device_id}`, lastSeen: since },
-      });
-      if (id) emitted++;
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `INSERT INTO rmm_agent_presence (agent_id, online, changed_at) VALUES ($1, $2, now())
+           ON CONFLICT (agent_id) DO UPDATE SET online = EXCLUDED.online, changed_at = now()`, [a.id, c.online]);
+        let id = null;
+        if (c.emit) {
+          const since = new Date(Math.max(new Date(a.last_heartbeat_at || 0).getTime(), new Date(a.last_seen_at || 0).getTime()) || now).toISOString();
+          id = await emit(client, {
+            type: c.online ? "device.online" : "device.offline",
+            customerId: a.customer_id,
+            subject: deviceSubject(a.customer_id, a.general_device_id, a.device_name || a.hostname),
+            data: { device: String(a.device_name || a.hostname || "").slice(0, 200) || `Gerät ${a.general_device_id}`, lastSeen: since },
+          }, { client });
+        }
+        const done = await client.query("COMMIT");
+        if (id && done.command === "COMMIT") emitted++;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        console.warn(`doku: Online-Zustand von Agent ${a.id} nicht gemerkt:`, err.message);
+      } finally {
+        client.release();
+      }
     }
     return { changes: changes.length, emitted };
   } catch (err) {
