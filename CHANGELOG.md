@@ -16,7 +16,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   freier Richtlinie) und Zur Geräteakte. Unbekannt, im Papierkorb oder ohne Recht: „Nicht gefunden“.
   `GET /api/scan/:token` liefert RMM-Angaben nur mit `rmm.view`, nie Zugangsdaten-Inhalte.
 - **Kurzadresse über go**: `GET /d/<token>` leitet auf die Scan-Seite (reine Weiterleitung, Muster
-  `^[A-Za-z0-9_-]{22}$`, ohne Datenbank, ohne Treffer, Besucher oder Kampagne). Öffentlich wie die Kurzcodes,
+  `^[A-Za-z0-9_-]{22}$`, ohne Datenbank, ohne Treffer, Besucher oder Kampagne). Ziel
+  `https://doku.<DOMAIN>/?scan=<token>#/scan/<token>`: der Token steht auch als Query, weil der #-Teil die
+  Anmeldung über Authentik nicht übersteht (doku macht aus `?scan=` wieder `#/scan/`). Öffentlich wie die Kurzcodes,
   keine Caddy-Änderung. labels druckt im QR-Code nur noch diese Adresse (Asset-, S/N- und Link-Etiketten aus
   „Aus doku übernehmen“); Etiketten mit der langen Adresse bleiben gültig.
 - **doku Migration 062**: `general_devices.scan_token` und `devices.scan_token` (16 Byte base64url, eindeutig,

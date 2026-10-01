@@ -352,3 +352,37 @@ test("Browser: wurde inzwischen eine andere Seite geöffnet, schreibt die späte
   await p;
   assert.equal(b.view.innerHTML, "<p>lädt</p>");
 });
+
+// --- ?scan=<token> in der Adresse (go-Weiterleitung) -------------------------------------------------
+// Bei der Anmeldung über Authentik geht der #-Teil einer Adresse verloren, die Query nicht: der Block am
+// Anfang von route() in app.js macht aus …/?scan=<token> wieder #/scan/<token>.
+function scanQueryOutcome(search, hash, pathname = "/") {
+  const app = read("app.js");
+  const start = app.indexOf("const q = new URLSearchParams(window.location.search);\n    const scanParam");
+  assert.ok(start > 0, "Block in route() nicht gefunden");
+  const end = app.indexOf("const [rawHash, queryString]", start);
+  const block = app.slice(start, end).replace(/\n  }\n\s*$/, "\n");
+  let replaced = null;
+  const ctx = { URLSearchParams, window: { location: { search, hash, pathname } }, history: { replaceState: (a, b, url) => { replaced = url; } } };
+  vm.runInNewContext(`(function(){ ${block} })()`, ctx);
+  return replaced;
+}
+
+test("?scan=<token> ohne Hash (nach der Anmeldung) führt auf #/scan/<token>, die Query verschwindet", () => {
+  assert.equal(scanQueryOutcome(`?scan=${TOKEN}`, ""), `/#/scan/${TOKEN}`);
+  assert.equal(scanQueryOutcome(`?scan=${TOKEN}`, "#/kunden"), `/#/scan/${TOKEN}`);
+});
+
+test("?scan=<token> mit der Scan-Route im Hash (angemeldet): nur die Query verschwindet", () => {
+  assert.equal(scanQueryOutcome(`?scan=${TOKEN}`, `#/scan/${TOKEN}`), `/#/scan/${TOKEN}`);
+});
+
+test("?scan=<ungültig> wird verworfen, der Hash bleibt; andere Query-Teile bleiben erhalten", () => {
+  assert.equal(scanQueryOutcome("?scan=kurz", "#/kunden"), "/#/kunden");
+  assert.equal(scanQueryOutcome(`?x=1&scan=${TOKEN}`, ""), `/?x=1#/scan/${TOKEN}`);
+});
+
+test("ohne ?scan= passiert nichts", () => {
+  assert.equal(scanQueryOutcome("?customer=abc", "#/kunden"), null);
+  assert.equal(scanQueryOutcome("", ""), null);
+});

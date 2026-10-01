@@ -33,8 +33,8 @@ test("Muster: genau 22 Zeichen base64url, nichts anderes", () => {
   assert.equal(SCAN_TOKEN_RE.source, "^[A-Za-z0-9_-]{22}$");
 });
 
-test("Ziel: doku-Scan-Seite auf der Domain aus der Umgebung, Token unverändert", () => {
-  assert.equal(scanTarget("example.test", TOKEN), `https://doku.example.test/#/scan/${TOKEN}`);
+test("Ziel: doku-Scan-Seite auf der Domain aus der Umgebung, Token unverändert — als Hash-Route und als Query (überlebt die Anmeldung)", () => {
+  assert.equal(scanTarget("example.test", TOKEN), `https://doku.example.test/?scan=${TOKEN}#/scan/${TOKEN}`);
 });
 
 test("GET /d/<token> leitet mit 302 auf doku, ohne Cache und ohne Referrer", async () => {
@@ -44,7 +44,7 @@ test("GET /d/<token> leitet mit 302 auf doku, ohne Cache und ohne Referrer", asy
   try {
     const res = await get(server, `/d/${TOKEN}`);
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get("location"), `https://doku.example.test/#/scan/${TOKEN}`);
+    assert.equal(res.headers.get("location"), `https://doku.example.test/?scan=${TOKEN}#/scan/${TOKEN}`);
     assert.match(res.headers.get("cache-control"), /no-store/);
     assert.equal(res.headers.get("referrer-policy"), "no-referrer");
     assert.match(res.headers.get("x-robots-tag"), /noindex/);

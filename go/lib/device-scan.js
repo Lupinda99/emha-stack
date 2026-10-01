@@ -1,7 +1,7 @@
 "use strict";
 
 // Kurzadresse für Geräte-Etiketten: GET /d/<token> leitet auf die Scan-Seite in doku
-// (https://doku.<DOMAIN>/#/scan/<token>). Der QR-Code auf dem labels-Aufkleber trägt nur diese
+// (https://doku.<DOMAIN>/?scan=<token>#/scan/<token>). Der QR-Code auf dem labels-Aufkleber trägt nur diese
 // Adresse — eine opake ID, kein Kunden- oder Gerätename, keine Zugangsdaten — und bleibt dadurch
 // klein und lesbar.
 //
@@ -24,8 +24,12 @@ function isScanToken(value) {
   return typeof value === "string" && SCAN_TOKEN_RE.test(value);
 }
 
+// Der Token steht zweimal in der Adresse: als Hash-Route (#/scan/<token>, die doku-Ansicht) und als
+// Query (?scan=<token>). Beim Anmelden über Authentik geht der #-Teil verloren (der Server sieht ihn nie),
+// die Query kommt mit zurück — doku macht dann daraus wieder #/scan/<token>. Wer schon angemeldet ist,
+// landet direkt auf der Scan-Seite.
 function scanTarget(domain, token) {
-  return `https://doku.${domain}/#/scan/${token}`;
+  return `https://doku.${domain}/?scan=${token}#/scan/${token}`;
 }
 
 function scanRedirect({ domain = DOMAIN } = {}) {
