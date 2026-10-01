@@ -1330,8 +1330,13 @@
     if (p.pending > 0) return '<span class="badge badge-info">– ' + p.pending + " unterwegs</span>";
     return '<span class="badge badge-ok">✓ zugestellt</span>';
   }
+  // Anzeigename einer App aus der einen Namensliste (shared/links.js APP_NAMES), nie der Slug.
+  function appDisplayName(slug) {
+    const s = String(slug || "");
+    return window.stack && typeof window.stack.appName === "function" ? window.stack.appName(s) || s : s;
+  }
   function eventRow(p, kind) {
-    const name = kind === "sub" ? "Zustellung an " + escapeHtml(p.consumer) : escapeHtml(p.label || p.app);
+    const name = kind === "sub" ? "Zustellung an " + escapeHtml(appDisplayName(p.consumer)) : escapeHtml(p.label || appDisplayName(p.app));
     const key = kind === "sub" ? "customers" : p.app;
     const when = p.at ? fmtDate(p.at) + ' <span class="muted small">(' + escapeHtml(EVENT_SOURCE_WORD[p.source] || "") + (p.stale ? ", veraltet" : "") + ")</span>" : "—";
     const queued = p.retryRequestedAt ? ' <span class="muted small">Erneut zustellen vorgemerkt</span>' : "";
