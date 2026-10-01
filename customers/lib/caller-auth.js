@@ -44,6 +44,8 @@ const ROUTES = [
   { methods: ["GET", "POST", "PUT", "DELETE"], re: /^\/(tags|fields)(\/[^/]+)?\/?$/, apps: SETTINGS_ONLY, name: "Tags/Zusatzfelder" },
   { methods: ["GET", "PUT"], re: /^\/settings\/?$/, apps: SETTINGS_ONLY, name: "Kundenstamm-Einstellungen" },
   { methods: ["POST"], re: /^\/inbox\/?$/, apps: SETTINGS_ONLY, name: "Posteingang der Glocke" },
+  // P12: zentrales Protokoll — settings holt das Änderungsprotokoll ab.
+  { methods: ["GET"], re: /^\/audit-export\/?$/, apps: SETTINGS_ONLY, name: "Protokoll-Export" },
   { methods: ["POST"], re: /^\/events\/?$/, apps: EVENTS, name: "Ereignisse" },
   { methods: ["POST"], re: /^\/sync-status\/?$/, apps: SYNC, name: "Sync-Status" },
   // Ansprechpartner einzeln lesen/anlegen/ändern/löschen: im Code ruft das derzeit KEIN Dienst auf.
