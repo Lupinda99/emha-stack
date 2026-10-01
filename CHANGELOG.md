@@ -8,6 +8,37 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Kundenbericht, Nachtlauf „Verbundenheit“ P10)
+- **Der Monatsbericht im Service Desk ist jetzt der eine Kundenbericht.** Neben Tickets, SLA und Zeiten enthält
+  er **Verfügbarkeit** (Überwachung: je Dienst und gesamt, Störungen und Ausfallminuten), **Geräte und
+  Sicherheit** (doku: Geräte gesamt/mit Agent, Patch-Compliance, Datensicherungsläufe erfolgreich/fehlgeschlagen,
+  Virenschutz-Funde, am Monatsende offene Alarme), **Fristen der nächsten 90 Tage** (Verträge und doku) und, wenn die
+  Auswertung existiert, die **Zufriedenheit**. PDF-Reihenfolge: Zusammenfassung, Tickets und SLA, Zeiten,
+  Verfügbarkeit, Geräte und Sicherheit, Fristen, Zufriedenheit, Hinweise; Zahlen mit Einheit, Daten de-DE, Zeiten
+  Europe/Berlin. Dieselben Abschnitte stehen auf dem Bildschirm. Eine ausgefallene Quelle wird zu „Keine Daten
+  verfügbar“ mit Grund, der Bericht entsteht trotzdem (nie eine geratene Zahl).
+- **Management-CSV** `GET /api/reports/monatsuebersicht.csv?month=` (Recht „Berichte sehen“, Knopf „Monatsübersicht
+  (CSV)“ neben „Alle als ZIP“): eine Zeile je aktivem Kunde mit allen Kennzahlen, BOM, Semikolon, Dezimalkomma,
+  leere Zelle statt 0 bei fehlenden Daten, Spalte „Datenstand“, keine Beträge.
+- **Interne Quellen-Routen** (Geheimnis `CUSTOMERS_INTERNAL_SECRET`, sonst 404): status
+  `GET /api/internal/report/monthly?customer=&month=` (Verfügbarkeit und Störungen je Monitor, nur http/tcp/ping/dns/smtp,
+  Monatsgrenzen Europe/Berlin) und doku `GET /api/internal/report/monthly?customer=&month=` (aus dem vorhandenen
+  RMM-Monatsbericht verdichtet, `buildMonthlyReport` bekommt die Option `bounds`; neu `berlinMonthBounds`, die UTC-
+  Grenzen des RMM-PDFs bleiben). Fristen und Zufriedenheit werden nur über die Routen
+  `GET /api/internal/deadlines?customer=&days=` (P17) und `GET /api/csat/summary` (P16) abgerufen: 404 heißt „Keine
+  Daten“ bzw. Abschnitt entfällt.
+- **tickets Migration 50** `report_runs(month, kind, sent_at, sent_by, detail)`, eindeutig je Monat und Art: der
+  automatische Versand merkt sich den Monat in der Datenbank statt im Speicher (Neustart im Sendefenster verschickt
+  nicht noch einmal), vermerkt wird erst nach vollständigem Erfolg, ein Lauf zur Zeit. Versand weiter nur intern.
+- **Demo-Daten für Musterbau**: Verfügbarkeitsverlauf und zwei Störungen im Vormonat (status), Sicherungsläufe, eine
+  beseitigte Bedrohung, installierte Updates und zwei Alarme im Vormonat (doku), fünf Tickets im Vormonat (tickets).
+- Handbuch: neues Kapitel „Berichte und Monatsbericht“.
+
+### Behoben (Kundenbericht)
+- ZIP der Monatsberichte, automatischer Versand und die neue Übersicht nahmen **Kunden im Papierkorb** mit:
+  `activeCustomerSql("id")` ohne Tabellenkürzel bindet an die innere Tabelle und ist immer wahr. Jetzt
+  `COALESCE(active, 1) = 1`.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten

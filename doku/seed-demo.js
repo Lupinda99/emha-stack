@@ -1139,7 +1139,9 @@ Patches samt Freigaben und Sperre, Wartungsfenster, Richtlinien, Gerätegruppen,
 Dateiübertragungen, BitLocker/LAPS, Software, SNMP, Netzwerk-Scan, Abgleich-Vorschläge,
 einen Microsoft-365-Tenant samt Vorschlägen, Fristen-Erinnerungen (eine Frist abgelaufen),
 einen Papierkorb-Eintrag, ein laufendes Kunden-Offboarding und Passwort-Historie.
-Zum Schluss schaltet es bei Musterbau die Bedenkzeit für riskante RMM-Aktionen ein (idempotent).
+Zum Schluss schaltet es bei Musterbau die Bedenkzeit für riskante RMM-Aktionen ein und ergänzt
+bei Bedarf einen Berichtsverlauf für den Vormonat (Datensicherungsläufe, eine beseitigte Bedrohung,
+installierte Updates, zwei Alarme), damit der Monatsbericht im Service Desk alle Abschnitte füllt (idempotent).
 
 Aufruf:
   node seed-demo.js              Demo-Kunden anlegen (idempotent)
@@ -1554,6 +1556,7 @@ async function run() {
     await runAv(pool);
     await runReconcile(pool);
     await runBedenkzeit(pool);
+    await runReportHistory(pool);
     await runTicketLabelFix(pool);
   } finally {
     await pool.end();
@@ -1587,6 +1590,32 @@ async function runBedenkzeit(pool) {
     `INSERT INTO rmm_hold_settings (customer_id, enabled, updated_by) VALUES ($1, true, $2) ON CONFLICT (customer_id) DO NOTHING`,
     [own.rows[0].id, ACTOR]);
   console.log(r.rowCount ? `Bedenkzeit eingeschaltet: "${MUSTERBAU.name}"` : `Bedenkzeit: "${MUSTERBAU.name}" hat den Schalter schon (unverändert).`);
+}
+
+// Berichtsverlauf des Vormonats für den Kundenbericht im Service Desk (P10 monatsbericht,
+// seed-demo-rmm.js seedReportHistoryForCustomer). Datengetrieben idempotent statt über eine Marke —
+// der „Vormonat“ rückt jeden Monat weiter; je Bereich wird nur ergänzt, was im Vormonat fehlt.
+// Nur der Demo-Kunde aus diesem Seed mit RMM-Demodaten, nie ein echter gleichen Namens.
+async function runReportHistory(pool) {
+  const own = await pool.query(
+    `SELECT c.id FROM customers c
+      WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2 AND a.entity_type = $3)
+      ORDER BY c.id LIMIT 1`, [MUSTERBAU.name, ACTOR, RMM_MARKER]);
+  if (!own.rows.length) return;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const out = await rmmSeed.seedReportHistoryForCustomer(client, own.rows[0].id);
+    await client.query("COMMIT");
+    const n = Object.values(out.counts).reduce((a, b) => a + b, 0);
+    console.log(out.skipped ? `Berichtsverlauf: "${MUSTERBAU.name}" ${out.skipped}.` : n ? `Berichtsverlauf Vormonat ergänzt: "${MUSTERBAU.name}" (${n} Zeilen)` : `Berichtsverlauf: "${MUSTERBAU.name}" hat den Vormonat schon (unverändert).`);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // Fünfte Stufe (Welle 1, 2026-09-30): Software-Updates (Drittanbieter, WinGet) für Demo-Kunden,

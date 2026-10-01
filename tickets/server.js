@@ -27,7 +27,7 @@ const multer = require("multer");
 
 const PDFDocument = require("pdfkit");
 
-const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken } = require("./lib/db");
+const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken, UNASSIGNED_CUSTOMER } = require("./lib/db");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { createCustomerAutomation } = require("./lib/customer-automation");
 const { rateLimiter } = require("./lib/ratelimit");
@@ -74,6 +74,9 @@ const { createTemplateClient } = require("./lib/billing-templates");
 const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null, unitPricing: null };
 const MR = require("./lib/monthly-report");
 const monthlyReportPdf = require("./lib/monthly-report-pdf");
+const CUSTOMER_REPORT = require("./lib/customer-report");
+const REPORT_SOURCES = require("./lib/report-sources");
+const REPORT_RUNS = require("./lib/report-runs");
 const { buildZip } = require("./lib/simple-zip");
 const stackMail = require("./lib/stack-mail");
 const assistant = require("./lib/assistant");
@@ -2739,46 +2742,61 @@ function createApp(options = {}) {
 
   // Automatischer Monatsbericht-Versand (Paket Q, Ausbau-Runde 2026-09-24): am 1. jedes Monats an
   // tool-tickets, nur wenn in der Verwaltung eingeschaltet (Vorgabe: aus,
-  // settings.reportMonthlyAuto). Merkt sich den zuletzt verschickten Monat im Speicher (ein
-  // Prozess) als erste Bremse; settings' dedupeKey wirkt als zweite gegen Doppelversand nach einem
-  // Neustart im selben Zeitfenster — gleiches Muster wie der RMM-Monatsbericht in doku
+  // settings.reportMonthlyAuto). Den schon verschickten Monat merkt sich die Tabelle report_runs
+  // (P10 monatsbericht, Migration 50, lib/report-runs.js) — nicht mehr der Speicher: ein Neustart im
+  // Sendefenster, später als settings' Entdoppelung von 1 h, schickte sonst alles noch einmal. Vermerkt
+  // wird erst nach vollständigem Erfolg; scheitert ein Kunde, versucht es der nächste Takt im Fenster
+  // erneut, und settings' dedupeKey schützt dabei die schon zugestellten. Ein Lauf zur Zeit
+  // (monthlyReportSendRunning). Gleiches Muster wie der RMM-Monatsbericht in doku
   // (rmm-monthly-report-routes.js createMonthlyReportJob). Kunden ohne Aktivität im Monat bleiben
-  // ohne Mail — ein leeres PDF hilft niemandem.
-  let lastMonthlyReportMonth = null;
+  // ohne Mail — ein leeres PDF hilft niemandem. Kein Versand an Kunden, nur intern.
+  // Aktive Kunden (nicht im Papierkorb) für ZIP, Versand und Management-CSV. Bewusst ohne
+  // VIS.activeCustomerSql("id"): in `SELECT … FROM customers WHERE EXISTS (… vc_.id = id …)` bindet das
+  // unqualifizierte `id` an die innere Tabelle — die Bedingung wäre immer wahr und Kunden im Papierkorb
+  // bekämen weiter einen Bericht.
+  function activeCustomerRows() {
+    return db.prepare("SELECT id, name FROM customers WHERE COALESCE(active, 1) = 1 ORDER BY name COLLATE NOCASE").all();
+  }
+  let monthlyReportSendRunning = false;
   async function runMonthlyReportSend(now = Date.now()) {
     if (!settings.reportMonthlyAuto(db)) return { skipped: "aus" };
     if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
     if (!MR.inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const month = MR.previousMonthKey(now);
-    if (lastMonthlyReportMonth === month) return { skipped: "schon-gesendet" };
-    const customers = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")} ORDER BY name`).all();
-    let sentCustomers = 0;
-    let allOk = true;
-    for (const c of customers) {
-      const report = MR.buildMonthlyReport(db, c.id, month, { now });
-      if (!report) continue;
-      const hasActivity = report.tickets.new > 0 || report.tickets.closed > 0 || report.tickets.list.length > 0 || report.activities.totals.entries > 0;
-      if (!hasActivity) continue;
-      const buffer = await monthlyReportPdfBuffer(report);
-      const reportRecipients = await staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked });
-      const r = await stackMail.notify({
-        app: "tickets",
-        event: "tickets.report_monthly",
-        recipients: reportRecipients,
-        subject: `Monatsbericht ${report.customer.name} — ${report.monthLabel}`,
-        text: `Monatsbericht für ${report.customer.name} (${report.monthLabel}): ${report.tickets.new} neue, ${report.tickets.closed} gelöste Tickets. Anhang: PDF.`,
-        dedupeKey: `tickets.report_monthly:${month}:${c.id}`,
-        attachments: [{ filename: MR.reportFileName(report.customer.name, month), contentType: "application/pdf", contentBase64: buffer.toString("base64") }],
-      });
-      if (r && r.ok) sentCustomers += 1;
-      else {
-        allOk = false;
-        console.error(`tickets: Monatsbericht (${report.customer.name}) nicht zugestellt:`, (r && r.reason) || "unbekannt");
+    if (REPORT_RUNS.hasRun(db, month, REPORT_RUNS.KIND_MONTHLY_SEND)) return { skipped: "schon-gesendet" };
+    if (monthlyReportSendRunning) return { skipped: "laeuft" };
+    monthlyReportSendRunning = true;
+    try {
+      const customers = activeCustomerRows();
+      let sentCustomers = 0;
+      let allOk = true;
+      for (const c of customers) {
+        const report = await activeCustomerReport(c.id, month, { now, actor: "tageslauf" });
+        if (!report) continue;
+        const buffer = await monthlyReportPdfBuffer(report);
+        const reportRecipients = await staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked });
+        const r = await stackMail.notify({
+          app: "tickets",
+          event: "tickets.report_monthly",
+          recipients: reportRecipients,
+          subject: `Monatsbericht ${report.customer.name} — ${report.monthLabel}`,
+          text: `Monatsbericht für ${report.customer.name} (${report.monthLabel}): ${report.tickets.new} neue, ${report.tickets.closed} gelöste Tickets. Anhang: PDF.`,
+          dedupeKey: `tickets.report_monthly:${month}:${c.id}`,
+          attachments: [{ filename: MR.reportFileName(report.customer.name, month), contentType: "application/pdf", contentBase64: buffer.toString("base64") }],
+        });
+        if (r && r.ok) sentCustomers += 1;
+        else {
+          allOk = false;
+          console.error(`tickets: Monatsbericht (${report.customer.name}) nicht zugestellt:`, (r && r.reason) || "unbekannt");
+        }
       }
+      if (allOk) REPORT_RUNS.recordRun(db, { month, kind: REPORT_RUNS.KIND_MONTHLY_SEND, by: "tageslauf", now, detail: { customers: sentCustomers } });
+      return { sent: allOk, month, customers: sentCustomers };
+    } finally {
+      monthlyReportSendRunning = false;
     }
-    if (allOk) lastMonthlyReportMonth = month;
-    return { sent: allOk, month, customers: sentCustomers };
   }
+  app.runMonthlyReportSend = runMonthlyReportSend;
 
   // Ein Durchlauf des Minutenjobs. Exportiert (app.runMinuteJob), damit die Tests ihn mit
   // gestellter Zeit aufrufen können, ohne auf einen Timer zu warten.
@@ -5867,6 +5885,40 @@ function createApp(options = {}) {
     return key;
   }
 
+  // Datenquellen des Kundenberichts (P10 monatsbericht): Verfügbarkeit aus status, RMM-Kennzahlen und
+  // Fristen aus doku (Geheimnis wie die übrigen Fan-out-Aufrufe), Zufriedenheit über die eigene Route
+  // /api/csat/summary (P16). Im Test durch options.reportSources ersetzt. `actor` ist der Nutzer, der
+  // den Bericht abruft (oder "tageslauf"): die Zufriedenheit wird in seinem Namen gelesen — ohne Recht
+  // oder ohne Route entfällt der Abschnitt, der Bericht entsteht trotzdem.
+  function reportSourcesFor(actor) {
+    if (options.reportSources) return options.reportSources;
+    const dokuUrl = process.env.DOKU_URL || "http://doku:3000";
+    return {
+      availability: (central, month) => REPORT_SOURCES.fetchAvailability(central, month, { baseUrl: process.env.STATUS_URL || "http://status:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
+      security: (central, month) => REPORT_SOURCES.fetchSecurity(central, month, { baseUrl: dokuUrl, secret: CUSTOMERS_INTERNAL_SECRET }),
+      deadlines: (central, days) => REPORT_SOURCES.fetchDeadlines(central, days, { baseUrl: dokuUrl, secret: CUSTOMERS_INTERNAL_SECRET, today: CUSTOMER_REPORT.berlinToday(Date.now()) }),
+      csat: (args) => REPORT_SOURCES.fetchCsat(
+        (p) => (app.publicApi && app.publicApi.dispatcher ? app.publicApi.dispatcher.call({ method: "GET", path: p, user: { username: actor || "tageslauf" } }) : { status: 404, data: null }),
+        args
+      ),
+    };
+  }
+  // Der eine Kundenbericht: Ticket-/SLA-/Zeitenteil plus die Fan-out-Abschnitte. null = Kunde unbekannt.
+  async function fullMonthlyReport(customerId, month, { now = Date.now(), actor = "tageslauf" } = {}) {
+    const report = MR.buildMonthlyReport(db, customerId, month, { now });
+    if (!report) return null;
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(actor), { now });
+    return report;
+  }
+  // Wie fullMonthlyReport, aber nur für Kunden mit Aktivität im Monat (ZIP, Versand) — für die anderen
+  // wird nicht einmal im Fan-out nachgefragt.
+  async function activeCustomerReport(customerId, month, { now = Date.now(), actor = "tageslauf" } = {}) {
+    const report = MR.buildMonthlyReport(db, customerId, month, { now });
+    if (!report || !CUSTOMER_REPORT.hasActivity(report)) return null;
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(actor), { now });
+    return report;
+  }
+
   async function monthlyReportPdfBuffer(report) {
     const centralRow = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(report.customer.id);
     const logos = await branding.load(centralRow ? centralRow.central_id : null).catch(() => null);
@@ -5886,7 +5938,7 @@ function createApp(options = {}) {
     if (!VIS.guardCustomer(db, customerId, res)) return undefined;
     const month = resolveMonth(req, res);
     if (!month) return undefined;
-    const report = MR.buildMonthlyReport(db, customerId, month);
+    const report = await fullMonthlyReport(customerId, month, { actor: authUser(req).username });
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (req.query.format === "pdf") {
       const buffer = await monthlyReportPdfBuffer(report);
@@ -5949,6 +6001,8 @@ function createApp(options = {}) {
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     // Portal-Fassung: nicht sichtbare Vorgänge nur als Sammelzeile, Technikernamen nur auf Wunsch
     // („Techniker anzeigen“, Vorgabe aus). Die interne Fassung (/api/reports/monatsbericht) bleibt vollständig.
+    // Die Abschnitte aus status/doku/CSAT stehen auch in der Kundenfassung (der eine Kundenbericht).
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(authUser(req).username));
     const showTechnicians = (req.body || {}).showTechnicians === true;
     const portalReport = MR.portalVersion(report, { withheldIds: await withheldTicketIds(report), showTechnicians });
     const buffer = await monthlyReportPdfBuffer(portalReport);
@@ -5974,21 +6028,38 @@ function createApp(options = {}) {
   app.get("/api/reports/monatsberichte.zip", async (req, res) => {
     const month = resolveMonth(req, res);
     if (!month) return undefined;
-    const customers = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")} ORDER BY name`).all();
-    const files = [];
-    for (const c of customers) {
-      const report = MR.buildMonthlyReport(db, c.id, month);
-      if (!report) continue;
-      const hasActivity = report.tickets.new > 0 || report.tickets.closed > 0 || report.tickets.list.length > 0 || report.activities.totals.entries > 0;
-      if (!hasActivity) continue;
-      const buffer = await monthlyReportPdfBuffer(report);
-      files.push({ name: MR.reportFileName(report.customer.name, month), data: buffer });
-    }
+    const customers = activeCustomerRows();
+    const actor = authUser(req).username;
+    const built = await CUSTOMER_REPORT.mapLimit(customers, 4, async (c) => {
+      const report = await activeCustomerReport(c.id, month, { actor });
+      return report ? { name: MR.reportFileName(report.customer.name, month), data: await monthlyReportPdfBuffer(report) } : null;
+    });
+    const files = built.filter(Boolean);
     sendAsAttachment(res, `Monatsberichte_${month}.zip`, "application/zip");
     if (files.length === 0) {
       return res.send(buildZip([{ name: "keine_Aktivitaet.txt", data: Buffer.from(`Kein Kunde hatte im Monat ${MR.monthLabel(month)} Ticket-Aktivität.`, "utf8") }]));
     }
     res.send(buildZip(files));
+  });
+
+  // Management-Übersicht (P10 monatsbericht): eine Zeile je Kunde mit allen Kennzahlen des Kundenberichts,
+  // BOM/Semikolon/CRLF wie der Leistungsnachweis. Recht „Berichte sehen“ (GET /api/reports/…, ohne
+  // Beträge, deshalb kein Export-/Preisrecht). Alle aktiven Kunden, auch ohne Aktivität im Monat (die
+  // Übersicht soll Ruhe zeigen, nicht verschweigen); nur der Sammelkunde „Unzugeordnet“ erscheint nur
+  // mit Aktivität. Fehlende Quellen sind leere Zellen und der Vermerk in „Datenstand“.
+  app.get("/api/reports/monatsuebersicht.csv", async (req, res) => {
+    const month = resolveMonth(req, res);
+    if (!month) return undefined;
+    const customers = activeCustomerRows();
+    const actor = authUser(req).username;
+    const reports = (await CUSTOMER_REPORT.mapLimit(customers, 4, async (c) => {
+      const report = await fullMonthlyReport(c.id, month, { actor });
+      if (!report) return null;
+      if (c.name === UNASSIGNED_CUSTOMER && !CUSTOMER_REPORT.hasActivity(report)) return null;
+      return report;
+    })).filter(Boolean);
+    sendAsAttachment(res, `Monatsuebersicht_${month}.csv`, "text/csv; charset=utf-8");
+    return res.send(CUSTOMER_REPORT.monatsuebersichtCsv(reports));
   });
 
   // --- Dashboard ------------------------------------------------------------------------------------

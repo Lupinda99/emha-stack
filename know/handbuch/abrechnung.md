@@ -155,7 +155,10 @@ eines stornierten Laufs ist die Gegenbuchung.
 Weiterhin da: der **Leistungsnachweis** (Auswertung → Leistungsnachweis; Kunde und Zeitraum;
 Tabelle, PDF, CSV, Rechnungs-CSV mit Pauschale und Mehrstunden, dazu der Knopf
 **Rechnungs-Export (CSV)** im Kopf der Seite) und der **Monatsbericht** (Auswertung →
-Monatsberichte, PDF je Kunde, „Alle als ZIP“, auf Wunsch automatisch am Monatsersten).
+Monatsberichte, PDF je Kunde, „Alle als ZIP“, auf Wunsch automatisch am Monatsersten). Was im
+Monatsbericht seit dem Kundenbericht alles steht (Verfügbarkeit, Geräte und Sicherheit, Fristen,
+Zufriedenheit) und die Monatsübersicht aller Kunden als CSV steht im Kapitel [Berichte und
+Monatsbericht](kapitel:berichte).
 
 **Berichte** (Auswertung → Berichte) zeigen über alle Kunden: Tickets je Kunde und Monat,
 Durchlaufzeit, SLA-Quote, Auslastung und häufigste Kategorien.
