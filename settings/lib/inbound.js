@@ -3,7 +3,7 @@
 // Ist „Eingehende Mails als Tickets übernehmen" eingeschaltet (und nicht durch TICKETS_IMAP_* in
 // der Umgebung gesperrt), holt settings alle 60 s die ungelesenen Nachrichten ab — per IMAP oder
 // Microsoft Graph — und reicht jede geparst an tickets weiter:
-//   POST http://tickets:3000/api/internal/mail/inbound   X-Internal-Auth: TICKETS_INBOUND_SECRET (nur settings + tickets)
+//   POST http://tickets:3000/api/internal/mail/inbound   Dienst-Token (Übergang: TICKETS_INBOUND_SECRET, nur settings + tickets)
 //   2xx → verarbeitet (auch „verworfen"): als gelesen markieren
 //   4xx → dauerhaft kaputt: als gelesen markieren und ins Protokoll
 //         (außer 401/403/404 = Secret/Einrichtung falsch → ungelesen, Durchlauf endet)
@@ -12,6 +12,7 @@
 // Vor jedem Durchlauf: GET tickets/api/internal/mail/inbound → { accepting, reason }; bei
 // accepting:false (z. B. TICKETS_IMAP_* gesetzt) wird nicht abgerufen.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 const connector = require("./connector");
 
 const POLL_INTERVAL_MS = 60 * 1000;
@@ -184,9 +185,12 @@ async function pollOnce(db, options = {}) {
     }
     let res;
     try {
-      res = await fetchImpl(`${ticketsUrl}/api/internal/mail/inbound`, {
+      res = await serviceFetch("tickets", `${ticketsUrl}/api/internal/mail/inbound`, {
+        fetch: fetchImpl,
+        iss: "settings",
+        legacySecret: secret,
         method: "POST",
-        headers: { "content-type": "application/json", "x-internal-auth": secret },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(30000),
       });
