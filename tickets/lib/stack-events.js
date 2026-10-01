@@ -104,6 +104,7 @@ const EVENT_CATALOG = [
   { type: "ticket.assigned", title: "Ticket zugewiesen", producer: "tickets", severity: "info", fields: { number: "string", assignee: "string" }, perm: null },
   { type: "ticket.commented", title: "Ticket kommentiert", producer: "tickets", severity: "info", fields: { number: "string", internal: "boolean" }, perm: null },
   { type: "ticket.csat_answered", title: "Zufriedenheit bewertet", producer: "tickets", severity: "info", fields: { number: "string", score: "number" }, perm: null },
+  { type: "ticket.recurrence_detected", title: "Wiederkehrende Störung erkannt", producer: "tickets", severity: "info", fields: { kind: "string", count: "number" }, perm: null },
   // Monitoring
   { type: "monitor.failed", title: "Monitor meldet Ausfall", producer: "status", severity: "critical", fields: {}, perm: null },
   { type: "monitor.recovered", title: "Monitor wieder in Ordnung", producer: "status", severity: "ok", fields: {}, perm: null },
@@ -119,6 +120,7 @@ const EVENT_CATALOG = [
   { type: "backup.ok_again", title: "Datensicherung wieder in Ordnung", producer: "doku", severity: "ok", fields: { alarm: "string" }, perm: "rmm.view" },
   { type: "av.threat", title: "Virenschutz: Bedrohung erkannt", producer: "doku", severity: "critical", fields: { count: "number" }, perm: "rmm.view" },
   { type: "patch.failed", title: "Update-Installation fehlgeschlagen", producer: "doku", severity: "warning", fields: { count: "number" }, perm: "rmm.view" },
+  { type: "device.health_dropped", title: "Gesundheitsscore unter 60", producer: "doku", severity: "warning", fields: { device: "string", score: "number" }, perm: "rmm.view" },
   { type: "credential.viewed", title: "Zugangsdaten eingesehen", producer: "doku", severity: "info", fields: { record: "string" }, perm: "doku.secrets" },
   // Wissen
   { type: "knowledge.created", title: "Wissenseintrag angelegt", producer: "know", severity: "info", fields: { entry: "string" }, perm: "know.lesen" },

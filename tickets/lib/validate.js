@@ -310,6 +310,16 @@ function validateTicketPatch(body) {
     if (!["absagen", "belassen"].includes(b.appointmentsOnClose)) return { error: "Termine beim Abschließen: absagen oder belassen" };
     out.appointmentsOnClose = b.appointmentsOnClose;
   }
+  // Problem-Ticket (Paket D2): offene Einzelfälle beim Lösen/Schließen mitnehmen — nur ausdrücklich.
+  if (b.resolveChildren !== undefined) {
+    if (typeof b.resolveChildren !== "boolean") return { error: "resolveChildren muss true oder false sein" };
+    out.resolveChildren = b.resolveChildren;
+  }
+  // D3: „Trotzdem schließen“ trotz offener Pflicht-Aufgaben (Vorlage). Nur ausdrücklich true wirkt.
+  if (b.confirmOpenTasks !== undefined) {
+    if (typeof b.confirmOpenTasks !== "boolean") return { error: "confirmOpenTasks: true oder false" };
+    out.confirmOpenTasks = b.confirmOpenTasks;
+  }
   if (b.priority !== undefined) {
     if (!PRIORITIES.includes(b.priority)) return { error: "Priorität muss niedrig, normal, hoch oder kritisch sein" };
     out.priority = b.priority;
@@ -509,10 +519,21 @@ function validateTemplate(body) {
   if (tags.error) return { error: `Tags: ${tags.error}` };
   const checklist = parseChecklist(b.checklist);
   if (checklist.error) return { error: checklist.error };
+  // D3: Gruppe der Vorlage, „Aufgaben vor dem Schließen erledigen“ und aktiv. Ohne Angabe: keine Gruppe,
+  // keine Pflicht, aktiv (ein PUT ersetzt die Vorlage als Ganzes).
+  const team = teamIdField(b.teamId);
+  if (team.error) return { error: "Gruppe der Vorlage ist ungültig" };
+  if (b.requireChecklistBeforeClose !== undefined && typeof b.requireChecklistBeforeClose !== "boolean") {
+    return { error: "„Aufgaben vor dem Schließen erledigen“ muss ja oder nein sein" };
+  }
+  if (b.active !== undefined && typeof b.active !== "boolean") return { error: "aktiv muss ja oder nein sein" };
   return {
     value: {
       name, title, description: optStr(b.description, LIMITS.description), priority,
       category: optLine(b.category, LIMITS.category), tagIds: tags.value, checklist: checklist.value,
+      teamId: team.value == null ? null : team.value,
+      requireChecklistBeforeClose: b.requireChecklistBeforeClose === true,
+      active: b.active !== false,
     },
   };
 }

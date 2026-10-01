@@ -57,6 +57,7 @@ const AU = require("./lib/automations");
 const RMM_RULES = require("./lib/rmm-rules");
 const DOKU_RMM = require("./lib/doku-rmm");
 const dokuDevices = require("./lib/doku-devices");
+const deviceBrief = require("./lib/device-brief");
 const runbooksClient = require("./lib/runbooks-client");
 const dokuSubjects = require("./lib/doku-subjects");
 const AT = require("./lib/activity-types");
@@ -108,10 +109,13 @@ const CSAT = require("./lib/csat");
 const VIEWS = require("./lib/saved-views");
 const USER_NAV = require("./lib/user-nav");
 const TXT = require("./lib/text-templates");
+const REPLY = require("./lib/reply-templates");
 const ALERTS = require("./lib/alerts");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
 const EXPORT_KIT = require("./lib/customer-export-kit");
 const { buildTicketsExport } = require("./lib/customer-export");
+const RECUR = require("./lib/recurrence");
+const { createRecurrenceApi } = require("./lib/recurrence-routes");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
@@ -300,7 +304,10 @@ function createApp(options = {}) {
     logConsoleCaller(req, "attention");
     const visible = await consoleVisibility(req);
     let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames() });
-    if (visible) items = items.filter((it) => { const m = /:ticket:(\d+)$/.exec(String(it.id || "")); return !m || visible(m[1]); });
+    // Wiederkehrende Störungen (Paket D2) tragen ihre Vorfälle in ticketIds: sichtbar, wenn einer davon
+    // sichtbar ist. Das Feld bleibt intern.
+    if (visible) items = items.filter((it) => { if (Array.isArray(it.ticketIds)) return it.ticketIds.some((id) => visible(id)); const m = /:ticket:(\d+)$/.exec(String(it.id || "")); return !m || visible(m[1]); });
+    items = items.map(({ ticketIds, ...rest }) => rest);
     res.json({ items });
   });
 
@@ -453,6 +460,14 @@ function createApp(options = {}) {
       at = at < 0 ? 0 : at + 1;
       items.splice(at, 0, csatItem);
     }
+    // Kundenakte (Paket D2): „Wiederkehrende Muster" hinter den Zählern, nur wenn es welche gibt
+    // (Acht-Elemente-Kappung des Cockpits); der Link führt in die Auswertung, deshalb nur mit deren Recht.
+    const recurrences = RECUR.activeCount(db, row.id);
+    if (recurrences && await consoleHasPerm(req, "abrechnung.sehen")) {
+      let at = items.map((it) => it.kind).lastIndexOf("count");
+      at = at < 0 ? 0 : at + 1;
+      items.splice(at, 0, { kind: "count", label: "Wiederkehrende Muster", value: recurrences, url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/wiederkehrend", row.central_id) });
+    }
     const unitItems = await unitSummaryItems(req, row);
     if (unitItems.length) {
       let at = items.map((it) => it.kind).lastIndexOf("contract");
@@ -579,6 +594,39 @@ function createApp(options = {}) {
       .slice(0, 10)
       .map(toItem);
     res.json({ open, closed, canCreate });
+  });
+
+  // --- Wiederkehrende Störungen (Paket D2): Hinweis auf der doku-Geräteseite ----------------------
+  // „Alarm 4× in 30 Tagen – Problem-Ticket T-…“. Nur Absender doku (Dienst-Token, im Übergang das
+  // Console-Geheimnis), immer 404 statt 403; Kunde UND Gerät sind Pflicht (ohne Kunde gibt es nichts).
+  // Nur nicht ignorierte Muster, deren letztes Vorkommen im Zeitfenster liegt; Vorfälle und das
+  // Problem-Ticket nach der Sichtbarkeit des durchgereichten Aufrufers (wie devices/tickets).
+  app.get("/api/internal/recurrences", async (req, res) => {
+    if (!consoleAuthOk(req, ["doku"])) return res.status(404).end();
+    const centralId = String(req.query.customer || "").trim().slice(0, 64);
+    const deviceKey = String(req.query.device || "").trim().toLowerCase();
+    if (!centralId || !/^[gr][1-9][0-9]{0,11}$/.test(deviceKey)) return res.status(404).end();
+    logConsoleCaller(req, "recurrences");
+    const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
+    if (!customer || !VIS.isActiveCustomerId(db, customer.id)) return res.json({ items: [] });
+    const visible = await consoleVisibility(req);
+    const now = Date.now();
+    const rows = db
+      .prepare(`SELECT * FROM ticket_recurrences WHERE customer_id = ? AND device_key = ? AND dismissed_at IS NULL AND last_at >= ? - window_days * 86400000 ORDER BY last_at DESC LIMIT 10`)
+      .all(customer.id, deviceKey, now);
+    const items = [];
+    for (const row of rows) {
+      const view = RECUR.viewRecurrence(db, row, { ticketLabel, statusWord: (s) => STATUS_WORDS[s] || s, visible: visible ? (t) => visible(t.id) : null });
+      if (!view.incidents.length) continue;
+      const problem = view.problem && (!visible || visible(view.problem.id))
+        ? { label: view.problem.label, title: view.problem.title, word: view.problem.word, statusWord: view.problem.statusWord, url: `${PUBLIC_BASE_URL}/#/tickets/${view.problem.id}` }
+        : null;
+      items.push({
+        id: view.id, kind: view.kind, kindWord: view.kindWord, title: view.title, count: view.count, windowDays: view.windowDays, countText: view.countText,
+        lastAt: view.lastAt, problem, url: `${PUBLIC_BASE_URL}/#/wiederkehrend?id=${view.id}`,
+      });
+    }
+    res.json({ items });
   });
 
   // --- „Verknüpft" (Paket objektref, 2026-10-01): Verknüpfungen einer Objektreferenz ------------
@@ -787,6 +835,8 @@ function createApp(options = {}) {
       if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message });
       return next(err);
     }
+    // Wiederkehrende Störungen (Paket D2): derselbe Alarm 3× in 30 Tagen → Muster „Alarm wiederholt".
+    if (out.ticketId && ["created", "refired", "grouped"].includes(out.action)) detectRecurrence((opts) => RECUR.checkAlarm(db, v.value.source, v.value.externalId, opts));
     res.json({ ok: true, action: out.action, ticket: out.ticket });
     // Anlage-Mail wie bei jedem neuen Ticket, NACH dem Commit (announceNewTicket fängt selbst ab).
     if (out.created && out.ticketId) announceNewTicket(out.ticketId, null);
@@ -856,6 +906,52 @@ function createApp(options = {}) {
     })();
     if (result.changed) afterTicketChangeInBackground(q.ticket.get(row.id), { resolvedNow: result.resolvedNow, notices: [statusNotice(setStatusTo)], actor, now });
     res.json({ ok: true, statusChanged: result.changed });
+  });
+
+  // --- Rückkanal doku → Ticket (Paket rmm-im-ticket, D4) ------------------------------------------
+  // Wer in doku aus einer Ticket-Übergabe heraus handelt (Neustart anfragen, Skript starten,
+  // Fernzugriff öffnen), lässt doku hier eine interne Notiz anlegen. Absender nur doku (Dienst-Token,
+  // im Übergang CUSTOMERS_INTERNAL_SECRET), VOR der App-Sperre, ohne Ausweis immer 404. Den Wortlaut baut
+  // tickets selbst aus Art, Ausgang und Nutzer (doku liefert keinen Freitext), die Notiz gilt nur für das
+  // Gerät und den Kunden dieses Tickets, zählt nicht als Reaktion, ändert nichts am Status und löst keine
+  // Benachrichtigung aus. Höchstens 40 Notizen je Ticket und Stunde.
+  const RMM_NOTE_KINDS = ["reboot", "script", "remote"];
+  const RMM_NOTE_LIMIT_PER_HOUR = 40;
+  app.post("/api/internal/tickets/:id/rmm-note", serviceAuth.serviceAuth({ app: "tickets", allow: ["doku"], legacy: () => CUSTOMERS_INTERNAL_SECRET, rejectStatus: 404 }), express.json({ limit: "4kb" }), (req, res) => {
+    const id = /^[1-9]\d{0,9}$/.test(req.params.id) ? Number(req.params.id) : 0;
+    if (!id) return res.status(404).end();
+    // Prüfung: eigener, ablehnender Schritt vor dem Schreiben.
+    const b = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    const oneLine = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(v);
+    const kind = typeof b.kind === "string" && RMM_NOTE_KINDS.includes(b.kind) ? b.kind : "";
+    const outcome = b.outcome === undefined ? "done" : b.outcome;
+    const detail = b.detail === undefined ? "" : b.detail;
+    if (!kind || !["done", "held"].includes(outcome) || !deviceBrief.KEY_RE.test(String(b.deviceKey || "")) || !deviceBrief.CENTRAL_RE.test(String(b.customer || ""))
+      || !oneLine(b.actor, 150) || (detail !== "" && !oneLine(detail, 120))) {
+      return res.status(400).json({ error: "kind, deviceKey, customer und actor erforderlich (outcome done|held, detail höchstens 120 Zeichen)" });
+    }
+    const row = q.ticket.get(id);
+    if (!row) return res.status(410).json({ error: "Ticket nicht gefunden" });
+    const ref = parseJsonObject(row.device_ref_json);
+    const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    if (!ref || dokuDevices.normalizeKey(ref.key, ref.deviceId) !== b.deviceKey || !centralId || centralId !== b.customer) {
+      return res.status(409).json({ error: "Gerät und Kunde gehören nicht zu diesem Ticket" });
+    }
+    const now = Date.now();
+    const recent = db.prepare("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ? AND author = 'doku' AND internal = 1 AND created_at > ?").get(id, now - 3600 * 1000).n;
+    if (recent >= RMM_NOTE_LIMIT_PER_HOUR) return res.status(429).json({ error: "Zu viele Notizen für dieses Ticket" });
+    const who = userDisplayNames().get(b.actor) || b.actor;
+    const where = `(Gerät ${ref.name || b.deviceKey})`;
+    const text = {
+      reboot: outcome === "held" ? `Neustart von ${who} vorgemerkt, die Bedenkzeit läuft ${where}` : `Neustart angefragt von ${who} ${where}`,
+      script: `Skript ${detail ? `„${detail}“ ` : ""}gestartet von ${who} ${where}`,
+      remote: `Fernzugriff${detail ? ` (${detail})` : ""} gestartet von ${who} ${where}`,
+    }[kind];
+    db.transaction(() => {
+      db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'doku', ?, 1, ?)").run(id, text, now);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, id);
+    })();
+    res.json({ ok: true });
   });
 
   // --- Ereignis-Rückgrat (2026-10-01) -----------------------------------------------------------
@@ -1081,6 +1177,59 @@ function createApp(options = {}) {
     }
   }
   app.emitTicketEvent = emitTicketEvent;
+
+  // Wiederkehrende Störung erkannt (Paket D2): einmal je NEUEM Muster, in der Transaktion, die die
+  // Zeile anlegt (lib/recurrence.js apply → onCreated). data ohne Freitext außer dem gekürzten Titel.
+  function emitRecurrenceEvent(row) {
+    if (!events || !row) return;
+    try {
+      const customer = q.customer.get(row.customer_id) || {};
+      events.emit({
+        schema: "stack.event/1",
+        event_id: crypto.randomUUID(),
+        type: "ticket.recurrence_detected",
+        ts: new Date(row.created_at || Date.now()).toISOString(),
+        customer_id: customer.central_id || null,
+        actor: { kind: "system", name: "tickets" },
+        subject: { type: "recurrence", id: String(row.id), label: String(row.title || "").slice(0, 120), url: `${PUBLIC_BASE_URL}/#/wiederkehrend?id=${row.id}`, ref: `emha:tickets:recurrence:${row.id}` },
+        data: { kind: row.kind, count: row.count, windowDays: row.window_days, title: String(row.title || "").slice(0, 120) },
+      });
+    } catch (err) {
+      console.error("tickets: Ereignis „Wiederkehrende Störung“ konnte nicht abgelegt werden:", err.message);
+    }
+  }
+  // Routen, Akte-Zusätze (Eltern, Kinder, Muster) und „Einzelfälle mitlösen“ (lib/recurrence-routes.js).
+  const recurrenceApi = createRecurrenceApi({
+    db, authUser, ticketLabel, statusWord: (s) => STATUS_WORDS[s] || s, PERMISSIONS, VIS, LIMITS: V.LIMITS,
+    createTicket: (...args) => createTicket(...args),
+    setStatus: (...args) => setStatus(...args),
+    addEvent: (...args) => addEvent(...args),
+    announceNewTicket: (...args) => announceNewTicket(...args),
+    knowSearch: (query) => knowSearch.search(query, { baseUrl: process.env.KNOW_URL || "http://know:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
+  });
+  // Tageslauf: höchstens einmal am Tag alle Muster neu bewerten (Zeitfenster rücken weiter).
+  const recurrenceJob = { day: null, running: false };
+  app.runRecurrenceJob = async (now = Date.now()) => {
+    const today = todayIso(now);
+    if (recurrenceJob.running || recurrenceJob.day === today) return { skipped: true };
+    recurrenceJob.running = true;
+    try {
+      const out = RECUR.runAll(db, { now, onCreated: emitRecurrenceEvent });
+      recurrenceJob.day = today;
+      return out;
+    } finally {
+      recurrenceJob.running = false;
+    }
+  };
+  // Erkennung beim Anlegen und beim Alarm-Eingang: darf das Anlegen nie scheitern lassen.
+  function detectRecurrence(fn) {
+    try {
+      return fn({ onCreated: emitRecurrenceEvent });
+    } catch (err) {
+      console.error("tickets: Erkennung wiederkehrender Störungen fehlgeschlagen:", err.message);
+      return null;
+    }
+  }
 
   function customerName(id) {
     const c = id ? q.customer.get(id) : null;
@@ -1488,6 +1637,19 @@ function createApp(options = {}) {
     return delta;
   }
 
+  // Aufgaben vor dem Schließen (D3): hat die Vorlage „Aufgaben vor dem Schließen erledigen“ gesetzt,
+  // fragt das Lösen/Schließen von Hand nach, solange etwas offen ist. Gilt für den Weg über die
+  // Oberfläche und die API (PATCH), die Massenaktion und „sofort erledigt“ beim Anlegen — nicht für
+  // Automatik, Mail-Eingang, Zusammenführen oder den Kunden im Portal (dort entscheidet kein Techniker).
+  const CLOSING_STATUSES = new Set(["geloest", "geschlossen"]);
+  function openRequiredTasks(row) {
+    if (!row || !row.require_checklist_before_close) return 0;
+    return db.prepare("SELECT COUNT(*) AS n FROM ticket_checklist WHERE ticket_id = ? AND done = 0").get(row.id).n;
+  }
+  function tasksOpenMessage(n) {
+    return `Es ${n === 1 ? "ist noch 1 Aufgabe" : `sind noch ${n} Aufgaben`} offen. Das Ticket lässt sich nur mit ausdrücklicher Bestätigung abschließen.`;
+  }
+
   // Von APPT.registerAppointmentRoutes gesetzt (weiter unten); wird nur zur Laufzeit einer Anfrage gelesen.
   let apptApi = null;
   function setStatus(row, status, actor, now, extra = null) {
@@ -1684,7 +1846,10 @@ function createApp(options = {}) {
     const due = computeDueDates({ createdAt: now, priority: value.priority, contract, defaults: slaDefaults() });
     const template = value.templateId ? db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(value.templateId) : null;
     if (value.templateId && !template) return { error: "Vorlage nicht gefunden", status: 404 };
-    const teamId = value.teamId || null;
+    if (template && template.active != null && !template.active) return { error: "Die Vorlage ist nicht aktiv", status: 400 };
+    // D3: ohne ausdrücklich gewählte Gruppe gilt die der Vorlage (eine inzwischen stillgelegte Gruppe der Vorlage wird übergangen).
+    const templateTeam = template && template.team_id && !teamError(template.team_id) ? template.team_id : null;
+    const teamId = value.teamId || templateTeam || null;
     const badTeam = teamError(teamId);
     if (badTeam) return { error: badTeam, status: 400 };
     const insert = db.prepare(
@@ -1713,6 +1878,8 @@ function createApp(options = {}) {
       if (template) {
         for (const tid of parseJsonArray(template.tags_json)) tagIds.add(Number(tid));
         insertChecklistItems(ticketId, parseJsonArray(template.checklist_json), now);
+        // D3: „Aufgaben vor dem Schließen erledigen“ gehört ab jetzt dem Ticket (auch wenn die Vorlage später geändert wird).
+        if (template.require_checklist_before_close) db.prepare("UPDATE tickets SET require_checklist_before_close = 1 WHERE id = ?").run(ticketId);
         addEvent(ticketId, actor, "template", { name: template.name }, now);
       }
       if (value.checklist && value.checklist.length) insertChecklistItems(ticketId, value.checklist, now);
@@ -1736,6 +1903,9 @@ function createApp(options = {}) {
     })();
     // KI-Einordnung (lib/ai-triage.js): im Hintergrund NACH dem Anlegen, wirft nie und blockiert nie.
     if (!value.skipAi) triage.schedule(id);
+    // Wiederkehrende Störungen (Paket D2): Kunde + Kategorie dieses Tickets neu bewerten (Alarm-Tickets
+    // laufen über den Alarm-Eingang, Problem-Tickets zählen nicht).
+    detectRecurrence((opts) => RECUR.checkTicket(db, id, opts));
     return { ticket: q.ticket.get(id), template };
   }
 
@@ -2082,6 +2252,10 @@ function createApp(options = {}) {
     return {
       id: row.id, name: row.name, title: row.title, description: row.description, priority: row.priority,
       category: row.category, tagIds, tags: known, checklist: parseJsonArray(row.checklist_json), createdAt: row.created_at,
+      // D3: Gruppe, Pflicht vor dem Schließen, aktiv, Änderungszeit.
+      teamId: row.team_id || null, teamName: row.team_id ? teamName(row.team_id) : null,
+      requireChecklistBeforeClose: !!row.require_checklist_before_close, active: row.active == null ? true : !!row.active,
+      updatedAt: row.updated_at || row.created_at,
     };
   }
 
@@ -2194,10 +2368,53 @@ function createApp(options = {}) {
     autoPending.add(p);
   }
 
-  // Antwortvorlage einsetzen: dieselben Platzhalter wie im Browser; {ich} ist hier das Team.
+  // Antwortvorlage einsetzen (Automatik): dieselben Variablen wie in der Oberfläche (lib/reply-templates.js);
+  // der „Techniker“ ist hier das Team. Was sich nicht auflösen lässt, verschwindet — in einer Mail an den
+  // Kunden soll nie ein [?name] stehen, und vorher schaut kein Mensch drauf.
   function fillReplyTemplate(body, ticket) {
-    const values = { "{kunde}": customerName(ticket.customer_id) || "", "{ticket}": ticketLabel(ticket.number), "{melder}": ticket.reporter_name || "", "{ich}": "Ihr Support-Team" };
-    return String(body).replace(/\{(kunde|ticket|melder|ich)\}/g, (m) => values[m]);
+    const customer = q.customer.get(ticket.customer_id);
+    const ctx = REPLY.contextFrom({
+      ticket, customerName: customer ? customer.name : "", contactName: contactNameOf(ticket, customer), reporterName: ticket.reporter_name,
+      actorName: "Ihr Support-Team", brandName: BRAND_NAME,
+    });
+    ctx["techniker.vorname"] = ""; // das Team hat keinen Vornamen
+    return REPLY.resolve(body, ctx, { markMissing: false }).text;
+  }
+
+  // Name des Ansprechpartners (Kontakt des Kunden) eines Tickets; leer, wenn keiner gesetzt ist oder der
+  // Kundenstamm ihn nicht kennt. Der Melder des Tickets ist der Rückfall (contextFrom).
+  function contactNameOf(ticket, customer) {
+    if (!ticket || !ticket.contact_central_id || !customer || !customer.central_id) return "";
+    try {
+      const c = sync.listContacts(customer.central_id).find((x) => x && !x.deletedAt && String(x.id) === String(ticket.contact_central_id));
+      return c ? String(c.name || "") : "";
+    } catch {
+      return "";
+    }
+  }
+
+  // Werte für die Variablen eines Textbausteins (Vorschau): nur Tickets, die der Nutzer sehen darf.
+  async function replyTemplateContext(req, ticketId, fallback = null) {
+    const u = authUser(req);
+    let ticket = null;
+    let customer = null;
+    if (ticketId != null) {
+      ticket = q.ticket.get(ticketId);
+      if (!ticket || !VIS.isActiveCustomerId(db, ticket.customer_id) || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return { status: 404, error: "Ticket nicht gefunden" };
+      customer = q.customer.get(ticket.customer_id);
+    }
+    // Kein Ticket (z. B. im Angebot): die Oberfläche nennt Kunde, Ansprechpartner und Nummer selbst.
+    const own = ticket ? null : fallback;
+    let companyName = "";
+    try { companyName = ((await stackMail.companyInfo()) || {}).name || ""; } catch { /* dann der Markenname */ }
+    return {
+      ctx: REPLY.contextFrom({
+        ticket, customerName: customer ? customer.name : own ? own.customerName : "",
+        contactName: ticket ? contactNameOf(ticket, customer) : own ? own.contactName : "", reporterName: ticket ? ticket.reporter_name : "",
+        ticketLabel: own ? own.ticketLabel : "",
+        actorName: userDisplayNames().get(u.username) || u.name || u.username, companyName, brandName: BRAND_NAME,
+      }),
+    };
   }
 
   // Ein Schritt. Liefert { done, note }: done = das Ticket hat sich wirklich geändert (oder es ging
@@ -2277,7 +2494,7 @@ function createApp(options = {}) {
       case "reply": {
         const blocker = replyBlocker(ticket);
         if (blocker) return { done: false, note: `übersprungen: ${blocker}` };
-        const tpl = db.prepare("SELECT * FROM text_templates WHERE id = ? AND kind = 'reply'").get(step.templateId);
+        const tpl = db.prepare("SELECT * FROM text_templates WHERE id = ? AND kind = 'reply' AND scope = 'team'").get(step.templateId);
         if (!tpl) return { done: false, note: "Antwortvorlage nicht (mehr) vorhanden" };
         const body = fillReplyTemplate(tpl.body, ticket);
         const commentId = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 0, ?)").run(ticketId, "automatik", body, now).lastInsertRowid;
@@ -3222,10 +3439,12 @@ function createApp(options = {}) {
     const v = V.validateTemplate(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const t = v.value;
+    if (t.teamId != null && !q.team.get(t.teamId)) return res.status(400).json({ error: "Gruppe der Vorlage nicht gefunden" });
     try {
+      const now = Date.now();
       const info = db
-        .prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), Date.now());
+        .prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, team_id, require_checklist_before_close, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), t.teamId, t.requireChecklistBeforeClose ? 1 : 0, t.active ? 1 : 0, now, now);
       res.status(201).json({ id: info.lastInsertRowid });
     } catch (err) {
       if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Eine Vorlage mit diesem Namen existiert bereits" });
@@ -3239,9 +3458,11 @@ function createApp(options = {}) {
     const v = V.validateTemplate(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const t = v.value;
+    // Eine schon gesetzte, inzwischen stillgelegte Gruppe darf stehen bleiben (wie am Ticket).
+    if (t.teamId != null && t.teamId !== row.team_id && !q.team.get(t.teamId)) return res.status(400).json({ error: "Gruppe der Vorlage nicht gefunden" });
     try {
-      db.prepare("UPDATE ticket_templates SET name = ?, title = ?, description = ?, priority = ?, category = ?, tags_json = ?, checklist_json = ? WHERE id = ?")
-        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), row.id);
+      db.prepare("UPDATE ticket_templates SET name = ?, title = ?, description = ?, priority = ?, category = ?, tags_json = ?, checklist_json = ?, team_id = ?, require_checklist_before_close = ?, active = ?, updated_at = ? WHERE id = ?")
+        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), t.teamId, t.requireChecklistBeforeClose ? 1 : 0, t.active ? 1 : 0, Date.now(), row.id);
       res.json({ ok: true });
     } catch (err) {
       if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Eine Vorlage mit diesem Namen existiert bereits" });
@@ -4019,6 +4240,9 @@ function createApp(options = {}) {
           const r = resolveActivity(activity, { ticket, actor: u.username });
           // Wirft, damit die Transaktion samt Ticket zurückrollt (siehe Kommentar oben).
           if (r.error) throw Object.assign(new Error(r.error), { activityError: true });
+          // D3: bringt die Vorlage Pflicht-Aufgaben mit, ist das Ticket nicht „sofort erledigt“.
+          const openTasks = openRequiredTasks(ticket);
+          if (openTasks > 0) throw Object.assign(new Error(tasksOpenMessage(openTasks)), { tasksOpen: openTasks });
           insertActivity(ticket, r.value, { actor: u.username, now });
           // Derselbe Weg wie ein Statuswechsel per PATCH: setStatus schreibt Verlauf und Ereignis,
           // afterTicketChange (nach dem Commit) Gelöst-Mail und Beobachter-Benachrichtigung.
@@ -4028,6 +4252,7 @@ function createApp(options = {}) {
       })();
     } catch (err) {
       if (err.activityError) return res.status(400).json({ error: `Tätigkeit: ${err.message}` });
+      if (err.tasksOpen) return res.status(409).json({ error: err.message, code: "tasks_open", openTasks: err.tasksOpen });
       throw err;
     }
     if (result.error) return res.status(result.status).json({ error: result.error });
@@ -4067,6 +4292,7 @@ function createApp(options = {}) {
     t.tags = tagsForTickets([row.id]).get(row.id) || [];
     t.checklist = checklistFor(row.id, names);
     t.checklistDone = t.checklist.filter((i) => i.done).length;
+    t.requireChecklistBeforeClose = !!row.require_checklist_before_close;
     t.attachments = attachments.filter((a) => !a.commentId);
     t.watching = N.isWatching(db, row.id, u.username);
     t.watcherCount = N.watchers(db, row.id).length;
@@ -4117,6 +4343,8 @@ function createApp(options = {}) {
     t.knowPrompt = knowPrompt.shouldPromptKnow(row, t.comments);
     // Alarm → Ticket: woher das Ticket kam (Quelle, Zustand, Zähler, Link zum Alarm).
     t.alerts = alertIntake.alertsForTicket(row.id);
+    // Wiederkehrende Störungen (Paket D2): Problem-Ticket (parent), Einzelfälle (children), Muster (recurrence).
+    Object.assign(t, recurrenceApi.ticketExtras(req, row));
     const timer = u.username ? db.prepare("SELECT ticket_id AS ticketId, started_at AS startedAt FROM time_timers WHERE username = ?").get(u.username) : null;
     t.timer = timer ? { ticketId: timer.ticketId, startedAt: timer.startedAt, running: timer.ticketId === row.id } : null;
     // Tätigkeiten (Zeiteinträge) mit Zeitart, dazu die Summen je Zeitart für die Summenzeile und
@@ -4412,14 +4640,30 @@ function createApp(options = {}) {
     }
     const u = authUser(req);
     const now = Date.now();
+    // D3: offene Pflicht-Aufgaben der Vorlage — ohne ausdrückliche Bestätigung kein Lösen/Schließen.
+    // (Das Recht „Tickets bearbeiten“ verlangt die Rechte-Tabelle für jeden PATCH; wer nur lesen oder
+    // kommentieren darf, kommt gar nicht bis hierher.)
+    let openTasks = 0;
+    if (p.status !== undefined && p.status !== row.status && CLOSING_STATUSES.has(p.status)) {
+      openTasks = openRequiredTasks(row);
+      if (openTasks > 0 && p.confirmOpenTasks !== true) return res.status(409).json({ error: tasksOpenMessage(openTasks), code: "tasks_open", openTasks });
+    }
     let resolvedNow = false;
     const notices = [];
     let sendAppointmentNotices = null;
+    let resolvedChildren = [];
     db.transaction(() => {
       if (p.status !== undefined && p.status !== row.status) {
-        resolvedNow = setStatus(row, p.status, u.username, now).resolvedNow;
+        resolvedNow = setStatus(row, p.status, u.username, now, openTasks > 0 ? { offeneAufgaben: openTasks } : null).resolvedNow;
         // Zukünftige Termine nur mit ausdrücklicher Zustimmung absagen (Rückfrage in der Akte).
         if (p.appointmentsOnClose === "absagen" && (p.status === "geloest" || p.status === "geschlossen")) sendAppointmentNotices = apptApi.cancelFutureOnClose(row, u, now);
+        // Problem-Ticket (Paket D2): offene Einzelfälle nur auf ausdrückliche Rückfrage mitlösen.
+        // Unsichtbare Einzelfälle und solche mit offenen Pflicht-Aufgaben bleiben offen (Review Welle D).
+        if (p.resolveChildren === true) {
+          resolvedChildren = recurrenceApi.resolveChildrenInTx(row, p.status, u.username, now, {
+            skip: (child) => !PERMISSIONS.ticketVisible(req, child, u.username) || openRequiredTasks(child) > 0,
+          });
+        }
         if (viaAssistant(req)) addEvent(row.id, u.username, "assistant", { was: "status", to: p.status }, now);
         notices.push(statusNotice(p.status));
       }
@@ -4482,6 +4726,11 @@ function createApp(options = {}) {
     const updated = q.ticket.get(row.id);
     res.json(ticketRow(updated, now, userDisplayNames()));
     afterTicketChangeInBackground(updated, { resolvedNow, notices, actor: u.username, now });
+    // Mitgelöste Einzelfälle: Melder-Mail und Glocke wie bei jedem Lösen.
+    for (const c of resolvedChildren) {
+      const child = q.ticket.get(c.id);
+      if (child) afterTicketChangeInBackground(child, { resolvedNow: c.resolvedNow, notices: [statusNotice(p.status)], actor: u.username, now });
+    }
   });
 
   app.post("/api/tickets/:id/comments", async (req, res) => {
@@ -4649,6 +4898,17 @@ function createApp(options = {}) {
       return res.status(404).json({ error: `Nicht gefunden: ${ticketIds.filter((i) => !found.has(i)).join(", ")}` });
     }
 
+    // D3: Tickets mit offenen Pflicht-Aufgaben lassen sich nicht per Massenaktion lösen/schließen
+    // (die Bestätigung gibt es nur in der Ticketakte). Nichts wird halb geändert.
+    if (changes.status !== undefined && CLOSING_STATUSES.has(changes.status)) {
+      const blocked = rows.filter((r) => r.status !== changes.status && openRequiredTasks(r) > 0);
+      if (blocked.length) {
+        return res.status(409).json({
+          error: `Offene Pflicht-Aufgaben bei ${blocked.map((r) => ticketLabel(r.number)).join(", ")}. Diese Tickets lassen sich nur einzeln in der Ticketakte mit Bestätigung abschließen.`,
+          code: "tasks_open", ticketIds: blocked.map((r) => r.id),
+        });
+      }
+    }
     const notices = [];
     const resolvedTickets = [];
     const result = db.transaction(() => {
@@ -4892,6 +5152,14 @@ function createApp(options = {}) {
       attachTags(target.id, tagIds, now);
 
       db.prepare("INSERT OR IGNORE INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'duplikat', ?, ?)").run(source.id, target.id, u.username || null, now);
+      // Problem-Ticket (Paket D2): Einzelfälle der Quelle hängen künftig am Ziel — sofern das Ziel
+      // selbst kein Einzelfall eines anderen Problem-Tickets ist (eine Ebene). War das Ziel Einzelfall
+      // der Quelle, wird es dabei selbst zum Problem-Ticket.
+      if (!target.parent_id || target.parent_id === source.id) {
+        if (target.parent_id === source.id) db.prepare("UPDATE tickets SET parent_id = NULL WHERE id = ?").run(target.id);
+        db.prepare("UPDATE tickets SET parent_id = ? WHERE parent_id = ? AND id <> ?").run(target.id, source.id, target.id);
+        db.prepare("UPDATE ticket_recurrences SET problem_ticket_id = ?, updated_at = ? WHERE problem_ticket_id = ?").run(target.id, now, source.id);
+      }
       setStatus(source, "geschlossen", u.username, now);
       addEvent(source.id, u.username, "merge", { richtung: "quelle", other: target.number, comments, times, materials, appointments, attachments }, now);
       addEvent(target.id, u.username, "merge", { richtung: "ziel", other: source.number, comments, times, materials, appointments, attachments }, now);
@@ -4911,6 +5179,9 @@ function createApp(options = {}) {
     res.json({ ok: true, targetId: target.id, moved });
   });
 
+  // --- Wiederkehrende Störungen und Problem-Tickets (Paket D2, lib/recurrence-routes.js) ----------
+  recurrenceApi.mount(app);
+
   // --- Ticket ↔ Gerät (doku) ----------------------------------------------------------------------
   // tickets kennt selbst keine Geräte. Die Auswahlliste kommt aus doku und braucht die ZENTRALE
   // Kundenkennung; hat der Kunde keine (kein Kundenstamm angebunden), ist der Baustein aus.
@@ -4924,20 +5195,51 @@ function createApp(options = {}) {
     res.json(result);
   });
 
+  // Gerät zuordnen, wechseln, entfernen. Das Gerät muss zum Kunden des Tickets gehören (zentrale
+  // Kundenkennung), jede Änderung steht im Verlauf — beim Wechseln mit dem vorherigen Namen
+  // (Paket rmm-im-ticket). Dasselbe Gerät noch einmal ändert nichts und schreibt nichts.
   app.put("/api/tickets/:id/device", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const actor = authUser(req).username;
+    const before = parseJsonObject(row.device_ref_json);
     const raw = (req.body || {}).deviceRef;
+    const now = Date.now();
     if (raw == null || raw === "") {
-      db.prepare("UPDATE tickets SET device_ref_json = NULL, updated_at = ? WHERE id = ?").run(Date.now(), row.id);
+      if (!before) return res.json({ deviceRef: null });
+      db.prepare("UPDATE tickets SET device_ref_json = NULL, updated_at = ? WHERE id = ?").run(now, row.id);
+      addEvent(row.id, actor, "device", { name: null, from: before.name || null, removed: true }, now);
       return res.json({ deviceRef: null });
     }
     const v = dokuDevices.sanitizeRef(raw);
     if (v.error) return res.status(400).json({ error: v.error });
-    const now = Date.now();
+    const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    if (!centralId || v.value.customerCentralId !== centralId) return res.status(400).json({ error: "Das Gerät gehört zu einem anderen Kunden als das Ticket." });
+    if (before && dokuDevices.normalizeKey(before.key, before.deviceId) === v.value.key && before.customerCentralId === v.value.customerCentralId) return res.json({ deviceRef: v.value });
     db.prepare("UPDATE tickets SET device_ref_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(v.value), now, row.id);
-    addEvent(row.id, authUser(req).username, "device", { name: v.value.name }, now);
+    addEvent(row.id, actor, "device", { name: v.value.name, key: v.value.key, from: before ? before.name || null : null }, now);
     res.json({ deviceRef: v.value });
+  });
+
+  // Gerätekarte der Ticketakte (Paket rmm-im-ticket, D4): Zustand des Geräts aus doku (Agent, Alarme,
+  // letzte Aktivitäten, ausstehender Neustart) und welche Knöpfe der Nutzer dort hätte. doku prüft die
+  // Rechte des Nutzers selbst (er reist als ?user= mit); die Antwort wird 30 s je Gerät und Nutzer
+  // gemerkt (lib/device-brief.js) und bei Ausfall zum Wort „nicht verfügbar“ — nie zu einem Fehler.
+  app.get("/api/tickets/:id/device-brief", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const ref = parseJsonObject(row.device_ref_json);
+    if (!ref) return res.json({ available: false, reason: "kein-geraet" });
+    const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    if (!centralId) return res.json({ available: false, reason: "keine-central-id" });
+    const u = authUser(req);
+    res.set("Cache-Control", "no-store");
+    return res.json(await deviceBrief.fetchBrief(
+      { key: dokuDevices.normalizeKey(ref.key, ref.deviceId), customerCentralId: centralId, user: u.username, groups: u.groups },
+      { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: CUSTOMERS_INTERNAL_SECRET }
+    ));
   });
 
   // „Betrifft" einer Tätigkeit: Geräte und Benutzer des Kunden aus doku (Spec 2.5/2.6). Ohne
@@ -5141,23 +5443,70 @@ function createApp(options = {}) {
     res.status(201).json({ checklist: checklistFor(row.id, userDisplayNames()) });
   });
 
+  // Aufgaben aus einer Ticket-Vorlage nachträglich anhängen (D3). Die Pflicht „vor dem Schließen
+  // erledigen“ der Vorlage gilt danach auch für dieses Ticket.
+  app.post("/api/tickets/:id/checklist/from-template", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const templateId = Number((req.body || {}).templateId);
+    if (!Number.isInteger(templateId) || templateId < 1) return res.status(400).json({ error: "Bitte eine Vorlage wählen" });
+    const tpl = db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(templateId);
+    if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden" });
+    if (!tpl.active) return res.status(400).json({ error: "Die Vorlage ist nicht aktiv" });
+    const items = parseJsonArray(tpl.checklist_json).map((x) => String(x || "").trim()).filter(Boolean);
+    if (items.length === 0) return res.status(400).json({ error: "Die Vorlage hat keine Aufgaben" });
+    const count = db.prepare("SELECT COUNT(*) AS n FROM ticket_checklist WHERE ticket_id = ?").get(row.id).n;
+    if (count + items.length > V.LIMITS.checklistItems) {
+      return res.status(400).json({ error: `Höchstens ${V.LIMITS.checklistItems} Punkte je Ticket — es sind schon ${count}, die Vorlage bringt ${items.length} mit` });
+    }
+    const u = authUser(req);
+    const now = Date.now();
+    db.transaction(() => {
+      insertChecklistItems(row.id, items, now);
+      if (tpl.require_checklist_before_close) db.prepare("UPDATE tickets SET require_checklist_before_close = 1 WHERE id = ?").run(row.id);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
+      addEvent(row.id, u.username, "tasks_template", { name: tpl.name, count: items.length }, now);
+    })();
+    res.json({ checklist: checklistFor(row.id, userDisplayNames()), requireChecklistBeforeClose: !!q.ticket.get(row.id).require_checklist_before_close });
+  });
+
+  // Ändern einer Aufgabe: Text, erledigt/offen (schreibt den Verlauf, nur bei echter Änderung — wer
+  // zuerst abgehakt hat, bleibt stehen) und Reihenfolge (move: up|down, eine Stelle).
   app.patch("/api/checklist/:id", (req, res) => {
     const item = db.prepare("SELECT * FROM ticket_checklist WHERE id = ?").get(req.params.id);
     if (!item) return res.status(404).json({ error: "Nicht gefunden" });
     const b = req.body || {};
     const u = authUser(req);
     const now = Date.now();
+    if (b.text === undefined && b.done === undefined && b.move === undefined) return res.status(400).json({ error: "Nichts zu ändern (text, done oder move angeben)" });
+    let text;
     if (b.text !== undefined) {
       const v = V.validateChecklistText(b.text);
       if (v.error) return res.status(400).json({ error: v.error });
-      db.prepare("UPDATE ticket_checklist SET text = ? WHERE id = ?").run(v.value, item.id);
+      text = v.value;
     }
-    if (b.done !== undefined) {
-      const done = b.done === true || b.done === 1 || b.done === "1" ? 1 : 0;
-      db.prepare("UPDATE ticket_checklist SET done = ?, done_by = ?, done_at = ? WHERE id = ?").run(done, done ? u.username || null : null, done ? now : null, item.id);
-    }
-    if (b.text === undefined && b.done === undefined) return res.status(400).json({ error: "Nichts zu ändern (text oder done angeben)" });
-    db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, item.ticket_id);
+    if (b.move !== undefined && !["up", "down"].includes(b.move)) return res.status(400).json({ error: "Verschieben: up oder down" });
+    db.transaction(() => {
+      if (text !== undefined) db.prepare("UPDATE ticket_checklist SET text = ? WHERE id = ?").run(text, item.id);
+      if (b.done !== undefined) {
+        const done = b.done === true || b.done === 1 || b.done === "1" ? 1 : 0;
+        if (done !== (item.done ? 1 : 0)) {
+          db.prepare("UPDATE ticket_checklist SET done = ?, done_by = ?, done_at = ? WHERE id = ?").run(done, done ? u.username || null : null, done ? now : null, item.id);
+          addEvent(item.ticket_id, u.username, "task", { text: text !== undefined ? text : item.text, done: !!done }, now);
+        }
+      }
+      if (b.move !== undefined) {
+        const order = db.prepare("SELECT id FROM ticket_checklist WHERE ticket_id = ? ORDER BY position ASC, id ASC").all(item.ticket_id).map((r) => r.id);
+        const from = order.indexOf(item.id);
+        const to = b.move === "up" ? from - 1 : from + 1;
+        if (to >= 0 && to < order.length) {
+          [order[from], order[to]] = [order[to], order[from]];
+          const setPosition = db.prepare("UPDATE ticket_checklist SET position = ? WHERE id = ?");
+          order.forEach((id, i) => setPosition.run((i + 1) * 10, id)); // durchnummeriert: gleiche Positionen im Altbestand verschwinden
+        }
+      }
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, item.ticket_id);
+    })();
     res.json({ checklist: checklistFor(item.ticket_id, userDisplayNames()) });
   });
 
@@ -5524,7 +5873,7 @@ function createApp(options = {}) {
   VIEWS.registerSavedViewRoutes(app, { db, authUser });
   // --- Favoriten (Tickets mit Stern), „Zuletzt besucht“ und Einstellungen der Seitenleiste (je Benutzer) ---
   USER_NAV.register(app, { db, authUser, PERMISSIONS, VIS, ticketLabel });
-  TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames });
+  TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames, renderContext: (req, ticketId, fallback) => replyTemplateContext(req, ticketId, fallback) });
   // --- Materialien -----------------------------------------------------------------------------
   // Vorschläge vor den ":id"-Routen registriert: bei gleichem Verb entschiede sonst die
   // Reihenfolge, ob "suggest" als Kennung gelesen wird (heute gibt es kein GET /api/materials/:id).
@@ -5808,7 +6157,7 @@ function createApp(options = {}) {
     for (const s of flow.steps) {
       if ((s.type === "team" || s.type === "notify") && s.teamId && teamError(s.teamId)) return { status: 400, error: "Gruppe der Aktion nicht gefunden" };
       if (s.type === "tag" && !db.prepare("SELECT 1 FROM tags WHERE id = ?").get(s.tagId)) return { status: 400, error: "Tag der Aktion nicht gefunden" };
-      if (s.type === "reply" && !db.prepare("SELECT 1 FROM text_templates WHERE id = ? AND kind = 'reply'").get(s.templateId)) return { status: 400, error: "Antwortvorlage der Aktion nicht gefunden" };
+      if (s.type === "reply" && !db.prepare("SELECT 1 FROM text_templates WHERE id = ? AND kind = 'reply' AND scope = 'team'").get(s.templateId)) return { status: 400, error: "Antwortvorlage der Aktion nicht gefunden" };
     }
     return null;
   }
@@ -6585,6 +6934,8 @@ function createApp(options = {}) {
       // Sammel-Katalog vom Kundenstamm (oben): wird hier noch einmal vollständig geprüft; der Host
       // entsteht aus Slug + DOMAIN, nie aus einer Antwort oder dem Request.
       handoff: { entries: ASSISTANT_HANDOFF.sanitizeCatalog(catalog), domain: DOMAIN },
+      // Der zweite Modellaufruf nach einer nicht verwertbaren Antwort zählt im Mengenbegrenzer mit.
+      retryAllowed: () => assistantLimiter.consume(req),
     });
     res.status(result.status).json(result.body);
   });
@@ -6837,6 +7188,10 @@ function start() {
   // Vertragsablauf-Erinnerungen: stündlich prüfen, gesendet wird höchstens einmal am Tag (ab 06:00 Berlin).
   setInterval(() => {
     app.runContractReminderJob().catch((err) => console.error("tickets: Vertragsablauf-Erinnerung fehlgeschlagen:", err.message));
+  }, 3600000).unref();
+  // Wiederkehrende Störungen (Paket D2): stündlich prüfen, neu bewertet wird höchstens einmal am Tag.
+  setInterval(() => {
+    app.runRecurrenceJob().catch((err) => console.error("tickets: Tageslauf wiederkehrende Störungen fehlgeschlagen:", err.message));
   }, 3600000).unref();
   return app.listen(PORT, () => console.log(`tickets listening on ${PORT}`));
 }

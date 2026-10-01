@@ -120,3 +120,12 @@ test("load(): zweiter Chip mit derselben Referenz fragt nicht erneut (Merkzettel
   await R.load(fakeChip({ "data-ref": "emha:doku:device:g12" }), { fetchImpl, memo });
   assert.equal(calls, 1);
 });
+
+test("Esc bei offenem Popover: Capture-Phase am window, vor dialog.js — schließt nur das Popover", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "related-chip.js"), "utf8");
+  const m = /window\.addEventListener\("keydown", \(ev\) => \{([\s\S]*?)\n    \}, true\);/.exec(src);
+  assert.ok(m, "keydown-Handler am window mit capture: true");
+  assert.match(m[1], /if \(!openChip \|\| ev\.key !== "Escape"\) return;/, "ohne offenes Popover läuft Esc weiter");
+  assert.match(m[1], /stopImmediatePropagation\(\)/);
+  assert.doesNotMatch(src, /document\.addEventListener\("keydown"/, "kein zweiter Esc-Handler am document");
+});

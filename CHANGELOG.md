@@ -8,6 +8,118 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Behoben (Live-Check Welle A, 2026-10-02)
+- **Assistent doku**: kennt das geöffnete Gerät (Schlüssel und Name aus der Geräteseite, serverseitig gegen
+  den Kunden geprüft) — „Lege ein Ticket zu diesem Gerät an“ klappt. Nennt das Modell einen Gerätenamen statt
+  des Schlüssels, wird er innerhalb des Kunden aufgelöst (eindeutig → Schlüssel, sonst Rückfrage „Welches Gerät
+  meinst du …“) statt die Übergabe abzulehnen (`assistant-handoff.js` `nameResolvers`).
+- **Assistent tickets**: Wissenseintrag aus gelösten/geschlossenen Tickets der letzten 90 Tage; „Zu welchem
+  Ticket?“ nur noch bei fehlender oder unbekannter Nummer.
+- **Assistent doku/tickets**: keine internen IDs („customer_id=33“) mehr im Kartentext (Prompt-Regel und
+  Nachfilter `scrubIds`); eine nicht verwertbare Modellantwort wird einmal mit „nur JSON“ nachgefragt, der
+  zweite Aufruf zählt im Mengenbegrenzer.
+- **settings**: Knopfleiste des Chat-Kanal-Formulars bricht auf dem Handy um (`.form-actions` jetzt zentral in
+  tokens.css); Protokoll › Ereignisse nennt bei „Zustellung an …“ den App-Namen statt des Slugs.
+- **know/shared**: Esc bei offenem „Verknüpft“-Popover schließt nur das Popover, nicht den Eintrag.
+- **customers**: der App-Filter der Kundenakte-Ereignisse kennt alle Apps des Kunden, nicht nur die der
+  zehn neuesten Einträge.
+
+### Hinzugefügt (Gesundheitsscore je Gerät und Kunde, Paket D1, 2026-10-01)
+- **Gesundheitsscore 0–100 je Gerät** wie NinjaOne „Device Health“: Start 100, Abzüge mit Grund für
+  Erreichbarkeit (offline > 24 h −30, Woche > 20 % offline −10), Windows-Updates (kritisch/wichtig > 30 Tage
+  −20, > 7 Tage −10, fehlgeschlagen −10; abgelehnte zählen nicht), Virenschutz (kein Schutz/Echtzeitschutz aus
+  −20, offener Fund −25, Signaturen > 7 Tage −10), Datensicherung (fehlgeschlagen −20, > 3 Tage ohne Erfolg
+  −15), Systemlaufwerk (< 10 % −15, < 20 % −5), Alarme (hoch −15, mittel −5, höchstens −25), Neustart > 14 Tage
+  −5; Garantie abgelaufen nur als Hinweis. Stufen **✓ gut** (≥ 85), **! beobachten** (≥ 60), **✕ kritisch**.
+  Kundenwert = Mittel der aktiven, nicht ausgenommenen Geräte (`doku/lib/health-score.js`).
+- **Sichtbar** auf der Geräteseite (Karte „Gesundheit“ mit Abzügen und Verlauf 30 Tage, Titel je Tag,
+  Schwellen 85/60), in Kunde › Überblick (Kundenwert, Trend ▲ besser/▼ schlechter, Zähler je Stufe,
+  schlechteste Geräte), im RMM-Dashboard (Verteilung über alle Kunden, schlechteste 10 Geräte mit Hauptgrund)
+  und als Zeile „Gesundheitsscore“ in der Doku-Kachel der Kundenakte im Kundenstamm (Summary-Fan-out, Feld
+  `health`; nur mit `rmm.view`). Routen `GET /api/rmm/health-score/agents/:id|customers/:id|overview` (`rmm.view`).
+- **doku Migration 065**: `rmm_health_daily` (Agent × Tag, Gründe als JSON) und `rmm_health_customer_daily`;
+  Tageslauf 05:30 Berlin, beim Start nachgeholt, idempotent; Aufbewahrung 400 Tage.
+- **Ereignis `device.health_dropped`** (Katalog, Kopien neu gezogen): einmal je Unterschreitung von 60, nie für
+  Demo-Kunden; Attention „Kunde unter 60: n Geräte kritisch“ (Warnung, Schlüssel mit Tag).
+- Demo: Musterbau mit PC-KRUEGER kritisch (Update seit 41 Tagen, offener Fund) und SRV-DC01 gut, 30 Tage Verlauf.
+  Handbuch: Überwachen und alarmieren › „Gesundheitsscore“.
+
+### Hinzugefügt (Wiederkehrende Störungen und Problem-Tickets, Nachtlauf „Verbundenheit“ D2, 2026-10-01)
+- **Erkennung in tickets** (`lib/recurrence.js`): „Alarm wiederholt“ — derselbe Alarmschlüssel (Quelle + externe
+  ID) 3× in 30 Tagen, gezählt werden neue Alarmzeilen und „erneut ausgelöst“ nach einer Erholung, nicht die
+  Wiederholungen des Senders; „Anfrage wiederholt“ — gleicher Kunde, gleiche Kategorie, ähnlicher Titel
+  (normalisiert, Wortmenge oder Trigramme ≥ 0,6) 3× in 60 Tagen. Geprüft beim Anlegen, beim Alarm-Eingang und
+  im Tageslauf; idempotent fortgeschrieben in `ticket_recurrences`.
+- **Problem-Tickets mit Einzelfällen**: `tickets.parent_id` (eine Ebene, keine Zyklen, gleicher Kunde). Ticketakte
+  mit Marker „Wiederkehrend (n× in N Tagen)“, „Problem-Ticket anlegen“ (Kategorie Problem, im Portal verborgen),
+  „Zu Problem hinzufügen“, „Ignorieren“ mit Grund, „Passenden Wissenseintrag prüfen“ (know-Suche); Eltern-Chip am
+  Einzelfall, Tabelle „Einzelfälle“ am Problem-Ticket; beim Lösen Rückfrage „n Einzelfälle mitlösen?“ (Lösung als
+  interne Notiz, Melder-Mail wie immer). Übersicht **Auswertung → Wiederkehrende Störungen** (`#/wiederkehrend`).
+- **Verbunden**: Ereignis `ticket.recurrence_detected` im Katalog (Kopien in allen Apps), Attention „Wiederkehrende
+  Störung bei <Kunde>“ (info, dedupeKey mit Kalenderwoche), Cockpit-Zahl „Wiederkehrende Muster“ in der
+  Kundenakte, Hinweis „Alarm 4× in 30 Tagen – Problem-Ticket T-…“ auf der doku-Geräteseite über
+  `GET /api/internal/recurrences?customer=&device=` (nur Absender doku).
+- **tickets Migration 53**: `tickets.parent_id`, `ticket_recurrences` (in `VIS.CUSTOMER_REFS`). Demo-Daten: drei
+  gleichartige Tickets und ein Alarm 3× bei der Musterbau GmbH.
+
+### Hinzugefügt (Textbausteine und Ticketvorlagen mit Aufgaben, Paket D3 vorlagen, 2026-10-01)
+- **tickets Migration 54** (rein additiv): `text_templates` bekommt Bereich (`team`/`personal`), Besitzer, Kategorie,
+  Kürzel, aktiv und Einfüge-Zähler (statt einer zweiten Tabelle; alte Zeilen bleiben Team-Bausteine);
+  `ticket_templates` bekommt Gruppe, „Aufgaben vor dem Schließen erledigen“, aktiv und Änderungszeit; `tickets`
+  trägt die Pflicht aus der Vorlage mit (`require_checklist_before_close`). Die Aufgaben selbst bleiben in
+  `ticket_checklist` (je Ticket) bzw. `checklist_json` (Vorlage).
+- **Textbausteine**: Knopf „Textbaustein“ im Kommentarfeld, bei Tätigkeiten und in Angeboten öffnet eine Auswahl mit
+  Suche und eine **Vorschau mit serverseitig aufgelösten Variablen** (`{{kunde}}`, `{{ansprechpartner.vorname|name|anrede}}`,
+  `{{ticket.nummer|betreff}}`, `{{techniker.name|vorname}}`, `{{firma}}`, `{{heute}}`, `{{frist}}`; Unbekanntes bleibt
+  sichtbar als `[?name]`, nie HTML, nie Zugangsdaten). **/kürzel + Tab** im Textfeld öffnet die Auswahl mit diesem
+  Baustein; `usage_count` zählt das tatsächliche Einfügen. Die alten Platzhalter `{kunde}` `{ticket}` `{melder}`
+  `{ich}` gelten weiter. Neue Routen `POST /api/text-templates/:id/render` und `/:id/use`
+  (`lib/reply-templates.js`, gemeinsamer Kern `public/reply-template-core.js`).
+- **Bereiche und Rechte**: Team-Bausteine pflegt nur, wer „Stammdaten verwalten“ hat (bisher konnte jeder anlegen, der
+  Ersteller ändern); persönliche Bausteine sind für alle anderen, auch Administratoren, nicht vorhanden (404).
+  Pflegeseite `#/textvorlagen` heißt jetzt „Textbausteine“ mit den Karten „Meine Textbausteine“ und
+  „Team-Textbausteine“. Automatisierungsregeln (Schritt „Antwort an den Melder“) nehmen nur Team-Bausteine und lösen
+  die Variablen ohne `[?name]` auf.
+- **Aufgaben im Ticket**: die Karte heißt „Aufgaben“ (vorher „Checkliste“) mit `label.check`, Fortschritt als Wort
+  („3 von 5 erledigt“), Pfeilknöpfen für die Reihenfolge, freien Aufgaben und **„Aufgaben aus Vorlage hinzufügen“**
+  (`POST /api/tickets/:id/checklist/from-template`). Abhaken und Anhängen schreiben einen Verlaufseintrag
+  (`task`, `tasks_template`); das Kundenportal und der Statuslink zeigen Aufgaben nie.
+- **Pflicht vor dem Schließen**: ist sie an der Vorlage gesetzt und etwas offen, fragt das Lösen/Schließen
+  („Trotzdem schließen?“, nur mit „Tickets bearbeiten“; Ticketakte, Brett und Liste). Der Server antwortet ohne
+  `confirmOpenTasks` mit 409 `tasks_open`; Massenaktion, API und „sofort erledigt“ beim Anlegen lehnen ab; Automatik,
+  Mail-Eingang, Zusammenführen und Portal sind nicht betroffen. Der Verlauf nennt „trotz n offener Aufgaben“.
+- **Ticketvorlagen**: Zeilen-Editor für die Aufgaben, Gruppe, Pflicht-Schalter, aktiv; im Dialog „Ticket anlegen“
+  steht „Vorlage“ jetzt direkt unter dem Kunden (nur aktive; füllt auch die Gruppe).
+- **API v1**: `GET /tickets/:id/tasks` (Bereich `tickets:read`) und `POST /tickets/:id/tasks/:taskId/done`
+  (Bereich `tickets:write`, Recht „Tickets bearbeiten“, idempotent); `POST /tickets/:id/status` antwortet bei offenen
+  Pflicht-Aufgaben mit 409. OpenAPI nachgezogen; Webhook-Ereignis `ticket.updated` genügt.
+- **Demo-Daten**: Ticket-Vorlagen „Neuer Mitarbeiter einrichten“ (8 Aufgaben), „Gerät austauschen“ (6), „Störung
+  Drucker“ (4) und acht Textbausteine in Sie-Form (die alte Vorlage „Neuer Mitarbeiter“ wird umbenannt und erweitert).
+  Handbuch: Abschnitte „Textbausteine“ und „Ticketvorlagen und Aufgaben“ in „Eine Störung bearbeiten“.
+
+### Hinzugefügt (RMM im Ticket, Nachtlauf „Verbundenheit“ D4)
+- **Karte „Gerät“ in der Ticketakte (tickets)**: bei Gerätebezug oben in der rechten Spalte — Zustand des Agenten mit Zeichen
+  und Wort samt letztem Kontakt, Kunde, Standort, System, letzte IP, Neustart ausstehend, offene Alarme mit Schwere, die
+  letzten fünf Aktivitäten, Zugangsdaten nur als Zahl. Knöpfe **Fernzugriff** (nur mit Recht und online, sonst gesperrt mit
+  Grund), **Neustart anfragen**, **Skript ausführen**, **Zur Geräteakte** sind Übergabe-Links nach doku; ausgeführt wird dort
+  mit eigener Sitzung, Bedenkzeit und Verlauf. Bei doku-Ausfall „Gerätedaten gerade nicht verfügbar“ (die Akte lädt weiter).
+- **doku `GET /api/internal/devices/:key/brief`** (nur Absender tickets, Dienst-Token): Kurzfassung des Geräts mit den
+  Rechten des Ticket-Nutzers — ohne Recht `{}`, RMM nur mit `rmm.view`, Zugangsdaten-Zahl nur mit `doku.secrets`, nie ein
+  Geheimnis. tickets bereinigt die Antwort und merkt sie 30 s je Gerät und Nutzer.
+- **Gesundheitsscore in der Karte „Gerät“** (Zusammenführung D1 + D4): das Brief liefert mit `rmm.view` das Feld
+  `health { score, label, level }`, live gerechnet wie die Geräteseite (`healthFor` in `doku/lib/device-brief.js`); tickets
+  reicht nur ganze Zahlen 0–100 mit bekannter Stufe durch, die Karte zeigt Zahl, Zeichen und Wort.
+- **Übergabe `action=`**: `shared/handoff.js` liest zusätzlich `action`; doku (`public/ticket-handoff.js`) kennt nur `remote`,
+  `reboot`, `script`, führt zu Fernsteuerung / Details › Benutzer und Anmeldungen / Skripte, zeigt „Aus Ticket T-… geöffnet,
+  noch nichts ausgeführt“ und setzt den Fokus — nie ein Klick, kein Netzzugriff.
+- **Rückkanal doku → Ticket**: nach erfolgreichem Neustart-Rückfrage/REBOOT, Skriptstart oder Fernsteuerungs-Sitzung aus einer
+  Ticket-Übergabe (Kopf `X-Via-Ticket`, 30 Minuten gültig) schreibt tickets über `POST /api/internal/tickets/:id/rmm-note` (nur
+  doku) eine interne Notiz („Neustart angefragt von …“); nur für Gerät und Kunde des Tickets, höchstens 40 je Stunde, Best effort.
+- **Gerät im Ticket zuordnen/wechseln**: Suchauswahl (`select-search.js`) über die Geräte des Ticket-Kunden; ein Gerät eines
+  anderen Kunden wird abgelehnt; Zuordnen, Wechseln (mit vorherigem Gerät) und Entfernen stehen im Verlauf.
+- Demo-Seed: FW-01 am VPN-Ticket, PC-LAGER an den Office-Lizenzen der Musterbau GmbH. Handbuch: „Gerät im Ticket“ (Tickets),
+  „Aus dem Ticket handeln“ (RMM). Keine Migration.
+
 ### Sicherheit (Welle C an Dienst-Auth und Ereigniskatalog angeschlossen, 2026-10-02)
 - Alle neuen internen Routen der Welle C prüfen das Dienst-Token mit Absender-Allowlist:
   `GET /api/internal/audit-export` nur settings (9 Apps), `GET /api/internal/export` nur customers

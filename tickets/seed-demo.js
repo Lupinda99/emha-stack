@@ -23,17 +23,25 @@ const { zonedDayStart } = require("./lib/appointments");
 const { seedQuotes } = require("./lib/quotes-seed");
 const WEBHOOKS = require("./lib/webhooks");
 const MR = require("./lib/monthly-report");
+const RECUR = require("./lib/recurrence");
+const dokuDevices = require("./lib/doku-devices");
 
 const HELP = `Demo-Seed für tickets
 
 Legt drei fiktive Demo-Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanzlei Muster &
 Partner) mit je einem Wartungsvertrag, zwölf Tickets mit Kommentaren, Tätigkeiten (Zeitarten
 AZ0, AZN, MSP1/MSP2, AZG, AZOB, ANF mit „Betrifft" und Ort) und Verlauf sowie einem aktiven
-Meldeformular an. Dazu vier Tags an einigen Tickets, fünf Textvorlagen und eine Ticket-Vorlage
-mit Checkliste, zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
+Meldeformular an. Dazu vier Tags an einigen Tickets, acht Textbausteine (Team und persönlich, mit Kürzel und Variablen) und drei Ticket-Vorlagen
+mit Aufgaben (Neuer Mitarbeiter einrichten, Gerät austauschen, Störung Drucker), zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
 vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
 geplant, einer erledigt). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
 example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). Dazu drei Angebote der Musterbau GmbH (Entwurf, versendet, angenommen mit Auftrag) und fünf Tickets der Musterbau GmbH im Vormonat (mit Antwort, Lösung und Tätigkeiten), damit der Monatsbericht alle Abschnitte füllt. So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
+Wiederkehrende Störungen: drei gleichartige Tickets der Musterbau GmbH („Outlook startet nicht“)
+und ein Demo-Alarm, der in drei Wochen dreimal ausgelöst hat — daraus zwei Muster in
+„Auswertung → Wiederkehrende Störungen“ (ohne Problem-Ticket, das legt man beim Vorführen an).
+Ist die IT-Dokumentation erreichbar und der Kunde mit zentraler Kennung synchronisiert, bekommen zwei
+Demo-Tickets der Musterbau GmbH ein Gerät (FW-01 am VPN-Ticket, PC-LAGER an den Office-Lizenzen), damit
+die Karte „Gerät“ der Ticketakte etwas zeigt; sonst holt ein späterer Lauf das nach.
 Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am Tickettitel (Material
 und Termine: Demo-Ticket + Bezeichnung/Notiz) und legt nichts doppelt an. Nicht-Demo-Tickets
 fasst der Seed nicht an.
@@ -71,24 +79,63 @@ const DEMO_TICKET_TAGS = {
   "beA-Anbindung: Signaturkarte wird nicht erkannt": ["Hardware", "Rückruf"],
 };
 
-const DEMO_TEMPLATE = {
-  name: "Neuer Mitarbeiter",
-  title: "Arbeitsplatz für neue Kollegin/neuen Kollegen einrichten",
-  description: "Bitte Name, Abteilung, Starttermin und benötigte Software ergänzen.",
-  priority: "normal",
-  category: "Änderung",
-  tags: ["Hardware"],
-  checklist: ["Benutzerkonto anlegen", "Postfach einrichten", "Notebook aufsetzen und übergeben", "Telefon/Durchwahl zuweisen", "Einweisung terminieren"],
-};
+// Ticket-Vorlagen mit Aufgaben (D3): beim Anlegen eines Tickets werden die Aufgaben mit angelegt; „Pflicht“ =
+// die Aufgaben müssen vor dem Schließen erledigt sein (Rückfrage). Die erste Vorlage hieß früher „Neuer
+// Mitarbeiter“ (5 Punkte): ein vorhandener Bestand wird umbenannt und erweitert, nicht doppelt angelegt.
+const DEMO_TEMPLATES = [
+  {
+    name: "Neuer Mitarbeiter einrichten",
+    legacyName: "Neuer Mitarbeiter",
+    title: "Arbeitsplatz für neue Kollegin/neuen Kollegen einrichten",
+    description: "Bitte Name, Abteilung, Starttermin und benötigte Software ergänzen.",
+    priority: "normal",
+    category: "Änderung",
+    tags: ["Hardware"],
+    requireChecklistBeforeClose: true,
+    checklist: [
+      "Benutzerkonto anlegen", "Postfach einrichten", "Notebook aufsetzen und übergeben", "Telefon/Durchwahl zuweisen",
+      "Zugang zu Fachanwendungen und Freigaben einrichten", "Einweisung terminieren", "Übergabeprotokoll unterschreiben lassen", "Gerät im Bestand erfassen",
+    ],
+  },
+  {
+    name: "Gerät austauschen",
+    title: "Gerät austauschen",
+    description: "Bitte Gerät, Standort, Ansprechpartner und gewünschten Termin ergänzen.",
+    priority: "normal",
+    category: "Änderung",
+    tags: ["Hardware", "Vor Ort"],
+    requireChecklistBeforeClose: true,
+    checklist: [
+      "Ersatzgerät vorbereiten und aktualisieren", "Daten und Einstellungen sichern", "Gerät tauschen und anschließen",
+      "Daten zurückspielen und Funktion prüfen", "Altgerät zurücknehmen und sicher löschen", "Gerätebestand und Dokumentation aktualisieren",
+    ],
+  },
+  {
+    name: "Störung Drucker",
+    title: "Drucker druckt nicht",
+    description: "Bitte Gerät, Standort und Fehlerbild (Meldung am Display, betroffene Arbeitsplätze) ergänzen.",
+    priority: "normal",
+    category: "Störung",
+    tags: ["Hardware"],
+    requireChecklistBeforeClose: false,
+    checklist: ["Druckerstatus und Netzwerkverbindung prüfen", "Treiber und Druckwarteschlange prüfen", "Testseite drucken", "Ergebnis mit dem Anwender bestätigen"],
+  },
+];
+const DEMO_TEMPLATE = DEMO_TEMPLATES[0];
 
-// Textvorlagen (Migration 12): Antworten an den Melder und Tätigkeitsbeschreibungen. Idempotent
-// über Art + Titel. Platzhalter ersetzt der Browser beim Einfügen.
+// Textbausteine (Migration 12, Bereiche seit 54): Antworten an den Melder und Tätigkeitsbeschreibungen. Idempotent
+// über Art + Titel (bei persönlichen zusätzlich der Besitzer). Variablen löst der Server beim Einfügen auf
+// (lib/reply-templates.js); Texte an Kunden stehen in Sie-Form. Bestehende Zeilen behalten ihren Text und
+// bekommen nur Kürzel und Kategorie, wenn dort noch nichts steht.
 const DEMO_TEXT_TEMPLATES = [
-  { kind: "reply", title: "Eingangsbestätigung", body: "Hallo {melder},\n\nvielen Dank für Ihre Meldung. Wir haben sie unter {ticket} aufgenommen und melden uns, sobald wir mehr wissen.\n\nViele Grüße\n{ich}" },
-  { kind: "reply", title: "Rückfrage: Erreichbarkeit", body: "Hallo {melder},\n\nwann sind Sie heute telefonisch erreichbar? Dann schauen wir uns das Problem gemeinsam per Fernwartung an.\n\nViele Grüße\n{ich}" },
-  { kind: "reply", title: "Erledigt — bitte bestätigen", body: "Hallo {melder},\n\nwir haben das Problem behoben. Bitte prüfen Sie kurz, ob alles wieder funktioniert. Wenn wir nichts von Ihnen hören, schließen wir {ticket} in drei Tagen.\n\nViele Grüße\n{ich}" },
-  { kind: "activity", title: "Windows-Updates", body: "Windows-Updates installiert, Neustart durchgeführt, Funktion geprüft." },
-  { kind: "activity", title: "Fernwartung Analyse", body: "Fernwartung: Fehlerbild mit dem Anwender nachgestellt, Ereignisprotokolle geprüft, Ursache eingegrenzt." },
+  { kind: "reply", scope: "team", title: "Eingangsbestätigung", shortcut: "eingang", category: "Eingang", body: "{{ansprechpartner.anrede}},\n\nvielen Dank für Ihre Meldung. Wir haben sie unter {{ticket.nummer}} ({{ticket.betreff}}) aufgenommen und melden uns, sobald wir mehr wissen.\n\nMit freundlichen Grüßen\n{{techniker.name}}\n{{firma}}" },
+  { kind: "reply", scope: "team", title: "Rückfrage: Erreichbarkeit", shortcut: "erreichbar", category: "Rückfrage", body: "{{ansprechpartner.anrede}},\n\nwann sind Sie heute telefonisch erreichbar? Dann schauen wir uns das Problem gemeinsam per Fernwartung an.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "team", title: "Erledigt — bitte bestätigen", shortcut: "erledigt", category: "Abschluss", body: "{{ansprechpartner.anrede}},\n\nwir haben das Problem behoben. Bitte prüfen Sie kurz, ob alles wieder funktioniert. Wenn wir nichts von Ihnen hören, schließen wir {{ticket.nummer}} in drei Tagen.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "team", title: "Fernwartung vorschlagen", shortcut: "fernwartung", category: "Termin", body: "{{ansprechpartner.anrede}},\n\nwir würden das Problem gern per Fernwartung lösen. Bitte halten Sie dafür Ihren Rechner bereit und melden Sie sich kurz bei uns, wenn es Ihnen passt.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "team", title: "Frist nennen", shortcut: "frist", category: "Information", body: "{{ansprechpartner.anrede}},\n\nwir kümmern uns um {{ticket.nummer}} und rechnen mit einer Lösung bis {{frist}}. Sollte sich daran etwas ändern, melden wir uns bei Ihnen.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "personal", owner: "a.schmidt", title: "Nicht erreicht", shortcut: "nichterreicht", category: "Rückruf", body: "{{ansprechpartner.anrede}},\n\nwir haben Sie telefonisch leider nicht erreicht. Wir versuchen es morgen erneut; Sie können uns auch gern zurückrufen.\n\nMit freundlichen Grüßen\n{{techniker.vorname}}" },
+  { kind: "activity", scope: "team", title: "Windows-Updates", shortcut: "updates", category: "Wartung", body: "Windows-Updates installiert, Neustart durchgeführt, Funktion geprüft." },
+  { kind: "activity", scope: "team", title: "Fernwartung Analyse", shortcut: "analyse", category: "Wartung", body: "Fernwartung: Fehlerbild mit dem Anwender nachgestellt, Ereignisprotokolle geprüft, Ursache eingegrenzt." },
 ];
 
 // Wartungspläne und Automatisierungsregeln, damit Board, Verwaltung und der Minutenjob in einer
@@ -382,7 +429,7 @@ function findTicket(db, customerId, title) {
   return db.prepare("SELECT * FROM tickets WHERE customer_id = ? AND title = ?").get(customerId, title);
 }
 
-function run({ dryRun = false, contacts = null } = {}) {
+function run({ dryRun = false, contacts = null, devices = null } = {}) {
   const db = getDb();
   const now = Date.now();
   const today = todayIso(now);
@@ -406,21 +453,44 @@ function run({ dryRun = false, contacts = null } = {}) {
     if (!dryRun) tagIds.set(tag.name, db.prepare("INSERT INTO tags (name, color, created_at) VALUES (?, ?, ?)").run(tag.name, tag.color, now).lastInsertRowid);
   }
 
-  if (!db.prepare("SELECT id FROM ticket_templates WHERE name = ?").get(DEMO_TEMPLATE.name)) {
+  // Ticket-Vorlagen mit Aufgaben. Die erste hieß früher „Neuer Mitarbeiter“: ein vorhandener Bestand wird
+  // in derselben Zeile umbenannt und erweitert (Tickets daraus bleiben unberührt).
+  for (const tpl of DEMO_TEMPLATES) {
+    const ids = tpl.tags.map((n) => tagIds.get(n)).filter(Boolean);
+    const fields = [tpl.title, tpl.description, tpl.priority, tpl.category, JSON.stringify(ids), JSON.stringify(tpl.checklist), tpl.requireChecklistBeforeClose ? 1 : 0];
+    if (db.prepare("SELECT id FROM ticket_templates WHERE name = ?").get(tpl.name)) continue;
+    const legacy = tpl.legacyName ? db.prepare("SELECT id FROM ticket_templates WHERE name = ?").get(tpl.legacyName) : null;
+    if (legacy) {
+      if (!dryRun) {
+        db.prepare("UPDATE ticket_templates SET name = ?, title = ?, description = ?, priority = ?, category = ?, tags_json = ?, checklist_json = ?, require_checklist_before_close = ?, updated_at = ? WHERE id = ?")
+          .run(tpl.name, ...fields, now, legacy.id);
+      }
+      continue;
+    }
     summary.templatesCreated++;
     if (!dryRun) {
-      const ids = DEMO_TEMPLATE.tags.map((n) => tagIds.get(n)).filter(Boolean);
-      db.prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(DEMO_TEMPLATE.name, DEMO_TEMPLATE.title, DEMO_TEMPLATE.description, DEMO_TEMPLATE.priority, DEMO_TEMPLATE.category, JSON.stringify(ids), JSON.stringify(DEMO_TEMPLATE.checklist), now);
+      db.prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, require_checklist_before_close, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)")
+        .run(tpl.name, ...fields, now, now);
     }
   }
 
+  // Textbausteine. Gleiche Art + Titel (bei persönlichen auch der Besitzer) gilt als vorhanden: dann nur Kürzel und
+  // Kategorie nachtragen, wo noch nichts steht (und das Kürzel nicht schon vergeben ist) — der Text bleibt.
   for (const tt of DEMO_TEXT_TEMPLATES) {
-    if (db.prepare("SELECT id FROM text_templates WHERE kind = ? AND title = ?").get(tt.kind, tt.title)) continue;
+    const owner = tt.scope === "personal" ? tt.owner : null;
+    const existing = db.prepare("SELECT id, shortcut, category FROM text_templates WHERE kind = ? AND title = ? AND scope = ? AND owner IS ?").get(tt.kind, tt.title, tt.scope, owner);
+    if (existing) {
+      if (!dryRun && (!existing.shortcut || !existing.category)) {
+        const taken = !existing.shortcut && tt.shortcut && db.prepare("SELECT 1 FROM text_templates WHERE shortcut = ? AND scope = ? AND owner IS ?").get(tt.shortcut, tt.scope, owner);
+        db.prepare("UPDATE text_templates SET shortcut = ?, category = ? WHERE id = ?")
+          .run(existing.shortcut || (taken ? null : tt.shortcut || null), existing.category || tt.category || null, existing.id);
+      }
+      continue;
+    }
     summary.textTemplatesCreated++;
     if (!dryRun) {
-      db.prepare("INSERT INTO text_templates (kind, title, body, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(tt.kind, tt.title, tt.body, DEMO_USERS[0].username, now, now);
+      db.prepare("INSERT INTO text_templates (kind, scope, owner, title, body, category, shortcut, active, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)")
+        .run(tt.kind, tt.scope, owner, tt.title, tt.body, tt.category || null, tt.shortcut || null, owner || DEMO_USERS[0].username, now, now);
     }
   }
 
@@ -708,6 +778,8 @@ function run({ dryRun = false, contacts = null } = {}) {
   // Angebote (Welle 4): ein Entwurf, ein versendetes, ein angenommenes Angebot der Musterbau GmbH.
   summary.quotesCreated = seedQuotes(db, { now, dryRun, contacts }).created;
   linkDemoContacts(db, contacts, dryRun, summary);
+  seedRecurrence(db, { contractsByCustomer, now, dryRun, summary });
+  linkDemoDevices(db, devices, dryRun, summary);
   return summary;
 }
 
@@ -755,6 +827,79 @@ function seedCsat(db, { now, dryRun, summary }) {
   }
 }
 
+
+// Wiederkehrende Störungen (Paket D2): drei gleichartige Tickets und ein Alarm, der dreimal
+// ausgelöst hat (eine Alarmzeile + zweimal „erneut ausgelöst“, das Ticket blieb offen). Der
+// Alarmschlüssel beginnt mit „demo:“ — doku erzeugt nur check:<id>:device:<id>, ein echter Alarm
+// landet so nie im Demo-Ticket. Danach bewertet RECUR.runAll die Muster (idempotent).
+const DEMO_RECURRENCE = {
+  customer: "Musterbau GmbH",
+  similar: [
+    { title: "Outlook startet nicht", daysAgo: 40, status: "geloest" },
+    { title: "Outlook startet nicht mehr", daysAgo: 18, status: "geloest" },
+    { title: "AW: Outlook startet wieder nicht", daysAgo: 2, status: "offen" },
+  ],
+  alarm: { title: "Dienst Druckwarteschlange gestoppt", externalId: "demo:check:spooler:device:pc-empfang", ref: "PC-EMPFANG", firedDaysAgo: [21, 9, 1] },
+};
+// Eigene Demo-Marke (nicht „Demo-Ticket:“): die Portal-Freigabe der übrigen Demo-Tickets fasst
+// diese Vorfälle nicht an — Alarm-Tickets bleiben verborgen, die Outlook-Fälle intern.
+function recurrenceDemoDescription(title) {
+  return `${title}.
+
+Demo-Vorfall (wiederkehrende Störung): Beschreibung des gemeldeten Problems stünde hier.`;
+}
+function seedRecurrence(db, { contractsByCustomer, now, dryRun, summary }) {
+  summary.recurrenceTicketsCreated = 0;
+  summary.recurrencesCreated = 0;
+  const link = contractsByCustomer.get(DEMO_RECURRENCE.customer);
+  const insertTicket = db.prepare(
+    `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, reporter_name, reporter_email, source,
+       first_response_at, resolved_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, portal_ref, portal_hidden, created_at, updated_at, sla_calendar)
+     VALUES (?, ?, ?, ?, ?, ?, 'normal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertEvent = db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)");
+  const insertNote = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)");
+  const create = (t, { createdAt, status, category, source, assignee, reporter, hidden }) => {
+    const due = computeDueDates({ createdAt, priority: "normal", contract: link.contract });
+    const resolvedAt = status === "geloest" ? createdAt + 4 * HOUR : null;
+    const id = insertTicket.run(
+      nextTicketNumber(db), link.customerId, link.contract ? link.contract.id : null, t.title, recurrenceDemoDescription(t.title), status, category, assignee,
+      reporter.name, reporter.email, source, assignee ? createdAt + HOUR : null, resolvedAt, due.slaResponseDueAt, due.slaResolveDueAt,
+      source === "monitoring" ? null : "a.schmidt", newPublicToken(), crypto.randomUUID(), hidden ? 1 : 0, createdAt, resolvedAt || createdAt, due.slaCalendar
+    ).lastInsertRowid;
+    insertEvent.run(id, source === "monitoring" ? null : "a.schmidt", "created", JSON.stringify({ source, priority: "normal" }), createdAt);
+    if (resolvedAt) insertEvent.run(id, assignee, "status", JSON.stringify({ from: "offen", to: "geloest" }), resolvedAt);
+    return id;
+  };
+  db.transaction(() => {
+    for (const t of DEMO_RECURRENCE.similar) {
+      if (link && findTicket(db, link.customerId, t.title)) continue;
+      summary.recurrenceTicketsCreated++;
+      if (dryRun || !link) continue;
+      create(t, { createdAt: now - t.daysAgo * DAY, status: t.status, category: "Störung", source: "formular", assignee: t.status === "offen" ? null : "a.schmidt", reporter: { name: "Petra Musterfrau", email: "it@musterbau.example" } });
+    }
+    const a = DEMO_RECURRENCE.alarm;
+    if (!(link && findTicket(db, link.customerId, a.title))) {
+      summary.recurrenceTicketsCreated++;
+      if (!dryRun && link) {
+        const [first, ...again] = a.firedDaysAgo.map((d) => now - d * DAY);
+        db.prepare("INSERT OR IGNORE INTO categories (name, sort_order, active, created_at) VALUES ('Alarm', 50, 1, ?)").run(now);
+        const id = create(a, { createdAt: first, status: "offen", category: "Alarm", source: "monitoring", assignee: null, reporter: { name: "RMM (doku)", email: null }, hidden: true });
+        db.prepare(
+          `INSERT INTO ticket_alerts (ticket_id, source, external_id, grouped, severity, title, ref_label, url, state, fire_count, first_at, last_at, active)
+           VALUES (?, 'doku-rmm', ?, 0, 'warning', ?, ?, NULL, 'firing', ?, ?, ?, 1)`
+        ).run(id, a.externalId, a.title, a.ref, a.firedDaysAgo.length, first, again[again.length - 1] || first);
+        insertEvent.run(id, null, "alarm", JSON.stringify({ quelle: "doku-rmm", alarm: a.externalId, schwere: "warning" }), first);
+        again.forEach((at, i) => {
+          insertNote.run(id, "Alarm", `Alarm erneut ausgelöst (${i + 2}×): ${a.title} · ${a.ref}`, at);
+          insertEvent.run(id, null, "alarm_erneut", JSON.stringify({ quelle: "doku-rmm", alarm: a.externalId, anzahl: i + 2 }), at);
+        });
+      }
+    }
+  })();
+  if (!dryRun) summary.recurrencesCreated = RECUR.runAll(db, { now }).created;
+}
+
 // Zwei Musterbau-Tickets mit gespeichertem Beispiel-Vorschlag der KI-Einordnung (Karte „KI-Vorschlag"
 // in der Ticketakte) — ohne jeden API-Aufruf, die Vorschläge sind von Hand geschrieben und in der
 // Karte als „Beispiel" gekennzeichnet. Nur bei Tickets mit exakt der Demo-Beschreibung und nur, wenn
@@ -775,6 +920,36 @@ const DEMO_AI_SUGGESTIONS = [
 // Ein Demo-Ticket (Beschreibung = demoDescription) bekommt contact_central_id, wenn Kunde (central_id)
 // und Melder-E-Mail zu genau einem Kontakt passen; ohne Verknuepfung haengt der 3CX-Ablauf "am letzten
 // offenen Ticket des Kontakts vermerken" nie an einem Demo-Ticket. Idempotent: nur wo NULL.
+// Gerät am Demo-Ticket (Paket rmm-im-ticket): die Karte „Gerät“ der Ticketakte braucht ein Gerät aus der
+// IT-Dokumentation. FW-01 hat im Demo-RMM einen Agenten, PC-LAGER keinen — so zeigt die Karte beide
+// Zustände. Die Geräteliste des Kunden holt der Aufruf vorab aus doku (fetchDemoDevices); ohne Liste,
+// ohne zentrale Kundenkennung am Kunden oder bei Gerät eines anderen Kunden geschieht nichts. Ein schon
+// zugeordnetes Gerät bleibt; ein zweiter Lauf ändert nichts.
+const DEMO_DEVICE_TICKETS = [
+  { customer: PORTAL_DEMO_CUSTOMER, title: "VPN-Zugang für neuen Polier einrichten", device: "FW-01" },
+  { customer: PORTAL_DEMO_CUSTOMER, title: "Office-Lizenzen verlängern", device: "PC-LAGER" },
+];
+function linkDemoDevices(db, devices, dryRun, summary) {
+  summary.deviceRefsSet = 0;
+  if (!Array.isArray(devices) || devices.length === 0) return;
+  const byName = new Map(devices.map((d) => [d.name, d]));
+  const find = db.prepare(
+    `SELECT t.id, c.central_id FROM tickets t JOIN customers c ON c.id = t.customer_id
+      WHERE c.name = ? AND t.title = ? AND t.device_ref_json IS NULL AND c.central_id IS NOT NULL`
+  );
+  for (const spec of DEMO_DEVICE_TICKETS) {
+    const row = find.get(spec.customer, spec.title);
+    const d = byName.get(spec.device);
+    if (!row || !d || d.customerCentralId !== row.central_id) continue;
+    const v = dokuDevices.sanitizeRef({ deviceId: d.deviceId, customerCentralId: d.customerCentralId, name: d.name, key: d.key, source: d.source });
+    if (v.error) continue;
+    summary.deviceRefsSet++;
+    if (dryRun) continue;
+    db.prepare("UPDATE tickets SET device_ref_json = ? WHERE id = ? AND device_ref_json IS NULL").run(JSON.stringify(v.value), row.id);
+    db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, NULL, 'device', ?, ?)").run(row.id, JSON.stringify({ name: v.value.name, key: v.value.key, from: null }), Date.now());
+  }
+}
+
 function linkDemoContacts(db, contacts, dryRun, summary) {
   summary.contactLinksSet = 0;
   if (!Array.isArray(contacts) || !contacts.length) return;
@@ -1139,7 +1314,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting}${summary.contractsUpdated ? `, auf Geschäftszeiten umgestellt: ${summary.contractsUpdated}` : ""}${summary.contractRenewalsSet ? `, Ablaufdatum auf „in 20 Tagen“ gesetzt: ${summary.contractRenewalsSet}` : ""})`);
   console.log(`  Tickets ${verb}: ${summary.ticketsCreated} (bereits vorhanden: ${summary.ticketsExisting})`);
   console.log(`  Verlaufs-Tickets des Vormonats (Kundenbericht) ${verb}: ${summary.historyTicketsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
-  console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated} · Textvorlagen ${verb}: ${summary.textTemplatesCreated}`);
+  console.log(`  Tags ${verb}: ${summary.tagsCreated} · Ticket-Vorlagen ${verb}: ${summary.templatesCreated} · Textbausteine ${verb}: ${summary.textTemplatesCreated}`);
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
@@ -1153,8 +1328,10 @@ function printSummary(summary, dryRun) {
   console.log(`  Angebote (Demo: Entwurf, versendet, angenommen) ${verb}: ${summary.quotesCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Zufriedenheit (Demo-Bewertungen aus dem Kundenportal, eine davon schlecht) ${verb}: ${summary.csatRatingsCreated || 0}`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
+  console.log(`  Gerät an Demo-Tickets (Karte „Gerät“, FW-01 / PC-LAGER) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.deviceRefsSet || 0}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && !summary.contractRenewalsSet && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated) {
+  console.log(`  Wiederkehrende Störungen ${verb}: ${summary.recurrenceTicketsCreated || 0} Demo-Tickets (3 gleichartige + 1 Alarm 3×) · ${summary.recurrencesCreated || 0} Muster (${DEMO_RECURRENCE.customer})`);
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && !summary.contractRenewalsSet && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated && !summary.recurrenceTicketsCreated && !summary.recurrencesCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -1176,6 +1353,21 @@ async function fetchContacts() {
   }
 }
 
+// Geräteliste der Demo-Kundin aus der IT-Dokumentation (nur lesen). Ohne Secret, ohne zentrale Kennung am
+// Kunden (der Kundenstamm hat noch nicht synchronisiert) oder bei Fehler: null — der Seed läuft dann ohne
+// Geräte-Verknüpfung weiter und meldet das; ein späterer Lauf holt sie nach.
+async function fetchDemoDevices() {
+  const secret = process.env.CUSTOMERS_INTERNAL_SECRET;
+  const customer = getDb().prepare("SELECT central_id FROM customers WHERE name = ? AND central_id IS NOT NULL").get(PORTAL_DEMO_CUSTOMER);
+  if (!secret || !customer) return null;
+  const r = await dokuDevices.fetchDevices(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret });
+  if (!r.available) {
+    console.warn(`  Hinweis: Geräte nicht abrufbar (${r.reason}) — Geräte-Verknüpfung der Demo-Tickets übersprungen.`);
+    return null;
+  }
+  return r.devices;
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
@@ -1183,8 +1375,8 @@ if (require.main === module) {
     process.exit(0);
   }
   const dryRun = args.includes("--dry-run");
-  fetchContacts()
-    .then((contacts) => printSummary(run({ dryRun, contacts }), dryRun))
+  Promise.all([fetchContacts(), fetchDemoDevices()])
+    .then(([contacts, devices]) => printSummary(run({ dryRun, contacts, devices }), dryRun))
     .catch((err) => {
       console.error("Demo-Seed fehlgeschlagen:", err.message);
       process.exit(1);
@@ -1192,4 +1384,4 @@ if (require.main === module) {
 }
 
 module.exports = {
-  demoHistoryTickets, run, seedProjects, seedCsat, DEMO_CSAT, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+  demoHistoryTickets, run, seedProjects, seedCsat, DEMO_CSAT, DEMO_RECURRENCE, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_TEMPLATES, DEMO_TEXT_TEMPLATES, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };

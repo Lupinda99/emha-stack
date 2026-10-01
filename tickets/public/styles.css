@@ -100,25 +100,6 @@
 .file-item a { display: inline-flex; align-items: center; gap: 6px; }
 .file-item .muted { font-size: var(--fs-xs); }
 
-/* Auswahlliste (Vorlage wählen). */
-.pick-list { list-style: none; margin: var(--space-3) 0; padding: 0; display: grid; gap: var(--space-2); }
-.pick-item {
-  display: grid;
-  gap: 2px;
-  width: 100%;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  cursor: pointer;
-}
-.pick-item:hover { border-color: var(--accent); }
-.pick-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pick-item .muted { font-size: var(--fs-xs); }
-
 /* Die app-eigene Glocke (.notif-menu/.notif-dropdown/…) ist entfernt (Re-Audit R4, D1) — eine
    Glocke statt zwei, siehe public/index.html und app.js. */
 
@@ -177,6 +158,9 @@
 /* Wissensvorschläge aus know. */
 .kb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); font-size: var(--fs-sm); }
 .kb-list li { display: flex; align-items: flex-start; gap: var(--space-2); }
+/* Karte „Gerät“ in der Ticketakte (device-card.js): Alarme und Aktivitäten als schlichte Liste. */
+.device-card-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); font-size: var(--fs-sm); }
+.ticket-device-card .device-card-actions { margin-top: var(--space-3); }
 
 /* Laufende Zeitmessung: bleibt am unteren Rand stehen, auch beim Ansichtswechsel. */
 .timer-bar {
@@ -251,8 +235,21 @@
 /* Textvorlagen (public/text-templates.js): Label links, Knopf „Vorlage" rechts in derselben Zeile. */
 .tpl-label-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 28px; }
 .tpl-label-row .tpl-btn { padding-block: 0.15rem; }
-.tpl-menu .more-menu-list { min-width: 18rem; }
 .tt-table .tt-body { white-space: pre-line; color: var(--muted); max-width: 40rem; }
+/* Textbausteine (D3): Variablenliste, Vorschau vor dem Einfügen. Nicht Aufgelöstes ([?name]) steht
+   mit Wort und Rahmen da, nicht nur in einer Farbe. */
+.tt-vars { list-style: none; margin: var(--space-2) 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--space-1) var(--space-4); font-size: var(--fs-sm); }
+.rt-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+.rt-missing { background: transparent; color: var(--warn); font-weight: var(--fw-semibold); border-bottom: 2px dashed currentColor; }
+
+/* Aufgaben (D3): Zeile mit Ankreuzfeld, Pfeilen und Löschen; Zeilen-Editor in der Vorlage. */
+.task-input { flex: 1 1 14rem; min-width: 0; }
+.task-tools { display: inline-flex; align-items: center; gap: var(--space-1); flex-shrink: 0; }
+.task-required { margin: 0 0 var(--space-2); }
+.task-preview { margin: 0; padding-left: var(--space-5); font-size: var(--fs-sm); }
+.task-edit-list { list-style: none; margin: 0 0 var(--space-2); padding: 0; display: grid; gap: var(--space-2); }
+.task-edit-row { display: flex; align-items: center; gap: var(--space-1); }
+.task-edit-input { flex: 1; min-width: 0; }
 .chip-remove { border-style: dashed; }
 
 /* --- Spalten- und Dichtemenü ------------------------------------------------------------------ */
@@ -780,3 +777,8 @@ main.page-work #page-body > #view { margin-top: 0; }
 @media (min-width: 641px) {
   main.page-full .data-table td.num { white-space: nowrap; }
 }
+
+/* Wiederkehrende Störungen (Paket D2, recurrences.js): Ticketnummer und Datum der Tabelle „Einzelfälle“
+   brechen nicht um (die Mittelspalte der Akte ist schmal). */
+.recurrence-children .ticket-number,
+.recurrence-children .cell-date { white-space: nowrap; }

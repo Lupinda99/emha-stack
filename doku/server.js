@@ -194,6 +194,8 @@ app.use(
     fetchCentralContacts,
     // Kachel „RMM-Abdeckung" (Inventar-Abgleich, Paket P6). Erst beim Request ausgewertet (pool, TDZ).
     rmmCoverage: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
+    // Kachel „Gesundheitsscore" und Feld `health` (Paket D1). Erst beim Request ausgewertet (pool, TDZ).
+    healthScore: (customerId, url) => require("./lib/health-score-store").summaryTile(pool, customerId, { url }),
   })
 );
 
@@ -246,6 +248,8 @@ app.use(
     rmmOrphanCounts: () => rmmReconcile.orphanCountsByCustomer(pool),
     // Zentrales Protokoll (P12): settings holt audit_log ab (Feld-Allowlist lib/audit-source.js).
     auditExport: createAuditExport({ app: "doku", sources: auditSources(() => pool) }),
+    // „Kunde unter 60: n Geräte kritisch" (Gesundheitsscore, Paket D1).
+    healthAttention: (opts) => require("./lib/health-score-store").attentionItems(pool, opts),
   })
 );
 
@@ -256,6 +260,14 @@ app.use(
 app.use(
   "/api/internal/related",
   require("./lib/related").relatedRouter({ getPool: () => pool, secret: CUSTOMERS_INTERNAL_SECRET, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
+);
+// Gerätekarte der Ticketakte (Paket rmm-im-ticket, D4): GET /api/internal/devices/:key/brief. Absender
+// nur tickets (Dienst-Token, im Übergang CUSTOMERS_INTERNAL_SECRET), VOR der Sperre wie die Endpunkte
+// darüber. Der Nutzer des Tickets kommt als ?user= und X-Console-Groups; die Rechtemenge rechnet
+// briefPermissionSet() — ohne Aufrufer oder tool-doku antwortet die Route `{}` (lib/device-brief.js).
+app.use(
+  "/api/internal/devices",
+  require("./lib/device-brief").briefRouter({ getPool: () => pool, secret: CUSTOMERS_INTERNAL_SECRET, permissionsOf: (req) => briefPermissionSet(req) })
 );
 // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleiches Geheimnis und
 // gleiche Stelle wie die Fan-out-Endpunkte darüber (vor der App-Sperre), sonst 404.
@@ -412,6 +424,17 @@ app.use((req, res, next) => {
   if (/^\/api\/agent\/v1\/commands\/[^/]+\/result$/.test(req.path)) return next();
   return globalJson(req, res, next);
 });
+
+// Rückkanal doku → Ticket (Paket rmm-im-ticket, D4): kommt eine Handlung (Neustart anfragen, Skript
+// starten, Fernzugriff öffnen) mit dem Kopf X-Via-Ticket aus der Ticketakte, meldet doku sie nach
+// der erfolgreichen Antwort an tickets (interne Notiz im Ticket). Best effort — ein Ausfall von
+// tickets berührt die Handlung nicht (lib/ticket-note.js).
+const ticketNote = require("./lib/ticket-note");
+app.use(ticketNote.viaTicketMiddleware({
+  getPool: () => pool,
+  currentUser: (req) => currentUser(req),
+  notify: (note) => ticketNote.notifyTicket(note, { ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
+}));
 
 // Everything under /api is doku's own data — block any mutation for a "doku-readonly" user here,
 // once, instead of at each of the ~30 individual routes below (missing even one there would be a
@@ -1311,6 +1334,10 @@ app.post("/api/customers/:id/uebernehmen", async (req, res) => {
                        WHERE t.customer_id = $2 AND t.general_device_id IS NULL AND t.field_name = s.field_name)`,
       [sourceId, targetId]
     );
+    // 3. rmm_health_customer_daily (customer_id, day): abgeleitete Tageswerte des Gesundheitsscores
+    //    (Migration 065). Der Verlauf der Quelle entfällt — beide Kunden hätten für denselben Tag
+    //    eine Zeile; der nächste Tageslauf rechnet den zusammengeführten Kunden neu.
+    await client.query(`DELETE FROM rmm_health_customer_daily WHERE customer_id = $1`, [sourceId]);
     const tables = await takeoverTables(client);
     for (const table of tables) {
       const r = await client.query(`UPDATE "${table}" SET customer_id = $1 WHERE customer_id = $2`, [targetId, sourceId]);
@@ -4722,6 +4749,8 @@ require("./rmm-overview-routes").register(app, { pool, requirePermission });
 require("./rmm-reconcile-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 // Betriebszustand und Gerätegesundheit für RMM-Dashboard und Kunden-Überblick (Paket C).
 require("./lib/rmm-health-routes").register(app, { pool, requirePermission });
+// Gesundheitsscore je Gerät und Kunde (Paket D1): Geräteseite, Kundenakte, Lagebild.
+require("./lib/health-score-routes").register(app, { pool, requirePermission });
 require("./flag-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemoteForLock });
 const incidentRoutes = require("./incident-routes").register(app, {
   pool, requirePermission, hasPermission, logAudit, currentUser,
@@ -4949,6 +4978,16 @@ setTimeout(() => {
   runCve();
   setInterval(runCve, 2 * 60 * 60 * 1000).unref();
 }, 5 * 60 * 1000).unref();
+// Gesundheitsscore (Paket D1, lib/health-score-store.js): Tageswert je Gerät und Kunde um 05:30 Berlin;
+// fehlt beim Start schon der von gestern, sofort (Nachholen). Der Takt fragt alle 10 Minuten, ob
+// heute noch nichts gespeichert ist — ein Lauf je Tag, Advisory-Lock im Lauf.
+const healthScoreJob = require("./lib/health-score-store").createDailyJob({ pool });
+function runHealthScore() {
+  return healthScoreJob.tick()
+    .then((r) => { if (r && r.ran && r.dropped) console.log(`Gesundheitsscore: ${r.dropped} Gerät(e) unter 60 gefallen`); })
+    .catch((err) => console.error("Gesundheitsscore fehlgeschlagen:", err.message));
+}
+setInterval(runHealthScore, 10 * 60 * 1000).unref();
 // Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
 const jobEngine = require("./job-engine");
 setInterval(async () => {
@@ -6642,9 +6681,18 @@ async function consoleMayViewAgents(req) {
 async function consolePermissionSet(req) {
   // Nutzer-Kopfzeilen gelten nur vom Kundenstamm (Paket service-auth, wie consoleMayViewAgents).
   if (!serviceAuth.trustCallerContext(req, ["customers"])) return null;
-  const username = headerUtf8(req, "X-Console-Actor");
+  return permissionSetFor(headerUtf8(req, "X-Console-Actor"), req.header("X-Console-Groups") || "");
+}
+
+// Gerätekarte der Ticketakte (Paket rmm-im-ticket): dieselbe Rechtemenge, nur kommt der Nutzer von
+// tickets als ?user= (seine Gruppen als X-Console-Groups) — und nur tickets darf ihn benennen.
+async function briefPermissionSet(req) {
+  if (!serviceAuth.trustCallerContext(req, ["tickets"])) return null;
+  return permissionSetFor(String((req.query && req.query.user) || "").trim().slice(0, 150), req.header("X-Console-Groups") || "");
+}
+
+async function permissionSetFor(username, rawGroups) {
   if (!username) return null;
-  const rawGroups = req.header("X-Console-Groups") || "";
   const view = { header: (name) => (/^x-authentik-groups$/i.test(name) ? rawGroups : "") };
   const groups = headerUtf8(view, "X-Authentik-Groups").split("|").filter(Boolean);
   if (!groups.includes("admins") && !groups.includes("tool-doku")) return null;
@@ -7045,6 +7093,47 @@ function assistantRateKey(req) {
 // Plain fixed-window counter, not a sliding log — doesn't need to retain individual request
 // timestamps (bounded memory per key), at the cost of allowing a short burst right at a window
 // boundary. That trade-off is fine for "stop runaway/accidental cost", which is what this is for.
+// Zweiter Versuch, wenn die Modellantwort kein JSON war (einmal, zählt im Mengenbegrenzer mit).
+const ASSISTANT_JSON_RETRY =
+  "Deine letzte Antwort war kein gültiges JSON. Antworte jetzt NUR mit dem JSON-Objekt nach den Regeln oben — " +
+  "ohne Text davor oder danach, ohne Markdown.";
+
+// Geöffnetes Gerät aus dem Seitenkontext gegen die Datenbank: nur ein Gerät DIESES Kunden zählt.
+// device = { key, name } aus assistantForeign.pageDevice(); Ergebnis { key, name } mit dem Namen aus
+// der Datenbank, sonst null.
+async function assistantDeviceOfCustomer(customerId, device) {
+  if (!device) return null;
+  const id = Number(device.key.slice(1));
+  const { rows } = device.key[0] === "g"
+    ? await pool.query(`SELECT name FROM general_devices WHERE id = $1 AND customer_id = $2`, [id, customerId])
+    : await pool.query(`SELECT d.name FROM devices d JOIN racks r ON r.id = d.rack_id WHERE d.id = $1 AND r.customer_id = $2`, [id, customerId]);
+  return rows[0] ? { key: device.key, name: String(rows[0].name || "") } : null;
+}
+
+// Gerätename → Schlüssel innerhalb eines Kunden (Übergaben des Assistenten, assistant-handoff.js
+// nameResolvers): genau ein Gerät mit diesem Namen (ohne Groß-/Kleinschreibung) → { key }; mehrere
+// oder nur ähnliche → { candidates } für die Rückfrage; nichts → null.
+async function assistantDeviceByName(customerId, name) {
+  const text = String(name || "").trim();
+  if (!text) return null;
+  const { rows } = await pool.query(
+    `SELECT 'g' || gd.id AS key, gd.name, lower(btrim(gd.name)) = lower($2) AS exact
+       FROM general_devices gd
+      WHERE gd.customer_id = $1 AND gd.name ILIKE '%' || $3 || '%'
+     UNION ALL
+     SELECT 'r' || d.id AS key, d.name, lower(btrim(d.name)) = lower($2) AS exact
+       FROM devices d JOIN racks r ON r.id = d.rack_id
+      WHERE r.customer_id = $1 AND d.name ILIKE '%' || $3 || '%'
+      ORDER BY 3 DESC, 2 LIMIT 6`,
+    [customerId, text, text.replace(/[\\%_]/g, (c) => `\\${c}`)]
+  );
+  const exact = rows.filter((r) => r.exact);
+  if (exact.length === 1) return { key: exact[0].key };
+  const list = exact.length ? exact : rows;
+  const names = list.map((r) => r.name);
+  return { candidates: list.map((r) => (names.filter((n) => n === r.name).length > 1 ? `${r.name} (${r.key})` : r.name)) };
+}
+
 function assistantRateLimited(req) {
   const key = assistantRateKey(req);
   const now = Date.now();
@@ -7106,6 +7195,11 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
       scopeCustomerId = await centralCustomers.findLocalId(pool, pageContext.customer);
     }
     const context = await buildAssistantContext(Number.isInteger(scopeCustomerId) ? scopeCustomerId : undefined);
+    // Geöffnetes Gerät (device-page-ui.js): zählt nur, wenn es zum Kunden im Blick gehört — sonst
+    // weiß der Assistent nichts davon („dieses Gerät“ führt dann zur Rückfrage).
+    const openDevice = Number.isInteger(scopeCustomerId)
+      ? await assistantDeviceOfCustomer(scopeCustomerId, assistantForeign.pageDevice(pageContext.device))
+      : null;
     // Audit 2026-09-23: history kam ungeprüft durch — kein Array ergab einen TypeError, ein Objekt
     // als content einen 400 der API, und die Länge war nur durch die 1-MB-Grenze gedeckelt (Kosten).
     const history = (Array.isArray(req.body.history) ? req.body.history : [])
@@ -7113,10 +7207,7 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
       .filter((m) => m && typeof m.content === "string" && m.content.trim())
       .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content.slice(0, ASSISTANT_MAX_CHARS) }));
 
-    const msg = await anthropic.messages.create({
-      model: "claude-haiku-4-5-20251001",
-      max_tokens: 800,
-      system:
+    const system =
         "Du bist ein Aktions-Assistent für \"doku\", eine interne App zur Dokumentation von Kunden-Serverschränken " +
         "(Patchfelder, Switches, Verbindungen, VLANs). Du FÜHRST NIE selbst etwas aus — du übersetzt eine Anfrage in " +
         "GENAU EINEN konkreten Vorschlag, den ein Mensch danach noch bestätigen muss.\n\n" +
@@ -7143,21 +7234,33 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         assistantForeign.promptSection(assistantEntries) +
         "Aktuelle Daten (Kunden/Schränke/Geräte/Ports mit ihren echten IDs, sowie bestehende Verbindungen):\n" +
         context +
+        assistantForeign.deviceContextText(openDevice) +
         "\nRegeln:\n" +
         "- Antworte AUSSCHLIESSLICH mit validem JSON, kein Markdown drumherum.\n" +
         "- Erfinde NIEMALS eine ID, die nicht oben im Kontext steht.\n" +
+        "- Nenne in description und message NIE interne IDs (wie customer_id=33 oder port_a_id=4) — nur Namen, " +
+        "die ein Mensch kennt. IDs gehören ausschließlich in params.\n" +
         "- Ist ein belegter Port als Ziel für create_connection gemeint, oder ist ein Kunde/Schrank/Gerät nicht " +
         "eindeutig auflösbar, oder passt die Anfrage zu keiner der obigen Aktionen: " +
         '{"understood": false, "message": "<kurze, freundliche Erklärung oder Rückfrage auf Deutsch>"}\n' +
         "- Kannst du eindeutig auflösen: " +
         '{"understood": true, "action": "<einer der obigen Aktionsnamen>", ' +
         '"description": "<eine für Menschen verständliche Zusammenfassung auf Deutsch, was passieren würde>", ' +
-        '"params": {...}}',
-      messages: [...history, { role: "user", content: message }],
-    });
-
-    const raw = ((msg.content && msg.content[0] && msg.content[0].text) || "").trim();
-    const parsed = parseModelJson(raw);
+        '"params": {...}}';
+    const ask = async (turns) => {
+      const msg = await anthropic.messages.create({ model: "claude-haiku-4-5-20251001", max_tokens: 800, system, messages: turns });
+      return ((msg.content && msg.content[0] && msg.content[0].text) || "").trim();
+    };
+    const turns = [...history, { role: "user", content: message }];
+    let raw = await ask(turns);
+    let parsed = parseModelJson(raw);
+    // Nicht verwertbar: EINMAL mit dem ausdrücklichen Hinweis „nur JSON“ nachfragen. Der zweite
+    // Aufruf zählt im Mengenbegrenzer mit — ist das Kontingent erschöpft, bleibt es bei der Meldung.
+    if (!parsed && !assistantRateLimited(req)) {
+      console.error("assistant JSON parse failed, retrying once; raw model output was:", raw.slice(0, 500));
+      raw = await ask([...turns, { role: "assistant", content: raw.slice(0, 2000) || "(leer)" }, { role: "user", content: ASSISTANT_JSON_RETRY }]);
+      parsed = parseModelJson(raw);
+    }
     if (!parsed) {
       // Kaputte oder abgeschnittene Modellantwort weich abfangen statt als 500 zu enden (Bauregel
       // 17): die Anfrage war legitim, nur die Antwort nicht verwertbar. Gleiche Form wie eine
@@ -7168,6 +7271,9 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         message: "Die Antwort des Assistenten war nicht verwertbar. Bitte die Anfrage anders formulieren oder erneut versuchen.",
       });
     }
+    // Interne Kennungen nie im Text für Menschen (Prompt-Regel oben, hier der Nachfilter).
+    if (typeof parsed.description === "string") parsed.description = ASSISTANT_HANDOFF.scrubIds(parsed.description);
+    if (typeof parsed.message === "string") parsed.message = ASSISTANT_HANDOFF.scrubIds(parsed.message);
 
     // Aktion einer ANDEREN App („know.create_entry“): Übergabe statt API-Aufruf. Name und Parameter
     // gegen den Katalog geprüft, URL aus Slug + DOMAIN gebaut — nie aus dem Modelltext (Paket P5).
@@ -7179,6 +7285,8 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         const { rows } = await pool.query(`SELECT central_id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [localId]);
         return rows[0] && rows[0].central_id ? String(rows[0].central_id) : null;
       },
+      // Gerätename statt Schlüssel: nur innerhalb des Kunden im Blick, sonst Rückfrage.
+      deviceByName: Number.isInteger(scopeCustomerId) ? (name) => assistantDeviceByName(scopeCustomerId, name) : null,
     });
     if (handoffBody) return res.json(handoffBody);
 
@@ -8079,6 +8187,8 @@ initDb()
     // der Zeit vor einem Neustart soll nicht bis zu 5 Minuten in MeshCentral gelten.
     runMeshCleanup();
     runJobOwnerGuard();
+    // Gesundheitsscore: beim ersten Start des Tages nachholen (nach den Migrationen, Ereignisse laufen schon).
+    runHealthScore();
     // Feinschliff A (E11): Abschlüsse von Vorfällen an emergency nachtragen (idempotent) — beim
     // Start alles der letzten 400 Tage, danach täglich die der letzten zwei Tage (Abschluss während
     // emergency nicht erreichbar war).

@@ -761,3 +761,38 @@ test("buildSummary: Kachel „Offene Alarme“ zeigt auf die Alarme des Kunden",
   const alarm = summary.items.find((i) => i.label === "Offene Alarme");
   assert.equal(alarm.url, "https://doku.example.test/?customer=central-x#/alarme");
 });
+
+// Kachel „Gesundheitsscore" (Paket D1): Wert mit Wort, Stufe als Schwere, Link in die Kundenakte,
+// dazu das strukturierte Feld `health`. Fehlt der Wert oder scheitert er, fehlt nur diese Kachel.
+test("buildSummary: Gesundheitsscore als Kachel nach der RMM-Abdeckung und als Feld health", async () => {
+  const seen = [];
+  const summary = await buildSummary(summaryPool(), "c-1", {
+    domain: "example.test",
+    rmmCoverage: async () => ({ withAgent: 4, total: 4, exempt: 0, orphaned: 0 }),
+    healthScore: async (id, url) => {
+      seen.push([id, url]);
+      return {
+        health: { score: 58, level: "kritisch", word: "kritisch", sign: "✕", devices: 4, critical: 2, trend: { dir: "down", sign: "▼", word: "schlechter", delta: -9 } },
+        item: { kind: "count", label: "Gesundheitsscore", value: "58 · kritisch", url, severity: "critical", meta: { score: 58, critical: 2, trend: "▼ schlechter" } },
+      };
+    },
+  });
+  assert.deepEqual(seen, [[7, "https://doku.example.test/?customer=c-1#/kunde"]], "lokale id, Link in die Kundenakte mit zentraler ID");
+  const tile = summary.items.find((i) => i.label === "Gesundheitsscore");
+  assert.equal(tile.value, "58 · kritisch");
+  assert.equal(tile.severity, "critical");
+  assert.equal(summary.items.indexOf(tile), summary.items.findIndex((i) => i.label === "RMM-Abdeckung") + 1);
+  assert.equal(summary.health.score, 58);
+  assert.equal(summary.health.trend.word, "schlechter");
+});
+
+test("buildSummary: ohne Gesundheitswert oder bei Fehler keine Kachel, health null", async () => {
+  const none = await buildSummary(summaryPool(), "c-1", { domain: "example.test", healthScore: async () => null });
+  assert.ok(!none.items.some((i) => i.label === "Gesundheitsscore"));
+  assert.equal(none.health, null);
+  const broken = await buildSummary(summaryPool(), "c-1", { domain: "example.test", healthScore: async () => { throw new Error("kaputt"); } });
+  assert.equal(broken.items.length, 5);
+  assert.equal(broken.health, null);
+  const without = await buildSummary(summaryPool(), "c-1", { domain: "example.test" });
+  assert.equal(without.health, null);
+});

@@ -143,6 +143,21 @@ test("Die Timeline hält sich an das Limit und liefert nur den gefragten Kunden"
   assert.ok(r.data.events.every((e) => e.customerId === customerId));
   const fremd = await call("GET", "/api/console/timeline?customer=gibt-es-nicht", { headers: CONSOLE });
   assert.deepEqual(fremd.data.events, []);
+  assert.deepEqual(fremd.data.apps, []);
+});
+
+test("Die Timeline nennt ALLE Apps mit Ereignissen des Kunden für den Filter — unabhängig von Limit und App-Filter", async () => {
+  const all = (await call("GET", `/api/console/timeline?customer=${customerId}&limit=200`, { headers: CONSOLE })).data;
+  const expected = [...new Set(all.events.map((e) => e.app))].sort();
+  assert.ok(expected.length >= 2, "Testdaten aus mindestens zwei Apps");
+  const one = (await call("GET", `/api/console/timeline?customer=${customerId}&limit=1`, { headers: CONSOLE })).data;
+  assert.equal(one.events.length, 1);
+  assert.deepEqual(one.apps.map((a) => a.app).sort(), expected, "auch Apps, die nicht unter den neuesten Einträgen stehen");
+  assert.ok(one.apps.every((a) => typeof a.label === "string" && a.label));
+  const filtered = (await call("GET", `/api/console/timeline?customer=${customerId}&app=tickets&limit=1`, { headers: CONSOLE })).data;
+  assert.deepEqual(filtered.apps.map((a) => a.app).sort(), expected, "der gewählte Filter verengt die Auswahl nicht");
+  const azubi = (await call("GET", `/api/console/timeline?customer=${customerId}`, { headers: AZUBI })).data;
+  assert.ok(!azubi.apps.some((a) => a.app === "doku"), "nur Apps, die der Nutzer sehen darf");
 });
 
 test("Endgültiges Löschen räumt Ereignisse, Befunde und die Zuletzt-Listen mit ab", async () => {

@@ -245,7 +245,7 @@ Zwei Einträge der Seitenleiste führen auf Seiten mit eigener Unternavigation:
   Kundenantwort auf erledigte Tickets, Alarme als Tickets, KI-Einordnung, Monatsbericht),
   *E-Mail-Eingang*, *Telefonie (3CX)* und *API & Webhooks*; **Abläufe** mit *Automationen* und
   *Wartungspläne*; **Stammdaten** mit *Kategorien, Gruppen, Tags & Vorlagen*, *Zeitarten*,
-  *Textvorlagen* und *Kunden-Meldeformulare*. Ganz am Ende führt **Papierkorb ↗** in den
+  *Textbausteine* und *Kunden-Meldeformulare*. Ganz am Ende führt **Papierkorb ↗** in den
   Kundenstamm. Du siehst nur die Seiten, die du öffnen darfst. In diesem Handbuch heißen die
   Wege deshalb zum Beispiel „Einstellungen → Abläufe → Automationen“.
 
@@ -343,8 +343,8 @@ einem geschlossenen **Wieder öffnen**) und das Menü **Aktionen**.
   Zeitpunkte) samt den SLA-Fristen.
 - **In der Mitte** die Arbeit: **Beschreibung**, **Tätigkeiten**, **Kommunikation**,
   **Materialien**, der **Verlauf** und, mit 3CX, die Telefonate.
-- **Rechts** **Planung** (Termine), **Checkliste**, **Anhänge**, **Verknüpfte Tickets**,
-  **Protokolle** und **Hilfen**.
+- **Rechts** bei einem Ticket mit Gerät zuerst die Karte **Gerät** (siehe [Gerät im Ticket](#geraet-im-ticket)),
+  dann **Planung** (Termine), **Aufgaben**, **Anhänge**, **Verknüpfte Tickets**, **Protokolle** und **Hilfen**.
 
 Jede Karte lässt sich ein- und ausklappen; ob sie offen ist, merkt sich der Browser je Karte.
 Protokolle und Hilfen starten eingeklappt. Unter 1181 Pixel Breite steht unten zusätzlich eine
@@ -374,6 +374,129 @@ Leistungsnachweis dieses Tickets als PDF und die Wege ins Wissen und zu den Runb
 unten).
 
 Ein nicht abgeschickter Kommentar bleibt als Entwurf im Browser erhalten.
+
+# Textbausteine
+
+Textbausteine sind fertige Antworten und Tätigkeitsbeschreibungen, die du mit zwei Klicks einfügst.
+Sie stehen im Kommentarfeld der Akte (Knopf **Textbaustein** neben der Beschriftung), im Feld
+**Beschreibung** beim Erfassen einer Tätigkeit und in den Textfeldern der Angebote.
+
+**Einfügen:**
+
+1. **Textbaustein** anklicken. Die Auswahl hat ein Suchfeld: Auswahl öffnen und tippen, gefunden
+   werden Titel, Kürzel und Kategorie. Persönliche Bausteine stehen vor den Team-Bausteinen.
+2. Unter **Vorschau** steht der Text so, wie er eingefügt wird: Der Server setzt die Variablen für
+   dieses Ticket ein.
+3. **Einfügen** setzt den Text an die Cursorposition (ein leeres Feld wird ersetzt). Du kannst ihn
+   danach wie jeden Text bearbeiten.
+
+**Kürzel:** Hat ein Baustein ein Kürzel (zum Beispiel `/eingang`), tippst du im Textfeld
+**/eingang** und drückst **Tab**. Es öffnet sich dieselbe Auswahl mit diesem Baustein; das getippte
+Kürzel wird durch den Text ersetzt. Ist kein Baustein mit diesem Kürzel bekannt, bleibt Tab ganz
+normal Tab.
+
+**Variablen** stehen in doppelten geschweiften Klammern und werden beim Einfügen ersetzt:
+
+| Variable | Wird zu |
+|---|---|
+| `{{kunde}}` | Name des Kunden |
+| `{{ansprechpartner.vorname}}`, `{{ansprechpartner.name}}` | Vorname bzw. voller Name des Ansprechpartners (sonst des Melders) |
+| `{{ansprechpartner.anrede}}` | „Guten Tag“ mit dem Namen. Der Kundenstamm kennt keine Anrede mit Herr oder Frau, deshalb wird nichts geraten |
+| `{{ticket.nummer}}`, `{{ticket.betreff}}` | Ticketnummer (T-1001) und Betreff |
+| `{{techniker.name}}`, `{{techniker.vorname}}` | Du, also wer den Baustein einfügt |
+| `{{firma}}` | Name der eigenen Firma (Einstellungen → Unternehmen) |
+| `{{heute}}` | Heutiges Datum |
+| `{{frist}}` | SLA-Frist des Tickets mit Uhrzeit |
+
+Was sich nicht auflösen lässt (unbekannte Variable, fehlender Ansprechpartner, keine Frist), bleibt
+sichtbar als **[?name]** im Text stehen, und die Vorschau nennt es unter dem Text. Ergänze diese
+Stellen vor dem Senden. Es gibt bewusst keine Variablen für Zugangsdaten. Die frühere Schreibweise
+mit einfachen Klammern (`{kunde}`, `{ticket}`, `{melder}`, `{ich}`) gilt weiter.
+
+**Pflegen:** Einstellungen → Stammdaten → **Textbausteine**. Dort stehen zwei Karten:
+
+- **Meine Textbausteine** sind nur für dich sichtbar. Anlegen, ändern und löschen darfst du selbst;
+  niemand sonst sieht sie, auch Administratoren nicht.
+- **Team-Textbausteine** sehen alle Techniker. Anlegen, ändern, stilllegen und löschen darf nur, wer
+  das Recht **Kategorien, Tags, Vorlagen, Gruppen und Zeitarten verwalten** hat.
+
+Je Baustein pflegst du Titel, Kürzel (1 bis 20 Zeichen aus Buchstaben, Ziffern, - und _), Kategorie,
+Text und den Schalter **Aktiv**; stillgelegte Team-Bausteine bleiben in der Pflege, lassen sich aber
+nicht mehr einfügen. Die Spalte **Eingefügt** zählt, wie oft ein Baustein tatsächlich eingefügt wurde.
+Das Kürzel muss im Team eindeutig sein; ein persönliches Kürzel darf ein Team-Kürzel überdecken. Beim
+Schreiben warnt der Editor vor unbekannten Variablen. Texte an Kunden schreibst du in Sie-Form.
+Automatisierungsregeln können als „Antwort an den Melder“ nur Team-Bausteine verwenden; dort
+verschwinden nicht auflösbare Variablen statt als [?name] zu erscheinen.
+
+# Ticketvorlagen und Aufgaben
+
+Eine **Ticket-Vorlage** füllt ein neues Ticket vor und bringt eine Liste von **Aufgaben** mit, zum
+Beispiel „Neuer Mitarbeiter einrichten“ (8 Aufgaben), „Gerät austauschen“ (6) oder „Störung
+Drucker“ (4). Aufgaben sind rein intern: Der Kunde sieht sie weder im Kundenportal noch über den
+Statuslink.
+
+**Ticket aus einer Vorlage anlegen:** Im Dialog **Ticket anlegen** steht direkt unter dem Kunden
+das Feld **Vorlage** (Standard: keine, mit Suche). Die Auswahl füllt leere Felder (Titel,
+Beschreibung, Priorität, Kategorie, Gruppe) und legt die Aufgaben mit an; ein Eintrag im Verlauf hält
+fest, aus welcher Vorlage das Ticket stammt. Eine gewählte Gruppe geht der Gruppe der Vorlage vor.
+
+**Die Karte „Aufgaben“** steht rechts in der Akte:
+
+- Der Fortschritt steht als Wort in der Kartenüberschrift: **3 von 5 erledigt**.
+- Jede Aufgabe hat ein Kästchen. Beim Abhaken steht dahinter, wer es wann erledigt hat, und der
+  **Verlauf** bekommt einen Eintrag („Aufgabe erledigt: …“, auch beim Wiederöffnen).
+- Mit den **Pfeilen** schiebst du eine Aufgabe eine Stelle nach oben oder unten (auch mit der
+  Tastatur), das Papierkorb-Symbol löscht sie.
+- **Aufgabe hinzufügen** legt eine freie Aufgabe an; **Aufgaben aus Vorlage hinzufügen** hängt die
+  Aufgaben einer Vorlage hinten an (höchstens 50 je Ticket).
+
+**Pflicht vor dem Schließen:** Hat die Vorlage **Aufgaben müssen vor dem Schließen erledigt sein**
+eingeschaltet, gilt das für das Ticket. Solange etwas offen ist, fragt das Lösen oder Schließen
+nach: „Es sind noch 3 Aufgaben offen. Trotzdem schließen?“. Wer das Recht **Tickets bearbeiten** hat,
+kann bestätigen; der Verlauf hält dann „trotz 3 offener Aufgaben“ fest. Ohne das Recht gibt es kein
+„Trotzdem“. Dieselbe Rückfrage kommt beim Verschieben im Board und in der Liste. Eine
+Massenaktion und der Weg über die API lassen sich damit nicht schließen, und „Schon erledigt“ beim
+Anlegen ist mit offenen Pflicht-Aufgaben nicht möglich.
+
+**Vorlagen pflegen:** Einstellungen → Stammdaten → **Kategorien, Gruppen, Tags & Vorlagen**, Karte
+**Ticket-Vorlagen** (Recht: Kategorien, Tags, Vorlagen, Gruppen und Zeitarten verwalten). Im
+Formular stehen Name, Titel, Beschreibung, Priorität, Kategorie, **Gruppe**, Tags, die **Aufgaben**
+als Zeilen-Editor (je Zeile eine Aufgabe, Pfeile zum Umordnen, Enter legt darunter eine neue an), der
+Schalter **Aufgaben müssen vor dem Schließen erledigt sein** und **Vorlage ist aktiv**. Stillgelegte
+Vorlagen lassen sich nirgends mehr auswählen. Das Formular speichert sich selbst.
+
+**Per API:** `GET /api/public/v1/tickets/{id}/tasks` liefert die Aufgaben samt Fortschritt (Bereich
+`tickets:read`), `POST /api/public/v1/tickets/{id}/tasks/{taskId}/done` hakt eine Aufgabe ab (Bereich
+`tickets:write`, Recht „Tickets bearbeiten“). Webhooks melden das Abhaken als `ticket.updated`.
+
+# Gerät im Ticket
+
+Ist dem Ticket ein Gerät zugeordnet, steht ganz oben in der rechten Spalte die Karte **Gerät**. Sie zeigt,
+was die IT-Dokumentation und das RMM über das Gerät wissen:
+
+- den **Zustand des Agenten** mit Zeichen und Wort (online, verzögert, offline, noch nie gemeldet,
+  Quarantäne, wartet auf Freigabe) samt **letztem Kontakt**,
+- den **Gesundheitsscore** des Geräts als Zahl von 100 mit Stufe (✓ gut, ! beobachten, ✕ kritisch),
+  derselbe Wert wie auf der Geräteseite der IT-Dokumentation,
+- Kunde, Standort, **System** und **letzte IP**, ob ein **Neustart aussteht**,
+- die **offenen Alarme** mit Schwere (kritisch, Fehler, Warnung, Info) und Zeit,
+- die **letzten fünf Aktivitäten** (Skripte, Updates, Fernsitzungen) und
+- die Zahl der **Zugangsdaten**, nie ihren Inhalt.
+
+Die Angaben sind höchstens 30 Sekunden alt. Ist die IT-Dokumentation gerade nicht erreichbar, steht
+„Gerätedaten gerade nicht verfügbar“, und die Ticketakte arbeitet normal weiter. Was du siehst, richtet
+sich nach deinen Rechten: ohne das Recht „RMM ansehen“ nur Name, Typ, Kunde und Standort, ohne Zugriff auf
+die IT-Dokumentation keine Angaben.
+
+Die Knöpfe der Karte führen in die IT-Dokumentation; **ausgeführt wird dort, nicht im Ticket**:
+**Fernzugriff** (nur mit dem Recht „Fernsteuerung“ und nur, wenn das Gerät online ist; sonst steht der Knopf
+gesperrt da und nennt den Grund), **Neustart anfragen**, **Skript ausführen** und **Zur Geräteakte**. Wie es
+dort weitergeht, steht unter
+[Aus dem Ticket handeln](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien).
+
+**Gerät zuordnen oder wechseln:** in den Eigenschaften bei **Gerät** auf **zuordnen** bzw. **wechseln**. Die
+Liste zeigt die Geräte dieses Kunden; einfach lostippen, um zu suchen. Ein Gerät eines anderen Kunden lässt
+sich nicht zuordnen. Zuordnen, Wechseln (mit dem vorherigen Gerät) und Entfernen stehen im **Verlauf**.
 
 # Was die Karte „Hilfen“ kann
 
@@ -496,3 +619,44 @@ der Ticketakte. Die Vorschau zeigt, was wandert (Kommentare, Zeiten, Anhänge �
 bestätigst. Zusammenhängende, aber verschiedene Tickets werden stattdessen **verknüpft**.
 
 Tickets werden nicht gelöscht. Erledigtes wird geschlossen.
+
+# Wiederkehrende Störungen und Problem-Tickets
+
+Der Service Desk merkt selbst, wenn dieselbe Störung immer wieder kommt:
+
+- **Alarm wiederholt**: derselbe Alarm (gleiche Quelle, gleicher Prüfpunkt am gleichen Gerät)
+  hat in 30 Tagen mindestens dreimal ausgelöst. Zählt nur, wenn er dazwischen erholt war — ein
+  Alarm, der einfach weiterläuft, ist keine Wiederholung.
+- **Anfrage wiederholt**: derselbe Kunde hat in 60 Tagen mindestens dreimal ein ähnliches Ticket
+  in derselben Kategorie gemeldet („Outlook startet nicht“, „AW: Outlook startet wieder nicht“).
+  Ticketnummern, Zahlen und „AW:“/„RE:“ zählen beim Vergleich nicht.
+
+Geprüft wird beim Anlegen eines Tickets, bei jedem Alarm und einmal am Tag. Gehört ein Ticket zu
+so einem Muster, zeigt die Ticketakte oben die Karte **Wiederkehrend (4× in 30 Tagen)** mit allen
+Vorfällen. Dort hast du drei Wege:
+
+- **Problem-Ticket anlegen**: ein neues Ticket der Kategorie „Problem“ (im Kundenportal immer
+  verborgen) mit vorbefülltem Titel. Alle Vorfälle hängen daran als **Einzelfälle**.
+- **Zu Problem hinzufügen**: die Vorfälle unter ein schon offenes Problem-Ticket desselben Kunden
+  hängen (Auswahl mit Suchfeld).
+- **Ignorieren**: das Muster ist kein Problem (z. B. eine Störung beim Provider). Ein Grund ist
+  Pflicht; er steht in der Übersicht unter „Ignorierte zeigen“, dort lässt es sich auch wieder
+  anzeigen.
+
+**Passenden Wissenseintrag prüfen** sucht im Wissensportal nach dem Muster — vielleicht ist die
+Lösung schon dokumentiert.
+
+Ein Einzelfall zeigt oben „Einzelfall von Problem-Ticket T-…“ (mit „Vom Problem lösen“), das
+Problem-Ticket die Tabelle **Einzelfälle** mit dem Status jedes Falls. Ein Problem-Ticket ist nie
+selbst Einzelfall, und ein Ticket mit Einzelfällen kann nicht unter ein anderes gehängt werden.
+Wer das Problem-Ticket **löst oder schließt**, wird gefragt, ob die offenen Einzelfälle mitgehen.
+Mit „Ja“ bekommt jeder Einzelfall den jüngsten Kommentar des Problem-Tickets als interne Notiz und
+denselben Status; die Melder werden wie bei jedem Lösen benachrichtigt.
+
+Die Übersicht steht unter **Auswertung → Wiederkehrende Störungen** (Filter Kunde und Art) und braucht
+wie die übrige Auswertung das Recht „Leistungsnachweis, Monatsberichte und Auswertungen sehen“; Marker und
+Einzelfälle in der Ticketakte sieht jeder. In der Kundenakte zählt die Kachel „Wiederkehrende Muster“ mit
+(ebenfalls nur mit diesem Recht); die Startseite meldet „Wiederkehrende
+Störung bei <Kunde>“, solange es noch kein Problem-Ticket gibt. Auf der Geräteseite in der
+Dokumentation steht über den Tickets „Alarm 4× in 30 Tagen – Problem-Ticket T-…“. Für alles, was
+etwas ändert, braucht es das Recht „Tickets bearbeiten“, fürs Anlegen zusätzlich „Tickets anlegen“.

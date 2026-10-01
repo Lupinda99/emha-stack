@@ -1384,6 +1384,77 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Paket D2 wiederkehrend (2026-10-01): Problem-Tickets mit Einzelfällen (tickets.parent_id, genau
+  // eine Ebene, lib/recurrence.js checkParent) und erkannte Muster wiederkehrender Störungen
+  // (ticket_recurrences, fortgeschrieben von lib/recurrence.js). Ein gelöschtes Problem-Ticket nimmt
+  // seine Einzelfälle nicht mit (SET NULL). ticket_recurrences steht in VIS.CUSTOMER_REFS — deshalb
+  // wie alert_floods OHNE UNIQUE-Index: das Zusammenführen zweier Kunden hängt Zeilen um, und zwei
+  // gleiche Muster dürfen den Merge nicht scheitern lassen. Rein additiv.
+  {
+    version: 53,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE tickets ADD COLUMN parent_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL;
+        CREATE INDEX IF NOT EXISTS idx_tickets_parent ON tickets(parent_id);
+        CREATE TABLE IF NOT EXISTS ticket_recurrences (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          key TEXT NOT NULL,
+          title TEXT NOT NULL,
+          category TEXT,
+          device_key TEXT,
+          count INTEGER NOT NULL DEFAULT 0,
+          window_days INTEGER NOT NULL,
+          first_at INTEGER NOT NULL,
+          last_at INTEGER NOT NULL,
+          ticket_ids_json TEXT NOT NULL DEFAULT '[]',
+          problem_ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+          dismissed_at INTEGER,
+          dismissed_by TEXT,
+          dismiss_reason TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_recurrences_customer ON ticket_recurrences(customer_id, kind);
+        CREATE INDEX IF NOT EXISTS idx_recurrences_problem ON ticket_recurrences(problem_ticket_id);
+        CREATE INDEX IF NOT EXISTS idx_recurrences_last ON ticket_recurrences(last_at);
+      `);
+    },
+  },
+  // Paket D3 „vorlagen" (2026-10-01): rein
+  // additiv.
+  //  - Textbausteine (text_templates, Migration 12) bekommen einen Bereich (Team/persönlich, Besitzer),
+  //    Kategorie, Kürzel (/kurz im Antwortfeld), aktiv-Schalter und einen Einfüge-Zähler. Bestehende
+  //    Zeilen bleiben Team-Bausteine. Kürzel sind im Team eindeutig und je Besitzer eindeutig.
+  //  - Ticket-Vorlagen (ticket_templates) bekommen Gruppe, „Aufgaben vor dem Schließen erledigen“,
+  //    aktiv und Änderungszeit; die Aufgaben selbst liegen weiter in ticket_checklist (je Ticket) bzw.
+  //    checklist_json (in der Vorlage).
+  //  - tickets.require_checklist_before_close: von der Vorlage übernommen, damit das Schließen auch
+  //    dann fragt, wenn die Vorlage später geändert oder gelöscht wird.
+  {
+    version: 54,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE text_templates ADD COLUMN scope TEXT NOT NULL DEFAULT 'team' CHECK (scope IN ('team','personal'));
+        ALTER TABLE text_templates ADD COLUMN owner TEXT;
+        ALTER TABLE text_templates ADD COLUMN category TEXT;
+        ALTER TABLE text_templates ADD COLUMN shortcut TEXT;
+        ALTER TABLE text_templates ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE text_templates ADD COLUMN usage_count INTEGER NOT NULL DEFAULT 0;
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_text_templates_team_shortcut ON text_templates(shortcut) WHERE scope = 'team' AND shortcut IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_text_templates_personal_shortcut ON text_templates(owner, shortcut) WHERE scope = 'personal' AND shortcut IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_text_templates_owner ON text_templates(owner);
+
+        ALTER TABLE ticket_templates ADD COLUMN team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL;
+        ALTER TABLE ticket_templates ADD COLUMN require_checklist_before_close INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE ticket_templates ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE ticket_templates ADD COLUMN updated_at INTEGER;
+
+        ALTER TABLE tickets ADD COLUMN require_checklist_before_close INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

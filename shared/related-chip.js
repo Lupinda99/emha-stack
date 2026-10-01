@@ -285,13 +285,16 @@
       }
       close(false);
     });
-    document.addEventListener("keydown", (ev) => {
-      if (!openChip) return;
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        close(true);
-      }
-    });
+    // Esc schließt NUR das offene Popover: in der Capture-Phase am window, also vor der Fokusfalle
+    // von dialog.js (document, capture) und vor den Esc-Handlern der Overlays — sonst schließt Esc
+    // in know den ganzen Eintrag mit. Ohne offenes Popover läuft Esc unverändert weiter.
+    window.addEventListener("keydown", (ev) => {
+      if (!openChip || ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      ev.stopPropagation();
+      close(true);
+    }, true);
     // Fokus verlässt Chip und Liste: zu (nicht modal, keine Fokusfalle).
     document.addEventListener("focusin", (ev) => {
       if (!openChip) return;

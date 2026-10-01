@@ -180,3 +180,27 @@ test("Demo-Checks: einer mit Ticket „immer“, einer mit „nie“, Rest Kunde
   assert.match(src, /ticket_mode: ck\.ticketMode \|\| "inherit"/);
   assert.doesNotMatch(src, /create_ticket/);
 });
+
+// Paket D1 gesundheitsscore: Musterbau mit einem kritischen Gerät (altes kritisches Update + offener
+// Fund) und einem gesunden; der Verlauf fällt beim kritischen unter 60, das gesunde bleibt „gut“.
+test("Gesundheitsscore-Demo: kritisches und gesundes Gerät mit Agent, Verlauf passt zur Stufe", async () => {
+  const hs = require("./lib/health-score");
+  for (const [name, h] of Object.entries(rmm.HEALTH)) {
+    const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS[name] || {}));
+    assert.ok(withAgent.has(h.critical.host) && withAgent.has(h.good), `${name}: Geräte ohne Agent`);
+    assert.ok(rmm.AV[name] && rmm.AV[name].devices[h.critical.host], "der Fund braucht die Virenschutz-Demo am Gerät");
+    assert.ok(h.critical.patch.days > 30, "Update steht länger als 30 Tage aus");
+    for (const host of Object.keys(h.history)) assert.ok(withAgent.has(host), `${host}: ohne Agent`);
+    const crit = rmm.healthCurve(h.critical.host, h.history[h.critical.host]);
+    const good = rmm.healthCurve(h.good, h.history[h.good]);
+    assert.equal(crit.length, 30);
+    assert.ok(crit[0].score >= 60 && crit[29].score < 60, "fällt im Verlauf unter 60");
+    assert.ok(good.every((p) => hs.levelOf(p.score).key === "gut"), "bleibt gut");
+    const sc = rmm.SCENARIOS[name];
+    assert.ok(!sc.alerts.some((a) => a.device === h.good && ["open", "acknowledged"].includes(a.status)), "gesundes Gerät ohne offenen Alarm");
+  }
+  // Der Trockenlauf zählt Verlauf je Gerät und Kunde (30 Tage).
+  const { total } = await rmm.dryRunCounts(seed.DEMO_CUSTOMERS);
+  assert.equal(total.rmm_health_customer_daily, 30 * Object.keys(rmm.HEALTH).length);
+  assert.equal(total.rmm_health_daily % 30, 0);
+});

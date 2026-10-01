@@ -346,6 +346,10 @@ async function loadTemplates() {
   templatesCache = data.templates;
   return templatesCache;
 }
+// Für „neues Ticket“ nur aktive Vorlagen (D3: stillgelegte bleiben in der Verwaltung, lassen sich aber nicht mehr wählen).
+function activeTemplatesForNewTicket() {
+  return templatesCache.filter((tp) => tp.active !== false);
+}
 // Für den Vertragsfilter der Ticketliste. Scheitert der Abruf, bleibt das Auswahlfeld leer statt
 // die ganze Liste zu verhindern.
 async function loadContracts() {
@@ -581,13 +585,16 @@ const PAGES = {
   email: { title: "E-Mail-Eingang", group: "Allgemein", perm: "einstellungen.verwalten" },
   kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
-  textvorlagen: { title: "Textvorlagen", group: "Stammdaten" },
+  textvorlagen: { title: "Textbausteine", group: "Stammdaten" },
   contracts: { title: "Serviceverträge", group: "Service Desk" },
   customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
   abrechnung: { title: "Abrechnung", group: "Auswertung", perm: "abrechnung.laeufe" },
   report: { title: "Leistungsnachweis", group: "Auswertung", perm: "abrechnung.sehen" },
   stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
   monatsbericht: { title: "Monatsberichte", group: "Auswertung", perm: "abrechnung.sehen" },
+  // Paket D2: Muster wiederkehrender Störungen (public/recurrences.js); die Übersicht ist Teil der Auswertung
+  // und braucht deren Recht (Marker und Einzelfälle in der Ticketakte sieht jeder), Aktionen „Tickets bearbeiten“.
+  wiederkehrend: { title: "Wiederkehrende Störungen", group: "Auswertung", perm: "abrechnung.sehen" },
   telefonie: { title: "Telefonie (3CX)", group: "Allgemein", perm: "einstellungen.verwalten" },
   api: { title: "API & Webhooks", group: "Allgemein", perm: "einstellungen.verwalten" },
   admin: { title: "Einstellungen", group: "Allgemein", perm: "einstellungen.verwalten" },
@@ -1118,6 +1125,9 @@ async function renderPage(tab, query) {
   } else if (tab === "stats") {
     setPageHeader(tab);
     await renderStats();
+  } else if (tab === "wiederkehrend") {
+    setPageHeader(tab);
+    await window.ticketsRecurrence.renderPage(query); // recurrences.js
   } else if (tab === "contracts") {
     setPageHeader(tab, can("vertraege.verwalten") ? { primary: { id: "hdr-new-contract", label: "Vertrag anlegen", icon: PLUS_ICON } } : {});
     document.getElementById("hdr-new-contract")?.addEventListener("click", () => openContractDialog(null));
@@ -1137,8 +1147,8 @@ async function renderPage(tab, query) {
     setPageHeader(tab, { primary: { id: "hdr-new-api-key", label: "API-Schlüssel anlegen", icon: PLUS_ICON } });
     await renderApiPage(); // api-webhooks.js
   } else if (tab === "textvorlagen") {
-    // Für alle Nutzer (Rechte siehe lib/text-templates.js), deshalb nicht auf der Admin-Seite.
-    setPageHeader(tab, { primary: { id: "hdr-new-text-tpl", label: "Vorlage anlegen", icon: PLUS_ICON } });
+    // Für alle Nutzer (persönliche Bausteine; Team-Bausteine nur mit „Stammdaten verwalten“, Rechte siehe lib/text-templates.js), deshalb nicht auf der Admin-Seite.
+    setPageHeader(tab, { primary: { id: "hdr-new-text-tpl", label: "Textbaustein anlegen", icon: PLUS_ICON } });
     document.getElementById("hdr-new-text-tpl").addEventListener("click", () => openTextTemplateDialog(null));
     await renderTextTemplatesPage();
   } else if (tab === "automationen") {
@@ -2221,15 +2231,25 @@ async function refreshWorkView() {
   window.scrollTo(0, winY);
 }
 
-async function moveCard(ticketId, status, fromStatus) {
+// Brett/Liste: der Server hat das Schließen wegen offener Pflicht-Aufgaben abgelehnt (409 tasks_open) — fragen,
+// ob trotzdem. true = bestätigt; bei Abbruch (oder anderem Fehler) bleibt es bei der Fehlermeldung.
+async function confirmMoveWithOpenTasks(err, status) {
+  if (!err || !err.data || err.data.code !== "tasks_open" || !can("tickets.bearbeiten")) return false;
+  const verb = status === "geloest" ? "lösen" : "schließen";
+  return window.stackDialog.confirm(`${tasksOpenSentence(err.data.openTasks || 1)} Trotzdem ${verb}?`, { title: "Aufgaben noch offen", confirmLabel: `Trotzdem ${verb}` });
+}
+
+async function moveCard(ticketId, status, fromStatus, { confirmOpenTasks = false } = {}) {
   if (status === fromStatus) return;
   const live = document.getElementById("board-live");
   try {
-    await api(`/api/tickets/${ticketId}`, { method: "PATCH", body: { status } });
+    await api(`/api/tickets/${ticketId}`, { method: "PATCH", body: { status, ...(confirmOpenTasks ? { confirmOpenTasks: true } : {}) } });
     flash(`Ticket verschoben nach „${STATUS_LABELS[status]}“.`);
     boardPending = null;
     refreshWorkView();
   } catch (err) {
+    // Offene Pflicht-Aufgaben der Vorlage (D3): einmal nachfragen, dann mit Bestätigung wiederholen.
+    if (!confirmOpenTasks && (await confirmMoveWithOpenTasks(err, status))) return moveCard(ticketId, status, fromStatus, { confirmOpenTasks: true });
     if (live) live.textContent = `Verschieben fehlgeschlagen: ${err.message}`;
     flash(`Verschieben fehlgeschlagen: ${err.message}`, "warn");
     refreshWorkView();
@@ -2371,6 +2391,7 @@ async function openTicketDialog(existing, template, prefill) {
     ${sourceHint}
     <form id="ticket-form" class="stack" novalidate data-search-selects>
       ${field(`<label for="tf-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="tf-customer" required>${customerOptionsHtml(t.customerId)}</select>`)}
+      ${existing || activeTemplatesForNewTicket().length === 0 ? "" : field(`<label for="tf-template">Vorlage</label>`, `<select id="tf-template"><option value="">— keine —</option>${activeTemplatesForNewTicket().map((tp) => `<option value="${tp.id}" ${template && template.id === tp.id ? "selected" : ""}>${escapeHtml(tp.name)}${tp.checklist.length ? ` (${tp.checklist.length} ${tp.checklist.length === 1 ? "Aufgabe" : "Aufgaben"})` : ""}</option>`).join("")}</select>`, `<span class="hint" id="tf-template-hint">Füllt leere Felder vor und legt die Aufgaben der Vorlage an.</span>`)}
       ${field(`<label for="tf-title">Titel <span aria-hidden="true">*</span></label>`, `<input id="tf-title" required maxlength="200" value="${escapeHtml(t.title || "")}" placeholder="Kurz: worum geht es?">`)}
       ${field(`<label for="tf-description">Beschreibung</label>`, `<textarea id="tf-description" rows="4" maxlength="20000">${escapeHtml(t.description || "")}</textarea>`)}
       ${existing ? "" : `<div class="field-row">
@@ -2378,9 +2399,8 @@ async function openTicketDialog(existing, template, prefill) {
         ${field(`<label for="tf-assignee">Zuständig</label>`, `<select id="tf-assignee">${userOptionsHtml(t.assignee || me.username)}</select>`)}
       </div>`}
       <details class="fold" id="tf-more"${extrasFilled ? " open" : ""}>
-        <summary>Erweitert <span class="fold-count">Kategorie, Vertrag, ${existing ? "" : "Gruppe, "}Melder, Fälligkeit${existing ? "" : ", Vorlage, Gerät"}</span></summary>
+        <summary>Erweitert <span class="fold-count">Kategorie, Vertrag, ${existing ? "" : "Gruppe, "}Melder, Fälligkeit${existing ? "" : ", Gerät"}</span></summary>
         <div class="fold-body stack">
-          ${existing ? "" : field(`<label for="tf-template">Vorlage</label>`, `<select id="tf-template"><option value="">— keine —</option>${templatesCache.map((tp) => `<option value="${tp.id}" ${template && template.id === tp.id ? "selected" : ""}>${escapeHtml(tp.name)}</option>`).join("")}</select>`, `<span class="hint" id="tf-template-hint">Füllt leere Felder vor und bringt Tags und Checkliste mit.</span>`)}
           <div class="field-row">
             ${field(`<label for="tf-category">Kategorie</label>`, `<input id="tf-category" list="tf-categories" maxlength="60" value="${escapeHtml(t.category || "")}" placeholder="Störung"><datalist id="tf-categories">${categoryOptionsHtml()}</datalist>`)}
             ${field(`<label for="tf-contract">Vertrag</label>`, `<select id="tf-contract"><option value="">— automatisch (erster aktiver Vertrag) —</option></select>`)}
@@ -2531,7 +2551,12 @@ async function openTicketDialog(existing, template, prefill) {
     setIfEmpty("#tf-category", tp.category);
     const prio = overlay.querySelector("#tf-priority");
     if (prio && prio.value === "normal" && tp.priority) prio.value = tp.priority;
-    overlay.querySelector("#tf-template-hint").textContent = `Übernommen werden ${tp.checklist.length} Checklistenpunkt(e)${tp.tags.length ? ` und die Tags ${tp.tags.map((x) => x.name).join(", ")}` : ""}.`;
+    // Gruppe der Vorlage (D3): nur, wenn die Auswahl noch leer ist.
+    setIfEmpty("#tf-team", tp.teamId ? String(tp.teamId) : "");
+    const bits = [`${tp.checklist.length} ${tp.checklist.length === 1 ? "Aufgabe" : "Aufgaben"}`];
+    if (tp.tags.length) bits.push(`die Tags ${tp.tags.map((x) => x.name).join(", ")}`);
+    if (tp.teamName) bits.push(`die Gruppe ${tp.teamName}`);
+    overlay.querySelector("#tf-template-hint").textContent = `Übernommen werden ${bits.join(", ")}.${tp.requireChecklistBeforeClose && tp.checklist.length ? " Die Aufgaben müssen vor dem Schließen erledigt sein." : ""}`;
   });
 
   // „Schon erledigt": Tätigkeitsfelder ein-/ausblenden, Knopf sagt, was passiert.
@@ -2655,6 +2680,48 @@ function deviceLinkHtml(t) {
   const key = t.deviceRef.key || `g${t.deviceRef.deviceId}`;
   const url = t.customerCentralId ? moduleUrl("doku", "/#/geraet", { customer: t.customerCentralId, device: key }) : null;
   return url ? `<a href="${url}">${name}</a>` : name;
+}
+// Wiederkehrende Störungen (Paket D2, public/recurrences.js): Eltern-Chip, Marker und Kinder-Tabelle.
+function recurrenceCardsHtml(t) {
+  const R = window.ticketsRecurrence;
+  if (!R) return "";
+  const canEdit = can("tickets.bearbeiten");
+  return `${R.parentHtml(t, { canEdit })}${R.markerHtml(t.recurrence, { canEdit, fmt: fmtDate })}${R.childrenHtml(t, { fmt: fmtDate })}`;
+}
+function problemEventText(p) {
+  const other = p.other != null ? `T-${p.other}` : "einem Problem-Ticket";
+  if (p.aktion === "eingehaengt") return `Als Einzelfall an Problem-Ticket ${other} gehängt`;
+  if (p.aktion === "einzelfall") return `Einzelfall ${other} angehängt`;
+  if (p.aktion === "ausgehaengt") return `Vom Problem-Ticket ${other} gelöst`;
+  if (p.aktion === "einzelfall_entfernt") return `Einzelfall ${other} entfernt`;
+  if (p.aktion === "mitgeloest") return `Mit Problem-Ticket ${other} ${p.status === "geschlossen" ? "geschlossen" : "gelöst"}`;
+  return `Problem-Ticket ${other}`;
+}
+// Karte „Gerät“ in der rechten Spalte (Paket rmm-im-ticket, D4; Markup und Adressen in device-card.js):
+// Zustand des Geräts aus doku und Knöpfe, die als Übergabe in doku weiterführen. Die Karte entsteht
+// sofort mit Ladezustand und wird nach der Antwort von GET /api/tickets/:id/device-brief ersetzt.
+function deviceCardHtml(t, result) {
+  if (!t.deviceRef || !window.ticketDeviceCard) return "";
+  return window.ticketDeviceCard.cardHtml({
+    ticket: { id: t.id, number: t.number, deviceKey: t.deviceRef.key || `g${t.deviceRef.deviceId}`, deviceName: t.deviceRef.name || "", customerCentralId: t.customerCentralId || "" },
+    result,
+    base: window.stack && window.stack.url ? window.stack.url("doku") : null,
+    escape: escapeHtml,
+    fmt: window.stackFormat,
+  });
+}
+async function loadDeviceCard(t) {
+  if (!document.getElementById("ticket-device-card")) return;
+  let result;
+  try {
+    result = await api(`/api/tickets/${t.id}/device-brief`);
+  } catch {
+    result = { available: false, degraded: true, word: "Gerätedaten gerade nicht verfügbar" };
+  }
+  const card = document.getElementById("ticket-device-card");
+  if (!card || String(activeTicketId) !== String(t.id)) return; // inzwischen eine andere Akte
+  card.outerHTML = deviceCardHtml(t, result);
+  document.querySelectorAll("#ticket-device-card [data-device-why]").forEach((b) => b.addEventListener("click", () => window.stackDialog.warn(b.dataset.deviceWhy)));
 }
 // Alarm → Ticket (Paket alarm-ticket): woher das Ticket kam. Zustand mit Zeichen UND Wort, nicht
 // nur Farbe; der Link führt zurück zum Alarm (Monitor in status, Alarm in doku, Watchlist in lookup).
@@ -2799,12 +2866,13 @@ function eventTextFor(e) {
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
   if (e.kind === "call") return `Anruf ${p.richtung === "ausgehend" ? "an" : "von"} ${p.nummer || "unbekannt"} (${({ Inbound: "eingehend", Outbound: "ausgehend", Missed: "verpasst", Notanswered: "nicht angenommen" })[p.art] || p.art}${p.dauerSekunden ? `, ${Math.floor(p.dauerSekunden / 60)}:${String(p.dauerSekunden % 60).padStart(2, "0")} min` : ""}${p.nebenstelle ? `, Nebenstelle ${p.nebenstelle}` : ""}) protokolliert`;
   if (e.kind === "call_booked") return `Tätigkeit aus Anruf erfasst (${p.minutes} Minuten)`;
-  if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}`;
+  if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}${p.offeneAufgaben ? ` – trotz ${p.offeneAufgaben} offener ${p.offeneAufgaben === 1 ? "Aufgabe" : "Aufgaben"}` : ""}`;
   if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
   if (e.kind === "team") return `Gruppe: ${p.from || "keine"} → ${p.to || "keine"}`;
   if (e.kind === "project") return `Projekt: ${p.from || "keins"} → ${p.to || "keins"}${p.deleted ? " (Projekt gelöscht)" : ""}${p.customerChanged ? " (Kundenwechsel)" : ""}`;
   if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
   if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
+  if (e.kind === "problem") return problemEventText(p);
   if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en)${p.materials ? `, ${p.materials} Material(ien)` : ""}${p.appointments ? `, ${p.appointments} Termin(e)` : ""})` : `In T-${p.other} zusammengeführt`;
   if (e.kind === "automation") {
     const steps = Array.isArray(p.schritte) && p.schritte.length ? `: ${p.schritte.join("; ")}` : "";
@@ -2812,12 +2880,17 @@ function eventTextFor(e) {
     return `Automatisierungsregel „${p.name}“ ${lead}${steps}`;
   }
   if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
-  if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
+  if (e.kind === "device") {
+    if (p.removed) return `Gerätezuordnung entfernt${p.from ? `: ${p.from}` : ""}`;
+    return p.from ? `Gerät gewechselt: ${p.from} → ${p.name}` : `Gerät zugeordnet: ${p.name}`;
+  }
   if (e.kind === "public_reply") return p.quelle === "portal" ? `Antwort über das Kundenportal${p.author ? ` (${p.author})` : ""}` : "Antwort des Melders über den Statuslink";
   if (e.kind === "customer") return `Kunde geändert${p.von || p.nach ? `: ${p.von || "—"} → ${p.nach || "—"}` : ""}${entryMoveText(p)}`;
   if (e.kind === "ticket_changed") return ticketChangedText(p);
   if (e.kind === "tag") return p.added ? "Tag hinzugefügt" : "Tag entfernt";
   if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
+  if (e.kind === "task") return p.done ? `✓ Aufgabe erledigt: ${p.text}` : `Aufgabe wieder geöffnet: ${p.text}`;
+  if (e.kind === "tasks_template") return `${p.count === 1 ? "1 Aufgabe" : `${p.count} Aufgaben`} aus Vorlage „${p.name}“ hinzugefügt`;
   if (e.kind === "mail_in") return `Aus einer E-Mail angelegt${p.postfach ? ` (Postfach „${p.postfach}“${p.regel ? `, Regel „${p.regel}“` : ""})` : p.regel ? ` (Regel „${p.regel}“)` : ""}`;
   if (e.kind === "mail_in_mismatch") return `Betreff nannte T-${p.betreffNummer}, Absender gehört aber nicht zu diesem Vorgang — als neuer Vorgang angelegt`;
   if (e.kind === "mail_attachment_rejected") return `Anhang „${p.filename}“ nicht übernommen: Inhalt passt nicht zur Dateiendung`;
@@ -3166,7 +3239,8 @@ function ticketRelatedHtml(t) {
 async function renderTicketDetail(id) {
   const gen = ++ticketDetailGen;
   const stale = () => gen !== ticketDetailGen || activeTicketId !== id;
-  await Promise.all([loadCustomers(), loadUsers(), loadTeams().catch(() => []), loadTags(), loadActivityTypes().catch(() => ({}))]);
+  // loadTemplates: „Aufgaben aus Vorlage hinzufügen“ (tasks.js) braucht die Ticket-Vorlagen auch beim direkten Öffnen der Akte.
+  await Promise.all([loadCustomers(), loadUsers(), loadTeams().catch(() => []), loadTags(), loadTemplates().catch(() => []), loadActivityTypes().catch(() => ({}))]);
   if (stale()) return false;
   let t;
   try {
@@ -3270,7 +3344,7 @@ async function renderTicketDetail(id) {
                 ${t.contacts.map((c) => `<option value="${escapeHtml(c.id)}" ${String(t.contactCentralId || "") === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
               </select></dd>` : ""}
             <dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</dd>
-            <dt>Gerät</dt><dd class="prop-inline">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</dd>
+            <dt>Gerät</dt><dd class="prop-inline">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "wechseln" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</dd>
             ${projectFactHtml(t)}
             <dt id="tag-bar-label">Tags</dt><dd class="fact-tags">
               <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
@@ -3314,6 +3388,7 @@ async function renderTicketDetail(id) {
 
       <div class="work-col is-scroll ticket-col" role="region" aria-label="Arbeit am Ticket">
         ${alertOriginHtml(t)}
+        ${recurrenceCardsHtml(t)}
         ${aiSuggestionCardHtml(t)}
         ${knowPromptCardHtml(t)}
         <section class="card" data-fold="desc" aria-labelledby="h-desc">
@@ -3374,23 +3449,11 @@ async function renderTicketDetail(id) {
       </div>
 
       <div class="work-col is-scroll ticket-col" role="region" aria-label="Planung, Anhänge und Hilfen">
+        ${deviceCardHtml(t, null)}
+
         ${appointmentCardHtml(t)}
 
-        ${foldCardHtml("fold-check", "Checkliste", t.checklist.length === 0 ? "0" : `${t.checklistDone} von ${t.checklist.length} erledigt`, `
-          ${t.checklist.length === 0 ? "" : `<ul class="checklist">${t.checklist.map((i) => `<li class="check-item${i.done ? " is-done" : ""}">
-            <input type="checkbox" id="chk-${i.id}" data-id="${i.id}" class="check-box"${i.done ? " checked" : ""}>
-            <label for="chk-${i.id}">${escapeHtml(i.text)}</label>
-            <span class="check-meta muted">${i.done ? `✓ ${escapeHtml(i.doneByName || "")}${i.doneAt ? `, ${fmtDate(i.doneAt)}` : ""}` : ""}</span>
-            <button type="button" class="btn-icon check-del no-print" data-id="${i.id}" title="Punkt löschen" aria-label="Punkt „${escapeHtml(i.text)}“ löschen">${TRASH_ICON}</button>
-          </li>`).join("")}</ul>`}
-          <div>
-            <form id="check-form" class="toolbar no-print">
-              <label class="sr-only" for="check-text">Neuer Punkt</label>
-              <input id="check-text" maxlength="200" placeholder="Neuer Punkt, z. B. „Rückruf beim Kunden“" style="flex:1;">
-              <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Punkt hinzufügen</button>
-            </form>
-            <p class="field-error form-error" hidden></p>
-          </div>`, { open: t.checklist.length > 0 })}
+        ${foldCardHtml("fold-check", "Aufgaben", taskFoldCount(t.checklist.length, t.checklistDone), tasksBodyHtml(t, { editable: can("tickets.bearbeiten"), templates: taskTemplatesAvailable() }), { open: t.checklist.length > 0 })}
 
         ${foldCardHtml("fold-files", "Anhänge", t.attachments.length, `
           ${t.attachments.length === 0 ? `<p class="muted">Erlaubt sind ${escapeHtml((meta.limits.attachmentExtensions || []).map((e) => "." + e).join(", "))} bis ${fmtBytes(meta.limits.attachmentBytes)} je Datei.</p>` : `<ul class="file-list">${t.attachments.map((a) => attachmentItemHtml(a, t.customerPortalEnabled)).join("")}</ul>`}
@@ -3497,8 +3560,20 @@ async function renderTicketDetail(id) {
   // oder ein Objekt mit Begleitwünschen für das PATCH ({} bzw. { appointmentsOnClose }).
   // `confirmed`: die Abschlussfrage ist schon gestellt (Zeitmessung-Dialog nennt den Abschluss mit) —
   // dann keine zweite Bestätigung für denselben Vorgang.
+  let capturedTaskExtra = {};
   async function confirmStatusIfNeeded(status, { confirmed = false } = {}) {
     if (status !== "geloest" && status !== "geschlossen") return {};
+    // Offene Pflicht-Aufgaben der Vorlage (D3, tasks.js) zuerst: ohne Bestätigung lehnt der Server ab, ohne
+    // Recht „Tickets bearbeiten“ gibt es kein „Trotzdem“. Nach der Zeitmessung (confirmed) wurde schon gefragt —
+    // die Antwort wartet in capturedTaskExtra, damit dieselbe Frage nicht zweimal kommt.
+    let taskExtra = {};
+    if (confirmed) {
+      taskExtra = capturedTaskExtra;
+      capturedTaskExtra = {};
+    } else {
+      taskExtra = await confirmOpenTasksBeforeClose(t, status);
+      if (!taskExtra) return false;
+    }
     const closeVerb = status === "geloest" ? "lösen" : "schließen";
     const mailNote = status === "geloest" && canReply && t.reporterEmail ? ` Der Melder ${t.reporterEmail} wird benachrichtigt.` : "";
     // Laufende Zeitmessung dieses Tickets: sonst liefe sie nach dem Abschluss weiter (W0-2).
@@ -3524,6 +3599,7 @@ async function renderTicketDetail(id) {
       timerState = null;
       paintTimerBar();
       if (choice === "capture") {
+        capturedTaskExtra = taskExtra; // der Abschluss wird nach dem Erfassen wiederholt (confirmed) — ohne die Aufgaben-Frage noch einmal
         const sameDay = localIsoDay(new Date(stopped.startedAt)) === localIsoDay(new Date());
         openActivityDialog({
           ticketId: t.id,
@@ -3547,7 +3623,7 @@ async function renderTicketDetail(id) {
       }
       flash("Zeitmessung verworfen.", "warn");
     }
-    const extra = {};
+    const extra = { ...taskExtra };
     const future = futureAppointmentsOf(t);
     if (future.length) {
       const choice = await choiceDialog({
@@ -3567,6 +3643,14 @@ async function renderTicketDetail(id) {
     const actForm = document.getElementById("act-form");
     const pendingActivity = actForm && ["act-desc", "act-dur"].some((id) => String(actForm.querySelector(`#${id}`)?.value || "").trim());
     if (pendingActivity && !(await window.stackDialog.confirm("Im Feld „Tätigkeit erfassen“ steht noch eine nicht erfasste Tätigkeit. Trotzdem abschließen? Der Entwurf bleibt erhalten, erscheint aber nicht im Leistungsnachweis.", { title: "Tätigkeit noch nicht erfasst", confirmLabel: "Trotzdem abschließen" }))) return false;
+    // Problem-Ticket (Paket D2): offene Einzelfälle nur auf ausdrückliche Rückfrage mitlösen. „Nein“
+    // bricht nicht ab — dann wird nur dieses Ticket gelöst bzw. geschlossen.
+    const openChildren = (t.children || []).filter((c) => c.status !== "geloest" && c.status !== "geschlossen");
+    if (openChildren.length && window.ticketsRecurrence) {
+      extra.resolveChildren = await window.stackDialog.confirm(window.ticketsRecurrence.childrenQuestion(openChildren.length, status), {
+        title: "Einzelfälle mitnehmen?", confirmLabel: `Ja, ${status === "geloest" ? "mitlösen" : "mitschließen"}`, cancelLabel: "Nein, nur dieses Ticket", danger: false,
+      });
+    }
     const ok = confirmed || await confirmCloseDialog({
       title: status === "geloest" ? "Ticket lösen?" : "Ticket schließen?",
       primaryLabel: status === "geloest" ? "Lösen" : "Schließen",
@@ -3619,6 +3703,7 @@ async function renderTicketDetail(id) {
 
   wireAiSuggestionCard(t, () => renderTicketDetail(t.id));
   wireKnowPromptCard(t, render);
+  window.ticketsRecurrence?.wireTicket(t, { rerender: () => renderTicketDetail(t.id) });
 
   // --- Gemeinsame Wege für Kopf, Aktionsleiste und Menü „Aktionen" ---
   // Kopf (ab 1181 px immer sichtbar) und Aktionsleiste unten (nur darunter) lösen dieselben
@@ -3761,38 +3846,8 @@ async function renderTicketDetail(id) {
     }
   }));
 
-  // --- Checkliste ---
-  const checkForm = document.getElementById("check-form");
-  const checkBox = checkForm.parentElement;
-  checkForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const text = document.getElementById("check-text").value.trim();
-    if (!text) { showFormError(checkBox, "Text erforderlich."); return; }
-    try {
-      await api(`/api/tickets/${t.id}/checklist`, { method: "POST", body: { text } });
-      render();
-    } catch (err) {
-      showFormError(checkBox, err.message);
-    }
-  });
-  view.querySelectorAll(".check-box").forEach((box) => box.addEventListener("change", async () => {
-    try {
-      await api(`/api/checklist/${box.dataset.id}`, { method: "PATCH", body: { done: box.checked } });
-      render();
-    } catch (err) {
-      box.checked = !box.checked;
-      showFormError(checkBox, err.message);
-    }
-  }));
-  view.querySelectorAll(".check-del").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog("Diesen Punkt aus der Checkliste löschen?"))) return;
-    try {
-      await api(`/api/checklist/${b.dataset.id}`, { method: "DELETE" });
-      render();
-    } catch (err) {
-      showFormError(checkBox, err.message);
-    }
-  }));
+  // --- Aufgaben (public/tasks.js) ---
+  wireTasks(view, t, { rerender: render });
 
   // --- Anhänge ---
   const attachForm = document.getElementById("attach-form");
@@ -3931,6 +3986,7 @@ async function renderTicketDetail(id) {
   loadKnowledge(t.id);
   loadRunbooks(t);
   loadTicketShares(t);
+  if (t.deviceRef) loadDeviceCard(t);
   // Ein laufender Timer, der hier gestoppt wurde, hat seine Minuten ins Schnellformular gelegt.
   applyPendingTimerPrefill(t.id);
   gateTicketWrites();
@@ -4110,28 +4166,41 @@ async function openDevicePicker(t) {
     overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
     return;
   }
+  // Auswahl mit Suchfeld (shared/select-search.js): lange Geräteliste, Name · Typ · Standort. Das Gerät
+  // des Tickets ist vorgewählt; „Zuordnen“ geht erst bei einem anderen. Der Server schreibt den Verlauf.
+  const P = window.ticketDeviceCard;
+  const currentKey = t.deviceRef ? t.deviceRef.key || `g${t.deviceRef.deviceId}` : null;
   overlay.querySelector(".dialog-card").innerHTML = `
-    <h2>Gerät zuordnen</h2>
-    <p class="muted">Die Liste kommt aus der IT-Dokumentation. Am Ticket bleibt nur ein Verweis stehen — Gerätedaten werden nicht kopiert.</p>
-    <ul class="pick-list">
-      ${data.devices.map((d) => `<li><button type="button" class="pick-item" data-device="${escapeHtml(JSON.stringify(d))}">
-        <strong>${escapeHtml(d.name)}</strong>
-        <span class="muted">${escapeHtml([d.type, d.location].filter(Boolean).join(" · ") || "ohne weitere Angaben")}</span>
-      </button></li>`).join("")}
-    </ul>
-    <p class="field-error form-error" hidden></p>
-    <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button></div>`;
+    <h2>${t.deviceRef ? "Gerät wechseln" : "Gerät zuordnen"}</h2>
+    <p class="muted">Die Liste kommt aus der IT-Dokumentation. Am Ticket bleibt nur ein Verweis stehen — Gerätedaten werden nicht kopiert. Die Änderung steht im Verlauf.</p>
+    <form id="device-form" class="stack">
+      ${field(`<label for="device-select">Gerät</label>`, `<select id="device-select" data-search>${P.pickerOptionsHtml(data.devices, currentKey, escapeHtml)}</select>`, `<span class="hint">${data.devices.length} ${data.devices.length === 1 ? "Gerät" : "Geräte"} dieses Kunden. Zum Suchen einfach lostippen.</span>`)}
+      <p class="field-error form-error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary" id="device-save" disabled>Zuordnen</button>
+      </div>
+    </form>`;
+  const select = overlay.querySelector("#device-select");
+  const save = overlay.querySelector("#device-save");
+  const refresh = () => { save.disabled = !P.pickerState(data.devices, select.value, currentKey).changed; };
+  select.addEventListener("change", refresh);
   overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
-  overlay.querySelectorAll(".pick-item").forEach((b) => b.addEventListener("click", async () => {
+  overlay.querySelector("#device-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const { ref, changed } = P.pickerState(data.devices, select.value, currentKey);
+    if (!ref || !changed) return;
+    save.disabled = true;
     try {
-      const deviceRef = JSON.parse(b.dataset.device);
-      await api(`/api/tickets/${t.id}/device`, { method: "PUT", body: { deviceRef } });
+      await api(`/api/tickets/${t.id}/device`, { method: "PUT", body: { deviceRef: ref } });
       overlay.remove();
       render();
     } catch (err) {
       showFormError(overlay, err.message);
+      refresh();
     }
-  }));
+  });
+  select.focus();
 }
 
 // Verknüpfen und Zusammenführen sprechen von der Ticketnummer, die Schnittstelle von der
@@ -5470,16 +5539,17 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="tpl">
       <div class="card-head"><h2>Ticket-Vorlagen</h2><span class="muted">${templates.templates.length}</span></div>
-      <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Tags und eine Checkliste. In der Ticketliste steht dafür „Neu aus Vorlage“.</p>
+      <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Gruppe, Tags und eine Liste von Aufgaben. Wer „Aufgaben vor dem Schließen erledigen“ einschaltet, wird beim Lösen oder Schließen gefragt, solange etwas offen ist. Beim Anlegen eines Tickets steht die Vorlage unter „Vorlage“; Aufgaben lassen sich auch später aus einer Vorlage hinzufügen. Stillgelegte Vorlagen sind nirgends mehr wählbar.</p>
       ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorlagen</caption>
-        <thead><tr><th scope="col">Vorlage</th><th scope="col">Titel</th><th scope="col">Priorität</th><th scope="col">Kategorie</th><th scope="col" class="num">Checkliste</th><th scope="col">Tags</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <thead><tr><th scope="col">Vorlage</th><th scope="col">Titel</th><th scope="col">Priorität</th><th scope="col">Gruppe</th><th scope="col" class="num">Aufgaben</th><th scope="col">Tags</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${templates.templates.map((t) => `<tr data-row-menu="">
-          <td><button type="button" class="row-link tpl-edit" data-id="${t.id}">${escapeHtml(t.name)}</button></td>
+          <td><button type="button" class="row-link tpl-edit" data-id="${t.id}">${escapeHtml(t.name)}</button>${t.category ? `<br><span class="muted text-xs">${escapeHtml(t.category)}</span>` : ""}</td>
           <td>${escapeHtml(t.title)}</td>
           <td>${priorityBadge(t.priority)}</td>
-          <td>${t.category ? escapeHtml(t.category) : "—"}</td>
-          <td class="num">${t.checklist.length}</td>
+          <td>${t.teamName ? escapeHtml(t.teamName) : "—"}</td>
+          <td class="num">${t.checklist.length}${t.requireChecklistBeforeClose && t.checklist.length ? `<br><span class="muted text-xs">Pflicht vor dem Schließen</span>` : ""}</td>
           <td>${t.tags.length ? tagListHtml(t.tags) : "—"}</td>
+          <td>${t.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Stillgelegt</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm tpl-del" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Löschen</button>
           </div></td>
@@ -5972,19 +6042,26 @@ function openTagDialog(data) {
 }
 
 function openTemplateDialog(existing) {
-  const t = existing || { priority: "normal", checklist: [], tagIds: [] };
+  const t = existing || { priority: "normal", checklist: [], tagIds: [], teamId: null, requireChecklistBeforeClose: false, active: true };
   const overlay = openDialog(`
-    <h2>${existing ? "Vorlage bearbeiten" : "Vorlage anlegen"}</h2>
+    <h2>${existing ? "Ticket-Vorlage bearbeiten" : "Ticket-Vorlage anlegen"}</h2>
     <form id="tpl-form" class="stack">
-      ${field(`<label for="tp-name">Name der Vorlage <span aria-hidden="true">*</span></label>`, `<input id="tp-name" required maxlength="120" value="${escapeHtml(t.name || "")}" placeholder="Neuer Mitarbeiter">`)}
+      ${field(`<label for="tp-name">Name der Vorlage <span aria-hidden="true">*</span></label>`, `<input id="tp-name" required maxlength="120" value="${escapeHtml(t.name || "")}" placeholder="Neuer Mitarbeiter einrichten">`)}
       ${field(`<label for="tp-title">Titel des Tickets <span aria-hidden="true">*</span></label>`, `<input id="tp-title" required maxlength="200" value="${escapeHtml(t.title || "")}" placeholder="Arbeitsplatz einrichten">`)}
       ${field(`<label for="tp-desc">Beschreibung</label>`, `<textarea id="tp-desc" rows="3" maxlength="20000">${escapeHtml(t.description || "")}</textarea>`)}
-      <div class="field-row">
-        ${field(`<label for="tp-prio">Priorität</label>`, `<select id="tp-prio">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
-        ${field(`<label for="tp-cat">Kategorie</label>`, `<input id="tp-cat" list="tp-cats" maxlength="60" value="${escapeHtml(t.category || "")}"><datalist id="tp-cats">${categoryOptionsHtml()}</datalist>`)}
+      ${field(`<label for="tp-prio">Priorität</label>`, `<select id="tp-prio">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
+      ${field(`<label for="tp-cat">Kategorie</label>`, `<input id="tp-cat" list="tp-cats" maxlength="60" value="${escapeHtml(t.category || "")}"><datalist id="tp-cats">${categoryOptionsHtml()}</datalist>`)}
+      ${teamsCache.length ? field(`<label for="tp-team">Gruppe</label>`, `<select id="tp-team" data-search>${teamOptionsHtml(t.teamId || "")}</select>`, `<span class="hint">Neue Tickets aus dieser Vorlage gehen an die Gruppe, wenn beim Anlegen keine andere gewählt wird.</span>`) : ""}
+      ${tagsCache.length ? `<fieldset class="field-group"><legend>Tags</legend><div class="chips">${tagsCache.map((x) => `<label class="check"><input type="checkbox" class="tp-tag" value="${x.id}" ${t.tagIds.includes(x.id) ? "checked" : ""}> ${escapeHtml(x.name)}</label>`).join("")}</div></fieldset>` : ""}
+      ${taskEditorHtml(t.checklist || [], { id: "tp-tasks", label: "Aufgaben", max: meta.limits.checklistItems })}
+      <div class="field">
+        <label class="switch-line"><input type="checkbox" role="switch" id="tp-required" ${t.requireChecklistBeforeClose ? "checked" : ""}> Aufgaben müssen vor dem Schließen erledigt sein</label>
+        <span class="hint">Beim Lösen oder Schließen kommt eine Rückfrage, solange Aufgaben offen sind; per API und Massenaktion geht es dann gar nicht.</span>
       </div>
-      ${tagsCache.length ? `<fieldset class="field-group"><legend>Tags</legend><div class="chips">${tagsCache.map((x) => `<label class="check-line"><input type="checkbox" class="tp-tag" value="${x.id}" ${t.tagIds.includes(x.id) ? "checked" : ""}> ${escapeHtml(x.name)}</label>`).join("")}</div></fieldset>` : ""}
-      ${field(`<label for="tp-check">Checkliste</label>`, `<textarea id="tp-check" rows="5" placeholder="Ein Punkt je Zeile">${escapeHtml((t.checklist || []).join("\n"))}</textarea>`, `<span class="hint">Ein Punkt je Zeile, höchstens ${meta.limits.checklistItems}.</span>`)}
+      <div class="field">
+        <label class="switch-line"><input type="checkbox" role="switch" id="tp-active" ${t.active !== false ? "checked" : ""}> Vorlage ist aktiv</label>
+        <span class="hint">Stillgelegte Vorlagen bleiben hier stehen, lassen sich aber nicht mehr auswählen.</span>
+      </div>
       <p class="field-error form-error" hidden></p>
       ${existing
         ? `<div class="actions"><span class="autosave-status" id="tp-status" role="status" aria-live="polite"></span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>`
@@ -5992,17 +6069,23 @@ function openTemplateDialog(existing) {
     </form>
   `);
   const readTemplate = () => {
+    const team = overlay.querySelector("#tp-team");
     const body = {
       name: overlay.querySelector("#tp-name").value,
       title: overlay.querySelector("#tp-title").value,
       description: overlay.querySelector("#tp-desc").value,
       priority: overlay.querySelector("#tp-prio").value,
       category: overlay.querySelector("#tp-cat").value,
+      teamId: team && team.value ? Number(team.value) : null,
       tagIds: [...overlay.querySelectorAll(".tp-tag")].filter((c) => c.checked).map((c) => Number(c.value)),
-      checklist: overlay.querySelector("#tp-check").value.split("\n").map((s) => s.trim()).filter(Boolean),
+      checklist: readTaskEditor(overlay.querySelector("#tp-tasks")),
+      requireChecklistBeforeClose: overlay.querySelector("#tp-required").checked,
+      active: overlay.querySelector("#tp-active").checked,
     };
     return body;
   };
+  // Zeilen-Editor (tasks.js): jede Änderung gilt dem Formular wie eine Eingabe (automatisches Speichern).
+  wireTaskEditor(overlay.querySelector("#tp-tasks"), { onChange: () => overlay.querySelector("#tpl-form").dispatchEvent(new Event("input", { bubbles: true })) });
   // Bestehende Vorlage: automatisch speichern; eine neue wird erst mit „Vorlage anlegen" erzeugt.
   if (existing) {
     wireAutosaveDialog(overlay, "#tpl-form", {
@@ -6365,7 +6448,7 @@ function autLogHtml(data) {
 async function openAutomationDialog(existing) {
   // RMM-Regeln haben eine eigene, einfache Maske (public/rmm-rules.js).
   if (existing && isRmmTrigger(existing.trigger)) return openRmmRuleDialog(existing);
-  const templates = (await loadTextTemplates().catch(() => [])).filter((t) => t.kind === "reply");
+  const templates = (await loadTextTemplates().catch(() => [])).filter((t) => t.kind === "reply" && t.scope === "team");
   await Promise.all([loadTeams().catch(() => []), loadTags().catch(() => [])]);
   const ctx = { templates };
   const a = existing || { trigger: "anlage", active: true };

@@ -69,7 +69,7 @@ der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstam
    Rechnungs-Export ist ein Knopf im Kopf des Leistungsnachweises, Adresse `#/report?export=invoice`). Die
    **Einstellungen** haben links eine Unternavigation (`.side-nav`): **Allgemein** (Einstellungen, E-Mail-Eingang,
    Telefonie, API & Webhooks), **Abläufe** (Automationen, Wartungspläne), **Stammdaten** (Kategorien/Gruppen/
-   Tags/Vorlagen, Zeitarten, Textvorlagen, Kunden-Meldeformulare) und „Papierkorb ↗“ im Kundenstamm. Jede Seite hat
+   Tags/Vorlagen, Zeitarten, Textbausteine, Kunden-Meldeformulare) und „Papierkorb ↗“ im Kundenstamm. Jede Seite hat
    ihre alte Adresse behalten. Der Kopf jeder Ansicht ist `setHeader({ crumbs, title, icon, stripe, fav, quick,
    intro, status, actions, menuHtml, tabs })` in `public/app.js` (kompakte Form `.view-header.page-head`,
    `shared/tokens.css` 11.2); Logik der Leiste in `public/work-shell-map.js`.
@@ -982,11 +982,30 @@ Portal `portal/public/angebote.{html,js}`. Handbuch: Kapitel „Angebote und Bes
   Umbenennen zieht bestehende Tickets mit; Deaktivieren nimmt die Kategorie aus der Auswahl,
   lässt sie an bestehenden Tickets aber stehen. Löschen einer benutzten Kategorie verlangt eine
   ausdrückliche Bestätigung (die Tickets behalten den Text).
-- **Ticket-Vorlagen** füllen Titel, Beschreibung, Priorität, Kategorie, Tags und eine Checkliste
-  vor. In der Ticketliste steht dafür „Neu aus Vorlage“; danach lässt sich noch alles ändern.
-  Höchstens 50 Checklistenpunkte je Vorlage.
-- **Checkliste** am Ticket: Punkte hinzufügen, abhaken (mit Name und Zeitpunkt), umbenennen,
-  löschen. Das Kästchen ist 24 × 24 px groß, der Fortschritt steht als „x von y erledigt“ dabei.
+- **Ticket-Vorlagen** (`ticket_templates`) füllen Titel, Beschreibung, Priorität, Kategorie, Gruppe,
+  Tags und eine Liste von Aufgaben vor (Paket D3, Migration 54). Im Dialog „Ticket anlegen“ steht
+  „Vorlage“ direkt unter dem Kunden; danach lässt sich noch alles ändern. Höchstens 50 Aufgaben je
+  Vorlage. Eine Vorlage kann **stillgelegt** werden (nicht mehr wählbar) und „Aufgaben vor dem
+  Schließen erledigen“ verlangen: der Wert wandert beim Anlegen nach `tickets.require_checklist_before_close`.
+  Pflegen darf nur, wer „Stammdaten verwalten“ hat; Demo: „Neuer Mitarbeiter einrichten“, „Gerät austauschen“,
+  „Störung Drucker“.
+- **Aufgaben** am Ticket (Tabelle `ticket_checklist`, Karte „Aufgaben“): hinzufügen, abhaken (mit Name und
+  Zeitpunkt; Verlaufseintrag `task`, nur bei echter Änderung), umbenennen, löschen, per Pfeilknopf umordnen
+  (`PATCH /api/checklist/:id {move}`), nachträglich aus einer Vorlage anhängen
+  (`POST /api/tickets/:id/checklist/from-template`, Verlaufseintrag `tasks_template`). Das Kästchen ist
+  24 × 24 px groß (`label.check`), der Fortschritt steht als „x von y erledigt“ dabei. Offene Pflicht-Aufgaben
+  sperren das Lösen/Schließen ohne Bestätigung (409 `tasks_open`, Bestätigung `confirmOpenTasks` mit dem
+  Recht „Tickets bearbeiten“; Massenaktion, API und „sofort erledigt“ beim Anlegen lehnen ab; Automatik,
+  Mail-Eingang, Zusammenführen und Portal nicht betroffen). Aufgaben sind nie im Kundenportal oder
+  Statuslink sichtbar. API v1: `GET /tickets/:id/tasks`, `POST /tickets/:id/tasks/:taskId/done`.
+- **Textbausteine** (`text_templates`, Routen `/api/text-templates`): Antworten und Tätigkeitsbeschreibungen mit
+  Bereich Team/persönlich, Kürzel (`/kurz` + Tab im Textfeld), Kategorie, aktiv und Einfüge-Zähler. Team-Bausteine
+  pflegt nur „Stammdaten verwalten“; persönliche sieht niemand sonst (404, auch nicht Administratoren).
+  Variablen `{{kunde}}`, `{{ansprechpartner.vorname|name|anrede}}`, `{{ticket.nummer|betreff}}`,
+  `{{techniker.name|vorname}}`, `{{firma}}`, `{{heute}}`, `{{frist}}` löst der Server auf
+  (`lib/reply-templates.js`, Kern `public/reply-template-core.js`); Unbekanntes bleibt als `[?name]` stehen, die
+  Vorschau (`POST /api/text-templates/:id/render`) zeigt es vor dem Einfügen, `…/:id/use` zählt. Automatisierungs-
+  regeln verwenden nur Team-Bausteine.
 
 ### Anhänge
 - Upload am Ticket und an einem Kommentar (dort gehen die Dateien bei „An Melder senden“ als
@@ -1183,6 +1202,18 @@ der Eingang über `TICKETS_IMAP_*` bzw. den zentralen Konnektor, Priorität norm
   vorbelegten Kunden wie sonst auch (`GET /api/customers/:id/devices`) und wählt darin den
   passenden Eintrag automatisch vor (Feld „Gerät“ im aufgeklappten „Erweitert“-Bereich) — genau
   dieselbe Zuordnung, die auch über „Gerät zuordnen“ von Hand entstünde.
+- **Karte „Gerät“ (Paket rmm-im-ticket)**: bei Gerätebezug steht oben in der rechten Spalte der Akte eine Karte mit dem
+  Zustand des Geräts aus doku (`GET /api/tickets/:id/device-brief` → `lib/device-brief.js` → doku `GET
+  /api/internal/devices/:key/brief`; Nutzer als `?user=`, Gruppen als `X-Console-Groups`, Antwort bereinigt, 30 s Zwischenspeicher
+  je Gerät und Nutzer, Ausfall 10 s, bei doku-Ausfall „Gerätedaten gerade nicht verfügbar“). Die Knöpfe „Fernzugriff“ (nur
+  mit Recht und online), „Neustart anfragen“, „Skript ausführen“ und „Zur Geräteakte“ sind Übergabe-Links nach doku
+  (`public/device-card.js`; `from=tickets:T-<Nr>&ticket=<id>&action=…`) — ausgeführt wird dort. **Rückkanal:** doku meldet
+  die Handlung nach Erfolg mit `POST /api/internal/tickets/:id/rmm-note` (Dienst-Token nur von doku; Übergang
+  `CUSTOMERS_INTERNAL_SECRET`; `kind` reboot|script|remote, `outcome` done|held, `detail`, `deviceKey`, `customer`, `actor`):
+  interne Notiz (Autor `doku`, Wortlaut baut tickets), nur wenn Gerät und Kunde zum Ticket passen (409), 410 bei unbekanntem
+  Ticket, höchstens 40 je Ticket und Stunde (429), ohne Wirkung auf Status, Reaktionszeit und Benachrichtigungen.
+  **Gerät zuordnen/wechseln:** `PUT /api/tickets/:id/device` prüft, dass das Gerät zum Kunden des Tickets gehört (400), und
+  schreibt Verlauf (`device`: zugeordnet / gewechselt mit vorherigem Namen / entfernt).
 - **Geräteliste (Sammelaufruf)**: `GET /api/internal/devices/tickets-by-device?customer=&devices=`
   liefert die Zahl offener Tickets zu bis zu 200 Geräteschlüsseln in einem Aufruf — für die
   Spalte „Tickets offen“ von doku's Geräteliste, dieselbe Auth wie oben. Anders als

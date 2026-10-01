@@ -1671,12 +1671,25 @@ Verknüpfen-Formular).
 **Interne Endpunkte** (`X-Internal-Auth: CUSTOMERS_INTERNAL_SECRET`, wie die übrigen
 `/api/internal/*`-Routen im Stack):
 
+*In doku hinein:* `GET /api/internal/devices/:key/brief?user=&customer=` (Absender nur tickets, Dienst-Token; Übergang
+`CUSTOMERS_INTERNAL_SECRET`) liefert die Gerätekarte der Ticketakte — Gerät, Typ, Kunde, Standort, Agent mit Wort und
+letztem Kontakt, System, letzte IP, offene Alarme, die letzten fünf Aktivitäten (Befehle, Updates, Fernsitzungen),
+ausstehender Neustart, Zugangsdaten nur als Zahl und die Knöpfe-Rechte (`can.remote|reboot|script`). Der Nutzer des Tickets
+kommt als `?user=`, seine Gruppen als `X-Console-Groups`; ohne Aufrufer oder tool-doku antwortet die Route `{}`, RMM-Angaben
+nur mit `rmm.view`, die Zahl der Zugangsdaten nur mit `doku.secrets`. Code `lib/device-brief.js`, Test `device-brief.test.js`.
+Die Oberfläche liest die Übergabe aus der Ticketakte (`?customer&device&from=tickets:T-<Nr>&ticket&action=remote|reboot|script`)
+in `public/ticket-handoff.js`: nur diese drei Namen, Ziel Fernsteuerung / Details › Benutzer und Anmeldungen / Skripte,
+Hinweis und Fokus, nie ein Klick.
+
+*Aus doku heraus:*
+
 | Endpunkt | App | Zweck |
 |---|---|---|
 | `GET /api/internal/monitors/by-target?targets=` | status | Monitore zu bis zu 200 Zielen (IP/Hostname) |
 | `POST /api/internal/monitors/from-device` | status | legt einen Ping-Monitor auf ein Gerät an |
 | `GET /api/internal/devices/tickets?customer=&device=` | tickets | offene/letzte 10 erledigte Tickets EINES Geräts |
 | `GET /api/internal/devices/tickets-by-device?customer=&devices=` | tickets | offene Tickets zu bis zu 200 Geräteschlüsseln (Geräteliste) |
+| `POST /api/internal/tickets/:id/rmm-note` | tickets | Rückkanal: nach einer Handlung aus einer Ticket-Übergabe (Neustart anfragen, Skript, Fernzugriff) eine interne Notiz ins Ticket (`lib/ticket-note.js`; Kopf `X-Via-Ticket`, nur nach 2xx, Best effort) |
 | `GET /api/internal/search?q=` | know | bis zu 5 Wissenstreffer (bestehender Endpunkt, wie in tickets' `lib/know-search.js`) |
 | `GET /api/internal/customers/:centralId/summary` | doku | Kachel „Geräte: N, davon M mit Problemen“ für customers (`central-customers.js` `buildSummary`) |
 | `GET /api/internal/devices/runs?customer=&device=` | runbooks | Durchläufe eines Geräts (Karte „Runbooks“, Ausbau-Runde 2026-09-24 "Rückverweise") |
@@ -2164,3 +2177,32 @@ zu bemerken.
   bleibt. Die globale Schreibsperre für Lesende (`server.js`) nimmt diese Pfade aus (`isUserNavPath`) — ein
   Stern ist keine Doku-Änderung. Tests: `work-shell-map.test.js`, `user-nav-routes.test.js`,
   `user-nav-db.test.js` (`TEST_DB=1`).
+
+## Gesundheitsscore je Gerät und Kunde (Paket D1, 2026-10-01)
+
+- **Berechnung** `lib/health-score.js` (rein): Start 100, Abzüge als Konstanten (`WEIGHTS`, Grenzen `LIMITS`), Untergrenze 0,
+  Gründe `[{ key, points, text }]` absteigend, Garantie nur als Hinweis (`hints`). Stufen `LEVELS`: gut ≥ 85 (✓), beobachten ≥ 60
+  (!), kritisch (✕). `customerScore` (Mittel), `trendOf` (▲ besser / ▼ schlechter / – unverändert), `droppedBelow` (≥ 60 → < 60).
+- **Eingaben** `lib/health-score-store.js`: aktive Agenten (nicht Quarantäne/Freigabe) lebender Kunden; Offline-Anteil aus
+  `rmm_device_metrics_hourly` (letzte 168 Stunden, ohne Stundenwerte keine Aussage), Patches `severity IN (Critical, Important)` im
+  Zustand ausstehend nach `first_seen_at`, abgelehnte (Kunde vor global) zählen nicht; Virenschutz über `av.evaluate` mit der
+  wirksamen Richtlinie (`bulkPolicyResolver`), Funde `av.threatSummary().open`; überwachte Sicherungsaufträge (`monitored`, nicht
+  `missing`, Backup-Überwachung nicht aus); Systemlaufwerk (C:, sonst /) aus dem letzten Messwert; offene Alarme je Gerät;
+  Neustart seit dem ersten Messwert der laufenden `pending_reboot`-Strecke; `warranty_until`. Ausgenommene Geräte (`rmm_exempt`)
+  haben einen Wert, zählen aber weder im Kundenmittel noch im Lagebild; ein Gerät mit zwei Agenten zählt einmal (schlechterer Wert).
+- **Speicher** (Migration 065): `rmm_health_daily (agent_id, day)` mit `reasons_json`, `rmm_health_customer_daily (customer_id, day)`
+  mit `devices`. Tageslauf `runDaily` (05:30 Berlin; fehlt gestern, sofort; `createDailyJob().tick()` alle 10 min und beim Start),
+  eine Transaktion mit Advisory-Lock, Upsert je Tag (idempotent), heute nicht mehr Zählendes wird gelöscht. Aufbewahrung 400 Tage
+  (`retention.js`). Kundenübernahme verwirft die Tageswerte der Quelle (PK-Konflikt, server.js).
+- **Ereignis** `device.health_dropped` (`lib/doku-events.js healthDropped`, `data: { device, score, previous?, reason? }`): einmal je
+  Unterschreitung (Vergleich mit dem heutigen Stand, sonst dem letzten früheren Tag), in der Transaktion des Tageslaufs, nie für
+  Demo-Kunden, nie ohne Vortag.
+- **Lesen**: `GET /api/rmm/health-score/agents/:id` (live, `stored`, Verlauf 30 Tage), `/customers/:id` (Kundenwert, Trend gegen vor
+  7 Tagen, Zähler, schlechteste Geräte; ohne Tageswert live), `/overview` (Verteilung, schlechteste 10; vor dem ersten Lauf live,
+  5 min gemerkt) — alles `rmm.view`. Summary-Fan-out: Kachel „Gesundheitsscore“ (`value` „58 · kritisch“, Schwere aus der Stufe,
+  `meta` mit Trend und kritischen Geräten) und Feld `health`; Attention `doku:health-low:<kunde>:<tag>` „Kunde unter 60: n Geräte
+  kritisch“ (warning). Oberfläche `public/health-score-ui.js`.
+- Demo: `seed-demo-rmm.js` `HEALTH` (Musterbau: PC-KRUEGER kritisch mit Update seit 41 Tagen und offenem Fund samt
+  Bedrohungsalarm, SRV-DC01 gut, 30 Tage Verlauf je Agent und Kunde), Nachzug `seed-demo.js runHealth` (Marke `rmm_demo_health`).
+- Tests: `lib/health-score.test.js`, `lib/health-score-store.test.js`, `lib/health-score-routes.test.js` (express),
+  `lib/health-score-db.test.js` (`TEST_DB=1`), `health-score-ui.test.js`, `central-customers.test.js`, `console-api.test.js`.

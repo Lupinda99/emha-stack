@@ -46,6 +46,9 @@ const RULES = [
   [/^GET$/, /^\/api\/reports\//, "abrechnung.sehen"],
   // Zufriedenheit (P16 csat): die Auswertung braucht dasselbe Recht wie die Berichte.
   [/^GET$/, /^\/api\/csat\//, "abrechnung.sehen"],
+  // Wiederkehrende Störungen (Paket D2): die Übersicht (Liste aller Muster) gehört zur Auswertung;
+  // einzelne Muster, Wissenssuche und der Marker in der Ticketakte bleiben ohne Recht lesbar.
+  [/^GET$/, /^\/api\/recurrences$/, "abrechnung.sehen"],
   // Projekte light (Welle 4): Lesen mit „Projekte sehen“, Schreiben mit „Projekte bearbeiten“
   // (Aufgaben inklusive). Die Zuordnung eines Tickets prüft server.js zusätzlich im PATCH.
   [WRITE, /^\/api\/(projects(\/\d+(\/tasks)?)?|project-tasks\/\d+)$/, "projekte.bearbeiten"],
@@ -60,6 +63,10 @@ const RULES = [
   [/^DELETE$/, /^\/api\/protocols\/\d+$/, "tickets.protokolle-loeschen"],
   [/^(PUT|PATCH)$/, /^\/api\/tickets\/\d+$/, "tickets.bearbeiten"],
   [WRITE, /^\/api\/(tickets\/\d+\/(tags|links|complaint|device|checklist|attachments|know-entry|runbook-start|protocols|ai-suggestion)(\/.*)?|checklist\/\d+)$/, "tickets.bearbeiten"],
+  // Wiederkehrende Störungen (Paket D2): ein Problem-Ticket anlegen ist Bearbeiten UND Anlegen;
+  // Hinzufügen, Ignorieren und Einhängen (Eltern/Kind) sind Bearbeiten.
+  [/^POST$/, /^\/api\/recurrences\/\d+\/problem$/, ["tickets.bearbeiten", "tickets.anlegen"]],
+  [WRITE, /^\/api\/(recurrences\/\d+\/(attach|dismiss)|tickets\/\d+\/parent)$/, "tickets.bearbeiten"],
 ];
 
 // Express vergleicht Pfade ohne Groß-/Kleinschreibung und ignoriert einen Schrägstrich am Ende —

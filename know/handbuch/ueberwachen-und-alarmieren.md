@@ -715,6 +715,10 @@ Standort ausfällt“). Drei Spalten, jede scrollt für sich:
   **✓ Gesund · ! Aufmerksamkeit · ✕ Kritisch · ○ Offline**, je mit Zahl und Prozent. Jeder Eintrag
   öffnet die Gerätetabelle mit diesem Zustand. Die Uhrzeit „Aktualisiert …“ sagt, wie frisch die
   Zahlen sind (höchstens etwa 30 Sekunden alt); der Knopf **Neu laden** rechnet neu.
+- **Mitte, Gesundheitsscore**: wie viele Geräte gerade **gut**, zu **beobachten** oder **kritisch** sind
+  (Balken und Legende mit Zeichen), dieselbe Verteilung über die Kunden und die **schlechtesten 10
+  Geräte** mit ihrem Hauptgrund; ein Klick öffnet das Gerät. Wie der Wert entsteht, steht im Abschnitt
+  „Gesundheitsscore“.
 - **Mitte, Gerätegesundheit**: die Zahlen in vier Gruppen, jede Zeile mit Zeichen, Zahl und Link
   (Tabelle unten).
 - **Rechts, Ausgeführte Aktionen** der letzten 7 Tage: Windows-Updates installiert (führt in
@@ -766,6 +770,48 @@ versuchen**; Bedenkzeit und Neu gemeldet bleiben trotzdem bedienbar.
 Die Zahlen an den Reitern Kunden, Geräte und Alarme zählen die Zeilen der Liste dahinter. Dieselben
 Listen Patching, Software und Aktivitäten gibt es beim Kunden als gleichnamige Reiter (nur dieser
 Kunde) und am Gerät (nur dieses Gerät).
+
+## Gesundheitsscore
+
+Jedes Gerät mit aktivem Agent bekommt einen Wert von **0 bis 100**. Er beginnt bei 100; für jedes
+Problem wird etwas abgezogen, nie unter 0. Die Stufe steht immer als Zeichen und Wort daneben:
+**✓ gut** ab 85, **! beobachten** ab 60, **✕ kritisch** darunter.
+
+| Bereich | Abzug |
+|---|---|
+| Erreichbarkeit | länger als 24 Stunden offline −30; in den letzten 7 Tagen mehr als 20 % der Zeit offline −10 (im Wartungsfenster zählt beides nicht) |
+| Windows-Updates | kritische oder wichtige Updates, die länger als 30 Tage ausstehen −20, sonst länger als 7 Tage −10; fehlgeschlagene Updates −10. Abgelehnte Updates zählen nicht |
+| Virenschutz | kein wirksamer Virenschutz oder Echtzeitschutz aus −20; offener Fund −25; Signaturen älter als 7 Tage −10 |
+| Datensicherung (nur mit überwachtem Sicherungsauftrag) | letzter Lauf fehlgeschlagen −20; seit mehr als 3 Tagen kein Erfolg −15 |
+| Speicher | Systemlaufwerk unter 10 % frei −15, unter 20 % frei −5 |
+| Alarme | je offener Alarm mit Schwere hoch (kritisch, Fehler) −15, mittel (Warnung) −5, zusammen höchstens −25 |
+| Neustart | länger als 14 Tage ausstehend −5 |
+| Garantie | abgelaufen: nur Hinweis, kein Abzug |
+
+**Wo du ihn siehst**
+
+- **Geräteseite › Überblick**, Karte **Gesundheit**: die Zahl, das Wort, jeder Abzug als eigene Zeile
+  („Patches offen > 30 Tage (kritisch/wichtig) −20“), Hinweise und der Verlauf der letzten 30 Tage.
+  Fährst du mit der Maus über die Linie, steht für jeden Tag Datum und Wert da; die gestrichelten Linien
+  sind die Schwellen 85 und 60. Die Karte rechnet beim Öffnen neu.
+- **Kunde › Überblick**, Karte **Gesundheitsscore**: der Mittelwert über alle aktiven Geräte des Kunden,
+  der Trend gegenüber der Vorwoche (**▲ besser**, **▼ schlechter**, **– unverändert**), wie viele Geräte
+  je Stufe, der Verlauf und die Geräte, die Pflege brauchen.
+- **RMM › Dashboard**: Verteilung über alle Kunden und die schlechtesten 10 Geräte (siehe oben).
+- **Kundenakte im Kundenstamm**: die Zeile **Gesundheitsscore** in der Kachel der Dokumentation (Wert,
+  Wort, Trend, kritische Geräte); ein kritischer Wert steht auch in der Risikoliste.
+
+**Was nicht zählt**: Agenten in Quarantäne oder vor der Freigabe bekommen keinen Wert. Ein Gerät, das im
+Abgleich als „ohne Agent (begründet)“ markiert ist, hat zwar seinen eigenen Wert, fließt aber nicht in
+den Kundenwert ein. Hat ein Gerät zwei Agenten, zählt es im Kundenwert einmal (mit dem schlechteren
+Wert). Ein Kunde ohne aktives Gerät mit Agent hat keinen Wert.
+
+**Tageswert und Meldungen**: Jeden Morgen um 05:30 wird für jedes Gerät und jeden Kunden ein Tageswert
+gespeichert (war doku zu der Zeit aus, holt es den Lauf beim Start nach); daraus entstehen Verlauf und
+Trend, aufbewahrt 400 Tage. Fällt ein Gerät dabei unter 60, entsteht **einmal** das Ereignis „Gesundheitsscore
+unter 60“ (Zeitleiste des Kunden, Webhook `device.health_dropped`). Liegt ein ganzer Kunde unter 60,
+steht in der Aufgabenliste „Kunde unter 60: n Geräte kritisch“. Sehen darf das alles, wer RMM ansehen
+darf (auch mit Nur-Lesen-Recht).
 
 ## Alarme und Konfiguration
 
@@ -847,6 +893,23 @@ als geplante Aufgabe, Version), des Funktionsschalters (Neustart und Herunterfah
 aus), der Richtlinie des Geräts oder eines Notaus —, steht ausgegraut da. Ein Klick auf das Symbol,
 der Hinweis am Menüeintrag und die gelbe Hinweisleiste über dem geöffneten Werkzeug nennen den Grund,
 etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale Einstellungen)“.
+
+## Aus dem Ticket handeln
+
+Die Karte **Gerät** in der Ticketakte (siehe [Gerät im Ticket](kapitel:stoerung-bearbeiten#geraet-im-ticket))
+zeigt den Zustand des Geräts und hat drei Knöpfe, die auf die Geräteseite führen: **Fernzugriff** (zur
+Fernsteuerung), **Neustart anfragen** (zu Details › Benutzer und Anmeldungen) und **Skript ausführen** (zu den
+Skripten). Oben auf der Seite steht dann „Aus Ticket T-… geöffnet“, und das passende Feld hat den Fokus. Es ist
+**noch nichts ausgeführt**: das passiert erst mit deinem Klick, mit den Rechten, Richtlinien, der Bedenkzeit und
+dem Verlauf wie bei jeder anderen Handlung am Gerät. Ist die Aktion hier gerade nicht möglich (Recht fehlt,
+kein Agent, Richtlinie), sagt der Hinweis das, und die Geräteakte steht trotzdem offen.
+
+Nach einer erfolgreichen Handlung schreibt die IT-Dokumentation eine **interne Notiz ins Ticket**, zum Beispiel
+„Neustart angefragt von … (Gerät …)“, „Skript „…“ gestartet von …“ oder „Fernzugriff (Desktop) gestartet von …“;
+läuft bei einem Server die Bedenkzeit, steht „vorgemerkt, die Bedenkzeit läuft“. Die Notiz zählt nicht als
+Antwort an den Melder, ändert den Status nicht und löst keine Benachrichtigung aus. Ist das Ticket gerade nicht
+erreichbar, bleibt die Handlung trotzdem gültig und steht im Verlauf des Geräts. Die Verbindung gilt 30 Minuten
+im selben Browser-Tab, und die Notiz erscheint nur, wenn das Gerät zum Ticket gehört.
 
 ## Richtlinien: was der Agent darf
 

@@ -91,6 +91,23 @@ curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"
   -d '{"status":"geloest"}' "$API/tickets/345/status"
 ```
 
+Hat die Ticket-Vorlage „Aufgaben müssen vor dem Schließen erledigt sein“ eingeschaltet und sind
+noch Aufgaben offen, antwortet der Aufruf mit `409` (`conflict`). Erst die Aufgaben abhaken
+(siehe unten), dann schließen.
+
+**Aufgaben eines Tickets** lesen und abhaken (Bereich `tickets:read` bzw. `tickets:write`; `done`
+ist optional, `false` öffnet die Aufgabe wieder; wiederholen ändert nichts):
+
+```
+curl -H "Authorization: Bearer $KEY" "$API/tickets/345/tasks"
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{}' "$API/tickets/345/tasks/17/done"
+```
+
+Die Antwort nennt je Aufgabe `id`, `position`, `text`, `done`, `doneAt`, `doneBy` und unter `summary`
+den Fortschritt (`total`, `done`, `open`, `requiredBeforeClose`). Webhooks melden das Abhaken als
+`ticket.updated`.
+
 **Zeit erfassen:**
 
 ```
@@ -169,8 +186,8 @@ zeigt sie nach Werkzeug gruppiert. Sie kommen über den Kundenstamm (das gemeins
 
 | Werkzeug | Ereignisse | Recht des Besitzers |
 |---|---|---|
-| Service Desk | `ticket.closed`, `ticket.sla_at_risk`, `ticket.assigned`, `ticket.csat_answered` | Ticket sichtbar wie in der Liste |
-| Dokumentation | `device.offline`, `device.online`, `device.created`, `device.linked`, `alarm.raised`, `alarm.resolved`, `backup.failed`, `backup.ok_again`, `av.threat`, `patch.failed` | RMM ansehen |
+| Service Desk | `ticket.closed`, `ticket.sla_at_risk`, `ticket.assigned`, `ticket.csat_answered`, `ticket.recurrence_detected` (wiederkehrende Störung erkannt) | Ticket sichtbar wie in der Liste |
+| Dokumentation | `device.offline`, `device.online`, `device.created`, `device.linked`, `alarm.raised`, `alarm.resolved`, `backup.failed`, `backup.ok_again`, `av.threat`, `patch.failed`, `device.health_dropped` | RMM ansehen |
 | Dokumentation | `credential.viewed` (nur wer welche Zugangsdaten aufgedeckt hat, nie der Inhalt) | Passwörter sehen |
 | Monitoring | `monitor.failed`, `monitor.recovered`, `backup.heartbeat.missed` | – |
 | Kundenstamm | `customer.created`, `customer.updated`, `customer.merged`, `customer.deleted`, `customer.restored`, `customer.purged` | – |

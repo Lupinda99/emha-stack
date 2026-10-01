@@ -303,7 +303,7 @@ async function renderCustomerDashboard(customerId) {
   view.innerHTML = loadingHtml("Lädt Kunden-Überblick...");
   const rmm = can("rmm.view");
   // Alle RMM-Abrufe hängen an rmm.view (die Routen verlangen es): ohne das Recht kein Aufruf, also auch keine 403.
-  const [dash, sum, actions, overview, agentsRes, fileList, fleetRes] = await Promise.all([
+  const [dash, sum, actions, overview, agentsRes, fileList, fleetRes, healthRes] = await Promise.all([
     api(`/api/customers/${customerId}/dashboard`),
     rmm ? rmmFleetSummary(customerId).catch(() => null) : null,
     rmm ? api(`/api/rmm/actions-summary?customerId=${customerId}&days=7`).catch(() => null) : null,
@@ -311,6 +311,8 @@ async function renderCustomerDashboard(customerId) {
     rmm ? api(`/api/customers/${customerId}/agents`).catch(() => null) : null,
     api(`/api/customers/${customerId}/device-file-list`).catch(() => null),
     rmm ? api(`/api/rmm/fleet?customer=${customerId}&pageSize=500&flags=1`).catch(() => null) : null,
+    // Gesundheitsscore des Kunden (Paket D1, health-score-ui.js); fällt er aus, fehlt nur die Karte.
+    rmm ? api(`/api/rmm/health-score/customers/${customerId}`).catch(() => null) : null,
   ]);
   if (dpRouteMoved(token)) return;
   const { customer, locations, counts, deviceTypes, expiringLicenses, expiring, recent, topTags } = dash;
@@ -334,7 +336,8 @@ async function renderCustomerDashboard(customerId) {
   // Ein Kunde ohne Agent hat keinen Betriebszustand: statt einer Mitte voller Nullen das Doku-Layout und der Weg zum ersten Agenten (Review N6).
   const noAgents = Boolean(sum) && sum.agents.total === 0 && sum.agentDevices === 0;
   if (sum && !noAgents) {
-    mid = rmmBucketCardHtml(sum, { scope: "customer", customerId }) + rmmProblemCardHtml(sum, { scope: "customer", customerId }) + types;
+    const healthCard = healthRes && window.dokuHealthScore ? window.dokuHealthScore.customerCardHtml(healthRes, { customerId }) : "";
+    mid = rmmBucketCardHtml(sum, { scope: "customer", customerId }) + healthCard + rmmProblemCardHtml(sum, { scope: "customer", customerId }) + types;
     right = rmmActionsCardHtml(actions, { scope: "customer", customerId }) + docu + locs + lics + changes;
   } else {
     // Ohne RMM (Recht) oder ohne Agenten: nur der Dokumentationsteil, auf drei Spalten verteilt — keine leere Spalte.

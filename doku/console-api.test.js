@@ -325,6 +325,27 @@ test("buildAttention: mehr als drei Geräte ohne Agent → info-Eintrag mit Woch
   assert.ok(broken.items.some((i) => i.id === "doku:alert:9"));
 });
 
+// Gesundheitsscore (Paket D1): „Kunde unter 60" kommt aus lib/health-score-store.js; hier nur die
+// Verdrahtung — Link und Kunde über die zentrale ID, ein Fehler kippt die übrigen Befunde nicht.
+test("buildAttention: Kunde unter 60 mit zentraler ID im Link; Fehler der Quelle lässt den Rest stehen", async () => {
+  const seen = [];
+  const healthAttention = async ({ link, customer }) => {
+    seen.push(link(7));
+    return [{ id: "doku:health-low:7:2026-10-01", dedupeKey: "health-low:7:2026-10-01", severity: "warning", module: "doku", customer: customer(7),
+      object: { type: "Gesundheitsscore", label: "Gesundheitsscore 52 · kritisch", url: link(7) }, problem: "Kunde unter 60: 2 Geräte kritisch",
+      since: null, impact: null, owner: null, ownerName: null, action: { label: "Gesundheit ansehen", url: link(7) }, dueAt: null }];
+  };
+  const { items } = await buildAttention(attentionPool(), { domain: "example.test", healthAttention });
+  assert.deepEqual(seen, [`https://doku.example.test/?customer=${CENTRAL}#/kunde`]);
+  const hit = items.find((i) => i.id === "doku:health-low:7:2026-10-01");
+  assert.ok(hit);
+  assert.deepEqual(hit.customer, { id: CENTRAL, name: "Musterfirma" });
+  assert.equal(hit.problem, "Kunde unter 60: 2 Geräte kritisch");
+  const broken = await buildAttention(attentionPool(), { domain: "example.test", healthAttention: async () => { throw new Error("kaputt"); } });
+  assert.ok(broken.items.some((i) => i.id === "doku:alert:9"));
+  assert.ok(!broken.items.some((i) => i.id.startsWith("doku:health-low:")));
+});
+
 test("buildAttention: ablaufende Lizenz ist <= 7 Tagen kritisch, sonst Warnung", async () => {
   const in3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
   const in20 = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);

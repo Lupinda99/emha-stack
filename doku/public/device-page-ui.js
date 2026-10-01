@@ -440,6 +440,11 @@ function dpDraw(ctx, tabKey, subKey) {
   // Fokus nach einem Reiter- oder Unterpunktwechsel wieder auf den gewählten Eintrag.
   const refocus = document.activeElement && document.activeElement.closest ? (document.activeElement.closest(".dp-tabs") ? "tab" : document.activeElement.closest(".side-nav") ? "sub" : "") : "";
   const name = dpName(ctx);
+  // Assistent (shared/assistant-widget.js): das geöffnete Gerät mitgeben, damit „Lege ein Ticket zu diesem
+  // Gerät an“ den Schlüssel kennt. Der Server prüft, ob das Gerät zum Kunden gehört.
+  if (ctx.kind === "device") {
+    window.opsAssistantContext = { ...(window.opsAssistantContext || {}), customerId: Number(ctx.customerId), device: { key: `g${ctx.device.id}`, name } };
+  }
   const tab = r.tabs.find((t) => t.key === r.tab);
   const sub = tab.subs.find((s) => s.key === r.sub);
   // Kopfleiste kurz halten (der volle Pfad steht im Seitenkopf) — auf dem Handy bricht sie sonst mehrfach um.
@@ -817,6 +822,15 @@ function dpWireNotices(ctx) {
 // --- Körper je Reiter -------------------------------------------------------------------------
 
 function dpRenderBody(ctx, r, c) {
+  dpRenderBodyTab(ctx, r, c);
+  // Übergabe aus der Ticketakte (Paket rmm-im-ticket): im passenden Werkzeug Hinweis oben und Fokus
+  // auf das Eingabefeld — sonst „nicht verfügbar“. Nur Anzeige; ausgeführt wird erst mit dem Klick.
+  if (window.dokuTicketHandoff) {
+    window.dokuTicketHandoff.apply({ tab: r.tab, sub: r.sub, root: document.getElementById("dp-sub") || document.getElementById("dp-body") });
+  }
+}
+
+function dpRenderBodyTab(ctx, r, c) {
   const body = document.getElementById("dp-body");
   const tab = r.tabs.find((t) => t.key === r.tab);
   switch (r.tab) {
@@ -959,13 +973,16 @@ async function dpRenderSwUpdates(ctx, el) {
 function dpRenderOverview(ctx, body) {
   const d = ctx.device;
   const sugg = d && ctx.data.suggestions && ctx.data.suggestions.length ? suggestionsPanelHtml(ctx.data.suggestions) : "";
+  // Gesundheitsscore (Paket D1): Karte oben in der ersten Spalte, lädt nach (health-score-ui.js).
+  const health = ctx.rmm && ctx.agent && !ctx.agent.approval_pending_at && typeof hsDevicePlaceholderHtml === "function";
   body.innerHTML = `<div class="work-body is-fit"><div class="work-cols cols-121 dp-overview">
-    <div class="work-col is-scroll">${dpPerfColHtml(ctx)}</div>
+    <div class="work-col is-scroll">${health ? hsDevicePlaceholderHtml() : ""}${dpPerfColHtml(ctx)}</div>
     <div class="work-col">${sugg}${dpInfoCardHtml(ctx)}</div>
     <div class="work-col">${dpAlarmsCardHtml(ctx)}${dpActivityCardHtml(ctx)}${ctx.kind === "agent" ? dpAgentShortcutsHtml(ctx) : ""}</div>
   </div></div>`;
   dpWireAlerts(ctx, body);
   dpWireSuggestions(ctx, body);
+  if (health) hsFillDeviceCard(ctx);
   const activityCard = body.querySelector("#dp-activity-card");
   if (activityCard) renderDeviceActivityCard(activityCard, ctx.customerId, ctx.dev);
   if (d) {

@@ -133,6 +133,20 @@ test("Virenschutz und Patches: av.threat und patch.failed mit Zählern und kurze
   assert.equal(patch.customer_id, "central-3");
 });
 
+test("Gesundheitsscore: device.health_dropped mit Gerät, Wert, Vortag und Hauptgrund; Agent ohne Gerät als agent", async () => {
+  const reasons = [{ key: "avThreat", points: 25, text: "1 Fund des Virenschutzes offen" }, { key: "alerts", points: 15, text: "1 offener Alarm (1 hoch)" }];
+  await dokuEvents.healthDropped(pool, { agentId: 7, customerId: 3, deviceId: 41, name: "PC-KRANK", score: 40, previous: 72, reasons });
+  await dokuEvents.healthDropped(pool, { agentId: 8, customerId: 3, deviceId: null, name: "nb-neu", score: 55, previous: null, reasons: [] });
+  const [dev, ag] = outbox();
+  assert.equal(dev.type, "device.health_dropped");
+  assert.equal(dev.subject.ref, "emha:doku:device:g41");
+  assert.deepEqual(dev.data, { device: "PC-KRANK", score: 40, previous: 72, reason: "−25 1 Fund des Virenschutzes offen" });
+  assert.equal(dev.customer_id, "central-3");
+  assert.equal(ag.subject.type, "agent");
+  assert.deepEqual(ag.data, { device: "nb-neu", score: 55 });
+  assert.equal(lib.validateEvent(dev, { app: "doku" }).error, undefined);
+});
+
 test("Online-Zustand: nur Wechsel, erster Blick still, Eingangslage hält offline zurück", () => {
   const now = Date.parse("2026-10-01T12:00:00Z");
   const fresh = new Date(now - 60_000).toISOString();

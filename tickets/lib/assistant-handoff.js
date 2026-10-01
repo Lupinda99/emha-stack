@@ -56,6 +56,7 @@ const MAX_TITLE = 80;
 const MAX_DESCRIPTION = 240;
 const MAX_HINT = 120;
 const MAX_MODEL_DESCRIPTION = 300;
+const MAX_NAME_LOOKUP = 120;
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,40}$/;
 const PARAM_NAME_RE = /^[a-z][A-Za-z0-9]{0,23}$/;
@@ -92,6 +93,24 @@ function oneLine(value, max) {
 
 function isPlainObject(v) {
   return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+// Interne Kennungen haben im Text für Menschen nichts zu suchen („customer_id=33", „ticketId=12"):
+// sie stehen im Prompt nur, damit das Modell sie in params setzen kann. Nachfilter für description
+// und message der Modellantwort (die Prompt-Anweisung allein reicht nicht immer).
+const ID_IN_TEXT_RE = /\b[A-Za-z]\w*(?:_id|Id)\s*=\s*\d+\b/g;
+function scrubIds(value) {
+  if (typeof value !== "string") return value;
+  return value
+    .replace(ID_IN_TEXT_RE, "")
+    .replace(/\(\s*[,;]?\s*\)/g, "")
+    .replace(/\s*[,;]\s*\)/g, ")")
+    .replace(/\(\s*[,;]\s*/g, "(")
+    .replace(/[ \t]+([,.;:!?)])/g, "$1")
+    .replace(/([,;])(?:[ \t]*[,;])+/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
 }
 
 function validateParamDef(def) {
@@ -286,13 +305,42 @@ function buildUrl({ app, action, values, extra = {}, domain, scheme = "https" })
 // zentrale Kennung ab (z. B. customer: lokale Kundennummer → central_id); liefert ein Resolver
 // null, fällt der Parameter weg (Pflichtparameter: Ablehnung). `from` kennzeichnet die Herkunft
 // („tickets:T-1035"), die Ziel-App zeigt daraus „Vorbefüllt aus …".
-async function resolveHandoff({ entries, exclude = "", key, params, description, from, domain, scheme, resolvers = {} }) {
+//
+// `nameResolvers` (optional): nennt das Modell statt einer Kennung einen NAMEN („PC-LAGER" statt
+// g12), löst die Host-App ihn auf — nameResolvers[typ](text) → { key } (eindeutig) oder
+// { candidates: [Namen …] } bzw. null (mehrdeutig/unbekannt). Eindeutig wird der Name zur Kennung
+// und läuft durch dieselbe Prüfung; sonst kommt eine Rückfrage (error "clarify" mit message) statt
+// einer Ablehnung der ganzen Übergabe.
+async function resolveHandoff({ entries, exclude = "", key, params, description, from, domain, scheme, resolvers = {}, nameResolvers = {} }) {
   if (!isHandoffKey(key)) return fail("unknown_action");
   const hit = indexCatalog(entries, { exclude }).get(key);
   if (!hit) return fail("unknown_action");
   const { app, action } = hit;
 
-  let checked = validateParams(action, params);
+  const input = isPlainObject(params) ? { ...params } : {};
+  for (const [name, def] of Object.entries(action.params)) {
+    const hook = nameResolvers[def.type];
+    const type = PARAM_TYPES[def.type];
+    const raw = input[name];
+    if (typeof hook !== "function" || !type.strict || typeof raw !== "string" || !raw.trim() || type.re.test(raw.trim())) continue;
+    const text = oneLine(raw, MAX_NAME_LOOKUP);
+    let found = null;
+    try {
+      found = await hook(text, name);
+    } catch {
+      found = null;
+    }
+    if (found && typeof found.key === "string" && type.re.test(found.key)) {
+      input[name] = found.key;
+      continue;
+    }
+    const candidates = found && Array.isArray(found.candidates)
+      ? found.candidates.filter((c) => typeof c === "string").map((c) => oneLine(c, 80)).filter(Boolean).slice(0, 5)
+      : [];
+    return { ok: false, error: "clarify", field: name, message: clarifyMessage(def.type, oneLine(raw, 80), candidates) };
+  }
+
+  let checked = validateParams(action, input);
   if (!checked.ok) return { ...checked, error: "invalid_params" };
   const values = { ...checked.values };
   for (const [name, def] of Object.entries(action.params)) {
@@ -327,7 +375,7 @@ async function resolveHandoff({ entries, exclude = "", key, params, description,
       app,
       action: key,
       title: action.title,
-      description: oneLine(description, MAX_MODEL_DESCRIPTION) || action.description,
+      description: scrubIds(oneLine(description, MAX_MODEL_DESCRIPTION)) || action.description,
       params: values,
       url: built.url,
     },
@@ -340,7 +388,20 @@ const FAIL_MESSAGES = {
   invalid_params: "Der Assistent hat ungültige oder zu lange Angaben vorgeschlagen. Bitte die Anfrage präziser formulieren.",
   too_long: "Die Angaben sind zu lang für eine Übergabe. Bitte kürzer fassen.",
   url_failed: "Die Übergabe konnte nicht vorbereitet werden.",
+  clarify: "Welches meinst du genau? Bitte den Namen so angeben, wie er in der Dokumentation steht.",
 };
+
+// Rückfrage, wenn ein Name nicht eindeutig zu einer Kennung wird (resolveHandoff, nameResolvers).
+const CLARIFY_WORDS = {
+  device: ["Welches Gerät", "Ein Gerät"],
+  customer: ["Welchen Kunden", "Einen Kunden"],
+  ticket: ["Welches Ticket", "Ein Ticket"],
+};
+function clarifyMessage(type, text, candidates) {
+  const [which, none] = CLARIFY_WORDS[type] || ["Welchen Eintrag", "Einen Eintrag"];
+  if (candidates.length) return `${which} meinst du mit „${text}“? In Frage kommen: ${candidates.join(", ")}.`;
+  return `${none} „${text}“ finde ich hier nicht. Bitte den Namen genau so angeben, wie er in der Dokumentation steht.`;
+}
 
 // Sammel-Katalog des angemeldeten Nutzers vom Kundenstamm (nach seinen Gruppen und Rechten
 // gefiltert, lib/console/assistant-catalog.js dort). Nutzer und Gruppen reisen wie beim Fan-out als
@@ -401,6 +462,6 @@ function createCatalogClient({ app = "", env = process.env, fetchImpl, ttlMs = C
 
 module.exports = {
   SCHEMA, APP_SLUGS, PARAM_TYPES, MAX_ACTIONS_PER_APP, MAX_QUERY, MAX_TARGET, FAIL_MESSAGES,
-  oneLine, validateAction, sanitizeCatalog, actionKey, isHandoffKey, indexCatalog, promptSection,
+  oneLine, scrubIds, validateAction, sanitizeCatalog, actionKey, isHandoffKey, indexCatalog, promptSection,
   validateParams, buildUrl, resolveHandoff, createCatalogClient, CATALOG_TTL_MS,
 };

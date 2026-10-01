@@ -190,6 +190,10 @@
       const when = whenDe(m.since);
       if (when) parts.push(`seit ${when}`);
     }
+    // Gesundheitsscore aus doku (Paket D1): Trend schon als Zeichen mit Wort („▼ schlechter"), dazu die
+    // Zahl der kritischen Geräte.
+    if (typeof m.trend === "string" && m.trend) parts.push(m.trend);
+    if (Number(m.critical) > 0) parts.push(`${Number(m.critical)} ${Number(m.critical) === 1 ? "Gerät" : "Geräte"} kritisch`);
     return parts.join(" · ");
   }
 
@@ -231,8 +235,9 @@
 
   // Nutzer ohne Recht „RMM ansehen“ (rmm.view): die Alarm-Zeile der Doku-Kachel („Offene Alarme“,
   // Link nach doku #/alarme) endet dort in „Kein Zugriff“ — sie fällt aus der Antwort heraus. Ebenso
-  // „RMM-Abdeckung“ (Link nach doku #/rmm/abgleich, Inventar-Abgleich 2026-10-01).
-  const RMM_ONLY = (i) => (i.kind === "alarm" && /offene alarme/i.test(i.label || "")) || /^rmm-abdeckung$/i.test(i.label || "");
+  // „RMM-Abdeckung“ (Link nach doku #/rmm/abgleich, Inventar-Abgleich 2026-10-01) und „Gesundheitsscore“
+  // (Paket D1, rmm.view wie die RMM-Geräteliste).
+  const RMM_ONLY = (i) => (i.kind === "alarm" && /offene alarme/i.test(i.label || "")) || /^(rmm-abdeckung|gesundheitsscore)$/i.test(i.label || "");
   function withoutRmmItems(apps) {
     return (Array.isArray(apps) ? apps : []).map((a) => (
       a && a.slug === "doku" && Array.isArray(a.items)

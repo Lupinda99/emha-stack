@@ -62,17 +62,10 @@ function eventOut(row) {
   };
 }
 
-function timeline(db, { customer = null, limit: rawLimit, groups = [], app = null, perms = null } = {}) {
-  const visible = allowedSlugs(groups);
-  for (const [producer, via] of Object.entries(VISIBLE_VIA)) if (visible.includes(via)) visible.push(producer);
-  // Filter nach App: nur innerhalb dessen, was der Nutzer ohnehin sehen darf.
-  const allowed = app ? visible.filter((s) => s === String(app)) : visible;
-  if (!allowed.length) return { events: [] };
-  const limit = normalizeLimit(rawLimit);
-  const placeholders = allowed.map(() => "?").join(", ");
-  const where = [`app IN (${placeholders})`];
-  const params = [...allowed];
-  const hidden = hiddenTypes(groups, perms);
+// Bedingung für die Ereignisse, die der Nutzer sehen darf (Module, Typen mit eigenem Recht, Kunde).
+function visibleWhere(slugs, { customer, hidden }) {
+  const where = [`app IN (${slugs.map(() => "?").join(", ")})`];
+  const params = [...slugs];
   if (hidden.length) {
     where.push(`type NOT IN (${hidden.map(() => "?").join(", ")})`);
     params.push(...hidden);
@@ -81,13 +74,35 @@ function timeline(db, { customer = null, limit: rawLimit, groups = [], app = nul
     where.push("customer_id = ?");
     params.push(String(customer));
   }
-  let rows;
+  return { sql: where.join(" AND "), params };
+}
+
+// `apps` (nur mit Kunde): ALLE Apps mit sichtbaren Ereignissen dieses Kunden — für den App-Filter der
+// Kundenakte, unabhängig vom gewählten Filter und davon, was gerade unter den neuesten Einträgen steht.
+function timeline(db, { customer = null, limit: rawLimit, groups = [], app = null, perms = null } = {}) {
+  const visible = allowedSlugs(groups);
+  for (const [producer, via] of Object.entries(VISIBLE_VIA)) if (visible.includes(via)) visible.push(producer);
+  // Filter nach App: nur innerhalb dessen, was der Nutzer ohnehin sehen darf.
+  const allowed = app ? visible.filter((s) => s === String(app)) : visible;
+  if (!visible.length) return customer ? { events: [], apps: [] } : { events: [] };
+  const limit = normalizeLimit(rawLimit);
+  const hidden = hiddenTypes(groups, perms);
+  let rows = [];
+  let apps;
   try {
-    rows = db.prepare(`SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...params, limit);
+    if (allowed.length) {
+      const w = visibleWhere(allowed, { customer, hidden });
+      rows = db.prepare(`SELECT * FROM events WHERE ${w.sql} ORDER BY id DESC LIMIT ?`).all(...w.params, limit);
+    }
+    if (customer) {
+      const w = visibleWhere(visible, { customer, hidden });
+      apps = db.prepare(`SELECT DISTINCT app FROM events WHERE ${w.sql}`).all(...w.params)
+        .map((r) => ({ app: r.app, label: PRODUCER_LABELS[r.app] || r.app }));
+    }
   } catch {
-    return { events: [] }; // Tabelle noch nicht migriert
+    return customer ? { events: [], apps: [] } : { events: [] }; // Tabelle noch nicht migriert
   }
-  return { events: rows.map(eventOut) };
+  return customer ? { events: rows.map(eventOut), apps } : { events: rows.map(eventOut) };
 }
 
 module.exports = { timeline, eventOut, normalizeLimit, hiddenTypes, MAX_LIMIT, DEFAULT_LIMIT };

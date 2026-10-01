@@ -122,3 +122,15 @@ test("Benachrichtigungen: doku.deadline_reminder und go.links_weekly stehen im K
     assert.equal(e.inapp, true);
   }
 });
+
+test("Karte Ereignisse: „Zustellung an …“ nennt den App-Namen aus der Namensliste, nicht den Slug", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(src, /"Zustellung an " \+ escapeHtml\(appDisplayName\(p\.consumer\)\)/);
+  const fn = /function appDisplayName\(slug\) \{[\s\S]*?\n  \}/.exec(src);
+  assert.ok(fn, "appDisplayName vorhanden");
+  const window = { stack: { appName: (s) => ({ tickets: "Service Desk" })[s] || s } };
+  const appDisplayName = new Function("window", `${fn[0]}; return appDisplayName;`)(window);
+  assert.equal(appDisplayName("tickets"), "Service Desk");
+  assert.equal(appDisplayName("unbekannt"), "unbekannt");
+  assert.equal(new Function("window", `${fn[0]}; return appDisplayName;`)({})("tickets"), "tickets", "ohne links.js bleibt der Slug");
+});

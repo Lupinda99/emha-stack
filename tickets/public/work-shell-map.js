@@ -22,7 +22,7 @@
   const queryString = (hash) => { const i = String(hash || "").indexOf("?"); return i < 0 ? "" : String(hash).slice(i + 1); };
 
   // Seiten außerhalb der Arbeitsansichten (Schlüssel wie PAGES in app.js; der Test prüft, dass keiner fehlt).
-  const EVAL_KEYS = ["abrechnung", "report", "stats", "monatsbericht"];
+  const EVAL_KEYS = ["abrechnung", "report", "stats", "monatsbericht", "wiederkehrend"];
   const SETTINGS_GROUPS = [
     { title: "Allgemein", keys: ["admin", "email", "telefonie", "api"] },
     { title: "Abläufe", keys: ["automationen", "wartungsplaene"] },

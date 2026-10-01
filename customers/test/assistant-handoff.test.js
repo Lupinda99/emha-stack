@@ -348,3 +348,56 @@ test("resolveHandoff: zu lange Abfrage (kodiert über 2 KB) hat eine eigene, ver
   assert.equal(r.error, "too_long");
   assert.match(H.FAIL_MESSAGES.too_long, /zu lang/);
 });
+
+test("resolveHandoff: Gerätename statt Schlüssel — eindeutig wird er zum Schlüssel, sonst Rückfrage statt Ablehnung", async () => {
+  const asked = [];
+  const nameResolvers = {
+    device: async (text) => {
+      asked.push(text);
+      if (text === "PC-LAGER") return { key: "g12" };
+      if (text === "Drucker") return { candidates: ["Drucker EG", "Drucker OG"] };
+      return null;
+    },
+  };
+  const run = (device) => H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "tickets.create_ticket", params: { title: "Lüfter laut", device }, nameResolvers });
+  const ok = await run("PC-LAGER");
+  assert.equal(ok.ok, true);
+  assert.equal(new URL(ok.body.url).hash.includes("device=g12"), true);
+  assert.equal(ok.body.params.device, "g12");
+  // Ein echter Schlüssel fragt den Resolver gar nicht erst.
+  asked.length = 0;
+  assert.equal((await run("g7")).body.params.device, "g7");
+  assert.deepEqual(asked, []);
+  const many = await run("Drucker");
+  assert.equal(many.ok, false);
+  assert.equal(many.error, "clarify");
+  assert.equal(many.field, "device");
+  assert.match(many.message, /^Welches Gerät meinst du mit „Drucker“\? In Frage kommen: Drucker EG, Drucker OG\.$/);
+  const none = await run("Toaster\nim Flur");
+  assert.equal(none.error, "clarify");
+  assert.match(none.message, /Ein Gerät „Toaster im Flur“ finde ich hier nicht/);
+  // Ein Resolver, der wirft, führt ebenfalls zur Rückfrage — nie zu einem geratenen Schlüssel.
+  const broken = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "tickets.create_ticket", params: { title: "t", device: "PC-LAGER" }, nameResolvers: { device: async () => { throw new Error("x"); } } });
+  assert.equal(broken.error, "clarify");
+  // Ohne nameResolvers bleibt es bei der Ablehnung wie bisher.
+  assert.equal((await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "tickets.create_ticket", params: { title: "t", device: "PC-LAGER" } })).error, "invalid_params");
+  // Ein Resolver, der etwas Ungültiges liefert, ist wie „unbekannt“.
+  const bad = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "tickets.create_ticket", params: { title: "t", device: "PC-LAGER" }, nameResolvers: { device: async () => ({ key: "x; DROP" }) } });
+  assert.equal(bad.error, "clarify");
+});
+
+test("scrubIds: interne Kennungen verschwinden aus dem Text, der Rest bleibt lesbar", () => {
+  assert.equal(H.scrubIds("Ticket für Musterbau GmbH (customer_id=33) anlegen"), "Ticket für Musterbau GmbH anlegen");
+  assert.equal(H.scrubIds("Status von T-1021 (ticketId=12) auf gelöst setzen."), "Status von T-1021 auf gelöst setzen.");
+  assert.equal(H.scrubIds("Kunde Musterbau, customer_id=33, Gerät g12"), "Kunde Musterbau, Gerät g12");
+  assert.equal(H.scrubIds("(Musterbau, customer_id=33)"), "(Musterbau)");
+  assert.equal(H.scrubIds("Port port_a_id=4 mit port_b_id=9 verbinden"), "Port mit verbinden");
+  assert.equal(H.scrubIds("Zwei Zeilen\nzweite customerId=5 Zeile"), "Zwei Zeilen\nzweite Zeile");
+  assert.equal(H.scrubIds("ID 33 und T-1021 bleiben"), "ID 33 und T-1021 bleiben");
+  assert.equal(H.scrubIds(undefined), undefined);
+});
+
+test("resolveHandoff: die Beschreibung des Modells kommt ohne interne Kennungen an", async () => {
+  const r = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "know.create_entry", params: { title: "t" }, description: "Wissenseintrag für Kunde customer_id=33 anlegen" });
+  assert.equal(r.body.description, "Wissenseintrag für Kunde anlegen");
+});

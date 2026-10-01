@@ -20,6 +20,10 @@
     customer: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
     ticket: /^[1-9]\d{0,8}$/,
     device: /^[gr][1-9]\d{0,9}$/,
+    // Aktionsname einer Übergabe („reboot“, „remote“ …, Paket rmm-im-ticket): nur das Muster wird
+    // geprüft; welche Namen es gibt und was sie tun, entscheidet die Ziel-App mit ihrer eigenen
+    // Tabelle — ein unbekannter Name bewirkt dort nichts.
+    action: /^[a-z][a-z-]{1,24}$/,
   };
   const FROM_RE = /^([a-z0-9-]{2,20})(?::([A-Za-z0-9._-]{1,40}))?$/;
   // Herkunft nur von einer App dieses Stacks (oder dem Assistenten): `from` ist ein verbreiteter Name
@@ -27,7 +31,7 @@
   const FROM_APPS = ["assistant", "customers", "doku", "know", "labels", "pass", "runbooks", "share", "status", "tickets"];
   // Felder, die nur eine Übergabe mitbringt und die nach dem Anwenden aus der Adresse verschwinden
   // (customer bleibt: er ist auch der Kundenkontext der Shell).
-  const CONSUMED = ["from", "title", "text", "device", "ticket"];
+  const CONSUMED = ["from", "title", "text", "device", "ticket", "action"];
   // Unsichtbare Formatzeichen (Nullbreite, Bidi-Steuerung, BOM) fliegen ersatzlos raus; die Bereiche
   // stehen als Text, kein Literal im Quelltext.
   const INVISIBLE = new RegExp(

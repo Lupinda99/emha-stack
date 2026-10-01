@@ -69,6 +69,15 @@ test("B8: 429 der Bremsen trägt Retry-After (ICS-Sperre und allgemeine Bremse)"
   limit({ ip: "1.1.1.1" }, res, () => {});
   assert.equal(res.code, 429);
   assert.ok(Number(res.headers["Retry-After"]) >= 1);
+  // consume(): ein weiterer Aufruf innerhalb einer zugelassenen Anfrage zählt mit (Assistent, zweiter Modellaufruf).
+  const two = rateLimiter({ windowMs: 60000, max: 2 });
+  let passed = 0;
+  two({ ip: "2.2.2.2" }, res, () => { passed += 1; });
+  assert.equal(passed, 1);
+  assert.equal(two.consume({ ip: "2.2.2.2" }), true, "zweiter Aufruf noch im Kontingent");
+  assert.equal(two.consume({ ip: "2.2.2.2" }), false, "dritter nicht mehr");
+  two({ ip: "2.2.2.2" }, res, () => { passed += 1; });
+  assert.equal(passed, 1, "die nächste Anfrage wird abgewiesen");
 });
 
 test("B8: zwei Konten mit gleichem Anzeigenamen bekommen in der Tafel den Benutzernamen dazu", async () => {
