@@ -318,6 +318,21 @@ test("Ereignis ticket.recurrence_detected liegt in der Outbox (einmal je neuem M
   assert.equal(alarm.data.count, 3);
 });
 
+test("Zusammenführen: die Einzelfälle eines Problem-Tickets ziehen ins Ziel mit (Muster folgt)", async () => {
+  const p = await newTicket("Problem: Monitor flackert", { category: "Problem" });
+  const kid = await newTicket("Bildschirm flackert", { category: "Anfrage" });
+  assert.equal((await call("PUT", `/api/tickets/${kid}/parent`, { body: { parentId: p } })).status, 200);
+  const target = await newTicket("Problem: Monitore Büro 2", { category: "Problem" });
+  const db = getDb();
+  db.prepare("UPDATE ticket_recurrences SET problem_ticket_id = ? WHERE id = ?").run(p, state.alarmRec);
+  const r = await call("POST", `/api/tickets/${p}/merge`, { body: { targetId: target } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal((await call("GET", `/api/tickets/${kid}`)).data.parent.id, target);
+  assert.deepEqual((await call("GET", `/api/tickets/${target}`)).data.children.map((c) => c.id), [kid]);
+  assert.equal(R.getRecurrence(db, state.alarmRec).problem_ticket_id, target);
+  db.prepare("UPDATE ticket_recurrences SET problem_ticket_id = NULL WHERE id = ?").run(state.alarmRec);
+});
+
 test("Tageslauf: runRecurrenceJob läuft höchstens einmal am Tag und ist idempotent", async () => {
   const first = await app.runRecurrenceJob();
   assert.equal(first.created, 0);

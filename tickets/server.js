@@ -4872,6 +4872,14 @@ function createApp(options = {}) {
       attachTags(target.id, tagIds, now);
 
       db.prepare("INSERT OR IGNORE INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'duplikat', ?, ?)").run(source.id, target.id, u.username || null, now);
+      // Problem-Ticket (Paket D2): Einzelfälle der Quelle hängen künftig am Ziel — sofern das Ziel
+      // selbst kein Einzelfall eines anderen Problem-Tickets ist (eine Ebene). War das Ziel Einzelfall
+      // der Quelle, wird es dabei selbst zum Problem-Ticket.
+      if (!target.parent_id || target.parent_id === source.id) {
+        if (target.parent_id === source.id) db.prepare("UPDATE tickets SET parent_id = NULL WHERE id = ?").run(target.id);
+        db.prepare("UPDATE tickets SET parent_id = ? WHERE parent_id = ? AND id <> ?").run(target.id, source.id, target.id);
+        db.prepare("UPDATE ticket_recurrences SET problem_ticket_id = ?, updated_at = ? WHERE problem_ticket_id = ?").run(target.id, now, source.id);
+      }
       setStatus(source, "geschlossen", u.username, now);
       addEvent(source.id, u.username, "merge", { richtung: "quelle", other: target.number, comments, times, materials, appointments, attachments }, now);
       addEvent(target.id, u.username, "merge", { richtung: "ziel", other: source.number, comments, times, materials, appointments, attachments }, now);
