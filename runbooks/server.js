@@ -24,6 +24,7 @@ const { DEFAULT_DUE_DAYS, LIMITS, TICKET_CLOSE_STATUSES, DEVICE_KEY_RE } = requi
 const stepFields = require("./lib/step-fields");
 const FILES = require("./lib/files");
 const { createTicketOutbox, kindForTransition, buildNote } = require("./lib/ticket-feedback");
+const { createRunbookEvents } = require("./lib/runbook-events");
 const runsQuery = require("./lib/runs-query");
 const reminders = require("./lib/reminders");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("./lib/customers-sync");
@@ -114,6 +115,10 @@ function createApp() {
     secret: () => process.env.TICKETS_RUNBOOKS_SECRET || "",
   });
   app.locals.outbox = outbox;
+  // Ereignis-Rückgrat (2026-10-01): runbook.started/runbook.finished (lib/runbook-events.js). Ohne
+  // CUSTOMERS_INTERNAL_SECRET aus; der Versandtimer startet in start().
+  const runbookEvents = createRunbookEvents(db);
+  app.locals.runbookEvents = runbookEvents;
 
   // --- Zentraler Kundenstamm (customers) ----------------------------------------------------------
   // Die lokale Tabelle `customers` ist ab hier nur noch ein Cache; Schreiben geht immer zuerst über
@@ -220,6 +225,18 @@ function createApp() {
       : r.assignee_group
         ? { owner: null, ownerName: `Gruppe ${r.assignee_group}` }
         : { owner: null, ownerName: null };
+
+  // Ereignis-Rückgrat: Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse" in settings
+  // über customers) — dieselbe Prüfung wie attention/search.
+  const eventOutboxRoutes = runbookEvents.outboxHandlers();
+  app.get("/api/internal/events/outbox-status", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET) || !eventOutboxRoutes) return res.status(404).end();
+    eventOutboxRoutes.status(req, res);
+  });
+  app.post("/api/internal/events/outbox-retry", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET) || !eventOutboxRoutes) return res.status(404).end();
+    eventOutboxRoutes.retry(req, res);
+  });
 
   app.get("/api/internal/attention", (req, res) => {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
@@ -1753,6 +1770,10 @@ function createApp() {
       if (status === "erledigt") logEvent({ runId: run.id, entityId: run.id, action: "run_completed", actor, at: now, after: completionSnapshot(run.id) });
       const kind = kindForTransition(prevStatus, status);
       if (kind) queueTicketFeedback(run.id, kind, { actor, now });
+      if (kind) {
+        const fresh = q.runById.get(run.id);
+        if (fresh) runbookEvents.transition(fresh, kind, { actor, url: runUrl(fresh.id, fresh.customer_central_id) });
+      }
     }
     if (status !== "erledigt") withdrawPortal(run.id, now, actor, "Durchlauf wieder geöffnet — nach erneutem Abschluss neu freigeben");
     return status;
@@ -1794,6 +1815,8 @@ function createApp() {
         if (run.status !== "abgebrochen") {
           logEvent({ runId: run.id, entityId: run.id, action: "run_cancelled", actor, at: now, reason, before: { status: run.status }, after: { status: "abgebrochen" } });
           queueTicketFeedback(run.id, "cancelled", { actor, now, reason });
+          const fresh = q.runById.get(run.id);
+          if (fresh) runbookEvents.transition(fresh, "cancelled", { actor, url: runUrl(fresh.id, fresh.customer_central_id) });
         }
       } else {
         // „offen“/„in_arbeit“ von Hand = Wiederaufnahme; der Schrittstand entscheidet dann mit.
@@ -2279,6 +2302,8 @@ async function start() {
   // sync.start() nach dem Öffnen der DB (die in createApp() bereits offen ist): Übernahme
   // vorhandener Zeilen ohne central_id, erster Pull, Hintergrund-Timer (unref).
   if (app.locals.sync) await app.locals.sync.start();
+  // Ereignis-Rückgrat: Versand der Outbox an den Kundenstamm (unref'd).
+  app.locals.runbookEvents.start();
   // Zeitplan-Job: unref'd, er hält den Prozess nicht am Leben und blockiert kein sauberes Beenden.
   // Ein Fehler wird geloggt, der nächste Durchlauf versucht es erneut (wie tickets.runMinuteJob).
   setInterval(() => {

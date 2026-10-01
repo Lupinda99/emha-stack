@@ -43,7 +43,8 @@ const { ALL_KEYS: CATALOG_KEYS } = require("./lib/stack-perms");
 // Die Kundenakte darf öfter geladen werden als die Attention Queue (man klickt sich durch
 // mehrere Kunden), aber nicht in einer Schleife.
 const COCKPIT_LIMIT_PER_MIN = 30;
-const { recordEvent, purgeOldEvents } = require("./lib/console/events");
+const { recordEvent, purgeOldEvents, ingest } = require("./lib/console/events");
+const { ensureSubscriptions, createDispatcher } = require("./lib/console/dispatch");
 const { purgeInbox } = require("./lib/console/inbox");
 const { purgeAttentionState } = require("./lib/console/attention-state");
 const reconcile = require("./lib/reconcile");
@@ -215,6 +216,15 @@ function createApp(options = {}) {
   // Kundenportal: eigener, eng geschnittener Router (Felder-Whitelist), eigenes Geheimnis
   // (Middleware oben). Mountpunkt VOR dem allgemeinen express.json() unten — der Router bringt
   // sein eigenes body-parser-Limit mit, kleiner als das der übrigen internen API.
+  // Ereignisse des Portals (portal.login, portal.request): eigener Pfad hinter derselben
+  // PORTAL_API_SECRET-Sperre wie der Portal-Router — das Portal kennt das Kundenstamm-Geheimnis
+  // bewusst nicht. Herkunft ist fest "portal"; der Katalog lässt nur portal.* zu. Eigener
+  // Body-Parser VOR dem Router (dessen 8-KB-Grenze reicht für einen Batch nicht).
+  app.post("/api/internal/portal/events", express.json({ limit: "64kb" }), (req, res) => {
+    const result = ingest(db, req.body, { app: "portal" });
+    if (result.error) return res.status(result.status || 400).json({ error: result.error });
+    res.json(result.value);
+  });
   app.use("/api/internal/portal", createPortalInternalRouter({ db }));
   app.use(express.json({ limit: "256kb" }));
   // Rechte aus den Rollen der Einstellungen (lib/permissions.js) — vor allen Routen.
@@ -238,7 +248,15 @@ function createApp(options = {}) {
     res.setHeader("Retry-After", String(r.retryAfter));
     return res.status(429).json({ error: "Zu viele Anfragen. Bitte einen Moment warten." });
   };
-  app.use("/api/internal", createInternalConsoleRouter({ db, headerUtf8 }));
+  // Abonnenten des Ereignis-Rückgrats säen (lib/console/dispatch.js, idempotent); der
+  // Dispatcher selbst läuft nur im echten Dienst (start() unten), nicht in Tests.
+  try {
+    ensureSubscriptions(db);
+  } catch (err) {
+    console.warn("customers: Ereignis-Abonnenten nicht gesät:", err && err.message);
+  }
+  app.locals.eventDispatcher = createDispatcher({ db, secret: INTERNAL_SECRET, fetchImpl });
+  app.use("/api/internal", createInternalConsoleRouter({ db, headerUtf8, secret: INTERNAL_SECRET, fetchImpl }));
   app.use("/api/console", createConsoleRouter({
     db,
     secret: INTERNAL_SECRET,
@@ -1968,6 +1986,8 @@ function start() {
   });
   // Abgleich: stündlich nach fast gleichen Namen suchen (nur Vorschläge, nie eine Änderung).
   reconcile.scheduleReconcile(getDb());
+  // Ereignis-Rückgrat: Zustellung an Abonnenten alle 5 s (lib/console/dispatch.js, unref'd).
+  app.locals.eventDispatcher.start();
   // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
   const PORT = Number(process.env.PORT) || 3000;
   return app.listen(PORT, () => console.log(`customers listening on ${PORT}`));

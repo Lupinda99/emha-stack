@@ -10,12 +10,17 @@
 // link has a hard expiry, a read-count budget, and an optional passphrase with a rate-limited
 // attempt cap; and GET /s/:id never consumes a read (so a Teams/Outlook/Slack link-preview bot
 // can't silently burn a single-read link before the real recipient opens it).
+// Eigenes Kundenstamm-Geheimnis dieses Dienstes (Ereignis-Rückgrat 2026-10-01, Muster der
+// Härtung 2026-09-26): vor allen anderen Modulen, damit der Versand der Ereignisse an customers
+// umgestempelt wird (lib/customers-caller.js). Ohne CUSTOMERS_CALLER_SECRET ein No-op.
+require("./lib/customers-caller").install({ app: "pass" });
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
 const secrets = require("./lib/secrets");
+const passEvents = require("./lib/pass-events");
 const { rateLimiter } = require("./lib/ratelimit");
 const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
 const { createHibpLookup, createHibpHandler } = require("./lib/hibp");
@@ -26,6 +31,8 @@ const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
 const db = getDb();
+// Ereignis-Rückgrat (2026-10-01): secret.viewed beim Abruf eines Einmal-Geheimnisses (lib/pass-events.js).
+passEvents.start(db);
 
 // Siehe lib/route-safety.js: leitet eine abgelehnte Zusage aus einem async-Handler an die
 // Fehler-Middleware am Dateiende weiter, statt die Anfrage haengen zu lassen. Synchrone Handler
@@ -240,6 +247,8 @@ app.post("/s/:id/reveal", publicLimiter, (req, res) => {
   if (!result.ok) {
     return res.status(result.reason === "wrong_passphrase" ? 401 : 410).json({ error: result.reason });
   }
+  // Nach dem Abruf (Zähler/consumed_at stehen schon): nur Hash der Kennung, Bezeichnung, Zähler.
+  passEvents.viewed(db.prepare("SELECT id, label, read_count, max_reads, consumed_at FROM secrets WHERE id = ?").get(req.params.id));
   res.json({ ciphertext: result.ciphertext, iv: result.iv });
 });
 

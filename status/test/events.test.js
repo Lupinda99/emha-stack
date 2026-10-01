@@ -116,3 +116,20 @@ test("Ein unbekannter Ereignistyp wird verworfen, nicht geworfen", async () => {
   assert.equal(outbox().length, before, "nichts eingereiht — eine Fachänderung darf an einem Ereignis nie scheitern");
   stopEmitter();
 });
+
+// Ereignis-Rückgrat (2026-10-01): die internen Outbox-Routen nutzen die Handler der Bibliothek.
+test("Outbox-Handler: Zustand der Warteschlange und Erneut zustellen", async () => {
+  const { outboxHandlers } = require("../lib/events");
+  const h = outboxHandlers(db);
+  assert.ok(h, "Handler vorhanden");
+  const res = () => ({ code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
+  const s = res();
+  await h.status({}, s);
+  assert.equal(s.body.app, "status");
+  assert.equal(s.body.enabled, true);
+  assert.ok(s.body.pending >= 1, "der Kundenstamm ist hier tot — Ereignisse warten");
+  const r = res();
+  await h.retry({}, r);
+  assert.equal(r.body.revived, 0);
+  stopEmitter();
+});

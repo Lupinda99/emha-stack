@@ -35,6 +35,7 @@ const { createCustomersProxy, normalizeCustomerName } = require("./lib/customers
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
+const knowEvents = require("./lib/know-events");
 const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged, keepPortalSql } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
@@ -151,6 +152,14 @@ app.use(
   })
 );
 app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET));
+
+// Ereignis-Rückgrat (2026-10-01): Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse" in
+// settings über customers) — hinter derselben Sperre wie alle internen Routen.
+{
+  const outboxRoutes = knowEvents.outboxHandlers();
+  app.get("/api/internal/events/outbox-status", (req, res) => (outboxRoutes ? outboxRoutes.status(req, res) : res.status(404).json({ error: "nicht gefunden" })));
+  app.post("/api/internal/events/outbox-retry", (req, res) => (outboxRoutes ? outboxRoutes.retry(req, res) : res.status(404).json({ error: "nicht gefunden" })));
+}
 
 // Cockpit-Kachel im Kundenstamm: Anzahl KB-Einträge dieses Kunden + Link zurück in die gefilterte
 // Liste. know hat keine lokale Kundentabelle (Variante B des Integrations-Auftrags) -- gezählt
@@ -434,6 +443,7 @@ app.post(
         ]
       );
       const row = result.rows[0];
+      knowEvents.entryChanged("knowledge.created", { id: row.id, title: row.title, category: v.category || "Sonstiges", visibility: vis.visibility, customer_central_id: centralId }, askedBy || "tickets");
       res.json({ entry: { id: row.id, title: row.title, url: searchEntryUrl(PUBLIC_BASE_URL, row.id) } });
     } catch (err) {
       console.error("entries/from-ticket insert error", err);
@@ -976,6 +986,7 @@ app.post("/api/entries", async (req, res) => {
         getTemplate(template).key,
       ]
     );
+    knowEvents.entryChanged("knowledge.created", result.rows[0], currentUser(req));
     res.json(result.rows[0]);
   } catch (err) {
     console.error("insert error", err);
@@ -1274,6 +1285,7 @@ app.patch("/api/entries/:id", async (req, res) => {
       await logEntryEvent(client, existing.id, title, "portal_hidden", { reason: "Sichtbarkeit oder Kunde geändert" }, currentUser(req));
     }
     await client.query("COMMIT");
+    knowEvents.entryChanged("knowledge.updated", result.rows[0], currentUser(req));
     // K-R1: Der Kunde sieht weiter die freigegebene Fassung; die Oberfläche weist auf die Abweichung hin.
     res.json({ ...result.rows[0], portal_changed: portalChanged(result.rows[0]) });
   } catch (err) {
@@ -1326,6 +1338,7 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
     if (existing.portal_visible && !result.rows[0].portal_visible) {
       await logEntryEvent(pool, existing.id, v.title, "portal_hidden", { reason: "Version mit anderer Sichtbarkeit wiederhergestellt" }, currentUser(req));
     }
+    knowEvents.entryChanged("knowledge.updated", result.rows[0], currentUser(req));
     // K-R1: Wiederherstellen ändert nur den Arbeitsstand — das Portal bleibt bei der freigegebenen Fassung.
     res.json({ ...result.rows[0], portal_changed: portalChanged(result.rows[0]) });
   } catch (err) {
@@ -2424,6 +2437,8 @@ async function anonymizeAssistantLog() {
 
 async function runMaintenance() {
   await linkCustomerEntries().catch((err) => console.error("know: Kundenzuordnung fehlgeschlagen:", err.message));
+  // Ereignis-Rückgrat: neu fällige Prüfungen als knowledge.review_due (je Fälligkeit einmal).
+  await knowEvents.runReviewDue(pool, { defaultMonths: DEFAULT_REVIEW_MONTHS });
   await anonymizeAssistantLog().catch((err) => console.error("know: Anonymisierung fehlgeschlagen:", err.message));
 }
 const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -2716,6 +2731,7 @@ const PORT = process.env.PORT || 3000;
 initDb()
   .then(() => portal.ensureSchema())
   .then(() => {
+    knowEvents.start(pool, { publicBase: PUBLIC_BASE_URL });
     app.listen(PORT, () => console.log(`know listening on ${PORT}`));
     // Wartung (K1-Verknüpfung, Anonymisierung) im Hintergrund; hält den Prozess nicht am Leben.
     // Wartung wirft nie nach außen; ein unerwarteter Fehler landet trotzdem im Log statt als

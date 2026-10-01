@@ -1292,6 +1292,8 @@ const MIGRATIONS = [
   // Eintrag verweist per Text auf die Ticket-ID; die Routen lösen beim Lesen auf und lassen Gelöschtes, Papierkorb
   // und Unsichtbares weg.
   { version: 46, up: (db) => require("./user-nav").migrate46(db) },
+  // Ereignis-Rückgrat (P2 events, 2026-10-01): Webhook-Zustellungen aus dem Rückgrat + Relais-Stand.
+  { version: 47, up: (db) => require("./api-db").migrate47(db) },
   // (47 belegt das parallele Paket „Ereignisse".)
   // Paket P7 auto-vorgaenge (2026-10-01): Alarmflut je Kunde und Quelle und Stunde (lib/alerts.js,
   // Obergrenze HOURLY_TICKET_CAP). Eine Zeile je (Kunde, Quelle, Stunde in UTC), fortgeschrieben,

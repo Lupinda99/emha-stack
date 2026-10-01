@@ -12,9 +12,9 @@ const { COCKPIT_APPS } = require("../lib/apps");
 
 // speak führt ebenfalls eine eigene Kundenliste; seit 2026-09-22 auch mit Cockpit-Kachel.
 const SYNC_APPS = [...new Set([...COCKPIT_APPS.map((a) => a.slug), "speak"])].filter((s) => s !== "customers");
-// Ereignisse schreiben in dieser Runde nur customers, tickets und status; doku bekommt die
-// Bibliothek mit, damit die Phase-C-Anbindung dort keine zweite Fassung erfindet.
-const EVENT_APPS = ["tickets", "status", "doku"];
+// Erzeuger von Ereignissen (Katalog `producer` in client/stack-events.js) — jeder hält eine Kopie.
+// customers selbst schreibt direkt (lib/console/events.js) und braucht keine.
+const EVENT_APPS = ["tickets", "status", "doku", "know", "share", "pass", "settings", "portal", "runbooks"];
 
 const CLIENT_DIR = path.join(__dirname, "..", "client");
 const REPO = path.join(__dirname, "..", "..");
@@ -81,4 +81,9 @@ test("client/customer-automation.js ist vorhanden und exportiert die vereinbarte
 
 test("Die customer-automation-Kopien der Apps sind byteweise identisch", (t) => {
   checkCopies(t, "customer-automation.js", AUTOMATION_APPS, AUTOMATION_APPS);
+});
+
+test("Jeder Erzeuger des Katalogs hält eine Kopie der Bibliothek", () => {
+  const { PRODUCERS } = require(path.join(CLIENT_DIR, "stack-events.js"));
+  assert.deepEqual([...PRODUCERS].filter((p) => p !== "customers").sort(), [...EVENT_APPS].sort());
 });

@@ -131,4 +131,27 @@ function migrate45(db) {
   `);
 }
 
-module.exports = { migrate44, migrate45 };
+// Migration 47 (Ereignis-Rückgrat, 2026-10-01):
+//   webhook_deliveries.stack_event_id  Ereignis aus customers (event_id) — eindeutig je Webhook, damit
+//                                      ein doppelt zugestelltes Ereignis nie zweimal hinausgeht
+//   stack_event_cursor                 Stand des Relais, das tickets' eigene Tabellen in Ereignisse
+//                                      ticket.assigned/ticket.commented übersetzt (lib/stack-relay.js)
+function migrate47(db) {
+  db.exec(`
+    ALTER TABLE webhook_deliveries ADD COLUMN stack_event_id TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_webhook_deliveries_stack ON webhook_deliveries(webhook_id, stack_event_id) WHERE stack_event_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS stack_event_cursor (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      event_id INTEGER NOT NULL DEFAULT 0,
+      comment_id INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+  // Kein Nachholen: ab Einführung zählt nur, was neu passiert.
+  db.prepare(
+    `INSERT OR IGNORE INTO stack_event_cursor (id, event_id, comment_id) VALUES (1,
+       (SELECT COALESCE(MAX(id), 0) FROM ticket_events),
+       (SELECT COALESCE(MAX(id), 0) FROM ticket_comments))`
+  ).run();
+}
+
+module.exports = { migrate44, migrate45, migrate47 };

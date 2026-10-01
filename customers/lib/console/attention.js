@@ -94,6 +94,47 @@ function scrubItems(db, { env = process.env } = {}) {
   }];
 }
 
+// Ereignis-Rückgrat (2026-10-01): tote Ereignisse je Erzeuger (gemeldeter Outbox-Zustand,
+// producers.js) und je Abonnent (dispatch.js) — „Ereignisse nicht zugestellt: n". Nur für admins:
+// das ist Betrieb, keine Facharbeit. Die Kennung trägt den Tag, damit ein quittierter Eintrag am
+// nächsten Tag wieder erscheint, solange die Toten liegen bleiben.
+function eventItems(db, { groups = [], env = process.env, now = Date.now() } = {}) {
+  if (!groups.includes("admins")) return [];
+  const day = new Date(now).toISOString().slice(0, 10);
+  const url = `${moduleUrl("settings", env)}/#/protokoll`;
+  const item = (key, label, n, since, lastError) => ({
+    id: `customers:events-dead:${key}:${day}`,
+    severity: "warning",
+    module: "customers",
+    customer: null,
+    object: { type: "abgleich", label, url },
+    problem: `Ereignisse nicht zugestellt: ${n}`,
+    since: new Date(since || now).toISOString(),
+    impact: lastError ? `Letzter Fehler: ${String(lastError).slice(0, 160)}` : null,
+    owner: null,
+    ownerName: null,
+    action: { label: "Ereignisse ansehen", url },
+    dueAt: null,
+    kind: "abgleich",
+    actions: [],
+  });
+  const out = [];
+  try {
+    for (const p of db.prepare("SELECT * FROM event_producers WHERE dead > 0 ORDER BY app").all()) {
+      out.push(item(p.app, `Erzeuger ${p.app}`, p.dead, p.dead_since || p.last_dead_at, p.last_error));
+    }
+    const subs = db.prepare(
+      `SELECT s.consumer_app, COUNT(*) AS n, MIN(d.dead_at) AS since, MAX(d.last_error) AS last_error
+         FROM event_deliveries d JOIN event_subscriptions s ON s.id = d.subscription_id
+        WHERE d.dead_at IS NOT NULL GROUP BY s.consumer_app ORDER BY s.consumer_app`
+    ).all();
+    for (const s of subs) out.push(item(`zu-${s.consumer_app}`, `Zustellung an ${s.consumer_app}`, s.n, s.since, s.last_error));
+  } catch {
+    return []; // Migration 15 noch nicht gelaufen
+  }
+  return out;
+}
+
 async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", secret, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
   const mods = allowedWithCapability("attention", groups);
   const { results, degraded } = await fanout(mods, {
@@ -105,7 +146,7 @@ async function attention(db, { groups = [], actor = "", customer = null, mine = 
 
   let items = [];
   for (const r of results) items = items.concat(sanitizeAttentionItems(r.data, r.slug));
-  items = items.concat(ownItems(db, { env }), scrubItems(db, { env }));
+  items = items.concat(ownItems(db, { env }), scrubItems(db, { env }), eventItems(db, { groups, env }));
 
   if (customer) items = items.filter((i) => i.customer && i.customer.id === customer);
 
@@ -140,4 +181,4 @@ async function attention(db, { groups = [], actor = "", customer = null, mine = 
   return result;
 }
 
-module.exports = { attention, ownItems, scrubItems, TTL_MS, FINDING_PROBLEM };
+module.exports = { attention, ownItems, scrubItems, eventItems, TTL_MS, FINDING_PROBLEM };

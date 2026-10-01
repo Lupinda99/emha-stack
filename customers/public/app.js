@@ -894,7 +894,7 @@ async function renderCustomerDetail(id) {
           <div id="activities-body"></div>
         </section>
         <section class="card" data-fold="events">
-          <div class="card-head"><h2>Ereignisse</h2><span class="muted small">aus allen Modulen</span></div>
+          <div class="card-head"><h2>Ereignisse</h2><span class="muted small">aus allen Modulen</span><span id="events-filter"></span></div>
           <div id="events-body">${paused
             ? `<p class="muted">Im Papierkorb — Ereignisse ausgesetzt.</p>`
             : `<div class="loading-state" role="status"><span class="sr-only">Ereignisse laden …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`}</div>
@@ -1178,29 +1178,25 @@ function renderActivities(items) {
   }).join("")}</ul>`;
 }
 
-const EVENT_LABELS = {
-  "customer.created": "Kunde angelegt",
-  "customer.updated": "Kunde geändert",
-  "customer.merged": "Kunde zusammengeführt",
-  "customer.deleted": "In den Papierkorb gelegt",
-  "customer.restored": "Wiederhergestellt",
-  "customer.purged": "Endgültig gelöscht",
-  "ticket.created": "Ticket angelegt",
-  "ticket.closed": "Ticket geschlossen",
-  "ticket.sla_at_risk": "SLA in Gefahr",
-  "monitor.failed": "Monitor meldet Ausfall",
-  "monitor.recovered": "Monitor wieder in Ordnung",
-  "backup.heartbeat.missed": "Backup ohne Signal",
+// Titel und Schwere kommen aus dem Ereigniskatalog des Servers (client/stack-events.js) — der
+// Browser führt keine zweite Liste. Schwere immer als Zeichen UND Wort, Farbe nur zusätzlich.
+const EVENT_TONE = {
+  critical: ["badge-danger", "✕ kritisch"],
+  warning: ["badge-warn", "! Warnung"],
+  ok: ["badge-ok", "✓ in Ordnung"],
+  info: ["badge-info", "– Hinweis"],
 };
+// Apps, die in dieser Kundenakte schon Ereignisse hatten — die Auswahl des Filters.
+const eventApps = new Map();
 
 // Die Timeline läuft über /api/console/timeline und ist deshalb nur hinter Caddy erreichbar.
 // Fällt sie aus, sagt die Karte das — die Kundenakte bleibt vollständig nutzbar.
-async function loadEvents(id) {
+async function loadEvents(id, app = "") {
   const body = document.getElementById("events-body");
   if (!body) return;
   let data;
   try {
-    const res = await fetch(`/api/console/timeline?customer=${encodeURIComponent(id)}&limit=10`);
+    const res = await fetch(`/api/console/timeline?customer=${encodeURIComponent(id)}&limit=10${app ? `&app=${encodeURIComponent(app)}` : ""}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     data = await res.json();
   } catch {
@@ -1208,18 +1204,39 @@ async function loadEvents(id) {
     return;
   }
   if (!document.getElementById("events-body")) return;
+  if (!app) {
+    eventApps.clear();
+    for (const e of data.events || []) eventApps.set(e.app, e.appLabel || e.app);
+  }
+  renderEventFilter(id, app);
   if (!data.events || !data.events.length) {
-    body.innerHTML = `<p class="muted">Noch keine Ereignisse zu diesem Kunden.</p>`;
+    body.innerHTML = `<p class="muted">${app ? "Keine Ereignisse aus dieser App." : "Noch keine Ereignisse zu diesem Kunden."}</p>`;
     return;
   }
   body.innerHTML = `<ul class="timeline">${data.events.map((e) => {
-    const label = EVENT_LABELS[e.type] || e.type;
+    const label = e.title || e.type;
+    const [toneClass, toneWord] = EVENT_TONE[e.severity] || EVENT_TONE.info;
     const subject = e.subject && e.subject.label
       ? (e.subject.url ? ` <a href="${escapeHtml(e.subject.url)}">${escapeHtml(e.subject.label)}</a>` : ` ${escapeHtml(e.subject.label)}`)
       : "";
     const who = e.actor && e.actor.name ? ` <span class="muted">· ${escapeHtml(e.actor.name)}</span>` : "";
-    return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span>${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(e.app)}</span></span></li>`;
+    return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span><span class="badge ${toneClass}">${escapeHtml(toneWord)}</span> ${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(e.appLabel || e.app)}</span></span></li>`;
   }).join("")}</ul>`;
+}
+
+// Filter nach App über der Liste (erst ab zwei Apps sinnvoll). Der Server filtert ohnehin nur
+// innerhalb der Module, die der Nutzer sehen darf.
+function renderEventFilter(id, app) {
+  const slot = document.getElementById("events-filter");
+  if (!slot) return;
+  if (eventApps.size < 2 && !app) {
+    slot.innerHTML = "";
+    return;
+  }
+  const options = [["", "Alle Apps"], ...[...eventApps.entries()].sort((a, b) => a[1].localeCompare(b[1], "de"))];
+  slot.innerHTML = `<label class="sr-only" for="events-app">Ereignisse nach App filtern</label><select id="events-app">${options
+    .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === app ? " selected" : ""}>${escapeHtml(l)}</option>`).join("")}</select>`;
+  slot.querySelector("select").addEventListener("change", (ev) => loadEvents(id, ev.target.value));
 }
 
 // --- Dialoge: Kunde, Kontakt, Tags, Merge ------------------------------------------------------------

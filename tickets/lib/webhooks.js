@@ -21,6 +21,17 @@
 //     selben Backup wie die verschlüsselten Geheimnisse. Ohne Schlüssel lassen sich keine Webhooks
 //     anlegen und kein Geheimnis erneuern (klare Meldung); vorhandene werden nicht zugestellt.
 //   - Interne Kommentare nur, wenn der Webhook sie ausdrücklich mitschicken soll.
+//
+// Ereignis-Rückgrat (2026-10-01): Webhooks können zusätzlich jeden Typ des gemeinsamen Katalogs
+// abonnieren (lib/stack-events.js EVENT_CATALOG — Geräte offline, Alarme, Backups, Wissen …).
+// Diese Ereignisse kommen NICHT aus den eigenen Tabellen, sondern vom Kundenstamm
+// (POST /api/internal/events/ingest → ingestStackEvents()). Die fünf bisherigen Namen
+// (LOCAL_EVENTS) bleiben gültig und entstehen weiter aus ticket_events/ticket_comments/
+// ticket_alerts; ticket.status_changed, ticket.updated und alert.created sind dabei Aliase ohne
+// eigenen Katalogtyp. Ein Typ, der hier lokal entsteht (ticket.created, ticket.commented), wird aus
+// dem Rückgrat NICHT zusätzlich geliefert — sonst käme er doppelt. Idempotenz je (Webhook,
+// event_id) über webhook_deliveries.stack_event_id (Migration 47). Rechte: der Besitzer braucht
+// das Recht `perm` des Katalogeintrags; Ticket-Typen prüft tickets je Ticket wie die Liste.
 //   - Ändern und Geheimnis erneuern NUR durch den Besitzer: ein Webhook liefert mit dessen Rechten,
 //     wer sonst Ziel-URL oder „interne Notizen" umstellen könnte, bekäme fremde Tickets. Andere
 //     Verwalter dürfen ihn nur deaktivieren oder löschen (Verlauf in webhook_admin_log, Glocke an
@@ -33,15 +44,34 @@ const net = require("net");
 const SSRF = require("./ssrf-guard");
 const PERMS = require("./stack-perms");
 const { createDto } = require("./api-dto");
+const STACK = require("./stack-events");
 
-const EVENTS = [
+// Aus den eigenen Tabellen (Takt collect()). `alias`: bisheriger Name ohne eigenen Katalogtyp.
+const LOCAL_EVENTS = [
   { key: "ticket.created", label: "Ticket angelegt" },
-  { key: "ticket.updated", label: "Ticket geändert (Zuständigkeit, Priorität, Gruppe, Tags …)" },
-  { key: "ticket.status_changed", label: "Status geändert" },
+  { key: "ticket.updated", label: "Ticket geändert (Zuständigkeit, Priorität, Gruppe, Tags …)", alias: true },
+  { key: "ticket.status_changed", label: "Status geändert", alias: true },
   { key: "ticket.commented", label: "Kommentar oder Antwort" },
-  { key: "alert.created", label: "Alarm eingegangen (Monitoring, RMM)" },
+  { key: "alert.created", label: "Alarm eingegangen (Monitoring, RMM)", alias: true },
 ];
+const LOCAL_KEYS = LOCAL_EVENTS.map((e) => e.key);
+// Alle wählbaren Ereignisse: die lokalen plus jeder Katalogtyp, der nicht schon lokal entsteht.
+const STACK_EVENTS = STACK.EVENT_CATALOG.filter((e) => !LOCAL_KEYS.includes(e.type))
+  .map((e) => ({ key: e.type, label: e.title, app: e.producer }));
+const EVENTS = [...LOCAL_EVENTS.map((e) => ({ ...e, app: "tickets" })), ...STACK_EVENTS];
 const EVENT_KEYS = EVENTS.map((e) => e.key);
+
+// Für die Auswahl im Webhook-Dialog: nach Erzeuger gruppiert, Service Desk zuerst.
+function eventGroups() {
+  const order = ["tickets", ...STACK.PRODUCERS.filter((p) => p !== "tickets")];
+  return order
+    .map((app) => ({
+      app,
+      label: STACK.PRODUCER_LABELS[app] || app,
+      events: EVENTS.filter((e) => e.app === app).map(({ key, label, alias }) => ({ key, label, alias: !!alias })),
+    }))
+    .filter((g) => g.events.length);
+}
 // Wartezeit nach Versuch n (1-basiert); nach dem 7. Versuch ist Schluss.
 const BACKOFF_MS = [60e3, 5 * 60e3, 30 * 60e3, 2 * 3600e3, 6 * 3600e3, 12 * 3600e3];
 const MAX_ATTEMPTS = BACKOFF_MS.length + 1;
@@ -467,14 +497,72 @@ function createWebhooks(opts) {
     return { state, status, error, attempts };
   }
 
-  function insertDelivery({ hook, event, ticketId, data, test = false }) {
+  function insertDelivery({ hook, event, ticketId, data, test = false, stackEventId = null }) {
     const uuid = crypto.randomUUID();
     const t = now();
     const payload = JSON.stringify({ id: uuid, event, createdAt: new Date(t).toISOString(), data });
+    // OR IGNORE: dasselbe Rückgrat-Ereignis für denselben Webhook nur einmal (ux_webhook_deliveries_stack).
     const info = db.prepare(
-      "INSERT INTO webhook_deliveries (webhook_id, uuid, event, ticket_id, payload_json, state, attempts, next_attempt_at, test, created_at) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)"
-    ).run(hook.id, uuid, event, ticketId || null, payload, t, test ? 1 : 0, t);
+      "INSERT OR IGNORE INTO webhook_deliveries (webhook_id, uuid, event, ticket_id, payload_json, state, attempts, next_attempt_at, test, created_at, stack_event_id) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)"
+    ).run(hook.id, uuid, event, ticketId || null, payload, t, test ? 1 : 0, t, stackEventId);
+    if (!info.changes) return null;
     return db.prepare("SELECT * FROM webhook_deliveries WHERE id = ?").get(info.lastInsertRowid);
+  }
+
+  // --- Ereignisse aus dem Rückgrat (customers → POST /api/internal/events/ingest) ---
+  // Liefert { status, body }. 503, solange Besitzerrechte nicht feststellbar sind (settings weg) —
+  // der Kundenstamm wiederholt dann mit Backoff, verloren geht nichts (fail-closed wie collect()).
+  const customerByCentral = (centralId) => (centralId ? db.prepare("SELECT id FROM customers WHERE central_id = ?").get(String(centralId)) : null);
+  async function ingestStackEvents(list) {
+    if (!Array.isArray(list)) return { status: 400, body: { error: "Feld events (Liste) erforderlich" } };
+    if (list.length > 100) return { status: 400, body: { error: "Höchstens 100 Ereignisse je Anfrage" } };
+    const valid = [];
+    const rejectedIds = [];
+    for (const raw of list) {
+      const v = STACK.validateEvent(raw);
+      if (v.error) {
+        const id = raw && typeof raw.event_id === "string" ? raw.event_id.trim() : "";
+        if (id && id.length <= 64 && /^[A-Za-z0-9_.:-]+$/.test(id)) rejectedIds.push(id);
+        continue;
+      }
+      valid.push(v.value);
+    }
+    // Lokal entstehende Namen nie zusätzlich aus dem Rückgrat (keine Doppel-Zustellung).
+    const wanted = valid.filter((e) => !LOCAL_KEYS.includes(e.type));
+    const skipped = valid.length - wanted.length;
+    const hooks = db.prepare("SELECT * FROM webhooks WHERE active = 1").all()
+      .map((h) => ({ hook: h, events: new Set(parseList(h.events_json)) }))
+      .filter((h) => wanted.some((e) => h.events.has(e.type)));
+    if (!hooks.length || !keyReady()) return { status: 200, body: { accepted: 0, skipped: skipped + wanted.length, rejectedIds } };
+
+    const ctx = [];
+    for (const h of hooks) {
+      const active = ownerActive ? await ownerActive(h.hook.owner) : true;
+      if (active === null) return { status: 503, body: { error: "Besitzerstatus nicht prüfbar" } };
+      if (!active) continue;
+      const answer = await permissionsFor(h.hook.owner);
+      if (PERMS.isLocked(answer)) return { status: 503, body: { error: "Rechte nicht prüfbar" } };
+      ctx.push({ ...h, perms: answer.permissions });
+    }
+    let accepted = 0;
+    db.transaction(() => {
+      for (const e of wanted) {
+        const entry = STACK.catalogEntry(e.type);
+        // Ein Kunde im Papierkorb bekommt keine Zustellungen mehr (wie bei den Ticket-Ereignissen).
+        const local = customerByCentral(e.customer_id);
+        if (local && !VIS.isActiveCustomerId(db, local.id)) continue;
+        const ticketRow = entry.producer === "tickets" && e.subject.type === "ticket" && /^\d+$/.test(String(e.subject.id || ""))
+          ? db.prepare("SELECT * FROM tickets WHERE id = ?").get(Number(e.subject.id)) : null;
+        for (const c of ctx) {
+          if (!c.events.has(e.type)) continue;
+          if (entry.perm && !c.perms.has(entry.perm)) continue;
+          if (entry.producer === "tickets" && (!ticketRow || !PERMISSIONS.ticketVisible({ perms: c.perms }, ticketRow, c.hook.owner))) continue;
+          const data = { event: { id: e.event_id, type: e.type, title: entry.title, ts: e.ts, customerId: e.customer_id, actor: e.actor, subject: e.subject, data: e.data } };
+          if (insertDelivery({ hook: c.hook, event: e.type, ticketId: ticketRow ? ticketRow.id : null, data, stackEventId: e.event_id })) accepted++;
+        }
+      }
+    })();
+    return { status: 200, body: { accepted, skipped, rejectedIds } };
   }
 
   // „Test senden": sofort, einmal, auch bei abgeschaltetem Webhook; zählt nicht zur Fehlerserie.
@@ -627,7 +715,7 @@ function createWebhooks(opts) {
     return running;
   }
 
-  return { keyReady, list, get: (id, viewer) => { const r = getRow(id); return r ? describe(r, viewer) : null; }, create, update, rotate, deactivate, remove, adminLog, deliveries, retry, testSend, collect, deliver, tick, prune, sealer };
+  return { keyReady, list, get: (id, viewer) => { const r = getRow(id); return r ? describe(r, viewer) : null; }, create, update, rotate, deactivate, remove, adminLog, deliveries, retry, testSend, collect, deliver, tick, prune, sealer, ingestStackEvents };
 }
 
-module.exports = { createWebhooks, createSealer, secretHint, keyReady, NO_KEY_MESSAGE, EVENTS, EVENT_KEYS, BACKOFF_MS, MAX_ATTEMPTS, DISABLE_AFTER, checkUrl, validateInput, sign, newSecret, httpsTransport, maskUrl };
+module.exports = { createWebhooks, createSealer, secretHint, keyReady, NO_KEY_MESSAGE, EVENTS, EVENT_KEYS, LOCAL_EVENTS, LOCAL_KEYS, eventGroups, BACKOFF_MS, MAX_ATTEMPTS, DISABLE_AFTER, checkUrl, validateInput, sign, newSecret, httpsTransport, maskUrl };

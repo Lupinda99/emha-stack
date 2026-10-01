@@ -24,6 +24,7 @@ const archiver = require("archiver");
 const QRCode = require("qrcode");
 
 const { createStore } = require("./lib/store");
+const shareEvents = require("./lib/share-events");
 const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
 const transfer = require("./lib/transfer");
 const { createRateLimiter } = require("./lib/ratelimit");
@@ -166,6 +167,18 @@ async function consoleVisibility(req) {
   return (entry) => entry.createdByUsername === actor;
 }
 
+// Ereignis-Rückgrat: Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse" in settings
+// über customers) — dieselbe Prüfung wie der Console-Fan-out.
+const shareOutboxRoutes = shareEvents.outboxHandlers();
+app.get("/api/internal/events/outbox-status", (req, res) => {
+  if (!customersAuthOk(req) || !shareOutboxRoutes) return res.status(404).end();
+  shareOutboxRoutes.status(req, res);
+});
+app.post("/api/internal/events/outbox-retry", (req, res) => {
+  if (!customersAuthOk(req) || !shareOutboxRoutes) return res.status(404).end();
+  shareOutboxRoutes.retry(req, res);
+});
+
 app.get("/api/internal/attention", async (req, res) => {
   if (!customersAuthOk(req)) return res.status(404).end();
   const visible = await consoleVisibility(req);
@@ -236,6 +249,8 @@ function headerUtf8(req, name) {
 
 const DATA_DIR = "/data/shares";
 const store = createStore(DATA_DIR);
+// Ereignis-Rückgrat (2026-10-01): share.created/share.downloaded, Outbox als Datei im Volume.
+shareEvents.start({ dataDir: DATA_DIR, publicBase: PUBLIC_BASE_URL });
 const { FILES_DIR, TMP_DIR, BRANDING_DIR } = store;
 
 const TTL_MS = { "1h": 3600e3, "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
@@ -775,6 +790,7 @@ app.post("/api/shares", async (req, res) => {
   await store.mutate((items) => {
     items.push(entry);
   });
+  shareEvents.created(entry);
   res.status(201).json(toApiShare(req, entry));
 });
 
@@ -1146,6 +1162,7 @@ async function reserveDownload(req, res, selectFileIds) {
     return target;
   });
   if (!outcome && entry) {
+    shareEvents.downloaded(entry, Array.isArray(reservedFileIds) ? reservedFileIds.length : 0);
     if (entry.notifyOnDownload) {
       notifyCreator(entry, {
         subject: `Freigabe „${entry.title}“ wurde heruntergeladen`,

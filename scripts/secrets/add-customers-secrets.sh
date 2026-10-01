@@ -8,7 +8,7 @@
 #
 # Danach ALLE betroffenen Dienste in EINEM Aufruf neu erzeugen (Caddy braucht bei geänderter
 # Umgebung einen neuen Container, kein reload):
-#   docker compose up -d caddy customers doku emergency go know labels lookup runbooks settings share speak status tickets
+#   docker compose up -d caddy customers doku emergency go know labels lookup pass runbooks settings share speak status tickets
 # Werden sie einzeln erzeugt, scheitert dazwischen alles, was schon das neue Geheimnis schickt,
 # an einem customers, der es noch nicht kennt (401/403) — bzw. die customers-Oberfläche, wenn
 # customers vor Caddy neu startet. Der Code muss vorher überall ausgerollt sein.
@@ -23,7 +23,7 @@ if [ ! -f "$ENV_FILE" ]; then
 fi
 command -v openssl >/dev/null || { echo "openssl fehlt." >&2; exit 1; }
 
-APPS="DOKU EMERGENCY GO KNOW LABELS LOOKUP RUNBOOKS SETTINGS SHARE SPEAK STATUS TICKETS"
+APPS="DOKU EMERGENCY GO KNOW LABELS LOOKUP PASS RUNBOOKS SETTINGS SHARE SPEAK STATUS TICKETS"
 VARS="CUSTOMERS_UI_SECRET"
 for app in $APPS; do VARS="$VARS CUSTOMERS_SECRET_${app}"; done
 added=""

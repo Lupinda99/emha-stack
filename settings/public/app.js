@@ -1260,6 +1260,7 @@
     "mail.inbound.rejected": "Eingangsmail abgelehnt",
     "mail.inbound.skipped": "Eingangsmail übersprungen",
     "mail.inbound.poison": "Eingangsmail nach 3 Fehlversuchen übersprungen",
+    "events.retry": "Ereignisse erneut zugestellt",
     "notifications.defaults": "Benachrichtigungs-Vorgaben geändert",
     "tools.customers.settings": "Kundenstamm: Nummernkreis/Papierkorb geändert",
     "tools.customers.tag.create": "Kundenstamm: Tag angelegt",
@@ -1283,11 +1284,78 @@
       })
       .join("");
   }
+  // --- Karte „Ereignisse" (Ereignis-Rückgrat, 2026-10-01) ------------------------------------------
+  // Je App: offen / tot / letzter Fehler der Outbox (über den Kundenstamm), die Abonnenten des
+  // Kundenstamms und die letzten Abweisungen. Zustand immer mit Zeichen und Wort. „Erneut zustellen"
+  // nur, wo es tote Ereignisse gibt (kein Knopf ins Leere).
+  const EVENT_SOURCE_WORD = {
+    live: "jetzt abgefragt",
+    report: "letzte Meldung",
+    none: "noch keine Meldung",
+    off: "Ereignisse aus",
+    unreachable: "nicht erreichbar",
+  };
+  function eventStateCell(p) {
+    if (p.source === "none") return '<span class="badge">– keine Meldung</span>';
+    if (p.source === "off") return '<span class="badge">– aus</span>';
+    if (p.source === "unreachable") return '<span class="badge badge-danger">✕ nicht erreichbar</span>';
+    if (p.dead > 0) return '<span class="badge badge-warn">! ' + p.dead + " nicht zugestellt</span>";
+    if (p.pending > 0) return '<span class="badge badge-info">– ' + p.pending + " unterwegs</span>";
+    return '<span class="badge badge-ok">✓ zugestellt</span>';
+  }
+  function eventRow(p, kind) {
+    const name = kind === "sub" ? "Zustellung an " + escapeHtml(p.consumer) : escapeHtml(p.label || p.app);
+    const key = kind === "sub" ? "customers" : p.app;
+    const when = p.at ? fmtDate(p.at) + ' <span class="muted small">(' + escapeHtml(EVENT_SOURCE_WORD[p.source] || "") + (p.stale ? ", veraltet" : "") + ")</span>" : "—";
+    const queued = p.retryRequestedAt ? ' <span class="muted small">Erneut zustellen vorgemerkt</span>' : "";
+    const action = p.dead > 0
+      ? '<button type="button" class="btn btn-secondary btn-sm" data-events-retry="' + escapeHtml(key) + '">Erneut zustellen</button>'
+      : "";
+    return '<tr><th scope="row">' + name + "</th><td>" + eventStateCell(p) + queued + "</td><td>" + (p.pending == null ? "—" : p.pending) + "</td><td>" + (p.dead == null ? "—" : p.dead) +
+      "</td><td>" + escapeHtml(p.lastError || "—") + '</td><td class="nowrap">' + when + "</td><td>" + action + "</td></tr>";
+  }
+  function eventsCard(data) {
+    const rows = (data.producers || []).map((p) => eventRow(p, "app")).join("") +
+      (data.subscriptions || []).map((sub) => eventRow({ ...sub, source: "live", at: data.generatedAt }, "sub")).join("");
+    const rejects = (data.rejects && data.rejects.items) || [];
+    const rejectsHtml = rejects.length
+      ? '<details class="fold"><summary>Abgewiesen in den letzten 24 Stunden: ' + ((data.rejects && data.rejects.last24h) || 0) + "</summary>" +
+        '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Wann</th><th scope="col">App</th><th scope="col">Typ</th><th scope="col">Grund</th></tr></thead><tbody>' +
+        rejects.map((r) => '<tr><td class="nowrap">' + fmtDateSeconds(r.at) + "</td><td>" + escapeHtml(r.app) + "</td><td><code>" + escapeHtml(r.type || "—") + "</code></td><td>" + escapeHtml(r.reason) + (r.count > 1 ? " (" + r.count + ")" : "") + "</td></tr>").join("") +
+        "</tbody></table></div></details>"
+      : "";
+    return (
+      '<section class="card stack" aria-labelledby="events-h"><h2 id="events-h">Ereignisse</h2>' +
+      '<p class="muted small">Zustellung der Ereignisse (Zeitleiste, Webhooks) je App an den Kundenstamm und von dort an die Abonnenten. „Nicht zugestellt“ heißt: nach acht Versuchen aufgegeben oder abgewiesen. Ereignisse sind Anzeige, kein Protokoll.</p>' +
+      (data.ok === false ? '<p class="callout callout-warn">! ' + escapeHtml(data.error || "Kundenstamm nicht erreichbar.") + "</p>" : "") +
+      '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">App</th><th scope="col">Zustand</th><th scope="col">Offen</th><th scope="col">Tot</th><th scope="col">Letzter Fehler</th><th scope="col">Stand</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead><tbody>' +
+      rows +
+      "</tbody></table></div>" + rejectsHtml + "</section>"
+    );
+  }
+  function wireEventsCard(root) {
+    root.querySelectorAll("[data-events-retry]").forEach((btn) => btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        const r = await api("/api/events/retry", { method: "POST", body: { app: btn.dataset.eventsRetry } });
+        toast(r.mode === "queued" ? "Vorgemerkt — die App stellt beim nächsten Abgleich erneut zu (spätestens in 5 Minuten)." : (r.revived || 0) + " Ereignis(se) erneut zur Zustellung freigegeben.");
+        await renderAudit(document.getElementById("audit-filter") ? document.getElementById("audit-filter").value : "");
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, "danger");
+      }
+    }));
+  }
+
   async function renderAudit(filter) {
     const f = typeof filter === "string" ? filter : "";
-    const data = await api("/api/audit?limit=100" + (f ? "&action=" + encodeURIComponent(f) : ""));
+    const [data, events] = await Promise.all([
+      api("/api/audit?limit=100" + (f ? "&action=" + encodeURIComponent(f) : "")),
+      api("/api/events").catch((err) => ({ ok: false, error: err.message, producers: [], subscriptions: [] })),
+    ]);
     let entries = data.entries;
     view.innerHTML =
+      eventsCard(events) +
       '<div class="toolbar"><label for="audit-filter" class="sr-only">Bereich</label><select id="audit-filter">' +
       AUDIT_FILTERS.map(([v, l]) => '<option value="' + v + '"' + (v === f ? " selected" : "") + ">" + l + "</option>").join("") +
       "</select></div>" +
@@ -1297,6 +1365,7 @@
           "</tbody></table></div>" +
           (entries.length >= 100 ? '<p><button type="button" class="btn btn-secondary" id="audit-more">Ältere laden</button></p>' : "")
         : '<div class="empty-state"><p>Noch keine Einträge.</p></div>');
+    wireEventsCard(view);
     document.getElementById("audit-filter").addEventListener("change", (ev) => renderAudit(ev.target.value).catch((err) => toast(err.message, "danger")));
     const more = document.getElementById("audit-more");
     if (more) {

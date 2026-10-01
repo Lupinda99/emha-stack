@@ -154,3 +154,14 @@ erfundenen Beispieldaten, gekennzeichnet mit „Demo“. Das eignet sich für Vo
 # Protokoll
 
 Jede Änderung an Einstellungen, Konnektor, Benutzern und Rollen mit Zeitpunkt und Person.
+
+**Karte „Ereignisse“** (oben im Reiter Protokoll): Die Werkzeuge melden, was passiert (Gerät
+offline, Backup fehlgeschlagen, Wissenseintrag angelegt …), an den Kundenstamm — daraus entstehen
+die Zeitleiste in der Kundenakte und die Webhooks des Service Desks. Die Tabelle zeigt je Werkzeug,
+wie viele Ereignisse noch unterwegs sind und wie viele **nicht zugestellt** wurden (nach acht
+Versuchen aufgegeben oder abgewiesen), dazu den letzten Fehler und den Stand. Darunter die
+Zustellung vom Kundenstamm an seine Abonnenten und, aufklappbar, die abgewiesenen Ereignisse der
+letzten 24 Stunden mit Grund. **Erneut zustellen** erscheint nur, wenn es nicht zugestellte gibt;
+bei Passwörtern und Kundenportal wird die Wiederholung vorgemerkt und greift bei der nächsten
+Meldung (spätestens nach fünf Minuten). Liegen nicht zugestellte Ereignisse, steht für Admins
+außerdem „Ereignisse nicht zugestellt: n“ in **Heute**.

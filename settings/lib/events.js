@@ -47,6 +47,10 @@ const EVENTS = [
   // notifyActor: auch der Auslöser bekommt die Meldung. Im Ein-Personen-Betrieb ist er der einzige
   // Admin, und bei einer gestohlenen Sitzung ist genau diese Meldung das Signal zum Abbrechen.
   { event: "doku.rmm_hold", app: "doku", label: "RMM-Aktion in der Bedenkzeit (abbrechbar)", audience: "Administratoren und doku-Team", mail: true, inapp: true, notifyActor: true },
+  // Ereignis-Rückgrat (2026-10-01, Wächter scripts/test/notify-catalog.test.js): zwei Ereignisse,
+  // die doku und go schon schickten, fehlten hier — settings wies sie mit 400 ab. Vorgabe wie
+  // gefordert Mail und Glocke an; jeder kann sie in „Mein Konto" abwählen.
+  { event: "doku.deadline_reminder", app: "doku", label: "Frist erreicht eine Vorlaufstufe (Lizenz, Zugang, Asset, M365)", audience: "Zuständige laut Fristeinstellung (Dokumentation)", mail: true, inapp: true },
   { event: "doku.rmm_report_monthly", app: "doku", label: "RMM-Monatsbericht (PDF)", audience: "Alle mit Zugriff auf die Dokumentation", mail: false, inapp: false },
   { event: "share.activity", app: "share", label: "Aktivität an meiner Freigabe", audience: "Ersteller der Freigabe", mail: true, inapp: true },
   // Re-Audit S4: jeder Kunden-Upload zu einer Anfrage, auch ohne „Bei Upload benachrichtigen" —
@@ -54,6 +58,7 @@ const EVENTS = [
   { event: "share.upload.received", app: "share", label: "Kunde hat Dateien hochgeladen", audience: "Ersteller der Datei-Anfrage", mail: false, inapp: true },
   { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan oder neuer Kunde)", audience: "Zuständige Person/Gruppe des Zeitplans bzw. der Regel, sonst alle mit Zugriff auf Runbooks", mail: true, inapp: true },
   { event: "runbooks.run_due", app: "runbooks", label: "Durchlauf morgen fällig oder überfällig (je Frist einmal)", audience: "Zuständige Person oder Gruppe des Durchlaufs, sonst alle mit Zugriff auf Runbooks", mail: false, inapp: false },
+  { event: "go.links_weekly", app: "go", label: "Wöchentlicher Link-Bericht (Klicks der letzten 7 Tage)", audience: "Alle mit Zugriff auf Kampagnen (tool-go)", mail: true, inapp: true },
   { event: "emergency.review_due", app: "emergency", label: "Notfallhandbücher fällig (monatlich: abgelaufen, läuft bald ab, Prüfung überfällig)", audience: "Alle mit Zugriff auf das Notfallhandbuch", mail: false, inapp: false },
 ];
 
@@ -67,7 +72,7 @@ EVENTS.push(
   { event: "settings.chat_channel_test", app: "settings", label: "Testnachricht eines Chat-Kanals", audience: "Nur der Chat-Kanal selbst (Knopf „Testnachricht“)", mail: false, inapp: false, chatOnly: true },
 );
 
-const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiversand", runbooks: "Runbooks", emergency: "Notfallhandbuch", settings: "Einstellungen" };
+const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiversand", runbooks: "Runbooks", emergency: "Notfallhandbuch", go: "Kampagnen", settings: "Einstellungen" };
 
 const BY_EVENT = new Map(EVENTS.map((e) => [e.event, e]));
 

@@ -74,6 +74,7 @@ const SEEDED_TABLES = [
 ];
 
 const EXCLUDED_TABLES = {
+  rmm_agent_presence: "Merkzettel des Ereignis-Rückgrats (zuletzt gemeldeter Online-Zustand je Agent) — füllt der Check-Lauf selbst, Demo-Kunden nie",
   rmm_agent_releases: "global: ein Release würde echten Agenten als Update angeboten (signiertes Manifest nötig)",
   rmm_agent_versions: "globale Einzeilen-Konfiguration (empfohlene/Mindest-Version) für alle Agenten",
   rmm_feature_flags: "Schalter verändern das Verhalten der App, auch kundenbezogen — keine Demo-Daten",

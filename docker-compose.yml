@@ -292,6 +292,11 @@ services:
       # Rechte aus den Rollen (lib/stack-perms.js, Rechte-Katalog 2026-09-26): eigenes, enges
       # Geheimnis, öffnet in settings NUR GET /api/internal/permissions. Leer = Standardrechte.
       SETTINGS_PERMS_SECRET: ${PERMS_READ_SECRET:-}
+      # Ereignis-Rückgrat (2026-10-01): secret.viewed an den Kundenstamm (lib/stack-events.js).
+      # NUR das eigene, enge Geheimnis für POST /api/internal/events (customers/lib/caller-auth.js),
+      # bewusst NICHT CUSTOMERS_INTERNAL_SECRET. Leer = keine Ereignisse, pass läuft unverändert.
+      CUSTOMERS_URL: http://customers:3000
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_PASS:-}
     volumes:
       - pass_data:/data
     networks:
@@ -822,6 +827,7 @@ services:
       CUSTOMERS_SECRET_KNOW: ${CUSTOMERS_SECRET_KNOW:-}
       CUSTOMERS_SECRET_LABELS: ${CUSTOMERS_SECRET_LABELS:-}
       CUSTOMERS_SECRET_LOOKUP: ${CUSTOMERS_SECRET_LOOKUP:-}
+      CUSTOMERS_SECRET_PASS: ${CUSTOMERS_SECRET_PASS:-}
       CUSTOMERS_SECRET_RUNBOOKS: ${CUSTOMERS_SECRET_RUNBOOKS:-}
       CUSTOMERS_SECRET_SETTINGS: ${CUSTOMERS_SECRET_SETTINGS:-}
       CUSTOMERS_SECRET_SHARE: ${CUSTOMERS_SECRET_SHARE:-}

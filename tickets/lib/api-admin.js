@@ -30,6 +30,8 @@ function install(app, { authUser, store, webhooks, baseUrl }) {
       webhooksReady: webhooks.keyReady(),
       scopes: K.SCOPES,
       events: W.EVENTS,
+      // Auswahl im Webhook-Dialog: Katalog des Ereignis-Rückgrats, nach App gruppiert.
+      eventGroups: W.eventGroups(),
       audit: store.auditList({ limit: 30 }),
       apiUrl,
       openapiUrl: `${apiUrl}/openapi.json`,

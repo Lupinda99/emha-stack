@@ -297,6 +297,18 @@ function createApp() {
   // `X-Console-Actor`/`X-Console-Groups` werden hier bewusst nicht ausgewertet: status zeigt
   // jedem angemeldeten Nutzer dieselbe Monitorlage, eine Sichtbarkeitsregel je Nutzer gibt es
   // in dieser App nicht (anders als in know). Kunden im Papierkorb bleiben überall ausgeblendet.
+  // Ereignis-Rückgrat (2026-10-01): Zustand der eigenen Outbox und „Erneut zustellen" für die
+  // Karte „Ereignisse" in settings (Aufruf über customers) — dieselbe Prüfung wie der Fan-out.
+  const outboxRoutes = require("./lib/events").outboxHandlers(db);
+  app.get("/api/internal/events/outbox-status", requireConsoleSecret, (req, res) => {
+    if (!outboxRoutes) return res.status(404).json({ error: "Nicht gefunden" });
+    outboxRoutes.status(req, res);
+  });
+  app.post("/api/internal/events/outbox-retry", requireConsoleSecret, (req, res) => {
+    if (!outboxRoutes) return res.status(404).json({ error: "Nicht gefunden" });
+    outboxRoutes.retry(req, res);
+  });
+
   app.get("/api/internal/attention", requireConsoleSecret, (req, res) => {
     const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL });
     res.json({ items: toAttentionItems(alerts) });

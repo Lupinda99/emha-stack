@@ -265,6 +265,17 @@ async function runChecks(pool, opts = {}) {
   } catch (err) {
     console.error("Alarm-Tickets melden fehlgeschlagen:", err.message);
   }
+  // Ereignis-Rückgrat: device.offline/device.online beim Zustandswechsel (nicht je Herzschlag). Ein
+  // Offline-Wechsel wartet, solange WIR nicht zuhören (Neustart, Eingangslücke, stiller Standort).
+  const now = opts.now || new Date();
+  out.presence = await require("./lib/doku-events").trackPresence(pool, {
+    now: now.getTime(),
+    guard: (a) => {
+      const g = intakeGuard.guardFor(intake.state, { customer_id: a.customer_id, location_id: a.device_location_id || a.location_id }, { now });
+      return !!(g && g.hold);
+    },
+    demoAmong: (db, ids) => demoCustomers.among(db, ids),
+  });
   return out;
 }
 
@@ -400,9 +411,10 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
             [target.customerId, target.deviceId, target.name, check.id, check.name, `Wert: ${v.value}`, check.severity]);
         if (res.rowCount > 0) {
           if (step.action === "reopen") reopened++; else opened++;
-          // Ticket-Regel des Checks (P7): „nie" gar nicht erst melden; Kundenvorgabe und „immer"
-          // entscheidet flush() nach dem Kundenschalter.
-          if (check.ticket_mode !== "never") ticketEvents.push({ alertId: res.rows[0].id, state: "firing" });
+          // Alle Öffnungen nach flush(): das Ereignis-Rückgrat bekommt jede (alarm.raised); an
+          // tickets meldet lib/alert-tickets.js nur nach der Ticket-Regel des Checks (P7): „nie"
+          // gar nicht, Kundenvorgabe und „immer" nach dem Kundenschalter (wantsFiring).
+          ticketEvents.push({ alertId: res.rows[0].id, state: "firing" });
           await audit(step.action === "reopen" ? "alert-reopened" : "alert-opened",
             `${check.name} (${check.severity}): ${v.value}${step.action === "reopen" ? " — Unterdrückung abgelaufen, Problem besteht weiter" : ""}`);
           // Kap. 71: Check → Behebung. Ob sie läuft, entscheiden Feature Flag und Richtlinie des

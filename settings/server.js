@@ -43,6 +43,7 @@ const { getCompany, saveCompany, brandInfo, getLogo, logoInfo, saveLogo, deleteL
 const { checkLogo } = require("./client/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
+const settingsEvents = require("./lib/settings-events");
 const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
 const { replyMail, validReplyLink } = require("./lib/portal-reply-mail");
 const { inviteMail, validInviteLink } = require("./lib/portal-invite-mail");
@@ -856,6 +857,31 @@ function createApp(options = {}) {
     relay(res, r);
   });
 
+  // --- Ereignis-Rückgrat: Karte „Ereignisse" (Reiter Protokoll) ---------------------------------
+  // Zustand der Outbox je App aus dem Kundenstamm (lib/customers.js eventsOverview), dazu die
+  // eigene Outbox von settings direkt. „Erneut zustellen" ruft für settings die eigene Outbox,
+  // sonst den Kundenstamm, der die App anruft (bzw. für pass/portal die Wiederholung vormerkt).
+  app.get("/api/events", requireAdmin, async (req, res) => {
+    const [r, local] = await Promise.all([customers.eventsOverview(), settingsEvents.localStatus().catch(() => null)]);
+    const own = local ? { app: "settings", label: "Einstellungen", source: local.enabled === false ? "off" : "live", pending: local.pending, dead: local.dead, lastError: local.lastError || null, lastDeadAt: local.lastDeadAt || null, at: Date.now() } : null;
+    if (r.status !== 200) return res.json({ ok: false, error: (r.data && r.data.error) || "Kundenstamm nicht erreichbar.", producers: own ? [own] : [], subscriptions: [], rejects: { last24h: 0, items: [] } });
+    const producers = (r.data.producers || []).map((p) => (p.app === "settings" && own ? { ...own, retryRequestedAt: p.retryRequestedAt || null } : p));
+    res.json({ ok: true, ...r.data, producers });
+  });
+
+  app.post("/api/events/retry", requireAdmin, async (req, res) => {
+    const target = req.body && typeof req.body.app === "string" ? req.body.app.trim().slice(0, 32) : "";
+    if (!/^[a-z][a-z0-9-]{1,31}$/.test(target)) return res.status(400).json({ error: "App fehlt." });
+    let result;
+    if (target === "settings") {
+      result = { status: 200, data: { app: "settings", mode: "direct", revived: await settingsEvents.retryLocal() } };
+    } else {
+      result = await customers.eventsRetry(target, actorOf(req));
+    }
+    if (result.status < 300) audit(req, { action: "events.retry", target: `Ereignisse ${target}`, after: { modus: result.data.mode, erneut: result.data.revived ?? null } });
+    res.status(result.status).json(result.data);
+  });
+
   app.get("/api/audit", requireAdmin, (req, res) => {
     res.json({ entries: listAudit(db, { limit: req.query.limit, before: req.query.before, action: req.query.action }) });
   });
@@ -870,7 +896,10 @@ function createApp(options = {}) {
     app.use("/api/users", factory({ db, requireAdmin, audit, mail, currentUser }));
   }
   // Rollen (Rechtegruppen): Kippschalter je Recht, Zuordnung zu Nutzern.
-  app.use("/api/roles", require("./routes/roles")({ db, requireAdmin, audit }));
+  app.use("/api/roles", require("./routes/roles")({
+    db, requireAdmin, audit,
+    onRolesChanged: (req, info) => settingsEvents.roleChanged({ ...info, actor: actorOf(req) }),
+  }));
   // Chat-Kanäle (P14): Teams, Slack, Mattermost, generisch.
   app.use("/api/chat", require("./routes/chat")({ db, requireAdmin, audit, chat, customers }));
 
@@ -954,6 +983,8 @@ function start() {
   });
   const app = createApp();
   startupEncryption(app.locals.db).catch((err) => console.error("VERSCHLUESSELUNG: Startschritt fehlgeschlagen:", err.message));
+  // Ereignis-Rückgrat (2026-10-01): Outbox für user.role_changed (lib/settings-events.js).
+  settingsEvents.start(app.locals.db, { publicBase: process.env.SETTINGS_PUBLIC_URL || `https://settings.${process.env.DOMAIN || "localhost"}` });
   // Zentraler Mail-Eingang für den Service Desk (läuft nur, wenn in der Oberfläche eingeschaltet;
   // die Prüfung passiert in jedem Takt neu, ein Umschalten braucht keinen Neustart).
   inbound.startPolling(app.locals.db, { audit: app.locals.audit });

@@ -14,7 +14,7 @@
 const express = require("express");
 const R = require("../lib/roles");
 
-module.exports = function rolesRouter({ db, requireAdmin, audit }) {
+module.exports = function rolesRouter({ db, requireAdmin, audit, onRolesChanged = () => {} }) {
   const router = express.Router();
   router.use(requireAdmin);
   const log = (req, entry) => {
@@ -73,6 +73,15 @@ module.exports = function rolesRouter({ db, requireAdmin, audit }) {
     const r = R.setUserRoles(db, req.params.username, (req.body || {}).roleIds);
     if (r.error) return res.status(400).json({ error: r.error });
     log(req, { action: "roles.assign", target: `Nutzer ${req.params.username}`, before: { rollen: before }, after: { rollen: r.roles.map((x) => x.name) } });
+    // Ereignis-Rückgrat: user.role_changed (lib/settings-events.js) — nur bei echter Änderung.
+    const after = r.roles.map((x) => x.name);
+    if (JSON.stringify([...before].sort()) !== JSON.stringify([...after].sort())) {
+      try {
+        onRolesChanged(req, { username: req.params.username, before, after });
+      } catch {
+        /* ein Ereignis darf die Änderung nie verhindern */
+      }
+    }
     res.json({ roles: r.roles, effective: R.effectivePermissions(db, req.params.username) });
   });
 
