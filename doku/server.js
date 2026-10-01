@@ -4612,6 +4612,8 @@ rmmHold.configure({
 require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 // Reiter Patching · Software · Aktivitäten und Karte „Ausgeführte Aktionen“ (lesend, Paket D).
 require("./rmm-overview-routes").register(app, { pool, requirePermission });
+// RMM › Abgleich (Paket P6): unverknüpfte Agenten, verwaiste Geräte, Konflikte (rmm-reconcile-routes.js).
+require("./rmm-reconcile-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 // Betriebszustand und Gerätegesundheit für RMM-Dashboard und Kunden-Überblick (Paket C).
 require("./lib/rmm-health-routes").register(app, { pool, requirePermission });
 require("./flag-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemoteForLock });
