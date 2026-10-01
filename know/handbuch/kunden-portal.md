@@ -3,7 +3,7 @@ titel: Das Kundenportal
 teil: kunden
 reihenfolge: 2
 zielgruppe: kunde
-kurz: Anmeldung per E-Mail-Link, Tickets suchen, melden, beantworten und bestätigen, Angebote annehmen, Anleitungen, IT-Notfall, Berichte und Ihr Profil.
+kurz: Anmeldung per E-Mail-Link, Tickets suchen, melden, beantworten und bestätigen, Angebote annehmen, Anleitungen, IT-Notfall, Berichte, Status, Dateien und Ihr Profil.
 ---
 
 Im Kundenportal sehen Sie die Tickets Ihres Unternehmens, melden neue Anliegen und antworten uns.
@@ -12,7 +12,9 @@ Notfallkarte, Monatsberichte und Wartungsnachweise. Ein Passwort brauchen Sie da
 
 Oben auf jeder Seite wechseln Sie zwischen den Bereichen **Vorgänge**, **Anleitungen**,
 **Berichte & Nachweise**, **IT-Notfall** und **Mein Profil**. Berichte und IT-Notfall sehen nur
-Ansprechpartner mit Zugang zu **allen Tickets** Ihres Unternehmens.
+Ansprechpartner mit Zugang zu **allen Tickets** Ihres Unternehmens. Haben wir sie für Ihr
+Unternehmen eingerichtet, kommen **Status** und **Dateien** dazu; auf der Seite **Vorgänge** zeigen
+dann zwei Kacheln den aktuellen Stand.
 
 # Anmelden
 
@@ -118,6 +120,28 @@ wird immer die zuletzt mit Ihnen abgestimmte Fassung, nie ein Entwurf.
 Hier finden Sie **Monatsberichte** (Tickets, Reaktions- und Lösungszeiten, erbrachte Leistungen)
 und **Wartungsnachweise** (welche Wartungsschritte wann erledigt wurden), sobald wir sie für Sie
 freigegeben haben. Beides gibt es als PDF.
+
+# Status
+
+Unter **Status** sehen Sie die Dienste, die wir für Ihr Unternehmen überwachen und für das Portal
+ausgewählt haben, etwa Ihre Website oder Ihren Mailserver. Jeder Dienst steht mit Zeichen und Wort
+da: **✓ In Betrieb**, **✕ Gestört**, **! Eingeschränkt**, **◷ Wartung** oder **– Noch keine
+Daten**, dazu seit wann der Zustand gilt und wie verfügbar der Dienst in den letzten 30 Tagen war.
+Darunter stehen unsere aktuellen **Störungsmeldungen** und laufende oder geplante
+**Wartungsfenster**. Die Seite aktualisiert sich jede Minute. Bemerken Sie eine Störung, die dort
+noch nicht steht, melden Sie sie bitte über **Neues Ticket**.
+
+# Dateien
+
+Unter **Dateien** liegen Dateien, die wir für Sie bereitgestellt haben, mit Größe, Ablaufdatum und
+dem Zustand **✓ verfügbar** oder **– abgelaufen**. Mit **Herunterladen** (bei mehreren Dateien
+**Alle (ZIP)** oder einzeln) laden Sie sie direkt hier herunter, ohne Link und ohne Passwort.
+
+Mit **Datei an uns senden** schicken Sie uns sicher eine Datei, statt sie per E-Mail anzuhängen:
+Datei wählen oder in das Feld ziehen und **Datei senden**. Je Datei sind bis zu 50 MB möglich.
+Programme und Skripte (zum Beispiel .exe, .bat oder .js) nehmen wir aus Sicherheitsgründen nicht
+an; packen Sie solche Dateien bitte nicht in ein ZIP, auch dort werden sie erkannt. Unter
+**Bereits gesendet** sehen Sie, was angekommen ist.
 
 # Mein Profil
 

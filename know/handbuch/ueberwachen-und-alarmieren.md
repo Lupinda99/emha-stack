@@ -168,6 +168,15 @@ Unter **Kunden-Seiten** bekommt ein Kunde eine öffentliche Statusseite mit ausg
 sich nur Monitore dieses Kunden oder ohne Kunde. Den Link geben wir dem Kunden. Wird er
 weitergereicht, lässt er sich zurückziehen und neu erzeugen.
 
+**Im Kundenportal** gibt es zusätzlich den Bereich **Status**, ohne öffentlichen Link, nur für
+angemeldete Ansprechpartner. Im Monitor-Dialog schaltest du **„Im Kundenportal zeigen“** ein und
+vergibst einen **„Name im Kundenportal“** (leer = Monitorname). Das geht nur mit zugeordnetem
+Kunden. Der Kunde sieht Name, Zustand als Wort (In Betrieb, Gestört, Eingeschränkt, Wartung, Noch
+keine Daten), seit wann, die Verfügbarkeit der letzten 30 Tage, offene Störungsmeldungen und
+laufende oder geplante Wartungsfenster, nie Ziel, Adresse oder Fehlertext. Pausierte Monitore
+erscheinen nicht. In der Monitor-Ansicht steht „Kundenportal: ✓ sichtbar als …“. Den Bereich selbst
+schaltet die Kundenakte frei ([Kundenportal einrichten](kapitel:kundenportal-einrichten)).
+
 # Berichte
 
 **Berichte** erstellt je Kunde und Zeitraum einen Verfügbarkeitsbericht als Vorschau oder PDF,

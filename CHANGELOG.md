@@ -8,6 +8,22 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Kundenportal: Status und Dateien, P9 portal-eins, 2026-10-01)
+- **Bereiche je Kunde schaltbar**: In der Kundenakte (Karte Kundenportal) schalten „Bereiche im Portal“ **Status**
+  und **Dateien** einzeln ein, Vorgabe aus (customers Migration 17, Recht „Kundenportal freischalten“, Protokoll).
+  Der signierte Portal-Kontext trägt die Bereiche (`sections`); status und share prüfen sie selbst, ausgeschaltet
+  antwortet alles mit 404, Navigation und Kacheln fehlen.
+- **Status im Portal**: Monitor-Schalter „Im Kundenportal zeigen“ mit eigenem Anzeigenamen (status Migration 16).
+  Der Kunde sieht Zustand als Zeichen und Wort, seit wann, Verfügbarkeit 30 Tage, offene Störungsmeldungen und
+  Wartungsfenster, nie Ziel, Adresse oder Fehlertext.
+- **Dateien im Portal**: Freigaben „Im Kundenportal anzeigen“ (nur mit Kunde aus dem Kundenstamm) erscheinen mit
+  Größe, Ablauf und „verfügbar/abgelaufen“; Download nur über das Portal (Anhang, 10/min je Kontakt, Zählung und
+  Protokoll in share, Prüfprotokoll im Portal). **„Datei an uns senden“**: bis 50 MB je Datei, dieselben Prüfungen
+  wie jeder Upload-Link, landet im neuen „Kundenportal-Eingang \<Kunde\>“ (ohne öffentlichen Link) mit Hinweis im
+  Posteingang; 20 Dateien/Stunde und 500 MB/Tag je Kunde. Startseite mit Kacheln für beide Bereiche.
+- Demo: Musterbau GmbH mit beiden Bereichen, zwei Monitoren und einer Freigabe im Portal. Handbuch: Kundenportal
+  einrichten, Das Kundenportal, Überwachen und alarmieren, Dateien und Passwörter übergeben, Sichere Übergabe.
+
 ### Behoben (Fernsteuerung trennen, Agent 2.7.4, Nutzerentscheidung 2026-10-01)
 - **Offene Sitzungen wurden nie getrennt**: Notaus, Quarantäne/Sperre, „Rechte jetzt entziehen", Offboarding und
   eine verschärfte Richtlinie nahmen nur Rechte weg. `endDesktopMultiplex` wirkt nur mit MeshCentrals
