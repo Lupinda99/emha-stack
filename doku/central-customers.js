@@ -66,7 +66,7 @@ async function findLocalId(pool, centralId, { activeOnly = false } = {}) {
 // assetsRoutes.expiringAssets bzw. expiringLicenseRows durch) statt hier ein drittes Mal
 // geschrieben zu werden — dieselbe Begründung wie beim Ablauf-Dashboard selbst
 // (assets-routes.js, GET /api/ablauf).
-async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage } = {}) {
+async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage, healthScore } = {}) {
   const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
   // Deep-Link-Konvention der Ops-Console (Vertrag Punkt 4, Architektur Z5): jede URL, die diese
@@ -116,10 +116,13 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
   const deviceProblems = devicesRes.rows[0].problems;
   const reifegrad = await completenessItem(completenessScore, customerId, deep);
   const coverage = await coverageItem(rmmCoverage, customerId, deep);
+  const health = await healthItem(healthScore, customerId, deep);
   return {
     // Die Zahlen der Kachel „RMM-Abdeckung" auch strukturiert (Inventar-Abgleich, Paket P6); null, wenn
     // nicht berechnet. Der Kundenstamm liest die Kachel aus `items`, dieses Feld ist für Aufrufer, die rechnen.
     rmmCoverage: coverage ? coverage.numbers : null,
+    // Gesundheitsscore des Kunden (Paket D1): Wert, Stufe, Trend, kritische Geräte; null ohne Wert.
+    health: health ? health.health : null,
     items: [
       {
         kind: "count",
@@ -150,6 +153,7 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
       ...(reifegrad ? [reifegrad] : []),
       // Vor den einzelnen offline-Agenten: der Kundenstamm nimmt höchstens acht Kacheln je Modul.
       ...(coverage ? [coverage.item] : []),
+      ...(health ? [health.item] : []),
       ...offlineRes.rows.map((a) => ({
         kind: "device",
         label: a.hostname || `Agent ${a.id}`,
@@ -206,6 +210,21 @@ async function coverageItem(rmmCoverage, customerId, deep) {
       meta: numbers,
     },
   };
+}
+
+// Kachel „Gesundheitsscore" (Paket D1): „58 · kritisch", Stufe als Schwere, Trend und kritische Geräte in
+// meta; Klick in die Kundenakte (Überblick mit der Karte Gesundheitsscore). Der Wert kommt von außen
+// (server.js: healthScore → lib/health-score-store.js summaryTile) — ohne node_modules hier. Ein Kunde
+// ohne agentenfähige Geräte bekommt keine Kachel; scheitert die Berechnung, fehlt nur diese Kachel.
+async function healthItem(healthScore, customerId, deep) {
+  if (typeof healthScore !== "function") return null;
+  try {
+    const t = await healthScore(customerId, deep("/kunde"));
+    return t && t.item && t.health ? t : null;
+  } catch (err) {
+    console.error("Gesundheitsscore (Kachel):", err.message);
+    return null;
+  }
 }
 
 // Derselbe Ausdruck, den rmm-routes.js für „zuletzt gesehen" benutzt (Dienstmodus meldet sich per
@@ -650,7 +669,7 @@ function sortAttentionItems(items) {
   });
 }
 
-async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts } = {}) {
+async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts, healthAttention } = {}) {
   const index = await customerIndex(pool);
   const items = [];
 
@@ -887,6 +906,20 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       }));
     } catch (err) {
       console.error("Attention (Geräte ohne Agent):", err.message);
+    }
+  }
+
+  // Gesundheitsscore (Paket D1): Kunde unter 60 → „Kunde unter 60: n Geräte kritisch" (warning,
+  // Schlüssel mit Tag). Die Zeilen kommen von außen (server.js: healthAttention); scheitert das, fehlt nur
+  // dieser Befund.
+  if (typeof healthAttention === "function") {
+    try {
+      items.push(...(await healthAttention({
+        link: (localId) => deepLink(domain, index, localId, "/kunde"),
+        customer: (localId) => attentionCustomer(index, localId),
+      })));
+    } catch (err) {
+      console.error("Attention (Gesundheitsscore):", err.message);
     }
   }
 
@@ -1236,7 +1269,7 @@ async function buildReconcile(pool) {
 // Aufruferkontext kommt ausschließlich aus `X-Console-Groups`, und auch der entscheidet nichts —
 // er darf nur weiter einschränken. Für doku ist das Ergebnis identisch, weil die Suche ohnehin
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts }) {
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts, healthAttention }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
@@ -1250,7 +1283,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
         .catch(next);
     }
     if (path === "/attention") {
-      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts })
+      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, rmmOrphanCounts, healthAttention })
         .then((data) => res.json(data))
         .catch(next);
     }
@@ -1282,7 +1315,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
 // die bekannten Pfade (summary, devices, users, emergency-facts, billing-counts) werden von dieser
 // Funktion überhaupt beantwortet.
-function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage }) {
+function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage, healthScore }) {
   return function internalCustomersMiddleware(req, res, next) {
     const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts|billing-counts)$/.exec(req.path);
     if (!m) return next();
@@ -1297,7 +1330,7 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
     const pool = getPool();
     const work =
       m[2] === "summary"
-        ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage })
+        ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage, healthScore })
         : m[2] === "users"
           ? buildUsers(pool, centralId)
           : m[2] === "emergency-facts"

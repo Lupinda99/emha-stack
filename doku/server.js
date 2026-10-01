@@ -191,6 +191,8 @@ app.use(
     fetchCentralContacts,
     // Kachel „RMM-Abdeckung" (Inventar-Abgleich, Paket P6). Erst beim Request ausgewertet (pool, TDZ).
     rmmCoverage: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
+    // Kachel „Gesundheitsscore" und Feld `health` (Paket D1). Erst beim Request ausgewertet (pool, TDZ).
+    healthScore: (customerId, url) => require("./lib/health-score-store").summaryTile(pool, customerId, { url }),
   })
 );
 
@@ -212,6 +214,8 @@ app.use(
     expiringCredentials: expiringCredentialRows,
     // „n Geräte ohne Agent" je Kunde (Inventar-Abgleich, Paket P6).
     rmmOrphanCounts: () => rmmReconcile.orphanCountsByCustomer(pool),
+    // „Kunde unter 60: n Geräte kritisch" (Gesundheitsscore, Paket D1).
+    healthAttention: (opts) => require("./lib/health-score-store").attentionItems(pool, opts),
   })
 );
 
@@ -4677,6 +4681,8 @@ require("./rmm-overview-routes").register(app, { pool, requirePermission });
 require("./rmm-reconcile-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 // Betriebszustand und Gerätegesundheit für RMM-Dashboard und Kunden-Überblick (Paket C).
 require("./lib/rmm-health-routes").register(app, { pool, requirePermission });
+// Gesundheitsscore je Gerät und Kunde (Paket D1): Geräteseite, Kundenakte, Lagebild.
+require("./lib/health-score-routes").register(app, { pool, requirePermission });
 require("./flag-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemoteForLock });
 const incidentRoutes = require("./incident-routes").register(app, {
   pool, requirePermission, hasPermission, logAudit, currentUser,
@@ -4902,6 +4908,16 @@ setTimeout(() => {
   runCve();
   setInterval(runCve, 2 * 60 * 60 * 1000).unref();
 }, 5 * 60 * 1000).unref();
+// Gesundheitsscore (Paket D1, lib/health-score-store.js): Tageswert je Gerät und Kunde um 05:30 Berlin;
+// fehlt beim Start schon der von gestern, sofort (Nachholen). Der Takt fragt alle 10 Minuten, ob
+// heute noch nichts gespeichert ist — ein Lauf je Tag, Advisory-Lock im Lauf.
+const healthScoreJob = require("./lib/health-score-store").createDailyJob({ pool });
+function runHealthScore() {
+  return healthScoreJob.tick()
+    .then((r) => { if (r && r.ran && r.dropped) console.log(`Gesundheitsscore: ${r.dropped} Gerät(e) unter 60 gefallen`); })
+    .catch((err) => console.error("Gesundheitsscore fehlgeschlagen:", err.message));
+}
+setInterval(runHealthScore, 10 * 60 * 1000).unref();
 // Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
 const jobEngine = require("./job-engine");
 setInterval(async () => {
@@ -8032,6 +8048,8 @@ initDb()
     // der Zeit vor einem Neustart soll nicht bis zu 5 Minuten in MeshCentral gelten.
     runMeshCleanup();
     runJobOwnerGuard();
+    // Gesundheitsscore: beim ersten Start des Tages nachholen (nach den Migrationen, Ereignisse laufen schon).
+    runHealthScore();
     // Feinschliff A (E11): Abschlüsse von Vorfällen an emergency nachtragen (idempotent) — beim
     // Start alles der letzten 400 Tage, danach täglich die der letzten zwei Tage (Abschluss während
     // emergency nicht erreichbar war).
