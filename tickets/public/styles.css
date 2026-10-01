@@ -100,25 +100,6 @@
 .file-item a { display: inline-flex; align-items: center; gap: 6px; }
 .file-item .muted { font-size: var(--fs-xs); }
 
-/* Auswahlliste (Vorlage wählen). */
-.pick-list { list-style: none; margin: var(--space-3) 0; padding: 0; display: grid; gap: var(--space-2); }
-.pick-item {
-  display: grid;
-  gap: 2px;
-  width: 100%;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  cursor: pointer;
-}
-.pick-item:hover { border-color: var(--accent); }
-.pick-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pick-item .muted { font-size: var(--fs-xs); }
-
 /* Die app-eigene Glocke (.notif-menu/.notif-dropdown/…) ist entfernt (Re-Audit R4, D1) — eine
    Glocke statt zwei, siehe public/index.html und app.js. */
 
@@ -177,6 +158,9 @@
 /* Wissensvorschläge aus know. */
 .kb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); font-size: var(--fs-sm); }
 .kb-list li { display: flex; align-items: flex-start; gap: var(--space-2); }
+/* Karte „Gerät“ in der Ticketakte (device-card.js): Alarme und Aktivitäten als schlichte Liste. */
+.device-card-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); font-size: var(--fs-sm); }
+.ticket-device-card .device-card-actions { margin-top: var(--space-3); }
 
 /* Laufende Zeitmessung: bleibt am unteren Rand stehen, auch beim Ansichtswechsel. */
 .timer-bar {

@@ -133,3 +133,20 @@ test("consume: ersetzt die Adresse per replaceState, ohne Verlauf anzulegen", ()
   H.consume({ pathname: "/", search: "?a=1", hash: "" }, { replaceState: (...args) => none.push(args) });
   assert.deepEqual(none, [], "ohne Übergabe wird die Adresse nicht angefasst");
 });
+
+// --- Paket rmm-im-ticket (D4): action= für „Aus dem Ticket handeln“ ---------------------------------
+test("read: action (kleingeschriebener Aktionsname) kommt mit, andere Schreibweisen fallen weg", () => {
+  assert.equal(H.read("?from=tickets%3AT-1042&ticket=17&device=g12&action=reboot", "").values.action, "reboot");
+  assert.equal(H.read("?from=tickets%3AT-1042&action=run-script", "").values.action, "run-script");
+  for (const bad of ["Reboot", "re boot", "1abc", "a", "x".repeat(26), "re_boot", "reboot%0Aevil", "../x"]) {
+    assert.equal("action" in H.read("?from=tickets%3AT-1042&action=" + bad, "").values, false, bad);
+  }
+});
+
+test("read: ohne gültiges from wird auch action nicht gelesen", () => {
+  assert.deepEqual(H.read("?action=reboot", ""), { from: null, values: {} });
+});
+
+test("urlAfterConsume: action verschwindet mit den übrigen Übergabe-Feldern", () => {
+  assert.equal(H.urlAfterConsume("/", "?from=tickets%3AT-1&ticket=1&device=g1&action=reboot&customer=abc12345", ""), "/?customer=abc12345");
+});

@@ -261,6 +261,14 @@ app.use(
   "/api/internal/related",
   require("./lib/related").relatedRouter({ getPool: () => pool, secret: CUSTOMERS_INTERNAL_SECRET, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
 );
+// Gerätekarte der Ticketakte (Paket rmm-im-ticket, D4): GET /api/internal/devices/:key/brief. Absender
+// nur tickets (Dienst-Token, im Übergang CUSTOMERS_INTERNAL_SECRET), VOR der Sperre wie die Endpunkte
+// darüber. Der Nutzer des Tickets kommt als ?user= und X-Console-Groups; die Rechtemenge rechnet
+// briefPermissionSet() — ohne Aufrufer oder tool-doku antwortet die Route `{}` (lib/device-brief.js).
+app.use(
+  "/api/internal/devices",
+  require("./lib/device-brief").briefRouter({ getPool: () => pool, secret: CUSTOMERS_INTERNAL_SECRET, permissionsOf: (req) => briefPermissionSet(req) })
+);
 // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleiches Geheimnis und
 // gleiche Stelle wie die Fan-out-Endpunkte darüber (vor der App-Sperre), sonst 404.
 app.get("/api/internal/assistant-catalog", (req, res) => {
@@ -416,6 +424,17 @@ app.use((req, res, next) => {
   if (/^\/api\/agent\/v1\/commands\/[^/]+\/result$/.test(req.path)) return next();
   return globalJson(req, res, next);
 });
+
+// Rückkanal doku → Ticket (Paket rmm-im-ticket, D4): kommt eine Handlung (Neustart anfragen, Skript
+// starten, Fernzugriff öffnen) mit dem Kopf X-Via-Ticket aus der Ticketakte, meldet doku sie nach
+// der erfolgreichen Antwort an tickets (interne Notiz im Ticket). Best effort — ein Ausfall von
+// tickets berührt die Handlung nicht (lib/ticket-note.js).
+const ticketNote = require("./lib/ticket-note");
+app.use(ticketNote.viaTicketMiddleware({
+  getPool: () => pool,
+  currentUser: (req) => currentUser(req),
+  notify: (note) => ticketNote.notifyTicket(note, { ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
+}));
 
 // Everything under /api is doku's own data — block any mutation for a "doku-readonly" user here,
 // once, instead of at each of the ~30 individual routes below (missing even one there would be a
@@ -6662,9 +6681,18 @@ async function consoleMayViewAgents(req) {
 async function consolePermissionSet(req) {
   // Nutzer-Kopfzeilen gelten nur vom Kundenstamm (Paket service-auth, wie consoleMayViewAgents).
   if (!serviceAuth.trustCallerContext(req, ["customers"])) return null;
-  const username = headerUtf8(req, "X-Console-Actor");
+  return permissionSetFor(headerUtf8(req, "X-Console-Actor"), req.header("X-Console-Groups") || "");
+}
+
+// Gerätekarte der Ticketakte (Paket rmm-im-ticket): dieselbe Rechtemenge, nur kommt der Nutzer von
+// tickets als ?user= (seine Gruppen als X-Console-Groups) — und nur tickets darf ihn benennen.
+async function briefPermissionSet(req) {
+  if (!serviceAuth.trustCallerContext(req, ["tickets"])) return null;
+  return permissionSetFor(String((req.query && req.query.user) || "").trim().slice(0, 150), req.header("X-Console-Groups") || "");
+}
+
+async function permissionSetFor(username, rawGroups) {
   if (!username) return null;
-  const rawGroups = req.header("X-Console-Groups") || "";
   const view = { header: (name) => (/^x-authentik-groups$/i.test(name) ? rawGroups : "") };
   const groups = headerUtf8(view, "X-Authentik-Groups").split("|").filter(Boolean);
   if (!groups.includes("admins") && !groups.includes("tool-doku")) return null;

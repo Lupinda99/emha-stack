@@ -57,6 +57,7 @@ const AU = require("./lib/automations");
 const RMM_RULES = require("./lib/rmm-rules");
 const DOKU_RMM = require("./lib/doku-rmm");
 const dokuDevices = require("./lib/doku-devices");
+const deviceBrief = require("./lib/device-brief");
 const runbooksClient = require("./lib/runbooks-client");
 const dokuSubjects = require("./lib/doku-subjects");
 const AT = require("./lib/activity-types");
@@ -905,6 +906,52 @@ function createApp(options = {}) {
     })();
     if (result.changed) afterTicketChangeInBackground(q.ticket.get(row.id), { resolvedNow: result.resolvedNow, notices: [statusNotice(setStatusTo)], actor, now });
     res.json({ ok: true, statusChanged: result.changed });
+  });
+
+  // --- Rückkanal doku → Ticket (Paket rmm-im-ticket, D4) ------------------------------------------
+  // Wer in doku aus einer Ticket-Übergabe heraus handelt (Neustart anfragen, Skript starten,
+  // Fernzugriff öffnen), lässt doku hier eine interne Notiz anlegen. Absender nur doku (Dienst-Token,
+  // im Übergang CUSTOMERS_INTERNAL_SECRET), VOR der App-Sperre, ohne Ausweis immer 404. Den Wortlaut baut
+  // tickets selbst aus Art, Ausgang und Nutzer (doku liefert keinen Freitext), die Notiz gilt nur für das
+  // Gerät und den Kunden dieses Tickets, zählt nicht als Reaktion, ändert nichts am Status und löst keine
+  // Benachrichtigung aus. Höchstens 40 Notizen je Ticket und Stunde.
+  const RMM_NOTE_KINDS = ["reboot", "script", "remote"];
+  const RMM_NOTE_LIMIT_PER_HOUR = 40;
+  app.post("/api/internal/tickets/:id/rmm-note", serviceAuth.serviceAuth({ app: "tickets", allow: ["doku"], legacy: () => CUSTOMERS_INTERNAL_SECRET, rejectStatus: 404 }), express.json({ limit: "4kb" }), (req, res) => {
+    const id = /^[1-9]\d{0,9}$/.test(req.params.id) ? Number(req.params.id) : 0;
+    if (!id) return res.status(404).end();
+    // Prüfung: eigener, ablehnender Schritt vor dem Schreiben.
+    const b = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    const oneLine = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(v);
+    const kind = typeof b.kind === "string" && RMM_NOTE_KINDS.includes(b.kind) ? b.kind : "";
+    const outcome = b.outcome === undefined ? "done" : b.outcome;
+    const detail = b.detail === undefined ? "" : b.detail;
+    if (!kind || !["done", "held"].includes(outcome) || !deviceBrief.KEY_RE.test(String(b.deviceKey || "")) || !deviceBrief.CENTRAL_RE.test(String(b.customer || ""))
+      || !oneLine(b.actor, 150) || (detail !== "" && !oneLine(detail, 120))) {
+      return res.status(400).json({ error: "kind, deviceKey, customer und actor erforderlich (outcome done|held, detail höchstens 120 Zeichen)" });
+    }
+    const row = q.ticket.get(id);
+    if (!row) return res.status(410).json({ error: "Ticket nicht gefunden" });
+    const ref = parseJsonObject(row.device_ref_json);
+    const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    if (!ref || dokuDevices.normalizeKey(ref.key, ref.deviceId) !== b.deviceKey || !centralId || centralId !== b.customer) {
+      return res.status(409).json({ error: "Gerät und Kunde gehören nicht zu diesem Ticket" });
+    }
+    const now = Date.now();
+    const recent = db.prepare("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ? AND author = 'doku' AND internal = 1 AND created_at > ?").get(id, now - 3600 * 1000).n;
+    if (recent >= RMM_NOTE_LIMIT_PER_HOUR) return res.status(429).json({ error: "Zu viele Notizen für dieses Ticket" });
+    const who = userDisplayNames().get(b.actor) || b.actor;
+    const where = `(Gerät ${ref.name || b.deviceKey})`;
+    const text = {
+      reboot: outcome === "held" ? `Neustart von ${who} vorgemerkt, die Bedenkzeit läuft ${where}` : `Neustart angefragt von ${who} ${where}`,
+      script: `Skript ${detail ? `„${detail}“ ` : ""}gestartet von ${who} ${where}`,
+      remote: `Fernzugriff${detail ? ` (${detail})` : ""} gestartet von ${who} ${where}`,
+    }[kind];
+    db.transaction(() => {
+      db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'doku', ?, 1, ?)").run(id, text, now);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, id);
+    })();
+    res.json({ ok: true });
   });
 
   // --- Ereignis-Rückgrat (2026-10-01) -----------------------------------------------------------
@@ -5143,20 +5190,51 @@ function createApp(options = {}) {
     res.json(result);
   });
 
+  // Gerät zuordnen, wechseln, entfernen. Das Gerät muss zum Kunden des Tickets gehören (zentrale
+  // Kundenkennung), jede Änderung steht im Verlauf — beim Wechseln mit dem vorherigen Namen
+  // (Paket rmm-im-ticket). Dasselbe Gerät noch einmal ändert nichts und schreibt nichts.
   app.put("/api/tickets/:id/device", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const actor = authUser(req).username;
+    const before = parseJsonObject(row.device_ref_json);
     const raw = (req.body || {}).deviceRef;
+    const now = Date.now();
     if (raw == null || raw === "") {
-      db.prepare("UPDATE tickets SET device_ref_json = NULL, updated_at = ? WHERE id = ?").run(Date.now(), row.id);
+      if (!before) return res.json({ deviceRef: null });
+      db.prepare("UPDATE tickets SET device_ref_json = NULL, updated_at = ? WHERE id = ?").run(now, row.id);
+      addEvent(row.id, actor, "device", { name: null, from: before.name || null, removed: true }, now);
       return res.json({ deviceRef: null });
     }
     const v = dokuDevices.sanitizeRef(raw);
     if (v.error) return res.status(400).json({ error: v.error });
-    const now = Date.now();
+    const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    if (!centralId || v.value.customerCentralId !== centralId) return res.status(400).json({ error: "Das Gerät gehört zu einem anderen Kunden als das Ticket." });
+    if (before && dokuDevices.normalizeKey(before.key, before.deviceId) === v.value.key && before.customerCentralId === v.value.customerCentralId) return res.json({ deviceRef: v.value });
     db.prepare("UPDATE tickets SET device_ref_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(v.value), now, row.id);
-    addEvent(row.id, authUser(req).username, "device", { name: v.value.name }, now);
+    addEvent(row.id, actor, "device", { name: v.value.name, key: v.value.key, from: before ? before.name || null : null }, now);
     res.json({ deviceRef: v.value });
+  });
+
+  // Gerätekarte der Ticketakte (Paket rmm-im-ticket, D4): Zustand des Geräts aus doku (Agent, Alarme,
+  // letzte Aktivitäten, ausstehender Neustart) und welche Knöpfe der Nutzer dort hätte. doku prüft die
+  // Rechte des Nutzers selbst (er reist als ?user= mit); die Antwort wird 30 s je Gerät und Nutzer
+  // gemerkt (lib/device-brief.js) und bei Ausfall zum Wort „nicht verfügbar“ — nie zu einem Fehler.
+  app.get("/api/tickets/:id/device-brief", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const ref = parseJsonObject(row.device_ref_json);
+    if (!ref) return res.json({ available: false, reason: "kein-geraet" });
+    const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    if (!centralId) return res.json({ available: false, reason: "keine-central-id" });
+    const u = authUser(req);
+    res.set("Cache-Control", "no-store");
+    return res.json(await deviceBrief.fetchBrief(
+      { key: dokuDevices.normalizeKey(ref.key, ref.deviceId), customerCentralId: centralId, user: u.username, groups: u.groups },
+      { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: CUSTOMERS_INTERNAL_SECRET }
+    ));
   });
 
   // „Betrifft" einer Tätigkeit: Geräte und Benutzer des Kunden aus doku (Spec 2.5/2.6). Ohne

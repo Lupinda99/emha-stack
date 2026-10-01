@@ -343,8 +343,8 @@ einem geschlossenen **Wieder öffnen**) und das Menü **Aktionen**.
   Zeitpunkte) samt den SLA-Fristen.
 - **In der Mitte** die Arbeit: **Beschreibung**, **Tätigkeiten**, **Kommunikation**,
   **Materialien**, der **Verlauf** und, mit 3CX, die Telefonate.
-- **Rechts** **Planung** (Termine), **Aufgaben**, **Anhänge**, **Verknüpfte Tickets**,
-  **Protokolle** und **Hilfen**.
+- **Rechts** bei einem Ticket mit Gerät zuerst die Karte **Gerät** (siehe [Gerät im Ticket](#geraet-im-ticket)),
+  dann **Planung** (Termine), **Aufgaben**, **Anhänge**, **Verknüpfte Tickets**, **Protokolle** und **Hilfen**.
 
 Jede Karte lässt sich ein- und ausklappen; ob sie offen ist, merkt sich der Browser je Karte.
 Protokolle und Hilfen starten eingeklappt. Unter 1181 Pixel Breite steht unten zusätzlich eine
@@ -468,6 +468,33 @@ Vorlagen lassen sich nirgends mehr auswählen. Das Formular speichert sich selbs
 **Per API:** `GET /api/public/v1/tickets/{id}/tasks` liefert die Aufgaben samt Fortschritt (Bereich
 `tickets:read`), `POST /api/public/v1/tickets/{id}/tasks/{taskId}/done` hakt eine Aufgabe ab (Bereich
 `tickets:write`, Recht „Tickets bearbeiten“). Webhooks melden das Abhaken als `ticket.updated`.
+
+# Gerät im Ticket
+
+Ist dem Ticket ein Gerät zugeordnet, steht ganz oben in der rechten Spalte die Karte **Gerät**. Sie zeigt,
+was die IT-Dokumentation und das RMM über das Gerät wissen:
+
+- den **Zustand des Agenten** mit Zeichen und Wort (online, verzögert, offline, noch nie gemeldet,
+  Quarantäne, wartet auf Freigabe) samt **letztem Kontakt**,
+- Kunde, Standort, **System** und **letzte IP**, ob ein **Neustart aussteht**,
+- die **offenen Alarme** mit Schwere (kritisch, Fehler, Warnung, Info) und Zeit,
+- die **letzten fünf Aktivitäten** (Skripte, Updates, Fernsitzungen) und
+- die Zahl der **Zugangsdaten**, nie ihren Inhalt.
+
+Die Angaben sind höchstens 30 Sekunden alt. Ist die IT-Dokumentation gerade nicht erreichbar, steht
+„Gerätedaten gerade nicht verfügbar“, und die Ticketakte arbeitet normal weiter. Was du siehst, richtet
+sich nach deinen Rechten: ohne das Recht „RMM ansehen“ nur Name, Typ, Kunde und Standort, ohne Zugriff auf
+die IT-Dokumentation keine Angaben.
+
+Die Knöpfe der Karte führen in die IT-Dokumentation; **ausgeführt wird dort, nicht im Ticket**:
+**Fernzugriff** (nur mit dem Recht „Fernsteuerung“ und nur, wenn das Gerät online ist; sonst steht der Knopf
+gesperrt da und nennt den Grund), **Neustart anfragen**, **Skript ausführen** und **Zur Geräteakte**. Wie es
+dort weitergeht, steht unter
+[Aus dem Ticket handeln](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien).
+
+**Gerät zuordnen oder wechseln:** in den Eigenschaften bei **Gerät** auf **zuordnen** bzw. **wechseln**. Die
+Liste zeigt die Geräte dieses Kunden; einfach lostippen, um zu suchen. Ein Gerät eines anderen Kunden lässt
+sich nicht zuordnen. Zuordnen, Wechseln (mit dem vorherigen Gerät) und Entfernen stehen im **Verlauf**.
 
 # Was die Karte „Hilfen“ kann
 

@@ -24,6 +24,7 @@ const { seedQuotes } = require("./lib/quotes-seed");
 const WEBHOOKS = require("./lib/webhooks");
 const MR = require("./lib/monthly-report");
 const RECUR = require("./lib/recurrence");
+const dokuDevices = require("./lib/doku-devices");
 
 const HELP = `Demo-Seed für tickets
 
@@ -38,6 +39,9 @@ example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). Dazu drei Ang
 Wiederkehrende Störungen: drei gleichartige Tickets der Musterbau GmbH („Outlook startet nicht“)
 und ein Demo-Alarm, der in drei Wochen dreimal ausgelöst hat — daraus zwei Muster in
 „Auswertung → Wiederkehrende Störungen“ (ohne Problem-Ticket, das legt man beim Vorführen an).
+Ist die IT-Dokumentation erreichbar und der Kunde mit zentraler Kennung synchronisiert, bekommen zwei
+Demo-Tickets der Musterbau GmbH ein Gerät (FW-01 am VPN-Ticket, PC-LAGER an den Office-Lizenzen), damit
+die Karte „Gerät“ der Ticketakte etwas zeigt; sonst holt ein späterer Lauf das nach.
 Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am Tickettitel (Material
 und Termine: Demo-Ticket + Bezeichnung/Notiz) und legt nichts doppelt an. Nicht-Demo-Tickets
 fasst der Seed nicht an.
@@ -425,7 +429,7 @@ function findTicket(db, customerId, title) {
   return db.prepare("SELECT * FROM tickets WHERE customer_id = ? AND title = ?").get(customerId, title);
 }
 
-function run({ dryRun = false, contacts = null } = {}) {
+function run({ dryRun = false, contacts = null, devices = null } = {}) {
   const db = getDb();
   const now = Date.now();
   const today = todayIso(now);
@@ -775,6 +779,7 @@ function run({ dryRun = false, contacts = null } = {}) {
   summary.quotesCreated = seedQuotes(db, { now, dryRun, contacts }).created;
   linkDemoContacts(db, contacts, dryRun, summary);
   seedRecurrence(db, { contractsByCustomer, now, dryRun, summary });
+  linkDemoDevices(db, devices, dryRun, summary);
   return summary;
 }
 
@@ -915,6 +920,36 @@ const DEMO_AI_SUGGESTIONS = [
 // Ein Demo-Ticket (Beschreibung = demoDescription) bekommt contact_central_id, wenn Kunde (central_id)
 // und Melder-E-Mail zu genau einem Kontakt passen; ohne Verknuepfung haengt der 3CX-Ablauf "am letzten
 // offenen Ticket des Kontakts vermerken" nie an einem Demo-Ticket. Idempotent: nur wo NULL.
+// Gerät am Demo-Ticket (Paket rmm-im-ticket): die Karte „Gerät“ der Ticketakte braucht ein Gerät aus der
+// IT-Dokumentation. FW-01 hat im Demo-RMM einen Agenten, PC-LAGER keinen — so zeigt die Karte beide
+// Zustände. Die Geräteliste des Kunden holt der Aufruf vorab aus doku (fetchDemoDevices); ohne Liste,
+// ohne zentrale Kundenkennung am Kunden oder bei Gerät eines anderen Kunden geschieht nichts. Ein schon
+// zugeordnetes Gerät bleibt; ein zweiter Lauf ändert nichts.
+const DEMO_DEVICE_TICKETS = [
+  { customer: PORTAL_DEMO_CUSTOMER, title: "VPN-Zugang für neuen Polier einrichten", device: "FW-01" },
+  { customer: PORTAL_DEMO_CUSTOMER, title: "Office-Lizenzen verlängern", device: "PC-LAGER" },
+];
+function linkDemoDevices(db, devices, dryRun, summary) {
+  summary.deviceRefsSet = 0;
+  if (!Array.isArray(devices) || devices.length === 0) return;
+  const byName = new Map(devices.map((d) => [d.name, d]));
+  const find = db.prepare(
+    `SELECT t.id, c.central_id FROM tickets t JOIN customers c ON c.id = t.customer_id
+      WHERE c.name = ? AND t.title = ? AND t.device_ref_json IS NULL AND c.central_id IS NOT NULL`
+  );
+  for (const spec of DEMO_DEVICE_TICKETS) {
+    const row = find.get(spec.customer, spec.title);
+    const d = byName.get(spec.device);
+    if (!row || !d || d.customerCentralId !== row.central_id) continue;
+    const v = dokuDevices.sanitizeRef({ deviceId: d.deviceId, customerCentralId: d.customerCentralId, name: d.name, key: d.key, source: d.source });
+    if (v.error) continue;
+    summary.deviceRefsSet++;
+    if (dryRun) continue;
+    db.prepare("UPDATE tickets SET device_ref_json = ? WHERE id = ? AND device_ref_json IS NULL").run(JSON.stringify(v.value), row.id);
+    db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, NULL, 'device', ?, ?)").run(row.id, JSON.stringify({ name: v.value.name, key: v.value.key, from: null }), Date.now());
+  }
+}
+
 function linkDemoContacts(db, contacts, dryRun, summary) {
   summary.contactLinksSet = 0;
   if (!Array.isArray(contacts) || !contacts.length) return;
@@ -1293,6 +1328,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Angebote (Demo: Entwurf, versendet, angenommen) ${verb}: ${summary.quotesCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Zufriedenheit (Demo-Bewertungen aus dem Kundenportal, eine davon schlecht) ${verb}: ${summary.csatRatingsCreated || 0}`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
+  console.log(`  Gerät an Demo-Tickets (Karte „Gerät“, FW-01 / PC-LAGER) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.deviceRefsSet || 0}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Wiederkehrende Störungen ${verb}: ${summary.recurrenceTicketsCreated || 0} Demo-Tickets (3 gleichartige + 1 Alarm 3×) · ${summary.recurrencesCreated || 0} Muster (${DEMO_RECURRENCE.customer})`);
   if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && !summary.contractRenewalsSet && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated && !summary.recurrenceTicketsCreated && !summary.recurrencesCreated) {
@@ -1317,6 +1353,21 @@ async function fetchContacts() {
   }
 }
 
+// Geräteliste der Demo-Kundin aus der IT-Dokumentation (nur lesen). Ohne Secret, ohne zentrale Kennung am
+// Kunden (der Kundenstamm hat noch nicht synchronisiert) oder bei Fehler: null — der Seed läuft dann ohne
+// Geräte-Verknüpfung weiter und meldet das; ein späterer Lauf holt sie nach.
+async function fetchDemoDevices() {
+  const secret = process.env.CUSTOMERS_INTERNAL_SECRET;
+  const customer = getDb().prepare("SELECT central_id FROM customers WHERE name = ? AND central_id IS NOT NULL").get(PORTAL_DEMO_CUSTOMER);
+  if (!secret || !customer) return null;
+  const r = await dokuDevices.fetchDevices(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret });
+  if (!r.available) {
+    console.warn(`  Hinweis: Geräte nicht abrufbar (${r.reason}) — Geräte-Verknüpfung der Demo-Tickets übersprungen.`);
+    return null;
+  }
+  return r.devices;
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
@@ -1324,8 +1375,8 @@ if (require.main === module) {
     process.exit(0);
   }
   const dryRun = args.includes("--dry-run");
-  fetchContacts()
-    .then((contacts) => printSummary(run({ dryRun, contacts }), dryRun))
+  Promise.all([fetchContacts(), fetchDemoDevices()])
+    .then(([contacts, devices]) => printSummary(run({ dryRun, contacts, devices }), dryRun))
     .catch((err) => {
       console.error("Demo-Seed fehlgeschlagen:", err.message);
       process.exit(1);

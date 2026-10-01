@@ -106,6 +106,10 @@
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
   <script src="/deep-link.js?v=20260930-ninja12"></script>
+  <!-- Übergabe aus der Ticketakte (Paket rmm-im-ticket): shared/handoff.js liest from/ticket/device/action,
+       ticket-handoff.js entscheidet (nur bekannte Aktionen, nichts ohne Klick). Vor app.js. -->
+  <script src="/shared/handoff.js"></script>
+  <script src="/ticket-handoff.js?v=20261002-d4"></script>
   <!-- Routentabelle der Navigation (2026-09-28): Kundenreiter + Umleitung alter Adressen
        (window.dokuNav). Reine Logik, geprüft in nav-map.test.js. Vor app.js: route() greift beim
        ersten Lauf darauf zu. -->
