@@ -23,7 +23,15 @@
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
+// Kurzadresse aus dem Geräte-Angebot von doku (Paket P11 „scan-seite“): https://go.<domain>/d/<22
+// Zeichen>. Alles andere wird verworfen — in den QR-Code kommt nur diese Form, nie ein beliebiger
+// Text aus einer Antwort. `qrUrl` ist, was auf das Etikett gedruckt wird: die Kurzadresse, sonst
+// (älteres doku ohne scanUrl) die lange Adresse, damit alter Stand und alte Etiketten weitergehen.
+const SCAN_URL_RE = /^https?:\/\/[^\s/?#]+\/d\/[A-Za-z0-9_-]{22}$/;
+
 function toDevice(d) {
+  const url = typeof d.url === "string" ? d.url : "";
+  const scanUrl = typeof d.scanUrl === "string" && SCAN_URL_RE.test(d.scanUrl) ? d.scanUrl : "";
   return {
     id: String(d.id),
     source: d.source === "rack" ? "rack" : "general",
@@ -32,7 +40,9 @@ function toDevice(d) {
     location: d.location ? String(d.location) : "",
     ip: d.ip ? String(d.ip) : "",
     serial: d.serial ? String(d.serial) : "",
-    url: typeof d.url === "string" ? d.url : "",
+    url,
+    scanUrl,
+    qrUrl: scanUrl || url,
   };
 }
 
