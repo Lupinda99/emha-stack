@@ -8,6 +8,26 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (RMM im Ticket, Nachtlauf „Verbundenheit“ D4)
+- **Karte „Gerät“ in der Ticketakte (tickets)**: bei Gerätebezug oben in der rechten Spalte — Zustand des Agenten mit Zeichen
+  und Wort samt letztem Kontakt, Kunde, Standort, System, letzte IP, Neustart ausstehend, offene Alarme mit Schwere, die
+  letzten fünf Aktivitäten, Zugangsdaten nur als Zahl. Knöpfe **Fernzugriff** (nur mit Recht und online, sonst gesperrt mit
+  Grund), **Neustart anfragen**, **Skript ausführen**, **Zur Geräteakte** sind Übergabe-Links nach doku; ausgeführt wird dort
+  mit eigener Sitzung, Bedenkzeit und Verlauf. Bei doku-Ausfall „Gerätedaten gerade nicht verfügbar“ (die Akte lädt weiter).
+- **doku `GET /api/internal/devices/:key/brief`** (nur Absender tickets, Dienst-Token): Kurzfassung des Geräts mit den
+  Rechten des Ticket-Nutzers — ohne Recht `{}`, RMM nur mit `rmm.view`, Zugangsdaten-Zahl nur mit `doku.secrets`, nie ein
+  Geheimnis. tickets bereinigt die Antwort und merkt sie 30 s je Gerät und Nutzer.
+- **Übergabe `action=`**: `shared/handoff.js` liest zusätzlich `action`; doku (`public/ticket-handoff.js`) kennt nur `remote`,
+  `reboot`, `script`, führt zu Fernsteuerung / Details › Benutzer und Anmeldungen / Skripte, zeigt „Aus Ticket T-… geöffnet,
+  noch nichts ausgeführt“ und setzt den Fokus — nie ein Klick, kein Netzzugriff.
+- **Rückkanal doku → Ticket**: nach erfolgreichem Neustart-Rückfrage/REBOOT, Skriptstart oder Fernsteuerungs-Sitzung aus einer
+  Ticket-Übergabe (Kopf `X-Via-Ticket`, 30 Minuten gültig) schreibt tickets über `POST /api/internal/tickets/:id/rmm-note` (nur
+  doku) eine interne Notiz („Neustart angefragt von …“); nur für Gerät und Kunde des Tickets, höchstens 40 je Stunde, Best effort.
+- **Gerät im Ticket zuordnen/wechseln**: Suchauswahl (`select-search.js`) über die Geräte des Ticket-Kunden; ein Gerät eines
+  anderen Kunden wird abgelehnt; Zuordnen, Wechseln (mit vorherigem Gerät) und Entfernen stehen im Verlauf.
+- Demo-Seed: FW-01 am VPN-Ticket, PC-LAGER an den Office-Lizenzen der Musterbau GmbH. Handbuch: „Gerät im Ticket“ (Tickets),
+  „Aus dem Ticket handeln“ (RMM). Keine Migration.
+
 ### Hinzugefügt (Scan-Seite, Vom Etikett zum Gerät, Nachtlauf „Verbundenheit“ P11)
 - **Scan-Seite `#/scan/<token>` in doku**: der QR-Code auf dem Geräte-Etikett führt nach der Anmeldung auf eine
   schlanke Handy-Ansicht des Geräts: Name, Kunde, Standort, Zustand aus dem RMM mit Zeichen und Wort, Karten

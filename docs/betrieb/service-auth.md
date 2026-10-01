@@ -14,7 +14,8 @@ App-Sperre Caddy → App (`<APP>_INTERNAL_SECRET`), Caddy → customers (`CUSTOM
 - Der Empfänger prüft Signatur, Ziel (`aud` = er selbst), Zeit (30 s Toleranz) und Wiederholung und
   ob der Absender (`iss`) diesen Pfad aufrufen darf (Allowlist je Route, z. B.
   `settings/lib/internal-callers.js`, `customers/lib/caller-auth.js`). Nutzer-Kopfzeilen
-  (`X-Console-Actor/-Groups`, `X-Doku-Actor`) gelten nur vom legitimen Absender.
+  (`X-Console-Actor/-Groups`, `X-Doku-Actor`) gelten nur vom legitimen Absender (doku nimmt `X-Console-Groups` für die Gerätekarte der Ticketakte,
+  `GET /api/internal/devices/:key/brief`, nur von tickets an, sonst nur vom Kundenstamm).
 - Code: `lib/service-auth.js` (kanonisch `customers/client/service-auth.js`, byte-identische Kopien,
   Wächter `scripts/test/service-auth-env.test.js`). Nur `node:crypto`, kein Token-Dienst.
 

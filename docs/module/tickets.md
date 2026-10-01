@@ -1153,6 +1153,18 @@ der Eingang über `TICKETS_IMAP_*` bzw. den zentralen Konnektor, Priorität norm
   vorbelegten Kunden wie sonst auch (`GET /api/customers/:id/devices`) und wählt darin den
   passenden Eintrag automatisch vor (Feld „Gerät“ im aufgeklappten „Erweitert“-Bereich) — genau
   dieselbe Zuordnung, die auch über „Gerät zuordnen“ von Hand entstünde.
+- **Karte „Gerät“ (Paket rmm-im-ticket)**: bei Gerätebezug steht oben in der rechten Spalte der Akte eine Karte mit dem
+  Zustand des Geräts aus doku (`GET /api/tickets/:id/device-brief` → `lib/device-brief.js` → doku `GET
+  /api/internal/devices/:key/brief`; Nutzer als `?user=`, Gruppen als `X-Console-Groups`, Antwort bereinigt, 30 s Zwischenspeicher
+  je Gerät und Nutzer, Ausfall 10 s, bei doku-Ausfall „Gerätedaten gerade nicht verfügbar“). Die Knöpfe „Fernzugriff“ (nur
+  mit Recht und online), „Neustart anfragen“, „Skript ausführen“ und „Zur Geräteakte“ sind Übergabe-Links nach doku
+  (`public/device-card.js`; `from=tickets:T-<Nr>&ticket=<id>&action=…`) — ausgeführt wird dort. **Rückkanal:** doku meldet
+  die Handlung nach Erfolg mit `POST /api/internal/tickets/:id/rmm-note` (Dienst-Token nur von doku; Übergang
+  `CUSTOMERS_INTERNAL_SECRET`; `kind` reboot|script|remote, `outcome` done|held, `detail`, `deviceKey`, `customer`, `actor`):
+  interne Notiz (Autor `doku`, Wortlaut baut tickets), nur wenn Gerät und Kunde zum Ticket passen (409), 410 bei unbekanntem
+  Ticket, höchstens 40 je Ticket und Stunde (429), ohne Wirkung auf Status, Reaktionszeit und Benachrichtigungen.
+  **Gerät zuordnen/wechseln:** `PUT /api/tickets/:id/device` prüft, dass das Gerät zum Kunden des Tickets gehört (400), und
+  schreibt Verlauf (`device`: zugeordnet / gewechselt mit vorherigem Namen / entfernt).
 - **Geräteliste (Sammelaufruf)**: `GET /api/internal/devices/tickets-by-device?customer=&devices=`
   liefert die Zahl offener Tickets zu bis zu 200 Geräteschlüsseln in einem Aufruf — für die
   Spalte „Tickets offen“ von doku's Geräteliste, dieselbe Auth wie oben. Anders als

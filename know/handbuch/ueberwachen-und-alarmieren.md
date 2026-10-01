@@ -848,6 +848,23 @@ aus), der Richtlinie des Geräts oder eines Notaus —, steht ausgegraut da. Ein
 der Hinweis am Menüeintrag und die gelbe Hinweisleiste über dem geöffneten Werkzeug nennen den Grund,
 etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale Einstellungen)“.
 
+## Aus dem Ticket handeln
+
+Die Karte **Gerät** in der Ticketakte (siehe [Gerät im Ticket](kapitel:stoerung-bearbeiten#geraet-im-ticket))
+zeigt den Zustand des Geräts und hat drei Knöpfe, die auf die Geräteseite führen: **Fernzugriff** (zur
+Fernsteuerung), **Neustart anfragen** (zu Details › Benutzer und Anmeldungen) und **Skript ausführen** (zu den
+Skripten). Oben auf der Seite steht dann „Aus Ticket T-… geöffnet“, und das passende Feld hat den Fokus. Es ist
+**noch nichts ausgeführt**: das passiert erst mit deinem Klick, mit den Rechten, Richtlinien, der Bedenkzeit und
+dem Verlauf wie bei jeder anderen Handlung am Gerät. Ist die Aktion hier gerade nicht möglich (Recht fehlt,
+kein Agent, Richtlinie), sagt der Hinweis das, und die Geräteakte steht trotzdem offen.
+
+Nach einer erfolgreichen Handlung schreibt die IT-Dokumentation eine **interne Notiz ins Ticket**, zum Beispiel
+„Neustart angefragt von … (Gerät …)“, „Skript „…“ gestartet von …“ oder „Fernzugriff (Desktop) gestartet von …“;
+läuft bei einem Server die Bedenkzeit, steht „vorgemerkt, die Bedenkzeit läuft“. Die Notiz zählt nicht als
+Antwort an den Melder, ändert den Status nicht und löst keine Benachrichtigung aus. Ist das Ticket gerade nicht
+erreichbar, bleibt die Handlung trotzdem gültig und steht im Verlauf des Geräts. Die Verbindung gilt 30 Minuten
+im selben Browser-Tab, und die Notiz erscheint nur, wenn das Gerät zum Ticket gehört.
+
 ## Richtlinien: was der Agent darf
 
 Eine **Richtlinie** legt fest, was der Agent auf den Geräten darf (Fernwartung) und wie
