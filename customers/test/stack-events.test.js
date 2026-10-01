@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const Database = require("better-sqlite3");
 
 const {
-  createEventEmitter, sqliteOutbox, validateEvent, EVENT_TYPES, MAX_ATTEMPTS, SCHEMA,
+  createEventEmitter, sqliteOutbox, validateEvent, EVENT_TYPES, EVENT_CATALOG, MAX_ATTEMPTS, SCHEMA,
 } = require("../client/stack-events");
 
 const QUIET = { log() {}, warn() {}, error() {} };
@@ -40,7 +40,13 @@ test("Unbekannte Felder werden abgewiesen, nicht ignoriert (Allowlist)", () => {
 test("type wird gegen den festen Katalog geprüft", () => {
   assert.match(validateEvent(baseEvent({ type: "ticket.deleted" })).error, /Unbekannter Ereignistyp/);
   assert.match(validateEvent(baseEvent({ type: "" })).error, /Unbekannter Ereignistyp/);
-  for (const t of EVENT_TYPES) assert.equal(validateEvent(baseEvent({ type: t })).error, undefined, t);
+  // Jeder Katalogtyp geht durch, sobald seine Pflichtfelder da sind (stack-events-catalog.test.js).
+  const sample = { string: "x", number: 1, boolean: true, array: ["a"] };
+  for (const e of EVENT_CATALOG) {
+    const data = Object.fromEntries(Object.entries(e.fields).map(([k, kind]) => [k, sample[kind]]));
+    assert.equal(validateEvent(baseEvent({ type: e.type, data })).error, undefined, e.type);
+  }
+  assert.equal(EVENT_TYPES.length, EVENT_CATALOG.length);
 });
 
 test("data darf keine Geheimnisse, keine Tiefe > 3 und keine 4 KB überschreiten", () => {
