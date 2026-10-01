@@ -22,6 +22,7 @@ const unitPricing = require("./lib/unit-pricing");
 const { zonedDayStart } = require("./lib/appointments");
 const { seedQuotes } = require("./lib/quotes-seed");
 const WEBHOOKS = require("./lib/webhooks");
+const RECUR = require("./lib/recurrence");
 
 const HELP = `Demo-Seed für tickets
 
@@ -33,6 +34,9 @@ mit Checkliste, zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel 
 vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
 geplant, einer erledigt). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
 example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). Dazu drei Angebote der Musterbau GmbH (Entwurf, versendet, angenommen mit Auftrag). So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
+Wiederkehrende Störungen: drei gleichartige Tickets der Musterbau GmbH („Outlook startet nicht“)
+und ein Demo-Alarm, der in drei Wochen dreimal ausgelöst hat — daraus zwei Muster in
+„Auswertung → Wiederkehrende Störungen“ (ohne Problem-Ticket, das legt man beim Vorführen an).
 Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am Tickettitel (Material
 und Termine: Demo-Ticket + Bezeichnung/Notiz) und legt nichts doppelt an. Nicht-Demo-Tickets
 fasst der Seed nicht an.
@@ -654,7 +658,80 @@ function run({ dryRun = false, contacts = null } = {}) {
   // Angebote (Welle 4): ein Entwurf, ein versendetes, ein angenommenes Angebot der Musterbau GmbH.
   summary.quotesCreated = seedQuotes(db, { now, dryRun, contacts }).created;
   linkDemoContacts(db, contacts, dryRun, summary);
+  seedRecurrence(db, { contractsByCustomer, now, dryRun, summary });
   return summary;
+}
+
+// Wiederkehrende Störungen (Paket D2): drei gleichartige Tickets und ein Alarm, der dreimal
+// ausgelöst hat (eine Alarmzeile + zweimal „erneut ausgelöst“, das Ticket blieb offen). Der
+// Alarmschlüssel beginnt mit „demo:“ — doku erzeugt nur check:<id>:device:<id>, ein echter Alarm
+// landet so nie im Demo-Ticket. Danach bewertet RECUR.runAll die Muster (idempotent).
+const DEMO_RECURRENCE = {
+  customer: "Musterbau GmbH",
+  similar: [
+    { title: "Outlook startet nicht", daysAgo: 40, status: "geloest" },
+    { title: "Outlook startet nicht mehr", daysAgo: 18, status: "geloest" },
+    { title: "AW: Outlook startet wieder nicht", daysAgo: 2, status: "offen" },
+  ],
+  alarm: { title: "Dienst Druckwarteschlange gestoppt", externalId: "demo:check:spooler:device:pc-empfang", ref: "PC-EMPFANG", firedDaysAgo: [21, 9, 1] },
+};
+// Eigene Demo-Marke (nicht „Demo-Ticket:“): die Portal-Freigabe der übrigen Demo-Tickets fasst
+// diese Vorfälle nicht an — Alarm-Tickets bleiben verborgen, die Outlook-Fälle intern.
+function recurrenceDemoDescription(title) {
+  return `${title}.
+
+Demo-Vorfall (wiederkehrende Störung): Beschreibung des gemeldeten Problems stünde hier.`;
+}
+function seedRecurrence(db, { contractsByCustomer, now, dryRun, summary }) {
+  summary.recurrenceTicketsCreated = 0;
+  summary.recurrencesCreated = 0;
+  const link = contractsByCustomer.get(DEMO_RECURRENCE.customer);
+  const insertTicket = db.prepare(
+    `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, reporter_name, reporter_email, source,
+       first_response_at, resolved_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, portal_ref, portal_hidden, created_at, updated_at, sla_calendar)
+     VALUES (?, ?, ?, ?, ?, ?, 'normal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertEvent = db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)");
+  const insertNote = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)");
+  const create = (t, { createdAt, status, category, source, assignee, reporter, hidden }) => {
+    const due = computeDueDates({ createdAt, priority: "normal", contract: link.contract });
+    const resolvedAt = status === "geloest" ? createdAt + 4 * HOUR : null;
+    const id = insertTicket.run(
+      nextTicketNumber(db), link.customerId, link.contract ? link.contract.id : null, t.title, recurrenceDemoDescription(t.title), status, category, assignee,
+      reporter.name, reporter.email, source, assignee ? createdAt + HOUR : null, resolvedAt, due.slaResponseDueAt, due.slaResolveDueAt,
+      source === "monitoring" ? null : "a.schmidt", newPublicToken(), crypto.randomUUID(), hidden ? 1 : 0, createdAt, resolvedAt || createdAt, due.slaCalendar
+    ).lastInsertRowid;
+    insertEvent.run(id, source === "monitoring" ? null : "a.schmidt", "created", JSON.stringify({ source, priority: "normal" }), createdAt);
+    if (resolvedAt) insertEvent.run(id, assignee, "status", JSON.stringify({ from: "offen", to: "geloest" }), resolvedAt);
+    return id;
+  };
+  db.transaction(() => {
+    for (const t of DEMO_RECURRENCE.similar) {
+      if (link && findTicket(db, link.customerId, t.title)) continue;
+      summary.recurrenceTicketsCreated++;
+      if (dryRun || !link) continue;
+      create(t, { createdAt: now - t.daysAgo * DAY, status: t.status, category: "Störung", source: "formular", assignee: t.status === "offen" ? null : "a.schmidt", reporter: { name: "Petra Musterfrau", email: "it@musterbau.example" } });
+    }
+    const a = DEMO_RECURRENCE.alarm;
+    if (!(link && findTicket(db, link.customerId, a.title))) {
+      summary.recurrenceTicketsCreated++;
+      if (!dryRun && link) {
+        const [first, ...again] = a.firedDaysAgo.map((d) => now - d * DAY);
+        db.prepare("INSERT OR IGNORE INTO categories (name, sort_order, active, created_at) VALUES ('Alarm', 50, 1, ?)").run(now);
+        const id = create(a, { createdAt: first, status: "offen", category: "Alarm", source: "monitoring", assignee: null, reporter: { name: "RMM (doku)", email: null }, hidden: true });
+        db.prepare(
+          `INSERT INTO ticket_alerts (ticket_id, source, external_id, grouped, severity, title, ref_label, url, state, fire_count, first_at, last_at, active)
+           VALUES (?, 'doku-rmm', ?, 0, 'warning', ?, ?, NULL, 'firing', ?, ?, ?, 1)`
+        ).run(id, a.externalId, a.title, a.ref, a.firedDaysAgo.length, first, again[again.length - 1] || first);
+        insertEvent.run(id, null, "alarm", JSON.stringify({ quelle: "doku-rmm", alarm: a.externalId, schwere: "warning" }), first);
+        again.forEach((at, i) => {
+          insertNote.run(id, "Alarm", `Alarm erneut ausgelöst (${i + 2}×): ${a.title} · ${a.ref}`, at);
+          insertEvent.run(id, null, "alarm_erneut", JSON.stringify({ quelle: "doku-rmm", alarm: a.externalId, anzahl: i + 2 }), at);
+        });
+      }
+    }
+  })();
+  if (!dryRun) summary.recurrencesCreated = RECUR.runAll(db, { now }).created;
 }
 
 // Zwei Musterbau-Tickets mit gespeichertem Beispiel-Vorschlag der KI-Einordnung (Karte „KI-Vorschlag"
@@ -1054,7 +1131,8 @@ function printSummary(summary, dryRun) {
   console.log(`  Angebote (Demo: Entwurf, versendet, angenommen) ${verb}: ${summary.quotesCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated) {
+  console.log(`  Wiederkehrende Störungen ${verb}: ${summary.recurrenceTicketsCreated || 0} Demo-Tickets (3 gleichartige + 1 Alarm 3×) · ${summary.recurrencesCreated || 0} Muster (${DEMO_RECURRENCE.customer})`);
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.recurrenceTicketsCreated && !summary.recurrencesCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -1091,4 +1169,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, seedProjects, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+module.exports = { run, seedProjects, DEMO_RECURRENCE, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };

@@ -27,6 +27,8 @@ function counts(db) {
 const BASE_CUSTOMERS = counts(getDb()).customers;
 // Projekte light (Welle 4): zwei zusätzliche Demo-Tickets des Projekts „Serverumzug“ (nach den zwölf Standard-Tickets).
 const PROJECT_TICKETS = 2;
+// Wiederkehrende Störungen (Paket D2): drei gleichartige Outlook-Tickets und ein Demo-Alarm-Ticket.
+const RECURRENCE_TICKETS = 4;
 
 test("--dry-run schreibt nichts", () => {
   const db = getDb();
@@ -46,7 +48,7 @@ test("Seed ist idempotent: zweiter Lauf legt nichts doppelt an", () => {
   assert.equal(first.ticketsCreated, 12);
   const after1 = counts(db);
   assert.equal(after1.customers, BASE_CUSTOMERS + 3);
-  assert.equal(after1.tickets, 12 + PROJECT_TICKETS);
+  assert.equal(after1.tickets, 12 + PROJECT_TICKETS + RECURRENCE_TICKETS);
   assert.ok(after1.comments >= 8);
   assert.ok(after1.time >= 8);
   assert.ok(after1.events >= 10);
@@ -88,7 +90,7 @@ test("Seed enthält ein SLA-verletztes Ticket, alle drei Vertragsarten und ein a
   assert.equal(withForm, 1);
   const numbers = db.prepare("SELECT number FROM tickets ORDER BY number").all().map((r) => r.number);
   assert.equal(numbers[0], 1001);
-  assert.equal(numbers[numbers.length - 1], 1012 + PROJECT_TICKETS);
+  assert.equal(numbers[numbers.length - 1], 1012 + PROJECT_TICKETS + RECURRENCE_TICKETS);
 });
 
 test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweiten Lauf nichts doppelt", () => {
@@ -114,8 +116,8 @@ test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweit
   assert.equal(JSON.parse(plan.checklist_json).length, 4);
   // Jedes Ticket hat einen eigenen Statuslink, keiner doppelt.
   const tokens = db.prepare("SELECT public_token FROM tickets").all().map((r) => r.public_token);
-  assert.equal(tokens.filter(Boolean).length, 12 + PROJECT_TICKETS);
-  assert.equal(new Set(tokens).size, 12 + PROJECT_TICKETS);
+  assert.equal(tokens.filter(Boolean).length, 12 + PROJECT_TICKETS + RECURRENCE_TICKETS);
+  assert.equal(new Set(tokens).size, 12 + PROJECT_TICKETS + RECURRENCE_TICKETS);
   const again = run();
   assert.equal(again.recurringCreated, 0);
   assert.equal(again.recurringExisting, 2);
