@@ -735,7 +735,7 @@ function setHeader(o = {}) {
   if (!head) return;
   const {
     crumb = null, crumbs = null, title = "", titleHtml = null, icon = "", stripe = "", fav = "", quick = null,
-    intro = "", introHtml = "", after = "", status = null, primary = null, secondary = null, actions = null,
+    intro = "", introHtml = "", after = "", status = null, related = "", primary = null, secondary = null, actions = null,
     menuHtml = null, menuLabel = "Aktionen", tabs = null, tabsLabel = "Reiter", docTitle = "",
   } = o;
   moduleHeaderLive = false;
@@ -759,6 +759,7 @@ function setHeader(o = {}) {
           </div>
           ${introParts ? `<p class="page-intro">${introParts}</p>` : ""}
           ${Array.isArray(status) ? `<p class="page-status" id="hdr-status"${status.length ? "" : " hidden"}>${status.map((s) => `<span>${s}</span>`).join("")}</p>` : ""}
+          ${related ? `<div class="page-related no-print">${related}</div>` : ""}
         </div>
       </div>
       ${buttons ? `<div class="page-actions no-print">${buttons}</div>` : ""}
@@ -3121,6 +3122,21 @@ function ticketStatusLineHtml(t) {
 // Antwort eines überholten Aufrufs später an, zeichnet er nichts mehr (sonst stünden Kopf, Stern, Pfad und
 // Körper des alten Tickets unter der Adresse des neuen). Liefert false, wenn er überholt wurde.
 let ticketDetailGen = 0;
+// Chips „Verknüpft" (Paket objektref, shared/related-chip.js) im Kopf der Akte: einer für den Kunden,
+// einer für das zugeordnete Gerät — was andere Apps dazu wissen (Tickets, Wissen, Durchläufe, Agent,
+// Alarme, Zugangsdaten nur als Zahl). Ohne zentrale Kennung oder Gerät entfällt der jeweilige Chip.
+function ticketRelatedHtml(t) {
+  const R = window.stackRelated;
+  const O = window.stackObjectRef;
+  if (!R || !O || !t.customerCentralId) return "";
+  const chips = [R.chipHtml({ ref: O.formatRef({ app: "customers", type: "customer", id: t.customerCentralId }), customer: t.customerCentralId, context: "Kunde" })];
+  if (t.deviceRef) {
+    const key = t.deviceRef.key || `g${t.deviceRef.deviceId}`;
+    chips.push(R.chipHtml({ ref: O.formatRef({ app: "doku", type: "device", id: key }), customer: t.customerCentralId, label: t.deviceRef.name, context: `Gerät ${t.deviceRef.name || key}` }));
+  }
+  return chips.filter(Boolean).join("");
+}
+
 async function renderTicketDetail(id) {
   const gen = ++ticketDetailGen;
   const stale = () => gen !== ticketDetailGen || activeTicketId !== id;
@@ -3178,6 +3194,7 @@ async function renderTicketDetail(id) {
       { id: "hdr-plan", label: "Termin planen", icon: PLAN_CAL_ICON },
     ],
     status: ticketStatusLineHtml(t),
+    related: ticketRelatedHtml(t),
     primary: { id: "hdr-activity", label: "Tätigkeit erfassen", icon: PLUS_ICON },
     secondary: { id: "hdr-close", label: next.label, icon: next.status === "offen" ? "" : CHECK_ICON, attrs: `data-status="${next.status}"` },
     menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }),

@@ -40,6 +40,8 @@ const { sanitizeAssignment } = require("./lib/assignment");
 const shareConsole = require("./lib/console");
 // P9 portal-eins: Dateien im Kundenportal (Liste, Download, „Datei an uns senden“).
 const sharePortal = require("./lib/portal");
+const shareRelated = require("./lib/related");
+const OBJECT_REF = require("./lib/object-ref");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -214,6 +216,18 @@ app.use("/api/internal/portal", (req, res, next) => {
     });
   }
   portalRouter(req, res, next);
+});
+
+// „Verknüpft" (Paket objektref, 2026-10-01): aktive Freigaben eines Kunden (lib/related.js). Abfrage
+// als eigener, ablehnender Schritt (400); ohne Aufrufer oder ohne App-Recht leer, nie 403 mit Details.
+app.get("/api/internal/related", async (req, res) => {
+  if (!customersAuthOk(req)) return res.status(404).end();
+  const query = OBJECT_REF.parseRelatedQuery(req.query);
+  if (!query.ok) return res.status(400).json({ error: query.error });
+  const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+  if (!shareRelated.mayAsk(headerUtf8(req, "X-Console-Actor"), groups)) return res.json({ groups: [] });
+  const visible = await consoleVisibility(req);
+  res.json({ groups: shareRelated.relatedGroups(store.loadIndex(), query, { baseUrl: PUBLIC_BASE_URL, visible }) });
 });
 
 // --- Interne Aufruf-Sperre ---

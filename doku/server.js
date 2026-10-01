@@ -208,6 +208,15 @@ app.use(
   })
 );
 
+// „Verknüpft" (Paket objektref, 2026-10-01): Verknüpfungen einer Objektreferenz für den Chip
+// (lib/related.js). Dasselbe Geheimnis und dieselbe Stelle wie die Console-Endpunkte darüber (VOR
+// der Sperre, sonst 404). Rechte des Aufrufers: consolePermissionSet() — ohne tool-doku leer,
+// Alarme/Agent nur mit rmm.view, Zugangsdaten nur als Zahl und nur mit doku.secrets.
+app.use(
+  "/api/internal/related",
+  require("./lib/related").relatedRouter({ getPool: () => pool, secret: CUSTOMERS_INTERNAL_SECRET, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
+);
+
 // Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
 // auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der
 // App-eigenen Sperre; ohne gesetztes Geheimnis 404.
@@ -6562,6 +6571,26 @@ async function consoleMayViewAgents(req) {
     }
   }
   return hasPermission(view, "rmm.view");
+}
+
+// Dieselbe Rechteberechnung für „Verknüpft" (Paket objektref): die ganze Rechtemenge des Aufrufers
+// oder null, wenn keiner genannt ist oder er doku gar nicht sehen darf (admins/tool-doku, zweiter
+// Filter neben dem des Kundenstamms). Fail-closed wie getPermissions().
+async function consolePermissionSet(req) {
+  const username = headerUtf8(req, "X-Console-Actor");
+  if (!username) return null;
+  const rawGroups = req.header("X-Console-Groups") || "";
+  const view = { header: (name) => (/^x-authentik-groups$/i.test(name) ? rawGroups : "") };
+  const groups = headerUtf8(view, "X-Authentik-Groups").split("|").filter(Boolean);
+  if (!groups.includes("admins") && !groups.includes("tool-doku")) return null;
+  if (!groups.includes("admins")) {
+    try {
+      view.rolePerms = await stackPerms.permissionsFor(username);
+    } catch {
+      view.rolePerms = { source: "gesperrt", roles: [], permissions: new Set(), reason: "fehler" };
+    }
+  }
+  return getPermissions(view).set;
 }
 
 app.get("/api/search", async (req, res) => {

@@ -560,6 +560,34 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
       Die Form trägt die Aussage mit, nicht nur die Farbe. Das Zeichen steht im Markup und nicht in
       CSS, damit es beim Kopieren einer Zeile mitgeht.
     </div>
+    <h3>Verknüpft — Chip und Liste (<code>shared/related-chip.js</code>)</h3>
+    <p class="muted">Im Seitenkopf in eigener Zeile <code>.page-related</code>. Die App schreibt nur
+      <code>stackRelated.chipHtml({ ref, customer, label, context })</code>; der Chip lädt beim ersten
+      Sichtbarwerden <code>/api/console/related</code> und verschwindet, wenn nichts verknüpft ist.
+      Nicht in der Kundenakte (dort die Cockpit-Kacheln) und nicht im Kundenportal.</p>
+    <div class="demo">
+      <div class="page-related">
+        <button type="button" class="chip related-chip" aria-haspopup="dialog" aria-expanded="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span class="related-chip-text">Verknüpft (Gerät PC-12): 2 offene Tickets · 1 Wissenseintrag · Zugangsdaten vorhanden</span></button>
+      </div>
+    </div>
+    <div class="demo">
+      <div class="menu related-pop" role="dialog" aria-label="Verknüpft (Beispiel)" style="position: static">
+        <div class="related-pop-head">Verknüpft (Gerät PC-12)</div>
+        <section class="related-group" aria-label="Service Desk: Tickets">
+          <div class="related-group-head"><span class="related-group-app">Service Desk</span><span class="related-group-title">Tickets</span><span class="related-group-summary">2 offene Tickets</span></div>
+          <ul class="related-list">
+            <li><a class="menu-item related-item" href="#etiketten"><span class="related-item-title">T-1042 Drucker druckt nicht</span><span class="badge badge-info"><span aria-hidden="true">– </span>Offen</span><span class="related-item-when">01.10.2026</span></a></li>
+            <li><a class="menu-item related-item" href="#etiketten"><span class="related-item-title">T-1038 Monitor flackert</span><span class="badge badge-ok"><span aria-hidden="true">✓ </span>Gelöst</span><span class="related-item-when">28.09.2026</span></a></li>
+          </ul>
+          <a class="related-more" href="#etiketten">Alle anzeigen</a>
+        </section>
+        <section class="related-group" aria-label="Dokumentation: Zugangsdaten">
+          <div class="related-group-head"><span class="related-group-app">Dokumentation</span><span class="related-group-title">Zugangsdaten</span><span class="related-group-summary">Zugangsdaten vorhanden</span></div>
+          <p class="related-detail">3 vorhanden</p>
+        </section>
+        <p class="related-degraded" role="status">Nicht erreichbar: Monitoring</p>
+      </div>
+    </div>
   </section>
 
   <!-- ================================================================== -->

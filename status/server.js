@@ -30,6 +30,8 @@ const { visibleCustomerSql, isCustomerVisible, inactiveCustomerIds, filterVisibl
 const { collectAlerts, groupAlerts, toAttentionItems } = require("./lib/attention");
 const { validateDependsOn } = require("./lib/dependencies");
 const { search: searchStatus } = require("./lib/search");
+const OBJECT_REF = require("./lib/object-ref");
+const RELATED = require("./lib/related");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { createPortalRouter } = require("./lib/portal-routes");
@@ -316,6 +318,16 @@ function createApp() {
 
   app.get("/api/internal/search", requireConsoleSecret, (req, res) => {
     res.json(searchStatus(db, req.query.q, req.query.limit, { baseUrl: PUBLIC_BASE_URL }));
+  });
+
+  // „Verknüpft" (Paket objektref, 2026-10-01): Monitore eines Kunden mit Zustand als Wort
+  // (lib/related.js). Abfrage als eigener, ablehnender Schritt (400); ohne Aufrufer leer — status
+  // kennt keine feinere Sichtbarkeit, aber der Fan-out fragt immer mit X-Console-Actor.
+  app.get("/api/internal/related", requireConsoleSecret, (req, res) => {
+    const query = OBJECT_REF.parseRelatedQuery(req.query);
+    if (!query.ok) return res.status(400).json({ error: query.error });
+    if (!req.header("X-Console-Actor")) return res.json({ groups: [] });
+    res.json({ groups: RELATED.relatedGroups(db, query, { baseUrl: PUBLIC_BASE_URL }) });
   });
 
   app.get("/api/internal/customers/:centralId/summary", requireConsoleSecret, (req, res) => {

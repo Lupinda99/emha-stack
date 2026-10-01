@@ -36,6 +36,8 @@ const { notifyAutoStart } = require("./lib/notify");
 // Musters aus tickets/lib/doku-devices.js, nur die Leseseite (fetchDevices): runbooks kennt selbst
 // keine Geräte, die Auswahlliste beim Anlegen eines Durchlaufs kommt live aus doku.
 const dokuDevices = require("./lib/doku-devices");
+const OBJECT_REF = require("./lib/object-ref");
+const RELATED = require("./lib/related");
 
 // Alle paar Minuten nachsehen, ob ein Zeitplan fällig ist — der "tägliche Job" aus dem Auftrag ist
 // technisch dieser Check (idempotent über schedule_runs, siehe startScheduledRun weiter unten), nur
@@ -605,6 +607,17 @@ function createApp() {
       return { id: row.id, title: row.title, status: row.status, overdue: row.overdue, progress: row.progress, url: runUrl(row.id, row.customerCentralId) };
     });
     res.json({ runs: rows });
+  });
+
+  // „Verknüpft" (Paket objektref, 2026-10-01): Durchläufe zu einer Objektreferenz (lib/related.js).
+  // Dieselbe Auth wie oben (CUSTOMERS_INTERNAL_SECRET, sonst 404); Abfrage als eigener, ablehnender
+  // Schritt (ungültig: 400); ohne Aufrufer (X-Console-Actor) leer — nie 403 mit Details.
+  app.get("/api/internal/related", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    const query = OBJECT_REF.parseRelatedQuery(req.query);
+    if (!query.ok) return res.status(400).json({ error: query.error });
+    if (!headerUtf8(req, "X-Console-Actor")) return res.json({ groups: [] });
+    res.json({ groups: RELATED.relatedGroups(db, query, { baseUrl: PUBLIC_BASE_URL }) });
   });
 
   // --- Kundenportal: Wartungsnachweise (Tiefe-Runde portal-inhalte, Audit A5 R10) -----------------

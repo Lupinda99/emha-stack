@@ -32,6 +32,8 @@ const inbox = require("./lib/console/inbox");
 const { zoneOf } = require("./lib/console/clock");
 const { recordSyncStatus } = require("./lib/reconcile");
 const { callModule } = require("./lib/console/fanout");
+const { related } = require("./lib/console/related");
+const { parseRelatedQuery } = require("./client/object-ref");
 
 const QUICK_TTL_MS = 15000;
 // Startseite „Meine Tickets": zwei Zahlen je Nutzer, das Dashboard fragt sie einmal je Minute ab.
@@ -47,6 +49,9 @@ const ATTENTION_LIMIT_PER_MIN = 30;
 const BELL_LIMIT_PER_MIN = 240; // Zähler (/bell), eigenes Kontingent; der Client fragt höchstens alle 20 s je Tab, das Limit fängt Tab-Massen und Skripte
 const PANEL_LIMIT_PER_MIN = 60; // Panel (/today, /inbox); die Glocke lädt höchstens alle 30 s neu
 const BELL_WRITE_LIMIT_PER_MIN = 120;
+// Chip „Verknüpft" (Paket objektref): je Ansicht ein bis zwei Chips, jeder lädt einmal beim
+// Sichtbarwerden und dann 30 s aus dem Cache. Die Bremse fängt Skripte und Tab-Massen.
+const RELATED_LIMIT_PER_MIN = 120;
 const RATE_WINDOW_MS = 60000;
 
 // Gleitendes Fenster im Arbeitsspeicher, wie `rateLimit.perUser` in know. Ein Neustart setzt es
@@ -193,6 +198,19 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     const out = { assigned: d.assigned, groups: d.groups, hasGroups: d.hasGroups === true };
     cache.set(key, out, MY_TICKETS_TTL_MS);
     res.json(out);
+  }));
+
+  // „Verknüpft" (Paket objektref): zu einer Objektreferenz die Verknüpfungen aus allen Modulen, die
+  // der Nutzer sehen darf (lib/console/related.js). Abfrage als eigener, ablehnender Schritt: eine
+  // ungültige Referenz ist 400 und fragt kein Modul. `customer` ist nur Kontext für Eingrenzung und
+  // Deep-Links, keine Autorisierung — die Module prüfen die Rechte des Aufrufers selbst.
+  const relatedLimiter = createRateLimiter({ limit: RELATED_LIMIT_PER_MIN });
+  router.get("/related", limitBy(relatedLimiter), safe(async (req, res) => {
+    const c = ctx(req);
+    if (!needUser(c, res)) return;
+    const v = parseRelatedQuery(req.query);
+    if (!v.ok) return res.status(400).json({ error: v.error });
+    res.json(await related(db, { ...fanoutOpts(c), query: v, isLiveCustomer: (id) => !!liveCustomer(db, id) }));
   }));
 
   router.get("/search", limitBy(searchLimiter), safe(async (req, res) => {
@@ -390,5 +408,5 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console, secret = "
 module.exports = {
   createConsoleRouter, createInternalConsoleRouter, createRateLimiter,
   quickActions, maySeeCredentials, timingSafeEqual,
-  QUICK_TTL_MS, SEARCH_LIMIT_PER_MIN, ATTENTION_LIMIT_PER_MIN, BELL_LIMIT_PER_MIN, PANEL_LIMIT_PER_MIN,
+  QUICK_TTL_MS, SEARCH_LIMIT_PER_MIN, ATTENTION_LIMIT_PER_MIN, BELL_LIMIT_PER_MIN, PANEL_LIMIT_PER_MIN, RELATED_LIMIT_PER_MIN,
 };

@@ -1150,7 +1150,20 @@ function renderDokuDeviceRows(preselectIds) {
   updateDokuApplyBtn();
 }
 
+// Chip „Verknüpft" (Paket objektref, shared/related-chip.js) zum gewählten Kunden der Gerätewahl:
+// Tickets, Geräte, Durchläufe … aus allen Apps, bevor man Etiketten druckt.
+const dokuRelated = document.getElementById("doku-related");
+function renderDokuRelated(centralId) {
+  if (!dokuRelated) return;
+  const R = window.stackRelated;
+  const O = window.stackObjectRef;
+  dokuRelated.innerHTML = centralId && R && O
+    ? R.chipHtml({ ref: O.formatRef({ app: "customers", type: "customer", id: centralId }), customer: centralId, context: "Kunde" })
+    : "";
+}
+
 async function loadDokuDevices(centralId, preselectIds) {
+  renderDokuRelated(centralId);
   dokuDeviceList.classList.add("hidden");
   dokuDeviceRows.innerHTML = "";
   dokuLoadedDevices = [];
