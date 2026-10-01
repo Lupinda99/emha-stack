@@ -10,6 +10,9 @@
 // link has a hard expiry, a read-count budget, and an optional passphrase with a rate-limited
 // attempt cap; and GET /s/:id never consumes a read (so a Teams/Outlook/Slack link-preview bot
 // can't silently burn a single-read link before the real recipient opens it).
+// Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität (pass ruft settings für Rechte).
+const serviceAuth = require("./lib/service-auth");
+serviceAuth.configure({ app: "pass" });
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
@@ -42,10 +45,9 @@ const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 if (!INTERNAL_SECRET) {
   console.error("pass: PASS_INTERNAL_SECRET ist nicht gesetzt — jede Anfrage wird mit 403 abgelehnt, bis das nachgeholt wird.");
 }
+// App-Sperre (Caddy → pass): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 app.use((req, res, next) => {
-  const got = Buffer.from(req.header("X-Internal-Auth") || "");
-  const want = Buffer.from(INTERNAL_SECRET);
-  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();

@@ -2,7 +2,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
+const serviceAuth = require('./service-auth');
 const { slugFromHost, loadRegistry, getEntry, endsWithSuffix, findCustomDomain } = require('./registry');
 const { createVerifyCache, parseBasicAuth } = require('./auth');
 const { createFailureLimiter } = require('./ratelimit');
@@ -73,11 +73,9 @@ function createApp(opts = {}) {
   // aufzulösen versucht): eigenes Geheimnis, immer 404 statt 403 bei falschem/fehlendem Geheimnis,
   // damit ein falscher Aufrufer nicht unterscheiden kann, was genau nicht passte (dasselbe Muster
   // wie die Console-Routen in tickets/status/runbooks/…).
+  // Seit Paket service-auth: Dienst-Token vom Kundenstamm, CUSTOMERS_INTERNAL_SECRET nur Übergang.
   function consoleAuthOk(req) {
-    if (!CUSTOMERS_INTERNAL_SECRET) return false;
-    const got = Buffer.from(req.header('X-Internal-Auth') || '');
-    const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-    return got.length === want.length && crypto.timingSafeEqual(got, want);
+    return serviceAuth.authenticateService(req, { app: 'sites', allow: ['customers'], legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
   }
   app.get('/api/internal/attention', (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
