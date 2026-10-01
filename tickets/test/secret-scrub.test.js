@@ -42,6 +42,9 @@ const POSITIVE = [
   ["Anthropic-artiger Schlüssel", "sk-ant-api03-Zk4Pq9Lm2Xv7Rt1Ws6Yh3Bn8Cd5Fg0Jq-AAAA", `${REDACTED}`, "Zk4Pq9Lm2Xv7"],
   ["AWS-Zugriffsschlüssel", "AWS-Key AKIAIOSFODNN7EXAMPLE hinterlegt", `AWS-Key ${REDACTED} hinterlegt`, "AKIAIOSFODNN7EXAMPLE"],
   ["Base64 mit Schrägstrichen", "secret key wJalrXUtnFEMI/K7MDENG/bPxRfiCYzEXAMPLEKEYab", `secret key ${REDACTED}`, "wJalrXUtnFEMI"],
+  // Review Welle C: Füllwort zwischen Stichwort und Doppelpunkt.
+  ["Füllwort lautet + Doppelpunkt", "Das neue Kennwort lautet: Herbst-2026", `Das neue Kennwort lautet: ${REDACTED}`, "Herbst-2026"],
+  ["Füllwort neu + Doppelpunkt", "Kennwort neu: Hallo123", `Kennwort neu: ${REDACTED}`, "Hallo123"],
 ];
 
 for (const [name, input, expected, secret] of POSITIVE) {
@@ -134,6 +137,7 @@ const NEGATIVE = [
   ["Telefonnummer, Fehlercode, Commit", "Rückruf unter +49 731 1234567-89, Fehler 0x80070005, Commit a1b2c3d."],
   ["Kurzer Hex-Wert", "Kennung 5f4dcc3b5aa7 ist öffentlich."],
   ["Gewöhnlicher Text mit Bindestrichen", "Die Windows-Server-Sicherung-Wiederherstellung-nach-Ausfall wurde dokumentiert."],
+  ["Füllwort + Doppelpunkt ohne Wert", "Das Passwort ist: abgelaufen, bitte neu setzen."],
 ];
 
 for (const [name, input] of NEGATIVE) {

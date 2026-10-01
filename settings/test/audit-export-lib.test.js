@@ -18,6 +18,16 @@ test("scrubText: Schlüsselwort + Leerzeichen nur, wenn der Wert nach Geheimnis 
   assert.equal(L.scrubText("Token für die API erstellt"), "Token für die API erstellt");
 });
 
+test("scrubText: Stichwort nach Unterstrich/Bindestrich und mit Füllwort (wie P8, Review Welle C)", () => {
+  assert.equal(L.scrubText("SMTP_PASSWORD=Mail#2026"), "SMTP_PASSWORD=[entfernt]");
+  assert.equal(L.scrubText("WLAN-Passwort: Gast2026"), "WLAN-Passwort: [entfernt]");
+  assert.equal(L.scrubText("Kennwort neu: Hallo123"), "Kennwort neu: [entfernt]");
+  assert.equal(L.scrubText("Das Passwort lautet: Herbst-2026"), "Das Passwort lautet: [entfernt]");
+  assert.equal(L.scrubText("Das Passwort ist Xy7#kLm9"), "Das Passwort ist [entfernt]");
+  assert.equal(L.scrubText("Passwortrichtlinie geändert"), "Passwortrichtlinie geändert");
+  assert.equal(L.scrubText("Das Passwort ist zurückgesetzt"), "Das Passwort ist zurückgesetzt");
+});
+
 test("scrubText: URL-Zugangsdaten, PEM-Block, Lizenzschlüssel, lange Zufallsfolge", () => {
   assert.equal(L.scrubText("ftp://admin:geheim@host.example.test/x"), "ftp://admin:[entfernt]@host.example.test/x");
   assert.equal(L.scrubText("a -----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY----- b"), "a [entfernt] b");

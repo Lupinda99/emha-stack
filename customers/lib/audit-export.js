@@ -34,8 +34,11 @@ function isSecretField(name) {
 const KEYWORD = "(?:passwort|password|kennwort|passwd|pwd|pw|pin|secret|token|api[-_ ]?key|apikey)";
 const PEM_RE = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g;
 const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/)([^\s:@/]+):([^\s@/]+)@/gi;
-const KV_RE = new RegExp(`(\\b${KEYWORD}\\b\\s*[:=]\\s*)("[^"]*"|'[^']*'|\\S+)`, "gi");
-const KW_SPACE_RE = new RegExp(`(\\b${KEYWORD}\\b\\s+)(?=\\S*[0-9!$%&*#@?+~^])(\\S{4,})`, "gi");
+// Stichwort auch nach "_"/"-" (SMTP_PASSWORD=…, WLAN-Passwort: …) und mit Füllwort davor
+// („Kennwort neu: …", „Das Passwort lautet: …") — wie P8 (Review Welle C).
+const KW = `(?<![A-Za-z0-9])${KEYWORD}(?![A-Za-z0-9])`;
+const KV_RE = new RegExp(`(${KW}(?:[ \\t]+(?:lautet|ist|war|jetzt|neu|alt|aktuell))?\\s*[:=]\\s*)("[^"]*"|'[^']*'|\\S+)`, "gi");
+const KW_SPACE_RE = new RegExp(`(${KW}(?:\\s+(?:lautet|ist|war|jetzt|neu))?\\s+)(?=\\S*[0-9!$%&*#@?+~^])(\\S{4,})`, "gi");
 const LICENSE_RE = /\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b/g;
 const LONG_RE = /[A-Za-z0-9+=_-]{24,}/g;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

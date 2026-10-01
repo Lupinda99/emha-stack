@@ -23,8 +23,9 @@ const KW_END = "(?![A-Za-z0-9])";
 const PEM_RE = /-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?(?:-----END \1-----|$)/g;
 const URL_CREDENTIALS_RE = /\b([a-z][a-z0-9+.-]*):\/\/([^\s:@/?#]+):([^\s@/?#]+)@([^\s/?#]+)/gi;
 // Schlüsselwort + Trenner (":" oder "=") + Wert. Nur Leerzeichen/Tabs zwischen Trenner und Wert,
-// sonst fräße "Passwort:" am Zeilenende die nächste Zeile.
-const SEPARATED_RE = new RegExp(`${KW_START}(${KEYWORD})${KW_END}(["']?[ \\t]*[:=][ \\t]*)("[^"\\r\\n]*"|'[^'\\r\\n]*'|\\S+)`, "gi");
+// sonst fräße "Passwort:" am Zeilenende die nächste Zeile. Ein Füllwort davor ist erlaubt
+// ("Kennwort neu: …", "Das Passwort lautet: …" — Review Welle C).
+const SEPARATED_RE = new RegExp(`${KW_START}(${KEYWORD})${KW_END}((?:[ \\t]+(?:lautet|ist|war|jetzt|neu|alt|aktuell))?["']?[ \\t]*[:=][ \\t]*)("[^"\\r\\n]*"|'[^'\\r\\n]*'|\\S+)`, "gi");
 // "PIN 4711", "Passwort ist Abc123!": Trenner nur Leerzeichen; der Wert muss dann wie ein Geheimnis
 // aussehen, sonst wäre "Das Passwort wurde zurückgesetzt" ein Treffer.
 const SPACED_RE = new RegExp(`${KW_START}(${KEYWORD})${KW_END}((?:[ \\t]+(?:lautet|ist|war|jetzt|neu))?[ \\t]+)(\\S+)`, "gi");

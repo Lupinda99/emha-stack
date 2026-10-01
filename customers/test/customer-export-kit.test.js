@@ -73,6 +73,12 @@ test("scrubText: entfernt Zugangsdaten, lässt normale Sätze stehen", () => {
     ["WLAN pw: Gast2026", "Gast2026"],
     ["passwort=a1b2c3", "a1b2c3"],
     ["Password Tr0ub4dor&3", "Tr0ub4dor&3"],
+    // Review Welle C: dieselben Muster wie P8 (tickets/lib/secret-scrub.js).
+    ["SMTP_PASSWORD=Mail#2026", "Mail#2026"],
+    ["Das Passwort ist Xy7#kLm9", "Xy7#kLm9"],
+    ["Das neue Kennwort lautet: Herbst-2026", "Herbst-2026"],
+    ["pwd: P@ss1", "P@ss1"],
+    ["Zugriff ghp_aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6 eingerichtet", "ghp_aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6"],
   ];
   for (const [input, secret] of positives) {
     const r = KIT.scrubText(input);
@@ -91,6 +97,9 @@ test("scrubText: entfernt Zugangsdaten, lässt normale Sätze stehen", () => {
     "Token wurde widerrufen.",
     "Bitte Passwort ändern lassen.",
     "Siehe https://wiki.example.test/anleitung/vpn-einrichten",
+    "Passwort: siehe pass-App",
+    "Das Passwort ist: abgelaufen.",
+    "Angelegt 2026-10-01T12:00:00.000Z, Ticket T-1001, Tel. +49 731 1234567",
   ];
   for (const input of negatives) {
     const r = KIT.scrubText(input);

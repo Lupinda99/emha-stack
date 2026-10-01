@@ -84,53 +84,103 @@ function toCsv(rows, columns) {
 }
 
 // --- Zugangsdaten entfernen ---------------------------------------------------------------------------
-const KEYWORDS = "passwort|password|kennwort|pw|pin|secret|token|api[-_ ]?key";
-const PEM_RE = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/g;
-const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/)([^\s:@/]+):([^\s@/]+)@/gi;
-// „Passwort: wert" / „pw=wert": der nächste Wert ist geheim, was immer er ist.
-const KEY_SEP_RE = new RegExp(`\\b(${KEYWORDS})\\b(\\s*[:=]\\s*)(\\S+)`, "gi");
-// „Kennwort Xy7#kLm9": nur, wenn der Wert nach einem Kennwort aussieht (Ziffer oder Sonderzeichen
-// im Wort) — sonst bliebe von „Das Passwort wurde zurückgesetzt" nichts übrig.
-const KEY_SPACE_RE = new RegExp(`\\b(${KEYWORDS})\\b(\\s+)(?=\\S*(?:\\d|[!#$%&*+/:;<=>?@^_|~-]\\S))(\\S{4,})`, "gi");
-const LICENSE_RE = /\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b/g;
-const LONG_RE = /[A-Za-z0-9+/=_-]{24,}/g;
+// Dieselben Muster wie der Scrubber aus P8 (tickets/lib/secret-scrub.js, dort mit Vorschau je Stelle;
+// Review Welle C: vorher eine schwächere eigene Fassung). Jede Erkennung verlangt ein Merkmal, das ein
+// normales Wort nicht hat (Ziffer, Sonderzeichen, Länge, Zufälligkeit); Hostnamen, IPs, Adressen,
+// UUIDs, Dateinamen und Ticketnummern bleiben stehen.
+const KEYWORD = "(?:passwort|password|passwd|pwd|pw|kennwort|passphrase|pin|secret|token|api[-_ ]?key|apikey)";
+const KW_START = "(?<![A-Za-z0-9])";
+const KW_END = "(?![A-Za-z0-9])";
+const PEM_RE = /-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?(?:-----END \1-----|$)/g;
+const URL_CREDENTIALS_RE = /\b([a-z][a-z0-9+.-]*):\/\/([^\s:@/?#]+):([^\s@/?#]+)@([^\s/?#]+)/gi;
+// „Passwort: wert", „pw=wert", „Kennwort neu: wert" — der nächste Wert ist geheim (außer Stoppwort).
+const SEPARATED_RE = new RegExp(`${KW_START}(${KEYWORD})${KW_END}((?:[ \\t]+(?:lautet|ist|war|jetzt|neu|alt|aktuell))?["']?[ \\t]*[:=][ \\t]*)("[^"\\r\\n]*"|'[^'\\r\\n]*'|\\S+)`, "gi");
+// „PIN 4711", „Passwort ist Abc123!": nur, wenn der Wert wie ein Geheimnis aussieht.
+const SPACED_RE = new RegExp(`${KW_START}(${KEYWORD})${KW_END}((?:[ \\t]+(?:lautet|ist|war|jetzt|neu))?[ \\t]+)(\\S+)`, "gi");
+const LICENSE_RE = /(?<![A-Za-z0-9-])[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}(?![A-Za-z0-9-])/g;
+const KNOWN_FORMATS = [
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9]{30,}\b/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
+];
+const TOKEN_SPLIT_RE = /[^\s"'<>()[\]{},;|]+/g;
+const STOPWORDS = new Set([
+  "wurde", "wird", "ist", "war", "sind", "neu", "geändert", "geaendert", "zurückgesetzt", "zurueckgesetzt", "gesetzt",
+  "abgelaufen", "falsch", "richtig", "korrekt", "vergessen", "bekannt", "unbekannt", "nicht", "kein", "keine", "leer",
+  "der", "die", "das", "den", "dem", "ein", "eine", "und", "oder", "für", "fuer", "siehe", "im", "in", "an", "auf", "von",
+  "vom", "zu", "zum", "zur", "mit", "ohne", "bitte", "wie", "bei", "laut", "per", "via", "the", "is", "was", "not",
+  "reset", "changed", "expired", "wrong", "correct", "none", "null", "n/a",
+]);
+const PLACEHOLDER_RE = /^(?:\*+|•+|x{3,}|\.{2,}|-+|—+|\?+|\[[^\]]*\]|<[^>]*>|\{[^}]*\})$/i;
+const DATE_RE = /^(?:\d{1,2}\.\d{1,2}\.(?:\d{2}|\d{4})|\d{4}-\d{2}-\d{2})$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function looksRandom(token) {
-  if (UUID_RE.test(token)) return false;
-  const lower = /[a-z]/.test(token);
-  const upper = /[A-Z]/.test(token);
-  const digit = /\d/.test(token);
-  if (/^[0-9a-f]{32,}$/i.test(token)) return true;
-  const classes = [lower, upper, digit].filter(Boolean).length;
-  if (classes >= 3) return true;
-  return classes >= 2 && digit && /[+/=]/.test(token);
+function splitTrailing(token) {
+  const m = /^([\s\S]*?)([.,;:)]*)$/.exec(token);
+  return { core: m[1], tail: m[2] };
+}
+function isPlaceholder(value) {
+  const v = String(value).trim();
+  return v === "" || PLACEHOLDER_RE.test(v);
+}
+function looksLikeSecretValue(core) {
+  const t = core.replace(/^["'(]+|["')!?]+$/g, "");
+  if (t.length < 4 || isPlaceholder(t) || DATE_RE.test(t)) return false;
+  return /\d/.test(t) || /[!@#$%^&*+=§€~|]/.test(t);
+}
+const countOf = (s, re) => (s.match(re) || []).length;
+function blobLooksRandom(blob) {
+  const digits = countOf(blob, /\d/g);
+  const upper = countOf(blob, /[A-Z]/g);
+  const lower = countOf(blob, /[a-z]/g);
+  const letters = upper + lower;
+  if (letters < 4) return false;
+  if (digits === 0) return lower >= 3 && upper >= 4 && upper / letters >= 0.3;
+  if (upper && lower) return digits >= 2 && upper / letters >= 0.25;
+  return digits >= 3 && countOf(blob, /\d+/g) >= 2;
+}
+// ≥ 24 Zeichen Base64/Hex ohne Leerzeichen; Dateinamen, Hostnamen, Adressen fallen am Zeichensatz heraus.
+function isRandomToken(token) {
+  if (token.length < 24 || !/^[A-Za-z0-9+/=_-]+$/.test(token)) return false;
+  if (UUID_RE.test(token) || /^\d+$/.test(token) || token.startsWith("/")) return false;
+  if (/^[0-9a-fA-F]+$/.test(token)) return /\d/.test(token) && /[a-fA-F]/.test(token);
+  if (token.includes("+") || /={1,2}$/.test(token)) return /\d/.test(token) || (/[a-z]/.test(token) && /[A-Z]/.test(token));
+  const longest = token.split(/[_/-]+/).reduce((a, b) => (b.length > a.length ? b : a), "");
+  return longest.length >= 16 && blobLooksRandom(longest);
 }
 
 function scrubText(input) {
   if (typeof input !== "string" || !input) return { text: input, count: 0 };
   let count = 0;
-  let text = input.replace(PEM_RE, () => { count += 1; return REDACTED; });
-  text = text.replace(URL_CRED_RE, (m, scheme, user) => { count += 1; return `${scheme}${user}:${REDACTED}@`; });
-  text = text.replace(KEY_SEP_RE, (m, key, sep, value) => {
-    if (value === REDACTED) return m;
+  const hit = () => { count += 1; return REDACTED; };
+  let text = input.replace(PEM_RE, hit);
+  text = text.replace(URL_CREDENTIALS_RE, (m, scheme, user, pass, host) => { count += 1; return `${scheme}://${REDACTED}@${host}`; });
+  for (const re of KNOWN_FORMATS) text = text.replace(re, hit);
+  text = text.replace(SEPARATED_RE, (whole, keyword, sep, value) => {
+    const quote = value[0] === '"' || value[0] === "'" ? value[0] : "";
+    if (quote) {
+      if (isPlaceholder(value.slice(1, -1))) return whole;
+      count += 1;
+      return `${keyword}${sep}${quote}${REDACTED}${quote}`;
+    }
+    const { core, tail } = splitTrailing(value);
+    if (isPlaceholder(core) || STOPWORDS.has(core.toLowerCase())) return whole;
     count += 1;
-    return `${key}${sep}${REDACTED}`;
+    return `${keyword}${sep}${REDACTED}${tail}`;
   });
-  text = text.replace(KEY_SPACE_RE, (m, key, sep, value) => {
-    if (value === REDACTED) return m;
+  text = text.replace(SPACED_RE, (whole, keyword, gap, value) => {
+    const { core, tail } = splitTrailing(value);
+    if (!looksLikeSecretValue(core)) return whole;
     count += 1;
-    return `${key}${sep}${REDACTED}`;
+    return `${keyword}${gap}${REDACTED}${tail}`;
   });
-  text = text.replace(LICENSE_RE, () => { count += 1; return REDACTED; });
-  text = text.replace(LONG_RE, (m, offset, whole) => {
-    const before = whole[offset - 1] || "";
-    const after = whole.slice(offset + m.length, offset + m.length + 7);
-    // Dateinamen („…_2026_final.docx") und Pfadteile nach einem Punkt sind keine Geheimnisse.
-    if (before === "." || /^\.[A-Za-z0-9]{1,5}\b/.test(after)) return m;
-    if (!looksRandom(m)) return m;
+  text = text.replace(LICENSE_RE, (m) => (/\d/.test(m) ? hit() : m));
+  text = text.replace(TOKEN_SPLIT_RE, (tok) => {
+    const [, core, tail] = /^([\s\S]*?)([.:!?]*)$/.exec(tok);
+    if (!isRandomToken(core)) return tok;
     count += 1;
-    return REDACTED;
+    return `${REDACTED}${tail}`;
   });
   return { text, count };
 }
