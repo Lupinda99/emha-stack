@@ -1,9 +1,10 @@
 // ZIP schreiben und lesen ohne npm-Abhängigkeit (Paket P13, Export-Paket der Kundenakte).
 //
-// Schreiben: Eintrag für Eintrag direkt in die Datei (Deflate über zlib, sonst gespeichert, wenn
-// Deflate nichts bringt), UTF-8-Namen (Bit 11), kein ZIP64 — das Paket ist auf weit unter 4 GB
-// begrenzt (lib/export-package.js). Die Datei entsteht unter einem Zwischennamen mit den Rechten
-// `mode` und wird erst am Ende umbenannt: ein abgebrochener Lauf hinterlässt kein halbes Paket.
+// Schreiben: createZipWriter() schreibt Eintrag für Eintrag direkt in die Datei (Deflate über
+// zlib, gespeichert, wenn Deflate nichts bringt), UTF-8-Namen (Bit 11), kein ZIP64 — das Paket
+// ist auf weit unter 4 GB begrenzt (lib/export-package.js). So liegt immer nur EIN Eintrag im
+// Speicher. Die Datei entsteht unter einem Zwischennamen mit den Rechten `mode` und wird erst in
+// finish() umbenannt: ein abgebrochener Lauf (abort()) hinterlässt kein halbes Paket.
 // Lesen: nur für Tests und die Prüfung nach dem Schreiben (Zentralverzeichnis → Einträge).
 "use strict";
 const fs = require("fs");
@@ -42,98 +43,131 @@ function validName(name) {
     && name.split("/").every((seg) => seg && seg !== "." && seg !== "..");
 }
 
-// entries: [{ name, data: Buffer }]. Liefert { bytes, entries }.
-function writeZipFile(filePath, entries, { mode = 0o600, date = new Date() } = {}) {
+function createZipWriter(filePath, { mode = 0o600, date = new Date() } = {}) {
+  const { time, date: dosDate } = dosTime(date);
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  const fd = fs.openSync(tmp, "wx", mode);
+  const central = [];
+  const seen = new Set();
+  let offset = 0;
+  let closed = false;
+  const write = (buf) => {
+    fs.writeSync(fd, buf);
+    offset += buf.length;
+  };
+
+  function add(name, input) {
+    if (closed) throw new Error("ZIP: schon abgeschlossen");
+    if (!validName(name)) throw new Error(`ZIP: ungültiger Name ${JSON.stringify(name)}`);
+    if (seen.has(name)) throw new Error(`ZIP: Name doppelt: ${name}`);
+    if (central.length >= MAX_ENTRIES) throw new Error("ZIP: zu viele Einträge");
+    const data = Buffer.isBuffer(input) ? input : Buffer.from(input || "");
+    const nameBuf = Buffer.from(name, "utf8");
+    const crc = crc32(data);
+    const deflated = data.length ? zlib.deflateRawSync(data, { level: 6 }) : data;
+    const useDeflate = data.length > 0 && deflated.length < data.length;
+    const body = useDeflate ? deflated : data;
+    const method = useDeflate ? 8 : 0;
+    if (offset + 30 + nameBuf.length + body.length > LIMIT_32 || data.length > LIMIT_32) throw new Error("ZIP: Paket zu groß");
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt16LE(time, 10);
+    local.writeUInt16LE(dosDate, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(body.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    const headerOffset = offset;
+    write(local);
+    write(nameBuf);
+    if (body.length) write(body);
+    seen.add(name);
+    central.push({ name: nameBuf, crc, method, csize: body.length, usize: data.length, headerOffset });
+    return { bytes: data.length };
+  }
+
+  function finish() {
+    if (closed) throw new Error("ZIP: schon abgeschlossen");
+    try {
+      const cdStart = offset;
+      for (const c of central) {
+        const h = Buffer.alloc(46);
+        h.writeUInt32LE(0x02014b50, 0);
+        h.writeUInt16LE(0x0314, 4); // erstellt unter Unix, Version 2.0
+        h.writeUInt16LE(20, 6);
+        h.writeUInt16LE(0x0800, 8);
+        h.writeUInt16LE(c.method, 10);
+        h.writeUInt16LE(time, 12);
+        h.writeUInt16LE(dosDate, 14);
+        h.writeUInt32LE(c.crc, 16);
+        h.writeUInt32LE(c.csize, 20);
+        h.writeUInt32LE(c.usize, 24);
+        h.writeUInt16LE(c.name.length, 28);
+        h.writeUInt16LE(0, 30);
+        h.writeUInt16LE(0, 32);
+        h.writeUInt16LE(0, 34);
+        h.writeUInt16LE(0, 36);
+        h.writeUInt32LE((0o100600 << 16) >>> 0, 38); // Dateirechte 0600 im Archiv
+        h.writeUInt32LE(c.headerOffset, 42);
+        write(h);
+        write(c.name);
+      }
+      const cdSize = offset - cdStart;
+      if (offset + 22 > LIMIT_32) throw new Error("ZIP: Paket zu groß");
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0);
+      end.writeUInt16LE(0, 4);
+      end.writeUInt16LE(0, 6);
+      end.writeUInt16LE(central.length, 8);
+      end.writeUInt16LE(central.length, 10);
+      end.writeUInt32LE(cdSize, 12);
+      end.writeUInt32LE(cdStart, 16);
+      end.writeUInt16LE(0, 20);
+      write(end);
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      closed = true;
+      fs.renameSync(tmp, filePath);
+    } catch (err) {
+      abort();
+      throw err;
+    }
+    try { fs.chmodSync(filePath, mode); } catch { /* Windows: Rechte ohne Wirkung */ }
+    return { bytes: offset, entries: central.length };
+  }
+
+  function abort() {
+    if (!closed) {
+      try { fs.closeSync(fd); } catch { /* schon zu */ }
+      closed = true;
+    }
+    try { fs.unlinkSync(tmp); } catch { /* nichts zu löschen */ }
+  }
+
+  return { add, finish, abort, get bytes() { return offset; }, get count() { return central.length; } };
+}
+
+// Bequemlichkeit: alle Einträge auf einmal (Tests, kleine Pakete).
+function writeZipFile(filePath, entries, options = {}) {
   if (!Array.isArray(entries)) throw new Error("ZIP: Einträge fehlen");
-  if (entries.length > MAX_ENTRIES) throw new Error("ZIP: zu viele Einträge");
   const seen = new Set();
   for (const e of entries) {
     if (!validName(e && e.name)) throw new Error(`ZIP: ungültiger Name ${JSON.stringify(e && e.name)}`);
     if (seen.has(e.name)) throw new Error(`ZIP: Name doppelt: ${e.name}`);
     seen.add(e.name);
   }
-  const { time, date: dosDate } = dosTime(date);
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  const fd = fs.openSync(tmp, "wx", mode);
-  const central = [];
-  let offset = 0;
-  const write = (buf) => {
-    fs.writeSync(fd, buf);
-    offset += buf.length;
-  };
+  const w = createZipWriter(filePath, options);
   try {
-    for (const e of entries) {
-      const data = Buffer.isBuffer(e.data) ? e.data : Buffer.from(e.data || "");
-      const name = Buffer.from(e.name, "utf8");
-      const crc = crc32(data);
-      const deflated = data.length ? zlib.deflateRawSync(data, { level: 6 }) : data;
-      const useDeflate = data.length > 0 && deflated.length < data.length;
-      const body = useDeflate ? deflated : data;
-      const method = useDeflate ? 8 : 0;
-      if (offset > LIMIT_32 || body.length > LIMIT_32 || data.length > LIMIT_32) throw new Error("ZIP: Paket zu groß");
-      const local = Buffer.alloc(30);
-      local.writeUInt32LE(0x04034b50, 0);
-      local.writeUInt16LE(20, 4);
-      local.writeUInt16LE(0x0800, 6);
-      local.writeUInt16LE(method, 8);
-      local.writeUInt16LE(time, 10);
-      local.writeUInt16LE(dosDate, 12);
-      local.writeUInt32LE(crc, 14);
-      local.writeUInt32LE(body.length, 18);
-      local.writeUInt32LE(data.length, 22);
-      local.writeUInt16LE(name.length, 26);
-      local.writeUInt16LE(0, 28);
-      const headerOffset = offset;
-      write(local);
-      write(name);
-      if (body.length) write(body);
-      central.push({ name, crc, method, csize: body.length, usize: data.length, headerOffset });
-    }
-    const cdStart = offset;
-    for (const c of central) {
-      const h = Buffer.alloc(46);
-      h.writeUInt32LE(0x02014b50, 0);
-      h.writeUInt16LE(0x0314, 4); // erstellt unter Unix, Version 2.0
-      h.writeUInt16LE(20, 6);
-      h.writeUInt16LE(0x0800, 8);
-      h.writeUInt16LE(c.method, 10);
-      h.writeUInt16LE(time, 12);
-      h.writeUInt16LE(dosDate, 14);
-      h.writeUInt32LE(c.crc, 16);
-      h.writeUInt32LE(c.csize, 20);
-      h.writeUInt32LE(c.usize, 24);
-      h.writeUInt16LE(c.name.length, 28);
-      h.writeUInt16LE(0, 30);
-      h.writeUInt16LE(0, 32);
-      h.writeUInt16LE(0, 34);
-      h.writeUInt16LE(0, 36);
-      h.writeUInt32LE(((0o100600 & 0xffff) << 16) >>> 0, 38); // Dateirechte 0600 im Archiv
-      h.writeUInt32LE(c.headerOffset, 42);
-      write(h);
-      write(c.name);
-    }
-    const cdSize = offset - cdStart;
-    if (offset > LIMIT_32) throw new Error("ZIP: Paket zu groß");
-    const end = Buffer.alloc(22);
-    end.writeUInt32LE(0x06054b50, 0);
-    end.writeUInt16LE(0, 4);
-    end.writeUInt16LE(0, 6);
-    end.writeUInt16LE(central.length, 8);
-    end.writeUInt16LE(central.length, 10);
-    end.writeUInt32LE(cdSize, 12);
-    end.writeUInt32LE(cdStart, 16);
-    end.writeUInt16LE(0, 20);
-    write(end);
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
+    for (const e of entries) w.add(e.name, e.data);
   } catch (err) {
-    try { fs.closeSync(fd); } catch { /* schon zu */ }
-    try { fs.unlinkSync(tmp); } catch { /* nichts zu löschen */ }
+    w.abort();
     throw err;
   }
-  fs.renameSync(tmp, filePath);
-  try { fs.chmodSync(filePath, mode); } catch { /* Windows: Rechte ohne Wirkung */ }
-  return { bytes: offset, entries: central.length };
+  return w.finish();
 }
 
 function readZip(buffer) {
@@ -167,4 +201,4 @@ function readZip(buffer) {
   return out;
 }
 
-module.exports = { crc32, writeZipFile, readZip, MAX_ENTRIES };
+module.exports = { crc32, createZipWriter, writeZipFile, readZip, MAX_ENTRIES };

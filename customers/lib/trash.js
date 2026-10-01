@@ -64,6 +64,12 @@ function forgetCustomer(db, customerId) {
   try {
     removed.findings = db.prepare("DELETE FROM reconcile_findings WHERE customer_id = ?").run(customerId).changes;
   } catch { /* s. o. */ }
+  // P13 on-offboarding: Einrichtungs-Zustand und Export-Pakete. Die ZIP-Dateien selbst räumt
+  // cleanupExports() ab (verwaiste Dateien ohne Zeile, lib/export-package.js).
+  try {
+    db.prepare("DELETE FROM onboarding_steps WHERE customer_id = ?").run(customerId);
+    db.prepare("DELETE FROM export_packages WHERE customer_id = ?").run(customerId);
+  } catch { /* Migration 18 noch nicht gelaufen */ }
   try {
     const rows = db.prepare("SELECT username, json FROM console_prefs WHERE json LIKE ?").all(`%${customerId}%`);
     const update = db.prepare("UPDATE console_prefs SET json = ?, updated_at = ? WHERE username = ?");
