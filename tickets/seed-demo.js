@@ -21,6 +21,7 @@ const unitPricing = require("./lib/unit-pricing");
 const { zonedDayStart } = require("./lib/appointments");
 const { seedQuotes } = require("./lib/quotes-seed");
 const WEBHOOKS = require("./lib/webhooks");
+const MR = require("./lib/monthly-report");
 
 const HELP = `Demo-Seed für tickets
 
@@ -31,7 +32,7 @@ Meldeformular an. Dazu vier Tags an einigen Tickets, fünf Textvorlagen und eine
 mit Checkliste, zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
 vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
 geplant, einer erledigt). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
-example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). Dazu drei Angebote der Musterbau GmbH (Entwurf, versendet, angenommen mit Auftrag). So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
+example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). Dazu drei Angebote der Musterbau GmbH (Entwurf, versendet, angenommen mit Auftrag) und fünf Tickets der Musterbau GmbH im Vormonat (mit Antwort, Lösung und Tätigkeiten), damit der Monatsbericht alle Abschnitte füllt. So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
 Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am Tickettitel (Material
 und Termine: Demo-Ticket + Bezeichnung/Notiz) und legt nichts doppelt an. Nicht-Demo-Tickets
 fasst der Seed nicht an.
@@ -341,6 +342,33 @@ function demoTickets() {
   ];
 }
 
+// Kundenbericht (P10 monatsbericht): fünf Tickets der Musterbau GmbH im VORMONAT mit Antwort, Lösung und
+// Tätigkeiten (eines mit verfehlter Reaktionsfrist, eines noch offen), damit der Monatsbericht in
+// Tickets und SLA sowie Zeiten Werte zeigt, egal an welchem Tag der Seed läuft (die übrigen Demo-
+// Tickets sind nur Stunden bis Tage alt). Der Monat steht im Titel, so legt der Seed im Folgemonat
+// neue an und ein zweiter Lauf im selben Monat nichts doppelt.
+function demoHistoryTickets(now = Date.now()) {
+  const key = MR.previousMonthKey(now);
+  const start = MR.monthBounds(key).start;
+  const at = (day, hour) => start + (day - 1) * DAY + hour * HOUR;
+  const reporter = { name: "Petra Musterfrau", email: "it@musterbau.example" };
+  const def = (day, fields) => ({ customer: "Musterbau GmbH", reporter, source: "intern", ageHours: (now - at(day, 8)) / HOUR, comments: [], ...fields });
+  const tag = `(Verlauf ${key})`;
+  return [
+    def(6, { title: `Outlook meldet Zertifikatsfehler ${tag}`, priority: "normal", category: "Störung", status: "geschlossen", assignee: "b.keller", responseAfterHours: 1, resolvedAfterHours: 3, closedAfterHours: 30,
+      comments: [{ author: "b.keller", internal: 0, body: "Zertifikat erneuert, Outlook-Profile geprüft.", afterHours: 3 }],
+      time: [{ author: "b.keller", minutes: 45, type: "AZ0", description: "Zertifikat erneuert, Outlook-Profile geprüft" }] }),
+    def(14, { title: `Drucker im Bauleiterbüro: Treiber aktualisiert ${tag}`, priority: "normal", category: "Anfrage", status: "geloest", assignee: "a.schmidt", responseAfterHours: 0.5, resolvedAfterHours: 5,
+      time: [{ author: "a.schmidt", minutes: 30, type: "AZ0", description: "Treiber auf allen Arbeitsplätzen aktualisiert" }] }),
+    def(21, { title: `WLAN auf der Baustelle instabil ${tag}`, priority: "hoch", category: "Störung", status: "geloest", assignee: "b.keller", responseAfterHours: 2, resolvedAfterHours: 20,
+      time: [{ author: "b.keller", minutes: 90, type: "AZ0", description: "Access-Point getauscht, Kanalplan angepasst", location: "vor_ort" }, { author: "b.keller", minutes: 30, type: "AZOB", description: "Rückfrage Hersteller (Kulanz)" }] }),
+    def(23, { title: `Zugriff auf das Projektlaufwerk fehlt ${tag}`, priority: "normal", category: "Anfrage", status: "geloest", assignee: "a.schmidt", responseAfterHours: 30, resolvedAfterHours: 32,
+      time: [{ author: "a.schmidt", minutes: 20, type: "AZ0", description: "Gruppenmitgliedschaft ergänzt" }] }),
+    def(27, { title: `Server-Umzug in die neue Halle planen ${tag}`, priority: "niedrig", category: "Projekt", status: "offen", assignee: "a.schmidt", responseAfterHours: 2,
+      time: [{ author: "a.schmidt", minutes: 60, type: "AZ0", description: "Bestandsaufnahme und Zeitplan" }] }),
+  ];
+}
+
 function findCustomer(db, name) {
   return db.prepare("SELECT * FROM customers WHERE name = ?").get(name);
 }
@@ -501,6 +529,14 @@ function run({ dryRun = false, contacts = null } = {}) {
     }
   });
   tx(demoTickets());
+  // Verlaufs-Tickets des Vormonats für den Kundenbericht: zählen getrennt, die Zähler der Standard-Tickets bleiben.
+  {
+    const base = { created: summary.ticketsCreated, existing: summary.ticketsExisting };
+    tx(demoHistoryTickets(now));
+    summary.historyTicketsCreated = summary.ticketsCreated - base.created;
+    summary.ticketsCreated = base.created;
+    summary.ticketsExisting = base.existing;
+  }
 
   // Kundenportal-Vorführung (Härtung 2026-09-26): customers/seed-demo.js schaltet das Portal für
   // den Demo-Kunden erst JETZT ein (Stichtag portal_enabled_at = Seed-Zeitpunkt), die Demo-Tickets
@@ -516,7 +552,9 @@ function run({ dryRun = false, contacts = null } = {}) {
     const where = "customer_id = ? AND title = ? AND description = ? AND portal_visible = 0 AND COALESCE(portal_hidden, 0) = 0";
     const pending = db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE ${where}`);
     const release = db.prepare(`UPDATE tickets SET portal_visible = 1 WHERE ${where}`);
-    for (const t of demoTickets()) {
+    // Auch die Verlaufs-Tickets des Vormonats (Kundenbericht): das Demo-Portal zeigt den Monatsbericht
+    // mit den Tickets, die darin stehen.
+    for (const t of [...demoTickets(), ...demoHistoryTickets(now)]) {
       if (t.customer !== PORTAL_DEMO_CUSTOMER) continue;
       const args = [portalLink.customerId, t.title, demoDescription(t.title)];
       summary.portalReleased += dryRun ? pending.get(...args).n : release.run(...args).changes;
@@ -1039,6 +1077,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Kunden ${verb}: ${summary.customersCreated} (bereits vorhanden: ${summary.customersExisting})`);
   console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting}${summary.contractsUpdated ? `, auf Geschäftszeiten umgestellt: ${summary.contractsUpdated}` : ""})`);
   console.log(`  Tickets ${verb}: ${summary.ticketsCreated} (bereits vorhanden: ${summary.ticketsExisting})`);
+  console.log(`  Verlaufs-Tickets des Vormonats (Kundenbericht) ${verb}: ${summary.historyTicketsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated} · Textvorlagen ${verb}: ${summary.textTemplatesCreated}`);
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
@@ -1053,7 +1092,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Angebote (Demo: Entwurf, versendet, angenommen) ${verb}: ${summary.quotesCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -1090,4 +1129,5 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, seedProjects, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+module.exports = {
+  demoHistoryTickets, run, seedProjects, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
