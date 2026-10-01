@@ -106,6 +106,10 @@
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
   <script src="/deep-link.js?v=20260930-ninja10"></script>
+  <!-- Übergabe aus der Ticketakte (Paket rmm-im-ticket): shared/handoff.js liest from/ticket/device/action,
+       ticket-handoff.js entscheidet (nur bekannte Aktionen, nichts ohne Klick). Vor app.js. -->
+  <script src="/shared/handoff.js"></script>
+  <script src="/ticket-handoff.js?v=20261002-d4"></script>
   <!-- Routentabelle der Navigation (2026-09-28): Kundenreiter + Umleitung alter Adressen
        (window.dokuNav). Reine Logik, geprüft in nav-map.test.js. Vor app.js: route() greift beim
        ersten Lauf darauf zu. -->
@@ -124,7 +128,7 @@
   <script src="/device-list-merge.js?v=20260928-nav6"></script>
   <!-- Sortierung/Filter der Kundenliste (reine Logik, customer-list.test.js). Vor app.js. -->
   <script src="/customer-list.js?v=20260928-d2"></script>
-  <script src="/app.js?v=20260930-ninja10"></script>
+  <script src="/app.js?v=20261002-d4"></script>
   <!-- Seitenleiste, Favoriten, Verlauf, Stern, volle Breite (Ninja-Rahmen 2026-09-30). Nach app.js (api, can,
        loadMe, escapeHtml) und work-shell-map.js. -->
   <script src="/work-shell-ui.js?v=20260930-ninja10"></script>
@@ -211,7 +215,7 @@
   <!-- Geräteseite und Gerätetabelle (Ninja-Umbau Welle 1, 2026-09-30): #/kunden/:id/geraete/:dev[/:reiter]
        in voller Breite und die dichte Tabelle unter Kunde › Geräte bzw. RMM › Alle Geräte. Nach
        device-file-ui.js und den rmm-*-ui.js, deren Bausteine sie zur Laufzeit benutzen. -->
-  <script src="/device-page-ui.js?v=20260930-ninja11"></script>
+  <script src="/device-page-ui.js?v=20261002-d4"></script>
   <script src="/device-table-ui.js?v=20260930-ninja10"></script>
   <!-- Scan-Seite (Paket P11): #/scan/<token>, das Ziel des QR-Codes auf dem Geräte-Etikett. Nach
        device-page-ui.js (dpFeedHtml) und device-file-ui.js (moduleUrlDF); aufgerufen aus route(). -->

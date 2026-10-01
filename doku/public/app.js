@@ -243,9 +243,20 @@ async function resolveCustomerDeepLink(hash, query) {
     history.replaceState(null, "", window.location.pathname + window.location.hash);
     return true;
   }
+  // Übergabe aus der Ticketakte (Paket rmm-im-ticket): from/ticket/device/action aus der Adresse lesen,
+  // BEVOR sie gleich bereinigt wird, und zum passenden Werkzeug der Geräteseite führen. Es wird nur
+  // geöffnet — ausgeführt wird erst mit dem Klick des Menschen (ticket-handoff.js).
+  const handoff = ticketHandoffFromUrl();
   history.replaceState(null, "", window.location.pathname);
-  window.location.hash = target(localId, plan.deviceId);
+  window.location.hash = handoff ? window.dokuTicketHandoff.hashFor(target(localId, plan.deviceId), handoff) : target(localId, plan.deviceId);
   return true;
+}
+
+function ticketHandoffFromUrl() {
+  if (!window.stackHandoff || !window.dokuTicketHandoff) return null;
+  const h = window.dokuTicketHandoff.fromHandoff(window.stackHandoff.read(window.location.search, window.location.hash));
+  if (h) window.dokuTicketHandoff.activate(h);
+  return h;
 }
 
 const TYPE_LABELS = {
@@ -695,9 +706,13 @@ function knowUrlPlaceholder() {
 }
 
 async function api(path, opts) {
+  // Handlung aus einer Ticket-Übergabe: der Kopf X-Via-Ticket lässt doku nach dem Erfolg eine Notiz ins
+  // Ticket schreiben (nur für Neustart, Skript, Fernzugriff; ticket-handoff.js headersFor).
+  const via = window.dokuTicketHandoff ? window.dokuTicketHandoff.headersFor(opts && opts.method, path) : {};
+  const headers = { ...(opts && opts.body ? { "Content-Type": "application/json" } : {}), ...via };
   const res = await fetch(path, {
     ...opts,
-    headers: opts && opts.body ? { "Content-Type": "application/json" } : undefined,
+    headers: Object.keys(headers).length ? headers : undefined,
   });
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));

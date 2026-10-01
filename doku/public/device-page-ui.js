@@ -817,6 +817,15 @@ function dpWireNotices(ctx) {
 // --- Körper je Reiter -------------------------------------------------------------------------
 
 function dpRenderBody(ctx, r, c) {
+  dpRenderBodyTab(ctx, r, c);
+  // Übergabe aus der Ticketakte (Paket rmm-im-ticket): im passenden Werkzeug Hinweis oben und Fokus
+  // auf das Eingabefeld — sonst „nicht verfügbar“. Nur Anzeige; ausgeführt wird erst mit dem Klick.
+  if (window.dokuTicketHandoff) {
+    window.dokuTicketHandoff.apply({ tab: r.tab, sub: r.sub, root: document.getElementById("dp-sub") || document.getElementById("dp-body") });
+  }
+}
+
+function dpRenderBodyTab(ctx, r, c) {
   const body = document.getElementById("dp-body");
   const tab = r.tabs.find((t) => t.key === r.tab);
   switch (r.tab) {
