@@ -289,7 +289,7 @@ function createApp(options = {}) {
   // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleicher Schutz wie
   // attention/search (CUSTOMERS_INTERNAL_SECRET, sonst 404); customers sammelt die Kataloge ein.
   app.get("/api/internal/assistant-catalog", (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
   });
 
@@ -542,10 +542,10 @@ function createApp(options = {}) {
   // Aufrufer gibt es nichts — die Console fragt immer mit X-Console-Actor; ohne Recht antwortet die
   // Route leer statt mit 403 (lib/related.js: ein unsichtbares Ticket verrät nicht einmal den Kunden).
   app.get("/api/internal/related", async (req, res) => {
-    if (!consoleAuthOk(req)) return res.status(404).end();
+    if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     const query = OBJECT_REF.parseRelatedQuery(req.query);
     if (!query.ok) return res.status(400).json({ error: query.error });
-    if (!headerUtf8(req, "X-Console-Actor")) return res.json({ groups: [] });
+    if (!consoleHeader(req, "X-Console-Actor")) return res.json({ groups: [] });
     logConsoleCaller(req, "related");
     const [visible, canQuotes, canProjects] = await Promise.all([
       consoleVisibility(req), consoleHasPerm(req, "angebote.sehen"), consoleHasPerm(req, "projekte.sehen"),

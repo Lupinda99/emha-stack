@@ -161,7 +161,7 @@ async function buildRelated(pool, query, { domain = "localhost", perms = new Set
 function relatedRouter({ getPool, secret, domain, permissionsOf }) {
   return function relatedMiddleware(req, res, next) {
     if (req.method !== "GET" || (req.path !== "/" && req.path !== "")) return next();
-    if (!secretMatches(req, secret)) return res.status(404).end();
+    if (!secretMatches(req, secret, ["customers"])) return res.status(404).end();
     const query = parseRelatedQuery(req.query);
     if (!query.ok) return res.status(400).json({ error: query.error });
     Promise.resolve(permissionsOf(req))

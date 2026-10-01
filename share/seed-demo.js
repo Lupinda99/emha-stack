@@ -16,6 +16,8 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
+// Dienst-Token für den Kundenstamm (Paket service-auth).
+const { serviceFetch } = require("./lib/service-auth");
 const { createStore } = require("./lib/store");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
@@ -184,7 +186,7 @@ async function findPortalDemoCustomer({ fetchImpl = globalThis.fetch, env = proc
   if (!secret) return null;
   const base = String(env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
   try {
-    const res = await fetchImpl(`${base}/api/internal/customers?since=0`, { headers: { "X-Internal-Auth": secret, accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+    const res = await serviceFetch("customers", `${base}/api/internal/customers?since=0`, { fetch: fetchImpl, env, legacySecret: secret, iss: "share", headers: { accept: "application/json" }, timeoutMs: 5000 });
     if (!res.ok) return null;
     const data = await res.json();
     const hit = (Array.isArray(data.customers) ? data.customers : []).find((c) => c && c.name === PORTAL_DEMO_CUSTOMER && c.originApp === "seed-demo" && !c.deletedAt && !c.mergedInto);

@@ -17,6 +17,11 @@ test("jede interne Route prüft ein Dienst-Token mit ihrer Absenderliste", () =>
     "/api/internal/tickets/:number/shares": '["tickets"]',
     "/api/internal/attention": '["customers"]',
     "/api/internal/search": '["customers"]',
+    // Welle A: Outbox des Ereignis-Rückgrats (P2), Aktionskatalog (P5), Chip „Verknüpft" (P4).
+    "/api/internal/events/outbox-status": '["customers"]',
+    "/api/internal/events/outbox-retry": '["customers"]',
+    "/api/internal/assistant-catalog": '["customers"]',
+    "/api/internal/related": '["customers"]',
   };
   const routes = [...src.matchAll(/app\.(get|post|put|delete)\("(\/api\/internal[^"]*)"[^\n]*\n\s*if \(!customersAuthOk\(req, (\[[^\]]*\])\)\)/g)];
   assert.deepEqual(Object.fromEntries(routes.map((m) => [m[2], m[3]])), expected);

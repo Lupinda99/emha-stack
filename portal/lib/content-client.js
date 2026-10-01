@@ -13,7 +13,7 @@
 const http = require("http");
 const https = require("https");
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch, serviceHeaders } = require("./service-auth");
 const TARGETS = {
   know: () => process.env.KNOW_URL || "http://know:3000",
   emergency: () => process.env.EMERGENCY_URL || "http://emergency:3000",
@@ -84,7 +84,8 @@ function upload(target, ctx, path, source, { length, headers = {}, timeoutMs = 1
     const out = lib.request(url, {
       method: "POST",
       timeout: timeoutMs,
-      headers: { ...headers, "X-Internal-Auth": process.env.PORTAL_API_SECRET, "X-Portal-Context": ctx.context || "", "Content-Length": String(length), Accept: "application/json" },
+      // Dienst-Token + im Übergang PORTAL_API_SECRET wie bei getJson/stream (serviceHeaders).
+      headers: serviceHeaders(target, { legacySecret: legacySecret(), headers: { ...headers, "X-Portal-Context": ctx.context || "", "Content-Length": String(length), Accept: "application/json" } }),
     }, (res) => {
       const chunks = [];
       let size = 0;

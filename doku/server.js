@@ -226,7 +226,7 @@ app.use(
 // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleiches Geheimnis und
 // gleiche Stelle wie die Fan-out-Endpunkte darüber (vor der App-Sperre), sonst 404.
 app.get("/api/internal/assistant-catalog", (req, res) => {
-  if (!centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+  if (!centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
   res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
 });
 
@@ -246,15 +246,11 @@ app.use(
 );
 
 // Ereignis-Rückgrat (2026-10-01): Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse"
-// in settings über customers). Dasselbe Geheimnis wie die Fan-out-Endpunkte darüber
-// (CUSTOMERS_INTERNAL_SECRET, zeitkonstant, sonst 404) — daher ebenfalls VOR der Sperre.
+// in settings über customers). Dieselbe Prüfung wie die Fan-out-Endpunkte darüber (Dienst-Token
+// nur von customers, im Übergang CUSTOMERS_INTERNAL_SECRET, sonst 404) — daher ebenfalls VOR der Sperre.
 {
   const outboxRoutes = dokuEvents.outboxHandlers();
-  const fanoutSecretOk = (req) => {
-    const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET || "");
-    return want.length > 0 && got.length === want.length && nodeCrypto.timingSafeEqual(got, want);
-  };
+  const fanoutSecretOk = (req) => centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET, ["customers"]);
   app.get("/api/internal/events/outbox-status", (req, res) => {
     if (!outboxRoutes || !fanoutSecretOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
     outboxRoutes.status(req, res);
@@ -6593,6 +6589,8 @@ async function consoleMayViewAgents(req) {
 // oder null, wenn keiner genannt ist oder er doku gar nicht sehen darf (admins/tool-doku, zweiter
 // Filter neben dem des Kundenstamms). Fail-closed wie getPermissions().
 async function consolePermissionSet(req) {
+  // Nutzer-Kopfzeilen gelten nur vom Kundenstamm (Paket service-auth, wie consoleMayViewAgents).
+  if (!serviceAuth.trustCallerContext(req, ["customers"])) return null;
   const username = headerUtf8(req, "X-Console-Actor");
   if (!username) return null;
   const rawGroups = req.header("X-Console-Groups") || "";

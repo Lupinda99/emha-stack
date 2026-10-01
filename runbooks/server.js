@@ -234,17 +234,17 @@ function createApp() {
   // über customers) — dieselbe Prüfung wie attention/search.
   const eventOutboxRoutes = runbookEvents.outboxHandlers();
   app.get("/api/internal/events/outbox-status", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET) || !eventOutboxRoutes) return res.status(404).end();
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"]) || !eventOutboxRoutes) return res.status(404).end();
     eventOutboxRoutes.status(req, res);
   });
   app.post("/api/internal/events/outbox-retry", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET) || !eventOutboxRoutes) return res.status(404).end();
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"]) || !eventOutboxRoutes) return res.status(404).end();
     eventOutboxRoutes.retry(req, res);
   });
 
   // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App, gleicher Schutz.
   app.get("/api/internal/assistant-catalog", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
     res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
   });
 
@@ -621,7 +621,7 @@ function createApp() {
   // Dieselbe Auth wie oben (CUSTOMERS_INTERNAL_SECRET, sonst 404); Abfrage als eigener, ablehnender
   // Schritt (ungültig: 400); ohne Aufrufer (X-Console-Actor) leer — nie 403 mit Details.
   app.get("/api/internal/related", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
     const query = OBJECT_REF.parseRelatedQuery(req.query);
     if (!query.ok) return res.status(400).json({ error: query.error });
     if (!headerUtf8(req, "X-Console-Actor")) return res.json({ groups: [] });

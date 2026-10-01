@@ -14,8 +14,8 @@
 // Kunden), laufende und künftige Wartungsfenster. NIE Ziel, URL, Art, Fehlertext, Ursache, IDs.
 "use strict";
 const express = require("express");
-const crypto = require("crypto");
 const portalContext = require("./portal-context");
+const serviceAuth = require("./service-auth");
 const { summarizeMonitors } = require("./availability");
 const { loadActiveWindows, windowIsActive } = require("./maintenance");
 
@@ -34,12 +34,6 @@ function stateWord(state) {
 
 // Dieselben Wörter wie die Störungsmeldungen in der status-Oberfläche (public/app.js).
 const INCIDENT_WORDS = { investigating: "Wird untersucht", identified: "Ursache erkannt", monitoring: "Wird beobachtet", resolved: "Behoben" };
-
-function secretOk(got, want) {
-  const a = Buffer.from(String(got || ""));
-  const b = Buffer.from(String(want || ""));
-  return b.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
-}
 
 function round2(v) {
   return v == null ? null : Math.round(v * 100) / 100;
@@ -124,7 +118,8 @@ function createPortalRouter({ db, apiSecret = () => process.env.PORTAL_API_SECRE
   const router = express.Router();
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
-    if (!secretOk(req.header("X-Internal-Auth"), apiSecret())) return res.status(404).json({ error: "Nicht gefunden" });
+    // Seit Paket service-auth: Dienst-Token von portal, im Übergang PORTAL_API_SECRET (immer 404).
+    if (!serviceAuth.authenticateService(req, { app: "status", allow: ["portal"], legacy: apiSecret() }).ok) return res.status(404).json({ error: "Nicht gefunden" });
     const ctx = portalContext.verify(req.header("X-Portal-Context"), contextSecret());
     if (!ctx || !portalContext.hasSection(ctx, SECTION)) return res.status(404).json({ error: "Nicht gefunden" });
     req.portalCtx = ctx;

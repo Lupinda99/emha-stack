@@ -270,16 +270,18 @@ async function callModule(slug, pathname, { secret, actor = "", groups = [], tim
 
 // Schreibender Aufruf an ein Modul (Ereignis-Rückgrat: Zustellung an Abonnenten, „Erneut
 // zustellen"). Dieselben Kopfzeilen wie callModule, aber ohne Nutzerkontext — hier spricht der
-// Kundenstamm selbst, kein Mensch. Wirft nie; Rückgabe wie callModule.
-async function postModule(slug, pathname, body, { secret, timeoutMs = TIMEOUT_MS, fetchImpl = fetch } = {}) {
+// Kundenstamm selbst, kein Mensch. Wirft nie; Rückgabe wie callModule. Header (Dienst-Token, im
+// Übergang das alte Geheimnis) setzt serviceFetch (lib/service-auth.js); `aud` wie bei callModule.
+async function postModule(slug, pathname, body, { secret, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, aud = slug } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(internalUrl(slug, pathname), {
+    const res = await serviceFetch(aud, internalUrl(slug, pathname), {
+      fetch: fetchImpl,
+      legacySecret: secret,
+      iss: "customers",
       method: "POST",
       headers: {
-        "X-Internal-Auth": secret || "",
-        "X-Origin-App": "customers",
         "content-type": "application/json",
         accept: "application/json",
       },

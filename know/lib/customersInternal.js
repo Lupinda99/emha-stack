@@ -39,6 +39,11 @@ const INTERNAL_CALLERS = [
   [/^\/console-search\/?$/, ["customers"]],
   [/^\/attention\/?$/, ["customers"]],
   [/^\/entries\/from-ticket\/?$/, ["tickets"]],
+  // Welle A (2026-10-01): Chip „Verknüpft" (P4), Aktionskatalog des Assistenten (P5) und die Outbox
+  // des Ereignis-Rückgrats (P2, Karte „Ereignisse" über customers) — alle nur vom Kundenstamm.
+  [/^\/related\/?$/, ["customers"]],
+  [/^\/assistant-catalog\/?$/, ["customers"]],
+  [/^\/events\/outbox-(status|retry)\/?$/, ["customers"]],
 ];
 function internalCallersFor(req) {
   const hit = INTERNAL_CALLERS.find(([re]) => re.test(req.path));

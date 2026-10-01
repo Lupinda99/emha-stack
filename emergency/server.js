@@ -227,7 +227,7 @@ function createApp() {
   // wie summary (404), Abfrage als eigener, ablehnender Schritt (400), ohne Aufrufer leer. Ein Kunde
   // im Papierkorb oder ohne Inhalt liefert nichts.
   app.get("/api/internal/related", (req, res) => {
-    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
     const query = OBJECT_REF.parseRelatedQuery(req.query);
     if (!query.ok) return res.status(400).json({ error: query.error });
     if (!req.header("X-Console-Actor") || query.ref.app !== "customers" || query.ref.type !== "customer") return res.json({ groups: [] });

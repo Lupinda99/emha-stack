@@ -177,11 +177,13 @@ async function consoleVisibility(req) {
 // über customers) — dieselbe Prüfung wie der Console-Fan-out.
 const shareOutboxRoutes = shareEvents.outboxHandlers();
 app.get("/api/internal/events/outbox-status", (req, res) => {
-  if (!customersAuthOk(req) || !shareOutboxRoutes) return res.status(404).end();
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
+  if (!shareOutboxRoutes) return res.status(404).end();
   shareOutboxRoutes.status(req, res);
 });
 app.post("/api/internal/events/outbox-retry", (req, res) => {
-  if (!customersAuthOk(req) || !shareOutboxRoutes) return res.status(404).end();
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
+  if (!shareOutboxRoutes) return res.status(404).end();
   shareOutboxRoutes.retry(req, res);
 });
 
@@ -193,7 +195,7 @@ app.get("/api/internal/attention", async (req, res) => {
 
 // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App, gleicher Schutz.
 app.get("/api/internal/assistant-catalog", (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).end();
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
   res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
 });
 
@@ -231,7 +233,7 @@ app.use("/api/internal/portal", (req, res, next) => {
 // „Verknüpft" (Paket objektref, 2026-10-01): aktive Freigaben eines Kunden (lib/related.js). Abfrage
 // als eigener, ablehnender Schritt (400); ohne Aufrufer oder ohne App-Recht leer, nie 403 mit Details.
 app.get("/api/internal/related", async (req, res) => {
-  if (!customersAuthOk(req)) return res.status(404).end();
+  if (!customersAuthOk(req, ["customers"])) return res.status(404).end();
   const query = OBJECT_REF.parseRelatedQuery(req.query);
   if (!query.ok) return res.status(400).json({ error: query.error });
   const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);

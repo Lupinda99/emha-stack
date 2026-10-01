@@ -10,7 +10,8 @@
 //
 // Abfrage: GET <CUSTOMERS_URL>/api/internal/customers/:centralId/automation → { autoTickets,
 // autoResolve }. Das Geheimnis des Aufrufers stempelt lib/customers-caller.js um; hier steht wie bei
-// allen anderen Aufrufen an customers das gemeinsame CUSTOMERS_INTERNAL_SECRET.
+// allen anderen Aufrufen an customers das gemeinsame CUSTOMERS_INTERNAL_SECRET. Header (Dienst-Token,
+// Paket service-auth) setzt serviceFetch aus der Kopie von service-auth.js daneben.
 //
 // Regeln:
 //   • Zwischenspeicher je Kunde 60 s; gleichzeitige Abfragen desselben Kunden teilen sich einen Aufruf.
@@ -22,6 +23,7 @@
 //   • Ohne gültige Kundenkennung → Vorgabe, `source: "none"`.
 //   • get() wirft nie.
 "use strict";
+const { serviceFetch } = require("./service-auth");
 
 const TTL_MS = 60 * 1000;
 const TIMEOUT_MS = 3000;
@@ -63,11 +65,12 @@ function createCustomerAutomation({ app = "", env = process.env, fetchImpl = nul
   const out = (v, source) => ({ autoTickets: v.autoTickets, autoResolve: v.autoResolve, source });
 
   async function load(id) {
-    const headers = { "X-Internal-Auth": secret() };
-    if (app) headers["X-Origin-App"] = app;
-    const res = await doFetch(`${baseUrl()}/api/internal/customers/${encodeURIComponent(id)}/automation`, {
-      headers,
-      signal: AbortSignal.timeout(timeoutMs),
+    const res = await serviceFetch("customers", `${baseUrl()}/api/internal/customers/${encodeURIComponent(id)}/automation`, {
+      fetch: doFetch,
+      legacySecret: secret(),
+      iss: app || undefined,
+      env,
+      timeoutMs,
     });
     if (!res.ok) throw new Error(`customers antwortet mit HTTP ${res.status}`);
     const body = await res.json().catch(() => null);
