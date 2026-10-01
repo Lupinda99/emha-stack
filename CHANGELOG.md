@@ -19,6 +19,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **Favoriten, Verlauf und Einstellungen je Benutzer** (Migration 46, `/api/me/favorites`, `/api/me/recent`,
   `/api/me/prefs/:key`; `lib/user-nav.js`).
 
+### Geändert (Fixrunde 2 nach dem Live-Check)
+- Akte ohne vorherige Liste: Leiste und Pfad nennen beide „Alle Tickets“ (eine Quelle, `DEFAULT_LIST_HASH`).
+- Zahlen der Seitenleiste zählen erst, wenn der Kundenkontext feststeht (eine Abfrage statt drei, kein Sprung 9 → 5); nur
+  Änderungen an Tickets, Zeiten, Terminen und Gruppen stoßen eine Neuabfrage an.
+- Der untere Eintrag der Leiste (tickets: Einstellungen, doku: Datenpflege) ist außerhalb des Scrollbereichs über dem
+  Einklapp-Knopf angepinnt.
+- Alle Seiten neben der Seitenleiste teilen Oberkante und linke Kante des Kopfes (tokens.css 11.1, `.work-shell > main`;
+  doku: Kundenliste und Datenpflege standen vorher 32 px tiefer und 202 px weiter rechts); schmale Seiten stehen links.
+- Texte „Verwaltung → …“/„Mehr-Menü“ in der Oberfläche auf die neuen Wege angepasst.
+
 ### Geändert (Fixrunde nach dem Review)
 - Liste `?sla=gerissen|gefaehrdet|bald` klassifiziert mit `lib/sla.js` wie die Zahl „SLA gerissen“ (pausierte Tickets, späte
   erste Antwort): Zahl = Liste. `#/board` und `#/planung` ohne Umfang bekommen `?umfang=mir|alle` in die Adresse.

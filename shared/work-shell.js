@@ -184,8 +184,8 @@
     <div class="work-side-scroll">
       <nav class="work-nav" aria-label="${esc(labels.main)}">${(model.main || []).map((it) => navLinkHtml(it, icons)).join("")}</nav>
       ${groupsHtml}
-      <nav class="work-nav is-bottom" aria-label="${esc(labels.bottom)}">${(model.bottom || []).map((it) => navLinkHtml(it, icons)).join("")}</nav>
     </div>
+    <nav class="work-nav is-bottom" aria-label="${esc(labels.bottom)}">${(model.bottom || []).map((it) => navLinkHtml(it, icons)).join("")}</nav>
     <div class="work-side-foot"><button type="button" class="icon-btn work-side-toggle" data-fid="t" data-side-toggle aria-label="${toggleLabel}" title="${toggleLabel}" aria-expanded="${!collapsed}">${svg("left")}</button></div>`;
       if (html === lastHtml) return;
       lastHtml = html;

@@ -37,6 +37,7 @@
 
   // --- Zahlen (eine Anfrage, auch für die Statuszeile im Kopf) -------------------------------------------
   let latest = null;
+  let contextKnown = false;
   window.ticketsCounts = { get: () => latest, refresh: () => (shell ? shell.refreshCounts(true) : undefined) };
   async function loadCounts() {
     const d = await api(`/api/dashboard?${new URLSearchParams({ today: todayIso(), customerId: contextCustomerId || "", counts: "1" })}`);
@@ -63,9 +64,11 @@
     isWorkRoute: M.isWorkRoute,
     parseFav: M.parseFav,
     historyTarget: M.historyTarget,
-    counts: { load: loadCounts, everyMs: 30000, key: () => String(contextCustomerId || "") },
+    // enabled: erst zählen, wenn der Kundenkontext feststeht (eine Abfrage statt drei, keine Zahl „9“ vor der „5“)
+    counts: { load: loadCounts, everyMs: 30000, key: () => String(contextCustomerId || ""), enabled: () => contextKnown },
   });
   if (!shell) return;
+  customerContextReady.then(() => { contextKnown = true; shell.refreshCounts(false); });
 
   function safeViewItems() {
     try { return sidebarViewItems(); } catch { return []; }
@@ -83,6 +86,9 @@
   // Nach eigenen Änderungen stimmen die Zahlen nicht mehr: jede erfolgreiche ändernde Anfrage an /api/… (außer
   // den persönlichen Einstellungen der Leiste und den Zwischenständen des Autosave, X-Autosave) stößt, entprellt, eine
   // neue Abfrage an. Läuft gerade eine, merkt der Motor den Anstoß und lädt danach noch einmal.
+  // Nur was die Zahlen berühren (Tickets, Zeiten, Termine, Gruppen) — nicht jede ändernde Anfrage der Shell
+  // (Verlauf, Glocke, Assistent …).
+  const COUNT_PATHS = /^\/api\/(tickets|time-entries|timer|appointments|teams)(\/|\?|$)/;
   const hasHeader = (h, name) => !!h && (typeof h.get === "function" ? h.get(name) != null : Object.keys(h).some((k) => k.toLowerCase() === name.toLowerCase()));
   const nativeFetch = window.fetch.bind(window);
   let bumpTimer = 0;
@@ -91,7 +97,7 @@
     try {
       const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
       const url = String(typeof input === "string" ? input : (input && input.url) || "").replace(location.origin, "");
-      if (method !== "GET" && method !== "HEAD" && /^\/api\/(?!me\/|dashboard)/.test(url) && !hasHeader(init && init.headers, "X-Autosave")) {
+      if (method !== "GET" && method !== "HEAD" && COUNT_PATHS.test(url) && !hasHeader(init && init.headers, "X-Autosave")) {
         p.then((res) => {
           if (!res || !res.ok) return;
           clearTimeout(bumpTimer);

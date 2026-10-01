@@ -3806,6 +3806,18 @@ main.page-work {
 @media (max-width: 640px) {
   main.page-work { padding-inline: var(--space-4); }
 }
+/* Alle Seiten neben der Seitenleiste teilen Oberkante und linke Kante des Kopfes — der Kopf springt beim Wechsel
+   zwischen Arbeitsansicht und schmaler Seite (Kundenliste ↔ RMM, Liste ↔ Einstellungen) nicht mehr. Die Breite der
+   schmalen Seiten bleibt (page-wide/page-full, max-width), sie stehen links statt mittig; unten bleibt der Abstand wie
+   zuvor. Gilt nur für Apps mit .work-shell. */
+.work-shell > main {
+  margin-inline: 0;
+  padding-top: var(--space-4);
+  padding-inline: var(--space-5);
+}
+@media (max-width: 640px) {
+  .work-shell > main { padding-inline: var(--space-4); }
+}
 
 .work-side {
   position: sticky;
@@ -3875,8 +3887,9 @@ main.page-work {
 }
 .work-nav-count > [aria-hidden="true"] { margin-right: 2px; }
 .work-nav-group { margin-top: var(--space-3); }
-/* Die Pflege (Datenpflege) steht ganz unten, über dem Einklapp-Knopf. */
-.work-nav.is-bottom { margin-top: auto; padding-top: var(--space-3); }
+/* Der untere Eintrag (doku: Datenpflege, tickets: Einstellungen) ist an den Fuß der Leiste gepinnt — außerhalb des
+   Scrollbereichs, über dem Einklapp-Knopf —, damit er auch bei Laptop-Höhe sichtbar bleibt. */
+.work-side > .work-nav.is-bottom { flex: none; padding: 0 var(--space-2) var(--space-3); }
 .work-nav-group-head {
   display: flex;
   align-items: center;

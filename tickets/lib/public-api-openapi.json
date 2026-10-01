@@ -4,7 +4,7 @@
     "title": "Service Desk – öffentliche API",
     "version": "1.0.0",
     "summary": "Tickets, Kommentare, Zeiten, Kunden und Geräte für Integrationen (n8n, eigene Skripte).",
-    "description": "Jeder Aufruf braucht einen API-Schlüssel (Verwaltung → API & Webhooks) als `Authorization: Bearer <Schlüssel>`. Ein Schlüssel handelt immer im Namen seines Besitzers: erlaubt ist nur, was die Bereiche (Scopes) des Schlüssels UND die Rolle des Besitzers erlauben. Fehler kommen einheitlich als `{\"error\": {\"code\": \"…\", \"message\": \"…\"}}`. Rate-Limit je Schlüssel (Standard 120 Aufrufe je Minute, Kopfzeilen `X-RateLimit-Limit`/`X-RateLimit-Remaining`, bei 429 `Retry-After`). POST-Aufrufe nehmen einen `Idempotency-Key` an (24 Stunden gültig): dieselbe Anfrage liefert dieselbe Antwort, ohne etwas doppelt anzulegen."
+    "description": "Jeder Aufruf braucht einen API-Schlüssel (Einstellungen → API & Webhooks) als `Authorization: Bearer <Schlüssel>`. Ein Schlüssel handelt immer im Namen seines Besitzers: erlaubt ist nur, was die Bereiche (Scopes) des Schlüssels UND die Rolle des Besitzers erlauben. Fehler kommen einheitlich als `{\"error\": {\"code\": \"…\", \"message\": \"…\"}}`. Rate-Limit je Schlüssel (Standard 120 Aufrufe je Minute, Kopfzeilen `X-RateLimit-Limit`/`X-RateLimit-Remaining`, bei 429 `Retry-After`). POST-Aufrufe nehmen einen `Idempotency-Key` an (24 Stunden gültig): dieselbe Anfrage liefert dieselbe Antwort, ohne etwas doppelt anzulegen."
   },
   "servers": [{ "url": "/api/public/v1" }],
   "security": [{ "bearer": [] }],

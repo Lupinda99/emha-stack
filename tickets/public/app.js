@@ -797,9 +797,10 @@ function scopeInfoOf(query) {
 // Der Umfang der zuletzt geöffneten Liste als Pfadglied: { label, href } — die Akte setzt damit ihren Pfad
 // „Service Desk › ‹Umfang› › T-…“; ohne vorherige Liste „Alle Tickets“.
 function listScopeCrumb() {
-  if (!lastListHash) return { label: "Alle Tickets", href: "#/tickets?umfang=alle" };
-  const info = scopeInfoOf(lastListHash.split("?")[1] || "");
-  return { label: info.label, href: lastListHash };
+  // Gleiche Quelle wie die Leiste (work-shell-map.js activeNav): ohne vorherige Liste DEFAULT_LIST_HASH.
+  const hash = lastListHash || window.ticketsWorkShell.DEFAULT_LIST_HASH;
+  const info = scopeInfoOf(hash.split("?")[1] || "");
+  return { label: info.label, href: hash };
 }
 
 // Kennzahlen der Statuszeile: dieselben Ziele wie die früheren Kacheln (Heute geplant → Planung, Heute erfasst →
@@ -986,6 +987,8 @@ async function render() {
     else if (tab === "contracts") contractFilter = { customerId: localId };
     else if (tab === "report") reportState = { ...reportState, customerId: localId };
   }
+  renderResolvedCustomer = true;
+  settleCustomerContext();
   // Offboarding (doku, Paket rmm-p1-offboarding): #/tickets?assignee=<Anmeldename> zeigt die
   // Tickets eines Technikers — von dort aus per Sammelaktion umhängen.
   const assigneeParam = tab === "tickets" && !activeTicketId && query ? new URLSearchParams(query).get("assignee") : "";
@@ -3618,7 +3621,7 @@ async function renderTicketDetail(id) {
     window.stackDialog.notice("Wissensartikel wird erstellt — das kann einen Moment dauern …");
     try {
       const result = await api(`/api/tickets/${t.id}/know-entry`, { method: "POST" });
-      flash("Wissensartikel angelegt — im Mehr-Menü verlinkt.");
+      flash("Wissensartikel angelegt — im Menü „Aktionen“ verlinkt.");
       render();
       if (result.entry && result.entry.url) window.open(result.entry.url, "_blank", "noopener");
     } catch (err) {
@@ -4399,7 +4402,7 @@ async function openContractDialog(existing) {
       <fieldset class="field-group"><legend>Reaktionszeit in Stunden (leer = Standard 1 / 4 / 8 / 24)</legend>${slaInputs("co-resp", c.slaResponseHours)}</fieldset>
       <fieldset class="field-group"><legend>Lösungszeit in Stunden (leer = Standard 8 / 24 / 72 / 168)</legend>${slaInputs("co-res", c.slaResolveHours)}</fieldset>
       <fieldset class="field-group"><legend>Kalender der SLA-Uhr</legend>
-        ${field(`<label for="co-cal">Fristen zählen in</label>`, `<select id="co-cal" aria-describedby="co-cal-hint"><option value="business" ${slaCal === "business" ? "selected" : ""}>Geschäftszeiten (ohne Wochenende, Feiertage und freie Tage)</option><option value="24x7" ${slaCal === "24x7" ? "selected" : ""}>24/7 (rund um die Uhr)</option></select>`, `<span class="hint" id="co-cal-hint">Geschäftszeiten, Feiertage und freie Tage stehen unter Verwaltung → Geschäftszeiten und Feiertage. Ein neuer Wert gilt für neue Tickets und bei Prioritätswechsel; schon berechnete Fristen bleiben, wie sie sind.</span>`)}
+        ${field(`<label for="co-cal">Fristen zählen in</label>`, `<select id="co-cal" aria-describedby="co-cal-hint"><option value="business" ${slaCal === "business" ? "selected" : ""}>Geschäftszeiten (ohne Wochenende, Feiertage und freie Tage)</option><option value="24x7" ${slaCal === "24x7" ? "selected" : ""}>24/7 (rund um die Uhr)</option></select>`, `<span class="hint" id="co-cal-hint">Geschäftszeiten, Feiertage und freie Tage stehen unter Einstellungen → Allgemein → Einstellungen, Abschnitt „Geschäftszeiten und Feiertage“. Ein neuer Wert gilt für neue Tickets und bei Prioritätswechsel; schon berechnete Fristen bleiben, wie sie sind.</span>`)}
         <div id="co-247-wrap" ${slaCal === "business" ? "" : "hidden"}>
           <p class="muted">Trotzdem rund um die Uhr für:</p>
           <div class="field-row">${meta.priorities.map((p) => `<label class="check"><input type="checkbox" id="co-247-${p}" ${(c.sla24x7Priorities || []).includes(p) ? "checked" : ""}> ${PRIORITY_LABELS[p]}</label>`).join("")}</div>
@@ -6420,6 +6423,23 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
 // erst dann auf.
 let resolveAppReady = () => {};
 const appReady = new Promise((resolve) => { resolveAppReady = resolve; });
+// Wird erfüllt, sobald der Kundenkontext feststeht: die Zahlen der Seitenleiste zählen erst dann — vorher zeigten sie kurz
+// alle Kunden und sprangen danach auf die des gewählten (9 → 5), mit drei Abfragen in zwei Sekunden. Dazu gehören zwei
+// Dinge: render() hat ?customer= aus der Adresse aufgelöst, und die Shell hat ihren Kunden gemeldet (sie holt ihn aus
+// /api/console/nav und meldet danach stack:customer, dann stack:shell-api; war er schon im Sitzungsspeicher oder in der
+// Adresse, steht er beim Laden da). Ein Zeitgeber ist das Sicherheitsnetz, wenn die Shell nie antwortet.
+let resolveCustomerContext = () => {};
+const customerContextReady = new Promise((resolve) => { resolveCustomerContext = resolve; });
+let renderResolvedCustomer = false;
+let shellCustomerSettled = !window.stackShell || !!window.stackShell.customer || window.stackShell.apiAvailable === true;
+let customerHandling = Promise.resolve();
+function settleCustomerContext() {
+  if (renderResolvedCustomer && shellCustomerSettled) resolveCustomerContext();
+}
+document.addEventListener("stack:shell-api", () => {
+  customerHandling.then(() => { shellCustomerSettled = true; settleCustomerContext(); });
+});
+setTimeout(() => resolveCustomerContext(), 3000);
 
 (async function init() {
   window.addEventListener("hashchange", render);
@@ -6432,7 +6452,8 @@ const appReady = new Promise((resolve) => { resolveAppReady = resolve; });
   resolveAppReady();
   // Die App-Shell meldet einen Kundenwechsel. Die Ticketliste zieht dann mit; steht schon derselbe
   // Kunde im Filter, passiert nichts (kein unnötiges Neuladen).
-  document.addEventListener("stack:customer", async (ev) => {
+  document.addEventListener("stack:customer", (ev) => { customerHandling = onShellCustomer(ev); });
+  async function onShellCustomer(ev) {
     const localId = await resolveCustomerParam(ev.detail && ev.detail.id);
     const changedContext = String(contextCustomerId || "") !== String(localId || "");
     contextCustomerId = localId ? String(localId) : "";
@@ -6446,7 +6467,7 @@ const appReady = new Promise((resolve) => { resolveAppReady = resolve; });
     contractFilter = { customerId: localId };
     if (activeTab === "tickets" && !activeTicketId) renderTickets();
     else if (activeTab === "contracts") renderContracts();
-  });
+  }
   // Umbenannte oder gelöschte Ansicht: Kopf von Liste/Board/Planung trägt sonst den alten Namen
   // (Review 2026-10-01, Befund 3). setModuleHeader liest Adresse und Ansichten neu.
   document.addEventListener("tickets:views-changed", () => {

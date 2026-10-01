@@ -130,3 +130,32 @@ test("Adresse ohne Umfang wird auch für Board und Planung auf einen ausdrückli
   // „Heute geplant“ zählt alle sichtbaren Termine von heute — das Ziel zeigt sie auch
   assert.match(src, /<a href="#\/planung\?umfang=alle">Heute geplant/);
 });
+
+test("Kein sichtbarer Text verweist noch auf den alten Weg („Mehr-Menü“, „Mehr →“, „Verwaltung →“)", () => {
+  const dir = path.join(__dirname, "..", "public");
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".js"));
+  const bad = [];
+  for (const f of files) {
+    fs.readFileSync(path.join(dir, f), "utf8").split("\n").forEach((line, i) => {
+      const code = line.replace(/^\s*(\/\/.*|\/\*.*\*\/|\*.*)$/, ""); // reine Kommentarzeilen sind Doku, keine Oberfläche
+      if (/Mehr-Menü|Mehr →|Mehr ›|Verwaltung →/.test(code)) bad.push(`${f}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(bad, []);
+  const lib = fs.readFileSync(path.join(__dirname, "..", "lib", "mailbox-poll.js"), "utf8");
+  assert.doesNotMatch(lib, /in der Verwaltung neu eingeben/);
+});
+
+test("Zahlen der Seitenleiste: erst nach feststehendem Kundenkontext, nur Anfragen, die die Zahlen berühren (Quelltext)", () => {
+  const ui = fs.readFileSync(path.join(__dirname, "..", "public", "work-shell-ui.js"), "utf8");
+  assert.match(ui, /enabled: \(\) => contextKnown/);
+  assert.match(ui, /customerContextReady\.then\(\(\) => \{ contextKnown = true; shell\.refreshCounts\(false\); \}\);/);
+  const re = /const COUNT_PATHS = (\/.*\/);/.exec(ui);
+  assert.ok(re, "COUNT_PATHS gefunden");
+  const paths = new RegExp(re[1].slice(1, -1));
+  for (const u of ["/api/tickets/5", "/api/tickets", "/api/tickets/bulk", "/api/tickets/5/time", "/api/time-entries/3", "/api/timer/stop", "/api/appointments/4", "/api/teams/2"]) assert.ok(paths.test(u), u);
+  for (const u of ["/api/console/recent", "/api/me/recent", "/api/dashboard", "/api/assistant/interpret", "/api/views", "/api/notifications"]) assert.ok(!paths.test(u), u);
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(app, /document\.addEventListener\("stack:shell-api", \(\) => \{\s+customerHandling\.then/);
+  assert.match(app, /renderResolvedCustomer = true;\s+settleCustomerContext\(\);/);
+});

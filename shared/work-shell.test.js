@@ -135,6 +135,9 @@ test("Start: Leiste wird nach ready gerendert, Favoriten/Verlauf/Einstellung kom
     const html = env.side.innerHTML;
     assert.match(html, /<nav class="work-nav" aria-label="Bereiche"><a class="work-nav-link"[^>]*aria-current="page"[^>]*>[\s\S]*Mir<\/span><span class="work-nav-count"><span class="sr-only">Anzahl: <\/span>3<\/span>/);
     assert.match(html, /<nav class="work-nav is-bottom" aria-label="Pflege">/);
+    const scrollAt = html.indexOf('class="work-side-scroll"'), bottomAt = html.indexOf('class="work-nav is-bottom"'), footAt = html.indexOf('class="work-side-foot"');
+    assert.ok(scrollAt > 0 && scrollAt < bottomAt && bottomAt < footAt, "Reihenfolge: Scrollbereich, unterer Eintrag, Einklapp-Fuß");
+    assert.ok(html.slice(scrollAt, html.lastIndexOf("<nav", bottomAt)).trimEnd().endsWith("</div>"), "der untere Eintrag steht außerhalb des Scrollbereichs");
     assert.match(html, /data-fid="i:ticket:35"/, "Favorit aus dem Server");
     assert.match(html, /data-group="fav" aria-expanded="false"/, "Gruppenzustand aus den Einstellungen");
     assert.match(html, /<ul class="work-nav-sublist" id="work-list-fav" hidden>/);
@@ -369,10 +372,17 @@ test("Zahlen nur mit enabled(): ohne Recht keine Anfrage", async () => {
   await withTimers(async () => {
     const env = makeEnv();
     let calls = 0;
-    const shell = env.init({ counts: { load: async () => { calls++; return 1; }, everyMs: 60000, enabled: () => false } });
+    let on = false;
+    const shell = env.init({ counts: { load: async () => { calls++; return 1; }, everyMs: 60000, enabled: () => on } });
     await settle(); await settle();
     await shell.refreshCounts(true);
     assert.equal(calls, 0);
+    // Sobald die App freigibt (tickets: Kundenkontext steht fest), zählt der erste Aufruf — genau einmal, ohne Takt-Sperre
+    on = true;
+    await shell.refreshCounts(false); await settle();
+    assert.equal(calls, 1, "eine Abfrage nach der Freigabe");
+    await shell.refreshCounts(false);
+    assert.equal(calls, 1, "danach gilt wieder der Takt");
   });
 });
 

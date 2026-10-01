@@ -43,6 +43,8 @@
   }
 
   // --- Umfang einer Liste ------------------------------------------------------------------------
+  // Die Liste, unter der eine Akte steht, wenn keine geöffnet war (Pfad „Service Desk › Alle Tickets › T-…“).
+  const DEFAULT_LIST_HASH = "#/tickets?umfang=alle";
   const SLA_BROKEN = new Set(["gerissen", "verletzt"]);
   const SLA_DANGER = new Set(["gefaehrdet", "gefährdet", "gefahr"]);
   const SLA_SOON = new Set(["bald", "bald_faellig"]);
@@ -106,8 +108,10 @@
     const [a, b] = parts;
     if (!a || a === "tickets" || a === "board" || a === "planung" || !PAGE_KEYS.has(a)) {
       if (a === "tickets" && b && TICKET_ID.test(b)) {
-        const last = ctx && ctx.lastListHash ? scopeOf(queryString(ctx.lastListHash)) : null;
-        return last ? { key: last.key, exact: false, view: last.view } : { key: null, exact: false, view: "" };
+        // Ohne vorherige Liste (frischer Aufruf aus einer Mail oder aus doku) gilt DEFAULT_LIST_HASH — dieselbe Quelle wie
+        // der Pfad der Akte (listScopeCrumb in app.js), damit Leiste und Pfad nie auseinanderlaufen.
+        const last = scopeOf(queryString((ctx && ctx.lastListHash) || DEFAULT_LIST_HASH));
+        return { key: last.key, exact: false, view: last.view };
       }
       const s = scopeOf(query);
       return { key: s.key, exact: !s.extras, view: s.view };
@@ -226,7 +230,7 @@
 
   const api = {
     parseHash, isWorkRoute, scopeOf, scopeInfo, activeNav, historyTarget, parseFav, navModel, viewItems,
-    listTabs, evalTabs, settingsNav, isSettingsPage, isEvalPage, countOf,
+    listTabs, evalTabs, settingsNav, isSettingsPage, isEvalPage, countOf, DEFAULT_LIST_HASH,
     EVAL_KEYS, SETTINGS_GROUPS, SETTINGS_KEYS, PLAIN_KEYS, SCOPE_ITEMS, SCOPE_LABEL,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

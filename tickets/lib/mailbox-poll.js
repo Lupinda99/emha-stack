@@ -15,7 +15,7 @@ async function pollMailbox(db, hooks, row, deps = {}) {
     return { skipped: "nicht eingerichtet" };
   }
   if (!cfg.auth.pass) {
-    MB.recordPoll(db, row.id, false, "Passwort fehlt oder ist nicht lesbar — bitte in der Verwaltung neu eingeben.");
+    MB.recordPoll(db, row.id, false, "Passwort fehlt oder ist nicht lesbar — bitte unter Einstellungen → E-Mail-Eingang neu eingeben.");
     return { skipped: "kein Passwort" };
   }
   try {

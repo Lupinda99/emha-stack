@@ -74,7 +74,9 @@ test("activeNav: Liste, Board, Planung nach Umfang; Akte unter dem Umfang der le
   assert.deepEqual(a("#/tickets/35", "#/tickets?umfang=gruppen"), { key: "gruppen", exact: false, view: "" });
   assert.deepEqual(a("#/tickets/35", "#/board?umfang=alle&sla=gerissen"), { key: "sla", exact: false, view: "" });
   assert.deepEqual(a("#/tickets/35", "#/tickets?view=waiting"), { key: "view", exact: false, view: "waiting" });
-  assert.deepEqual(a("#/tickets/35"), { key: null, exact: false, view: "" }, "ohne vorherige Liste ist nichts aktiv");
+  assert.deepEqual(a("#/tickets/35"), { key: "alle", exact: false, view: "" }, "ohne vorherige Liste gilt wie im Pfad der Akte „Alle Tickets“");
+  assert.equal(M.navModel({ hash: "#/tickets/35", counts: null, allowed: ALL }).main.find((i) => i.key === "alle").current, "true", "Leiste und Pfad aus derselben Quelle");
+  assert.equal(M.DEFAULT_LIST_HASH, "#/tickets?umfang=alle");
   // Seiten
   assert.deepEqual(a("#/projekte"), { key: "projekte", exact: true });
   assert.deepEqual(a("#/projekte/5"), { key: "projekte", exact: false });
