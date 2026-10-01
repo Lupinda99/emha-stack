@@ -83,7 +83,7 @@ test("Vorlagen Sicherheit und Backup: gültig, Prüfskripte stehen in der Biblio
   assert.equal(threat.params.log, "Microsoft-Windows-Windows Defender/Operational");
   assert.equal(threat.params.eventId, 1116);
   assert.equal(threat.severity, "critical");
-  assert.equal(threat.create_ticket, true, "Szenario 1: Defender-Bedrohung legt sofort ein Ticket an");
+  assert.equal(threat.ticket_mode, "always", "Szenario 1: Defender-Bedrohung legt sofort ein Ticket an (unabhängig vom Kundenschalter)");
   assert.deepEqual(sec.checks.filter((c) => c.type === "eventlog_match").map((c) => c.params.eventId).sort((a, b) => a - b), [1015, 1116, 1117, 1118, 5001]);
   assert.deepEqual(checks.templateLibraryIds("security").sort(), ["bitlocker-check", "defender-status-check", "local-admins-check"]);
   const bak = checks.CHECK_TEMPLATES.backup;

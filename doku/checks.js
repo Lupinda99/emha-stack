@@ -610,10 +610,10 @@ function validateScope(check, roles) {
 //
 // P1-1/P1-6 (Tiefen-Audit A8): Einträge mit library statt versionId sind Prüfskripte aus der
 // Skriptbibliothek. "Vorlage anwenden" übernimmt das Bibliotheksskript dafür (global, einmal;
-// lib/library-adopt.js) und trägt die Versionsnummer ein. create_ticket: Auto-Regel Alarm → Ticket
-// (Migration 039) gleich mit anschalten. Die Server-Plattenchecks prüfen seit P1-6 alle festen
-// Laufwerke ("*"); wer die Vorlage schon angewendet hat, behält seine C:-Checks (gleicher key) und
-// stellt das Laufwerk dort bei Bedarf auf "*".
+// lib/library-adopt.js) und trägt die Versionsnummer ein. ticket_mode „always“: Ticket bei Alarm
+// unabhängig vom Kundenschalter (Migration 061; ohne Angabe gilt die Kundenvorgabe). Die
+// Server-Plattenchecks prüfen seit P1-6 alle festen Laufwerke ("*"); wer die Vorlage schon
+// angewendet hat, behält seine C:-Checks (gleicher key) und stellt das Laufwerk dort bei Bedarf auf "*".
 const DEFENDER_LOG = "Microsoft-Windows-Windows Defender/Operational";
 const CHECK_TEMPLATES = {
   server: {
@@ -655,16 +655,16 @@ const CHECK_TEMPLATES = {
     description: "Defender meldet eine Bedrohung oder eine gescheiterte Entfernung (sofort kritisch, mit Ticket), Echtzeitschutz abgeschaltet, Firewall aus; dazu Prüfskripte für Virenschutz aktiv und Signaturen aktuell (auch Fremd-Virenschutz auf Arbeitsplätzen), BitLocker auf dem Systemlaufwerk und neue Mitglieder der lokalen Administratoren. Prüfskripte laufen nur, wo die Richtlinie Skripte erlaubt.",
     scope_role: "",
     checks: [
-      { key: "sec-defender-threat", name: "Defender: Bedrohung erkannt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1116, minCount: 1, minutes: 15 }, severity: "critical", failure_threshold: 1, create_ticket: true },
-      { key: "sec-defender-behavior", name: "Defender: verdächtiges Verhalten erkannt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1015, minCount: 1, minutes: 15 }, severity: "critical", failure_threshold: 1, create_ticket: true },
-      { key: "sec-defender-action-failed", name: "Defender: Bedrohung NICHT entfernt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1118, minCount: 1, minutes: 15 }, severity: "critical", failure_threshold: 1, create_ticket: true },
+      { key: "sec-defender-threat", name: "Defender: Bedrohung erkannt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1116, minCount: 1, minutes: 15 }, severity: "critical", failure_threshold: 1, ticket_mode: "always" },
+      { key: "sec-defender-behavior", name: "Defender: verdächtiges Verhalten erkannt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1015, minCount: 1, minutes: 15 }, severity: "critical", failure_threshold: 1, ticket_mode: "always" },
+      { key: "sec-defender-action-failed", name: "Defender: Bedrohung NICHT entfernt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1118, minCount: 1, minutes: 15 }, severity: "critical", failure_threshold: 1, ticket_mode: "always" },
       { key: "sec-defender-action", name: "Defender: Maßnahme gegen Bedrohung ausgeführt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1117, minCount: 1, minutes: 15 }, severity: "warning", failure_threshold: 1 },
       { key: "sec-defender-rtp-off", name: "Defender: Echtzeitschutz abgeschaltet", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 5001, minCount: 1, minutes: 15 }, severity: "error", failure_threshold: 1 },
       { key: "sec-defender-off", name: "Defender aus", type: "defender_off", params: {}, severity: "error", failure_threshold: 2 },
       { key: "sec-firewall-off", name: "Firewall aus", type: "firewall_off", params: {}, severity: "error", failure_threshold: 2 },
       { key: "sec-av-status", name: "Virenschutz aktiv und aktuell", type: "script_check", library: "defender-status-check", params: { intervalMinutes: 240 }, severity: "error", failure_threshold: 2 },
       { key: "sec-bitlocker", name: "BitLocker schützt das Systemlaufwerk", type: "script_check", library: "bitlocker-check", params: { intervalMinutes: 1440 }, severity: "warning", failure_threshold: 1 },
-      { key: "sec-local-admins", name: "Neue lokale Administratoren", type: "script_check", library: "local-admins-check", params: { intervalMinutes: 60 }, severity: "error", failure_threshold: 1, create_ticket: true },
+      { key: "sec-local-admins", name: "Neue lokale Administratoren", type: "script_check", library: "local-admins-check", params: { intervalMinutes: 60 }, severity: "error", failure_threshold: 1, ticket_mode: "always" },
     ],
   },
   // P1-6: Backup-Überwachung auf Servern. Ereignisse (Veeam, Windows-Server-Sicherung) für den
@@ -674,12 +674,12 @@ const CHECK_TEMPLATES = {
     description: "Veeam-Job fehlgeschlagen (Veeam Backup & Replication und Veeam Agent, Ereignis 190 mit Stufe Fehler), Windows-Server-Sicherung fehlgeschlagen (Ereignisse 5, 49 und 517) und ein Prüfskript, das meldet, wenn die letzte erfolgreiche Sicherung älter als 26 Stunden ist. Server ohne Veeam oder Windows-Server-Sicherung lösen keinen Alarm aus.",
     scope_role: "any-server",
     checks: [
-      { key: "bak-veeam-br-failed", name: "Veeam Backup: Job fehlgeschlagen", type: "eventlog_match", params: { log: "Veeam Backup", eventId: 190, level: "error", minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1, create_ticket: true },
-      { key: "bak-veeam-agent-failed", name: "Veeam Agent: Sicherung fehlgeschlagen", type: "eventlog_match", params: { log: "Veeam Agent", eventId: 190, level: "error", minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1, create_ticket: true },
-      { key: "bak-wsb-failed", name: "Windows-Server-Sicherung fehlgeschlagen", type: "eventlog_match", params: { log: "Microsoft-Windows-Backup", eventId: 5, minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1, create_ticket: true },
+      { key: "bak-veeam-br-failed", name: "Veeam Backup: Job fehlgeschlagen", type: "eventlog_match", params: { log: "Veeam Backup", eventId: 190, level: "error", minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1, ticket_mode: "always" },
+      { key: "bak-veeam-agent-failed", name: "Veeam Agent: Sicherung fehlgeschlagen", type: "eventlog_match", params: { log: "Veeam Agent", eventId: 190, level: "error", minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1, ticket_mode: "always" },
+      { key: "bak-wsb-failed", name: "Windows-Server-Sicherung fehlgeschlagen", type: "eventlog_match", params: { log: "Microsoft-Windows-Backup", eventId: 5, minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1, ticket_mode: "always" },
       { key: "bak-wsb-target", name: "Windows-Server-Sicherung: Sicherungsziel fehlt", type: "eventlog_match", params: { log: "Microsoft-Windows-Backup", eventId: 49, minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1 },
       { key: "bak-wsb-app", name: "Windows-Server-Sicherung: Fehler im Anwendungsprotokoll", type: "eventlog_match", params: { log: "Application", source: "Microsoft-Windows-Backup", eventId: 517, minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1 },
-      { key: "bak-last-success", name: "Letzte erfolgreiche Sicherung älter als 26 Stunden", type: "script_check", library: "backup-status-check", params: { intervalMinutes: 120 }, severity: "error", failure_threshold: 2, create_ticket: true },
+      { key: "bak-last-success", name: "Letzte erfolgreiche Sicherung älter als 26 Stunden", type: "script_check", library: "backup-status-check", params: { intervalMinutes: 120 }, severity: "error", failure_threshold: 2, ticket_mode: "always" },
     ],
   },
 };

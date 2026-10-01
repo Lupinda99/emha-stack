@@ -92,9 +92,9 @@ if (!enabled) {
   }
   const beat = (devs, at) => q(`UPDATE rmm_agents SET last_seen_at = $2, last_heartbeat_at = $2 WHERE id = ANY($1::int[])`, [devs.map((d) => d.agentId), at]);
   async function offlineCheck(customerId, { createTicket = false } = {}) {
-    return (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, scope_role, create_ticket)
+    return (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, scope_role, ticket_mode)
                      VALUES ($1, 'Server seit 15 min offline', 'agent_offline_minutes', '{"greaterThan":15}', 'critical', 1, 'any-server', $2) RETURNING id`,
-      [customerId, createTicket])).rows[0].id;
+      [customerId, createTicket ? "always" : "never"])).rows[0].id;
   }
   const openAlerts = (checkId) => q(`SELECT * FROM rmm_alerts WHERE check_id = $1 AND status IN ('open','acknowledged') ORDER BY id`, [checkId]).then((r) => r.rows);
   const siteAlerts = (customerId) => q(`SELECT * FROM rmm_alerts WHERE customer_id = $1 AND kind = 'site' ORDER BY id`, [customerId]).then((r) => r.rows);
@@ -153,7 +153,8 @@ if (!enabled) {
     assert.match(sa.detail, /200 von 200 Agenten still/);
     assert.match(sa.detail, /Einzelalarme angehalten für: SRV-/);
     assert.equal(r.siteAlerts.opened, 1);
-    assert.deepEqual(tickets.filter((t) => t.state === "firing"), [{ alertId: sa.id, state: "firing", force: true }]);
+    // P7: der Sammelalarm trägt die stärkste Ticket-Regel seiner angehaltenen Checks (hier „immer“).
+    assert.deepEqual(tickets.filter((t) => t.state === "firing"), [{ alertId: sa.id, state: "firing", mode: "always" }]);
     assert.equal(rmmMonitor.intakeStatus().gap, null);
 
     // Nächster Lauf: kein zweiter Sammelalarm, kein zweites Ticket.

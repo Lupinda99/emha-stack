@@ -63,6 +63,7 @@ PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e P
   -v "$PWD/doku/rmm-scale-db.test.js:/app/rmm-scale-db.test.js:ro" \
   -v "$PWD/doku/resilienz-db.test.js:/app/resilienz-db.test.js:ro" \
   -v "$PWD/doku/alert-tickets-db.test.js:/app/alert-tickets-db.test.js:ro" \
+  -v "$PWD/doku/auto-vorgaenge-db.test.js:/app/auto-vorgaenge-db.test.js:ro" \
   -v "$PWD/doku/deadline-reminder-db.test.js:/app/deadline-reminder-db.test.js:ro" \
   -v "$PWD/doku/rmm-enroll-guard-db.test.js:/app/rmm-enroll-guard-db.test.js:ro" \
   -v "$PWD/doku/incident-db.test.js:/app/incident-db.test.js:ro" \
@@ -76,7 +77,7 @@ PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e P
   -v "$PWD/doku/rmm-hold-routes-db.test.js:/app/rmm-hold-routes-db.test.js:ro" \
   -v "$PWD/doku/rmm-overview-db.test.js:/app/rmm-overview-db.test.js:ro" \
   -v "$PWD/doku/test-db.js:/app/test-db.js:ro" \
-  -w /app stack-doku node --test agent-api.test.js user-nav-db.test.js user-nav-routes.test.js rmm-overview-routes.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js rmm-worklist-db.test.js secret-routes-db.test.js m365-db.test.js rmm-scale-db.test.js resilienz-db.test.js alert-tickets-db.test.js deadline-reminder-db.test.js rmm-enroll-guard-db.test.js incident-db.test.js patch-gate-db.test.js swupdate-db.test.js backup-db.test.js av-db.test.js mesh-users-db.test.js offboarding-db.test.js job-owner-guard-db.test.js rmm-hold-db.test.js rmm-hold-routes-db.test.js bulk-import.test.js rmm-overview-db.test.js lib/rmm-health-db.test.js lib/rmm-health-routes.test.js
+  -w /app stack-doku node --test agent-api.test.js user-nav-db.test.js user-nav-routes.test.js rmm-overview-routes.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js rmm-worklist-db.test.js secret-routes-db.test.js m365-db.test.js rmm-scale-db.test.js resilienz-db.test.js alert-tickets-db.test.js auto-vorgaenge-db.test.js deadline-reminder-db.test.js rmm-enroll-guard-db.test.js incident-db.test.js patch-gate-db.test.js swupdate-db.test.js backup-db.test.js av-db.test.js mesh-users-db.test.js offboarding-db.test.js job-owner-guard-db.test.js rmm-hold-db.test.js rmm-hold-routes-db.test.js bulk-import.test.js rmm-overview-db.test.js lib/rmm-health-db.test.js lib/rmm-health-routes.test.js
 
 # Unit-Tests aller übrigen Apps. Die Abhängigkeiten liegen jeweils nur im Image (npm ci im
 # Dockerfile), nicht auf dem Host — deshalb läuft jede Testsuite in ihrem eigenen Image, und nur
