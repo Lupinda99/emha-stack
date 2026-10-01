@@ -91,7 +91,7 @@ test("jede App nennt ihre Identität (install bzw. configure mit dem eigenen Nam
     const files = ["server.js", "lib/app.js"].map((f) => path.join(root, app, f)).filter((f) => fs.existsSync(f));
     const src = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
     const ok = src.includes(`require("./lib/customers-caller").install({ app: "${app}" })`)
-      || new RegExp(`require\\(["']\\./(lib/)?service-auth["']\\)\\.configure\\(\\{ app: ["']${app}["'] \\}\\)`).test(src);
+      || new RegExp(`(require\\(["']\\./(lib/)?service-auth["']\\)|serviceAuth)\\.configure\\(\\{ app: ["']${app}["'] \\}\\)`).test(src);
     assert.ok(ok, `${app}: weder customers-caller.install noch service-auth.configure mit „${app}"`);
   }
 });
