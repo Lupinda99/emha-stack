@@ -203,3 +203,17 @@ test("Oberfläche: Filter in Kundenliste, RMM › Kunden und Geräteliste; Skrip
   assert.match(read("server.js"), /require\("\.\/customer-groups-routes"\)\.register/);
   assert.match(read("server.js"), /groupsSync\.pull\(\)/);
 });
+
+test("RMM › Kunden: Gruppenfilter mit echten Kennungen (UUID-Gruppen, numerische Kunden) blendet Zeilen aus; mehrere Gruppen = Vereinigung", () => {
+  const G = { gold: "824b66a0-10de-496e-8fc2-0a2dbd2d36ee", sued: "60f8a881-ae76-4ff2-a920-2a934f431d33", ohne: "19168fc9-5b69-45aa-9c26-27e21c810016" };
+  const members = { 33: [G.gold, G.sued], 34: [G.sued], 35: [G.ohne] };
+  const rows = [{ id: 35 }, { id: 33 }, { id: 34 }];
+  const ids = (sel) => UI.filterRows(rows, UI.parseIds(sel), members).map((r) => r.id);
+  assert.deepEqual(ids(G.gold), [33]);
+  assert.deepEqual(ids(G.sued), [33, 34]);
+  assert.deepEqual(ids(G.ohne), [35]);
+  assert.deepEqual(ids(`${G.sued},${G.ohne}`), [35, 33, 34], "mehrere Chips = mindestens eine Gruppe (alle drei Kunden)");
+  // Die Zeile trägt die Kunden-Kennung, gegen die der Browser filtert (data-customer-id, String-Abgleich in matches).
+  assert.match(read("public", "rmm-dashboard-ui.js"), /data-customer-id="\$\{c\.id\}"/);
+  assert.equal(UI.matches("33", [G.gold], members), true);
+});
