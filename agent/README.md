@@ -284,3 +284,141 @@ mit Kindprozess abbrechen, `UNINSTALL_AGENT` (Dienst/Aufgaben/Registry/Dateien w
 8. **Temp-Pfad:** während einer Deinstallation per Befehl liegt nichts von EMHA in `%TEMP%` bzw.
    `C:\Windows\SystemTemp`; Kopie und Protokoll liegen unter `ProgramData\EMHA\Collector\uninstall`.
 `--status` zeigt, ob der Dienst eingerichtet ist. `--uninstall` entfernt Dienst, Aufgaben und Daten.
+
+## Agent 2.8.0 — Signaturprüfung, Grundschutz, Köderdateien (gebaut, Rollout nach Code-Signing)
+
+Grundlage: Signaturformat v1 (`docs/rmm/signatur-format.md`, Kopie von H2), Welle G „Grundschutz",
+Welle H. Alles Neue ist **standardmäßig aus** bzw. nur lesend: ohne `signedCommands` und ohne
+`canary` in der Richtlinie verhält sich 2.8 wie 2.7.4, dazu kommt der Block `security` im Inventar.
+
+| Thema | Verhalten ab 2.8 | Wo |
+|---|---|---|
+| Vertrauensliste | `GET /api/agent/v1/trustlist` (Bearer, `If-None-Match`) beim Start und stündlich. Signatur gegen `UpdateKeys.PublicKeyPem` (ECDSA P-256 über SHA-256 des kanonischen JSON von `trustlist`; DER laut Format, IEEE-P1363 hilfsweise). Cache `C:\ProgramData\EMHA\Collector\trustlist.signed.json` + `trustlist.etag`, beim Start erneut geprüft. Ungültig, kaputt oder **älter** (`generated_at` kleiner als bei der angenommenen) → die bisherige bleibt. | `Core/TrustList.cs`, `Signing.cs` |
+| Signaturprüfung | Vor der Ausführung signaturpflichtiger Typen, Schritte Format §4 (kid, clientDataJSON, authenticatorData UP+UV, ES256, Nutzlast gegen den tatsächlich gelieferten Befehl, ± 5 min nach Serverzeit). Klassen `ok/missing/invalid/unknown_key/expired/mismatch/no_trustlist`. | `Core/CommandSignature.cs`, `CommandRunner.CheckSignature` |
+| Modi `signedCommands` | `off` (Vorgabe, fehlendes Feld = off): wie 2.7. `warn`: ausführen, Ergebnis trägt `signature: <Klasse>` (auch „running"). `enforce`: ohne `ok` nicht ausführen — Ergebnis `failed`, Exitcode 7, Ausgabe „Signatur: <Klasse> — <Grund>". Jeder Fehler in der Prüfung selbst zählt als ungültig. | `Core/SignaturePolicy.cs`, `AgentService.ExecuteAsync` |
+| Grundschutz | Block `security` im Vollinventar (Felder unten). Nativ (Registry, NetLocalGroupGetMembers, CIM), gemessen 0,2–0,4 s. | `Collectors/SecurityCollector.cs`, `Core/SecurityParse.cs` |
+| Köderdateien | Richtlinie `canary`, Vorgabe aus: Dateien anlegen, überwachen, melden, auf Wunsch isolieren. | `Tools/CanaryTools.cs`, `Core/CanaryLogic.cs` |
+
+### Signierte Befehle — Agentseite
+
+**Signaturpflichtig** (fest im Agenten, nicht vom Server): `RUN_POWERSHELL`, `RUN_CMD`, `RUN_SCRIPT`
+(Skriptsignatur), `TERMINAL_OPEN` (nur die Sitzungsöffnung), alle Dateibefehle mit `filesAccess full`
+(`FILE_PUSH`, `FILE_MKDIR`, `FILE_RENAME`, `FILE_COPY`, `FILE_MOVE`, `FILE_DELETE`), Registry-Schreiben
+(`REG_SET_VALUE`, `REG_DELETE_VALUE`, `REG_CREATE_KEY`, `REG_DELETE_KEY`) und `REBOOT` auf Servern — nach
+der eigenen Einordnung des Agenten (`ProductOptions\ProductType` ServerNT/LanmanNT; unlesbar gilt als
+Server). `WINGET_INSTALL` nicht (nur aus dem Katalog, eigene Route). Dieselbe Liste muss doku in
+`command-state.js` (`signed`) führen.
+
+**Was der Agent vom Server erwartet** (Abstimmung mit H2):
+
+- am zugestellten Befehl `signature` (Signaturobjekt §3 als Objekt; eine JSON-Zeichenkette wird ausgepackt);
+- für `RUN_SCRIPT` die Skriptsignatur als `script_signature` am Befehl (alternativ `script.signature`) und im
+  `script`-Objekt zusätzlich `scriptId` und `version` (heute nur `params.versionId`) — sonst `mismatch`;
+- in der Heartbeat-Antwort `agentId` und `customerId` (Zahlen). Der Agent merkt sie sich in
+  `identity.json`; `agentId` kommt außerdem aus der Registrierung. Fehlen sie: `mismatch` („agent_id
+  dieses Agenten unbekannt");
+- `command_id` in der Nutzlast als Zeichenkette (doku-Befehle haben UUIDs); eine Zahl wird ebenfalls verglichen;
+- `params_sha256` über das gelieferte `params` (fehlt es: `{}`), `secrets_sha256` über das gelieferte
+  `secrets` (fehlt es: `null`), `script_sha256` über `script.body` (fehlt es: `null`).
+
+**Strenger als Format §4** (bitte serverseitig gleich prüfen): Nutzlast exakt kanonisch und genau mit den
+Feldern aus v1; `crossOrigin: true` ungültig; Origin ohne Port und Pfad; `not_before ≤ expires_at` und
+höchstens 7 Tage (die Befehlshistorie schützt nur die letzten 1000 IDs vor Wiederholung); doppelte
+JSON-Schlüssel und einzelne Surrogate werden abgelehnt.
+
+**Kanonisches JSON** wie `JSON.stringify`, Schlüssel nach UTF-16-Codeeinheiten sortiert (JS `sort()`): `B`
+vor `a`, Emoji vor U+FFFF, Zahlen wie `Number#toString` (`1.0` → `1`, `1e21` → `1e+21`), nur `"`, `\` und
+Steuerzeichen maskiert. Testvektoren aus einer unabhängigen JS-Umsetzung: `Emha.Collector.Tests/vectors/`
+(`canonical.json`, `trustlist.json` mit Test-Releaseschlüssel, `commands.json` mit 37 Fällen und erwarteter
+Klasse), erzeugt von `make-vectors.mjs`. Der Server kann dieselben Dateien prüfen.
+
+**Bekannte Grenze:** `signedCommands` kommt unsigniert mit der Richtlinie. Ein vollständig übernommener
+Server kann auf `off` zurückschalten; dagegen hilft erst ein signierter Mindestmodus (etwa in der
+Vertrauensliste) — offen für 2.9.
+
+### Grundschutz-Felder
+
+Block `security` im Inventar-Upload (`POST /api/agent/v1/inventory`, auch in der Exportdatei). Jedes Feld
+ist `null`, wenn seine Quelle nicht lesbar war; was fehlte, steht in `collector.modules` (Modul
+„Grundschutz", `detail`). `--skip security` lässt den Block weg.
+
+| Feld | Typ | Quelle | `null` heißt |
+|---|---|---|---|
+| `local_admins` | `[string]` | Mitglieder von S-1-5-32-544 (NetLocalGroupGetMembers, Ebene 2): lokale Konten ohne Rechnernamen (`Administrator`), Domänen-/Azure-AD-Konten und -Gruppen als `DOMÄNE\Name` (Gruppen nicht aufgelöst), nicht auflösbare Konten als SID. Sortiert, ohne Doppelte. | Gruppe nicht lesbar |
+| `rdp_enabled` | `bool` | `fDenyTSConnections` (Richtlinie `HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services` vor `…\Control\Terminal Server`), 1 = aus | nirgends gesetzt |
+| `rdp_nla` | `bool` | `UserAuthentication` (Richtlinie vor `…\WinStations\RDP-Tcp`), 1 = NLA verlangt | nirgends gesetzt |
+| `smb1_enabled` | `bool` | `MSFT_SmbServerConfiguration.GetConfiguration().EnableSMB1Protocol` (= `Get-SmbServerConfiguration`), Rückfall Registry `LanmanServer\Parameters\SMB1` | nicht ermittelbar |
+| `defender_tamper_protection` | `bool\|null` | `MSFT_MpComputerStatus.IsTamperProtected` (= `Get-MpComputerStatus`) | kein Defender / Wert unbekannt |
+| `firewall_profiles` | `{domain, private, public}` je `bool\|null` | `MSFT_NetFirewallProfile.Enabled` im PolicyStore **ActiveStore** (lokal + GPO + MDM, wie das Isolier-Skript) | Objekt `null`: nicht lesbar; ein Profil `null`: NotConfigured |
+| `screen_lock_minutes` | `int\|null` | Minuten, aufgerundet: `InactivityTimeoutSecs` (Maschine) und je angemeldetem Benutzer die Bildschirmschoner-**Richtlinie** (aktiv + kennwortgeschützt + Zeit); es greift das Kürzere, über Benutzer zählt der schlechteste | keine Vorgabe (oder ein angemeldeter Benutzer ohne Sperre) |
+| `collected_at` | ISO 8601 UTC | Zeitpunkt der Erhebung | — |
+
+### Köderdateien
+
+Richtlinienblock (Heartbeat → `policy.canary`), ablehnend gelesen — Ungültiges fällt auf aus bzw. melden zurück:
+
+```json
+{ "enabled": false, "action": "alert", "count": 3, "paths": ["D:\\Daten"],
+  "isolateDelaySeconds": 0, "allowHosts": [], "deadmanHours": 24 }
+```
+
+`action` `alert` oder `isolate`; `count` 1–6; `paths` höchstens 10 lokale Pfade (`%VARIABLE%` erlaubt,
+keine Freigaben, keine Platzhalter, kein `..`). Ergänzt gegenüber der Spec: `isolateDelaySeconds` (0–900,
+Bedenkzeit vor der Isolierung — eine Richtlinie ohne `isolate` bricht in der Zeit ab), `allowHosts`
+(zusätzlich erreichbar, z. B. MeshCentral oder Proxy, wie `INCIDENT_ALLOW_HOSTS`), `deadmanHours` (0–168,
+Totmannschalter des Isolier-Skripts).
+
+- **Orte:** `%PUBLIC%\Documents`, die Dokumente jedes angemeldeten Benutzers (über das Benutzer-Token, also
+  auch umgeleitet) und `paths`. Übersprungen: Netzwerkpfade, OneDrive-Ordner (Synchronisation würde
+  fehlalarmieren), Umleitungen, Systemordner; höchstens 20 Ordner.
+- **Dateien:** `count` aus `!Archiv_Rechnungen_2023.xlsx`, `Zugangsdaten_alt.docx`, `Backup_Kundenliste.csv`,
+  `!Buchhaltung_Export_2024.xlsx`, `Vertraege_Uebersicht.docx`, `Notizen_Server_alt.txt` — zufälliger,
+  gültiger Inhalt (Office öffnet sie), Zeitstempel ein bis zweieinhalb Jahre alt, nie über eine vorhandene
+  Datei. Pfad und SHA-256 in `canary.json` im Datenordner.
+- **Überwachung:** FileSystemWatcher (Name, Inhalt, Größe — Attribute und Zugriffszeit nie) und alle 60 s ein
+  Hashvergleich. Eigene Schreibvorgänge 10 s ausgenommen. Eine nur kurz gesperrte Datei (Virenscanner) löst
+  im Takt nicht aus; nach einem Ereignis gilt eine 3 s lang gesperrte Datei als verändert. Ein fehlender
+  Ordner (Laufwerk abgezogen) löst nicht aus. Ausgelöste Köder werden nach einer Stunde neu gelegt;
+  veränderte bleiben als Beweis liegen.
+- **Meldung:** sofort `POST /api/agent/v1/help` mit `user` „Köderdatei (Ransomware-Verdacht)", `text`
+  (höchstens 500 Zeichen mit allem Wesentlichen — ein Server ohne Köder-Unterstützung legt daraus einen
+  Hilfe-Alarm an) und zusätzlich `kind: "canary"` mit `canary: {event modified|renamed|deleted, path,
+  newPath?, at, process?, pid?, loggedOnUser, hits, action, isolation none|pending|isolated|failed|skipped|aborted,
+  isolateInSeconds?, detail?}` für H4. Höchstens eine Meldung je Minute, weitere Treffer werden gezählt und
+  nachgereicht (`hits`); `hits: 0` ist eine Zustandsmeldung zur Isolierung. Nicht zugestellt → jede Minute
+  neu, höchstens eine Stunde lang. Den Prozess nennt der Restart-Manager (best effort, nur solange die Datei
+  offen ist).
+- **Isolierung** (`action: isolate`): **nur nach angekommener Meldung**, nach `isolateDelaySeconds`, mit
+  `Resources/isolate-device.ps1` — byte-gleiche Kopie des Bibliotheksskripts (Test `IsolationScriptTests`;
+  ändert sich die Bibliotheksfassung, Kopie nachziehen und neuen Agenten bauen). Erreichbar bleiben der
+  eigene Server (`ServerUrl`) und `allowHosts`; DNS ist wie im Vorfall-Modus gesperrt, die Servernamen stehen
+  in der hosts-Datei. Danach eine zweite Meldung „isoliert durch Köder" mit der Ergebniszeile. Ist das Gerät
+  schon isoliert (`state.json` des Skripts), wird nicht erneut isoliert. **Aufheben nur vom Server**
+  (Vorfall → „Isolierung aufheben" bzw. Skript `unisolate-device`); der Totmannschalter des Skripts gilt.
+- **Aus:** Richtlinie ohne `enabled: true` → Wächter weg, unveränderte Köder gelöscht, veränderte bleiben.
+  `--uninstall` räumt die Köder ebenfalls weg. `--status` zeigt Zustand und Anzahl.
+
+### Pflicht-Test auf dem Test-PC vor dem Rollout (2.8)
+
+1. **Upgrade 2.7.4 → 2.8.0** per MSI: Dienst läuft, `--status` zeigt „Signaturen off, Vertrauensliste …" und
+   „Köderdateien aus"; Befehle laufen wie bisher.
+2. **Grundschutz:** „Inventar jetzt" → in doku Block `security` mit allen Feldern, Modul „Grundschutz" ohne
+   Hinweise. Gegenproben: RDP an/aus, Firewall-Profil Öffentlich aus, `Set-SmbServerConfiguration
+   -EnableSMB1Protocol`, Bildschirmschoner-GPO, Gerät mit Fremd-Virenschutz (Manipulationsschutz `null`).
+3. **Vertrauensliste:** zwei Schlüssel registrieren, Liste signieren und hochladen → Protokoll
+   „Vertrauensliste übernommen: 2 aktive …", `trustlist.signed.json` im Datenordner. Eine ältere Liste erneut
+   hochladen → „abgelehnt … älter", die neue gilt weiter.
+4. **warn:** signierter und unsignierter PowerShell-Befehl laufen beide; Ergebnis `signature: ok` bzw. `missing`.
+5. **enforce:** unsignierter RUN_CMD → `failed`, „Signatur: missing — …", Exitcode 7, nichts ausgeführt;
+   signierter läuft; Skript mit signierter Version läuft, nach Änderung ohne neue Signatur nicht; REBOOT auf
+   einem Server nur signiert, auf einem PC auch unsigniert; Geräteuhr 10 min verstellen → signierter Befehl
+   läuft (Serverzeit); Schlüssel widerrufen und Liste neu hochladen → `unknown_key`.
+6. **Köder melden:** `canary {enabled, action alert}` → in `%PUBLIC%\Documents` und den Dokumenten des
+   Benutzers je 3 Dateien; eine öffnen und ohne Speichern schließen → kein Alarm; Attribut „versteckt" setzen
+   → kein Alarm; in Word speichern → Alarm in doku binnen Sekunden mit Pfad, Prozess (WINWORD.EXE) und
+   Benutzer; innerhalb derselben Minute eine zweite löschen → Nachmeldung „Treffer: 1".
+7. **Köder isolieren** (nur auf dem Test-PC): `action isolate` → Alarm, danach „isoliert durch Köder"; nur der
+   Server erreichbar, der Agent meldet weiter; „Isolierung aufheben" bzw. `unisolate-device` hebt auf. Mit
+   `isolateDelaySeconds: 120` und Umstellen auf `alert` in der Zeit → „Isolierung abgebrochen".
+8. **Köder aus:** `enabled: false` → unveränderte Köder verschwinden, die in Schritt 6 geänderte bleibt;
+   `--uninstall` entfernt die übrigen.

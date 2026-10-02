@@ -415,6 +415,17 @@ aufgesetzt wird).
 > Skripte stehen auch einzeln in der Skriptbibliothek (Kategorie „Vorfall“), ohne „Wirklich …“
 > prüfen sie nur.
 
+> [!hinweis] **Köderdateien (ab Agent 2.8, Vorgabe aus).** Eingeschaltet in der Richtlinie legt der
+> Agent drei unauffällige Dateien (etwa „!Archiv_Rechnungen_2023.xlsx“) in „Öffentliche Dokumente“ und
+> in die Dokumente der angemeldeten Benutzer — nicht in OneDrive-Ordner. Niemand hat einen Grund, sie
+> zu ändern; eine Verschlüsselungssoftware fasst sie als Erstes an. Wird eine geändert, umbenannt oder
+> gelöscht, kommt sofort ein Alarm mit Datei, Prozess und angemeldetem Benutzer (bis die eigene
+> Köder-Ansicht da ist als „Hilfe angefordert von Köderdatei (Ransomware-Verdacht)“). Öffnen und Lesen
+> löst nichts aus, Speichern schon. Steht die Richtlinie auf „isolieren“, isoliert sich das Gerät nach
+> dem Alarm selbst — mit demselben Skript wie oben, nur unser Server bleibt erreichbar. Aufheben wie
+> gewohnt im Vorfall („Isolierung aufheben“) oder mit dem Skript „unisolate-device“. Schaltest du die
+> Köder aus, räumt der Agent sie weg (eine veränderte Datei bleibt als Beweis liegen).
+
 ## Windows Update: Notbremse und Gesundheits-Tor
 
 - **Notbremse** (Konfiguration → Windows Update, oben): hält jede Update-Installation sofort an —
