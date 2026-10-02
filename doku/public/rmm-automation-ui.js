@@ -188,7 +188,7 @@ function runsListHtml(runs) {
         <summary><span class="cluster" style="display:inline-flex;">${runBadge(r.status)} <strong>${what}</strong>${cmd ? ` <code>${escapeHtml(cmd)}</code>` : ""}
           <span class="text-xs muted">${escapeHtml(fmtTime(r.created_at))} · ${escapeHtml(r.created_by || "")}${Number.isInteger(r.exit_code) ? ` · Exit ${r.exit_code}` : ""}</span></span></summary>
         ${r.type !== "RUN_SCRIPT" && r.params && r.params.command ? `<pre class="run-output is-command">${escapeHtml(r.params.command)}</pre>` : ""}
-        ${window.dokuSigning && r.signature_info ? `<p class="text-sm m-0">${window.dokuSigning.commandSignatureHtml(r.signature_info)}</p>` : ""}
+        ${window.dokuSigning && r.signature_info ? `<p class="run-signature text-sm m-0">${window.dokuSigning.commandSignatureHtml(r.signature_info)}</p>` : ""}
         ${outputBlockHtml(r.output)}
       </details></li>`;
   }).join("")}</ul>`;
