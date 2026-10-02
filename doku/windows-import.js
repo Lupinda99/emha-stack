@@ -5,6 +5,8 @@
 // export script), so there's no header-guessing needed — just defensive handling of a hand-run
 // script that may be an old version, or edited, or produce slightly different shapes across
 // Windows versions.
+const { importDate } = require("./lib/import-date");
+
 function s(v) {
   return String(v ?? "").trim();
 }
@@ -93,6 +95,8 @@ function parseWindowsExport(buf) {
     // ohne diesen Fallback landet jedes Notebook als "Server" in der Dokumentation.
     geraetetyp: s(rawServer.deviceType) || "Server",
     bemerkungen: remarks,
+    // Hardwarealter (Migration 073): vom Collector nur, wenn er ein Beschaffungsdatum kennt.
+    anschaffungsdatum: importDate(rawServer.purchaseDate || rawServer.anschaffungsdatum),
     ...identityOf(rawServer),
   };
   if (!server.name) {
@@ -370,6 +374,7 @@ function mergeDeviceSources(sourceLists) {
           geraetetyp: item.geraetetyp || "",
           standort: item.standort || "",
           bemerkungen: item.bemerkungen || "",
+          anschaffungsdatum: item.anschaffungsdatum || "",
           lastLogonUser: item.lastLogonUser || "",
           // v2 extras — carried through the merge so the review screen and the commit step can use
           // them: a VM knows which host to link itself to, a DHCP reservation must survive the
@@ -396,6 +401,7 @@ function mergeDeviceSources(sourceLists) {
       match.geraetetyp = match.geraetetyp || item.geraetetyp || "";
       match.standort = match.standort || item.standort || "";
       match.lastLogonUser = match.lastLogonUser || item.lastLogonUser || "";
+      match.anschaffungsdatum = match.anschaffungsdatum || item.anschaffungsdatum || "";
       match.hostName = match.hostName || item.hostName || "";
       match.isVm = match.isVm || !!item.isVm;
       // Identität nur ergänzen, nie ersetzen: die erste Quelle, die sie kennt, hat sie direkt vom

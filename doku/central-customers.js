@@ -21,6 +21,7 @@ const { safeDateSql } = require("./lib/field-validate");
 const trash = require("./trash");
 const demoCustomers = require("./lib/demo-customers");
 const { scanShortUrl } = require("./lib/scan-token");
+const deviceSearch = require("./lib/device-search");
 // Nur Node-Bordmittel darunter (crypto), kein node_modules — diese Datei muss auch im nackten
 // node:20-alpine ladbar bleiben (siehe Dateikopf).
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
@@ -1041,7 +1042,8 @@ function consoleSearchResult(domain, r, index) {
   return {
     type: r.type,
     label: r.label,
-    sub: r.customerName || null,
+    // Kunde · Treffergrund (vertiefte Gerätesuche): „Treffer: MAC" nur bei bekannten Gründen.
+    sub: [r.customerName, deviceSearch.reasonText(r.matchReason)].filter(Boolean).join(" · ") || null,
     url,
     customer: centralId ? { id: centralId, name: r.customerName } : null,
     score: 1,

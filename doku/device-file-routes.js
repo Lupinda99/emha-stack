@@ -40,6 +40,8 @@ const healthMap = require("./public/rmm-health-map");
 const FLEET_STATES = ["problems", "offline", "critical", "warning", "ok"];
 // Review M1: „Updates ausstehend" überall gleich (lib/patch-states.js).
 const { PENDING_PATCH_SQL } = require("./lib/patch-states");
+const deviceSearch = require("./lib/device-search");
+const hardwareAge = require("./lib/hardware-age");
 
 // Rein (getestet): Schlüssel g<id> der Geräte, deren Lagebild-Zustand zum Filter passt, und je
 // Schlüssel Zustand + Befundtexte für die Spalte „Zustand".
@@ -297,6 +299,7 @@ async function queryDeviceFileItems(pool, customerId) {
               COALESCE(l.name, NULLIF(btrim(gd.standort), '')) AS location,
               NULLIF(btrim(gd.ip_adresse), '') AS ip, gd.last_seen_at,
               NULLIF(gd.warranty_until, '') AS warranty_until,
+              NULLIF(gd.anschaffungsdatum, '') AS anschaffungsdatum,
               a.id AS agent_id,
               (SELECT count(*)::int FROM rmm_alerts al
                 WHERE al.general_device_id = gd.id AND al.status IN ('open', 'acknowledged')) AS open_alerts,
@@ -343,6 +346,7 @@ async function queryDeviceFileItems(pool, customerId) {
       openAlerts: r.open_alerts,
       patchesOpen: r.patches_open || 0,
       warrantyUntil: r.warranty_until || null,
+      acquiredAt: r.anschaffungsdatum || null,
     })),
     ...rackRes.rows.map((r) => ({
       key: r.key,
@@ -357,6 +361,7 @@ async function queryDeviceFileItems(pool, customerId) {
       openAlerts: 0,
       patchesOpen: 0,
       warrantyUntil: null,
+      acquiredAt: null,
     })),
   ];
   items.sort((a, b) => a.name.localeCompare(b.name, "de"));
@@ -391,7 +396,7 @@ function allDevicesBaseSql(activeOnly) {
            NULLIF(btrim(gd.ip_adresse), '') AS ip, NULLIF(btrim(gd.serial), '') AS serial,
            NULLIF(btrim(gd.os), '') AS os,
            COALESCE(a.seen, gd.last_seen_at) AS last_seen_at, a.seen AS agent_seen,
-           NULLIF(gd.warranty_until, '') AS warranty_until,
+           NULLIF(gd.warranty_until, '') AS warranty_until, NULLIF(gd.anschaffungsdatum, '') AS anschaffungsdatum,
            a.id AS agent_id, a.heartbeat_state,
            c.id AS customer_id, c.name AS customer_name,
            ${DEVICE_IN_MAINTENANCE_SQL("gd")} AS in_maintenance
@@ -404,7 +409,7 @@ function allDevicesBaseSql(activeOnly) {
     UNION ALL
     SELECT 'r' || d.id, 'rack', NULL, d.name,
            COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät'), r.name,
-           NULL, NULL, NULL, NULL::timestamptz, NULL::timestamptz, NULL, NULL, NULL,
+           NULL, NULL, NULL, NULL::timestamptz, NULL::timestamptz, NULL, NULL, NULL, NULL,
            c.id, c.name, false
       FROM devices d
       JOIN racks r ON r.id = d.rack_id
@@ -418,11 +423,21 @@ function allDevicesFilter(f) {
   const where = [];
   const params = [];
   const add = (v) => { params.push(v); return `$${params.length}`; };
-  const q = String(f.q || "").trim().slice(0, 100);
-  if (q) {
-    const p = add(`%${q.replace(/[\\%_]/g, (m) => "\\" + m)}%`);
-    where.push(`(e.name ILIKE ${p} OR e.ip ILIKE ${p} OR e.serial ILIKE ${p} OR e.customer_name ILIKE ${p})`);
+  // Ein Suchfeld: Name, IP, Kunde, Seriennummer und zusätzlich MAC, Tags — mit rmm.view (f.rmm) auch
+  // Agent-Hostname und angemeldeter Benutzer (lib/device-search.js). `reason` ist der CASE-Ausdruck für
+  // den Hinweis „Treffer: …" der Zeile (nur die Liste selbst wählt ihn aus).
+  let reason = null;
+  const search = deviceSearch.parseSearch(f.q, { rmm: f.rmm });
+  if (search) {
+    const m = deviceSearch.buildMatch(search, {
+      add, idExpr: "e.gid", serialExpr: "e.serial",
+      direct: (like) => `e.name ILIKE ${like} OR e.ip ILIKE ${like} OR e.customer_name ILIKE ${like}`,
+    });
+    where.push(m.where);
+    reason = m.reason;
   }
+  // „Älter als 5 Jahre" (Hardwarealter, Migration 073): nur Geräte mit gepflegtem Anschaffungsdatum.
+  if (f.alter5) where.push(hardwareAge.olderThanSql("e.anschaffungsdatum", 5));
   // Der Gerätetyp ist Freitext („server", „Server"): der Filter ignoriert die Schreibweise (Live-Check B3).
   if (f.type) where.push(`lower(e.kind) = lower(${add(String(f.type))})`);
   if (f.location) where.push(`e.location = ${add(String(f.location))}`);
@@ -445,7 +460,7 @@ function allDevicesFilter(f) {
                  OR (e.agent_id IS NOT NULL AND (e.agent_seen IS NULL OR e.agent_seen <= now() - interval '10 minutes'))
                  OR (e.warranty_until ~ '^\\d{4}-\\d{2}-\\d{2}' AND left(e.warranty_until, 10) < to_char(current_date, 'YYYY-MM-DD')))`);
   }
-  return { where, params };
+  return { where, params, reason };
 }
 
 // Sortierung der einen Geräteliste (Abschluss-Fixrunde 2, D1): Vorgabe „Dringlichkeit" —
@@ -467,7 +482,7 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
   const pageSize = Math.min(DEVICE_PAGE_SIZE_MAX, Math.max(1, Number.parseInt(opts.pageSize, 10) || DEVICE_PAGE_SIZE));
   const page = Math.max(1, Number.parseInt(opts.page, 10) || 1);
   const base = allDevicesBaseSql(!!opts.activeOnly);
-  const { where, params } = allDevicesFilter(opts);
+  const { where, params, reason } = allDevicesFilter(opts);
   const orderSql = allDevicesOrder(opts, params);
   // Review Abschluss-Fixrunde C1: Platzhalter MIT `$` (sonst Literale → Postgres lehnt die
   // Parameter ab). Test: höchster Platzhalter = Parameterzahl (device-file-routes.test.js).
@@ -482,7 +497,7 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
                 LEFT JOIN (SELECT ra.general_device_id, count(*)::int AS n FROM rmm_device_patches dp
                              JOIN rmm_agents ra ON ra.id = dp.agent_id AND ra.status <> 'revoked'
                             WHERE dp.status IN (${PENDING_PATCH_SQL}) GROUP BY 1) pt ON pt.general_device_id = b.gid)
-       SELECT e.*, count(*) OVER ()::int AS total_count FROM e
+       SELECT e.*, ${reason || "NULL::text"} AS match_reason, count(*) OVER ()::int AS total_count FROM e
         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
         ORDER BY ${orderSql}
         LIMIT ${limitP} OFFSET ${offsetP}`;
@@ -522,6 +537,8 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
       openAlerts: r.open_alerts || 0,
       patchesOpen: r.patches_open || 0,
       warrantyUntil: r.warranty_until || null,
+      acquiredAt: r.anschaffungsdatum || null,
+      matchReason: r.match_reason || null,
       customerId: r.customer_id,
       customerName: r.customer_name,
     })),
@@ -636,7 +653,7 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     try {
     const problemKeys = healthFlag ? rmmHealth.keysWithFlag(await rmmHealth.loadFlaggedFleet(pool), healthFlag) : undefined;
     const out = await queryDeviceFileItemsAllCustomers(pool, {
-      activeOnly: flag(q.activeOnly), q: q.q, type: q.type, location: q.location, customer: q.customer,
+      activeOnly: flag(q.activeOnly), q: q.q, rmm: withFleet, alter5: flag(q.alter5), type: q.type, location: q.location, customer: q.customer,
       agent: q.agent, alerts: flag(q.alerts), reboot: flag(q.reboot), problems: flag(q.problems),
       keys: index && state ? index.keys : undefined,
       problemKeys,

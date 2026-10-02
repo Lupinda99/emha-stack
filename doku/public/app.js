@@ -1545,7 +1545,7 @@ async function renderCustomerList() {
             (r) => `
           <tr>
             <td>${escapeHtml(r.type)}</td>
-            <td><a href="#${escapeHtml(r.link)}">${escapeHtml(r.label)}</a></td>
+            <td><a href="#${escapeHtml(r.link)}">${escapeHtml(r.label)}</a>${r.matchReason ? `<div class="text-xs muted">Treffer: ${escapeHtml(r.matchReason)}</div>` : ""}</td>
             <td>${escapeHtml(r.customerName)}</td>
           </tr>`
           )
@@ -3720,6 +3720,8 @@ const RECORD_TYPES = [
       // Geräteakte und ihre Liste werten die Spalte selbst aus (device-file-ui.js), ein
       // zusätzlicher Fristen-Eintrag dafür wäre ein zweites System für dieselbe Frage.
       { name: "warranty_until", label: "Garantie bis", type: "date", group: "system", compact: true },
+      // Hardwarealter (Paket rl-suche-bericht, Migration 073): neben der Garantie; das Alter rechnet die Geräteliste, nie geschätzt.
+      { name: "anschaffungsdatum", label: "Anschaffungsdatum", type: "date", group: "system", compact: true },
       { name: "bemerkungen", label: "Bemerkungen", clamp: true, group: "system", compact: true },
       { name: "linked_device_id", label: "Verknüpftes Rack-Gerät", type: "device-select", group: "system", compact: true },
     ],
@@ -7271,6 +7273,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
           ip_adresse: document.getElementById("ci-server-ip").value,
           os: document.getElementById("ci-server-os").value,
           bemerkungen: document.getElementById("ci-server-bemerkungen").value,
+          anschaffungsdatum: server.anschaffungsdatum || "",
           geraetetyp: "Server",
         };
     const networkIncludeEl = document.getElementById("ci-network-include");
@@ -7340,6 +7343,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
         os: tr.querySelector(".ci-device-os").value,
         standort: d.standort || "",
         bemerkungen: d.bemerkungen || "",
+        anschaffungsdatum: d.anschaffungsdatum || "",
         sources: d.sources,
         lastLogonUser: d.lastLogonUser || "",
         isVm: !!d.isVm,
