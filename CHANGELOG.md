@@ -8,6 +8,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (RMM-Lücken: Automatik-Regeln, 2026-10-02)
+- **doku – Automatik „Ereignis → Bedingung → Aktionen“** (Konfiguration → Automatik, Migration 075): Regeln auf
+  vorhandene Ereignisse (Alarm, offline/online, Patch-/Backup-Fehler, Bedrohung, Gesundheitsscore, Software,
+  Neustart, Hardware) mit Bedingungen auf Ereignis- und Gerätefeldern und Aktionen nacheinander (Skript aus der
+  Bibliothek, Dienst starten, Job, Ticket, Benachrichtigung, Webhook, Tag, Wartung, Wecken). Abstand je Gerät,
+  Deckel je Regel, Idempotenz je Ereignis, Schleifenschutz; übersprungen mit Grund in Wartung, bei Notaus,
+  Notaus-Stufe „Skripte und Automatik“ und im Vorfall-Modus; Demo-Kunden nichts nach außen. Trockenlauf gegen die
+  letzten 100 Ereignisse, Verlauf je Regel, drei Vorlagen; Befehle am Gerät mit Herkunft „Automatik: Name der Regel“.
+  Geheimes (Webhook-Adressen, geheime Skriptwerte) verschlüsselt; „alle Kunden“ nur mit `rmm.mass.unlimited`.
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt

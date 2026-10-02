@@ -59,6 +59,7 @@ const SEEDED_TABLES = [
   "rmm_backup_agents", "rmm_backup_jobs", "rmm_backup_runs",
   "rmm_av_agents", "rmm_av_threats",
   "rmm_health_daily", "rmm_health_customer_daily",
+  "rmm_automation_rules", "rmm_automation_runs", "rmm_automation_events",
   "rmm_device_secrets", "rmm_device_software", "rmm_device_software_upgrades", "rmm_software_catalog",
   "rmm_file_transfers", "rmm_incidents", "rmm_incident_events",
   "rmm_jobs", "rmm_job_runs", "rmm_job_run_targets", "rmm_scripts", "rmm_script_versions",
@@ -477,6 +478,122 @@ async function seedHealthRows(w, { c, customerId, agents, at, alertTime, now }) 
     const agg = hs.customerScore(list);
     await w.ins("rmm_health_customer_daily", { customer_id: customerId, day, score: agg.score, devices: agg.devices });
   }
+}
+
+// --- Automatik-Regeln (Paket P5, Migration 075) ----------------------------------------------------
+//
+// Musterbau: eine eingeschaltete Regel „Druckdienst gestoppt: starten, sonst Ticket" (Vorlage 1) mit
+// Verlauf — ein Lauf, der beim ersten Start gelang, einer, bei dem beide Starts scheiterten und das
+// Ticket entstand, einer, der in einer Wartung übersprungen wurde —, dazu eine ausgeschaltete Regel
+// „Gesundheit unter 40: Tag „prüfen“". Die Befehle der Läufe tragen automation_run_id und erscheinen
+// am Gerät unter Aktivitäten mit „Automatik: <Regel>". Ein paar gemerkte Ereignisse füllen den
+// Trockenlauf. Demo-Kunden bekommen von der Engine ohnehin nichts nach außen (lib/automation-engine.js).
+const AUTOMATION = {
+  "Musterbau GmbH": {
+    active: {
+      name: "Druckdienst gestoppt: starten, sonst Ticket",
+      event: "alarm.raised",
+      conditions: [{ field: "alarm.check_type", op: "equals", value: "service_running" }],
+      // Aktionen wie Vorlage 1 (lib/automation-rules.js TEMPLATES „service-restart"), feste Schlüssel.
+      template: "service-restart",
+      keys: ["demo0start01", "demo0start02", "demo0ticket1"],
+      runs: [
+        { host: "PC-WEBER", hoursAgo: 30, outcome: "ok" },
+        { host: "PC-EMPFANG", hoursAgo: 9, outcome: "failed" },
+        { host: "PC-VOGEL", hoursAgo: 3, outcome: "maintenance" },
+      ],
+    },
+    inactive: {
+      name: "Gesundheit unter 40: Tag „prüfen“",
+      event: "device.health_dropped",
+      conditions: [{ field: "health.score", op: "less_than", value: "40" }],
+      actions: [{ key: "demo0tag0001", kind: "add_tag", params: { tag: "prüfen" }, onlyIf: "always" }],
+    },
+  },
+};
+
+// Schreibt die Automatik-Demo EINES Kunden (Erst-Seed und Nachzug seedAutomationForCustomer).
+async function seedAutomationRows(w, { c, customerId, agents, at }) {
+  const sc = AUTOMATION[c.name];
+  if (!sc) return;
+  const R = require("./lib/automation-rules");
+  const tpl = R.TEMPLATES.find((t) => t.id === sc.active.template).rule;
+  const actions = tpl.actions.map((a, i) => ({ key: sc.active.keys[i], kind: a.kind, params: { ...a.params }, onlyIf: a.onlyIf }));
+  const ruleRow = (r, enabled, created) => ({
+    customer_id: customerId, name: r.name, description: "Demo-Regel (frei erfunden)", enabled, trigger: J({ event: r.event }),
+    conditions: J(r.conditions), actions: J(r.actions), cooldown_minutes: 60, max_per_hour: 20, stop_on_error: false, run_in_maintenance: false,
+    created_by: TECH.a, updated_by: TECH.a, created_at: at(created), updated_at: at(created),
+  });
+  const active = await w.ins("rmm_automation_rules", ruleRow({ ...sc.active, actions }, true, 10 * 24 * 60));
+  await w.ins("rmm_automation_rules", ruleRow(sc.inactive, false, 6 * 24 * 60));
+  const by = `Automatik: ${sc.active.name}`;
+  let lastRun = null;
+  for (const [i, run] of sc.active.runs.entries()) {
+    const a = agents.get(run.host);
+    if (!a) continue;
+    const started = at(run.hoursAgo * 60);
+    const ref = `alarm.raised:demo:${i + 1}`;
+    const steps = actions.map((x) => ({ key: x.key, kind: x.kind, label: R.actionLabel(x), onlyIf: x.onlyIf, status: "skipped" }));
+    let status = "success";
+    let reason = "";
+    if (run.outcome === "maintenance") {
+      status = "skipped";
+      reason = "Gerät steht in einem Wartungsfenster.";
+    } else if (run.outcome === "ok") {
+      steps[0].status = "success";
+      steps[1].error = "nicht nötig — die vorige Aktion ist nicht fehlgeschlagen";
+      steps[2].error = "nicht nötig — die vorige Aktion ist nicht fehlgeschlagen";
+    } else {
+      steps[0].status = "failed";
+      steps[0].error = "Befehl fehlgeschlagen (Exit-Code 1)";
+      steps[1].status = "failed";
+      steps[1].error = "Befehl fehlgeschlagen (Exit-Code 1)";
+      steps[2].status = "success";
+      status = "failed";
+      reason = "Dienst starten: Befehl fehlgeschlagen (Exit-Code 1)";
+    }
+    const row = await w.ins("rmm_automation_runs", {
+      rule_id: active.id, rule_name: sc.active.name, customer_id: customerId, general_device_id: a.general_device_id, agent_id: a.id,
+      event_type: "alarm.raised", event_ref: ref, started_at: started, finished_at: new Date(started.getTime() + 4 * MIN), status, steps: J(steps), reason,
+    });
+    await w.ins("rmm_automation_events", {
+      event_type: "alarm.raised", event_ref: ref, customer_id: customerId, general_device_id: a.general_device_id, agent_id: a.id,
+      data: J({ alarm: "Dienst Spooler läuft nicht", severity: "error" }), at: started,
+    });
+    // Befehle der ausgeführten Dienst-Starts, mit Verweis auf den Lauf.
+    for (const [k, st] of steps.entries()) {
+      if (st.kind !== "restart_service" || (st.status !== "success" && st.status !== "failed")) continue;
+      const t = new Date(started.getTime() + k * 2 * MIN);
+      const cmd = await w.ins("rmm_commands", {
+        customer_id: customerId, agent_id: a.id, type: "SERVICE_START", params: J({ service: "Spooler" }), status: st.status, created_by: by, created_at: t,
+        expires_at: new Date(t.getTime() + 30 * MIN), delivered_at: new Date(t.getTime() + 20000), finished_at: new Date(t.getTime() + 60000),
+        exit_code: st.status === "success" ? 0 : 1, output: st.status === "success" ? "Dienst gestartet." : "Der Dienst konnte nicht gestartet werden.",
+        source: "automation", automation_run_id: row.id,
+      });
+      st.commandId = cmd.id;
+      st.at = new Date(t.getTime() + 60000).toISOString();
+    }
+    await w.query(`UPDATE rmm_automation_runs SET steps = $2::jsonb WHERE id = $1`, [row.id, J(steps)]);
+    lastRun = started;
+  }
+  if (lastRun) await w.query(`UPDATE rmm_automation_rules SET last_run_at = $2 WHERE id = $1`, [active.id, lastRun]);
+}
+
+// Nachzug Automatik (Paket P5) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über das,
+// was da ist: gibt es beim Kunden schon eine Regel mit dem Namen einer Demo-Regel, passiert nichts.
+// Aufrufer: seed-demo.js runAutomation (Transaktion und Marke dort).
+async function seedAutomationForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  const sc = AUTOMATION[c.name];
+  if (!sc) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const at = (minAgo) => new Date(now - minAgo * MIN);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const have = await db.query(`SELECT 1 FROM rmm_automation_rules WHERE customer_id = $1 AND name = ANY($2::text[]) LIMIT 1`, [customerId, [sc.active.name, sc.inactive.name]]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  await seedAutomationRows(w, { c, customerId, agents, at });
+  return { counts };
 }
 
 const ROLE_OF = {
@@ -933,6 +1050,7 @@ const COUNT_LABELS = {
   rmm_backup_agents: "Backup-Abfragestand", rmm_backup_jobs: "Sicherungsjobs", rmm_backup_runs: "Sicherungsläufe",
   rmm_av_agents: "Virenschutz-Stand", rmm_av_threats: "Virenschutz-Erkennungen",
   rmm_health_daily: "Gesundheitsscore je Gerät (Tage)", rmm_health_customer_daily: "Gesundheitsscore je Kunde (Tage)",
+  rmm_automation_rules: "Automatik-Regeln", rmm_automation_runs: "Automatik-Läufe", rmm_automation_events: "Automatik-Ereignisse (Trockenlauf)",
   rmm_device_secrets: "BitLocker/LAPS", rmm_device_software: "Software je Gerät", rmm_device_software_upgrades: "Software-Updates",
   rmm_software_catalog: "Softwarekatalog", rmm_file_transfers: "Dateiübertragungen", rmm_incidents: "Vorfälle",
   rmm_incident_events: "Vorfall-Ereignisse", rmm_jobs: "Jobs", rmm_job_runs: "Job-Läufe", rmm_job_run_targets: "Job-Ziele",
@@ -1498,6 +1616,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   await seedBackupRows(w, { c, customerId, agents, at, alertTime });
   await seedAvRows(w, { c, customerId, agents, at, alertTime });
   await seedHealthRows(w, { c, customerId, agents, at, alertTime, now });
+  await seedAutomationRows(w, { c, customerId, agents, at });
 
   // --- Netzwerk-Scan, SNMP -----------------------------------------------------------------------
   if (sc.networkScan) {
@@ -1906,7 +2025,7 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
-  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, healthCurve,
+  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, AUTOMATION, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedAutomationForCustomer, healthCurve,
   dryRunCounts, demoGuid, enrollToken,
 };

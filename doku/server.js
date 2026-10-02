@@ -4738,7 +4738,7 @@ require("./automation-routes").register(app, { pool, requirePermission, hasPermi
 const automationEngine = require("./lib/automation-engine");
 automationEngine.configure({
   pool, logAudit, groupMembers: rmmMonitor.groupMembers,
-  baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(//+$/, ""),
+  baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
 });
 automationEngine.attach();
 // Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3, lib/rmm-hold.js): Routen, Abhängigkeiten

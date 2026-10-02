@@ -58,6 +58,7 @@ const ROUTE_AREA_NAMES = {
   aktivitaeten: "die Aktivitäten", alarme: "die Alarme", konfiguration: "die RMM-Konfiguration", updates: "die Windows-Update-Konfiguration",
   agenten: "den Agent-Lebenszyklus", checks: "die Prüfungen", skripte: "die Skriptbibliothek", benachrichtigungen: "die Benachrichtigungen",
   vorfaelle: "die Vorfälle", wartung: "die Wartungsfenster", gruppen: "die Gerätegruppen", monatsberichte: "die Monatsberichte", richtlinien: "die Richtlinien", jobs: "die Jobs",
+  automatik: "die Automatik-Regeln",
 };
 function routeAreaName(hash) {
   const parts = String(hash || "").replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
@@ -1023,6 +1024,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(withRmmAdmin("skripte", renderRmmScripts(parts[2] || null), query));
   if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(withRmmAdmin("jobs", renderRmmJobRun(parts[3])));
   if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(withRmmAdmin("jobs", renderRmmJobs(parts[2] || null)));
+  // rmm-automation-rules-ui.js: Automatik-Regeln „Ereignis → Bedingung → Aktionen" (Paket P5) und Verlauf je Regel.
+  if (parts[0] === "rmm" && parts[1] === "automatik") return dispatchRoute(withRmmAdmin("automatik", renderRmmAutomation(parts[2] || null), query));
   if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(withRmmAdmin("updates", renderRmmUpdates(), query));
   // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
   if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware(), query));

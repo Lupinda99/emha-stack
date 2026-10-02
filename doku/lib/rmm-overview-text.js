@@ -290,6 +290,8 @@ function commandActivity(r) {
   if (STATUS_WORD[r.status]) parts.push(STATUS_WORD[r.status]);
   if (r.exit_code != null && Number(r.exit_code) !== 0 && r.status !== "success") parts.push(`Exit-Code ${r.exit_code}`);
   if (r.source === "job") parts.push(r.job_name ? `Job „${clean(r.job_name, 80)}“` : "Job");
+  // Automatik-Regel oder Check-Behebung (Paket P5): Herkunft mit Namen, wie created_by sie trägt.
+  else if (r.source === "automation" && /^Automatik: ./.test(String(r.created_by || ""))) parts.push(clean(r.created_by, 120));
   else if (SOURCE_TEXT[r.source]) parts.push(SOURCE_TEXT[r.source]);
 
   const kind = UPDATE_COMMAND_TYPES.includes(r.type) ? "updates" : "commands";

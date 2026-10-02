@@ -527,6 +527,7 @@ async function execute(db, { action, run, rule, ctx, secret }) {
           target = (await db.query(
             `SELECT * FROM rmm_notification_rules WHERE id = $1 AND (customer_id IS NULL OR customer_id = $2)`, [p.ruleId, run.customer_id])).rows[0];
           if (!target) return { status: "failed", error: "Benachrichtigungsregel nicht gefunden oder bei einem anderen Kunden." };
+          if (!target.enabled) return { status: "skipped", error: "Die Benachrichtigungsregel ist ausgeschaltet." };
           if (target.channel !== "email") targetSecret = dep("openNotifySecret")(target) || {};
         } else {
           target = { id: null, channel: p.channel, recipients: p.recipients || "" };
