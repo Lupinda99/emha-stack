@@ -1632,6 +1632,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       if (next !== "running") {
         commandBus.notifyCommand(cur.id);
         metrics.inc("agent_command_results_total", next);
+        // Ereignis command.finished (Paket api-rmm): nur Befehle von Menschen, ohne Ausgabe; nicht abgewartet.
+        require("./lib/doku-events").commandFinished(pool, agent, { ...cur, status: next, exit_code: exitCode }, { def });
         // Gehört der Befehl zu einem Job, geht es für dieses Gerät mit dem nächsten Schritt weiter.
         // Scheitert das hier, holt es der Minutenlauf (job-engine.tick) nach.
         if (cur.job_run_id) {

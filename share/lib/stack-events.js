@@ -127,6 +127,10 @@ const EVENT_CATALOG = [
   { type: "hardware.changed", title: "Hardware geändert", producer: "doku", severity: "info", fields: { device: "string", field: "string" }, perm: "rmm.view" },
   { type: "software.installed", title: "Programm installiert", producer: "doku", severity: "info", fields: { device: "string", name: "string", version: "string" }, perm: "rmm.view" },
   { type: "software.removed", title: "Programm entfernt", producer: "doku", severity: "info", fields: { device: "string", name: "string", version: "string" }, perm: "rmm.view" },
+  // Paket api-rmm (2026-10-02): Befehl von Hand bzw. über die API fertig, Joblauf fertig — Zustand und
+  // Exit-Code, nie die Ausgabe.
+  { type: "command.finished", title: "Befehl abgeschlossen", producer: "doku", severity: "info", fields: { device: "string", command: "string", status: "string" }, perm: "rmm.view" },
+  { type: "job.finished", title: "Joblauf abgeschlossen", producer: "doku", severity: "info", fields: { job: "string", status: "string" }, perm: "rmm.view" },
   { type: "credential.viewed", title: "Zugangsdaten eingesehen", producer: "doku", severity: "info", fields: { record: "string" }, perm: "doku.secrets" },
   // Wissen
   { type: "knowledge.created", title: "Wissenseintrag angelegt", producer: "know", severity: "info", fields: { entry: "string" }, perm: "know.lesen" },

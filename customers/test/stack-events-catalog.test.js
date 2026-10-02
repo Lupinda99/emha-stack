@@ -85,6 +85,22 @@ test("Katalog: Geräte-Ereignisse (P2 timeline) gehören doku, Recht rmm.view; P
   for (const local of ["software.updated", "device.renamed", "device.ip_changed", "user.changed", "agent.updated"]) assert.equal(catalogEntry(local), null, local);
 });
 
+test("Katalog: command.finished und job.finished (Paket api-rmm) gehören doku, ohne Ausgabe, Recht rmm.view", () => {
+  const c = catalogEntry("command.finished");
+  assert.ok(c);
+  assert.equal(c.producer, "doku");
+  assert.deepEqual(c.fields, { device: "string", command: "string", status: "string" });
+  assert.equal(c.perm, "rmm.view");
+  const j = catalogEntry("job.finished");
+  assert.ok(j);
+  assert.equal(j.producer, "doku");
+  assert.deepEqual(j.fields, { job: "string", status: "string" });
+  assert.equal(j.perm, "rmm.view");
+  assert.equal(validateEvent(ev("command.finished"), { app: "doku" }).error, undefined);
+  assert.equal(validateEvent(ev("job.finished"), { app: "doku" }).error, undefined);
+  assert.match(validateEvent(ev("command.finished"), { app: "tickets" }).error, /gehört zu doku/);
+});
+
 // --- Validierung ----------------------------------------------------------------------------------
 test("Erzeuger: eine App darf nur ihre eigenen Typen senden", () => {
   assert.equal(validateEvent(ev("device.offline"), { app: "doku" }).error, undefined);

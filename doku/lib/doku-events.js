@@ -377,6 +377,73 @@ async function fromDeviceEvents(db, agent, events) {
   }
 }
 
+// --- Befehle und Jobläufe (Paket api-rmm, 2026-10-02) ---------------------------------------------
+// command.finished nur für Befehle von Menschen: Oberfläche ('manual') und öffentliche API ('api').
+// Jobs, Checks, Patch- und Inventarläufe melden sich über job.finished bzw. gar nicht — sonst flutete
+// jeder Minutenlauf die Timeline. Reine Lese-Werkzeuge der Geräteansicht (Katalog audit 'read':
+// Prozesse, Dienste, Ereignisanzeige …) nur, wenn sie über die API kamen. Nie die Ausgabe.
+const COMMAND_EVENT_SOURCES = ["manual", "api"];
+const FINISHED_STATES = ["success", "failed", "warning", "expired", "cancelled"];
+function commandEventWanted(cmd, def) {
+  if (!cmd || !COMMAND_EVENT_SOURCES.includes(cmd.source || "manual")) return false;
+  if (!FINISHED_STATES.includes(cmd.status)) return false;
+  if (def && def.audit === "read" && cmd.source !== "api") return false;
+  return true;
+}
+// agent = rmm_agents-Zeile, cmd = { id, type, status, source, exit_code|exitCode, created_by }.
+async function commandFinished(db, agent, cmd, { def = null } = {}) {
+  try {
+    if (!state.emitter || !agent || !commandEventWanted(cmd, def)) return null;
+    const name = String(agent.hostname || `Agent ${agent.id}`).slice(0, 200);
+    const subject = agent.general_device_id
+      ? deviceSubject(agent.customer_id, agent.general_device_id, name)
+      : { type: "agent", id: String(agent.id), label: name.slice(0, 300) };
+    const exit = cmd.exit_code !== undefined ? cmd.exit_code : cmd.exitCode;
+    const data = {
+      device: name,
+      command: String(cmd.type || "").slice(0, 40),
+      status: String(cmd.status),
+      commandId: String(cmd.id || "").slice(0, 64),
+      source: String(cmd.source || "manual").slice(0, 20),
+      ...(def && def.label ? { label: String(def.label).slice(0, 80) } : {}),
+      ...(exit !== null && exit !== undefined && Number.isFinite(Number(exit)) ? { exitCode: Number(exit) } : {}),
+    };
+    return emit(state.pool || db, { type: "command.finished", customerId: agent.customer_id, actor: actorOf(cmd.created_by), subject, data });
+  } catch (err) {
+    console.warn("doku: command.finished nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
+// Zustand eines fertigen Laufs aus den Zählern je Ziel: failed, sobald ein Gerät scheiterte.
+function runStatus(run, counts) {
+  const c = counts && typeof counts === "object" ? counts : {};
+  if (run && run.cancelled_at) return "cancelled";
+  if ((c.failed || 0) + (c.expired || 0) > 0) return "failed";
+  if ((c.success || 0) === 0 && (c.skipped || 0) > 0) return "skipped";
+  return "success";
+}
+// run = rmm_job_runs-Zeile, counts = { status: Anzahl } der Ziele.
+async function jobFinished(db, run, counts) {
+  try {
+    if (!state.emitter || !run) return null;
+    const c = {};
+    for (const [k, v] of Object.entries(counts || {})) if (/^[a-z_]{1,20}$/.test(k)) c[k] = Number(v) || 0;
+    const name = String(run.job_name || `Lauf ${run.id}`).slice(0, 200);
+    const status = runStatus(run, c);
+    return emit(state.pool || db, {
+      type: "job.finished",
+      customerId: run.customer_id || null,
+      actor: actorOf(run.started_by),
+      subject: { type: "job_run", id: String(run.id), label: name, url: `${publicBase()}/#/rmm/jobs` },
+      data: { job: name, status, runId: run.id, ...(run.job_id ? { jobId: run.job_id } : {}), trigger: String(run.trigger || "").slice(0, 30), counts: c },
+    });
+  } catch (err) {
+    console.warn("doku: job.finished nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
 // --- Online/Offline aus dem Herzschlag ------------------------------------------------------------
 function isOnline(agent, now) {
   const t = Math.max(new Date(agent.last_heartbeat_at || 0).getTime(), new Date(agent.last_seen_at || 0).getTime());
@@ -467,6 +534,7 @@ function outboxHandlers() {
 
 module.exports = {
   start, useForTests, emitter, subscribe, asAutomation, inAutomation, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, fromDeviceEvents,
+  commandFinished, commandEventWanted, jobFinished, runStatus,
   trackPresence, diffPresence, isOnline,
   outboxHandlers, centralIdOf, ONLINE_MS,
 };

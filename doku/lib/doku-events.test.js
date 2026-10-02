@@ -147,6 +147,45 @@ test("Gesundheitsscore: device.health_dropped mit Gerät, Wert, Vortag und Haupt
   assert.equal(lib.validateEvent(dev, { app: "doku" }).error, undefined);
 });
 
+test("command.finished (Paket api-rmm): Befehl von Hand/über die API mit Zustand und Exit-Code, nie Ausgabe; Automatik still", async () => {
+  const agent = { id: 7, customer_id: 3, general_device_id: 41, hostname: "PC-07" };
+  const base = { id: "0b0c3e1a-1111-4222-8333-444455556666", type: "REBOOT", status: "success", exit_code: 0, output: "geheime Ausgabe", created_by: "b.keller" };
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "api" }, { def: { label: "Neustart" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "manual", status: "failed", exit_code: 5 }, { def: { label: "Neustart" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "job" }, { def: { label: "Neustart" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "check" }, {});
+  // Lese-Werkzeug der Geräteansicht von Hand: still; dasselbe über die API: gemeldet.
+  await dokuEvents.commandFinished(pool, agent, { ...base, type: "PROCESS_LIST", source: "manual" }, { def: { audit: "read" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, type: "PROCESS_LIST", source: "api" }, { def: { audit: "read" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "api", status: "running" }, {});
+  const events = outbox();
+  assert.equal(events.length, 3);
+  const [api, manual, read] = events;
+  assert.equal(api.type, "command.finished");
+  assert.deepEqual(api.data, { device: "PC-07", command: "REBOOT", status: "success", commandId: base.id, source: "api", label: "Neustart", exitCode: 0 });
+  assert.equal(api.subject.ref, "emha:doku:device:g41");
+  assert.deepEqual(api.actor, { kind: "user", name: "b.keller" });
+  assert.equal(manual.data.status, "failed");
+  assert.equal(manual.data.exitCode, 5);
+  assert.equal(read.data.command, "PROCESS_LIST");
+  assert.equal(JSON.stringify(events).includes("geheime Ausgabe"), false);
+  assert.equal(lib.validateEvent(api, { app: "doku" }).error, undefined);
+});
+
+test("job.finished (Paket api-rmm): Zustand aus den Zählern, globaler Job ohne Kunde", async () => {
+  await dokuEvents.jobFinished(pool, { id: 31, job_id: 8, job_name: "Temp leeren", customer_id: 3, trigger: "manual", started_by: "b.keller" }, { success: 4, failed: 1 });
+  await dokuEvents.jobFinished(pool, { id: 32, job_id: null, job_name: "Massenaktion: Inventar", customer_id: null, trigger: "mass-action", started_by: "system" }, { success: 2 });
+  const [a, b] = outbox();
+  assert.equal(a.type, "job.finished");
+  assert.deepEqual(a.data, { job: "Temp leeren", status: "failed", runId: 31, jobId: 8, trigger: "manual", counts: { success: 4, failed: 1 } });
+  assert.equal(a.customer_id, "central-3");
+  assert.equal(b.customer_id, null);
+  assert.equal(b.data.status, "success");
+  assert.equal(lib.validateEvent(a, { app: "doku" }).error, undefined);
+  assert.equal(dokuEvents.runStatus({ cancelled_at: "x" }, { success: 1 }), "cancelled");
+  assert.equal(dokuEvents.runStatus({}, { skipped: 2 }), "skipped");
+});
+
 test("Online-Zustand: nur Wechsel, erster Blick still, Eingangslage hält offline zurück", () => {
   const now = Date.parse("2026-10-01T12:00:00Z");
   const fresh = new Date(now - 60_000).toISOString();

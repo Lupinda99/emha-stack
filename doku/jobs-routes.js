@@ -289,7 +289,19 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     const runOpts = { trigger: "manual", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers, rollout: ro.rollout };
     // Lauf von Hand: riskant (Server, neue Skriptversion, mehr als 20 Ziele) → Bedenkzeit.
-    const agents = await jobEngine.resolveTargets(pool, job, { groupMembers: rmmMonitor.groupMembers });
+    let agents = await jobEngine.resolveTargets(pool, job, { groupMembers: rmmMonitor.groupMembers });
+    // agentIds (öffentliche API, lib/rmm-api.js): nur ein Teil der Ziele dieses Jobs. Jede Kennung
+    // muss zu den Zielen gehören — der Job erreicht so nie ein Gerät außerhalb seines Ziels.
+    if (req.body?.agentIds !== undefined) {
+      const raw = req.body.agentIds;
+      if (!Array.isArray(raw) || raw.length === 0 || raw.length > 500) return res.status(400).json({ error: "agentIds: Liste mit 1 bis 500 Agenten." });
+      const want = [...new Set(raw.map((v) => intId(v)))];
+      if (want.some((v) => !v)) return res.status(400).json({ error: "agentIds: nur positive ganze Zahlen." });
+      const subset = agents.filter((a) => want.includes(a.id));
+      if (subset.length !== want.length) return res.status(400).json({ error: "agentIds: mindestens ein Agent gehört nicht zu den Zielen dieses Jobs." });
+      agents = subset;
+      runOpts.agentIds = want;
+    }
     const risk = await rmmHold.decideBatch(pool, { steps: job.steps, agents });
     if (risk) {
       try {
