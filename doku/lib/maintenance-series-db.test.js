@@ -431,6 +431,10 @@ if (!enabled) {
     }, { now: new Date(now.getTime() - 40 * 60000) });
     assert.equal((await instances(made.seriesId)).length >= 1, true);
     assert.equal((await maintenance.devicesInMaintenance(db.pool)).has(dev.id), true, "das Gerät steht in Wartung");
+    // Lagebild: das Gerät im Serienfenster zählt als „Im Wartungsmodus“ (Merker wartung der Gerätegesundheit).
+    const fleetItem = (await require("./rmm-fleet").loadFleet(db.pool, { customerId: cid, now: Date.now() })).find((i) => i.id === dev.id);
+    assert.equal(fleetItem.inMaintenance, true);
+    assert.ok(require("./rmm-health").deviceFlags(fleetItem).includes("wartung"));
 
     const cpu = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold) VALUES ($1, 'CPU Serie', 'cpu_percent', '{"greaterThan":90}', 'warning', 1) RETURNING id`, [cid])).rows[0].id;
     const def = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, ignore_maintenance) VALUES ($1, 'Defender Serie', 'defender_off', '{}', 'critical', 1, true) RETURNING id`, [cid])).rows[0].id;
