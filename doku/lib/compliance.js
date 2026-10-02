@@ -149,6 +149,9 @@ const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const days = (n) => Math.floor(Number(n));
+// Alter in ganzen Tagen — knapp über der Grenze (3,4 Tage bei erlaubten 3) heißt es „über 3“, damit Zahl
+// und Urteil nie widersprechen. many: „Tagen“ (seit …) oder „Tage“ (… alt).
+const ageText = (age, limit, many) => (days(age) > limit ? plural(days(age), "Tag", many) : `über ${plural(limit, "Tag", many)}`);
 const BERLIN_DATE = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" });
 const deDate = (v) => {
   const t = Date.parse(v);
@@ -318,9 +321,8 @@ const EVALUATORS = {
     if (a.status === "none" || a.status === "rtp_off") return out("unknown", "Kein wirksamer Virenschutz (siehe „Virenschutz aktiv“)");
     const limit = config.days;
     if (Number.isFinite(a.sigAgeDays) && a.sigAgeDays !== null) {
-      const age = days(a.sigAgeDays);
-      const text = `Signaturen ${plural(age, "Tag", "Tage")} alt (erlaubt: ${limit})`;
-      return a.sigAgeDays > limit ? out("deviation", text) : out("ok", text);
+      if (a.sigAgeDays > limit) return out("deviation", `Signaturen ${ageText(a.sigAgeDays, limit, "Tage")} alt (erlaubt: ${limit})`);
+      return out("ok", `Signaturen ${plural(days(a.sigAgeDays), "Tag", "Tage")} alt (erlaubt: ${limit})`);
     }
     if (a.sigState === "outdated") return out("deviation", "Signaturen veraltet (Meldung an das Sicherheitscenter)");
     if (a.sigState === "current") return out("ok", "Signaturen aktuell (Meldung an das Sicherheitscenter)");
@@ -352,7 +354,7 @@ const EVALUATORS = {
     const limit = config.days;
     const age = Number.isFinite(Number(b.staleDays)) && b.staleDays !== null ? Number(b.staleDays) : null;
     if (age === null) return out("unknown", "Alter der letzten Sicherung nicht lesbar");
-    if (age > limit) return out("deviation", `Seit ${plural(days(age), "Tag", "Tagen")} keine erfolgreiche Sicherung (erlaubt: ${limit})`);
+    if (age > limit) return out("deviation", `Seit ${ageText(age, limit, "Tagen")} keine erfolgreiche Sicherung (erlaubt: ${limit})`);
     return out("ok", `Letzte erfolgreiche Sicherung ${age < 1 ? "vor weniger als einem Tag" : `vor ${plural(days(age), "Tag", "Tagen")}`} (erlaubt: ${limit})`);
   },
 
@@ -364,8 +366,7 @@ const EVALUATORS = {
     const limit = config.days;
     const over = (Array.isArray(p.ages) ? p.ages : []).map(Number).filter((a) => Number.isFinite(a) && a > limit);
     if (!over.length) return out("ok", `Kein kritisches oder wichtiges Update länger als ${limit} Tage offen`);
-    const oldest = days(Math.max(...over));
-    return out("deviation", `${plural(over.length, "Update", "Updates")} länger als ${limit} Tage offen (ältestes ${oldest} Tage)`, { count: over.length });
+    return out("deviation", `${plural(over.length, "Update", "Updates")} länger als ${limit} Tage offen (ältestes ${ageText(Math.max(...over), limit, "Tage")})`, { count: over.length });
   },
 
   reboot_pending_max_days(config, device, now) {
@@ -376,16 +377,18 @@ const EVALUATORS = {
     if (m.pendingReboot !== true) return out("unknown", "Agent meldet den Neustart-Status nicht");
     const limit = config.days;
     const age = Number.isFinite(Number(m.rebootDays)) && m.rebootDays !== null ? Number(m.rebootDays) : 0;
-    const text = `Neustart seit ${age < 1 ? "heute" : plural(days(age), "Tag", "Tagen")} ausstehend (erlaubt: ${limit})`;
-    return age > limit ? out("deviation", text) : out("ok", text);
+    if (age > limit) return out("deviation", `Neustart seit ${ageText(age, limit, "Tagen")} ausstehend (erlaubt: ${limit})`);
+    return out("ok", `Neustart seit ${age < 1 ? "heute" : plural(days(age), "Tag", "Tagen")} ausstehend (erlaubt: ${limit})`);
   },
 
   disk_encryption(config, device, now) {
     const gate = metricsGate(device, now);
     if (gate) return gate;
+    // Der Agent übersetzt ProtectionStatus On/Off in „Aktiviert“/„Nicht aktiviert“ (MetricsCollector.cs);
+    // die Rohwerte (On/1, Off/0) und VolumeStatus „FullyEncrypted“ gelten genauso.
     const v = String(device.metrics.bitlocker || "").trim();
-    if (v === "Aktiviert") return out("ok", "BitLocker auf dem Systemlaufwerk aktiviert");
-    if (v === "Nicht aktiviert") return out("deviation", "BitLocker auf dem Systemlaufwerk nicht aktiviert");
+    if (["Aktiviert", "On", "1", "FullyEncrypted"].includes(v)) return out("ok", "BitLocker auf dem Systemlaufwerk aktiviert");
+    if (["Nicht aktiviert", "Off", "0"].includes(v)) return out("deviation", "BitLocker auf dem Systemlaufwerk nicht aktiviert");
     if (/decrypt/i.test(v)) return out("deviation", `BitLocker: ${v.slice(0, 60)}`);
     if (!v) return out("unknown", "Agent meldet keinen BitLocker-Status (Funktion nicht installiert?)");
     return out("unknown", `BitLocker-Status „${v.slice(0, 60)}“ nicht eindeutig`);

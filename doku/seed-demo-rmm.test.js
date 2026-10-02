@@ -204,3 +204,19 @@ test("Gesundheitsscore-Demo: kritisches und gesundes Gerät mit Agent, Verlauf p
   assert.equal(total.rmm_health_customer_daily, 30 * Object.keys(rmm.HEALTH).length);
   assert.equal(total.rmm_health_daily % 30, 0);
 });
+
+test("Grundschutz-Demo: Vorlage an der Kundenrichtlinie, AnyDesk auf einem Gerät, eines ohne BitLocker", async () => {
+  const compliance = require("./lib/compliance");
+  for (const [name, g] of Object.entries(rmm.GRUNDSCHUTZ)) {
+    const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS[name] || {}));
+    assert.ok(withAgent.has(g.forbidden.host), `${name}: ${g.forbidden.host} ohne Agent`);
+    assert.ok(withAgent.has(g.noBitlocker), `${name}: ${g.noBitlocker} ohne Agent`);
+    assert.notEqual(g.forbidden.host, g.noBitlocker, "zwei verschiedene Geräte");
+    const tpl = compliance.TEMPLATES[g.template];
+    assert.equal(compliance.validateRules(tpl.rules).error, undefined);
+    assert.ok(g.forbidden.software.some(([n]) => tpl.rules.forbidden_software.config.patterns.some((p) => compliance.matchPattern(p, n))), "die Demo-Software ist wirklich verboten");
+    assert.ok(rmm.SCENARIOS[name].policies.some((p) => p.scope === "customer"), "die Vorgaben hängen an der Kundenrichtlinie");
+  }
+  const { total } = await rmm.dryRunCounts(seed.DEMO_CUSTOMERS);
+  assert.equal(total.rmm_policy_rules, Object.keys(compliance.TEMPLATES.grundschutz.rules).length * Object.keys(rmm.GRUNDSCHUTZ).length);
+});

@@ -135,6 +135,8 @@ async function loadInputs(db, agents, { now = Date.now() } = {}) {
   const { bulkPolicyResolver } = require("./rmm-health");
   const effectiveOf = bulkPolicyResolver(policyRes.rows);
   const avRows = new Map(avRes.rows.map((r) => [r.agent_id, r]));
+  // Grundschutz (Paket G2): Abzüge aus dem gespeicherten Abgleich (verbotene/fehlende Software, Verschlüsselung).
+  const grundschutz = await require("./compliance-store").scoreInputs(db, ids);
 
   const out = new Map();
   for (const a of agents) {
@@ -157,6 +159,7 @@ async function loadInputs(db, agents, { now = Date.now() } = {}) {
       alerts: a.general_device_id ? alerts.get(a.general_device_id) || null : null,
       pendingRebootDays: rebootSince !== null ? (now - rebootSince) / DAY_MS : null,
       warrantyExpired: a.warranty_expired === true,
+      grundschutz: grundschutz.get(a.id) || null,
     });
   }
   return out;

@@ -64,7 +64,7 @@ const SEEDED_TABLES = [
   "rmm_jobs", "rmm_job_runs", "rmm_job_run_targets", "rmm_scripts", "rmm_script_versions",
   "rmm_maintenance", "rmm_network_scans",
   "rmm_notification_rules", "rmm_notification_log",
-  "rmm_policies", "rmm_reboot_requests",
+  "rmm_policies", "rmm_policy_rules", "rmm_reboot_requests",
   "rmm_remote_sessions", "rmm_remote_grants", "rmm_terminal_sessions", "rmm_terminal_input",
   "rmm_snmp_targets", "rmm_snmp_status",
   "rmm_sync_suggestions", "rmm_sync_field_rules",
@@ -87,6 +87,8 @@ const EXCLUDED_TABLES = {
   rmm_inventory_uploads: "Rohdaten des Inventar-Sammlers; die Abgleich-Vorschläge kommen ohne Upload (rmm_sync_suggestions)",
   rmm_holds: "Bedenkzeit-Anträge entstehen nur aus echten Aktionen; ein erfundener gehaltener Befehl ginge nach Ablauf in die Warteschlange",
   rmm_hold_settings: "setzt seed-demo.js selbst (runBedenkzeit, idempotent, auch für schon befüllte Demo-Kunden) — nicht je RMM-Marke",
+  rmm_compliance: "Ergebnis des Grundschutz-Abgleichs — rechnet lib/compliance-store.js aus Soll-Vorgaben und Gerätebild (seed-demo.js stößt ihn nach dem Seed an), nie von Hand",
+  rmm_device_security: "Inventar-Block security liefert erst Agent 2.8; die Demo-Agenten sind 2.7 — ihre Regeln zeigen bewusst „unbekannt – ab Agent 2.8“",
 };
 
 // Tabellen außerhalb von rmm_*, die bewusst leer bleiben (Bericht/Test, keine Pflicht):
@@ -476,6 +478,70 @@ async function seedHealthRows(w, { c, customerId, agents, at, alertTime, now }) 
   for (const [day, list] of perDay) {
     const agg = hs.customerScore(list);
     await w.ins("rmm_health_customer_daily", { customer_id: customerId, day, score: agg.score, devices: agg.devices });
+  }
+}
+
+// --- Grundschutz (Paket G2, 2026-10-02) ------------------------------------------------------------
+//
+// Musterbau: die Richtlinie des Kunden bekommt die Vorlage Grundschutz (Soll-Vorgaben); PC-VOGEL hat
+// „AnyDesk“ in der Programmliste (verbotene Software, Schwere hoch), PC-WEBER meldet BitLocker „Nicht
+// aktiviert“. Die Ergebnisse (rmm_compliance) rechnet der Abgleich selbst — seed-demo.js stößt ihn nach
+// dem Seed an. Bewusst die Kundenrichtlinie und NICHT die Globalen Einstellungen: der Seed ändert nie
+// etwas, das für alle (auch echte) Kunden gilt; mit dem Demo-Kunden verschwinden auch seine Vorgaben.
+// Die Felder ab Agent 2.8 (SMBv1, RDP, Bildschirmsperre …) bleiben bei den Demo-Agenten (2.7) bewusst
+// „unbekannt – ab Agent 2.8“.
+const GRUNDSCHUTZ = {
+  "Musterbau GmbH": {
+    template: "grundschutz",
+    forbidden: { host: "PC-VOGEL", software: [["AnyDesk", "8.0.1", "AnyDesk Software GmbH"]] },
+    noBitlocker: "PC-WEBER",
+  },
+};
+
+// Schreibt die Grundschutz-Demo EINES Kunden (Erst-Seed und Nachzug seedGrundschutzForCustomer).
+async function seedGrundschutzRows(w, { c, customerId, agents, at, now }) {
+  const sc = GRUNDSCHUTZ[c.name];
+  if (!sc) return;
+  const compliance = require("./lib/compliance");
+  const v = compliance.validateRules(compliance.TEMPLATES[sc.template].rules);
+  if (v.error) throw new Error(`Demo-Grundschutz ${c.name}: ${v.error}`);
+  // Kundenrichtlinie: die vorhandene Zeile (der Erst-Seed legt sie oben an) oder eine neue ohne Einstellungen.
+  let policyId = w.dry ? w.fake() : null;
+  if (!w.dry) {
+    const cur = await w.query(`SELECT id FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1`, [customerId]);
+    policyId = cur.rows[0] ? cur.rows[0].id
+      : (await w.ins("rmm_policies", { scope: "customer", customer_id: customerId, settings: J({}), updated_by: TECH.a, updated_at: at(2 * 24 * 60) })).id;
+  }
+  for (const [kind, r] of Object.entries(v.rules)) {
+    await w.ins("rmm_policy_rules", {
+      policy_id: policyId, kind, config: J(r.config), severity: r.severity, active: r.active, updated_by: TECH.a,
+      created_at: at(2 * 24 * 60), updated_at: at(2 * 24 * 60),
+    }, { skipConflict: true });
+  }
+  const nameKey = w.dry ? () => "" : require("./software-inventory").nameKey;
+  const fa = agents.get(sc.forbidden.host);
+  if (fa) {
+    for (const [name, version, publisher] of sc.forbidden.software) {
+      await w.ins("rmm_device_software", {
+        agent_id: fa.id, name, version, publisher, install_date: isoDay(now - 6 * DAY).replace(/-/g, ""), arch: "x64", name_key: nameKey(name), seen_at: at(60),
+      }, { skipConflict: true });
+    }
+  }
+  // Ohne BitLocker: der jüngste Messwert des Geräts sagt „Nicht aktiviert“ (die übrigen Werte bleiben);
+  // hat das Gerät noch keinen Messwert, bekommt es einen (sonst bliebe die Regel „unbekannt“).
+  const nb = agents.get(sc.noBitlocker);
+  if (nb && nb.general_device_id) {
+    const upd = await w.query(
+      `UPDATE rmm_device_metrics SET bitlocker = 'Nicht aktiviert'
+        WHERE general_device_id = $1 AND collected_at = (SELECT max(collected_at) FROM rmm_device_metrics WHERE general_device_id = $1)`,
+      [nb.general_device_id]);
+    if (!upd.rowCount) {
+      await w.ins("rmm_device_metrics", {
+        general_device_id: nb.general_device_id, agent_id: nb.id, collected_at: at(3), cpu_percent: 9, mem_percent: 41, mem_total_gb: 16,
+        disks: J([{ drive: "C:", freeGb: 182.4, totalGb: 476 }]), uptime_seconds: 3 * 86400, logged_on_user: "",
+        pending_reboot: false, defender_ok: true, firewall_ok: true, bitlocker: "Nicht aktiviert",
+      });
+    }
   }
 }
 
@@ -938,7 +1004,7 @@ const COUNT_LABELS = {
   rmm_incident_events: "Vorfall-Ereignisse", rmm_jobs: "Jobs", rmm_job_runs: "Job-Läufe", rmm_job_run_targets: "Job-Ziele",
   rmm_scripts: "Skripte", rmm_script_versions: "Skript-Fassungen", rmm_maintenance: "Wartungsfenster",
   rmm_network_scans: "Netzwerk-Scans", rmm_notification_rules: "Alarmregeln", rmm_notification_log: "Benachrichtigungen",
-  rmm_policies: "Richtlinien", rmm_reboot_requests: "Neustart-Rückfragen", rmm_remote_sessions: "Fernsitzungen",
+  rmm_policies: "Richtlinien", rmm_policy_rules: "Soll-Vorgaben (Grundschutz)", rmm_reboot_requests: "Neustart-Rückfragen", rmm_remote_sessions: "Fernsitzungen",
   rmm_remote_grants: "Fernsteuerungs-Rechte", rmm_terminal_sessions: "Terminal-Sitzungen", rmm_terminal_input: "Terminal-Eingaben",
   rmm_snmp_targets: "SNMP-Ziele", rmm_snmp_status: "SNMP-Status", rmm_sync_suggestions: "Abgleich-Vorschläge",
   rmm_sync_field_rules: "Abgleich-Feldregeln", m365_tenants: "M365-Tenants", m365_users: "M365-Benutzer",
@@ -1498,6 +1564,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   await seedBackupRows(w, { c, customerId, agents, at, alertTime });
   await seedAvRows(w, { c, customerId, agents, at, alertTime });
   await seedHealthRows(w, { c, customerId, agents, at, alertTime, now });
+  await seedGrundschutzRows(w, { c, customerId, agents, at, now });
 
   // --- Netzwerk-Scan, SNMP -----------------------------------------------------------------------
   if (sc.networkScan) {
@@ -1890,6 +1957,23 @@ async function seedHealthForCustomer(db, c, customerId, { now = Date.now(), coun
   return { counts };
 }
 
+// Nachzug Grundschutz (Paket G2) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über das,
+// was da ist: hat die Richtlinie des Kunden schon eine Soll-Vorgabe, passiert nichts (wer die Vorgaben
+// am Demo-Kunden von Hand geändert hat, behält sie).
+async function seedGrundschutzForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  if (!GRUNDSCHUTZ[c.name]) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const at = (minAgo) => new Date(now - minAgo * MIN);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const have = await db.query(
+    `SELECT 1 FROM rmm_policy_rules r JOIN rmm_policies p ON p.id = r.policy_id WHERE p.scope = 'customer' AND p.customer_id = $1 LIMIT 1`, [customerId]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  await seedGrundschutzRows(w, { c, customerId, agents, at, now });
+  return { counts };
+}
+
 // Zahlen für --dry-run: derselbe Code ohne Datenbank.
 async function dryRunCounts(customers) {
   const per = [];
@@ -1906,7 +1990,7 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
-  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, healthCurve,
+  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, GRUNDSCHUTZ, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedGrundschutzForCustomer, healthCurve,
   dryRunCounts, demoGuid, enrollToken,
 };

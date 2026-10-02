@@ -144,6 +144,15 @@ test("Datensicherung: letzter Erfolg gegen Tage, kein Auftrag ist Abweichung, Ü
   assert.equal(ev("backup_last_success_max_days", { days: 3 }, {}).state, "unknown");
 });
 
+test("Knapp über der Grenze: Zahl und Urteil widersprechen sich nie („über 3 Tagen“ statt „3 Tagen“)", () => {
+  const b = ev("backup_last_success_max_days", { days: 3 }, { backup: { monitoring: true, at: ago(0.1), jobs: 1, staleDays: 3.4 } });
+  assert.equal(b.state, "deviation");
+  assert.match(b.detail.text, /^Seit über 3 Tagen keine erfolgreiche Sicherung/);
+  assert.match(ev("patch_backlog_max_days", { days: 30 }, { patches: { at: ago(0.1), ages: [30.5] } }).detail.text, /ältestes über 30 Tage/);
+  assert.match(ev("reboot_pending_max_days", { days: 14 }, { metrics: { at: ago(0.01), pendingReboot: true, rebootDays: 14.2 } }).detail.text, /seit über 14 Tagen/);
+  assert.match(ev("av_signatures_max_days", { days: 7 }, { av: { at: ago(0.1), status: "ok", sigAgeDays: 7.5 } }).detail.text, /über 7 Tage alt/);
+});
+
 test("Update-Rückstand: kritische/wichtige Updates älter als die Grenze, ohne Suche unbekannt", () => {
   const p = (ages, at = ago(0.5)) => ({ patches: { at, ages } });
   assert.equal(ev("patch_backlog_max_days", { days: 30 }, p([3, 29.9])).state, "ok");
@@ -167,7 +176,9 @@ test("Neustart: ausstehend länger als erlaubt ist Abweichung, kürzer erfüllt,
 test("Verschlüsselung: BitLocker aktiviert/nicht aktiviert/entschlüsselt, leer unbekannt", () => {
   const m = (bitlocker) => ({ metrics: { at: ago(0.01), bitlocker } });
   assert.equal(ev("disk_encryption", {}, m("Aktiviert")).state, "ok");
+  assert.equal(ev("disk_encryption", {}, m("On")).state, "ok", "Rohwert von Get-BitLockerVolume");
   assert.equal(ev("disk_encryption", {}, m("Nicht aktiviert")).state, "deviation");
+  assert.equal(ev("disk_encryption", {}, m("Off")).state, "deviation");
   assert.equal(ev("disk_encryption", {}, m("FullyDecrypted")).state, "deviation");
   assert.equal(ev("disk_encryption", {}, m("")).state, "unknown");
   assert.equal(ev("disk_encryption", {}, m("EncryptionInProgress")).state, "unknown");
