@@ -75,6 +75,20 @@ test("Katalog: policy.deviation (Grundschutz, Paket G2) gehört doku, braucht Ge
   assert.match(validateEvent(ev("policy.deviation"), { app: "tickets" }).error || "", /doku/);
 });
 
+test("Katalog: maintenance.started/-ended (Wartung-Delta, Paket G1) gehören doku, brauchen Bereich und Ziel, Recht rmm.view", () => {
+  for (const [type, severity] of [["maintenance.started", "info"], ["maintenance.ended", "ok"]]) {
+    const e = catalogEntry(type);
+    assert.ok(e, type);
+    assert.equal(e.producer, "doku");
+    assert.equal(e.severity, severity);
+    assert.deepEqual(e.fields, { scope: "string", target: "string" });
+    assert.equal(e.perm, "rmm.view");
+    assert.equal(validateEvent(ev(type), { app: "doku" }).error, undefined);
+    assert.match(validateEvent(ev(type), { app: "tickets" }).error, /gehört zu doku/);
+    assert.match(validateEvent(ev(type, { data: { scope: "device" } })).error, /Pflichtfeld fehlt: data.target/);
+  }
+});
+
 // --- Validierung ----------------------------------------------------------------------------------
 test("Erzeuger: eine App darf nur ihre eigenen Typen senden", () => {
   assert.equal(validateEvent(ev("device.offline"), { app: "doku" }).error, undefined);

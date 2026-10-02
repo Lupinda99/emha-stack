@@ -89,3 +89,21 @@ test("Gesundheitsscore: Tageswerte je Gerät und Kunde 400 Tage", () => {
     assert.equal(rule.sql, `DELETE FROM ${t} WHERE day < (now() - interval '400 days')::date`);
   }
 });
+
+// Wartung-Delta (Paket G1, Migration 066): Serien legen Woche für Woche konkrete Zeilen an — abgeschlossene Fenster
+// und Termine fallen nach 400 Tagen; Serienzeilen (recurrence) und laufende bzw. kommende Fenster nie.
+test("Wartungsfenster: abgeschlossene Zeilen nach 400 Tagen, nie Serienzeilen oder Kommendes", () => {
+  const rule = r.RETENTION.find((x) => x.table === "rmm_maintenance");
+  assert.ok(rule);
+  assert.equal(rule.days, 400);
+  assert.match(rule.sql, /^DELETE FROM rmm_maintenance WHERE recurrence IS NULL AND LEAST\(ends_at, COALESCE\(ended_at, ends_at\)\) < now\(\) - interval '400 days'$/);
+});
+
+
+test("Wartungsserien: Serienzeilen erst 400 Tage nach Ende bzw. Enddatum", () => {
+  const rule = r.RETENTION.find((x) => x.table === "rmm_maintenance (Serien)");
+  assert.ok(rule);
+  assert.equal(rule.days, 400);
+  assert.ok(rule.sql.startsWith("DELETE FROM rmm_maintenance WHERE recurrence IS NOT NULL AND (ended_at < now() - interval '400 days' OR "));
+  assert.ok(rule.sql.includes("COALESCE(recurrence->>'until', '9999-12-31') < to_char(now() AT TIME ZONE 'Europe/Berlin' - interval '400 days', 'YYYY-MM-DD')"));
+});

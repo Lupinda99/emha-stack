@@ -17,7 +17,8 @@
 const hs = require("./health-score");
 const { alive } = require("./alive-customer");
 const { PENDING_PATCH_SQL } = require("./patch-states");
-const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
+const maintenance = require("./maintenance");
+const { DEVICE_IN_MAINTENANCE_SQL } = maintenance;
 const { safeDateSql } = require("./field-validate");
 
 const DAY_MS = 86400000;
@@ -56,12 +57,31 @@ async function loadAgents(db, { agentIds = null, customerId = null } = {}) {
 // Anteil der Stunden ohne Messwerte in den letzten 7 Tagen (Stundenwerte aus retention.js). Ganz ohne
 // Stundenwerte keine Aussage: entweder sammelt das Gerät keine Messwerte, oder es ist die ganze Woche
 // aus — das sagt schon „offline seit …". Ein Agent, der jünger als ein Tag ist, ebenfalls nicht.
-function offlineShare(hours, agent, now) {
+//
+// Wartung-Delta (Paket G1): ein Gerät, das in einem Wartungsfenster bewusst aus war (Migration, Umzug), ist nicht
+// unzuverlässig. Mit opts.windows ([{ from, to }] aus maintenance.windowsForDevices) und opts.hourStarts (die
+// Stunden mit Messwerten) zählen die Stunden, die ein Fenster auch nur berührt, weder als erwartet noch als
+// online. Bleiben so weniger als 24 erwartete Stunden übrig oder wurde außerhalb der Fenster nie gemessen, gibt
+// es keine Aussage (statt 100 % offline). Ohne Fenster oder Stundenliste gilt die bisherige Rechnung.
+function offlineShare(hours, agent, now, { windows = [], hourStarts = null } = {}) {
   if (!(hours > 0)) return null;
   const enrolled = agent.enrolled_at ? new Date(agent.enrolled_at).getTime() : now - 7 * DAY_MS;
   const expected = Math.min(168, Math.floor((now - enrolled) / 3600000));
   if (expected < 24) return null;
-  return Math.max(0, Math.min(1, 1 - hours / expected));
+  const spans = (windows || []).map((w) => [new Date(w.from).getTime(), new Date(w.to).getTime()]).filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a);
+  if (!spans.length || !hourStarts) return Math.max(0, Math.min(1, 1 - hours / expected));
+  const top = Math.floor(now / 3600000) * 3600000;
+  const online = new Set(hourStarts.map((h) => new Date(h).getTime()));
+  let want = 0, got = 0;
+  for (let k = 1; k <= expected; k += 1) {
+    const start = top - k * 3600000;
+    const end = start + 3600000;
+    if (spans.some(([a, b]) => a < end && b > start)) continue;
+    want += 1;
+    if (online.has(start)) got += 1;
+  }
+  if (want < 24 || !(got > 0)) return null;
+  return Math.max(0, Math.min(1, 1 - got / want));
 }
 
 async function loadInputs(db, agents, { now = Date.now() } = {}) {
@@ -69,9 +89,10 @@ async function loadInputs(db, agents, { now = Date.now() } = {}) {
   const devs = [...new Set(agents.map((a) => a.general_device_id).filter(Boolean))];
   const at = new Date(now);
   if (!ids.length) return new Map();
-  const [hourlyRes, patchRes, avRes, threatRes, policyRes, backupRes, metricRes, alertRes] = await Promise.all([
+  const [hourlyRes, patchRes, avRes, threatRes, policyRes, backupRes, metricRes, alertRes, windowMap] = await Promise.all([
     db.query(
-      `SELECT general_device_id AS id, count(*) FILTER (WHERE samples > 0)::int AS hours
+      `SELECT general_device_id AS id, count(*) FILTER (WHERE samples > 0)::int AS hours,
+              COALESCE(array_agg(hour) FILTER (WHERE samples > 0), '{}') AS hour_list
          FROM rmm_device_metrics_hourly
         WHERE general_device_id = ANY($1::int[])
           AND hour >= date_trunc('hour', $2::timestamptz) - interval '168 hours' AND hour < date_trunc('hour', $2::timestamptz)
@@ -118,9 +139,12 @@ async function loadInputs(db, agents, { now = Date.now() } = {}) {
          FROM rmm_alerts
         WHERE general_device_id = ANY($1::int[]) AND status IN ('open', 'acknowledged')
         GROUP BY general_device_id`, [devs]),
+    // Wartungsfenster der letzten 7 Tage je Gerät: diese Stunden zählen im Offline-Anteil nicht mit.
+    devs.length ? maintenance.windowsForDevices(db, devs, { from: new Date(now - 168 * 3600000 - 3600000), to: at }) : new Map(),
   ]);
 
   const hourly = new Map(hourlyRes.rows.map((r) => [r.id, r.hours]));
+  const hourLists = new Map(hourlyRes.rows.map((r) => [r.id, r.hour_list]));
   const patches = new Map(patchRes.rows.map((r) => [r.agent_id, { highOver30: r.high_over30, highOver7: r.high_over7, failed: r.failed }]));
   const backups = new Map(backupRes.rows.map((r) => [r.agent_id, { jobs: r.jobs, failed: r.failed, staleDays: num(r.stale_days) }]));
   const metrics = new Map(metricRes.rows.map((r) => [r.id, r]));
@@ -151,7 +175,9 @@ async function loadInputs(db, agents, { now = Date.now() } = {}) {
     out.set(a.id, {
       lastSeenAt: iso(a.seen),
       inMaintenance: a.in_maintenance === true,
-      offlineShare7d: a.general_device_id ? offlineShare(hourly.get(a.general_device_id) || 0, a, now) : null,
+      offlineShare7d: a.general_device_id
+        ? offlineShare(hourly.get(a.general_device_id) || 0, a, now, { windows: windowMap.get(a.general_device_id) || [], hourStarts: hourLists.get(a.general_device_id) || [] })
+        : null,
       patches: patches.get(a.id) || null,
       av: avInput,
       backup: backups.get(a.id) || null,

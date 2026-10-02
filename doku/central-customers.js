@@ -747,7 +747,7 @@ function sortAttentionItems(items) {
   });
 }
 
-async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention } = {}) {
+async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention } = {}) {
   const index = await customerIndex(pool);
   const items = [];
 
@@ -1037,6 +1037,19 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       })));
     } catch (err) {
       console.error("Attention (Grundschutz):", err.message);
+    }
+  }
+
+  // Dauerwartung (Paket G1): ein Einzelfenster, das länger als 7 Tage in Wartung hält, wird geprüft — Serien sind
+  // gewollt dauerhaft. Die Zeilen kommen von außen (server.js: maintenanceAttention); scheitert das, fehlt nur dieser Befund.
+  if (typeof maintenanceAttention === "function") {
+    try {
+      items.push(...(await maintenanceAttention({
+        link: (localId) => deepLink(domain, index, localId, "/rmm/wartung"),
+        customer: (localId) => attentionCustomer(index, localId),
+      })));
+    } catch (err) {
+      console.error("Attention (Dauerwartung):", err.message);
     }
   }
 
@@ -1388,7 +1401,7 @@ async function buildReconcile(pool) {
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
 // `auditExport` (P12, zentrales Protokoll): Handler aus lib/audit-export.js für /audit-export —
 // dieselbe Prüfung wie die Console-Pfade, Absender aber nur settings.
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention }) {
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
@@ -1421,7 +1434,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
         .catch(next);
     }
     if (path === "/attention") {
-      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention })
+      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention })
         .then((data) => res.json(data))
         .catch(next);
     }

@@ -248,7 +248,7 @@ async function renderRmmAdmin() {
         ${kpiTileHtml({ label: "Fernwartung (global)", value: rmmAdminLevelText(p.level), sub: p.customers ? `${plural(p.customers, "Kunde hat", "Kunden haben")} eine eigene Richtlinie` : "kein Kunde weicht ab", href: "#/rmm/richtlinien" })}
         ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "danger" : "ok", href: rmmAdminStopHref(s.stops) })}
         ${kpiTileHtml({ label: "Warten auf Freigabe", value: String(s.agents.pending), sub: `${s.agents.active} Agenten aktiv${s.agents.quarantined ? `, ${s.agents.quarantined} in Quarantäne` : ""}`, tone: s.agents.pending ? "warn" : "", href: "#/rmm/agenten" })}
-        ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? "Alarme ruhen dort" : "keins", href: "#/rmm/wartung" })}
+        ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? `Alarme ruhen dort${s.maintenanceSeries ? ` · ${plural(s.maintenanceSeries, "Serie", "Serien")}` : ""}` : s.maintenanceSeries ? plural(s.maintenanceSeries, "Serie geplant", "Serien geplant") : "keins", href: "#/rmm/wartung" })}
       </div>
     </section>
     <div class="dash-grid mt-4">
@@ -256,7 +256,7 @@ async function renderRmmAdmin() {
         row("richtlinien", "Richtlinien", "#/rmm/richtlinien", `Global: Fernwartung <strong>${escapeHtml(rmmAdminLevelText(p.level))}</strong>, Windows Update ${escapeHtml(({ off: "nicht verwaltet", scan: "nur erkennen", approve: "nach Freigabe", auto: "automatisch" })[p.patchMode] || String(p.patchMode))}; Richtlinien für ${plural(p.roles, "Geräterolle", "Geräterollen")}, ${plural(p.customers, "Kunde", "Kunden")}, ${plural(p.locations, "Standort", "Standorte")}, ${plural(p.devices, "Gerät", "Geräte")}`),
         row("checks", "Checks und Vorlagen", "#/rmm/checks", `${own(s.checks, "aktiv")}; ${plural(s.checks.templates, "Vorlage", "Vorlagen")} im Einsatz`),
         row("benachrichtigungen", "Benachrichtigungen", "#/rmm/benachrichtigungen", s.notifications.global + s.notifications.customers ? own(s.notifications, "Regeln aktiv") : `<span class="status-warn"><span aria-hidden="true">!</span> keine Regel — Alarme gehen an niemanden</span>`),
-        row("wartung", "Wartungsfenster", "#/rmm/wartung", s.maintenanceActive ? `${s.maintenanceActive} aktiv` : "keins aktiv"),
+        row("wartung", "Wartungsfenster", "#/rmm/wartung", `${s.maintenanceActive ? `${s.maintenanceActive} aktiv` : "keins aktiv"}${s.maintenanceSeries ? `, ${plural(s.maintenanceSeries, "Serie", "Serien")}` : ""}`),
       ])}
       ${card("Software", [
         row("software", "Softwarekatalog", "#/rmm/software", own(s.software, "Pakete")),
@@ -512,7 +512,7 @@ async function renderCustomerRmmSettings(customerId) {
       </section>
       <section class="dash-card">
         <header class="dash-card-head"><h2>Wartungsfenster</h2><a class="btn btn-ghost btn-sm" href="#/rmm/wartung?kunde=${cid}">Wartungsfenster dieses Kunden</a></header>
-        <p class="m-0">${s.maintenanceActive ? `<span class="status-warn"><span aria-hidden="true">!</span> ${plural(s.maintenanceActive, "Fenster aktiv", "Fenster aktiv")} — Alarme ruhen dort</span>` : "Keins aktiv."}</p>
+        <p class="m-0">${s.maintenanceActive ? `<span class="status-warn"><span aria-hidden="true">!</span> ${plural(s.maintenanceActive, "Fenster aktiv", "Fenster aktiv")} — Alarme ruhen dort</span>` : "Keins aktiv."}${s.maintenanceSeries ? ` ${plural(s.maintenanceSeries, "Serie läuft", "Serien laufen")}.` : ""}</p>
       </section>
     </div>
     <section class="dash-card mt-4" id="rmm-sec-swupdates"></section>

@@ -13,6 +13,7 @@ const jobEngine = require("./job-engine");
 const policies = require("./policies");
 const policyStore = require("./policy-store");
 const maintenance = require("./lib/maintenance");
+const maintenanceSeries = require("./lib/maintenance-series");
 // Nur für invalidateWatchCache: eine neue Dienst-/Prozess-Überwachung soll mit dem nächsten
 // Heartbeat beim Agenten ankommen, nicht erst nach Ablauf des Caches.
 const { invalidateWatchCache, newToken, sha256 } = require("./agent-api");
@@ -1001,8 +1002,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     return days > 365 ? null : Math.max(0, Math.round(days));
   }
 
-  // --- Wartungsmodus (R6) ------------------------------------------------------------------------
-  // Liste: aktive und geplante Fenster (Vorgabe) oder auch vergangene (all=1), optional je Kunde/Gerät.
+  // --- Wartungsmodus (R6, Wartung-Delta G1) ------------------------------------------------------
+  // Liste: aktive, geplante Fenster und Serien (Vorgabe) oder auch vergangene (all=1), optional je Kunde/Gerät.
+  // Jede Zeile trägt ihr Zustandswort (state: aktiv · geplant · Serie · beendet, mit Zeichen), eine Serie ihren
+  // Klartext (recurrence_text), ein Termin einer Serie die Kennung der Serienzeile (series_master_id).
   app.get("/api/rmm/maintenance", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const customerId = intId(req.query.customer_id);
@@ -1010,23 +1013,36 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const all = String(req.query.all || "") === "1";
     const { rows } = await pool.query(
       `SELECT m.*, c.name AS customer_name, l.name AS location_name, gd.name AS device_name,
-              (${maintenance.ACTIVE_SQL("m")}) AS active
+              sm.id AS series_master_id, (${maintenance.ACTIVE_SQL("m")}) AS active
          FROM rmm_maintenance m JOIN customers c ON c.id = m.customer_id AND c.deleted_at IS NULL
          LEFT JOIN locations l ON l.id = m.location_id
          LEFT JOIN general_devices gd ON gd.id = m.general_device_id
+         LEFT JOIN rmm_maintenance sm ON sm.series_id = m.series_id AND sm.recurrence IS NOT NULL AND m.recurrence IS NULL
         WHERE ($1::int IS NULL OR m.customer_id = $1)
           AND ($2::int IS NULL OR m.scope = 'customer'
                OR (m.scope = 'device' AND m.general_device_id = $2)
                OR (m.scope = 'location' AND m.location_id = (SELECT location_id FROM general_devices WHERE id = $2)))
           AND ($2::int IS NULL OR m.customer_id = (SELECT customer_id FROM general_devices WHERE id = $2))
-          AND ($3 OR (m.ended_at IS NULL AND m.ends_at > now()))
-        ORDER BY (${maintenance.ACTIVE_SQL("m")}) DESC, m.starts_at DESC
+          AND ($3 OR (m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now())
+                  OR (m.recurrence IS NOT NULL AND m.ended_at IS NULL
+                      AND COALESCE(m.recurrence->>'until', '9999-12-31') >= to_char(now() AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD')))
+        ORDER BY (${maintenance.ACTIVE_SQL("m")}) DESC,
+                 (m.recurrence IS NOT NULL AND m.ended_at IS NULL) DESC,
+                 (m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now()) DESC,
+                 CASE WHEN m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now() THEN m.starts_at END ASC,
+                 m.starts_at DESC
         LIMIT 200`,
       [customerId, deviceId, all]);
-    res.json({ items: rows, scopes: maintenance.SCOPE_LABELS, maxDays: maintenance.MAX_DAYS });
+    const now = new Date();
+    const items = rows.map((m) => ({
+      ...m, state: maintenance.stateOf(m, now), recurrence_text: m.recurrence ? maintenanceSeries.describeRecurrence(m.recurrence) : "",
+    }));
+    res.json({ items, scopes: maintenance.SCOPE_LABELS, maxDays: maintenance.MAX_DAYS });
   });
 
-  // Anlegen — einzeln oder für viele Geräte auf einmal (deviceIds, aus "Alle Geräte").
+  // Anlegen — einzeln oder für viele Geräte auf einmal (deviceIds, aus "Alle Geräte"). Mit `recurrence`
+  // ({ weekdays, startTime, durationMin, until? }) entsteht eine Wochenserie statt eines Einzelfensters; mit
+  // `preferPatching` bevorzugt die Patch-Engine dieses Fenster bzw. die Termine der Serie für Updates.
   app.post("/api/rmm/maintenance", async (req, res) => {
     if (!requirePermission(req, res, "rmm.alerts.ack")) return;
     const b = req.body || {};
@@ -1034,9 +1050,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       ? [...new Set(b.deviceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 1000) : null;
     if (deviceIds && !deviceIds.length) return res.status(400).json({ error: "Keine Geräte gewählt." });
     const targets = deviceIds ? deviceIds.map((id) => ({ ...b, scope: "device", deviceId: id })) : [b];
+    const isSeries = b.recurrence !== undefined && b.recurrence !== null;
     const values = [];
     for (const t of targets) {
-      const v = maintenance.validateWindow(t);
+      const v = isSeries ? maintenanceSeries.validateSeries(t) : maintenance.validateWindow(t);
       if (v.error) return res.status(400).json({ error: v.error });
       values.push(v.value);
     }
@@ -1059,31 +1076,102 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const actor = currentUser(req);
     const ids = [];
     for (const v of values) {
+      const where = { deviceId: v.scope === "device" ? v.deviceId : undefined, locationId: v.scope === "location" ? v.locationId : undefined };
+      const prefer = v.preferPatching ? ", Patches bevorzugt" : "";
+      if (isSeries) {
+        const made = await maintenanceSeries.createSeries(pool, v, { actor });
+        ids.push(made.id);
+        await logAudit(pool, { customerId: v.customerId, entityType: "rmm_maintenance", entityName: v.label, action: "maintenance-series-created", ...where, actor,
+          detail: `Wartungsserie (${maintenance.SCOPE_LABELS[v.scope]}): ${maintenanceSeries.describeRecurrence(v.recurrence)}${prefer}${v.reason ? ` — ${v.reason}` : ""}` });
+        continue;
+      }
       const row = (await pool.query(
-        `INSERT INTO rmm_maintenance (scope, customer_id, location_id, general_device_id, starts_at, ends_at, reason, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        `INSERT INTO rmm_maintenance (scope, customer_id, location_id, general_device_id, starts_at, ends_at, reason, created_by, prefer_patching)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
         [v.scope, v.customerId, v.scope === "location" ? v.locationId : null, v.scope === "device" ? v.deviceId : null,
-         v.startsAt, v.endsAt, v.reason, actor])).rows[0];
+         v.startsAt, v.endsAt, v.reason, actor, v.preferPatching])).rows[0];
       ids.push(row.id);
-      await logAudit(pool, { customerId: v.customerId, entityType: "rmm_maintenance", entityName: v.label, action: "maintenance-started",
-        deviceId: v.scope === "device" ? v.deviceId : undefined, locationId: v.scope === "location" ? v.locationId : undefined, actor,
-        detail: `Wartung (${maintenance.SCOPE_LABELS[v.scope]}) bis ${v.endsAt.toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}${v.reason ? ` — ${v.reason}` : ""}` });
+      await logAudit(pool, { customerId: v.customerId, entityType: "rmm_maintenance", entityName: v.label, action: "maintenance-started", ...where, actor,
+        detail: `Wartung (${maintenance.SCOPE_LABELS[v.scope]}) bis ${v.endsAt.toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}${prefer}${v.reason ? ` — ${v.reason}` : ""}` });
     }
-    res.json({ created: ids.length, ids });
+    res.json(isSeries ? { created: ids.length, ids, series: true, text: maintenanceSeries.describeRecurrence(values[0].recurrence) } : { created: ids.length, ids });
   });
+
+  // Name des Ziels einer Zeile (Gerät, Standort oder Kunde) für den Verlauf.
+  const maintenanceLabel = async (m) => {
+    const r = (await pool.query(
+      `SELECT COALESCE(gd.name, l.name, c.name) AS name FROM customers c
+         LEFT JOIN general_devices gd ON gd.id = $2 LEFT JOIN locations l ON l.id = $3 WHERE c.id = $1`,
+      [m.customer_id, m.general_device_id, m.location_id])).rows[0];
+    return (r && r.name) || `Wartung #${m.id}`;
+  };
+  const seriesAuditBase = async (m, actor) => ({
+    customerId: m.customer_id, entityType: "rmm_maintenance", entityName: await maintenanceLabel(m),
+    deviceId: m.general_device_id || undefined, locationId: m.location_id || undefined, actor,
+  });
+  const deDay = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
 
   app.post("/api/rmm/maintenance/:id/end", async (req, res) => {
     if (!requirePermission(req, res, "rmm.alerts.ack")) return;
     const actor = currentUser(req);
+    const id = intId(req.params.id);
+    // Eine Serie beendet sich anders als ein Fenster: keine neuen Termine, noch nicht begonnene verschwinden,
+    // der laufende bleibt bis zu seinem Ende.
+    const found = id ? (await pool.query("SELECT id FROM rmm_maintenance WHERE id = $1 AND recurrence IS NOT NULL", [id])).rows[0] : null;
+    if (found) {
+      const out = await maintenanceSeries.endSeries(pool, id, { actor });
+      if (out.error) return res.status(out.code).json({ error: out.error });
+      await logAudit(pool, { ...(await seriesAuditBase(out.series, actor)), action: "maintenance-series-ended",
+        detail: `Serie beendet (${maintenanceSeries.describeRecurrence(out.series.recurrence)})${out.removed ? `, ${out.removed} geplante Termine entfernt` : ""}` });
+      return res.json({ ...out.series, removed: out.removed });
+    }
     const { rows } = await pool.query(
       `UPDATE rmm_maintenance m SET ended_at = now(), ended_by = $2
         WHERE m.id = $1 AND m.ended_at IS NULL AND m.ends_at > now() RETURNING m.*`,
-      [intId(req.params.id), actor]);
+      [id, actor]);
     if (!rows[0]) return res.status(409).json({ error: "Dieses Wartungsfenster ist schon beendet." });
     const m = rows[0];
     await logAudit(pool, { customerId: m.customer_id, entityType: "rmm_maintenance", entityName: `Wartung #${m.id}`, action: "maintenance-ended",
       deviceId: m.general_device_id || undefined, locationId: m.location_id || undefined, actor, detail: "vorzeitig beendet" });
     res.json(m);
+  });
+
+  // Serie ändern: Enddatum (null = unbefristet), „Patches bevorzugt", Grund. Der Rhythmus ändert sich nicht
+  // (dafür eine neue Serie anlegen und diese beenden) — so bleibt jeder angelegte Termin erklärbar.
+  app.patch("/api/rmm/maintenance/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.alerts.ack")) return;
+    const actor = currentUser(req);
+    const id = intId(req.params.id);
+    const row = id ? (await pool.query("SELECT * FROM rmm_maintenance WHERE id = $1", [id])).rows[0] : null;
+    if (!row) return res.status(404).json({ error: "Wartungsfenster nicht gefunden." });
+    if (!row.recurrence) return res.status(409).json({ error: "Nur Wartungsserien lassen sich ändern. Ein einzelnes Fenster beenden und neu anlegen." });
+    const v = maintenanceSeries.validateSeriesPatch(req.body, row);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const out = await maintenanceSeries.updateSeries(pool, id, v.value);
+    if (out.error) return res.status(out.code).json({ error: out.error });
+    const parts = [];
+    if ("until" in v.value) parts.push(v.value.until ? `bis ${deDay(v.value.until)}` : "ohne Enddatum");
+    if ("preferPatching" in v.value) parts.push(v.value.preferPatching ? "Patches bevorzugt" : "Patches nicht mehr bevorzugt");
+    if ("reason" in v.value) parts.push(`Grund: ${v.value.reason || "–"}`);
+    await logAudit(pool, { ...(await seriesAuditBase(out.series, actor)), action: "maintenance-series-updated",
+      detail: `Serie geändert (${maintenanceSeries.describeRecurrence(out.series.recurrence)}): ${parts.join(", ")}${out.removed ? `; ${out.removed} geplante Termine entfernt` : ""}` });
+    res.json({ ...out.series, removed: out.removed, recurrence_text: maintenanceSeries.describeRecurrence(out.series.recurrence) });
+  });
+
+  // Serie löschen: Serienzeile und noch nicht begonnene Termine; laufende und vergangene bleiben als Verlauf.
+  app.delete("/api/rmm/maintenance/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.alerts.ack")) return;
+    const actor = currentUser(req);
+    const id = intId(req.params.id);
+    const row = id ? (await pool.query("SELECT * FROM rmm_maintenance WHERE id = $1", [id])).rows[0] : null;
+    if (!row) return res.status(404).json({ error: "Wartungsserie nicht gefunden." });
+    if (!row.recurrence) return res.status(409).json({ error: "Nur Wartungsserien lassen sich löschen. Ein einzelnes Fenster lässt sich beenden." });
+    const base = await seriesAuditBase(row, actor);
+    const out = await maintenanceSeries.deleteSeries(pool, id);
+    if (out.error) return res.status(out.code).json({ error: out.error });
+    await logAudit(pool, { ...base, action: "maintenance-series-deleted",
+      detail: `Serie gelöscht (${maintenanceSeries.describeRecurrence(row.recurrence)})${out.removed ? `, ${out.removed} geplante Termine entfernt` : ""}` });
+    res.json({ deleted: true, id, removed: out.removed });
   });
 
   // --- Gruppen (Kap. 63–65) ---------------------------------------------------------------------

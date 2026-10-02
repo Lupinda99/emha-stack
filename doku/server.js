@@ -253,6 +253,8 @@ app.use(
     healthAttention: (opts) => require("./lib/health-score-store").attentionItems(pool, opts),
     // „n Geräte mit verbotener Software" (Grundschutz, Paket G2).
     grundschutzAttention: (opts) => require("./lib/compliance-store").attentionItems(pool, opts),
+    // „Dauerwartung prüfen“: Einzelfenster über 7 Tage (Wartung-Delta, Paket G1).
+    maintenanceAttention: (opts) => require("./lib/maintenance").attentionItems(pool, opts),
   })
 );
 
@@ -4981,6 +4983,21 @@ setInterval(async () => {
     console.error("Neustart-Steuerung fehlgeschlagen:", err.message);
   }
 }, 60 * 1000).unref();
+// Wartungsserien (lib/maintenance-series.js, Paket G1): jede Minute die Termine der nächsten sieben Tage
+// anlegen (idempotent, UNIQUE (series_id, starts_at)) und Beginn/Ende der Wartungsfenster als Ereignis
+// melden. Erst nach den Migrationen (die Spalten kommen mit 066); der erste Lauf kurz nach dem Start.
+const maintenanceSeries = require("./lib/maintenance-series");
+async function runMaintenanceSeries() {
+  if (!migrationsReady) return;
+  try {
+    const r = await maintenanceSeries.tick(pool);
+    if (r && (r.created || r.started || r.ended)) console.log(`Wartungsserien: ${r.created} Termine angelegt, ${r.started} Fenster begonnen, ${r.ended} beendet`);
+  } catch (err) {
+    console.error("Wartungsserien fehlgeschlagen:", err.message);
+  }
+}
+setTimeout(runMaintenanceSeries, 20 * 1000).unref();
+setInterval(runMaintenanceSeries, 60 * 1000).unref();
 // Softwarebestand (software-inventory.js): alle 10 min bis zu 20 Geräte, deren Liste älter als 24 h
 // ist; Schwachstellenabgleich mit der NVD alle 2 Stunden (begrenzt, Ratenlimit der NVD).
 setInterval(async () => {
@@ -5040,7 +5057,7 @@ setInterval(async () => {
     // intakeState: das Gesundheits-Tor kennt den Fehlalarm-Schutz des Check-Laufs (Re-Audit R1, N5).
     const r = await patchEngine.tick(pool, { logAudit, intakeState: rmmMonitor.intakeState() });
     if (r && (r.scans || r.installs || r.released)) {
-      console.log(`Patches: ${r.scans} Suchen, ${r.installs} Installationen angestoßen, ${r.released} hängende Installationen freigegeben`);
+      console.log(`Patches: ${r.scans} Suchen, ${r.installs} Installationen angestoßen, ${r.released} hängende Installationen freigegeben${r.waiting ? `, ${r.waiting} warten auf ein bevorzugtes Wartungsfenster` : ""}`);
     }
   } catch (err) {
     console.error("Patch-Lauf fehlgeschlagen:", err.message);

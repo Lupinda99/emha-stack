@@ -37,7 +37,7 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Monitor | Eine dauerhafte Prüfung im Monitoring, zum Beispiel „Webseite antwortet“ oder „Zertifikat läuft nicht ab“. |
 | Heartbeat | Ein Monitor andersherum: ein Backup-Job oder Skript meldet sich regelmäßig. Bleibt die Meldung aus, gibt es Alarm. |
 | Quittieren | Einen Alarm als gesehen markieren. Er wird leiser, verschwindet aber nicht, bis das Problem behoben ist. |
-| Wartungsfenster | Zeitraum geplanter Arbeiten, in dem das Monitoring keine Alarme auslöst. |
+| Wartungsfenster | Zeitraum geplanter Arbeiten, in dem das Monitoring keine Alarme auslöst; einmalig oder als wöchentliche Serie, auf Wunsch mit „Patches bevorzugt“. |
 | Statusseite | Öffentliche Seite je Kunde mit dem Zustand seiner überwachten Dienste. |
 | Notfallkarte | Einseitiger Aushang für den Kunden mit Verhaltensregeln und Anrufliste. |
 | Freigabe / Datei-Anfrage | Link im Dateiversand zum Herunterladen bzw. zum Hochladen durch den Kunden. |

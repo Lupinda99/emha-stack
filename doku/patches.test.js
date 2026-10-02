@@ -70,3 +70,76 @@ test("Installationsergebnis: 2 und 3 sind Erfolg", () => {
   // Einzelnes Objekt statt Liste (PowerShell macht aus einem Element kein Array).
   assert.equal(p.normalizeInstall({ result: { installed: { id: ID, resultCode: 3 } } }).items[0].ok, true);
 });
+
+// --- Bevorzugte Wartungsfenster (Wartung-Delta, Paket G1) ---------------------------------------------------
+
+const H = 3600000;
+const D = 24 * H;
+const T0 = new Date("2026-10-02T08:00:00Z"); // Freitag 10:00 Uhr Berliner Zeit
+const win = (fromH, lenH, id = 1) => ({ id, from: new Date(T0.getTime() + fromH * H), to: new Date(T0.getTime() + (fromH + lenH) * H) });
+
+test("Fensterwahl: ein laufendes bevorzugtes Fenster schlägt das Richtlinienfenster — auch wenn dieses gar nicht offen ist", () => {
+  const pref = win(-1, 3, 7);
+  const c = p.chooseInstallWindow({ preferred: [pref], policyWindow: null, readySince: null, now: T0 });
+  assert.equal(c.mode, "preferred");
+  assert.equal(c.id, 7);
+  assert.equal(c.window.start.getTime(), pref.from.getTime());
+  assert.equal(c.window.end.getTime(), pref.to.getTime());
+  const both = p.chooseInstallWindow({ preferred: [pref], policyWindow: { start: new Date(T0 - 5 * H), end: new Date(T0.getTime() + H) }, readySince: new Date(T0 - 2 * D), now: T0 });
+  assert.equal(both.mode, "preferred", "auch bei offenem Richtlinienfenster gilt das bevorzugte");
+});
+
+test("Fensterwahl: ein kommendes bevorzugtes Fenster in der Ring-Frist lässt den Lauf warten (Richtlinienfenster offen oder nicht)", () => {
+  const next = win(60, 3, 9); // Sonntag 02:00 etwa 2,5 Tage später
+  const policy = { start: new Date(T0 - H), end: new Date(T0.getTime() + 3 * H) };
+  // Ein Update, das seit zwei Tagen fällig ist: Frist = fällig + 7 Tage → das Fenster in 60 h liegt drin.
+  const c = p.chooseInstallWindow({ preferred: [next], policyWindow: policy, readySince: new Date(T0.getTime() - 2 * D), now: T0 });
+  assert.equal(c.mode, "wait");
+  assert.equal(c.id, 9);
+  assert.equal(c.until.getTime(), next.from.getTime());
+  assert.equal(p.chooseInstallWindow({ preferred: [next], policyWindow: null, readySince: new Date(T0.getTime() - 2 * D), now: T0 }).mode, "wait");
+});
+
+test("Fensterwahl: das Fenster darf nicht jenseits der Ring-Frist liegen (sieben Tage nach der Fälligkeit des Updates)", () => {
+  const ready = new Date(T0.getTime() - 6 * D); // seit sechs Tagen fällig → Frist in einem Tag
+  const late = win(30, 3); // beginnt in 30 h = nach der Frist
+  const soon = win(20, 3); // beginnt in 20 h = vor der Frist
+  const policy = { start: new Date(T0 - H), end: new Date(T0.getTime() + 3 * H) };
+  const lateChoice = p.chooseInstallWindow({ preferred: [late], policyWindow: policy, readySince: ready, now: T0 });
+  assert.equal(lateChoice.mode, "policy", "zu spät für dieses Update: wie bisher im Richtlinienfenster");
+  assert.equal(lateChoice.window, policy);
+  assert.equal(p.chooseInstallWindow({ preferred: [soon], policyWindow: policy, readySince: ready, now: T0 }).mode, "wait");
+  // Die Frist selbst ist verstrichen: nie weiter warten.
+  assert.equal(p.chooseInstallWindow({ preferred: [soon], policyWindow: policy, readySince: new Date(T0.getTime() - 8 * D), now: T0 }).mode, "policy");
+  // Genau auf der Fristgrenze zählt das Fenster noch (≤ Frist), eine Sekunde danach nicht.
+  const edge = { id: 3, from: new Date(ready.getTime() + 7 * D), to: new Date(ready.getTime() + 7 * D + 3 * H) };
+  assert.equal(p.chooseInstallWindow({ preferred: [edge], policyWindow: policy, readySince: ready, now: T0 }).mode, "wait");
+  assert.equal(p.chooseInstallWindow({ preferred: [{ ...edge, from: new Date(edge.from.getTime() + 1000) }], policyWindow: policy, readySince: ready, now: T0 }).mode, "policy");
+});
+
+test("Fensterwahl: ohne bevorzugtes Fenster oder ohne fälliges Update bleibt es beim Richtlinienfenster, wie heute", () => {
+  const policy = { start: new Date(T0 - H), end: new Date(T0.getTime() + 3 * H) };
+  assert.deepEqual(p.chooseInstallWindow({ preferred: [], policyWindow: policy, readySince: new Date(T0 - D), now: T0 }), { mode: "policy", window: policy });
+  assert.deepEqual(p.chooseInstallWindow({ policyWindow: null, now: T0 }), { mode: "policy", window: null });
+  // Kommendes Fenster, aber nichts fällig (readySince leer): kein Warten, das Richtlinienfenster bleibt maßgeblich.
+  assert.equal(p.chooseInstallWindow({ preferred: [win(5, 3)], policyWindow: policy, readySince: null, now: T0 }).mode, "policy");
+  // Ein vergangenes Fenster zählt nicht.
+  assert.equal(p.chooseInstallWindow({ preferred: [win(-10, 3)], policyWindow: policy, readySince: new Date(T0 - D), now: T0 }).mode, "policy");
+});
+
+test("Fensterwahl: das erste kommende Fenster entscheidet, ein laufendes geht vor", () => {
+  const first = win(10, 3, 1);
+  const second = win(10 + 7 * 24, 3, 2);
+  const c = p.chooseInstallWindow({ preferred: [first, second], policyWindow: null, readySince: new Date(T0 - D), now: T0 });
+  assert.equal(c.id, 1);
+  const running = win(-1, 3, 5);
+  assert.equal(p.chooseInstallWindow({ preferred: [running, first], policyWindow: null, readySince: new Date(T0 - D), now: T0 }).id, 5);
+});
+
+test("Fälligkeit: frühester Ring-Zeitpunkt der Kandidaten (ringReadyAt) — Ring 0 sofort, Ring 3 nach sieben Tagen", () => {
+  const since = new Map([["a", new Date(T0 - 10 * D)], ["b", new Date(T0 - 3 * D)]]);
+  assert.equal(p.earliestReady(["a", "b"], since, 3).getTime(), T0.getTime() - 3 * D, "Ring 3: a seit 3 Tagen fällig (10 - 7), b erst in 4 Tagen");
+  assert.equal(p.earliestReady(["a", "b"], since, 0).getTime(), T0.getTime() - 10 * D, "Ring 0: sofort");
+  assert.equal(p.earliestReady([], since, 3), null);
+  assert.equal(p.earliestReady(["x"], since, 3), null, "unbekannte Freigabe zählt nicht");
+});
