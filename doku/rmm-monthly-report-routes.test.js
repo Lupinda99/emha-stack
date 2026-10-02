@@ -239,6 +239,26 @@ test("Monatsbericht Virenschutz: Übersichtszeile und Abschnitt mit Geräten und
   assert.ok(!empty.seen.texts.some((t) => t.startsWith("Virenschutz:")));
 });
 
+// Abschnitt „Sicherheits-Grundschutz“ (Paket G2): Übersichtszeile, Tabelle je Vorgabe mit Gerätezahlen
+// und der Hinweis auf „unbekannt“; ohne Vorgaben ein Satz statt Tabelle.
+test("Monatsbericht Grundschutz: Übersichtszeile, Vorgaben mit Gerätezahlen, Hinweis; ohne Vorgaben ein Satz", async () => {
+  const grundschutz = {
+    checkedAt: "2026-10-02T03:45:00.000Z", checkedDay: "2026-10-02", percent: 87, ok: 40, deviation: 6, unknown: 12, high: 2, devices: 4, unknownAgent28: 9,
+    rules: [{ kind: "forbidden_software", label: "Verbotene Software", ok: 3, deviation: 1, unknown: 0, severity: "high" }, { kind: "smb1_disabled", label: "SMBv1 aus", ok: 0, deviation: 0, unknown: 4, severity: "high" }],
+  };
+  assert.equal(RR.grundschutzKpiLine(grundschutz), "Sicherheits-Grundschutz: 87 % der geprüften Vorgaben erfüllt (40 erfüllt, 6 abweichend, 12 unbekannt), davon 2 Abweichungen hoch; Stand 02.10.2026");
+  const { pdf, seen } = pdfStub();
+  await RR.buildReportPdf(pdf, { ...fullReport(null), grundschutz });
+  assert.ok(seen.headings.indexOf("Sicherheits-Grundschutz") > seen.headings.indexOf("Sicherheit"));
+  assert.equal(seen.texts.filter((t) => t.startsWith("Sicherheits-Grundschutz: 87 %")).length, 2, "Übersicht und Abschnitt");
+  const table = seen.tables.find((t) => t.columns[0].label === "Vorgabe");
+  assert.deepEqual(table.rows.map((r) => r.cells), [["Verbotene Software", 3, 1, 0], ["SMBv1 aus", 0, 0, 4]]);
+  assert.ok(seen.texts.some((t) => /zählt nicht in den Prozentwert/.test(t)));
+  const empty = pdfStub();
+  await RR.buildReportPdf(empty.pdf, { ...fullReport(null), grundschutz: null });
+  assert.ok(empty.seen.texts.includes("Für die Geräte dieses Kunden gilt keine Soll-Vorgabe (Grundschutz)."));
+});
+
 test("Monatsbericht Virenschutz: Einzahl/Mehrzahl und dieselbe Gerätezählung wie die Ansicht (F11)", () => {
   const line = (devices, protectedN) => RR.avKpiLine({ counts: { devices, protected: protectedN, noEffective: 0, outdated: 0, unknown: 0 }, threats: [] });
   assert.match(line(1, 1), /^Virenschutz: 1 von 1 Gerät wirksam geschützt,/);

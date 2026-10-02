@@ -567,7 +567,8 @@ async function reportSection(db, customerId) {
   const c = await customerCompliance(db, customerId);
   if (!c.available) return null;
   return {
-    checkedAt: c.checkedAt, percent: c.percent, ok: c.ok, deviation: c.deviation, unknown: c.unknown, high: c.high,
+    checkedAt: c.checkedAt, checkedDay: c.checkedAt ? hs.berlinDay(Date.parse(c.checkedAt)) : null,
+    percent: c.percent, ok: c.ok, deviation: c.deviation, unknown: c.unknown, high: c.high,
     devices: c.devices, unknownAgent28: c.unknownAgent28,
     rules: c.rules.map((r) => ({ kind: r.kind, label: r.label, ok: r.ok, deviation: r.deviation, unknown: r.unknown, severity: r.severity })),
   };

@@ -83,6 +83,15 @@ function summarize(report, { coverage = null, alertsOpenAtEnd = null, bounds = n
       openedInMonth: report.alerts.monthTotal,
       bySeverityOpen: alertsOpenAtEnd ? alertsOpenAtEnd.bySeverity : {},
     },
+    // Sicherheits-Grundschutz (Paket G2): Stand des letzten Abgleichs, nicht des Monats; null ohne Vorgaben.
+    grundschutz: report.grundschutz
+      ? {
+        percent: report.grundschutz.percent, ok: report.grundschutz.ok, deviation: report.grundschutz.deviation,
+        unknown: report.grundschutz.unknown, high: report.grundschutz.high, devices: report.grundschutz.devices,
+        checkedDay: report.grundschutz.checkedDay || null,
+        rules: (report.grundschutz.rules || []).map((r) => ({ kind: r.kind, label: r.label, ok: r.ok, deviation: r.deviation, unknown: r.unknown })),
+      }
+      : null,
   };
   if (bounds) {
     out.from = bounds.start.toISOString();
