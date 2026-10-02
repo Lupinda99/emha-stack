@@ -8,6 +8,35 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Grundschutz, Paket G2, 2026-10-02)
+- **doku – Soll-Vorgaben an den Richtlinien**: Reiter „Soll-Vorgaben“ im Richtlinien-Editor (Global,
+  Geräterolle, Kunde, Standort, Gerät; genaueste Ebene gewinnt, „aus“ nimmt eine Vorgabe von oben zurück).
+  15 Regelarten: verbotene/Pflicht-Software (Muster mit `*`), Mindestversion, Virenschutz aktiv,
+  Signaturalter, Datensicherung, Update-Rückstand, Neustart, BitLocker, Firewall alle Profile sowie ab
+  Agent 2.8 lokale Administratoren, RDP aus/NLA, SMBv1 aus, Manipulationsschutz, Bildschirmsperre. Knopf
+  „Vorlage Grundschutz übernehmen …“. Migration 067 (`rmm_policy_rules`, `rmm_compliance`,
+  `rmm_device_security`). Nur Vergleich — keine Deinstallation, keine Auto-Behebung.
+- **doku – Abgleich und Anzeige**: täglich 05:45 Berlin, nach jedem Inventar/jeder Programmliste und nach
+  Änderungen der Vorgaben; Karte „Grundschutz“ auf der Geräteseite (✓ erfüllt / ! Abweichung /
+  – unbekannt, Befund, seit, Herkunft, Übergabe „Skript ausführen“), Abschnitt „Grundschutz“ in Kunde ›
+  RMM-Einstellungen (Grundschutz n %, Tabelle Abweichungen, Vorgaben je Gerätezahl), Karte im RMM-Dashboard.
+- **Nachweis**: `GET /api/rmm/customers/:id/grundschutz.pdf` (Datum, Richtlinie, Tabelle, Hinweis
+  „unbekannt“) und Abschnitt „Sicherheits-Grundschutz“ im RMM-Monatsbericht und im Kundenbericht (tickets).
+- **Verbunden**: Ereignis `policy.deviation` (neue Abweichung mit Schwere hoch; Katalog und Webhooks),
+  Kachel „Grundschutz n %“ und Attention „n Geräte mit verbotener Software“ im Kundenstamm (Kundenakte
+  zeigt jetzt neun Kacheln je Modul), Gesundheitsscore −15 verbotene Software, −10 fehlende
+  Pflicht-Software, −10 fehlende Verschlüsselung.
+- **Agent 2.8 vorbereitet**: Inventar-Block `security` wird bereinigt angenommen und gespeichert;
+  Feldnamen verbindlich in `docs/rmm/grundschutz-felder.md`.
+- **Demo**: Musterbau-Kundenrichtlinie mit Vorlage Grundschutz (nie die Globalen Einstellungen), AnyDesk auf
+  PC-VOGEL, PC-WEBER ohne BitLocker.
+
+### Behoben (Grundschutz, Paket G2, 2026-10-02)
+- **doku – Kundenbericht ohne RMM-Zahlen**: die interne Route `/api/internal/report/monthly` war seit dem
+  Merge der Welle C nicht eingehängt (verlorenes `app.use(`), der Abschnitt „Geräte und Sicherheit“ im
+  Kundenbericht des Service Desk blieb leer. Wächter `doku/server-wiring.test.js`.
+- **doku – Papierkorb**: die Soll-Vorgaben einer Standort-Richtlinie kommen mit dem Standort zurück.
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt

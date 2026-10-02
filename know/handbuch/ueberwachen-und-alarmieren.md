@@ -786,6 +786,7 @@ Problem wird etwas abgezogen, nie unter 0. Die Stufe steht immer als Zeichen und
 | Speicher | Systemlaufwerk unter 10 % frei −15, unter 20 % frei −5 |
 | Alarme | je offener Alarm mit Schwere hoch (kritisch, Fehler) −15, mittel (Warnung) −5, zusammen höchstens −25 |
 | Neustart | länger als 14 Tage ausstehend −5 |
+| Grundschutz (nur mit Soll-Vorgabe, siehe unten) | verbotene Software installiert −15; Pflicht-Software fehlt −10; Systemlaufwerk nicht verschlüsselt −10 |
 | Garantie | abgelaufen: nur Hinweis, kein Abzug |
 
 **Wo du ihn siehst**
@@ -969,6 +970,72 @@ doku laufende Fernsteuerungen dieser Geräte; wer weitermachen will, schaltet ne
 Stufe, beginnen die Schalter mit deren Werten. Technisches (Intervalle, Rollout-Ringe,
 Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade nichts bewirken
 (etwa das LAPS-Konto bei ausgeschaltetem LAPS), blendet der Editor aus.
+
+## Grundschutz: Soll-Vorgaben, Abweichungen, Nachweis
+
+Verbotene Fernwartungsprogramme, fehlender Virenschutz oder fehlende Datensicherung, alte Updates und
+unverschlüsselte Festplatten sind die häufigsten Einbruchswege bei kleinen Firmen. Der **Grundschutz**
+beschreibt in der Richtlinie, wie ein sicheres Gerät aussieht (**Soll-Vorgaben**), vergleicht das mit dem,
+was die Geräte melden, und zeigt jede **Abweichung** mit Wort und Befund. Er **vergleicht nur** — nichts
+wird automatisch deinstalliert oder behoben.
+
+**Soll-Vorgaben festlegen**: Im Richtlinien-Editor (Globale Einstellungen, eine Geräterolle, ein Kunde,
+ein Standort oder ein Gerät) gibt es den Reiter **Soll-Vorgaben**. Jede Regelart steht dort als eigener
+Block: **Soll-Vorgabe** geerbt / an / aus, dazu **Schwere** (hoch, mittel, niedrig), **Gilt für** (alle
+Geräte, nur Server, nur Arbeitsplätze und Notebooks) und, wo nötig, die Liste oder Zahl. Vorgabe ist
+**aus**. Es vererbt sich wie die Einstellungen: die genaueste Ebene gewinnt, und „aus“ auf einer tieferen
+Ebene nimmt eine Vorgabe von oben zurück (z. B. ein Kunde, der TeamViewer bewusst nutzt). Gespeichert
+wird mit **Speichern** — Einstellungen und Soll-Vorgaben zusammen. Ändern darf, wer Richtlinien bearbeiten
+darf.
+
+**Vorlage Grundschutz übernehmen …** füllt das Formular mit einem guten Anfang (danach prüfen und
+speichern):
+
+| Vorgabe | Wert |
+|---|---|
+| Verbotene Software | TeamViewer*, AnyDesk*, RustDesk*, Splashtop Personal*, uTorrent* — Schwere hoch |
+| Virenschutz aktiv, Signaturen höchstens 7 Tage alt | alle Geräte |
+| Datensicherung erfolgreich, höchstens 3 Tage alt | nur Server |
+| Windows-Updates höchstens 30 Tage offen, Neustart höchstens 14 Tage ausstehend | alle Geräte |
+| BitLocker auf dem Systemlaufwerk, SMBv1 aus, Remotedesktop aus oder nur mit NLA, Manipulationsschutz von Defender an, Firewall in allen Profilen an, Bildschirmsperre nach höchstens 15 Minuten | alle Geräte |
+
+Dazu kannst du **Pflicht-Software** (z. B. der Backup-Agent eines Herstellers), eine **Mindestversion**
+(„Google Chrome = 120“) und die **erlaubten lokalen Administratoren** festlegen. Programmnamen sind Muster
+wie in der Programmliste: `*` steht für beliebige Zeichen, Groß- und Kleinschreibung zählt nicht. Bei den
+Administratoren zählt ohne `\` nur der Kontoname (`Administrator`), mit `\` der ganze Name
+(`KUNDE\Domänen-Admins`).
+
+**Zustand je Regel**: **✓ erfüllt**, **! Abweichung** (mit Befund, etwa „Gefunden: AnyDesk 8.0.1“) oder
+**– unbekannt**. Unbekannt heißt: es gibt noch keinen aktuellen Messwert (älter als 30 Tage zählt nicht),
+oder der Agent liefert das Feld noch nicht — lokale Administratoren, Remotedesktop, SMBv1 und
+Bildschirmsperre kommen mit **Agent 2.8**. Unbekannt zählt nie als erfüllt und nie in den Prozentwert.
+
+**Wo du es siehst**
+
+- **Geräteseite › Überblick**, Karte **Grundschutz**: jede Regel, die für das Gerät gilt, mit Zustand,
+  Befund, „seit“ und woher sie kommt (Link zur Richtlinie). Bei einer Abweichung führt **Skript
+  ausführen** in die Skripte dieses Geräts — ausgeführt wird erst, was du dort wählst, mit Bedenkzeit
+  und Rechten wie immer.
+- **Kunde › RMM-Einstellungen › Grundschutz**: **Grundschutz n %** (erfüllte Regeln über alle aktiven
+  Geräte; unbekannt zählt nicht), die Abweichungen mit Schwere hoch, die Tabelle **Abweichungen** (Gerät,
+  Vorgabe, seit, Schwere, Befund) und je Vorgabe die Zahl der Geräte. **Soll-Vorgaben bearbeiten …**
+  öffnet den Editor der Kundenrichtlinie auf dem Reiter.
+- **RMM › Dashboard**: Karte **Grundschutz** mit den Abweichungen hoch über alle Kunden.
+- **Kundenakte im Kundenstamm**: die Zeile **Grundschutz n %** in der Kachel der Dokumentation; Geräte
+  mit verbotener Software stehen in der Aufgabenliste („n Geräte mit verbotener Software“).
+- **Gesundheitsscore**: verbotene Software −15, fehlende Pflicht-Software −10, fehlende Verschlüsselung −10.
+
+**Nachweis**: **Nachweis als PDF** (Kunde › RMM-Einstellungen › Grundschutz) erzeugt eine Seite für den
+NIS2-Fragebogen oder die Cyber-Versicherung: Datum, Richtlinie, Prozentwert, je Vorgabe die Geräteanzahl
+erfüllt/abweichend/unbekannt, die Abweichungen und der Hinweis, was „unbekannt“ heißt. Der Abruf steht im
+Verlauf des Kunden. Der Monatsbericht (RMM-Monatsbericht und Kundenbericht im Service Desk) hat dazu den
+Abschnitt **Sicherheits-Grundschutz** mit denselben Zahlen.
+
+**Wann abgeglichen wird**: jeden Morgen um 05:45 (beim Start von doku einmal nachgeholt), nach jedem
+Inventar und jeder Programmliste eines Geräts und kurz nach jeder Änderung der Soll-Vorgaben. Wird eine
+Regel mit Schwere **hoch** neu verletzt, entsteht einmal das Ereignis „Grundschutz: neue Abweichung“
+(Zeitleiste des Kunden, Webhook `policy.deviation`) — nicht beim ersten Abgleich einer neuen Regel und
+nicht, wenn nur die Regel geändert wurde, nie für Demo-Kunden. Sehen darf das alles, wer RMM ansehen darf.
 
 ## Viele Geräte auf einmal
 
