@@ -350,4 +350,44 @@ if (!enabled) {
     assert.equal(list.body.maxDays, maintenance.MAX_DAYS);
     assert.deepEqual(list.body.scopes, maintenance.SCOPE_LABELS);
   });
+
+  // Nachbesserung Welle G (Review-Rest): jede Serie legt ihre Termine der nächsten Tage als eigene Zeilen an; viele Serien füllten die
+  // 200 Plätze der Liste, bevor ein später geplantes Einzelfenster drankam. Einzelfenster gehen jetzt vor, und die Kappung ist sichtbar.
+  test("Liste: viele Serientermine verdrängen kein Einzelfenster; Kappung steht in der Antwort (total, truncated)", async () => {
+    const cid = await customer("Viele Serien GmbH");
+    const dev = await device(cid, "SRV-VIELE");
+    const made = await call("POST", "/api/rmm/maintenance", { scope: "device", deviceId: dev, recurrence: rule({ weekdays: [1, 2, 3, 4, 5, 6, 7], durationMin: 60 }) });
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const master = (await q(`SELECT * FROM rmm_maintenance WHERE id = $1`, [made.body.ids[0]])).rows[0];
+    // 230 weitere Termine dieser Serie (frühere Startzeiten als die Einzelfenster unten)
+    await q(
+      `INSERT INTO rmm_maintenance (scope, customer_id, general_device_id, starts_at, ends_at, reason, created_by, series_id)
+       SELECT 'device', $1, $2, now() + interval '2 hours' + (g * interval '20 minutes'), now() + interval '2 hours' + (g * interval '20 minutes') + interval '5 minutes', '', 'tester', $3
+         FROM generate_series(1, 230) AS g`, [cid, dev, master.series_id]);
+    const adhoc = [];
+    for (const days of [20, 21, 22]) {
+      const startsAt = new Date(Date.now() + days * 86400000).toISOString();
+      const r = await call("POST", "/api/rmm/maintenance", { scope: "device", deviceId: dev, startsAt, hours: 2, reason: `Einzel ${days}` });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      adhoc.push(r.body.ids[0]);
+    }
+    const list = await call("GET", `/api/rmm/maintenance?customer_id=${cid}`);
+    assert.equal(list.status, 200);
+    const ids = list.body.items.map((m) => m.id);
+    for (const id of adhoc) assert.ok(ids.includes(id), `Einzelfenster ${id} fehlt in der Liste`);
+    assert.equal(list.body.items.length, 200, "gekappt auf 200");
+    assert.ok(list.body.total > 230 && list.body.truncated === true, `total ${list.body.total}`);
+    assert.equal(list.body.items.some((m) => "total_count" in m), false, "interne Spalte bleibt draußen");
+    // Reihenfolge: Serie (Serienzeile) vor den Einzelfenstern, die vor den Serienterminen
+    const pos = (id) => ids.indexOf(id);
+    assert.ok(pos(master.id) >= 0 && pos(master.id) < Math.min(...adhoc.map(pos)), "die Serienzeile steht vor den Einzelfenstern");
+    const firstInstance = list.body.items.findIndex((m) => m.series_id && !m.recurrence);
+    assert.ok(firstInstance > Math.max(...adhoc.map(pos)), "alle Einzelfenster vor dem ersten Serientermin");
+    // Ohne Kappung: kein Hinweis
+    const other = await customer("Wenige GmbH");
+    const small = await call("GET", `/api/rmm/maintenance?customer_id=${other}`);
+    assert.equal(small.body.truncated, false);
+    assert.equal(small.body.total, 0);
+    assert.deepEqual(small.body.items, []);
+  });
 }

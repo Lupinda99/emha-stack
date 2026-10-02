@@ -105,6 +105,7 @@ test("Treffer: Gerät, Kunde, Standort, RMM, Zahl der Zugangsdaten, fünf Aktivi
   assert.deepEqual(b.rmm.alerts, { total: 3, items: [{ id: 1, title: "Platte voll", severity: "warning", status: "open", opened_at: "2026-10-01T09:00:00Z" }] });
   assert.deepEqual(b.credentials, { count: 3 }, "Gerätepasswort (1) + zwei Schlüssel, nur als Zahl");
   assert.equal(b.activity.length, 1);
+  assert.equal(b.activity[0].label, "Geändert", "deutsche Überschrift aus derselben Quelle wie der Feed der Geräteseite");
   const audit = pool.calls.find((c) => /FROM audit_log/.test(c.sql));
   assert.match(audit.sql, /LIMIT 5\b/, "genau die letzten fünf");
 });

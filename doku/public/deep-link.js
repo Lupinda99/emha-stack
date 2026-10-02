@@ -28,6 +28,8 @@
     "/dokumente": (id) => `/kunden/${id}/it-doku?tab=dokumente`,
     "/assets": (id) => `/kunden/${id}/it-doku?tab=assets`,
     "/agenten": (id) => `/kunden/${id}/geraete?filter=agent`,
+    // Attention „n Geräte nicht abgleichbar (Fernsteuerung)“: die Geräteliste mit genau den betroffenen Geräten.
+    "/fernsteuerung": (id) => `/kunden/${id}/geraete?filter=fernsteuerung`,
     // Einrichtung in der Kundenakte (Paket P13): „Agent-Registrierung" führt auf die Karte
     // Installation (Registrierungs-Profil anlegen) in Kunde › RMM-Einstellungen.
     "/agent-installieren": (id) => `/kunden/${id}/rmm?abschnitt=installation`,

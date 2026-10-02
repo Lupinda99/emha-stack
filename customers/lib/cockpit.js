@@ -35,6 +35,27 @@ function sanitizeItems(raw) {
 
 const CACHE_TTL_MS = 15000;
 
+// Kacheln und Zeilen mit eigenem Recht (`perm`, vom Modul gesetzt — doku: "rmm.view" für alles aus dem RMM)
+// bekommt nur, wer dieses Recht hat; das Feld selbst verlässt den Kundenstamm nicht (Nachbesserung Welle G).
+// Eine NEUE Hülle statt Änderung: das Ergebnis kann aus dem Zwischenspeicher stammen und gilt für den nächsten
+// Aufrufer unverändert. `can(key)` ist die Rechteprüfung des Aufrufers (Admins: immer wahr).
+function withoutGatedItems(apps, can) {
+  return (Array.isArray(apps) ? apps : []).map((app) => {
+    if (!app || !Array.isArray(app.items) || !app.items.some((item) => item && item.perm)) return app;
+    const items = [];
+    for (const item of app.items) {
+      if (!item || !item.perm) {
+        items.push(item);
+        continue;
+      }
+      if (!can(item.perm)) continue;
+      const { perm, ...rest } = item;
+      items.push(rest);
+    }
+    return { ...app, items };
+  });
+}
+
 async function appSummary(app, centralId, { secret, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null, actor = "", groups = [] } = {}) {
   // Der Schlüssel enthält den Kunden: eine 404 heißt hier „diese App kennt DIESEN Kunden nicht"
   // und darf deshalb nie im modulweiten Negativ-Cache landen.
@@ -76,4 +97,4 @@ async function cockpit(centralId, { apps = COCKPIT_APPS, secret, timeoutMs = TIM
   return { apps: results, checkedAt: Date.now() };
 }
 
-module.exports = { cockpit, appSummary, sanitizeItems, TIMEOUT_MS, UNREACHABLE, MAX_ITEMS, MAX_ACTIVITIES, MAX_DEVICES, CACHE_TTL_MS };
+module.exports = { cockpit, appSummary, sanitizeItems, withoutGatedItems, TIMEOUT_MS, UNREACHABLE, MAX_ITEMS, MAX_ACTIVITIES, MAX_DEVICES, CACHE_TTL_MS };

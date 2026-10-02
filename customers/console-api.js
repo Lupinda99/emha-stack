@@ -155,6 +155,19 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
   };
   const fanoutOpts = (c) => ({ secret, fetchImpl, cache, timeoutMs, env, groups: c.groups, actor: c.username });
 
+  // Rechte des Aufrufers aus den Rollen (Einstellungen), für Einträge mit eigenem Recht: die Queue, "Heute", die
+  // Glocke und die Timeline lassen weg, was er ohne dieses Recht nicht sehen darf (z. B. rmm.view). Admins:
+  // null (alles, ohne Nachfrage). Ohne Rechteauskunft die leere Menge — fail-closed.
+  async function permsOf(c) {
+    if (c.groups.includes("admins")) return null;
+    try {
+      const answer = await permissionsFor(c.username);
+      return answer && answer.permissions instanceof Set ? answer.permissions : new Set();
+    } catch {
+      return new Set();
+    }
+  }
+
   router.get("/nav", (req, res) => {
     const c = ctx(req);
     res.json({
@@ -173,6 +186,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     const c = ctx(req);
     const result = await attention(db, {
       ...fanoutOpts(c),
+      perms: await permsOf(c),
       customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
       mine: req.query.mine === "1" || req.query.mine === "true",
       // Ein Aufrufer, der beide Sichten braucht (Dashboard), bekommt "items" (alles) und "mine"
@@ -307,15 +321,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     const c = ctx(req);
     // Ereignisse mit eigenem Recht im Katalog (Zugangsdaten eingesehen, Einmal-Geheimnis abgerufen …)
     // nur mit diesem Recht (lib/console/timeline.js). Ohne Rechteauskunft: gesperrt (fail-closed).
-    let perms = null;
-    if (!c.groups.includes("admins")) {
-      try {
-        const answer = await permissionsFor(c.username);
-        perms = answer && answer.permissions instanceof Set ? answer.permissions : new Set();
-      } catch {
-        perms = new Set();
-      }
-    }
+    const perms = await permsOf(c);
     res.json(timeline(db, {
       customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
       limit: req.query.limit,
@@ -340,7 +346,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
 
   router.get("/today", limitBy(panelLimiter), safe(async (req, res) => {
     const c = ctx(req);
-    res.json(await today(db, { ...fanoutOpts(c), username: c.username }));
+    res.json(await today(db, { ...fanoutOpts(c), perms: await permsOf(c), username: c.username }));
   }));
 
   // Zähler der Glocke: ungelesen im Posteingang plus aktive „Heute"-Einträge (überfällig und heute
@@ -352,7 +358,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     const unread = inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups) });
     let due = null;
     try {
-      const t = await today(db, { ...fanoutOpts(c), username: c.username });
+      const t = await today(db, { ...fanoutOpts(c), perms: await permsOf(c), username: c.username });
       due = { overdue: t.counts.overdue, today: t.counts.today, soon: t.counts.soon, degraded: t.degraded.length, severe: t.counts.severe };
     } catch {
       due = null; // Fan-out gescheitert: der Posteingang zählt trotzdem.

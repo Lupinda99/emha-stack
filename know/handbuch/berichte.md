@@ -29,7 +29,7 @@ Die Reihenfolge ist im PDF und auf dem Bildschirm dieselbe.
 | **Tickets und SLA** | neu, gelöst, zurzeit offen, Reaktions- und Lösungszeit (Median, 90. Perzentil), SLA-Einhaltung als Wort, Ticketliste | Service Desk |
 | **Zeiten** | Verträge und Kontingent, Tätigkeiten je Zeitart und je Mitarbeiter | Service Desk |
 | **Verfügbarkeit** | Gesamtverfügbarkeit, je überwachtem Dienst Verfügbarkeit, Störungen und Ausfallminuten | [Überwachung](app:status) |
-| **Geräte und Sicherheit** | Geräte gesamt und mit Agent, Patch-Stand, Datensicherungsläufe (erfolgreich, Warnung, fehlgeschlagen), Virenschutz-Funde, am Monatsende offene Alarme | [Dokumentation](app:doku) |
+| **Geräte und Sicherheit** | Geräte gesamt und mit Agent, Patch-Stand, Datensicherungsläufe (erfolgreich, Warnung, fehlgeschlagen), Virenschutz-Funde, am Monatsende offene Alarme und — wenn beim Kunden Soll-Vorgaben gelten — der **Sicherheits-Grundschutz** (Prozentwert des letzten Abgleichs, je Vorgabe die Geräte, die erfüllen, abweichen oder unbekannt sind) | [Dokumentation](app:doku) |
 | **Fristen** | alles, was in den nächsten 90 Tagen abläuft oder schon überfällig ist: Verträge, Lizenzen, Zugangsdaten-Erneuerung, Garantie, Domains | Service Desk und Dokumentation |
 | **Zufriedenheit** | Durchschnitt, Zahl der Bewertungen, Antwortquote | Service Desk (nur wenn vorhanden) |
 | **Hinweise** | Quellen ohne Daten und wie die Zahlen gemeint sind | |
@@ -54,6 +54,9 @@ Zustände stehen als Wort und Zeichen, nie nur als Farbe: „✕ überfällig se
 - **Offene Alarme am Monatsende**: zum Monatsende noch nicht gelöst. Zurückgestellte Alarme und interne
   Sonderalarme (Vorfall-Modus, Gesundheits-Tor, Standort offline) zählen nicht.
 - **Fristen**: gerechnet ab dem Tag der Erstellung, nicht ab dem Berichtsmonat.
+- **Sicherheits-Grundschutz**: der Kundenbericht ist eine Lieferung an den Kunden, kein RMM-Werkzeug. Wer ihn
+  erzeugen darf („Leistungsnachweis, Monatsberichte und Auswertungen sehen“), sieht den Block auch ohne das
+  Recht „RMM ansehen“. Ohne Soll-Vorgaben beim Kunden fehlt er ganz.
 
 # Hardwarealter im RMM-Monatsbericht
 

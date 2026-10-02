@@ -178,6 +178,14 @@ async function syncPairs(db, mesh, list, { endSessions = false } = {}) {
       let known = null;
       if (typeof c.nodeGroups === "function") {
         try { known = await c.nodeGroups(); } catch { known = null; }
+        // Eine LEERE Liste ist kein Befund „MeshCentral kennt kein einziges Gerät“, sondern fast sicher ein Fehler (Antwort
+        // abgeschnitten, Gruppen noch nicht geladen). Alle Paare als „ohne Knoten“ vorzumerken verzögerte jeden Entzug um 24 Stunden
+        // und füllte die Aufmerksamkeit mit „nicht abgleichbar“ (Nachbesserung Welle G). Wie bei einer gescheiterten Liste:
+        // jedes Paar direkt versuchen — und den Verdacht melden.
+        if (known && typeof known.size === "number" && known.size === 0) {
+          out.errors.push("Knotenliste: MeshCentral meldete keinen einzigen Knoten (leere Liste) — jedes Paar wird direkt versucht");
+          known = null;
+        }
       }
       for (const p of list) {
         if (known && !known.has(meshNodeId(p.nodeId))) {

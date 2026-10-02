@@ -22,7 +22,7 @@ const { getDb, currentVersion, nextVersion, newId, logChange, findByNormalizedNa
 const { normalizeName, normalizeEmail } = require("./lib/normalize");
 const { nextNumber, numberPrefix, setNumberPrefix, validatePrefix } = require("./lib/numbers");
 const { COCKPIT_APPS } = require("./lib/apps");
-const { cockpit } = require("./lib/cockpit");
+const { cockpit, withoutGatedItems } = require("./lib/cockpit");
 // Dieselbe Regel wie im Browser (public/kpi.js, UMD): RMM-Zeilen der Doku-Kachel nur mit rmm.view.
 const { withoutRmmItems } = require("./public/kpi");
 const { deadlines: fristenDeadlines, parseDays: parseFristenDays } = require("./lib/console/deadlines");
@@ -2058,10 +2058,13 @@ function createApp(options = {}) {
     const apps = cockpitApps.filter((a) => allowed.has(a.slug));
     const caller = authUser(req);
     const result = await cockpit(row.id, { apps, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups });
-    // Ohne Recht „RMM ansehen" fallen „Offene Alarme" und „RMM-Abdeckung" schon hier weg (Live-Befund
-    // Welle B: vorher nur im Browser gefiltert, die Zahlen standen trotzdem in der Antwort). Neue
-    // Hülle statt Änderung — das Ergebnis kann aus dem Zwischenspeicher stammen.
-    res.json(caller.can("rmm.view") ? result : { ...result, apps: withoutRmmItems(result.apps) });
+    // Kacheln mit eigenem Recht (doku kennzeichnet alles aus dem RMM mit `perm`: Offene Alarme, RMM-Abdeckung,
+    // Gesundheitsscore, Grundschutz, die einzelnen stillen Rechner) bekommt nur, wer es hat — je Aufrufer beim
+    // Ausliefern, der Zwischenspeicher bleibt unberührt (Nachbesserung Welle G; Live-Befund Welle B: vorher nur
+    // im Browser gefiltert, die Zahlen standen trotzdem in der Antwort). Ohne Recht „RMM ansehen" zusätzlich die
+    // Beschriftungsregel für ein doku ohne Kennzeichnung (Übergang beim Ausrollen, ältere Stände).
+    const visible = withoutGatedItems(result.apps, caller.can);
+    res.json({ ...result, apps: caller.can("rmm.view") ? visible : withoutRmmItems(visible) });
   });
 
   // Fristen-Zentrale (Paket P17 fristen): alle Fristen dieses Kunden aus doku, status, tickets und

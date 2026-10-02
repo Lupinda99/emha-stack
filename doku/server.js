@@ -3222,7 +3222,8 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     device,
     relations: relations.rows,
     tags: tags.rows,
-    audit: audit.rows,
+    // `label`: deutsche Überschrift aus derselben Quelle wie der Feed der Aktivitäten (lib/rmm-overview-text.js).
+    audit: audit.rows.map((r) => ({ ...r, label: overviewText.auditActionHeading(r.action) })),
     metrics: lastMetrics,
     suggestions: suggestions.rows,
     liveInventory: liveInventory.rows[0] || null,

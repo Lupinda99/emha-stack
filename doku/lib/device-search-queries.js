@@ -26,6 +26,7 @@ async function devicesOverview(pool, customerId, { q = "", limit = 100, offset =
   }
   const limitP = add(limit);
   const offsetP = add(offset);
+  const rmmP = add(Boolean(rmm));
   const { rows } = await pool.query(
     `SELECT gd.id, gd.name, gd.geraetetyp, gd.ip_adresse, gd.location_id,
             gd.last_seen_at, gd.last_source, NULLIF(btrim(gd.os), '') AS os,
@@ -35,6 +36,10 @@ async function devicesOverview(pool, customerId, { q = "", limit = 100, offset =
             (SELECT count(*)::int FROM rmm_alerts al
               WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) AS open_alerts,
             (SELECT a.id FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.status <> 'revoked' LIMIT 1) AS agent_id,
+            -- Fernsteuerungs-Recht, das MeshCentral nicht bestätigen kann (Filter ?filter=fernsteuerung der Attention):
+            -- RMM-Angabe, deshalb nur mit rmm.view (sonst immer false).
+            (${rmmP}::boolean AND EXISTS (SELECT 1 FROM rmm_remote_grants g JOIN rmm_agents ra ON ra.id = g.agent_id
+              WHERE ra.general_device_id = gd.id AND NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL)) AS mesh_unsynced,
             -- Abschluss-Fixrunde 3 (Review M6): Tags für den Tag-Filter von Kunde › Geräte gleich mit,
             -- statt die ganze Geräteliste ein zweites Mal zu laden.
             COALESCE((SELECT array_agg(t.name ORDER BY lower(t.name)) FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id

@@ -1291,7 +1291,7 @@ function dpFeedHtml(audit, limit) {
   if (!items.length) return `<p class="m-0 text-sm muted">Für dieses Gerät wurde noch nichts aufgezeichnet.</p>`;
   const P = window.dokuDevicePage;
   return `<ul class="feed-list">${items.map((x) => `<li>
-    <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><b>${escapeHtml(DP_AUDIT_WORDS[x.action] || x.action)}</b><time datetime="${escapeHtml(String(x.created_at))}" title="${escapeHtml(window.stackFormat.dateTimeSeconds(x.created_at))}">${escapeHtml(P.feedTime(x.created_at))}</time></div>
+    <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><b>${escapeHtml(DP_AUDIT_WORDS[x.action] || x.label || x.action)}</b><time datetime="${escapeHtml(String(x.created_at))}" title="${escapeHtml(window.stackFormat.dateTimeSeconds(x.created_at))}">${escapeHtml(P.feedTime(x.created_at))}</time></div>
     <p>${escapeHtml([dpFeedDetail(x), x.actor || "unbekannt"].filter(Boolean).join(" · "))}</p>
   </li>`).join("")}</ul>`;
 }

@@ -963,15 +963,25 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, setti
       </div>
       <div class="stack" role="tabpanel" id="pol-panel-soll" aria-labelledby="pol-tab-soll"${onSoll ? "" : " hidden"}>${gsRulesPanelHtml(gs)}</div>`
     : `${intro}${policyInheritFoldHtml()}${policyFieldsHtml(ctx)}`;
+  // Der Fuß (.dialog-foot) klebt am unteren Fensterrand, solange das Formular länger ist als das Fenster (tokens.css):
+  // Speichern/Abbrechen und die Fehlermeldung sind immer erreichbar (Nachbesserung Welle G). Er sitzt in einem
+  // Blockbehälter (.stack) statt direkt im Formular, weil shared/form-layout.js das Formular zum Raster macht und
+  // ein klebendes Rasterkind nur innerhalb seiner eigenen Zeile kleben könnte. „Richtlinie entfernen …“ steht
+  // bewusst NICHT im klebenden Fuß: eine Handlung, die man nicht aus Versehen treffen soll, gehört nicht
+  // dauerhaft unter den Daumen (und hielt den Fuß auf dem Handy zweizeilig).
   const saved = await rmmDialog(`
     <h2>${escapeHtml(title)}</h2>
-    <form id="pol-form" class="stack" novalidate>
-      ${body}
-      <p class="field-error" id="pol-error" role="alert" hidden></p>
-      <div class="cluster">
-        <button type="submit" class="btn btn-primary">Speichern</button>
-        <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
-        ${removable ? `<button type="button" class="btn btn-danger ml-auto" data-pol-remove>Richtlinie entfernen …</button>` : ""}
+    <form id="pol-form" novalidate>
+      <div class="stack">
+        ${body}
+        ${removable ? `<div class="cluster"><button type="button" class="btn btn-danger ml-auto" data-pol-remove>Richtlinie entfernen …</button></div>` : ""}
+        <div class="dialog-foot">
+          <p class="field-error" id="pol-error" role="alert" hidden></p>
+          <div class="cluster">
+            <button type="submit" class="btn btn-primary">Speichern</button>
+            <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
+          </div>
+        </div>
       </div>
     </form>`, "pol-form", async (form) => {
     const errEl = form.querySelector("#pol-error");

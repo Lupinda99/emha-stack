@@ -115,6 +115,57 @@ if (!enabled) {
     }
   });
 
+  // Nachbesserung Welle G (Review-Rest): 066 gab laufenden Fenstern die Beginn-Marke ohne Ereignis; ihr Ende kam trotzdem als
+  // maintenance.ended. 077 setzt für diese Fenster auch die Ende-Marke — kein Ende ohne Beginn.
+  test("Migration 077: ein beim Einspielen von 066 laufendes Fenster meldet kein maintenance.ended ohne maintenance.started", async () => {
+    const pre = await freshDb({ upto: "065" });
+    try {
+      const pq = (sql, params) => pre.pool.query(sql, params);
+      const cid = (await pq(`INSERT INTO customers (name) VALUES ('Laufend GmbH') RETURNING id`)).rows[0].id;
+      const ins = async (startH, endH, ended = false) => (await pq(
+        `INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, ended_at)
+         VALUES ('customer', $1, now() + ($2 || ' hours')::interval, now() + ($3 || ' hours')::interval, 'alt', $4) RETURNING id`,
+        [cid, String(startH), String(endH), ended ? new Date() : null])).rows[0].id;
+      const running = await ins(-1, 5);
+      const planned = await ins(24, 26);
+      const past = await ins(-10, -8);
+      const early = await ins(-3, 5, true);
+      await applyMigration(pre.pool, "066");
+      const row = async (id) => (await pq(`SELECT * FROM rmm_maintenance WHERE id = $1`, [id])).rows[0];
+      assert.equal((await row(running)).ended_event_at, null, "vor 077: das Ende würde noch gemeldet");
+      assert.ok((await row(running)).started_event_at);
+      await applyMigration(pre.pool, "077");
+      const afterRunning = await row(running);
+      assert.ok(afterRunning.started_event_at && afterRunning.ended_event_at, "Beginn und Ende stehen als erledigt: kein Ende ohne Beginn");
+      assert.equal(new Date(afterRunning.ended_event_at).getTime(), new Date(afterRunning.ends_at).getTime());
+      const stable = Object.fromEntries(await Promise.all([planned, past, early].map(async (id) => [id, await row(id)])));
+      assert.equal(stable[planned].started_event_at, null, "Geplantes bleibt unberührt: Beginn und Ende werden gemeldet");
+      assert.equal(stable[planned].ended_event_at, null);
+      assert.ok(stable[past].ended_event_at && stable[early].ended_event_at, "Bereits Erledigtes bleibt erledigt");
+      const snapshot = JSON.stringify(await pq(`SELECT id, started_event_at, ended_event_at FROM rmm_maintenance ORDER BY id`).then((r) => r.rows));
+      await applyMigration(pre.pool, "077");
+      assert.equal(JSON.stringify((await pq(`SELECT id, started_event_at, ended_event_at FROM rmm_maintenance ORDER BY id`)).rows), snapshot, "zweimal angewendet = nichts passiert");
+    } finally {
+      await pre.drop();
+    }
+  });
+
+  test("Migration 077: ein vom Takt gemeldetes Fenster (Beginn-Marke = Zeit des Laufs) behält sein Ende; Serien und Zukünftiges bleiben unberührt", async () => {
+    const cid = await customer("Takt-Nachtrag GmbH");
+    const startsAt = new Date(Date.now() - 30 * 60000);
+    const claimedAt = new Date(Date.now() - 29 * 60000 - 123); // der Takt rechnet nie mit exakt starts_at
+    const made = await q(
+      `INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, started_event_at) VALUES ('customer', $1, $2, $3, 'x', $4) RETURNING id`,
+      [cid, startsAt, new Date(Date.now() + 60 * 60000), claimedAt]);
+    const backfilled = await q(
+      `INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, started_event_at) VALUES ('customer', $1, $2, $3, 'x', $2) RETURNING id`,
+      [cid, startsAt, new Date(Date.now() + 60 * 60000)]);
+    await applyMigration(db.pool, "077");
+    const get = async (id) => (await q(`SELECT ended_event_at FROM rmm_maintenance WHERE id = $1`, [id])).rows[0].ended_event_at;
+    assert.equal(await get(made.rows[0].id), null, "gemeldeter Beginn -> das Ende wird gemeldet");
+    assert.ok(await get(backfilled.rows[0].id), "rückwirkende Marke -> kein Ende ohne Beginn");
+  });
+
   test("Migration 066: Serienzeile braucht series_id, genau eine Serienzeile je Serie, ein Beginn je Serie nur einmal", async () => {
     const cid = await customer("Regeln GmbH");
     const sid = crypto.randomUUID();
@@ -344,7 +395,7 @@ if (!enabled) {
     assert.deepEqual(list.map((e) => e.type), ["maintenance.started"]);
     assert.equal(list[0].customer_id, "cccccccc-0000-4000-8000-000000000001");
     assert.equal(list[0].subject.ref, `emha:doku:device:g${dev.id}`);
-    assert.deepEqual(list[0].data, { scope: "device", target: "SRV-TAKT", until: "2026-10-04T03:00:00.000Z", reason: "Patchtag", series: true, patches: true });
+    assert.deepEqual(list[0].data, { scope: "device", target: "SRV-TAKT", until: "2026-10-04T03:00:00.000Z", series: true, patches: true }, "der Grund steht nicht im Ereignis");
     // Nach dem Ende: genau ein maintenance.ended.
     const over = new Date("2026-10-04T03:05:00Z");
     r = await series.tick(db.pool, { now: over });

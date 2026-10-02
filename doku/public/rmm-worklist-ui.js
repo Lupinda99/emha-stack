@@ -482,8 +482,11 @@ async function openMaintenanceDialog(target) {
       <p class="hint m-0" id="mw-prefer-hint">${MW_PREFER_HINT}</p>
       <p class="field-error" id="mw-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary" id="mw-submit">Wartung starten</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
-    </form>`, "mw-form", (form) => {
+    </form>`, "mw-form", async (form) => {
     const weekly = form.querySelector("#mw-kind").value === "weekly";
+    const err = form.querySelector("#mw-error");
+    const submit = form.querySelector("#mw-submit");
+    err.hidden = true;
     const built = dm.payloadFromForm({
       kind: weekly ? "weekly" : "once",
       reason: form.querySelector("#mw-reason").value,
@@ -496,12 +499,25 @@ async function openMaintenanceDialog(target) {
       untilDate: form.querySelector("#mw-until-day").value,
     });
     if (built.error) {
-      const err = form.querySelector("#mw-error");
       err.textContent = built.error;
       err.hidden = false;
       return undefined;
     }
-    return built.payload;
+    const body = target.deviceIds
+      ? { ...built.payload, deviceIds: target.deviceIds }
+      : { ...built.payload, scope: target.scope, customerId: target.customerId, locationId: target.locationId, deviceId: target.deviceId };
+    // Der Server prüft noch einmal (Nachbesserung Welle G): lehnt er ab, bleibt der Dialog offen, die Eingaben bleiben
+    // und der Grund steht im Dialog — nicht als Meldung über einer leeren Seite. Der Knopf ruht, solange die Anfrage läuft.
+    submit.disabled = true;
+    try {
+      return { out: await api("/api/rmm/maintenance", { method: "POST", body: JSON.stringify(body) }) };
+    } catch (e) {
+      err.textContent = e.message;
+      err.hidden = false;
+      return undefined;
+    } finally {
+      submit.disabled = false;
+    }
   }, (form) => {
     const kind = form.querySelector("#mw-kind");
     const dur = form.querySelector("#mw-dur");
@@ -517,14 +533,8 @@ async function openMaintenanceDialog(target) {
     sync();
   });
   if (!answer) return false;
-  const body = target.deviceIds
-    ? { ...answer, deviceIds: target.deviceIds }
-    : { ...answer, scope: target.scope, customerId: target.customerId, locationId: target.locationId, deviceId: target.deviceId };
-  try {
-    const out = await api("/api/rmm/maintenance", { method: "POST", body: JSON.stringify(body) });
-    stackDialog.notice(dm.createdNotice(out));
-    return true;
-  } catch (err) { stackDialog.error(err.message); return false; }
+  stackDialog.notice(dm.createdNotice(answer.out));
+  return true;
 }
 
 // „Wartung jetzt (2 h)": ein Klick am Gerät, nur der Grund wird gefragt (leer erlaubt). Liefert true, wenn angelegt.
@@ -572,18 +582,34 @@ async function openSeriesEditDialog(m) {
       </div>
       <label class="switch-line"><input type="checkbox" role="switch" id="mwe-prefer"${m.prefer_patching ? " checked" : ""} aria-describedby="mwe-prefer-hint"> Patches bevorzugt in diese Fenster</label>
       <p class="hint m-0" id="mwe-prefer-hint">${MW_PREFER_HINT}</p>
-      <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
-    </form>`, "mw-edit", (form) => ({
-    until: form.querySelector("#mwe-until").value || null,
-    reason: form.querySelector("#mwe-reason").value.trim(),
-    preferPatching: form.querySelector("#mwe-prefer").checked,
-  }));
+      <p class="field-error" id="mwe-error" role="alert" hidden></p>
+      <div class="cluster"><button type="submit" class="btn btn-primary" id="mwe-submit">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "mw-edit", async (form) => {
+    const err = form.querySelector("#mwe-error");
+    const submit = form.querySelector("#mwe-submit");
+    err.hidden = true;
+    const built = window.dokuMaintenance.seriesPatchFromForm({
+      until: form.querySelector("#mwe-until").value,
+      reason: form.querySelector("#mwe-reason").value,
+      preferPatching: form.querySelector("#mwe-prefer").checked,
+    });
+    if (built.error) { err.textContent = built.error; err.hidden = false; return undefined; }
+    // Wie beim Anlegen: lehnt der Server ab, bleibt der Dialog offen, die Eingaben bleiben, der Grund steht darin.
+    submit.disabled = true;
+    try {
+      await api(`/api/rmm/maintenance/${m.id}`, { method: "PATCH", body: JSON.stringify(built.payload) });
+      return true;
+    } catch (e) {
+      err.textContent = e.message;
+      err.hidden = false;
+      return undefined;
+    } finally {
+      submit.disabled = false;
+    }
+  });
   if (!answer) return false;
-  try {
-    await api(`/api/rmm/maintenance/${m.id}`, { method: "PATCH", body: JSON.stringify(answer) });
-    stackDialog.notice("Serie gespeichert.");
-    return true;
-  } catch (err) { stackDialog.error(err.message); return false; }
+  stackDialog.notice("Serie gespeichert.");
+  return true;
 }
 
 function maintenanceScopeText(m) {
@@ -619,7 +645,7 @@ async function renderRmmMaintenance(query) {
       ${data.items.length ? `<div class="table-scroll"><table class="data-table is-cards">
         <caption class="sr-only">Wartungsfenster</caption>
         <thead><tr><th scope="col">Bereich</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Wann</th><th scope="col">Ende</th><th scope="col">Grund</th><th scope="col">Von</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${data.items.map((m) => dm.listRowHtml(m, ctx)).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>Keine Wartung ${all ? "eingetragen" : "aktiv oder geplant"}</h2><p>Alle Geräte melden Alarme wie gewohnt.</p></div>`}
+        <tbody>${data.items.map((m) => dm.listRowHtml(m, ctx)).join("")}</tbody></table></div>${dm.truncatedNoteHtml(data)}` : `<div class="empty-state"><h2>Keine Wartung ${all ? "eingetragen" : "aktiv oder geplant"}</h2><p>Alle Geräte melden Alarme wie gewohnt.</p></div>`}
     </section>
     ${may ? `<section class="card mt-4 mw-worklist-form">
       <h2>Kunde oder Standort in Wartung setzen</h2>

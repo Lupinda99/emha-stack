@@ -339,4 +339,62 @@ if (!enabled) {
     await queue.flush();
     assert.deepEqual(seen, [[ids.aAd, ids.aBl].sort()]);
   });
+
+  // Nachbesserung Welle G (Review-Rest): die Sperre sitzt VOR dem Lesen und Rechnen. Vorher rechneten zwei gleichzeitige Läufe
+  // (Tagesjob, Abgleich nach Inventar) beide mit ihrem Stand und gingen erst zum Schreiben nacheinander durch die Sperre: der
+  // langsamere überschrieb den frischeren mit seinem älteren Stand und meldete eine Abweichung, die längst behoben war.
+  test("Abgleich: zwei Läufe gleichzeitig — der langsame rechnet nach dem schnellen auf frischen Daten, überschreibt nichts, meldet nichts Veraltetes", async () => {
+    const cid = await customer("Rennen GmbH", { central: "aaaaaaaa-bbbb-cccc-dddd-000000000150" });
+    const g = await device(cid, "PC-RENNEN");
+    const a = await agent(cid, g, "PC-RENNEN");
+    await metric(g, a, 5, { bitlocker: "Nicht aktiviert" }); // Stand 1: Abweichung (hoch)
+    const before = (await events()).length;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let first = true;
+    // Lauf A hängt am Tor, sobald er eine Verbindung für das Schreiben (bzw. die Sperre) holt.
+    const slowPool = new Proxy(db.pool, {
+      get(target, prop) {
+        if (prop === "connect") return async (...args) => { if (first) { first = false; await gate; } return target.connect(...args); };
+        const value = target[prop];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const slow = store.evaluate(slowPool, { agentIds: [a], now: NOW + 900000, log: quiet });
+    await new Promise((resolve) => setTimeout(resolve, 400)); // A hat (alter Code) schon gelesen und gerechnet — oder wartet (neuer Code)
+    await metric(g, a, 0, { bitlocker: "Aktiviert" }); // behoben
+    await run({ now: NOW + 960000, agentIds: [a] }); // Lauf B, frischer Stand
+    assert.equal(await stateOf(a, "disk_encryption"), "ok");
+    release();
+    await slow;
+    assert.equal(await stateOf(a, "disk_encryption"), "ok", "der langsame Lauf hat den frischeren Stand nicht überschrieben");
+    assert.equal((await events()).length, before, "und keine längst behobene Abweichung gemeldet");
+  });
+
+  test("Abgleich: die Sperre wird vor dem ersten Lesen genommen (Reihenfolge der Aufrufe)", async () => {
+    const order = [];
+    const spy = new Proxy(db.pool, {
+      get(target, prop) {
+        if (prop === "connect") {
+          return async (...args) => {
+            const client = await target.connect(...args);
+            return new Proxy(client, { get(c, p) {
+              if (p === "query") return (sql, ...rest) => { order.push(String(sql).slice(0, 40)); return c.query(sql, ...rest); };
+              const v = c[p];
+              return typeof v === "function" ? v.bind(c) : v;
+            } });
+          };
+        }
+        if (prop === "query") return (sql, ...rest) => { order.push("pool:" + String(sql).replace(/\s+/g, " ").slice(0, 30)); return target.query(sql, ...rest); };
+        const value = target[prop];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await store.evaluate(spy, { agentIds: [ids.aAd], now: NOW + 1000000, log: quiet, emit: false });
+    const lock = order.findIndex((x) => /pg_advisory_xact_lock/.test(x));
+    const firstRead = order.findIndex((x) => x.startsWith("pool:"));
+    assert.ok(lock >= 0 && firstRead >= 0, "beides kommt vor");
+    assert.ok(lock < firstRead, "erst die Sperre, dann gelesen und gerechnet: " + order.slice(0, 4).join(" | "));
+    assert.equal(order[0], "BEGIN");
+  });
 }
