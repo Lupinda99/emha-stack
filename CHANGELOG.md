@@ -36,6 +36,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   `--reset-timeout`), Erfolg an „Done.“ erkannt, externe Anmeldung/unbekanntes Konto/Fehler klar gemeldet, bei
   Zeitüberschreitung remote wieder an und Ausgabe ohne Kennwort. Auswertung in `scripts/secrets/lib.sh`, Tests ohne
   Docker.
+- **tickets – Monatsbericht-PDFs aus der SQLite**: freigegebene Portal-Fassungen liegen als Datei `<portal_ref>.pdf`
+  unter `TICKETS_REPORTS_DIR` (Vorgabe `/data/reports`, neues Volume `tickets_reports`, im Backup-Umfang);
+  Migration 55 baut `portal_reports` mit `file_path` um (pdf darf NULL sein), ein Datenschritt beim Start verschiebt
+  vorhandene BLOBs (gegengelesen, mehrfach ausführbar), täglich verschwinden Dateien ohne Zeile. Download liest die
+  Datei, fehlt sie: 404 „Der Bericht ist nicht mehr verfügbar.“; Zurücknehmen/Ersetzen löscht die Datei mit.
+  Neu: `scripts/test/backup-scope.test.js` prüft den Backup-Umfang gegen `docker-compose.yml`.
 
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die

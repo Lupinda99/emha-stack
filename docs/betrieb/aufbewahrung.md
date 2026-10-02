@@ -11,6 +11,7 @@ Vorgabe — eine Installation, die einen Schalter nie angefasst hat, übernimmt 
 |---|---|---|---|
 | Zentrales Protokoll (settings, alle Apps) | 730 Tage | Löschen **an** (seit H1); `audit_central_delete_enabled` = `false` schaltet ab, `audit_central_retention_days` nur Anzeige | `settings/lib/audit-central.js` `retentionSettings`/`runRetention`, täglich im Sammler; gelöscht wird nur, was ein Tagesanker abdeckt (`docs/betrieb/protokoll.md`) |
 | Export-Pakete des Kundenstamms (`CUSTOMERS_EXPORT_DIR`) | Datei 24 h, Nachweis 90 Tage | fest (`TTL_MS`, `RECORD_KEEP_DAYS`) | `customers/lib/export-package.js` `cleanupExports`, stündlich |
+| Freigegebene Monatsberichte (tickets, `TICKETS_REPORTS_DIR`, Volume `tickets_reports`) | solange die Freigabe besteht | Zurücknehmen oder neu Freigeben löscht die alte Datei; Dateien ohne Zeile täglich weg | `tickets/lib/report-files.js` (`sweepOrphans`) |
 | Papierkorb Kundenstamm | 30 Tage (7–365) | Einstellung „Papierkorb-Frist“ | `customers/lib/trash.js` `purgeExpired`, täglich |
 | Papierkorb doku (Kunde) | 30 Tage | fest (`CUSTOMER_PURGE_DAYS`) | `doku/server.js` `purgeDeletedCustomers`, stündlich |
 | Papierkorb doku (Datensätze) | 30 Tage | fest | `doku/trash.js` `purgeTrash` |

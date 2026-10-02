@@ -8,7 +8,7 @@
 BACKUP_DATABASES="authentik doku know go profile"
 
 # Named Volumes mit echten Nutzerinhalten. Präfix "stack_" kommt erst beim docker-Aufruf dazu.
-BACKUP_VOLUMES="authentik_media know_uploads speak_library share_files doku_uploads go_uploads pass_data labels_data status_data lookup_data customers_data tickets_data runbooks_data emergency_data settings_data remote_data portal_data"
+BACKUP_VOLUMES="authentik_media know_uploads speak_library share_files doku_uploads go_uploads pass_data labels_data status_data lookup_data customers_data tickets_data tickets_reports runbooks_data emergency_data settings_data remote_data portal_data"
 
 # Host-Pfade ausserhalb von Docker-Volumes mit echten Nutzerinhalten (2026-09-17: sites-gateway,
 # siehe docs/superpowers/specs/2026-09-17-client-sites-hosting-design.md). Kein "stack_"-Praefix,
