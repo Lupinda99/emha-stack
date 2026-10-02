@@ -18,7 +18,7 @@ test("Fremde Antworten werden misstrauisch gelesen", () => {
   assert.deepEqual(sanitizeItems({}), []);
   assert.deepEqual(sanitizeItems(null), []);
   assert.deepEqual(sanitizeItems({ items: [{ value: 1 }, null, "x"] }), []);
-  assert.equal(sanitizeItems({ items: Array.from({ length: 30 }, () => ({ label: "x", value: 1 })) }).length, 8);
+  assert.equal(sanitizeItems({ items: Array.from({ length: 30 }, () => ({ label: "x", value: 1 })) }).length, 9, "neun Kacheln je Modul (doku mit Grundschutz)");
   assert.equal(sanitizeItems({ items: [{ label: "L", value: null }] })[0].value, "—");
 });
 
