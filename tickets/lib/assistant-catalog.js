@@ -11,10 +11,10 @@ const ACTIONS = [
   {
     name: "create_ticket",
     title: "Ticket anlegen",
-    description: "Öffnet das Formular für ein neues Ticket, Betreff, Beschreibung, Kunde und Gerät sind vorbefüllt.",
+    description: "Öffnet das Formular für ein neues Ticket zu einem Kunden oder Gerät.",
     params: {
       title: { type: "string", required: true, hint: "Betreff des Tickets" },
-      text: { type: "text", required: false, hint: "Beschreibung des Problems" },
+      text: { type: "text", required: false, hint: "Beschreibung des Problems", label: "Beschreibung" },
       customer: { type: "customer", required: false, hint: "Kunde, für den das Ticket gilt" },
       device: { type: "device", required: false, hint: "Geräteschlüssel aus der Dokumentation" },
     },

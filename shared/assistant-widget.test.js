@@ -126,3 +126,45 @@ test("buildHandoffCard: Parameter stehen aufklappbar in der Karte, Geheimnis-art
   assert.doesNotMatch(pre.textContent, /geheim/);
   assert.match(pre.textContent, /••••••/);
 });
+
+// --- Live-Check 2026-10-02: ehrliche Karte, lesbarer Text, Beispiele aus dem geöffneten Ticket ------
+test("buildHandoffCard: nennt genau die vorbefüllten Felder und den Hinweis des Servers", () => {
+  const doc = fakeDoc();
+  const opts = { appName, onOpen() {}, onCancel() {} };
+  const card = W.buildHandoffCard(doc, { ...HANDOFF, prefilled: ["Titel", "Gerät"], notice: "Kunde „X“ habe ich nicht zugeordnet – bitte im Formular wählen." }, opts);
+  assert.match(card.textContent, /Vorbefüllt: Titel, Gerät/);
+  assert.match(card.textContent, /bitte im Formular wählen/);
+  assert.match(W.buildHandoffCard(doc, { ...HANDOFF, prefilled: [] }, opts).textContent, /Nichts vorbefüllt/);
+  const junk = W.buildHandoffCard(doc, { ...HANDOFF, prefilled: [5, "x".repeat(80), "Titel\nZweite"] , notice: 7 }, opts).textContent;
+  assert.match(junk, /Nichts vorbefüllt/);
+  assert.doesNotMatch(junk, /xxxx|Zweite/);
+  assert.doesNotMatch(W.buildHandoffCard(doc, HANDOFF, opts).textContent, /Vorbefüllt|Nichts vorbefüllt/, "ältere Server ohne Angabe: keine Behauptung");
+});
+
+test("appendRichText: **fett** und Überschriften ohne Sternchen, nur Stack-Adressen werden Links", () => {
+  const doc = fakeDoc();
+  const box = doc.createElement("div");
+  const know = "https://know.example.org/?title=Drucker&from=tickets%3AT-1";
+  W.appendRichText(doc, box, `## Symptom\n**Drucker** druckt nicht.\nIm Wissen anlegen: ${know}.\nFremd: https://evil.example/x und javascript:void(0)`, LOC);
+  assert.deepEqual(findAll(box, (n) => n.tag === "strong").map((n) => n.textContent), ["Symptom", "Drucker"]);
+  const links = findAll(box, (n) => n.tag === "a");
+  assert.equal(links.length, 1);
+  assert.equal(links[0].attrs.href, know, "Satzzeichen am Ende gehört nicht zur Adresse");
+  assert.equal(links[0].textContent, W.describeTarget(know));
+  assert.match(box.textContent, /Fremd: https:\/\/evil\.example\/x und javascript:void\(0\)/);
+  assert.doesNotMatch(box.textContent, /\*\*|##/);
+  assert.match(box.textContent, /\n/, "Zeilen bleiben Zeilen (pre-wrap)");
+  for (const el of doc.created) assert.equal("innerHTML" in el, false, `${el.tag}: innerHTML gesetzt`);
+  const plain = doc.createElement("div");
+  W.appendRichText(doc, plain, "<b>kein Markup</b> 2 * 3 = 6", LOC);
+  assert.equal(plain.textContent, "<b>kein Markup</b> 2 * 3 = 6");
+});
+
+test("fillExamples: Platzhalter aus dem Seitenkontext; ohne gültigen Wert fällt das Beispiel weg", () => {
+  const ex = ["Fasse {ticket} zusammen", "Ähnliche Tickets zu „Drucker“", "Lege einen Wissenseintrag aus {ticket} an"];
+  assert.deepEqual(W.fillExamples(ex, { ticket: "T-1021" }), ["Fasse T-1021 zusammen", "Ähnliche Tickets zu „Drucker“", "Lege einen Wissenseintrag aus T-1021 an"]);
+  assert.deepEqual(W.fillExamples(ex, undefined), ["Ähnliche Tickets zu „Drucker“"]);
+  for (const ticket of ["T-1\n<b>", 5, "x".repeat(41), "", null]) assert.deepEqual(W.fillExamples(ex, { ticket }), ["Ähnliche Tickets zu „Drucker“"], String(ticket));
+  assert.equal(W.fillExamples(Array(10).fill("a"), {}).length, 6);
+  assert.deepEqual(W.fillExamples(null, {}), []);
+});

@@ -603,6 +603,8 @@ const PAGE_ALIASES = { verwaltung: "report" };
 const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new", "zeit"];
 let activeTab = "tickets";
 let activeTicketId = null;
+// { id, label } des zuletzt geladenen Tickets — für window.opsAssistantContext (Beispiele mit {ticket}).
+let assistantTicket = null;
 
 // Query-Teil (z. B. "?customer=5") getrennt vom Pfad, damit ein von außen geöffneter Link wie
 // "#/tickets?customer=5" (Cockpit-Kachel im Kundenstamm) nicht auf "tickets" zurückfällt, weil
@@ -3252,6 +3254,7 @@ async function renderTicketDetail(id) {
     return;
   }
   if (stale()) return false;
+  assistantTicket = { id, label: t.label };
   const customer = customersCache.find((c) => c.id === t.customerId) || null;
   // Regel 1.7: die Akte gehört zu genau einem Kunden — der Kundenchip der Shell zeigt ihn.
   if (customer) syncShellCustomer(customer);
@@ -6701,8 +6704,14 @@ window.opsAssistantAllowedActions = [
   { method: "PATCH", pattern: /^\/api\/tickets\/\d+$/ },
   { method: "POST", pattern: /^\/api\/tickets\/\d+\/time$/ },
 ];
-// Der Assistent bekommt mit, welches Ticket gerade offen ist.
-window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId } : undefined);
+// Der Assistent bekommt mit, welches Ticket gerade offen ist — die Kennung für den Server, die Nummer
+// („T-1021“) für die Beispiele im Widget (Platzhalter {ticket}, shared/assistant-widget.js).
+// assistantTicket steht oben bei activeTicketId (renderTicketDetail setzt es, auch vor dieser Zeile).
+window.opsAssistantContext = () => {
+  if (!activeTicketId) return undefined;
+  const label = assistantTicket && String(assistantTicket.id) === String(activeTicketId) ? assistantTicket.label : undefined;
+  return label ? { ticketId: activeTicketId, ticket: label } : { ticketId: activeTicketId };
+};
 
 // Wird erfüllt, sobald /api/me und /api/meta geladen sind (Rechte): public/work-shell-ui.js baut die Seitenleiste
 // erst dann auf.

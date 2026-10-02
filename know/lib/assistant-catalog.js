@@ -10,7 +10,7 @@ const ACTIONS = [
   {
     name: "create_entry",
     title: "Wissenseintrag anlegen",
-    description: "Öffnet den Editor für einen neuen Wissenseintrag, Titel und Text sind vorbefüllt.",
+    description: "Öffnet den Editor für einen neuen Wissenseintrag (Problem und Lösung, z. B. aus einem Ticket).",
     params: {
       title: { type: "string", required: true, hint: "Titel des Eintrags (Problem in einem Satz)" },
       text: { type: "text", required: false, hint: "Problem und Lösung in Stichworten" },

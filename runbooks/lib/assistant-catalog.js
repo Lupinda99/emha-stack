@@ -10,9 +10,9 @@ const ACTIONS = [
   {
     name: "start_run",
     title: "Runbook starten",
-    description: "Öffnet den Dialog „Durchlauf anlegen“ mit vorbefülltem Kunden, Gerät und Betreff.",
+    description: "Öffnet den Dialog „Durchlauf anlegen“ für einen Kunden und ein Gerät.",
     params: {
-      title: { type: "string", required: false, hint: "Betreff des Durchlaufs (z. B. Name des Mitarbeiters)" },
+      title: { type: "string", required: false, hint: "Betreff des Durchlaufs (z. B. Name des Mitarbeiters)", label: "Betreff" },
       customer: { type: "customer", required: false, hint: "Kunde, für den der Durchlauf gilt" },
       device: { type: "device", required: false, hint: "Geräteschlüssel aus der Dokumentation" },
     },
