@@ -9,10 +9,10 @@ const ACTIONS = [
   {
     name: "print_label",
     title: "Etikett drucken",
-    description: "Öffnet die Etikettenerstellung mit vorbefüllter Zeile, bei Kunde und Gerät mit dem Gerät aus der Dokumentation.",
+    description: "Öffnet die Etikettenerstellung; mit Kunde und Gerät steht das Gerät aus der Dokumentation darauf.",
     params: {
-      title: { type: "string", required: false, hint: "Aufdruck des Etiketts (z. B. Gerätename)" },
-      text: { type: "text", required: false, hint: "Zweite Zeile (z. B. Standort oder Seriennummer)" },
+      title: { type: "string", required: false, hint: "Aufdruck des Etiketts (z. B. Gerätename)", label: "Aufdruck" },
+      text: { type: "text", required: false, hint: "Zweite Zeile (z. B. Standort oder Seriennummer)", label: "Zweite Zeile" },
       customer: { type: "customer", required: false, hint: "Kunde, dessen Geräte übernommen werden" },
       device: { type: "device", required: false, hint: "Geräteschlüssel aus der Dokumentation" },
     },

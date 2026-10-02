@@ -6936,6 +6936,9 @@ function createApp(options = {}) {
       handoff: { entries: ASSISTANT_HANDOFF.sanitizeCatalog(catalog), domain: DOMAIN },
       // Der zweite Modellaufruf nach einer nicht verwertbaren Antwort zählt im Mengenbegrenzer mit.
       retryAllowed: () => assistantLimiter.consume(req),
+      // Geöffnetes Ticket (public/app.js, window.opsAssistantContext): nur eine Kennung, die
+      // interpret() gegen die Liste im Prompt prüft — keine Berechtigung, nur Bezug.
+      pageContext: body.pageContext,
     });
     res.status(result.status).json(result.body);
   });

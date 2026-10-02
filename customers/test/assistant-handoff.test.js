@@ -242,10 +242,12 @@ test("resolveHandoff: unbekannter Name, eigene App und Prototyp-Namen werden abg
   }
 });
 
-test("resolveHandoff: ungültige oder zu lange Parameter → abgelehnt, nie gekürzt", async () => {
+// Live-Check 2026-10-02 (Entscheidung der Hauptsitzung): Übergaben sind Vorbefüllung — ein zu langer
+// Freitext wird gekürzt statt die ganze Übergabe abzulehnen (assistant-handoff-tolerant.test.js).
+test("resolveHandoff: fehlende Pflicht-Parameter → abgelehnt; zu langer Freitext wird gekürzt", async () => {
   const r1 = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "know.create_entry", params: { title: "x".repeat(500) } });
-  assert.equal(r1.ok, false);
-  assert.equal(r1.error, "invalid_params");
+  assert.equal(r1.ok, true);
+  assert.ok(new URL(r1.body.url).searchParams.get("title").length <= 200);
   const r2 = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "know.create_entry", params: {} });
   assert.equal(r2.ok, false);
   const r3 = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "know.create_entry", params: null });
@@ -341,15 +343,15 @@ test("resolveHandoff: das Ergebnis eines Resolvers läuft durch dieselbe Normali
   assert.equal(new URL((await mk(42)).body.url).searchParams.get("text"), null, "kein String → fällt weg");
 });
 
-test("resolveHandoff: zu lange Abfrage (kodiert über 2 KB) hat eine eigene, verständliche Meldung", async () => {
+test("resolveHandoff: zu lange Abfrage (kodiert über 2 KB) wird gekürzt; die Meldung für den Rest bleibt verständlich", async () => {
   const entries = H.sanitizeCatalog([{ app: "know", actions: [{ ...KNOW, params: { title: { type: "string", required: true, hint: "" }, text: { type: "text", required: false, hint: "" }, more: { type: "text", required: false, hint: "" }, extra: { type: "text", required: false, hint: "" } } }] }]);
   const r = await H.resolveHandoff({ entries, domain: "example.org", key: "know.create_entry", params: { title: "ä".repeat(200), text: "ä".repeat(600), more: "ä".repeat(600), extra: "ä".repeat(600) } });
-  assert.equal(r.ok, false);
-  assert.equal(r.error, "too_long");
+  assert.equal(r.ok, true);
+  assert.ok(r.body.url.split("?")[1].length <= H.MAX_QUERY);
   assert.match(H.FAIL_MESSAGES.too_long, /zu lang/);
 });
 
-test("resolveHandoff: Gerätename statt Schlüssel — eindeutig wird er zum Schlüssel, sonst Rückfrage statt Ablehnung", async () => {
+test("resolveHandoff: Gerätename statt Schlüssel — eindeutig wird er zum Schlüssel, mehrdeutig Rückfrage, unbekannt fällt mit Hinweis weg", async () => {
   const asked = [];
   const nameResolvers = {
     device: async (text) => {
@@ -373,17 +375,27 @@ test("resolveHandoff: Gerätename statt Schlüssel — eindeutig wird er zum Sch
   assert.equal(many.error, "clarify");
   assert.equal(many.field, "device");
   assert.match(many.message, /^Welches Gerät meinst du mit „Drucker“\? In Frage kommen: Drucker EG, Drucker OG\.$/);
+  // Unbekannt (optional): die Übergabe kommt ohne Gerät, die Karte sagt es — Pflicht fragt nach.
   const none = await run("Toaster\nim Flur");
-  assert.equal(none.error, "clarify");
-  assert.match(none.message, /Ein Gerät „Toaster im Flur“ finde ich hier nicht/);
-  // Ein Resolver, der wirft, führt ebenfalls zur Rückfrage — nie zu einem geratenen Schlüssel.
+  assert.equal(none.ok, true);
+  assert.equal(none.body.params.device, undefined);
+  assert.match(none.body.notice, /Gerät „Toaster im Flur“ habe ich nicht zugeordnet/);
+  const requiredNone = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "doku.open_device", params: { customer: "c1", device: "Toaster" }, nameResolvers });
+  assert.equal(requiredNone.error, "clarify");
+  assert.match(requiredNone.message, /Ein Gerät „Toaster“ finde ich hier nicht/);
+  // Ein Resolver, der wirft, zählt wie „unbekannt“ — nie ein geratener Schlüssel.
   const broken = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "tickets.create_ticket", params: { title: "t", device: "PC-LAGER" }, nameResolvers: { device: async () => { throw new Error("x"); } } });
-  assert.equal(broken.error, "clarify");
-  // Ohne nameResolvers bleibt es bei der Ablehnung wie bisher.
-  assert.equal((await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "tickets.create_ticket", params: { title: "t", device: "PC-LAGER" } })).error, "invalid_params");
+  assert.equal(broken.ok, true);
+  assert.equal(broken.body.params.device, undefined);
+  // Ohne nameResolvers fällt der Name als optionales Feld ebenfalls weg (statt die Übergabe abzulehnen).
+  const plain = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "tickets.create_ticket", params: { title: "t", device: "PC-LAGER" } });
+  assert.equal(plain.ok, true);
+  assert.equal(plain.body.params.device, undefined);
   // Ein Resolver, der etwas Ungültiges liefert, ist wie „unbekannt“.
   const bad = await H.resolveHandoff({ entries: ENTRIES, domain: "example.org", key: "tickets.create_ticket", params: { title: "t", device: "PC-LAGER" }, nameResolvers: { device: async () => ({ key: "x; DROP" }) } });
-  assert.equal(bad.error, "clarify");
+  assert.equal(bad.ok, true);
+  assert.equal(bad.body.params.device, undefined);
+  assert.doesNotMatch(bad.body.url, /DROP/);
 });
 
 test("scrubIds: interne Kennungen verschwinden aus dem Text, der Rest bleibt lesbar", () => {
