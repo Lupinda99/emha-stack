@@ -8,6 +8,19 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
+- **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
+  Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt
+  („Vorbefüllt: Kunde, Gerät“); der Betreff bleibt leer, der Ticketdialog setzt den Fokus ins Titelfeld.
+  Katalog `tickets.create_ticket`: Betreff/Beschreibung optional, Kunde Pflicht, Gerät optional;
+  Prompt-Regel „Fehlende optionale Angaben sind kein Grund zur Rückfrage“; fragt das Modell trotzdem nach dem
+  Problem, wandelt der Server die Rückfrage in die Übergabe um (`ticketHandoffFromQuestion`). Rückfragen
+  bleiben nur, wenn Gerät oder Kunde unklar sind; ein fehlender Kunde meldet „Für welchen Kunden …?“.
+- **Demo-Seeds**: doku-Garantie von NB-SCHMITT auf 60 Tage (statt 200), damit im Standardzeitraum (90 Tage)
+  beide Musterbau-Notebooks erscheinen (bestehender Demo-Stand wird einmal nachgezogen); know-Eintrag „Drucker
+  druckt nicht mehr …“ gehört jetzt zu Musterbau GmbH (Sichtbarkeit „kunde“, Kennung aus dem Kundenstamm, nicht
+  fürs Portal; für den vorhandenen Eintrag idempotent nachgezogen).
+
 ### Behoben (Live-Check Assistent, 2026-10-02)
 - **Assistent doku/tickets – Übergabe-Karte zuverlässig**: „Lege ein Ticket zu diesem Gerät an“ (doku) endete
   meist in „ungültige oder zu lange Angaben“. Ursachen: Modellantwort mit ```json-Zaun, rohen Umbrüchen,
