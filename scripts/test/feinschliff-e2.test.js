@@ -27,3 +27,12 @@ test("Dichte Tabelle (.data-table.is-compact) bleibt zentral — die Ticket-Vorl
   const sec = app.slice(app.indexOf('data-sec="tpl"'), app.indexOf('data-sec="rec"'));
   assert.match(sec, /<table class="data-table is-compact">/);
 });
+
+test("Demo-Seeds: der Eintrag, auf den tickets das Drucker-Ticket verweist, wird vom know-Seed angelegt", () => {
+  const tickets = read("tickets/seed-demo.js");
+  const block = tickets.slice(tickets.indexOf("const DEMO_KNOW_TICKETS = ["));
+  const entries = [...block.slice(0, block.indexOf("];")).matchAll(/entry:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(entries.length >= 1, "Verknüpfungen in tickets/seed-demo.js gefunden");
+  const know = read("know/seed-demo.js");
+  for (const title of entries) assert.ok(know.includes(`title: "${title}"`), `know-Seed legt „${title}“ an`);
+});
