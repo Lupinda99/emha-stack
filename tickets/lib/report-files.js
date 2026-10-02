@@ -108,6 +108,29 @@ function moveBlobs(db, { dir = reportsDir(), log = console, limit = 500 } = {}) 
   return { moved, failed };
 }
 
+// Rückweg zu moveBlobs (Review Welle G): vor dem Zurückrollen auf eine Fassung vor Migration 55 die
+// Dateien zurück in den BLOB legen. Die alte Fassung liest nur portal_reports.pdf — ohne diesen Schritt
+// lieferte ihr Portal-Download für verschobene Berichte eine leere Antwort. Die Dateien bleiben liegen
+// (nichts geht verloren; startet später wieder eine neue Fassung, verschiebt moveBlobs sie erneut).
+// Mehrfach ausführbar. Fehlt eine Datei, bleibt ihre Zeile unverändert und wird gemeldet.
+// Aufruf im Stack, solange noch das neue Abbild läuft (docs/module/tickets.md, „Datenhaltung“):
+//   docker compose exec tickets node lib/report-files.js --rueckweg
+// Liefert { restored, missing }.
+function restoreBlobs(db, { dir = reportsDir(), log = console } = {}) {
+  const rows = db.prepare("SELECT id, file_path FROM portal_reports WHERE file_path IS NOT NULL AND pdf IS NULL ORDER BY id").all();
+  const done = db.prepare("UPDATE portal_reports SET pdf = ?, file_path = NULL WHERE id = ? AND file_path = ? AND pdf IS NULL");
+  let restored = 0;
+  let missing = 0;
+  for (const r of rows) {
+    const pdf = readReport(dir, r.file_path);
+    if (!pdf || !pdf.length) { missing++; continue; }
+    done.run(pdf, r.id, r.file_path);
+    restored++;
+  }
+  if (missing && log && log.error) log.error(`tickets: ${missing} Monatsbericht(e) ohne Datei in ${dir} — nicht zurück in die Datenbank gelegt`);
+  return { restored, missing };
+}
+
 // Dateien ohne Zeile entfernen (endgültig gelöschter Kunde, abgebrochene Freigabe), halbe
 // Zwischendateien erst nach einer Stunde. Liefert die Zahl entfernter Dateien.
 function sweepOrphans(db, { dir = reportsDir(), now = Date.now() } = {}) {
@@ -130,4 +153,15 @@ function sweepOrphans(db, { dir = reportsDir(), now = Date.now() } = {}) {
   return removed;
 }
 
-module.exports = { NAME_RE, reportsDir, fileNameFor, safePath, writeReport, readReport, removeReport, moveBlobs, sweepOrphans };
+module.exports = { NAME_RE, reportsDir, fileNameFor, safePath, writeReport, readReport, removeReport, moveBlobs, restoreBlobs, sweepOrphans };
+
+// Kommandozeile für den Rückweg (siehe restoreBlobs). Exitcode 0 = alles zurück, 1 = Dateien fehlen.
+if (require.main === module) {
+  if (!process.argv.includes("--rueckweg")) {
+    console.log("Aufruf: node lib/report-files.js --rueckweg   (Monatsberichte vor dem Zurückrollen auf eine Fassung vor Migration 55 zurück in die Datenbank)");
+    process.exit(2);
+  }
+  const r = restoreBlobs(require("./db").getDb());
+  console.log(`tickets: ${r.restored} Monatsbericht(e) zurück in der Datenbank${r.missing ? `, ${r.missing} ohne Datei` : ""}`);
+  process.exit(r.missing ? 1 : 0);
+}

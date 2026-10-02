@@ -83,6 +83,32 @@ test("Datenschritt: Ablage nicht beschreibbar → BLOB bleibt, Fehler gemeldet, 
   assert.equal(RF.moveBlobs(db, { dir, log: { error() {} } }).moved, 1, "nächster Start klappt");
 });
 
+// Review Welle G: Rückweg vor einem Zurückrollen auf eine Fassung vor Migration 55. Die liest nur
+// portal_reports.pdf — ohne diesen Schritt bekäme das Portal für verschobene Berichte eine leere Antwort.
+test("Rückweg: Datei → BLOB (wie vor Migration 55 lesbar), mehrfach ausführbar; fehlende Datei gemeldet, Zeile bleibt", () => {
+  const { db, cust } = legacyDb();
+  migrate(db);
+  const dir = tmpDir("tickets-reports-back-");
+  RF.moveBlobs(db, { dir, log: { error() {} } });
+  const REF2 = "ZyXwVuTsRqPoNmLkJiHgFeDc";
+  db.prepare("INSERT INTO portal_reports (customer_id, month, portal_ref, file_name, pdf, file_path, released_by, released_at) VALUES (?, '2026-08', ?, 'Alt.pdf', NULL, ?, 'a.schmidt', 4)")
+    .run(cust, REF2, `${REF2}.pdf`); // Zeile ohne Datei (Volume verloren)
+  const errors = [];
+  assert.deepEqual(RF.restoreBlobs(db, { dir, log: { error: (m) => errors.push(m) } }), { restored: 1, missing: 1 });
+  // So liest die Fassung vor Migration 55 den Bericht (portal-internal.js: nur die Spalte pdf).
+  const old = db.prepare("SELECT pdf FROM portal_reports WHERE portal_ref = ?").get(REF);
+  assert.ok(old.pdf && Buffer.from(old.pdf).equals(PDF), "BLOB wieder da");
+  assert.equal(db.prepare("SELECT file_path FROM portal_reports WHERE portal_ref = ?").get(REF).file_path, null);
+  assert.ok(fs.existsSync(path.join(dir, `${REF}.pdf`)), "die Datei bleibt liegen (kein Löschen beim Rückweg)");
+  const missing = db.prepare("SELECT pdf, file_path FROM portal_reports WHERE portal_ref = ?").get(REF2);
+  assert.deepEqual([missing.pdf, missing.file_path], [null, `${REF2}.pdf`], "ohne Datei bleibt die Zeile, wie sie war");
+  assert.match(errors[0], /1 Monatsbericht\(e\) ohne Datei/);
+  assert.deepEqual(RF.restoreBlobs(db, { dir, log: { error() {} } }), { restored: 0, missing: 1 }, "zweiter Lauf: nichts mehr zu tun");
+  // Wieder vorwärts (neue Fassung startet erneut): derselbe Bericht wandert wieder in die Datei.
+  assert.equal(RF.moveBlobs(db, { dir, log: { error() {} } }).moved, 1);
+  assert.equal(db.prepare("SELECT pdf FROM portal_reports WHERE portal_ref = ?").get(REF).pdf, null);
+});
+
 test("Dateinamen: nur portal_ref-Zeichen, nie aus dem Verzeichnis heraus", () => {
   const dir = tmpDir("tickets-reports-names-");
   assert.equal(RF.fileNameFor(REF), `${REF}.pdf`);

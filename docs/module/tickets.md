@@ -1903,6 +1903,13 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
   ausführbar, ein Fehler lässt den BLOB stehen. Täglich räumt `sweepOrphans` Dateien ohne Zeile ab
   (z. B. nach dem endgültigen Löschen eines Kunden). Ist die Ablage nicht beschreibbar, lehnt die
   Freigabe mit 503 ab, statt still zu scheitern.
+  **Rückweg** (Zurückrollen auf ein Abbild vor Migration 55): Die alte Fassung liest nur
+  `portal_reports.pdf` und liefert für verschobene Berichte sonst eine leere Antwort. Deshalb, solange
+  noch das neue Abbild läuft, `docker compose exec tickets node lib/report-files.js --rueckweg`
+  (`restoreBlobs`: Datei → BLOB, `file_path = NULL`; mehrfach ausführbar, Exitcode 1 = Dateien
+  fehlen, deren Zeilen bleiben unverändert), danach sofort das alte Abbild ausrollen. Die Dateien
+  bleiben im Volume liegen; ein späterer Start der neuen Fassung verschiebt die Berichte wieder.
+  Schema-Rückbau ist nicht nötig: die alte Fassung kommt mit `file_path` und nullbarem `pdf` zurecht.
 - Tabellen: `customers`, `contracts`, `tickets`, `ticket_comments`, `time_entries`,
   `ticket_events`, `users_seen`, `schema_version` sowie `settings`, `tags`, `ticket_tags`,
   `categories`, `ticket_templates`, `ticket_checklist`, `attachments`, `mail_messages`,
