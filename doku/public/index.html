@@ -113,7 +113,7 @@
   <!-- Routentabelle der Navigation (2026-09-28): Kundenreiter + Umleitung alter Adressen
        (window.dokuNav). Reine Logik, geprüft in nav-map.test.js. Vor app.js: route() greift beim
        ersten Lauf darauf zu. -->
-  <script src="/nav-map.js?v=20260930-ninja10"></script>
+  <script src="/nav-map.js?v=20261002-h2"></script>
   <!-- Gemeinsamer Motor der Arbeitsfläche (Seitenleiste, Schublade, Stern, Verlauf; seit der Tickets-Leiste
        2026-09-30 geteilt mit tickets) — vor work-shell-ui.js, das ihn konfiguriert. -->
   <script src="/shared/work-shell.js"></script>
@@ -128,7 +128,7 @@
   <script src="/device-list-merge.js?v=20260928-nav6"></script>
   <!-- Sortierung/Filter der Kundenliste (reine Logik, customer-list.test.js). Vor app.js. -->
   <script src="/customer-list.js?v=20260928-d2"></script>
-  <script src="/app.js?v=20261002-wG"></script>
+  <script src="/app.js?v=20261002-h2"></script>
   <!-- Seitenleiste, Favoriten, Verlauf, Stern, volle Breite (Ninja-Rahmen 2026-09-30). Nach app.js (api, can,
        loadMe, escapeHtml) und work-shell-map.js. -->
   <script src="/work-shell-ui.js?v=20260930-ninja10"></script>
@@ -166,7 +166,9 @@
   <!-- Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3) -->
   <script src="/rmm-hold-ui.js?v=20260930-ninja5"></script>
   <!-- Skriptbibliothek, Jobs, Massenaktionen (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-automation-ui.js?v=20260930-w0b"></script>
+  <script src="/rmm-automation-ui.js?v=20261002-h2"></script>
+  <!-- Signierte RMM-Befehle (Paket H2): Seite Signierschlüssel und Signierfluss (window.dokuSign) für api(). -->
+  <script src="/rmm-signing-ui.js?v=20261002-h2"></script>
   <!-- Skript-Vorlagenbibliothek "Bibliothek" innerhalb von #/rmm/skripte (Ausbau-Playbook
        2026-09-24, Paket M): fertige PowerShell-Bausteine zum Übernehmen. Nach rmm-automation-ui.js
        (dieselben globalen Helfer: api, escapeHtml, can, loadingHtml) und nach documents-ui.js
@@ -175,7 +177,7 @@
   <!-- Windows Update am Gerät und Freigaben (Agent-Ausbau 2026-09-23). -->
   <script src="/rmm-patches-ui.js?v=20260930-ninja5"></script>
   <!-- Dateien, Registry, Live-Terminal am Gerät (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-access-ui.js?v=20260929-rmm1"></script>
+  <script src="/rmm-access-ui.js?v=20261002-h2"></script>
   <script src="/rmm-software-ui.js?v=20260930-ninja5"></script>
   <!-- Software-Updates (Drittanbieter, WinGet) als Richtlinie (Welle 1, 2026-09-30): Abschnitt in
        Kunde › RMM-Einstellungen. Nach rmm-tools-ui.js (rmmStatusBadge, rmmErrorHtml). -->
@@ -198,7 +200,7 @@
   <script src="/rmm-dashboard-ui.js?v=20261002-wG"></script>
   <!-- rmm-admin-ui.js (2026-09-28): RMM-Verwaltung mit Seitenleiste #/rmm/verwaltung. Nach
        rmm-fleet-ui.js (withRmmTabs) und rmm-tools-ui.js (Richtlinien-Editor, policyGroups). -->
-  <script src="/rmm-admin-ui.js?v=20261002-wG"></script>
+  <script src="/rmm-admin-ui.js?v=20261002-h2"></script>
   <script src="/rmm-notify-ui.js?v=20260930-w0b"></script>
   <script src="/rmm-device-ui.js?v=20260930-ninja1"></script>
   <!-- RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E): Monat wählen, PDF/ZIP herunterladen.

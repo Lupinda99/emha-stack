@@ -10,7 +10,7 @@ const RUN_STATUS = {
   queued: ["info", "wartet"], delivered: ["info", "zugestellt"], running: ["warn", "läuft"],
   success: ["ok", "erfolgreich"], failed: ["danger", "fehlgeschlagen"], warning: ["warn", "Warnung"],
   expired: ["warn", "abgelaufen"], cancelled: ["info", "abgebrochen"], pending: ["info", "wartet"], skipped: ["warn", "übersprungen"],
-  held: ["warn", "gehalten"],
+  held: ["warn", "gehalten"], awaiting_signature: ["info", "wartet auf Signatur"],
 };
 const RUN_TRIGGER = { manual: "von Hand", schedule: "Zeitplan", onboarding: "Onboarding", "mass-action": "Massenaktion", retry: "Wiederholung" };
 
@@ -188,6 +188,7 @@ function runsListHtml(runs) {
         <summary><span class="cluster" style="display:inline-flex;">${runBadge(r.status)} <strong>${what}</strong>${cmd ? ` <code>${escapeHtml(cmd)}</code>` : ""}
           <span class="text-xs muted">${escapeHtml(fmtTime(r.created_at))} · ${escapeHtml(r.created_by || "")}${Number.isInteger(r.exit_code) ? ` · Exit ${r.exit_code}` : ""}</span></span></summary>
         ${r.type !== "RUN_SCRIPT" && r.params && r.params.command ? `<pre class="run-output is-command">${escapeHtml(r.params.command)}</pre>` : ""}
+        ${window.dokuSigning && r.signature_info ? `<p class="text-sm m-0">${window.dokuSigning.commandSignatureHtml(r.signature_info)}</p>` : ""}
         ${outputBlockHtml(r.output)}
       </details></li>`;
   }).join("")}</ul>`;
@@ -263,6 +264,8 @@ async function renderRmmScripts(id) {
   if (id === "neu") return renderScriptEditor(view, null);
   if (id) return renderScriptDetail(view, Number(id));
   const [data, customers] = await Promise.all([api("/api/rmm/scripts"), api("/api/customers").then((r) => r.customers).catch(() => [])]);
+  // Spalte Signatur (Paket H2), sobald eine Richtlinie Signaturen verlangt (warnen/erzwingen).
+  const signCol = Boolean(window.dokuSigning && data.signatureMode && data.signatureMode !== "off");
   const byCat = new Map();
   for (const s of data.items) {
     const k = s.category || "Ohne Kategorie";
@@ -288,18 +291,43 @@ async function renderRmmScripts(id) {
         <h2 class="mt-0">${escapeHtml(cat)}</h2>
         <table class="data-table is-compact is-cards">
           <caption class="sr-only">${escapeHtml(cat)}</caption>
-          <thead><tr><th scope="col">Skript</th><th scope="col">Sprache</th><th scope="col" class="num">Version</th><th scope="col">Gilt für</th><th scope="col">Veröffentlicht</th></tr></thead>
+          <thead><tr><th scope="col">Skript</th><th scope="col">Sprache</th><th scope="col" class="num">Version</th>${signCol ? '<th scope="col">Signatur</th>' : ""}<th scope="col">Gilt für</th><th scope="col">Veröffentlicht</th></tr></thead>
           <tbody>${items.map((s) => `<tr data-customer-id="${s.customer_id || ""}">
             <th scope="row" data-label="Skript"><a class="row-link" href="#/rmm/skripte/${s.id}">${escapeHtml(s.name)}</a>
               ${s.description ? `<div class="text-xs fw-normal muted">${escapeHtml(s.description.slice(0, 140))}</div>` : ""}</th>
             <td data-label="Sprache">${SCRIPT_LANG[s.language]}</td>
             <td data-label="Version" class="num">${s.version || "–"}</td>
+            ${signCol ? `<td data-label="Signatur" class="text-xs">${s.version ? window.dokuSigning.versionSignatureHtml(s.signature) : "–"}</td>` : ""}
             <td data-label="Gilt für">${s.customer_name ? escapeHtml(s.customer_name) : '<span class="muted">alle Kunden</span>'}</td>
             <td data-label="Veröffentlicht" class="text-xs">${escapeHtml(fmtTime(s.published_at))}<br>${escapeHtml(s.published_by || "")}</td>
           </tr>`).join("")}</tbody>
         </table>
       </section>`).join("")}`;
   void customers;
+}
+
+// Signatur einer Version (Paket H2): Zustand als Zeichen und Wort, Knopf „Signieren“ für Bearbeiter, solange
+// eine Richtlinie Signaturen verlangt (warnen/erzwingen) oder die Version schon einmal signiert war.
+function scriptSignatureLineHtml(s, v) {
+  if (!window.dokuSigning || !v.signature) return "";
+  const relevant = (s.signatureMode && s.signatureMode !== "off") || v.signature.signed;
+  if (!relevant) return "";
+  const canSign = can("rmm.scripts.edit") && window.dokuSign && window.dokuSign.capable() && !s.archived_at;
+  const label = v.signature.signed && v.signature.valid ? "Neu signieren …" : "Signieren …";
+  return `<p class="text-sm cluster">${window.dokuSigning.versionSignatureHtml(v.signature)}
+    ${canSign ? `<button type="button" class="btn btn-ghost btn-sm" data-sign-version="${Number(v.version)}">${label}</button>` : ""}</p>`;
+}
+
+// Nach dem Veröffentlichen gleich signieren, wenn der Server eine Nutzlast liefert (eigener Schlüssel in der
+// Vertrauensliste); ohne Schlüssel zeigt api() den Hinweis des Servers. Ein Abbruch lässt die Version unsigniert.
+async function signAfterPublish(scriptId, version, answer) {
+  if (!answer || !answer.signing || !window.dokuSign || !window.dokuSign.capable()) return;
+  try {
+    await window.dokuSign.signVersion(scriptId, version, answer.signing);
+    stackDialog.notice(`Version ${version} veröffentlicht und signiert.`);
+  } catch (err) {
+    stackDialog.warn(`Version ${version} veröffentlicht, aber nicht signiert${err && err.name === "NotAllowedError" ? " (abgebrochen)" : `: ${err.message}`}. Signieren geht jederzeit in der Versionsliste.`);
+  }
 }
 
 async function renderScriptDetail(view, id) {
@@ -327,11 +355,24 @@ async function renderScriptDetail(view, id) {
         <h2 class="mt-0">Version ${v.version}${i === 0 ? " (aktuell)" : ""}</h2>
         <p class="text-sm muted">${escapeHtml(fmtTime(v.published_at))} von ${escapeHtml(v.published_by || "–")} ·
           Zeitlimit ${v.timeout_seconds} s · SHA-256 <code>${escapeHtml(v.sha256.slice(0, 16))}…</code>${v.note ? ` · ${escapeHtml(v.note)}` : ""}</p>
+        ${scriptSignatureLineHtml(s, v)}
         ${(v.parameters || []).length ? `<p class="text-sm"><strong>Parameter:</strong> ${v.parameters.map((p) => `${escapeHtml(p.name)} (${escapeHtml(p.type)}${p.required ? ", Pflicht" : ""})`).join(", ")}</p>` : ""}
         ${s.bodyVisible ? `<pre class="run-output is-command">${escapeHtml(v.body)}</pre>` : `<p class="muted">Den Skripttext sieht nur, wer Skripte ausführen oder bearbeiten darf.</p>`}
       </section>`).join("")}`;
   if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
   view.querySelector("[data-new-version]")?.addEventListener("click", () => renderScriptEditor(view, s, latest));
+  // Signierte Befehle (Paket H2): Version signieren (Windows Hello / Sicherheitsschlüssel) — auch neu nach einem Widerruf.
+  view.querySelectorAll("[data-sign-version]").forEach((btn) => btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      await window.dokuSign.signVersion(s.id, Number(btn.dataset.signVersion));
+      stackDialog.notice(`Version ${btn.dataset.signVersion} signiert.`);
+      renderRmmScripts(String(s.id));
+    } catch (err) {
+      btn.disabled = false;
+      stackDialog.error(err && err.name === "NotAllowedError" ? "Abgebrochen — die Version bleibt unsigniert." : (err.message || "Signieren fehlgeschlagen."));
+    }
+  }));
   view.querySelector("[data-archive]")?.addEventListener("click", async () => {
     const archiving = !s.archived_at;
     if (archiving && !await stackDialog.confirm(`Skript „${s.name}" archivieren? Archivierte Skripte lassen sich nicht mehr ausführen; wiederherstellen kannst du sie jederzeit.`, { title: "Skript archivieren", confirmLabel: "Archivieren" })) return;
@@ -447,9 +488,11 @@ async function renderScriptEditor(view, script, base) {
           customerId: view.querySelector("#sc-cust").value || null,
         });
         const r = await api("/api/rmm/scripts", { method: "POST", body: JSON.stringify(body) });
+        await signAfterPublish(r.id, r.version && r.version.version, r);
         location.hash = `#/rmm/skripte/${r.id}`;
       } else {
-        await api(`/api/rmm/scripts/${script.id}/versions`, { method: "POST", body: JSON.stringify(body) });
+        const r = await api(`/api/rmm/scripts/${script.id}/versions`, { method: "POST", body: JSON.stringify(body) });
+        await signAfterPublish(script.id, r.version, r);
         location.hash = `#/rmm/skripte/${script.id}`;
         renderRmmScripts(String(script.id));
       }

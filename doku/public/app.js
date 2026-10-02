@@ -709,7 +709,10 @@ async function api(path, opts) {
   // Handlung aus einer Ticket-Übergabe: der Kopf X-Via-Ticket lässt doku nach dem Erfolg eine Notiz ins
   // Ticket schreiben (nur für Neustart, Skript, Fernzugriff; ticket-handoff.js headersFor).
   const via = window.dokuTicketHandoff ? window.dokuTicketHandoff.headersFor(opts && opts.method, path) : {};
-  const headers = { ...(opts && opts.body ? { "Content-Type": "application/json" } : {}), ...via };
+  // Signierte Befehle (Paket H2): dieser Browser kann signieren — nur dann legt der Server einen
+  // signaturpflichtigen Befehl als „wartet auf Signatur“ an (rmm-signing-ui.js, lib/signing.js contextFrom).
+  const sign = opts && opts.method && opts.method !== "GET" && window.dokuSign && window.dokuSign.capable() ? { "X-Doku-Sign": "1" } : {};
+  const headers = { ...(opts && opts.body ? { "Content-Type": "application/json" } : {}), ...via, ...sign };
   const res = await fetch(path, {
     ...opts,
     headers: Object.keys(headers).length ? headers : undefined,
@@ -723,6 +726,15 @@ async function api(path, opts) {
     err.data = data;
     throw err;
   }
+  // Wartet auf die Signatur des Technikers: hier signieren (WebAuthn) und dem Aufrufer die Antwort geben,
+  // die die Route ohne Signatur geliefert hätte — jede Ansicht bekommt den Signierfluss ohne eigenen Code.
+  if (res.status === 202 && data && data.status === "awaiting_signature" && data.signing && window.dokuSign) {
+    let wait = 0;
+    try { wait = Number(JSON.parse(opts.body).wait) || 0; } catch { wait = 0; }
+    return window.dokuSign.complete(data, { wait });
+  }
+  // „Unsigniert gesendet“ (Richtlinie warnen ohne Schlüssel oder ohne Signierweg): sagen, nicht verschweigen.
+  if (data && data.signatureNotice && window.stackDialog) window.stackDialog.warn(data.signatureNotice);
   return data;
 }
 
@@ -1013,6 +1025,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // Monatsberichte (Ausbau-Playbook 2026-09-24, Paket E) — rmm-monthly-report-ui.js.
   if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(withRmmAdmin("monatsberichte", renderRmmMonthlyReports()));
   if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(withRmmAdmin("agent-versionen", renderAgentVersions()));
+  // Signierte Befehle (Paket H2): eigene Schlüssel, Vertrauensliste (rmm-signing-ui.js).
+  if (parts[0] === "rmm" && parts[1] === "signierschluessel") return dispatchRoute(withRmmAdmin("signierschluessel", renderSigningKeys()));
   if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(withRmmAdmin("flags", renderFeatureFlags()));
   // rmm-tools-ui.js (Agent-Ausbau 2026-09-23)
   if (parts[0] === "rmm" && parts[1] === "richtlinien") return dispatchRoute(withRmmAdmin("richtlinien", renderRmmPolicies()));
@@ -8831,8 +8845,8 @@ function agentActionsHtml(agent) {
 }
 
 const COMMAND_STATUS_LABELS = {
-  held: "gehalten (Bedenkzeit)", queued: "wartet", delivered: "zugestellt", running: "läuft", success: "erledigt", failed: "fehlgeschlagen",
-  warning: "Warnung", expired: "abgelaufen", cancelled: "abgebrochen",
+  awaiting_signature: "wartet auf Signatur", held: "gehalten (Bedenkzeit)", queued: "wartet", delivered: "zugestellt", running: "läuft",
+  success: "erledigt", failed: "fehlgeschlagen", warning: "Warnung", expired: "abgelaufen", cancelled: "abgebrochen",
 };
 // features (Agent 2.7): zugestellte und laufende Befehle lassen sich dann ebenfalls abbrechen.
 function commandHistoryHtml(items, types, features) {
@@ -8845,12 +8859,15 @@ function commandHistoryHtml(items, types, features) {
       const inFlight = (c.status === "delivered" || c.status === "running") && features && features.cancel
         && c.type !== "CANCEL_COMMAND" && c.type !== "UNINSTALL_AGENT";
       // Bedenkzeit (rmm-hold-ui.js): gehalten = Zeichen + Wort + Restzeit, abbrechbar wie „wartet".
-      const open = c.status === "queued" || c.status === "held" || inFlight;
+      // Signierte Befehle (Paket H2): „wartet auf Signatur“ ebenso abbrechbar; Signatur und Ergebnis des Geräts als Wort.
+      const open = c.status === "queued" || c.status === "held" || c.status === "awaiting_signature" || inFlight;
+      const signature = window.dokuSigning ? window.dokuSigning.commandSignatureHtml(c.signature_info) : "";
       return `<li class="cmd-row cmd-${escapeHtml(c.status)}">
         <span class="cmd-type">${escapeHtml(label)}${params}</span>
         <span class="cmd-status">${c.status === "held" ? holdBadgeHtml(c.hold_until) : COMMAND_STATUS_LABELS[c.status] || escapeHtml(c.status)}${
           Number.isInteger(c.exit_code) && c.status !== "success" ? ` (Exit ${c.exit_code})` : ""}</span>
         <span class="muted cmd-meta">${window.stackFormat.dateTimeSeconds(c.created_at)} · ${escapeHtml(c.created_by || "")}</span>
+        ${signature}
         ${c.output ? `<span class="cmd-output mono">${escapeHtml(c.output.slice(0, 300))}</span>` : ""}
         ${open && can(perm) ? `<button type="button" class="btn btn-ghost btn-sm cmd-cancel-btn" data-id="${c.id}" data-running="${inFlight ? "1" : "0"}">Abbrechen</button>` : ""}
       </li>`;

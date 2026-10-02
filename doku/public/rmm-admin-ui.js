@@ -28,6 +28,8 @@ const RMM_ADMIN_SECTIONS = () => [
   { title: "Automatisierung", items: [
     (can("rmm.script.run") || can("rmm.scripts.edit")) && { key: "skripte", label: "Skripte und Bibliothek", href: "#/rmm/skripte", count: (s) => s.scripts.global + s.scripts.customers },
     can("rmm.jobs.edit") && { key: "jobs", label: "Jobs", href: "#/rmm/jobs", count: (s) => s.jobs.enabled },
+    // Signierte Befehle (Paket H2): eigene WebAuthn-Schlüssel, für Admins die Vertrauensliste (rmm-signing-ui.js).
+    can("rmm.script.run") && { key: "signierschluessel", label: "Signierschlüssel", href: "#/rmm/signierschluessel" },
   ] },
   { title: "Agent", items: [
     { key: "agenten", label: "Freigaben und Lebenszyklus", href: "#/rmm/agenten", count: (s) => s.agents.pending },
