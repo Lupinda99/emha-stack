@@ -1610,6 +1610,9 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   inset-block: -6px;
   inset-inline: 0;
 }
+/* Bedienelemente im Chip (z. B. der „×“ zum Entfernen) liegen ÜBER der Tippfläche ::before; sonst fängt
+   das absolut positionierte ::before den Mausklick ab (customers › Kundengruppen). */
+.chip > :where(button, a, input, select) { position: relative; z-index: 1; }
 .chip:hover { border-color: var(--accent); }
 .chip[aria-pressed="true"] { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; }
 .chip-count { opacity: 0.7; font-variant-numeric: tabular-nums; }
