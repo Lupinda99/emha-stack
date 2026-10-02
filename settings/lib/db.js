@@ -11,7 +11,8 @@
 //   notification_chat_defaults  Vorgabe je Ereignis für neue Chat-Kanäle
 //   audit                  Protokoll (Reiter „Protokoll"), nie mit Geheimnissen
 //   inbound_failures       Mail-Eingang: Fehlversuche je Nachricht, nach 3 übersprungen
-//   audit_central (+ _fts, audit_cursors, audit_anchors, audit_central_archive_log)
+//   audit_central (+ _fts, audit_cursors, audit_anchors, audit_central_archive_log,
+//                  audit_central_redactions)
 //                          zentrales Protokoll aller Apps mit Hash-Kette (Reiter Protokoll → Alle Apps)
 "use strict";
 const path = require("path");
@@ -152,6 +153,17 @@ CREATE TABLE IF NOT EXISTS audit_anchors (
   last_id INTEGER NOT NULL,
   hash TEXT NOT NULL,
   created_at INTEGER NOT NULL
+);
+-- Schwärzungen (Paket H1, 2026-10-02): je Kunde (zentrale Kennung) und Bereich ('' = alle Apps,
+-- sonst die App, deren Kopie endgültig gelöscht ist). Gilt auch für Zeilen, die erst später
+-- eingesammelt werden — die landen gleich geschwärzt in der Kette (lib/audit-central.js append).
+CREATE TABLE IF NOT EXISTS audit_central_redactions (
+  customer_central_id TEXT NOT NULL,
+  app TEXT NOT NULL DEFAULT '',
+  redacted_at INTEGER NOT NULL,
+  requested_by TEXT,
+  rows INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (customer_central_id, app)
 );
 -- Aufbewahrung: jeder Lauf (gezählt / gelöscht / warum nicht) mit Ende der gelöschten Strecke.
 CREATE TABLE IF NOT EXISTS audit_central_archive_log (

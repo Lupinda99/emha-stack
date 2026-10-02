@@ -649,7 +649,10 @@ function dpActionsMenuHtml(ctx) {
   }
   if (d && ctx.rmm) {
     sep();
-    if (can("rmm.alerts.ack")) items.push(btn("maint", "Wartungsmodus …"));
+    if (can("rmm.alerts.ack")) {
+      items.push(btn("maintNow", "Wartung jetzt (2 h) …"));
+      items.push(btn("maint", "Wartungsmodus …"));
+    }
     const inc = ctx.incident;
     if (inc && !inc.incident && inc.may && inc.prepare) items.push(btn("incident", "Vorfall melden …", " is-danger"));
   }
@@ -726,6 +729,10 @@ async function dpWireHead(ctx) {
       if (!await stackDialog.confirm(`„${host}“ jetzt herunterfahren?\n\nDanach ist das Gerät aus und meldet sich nicht mehr. Wieder einschalten geht nur vor Ort oder mit „Aufwecken“ (Wake-on-LAN muss eingerichtet sein).`, { title: "Herunterfahren", confirmLabel: "Herunterfahren", danger: true })) return;
       const out = await api(`/api/agents/${a.id}/commands`, { method: "POST", body: JSON.stringify({ type: "SHUTDOWN", params: {} }) });
       return done(out, "Herunterfahren eingereiht — das Gerät schaltet ab, sobald der Agent den Befehl abholt.");
+    }
+    if (action === "maintNow") {
+      if (await startQuickMaintenance({ scope: "device", deviceId: d.id, label: d.name })) dpReload();
+      return;
     }
     if (action === "maint") {
       if (await openMaintenanceDialog({ scope: "device", deviceId: d.id, label: d.name })) dpReload();
@@ -975,14 +982,17 @@ function dpRenderOverview(ctx, body) {
   const sugg = d && ctx.data.suggestions && ctx.data.suggestions.length ? suggestionsPanelHtml(ctx.data.suggestions) : "";
   // Gesundheitsscore (Paket D1): Karte oben in der ersten Spalte, lädt nach (health-score-ui.js).
   const health = ctx.rmm && ctx.agent && !ctx.agent.approval_pending_at && typeof hsDevicePlaceholderHtml === "function";
+  // Grundschutz (Paket G2): Karte unter dem Gesundheitsscore, lädt nach (grundschutz-ui.js).
+  const gs = ctx.rmm && ctx.agent && typeof gsDevicePlaceholderHtml === "function";
   body.innerHTML = `<div class="work-body is-fit"><div class="work-cols cols-121 dp-overview">
-    <div class="work-col is-scroll">${health ? hsDevicePlaceholderHtml() : ""}${dpRecentCardHtml(ctx)}${dpPerfColHtml(ctx)}</div>
+    <div class="work-col is-scroll">${health ? hsDevicePlaceholderHtml() : ""}${gs ? gsDevicePlaceholderHtml() : ""}${dpRecentCardHtml(ctx)}${dpPerfColHtml(ctx)}</div>
     <div class="work-col">${sugg}${dpInfoCardHtml(ctx)}</div>
     <div class="work-col">${dpAlarmsCardHtml(ctx)}${dpActivityCardHtml(ctx)}${ctx.kind === "agent" ? dpAgentShortcutsHtml(ctx) : ""}</div>
   </div></div>`;
   dpWireAlerts(ctx, body);
   dpWireSuggestions(ctx, body);
   if (health) hsFillDeviceCard(ctx);
+  if (gs) gsFillDeviceCard(ctx);
   const activityCard = body.querySelector("#dp-activity-card");
   if (activityCard) renderDeviceActivityCard(activityCard, ctx.customerId, ctx.dev);
   const recentCard = body.querySelector("#dp-recent-card");

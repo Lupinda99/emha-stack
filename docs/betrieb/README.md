@@ -17,6 +17,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | Dienst-zu-Dienst-Auth | [service-auth.md](service-auth.md) | Ed25519-Tokens je App (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`), `scripts/secrets/add-service-keys.sh`, Übergang, `SERVICE_AUTH_STRICT`, Rotation |
 | Microsoft 365 anbinden | [m365.md](m365.md) | App-Registrierung (mandantenfähig), Berechtigungen, Zustimmung je Kunde, Demo-Modus, Fehlerbilder, GDAP als Option |
 | Zentrales Protokoll | [protokoll.md](protokoll.md) | Kopie aller App-Protokolle mit Hash-Kette, „Kette prüfen", Tagesanker, Aufbewahrung, `PORTAL_AUDIT_SECRET` |
+| **Aufbewahrung & Löschen** | [aufbewahrung.md](aufbewahrung.md) | Fristen je Datenart (Protokoll 730 Tage, Exporte 24 h/90 Tage, Papierkörbe), Schwärzen im zentralen Protokoll beim endgültigen Löschen, Prüfbefehle |
 | Backup & Restore | [backup.md](backup.md) | täglich 03:15, 14 Tage lokal, monatlicher Restore-Test — Off-Site offen |
 | **Wiederanlauf nach Ausfall** | [wiederanlauf.md](wiederanlauf.md) | Schonfrist, „Agent-Eingang gestört", „Standort offline", Uhrzeit-Abweichung; nach Restore ausgesperrte Agenten über MeshCentral neu registrieren |
 | Sicherheitsaudit | [../sicherheit-audit-2026-09-16.md](../sicherheit-audit-2026-09-16.md) | alle Befunde, Behebungen und was offen blieb |

@@ -221,6 +221,11 @@ test("Geräte-Feed: Befehl angelegt in Worten, Alarm-Notiz, abgelehnte Fernsteue
   assert.deepEqual([a.level, a.title], ["warn", "Fernsteuerung „PC-1“ Sitzung — abgelehnt"]);
   assert.equal(t.auditActionLabel("rejected-quarantine"), "abgelehnt");
   assert.equal(t.auditActionLabel("nie-gehoert"), "geändert");
+  // Wartung-Delta (Paket G1): Wartungsserien haben eigene Wörter im Verlauf statt des allgemeinen „geändert“.
+  for (const [action, word] of [["maintenance-series-created", "angelegt"], ["maintenance-series-ended", "beendet"], ["maintenance-series-updated", "geändert"], ["maintenance-series-deleted", "gelöscht"]]) {
+    assert.equal(t.auditActionLabel(action), `Wartungsserie ${word}`, action);
+  }
+  assert.equal(t.auditActivity({ entity_type: "rmm_maintenance", entity_name: "SRV-FILE01", action: "maintenance-series-created", detail: "Wartungsserie (Gerät): wöchentlich So 02:00–05:00 (3 h)", actor: "a" }).title, "Wartungsfenster „SRV-FILE01“ Wartungsserie angelegt");
   const r = t.rebootRequestActivity({ reason: "Windows-Updates", requested_by: "Patchverwaltung" });
   assert.deepEqual([r.kind, r.level, r.title, r.actor], ["commands", "ok", "Neustart nach Rückfrage durchgeführt", "Patchverwaltung"]);
   assert.match(r.detail, /Windows-Updates/);

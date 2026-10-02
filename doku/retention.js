@@ -80,6 +80,10 @@ function buildRetention(env = process.env) {
     // Gesundheitsscore (Migration 065): Tageswerte 400 Tage — ein Jahr Verlauf und der Vorjahresmonat.
     { table: "rmm_health_daily",          days: 400, sql: `DELETE FROM rmm_health_daily WHERE day < (now() - interval '400 days')::date` },
     { table: "rmm_health_customer_daily", days: 400, sql: `DELETE FROM rmm_health_customer_daily WHERE day < (now() - interval '400 days')::date` },
+    // Wartungsfenster (Migration 038/066): abgeschlossene Fenster und Serientermine 400 Tage (Verlauf, Rückfragen „war da
+    // Wartung?“). Serienzeilen (recurrence) gehen erst, wenn die Serie vor 400 Tagen beendet wurde oder ihr Enddatum so lange zurückliegt; Laufendes und Kommendes nie.
+    { table: "rmm_maintenance",       days: 400, sql: `DELETE FROM rmm_maintenance WHERE recurrence IS NULL AND LEAST(ends_at, COALESCE(ended_at, ends_at)) < now() - interval '400 days'` },
+    { table: "rmm_maintenance (Serien)", days: 400, sql: `DELETE FROM rmm_maintenance WHERE recurrence IS NOT NULL AND (ended_at < now() - interval '400 days' OR COALESCE(recurrence->>'until', '9999-12-31') < to_char(now() AT TIME ZONE 'Europe/Berlin' - interval '400 days', 'YYYY-MM-DD'))` },
     // Geräte-Ereignisse (Migration 072, Paket P2 timeline): Vorgabe 400 Tage, RMM_DEVICE_EVENTS_DAYS 90–3650.
     { table: "rmm_device_events",      days: deviceEventDays(env), sql: `DELETE FROM rmm_device_events WHERE at < now() - interval '${deviceEventDays(env)} days'` },
     // Automatik (Migration 075): Läufe 90 Tage wie Befehle, gemerkte Ereignisse (Trockenlauf) 14 Tage.

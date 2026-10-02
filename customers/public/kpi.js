@@ -235,9 +235,10 @@
 
   // Nutzer ohne Recht „RMM ansehen“ (rmm.view): die Alarm-Zeile der Doku-Kachel („Offene Alarme“,
   // Link nach doku #/alarme) endet dort in „Kein Zugriff“ — sie fällt aus der Antwort heraus. Ebenso
-  // „RMM-Abdeckung“ (Link nach doku #/rmm/abgleich, Inventar-Abgleich 2026-10-01) und „Gesundheitsscore“
-  // (Paket D1, rmm.view wie die RMM-Geräteliste).
-  const RMM_ONLY = (i) => (i.kind === "alarm" && /offene alarme/i.test(i.label || "")) || /^(rmm-abdeckung|gesundheitsscore)$/i.test(i.label || "");
+  // „RMM-Abdeckung“ (Link nach doku #/rmm/abgleich, Inventar-Abgleich 2026-10-01), „Gesundheitsscore“
+  // (Paket D1, rmm.view wie die RMM-Geräteliste) und „Grundschutz“ (Paket G2: Prozentwert und hohe
+  // Abweichungen, in doku nur mit rmm.view lesbar — Review Welle G).
+  const RMM_ONLY = (i) => (i.kind === "alarm" && /offene alarme/i.test(i.label || "")) || /^(rmm-abdeckung|gesundheitsscore|grundschutz)$/i.test(i.label || "");
   function withoutRmmItems(apps) {
     return (Array.isArray(apps) ? apps : []).map((a) => (
       a && a.slug === "doku" && Array.isArray(a.items)

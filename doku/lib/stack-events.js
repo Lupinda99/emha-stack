@@ -121,6 +121,11 @@ const EVENT_CATALOG = [
   { type: "av.threat", title: "Virenschutz: Bedrohung erkannt", producer: "doku", severity: "critical", fields: { count: "number" }, perm: "rmm.view" },
   { type: "patch.failed", title: "Update-Installation fehlgeschlagen", producer: "doku", severity: "warning", fields: { count: "number" }, perm: "rmm.view" },
   { type: "device.health_dropped", title: "Gesundheitsscore unter 60", producer: "doku", severity: "warning", fields: { device: "string", score: "number" }, perm: "rmm.view" },
+  // Grundschutz (Paket G2): nur bei NEUER Abweichung einer Soll-Vorgabe mit Schwere hoch.
+  { type: "policy.deviation", title: "Grundschutz: neue Abweichung", producer: "doku", severity: "warning", fields: { device: "string", rule: "string" }, perm: "rmm.view" },
+  // Wartung-Delta (G1): ein Wartungsfenster (Gerät, Standort oder Kunde; einzeln oder Termin einer Serie) beginnt / endet.
+  { type: "maintenance.started", title: "Wartung begonnen", producer: "doku", severity: "info", fields: { scope: "string", target: "string" }, perm: "rmm.view" },
+  { type: "maintenance.ended", title: "Wartung beendet", producer: "doku", severity: "ok", fields: { scope: "string", target: "string" }, perm: "rmm.view" },
   // P2 timeline (2026-10-02): Geräte-Ereignisse aus Inventar und Messwerten (doku lib/device-events.js).
   // Programme vollständig (Name, Version, Hersteller), damit eine Automatik darauf reagieren kann.
   { type: "device.rebooted", title: "Gerät neu gestartet", producer: "doku", severity: "info", fields: { device: "string" }, perm: "rmm.view" },

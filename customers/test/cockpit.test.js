@@ -18,7 +18,7 @@ test("Fremde Antworten werden misstrauisch gelesen", () => {
   assert.deepEqual(sanitizeItems({}), []);
   assert.deepEqual(sanitizeItems(null), []);
   assert.deepEqual(sanitizeItems({ items: [{ value: 1 }, null, "x"] }), []);
-  assert.equal(sanitizeItems({ items: Array.from({ length: 30 }, () => ({ label: "x", value: 1 })) }).length, 8);
+  assert.equal(sanitizeItems({ items: Array.from({ length: 30 }, () => ({ label: "x", value: 1 })) }).length, 9, "neun Kacheln je Modul (doku mit Grundschutz)");
   assert.equal(sanitizeItems({ items: [{ label: "L", value: null }] })[0].value, "—");
 });
 
@@ -100,4 +100,30 @@ test("Kundenakte reicht den Aufrufer (Benutzer und Gruppen) an die Module durch;
   assert.deepEqual(seen[1], { actor: "e2e-lesend", groups: "tool-tickets" });
   await cockpit("k-1", { apps, secret: "s", fetchImpl, cache, actor: "e2e-admin", groups: ["tool-tickets", "admins"] });
   assert.equal(seen.length, 2, "gleicher Aufrufer trifft den Cache");
+});
+
+// Q1 (Plan Welle D1, „prüfen"): die Kachelzeilen je Modul (seit dem Grundschutz, G2, neun) dürfen die einzelnen
+// Offline-Agenten von doku (kind "device", bis zu fünf) nicht verdrängen — seit RMM-Abdeckung und Gesundheitsscore
+// als Kacheln dazukamen, fiel die Zeile „welcher Rechner ist still" bei jedem Kunden mit allen Kacheln weg. Wie die
+// Tätigkeiten (kind "activity") haben sie eine eigene Obergrenze.
+test("Offline-Agenten (kind device) zählen nicht gegen die neun Kachelzeilen, eigene Obergrenze fünf", () => {
+  const tiles = Array.from({ length: 9 }, (_, i) => ({ kind: "count", label: `Kachel ${i + 1}`, value: i }));
+  const devices = Array.from({ length: 6 }, (_, i) => ({ kind: "device", label: `PC-${i + 1}`, value: "nicht erreichbar", severity: "warning" }));
+  const out = sanitizeItems({ items: [...tiles, ...devices] });
+  assert.deepEqual(out.map((i) => i.label), [...tiles.map((t) => t.label), ...devices.slice(0, 5).map((d) => d.label)]);
+  assert.equal(out.filter((i) => i.kind === "device").length, 5, "sechster Rechner fällt weg");
+  assert.equal(out.filter((i) => i.kind !== "device").length, 9, "alle neun Kachelzeilen bleiben");
+});
+
+test("Kacheln, Offline-Agenten und Tätigkeiten haben je eine eigene Obergrenze und behalten ihre Reihenfolge", () => {
+  const tiles = Array.from({ length: 10 }, (_, i) => ({ kind: "count", label: `K${i + 1}`, value: 1 }));
+  const devices = Array.from({ length: 5 }, (_, i) => ({ kind: "device", label: `D${i + 1}`, value: "x" }));
+  const acts = Array.from({ length: 7 }, (_, i) => ({ kind: "activity", label: `A${i + 1}`, value: "x" }));
+  // Das Modul schickt höchstens 9 + 5 + 5 = 19 Zeilen; mehr wird vor dem Aufteilen nach Art abgeschnitten.
+  const out = sanitizeItems({ items: [...tiles, ...devices, ...acts] });
+  assert.deepEqual(out.map((i) => i.label), ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8", "K9", "D1", "D2", "D3", "D4", "D5", "A1", "A2", "A3", "A4"]);
+  // Ohne Offline-Agenten bleibt es wie bisher: neun Zeilen plus Tätigkeiten.
+  const plain = sanitizeItems({ items: [...tiles.slice(0, 9), ...acts.slice(0, 5)] });
+  assert.equal(plain.length, 14);
+  assert.equal(plain.filter((i) => i.kind === "activity").length, 5);
 });

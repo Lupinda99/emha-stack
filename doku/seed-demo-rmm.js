@@ -30,6 +30,8 @@
 
 const nodeCrypto = require("crypto");
 const { encryptField, fieldAad } = require("./crypto-fields");
+// Grenze der Enrollment-Token (Paket H1): ohne npm-Pakete ladbar, gilt auch im Trockenlauf.
+const enrollmentExpiry = require("./lib/enrollment-expiry");
 
 const ACTOR = "seed-demo";
 const MIN = 60000;
@@ -65,7 +67,7 @@ const SEEDED_TABLES = [
   "rmm_jobs", "rmm_job_runs", "rmm_job_run_targets", "rmm_scripts", "rmm_script_versions",
   "rmm_maintenance", "rmm_network_scans",
   "rmm_notification_rules", "rmm_notification_log",
-  "rmm_policies", "rmm_reboot_requests",
+  "rmm_policies", "rmm_policy_rules", "rmm_reboot_requests",
   "rmm_remote_sessions", "rmm_remote_grants", "rmm_terminal_sessions", "rmm_terminal_input",
   "rmm_snmp_targets", "rmm_snmp_status",
   "rmm_sync_suggestions", "rmm_sync_field_rules",
@@ -88,6 +90,8 @@ const EXCLUDED_TABLES = {
   rmm_inventory_uploads: "Rohdaten des Inventar-Sammlers; die Abgleich-Vorschläge kommen ohne Upload (rmm_sync_suggestions)",
   rmm_holds: "Bedenkzeit-Anträge entstehen nur aus echten Aktionen; ein erfundener gehaltener Befehl ginge nach Ablauf in die Warteschlange",
   rmm_hold_settings: "setzt seed-demo.js selbst (runBedenkzeit, idempotent, auch für schon befüllte Demo-Kunden) — nicht je RMM-Marke",
+  rmm_compliance: "Ergebnis des Grundschutz-Abgleichs — rechnet lib/compliance-store.js aus Soll-Vorgaben und Gerätebild (seed-demo.js stößt ihn nach dem Seed an), nie von Hand",
+  rmm_device_security: "Inventar-Block security liefert erst Agent 2.8; die Demo-Agenten sind 2.7 — ihre Regeln zeigen bewusst „unbekannt – ab Agent 2.8“",
 };
 
 // Tabellen außerhalb von rmm_*, die bewusst leer bleiben (Bericht/Test, keine Pflicht):
@@ -422,6 +426,22 @@ const HEALTH = {
   },
 };
 
+// --- Wartung-Delta (Paket G1, 2026-10-02) --------------------------------------------------------------
+//
+// Musterbau: eine wöchentliche Wartungsserie Sonntag 02:00–05:00 für den Server-Standort (Zentrale Ulm, dort
+// stehen SRV-DC01, SRV-FILE01 und HV-01) mit „Patches bevorzugt“ — mit den Terminen der letzten drei Wochen als
+// Verlauf und denen der nächsten sieben Tage —, dazu ein Arbeitsplatz mit laufendem Ad-hoc-Fenster („Wartung
+// jetzt“, zwei Stunden, vor 25 Minuten begonnen). Die Serienzeile ist selbst kein Fenster (lib/maintenance.js).
+const MAINTENANCE_DELTA = {
+  "Musterbau GmbH": {
+    series: [
+      { scope: "location", location: "Zentrale Ulm", recurrence: { weekdays: [7], start_time: "02:00", duration_min: 180, tz: "Europe/Berlin", until: null },
+        preferPatching: true, reason: "Wöchentliches Patchfenster der Server", pastWeeks: 3 },
+    ],
+    adhoc: [{ device: "PC-VOGEL", startMin: -25, hours: 2, reason: "Treiber-Update vor Ort (Wartung jetzt)" }],
+  },
+};
+
 // Verlauf eines Agenten: von start nach end über `days` Tage, deterministisch schwankend (± 3).
 function healthCurve(host, [start, end], days = 30) {
   const out = [];
@@ -477,6 +497,70 @@ async function seedHealthRows(w, { c, customerId, agents, at, alertTime, now }) 
   for (const [day, list] of perDay) {
     const agg = hs.customerScore(list);
     await w.ins("rmm_health_customer_daily", { customer_id: customerId, day, score: agg.score, devices: agg.devices });
+  }
+}
+
+// --- Grundschutz (Paket G2, 2026-10-02) ------------------------------------------------------------
+//
+// Musterbau: die Richtlinie des Kunden bekommt die Vorlage Grundschutz (Soll-Vorgaben); PC-VOGEL hat
+// „AnyDesk“ in der Programmliste (verbotene Software, Schwere hoch), PC-WEBER meldet BitLocker „Nicht
+// aktiviert“. Die Ergebnisse (rmm_compliance) rechnet der Abgleich selbst — seed-demo.js stößt ihn nach
+// dem Seed an. Bewusst die Kundenrichtlinie und NICHT die Globalen Einstellungen: der Seed ändert nie
+// etwas, das für alle (auch echte) Kunden gilt; mit dem Demo-Kunden verschwinden auch seine Vorgaben.
+// Die Felder ab Agent 2.8 (SMBv1, RDP, Bildschirmsperre …) bleiben bei den Demo-Agenten (2.7) bewusst
+// „unbekannt – ab Agent 2.8“.
+const GRUNDSCHUTZ = {
+  "Musterbau GmbH": {
+    template: "grundschutz",
+    forbidden: { host: "PC-VOGEL", software: [["AnyDesk", "8.0.1", "AnyDesk Software GmbH"]] },
+    noBitlocker: "PC-WEBER",
+  },
+};
+
+// Schreibt die Grundschutz-Demo EINES Kunden (Erst-Seed und Nachzug seedGrundschutzForCustomer).
+async function seedGrundschutzRows(w, { c, customerId, agents, at, now }) {
+  const sc = GRUNDSCHUTZ[c.name];
+  if (!sc) return;
+  const compliance = require("./lib/compliance");
+  const v = compliance.validateRules(compliance.TEMPLATES[sc.template].rules);
+  if (v.error) throw new Error(`Demo-Grundschutz ${c.name}: ${v.error}`);
+  // Kundenrichtlinie: die vorhandene Zeile (der Erst-Seed legt sie oben an) oder eine neue ohne Einstellungen.
+  let policyId = w.dry ? w.fake() : null;
+  if (!w.dry) {
+    const cur = await w.query(`SELECT id FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1`, [customerId]);
+    policyId = cur.rows[0] ? cur.rows[0].id
+      : (await w.ins("rmm_policies", { scope: "customer", customer_id: customerId, settings: J({}), updated_by: TECH.a, updated_at: at(2 * 24 * 60) })).id;
+  }
+  for (const [kind, r] of Object.entries(v.rules)) {
+    await w.ins("rmm_policy_rules", {
+      policy_id: policyId, kind, config: J(r.config), severity: r.severity, active: r.active, updated_by: TECH.a,
+      created_at: at(2 * 24 * 60), updated_at: at(2 * 24 * 60),
+    }, { skipConflict: true });
+  }
+  const nameKey = w.dry ? () => "" : require("./software-inventory").nameKey;
+  const fa = agents.get(sc.forbidden.host);
+  if (fa) {
+    for (const [name, version, publisher] of sc.forbidden.software) {
+      await w.ins("rmm_device_software", {
+        agent_id: fa.id, name, version, publisher, install_date: isoDay(now - 6 * DAY).replace(/-/g, ""), arch: "x64", name_key: nameKey(name), seen_at: at(60),
+      }, { skipConflict: true });
+    }
+  }
+  // Ohne BitLocker: der jüngste Messwert des Geräts sagt „Nicht aktiviert“ (die übrigen Werte bleiben);
+  // hat das Gerät noch keinen Messwert, bekommt es einen (sonst bliebe die Regel „unbekannt“).
+  const nb = agents.get(sc.noBitlocker);
+  if (nb && nb.general_device_id) {
+    const upd = await w.query(
+      `UPDATE rmm_device_metrics SET bitlocker = 'Nicht aktiviert'
+        WHERE general_device_id = $1 AND collected_at = (SELECT max(collected_at) FROM rmm_device_metrics WHERE general_device_id = $1)`,
+      [nb.general_device_id]);
+    if (!upd.rowCount) {
+      await w.ins("rmm_device_metrics", {
+        general_device_id: nb.general_device_id, agent_id: nb.id, collected_at: at(3), cpu_percent: 9, mem_percent: 41, mem_total_gb: 16,
+        disks: J([{ drive: "C:", freeGb: 182.4, totalGb: 476 }]), uptime_seconds: 3 * 86400, logged_on_user: "",
+        pending_reboot: false, defender_ok: true, firewall_ok: true, bitlocker: "Nicht aktiviert",
+      });
+    }
   }
 }
 
@@ -1119,7 +1203,7 @@ const COUNT_LABELS = {
   rmm_incident_events: "Vorfall-Ereignisse", rmm_jobs: "Jobs", rmm_job_runs: "Job-Läufe", rmm_job_run_targets: "Job-Ziele",
   rmm_scripts: "Skripte", rmm_script_versions: "Skript-Fassungen", rmm_maintenance: "Wartungsfenster",
   rmm_network_scans: "Netzwerk-Scans", rmm_notification_rules: "Alarmregeln", rmm_notification_log: "Benachrichtigungen",
-  rmm_policies: "Richtlinien", rmm_reboot_requests: "Neustart-Rückfragen", rmm_remote_sessions: "Fernsitzungen",
+  rmm_policies: "Richtlinien", rmm_policy_rules: "Soll-Vorgaben (Grundschutz)", rmm_reboot_requests: "Neustart-Rückfragen", rmm_remote_sessions: "Fernsitzungen",
   rmm_remote_grants: "Fernsteuerungs-Rechte", rmm_terminal_sessions: "Terminal-Sitzungen", rmm_terminal_input: "Terminal-Eingaben",
   rmm_snmp_targets: "SNMP-Ziele", rmm_snmp_status: "SNMP-Status", rmm_sync_suggestions: "Abgleich-Vorschläge",
   rmm_sync_field_rules: "Abgleich-Feldregeln", m365_tenants: "M365-Tenants", m365_users: "M365-Benutzer",
@@ -1237,24 +1321,33 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   };
 
   // --- Registrierungs-Profile -------------------------------------------------------------------
-  const profile = await w.ins("rmm_enrollment_profiles", (() => {
+  // Dieselbe Grenze wie der Trigger aus Migration 068 (höchstens 90 Tage ab Ausstellung, nie ohne
+  // Ablauf) — schon im Trockenlauf geprüft, damit ein Demo-Wert nicht erst in der Datenbank scheitert.
+  const capped = (row) => {
+    if (!enrollmentExpiry.withinCap(row.created_at, row.expires_at)) throw new Error(`Demo-Profil „${row.name}“ verletzt die 90-Tage-Grenze der Enrollment-Token`);
+    return row;
+  };
+  const profile = await w.ins("rmm_enrollment_profiles", capped((() => {
     const token = enrollToken();
     return {
       customer_id: customerId, location_id: locations.get(sc.profile.location) || null, name: sc.profile.name,
       token_hash: nodeCrypto.createHash("sha256").update(token).digest("hex"),
       token_enc: seal("rmm_enrollment_profiles", "token_enc", token),
-      expires_at: inMin(60 * 24 * 60), max_uses: 25, use_count: sc.profile.uses, last_used_at: at(5 * 24 * 60),
-      created_by: TECH.a, created_at: at(80 * 24 * 60), default_role: "", purpose: "Arbeitsplätze und Server", auto_approve: false,
+      // Höchstens 90 Tage ab Ausstellung (Migration 068, Trigger): ausgestellt vor 60, gültig noch 25 Tage.
+      expires_at: inMin(25 * 24 * 60), max_uses: 25, use_count: sc.profile.uses, last_used_at: at(5 * 24 * 60),
+      created_by: TECH.a, created_at: at(60 * 24 * 60), default_role: "", purpose: "Arbeitsplätze und Server", auto_approve: false,
     };
-  })());
+  })()));
   if (sc.revokedProfile) {
     const token = enrollToken();
-    await w.ins("rmm_enrollment_profiles", {
+    await w.ins("rmm_enrollment_profiles", capped({
       customer_id: customerId, location_id: locations.get(sc.revokedProfile.location) || null, name: sc.revokedProfile.name,
       token_hash: nodeCrypto.createHash("sha256").update(token).digest("hex"),
       token_enc: seal("rmm_enrollment_profiles", "token_enc", token),
       enabled: false, revoked_at: at(200 * 24 * 60), use_count: 7, created_by: TECH.c, created_at: at(500 * 24 * 60), auto_approve: true,
-    });
+      // Ablauf Pflicht (Migration 068): 60 Tage nach der Ausstellung, lange vor dem Widerruf.
+      expires_at: at(440 * 24 * 60),
+    }));
   }
 
   // --- Agenten -------------------------------------------------------------------------------------
@@ -1477,6 +1570,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
     }
     await w.ins("rmm_maintenance", row);
   }
+  await seedMaintenanceRows(w, { c, customerId, devices, locations, now });
 
   // --- Skripte und Jobs ------------------------------------------------------------------------
   const scriptVersions = new Map(); // key -> [versionRows]
@@ -1679,6 +1773,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   await seedBackupRows(w, { c, customerId, agents, at, alertTime });
   await seedAvRows(w, { c, customerId, agents, at, alertTime });
   await seedHealthRows(w, { c, customerId, agents, at, alertTime, now });
+  await seedGrundschutzRows(w, { c, customerId, agents, at, now });
   await seedTimelineRows(w, { customerId, agents, now });
   await seedAutomationRows(w, { c, customerId, agents, at });
 
@@ -2050,6 +2145,57 @@ async function seedReportHistoryForCustomer(db, customerId, { now = Date.now() }
   return { counts };
 }
 
+// Schreibt die Wartung-Delta-Demo EINES Kunden (Erst-Seed und Nachzug seedMaintenanceForCustomer): Serienzeile,
+// ihre Termine (Verlauf der letzten Wochen mit Ereignis-Marken, die nächsten sieben Tage) und laufende
+// Ad-hoc-Fenster. Fehlt ein Standort oder Gerät, wird der Eintrag übersprungen.
+async function seedMaintenanceRows(w, { c, customerId, devices, locations, now }) {
+  const sc = MAINTENANCE_DELTA[c.name];
+  if (!sc) return;
+  const series = require("./lib/maintenance-series");
+  const when = (ms) => new Date(ms);
+  for (const [i, s] of sc.series.entries()) {
+    const locationId = s.scope === "location" ? locations.get(s.location) : null;
+    if (s.scope === "location" && !locationId) continue;
+    const seriesId = demoGuid(`maintenance-series/${c.name}/${i}`);
+    const validFrom = now - 28 * DAY;
+    const base = { scope: s.scope, customer_id: customerId, location_id: locationId, reason: s.reason, created_by: TECH.a, prefer_patching: Boolean(s.preferPatching), series_id: seriesId };
+    await w.ins("rmm_maintenance", {
+      ...base, starts_at: when(validFrom), ends_at: when(validFrom + s.recurrence.duration_min * MIN), created_at: when(validFrom), recurrence: J(s.recurrence),
+    }, { skipConflict: true });
+    const terms = series.nextOccurrences(s.recurrence, when(now - (s.pastWeeks || 0) * 7 * DAY), when(now + series.HORIZON_DAYS * DAY), { notBefore: when(validFrom) });
+    for (const o of terms) {
+      await w.ins("rmm_maintenance", {
+        ...base, starts_at: o.startsAt, ends_at: o.endsAt, created_at: when(validFrom),
+        started_event_at: o.startsAt.getTime() <= now ? o.startsAt : null, ended_event_at: o.endsAt.getTime() <= now ? o.endsAt : null,
+      }, { skipConflict: true });
+    }
+  }
+  for (const a of sc.adhoc || []) {
+    const deviceId = devices.get(a.device);
+    if (!deviceId) continue;
+    const start = now + a.startMin * MIN;
+    await w.ins("rmm_maintenance", {
+      scope: "device", customer_id: customerId, general_device_id: deviceId, starts_at: when(start), ends_at: when(start + a.hours * HOUR),
+      reason: a.reason, created_by: TECH.b, created_at: when(start), started_event_at: when(start),
+    });
+  }
+}
+
+// Nachzug Wartung-Delta (Paket G1) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über das, was da
+// ist: gibt es die Demo-Serie schon, passiert nichts.
+async function seedMaintenanceForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  const sc = MAINTENANCE_DELTA[c.name];
+  if (!sc) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const have = await db.query("SELECT 1 FROM rmm_maintenance WHERE customer_id = $1 AND series_id = ANY($2::uuid[]) LIMIT 1",
+    [customerId, sc.series.map((_, i) => demoGuid(`maintenance-series/${c.name}/${i}`))]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  const devices = await loadNames(w, customerId, "SELECT id, name FROM general_devices WHERE customer_id = $1");
+  const locations = await loadNames(w, customerId, "SELECT id, name FROM locations WHERE customer_id = $1");
+  await seedMaintenanceRows(w, { c, customerId, devices, locations, now });
+  return { counts };
+}
+
 // Nachzug Gesundheitsscore (Paket D1) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über
 // das, was da ist: gibt es schon Tageswerte oder den Demo-Fund, passiert nichts.
 async function seedHealthForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
@@ -2070,6 +2216,23 @@ async function seedHealthForCustomer(db, c, customerId, { now = Date.now(), coun
   const floor = r.rows[0] && r.rows[0].t ? new Date(r.rows[0].t).getTime() : null;
   const alertTime = (minAgo) => { const t = now - minAgo * MIN; return new Date(floor !== null && t >= floor ? floor - MIN : t); };
   await seedHealthRows(w, { c, customerId, agents, at, alertTime, now });
+  return { counts };
+}
+
+// Nachzug Grundschutz (Paket G2) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über das,
+// was da ist: hat die Richtlinie des Kunden schon eine Soll-Vorgabe, passiert nichts (wer die Vorgaben
+// am Demo-Kunden von Hand geändert hat, behält sie).
+async function seedGrundschutzForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  if (!GRUNDSCHUTZ[c.name]) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const at = (minAgo) => new Date(now - minAgo * MIN);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const have = await db.query(
+    `SELECT 1 FROM rmm_policy_rules r JOIN rmm_policies p ON p.id = r.policy_id WHERE p.scope = 'customer' AND p.customer_id = $1 LIMIT 1`, [customerId]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  await seedGrundschutzRows(w, { c, customerId, agents, at, now });
   return { counts };
 }
 
@@ -2103,8 +2266,8 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, AUTOMATION, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
-  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, healthCurve, seedTimelineForCustomer, timelineEvents, TIMELINE_SOFTWARE,
+  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, GRUNDSCHUTZ, MAINTENANCE_DELTA, AUTOMATION, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedGrundschutzForCustomer, seedMaintenanceForCustomer, healthCurve, seedTimelineForCustomer, timelineEvents, TIMELINE_SOFTWARE,
   seedAutomationForCustomer,
   dryRunCounts, demoGuid, enrollToken,
 };

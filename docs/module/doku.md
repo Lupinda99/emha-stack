@@ -2206,3 +2206,101 @@ zu bemerken.
   Bedrohungsalarm, SRV-DC01 gut, 30 Tage Verlauf je Agent und Kunde), Nachzug `seed-demo.js runHealth` (Marke `rmm_demo_health`).
 - Tests: `lib/health-score.test.js`, `lib/health-score-store.test.js`, `lib/health-score-routes.test.js` (express),
   `lib/health-score-db.test.js` (`TEST_DB=1`), `health-score-ui.test.js`, `central-customers.test.js`, `console-api.test.js`.
+
+## Grundschutz: Soll-Vorgaben, Abweichungen, Nachweis (Paket G2, 2026-10-02)
+
+- **Regeln** (Migration 067) `rmm_policy_rules (policy_id → rmm_policies, kind, config jsonb, severity low|medium|high, active,
+  updated_by, created_at, updated_at, UNIQUE(policy_id, kind))` — an denselben Ebenen wie die Einstellungen (keine zweite
+  Richtlinienwelt). Je Regelart gewinnt die genaueste Ebene (`lib/compliance.js effectiveRules`), eine abgeschaltete Zeile nimmt die
+  Vorgabe von oben zurück; `config.applies_to` all | servers | workstations (Geräterolle). Schreiben nur über `PUT /api/rmm/policies`
+  mit `rules` (Recht `rmm.policies.edit`, eine Transaktion mit den Einstellungen, ablehnend geprüft: Muster ≤ 200 Zeichen, ≤ 10 `*`,
+  Listen ≤ 100, Zahlenbereiche; Änderungen im Kundenprotokoll); eine Ebene ohne Einstellungen bleibt, solange sie Vorgaben hat.
+- **Vergleich** `lib/compliance.js` (rein): 15 Regelarten → `{ state: ok | deviation | unknown, detail: { text, items?, hint? } }`
+  aus dem Gerätebild (Software, Updates, Messwerte, Virenschutz-Überwachung, Backup-Überwachung, Sicherheitsblock). Muster ohne
+  Regex (Anfang/Ende/Teile), µ/μ als u; Versionen segmentweise numerisch (`rmm-overview-text.compareVersions`). Stand älter als
+  30 Tage → unbekannt. Felder ab Agent 2.8 ohne Block → unbekannt mit `hint: "agent28"`; Ersatzquellen: Manipulationsschutz und
+  Firewall-Profile aus `rmm_av_agents`, Firewall auch aus `rmm_device_metrics.firewall_ok`.
+- **Abgleich** `lib/compliance-store.js`: `rmm_compliance (agent_id, rule_id, state, detail, first_at, last_at, UNIQUE)`. Upsert,
+  `first_at` bleibt bei gleichem Zustand; nicht mehr geltende Zeilen fallen weg. Takt: `createDailyJob` (05:45 Berlin, beim Start
+  einmal), `createAgentQueue` (nach Inventar und SOFTWARE_LIST, gebündelt), `createRecheck` (nach Regeländerung; Global/Rolle alle,
+  sonst je Kunde). Advisory-Lock je Lauf.
+- **Ereignis** `policy.deviation` (`lib/doku-events.js policyDeviation`, `data: { device, rule, kind, severity, detail? }`): nur beim
+  Wechsel eines bestehenden Paares in eine Abweichung mit Schwere hoch, nicht wenn die Regel seit dem letzten Abgleich geändert wurde,
+  nie für Demo-Kunden; in der Transaktion des Abgleichs.
+- **Sicherheitsblock** des Inventars (`security`, Feldnamen `docs/rmm/grundschutz-felder.md`): `compliance.normalizeSecurity`
+  (Feld für Feld, Unbekanntes fällt weg) → `rmm_device_security (agent_id, data, collected_at, received_at)`.
+- **Lesen** (`lib/compliance-routes.js`, alles `rmm.view`): `GET /api/rmm/grundschutz/overview`, `/api/rmm/customers/:id/grundschutz`,
+  `/api/rmm/customers/:id/grundschutz/agents/:agentId` (Agent muss zum Kunden gehören, sonst 404),
+  `/api/rmm/customers/:id/grundschutz.pdf` (`lib/grundschutz-pdf.js`, PDF-Hilfen wie der Monatsbericht, Verlauf `export`, 409 ohne
+  Vorgabe). Summary-Fan-out: Kachel „Grundschutz“ (`value` „87 % · 2 Abweichungen hoch“) und Feld `grundschutz`; Attention
+  `doku:grundschutz-verboten:<kunde>:<tag>` „n Geräte mit verbotener Software“ (warning, Deep-Link `/grundschutz`). Monatsbericht:
+  `buildMonthlyReport().grundschutz` (Abschnitt im RMM-PDF), Kundenbericht `summarize().grundschutz` (tickets). Gesundheitsscore:
+  Abzüge aus `scoreInputs` (verbotene Software −15, Pflicht-Software −10, Verschlüsselung −10). Ausgenommene Geräte zählen nicht.
+- Oberfläche `public/grundschutz-ui.js` (Karte Geräteseite, Abschnitt Kunde › RMM-Einstellungen `?abschnitt=grundschutz`, Karte
+  RMM-Dashboard, Reiter „Soll-Vorgaben“ in `rmmEditPolicyLayer`).
+- Demo: `seed-demo-rmm.js GRUNDSCHUTZ` (Vorlage an der Musterbau-Kundenrichtlinie, AnyDesk auf PC-VOGEL, PC-WEBER ohne BitLocker),
+  Nachzug `seed-demo.js runGrundschutz` (Marke `rmm_demo_grundschutz`, danach Abgleich ohne Ereignis).
+- Tests: `lib/compliance.test.js`, `lib/compliance-db.test.js` und `grundschutz-routes-db.test.js` (`TEST_DB=1`),
+  `grundschutz-ui.test.js`, `server-wiring.test.js`, `lib/health-score.test.js`, `rmm-monthly-report-routes.test.js`.
+
+## Wartung-Delta: Wochenserien, Patches ins Fenster, Score ohne Fensterzeiten (Paket G1, 2026-10-02)
+
+Der Wartungsmodus (R6, Migration 038, `lib/maintenance.js`) bleibt **einer**: eine Tabelle `rmm_maintenance`, und
+`ACTIVE_SQL` / `DEVICE_IN_MAINTENANCE_SQL` entscheiden weiter allein, wann ein Gerät in Wartung steht (Check-Lauf,
+Benachrichtigung, Lagebild, Patch-Engine, Gesundheitsscore). Das Delta (Migration **066**, `066_rmm_maintenance_series.sql`)
+ergänzt nur Spalten und einen Minutentakt:
+
+- **Spalten**: `recurrence jsonb`, `series_id uuid`, `prefer_patching bool` (Vorgabe false), `started_event_at` /
+  `ended_event_at` (Marken für die Ereignisse). Indizes: genau eine Serienzeile je `series_id`, `UNIQUE (series_id, starts_at)` für
+  konkrete Zeilen (Teilindizes), CHECK `recurrence IS NULL OR series_id IS NOT NULL`. Rein additiv, mehrfach ausführbar; laufende und
+  vergangene Fenster bekommen ihre Marken rückwirkend (keine nachträglichen Ereignisse).
+- **Serienzeile**: eine Zeile mit `recurrence` ({ weekdays [1..7], start_time "HH:MM", duration_min, tz "Europe/Berlin", until
+  "JJJJ-MM-TT" | null }) **ist** die Serie und **kein Fenster**: `ACTIVE_SQL`, `windowsForDevices`, `preferredWindows`,
+  `longWindows` schließen sie über `recurrence IS NULL` aus; ihre Spalten `starts_at` / `ends_at` sind Buchführung (Beginn der
+  Gültigkeit; `ends_at` = Beginn + Dauer nur wegen NOT NULL/CHECK), sodass eine vergessene Abfrage höchstens ein Fenster lang
+  stumm schaltete. Ihre **Termine** sind gewöhnliche Zeilen (`recurrence NULL`, gleiche `series_id`) — die Instanz-Tabelle gibt es
+  nicht. Wer `rmm_maintenance` direkt abfragt, nimmt `ACTIVE_SQL` (RMM-Verwaltung und Offboarding wurden darauf umgestellt).
+- **`lib/maintenance-series.js`** (rein oben, Datenbank unten): `validateRecurrence` (Wochentage 1–7, HH:MM, Dauer 5 min bis 24 h,
+  nur Europe/Berlin, Enddatum nicht vor heute in Berlin, keine Serie, die die ganze Woche abdeckt), `nextOccurrences(rec, from, to,
+  {notBefore})` (Überlappung mit `[from, to)`, Kalendertage in Ortszeit über die Berliner Helfer aus `job-schedule.js`: eine nicht
+  vorhandene Startzeit am Umstellungstag im März rückt hinter die Umstellung, die doppelte Stunde im Oktober gilt beim zweiten Durchgang;
+  die Dauer bleibt), `describeRecurrence` (Klartext), `createSeries`, `materialize` (idempotent, 7 Tage voraus, nie rückwirkend vor
+  `starts_at` der Serie, Kunden im Papierkorb und beendete Serien still, kaputte Serienzeile wird gemeldet und übersprungen; das
+  Anlegen (`insertTerms`) prüft in derselben Anweisung mit `FOR SHARE`, dass die Serienzeile noch besteht und nicht beendet ist —
+  ein gleichzeitiges Beenden/Löschen wartet darauf und räumt danach mit weg, es bleiben keine verwaisten künftigen Termine),
+  `endSeries` (`ended_at`, noch nicht begonnene Termine weg, der laufende bleibt), `deleteSeries` (erst die Serienzeile, dann die
+  künftigen Termine), `updateSeries` (Enddatum,
+  `prefer_patching`, Grund; wirkt auf nicht beendete Termine), `emitTransitions`, `tick` (Advisory-Lock 7774).
+- **Takt** `server.js` `runMaintenanceSeries`: alle 60 s (und 20 s nach dem Start, erst nach den Migrationen).
+- **Routen** (`rmm-routes.js`): `GET /api/rmm/maintenance` liefert je Zeile `state` (`{key, word, sign, tone}`: aktiv ‖ · geplant ○ ·
+  Serie ↻ · beendet ✓), `recurrence_text`, `series_master_id`; `POST` nimmt `recurrence` und `preferPatching` (Serie: eine je Gerät bei
+  `deviceIds`, alles oder nichts, Rückgabe mit `series: true` und `text`); `POST …/:id/end` beendet auch Serien; `PATCH …/:id` und
+  `DELETE …/:id` nur für Serien. Rechte wie bisher (`rmm.view` lesen, `rmm.alerts.ack` ändern); Audit `maintenance-series-created` /
+  `-ended` / `-updated` / `-deleted`. `DELETE` steht in der Ausnahmeliste der Löschrechte (RMM-Recht an der Route).
+- **Patches bevorzugt** (`patches.js chooseInstallWindow`, `patch-engine.js tick`): ein laufendes bevorzugtes Fenster ist das
+  Installationsfenster (der Befehl verfällt mit seinem Ende; Neustart nach `rebootPolicy`, bei „im Wartungsfenster“ also im Fenster);
+  ein kommendes lässt den Lauf warten, wenn es innerhalb der **Ring-Frist** beginnt — Fälligkeit des Updates (`ringReadyAt`) plus
+  `PREFER_GRACE_DAYS` (7). Sonst wie bisher. Freigabe, Halte, Beobachtungszeit und Gesundheits-Tor bleiben unberührt; ein Fehler bei
+  der Abfrage der Fenster lässt die Installation wie bisher laufen. `tick()` liefert zusätzlich `waiting`.
+- **Gesundheitsscore** (`lib/health-score-store.js offlineShare`): Stunden, die ein Wartungsfenster berühren, zählen beim Offline-Anteil
+  der letzten 7 Tage weder als erwartet noch als online (`windowsForDevices`); bleiben unter 24 erwartete Stunden oder wurde nur im
+  Fenster gemessen, gibt es keine Aussage.
+- **Ereignisse** `maintenance.started` / `maintenance.ended` (Katalog `customers/client/stack-events.js` und die neun Kopien;
+  `lib/doku-events.js maintenanceStarted/-Ended`): genau einmal je Fenster (Marke und Ereignis in einer Transaktion, atomar
+  beansprucht), Betreff Gerät / Standort / Kunde, `data: { scope, target, until, reason?, series?, patches?, early? }`; Demo-Kunden melden
+  nie. **Attention** `doku:maintenance-long:<id>` „Dauerwartung prüfen“ (Art `pruefung`, warning): aktive Einzelfenster über 7 Tage,
+  Serien nie; der Grund (freier Text) steht nicht im Eintrag.
+- **Oberfläche**: `public/maintenance-ui.js` (rein, `maintenance-ui.test.js`) und `public/rmm-worklist-ui.js`: Dialog (Wann einmalig /
+  wöchentlich, Wochentage als `label.check`, Beginn, Dauer, Bis, Schalter „Patches bevorzugt“ als `label.switch-line`), Liste mit
+  Zustandswort und Zeilenmenü (Serie bearbeiten / beenden / löschen), Geräteseite: „Wartung jetzt (2 h)“ (`stackDialog.prompt` für den
+  Grund) in Aktionen und Wartungskarte; RMM-Verwaltung nennt die Serien. Die Hinweisleiste „In Wartung bis …“ und der Zähler „Im
+  Wartungsmodus“ (Gerätegesundheit im Lagebild) gab es schon und rechnen über `ACTIVE_SQL`.
+- Demo: `seed-demo-rmm.js MAINTENANCE_DELTA` (Musterbau: Serie Sonntag 02:00–05:00 für Zentrale Ulm mit „Patches bevorzugt“, drei
+  vergangene und die kommenden Termine; PC-VOGEL mit laufendem „Wartung jetzt“), Nachzug `seed-demo.js runMaintenance` (Marke
+  `rmm_demo_maintenance`).
+- Aufbewahrung (`retention.js`): abgeschlossene Fenster und Termine 400 Tage; Serienzeilen erst 400 Tage nach Ende bzw. Enddatum der Serie.
+- Tests: `lib/maintenance-series.test.js` (Prüfung, Termine inkl. Sommer-/Winterzeit 2026 und 2027, Enddatum, Mitternacht),
+  `lib/maintenance.test.js`, `maintenance-ui.test.js`, `patches.test.js`, `lib/health-score-store.test.js`, `lib/doku-events.test.js`;
+  `TEST_DB=1`: `lib/maintenance-series-db.test.js` (Migration auf Bestand, Idempotenz, Beenden/Löschen/Ändern, Takt und Ereignisse, Fund
+  des Virenschutzes im Serienfenster → Alarm und Ticket, Demo-Nachzug), `maintenance-routes-db.test.js`, `patch-window-db.test.js`,
+  `lib/health-score-db.test.js`, `offboarding-db.test.js`, `rmm-worklist-db.test.js` (unverändert grün).

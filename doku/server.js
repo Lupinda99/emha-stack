@@ -38,6 +38,7 @@ const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
 const assistantForeign = require("./lib/assistant-foreign");
 const commandQueue = require("./command-queue");
 const enrollGuard = require("./lib/enroll-guard");
+const auditRedact = require("./lib/audit-redact");
 const policyStore = require("./policy-store");
 const policies = require("./policies");
 const featureFlags = require("./feature-flags");
@@ -198,6 +199,8 @@ app.use(
     rmmCoverage: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
     // Kachel „Gesundheitsscore" und Feld `health` (Paket D1). Erst beim Request ausgewertet (pool, TDZ).
     healthScore: (customerId, url) => require("./lib/health-score-store").summaryTile(pool, customerId, { url }),
+    // Kachel „Grundschutz" und Feld `grundschutz` (Paket G2). Erst beim Request ausgewertet (pool, TDZ).
+    grundschutz: (customerId, url) => require("./lib/compliance-store").summaryTile(pool, customerId, { url }),
   })
 );
 
@@ -252,6 +255,10 @@ app.use(
     auditExport: createAuditExport({ app: "doku", sources: auditSources(() => pool) }),
     // „Kunde unter 60: n Geräte kritisch" (Gesundheitsscore, Paket D1).
     healthAttention: (opts) => require("./lib/health-score-store").attentionItems(pool, opts),
+    // „n Geräte mit verbotener Software" (Grundschutz, Paket G2).
+    grundschutzAttention: (opts) => require("./lib/compliance-store").attentionItems(pool, opts),
+    // „Dauerwartung prüfen“: Einzelfenster über 7 Tage (Wartung-Delta, Paket G1).
+    maintenanceAttention: (opts) => require("./lib/maintenance").attentionItems(pool, opts),
   })
 );
 
@@ -282,6 +289,10 @@ app.get("/api/internal/assistant-catalog", (req, res) => {
 // Geheimnis wie die Fan-out-Routen darüber, also ebenfalls VOR der App-Sperre. Die Zahlen kommen aus
 // dem vorhandenen RMM-Monatsbericht (lib/customer-report.js); require erst beim Request (TDZ von
 // rmmMonthlyReportRoutes weiter unten, schwere Module erst bei Bedarf).
+// Paket G2 (2026-10-02): `app.use(` und die schließende Klammer fehlten seit dem Merge der Welle C — der
+// Ausdruck lief als wirkungsloser Komma-Ausdruck, die Route war nie eingehängt (Abschnitt „Geräte und
+// Sicherheit“ im Kundenbericht blieb leer). Wächter: server-wiring.test.js.
+app.use(
   "/api/internal/report",
   require("./lib/customer-report").monthlyReportRouter({
     getPool: () => pool,
@@ -292,6 +303,7 @@ app.get("/api/internal/assistant-catalog", (req, res) => {
     buildReport: (db, customerId, month, opts) => require("./rmm-monthly-report-routes").buildMonthlyReport(db, customerId, month, opts),
     coverageFor: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
   })
+);
 
 // Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
 // auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der
@@ -863,22 +875,9 @@ function getPermissions(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   // Seit D2 (2026-09-16) kommt alles aus der Matrix in permissions.js; die drei bekannten Flags
   // bleiben als Abkürzung erhalten, damit keine der bestehenden Aufrufstellen umgebaut werden muss.
-  let set =
-    req.rolePerms && req.rolePerms.source === "rollen" && !groups.includes("admins")
-      ? permissions.permissionsFromRoles(req.rolePerms.permissions)
-      : permissions.permissionsFor(groups);
-  // Ohne Rolle: Gruppenlogik wie bisher, aber die Standard-Rolle der Einstellungen kann die
-  // doku-Grundrechte zusätzlich wegnehmen (nur mit echter Antwort von settings, nicht im Notfall-
-  // Rückfall ohne Verbindung — dann bleibt es bei den Gruppen).
-  if (req.rolePerms && req.rolePerms.source === "standard" && !req.rolePerms.reason && !groups.includes("admins")) {
-    set = permissions.restrictByStandardRole(set, req.rolePerms.permissions);
-  }
-  // Fail-closed (Tiefe-Audit A4, settings Befund 1): settings nicht erreichbar und keine zuletzt
-  // bekannte Rolle -> nur lesen, ohne Passwörter, ohne RMM (lib/stack-perms.js, source "gesperrt").
-  // Vorher fiel das auf die Gruppenlogik zurück, eine einschränkende Rolle öffnete sich so.
-  if (req.rolePerms && req.rolePerms.source === "gesperrt" && !groups.includes("admins")) {
-    set = permissions.restrictByStandardRole(set, []);
-  }
+  // Rollen, Standard-Rolle und der gesperrte Rückfall (Tiefe-Audit A4: settings nicht erreichbar →
+  // nur lesen, ohne Passwörter, ohne RMM) stehen in permissions.resolvePermissions (Paket H1).
+  const set = permissions.resolvePermissions(groups, req.rolePerms);
   return {
     isAdmin: groups.includes("admins"),
     canWrite: set.has("doku.write"),
@@ -1632,7 +1631,7 @@ app.post("/api/customers/:id/restore", async (req, res) => {
 // genau das gelernt), dann der Kunde per CASCADE. Läuft aus dem Aufräumjob.
 async function purgeDeletedCustomers() {
   const due = await pool.query(
-    `SELECT id, name FROM customers WHERE deleted_at IS NOT NULL AND deleted_at < now() - ($1 || ' days')::interval`,
+    `SELECT id, name, central_id FROM customers WHERE deleted_at IS NOT NULL AND deleted_at < now() - ($1 || ' days')::interval`,
     [String(CUSTOMER_PURGE_DAYS)]
   );
   for (const c of due.rows) {
@@ -1672,10 +1671,17 @@ async function purgeDeletedCustomers() {
       }
     }
 
+    // Paket H1: die doku-Kopie im zentralen Protokoll (settings) schwärzen — vormerken, bevor die
+    // Zeile mit der zentralen Kennung verschwindet; gemeldet wird unten bzw. im Aufräumlauf.
+    const redactQueued = await auditRedact.queue(pool, c.central_id).catch((err) => {
+      console.error("Schwärzung vormerken:", err.message);
+      return false;
+    });
     await pool.query(`DELETE FROM customers WHERE id = $1`, [c.id]);
     await logAudit(pool, { customerId: null, customerName: c.name, entityType: "customer", entityName: c.name,
-      action: "purged", detail: `Endgültig entfernt, ${CUSTOMER_PURGE_DAYS} Tage nach dem Löschen`, actor: "system" });
+      action: "purged", detail: `Endgültig entfernt, ${CUSTOMER_PURGE_DAYS} Tage nach dem Löschen${redactQueued ? "; Details im zentralen Protokoll werden geschwärzt" : ""}`, actor: "system" });
   }
+  if (due.rows.length) await auditRedact.flush(pool).catch((err) => console.error("Schwärzung melden:", err.message));
   return due.rows.length;
 }
 
@@ -3395,95 +3401,10 @@ app.get("/api/agent/download/:kind", async (req, res) => {
 // damit eine Rechtevergabe und keine Kleinigkeit — deshalb admin-gebunden, und deshalb wird jede
 // Ausstellung und jeder Widerruf auditiert.
 
-app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
-  // Befund 1: die Liste selbst enthält keinen Token, aber sehr wohl, welche Zugänge es gibt,
-  // wie oft sie benutzt wurden und wie sie heißen. Mindestens rmm.view — die Dateien darunter
-  // (msi/package/script) verlangen das deutlich schwerere rmm.enrollment.manage.
-  if (!requirePermission(req, res, "rmm.view")) return;
-  const { rows } = await pool.query(
-    `SELECT p.id, p.name, p.location_id, p.enabled, p.expires_at, p.max_uses, p.use_count,
-            p.last_used_at, p.revoked_at, p.created_by, p.created_at, p.auto_approve, p.purpose, p.token_hash, p.token_enc, p.customer_id,
-            COALESCE(l.name, '') AS location_name,
-            (SELECT count(*) FROM rmm_agents a WHERE a.profile_id = p.id) AS agent_count
-       FROM rmm_enrollment_profiles p
-       LEFT JOIN locations l ON l.id = p.location_id
-      WHERE p.customer_id = $1
-      ORDER BY p.created_at DESC`,
-    [req.params.id]
-  );
-  // Rollout-Fortschritt (Tiefen-Audit A8, P0-5): letzte 24 h, wartend, abgewiesen (429).
-  const stats = await enrollGuard.profileStats(pool, rows.map((r) => r.id));
-  for (const r of rows) {
-    const st = stats.get(r.id) || { last24h: 0, pending: 0 };
-    const rej = enrollGuard.rejectedFor(r.token_hash);
-    Object.assign(r, { enrolled_24h: st.last24h, pending: st.pending, rejected_429: rej ? rej.n : 0 }, packageAvailability(r));
-    delete r.token_hash;
-    delete r.token_enc;
-  }
-  res.json({ items: rows });
-});
-
-app.post("/api/customers/:id/enrollment-profiles", rateLimit.perUser(10, "enrollment", currentUser), async (req, res) => {
-  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
-
-  const customerId = Number(req.params.id);
-  const { rows: cust } = await pool.query(`SELECT name FROM customers WHERE id = $1`, [customerId]);
-  if (cust.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
-
-  const name = String(req.body?.name || "").trim().slice(0, 120) || "Standard";
-  const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
-  // Ein Standort muss zu diesem Kunden gehören — sonst könnte ein Token Geräte in die
-  // Dokumentation eines fremden Kunden einliefern.
-  if (locationId) {
-    const { rows } = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [
-      locationId, customerId,
-    ]);
-    if (rows.length === 0) return res.status(400).json({ error: "Standort gehört nicht zu diesem Kunden." });
-  }
-
-  // AP-8 (Sicherheitsbericht 2026-09-22): ein Enrollment-Token ist eine Rechtevergabe mit
-  // Klartext-Kopie im Installationspaket. Unbefristet ausstellen war bisher möglich (leeres Feld
-  // = `null` = „läuft nie ab") und ist genau der Zustand, den der Bericht als offene Flanke
-  // nennt. Ab hier ist die Gültigkeit Pflicht und auf 1 bis 90 Tage begrenzt — abgelehnt wird
-  // VOR jedem Schreibvorgang, als eigener Schritt (Bauregel 16), nicht stillschweigend korrigiert.
-  const days = Number(req.body?.expiresInDays);
-  if (!Number.isInteger(days) || days < 1 || days > 90) {
-    return res.status(400).json({ error: "Gültigkeit muss zwischen 1 und 90 Tagen liegen." });
-  }
-  const expiresAt = new Date(Date.now() + days * 86400000);
-  const maxUses = Number.isFinite(Number(req.body?.maxUses)) && Number(req.body.maxUses) > 0
-    ? Number(req.body.maxUses) : null;
-  // P0-5: neue Agenten warten standardmäßig auf Freigabe. Nur ausdrücklich true schaltet das ab.
-  const autoApprove = req.body?.autoApprove === true;
-
-  const token = agentApi.newToken();
-  const { rows } = await pool.query(
-    `INSERT INTO rmm_enrollment_profiles
-       (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by, auto_approve)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-    [
-      customerId, locationId, name,
-      agentApi.sha256(token),
-      // Der Hash bleibt der Ausweis; die verschluesselte Kopie existiert allein dafuer, dass sich
-      // das Installationsskript spaeter noch einmal erzeugen laesst (siehe Migration 004).
-      encryptField(token, fieldAad("rmm_enrollment_profiles", "token_enc", customerId)),
-      expiresAt, maxUses, currentUser(req), autoApprove,
-    ]
-  );
-
-  await logAudit(pool, {
-    customerId,
-    customerName: cust[0].name,
-    entityType: "rmm_enrollment_profiles",
-    entityName: name,
-    action: "created",
-    detail: `Enrollment-Token ausgestellt${expiresAt ? `, gültig bis ${expiresAt.toISOString().slice(0, 10)}` : ""}; neue Agenten ${autoApprove ? "sofort aktiv" : "warten auf Freigabe"}`,
-    actor: currentUser(req),
-  });
-
-  // Der Klartext existiert nur in dieser einen Antwort. Gespeichert ist ausschließlich der Hash;
-  // ein verlorener Token lässt sich nicht nachschlagen, nur ersetzen.
-  res.json({ id: rows[0].id, token });
+// Liste und Ausstellen (Gültigkeit Pflicht, 1–90 Tage, Vorgabe 30): lib/enrollment-routes.js (Paket H1).
+require("./lib/enrollment-routes").register(app, {
+  pool, requirePermission, rateLimit, currentUser, logAudit, encryptField, fieldAad, agentApi, enrollGuard,
+  packageAvailability: (row) => packageAvailability(row),
 });
 
 app.post("/api/enrollment-profiles/:id/revoke", async (req, res) => {
@@ -4289,7 +4210,8 @@ function sendMsiWithToken(res, { customerName, locationName, token }) {
 // erzeugt und danach jahrelang weiterverwendet; ohne Ablauf bleibt es unbefristet gültig, und ein
 // einmal aus einem Installationspaket abgeflossener Token bleibt es ebenso. 30 Tage reichen für
 // jeden realen Rollout — läuft er länger, legt der nächste Download automatisch einen neuen an.
-const AUTO_TOKEN_DAYS = 30;
+// Dieselbe Vorgabe wie das Formular (lib/enrollment-expiry.js, Paket H1).
+const AUTO_TOKEN_DAYS = require("./lib/enrollment-expiry").DEFAULT_DAYS;
 
 // Ein Profil taugt nur, wenn sein Token die Form hat, die agent-api beim Registrieren annimmt.
 // Der Demo-Seed legte bis 2026-09-28 Tokens ohne "emha_" an; das neueste Profil eines Standorts
@@ -4330,7 +4252,7 @@ async function tokenForLocation(customerId, locationId, actor, mayManage) {
       WHERE customer_id = $1
         AND location_id IS NOT DISTINCT FROM $2
         AND enabled AND revoked_at IS NULL
-        AND (expires_at IS NULL OR expires_at > now())
+        AND expires_at > now()
         AND token_enc <> ''
       ORDER BY created_at DESC`,
     [customerId, locationId]
@@ -4742,15 +4664,32 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 `;
 }
 
+// --- Grundschutz (Paket G2, lib/compliance-store.js) -------------------------------------------
+// Abgleich der Soll-Vorgaben: täglich ab 05:45 Berlin (nach dem Gesundheitsscore, der die Abweichungen
+// als Abzug liest) und einmal beim Start; nach jedem Inventar und jeder Programmliste gebündelt für das
+// Gerät; nach jeder Änderung der Vorgaben im Hintergrund (je Kunde, bei Global/Geräterolle für alle).
+const complianceStore = require("./lib/compliance-store");
+const grundschutzJob = complianceStore.createDailyJob({ pool });
+const grundschutzQueue = complianceStore.createAgentQueue({ pool });
+const grundschutzRecheck = complianceStore.createRecheck({ pool });
+function runGrundschutz() {
+  return grundschutzJob.tick()
+    .then((r) => { if (r && r.ran && r.raised) console.log(`Grundschutz: ${r.raised} neue Abweichung(en) mit Schwere hoch gemeldet`); })
+    .catch((err) => console.error("Grundschutz-Abgleich fehlgeschlagen:", err.message));
+}
+setInterval(runGrundschutz, 10 * 60 * 1000).unref();
+
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
 const agentChannels = agentApi.register(app, {
   pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo,
   onAgentLocked: (ids, reason) => revokeRemoteForAgents(ids, reason),
+  onInventory: (agent) => grundschutzQueue.push(agent.id),
 });
 rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission });
 require("./policy-routes").register(app, {
   pool, requirePermission, logAudit, currentUser,
+  onRulesChanged: ({ scope, customerId }) => grundschutzRecheck.request(scope === "global" || scope === "role" ? {} : { customerId }),
   onPolicyChanged: (actor) => {
     if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
     const remote = require("./remote-routes");
@@ -4835,7 +4774,12 @@ async function runMeshCleanup() {
     const p = await require("./remote-routes").revokeByPolicy(pool, meshClient, meshUsers, { actor: "Aufräumlauf" });
     if (p.requested) console.log(`Fernsteuerung: ${p.requested} Rechte entzogen (Richtlinie/Agent-Status)`);
     if (r.expired || r.retried || r.deleted.length) console.log(`Fernsteuerung: ${r.expired} Rechte abgelaufen, ${r.retried} nachgezogen, ${r.deleted.length} MeshCentral-Konten gelöscht`);
-    if (r.errors.length) console.error(`Fernsteuerung: ${r.errors.length} Abgleich-Fehler, nächster Versuch in 5 Minuten`);
+    // Paket H1: je Gerät mit Grund (ohne Geheimnisse); Paare ohne Knoten in MeshCentral nicht mehr alle
+    // 5 Minuten, sondern einmal am Tag (lib/mesh-users.js) — sie stehen in der Aufmerksamkeit
+    // „n Geräte nicht abgleichbar“.
+    if (r.errors.length) console.error(`Fernsteuerung: ${r.errors.length} Abgleich-Fehler, nächster Versuch in 5 Minuten — ${r.errors.slice(0, 3).join("; ")}${r.errors.length > 3 ? " …" : ""}`);
+    if (r.missing.length) console.warn(`Fernsteuerung: ${r.missing.length} Gerät(e) ohne Knoten in MeshCentral — ${r.missing.slice(0, 3).join("; ")}${r.missing.length > 3 ? " …" : ""}; nächster Versuch in ${meshUsers.MISSING_RETRY_HOURS} h`);
+    if (r.closed.length) console.log(`Fernsteuerung: ${r.closed.length} Recht(e) ohne Knoten seit ${meshUsers.MISSING_CLOSE_DAYS} Tagen als entzogen abgeschlossen — ${r.closed.slice(0, 3).join("; ")}`);
   } catch (err) {
     console.error("Fernsteuerung aufräumen:", err.message);
   }
@@ -5004,6 +4948,21 @@ setInterval(async () => {
     console.error("Neustart-Steuerung fehlgeschlagen:", err.message);
   }
 }, 60 * 1000).unref();
+// Wartungsserien (lib/maintenance-series.js, Paket G1): jede Minute die Termine der nächsten sieben Tage
+// anlegen (idempotent, UNIQUE (series_id, starts_at)) und Beginn/Ende der Wartungsfenster als Ereignis
+// melden. Erst nach den Migrationen (die Spalten kommen mit 066); der erste Lauf kurz nach dem Start.
+const maintenanceSeries = require("./lib/maintenance-series");
+async function runMaintenanceSeries() {
+  if (!migrationsReady) return;
+  try {
+    const r = await maintenanceSeries.tick(pool);
+    if (r && (r.created || r.started || r.ended)) console.log(`Wartungsserien: ${r.created} Termine angelegt, ${r.started} Fenster begonnen, ${r.ended} beendet`);
+  } catch (err) {
+    console.error("Wartungsserien fehlgeschlagen:", err.message);
+  }
+}
+setTimeout(runMaintenanceSeries, 20 * 1000).unref();
+setInterval(runMaintenanceSeries, 60 * 1000).unref();
 // Softwarebestand (software-inventory.js): alle 10 min bis zu 20 Geräte, deren Liste älter als 24 h
 // ist; Schwachstellenabgleich mit der NVD alle 2 Stunden (begrenzt, Ratenlimit der NVD).
 setInterval(async () => {
@@ -5073,7 +5032,7 @@ setInterval(async () => {
     // intakeState: das Gesundheits-Tor kennt den Fehlalarm-Schutz des Check-Laufs (Re-Audit R1, N5).
     const r = await patchEngine.tick(pool, { logAudit, intakeState: rmmMonitor.intakeState() });
     if (r && (r.scans || r.installs || r.released)) {
-      console.log(`Patches: ${r.scans} Suchen, ${r.installs} Installationen angestoßen, ${r.released} hängende Installationen freigegeben`);
+      console.log(`Patches: ${r.scans} Suchen, ${r.installs} Installationen angestoßen, ${r.released} hängende Installationen freigegeben${r.waiting ? `, ${r.waiting} warten auf ein bevorzugtes Wartungsfenster` : ""}`);
     }
   } catch (err) {
     console.error("Patch-Lauf fehlgeschlagen:", err.message);
@@ -5140,6 +5099,8 @@ setInterval(async () => {
   } catch (err) {
     console.error("Aufräumen fehlgeschlagen:", err.message);
   }
+  // Paket H1: noch nicht bestätigte Schwärzungen im zentralen Protokoll erneut melden (wirft nie).
+  await auditRedact.flush(pool);
 }, RETENTION_INTERVAL_MS).unref();
 
 // Distinct domain names documented across a customer's Standorte — used purely as a display hint
@@ -8121,6 +8082,8 @@ const RMM_MONTHLY_REPORT_PDF = {
   colors: { accent: PDF_ACCENT, accentLight: PDF_ACCENT_LIGHT, text: PDF_TEXT, muted: PDF_MUTED, border: PDF_BORDER },
 };
 rmmMonthlyReportRoutes.register(app, { pool, requirePermission, logAudit, currentUser, pdf: RMM_MONTHLY_REPORT_PDF });
+// Grundschutz lesen und als PDF nachweisen (Paket G2): dieselben PDF-Hilfen wie der Monatsbericht.
+require("./lib/compliance-routes").register(app, { pool, requirePermission, logAudit, currentUser, pdf: RMM_MONTHLY_REPORT_PDF });
 const rmmMonthlyReportJob = rmmMonthlyReportRoutes.createMonthlyReportJob({
   listCustomers: () => rmmMonthlyReportRoutes.customersWithAgents(pool),
   buildReport: (customerId, month, opts) => rmmMonthlyReportRoutes.buildMonthlyReport(pool, customerId, month, opts),
@@ -8322,6 +8285,8 @@ initDb()
     runJobOwnerGuard();
     // Gesundheitsscore: beim ersten Start des Tages nachholen (nach den Migrationen, Ereignisse laufen schon).
     runHealthScore();
+    // Grundschutz: beim Start einmal abgleichen (neue Vorgaben/Code nach einem Deploy), danach ab 05:45.
+    setTimeout(runGrundschutz, 30 * 1000).unref();
     // Feinschliff A (E11): Abschlüsse von Vorfällen an emergency nachtragen (idempotent) — beim
     // Start alles der letzten 400 Tage, danach täglich die der letzten zwei Tage (Abschluss während
     // emergency nicht erreichbar war).

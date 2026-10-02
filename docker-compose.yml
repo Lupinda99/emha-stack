@@ -60,6 +60,8 @@ volumes:
   # SQLite-Datei unter /data, alle im Backup-Umfang (scripts/backup-scope.sh).
   customers_data:
   tickets_data:
+  # Freigegebene Monatsberichte (PDF) von tickets, seit Paket H1 als Dateien statt BLOB (2026-10-02).
+  tickets_reports:
   runbooks_data:
   emergency_data:
   # Einstellungen (2026-09-23): Unternehmen, Mail-Konnektor (Geheimnisse verschluesselt), Prefs, Protokoll.
@@ -1017,8 +1019,12 @@ services:
       # Durchlauf mit Fortschritt. Auth ueber CUSTOMERS_INTERNAL_SECRET (oben, kein neues Geheimnis),
       # nur die Basis-URL ist neu (tickets/lib/runbooks-client.js).
       RUNBOOKS_URL: http://runbooks:3000
+      # Freigegebene Monatsberichte als Dateien statt BLOB in der SQLite (Paket H1, Migration 55,
+      # tickets/lib/report-files.js). Eigenes Volume tickets_reports, im Backup-Umfang.
+      TICKETS_REPORTS_DIR: /data/reports
     volumes:
       - tickets_data:/data
+      - tickets_reports:/data/reports
     networks:
       - web
 

@@ -4,7 +4,7 @@
 // (Nutzerliste aus Authentik, die settings für Benutzer & Rechte ohnehin hat) und hängt an die
 // Hash-Kette an (lib/audit-central.js). Cursor je App in audit_cursors, im selben Schritt wie die
 // Zeilen gespeichert. Danach die Tagesjobs: Tagesanker, Aufbewahrung (zählt; löscht nur mit
-// Schalter audit_central_delete_enabled, per Vorgabe aus).
+// Schalter audit_central_delete_enabled, per Vorgabe an seit Paket H1 — nicht gesetzt = an).
 //
 // Aufruf settings → App über serviceFetch (Dienst-Token, Paket service-auth): die Route lässt nur den
 // Absender settings zu (req.serviceCaller). Im Übergang zusätzlich das Geheimnis, das die Route heute

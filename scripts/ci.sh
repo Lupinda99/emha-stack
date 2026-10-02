@@ -45,6 +45,10 @@ set -a; source .env; set +a
 docker build -q -t stack-doku doku >/dev/null
 PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
   -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" \
+  -v "$PWD/doku/agent27.test.js:/app/agent27.test.js:ro" \
+  -v "$PWD/doku/demo-customers-db.test.js:/app/demo-customers-db.test.js:ro" \
+  -v "$PWD/doku/device-page-db.test.js:/app/device-page-db.test.js:ro" \
+  -v "$PWD/doku/rmm-admin-db.test.js:/app/rmm-admin-db.test.js:ro" \
   -v "$PWD/doku/user-nav-db.test.js:/app/user-nav-db.test.js:ro" \
   -v "$PWD/doku/user-nav-routes.test.js:/app/user-nav-routes.test.js:ro" \
   -v "$PWD/doku/rmm-overview-routes.test.js:/app/rmm-overview-routes.test.js:ro" \
@@ -87,14 +91,24 @@ PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e P
   -v "$PWD/doku/device-events-db.test.js:/app/device-events-db.test.js:ro" \
   -v "$PWD/doku/lib/health-score-db.test.js:/app/lib/health-score-db.test.js:ro" \
   -v "$PWD/doku/lib/health-score-routes.test.js:/app/lib/health-score-routes.test.js:ro" \
+  -v "$PWD/doku/lib/compliance-db.test.js:/app/lib/compliance-db.test.js:ro" \
+  -v "$PWD/doku/grundschutz-routes-db.test.js:/app/grundschutz-routes-db.test.js:ro" \
   -v "$PWD/doku/test-db.js:/app/test-db.js:ro" \
   -v "$PWD/doku/customer-report-db.test.js:/app/customer-report-db.test.js:ro" \
   -v "$PWD/doku/warranty-db.test.js:/app/warranty-db.test.js:ro" \
   -v "$PWD/doku/audit-export-db.test.js:/app/audit-export-db.test.js:ro" \
+  -v "$PWD/doku/lib/maintenance-series-db.test.js:/app/lib/maintenance-series-db.test.js:ro" \
+  -v "$PWD/doku/maintenance-routes-db.test.js:/app/maintenance-routes-db.test.js:ro" \
+  -v "$PWD/doku/patch-window-db.test.js:/app/patch-window-db.test.js:ro" \
+  -v "$PWD/doku/enrollment-expiry-db.test.js:/app/enrollment-expiry-db.test.js:ro" \
+  -v "$PWD/doku/lib/enrollment-routes.test.js:/app/lib/enrollment-routes.test.js:ro" \
+  -v "$PWD/doku/rmm-view-standard.test.js:/app/rmm-view-standard.test.js:ro" \
+  -v "$PWD/doku/audit-redact-db.test.js:/app/audit-redact-db.test.js:ro" \
+  -v "$PWD/doku/mesh-sync-db.test.js:/app/mesh-sync-db.test.js:ro" \
   -v "$PWD/doku/automation-db.test.js:/app/automation-db.test.js:ro" \
   -v "$PWD/doku/rmm-api-db.test.js:/app/rmm-api-db.test.js:ro" \
   -v "$PWD/doku/device-search-db.test.js:/app/device-search-db.test.js:ro" \
-  -w /app stack-doku node --test agent-api.test.js user-nav-db.test.js user-nav-routes.test.js rmm-overview-routes.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js rmm-worklist-db.test.js secret-routes-db.test.js m365-db.test.js rmm-scale-db.test.js resilienz-db.test.js alert-tickets-db.test.js deadline-reminder-db.test.js rmm-enroll-guard-db.test.js incident-db.test.js patch-gate-db.test.js swupdate-db.test.js backup-db.test.js av-db.test.js mesh-users-db.test.js offboarding-db.test.js job-owner-guard-db.test.js rmm-hold-db.test.js rmm-hold-routes-db.test.js bulk-import.test.js rmm-overview-db.test.js scan-seite-db.test.js lib/rmm-health-db.test.js lib/rmm-health-routes.test.js rmm-reconcile-db.test.js rmm-reconcile-routes.test.js lib/rmm-reconcile.test.js auto-vorgaenge-db.test.js doku-events-db.test.js device-events-db.test.js customer-report-db.test.js warranty-db.test.js audit-export-db.test.js lib/health-score-db.test.js lib/health-score-routes.test.js automation-db.test.js rmm-api-db.test.js device-search-db.test.js sms-kundengruppen-db.test.js customer-groups-db.test.js
+  -w /app stack-doku node --test agent-api.test.js agent27.test.js demo-customers-db.test.js device-page-db.test.js rmm-admin-db.test.js user-nav-db.test.js user-nav-routes.test.js rmm-overview-routes.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js rmm-worklist-db.test.js secret-routes-db.test.js m365-db.test.js rmm-scale-db.test.js resilienz-db.test.js alert-tickets-db.test.js deadline-reminder-db.test.js rmm-enroll-guard-db.test.js incident-db.test.js patch-gate-db.test.js swupdate-db.test.js backup-db.test.js av-db.test.js mesh-users-db.test.js offboarding-db.test.js job-owner-guard-db.test.js rmm-hold-db.test.js rmm-hold-routes-db.test.js bulk-import.test.js rmm-overview-db.test.js scan-seite-db.test.js lib/rmm-health-db.test.js lib/rmm-health-routes.test.js rmm-reconcile-db.test.js rmm-reconcile-routes.test.js lib/rmm-reconcile.test.js auto-vorgaenge-db.test.js doku-events-db.test.js device-events-db.test.js customer-report-db.test.js warranty-db.test.js audit-export-db.test.js lib/health-score-db.test.js lib/health-score-routes.test.js lib/compliance-db.test.js grundschutz-routes-db.test.js lib/maintenance-series-db.test.js maintenance-routes-db.test.js patch-window-db.test.js enrollment-expiry-db.test.js lib/enrollment-routes.test.js rmm-view-standard.test.js audit-redact-db.test.js mesh-sync-db.test.js automation-db.test.js rmm-api-db.test.js device-search-db.test.js sms-kundengruppen-db.test.js customer-groups-db.test.js
 
 # Unit-Tests aller übrigen Apps. Die Abhängigkeiten liegen jeweils nur im Image (npm ci im
 # Dockerfile), nicht auf dem Host — deshalb läuft jede Testsuite in ihrem eigenen Image, und nur

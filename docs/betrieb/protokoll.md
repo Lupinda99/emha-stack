@@ -40,6 +40,16 @@ Das Detail selbst steht nur über `detail_sha256` in der Kette. So lässt sich e
 Datenschutzgründen schwärzen (`detail = NULL`, `redacted_at`, Funktion `redact()`), ohne dass die
 Kette bricht; ein verändertes Detail fällt trotzdem auf, weil sein sha256 nicht mehr passt.
 
+**Schwärzen beim endgültigen Löschen** (Paket H1, 2026-10-02; Übersicht `aufbewahrung.md`):
+`POST /api/internal/audit/redact` `{customerCentralId}` — nur mit Dienst-Token (Allowlist doku und
+customers, keine Übergangs-Geheimnisse). Der **Kundenstamm** schwärzt beim systemweiten endgültigen
+Löschen alle Apps, **doku** beim Leeren seines eigenen Papierkorbs nur die doku-Kopie. Beide merken
+den Auftrag vor (customers: `meta.audit_redact_pending`, doku: Tabelle `audit_redact_queue`) und
+melden ihn erneut, bis settings bestätigt (täglich bzw. stündlich). Die Schwärzung wird in
+`audit_central_redactions` gemerkt: Zeilen desselben Kunden (und Bereichs), die erst danach
+eingesammelt werden, landen gleich geschwärzt in der Kette. Jede Schwärzung steht im
+settings-Protokoll (`audit.central.redact`, Akteur `dienst:<app>`, nur Kennung und Anzahl).
+
 Wer eine Zeile ändert oder löscht, bricht die Kette ab dieser Stelle. Wer die ganze Kette danach neu
 durchrechnet, fällt am **Tagesanker** auf: einmal täglich (Berlin) speichert settings die letzte
 Zeile und ihren Hash in `audit_anchors`. Der CSV-Export trägt am Ende Kettenende und letzten Anker —
@@ -70,9 +80,11 @@ mit Filter ist eine Auswahl — lückenlos prüfen lässt sich nur der ungefilte
 
 `audit_central_retention_days` (kv, Vorgabe 730) — nur Anzeige. Einmal täglich zählt der Sammler
 ältere Zeilen und schreibt das Ergebnis in `audit_central_archive_log` (`mode = gezaehlt`). Gelöscht
-wird nur, wenn `audit_central_delete_enabled` (kv) auf `true` steht UND ein Tagesanker die Strecke
+wird, wenn `audit_central_delete_enabled` (kv) nicht `false` ist UND ein Tagesanker die Strecke
 abdeckt — dann eine zusammenhängende Strecke vom Anfang der Kette (`mode = geloescht`, mit
-`through_id`/`through_hash`, ab dem die Prüfung weiterrechnet). Vorgabe: aus.
+`through_id`/`through_hash`, ab dem die Prüfung weiterrechnet). **Vorgabe seit Paket H1
+(2026-10-02): an.** Nicht gesetzt heißt Vorgabe; wer nicht löschen will, setzt den Schlüssel
+ausdrücklich auf `false` (bleibt dann aus).
 
 ## Einrichten und Störungen
 

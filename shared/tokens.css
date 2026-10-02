@@ -4427,3 +4427,18 @@ main.page-work {
   .work-body.is-fit .work-cols > .work-col.is-scroll:last-child { margin-bottom: 3.75rem; }
   .work-body.is-fit > .table-wrap.is-fill { padding-bottom: 4.5rem; }
 }
+/* Seiten, bei denen das Fenster scrollt (doku-Listen mit Pager, Einstellungen, Auswertung), bekommen unten Luft für den
+   Assistenten: der letzte Knopf der Seite („Weiter" im Pager, „⋯" der letzten Zeile) scrollt über ihn, statt darunter zu
+   enden (Live-Check tickets 2026-10-01, R1). Bis 1180 px scrollt jede Seite im Fenster; darüber nur die ohne feste
+   Arbeitsfläche — .is-fit hat ihre Luft oben schon und würde mit weiterem Rand höher als das Fenster. Auf dem Handy gilt
+   dieselbe Luft wie die Regel `:root main` weiter oben; `main.page-work { padding }` (gleiche Gewichtung, später im
+   Blatt) nahm sie dort den Arbeitsseiten von doku und tickets wieder weg. Nur am Bildschirm (kein Rand im Druck). */
+@media screen and (max-width: 640px) {
+  .work-shell > main { padding-bottom: calc(0.75rem + 48px + var(--space-5) + env(safe-area-inset-bottom)); }
+}
+@media screen and (min-width: 641px) and (max-width: 1180px) {
+  .work-shell > main { padding-bottom: calc(52px + 1.5rem + var(--space-3)); }
+}
+@media screen and (min-width: 1181px) {
+  .work-shell > main:not(:has(.work-body.is-fit)) { padding-bottom: calc(52px + 1.5rem + var(--space-3)); }
+}

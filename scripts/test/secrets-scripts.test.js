@@ -45,17 +45,45 @@ const envValue = (text, name) => {
 };
 
 // Attrappe für docker: protokolliert jeden Aufruf und spielt MeshCentral (meshctrl/--resetaccount) nach.
+// `compose run … -c <skript>` führt das Skript für den Einweg-Container wirklich aus (lib.sh
+// mesh_reset_inner_script), mit einer node-Attrappe, die MeshCentral 1.2.5 nachspielt (FAKE_MESH):
+//   ok-haengt (Vorgabe, wie in Produktion: „Done.“, danach bleibt der Starter stehen), ok, stumm (hängt
+//   ohne Ausgabe), unbekannt, extern (meldet „Done.“, setzt aber kein Kennwort), echo-pass (Fehler mit
+//   dem Kennwort in der Ausgabe), client-haengt (schon der docker-Aufruf hängt).
+// FAKE_NO_CONFIG=1: Konfiguration im laufenden remote fehlt; FAKE_KEY_BAD=1: Login-Schlüssel scheitert.
 function fakeDocker(dir) {
   const bin = path.join(dir, "bin");
+  const nodeBin = path.join(dir, "fake-node");
+  const meshRoot = path.join(dir, "meshroot");
   fs.mkdirSync(bin);
+  fs.mkdirSync(nodeBin);
+  fs.mkdirSync(meshRoot);
   const calls = fwd(path.join(dir, "docker-calls.txt"));
   const state = fwd(path.join(dir, "mesh-pass.txt"));
+  fs.writeFileSync(path.join(nodeBin, "node"), `#!/bin/bash
+case "\${FAKE_MESH:-ok-haengt}" in
+  ok) printf '%s' "$P" > "${state}"; echo "Done."; exit 0 ;;
+  ok-haengt) printf '%s' "$P" > "${state}"; echo "Done."; exec sleep 300 ;;
+  stumm) exec sleep 300 ;;
+  unbekannt) echo "Unknown userid, usage: --resetaccount [userid] --domain (domain) --pass [password]."; exit 0 ;;
+  extern) echo "This users domain has external authentication methods enabled so the password will not be changed if you set one"; echo "Done."; exit 0 ;;
+  echo-pass) echo "Unable to reset password: weak $P"; exit 0 ;;
+esac
+exit 0
+`, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, "docker"), `#!/bin/bash
 echo "$*" >> "${calls}"
+if [ "$1" = compose ] && [ "$2" = run ]; then
+  [ "\${FAKE_MESH:-}" = client-haengt ] && exec sleep 300
+  script=""; prev=""
+  for a in "$@"; do [ "$prev" = "-c" ] && script="$a"; prev="$a"; done
+  fake_node="$(cd "$(dirname "$0")/../fake-node" && pwd)"
+  MESH_DIR="${fwd(meshRoot)}" PATH="$fake_node:$PATH" exec sh -c "$script"
+fi
 all="$*"
 case "$all" in
-  *--resetaccount*) [ -n "\${P:-}" ] && printf '%s' "$P" > "${state}"; exit 0 ;;
-  *--loginkey*) [ -n "\${K:-}" ] && echo "ok serverinfo" || echo "Invalid login"; exit 0 ;;
+  *"test -f"*) [ "\${FAKE_NO_CONFIG:-}" = 1 ] && exit 1; exit 0 ;;
+  *--loginkey*) if [ -n "\${K:-}" ] && [ "\${FAKE_KEY_BAD:-}" != 1 ]; then echo "ok serverinfo"; else echo "Invalid login"; fi; exit 0 ;;
   *--loginpass*) if [ -f "${state}" ] && [ "\${P:-}" = "$(cat "${state}")" ]; then echo "ok serverinfo"; else echo "Invalid login"; fi; exit 0 ;;
 esac
 exit 0
@@ -228,6 +256,12 @@ test("rotate-meshcentral-admin.sh: neues Kennwort (nie ausgegeben), Login per me
       assert.ok(calls.indexOf("--resetaccount emha") < calls.indexOf("compose start remote"), calls);
       assert.match(calls, /--loginkey/);
       assert.match(calls, /--loginpass/);
+      // Paket H1 (Zusatzpunkt 7): Vorbereitung vor dem Anhalten, Reset im benannten Einweg-Container
+      // ohne TTY, Erfolg an „Done.“ — obwohl MeshCentral danach stehen bleibt (Vorgabe der Attrappe).
+      assert.ok(calls.indexOf("test -f /opt/meshcentral/meshcentral-data/config.json") < calls.indexOf("compose stop remote"), calls);
+      assert.ok(calls.indexOf("--loginkey") < calls.indexOf("compose stop remote"), "Login-Schlüssel vor dem Anhalten geprüft");
+      assert.match(calls, /compose run --rm --no-deps -T --name remote-kennwort-\d+ --entrypoint sh -e P -e MESH_RESET_WAIT remote -c/);
+      assert.match(r.out, /MeshCentral bestätigt/);
       const text = fs.readFileSync(t.file, "utf8");
       if (withLine) assert.equal(envValue(text, "REMOTE_ADMIN_PASS"), pass, "vorhandene Zeile ersetzt");
       else assert.equal(envValue(text, "REMOTE_ADMIN_PASS"), undefined, "keine neue Zeile");
@@ -236,6 +270,134 @@ test("rotate-meshcentral-admin.sh: neues Kennwort (nie ausgegeben), Login per me
     } finally {
       t.cleanup();
     }
+  }
+});
+
+// --- Zusatzpunkt 7 (Paket H1): der Reset darf nie hängen bleiben ------------------------------------
+const meshEnv = () => tmpEnv(`REMOTE_LOGIN_KEY=${"cd".repeat(80)}\nREMOTE_ADMIN_PASS=altes-kennwort-123\n`);
+function meshFails(mode, args, extraEnv = {}) {
+  const t = meshEnv();
+  const docker = fakeDocker(t.dir);
+  try {
+    const before = fs.readFileSync(t.file, "utf8");
+    const started = Date.now();
+    const r = run("rotate-meshcentral-admin.sh", ["--env", t.file, "--wait", "1", ...args], { pathPrefix: docker.bin, env: { FAKE_MESH: mode, ...extraEnv } });
+    return { r, seconds: (Date.now() - started) / 1000, calls: docker.calls(), envUnchanged: fs.readFileSync(t.file, "utf8") === before, log: readLog(t), pass: docker.meshPass() };
+  } finally {
+    t.cleanup();
+  }
+}
+const remoteRestarted = (calls) => calls.lastIndexOf("compose start remote") > calls.indexOf("compose run");
+
+test("rotate-meshcentral-admin.sh: MeshCentral hängt ohne Bestätigung → Frist, remote wieder an, .env unverändert", { skip: skipOpenssl }, () => {
+  const x = meshFails("stumm", ["--reset-wait", "2"]);
+  assert.equal(x.r.status, 1, x.r.out);
+  assert.match(x.r.out, /Keine Bestätigung von MeshCentral \(„Done\.“\) innerhalb von 2 s/);
+  assert.match(x.r.out, /remote wieder gestartet, \.env unverändert/);
+  assert.ok(remoteRestarted(x.calls), x.calls);
+  assert.match(x.calls, /rm -f remote-kennwort-\d+/, "Einweg-Container entfernt");
+  assert.ok(x.envUnchanged);
+  assert.equal(x.log, "");
+  assert.ok(x.seconds < 20, `${x.seconds} s`);
+});
+
+test("rotate-meshcentral-admin.sh: schon der docker-Aufruf hängt → harte Grenze (--reset-timeout) greift", { skip: skipOpenssl }, () => {
+  const x = meshFails("client-haengt", ["--reset-wait", "1", "--reset-timeout", "3"]);
+  assert.equal(x.r.status, 1, x.r.out);
+  assert.match(x.r.out, /Keine Bestätigung/);
+  assert.ok(remoteRestarted(x.calls), x.calls);
+  assert.ok(x.envUnchanged);
+  assert.ok(x.seconds < 20, `${x.seconds} s`);
+});
+
+test("rotate-meshcentral-admin.sh: Konto unbekannt, externe Anmeldung oder Fehler → klare Meldung, Abbruch", { skip: skipOpenssl }, () => {
+  for (const [mode, text] of [["unbekannt", /kennt das Konto emha nicht/], ["extern", /externe Anmeldung .* NICHT gesetzt/], ["echo-pass", /Fehler beim Zurücksetzen/]]) {
+    const x = meshFails(mode, ["--reset-wait", "5"]);
+    assert.equal(x.r.status, 1, `${mode}: ${x.r.out}`);
+    assert.match(x.r.out, text, mode);
+    assert.ok(remoteRestarted(x.calls), mode);
+    assert.ok(x.envUnchanged, mode);
+    assert.equal(x.log, "", mode);
+    if (mode === "echo-pass") {
+      assert.match(x.r.out, /Unable to reset password: weak \[Kennwort\]/, "Ausgabe gezeigt, Kennwort ersetzt");
+    }
+  }
+});
+
+test("rotate-meshcentral-admin.sh: scheitert die Vorbereitung, wird remote gar nicht erst angehalten", { skip: skipOpenssl }, () => {
+  for (const [env, text] of [[{ FAKE_NO_CONFIG: "1" }, /Konfiguration fehlt — nichts geändert/], [{ FAKE_KEY_BAD: "1" }, /scheitert schon vor der Rotation — nichts geändert/]]) {
+    const x = meshFails("ok", [], env);
+    assert.equal(x.r.status, 1, x.r.out);
+    assert.match(x.r.out, text);
+    assert.ok(!x.calls.includes("compose stop remote"), x.calls);
+    assert.ok(!x.calls.includes("compose run"), x.calls);
+    assert.ok(x.envUnchanged);
+  }
+});
+
+test("rotate-meshcentral-admin.sh: Wartezeiten nur als ganze Sekunden", { skip: skipBash }, () => {
+  const t = meshEnv();
+  try {
+    for (const bad of [["--reset-wait", "0"], ["--reset-wait", "abc"], ["--reset-timeout", "-5"], ["--wait", "1.5"]]) {
+      const r = run("rotate-meshcentral-admin.sh", ["--env", t.file, ...bad]);
+      assert.equal(r.status, 2, `${bad.join(" ")}: ${r.out}`);
+      assert.match(r.out, /ganze Sekunden/);
+    }
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("lib.sh mesh_reset_verdict: Erfolg nur mit „Done.“ und ohne externe Anmeldung oder Fehler", { skip: skipBash }, () => {
+  const verdict = (text) => spawnSync("bash", ["-c", `source "${SECRETS}/lib.sh"; mesh_reset_verdict "$OUT"`], { encoding: "utf8", env: { ...process.env, OUT: text } }).stdout.trim();
+  assert.equal(verdict("Done."), "ok");
+  assert.equal(verdict("ERR: (node:1) DeprecationWarning: something\nDone."), "ok", "Warnungen auf stderr sind kein Fehler");
+  assert.equal(verdict("This users domain has external authentication methods enabled so the password will not be changed if you set one\nDone."), "extern");
+  assert.equal(verdict("Unknown userid, usage: --resetaccount [userid] --domain (domain) --pass [password]."), "unbekannt");
+  assert.equal(verdict("Invalid userid."), "unbekannt");
+  assert.equal(verdict("Database error: kaputt"), "fehler");
+  assert.equal(verdict("Unable to reset password: x"), "fehler");
+  assert.equal(verdict('Invalid argument "foo", use --help.'), "fehler");
+  assert.equal(verdict(""), "leer");
+  assert.equal(verdict("MeshCentral HTTP redirection server running on port 80."), "leer", "Server-Start ist keine Bestätigung");
+  assert.equal(verdict("NotDone."), "leer");
+});
+
+test("lib.sh mesh_masked_output: Kennwort ersetzt, höchstens 20 Zeilen", { skip: skipBash }, () => {
+  const lines = Array.from({ length: 30 }, (_, i) => `Zeile ${i + 1}`).join("\n");
+  const r = spawnSync("bash", ["-c", `source "${SECRETS}/lib.sh"; mesh_masked_output "$OUT" "$SECRET"`], {
+    encoding: "utf8", env: { ...process.env, OUT: `${lines}\nPasswort Geheim123 und nochmal Geheim123`, SECRET: "Geheim123" },
+  });
+  assert.ok(!r.stdout.includes("Geheim123"));
+  assert.match(r.stdout, /Passwort \[Kennwort\] und nochmal \[Kennwort\]/);
+  assert.equal(r.stdout.trim().split("\n").length, 20);
+});
+
+test("lib.sh mesh_reset_inner_script: wartet auf „Done.“ und endet, auch wenn MeshCentral stehen bleibt", { skip: skipBash }, () => {
+  const t = tmpEnv("");
+  const docker = fakeDocker(t.dir);
+  try {
+    const inner = spawnSync("bash", ["-c", `source "${SECRETS}/lib.sh"; mesh_reset_inner_script`], { encoding: "utf8" }).stdout;
+    assert.match(inner, /--resetaccount emha --pass "\$P"/, "Kennwort nur über die Umgebung");
+    const runInner = (mode, wait) => {
+      const started = Date.now();
+      const r = spawnSync("sh", ["-c", inner], {
+        encoding: "utf8",
+        env: { ...process.env, P: "Neu123", FAKE_MESH: mode, MESH_RESET_WAIT: String(wait), MESH_DIR: fwd(path.join(t.dir, "meshroot")), PATH: `${fwd(path.join(t.dir, "fake-node"))}${path.delimiter}${process.env.PATH}` },
+      });
+      return { status: r.status, out: r.stdout, seconds: (Date.now() - started) / 1000 };
+    };
+    const hang = runInner("ok-haengt", 30);
+    assert.equal(hang.status, 0);
+    assert.match(hang.out, /Done\./);
+    assert.ok(hang.seconds < 10, `endet nach „Done.“ statt auf MeshCentral zu warten (${hang.seconds} s)`);
+    const silent = runInner("stumm", 2);
+    assert.equal(silent.status, 124, "Frist abgelaufen");
+    const unknown = runInner("unbekannt", 10);
+    assert.equal(unknown.status, 1, "MeshCentral endete ohne „Done.“");
+    assert.match(unknown.out, /Unknown userid/);
+  } finally {
+    t.cleanup();
   }
 });
 

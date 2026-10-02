@@ -293,7 +293,7 @@ zeigt sie nach Werkzeug gruppiert. Sie kommen über den Kundenstamm (das gemeins
 | Werkzeug | Ereignisse | Recht des Besitzers |
 |---|---|---|
 | Service Desk | `ticket.closed`, `ticket.sla_at_risk`, `ticket.assigned`, `ticket.csat_answered`, `ticket.recurrence_detected` (wiederkehrende Störung erkannt) | Ticket sichtbar wie in der Liste |
-| Dokumentation | `device.offline`, `device.online`, `device.created`, `device.linked`, `alarm.raised`, `alarm.resolved`, `backup.failed`, `backup.ok_again`, `av.threat`, `patch.failed`, `device.health_dropped`, `device.rebooted`, `hardware.changed`, `software.installed`, `software.removed` | RMM ansehen |
+| Dokumentation | `device.offline`, `device.online`, `device.created`, `device.linked`, `alarm.raised`, `alarm.resolved`, `backup.failed`, `backup.ok_again`, `av.threat`, `patch.failed`, `device.health_dropped`, `device.rebooted`, `hardware.changed`, `software.installed`, `software.removed`, `policy.deviation` (neue Grundschutz-Abweichung mit Schwere hoch), `maintenance.started`, `maintenance.ended` (Wartungsfenster beginnt / endet; Serien melden jeden Termin) | RMM ansehen |
 | Dokumentation | `command.finished` (Befehl von Hand oder über die API fertig: Gerät, Befehl, Zustand, Exit-Code — nie die Ausgabe), `job.finished` (Joblauf fertig: Zustand und Zähler je Ergebnis) | RMM ansehen |
 | Dokumentation | `credential.viewed` (nur wer welche Zugangsdaten aufgedeckt hat, nie der Inhalt) | Passwörter sehen |
 | Monitoring | `monitor.failed`, `monitor.recovered`, `backup.heartbeat.missed` | – |

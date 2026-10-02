@@ -250,7 +250,7 @@ async function renderRmmAdmin() {
         ${kpiTileHtml({ label: "Fernwartung (global)", value: rmmAdminLevelText(p.level), sub: p.customers ? `${plural(p.customers, "Kunde hat", "Kunden haben")} eine eigene Richtlinie` : "kein Kunde weicht ab", href: "#/rmm/richtlinien" })}
         ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "danger" : "ok", href: rmmAdminStopHref(s.stops) })}
         ${kpiTileHtml({ label: "Warten auf Freigabe", value: String(s.agents.pending), sub: `${s.agents.active} Agenten aktiv${s.agents.quarantined ? `, ${s.agents.quarantined} in Quarantäne` : ""}`, tone: s.agents.pending ? "warn" : "", href: "#/rmm/agenten" })}
-        ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? "Alarme ruhen dort" : "keins", href: "#/rmm/wartung" })}
+        ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? `Alarme ruhen dort${s.maintenanceSeries ? ` · ${plural(s.maintenanceSeries, "Serie", "Serien")}` : ""}` : s.maintenanceSeries ? plural(s.maintenanceSeries, "Serie geplant", "Serien geplant") : "keins", href: "#/rmm/wartung" })}
       </div>
     </section>
     <div class="dash-grid mt-4">
@@ -258,7 +258,7 @@ async function renderRmmAdmin() {
         row("richtlinien", "Richtlinien", "#/rmm/richtlinien", `Global: Fernwartung <strong>${escapeHtml(rmmAdminLevelText(p.level))}</strong>, Windows Update ${escapeHtml(({ off: "nicht verwaltet", scan: "nur erkennen", approve: "nach Freigabe", auto: "automatisch" })[p.patchMode] || String(p.patchMode))}; Richtlinien für ${plural(p.roles, "Geräterolle", "Geräterollen")}, ${plural(p.customers, "Kunde", "Kunden")}, ${plural(p.locations, "Standort", "Standorte")}, ${plural(p.devices, "Gerät", "Geräte")}`),
         row("checks", "Checks und Vorlagen", "#/rmm/checks", `${own(s.checks, "aktiv")}; ${plural(s.checks.templates, "Vorlage", "Vorlagen")} im Einsatz`),
         row("benachrichtigungen", "Benachrichtigungen", "#/rmm/benachrichtigungen", s.notifications.global + s.notifications.customers ? own(s.notifications, "Regeln aktiv") : `<span class="status-warn"><span aria-hidden="true">!</span> keine Regel — Alarme gehen an niemanden</span>`),
-        row("wartung", "Wartungsfenster", "#/rmm/wartung", s.maintenanceActive ? `${s.maintenanceActive} aktiv` : "keins aktiv"),
+        row("wartung", "Wartungsfenster", "#/rmm/wartung", `${s.maintenanceActive ? `${s.maintenanceActive} aktiv` : "keins aktiv"}${s.maintenanceSeries ? `, ${plural(s.maintenanceSeries, "Serie", "Serien")}` : ""}`),
       ])}
       ${card("Software", [
         row("software", "Softwarekatalog", "#/rmm/software", own(s.software, "Pakete")),
@@ -288,10 +288,12 @@ async function renderRmmAdmin() {
 //
 // Abschnitte, per ?abschnitt=<key> direkt anspringbar (Kacheln, „Agent installieren" in der
 // Geräteliste, alte Adresse #/kunden/:id?agent=1):
-//   richtlinie · installation · updates · software-updates · datensicherung · virenschutz · notaus · bedenkzeit · kunde
+//   grundschutz · richtlinie · installation · updates · software-updates · datensicherung · virenschutz · notaus · bedenkzeit · kunde
 // Die Agenten selbst (Aktionen, Freigabe, Neuanmeldungen, eingegangenes Inventar) liegen seit der
 // Abschluss-Fixrunde beim Gerät bzw. als Hinweisleiste über Kunde › Geräte — hier nur die Kennzahl.
 const RMM_SETTINGS_SECTIONS = {
+  // Grundschutz (Paket G2): Kachel im Kundenstamm, Attention „verbotene Software“ (deep-link /grundschutz).
+  grundschutz: "rmm-sec-grundschutz",
   richtlinie: "rmm-sec-richtlinie",
   installation: "agent",
   updates: "rmm-sec-updates",
@@ -467,6 +469,7 @@ async function renderCustomerRmmSettings(customerId) {
         ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "danger" : "ok", href: `${base}?abschnitt=notaus` })}
       </div>
     </section>
+    <section class="dash-card mt-4" id="rmm-sec-grundschutz"></section>
     <section class="card mt-4" id="rmm-sec-richtlinie">
       <h2 class="mt-0">Richtlinie des Kunden</h2>
       <p class="mt-0 measure">${ownCount ? `Dieser Kunde hat eine eigene Richtlinie: ${ownCount} ${ownCount === 1 ? "Einstellung weicht" : "Einstellungen weichen"} von den Globalen Einstellungen ab.` : "Dieser Kunde hat keine eigene Richtlinie — alle Werte sind geerbt."}
@@ -511,7 +514,7 @@ async function renderCustomerRmmSettings(customerId) {
       </section>
       <section class="dash-card">
         <header class="dash-card-head"><h2>Wartungsfenster</h2><a class="btn btn-ghost btn-sm" href="#/rmm/wartung?kunde=${cid}">Wartungsfenster dieses Kunden</a></header>
-        <p class="m-0">${s.maintenanceActive ? `<span class="status-warn"><span aria-hidden="true">!</span> ${plural(s.maintenanceActive, "Fenster aktiv", "Fenster aktiv")} — Alarme ruhen dort</span>` : "Keins aktiv."}</p>
+        <p class="m-0">${s.maintenanceActive ? `<span class="status-warn"><span aria-hidden="true">!</span> ${plural(s.maintenanceActive, "Fenster aktiv", "Fenster aktiv")} — Alarme ruhen dort</span>` : "Keins aktiv."}${s.maintenanceSeries ? ` ${plural(s.maintenanceSeries, "Serie läuft", "Serien laufen")}.` : ""}</p>
       </section>
     </div>
     <section class="dash-card mt-4" id="rmm-sec-swupdates"></section>
@@ -570,12 +573,16 @@ ${def.help}`, { title: "Notaus", confirmLabel: "Auslösen", danger: true })) ret
   });
   // Noch keine Richtlinie: „Richtlinie anlegen" mit Vorlagen (rmm-tools-ui.js rmmPolicyWizard), das
   // Ziel steht schon fest. Sonst der Editor mit „geerbt von …" je Feld.
+  // Editor der Kundenrichtlinie, auch direkt auf dem Reiter „Soll-Vorgaben“ (Abschnitt Grundschutz). Ohne
+  // eigene Kundenrichtlinie legt Speichern sie an (Einstellungen leer, nur Vorgaben).
+  const editCustomerLayer = (startTab = "einstellungen") => rmmEditPolicyLayer({
+    title: `Richtlinie für ${customer.name}`, scope: "customer", ref: { customerId: cid }, target: `den Kunden ${customer.name}`,
+    current: custOwn, inherited: policyResolve(settings, globalLayer ? [globalLayer] : []), settings, removable: Boolean(custRow),
+    rules: custRow && Array.isArray(custRow.rules) ? custRow.rules : [], rulesAbove: globalLayer ? [globalLayer] : [], ruleCatalog: data, startTab,
+  });
   view.querySelector("[data-edit-customer]")?.addEventListener("click", async () => {
     const saved = custRow
-      ? await rmmEditPolicyLayer({
-        title: `Richtlinie für ${customer.name}`, scope: "customer", ref: { customerId: cid }, target: `den Kunden ${customer.name}`,
-        current: custOwn, inherited: policyResolve(settings, globalLayer ? [globalLayer] : []), settings, removable: true,
-      })
+      ? await editCustomerLayer()
       : await rmmPolicyWizard({ catalog: data, rows: data.items, preset: { scope: "customer", customerId: cid, customerName: customer.name } });
     if (saved) reload();
   });
@@ -586,6 +593,7 @@ ${def.help}`, { title: "Notaus", confirmLabel: "Auslösen", danger: true })) ret
       ? await rmmEditPolicyLayer({
         title: `Richtlinie für Standort ${l.name}`, scope: "location", ref: { locationId: l.id }, target: `den Standort ${l.name}`,
         current: r.settings || {}, inherited: policyResolve(settings, [globalLayer, custLayer].filter(Boolean)), settings, removable: true,
+        rules: Array.isArray(r.rules) ? r.rules : [], rulesAbove: [globalLayer, custLayer].filter(Boolean), ruleCatalog: data,
       })
       : await rmmPolicyWizard({ catalog: data, rows: data.items, preset: { scope: "location", customerId: cid, customerName: customer.name, locationId: l.id, locationName: l.name } });
     if (saved) reload();
@@ -620,4 +628,11 @@ ${def.help}`, { title: "Notaus", confirmLabel: "Auslösen", danger: true })) ret
   mountBackups(document.getElementById("rmm-sec-backup"), cid);
   // Virenschutz (rmm-av-ui.js, Welle 4) — lädt ebenfalls nach.
   mountAv(document.getElementById("rmm-sec-av"), cid);
+  // Grundschutz (grundschutz-ui.js, Paket G2) — lädt ebenfalls nach; „Soll-Vorgaben bearbeiten …“ öffnet
+  // den Editor der Kundenrichtlinie auf dem Reiter „Soll-Vorgaben“.
+  if (typeof mountGrundschutz === "function") {
+    mountGrundschutz(document.getElementById("rmm-sec-grundschutz"), cid, {
+      onEdit: async () => { if (await editCustomerLayer("soll")) reload(); },
+    });
+  }
 }

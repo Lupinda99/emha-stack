@@ -60,13 +60,17 @@ function chainHead(db) {
 
 // Normalisierte, geprüfte Zeilen (client/audit-export.js validateEntry) anhängen. Dedupe über
 // (app, sourceId) — dieselbe Zeile zweimal abgeholt, landet einmal in der Kette.
+// Ist der Kunde einer Zeile schon geschwärzt (audit_central_redactions, alle Apps oder genau diese),
+// kommt sie gleich geschwärzt an: detail NULL, redacted_at gesetzt, detail_sha256 vom Original — wie
+// bei redact() danach, die Kette bleibt prüfbar (Paket H1).
 function append(db, app, entries, { resolveActor = () => null, now = Date.now() } = {}) {
   const exists = db.prepare("SELECT 1 FROM audit_central WHERE app = ? AND source_id = ?");
+  const redactedFor = db.prepare("SELECT 1 FROM audit_central_redactions WHERE customer_central_id = ? AND (app = '' OR app = ?)");
   const ins = db.prepare(
     `INSERT INTO audit_central (id, app, source_id, ts, actor_username, actor_raw, customer_central_id, entity_type, entity_id,
-       action, detail, detail_sha256, prev_hash, hash, imported_at)
+       action, detail, detail_sha256, redacted_at, prev_hash, hash, imported_at)
      VALUES (@id, @app, @source_id, @ts, @actor_username, @actor_raw, @customer_central_id, @entity_type, @entity_id,
-       @action, @detail, @detail_sha256, @prev_hash, @hash, @imported_at)`
+       @action, @detail, @detail_sha256, @redacted_at, @prev_hash, @hash, @imported_at)`
   );
   const fts = hasFts(db) ? db.prepare("INSERT INTO audit_central_fts (rowid, body) VALUES (?, ?)") : null;
   return db.transaction(() => {
@@ -79,15 +83,17 @@ function append(db, app, entries, { resolveActor = () => null, now = Date.now() 
         continue;
       }
       const detail = JSON.stringify(e.detail || {});
+      const blacked = !!(e.customerCentralId && redactedFor.get(e.customerCentralId, app));
       const row = {
         id: lastId + 1, app, source_id: e.sourceId, ts: e.ts,
         actor_username: (e.actorRaw && resolveActor(e.actorRaw)) || null, actor_raw: e.actorRaw || null,
         customer_central_id: e.customerCentralId || null, entity_type: e.entityType || null, entity_id: e.entityId || null,
-        action: e.action, detail, detail_sha256: sha256(detail), prev_hash: prev, imported_at: now,
+        action: e.action, detail: blacked ? null : detail, detail_sha256: sha256(detail), redacted_at: blacked ? now : null,
+        prev_hash: prev, imported_at: now,
       };
       row.hash = rowHash(prev, coreOf(row));
       ins.run(row);
-      if (fts) fts.run(row.id, ftsBody(row, e.detail));
+      if (fts) fts.run(row.id, ftsBody(row, blacked ? null : e.detail));
       lastId = row.id;
       prev = row.hash;
       inserted++;
@@ -177,10 +183,19 @@ function latestAnchor(db) {
   return db.prepare("SELECT * FROM audit_anchors ORDER BY day DESC LIMIT 1").get() || null;
 }
 
-// Einstellung nur zur Anzeige (Vorgabe 730 Tage); das Löschen ist per Vorgabe AUS.
+// Aufbewahrung (docs/betrieb/aufbewahrung.md): 730 Tage, Löschen älterer Zeilen per Vorgabe AN
+// (Paket H1, 2026-10-02; vorher aus). Nicht gesetzte Werte sind die Vorgabe — eine Installation, die
+// den Schalter nie angefasst hat, übernimmt sie; ausdrücklich `false` bleibt aus. Gelöscht wird
+// weiterhin nur mit einem Tagesanker, der die Strecke abdeckt (runRetention).
+const RETENTION_DEFAULT_DAYS = 730;
+const RETENTION_DELETE_DEFAULT = true;
 function retentionSettings(db) {
-  const days = Number(kvGet(db, "audit_central_retention_days", 730));
-  return { days: Number.isInteger(days) && days >= 30 ? days : 730, deleteEnabled: kvGet(db, "audit_central_delete_enabled", false) === true };
+  const days = Number(kvGet(db, "audit_central_retention_days", RETENTION_DEFAULT_DAYS));
+  const raw = kvGet(db, "audit_central_delete_enabled", null);
+  return {
+    days: Number.isInteger(days) && days >= 30 ? days : RETENTION_DEFAULT_DAYS,
+    deleteEnabled: raw === null ? RETENTION_DELETE_DEFAULT : raw === true,
+  };
 }
 
 // Zählt Zeilen älter als `days` und löscht — nur mit Schalter UND einem Tagesanker, der die
@@ -210,9 +225,16 @@ function runRetention(db, { now = Date.now(), days, deleteEnabled }) {
   })();
 }
 
-// Datenschutz: Details eines Kunden schwärzen (Kette bleibt prüfbar, siehe Kopf).
-function redact(db, { customerCentralId, now = Date.now() }) {
-  const rows = db.prepare("SELECT * FROM audit_central WHERE customer_central_id = ? AND detail IS NOT NULL").all(customerCentralId);
+// Datenschutz: Details eines Kunden schwärzen (Kette bleibt prüfbar, siehe Kopf). `app` begrenzt auf
+// die Kopie einer App (doku räumt nur seine eigene Kundenakte ab); ohne `app` alle Apps (der
+// Kundenstamm hat den Kunden systemweit endgültig gelöscht). Die Schwärzung wird gemerkt
+// (audit_central_redactions) und gilt damit auch für Zeilen, die erst danach eingesammelt werden.
+// Idempotent: ein zweiter Aufruf schwärzt nichts mehr und zählt 0.
+function redact(db, { customerCentralId, app = null, now = Date.now(), requestedBy = null }) {
+  const scope = app ? String(app) : "";
+  const rows = scope
+    ? db.prepare("SELECT * FROM audit_central WHERE customer_central_id = ? AND app = ? AND detail IS NOT NULL").all(customerCentralId, scope)
+    : db.prepare("SELECT * FROM audit_central WHERE customer_central_id = ? AND detail IS NOT NULL").all(customerCentralId);
   const fts = hasFts(db);
   db.transaction(() => {
     for (const r of rows) {
@@ -222,8 +244,31 @@ function redact(db, { customerCentralId, now = Date.now() }) {
         db.prepare("INSERT INTO audit_central_fts (rowid, body) VALUES (?, ?)").run(r.id, ftsBody(r, null));
       }
     }
+    db.prepare(
+      `INSERT INTO audit_central_redactions (customer_central_id, app, redacted_at, requested_by, rows) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(customer_central_id, app) DO UPDATE SET redacted_at = excluded.redacted_at, requested_by = excluded.requested_by,
+         rows = audit_central_redactions.rows + excluded.rows`
+    ).run(customerCentralId, scope, now, requestedBy, rows.length);
   })();
   return rows.length;
+}
+
+// Ablehnender Prüfschritt für POST /api/internal/audit/redact: nur die zentrale Kennung eines Kunden
+// (UUID im Kundenstamm; Demo-/Altbestände auch andere kurze Kennungen), nichts sonst.
+const CENTRAL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+function validateRedact(body) {
+  const b = body && typeof body === "object" && !Array.isArray(body) ? body : null;
+  if (!b) return { error: "JSON-Objekt erwartet." };
+  const extra = Object.keys(b).filter((k) => k !== "customerCentralId");
+  if (extra.length) return { error: `Unbekannte Felder: ${extra.slice(0, 5).join(", ")}` };
+  if (typeof b.customerCentralId !== "string" || !CENTRAL_ID_RE.test(b.customerCentralId)) return { error: "customerCentralId fehlt oder ist ungültig." };
+  return { value: { customerCentralId: b.customerCentralId } };
+}
+
+// Wer was schwärzen darf (Absender aus dem Dienst-Token): der Kundenstamm alles zu einem Kunden, jede
+// andere freigegebene App nur ihre eigene Kopie.
+function redactScopeFor(caller) {
+  return caller === "customers" ? null : String(caller);
 }
 
 // --- Filter (eigener, ablehnender Prüfschritt) ---------------------------------------------------
@@ -369,4 +414,5 @@ module.exports = {
   ZERO_HASH, EXPORT_MAX, LIST_MAX,
   canonicalJson, coreOf, rowHash, hasFts, chainHead, append, verify, berlinDay, berlinStartOfDay,
   writeDailyAnchor, latestAnchor, retentionSettings, runRetention, redact, parseFilters, list, exportCsv,
+  validateRedact, redactScopeFor, RETENTION_DEFAULT_DAYS, RETENTION_DELETE_DEFAULT,
 };

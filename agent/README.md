@@ -69,7 +69,9 @@ Platzhalter `emha_TOKENPLACEHOLDER…` ist aus `Installer/Package.wxs` entfernt.
 für alle Kunden byteidentisch und signierbar — nachträglich in die Bytes geschriebene Zeichen
 machten jede Authenticode-Signatur ungültig. Der Token kommt jetzt ausschließlich zur
 Installationszeit dazu, über `ENROLLMENT_TOKEN=…` (so wie es das `Installieren.ps1` aus dem
-Paket-ZIP tut). Einzelheiten: `docs/betrieb/agent-sicherheit.md`.
+Paket-ZIP tut). Seit 2026-10-02 (Paket H1) steht `ENROLLMENT_TOKEN` in `MsiHiddenProperties`: der
+Wert erscheint nicht im msiexec-Protokoll; `build.sh` prüft das nach jedem Bau. Ein Enrollment-Token
+gilt höchstens 90 Tage. Einzelheiten: `docs/betrieb/agent-sicherheit.md`.
 
 Schlägt die Registrierung fehl (Token abgelaufen, Server gerade nicht erreichbar), **gelingt die
 Installation trotzdem**. Die Dateien sind dann da, und der Setup-Aufruf holt es nach. Eine bei

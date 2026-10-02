@@ -223,7 +223,7 @@ Agent-Version. Rechts oben stehen **Ticket anlegen** (das Gerät ist schon gewä
   ausgegraut da, und ein Klick nennt den Grund.
 - **Aktionen**: Bearbeiten · Standort zuweisen … · Etikett drucken · in der Netzwerkanalyse prüfen ·
   im Monitoring überwachen · Im Netzwerkplan zeigen; Nach Updates suchen · Nachricht an Benutzer … ·
-  Neustart … · Herunterfahren …; Wartungsmodus … · Vorfall melden …. Neustart und Herunterfahren
+  Neustart … · Herunterfahren …; Wartung jetzt (2 h) … · Wartungsmodus … · Vorfall melden …. Neustart und Herunterfahren
   fragen vorher nach und laufen ohne Rückfrage an den Benutzer; mit Rückfrage geht es über
   Details › Benutzer und Anmeldungen › Neustart anfragen. Was nicht geht, steht ausgegraut mit dem
   Grund daneben. Was Vorfall, Wartungsmodus und Notaus bedeuten, steht unter

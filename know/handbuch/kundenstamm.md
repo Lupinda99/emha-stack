@@ -189,7 +189,8 @@ erstellen** holt die Daten dieses Kunden aus allen Apps und packt sie in ein ZIP
 - `manifest.json` mit Zeitpunkt, Versionen, Zustand je App und einer Prüfsumme je Datei, dazu
   `LIESMICH.txt`.
 
-Zugangsdaten im Klartext (etwa „Passwort: …“ in einem Ticket) stehen im Paket als „[entfernt]“,
+Zugangsdaten im Klartext (etwa „Passwort: …“ in einem Ticket oder Anmeldedaten und Token in der
+Adresse eines Monitors) stehen im Paket als „[entfernt]“,
 interne Kommentare fehlen. Antwortet eine App nicht, entsteht das Paket trotzdem; die Liste zeigt
 je App ✓ enthalten, – keine Daten oder ✕ fehlt mit Grund. Ein Paket ist **24 Stunden** abrufbar,
 danach wird es gelöscht; höchstens drei Pakete je Kunde und Stunde. Erstellung und jeder Download

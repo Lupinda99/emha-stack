@@ -37,6 +37,15 @@ CREATE TABLE IF NOT EXISTS user_roles (
 CREATE INDEX IF NOT EXISTS user_roles_role ON user_roles (role_id);
 `;
 
+// Rechte, die früher Standardrechte waren und es nicht mehr sind (Paket H1 „Härtung klein“
+// 2026-10-02: „RMM ansehen“ nicht mehr für jeden Angemeldeten, agent-sicherheit.md §9.3 Nr. 3).
+// Bestehende Rollen — auch „Standard – alle ohne Rolle“ — speichern ihre Rechte ausdrücklich und
+// behalten sie; es gibt nichts umzuschreiben (Rollen-Speicher geprüft: keine Rolle erbt die
+// Katalog-Vorgabe zur Laufzeit). Nur wo eine BESTEHENDE Installation ihre Standard-Rolle erst jetzt
+// bekommt (Vorlagen da, Standard-Rolle fehlt), gelten die Standardrechte von damals — sonst verlören
+// Nutzer ohne Rolle dort still das RMM. Neue Installationen und neue Rollen starten ohne.
+const FORMER_STANDARD_KEYS = ["rmm.view"];
+
 // Vorlagen beim ersten Start — nur Angebote, niemand bekommt sie automatisch. Jede ist ein
 // vollständiges Profil über alle Apps, weil die Rollen eines Nutzers zusammen ALLES regeln.
 const STD = new Set(STANDARD_KEYS);
@@ -69,7 +78,8 @@ const TEMPLATES = [
   {
     name: "Werkstatt",
     description: "Tickets und Zeiten, ohne Abrechnung und Preise; Dokumentation bearbeiten.",
-    permissions: [...without([...STD], "abrechnung.sehen", "abrechnung.export", "preise.sehen", "vertraege.verwalten", "know.exportieren", "angebote.bearbeiten"), ...DOKU_SECRETS],
+    // rmm.view kam bis H1 über die Standardrechte — jetzt ausdrücklich, damit die Vorlage gleich bleibt.
+    permissions: [...without([...STD], "abrechnung.sehen", "abrechnung.export", "preise.sehen", "vertraege.verwalten", "know.exportieren", "angebote.bearbeiten"), ...DOKU_SECRETS, "rmm.view"],
   },
   {
     name: "Buchhaltung",
@@ -124,12 +134,15 @@ function ensureRolesSchema(db) {
   ensureTemplates(db);
   if (!db.prepare("SELECT 1 FROM schema_version WHERE version = 3").get()) {
     const now = Date.now();
+    // Bestehende Installation (Vorlagen schon da): „ab Werk genau die Rechte von vor der
+    // Rollenverwaltung“ — einschließlich der Rechte, die seither keine Standardrechte mehr sind (H1).
+    const defaultKeys = fresh ? STANDARD_KEYS : [...STANDARD_KEYS, ...FORMER_STANDARD_KEYS];
     db.transaction(() => {
       const cols = db.prepare("PRAGMA table_info(roles)").all().map((c) => c.name);
       if (!cols.includes("is_default")) db.exec("ALTER TABLE roles ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0");
       db.prepare(
         "INSERT INTO roles (name, description, permissions_json, created_at, updated_at, updated_by, is_default) VALUES (?, ?, ?, ?, ?, 'vorlage', 1)"
-      ).run(DEFAULT_ROLE.name, DEFAULT_ROLE.description, JSON.stringify(normalizeKeys(STANDARD_KEYS)), now, now);
+      ).run(DEFAULT_ROLE.name, DEFAULT_ROLE.description, JSON.stringify(normalizeKeys(defaultKeys)), now, now);
       db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (3, ?)").run(now);
     })();
   }
@@ -322,4 +335,5 @@ function effectivePermissions(db, username) {
 module.exports = {
   CATALOG, ensureRolesSchema, listRoles, getRole, defaultRole, validateRole, createRole, updateRole, deleteRole,
   rolesOfUser, assignments, setUserRoles, effectivePermissions, TEMPLATES, syncCatalog, INTRODUCED_2026_09_26,
+  FORMER_STANDARD_KEYS,
 };

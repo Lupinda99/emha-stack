@@ -100,4 +100,30 @@ function restrictByStandardRole(set, standardKeys) {
   return out;
 }
 
-module.exports = { permissionsFor, permissionsFromRoles, restrictByStandardRole, GROUP_GRANTS, ALL_PERMISSIONS: [...ALL].sort() };
+// Wirksame doku-Rechte einer Anfrage — aus server.js getPermissions() hierher gezogen (Paket H1
+// „Härtung klein“ 2026-10-02), damit die Prüfstellen (z. B. rmm.view) ohne den ganzen Server testbar
+// sind. `groups`: Authentik-Gruppen; `rolePerms`: Antwort von lib/stack-perms.js permissionsFor()
+// (source rollen | standard | gesperrt) oder nichts (Agent-API, interne Pfade).
+//   - mit Rolle(n): nur deren doku-/RMM-Schlüssel,
+//   - ohne Rolle: Gruppenlogik, die Standard-Rolle der Einstellungen nimmt doku-Grundrechte weg
+//     (nur mit echter Antwort, nicht im Rückfall ohne Geheimnis — dann bleibt es bei den Gruppen),
+//   - gesperrt (settings nicht erreichbar, keine zuletzt bekannte Rolle): nur lesen, ohne Passwörter,
+//     ohne RMM.
+// Seit H1 ist „RMM ansehen“ kein Standardrecht mehr: eine neue Standard-Rolle hat es nicht. Wer es
+// über eine rmm-*-Gruppe ausdrücklich hat, behält es trotzdem — sonst hätte ein rmm-operator ohne
+// Rolle Befehlsrechte, aber keine Sicht.
+function resolvePermissions(groups, rolePerms) {
+  const list = Array.isArray(groups) ? groups : [];
+  const admin = list.includes("admins");
+  let set = rolePerms && rolePerms.source === "rollen" && !admin
+    ? permissionsFromRoles(rolePerms.permissions)
+    : permissionsFor(list);
+  if (rolePerms && rolePerms.source === "standard" && !rolePerms.reason && !admin) {
+    set = restrictByStandardRole(set, rolePerms.permissions);
+    if (list.some((g) => (GROUP_GRANTS[g] || []).includes("rmm.view"))) set.add("rmm.view");
+  }
+  if (rolePerms && rolePerms.source === "gesperrt" && !admin) set = restrictByStandardRole(set, []);
+  return set;
+}
+
+module.exports = { permissionsFor, permissionsFromRoles, restrictByStandardRole, resolvePermissions, GROUP_GRANTS, ALL_PERMISSIONS: [...ALL].sort() };

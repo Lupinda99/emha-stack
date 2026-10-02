@@ -392,3 +392,69 @@ test("Kundenakte: Kachel Zufriedenheit im Summary-Fan-out (Feld meta.csat), nur 
   assert.equal(leser.status, 200);
   assert.ok(!leser.data.items.some((i) => /^Zufriedenheit/.test(i.label)), "ohne Recht keine Kachel");
 });
+
+// --- E2E Welle C: der ganze Weg einer Zufriedenheitsabfrage -------------------------------------------
+
+// Q1: die Teile oben sind einzeln geprüft (Anstoß, Bewertung, Ereignis, Attention, Auswertung). Dieser Fall geht den Weg
+// des Kunden einmal zusammenhängend: Abschluss → Mail mit Link → Bewertung über GENAU diese Kennung → alles, was daraus folgt.
+test("E2E Zufriedenheit: Schließen → Abfrage-Mail → Bewertung über den Link der Mail → Ereignis, Attention, Auswertung, Kachel", async () => {
+  csatMode = "ok";
+  csatCalls.length = 0;
+  emitted.length = 0;
+  db.prepare("UPDATE customers SET csat_enabled = 1 WHERE id = ?").run(customerId);
+  const csatItems = async () => (await call("GET", "/api/internal/attention", { headers: CONSOLE_ADMIN })).data.items.filter((i) => i.id.startsWith("tickets:csat:"));
+  const before = (await call("GET", `/api/csat/summary?customer=${customerId}&${RANGE()}`)).data;
+  const attentionBefore = (await csatItems()).length;
+
+  const id = await newTicket("E2E: Monitor flackert", CONTACTS.uwe);
+  // Gelöst ist noch kein Abschluss: keine Abfrage.
+  assert.equal((await setStatus(id, "geloest")).status, 200);
+  await settle();
+  assert.equal(csatCalls.length, 0, "gelöst fragt nicht");
+  // Schließen stößt genau eine Abfrage an; der Link trägt die Portal-Kennung dieses Tickets.
+  assert.equal((await setStatus(id, "geschlossen")).status, 200);
+  await settle();
+  assert.equal(csatCalls.length, 1);
+  assert.equal(csatCalls[0].to, CONTACTS.uwe.email);
+  const ref = new URL(csatCalls[0].link).searchParams.get("ref");
+  assert.equal(ref, ticketRow(id).portal_ref, "der Link der Mail führt zu diesem Ticket");
+
+  // Der Kunde folgt dem Link: das Portal sieht das Ticket, bewerten darf der Melder, noch gibt es keine Bewertung.
+  const opened = await call("GET", `/api/internal/portal/tickets/${ref}`, { headers: ctx(CONTACTS.uwe) });
+  assert.equal(opened.status, 200, JSON.stringify(opened.data));
+  assert.equal(opened.data.canRate, true);
+  assert.equal(opened.data.rating, null);
+  const rated = await rate(id, CONTACTS.uwe, { score: 2, comment: "Der Techniker kam erst am nächsten Tag" });
+  assert.equal(rated.status, 201, JSON.stringify(rated.data));
+  // Danach steht die Bewertung im Portal, eine zweite ist nicht möglich, und im Ticket liegt eine interne Notiz.
+  const done = await call("GET", `/api/internal/portal/tickets/${ref}`, { headers: ctx(CONTACTS.uwe) });
+  assert.equal(done.data.canRate, false);
+  assert.equal(done.data.rating.score, 2);
+  assert.equal((await rate(id, CONTACTS.uwe, { score: 5 })).status, 409);
+  const note = db.prepare("SELECT body, internal FROM ticket_comments WHERE ticket_id = ? AND origin = 'portal'").get(id);
+  assert.equal(note.internal, 1);
+  assert.match(note.body, /2 von 5/);
+
+  // Ereignis ohne Kommentar, schlechte Note gekennzeichnet.
+  const events = emitted.filter((e) => e.type === "ticket.csat_answered");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].data.score, 2);
+  assert.equal(events[0].data.bad, true);
+  assert.ok(!JSON.stringify(events[0]).includes("nächsten Tag"), "kein Kommentar im Ereignis");
+  // Attention: genau ein Eintrag mehr, für dieses Ticket, mit Zuständigem und ohne Kommentar.
+  const items = await csatItems();
+  assert.equal(items.length, attentionBefore + 1);
+  const mine = items.find((i) => i.id === `tickets:csat:ticket:${id}`);
+  assert.ok(mine, "Eintrag zu diesem Ticket fehlt");
+  assert.equal(mine.severity, "warning");
+  assert.equal(mine.owner, "a.schmidt");
+  assert.ok(!JSON.stringify(mine).includes("nächsten Tag"));
+  // Auswertung und Kachel der Kundenakte rechnen die neue Bewertung mit.
+  const after = (await call("GET", `/api/csat/summary?customer=${customerId}&${RANGE()}`)).data;
+  assert.equal(after.ratings, before.ratings + 1);
+  assert.equal(after.distribution[2], before.distribution[2] + 1);
+  assert.equal(after.bad, before.bad + 1);
+  assert.ok(after.requests >= before.requests + 1);
+  const tile = (await call("GET", `/api/internal/customers/${CENTRAL}/summary`, { headers: CONSOLE_ADMIN })).data.items.find((i) => /^Zufriedenheit/.test(i.label));
+  assert.equal(tile.meta.csat, after.average);
+});

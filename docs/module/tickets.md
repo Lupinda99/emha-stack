@@ -948,7 +948,7 @@ Portal `portal/public/angebote.{html,js}`. Handbuch: Kapitel „Angebote und Bes
   fehlenden Daten, keine Beträge. Rechte wie alle `GET /api/reports/…` (`abrechnung.sehen`).
 - **Migration 50** `report_runs(month, kind, sent_at, sent_by, detail)`, `UNIQUE(month, kind)`:
   `runMonthlyReportSend` prüft und schreibt dort (erst nach vollständigem Erfolg), ein Lauf zur
-  Zeit. Ablage der freigegebenen PDFs unverändert `portal_reports` (BLOB in der SQLite-Datei).
+  Zeit. Ablage der freigegebenen PDFs seit Migration 55 (Paket H1) als Datei, siehe „Datenhaltung“.
 
 ### Meldeformular (öffentlich)
 - Je Kunde ein Token (24 Byte, base64url), aktivieren / deaktivieren / erneuern in der
@@ -1706,7 +1706,9 @@ Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht in der Unternav
 - Monatsbericht → Portal: Schalter „Im Kundenportal zeigen" im Monatsbericht
   (`GET|PUT|DELETE /api/reports/monatsbericht/portal`, Freigeben braucht `abrechnung.sehen` +
   `abrechnung.export` + `preise.sehen`). Das PDF wird festgeschrieben (Migration 24
-  `portal_reports`, in `CUSTOMER_REFS`), neu freigeben ersetzt es. Portal-Fassung
+  `portal_reports`, in `CUSTOMER_REFS`; seit Migration 55 als Datei `<portal_ref>.pdf` unter
+  `TICKETS_REPORTS_DIR`, `lib/report-files.js`), neu freigeben ersetzt Zeile und Datei, Zurücknehmen
+  löscht beide; fehlt die Datei, antwortet der Portal-Download 404 „Der Bericht ist nicht mehr verfügbar.“. Portal-Fassung
   (`MR.portalVersion`): im Portal nicht sichtbare Tickets (verborgen oder vor dem Stichtag, Stichtag
   live aus dem Kundenstamm, ohne Antwort fail closed) nur als Sammelzeile mit Minuten; Technikernamen
   nur mit `showTechnicians` („Techniker anzeigen“, Vorgabe aus), sonst „Unser Team“. Portal: `GET /api/internal/portal/reports(/:ref)`, nur Zugang „alle".
@@ -1893,6 +1895,21 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
   mit). **Die Anhänge liegen im selben Volume** unter `/data/attachments/<Ticket-ID>/<UUID>` —
   ein Backup des Volumes hat Datenbank und Dateien zusammen, ein Backup nur der SQLite-Datei
   wäre unvollständig.
+- **Freigegebene Monatsberichte** (Paket H1, Migration 55): Dateien `<portal_ref>.pdf` in
+  `TICKETS_REPORTS_DIR` (Vorgabe `<TICKETS_DATA_DIR>/reports`), im Stack eigenes Volume
+  `tickets_reports` → `/data/reports` (in `scripts/backup-scope.sh`, statisch geprüft von
+  `scripts/test/backup-scope.test.js`). Vorher BLOB `portal_reports.pdf`: der Datenschritt beim Start
+  (`moveBlobs`) schreibt jede Datei, liest sie gegen und setzt erst dann `pdf = NULL` — mehrfach
+  ausführbar, ein Fehler lässt den BLOB stehen. Täglich räumt `sweepOrphans` Dateien ohne Zeile ab
+  (z. B. nach dem endgültigen Löschen eines Kunden). Ist die Ablage nicht beschreibbar, lehnt die
+  Freigabe mit 503 ab, statt still zu scheitern.
+  **Rückweg** (Zurückrollen auf ein Abbild vor Migration 55): Die alte Fassung liest nur
+  `portal_reports.pdf` und liefert für verschobene Berichte sonst eine leere Antwort. Deshalb, solange
+  noch das neue Abbild läuft, `docker compose exec tickets node lib/report-files.js --rueckweg`
+  (`restoreBlobs`: Datei → BLOB, `file_path = NULL`; mehrfach ausführbar, Exitcode 1 = Dateien
+  fehlen, deren Zeilen bleiben unverändert), danach sofort das alte Abbild ausrollen. Die Dateien
+  bleiben im Volume liegen; ein späterer Start der neuen Fassung verschiebt die Berichte wieder.
+  Schema-Rückbau ist nicht nötig: die alte Fassung kommt mit `file_path` und nullbarem `pdf` zurecht.
 - Tabellen: `customers`, `contracts`, `tickets`, `ticket_comments`, `time_entries`,
   `ticket_events`, `users_seen`, `schema_version` sowie `settings`, `tags`, `ticket_tags`,
   `categories`, `ticket_templates`, `ticket_checklist`, `attachments`, `mail_messages`,

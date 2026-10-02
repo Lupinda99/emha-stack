@@ -78,6 +78,8 @@ const { createTemplateClient } = require("./lib/billing-templates");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
 const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null, unitPricing: null };
 const MR = require("./lib/monthly-report");
+// Freigegebene Monatsberichte als Dateien (Paket H1, Migration 55).
+const REPORT_FILES = require("./lib/report-files");
 const monthlyReportPdf = require("./lib/monthly-report-pdf");
 const CUSTOMER_REPORT = require("./lib/customer-report");
 const REPORT_SOURCES = require("./lib/report-sources");
@@ -6529,18 +6531,41 @@ function createApp(options = {}) {
     const buffer = await monthlyReportPdfBuffer(portalReport);
     const now = Date.now();
     const ref = crypto.randomBytes(18).toString("base64url");
+    // Paket H1: das PDF liegt als Datei unter TICKETS_REPORTS_DIR (Name = portal_ref), die Zeile hat
+    // nur file_path. Erst die Datei, dann die Zeile — scheitert das Schreiben, ändert sich nichts.
+    const dir = REPORT_FILES.reportsDir();
+    const fileName = REPORT_FILES.fileNameFor(ref);
+    try {
+      REPORT_FILES.writeReport(dir, fileName, buffer);
+    } catch (err) {
+      console.error(`tickets: Monatsbericht nicht abgelegt (${dir}): ${err.code || err.message}`);
+      return res.status(503).json({ error: "Die Ablage für Monatsberichte ist nicht beschreibbar — der Bericht wurde nicht freigegeben." });
+    }
     // Ein Bericht je Kunde und Monat: eine erneute Freigabe ersetzt die alte Fassung (neue Kennung).
-    db.transaction(() => {
-      db.prepare("DELETE FROM portal_reports WHERE customer_id = ? AND month = ?").run(t.customerId, t.month);
-      db.prepare("INSERT INTO portal_reports (customer_id, month, portal_ref, file_name, pdf, released_by, released_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(t.customerId, t.month, ref, MR.reportFileName(report.customer.name, t.month), buffer, authUser(req).username, now);
-    })();
+    let replaced = [];
+    try {
+      db.transaction(() => {
+        replaced = db.prepare("SELECT file_path FROM portal_reports WHERE customer_id = ? AND month = ? AND file_path IS NOT NULL").all(t.customerId, t.month).map((r) => r.file_path);
+        db.prepare("DELETE FROM portal_reports WHERE customer_id = ? AND month = ?").run(t.customerId, t.month);
+        db.prepare("INSERT INTO portal_reports (customer_id, month, portal_ref, file_name, pdf, file_path, released_by, released_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)")
+          .run(t.customerId, t.month, ref, MR.reportFileName(report.customer.name, t.month), fileName, authUser(req).username, now);
+      })();
+    } catch (err) {
+      REPORT_FILES.removeReport(dir, fileName);
+      throw err;
+    }
+    for (const old of replaced) REPORT_FILES.removeReport(dir, old);
     res.json(portalReportState(t.customerId, t.month));
   });
   app.delete("/api/reports/monatsbericht/portal", (req, res) => {
     const t = portalReportTarget(req, res);
     if (!t) return undefined;
-    db.prepare("DELETE FROM portal_reports WHERE customer_id = ? AND month = ?").run(t.customerId, t.month);
+    const files = db.transaction(() => {
+      const list = db.prepare("SELECT file_path FROM portal_reports WHERE customer_id = ? AND month = ? AND file_path IS NOT NULL").all(t.customerId, t.month).map((r) => r.file_path);
+      db.prepare("DELETE FROM portal_reports WHERE customer_id = ? AND month = ?").run(t.customerId, t.month);
+      return list;
+    })();
+    for (const name of files) REPORT_FILES.removeReport(REPORT_FILES.reportsDir(), name);
     res.json(portalReportState(t.customerId, t.month));
   });
 
@@ -7153,6 +7178,21 @@ function start() {
   // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
   const PORT = Number(process.env.PORT) || 3000;
   const app = createApp();
+  // Paket H1, Datenschritt zu Migration 55: Monatsberichte aus der Datenbank in Dateien verschieben
+  // (mehrfach ausführbar; ein Fehler lässt den BLOB stehen) und danach täglich verwaiste Dateien
+  // abräumen (z. B. nach dem endgültigen Löschen eines Kunden). Nie den Start verhindern.
+  const reportFilesJob = () => {
+    try {
+      const m = REPORT_FILES.moveBlobs(getDb());
+      if (m.moved) console.log(`tickets: ${m.moved} Monatsbericht(e) aus der Datenbank in ${REPORT_FILES.reportsDir()} verschoben`);
+      const swept = REPORT_FILES.sweepOrphans(getDb());
+      if (swept) console.log(`tickets: ${swept} verwaiste Monatsbericht-Datei(en) entfernt`);
+    } catch (err) {
+      console.error("tickets: Ablage der Monatsberichte:", err.message);
+    }
+  };
+  reportFilesJob();
+  setInterval(reportFilesJob, 24 * 3600 * 1000).unref();
   // Der Mail-Abruf ordnet Absender ueber den Ansprechpartner-Cache zu: erst abrufen, wenn er voll ist.
   const contactsReady = process.env.CUSTOMERS_INTERNAL_SECRET && app.customerSync ? () => app.customerSync.ensureContacts() : undefined;
   // E-Mail-Abruf nur, wenn ein IMAP-Host gesetzt ist. Der Timer ist unref'd: er hält den Prozess

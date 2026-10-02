@@ -207,4 +207,7 @@ geändert wurde.
   zählt Zeilen, die die Prüfung beim Übernehmen nicht bestanden haben.
 
 Das zentrale Protokoll sehen nur Administratoren. Aufbewahrt wird es 730 Tage; ältere Einträge
-werden gezählt, aber derzeit nicht gelöscht.
+werden einmal täglich gelöscht, sobald ein Tagesanker sie abdeckt — die Kette bleibt danach
+prüfbar. Wird ein Kunde endgültig gelöscht, sind seine Einträge danach **geschwärzt** („– geschwärzt“
+statt der Details; Zeitpunkt, App und Aktion bleiben stehen). Welche Fristen sonst gelten, steht in
+der Betriebsanleitung `docs/betrieb/aufbewahrung.md`.

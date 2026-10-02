@@ -7,6 +7,7 @@
 // globalen Werte und wie viele Kunden etwas Eigenes haben.
 const policies = require("./policies");
 const { pendingPatchCountSql } = require("./lib/patch-states");
+const maintenanceLib = require("./lib/maintenance");
 
 const KILL_SWITCHES = ["agent_commands", "automation_commands", "patch_rollout"];
 
@@ -54,8 +55,12 @@ async function summary(db, customerId) {
                 count(*) FILTER (WHERE paused_reason IS NOT NULL AND ($1::int IS NULL OR customer_id IS NULL OR customer_id = $1))::int AS paused,
                 min(next_run_at) FILTER (WHERE enabled AND ($1::int IS NULL OR customer_id IS NULL OR customer_id = $1)) AS next_run_at
            FROM rmm_jobs`, [c]),
-    one(`SELECT count(*)::int AS n FROM rmm_maintenance
-          WHERE ended_at IS NULL AND starts_at <= now() AND ends_at > now() AND ($1::int IS NULL OR customer_id = $1)`, [c]),
+    // Aktive Fenster nach ACTIVE_SQL (die eine Wahrheit; eine Serienzeile ist kein Fenster) und die laufenden Serien.
+    one(`SELECT count(*) FILTER (WHERE ${maintenanceLib.ACTIVE_SQL("m")})::int AS n,
+                count(*) FILTER (WHERE m.recurrence IS NOT NULL AND m.ended_at IS NULL
+                                  AND COALESCE(m.recurrence->>'until', '9999-12-31') >= to_char(now() AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD'))::int AS series
+           FROM rmm_maintenance m JOIN customers k ON k.id = m.customer_id AND k.deleted_at IS NULL
+          WHERE ($1::int IS NULL OR m.customer_id = $1)`, [c]),
     one(`SELECT current_version, recommended_version, minimum_version FROM rmm_agent_versions ORDER BY id DESC LIMIT 1`),
     one(`SELECT count(*) FILTER (WHERE status = 'active')::int AS active,
                 count(*) FILTER (WHERE approval_pending_at IS NOT NULL AND status <> 'revoked')::int AS pending,
@@ -103,6 +108,7 @@ async function summary(db, customerId) {
     scripts,
     jobs: { enabled: n(jobs, "enabled"), scheduled: n(jobs, "scheduled"), paused: n(jobs, "paused"), nextRunAt: jobs.next_run_at || null },
     maintenanceActive: n(maintenance),
+    maintenanceSeries: n(maintenance, "series"),
     agentVersions: versions.current_version ? {
       current: versions.current_version, recommended: versions.recommended_version, minimum: versions.minimum_version,
     } : null,

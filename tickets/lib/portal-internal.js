@@ -28,6 +28,7 @@
 // ohne diese Markierung griffe die alte Heuristik "kein @, nicht 'melder' ⇒ Mitarbeiter").
 "use strict";
 const serviceAuth = require("./service-auth");
+const REPORT_FILES = require("./report-files");
 const express = require("express");
 const fs = require("fs");
 const multer = require("multer");
@@ -658,12 +659,17 @@ function registerPortalRoutes(
     if (!ctx || ctx.scope !== "all") return res.status(404).end();
     const ref = String(req.params.ref || "");
     if (!ref || ref.length > 100) return res.status(404).end();
-    const row = db.prepare("SELECT file_name, pdf FROM portal_reports WHERE portal_ref = ? AND customer_id = ?").get(ref, ctx.localCustomerId);
+    const row = db.prepare("SELECT file_name, pdf, file_path FROM portal_reports WHERE portal_ref = ? AND customer_id = ?").get(ref, ctx.localCustomerId);
     if (!row) return res.status(404).end();
+    // Paket H1: das PDF liegt als Datei (lib/report-files.js; Name aus der Zeile, nie aus der Anfrage,
+    // gegen Muster und Verzeichnis geprüft). Altbestand ohne Datei: noch der BLOB, bis der
+    // Datenschritt beim Start ihn verschoben hat. Fehlt die Datei, sauber 404 statt eines Fehlers.
+    const pdf = row.file_path ? REPORT_FILES.readReport(REPORT_FILES.reportsDir(), row.file_path) : row.pdf;
+    if (!pdf) return res.status(404).json({ error: "Der Bericht ist nicht mehr verfügbar." });
     res.set("Content-Type", "application/pdf");
     res.set("X-Content-Type-Options", "nosniff");
     res.set("Content-Disposition", contentDisposition(row.file_name));
-    res.send(row.pdf);
+    res.send(pdf);
   });
 
   if (typeof extend === "function") extend(router, { portalCtx, smallJson, contentDisposition });

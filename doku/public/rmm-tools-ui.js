@@ -563,6 +563,8 @@ function policyLayerOf(row, roles = {}) {
     id: row.id, scope: row.scope, label, role: row.role || null,
     customerId: row.owner_customer_id || row.customer_id || null, locationId: row.location_id || null,
     deviceId: row.general_device_id || null, settings: row.settings || {},
+    // Soll-Vorgaben dieser Ebene (Grundschutz, Paket G2).
+    rules: Array.isArray(row.rules) ? row.rules : [],
   };
 }
 
@@ -723,6 +725,7 @@ async function mountDevicePolicy(el, data, opts = {}) {
       current: ownLayer ? ownLayer.settings : {},
       inherited: policyResolve(eff.settings, eff.layers.filter((l) => l.scope !== "device")), settings: eff.settings,
       removable: Boolean(ownLayer),
+      rules: ownLayer && Array.isArray(ownLayer.rules) ? ownLayer.rules : [], rulesAbove: eff.layers.filter((l) => l.scope !== "device"), ruleCatalog: eff,
     });
     if (saved) changed();
   });
@@ -905,16 +908,33 @@ function policyFieldsCheck(root, { settings }) {
 //   inherited  {values, sources} — was ohne diese Ebene gälte und woher (policyResolve)
 //   target     Wortlaut für den Hinweis („den Kunden Muster GmbH")
 //   removable  Knopf „Richtlinie entfernen" (nicht bei den Globalen Einstellungen)
-async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, settings, target = "", removable = false }) {
+//   rules      Soll-Vorgaben dieser Ebene (Grundschutz, Paket G2) — mit `ruleCatalog` erscheint der Reiter
+//   rulesAbove Ebenen darüber mit ihren Vorgaben ([{ scope, label, rules }]) für „geerbt: …“
+//   startTab   "soll" öffnet direkt den Reiter „Soll-Vorgaben“ (Kunde › RMM-Einstellungen › Grundschutz)
+async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, settings, target = "", removable = false, rules = undefined, rulesAbove = [], ruleCatalog = null, startTab = "einstellungen" }) {
   const ctx = { settings, current: current || {}, inherited };
+  const gs = Array.isArray(rules) && ruleCatalog && ruleCatalog.ruleKinds && typeof gsRulesPanelHtml === "function"
+    ? { catalog: ruleCatalog, own: rules, above: rulesAbove || [] } : null;
+  const onSoll = gs && startTab === "soll";
+  const intro = `<p class="m-0 muted measure">${scope === "global"
+    ? "Die Globalen Einstellungen gelten für alle Geräte, solange keine Richtlinie für eine Geräterolle, einen Kunden, einen Standort oder ein Gerät etwas anderes sagt. Leere Felder nehmen die Werkseinstellung."
+    : `Nur was hier einen eigenen Wert bekommt, gilt anders${target ? ` für ${escapeHtml(target)}` : ""}. Leere Felder bleiben geerbt — dahinter steht, welcher Wert dann gilt und woher er kommt.`}</p>`;
+  // Zwei Reiter (Einstellungen | Soll-Vorgaben), ein Speichern für beides — der Server speichert beides in
+  // EINER Transaktion (policy-routes.js).
+  const body = gs ? `
+      <div class="tabs" role="tablist" aria-label="Bereiche der Richtlinie">
+        <button type="button" class="tab-btn" role="tab" id="pol-tab-einstellungen" aria-controls="pol-panel-einstellungen" aria-selected="${onSoll ? "false" : "true"}">Einstellungen</button>
+        <button type="button" class="tab-btn" role="tab" id="pol-tab-soll" aria-controls="pol-panel-soll" aria-selected="${onSoll ? "true" : "false"}">Soll-Vorgaben${rules.length ? ` <span class="tab-count">${rules.length}</span>` : ""}</button>
+      </div>
+      <div class="stack" role="tabpanel" id="pol-panel-einstellungen" aria-labelledby="pol-tab-einstellungen"${onSoll ? " hidden" : ""}>
+        ${intro}${policyInheritFoldHtml()}${policyFieldsHtml(ctx)}
+      </div>
+      <div class="stack" role="tabpanel" id="pol-panel-soll" aria-labelledby="pol-tab-soll"${onSoll ? "" : " hidden"}>${gsRulesPanelHtml(gs)}</div>`
+    : `${intro}${policyInheritFoldHtml()}${policyFieldsHtml(ctx)}`;
   const saved = await rmmDialog(`
     <h2>${escapeHtml(title)}</h2>
     <form id="pol-form" class="stack" novalidate>
-      <p class="m-0 muted measure">${scope === "global"
-        ? "Die Globalen Einstellungen gelten für alle Geräte, solange keine Richtlinie für eine Geräterolle, einen Kunden, einen Standort oder ein Gerät etwas anderes sagt. Leere Felder nehmen die Werkseinstellung."
-        : `Nur was hier einen eigenen Wert bekommt, gilt anders${target ? ` für ${escapeHtml(target)}` : ""}. Leere Felder bleiben geerbt — dahinter steht, welcher Wert dann gilt und woher er kommt.`}</p>
-      ${policyInheritFoldHtml()}
-      ${policyFieldsHtml(ctx)}
+      ${body}
       <p class="field-error" id="pol-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -923,10 +943,11 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, setti
       </div>
     </form>`, "pol-form", async (form) => {
     const errEl = form.querySelector("#pol-error");
-    const errors = policyFieldsCheck(form, ctx);
+    const errors = [...policyFieldsCheck(form, ctx), ...(gs ? gsRulesCheck(form, gs) : [])];
     if (errors.length) { errEl.textContent = errors.join(" "); errEl.hidden = false; return undefined; }
     try {
-      await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify({ scope, ...ref, settings: policyFieldsCollect(form, ctx) }) });
+      const payload = { scope, ...ref, settings: policyFieldsCollect(form, ctx), ...(gs ? { rules: gsRulesCollect(form, gs) } : {}) };
+      await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify(payload) });
       return true;
     } catch (err) {
       errEl.textContent = err.message;
@@ -935,6 +956,20 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, setti
     }
   }, (form, finish) => {
     policyFieldsWire(form, ctx);
+    if (gs) {
+      gsRulesWire(form, gs);
+      const tablist = form.querySelector('[role="tablist"]');
+      const show = (tab) => {
+        for (const t of tablist.querySelectorAll('[role="tab"]')) {
+          const on = t === tab;
+          t.setAttribute("aria-selected", on ? "true" : "false");
+          t.tabIndex = on ? 0 : -1;
+          form.querySelector(`#${t.getAttribute("aria-controls")}`).hidden = !on;
+        }
+        tab.focus();
+      };
+      wireTablist(tablist, show);
+    }
     // Entfernen wirkt wie Speichern: der Dialog schließt, die Seite lädt neu.
     form.querySelector("[data-pol-remove]")?.addEventListener("click", async () => {
       if (await rmmRemovePolicy({ scope, ref, name: title })) finish(true);
@@ -943,11 +978,12 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, setti
   return saved === true;
 }
 
-// Richtlinie entfernen = leere Ebene speichern (der Server löscht die Zeile). Liefert true.
+// Richtlinie entfernen = leere Ebene speichern, Einstellungen UND Soll-Vorgaben (der Server löscht die
+// Zeile). Liefert true.
 async function rmmRemovePolicy({ scope, ref, name }) {
-  if (!await stackDialog.confirm(`„${name}“ entfernen?\n\nDanach gelten dort wieder die geerbten Werte (Globale Einstellungen bzw. die nächste Richtlinie darüber).`, { title: "Richtlinie entfernen", confirmLabel: "Entfernen", danger: true })) return false;
+  if (!await stackDialog.confirm(`„${name}“ entfernen?\n\nDanach gelten dort wieder die geerbten Werte und Soll-Vorgaben (Globale Einstellungen bzw. die nächste Richtlinie darüber).`, { title: "Richtlinie entfernen", confirmLabel: "Entfernen", danger: true })) return false;
   try {
-    await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify({ scope, ...ref, settings: {} }) });
+    await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify({ scope, ...ref, settings: {}, rules: {} }) });
     return true;
   } catch (err) {
     stackDialog.error(err.message);
@@ -1197,6 +1233,9 @@ async function renderRmmPolicies() {
         ${mayEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-global>Bearbeiten …</button>` : ""}</div>
       <p class="m-0 text-sm">Gelten für alle Geräte aller Kunden. Geändert gegenüber der Werkseinstellung:
         ${policySummaryHtml(settings, globalRow && globalRow.settings, "nichts — es gilt überall die Werkseinstellung")}</p>
+      <p class="m-0 text-sm">${globalRow && (globalRow.rules || []).length && window.dokuGrundschutz
+        ? `${escapeHtml(window.dokuGrundschutz.rulesSummaryText(globalRow.rules))} — Grundschutz für alle Geräte (Reiter „Soll-Vorgaben“).`
+        : "Keine Soll-Vorgaben für alle Geräte. Den Grundschutz (verbotene Software, Virenschutz, BitLocker …) legst du im Reiter „Soll-Vorgaben“ fest."}</p>
       <p class="m-0 text-sm muted">Reihenfolge: Globale Einstellungen → Geräterolle → Kunde → Standort → Gerät. Die genaueste Richtlinie gewinnt.</p>
       ${policyInheritFoldHtml()}
     </section>
@@ -1213,7 +1252,7 @@ async function renderRmmPolicies() {
           return `<tr data-row-menu="" data-customer-id="${p.owner_customer_id || ""}">
             <th scope="row" data-label="Gilt für">${open}</th>
             <td data-label="Art">${escapeHtml(scopeWord[p.scope] || p.scope)}${p.scope === "location" || p.scope === "device" ? `<div class="text-xs muted">${escapeHtml(p.customer_name || "")}</div>` : ""}</td>
-            <td data-label="Ändert" class="text-sm">${policySummaryHtml(settings, p.settings)}</td>
+            <td data-label="Ändert" class="text-sm">${policySummaryHtml(settings, p.settings, (p.rules || []).length ? "keine Einstellung" : "ändert nichts")}${(p.rules || []).length && window.dokuGrundschutz ? `<div class="text-xs muted">${escapeHtml(window.dokuGrundschutz.rulesSummaryText(p.rules))}</div>` : ""}</td>
             <td data-label="Geändert" class="text-xs muted">${changed(p)}</td>
             <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${whoText(p)}`) : ""}<div data-row-actions hidden>
               ${mayEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-edit="${p.id}">Bearbeiten</button>` : ""}
@@ -1241,12 +1280,22 @@ async function renderRmmPolicies() {
     const up = layers.filter((l) => l.scope === "global" || (p.scope === "location" && l.scope === "customer" && l.customerId === p.owner_customer_id));
     return policyResolve(settings, up);
   };
+  // Soll-Vorgaben darüber (für „geerbt: …“) — dieselbe Auswahl wie bei den Einstellungen.
+  const rulesAboveFor = async (p) => {
+    if (p.scope === "global") return [];
+    if (p.scope === "device") {
+      const eff = await api(`/api/rmm/policies/effective?deviceId=${p.general_device_id}`);
+      return eff.layers.filter((l) => l.scope !== "device");
+    }
+    return layers.filter((l) => l.scope === "global" || (p.scope === "location" && l.scope === "customer" && l.customerId === p.owner_customer_id));
+  };
   const edit = async (p) => {
     const layer = policyLayerOf(p, roles);
     const saved = await rmmEditPolicyLayer({
       title: p.scope === "global" ? "Globale Einstellungen" : layer.label, scope: p.scope, ref: refFor(p),
       target: p.scope === "global" ? "" : `${scopeWord[p.scope]} ${whoText(p)}`,
       current: p.settings || {}, inherited: await inheritedFor(p), settings, removable: p.scope !== "global",
+      rules: Array.isArray(p.rules) ? p.rules : [], rulesAbove: await rulesAboveFor(p), ruleCatalog: data,
     });
     if (saved) renderRmmPolicies();
   };

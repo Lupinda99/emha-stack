@@ -105,7 +105,7 @@ async function renderOffboarding(query) {
       <h3>Runbooks</h3>${ext("runbooks", d.external.runbooks)}
       <h3>Wartungsfenster und Ausnahmen</h3>
       ${d.maintenance.length || d.overrides.length ? `<ul class="m-0 list-indent">
-        ${d.maintenance.map((m) => `<li>Wartung ${escapeHtml(m.customer)}${m.target ? ` · ${escapeHtml(m.target)}` : ""} bis ${escapeHtml(obDate(m.ends_at))}${m.reason ? ` <span class="muted">(${escapeHtml(m.reason)})</span>` : ""}</li>`).join("")}
+        ${d.maintenance.map((m) => `<li>${m.series ? `Wartungsserie ${escapeHtml(m.customer)}${m.target ? ` · ${escapeHtml(m.target)}` : ""}: ${escapeHtml(m.series)}` : `Wartung ${escapeHtml(m.customer)}${m.target ? ` · ${escapeHtml(m.target)}` : ""} bis ${escapeHtml(obDate(m.ends_at))}`}${m.reason ? ` <span class="muted">(${escapeHtml(m.reason)})</span>` : ""}</li>`).join("")}
         ${d.overrides.map((o) => `<li>Ausnahme „${escapeHtml(o.check_name)}“ an ${escapeHtml(o.device)} <span class="muted">· ${escapeHtml(o.customer)} · ${o.mode === "exclude" ? "ausgenommen" : "eigene Schwelle"}</span></li>`).join("")}
       </ul><p class="muted">Laufen von selbst aus bzw. bleiben fachlich gültig — prüfen, nicht übergeben. <a href="#/rmm/wartung">Wartungsfenster</a> · <a href="#/rmm/checks">Checks</a></p>` : obEmpty("Keine laufenden Wartungsfenster oder Ausnahmen von ihm.")}
     </section>

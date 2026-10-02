@@ -215,6 +215,12 @@ function packageOut(row) {
   };
 }
 
+// Aufbewahrung (Paket H1, docs/betrieb/aufbewahrung.md): die ZIP-Datei liegt TTL_MS (24 h) zum
+// Herunterladen bereit, der Nachweis darüber (Zeile in export_packages: wer, wann, welche Apps,
+// Prüfsumme) 90 Tage. Danach verschwindet auch die Zeile.
+const RECORD_KEEP_DAYS = 90;
+const RECORD_KEEP_MS = RECORD_KEEP_DAYS * 24 * 3600 * 1000;
+
 function cleanupExports(db, dir, { now = Date.now(), log = console } = {}) {
   let removed = 0;
   const expired = db.prepare("SELECT id, file FROM export_packages WHERE deleted_at IS NULL AND expires_at <= ?").all(now);
@@ -225,6 +231,8 @@ function cleanupExports(db, dir, { now = Date.now(), log = console } = {}) {
     }
     mark.run(now, r.id);
   }
+  // Nachweise älter als 90 Tage: die Datei ist längst weg (abgelaufen oben), jetzt auch die Zeile.
+  db.prepare("DELETE FROM export_packages WHERE deleted_at IS NOT NULL AND created_at < ?").run(now - RECORD_KEEP_MS);
   if (dir && fs.existsSync(dir)) {
     const live = new Set(db.prepare("SELECT file FROM export_packages WHERE deleted_at IS NULL").all().map((r) => r.file));
     for (const name of fs.readdirSync(dir)) {
@@ -260,6 +268,6 @@ function scheduleExportCleanup(db, { env = process.env, log = console, intervalM
 }
 
 module.exports = {
-  EXPORT_APPS, TTL_MS, FRESH_MS, FILE_RE, MAX_PACKAGE_BYTES,
+  EXPORT_APPS, TTL_MS, FRESH_MS, FILE_RE, MAX_PACKAGE_BYTES, RECORD_KEEP_DAYS,
   exportDirFrom, buildExportPackage, fetchAppExport, cleanupExports, scheduleExportCleanup, packageOut, stamp,
 };

@@ -9,8 +9,11 @@
 //   patch.failed                                          Installationsergebnis (patch-engine.js)
 //   device.offline / device.online                        Zustandswechsel, nicht je Herzschlag
 //                                                         (rmm-monitor.js → trackPresence())
+//   maintenance.started / maintenance.ended               Wartungsfenster beginnt / endet (lib/maintenance-series.js, Minutentakt)
 //   device.health_dropped                                 Gesundheitsscore fällt unter 60, einmal je
 //                                                         Unterschreitung (lib/health-score-store.js)
+//   policy.deviation                                      neue Grundschutz-Abweichung mit Schwere hoch
+//                                                         (lib/compliance-store.js)
 //   device.rebooted / hardware.changed /                  aus Inventar, Messwerten und Softwarebestand
 //   software.installed / software.removed                 (lib/device-events.js → fromDeviceEvents())
 //
@@ -336,6 +339,31 @@ async function healthDropped(db, row, outbox = {}) {
   }
 }
 
+// --- Grundschutz (Paket G2) -----------------------------------------------------------------------
+// row = { agentId, customerId, deviceId, name, kind, rule, severity, detail } aus lib/compliance-store.js.
+// Nur bei NEUER Abweichung mit Schwere hoch (die Auswahl trifft der Abgleich); in dessen Transaktion
+// ({ client }), damit Zustand und Ereignis zusammen entstehen. `detail` ist der Befund in Worten
+// (Programm- oder Kontoname), nie ein Geheimnis.
+async function policyDeviation(db, row, outbox = {}) {
+  try {
+    if (!state.emitter || !row) return null;
+    const subject = row.deviceId
+      ? deviceSubject(row.customerId, row.deviceId, row.name)
+      : { type: "agent", id: String(row.agentId), label: String(row.name || `Agent ${row.agentId}`).slice(0, 300) };
+    const data = {
+      device: String(row.name || "").slice(0, 200) || `Gerät ${row.deviceId || row.agentId}`,
+      rule: String(row.rule || row.kind || "Grundschutz").slice(0, 200),
+      kind: String(row.kind || "").slice(0, 40),
+      severity: String(row.severity || "high").slice(0, 10),
+      ...(row.detail ? { detail: String(row.detail).slice(0, 200) } : {}),
+    };
+    return emit(db || state.pool, { type: "policy.deviation", customerId: row.customerId, subject, data }, outbox);
+  } catch (err) {
+    console.warn("doku: policy.deviation nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
 // --- Geräte-Ereignisse (Paket P2 timeline, lib/device-events.js) ----------------------------------
 // Nach außen nur Neustart, Hardware geändert, Programm installiert/entfernt — der Rest bleibt
 // gerätelokal (rmm_device_events). Nie für Demo-Kunden. Programme vollständig (Name, Version,
@@ -444,6 +472,63 @@ async function jobFinished(db, run, counts) {
   }
 }
 
+// --- Wartungsfenster (Paket G1) -------------------------------------------------------------------
+// row = Zeile aus rmm_maintenance mit customer_name/device_name/location_name (lib/maintenance-series.js
+// emitTransitions). Betreff je Bereich: Gerät (Geräteakte), Standort oder Kunde. Der Beginn geschieht von
+// selbst (Akteur system); endet das Fenster von Hand, steht der Beender als Akteur dabei. In `data` nur
+// Bereich, Ziel, Ende, Serie/Patches als Merker und der kurze Grund (≤ 200 Zeichen).
+function maintenanceSubject(row) {
+  const base = publicBase();
+  if (row.scope === "device" && row.general_device_id) return deviceSubject(row.customer_id, row.general_device_id, row.device_name);
+  if (row.scope === "location" && row.location_id) {
+    return {
+      type: "location", id: String(row.location_id), label: String(row.location_name || `Standort ${row.location_id}`).slice(0, 300),
+      url: `${base}/#/kunden/${row.customer_id}`, ref: `emha:doku:location:${row.location_id}`,
+    };
+  }
+  return { type: "customer", id: String(row.customer_id), label: String(row.customer_name || `Kunde ${row.customer_id}`).slice(0, 300), url: `${base}/#/kunden/${row.customer_id}` };
+}
+
+function maintenanceTarget(row) {
+  const name = row.scope === "device" ? row.device_name : row.scope === "location" ? row.location_name : row.customer_name;
+  return String(name || (row.scope === "device" ? `Gerät ${row.general_device_id}` : row.scope === "location" ? `Standort ${row.location_id}` : `Kunde ${row.customer_id}`)).slice(0, 200);
+}
+
+function maintenanceData(row) {
+  return {
+    scope: row.scope,
+    target: maintenanceTarget(row),
+    until: new Date(row.ends_at).toISOString(),
+    ...(String(row.reason || "").trim() ? { reason: String(row.reason).trim().slice(0, 200) } : {}),
+    ...(row.series_id ? { series: true } : {}),
+    ...(row.prefer_patching ? { patches: true } : {}),
+  };
+}
+
+async function maintenanceStarted(db, row, outbox = {}) {
+  try {
+    if (!state.emitter || !row) return null;
+    return await emit(db || state.pool, { type: "maintenance.started", customerId: row.customer_id, subject: maintenanceSubject(row), data: maintenanceData(row) }, outbox);
+  } catch (err) {
+    console.warn("doku: maintenance.started nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
+async function maintenanceEnded(db, row, outbox = {}) {
+  try {
+    if (!state.emitter || !row) return null;
+    const early = Boolean(row.ended_at);
+    return await emit(db || state.pool, {
+      type: "maintenance.ended", customerId: row.customer_id, actor: early ? actorOf(row.ended_by) : undefined,
+      subject: maintenanceSubject(row), data: { ...maintenanceData(row), ...(early ? { early: true } : {}) },
+    }, outbox);
+  } catch (err) {
+    console.warn("doku: maintenance.ended nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
 // --- Online/Offline aus dem Herzschlag ------------------------------------------------------------
 function isOnline(agent, now) {
   const t = Math.max(new Date(agent.last_heartbeat_at || 0).getTime(), new Date(agent.last_seen_at || 0).getTime());
@@ -533,8 +618,8 @@ function outboxHandlers() {
 }
 
 module.exports = {
-  start, useForTests, emitter, subscribe, asAutomation, inAutomation, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, fromDeviceEvents,
-  commandFinished, commandEventWanted, jobFinished, runStatus,
+  start, useForTests, emitter, subscribe, asAutomation, inAutomation, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, policyDeviation, fromDeviceEvents,
+  commandFinished, commandEventWanted, jobFinished, runStatus, maintenanceStarted, maintenanceEnded,
   trackPresence, diffPresence, isOnline,
   outboxHandlers, centralIdOf, ONLINE_MS,
 };

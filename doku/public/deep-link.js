@@ -39,6 +39,8 @@
     "/ablauf": (id) => `/datenpflege/fristen?kunde=${id}`,
     // RMM › Abgleich eines Kunden (Kachel „RMM-Abdeckung“ und Attention „Geräte ohne Agent“, Paket P6).
     "/rmm/abgleich": (id) => `/rmm/abgleich?kunde=${id}`,
+    // Grundschutz des Kunden (Kachel „Grundschutz“ und Attention „Geräte mit verbotener Software“, Paket G2).
+    "/grundschutz": (id) => `/kunden/${id}/rmm?abschnitt=grundschutz`,
     // Ein einzelnes Gerät (Geräteakte, Paket T 2026-09-24) — von labels' "Etiketten drucken"
     // gebaut (central-customers.js buildDevices, `key`), von doku selbst ("Etikett drucken" im
     // Mehr-Menü eines Geräts) und von jeder anderen App, die einen Deep-Link auf ein Gerät baut
