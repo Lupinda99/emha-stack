@@ -16,6 +16,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **customers**: das Cockpit der Kundenakte zeigt die einzelnen stillen Rechner von doku wieder, auch wenn alle acht
   Kachelzeilen belegt sind (seit RMM-Abdeckung und Gesundheitsscore fielen sie bei jedem Kunden mit allen Kacheln still
   weg): die Rechnerzeilen haben wie die Tätigkeiten eine eigene Obergrenze (fünf) außerhalb der acht Kachelzeilen.
+- **shared/doku/tickets**: der Assistent verdeckt am Seitenende nicht mehr den letzten Knopf — doku-Listen (Alarme,
+  Geräte) hatten den Pager „Weiter“ und das „⋯“ der letzten Zeile unter dem Knopf (Randhinweis R1 des Live-Checks).
+  Fensterscrollende Arbeitsseiten bekommen unten Luft (Handy wie bisher `:root main`, die `main.page-work` den
+  Arbeitsseiten von doku und tickets wieder wegnahm; 641–1180 px und ab 1181 px für Seiten ohne feste Arbeitsfläche).
+  Auf der Übersicht Datenpflege steht kein zweiter Krümel „Datenpflege“ mehr über der Überschrift (Hinweis N4).
 - **CI**: vier doku-Tests mit Wegwerf-Datenbank (`demo-customers-db`, `device-page-db`, `rmm-admin-db` und der
   Datenbankteil von `agent27`) standen nicht in `scripts/ci.sh` und liefen deshalb nie gegen Postgres; sie sind
   eingetragen (alle grün gegen Postgres 16). Der neue Wächter `scripts/test/ci-doku-db-tests.test.js` bricht die CI,
