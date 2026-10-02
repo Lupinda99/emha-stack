@@ -117,3 +117,24 @@ test("Messwert-Intervall: mindestens 300 s; ältere, kleinere Werte werden angeh
   assert.equal(values.metricsSeconds, 300);
   assert.equal(sources.metricsSeconds.scope, "customer");
 });
+
+// Signierte Befehle (Paket H2): Modus je Ebene wie jede andere Einstellung, Vorgabe aus; reist zum
+// Agenten als signedCommands (Format §5, Policy.cs).
+test("signedCommands: off|warn|enforce, Vorgabe off, geht an den Agenten, vererbt wie andere Felder", () => {
+  const def = p.SETTINGS.signedCommands;
+  assert.deepEqual(def.values, ["off", "warn", "enforce"]);
+  assert.equal(def.default, "off");
+  assert.equal(def.agent, true);
+  assert.equal(def.type, "enum");
+  assert.equal(def.group, "Sicherheit");
+  for (const v of def.values) assert.ok(def.valueLabels[v], v);
+  assert.equal(p.agentView(p.effectivePolicy([]).values).signedCommands, "off");
+  const eff = p.effectivePolicy([
+    { scope: "global", settings: { signedCommands: "warn" } },
+    { scope: "customer", settings: { signedCommands: "enforce" } },
+  ]);
+  assert.equal(eff.values.signedCommands, "enforce");
+  assert.equal(eff.sources.signedCommands.scope, "customer");
+  assert.match(p.validateLayer({ signedCommands: "immer" }).error, /unzulässiger Wert/);
+  assert.deepEqual(p.validateLayer({ signedCommands: "warn" }).settings, { signedCommands: "warn" });
+});

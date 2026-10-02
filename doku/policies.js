@@ -149,6 +149,13 @@ const SETTINGS = {
   avTicket:         { showIf: { avMonitor: ["on"] }, group: "Virenschutz", label: "Virenschutz: bei Alarm ein Ticket anlegen", type: "bool", default: true,
                       help: "An: es gilt der Kundenschalter „Automatische Vorgänge“ der Kundenakte (Vorgabe an); aus: nie ein Ticket. Ein neuer Alarm desselben Geräts landet im offenen Ticket." },
 
+  // Signierte Befehle (Paket H2, Signaturformat v1 §5): ab Agent 2.8 prüft das Gerät selbst die
+  // WebAuthn-Signatur eines Technikers gegen die offline signierte Vertrauensliste. off = wie bisher,
+  // warn = ausführen und melden, enforce = signaturpflichtige Typen nur signiert (Server UND Agent).
+  // „enforce" setzt policy-routes.js nur mit mindestens zwei aktiven Schlüsseln in der Liste.
+  signedCommands:   { group: "Sicherheit", label: "Signierte Befehle", type: "enum", values: ["off", "warn", "enforce"], default: "off", agent: true,
+                      valueLabels: { off: "aus", warn: "warnen (unsignierte melden)", enforce: "erzwingen (nur signierte)" },
+                      help: "Skripte, PowerShell/CMD, Terminal, Dateien, Registry, Fernsteuerung einrichten und Neustarts von Servern nur mit der Signatur eines Technikers (Windows Hello oder Sicherheitsschlüssel). Prüft der Agent ab Version 2.8; „erzwingen“ braucht mindestens zwei aktive Schlüssel in der hochgeladenen Vertrauensliste (RMM › Konfiguration › Signierschlüssel)." },
   // Seit Agent 2.6 (Kap. 100): Wiederherstellung.
   bitlockerBackup:  { group: "Sicherheit", label: "BitLocker-Wiederherstellungsschlüssel sichern", type: "bool", default: true, agent: true,
                       help: "Verschlüsselt in der Doku, sichtbar nur mit Recht auf Kennwörter; jeder Abruf steht im Verlauf." },

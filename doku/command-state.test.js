@@ -208,3 +208,53 @@ test("redactData redigiert Zeichenketten in Listen und begrenzt Tiefe und Schlü
   assert.equal(cs.redactData(Number.NaN), null);
   assert.equal(cs.redactData(() => 1), null);
 });
+
+// --- Signierte Befehle (Paket H2, Signaturformat v1 §5 und Festlegung §7.7) ---------------------
+// Dieselbe Liste führt der Agent 2.8 fest (agent/Emha.Collector/Core/SignaturePolicy.cs, README §2.8):
+// weicht sie ab, scheitern in enforce Befehle, die der Server unsigniert schickt — oder der Server
+// verlangt Signaturen, die das Gerät gar nicht prüft. scripts/test/signature-agent-parity.test.js
+// vergleicht zusätzlich mit der C#-Datei, sobald sie im Baum liegt.
+const AGENT_ALWAYS = ["RUN_POWERSHELL", "RUN_CMD", "RUN_SCRIPT", "TERMINAL_OPEN",
+  "FILE_PUSH", "FILE_MKDIR", "FILE_RENAME", "FILE_COPY", "FILE_MOVE", "FILE_DELETE",
+  "REG_SET_VALUE", "REG_DELETE_VALUE", "REG_CREATE_KEY", "REG_DELETE_KEY", "REMOTE_INSTALL"];
+const AGENT_ON_SERVERS = ["REBOOT", "SHUTDOWN", "REBOOT_PROMPT"];
+
+test("Signaturpflicht je Typ: genau die Liste des Agenten 2.8 (immer bzw. nur auf Servern)", () => {
+  const always = Object.keys(cs.COMMAND_TYPES).filter((t) => cs.COMMAND_TYPES[t].signed === true).sort();
+  const servers = Object.keys(cs.COMMAND_TYPES).filter((t) => cs.COMMAND_TYPES[t].signed === "server").sort();
+  assert.deepEqual(always, [...AGENT_ALWAYS].sort());
+  assert.deepEqual(servers, [...AGENT_ON_SERVERS].sort());
+  for (const [t, d] of Object.entries(cs.COMMAND_TYPES)) {
+    assert.ok([true, "server", false].includes(d.signed), `${t}: signed muss true, "server" oder false sein`);
+  }
+  // Ausdrücklich NICHT pflichtig (README §2.8): Katalog-Installationen, LAPS/BitLocker, Deinstallation, Lesen.
+  for (const t of ["WINGET_INSTALL", "LAPS_ROTATE", "BITLOCKER_BACKUP", "UNINSTALL_AGENT", "RUN_INVENTORY", "FILE_LIST", "REG_LIST", "RESTART_SERVICE", "CANCEL_COMMAND", "REMOTE_RESET"]) {
+    assert.equal(cs.COMMAND_TYPES[t].signed, false, t);
+  }
+});
+
+test("signatureRequired: Server-Typen nur auf Servern, unbekannte Typen nie", () => {
+  assert.equal(cs.signatureRequired("RUN_POWERSHELL", false), true);
+  assert.equal(cs.signatureRequired("REBOOT", false), false);
+  assert.equal(cs.signatureRequired("REBOOT", true), true);
+  assert.equal(cs.signatureRequired("REBOOT_PROMPT", true), true);
+  assert.equal(cs.signatureRequired("RUN_INVENTORY", true), false);
+  assert.equal(cs.signatureRequired("GIBT_ES_NICHT", true), false);
+  assert.equal(cs.signatureKind("RUN_SCRIPT"), "script");
+  assert.equal(cs.signatureKind("RUN_CMD"), "command");
+  assert.equal(cs.SIGNED_MIN_AGENT, "2.8.0");
+  assert.equal(cs.publicCatalog().REBOOT.signed, "server");
+  assert.equal(cs.publicCatalog().RUN_CMD.signed, true);
+  assert.equal(cs.publicCatalog().RUN_INVENTORY.signed, false);
+});
+
+test("Zustand awaiting_signature: nicht zustellbar, nur nach queued/held (Signatur) oder cancelled/expired", () => {
+  assert.equal(cs.canTransition("awaiting_signature", "queued"), true);
+  assert.equal(cs.canTransition("awaiting_signature", "held"), true);
+  assert.equal(cs.canTransition("awaiting_signature", "cancelled"), true);
+  assert.equal(cs.canTransition("awaiting_signature", "expired"), true);
+  assert.equal(cs.canTransition("awaiting_signature", "delivered"), false);
+  assert.equal(cs.canTransition("awaiting_signature", "running"), false);
+  assert.equal(cs.canTransition("queued", "awaiting_signature"), false);
+  assert.equal(cs.AGENT_RESULT_STATUSES.includes("awaiting_signature"), false);
+});
