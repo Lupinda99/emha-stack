@@ -14,6 +14,8 @@
 //                                                         Unterschreitung (lib/health-score-store.js)
 //   policy.deviation                                      neue Grundschutz-Abweichung mit Schwere hoch
 //                                                         (lib/compliance-store.js)
+//   rmm.canary_triggered                                  Köderdatei ausgelöst: erste Meldung einer Auslösung
+//                                                         und Wechsel der Isolierung (lib/canary-store.js)
 //
 // Grundsätze: Ereignisse sind Anzeige, kein Audit. Nichts hier darf eine Fachänderung kippen —
 // jede Funktion fängt ihre Fehler, und geschrieben wird über den Pool, nie über den Transaktions-
@@ -294,6 +296,32 @@ async function policyDeviation(db, row, outbox = {}) {
   }
 }
 
+// --- Köderdateien (Paket H4, Agent 2.8) -----------------------------------------------------------
+// row = { customerId, deviceId, agentId, name, file, event, hits, isolation, process } aus lib/canary-store.js.
+// Beim ersten Treffer einer Auslösung und beim Wechsel der Isolierung (isoliert/gescheitert), in dessen
+// Transaktion ({ client }). Nur der Dateiname des Köders und der Prozessname — nie der Pfad (kann einen
+// Benutzernamen enthalten) und nie der angemeldete Benutzer.
+async function canaryTriggered(db, row, outbox = {}) {
+  try {
+    if (!state.emitter || !row) return null;
+    const subject = row.deviceId
+      ? deviceSubject(row.customerId, row.deviceId, row.name)
+      : { type: "agent", id: String(row.agentId), label: String(row.name || `Agent ${row.agentId}`).slice(0, 300) };
+    const data = {
+      device: String(row.name || "").slice(0, 200) || `Gerät ${row.deviceId || row.agentId}`,
+      file: String(row.file || "").slice(0, 200) || "Köderdatei",
+      event: String(row.event || "unknown").slice(0, 20),
+      hits: Number.isInteger(row.hits) ? row.hits : 0,
+      isolation: String(row.isolation || "none").slice(0, 20),
+      ...(row.process ? { process: String(row.process).slice(0, 120) } : {}),
+    };
+    return emit(db || state.pool, { type: "rmm.canary_triggered", customerId: row.customerId, subject, data }, outbox);
+  } catch (err) {
+    console.warn("doku: rmm.canary_triggered nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
 // --- Wartungsfenster (Paket G1) -------------------------------------------------------------------
 // row = Zeile aus rmm_maintenance mit customer_name/device_name/location_name (lib/maintenance-series.js
 // emitTransitions). Betreff je Bereich: Gerät (Geräteakte), Standort oder Kunde. Der Beginn geschieht von
@@ -436,6 +464,6 @@ function outboxHandlers() {
 }
 
 module.exports = {
-  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, policyDeviation, maintenanceStarted, maintenanceEnded, trackPresence, diffPresence, isOnline,
+  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, policyDeviation, canaryTriggered, maintenanceStarted, maintenanceEnded, trackPresence, diffPresence, isOnline,
   outboxHandlers, centralIdOf, ONLINE_MS,
 };
