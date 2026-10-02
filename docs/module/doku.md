@@ -343,6 +343,31 @@ Inventory/Commands `410 Gone` („Kunde gelöscht") statt weiter Daten anzunehme
 werden beim Löschen des Kunden automatisch geschlossen (`resolved_by = 'system-customer-deleted'`).
 Nach dem Wiederherstellen ist alles sofort wieder normal — keiner dieser Filter cacht etwas.
 
+## Signierte RMM-Befehle (seit 02.10.2026, Paket H2)
+
+Format und alle Regeln: `docs/rmm/signatur-format.md` (§8 = Umsetzung im Server). Kurz:
+
+- **Dateien**: `lib/webauthn-verify.js` (reine Prüfung wie Agent 2.8, Testvektoren `test/vectors/`),
+  `lib/webauthn-register.js` (Attestation/CBOR/COSE→SPKI), `lib/signing.js` (Modus, Tor, Nutzlast, Annahme,
+  Vertrauensliste, Attention, Ablauf), `signing-routes.js` (Routen), `public/rmm-signing-ui.js` (Seite
+  `#/rmm/signierschluessel`, `window.dokuSign` — app.js `api()` reicht jede 202-Antwort „awaiting_signature“ dorthin).
+- **Tabellen**: `rmm_signing_keys`, `rmm_trustlist` (unveränderlich), `rmm_signature_blocks`; Spalten an `rmm_commands`
+  (`signature`, `signature_kid`, `signed_by/at`, `signature_payload`, `signature_required`, `signature_mode`,
+  `signature_state`) und `rmm_script_versions` (`signature`, `signature_kid`, `signed_by/at`).
+- **Katalog**: `command-state.js` `signed` (true | "server" | false), Zustand `awaiting_signature`
+  (→ queued/held/cancelled/expired), `SIGNED_MIN_AGENT` 2.8.0. Richtlinie `signedCommands` (policies.js).
+- **Tor** in `command-queue.check()`/`refusal()`: erzwingen + pflichtig + Agent < 2.8 → abgelehnt; RUN_SCRIPT mit
+  unsignierter Version → abgelehnt (Automatik ins Sperrprotokoll). `enqueue({ signing })` legt Befehlssignaturen als
+  `awaiting_signature` an (Kopf `X-Doku-Sign` des Browsers). Zustellform gemeinsam: `command-queue.deliveryForm`.
+- **Mindestmodus** (Review M3): optionales `min_mode` der offline signierten Vertrauensliste (Export `?minMode=`).
+  `signing.effectiveMode` = strengerer Wert von Richtlinie und `min_mode` — für Tor, Automatik, „ohne Signatur“,
+  Versionsmatrix, Fernsteuerung, Bibliothek; `PUT /api/rmm/policies` lehnt einen geänderten Wert darunter ab (400),
+  `…/policies/effective` zeigt Herkunft `trustlist`. Upload lehnt `generated_at` > 10 min in der Zukunft ab (N4).
+- **Takt**: jede Minute `signing.expireAwaiting` (5 Minuten Signierfenster, Sperrprotokoll nach 30 Tagen weg).
+- **Tests**: `lib/webauthn-verify.test.js`, `lib/webauthn-register.test.js`, `lib/signing.test.js`, `signing-ui.test.js`,
+  `signing-db.test.js` (DB, in `scripts/ci.sh`), Repo: `scripts/test/sign-trustlist.test.js`,
+  `scripts/test/signature-agent-parity.test.js` (Typliste und Vektoren gleich dem Agenten).
+
 ## Check-Engine (Stand 26.09.2026, Tiefe-Runde R2)
 
 `doku/rmm-monitor.js` `runChecks()` läuft jede Minute (server.js), der Agent misst alle fünf
@@ -2305,3 +2330,36 @@ ergänzt nur Spalten und einen Minutentakt:
   `TEST_DB=1`: `lib/maintenance-series-db.test.js` (Migration auf Bestand, Idempotenz, Beenden/Löschen/Ändern, Takt und Ereignisse, Fund
   des Virenschutzes im Serienfenster → Alarm und Ticket, Demo-Nachzug), `maintenance-routes-db.test.js`, `patch-window-db.test.js`,
   `lib/health-score-db.test.js`, `offboarding-db.test.js`, `rmm-worklist-db.test.js` (unverändert grün).
+
+## Köderdateien und Grundschutz mit Agent 2.8 (Paket H4 „Grundschutz-2“, 2026-10-02)
+
+- **Richtlinie**: Gruppe „Köderdateien“ in `policies.js` — `canaryEnabled` (Vorgabe aus), `canaryAction` alert|isolate,
+  `canaryCount` 1–6, `canaryPaths` (Typ `pathlist`, ≤ 10, lokal oder `%VARIABLE%`, keine Freigaben/Platzhalter/`..`),
+  `canaryIsolateDelaySeconds` 0–900, `canaryAllowHosts` (Typ `hostlist`, ≤ 10), `canaryDeadmanHours` 0–168. Grenzen gleich
+  `CanaryConfig` im Agenten (`lib/canary.js`, Wächter `scripts/test/canary-agent-parity.test.js`). Nicht `agent: true`:
+  `agentView` hängt EINEN Block `canary: {enabled, action, count, paths, isolateDelaySeconds, allowHosts, deadmanHours}` an;
+  `allowHosts` = `lib/incidents.js allowHosts(env)` (eigener Server, `REMOTE_HOST`, `INCIDENT_ALLOW_HOSTS`) + Richtlinie, ≤ 10.
+- **Meldung** `POST /api/agent/v1/help` mit `kind: "canary"` (`agent-extras.js`, eigener Zähler `canary` 30/min): auch Quarantäne,
+  „wartet auf Freigabe“ und ohne Doku-Gerät; `lib/canary-store.js ingest` in EINER Transaktion (Advisory-Lock je Agent):
+  Treffer `rmm_canary_hits` (Migration 076), Vorfall `incidents.openForAgent` (offener des Geräts bzw. des Agenten ohne Gerät,
+  sonst neu: ransomware, Automatik angehalten, `opened_by` „Agent (Köderdatei)“), Isolierung `incidents.applyAgentIsolation`
+  (isolated/skipped → isoliert, failed → gescheitert, pending → beauftragt, aborted nimmt „beauftragt“ zurück), Alarm
+  `rmm_alerts.kind 'incident'` kritisch, `ticket_external_id canary:agent:<id>`, höchstens ein offener je Agent (nachgeführt).
+  Ereignis `rmm.canary_triggered` `{ device, file, event, hits, isolation, process? }` bei neuem Alarm und Wechsel auf
+  isoliert/gescheitert, nie Demo. Danach im Hintergrund (`afterIngest`): Verlauf `canary-triggered`, `incidents.pauseAutomation`,
+  Ticket über `alertTickets.send` (Regel inherit, kein zweites `alarm.raised`). Antwort an den Agenten nur `{ ok: true }`; scheitert
+  die Transaktion, 503 (der Agent wiederholt eine Stunde lang minütlich).
+- **Vorfall**: `agentOf` fällt ohne Gerät auf `agent_id` zurück (Aufheben vom Server); Zeitleiste mit Quelle `canary`
+  (`canary-store.hitsForIncident`); Abschluss schließt auch Köder-Alarme, die über Treffer am Vorfall hängen; `rmm-routes.js`
+  findet den Vorfall eines Köder-Alarms auch über die Treffer.
+- **Lesen** `lib/canary-routes.js` (`rmm.view`): `GET /api/rmm/customers/:id/canary?deviceId=|agentId=` (Gerät bzw. Agent ohne Gerät
+  muss zum Kunden gehören, sonst 404) → Richtlinie mit Herkunft, Agent-Version (≥ 2.8.0), Treffer 30 Tage, offener Vorfall.
+  Oberfläche `public/canary-ui.js` (Karte unter dem Grundschutz, nur wenn an oder Treffer), Zeitleisten-Wörter in
+  `rmm-incident-ui.js`, Editor-Typen `pathlist`/`hostlist` in `rmm-tools-ui.js`. Attention: offene Köder-Alarme mit Wirkungstext
+  und Sprung zum Gerät (`central-customers.js`).
+- **Grundschutz mit Agent 2.8**: Abgleich mit dem gebauten Agenten — Feldnamen identisch; `screen_lock_minutes: null` bei gemeldetem
+  Block = Abweichung (keine Vorgabe), andere `null` = unbekannt mit Grund (`compliance.securityGate`), kein „ab Agent 2.8“ mehr.
+- Aufbewahrung: `rmm_canary_hits` 365 Tage nach Empfang, solange kein Vorfall offen ist bzw. bis ein Jahr nach dessen Abschluss.
+- Demo: Musterbau-Kundenrichtlinie mit Köderdateien an (nur melden, `seed-demo-rmm.js ensureCanaryDemo`); Treffer werden nie erfunden.
+- Tests: `lib/canary.test.js`, `canary-ui.test.js`, `policies.test.js`, `lib/compliance.test.js`; `TEST_DB=1`: `canary-db.test.js`,
+  `grundschutz-routes-db.test.js` („Agent 2.8: Beispiel-Upload …“); Wurzel: `scripts/test/canary-agent-parity.test.js`.

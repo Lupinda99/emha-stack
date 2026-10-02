@@ -20,6 +20,9 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Geräte-Betriebszustand | Der Anteil der Geräte mit Agent, die gesund sind, in vier Stufen: ✓ Gesund, ! Aufmerksamkeit, ✕ Kritisch, ○ Offline. |
 | Gerätegesundheit | Die Zeilen im Dashboard, die zählen, was zu tun ist (Fehlerhaft, Erfordert Aufmerksamkeit, Routine, Bestand). Jede Zahl ist ein Link auf die Liste dahinter. |
 | Bedenkzeit | Eine Wartezeit von 10 Minuten, bevor riskante Aktionen bei einem Kunden laufen; bis dahin lassen sie sich im Dashboard abbrechen. |
+| Signierte Befehle | Skripte, PowerShell/CMD, Terminal, Dateien, Registry und Neustarts von Servern tragen die Unterschrift eines Technikers (Windows Hello oder Sicherheitsschlüssel); der Agent ab 2.8 prüft sie selbst. Modus je Richtlinie: aus, warnen, erzwingen — mindestens der Mindestmodus der Vertrauensliste. |
+| Signierschlüssel | Der eigene Schlüssel eines Technikers zum Unterschreiben (RMM › Konfiguration › Signierschlüssel). Immer zwei: Arbeitsplatz und Ersatz. |
+| Vertrauensliste | Die Liste der Signierschlüssel, denen die Agenten glauben, samt Mindestmodus für signierte Befehle. Nur offline mit dem Release-Schlüssel signierbar; ein Admin lädt sie in doku hoch. |
 | Gerätetabelle | Die Liste der Geräte eines Kunden (Reiter Geräte) oder aller Kunden (Seitenleiste Geräte) mit Filtern, Suche, Spaltenwahl, CSV-Export, Auswahlleiste und Zeilenmenü. |
 | Zugänge | Zugangsdaten und Provider eines Kunden in der Dokumentation. Passwörter sind verschlüsselt gespeichert und nur mit Recht sichtbar. |
 | Ticket | Eine Störung oder Anfrage im Service Desk, Nummer `T-1001` und folgende. |

@@ -85,13 +85,18 @@ async function tick(pool, { logAudit } = {}) {
           WHERE r.status = 'prompting' AND NOT EXISTS (
             SELECT 1 FROM rmm_commands c WHERE c.id = r.last_command_id AND c.status IN ('queued', 'delivered', 'running') AND c.created_at > now() - interval '45 minutes')`);
 
+      // Betriebssystem, Rolle und MachineGuid gehören dazu (Review Welle H): ohne sie galt jedes Gerät als
+      // Server (Rückfrage signaturpflichtig, lib/signing.js serverClass), die Rollen-Richtlinie griff nicht,
+      // und in „erzwingen" scheiterte jede Rückfrage an „keine MachineGuid gemeldet".
       const due = (await client.query(
-        `SELECT r.*, a.hostname, a.agent_version, a.status AS agent_status, a.service_mode, a.customer_id AS a_customer, a.location_id, a.general_device_id
+        `SELECT r.*, a.hostname, a.agent_version, a.status AS agent_status, a.service_mode, a.customer_id AS a_customer, a.location_id, a.general_device_id,
+                a.os AS a_os, a.device_type AS a_device_type, a.role AS a_role, a.detected_role AS a_detected_role, a.machine_guid AS a_machine_guid
            FROM rmm_reboot_requests r JOIN rmm_agents a ON a.id = r.agent_id
           WHERE r.status = 'pending' AND r.next_prompt_at <= now()`)).rows;
       for (const r of due) {
         const agent = { id: r.agent_id, customer_id: r.a_customer, location_id: r.location_id, general_device_id: r.general_device_id,
-          hostname: r.hostname, agent_version: r.agent_version, status: r.agent_status, service_mode: r.service_mode };
+          hostname: r.hostname, agent_version: r.agent_version, status: r.agent_status, service_mode: r.service_mode,
+          os: r.a_os, device_type: r.a_device_type, role: r.a_role, detected_role: r.a_detected_role, machine_guid: r.a_machine_guid };
         const final = r.deadline_at && new Date(r.deadline_at) <= new Date();
         const out = await commandQueue.enqueue(client, {
           agent, type: "REBOOT_PROMPT", params: { text: promptText(r, final), timeoutSeconds: final ? 60 : 300 },

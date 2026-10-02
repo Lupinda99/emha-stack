@@ -26,6 +26,11 @@ public sealed class ExportRoot
     [JsonPropertyName("printers")] public List<PrinterInfo> Printers { get; set; } = new();
     [JsonPropertyName("dhcpReservations")] public List<DhcpReservationInfo> DhcpReservations { get; set; } = new();
     [JsonPropertyName("dnsRecords")] public List<DnsRecordInfo> DnsRecords { get; set; } = new();
+    // Seit 2.8: Grundschutz-Felder (Core/SecurityParse.cs, docs/rmm/grundschutz-felder.md). Fehlt
+    // der Block, ist der Agent älter — der Server zeigt dann „unbekannt (ab Agent 2.8)".
+    [JsonPropertyName("security")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Core.SecurityInfo? Security { get; set; }
 }
 
 // Was gelaufen ist und was dabei nicht ging. Steht mit im Export, damit beim Review nachvollziehbar

@@ -220,6 +220,26 @@ internal static class Program
         else
             Step(export, options, "Drucker", () => RoleCollectors.CollectPrinters(export));
 
+        // Seit 2.8: Grundschutz-Felder (lokale Admins, RDP/NLA, SMBv1, Manipulationsschutz,
+        // Firewall-Profile, Bildschirmsperre) — einmal je Inventarlauf, nur lesend, unter 5 s.
+        if (options.Skip.Contains("security"))
+            Skip(export, options, "Grundschutz", "übersprungen (--skip security)");
+        else
+        {
+            var notes = "";
+            Step(export, options, "Grundschutz", () =>
+            {
+                (export.Security, notes) = SecurityCollector.Collect();
+                return 1;
+            });
+            // Was einzeln gefehlt hat (Feld null), steht wie bei den anderen Quellen im Export.
+            if (notes.Length > 0 && export.Collector.Modules.LastOrDefault() is { Name: "Grundschutz", Status: "ok" } m)
+            {
+                m.Detail = notes;
+                Log(options, $"            {notes}");
+            }
+        }
+
         if (options.PublicIp)
             Step(export, options, "Öffentliche IP", () =>
             {
@@ -385,7 +405,7 @@ internal static class Program
               --server <url>     Serveradresse übersteuern. Standard: aus der Registry.
               --interval <min>   Takt der Messwerte bei --setup. Standard: 5.
               --out <Pfad>       Zieldatei oder Zielordner. Standard: neben der EXE.
-              --skip <Liste>     Quellen auslassen: ad, dhcp, dns, hyperv, printers
+              --skip <Liste>     Quellen auslassen: ad, dhcp, dns, hyperv, printers, security
               --public-ip        Öffentliche IP über api.ipify.org ermitteln.
                                  Standard aus — das ist die einzige ausgehende Verbindung
                                  neben der zu emha.app selbst.

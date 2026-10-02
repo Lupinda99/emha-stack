@@ -257,6 +257,10 @@ async function autoInstall(pool, agent, { logAudit = null, serviceMode = false }
   if (recent.rowCount > 0) return null;
   const eff = await policyStore.effectiveForAgent(pool, agent);
   if (eff.values.remoteConsent === "disabled") return null;
+  // Signierte Befehle „erzwingen" (Paket H2): REMOTE_INSTALL braucht die Signatur eines Technikers, die
+  // Automatik hat keine — dann gar nicht erst versuchen (sonst je Heartbeat eine Ablehnung). Einrichten
+  // geht dort über den Knopf „Fernsteuerung einrichten" mit Signatur.
+  if ((await require("./lib/signing").effectiveMode(pool, eff)) === "enforce") return null;
   const group = wantedGroup(eff, agent);
   return commandQueue.enqueue(pool, {
     agent, type: "REMOTE_INSTALL", params: { url: installUrl(group), group }, createdBy: "system", source: "automation", logAudit,
@@ -340,11 +344,14 @@ function register(app, {
     if (eff.values.remoteConsent === "disabled") return res.status(403).json({ error: `Fernsteuerung ist für dieses Gerät gesperrt (Richtlinie, ${eff.sources.remoteConsent?.label}).` });
     const group = wantedGroup(eff, agent);
     const url = installUrl(group);
+    // Signierte Befehle (Paket H2): REMOTE_INSTALL startet eine EXE als SYSTEM — signaturpflichtig.
     const out = await commandQueue.enqueue(pool, {
       agent, type: "REMOTE_INSTALL", params: { url, group }, createdBy: currentUser(req), logAudit,
       auditDetail: `Fernsteuerung einrichten (${group === "consent" ? "mit Zustimmung" : "ohne Rückfrage"})`,
+      signing: require("./lib/signing").contextFrom(req, currentUser),
     });
     if (out.error) return res.status(409).json({ error: out.error });
+    if (out.awaitingSignature) return res.status(202).json(require("./lib/signing").awaitingResponse(out, { id: out.id, expiresAt: out.expiresAt }));
     res.json(out);
   });
 

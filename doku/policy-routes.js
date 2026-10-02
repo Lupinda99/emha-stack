@@ -8,6 +8,7 @@
 const policies = require("./policies");
 const policyStore = require("./policy-store");
 const compliance = require("./lib/compliance");
+const signing = require("./lib/signing");
 
 function register(app, { pool, requirePermission, logAudit, currentUser, onPolicyChanged = null, onRulesChanged = null }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -20,6 +21,34 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
       templates: policies.POLICY_TEMPLATES,
       ruleKinds: compliance.RULE_KINDS, ruleGroups: compliance.GROUPS, ruleTemplates: compliance.TEMPLATES,
       severityLabels: compliance.SEVERITY_LABELS, appliesTo: compliance.APPLIES_TO,
+    };
+  }
+
+  // Signierter Mindestmodus der Vertrauensliste (Review M3, lib/signing.js trustMinMode): Agenten ab 2.8 prüfen
+  // mindestens so streng, egal was die Richtlinie sagt. Für die Anzeige: ein Lesefehler zeigt „aus“.
+  async function signingMinForDisplay() {
+    try {
+      return await signing.trustMinMode(pool);
+    } catch (err) {
+      console.error("Richtlinien: Mindestmodus der Vertrauensliste nicht lesbar:", err.message);
+      return "off";
+    }
+  }
+  // Katalog mit Hinweis am Feld „Signierte Befehle“, wenn die Liste einen Mindestmodus setzt: schwächere
+  // Werte heißen „wirkt nicht“, die Hilfe nennt den Mindestmodus. SETTINGS selbst bleibt unverändert.
+  function catalogWith(minMode) {
+    const c = catalog();
+    if (!signing.MODES.includes(minMode) || minMode === "off") return { ...c, signingMinMode: "off" };
+    const def = policies.SETTINGS.signedCommands;
+    const word = signing.MODE_WORDS[minMode];
+    const valueLabels = { ...def.valueLabels };
+    for (const v of def.values) {
+      if (signing.MODE_RANK[v] < signing.MODE_RANK[minMode]) valueLabels[v] = `${def.valueLabels[v]} — wirkt nicht (Vertrauensliste: mindestens „${word}“)`;
+    }
+    return {
+      ...c, signingMinMode: minMode,
+      settings: { ...c.settings, signedCommands: { ...def, valueLabels,
+        help: `${def.help} Die offline signierte Vertrauensliste verlangt mindestens „${word}“ — das gilt auf allen Agenten ab 2.8; schwächere Werte nimmt doku nicht an.` } },
     };
   }
 
@@ -123,7 +152,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
         ORDER BY array_position(ARRAY['global','role','customer','location','device'], p.scope), p.role, c.name, l.name, d.name`,
       [customerId]
     );
-    res.json({ items: rows, ...catalog() });
+    res.json({ items: rows, ...catalogWith(await signingMinForDisplay()) });
   });
 
   app.put("/api/rmm/policies", async (req, res) => {
@@ -145,6 +174,32 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     const w = whereFor(ref);
     const after = checked.settings;
     const actor = currentUser(req);
+    // Signierte Befehle (Paket H2, Format §5): „erzwingen" nur mit mindestens zwei aktiven Schlüsseln in
+    // der hochgeladenen Vertrauensliste (Zweitschlüssel-Prinzip, keine Notfall-Umgehung) — sonst sperrt
+    // ein verlorener Schlüssel den Betrieb. Gilt beim Einschalten; eine Ebene, die schon erzwingt, bleibt.
+    // Review M3: unter den signierten Mindestmodus der Vertrauensliste lässt sich nicht herabsetzen — die
+    // Agenten ignorierten den Wert ohnehin; abgelehnt nur, wenn sich der Wert ändert.
+    if (after.signedCommands !== undefined) {
+      const prevRow = (await pool.query(`SELECT settings FROM rmm_policies WHERE ${w.sql}`, w.params)).rows[0];
+      const prevMode = prevRow && prevRow.settings ? prevRow.settings.signedCommands : undefined;
+      if (after.signedCommands === "enforce" && prevMode !== "enforce") {
+        const active = await signing.enforceKeyCount(pool);
+        if (active < 2) {
+          return res.status(400).json({
+            error: `„Signierte Befehle: erzwingen“ braucht mindestens zwei aktive Schlüssel in der hochgeladenen Vertrauensliste (jetzt: ${active}). Zweiten Schlüssel registrieren (RMM › Konfiguration › Signierschlüssel), Liste neu signieren und hochladen — oder zunächst „warnen“ wählen.`,
+            field: "signedCommands", activeKeys: active,
+          });
+        }
+      }
+      const minMode = await signing.trustMinMode(pool);
+      if (after.signedCommands !== prevMode && signing.MODE_RANK[after.signedCommands] < signing.MODE_RANK[minMode]) {
+        const word = (m) => signing.MODE_WORDS[m] || m;
+        return res.status(400).json({
+          error: `„Signierte Befehle: ${word(after.signedCommands)}“ wirkt nicht: die offline signierte Vertrauensliste verlangt mindestens „${word(minMode)}“ — die Agenten ab 2.8 prüfen so streng, egal was die Richtlinie sagt. „${word(minMode)}“ wählen oder das Feld leer lassen (geerbt). Senken geht nur mit einer neu signierten Liste (RMM › Konfiguration › Signierschlüssel).`,
+          field: "signedCommands", minMode,
+        });
+      }
+    }
     let before = {};
     let ruleChanges = [];
     const client = await pool.connect();
@@ -228,11 +283,20 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
       ? (await pool.query(`SELECT id, policy_id, kind, config, severity, active FROM rmm_policy_rules WHERE policy_id = ANY($1::int[]) ORDER BY kind`, [layerIds])).rows
       : [];
     const layers = eff.layers.map((l) => ({ ...l, rules: ruleRows.filter((r) => r.policy_id === l.id).map(({ policy_id: _p, ...r }) => r) }));
+    // Wirksamer Signaturmodus (Review M3): verlangt die Vertrauensliste mehr als die Richtlinie, gilt ihr
+    // Mindestmodus — mit der Liste als Herkunft („Woher“).
+    const minMode = await signingMinForDisplay();
+    const values = { ...eff.values };
+    const sources = { ...eff.sources };
+    if (signing.MODE_RANK[minMode] > signing.MODE_RANK[signing.modeOf(eff)]) {
+      values.signedCommands = minMode;
+      sources.signedCommands = { scope: "trustlist", label: "Vertrauensliste (Mindestmodus, offline signiert)" };
+    }
     res.json({
       role: eff.role, explicitRole: agent.role || "", detectedRole: agent.detected_role || "",
-      values: eff.values, sources: eff.sources, layers,
+      values, sources, layers,
       agentId: agent.id || null, customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id,
-      ...catalog(),
+      ...catalogWith(minMode),
     });
   });
 

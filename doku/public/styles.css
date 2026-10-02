@@ -1633,6 +1633,8 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .run-item { min-width: 0; }
 .run-item summary code { overflow-wrap: anywhere; }
 .run-item summary { cursor: pointer; }
+/* Signaturzeile eines Laufs (Paket H2): eingerückt wie der Text in den Ausgabeblöcken darunter. */
+.run-item .run-signature { padding: var(--space-2) var(--space-3) 0; }
 
 /* Live-Terminal (rmm-access-ui.js): fester dunkler Grund in beiden Themes — eine Konsole ist dunkel,
    und die Schrift darin braucht ihren Kontrast unabhängig vom Seitenthema. Die Höhe ist begrenzt:
@@ -1659,6 +1661,8 @@ a.tab-btn { display: inline-flex; align-items: center; }
   .device-file-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .def-list { display: grid; grid-template-columns: minmax(9rem, auto) 1fr; gap: var(--space-2) var(--space-4); margin: 0; }
+/* Lange Wörter (Dateipfad in der Beobachtung eines Köder-Vorfalls) brechen statt die Spalte zu sprengen. */
+.def-list > dd { min-width: 0; overflow-wrap: anywhere; }
 .def-row { display: contents; }
 .def-row dt { color: var(--muted); font-size: var(--fs-sm); }
 .def-row dd { margin: 0; word-break: break-word; }

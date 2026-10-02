@@ -75,6 +75,19 @@ test("Katalog: policy.deviation (Grundschutz, Paket G2) gehört doku, braucht Ge
   assert.match(validateEvent(ev("policy.deviation"), { app: "tickets" }).error || "", /doku/);
 });
 
+test("Katalog: rmm.canary_triggered (Köderdateien, Paket H4) gehört doku, kritisch, braucht Gerät und Datei, Recht rmm.view", () => {
+  const e = catalogEntry("rmm.canary_triggered");
+  assert.ok(e);
+  assert.equal(e.producer, "doku");
+  assert.equal(e.severity, "critical");
+  assert.deepEqual(e.fields, { device: "string", file: "string" });
+  assert.equal(e.perm, "rmm.view");
+  assert.equal(validateEvent(ev("rmm.canary_triggered"), { app: "doku" }).error, undefined);
+  assert.equal(validateEvent(ev("rmm.canary_triggered", { data: { device: "PC-1", file: "!Archiv.xlsx", event: "modified", hits: 2, isolation: "waiting", process: "WINWORD.EXE" } }), { app: "doku" }).error, undefined);
+  assert.match(validateEvent(ev("rmm.canary_triggered", { data: { device: "PC-1" } })).error, /Pflichtfeld fehlt: data.file/);
+  assert.match(validateEvent(ev("rmm.canary_triggered"), { app: "status" }).error || "", /doku/);
+});
+
 test("Katalog: maintenance.started/-ended (Wartung-Delta, Paket G1) gehören doku, brauchen Bereich und Ziel, Recht rmm.view", () => {
   for (const [type, severity] of [["maintenance.started", "info"], ["maintenance.ended", "ok"]]) {
     const e = catalogEntry(type);
@@ -357,4 +370,16 @@ test("outboxHandlers: Zustand und Erneut zustellen; ohne Emitter enabled:false",
   const r2 = fakeRes();
   await off.retry({}, r2);
   assert.equal(r2.body.revived, 0);
+});
+
+test("Katalog: rmm.signature_rejected (signierte Befehle, Paket H2) gehört doku, braucht Gerät und Klasse, Recht rmm.view", () => {
+  const e = catalogEntry("rmm.signature_rejected");
+  assert.ok(e);
+  assert.equal(e.producer, "doku");
+  assert.equal(e.severity, "warning");
+  assert.deepEqual(e.fields, { device: "string", class: "string" });
+  assert.equal(e.perm, "rmm.view");
+  assert.equal(validateEvent(ev("rmm.signature_rejected"), { app: "doku" }).error, undefined);
+  assert.match(validateEvent(ev("rmm.signature_rejected", { data: { device: "PC-1" } })).error, /Pflichtfeld fehlt: data.class/);
+  assert.match(validateEvent(ev("rmm.signature_rejected"), { app: "tickets" }).error || "", /doku/);
 });

@@ -573,6 +573,8 @@ function policyLayerOf(row, roles = {}) {
 function policyLayerHref(layer) {
   if (!layer) return "";
   if (layer.scope === "global" || layer.scope === "role") return "#/rmm/richtlinien";
+  // Signierter Mindestmodus der Vertrauensliste (Review M3) — eingestellt auf der Seite Signierschlüssel.
+  if (layer.scope === "trustlist") return "#/rmm/signierschluessel";
   if (layer.scope === "device" && layer.customerId && layer.deviceId) return `#/kunden/${layer.customerId}/geraete/${layer.deviceId}/einstellungen/richtlinie`;
   if ((layer.scope === "customer" || layer.scope === "location") && layer.customerId) return `#/kunden/${layer.customerId}/rmm?abschnitt=richtlinie`;
   return "";
@@ -782,13 +784,21 @@ function policyFieldsHtml({ settings, current, inherited }) {
     const def = settings[key];
     const inh = inhText(key, policyValueText(def, iv[key]));
     const showIf = def.showIf ? ` data-show-if="${escapeHtml(JSON.stringify(def.showIf))}"` : "";
-    if (def.type === "idlist") {
-      // Paket-IDs (Software-Updates): kommagetrennt; leer = geerbt. Geprüft in policyFieldsCheck
-      // und auf dem Server (policies.validateLayer, Whitelist-Form).
+    if (def.type === "idlist" || def.type === "hostlist") {
+      // Paket-IDs (Software-Updates) bzw. Hostnamen/IPv4 (Köderdateien): kommagetrennt; leer = geerbt.
+      // Geprüft in policyFieldsCheck und auf dem Server (policies.validateLayer).
+      const what = def.type === "hostlist" ? "Hostnamen oder IPv4-Adressen" : "Paket-IDs wie in WinGet";
       return `<div class="field"${showIf}><label for="pol-${key}">${escapeHtml(def.label)}</label>
         <input id="pol-${key}" data-key="${key}" data-list type="text" autocomplete="off" spellcheck="false"
                value="${has(key) ? escapeHtml((current[key] || []).join(", ")) : ""}" placeholder="${escapeHtml(inh)}">
-        <p class="hint">Leer lassen = ${escapeHtml(inh)}. Paket-IDs wie in WinGet, mit Komma getrennt${def.help ? `. ${escapeHtml(def.help)}` : ""}</p></div>`;
+        <p class="hint">Leer lassen = ${escapeHtml(inh)}. ${what}, mit Komma getrennt${def.help ? `. ${escapeHtml(def.help)}` : ""}</p></div>`;
+    }
+    if (def.type === "pathlist") {
+      // Ordner (Köderdateien): einer je Zeile — Pfade dürfen Leerzeichen und Kommas enthalten.
+      return `<div class="field"${showIf}><label for="pol-${key}">${escapeHtml(def.label)}</label>
+        <textarea id="pol-${key}" data-key="${key}" data-pathlist rows="3" autocomplete="off" spellcheck="false"
+                  placeholder="${escapeHtml(inh)}">${has(key) ? escapeHtml((current[key] || []).join("\n")) : ""}</textarea>
+        <p class="hint">Leer lassen = ${escapeHtml(inh)}. Ein Ordner je Zeile, höchstens ${def.max}${def.help ? `. ${escapeHtml(def.help)}` : ""}</p></div>`;
     }
     if (def.type === "int") {
       return `<div class="field"${showIf}><label for="pol-${key}">${escapeHtml(def.label)}</label>
@@ -880,10 +890,24 @@ const POLICY_PACKAGE_ID = /^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$/;
 function policyListValue(text) {
   return String(text || "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 }
+function policyPathListValue(text) {
+  return String(text || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+}
 function policyInputValue(def, input) {
   if (def.type === "int") return Number(input.value);
-  if (def.type === "idlist") return policyListValue(input.value);
+  if (def.type === "idlist" || def.type === "hostlist") return policyListValue(input.value);
+  if (def.type === "pathlist") return policyPathListValue(input.value);
   return JSON.parse(input.value);
+}
+
+// Köderdateien (Paket H4): dieselben Regeln wie der Server (lib/canary.js validPath/normHost) und der
+// Agent — lokaler Ordner (Laufwerk oder %VARIABLE%), keine Freigaben, Platzhalter oder "..".
+const POLICY_HOST = /^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3})$/;
+function policyPathOk(raw) {
+  const p = String(raw || "").trim().replace(/\\+$/, "");
+  if (p.length < 3 || p.length > 240 || /[\u0000-\u001f*?"<>|]/.test(p)) return false;
+  if (p.replace(/\//g, "\\").split("\\").some((seg) => seg === "..")) return false;
+  return /^[A-Za-z]:\\/.test(p) || /^%[A-Za-z_][A-Za-z0-9_]{0,40}%(\\|$)/.test(p);
 }
 
 // Prüfung vor dem Speichern (der Server prüft dasselbe noch einmal: policies.validateLayer).
@@ -891,9 +915,17 @@ function policyFieldsCheck(root, { settings }) {
   const errors = [];
   for (const input of root.querySelectorAll("input[data-list][data-key]")) {
     const def = settings[input.dataset.key];
-    const bad = policyListValue(input.value).filter((x) => !POLICY_PACKAGE_ID.test(x));
-    if (bad.length) errors.push(`${def.label}: keine gültige Paket-ID: ${bad.slice(0, 3).join(", ")}.`);
+    const hosts = def.type === "hostlist";
+    const bad = policyListValue(input.value).filter((x) => !(hosts ? POLICY_HOST : POLICY_PACKAGE_ID).test(x));
+    if (bad.length) errors.push(`${def.label}: ${hosts ? "kein Hostname und keine IPv4-Adresse" : "keine gültige Paket-ID"}: ${bad.slice(0, 3).join(", ")}.`);
     else if (policyListValue(input.value).length > def.max) errors.push(`${def.label}: höchstens ${def.max} Einträge.`);
+  }
+  for (const input of root.querySelectorAll("textarea[data-pathlist][data-key]")) {
+    const def = settings[input.dataset.key];
+    const list = policyPathListValue(input.value);
+    const bad = list.filter((x) => !policyPathOk(x));
+    if (bad.length) errors.push(`${def.label}: kein lokaler Ordner (so beginnen: D:\\… oder %PUBLIC%\\…; keine Freigaben, keine Platzhalter): ${bad.slice(0, 3).join("; ")}.`);
+    else if (list.length > def.max) errors.push(`${def.label}: höchstens ${def.max} Ordner.`);
   }
   for (const input of root.querySelectorAll('input[type="number"][data-key]')) {
     if (input.value === "") continue;

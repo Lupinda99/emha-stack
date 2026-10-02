@@ -163,6 +163,7 @@ geprüft. Dieser Text hier erklärt das Warum; die YAML sagt das Was.
 | 1.1 | 2026-09-16 | Collector 1.2 | `enroll` trägt zusätzlich `os`, `deviceType`, `ipAddress`, `macAddress` | additiv |
 | 1.2 | 2026-09-16 | Agent 2.0 | `heartbeat`, `GET commands`, `POST commands/{id}/result`; `inventory`-Antwort trägt `suggestions` | additiv |
 | 1.2 | 2026-09-26 | — | `heartbeat`-Antwort trägt `serverTime` (ISO 8601, Serveruhr) für Ablaufvergleiche ab Agent 2.7 | additiv |
+| 1.5 | 2026-10-02 | Agent 2.8 | Signierte Befehle (docs/rmm/signatur-format.md): `GET trustlist` (ETag/304), `heartbeat`-Antwort trägt `agentId`, `customerId`, `trustlistEtag`, `policy.signedCommands`; Befehle tragen `signature`, RUN_SCRIPT `script_signature` + `script.scriptId`/`version`; Ergebnis darf `signature` (Klasse) tragen; Agenten < 2.8 bekommen in „erzwingen“ keine signaturpflichtigen Typen | additiv |
 
 Regel: additive Felder brechen keinen alten Agenten (Collector 1.x ignoriert `suggestions` und
 kennt `heartbeat` nicht — er läuft weiter wie bisher). Eine Änderung, die ein Feld umdeutet oder

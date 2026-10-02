@@ -98,6 +98,9 @@ function buildRetention(env = process.env) {
     // enthalten Benutzernamen und Befehlszeilen. Sie bleiben, solange der Vorfall offen ist, und ein
     // Jahr nach dem Abschluss (Nachweis gegenüber Versicherung/Behörde); danach nur die Zeitleiste.
     { table: "rmm_incident_events.data", days: 365, sql: `UPDATE rmm_incident_events SET data = NULL WHERE data IS NOT NULL AND incident_id IN (SELECT id FROM rmm_incidents WHERE status = 'closed' AND closed_at < now() - interval '365 days')` },
+    // Köder-Treffer (Migration 076, Paket H4): Pfade und angemeldete Benutzer — wie die Beweise: solange der
+    // Vorfall offen ist und ein Jahr nach seinem Abschluss, ohne Vorfall ein Jahr nach dem Empfang.
+    { table: "rmm_canary_hits", days: 365, sql: `DELETE FROM rmm_canary_hits WHERE received_at < now() - interval '365 days' AND NOT EXISTS (SELECT 1 FROM rmm_incidents i WHERE i.id = rmm_canary_hits.incident_id AND (i.status = 'open' OR i.closed_at >= now() - interval '365 days'))` },
   ];
 }
 

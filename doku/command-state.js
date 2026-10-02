@@ -239,6 +239,41 @@ for (const [type, def] of Object.entries(COMMAND_TYPES)) {
   }
 }
 
+// Signaturpflicht (Paket H2, Signaturformat v1 §5 und Festlegung §7.7, docs/rmm/signatur-format.md).
+// Jeder Typ bekommt `signed`: true (immer), "server" (nur auf Servern und Domänencontrollern) oder
+// false. Dieselbe Liste steht FEST im Agenten 2.8 (Core/SignaturePolicy.cs, README §2.8) — weicht sie
+// ab, scheitern in enforce Befehle, die der Server unsigniert schickt. Code ausführen, Dateien
+// schreiben/übertragen (alle filesAccess-„full"-Typen), Registry schreiben, REMOTE_INSTALL (startet eine
+// EXE als SYSTEM) und das Terminal (nur die Sitzungsöffnung ist signierbar). RUN_SCRIPT trägt die
+// Signatur an der Skriptversion (signatureKind "script"), alle anderen am einzelnen Befehl.
+// Nicht pflichtig: Katalog-Installation (WINGET_INSTALL), LAPS/BitLocker (kein Code), Deinstallation.
+const SIGNED_ALWAYS = [
+  "RUN_POWERSHELL", "RUN_CMD", "RUN_SCRIPT", "TERMINAL_OPEN",
+  "FILE_PUSH", "FILE_MKDIR", "FILE_RENAME", "FILE_COPY", "FILE_MOVE", "FILE_DELETE",
+  "REG_SET_VALUE", "REG_DELETE_VALUE", "REG_CREATE_KEY", "REG_DELETE_KEY",
+  "REMOTE_INSTALL",
+];
+// Neustart, Herunterfahren und die Neustart-Rückfrage (startet ohne angemeldeten Benutzer sofort neu).
+const SIGNED_ON_SERVERS = ["REBOOT", "SHUTDOWN", "REBOOT_PROMPT"];
+for (const [type, def] of Object.entries(COMMAND_TYPES)) {
+  def.signed = SIGNED_ALWAYS.includes(type) ? true : SIGNED_ON_SERVERS.includes(type) ? "server" : false;
+}
+// Ab dieser Version prüft der Agent Signaturen. Ältere bekommen in enforce keine signaturpflichtigen
+// Typen (Versionsmatrix, Format §5) — sie würden sie ungeprüft ausführen.
+const SIGNED_MIN_AGENT = "2.8.0";
+
+// serverClass: Einordnung des Zielgeräts (lib/signing.js serverClass — im Zweifel Server, wie der Agent).
+function signatureRequired(type, serverClass) {
+  const def = commandDef(type);
+  if (!def) return false;
+  return def.signed === true || (def.signed === "server" && Boolean(serverClass));
+}
+
+// Wo die Signatur hängt: an der Skriptversion (RUN_SCRIPT, Stufe 1) oder am Befehl.
+function signatureKind(type) {
+  return type === "RUN_SCRIPT" ? "script" : "command";
+}
+
 // Kap. 103. Abgeschlossene Zustände sind final — ein "success" wird nie wieder "running".
 // "warning" (Agent-Ausbau, vorbereitet für die nächste signierte Version): ein Skript, das mit
 // Exitcode 1 endet, ist laut Skriptbibliothekskonvention (docs/module/doku.md) eine Warnung, kein
@@ -250,7 +285,13 @@ for (const [type, def] of Object.entries(COMMAND_TYPES)) {
 //
 // "held" (Bedenkzeit, Migration 051, lib/rmm-hold.js): steht in keiner Zustellabfrage. Nach Ablauf
 // setzt nur releaseDue() ihn auf "queued", ein Abbruch in der Wartezeit auf "cancelled".
+//
+// "awaiting_signature" (Paket H2): ein Techniker hat einen signaturpflichtigen Befehl angelegt, die
+// WebAuthn-Signatur steht noch aus. Steht in keiner Zustellabfrage; erst die geprüfte Signatur
+// (lib/signing.js acceptCommandSignature) gibt ihn frei — als "queued" oder, mit Bedenkzeit, "held".
+// Ohne Signatur nach 5 Minuten "expired", ein Abbruch "cancelled".
 const TRANSITIONS = {
+  awaiting_signature: ["queued", "held", "cancelled", "expired"],
   held:      ["queued", "cancelled"],
   queued:    ["delivered", "expired", "cancelled"],
   delivered: ["running", "success", "failed", "warning", "expired", "cancelled"],
@@ -367,7 +408,7 @@ function publicCatalog() {
     out[type] = {
       label: def.label, permission: def.permission, lane: def.lane || "job",
       capability: def.capability || null, result: def.result === true, expiresMinutes: def.expiresMinutes,
-      dedicatedRoute: def.dedicatedRoute === true, minAgent: def.minAgent,
+      dedicatedRoute: def.dedicatedRoute === true, minAgent: def.minAgent, signed: def.signed || false,
     };
   }
   return out;
@@ -501,4 +542,5 @@ module.exports = {
   COMMAND_TYPES, commandDef, canTransition, normalizeResultStatus, validateParams, compareVersions, versionStatus,
   MAX_PARAMS_BYTES, MAX_RESULT_BYTES, RUNNING_GRACE_MINUTES, redactOutput, redactData, publicCatalog,
   KILL_SWITCH_EXEMPT, AGENT_RESULT_STATUSES, FINAL_STATUSES, agentFeatures, agentKnows,
+  SIGNED_ALWAYS, SIGNED_ON_SERVERS, SIGNED_MIN_AGENT, signatureRequired, signatureKind,
 };

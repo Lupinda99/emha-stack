@@ -105,9 +105,12 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
        VALUES ($1, $2, 'to_device', $3, $4, $5, $5, $6, 'ready', $7, now() + ($8 || ' minutes')::interval) RETURNING id`,
       [agent.id, agent.customer_id, p, p.split("\\").pop().slice(0, 255), body.length, sha, currentUser(req), String(TTL_MINUTES)])).rows[0];
     fs.writeFileSync(fileOf(t.id), body);
+    // Signierte Befehle (Paket H2): Dateien aufs Gerät schreiben ist signaturpflichtig. Die Nutzlast bindet
+    // params samt sha256 der Datei — eine andere Datei passte nicht mehr zur Signatur.
     const out = await commandQueue.enqueue(pool, {
       agent, type: "FILE_PUSH", params: { transferId: t.id, path: p, sha256: sha, overwrite: req.query.overwrite === "1" },
       createdBy: currentUser(req), logAudit, auditDetail: `Datei aufs Gerät: ${p} (${body.length} Bytes)`,
+      signing: require("./lib/signing").contextFrom(req, currentUser),
     });
     if (out.error) {
       fs.rmSync(fileOf(t.id), { force: true });
@@ -115,7 +118,10 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
       return res.status(409).json({ error: out.error });
     }
     await pool.query(`UPDATE rmm_file_transfers SET command_id = $2 WHERE id = $1`, [t.id, out.id]);
-    res.json({ transferId: t.id, commandId: out.id, sha256: sha });
+    if (out.awaitingSignature) {
+      return res.status(202).json(require("./lib/signing").awaitingResponse(out, { transferId: t.id, commandId: out.id, sha256: sha }));
+    }
+    res.json({ transferId: t.id, commandId: out.id, sha256: sha, ...(out.signatureNotice ? { signatureNotice: out.signatureNotice } : {}) });
   });
 
   // --- Agentenseite ----------------------------------------------------------------------------

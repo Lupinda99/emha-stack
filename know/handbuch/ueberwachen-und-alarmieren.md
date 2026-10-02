@@ -528,6 +528,53 @@ aufgesetzt wird).
 > Skripte stehen auch einzeln in der Skriptbibliothek (Kategorie „Vorfall“), ohne „Wirklich …“
 > prüfen sie nur.
 
+### Köderdateien: Frühwarnung vor Verschlüsselung (ab Agent 2.8)
+
+Der Agent legt einige unauffällige Dateien mit verlockenden Namen ab (etwa
+`!Archiv_Rechnungen_2023.xlsx`, `Zugangsdaten_alt.docx`) — in die Öffentlichen Dokumente, in die
+Dokumente jedes angemeldeten Benutzers und in zusätzliche Ordner aus der Richtlinie. Niemand hat einen
+Grund, sie zu ändern; eine Verschlüsselungssoftware fasst sie als erste an. OneDrive-, Netzwerk- und
+Systemordner bleiben aus (die Synchronisation würde fehlalarmieren). Öffnen ohne Speichern, das Attribut
+„versteckt“ oder ein Virenscanner lösen nichts aus.
+
+**Einschalten** in der Richtlinie (Globale Einstellungen, Geräterolle, Kunde, Standort oder Gerät), Gruppe
+**Köderdateien**; Vorgabe ist **aus**:
+
+| Feld | Bedeutung |
+|---|---|
+| Köderdateien | an/aus |
+| Bei Auslösung | **nur melden** oder **melden und Gerät isolieren** |
+| Köder je Ordner | 1 bis 6 (Vorgabe 3) |
+| Zusätzliche Ordner | ein lokaler Ordner je Zeile, z. B. `D:\Daten` oder `%PUBLIC%\Daten` — keine Freigaben, keine Platzhalter, höchstens 10 |
+| Bedenkzeit vor dem Isolieren | 0 bis 900 Sekunden; wird die Richtlinie in der Zeit auf „nur melden“ gestellt, bricht der Agent ab |
+| Beim Isolieren zusätzlich erreichbar | z. B. ein Proxy (unser Server und die Fernsteuerung bleiben immer erreichbar) |
+| Totmannschalter | 0 bis 168 Stunden (Vorgabe 24, 0 = aus), wie im Vorfall |
+
+**Was passiert**: ändert, verschiebt oder löscht etwas einen Köder, meldet der Agent das binnen Sekunden
+— mit Datei, Prozess (etwa `WINWORD.EXE`) und angemeldetem Benutzer. doku öffnet dann von selbst einen
+**Vorfall** (Ransomware-Verdacht, Automatik angehalten — wie oben) und einen **kritischen Alarm**
+„Köderdatei ausgelöst …“, der auch im Wartungsfenster meldet; ein Ticket entsteht nach dem Schalter
+„Automatische Vorgänge“ der Kundenakte. Weitere Treffer derselben Auslösung führen den Alarm nach
+(„Treffer bisher: …“) statt neue zu öffnen. Ist für das Gerät schon ein Vorfall offen, hängen die Treffer
+an diesem, und ein eigener Köder-Alarm sorgt dafür, dass es trotzdem jemand erfährt.
+
+**Isolieren** nur bei „melden und Gerät isolieren“, und erst bei eindeutigem Bild: zwei verschiedene Köder
+binnen 10 Minuten geändert oder umbenannt (gibt es nur einen, genügt er). Löschen und Wegverschieben
+melden nur. Isoliert wird erst, wenn die Meldung bei uns angekommen ist. Der Vorfall zeigt dann
+„isoliert“ (Zeitleiste: „Isoliert durch Köderdatei“); **aufgehoben wird im Vorfall** mit
+„Isolierung aufheben …“ — das braucht „Skripte und Befehle“ in der Richtlinie, sonst bleiben
+Totmannschalter und Rücknahme-Skript.
+
+Die Meldung kommt **immer** an — auch von einem Agenten in Quarantäne, einem, der noch auf Freigabe
+wartet (den zuerst freigeben, dann aufheben), und einem, der keinem Doku-Gerät zugeordnet ist (dann
+hängt der Vorfall am Agenten und steht unter **Alarme → Vorfälle**).
+
+**Wo du es siehst**: Geräteseite › Überblick, Karte **Köderdateien** (an/aus und woher, ob der Agent es
+schon kann, offener Vorfall, Treffer der letzten 30 Tage — jeweils mit Zeichen und Wort), die Zeitleiste
+des Vorfalls (Quelle „Köderdatei“), Alarmliste und „Heute“. Ein **Fehlalarm** (jemand hat die Datei
+geöffnet und gespeichert): Vorfall mit Ergebnis abschließen — das schließt auch den Alarm. Der Agent legt
+einen ausgelösten Köder nach einer Stunde neu; die veränderte Datei bleibt als Beweis liegen. Schaltest du die Köder aus, räumt der Agent sie weg.
+
 ## Windows Update: Notbremse und Gesundheits-Tor
 
 - **Notbremse** (Konfiguration → Windows Update, oben): hält jede Update-Installation sofort an —
@@ -1157,6 +1204,8 @@ Administratoren zählt ohne `\` nur der Kontoname (`Administrator`), mit `\` der
 **– unbekannt**. Unbekannt heißt: es gibt noch keinen aktuellen Messwert (älter als 30 Tage zählt nicht),
 oder der Agent liefert das Feld noch nicht — lokale Administratoren, Remotedesktop, SMBv1 und
 Bildschirmsperre kommen mit **Agent 2.8**. Unbekannt zählt nie als erfüllt und nie in den Prozentwert.
+Meldet ein Agent 2.8 einen Wert nicht, steht der Grund dabei (etwa „SMBv1-Zustand nicht ermittelbar“); eine
+**fehlende Bildschirmsperre** meldet er als „keine Vorgabe“ — das ist eine Abweichung, kein „unbekannt“.
 
 **Wo du es siehst**
 
@@ -1184,6 +1233,97 @@ Inventar und jeder Programmliste eines Geräts und kurz nach jeder Änderung der
 Regel mit Schwere **hoch** neu verletzt, entsteht einmal das Ereignis „Grundschutz: neue Abweichung“
 (Zeitleiste des Kunden, Webhook `policy.deviation`) — nicht beim ersten Abgleich einer neuen Regel und
 nicht, wenn nur die Regel geändert wurde, nie für Demo-Kunden. Sehen darf das alles, wer RMM ansehen darf.
+
+## Signierte Befehle
+
+Mit **signierten Befehlen** reicht ein übernommener Server oder eine gestohlene Anmeldung nicht mehr, um Code
+auf Kundengeräten auszuführen: Skriptversionen und heikle Befehle tragen die Unterschrift eines Technikers,
+gemacht mit **Windows Hello** (PIN, Gesicht, Fingerabdruck) oder einem **Sicherheitsschlüssel**. Der Agent ab
+Version 2.8 prüft sie selbst — gegen eine **Vertrauensliste**, die nur offline auf dem Arbeitsplatz des
+Betreibers signiert werden kann.
+
+**Was eine Unterschrift braucht**: PowerShell und CMD, Skripte aus der Bibliothek (die Unterschrift hängt an der
+**Version**, nicht am einzelnen Lauf), das Live-Terminal (nur das Öffnen), Dateien aufs Gerät schreiben,
+umbenennen, kopieren, verschieben oder löschen, Registry ändern, „Fernsteuerung einrichten“ und auf **Servern**
+Neustart, Herunterfahren und Neustart mit Rückfrage. Ansehen, Inventar, Messwerte, Dienste neu starten,
+Software aus dem Katalog und Windows-Updates brauchen keine.
+
+### Einrichten
+
+1. **Zwei Schlüssel anlegen.** RMM › Konfiguration › **Signierschlüssel** → **Schlüssel anlegen**, einen Namen
+   vergeben („Arbeitsplatz – Windows Hello“), Windows Hello bestätigt. Dann einen **zweiten** anlegen —
+   ein anderes Gerät oder einen Sicherheitsschlüssel, der im Tresor liegt. Ohne Zweitschlüssel lässt sich
+   „erzwingen“ nicht einschalten: ein verlorener Schlüssel würde sonst den Betrieb sperren, und eine
+   Notfall-Umgehung gibt es bewusst nicht.
+2. **Vertrauensliste signieren** (nur Admins, auf dem Arbeitsplatz mit dem Release-Schlüssel):
+   **Mindestmodus** wählen (siehe unten) und **Vertrauensliste exportieren** — das lädt `trustlist.json`. Im
+   Repo-Ordner `node agent/release/sign-trustlist.mjs trustlist.json` ausführen — das Skript zeigt den
+   Mindestmodus und jeden Schlüssel mit Benutzer, Name und Fingerabdruck. **Nur bestätigen, wenn du jeden Eintrag
+   kennst.** Es schreibt `trustlist.signed.json` daneben.
+3. **Hochladen**: **Signierte Liste hochladen …** und die Datei wählen. Die Agenten holen die Liste mit dem
+   nächsten Heartbeat. Die Karte zeigt Stand, aktive Schlüssel und warnt, wenn ein registrierter Schlüssel noch
+   fehlt oder ein widerrufener noch aktiv in der Liste steht — dann die Schritte 2 und 3 wiederholen.
+4. **Modus wählen** in der Richtlinie (Konfiguration › Richtlinien › Sicherheit › **Signierte Befehle**), wie jede
+   andere Einstellung global, je Kunde, Standort oder Gerät:
+   - **aus** (Vorgabe): wie bisher, nichts wird signiert.
+   - **warnen**: wer einen Schlüssel hat, signiert; alles läuft trotzdem. Unsignierte Befehle stehen mit
+     „– unsigniert“ in den Listen, das Gerät meldet „Signatur fehlt“, und die Startseite zählt
+     „n unsignierte Befehle in 24 h“ je Kunde. So siehst du, was in „erzwingen“ hängen bliebe.
+   - **erzwingen**: signaturpflichtige Befehle laufen nur signiert. doku legt Unsigniertes gar nicht erst an,
+     der Agent lehnt es ebenfalls ab („Signatur: fehlt“, Exitcode 7). Braucht mindestens zwei aktive
+     Schlüssel in der hochgeladenen Liste.
+
+   **Vor dem Umschalten auf „erzwingen“** zeigt die Karte **Modus** auf der Seite Signierschlüssel alle Skripte,
+   deren neueste Version keine gültige Signatur hat. Zuerst die signieren, auf die du dich verlässt: die
+   Vorfall-Skripte (Gerät isolieren, Isolierung aufheben, Beweise sichern) und die Abfragen der Backup- und
+   Virenschutz-Überwachung — sonst laufen sie im Ernstfall nicht.
+5. **Mindestmodus festschreiben** (empfohlen, sobald „erzwingen“ läuft): die Richtlinie kommt unsigniert vom
+   Server — ein übernommener Server oder eine gestohlene Anmeldung könnte sie auf „aus“ stellen. Deshalb trägt die
+   **Vertrauensliste** einen **Mindestmodus** (aus, warnen, erzwingen), der mit ihr offline signiert wird. Jeder
+   Agent ab 2.8 prüft mindestens so streng, egal was die Richtlinie sagt; doku nimmt keine schwächere Einstellung
+   mehr an (Meldung „wirkt nicht: die offline signierte Vertrauensliste verlangt mindestens …“), und auf der
+   Geräteseite steht beim Wert „geerbt von: Vertrauensliste (Mindestmodus …)“. Senken geht nur mit einer neu
+   exportierten und signierten Liste. „erzwingen“ braucht auch hier mindestens zwei aktive Schlüssel.
+
+### Im Alltag
+
+- **Befehl am Gerät** (PowerShell, CMD, Terminal, Neustart eines Servers …): nach dem Klick fragt Windows
+  Hello nach der PIN — fertig. Abgebrochen? Dann fragt doku, ob du erneut signieren willst; in „warnen“ kannst
+  du den Befehl auch ausdrücklich ohne Signatur senden (steht mit deinem Namen im Verlauf). Sonst wird er
+  verworfen. Ein Befehl wartet höchstens 5 Minuten auf die Signatur („wartet auf Signatur“, abbrechbar).
+- **Skriptversion veröffentlichen**: direkt danach fragt Windows Hello; die Version ist dann für Läufe von Hand,
+  Jobs, Prüfskripte und Abfragen signiert. Abgebrochen oder später: in der Versionsliste **Signieren …**.
+  Wurde ein Schlüssel widerrufen, steht bei seinen Versionen „Signatur ungültig“ — **Neu signieren …** behebt das.
+- **Automatik** (Jobs nach Zeitplan, Prüfskripte, Behebung, Backup- und Virenschutz-Abfragen) läuft in
+  „erzwingen“ nur mit signierten Skriptversionen. Hängt etwas, zeigt die Startseite „n Skripte unsigniert –
+  Automatik ausgesetzt“ — die Version signieren, dann läuft sie wieder. Übernimmt doku eine neue Fassung aus der
+  Skriptbibliothek, ist die neue Version zunächst unsigniert.
+- In den Befehlslisten steht je Befehl **„signiert von …, Schlüssel …, geprüft“** oder **„unsigniert“**, dazu ab
+  „warnen“ das Ergebnis des Geräts („Gerät: Signatur gültig“, „Signatur fehlt“, „Schlüssel unbekannt oder widerrufen“ …).
+
+### Grenzen, die man kennen muss
+
+- **Agenten vor 2.8** prüfen keine Signaturen. In „erzwingen“ bekommen sie deshalb keine signaturpflichtigen
+  Befehle mehr („Agent zu alt für signierte Befehle“) — Inventar, Messwerte und Werkzeuge laufen weiter.
+- **Terminal**: signiert wird nur das Öffnen der Sitzung; was danach getippt wird, läuft über den Server.
+  Ein offenes Terminal auf einem übernommenen Server bleibt ein voller Zugang — Terminals kurz halten.
+- **Skriptsignatur** bindet Name, Text und Version, nicht die Argumente und nicht das Gerät. Skripte, die
+  Befehle oder Pfade als Parameter nehmen, nur mit Bedacht signieren. **CMD-Skripte** setzen ihre Parameter als
+  Text in die Befehlszeile — in „erzwingen“ laufen sie deshalb nur mit Werten ohne `& | < > ^ " ( ) % !`
+  (auch Geheimnisse); für beliebige Werte das Skript in PowerShell schreiben.
+- **Nur signieren, was du gerade selbst ausgelöst hast.** Windows Hello zeigt nicht, was unterschrieben wird.
+- **Widerrufen** (Signierschlüssel → **Widerrufen …**): im Server sofort; die Geräte erfahren es erst mit der
+  nächsten signierten Liste. Ein Signaturzähler, der rückwärts läuft, sperrt den Schlüssel von selbst
+  (Verdacht auf Kopie) — Ereignis „Signatur abgelehnt“ in der Zeitleiste.
+- Automatisch „Fernsteuerung einrichten“ und die Neustart-Steuerung auf Servern pausieren in „erzwingen“ —
+  dort geht beides nur von Hand mit Signatur.
+- Die **Richtlinie** kommt unsigniert; ein übernommener Server oder eine gestohlene Anmeldung mit dem Recht,
+  Richtlinien zu ändern, könnte sie auf „aus“ stellen. Davor schützt nur der **Mindestmodus der Vertrauensliste**
+  (Schritt 5) — und erst, wenn das Gerät eine Liste mit Mindestmodus angenommen hat: ein neu installierter Agent
+  folgt bis dahin der Richtlinie. Jeder Wechsel steht im Protokoll des Geräts (ein Herabsetzen deutlich markiert)
+  und im Verlauf der Richtlinie.
+- Eine Vertrauensliste mit Stand **in der Zukunft** (mehr als 10 Minuten) signiert das Skript nicht, und doku und
+  die Agenten nehmen sie nicht an — sonst ginge danach kein Widerruf mehr durch.
 
 ## Viele Geräte auf einmal
 

@@ -123,6 +123,9 @@ const EVENT_CATALOG = [
   { type: "device.health_dropped", title: "Gesundheitsscore unter 60", producer: "doku", severity: "warning", fields: { device: "string", score: "number" }, perm: "rmm.view" },
   // Grundschutz (Paket G2): nur bei NEUER Abweichung einer Soll-Vorgabe mit Schwere hoch.
   { type: "policy.deviation", title: "Grundschutz: neue Abweichung", producer: "doku", severity: "warning", fields: { device: "string", rule: "string" }, perm: "rmm.view" },
+  // Köderdateien (Paket H4, Agent 2.8): erste Meldung einer Auslösung und Wechsel der Isolierung. Nur der
+  // Dateiname des Köders, nie Pfad oder Benutzer.
+  { type: "rmm.canary_triggered", title: "Köderdatei ausgelöst (Ransomware-Verdacht)", producer: "doku", severity: "critical", fields: { device: "string", file: "string" }, perm: "rmm.view" },
   // Wartung-Delta (G1): ein Wartungsfenster (Gerät, Standort oder Kunde; einzeln oder Termin einer Serie) beginnt / endet.
   { type: "maintenance.started", title: "Wartung begonnen", producer: "doku", severity: "info", fields: { scope: "string", target: "string" }, perm: "rmm.view" },
   { type: "maintenance.ended", title: "Wartung beendet", producer: "doku", severity: "ok", fields: { scope: "string", target: "string" }, perm: "rmm.view" },
@@ -137,6 +140,9 @@ const EVENT_CATALOG = [
   { type: "command.finished", title: "Befehl abgeschlossen", producer: "doku", severity: "info", fields: { device: "string", command: "string", status: "string" }, perm: "rmm.view" },
   { type: "job.finished", title: "Joblauf abgeschlossen", producer: "doku", severity: "info", fields: { job: "string", status: "string" }, perm: "rmm.view" },
   { type: "credential.viewed", title: "Zugangsdaten eingesehen", producer: "doku", severity: "info", fields: { record: "string" }, perm: "doku.secrets" },
+  // Signierte Befehle (Paket H2): Signatur abgelehnt — vom Server beim Annehmen oder vom Gerät (Agent 2.8)
+  // in „erzwingen". class = Klasse aus Signaturformat v1 §4 (invalid, unknown_key, mismatch …), by = server|agent.
+  { type: "rmm.signature_rejected", title: "Signatur abgelehnt", producer: "doku", severity: "warning", fields: { device: "string", class: "string" }, perm: "rmm.view" },
   // Wissen
   { type: "knowledge.created", title: "Wissenseintrag angelegt", producer: "know", severity: "info", fields: { entry: "string" }, perm: "know.lesen" },
   { type: "knowledge.updated", title: "Wissenseintrag geändert", producer: "know", severity: "info", fields: { entry: "string" }, perm: "know.lesen" },

@@ -14,6 +14,7 @@ const crypto = require("crypto");
 const hub = require("./lib/terminal-hub");
 const commandQueue = require("./command-queue");
 const commandGuard = require("./lib/command-guard");
+const signing = require("./lib/signing");
 
 const SID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PERM = { powershell: "rmm.terminal.powershell", cmd: "rmm.terminal.cmd" };
@@ -57,15 +58,19 @@ function register(app, { pool, express, requirePermission, logAudit, currentUser
     const agent = Number.isInteger(agentId) ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [agentId])).rows[0] : null;
     if (!agent) return res.status(404).json({ error: "Agent nicht gefunden." });
     const sid = crypto.randomUUID();
+    // Signierte Befehle (Paket H2): die Sitzungsöffnung ist signaturpflichtig (die Eingaben danach laufen
+    // über den Server — bekannte Grenze von Format v1).
     const out = await commandQueue.enqueue(pool, {
       agent, type: "TERMINAL_OPEN", params: { sessionId: sid, shell }, createdBy: currentUser(req), logAudit,
-      auditDetail: `Live-Terminal (${shell}) geöffnet`,
+      auditDetail: `Live-Terminal (${shell}) geöffnet`, signing: signing.contextFrom(req, currentUser),
     });
     if (out.error) return res.status(409).json({ error: out.error });
     await pool.query(
       `INSERT INTO rmm_terminal_sessions (id, agent_id, customer_id, shell, opened_by) VALUES ($1, $2, $3, $4, $5)`,
       [sid, agent.id, agent.customer_id, shell, currentUser(req)]);
     hub.create(sid, { agentId: agent.id, openedBy: currentUser(req), shell });
+    // Wartet auf die Signatur: die Sitzung steht, der Agent bekommt TERMINAL_OPEN erst nach der Signatur.
+    if (out.awaitingSignature) return res.status(202).json(signing.awaitingResponse(out, { sessionId: sid }));
     // Bedenkzeit (Server): die Sitzung steht, der Agent öffnet sie erst nach Ablauf. Die 15 Minuten
     // Inaktivität zählen erst ab der Freigabe — sonst schlösse eine lange Bedenkzeit die Sitzung,
     // bevor der Agent sie überhaupt öffnet.
@@ -74,7 +79,7 @@ function register(app, { pool, express, requirePermission, logAudit, currentUser
       if (s) s.lastActivity = Math.max(s.lastActivity, new Date(out.holdUntil).getTime());
       return res.status(202).json({ sessionId: sid, held: true, holdId: out.holdId, holdUntil: out.holdUntil, message: out.message });
     }
-    res.json({ sessionId: sid });
+    res.json({ sessionId: sid, ...(out.signatureNotice ? { signatureNotice: out.signatureNotice } : {}) });
   });
 
   app.post("/api/terminal/:sid/input", small, async (req, res) => {

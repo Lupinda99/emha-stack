@@ -101,6 +101,49 @@ internal static class CommandRunner
 
     public static bool IsInteractive(string type) => Specs.TryGetValue(type, out var s) && s.Lane == "interactive";
 
+    // Seit 2.8: Signaturprüfung vor der Ausführung (Signaturformat v1 §4/§5, Core/CommandSignature.cs).
+    //   off      wie bis 2.7 — Signaturen werden nicht angesehen
+    //   warn     ausführen, das Ergebnis trägt signature: <Klasse>
+    //   enforce  signaturpflichtige Typen nur mit gültiger Signatur; sonst failed, „Signatur: <Klasse>"
+    // Welche Typen signaturpflichtig sind, steht fest im Agenten (Core/SignaturePolicy.cs), nicht
+    // beim Server. Terminal: geprüft wird nur die Sitzungsöffnung (TERMINAL_OPEN); die Eingaben
+    // danach laufen über den Server (TerminalTools.cs) — bekannte Grenze von Format v1.
+    // Jeder Fehler in der Prüfung selbst zählt als ungültig: in enforce wird dann nicht ausgeführt.
+    // Die Uhr ist die des Servers, aber höchstens ±24 h verschoben (ClockSync.BoundedServerNow);
+    // die Signatur muss auf dem Server dieses Agenten entstanden sein (Origin = ServerUrl); eine
+    // schon einmal ausgeführte signierte Befehls-ID gilt bis zum sicheren Ablauf als Wiederholung.
+    public static Core.SignaturePolicy.Decision CheckSignature(string type, JsonElement command, Core.ClockSync clock, string id, string serverUrl)
+    {
+        // Review M3: der Modus der Richtlinie kommt unsigniert — die angenommene Vertrauensliste kann ihn mit
+        // ihrem signierten Mindestmodus (min_mode) nur anheben, nie senken. Dieselbe Liste prüft danach die Signatur.
+        var trust = Signing.Store.Current;
+        var choice = Core.SignaturePolicy.EffectiveMode(Core.SignaturePolicy.ParseMode(Policy.Text("signedCommands")), trust);
+        var mode = choice.Mode;
+        if (mode == Core.SignaturePolicy.Mode.Off) return Core.SignaturePolicy.Decide(mode, false, null);
+        if (!Core.SignaturePolicy.Requires(type, AgentIdentityStore.ServerClass)) return Core.SignaturePolicy.Decide(mode, false, null);
+        Core.SignatureCheck check;
+        try
+        {
+            // Kein lesbarer Server: ein Host, den es nicht gibt — dann passt keine Signatur.
+            var originHost = Uri.TryCreate(serverUrl, UriKind.Absolute, out var server) ? server.Host : "-";
+            var now = clock.BoundedServerNow(DateTime.UtcNow, Core.ClockSync.SignatureMaxSkew);
+            check = Core.CommandSignature.Verify(command, AgentIdentityStore.Current(), trust, now, originHost);
+            // Review Welle H: ungebundene Argumente eines CMD-Skripts wären in cmd.exe Code (SignaturePolicy.ArgumentRule).
+            check = Core.SignaturePolicy.ArgumentRule(type, command, check);
+            if (check.Ok && Signing.AlreadyExecuted(id))
+                check = new Core.SignatureCheck(Core.SignatureClass.Invalid, "Befehl mit dieser Signatur wurde schon ausgeführt (Wiederholung)", check.Kid);
+        }
+        catch (Exception ex)
+        {
+            check = new Core.SignatureCheck(Core.SignatureClass.Invalid, $"Prüfung gescheitert ({ex.GetType().Name})");
+        }
+        var decision = Core.SignaturePolicy.WithSource(Core.SignaturePolicy.Decide(mode, true, check), choice);
+        if (decision.Execute && check.Ok && check.ExpiresAtUtc is { } expires) Signing.Executed(id, expires);
+        var shortId = id.Length > 8 ? id[..8] : id;
+        Config.Log($"Befehl {type} ({shortId}): {check.Text}{(decision.Execute ? "" : " — NICHT ausgeführt")} [Signaturmodus {choice.Text}]");
+        return decision;
+    }
+
     // Obergrenze je Typ (Sicherheitsbericht 1.13, AP-4). expiresAt taugt allein nicht als
     // Zeitgrenze: RUN_INVENTORY läuft 24 Stunden lang nicht ab, und ein Inventarlauf, der sich an
     // einem Domain Controller festbeißt, hielte so lange die gesamte Job-Spur an.

@@ -34,6 +34,8 @@ const ISOLATION_LABELS = {
 // Befehle, die im Vorfall (automation_paused) NICHT mehr eingereiht werden: dieselbe Liste wie die
 // Notaus-Stufe „Skripte und Automatik“ (lib/command-guard.js). "manual" und "incident" bleiben.
 const { AUTOMATION_SOURCES } = require("./command-guard");
+// Köderdateien (Paket H4): Wörter für die Zeitleiste. Rein, lädt selbst nichts.
+const canaryLib = require("./canary");
 
 // Rollen der Befehle eines Vorfalls — Beschriftung in der Zeitleiste.
 const COMMAND_ROLES = {
@@ -135,9 +137,29 @@ function isolationAfter(role, status, output = "") {
   return null;
 }
 
+// Stand der Isolierung, den ein Agent SELBST meldet (Köderdatei, Agent 2.8, Paket H4) → neuer Stand des
+// Vorfalls oder null (keine Änderung). Das Gerät weiß, ob es isoliert ist: "isolated" und "skipped"
+// (war schon isoliert) heißen isoliert; "failed" gescheitert; "pending" (Bedenkzeit läuft) wie
+// beauftragt; "aborted" nimmt nur ein solches „beauftragt“ zurück. "waiting"/"none" ändern nichts. Rein.
+function isolationFromAgent(current, reported) {
+  if (reported === "isolated" || reported === "skipped") return current === "isolated" ? null : "isolated";
+  if (reported === "failed") return ["none", "requested", "released"].includes(current) ? "failed" : null;
+  if (reported === "pending") return ["none", "released", "failed"].includes(current) ? "requested" : null;
+  if (reported === "aborted") return current === "requested" ? "none" : null;
+  return null;
+}
+const AGENT_ISOLATION_TITLES = {
+  isolated: "Isoliert durch Köderdatei (vom Agenten gemeldet)",
+  skipped: "Gerät war schon isoliert (vom Agenten gemeldet)",
+  failed: "Isolierung durch Köderdatei gescheitert",
+  pending: "Isolierung durch Köderdatei läuft",
+  aborted: "Isolierung durch Köderdatei abgebrochen",
+};
+
 // Zeitleiste aus Vorfall-Ereignissen, Alarmen, Befehlen und Patches des Geräts. Rein; jede
 // Quelle ist schon auf den Zeitraum beschränkt geladen. Neueste zuerst.
-function buildTimeline({ events = [], alerts = [], commands = [], patches = [], incidentCommandIds = new Set() }) {
+// canary: Zeilen aus rmm_canary_hits (Köderdateien, Paket H4) — Status ist der Stand der Isolierung laut Agent.
+function buildTimeline({ events = [], alerts = [], commands = [], patches = [], canary = [], incidentCommandIds = new Set() }) {
   const items = [];
   for (const e of events) {
     items.push({ at: e.at, source: "incident", kind: e.kind, role: e.role || "", title: e.title, detail: e.detail, status: e.status || "", actor: e.actor || "", id: `e${e.id}`,
@@ -153,6 +175,10 @@ function buildTimeline({ events = [], alerts = [], commands = [], patches = [], 
   }
   for (const p of patches) {
     items.push({ at: p.installed_at, source: "patch", kind: "patch", title: `Update installiert: ${p.kb ? `KB${p.kb}` : p.title}`, detail: p.kb ? p.title : "", status: p.status, id: `p${p.update_id}` });
+  }
+  for (const h of canary) {
+    const t = canaryLib.timelineText(h);
+    items.push({ at: h.received_at, source: "canary", kind: "canary", title: t.title, detail: t.detail, status: h.isolation || "none", actor: "Agent", id: `k${h.id}` });
   }
   return items.filter((i) => i.at).sort((x, y) => new Date(y.at) - new Date(x.at));
 }
@@ -187,6 +213,21 @@ async function cancelQueuedAutomation(db, deviceId, { onCancelled = null } = {})
     }
   }
   return rows.length;
+}
+
+// Automatik eines Vorfalls anhalten: wartende Automatik-Befehle stornieren, Job-Schritte sofort auf
+// „Wegen Vorfall abgebrochen“ (job-engine), Eintrag in die Zeitleiste. Für „Vorfall öffnen“, „Automatik
+// aus“ (incident-routes.js) und den Vorfall aus einer Köderdatei (lib/canary-store.js). Liefert die Zahl.
+async function pauseAutomation(db, incidentId, deviceId, { logAudit = null } = {}) {
+  const n = await cancelQueuedAutomation(db, deviceId, {
+    // Erst hier geladen: job-engine hängt an command-queue und damit an diesem Modul.
+    onCancelled: (c) => require("../job-engine").onCommandFinished(db, c, { logAudit, reason: "Wegen Vorfall abgebrochen" }),
+  });
+  if (n) {
+    await addEvent(db, incidentId, { kind: "automation", title: `${n} wartende${n === 1 ? "r" : ""} Automatik-Befehl${n === 1 ? "" : "e"} storniert`,
+      detail: "Schon eingereihte Jobs, Patch-Installationen, Neustarts und Prüfskripte gehen nicht mehr an das Gerät.", actor: "system" });
+  }
+  return n;
 }
 
 async function addEvent(db, incidentId, { kind, role = "", title = "", detail = "", commandId = null, status = "", data = null, actor = "" }) {
@@ -237,9 +278,47 @@ async function ingestResult(db, command, status, output, data, { logAudit = null
   }
 }
 
+// --- Vorfall aus einer Köder-Meldung (Paket H4, lib/canary-store.js) ---------------------------------
+// Beide laufen in der Transaktion des Aufrufers (db = Client).
+
+// Offenen Vorfall des Geräts finden — bzw. des Agenten, wenn er keinem Doku-Gerät zugeordnet ist — oder
+// neu öffnen (Ransomware-Verdacht, Automatik angehalten wie beim Öffnen von Hand). Liefert
+// { incident, created }.
+async function openForAgent(db, { customerId, deviceId = null, agentId, deviceName, summary = "", actor = "Agent (Köderdatei)" }) {
+  const found = (await db.query(deviceId
+    ? `SELECT * FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' ORDER BY id DESC LIMIT 1`
+    : `SELECT * FROM rmm_incidents WHERE agent_id = $1 AND general_device_id IS NULL AND status = 'open' ORDER BY id DESC LIMIT 1`,
+  [deviceId || agentId])).rows[0];
+  if (found) return { incident: found, created: false };
+  const incident = (await db.query(
+    `INSERT INTO rmm_incidents (customer_id, general_device_id, agent_id, device_name, kind, summary, opened_by)
+     VALUES ($1, $2, $3, $4, 'ransomware', $5, $6) RETURNING *`,
+    [customerId, deviceId, agentId, String(deviceName || "").slice(0, 200), String(summary).slice(0, 2000), actor])).rows[0];
+  await addEvent(db, incident.id, { kind: "opened", title: `Vorfall geöffnet: ${KINDS.ransomware} (Köderdatei)`, detail: summary, actor });
+  await addEvent(db, incident.id, { kind: "automation", title: "Automatik für das Gerät angehalten",
+    detail: "Jobs, Patch-Installationen, Prüfskripte, automatische Behebung und Neustart-Fristen reihen nichts mehr ein und werden nicht mehr zugestellt.", actor: "system" });
+  return { incident, created: true };
+}
+
+// Stand der Isolierung laut Agent in den Vorfall übernehmen (isolationFromAgent) und in die Zeitleiste.
+// Aufgehoben wird wie immer über den Vorfall („Isolierung aufheben“, unisolate-device). Liefert den
+// neuen Stand oder null.
+async function applyAgentIsolation(db, incident, reported, detail = "") {
+  const next = incident ? isolationFromAgent(incident.isolation, reported) : null;
+  if (!next) return null;
+  await db.query(
+    `UPDATE rmm_incidents SET isolation = $2,
+            isolated_at = CASE WHEN $2 = 'isolated' AND isolation <> 'isolated' THEN now() ELSE isolated_at END
+      WHERE id = $1`, [incident.id, next]);
+  await addEvent(db, incident.id, { kind: "isolation", role: "canary", title: AGENT_ISOLATION_TITLES[reported] || ISOLATION_LABELS[next],
+    detail: String(detail || "").slice(0, 300), status: next, actor: "Agent" });
+  incident.isolation = next;
+  return next;
+}
+
 module.exports = {
-  KINDS, ISOLATION_LABELS, AUTOMATION_SOURCES, COMMAND_ROLES, EVIDENCE_TOOLS,
+  KINDS, ISOLATION_LABELS, AUTOMATION_SOURCES, COMMAND_ROLES, EVIDENCE_TOOLS, HOST_RE, IPV4_RE,
   DEADMAN_DEFAULT_HOURS, DEADMAN_MAX_HOURS, deadmanHours,
-  allowHosts, validateOpen, isolationAfter, buildTimeline,
-  automationPausedFor, cancelQueuedAutomation, addEvent, ingestResult,
+  allowHosts, validateOpen, isolationAfter, isolationFromAgent, buildTimeline,
+  automationPausedFor, cancelQueuedAutomation, pauseAutomation, addEvent, ingestResult, openForAgent, applyAgentIsolation,
 };

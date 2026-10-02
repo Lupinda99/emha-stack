@@ -7,6 +7,9 @@
 const scripts = require("./scripts");
 const commandQueue = require("./command-queue");
 const commandBus = require("./lib/command-bus");
+// Signierte Befehle (Paket H2): Signatur je Version, Nutzlast nach dem Veröffentlichen.
+const signing = require("./lib/signing");
+const signatureVerify = require("./lib/webauthn-verify");
 
 // commandSource(req): 'api' für Aufrufe der öffentlichen API (lib/rmm-api.js), sonst 'manual'.
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express, commandSource = () => "manual" }) {
@@ -14,14 +17,52 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // Skripte bis 256 KB — der globale Parser von doku ist enger gefasst.
   const bigBody = express.json({ limit: "600kb" });
 
+  // Signaturstand je Version für die Anzeige: signiert von, Schlüsselname, gilt (Schlüssel aktiv in der
+  // Liste und hier nicht widerrufen). Die Prüfung selbst lief beim Annehmen (lib/signing.js).
+  async function signatureInfo(rows) {
+    const kids = [...new Set(rows.map((r) => r.signature_kid).filter(Boolean))];
+    if (!kids.length) return new Map();
+    const trust = await signing.serverTrust(pool);
+    const names = new Map((await pool.query(`SELECT kid, name FROM rmm_signing_keys WHERE kid = ANY($1::text[])`, [kids])).rows.map((k) => [k.kid, k.name]));
+    return new Map(kids.map((kid) => {
+      const k = trust ? signatureVerify.trustFind(trust, kid) : null;
+      return [kid, { keyName: names.get(kid) || null, valid: Boolean(k && k.active) }];
+    }));
+  }
+  const signatureOf = (row, info) => (row.signature_kid
+    ? { signed: true, signedBy: row.signed_by || null, signedAt: row.signed_at || null, keyName: (info.get(row.signature_kid) || {}).keyName || null, valid: Boolean((info.get(row.signature_kid) || {}).valid) }
+    : { signed: false });
+
   async function scriptWithVersions(id, withBody) {
     const s = (await pool.query(
       `SELECT s.*, c.name AS customer_name FROM rmm_scripts s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = $1`, [id])).rows[0];
     if (!s) return null;
     const v = await pool.query(
-      `SELECT id, version, ${withBody ? "body," : ""} sha256, parameters, timeout_seconds, note, published_by, published_at
+      `SELECT id, version, ${withBody ? "body," : ""} sha256, parameters, timeout_seconds, note, published_by, published_at,
+              signature_kid, signed_by, signed_at
          FROM rmm_script_versions WHERE script_id = $1 ORDER BY version DESC`, [id]);
-    return { ...s, versions: v.rows };
+    const info = await signatureInfo(v.rows);
+    const versions = v.rows.map(({ signature_kid: kid, signed_by: by, signed_at: at, ...rest }) => ({
+      ...rest, signature: signatureOf({ signature_kid: kid, signed_by: by, signed_at: at }, info),
+    }));
+    return { ...s, versions, signatureMode: await signing.libraryMode(pool, s.customer_id || null) };
+  }
+
+  // Vor dem Veröffentlichen (Format §6): in „erzwingen" ohne eigenen Schlüssel in der Liste abbrechen —
+  // die Version liefe nirgends. Liefert eine Fehlermeldung oder null.
+  async function publishRefusal(req, customerId) {
+    const mode = await signing.libraryMode(pool, customerId || null);
+    if (mode !== "enforce") return { mode };
+    if ((await signing.usableKeys(pool, currentUser(req))).length) return { mode };
+    return { mode, error: "Signatur nötig: in einer Richtlinie gilt „Signierte Befehle: erzwingen“, und du hast keinen Signierschlüssel in der Vertrauensliste. Unter RMM › Konfiguration › Signierschlüssel einen registrieren und die Liste neu signieren lassen." };
+  }
+  // Nach dem Veröffentlichen: Nutzlast zum Signieren (wenn der Benutzer einen Schlüssel hat), sonst in
+  // „warnen" ein Hinweis.
+  async function signingAfterPublish(req, scriptId, version, mode) {
+    if (mode === "off") return {};
+    const sig = await signing.versionSigning(pool, { scriptId, version, user: currentUser(req) });
+    if (sig && sig.payload) return { signing: sig };
+    return { signatureNotice: "Version unsigniert veröffentlicht: du hast keinen Signierschlüssel in der Vertrauensliste. Im Modus „erzwingen“ läuft sie nicht." };
   }
 
   app.get("/api/rmm/scripts", async (req, res) => {
@@ -29,7 +70,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const customerId = intId(req.query.customerId);
     const { rows } = await pool.query(
       `SELECT s.id, s.name, s.description, s.language, s.category, s.customer_id, s.archived_at, s.created_by,
-              c.name AS customer_name, v.id AS version_id, v.version, v.sha256, v.parameters, v.published_at, v.published_by
+              c.name AS customer_name, v.id AS version_id, v.version, v.sha256, v.parameters, v.published_at, v.published_by,
+              v.signature_kid, v.signed_by, v.signed_at
          FROM rmm_scripts s
          LEFT JOIN customers c ON c.id = s.customer_id
          LEFT JOIN LATERAL (SELECT * FROM rmm_script_versions WHERE script_id = s.id ORDER BY version DESC LIMIT 1) v ON true
@@ -37,7 +79,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
           AND ($2::boolean OR s.archived_at IS NULL)
         ORDER BY s.category, lower(s.name)`,
       [customerId, req.query.archived === "1"]);
-    res.json({ items: rows, languages: scripts.LANGUAGES, paramTypes: scripts.PARAM_TYPES });
+    const info = await signatureInfo(rows);
+    const items = rows.map(({ signature_kid: kid, signed_by: by, signed_at: at, ...rest }) => ({
+      ...rest, signature: signatureOf({ signature_kid: kid, signed_by: by, signed_at: at }, info),
+    }));
+    res.json({ items, languages: scripts.LANGUAGES, paramTypes: scripts.PARAM_TYPES, signatureMode: await signing.libraryMode(pool, customerId) });
   });
 
   app.get("/api/rmm/scripts/:id", async (req, res) => {
@@ -63,6 +109,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
       if (!c.rowCount) return res.status(404).json({ error: "Kunde nicht gefunden." });
     }
+    const gate = await publishRefusal(req, customerId);
+    if (gate.error) return res.status(409).json({ error: gate.error });
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -79,7 +127,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         customerId: customerId || undefined, entityType: "rmm_scripts", entityName: name, action: "created",
         detail: `Version 1 (${v.sha256.slice(0, 12)}…), ${scripts.LANGUAGES[b.language]}`, actor: currentUser(req),
       });
-      res.json({ id: s.id, version: ver });
+      res.json({ id: s.id, version: ver, ...(await signingAfterPublish(req, s.id, ver.version, gate.mode)) });
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       throw err;
@@ -102,6 +150,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (last && last.sha256 === v.sha256 && JSON.stringify(last.parameters) === JSON.stringify(v.parameters) && last.timeout_seconds === v.timeoutSeconds) {
       return res.status(409).json({ error: "Nichts geändert — die neueste Version ist identisch." });
     }
+    const gate = await publishRefusal(req, s.customer_id);
+    if (gate.error) return res.status(409).json({ error: gate.error });
     // Die nächste Nummer unter einer Zeilensperre auf dem Skript vergeben: zwei gleichzeitige
     // Veröffentlichungen liefen sonst in die UNIQUE-Bedingung und einer bekäme einen 500 (Review,
     // Befund 11).
@@ -126,7 +176,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       customerId: s.customer_id || undefined, entityType: "rmm_scripts", entityName: s.name, action: "version-published",
       detail: `Version ${ver.version} (${ver.sha256.slice(0, 12)}…)${b.note ? `: ${String(b.note).slice(0, 200)}` : ""}`, actor: currentUser(req),
     });
-    res.json(ver);
+    res.json({ ...ver, ...(await signingAfterPublish(req, id, ver.version, gate.mode)) });
   });
 
   app.patch("/api/rmm/scripts/:id", async (req, res) => {
@@ -185,7 +235,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const wait = Math.min(30, Math.max(0, parseInt(req.body?.wait, 10) || 0));
     if (wait > 0) await commandBus.waitForCommand(out.id, wait * 1000);
     const c = (await pool.query(`SELECT id, type, status, exit_code, output, created_at, finished_at FROM rmm_commands WHERE id = $1`, [out.id])).rows[0];
-    res.json({ ...c, done: ["success", "failed", "warning", "expired", "cancelled"].includes(c.status) });
+    res.json({ ...c, done: ["success", "failed", "warning", "expired", "cancelled"].includes(c.status), ...(out.signatureNotice ? { signatureNotice: out.signatureNotice } : {}) });
   });
 
   // Letzte Skript- und Befehlsläufe eines Geräts, mit Ausgabe.
@@ -197,6 +247,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (types.length === 0 && !requirePermission(req, res, "rmm.script.run")) return;
     const { rows } = await pool.query(
       `SELECT c.id, c.type, c.params, c.status, c.exit_code, c.output, c.created_by, c.created_at, c.finished_at, c.source,
+              c.signature_required, c.signature_mode, c.signature_state, c.signature_kid, c.signed_by,
               s.name AS script_name, v.version AS script_version
          FROM rmm_commands c
          LEFT JOIN rmm_script_versions v ON v.id = c.script_version_id
@@ -204,7 +255,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         WHERE c.agent_id = $1 AND c.type = ANY($2::text[])
         ORDER BY c.created_at DESC LIMIT 30`,
       [agentId, types]);
-    res.json({ items: rows });
+    // Signatur (Paket H2): signiert von/Schlüssel und das Ergebnis des Geräts als Wort (ab „warnen").
+    await signing.decorate(pool, rows);
+    res.json({ items: rows.map(({ signature_required: _r, signature_mode: _m, signature_state: _s, signature_kid: _k, signed_by: _b, ...r }) => r) });
   });
 }
 

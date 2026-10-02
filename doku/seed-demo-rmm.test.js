@@ -221,6 +221,26 @@ test("Grundschutz-Demo: Vorlage an der Kundenrichtlinie, AnyDesk auf einem Gerä
   assert.equal(total.rmm_policy_rules, Object.keys(compliance.TEMPLATES.grundschutz.rules).length * Object.keys(rmm.GRUNDSCHUTZ).length);
 });
 
+// Paket H4: Köderdateien an der Demo-Kundenrichtlinie (nur melden) — gültig wie im Editor, schonend gesetzt
+// (vorhandene Werte gewinnen, nur solange noch nichts zu Köderdateien dasteht); Treffer werden nie erfunden.
+test("Köderdateien-Demo: gültige Einstellung, schonend gesetzt, keine erfundenen Treffer", async () => {
+  const policies = require("./policies");
+  for (const [name, g] of Object.entries(rmm.GRUNDSCHUTZ)) {
+    if (!g.canary) continue;
+    assert.equal(policies.validateLayer(g.canary).error, undefined, name);
+    assert.equal(g.canary.canaryAction, "alert", "die Demo isoliert nie");
+    const calls = [];
+    const n = await rmm.ensureCanaryDemo({ query: async (sql, params) => { calls.push({ sql, params }); return { rowCount: 1 }; } }, { name }, 42);
+    assert.equal(n, 1);
+    assert.match(calls[0].sql, /SET settings = \$2::jsonb \|\| settings/);
+    assert.match(calls[0].sql, /NOT \(settings \? 'canaryEnabled'\)/);
+    assert.match(calls[0].sql, /scope = 'customer' AND customer_id = \$1/);
+    assert.deepEqual(calls[0].params, [42, JSON.stringify(g.canary)]);
+  }
+  assert.equal(await rmm.ensureCanaryDemo({ query: async () => { throw new Error("nie gerufen"); } }, { name: "Unbekannt GmbH" }, 1), 0);
+  assert.match(rmm.EXCLUDED_TABLES.rmm_canary_hits, /nie|erfunden/);
+});
+
 // Paket G1 wartungsfenster: Musterbau bekommt eine wöchentliche Wartungsserie für den Server-Standort ("Patches
 // bevorzugt") und ein Gerät mit laufendem Ad-hoc-Fenster. Die Serie besteht die Prüfung der App.
 test("Wartung-Demo: Serie für den Server-Standort mit Patches bevorzugt, laufendes Ad-hoc-Fenster an einem Gerät mit Agent", () => {
@@ -302,4 +322,35 @@ test("Geräte-Ereignisse der Demo (P2 timeline): je Gerät 10–20 über 60 Tage
     await rmm.seedRmmForCustomer(null, c, 1, { counts, now });
     assert.ok(counts.rmm_device_events >= 10, `${c.name}: ${counts.rmm_device_events}`);
   }
+});
+
+// Paket H2 signierte Befehle: Musterbau steht auf „warnen“, zwei frühere Ad-hoc-Befehle sind „unsigniert“ — keine
+// Schlüssel, keine Vertrauensliste (WebAuthn braucht einen echten Authenticator).
+test("Signatur-Demo: Musterbau auf „warnen“, zwei unsignierte Ad-hoc-Befehle an Geräten mit Agent, keine Schlüssel", async () => {
+  const commandState = require("./command-state");
+  const policies = require("./policies");
+  const sc = rmm.SIGNATUR["Musterbau GmbH"];
+  assert.ok(sc);
+  assert.equal(sc.mode, "warn");
+  assert.equal(policies.validateLayer({ signedCommands: sc.mode }).error, undefined);
+  const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS["Musterbau GmbH"] || {}));
+  for (const cm of sc.commands) {
+    assert.ok(withAgent.has(cm.host), `${cm.host} hat einen Agenten`);
+    assert.equal(commandState.validateParams(cm.type, cm.params), null);
+    assert.equal(commandState.COMMAND_TYPES[cm.type].signed, true, "nur signaturpflichtige Typen");
+  }
+  assert.ok(rmm.EXCLUDED_TABLES.rmm_signing_keys && rmm.EXCLUDED_TABLES.rmm_trustlist, "keine Schlüssel, keine Vertrauensliste");
+  const musterbau = seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH");
+  const now = Date.parse("2026-10-02T08:00:00Z");
+  const withDemo = {};
+  await rmm.seedRmmForCustomer(null, musterbau, 1, { now, counts: withDemo });
+  const saved = rmm.SIGNATUR["Musterbau GmbH"];
+  delete rmm.SIGNATUR["Musterbau GmbH"];
+  const without = {};
+  try { await rmm.seedRmmForCustomer(null, musterbau, 1, { now, counts: without }); } finally { rmm.SIGNATUR["Musterbau GmbH"] = saved; }
+  assert.equal(withDemo.rmm_commands - without.rmm_commands, sc.commands.length, "Trockenlauf zählt die Signatur-Befehle mit");
+  const src = fs.readFileSync(path.join(__dirname, "seed-demo.js"), "utf8");
+  assert.match(src, /const SIGNATUR_MARKER = "rmm_demo_signatur"/);
+  assert.match(src, /await runSignatur\(pool\);/);
+  assert.match(src, /seedSignaturForCustomer\(client, c, customerId/);
 });

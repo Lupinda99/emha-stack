@@ -1,0 +1,53 @@
+{
+  "description": "Kanonisches JSON (Format §1): Schlüssel rekursiv nach UTF-16-Codeeinheiten sortiert (wie JS sort()), Werte wie JSON.stringify, keine Leerzeichen, UTF-8. sha256 = hex SHA-256 der UTF-8-Bytes von canonical.",
+  "cases": [
+    {
+      "name": "Schlüssel rekursiv sortiert",
+      "input": "{\"b\":1,\"a\":{\"d\":[3,{\"z\":1,\"y\":2}],\"c\":null}}",
+      "canonical": "{\"a\":{\"c\":null,\"d\":[3,{\"y\":2,\"z\":1}]},\"b\":1}",
+      "sha256": "76aa76d553c645f69dc7fdd1677b11e51e7ea839d2d9a7e021b41af7d7cf5a06"
+    },
+    {
+      "name": "Sortierung nach UTF-16-Codeeinheiten (Groß vor klein, Umlaut zuletzt)",
+      "input": "{\"b\":1,\"B\":2,\"ä\":3,\"a\":4,\"Z\":5,\"_\":6,\"aa\":7,\"a b\":8}",
+      "canonical": "{\"B\":2,\"Z\":5,\"_\":6,\"a\":4,\"a b\":8,\"aa\":7,\"b\":1,\"ä\":3}",
+      "sha256": "8965d22d7c3e1383d68f8dc640f2226891d042dbe0e94554ccdee1599294dc9f"
+    },
+    {
+      "name": "Surrogatpaar vor U+FFFF (UTF-16, nicht Codepunkt)",
+      "input": "{\"\\uffff\":1,\"\\ud83d\\ude00\":2}",
+      "canonical": "{\"😀\":2,\"￿\":1}",
+      "sha256": "48c5d098713870a7b88be7fc0ffc0a79e912d20f80ea8a4a5604426f49add103"
+    },
+    {
+      "name": "Escapes wie JSON.stringify",
+      "input": "{\"s\":\"Grüße \\\"Ä\\\" \\\\ \\/ \\u0001\\b\\f\\n\\r\\t\\u001f \\u007f \\u2028\\u2029 \\ud83d\\ude00\"}",
+      "canonical": "{\"s\":\"Grüße \\\"Ä\\\" \\\\ / \\u0001\\b\\f\\n\\r\\t\\u001f     😀\"}",
+      "sha256": "9b320c843f3ce2d611f8b5f96084fd242b44b21c25d679b2a69fd9e88466e51c"
+    },
+    {
+      "name": "Zahlen wie JSON.stringify",
+      "input": "[0,-0,1.0,1e2,1E21,1e20,1e-7,0.000001,0.1,123456789012345678901,-1.5e-10,2.5e+3,9007199254740993]",
+      "canonical": "[0,0,1,100,1e+21,100000000000000000000,1e-7,0.000001,0.1,123456789012345680000,-1.5e-10,2500,9007199254740992]",
+      "sha256": "ba6ebb8332e9484210861961055596a5aaf384dce0c91759b650025ab56ec99a"
+    },
+    {
+      "name": "Leeres und Literale",
+      "input": "{\"o\":{},\"a\":[],\"s\":\"\",\"t\":true,\"f\":false,\"n\":null}",
+      "canonical": "{\"a\":[],\"f\":false,\"n\":null,\"o\":{},\"s\":\"\",\"t\":true}",
+      "sha256": "6224406a9a069e4f09c4b31238775612f45ec1b103ac97d01b553730817e025f"
+    },
+    {
+      "name": "Leerraum außerhalb von Zeichenketten fällt weg",
+      "input": "{ \"x\" : [ 1 , 2 ] ,\n\t\"y\" : \" a b \" }",
+      "canonical": "{\"x\":[1,2],\"y\":\" a b \"}",
+      "sha256": "88a3d320a9ceeff29f89465390671f92402c03889bb163c5118927aaca009900"
+    },
+    {
+      "name": "Parameter eines PowerShell-Befehls",
+      "input": "{\"timeoutSeconds\":300,\"command\":\"Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\\r\\nWrite-Output \\\"Grüße – fertig ✓\\\"\"}",
+      "canonical": "{\"command\":\"Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\\r\\nWrite-Output \\\"Grüße – fertig ✓\\\"\",\"timeoutSeconds\":300}",
+      "sha256": "f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4"
+    }
+  ]
+}

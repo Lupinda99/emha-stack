@@ -49,6 +49,9 @@ const commandGuard = require("./lib/command-guard");
 const agentLifecycle = require("./agent-lifecycle");
 // Paket P2 timeline (Migration 072): Geräte-Ereignisse aus Inventar, Messwerten, Herzschlag, Registrierung.
 const deviceEvents = require("./lib/device-events");
+// Signierte Befehle (Paket H2): Vertrauensliste, Versionsmatrix, Ergebnisfeld signature.
+const signing = require("./lib/signing");
+const signatureVerify = require("./lib/webauthn-verify");
 
 const TOKEN_PREFIX = "emha_";
 // Seit Agent 2.6 fahren Proben, Festplattenzustand, VMs und SNMP-Ergebnisse (Switch mit 128 Ports)
@@ -475,34 +478,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     return value;
   }
 
-  // Zustellform eines Befehls. RUN_SCRIPT bekommt den Skripttext der referenzierten Version und
-  // die entschlüsselten geheimen Parameter dazu — beides steht NICHT in params (das sieht jeder
-  // mit rmm.view) und nur in dieser einen Antwort an genau diesen Agenten. Der Agent prüft den
-  // SHA-256 des Texts gegen params.sha256, bevor er startet (Kap. 87).
-  async function withScript(c) {
-    const out = { id: c.id, type: c.type, params: c.params, expiresAt: c.expires_at };
-    if (c.type === "RUN_SCRIPT" && c.script_version_id) {
-      const v = (await pool.query(
-        `SELECT v.body, v.sha256, v.timeout_seconds, v.parameters, s.language
-           FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
-        [c.script_version_id])).rows[0];
-      if (v) {
-        out.script = {
-          language: v.language, body: v.body, sha256: v.sha256, timeoutSeconds: v.timeout_seconds,
-          // Welche Namen als Zahl/Wahrheitswert gemeint sind — PowerShell bekommt sie typisiert.
-          parameters: (v.parameters || []).map((p) => ({ name: p.name, type: p.type })),
-        };
-      }
-      const secrets = commandQueue.openSecrets(c);
-      if (Object.keys(secrets).length) out.secrets = secrets;
-    }
-    // SNMP-Community der Netzwerksuche: ebenso ein Geheimnis, das nicht in params gehört.
-    if (c.type === "NETWORK_SCAN") {
-      const secrets = commandQueue.openSecrets(c);
-      if (Object.keys(secrets).length) out.secrets = secrets;
-    }
-    return out;
-  }
+  // Zustellform eines Befehls: command-queue.deliveryForm (Skripttext, geheime Parameter, seit Agent 2.8
+  // die Signaturen). Dieselbe Funktion rechnet lib/signing.js für Nutzlast und Prüfung nach.
+  const withScript = (c) => commandQueue.deliveryForm(pool, c);
 
   // Abweisen mit Protokoll (P0-1): Zähler in /metrics bei jeder Abweisung, Log-Zeile und
   // Audit-Eintrag höchstens einmal je Agent, Endpunkt und Grund pro Stunde.
@@ -1391,6 +1369,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         effective = { role: policyStore.roleOf(agent), ...policies.effectivePolicy([{ scope: "global", settings: { remoteLevel: "restricted" } }]) };
       }
       const pv = effective.values;
+      // Stand der Vertrauensliste (30 s im Speicher, lib/signing.js) — scheitert das Laden, fehlt das Feld.
+      const trustlistEtag = await signing.currentEtag(pool);
 
       res.json({
         ok: true,
@@ -1438,6 +1418,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         // P1-5 (vorbereitet für Agent 2.7, P1-8): Serverzeit, damit der Agent Ablaufzeiten von
         // Befehlen mit dem Versatz zu seiner eigenen Uhr vergleichen kann.
         serverTime: new Date().toISOString(),
+        // Agent 2.8 (signierte Befehle, Festlegung §7.2): wer dieser Agent beim Server ist — Maßstab für
+        // agent_id/customer_id in signierten Nutzlasten — und der Stand der Vertrauensliste. Ein neuer
+        // trustlistEtag lässt den Agenten die Liste sofort holen (Widerruf wirkt nicht erst nach einer Stunde).
+        agentId: agent.id,
+        customerId: agent.customer_id,
+        ...(trustlistEtag ? { trustlistEtag } : {}),
       });
     })
   );
@@ -1471,6 +1457,30 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           reason: "Paket ist nicht signiert — Installation erst nach Code-Signing (Kap. 155.6).",
         },
       });
+    })
+  );
+
+  // --- Vertrauensliste (Agent 2.8, Signaturformat v1 §1) --------------------------------------
+  //
+  // Die geltende, offline signierte Liste der Signierschlüssel. Der Server ist nur Bote: der Agent
+  // prüft die Signatur selbst gegen seinen eingebauten Release-Schlüssel und nimmt keine ältere Liste
+  // an. ETag/If-None-Match → 304 ohne Körper; ohne Liste 404 (der Agent fragt dann in 15 min wieder).
+  app.get(
+    "/api/agent/v1/trustlist",
+    requireAgent(async (req, res) => {
+      let t;
+      try {
+        t = await signing.loadTrust(pool);
+      } catch (err) {
+        console.error("Vertrauensliste für Agenten:", err.message);
+        return res.status(503).json({ error: "Vertrauensliste gerade nicht lesbar." });
+      }
+      if (!t.list || !t.etag) return res.status(404).json({ error: "Keine Vertrauensliste hochgeladen." });
+      res.set("ETag", t.etag);
+      res.set("Cache-Control", "no-cache");
+      const seen = String(req.get("If-None-Match") || "").split(",").map((s) => s.trim());
+      if (seen.includes(t.etag)) return res.status(304).end();
+      res.type("application/json").send(JSON.stringify({ trustlist: t.row.body, sig: t.row.sig, signed_at: t.row.signed_at }));
     })
   );
 
@@ -1569,10 +1579,32 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           WHERE agent_id = $1 AND expires_at >= now()
             AND (status = 'queued' OR (status = 'delivered' AND ($2::boolean OR delivered_at < now() - interval '2 minutes')))
             AND ${filter.sql}
-          RETURNING id, type, params, expires_at, script_version_id, secret_params, customer_id`,
+          RETURNING id, type, params, expires_at, script_version_id, secret_params, customer_id, signature`,
         [agent.id, wait === 0, ...filter.params]
       );
+      // Versionsmatrix (signierte Befehle, Format §5): ein Agent vor 2.8 prüft keine Signaturen — in
+      // „erzwingen" bekommt er keine signaturpflichtigen Typen, auch keine, die vor dem Umschalten
+      // eingereiht wurden. Sie enden hier als fehlgeschlagen, mit Grund. Die Richtlinie wird nur
+      // geladen, wenn überhaupt so ein Befehl dabei ist.
+      const signatureMatrix = async (list) => {
+        if (!list.length || !signing.gateReason({ mode: "enforce", required: true, kind: "command", agentVersion: agent.agent_version })) return list;
+        const cls = signing.serverClass(agent);
+        const pflichtig = list.filter((c) => commandState.signatureRequired(c.type, cls));
+        if (!pflichtig.length) return list;
+        // Wirksamer Modus: Richtlinie oder signierter Mindestmodus der Vertrauensliste (Review M3).
+        const mode = await signing.effectiveMode(pool, await policyStore.effectiveForAgent(pool, agent));
+        if (mode !== "enforce") return list;
+        const reason = signing.gateReason({ mode, required: true, kind: "command", agentVersion: agent.agent_version });
+        for (const c of pflichtig) {
+          await pool.query(
+            `UPDATE rmm_commands SET status = 'failed', finished_at = now(), output = $2, secret_params = ''
+              WHERE id = $1 AND status = 'delivered'`, [c.id, `Nicht zugestellt: ${reason}`]);
+          commandBus.notifyCommand(c.id);
+        }
+        return list.filter((c) => !pflichtig.includes(c));
+      };
       let { rows } = await deliver();
+      rows = await signatureMatrix(rows);
 
       // Long-Poll: nichts da und der Agent darf warten → bis zu 25 s auf einen neuen Befehl
       // warten. Der Wecker (lib/command-bus.js) ist nur eine Abkürzung; nach Ablauf wird ohnehin
@@ -1586,6 +1618,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         // die Anzeige "zugestellt" wäre bis dahin falsch).
         if (gone) return;
         ({ rows } = await deliver());
+        rows = await signatureMatrix(rows);
       }
       res.json({ commands: await Promise.all(rows.map(withScript)) });
     })
@@ -1613,6 +1646,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       const cur = (await pool.query(`SELECT * FROM rmm_commands WHERE id = $1 AND agent_id = $2`, [req.params.id, agent.id])).rows[0];
       if (!cur) return res.status(404).json({ error: "Unbekannter Befehl." });
       const exitCode = Number.isInteger(b.exitCode) ? b.exitCode : null;
+      // Agent 2.8: Ergebnis der Signaturprüfung auf dem Gerät (Format §4, Festlegung §7.8). Gespeichert
+      // wird es immer, gezeigt ab „warnen". Nur die festen Klassen — alles andere wird ignoriert.
+      const sigClass = signatureVerify.CLASSES.includes(b.signature) ? b.signature : null;
       // Warnung statt Fehlschlag (vorbereitet für die nächste signierte Agent-Version, siehe
       // command-state.js normalizeResultStatus): ein alter Agent meldet ein Skript mit Exitcode 1
       // weiterhin als "failed" — die Skriptbibliothekskonvention (docs/module/doku.md) macht
@@ -1643,11 +1679,17 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
             SET status = $1, exit_code = $2, output = $3, result_id = $4, result = COALESCE($6::jsonb, result),
                 finished_at = CASE WHEN $1 <> 'running' THEN now() ELSE finished_at END,
                 -- Geheime Parameter werden nach dem Abschluss nicht mehr gebraucht (Kap. 88).
-                secret_params = CASE WHEN $1 <> 'running' THEN '' ELSE secret_params END
+                secret_params = CASE WHEN $1 <> 'running' THEN '' ELSE secret_params END,
+                signature_state = COALESCE($7, signature_state)
           WHERE id = $5`,
-        [next, exitCode, (output + note).slice(0, MAX_OUTPUT_BYTES), resultId, cur.id, data]
+        [next, exitCode, (output + note).slice(0, MAX_OUTPUT_BYTES), resultId, cur.id, data, sigClass]
       );
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
+      // In „erzwingen" abgelehnt (Agent 2.8: failed, Exitcode 7, „Signatur: <Klasse> — …"): Verlauf und
+      // Ereignis rmm.signature_rejected — ein abgelehnter Befehl ist ein Sicherheitssignal.
+      if (next === "failed" && sigClass && sigClass !== "ok" && exitCode === 7 && /^Signatur:/.test(output)) {
+        await signing.noteAgentRejection(pool, { agent, command: cur, cls: sigClass, reason: output.slice(0, 300), logAudit });
+      }
       if (next !== "running") {
         commandBus.notifyCommand(cur.id);
         metrics.inc("agent_command_results_total", next);

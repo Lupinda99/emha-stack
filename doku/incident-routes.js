@@ -154,16 +154,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // Massen-Neustart mit Vorlauf), wird storniert — der Zustellpfad hielte es zwar zurück
   // (lib/command-guard.js deliveryState), nach dem Abschluss liefe es aber sonst mitten in die
   // Aufräumarbeit. Hängende Installationen setzt der Patch-Takt zurück (releaseStuckInstalls).
-  async function cancelAutomation(inc, deviceId) {
-    const n = await incidents.cancelQueuedAutomation(pool, deviceId, {
-      onCancelled: (c) => require("./job-engine").onCommandFinished(pool, c, { logAudit, reason: "Wegen Vorfall abgebrochen" }),
-    });
-    if (n) {
-      await incidents.addEvent(pool, inc.id, { kind: "automation", title: `${n} wartende${n === 1 ? "r" : ""} Automatik-Befehl${n === 1 ? "" : "e"} storniert`,
-        detail: "Schon eingereihte Jobs, Patch-Installationen, Neustarts und Prüfskripte gehen nicht mehr an das Gerät.", actor: "system" });
-    }
-    return n;
-  }
+  // Seit Paket H4 in lib/incidents.js (pauseAutomation) — der Vorfall aus einer Köderdatei braucht dasselbe.
+  const cancelAutomation = (inc, deviceId) => incidents.pauseAutomation(pool, inc.id, deviceId, { logAudit });
 
   async function requestEvidence(inc, agent, caps, req) {
     const results = [];
@@ -287,8 +279,10 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const patchRows = deviceId ? (await pool.query(
       `SELECT p.update_id, p.kb, p.title, p.status, p.installed_at FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id
         WHERE a.general_device_id = $1 AND p.installed_at BETWEEN $2 AND $3 ORDER BY p.installed_at DESC LIMIT 100`, [deviceId, from, to])).rows : [];
+    // Köderdateien (Paket H4): Treffer am Vorfall und die des Geräts (bzw. Agenten ohne Gerät) im Zeitraum.
+    const canaryHits = await require("./lib/canary-store").hitsForIncident(pool, inc, { from, to });
     const timeline = incidents.buildTimeline({
-      events: events.map((e) => ({ ...e, data: e.data ? true : null })), alerts, commands, patches: patchRows,
+      events: events.map((e) => ({ ...e, data: e.data ? true : null })), alerts, commands, patches: patchRows, canary: canaryHits,
       incidentCommandIds: new Set(events.filter((e) => e.command_id).map((e) => String(e.command_id))),
     });
     res.json({
@@ -382,7 +376,12 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     return inc;
   }
   async function agentOf(inc) {
-    return inc.general_device_id ? (await deviceWithAgent(inc.general_device_id))?.agent || null : null;
+    if (inc.general_device_id) return (await deviceWithAgent(inc.general_device_id))?.agent || null;
+    // Vorfall eines Agenten ohne Doku-Gerät (Köderdatei, Paket H4): der Agent selbst — sonst ließe sich
+    // seine Isolierung nicht vom Server aufheben.
+    if (!inc.agent_id) return null;
+    return (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1 AND customer_id = $2 AND status IN ('active', 'quarantined')`,
+      [inc.agent_id, inc.customer_id])).rows[0] || null;
   }
 
   app.post("/api/rmm/incidents/:id/isolate", async (req, res) => {
@@ -576,6 +575,17 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         await alertTickets.flush(pool, [{ alertId: inc.alert_id, state: "resolved", note: `Vorfall abgeschlossen von ${currentUser(req)}: ${note.slice(0, 300)}` }], { logAudit })
           .catch((err) => console.error("Vorfall-Ticket:", err.message));
       }
+    }
+    // Köder-Alarme, die an diesem Vorfall hängen, ohne sein eigener Alarm zu sein (Köderdatei während eines
+    // schon offenen Vorfalls, Paket H4): schließen mit ihm — von Hand lassen sie sich nicht auflösen.
+    const canaryClosed = (await pool.query(
+      `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = $2
+        WHERE id IN (SELECT DISTINCT h.alert_id FROM rmm_canary_hits h WHERE h.incident_id = $1 AND h.alert_id IS NOT NULL)
+          AND id <> COALESCE($3::int, 0) AND status IN ('open', 'acknowledged', 'suppressed')
+        RETURNING id`, [inc.id, currentUser(req), inc.alert_id || null])).rows;
+    if (canaryClosed.length) {
+      await alertTickets.flush(pool, canaryClosed.map((a) => ({ alertId: a.id, state: "resolved", note: `Vorfall abgeschlossen von ${currentUser(req)}: ${note.slice(0, 300)}` })), { logAudit })
+        .catch((err) => console.error("Köder-Alarm-Ticket:", err.message));
     }
     await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-closed",
       deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id} abgeschlossen${req.body?.keepIsolated === true ? " (Gerät bleibt isoliert)" : ""}${openDuties.length ? ` — Meldefristen laufen weiter: ${openDuties.map((d) => d.label).join(", ")}` : ""}: ${note.slice(0, 300)}`, actor: currentUser(req) });

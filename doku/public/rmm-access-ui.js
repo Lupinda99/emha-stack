@@ -152,11 +152,20 @@ function renderFilesTool(panel, agent) {
     if (!overwrite) return;
     status.textContent = `Lädt ${file.name} auf den Server …`;
     try {
+      // Signierte Befehle (Paket H2): Datei aufs Gerät ist signaturpflichtig — der Kopf sagt dem Server, dass
+      // dieser Browser signieren kann; eine Antwort „wartet auf Signatur“ führt dokuSign zu Ende.
+      const sign = window.dokuSign && window.dokuSign.capable() ? { "X-Doku-Sign": "1" } : {};
       const res = await fetch(`/api/agents/${agent.id}/files/push?path=${encodeURIComponent(target)}&overwrite=1`, {
-        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+        method: "POST", headers: { "Content-Type": "application/octet-stream", ...sign }, body: file,
       });
-      const body = await res.json().catch(() => ({}));
+      let body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || `Fehler ${res.status}`);
+      if (res.status === 202 && body.status === "awaiting_signature" && body.signing && window.dokuSign) {
+        status.textContent = "Bitte mit Windows Hello oder dem Sicherheitsschlüssel signieren …";
+        body = await window.dokuSign.complete(body);
+      } else if (body.signatureNotice) {
+        stackDialog.warn(body.signatureNotice);
+      }
       status.textContent = "Auf dem Server — das Gerät holt die Datei …";
       const c = await api(`/api/commands/${body.commandId}?wait=25`);
       status.textContent = c.done ? (c.status === "success" ? c.output : rmmFailureText(c)) : "Das Gerät arbeitet noch daran — später aktualisieren.";

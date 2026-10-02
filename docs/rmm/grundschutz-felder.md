@@ -36,13 +36,13 @@ Mit jedem Inventar senden (täglich zur Stunde `inventoryHour` der Richtlinie un
 
 | Feld | Typ | Bedeutung und Erhebung (Windows) | `null` / fehlt | Regelart |
 |---|---|---|---|---|
-| `local_admins` | `string[]`, höchstens 100 Einträge, je ≤ 256 Zeichen | Mitglieder der lokalen Gruppe mit der SID `S-1-5-32-544` (sprachunabhängig, nicht über den Gruppennamen) als `DOMÄNE\Name`, `RECHNER\Name` oder `AzureAD\Name`, wie `Get-LocalGroupMember -SID S-1-5-32-544` → `Name`. Nicht auflösbare Mitglieder als SID-Text (`S-1-12-1-…`). Verschachtelte Domänengruppen nicht auflösen — die Gruppe selbst steht drin. | nicht ermittelbar | `local_admins_allowlist` |
+| `local_admins` | `string[]`, höchstens 100 Einträge, je ≤ 256 Zeichen | Mitglieder der lokalen Gruppe mit der SID `S-1-5-32-544` (sprachunabhängig, nicht über den Gruppennamen). Agent 2.8 (NetLocalGroupGetMembers): lokale Konten **ohne** Rechnernamen (`Administrator`), Domänen- und Azure-AD-Konten/-Gruppen als `DOMÄNE\Name`, nicht auflösbare Mitglieder als SID-Text (`S-1-5-21-…`); sortiert, ohne Doppelte. Verschachtelte Domänengruppen nicht auflösen — die Gruppe selbst steht drin. Der Server nimmt `RECHNER\Name` ebenso (ohne `\` im erlaubten Muster zählt nur der Kontoname). | Gruppe nicht lesbar | `local_admins_allowlist` |
 | `rdp_enabled` | `bool` | Remotedesktop erlaubt: `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server` → `fDenyTSConnections` = 0 → `true`; eine Gruppenrichtlinie unter `HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services` → `fDenyTSConnections` geht vor. | nicht ermittelbar | `rdp_disabled_or_nla` |
 | `rdp_nla` | `bool` | Anmeldung vor der Sitzung (Netzwerkebenen-Authentifizierung): `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp` → `UserAuthentication` = 1 → `true`; Richtlinie unter `…\Policies\Microsoft\Windows NT\Terminal Services` → `UserAuthentication` geht vor. Auch senden, wenn RDP aus ist. | nicht ermittelbar | `rdp_disabled_or_nla` |
 | `smb1_enabled` | `bool` | SMBv1-Server an: `(Get-SmbServerConfiguration).EnableSMB1Protocol`. Ist das optionale Windows-Feature `SMB1Protocol` nicht installiert, ist es `false`. | nicht ermittelbar | `smb1_disabled` |
 | `defender_tamper_protection` | `bool` oder `null` | Manipulationsschutz von Microsoft Defender: `(Get-MpComputerStatus).IsTamperProtected`. | `null`, wenn Defender nicht der aktive Virenschutz ist (passiv, fehlt) oder der Wert nicht lesbar ist | `defender_tamper_protection` |
 | `firewall_profiles` | `{ "domain": bool, "private": bool, "public": bool }` | Windows-Firewall je Profil an: `Get-NetFirewallProfile` → `Enabled` für `Domain`, `Private`, `Public` (Schlüssel klein geschrieben). | ein fehlendes Profil gilt als unbekannt | `firewall_all_profiles` |
-| `screen_lock_minutes` | `int ≥ 0` oder `null` | Minuten ohne Eingabe bis zur Sperre — der kleinste wirksame Wert aus Maschinenrichtlinie `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System` → `InactivityTimeoutSecs` und dem Bildschirmschoner des angemeldeten Benutzers mit Kennwort (`ScreenSaveActive` = 1, `ScreenSaverIsSecure` = 1, `ScreenSaveTimeOut` in Sekunden; die Richtlinie unter `HKCU\Software\Policies\Microsoft\Windows\Control Panel\Desktop` geht vor). Sekunden aufrunden. **0 = keine Sperre eingerichtet.** | `null` = nicht ermittelbar (etwa niemand angemeldet und keine Maschinenrichtlinie) | `screen_lock_max_minutes` |
+| `screen_lock_minutes` | `int ≥ 1` oder `null` | Minuten ohne Eingabe bis zur Sperre — der kleinste wirksame Wert aus Maschinenrichtlinie `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System` → `InactivityTimeoutSecs` und dem Bildschirmschoner des angemeldeten Benutzers mit Kennwort (`ScreenSaveActive` = 1, `ScreenSaverIsSecure` = 1, `ScreenSaveTimeOut` in Sekunden; die Richtlinie unter `HKCU\Software\Policies\Microsoft\Windows\Control Panel\Desktop` geht vor). Sekunden aufrunden; über mehrere angemeldete Benutzer zählt der schlechteste. | **`null` = keine Sperre vorgegeben** (oder ein angemeldeter Benutzer ohne Sperre) — so liefert es Agent 2.8 (`SecurityParse.ScreenLockMinutes`); `0` nimmt der Server ebenso als „keine Sperre“ | `screen_lock_max_minutes` |
 | `collected_at` | ISO-8601-Zeit (UTC) | Zeitpunkt der Erhebung. | fehlt, unlesbar oder mehr als eine Stunde in der Zukunft → der Server nimmt die Empfangszeit | – |
 
 ## Was der Server damit macht
@@ -58,6 +58,12 @@ Mit jedem Inventar senden (täglich zur Stunde `inventoryHour` der Richtlinie un
 - Ohne Block stehen die Regelarten `local_admins_allowlist`, `rdp_disabled_or_nla`, `smb1_disabled`,
   `screen_lock_max_minutes` auf „unbekannt“ mit dem Hinweis „Liefert der Agent ab Version 2.8.“
   (`detail.hint = "agent28"`); unbekannt zählt nicht in den Prozentwert.
+- **Mit Block, Feld `null`** (Paket H4, Abgleich mit dem gebauten Agenten, `agent/README.md` §2.8 Spalte
+  „null heißt“): `screen_lock_minutes` → **Abweichung** „Keine Bildschirmsperre vorgegeben“; die übrigen →
+  „unbekannt“ mit dem Grund (Gruppe nicht lesbar, RDP nirgends eingestellt, SMBv1 nicht ermittelbar, kein
+  aktiver Defender) und ohne den Hinweis „ab Agent 2.8“. Konnte der Agent die Bildschirmsperre nicht lesen,
+  steht das nur in `collector.modules` (Modul „Grundschutz“) — der Server sieht dann ebenfalls `null`; diese
+  seltene Fehlmeldung ist in Kauf genommen.
 - Ersatzquellen bis dahin: `defender_tamper_protection` aus der Virenschutz-Überwachung (`rmm_av_agents.defender.tamper`,
   nur wenn Defender aktiv und nicht passiv), `firewall_all_profiles` aus der Virenschutz-Überwachung
   (`rmm_av_agents.firewall.profiles`) oder den Messwerten des Agenten (`firewallOk`). Der Block geht immer vor.
@@ -71,7 +77,7 @@ Mit jedem Inventar senden (täglich zur Stunde `inventoryHour` der Richtlinie un
 | `smb1_disabled` | `smb1_enabled = false` | `true` | fehlt |
 | `defender_tamper_protection` | `true` | `false` | `null`/fehlt und keine Ersatzquelle |
 | `firewall_all_profiles` | alle drei `true` | mindestens eins `false` (Befund nennt die Profile) | Profile unvollständig und keine Ersatzquelle |
-| `screen_lock_max_minutes` (Zahl `minutes`) | `1 … minutes` | `0` (keine Sperre) oder mehr als `minutes` | `null`/fehlt |
+| `screen_lock_max_minutes` (Zahl `minutes`) | `1 … minutes` | `null` bei gemeldetem Block bzw. `0` (keine Sperre) oder mehr als `minutes` | kein Block oder Block älter als 30 Tage |
 
 ## Für Agent 2.8 und Grundschutz-2 (Welle H)
 
@@ -79,5 +85,10 @@ Mit jedem Inventar senden (täglich zur Stunde `inventoryHour` der Richtlinie un
   `null` statt eines geratenen Werts.
 - Prüfen: Inventar mit Block senden → `SELECT data, collected_at FROM rmm_device_security WHERE agent_id = …`;
   Geräteseite › Überblick › Karte „Grundschutz“ zeigt die Regeln nicht mehr als „unbekannt – ab Agent 2.8“.
-- Test-Vorlage serverseitig: `doku/grundschutz-routes-db.test.js` („Inventar mit Sicherheitsblock …“) und
-  `doku/lib/compliance.test.js` („Sicherheitsblock: nur bekannte Felder …“).
+- Test-Vorlage serverseitig: `doku/grundschutz-routes-db.test.js` („Inventar mit Sicherheitsblock …“ und
+  „Agent 2.8: Beispiel-Upload nach der Feldtabelle des Agenten …“ — das Vollinventar in der Form, die der
+  Agent schickt) und `doku/lib/compliance.test.js` („Sicherheitsblock: nur bekannte Felder …“, „Agent 2.8 mit
+  Block, Feld null …“).
+- Abgleich mit dem gebauten Agenten (Paket H4, 2026-10-02): Feldnamen, Typen und Zeitformat
+  (`yyyy-MM-ddTHH:mm:ss.fffZ`) stimmen; Unterschied war nur `screen_lock_minutes` (Agent: `null` statt `0`
+  für „keine Sperre“) — der Server folgt dem Agenten.

@@ -749,7 +749,7 @@ function sortAttentionItems(items) {
   });
 }
 
-async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention } = {}) {
+async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention } = {}) {
   const index = await customerIndex(pool);
   const items = [];
 
@@ -761,7 +761,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
         ORDER BY last_contact ASC NULLS FIRST LIMIT 200`
     ),
     pool.query(
-      `SELECT al.id, al.customer_id, al.device_name, al.title, al.severity, al.opened_at, al.acknowledged_by
+      `SELECT al.id, al.customer_id, al.device_name, al.title, al.severity, al.opened_at, al.acknowledged_by,
+              al.general_device_id, al.ticket_external_id
          FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id AND c.deleted_at IS NULL
         WHERE al.status IN ('open', 'acknowledged')
           AND (al.suppressed_until IS NULL OR al.suppressed_until < now())
@@ -833,6 +834,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
   }
 
   for (const al of alerts.rows) {
+    // Köderdatei (Paket H4, lib/canary-store.js): sagen, was das heißt, und gleich zum Gerät (Vorfall-Banner).
+    const canaryAlert = String(al.ticket_external_id || "").startsWith("canary:");
     items.push({
       id: `doku:alert:${al.id}`,
       severity: ALERT_SEVERITY_MAP[al.severity] || "warning",
@@ -841,9 +844,11 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       object: { type: "Alarm", label: al.title, url: deepLink(domain, index, al.customer_id, "/alarme") },
       problem: al.device_name ? `${al.title} — ${al.device_name}` : al.title,
       since: al.opened_at ? new Date(al.opened_at).toISOString() : null,
-      impact: null,
+      impact: canaryAlert ? "Ransomware-Verdacht: eine Köderdatei wurde angefasst. Vorfall prüfen — isolieren und Beweise sichern oder als Fehlalarm abschließen." : null,
       ...ownerFields(al.acknowledged_by),
-      action: { label: "Alarm öffnen", url: deepLink(domain, index, al.customer_id, "/alarme") },
+      action: canaryAlert && al.general_device_id
+        ? { label: "Gerät öffnen", url: deepLinkDevice(domain, index, al.customer_id, al.general_device_id) }
+        : { label: "Alarm öffnen", url: deepLink(domain, index, al.customer_id, "/alarme") },
       kind: "alarm",
       dueAt: al.opened_at ? new Date(al.opened_at).toISOString() : null,
     });
@@ -1090,6 +1095,20 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       })));
     } catch (err) {
       console.error("Attention (Dauerwartung):", err.message);
+    }
+  }
+
+  // Signierte Befehle (Paket H2): „n Skripte unsigniert – Automatik ausgesetzt“ (erzwingen) und „n unsignierte
+  // Befehle in 24 h“ (warnen). Die Zeilen kommen von außen (server.js: signatureAttention, lib/signing.js);
+  // link(localId, hash) zeigt je Befund auf die passende Seite. Scheitert das, fehlt nur dieser Befund.
+  if (typeof signatureAttention === "function") {
+    try {
+      items.push(...(await signatureAttention({
+        link: (localId, hash) => deepLink(domain, index, localId, hash),
+        customer: (localId) => attentionCustomer(index, localId),
+      })));
+    } catch (err) {
+      console.error("Attention (signierte Befehle):", err.message);
     }
   }
 
@@ -1444,7 +1463,7 @@ async function buildReconcile(pool) {
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
 // `auditExport` (P12, zentrales Protokoll): Handler aus lib/audit-export.js für /audit-export —
 // dieselbe Prüfung wie die Console-Pfade, Absender aber nur settings.
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention }) {
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
@@ -1477,7 +1496,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
         .catch(next);
     }
     if (path === "/attention") {
-      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention })
+      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention })
         .then((data) => res.json(data))
         .catch(next);
     }

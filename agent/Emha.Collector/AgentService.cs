@@ -49,6 +49,9 @@ internal sealed class AgentLoop
     // Seit 2.6: Tray in jeder Sitzung (jede Minute nachsehen), Schlüssel/Kennwörter (stündlich
     // prüfen, BitLocker nur bei Änderung senden, LAPS nach Richtlinie).
     private DateTime _nextTray = DateTime.MinValue, _nextSecrets = DateTime.UtcNow.AddMinutes(10);
+    // Seit 2.8: Vertrauensliste der Signierschlüssel — beim Start und stündlich (Signing.cs).
+    private DateTime _nextTrustList = DateTime.MinValue;
+    private string _trustEtagHint = "";
     private readonly HashSet<string> _done;
     private readonly object _doneGate = new();
     // _quarantined: nichts ausführen, nicht einmal abfragen (Quarantäne). _halted (2.7): Notaus —
@@ -90,6 +93,8 @@ internal sealed class AgentLoop
         // und in der Zeit sollen Heartbeat und Messwerte nicht stehen.
         var poller = Task.Run(() => PollLoopAsync(api, ct));
         Tools.HelpPipe.Start(_serverUrl, ct);
+        // 2.8: Köderdateien — eigene Schleife, tut nichts, solange die Richtlinie sie nicht einschaltet.
+        Tools.CanaryTools.Start(_serverUrl, ct);
 
         while (!ct.IsCancellationRequested)
         {
@@ -127,6 +132,12 @@ internal sealed class AgentLoop
                     await HeartbeatAsync(api, credential);
                     _nextHeartbeat = now.AddSeconds(Jitter(_heartbeatSec, 0.25));
                     if (!_auth.MayAttempt(credential, DateTime.UtcNow)) continue;
+                }
+                if (now >= _nextTrustList)
+                {
+                    _nextTrustList = now.AddMinutes(5);   // falls der Abruf wirft
+                    var next = await Signing.RefreshAsync(api, credential, _clock.BoundedServerNow(DateTime.UtcNow, ClockSync.SignatureMaxSkew));
+                    _nextTrustList = DateTime.UtcNow.AddSeconds(Jitter((int)next.TotalSeconds, 0.1));
                 }
                 // Liegengebliebene Ergebnisse zuerst — sie sagen, was aus einem Befehl geworden ist.
                 if (Spool.ResultCount() > 0) await Spool.FlushResultsAsync(api, credential);
@@ -322,9 +333,36 @@ internal sealed class AgentLoop
             if (root.TryGetProperty("policy", out var pol) && pol.ValueKind == JsonValueKind.Object)
             {
                 var hourBefore = Policy.Int("inventoryHour");
+                var modeBefore = SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
                 Policy.Apply(pol.GetRawText());
                 if (Policy.Int("inventoryHour") != hourBefore) _nextInventory = NextDaily();
                 Tools.UpdatePolicy.Apply();
+                // 2.8: der Signaturmodus kommt unsigniert — jede Änderung, vor allem eine
+                // Herabstufung, steht wenigstens laut im Protokoll des Geräts.
+                var modeAfter = SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
+                if (modeAfter != modeBefore)
+                {
+                    // Review M3: hält der signierte Mindestmodus der Vertrauensliste dagegen, steht das dabei.
+                    var effective = SignaturePolicy.EffectiveMode(modeAfter, Signing.Store.Current);
+                    Config.Log($"Signaturmodus {SignaturePolicy.Name(modeBefore)} → {SignaturePolicy.Name(modeAfter)}" +
+                               (modeAfter < modeBefore ? " — HERABGESETZT durch die Richtlinie des Servers" : "") +
+                               (effective.FromTrustList ? $"; wirksam bleibt {effective.Text}" : ""));
+                }
+                // 2.8: Köderdateien an die Richtlinie angleichen (an/aus, Pfade, Aktion).
+                Tools.CanaryTools.PolicyChanged();
+            }
+            // 2.8: wer dieser Agent beim Server ist — Maßstab für agent_id/customer_id in signierten
+            // Befehlen (ein Server vor der Signaturprüfung schickt beides nicht).
+            static long? Id(JsonElement r, string name) =>
+                r.TryGetProperty(name, out var x) && x.ValueKind == JsonValueKind.Number && x.TryGetInt64(out var n) && n > 0 ? n : null;
+            AgentIdentityStore.Observe(Id(root, "agentId"), Id(root, "customerId"));
+            // 2.8: nennt der Server den Stand seiner Vertrauensliste (trustlistEtag) und ist er neu,
+            // gleich holen statt bis zu einer Stunde zu warten (Widerruf eines Schlüssels).
+            if (root.TryGetProperty("trustlistEtag", out var te) && te.ValueKind == JsonValueKind.String &&
+                te.GetString() is { Length: > 0 and <= 200 } hint && hint != _trustEtagHint)
+            {
+                _trustEtagHint = hint;
+                if (hint != Signing.Store.Etag) _nextTrustList = DateTime.MinValue;
             }
             // Quarantäne und Notaus (2.7 getrennt): ab Server-Stand 2.7 sagt agentQuarantined, ob
             // DIESER Agent in Quarantäne ist; commandsHalted ist der Notaus. Ein älterer Server
@@ -555,11 +593,21 @@ internal sealed class AgentLoop
             await ReportExpiredAsync(api, credential, id, type, expiresAt!.Value, "abgelaufen, bevor er an der Reihe war");
             return;
         }
+        // 2.8: Signatur (Signaturformat v1 §4/§5) — vor "läuft", damit auch die Zwischenmeldung die
+        // Klasse trägt. In enforce ohne gültige Signatur: nicht ausführen, failed mit Grund.
+        var sig = CommandRunner.CheckSignature(type, command, _clock, id, _serverUrl);
+        var sigClass = sig.Report ? sig.Class : null;
+        if (!sig.Execute)
+        {
+            await Spool.SendResultAsync(api, credential, id, RejectedJson(resultId, sig));
+            return;
+        }
+
         // Für Werkzeug-Abfragen kein Zwischenstand "läuft": sie dauern Sekunden, und die zusätzliche
         // Anfrage wäre bei einem Techniker, der durch die Reiter klickt, die Hälfte des Verkehrs.
         if (!interactive)
         {
-            var started = await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new { resultId, status = "running" }));
+            var started = await api.SendResultAsync(credential, id, WithSignature(JsonSerializer.Serialize(new { resultId, status = "running" }), sigClass));
             // 409: der Server kennt den Befehl als abgebrochen oder abgelaufen; 404: gar nicht
             // (mehr). In beiden Fällen gilt die Entscheidung des Servers, nicht der lokale Stand.
             if ((int)started.Status is 404 or 409)
@@ -619,14 +667,14 @@ internal sealed class AgentLoop
             output = $"Abgebrochen{(by.Length > 0 ? $" durch {by}" : "")} — Prozessbaum beendet.\n{output}";
             if (output.Length > 16000) output = output[..16000];
         }
-        await Spool.SendResultAsync(api, credential, id, JsonSerializer.Serialize(new
+        await Spool.SendResultAsync(api, credential, id, WithSignature(JsonSerializer.Serialize(new
         {
             resultId,
             status,
             exitCode = outcome.ExitCode,
             output,
             data = cancelled ? null : outcome.Data,
-        }));
+        }), sigClass));
         // Gekürzt (Sicherheitsbericht 1.17c): die vollständige Ausgabe gehört nicht ins lokale
         // Protokoll, und strukturierte Listen erst recht nicht.
         var logged = outcome.Output.Length > 500 ? outcome.Output[..500] + "…" : outcome.Output;
@@ -635,6 +683,30 @@ internal sealed class AgentLoop
     }
 
     private static string Short(string id) => id.Length > 8 ? id[..8] : id;
+
+    // "signature" erscheint nur, wenn geprüft wurde (warn/enforce bei signaturpflichtigen Typen).
+    // Angehängt statt mitserialisiert, damit das Ergebnis sonst Byte für Byte bleibt, wie es war.
+    // Die Klasse ist immer ein festes Wort aus Core.SignatureClass — nichts zu maskieren.
+    private static string WithSignature(string json, string? cls) =>
+        cls is null || !json.EndsWith('}') ? json : json[..^1] + ",\"signature\":\"" + cls + "\"}";
+
+    // In enforce abgelehnt: failed, Exitcode 7 (1 allgemein, 2 Eingabe, 3 unbekannt, 4 Zeit,
+    // 5 Richtlinie, 6 Prüfsumme), Grund „Signatur: <Klasse> — …", Klasse im Feld signature.
+    private static string RejectedJson(string resultId, Core.SignaturePolicy.Decision sig)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            w.WriteString("resultId", resultId);
+            w.WriteString("status", "failed");
+            w.WriteNumber("exitCode", 7);
+            w.WriteString("output", sig.Text);
+            w.WriteString("signature", sig.Class);
+            w.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(ms.ToArray());
+    }
 }
 
 // Die Hülle, die der Dienststeuerung antwortet. OnStart darf nicht blockieren, deshalb läuft die

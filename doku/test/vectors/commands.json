@@ -1,0 +1,940 @@
+{
+  "description": "Signierte Befehle v1. Prüfen mit: Vertrauensliste aus trustlist.json (erster Fall, Releaseschlüssel dort), Agent-Identität 'agent', Zeit 'now'. Erwartung je Fall: ok | missing | invalid | unknown_key | expired | mismatch | no_trustlist.",
+  "rp_id": "example.test",
+  "now": "2026-10-02T10:00:00.000Z",
+  "tolerance_seconds": 300,
+  "agent": {
+    "agent_id": 42,
+    "customer_id": 7,
+    "machine_guid": "6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f",
+    "product_type": "ServerNT"
+  },
+  "cases": [
+    {
+      "name": "gültig: RUN_POWERSHELL, Schlüssel A",
+      "expect": "ok",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000001",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000001\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"A3kzp218tgh51zpAq7JzTA\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiUnhnZE95cXUwcVk2QlFlRkI2YWg3VDhYbmNtR1lUVHVNcVVWYUItQ1dEOCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIEHUSXq_hjbDKBnAeV_SRt374rpj8Kwmr1KZ0Mkq73t9AiEAjb3Q31wSVTxMGYnbpFya8f1ooeMOx4VlSb1lpu6czrU"
+        }
+      }
+    },
+    {
+      "name": "gültig: REBOOT auf einem Server, Zweitschlüssel B",
+      "expect": "ok",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000002",
+        "type": "REBOOT",
+        "params": {},
+        "expiresAt": "2026-10-02T10:10:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "8bKycjrWwHr_Lt0iKj4A4b3ei2M9ZURWDuiBfnHHnw4",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000002\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"2cd4SfUiB3xLxg8El27c8g\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"REBOOT\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiVmRmT2Joa1pOa2ptOHJqSlVtQWNGYzFlTlYzWnF4ZEExOFcyVmxQd0FXRSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIHpXu6SeCw8D3nit1wowH1NtOOoA6gJpZt3nI7PJDHzAAiEAhrcDQieCo_3MWlXLLyOfux9qq0braIyYRBMvHhFoblo"
+        }
+      }
+    },
+    {
+      "name": "gültig: TERMINAL_OPEN",
+      "expect": "ok",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000003",
+        "type": "TERMINAL_OPEN",
+        "params": {
+          "sessionId": "0b7c2f4e-5d6a-4b8c-9e0f-1a2b3c4d5e6f",
+          "shell": "powershell"
+        },
+        "expiresAt": "2026-10-02T10:02:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000003\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"ogwaW8faMjwaoWZRl02NCw\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"2ae4d1ae9e61c65991ca84e748cbb9331de2a06cfb35f55e3cfff93e061f81e3\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"TERMINAL_OPEN\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoick03VmN4WmRzekJxQUFOWFlfMG1WYjd0SGVzSjM1WFkzQkNKZm1uY1F0ZyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQCusaXkDHRlu8kww5DRRkvcuj2InUP1ZD7tL7hhAR96kgIhAJoLPCHsOAXzg87tFtOMxwyVkG8AEfQx0Istvu6fPRQB"
+        }
+      }
+    },
+    {
+      "name": "gültig: Origin ist die Domain selbst",
+      "expect": "ok",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000004",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "hostname",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000004\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"E7dgX-43cKePJsn4Sku6ZA\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"3e0f5ffc45283a4e86d40f55a8f24c15c936bda55eaf18a168c0b364e4db096f\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiTVc5X0loTDZIRHVvVEItNjZsYThTdkhpbjI2Z0FEalhMY2tUcTVic3A2WSIsIm9yaWdpbiI6Imh0dHBzOi8vZXhhbXBsZS50ZXN0IiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQD4Vu8EYCldn7ds84yLsHQZvv9daKbSLC16xNrNbMqGGwIhAK1yKTyVk5IcJoRN6NUI_n8-GmsKJmproQACWbEZyreh"
+        }
+      }
+    },
+    {
+      "name": "gültig: abgelaufen vor 4 min (innerhalb der Toleranz von 5 min)",
+      "expect": "ok",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000005",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "hostname",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000005\",\"customer_id\":7,\"expires_at\":\"2026-10-02T09:56:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"LWra6HJ-OYgxtiMBjmv07w\",\"not_before\":\"2026-10-02T09:50:00.000Z\",\"params_sha256\":\"3e0f5ffc45283a4e86d40f55a8f24c15c936bda55eaf18a168c0b364e4db096f\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRFNWVUk0VXFHTFpBVGlVWnFIVVR0dF9VVGhoel9fMkdiTHJCbVNzc1pfYyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCICfFaIDX4cuEicMU95Gq3ExO3gXLRmSKAoWNyomi5sW5AiEAlv7N2cxg12yMLI3n31fqRNB3DJfP4fqowJkJCbJAXl8"
+        }
+      }
+    },
+    {
+      "name": "gültig: RUN_SCRIPT nur mit Skriptsignatur (Stufe 1)",
+      "expect": "ok",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000006",
+        "type": "RUN_SCRIPT",
+        "params": {
+          "versionId": 31,
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "args": {
+            "Laufwerk": "C",
+            "Tief": true
+          }
+        },
+        "expiresAt": "2026-10-02T11:00:00.000Z",
+        "script": {
+          "language": "powershell",
+          "body": "# Datenträger prüfen\r\n$ErrorActionPreference = 'Stop'\r\nGet-Volume | Where-Object DriveLetter | Format-Table -AutoSize\r\nexit 0\r\n",
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "timeoutSeconds": 300,
+          "parameters": [
+            {
+              "name": "Laufwerk",
+              "type": "string"
+            },
+            {
+              "name": "Tief",
+              "type": "boolean"
+            }
+          ],
+          "scriptId": 12,
+          "version": 3
+        },
+        "script_signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"kind\":\"script\",\"name\":\"Datenträger prüfen\",\"script_id\":12,\"sha256\":\"89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e\",\"v\":1,\"version\":3}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicWpQZTBEYUFkblFFS0dvUkxqZ2RUd0F3eWgtbV9TdDR3dzhRQk5oWlJ0NCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEQCIFn7P1CYnKajuivspVXENm2LkCrci90QlcjDhicnWEERAiBZcIkGsv364Bvw5G53d0-vT-NjWEhcOId9HCpb1lwaTg"
+        }
+      }
+    },
+    {
+      "name": "gültig: RUN_SCRIPT mit Skript- und Befehlssignatur samt Geheimnissen",
+      "expect": "ok",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000007",
+        "type": "RUN_SCRIPT",
+        "params": {
+          "versionId": 31,
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "args": {
+            "Laufwerk": "C",
+            "Tief": true
+          }
+        },
+        "expiresAt": "2026-10-02T11:00:00.000Z",
+        "script": {
+          "language": "powershell",
+          "body": "# Datenträger prüfen\r\n$ErrorActionPreference = 'Stop'\r\nGet-Volume | Where-Object DriveLetter | Format-Table -AutoSize\r\nexit 0\r\n",
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "timeoutSeconds": 300,
+          "parameters": [
+            {
+              "name": "Laufwerk",
+              "type": "string"
+            },
+            {
+              "name": "Tief",
+              "type": "boolean"
+            }
+          ],
+          "scriptId": 12,
+          "version": 3
+        },
+        "secrets": {
+          "ApiSchluessel": "geheim-123",
+          "Pin": 4711
+        },
+        "script_signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"kind\":\"script\",\"name\":\"Datenträger prüfen\",\"script_id\":12,\"sha256\":\"89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e\",\"v\":1,\"version\":3}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicWpQZTBEYUFkblFFS0dvUkxqZ2RUd0F3eWgtbV9TdDR3dzhRQk5oWlJ0NCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIQCZ-4mGTSzRdO-r3xI24b21SnNp4-U8-aIexkhS6LkafgIgWpdEcHnZsIy7bDFI9EmYHovxTPbyY4KbO_N-tsagWAk"
+        },
+        "signature": {
+          "v": 1,
+          "kid": "8bKycjrWwHr_Lt0iKj4A4b3ei2M9ZURWDuiBfnHHnw4",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000007\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"mitoiehkLBZH-MNa5n9eEA\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"169157328564eded9096765b1078221f5d361659ebd6ad6d94a1ec377a64048a\",\"script_sha256\":\"89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e\",\"secrets_sha256\":\"6003aeadf8e7996fc75c3f591ad11656378789482bdcc3a2552fc823160dea39\",\"type\":\"RUN_SCRIPT\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZ0gyU3hya2hkclA4bVV2M3Q0VGQtVFJ6OGxFNWMyQl95YVk0dnFxWW56YyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQCrsqIROQotTDbseupQoEQpfLXWKRXIm6wXc9dBoT6skwIhAORIKQOhh5DlNeByHLuicTK_SU4WOyZBTC38g7OD2VLl"
+        }
+      }
+    },
+    {
+      "name": "gültig: REG_SET_VALUE mit Unicode in params",
+      "expect": "ok",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000008",
+        "type": "REG_SET_VALUE",
+        "params": {
+          "hive": "HKLM",
+          "path": "SOFTWARE\\Beispiel\\Größe",
+          "name": "Wert ä",
+          "type": "REG_SZ",
+          "data": "Zeile1\nZeile2   😀"
+        },
+        "expiresAt": "2026-10-02T10:10:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000008\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"tyJeZGLOP5lh8Zz2GL9kmg\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"2cc595f20ff6dc6a5761304adb3acbcab9693f67379832c9892987a6185244ab\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"REG_SET_VALUE\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZXlNNUdmUTRoZ3FnU1lOSko5eklBRXl2aWxPOFRuM1lqbi11aWlkQnZ3VSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIQDaCXSeZ6mSFh2YcokRyqXmKYDlA6-CrF5_tHzMzRxk2wIgH2Yv2r5X2jglq-zZiWEakJN7X-jcCSxB-MX3Ux-CtIw"
+        }
+      }
+    },
+    {
+      "name": "fehlt: RUN_CMD ohne Signatur",
+      "expect": "missing",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000009",
+        "type": "RUN_CMD",
+        "params": {
+          "command": "dir",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z"
+      }
+    },
+    {
+      "name": "fehlt: RUN_SCRIPT nur mit Befehlssignatur, ohne Skriptsignatur",
+      "expect": "missing",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000010",
+        "type": "RUN_SCRIPT",
+        "params": {
+          "versionId": 31,
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "args": {
+            "Laufwerk": "C",
+            "Tief": true
+          }
+        },
+        "expiresAt": "2026-10-02T11:00:00.000Z",
+        "script": {
+          "language": "powershell",
+          "body": "# Datenträger prüfen\r\n$ErrorActionPreference = 'Stop'\r\nGet-Volume | Where-Object DriveLetter | Format-Table -AutoSize\r\nexit 0\r\n",
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "timeoutSeconds": 300,
+          "parameters": [
+            {
+              "name": "Laufwerk",
+              "type": "string"
+            },
+            {
+              "name": "Tief",
+              "type": "boolean"
+            }
+          ],
+          "scriptId": 12,
+          "version": 3
+        },
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000010\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"5LXJCtr3WFxoBbjjN8vL6g\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"169157328564eded9096765b1078221f5d361659ebd6ad6d94a1ec377a64048a\",\"script_sha256\":\"89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e\",\"secrets_sha256\":null,\"type\":\"RUN_SCRIPT\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRmdEVnV1TnRkVGNWTmpQU3NleVlUNXY3a0VCeDFFQ0dyYWo4ZEVqbzFpdyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQCX5uwoO3f9bQ5CwIb_vjnnvd0E-jzZYm8245eYxSVRZwIhAMgY6VlvQ412RxSVIxwvqcgaezVBzp69bP-XMagLzw4j"
+        }
+      }
+    },
+    {
+      "name": "ungültig: Challenge gehört zu einer anderen Nutzlast",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000011",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000011\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"HW7Ol73MP4xdMr3K52qSXw\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoidGo5NUR6aTE3U21BdDdJM19MSXhfLVZtOFVBN1EtYUZhRkJrTVU4UU9lbyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQCqlfMV1_rmgZgiex54BwysbOcVt_obIg35FozSe_UhMwIhAK8R32XmygPsejom0D_iFjHcmgRUE9_vZXLDyuOREBSh"
+        }
+      }
+    },
+    {
+      "name": "ungültig: rpId-Hash einer fremden Domain",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000012",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000012\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"IEqJJN0aes3KZAR7Lup7nA\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibzBkUnRBNWhTajNEeG5USUpiTVZrcTdWMmlidG9FbEFPU2RNLVl6d1BIZyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "mDTzD4uAd2nY1A6IL1HZOm24s_eFNXs7cIYyb71XWlMFAAAABw",
+          "signature": "MEUCIQD-dEtXajJPEJttmOmfvDZn_XEreir_5OzLFkU0r0AfOgIgBH1QQdAjdF3b_56o7fcAk6Fa2wt4p8Hil6jMQpDxgzc"
+        }
+      }
+    },
+    {
+      "name": "ungültig: Origin fremde Domain",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000013",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000013\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"qR4S0VLP4JTcNzEb8OaDjQ\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiY0RTcHBJcXBIb2g3b2dfOGc2emItUXN0WF9vTnV6M2RoeTVHUmxmaHdoTSIsIm9yaWdpbiI6Imh0dHBzOi8vZXhhbXBsZS50ZXN0LmV2aWwudGVzdCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQDqL9uiAFVWsrjCiR7w1HsHp8_cnmUYUYNE09TqCUcXNwIhAPVqdrGOtfXPgeOyFl-1wvjiXTAUEadCBSlCWc0LApn0"
+        }
+      }
+    },
+    {
+      "name": "ungültig: Origin ohne https",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000014",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000014\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"dsdgYerZqJlhFAfREzmILg\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiaWRTeDNsVXpQYjBGeWl6Qk5hTDh5LWNBVGtVeVV1V3RBdHpmMFlMRGstSSIsIm9yaWdpbiI6Imh0dHA6Ly9kb2t1LmV4YW1wbGUudGVzdCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEQCIHmDrYZqWVmQ3DtAI17BTiBm8VN7mpuI5eXWHH-e2K9TAiBXqhWuXxUC7MqbLzSd2gcaWosfnAbaREkgxMPUlTzMLw"
+        }
+      }
+    },
+    {
+      "name": "ungültig: UV-Bit fehlt (nur Anwesenheit)",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000015",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000015\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"kKLCMji2Hb_i7kYMFjV11A\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiS0xPMnp2T212T2ZldTNWajBUbXZHYjBnTEZnYzU1MEZqbWlMWUcwU2lWayIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywBAAAABw",
+          "signature": "MEYCIQDPQBydrye5-wznPR5ty94XJoRL8tr0cJA_V9S6GD6ZFQIhAKbfQANzfos5wcreYEwWAXnQfeca4qurA7EKgXdD5aTc"
+        }
+      }
+    },
+    {
+      "name": "ungültig: UP-Bit fehlt",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000016",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000016\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"kwg-o7Y6ESffy2rULiSDAA\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMFFBOGZnM0JnblU3V2U3VnZQMUVETXhaUGdQYXhJalZ2dmV2aG93RXJIZyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywEAAAABw",
+          "signature": "MEQCIHvdBG8B63tMGVKw_cO5V5AX-Ff9iDlMctCw8HeeYNRBAiBzIg-bXo1kYC8XA-Ke-Dxu_fPtzUeand8QDKAACrdlqQ"
+        }
+      }
+    },
+    {
+      "name": "ungültig: clientData type webauthn.create",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000017",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000017\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"3qPIIfYxfs0vx37ebmO3xA\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiSW0xWlBOWlIxVXpNQkRWVG9oYWlRRkEtd3ctY3NmWUVLR3EwTmhMX2lKWSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIG41HdQVc58qX4pWWPRj7iJQdgGgXFU48y_Scrxd-0sqAiEAkTiZ20js5zqFmCxetvqOTDJIT7TORg1ZMmUiVShGBY8"
+        }
+      }
+    },
+    {
+      "name": "ungültig: crossOrigin true",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000018",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000018\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"npLy1PoO_Z5f_5phkggkBA\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiaktraEVzd0RSNDRNM3VFaFNrbHJyVVRBTHRXQml0THhneU5jSUVMQmhDdyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6dHJ1ZX0",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEQCIGywnuTIsvFahpKE4Rfi3IC-5H1KRNeYTNjbQ9bDBxLZAiBeroyUAbBUsyp8U5SLJpYot0erEiDuGLU4vJZEHZvsUQ"
+        }
+      }
+    },
+    {
+      "name": "ungültig: Signatur verfälscht",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000019",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000019\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"MO6YP7G35hF2b9ZF7q_nHA\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiNV9ZZElneU0xNXozczdxN3p2SnFLOGJZYnV0NktMMGhlU1ZWU2V1NWU3RSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQCW_hw28yQIzQRFadoShefQzknFdjHX5woKNrXnoWYWHAIhAPRuNFmIb7vHmTgh56W2vClhJfIVozCWPEVmQgfAxoB3"
+        }
+      }
+    },
+    {
+      "name": "ungültig: mit Schlüssel B signiert, kid von A",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000020",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000020\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"_HgZuQhVsIJ4ZCvqyqRihg\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZ1U0ZUhOaVhzakI5UnYxY21IMThGMVpMZnBKV3IyT21PMDlnaHI5ZzFadyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQC8EqzbX0Ef6TTDqP70-8oKMKSaVdWec_F80gqyZVfy0QIhAJ4IJs-1c1Zfbxd_7fX6GS_hx9pqCFgAfWSzVOsixyYJ"
+        }
+      }
+    },
+    {
+      "name": "ungültig: Nutzlast nicht kanonisch (Leerzeichen)",
+      "expect": "invalid",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000021",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{ \"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000021\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"VQh3Al_cswEdaJ-pW5OM2Q\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiWHhCMWNQc3J4bEtKOVNTNHFoMXRicVhVaVhoM2d6ZEFxTkVQSmhCN014VSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIQC4H42VwSmrv_1RGiGiAObUM-Jt3TvoH2cJ0IZvg8a9HAIgYEXYVOU_f1KMODEDMhlbNBZPZT-yzY3DlBYMn0yleYE"
+        }
+      }
+    },
+    {
+      "name": "ungültig: Gültigkeitsfenster länger als 7 Tage (Replay-Schutz des Agenten)",
+      "expect": "invalid",
+      "agent_only": true,
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000022",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000022\",\"customer_id\":7,\"expires_at\":\"2026-10-10T10:00:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"cLiwUoIudQTgl6ldFWlYhw\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiWnRJNzEzSkJoTFMyRlc2Y1MxbE9jRjRiQUNOazZHS2txdnpUMUFhMUFmayIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIEeEeh82zbRSWmEIeo697RYS0bKJOwdgXZNICTW1sOmmAiEAmdnDy_8TIZeYnc2Rl4MlX02ksPwd9pWXJev9GNiFP1Q"
+        }
+      }
+    },
+    {
+      "name": "unbekannter Schlüssel: kid nicht in der Liste",
+      "expect": "unknown_key",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000023",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "av4ejjxbk2jkIn6xYAG_DpymZPLQcyj2qXDt0kGBJpE",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000023\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"rOUXMZDmjSx_4TiwOxihwg\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiLXRuNnFFSTJwdTZfVGFjT2dpdXQ0c1F4N1hDam03Rk14RlRjUGxzX1JPWSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIHFjgAPL9PKrBMygkltmMb4-9UCTzz_aSOHFfymaWvnNAiEApKbN1Z8jphi1dD0OHh_z_czi4d8Ti5N0wrOR7chbYAI"
+        }
+      }
+    },
+    {
+      "name": "unbekannter Schlüssel: kid widerrufen",
+      "expect": "unknown_key",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000024",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "q0geGPEDDnGA-ewaxCMHmiZwkidipWgrOdmvW2DJil4",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000024\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"kZ1hj62YheYHojB-KanWGw\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiV0VHTUJBcy1yMk15YXZaVk45OG9ERE1SR3FCMngza2wybEdQTElmcURPOCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQD-a1MEMWdei-EodUNiyqVMYClX8VQSY_hj3ECWMjR2jgIhAId9wUIiTjRIZ0n7JoQYIfDbrErkOQniutYicjfcuUiL"
+        }
+      }
+    },
+    {
+      "name": "abgelaufen: expires_at vor 10 min",
+      "expect": "expired",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000025",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000025\",\"customer_id\":7,\"expires_at\":\"2026-10-02T09:50:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"ic-V8I4oup_f67MKZz95mg\",\"not_before\":\"2026-10-02T09:40:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiY0VTTVFlUE90aWs1WHo0WWdOa0Jnai04WTNDNlhUZHZoTEZqQmNfRHoyWSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIDBeF-xaZ17O2NV0YZFxDSP9CV6_j5RvWnmYcOqaVLE1AiEA5x_gfC7QjJTUCJeBvts1ufux97iB9ysNSukUWT-520Y"
+        }
+      }
+    },
+    {
+      "name": "abgelaufen: not_before erst in 10 min",
+      "expect": "expired",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000026",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000026\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:20:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"me9AmeK_n9lm0tXaiwmWUQ\",\"not_before\":\"2026-10-02T10:10:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQkZQOVk3d1AxN2NiSGYyZ3ozU2RfaktNeE1jVjlqb3plS1d6Nzd5a18yayIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQDJ4UxS1ZP_gzw-pWtvzW4TlzrqJyAUspFGrAcoRG3WRgIhAMoscoP4WsTFTe77soKMYvn2v96PwhPLXZnFY9FLe4SQ"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: params nach dem Signieren geändert",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000027",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Remove-Item C:\\ -Recurse",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000027\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"XdczNNRx2ld_QIwqQIX5dw\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRzR5LXFwV1VrVzJldUhQZ0xwbjRTazdzOTEwVmlFblZXSDlRdndITG9WSSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIQCwL5toqnVcU3onAZ8kLiwtGajmpHm0gawEEeMFqZ-N8AIgfcW-sCTJ0ABN6rgXqJXYqSlWXgL0yOII3VT-IAN2kvc"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: machine_guid eines anderen Geräts",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000028",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000028\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"00000000-1111-2222-3333-444444444444\",\"nonce\":\"edq-yRI983r8QbK0vokt0g\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiX1dSb3A4cEdBeVZhMWpyVDVKbllNS2U3OXpGRzAyVGRPQWpTU1dDUS1jMCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIQDETyxhvOeiaRBlNhGHrfB5oCIo7B2JyZpcOkIgB_QMRgIgb-lWjmPVVXPdTW0kRj9QmxuDdoygRQT-FbAZIhgjDUI"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: agent_id",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000029",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":43,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000029\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"UEE3ChYI7HBlHXMoP0dD6Q\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiOUlTX0tITlkyWHEwRVZETHNzVGJzSVNaVEk3RTNwWG1lMlp3dWpDM3I5SSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIQDPK1cVEIe1DtgeUHCu1Rb3RQz6v_PrJJv3QUrnCk_fwgIgPLc1Sw_o18CfLb6am_4MKq2YrzzZd0fPeYGU86Y3XI4"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: customer_id",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000030",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000030\",\"customer_id\":8,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"SLWw5wLAqj_ob4bmFxUf8A\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiUVNiRnFYbU5pM1Zqb3pYdnQ1UFhTZjhsVi05UmJacnhIc3BWeVF5TGF1WSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQCkmMwh1jBDKzBYZYwZOFCVsrAVvBC3rY2o4NMHbEm70wIhAOuumTn0eFuLc2pkIUU3YInCSNsvBwL_btkUyKic27zy"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: type (signiert als RUN_CMD, geliefert RUN_POWERSHELL)",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000031",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000031\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"Tf21YRmlryy6QeoLozNP7g\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_CMD\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoidng1TEw2aDhlSWlOeUZsLWhDT2lLOWtXbzNTdlBTLVZJbXBUSElDVHRxNCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEQCIHlb58vD1cIqJaWezk0gVURlSKFq9Y5m83QOWVOIqC1aAiBO4INPo56SlgwLktb7WGY58lcSGrad_MKJnbpmqUrmEA"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: command_id",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000032",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-ffffffffffff\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"hz1qT_8vIwy46zAPwWcM3A\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiNFE5R3RnM2dmRnFIdlpjWnZxLWJPck52d1BTM19FdGk3cWdWTzBaUW5NOCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQDTrLfht6aKkwDYdfEGC47h0rr25atOE3kds1HdeZarHAIhAPVBjVfT1e7Sz8yijWCXsosCD6Q1C1xUIcFCe9A518Qm"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: Skriptsignatur als Befehlssignatur (kind script)",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000033",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"kind\":\"script\",\"name\":\"Datenträger prüfen\",\"script_id\":12,\"sha256\":\"89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e\",\"v\":1,\"version\":3}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicWpQZTBEYUFkblFFS0dvUkxqZ2RUd0F3eWgtbV9TdDR3dzhRQk5oWlJ0NCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIQDZ5Lxqy0JqU3SxI0tXGnRQ_vFzI6KyoJcZwALQ96iLygIgIoQsWh3HG5ugu44JbxaUKadZyieAzCmW9SyPeSYO5_k"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: Skripttext nach dem Signieren geändert",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000035",
+        "type": "RUN_SCRIPT",
+        "params": {
+          "versionId": 31,
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "args": {
+            "Laufwerk": "C",
+            "Tief": true
+          }
+        },
+        "expiresAt": "2026-10-02T11:00:00.000Z",
+        "script": {
+          "language": "powershell",
+          "body": "# Datenträger prüfen\r\n$ErrorActionPreference = 'Stop'\r\nGet-Volume | Where-Object DriveLetter | Format-Table -AutoSize\r\nexit 0\r\nRemove-Item C:\\Daten -Recurse\r\n",
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "timeoutSeconds": 300,
+          "parameters": [
+            {
+              "name": "Laufwerk",
+              "type": "string"
+            },
+            {
+              "name": "Tief",
+              "type": "boolean"
+            }
+          ],
+          "scriptId": 12,
+          "version": 3
+        },
+        "script_signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"kind\":\"script\",\"name\":\"Datenträger prüfen\",\"script_id\":12,\"sha256\":\"89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e\",\"v\":1,\"version\":3}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicWpQZTBEYUFkblFFS0dvUkxqZ2RUd0F3eWgtbV9TdDR3dzhRQk5oWlJ0NCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEQCICrs1tvHoUP8IVkVway1OUtnpRgzht1nuvPer2WbsLmWAiBXN26m1Z2L9b27bEcMga8w2w8e5LSc0QLYc8t6UsMt9w"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: Skriptversion",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000036",
+        "type": "RUN_SCRIPT",
+        "params": {
+          "versionId": 31,
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "args": {
+            "Laufwerk": "C",
+            "Tief": true
+          }
+        },
+        "expiresAt": "2026-10-02T11:00:00.000Z",
+        "script": {
+          "language": "powershell",
+          "body": "# Datenträger prüfen\r\n$ErrorActionPreference = 'Stop'\r\nGet-Volume | Where-Object DriveLetter | Format-Table -AutoSize\r\nexit 0\r\n",
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "timeoutSeconds": 300,
+          "parameters": [
+            {
+              "name": "Laufwerk",
+              "type": "string"
+            },
+            {
+              "name": "Tief",
+              "type": "boolean"
+            }
+          ],
+          "scriptId": 12,
+          "version": 3
+        },
+        "script_signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"kind\":\"script\",\"name\":\"Datenträger prüfen\",\"script_id\":12,\"sha256\":\"89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e\",\"v\":1,\"version\":4}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFRJdFFSRkxRYWItMUhfVi1MajdPVFZ1dGlBOGpUOVVTRVJ1U0VGcnhNZyIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIQDFa2Q48NiEq7a7Why-rdYk5RvLQzj7ADY9AgxC_wqEZgIgTjV1uSQcSL_lSa4Jm2fnCu-IfAHudH1vEZHB2UVtvE0"
+        }
+      }
+    },
+    {
+      "name": "passt nicht: Geheimnisse nach dem Signieren geändert",
+      "expect": "mismatch",
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000037",
+        "type": "RUN_SCRIPT",
+        "params": {
+          "versionId": 31,
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "args": {
+            "Laufwerk": "C",
+            "Tief": true
+          }
+        },
+        "expiresAt": "2026-10-02T11:00:00.000Z",
+        "script": {
+          "language": "powershell",
+          "body": "# Datenträger prüfen\r\n$ErrorActionPreference = 'Stop'\r\nGet-Volume | Where-Object DriveLetter | Format-Table -AutoSize\r\nexit 0\r\n",
+          "sha256": "89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e",
+          "timeoutSeconds": 300,
+          "parameters": [
+            {
+              "name": "Laufwerk",
+              "type": "string"
+            },
+            {
+              "name": "Tief",
+              "type": "boolean"
+            }
+          ],
+          "scriptId": 12,
+          "version": 3
+        },
+        "secrets": {
+          "ApiSchluessel": "anders"
+        },
+        "script_signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"kind\":\"script\",\"name\":\"Datenträger prüfen\",\"script_id\":12,\"sha256\":\"89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e\",\"v\":1,\"version\":3}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicWpQZTBEYUFkblFFS0dvUkxqZ2RUd0F3eWgtbV9TdDR3dzhRQk5oWlJ0NCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEUCIQCsKuqDJXzcKKJNVx1XJS6iT51ojquYTRAgBJyrsJmYZwIgHlLzAqJo80xgGOsDcL92U8Csq72WBP6u6MLSE6AWcds"
+        },
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000037\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"Wqp8lJk_nXcSCxc8oM-psg\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"169157328564eded9096765b1078221f5d361659ebd6ad6d94a1ec377a64048a\",\"script_sha256\":\"89e36f96330efe876256dc094619e3232903209026e0c65962f6b86a74d31a1e\",\"secrets_sha256\":\"9161d52a73d7a0de4853059bb5918a40b9ffc81cb3df5ef20db70508382f44cb\",\"type\":\"RUN_SCRIPT\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRVNSN2xHN0g4bi1nZEM2Mk91SjM4ejFseE5WemREekNvNWx6NlNXVnJMSSIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEYCIQDMq5C8LYTdzQMN0s1uSU9T194t-qud_4-yjckC399meQIhAKYeIVEW91aWo03tnI9LmoWtBcwt-Yo5I8wqeOVpAWJI"
+        }
+      }
+    },
+    {
+      "name": "ohne Vertrauensliste: gültig signiert, aber keine Liste",
+      "expect": "no_trustlist",
+      "without_trustlist": true,
+      "command": {
+        "id": "9b2f6a1c-0d3e-4f5a-8b6c-000000000038",
+        "type": "RUN_POWERSHELL",
+        "params": {
+          "command": "Get-Service | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 5\r\nWrite-Output \"Grüße – fertig ✓\"",
+          "timeoutSeconds": 300
+        },
+        "expiresAt": "2026-10-02T10:30:00.000Z",
+        "signature": {
+          "v": 1,
+          "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+          "payload": "{\"agent_id\":42,\"command_id\":\"9b2f6a1c-0d3e-4f5a-8b6c-000000000038\",\"customer_id\":7,\"expires_at\":\"2026-10-02T10:10:00.000Z\",\"kind\":\"command\",\"machine_guid\":\"6c1f2d4e-9a3b-4c5d-8e7f-0a1b2c3d4e5f\",\"nonce\":\"Uo2kZNAvP4RMDhOW92ra-w\",\"not_before\":\"2026-10-02T09:59:00.000Z\",\"params_sha256\":\"f6ccaa98469983993950f3855661262e45f724942621221c4af92ee434a020b4\",\"script_sha256\":null,\"secrets_sha256\":null,\"type\":\"RUN_POWERSHELL\",\"v\":1}",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoickdiMy1FWkJTRWVDTW5BUzl0MlpKS2Q0cU1GaVFSS09BWElWaWhWY0hUNCIsIm9yaWdpbiI6Imh0dHBzOi8vZG9rdS5leGFtcGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "authenticator_data": "myY_vLWJhTE3sz3cr6W8xUA0ZOrU2nZtD4GTSL-NRywFAAAABw",
+          "signature": "MEQCIEDjLMnH7tJ6IvEzY6BFqyRKSWOTNRz-Avt83-WkzUzbAiBpSj8hca9SUbgmntmUKQBiD0Cfdcoh_lg3ncz3C5-Qqw"
+        }
+      }
+    }
+  ]
+}

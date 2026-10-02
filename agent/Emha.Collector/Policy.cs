@@ -52,6 +52,10 @@ internal static class Policy
         ["userHelpEnabled"] = true,
         ["updateChannel"] = "stable",
         ["updateRing"] = 3,
+        // 2.8, Signaturformat v1 §5: off | warn | enforce. Fehlt das Feld (Server vor H2), gilt off —
+        // das Verhalten bis 2.7. Der Block "canary" (Köderdateien) hat keine Vorgabe hier: fehlt er,
+        // ist die Funktion aus (Core/CanaryLogic.cs, CanaryConfig.Off).
+        ["signedCommands"] = "off",
     };
 
     // Beim Dienststart: den zuletzt bekannten Stand laden, damit ein Neustart ohne Netz nicht
@@ -113,6 +117,12 @@ internal static class Policy
             if (_values.TryGetValue(key, out var el) && el.ValueKind == JsonValueKind.String) return el.GetString() ?? "";
         }
         return Defaults.TryGetValue(key, out var d) ? d as string ?? "" : "";
+    }
+
+    // Ein verschachtelter Block (z. B. "canary") als Kopie; default, wenn er fehlt.
+    public static JsonElement Element(string key)
+    {
+        lock (Gate) return _values.TryGetValue(key, out var el) ? el.Clone() : default;
     }
 
     public static int Int(string key)

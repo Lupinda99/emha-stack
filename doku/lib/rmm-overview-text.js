@@ -384,6 +384,7 @@ const AUDIT_ENTITY = {
   rmm_policies: "Richtlinie", rmm_mesh_users: "Fernsteuerungs-Benutzer", rmm_intake: "Datenübernahme vom Agenten",
   rmm_hold_settings: "Bedenkzeit-Einstellung", rmm_file_transfers: "Dateiübertragung", rmm_backup_jobs: "Sicherungsjob",
   rmm_backup_agents: "Sicherung", rmm_av_agents: "Virenschutz", rmm_agent_versions: "Versionsmatrix",
+  rmm_signing_keys: "Signierschlüssel", rmm_trustlist: "Vertrauensliste",
 };
 
 const AUDIT_ACTION = {
@@ -414,6 +415,9 @@ const AUDIT_ACTION = {
   "remote-session": "Sitzung", "command-created": "angelegt", "command-cancelled": "abgebrochen", "command-cancel-result": "Abbruch gemeldet",
   "command-success": "erledigt", "command-failed": "fehlgeschlagen", "command-warning": "mit Warnung erledigt", "command-expired": "abgelaufen",
   "update-installed": "Agent-Update installiert", "update-failed": "Agent-Update fehlgeschlagen",
+  // Signierte Befehle (Paket H2).
+  "signing-key-added": "Signierschlüssel registriert", "signing-key-revoked": "Signierschlüssel widerrufen", "trustlist-uploaded": "Vertrauensliste hochgeladen",
+  "command-signed": "signiert", "command-unsigned": "ohne Signatur freigegeben", "signature-rejected": "Signatur abgelehnt", "version-signed": "Version signiert",
 };
 // Aktionen mit Vorsilbe: rejected-<Grund> (abgelehnte Agent-Anfrage).
 function auditActionLabel(action) {

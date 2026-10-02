@@ -434,3 +434,16 @@ test("trackPresence: Zuhörer erst nach dem COMMIT, nie bei ROLLBACK", async () 
     off();
   }
 });
+
+test("Signierte Befehle (Paket H2): rmm.signature_rejected mit Gerät, Klasse, Ablehnendem und Befehlstyp — nie Nutzlast", async () => {
+  await dokuEvents.signatureRejected(pool, { id: 7, customer_id: 3, general_device_id: 41, hostname: "SRV-FILE01" }, { cls: "unknown_key", by: "server", type: "RUN_POWERSHELL" });
+  await dokuEvents.signatureRejected(pool, { id: 8, customer_id: 3, general_device_id: null, hostname: "nb-neu" }, { cls: "missing", by: "agent" });
+  const [dev, ag] = outbox();
+  assert.equal(dev.type, "rmm.signature_rejected");
+  assert.equal(dev.customer_id, "central-3");
+  assert.equal(dev.subject.ref, "emha:doku:device:g41");
+  assert.deepEqual(dev.data, { device: "SRV-FILE01", class: "unknown_key", by: "server", command: "RUN_POWERSHELL" });
+  assert.equal(ag.subject.type, "agent");
+  assert.deepEqual(ag.data, { device: "nb-neu", class: "missing", by: "agent" });
+  assert.equal(lib.validateEvent(dev, { app: "doku" }).error, undefined);
+});
