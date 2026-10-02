@@ -1964,21 +1964,21 @@ async function runTimeline(pool) {
         ORDER BY c.id LIMIT 1`, [c.name, ACTOR, RMM_MARKER]);
     if (!own.rows.length) continue;
     const customerId = own.rows[0].id;
+    // Kein Marker-Tor: seedTimelineRows ist je Ereignisart idempotent (Nachzug hardware.changed und
+    // Bündelgruppe, rl-fix2). Der Marker steht nur für den ersten Lauf im Verlauf.
     const done = await pool.query(`SELECT 1 FROM audit_log WHERE customer_id = $1 AND actor = $2 AND entity_type = $3 LIMIT 1`, [customerId, ACTOR, TIMELINE_MARKER]);
-    if (done.rows.length) {
-      console.log(`Geräte-Ereignisse übersprungen: "${c.name}" hat die Demo-Daten bereits.`);
-      continue;
-    }
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
       const out = await rmmSeed.seedTimelineForCustomer(client, c, customerId, { counts: {} });
-      await client.query(
-        `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
-         VALUES ($1, $2, $3, 'Geräte-Ereignisse-Demo', 'created', $4, $5)`,
-        [customerId, c.name, TIMELINE_MARKER, `Geräte-Ereignisse aus seed-demo-rmm.js (frei erfunden)${out.skipped ? ` — ${out.skipped}` : ""}`, ACTOR]);
+      if (!done.rows.length) {
+        await client.query(
+          `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+           VALUES ($1, $2, $3, 'Geräte-Ereignisse-Demo', 'created', $4, $5)`,
+          [customerId, c.name, TIMELINE_MARKER, `Geräte-Ereignisse aus seed-demo-rmm.js (frei erfunden)${out.skipped ? ` — ${out.skipped}` : ""}`, ACTOR]);
+      }
       await client.query("COMMIT");
-      console.log(out.skipped ? `Geräte-Ereignisse: "${c.name}" ${out.skipped}.` : `Geräte-Ereignisse angelegt: "${c.name}"`);
+      console.log(out.skipped ? `Geräte-Ereignisse übersprungen: "${c.name}" ${out.skipped}.` : `Geräte-Ereignisse angelegt: "${c.name}"`);
       if (!out.skipped) console.log(formatRmmCounts(out.counts, "    "));
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
