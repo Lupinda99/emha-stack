@@ -138,7 +138,8 @@ Listen-Vektoren ergeben im Server dieselbe Klasse wie im Agenten (`doku/lib/weba
    gezeigt ab „warnen“. Ablehnung durch das Gerät (failed, Exitcode 7, „Signatur: …“) und durch den Server erzeugen
    Verlauf `signature-rejected` und das Ereignis `rmm.signature_rejected` (warning; Gerät, Klasse, wer abgelehnt hat).
 11. **Offen (Backlog 2.9, §7.10)**: der Modus kommt unsigniert mit der Richtlinie — ein übernommener Server kann auf
-   „aus“ zurückschalten. Vorschlag: signierter Mindestmodus in der Vertrauensliste.
+   „aus“ zurückschalten, ebenso eine gestohlene Sitzung mit dem Recht, Richtlinien zu ändern. Vorschlag: signierter
+   Mindestmodus in der Vertrauensliste (oder Herabsetzen nur mit WebAuthn-Bestätigung).
 12. **CMD-Skripte (Review Welle H)**: eine reine Skriptsignatur (Stufe 1) bindet weder `params.args` noch die
    Geheimnisse. cmd.exe setzt `%EMHA_NAME%` als Text in die Zeile und liest sie danach — ein Wert mit
    `& | < > ^ " ( ) % !` oder einem Steuerzeichen wäre dort Code. Für `script.language == "cmd"` ohne Befehlssignatur

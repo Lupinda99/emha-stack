@@ -1311,7 +1311,8 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
 - Automatisch „Fernsteuerung einrichten“ und die Neustart-Steuerung auf Servern pausieren in „erzwingen“ —
   dort geht beides nur von Hand mit Signatur.
 - Der Modus selbst kommt (noch) unsigniert mit der Richtlinie; ein vollständig übernommener Server könnte auf
-  „aus“ zurückschalten. Jeder Wechsel steht im Protokoll des Geräts (ein Herabsetzen deutlich markiert).
+  „aus“ zurückschalten — ebenso eine gestohlene Anmeldung mit dem Recht, Richtlinien zu ändern. Jeder Wechsel
+  steht im Protokoll des Geräts (ein Herabsetzen deutlich markiert) und im Verlauf der Richtlinie.
 
 ## Viele Geräte auf einmal
 

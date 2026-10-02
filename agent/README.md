@@ -350,8 +350,8 @@ Steuerzeichen maskiert. Testvektoren aus einer unabhängigen JS-Umsetzung: `Emha
 Klasse), erzeugt von `make-vectors.mjs`. Der Server kann dieselben Dateien prüfen.
 
 **Bekannte Grenze:** `signedCommands` kommt unsigniert mit der Richtlinie. Ein vollständig übernommener
-Server kann auf `off` zurückschalten; dagegen hilft erst ein signierter Mindestmodus (etwa in der
-Vertrauensliste) — offen für 2.9.
+Server kann auf `off` zurückschalten — ebenso eine gestohlene doku-Sitzung mit dem Recht, Richtlinien zu ändern;
+dagegen hilft erst ein signierter Mindestmodus (etwa in der Vertrauensliste) — offen für 2.9.
 
 ### Grundschutz-Felder
 
