@@ -261,6 +261,10 @@ async function renderRmmCustomers(query) {
     if (!x) return `<span class="muted">–</span>`;
     return `<a href="#/kunden/${c.id}/rmm?abschnitt=virenschutz" class="status-ok"><span aria-hidden="true">✓</span> ${x.devices}</a><span class="sr-only"> Geräte geschützt oder ohne Befund</span>`;
   };
+  // Hardwarealter: Geräte über fünf Jahre je Kunde, die Zahl führt in die Gerätetabelle mit dem Filter. Die Spalte gibt es nur,
+  // wenn irgendwo ein Anschaffungsdatum gepflegt ist; ohne Datum bei diesem Kunden steht ein Strich statt einer 0.
+  const hwOn = o.customers.some((c) => (c.hw_dated || 0) > 0);
+  const hwCell = (c) => (c.hw_dated ? num(c.hw_old || 0, `#/kunden/${c.id}/geraete?alter=5`, "warn", "Geräte älter als 5 Jahre") : `<span class="muted">–</span>`);
   const compCell = (c) => {
     const x = compOf.get(c.id);
     if (!x || !x.total) return `<span class="muted">–</span>`;
@@ -285,6 +289,7 @@ async function renderRmmCustomers(query) {
     const avText = avParts.length ? avParts.join(", ") : m.avOld ? `${devs(m.avOld)} Signaturen veraltet` : a ? `${a.devices} in Ordnung` : "";
     return [c.name, m.agents, m.offline, m.hints, m.warnings, m.critical, m.updates,
       ...(sw ? [swText] : []), ...(bk ? [bkText] : []), ...(avs ? [avText] : []), m.unlinked,
+      ...(hwOn ? [c.hw_dated ? c.hw_old || 0 : ""] : []),
       ...(comp ? [x && x.total ? `${Math.round((x.compliant / x.total) * 100)} %` : "", failsText(c)] : [])];
   };
   const csvData = customers.map(csvOf);
@@ -308,14 +313,15 @@ async function renderRmmCustomers(query) {
       ${bk ? `<td data-label="Datensicherung" class="num">${bkCell(c, m)}</td>` : ""}
       ${avs ? `<td data-label="Virenschutz" class="num">${avCell(c, m)}</td>` : ""}
       <td data-label="Ohne Gerät" class="num">${num(m.unlinked, hrefOf(c, "ohne-geraet"), "warn", "Agenten ohne Gerät")}</td>
+      ${hwOn ? `<td data-label="> 5 Jahre" class="num">${hwCell(c)}</td>` : ""}
       ${comp ? `<td data-label="Compliance" data-card="status">${compCell(c)}${fails ? `<div class="text-xs muted"><span class="dt-clip dt-clip-viol" title="${escapeHtml(fails)}">${escapeHtml(fails)}</span></div>` : ""}</td>` : ""}
     </tr>`;
   };
-  const cols = ["Kunde", "Agenten", "Offline", "Hinweise", "Warnungen", "Fehler/Kritisch", "Updates ausstehend", ...(sw ? ["Software-Updates"] : []), ...(bk ? ["Datensicherung"] : []), ...(avs ? ["Virenschutz"] : []), "Ohne Gerät", ...(comp ? ["Compliance"] : [])];
+  const cols = ["Kunde", "Agenten", "Offline", "Hinweise", "Warnungen", "Fehler/Kritisch", "Updates ausstehend", ...(sw ? ["Software-Updates"] : []), ...(bk ? ["Datensicherung"] : []), ...(avs ? ["Virenschutz"] : []), "Ohne Gerät", ...(hwOn ? ["> 5 Jahre"] : []), ...(comp ? ["Compliance"] : [])];
   const csvCols = [...cols.slice(0, cols.length - (comp ? 1 : 0)), ...(comp ? ["Compliance", "Verstöße"] : [])];
   // Kopfzeilen dürfen umbrechen: „Fehler/Kritisch" hat sonst keine Umbruchstelle.
   const headHtml = (c) => (c === "Fehler/Kritisch" ? "Fehler/<wbr>Kritisch" : escapeHtml(c));
-  const numCol = new Set(["Agenten", "Offline", "Hinweise", "Warnungen", "Fehler/Kritisch", "Updates ausstehend", "Software-Updates", "Datensicherung", "Virenschutz", "Ohne Gerät"]);
+  const numCol = new Set(["Agenten", "Offline", "Hinweise", "Warnungen", "Fehler/Kritisch", "Updates ausstehend", "Software-Updates", "Datensicherung", "Virenschutz", "Ohne Gerät", "> 5 Jahre"]);
   const table = customers.length
     ? `<div class="table-wrap is-framed dt-wrap"><table class="data-table is-dense is-tight is-cards" id="rmm-cust-table">
         <caption class="sr-only">Kunden mit Agent</caption>

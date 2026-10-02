@@ -16,6 +16,8 @@ const Anthropic = require("@anthropic-ai/sdk");
 const { encryptField, decryptField, fieldAad, aadParts, isDecryptFailure } = require("./crypto-fields");
 const { parseScanFile, guessDeviceType, diffAgainstExisting } = require("./import-scan");
 const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
+const { importDate } = require("./lib/import-date");
+const deviceSearchQueries = require("./lib/device-search-queries");
 const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
 const deviceMerge = require("./device-merge");
@@ -2736,7 +2738,7 @@ function dateFieldValue(field, raw, label) {
   throw err;
 }
 
-const DATE_FIELD_LABELS = { ablaufdatum: "Ablaufdatum", warranty_until: "Garantie bis" };
+const DATE_FIELD_LABELS = { ablaufdatum: "Ablaufdatum", warranty_until: "Garantie bis", anschaffungsdatum: "Anschaffungsdatum" };
 
 // Weitere geprüfte Felder (Paket doku-passwort): IP, MAC, VLAN-ID — dieselbe Regel wie beim Datum,
 // nur mit der Feldart aus lib/field-validate.js. Ergebnis ist der normalisierte Wert.
@@ -3039,8 +3041,10 @@ registerRecordType(app, {
     // Geräteakte (Paket T2, 2026-09-24): Migration 032. TEXT wie ablaufdatum; seit dem
     // Tiefen-Audit (Befund 18) über dateFields geprüft und als ISO gespeichert.
     "warranty_until",
+    // Hardwarealter (Paket rl-suche-bericht): Migration 073, wie warranty_until ein ISO-Datum als TEXT.
+    "anschaffungsdatum",
   ],
-  dateFields: ["warranty_until"],
+  dateFields: ["warranty_until", "anschaffungsdatum"],
   // IP-Adresse(n) v4/v6 oder „DHCP", MAC-Adresse(n) normalisiert auf AA:BB:CC:DD:EE:FF.
   fieldTypes: [["ip_adresse", "ipList"], ["mac_adresse", "macList"]],
   encryptedField: "passwort",
@@ -3092,38 +3096,12 @@ app.get("/api/customers/:id/general-devices-list", async (req, res) => {
 app.get("/api/customers/:id/devices-overview", async (req, res) => {
   const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
   const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
-  const q = String(req.query.q || "").trim().slice(0, 80);
-  const params = [req.params.id];
-  let where = "gd.customer_id = $1";
-  if (q) {
-    params.push(`%${q}%`);
-    where += ` AND (gd.name ILIKE $2 OR gd.ip_adresse ILIKE $2 OR gd.geraetetyp ILIKE $2 OR gd.os ILIKE $2 OR COALESCE(l.name,'') ILIKE $2)`;
-  }
-  params.push(limit, offset);
-  const { rows } = await pool.query(
-    `SELECT gd.id, gd.name, gd.geraetetyp, gd.ip_adresse, gd.location_id,
-            gd.last_seen_at, gd.last_source, NULLIF(btrim(gd.os), '') AS os,
-            COALESCE(l.name, '') AS location_name,
-            (SELECT count(*)::int FROM rmm_sync_suggestions s
-              WHERE s.general_device_id = gd.id AND s.status = 'pending') AS pending_suggestions,
-            (SELECT count(*)::int FROM rmm_alerts al
-              WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) AS open_alerts,
-            (SELECT a.id FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.status <> 'revoked' LIMIT 1) AS agent_id,
-            -- Abschluss-Fixrunde 3 (Review M6): Tags für den Tag-Filter von Kunde › Geräte gleich mit,
-            -- statt die ganze Geräteliste ein zweites Mal zu laden.
-            COALESCE((SELECT array_agg(t.name ORDER BY lower(t.name)) FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id
-                       WHERE ta.entity_type = 'general_device' AND ta.entity_id = gd.id), '{}') AS tags,
-            count(*) OVER ()::int AS total
-       FROM general_devices gd
-       LEFT JOIN locations l ON l.id = gd.location_id
-      WHERE ${where}
-      ORDER BY COALESCE(l.name, 'ZZZ') , lower(gd.name)
-      LIMIT $${params.length - 1} OFFSET $${params.length}`,
-    params
-  );
-  const total = rows.length ? rows[0].total : (q ? 0 : (await pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1`, [req.params.id])).rows[0].n);
-  for (const r of rows) delete r.total;
-  res.json({ items: rows, total, offset, limit });
+  const q = String(req.query.q || "").trim().slice(0, 100);
+  // Ein Suchfeld für Name, IP, Typ, Betriebssystem, Standort, Seriennummer, MAC, Tags — und mit
+  // rmm.view auch Agent-Hostname und zuletzt angemeldeter Benutzer (lib/device-search.js). Jede Zeile
+  // sagt über match_reason, warum sie passt, wenn der Grund nicht in der Zeile steht.
+  const { items, total } = await deviceSearchQueries.devicesOverview(pool, req.params.id, { q, limit, offset, rmm: hasPermission(req, "rmm.view") });
+  res.json({ items, total, offset, limit });
 });
 
 // Ein Gerät mit allem, was die Detailansicht zeigt. Die Zugangsdaten hängen an der
@@ -5466,6 +5444,7 @@ app.post("/api/customers/:id/windows-import/commit", async (req, res) => {
           os: s.os,
           mac_adresse: "",
           bemerkungen: s.bemerkungen,
+          anschaffungsdatum: importDate(s.anschaffungsdatum),
           linked_device_id: "",
           location_id: deviceLocationId,
         },
@@ -5983,6 +5962,7 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
           os: s.os,
           mac_adresse: "",
           bemerkungen: s.bemerkungen,
+          anschaffungsdatum: importDate(s.anschaffungsdatum),
           linked_device_id: "",
           location_id: deviceLocationId,
         },
@@ -6109,6 +6089,7 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
         os: d.os,
         mac_adresse: d.mac_adresse,
         bemerkungen: d.bemerkungen,
+        anschaffungsdatum: importDate(d.anschaffungsdatum),
         linked_device_id: "",
         // Der vom RMM-Standort abgeleitete Vorschlag gewinnt vor dem pauschalen Import-Standort —
         // insertRecordRow prüft ohnehin, dass die Location zu diesem Kunden gehört.
@@ -6674,6 +6655,21 @@ async function globalSearch(q, { includeAgents = false } = {}) {
         link: searchLinks.recordHitLink(rt.urlSegment, r.customer_id, r.id),
       })
     );
+  }
+
+  // Vertiefte Gerätesuche (Paket rl-suche-bericht): Geräte, die nur über MAC (aa:bb wie AA-BB wie aabb),
+  // Tag, und mit rmm.view auch Seriennummer, Agent-Hostname oder angemeldeten Benutzer passen. Die
+  // Registry-Suche oben fand sie nicht; was sie schon fand (gleicher Link), steht nicht doppelt da.
+  // Zeile: Kunde · Gerät · Treffergrund (matchReason, in der Console-Antwort als „Treffer: …").
+  try {
+    const known = new Set(results.filter((r) => r.entityType === "general_device").map((r) => r.link));
+    for (const d of await deviceSearchQueries.extraDeviceHits(pool, q, { rmm: includeAgents, serial: includeAgents })) {
+      const link = searchLinks.recordHitLink("general-devices", d.customer_id, d.id);
+      if (known.has(link)) continue;
+      results.push({ type: "Gerät", entityType: "general_device", label: d.name, customerId: d.customer_id, customerName: d.customer_name, link, matchReason: d.match_reason });
+    }
+  } catch (err) {
+    console.error("Zusatzsuche Geräte fehlgeschlagen:", err.message);
   }
 
   // Reine Agent-Geräte (Nutzermeldung 2026-09-29): ein Rechner, der nur als RMM-Agent existiert, hat

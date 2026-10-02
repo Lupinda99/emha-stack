@@ -533,6 +533,8 @@ function allDevicesFiltersFromQuery(query) {
     q: q.get("q") || "", type: q.get("typ") || "", location: q.get("standort") || "", customer: q.get("kunde") || "",
     agent: q.get("agent") === "offline" ? "" : agentByHash[q.get("agent")] || (q.get("filter") === "agent" ? "any" : q.get("filter") === "ohne" ? "none" : ""),
     alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1",
+    // „Älter als 5 Jahre" (Hardwarealter, Migration 073): ?alter=5.
+    alter5: q.get("alter") === "5",
     page: Math.min(999999, Math.max(1, Number.parseInt(q.get("seite"), 10) || 1)),
     // D1 (Abschluss-Fixrunde): Zustand aus dem Lagebild (lib/rmm-fleet.js), serverseitig gefiltert.
     state: ALL_DEVICES_STATES.some(([k]) => k === stateParam) ? stateParam : "",
@@ -558,6 +560,7 @@ function allDevicesHash(f, activeOnly = false) {
   if (f.agent) p.set("agent", ALL_DEVICES_AGENT_HASH[f.agent]);
   if (f.alerts) p.set("alarme", "1");
   if (f.reboot) p.set("neustart", "1");
+  if (f.alter5) p.set("alter", "5");
   if (f.state) p.set("zustand", f.state);
   if (f.sort) p.set("sortierung", f.sort);
   if (f.flag) p.set("filter", f.flag);
@@ -570,7 +573,7 @@ function allDevicesHash(f, activeOnly = false) {
 function allDevicesApiUrl(f, activeOnly) {
   const p = new URLSearchParams({ activeOnly: activeOnly ? "1" : "0", page: String(f.page) });
   for (const k of ["q", "type", "location", "customer", "agent"]) if (f[k]) p.set(k, f[k]);
-  for (const k of ["alerts", "reboot"]) if (f[k]) p.set(k, "1");
+  for (const k of ["alerts", "reboot", "alter5"]) if (f[k]) p.set(k, "1");
   if (f.state) p.set("state", f.state);
   if (f.sort) p.set("sort", f.sort);
   if (f.flag) p.set("flag", f.flag);

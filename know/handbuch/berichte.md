@@ -55,6 +55,24 @@ Zustände stehen als Wort und Zeichen, nie nur als Farbe: „✕ überfällig se
   Sonderalarme (Vorfall-Modus, Gesundheits-Tor, Standort offline) zählen nicht.
 - **Fristen**: gerechnet ab dem Tag der Erstellung, nicht ab dem Berichtsmonat.
 
+# Hardwarealter im RMM-Monatsbericht
+
+Der **RMM-Monatsbericht** (PDF je Kunde, [Dokumentation](app:doku) → RMM → Monatsberichte oder im Kundenkopf
+„Monatsbericht“) hat den Abschnitt **Hardwarealter**. Er rechnet aus dem **Anschaffungsdatum** der
+dokumentierten Geräte, gezählt ab dem Tag der Erstellung (Berliner Ortszeit), und zeigt:
+
+- die **Verteilung**: unter 3 Jahre, 3 bis 5 Jahre, über 5 Jahre, dazu in der Übersicht die Zeile „Hardware
+  älter als 5 Jahre: n von m Geräten mit Anschaffungsdatum“;
+- die **ältesten zehn Geräte** mit Anschaffung, Alter in Jahren und **Garantie-Stand** („Garantie bis …“,
+  „Garantie abgelaufen am …“ oder „Garantie unbekannt“).
+
+Ist bei keinem Gerät des Kunden ein Datum gepflegt, steht nur der Satz **„Keine Anschaffungsdaten
+gepflegt.“**. Geräte ohne Datum zählen nirgends mit, das Alter wird nie geschätzt. Das Datum pflegst du im
+Geräteformular, über den Excel-Import oder den kombinierten Geräte-Import; siehe
+[Kunden dokumentieren](kapitel:kunden-dokumentieren). Im RMM-Dashboard (Reiter Kunden) steht dazu die Spalte
+**> 5 Jahre**, sobald irgendwo ein Datum steht; die Zahl führt in die Gerätetabelle des Kunden mit dem Filter
+„Älter als 5 Jahre“.
+
 # Monatsübersicht aller Kunden (CSV)
 
 Im Reiter Monatsberichte: **„Monatsübersicht (CSV)“** neben „Alle als ZIP“. Die Datei hat **eine Zeile je

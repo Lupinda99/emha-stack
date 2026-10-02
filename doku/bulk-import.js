@@ -112,6 +112,8 @@ const FIELD_ALIASES = {
   os: ["betriebssystem", "os", "system"],
   mac_adresse: ["mac", "macadresse", "macaddress"],
   bemerkungen: ["bemerkung", "bemerkungen", "notiz", "notizen", "kommentar", "sonstiges"],
+  // Hardwarealter (Migration 073): „Anschaffungsdatum", „Kaufdatum" … — das Datum prüft der Import vor dem Speichern.
+  anschaffungsdatum: ["anschaffungsdatum", "anschaffung", "angeschafft", "angeschafftam", "kaufdatum", "gekauftam", "beschafft", "purchasedate"],
   sonstiges: ["sonstiges", "sontiges", "bemerkung", "bemerkungen", "notiz", "notizen", "kommentar"],
   bemerkung: ["bemerkung", "bemerkungen", "notiz", "notizen", "kommentar", "sonstiges"],
   email: ["email", "emailadresse", "mail"],
