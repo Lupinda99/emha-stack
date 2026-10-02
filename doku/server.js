@@ -35,6 +35,8 @@ const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
 const assistantForeign = require("./lib/assistant-foreign");
 const commandQueue = require("./command-queue");
+// Signierte RMM-Befehle (Paket H2): WebAuthn-Signaturen, Vertrauensliste, Modi (lib/signing.js).
+const signing = require("./lib/signing");
 const enrollGuard = require("./lib/enroll-guard");
 const auditRedact = require("./lib/audit-redact");
 const policyStore = require("./policy-store");
@@ -256,6 +258,8 @@ app.use(
     grundschutzAttention: (opts) => require("./lib/compliance-store").attentionItems(pool, opts),
     // „Dauerwartung prüfen“: Einzelfenster über 7 Tage (Wartung-Delta, Paket G1).
     maintenanceAttention: (opts) => require("./lib/maintenance").attentionItems(pool, opts),
+    // „n Skripte unsigniert – Automatik ausgesetzt“ / „n unsignierte Befehle in 24 h“ (Paket H2).
+    signatureAttention: (opts) => require("./lib/signing").attentionItems(pool, opts),
   })
 );
 
@@ -3907,12 +3911,17 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   // Implementierung statt zweier (Review Welle 3). Die Prüfungen oben bleiben für die
   // ausführlichen Meldungen und die „denied"-Einträge im Verlauf.
   const params = req.body?.params && typeof req.body.params === "object" ? req.body.params : {};
-  const out = await commandQueue.enqueue(pool, { agent, type, params, createdBy: currentUser(req), logAudit });
+  // Signierte Befehle (Paket H2): mit dem Signier-Kontext des Browsers (lib/signing.js contextFrom).
+  const out = await commandQueue.enqueue(pool, { agent, type, params, createdBy: currentUser(req), logAudit, signing: signing.contextFrom(req, currentUser) });
   if (out.error) return res.status(/Neustarts/.test(out.error) ? 429 : 409).json({ error: out.error });
+  // Wartet auf die Signatur des Technikers: 202 mit Nutzlast; die Oberfläche (public/rmm-signing-ui.js)
+  // signiert und schickt POST /api/commands/:id/signature — erst dann ist der Befehl zustellbar.
+  if (out.awaitingSignature) return res.status(202).json(signing.awaitingResponse(out, { id: out.id, expiresAt: out.expiresAt }));
   if (out.held) {
     const { notice, ...held } = out;
     return res.status(202).json({ ...(await commandForClient(out.id)), ...held });
   }
+  const signatureNotice = out.signatureNotice ? { signatureNotice: out.signatureNotice } : {};
 
   // wait (Sekunden, max 30): für die Werkzeuge der Geräteansicht. Der Techniker klickt „Dienste"
   // und will die Liste sehen, nicht eine Befehls-ID. Kommt in der Zeit nichts, liefert die Antwort
@@ -3920,9 +3929,9 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   const wait = Math.min(30, Math.max(0, parseInt(req.body?.wait, 10) || 0));
   if (wait > 0) {
     await commandBus.waitForCommand(out.id, wait * 1000);
-    return res.json(await commandForClient(out.id));
+    return res.json({ ...(await commandForClient(out.id)), ...signatureNotice });
   }
-  res.json({ id: out.id, expiresAt: out.expiresAt });
+  res.json({ id: out.id, expiresAt: out.expiresAt, ...signatureNotice });
 });
 
 
@@ -3930,12 +3939,15 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
 async function commandForClient(id) {
   const { rows } = await pool.query(
     `SELECT c.id, c.agent_id, c.type, c.params, c.status, c.created_by, c.created_at, c.expires_at, c.delivered_at, c.finished_at,
-            c.exit_code, c.output, c.result, h.hold_until
+            c.exit_code, c.output, c.result, h.hold_until,
+            c.signature_required, c.signature_mode, c.signature_state, c.signature_kid, c.signed_by
        FROM rmm_commands c LEFT JOIN rmm_holds h ON h.command_id = c.id AND h.status = 'waiting' WHERE c.id = $1`,
     [id]
   );
-  const c = rows[0];
-  if (!c) return null;
+  if (!rows[0]) return null;
+  // Signatur (Paket H2): signiert von/Schlüssel und das Ergebnis des Geräts als Wort (ab „warnen").
+  await signing.decorate(pool, rows);
+  const { signature_required: _r, signature_mode: _m, signature_state: _s, signature_kid: _k, signed_by: _b, ...c } = rows[0];
   return { ...c, expiresAt: c.expires_at, held: c.status === "held", done: ["success", "failed", "warning", "expired", "cancelled"].includes(c.status) };
 }
 
@@ -3964,15 +3976,18 @@ app.get("/api/agents/:id/commands", async (req, res) => {
   const agentRow = (await pool.query(`SELECT agent_version FROM rmm_agents WHERE id = $1`, [req.params.id])).rows[0];
   const { rows } = await pool.query(
     `SELECT c.id, c.type, c.params, c.status, c.created_by, c.created_at, c.expires_at, c.delivered_at, c.finished_at, c.exit_code, c.output,
-            h.hold_until
+            h.hold_until, c.signature_required, c.signature_mode, c.signature_state, c.signature_kid, c.signed_by
        FROM rmm_commands c LEFT JOIN rmm_holds h ON h.command_id = c.id AND h.status = 'waiting'
       WHERE c.agent_id = $1 ORDER BY c.created_at DESC LIMIT $2`,
     [req.params.id, limit]
   );
+  // Signatur (Paket H2): signiert von/Schlüssel und das Ergebnis des Geräts als Wort (ab „warnen").
+  await signing.decorate(pool, rows);
   // Ausgaben nur für Typen, die der Nutzer selbst anlegen dürfte (siehe GET /api/commands/:id).
   for (const r of rows) {
     const def = commandState.commandDef(r.type);
     if (def && !hasPermission(req, def.permission)) r.output = r.output ? "(Ausgabe nur mit dem Recht für diesen Befehl sichtbar)" : "";
+    for (const k of ["signature_required", "signature_mode", "signature_state", "signature_kid", "signed_by"]) delete r[k];
   }
   res.json({ items: rows, types: commandState.publicCatalog(), features: commandState.agentFeatures(agentRow?.agent_version) });
 });
@@ -4695,6 +4710,21 @@ const incidentRoutes = require("./incident-routes").register(app, {
   revokeRemote: (deviceId, actor) => revokeRemoteForLock({ scope: "device", id: deviceId, level: "all", reason: "vorfall", actor }, { deviceId, entityName: `Gerät ${deviceId}` }),
 });
 require("./terminal-routes").register(app, { pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent });
+// Signierte RMM-Befehle (Paket H2): Signierschlüssel, Vertrauensliste, Signaturen (signing-routes.js).
+signing.configure({ domain: DOMAIN, brandName: BRAND_NAME, baseUrl: process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}` });
+require("./signing-routes").register(app, {
+  pool, requirePermission, logAudit, currentUser, isAdminReq, headerUtf8,
+  commandForClient: (id) => commandForClient(id), waitForCommand: (id, ms) => commandBus.waitForCommand(id, ms),
+});
+// Unsignierte Befehle nach 5 Minuten verwerfen, Sperrprotokoll der Automatik nach 30 Tagen leeren.
+setInterval(async () => {
+  try {
+    const n = await signing.expireAwaiting(pool, { logAudit });
+    if (n) console.log(`Signierte Befehle: ${n} nicht signierte Befehle verworfen`);
+  } catch (err) {
+    console.error("Signierte Befehle (Aufräumen):", err.message);
+  }
+}, 60 * 1000).unref();
 const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
 });

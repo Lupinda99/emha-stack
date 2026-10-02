@@ -748,7 +748,7 @@ function sortAttentionItems(items) {
   });
 }
 
-async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention } = {}) {
+async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention } = {}) {
   const index = await customerIndex(pool);
   const items = [];
 
@@ -1089,6 +1089,20 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       })));
     } catch (err) {
       console.error("Attention (Dauerwartung):", err.message);
+    }
+  }
+
+  // Signierte Befehle (Paket H2): „n Skripte unsigniert – Automatik ausgesetzt“ (erzwingen) und „n unsignierte
+  // Befehle in 24 h“ (warnen). Die Zeilen kommen von außen (server.js: signatureAttention, lib/signing.js);
+  // link(localId, hash) zeigt je Befund auf die passende Seite. Scheitert das, fehlt nur dieser Befund.
+  if (typeof signatureAttention === "function") {
+    try {
+      items.push(...(await signatureAttention({
+        link: (localId, hash) => deepLink(domain, index, localId, hash),
+        customer: (localId) => attentionCustomer(index, localId),
+      })));
+    } catch (err) {
+      console.error("Attention (signierte Befehle):", err.message);
     }
   }
 
@@ -1440,7 +1454,7 @@ async function buildReconcile(pool) {
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
 // `auditExport` (P12, zentrales Protokoll): Handler aus lib/audit-export.js für /audit-export —
 // dieselbe Prüfung wie die Console-Pfade, Absender aber nur settings.
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention }) {
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
@@ -1473,7 +1487,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
         .catch(next);
     }
     if (path === "/attention") {
-      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention })
+      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention })
         .then((data) => res.json(data))
         .catch(next);
     }
