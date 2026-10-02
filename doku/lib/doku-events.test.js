@@ -210,3 +210,93 @@ test("Outbox-Handler der Bibliothek sind verfügbar", () => {
   assert.equal(typeof h.status, "function");
   assert.equal(typeof h.retry, "function");
 });
+
+// --- Zuhörer im Prozess (Paket P5 automation) -------------------------------------------------------
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("Zuhörer: bekommt die lokale Sicht (Kunde, Gerät, Daten), entkoppelt vom Aufrufer", async () => {
+  const seen = [];
+  const off = dokuEvents.subscribe((ev) => { seen.push(ev); });
+  try {
+    await dokuEvents.patchFailed(pool, { id: 5, customer_id: 3, general_device_id: 41, hostname: "pc41" }, [{ update_id: "u1", kb: "KB1" }]);
+    assert.equal(seen.length, 0, "erst nach setImmediate — der Aufrufer wartet nie auf Zuhörer");
+    await tick();
+    assert.equal(seen.length, 1);
+    const ev = seen[0];
+    assert.equal(ev.type, "patch.failed");
+    assert.equal(ev.customerId, 3);
+    assert.equal(ev.deviceId, 41);
+    assert.equal(ev.agentId, null);
+    assert.deepEqual(ev.data, { count: 1, kbs: ["KB1"] });
+    assert.equal(ev.source, "");
+    assert.equal(ev.eventId, outbox()[0].event_id, "dieselbe Kennung wie in der Outbox");
+  } finally {
+    off();
+  }
+});
+
+test("Zuhörer ohne Outbox: Ereignisse erreichen ihn trotzdem; ein werfender Zuhörer kippt nichts", async () => {
+  dokuEvents.useForTests({ emitter: null, pool });
+  const seen = [];
+  const offA = dokuEvents.subscribe(() => { throw new Error("kaputt"); });
+  const offB = dokuEvents.subscribe((ev) => { seen.push(ev.type); });
+  const original = console.warn;
+  console.warn = () => {};
+  try {
+    const out = await dokuEvents.avThreat(pool, { id: 7, customer_id: 3, hostname: "nb7" }, [{ name: "EICAR" }]);
+    assert.equal(out, null, "ohne Outbox keine Kennung");
+    await tick();
+    assert.deepEqual(seen, ["av.threat"]);
+  } finally {
+    console.warn = original;
+    offA();
+    offB();
+  }
+});
+
+test("Schleifenschutz: Ereignisse aus einer Automatik tragen source: automation (auch in der Outbox)", async () => {
+  const seen = [];
+  const off = dokuEvents.subscribe((ev) => { seen.push(ev); });
+  try {
+    assert.equal(dokuEvents.inAutomation(), false);
+    await dokuEvents.asAutomation(async () => {
+      assert.equal(dokuEvents.inAutomation(), true);
+      await dokuEvents.patchFailed(pool, { id: 5, customer_id: 3, general_device_id: 41, hostname: "pc41" }, [{ update_id: "u1" }]);
+    });
+    await tick();
+    assert.equal(seen[0].source, "automation");
+    assert.equal(outbox()[0].data.source, "automation");
+    assert.equal(lib.validateEvent(outbox()[0], { app: "doku" }).error, undefined);
+  } finally {
+    off();
+  }
+});
+
+test("trackPresence: Zuhörer erst nach dem COMMIT, nie bei ROLLBACK", async () => {
+  const now = Date.now();
+  setup({
+    agents: [{ id: 2, customer_id: 3, general_device_id: 41, hostname: "srv01", device_name: "SRV-01", last_seen_at: new Date(now - 3600_000).toISOString() }],
+    presence: [{ agent_id: 2, online: true }],
+  });
+  const seen = [];
+  const off = dokuEvents.subscribe((ev) => { seen.push(ev.type); });
+  try {
+    await dokuEvents.trackPresence(pool, { now });
+    await tick();
+    assert.deepEqual(seen, ["device.offline"]);
+    // Zweiter Fall: COMMIT scheitert (meldet ROLLBACK) → kein Zuhörer.
+    seen.length = 0;
+    const failing = {
+      ...pool,
+      async connect() {
+        return { release() {}, query: async (sql, params) => (sql === "COMMIT" ? { rows: [], command: "ROLLBACK" } : pool.query(sql, params)) };
+      },
+    };
+    pool.pres.set(2, true);
+    await dokuEvents.trackPresence(failing, { now });
+    await tick();
+    assert.deepEqual(seen, []);
+  } finally {
+    off();
+  }
+});

@@ -4732,6 +4732,15 @@ require("./policy-routes").register(app, {
 require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
 require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+// Automatik „Ereignis → Bedingung → Aktionen“ (Paket P5, Migration 075): Routen, Engine an den
+// Ereignissen von doku (lib/doku-events.js, in-process), Minutentakt unten.
+require("./automation-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+const automationEngine = require("./lib/automation-engine");
+automationEngine.configure({
+  pool, logAudit, groupMembers: rmmMonitor.groupMembers,
+  baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(//+$/, ""),
+});
+automationEngine.attach();
 // Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3, lib/rmm-hold.js): Routen, Abhängigkeiten
 // und unten der Takt, der fällige Anträge freigibt.
 require("./hold-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
@@ -4995,6 +5004,16 @@ setInterval(async () => {
     if (r && r.started) console.log(`Jobs: ${r.started} per Zeitplan gestartet`);
   } catch (err) {
     console.error("Job-Lauf fehlgeschlagen:", err.message);
+  }
+}, 60 * 1000).unref();
+// Automatik-Regeln (lib/automation-engine.js): hängende Läufe weiterschalten (Befehlsende verpasst,
+// Neustart), nach 24 h aufgeben.
+setInterval(async () => {
+  try {
+    const r = await automationEngine.tick();
+    if (r && (r.advanced || r.timedOut)) console.log(`Automatik: ${r.advanced} Läufe weitergeschaltet, ${r.timedOut} nach 24 h aufgegeben`);
+  } catch (err) {
+    console.error("Automatik-Takt fehlgeschlagen:", err.message);
   }
 }, 60 * 1000).unref();
 // Bedenkzeit: alle 30 s fällige Anträge freigeben (jeder wird atomar beansprucht).
