@@ -15,7 +15,7 @@
 # Geheimnisse (DOKU_ENCRYPTION_KEY, Postgres-Passwort) liest der VPS in-process aus
 # /opt/stack-staging/.env; sie tauchen weder hier noch in argv oder Ausgaben auf. Der
 # Verschlüsselungsschlüssel muss der von Staging sein, weil doku_dev deren Chiffrate enthält.
-# Prod (/opt/stack, stack_internal) wird nie berührt.
+# Prod (/opt/stack, stack_db) wird nie berührt.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -50,15 +50,18 @@ if ! docker exec staging-postgresql-1 psql -U authentik -d postgres -Atc \"SELEC
 fi
 set -a; source /opt/stack-staging/.env; set +a
 docker rm -f doku-dev doku-dev-proxy >/dev/null 2>&1 || true
-# staging_internal ist ein internes Netz — dort lässt Docker keine Port-Freigabe zu. Deshalb wird
-# der Container erst im Standardnetz mit Freigabe angelegt, dann zusätzlich ans interne Netz
-# gehängt (für postgresql) und erst danach gestartet.
+# staging_db (vor der Netz-Segmentierung staging_internal, docs/betrieb/netze.md) ist ein internes
+# Netz — dort lässt Docker keine Port-Freigabe zu. Deshalb wird der Container erst im Standardnetz
+# mit Freigabe angelegt, dann zusätzlich ans interne Netz gehängt (für postgresql) und erst danach
+# gestartet.
 PGPASSWORD=\"\$PG_PASS\" docker create --name doku-dev --network bridge \
   -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD -e PGDATABASE=doku_dev \
   -e DOKU_ENCRYPTION_KEY -e INTERNAL_SECRET=dev-secret -e PUBLIC_BASE_URL=http://localhost:8099 \
   -e DOMAIN=localhost -e BRAND_NAME -e BRAND_WORDMARK -e BRAND_TAGLINE \
   -p 127.0.0.1:3998:3000 stack-doku-dev >/dev/null
-docker network connect staging_internal doku-dev
+DB_NETZ=staging_db
+docker network inspect \$DB_NETZ >/dev/null 2>&1 || DB_NETZ=staging_internal
+docker network connect \$DB_NETZ doku-dev
 docker start doku-dev >/dev/null
 docker run -d --name doku-dev-proxy --network host -v '$REMOTE_DIR':/w:ro -w /w \
   -e INTERNAL_SECRET=dev-secret -e DOMAIN=localhost -e BRAND_NAME -e BRAND_WORDMARK -e BRAND_TAGLINE \

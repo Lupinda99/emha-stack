@@ -39,5 +39,6 @@ MOUNTS="$MOUNTS -v $REMOTE_DIR/doku/test-db.js:/app/test-db.js:ro"
 
 echo "== Image bauen und Tests ausführen: $* =="
 # Das Passwort wird auf dem VPS aus .env gelesen (set -a; source) und per `-e PGPASSWORD` ohne
-# Wert an docker übergeben — identisch zu scripts/ci.sh.
-ssh -i "$KEY" -o BatchMode=yes "$HOST" "cd '$REMOTE_DIR' && docker build -q -t stack-doku-dev doku >/dev/null && set -a && source /opt/stack/.env && set +a && PGPASSWORD=\"\$PG_PASS\" docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD $MOUNTS -w /app stack-doku-dev node --test $*"
+# Wert an docker übergeben — identisch zu scripts/ci.sh, auch beim Netz (stack_db, vor der
+# Netz-Segmentierung stack_internal; docs/betrieb/netze.md).
+ssh -i "$KEY" -o BatchMode=yes "$HOST" "cd '$REMOTE_DIR' && docker build -q -t stack-doku-dev doku >/dev/null && set -a && source /opt/stack/.env && set +a && DB_NETZ=stack_db && { docker network inspect \$DB_NETZ >/dev/null 2>&1 || DB_NETZ=stack_internal; } && PGPASSWORD=\"\$PG_PASS\" docker run --rm --network \$DB_NETZ -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD $MOUNTS -w /app stack-doku-dev node --test $*"

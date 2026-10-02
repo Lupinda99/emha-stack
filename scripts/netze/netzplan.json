@@ -1,0 +1,236 @@
+{
+  "hinweis": "Netzplan des Stacks (Paket netz, Stufe 1: Infrastruktur trennen). Quelle für den Wächter scripts/test/compose-networks.test.js (über scripts/netze/pruefen.js) und für die Tabellen in docs/betrieb/netze.md zwischen <!-- netzplan:start --> und <!-- netzplan:end -->. Pflege von Hand; nach jeder Änderung: node scripts/netze/pruefen.js --tabelle --write. netze: jedes Netz aus docker-compose.yml (intern = internal: true, nur = genau diese Mitglieder, mindestens = diese Mitglieder auf jeden Fall, postgres = Postgres-Netz). geschuetzt: wer einen Infrastruktur-Dienst überhaupt erreichen darf (über irgendein gemeinsames Netz). postgresDienst: der Datenbankdienst; ohneAusgang: Dienste ohne Internet; ports: wer Host-Ports veröffentlichen darf. allowlisten: Module mit exportierten ROUTES (Empfänger-Allowlists der Dienst-Tokens), deren Aufrufer ebenfalls als Kanten zählen — wie serviceAuth({ app, allow: [...] }) im Code. kanten: jede Verbindung Dienst → Dienst; jede, die der Code nennt (URL-Literale, serviceFetch(\"app\"), *_URL/PGHOST in compose, Caddyfile-Upstreams), muss hier stehen, und jede hier braucht ein gemeinsames Netz.",
+  "stand": "2026-10-02",
+  "stufe": 1,
+  "netze": {
+    "edge": {
+      "intern": false,
+      "mindestens": ["caddy"],
+      "zweck": "Caddy ↔ jede App mit Host-Block, zugleich der Weg der Apps untereinander (Kanten-Tabelle) und ihr Ausgang ins Internet. Stufe 1: ein gemeinsames Netz, Stufe 2 trennt paarweise."
+    },
+    "db": {
+      "intern": true,
+      "postgres": true,
+      "nur": ["postgresql", "know", "doku", "go", "profile"],
+      "zweck": "Postgres ↔ die Apps mit eigener Datenbank. Kein Internet; SQLite-Apps gehören nicht hinein."
+    },
+    "auth-db": {
+      "intern": true,
+      "postgres": true,
+      "nur": ["postgresql", "authentik-server", "authentik-worker"],
+      "zweck": "Postgres ↔ Authentik. Eigenes Netz, damit weder die DB-Apps Authentik noch Caddy/settings Postgres erreichen."
+    },
+    "auth": {
+      "intern": false,
+      "nur": ["caddy", "authbrand", "settings", "authentik-server", "authentik-worker"],
+      "zweck": "Caddy (forward_auth, auth.<domain>), authbrand (Standardoberfläche) und settings (Authentik-API) ↔ Authentik.",
+      "ausgang": "Nicht internal: Authentik hatte bisher Internet und nutzt es (u. a. Mailversand des Workers, Versionsprüfung); das bleibt so. Die Trennung macht die Mitgliederliste, nicht das Flag."
+    },
+    "remote": {
+      "intern": false,
+      "nur": ["caddy", "doku", "remote"],
+      "zweck": "Caddy (remote.<domain>, Agenten) und doku (Steuerkanal ws://remote:4430) ↔ MeshCentral.",
+      "ausgang": "Nicht internal: MeshCentral holt beim Start das TLS-Zertifikat über certUrl (https://remote.<domain>, also über die öffentliche Adresse) und lädt bei Bedarf fehlende Module nach."
+    },
+    "staging-link": {
+      "extern": true,
+      "nur": ["caddy"],
+      "zweck": "Nur Caddy: Produktiv-Caddy ↔ staging-caddy-1 (*.staging.<domain>, caddy/extra). Bei Kunden leer, muss aber existieren (install.sh legt es an)."
+    }
+  },
+  "geschuetzt": {
+    "postgresql": {
+      "erlaubt": ["know", "doku", "go", "profile", "authentik-server", "authentik-worker"],
+      "warum": "Datenbank aller Postgres-Apps und von Authentik; sonst niemand, auch nicht Caddy oder settings."
+    },
+    "authentik-server": {
+      "erlaubt": ["caddy", "authbrand", "settings", "authentik-worker", "postgresql"],
+      "warum": "Wer Authentik direkt erreicht, kann X-Forwarded-For setzen (vertrauter Proxy) und umgeht Caddy."
+    },
+    "authentik-worker": {
+      "erlaubt": ["caddy", "authbrand", "settings", "authentik-server", "postgresql"],
+      "warum": "Hängt für seinen Internet-Ausgang in auth; dieselbe Nachbarschaft wie der Server."
+    },
+    "remote": {
+      "erlaubt": ["caddy", "doku"],
+      "warum": "MeshCentral steuert Kundengeräte; nur Caddy (Oberfläche, Agenten) und doku (Konten, Sitzungen) sprechen mit ihm."
+    }
+  },
+  "postgresDienst": "postgresql",
+  "ohneAusgang": ["postgresql"],
+  "ports": ["caddy"],
+  "externeZiele": {
+    "staging-caddy-1": "staging-link"
+  },
+  "allowlisten": {
+    "customers/lib/caller-auth.js": "customers",
+    "settings/lib/internal-callers.js": "settings"
+  },
+  "kanten": [
+    {
+      "von": "caddy",
+      "nach": ["authbrand", "convert", "customers", "dashboard", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "shared", "sites-admin", "sites-gateway", "speak", "status", "tickets"],
+      "wozu": "Host-Blöcke (reverse_proxy, import sso_app), forward_auth für remote.<domain> an doku, on-demand-TLS /ask an sites-gateway"
+    },
+    {
+      "von": "caddy",
+      "nach": ["authentik-server"],
+      "wozu": "forward_auth, /outpost.goauthentik.io/*, auth.<domain>"
+    },
+    {
+      "von": "caddy",
+      "nach": ["remote"],
+      "wozu": "remote.<domain>: MeshCentral-Oberfläche und Agent-Verbindungen"
+    },
+    {
+      "von": "caddy",
+      "nach": ["staging-caddy-1"],
+      "wozu": "*.staging.<domain> an den Staging-Stack (caddy/extra, nur emha)"
+    },
+    {
+      "von": "authbrand",
+      "nach": ["authentik-server"],
+      "wozu": "?ui=authentik: Durchreiche zur Authentik-Standardoberfläche (authbrand/Caddyfile)"
+    },
+    {
+      "von": "authentik-server",
+      "nach": ["postgresql"],
+      "wozu": "Authentik-Datenbank"
+    },
+    {
+      "von": "authentik-worker",
+      "nach": ["postgresql"],
+      "wozu": "Authentik-Datenbank"
+    },
+    {
+      "von": "settings",
+      "nach": ["authentik-server"],
+      "wozu": "Benutzer & Rechte über die Authentik-API (AUTHENTIK_API_URL)"
+    },
+    {
+      "von": "settings",
+      "nach": ["customers", "tickets"],
+      "wozu": "Kundenstamm-Einstellungen, Glocke, Ereignisse; Mail-Eingang an tickets"
+    },
+    {
+      "von": "settings",
+      "nach": ["customers", "doku", "emergency", "know", "lookup", "portal", "runbooks", "status", "tickets"],
+      "wozu": "zentrales Protokoll: audit-export je App (settings/lib/audit-collector.js)"
+    },
+    {
+      "von": "customers",
+      "nach": ["portal", "settings", "tickets"],
+      "wozu": "Portal-Verwaltung; Einladungs- und Adressmails, Zuständige, Rechte; Meine Tickets, Auskunft, Anonymisieren"
+    },
+    {
+      "von": "customers",
+      "nach": ["doku", "emergency", "go", "know", "labels", "lookup", "runbooks", "settings", "share", "sites-gateway", "speak", "status", "tickets"],
+      "wozu": "Cockpit-Fan-out (Summary, Attention, Suche), Export-Paket, Onboarding-Prüfungen"
+    },
+    {
+      "von": "doku",
+      "nach": ["postgresql"],
+      "wozu": "eigene Datenbank"
+    },
+    {
+      "von": "doku",
+      "nach": ["customers", "emergency", "know", "runbooks", "settings", "status", "tickets"],
+      "wozu": "Kundenstamm, Mail/Benachrichtigungen, Benutzer, M365; Alarm → Ticket, Geräte-Tickets, Monitore, Durchläufe, Offboarding, Vorfälle, Wissen"
+    },
+    {
+      "von": "doku",
+      "nach": ["remote"],
+      "wozu": "MeshCentral-Steuerkanal ws://remote:4430 (Techniker-Konten, Sitzungen)"
+    },
+    {
+      "von": "tickets",
+      "nach": ["customers", "doku", "know", "profile", "runbooks", "settings", "share", "status"],
+      "wozu": "Kundenstamm, Geräte/RMM, Wissen, Abwesenheiten, Runbooks, Mail/Abrechnung, Freigaben, Monatsbericht"
+    },
+    {
+      "von": "status",
+      "nach": ["customers", "doku", "settings", "tickets"],
+      "wozu": "Kundenstamm, doku /metrics und Monatsbericht, Mail/DMARC, Alarm → Ticket"
+    },
+    {
+      "von": "status",
+      "nach": ["authbrand", "convert", "customers", "dashboard", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "shared", "speak", "tickets"],
+      "wozu": "Gesundheitsprüfung der Dienste (status/lib/internal-checks.js)"
+    },
+    {
+      "von": "portal",
+      "nach": ["customers", "emergency", "know", "runbooks", "settings", "share", "status", "tickets"],
+      "wozu": "Kundenportal: Anmeldung, Tickets, Inhalte, Status, Dateien, Anmeldemail"
+    },
+    {
+      "von": "runbooks",
+      "nach": ["customers", "doku", "settings", "tickets"],
+      "wozu": "Kundenstamm, Geräte, Mail, Rückkanal ans Ticket"
+    },
+    {
+      "von": "emergency",
+      "nach": ["customers", "doku", "profile", "runbooks", "settings"],
+      "wozu": "Kundenstamm, Notfall-Fakten, Bereitschaft, Übungen, Mail"
+    },
+    {
+      "von": "know",
+      "nach": ["postgresql"],
+      "wozu": "eigene Datenbank"
+    },
+    {
+      "von": "know",
+      "nach": ["customers", "settings", "tickets"],
+      "wozu": "Kundenstamm, Rechte/Logo, Tickets zum Eintrag"
+    },
+    {
+      "von": "go",
+      "nach": ["postgresql"],
+      "wozu": "eigene Datenbank"
+    },
+    {
+      "von": "go",
+      "nach": ["customers", "settings"],
+      "wozu": "Kundenstamm, Mail/Rechte/Logo"
+    },
+    {
+      "von": "profile",
+      "nach": ["postgresql"],
+      "wozu": "eigene Datenbank"
+    },
+    {
+      "von": "profile",
+      "nach": ["settings"],
+      "wozu": "Benachrichtigungen, Sicherheit, Kollegen"
+    },
+    {
+      "von": "lookup",
+      "nach": ["customers", "settings", "status", "tickets"],
+      "wozu": "Kundenstamm, Rechte/Logo, Monitore anlegen, Alarm → Ticket"
+    },
+    {
+      "von": "labels",
+      "nach": ["customers", "doku", "settings"],
+      "wozu": "Kundenstamm, Geräte aus doku, Rechte"
+    },
+    {
+      "von": "share",
+      "nach": ["customers", "settings"],
+      "wozu": "Kundenstamm, Ereignisse, Mail/Rechte"
+    },
+    {
+      "von": "pass",
+      "nach": ["customers", "settings"],
+      "wozu": "Ereignis secret.viewed, Rechte"
+    },
+    {
+      "von": "speak",
+      "nach": ["customers"],
+      "wozu": "Kundenstamm-Abgleich"
+    },
+    {
+      "von": "sites-gateway",
+      "nach": ["settings"],
+      "wozu": "Kontaktformular: Versand über den Mail-Konnektor"
+    }
+  ]
+}
