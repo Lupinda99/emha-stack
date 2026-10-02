@@ -272,3 +272,34 @@ test("Wartung-Demo: die Stufe im Seed ist eingebaut, hat eine eigene Marke und i
   assert.match(src, /await runMaintenance\(pool\);/);
   assert.match(src, /seedMaintenanceForCustomer\(client, c, customerId/);
 });
+
+// Paket H2 signierte Befehle: Musterbau steht auf „warnen“, zwei frühere Ad-hoc-Befehle sind „unsigniert“ — keine
+// Schlüssel, keine Vertrauensliste (WebAuthn braucht einen echten Authenticator).
+test("Signatur-Demo: Musterbau auf „warnen“, zwei unsignierte Ad-hoc-Befehle an Geräten mit Agent, keine Schlüssel", async () => {
+  const commandState = require("./command-state");
+  const policies = require("./policies");
+  const sc = rmm.SIGNATUR["Musterbau GmbH"];
+  assert.ok(sc);
+  assert.equal(sc.mode, "warn");
+  assert.equal(policies.validateLayer({ signedCommands: sc.mode }).error, undefined);
+  const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS["Musterbau GmbH"] || {}));
+  for (const cm of sc.commands) {
+    assert.ok(withAgent.has(cm.host), `${cm.host} hat einen Agenten`);
+    assert.equal(commandState.validateParams(cm.type, cm.params), null);
+    assert.equal(commandState.COMMAND_TYPES[cm.type].signed, true, "nur signaturpflichtige Typen");
+  }
+  assert.ok(rmm.EXCLUDED_TABLES.rmm_signing_keys && rmm.EXCLUDED_TABLES.rmm_trustlist, "keine Schlüssel, keine Vertrauensliste");
+  const musterbau = seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH");
+  const now = Date.parse("2026-10-02T08:00:00Z");
+  const withDemo = {};
+  await rmm.seedRmmForCustomer(null, musterbau, 1, { now, counts: withDemo });
+  const saved = rmm.SIGNATUR["Musterbau GmbH"];
+  delete rmm.SIGNATUR["Musterbau GmbH"];
+  const without = {};
+  try { await rmm.seedRmmForCustomer(null, musterbau, 1, { now, counts: without }); } finally { rmm.SIGNATUR["Musterbau GmbH"] = saved; }
+  assert.equal(withDemo.rmm_commands - without.rmm_commands, sc.commands.length, "Trockenlauf zählt die Signatur-Befehle mit");
+  const src = fs.readFileSync(path.join(__dirname, "seed-demo.js"), "utf8");
+  assert.match(src, /const SIGNATUR_MARKER = "rmm_demo_signatur"/);
+  assert.match(src, /await runSignatur\(pool\);/);
+  assert.match(src, /seedSignaturForCustomer\(client, c, customerId/);
+});

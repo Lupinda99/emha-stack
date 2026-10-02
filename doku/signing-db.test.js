@@ -580,6 +580,29 @@ if (!enabled) {
     assert.match((await call("POST", "/api/rmm/signing-keys/trustlist", { signed: signList(list) }, { admin: true })).body.error, /widerrufen/);
   });
 
+  test("Demo-Seed (Paket H2): Musterbau auf „warnen“, zwei unsignierte Befehle, idempotent, keine Schlüssel", async () => {
+    const rmmSeed = require("./seed-demo-rmm");
+    const c = await customer("Musterbau GmbH");
+    for (const host of ["SRV-FILE01", "PC-VOGEL"]) {
+      const a = await agent(c);
+      await q(`UPDATE rmm_agents SET hostname = $2 WHERE id = $1`, [a.id, host]);
+    }
+    const keysBefore = (await q(`SELECT count(*)::int AS n FROM rmm_signing_keys`)).rows[0].n;
+    const first = await rmmSeed.seedSignaturForCustomer(db.pool, { name: "Musterbau GmbH" }, c);
+    assert.equal(first.skipped, undefined);
+    const pol = (await q(`SELECT settings FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1`, [c])).rows[0];
+    assert.equal(pol.settings.signedCommands, "warn");
+    const cmds = (await q(`SELECT signature_required, signature_mode, signature_kid FROM rmm_commands WHERE customer_id = $1`, [c])).rows;
+    assert.equal(cmds.length, 2);
+    assert.ok(cmds.every((x) => x.signature_required && x.signature_mode === "warn" && !x.signature_kid));
+    const second = await rmmSeed.seedSignaturForCustomer(db.pool, { name: "Musterbau GmbH" }, c);
+    assert.equal(second.skipped, "schon vorhanden");
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_commands WHERE customer_id = $1`, [c])).rows[0].n, 2);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_signing_keys`)).rows[0].n, keysBefore);
+    const items = await signing.attentionItems(db.pool, { link: (id, hash) => `L${id}${hash}`, customer: (id) => ({ id: `c${id}` }) });
+    assert.match(items.find((x) => x.id === `doku:signature-unsigned:${c}`).problem, /2 unsignierte Befehle in 24 h/);
+  });
+
   test("Gefälschte Zeile in rmm_trustlist zählt nie (Signatur wird bei jedem Laden geprüft)", async () => {
     const list = await exportList();
     list.generated_at = new Date(Date.now() + 3600000).toISOString();
