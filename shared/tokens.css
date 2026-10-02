@@ -93,8 +93,12 @@
      Nie Farbe allein. Jede Zustandsanzeige trägt zusätzlich ein Zeichen, eine
      Form oder ein Wort — sonst ist sie für farbfehlsichtige Nutzer keine
      Aussage, sondern eine Behauptung. */
-  --ok: #3f7d4e;                /* 4,8:1 */
-  --warn: #856009;              /* 5,6:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
+  /* 2026-10-02 (Nachbesserung Welle H): --ok und --warn eine Spur dunkler. Gemessen wurde 4,5:1 gegen --card, aber das Wort
+     steht auch auf getönten Flächen: „erledigt“ (--success) auf --surface-2 hatte 4,1:1, „Warnung“ (.sev-warning, --warn auf
+     seiner eigenen 18-%-Pille) 4,4:1. Jetzt: --ok 5,4:1 auf --card und 4,6:1 auf --surface-2; --warn 5,9:1 auf --card und
+     4,6:1 in der eigenen Pille. Nachgerechnet in scripts/test/status-contrast.test.js. */
+  --ok: #3b7549;                /* 5,4:1 auf --card, 4,6:1 auf --surface-2 (vorher #3f7d4e) */
+  --warn: #815d09;              /* 5,9:1 auf --card, 4,6:1 in der eigenen Pille (vorher #856009, 2026-09-22 vom Dashboard-Redesign übernommen) */
   --danger: #b42332;            /* 6,4:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
   --danger-solid: #b42332;      /* Fläche mit weißer Schrift (6,4:1) */
   --info: var(--accent);
@@ -231,7 +235,7 @@
   --text: #eef0ea;
   --muted: #afbdca;
 
-  --accent: #5b9bd5;            /* 6,0:1 auf dunklem --bg */
+  --accent: #64a1d7;            /* 6,4:1 auf dunklem --bg, 4,5:1 auf --surface-2 (2026-10-02: vorher #5b9bd5 mit 4,2:1 dort — „wartet“ in der Befehlsliste) */
   --accent-solid: #2f6fae;      /* 5,3:1 gegen weiße Schrift */
   --accent-solid-hover: #24578c;
   --accent-wash: rgba(91, 155, 213, 0.10);
