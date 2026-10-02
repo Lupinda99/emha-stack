@@ -96,7 +96,7 @@ test("Anfrage aus dem Dialog, einmalig: Dauer in Stunden oder Zeitpunkt in der Z
 });
 
 test("Anfrage aus dem Dialog, wöchentlich: Wochentage sortiert ohne Doppelte, Startzeit, Dauer, Enddatum, Patches bevorzugt", () => {
-  const ok = U.payloadFromForm({ kind: "weekly", weekdays: ["7", 1, 7], startTime: "02:00", durationMin: "180", untilDate: "2026-12-31", reason: "Patchtag", preferPatching: true });
+  const ok = U.payloadFromForm({ kind: "weekly", weekdays: ["7", 1, 7], startTime: "02:00", durationMin: "180", untilDate: "2026-12-31", reason: "Patchtag", preferPatching: true }, new Date("2026-10-02T08:00:00Z"));
   assert.deepEqual(ok, { payload: { reason: "Patchtag", preferPatching: true, recurrence: { weekdays: [1, 7], startTime: "02:00", durationMin: 180, until: "2026-12-31" } } });
   const open = U.payloadFromForm({ kind: "weekly", weekdays: [7], startTime: "23:30", durationMin: 60, untilDate: "", reason: "" });
   assert.deepEqual(open.payload.recurrence, { weekdays: [7], startTime: "23:30", durationMin: 60 }, "ohne Enddatum kein until");

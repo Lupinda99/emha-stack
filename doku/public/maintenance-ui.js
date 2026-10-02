@@ -18,6 +18,28 @@
   // Dauer eines Serienfensters in Minuten (Server: 5 Minuten bis 24 Stunden).
   const DURATIONS = [[60, "1 Stunde"], [120, "2 Stunden"], [180, "3 Stunden"], [240, "4 Stunden"], [360, "6 Stunden"], [480, "8 Stunden"], [720, "12 Stunden"], [1440, "24 Stunden"]];
   const TONE_CLASS = { warn: "badge-warn", ok: "badge-ok", info: "badge-info" };
+  // Grenzen des Servers (lib/maintenance.js MAX_DAYS, lib/maintenance-series.js MAX_DURATION_MIN): der Dialog meldet
+  // sie vorab im Dialog, mit denselben Worten wie der Server (Nachbesserung Welle G; maintenance-ui.test.js prüft
+  // Gleichheit der Zahlen und der Texte). Der Server prüft trotzdem alles noch einmal.
+  const MAX_DAYS = 30;
+  const MAX_DURATION_MIN = 1440;
+  const MSG_WHOLE_WEEK = "Die Serie deckt die ganze Woche ab — das wäre Dauerwartung. Bitte die Dauer oder die Tage verkleinern.";
+  const MSG_UNTIL_PAST = "Das Enddatum liegt in der Vergangenheit.";
+  const MSG_MAX_DAYS = `Höchstens ${MAX_DAYS} Tage am Stück.`;
+
+  // Kalendertag in Berlin (JJJJ-MM-TT) — wie der Server rechnet; der Browser kann in einer anderen Zeitzone stehen.
+  function berlinToday(now = new Date()) {
+    const p = {};
+    for (const x of new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now)) p[x.type] = x.value;
+    return `${p.year}-${p.month}-${p.day}`;
+  }
+  function isRealDate(text) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ""));
+    if (!m) return false;
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const probe = new Date(Date.UTC(y, mo - 1, d, 12));
+    return probe.getUTCFullYear() === y && probe.getUTCMonth() === mo - 1 && probe.getUTCDate() === d;
+  }
 
   function scopeText(m) {
     if (m.scope === "device") return `Gerät ${m.device_name || `#${m.general_device_id}`}`;
@@ -98,18 +120,40 @@
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v.startTime || ""))) return { error: "Bitte die Startzeit als Uhrzeit angeben (z. B. 02:00)." };
       const durationMin = Number(v.durationMin);
       if (!Number.isInteger(durationMin) || durationMin < 5 || durationMin > 1440) return { error: "Die Dauer eines Fensters beträgt höchstens 24 Stunden." };
+      // Wie der Server (validateRecurrence): rund um die Uhr an allen sieben Tagen wäre abgeschaltete Überwachung.
+      if (weekdays.length * durationMin >= 7 * MAX_DURATION_MIN) return { error: MSG_WHOLE_WEEK };
       const recurrence = { weekdays, startTime: v.startTime, durationMin };
-      if (v.untilDate) recurrence.until = String(v.untilDate);
+      if (v.untilDate) {
+        if (!isRealDate(v.untilDate)) return { error: "Enddatum als JJJJ-MM-TT." };
+        if (String(v.untilDate) < berlinToday(now)) return { error: MSG_UNTIL_PAST };
+        recurrence.until = String(v.untilDate);
+      }
       return { payload: { ...base, recurrence } };
     }
     if (v.dur === "until") {
       const until = v.until ? new Date(v.until) : null;
       if (!until || Number.isNaN(until.getTime()) || until <= now) return { error: "Bitte einen Zeitpunkt in der Zukunft wählen." };
+      if (until.getTime() - now.getTime() > MAX_DAYS * 86400000) return { error: MSG_MAX_DAYS };
       return { payload: { ...base, until: until.toISOString() } };
     }
     const hours = Number(v.dur);
     if (!Number.isFinite(hours) || hours <= 0) return { error: "Bitte eine Dauer wählen." };
     return { payload: { ...base, hours } };
+  }
+
+  // Dialog „Serie bearbeiten“: Rückgabe { payload } oder { error } wie payloadFromForm. v: { until ("JJJJ-MM-TT" oder
+  // leer = unbefristet), reason, preferPatching }. Ein Enddatum vor dem Beginn der Serie lehnt der Server ab (der
+  // Browser kennt den Beginn nicht); alles Übrige wird vorab gemeldet.
+  function seriesPatchFromForm(v, now = new Date()) {
+    const out = { reason: String(v.reason || "").trim(), preferPatching: Boolean(v.preferPatching) };
+    if (v.until) {
+      if (!isRealDate(v.until)) return { error: "Enddatum als JJJJ-MM-TT." };
+      if (String(v.until) < berlinToday(now)) return { error: MSG_UNTIL_PAST };
+      out.until = String(v.until);
+    } else {
+      out.until = null;
+    }
+    return { payload: out };
   }
 
   // Rückmeldung nach dem Anlegen. out: Antwort des Servers ({ created, series?, text? }).
@@ -119,7 +163,7 @@
     return n === 1 ? "Wartung gestartet." : `Wartung für ${n} Geräte gestartet.`;
   }
 
-  const api = { WEEKDAYS, DURATIONS, scopeText, targetHref, stateBadgeHtml, rowActions, listRowHtml, payloadFromForm, createdNotice, isSeries, isInstance, isLive };
+  const api = { WEEKDAYS, DURATIONS, MAX_DAYS, MAX_DURATION_MIN, scopeText, targetHref, stateBadgeHtml, rowActions, listRowHtml, payloadFromForm, seriesPatchFromForm, berlinToday, createdNotice, isSeries, isInstance, isLive };
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.dokuMaintenance = api;
 })(typeof window !== "undefined" ? window : null);
