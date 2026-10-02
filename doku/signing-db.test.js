@@ -448,6 +448,27 @@ if (!enabled) {
     assert.equal(ok.awaitingSignature, true);
   });
 
+  // Review Welle H: die Neustart-Steuerung baute sich ein Agent-Objekt ohne Betriebssystem und MachineGuid —
+  // jedes Gerät galt als Server, und in „erzwingen" scheiterte jede Rückfrage an „keine MachineGuid gemeldet".
+  test("Neustart-Steuerung in erzwingen: Rückfrage an einen Arbeitsplatz geht raus, an einen Server nicht", async () => {
+    const reboot = require("./reboot-requests");
+    const pc = await agent(enforceCustomer);
+    const srv = await agent(enforceCustomer, { os: "Microsoft Windows Server 2022 Standard" });
+    for (const a of [pc, srv]) assert.ok((await reboot.create(db.pool, a, { reason: "Windows-Updates", requestedBy: ALICE })).id);
+    await reboot.tick(db.pool, { logAudit });
+    const reqs = new Map((await q(
+      `SELECT agent_id, status, last_answer, last_command_id FROM rmm_reboot_requests WHERE agent_id = ANY($1::int[])`, [[pc.id, srv.id]])).rows
+      .map((r) => [r.agent_id, r]));
+    const p = reqs.get(pc.id);
+    assert.equal(p.status, "prompting", p.last_answer);
+    const cmd = (await q(`SELECT type, status, signature_required FROM rmm_commands WHERE id = $1`, [p.last_command_id])).rows[0];
+    assert.deepEqual([cmd.type, cmd.status, cmd.signature_required], ["REBOOT_PROMPT", "queued", false]);
+    const s = reqs.get(srv.id);
+    assert.equal(s.status, "pending");
+    assert.match(s.last_answer, /Automatik/, "Server: Rückfrage braucht eine Signatur, die Automatik hat keine");
+    assert.doesNotMatch(s.last_answer, /MachineGuid/);
+  });
+
   test("Versionsmatrix bei der Zustellung: vor dem Umschalten eingereihte Befehle gehen nicht an Agenten < 2.8", async () => {
     const c = await customer("Matrix GmbH");
     await setMode("customer", "warn", { customerId: c });

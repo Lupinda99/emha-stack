@@ -78,6 +78,8 @@ Signaturspalten), 070 (Vertrauensliste, Sperrprotokoll der Automatik), 076 (`rmm
   Befehle (auch keine vorher eingereihten), „Fernsteuerung automatisch einrichten“ pausiert. Bedenkzeit-Anträge
   signaturpflichtiger Befehle entstehen erst nach der Signatur. Der Unveränderlichkeits-Trigger der Skriptversionen
   lässt die Signaturspalten zu (signieren, nach einem Widerruf neu signieren).
+- **Neustart-Steuerung** (Review): Rückfragen nehmen Betriebssystem, Rolle und MachineGuid des Agenten mit — vorher
+  galt jedes Gerät als Server, und in „erzwingen“ scheiterte jede Rückfrage an „keine MachineGuid gemeldet“.
 - **Grundschutz mit Agent 2.8**: mit gemeldetem Block heißt `screen_lock_minutes: null` „keine Bildschirmsperre
   vorgegeben“ (Abweichung) — so liefert es der Agent; andere fehlende Werte stehen als „unbekannt“ mit Grund statt
   „ab Agent 2.8“. Vertrag `docs/rmm/grundschutz-felder.md` angeglichen.
