@@ -8,22 +8,19 @@
 # Was hier anders ist als produktiv:
 #   * Projektname "staging" → Container heißen staging-*, Volumes staging_*.
 #   * Kein Port 80/443: der Produktiv-Caddy terminiert TLS für *.staging.emha.app und reicht über
-#     das externe Netz "staging-link" per HTTP an staging-caddy-1 weiter. Der Staging-Caddy läuft
-#     mit auto_https off (caddy/Caddyfile.staging, erzeugt von scripts/staging/make-caddyfile.sh).
-#   * Eigenes "web"-Netz (staging-web), damit kein Staging-Container einen Produktiv-Container
-#     über den Dienstnamen erreicht — die interne Auth-Sperre schützt zusätzlich, aber Netztrennung
-#     ist die erste Linie (Kap. 4.2).
+#     das externe Netz "staging-link" per HTTP an staging-caddy-1 weiter (docker-compose.yml hängt
+#     den Caddy beider Stacks daran). Der Staging-Caddy läuft mit auto_https off
+#     (caddy/Caddyfile.staging, erzeugt von scripts/staging/make-caddyfile.sh).
+#   * Eigene Netze ohne Zutun: docker-compose.yml gibt keinem Netz außer staging-link einen festen
+#     Namen, Compose legt sie also als staging_edge, staging_db, … an — kein Staging-Container
+#     erreicht einen Produktiv-Container über den Dienstnamen (Kap. 4.2; Netzplan und Wächter:
+#     docs/betrieb/netze.md). Deshalb steht hier kein networks-Abschnitt mehr: jede Abweichung vom
+#     Produktiv-Netzplan prüft scripts/test/compose-networks.test.js mit diesem Overlay mit.
 #   * Hostnamen stehen nirgends fest: Staging hat DOMAIN=staging.emha.app in seiner eigenen .env,
 #     alles Weitere (AUTHENTIK_HOST, PUBLIC_BASE_URL, SITE_DOMAIN_SUFFIX …) leitet docker-compose.yml
-#     daraus ab (Whitelabel-Umbau 2026-09-18).
+#     daraus ab (Whitelabel-Umbau 2026-09-18). Auch die vertrauten Proxy-Netze von authentik
+#     (alle privaten Bereiche) gelten unverändert.
 name: staging
-
-networks:
-  web:
-    name: staging-web
-    external: true
-  staging-link:
-    external: true
 
 services:
   caddy:
@@ -32,20 +29,6 @@ services:
       - ./caddy/Caddyfile.staging:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    networks:
-      - web
-      - staging-link
-
-  authentik-server:
-    environment:
-      # Staging-Netze bekommen andere Subnetze als 172.18/172.19 — den ganzen privaten Bereich
-      # als vertrauenswürdige Proxies, sonst verwirft authentik X-Forwarded-Proto und baut
-      # http-Redirects.
-      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12
-
-  authentik-worker:
-    environment:
-      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12
 
   # Eigene, ausschliesslich lesende Sicht auf die Staging-Kundendaten -- kein Delegate-Mount noetig,
   # dieser Container ist fuer *.sites.staging.emha.app allein zustaendig (siehe docker-compose.yml).
