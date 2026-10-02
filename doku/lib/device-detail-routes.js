@@ -20,7 +20,7 @@
 // (device-page-ui.js); sie zeigt nie ein „✓ Keine offenen Alarme“ oder „ohne Agent“, das nur das fehlende Recht verdeckt.
 
 const deviceAudit = require("./device-audit");
-const { auditActionHeading } = require("./rmm-overview-text");
+const { auditActionHeading, auditDetailText } = require("./rmm-overview-text");
 
 const AUDIT_LIMIT = 50;
 const NOT_FOUND = { error: "Gerät nicht gefunden" };
@@ -129,8 +129,9 @@ async function loadDetail(pool, id, { rmm, canViewSecrets, maskSecret, documents
     device,
     relations: relations.rows,
     tags: tags.rows,
-    // `label`: deutsche Überschrift aus derselben Quelle wie der Feed der Aktivitäten (lib/rmm-overview-text.js).
-    audit: audit.map((r) => ({ ...r, label: auditActionHeading(r.action) })),
+    // `label`: deutsche Überschrift aus derselben Quelle wie der Feed der Aktivitäten (lib/rmm-overview-text.js); `detail` ohne Feld-,
+    // Spalten- und Tabellennamen, Zugangsdaten nie mit Wert (auditDetailText, Nachbesserung Welle J).
+    audit: audit.map((r) => ({ ...r, label: auditActionHeading(r.action), detail: auditDetailText(r) })),
     metrics: lastMetrics,
     suggestions: suggestions.rows,
     liveInventory: liveInventory.rows[0] || null,
