@@ -192,11 +192,16 @@
       ? `<p class="health-figure m-0"><span class="status-fail">${sign("!")} ${plural(high, "Abweichung", "Abweichungen")} hoch</span> <span class="muted text-xs fw-normal">· bei ${plural(Number(o.highDevices || 0), "Gerät", "Geräten")} von ${Number(o.highCustomers || 0)} Kunden</span></p>`
       : `<p class="health-figure m-0"><span class="status-ok">${sign("✓")} Keine Abweichung mit Schwere hoch</span></p>`;
     const pct = o.percent === null || o.percent === undefined ? "noch kein Befund" : `${Number(o.percent)}&nbsp;% der geprüften Vorgaben erfüllt`;
-    const top = (o.top || []).map((r) => `<li><div class="stripe-row st-crit">
+    const top = (o.top || []).map((r) => {
+      // Kunde · Vorgabe · seit: umbrechen statt abschneiden (is-wrap, tokens.css); title trägt den vollen Text auch dort,
+      // wo die Zeile einzeilig bleibt (Handy).
+      const sub = [r.customerName, r.label, r.since ? `seit ${deDate(r.since)}` : ""].filter(Boolean).join(" · ");
+      return `<li><div class="stripe-row st-crit">
         <span class="stripe-row-icon">${SHIELD_ICON}</span>
         <span class="stripe-row-main"><a class="row-link stripe-row-name" href="${deviceHref(r.customerId, r)}">${esc(r.name)}</a>
-          <span class="stripe-row-sub">${esc([r.customerName, r.label, r.since ? `seit ${deDate(r.since)}` : ""].filter(Boolean).join(" · "))}</span></span>
-        <span class="stripe-row-counts">${stateHtml({ state: "deviation", severity: "high" })}</span></div></li>`).join("");
+          <span class="stripe-row-sub is-wrap" title="${esc(sub)}">${esc(sub)}</span></span>
+        <span class="stripe-row-counts">${stateHtml({ state: "deviation", severity: "high" })}</span></div></li>`;
+    }).join("");
     return `${open}${head}${line}
       <p class="mt-1 mb-0 text-sm">${pct} <span class="muted">(${Number(o.devices || 0)} Geräte bei ${Number(o.customers || 0)} Kunden, ${Number(o.unknown || 0)} Prüfungen unbekannt)</span></p>
       ${top ? `<h3 class="kv-heading">Älteste Abweichungen hoch</h3><ul class="stripe-list">${top}</ul>` : ""}

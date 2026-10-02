@@ -4265,6 +4265,12 @@ main.page-work {
 .stripe-row-main { display: block; min-width: 0; }
 .stripe-row-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
 .stripe-row-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); }
+/* Die Sub-Zeile darf umbrechen, wo die Karte schmal und die Angabe lang ist (Lagebild › Grundschutz: „Kunde · Vorgabe ·
+   seit“ stand auf 209 px abgeschnitten, Nachbesserung Welle G). Erst ab 641 px: auf dem Handy ist die Karte so breit wie
+   der Bildschirm, dort bleibt es bei der einen Zeile — den vollen Text trägt dann das title der Zeile. */
+@media (min-width: 641px) {
+  .stripe-row-sub.is-wrap { white-space: normal; overflow-wrap: anywhere; }
+}
 .stripe-row-counts { display: flex; gap: var(--space-3); padding-top: 2px; font-size: var(--fs-xs); }
 /* Zeile mit eigenen Zahlen-Links (Kundenliste im RMM-Dashboard): die Zeile ist ein <div>, der Name der
    Zeilen-Link (Playbook 7a: .row-link spannt die Fläche auf), die Zahlen ✕ ! ○ darin bleiben eigene Links

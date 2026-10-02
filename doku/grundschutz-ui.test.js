@@ -191,7 +191,13 @@ test("Lagebild: Abweichungen hoch als Zahl mit Zeichen, Geräte und Kunden, die 
   assert.match(html, /91&nbsp;% der geprüften Vorgaben erfüllt/);
   assert.match(html, /<a class="row-link stripe-row-name" href="#\/kunden\/7\/geraete\/41">PC-VOGEL<\/a>/);
   assert.match(html, /Musterbau GmbH · Verbotene Software · seit 30\.09\.2026/);
-  const calm = U.overviewCardHtml({ ok: 10, deviation: 0, unknown: 0, total: 10, percent: 100, high: 0, highDevices: 0, highCustomers: 0, devices: 2, customers: 1, top: [] });
+  // Nachbesserung Welle G (Befund 7): die Zeile „Kunde · Vorgabe · seit“ wird in der schmalen Karte nicht abgeschnitten —
+  // sie darf umbrechen (is-wrap, tokens.css ab 641 px), und das title trägt den vollen Text (Handy: eine Zeile).
+  assert.match(html, /<span class="stripe-row-sub is-wrap" title="Musterbau GmbH · Verbotene Software · seit 30\.09\.2026">Musterbau GmbH · Verbotene Software · seit 30\.09\.2026<\/span>/);
+  const evil = U.overviewCardHtml({ total: 5, high: 1, top: [{ agentId: 1, name: "PC", customerId: 7, customerName: 'Böse "GmbH" <b>', label: "Regel", severity: "high" }] });
+  assert.match(evil, /title="Böse &quot;GmbH&quot; &lt;b&gt; · Regel"/, "title maskiert");
+  assert.doesNotMatch(evil, /<b>/);
+  const calm =U.overviewCardHtml({ ok: 10, deviation: 0, unknown: 0, total: 10, percent: 100, high: 0, highDevices: 0, highCustomers: 0, devices: 2, customers: 1, top: [] });
   assert.match(calm, /status-ok.*✓.*Keine Abweichung mit Schwere hoch/);
   assert.match(U.overviewCardHtml({ total: 0, top: [] }), /Noch keine Soll-Vorgabe/);
 });
