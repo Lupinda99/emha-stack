@@ -19,3 +19,7 @@ test("N3: Raster-Formularzeilen erzwingen keine Mindestbreite über die Kartenbr
 test("F6 (w4d): Kombi-Auswahl zeigt jeden Vorschlag nur einmal", () => {
   assert.match(read("shared", "combobox.js"), /jeder Vorschlag nur einmal/);
 });
+
+test("rl-fix1: Bedienelemente im .chip liegen über der Tippfläche ::before (× im Kundengruppen-Dialog klickbar)", () => {
+  assert.match(read("shared", "tokens.css"), /\.chip > :where\(button, a, input, select\) \{ position: relative; z-index: 1; \}/);
+});

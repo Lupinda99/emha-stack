@@ -31,20 +31,20 @@ n8n-Ablauf. Beides richtest du im Service Desk unter **Einstellungen → Allgeme
    **IP-Freigaben** (eine Adresse oder ein Netz je Zeile, z. B. `203.0.113.0/24`).
 3. Den angezeigten Schlüssel mit dem Kopieren-Knopf übernehmen und im Werkzeug hinterlegen.
 
-| Bereich | erlaubt | braucht in deiner Rolle |
-|---|---|---|
-| Tickets lesen | Liste, einzelne Tickets, Kommentare | – (du siehst, was du auch in der Oberfläche siehst) |
-| Tickets anlegen und Status ändern | neues Ticket, Status | „Tickets anlegen“ bzw. „Tickets bearbeiten“ |
-| Kommentare schreiben | interne Notiz oder öffentlicher Kommentar | „Kommentare und Antworten schreiben“ |
-| Zeiten erfassen | Tätigkeit am Ticket (immer auf dich) | „Tätigkeiten und Zeiten erfassen“ |
-| Kunden lesen | Name, Kennung, offene Tickets | – |
-| Geräte lesen | Name, Art, Standort, Link aus der [Dokumentation](app:doku) | – |
-| Geräte: Seriennummer und IP-Adresse | zusätzlich Seriennummer und IP | – |
-| RMM lesen | Inventar, Software, Richtlinie, Alarme, Skripte (ohne Skripttext), Befehle, Jobs, Kundenzähler | „RMM ansehen“ (Software zusätzlich „Software lesen“) |
-| RMM: Alarme quittieren und auflösen | Alarm quittieren oder auflösen | „Alarme bestätigen“ |
-| RMM: Befehle am Gerät | Neustart, Herunterfahren, Wecken, Updates suchen/installieren, Inventar, Messwerte, Dienst neu starten — nur zusammen mit „Geräte lesen“ | je Befehl das Recht wie in der Oberfläche (z. B. „Geräte neu starten“) |
-| RMM: Jobläufe starten | einen vorhandenen Job laufen lassen (höchstens 50 Geräte) | „Jobs und Massenaktionen“ und das Recht jedes Schritts |
-| RMM: Skripte aus der Bibliothek ausführen | ein Bibliotheksskript auf einem Gerät — nur zusammen mit „Geräte lesen“ | „Skripte ausführen“ |
+| Bereich | Schlüssel (in der API und in Skripten) | erlaubt | braucht in deiner Rolle |
+|---|---|---|---|
+| Tickets lesen | `tickets:read` | Liste, einzelne Tickets, Kommentare | – (du siehst, was du auch in der Oberfläche siehst) |
+| Tickets anlegen und Status ändern | `tickets:write` | neues Ticket, Status | „Tickets anlegen“ bzw. „Tickets bearbeiten“ |
+| Kommentare schreiben | `comments:write` | interne Notiz oder öffentlicher Kommentar | „Kommentare und Antworten schreiben“ |
+| Zeiten erfassen | `time:write` | Tätigkeit am Ticket (immer auf dich) | „Tätigkeiten und Zeiten erfassen“ |
+| Kunden lesen | `customers:read` | Name, Kennung, offene Tickets | – |
+| Geräte lesen | `devices:read` | Name, Art, Standort, Link aus der [Dokumentation](app:doku) | – |
+| Geräte: Seriennummer und IP-Adresse | `devices:details` | zusätzlich Seriennummer und IP | – |
+| RMM lesen | `rmm:read` | Inventar, Software, Richtlinie, Alarme, Skripte (ohne Skripttext), Befehle, Jobs, Kundenzähler | „RMM ansehen“ (Software zusätzlich „Software lesen“) |
+| RMM: Alarme quittieren und auflösen | `rmm:alerts` | Alarm quittieren oder auflösen | „Alarme bestätigen“ |
+| RMM: Befehle am Gerät | `rmm:actions` | Neustart, Herunterfahren, Wecken, Updates suchen/installieren, Inventar, Messwerte, Dienst neu starten — nur zusammen mit „Geräte lesen“ | je Befehl das Recht wie in der Oberfläche (z. B. „Geräte neu starten“) |
+| RMM: Jobläufe starten | `rmm:jobs` | einen vorhandenen Job laufen lassen (höchstens 50 Geräte) | „Jobs und Massenaktionen“ und das Recht jedes Schritts |
+| RMM: Skripte aus der Bibliothek ausführen | `rmm:scripts` | ein Bibliotheksskript auf einem Gerät — nur zusammen mit „Geräte lesen“ | „Skripte ausführen“ |
 
 Zugangsdaten und Passwörter gibt die API nie heraus — auch keine BitLocker-Schlüssel, keine
 LAPS-Kennwörter und keinen Skripttext.

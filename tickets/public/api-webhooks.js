@@ -65,7 +65,7 @@ function apiKeysHtml(d) {
         <br><span class="muted text-xs mono">${escapeHtml(k.keyHint)}</span></td>
       <td>${API_KEY_STATE[k.state] || escapeHtml(k.state)}</td>
       <td>${escapeHtml(k.ownerName)}</td>
-      <td>${k.scopes.map((s) => `<span class="badge">${escapeHtml(apiScopeLabel(s))}</span>`).join(" ")}</td>
+      <td><div class="chips">${k.scopes.map((s) => `<span class="badge">${escapeHtml(apiScopeLabel(s))}</span>`).join("")}</div></td>
       <td>${k.expiresAt ? escapeHtml(apiDay(k.expiresAt)) : '<span class="muted">unbegrenzt</span>'}${k.ipAllowlist.length ? `<br><span class="muted text-xs">nur ${k.ipAllowlist.length} IP-Freigabe${k.ipAllowlist.length === 1 ? "" : "n"}</span>` : ""}</td>
       <td>${k.lastUsedAt ? escapeHtml(fmtDate(k.lastUsedAt)) : '<span class="muted">noch nie</span>'}</td>
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${k.name}`)}<div data-row-actions hidden>
