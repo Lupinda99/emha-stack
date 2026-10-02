@@ -1076,6 +1076,40 @@ legend.sr-only {
 .field-groups > .field-group { display: grid; gap: var(--space-3); margin-bottom: var(--space-5); }
 .field-groups > .is-full { grid-column: 1 / -1; }
 .field-groups > .field-group:last-child { margin-bottom: 0; }
+/* Spalten statt Zeilen (Soll-Vorgaben im Richtlinien-Editor, Nachbesserung Welle G):
+   <div class="field-groups is-columns"><div class="field-col">…Gruppen…</div><div class="field-col">…Gruppen…</div></div>.
+   Im Zeilenraster der Grundform lässt eine aufgeklappte Gruppe neben einer kurzen eine Lücke; hier folgen die
+   Gruppen einer Spalte einander lückenlos, und eine Änderung verschiebt nur, was darunter in DERSELBEN Spalte
+   steht. Unter ~800 px stehen die Spalten untereinander, in der Reihenfolge des Markups. */
+.field-groups.is-columns { gap: var(--space-5) var(--space-6); }
+.field-groups.is-columns > .field-col { display: grid; gap: var(--space-5); align-content: start; min-width: 0; }
+.field-groups.is-columns .field-group { display: grid; gap: var(--space-3); margin: 0; }
+/* Zwei Felder nebeneinander, das zweite doppelt so breit — eine kurze Auswahl neben einer mit langen Einträgen
+   (Schwere · Gilt für). Erst ab 560 px: auf dem Handy bräuchte ein Eintrag wie „nur Arbeitsplätze und Notebooks“
+   die ganze Zeile, dort stehen die Felder wie bei jedem .field-row untereinander. */
+@media (min-width: 560px) {
+  .field-row.is-1-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+}
+
+/* Fuß eines langen Dialogformulars (Nachbesserung Welle G): Speichern/Abbrechen — und die Fehlermeldung dazu —
+   bleiben am unteren Fensterrand sichtbar, solange das Formular länger ist als das Fenster:
+   <form> … <div class="dialog-foot"><p class="field-error" …></p><div class="cluster">Knöpfe</div></div></form>
+   in einer .dialog-card. Das Overlay scrollt, der Fuß klebt (position: sticky) und reicht über die Polsterung der
+   Karte; am Ende des Formulars sitzt er an seinem Platz. */
+.dialog-card .dialog-foot {
+  position: sticky;
+  /* Das Overlay hat oben und unten Polsterung (--overlay-pad-y); klebende Elemente messen vom Inhaltsrand. */
+  bottom: calc(-1 * var(--overlay-pad-y, var(--space-7)));
+  z-index: 2;
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-5);
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+.dialog-card .dialog-foot > .field-error { margin: 0; }
 
 /* Formular im Raster (2026-09-29, Nutzerwunsch „weg von schmalen, langen Listen"):
    <form class="form-grid"> — die Felder (.field) stehen nebeneinander (je mindestens 240px),
@@ -1926,7 +1960,8 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: var(--space-7) var(--space-4);
+  --overlay-pad-y: var(--space-7);
+  padding: var(--overlay-pad-y) var(--space-4);
   overflow-y: auto;
   animation: fade-in var(--dur-1) var(--ease-out);
 }

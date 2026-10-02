@@ -420,6 +420,31 @@
   &lt;/div&gt;
 &lt;/div&gt;</pre>
     </div>
+    <h3>Sehr langes Dialogformular: Spalten und fester Fuß</h3>
+    <p>Hat das Formular mehr als etwa zehn Gruppen, die sich beim Bedienen aufklappen (Soll-Vorgaben im
+       Richtlinien-Editor), stehen die Gruppen in <strong>Spalten statt Zeilen</strong>:
+       <code>.field-groups.is-columns</code> mit je einem <code>.field-col</code> pro Spalte. Eine aufgeklappte
+       Gruppe lässt dann keine Lücke neben einer zugeklappten, und eine Änderung verschiebt nur, was in derselben
+       Spalte darunter steht. Die Gruppen in Reihenfolge auf die Spalten verteilen (nach Höhe, nicht nach Anzahl);
+       auf dem Handy stehen die Spalten untereinander. Zwei Felder, das zweite mit langen Einträgen, als
+       <code>.field-row.is-1-2</code> (1&nbsp;:&nbsp;2, erst ab 560&nbsp;px nebeneinander).</p>
+    <p>Länger als das Fenster? Dann bekommt der Dialog einen <strong>festen Fuß</strong>: <code>.dialog-foot</code>
+       klebt am unteren Fensterrand und enthält die Fehlermeldung und die Knöpfe (Speichern · Abbrechen).
+       Handlungen, die man nicht aus Versehen treffen soll (Entfernen), gehören <em>vor</em> den Fuß, nicht hinein.
+       Der Fuß muss in einem Blockbehälter stehen (<code>&lt;div class="stack"&gt;</code> im Formular), nicht direkt
+       im Raster, das <code>shared/form-layout.js</code> aus dem Formular macht.</p>
+<pre>&lt;form id="x" novalidate&gt;
+  &lt;div class="stack"&gt;
+    &lt;div class="field-groups is-columns"&gt;
+      &lt;div class="field-col"&gt;&lt;fieldset class="field-group"&gt;&lt;legend&gt;…&lt;/legend&gt; &lt;div class="field-row is-1-2"&gt;&lt;div class="field"&gt; … &lt;/div&gt;&lt;div class="field"&gt; … &lt;/div&gt;&lt;/div&gt; &lt;/fieldset&gt;&lt;/div&gt;
+      &lt;div class="field-col"&gt;&lt;fieldset class="field-group"&gt;&lt;legend&gt;…&lt;/legend&gt; … &lt;/fieldset&gt;&lt;/div&gt;
+    &lt;/div&gt;
+    &lt;div class="dialog-foot"&gt;
+      &lt;p class="field-error" id="x-error" role="alert" hidden&gt;&lt;/p&gt;
+      &lt;div class="cluster"&gt;&lt;button type="submit" class="btn btn-primary"&gt;Speichern&lt;/button&gt; &lt;button type="button" class="btn btn-ghost"&gt;Abbrechen&lt;/button&gt;&lt;/div&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;
+&lt;/form&gt;</pre>
     <div class="callout">
       <strong>Auswahllisten:</strong> immer ein normales <code>&lt;select&gt;</code>. Knopf und
       aufgeklappte Liste (Rand, Schatten, Haken am gewählten Eintrag) gestaltet tokens.css zentral
