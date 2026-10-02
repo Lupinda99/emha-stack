@@ -4928,7 +4928,29 @@ function mbSecurityHtml(s) {
       ${mbFact("Offene Alarme am Monatsende", s.alerts.openAtMonthEnd == null ? "keine Daten" : `${s.alerts.openAtMonthEnd}${sev ? ` (${escapeHtml(sev)})` : ""} <span class="muted">· im Monat geöffnet: ${s.alerts.openedInMonth}</span>`)}
     </div>`;
   }
-  return `<section class="card mt-4" id="mb-security"><h3>Geräte und Sicherheit</h3>${body}</section>`;
+  return `<section class="card mt-4" id="mb-security"><h3>Geräte und Sicherheit</h3>${body}${s.available ? mbGrundschutzHtml(s.grundschutz) : ""}</section>`;
+}
+// Sicherheits-Grundschutz (doku Paket G2) auf dem Bildschirm, wie im PDF (lib/monthly-report-pdf.js grundschutzBlock): Prozentwert
+// des letzten Abgleichs, dazu je Vorgabe die Zahl der Geräte. Ohne Soll-Vorgaben beim Kunden fehlt der Block ganz. Zustände stehen als
+// Wort in der Spaltenüberschrift (Erfüllt · Abweichend · Unbekannt), nie als Farbe. Der Kundenbericht ist eine Lieferung an den
+// Kunden, kein RMM-Werkzeug: wer ihn erzeugen darf (abrechnung.sehen), sieht diesen Block auch ohne das Recht rmm.view —
+// Entscheidung der Nachbesserung Welle G, bewusst so gelassen.
+function mbGrundschutzHtml(g) {
+  if (!g) return "";
+  const n = (v) => Number(v) || 0;
+  const stand = g.checkedDay ? `; Stand ${fmtDay(g.checkedDay)}` : "";
+  const high = n(g.high);
+  const lead = g.percent == null
+    ? `Noch kein Befund (${n(g.unknown)} Prüfungen unbekannt)${stand}`
+    : `${n(g.percent)} % der geprüften Vorgaben erfüllt (${n(g.ok)} erfüllt, ${n(g.deviation)} abweichend, ${n(g.unknown)} unbekannt)${high ? `, davon ${high} ${high === 1 ? "Abweichung" : "Abweichungen"} mit Schwere hoch` : ""}${stand}`;
+  const rules = Array.isArray(g.rules) && g.rules.length
+    ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Sicherheits-Grundschutz: Geräte je Vorgabe</caption>
+        <thead><tr><th scope="col">Vorgabe</th><th scope="col" class="num">Erfüllt</th><th scope="col" class="num">Abweichend</th><th scope="col" class="num">Unbekannt</th></tr></thead>
+        <tbody>${g.rules.map((r) => `<tr><td>${escapeHtml(r.label)}</td><td class="num">${n(r.ok)}</td><td class="num">${n(r.deviation)}</td><td class="num">${n(r.unknown)}</td></tr>`).join("")}</tbody>
+      </table></div>`
+    : "";
+  return `<h4 class="kv-heading" id="mb-grundschutz">Sicherheits-Grundschutz</h4><p class="m-0">${escapeHtml(lead)}</p>${rules}
+    <p class="muted text-sm">Zahlen je Vorgabe: Geräte. „Unbekannt“ heißt: der Agent liefert das Feld noch nicht (ab Agent-Version 2.8) oder es gibt keinen aktuellen Messwert; unbekannt zählt nicht in den Prozentwert.</p>`;
 }
 function mbDeadlinesHtml(d) {
   if (!d) return "";

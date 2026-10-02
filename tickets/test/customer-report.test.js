@@ -561,6 +561,18 @@ test("Rechte: GET /api/reports/monatsuebersicht.csv verlangt abrechnung.sehen (w
   assert.deepEqual(permissions.ruleFor("GET", "/api/reports/monatsuebersicht.csv"), ["abrechnung.sehen"]);
 });
 
+// Entscheidung der Nachbesserung Welle G (Befund 2, Teil 2): Eine Rolle ohne „RMM ansehen“ (rmm.view) darf den Kundenbericht weiter
+// erzeugen. Er ist eine Lieferung an den Kunden mit Zahlen aus dem RMM (Geräte, Patch-Stand, Sicherung, Virenschutz,
+// Grundschutz), keine RMM-Bedienung: kein Gerätename, keine Alarmliste, keine Zugangsdaten, nichts zum Anfassen. Das Recht dafür ist
+// abrechnung.sehen. Dieser Test hält die Entscheidung fest — wer sie ändern will, ändert sie bewusst und hier.
+test("Rechte: Kundenbericht (Bildschirm, PDF, Portal-Freigabe) hängt an Abrechnung, nie an einem RMM-Recht", () => {
+  for (const [method, route] of [["GET", "/api/reports/monatsbericht"], ["GET", "/api/reports/monatsbericht.pdf"], ["GET", "/api/reports/monatsuebersicht.csv"], ["POST", "/api/reports/monatsbericht/portal"]]) {
+    const keys = permissions.ruleFor(method, route);
+    assert.ok(Array.isArray(keys) && keys.includes("abrechnung.sehen"), `${method} ${route}: ${JSON.stringify(keys)}`);
+    assert.ok(!keys.some((k) => /^rmm\./.test(k)), `${method} ${route} verlangt ein RMM-Recht: ${keys}`);
+  }
+});
+
 // --- HTTP ------------------------------------------------------------------------------------------------
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example.test", "X-Authentik-Groups": "admins" };
 let server;
