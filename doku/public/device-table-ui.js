@@ -34,6 +34,8 @@
     { key: "ueberwachung", label: "Überwachung", def: false },
     { key: "tickets", label: "Tickets offen", def: false, num: true, modes: ["customer"] },
     { key: "garantie", label: "Garantie bis", def: false, sort: true },
+    // Hardwarealter in Jahren aus dem Anschaffungsdatum (Migration 073); nur mit gepflegtem Datum, nie geschätzt.
+    { key: "alter", label: "Alter", def: false, sort: true, num: true },
   ];
   const SEGMENTS = [["", "Alle"], ["agent", "Mit Agent"], ["ohne", "Ohne Agent"], ["probleme", "Probleme"]];
   // Weitere ?filter=-Schlüssel der Kunden-Geräteliste, die nicht aus dem Lagebild kommen (also auch ohne RMM-Recht gelten):
@@ -74,6 +76,15 @@
   function filterProblem(rows, key) {
     return key ? rows.filter((r) => matchesProblem(r, key)) : rows;
   }
+  // „Älter als 5 Jahre" (?alter=5): Zeilen tragen older5 aus dem Anschaffungsdatum (public/device-age.js).
+  function filterOld(rows, on) {
+    return on ? rows.filter((r) => r.older5 === true) : rows;
+  }
+  // Warum eine Zeile zur Suche passt, wenn der Grund nicht in der Zeile steht (lib/device-search.js).
+  const MATCH_REASONS = ["Seriennummer", "MAC", "Hostname", "Benutzer", "Tag"];
+  function matchHint(reason) {
+    return MATCH_REASONS.includes(reason) ? `Treffer: ${reason}` : "";
+  }
   function filterSegment(rows, seg) {
     if (seg === "agent") return rows.filter((r) => r.agentId != null);
     if (seg === "ohne") return rows.filter((r) => r.agentId == null);
@@ -100,6 +111,7 @@
       case "updates": return r.updates == null ? -1 : r.updates;
       case "alarme": return r.alerts == null ? -1 : r.alerts;
       case "garantie": return text(r.warranty) || "9999";
+      case "alter": return r.ageYears == null ? -1 : r.ageYears;
       default: return text(r.name).toLowerCase();
     }
   }
@@ -135,6 +147,7 @@
       case "ueberwachung": return r.monitor ? text(r.monitor.state) : "";
       case "tickets": return r.tickets == null ? "" : String(r.tickets);
       case "garantie": return text(r.warranty);
+      case "alter": return r.ageYears == null ? "" : r.ageYears.toFixed(1).replace(".", ",");
       default: return "";
     }
   }
@@ -164,7 +177,7 @@
     if (!sort || (sort.key === "zustand" && sort.dir === "asc")) return "";
     return `${sort.dir === "desc" ? "-" : ""}${sort.key}`;
   }
-  const api = { COLUMNS, SEGMENTS, EXTRA_FILTERS, parseSort, sortParam, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, matchesProblem, filterProblem, sortRows, cellText, csvCell, toCsv };
+  const api = { COLUMNS, SEGMENTS, EXTRA_FILTERS, parseSort, sortParam, columnsFor, defaultColumns, normalizeColumns, isProblem, filterSegment, filterOld, matchHint, matchesProblem, filterProblem, sortRows, cellText, csvCell, toCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceTable = api;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -205,6 +218,14 @@ function dtSeenMs(agent, device) {
   const t = [agent && (agent.service_mode && agent.last_heartbeat_at ? agent.last_heartbeat_at : agent.last_seen_at), device && device.last_seen_at]
     .filter(Boolean).map((x) => new Date(x).getTime()).filter((x) => !Number.isNaN(x));
   return t.length ? Math.max(...t) : null;
+}
+
+// Hardwarealter einer Zeile aus dem Anschaffungsdatum (Berliner Kalendertag, public/device-age.js):
+// ohne Datum, ungültig oder in der Zukunft kein Alter (null), nie geschätzt.
+function dtAgeOf(acquired) {
+  const A = window.dokuDeviceAge;
+  const today = A.berlinToday();
+  return { acquired: acquired || "", ageYears: A.ageYears(acquired, today), older5: A.isOlderThan(acquired, 5, today) };
 }
 
 // Kunde: Doku-Geräte, Agenten ohne Gerät und Schrankgeräte ohne Doku-Datensatz — je Maschine eine
@@ -260,6 +281,8 @@ function dtCustomerRows() {
         alerts: d ? d.open_alerts || 0 : null,
         tags: r.tags || [],
         warranty: file ? file.warrantyUntil || "" : "",
+        ...dtAgeOf(file ? file.acquiredAt : ""),
+        matchReason: d ? d.match_reason || null : null,
         maintenance: Boolean(fleet && fleet.inMaintenance),
         pendingReboot: Boolean(a && a.heartbeat_state === "pending_reboot"),
         // Filter der Gerätegesundheit (?filter=…): Merker aus dem Lagebild, Freigabe und Quarantäne vom Agenten.
@@ -297,7 +320,8 @@ function dtGlobalRows() {
       health, issues: i.issues || [],
       connection: on ? { dot: on.kind === "ok" ? "is-ok" : on.kind === "stale" ? "is-stale" : "is-never", label: on.label } : { dot: "is-never", label: "" },
       seenMs: seen, updates: i.hasAgent ? i.patchesOpen || 0 : null, alerts: rack ? null : i.openAlerts || 0, tags: [],
-      warranty: i.warrantyUntil || "", maintenance: Boolean(i.inMaintenance), pendingReboot: Boolean(i.pendingReboot),
+      warranty: i.warrantyUntil || "", ...dtAgeOf(i.acquiredAt), matchReason: i.matchReason || null,
+      maintenance: Boolean(i.inMaintenance), pendingReboot: Boolean(i.pendingReboot),
       origin: "", rowKind: rack ? "rack" : "device", monitor: ext ? (e ? e.monitor : null) : undefined, tickets: null,
       selectable: !rack, source: i.source,
     };
@@ -310,7 +334,7 @@ function dtRows() {
   if (s.mode === "global") return dtGlobalRows();
   const all = dtCustomerRows();
   s.segmentCounts = Object.fromEntries(T.SEGMENTS.map(([k]) => [k, T.filterSegment(all, k).length]));
-  return T.sortRows(T.filterProblem(T.filterSegment(all, s.segment), s.problem), s.sort.key, s.sort.dir);
+  return T.sortRows(T.filterOld(T.filterProblem(T.filterSegment(all, s.segment), s.problem), s.old), s.sort.key, s.sort.dir);
 }
 
 // --- Kunde › Geräte ----------------------------------------------------------------------------
@@ -360,6 +384,8 @@ async function renderCustomerDeviceTable(customerId, query) {
     filter: qFromHash, serverFiltered: Boolean(qFromHash),
     segment: agentsRes ? segment : "", problem,
     type: (q0.get("typ") || "").trim(), tag: (q0.get("tag") || "").trim(), location: standort,
+    // „Älter als 5 Jahre" (Dashboard › Kunden, Spalte „> 5 Jahre"): ?alter=5.
+    old: q0.get("alter") === "5",
     sort: T.parseSort(q0.get("sort")),
     selected: new Map(), prefs, columns: T.normalizeColumns(prefs, "customer"),
     extras: null,
@@ -552,8 +578,9 @@ function dtToolbarHtml() {
       ${types.length > 1 ? `<select id="dt-type" aria-label="Typ"><option value="">Alle Typen</option>${types.map((t) => opt(t, t, s.type)).join("")}</select>` : ""}
       ${locations.length ? `<select id="dt-location" aria-label="Standort"><option value="">Alle Standorte</option>${locations.map((l) => opt(l, l, s.location)).join("")}</select>` : ""}
       ${allTags.length ? `<select id="dt-tag" aria-label="Tag"><option value="">Alle Tags</option>${allTags.map((t) => opt(t, t, s.tag)).join("")}</select>` : ""}
+      ${s.fileItems.some((i) => i.acquiredAt) || s.old ? `<label class="check"><input type="checkbox" id="dt-old"${s.old ? " checked" : ""}> Älter als 5 Jahre</label>` : ""}
     </div>
-    <div class="list-toolbar-search"><input type="search" id="dt-search" placeholder="Name, IP, Typ, Betriebssystem, Standort" aria-label="Geräte suchen" value="${escapeHtml(s.filter)}"></div>
+    <div class="list-toolbar-search"><input type="search" id="dt-search" placeholder="${rmm ? "Name, IP, MAC, Seriennummer, Tag, Benutzer" : "Name, IP, MAC, Seriennummer, Tag"}" aria-label="Geräte suchen" value="${escapeHtml(s.filter)}"></div>
     <div class="list-toolbar-actions">
       ${rmm ? `<a class="btn btn-ghost" href="#/kunden/${cid}/geraete/bericht">Compliance-Bericht</a>` : ""}
       ${mayWrite ? toolsMenuHtml([
@@ -586,6 +613,7 @@ function dtSyncHash() {
   if (s.location) p.set("standort", s.location);
   if (s.type) p.set("typ", s.type);
   if (s.tag) p.set("tag", s.tag);
+  if (s.old) p.set("alter", "5");
   const sort = window.dokuDeviceTable.sortParam(s.sort);
   if (sort) p.set("sort", sort);
   const qs = p.toString();
@@ -616,6 +644,7 @@ function dtWireToolbar() {
   document.getElementById("dt-type")?.addEventListener("change", (e) => { s.type = e.target.value; dtSyncHash(); dtRenderTable(); });
   document.getElementById("dt-tag")?.addEventListener("change", (e) => { s.tag = e.target.value; dtSyncHash(); dtRenderTable(); });
   document.getElementById("dt-location")?.addEventListener("change", (e) => { s.location = e.target.value; dtSyncHash(); dtRenderTable(); });
+  document.getElementById("dt-old")?.addEventListener("change", (e) => { s.old = e.target.checked; dtSyncHash(); dtRenderTable(); });
   // Suche: solange alles geladen ist, filtert der Browser. Liegt auf dem Server mehr, fragt die Suche
   // dort — sonst fände sie nur, was zufällig auf der ersten Seite steht.
   const search = document.getElementById("dt-search");
@@ -624,7 +653,9 @@ function dtWireToolbar() {
   search?.addEventListener("input", () => {
     s.filter = search.value;
     dtSyncHash();
-    if (s.total <= s.items.length && !s.serverFiltered) { dtRenderTable(); return; }
+    // Sofort die Felder, die schon geladen sind (Name, IP, Typ, Betriebssystem, Standort); der Server
+    // ergänzt MAC, Seriennummer, Tags und mit rmm.view Hostname und Benutzer (lib/device-search.js).
+    dtRenderTable();
     clearTimeout(timer);
     timer = setTimeout(async () => {
       const q = s.filter.trim();
@@ -959,6 +990,11 @@ function dtCellHtml(r, key) {
       const expired = new Date(r.warranty).getTime() < Date.now();
       return `<td data-label="Garantie bis">${escapeHtml(formatDateDe(r.warranty))}${expired ? ` <span class="status-fail"><span aria-hidden="true">✕</span> abgelaufen</span>` : ""}</td>`;
     }
+    case "alter": {
+      if (r.ageYears == null) return `<td data-label="Alter" class="num" data-card="hide">${dash}</td>`;
+      // Über fünf Jahre mit Zeichen und Wort, nie nur Farbe.
+      return `<td data-label="Alter" class="num">${r.older5 ? `<span class="status-warn" title="älter als 5 Jahre"><span aria-hidden="true">!</span> ${escapeHtml(r.ageYears.toFixed(1).replace(".", ","))}</span><span class="sr-only"> Jahre, älter als 5 Jahre</span>` : `${escapeHtml(r.ageYears.toFixed(1).replace(".", ","))}<span class="sr-only"> Jahre</span>`}</td>`;
+    }
     default: return "<td></td>";
   }
 }
@@ -974,7 +1010,7 @@ function dtRowHtml(r) {
       data-device-id="${r.deviceId != null ? r.deviceId : ""}" data-agent="${r.agentId != null ? "1" : ""}" data-name="${escapeHtml(r.name)}">
     <td class="st-cell" data-card="hide"></td>
     <td class="select-cell">${pick}</td>
-    <th scope="row" data-card="title"><a class="row-link cell-name" href="${href}" title="${escapeHtml(r.name)}">${dtIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" ? "rack" : r.kind)}<span class="dt-clip dt-clip-name">${escapeHtml(r.name)}</span></a>${r.origin ? `<span class="dt-origin">${escapeHtml(r.origin)}</span>` : ""}</th>
+    <th scope="row" data-card="title"><a class="row-link cell-name" href="${href}" title="${escapeHtml(r.name)}">${dtIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" ? "rack" : r.kind)}<span class="dt-clip dt-clip-name">${escapeHtml(r.name)}</span></a>${r.origin ? `<span class="dt-origin">${escapeHtml(r.origin)}</span>` : ""}${r.matchReason ? `<span class="dt-origin">${escapeHtml(window.dokuDeviceTable.matchHint(r.matchReason))}</span>` : ""}</th>
     ${s.columns.map((k) => dtCellHtml(r, k)).join("")}
     <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}</td>
   </tr>`;
@@ -1185,8 +1221,9 @@ function dtGlobalToolbarHtml() {
       <label class="check"><input type="checkbox" id="dt-g-alerts"${f.alerts ? " checked" : ""}> Mit offenem Alarm</label>
       <label class="check"><input type="checkbox" id="dt-g-reboot"${f.reboot ? " checked" : ""}> Neustart ausstehend</label>
       <label class="check"><input type="checkbox" id="dt-g-active"${dtState.activeOnly ? " checked" : ""}> Nur aktive Kunden</label>
+      ${data.hasAge || f.alter5 ? `<label class="check"><input type="checkbox" id="dt-g-old"${f.alter5 ? " checked" : ""}> Älter als 5 Jahre</label>` : ""}
     </div>
-    <div class="list-toolbar-search"><input type="search" id="dt-g-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, Seriennummer, Kunde" aria-label="Geräte suchen"></div>
+    <div class="list-toolbar-search"><input type="search" id="dt-g-search" value="${escapeHtml(f.q)}" placeholder="${can("rmm.view") ? "Name, IP, MAC, Seriennummer, Tag, Benutzer, Kunde" : "Name, IP, MAC, Seriennummer, Tag, Kunde"}" aria-label="Geräte suchen"></div>
     <div class="list-toolbar-actions">${dtColumnCsvButtonsHtml()}</div>
   </div>`;
 }
@@ -1203,6 +1240,7 @@ function dtWireGlobalToolbar() {
   byId("dt-g-agent").addEventListener("change", (e) => set("agent", e.target.value));
   byId("dt-g-alerts").addEventListener("change", (e) => set("alerts", e.target.checked));
   byId("dt-g-reboot").addEventListener("change", (e) => set("reboot", e.target.checked));
+  byId("dt-g-old")?.addEventListener("change", (e) => set("alter5", e.target.checked));
   byId("dt-g-active").addEventListener("change", (e) => { s.activeOnly = e.target.checked; f.page = 1; dtReloadGlobal(); });
   dtWireColumnsCsv();
 }

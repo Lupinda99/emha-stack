@@ -111,6 +111,7 @@ function renderScriptsTool(panel, agent) {
   panel.innerHTML = loadingHtml("Lädt Skripte …");
   let list = [];
   let selected = null;
+  let category = "";
 
   async function load() {
     try {
@@ -122,14 +123,22 @@ function renderScriptsTool(panel, agent) {
     }
   }
 
+  const SC = window.dokuScriptCategory;
+  const scriptOptions = () => SC.scriptOptionsHtml(list, {
+    selectedId: selected ? selected.id : null, category, esc: escapeHtml,
+    label: (s) => `${s.name} (v${s.version}, ${SCRIPT_LANG[s.language]})`,
+  });
+
   function draw(runs) {
     panel.innerHTML = `
       <section class="card stack">
         <h2 class="m-0">Skript ausführen</h2>
         ${list.length === 0 ? `<p class="m-0 muted">Die Bibliothek ist leer. ${can("rmm.scripts.edit") ? '<a href="#/rmm/skripte">Skript anlegen</a>' : ""}</p>` : `
         <form id="run-form" class="stack">
+          ${SC.categorySelectHtml(list, category, escapeHtml) ? `<div class="field"><label for="run-cat">Kategorie</label>
+            <select id="run-cat">${SC.categorySelectHtml(list, category, escapeHtml)}</select></div>` : ""}
           <div class="field"><label for="run-script">Skript</label>
-            <select id="run-script"><option value="">– wählen –</option>${list.map((s) => `<option value="${s.id}" ${selected && selected.id === s.id ? "selected" : ""}>${escapeHtml(s.name)} (v${s.version}, ${SCRIPT_LANG[s.language]})</option>`).join("")}</select></div>
+            <select id="run-script">${scriptOptions()}</select></div>
           <div id="run-args" class="stack"></div>
           <p class="field-error" id="run-error" role="alert" hidden></p>
           <div class="cluster"><button type="submit" class="btn btn-primary" id="run-go" disabled>Ausführen</button>
@@ -151,6 +160,14 @@ function renderScriptsTool(panel, agent) {
       wireSecretButtons(argsBox);
     };
     sel.addEventListener("change", showArgs);
+    // Kategorie gewählt: nur deren Skripte; die Auswahl bleibt, wenn das Skript dort liegt, sonst leer.
+    panel.querySelector("#run-cat")?.addEventListener("change", (e) => {
+      category = e.target.value;
+      if (!SC.selectedStays(list, sel.value || null, category)) sel.value = "";
+      selected = list.find((s) => String(s.id) === sel.value) || null;
+      sel.innerHTML = scriptOptions();
+      showArgs();
+    });
     showArgs();
     wireRunDetails(panel);
     panel.querySelector("#run-form").addEventListener("submit", async (e) => {
@@ -263,12 +280,9 @@ async function renderRmmScripts(id) {
   if (id === "neu") return renderScriptEditor(view, null);
   if (id) return renderScriptDetail(view, Number(id));
   const [data, customers] = await Promise.all([api("/api/rmm/scripts"), api("/api/customers").then((r) => r.customers).catch(() => [])]);
-  const byCat = new Map();
-  for (const s of data.items) {
-    const k = s.category || "Ohne Kategorie";
-    if (!byCat.has(k)) byCat.set(k, []);
-    byCat.get(k).push(s);
-  }
+  const SC = window.dokuScriptCategory;
+  const byCat = SC.groupByCategory(data.items);
+  const catOptions = SC.categorySelectHtml(data.items, "", escapeHtml);
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Skriptbibliothek</h1></div>
@@ -281,10 +295,12 @@ async function renderRmmScripts(id) {
       <p class="m-0">Jede veröffentlichte Version ist unveränderlich. Ein Lauf merkt sich genau die Version und ihre Prüfsumme —
         so bleibt nachvollziehbar, welcher Code wann auf welchem Gerät lief. Ausführen geht am Gerät (Werkzeuge → Skripte), in einem Job oder als Prüfskript.</p>
     </section>
+    ${catOptions ? `<div class="list-toolbar mt-4" role="search"><div class="list-toolbar-filters">
+      <label class="sr-only" for="scr-cat">Kategorie</label><select id="scr-cat">${catOptions}</select></div></div>` : ""}
     ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch keine Skripte</h2><p>Leg das erste selbst an oder übernimm einen fertigen Baustein aus der Bibliothek — etwa „Temp-Ordner leeren" oder „Windows-Update-Cache zurücksetzen".</p>
       <div class="cluster"><a class="btn btn-ghost" href="#/rmm/skripte/bibliothek">Bibliothek durchsuchen</a>
-      ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Eigenes Skript anlegen</a>` : ""}</div></div>` : [...byCat].map(([cat, items]) => `
-      <section class="mt-4 card">
+      ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Eigenes Skript anlegen</a>` : ""}</div></div>` : byCat.map(([cat, items]) => `
+      <section class="mt-4 card" data-cat="${escapeHtml(cat)}">
         <h2 class="mt-0">${escapeHtml(cat)}</h2>
         <table class="data-table is-compact is-cards">
           <caption class="sr-only">${escapeHtml(cat)}</caption>
@@ -299,6 +315,10 @@ async function renderRmmScripts(id) {
           </tr>`).join("")}</tbody>
         </table>
       </section>`).join("")}`;
+  // Kategorie-Filter: andere Gruppen ausblenden (hidden, keine neue Abfrage).
+  document.getElementById("scr-cat")?.addEventListener("change", (e) => {
+    view.querySelectorAll("section[data-cat]").forEach((sec) => { sec.hidden = Boolean(e.target.value) && sec.dataset.cat !== e.target.value; });
+  });
   void customers;
 }
 

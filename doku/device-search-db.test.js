@@ -214,4 +214,46 @@ if (!enabled) {
     assert.equal(empty.hardwareAge.dated, 0);
     assert.equal(age.summaryLine(empty.hardwareAge), "Keine Anschaffungsdaten gepflegt.");
   });
+
+  // --- Routen: Recht je Aufruf, Zahlen im Dashboard -------------------------------------------
+  async function withApp(rmmAllowed, fn) {
+    const express = require("express");
+    const rmmRoutes = require("./rmm-routes");
+    const app = express();
+    ["get", "post", "put", "patch", "delete"].forEach((method) => {
+      const original = app[method].bind(app);
+      app[method] = (routePath, ...handlers) =>
+        original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (rq, rs, n) => Promise.resolve(h(rq, rs, n)).catch(n) : h)));
+    });
+    app.use(express.json());
+    deviceFile.register(app, { pool: db.pool, fetchImpl: async () => { throw new Error("kein Netz"); }, hasPermission: (_req, perm) => (perm === "rmm.view" ? rmmAllowed : true) });
+    rmmRoutes.register(app, { pool: db.pool, requirePermission: () => true, logAudit: async () => {}, currentUser: () => "tester", isAdminReq: () => true });
+    const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+    try { return await fn(`http://127.0.0.1:${server.address().port}`); } finally { await new Promise((resolve) => server.close(resolve)); }
+  }
+  const getJson = async (base, path) => (await fetch(`${base}${path}`)).json();
+
+  test("GET /api/device-file-list-all: Benutzersuche nur mit rmm.view, hasAge, alter5, matchReason", async () => {
+    await withApp(true, async (base) => {
+      const r = await getJson(base, "/api/device-file-list-all?q=berta");
+      assert.deepEqual(r.items.map((i) => [i.name, i.matchReason]), [["PC-BUCHHALTUNG", "Benutzer"]]);
+      assert.equal(r.hasAge, true);
+      const old = await getJson(base, "/api/device-file-list-all?alter5=1&customer=" + ids.A);
+      assert.deepEqual(old.items.map((i) => i.name), ["ALT-1"]);
+      assert.equal((await getJson(base, "/api/device-file-list-all?q=%25")).total, 1, "% ist Text");
+    });
+    await withApp(false, async (base) => {
+      assert.equal((await getJson(base, "/api/device-file-list-all?q=berta")).total, 0);
+      assert.equal((await getJson(base, "/api/device-file-list-all?q=aa-bb-cc-dd-ee-01")).total, 2, "MAC sucht auch ohne rmm.view");
+    });
+  });
+
+  test("GET /api/rmm/overview: hw_dated und hw_old je Kunde", async () => {
+    await withApp(true, async (base) => {
+      const o = await getJson(base, "/api/rmm/overview");
+      const a = o.customers.find((c) => c.id === ids.A);
+      assert.equal(a.hw_dated, 3);
+      assert.equal(a.hw_old, 1);
+    });
+  });
 }

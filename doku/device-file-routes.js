@@ -509,7 +509,8 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
     // Auswahllisten für Typ und Standort über den GANZEN Bestand, nicht nur die Seite.
     pool.query(
       `WITH base AS (${base})
-       SELECT array_remove(array_agg(DISTINCT kind), NULL) AS kinds, array_remove(array_agg(DISTINCT location), NULL) AS locations FROM base`
+       SELECT array_remove(array_agg(DISTINCT kind), NULL) AS kinds, array_remove(array_agg(DISTINCT location), NULL) AS locations,
+              COALESCE(bool_or(anschaffungsdatum IS NOT NULL), false) AS has_age FROM base`
     ),
     countQuery ? pool.query(countQuery.sql, countQuery.params) : null,
   ]);
@@ -547,6 +548,8 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
     pageSize,
     types: sortDe(kinds),
     locations: sortDe(facets.locations),
+    // Gibt es irgendwo ein Anschaffungsdatum? Dann zeigt die Oberfläche den Filter „Älter als 5 Jahre“.
+    hasAge: facets.has_age === true,
     ...(countRes ? { stateCounts: stateCountsFromRow(countRes.rows[0]) } : {}),
   };
 }

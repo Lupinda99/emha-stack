@@ -55,6 +55,16 @@ function datumInTagen(n) {
   return new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 }
 
+// Hardwarealter der Demo-Geräte (Paket rl-suche-bericht, Migration 073): je Gerätename ein fester Wert
+// zwischen 0,5 und 7 Jahren zurück — gleicher Name, gleiche Streuung, damit ein zweiter Lauf nichts
+// verschiebt und der Monatsbericht alle drei Gruppen (unter 3 / 3 bis 5 / über 5 Jahre) zeigt.
+function demoAnschaffung(name, now = Date.now()) {
+  let h = 0;
+  for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const tage = 183 + (h % (7 * 365 - 183));
+  return new Date(now - tage * 86400000).toISOString().slice(0, 10);
+}
+
 // --- Die drei Demo-Kunden ---------------------------------------------------------------------
 //
 // Bewusst als reine Daten, nicht als Folge von Funktionsaufrufen: so kann `--dry-run` dieselbe
@@ -1020,7 +1030,22 @@ function mitAblaufDokumenten(c) {
   return { ...rest, documents: [...documents, ...runbooks.map(runbookAlsDokument)] };
 }
 
-const DEMO_CUSTOMERS = [MUSTERBAU, PRAXIS, KANZLEI].map(mitAblaufDokumenten);
+// Zwei Tags für die Suche (Paket rl-suche-bericht): „Treffer: Tag“ in Kunde › Geräte, Alle Geräte und Strg+K.
+// Auch bei schon angelegten Demo-Kunden nachgezogen (runHardwareAge).
+const SEARCH_TAGS = [
+  { customer: "Musterbau GmbH", name: "Mobil", general_devices: ["NB-HOFFMANN", "NB-SCHMITT", "NB-POLIER"] },
+  { customer: "Zahnarztpraxis Dr. Beispiel", name: "Empfang", general_devices: ["PC-EMPFANG-01", "DRU-EMPFANG"] },
+];
+
+function mitHardwarealter(c) {
+  const tags = [...(c.tags || [])];
+  for (const t of SEARCH_TAGS) {
+    if (t.customer === c.name && !tags.some((x) => x.name === t.name)) tags.push({ name: t.name, general_devices: t.general_devices, licenses: [] });
+  }
+  return { ...c, tags, devices: c.devices.map((d) => ({ ...d, anschaffung: demoAnschaffung(d.name) })) };
+}
+
+const DEMO_CUSTOMERS = [MUSTERBAU, PRAXIS, KANZLEI].map(mitAblaufDokumenten).map(mitHardwarealter);
 
 // --- Zählwerk für Zusammenfassung und --dry-run -------------------------------------------------
 
@@ -1118,6 +1143,9 @@ function dryRunReport(customers) {
   lines.push("Gesamt:");
   lines.push(formatCounts(totals(customers), "  "));
   lines.push("");
+  lines.push(`Hardwarealter: ${customers.reduce((n, c) => n + c.devices.length, 0)} Geräte bekommen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, je Gerätename fest), `
+    + `dazu die Tags ${SEARCH_TAGS.map((t) => `"${t.name}" (${t.customer})`).join(" und ")} für die Suche.`);
+  lines.push("");
   lines.push("Vorhandene Kunden gleichen Namens werden übersprungen; fremde Daten werden nie verändert.");
   return lines.join("\n");
 }
@@ -1142,6 +1170,8 @@ einen Papierkorb-Eintrag, ein laufendes Kunden-Offboarding und Passwort-Historie
 Zum Schluss schaltet es bei Musterbau die Bedenkzeit für riskante RMM-Aktionen ein und ergänzt
 bei Bedarf einen Berichtsverlauf für den Vormonat (Datensicherungsläufe, eine beseitigte Bedrohung,
 installierte Updates, zwei Alarme), damit der Monatsbericht im Service Desk alle Abschnitte füllt (idempotent).
+Die Geräte tragen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, für Hardwarealter in Tabelle und Monatsbericht)
+und zwei Tags für die Suche; bei schon angelegten Demo-Kunden werden beide nachgezogen (nur leere Felder).
 
 Aufruf:
   node seed-demo.js              Demo-Kunden anlegen (idempotent)
@@ -1242,8 +1272,8 @@ async function insertCustomer(client, c) {
     const res = await client.query(
       `INSERT INTO general_devices
          (customer_id, ip_adresse, name, geraetetyp, standort, username, passwort, os, mac_adresse,
-          bemerkungen, location_id, created_by, scan_token, warranty_until)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+          bemerkungen, location_id, created_by, scan_token, warranty_until, anschaffungsdatum)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
       [
         customerId,
         d.ip,
@@ -1260,6 +1290,8 @@ async function insertCustomer(client, c) {
         demoScanToken(c.name, d.name, "general"),
         // Garantieende (P17 fristen): relativ zum Lauf, damit die Fristen-Zentrale etwas zeigt.
         d.garantie || "",
+        // Hardwarealter (Migration 073).
+        d.anschaffung || "",
       ]
     );
     generalDeviceIds.set(d.name, res.rows[0].id);
@@ -1566,6 +1598,7 @@ async function run() {
     await runReportHistory(pool);
     await runTicketLabelFix(pool);
     await runWarranty(pool);
+    await runHardwareAge(pool);
   } finally {
     await pool.end();
   }
@@ -1879,6 +1912,46 @@ async function runWarranty(pool) {
   }
 }
 
+// Elfte Stufe (Paket rl-suche-bericht, Migration 073): Hardwarealter und die beiden Such-Tags bei Demo-
+// Kunden nachziehen, die es schon vor dem Anschaffungsdatum gab. Gefüllt wird nur ein LEERES
+// anschaffungsdatum (ein Handwert bleibt) und nur bei einem Kunden, den dieser Seed selbst angelegt hat.
+// Tags: anlegen, wenn es sie nicht gibt, und zuordnen, wenn die Zuordnung fehlt (zweiter Lauf: nichts).
+async function runHardwareAge(pool) {
+  for (const c of DEMO_CUSTOMERS) {
+    const own = await pool.query(
+      `SELECT c.id FROM customers c
+        WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2
+                       AND a.entity_type = 'customer' AND a.action = 'created')
+        ORDER BY c.id LIMIT 1`, [c.name, ACTOR]);
+    if (!own.rows.length) continue;
+    const customerId = own.rows[0].id;
+    let dated = 0;
+    for (const d of c.devices) {
+      const r = await pool.query(
+        `UPDATE general_devices SET anschaffungsdatum = $3 WHERE customer_id = $1 AND name = $2 AND anschaffungsdatum = ''`,
+        [customerId, d.name, d.anschaffung]);
+      dated += r.rowCount || 0;
+    }
+    let assigned = 0;
+    for (const t of SEARCH_TAGS.filter((x) => x.customer === c.name)) {
+      const tag = await pool.query(
+        `INSERT INTO tags (customer_id, name, created_by) VALUES ($1, $2, $3)
+         ON CONFLICT (customer_id, lower(name)) DO UPDATE SET name = tags.name RETURNING id`, [customerId, t.name, ACTOR]);
+      for (const name of t.general_devices) {
+        const r = await pool.query(
+          `INSERT INTO tag_assignments (tag_id, entity_type, entity_id, created_by)
+           SELECT $1, 'general_device', gd.id, $3 FROM general_devices gd WHERE gd.customer_id = $2 AND gd.name = $4
+           ON CONFLICT (tag_id, entity_type, entity_id) DO NOTHING`, [tag.rows[0].id, customerId, ACTOR, name]);
+        assigned += r.rowCount || 0;
+      }
+    }
+    console.log(dated || assigned
+      ? `Hardwarealter nachgezogen: "${c.name}" (${dated} Anschaffungsdatum/-daten, ${assigned} Tag-Zuordnung(en))`
+      : `Hardwarealter: "${c.name}" hat es schon (unverändert).`);
+  }
+}
+
 // Vierte Stufe: frühere Läufe haben Demo-Alarmen und dem Demo-Vorfall Ticketnummern (T-2026-0417,
 // T-2026-0421) als reinen Freitext mitgegeben; im Service Desk gibt es diese Tickets nicht (dort
 // zählt der Kreis T-10xx). Der Verweis wird bei Demo-Kunden dieses Seeds entfernt (idempotent:
@@ -2015,4 +2088,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { ACTOR, demoScanToken, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };
+module.exports = { ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };
