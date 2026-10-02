@@ -2421,10 +2421,11 @@ ergänzt nur Spalten und einen Minutentakt:
   Closures, die sich nicht aufrufen lassen. Weitere Tabellenbauer mit Text neben Elementen (z. B. `rmm-software-ui.js`,
   `rmm-worklist-ui.js`) tragen noch keine Hülle – sie stapeln nur bei langem Inhalt; neue Bauer gehören in `RENDERERS` des Wächters.
 - **Gerätekopf ohne `rmm.view`** (`dpHeadHtml`): kein Verbindungsabschnitt, nur „– Zustand nur mit RMM-Recht“, Typ · Standort · IP bleiben.
-- **Aufmerksamkeit „n Geräte nicht abgleichbar (Fernsteuerung)“** (`central-customers.js` `buildAttention`): ein ENTZOGENER Agent
-  (`status = 'revoked'` oder `retired_at`) ohne Geräteeintrag zählt nicht (steht in keiner Liste, Aufräumlauf schließt nach 7 Tagen); ein
-  aktiver Agent ohne Geräteeintrag zählt weiter, sein Name trägt „(Agent ohne Geräteeintrag)“, der Text „… davon n Agent(en) ohne
-  Geräteeintrag“; sind alle Betroffenen so einer, führt der Link auf `/agenten` statt auf die leere gefilterte Liste.
+- **Aufmerksamkeit „n Geräte nicht abgleichbar (Fernsteuerung)“** (`central-customers.js` `buildAttention`): ein ENTZOGENER oder
+  ABGEMELDETER Agent (`status` `revoked`/`disabled` oder `retired_at`, dieselbe Grenze wie die Zeilen „Agent ohne Gerät“ der Geräteliste)
+  ohne Geräteeintrag zählt nicht (steht in keiner Liste, Aufräumlauf schließt nach 7 Tagen); ein aktiver Agent ohne Geräteeintrag zählt
+  weiter, sein Name trägt „(Agent ohne Geräteeintrag)“, der Text „… davon n Agent(en) ohne Geräteeintrag“; sind alle Betroffenen so
+  einer, führt der Link auf `/ohne-geraet` (Geräteliste mit dem Filter „Agent ohne Gerät“) statt auf die leere gefilterte Liste.
 - **Verlauf eines Geräts**: `auditDetailText` (`lib/rmm-overview-text.js`, neben `auditActionHeading`) übersetzt die Details —
   Abgleich mit dem Agenten (`suggestion-accepted/-ignored`, `auto-sync`: „feld: „alt" → „neu"“), Import-Abgleich („Import-Abgleich
   (…): feld: …“) und aufgedeckte Kennwörter („Passwort (tabelle.spalte) von …“) — mit den Beschriftungen der Feldkarte

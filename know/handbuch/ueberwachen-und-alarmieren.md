@@ -1172,9 +1172,10 @@ auf diesen Geräten ist entzogen, aber die Fernsteuerung (MeshCentral) kennt das
 etwa nach einer Neuinstallation des Fernwartungs-Agenten oder bei einem Demo-Gerät. Ein Gerät, das
 die Fernsteuerung nicht kennt, hat dort auch keine Rechte; doku versucht den Abgleich einmal am Tag
 und schließt das Entziehen nach 7 Tagen selbst ab (Eintrag im Verlauf). Kommt das Gerät vorher
-zurück, wird es normal abgeglichen. Die Zahl zählt Geräte: ein entzogener Agent, zu dem es keinen Geräteeintrag gibt,
-steht in keiner Liste und zählt nicht; ein aktiver Agent ohne Geräteeintrag zählt weiter und trägt im Titel den Zusatz
-„(Agent ohne Geräteeintrag)“ — er steht unter den Agenten, nicht in der gefilterten Geräteliste.
+zurück, wird es normal abgeglichen. Die Zahl zählt Geräte: ein entzogener oder abgemeldeter Agent, zu dem es keinen
+Geräteeintrag gibt, steht in keiner Liste und zählt nicht; ein aktiver Agent ohne Geräteeintrag zählt weiter und trägt im
+Titel den Zusatz „(Agent ohne Geräteeintrag)“ — er steht in der Geräteliste unter dem Filter „Agent ohne Gerät“, nicht in
+der gefilterten Liste „Fernsteuerung nicht abgleichbar“.
 
 „Individuell — jeden Schalter einzeln …“ zeigt die einzelnen Schalter. Wählst du es nach einer
 Stufe, beginnen die Schalter mit deren Werten. Technisches (Intervalle, Rollout-Ringe,

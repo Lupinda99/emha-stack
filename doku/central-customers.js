@@ -871,10 +871,11 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
     // Fernsteuerungs-Rechte, die MeshCentral nicht abgleichen kann, weil es den Knoten nicht kennt
     // (Paket H1, lib/mesh-users.js): je Kunde die Zahl der Geräte. Ein Ausfall der Abfrage (z. B.
     // Migration 068 noch nicht da) kippt die Queue nicht.
-    // Nachbesserung Welle J (Befund 4): die Geräteliste, auf die der Link führt, kennt nur Geräte mit Eintrag. Ein ENTZOGENER Agent
-    // ohne Geräteeintrag steht in keiner Liste, an ihm ist nichts zu tun und sein Recht schließt der Aufräumlauf nach sieben Tagen
-    // selbst ab – er zählt nicht mit. Ein aktiver Agent ohne Geräteeintrag zählt weiter (sein Fernzugriff geht nicht), wird aber
-    // benannt: `n_unlinked`/`unlinked_names` tragen ihn in den Text.
+    // Nachbesserung Welle J (Befund 4): die Geräteliste, auf die der Link führt, kennt nur Geräte mit Eintrag. Ein ENTZOGENER oder
+    // ABGEMELDETER Agent ohne Geräteeintrag (revoked/disabled/retired – dieselbe Grenze wie die Zeilen „Agent ohne Gerät“ der
+    // Geräteliste und customer-tab-counts.js) steht in keiner Liste, an ihm ist nichts zu tun und sein Recht schließt der
+    // Aufräumlauf nach sieben Tagen selbst ab – er zählt nicht mit. Ein aktiver Agent ohne Geräteeintrag zählt weiter (sein
+    // Fernzugriff geht nicht), wird aber benannt: `n_unlinked`/`unlinked_names` tragen ihn in den Text.
     Promise.resolve().then(() => pool.query(
       `SELECT a.customer_id, count(DISTINCT g.agent_id)::int AS n, min(g.mesh_missing_since) AS since,
               array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) AS names,
@@ -884,7 +885,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
          LEFT JOIN general_devices gd ON gd.id = a.general_device_id
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
         WHERE NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL
-          AND NOT (gd.id IS NULL AND (a.status = 'revoked' OR a.retired_at IS NOT NULL))
+          AND NOT (gd.id IS NULL AND (a.status IN ('revoked', 'disabled') OR a.retired_at IS NOT NULL))
         GROUP BY a.customer_id`
     )).catch(() => ({ rows: [] })),
   ]);
@@ -1103,14 +1104,15 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
   // Mit Namen der Geräte im Titel und einem Link auf die Geräteliste, die NUR die betroffenen zeigt (?filter=fernsteuerung,
   // Nachbesserung Welle G); ohne zentrale Kundenkennung bleibt der Link die ungefilterte Liste.
   // Agenten ohne Geräteeintrag (Welle J): sie stehen nicht in der gefilterten Liste. Sind ALLE Betroffenen so einer, führt der
-  // Link auf die Liste der Agenten statt auf eine leere gefilterte Geräteliste; sonst bleibt die gefilterte Liste, und der Text
-  // nennt, wie viele darin fehlen.
+  // Link auf die Geräteliste mit dem Filter „Agent ohne Gerät“ (?filter=ohne-geraet: genau die Agenten ohne Eintrag, nicht alle
+  // Geräte mit Agent) statt auf eine leere gefilterte Geräteliste; sonst bleibt die gefilterte Liste, und der Text nennt, wie
+  // viele darin fehlen und wo sie stehen.
   for (const m of meshUnsynced.rows || []) {
     const n = Number(m.n) || 0;
     const unlinked = Math.min(Number(m.n_unlinked) || 0, n);
     const linked = n - unlinked;
     const url = attentionCustomer(index, m.customer_id)
-      ? deepLink(domain, index, m.customer_id, linked > 0 ? "/fernsteuerung" : "/agenten")
+      ? deepLink(domain, index, m.customer_id, linked > 0 ? "/fernsteuerung" : "/ohne-geraet")
       : deepLink(domain, index, m.customer_id, "/geraete");
     const devices = `${n} ${n === 1 ? "Gerät" : "Geräte"}`;
     items.push({
@@ -1124,10 +1126,10 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
         : `${devices} nicht abgleichbar (Fernsteuerung), davon ${unlinked} ${unlinked === 1 ? "Agent" : "Agenten"} ohne Geräteeintrag`,
       since: m.since ? new Date(m.since).toISOString() : null,
       impact: `MeshCentral kennt den Knoten nicht; ein entzogenes Fernsteuerungs-Recht lässt sich dort nicht bestätigen. doku versucht es täglich und schließt es nach 7 Tagen ab.${
-        unlinked > 0 ? " Ein Agent ohne Geräteeintrag steht nicht in der gefilterten Geräteliste, sondern unter den Agenten." : ""}`,
+        unlinked > 0 ? " Ein Agent ohne Geräteeintrag steht nicht in der gefilterten Geräteliste, sondern in der Geräteliste unter „Agent ohne Gerät“." : ""}`,
       owner: null,
       ownerName: null,
-      action: { label: linked > 0 ? "Betroffene Geräte ansehen" : "Agenten ansehen", url },
+      action: { label: linked > 0 ? "Betroffene Geräte ansehen" : "Agenten ohne Geräteeintrag ansehen", url },
       kind: "abgleich",
       dueAt: null,
     });

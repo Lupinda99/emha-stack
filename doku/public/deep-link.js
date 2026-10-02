@@ -30,6 +30,9 @@
     "/agenten": (id) => `/kunden/${id}/geraete?filter=agent`,
     // Attention „n Geräte nicht abgleichbar (Fernsteuerung)“: die Geräteliste mit genau den betroffenen Geräten.
     "/fernsteuerung": (id) => `/kunden/${id}/geraete?filter=fernsteuerung`,
+    // Dieselbe Attention, wenn alle Betroffenen Agenten ohne Geräteeintrag sind (Nachbesserung Welle J): genau diese Zeilen
+    // („Agent ohne Gerät“), nicht alle Geräte mit Agent wie /agenten.
+    "/ohne-geraet": (id) => `/kunden/${id}/geraete?filter=ohne-geraet`,
     // Einrichtung in der Kundenakte (Paket P13): „Agent-Registrierung" führt auf die Karte
     // Installation (Registrierungs-Profil anlegen) in Kunde › RMM-Einstellungen.
     "/agent-installieren": (id) => `/kunden/${id}/rmm?abschnitt=installation`,

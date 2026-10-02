@@ -26,9 +26,9 @@ die der Kundenstamm kennen muss; ohne ihn zeigt die Kundenakte nur die freie Fas
   an der Kachel (doku liefert beide Fassungen, der Kundenstamm wählt je Aufrufer und liefert das Feld nie aus).
 - **doku – Gerätekopf ohne „RMM ansehen“**: neben „Zustand nur mit RMM-Recht“ stand „Kein Kontakt (nur Dokumentation)“. Jetzt
   nennt der Kopf nur den Grund.
-- **doku – „n Geräte nicht abgleichbar (Fernsteuerung)“**: ein entzogener Agent ohne Geräteeintrag zählt nicht mehr (er steht
-  in keiner Liste); ein aktiver Agent ohne Geräteeintrag wird im Titel benannt („(Agent ohne Geräteeintrag)“, „davon n …“),
-  und der Link führt auf die Agenten, wenn es keine Geräte zum Anzeigen gibt.
+- **doku – „n Geräte nicht abgleichbar (Fernsteuerung)“**: ein entzogener oder abgemeldeter Agent ohne Geräteeintrag zählt nicht
+  mehr (er steht in keiner Liste); ein aktiver Agent ohne Geräteeintrag wird im Titel benannt („(Agent ohne Geräteeintrag)“,
+  „davon n …“), und der Link führt auf die Geräteliste mit dem Filter „Agent ohne Gerät“, wenn es keine Geräte zum Anzeigen gibt.
 - **doku – Gerät › Aktivitäten**: die Einträge nannten interne Feldnamen („machine_guid“, „bemerkungen“, „general_devices.passwort“).
   Jetzt stehen die Beschriftungen aus der Feldkarte der Geräte („Machine GUID“, „Bemerkungen“); Zugangsdaten nie mit Wert, nur
   „Zugangsdaten geändert“. Gilt für Geräteseite, Scan-Seite und den Feed der Aktivitäten.
