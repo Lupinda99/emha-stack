@@ -17,13 +17,18 @@ const MAX_ITEMS = 8;
 // sonst verdrängten fünf Tätigkeiten die Vertragszeilen, deren Reihenfolge tickets extra so gelegt
 // hat, dass sie unter die Kappung passen. Sie bekommen eine eigene Obergrenze.
 const MAX_ACTIVITIES = 5;
+// Einzelne stille Rechner von doku (kind "device", Vertrag 2.2: bis zu fünf, „welcher Rechner ist still") — ebenfalls
+// außerhalb der acht Kachelzeilen. Seit RMM-Abdeckung und Gesundheitsscore dazukamen, füllten die Kacheln die acht
+// Zeilen allein und die Rechner fielen bei jedem Kunden still weg (Q1, Plan Welle D1).
+const MAX_DEVICES = 5;
 const UNREACHABLE = "nicht erreichbar";
 
 function sanitizeItems(raw) {
-  const all = sanitizeSummaryItems(raw, { maxItems: MAX_ITEMS + MAX_ACTIVITIES });
-  const items = all.filter((i) => i.kind !== "activity").slice(0, MAX_ITEMS);
+  const all = sanitizeSummaryItems(raw, { maxItems: MAX_ITEMS + MAX_DEVICES + MAX_ACTIVITIES });
+  const items = all.filter((i) => i.kind !== "activity" && i.kind !== "device").slice(0, MAX_ITEMS);
+  const devices = all.filter((i) => i.kind === "device").slice(0, MAX_DEVICES);
   const activities = all.filter((i) => i.kind === "activity").slice(0, MAX_ACTIVITIES);
-  return items.concat(activities);
+  return items.concat(devices, activities);
 }
 
 const CACHE_TTL_MS = 15000;
@@ -69,4 +74,4 @@ async function cockpit(centralId, { apps = COCKPIT_APPS, secret, timeoutMs = TIM
   return { apps: results, checkedAt: Date.now() };
 }
 
-module.exports = { cockpit, appSummary, sanitizeItems, TIMEOUT_MS, UNREACHABLE, MAX_ITEMS, MAX_ACTIVITIES, CACHE_TTL_MS };
+module.exports = { cockpit, appSummary, sanitizeItems, TIMEOUT_MS, UNREACHABLE, MAX_ITEMS, MAX_ACTIVITIES, MAX_DEVICES, CACHE_TTL_MS };
