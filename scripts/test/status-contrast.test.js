@@ -131,3 +131,101 @@ test("Die Befunde stehen noch dort, wo der Test sie sucht: die drei Regeln in de
   assert.match(css, /--success:\s*var\(--ok\)/);
   assert.match(css, /--warning:\s*var\(--warn\)/);
 });
+
+// ===========================================================================================================================
+// Nachbesserung Welle J, Befund 6: zwei weitere Stellen knapp unter 4,5:1 (Browser-Check Welle I, streng gemessen)
+//   RMM › Alarme, Zähler „11“ an der Seitenleiste (.work-nav-count.is-danger), hell:   4,42:1 – der Eintrag der Seite, auf der man
+//     ist, liegt unter --accent-wash-strong; der durchsichtige 12-%-Grund der Zahl bekam diese Tönung mit und wurde dunkler.
+//   go Startseite „30 Tage“ (.range-btn.active), dunkel/Handy:                          4,41:1 – --accent als Text auf
+//     --accent-wash-strong über --card (dieselbe Paarung wie der aktive Eintrag der Seitenleiste).
+// Behebung: der Grund der Zähler ist deckend über --card (in jedem Zustand gleich), und --accent ist im Dunkeln eine Spur heller.
+// ===========================================================================================================================
+const goCss = read("go", "public", "styles.css");
+
+// rgba(r, g, b, a) eines Tokens (die Tönungen --accent-wash und --accent-wash-strong).
+const washOf = (block, name) => {
+  const m = block.match(new RegExp(`--${name}:\\s*rgba\\((\\d+),\\s*(\\d+),\\s*(\\d+),\\s*([0-9.]+)\\)`));
+  assert.ok(m, `Token --${name} (rgba) fehlt`);
+  return { rgb: [Number(m[1]), Number(m[2]), Number(m[3])], alpha: Number(m[4]) };
+};
+// Der Rumpf einer Regel aus tokens.css: vom Selektor am Zeilenanfang bis zur schließenden Klammer.
+const ruleBody = (selector) => {
+  const at = css.indexOf(`\n${selector} {`);
+  assert.ok(at >= 0, `Regel ${selector} nicht gefunden`);
+  return css.slice(at, css.indexOf("}", at));
+};
+// Die Flächen, auf denen eine Zahl der Seitenleiste liegt: die Leiste (--card), der Eintrag unter dem Zeiger, der aktive Eintrag.
+function navSurfaces(block) {
+  const card = rgb(token(block, "card"));
+  const wash = washOf(block, "accent-wash");
+  const strong = washOf(block, "accent-wash-strong");
+  return {
+    "Leiste (--card)": card,
+    "Eintrag unter dem Zeiger (--accent-wash)": over(wash.rgb, wash.alpha, card),
+    "aktiver Eintrag (--accent-wash-strong)": over(strong.rgb, strong.alpha, card),
+  };
+}
+// Grund + Schrift einer Zahl aus der Regel: „color-mix(in srgb, var(--danger) 12%, var(--card))“; `transparent` als Basis heißt,
+// dass die Fläche darunter durchscheint (das war der Zustand vor Welle J).
+function navChip(selector, block, surface) {
+  const body = ruleBody(selector);
+  const bg = body.match(/background:\s*color-mix\(in srgb, var\(--(\w+)\) (\d+)%, (transparent|var\(--(\w+)\))\)/);
+  const color = body.match(/\n\s*color:\s*var\(--(\w+)\)/);
+  assert.ok(bg && color, `${selector}: Grund oder Schrift nicht lesbar`);
+  const base = bg[3] === "transparent" ? surface : rgb(token(block, bg[4]));
+  return { text: rgb(token(block, color[1])), bg: over(rgb(token(block, bg[1])), Number(bg[2]) / 100, base), tint: bg[1], base: bg[3] };
+}
+
+test("Eichung Welle J: die Rechnung trifft die beiden Messwerte aus dem Browser-Check (±0,03)", () => {
+  const near = (got, want, what) => assert.ok(Math.abs(got - want) <= 0.03, `${what}: gerechnet ${got.toFixed(2)}, gemessen ${want}`);
+  // hell, Zähler der Alarme auf dem aktiven Eintrag mit dem alten, durchsichtigen 12-%-Grund: gemessen 4,42.
+  const danger = rgb(token(light, "danger"));
+  const active = navSurfaces(light)["aktiver Eintrag (--accent-wash-strong)"];
+  near(ratio(danger, over(danger, 0.12, active)), 4.42, "Zähler „11“ (hell, alter Grund)");
+  // dunkel, „30 Tage“: --accent vorher (#64a1d7) auf --accent-wash-strong über --card: gemessen 4,41.
+  const strong = washOf(dark, "accent-wash-strong");
+  near(ratio(rgb("#64a1d7"), over(strong.rgb, strong.alpha, rgb(token(dark, "card")))), 4.41, "„30 Tage“ (dunkel, alter Akzent)");
+});
+
+test("Zähler der Seitenleiste (.work-nav-count, .is-danger): in jedem Zustand und Thema mindestens 4,5:1", () => {
+  for (const [theme, { block }] of Object.entries(THEMES)) {
+    for (const [surface, color] of Object.entries(navSurfaces(block))) {
+      for (const selector of [".work-nav-count", ".work-nav-count.is-danger"]) {
+        const chip = navChip(selector, block, color);
+        assert.ok(ratio(chip.text, chip.bg) >= AA, `${theme}, ${selector} auf ${surface}: ${ratio(chip.text, chip.bg).toFixed(2)}:1`);
+      }
+    }
+  }
+});
+
+test("Der Grund der Zähler ist deckend über --card – die Tönung der Zeile darunter scheint nicht durch", () => {
+  for (const selector of [".work-nav-count", ".work-nav-count.is-danger"]) {
+    const chip = navChip(selector, light, [0, 0, 0]);
+    assert.equal(chip.base, "var(--card)", `${selector}: Grund muss über var(--card) gemischt sein, nicht transparent`);
+  }
+  // Damit ist das Ergebnis auf jedem Zustand dasselbe (keine Abhängigkeit von der Fläche).
+  for (const { block } of Object.values(THEMES)) {
+    const results = Object.values(navSurfaces(block)).map((s) => navChip(".work-nav-count.is-danger", block, s).bg.map((v) => v.toFixed(2)).join());
+    assert.equal(new Set(results).size, 1);
+  }
+});
+
+test("--accent als Text auf --accent-wash-strong (aktiver Eintrag der Seitenleiste, go „30 Tage“): auf Karte und Seite mindestens 4,5:1, hell und dunkel", () => {
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    const strong = washOf(block, "accent-wash-strong");
+    const accent = rgb(token(block, "accent"));
+    for (const base of ["card", "bg"]) {
+      const surface = over(strong.rgb, strong.alpha, s[base]);
+      assert.ok(ratio(accent, surface) >= AA, `${theme}: --accent ${token(block, "accent")} auf --accent-wash-strong über --${base}: ${ratio(accent, surface).toFixed(2)}:1`);
+    }
+    // Und die schwächere Tönung (Zeiger) ist nie schlechter.
+    const soft = washOf(block, "accent-wash");
+    assert.ok(ratio(accent, over(soft.rgb, soft.alpha, s.card)) >= AA, `${theme}: --accent auf --accent-wash über --card`);
+  }
+});
+
+test("Die Stellen stehen noch dort, wo der Test sie sucht: go .range-btn.active und der aktive Eintrag der Seitenleiste nutzen genau diese Paarung", () => {
+  assert.match(goCss, /\.range-btn\.active\s*\{[^}]*background:\s*var\(--accent-wash-strong\)[^}]*color:\s*var\(--accent\)/);
+  assert.match(css, /\.work-nav-link\[aria-current\]\s*\{[^}]*background:\s*var\(--accent-wash-strong\)[^}]*color:\s*var\(--accent\)/);
+  assert.match(css, /\.work-side\s*\{[^}]*background:\s*var\(--card\)/, "die Leiste liegt auf --card (Basis der Zähler)");
+});
