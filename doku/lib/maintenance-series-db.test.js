@@ -515,6 +515,34 @@ if (!enabled) {
     assert.equal(w.target, "Dauer GmbH");
   });
 
+  test("Beenden und Anlegen kommen sich nicht in die Quere: ein Takt, der die Serie noch als laufend gelesen hat, legt nach dem Beenden oder Löschen nichts mehr an", async () => {
+    const cid = await customer("Rennen GmbH");
+    const made = await newSeries({ scope: "customer", customerId: cid });
+    const stale = await master(made.id);                                    // so hat der Takt die Serie gelesen
+    const terms = series.nextOccurrences(stale.recurrence, NOW, new Date(NOW.getTime() + 14 * DAY), { notBefore: stale.starts_at });
+    assert.equal(terms.length, 2);
+    await q(`DELETE FROM rmm_maintenance WHERE series_id = $1 AND recurrence IS NULL`, [made.seriesId]);
+    await series.endSeries(db.pool, made.id, { now: NOW });
+    assert.equal(await series.insertTerms(db.pool, stale, terms), 0, "beendet: nichts mehr anlegen");
+    const made2 = await newSeries({ scope: "customer", customerId: cid });
+    const stale2 = await master(made2.id);
+    await series.deleteSeries(db.pool, made2.id, { now: NOW });
+    assert.equal(await series.insertTerms(db.pool, stale2, terms), 0, "gelöscht: nichts mehr anlegen");
+    assert.equal((await rows(`SELECT count(*)::int AS n FROM rmm_maintenance WHERE series_id = ANY($1::uuid[]) AND recurrence IS NULL`, [[made.seriesId, made2.seriesId]]))[0].n, 0);
+    // Gleichzeitig: viele Takte und ein Beenden — am Ende steht kein künftiger Termin der beendeten Serie mehr.
+    const made3 = await newSeries({ scope: "customer", customerId: cid }, { recurrence: { weekdays: [1, 2, 3, 4, 5, 6, 7], startTime: "02:00", durationMin: 60 } });
+    await q(`DELETE FROM rmm_maintenance WHERE series_id = $1 AND recurrence IS NULL`, [made3.seriesId]);
+    const later = new Date(NOW.getTime() + DAY);
+    await Promise.all([
+      series.materialize(db.pool, { now: later, seriesId: made3.seriesId }),
+      series.materialize(db.pool, { now: later, seriesId: made3.seriesId }),
+      series.endSeries(db.pool, made3.id, { now: later }),
+    ]);
+    // Egal in welcher Reihenfolge: nach dem Beenden darf kein noch nicht begonnener Termin übrig sein.
+    await series.materialize(db.pool, { now: later, seriesId: made3.seriesId });
+    assert.equal((await rows(`SELECT count(*)::int AS n FROM rmm_maintenance WHERE series_id = $1 AND recurrence IS NULL AND starts_at > $2`, [made3.seriesId, later]))[0].n, 0);
+  });
+
   test("Demo-Seed (Nachzug): Serie für Zentrale Ulm mit Verlauf und kommenden Terminen, Ad-hoc-Fenster am Arbeitsplatz; zweimal = nichts; der Takt legt nichts doppelt an", async () => {
     await resetWindows();
     const rmmSeed = require("../seed-demo-rmm");
@@ -568,10 +596,14 @@ if (!enabled) {
     const upcoming = await row(5, 6);
     const master = await row(-420, -419.9, { recurrence: JSON.stringify(SUNDAY_RULE), seriesId: sid });   // Serienzeile bleibt trotz altem Buchführungszeitraum
     const oldTerm = await row(-415, -414.9, { seriesId: sid });
-    await q(retention.RETENTION.find((x) => x.table === "rmm_maintenance").sql);
+    const endedLongAgo = await row(-700, -699.9, { recurrence: JSON.stringify(SUNDAY_RULE), seriesId: crypto.randomUUID(), endedAt: new Date(Date.now() - 410 * DAY) });
+    const untilLongAgo = await row(-700, -699.9, { recurrence: JSON.stringify({ ...SUNDAY_RULE, until: new Date(Date.now() - 420 * DAY).toISOString().slice(0, 10) }), seriesId: crypto.randomUUID() });
+    const endedRecently = await row(-100, -99.9, { recurrence: JSON.stringify(SUNDAY_RULE), seriesId: crypto.randomUUID(), endedAt: new Date(Date.now() - 10 * DAY) });
+    for (const r of retention.RETENTION.filter((x) => x.table.startsWith("rmm_maintenance"))) await q(r.sql);
     const left = (await rows(`SELECT id FROM rmm_maintenance WHERE customer_id = $1`, [cid])).map((r) => r.id).sort((a, b) => a - b);
-    assert.deepEqual(left, [recent, running, upcoming, master].sort((a, b) => a - b));
-    void old; void oldEarly; void oldTerm;
+    assert.deepEqual(left, [recent, running, upcoming, master, endedRecently].sort((a, b) => a - b),
+      "Serienzeilen bleiben, solange sie laufen oder erst kürzlich endeten; vor über 400 Tagen Beendete und lange Abgelaufene gehen");
+    void old; void oldEarly; void oldTerm; void endedLongAgo; void untilLongAgo;
   });
 
   test("Dauerwartung als Attention-Eintrag: Art 'pruefung', Warnung, Link in die Wartungsfenster, ohne Papierkorb-Kunden", async () => {

@@ -232,6 +232,23 @@ function validateSeriesPatch(body, series, { now = new Date() } = {}) {
 
 const DAY = 86400000;
 
+// Legt die Termine einer Serie an, solange ihre Serienzeile besteht und nicht beendet ist. Die Sperre FOR SHARE
+// auf der Serienzeile hält ein gleichzeitiges Beenden/Löschen (endSeries, deleteSeries, updateSeries) an, bis die
+// Zeilen stehen — danach räumt dessen DELETE sie mit weg. Ohne das könnte ein Takt, der die Serie noch als laufend
+// gelesen hat, nach dem Beenden verwaiste künftige Termine hinterlassen. Rückgabe: Zahl der neuen Zeilen.
+async function insertTerms(db, m, list) {
+  if (!list.length) return 0;
+  const res = await db.query(
+    `INSERT INTO rmm_maintenance (scope, customer_id, location_id, general_device_id, starts_at, ends_at, reason, created_by, prefer_patching, series_id)
+     SELECT $1::text, $2::int, $3::int, $4::int, t.s, t.e, $5::text, $6::text, $7::boolean, $8::uuid
+       FROM unnest($9::timestamptz[], $10::timestamptz[]) AS t(s, e)
+      WHERE EXISTS (SELECT 1 FROM rmm_maintenance mm WHERE mm.series_id = $8::uuid AND mm.recurrence IS NOT NULL AND mm.ended_at IS NULL FOR SHARE)
+     ON CONFLICT DO NOTHING`,
+    [m.scope, m.customer_id, m.location_id, m.general_device_id, m.reason, m.created_by, m.prefer_patching, m.series_id,
+     list.map((o) => o.startsAt), list.map((o) => o.endsAt)]);
+  return res.rowCount;
+}
+
 // Konkrete Zeilen einer Serie für [now, now + 7 Tage]: legt an, was noch fehlt — mehrfach ausführbar
 // (UNIQUE (series_id, starts_at)). Eine Serie beginnt nie rückwirkend (starts_at der Serienzeile).
 // Beendete Serien und Kunden im Papierkorb bleiben still. opts.seriesId beschränkt auf eine Serie.
@@ -250,15 +267,7 @@ async function materialize(db, { now = new Date(), seriesId = null, horizonDays 
       continue;
     }
     const list = nextOccurrences(checked.value, now, new Date(now.getTime() + horizonDays * DAY), { notBefore: m.starts_at });
-    if (!list.length) continue;
-    const res = await db.query(
-      `INSERT INTO rmm_maintenance (scope, customer_id, location_id, general_device_id, starts_at, ends_at, reason, created_by, prefer_patching, series_id)
-       SELECT $1::text, $2::int, $3::int, $4::int, t.s, t.e, $5::text, $6::text, $7::boolean, $8::uuid
-         FROM unnest($9::timestamptz[], $10::timestamptz[]) AS t(s, e)
-       ON CONFLICT DO NOTHING`,
-      [m.scope, m.customer_id, m.location_id, m.general_device_id, m.reason, m.created_by, m.prefer_patching, m.series_id,
-       list.map((o) => o.startsAt), list.map((o) => o.endsAt)]);
-    created += res.rowCount;
+    created += await insertTerms(db, m, list);
   }
   return { series: masters.length, created };
 }
@@ -296,10 +305,10 @@ async function endSeries(db, id, { actor = "", now = new Date() } = {}) {
 // Serie löschen: die Serienzeile und alle noch nicht begonnenen Termine gehen, laufende und vergangene Termine
 // bleiben als Verlauf. Rückgabe { series, removed } oder { error, code: 404 }.
 async function deleteSeries(db, id, { now = new Date() } = {}) {
-  const found = (await db.query("SELECT * FROM rmm_maintenance WHERE id = $1 AND recurrence IS NOT NULL", [id])).rows[0];
+  // Erst die Serienzeile (danach legt kein Takt mehr Termine an), dann die noch nicht begonnenen Termine.
+  const found = (await db.query("DELETE FROM rmm_maintenance WHERE id = $1 AND recurrence IS NOT NULL RETURNING *", [id])).rows[0];
   if (!found) return { error: "Serie nicht gefunden.", code: 404 };
   const del = await db.query(`DELETE FROM rmm_maintenance WHERE ${FUTURE_INSTANCES_SQL}`, [found.series_id, now]);
-  await db.query("DELETE FROM rmm_maintenance WHERE id = $1", [id]);
   return { series: found, removed: del.rowCount };
 }
 
@@ -408,5 +417,5 @@ async function tick(pool, { now = new Date(), events = null, demoAmong = null } 
 module.exports = {
   TZ, HORIZON_DAYS, MIN_DURATION_MIN, MAX_DURATION_MIN, WEEKDAY_SHORT,
   berlinToday, validateRecurrence, nextOccurrences, describeRecurrence,
-  validateSeries, validateSeriesPatch, materialize, createSeries, endSeries, deleteSeries, updateSeries, emitTransitions, tick,
+  validateSeries, validateSeriesPatch, insertTerms, materialize, createSeries, endSeries, deleteSeries, updateSeries, emitTransitions, tick,
 };

@@ -2229,8 +2229,11 @@ ergänzt nur Spalten und einen Minutentakt:
   {notBefore})` (Überlappung mit `[from, to)`, Kalendertage in Ortszeit über die Berliner Helfer aus `job-schedule.js`: eine nicht
   vorhandene Startzeit am Umstellungstag im März rückt hinter die Umstellung, die doppelte Stunde im Oktober gilt beim zweiten Durchgang;
   die Dauer bleibt), `describeRecurrence` (Klartext), `createSeries`, `materialize` (idempotent, 7 Tage voraus, nie rückwirkend vor
-  `starts_at` der Serie, Kunden im Papierkorb und beendete Serien still, kaputte Serienzeile wird gemeldet und übersprungen),
-  `endSeries` (`ended_at`, noch nicht begonnene Termine weg, der laufende bleibt), `deleteSeries`, `updateSeries` (Enddatum,
+  `starts_at` der Serie, Kunden im Papierkorb und beendete Serien still, kaputte Serienzeile wird gemeldet und übersprungen; das
+  Anlegen (`insertTerms`) prüft in derselben Anweisung mit `FOR SHARE`, dass die Serienzeile noch besteht und nicht beendet ist —
+  ein gleichzeitiges Beenden/Löschen wartet darauf und räumt danach mit weg, es bleiben keine verwaisten künftigen Termine),
+  `endSeries` (`ended_at`, noch nicht begonnene Termine weg, der laufende bleibt), `deleteSeries` (erst die Serienzeile, dann die
+  künftigen Termine), `updateSeries` (Enddatum,
   `prefer_patching`, Grund; wirkt auf nicht beendete Termine), `emitTransitions`, `tick` (Advisory-Lock 7774).
 - **Takt** `server.js` `runMaintenanceSeries`: alle 60 s (und 20 s nach dem Start, erst nach den Migrationen).
 - **Routen** (`rmm-routes.js`): `GET /api/rmm/maintenance` liefert je Zeile `state` (`{key, word, sign, tone}`: aktiv ‖ · geplant ○ ·
@@ -2259,7 +2262,7 @@ ergänzt nur Spalten und einen Minutentakt:
 - Demo: `seed-demo-rmm.js MAINTENANCE_DELTA` (Musterbau: Serie Sonntag 02:00–05:00 für Zentrale Ulm mit „Patches bevorzugt“, drei
   vergangene und die kommenden Termine; PC-VOGEL mit laufendem „Wartung jetzt“), Nachzug `seed-demo.js runMaintenance` (Marke
   `rmm_demo_maintenance`).
-- Aufbewahrung: abgeschlossene Fenster und Termine 400 Tage (`retention.js`, Serienzeilen nie).
+- Aufbewahrung (`retention.js`): abgeschlossene Fenster und Termine 400 Tage; Serienzeilen erst 400 Tage nach Ende bzw. Enddatum der Serie.
 - Tests: `lib/maintenance-series.test.js` (Prüfung, Termine inkl. Sommer-/Winterzeit 2026 und 2027, Enddatum, Mitternacht),
   `lib/maintenance.test.js`, `maintenance-ui.test.js`, `patches.test.js`, `lib/health-score-store.test.js`, `lib/doku-events.test.js`;
   `TEST_DB=1`: `lib/maintenance-series-db.test.js` (Migration auf Bestand, Idempotenz, Beenden/Löschen/Ändern, Takt und Ereignisse, Fund
