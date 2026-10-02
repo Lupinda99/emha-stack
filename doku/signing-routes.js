@@ -21,6 +21,17 @@ const commandState = require("./command-state");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Die unsignierte Exportdatei (trustlist.json) ist der häufigste Bedienfehler beim Hochladen: sie ist die Liste selbst
+// (v, rp_id, generated_at, keys …), die signierte Datei hüllt sie in { trustlist, sig, signed_at }. Daran erkennt man sie —
+// ohne Hülle und ohne sig, aber mit rp_id und keys. Abgelehnt würde sie ohnehin (uploadTrustlist prüft weiter alles);
+// hier ändert sich nur der Text: statt „Feld trustlist fehlt“ steht da, was zu tun ist (Nachbesserung Welle H, Befund 3).
+function isUnsignedExport(signed) {
+  return Boolean(signed) && typeof signed === "object" && !Array.isArray(signed)
+    && !("trustlist" in signed) && !("sig" in signed)
+    && typeof signed.rp_id === "string" && Array.isArray(signed.keys);
+}
+const UNSIGNED_EXPORT_ERROR = "Vertrauensliste abgelehnt: Die Datei ist nicht signiert – erst mit sign-trustlist.mjs signieren, dann die Datei trustlist.signed.json hochladen.";
+
 function register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, headerUtf8 = null, commandForClient = null, waitForCommand = null }) {
   const intId = (v) => (/^[1-9]\d{0,9}$/.test(String(v)) && Number(v) <= 2147483647 ? Number(v) : null);
   const send = (res, out) => {
@@ -79,6 +90,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!requirePermission(req, res, "rmm.script.run") || !requireAdmin(req, res)) return;
     const signed = req.body && req.body.signed;
     if (!signed || typeof signed !== "object" || Array.isArray(signed)) return res.status(400).json({ error: "Signierte Liste fehlt (Datei trustlist.signed.json)." });
+    if (isUnsignedExport(signed)) return res.status(400).json({ error: UNSIGNED_EXPORT_ERROR });
     send(res, await signing.uploadTrustlist(pool, { signed, user: currentUser(req), logAudit }));
   });
 
@@ -133,4 +145,4 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   });
 }
 
-module.exports = { register };
+module.exports = { register, isUnsignedExport };

@@ -19,8 +19,8 @@ test("N2: Neustart anfragen nennt den Rechnernamen, der Grund ist Pflicht und ni
   assert.match(ui, /<input id="rr-reason" maxlength="200" required placeholder=/);
   assert.doesNotMatch(ui, /id="rr-reason"[^>]*value=/);
   assert.match(ui, /agent\.hostname \|\| "dieses Gerät"/);
-  // Der Agent des Gerätekopfs (GET /api/general-devices/:id) trägt den Rechnernamen.
-  assert.match(read("server.js"), /SELECT id, hostname, customer_id, location_id, agent_version/);
+  // Der Agent des Gerätekopfs (GET /api/general-devices/:id/detail, seit der Nachbesserung Welle H in lib/device-detail-routes.js) trägt den Rechnernamen.
+  assert.match(read("lib", "device-detail-routes.js"), /SELECT id, hostname, customer_id, location_id, agent_version/);
 });
 
 // N3 prüft shared/tokens.css und liegt deshalb in scripts/test/shared-w0c.test.js: die doku-Tests

@@ -8,6 +8,8 @@
 // auch doku-readonly, sieht das Gerät eines Kunden, der nicht im Papierkorb liegt. Dazu strenger:
 //   - RMM-Angaben (Agent, Alarme, Schlüssel-Zahl) nur mit rmm.view — ohne das Recht fehlt der
 //     Block ganz („rmm": null), es läuft keine einzige RMM-Abfrage.
+//   - Der Verlauf ist derselbe wie auf der Geräteseite (lib/device-audit.js): ohne rmm.view nur die
+//     Änderungen an den Feldern des Geräts, ohne die Befehle, Agenten- und Wartungseinträge.
 //   - Zugangsdaten nie als Inhalt: das Gerätepasswort nur als „vorhanden“, BitLocker/LAPS nur
 //     gezählt, kein Benutzername. Der Wert kommt weiter nur über den Aufdecken-Weg mit Verlauf.
 //   - Wer das Gerät nicht sehen darf oder wo es keines gibt (ungültiger Token, unbekannt, Kunde im
@@ -18,6 +20,7 @@
 
 const { isScanToken } = require("./scan-token");
 const { auditActionHeading } = require("./rmm-overview-text");
+const deviceAudit = require("./device-audit");
 
 const NOT_FOUND = { error: "Nicht gefunden" };
 const ACTIVITY_LIMIT = 5;
@@ -63,13 +66,7 @@ const SECRET_COUNT_SQL = `
     JOIN rmm_agents a ON a.id = s.agent_id
    WHERE a.general_device_id = $1 AND s.state = 'current'`;
 
-// Derselbe Verlauf wie die Geräteseite (beide Schreibweisen des Datensatztyps, dazu alles, was
-// Befehle, Agenten und Wartung mit device_id an das Gerät gehängt haben), nur die letzten fünf.
-const GENERAL_ACTIVITY_SQL = `
-  SELECT action, detail, actor, created_at FROM audit_log
-   WHERE customer_id = $1
-     AND ((entity_type IN ('general_device', 'general_devices') AND entity_name = $2) OR device_id = $3)
-   ORDER BY created_at DESC LIMIT ${ACTIVITY_LIMIT}`;
+// Verlauf der Doku-Geräte: lib/device-audit.js (dieselbe Abfrage wie die Geräteseite), nur die letzten fünf.
 const RACK_ACTIVITY_SQL = `
   SELECT action, detail, actor, created_at FROM audit_log
    WHERE customer_id = $1 AND entity_type = 'device' AND entity_name = $2
@@ -113,10 +110,10 @@ async function loadScan(pool, token, { rmm = false } = {}) {
   };
 
   if (isGeneral) {
-    const tasks = [pool.query(GENERAL_ACTIVITY_SQL, [row.customer_id, row.name, row.id])];
+    const tasks = [deviceAudit.rows(pool, { customerId: row.customer_id, name: row.name, deviceId: row.id, rmm, limit: ACTIVITY_LIMIT })];
     if (rmm) tasks.push(pool.query(AGENT_SQL, [row.id]), pool.query(ALERTS_SQL, [row.id]), pool.query(SECRET_COUNT_SQL, [row.id]));
     const [activity, agent, alerts, secrets] = await Promise.all(tasks);
-    out.activity = activity.rows.map(activityOf);
+    out.activity = activity.map(activityOf);
     if (rmm) {
       out.rmm = {
         agent: agent.rows[0] || null,

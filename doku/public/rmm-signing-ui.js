@@ -170,10 +170,26 @@
       : `<p class="m-0">${statusHtml("status-warn", "!", "Noch keine Vertrauensliste hochgeladen")} — Agenten 2.8 prüfen in „erzwingen“ dann jede Signatur als ungültig.</p>`;
     const warn = [];
     if (t.invalid) warn.push(`Die gespeicherte Liste ist ungültig (${esc(t.invalid)}) — es gilt keine. Bitte neu signieren und hochladen.`);
-    if (t.missing) warn.push(`${Number(t.missing)} ${t.missing === 1 ? "registrierter Schlüssel fehlt" : "registrierte Schlüssel fehlen"} in der Liste — erst nach dem nächsten Hochladen kann ${t.missing === 1 ? "er" : "können sie"} signieren.`);
+    if (t.missing) warn.push(`${Number(t.missing)} ${t.missing === 1 ? "registrierter Schlüssel fehlt" : "registrierte Schlüssel fehlen"} in der Liste — erst nach dem nächsten Hochladen ${t.missing === 1 ? "kann er" : "können sie"} signieren.`);
     if (t.staleRevoked) warn.push(`${Number(t.staleRevoked)} ${t.staleRevoked === 1 ? "Schlüssel ist" : "Schlüssel sind"} hier widerrufen, in der Liste aber noch aktiv — Agenten nehmen ${t.staleRevoked === 1 ? "ihn" : "sie"} an, bis eine neue Liste hochgeladen ist.`);
     return `${facts}
       ${warn.map((w) => `<div class="callout callout-warn mt-3" role="status"><p class="m-0"><span aria-hidden="true">!</span> ${w}</p></div>`).join("")}`;
+  }
+
+  // Die Seite ohne das Recht Skripte ausführen (rmm.script.run, das verlangt die Schlüssel-API): ein Leerzustand mit Wort
+  // statt einer Anfrage, die mit 403 endet (Nachbesserung Welle H, Befund 4). Der Eintrag in der Seitenleiste fehlt ohne das
+  // Recht ohnehin (rmm-admin-ui.js); hierher kommt man nur über ein Lesezeichen oder einen Link.
+  function noRightHtml() {
+    return `<div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">Konfiguration</a></div>
+        <h1>Signierschlüssel</h1>
+        <p>Mit deinem Schlüssel (Windows Hello oder Sicherheitsschlüssel) unterschreibst du Skriptversionen und heikle Befehle.</p></div>
+    </div>
+    <div class="empty-state" id="sig-no-right">
+      <h2>Kein Zugriff</h2>
+      <p>Signierschlüssel brauchen das Recht „Skripte ausführen“ (rmm.script.run). Frag bei Bedarf einen Administrator.</p>
+      <a class="btn btn-primary" href="#/rmm/konfiguration">Zur Konfiguration</a>
+    </div>`;
   }
 
   // Vor „erzwingen“: Skripte, deren neueste Version keine gültige Signatur hat (Bibliotheksskripte zuerst).
@@ -204,7 +220,7 @@
   const api = {
     STATE, MODE_WORDS, statusHtml, deviceStateHtml, commandSignatureHtml, versionSignatureHtml, keyStateHtml,
     toB64url, fromB64url, signatureObject, requestOptions, creationOptions, decodeTrustlistFile, mergeResult,
-    keysTableHtml, trustlistHtml, modesHtml, minModeHtml, unsignedScriptsHtml,
+    keysTableHtml, trustlistHtml, modesHtml, minModeHtml, unsignedScriptsHtml, noRightHtml,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuSigning = api;
@@ -292,6 +308,13 @@ if (typeof window !== "undefined") window.dokuSign = { capable: signCapable, com
 // --- Seite #/rmm/signierschluessel -------------------------------------------------------------------
 
 async function renderSigningKeys() {
+  // Die Schlüssel-API verlangt rmm.script.run (signing-routes.js). Ohne das Recht gar nicht erst fragen: kein 403 in Konsole
+  // und Netzwerk, kein ungefangener Fehler, statt der allgemeinen „Kein Zugriff"-Seite ein Leerzustand, der sagt, was fehlt.
+  if (!can("rmm.script.run")) {
+    setHeaderPath(["RMM", "#/rmm"], ["Konfiguration", "#/rmm/konfiguration"], "Signierschlüssel");
+    view.innerHTML = SIGN_KIT.noRightHtml();
+    return;
+  }
   view.innerHTML = loadingHtml("Lädt Signierschlüssel …");
   const data = await api("/api/rmm/signing-keys");
   setHeaderPath(["RMM", "#/rmm"], ["Konfiguration", "#/rmm/konfiguration"], "Signierschlüssel");

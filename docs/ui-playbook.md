@@ -365,7 +365,11 @@ Katalog mit Beispielen: `/shared/design.html#arbeitslisten`.
    (`width: 100%; max-width: 0` + Ellipse).
 5. **Handy-Karten** mit Rollen: `data-card="title"` (Überschrift), `"status"` (Etikett rechts),
    `"meta"` (eine Zeile mit „·"), `"hide"` (nur Desktop). Ziel ≤ 100 px je Eintrag. Tabellen mit
-   Rollen werden auf dem Handy immer zu Karten (mobile.js).
+   Rollen werden auf dem Handy immer zu Karten (mobile.js). Die Titelzelle darf Name plus Erklärung tragen
+   (`<div class="text-xs fw-normal muted">` darunter, wie die Richtlinien-Tabellen) und füllt die Zeile, auch
+   wenn kein `status` daneben steht. Eine Zelle ohne Rolle, die Text und ein Element nebeneinander enthält,
+   wird auf dem Handy zu mehreren Flex-Spalten (Buchstabe für Buchstabe) — Name und Erklärung gehören in die
+   Titelzelle.
 6. **Paginierung** nur, wenn es mehr als eine Seite gibt.
 
 Die CI (`ui-conventions.test.js`) meldet app-eigene Regeln für `.kpi*`, `.list-toolbar*`,

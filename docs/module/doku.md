@@ -2363,3 +2363,42 @@ ergänzt nur Spalten und einen Minutentakt:
 - Demo: Musterbau-Kundenrichtlinie mit Köderdateien an (nur melden, `seed-demo-rmm.js ensureCanaryDemo`); Treffer werden nie erfunden.
 - Tests: `lib/canary.test.js`, `canary-ui.test.js`, `policies.test.js`, `lib/compliance.test.js`; `TEST_DB=1`: `canary-db.test.js`,
   `grundschutz-routes-db.test.js` („Agent 2.8: Beispiel-Upload …“); Wurzel: `scripts/test/canary-agent-parity.test.js`.
+
+## Nachbesserung Welle H: Rechte der Geräteseite, Signierschlüssel-Seite, Befehl-Hinweis (2026-10-02)
+
+- **Geräteseite ohne `rmm.view`**: `GET /api/general-devices/:id/detail` (seit der Nachbesserung `lib/device-detail-routes.js`, vorher
+  inline in `server.js`) liefert Messwerte (`metrics`: Prozessor, Speicher, Laufwerke, Defender, Firewall, BitLocker, Neustart,
+  angemeldeter Benutzer), offene Alarme (`alerts`) und im Verlauf (`audit`) alles, was Befehle, Agenten, Alarme und Wartung mit
+  `device_id` anhängen, nur mit dem Recht. Ohne: `metrics: null`, `alerts: []`, nur die Änderungen an den Feldern des Geräts; die
+  Abfragen auf `rmm_device_metrics`/`rmm_alerts` laufen gar nicht. Die Doku-Felder, der Agent im Kopf (Version, Kontakt), das
+  Live-Inventar und die Vorschläge bleiben. Der Verlauf kommt aus `lib/device-audit.js` (`sql`/`params`/`rows`, ohne Recht ohne den
+  `device_id`-Zweig), auch für die Scan-Seite (`lib/scan-routes.js`). Oberfläche (`public/device-page-ui.js`): Reiter **Alarme** und
+  Details › **Laufwerke** brauchen `rmm` (Tabellenmodell `need`), `dpLoadDevice` übernimmt ohne Recht nie Messwerte/Alarme, die linke
+  Spalte zeigt dann nur das Netzwerk aus der Dokumentation, `dpAlarmsCardHtml` bleibt leer — nie ein „Keine offenen Alarme“, das nur das
+  fehlende Recht verdeckt.
+- **Signierschlüssel ohne `rmm.script.run`**: `renderSigningKeys` fragt ohne das Recht nicht (Leerzustand `noRightHtml`, kein 403); der
+  Seitenleisten-Eintrag fehlte ohnehin. Der Start der Oberfläche reicht das Versprechen von `route()` nicht mehr weiter
+  (`.then(() => { route(); })`): `dispatchRoute` fängt den Fehler schon, vorher stand beim Direktaufruf einer 403/404-Seite zusätzlich
+  „Uncaught (in promise)“ in der Konsole.
+- **Hochladen der Vertrauensliste**: die unsignierte Exportdatei (`rp_id` + `keys`, keine Hülle, kein `sig`) wird in
+  `signing-routes.js` (`isUnsignedExport`) mit „Die Datei ist nicht signiert – erst mit sign-trustlist.mjs signieren …“ abgelehnt; die
+  Prüfung in `lib/signing.js`/`webauthn-verify.js` bleibt unverändert, alle anderen Fehler bleiben wortgleich.
+- **Befehl anlegen (Modus warnen)**: `rmmRun` (rmm-tools-ui.js) und „Skript ausführen“ legen den Befehl ohne `wait` an; der Hinweis
+  „Unsigniert gesendet …“ kommt mit der sofortigen Antwort, gewartet wird über `GET /api/commands/:id?wait=25` (gleiche Gesamtwartezeit).
+  Die Routen warten weiter nur auf Wunsch (`wait`), die Zustell-Logik ist unberührt.
+- **Köderkarte** bei Agent vor 2.8: neutral „– Köder erst ab Agent 2.8“ statt „✓ keine Auslösung“. **Handy**: die Richtlinien-Tabellen
+  tragen `data-card="title"` an der Zelle „Einstellung“; `shared/tokens.css` (Handy-Block) gibt der Titelrolle `min-width: 1px`, damit
+  eine Titelzeile ohne `status` nicht auf 0 px schrumpft.
+- **Kachel „doku Befehlswarteschlange“ (status)**: `GET /metrics` (`commands_queued`, `commands_oldest_queued_seconds`) rechnet in
+  `lib/queue-metrics.js`: nur Status `queued`, nur innerhalb der Gültigkeit (`expires_at`), nicht an Agenten von Demo-Kunden
+  (`lib/demo-customers.js`, Marke im Prüfprotokoll). Die erfundenen Agenten holen nie ab, der Seed gibt Jobläufen acht Stunden
+  Gültigkeit — die kleine Kachel stand deshalb dauerhaft auf „gestört“. Der Aufräumlauf `rmm-monitor.js expireStaleCommands`
+  (jede Minute, alle Kunden, auch Demo) setzt abgelaufene Befehle auf „abgelaufen“. Ein `not_before`-Vorlauf (Massen-Neustart)
+  zählt weiter als wartend.
+- **Statuswörter und Kontrast**: `--ok`/`--warn` (hell) und `--accent` (dunkel) in `shared/tokens.css` um wenige Stufen
+  nachgezogen, weil „erledigt“/„wartet“ auf der getönten Fläche `--surface-2` und „Warnung“ in der eigenen 18-%-Pille unter
+  4,5:1 lagen; `scripts/test/status-contrast.test.js` rechnet nach (Eichung an den Messwerten).
+- Tests: `lib/device-detail-routes.test.js` (+ `…-db.test.js`), `test/device-sections-rmm.test.js`, `signing-ui.test.js`,
+  `signing-routes.test.js`, `test/rmm-run-notice.test.js`, `canary-ui.test.js`, `test/policy-cards-phone.test.js`,
+  `lib/queue-metrics.test.js` (+ `…-db.test.js`); Wurzel: `scripts/test/policy-cards-phone.test.js`,
+  `scripts/test/status-contrast.test.js`.

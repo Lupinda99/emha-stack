@@ -161,6 +161,55 @@ Signaturspalten), 070 (Vertrauensliste, Sperrprotokoll der Automatik), 076 (`rmm
   Köder-Alarme, die am Vorfall hängen; die Arbeitsliste führt von jedem Köder-Alarm zu seinem Vorfall.
 - Aufbewahrung: Köder-Treffer solange der Vorfall offen ist und ein Jahr danach.
 
+### Nachbesserung Welle H (2026-10-02): Befunde aus dem Staging-Browser-Check
+
+Aus dem Browser-Check der Welle H auf dem Staging-Klon (0 hoch, 0 mittel, 7 niedrig, 2 Hinweise; nicht live prüfbar blieb
+der echte Signierfluss mit einem Agenten 2.8). Keine Migration, keine neuen Routen, keine neuen Env-Schlüssel.
+
+#### Geändert
+- **doku – Geräteseite ohne „RMM ansehen“** (Hinweis 8, vorbestehend): Messwerte (Prozessor, Arbeitsspeicher, Laufwerke),
+  Defender/Firewall/BitLocker, Neustart und angemeldeter Benutzer, offene Alarme und die Befehle im Verlauf gibt es nur noch
+  mit `rmm.view`. `GET /api/general-devices/:id/detail` liefert sie ohne das Recht nicht (`metrics: null`, `alerts: []`, im
+  Verlauf nur die Änderungen an den Feldern des Geräts) und fragt `rmm_device_metrics`/`rmm_alerts` gar nicht erst ab; die
+  Oberfläche blendet die Abschnitte aus (Reiter **Alarme** und Details › **Laufwerke** fehlen, die linke Spalte zeigt nur
+  das Netzwerk aus der Dokumentation) und zeigt nie ein „Keine offenen Alarme“/„Noch keine Messwerte“, das nur das fehlende
+  Recht verdeckt. Dieselbe Abfrage des Verlaufs (`lib/device-audit.js`) nutzt die Scan-Seite: ohne Recht keine Befehle in den
+  letzten Aktivitäten. Die Route wohnt jetzt in `lib/device-detail-routes.js` (unverändert verschoben, nur mit dem Recht-Zweig).
+- **doku – Seite Signierschlüssel ohne „Skripte ausführen“** (Befund 4): statt der allgemeinen „Kein Zugriff“-Seite plus eines
+  ungefangenen Fehlers in der Konsole ein Leerzustand „Signierschlüssel brauchen das Recht Skripte ausführen“, ohne eine
+  Anfrage an die Schlüssel-API (kein 403); der Eintrag in der Seitenleiste fehlt ohne das Recht weiter. Ursache des
+  ungefangenen Fehlers war der Start der Oberfläche (`.then(() => route())` reichte das schon behandelte Versprechen weiter) —
+  das betraf jede Seite, die beim Direktaufruf mit 403/404 endet.
+- **doku – Befehl anlegen im Modus „warnen“** (Befund 5): der Hinweis „Unsigniert gesendet …“ erscheint sofort nach dem
+  Anlegen, nicht erst nach der Zustellung (bei einem Offline-Gerät bis zu 25 s). Die Werkzeuge (`rmmRun`) und „Skript
+  ausführen“ legen den Befehl ohne `wait` an und warten danach über `GET /api/commands/:id?wait=25` — dieselbe
+  Gesamtwartezeit, die Zustell-Logik des Servers bleibt unberührt.
+- **doku – Köderkarte bei Agent vor 2.8** (Befund 6): statt des grünen „✓ keine Auslösung“ steht neutral „– Köder erst ab
+  Agent 2.8“ (kein Schutz vortäuschen).
+- **Handy – Richtlinien-Karten** (Befund 7, vorbestehend): Einstellungsname und Hilfetext stehen auf den Karten unter
+  640 px untereinander (Titelzelle `data-card="title"` in Kunde › RMM-Einstellungen › Richtlinie und Gerät › Einstellungen ›
+  Richtlinie), nicht mehr Buchstabe für Buchstabe in zwei schmalen Spalten. Dazu `shared/tokens.css` (nur im Handy-Block):
+  die Titelzelle einer Kartenzeile ohne Etikett daneben schrumpft nicht mehr auf 0 px (`min-width: 1px`) — das betraf auch
+  andere Titelzeilen ohne Status (RMM › Gruppen, Mitglieder). Desktop unverändert.
+
+- **doku – Kachel „Befehlswarteschlange“ in status** (Prod-Check Hinweis c): stand seit Tagen auf „gestört“ (24 wartend,
+  ältester seit 96 min), weil die erfundenen Agenten der Demo-Kunden nie Befehle abholen. `GET /metrics` zählt jetzt nur
+  wartende Befehle echter Kunden innerhalb ihrer Gültigkeit (`doku/lib/queue-metrics.js`) — Demo-Kunden und noch nicht
+  aufgeräumte abgelaufene Befehle nicht; die Namen der Kennzahlen bleiben. Der Aufräumlauf setzt abgelaufene Befehle auch bei
+  Demo-Kunden schon auf „abgelaufen“ (jede Minute), mehr war dafür nicht nötig.
+- **Statuswörter erreichen 4,5:1** (Prod-Check Hinweis d): „erledigt“ (4,14) und „Warnung“ (4,36) im hellen, „wartet“ (4,24)
+  im dunklen Thema — die Farben standen auf getönten Flächen (`--surface-2`, eigene Pille). `--ok` #3f7d4e → #3b7549, `--warn`
+  #856009 → #815d09 (hell), `--accent` #5b9bd5 → #64a1d7 (dunkel) in `shared/tokens.css`; `scripts/test/status-contrast.test.js`
+  rechnet nach und ist am Browser-Messwert geeicht. (`remote/theme/theme.css` und die PDF-Farben führen eigene Kopien der
+  Hexwerte und bleiben unverändert.)
+
+#### Behoben
+- Seite Signierschlüssel, Vertrauensliste: „… erst nach dem nächsten Hochladen kann können sie signieren.“ (Befund 1) —
+  jetzt „können sie“ bzw. „kann er“.
+- Attention „1 unsignierte Befehl in 24 h“ (Befund 2) — Singular „1 unsignierter Befehl“.
+- Hochladen der Vertrauensliste mit der unsignierten Exportdatei (Befund 3): „Die Datei ist nicht signiert – erst mit
+  sign-trustlist.mjs signieren“ statt „Feld trustlist fehlt“; alle anderen Ablehnungen unverändert.
+
 ### Dev-Server emha01 (2026-10-02): Staging-Overlay entfernt
 
 Staging, CI und die `/opt/work`-Klone liegen jetzt auf dem Dev-Server emha01 (1:1-Klon von Prod unter

@@ -76,9 +76,13 @@
     if (!data) return `${open}${head}<p class="m-0 text-sm muted">Die Köderdateien sind gerade nicht abrufbar.</p></section>`;
     const hits = Array.isArray(data.hits) ? data.hits : [];
     if (!hits.length && !(data.policy && data.policy.enabled) && !data.incident) return "";
+    // Ein Agent vor 2.8 überwacht nichts: dort steht neutral „–“, nie das grüne „✓ keine Auslösung“ (kein Schutz vortäuschen).
+    const unsupported = Boolean(data.agent && !data.agent.supported);
     const list = hits.length
       ? `<ul class="feed-list mt-2">${hits.map(hitHtml).join("")}</ul>`
-      : '<p class="m-0 mt-2 text-sm"><span class="status-ok"><span aria-hidden="true">✓</span> keine Auslösung</span> <span class="muted">in den letzten 30 Tagen</span></p>';
+      : unsupported
+        ? '<p class="m-0 mt-2 text-sm"><span class="status-unknown"><span aria-hidden="true">–</span> Köder erst ab Agent 2.8</span></p>'
+        : '<p class="m-0 mt-2 text-sm"><span class="status-ok"><span aria-hidden="true">✓</span> keine Auslösung</span> <span class="muted">in den letzten 30 Tagen</span></p>';
     return `${open}${head}${policyHtml(data.policy, data.agent)}${incidentHtml(data.incident)}${list}</section>`;
   }
 

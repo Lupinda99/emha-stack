@@ -17,10 +17,11 @@
 
 (function (root) {
   // Unterpunkte. `need`: device = nur Doku-Geräte, agent = nur mit Agent, rmm = Recht rmm.view,
-  // software = Recht rmm.software.read, hyperv = Gerät ist Hyper-V-Host.
+  // software = Recht rmm.software.read, hyperv = Gerät ist Hyper-V-Host. Messwerte und Alarme sind
+  // RMM-Angaben (rmm.view): Laufwerke und Alarme fehlen ohne das Recht ganz, statt leer zu erscheinen.
   const DETAIL_SUBS = [
     { key: "leistung", label: "Prozessor und Speicher", group: "Hardware", need: ["device", "agent", "rmm"] },
-    { key: "laufwerke", label: "Laufwerke", group: "Hardware", need: [] },
+    { key: "laufwerke", label: "Laufwerke", group: "Hardware", need: ["rmm"] },
     { key: "netzwerk", label: "Netzwerkadapter", group: "Hardware", need: [] },
     { key: "hardware", label: "Hardware und BIOS", group: "Hardware", need: [] },
     { key: "benutzer", label: "Benutzer und Anmeldungen", group: "System", need: ["agent", "rmm"] },
@@ -59,7 +60,7 @@
     { key: "patching", label: "Patching", need: ["agent", "rmm"], subs: PATCH_SUBS, menu: true },
     { key: "software", label: "Software", need: ["agent", "software"] },
     { key: "werkzeuge", label: "Werkzeuge", need: ["agent", "tools"], subs: "tools", menu: true },
-    { key: "alarme", label: "Alarme", need: ["device"], count: "alerts" },
+    { key: "alarme", label: "Alarme", need: ["device", "rmm"], count: "alerts" },
     { key: "aktivitaeten", label: "Aktivitäten", need: ["device"] },
     { key: "doku", label: "Dokumentation", need: ["device"] },
     { key: "einstellungen", label: "Einstellungen", need: [], subs: SETTINGS_SUBS },
@@ -331,6 +332,11 @@ async function dpLoadDevice(customerId, dev, token) {
     return null;
   }
   if (dpRouteMoved(token)) return null;
+  // Messwerte (Prozessor, Speicher, Laufwerke, Defender, Firewall, BitLocker) und offene Alarme sind RMM-Angaben:
+  // der Server liefert sie ohne rmm.view nicht (lib/device-detail-routes.js). Die Seite übernimmt sie dann auch nie —
+  // selbst wenn ein Server sie noch mitschickte —, damit nirgends ein „Noch keine Messwerte“ oder „Keine offenen
+  // Alarme“ steht, das nur das fehlende Recht verdeckt.
+  if (!can("rmm.view")) data = { ...data, metrics: null, alerts: [] };
   const device = data.device;
   // Ein Gerät eines anderen Kunden gehört in dessen Pfad (alte oder falsch gebaute Links).
   if (String(device.customer_id) !== String(customerId)) {
@@ -1043,6 +1049,9 @@ function dpPerfColHtml(ctx) {
       <p class="m-0 text-sm muted">Der Agent hat sich gemeldet und wartet auf Freigabe (Hinweis oben). Erst danach bekommt er Befehle; Messwerte zeigt die Seite, sobald sie eintreffen.</p>
     </section>${m ? dpMetricsCardsHtml(ctx) : ""}`;
   }
+  // Prozessor, Speicher und Laufwerke sind RMM-Angaben: ohne rmm.view fehlen sie ganz (der Server liefert sie nicht). Es bleibt
+  // das Netzwerk aus der Dokumentation (IP, MAC, Domäne) — und nie ein „Noch keine Messwerte“, das nur das fehlende Recht verdeckt.
+  if (!ctx.rmm) return d ? dpNetCardHtml(ctx) : "";
   if (!d) {
     return `<section class="card"><div class="card-head"><h2>Noch keine Messwerte</h2></div>
       <p class="mt-0 text-sm muted">Messwerte gehören zum Doku-Gerät. Nach dem Zuordnen oder Anlegen (Hinweis oben) stehen hier Prozessor, Arbeitsspeicher und Laufwerke.</p></section>`;
@@ -1253,7 +1262,8 @@ async function dpLoadBackupShort(ctx) {
 }
 
 function dpAlarmsCardHtml(ctx) {
-  if (ctx.kind !== "device") return "";
+  // Alarme sind RMM-Angaben: ohne rmm.view keine Karte — auch kein grünes „Keine offenen Alarme“, das nur das Recht verdeckt.
+  if (ctx.kind !== "device" || !ctx.rmm) return "";
   const alerts = ctx.data.alerts || [];
   const d = ctx.device;
   const rows = alerts.map((a) => alertRowHtml({ ...a, customer_id: d.customer_id, general_device_id: d.id, device_name: d.name }, { showCustomer: false, showDevice: false })).join("");
