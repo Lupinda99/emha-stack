@@ -327,6 +327,37 @@ function createAgentQueue({ pool, delayMs = 2000, run = evaluate, log = console 
   return { push, flush, size: () => pending.size };
 }
 
+// Nach einer Änderung der Soll-Vorgaben: kurz sammeln, dann EIN Abgleich — für alle (Global, Geräterolle)
+// oder je betroffenem Kunden. Läufe hintereinander, nie gleichzeitig; Fehler nur ins Log.
+function createRecheck({ pool, delayMs = 1500, run = evaluate, log = console } = {}) {
+  let all = false;
+  const customers = new Set();
+  let timer = null;
+  let chain = Promise.resolve();
+  function flush() {
+    timer = null;
+    const doAll = all;
+    const list = [...customers];
+    all = false;
+    customers.clear();
+    chain = chain.then(async () => {
+      if (doAll) await run(pool, { log });
+      else for (const customerId of list) await run(pool, { customerId, log });
+    }).catch((err) => log.error("Grundschutz-Abgleich nach Änderung der Vorgaben:", err.message));
+    return chain;
+  }
+  function request({ customerId = null } = {}) {
+    const id = Number(customerId);
+    if (Number.isInteger(id) && id > 0) customers.add(id);
+    else all = true;
+    if (!timer) {
+      timer = setTimeout(flush, delayMs);
+      if (typeof timer.unref === "function") timer.unref();
+    }
+  }
+  return { request, flush: () => { if (timer) { clearTimeout(timer); return flush(); } return chain; } };
+}
+
 // --- Sicherheitsblock des Inventars (Agent 2.8) -----------------------------------------------------
 // Bereinigt (compliance.normalizeSecurity) und je Agent der zuletzt gemeldete Stand. Ohne Block bleibt
 // ein früher gemeldeter Stand stehen (ein Inventar ohne `security` heißt „alter Agent“, nicht „alles aus“).
@@ -562,6 +593,6 @@ async function scoreInputs(db, agentIds) {
 
 module.exports = {
   LOCK, RUN_AT_MINUTES,
-  loadAgents, loadRules, layersFor, loadPictures, computeResults, evaluate, createDailyJob, createAgentQueue, saveSecurity,
+  loadAgents, loadRules, layersFor, loadPictures, computeResults, evaluate, createDailyJob, createAgentQueue, createRecheck, saveSecurity,
   deviceCompliance, customerCompliance, overview, summaryTile, attentionItems, reportSection, scoreInputs,
 };

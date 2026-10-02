@@ -271,7 +271,17 @@ function normIdentity(value) {
     .toUpperCase();
 }
 
-function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo, onAgentLocked = null }) {
+// onInventory(agent): nach jedem Inventar und jeder Programmliste (Grundschutz-Abgleich für dieses Gerät,
+// lib/compliance-store.js) — läuft im Hintergrund, Fehler erreichen nie den Agenten.
+function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo, onAgentLocked = null, onInventory = null }) {
+  const afterInventory = (agent) => {
+    if (!onInventory) return;
+    try {
+      onInventory(agent);
+    } catch (err) {
+      console.error("Grundschutz (nach Inventar):", err.message);
+    }
+  };
   // SHA-256 der bereitliegenden MSI, nach mtime gecacht — der Heartbeat kommt 3000-mal pro Minute.
   const nodeFs = require("fs");
   let msiDigest = { mtime: 0, sha256: "", size: 0 };
@@ -1077,6 +1087,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           WHERE agent_id = $1 AND status = 'pending' AND id < $2`,
         [agent.id, rows[0].id]
       );
+      // Grundschutz (Paket G2): Block `security` ab Agent 2.8 (Feldnamen: docs/rmm/grundschutz-felder.md) —
+      // Feld für Feld bereinigt gespeichert; ein kaputter Block kostet nie das übrige Inventar.
+      if (payload.security !== undefined) {
+        await require("./lib/compliance-store").saveSecurity(pool, agent.id, payload.security)
+          .catch((err) => console.error("Sicherheitsblock des Inventars:", err.message));
+      }
 
       // Kap. 55: Vorschläge sofort rechnen, damit sie am Gerät liegen, ohne dass jemand den
       // Eingangskorb öffnet. Regel bleibt: nichts wird geschrieben, nur vorgeschlagen — außer ein
@@ -1157,6 +1173,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         });
       }
 
+      afterInventory(agent);
       res.json({ accepted: true, uploadId: rows[0].id, suggestions: suggestionCount });
     }),
     bodyErrors("inventory", MAX_INVENTORY_BYTES)
@@ -1626,7 +1643,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           if (cur.type === "NETWORK_SCAN" && next === "success") await networkRoutes.ingestScan(pool, agent, cur, b.data);
           // Agent 2.6: Neustart-Rückfrage, Softwarebestand
           if (cur.type === "REBOOT_PROMPT") await require("./reboot-requests").ingestResult(pool, agent, cur, next, b.data);
-          if (cur.type === "SOFTWARE_LIST" && next === "success") await require("./software-inventory").ingestList(pool, agent, b.data);
+          if (cur.type === "SOFTWARE_LIST" && next === "success") {
+            await require("./software-inventory").ingestList(pool, agent, b.data);
+            afterInventory(agent);
+          }
           if (cur.type === "SOFTWARE_UPGRADES" && next === "success") await require("./software-inventory").ingestUpgrades(pool, agent, b.data);
           // Software-Updates als Richtlinie (swupdate-engine.js): Stand je Paket und Ergebnis je
           // Aktualisierung — auch für von Hand angestoßene WINGET_UPGRADE am Gerät.

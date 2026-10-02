@@ -1,17 +1,62 @@
 // Richtlinien-Routen (Masterplan Kap. 58–62). Rechte, Audit und Nutzer kommen aus server.js herein —
 // es gibt weiterhin genau eine Rechteprüfung und ein Audit.
+//
+// Soll-Vorgaben (Grundschutz, Paket G2, Migration 067) hängen an denselben Ebenen: PUT nimmt neben
+// `settings` optional `rules` an ({ <Regelart>: { active, severity, config } }, vollständig für diese
+// Ebene — eine fehlende Regelart ist „geerbt“). Ohne `rules` bleiben die Vorgaben unberührt. Beides
+// in EINER Transaktion; leer wird eine Ebene (außer Global) erst ohne Einstellungen UND ohne Vorgaben.
 const policies = require("./policies");
 const policyStore = require("./policy-store");
+const compliance = require("./lib/compliance");
 
-function register(app, { pool, requirePermission, logAudit, currentUser, onPolicyChanged = null }) {
+function register(app, { pool, requirePermission, logAudit, currentUser, onPolicyChanged = null, onRulesChanged = null }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
-  // Katalog für die Oberfläche: Einstellungen mit Typ, Grenzen, Standard, Gruppen.
+  // Katalog für die Oberfläche: Einstellungen mit Typ, Grenzen, Standard, Gruppen; dazu die Regelarten
+  // der Soll-Vorgaben mit Feldern, Gruppen, Schwere-Wörtern und der Vorlage Grundschutz.
   function catalog() {
     return {
       settings: policies.SETTINGS, roles: policies.ROLES, scopes: policies.SCOPES, scopeLabels: policies.SCOPE_LABELS,
       templates: policies.POLICY_TEMPLATES,
+      ruleKinds: compliance.RULE_KINDS, ruleGroups: compliance.GROUPS, ruleTemplates: compliance.TEMPLATES,
+      severityLabels: compliance.SEVERITY_LABELS, appliesTo: compliance.APPLIES_TO,
     };
+  }
+
+  // Soll-Vorgaben einer Ebene angleichen: anlegen, ändern, entfernen. Liefert die Änderungen fürs Audit.
+  async function applyRules(client, policyId, existing, wanted, actor) {
+    const changes = [];
+    const have = new Map(existing.map((r) => [r.kind, r]));
+    for (const kind of compliance.KINDS) {
+      const cur = have.get(kind);
+      const want = wanted[kind];
+      if (!want && !cur) continue;
+      if (!want) {
+        await client.query(`DELETE FROM rmm_policy_rules WHERE id = $1`, [cur.id]);
+        changes.push({ kind, before: cur, after: null });
+        continue;
+      }
+      const same = cur && cur.active === want.active && cur.severity === want.severity && JSON.stringify(cur.config) === JSON.stringify(want.config);
+      if (same) continue;
+      if (cur) {
+        await client.query(
+          `UPDATE rmm_policy_rules SET config = $2::jsonb, severity = $3, active = $4, updated_by = $5, updated_at = now() WHERE id = $1`,
+          [cur.id, JSON.stringify(want.config), want.severity, want.active, actor]);
+      } else {
+        await client.query(
+          `INSERT INTO rmm_policy_rules (policy_id, kind, config, severity, active, updated_by) VALUES ($1, $2, $3::jsonb, $4, $5, $6)`,
+          [policyId, kind, JSON.stringify(want.config), want.severity, want.active, actor]);
+      }
+      changes.push({ kind, before: cur || null, after: want });
+    }
+    return changes;
+  }
+
+  // „Verbotene Software: an, hoch (TeamViewer*, AnyDesk*) → aus“ — lesbar fürs Kundenprotokoll.
+  function ruleStateText(r) {
+    if (!r) return "geerbt";
+    if (!r.active) return "aus";
+    return `an, ${compliance.SEVERITY_LABELS[r.severity] || r.severity} (${compliance.ruleText(r.kind, r.config)})`;
   }
 
   // Aus dem Request die Ebene lesen und prüfen. Liefert {scope, ref, where, values} oder {error}.
@@ -66,7 +111,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     const customerId = intId(req.query.customerId);
     const { rows } = await pool.query(
       `SELECT p.*, c.name AS customer_name, l.name AS location_name, d.name AS device_name,
-              COALESCE(p.customer_id, l.customer_id, d.customer_id) AS owner_customer_id
+              COALESCE(p.customer_id, l.customer_id, d.customer_id) AS owner_customer_id,
+              (SELECT COALESCE(json_agg(json_build_object('id', r.id, 'kind', r.kind, 'config', r.config, 'severity', r.severity,
+                                                          'active', r.active, 'updated_by', r.updated_by, 'updated_at', r.updated_at) ORDER BY r.kind), '[]'::json)
+                 FROM rmm_policy_rules r WHERE r.policy_id = p.id) AS rules
          FROM rmm_policies p
          LEFT JOIN customers c ON c.id = p.customer_id
          LEFT JOIN locations l ON l.id = p.location_id
@@ -84,30 +132,53 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     if (ref.error) return res.status(400).json({ error: ref.error });
     const checked = policies.validateLayer(req.body?.settings);
     if (checked.error) return res.status(400).json({ error: checked.error });
+    // Soll-Vorgaben: eigener, ablehnender Schritt vor dem Speichern (Muster, Listen, Zahlenbereiche).
+    let wantRules = null;
+    if (req.body && req.body.rules !== undefined) {
+      const r = compliance.validateRules(req.body.rules);
+      if (r.error) return res.status(400).json({ error: r.error });
+      wantRules = r.rules;
+    }
     const owner = await customerOf(ref);
     if (!owner) return res.status(404).json({ error: "Bezug nicht gefunden." });
 
     const w = whereFor(ref);
-    const prev = (await pool.query(`SELECT settings FROM rmm_policies WHERE ${w.sql}`, w.params)).rows[0];
-    const before = prev ? prev.settings : {};
     const after = checked.settings;
-
-    // Leere Ebene (außer Global) = Zeile weg. Sonst stünden in der Übersicht Ebenen, die nichts tun.
-    if (ref.scope !== "global" && Object.keys(after).length === 0) {
-      await pool.query(`DELETE FROM rmm_policies WHERE ${w.sql}`, w.params);
-    } else if (prev) {
-      await pool.query(
-        `UPDATE rmm_policies SET settings = $${w.params.length + 1}::jsonb, updated_by = $${w.params.length + 2}, updated_at = now() WHERE ${w.sql}`,
-        [...w.params, JSON.stringify(after), currentUser(req)]
-      );
-    } else {
-      const cols = ["scope", "settings", "updated_by"];
-      const vals = [ref.scope, JSON.stringify(after), currentUser(req)];
-      if (ref.col) { cols.push(ref.col); vals.push(ref.value); }
-      await pool.query(
-        `INSERT INTO rmm_policies (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
-        vals
-      );
+    const actor = currentUser(req);
+    let before = {};
+    let ruleChanges = [];
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const prev = (await client.query(`SELECT id, settings FROM rmm_policies WHERE ${w.sql} FOR UPDATE`, w.params)).rows[0];
+      before = prev ? prev.settings : {};
+      const existing = prev ? (await client.query(`SELECT * FROM rmm_policy_rules WHERE policy_id = $1`, [prev.id])).rows : [];
+      const rulesLeft = wantRules ? Object.keys(wantRules).length : existing.length;
+      let policyId = prev ? prev.id : null;
+      // Leere Ebene (außer Global) = Zeile weg — aber erst ohne Einstellungen UND ohne Soll-Vorgaben.
+      if (ref.scope !== "global" && Object.keys(after).length === 0 && rulesLeft === 0) {
+        if (prev) await client.query(`DELETE FROM rmm_policies WHERE id = $1`, [prev.id]);
+        if (wantRules) ruleChanges = existing.map((r) => ({ kind: r.kind, before: r, after: null }));
+        policyId = null;
+      } else if (prev) {
+        await client.query(`UPDATE rmm_policies SET settings = $2::jsonb, updated_by = $3, updated_at = now() WHERE id = $1`,
+          [prev.id, JSON.stringify(after), actor]);
+      } else {
+        const cols = ["scope", "settings", "updated_by"];
+        const vals = [ref.scope, JSON.stringify(after), actor];
+        if (ref.col) { cols.push(ref.col); vals.push(ref.value); }
+        policyId = (await client.query(
+          `INSERT INTO rmm_policies (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")}) RETURNING id`,
+          vals
+        )).rows[0].id;
+      }
+      if (wantRules && policyId) ruleChanges = await applyRules(client, policyId, existing, wantRules, actor);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
     }
 
     // Audit: nur was sich geändert hat, lesbar.
@@ -115,15 +186,18 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     const changes = keys
       .filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
       .map((k) => `${policies.SETTINGS[k]?.label || k}: ${before[k] === undefined ? "geerbt" : JSON.stringify(before[k])} → ${after[k] === undefined ? "geerbt" : JSON.stringify(after[k])}`);
-    if (changes.length) {
+    const ruleLines = ruleChanges.map((c) => `Soll-Vorgabe ${compliance.RULE_KINDS[c.kind].label}: ${ruleStateText(c.before)} → ${ruleStateText(c.after && { kind: c.kind, ...c.after })}`);
+    if (changes.length || ruleLines.length) {
       await logAudit(pool, {
         customerId: owner.id, entityType: "rmm_policies", entityName: owner.label, action: "updated",
-        detail: changes.join("; ").slice(0, 2000), actor: currentUser(req),
+        detail: [...changes, ...ruleLines].join("; ").slice(0, 2000), actor,
       });
     }
     // Verschärfte Richtlinie entzieht laufende Fernsteuerungs-Rechte (remote-routes.js revokeByPolicy).
-    if (changes.length && onPolicyChanged) onPolicyChanged(currentUser(req));
-    res.json({ ok: true, changed: changes.length });
+    if (changes.length && onPolicyChanged) onPolicyChanged(actor);
+    // Geänderte Soll-Vorgaben: Abgleich im Hintergrund (lib/compliance-store.js) — die Antwort wartet nicht.
+    if (ruleLines.length && onRulesChanged) onRulesChanged({ scope: ref.scope, customerId: owner.id || null, actor });
+    res.json({ ok: true, changed: changes.length + ruleLines.length });
   });
 
   // Effektive Richtlinie eines Geräts oder Agenten, mit Herkunft je Einstellung (Kap. 60:
@@ -148,9 +222,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     }
     if (!agent) return res.status(404).json({ error: "Agent oder Gerät nicht gefunden." });
     const eff = await policyStore.effectiveForAgent(pool, agent);
+    // Soll-Vorgaben je Ebene (für „geerbt von …“ im Editor) — nur hier geladen, nicht im Herzschlag-Pfad.
+    const layerIds = eff.layers.map((l) => l.id);
+    const ruleRows = layerIds.length
+      ? (await pool.query(`SELECT id, policy_id, kind, config, severity, active FROM rmm_policy_rules WHERE policy_id = ANY($1::int[]) ORDER BY kind`, [layerIds])).rows
+      : [];
+    const layers = eff.layers.map((l) => ({ ...l, rules: ruleRows.filter((r) => r.policy_id === l.id).map(({ policy_id: _p, ...r }) => r) }));
     res.json({
       role: eff.role, explicitRole: agent.role || "", detectedRole: agent.detected_role || "",
-      values: eff.values, sources: eff.sources, layers: eff.layers,
+      values: eff.values, sources: eff.sources, layers,
       agentId: agent.id || null, customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id,
       ...catalog(),
     });

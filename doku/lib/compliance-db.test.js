@@ -314,6 +314,21 @@ if (!enabled) {
     assert.equal(calls.length, 3);
   });
 
+  test("Nach Änderung der Vorgaben: gesammelt, Global heißt alle, sonst je Kunde, nacheinander", async () => {
+    const calls = [];
+    const r1 = store.createRecheck({ pool: db.pool, delayMs: 5, log: quiet, run: async (_p, o) => { calls.push(o.customerId || "alle"); return {}; } });
+    r1.request({ customerId: ids.A });
+    r1.request({ customerId: ids.A });
+    r1.request({ customerId: ids.B });
+    await r1.flush();
+    assert.deepEqual(calls, [ids.A, ids.B]);
+    calls.length = 0;
+    r1.request({ customerId: ids.A });
+    r1.request({});
+    await r1.flush();
+    assert.deepEqual(calls, ["alle"], "ein Lauf für alle deckt den Kunden mit ab");
+  });
+
   test("Nach Inventar gebündelt: mehrere Agenten, ein Lauf", async () => {
     const seen = [];
     const queue = store.createAgentQueue({ pool: db.pool, delayMs: 5, log: quiet, run: async (_p, o) => { seen.push(o.agentIds.sort()); return {}; } });

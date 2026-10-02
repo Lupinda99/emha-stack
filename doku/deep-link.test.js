@@ -124,3 +124,9 @@ test("planDeepLink: /agent-installieren führt zur Karte Installation (Einrichtu
   assert.equal(plan.kind, "resolve");
   assert.equal(plan.toHash(7), "/kunden/7/rmm?abschnitt=installation");
 });
+
+test("planDeepLink: /grundschutz führt zum Abschnitt Grundschutz der RMM-Einstellungen (Kachel, Attention, Paket G2)", () => {
+  const plan = planDeepLink("/grundschutz", `?customer=${UUID}`, "");
+  assert.equal(plan.kind, "resolve");
+  assert.equal(plan.toHash(7), "/kunden/7/rmm?abschnitt=grundschutz");
+});
