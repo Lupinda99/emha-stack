@@ -204,18 +204,24 @@ async function computeResults(db, agents, { now = Date.now(), policyRows, ruleRo
 
 // --- Abgleich (Tagesjob, nach Inventar, nach Regeländerung) ---------------------------------------
 
+// Die Sperre kommt VOR dem Lesen und Rechnen (Nachbesserung Welle G): zwei Läufe zugleich (Tagesjob und Abgleich nach einem
+// Inventar) rechneten vorher beide mit ihrem Stand und gingen erst zum Schreiben hintereinander durch die Sperre — der
+// langsamere überschrieb den frischeren mit seinem älteren Stand und konnte eine Abweichung melden, die längst behoben war.
+// Jetzt läuft der zweite Lauf erst, wenn der erste fertig ist, und rechnet auf den Daten von danach.
 async function evaluate(pool, { agentIds = null, customerId = null, now = Date.now(), emit = true, log = console, events = null, demoAmong = null } = {}) {
-  const agents = await loadAgents(pool, { agentIds, customerId });
-  const { policies: policyRows, rules: ruleRows } = await loadRules(pool);
-  const results = await computeResults(pool, agents, { now, policyRows, ruleRows });
-  const ids = agents.map((a) => a.id);
   const stamp = new Date(now);
   const emitter = events || require("./doku-events");
   const client = await pool.connect();
   let raised = 0;
+  let agents = [];
+  let results = [];
   try {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock($1)", [LOCK]);
+    agents = await loadAgents(pool, { agentIds, customerId });
+    const { policies: policyRows, rules: ruleRows } = await loadRules(pool);
+    results = await computeResults(pool, agents, { now, policyRows, ruleRows });
+    const ids = agents.map((a) => a.id);
     const prevRes = await client.query(`SELECT agent_id, rule_id, state, last_at FROM rmm_compliance WHERE agent_id = ANY($1::int[])`, [ids]);
     const prev = new Map(prevRes.rows.map((r) => [`${r.agent_id}:${r.rule_id}`, r]));
     if (results.length) {
