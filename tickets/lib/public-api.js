@@ -154,7 +154,7 @@ function install(app, deps) {
   const {
     db, VIS, PERMISSIONS, sync, baseUrl, internalSecret,
     customersSecret = "", dokuUrl = "http://doku:3000", fetchImpl,
-    rateMax = 120, failMax = 20, ownerActive: ownerActiveOverride,
+    rateMax = 120, failMax = 20, actionRateMax = 60, ownerActive: ownerActiveOverride,
   } = deps;
   const store = K.createStore(db);
   const dto = createDto(db, { baseUrl });
@@ -311,7 +311,7 @@ function install(app, deps) {
       data: {
         key: { id: k.id, name: k.name, keyHint: k.keyHint, scopes: [...k.scopes], expiresAt: dto.iso(k.expiresAt) },
         owner: { username: k.owner, name: k.ownerName, permissionsLocked: k.locked },
-        rateLimit: { perMinute: rateMax },
+        rateLimit: { perMinute: rateMax, actionsPerMinute: actionRateMax },
       },
     });
   });
@@ -572,6 +572,12 @@ function install(app, deps) {
       })),
       available: true,
     });
+  });
+
+  // --- RMM (Paket api-rmm): Inventar, Software, Richtlinie, Alarme, Skripte, Befehle, Jobs, Kundenzähler ---
+  require("./public-api-rmm").installRmm(app, {
+    BASE, db, VIS, fail, need, route, idempotent, idParam, dokuUrl, doFetch,
+    actionLimiter: K.createLimiter({ max: actionRateMax, windowMs: 60000 }),
   });
 
   // Unbekannter Pfad unter /api/public/v1: einheitlicher Fehler statt der allgemeinen 404.

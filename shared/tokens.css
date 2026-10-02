@@ -4318,6 +4318,26 @@ main.page-work {
 .feed-head > time { margin-left: auto; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; }
 .feed-glyph { width: 14px; color: var(--st-text, var(--muted)); font-weight: var(--fw-bold); }
 .feed-list > li > p { margin: 2px 0 0 24px; color: var(--muted); font-size: var(--fs-xs); }
+/* Gebündelte Einträge (viele gleichartige derselben Minute, z. B. „23 Programme geändert“), aufklappbar:
+   <li><details class="feed-group"><summary><span class="feed-head">…</span><span class="feed-group-meta">…</span></summary>
+   <ul class="feed-list">…Einzeleinträge…</ul></details></li> */
+.feed-group > summary { display: block; cursor: pointer; list-style: none; border-radius: var(--radius-sm); }
+.feed-group > summary::-webkit-details-marker { display: none; }
+.feed-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.feed-group > summary .feed-head > b::after {
+  content: "";
+  display: inline-block;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-left: 0.5rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: translateY(-2px) rotate(-45deg);
+  transition: transform var(--dur-1) var(--ease-out);
+}
+.feed-group[open] > summary .feed-head > b::after { transform: translateY(-3px) rotate(45deg); }
+.feed-group-meta { display: block; margin: 2px 0 0 24px; color: var(--muted); font-size: var(--fs-xs); }
+.feed-group > .feed-list { margin: 6px 0 0 24px; border-left: 2px solid var(--border); padding-left: var(--space-3); }
 /* Verlaufslinie als Inline-SVG (viewBox z. B. 0 0 200 40, preserveAspectRatio="none"). */
 .spark { display: block; width: 100%; height: 42px; color: var(--accent); }
 .spark .spark-base { stroke: var(--border); stroke-width: 1; }

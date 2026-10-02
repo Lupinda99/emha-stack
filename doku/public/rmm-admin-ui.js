@@ -28,6 +28,8 @@ const RMM_ADMIN_SECTIONS = () => [
   { title: "Automatisierung", items: [
     (can("rmm.script.run") || can("rmm.scripts.edit")) && { key: "skripte", label: "Skripte und Bibliothek", href: "#/rmm/skripte", count: (s) => s.scripts.global + s.scripts.customers },
     can("rmm.jobs.edit") && { key: "jobs", label: "Jobs", href: "#/rmm/jobs", count: (s) => s.jobs.enabled },
+    // Automatik-Regeln (Paket P5): lesen mit rmm.view, ändern mit rmm.automation.edit (der Server prüft).
+    { key: "automatik", label: "Automatik", href: "#/rmm/automatik" },
   ] },
   { title: "Agent", items: [
     { key: "agenten", label: "Freigaben und Lebenszyklus", href: "#/rmm/agenten", count: (s) => s.agents.pending },

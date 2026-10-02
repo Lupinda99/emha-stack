@@ -25,6 +25,7 @@ const R = require("./lib/rmm-monthly-report");
 const { attachmentHeader } = require("./lib/content-disposition");
 const rateLimit = require("./rate-limit");
 const alertKinds = require("./lib/alert-kinds");
+const deviceAge = require("./public/device-age");
 
 const LAST_CONTACT = (a) => `COALESCE(CASE WHEN ${a}.service_mode THEN ${a}.last_heartbeat_at ELSE ${a}.last_seen_at END, ${a}.last_seen_at)`;
 const ALERT_STATUS_LABEL = { open: "Offen", acknowledged: "Bestätigt", resolved: "Behoben", suppressed: "Unterdrückt" };
@@ -172,12 +173,26 @@ async function avStats(db, customerId, bounds, now) {
   };
 }
 
+// Hardwarealter (Paket rl-suche-bericht, Migration 073): Verteilung aller dokumentierten Geräte des
+// Kunden nach Anschaffungsdatum und die ältesten zehn mit Garantie-Stand. Gerechnet ab dem heutigen
+// Berliner Kalendertag (das Datum ist ein Bestand, kein Monatswert), nie geschätzt: Geräte ohne
+// Anschaffungsdatum zählen nicht mit. Eine Nebenquelle wie die übrigen: fällt sie aus, steht im
+// Bericht der Satz „Keine Anschaffungsdaten gepflegt.“
+async function hardwareAgeStats(db, customerId, now) {
+  const { rows } = await db.query(
+    `SELECT name, anschaffungsdatum, warranty_until FROM general_devices WHERE customer_id = $1 AND anschaffungsdatum <> ''`,
+    [customerId]
+  );
+  const total = (await db.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1`, [customerId])).rows[0].n;
+  return { ...deviceAge.distribution(rows, deviceAge.berlinToday(now)), total };
+}
+
 // `bounds`: Voreinstellung die UTC-Monatsgrenzen des RMM-PDFs; der Kundenbericht im Service Desk
 // (lib/customer-report.js) reicht Europe/Berlin-Grenzen herein und nutzt damit dieselben Abfragen.
 async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now(), bounds = R.monthBounds(monthKey) } = {}) {
   const customer = await customerFor(db, customerId);
   if (!customer) return null;
-  const [agentRows, alerts, backupsMonth, avMonth, grundschutz] = await Promise.all([
+  const [agentRows, alerts, backupsMonth, avMonth, grundschutz, hardwareAge] = await Promise.all([
     agentsWithData(db, customerId, bounds),
     alertStats(db, customerId, bounds),
     // Darf den Bericht nie verhindern: ohne Tabelle/Daten einfach ohne Abschnittsinhalt.
@@ -185,6 +200,7 @@ async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now(), 
     avStats(db, customerId, bounds, now).catch((err) => { console.error("Monatsbericht, Virenschutz:", err.message); return null; }),
     // Sicherheits-Grundschutz (Paket G2): Stand des letzten Abgleichs; null ohne Soll-Vorgaben.
     require("./lib/compliance-store").reportSection(db, customerId).catch((err) => { console.error("Monatsbericht, Grundschutz:", err.message); return null; }),
+    hardwareAgeStats(db, customerId, now).catch((err) => { console.error("Monatsbericht, Hardwarealter:", err.message); return null; }),
   ]);
 
   const devices = agentRows.map((row) => ({
@@ -233,6 +249,7 @@ async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now(), 
     backups: backupsMonth,
     antivirus: avMonth,
     grundschutz,
+    hardwareAge,
   };
 }
 
@@ -283,6 +300,7 @@ async function buildReportPdf(pdf, report) {
     ] : []),
     ...(report.antivirus && report.antivirus.counts ? [avKpiLine(report.antivirus)] : []),
     ...(report.grundschutz ? [grundschutzKpiLine(report.grundschutz)] : []),
+    ...(deviceAge.kpiLine(report.hardwareAge) ? [deviceAge.kpiLine(report.hardwareAge)] : []),
   ];
   doc.font("Body").fontSize(9.5).fillColor(colors.text);
   for (const line of kpis) {
@@ -409,6 +427,23 @@ async function buildReportPdf(pdf, report) {
     doc.font("Body").fontSize(9).fillColor(colors.muted)
       .text("Für die Geräte dieses Kunden gilt keine Soll-Vorgabe (Grundschutz).", margin, doc.y, { width });
     doc.moveDown(0.5);
+  }
+
+  // Hardwarealter: Verteilung und die ältesten Geräte; ohne gepflegtes Datum nur der Satz.
+  sectionHeading(doc, "Hardwarealter");
+  const hw = report.hardwareAge;
+  doc.font("Body").fontSize(9).fillColor(hw && hw.dated ? colors.text : colors.muted).text(deviceAge.summaryLine(hw), margin, doc.y, { width });
+  doc.moveDown(0.4);
+  if (hw && hw.dated) {
+    table(doc, {
+      x: margin, width,
+      columns: [{ label: "Gerät", weight: 3 }, { label: "Anschaffung", weight: 2 }, { label: "Alter (Jahre)", weight: 2 }, { label: "Garantie", weight: 4 }],
+      rows: hw.oldest.map((o) => ({ cells: [o.name, deviceAge.germanDate(o.anschaffungsdatum), deviceAge.formatAge(o.ageYears), o.warranty] })),
+    });
+    if (hw.dated > hw.oldest.length) {
+      doc.font("Body").fontSize(7.5).fillColor(colors.muted)
+        .text(`Zeigt die ältesten ${hw.oldest.length} von ${hw.dated} Geräten mit Anschaffungsdatum.`, margin, doc.y, { width });
+    }
   }
 
   sectionHeading(doc, "Alarme im Monat");

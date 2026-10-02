@@ -28,8 +28,18 @@
   const PATCH_STATUS = ["pending", "installed", "failed", "rejected", "open", "all"];
   const SOFTWARE_FILTERS = [["all", "Alle"], ["updates", "Update verfügbar"], ["vulns", "Mit Schwachstellen"]];
   const ACTIVITY_KINDS = [
-    ["all", "Alle"], ["commands", "Befehle und Skripte"], ["alerts", "Alarme"], ["updates", "Updates"], ["changes", "Änderungen"], ["remote", "Fernsteuerung"],
+    ["all", "Alle"], ["commands", "Befehle und Skripte"], ["alerts", "Alarme"], ["updates", "Updates"], ["device", "Gerät"], ["changes", "Änderungen"], ["remote", "Fernsteuerung"],
   ];
+  // „Gerät“ (Paket P2 timeline): was der Agent von selbst meldet — Software, Hardware, Neustarts, Benennung, Agent, Benutzer.
+  // Zeichen und Wort je Ereignisart; alles andere ist „≠ geändert“.
+  const DEVICE_EVENT_VIEW = {
+    "software.installed": ["+", "installiert"], "agent.installed": ["+", "installiert"],
+    "software.removed": ["−", "entfernt"],
+    "software.updated": ["↻", "aktualisiert"], "agent.updated": ["↻", "aktualisiert"],
+    "device.rebooted": ["⟲", "Neustart"],
+  };
+  // Mehr als so viele Programm-Änderungen desselben Geräts in derselben Minute werden ein aufklappbarer Eintrag.
+  const GROUP_OVER = 10;
   // Arten, auf die nur die Zahlen der Karte „Ausgeführte Aktionen“ führen (nur Erfolgreiches, je genau die gezählte Menge):
   // ein zusätzliches Segment erscheint, solange eine davon gewählt ist.
   const ACTIVITY_EXTRA_KINDS = [["scripts", "Skripte und Jobs"], ["reboots", "Neustarts"], ["swupdates", "Software-Updates"]];
@@ -361,8 +371,20 @@
 
   // Ein Eintrag des Feeds: Zeichen + Wort (Erfolgreich · Warnung · Fehler), Titel als Link, darunter Einzelheiten,
   // Person und – je nach Ebene – Gerät und Kunde.
+  function deviceEventView(sub) {
+    const [glyph, word] = DEVICE_EVENT_VIEW[sub] || ["≠", "geändert"];
+    return { st: "st-none", cls: "muted", glyph, word };
+  }
+  // Gerät und Kunde je Ebene (auf dem Gerät keins, beim Kunden das Gerät, gesamt beides).
+  function placeParts(r, scope) {
+    return [
+      scope.level !== "device" && r.device && r.deviceName && r.customerId
+        ? `<a class="row-sublink" href="${esc(deviceHref(r.customerId, r.device))}">${esc(r.deviceName)}</a>` : scope.level !== "device" && r.deviceName ? esc(r.deviceName) : "",
+      scope.level === "global" && r.customerName && r.customerId ? `<a class="row-sublink" href="#/kunden/${esc(r.customerId)}">${esc(r.customerName)}</a>` : "",
+    ];
+  }
   function activityItemHtml(r, scope, now = new Date()) {
-    const base = LEVEL_VIEW[r.level] || LEVEL_VIEW.info;
+    const base = r.kind === "device" ? deviceEventView(r.sub) : LEVEL_VIEW[r.level] || LEVEL_VIEW.info;
     const v = r.kind === "alerts" && r.level === "ok" ? { ...base, word: "Behoben" } : base;
     const head = r.href ? `<a class="ov-feed-link" href="${esc(r.href)}">${esc(r.title)}</a>` : esc(r.title);
     const isAlarm = r.href && r.href.startsWith("#/rmm/alarme");
@@ -371,9 +393,7 @@
       r.detail ? esc(r.detail) : "",
       // Steht die Person schon im Detail (Quelle „Patchverwaltung“ und Ersteller „Patchverwaltung“), nicht doppelt.
       r.actor && !String(r.detail || "").includes(r.actor) ? esc(r.actor) : "",
-      scope.level !== "device" && r.device && r.deviceName && r.customerId
-        ? `<a class="row-sublink" href="${esc(deviceHref(r.customerId, r.device))}">${esc(r.deviceName)}</a>` : scope.level !== "device" && r.deviceName ? esc(r.deviceName) : "",
-      scope.level === "global" && r.customerName && r.customerId ? `<a class="row-sublink" href="#/kunden/${esc(r.customerId)}">${esc(r.customerName)}</a>` : "",
+      ...placeParts(r, scope),
     ].filter(Boolean);
     return `<li class="${v.st}" data-kind="${esc(r.kind)}"${isAlarm ? ' data-alarm="1"' : ""}>
       <div class="feed-head"><span class="feed-glyph" aria-hidden="true">${v.glyph}</span><b>${head}</b>
@@ -381,9 +401,56 @@
       <p>${meta.join(" · ")}</p>
     </li>`;
   }
-  // Stufe als Wort (wie im Feed): Erfolgreich · Warnung · Fehler, bei Alarmen „Behoben“; Information ohne Wort.
+  // Bündelung (Paket P2 timeline): ein Softwarelauf kann Dutzende Programme auf einmal ändern. Mehr als GROUP_OVER
+  // Programm-Ereignisse desselben Geräts in derselben Minute werden EIN Eintrag „23 Programme geändert“ an der Stelle des
+  // neuesten, aufklappbar mit allen Einzelzeilen. Rein über die geladenen Zeilen — nach „Mehr laden“ wird neu gebündelt.
+  function groupActivityRows(rows) {
+    const keyOf = (r) => (r && r.kind === "device" && String(r.sub || "").startsWith("software.") && r.at
+      ? `${r.customerId || ""}|${r.device || r.deviceName || ""}|${String(r.at).slice(0, 16)}` : null);
+    const counts = new Map();
+    for (const r of rows) {
+      const k = keyOf(r);
+      if (k) counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    const out = [];
+    const groups = new Map();
+    for (const r of rows) {
+      const k = keyOf(r);
+      if (!k || counts.get(k) <= GROUP_OVER) { out.push({ row: r }); continue; }
+      let g = groups.get(k);
+      if (!g) {
+        g = { group: true, first: r, rows: [] };
+        groups.set(k, g);
+        out.push(g);
+      }
+      g.rows.push(r);
+    }
+    return out;
+  }
+  function activityGroupHtml(g, scope, now = new Date()) {
+    const n = g.rows.length;
+    const r = g.first;
+    const count = (sub) => g.rows.filter((x) => x.sub === sub).length;
+    const parts = [[count("software.installed"), "installiert"], [count("software.removed"), "entfernt"], [count("software.updated"), "aktualisiert"]]
+      .filter(([c]) => c > 0).map(([c, w]) => `${c} ${w}`);
+    const meta = [esc(parts.join(" · ")), ...placeParts(r, scope)].filter(Boolean);
+    return `<li class="st-none" data-kind="device" data-group="${n}">
+      <details class="feed-group"><summary>
+        <span class="feed-head"><span class="feed-glyph" aria-hidden="true">≠</span><b>${n} Programme geändert</b>
+          <time datetime="${esc(r.at)}" title="${esc(dateTimeText(r.at))}">${esc(whenText(r.at, now))}</time></span>
+        <span class="feed-group-meta">${meta.join(" · ")}</span>
+      </summary>
+      <ul class="feed-list">${g.rows.map((x) => activityItemHtml(x, scope, now)).join("")}</ul></details>
+    </li>`;
+  }
+  function activityListHtml(rows, scope, now = new Date()) {
+    return groupActivityRows(rows || []).map((x) => (x.group ? activityGroupHtml(x, scope, now) : activityItemHtml(x.row, scope, now))).join("");
+  }
+  // Stufe als Wort (wie im Feed): Erfolgreich · Warnung · Fehler, bei Alarmen „Behoben“, bei Geräte-Ereignissen das Wort der Art;
+  // Information ohne Wort.
   function activityLevelWord(r) {
     if (r.kind === "alerts" && r.level === "ok") return "Behoben";
+    if (r.kind === "device") return deviceEventView(r.sub).word;
     return (LEVEL_VIEW[r.level] || LEVEL_VIEW.info).word;
   }
   function activityCsv(rows, scope) {
@@ -429,7 +496,7 @@
     whenText, dateText, dateTimeText, isoDateText, PATCH_STATUS_VIEW, LEVEL_VIEW, severityHtml, approvalHtml, vulnHtml, availableHtml, versionsText,
     patchHeadHtml, patchColumnCount, patchRowHtml, patchEmptyText, patchCsv,
     softwareHeadHtml, softwareRowHtml, softwareEmptyText, softwareCsv, programHeadHtml, programRowHtml, programCsv,
-    activityItemHtml, activityEmptyText, activityCsv, activityLevelWord, alertCsv, csvCell, toCsv, csvName,
+    activityItemHtml, activityListHtml, groupActivityRows, activityEmptyText, activityCsv, activityLevelWord, alertCsv, csvCell, toCsv, csvName,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuOverview = api;
@@ -846,7 +913,7 @@ async function ovMountActivity(host, scope, query, opts = {}) {
     $("ov-hints").innerHTML = extra
       ? `<div class="hint-bar"><span class="hint-bar-text">${escapeHtml(extra[1])}: nur erfolgreich Ausgeführtes im gewählten Zeitraum, wie die Zahl in der Karte „Ausgeführte Aktionen“.</span></div>` : "";
     $("ov-feed").innerHTML = S.rows.length
-      ? `<ul class="feed-list ov-feed">${S.rows.map((r) => O.activityItemHtml(r, scope, now())).join("")}</ul>`
+      ? `<ul class="feed-list ov-feed">${O.activityListHtml(S.rows, scope, now())}</ul>`
       : `<div class="empty-state"><p>${escapeHtml(O.activityEmptyText(st))}</p></div>`;
     $("ov-foot").innerHTML = `<span class="text-sm muted" role="status">${S.rows.length} ${S.rows.length === 1 ? "Eintrag" : "Einträge"}${S.next ? " geladen" : ""}</span>
       ${S.next ? `<button type="button" class="btn btn-ghost btn-sm" data-ov-more>Mehr laden</button>` : ""}`;
@@ -909,7 +976,7 @@ function ovHeadHtml(title, intro) {
 const OV_INTRO = {
   patching: "Windows-Updates aller Geräte aller Kunden: was aussteht, was installiert wurde, was fehlgeschlagen ist. Freigaben und Regeln stehen unter Konfiguration › Windows Update.",
   programme: "Installierte Programme aller Kunden, zusammengefasst — mit verfügbaren Updates und bekannten Schwachstellen. Ein Klick auf die Gerätezahl zeigt die Geräte dazu.",
-  aktivitaeten: "Was zuletzt geschah: Skripte und Befehle, Alarme, Updates, Änderungen an der Dokumentation und Fernsteuerungen.",
+  aktivitaeten: "Was zuletzt geschah: Skripte und Befehle, Alarme, Updates, was die Geräte selbst melden (Programme, Hardware, Neustarts, Benennung), Änderungen an der Dokumentation und Fernsteuerungen.",
 };
 
 async function ovCustomerName(customerId) {
@@ -963,11 +1030,31 @@ async function renderDeviceActivityCard(host, customerId, deviceKey, limit = 15)
     if (!host.isConnected) return;
     const now = new Date();
     host.innerHTML = data.rows.length
-      ? `<ul class="feed-list ov-feed">${data.rows.map((r) => O.activityItemHtml(r, scope, now)).join("")}</ul>`
+      ? `<ul class="feed-list ov-feed">${O.activityListHtml(data.rows, scope, now)}</ul>`
       : `<p class="m-0 text-sm muted">Für dieses Gerät wurde noch nichts aufgezeichnet.</p>`;
   } catch (err) {
     if (!host.isConnected) return;
     host.innerHTML = `<p class="m-0 text-sm muted">Die Aktivitäten konnten nicht geladen werden. <button type="button" class="btn btn-ghost btn-sm" data-ov-retry>Erneut versuchen</button></p>`;
     host.querySelector("[data-ov-retry]")?.addEventListener("click", () => renderDeviceActivityCard(host, customerId, deviceKey, limit));
+  }
+}
+
+// Karte „Zuletzt am Gerät“ im Geräte-Überblick (Paket P2 timeline): die letzten Geräte-Ereignisse (Software, Hardware,
+// Neustarts, Benennung) — was der Agent von selbst gemeldet hat, ohne Technikeraktion. Link auf Aktivitäten › Gerät.
+async function renderDeviceRecentCard(host, customerId, deviceKey, limit = 5) {
+  const O = window.dokuOverview;
+  const scope = O.scopeOf(customerId, deviceKey);
+  host.innerHTML = `<p class="m-0 text-sm muted" role="status">Lädt …</p>`;
+  try {
+    const data = await api(O.activityUrl(scope, { kind: "device", days: null }, null, limit));
+    if (!host.isConnected) return;
+    const now = new Date();
+    host.innerHTML = data.rows.length
+      ? `<ul class="feed-list ov-feed">${data.rows.map((r) => O.activityItemHtml(r, scope, now)).join("")}</ul>`
+      : `<p class="m-0 text-sm muted">Noch keine Änderung erkannt. Neustarts, Programme und Hardware erscheinen hier, sobald der Agent sie meldet.</p>`;
+  } catch (err) {
+    if (!host.isConnected) return;
+    host.innerHTML = `<p class="m-0 text-sm muted">Konnte nicht geladen werden. <button type="button" class="btn btn-ghost btn-sm" data-ov-retry>Erneut versuchen</button></p>`;
+    host.querySelector("[data-ov-retry]")?.addEventListener("click", () => renderDeviceRecentCard(host, customerId, deviceKey, limit));
   }
 }

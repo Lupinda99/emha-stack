@@ -7,6 +7,7 @@
 // windows-import.js's merged-import route).
 const { parse: parseCsvSync } = require("csv-parse/sync");
 const iconv = require("iconv-lite");
+const { importDate } = require("./lib/import-date");
 
 function normKey(h) {
   return (h || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -159,6 +160,8 @@ function parseRmmExport(buf) {
       geraetetyp: mapDeviceType(get("Gerätefunktion", "Typ")),
       standort: s(get("Standort")),
       bemerkungen: bemerkungenParts.join(" · "),
+      // Hardwarealter (Migration 073): nur, wenn der Export eine Kaufdatum-Spalte hat und sie ein echtes Datum enthält.
+      anschaffungsdatum: importDate(get("Kaufdatum", "Anschaffungsdatum", "Kaufdatum_Formatiert", "KaufdatumFormatiert")),
       lastLogonUser: lastLogonUsername(get("Letzte Anmeldung", "LetzteAnmeldung")),
     });
   }

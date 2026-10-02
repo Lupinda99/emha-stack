@@ -115,7 +115,8 @@ async function matchDevices(db, customerId, devices) {
   });
 }
 
-function register(app, { pool, requirePermission, logAudit, currentUser }) {
+// commandSource(req): 'api' für Aufrufe der öffentlichen API (lib/rmm-api.js), sonst 'manual'.
+function register(app, { pool, requirePermission, logAudit, currentUser, commandSource = () => "manual" }) {
   const agentById = async (id) => {
     const n = Number(id);
     return Number.isInteger(n) ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [n])).rows[0] || null : null;
@@ -151,7 +152,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const { relay, blocked } = await planWake(await agentTarget(target));
     if (!relay) return res.status(409).json({ error: blocked });
     const out = await commandQueue.enqueue(pool, {
-      agent: relay, type: "WAKE_ON_LAN", params: { mac }, createdBy: currentUser(req), logAudit,
+      agent: relay, type: "WAKE_ON_LAN", params: { mac }, createdBy: currentUser(req), logAudit, source: commandSource(req),
       auditDetail: `Wake-on-LAN für ${target.hostname} (${mac}) über ${relay.hostname}`,
     });
     if (out.error) return res.status(409).json({ error: `${relay.hostname}: ${out.error}` });
@@ -185,7 +186,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const { relay, blocked } = await planWake(deviceTarget(d));
     if (!relay) return res.status(409).json({ error: blocked });
     const out = await commandQueue.enqueue(pool, {
-      agent: relay, type: "WAKE_ON_LAN", params: { mac }, createdBy: currentUser(req), logAudit,
+      agent: relay, type: "WAKE_ON_LAN", params: { mac }, createdBy: currentUser(req), logAudit, source: commandSource(req),
       auditDetail: `Wake-on-LAN für ${d.name || "Gerät " + d.id} (${mac}) über ${relay.hostname}`,
     });
     if (out.error) return res.status(409).json({ error: `${relay.hostname}: ${out.error}` });

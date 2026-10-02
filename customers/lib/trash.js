@@ -117,6 +117,7 @@ function purgeCustomerRow(db, row, { actor = null, app = null, now = Date.now() 
   changes.scrubCustomer(db, row.id);
   db.prepare("DELETE FROM contacts WHERE customer_id = ?").run(row.id);
   require("./customer-logos").remove(db, row.id);
+  require("./groups").forget(db, row.id);
   forgetCustomer(db, row.id);
   db.prepare(
     `UPDATE customers SET purged_at = ?, updated_at = ?, version = ?,

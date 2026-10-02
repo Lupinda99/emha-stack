@@ -86,6 +86,11 @@ test("Befehle: deutsche Titel je Ergebnis", () => {
   a = t.commandActivity({ ...base, type: "RUN_SCRIPT", status: "failed", exit_code: 3, script_name: "X", source: "job", job_name: "Nachtlauf" });
   assert.deepEqual([a.level, a.title], ["crit", "Skript fehlgeschlagen: X"]);
   assert.equal(a.detail, "fehlgeschlagen · Exit-Code 3 · Job „Nachtlauf“");
+  // Automatik-Regel (Paket P5): Herkunft mit dem Namen der Regel; ohne Namen nur „Automatik".
+  a = t.commandActivity({ ...base, type: "SERVICE_START", status: "success", source: "automation", created_by: "Automatik: Druckdienst starten", params: { service: "Spooler" } });
+  assert.equal(a.detail, "Erfolg · Automatik: Druckdienst starten");
+  a = t.commandActivity({ ...base, type: "SERVICE_START", status: "success", source: "automation", created_by: "system", params: { service: "Spooler" } });
+  assert.equal(a.detail, "Erfolg · Automatik");
   a = t.commandActivity({ ...base, type: "RUN_POWERSHELL", status: "warning", exit_code: 1 });
   assert.deepEqual([a.level, a.title], ["warn", "PowerShell-Befehl ausgeführt (mit Warnung)"]);
   a = t.commandActivity({ ...base, type: "REBOOT", status: "expired" });

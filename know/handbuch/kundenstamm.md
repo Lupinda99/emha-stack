@@ -11,7 +11,7 @@ steht unter [So hängt alles zusammen](kapitel:zusammenhaenge).
 # Kundenliste
 
 Suche über Name, Kurzname, Nummer, Ort, E-Mail, Debitorennummer und Ansprechpartner. Filter nach
-Status (aktiv, inaktiv, Interessent), Tag und **Zuständig** („Mir zugewiesen“, „Ohne
+Status (aktiv, inaktiv, Interessent), Tag, **Kundengruppe** und **Zuständig** („Mir zugewiesen“, „Ohne
 Zuständigen“). Der Status steht immer als Wort in der Liste.
 
 - **Sortieren**: Klick auf die Spaltenköpfe Nummer, Name, Ort oder Geändert, ein zweiter Klick
@@ -24,6 +24,24 @@ Zuständigen“). Der Status steht immer als Wort in der Liste.
   im Kopf wählt die ganze Seite). Dann **Tag hinzufügen oder entfernen**, **Status setzen**,
   **Zuständigen setzen** oder **in den Papierkorb** legen. Vor dem Ausführen kommt eine Rückfrage,
   jede Änderung steht im Protokoll des jeweiligen Kunden.
+
+# Kundengruppen
+
+Gruppen bündeln Kunden nach einem Merkmal, das ihr selbst festlegt, zum Beispiel **Wartungsvertrag Gold**,
+**Region Süd** oder **Ohne Vertrag**. Ein Kunde kann in mehreren Gruppen sein. Anders als Tags haben Gruppen eine feste
+Farbe und sind dafür gedacht, in der Dokumentation zu filtern (siehe unten).
+
+- **Gruppen anlegen und pflegen**: in der Kundenliste **Gruppen verwalten**. Name höchstens 60 Zeichen und je Gruppe
+  einmalig (Groß- und Kleinschreibung zählt nicht), dazu eine von fünf Farben. Umbenennen und Umfärben wirkt sofort
+  überall, Löschen entfernt nur die Zuordnung, die Kunden bleiben. Dafür brauchst du das Recht „Stammdaten und
+  Zusatzfelder bearbeiten“.
+- **Kunden zuordnen**: in der Kundenakte unter Stammdaten bei **Kundengruppen** auf „Gruppen ändern“. Die Gruppen stehen
+  als Chip mit Namen in der Akte, jede Änderung im Änderungsprotokoll. Beim Zusammenführen zweier Kunden gehen die
+  Gruppen der Quelle an das Ziel.
+- **Filtern**: in der Kundenliste hier, in der **Dokumentation** in der Kundenliste, im RMM-Reiter **Kunden** und in
+  der Geräteliste **Alle Geräte** (Filter **Kundengruppe**, mehrere zugleich möglich: es zählt, wer in mindestens einer
+  der gewählten Gruppen ist). Wer welche Kunden sehen darf, ändert sich dadurch nicht, Gruppen sind nur ein Filter.
+  Änderungen kommen innerhalb von etwa einer Minute in der Dokumentation an.
 
 # Kundenakte
 

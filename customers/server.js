@@ -34,6 +34,7 @@ const auditRedactQueue = require("./lib/audit-redact-queue");
 const ticketScrub = require("./lib/ticket-scrub-queue");
 const V = require("./lib/validate");
 const fields = require("./lib/fields");
+const GROUPS = require("./lib/groups");
 const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = require("./console-api");
 const { createPortalInternalRouter } = require("./lib/portal-internal");
 const PORTAL_SECTIONS = require("./lib/portal-sections");
@@ -337,6 +338,8 @@ function createApp(options = {}) {
       owner: row.owner || null,
       billing: billingOut(row),
       automation: automationOut(row),
+      // P4 Kundengruppen: [{ id, name, color }] — doku spiegelt sie über den Sync.
+      groups: GROUPS.groupsOf(db, row.id),
       version: row.version,
     };
   }
@@ -818,7 +821,8 @@ function createApp(options = {}) {
     const since = Math.max(0, Number(req.query.since) || 0);
     const customers = db.prepare("SELECT * FROM customers WHERE version > ? ORDER BY version ASC").all(since).map(customerOut);
     const contacts = db.prepare("SELECT * FROM contacts WHERE version > ? ORDER BY version ASC").all(since).map(contactOut);
-    res.json({ version: currentVersion(db), customers, contacts });
+    // groups: der ganze Katalog (klein), damit auch leere und gelöschte Gruppen bei den Apps ankommen.
+    res.json({ version: currentVersion(db), customers, contacts, groups: GROUPS.catalog(db) });
   });
 
   app.post("/api/internal/customers/match", (req, res) => {
@@ -1032,7 +1036,7 @@ function createApp(options = {}) {
     city: (dir) => `(c.city IS NULL OR c.city = '') ASC, c.city COLLATE NOCASE ${dir}`,
     updated: (dir) => `c.updated_at ${dir}`,
   };
-  function listWhere({ q: search, status, tag, owner, trash }) {
+  function listWhere({ q: search, status, tag, owner, group, trash }) {
     const where = trash ? ["c.deleted_at IS NOT NULL"] : ["c.deleted_at IS NULL"];
     where.push("c.merged_into IS NULL");
     const params = [];
@@ -1046,6 +1050,8 @@ function createApp(options = {}) {
       where.push("EXISTS (SELECT 1 FROM json_each(c.tags_json) WHERE lower_u(json_each.value) = ?)");
       params.push(String(tag).toLowerCase());
     }
+    const groupFilter = GROUPS.listFilter(group);
+    if (groupFilter) { where.push(groupFilter.sql); params.push(...groupFilter.params); }
     if (owner === "-") where.push("c.owner IS NULL");
     else if (owner) { where.push("c.owner = ?"); params.push(String(owner).slice(0, V.LIMITS.owner)); }
     return { where: where.join(" AND "), params };
@@ -1069,7 +1075,7 @@ function createApp(options = {}) {
     return db.prepare(`SELECT COUNT(*) AS n FROM customers c WHERE ${where}`).get(...params).n;
   }
   function listQuery(query) {
-    return { q: query.q, status: query.status, tag: query.tag, owner: query.owner, sort: query.sort, dir: query.dir };
+    return { q: query.q, status: query.status, tag: query.tag, owner: query.owner, group: query.group, sort: query.sort, dir: query.dir };
   }
 
   // Ohne `page` wie bisher bis zu LIST_LIMIT Kunden am Stück (Zusammenführen-Dialog, ältere
@@ -1272,6 +1278,48 @@ function createApp(options = {}) {
     const result = updateCustomer(row, v.value, { actor: ctx.actor, app: "customers" });
     if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
     res.json({ customer: customerOut(result.customer) });
+  });
+
+  // --- Kundengruppen (P4) -----------------------------------------------------------------------------
+  // Lesen darf jeder mit App-Zugang (Filter, Chips); Katalog pflegen und zuordnen verlangt
+  // „Stammdaten bearbeiten“ (lib/permissions.js, kein neues Recht).
+  app.get("/api/groups", (req, res) => {
+    res.json({ groups: GROUPS.listGroups(db), colors: GROUPS.COLORS });
+  });
+
+  app.post("/api/groups", (req, res) => {
+    const ctx = ctxOf(req);
+    const v = GROUPS.validateGroup(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const result = GROUPS.createGroup(db, v.value, { actor: ctx.actor, app: "customers" });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.status(201).json({ group: result.group });
+  });
+
+  app.patch("/api/groups/:id", (req, res) => {
+    const ctx = ctxOf(req);
+    const v = GROUPS.validateGroup(req.body, { partial: true });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const result = GROUPS.updateGroup(db, req.params.id, v.value, { actor: ctx.actor, app: "customers" });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ group: result.group });
+  });
+
+  app.delete("/api/groups/:id", (req, res) => {
+    const ctx = ctxOf(req);
+    const result = GROUPS.deleteGroup(db, req.params.id, { actor: ctx.actor, app: "customers" });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ ok: true, members: result.members });
+  });
+
+  // Zuordnung eines Kunden komplett ersetzen: { groupIds: [...] }.
+  app.put("/api/customers/:id/groups", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = writableCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const result = GROUPS.setCustomerGroups(db, row, req.body && req.body.groupIds, { actor: ctx.actor, app: "customers" });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ customer: customerOut(q.customer.get(row.id)), changed: result.changed });
   });
 
   // Weitere Angaben (Zusatzfelder): wie Tags an einem Kunden vergeben jeder angemeldete Nutzer,

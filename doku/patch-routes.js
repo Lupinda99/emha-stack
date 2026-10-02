@@ -27,7 +27,8 @@ function isSecurityOrCritical(row) {
   return (row.categories || []).some((c) => /security|sicherheit|critical|kritisch/i.test(String(c)));
 }
 
-function register(app, { pool, requirePermission, hasPermission = () => false, logAudit, currentUser }) {
+// commandSource(req): 'api' für Aufrufe der öffentlichen API (lib/rmm-api.js), sonst 'manual'.
+function register(app, { pool, requirePermission, hasPermission = () => false, logAudit, currentUser, commandSource = () => "manual" }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const agentById = async (id) => (id ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [id])).rows[0] : null);
 
@@ -81,7 +82,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     if (!requirePermission(req, res, "rmm.patch.scan")) return;
     const agent = await agentById(intId(req.params.id));
     if (!agent) return res.status(404).json({ error: "Agent nicht gefunden." });
-    const out = await commandQueue.enqueue(pool, { agent, type: "PATCH_SCAN", params: {}, createdBy: currentUser(req), logAudit });
+    const out = await commandQueue.enqueue(pool, { agent, type: "PATCH_SCAN", params: {}, createdBy: currentUser(req), logAudit, source: commandSource(req) });
     if (out.error) return res.status(409).json({ error: out.error });
     res.json(out);
   });
@@ -102,7 +103,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     const reboot = req.body?.reboot === "now" ? "window" : eff.values.rebootPolicy === "force_after_deadline" ? "force_after_deadline" : "notify";
     const out = await commandQueue.enqueue(pool, {
       agent, type: "PATCH_INSTALL", params: { updateIds: known, reboot, deadlineHours: eff.values.rebootDeadlineHours },
-      createdBy: currentUser(req), logAudit, auditDetail: `PATCH_INSTALL von Hand: ${known.length} Updates${reboot === "window" ? ", mit Neustart" : ""}`,
+      createdBy: currentUser(req), logAudit, source: commandSource(req), auditDetail: `PATCH_INSTALL von Hand: ${known.length} Updates${reboot === "window" ? ", mit Neustart" : ""}`,
     });
     if (out.error) return res.status(409).json({ error: out.error });
     await pool.query(

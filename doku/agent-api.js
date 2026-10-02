@@ -47,6 +47,8 @@ const enrollGuard = require("./lib/enroll-guard");
 const commandGuard = require("./lib/command-guard");
 // Agent 2.7: Abbruch laufender Befehle und Deinstallation per Befehl.
 const agentLifecycle = require("./agent-lifecycle");
+// Paket P2 timeline (Migration 072): Geräte-Ereignisse aus Inventar, Messwerten, Herzschlag, Registrierung.
+const deviceEvents = require("./lib/device-events");
 
 const TOKEN_PREFIX = "emha_";
 // Seit Agent 2.6 fahren Proben, Festplattenzustand, VMs und SNMP-Ergebnisse (Switch mit 128 Ports)
@@ -939,6 +941,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       await recordCredential(pool, agent.id, sha256(credential), "enroll", { overlapHours: 0 });
     }
 
+    // Geräte-Ereignis „Agent installiert" (Paket P2 timeline) — nur ohne Freigabepflicht (record prüft den Status).
+    await deviceEvents.record(pool, agent, [deviceEvents.agentInstalled(agent.agent_version, { reinstall: existing.rows.length > 0 })]);
+
     await logAudit(pool, {
       customerId: profile.customer_id,
       entityType: "rmm_agents",
@@ -992,7 +997,13 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         });
       }
 
-      await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
+      // Geräte-Ereignisse (Paket P2 timeline): Neustart, Benutzerwechsel, RAM/Laufwerke gegen den am Agenten
+      // gemerkten Stand — der Agent ist schon geladen, der Stand fährt im ohnehin fälligen UPDATE mit (keine
+      // zusätzliche Abfrage je Herzschlag). Ein nachgereichtes älteres Paket ändert den Stand nicht (state null).
+      const devEval = deviceEvents.evaluateMetrics(agent.event_metrics_state, m, correctedAt || new Date().toISOString());
+      await pool.query(`UPDATE rmm_agents SET last_seen_at = now(), event_metrics_state = COALESCE($2::jsonb, event_metrics_state) WHERE id = $1`,
+        [agent.id, devEval.state ? JSON.stringify(devEval.state) : null]);
+      if (devEval.events.length) await deviceEvents.record(pool, agent, devEval.events);
       // SNMP-Ergebnisse gehören zu den abgefragten Geräten, nicht zum Poller — auch ein Poller ohne
       // verknüpftes Gerät darf sie liefern.
       await agentExtras.ingestSnmp(pool, agent, m.snmp).catch((err) => console.error("SNMP übernehmen:", err.message));
@@ -1065,7 +1076,11 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       const detectedRole = policies.deriveRole({
         os: payload.server?.os, deviceType: payload.server?.deviceType, serverRoles: payload.server?.roles,
       });
-      await pool.query(`UPDATE rmm_agents SET last_seen_at = now(), detected_role = $2 WHERE id = $1`, [agent.id, detectedRole]);
+      // Geräte-Ereignisse (Paket P2 timeline): Name, IPv4, Betriebssystem, Domäne, Hersteller/Modell/Seriennummer
+      // gegen den am Agenten gemerkten Stand; der neue Stand fährt im selben UPDATE mit.
+      const invEval = deviceEvents.evaluateInventory(agent.event_inventory_state, payload);
+      await pool.query(`UPDATE rmm_agents SET last_seen_at = now(), detected_role = $2, event_inventory_state = $3::jsonb WHERE id = $1`,
+        [agent.id, detectedRole, JSON.stringify(invEval.state)]);
 
       // Punkt 2 der Regeln oben: ausschließlich hierhin. Kunde und Standort kommen aus dem Agenten,
       // nicht aus dem Paket — was im Body steht, ist Inhalt und niemals Zuständigkeit.
@@ -1095,6 +1110,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         await require("./lib/compliance-store").saveSecurity(pool, agent.id, payload.security)
           .catch((err) => console.error("Sicherheitsblock des Inventars:", err.message));
       }
+      // Ereignisse erst nach dem Eingang (record wirft nie; Quarantäne/Freigabe → keine Zeile, siehe eventsAllowed).
+      if (invEval.events.length) await deviceEvents.record(pool, agent, invEval.events);
 
       // Kap. 55: Vorschläge sofort rechnen, damit sie am Gerät liegen, ohne dass jemand den
       // Eingangskorb öffnet. Regel bleibt: nichts wird geschrieben, nur vorgeschlagen — außer ein
@@ -1211,6 +1228,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           WHERE id = $4`,
         [version, state, b.serviceMode === true, agent.id]
       );
+      // Geräte-Ereignis „Agent aktualisiert" (Paket P2 timeline): nur beim Wechsel der gemeldeten Version.
+      const updated = deviceEvents.agentUpdated(agent.agent_version, version);
+      if (updated) await deviceEvents.record(pool, agent, [updated]);
       metrics.inc("agent_heartbeats_total");
       // Re-Audit R1: zurück nach Stille, Gerät laut Vorfall isoliert → Stand vor Ort prüfen lassen
       // (Totmannschalter). Im Hintergrund, der Heartbeat wartet nicht.
@@ -1631,11 +1651,18 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       if (next !== "running") {
         commandBus.notifyCommand(cur.id);
         metrics.inc("agent_command_results_total", next);
+        // Ereignis command.finished (Paket api-rmm): nur Befehle von Menschen, ohne Ausgabe; nicht abgewartet.
+        require("./lib/doku-events").commandFinished(pool, agent, { ...cur, status: next, exit_code: exitCode }, { def });
         // Gehört der Befehl zu einem Job, geht es für dieses Gerät mit dem nächsten Schritt weiter.
         // Scheitert das hier, holt es der Minutenlauf (job-engine.tick) nach.
         if (cur.job_run_id) {
           await jobEngine.onCommandFinished(pool, { ...cur, status: next }, { logAudit })
             .catch((err) => console.error("Job weiterschalten:", err.message));
+        }
+        // Automatik-Regel (Migration 075): der nächste Schritt des Laufs; Verpasstes holt tick() nach.
+        if (cur.automation_run_id) {
+          await require("./lib/automation-engine").onCommandFinished({ ...cur, status: next })
+            .catch((err) => console.error("Automatik weiterschalten:", err.message));
         }
         // Windows Update (Kap. 90): Suchergebnis und Installationsergebnis in die Patchliste.
         try {

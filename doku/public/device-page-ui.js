@@ -985,7 +985,7 @@ function dpRenderOverview(ctx, body) {
   // Grundschutz (Paket G2): Karte unter dem Gesundheitsscore, lädt nach (grundschutz-ui.js).
   const gs = ctx.rmm && ctx.agent && typeof gsDevicePlaceholderHtml === "function";
   body.innerHTML = `<div class="work-body is-fit"><div class="work-cols cols-121 dp-overview">
-    <div class="work-col is-scroll">${health ? hsDevicePlaceholderHtml() : ""}${gs ? gsDevicePlaceholderHtml() : ""}${dpPerfColHtml(ctx)}</div>
+    <div class="work-col is-scroll">${health ? hsDevicePlaceholderHtml() : ""}${gs ? gsDevicePlaceholderHtml() : ""}${dpRecentCardHtml(ctx)}${dpPerfColHtml(ctx)}</div>
     <div class="work-col">${sugg}${dpInfoCardHtml(ctx)}</div>
     <div class="work-col">${dpAlarmsCardHtml(ctx)}${dpActivityCardHtml(ctx)}${ctx.kind === "agent" ? dpAgentShortcutsHtml(ctx) : ""}</div>
   </div></div>`;
@@ -995,6 +995,8 @@ function dpRenderOverview(ctx, body) {
   if (gs) gsFillDeviceCard(ctx);
   const activityCard = body.querySelector("#dp-activity-card");
   if (activityCard) renderDeviceActivityCard(activityCard, ctx.customerId, ctx.dev);
+  const recentCard = body.querySelector("#dp-recent-card");
+  if (recentCard) renderDeviceRecentCard(recentCard, ctx.customerId, ctx.dev);
   if (d) {
     dpFillTickets(ctx, "dp-ov-tickets");
     dpLoadSparks(ctx);
@@ -1299,6 +1301,16 @@ function dpActivityCardHtml(ctx) {
   return `<section class="card is-fill dp-activity">
     <div class="card-head"><h2>Aktivitäten</h2><span class="card-meta"><a href="${dpHref(ctx, "aktivitaeten")}">alle</a></span></div>
     <div class="card-scroll">${inner}</div>
+  </section>`;
+}
+
+// Karte „Zuletzt am Gerät“ (Paket P2 timeline): die letzten 5 Geräte-Ereignisse (Programme, Hardware, Neustarts, Benennung)
+// aus rmm-overview-ui.js; „alle“ führt auf Aktivitäten › Gerät. Nur mit rmm.view an einem Doku-Gerät.
+function dpRecentCardHtml(ctx) {
+  if (ctx.kind !== "device" || !ctx.rmm || typeof renderDeviceRecentCard !== "function") return "";
+  return `<section class="card dp-recent">
+    <div class="card-head"><h2>Zuletzt am Gerät</h2><span class="card-meta"><a href="${dpHref(ctx, "aktivitaeten")}?kind=device">alle</a></span></div>
+    <div id="dp-recent-card"></div>
   </section>`;
 }
 

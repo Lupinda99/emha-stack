@@ -272,3 +272,27 @@ test("Wartung-Demo: die Stufe im Seed ist eingebaut, hat eine eigene Marke und i
   assert.match(src, /await runMaintenance\(pool\);/);
   assert.match(src, /seedMaintenanceForCustomer\(client, c, customerId/);
 });
+
+test("Geräte-Ereignisse der Demo (P2 timeline): je Gerät 10–20 über 60 Tage, Neustarts, 3 Programme, ein RAM-Ausbau je Kunde", async () => {
+  const now = Date.parse("2026-10-02T10:00:00Z");
+  const ev = require("./lib/device-events");
+  for (const host of ["PC-WEBER", "SRV-DC01", "NB-CHEF", "PC-BUERO-01"]) {
+    const list = rmm.timelineEvents(host, { now, version: "2.7.0" });
+    assert.ok(list.length >= 10 && list.length <= 20, `${host}: ${list.length}`);
+    assert.ok(list.every((e) => ev.KINDS.includes(e.kind) && e.summary && e.summary.length <= 200), host);
+    assert.ok(list.every((e) => e.minAgo > 0 && e.minAgo <= 60 * 24 * 60), `${host}: innerhalb von 60 Tagen`);
+    const kinds = list.map((e) => e.kind);
+    assert.ok(kinds.filter((k) => k === "device.rebooted").length >= 6, `${host}: Neustarts`);
+    assert.deepEqual(kinds.filter((k) => k.startsWith("software.")).sort(), ["software.installed", "software.removed", "software.updated"]);
+    assert.ok(!kinds.includes("hardware.changed"));
+    assert.deepEqual(rmm.timelineEvents(host, { now }), rmm.timelineEvents(host, { now }), "deterministisch");
+  }
+  assert.ok(rmm.timelineEvents("PC-WEBER", { now, ram: true }).some((e) => e.kind === "hardware.changed" && /8 GB → 16 GB/.test(e.summary)));
+  assert.ok(!rmm.timelineEvents("PC-X", { now, version: "2.6.0" }).some((e) => e.kind === "agent.updated"), "veralteter Agent: keine Aktualisierung");
+  // Trockenlauf: jeder Demo-Kunde bekommt Geräte-Ereignisse.
+  for (const c of seed.DEMO_CUSTOMERS) {
+    const counts = {};
+    await rmm.seedRmmForCustomer(null, c, 1, { counts, now });
+    assert.ok(counts.rmm_device_events >= 10, `${c.name}: ${counts.rmm_device_events}`);
+  }
+});

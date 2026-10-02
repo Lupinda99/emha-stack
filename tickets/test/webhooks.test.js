@@ -389,17 +389,19 @@ test("Verwaltung nur mit „einstellungen.verwalten“", async () => {
   assert.equal(r.status, 403);
 });
 
-test("Demo-Seed: ein Schlüssel ohne gültigen Klartext, ein Webhook aus — idempotent", async () => {
+test("Demo-Seed: zwei Schlüssel ohne gültigen Klartext (einer mit RMM-Bereichen), ein Webhook aus — idempotent", async () => {
   const seed = require("../seed-demo");
   const first = seed.run({});
   const second = seed.run({});
-  assert.equal(first.apiKeysCreated, 1);
+  assert.equal(first.apiKeysCreated, 2);
   assert.equal(first.webhooksCreated, 1);
   assert.equal(second.apiKeysCreated, 0);
   assert.equal(second.webhooksCreated, 0);
-  const keys = db.prepare("SELECT * FROM api_keys WHERE demo = 1").all();
+  const keys = db.prepare("SELECT * FROM api_keys WHERE demo = 1 ORDER BY id").all();
   const hooks = db.prepare("SELECT * FROM webhooks WHERE demo = 1").all();
-  assert.equal(keys.length, 1);
+  assert.equal(keys.length, 2);
+  assert.deepEqual(JSON.parse(keys[1].scopes_json), ["devices:read", "customers:read", "rmm:read", "rmm:alerts"], "Paket api-rmm");
+  assert.ok(keys[1].expires_at > Date.now());
   assert.equal(hooks.length, 1);
   assert.equal(hooks[0].active, 0);
   assert.match(hooks[0].url, /^https:\/\/example\.com\//, "Ziel löst auf (kein .invalid mehr)");

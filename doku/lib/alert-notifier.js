@@ -12,11 +12,16 @@
 //   escalated  die automatische Behebung hat nichts gebracht → kritisch
 //   repeat     Erinnerung, solange der Alarm offen und NICHT bestätigt ist (repeat_minutes)
 //   resolved   wieder in Ordnung — nur, wenn vorher gemeldet wurde
+//
+// SMS (Kanal „sms“, lib/sms.js): übersprungene Zustellungen (Gateway fehlt, Tagesdeckel) stehen mit
+// skipped = true im Protokoll. Übersprungen ist je Art endgültig (kein Dauerfeuer jede Minute) und
+// zählt weder als Fehlversuch noch als „gemeldet“ — ein Behoben folgt also nur auf eine echte Meldung.
 "use strict";
 const https = require("https");
 const { resolveGuardedTarget } = require("./ssrf");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
 const demoCustomers = require("./demo-customers");
+const sms = require("./sms");
 
 const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 const SEVERITY_LABEL = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
@@ -49,7 +54,8 @@ function ruleMatches(rule, alert) {
 // Rückgabe: Art oder null. Rein, damit es sich ohne Datenbank testen lässt.
 function dueKind(rule, alert, log, now = new Date()) {
   const sent = (k) => log.some((l) => l.kind === k && l.ok);
-  const failed = (k) => log.filter((l) => l.kind === k && !l.ok).length;
+  const skipped = (k) => log.some((l) => l.kind === k && l.skipped);
+  const failed = (k) => log.filter((l) => l.kind === k && !l.ok && !l.skipped).length;
   const announced = sent("opened") || sent("escalated");
   // Nur Alarme, die nach dem Anlegen der Regel entstanden (oder eskaliert) sind — eine neue Regel
   // soll nicht erst einmal den Altbestand verschicken.
@@ -58,20 +64,23 @@ function dueKind(rule, alert, log, now = new Date()) {
   if (!fresh) return null;
 
   if (alert.status === "resolved") {
-    if (!rule.notify_resolved || !announced || sent("resolved") || failed("resolved") >= MAX_FAILURES) return null;
+    if (!rule.notify_resolved || !announced || sent("resolved") || skipped("resolved") || failed("resolved") >= MAX_FAILURES) return null;
     return "resolved";
   }
   if (alert.status !== "open" && alert.status !== "acknowledged") return null;
   if (!ruleMatches(rule, alert)) return null;
   if (!announced) {
     const kind = alert.escalated_at ? "escalated" : "opened";
-    return failed(kind) >= MAX_FAILURES ? null : kind;
+    return failed(kind) >= MAX_FAILURES || skipped(kind) ? null : kind;
   }
-  if (alert.escalated_at && !sent("escalated") && failed("escalated") < MAX_FAILURES) return "escalated";
+  if (alert.escalated_at && !sent("escalated") && !skipped("escalated") && failed("escalated") < MAX_FAILURES) return "escalated";
   if (alert.status === "open" && rule.repeat_minutes > 0) {
+    // SMS kosten Geld: Erinnerungen höchstens alle 6 h, auch wenn die Regel häufiger sagt (lib/sms.js).
+    const everyMinutes = rule.channel === "sms" ? Math.max(rule.repeat_minutes, sms.SMS_REPEAT_MIN_MINUTES) : rule.repeat_minutes;
     const repeats = log.filter((l) => l.kind === "repeat" && l.ok).length;
-    const last = Math.max(...log.filter((l) => l.ok).map((l) => new Date(l.created_at).getTime()));
-    if (repeats < MAX_REPEATS && now.getTime() - last >= rule.repeat_minutes * 60000) return "repeat";
+    // Eine übersprungene Erinnerung zählt für den Takt mit, sonst würde sie jede Minute neu versucht.
+    const last = Math.max(...log.filter((l) => l.ok || (l.skipped && l.kind === "repeat")).map((l) => new Date(l.created_at).getTime()));
+    if (repeats < MAX_REPEATS && now.getTime() - last >= everyMinutes * 60000) return "repeat";
   }
   return null;
 }
@@ -91,7 +100,7 @@ function messageFor(kind, alert, baseUrl) {
     alert.status === "acknowledged" ? `Bestätigt von: ${alert.acknowledged_by || "–"}` : "",
     url ? `Öffnen: ${url}` : "",
   ].filter(Boolean);
-  return { title: title.slice(0, 250), text: lines.join("\n"), url, severity: alert.severity, kind };
+  return { title: title.slice(0, 250), text: lines.join("\n"), url, severity: alert.severity, kind, sms: sms.smsText(kind, alert, { brand: process.env.BRAND_NAME || "" }) };
 }
 
 // Wartungsfenster (R6): schweigt die Benachrichtigung für diesen Alarm gerade? Nicht für die
@@ -135,8 +144,15 @@ async function guardedPost(rawUrl, body, headers = {}, { timeoutMs = 10000 } = {
 
 const NTFY_PRIORITY = { info: "2", warning: "3", error: "4", critical: "5" };
 
-async function sendTo(rule, secret, msg, { stackMail }) {
+async function sendTo(rule, secret, msg, { stackMail, env = process.env, fetchImpl } = {}) {
   switch (rule.channel) {
+    case "sms": {
+      // Rufnummern liegen wie die Mail-Empfänger in `recipients` (kein Zugangsgeheimnis); das
+      // Gateway steckt in der Umgebung. Fehlt es, wirft sendSms einen SmsSkip (kein Fehlversuch).
+      const parsed = sms.parsePhones(rule.recipients);
+      if (parsed.error) throw new Error(parsed.error);
+      return sms.sendSms(parsed.numbers, msg.sms || sms.smsText(msg.kind, msg.alert || {}, { brand: env.BRAND_NAME || "" }), { env, fetchImpl });
+    }
     case "email": {
       const tokens = String(rule.recipients || "").split(/[\s,;]+/).map((t) => t.trim()).filter(Boolean);
       const addresses = tokens.filter((t) => t.includes("@"));
@@ -201,6 +217,34 @@ async function sendTo(rule, secret, msg, { stackMail }) {
   }
 }
 
+// Ein Versuch samt Ergebnis: { ok, skipped, detail }. SMS prüft vorher Gateway und Tagesdeckel
+// (lib/sms.js skipReason) — das ist ein Grund zum Überspringen, kein Fehler. Schreibt nichts ins Protokoll.
+async function attempt(db, rule, getSecret, msg, ctx) {
+  try {
+    if (rule.channel === "sms") {
+      const why = await sms.skipReason(db, rule, { env: (ctx && ctx.env) || process.env });
+      if (why) return { ok: false, skipped: true, detail: why.slice(0, 300) };
+    }
+    const secret = rule.channel === "email" ? {} : getSecret();
+    return { ok: true, skipped: false, detail: await sendTo(rule, secret || {}, msg, ctx) };
+  } catch (err) {
+    if (err && err.skipped) return { ok: false, skipped: true, detail: String(err.message).slice(0, 300) };
+    return { ok: false, skipped: false, detail: String((err && err.message) || err).slice(0, 300) };
+  }
+}
+
+function logDelivery(db, ruleId, alertId, kind, r) {
+  // Ohne Alarm (Test, interne Meldung): alert_id bleibt NULL.
+  if (alertId == null) {
+    return db.query(
+      `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail, skipped) VALUES ($1, NULL, $2, $3, $4, $5)`,
+      [ruleId, kind, r.ok, r.detail, r.skipped === true]);
+  }
+  return db.query(
+    `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail, skipped) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [ruleId, alertId, kind, r.ok, r.detail, r.skipped === true]);
+}
+
 // --- Interne Meldung ohne Alarmzeile (Tiefen-Audit A8, P0-2) ----------------------------------
 //
 // „Agent-Eingang gestört" betrifft keinen Kunden, sondern uns — und rmm_alerts verlangt einen
@@ -222,22 +266,13 @@ async function notifyInternal(pool, event, { openSecret, stackMail, baseUrl, now
     const msg = {
       title: String(event.title).slice(0, 250), text: [event.text, url ? `Öffnen: ${url}` : ""].filter(Boolean).join("\n"),
       url, severity: event.severity, kind: restored ? "resolved" : "opened",
+      sms: sms.smsText(restored ? "resolved" : "opened", { severity: event.severity, title: event.title }, { brand: process.env.BRAND_NAME || "" }),
       dedupe: `rmm-intake-${event.kind}-${rule.id}-${now.getTime()}`,
       alert: { id: null, customerId: null, customer: "", device: "", title: event.title, severity: event.severity, status: restored ? "resolved" : "open" },
     };
-    let ok = true, detail = "";
-    try {
-      const secret = rule.channel === "email" ? {} : openSecret(rule);
-      detail = await sendTo(rule, secret || {}, msg, { stackMail });
-      sent++;
-    } catch (err) {
-      ok = false;
-      detail = String(err.message || err).slice(0, 300);
-      failed++;
-    }
-    await pool.query(
-      `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail) VALUES ($1, NULL, $2, $3, $4)`,
-      [rule.id, event.kind, ok, detail]).catch(() => {});
+    const r = await attempt(pool, rule, () => openSecret(rule), msg, { stackMail });
+    if (r.ok) sent++; else if (!r.skipped) failed++;
+    await logDelivery(pool, rule.id, null, event.kind, r).catch(() => {});
   }
   return { sent, failed };
 }
@@ -268,7 +303,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
       const alerts = allAlerts.filter((a) => !demo.has(a.customer_id));
       if (!alerts.length) return { sent: 0 };
       const logRows = (await client.query(
-        `SELECT rule_id, alert_id, kind, ok, created_at FROM rmm_notification_log WHERE alert_id = ANY($1::int[])`,
+        `SELECT rule_id, alert_id, kind, ok, skipped, created_at FROM rmm_notification_log WHERE alert_id = ANY($1::int[])`,
         [alerts.map((a) => a.id)])).rows;
       const logFor = new Map();
       for (const l of logRows) {
@@ -289,19 +324,9 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
           const msg = messageFor(kind, alert, baseUrl);
           msg.dedupe = `rmm-${alert.id}-${rule.id}-${kind}-${log.length}`;
           msg.alert = { id: alert.id, customerId: alert.customer_id, customer: alert.customer_name, device: alert.device_name, title: alert.title, severity: alert.severity, status: alert.status };
-          let ok = true, detail = "";
-          try {
-            if (rule.channel !== "email" && !secret) secret = openSecret(rule);
-            detail = await sendTo(rule, secret || {}, msg, { stackMail });
-            sent++;
-          } catch (err) {
-            ok = false;
-            detail = String(err.message || err).slice(0, 300);
-            failed++;
-          }
-          await client.query(
-            `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail) VALUES ($1, $2, $3, $4, $5)`,
-            [rule.id, alert.id, kind, ok, detail]);
+          const r = await attempt(client, rule, () => (secret || (secret = openSecret(rule))), msg, { stackMail });
+          if (r.ok) sent++; else if (!r.skipped) failed++;
+          await logDelivery(client, rule.id, alert.id, kind, r);
         }
       }
       return { sent, failed };
@@ -313,4 +338,4 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
   }
 }
 
-module.exports = { run, notifyInternal, dueKind, mutedByMaintenance, ALWAYS_NOTIFY_KINDS, inQuietHours, ruleMatches, messageFor, sendTo, guardedPost, SEVERITY_LABEL };
+module.exports = { run, notifyInternal, attempt, logDelivery, dueKind, mutedByMaintenance, ALWAYS_NOTIFY_KINDS, inQuietHours, ruleMatches, messageFor, sendTo, guardedPost, SEVERITY_LABEL };

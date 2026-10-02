@@ -89,6 +89,44 @@ test("Katalog: maintenance.started/-ended (Wartung-Delta, Paket G1) gehören dok
   }
 });
 
+test("Katalog: Geräte-Ereignisse (P2 timeline) gehören doku, Recht rmm.view; Programme mit Name und Version", () => {
+  const want = {
+    "device.rebooted": { device: "string" },
+    "hardware.changed": { device: "string", field: "string" },
+    "software.installed": { device: "string", name: "string", version: "string" },
+    "software.removed": { device: "string", name: "string", version: "string" },
+  };
+  for (const [type, fields] of Object.entries(want)) {
+    const e = catalogEntry(type);
+    assert.ok(e, type);
+    assert.equal(e.producer, "doku", type);
+    assert.equal(e.perm, "rmm.view", type);
+    assert.deepEqual(e.fields, fields, type);
+    assert.equal(validateEvent(ev(type), { app: "doku" }).error, undefined, type);
+    assert.match(validateEvent(ev(type), { app: "tickets" }).error, /gehört zu doku/, type);
+  }
+  const full = ev("software.installed", { data: { device: "PC-1", name: "7-Zip", version: "24.08", publisher: "Igor Pavlov" } });
+  assert.equal(validateEvent(full, { app: "doku" }).error, undefined, "Hersteller als Zusatzfeld erlaubt");
+  // Gerätelokale Arten bleiben draußen.
+  for (const local of ["software.updated", "device.renamed", "device.ip_changed", "user.changed", "agent.updated"]) assert.equal(catalogEntry(local), null, local);
+});
+
+test("Katalog: command.finished und job.finished (Paket api-rmm) gehören doku, ohne Ausgabe, Recht rmm.view", () => {
+  const c = catalogEntry("command.finished");
+  assert.ok(c);
+  assert.equal(c.producer, "doku");
+  assert.deepEqual(c.fields, { device: "string", command: "string", status: "string" });
+  assert.equal(c.perm, "rmm.view");
+  const j = catalogEntry("job.finished");
+  assert.ok(j);
+  assert.equal(j.producer, "doku");
+  assert.deepEqual(j.fields, { job: "string", status: "string" });
+  assert.equal(j.perm, "rmm.view");
+  assert.equal(validateEvent(ev("command.finished"), { app: "doku" }).error, undefined);
+  assert.equal(validateEvent(ev("job.finished"), { app: "doku" }).error, undefined);
+  assert.match(validateEvent(ev("command.finished"), { app: "tickets" }).error, /gehört zu doku/);
+});
+
 // --- Validierung ----------------------------------------------------------------------------------
 test("Erzeuger: eine App darf nur ihre eigenen Typen senden", () => {
   assert.equal(validateEvent(ev("device.offline"), { app: "doku" }).error, undefined);

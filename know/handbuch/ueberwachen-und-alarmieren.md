@@ -177,6 +177,28 @@ fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des
 > [!hinweis] Sobald du einen Alarm **quittierst**, hören Wiederholung und Eskalation auf, bis die
 > Quittierung abläuft oder der Monitor wieder da ist. Im Wartungsfenster gilt dasselbe.
 
+## Alarme der Geräte per SMS
+
+Die Alarmregeln der Geräte (Dokumentation → RMM → **Benachrichtigungen**) kennen neben E-Mail, Teams, Push
+und Webhook auch den Kanal **SMS**. Das ist der Weg für Alarme, die nachts jemanden wecken müssen.
+
+- **Regel anlegen**: Kanal „SMS“, die **Rufnummern** im internationalen Format (zum Beispiel +491701234567,
+  höchstens fünf, durch Komma getrennt) und ab welcher Schwere gemeldet wird. Eine Nummer mit führender Null
+  oder ohne Landesvorwahl lehnt die Regel ab. Der Text ist ein Kurztext bis 160 Zeichen, zum Beispiel
+  „[Kurzname] ✕ kritisch: Festplatte voll – SRV-01 (Muster GmbH)“. Eine Behoben-Meldung kommt nur, wenn die Regel
+  „Melden, wenn der Alarm behoben ist“ hat.
+- **Gateway nötig**: SMS gehen über ein SMS-Gateway, das die Administration einmalig einrichtet. Solange keins
+  eingerichtet ist, steht beim Kanal **„nicht eingerichtet“**. Die Regel lässt sich trotzdem anlegen; im
+  Versandprotokoll steht dann **„übersprungen“**, und es wird nichts gesendet.
+- **Kosten**: Jede SMS kostet Geld, deshalb gibt es zwei Bremsen. Erinnerungen („solange unbestätigt“) gehen per
+  SMS **höchstens alle 6 Stunden** raus, auch wenn die Regel häufiger sagt. Und je Regel gibt es einen
+  **Tagesdeckel** (Vorgabe 50 Zustellungen pro Tag, deutscher Kalendertag). Ist er erreicht, steht an der Regel
+  **„Tagesdeckel erreicht“**, weitere Meldungen erscheinen im Versandprotokoll als „übersprungen“ mit Grund und
+  gehen nicht nachträglich raus.
+- **Test senden** prüft die ganze Kette mit einer echten SMS (zählt gegen den Tagesdeckel). Das Protokoll zeigt
+  Kanal, „gesendet“, „übersprungen“ oder „fehlgeschlagen“ und eine gekürzte Antwort des Gateways, nie das Passwort
+  und nie die volle Rufnummer.
+
 # Geplante Arbeiten und Störungsmeldungen
 
 - **Wartungsfenster** (einmalig oder wöchentlich, je Monitor oder Kunde): in dieser Zeit gibt es
@@ -395,6 +417,49 @@ ihre Checks, die Grundschutz-Vorlagen für „Defender aus“ und „Firewall au
 beiden Arten hat ihn von Anfang an. Du kannst ihn am Check (Bearbeiten) ab- oder für eigene Checks
 anschalten; die Checkliste zeigt „meldet auch in Wartung“. Ebenso melden **Vorfälle** und
 **Hilfe-Anfragen** vom Gerät immer. Eine automatische Behebung startet in der Wartung trotzdem nicht.
+
+## Automatik: Ereignis → Aktion
+
+Unter **Konfiguration → Automatik** legst du Regeln an, die auf ein Ereignis reagieren und dann
+selbst handeln. Eine Regel hat drei Teile:
+
+1. **Auslöser** — ein Ereignis, das das RMM ohnehin meldet: Alarm ausgelöst oder aufgelöst, Gerät
+   offline oder wieder online, Update-Installation fehlgeschlagen, Virenschutz-Bedrohung,
+   Datensicherung fehlgeschlagen, Gesundheitsscore unter 60, Software installiert oder entfernt,
+   Gerät neu gestartet, Hardware geändert. Dazu der Kunde (oder „alle Kunden“ — das darf nur, wer
+   Massen-Neustarts ohne Obergrenze darf).
+2. **Bedingungen** — alle müssen passen, z. B. „Check-Art ist service_running“, „Geräterolle ist
+   Windows-Server“, „Gerätegruppe ist Server“, „Tag ist Kasse“, „Standort ist Zentrale“ oder
+   „Betriebssystem enthält Server 2019“. Ohne Bedingung gilt die Regel für jedes Ereignis dieser Art.
+3. **Aktionen** — nacheinander: Skript aus der Bibliothek ausführen, Dienst starten oder neu starten,
+   Job auf dem Gerät starten, Ticket anlegen, benachrichtigen (über eine Benachrichtigungsregel oder
+   einen eigenen Kanal), Webhook aufrufen, Tag setzen oder entfernen, Wartung einschalten, Gerät
+   aufwecken. Mit ▲▼ änderst du die Reihenfolge; „Wann“ macht eine Aktion davon abhängig, ob die
+   vorige fehlschlug oder gelang. Eine Befehls-Aktion wartet, bis der Agent fertig ist.
+
+**Schutz eingebaut.** Je Gerät läuft eine Regel höchstens alle *Abstand* Minuten (mindestens 5),
+je Regel höchstens *Deckel* Läufe in der Stunde (höchstens 100). Dasselbe Ereignis löst eine Regel
+nie zweimal aus, und was eine Regel selbst bewirkt, löst keine Regel aus. In einem Wartungsfenster
+(außer mit „Auch im Wartungsfenster ausführen“), beim Notaus, bei der Notaus-Stufe „Skripte und
+Automatik“ und im Vorfall-Modus wird ein Lauf **übersprungen** — mit Grund im Verlauf. Die
+Richtlinie des Geräts gilt weiter: verbietet sie Skripte, scheitert die Skript-Aktion mit Grund.
+Skripte gehen nur als freigegebene Bibliotheksversion, Webhook-Adressen nur über https und nie an
+interne Adressen; Adressen und geheime Skriptwerte sind verschlüsselt gespeichert und werden nur
+maskiert gezeigt (Auge zum Aufdecken).
+
+**Vor dem Einschalten prüfen.** „Gegen die letzten 100 Ereignisse prüfen“ zeigt, welche der
+zuletzt gemeldeten Ereignisse gepasst hätten — ohne etwas auszuführen. Der **Verlauf** einer Regel
+listet jeden Lauf mit seinen Schritten (erfolgreich, fehlgeschlagen, übersprungen und warum); die
+Befehle stehen am Gerät unter **Aktivitäten** mit der Herkunft „Automatik: Name der Regel“.
+
+**Vorlagen** („Aus Vorlage …“):
+
+- *Dienst gestoppt → Dienst starten, nach 2. Fehlschlag Ticket* — Auslöser „Alarm ausgelöst“,
+  Bedingung „Check-Art ist service_running“; der Dienst kommt aus dem Check. Gelingt der erste Start,
+  ist Schluss; sonst ein zweiter Versuch und, wenn auch der scheitert, ein Ticket.
+- *Platte unter 10 % → Temp aufräumen + Ticket* — braucht das Bibliotheksskript
+  „Datenträgerbereinigung (Temp, Windows-Update-Cache)“ (unter Skripte und Bibliothek übernehmen).
+- *Software XY installiert → Ticket + Teams* — Programmname anpassen und die Teams-Adresse eintragen.
 
 ## Leistungsverlauf
 
@@ -813,11 +878,39 @@ versuchen**; Bedenkzeit und Neu gemeldet bleiben trotzdem bedienbar.
 | Patching | die Windows-Updates aller Geräte, je Zeile Update, Schwere, Freigabe, Veröffentlicht, Gerät, Kunde und Status. Umschalter Ausstehend · Installiert · Fehlgeschlagen · Abgelehnt, dazu Kategorie, Suche nach KB-Nummer oder Name und CSV-Export. Freigeben und Ablehnen gibt es hier nicht: **Freigaben und Regeln** führt in die Konfiguration (Windows Update) bzw. zu den RMM-Einstellungen des Kunden |
 | Software | die Programme aller Kunden, zusammengefasst: Programm, Versionen, Verfügbar, Schwachstellen, WinGet-ID, Geräte. Filter Alle · Update verfügbar · Mit Schwachstellen; die Gerätezahl öffnet die Geräte mit diesem Programm, **Softwarekatalog** führt in die Konfiguration. Nur mit dem Recht „Software-Bestand ansehen“ |
 | Alarme | die Alarmliste, siehe „RMM-Alarme abarbeiten“; die Zahl am Reiter zählt die offenen |
-| Aktivitäten | was zuletzt geschah: Befehle und Skripte, Alarme, Updates, Änderungen an der Dokumentation, Fernsteuerungen. Umschalter Alle · Befehle und Skripte · Alarme · Updates · Änderungen · Fernsteuerung, Zeitraum von 24 Stunden bis 90 Tage (Vorgabe 7 Tage), **Mehr laden** |
+| Aktivitäten | was zuletzt geschah: Befehle und Skripte, Alarme, Updates, was die Geräte selbst melden, Änderungen an der Dokumentation, Fernsteuerungen. Umschalter Alle · Befehle und Skripte · Alarme · Updates · Gerät · Änderungen · Fernsteuerung, Zeitraum von 24 Stunden bis 90 Tage (Vorgabe 7 Tage), **Mehr laden** |
 
 Die Zahlen an den Reitern Kunden, Geräte und Alarme zählen die Zeilen der Liste dahinter. Dieselben
 Listen Patching, Software und Aktivitäten gibt es beim Kunden als gleichnamige Reiter (nur dieser
 Kunde) und am Gerät (nur dieses Gerät).
+
+### Was das Gerät selbst meldet (Umschalter „Gerät“)
+
+Jedes Gerät mit Agent bekommt eine Historie, die auch ohne dein Zutun wächst. Der Agent meldet Inventar,
+Programmliste und Messwerte; doku vergleicht jede Meldung mit der vorigen und schreibt nur, was sich
+geändert hat. Jeder Eintrag steht mit Zeichen und Wort da:
+
+| Zeichen | Bedeutung |
+|---|---|
+| **+ installiert** | ein Programm ist neu (oder der Agent wurde installiert) |
+| **− entfernt** | ein Programm ist weg |
+| **↻ aktualisiert** | ein Programm oder der Agent hat eine neue Version, mit alter und neuer Version |
+| **⟲ Neustart** | das Gerät wurde neu gestartet; der Zeitpunkt ist der Start, nicht die Meldung |
+| **≠ geändert** | Hardware (Arbeitsspeicher, Laufwerke, Hersteller, Modell, Seriennummer), Gerätename, IP-Adresse, Betriebssystem, Domäne oder der angemeldete Benutzer |
+
+Was du wissen solltest:
+
+- Die **erste Meldung** eines Geräts legt nur den Ausgangsstand fest, sie erzeugt keine Einträge.
+- Ein Neustart wird an der Laufzeit erkannt. Die Sommer-/Winterzeit-Umstellung und Messabweichungen bis zwei
+  Minuten zählen nicht als Neustart.
+- Ändert ein Softwarelauf mehr als zehn Programme desselben Geräts in derselben Minute (etwa nach einem großen
+  Update), steht dort ein Eintrag **„23 Programme geändert“** mit der Aufteilung; ein Klick klappt die
+  Einzelzeilen auf.
+- Beim angemeldeten Benutzer zählt nur der **Wechsel** (auch Abmelden), nicht jede Meldung.
+- Agenten in Quarantäne oder mit offener Freigabe erzeugen keine Einträge.
+- Neustart, Hardware geändert und Programm installiert/entfernt erscheinen zusätzlich in der Zeitleiste des
+  Kunden und lassen sich als Webhook abonnieren (nicht bei Demo-Kunden).
+- Die Einträge bleiben **400 Tage** erhalten.
 
 ## Gesundheitsscore
 
