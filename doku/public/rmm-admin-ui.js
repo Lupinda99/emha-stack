@@ -425,7 +425,7 @@ async function renderCustomerRmmSettings(customerId) {
     return `<tr>
       <th scope="row" data-label="Einstellung" data-card="title">${escapeHtml(settings[k].label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
       <td data-label="Wert"><strong>${escapeHtml(policyValueText(settings[k], forCustomer[k]))}</strong></td>
-      <td data-label="Woher">${originHtml(k)}</td></tr>`;
+      <td data-label="Woher">${policyCellHtml(originHtml(k))}</td></tr>`;
   }).join("");
   const policyTable = (groups) => groups.map((g) => `
     <h3 class="mt-4">${escapeHtml(g.name)}</h3>
@@ -489,7 +489,7 @@ async function renderCustomerRmmSettings(customerId) {
         <tbody>${locations.map((l) => {
           const r = locRows.find((p) => p.location_id === l.id);
           return `<tr><th scope="row" data-label="Standort">${escapeHtml(l.name)}</th>
-            <td data-label="Weicht ab" class="text-sm">${summary(r && r.settings)}</td>
+            <td data-label="Weicht ab" class="text-sm">${policyCellHtml(summary(r && r.settings))}</td>
             ${mayEdit ? `<td data-label="Aktionen"><button type="button" class="btn btn-ghost btn-sm" data-edit-location="${l.id}">${r ? "Richtlinie bearbeiten …" : "Richtlinie anlegen …"}</button></td>` : ""}</tr>`;
         }).join("")}</tbody></table>` : `<div class="empty-state"><p>Für diesen Kunden sind keine Standorte angelegt.</p></div>`}
     </section>
@@ -500,7 +500,7 @@ async function renderCustomerRmmSettings(customerId) {
         <thead><tr><th scope="col">Gerät</th><th scope="col">Weicht ab</th></tr></thead>
         <tbody>${devRows.map((p) => `<tr>
           <th scope="row" data-label="Gerät"><a class="row-link" href="#/kunden/${cid}/geraete/${p.general_device_id}/einstellungen/richtlinie">${escapeHtml(p.device_name || `Gerät #${p.general_device_id}`)}</a></th>
-          <td data-label="Weicht ab" class="text-sm">${summary(p.settings)}</td></tr>`).join("")}</tbody></table>`
+          <td data-label="Weicht ab" class="text-sm">${policyCellHtml(summary(p.settings))}</td></tr>`).join("")}</tbody></table>`
         : `<div class="empty-state"><p>Kein Gerät hat eine eigene Richtlinie. Das legst du auf der Geräteseite unter Einstellungen › Richtlinie fest oder über RMM › Globale RMM-Einstellungen › Richtlinien › Richtlinie anlegen.</p></div>`}
     </section>
     <div class="mt-4">${agentCardHtml(cid, agentInfo, tokenRes.items, locations)}</div>

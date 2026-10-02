@@ -36,3 +36,54 @@ for (const [name, file] of TEMPLATES) {
     assert.match(src, /<table class="data-table is-compact is-cards">[\s\S]{0,200}<th scope="col">Einstellung<\/th><th scope="col">Wert<\/th><th scope="col">Woher<\/th>/);
   });
 }
+
+// --- Nachbesserung Welle J, Befund 1: „Woher“ und „Weicht ab“ ---------------------------------------------------------------
+// Auf dem Handy ist jede Zelle einer Kartentabelle eine Flex-Zeile (Beschriftung | Wert). Steht in der Zelle gemischter Inhalt – Text
+// neben Elementen („geerbt von: <a>…</a>“, die Kurzfassung „Dateizugriff: <strong>lesen und ändern</strong> · …“, ein Wert mit
+// Zusatzzeile –, wird jedes lose Textstück und jedes Element eine eigene Spalte, und neben dem langen Rest schrumpfen sie Buchstabe
+// für Buchstabe (gemessen bei 390 px: „Werkseinstellung“ in fünf Zeilen, „Dateizugriff: lesen und ändern …“ elf bis vierzehn
+// Zeilen à 8–10 px). Behebung: der Inhalt steht in EINEM Hüllelement (policyCellHtml, rmm-tools-ui.js); die Titelrolle
+// (data-card="title") passt hier nicht – sie hätte „Woher“ vor „Wert“ gestellt.
+const FILES = ["public/rmm-tools-ui.js", "public/rmm-admin-ui.js"];
+// Zellen mit gemischtem Inhalt je Datei: Beschriftung -> Anzahl der Vorlagen.
+const MIXED_CELLS = {
+  "public/rmm-admin-ui.js": { Woher: 1, "Weicht ab": 2 }, // Richtlinie des Kunden; Standorte + Geräte mit eigener Richtlinie
+  "public/rmm-tools-ui.js": { Woher: 1, Art: 1, "Ändert": 1 }, // Gerät › Richtlinie; RMM › Richtlinien (Liste)
+};
+
+function loadHelper() {
+  const m = read("public/rmm-tools-ui.js").match(/function policyCellHtml\(html\) \{[\s\S]*?\n\}/);
+  assert.ok(m, "policyCellHtml fehlt in rmm-tools-ui.js");
+  return new Function(`${m[0]}\nreturn policyCellHtml;`)();
+}
+
+test("policyCellHtml: genau ein Hüllelement um den Inhalt – gemischter Inhalt bleibt im Fluss statt einer Flex-Spalte je Stück", () => {
+  const wrap = loadHelper();
+  const mixed = 'geerbt von: <a href="#/rmm/richtlinien">Globale Einstellungen</a>';
+  assert.equal(wrap(mixed), `<div>${mixed}</div>`);
+  const summary = 'Dateizugriff: <strong>lesen und ändern</strong> · Windows Update: <strong>nach Freigabe</strong><div class="text-xs muted">Soll-Vorgaben: 12</div>';
+  assert.equal(wrap(summary), `<div>${summary}</div>`);
+  // Die Hülle trägt kein Klassenwort und keine Regel: oberhalb von 640 px bleibt die Zelle, wie sie war.
+  assert.doesNotMatch(wrap("x"), /class=|style=/);
+});
+
+for (const [file, cells] of Object.entries(MIXED_CELLS)) {
+  for (const [label, expected] of Object.entries(cells)) {
+    test(`${file}: die Zelle „${label}“ steckt ihren Inhalt in policyCellHtml (${expected}× in der Vorlage)`, () => {
+      const src = read(file);
+      const all = [...src.matchAll(new RegExp(`<td data-label="${label}"[^>]*>(\\$\\{[^}]{0,40})`, "g"))];
+      assert.equal(all.length, expected, `Vorlagen der Zelle „${label}“`);
+      for (const m of all) assert.ok(m[1].startsWith("${policyCellHtml("), `„${label}“ ohne Hülle: ${m[0].slice(0, 120)}`);
+    });
+  }
+}
+
+test("keine Zelle der Richtlinien-Kartentabellen mit Wert aus policy*Html oder Zusatzzeile liegt ohne Hülle in der Vorlage", () => {
+  for (const file of FILES) {
+    const src = read(file);
+    // Jede Datenzelle, deren Inhalt policyOriginHtml/policySummaryHtml/originHtml/summary( ruft, muss in policyCellHtml stehen.
+    for (const m of src.matchAll(/<td data-label="[^"]+"[^>]*>\$\{([^}]*)\}/g)) {
+      if (/policyOriginHtml|policySummaryHtml|originHtml\(|summary\(/.test(m[1])) assert.ok(m[1].startsWith("policyCellHtml("), `${file}: ${m[0].slice(0, 140)}`);
+    }
+  }
+});

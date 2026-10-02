@@ -369,7 +369,8 @@ Katalog mit Beispielen: `/shared/design.html#arbeitslisten`.
    (`<div class="text-xs fw-normal muted">` darunter, wie die Richtlinien-Tabellen) und füllt die Zeile, auch
    wenn kein `status` daneben steht. Eine Zelle ohne Rolle, die Text und ein Element nebeneinander enthält,
    wird auf dem Handy zu mehreren Flex-Spalten (Buchstabe für Buchstabe) — Name und Erklärung gehören in die
-   Titelzelle.
+   Titelzelle, gemischter Inhalt einer Wertzelle („geerbt von: <a>…</a>“, eine Kurzfassung mit `<strong>`, ein Wert mit
+   Zusatzzeile) in EIN Hüllelement (`<div>`, doku `policyCellHtml`); oberhalb von 640 px ändert die Hülle nichts.
 6. **Paginierung** nur, wenn es mehr als eine Seite gibt.
 
 Die CI (`ui-conventions.test.js`) meldet app-eigene Regeln für `.kpi*`, `.list-toolbar*`,
