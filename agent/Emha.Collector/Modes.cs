@@ -139,6 +139,8 @@ internal static class Modes
         Config.SaveCredential(result.Credential);
         // Neue Identität: ein Rückfall auf ein Credential der alten wäre falsch.
         Config.ForgetPreviousCredential();
+        // 2.8: Agent-ID für signierte Befehle; die Kundennummer kommt mit dem nächsten Heartbeat.
+        AgentIdentityStore.Enrolled(result.AgentId);
         Config.SaveEnrollState(new Core.RetryState());
         if (!Config.IsElevated())
         {
@@ -519,6 +521,8 @@ internal static class Modes
         Console.WriteLine($"  Aufgabe Symbol    {(ScheduledTasks.Exists(ScheduledTasks.TrayTask) ? "eingerichtet" : "fehlt")}");
         var pause = Spool.NextAttemptUtc is { } n && n > DateTime.UtcNow ? $", angehalten bis {n.ToLocalTime():HH:mm}" : "";
         Console.WriteLine($"  Warteschlange     {Spool.Count()} Paket(e){pause}, {Spool.ResultCount()} Ergebnis(se)");
+        Policy.Load();
+        Console.WriteLine($"  Signaturen        {Signing.Describe()}");
         Console.WriteLine($"  Daten             {Config.DataDir}");
     }
 }

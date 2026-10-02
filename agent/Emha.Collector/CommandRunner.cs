@@ -101,6 +101,34 @@ internal static class CommandRunner
 
     public static bool IsInteractive(string type) => Specs.TryGetValue(type, out var s) && s.Lane == "interactive";
 
+    // Seit 2.8: Signaturprüfung vor der Ausführung (Signaturformat v1 §4/§5, Core/CommandSignature.cs).
+    //   off      wie bis 2.7 — Signaturen werden nicht angesehen
+    //   warn     ausführen, das Ergebnis trägt signature: <Klasse>
+    //   enforce  signaturpflichtige Typen nur mit gültiger Signatur; sonst failed, „Signatur: <Klasse>"
+    // Welche Typen signaturpflichtig sind, steht fest im Agenten (Core/SignaturePolicy.cs), nicht
+    // beim Server. Terminal: geprüft wird nur die Sitzungsöffnung (TERMINAL_OPEN); die Eingaben
+    // danach laufen über den Server (TerminalTools.cs) — bekannte Grenze von Format v1.
+    // Jeder Fehler in der Prüfung selbst zählt als ungültig: in enforce wird dann nicht ausgeführt.
+    public static Core.SignaturePolicy.Decision CheckSignature(string type, JsonElement command, Core.ClockSync clock, string id)
+    {
+        var mode = Core.SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
+        if (mode == Core.SignaturePolicy.Mode.Off) return Core.SignaturePolicy.Decide(mode, false, null);
+        if (!Core.SignaturePolicy.Requires(type, AgentIdentityStore.ServerClass)) return Core.SignaturePolicy.Decide(mode, false, null);
+        Core.SignatureCheck check;
+        try
+        {
+            check = Core.CommandSignature.Verify(command, AgentIdentityStore.Current(), Signing.Store.Current, clock.ServerNow(DateTime.UtcNow));
+        }
+        catch (Exception ex)
+        {
+            check = new Core.SignatureCheck(Core.SignatureClass.Invalid, $"Prüfung gescheitert ({ex.GetType().Name})");
+        }
+        var decision = Core.SignaturePolicy.Decide(mode, true, check);
+        var shortId = id.Length > 8 ? id[..8] : id;
+        Config.Log($"Befehl {type} ({shortId}): {check.Text}{(decision.Execute ? "" : " — NICHT ausgeführt")} [Signaturmodus {Core.SignaturePolicy.Name(mode)}]");
+        return decision;
+    }
+
     // Obergrenze je Typ (Sicherheitsbericht 1.13, AP-4). expiresAt taugt allein nicht als
     // Zeitgrenze: RUN_INVENTORY läuft 24 Stunden lang nicht ab, und ein Inventarlauf, der sich an
     // einem Domain Controller festbeißt, hielte so lange die gesamte Job-Spur an.

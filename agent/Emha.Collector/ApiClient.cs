@@ -92,7 +92,11 @@ internal sealed class ApiClient
     // Status wandert mit (AP-1): der Aufrufer muss „Token ist endgültig nichts mehr wert"
     // (401/403) von „gerade kein Netz" unterscheiden können, um zu entscheiden, ob der
     // Klartext-Token aus der Registry verschwinden muss.
-    public sealed record EnrollResult(bool Ok, string Credential, bool DeviceLinked, string Error, HttpStatusCode Status = 0, TimeSpan? RetryAfter = null);
+    // AgentId (2.8): die Nummer des Agenten beim Server — Maßstab für agent_id in signierten Befehlen.
+    public sealed record EnrollResult(bool Ok, string Credential, bool DeviceLinked, string Error, HttpStatusCode Status = 0, TimeSpan? RetryAfter = null)
+    {
+        public long? AgentId { get; init; }
+    }
 
     public async Task<EnrollResult> EnrollAsync(string enrollmentToken, Model.NetworkInfo network, Model.ServerInfo server)
     {
@@ -121,8 +125,9 @@ internal sealed class ApiClient
             using var doc = JsonDocument.Parse(result.Body);
             var credential = doc.RootElement.GetProperty("credential").GetString() ?? "";
             var linked = doc.RootElement.TryGetProperty("deviceLinked", out var l) && l.ValueKind == JsonValueKind.True;
+            long? agentId = doc.RootElement.TryGetProperty("agentId", out var a) && a.ValueKind == JsonValueKind.Number && a.TryGetInt64(out var ai) && ai > 0 ? ai : null;
             return credential.Length > 0
-                ? new EnrollResult(true, credential, linked, "", result.Status)
+                ? new EnrollResult(true, credential, linked, "", result.Status) { AgentId = agentId }
                 : new EnrollResult(false, "", false, "Antwort enthielt kein Credential", result.Status);
         }
         catch (Exception ex)
@@ -249,6 +254,34 @@ internal sealed class ApiClient
         catch (Exception ex)
         {
             return new Result(false, 0, ex.Message);
+        }
+    }
+
+    // GET mit If-None-Match (Vertrauensliste, 2.8): 304 = unverändert. Die Antwort wird nur bis
+    // 512 KB gelesen — mehr ist keine Vertrauensliste.
+    public sealed record EtagResult(bool Ok, HttpStatusCode Status, string Body, string ETag);
+
+    public async Task<EtagResult> GetWithEtagAsync(string credential, string path, string etag, CancellationToken ct = default)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}{path}");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+            if (etag.Length > 0) request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            var tag = response.Headers.ETag?.ToString() ?? "";
+            if (response.StatusCode == HttpStatusCode.NotModified) return new EtagResult(false, response.StatusCode, "", tag);
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            var buffer = new byte[512 * 1024 + 1];
+            var read = 0;
+            int n;
+            while (read < buffer.Length && (n = await stream.ReadAsync(buffer.AsMemory(read), ct)) > 0) read += n;
+            if (read > 512 * 1024) return new EtagResult(false, response.StatusCode, "Antwort zu groß", "");
+            return new EtagResult(response.IsSuccessStatusCode, response.StatusCode, Encoding.UTF8.GetString(buffer, 0, read), tag);
+        }
+        catch (Exception ex)
+        {
+            return new EtagResult(false, 0, ex.Message, "");
         }
     }
 

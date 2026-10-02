@@ -15,6 +15,11 @@ namespace Emha.Collector.Tools;
 // Ohne Pseudo-Konsole: PowerShell liest Befehle zeilenweise von der Standardeingabe ("-Command -"),
 // cmd.exe genauso. Interaktive Programme, die ein echtes Konsolenfenster brauchen (edit, ssh mit
 // Passwortabfrage), gehen so nicht — dafür gibt es Remote Desktop.
+//
+// Signierte Befehle (2.8): geprüft wird nur die Sitzungsöffnung — TERMINAL_OPEN ist
+// signaturpflichtig und läuft vorher durch CommandRunner.CheckSignature. Die Zeilen danach kommen
+// unsigniert über den Server; eine offene Sitzung auf einem übernommenen Server ist voller Zugriff
+// (bekannte Grenze von Signaturformat v1, deshalb kurze Ablaufzeit und höchstens drei Sitzungen).
 [SupportedOSPlatform("windows")]
 internal static class TerminalTools
 {
