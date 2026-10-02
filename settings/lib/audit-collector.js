@@ -154,7 +154,12 @@ function createCollector({
     const resolve = await resolver();
     const after = Number(cursorOf(LOCAL_APP)) || 0;
     const rows = db.prepare("SELECT * FROM audit WHERE id > ? ORDER BY id LIMIT ?").all(after, 5000);
-    if (!rows.length) return { imported: 0, skipped: 0, rejected: 0, error: null };
+    if (!rows.length) {
+      // Nichts Neues, aber der Lauf gelang: „zuletzt abgeholt“ rückt im Minutentakt mit, wie bei den
+      // anderen Apps (sonst stand settings bei 01:30, alle anderen bei 01:33 — sah nach Ausfall aus).
+      record(LOCAL_APP, { ok: true });
+      return { imported: 0, skipped: 0, rejected: 0, error: null };
+    }
     const keys = (s) => {
       try {
         const o = JSON.parse(s || "null");
@@ -203,6 +208,7 @@ function createCollector({
         result[LOCAL_APP] = await collectLocal();
       } catch (err) {
         log.error(`audit-collector: settings: ${err && err.message}`);
+        record(LOCAL_APP, { error: "Fehler beim Lesen" });
       }
       dailyJobs();
       return result;
