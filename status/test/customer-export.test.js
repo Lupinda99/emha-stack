@@ -85,3 +85,45 @@ test("unbekannter Kunde → found=false; Schutz", async () => {
   assert.equal((await get(`/api/internal/export?customer=${A}`, { secret: "app-secret" })).status, 404);
   assert.equal((await get(`/api/internal/export?customer=${A}`, { caller: "lookup" })).status, 403);
 });
+
+// Q1 (Review Welle C, niedrig): das Ziel eines Monitors (Adresse mit Anmeldedaten oder Token im Pfad/Parameter)
+// und die Freitexte der Störungen laufen durch den Scrubber des Export-Vertrags, wie in tickets und runbooks.
+test("Export A: Zugangsdaten im Ziel, in der Störungsursache und in Meldungen werden durch [entfernt] ersetzt, Hostnamen bleiben", async () => {
+  const db = getDb();
+  const now = Date.now();
+  const ca = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(A).id;
+  const target = "https://watch:Geheim-4711@portal-a.example.test/health?token=abcDEF123456";
+  const mid = db.prepare("INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, created_at, updated_at) VALUES ('http', ?, ?, ?, '{}', 60, ?, ?)")
+    .run("Portal A", ca, target, now, now).lastInsertRowid;
+  db.prepare("INSERT INTO incidents (monitor_id, started_at, resolved_at, cause) VALUES (?, ?, ?, ?)")
+    .run(mid, now - DAY, now - DAY + 60000, "Anmeldung abgelehnt, Passwort: Tr0ub4dor&3 war abgelaufen");
+  const mi = db.prepare("INSERT INTO manual_incidents (customer_id, title, status, created_at, updated_at) VALUES (?, ?, 'resolved', ?, ?)")
+    .run(ca, "Portal gestört (Passwort: Sommer2026!)", now - DAY, now - DAY).lastInsertRowid;
+  db.prepare("INSERT INTO manual_incident_updates (incident_id, status, message, ts) VALUES (?, 'resolved', ?, ?)")
+    .run(mi, "Zugang wieder frei, neues Passwort: Wi5ter!2027 per Telefon", now - DAY);
+
+  const r = await get(`/api/internal/export?customer=${A}`);
+  assert.equal(r.status, 200);
+  const parsed = KIT.parseEnvelope(r.data, { app: "status", customer: A });
+  assert.equal(parsed.error, undefined);
+  const files = new Map(parsed.value.files.map((f) => [f.path, f.buffer.toString("utf8")]));
+  const all = [...files.values()].join("\n");
+  for (const secret of ["Geheim-4711", "abcDEF123456", "Tr0ub4dor", "Sommer2026", "Wi5ter!2027"]) {
+    assert.ok(!all.includes(secret), `Zugangsdaten im Export: ${secret}`);
+  }
+  // Hostname und Pfad der Adresse bleiben lesbar, das Ziel steht als [entfernt] da
+  const monitors = JSON.parse(files.get("monitore.json"));
+  const portal = monitors.find((m) => m.name === "Portal A");
+  assert.match(portal.ziel, /^https:\/\/\[entfernt\]@portal-a\.example\.test\/health\?token=\[entfernt\]$/);
+  assert.match(files.get("monitore.csv"), /portal-a\.example\.test/);
+  const history = JSON.parse(files.get("verlauf.json"));
+  assert.ok(history.stoerungen.some((s) => /\[entfernt\]/.test(s.ursache) && /Anmeldung abgelehnt/.test(s.ursache)));
+  const meldung = history.stoerungsmeldungen.find((m) => /Portal gestört/.test(m.titel));
+  assert.match(meldung.titel, /\[entfernt\]/);
+  assert.match(meldung.verlauf[0].text, /Zugang wieder frei/);
+  assert.match(meldung.verlauf[0].text, /\[entfernt\]/);
+  // Ein Hinweis nennt, dass etwas ersetzt wurde (ohne die Werte)
+  assert.ok(parsed.value.notes.some((n) => /durch „\[entfernt\]“ ersetzt/.test(n)), JSON.stringify(parsed.value.notes));
+  // Normale Texte bleiben unverändert
+  assert.ok(monitors.some((m) => m.name === "Website A" && m.ziel === "https://a.example.test"));
+});
