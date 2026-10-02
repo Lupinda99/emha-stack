@@ -32,7 +32,7 @@ const HELP = `Demo-Seed für tickets
 Legt drei fiktive Demo-Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanzlei Muster &
 Partner) mit je einem Wartungsvertrag, zwölf Tickets mit Kommentaren, Tätigkeiten (Zeitarten
 AZ0, AZN, MSP1/MSP2, AZG, AZOB, ANF mit „Betrifft" und Ort) und Verlauf sowie einem aktiven
-Meldeformular an. Dazu vier Tags an einigen Tickets, acht Textbausteine (Team und persönlich, mit Kürzel und Variablen) und drei Ticket-Vorlagen
+Meldeformular an. Dazu vier Tags an einigen Tickets, neun Textbausteine (Team und persönlich, mit Kürzel und Variablen, darunter eine Antwort mit {{kunde}} und dem Vornamen des Ansprechpartners) und drei Ticket-Vorlagen
 mit Aufgaben (Neuer Mitarbeiter einrichten, Gerät austauschen, Störung Drucker), zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
 vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
 geplant, einer erledigt). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
@@ -137,6 +137,7 @@ const DEMO_TEXT_TEMPLATES = [
   { kind: "reply", scope: "team", title: "Erledigt — bitte bestätigen", shortcut: "erledigt", category: "Abschluss", body: "{{ansprechpartner.anrede}},\n\nwir haben das Problem behoben. Bitte prüfen Sie kurz, ob alles wieder funktioniert. Wenn wir nichts von Ihnen hören, schließen wir {{ticket.nummer}} in drei Tagen.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
   { kind: "reply", scope: "team", title: "Fernwartung vorschlagen", shortcut: "fernwartung", category: "Termin", body: "{{ansprechpartner.anrede}},\n\nwir würden das Problem gern per Fernwartung lösen. Bitte halten Sie dafür Ihren Rechner bereit und melden Sie sich kurz bei uns, wenn es Ihnen passt.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
   { kind: "reply", scope: "team", title: "Frist nennen", shortcut: "frist", category: "Information", body: "{{ansprechpartner.anrede}},\n\nwir kümmern uns um {{ticket.nummer}} und rechnen mit einer Lösung bis {{frist}}. Sollte sich daran etwas ändern, melden wir uns bei Ihnen.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "team", title: "Rückruf anbieten", shortcut: "rueckruf", category: "Rückruf", body: "Guten Tag {{ansprechpartner.vorname}},\n\nzu {{ticket.nummer}} ({{ticket.betreff}}) haben wir für {{kunde}} einiges klären können und rufen Sie gern kurz an. Wann passt es Ihnen heute?\n\nMit freundlichen Grüßen\n{{techniker.name}}\n{{firma}}" },
   { kind: "reply", scope: "personal", owner: "a.schmidt", title: "Nicht erreicht", shortcut: "nichterreicht", category: "Rückruf", body: "{{ansprechpartner.anrede}},\n\nwir haben Sie telefonisch leider nicht erreicht. Wir versuchen es morgen erneut; Sie können uns auch gern zurückrufen.\n\nMit freundlichen Grüßen\n{{techniker.vorname}}" },
   { kind: "activity", scope: "team", title: "Windows-Updates", shortcut: "updates", category: "Wartung", body: "Windows-Updates installiert, Neustart durchgeführt, Funktion geprüft." },
   { kind: "activity", scope: "team", title: "Fernwartung Analyse", shortcut: "analyse", category: "Wartung", body: "Fernwartung: Fehlerbild mit dem Anwender nachgestellt, Ereignisprotokolle geprüft, Ursache eingegrenzt." },

@@ -41,7 +41,7 @@ test("--dry-run schreibt nichts", () => {
   assert.equal(summary.appointmentsCreated, 11, "4 mit Tagesversatz + 7 Wochentermine der Disposition");
   assert.equal(counts(db).customers, BASE_CUSTOMERS);
   assert.equal(summary.templatesCreated, 3, "drei Ticket-Vorlagen mit Aufgaben (D3)");
-  assert.equal(summary.textTemplatesCreated, 8, "Textbausteine: 6 Antworten (5 Team, 1 persönlich), 2 Tätigkeiten");
+  assert.equal(summary.textTemplatesCreated, 9, "Textbausteine: 7 Antworten (6 Team, 1 persönlich), 2 Tätigkeiten");
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_templates").get().n, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 0);
 });
@@ -86,7 +86,7 @@ test("Seed legt Tags, Ticket-Tags und drei Vorlagen mit Aufgaben an — beim zwe
   assert.equal(again.tagsCreated, 0);
   assert.equal(again.templatesCreated, 0);
   assert.equal(again.textTemplatesCreated, 0);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 8);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 9);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_templates").get().n, 3);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tags").get().n, 4);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_tags").get().n, tagged);
@@ -96,7 +96,7 @@ test("Demo-Textbausteine: Team und persönlich, Kürzel eindeutig, nur bekannte 
   const db = getDb();
   const R = require("../lib/reply-templates");
   const rows = db.prepare("SELECT * FROM text_templates").all();
-  assert.equal(rows.filter((t) => t.scope === "team").length, 7);
+  assert.equal(rows.filter((t) => t.scope === "team").length, 8);
   const personal = rows.filter((t) => t.scope === "personal");
   assert.equal(personal.length, 1);
   assert.equal(personal[0].owner, "a.schmidt");
@@ -121,6 +121,25 @@ test("Demo-Textbausteine: Team und persönlich, Kürzel eindeutig, nur bekannte 
   assert.doesNotMatch(out.text, /\{\{/);
 });
 
+test("Demo-Textbausteine: mindestens einer nutzt {{kunde}} und {{ansprechpartner.vorname}} (Sie-Form), löst sich für ein Demo-Ticket auf", () => {
+  const db = getDb();
+  const R = require("../lib/reply-templates");
+  const rows = db.prepare("SELECT * FROM text_templates WHERE kind = 'reply' AND scope = 'team'").all();
+  const hit = rows.filter((t) => t.body.includes("{{kunde}}") && t.body.includes("{{ansprechpartner.vorname}}"));
+  assert.equal(hit.length, 1, "genau ein Beispiel mit Kunde und Vorname des Ansprechpartners");
+  assert.match(hit[0].body, /\b(Sie|Ihr\w*|Ihnen)\b/, "Kundentext in Sie-Form");
+  assert.doesNotMatch(hit[0].body, /\b(du|dir|dich|dein\w*)\b/i);
+  assert.ok(hit[0].shortcut && /^[a-z0-9-]+$/.test(hit[0].shortcut), "mit Kürzel zum Schnelleinfügen");
+  const ticket = db.prepare("SELECT t.*, c.name AS customer_name FROM tickets t JOIN customers c ON c.id = t.customer_id ORDER BY t.number LIMIT 1").get();
+  const ctx = R.contextFrom({ ticket, customerName: ticket.customer_name, contactName: "Petra Musterfrau", actorName: "Anna Schmidt", brandName: "Beispiel IT" });
+  const out = R.resolve(hit[0].body, ctx);
+  assert.deepEqual(out.unknown, []);
+  assert.deepEqual(out.missing, []);
+  assert.ok(out.text.includes(ticket.customer_name), "der Kundenname steht im Text");
+  assert.match(out.text, /Guten Tag Petra,/);
+  assert.doesNotMatch(out.text, /\{\{/);
+});
+
 test("Seed zieht Bestand nach: alte Vorlage „Neuer Mitarbeiter“ wird umbenannt und erweitert, alte Textbausteine bekommen Kürzel — ohne Dubletten", () => {
   const db = getDb();
   db.prepare("DELETE FROM ticket_templates").run();
@@ -140,7 +159,7 @@ test("Seed zieht Bestand nach: alte Vorlage „Neuer Mitarbeiter“ wird umbenan
   assert.equal(old[0].shortcut, "eingang");
   assert.equal(old[0].category, "Eingang");
   assert.equal(old[0].body, "Hallo {melder}, Ihre Meldung {ticket}.", "Text bleibt, wie er ist");
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 8);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 9);
   // Ein selbst vergebenes Kürzel bleibt unangetastet.
   db.prepare("UPDATE text_templates SET shortcut = 'mein-kuerzel' WHERE title = 'Eingangsbestätigung'").run();
   run();
