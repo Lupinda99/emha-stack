@@ -149,17 +149,29 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
   Typ, Standort und Tag. Über alle Kunden der Zustand (Alle · Mit Befund · Offline · Kritisch ·
   Warnung · In Ordnung, mit Zahlen), Typ, Standort, Agent (Mit und ohne Agent · Mit Agent · Agent
   online · Ohne Agent), „Mit offenem Alarm“, „Neustart ausstehend“ und „Nur aktive Kunden“.
-- **Suche**: Name, IP, Typ, Betriebssystem, Standort; über alle Kunden Name, IP, Seriennummer und
-  Kunde. Suche und Filter stehen in der Adresse, eine gefilterte Tabelle lässt sich also als
-  Lesezeichen ablegen. Die Zahlen des
+- **Suche**: ein Suchfeld, keine Zusatzfelder. Beim Kunden findet es Name, IP, Typ, Betriebssystem,
+  Standort, **Seriennummer**, **MAC-Adresse** und **Tags**; über alle Kunden Name, IP, Kunde, Seriennummer, MAC und
+  Tags. Mit dem Recht „RMM ansehen“ kommen der **Hostname des Agenten** und der **zuletzt angemeldete
+  Benutzer** dazu (der Benutzer erst ab drei Zeichen, es zählt der neueste Messwert). Die MAC darfst du so
+  tippen, wie sie kommt: `aa:bb:cc`, `AA-BB-CC` und `aabbcc` finden dasselbe Gerät; `%` und `_` sind
+  ganz normale Zeichen. Passt eine Zeile nur über eines der neuen Merkmale, steht unter dem Namen
+  **„Treffer: MAC“**, **„Treffer: Benutzer“**, **„Treffer: Tag“**, **„Treffer: Seriennummer“** oder
+  **„Treffer: Hostname“**; bei Name und IP steht nichts. Dieselben Merkmale gelten in der Suche der
+  Dokumentation und in der Strg+K-Palette (dort mit Kunde und Grund in einer Zeile). Suche und Filter stehen
+  in der Adresse, eine gefilterte Tabelle lässt sich also als Lesezeichen ablegen. Die Zahlen des
   [RMM-Dashboards](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien) führen mit
   einem solchen Filter hierher; die Hinweisleiste „Filter: …“ über der Tabelle hat dafür **Filter
   entfernen**.
+- **Älter als 5 Jahre**: ein Schalter neben den Filtern, sobald bei irgendeinem Gerät ein Anschaffungsdatum
+  steht. Er zeigt nur Geräte, die **mehr als fünf Jahre** alt sind (genau fünf Jahre zählen noch nicht);
+  Geräte ohne Datum fehlen dann. In der Adresse steht `alter=5`, die Spalte „> 5 Jahre“ im RMM-Dashboard
+  (Reiter Kunden) führt mit diesem Filter hierher.
 - **Sortieren**: Klick auf eine Spaltenüberschrift. Die Vorgabe „Zustand“ stellt die dringendsten
   Geräte nach oben (kritisch, Warnung, offline, in Ordnung, ohne Agent).
 - **Spalten wählen** (Symbol oben rechts): Zustand, Verbindung, Kunde (nur über alle Kunden), Typ,
   Betriebssystem, Standort, IP, Updates offen, Alarme offen, Tags und Tickets offen (nur beim Kunden),
-  Überwachung, Garantie bis. Name, Zustandsstreifen, Auswahl und Zeilenmenü stehen immer da;
+  Überwachung, Garantie bis und **Alter** (Jahre mit einer Nachkommastelle, ohne Anschaffungsdatum ein
+  Strich). Name, Zustandsstreifen, Auswahl und Zeilenmenü stehen immer da;
   **Vorgabe** stellt die Standardspalten wieder her. Die Wahl gilt für dein Konto.
 - **Als CSV exportieren** (Symbol daneben): alle gefilterten Zeilen mit den gewählten Spalten, nicht
   nur die angezeigte Seite. Bei mehr als 20.000 Zeilen sagt es der Dialog; dann den Filter enger
@@ -275,6 +287,16 @@ Fristen-Erinnerungen ein. Erinnerungen kommen gestaffelt vorher als Sammelmail.
 
 Ablaufdatum und Garantie nehmen `2026-12-31` oder `31.12.2026` an und speichern immer das erste
 Format. Ein Datum, das es nicht gibt (etwa der 30. Februar), wird beim Speichern abgelehnt.
+
+**Anschaffungsdatum und Hardwarealter**: Im Geräteformular steht neben „Garantie bis“ das Feld
+**Anschaffungsdatum** (`2023-05-31` oder `31.05.2023`, gespeichert wird `JJJJ-MM-TT`). Daraus rechnet doku das
+**Alter** in Jahren, in Berliner Ortszeit; ein Datum in der Zukunft zählt nicht. Das Alter wird **nie
+geschätzt**: ohne Anschaffungsdatum gibt es kein Alter, auch nicht aus dem BIOS-Datum des Agenten. Der
+**Excel-Import** liest Spalten wie „Anschaffungsdatum“ oder „Kaufdatum“ (ein ungültiges Datum macht die Zeile
+zum Fehler, wie bei „Garantie bis“); der kombinierte Geräte-Import übernimmt ein Datum aus dem Windows-Export
+(`purchaseDate`) oder einer RMM-CSV-Spalte „Kaufdatum“ nur beim **Neuanlegen** eines Geräts, ein
+vorhandenes Gerät behält sein Datum. Die Auswertung steht im
+[Monatsbericht](kapitel:berichte#hardwarealter-im-rmm-monatsbericht).
 
 **Garantie als Frist**: Das Feld „Garantie bis“ eines Geräts ist eine eigene Fristart („Garantie“). Sie erscheint in
 **Datenpflege → Fristen und Abläufe** (Art „nur Garantien“), im Wochen-Digest und in „Heute“, sobald sie in 30 Tagen

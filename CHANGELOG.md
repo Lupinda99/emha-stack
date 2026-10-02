@@ -8,6 +8,28 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (RMM-Lücken: Gerätesuche und Hardwarealter, 2026-10-02)
+- **doku – Gerätesuche vertieft**: dasselbe Suchfeld findet jetzt auch die **MAC-Adresse** (`aa:bb`, `AA-BB`,
+  `aabb` sind dasselbe; auch die zweite Adresse eines Geräts), die **Seriennummer** (auch innerhalb eines
+  Kunden), **Tags** und, mit `rmm.view`, den **Agent-Hostnamen** und den **zuletzt angemeldeten Benutzer**
+  (ab 3 Zeichen, nur der neueste Messwert). Gilt in Kunde › Geräte, RMM › Alle Geräte, der Suche der
+  Dokumentation und der Strg+K-Palette (Zeile Kunde · Gerät · Grund). Die Zeile nennt den Grund
+  („Treffer: MAC“, „Treffer: Benutzer“ …), wenn er nicht in der Zeile steht. `%` und `_` sind Text; die Suche
+  bleibt an den Kunden gebunden, Papierkorb-Kunden fehlen. Neu: `lib/device-search.js` (Bausteine, getestet),
+  `lib/device-search-queries.js` (Kundenliste, Palette-Zusatztreffer).
+- **doku – Hardwarealter** (Migration 073): `general_devices.anschaffungsdatum` (TEXT, ISO, leer = unbekannt) mit
+  Feld im Geräteformular neben „Garantie bis“, Spalte im Excel-Import („Anschaffungsdatum“, „Kaufdatum“), Übernahme
+  aus Windows-Export (`purchaseDate`) und RMM-CSV („Kaufdatum“) beim Neuanlegen, Spalte **Alter** (Jahre, eine
+  Nachkommastelle, wählbar) und Schalter **Älter als 5 Jahre** in der Gerätetabelle (Kunde und alle Kunden,
+  `?alter=5`), Abschnitt **Hardwarealter** im RMM-Monatsbericht (Verteilung unter 3 / 3 bis 5 / über 5 Jahre, die
+  ältesten zehn mit Garantie-Stand; ohne Daten der Satz „Keine Anschaffungsdaten gepflegt.“) und die Spalte
+  „> 5 Jahre“ im RMM-Dashboard › Kunden (nur wenn Daten vorhanden). Das Alter wird nie geschätzt (kein BIOS-Datum),
+  gerechnet wird in Berliner Ortszeit. Indizes: MAC-Ausdruck, `tag_assignments(tag_id, …)`, Agent-Hostname.
+- **doku – Skriptbibliothek nach Kategorie**: Filter in „Skriptbibliothek“ (eigene Skripte) und im Dialog „Skript
+  ausführen“ (Kategorie-Auswahl, Skripte nach Kategorie gruppiert); die Vorlagenbibliothek filterte schon.
+- **Demo-Seed doku**: Anschaffungsdaten 0,5 bis 7 Jahre je Gerät (fest je Gerätename) und zwei Tags („Mobil“, „Empfang“),
+  bei vorhandenen Demo-Kunden idempotent nachgezogen (nur leere Felder).
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt
