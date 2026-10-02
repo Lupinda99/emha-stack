@@ -27,11 +27,29 @@ x-branding-env: &branding-env
   BRAND_WORDMARK: ${BRAND_WORDMARK:-emha}
   BRAND_TAGLINE: ${BRAND_TAGLINE:-Interne Tools & Dienste}
 
+# Netz-Segmentierung (Paket netz, Stufe 1 „Infrastruktur trennen", docs/betrieb/netze.md). Wer in
+# welches Netz gehört, steht in scripts/netze/netzplan.json; scripts/test/compose-networks.test.js
+# prüft jede Änderung dagegen (auch jede Dienst-zu-Dienst-Kante). Ein Docker-Netz ist kein Stern:
+# wer darin hängt, erreicht jeden anderen darin — getrennt wird über die Mitgliedschaft,
+# `internal: true` nimmt zusätzlich den Weg ins Internet. Compose legt die Netze selbst an
+# (stack_<netz>); kein Netz ist extern, keins bekommt einen festen `name:` — install.sh muss nichts
+# vorbereiten, und ein zweiter Stack auf demselben Host bekäme eigene Netze.
 networks:
-  web:
-    external: true
-  internal:
+  # Caddy ↔ jede App mit Host-Block; zugleich der Weg der Apps untereinander und ihr Internet-Ausgang.
+  edge: {}
+  # Postgres ↔ die Apps mit eigener Datenbank (know, doku, go, profile). Kein Internet.
+  db:
     internal: true
+  # Postgres ↔ Authentik. Eigenes Netz: so erreichen weder die DB-Apps Authentik noch Caddy und
+  # settings die Datenbank.
+  auth-db:
+    internal: true
+  # Caddy (forward_auth, auth.<domain>), authbrand und settings (API) ↔ Authentik. Nicht internal:
+  # Authentik behält seinen Internet-Ausgang (Mailversand des Workers, Versionsprüfung).
+  auth: {}
+  # Caddy (remote.<domain>, Agenten) und doku (Steuerkanal) ↔ MeshCentral. Nicht internal: MeshCentral
+  # holt beim Start sein TLS-Zertifikat über https://remote.<domain> (certUrl).
+  remote: {}
 
 volumes:
   caddy_data:
@@ -100,8 +118,9 @@ services:
       interval: 30s
       retries: 3
       timeout: 5s
+    # Nur Caddy und doku erreichen MeshCentral (docs/betrieb/netze.md).
     networks:
-      - web
+      - remote
 
   caddy:
     image: caddy:2-alpine
@@ -162,8 +181,11 @@ services:
       - caddy_data:/data
       - caddy_config:/config
       - caddy_logs:/var/log/caddy
+    # edge: alle App-Hosts; auth: forward_auth und auth.<domain>; remote: remote.<domain>.
     networks:
-      - web
+      - edge
+      - auth
+      - remote
     depends_on:
       - dashboard
 
@@ -183,8 +205,10 @@ services:
       POSTGRES_PASSWORD: ${PG_PASS}
       POSTGRES_USER: authentik
       POSTGRES_DB: authentik
+    # Ohne Internet; db für die Apps, auth-db für Authentik (docs/betrieb/netze.md).
     networks:
-      - internal
+      - db
+      - auth-db
 
   authentik-server:
     image: ghcr.io/goauthentik/server:2026.8.3
@@ -202,11 +226,13 @@ services:
       <<: *branding-env
       AUTHENTIK_HOST: https://auth.${DOMAIN}
       AUTHENTIK_HOST_BROWSER: https://auth.${DOMAIN}
-      # 2026.8+ only honours X-Forwarded-* from these networks. Ganzer Docker-Bereich statt zweier
-      # fester /16 (Audit 2026-09-21, M3): bei einer Kundeninstallation bekommen die Netze web/internal
-      # beliebige 172.x-Subnetze — mit falscher Angabe zaehlt die Reputation-Policy jeden Fehlversuch
-      # auf die Caddy-IP und sperrt nach fuenf Versuchen alle Benutzer zugleich.
-      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12
+      # 2026.8+ only honours X-Forwarded-* from these networks. Alle privaten Bereiche statt fester
+      # Subnetze (Audit 2026-09-21, M3; Netz-Segmentierung 2026-10-02): Docker vergibt die Subnetze
+      # der Netze frei, nach 172.16.0.0/12 auch aus 192.168.0.0/16 (bei eigenen Adresspools 10.x) —
+      # mit falscher Angabe zaehlt die Reputation-Policy jeden Fehlversuch auf die Caddy-IP und sperrt
+      # nach fuenf Versuchen alle Benutzer zugleich. Erreichbar ist authentik nur noch aus auth/auth-db
+      # (Caddy, authbrand, settings, Worker, Postgres) — nur diese koennen X-Forwarded-* setzen.
+      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
       AUTHENTIK_POSTGRESQL__HOST: postgresql
       AUTHENTIK_POSTGRESQL__USER: authentik
       AUTHENTIK_POSTGRESQL__NAME: authentik
@@ -222,9 +248,10 @@ services:
       - authentik_media:/data
       - authentik_templates:/templates
       - ./authentik/blueprints:/blueprints/custom:ro
+    # auth-db: Postgres; auth: Caddy, authbrand, settings — keine App sonst (docs/betrieb/netze.md).
     networks:
-      - internal
-      - web
+      - auth-db
+      - auth
     depends_on:
       - postgresql
 
@@ -250,9 +277,10 @@ services:
       - authentik_certs:/certs
       - authentik_templates:/templates
       - ./authentik/blueprints:/blueprints/custom:ro
+    # Wie der Server; auth bringt dem Worker den Internet-Ausgang (Mails, Abrufe).
     networks:
-      - internal
-      - web
+      - auth-db
+      - auth
     depends_on:
       - postgresql
 
@@ -273,7 +301,7 @@ services:
       - ./dashboard/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./dashboard:/srv:ro
     networks:
-      - web
+      - edge
 
   pass:
     <<: *service-hardening
@@ -305,7 +333,7 @@ services:
     volumes:
       - pass_data:/data
     networks:
-      - web
+      - edge
 
   authbrand:
     image: caddy:2-alpine
@@ -323,8 +351,10 @@ services:
     volumes:
       - ./authbrand/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./authbrand:/srv:ro
+    # auth: ?ui=authentik reicht zur Authentik-Standardoberfläche durch (authbrand/Caddyfile).
     networks:
-      - web
+      - edge
+      - auth
 
   shared:
     image: caddy:2-alpine
@@ -346,7 +376,7 @@ services:
       - ./shared/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./shared:/srv:ro
     networks:
-      - web
+      - edge
 
   know:
     <<: *service-hardening
@@ -388,8 +418,8 @@ services:
     volumes:
       - know_uploads:/app/uploads
     networks:
-      - internal
-      - web
+      - edge
+      - db
     depends_on:
       - postgresql
 
@@ -462,9 +492,11 @@ services:
       # Collector-Build (agent/build.sh) nicht bedeutet, dass doku neu gebaut und neu gestartet
       # werden muss — der Code von doku ist davon überhaupt nicht betroffen.
       - ./agent/dist:/app/agent-dist:ro
+    # remote: Steuerkanal ws://remote:4430 zu MeshCentral (lib/mesh-control.js).
     networks:
-      - internal
-      - web
+      - edge
+      - db
+      - remote
     depends_on:
       - postgresql
 
@@ -483,7 +515,7 @@ services:
       <<: *branding-env
       INTERNAL_SECRET: ${CONVERT_INTERNAL_SECRET}
     networks:
-      - web
+      - edge
 
   lookup:
     <<: *service-hardening
@@ -520,7 +552,7 @@ services:
     volumes:
       - lookup_data:/data
     networks:
-      - web
+      - edge
 
   speak:
     <<: *service-hardening
@@ -555,7 +587,7 @@ services:
     volumes:
       - speak_library:/data/library
     networks:
-      - web
+      - edge
 
   share:
     <<: *service-hardening
@@ -603,7 +635,7 @@ services:
     volumes:
       - share_files:/data/shares
     networks:
-      - web
+      - edge
 
   go:
     <<: *service-hardening
@@ -642,8 +674,8 @@ services:
     volumes:
       - go_uploads:/data
     networks:
-      - internal
-      - web
+      - edge
+      - db
     depends_on:
       - postgresql
 
@@ -677,8 +709,8 @@ services:
       PGPASSWORD: ${PROFILE_PG_PASS}
       PGDATABASE: profile
     networks:
-      - internal
-      - web
+      - edge
+      - db
     depends_on:
       - postgresql
 
@@ -739,7 +771,7 @@ services:
       # reports the feature as unavailable, same as the optional STATUS_SMTP_* variables.
       - /opt/status-disk-marker:/hostfs:ro
     networks:
-      - web
+      - edge
 
   labels:
     <<: *service-hardening
@@ -777,7 +809,7 @@ services:
     volumes:
       - labels_data:/data
     networks:
-      - web
+      - edge
 
   # Kunden-Site-Hosting (sites.emha.app, siehe docs/superpowers/specs/2026-09-17-client-sites-
   # hosting-design.md). Bewusst OHNE Internal-Auth-Middleware/emha-CSP -- liefert fremden,
@@ -820,7 +852,7 @@ services:
       - /opt/client-sites:/data/sites:ro
       - /opt/client-sites/.inbox:/data/inbox:rw
     networks:
-      - web
+      - edge
 
   # sites-admin: SSO-geschuetzte Verwaltungsoberflaeche fuer sites.emha.app (Kunde anlegen/
   # loeschen, Passwort setzen). Bewusst ein eigener Dienst statt im oeffentlichen sites-gateway --
@@ -844,7 +876,7 @@ services:
     volumes:
       - /opt/client-sites:/data/sites:rw
     networks:
-      - web
+      - edge
 
   # --- Neue Module 2026-09-21 (docs/superpowers/plans/2026-09-21-neue-module-agent-rahmen.md) ---
   # Alle drei: Node/Express + SQLite in einem eigenen Volume, kein Postgres, SSO ueber Caddy.
@@ -927,7 +959,7 @@ services:
     volumes:
       - customers_data:/data
     networks:
-      - web
+      - edge
 
   # tickets: Service Desk mit SLA, Zeiterfassung, Vertraegen und Leistungsnachweis. Oeffentlich
   # (ohne Login) nur das Meldeformular /f/<token> je Kunde, siehe Caddyfile.
@@ -1019,7 +1051,7 @@ services:
       - tickets_data:/data
       - tickets_reports:/data/reports
     networks:
-      - web
+      - edge
 
   # runbooks: Prozessvorlagen (On-/Offboarding, Wartung) und Durchlaeufe mit Nachweis.
   runbooks:
@@ -1065,7 +1097,7 @@ services:
     volumes:
       - runbooks_data:/data
     networks:
-      - web
+      - edge
 
   # emergency: IT-Notfallhandbuch und Notfallkarte je Kunde (BSI-Muster), reine Druckstuecke.
   emergency:
@@ -1110,12 +1142,12 @@ services:
     volumes:
       - emergency_data:/data
     networks:
-      - web
+      - edge
 
   # settings: Einstellungen (docs/superpowers/specs/2026-09-23-einstellungen-design.md) —
   # Unternehmen, zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benachrichtigungen,
   # Benutzer & Rechte ueber die Authentik-API (Dienstkonto svc-settings), Protokoll.
-  # Im Netz web, damit authentik-server:9000 (API) und tickets:3000 (Mail-Eingang) erreichbar sind.
+  # Netze edge (tickets:3000 für den Mail-Eingang, die übrigen Apps) und auth (authentik-server:9000, API).
   settings:
     <<: *service-hardening
     build: ./settings
@@ -1190,8 +1222,10 @@ services:
     volumes:
       - settings_data:/data
       - ./secrets-rotation:/run/secrets-rotation:ro
+    # auth: Authentik-API (Benutzer & Rechte); alles andere über edge.
     networks:
-      - web
+      - edge
+      - auth
 
   # portal: Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md). Kein
   # Authentik -- Anmeldung per Magic-Link je Kontakt aus dem zentralen Kundenstamm. Bewusst OHNE
@@ -1255,4 +1289,4 @@ services:
     volumes:
       - portal_data:/data
     networks:
-      - web
+      - edge

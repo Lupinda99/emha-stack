@@ -96,7 +96,7 @@ test("Anfrage aus dem Dialog, einmalig: Dauer in Stunden oder Zeitpunkt in der Z
 });
 
 test("Anfrage aus dem Dialog, wöchentlich: Wochentage sortiert ohne Doppelte, Startzeit, Dauer, Enddatum, Patches bevorzugt", () => {
-  const ok = U.payloadFromForm({ kind: "weekly", weekdays: ["7", 1, 7], startTime: "02:00", durationMin: "180", untilDate: "2026-12-31", reason: "Patchtag", preferPatching: true });
+  const ok = U.payloadFromForm({ kind: "weekly", weekdays: ["7", 1, 7], startTime: "02:00", durationMin: "180", untilDate: "2026-12-31", reason: "Patchtag", preferPatching: true }, new Date("2026-10-02T08:00:00Z"));
   assert.deepEqual(ok, { payload: { reason: "Patchtag", preferPatching: true, recurrence: { weekdays: [1, 7], startTime: "02:00", durationMin: 180, until: "2026-12-31" } } });
   const open = U.payloadFromForm({ kind: "weekly", weekdays: [7], startTime: "23:30", durationMin: 60, untilDate: "", reason: "" });
   assert.deepEqual(open.payload.recurrence, { weekdays: [7], startTime: "23:30", durationMin: 60 }, "ohne Enddatum kein until");
@@ -150,4 +150,17 @@ test("Dialog und Liste im Quelltext: Wochentage als label.check, Schalter als sw
   assert.match(block, /dm\.payloadFromForm\(/);
   const html = fs.readFileSync(path.join(__dirname, "public", "index.html"), "utf8");
   assert.ok(html.indexOf("/maintenance-ui.js") !== -1 && html.indexOf("/maintenance-ui.js") < html.indexOf("/rmm-worklist-ui.js"), "maintenance-ui.js lädt vor rmm-worklist-ui.js");
+});
+
+// Nachbesserung Welle G (Review-Rest): ist die Liste gekappt, steht das unter der Tabelle — nie stumm.
+test("Hinweis bei gekappter Liste: nur wenn der Server truncated meldet, mit Zahlen und dem Grund der Reihenfolge", () => {
+  assert.equal(U.truncatedNoteHtml({ items: [{}], total: 1, truncated: false }), "");
+  assert.equal(U.truncatedNoteHtml(null), "");
+  assert.equal(U.truncatedNoteHtml({}), "");
+  const html = U.truncatedNoteHtml({ items: new Array(200).fill({}), total: 437, truncated: true });
+  assert.match(html, /role="note"/);
+  assert.match(html, /Angezeigt werden 200 von 437 Einträgen/);
+  assert.match(html, /Einzelfenster stehen vor den Terminen der Serien/);
+  assert.match(html, /Kundenfilter/);
+  assert.match(U.truncatedNoteHtml({ items: [{}, {}], truncated: true }), /2 von 2 Einträgen/, "ohne total nicht NaN");
 });

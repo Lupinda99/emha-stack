@@ -58,6 +58,16 @@ function customerRef(raw) {
   return { id, name: name || id };
 }
 
+// Recht, das zum Sehen eines Eintrags nötig ist: ein Schlüssel des Rechte-Katalogs wie "rmm.view"
+// (Nachbesserung Welle G). Das Modul nennt das Recht, der Kundenstamm erzwingt es beim Ausliefern je
+// Nutzer (attention.js, server.js Cockpit). Ein Eintrag OHNE Angabe ist für jeden sichtbar, der das Modul
+// sehen darf. Wer ein Recht verlangt, es aber unlesbar oder verkehrt schreibt, bekommt trotzdem ein Schloss
+// ("?"), das nur Admins öffnen — nie ein offener Eintrag durch einen Tippfehler.
+function permOf(value) {
+  if (value == null || value === "") return null;
+  return text(value, 64) || "?";
+}
+
 // Reihenfolge der Attention Queue: erst die Schwere, dann das Alter (das Ältere zuerst gesehene
 // oben). Wird an zwei Stellen gebraucht — je Modul beim Kappen und noch einmal über alle Module.
 function bySeverityThenSince(a, b) {
@@ -119,6 +129,7 @@ function sanitizeAttentionItems(raw, slug) {
       dueAt: isoOrNull(item.dueAt),
       kind: ATTENTION_KINDS.includes(item.kind) ? item.kind : null,
       actions: sanitizeActions(item.actions),
+      ...(permOf(item.perm) ? { perm: permOf(item.perm) } : {}),
       id,
       severity: SEVERITIES.includes(item.severity) ? item.severity : "info",
       module: slug,
@@ -186,6 +197,8 @@ function sanitizeSummaryItems(raw, { maxItems = 8 } = {}) {
     const entry = { label, value, url: httpUrl(item.url) };
     if (SUMMARY_KINDS.includes(item.kind)) entry.kind = item.kind;
     if (SEVERITIES.includes(item.severity)) entry.severity = item.severity;
+    const perm = permOf(item.perm);
+    if (perm) entry.perm = perm;
     if (item.meta && typeof item.meta === "object" && !Array.isArray(item.meta)) {
       const meta = {};
       for (const [k, v] of Object.entries(item.meta).slice(0, 6)) {
@@ -351,6 +364,6 @@ async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret,
 module.exports = {
   fanout, callModule, postModule, groupScope, bySeverityThenSince,
   sanitizeAttentionItems, sanitizeSearchResults, sanitizeSummaryItems, sanitizeActions,
-  text, httpUrl, customerRef,
+  text, httpUrl, customerRef, permOf,
   TIMEOUT_MS, SEVERITIES, SEVERITY_ORDER, SUMMARY_KINDS, ATTENTION_KINDS, MAX_ITEMS, MAX_ATTENTION_ITEMS,
 };

@@ -5,6 +5,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 const U = require("./public/rmm-signing-ui.js");
 const V = require("./lib/webauthn-verify");
 
@@ -126,4 +129,90 @@ test("Vor „erzwingen“: Liste der Skripte ohne gültig signierte neueste Vers
   assert.match(html, /href="#\/rmm\/skripte\/3">Gerät isolieren &lt;x&gt;/);
   assert.match(html, /aus der Bibliothek/);
   assert.match(html, /… und 13 weitere/);
+});
+
+// --- Nachbesserung Welle H (Browser-Check Staging, Befunde 1, 3, 4) ----------------------------------------------
+
+test("Vertrauensliste: „fehlt/fehlen“ und „kann/können“ passen zusammen (Befund 1: nie „kann können sie“)", () => {
+  const list = (missing) => U.trustlistHtml({ present: true, generatedAt: "2026-10-02T08:00:00Z", activeKeys: 1, totalKeys: 1 + missing, etag: '"0123456789abcdef"', missing });
+  const one = list(1);
+  assert.match(one, /1 registrierter Schlüssel fehlt in der Liste — erst nach dem nächsten Hochladen kann er signieren\./);
+  const two = list(2);
+  assert.match(two, /2 registrierte Schlüssel fehlen in der Liste — erst nach dem nächsten Hochladen können sie signieren\./);
+  const many = list(5);
+  assert.match(many, /5 registrierte Schlüssel fehlen in der Liste — erst nach dem nächsten Hochladen können sie signieren\./);
+  for (const html of [one, two, many]) assert.doesNotMatch(html, /kann können|kann sie|können er/);
+});
+
+test("Seite Signierschlüssel ohne das Recht Skripte ausführen: Leerzustand mit Wort, kein Knopf, kein Fehler (Befund 4)", () => {
+  const html = U.noRightHtml();
+  assert.match(html, /<div class="view-header">/);
+  assert.match(html, /<h1>Signierschlüssel<\/h1>/);
+  assert.match(html, /<div class="empty-state"/);
+  assert.match(html, /<h2>Kein Zugriff<\/h2>/);
+  assert.match(html, /Signierschlüssel brauchen das Recht „Skripte ausführen“ \(rmm\.script\.run\)/);
+  assert.match(html, /href="#\/rmm\/konfiguration">Zur Konfiguration<\/a>/);
+  assert.doesNotMatch(html, /sig-add|Schlüssel anlegen|<table|sig-trustlist/);
+});
+
+// renderSigningKeys läuft hier in einem eigenen Kontext (klassisches Browser-Skript): mit Attrappen für api, can, view.
+function signingPage({ allowed, apiAnswer }) {
+  const calls = [];
+  const view = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  const paths = [];
+  const win = { stackFormat: { dateTime: (d) => String(d) } };
+  const ctx = vm.createContext({
+    window: win, console, view,
+    can: (p) => allowed.includes(p),
+    api: async (url) => { calls.push(url); if (apiAnswer instanceof Error) throw apiAnswer; return apiAnswer; },
+    loadingHtml: (t) => `<p class="loading">${t}</p>`,
+    setHeaderPath: (...p) => paths.push(p),
+    stackDialog: {},
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "public", "rmm-signing-ui.js"), "utf8"), ctx, { filename: "rmm-signing-ui.js" });
+  return { run: () => vm.runInContext("renderSigningKeys()", ctx), calls, view, paths };
+}
+
+test("renderSigningKeys ohne rmm.script.run: keine einzige Anfrage (kein 403, kein Konsolenfehler), Leerzustand mit Pfad im Kopf", async () => {
+  const forbidden = Object.assign(new Error("Dafür fehlt das Recht."), { status: 403 });
+  const p = signingPage({ allowed: ["rmm.view"], apiAnswer: forbidden });
+  await p.run();   // darf nicht werfen: kein ungefangener Fehler „Dafür fehlt das Recht.“
+  assert.deepEqual(p.calls, [], "ohne das Recht wird die Schlüssel-API gar nicht erst gefragt");
+  assert.match(p.view.innerHTML, /Signierschlüssel brauchen das Recht „Skripte ausführen“/);
+  assert.doesNotMatch(p.view.innerHTML, /Lädt Signierschlüssel/);
+  assert.equal(p.paths.length, 1);
+  assert.equal(JSON.stringify(p.paths[0]), JSON.stringify([["RMM", "#/rmm"], ["Konfiguration", "#/rmm/konfiguration"], "Signierschlüssel"]));
+});
+
+test("renderSigningKeys mit rmm.script.run: wie bisher – Schlüssel laden und die Seite zeichnen", async () => {
+  const data = {
+    user: "alice", admin: false, usable: 1, enforceKeys: 1, minMode: "off", modes: { warn: 0, enforce: 0 },
+    keys: [{ id: 1, name: "Hello", username: "alice", kidShort: "abcdefgh", created_at: "2026-10-01", last_used_at: null, revoked_at: null, trustlist: "active", own: true }],
+    trustlist: { present: false }, unsignedScripts: { count: 0, items: [] },
+  };
+  const p = signingPage({ allowed: ["rmm.view", "rmm.script.run"], apiAnswer: data });
+  await p.run();
+  assert.deepEqual(p.calls, ["/api/rmm/signing-keys"]);
+  assert.match(p.view.innerHTML, /<h1>Signierschlüssel<\/h1>/);
+  assert.match(p.view.innerHTML, /Meine Schlüssel/);
+  assert.match(p.view.innerHTML, /Hello/);
+  assert.doesNotMatch(p.view.innerHTML, /sig-no-right|Kein Zugriff/);
+});
+
+test("Navigation: der Eintrag Signierschlüssel steht nur mit dem Recht Skripte ausführen in der Seitenleiste", () => {
+  const sections = (allowed) => {
+    const ctx = vm.createContext({ window: {}, console, can: (p) => allowed.includes(p), escapeHtml: (s) => String(s), document: {} });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "public", "rmm-admin-ui.js"), "utf8"), ctx, { filename: "rmm-admin-ui.js" });
+    return vm.runInContext("RMM_ADMIN_SECTIONS()", ctx).flatMap((g) => g.items).map((i) => i.key);
+  };
+  assert.ok(!sections(["rmm.view"]).includes("signierschluessel"), "rmm-operator/lesend: kein Eintrag");
+  assert.ok(sections(["rmm.view", "rmm.script.run"]).includes("signierschluessel"));
+});
+
+test("Direktaufruf einer Route, die mit 403 endet: dispatchRoute meldet den Fehler schon — der Start reicht ihn nicht als „ungefangen“ weiter", () => {
+  const app = fs.readFileSync(path.join(__dirname, "public", "app.js"), "utf8");
+  // route() liefert dasselbe Versprechen, an dem dispatchRoute .catch hängt; ein `.then(() => route())` gäbe es an die Kette
+  // ohne Fänger zurück („Uncaught (in promise) Error: Dafür fehlt das Recht.“ beim Direktaufruf).
+  assert.match(app, /Promise\.all\(\[loadMe\(\), domReady\]\)\.then\(\(\) => \{ route\(\); \}\);/);
+  assert.doesNotMatch(app, /Promise\.all\(\[loadMe\(\), domReady\]\)\.then\(\(\) => route\(\)\)/);
 });

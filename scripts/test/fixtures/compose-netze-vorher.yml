@@ -1,0 +1,199 @@
+# Netz-Topologie von docker-compose.yml VOR der Segmentierung (Stand origin/main 69827420, 2026-10-02):
+# alle Dienste in „web", Postgres-Nutzer zusätzlich in „internal". Nur die Teile, die der
+# Netz-Wächter liest (Netze, Ports, build/image, Postgres- und URL-Variablen). Negativtest in
+# scripts/test/compose-networks.test.js: dieser Stand muss durchfallen.
+name: stack
+
+networks:
+  web:
+    external: true
+  internal:
+    internal: true
+
+services:
+  remote:
+    build: ./remote
+    image: "emha-remote:1.2.5"
+    networks:
+      - web
+  caddy:
+    image: "caddy:2-alpine"
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      - web
+  postgresql:
+    image: "docker.io/library/postgres:16-alpine"
+    networks:
+      - internal
+  authentik-server:
+    image: "ghcr.io/goauthentik/server:2026.8.3"
+    environment:
+      AUTHENTIK_POSTGRESQL__HOST: postgresql
+    networks:
+      - internal
+      - web
+  authentik-worker:
+    image: "ghcr.io/goauthentik/server:2026.8.3"
+    environment:
+      AUTHENTIK_POSTGRESQL__HOST: postgresql
+    networks:
+      - internal
+      - web
+  dashboard:
+    image: "caddy:2-alpine"
+    networks:
+      - web
+  pass:
+    build: ./pass
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+    networks:
+      - web
+  authbrand:
+    image: "caddy:2-alpine"
+    networks:
+      - web
+  shared:
+    image: "caddy:2-alpine"
+    networks:
+      - web
+  know:
+    build: ./know
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      SETTINGS_URL: "http://settings:3000"
+      PGHOST: postgresql
+    networks:
+      - internal
+      - web
+  doku:
+    build: ./doku
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      SETTINGS_URL: "http://settings:3000"
+      TICKETS_URL: "http://tickets:3000"
+      PGHOST: postgresql
+    networks:
+      - internal
+      - web
+  convert:
+    build: ./convert
+    networks:
+      - web
+  lookup:
+    build: ./lookup
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      TICKETS_URL: "http://tickets:3000"
+    networks:
+      - web
+  speak:
+    build: ./speak
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+    networks:
+      - web
+  share:
+    build: ./share
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      SETTINGS_URL: "http://settings:3000"
+    networks:
+      - web
+  go:
+    build: ./go
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      SETTINGS_URL: "http://settings:3000"
+      PGHOST: postgresql
+    networks:
+      - internal
+      - web
+  profile:
+    build: ./profile
+    environment:
+      SETTINGS_URL: "http://settings:3000"
+      PGHOST: postgresql
+    networks:
+      - internal
+      - web
+  status:
+    build: ./status
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      SETTINGS_URL: "http://settings:3000"
+      TICKETS_URL: "http://tickets:3000"
+    networks:
+      - web
+  labels:
+    build: ./labels
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      DOKU_URL: "http://doku:3000"
+      SETTINGS_URL: "http://settings:3000"
+    networks:
+      - web
+  sites-gateway:
+    build: ./sites
+    environment:
+      SETTINGS_URL: "http://settings:3000"
+    networks:
+      - web
+  sites-admin:
+    build: ./sites-admin
+    networks:
+      - web
+  customers:
+    build: ./customers
+    environment:
+      SETTINGS_URL: "http://settings:3000"
+      PORTAL_URL: "http://portal:3000"
+    networks:
+      - web
+  tickets:
+    build: ./tickets
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      SETTINGS_URL: "http://settings:3000"
+      RUNBOOKS_URL: "http://runbooks:3000"
+    networks:
+      - web
+  runbooks:
+    build: ./runbooks
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      SETTINGS_URL: "http://settings:3000"
+      TICKETS_URL: "http://tickets:3000"
+    networks:
+      - web
+  emergency:
+    build: ./emergency
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      DOKU_URL: "http://doku:3000"
+      SETTINGS_URL: "http://settings:3000"
+    networks:
+      - web
+  settings:
+    build: ./settings
+    environment:
+      AUTHENTIK_API_URL: "http://authentik-server:9000"
+      TICKETS_URL: "http://tickets:3000"
+      CUSTOMERS_URL: "http://customers:3000"
+    networks:
+      - web
+  portal:
+    build: ./portal
+    environment:
+      CUSTOMERS_URL: "http://customers:3000"
+      TICKETS_URL: "http://tickets:3000"
+      SETTINGS_URL: "http://settings:3000"
+      KNOW_URL: "http://know:3000"
+      EMERGENCY_URL: "http://emergency:3000"
+      RUNBOOKS_URL: "http://runbooks:3000"
+      STATUS_URL: "http://status:3000"
+      SHARE_URL: "http://share:3000"
+    networks:
+      - web

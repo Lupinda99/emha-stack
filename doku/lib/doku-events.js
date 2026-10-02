@@ -529,7 +529,7 @@ async function canaryTriggered(db, row, outbox = {}) {
 // row = Zeile aus rmm_maintenance mit customer_name/device_name/location_name (lib/maintenance-series.js
 // emitTransitions). Betreff je Bereich: Gerät (Geräteakte), Standort oder Kunde. Der Beginn geschieht von
 // selbst (Akteur system); endet das Fenster von Hand, steht der Beender als Akteur dabei. In `data` nur
-// Bereich, Ziel, Ende, Serie/Patches als Merker und der kurze Grund (≤ 200 Zeichen).
+// Bereich, Ziel, Ende und Serie/Patches als Merker — NIE der Freitext-Grund (siehe maintenanceData).
 function maintenanceSubject(row) {
   const base = publicBase();
   if (row.scope === "device" && row.general_device_id) return deviceSubject(row.customer_id, row.general_device_id, row.device_name);
@@ -547,12 +547,14 @@ function maintenanceTarget(row) {
   return String(name || (row.scope === "device" ? `Gerät ${row.general_device_id}` : row.scope === "location" ? `Standort ${row.location_id}` : `Kunde ${row.customer_id}`)).slice(0, 200);
 }
 
+// Der Grund („Serverumzug bei …“, was ein Techniker eben tippt) ist Freitext für Kollegen und bleibt im Verlauf der Wartung.
+// Ins Ereignis — und damit an Zeitleiste und Webhooks nach außen — gehört nur die Kennung: Bereich, Ziel, Ende, Merker
+// (Nachbesserung Welle G; die Aufmerksamkeit der Console lässt ihn aus demselben Grund weg).
 function maintenanceData(row) {
   return {
     scope: row.scope,
     target: maintenanceTarget(row),
     until: new Date(row.ends_at).toISOString(),
-    ...(String(row.reason || "").trim() ? { reason: String(row.reason).trim().slice(0, 200) } : {}),
     ...(row.series_id ? { series: true } : {}),
     ...(row.prefer_patching ? { patches: true } : {}),
   };

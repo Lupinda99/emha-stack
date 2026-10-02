@@ -137,7 +137,7 @@ test("CSV: Semikolon, Kopf mit Beschriftung, Zustand mit Zeichen, Formeln entsch
 
 // Abnahme Welle 2: Karte Dokumentation im Kunden-Überblick — „Erkannte Änderungen 3" führt auf die Geräte mit offenen Vorschlägen.
 test("Filter Erkannte Änderungen: nur Geräte mit offenen Vorschlägen, auch ohne Merker aus dem Lagebild", () => {
-  assert.deepEqual(Object.keys(T.EXTRA_FILTERS), ["vorschlaege"]);
+  assert.deepEqual(Object.keys(T.EXTRA_FILTERS), ["vorschlaege", "fernsteuerung"]);
   const rows = [
     row({ key: "a", suggestions: 2, flags: [] }),
     row({ key: "b", suggestions: 0, flags: ["gesund"] }),
@@ -145,4 +145,19 @@ test("Filter Erkannte Änderungen: nur Geräte mit offenen Vorschlägen, auch oh
     row({ key: "d", agentId: 4, rowKind: "agent" }),
   ];
   assert.deepEqual(T.filterProblem(rows, "vorschlaege").map((r) => r.key), ["a", "c"]);
+});
+
+// Nachbesserung Welle G (Befund 8): Attention „n Geräte nicht abgleichbar (Fernsteuerung)“ führt auf die Geräteliste, die
+// NUR die betroffenen Geräte zeigt (?filter=fernsteuerung) — vorher die ungefilterte Liste ohne Markierung.
+test("Filter Fernsteuerung nicht abgleichbar: nur Geräte mit einem Recht, das MeshCentral nicht bestätigen kann", () => {
+  assert.equal(T.EXTRA_FILTERS.fernsteuerung, "Fernsteuerung nicht abgleichbar");
+  const rows = [
+    row({ key: "a", meshUnsynced: true, flags: [] }),
+    row({ key: "b", meshUnsynced: false, flags: ["gesund"] }),
+    row({ key: "c", flags: ["offline"] }),
+    row({ key: "d", meshUnsynced: true, flags: ["offline"], rowKind: "device" }),
+  ];
+  assert.deepEqual(T.filterProblem(rows, "fernsteuerung").map((r) => r.key), ["a", "d"]);
+  assert.equal(T.matchesProblem(row({ meshUnsynced: 0 }), "fernsteuerung"), false);
+  assert.deepEqual(T.filterProblem(rows, "").map((r) => r.key), ["a", "b", "c", "d"], "ohne Filter alle");
 });

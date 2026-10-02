@@ -7690,7 +7690,10 @@ const domReady = document.readyState === "loading"
 // gelesen wird aber nur der Hash. Pfad → Hash (nav-map.js), dann routet legacyRedirect weiter.
 const pathHash = window.dokuNav && window.dokuNav.pathToHash(window.location.pathname, window.location.hash);
 if (pathHash) history.replaceState(null, "", "/" + window.location.search + pathHash);
-Promise.all([loadMe(), domReady]).then(() => route());
+// Nicht `.then(() => route())`: route() liefert das Versprechen, an dem dispatchRoute einen Fehler schon abfängt und als
+// „Kein Zugriff"/„Nicht gefunden" zeigt; es hier zurückzugeben hinge es an eine Kette ohne Fänger und meldete beim
+// Direktaufruf zusätzlich „Uncaught (in promise)" in der Konsole (Staging-Check Welle H, Befund 4).
+Promise.all([loadMe(), domReady]).then(() => { route(); });
 
 // ============================================================================
 // Geräte: gemeinsame Bausteine
@@ -7967,7 +7970,9 @@ function agentCardHtml(customerId, info, tokens, locations) {
       ${size ? `<p class="agent-hint">${info.version ? `Agent ${escapeHtml(info.version)}, ` : ""}${escapeHtml(size)}${info.files.msi.built ? `, bereitgestellt am ${escapeHtml(window.stackFormat.dateTime(info.files.msi.built))}` : ""}. Alle Kunden laden immer diese aktuelle Fassung.</p>` : ""}
 
       ${
-        meState.isAdmin
+        // Wer Zugänge ausstellen DARF (Recht des Servers, lib/enrollment-routes.js POST), sieht den Abschnitt — nicht nur die
+        // Administratorgruppe (Nachbesserung Welle G); ohne das Recht bliebe das Formular ein Knopf, der 403 liefert.
+        mayDownload
           ? `<details class="agent-advanced">
                <summary>Zugänge verwalten</summary>
                <p class="mt-3 mb-3 mx-0 text-sm measure muted">

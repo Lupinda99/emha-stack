@@ -96,7 +96,7 @@
     const cid = d.customerId;
     // Verlaufsliste (.feed-list): bricht in der schmalen ersten Spalte der Geräteseite sauber um. Das
     // Zeichen steht zusätzlich als Wort in der Zeile darunter (Vorlesehilfen hören das Wort).
-    const rows = items.map((it) => {
+    const rowHtml = (it) => {
       const v = stateView(it);
       const detail = String((it.detail && it.detail.text) || "");
       const sev = it.state === "deviation" ? ` · Schwere ${esc((SEVERITY[it.severity] || {}).word || it.severity)}` : "";
@@ -108,7 +108,16 @@
         <p><span class="${v.cls}">${esc(v.word)}</span>${sev}${detail ? ` — ${esc(detail)}` : ""}</p>
         <p>aus ${layerLinkHtml(it.layer, cid)}${action}</p>
       </li>`;
-    }).join("");
+    };
+    // Erfüllte Regeln einklappen (Nachbesserung Welle G): zwölf Regeln machten die Karte in der schmalen Spalte
+    // länger als die beiden anderen Spalten zusammen. Abweichungen, unbekannt und „noch nicht geprüft“ bleiben
+    // sichtbar; die erfüllten stehen in der gemeinsamen Gruppe (.feed-group, tokens.css) — Zeichen UND Wort.
+    const fulfilled = items.filter((it) => it.state === "ok");
+    const rows = items.filter((it) => it.state !== "ok").map(rowHtml).join("")
+      + (fulfilled.length
+        ? `<li class="st-ok"><details class="feed-group"><summary><span class="feed-head"><span class="feed-glyph" aria-hidden="true">✓</span><b>${fulfilled.length} erfüllt</b></span></summary>
+          <ul class="feed-list">${fulfilled.map(rowHtml).join("")}</ul></details></li>`
+        : "");
     const agent28 = items.some((it) => it.state === "unknown" && it.detail && it.detail.hint === "agent28");
     return `${open}${head}
       ${figureHtml(d.summary)}
@@ -183,11 +192,16 @@
       ? `<p class="health-figure m-0"><span class="status-fail">${sign("!")} ${plural(high, "Abweichung", "Abweichungen")} hoch</span> <span class="muted text-xs fw-normal">· bei ${plural(Number(o.highDevices || 0), "Gerät", "Geräten")} von ${Number(o.highCustomers || 0)} Kunden</span></p>`
       : `<p class="health-figure m-0"><span class="status-ok">${sign("✓")} Keine Abweichung mit Schwere hoch</span></p>`;
     const pct = o.percent === null || o.percent === undefined ? "noch kein Befund" : `${Number(o.percent)}&nbsp;% der geprüften Vorgaben erfüllt`;
-    const top = (o.top || []).map((r) => `<li><div class="stripe-row st-crit">
+    const top = (o.top || []).map((r) => {
+      // Kunde · Vorgabe · seit: umbrechen statt abschneiden (is-wrap, tokens.css); title trägt den vollen Text auch dort,
+      // wo die Zeile einzeilig bleibt (Handy).
+      const sub = [r.customerName, r.label, r.since ? `seit ${deDate(r.since)}` : ""].filter(Boolean).join(" · ");
+      return `<li><div class="stripe-row st-crit">
         <span class="stripe-row-icon">${SHIELD_ICON}</span>
         <span class="stripe-row-main"><a class="row-link stripe-row-name" href="${deviceHref(r.customerId, r)}">${esc(r.name)}</a>
-          <span class="stripe-row-sub">${esc([r.customerName, r.label, r.since ? `seit ${deDate(r.since)}` : ""].filter(Boolean).join(" · "))}</span></span>
-        <span class="stripe-row-counts">${stateHtml({ state: "deviation", severity: "high" })}</span></div></li>`).join("");
+          <span class="stripe-row-sub is-wrap" title="${esc(sub)}">${esc(sub)}</span></span>
+        <span class="stripe-row-counts">${stateHtml({ state: "deviation", severity: "high" })}</span></div></li>`;
+    }).join("");
     return `${open}${head}${line}
       <p class="mt-1 mb-0 text-sm">${pct} <span class="muted">(${Number(o.devices || 0)} Geräte bei ${Number(o.customers || 0)} Kunden, ${Number(o.unknown || 0)} Prüfungen unbekannt)</span></p>
       ${top ? `<h3 class="kv-heading">Älteste Abweichungen hoch</h3><ul class="stripe-list">${top}</ul>` : ""}
@@ -304,14 +318,38 @@
           ${opt("", inheritedText(inherited[kind], catalog), state)}${opt("on", "an", state)}${opt("off", "aus", state)}
         </select></div>
       <div class="stack" data-rule-detail${state === "on" ? "" : " hidden"}>
-        <div class="field"><label for="${id}-severity">Schwere</label>
-          <select id="${id}-severity" data-rule-field="severity">${["high", "medium", "low"].map((s) => opt(s, (catalog.severityLabels || {})[s] || s, sev)).join("")}</select>
-          <p class="hint">Hoch meldet eine neue Abweichung als Ereignis (Zeitleiste, Webhook).</p></div>
-        <div class="field"><label for="${id}-applies">Gilt für</label>
-          <select id="${id}-applies" data-rule-field="applies">${Object.entries(catalog.appliesTo || {}).map(([k, label]) => opt(k, label, applies)).join("")}</select></div>
+        <div class="field-row is-1-2">
+          <div class="field"><label for="${id}-severity">Schwere</label>
+            <select id="${id}-severity" data-rule-field="severity">${["high", "medium", "low"].map((s) => opt(s, (catalog.severityLabels || {})[s] || s, sev)).join("")}</select></div>
+          <div class="field"><label for="${id}-applies">Gilt für</label>
+            <select id="${id}-applies" data-rule-field="applies">${Object.entries(catalog.appliesTo || {}).map(([k, label]) => opt(k, label, applies)).join("")}</select></div>
+        </div>
         ${configHtml}
       </div>
     </fieldset>`;
+  }
+
+  // Grobe Höhe eines Feldblocks in px (Beschreibung + Auswahl; aufgeklappt zusätzlich Schwere/Gilt für und die
+  // Einstellung der Regel; gemessen bei 1440 px) — nur dafür, die beiden Spalten des Formulars gleich hoch zu verteilen.
+  function ruleBlockWeight(kind, { catalog, own }) {
+    const def = catalog.ruleKinds[kind];
+    const mine = (own || []).find((r) => r.kind === kind);
+    const f = fieldOf(kind, catalog);
+    let h = 165 + (def.agent28 ? 45 : 0);
+    if (mine && mine.active) h += 65 + (f ? (f.type === "int" ? 130 : 230) : 0);
+    return h;
+  }
+  // Index, ab dem die zweite Spalte beginnt: die Reihenfolge bleibt, die Höhen beider Spalten liegen so nah wie
+  // möglich beieinander; bei Gleichstand bekommt die linke Spalte mehr (15 gleich hohe Blöcke → 8 | 7).
+  function columnSplit(weights) {
+    const total = weights.reduce((a, b) => a + b, 0);
+    let best = Math.ceil(weights.length / 2), bestDiff = Infinity, left = 0;
+    for (let k = 1; k < weights.length; k++) {
+      left += weights[k - 1];
+      const diff = Math.abs(left - (total - left));
+      if (diff <= bestDiff) { best = k; bestDiff = diff; }
+    }
+    return best;
   }
 
   function rulesFormHtml({ catalog, own = [], above = [] }) {
@@ -319,11 +357,15 @@
     const groups = catalog.ruleGroups || [];
     const kinds = Object.keys(catalog.ruleKinds).sort((a, b) => groups.indexOf(catalog.ruleKinds[a].group) - groups.indexOf(catalog.ruleKinds[b].group));
     const templates = Object.entries(catalog.ruleTemplates || {});
-    return `<p class="m-0 muted measure">Soll-Vorgaben beschreiben, wie ein sicheres Gerät aussieht. Der Abgleich vergleicht sie täglich und nach jedem Inventar mit dem, was die Geräte melden — behoben wird nichts automatisch. Ohne eigene Vorgabe gilt, was darüber eingestellt ist (Vorgabe: aus).</p>
+    // Zwei Spalten in Katalogreihenfolge, nach Höhe verteilt (.field-groups.is-columns, tokens.css): keine Lücke neben
+    // einer aufgeklappten Regel; auf dem Handy stehen beide untereinander, in derselben Reihenfolge.
+    const blocks = kinds.map((k) => ruleBlockHtml(k, { catalog, own, inherited }));
+    const half = columnSplit(kinds.map((k) => ruleBlockWeight(k, { catalog, own })));
+    return `<p class="m-0 muted measure">Soll-Vorgaben beschreiben, wie ein sicheres Gerät aussieht. Der Abgleich vergleicht sie täglich und nach jedem Inventar mit dem, was die Geräte melden — behoben wird nichts automatisch. Ohne eigene Vorgabe gilt, was darüber eingestellt ist (Vorgabe: aus). Die Schwere „hoch“ meldet eine neue Abweichung zusätzlich als Ereignis (Zeitleiste, Webhook).</p>
       ${templates.map(([key, t]) => `<div class="cluster"><button type="button" class="btn btn-secondary btn-sm" data-gs-template="${esc(key)}">${esc(t.label)} übernehmen …</button>
         <span class="text-sm muted">${esc(t.description)}</span></div>`).join("")}
       <p class="m-0 text-sm" data-gs-template-note role="status" aria-live="polite"></p>
-      <div class="field-groups">${kinds.map((k) => ruleBlockHtml(k, { catalog, own, inherited })).join("")}</div>`;
+      <div class="field-groups is-columns"><div class="field-col">${blocks.slice(0, half).join("")}</div><div class="field-col">${blocks.slice(half).join("")}</div></div>`;
   }
 
   // „Soll-Vorgaben: 12 an, 1 aus“ für die Übersicht der Richtlinien.
@@ -337,7 +379,7 @@
 
   const api = {
     STATE, stateHtml, severityHtml, deviceHref, scriptHref, layerHref, legendHtml, deviceCardHtml, customerSectionHtml, overviewCardHtml,
-    inheritedRules, inheritedText, parseList, parseVersions, formatVersions, ruleFromValues, checkRuleValues, rulesFormHtml, rulesSummaryText, deDate,
+    inheritedRules, inheritedText, parseList, parseVersions, formatVersions, ruleFromValues, checkRuleValues, rulesFormHtml, rulesSummaryText, deDate, columnSplit, ruleBlockWeight,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuGrundschutz = api;

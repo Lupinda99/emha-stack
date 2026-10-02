@@ -8,6 +8,114 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Welle I (2026-10-02): Netz-Segmentierung, Nachbesserungen Welle G und H
+
+Aus den Paketen I1 Netz-Segmentierung Stufe 1, Q2 Nachbesserung Welle G (aus Browser-Check und Review der Welle G)
+und Q3 Nachbesserung Welle H (aus dem Browser-Check der Welle H auf dem Staging-Klon: 0 hoch, 0 mittel, 7 niedrig,
+2 Hinweise; nicht live prüfbar blieb der echte Signierfluss mit einem Agenten 2.8). Keine neuen Funktionen, Routen oder
+Env-Schlüssel. Migration: doku 077.
+
+#### Sicherheit
+- **Docker-Netze nach Aufgabe getrennt** statt eines gemeinsamen Netzes `web`: `edge` (Caddy und Apps),
+  `db` (Postgres ↔ know, doku, go, profile; ohne Internet), `auth-db` (Postgres ↔ Authentik; ohne
+  Internet), `auth` (Caddy, authbrand, settings ↔ Authentik), `remote` (Caddy, doku ↔ MeshCentral).
+  Eine App mit Lücke erreicht Authentik, MeshCentral und Postgres nicht mehr, außer sie braucht es.
+  Netzplan, Kanten-Tabelle und Runbook: `docs/betrieb/netze.md`.
+- Authentik nimmt `X-Forwarded-*` aus allen privaten Bereichen an (neue Netze bekommen freie Subnetze,
+  auch 192.168.x); erreichbar ist es nur noch für Caddy, authbrand und settings.
+- Wächter `scripts/test/compose-networks.test.js` und CI-Schritt mit `docker compose config`: jede
+  Dienst-zu-Dienst-Verbindung aus dem Code braucht einen Eintrag in `scripts/netze/netzplan.json` und
+  ein gemeinsames Netz; Infrastruktur erreicht nur, wer laut Plan darf.
+- Betrieb: beim Ausrollen erzeugt `docker compose up -d` jeden Container einmal neu (kurze
+  Unterbrechung). Kein Netz ist mehr extern — `install.sh` legt keins mehr an (früher `web`), das
+  ungenutzte `netz_anlegen` ist entfallen. Keine Migration, keine neuen Env-Schlüssel.
+
+#### Geändert
+- **doku – Geräteseite ohne „RMM ansehen“** (Hinweis 8, vorbestehend): Messwerte (Prozessor, Arbeitsspeicher, Laufwerke),
+  Defender/Firewall/BitLocker, Neustart und angemeldeter Benutzer, offene Alarme und die Befehle im Verlauf gibt es nur noch
+  mit `rmm.view`. `GET /api/general-devices/:id/detail` liefert sie ohne das Recht nicht (`metrics: null`, `alerts: []`, im
+  Verlauf nur die Änderungen an den Feldern des Geräts) und fragt `rmm_device_metrics`/`rmm_alerts` gar nicht erst ab; die
+  Oberfläche blendet die Abschnitte aus (Reiter **Alarme** und Details › **Laufwerke** fehlen, die linke Spalte zeigt nur
+  das Netzwerk aus der Dokumentation) und zeigt nie ein „Keine offenen Alarme“/„Noch keine Messwerte“, das nur das fehlende
+  Recht verdeckt. Dieselbe Abfrage des Verlaufs (`lib/device-audit.js`) nutzt die Scan-Seite: ohne Recht keine Befehle in den
+  letzten Aktivitäten. Die Route wohnt jetzt in `lib/device-detail-routes.js` (unverändert verschoben, nur mit dem Recht-Zweig).
+  Review Welle I: auch der **Agent im Gerätekopf** (Rechnername, Version, Kontakt, Freigabe, Quarantäne) und das
+  **Live-Inventar** (Hardware und BIOS) kommen nur noch mit `rmm.view` (`agent: null`, `liveInventory: null`, keine Abfrage
+  danach) — wie die Scan-Seite. Der Kopf sagt ohne das Recht „– Zustand nur mit RMM-Recht“ statt „ohne Agent“, die Karte
+  „Kein Agent“ und der Platzhalter „Live-Inventar … hat keinen“ erscheinen nicht. Die Vorschläge zur Datenpflege bleiben.
+- **doku – Seite Signierschlüssel ohne „Skripte ausführen“** (Befund 4): statt der allgemeinen „Kein Zugriff“-Seite plus eines
+  ungefangenen Fehlers in der Konsole ein Leerzustand „Signierschlüssel brauchen das Recht Skripte ausführen“, ohne eine
+  Anfrage an die Schlüssel-API (kein 403); der Eintrag in der Seitenleiste fehlt ohne das Recht weiter. Ursache des
+  ungefangenen Fehlers war der Start der Oberfläche (`.then(() => route())` reichte das schon behandelte Versprechen weiter) —
+  das betraf jede Seite, die beim Direktaufruf mit 403/404 endet.
+- **doku – Befehl anlegen im Modus „warnen“** (Befund 5): der Hinweis „Unsigniert gesendet …“ erscheint sofort nach dem
+  Anlegen, nicht erst nach der Zustellung (bei einem Offline-Gerät bis zu 25 s). Die Werkzeuge (`rmmRun`) und „Skript
+  ausführen“ legen den Befehl ohne `wait` an und warten danach über `GET /api/commands/:id?wait=25` — dieselbe
+  Gesamtwartezeit, die Zustell-Logik des Servers bleibt unberührt.
+- **doku – Köderkarte bei Agent vor 2.8** (Befund 6): statt des grünen „✓ keine Auslösung“ steht neutral „– Köder erst ab
+  Agent 2.8“ (kein Schutz vortäuschen).
+- **Handy – Richtlinien-Karten** (Befund 7, vorbestehend): Einstellungsname und Hilfetext stehen auf den Karten unter
+  640 px untereinander (Titelzelle `data-card="title"` in Kunde › RMM-Einstellungen › Richtlinie und Gerät › Einstellungen ›
+  Richtlinie), nicht mehr Buchstabe für Buchstabe in zwei schmalen Spalten. Dazu `shared/tokens.css` (nur im Handy-Block):
+  die Titelzelle einer Kartenzeile ohne Etikett daneben schrumpft nicht mehr auf 0 px (`min-width: 1px`) — das betraf auch
+  andere Titelzeilen ohne Status (RMM › Gruppen, Mitglieder). Desktop unverändert.
+- **doku – Kachel „Befehlswarteschlange“ in status** (Prod-Check Hinweis c): stand seit Tagen auf „gestört“ (24 wartend,
+  ältester seit 96 min), weil die erfundenen Agenten der Demo-Kunden nie Befehle abholen. `GET /metrics` zählt jetzt nur
+  wartende Befehle echter Kunden innerhalb ihrer Gültigkeit (`doku/lib/queue-metrics.js`) — Demo-Kunden und noch nicht
+  aufgeräumte abgelaufene Befehle nicht; die Namen der Kennzahlen bleiben. Der Aufräumlauf setzt abgelaufene Befehle auch bei
+  Demo-Kunden schon auf „abgelaufen“ (jede Minute), mehr war dafür nicht nötig.
+- **Statuswörter erreichen 4,5:1** (Prod-Check Hinweis d): „erledigt“ (4,14) und „Warnung“ (4,36) im hellen, „wartet“ (4,24)
+  im dunklen Thema — die Farben standen auf getönten Flächen (`--surface-2`, eigene Pille). `--ok` #3f7d4e → #3b7549, `--warn`
+  #856009 → #815d09 (hell), `--accent` #5b9bd5 → #64a1d7 (dunkel) in `shared/tokens.css`; `scripts/test/status-contrast.test.js`
+  rechnet nach und ist am Browser-Messwert geeicht. (`remote/theme/theme.css` und die PDF-Farben führen eigene Kopien der
+  Hexwerte und bleiben unverändert.)
+
+#### Behoben
+- **customers/doku/dashboard – RMM-Inhalte nur mit „RMM ansehen“** (mittel): Nutzer ohne `rmm.view` sahen die
+  Kennzahlen „Offene Alarme“ und „Geräte offline“, in „Offene Probleme“ die Einträge aus doku (Agent offline,
+  Virenschutz, Backup, verbotene Software, Zugänge, Abgleiche, Dauerwartung), Heute und Glocke sowie die Cockpit-Zeilen
+  „stille Rechner“. doku kennzeichnet jetzt seine Einträge mit dem nötigen Recht (`perm`; gesperrt ist der Vorgabewert,
+  frei bleiben nur Fristen für Lizenzen, Garantien, Ablaufdaten und Zugangsdaten-Erneuerung), customers filtert beim
+  Ausliefern je Aufrufer: eine Rechteänderung wirkt sofort, ohne Rechteauskunft bleibt es zu, Administratoren sehen alles,
+  `perm` verlässt den Kundenstamm nie. Das Dashboard blendet beide Kennzahlen ohne das Recht aus (Antwortfeld
+  `restricted`), statt ein „0 · Nichts offen“ zu zeigen. Mit Recht bleiben Zahlen und Einträge unverändert. Übergang
+  beim Ausrollen: ein doku ohne Kennzeichnung verliert für Nutzer ohne Recht trotzdem die bekannten RMM-Zeilen.
+  Handbuch „Benutzer und Rechte“ und „Anmelden und bedienen“.
+- **doku – Aktivitäten**: die Wartungs-Einträge heißen auch für Nutzer ohne RMM-Recht und auf der Scan-Seite „Wartung
+  gestartet“, „Wartung beendet“, „Wartungsserie angelegt/gelöscht …“ statt `maintenance-started` (eine Wörterliste
+  für Feed und Verlauf; Unbekanntes heißt „Geändert“, nie der rohe Schlüssel).
+- **doku – Karte Grundschutz auf der Geräteseite**: erfüllte Regeln sind unter „n erfüllt“ eingeklappt; Abweichungen
+  und Unbekanntes bleiben sichtbar.
+- **doku – Editor „Soll-Vorgaben“**: Speichern und Abbrechen stehen in einem fixierten Fuß (immer sichtbar, auch im
+  Formular mit Raster), die Regelblöcke füllen zwei Spalten ohne Lücken, Schwere und „Gilt für“ stehen ab 560 px
+  nebeneinander, auf dem Handy untereinander und kompakt. Bausteine `.dialog-foot`, `.field-groups.is-columns`,
+  `.field-row.is-1-2` in `tokens.css`, beschrieben in `design.html`.
+- **doku – Wartungsdialog**: prüft vorab im Dialog, ob ein Fenster länger als 30 Tage dauert, ob das Enddatum der
+  Serie in der Vergangenheit liegt und ob die Serie die ganze Woche abdeckt (mit den Texten des Servers); lehnt der Server
+  ab, bleibt der Dialog offen, die Eingaben bleiben, der Fehlertext steht im Dialog.
+- **doku – Lagebild-Karte Grundschutz**: die Zeile „Kunde · Vorgabe · seit“ bricht um (ab 641 px) und trägt den ganzen
+  Text als Hinweis, statt abgeschnitten zu werden; das Handy bleibt wie bisher.
+- **doku – „n Geräte nicht abgleichbar (Fernsteuerung)“**: der Eintrag nennt die Geräte (bis drei, dann „und n
+  weitere“) und führt auf die Geräteliste des Kunden, die nur die betroffenen zeigt (`?filter=fernsteuerung`).
+- **tickets – Monatsbericht-PDF**: ein Tabellenkopf bleibt nicht mehr allein am Seitenende (Umbruch vor der Tabelle,
+  z. B. vor „Fristen“), und „Abgerechnet“ bricht nicht mehr mitten im Wort um.
+- **tickets – Monatsbericht auf dem Bildschirm** zeigt den Block „Sicherheits-Grundschutz“ wie das PDF. Entscheidung:
+  den Kundenbericht darf weiter erzeugen, wer Monatsberichte sehen darf — auch ohne „RMM ansehen“ (Lieferung an den
+  Kunden, keine RMM-Bedienung); ein Test hält das fest. Handbuch „Berichte und Monatsbericht“.
+- **doku – Review-Reste**: die Zugangsliste (`/api/customers/:id/enrollment-profiles`) lehnt eine ungültige Kunden-ID mit 400
+  ab statt 500; „Zugang ausstellen“ erscheint für jeden mit dem Recht `rmm.enrollment.manage`, nicht nur für die
+  Administratorgruppe; Grundschutz Firewall: ein ausdrücklich ausgeschaltetes Profil ist eine Abweichung, auch wenn
+  der Agent die übrigen nicht lesen konnte; der Abgleich sperrt vor dem Rechnen (zwei gleichzeitige Läufe überschrieben
+  sich); eine leere Knotenliste von MeshCentral gilt als Fehler und nicht als „alle ohne Knoten“; die Wartungsliste
+  zeigt Einzelfenster vor den Serienterminen und meldet `total`/`truncated` samt Hinweis „Angezeigt werden n von m“;
+  `maintenance.started/-ended` tragen keinen Freitext-Grund mehr (Zeitleiste, Webhooks); Migration 077 setzt für Fenster,
+  die beim Einspielen von 066 schon liefen, auch die Ende-Marke (kein „Wartung beendet“ ohne „Wartung begonnen“).
+- Seite Signierschlüssel, Vertrauensliste: „… erst nach dem nächsten Hochladen kann können sie signieren.“ (Befund 1) —
+  jetzt „können sie“ bzw. „kann er“.
+- Attention „1 unsignierte Befehl in 24 h“ (Befund 2) — Singular „1 unsignierter Befehl“.
+- Hochladen der Vertrauensliste mit der unsignierten Exportdatei (Befund 3): „Die Datei ist nicht signiert – erst mit
+  sign-trustlist.mjs signieren“ statt „Feld trustlist fehlt“; alle anderen Ablehnungen unverändert.
+
 ### Welle H (2026-10-02): signierte Befehle, Agent 2.8, Köderdateien
 
 Aus den Paketen H3 Agent 2.8.0 (gebaut, Rollout nach Code-Signing), H2 Signierte RMM-Befehle und H4 Grundschutz-2.

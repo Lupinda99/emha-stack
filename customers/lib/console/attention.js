@@ -8,6 +8,13 @@
 //   - kein Zugriff     → taucht NIRGENDS auf; das Modul wird gar nicht erst gefragt
 // Ein stilles Weglassen der zweiten Gruppe wäre ein Sicherheitsproblem in der anderen Richtung:
 // ein kritischer Alarm verschwände, weil eine Anfrage scheiterte, und niemand merkte es.
+//
+// Feinere Rechte INNERHALB eines Moduls (Nachbesserung Welle G): ein Modul kann einen Eintrag mit `perm`
+// kennzeichnen — dem Schlüssel des Rechts, das zum Sehen nötig ist (doku: "rmm.view" für alles aus dem RMM).
+// Der Fan-out-Zwischenspeicher hält die Antwort des Moduls je Aufrufer UND Gruppen (groupScope), die Prüfung
+// geschieht aber nicht im Zwischenspeicher, sondern JEDES MAL beim Ausliefern: Admins sehen alles, alle anderen
+// nur Einträge ohne `perm` oder mit einem Recht, das ihre Rollen enthalten. Ohne Rechteauskunft gilt die
+// leere Menge (fail-closed, wie die Timeline). `perm` selbst verlässt den Kundenstamm nicht.
 "use strict";
 
 const { fanout, sanitizeAttentionItems, bySeverityThenSince } = require("./fanout");
@@ -23,6 +30,32 @@ const FINDING_PROBLEM = {
   unadoptiert: "Kunden einer App sind dem Kundenstamm nicht zugeordnet",
   waise: "Kundendatensatz ohne Gegenstück im Kundenstamm",
 };
+
+// Rechte, die Einträge dieser Queue sperren können. Die Antwort nennt davon die, die der Aufrufer NICHT hat
+// (`restricted`), damit die Oberfläche nichts anbietet, was sie ihm nicht zeigen darf — im Dashboard die
+// Kennzahlen „Offene Alarme“ und „Geräte offline“, sonst stünde dort ein ehrlich gemeintes „0 · Nichts offen“.
+const GATED_PERMS = ["rmm.view"];
+
+// Rechtemenge, die für den Aufrufer gilt: null = alles (Admin), sonst die übergebene Menge; fehlt sie, die leere.
+function permissionSet(groups, perms) {
+  if (Array.isArray(groups) && groups.includes("admins")) return null;
+  return perms instanceof Set ? perms : new Set();
+}
+
+// Nur die Einträge, die der Aufrufer sehen darf, ohne das Feld `perm`.
+function visibleItems(items, have) {
+  const out = [];
+  for (const item of items) {
+    if (!item.perm) {
+      out.push(item);
+      continue;
+    }
+    if (have && !have.has(item.perm)) continue;
+    const { perm, ...rest } = item;
+    out.push(rest);
+  }
+  return out;
+}
 
 // Die eigenen Befunde des Kundenstamms: offene Einträge aus `reconcile_findings`. Sie stehen im
 // selben Schema wie die Einträge der Module, damit die Oberfläche nur ein Format kennt.
@@ -135,7 +168,7 @@ function eventItems(db, { groups = [], env = process.env, now = Date.now() } = {
   return out;
 }
 
-async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", secret, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
+async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", perms, secret, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
   const mods = allowedWithCapability("attention", groups);
   const { results, degraded } = await fanout(mods, {
     capability: "attention",
@@ -147,6 +180,11 @@ async function attention(db, { groups = [], actor = "", customer = null, mine = 
   let items = [];
   for (const r of results) items = items.concat(sanitizeAttentionItems(r.data, r.slug));
   items = items.concat(ownItems(db, { env }), scrubItems(db, { env }), eventItems(db, { groups, env }));
+
+  // Rechte je Aufrufer, VOR allem anderen: Kundenfilter, „meine Arbeit“, die Kappung und die Zählung
+  // „ohne Befund“ sehen nur noch, was der Aufrufer sehen darf.
+  const have = permissionSet(groups, perms);
+  items = visibleItems(items, have);
 
   if (customer) items = items.filter((i) => i.customer && i.customer.id === customer);
 
@@ -176,9 +214,10 @@ async function attention(db, { groups = [], actor = "", customer = null, mine = 
     degraded,
     healthy: { modules: quiet, summary: quiet === 1 ? "1 System ohne Befund" : `${quiet} Systeme ohne Befund` },
     generatedAt: new Date().toISOString(),
+    restricted: have ? GATED_PERMS.filter((key) => !have.has(key)) : [],
   };
   if (mineItems) result.mine = mineItems.slice(0, MAX_TOTAL);
   return result;
 }
 
-module.exports = { attention, ownItems, scrubItems, eventItems, TTL_MS, FINDING_PROBLEM };
+module.exports = { attention, ownItems, scrubItems, eventItems, permissionSet, visibleItems, TTL_MS, FINDING_PROBLEM, GATED_PERMS };

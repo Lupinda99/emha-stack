@@ -11,7 +11,7 @@
 # Diese Datei ist bewusst nur die Hülle: Argumente, Reihenfolge, Ausgabe. Die Logik steht in
 # scripts/install/lib.sh und wird von scripts/install/test.sh geprüft.
 #
-# Idempotent: ein zweiter Lauf erkennt .env, Netze, Rollen und Cron-Einträge und lässt sie in
+# Idempotent: ein zweiter Lauf erkennt .env, Rollen und Cron-Einträge und lässt sie in
 # Ruhe. Ein vorhandenes Secret wird nie überschrieben.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -129,8 +129,10 @@ fi
 # --- 4. Host vorbereiten -----------------------------------------------------------------------
 
 schritt "Docker-Netze"
-# "web" ist in docker-compose.yml als extern deklariert und muss vor dem Start existieren.
-netz_anlegen web
+# Die Netze des Stacks (edge, db, auth-db, auth, remote — docs/betrieb/netze.md) legt docker compose
+# beim ersten `up` selbst an; keines ist mehr extern deklariert. Das frühere externe Netz „web"
+# braucht seit der Netz-Segmentierung (2026-10) niemand mehr.
+hinweis "legt docker compose beim Start an (edge, db, auth-db, auth, remote)"
 
 schritt "Verzeichnisse auf dem Host"
 for eintrag in $HOST_VERZEICHNISSE; do

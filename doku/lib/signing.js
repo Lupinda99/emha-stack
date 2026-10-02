@@ -931,7 +931,7 @@ async function attentionItems(db, { link, customer }) {
     items.push({
       id: `doku:signature-unsigned:${u.customer_id}`, dedupeKey: `signature-unsigned:${u.customer_id}`, severity: "info", module: "doku",
       customer: customer(u.customer_id), object: { type: "Befehle", label: "Signierte Befehle", url },
-      problem: `${u.n} unsignierte ${u.n === 1 ? "Befehl" : "Befehle"} in 24 h`,
+      problem: `${u.n} ${u.n === 1 ? "unsignierter Befehl" : "unsignierte Befehle"} in 24 h`,
       since: new Date(u.since).toISOString(),
       impact: "Richtlinie „Signierte Befehle: warnen“: diese Befehle liefen ohne gültige Signatur — mit „erzwingen“ würde das Gerät sie ablehnen.",
       owner: null, ownerName: null, action: { label: "Aktivitäten ansehen", url }, kind: "pruefung",

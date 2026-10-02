@@ -14,14 +14,19 @@
 // wenn der Agent nach der ersten Wartezeit noch nichts geliefert hat — die Oberfläche kann dann
 // sagen, dass das Gerät vermutlich aus ist, statt stumm zu hängen.
 async function rmmRun(agentId, type, params = {}, { onWaiting, rounds = 3 } = {}) {
+  // Anlegen ohne Wartezeit: die Antwort — und ein Hinweis wie „Unsigniert gesendet …“ (Modus warnen), den api() mit der Antwort
+  // zeigt — kommt sofort. Mit `wait: 25` im POST hing sie bei einem Offline-Gerät bis zu 25 s an der Zustellung (Staging-Check
+  // Welle H, Befund 5). Gewartet wird danach über GET /api/commands/:id?wait=25: dieselbe Gesamtwartezeit, die Zustell-Logik
+  // des Servers bleibt unberührt.
   let c = await api(`/api/agents/${agentId}/commands`, {
     method: "POST",
-    body: JSON.stringify({ type, params, wait: 25 }),
+    body: JSON.stringify({ type, params }),
   });
   // Bedenkzeit (rmm-hold-ui.js): nicht warten — der Befehl geht frühestens nach Ablauf raus.
   if (c && c.held) { rmmHoldNotice(c); return c; }
-  for (let i = 0; i < rounds && !c.done; i++) {
-    if (onWaiting) onWaiting(c);
+  for (let i = 0; i <= rounds && !c.done; i++) {
+    // „Gerät vermutlich aus“ erst, wenn die erste Wartezeit ohne Ergebnis blieb.
+    if (i > 0 && onWaiting) onWaiting(c);
     c = await api(`/api/commands/${c.id}?wait=25`);
   }
   return c;
@@ -695,7 +700,7 @@ async function mountDevicePolicy(el, data, opts = {}) {
             const src = eff.sources[k];
             const help = k === "remoteLevel" ? (def.valueHelp || {})[eff.values[k]] : def.help;
             return `<tr>
-              <th scope="row" data-label="Einstellung">${escapeHtml(def.label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
+              <th scope="row" data-label="Einstellung" data-card="title">${escapeHtml(def.label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
               <td data-label="Wert"><strong>${escapeHtml(policyValueText(def, eff.values[k]))}</strong></td>
               <td data-label="Woher">${src && src.scope === "device" ? rmmStatusBadge("info", "an diesem Gerät eingestellt") : policyOriginHtml(layerOf(src))}</td>
             </tr>`;
@@ -963,15 +968,25 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, setti
       </div>
       <div class="stack" role="tabpanel" id="pol-panel-soll" aria-labelledby="pol-tab-soll"${onSoll ? "" : " hidden"}>${gsRulesPanelHtml(gs)}</div>`
     : `${intro}${policyInheritFoldHtml()}${policyFieldsHtml(ctx)}`;
+  // Der Fuß (.dialog-foot) klebt am unteren Fensterrand, solange das Formular länger ist als das Fenster (tokens.css):
+  // Speichern/Abbrechen und die Fehlermeldung sind immer erreichbar (Nachbesserung Welle G). Er sitzt in einem
+  // Blockbehälter (.stack) statt direkt im Formular, weil shared/form-layout.js das Formular zum Raster macht und
+  // ein klebendes Rasterkind nur innerhalb seiner eigenen Zeile kleben könnte. „Richtlinie entfernen …“ steht
+  // bewusst NICHT im klebenden Fuß: eine Handlung, die man nicht aus Versehen treffen soll, gehört nicht
+  // dauerhaft unter den Daumen (und hielt den Fuß auf dem Handy zweizeilig).
   const saved = await rmmDialog(`
     <h2>${escapeHtml(title)}</h2>
-    <form id="pol-form" class="stack" novalidate>
-      ${body}
-      <p class="field-error" id="pol-error" role="alert" hidden></p>
-      <div class="cluster">
-        <button type="submit" class="btn btn-primary">Speichern</button>
-        <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
-        ${removable ? `<button type="button" class="btn btn-danger ml-auto" data-pol-remove>Richtlinie entfernen …</button>` : ""}
+    <form id="pol-form" novalidate>
+      <div class="stack">
+        ${body}
+        ${removable ? `<div class="cluster"><button type="button" class="btn btn-danger ml-auto" data-pol-remove>Richtlinie entfernen …</button></div>` : ""}
+        <div class="dialog-foot">
+          <p class="field-error" id="pol-error" role="alert" hidden></p>
+          <div class="cluster">
+            <button type="submit" class="btn btn-primary">Speichern</button>
+            <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
+          </div>
+        </div>
       </div>
     </form>`, "pol-form", async (form) => {
     const errEl = form.querySelector("#pol-error");

@@ -11,6 +11,7 @@
 "use strict";
 
 const expiry = require("./enrollment-expiry");
+const { isValidId } = require("../id-param");
 
 const NAME_MAX = 120;
 
@@ -56,6 +57,9 @@ function register(app, deps) {
     // wie oft sie benutzt wurden und wie sie heißen. Mindestens rmm.view — die Dateien darunter
     // (msi/package/script) verlangen das deutlich schwerere rmm.enrollment.manage.
     if (!requirePermission(req, res, "rmm.view")) return;
+    // Die Form der ID prüft die Route selbst (Nachbesserung Welle G): app.param in server.js fängt sie zwar schon ab, doch ein Text
+    // wie „abc“ darf auch ohne diese zentrale Prüfung nie bis in die Abfrage (und als 500) durchkommen.
+    if (!isValidId(req.params.id)) return res.status(400).json({ error: "Ungültige ID" });
     const { rows } = await pool.query(
       `SELECT p.id, p.name, p.location_id, p.enabled, p.expires_at, p.max_uses, p.use_count,
               p.last_used_at, p.revoked_at, p.created_by, p.created_at, p.auto_approve, p.purpose, p.token_hash, p.token_enc, p.customer_id,

@@ -263,6 +263,18 @@ mit Agent (und Recht), Alarme, Aktivitäten und Dokumentation nur bei dokumentie
 | Dokumentation | Zugänge, Schrank, Tickets, Runbooks, Notfallplan, Überwachung, Wissen, Dokumente und Verknüpfungen (siehe [So hängt alles zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)) |
 | Einstellungen | Allgemein (Daten der Dokumentation, Bearbeiten, Standort zuweisen, Tags) · Richtlinie (Wert und Herkunft jeder Einstellung) · Agent (Inventar und Messwerte jetzt, Dienst neu starten, Quarantäne, Sperren, Deinstallieren, Befehle) · Wartung (Wartungsmodus, Neustart) |
 
+**Ohne das Recht „RMM ansehen“** zeigt die Geräteseite nur, was die Dokumentation selbst weiß: Stammdaten,
+Netzwerk (IP und MAC aus der Dokumentation), Aus der Dokumentation, Hardware und BIOS, Dokumentation und
+Einstellungen › Allgemein. Alles, was aus dem RMM kommt, fehlt dann ganz — der Server liefert es gar nicht erst:
+Prozessor, Arbeitsspeicher und Laufwerke, Sicherheit und Patching (Defender, Firewall, BitLocker, Neustart,
+angemeldeter Benutzer), offene Alarme (der Reiter **Alarme** und die Karte im Überblick), die Befehle im
+Verlauf, der Agent im Kopf (Name, Version, Kontakt) und das Live-Inventar des Agenten. **Aktivitäten** zeigt dann nur
+die Änderungen an den Feldern des Geräts; die Vorschläge zur Datenpflege („n erkannte Änderungen“) bleiben. Es steht
+dort bewusst nie „Keine offenen Alarme“, „Noch keine Messwerte“ oder „ohne Agent“ — das würde nur verdecken, dass dir
+das Recht fehlt; der Kopf sagt stattdessen „Zustand nur mit RMM-Recht“. Dasselbe
+gilt für die Scan-Seite hinter dem QR-Code: ohne das Recht kein RMM-Block und keine Befehle in den letzten
+Aktivitäten.
+
 Patching und Werkzeuge klappen ihre Unterpunkte als Menü auf; im Reiter selbst stehen sie zusätzlich
 als Seitenleiste, und jeder Unterpunkt hat eine eigene Adresse. Die Werkzeuge brauchen den Agenten als
 Windows-Dienst (ab Version 2.0). Ist der Agent offline, fragt die Seite vor einem Werkzeug erst nach

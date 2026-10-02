@@ -409,16 +409,29 @@ const EVALUATORS = {
   },
 
   firewall_all_profiles(config, device, now) {
-    const judge = (profiles, source, suffix) => {
-      const off = Object.keys(PROFILE_LABELS).filter((k) => profiles[k] === false).map((k) => PROFILE_LABELS[k]);
-      if (off.length) return out("deviation", `Aus: ${off.join(", ")}${suffix}`, { source });
-      return out("ok", `Alle Profile an (Domäne, Privat, Öffentlich)${suffix}`, { source });
+    // Eine Profilangabe ist ein Urteil, sobald ein Profil ausdrücklich AUS ist — auch wenn der Agent die übrigen nicht lesen konnte
+    // (null): „mindestens ein Profil aus = Abweichung“ (Nachbesserung Welle G; vorher wurde eine Teilangabe übergangen und die
+    // ausgeschaltete Firewall blieb unbemerkt). „Alle an“ gilt nur, wenn alle drei gemeldet sind. Sonst keine Aussage dieser
+    // Quelle (null), die nächste entscheidet.
+    const judge = (profiles, source) => {
+      if (!isObj(profiles)) return null;
+      const keys = Object.keys(PROFILE_LABELS);
+      const off = keys.filter((k) => profiles[k] === false).map((k) => PROFILE_LABELS[k]);
+      const unread = keys.filter((k) => typeof profiles[k] !== "boolean").map((k) => PROFILE_LABELS[k]);
+      if (off.length) return out("deviation", `Aus: ${off.join(", ")}${unread.length ? ` — ${unread.join(", ")} nicht gemeldet` : ""}`, { source });
+      if (!unread.length) return out("ok", "Alle Profile an (Domäne, Privat, Öffentlich)", { source });
+      return null;
     };
-    const complete = (p) => isObj(p) && Object.keys(PROFILE_LABELS).every((k) => typeof p[k] === "boolean");
     const s = device.security;
-    if (s && complete(s.firewall_profiles) && !staleCheck(s.collected_at, now, "x")) return judge(s.firewall_profiles, "agent", "");
+    if (s && !staleCheck(s.collected_at, now, "x")) {
+      const v = judge(s.firewall_profiles, "agent");
+      if (v) return v;
+    }
     const a = device.av;
-    if (a && complete(a.firewallProfiles) && !avGate(device, now)) return judge(a.firewallProfiles, "av", "");
+    if (a && !avGate(device, now)) {
+      const v = judge(a.firewallProfiles, "av");
+      if (v) return v;
+    }
     const m = device.metrics;
     if (m && typeof m.firewallOk === "boolean" && !metricsGate(device, now)) {
       return m.firewallOk ? out("ok", "Alle Profile an (Messwerte des Agenten)", { source: "metrics" }) : out("deviation", "Mindestens ein Profil aus (Messwerte des Agenten)", { source: "metrics" });

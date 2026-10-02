@@ -30,7 +30,8 @@ aus dem Büronetz nicht erreichbar ist (Fallback bei ausgeschaltetem emha01: Rem
 Arbeitsbaum mit) und dem Pre-Push-Hook `.git/hooks/pre-push → scripts/hooks/pre-push`
 (`scripts/ci.sh`, Vergleichsbasis `origin/main`, also alle noch ungepushten Commits). Seine `.env`
 ist eine Kopie der emha01-`.env`: CI braucht `DOMAIN` für die Caddyfile-Prüfung und den
-Postgres-Zugang für die doku-DB-Tests (laufen gegen das Netz `stack_internal` des emha01-Stacks).
+Postgres-Zugang für die doku-DB-Tests (laufen gegen das Netz `stack_db` des emha01-Stacks, vor der
+Netz-Segmentierung `stack_internal` — `scripts/ci.sh` nimmt, was es gibt; [netze.md](netze.md)).
 
 ```bash
 # 1. lokal committen und auf emha01 ablegen (dieser Push löst keinen Hook aus)

@@ -32,6 +32,18 @@ for skript in install.sh update.sh scripts/install/lib.sh scripts/promote.sh; do
 done
 scripts/install/test.sh
 
+echo "== Compose: Syntax und Netz-Segmentierung (docs/betrieb/netze.md) =="
+# Ebenfalls vorn, weil schnell. Erst mit Interpolation wie beim echten `up` (compose liest .env
+# selbst; ACME_EMAIL bekommt wie bei der Caddyfile-Prüfung unten einen Platzhalter, falls eine ältere
+# .env ihn nicht hat) nur validieren — ohne Ausgabe, sonst stünden Werte aus .env im Protokoll. Dann
+# ohne Interpolation als JSON (nur die ${…}-Verweise, keine Werte) an den Netz-Wächter: er prüft das
+# Modell von docker compose gegen scripts/netze/netzplan.json und vergleicht es mit seinem eigenen
+# YAML-Leser, den scripts/test/compose-networks.test.js unten ohne Docker benutzt.
+( set -a; source .env; set +a; ACME_EMAIL="${ACME_EMAIL:-ci@example.invalid}" docker compose -f docker-compose.yml config -q )
+docker compose -f docker-compose.yml config --no-interpolate --format json \
+  | docker run --rm -i -v "$PWD:/repo:ro" -w /repo node:24-alpine \
+      node scripts/netze/pruefen.js --compose-json - docker-compose.yml
+
 echo "== doku: node --test =="
 docker run --rm -v "$PWD/doku:/app:ro" -w /app node:24-alpine node --test
 
@@ -43,7 +55,12 @@ echo "== doku: API-Tests gegen Wegwerf-Datenbank (TEST_DB=1) =="
 # Umgebung des Aufrufers, argv bleibt frei davon (Audit 2026-09-21, N9).
 set -a; source .env; set +a
 docker build -q -t stack-doku doku >/dev/null
-PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
+# Netz der Datenbank: stack_db seit der Netz-Segmentierung (docs/betrieb/netze.md), davor
+# stack_internal. Die CI läuft vor dem Ausrollen gegen den laufenden Stack — bis der umgestellt
+# ist, gibt es nur das alte Netz. Beide sind internal: der Testcontainer erreicht nur Postgres.
+DB_NETZ=stack_db
+docker network inspect "$DB_NETZ" >/dev/null 2>&1 || DB_NETZ=stack_internal
+PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
   -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" \
   -v "$PWD/doku/agent27.test.js:/app/agent27.test.js:ro" \
   -v "$PWD/doku/demo-customers-db.test.js:/app/demo-customers-db.test.js:ro" \
@@ -110,7 +127,7 @@ PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e P
   -v "$PWD/doku/rmm-api-db.test.js:/app/rmm-api-db.test.js:ro" \
   -v "$PWD/doku/device-search-db.test.js:/app/device-search-db.test.js:ro" \
   -v "$PWD/doku/signing-db.test.js:/app/signing-db.test.js:ro" \
-  -w /app stack-doku node --test agent-api.test.js agent27.test.js demo-customers-db.test.js device-page-db.test.js rmm-admin-db.test.js user-nav-db.test.js user-nav-routes.test.js rmm-overview-routes.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js rmm-worklist-db.test.js secret-routes-db.test.js m365-db.test.js rmm-scale-db.test.js resilienz-db.test.js alert-tickets-db.test.js deadline-reminder-db.test.js rmm-enroll-guard-db.test.js incident-db.test.js patch-gate-db.test.js swupdate-db.test.js backup-db.test.js av-db.test.js mesh-users-db.test.js offboarding-db.test.js job-owner-guard-db.test.js rmm-hold-db.test.js rmm-hold-routes-db.test.js bulk-import.test.js rmm-overview-db.test.js scan-seite-db.test.js lib/rmm-health-db.test.js lib/rmm-health-routes.test.js rmm-reconcile-db.test.js rmm-reconcile-routes.test.js lib/rmm-reconcile.test.js auto-vorgaenge-db.test.js doku-events-db.test.js device-events-db.test.js customer-report-db.test.js warranty-db.test.js audit-export-db.test.js lib/health-score-db.test.js lib/health-score-routes.test.js lib/compliance-db.test.js grundschutz-routes-db.test.js canary-db.test.js lib/maintenance-series-db.test.js maintenance-routes-db.test.js patch-window-db.test.js enrollment-expiry-db.test.js lib/enrollment-routes.test.js rmm-view-standard.test.js audit-redact-db.test.js mesh-sync-db.test.js signing-db.test.js automation-db.test.js rmm-api-db.test.js device-search-db.test.js sms-kundengruppen-db.test.js customer-groups-db.test.js
+  -w /app stack-doku node --test agent-api.test.js agent27.test.js demo-customers-db.test.js device-page-db.test.js rmm-admin-db.test.js user-nav-db.test.js user-nav-routes.test.js rmm-overview-routes.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js rmm-worklist-db.test.js secret-routes-db.test.js m365-db.test.js rmm-scale-db.test.js resilienz-db.test.js alert-tickets-db.test.js deadline-reminder-db.test.js rmm-enroll-guard-db.test.js incident-db.test.js patch-gate-db.test.js swupdate-db.test.js backup-db.test.js av-db.test.js mesh-users-db.test.js offboarding-db.test.js job-owner-guard-db.test.js rmm-hold-db.test.js rmm-hold-routes-db.test.js bulk-import.test.js rmm-overview-db.test.js scan-seite-db.test.js lib/device-detail-routes-db.test.js lib/queue-metrics-db.test.js lib/rmm-health-db.test.js lib/rmm-health-routes.test.js rmm-reconcile-db.test.js rmm-reconcile-routes.test.js lib/rmm-reconcile.test.js auto-vorgaenge-db.test.js doku-events-db.test.js device-events-db.test.js customer-report-db.test.js warranty-db.test.js audit-export-db.test.js lib/health-score-db.test.js lib/health-score-routes.test.js lib/compliance-db.test.js grundschutz-routes-db.test.js canary-db.test.js lib/maintenance-series-db.test.js maintenance-routes-db.test.js patch-window-db.test.js enrollment-expiry-db.test.js lib/enrollment-routes.test.js rmm-view-standard.test.js audit-redact-db.test.js mesh-sync-db.test.js signing-db.test.js automation-db.test.js rmm-api-db.test.js device-search-db.test.js sms-kundengruppen-db.test.js customer-groups-db.test.js
 
 # Unit-Tests aller übrigen Apps. Die Abhängigkeiten liegen jeweils nur im Image (npm ci im
 # Dockerfile), nicht auf dem Host — deshalb läuft jede Testsuite in ihrem eigenen Image, und nur

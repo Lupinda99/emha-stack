@@ -161,3 +161,27 @@ test("Anzeige: Klasse des Geräts als Wort (ab warnen), Signatur des Servers mit
   // im Modus aus wird das Ergebnisfeld gespeichert, aber nicht gezeigt (Festlegung §7.8)
   assert.equal(S.displayOf({ ...row, signature_mode: "off" }, keys).state, null);
 });
+
+// Nachbesserung Welle H (Browser-Check Staging, Befund 2): „1 unsignierte Befehl in 24 h“ — Singular braucht „unsignierter Befehl“.
+test("Attention: Singular und Plural stimmen – „1 unsignierter Befehl“, „2 unsignierte Befehle“, „1 Skript unsigniert“", async () => {
+  const since = new Date("2026-10-02T08:00:00Z");
+  const db = (blocked, unsigned) => ({
+    async query(sql) {
+      if (/rmm_signature_blocks/.test(sql)) return { rows: blocked };
+      if (/FROM rmm_commands/.test(sql)) return { rows: unsigned };
+      return { rows: [] };
+    },
+  });
+  const opts = { link: (id, hash) => `#/kunden/${id}${hash}`, customer: (id) => ({ id, name: `Kunde ${id}` }) };
+  const problem = async (blocked, unsigned) => (await S.attentionItems(db(blocked, unsigned), opts)).map((i) => i.problem);
+
+  assert.deepEqual(await problem([], [{ customer_id: 7, n: 1, since }]), ["1 unsignierter Befehl in 24 h"]);
+  assert.deepEqual(await problem([], [{ customer_id: 7, n: 2, since }]), ["2 unsignierte Befehle in 24 h"]);
+  assert.deepEqual(await problem([], [{ customer_id: 7, n: 12, since }]), ["12 unsignierte Befehle in 24 h"]);
+  // Der andere Befund (erzwingen) war schon richtig und bleibt es.
+  assert.deepEqual(await problem([{ customer_id: 7, scripts: 1, commands: 0, since }], []), ["1 Skript unsigniert – Automatik ausgesetzt"]);
+  assert.deepEqual(await problem([{ customer_id: 7, scripts: 3, commands: 1, since }], []), ["3 Skripte unsigniert, 1 Befehlsart ohne Signatur – Automatik ausgesetzt"]);
+  const [item] = await S.attentionItems(db([], [{ customer_id: 7, n: 1, since }]), opts);
+  assert.equal(item.id, "doku:signature-unsigned:7");
+  assert.equal(item.severity, "info");
+});

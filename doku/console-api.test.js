@@ -337,6 +337,59 @@ test("buildAttention (H1): Fernsteuerung nicht abgleichbar → ein Befund je Kun
   assert.match(item.action.url, /\?customer=/);
 });
 
+// Nachbesserung Welle G (Befund 8): die Queue nennt die betroffenen Geräte beim Namen und führt auf die Geräteliste, die nur
+// diese zeigt (?filter=fernsteuerung) — vorher stand dort nur eine Zahl, und der Link zeigte alle Geräte ohne Markierung.
+function meshPool(rows, customerRow = { id: 7, name: "Musterfirma", central_id: CENTRAL }) {
+  return fakePool([
+    [/SELECT id, name, central_id FROM customers/, [customerRow]],
+    [/FROM rmm_agents a JOIN customers/, []],
+    [/FROM rmm_alerts al/, []],
+    [/FROM rmm_sync_suggestions s/, []],
+    [/FROM rmm_enrollment_profiles p/, []],
+    [/FROM rmm_remote_grants g JOIN rmm_agents a/, rows],
+  ]);
+}
+test("buildAttention (Welle G): Fernsteuerung nicht abgleichbar nennt bis zu drei Geräte, den Rest als Zahl, und führt auf die gefilterte Liste", async () => {
+  const since = new Date("2026-09-30T10:00:00Z");
+  const pool = meshPool([{ customer_id: 7, n: 5, since, names: ["PC-ALPHA", "PC-BETA", "PC-GAMMA", "PC-DELTA", "PC-EPSILON"] }]);
+  const { items } = await buildAttention(pool, { domain: "example.test" });
+  const item = items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.equal(item.object.label, "PC-ALPHA, PC-BETA, PC-GAMMA und 2 weitere");
+  assert.equal(item.problem, "5 Geräte nicht abgleichbar (Fernsteuerung)", "die Zahl bleibt im Text");
+  assert.equal(item.action.url, `https://doku.example.test/?customer=${CENTRAL}#/fernsteuerung`);
+  assert.equal(item.object.url, item.action.url);
+  assert.equal(item.action.label, "Betroffene Geräte ansehen");
+  assert.equal(item.perm, "rmm.view");
+  // Der Abfragetext holt die Namen (dokumentiertes Gerät, sonst Rechnername des Agenten) und hält die Kundenbindung.
+  const sql = pool.calls.find((c) => /FROM rmm_remote_grants g JOIN rmm_agents a/.test(c.sql)).sql;
+  assert.match(sql, /array_agg\(DISTINCT COALESCE\(NULLIF\(btrim\(gd\.name\), ''\), NULLIF\(btrim\(a\.hostname\), ''\)/);
+  assert.match(sql, /LEFT JOIN general_devices gd ON gd\.id = a\.general_device_id/);
+  assert.match(sql, /JOIN customers c ON c\.id = a\.customer_id AND c\.deleted_at IS NULL/);
+});
+
+test("buildAttention (Welle G): zwei Geräte werden beide genannt; lange und mehrzeilige Namen werden gekürzt; ohne Namen bleibt die Zahl", async () => {
+  const two = await buildAttention(meshPool([{ customer_id: 7, n: 2, since: new Date(), names: ["PC-WEBER", "PC-VOGEL"] }]), { domain: "example.test" });
+  assert.equal(two.items.find((i) => i.id === "doku:mesh-unsynced:7").object.label, "PC-WEBER, PC-VOGEL");
+  const one = await buildAttention(meshPool([{ customer_id: 7, n: 1, since: new Date(), names: ["SRV-01"] }]), { domain: "example.test" });
+  assert.equal(one.items.find((i) => i.id === "doku:mesh-unsynced:7").object.label, "SRV-01");
+  const longName = `${"X".repeat(80)}\nzweite Zeile`;
+  const cut = await buildAttention(meshPool([{ customer_id: 7, n: 1, since: new Date(), names: [longName] }]), { domain: "example.test" });
+  const label = cut.items.find((i) => i.id === "doku:mesh-unsynced:7").object.label;
+  assert.equal(label.length, 40);
+  assert.ok(!/\n/.test(label), "Zeilenumbruch im Namen wird zum Leerzeichen");
+  const none = await buildAttention(meshPool([{ customer_id: 7, n: 3, since: new Date() }]), { domain: "example.test" });
+  assert.equal(none.items.find((i) => i.id === "doku:mesh-unsynced:7").object.label, "3 Geräte", "ältere Zeile ohne Namen");
+  const empty = await buildAttention(meshPool([{ customer_id: 7, n: 1, since: new Date(), names: [null, "  "] }]), { domain: "example.test" });
+  assert.equal(empty.items.find((i) => i.id === "doku:mesh-unsynced:7").object.label, "1 Gerät");
+});
+
+test("buildAttention (Welle G): Kunde ohne zentrale Kennung — der Link bleibt die ungefilterte Geräteliste (ein toter Filterlink wäre schlimmer)", async () => {
+  const { items } = await buildAttention(meshPool([{ customer_id: 7, n: 2, since: new Date(), names: ["A", "B"] }], { id: 7, name: "Lokal", central_id: null }), { domain: "example.test" });
+  const item = items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.equal(item.customer, null);
+  assert.equal(item.action.url, "https://doku.example.test/#/geraete");
+});
+
 test("buildAttention (H1): fehlt die Abfrage (Migration noch nicht da), bleibt die übrige Liste", async () => {
   const pool = fakePool([
     [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],

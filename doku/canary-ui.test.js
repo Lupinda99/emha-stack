@@ -54,6 +54,31 @@ test("Karte: ohne Köder und ohne Treffer bleibt sie weg; an ohne Treffer sagt �
   assert.match(U.cardHtml(null), /gerade nicht abrufbar/);
 });
 
+// Nachbesserung Welle H (Browser-Check Staging, Befund 6): unter „! Agent 2.7.0: Köderdateien gibt es erst ab Agent 2.8“ stand ein
+// grünes „✓ keine Auslösung“ – es suggerierte Schutz, den das Gerät nicht hat. Ohne Köder-Fähigkeit steht dort neutral „–“.
+test("Karte: Agent vor 2.8 – statt „✓ keine Auslösung“ neutral „– Köder erst ab Agent 2.8“ (kein Schutz vortäuschen)", () => {
+  const old = U.cardHtml({ policy: { enabled: true, action: "alert", source: "Richtlinie Kunde Musterbau GmbH" }, agent: { version: "2.7.0", supported: false }, hits: [], incident: null });
+  assert.match(old, /<p class="m-0 mt-2 text-sm"><span class="status-unknown"><span aria-hidden="true">–<\/span> Köder erst ab Agent 2\.8<\/span><\/p>/);
+  assert.doesNotMatch(old, /keine Auslösung/);
+  assert.doesNotMatch(old, /letzten 30 Tagen<\/span><\/p>/, "kein „in den letzten 30 Tagen“ hinter einer Prüfung, die es nie gab");
+  assert.match(old, /Agent 2\.7\.0:<\/span> Köderdateien gibt es erst ab Agent 2\.8/, "der Hinweis darüber bleibt");
+  // Version unbekannt (noch kein Heartbeat mit Version): ebenso.
+  assert.match(U.cardHtml({ policy: { enabled: true, source: "x" }, agent: { version: "", supported: false }, hits: [] }), /Köder erst ab Agent 2\.8/);
+  // Agent ab 2.8: weiter das grüne „keine Auslösung“ – dort wird wirklich überwacht.
+  const ok = U.cardHtml({ policy: { enabled: true, action: "alert", source: "x" }, agent: { version: "2.8.0", supported: true }, hits: [], incident: null });
+  assert.match(ok, /<span class="status-ok"><span aria-hidden="true">✓<\/span> keine Auslösung<\/span> <span class="muted">in den letzten 30 Tagen<\/span>/);
+  assert.doesNotMatch(ok, /Köder erst ab Agent 2\.8/);
+  // Mit Treffern (kann nur ein Agent ab 2.8 gemeldet haben) bleibt die Liste, nie die neutrale Zeile.
+  const hit = U.cardHtml({ policy: { enabled: true, source: "x" }, agent: { version: "2.7.0", supported: false }, hits: [HIT] });
+  assert.match(hit, /<ul class="feed-list mt-2">/);
+  assert.doesNotMatch(hit, /Köder erst ab Agent 2\.8/);
+  // Ein offener Vorfall ohne Treffer bei altem Agenten: auch hier keine Entwarnung.
+  const inc = U.cardHtml({ policy: { enabled: false, source: "x" }, agent: { version: "2.7.0", supported: false }, hits: [], incident: { id: 7, isolation: "none", isolationLabel: "nicht isoliert" } });
+  assert.match(inc, /Vorfall #7 offen/);
+  assert.match(inc, /Köder erst ab Agent 2\.8/);
+  assert.doesNotMatch(inc, /keine Auslösung/);
+});
+
 // Editor: rmm-tools-ui.js ist ein klassisches Skript; die reinen Helfer laufen hier in einem eigenen Kontext.
 function editor() {
   const ctx = vm.createContext({

@@ -179,8 +179,10 @@ function renderScriptsTool(panel, agent) {
       go.disabled = true;
       go.textContent = "Läuft …";
       try {
-        const r = await api(`/api/agents/${agent.id}/scripts/run`, { method: "POST", body: JSON.stringify({ versionId: selected.version_id, args: collectArgs(argsBox), wait: 25 }) });
-        rmmHoldNotice(r);
+        // Ohne wait: die Antwort samt Hinweis („Unsigniert gesendet …“, Modus warnen) kommt sofort, nicht erst nach der Zustellung;
+        // danach höchstens 25 s auf das Ergebnis (wie rmmRun in rmm-tools-ui.js).
+        const r = await api(`/api/agents/${agent.id}/scripts/run`, { method: "POST", body: JSON.stringify({ versionId: selected.version_id, args: collectArgs(argsBox) }) });
+        if (!rmmHoldNotice(r) && r && r.id && !r.done) await api(`/api/commands/${r.id}?wait=25`).catch(() => null);
         const runs = await api(`/api/agents/${agent.id}/script-runs`);
         draw(runs.items);
       } catch (ex) {

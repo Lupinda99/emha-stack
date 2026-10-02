@@ -105,6 +105,7 @@ test("Treffer: Gerät, Kunde, Standort, RMM, Zahl der Zugangsdaten, fünf Aktivi
   assert.deepEqual(b.rmm.alerts, { total: 3, items: [{ id: 1, title: "Platte voll", severity: "warning", status: "open", opened_at: "2026-10-01T09:00:00Z" }] });
   assert.deepEqual(b.credentials, { count: 3 }, "Gerätepasswort (1) + zwei Schlüssel, nur als Zahl");
   assert.equal(b.activity.length, 1);
+  assert.equal(b.activity[0].label, "Geändert", "deutsche Überschrift aus derselben Quelle wie der Feed der Geräteseite");
   const audit = pool.calls.find((c) => /FROM audit_log/.test(c.sql));
   assert.match(audit.sql, /LIMIT 5\b/, "genau die letzten fünf");
 });
@@ -116,6 +117,22 @@ test("ohne rmm.view: kein Zugriff auf Agent, Alarme und Schlüssel — und keine
   assert.equal(res.body.rmm, null);
   assert.deepEqual(res.body.credentials, { count: 1 }, "nur das Gerätepasswort");
   for (const c of pool.calls) assert.doesNotMatch(c.sql, /rmm_agents|rmm_alerts|rmm_device_secrets/, "RMM-Tabelle ohne Recht gelesen");
+});
+
+test("Verlauf nach Recht (Nachbesserung Welle H): mit rmm.view auch die Befehle am Gerät, ohne nur die Änderungen an den Feldern", async () => {
+  const withRmm = fakePool(FOUND);
+  await call(register(withRmm, ["rmm.view"]), TOKEN);
+  const a = withRmm.calls.find((c) => /FROM audit_log/.test(c.sql));
+  assert.match(a.sql, /device_id\s*=\s*\$3/, "RMM-Zweig (Befehle, Agenten, Wartung) mit dem Recht");
+  assert.equal(a.params.length, 3);
+  assert.match(a.sql, /LIMIT 5\b/);
+  const without = fakePool(FOUND);
+  const res = await call(register(without, []), TOKEN);
+  const b = without.calls.find((c) => /FROM audit_log/.test(c.sql));
+  assert.doesNotMatch(b.sql, /device_id/, "ohne Recht kein device_id-Zweig – Befehle werden nicht erst geladen");
+  assert.equal(b.params.length, 2);
+  assert.match(b.sql, /LIMIT 5\b/);
+  assert.equal(res.body.activity.length, 1, "die Änderungen am Gerät bleiben");
 });
 
 test("Schrankgerät: Token aus devices, r<id>, Schrank als Zusatz, nie ein RMM-Agent", async () => {

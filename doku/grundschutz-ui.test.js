@@ -64,6 +64,65 @@ test("Geräteseite: Regeln mit Zustand, Befund, seit, Herkunft; Übergabe in die
   assert.doesNotMatch(noRight, /werkzeuge\/skripte/);
 });
 
+// Nachbesserung Welle G (Befund 4): zwölf Regeln machten die Karte in der schmalen Spalte ~1500 px hoch. Erfüllte
+// Regeln stehen jetzt in einer eingeklappten Gruppe („n erfüllt“, gemeinsame .feed-group), alles andere bleibt sichtbar.
+const OPEN_GROUP = /<li class="st-ok"><details class="feed-group"><summary>/;
+const outside = (html) => html.replace(/<li class="st-ok"><details class="feed-group">[\s\S]*?<\/details><\/li>/, "");
+const inside = (html) => (/<details class="feed-group">([\s\S]*?)<\/details>/.exec(html) || [])[1] || "";
+
+test("Geräteseite: erfüllte Regeln eingeklappt als „n erfüllt“, Abweichung und unbekannt bleiben sichtbar", () => {
+  const html = U.deviceCardHtml(DEVICE, { canScript: true });
+  assert.match(html, OPEN_GROUP);
+  assert.match(html, /<details class="feed-group"><summary><span class="feed-head"><span class="feed-glyph" aria-hidden="true">✓<\/span><b>2 erfüllt<\/b>/, "Zeichen und Wort");
+  assert.doesNotMatch(html, /<details[^>]* open/, "eingeklappt");
+  const visible = outside(html);
+  assert.match(visible, /Verbotene Software/);
+  assert.match(visible, /SMBv1 aus/);
+  assert.match(visible, /Gefunden: AnyDesk 8\.0\.1/);
+  assert.match(visible, /Skript ausführen/, "Übergabe bei der Abweichung bleibt vorn");
+  assert.doesNotMatch(visible, /Windows-Updates eingespielt|Systemlaufwerk verschlüsselt/, "erfüllte Regeln nicht in der offenen Liste");
+  const folded = inside(html);
+  assert.match(folded, /Windows-Updates eingespielt/);
+  assert.match(folded, /Systemlaufwerk verschlüsselt/);
+  assert.match(folded, /<span class="status-ok">erfüllt<\/span>/, "auch hinter dem Klappen steht das Wort");
+  assert.doesNotMatch(folded, /Verbotene Software|SMBv1/);
+  assert.equal(count(html, /<details/g), 1, "genau eine Gruppe");
+  // Zahlen und Legende bleiben die der ganzen Karte.
+  assert.match(html, /66&nbsp;% erfüllt/);
+  assert.match(html, /✓<\/span> erfüllt <b>2<\/b>/);
+});
+
+test("Geräteseite: noch nicht geprüfte Regeln bleiben sichtbar, nur erfüllte klappen ein", () => {
+  const d = { ...DEVICE, items: [
+    { ...DEVICE.items[0], state: "pending", detail: { text: "Noch nicht geprüft" }, since: null },
+    DEVICE.items[1],
+  ] };
+  const html = U.deviceCardHtml(d);
+  assert.match(outside(html), /Verbotene Software[\s\S]*noch nicht geprüft/);
+  assert.match(html, /<b>1 erfüllt<\/b>/);
+});
+
+test("Geräteseite: sind alle Regeln erfüllt, steht nur die eingeklappte Gruppe; ohne erfüllte Regel gibt es keine Gruppe", () => {
+  const allOk = U.deviceCardHtml({ ...DEVICE, summary: { ok: 2, deviation: 0, unknown: 0, total: 2, percent: 100 }, items: DEVICE.items.filter((it) => it.state === "ok") });
+  assert.match(allOk, /<ul class="feed-list mt-2"><li class="st-ok"><details class="feed-group">/);
+  assert.match(allOk, /<b>2 erfüllt<\/b>/);
+  assert.match(allOk, /100&nbsp;% erfüllt/);
+  const noneOk = U.deviceCardHtml({ ...DEVICE, summary: { ok: 0, deviation: 1, unknown: 1, total: 2, percent: 0 }, items: DEVICE.items.filter((it) => it.state !== "ok") });
+  assert.doesNotMatch(noneOk, /<details/);
+  assert.equal(count(noneOk, /<li class="st-[a-z]+">\s*<div class="feed-head">/g), 2);
+  const one = U.deviceCardHtml({ ...DEVICE, items: [DEVICE.items[1]] });
+  assert.match(one, /<b>1 erfüllt<\/b>/);
+});
+
+test("Geräteseite: zwölf Regeln, davon zehn erfüllt — zwei statt zwölf Zeilen in der offenen Liste", () => {
+  const ok = (n) => ({ ...DEVICE.items[1], ruleId: 100 + n, label: `Regel ${n}`, state: "ok" });
+  const items = [DEVICE.items[0], DEVICE.items[2], ...Array.from({ length: 10 }, (_, i) => ok(i + 1))];
+  const html = U.deviceCardHtml({ ...DEVICE, items, summary: { ok: 10, deviation: 1, unknown: 1, total: 12, percent: 91 } });
+  assert.equal(count(outside(html), /<li class="st-[a-z]+">\s*<div class="feed-head">/g), 2, "Abweichung und unbekannt");
+  assert.match(html, /<b>10 erfüllt<\/b>/);
+  assert.equal(count(inside(html), /<li class="st-ok">\s*<div class="feed-head">/g), 10);
+});
+
 test("Geräteseite: Agent ohne Abgleich, ohne Vorgabe, ohne Antwort — jeweils ein Satz statt einer leeren Karte", () => {
   assert.match(U.deviceCardHtml({ evaluated: false, note: "Der Agent wartet auf Freigabe …", items: [] }), /wartet auf Freigabe/);
   assert.match(U.deviceCardHtml({ ...DEVICE, items: [], summary: { ok: 0, deviation: 0, unknown: 0, total: 0, percent: null } }), /gilt keine Soll-Vorgabe/);
@@ -132,7 +191,13 @@ test("Lagebild: Abweichungen hoch als Zahl mit Zeichen, Geräte und Kunden, die 
   assert.match(html, /91&nbsp;% der geprüften Vorgaben erfüllt/);
   assert.match(html, /<a class="row-link stripe-row-name" href="#\/kunden\/7\/geraete\/41">PC-VOGEL<\/a>/);
   assert.match(html, /Musterbau GmbH · Verbotene Software · seit 30\.09\.2026/);
-  const calm = U.overviewCardHtml({ ok: 10, deviation: 0, unknown: 0, total: 10, percent: 100, high: 0, highDevices: 0, highCustomers: 0, devices: 2, customers: 1, top: [] });
+  // Nachbesserung Welle G (Befund 7): die Zeile „Kunde · Vorgabe · seit“ wird in der schmalen Karte nicht abgeschnitten —
+  // sie darf umbrechen (is-wrap, tokens.css ab 641 px), und das title trägt den vollen Text (Handy: eine Zeile).
+  assert.match(html, /<span class="stripe-row-sub is-wrap" title="Musterbau GmbH · Verbotene Software · seit 30\.09\.2026">Musterbau GmbH · Verbotene Software · seit 30\.09\.2026<\/span>/);
+  const evil = U.overviewCardHtml({ total: 5, high: 1, top: [{ agentId: 1, name: "PC", customerId: 7, customerName: 'Böse "GmbH" <b>', label: "Regel", severity: "high" }] });
+  assert.match(evil, /title="Böse &quot;GmbH&quot; &lt;b&gt; · Regel"/, "title maskiert");
+  assert.doesNotMatch(evil, /<b>/);
+  const calm =U.overviewCardHtml({ ok: 10, deviation: 0, unknown: 0, total: 10, percent: 100, high: 0, highDevices: 0, highCustomers: 0, devices: 2, customers: 1, top: [] });
   assert.match(calm, /status-ok.*✓.*Keine Abweichung mit Schwere hoch/);
   assert.match(U.overviewCardHtml({ total: 0, top: [] }), /Noch keine Soll-Vorgabe/);
 });
@@ -166,6 +231,74 @@ test("Formular: je Regelart ein Feldblock (Zustand, Schwere, Gilt für, Einstell
   assert.match(html, /Vollständig ab Agent 2\.8; bis dahin aus der Virenschutz-Überwachung/, "Manipulationsschutz hat heute schon eine Quelle");
   assert.doesNotMatch(html, /data-key=/, "keine Kollision mit den Feldern der Einstellungen");
   assert.doesNotMatch(html, /style=/);
+});
+
+// Nachbesserung Welle G (Befund 5): Der Editor war 4151 px hoch (Handy 7273 px), Speichern/Abbrechen erst am Ende, rechts
+// Lücken im Raster. Jetzt: zwei Spalten (.field-groups.is-columns) statt Zeilen, Schwere und Gilt für nebeneinander, der
+// Hinweis zur Schwere einmal oben statt zwölfmal, der Fuß klebt (.dialog-foot).
+test("Formular: zwei Spalten mit je der Hälfte der Regelarten, Reihenfolge des Katalogs bleibt über beide Spalten erhalten", () => {
+  const html = U.rulesFormHtml({ catalog: CATALOG, own: [], above: [] });
+  assert.match(html, /<div class="field-groups is-columns"><div class="field-col">/);
+  assert.equal(count(html, /<div class="field-col">/g), 2);
+  const kindsIn = (s) => [...s.matchAll(/data-rule-kind="([a-z0-9_]+)"/g)].map((m) => m[1]);
+  const left = kindsIn(html.slice(html.indexOf('<div class="field-col">'), html.lastIndexOf('<div class="field-col">')));
+  const right = kindsIn(html.slice(html.lastIndexOf('<div class="field-col">')));
+  assert.equal(left.length + right.length, 15);
+  assert.equal(left.length, 8, "links die größere Hälfte");
+  assert.equal(right.length, 7);
+  const groups = CATALOG.ruleGroups;
+  const sorted = Object.keys(CATALOG.ruleKinds).sort((a, b) => groups.indexOf(CATALOG.ruleKinds[a].group) - groups.indexOf(CATALOG.ruleKinds[b].group));
+  assert.deepEqual([...left, ...right], sorted, "dieselbe Reihenfolge wie vorher, nur auf zwei Spalten verteilt");
+});
+
+test("Formular: Schwere und Gilt für stehen nebeneinander (.field-row), der Hinweis zur Schwere steht einmal oben, nicht je Regel", () => {
+  const html = U.rulesFormHtml({ catalog: CATALOG, own: [], above: [] });
+  assert.equal(count(html, /<div class="field-row is-1-2">\s*<div class="field"><label for="gs-[a-z0-9_]+-severity">Schwere<\/label>/g), 15);
+  assert.equal(count(html, /<label for="gs-[a-z0-9_]+-applies">Gilt für<\/label>/g), 15);
+  assert.doesNotMatch(html, /<p class="hint">Hoch meldet/, "kein Hinweis je Regel");
+  assert.equal(count(html, /Hoch meldet|Schwere „hoch“ meldet/g), 1);
+  assert.match(html.slice(0, html.indexOf("<button")), /Schwere „hoch“ meldet eine neue Abweichung zusätzlich als Ereignis \(Zeitleiste, Webhook\)/);
+  assert.doesNotMatch(html, /style=/);
+});
+
+test("Spaltenverteilung: Reihenfolge bleibt, beide Spalten nach Höhe gleich verteilt, bei Gleichstand bekommt links mehr", () => {
+  assert.equal(U.columnSplit([1, 1, 1, 1, 1]), 3, "fünf gleich hohe: 3 | 2");
+  assert.equal(U.columnSplit([1, 1, 1, 1]), 2);
+  assert.equal(U.columnSplit([5, 1, 1, 1, 1, 1]), 1, "ein hoher Block steht allein in der linken Spalte");
+  assert.equal(U.columnSplit([1, 1, 1, 1, 1, 5]), 5, "…oder allein in der rechten");
+  assert.equal(U.columnSplit([4, 4]), 1);
+  const k = U.columnSplit([3, 1, 1, 4, 1, 2, 1, 3, 2, 1]);
+  assert.ok(k >= 1 && k <= 9, "beide Spalten haben Inhalt");
+  const w = [3, 1, 1, 4, 1, 2, 1, 3, 2, 1];
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  for (let i = 1; i < w.length; i += 1) assert.ok(Math.abs(sum(w.slice(0, k)) - sum(w.slice(k))) <= Math.abs(sum(w.slice(0, i)) - sum(w.slice(i))), "kein anderer Schnitt ist näher an der Mitte");
+});
+
+test("Spaltenverteilung im Formular: aufgeklappte Regeln zählen mehr — die Spalten bleiben ungefähr gleich hoch", () => {
+  const own = Object.entries(C.TEMPLATES.grundschutz.rules).map(([kind, r]) => ({ kind, active: r.active, severity: r.severity, config: r.config }));
+  const weights = Object.keys(CATALOG.ruleKinds).sort((a, b) => CATALOG.ruleGroups.indexOf(CATALOG.ruleKinds[a].group) - CATALOG.ruleGroups.indexOf(CATALOG.ruleKinds[b].group))
+    .map((kind) => U.ruleBlockWeight(kind, { catalog: CATALOG, own }));
+  const k = U.columnSplit(weights);
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const left = sum(weights.slice(0, k));
+  const right = sum(weights.slice(k));
+  assert.ok(Math.abs(left - right) / Math.max(left, right) < 0.15, `Spalten ${left} / ${right} weichen zu stark ab`);
+  const html = U.rulesFormHtml({ catalog: CATALOG, own, above: [] });
+  const leftKinds = [...html.slice(html.indexOf('<div class="field-col">'), html.lastIndexOf('<div class="field-col">')).matchAll(/data-rule-kind="/g)].length;
+  assert.equal(leftKinds, k, "das Formular benutzt denselben Schnitt");
+  // Ein aufgeklapptes Textfeld wiegt mehr als eine zugeklappte Regel, eine Zahl liegt dazwischen.
+  const off = U.ruleBlockWeight("forbidden_software", { catalog: CATALOG, own: [] });
+  const onList = U.ruleBlockWeight("forbidden_software", { catalog: CATALOG, own: [{ kind: "forbidden_software", active: true }] });
+  const onNumber = U.ruleBlockWeight("patch_backlog_max_days", { catalog: CATALOG, own: [{ kind: "patch_backlog_max_days", active: true }] });
+  const offNumber = U.ruleBlockWeight("patch_backlog_max_days", { catalog: CATALOG, own: [] });
+  assert.ok(onList > onNumber && onNumber > offNumber && onList > off);
+});
+
+test("Formular: wer eine Regel aufklappt, ändert nur die Spalte, in der sie steht — Felder und IDs bleiben je Regel eindeutig", () => {
+  const html = U.rulesFormHtml({ catalog: CATALOG, own: [], above: [] });
+  const ids = [...html.matchAll(/ id="(gs-[^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length, "keine doppelte ID");
+  for (const m of html.matchAll(/<label for="(gs-[^"]+)"/g)) assert.ok(ids.includes(m[1]), `${m[1]} hat ein Gegenstück`);
 });
 
 test("Formularwerte → Regeln: Listen je Zeile, Versionen „Name = Version“, Zahlen, Prüfung vor dem Speichern", () => {

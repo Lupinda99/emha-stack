@@ -420,16 +420,7 @@ pruefe_dns() {
 }
 
 # --- Host vorbereiten ------------------------------------------------------------------------
-
-netz_anlegen() {
-  local netz="$1"
-  if docker network inspect "$netz" >/dev/null 2>&1; then
-    hinweis "Netz $netz vorhanden"
-  else
-    docker network create "$netz" >/dev/null
-    hinweis "Netz $netz angelegt"
-  fi
-}
+# Docker-Netze legt docker compose selbst an — keines ist extern deklariert (docs/betrieb/netze.md).
 
 verzeichnis_anlegen() { # verzeichnis_anlegen <pfad> [modus] [uid] — uid: Besitzer (z. B. 1000 = node)
   local pfad="$1" modus="${2:-755}" uid="${3:-}"

@@ -30,6 +30,10 @@ const FULL = {
     backups: { jobs: 2, runs: 60, ok: 55, warning: 3, failed: 2, rate: 97, problems: 1 },
     antivirus: { devices: 4, protected: 3, noEffective: 1, outdated: 0, unknown: 0, threatsMonth: 2, threatsOpen: 1 },
     alerts: { openAtMonthEnd: 2, openedInMonth: 4, bySeverityOpen: { critical: 1, warning: 1 } },
+    grundschutz: {
+      percent: 87, ok: 40, deviation: 6, unknown: 12, high: 2, devices: 4, checkedDay: "2026-10-02",
+      rules: [{ kind: "forbidden_software", label: "Verbotene <b>Software</b>", ok: 3, deviation: 1, unknown: 0 }, { kind: "smb1_disabled", label: "SMBv1 aus", ok: 0, deviation: 0, unknown: 4 }],
+    },
   },
   deadlines: {
     available: true, days: 90,
@@ -93,6 +97,46 @@ test("Maskierung: Namen aus den Quellen können kein Markup einschleusen", () =>
   const evil = ui.monthlyExtraHtml({ deadlines: { available: true, days: 90, items: [{ kind: "x", title: "\"><script>x</script>", due: "2026-10-05", daysLeft: 0, url: "https://a.example/\"onmouseover=\"x", severity: "info" }], sources: { doku: { available: true } } } });
   assert.ok(!evil.includes("<script>"));
   assert.ok(!evil.includes('"onmouseover="x'));
+});
+
+// Nachbesserung Welle G (Befund 2): der Block „Sicherheits-Grundschutz“ stand nur im PDF, nicht auf dem Bildschirm.
+test("Bildschirm: Sicherheits-Grundschutz im Abschnitt Geräte und Sicherheit — Prozentwert, Zahlen je Vorgabe, Hinweis, wie im PDF", () => {
+  const html = ui.monthlyExtraHtml(FULL);
+  const sec = html.slice(html.indexOf('id="mb-security"'), html.indexOf('id="mb-deadlines"'));
+  assert.match(sec, /<h4 class="kv-heading" id="mb-grundschutz">Sicherheits-Grundschutz<\/h4>/);
+  assert.match(sec, /87 % der geprüften Vorgaben erfüllt \(40 erfüllt, 6 abweichend, 12 unbekannt\), davon 2 Abweichungen mit Schwere hoch; Stand 02\.10\.2026/);
+  assert.match(sec, /<th scope="col">Vorgabe<\/th><th scope="col" class="num">Erfüllt<\/th><th scope="col" class="num">Abweichend<\/th><th scope="col" class="num">Unbekannt<\/th>/);
+  assert.match(sec, /<td>SMBv1 aus<\/td><td class="num">0<\/td><td class="num">0<\/td><td class="num">4<\/td>/);
+  assert.match(sec, /Zahlen je Vorgabe: Geräte\. „Unbekannt“ heißt: der Agent liefert das Feld noch nicht \(ab Agent-Version 2\.8\)/);
+  assert.ok(sec.indexOf("Offene Alarme am Monatsende") < sec.indexOf("Sicherheits-Grundschutz"), "unter den Kennzahlen des Abschnitts");
+  assert.ok(!sec.includes("<b>Software</b>") && sec.includes("Verbotene &lt;b&gt;Software&lt;/b&gt;"), "Vorgabenamen maskiert");
+});
+
+test("Bildschirm: Grundschutz — kein Block ohne Vorgaben, Wortlaut wie im PDF bei fehlendem Befund und genau einer hohen Abweichung, Zeichen ohne Zahl nie als NaN", () => {
+  const without = ui.monthlyExtraHtml({ security: { ...FULL.security, grundschutz: undefined } });
+  assert.ok(without.includes('id="mb-security"') && !without.includes("Sicherheits-Grundschutz"), "Abschnitt bleibt, der Block fehlt");
+  const noFinding = ui.monthlyExtraHtml({ security: { ...FULL.security, grundschutz: { percent: null, ok: 0, deviation: 0, unknown: 9, high: 0, checkedDay: null, rules: [] } } });
+  assert.match(noFinding, /Noch kein Befund \(9 Prüfungen unbekannt\)<\/p>/);
+  assert.doesNotMatch(noFinding, /<table class="data-table"><caption class="sr-only">Sicherheits-Grundschutz/, "ohne Vorgabenzeilen keine Tabelle");
+  const one = ui.monthlyExtraHtml({ security: { ...FULL.security, grundschutz: { ...FULL.security.grundschutz, high: 1 } } });
+  assert.match(one, /davon 1 Abweichung mit Schwere hoch/);
+  const odd = ui.monthlyExtraHtml({ security: { ...FULL.security, grundschutz: { percent: 50, ok: "x", deviation: undefined, unknown: null, high: 0, rules: [{ label: "A", ok: "?", deviation: null, unknown: undefined }] } } });
+  assert.doesNotMatch(odd, /NaN|undefined|null/);
+});
+
+test("Bildschirm: fällt die Quelle Geräte und Sicherheit aus, steht „Keine Daten verfügbar“ — kein Grundschutz-Block aus alten Daten", () => {
+  const html = ui.monthlyExtraHtml({ security: { available: false, reason: "http-500", grundschutz: FULL.security.grundschutz } });
+  assert.match(html, /– Keine Daten verfügbar/);
+  assert.ok(!html.includes("Sicherheits-Grundschutz"));
+});
+
+test("Bildschirm und PDF nennen dieselben Zahlen: Satz und Hinweis sind wortgleich", () => {
+  const pdfSource = fs.readFileSync(path.join(__dirname, "..", "lib", "monthly-report-pdf.js"), "utf8");
+  const phrases = ["der geprüften Vorgaben erfüllt", "abweichend,", "mit Schwere hoch", "Noch kein Befund (", "Zahlen je Vorgabe: Geräte.", "unbekannt zählt nicht in den Prozentwert."];
+  for (const p of phrases) {
+    assert.ok(pdfSource.includes(p), `PDF: ${p}`);
+    assert.ok(SRC.includes(p), `Bildschirm: ${p}`);
+  }
 });
 
 test("Seite Monatsbericht: Knopf Monatsübersicht (CSV) neben „Alle als ZIP“, Adresse folgt dem Monat", () => {

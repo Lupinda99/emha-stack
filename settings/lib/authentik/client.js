@@ -5,7 +5,8 @@
 // `request.build_absolute_uri()` aus genau diesem Host. Im Docker-Netz sprechen wir aber
 // `http://authentik-server:9000` an. fetch (undici) lässt den Host-Kopf nicht überschreiben,
 // node:http schon. Wir schicken deshalb `Host: auth.<DOMAIN>` + `X-Forwarded-Proto: https`
-// (Authentik vertraut 172.16.0.0/12, siehe docker-compose.yml AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS)
+// (Authentik vertraut allen privaten Bereichen, erreichbar ist es nur aus dem Netz auth — siehe
+// docker-compose.yml AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS und docs/betrieb/netze.md)
 // und schreiben den zurückgegebenen Link zusätzlich auf die öffentliche Adresse um — doppelt hält.
 //
 // Belege (Authentik 2026.5.7, authentik/core/api/users.py `_create_recovery_link`,
