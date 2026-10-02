@@ -122,3 +122,32 @@ test("Rückmeldung nach dem Anlegen: Fenster, Serie, mehrere Geräte", () => {
   assert.equal(U.createdNotice({ created: 1, series: true, text: "wöchentlich So 02:00–05:00 (3 h)" }), "Wartungsserie angelegt: wöchentlich So 02:00–05:00 (3 h).");
   assert.equal(U.createdNotice({ created: 2, series: true, text: "täglich 02:00–03:00 (1 h)" }), "Wartungsserie für 2 Geräte angelegt: täglich 02:00–03:00 (1 h).");
 });
+
+// Der Dialog selbst hängt am Browser (rmmDialog); sein Markup und die Verdrahtung prüft dieser Quelltext-Test: die
+// Bausteine aus dem Design-System (label.check für Wochentage, label.switch-line mit role=switch), die Wörter der
+// Oberfläche und die Aufrufe der Routen.
+test("Dialog und Liste im Quelltext: Wochentage als label.check, Schalter als switch-line, Wörter, Routen, keine Popups", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(path.join(__dirname, "public", "rmm-worklist-ui.js"), "utf8");
+  const block = src.slice(src.indexOf("R6 — Wartungsmodus"), src.indexOf("R8 — Leistungsverlauf"));
+  assert.ok(block.length > 3000, "Abschnitt gefunden");
+  assert.match(block, /<label class="check"><input type="checkbox" data-mw-day=/);
+  assert.match(block, /<label class="switch-line"><input type="checkbox" role="switch" id="mw-prefer" aria-describedby="mw-prefer-hint">/);
+  assert.match(block, /Patches bevorzugt in dieses Fenster/);
+  assert.match(block, /wöchentlich \(Serie\)/);
+  assert.match(block, /role="group" aria-labelledby="mw-days-label"/);
+  assert.match(block, /type="time"/);
+  assert.match(block, /Bis \(optional\)/);
+  assert.match(block, /Wartung jetzt/);
+  assert.match(block, /stackDialog\.prompt\(/);
+  for (const re of [/\/api\/rmm\/maintenance`?"?, \{ method: "POST"/, /method: "PATCH"/, /method: "DELETE"/, /\/end`, \{ method: "POST"/]) assert.match(block, re);
+  // Keine nativen Popups und keine Inline-Handler (Bauregeln 14 und 22).
+  assert.doesNotMatch(block, /(?<![.\w])(alert|confirm|prompt)\(/);
+  assert.doesNotMatch(block, /\bonclick=|style="/);
+  // Die Seite benutzt die Zeilen und Zustandsworte aus dem reinen Teil.
+  assert.match(block, /dm\.listRowHtml\(/);
+  assert.match(block, /dm\.payloadFromForm\(/);
+  const html = fs.readFileSync(path.join(__dirname, "public", "index.html"), "utf8");
+  assert.ok(html.indexOf("/maintenance-ui.js") !== -1 && html.indexOf("/maintenance-ui.js") < html.indexOf("/rmm-worklist-ui.js"), "maintenance-ui.js lädt vor rmm-worklist-ui.js");
+});
