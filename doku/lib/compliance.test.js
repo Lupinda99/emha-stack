@@ -220,6 +220,28 @@ test("Remotedesktop, SMBv1, Bildschirmsperre aus dem Sicherheitsblock", () => {
   assert.equal(ev("smb1_disabled", {}, { security: { ...sec({ smb1_enabled: false }).security, collected_at: ago(45) } }).state, "unknown");
 });
 
+// Paket H4: Abgleich mit dem gebauten Agenten 2.8 (agent/README.md §2.8, Spalte „null heißt“). Mit Block ist
+// null kein „ab Agent 2.8“ mehr: Bildschirmsperre null = keine Vorgabe → Abweichung; sonst nicht ermittelbar.
+test("Agent 2.8 mit Block, Feld null: Bildschirmsperre ist eine Abweichung, die übrigen unbekannt mit Grund (ohne „ab 2.8“)", () => {
+  const lock = ev("screen_lock_max_minutes", { minutes: 15 }, sec({}));
+  assert.equal(lock.state, "deviation");
+  assert.match(lock.detail.text, /Keine Bildschirmsperre vorgegeben/);
+  assert.equal(lock.detail.source, "agent");
+  const old = { security: { ...sec({}).security, collected_at: ago(45) } };
+  assert.equal(ev("screen_lock_max_minutes", { minutes: 15 }, old).state, "unknown", "veralteter Block: unbekannt");
+  for (const [kind, config, re] of [
+    ["smb1_disabled", {}, /SMBv1-Zustand nicht ermitteln/],
+    ["local_admins_allowlist", { allowed: ["Administrator"] }, /Administratoren nicht lesen/],
+    ["rdp_disabled_or_nla", {}, /nirgends eingestellt/],
+    ["defender_tamper_protection", {}, /nicht der aktive Virenschutz/],
+  ]) {
+    const r = ev(kind, config, sec({}));
+    assert.equal(r.state, "unknown", kind);
+    assert.equal(r.detail.hint, undefined, `${kind}: kein „ab Agent 2.8“`);
+    assert.match(r.detail.text, re, kind);
+  }
+});
+
 test("Manipulationsschutz: Sicherheitsblock vor der Virenschutz-Überwachung, passiver Defender zählt nicht", () => {
   assert.equal(ev("defender_tamper_protection", {}, sec({ defender_tamper_protection: false })).state, "deviation");
   const viaAv = (defender) => ({ av: { at: ago(0.1), status: "ok", defender } });

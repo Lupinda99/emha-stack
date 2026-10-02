@@ -265,10 +265,21 @@ function metricsGate(device, now) {
   return staleCheck(m.at, now, "Letzter Messwert");
 }
 
+// Felder des Blocks `security` (Agent 2.8). Ohne Block (älterer Agent): unbekannt mit dem Hinweis „ab Agent
+// 2.8“. Mit Block, aber Feld null: der Agent hat den Wert nicht ermitteln können (agent/README.md §2.8, Spalte
+// „null heißt“) — unbekannt, ohne den Hinweis, mit dem Grund (Paket H4: Abgleich mit dem gebauten Agenten).
+const UNREAD_TEXT = {
+  local_admins: "Der Agent konnte die Gruppe der Administratoren nicht lesen",
+  rdp_enabled: "Remotedesktop ist auf dem Gerät nirgends eingestellt",
+  smb1_enabled: "Der Agent konnte den SMBv1-Zustand nicht ermitteln",
+};
 function securityGate(device, now, field) {
   const s = device.security;
-  if (!s || !hasOwn(s, field) || s[field] === null || s[field] === undefined) return out("unknown", AGENT28_TEXT, { hint: "agent28" });
-  return staleCheck(s.collected_at, now, "Sicherheitsangaben des Agenten");
+  if (!s) return out("unknown", AGENT28_TEXT, { hint: "agent28" });
+  const stale = staleCheck(s.collected_at, now, "Sicherheitsangaben des Agenten");
+  if (stale) return stale;
+  if (!hasOwn(s, field) || s[field] === null || s[field] === undefined) return out("unknown", UNREAD_TEXT[field] || "Der Agent konnte diesen Wert nicht ermitteln", { source: "agent" });
+  return null;
 }
 
 const EVALUATORS = {
@@ -341,6 +352,8 @@ const EVALUATORS = {
     if (d && d.present === true && d.passive !== true && typeof d.tamper === "boolean" && !avGate(device, now)) {
       return d.tamper ? out("ok", "Manipulationsschutz an (Virenschutz-Überwachung)", { source: "av" }) : out("deviation", "Manipulationsschutz aus (Virenschutz-Überwachung)", { source: "av" });
     }
+    // Agent 2.8 hat gemeldet, aber ohne Wert: kein Defender (oder nicht der aktive Virenschutz).
+    if (s && !staleCheck(s.collected_at, now, "x")) return out("unknown", "Microsoft Defender ist hier nicht der aktive Virenschutz — kein Manipulationsschutz zu prüfen", { source: "agent" });
     return out("unknown", `${AGENT28_TEXT.slice(0, -1)} (oder Microsoft Defender ist nicht der aktive Virenschutz).`, { hint: "agent28" });
   },
 
@@ -440,6 +453,12 @@ const EVALUATORS = {
   },
 
   screen_lock_max_minutes(config, device, now) {
+    // Agent 2.8 meldet „keine Sperre“ als null (keine Vorgabe, oder ein angemeldeter Benutzer ohne Sperre —
+    // agent/README.md §2.8), nicht als 0. Mit gemeldetem Block ist null deshalb eine Abweichung.
+    const s = device.security;
+    if (s && (s.screen_lock_minutes === null || s.screen_lock_minutes === undefined) && !staleCheck(s.collected_at, now, "x")) {
+      return out("deviation", "Keine Bildschirmsperre vorgegeben (oder ein angemeldeter Benutzer ohne Sperre)", { source: "agent" });
+    }
     const gate = securityGate(device, now, "screen_lock_minutes");
     if (gate) return gate;
     const v = device.security.screen_lock_minutes;
