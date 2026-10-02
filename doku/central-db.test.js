@@ -222,8 +222,11 @@ if (!enabled) {
     const { items } = await buildAttention(db.pool, { domain: "example.test" });
     const mesh = items.find((i) => i.id === `doku:mesh-unsynced:${cid}`);
     assert.ok(mesh, "Befund fehlt");
-    assert.equal(mesh.problem, "5 Geräte nicht abgleichbar (Fernsteuerung)", "vier mit Doku-Gerät plus der Agent ohne Gerät");
-    assert.equal(mesh.object.label, "NUR-AGENT, PC-ALPHA, PC-BETA und 2 weitere", "alphabetisch, drei Namen, der Rest als Zahl");
+    // Welle J (Befund 4): der aktive Agent ohne Geräteeintrag zählt weiter, steht aber nicht in der gefilterten Liste – der Text sagt es.
+    assert.equal(mesh.problem, "5 Geräte nicht abgleichbar (Fernsteuerung), davon 1 Agent ohne Geräteeintrag", "vier mit Doku-Gerät plus der Agent ohne Gerät");
+    assert.equal(mesh.object.label, "NUR-AGENT (Agent ohne Geräteeintrag), PC-ALPHA, PC-BETA und 2 weitere", "alphabetisch, drei Namen, der Rest als Zahl");
+    assert.equal(mesh.action.label, "Betroffene Geräte ansehen");
+    assert.match(mesh.impact, /Agent ohne Geräteeintrag steht nicht in der gefilterten Geräteliste/);
     assert.equal(mesh.action.url, `https://doku.example.test/?customer=${central}#/fernsteuerung`);
     assert.equal(mesh.object.url, mesh.action.url);
     assert.equal(mesh.perm, "rmm.view");
@@ -233,5 +236,69 @@ if (!enabled) {
       const open = /^doku:(license|warranty|asset|credentials-rotation):/.test(item.id);
       assert.equal(item.perm === "rmm.view", !open, `${item.id}`);
     }
+  });
+
+  // Nachbesserung Welle J (Befund 4): „2 Geräte nicht abgleichbar“ nannte einen entzogenen Agenten ohne Geräteeintrag mit, den die
+  // verlinkte Geräteliste (?filter=fernsteuerung) nicht zeigt – Zahl und Liste gingen auseinander. Jetzt: ein ENTZOGENER Agent ohne
+  // Geräteeintrag zählt nicht (er steht in keiner Liste, der Aufräumlauf schließt sein Recht nach 7 Tagen ab), ein entzogener MIT
+  // Eintrag und ein aktiver Agent ohne Eintrag zählen weiter; letzterer trägt den Zusatz „(Agent ohne Geräteeintrag)“.
+  test("Attention gegen echte Zeilen: Fernsteuerung – entzogener Agent ohne Geräteeintrag zählt nicht, aktiver ohne Eintrag ist benannt, Link nie auf eine leere Liste", async () => {
+    const { buildAttention } = require("./central-customers");
+    let seq = 0;
+    async function customer(name) {
+      const central = `c0ffee00-0000-4000-8000-0000000000${String(10 + (seq += 1))}`;
+      const cid = (await db.pool.query(`INSERT INTO customers (name, central_id) VALUES ($1, $2) RETURNING id`, [name, central])).rows[0].id;
+      return { cid, central };
+    }
+    // Ein Agent mit offenem, nicht abgleichbarem Fernsteuerungs-Recht; deviceName = Doku-Gerät dazu (oder keins), status/retired wie in der Praxis.
+    async function agent(cid, { host, deviceName = null, status = "active", retired = false }) {
+      const gd = deviceName ? (await db.pool.query(`INSERT INTO general_devices (customer_id, name) VALUES ($1, $2) RETURNING id`, [cid, deviceName])).rows[0].id : null;
+      seq += 1;
+      const ag = (await db.pool.query(
+        `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, retired_at, mesh_node_id, mesh_group)
+         VALUES ($1, $2, $3, $4, $5, ${retired ? "now()" : "NULL"}, $6, 'consent') RETURNING id`, [cid, gd, host, `mesh-j-${seq}`, status, `node//j${seq}`])).rows[0].id;
+      await db.pool.query(
+        `INSERT INTO rmm_remote_grants (agent_id, mesh_user, node_id, mode, granted_by, expires_at, revoked_at, revoke_reason, mesh_synced, mesh_missing_since)
+         VALUES ($1, $2, $3, 'desktop', 'tech@example.test', now() - interval '1 hour', now() - interval '1 hour', 'fehler', false, now())`, [ag, `user//j-${seq}`, `node//j${seq}`]);
+      return ag;
+    }
+    const meshOf = async (c) => (await buildAttention(db.pool, { domain: "example.test" })).items.find((i) => i.id === `doku:mesh-unsynced:${c.cid}`);
+
+    // Der Fall aus dem Browser-Check: ein Gerät mit Eintrag plus ein entzogener Agent ohne Eintrag -> nur das Gerät zählt.
+    const a = await customer("Entzogen GmbH");
+    await agent(a.cid, { host: "SRV-DC01", deviceName: "SRV-DC01" });
+    await agent(a.cid, { host: "DESKTOP-V5BNO00", status: "revoked", retired: true });
+    const mesh = await meshOf(a);
+    assert.equal(mesh.problem, "1 Gerät nicht abgleichbar (Fernsteuerung)");
+    assert.equal(mesh.object.label, "SRV-DC01");
+    assert.ok(!JSON.stringify(mesh).includes("V5BNO00"), "der entzogene Agent ohne Eintrag taucht nirgends auf");
+    assert.equal(mesh.action.url, `https://doku.example.test/?customer=${a.central}#/fernsteuerung`);
+
+    // Nur ein entzogener Agent ohne Eintrag: kein Befund (statt einer Zeile, die auf eine leere Liste führt).
+    const b = await customer("Nur Entzogen AG");
+    await agent(b.cid, { host: "ALT-PC", status: "revoked", retired: true });
+    await agent(b.cid, { host: "ALT-PC-2", status: "revoked" }); // Status allein genügt ebenso
+    assert.equal(await meshOf(b), undefined);
+
+    // Ein entzogener Agent MIT Geräteeintrag steht in der Liste und zählt (wie vorher).
+    const c = await customer("Entzogen Mit Eintrag KG");
+    await agent(c.cid, { host: "PC-ALT", deviceName: "PC-ALT", status: "revoked", retired: true });
+    assert.equal((await meshOf(c)).problem, "1 Gerät nicht abgleichbar (Fernsteuerung)");
+
+    // Nur aktive Agenten ohne Eintrag: benannt, und der Link führt auf die Agenten statt auf eine leere gefilterte Liste.
+    const d = await customer("Nur Agenten OHG");
+    await agent(d.cid, { host: "AGENT-ZWEI" });
+    await agent(d.cid, { host: "AGENT-EINS" });
+    const only = await meshOf(d);
+    assert.equal(only.problem, "2 Agenten ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)");
+    assert.equal(only.object.label, "AGENT-EINS (Agent ohne Geräteeintrag), AGENT-ZWEI (Agent ohne Geräteeintrag)");
+    assert.equal(only.action.url, `https://doku.example.test/?customer=${d.central}#/agenten`);
+    assert.equal(only.action.label, "Agenten ansehen");
+    assert.equal(only.perm, "rmm.view");
+
+    // Ein einzelner Agent ohne Eintrag: Einzahl.
+    const e = await customer("Ein Agent e.K.");
+    await agent(e.cid, { host: "EINZEL" });
+    assert.equal((await meshOf(e)).problem, "1 Agent ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)");
   });
 }

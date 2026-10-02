@@ -781,12 +781,19 @@ function markAttentionPerms(items) {
 // (nur Name, nie IP oder Kennung). Dieselbe Formel in der Abfrage der Queue und der Geräteliste (lib/device-search-queries.js).
 const MESH_DEVICE_NAME_SQL = "COALESCE(NULLIF(btrim(gd.name), ''), NULLIF(btrim(a.hostname), ''), 'Agent ' || a.id::text)";
 // „PC-A, PC-B“ oder „PC-A, PC-B, PC-C und 4 weitere“; null ohne Namen.
-function meshDeviceNames(names, total) {
-  const list = (Array.isArray(names) ? names : []).map((x) => String(x == null ? "" : x).replace(/\s+/g, " ").trim()).filter(Boolean);
+// Ein Agent ohne Eintrag unter den dokumentierten Geräten (`unlinkedNames`: noch nicht zugeordnet) steht nicht in der Geräteliste, auf
+// die der Link führt – sein Name trägt den Zusatz „(Agent ohne Geräteeintrag)“ (Nachbesserung Welle J, Befund 4). Der Zusatz hängt
+// hinter dem gekürzten Namen, damit ein langer Rechnername ihn nicht verschluckt.
+const MESH_UNLINKED_NOTE = "Agent ohne Geräteeintrag";
+function meshDeviceNames(names, total, unlinkedNames) {
+  const clean = (x) => String(x == null ? "" : x).replace(/\s+/g, " ").trim();
+  const list = (Array.isArray(names) ? names : []).map(clean).filter(Boolean);
   if (!list.length) return null;
+  const unlinked = new Set((Array.isArray(unlinkedNames) ? unlinkedNames : []).map(clean).filter(Boolean));
   const shown = list.slice(0, 3);
   const rest = Math.max(0, Number(total || list.length) - shown.length);
-  return `${shown.map((x) => x.slice(0, 40)).join(", ")}${rest > 0 ? ` und ${rest} weitere` : ""}`;
+  const label = (x) => `${x.slice(0, 40)}${unlinked.has(x) ? ` (${MESH_UNLINKED_NOTE})` : ""}`;
+  return `${shown.map(label).join(", ")}${rest > 0 ? ` und ${rest} weitere` : ""}`;
 }
 
 // Reihenfolge der Befunde (Review 1, Befund 3 — P1): die Console kappt die Liste, bevor sie
@@ -864,13 +871,20 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
     // Fernsteuerungs-Rechte, die MeshCentral nicht abgleichen kann, weil es den Knoten nicht kennt
     // (Paket H1, lib/mesh-users.js): je Kunde die Zahl der Geräte. Ein Ausfall der Abfrage (z. B.
     // Migration 068 noch nicht da) kippt die Queue nicht.
+    // Nachbesserung Welle J (Befund 4): die Geräteliste, auf die der Link führt, kennt nur Geräte mit Eintrag. Ein ENTZOGENER Agent
+    // ohne Geräteeintrag steht in keiner Liste, an ihm ist nichts zu tun und sein Recht schließt der Aufräumlauf nach sieben Tagen
+    // selbst ab – er zählt nicht mit. Ein aktiver Agent ohne Geräteeintrag zählt weiter (sein Fernzugriff geht nicht), wird aber
+    // benannt: `n_unlinked`/`unlinked_names` tragen ihn in den Text.
     Promise.resolve().then(() => pool.query(
       `SELECT a.customer_id, count(DISTINCT g.agent_id)::int AS n, min(g.mesh_missing_since) AS since,
-              array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) AS names
+              array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) AS names,
+              (count(DISTINCT g.agent_id) FILTER (WHERE gd.id IS NULL))::int AS n_unlinked,
+              array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) FILTER (WHERE gd.id IS NULL) AS unlinked_names
          FROM rmm_remote_grants g JOIN rmm_agents a ON a.id = g.agent_id
          LEFT JOIN general_devices gd ON gd.id = a.general_device_id
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
         WHERE NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL
+          AND NOT (gd.id IS NULL AND (a.status = 'revoked' OR a.retired_at IS NOT NULL))
         GROUP BY a.customer_id`
     )).catch(() => ({ rows: [] })),
   ]);
@@ -1088,22 +1102,32 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
   // reines Entziehen selbst ab (lib/mesh-users.js).
   // Mit Namen der Geräte im Titel und einem Link auf die Geräteliste, die NUR die betroffenen zeigt (?filter=fernsteuerung,
   // Nachbesserung Welle G); ohne zentrale Kundenkennung bleibt der Link die ungefilterte Liste.
+  // Agenten ohne Geräteeintrag (Welle J): sie stehen nicht in der gefilterten Liste. Sind ALLE Betroffenen so einer, führt der
+  // Link auf die Liste der Agenten statt auf eine leere gefilterte Geräteliste; sonst bleibt die gefilterte Liste, und der Text
+  // nennt, wie viele darin fehlen.
   for (const m of meshUnsynced.rows || []) {
+    const n = Number(m.n) || 0;
+    const unlinked = Math.min(Number(m.n_unlinked) || 0, n);
+    const linked = n - unlinked;
     const url = attentionCustomer(index, m.customer_id)
-      ? deepLink(domain, index, m.customer_id, "/fernsteuerung")
+      ? deepLink(domain, index, m.customer_id, linked > 0 ? "/fernsteuerung" : "/agenten")
       : deepLink(domain, index, m.customer_id, "/geraete");
+    const devices = `${n} ${n === 1 ? "Gerät" : "Geräte"}`;
     items.push({
       id: `doku:mesh-unsynced:${m.customer_id}`,
       severity: "warning",
       module: "doku",
       customer: attentionCustomer(index, m.customer_id),
-      object: { type: "Fernsteuerung", label: meshDeviceNames(m.names, m.n) || `${m.n} ${m.n === 1 ? "Gerät" : "Geräte"}`, url },
-      problem: `${m.n} ${m.n === 1 ? "Gerät" : "Geräte"} nicht abgleichbar (Fernsteuerung)`,
+      object: { type: "Fernsteuerung", label: meshDeviceNames(m.names, n, m.unlinked_names) || devices, url },
+      problem: unlinked === 0 ? `${devices} nicht abgleichbar (Fernsteuerung)`
+        : linked === 0 ? `${unlinked} ${unlinked === 1 ? "Agent" : "Agenten"} ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)`
+        : `${devices} nicht abgleichbar (Fernsteuerung), davon ${unlinked} ${unlinked === 1 ? "Agent" : "Agenten"} ohne Geräteeintrag`,
       since: m.since ? new Date(m.since).toISOString() : null,
-      impact: "MeshCentral kennt den Knoten nicht; ein entzogenes Fernsteuerungs-Recht lässt sich dort nicht bestätigen. doku versucht es täglich und schließt es nach 7 Tagen ab.",
+      impact: `MeshCentral kennt den Knoten nicht; ein entzogenes Fernsteuerungs-Recht lässt sich dort nicht bestätigen. doku versucht es täglich und schließt es nach 7 Tagen ab.${
+        unlinked > 0 ? " Ein Agent ohne Geräteeintrag steht nicht in der gefilterten Geräteliste, sondern unter den Agenten." : ""}`,
       owner: null,
       ownerName: null,
-      action: { label: "Betroffene Geräte ansehen", url },
+      action: { label: linked > 0 ? "Betroffene Geräte ansehen" : "Agenten ansehen", url },
       kind: "abgleich",
       dueAt: null,
     });
