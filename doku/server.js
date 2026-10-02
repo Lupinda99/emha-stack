@@ -3120,8 +3120,9 @@ app.get("/api/customers/:id/devices-overview", async (req, res) => {
 });
 
 // Ein Gerät mit allem, was die Detailansicht zeigt. Die Zugangsdaten hängen an der
-// canViewSecrets-Berechtigung wie überall sonst auch (siehe getPermissions). Messwerte, offene Alarme und
-// der Befehls-Verlauf nur mit rmm.view (lib/device-detail-routes.js, Nachbesserung Welle H).
+// canViewSecrets-Berechtigung wie überall sonst auch (siehe getPermissions). Messwerte, offene Alarme, der
+// Befehls-Verlauf, der Agent im Kopf und das Live-Inventar nur mit rmm.view (lib/device-detail-routes.js,
+// Nachbesserung Welle H, Review Welle I).
 require("./lib/device-detail-routes").register(app, {
   pool, getPermissions, hasPermission, maskSecret, documentsFor: documentsRoutes.documentsFor,
 });
