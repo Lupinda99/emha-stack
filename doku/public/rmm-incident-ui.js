@@ -18,8 +18,11 @@ const INC_STATUS_BADGE = {
   warning: ["warn", "Befund"], failed: ["danger", "gescheitert"], expired: ["danger", "nicht ausgeführt (abgelaufen)"], cancelled: ["danger", "abgebrochen"],
   isolated: ["warn", "isoliert"], released: ["ok", "aufgehoben"], resolved: ["ok", "geschlossen"], open: ["danger", "offen"],
   acknowledged: ["warn", "bestätigt"], suppressed: ["info", "unterdrückt"], installed: ["ok", "installiert"], reboot_required: ["warn", "Neustart nötig"],
+  // Köderdateien (Paket H4): Stand der Isolierung laut Agent.
+  none: ["info", "nicht isoliert"], requested: ["info", "Isolierung beauftragt"], waiting: ["warn", "wartet auf zweiten Köder"], pending: ["warn", "Isolierung läuft"],
+  skipped: ["warn", "war schon isoliert"], aborted: ["info", "Isolierung abgebrochen"],
 };
-const INC_SOURCE_LABEL = { incident: "Vorfall", alert: "Alarm", command: "Befehl", patch: "Update" };
+const INC_SOURCE_LABEL = { incident: "Vorfall", alert: "Alarm", command: "Befehl", patch: "Update", canary: "Köderdatei" };
 
 // Ehrlich (Review M4): nach dem Isolieren gibt es keine automatische Rücknahme (erst mit Agent 2.7).
 const INC_ROLLBACK_HTML = `<div class="callout callout-warn"><p class="m-0"><span aria-hidden="true">!</span> <strong>Rücknahme nur per Totmannschalter oder vor Ort.</strong>
@@ -181,7 +184,9 @@ async function renderRmmIncident(id) {
       <section class="card" data-fold="vorfall-ueberblick">
         <h2>Überblick</h2>
         <dl class="def-list">
-          <dt>Gerät</dt><dd>${inc.general_device_id ? `<a href="#/kunden/${inc.customer_id}/geraete/${inc.general_device_id}">${escapeHtml(inc.device_name)}</a>` : escapeHtml(inc.device_name)}</dd>
+          <dt>Gerät</dt><dd>${inc.general_device_id ? `<a href="#/kunden/${inc.customer_id}/geraete/${inc.general_device_id}">${escapeHtml(inc.device_name)}</a>`
+            : inc.agent_id ? `<a href="#/kunden/${inc.customer_id}/geraete/agent-${inc.agent_id}">${escapeHtml(inc.device_name)}</a> <span class="muted">(Agent ohne Doku-Gerät)</span>`
+            : escapeHtml(inc.device_name)}</dd>
           <dt>Kunde</dt><dd><a href="#/kunden/${inc.customer_id}">${escapeHtml(inc.customer_name)}</a></dd>
           ${inc.summary ? `<dt>Beobachtung</dt><dd>${escapeHtml(inc.summary)}</dd>` : ""}
           <dt>Isolierung</dt><dd>${incIsolationText(inc)}</dd>

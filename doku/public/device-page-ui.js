@@ -984,8 +984,10 @@ function dpRenderOverview(ctx, body) {
   const health = ctx.rmm && ctx.agent && !ctx.agent.approval_pending_at && typeof hsDevicePlaceholderHtml === "function";
   // Grundschutz (Paket G2): Karte unter dem Gesundheitsscore, lädt nach (grundschutz-ui.js).
   const gs = ctx.rmm && ctx.agent && typeof gsDevicePlaceholderHtml === "function";
+  // Köderdateien (Paket H4): unter dem Grundschutz, nur wenn die Richtlinie sie vorsieht oder es Treffer gibt (canary-ui.js).
+  const cn = ctx.rmm && ctx.agent && typeof cnDevicePlaceholderHtml === "function";
   body.innerHTML = `<div class="work-body is-fit"><div class="work-cols cols-121 dp-overview">
-    <div class="work-col is-scroll">${health ? hsDevicePlaceholderHtml() : ""}${gs ? gsDevicePlaceholderHtml() : ""}${dpPerfColHtml(ctx)}</div>
+    <div class="work-col is-scroll">${health ? hsDevicePlaceholderHtml() : ""}${gs ? gsDevicePlaceholderHtml() : ""}${cn ? cnDevicePlaceholderHtml() : ""}${dpPerfColHtml(ctx)}</div>
     <div class="work-col">${sugg}${dpInfoCardHtml(ctx)}</div>
     <div class="work-col">${dpAlarmsCardHtml(ctx)}${dpActivityCardHtml(ctx)}${ctx.kind === "agent" ? dpAgentShortcutsHtml(ctx) : ""}</div>
   </div></div>`;
@@ -993,6 +995,7 @@ function dpRenderOverview(ctx, body) {
   dpWireSuggestions(ctx, body);
   if (health) hsFillDeviceCard(ctx);
   if (gs) gsFillDeviceCard(ctx);
+  if (cn) cnFillDeviceCard(ctx);
   const activityCard = body.querySelector("#dp-activity-card");
   if (activityCard) renderDeviceActivityCard(activityCard, ctx.customerId, ctx.dev);
   if (d) {

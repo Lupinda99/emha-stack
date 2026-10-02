@@ -4314,10 +4314,12 @@ main.page-work {
 .feed-list > li { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
 .feed-list > li:last-child { border-bottom: 0; }
 .feed-head { display: flex; align-items: baseline; gap: 10px; }
-.feed-head > b { font-weight: var(--fw-semibold); }
+/* Lange Wörter ohne Umbruchstelle (Dateipfade, Dateinamen) brechen notfalls mitten im Wort, statt
+   die schmale Spalte zu sprengen (Köderdateien auf der Geräteseite, Paket H4). */
+.feed-head > b { font-weight: var(--fw-semibold); min-width: 0; overflow-wrap: anywhere; }
 .feed-head > time { margin-left: auto; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; }
 .feed-glyph { width: 14px; color: var(--st-text, var(--muted)); font-weight: var(--fw-bold); }
-.feed-list > li > p { margin: 2px 0 0 24px; color: var(--muted); font-size: var(--fs-xs); }
+.feed-list > li > p { margin: 2px 0 0 24px; color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 /* Verlaufslinie als Inline-SVG (viewBox z. B. 0 0 200 40, preserveAspectRatio="none"). */
 .spark { display: block; width: 100%; height: 42px; color: var(--accent); }
 .spark .spark-base { stroke: var(--border); stroke-width: 1; }
