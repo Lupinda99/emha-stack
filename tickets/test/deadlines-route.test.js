@@ -19,7 +19,8 @@ delete process.env.ANTHROPIC_API_KEY;
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
-const { berlinToday } = require("../lib/contract-reminders");
+const RM = require("../lib/contract-reminders");
+const { berlinToday } = RM;
 const { addDays } = require("../lib/contracts");
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example", "X-Authentik-Groups": "admins" };
@@ -159,4 +160,66 @@ test("Vertragsansicht: renewalStage nennt Stufe und Wort, ohne Stufe null", asyn
   assert.equal(byName["Wartung Basis"].renewalStage, null);
   assert.equal(byName["Ohne Ablauf"].renewalStage, null);
   assert.equal(byName.Abgelaufen.renewalStage.severity, "critical");
+});
+
+// --- E2E Welle C: der Weg eines Vertrags durch die Fristen-Zentrale --------------------------------------
+
+// Q1: Route, Attention, Vertragsansicht und Erinnerungsjob sind oben und in contract-reminders.test.js einzeln geprüft.
+// Dieser Fall geht den Weg zusammenhängend, wie ihn jemand im Service Desk erlebt: Vertrag anlegen → die Fristen-Zentrale
+// (Route, Attention) und die Vertragsansicht zeigen ihn mit Stufe → die Erinnerung geht genau einmal raus → nach der
+// Verlängerung ist alles wieder weg und es wird nicht noch einmal erinnert.
+test("E2E Fristen: Vertrag anlegen → Route, Attention, Vertragsansicht mit Stufe → Erinnerung einmal → Verlängern räumt alles ab", async () => {
+  const send = async (method, url, body) => {
+    const res = await fetch(base + url, { method, headers: { ...AUTH, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const text = await res.text();
+    let data = {};
+    try { data = JSON.parse(text); } catch { data = { text }; }
+    return { status: res.status, data };
+  };
+  const CENTRAL_C = "cccccccc-1111-4222-8333-dddddddddddd";
+  const idC = db.prepare("INSERT INTO customers (name, central_id, active, created_at) VALUES (?, ?, 1, ?)").run("E2E Fristen GmbH", CENTRAL_C, Date.now()).lastInsertRowid;
+  const body = (renewsAt) => ({ customerId: idC, name: "E2E Wartung Plus", kind: "flatrate", period: "jahr", periodStart: addDays(today, -340), renewsAt });
+  const created = await send("POST", "/api/contracts", body(addDays(today, 25)));
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const id = created.data.id;
+
+  // Fristen-Zentrale (Route für den Kundenstamm): mit Resttagen, Warnstufe und ohne Beträge
+  const route = await call(`/api/internal/deadlines?customer=${CENTRAL_C}&days=90`);
+  assert.equal(route.status, 200);
+  assert.deepEqual(route.data.items.map((i) => i.title), ["E2E Wartung Plus"]);
+  assert.equal(route.data.items[0].daysLeft, 25);
+  assert.equal(route.data.items[0].severity, "warning");
+  // Vertragsansicht: die Stufe als Wort, nicht nur als Farbe
+  const list = (await call("/api/contracts", AUTH)).data.contracts.find((c) => c.id === id);
+  assert.equal(list.renewalStage.stage, 30);
+  assert.equal(list.renewalStage.word, "läuft in 25 Tagen ab");
+  // Attention: ein Eintrag mit Stufe 30 im Schlüssel
+  const attention = async () => (await call("/api/internal/attention")).data.items.filter((i) => new RegExp(`^tickets:contract:${id}:`).test(i.id));
+  const entries = await attention();
+  assert.equal(entries.length, 1);
+  assert.match(entries[0].id, new RegExp(`^tickets:contract:${id}:30:`));
+  assert.equal(entries[0].customer.id, CENTRAL_C);
+
+  // Erinnerung: genau eine Sammelmail mit diesem Vertrag und seiner Stufe, ein zweiter Lauf schweigt
+  const mails = [];
+  const reminder = RM.createContractReminderJob({
+    db, notify: async (p) => { mails.push(p); return { ok: true, sent: 1 }; }, recipients: async () => ({ users: ["a.schmidt"], groups: ["admins"] }),
+    baseUrl: "https://tickets.example.test", isDemoCustomer: () => false, log: { error() {} },
+  });
+  assert.equal((await reminder.runOnce({ force: true })).sent, true);
+  assert.equal(mails.length, 1);
+  assert.match(mails[0].text, /E2E Fristen GmbH: E2E Wartung Plus — läuft in 25 Tagen ab/);
+  assert.match(mails[0].text, /Stufe 30 Tage/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contract_reminder_log WHERE contract_id = ?").get(id).n, 2, "60 und 30 sind erreicht");
+  assert.equal((await reminder.runOnce({ force: true })).skipped, "keine-faelligen-stufen");
+  assert.equal(mails.length, 1, "dieselbe Stufe wird nicht noch einmal gemeldet");
+
+  // Verlängerung: Frist wandert ein Jahr weiter → aus der Zentrale, der Vertragsansicht und der Attention verschwunden, keine neue Mail
+  const extended = await send("PUT", `/api/contracts/${id}`, body(addDays(today, 390)));
+  assert.equal(extended.status, 200, JSON.stringify(extended.data));
+  assert.deepEqual((await call(`/api/internal/deadlines?customer=${CENTRAL_C}&days=90`)).data.items, []);
+  assert.equal((await call("/api/contracts", AUTH)).data.contracts.find((c) => c.id === id).renewalStage, null);
+  assert.deepEqual(await attention(), []);
+  assert.equal((await reminder.runOnce({ force: true })).skipped, "keine-faelligen-stufen");
+  assert.equal(mails.length, 1);
 });

@@ -301,3 +301,66 @@ test("Automatisierungsregel: nur Team-Bausteine wählbar; die Antwort nutzt die 
   assert.equal(auto.body, `Klara|T-${full.number}|Musterbau GmbH||Ihr Support-Team`);
   await call("DELETE", `/api/automations/${ok.data.id}`, { headers: VERW });
 });
+
+// --- E2E Welle D: ein Textbaustein mit Variablen vom Anlegen bis zur Antwortmail ----------------------------
+
+// Q1: Vorschau, Zähler, Rechte und Regel-Antwort sind oben einzeln geprüft. Dieser Fall geht den Weg einer Technikerin
+// zusammenhängend: Baustein steht in der Liste → Vorschau im Ticket → Einfügen zählt → als Antwort an den Melder
+// gesendet: im Ticket und in der Mail steht der aufgelöste Text, nie ein Platzhalter.
+test("E2E Vorlagen: Team-Baustein mit Variablen → Vorschau im Ticket → Einfügen → Antwort an den Melder trägt den aufgelösten Text", async () => {
+  const created = await post({
+    kind: "reply", scope: "team", title: "E2E Rückruf anbieten", shortcut: "e2erueck", category: "Rückruf",
+    body: "Guten Tag {{ansprechpartner.vorname}},\n\nzu {{ticket.nummer}} ({{ticket.betreff}}) melden wir uns für {{kunde}}.\n\nMit freundlichen Grüßen\n{{techniker.name}}",
+  }, VERW);
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const id = created.data.id;
+  assert.deepEqual(created.data.unknownVariables, []);
+  const t = await call("POST", "/api/tickets", { body: { customerId, title: "E2E: WLAN im Lager", assignee: "b.keller", reporterName: "Klara Melder", reporterEmail: "klara@musterbau.example" } });
+  assert.equal(t.status, 201);
+  const ticketId = t.data.id;
+  const number = (await call("GET", `/api/tickets/${ticketId}`, { headers: BEN })).data.number;
+
+  // Der Techniker findet den Baustein samt Kürzel in seiner Liste
+  const listed = (await call("GET", "/api/text-templates", { headers: BEN })).data.templates.find((x) => x.id === id);
+  assert.ok(listed, "Team-Baustein steht in der Liste des Technikers");
+  assert.equal(listed.shortcut, "e2erueck");
+  const countBefore = listed.usageCount;
+
+  // Vorschau im Ticket: alle Variablen aufgelöst, nichts unbekannt oder fehlend
+  const preview = await call("POST", `/api/text-templates/${id}/render`, { headers: BEN, body: { ticketId } });
+  assert.equal(preview.status, 200, JSON.stringify(preview.data));
+  assert.deepEqual(preview.data.unknown, []);
+  assert.deepEqual(preview.data.missing, []);
+  assert.equal(preview.data.text, `Guten Tag Klara,\n\nzu T-${number} (E2E: WLAN im Lager) melden wir uns für Musterbau GmbH.\n\nMit freundlichen Grüßen\nBen Keller`);
+  assert.ok(!/\{\{|\[\?/.test(preview.data.text));
+
+  // Einfügen zählt; die Vorschau zählte nicht
+  assert.equal((await call("GET", "/api/text-templates", { headers: BEN })).data.templates.find((x) => x.id === id).usageCount, countBefore);
+  const used = await call("POST", `/api/text-templates/${id}/use`, { headers: BEN, body: { ticketId } });
+  assert.equal(used.status, 200);
+  assert.equal(used.data.usageCount, countBefore + 1);
+
+  // Als Antwort an den Melder senden (Mail mitschneiden)
+  const sent = [];
+  mail.setTransportFactory(() => ({ sendMail: async (msg) => { sent.push(msg); return { messageId: "<d3a-e2e@example>" }; } }));
+  try {
+    const reply = await call("POST", `/api/tickets/${ticketId}/comments`, { headers: BEN, body: { body: preview.data.text, internal: false, sendMail: true } });
+    assert.equal(reply.status, 201, JSON.stringify(reply.data));
+    assert.equal(reply.data.mail && reply.data.mail.sent, true, JSON.stringify(reply.data.mail));
+  } finally {
+    mail.setTransportFactory(() => ({ sendMail: async () => ({ messageId: "<d3a@example>" }) }));
+  }
+  // Neben der Antwort an den Melder geht höchstens ein Hinweis an Beobachter raus — gesucht ist die Mail an Klara.
+  const toMelder = sent.filter((m) => /klara@musterbau\.example/.test(String(m.to)));
+  assert.equal(toMelder.length, 1);
+  assert.ok(toMelder[0].text.includes("Guten Tag Klara,"), toMelder[0].text);
+  assert.ok(toMelder[0].text.includes(`zu T-${number} (E2E: WLAN im Lager) melden wir uns für Musterbau GmbH.`));
+  assert.ok(!/\{\{|\[\?/.test(toMelder[0].text), "keine Platzhalter in der Mail");
+
+  // Im Ticket steht derselbe Text als öffentlicher Kommentar von Ben; die erste Antwort zählt als Reaktion
+  const full = (await call("GET", `/api/tickets/${ticketId}`, { headers: BEN })).data;
+  const comment = full.comments.find((c) => c.author === "b.keller" && !c.internal);
+  assert.ok(comment, "öffentlicher Kommentar fehlt");
+  assert.equal(comment.body, preview.data.text);
+  assert.ok(full.firstResponseAt, "erste Antwort setzt die Reaktionszeit");
+});

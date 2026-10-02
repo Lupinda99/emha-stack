@@ -56,6 +56,27 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - Demo (Musterbau): Serie Sonntag 02:00–05:00 für Zentrale Ulm mit „Patches bevorzugt“, Verlauf und kommende Termine, PC-VOGEL
   mit laufendem „Wartung jetzt“; Handbuch „Überwachen und alarmieren › Wartungsmodus“.
 
+### Behoben (Qualitätspaket Service Desk, Paket Q1 sd-qualitaet, 2026-10-02)
+- **status**: das Export-Paket der Kundenakte entfernt Zugangsdaten jetzt auch aus dem Ziel eines Monitors (Adresse
+  mit Anmeldedaten oder Token), aus der Störungsursache und aus den Meldungstexten (`scrubDeep()` des Export-Vertrags
+  wie in tickets und runbooks); Hostnamen bleiben lesbar, ein Hinweis nennt die Zahl der ersetzten Stellen, nie die
+  Werte. Handbuch › Kundenstamm › Export-Paket nennt es.
+- **customers**: das Cockpit der Kundenakte zeigt die einzelnen stillen Rechner von doku wieder, auch wenn alle acht
+  Kachelzeilen belegt sind (seit RMM-Abdeckung und Gesundheitsscore fielen sie bei jedem Kunden mit allen Kacheln still
+  weg): die Rechnerzeilen haben wie die Tätigkeiten eine eigene Obergrenze (fünf) außerhalb der acht Kachelzeilen.
+- **shared/doku/tickets**: der Assistent verdeckt am Seitenende nicht mehr den letzten Knopf — doku-Listen (Alarme,
+  Geräte) hatten den Pager „Weiter“ und das „⋯“ der letzten Zeile unter dem Knopf (Randhinweis R1 des Live-Checks).
+  Fensterscrollende Arbeitsseiten bekommen unten Luft (Handy wie bisher `:root main`, die `main.page-work` den
+  Arbeitsseiten von doku und tickets wieder wegnahm; 641–1180 px und ab 1181 px für Seiten ohne feste Arbeitsfläche).
+  Auf der Übersicht Datenpflege steht kein zweiter Krümel „Datenpflege“ mehr über der Überschrift (Hinweis N4).
+- **CI**: vier doku-Tests mit Wegwerf-Datenbank (`demo-customers-db`, `device-page-db`, `rmm-admin-db` und der
+  Datenbankteil von `agent27`) standen nicht in `scripts/ci.sh` und liefen deshalb nie gegen Postgres; sie sind
+  eingetragen (alle grün gegen Postgres 16). Der neue Wächter `scripts/test/ci-doku-db-tests.test.js` bricht die CI,
+  wenn eine doku-Testdatei mit `freshDb()` in der Liste fehlt oder nicht eingehängt ist.
+- **Tests**: E2E-Fälle für Welle C/D in tickets — Zufriedenheit (Schließen → Mail → Bewertung über den Link der Mail →
+  Ereignis, Attention, Auswertung), Fristen (Vertrag → Fristen-Route, Stufe, Erinnerung einmal → Verlängern) und
+  Textbausteine mit Variablen (Vorschau → Einfügen → Antwortmail ohne Platzhalter).
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt
@@ -86,6 +107,29 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   geöffneten Ticket statt fest „T-1003“.
 - **Protokoll**: abgelehnte Vorschläge mit Grund und Feldnamen, nicht verwertbare Antworten nur mit ihrer
   Form — nie Werte.
+
+### Behoben (Live-Check Welle C und D, Feinschliff Paket E2, 2026-10-02)
+- **settings Protokoll**: das Ergebnis-Etikett der Ketten-Prüfung bricht auf dem Handy um (neue Klasse
+  `.badge-wrap` in `tokens.css` und im Katalog `design.html`; vorher trug der ganze Satz die Seite auf 391 px);
+  „1 Tagesanker stimmt“ und „1 Zeile geprüft“ stehen in Einzahl und Mehrzahl; „Stand je App“ und der App-Filter
+  nennen „Kundenportal“ statt des Kürzels `portal` (`portal` fehlte in `shared/links.js`); der Sammler holt auch
+  die eigene App im Minutentakt ab, „zuletzt abgeholt“ sieht nicht mehr nach Ausfall aus.
+- **doku**: „erkannte Änderung“ bricht den Wert in der schmalen Mittelspalte der Geräteseite nicht mehr Zeichen
+  für Zeichen um (Wertespalte mindestens 14 rem, die Aktionen rutschen bei Platzmangel darunter); der Hinweis
+  „Aus Ticket … geöffnet“ bleibt nach dem automatischen Fokus im Bild (erst der Hinweis, dann der Fokus ohne
+  Springen); der 30-Tage-Verlauf der Gesundheitskarte (Gerät, Kunde) sagt bei weniger als 7 Tageswerten, warum
+  er noch dünn ist („Verlauf entsteht ab 7 Tagen — bisher 3 Tageswerte“); Demo-Seed: Garantie bei zwei
+  Musterbau-Notebooks (damals 15 und 200 Tage, seit Welle F 15 und 60), bestehende Demo-Kunden werden nachgezogen,
+  ein von Hand gesetztes Datum bleibt.
+- **tickets**: ist der Fernzugriff in der Gerätekarte gesperrt, steht der Grund als Satz unter den Knöpfen
+  („Fernzugriff nicht verfügbar: Gerät ist offline.“) und nicht nur im Tooltip; die Tabelle der Ticket-Vorlagen
+  scrollt bei 1366 px nicht mehr in ihrer Karte (`is-compact`); Demo-Textbaustein „Rückruf anbieten“ mit
+  `{{kunde}}` und `{{ansprechpartner.vorname}}` (Sie-Form).
+- **know/tickets**: der Chip „Verknüpft“ an einem Wissenseintrag zeigt den Kunden des Eintrags (vorher
+  beantwortete know Einträge gar nicht, der Chip blieb überall leer und damit unsichtbar; die Tickets zum Eintrag
+  nennt weiter tickets); der Demo-Seed verweist nur auf vorhandene Einträge.
+- **Tests/Skripte**: Prüfungen über App-Grenzen liegen in `scripts/test/` (`feinschliff-e2.test.js`); die
+  Skriptversionen der geänderten Dateien stehen auf `20261002-e2`.
 
 ### Behoben (Live-Check Welle A, 2026-10-02)
 - **Assistent doku**: kennt das geöffnete Gerät (Schlüssel und Name aus der Geräteseite, serverseitig gegen

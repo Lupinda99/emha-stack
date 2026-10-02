@@ -1722,7 +1722,9 @@ async function renderDatenpflegeView() {
 let datenpflegeActive = null;
 let datenpflegeObserver = null;
 function ensureDatenpflegeCrumb() {
-  if (datenpflegeActive === null || !window.location.hash.startsWith("#/datenpflege")) return;
+  // Schlüssel "" = die Übersicht #/datenpflege selbst: ihre Überschrift heißt schon „Datenpflege", ein Krümel mit
+  // demselben Wort darüber wäre dieselbe Seite zweimal (Live-Check tickets 2026-10-01, N4).
+  if (datenpflegeActive === null || datenpflegeActive === "" || !window.location.hash.startsWith("#/datenpflege")) return;
   const head = view.querySelector(":scope > .view-header");
   if (!head || head.querySelector("[data-dp-crumb]")) return;
   const page = DATENPFLEGE_PAGES.find((p) => p.key === datenpflegeActive);
