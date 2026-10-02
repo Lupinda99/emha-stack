@@ -1131,6 +1131,11 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
      der Agent lehnt es ebenfalls ab („Signatur: fehlt“, Exitcode 7). Braucht mindestens zwei aktive
      Schlüssel in der hochgeladenen Liste.
 
+   **Vor dem Umschalten auf „erzwingen“** zeigt die Karte **Modus** auf der Seite Signierschlüssel alle Skripte,
+   deren neueste Version keine gültige Signatur hat. Zuerst die signieren, auf die du dich verlässt: die
+   Vorfall-Skripte (Gerät isolieren, Isolierung aufheben, Beweise sichern) und die Abfragen der Backup- und
+   Virenschutz-Überwachung — sonst laufen sie im Ernstfall nicht.
+
 ### Im Alltag
 
 - **Befehl am Gerät** (PowerShell, CMD, Terminal, Neustart eines Servers …): nach dem Klick fragt Windows

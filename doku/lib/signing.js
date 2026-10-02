@@ -914,6 +914,20 @@ async function overview(db, { user, admin = false }) {
     out.trustlist.missing = all.filter((k) => !k.revoked_at && inList(k.kid) !== "active").length;
     out.trustlist.staleRevoked = all.filter((k) => k.revoked_at && inList(k.kid) === "active").length;
   }
+  // Vor „erzwingen“: welche Skripte (neueste Version) tragen keine gültige Signatur? Vorfall-Skripte
+  // (isolate-device …) und die Abfragen der Backup-/Virenschutz-Überwachung liefen dort sonst nicht.
+  const trust = await serverTrust(db);
+  const latest = (await db.query(
+    `SELECT s.id, s.name, s.library_id, v.version, v.signature_kid
+       FROM rmm_scripts s
+       JOIN LATERAL (SELECT version, signature_kid FROM rmm_script_versions WHERE script_id = s.id ORDER BY version DESC LIMIT 1) v ON true
+      WHERE s.archived_at IS NULL
+      ORDER BY s.library_id IS NULL, lower(s.name)`)).rows;
+  const unsigned = latest.filter((r) => {
+    const k = r.signature_kid && trust ? verify.trustFind(trust, r.signature_kid) : null;
+    return !(k && k.active);
+  });
+  out.unsignedScripts = { count: unsigned.length, items: unsigned.slice(0, 12).map((r) => ({ id: r.id, name: r.name, version: r.version, library: Boolean(r.library_id) })) };
   return out;
 }
 

@@ -312,8 +312,10 @@ function scriptSignatureLineHtml(s, v) {
   if (!window.dokuSigning || !v.signature) return "";
   const relevant = (s.signatureMode && s.signatureMode !== "off") || v.signature.signed;
   if (!relevant) return "";
-  const canSign = can("rmm.scripts.edit") && window.dokuSign && window.dokuSign.capable() && !s.archived_at;
-  const label = v.signature.signed && v.signature.valid ? "Neu signieren …" : "Signieren …";
+  // Knopf nur, wo es etwas zu tun gibt: unsigniert oder Signatur ungültig (Schlüssel widerrufen).
+  const needed = !(v.signature.signed && v.signature.valid);
+  const canSign = needed && can("rmm.scripts.edit") && window.dokuSign && window.dokuSign.capable() && !s.archived_at;
+  const label = v.signature.signed ? "Neu signieren …" : "Signieren …";
   return `<p class="text-sm cluster">${window.dokuSigning.versionSignatureHtml(v.signature)}
     ${canSign ? `<button type="button" class="btn btn-ghost btn-sm" data-sign-version="${Number(v.version)}">${label}</button>` : ""}</p>`;
 }

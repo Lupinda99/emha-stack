@@ -168,6 +168,16 @@
       ${warn.map((w) => `<div class="callout callout-warn mt-3" role="status"><p class="m-0"><span aria-hidden="true">!</span> ${w}</p></div>`).join("")}`;
   }
 
+  // Vor „erzwingen“: Skripte, deren neueste Version keine gültige Signatur hat (Bibliotheksskripte zuerst).
+  function unsignedScriptsHtml(u) {
+    if (!u || !u.count) return `<p class="mt-2 mb-0">${statusHtml("status-ok", "✓", "Alle Skripte haben eine gültig signierte neueste Version.")}</p>`;
+    return `<div class="callout callout-warn mt-3" role="status"><p class="m-0"><span aria-hidden="true">!</span>
+        ${Number(u.count)} ${u.count === 1 ? "Skript hat" : "Skripte haben"} keine gültig signierte neueste Version — in „erzwingen“ laufen sie nicht,
+        auch nicht als Vorfall-Skript, Prüfskript oder Backup-/Virenschutz-Abfrage. Vorher signieren:</p>
+      <ul class="mt-2 mb-0">${u.items.map((s) => `<li><a href="#/rmm/skripte/${Number(s.id)}">${esc(s.name)}</a> · Version ${Number(s.version)}${s.library ? " · aus der Bibliothek" : ""}</li>`).join("")}
+        ${u.count > u.items.length ? `<li>… und ${Number(u.count - u.items.length)} weitere (RMM › Skripte)</li>` : ""}</ul></div>`;
+  }
+
   function modesHtml(modes) {
     const warn = Number(modes && modes.warn) || 0;
     const enforce = Number(modes && modes.enforce) || 0;
@@ -180,7 +190,7 @@
   const api = {
     STATE, MODE_WORDS, statusHtml, deviceStateHtml, commandSignatureHtml, versionSignatureHtml, keyStateHtml,
     toB64url, fromB64url, signatureObject, requestOptions, creationOptions, decodeTrustlistFile, mergeResult,
-    keysTableHtml, trustlistHtml, modesHtml,
+    keysTableHtml, trustlistHtml, modesHtml, unsignedScriptsHtml,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuSigning = api;
@@ -299,6 +309,7 @@ async function renderSigningKeys() {
       ${SIGN_KIT.modesHtml(data.modes)}
       <p class="mt-2 mb-0 text-sm muted">„warnen“: ausführen und melden. „erzwingen“: nur signiert — braucht mindestens zwei aktive Schlüssel in der Vertrauensliste
         (jetzt ${Number(data.enforceKeys)}). Agenten vor 2.8 bekommen in „erzwingen“ keine signaturpflichtigen Befehle.</p>
+      ${SIGN_KIT.unsignedScriptsHtml(data.unsignedScripts)}
     </section>
     ${data.admin ? `<section class="mt-4 card" id="sig-trustlist">
       <div class="card-head"><h2>Vertrauensliste</h2><span class="card-meta">nur für Admins</span></div>

@@ -105,3 +105,13 @@ test("Vertrauensliste: Stand, Hochgeladen, aktive Schlüssel; Hinweise bei fehle
   assert.match(U.modesHtml({ warn: 0, enforce: 0 }), /– <\/span>?.*aus|aus/);
   assert.match(U.modesHtml({ warn: 1, enforce: 2 }), /1 Ebene „warnen“[\s\S]*2 Ebenen „erzwingen“/);
 });
+
+test("Vor „erzwingen“: Liste der Skripte ohne gültig signierte neueste Version, sonst Entwarnung", () => {
+  assert.match(U.unsignedScriptsHtml({ count: 0, items: [] }), /status-ok.*✓.*Alle Skripte/);
+  const html = U.unsignedScriptsHtml({ count: 14, items: [{ id: 3, name: "Gerät isolieren <x>", version: 2, library: true }] });
+  assert.match(html, /callout-warn/);
+  assert.match(html, /14 Skripte haben keine gültig signierte neueste Version/);
+  assert.match(html, /href="#\/rmm\/skripte\/3">Gerät isolieren &lt;x&gt;/);
+  assert.match(html, /aus der Bibliothek/);
+  assert.match(html, /… und 13 weitere/);
+});
