@@ -26,6 +26,21 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     `SELECT v.*, s.language, s.archived_at, s.customer_id AS script_customer_id, s.name AS script_name FROM rmm_script_versions v
        JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`, [id])).rows[0] || null : null);
 
+  // Recht, das eine Aktion beim Anlegen/Ändern/Einschalten verlangt (Befehle: das des Befehlstyps).
+  const permOf = (a) => {
+    const type = R.commandTypeOf(a);
+    return type ? commandState.commandDef(type).permission : (R.ACTION_KINDS[a.kind] || {}).perm || null;
+  };
+  // Erste Aktion, deren Recht dem Nutzer fehlt → Fehlertext, sonst null.
+  const missingActionPerm = (req, actions) => {
+    for (let i = 0; i < (actions || []).length; i++) {
+      const a = actions[i];
+      const perm = permOf(a);
+      if (perm && !hasPermission(req, perm)) return `Aktion ${i + 1}: für „${(R.ACTION_KINDS[a.kind] || {}).label || a.kind}" fehlt das Recht (${perm}).`;
+    }
+    return null;
+  };
+
   // Regel aus dem Request prüfen (ablehnend, vor dem Persistieren). existing = gespeicherte Zeile beim Ändern.
   async function readRule(req, existing = null) {
     const oldSecrets = existing ? engine.openSecrets(existing) : {};
@@ -41,13 +56,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       if (!c.rowCount) return { status: 404, error: "Kunde nicht gefunden." };
     }
     const secrets = { ...rule.secrets };
+    const missing = missingActionPerm(req, rule.actions);
+    if (missing) return { status: 403, error: missing };
     for (let i = 0; i < rule.actions.length; i++) {
       const a = rule.actions[i];
       const n = `Aktion ${i + 1}`;
-      const def = R.ACTION_KINDS[a.kind];
-      const type = R.commandTypeOf(a);
-      const perm = type ? commandState.commandDef(type).permission : def.perm;
-      if (perm && !hasPermission(req, perm)) return { status: 403, error: `${n}: für „${def.label}" fehlt das Recht (${perm}).` };
       if (a.kind === "run_script") {
         const raw = (Array.isArray(req.body.actions) ? req.body.actions[i] : null) || {};
         const rawArgs = raw.params && raw.params.args && typeof raw.params.args === "object" ? raw.params.args : {};
@@ -232,6 +245,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
     if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden ändert nur, wer das Recht rmm.mass.unlimited hat." });
     if (typeof (req.body || {}).enabled !== "boolean") return res.status(400).json({ error: "enabled fehlt." });
+    // Einschalten setzt die Aktionen in Gang — dieselbe Rechteprüfung wie Ändern (Review rl-w1). Ausschalten geht immer.
+    if (req.body.enabled && !existing.enabled) {
+      const missing = missingActionPerm(req, existing.actions);
+      if (missing) return res.status(403).json({ error: missing });
+    }
     const row = (await pool.query(
       `UPDATE rmm_automation_rules SET enabled = $2, updated_by = $3, updated_at = now() WHERE id = $1 RETURNING *`,
       [existing.id, req.body.enabled, currentUser(req)])).rows[0];

@@ -176,6 +176,23 @@ if (!enabled) {
     await q(`DELETE FROM rmm_automation_rules WHERE id = $1`, [ok.body.id]);
   });
 
+  test("Einschalten prüft die Rechte der Aktionen wie Ändern (Review rl-w1); Ausschalten geht immer", async () => {
+    const c = await customer();
+    const made = await call("POST", "/api/rmm/automation/rules", {
+      name: "Dienst", customerId: c, enabled: false, trigger: { event: "alarm.raised" }, actions: [{ kind: "restart_service", params: { service: "Spooler" } }],
+    });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    perms = new Set(["rmm.view", "rmm.automation.edit"]);
+    const on = await call("POST", `/api/rmm/automation/rules/${made.body.id}/enabled`, { enabled: true });
+    assert.equal(on.status, 403, "ohne rmm.service.control keine Regel mit „Dienst starten“ einschalten");
+    assert.match(on.body.error, /rmm\.service\.control/);
+    assert.equal((await q(`SELECT enabled FROM rmm_automation_rules WHERE id = $1`, [made.body.id])).rows[0].enabled, false);
+    assert.equal((await call("POST", `/api/rmm/automation/rules/${made.body.id}/enabled`, { enabled: false })).status, 200);
+    perms = new Set(ALL);
+    assert.equal((await call("POST", `/api/rmm/automation/rules/${made.body.id}/enabled`, { enabled: true })).body.enabled, true);
+    await q(`DELETE FROM rmm_automation_rules WHERE id = $1`, [made.body.id]);
+  });
+
   test("Kundenbindung: kundeneigenes Skript, fremder Job, fremde Benachrichtigungsregel → abgelehnt", async () => {
     const a = await customer("Eigner");
     const b = await customer("Fremd");
