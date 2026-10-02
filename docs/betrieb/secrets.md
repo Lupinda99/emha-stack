@@ -65,15 +65,29 @@ Seit 2026-09-26 braucht kein Dienst das Kennwort des Kontos `emha` (meshctrl und
 `REMOTE_LOGIN_KEY` an). Ein altes Kennwort gilt in MeshCentral aber weiter, bis es geändert wird.
 
 ```sh
-scripts/secrets/rotate-meshcentral-admin.sh
+scripts/secrets/rotate-meshcentral-admin.sh [--reset-wait 90] [--reset-timeout 120]
 ```
 
-Erzeugt ein neues Kennwort (nie ausgegeben, nur über die Umgebung an docker), hält `remote` kurz an
-(Agenten verbinden sich danach neu), setzt es mit `--resetaccount emha`, startet `remote`, prüft per
-meshctrl die Anmeldung mit dem Login-Schlüssel (der Weg von doku) und mit dem neuen Kennwort, ersetzt
-`REMOTE_ADMIN_PASS` in der `.env` nur, wenn die Zeile existiert, und vermerkt die Rotation. Scheitert
-eine Prüfung, bleibt die `.env` unverändert und das Skript endet mit Fehler. doku braucht keinen
-Neustart.
+Erzeugt ein neues Kennwort (nie ausgegeben, nur über die Umgebung an docker) und prüft zuerst, solange
+`remote` noch läuft, alles Vorbereitende (Konfiguration im Container, Anmeldung mit dem
+Login-Schlüssel) — scheitert das, wird `remote` gar nicht angehalten. Dann hält es `remote` kurz an
+(Agenten verbinden sich danach neu) und setzt das Kennwort mit `--resetaccount emha` in einem
+Einweg-Container `remote-kennwort-<pid>`, startet `remote`, prüft per meshctrl die Anmeldung mit dem
+Login-Schlüssel (der Weg von doku) und mit dem neuen Kennwort, ersetzt `REMOTE_ADMIN_PASS` in der
+`.env` nur, wenn die Zeile existiert, und vermerkt die Rotation. Scheitert eine Prüfung, bleibt die
+`.env` unverändert und das Skript endet mit Fehler. doku braucht keinen Neustart.
+
+**Warum mit Frist** (Paket H1, 2026-10-02): MeshCentral 1.2.5 setzt das Kennwort in einem
+Kindprozess, schreibt „Done.“ und beendet ihn — der Starter-Prozess davor bleibt aber stehen, und der
+erste Lauf in Produktion hing deshalb über 30 Minuten (remote solange aus). Eine Variante mit
+sofortigem Beenden hat MeshCentral nicht (`--launch` ohne Starter endet bei geschlossener
+Standardeingabe sofort, womöglich vor dem Speichern). Das Skript erkennt den Erfolg deshalb an
+„Done.“ in der Ausgabe und beendet den Einweg-Container selbst; nach `--reset-wait` Sekunden ohne
+Bestätigung (harte Grenze `--reset-timeout`, Vorgabe 30 s mehr) startet es `remote` wieder, entfernt
+den Einweg-Container und zeigt die Ausgabe von MeshCentral ohne Kennwort. Meldet MeshCentral „externe
+Anmeldung“ (dann setzt es trotz „Done.“ kein Kennwort) oder ein unbekanntes Konto, bricht es ebenso
+klar ab. Auswertung und Container-Skript: `scripts/secrets/lib.sh` (`mesh_reset_inner_script`,
+`mesh_reset_verdict`), Tests in `scripts/test/secrets-scripts.test.js` (ohne Docker, mit Attrappen).
 
 ## Schlüssel mit Datenbezug: nur bei Verdacht
 

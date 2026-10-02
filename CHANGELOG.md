@@ -30,6 +30,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Wiederholversuch), doku beim Leeren seines Papierkorbs (`audit_redact_queue`, Migration 068, stündlich).
   Aufbewahrung 730 Tage jetzt mit Löschen als Vorgabe (nicht gesetzt = an, ausdrücklich `false` bleibt aus);
   Nachweise der Export-Pakete (`CUSTOMERS_EXPORT_DIR`) nach 90 Tagen weg. Neu: `docs/betrieb/aufbewahrung.md`.
+- **`scripts/secrets/rotate-meshcentral-admin.sh` hängt nicht mehr**: MeshCentral 1.2.5 lässt nach
+  `--resetaccount` den Starter-Prozess stehen (Produktion: 30+ Minuten, remote aus). Jetzt: Vorbereitung prüfen,
+  solange remote läuft; Reset im benannten Einweg-Container mit Frist (`--reset-wait`, Vorgabe 90 s, harte Grenze
+  `--reset-timeout`), Erfolg an „Done.“ erkannt, externe Anmeldung/unbekanntes Konto/Fehler klar gemeldet, bei
+  Zeitüberschreitung remote wieder an und Ausgabe ohne Kennwort. Auswertung in `scripts/secrets/lib.sh`, Tests ohne
+  Docker.
 
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
