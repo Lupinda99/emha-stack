@@ -576,8 +576,17 @@ const TIMELINE_SOFTWARE = [
   { install: ["PDF24 Creator", "11.26.1", "Geek Software GmbH"], update: ["Microsoft Edge", "139.0.3405.125", "140.0.3485.54", "Microsoft Corporation"], remove: ["WinRAR 6.24 (64-Bit)", "6.24.0", "win.rar GmbH"] },
 ];
 
+const TIMELINE_BUNDLE_SIZE = 13;
+const TIMELINE_BUNDLE_APPS = [
+  ["7-Zip", "24.07", "24.09", "Igor Pavlov"], ["Adobe Acrobat Reader", "24.003", "25.001", "Adobe"], ["Zoom Workplace", "6.1.0", "6.2.3", "Zoom"],
+  ["Microsoft Teams", "24.4", "25.1", "Microsoft Corporation"], ["Git", "2.45.1", "2.46.0", "The Git Development Community"],
+  ["Visual C++ 2015-2022 Redistributable (x64)", "14.38", "14.40", "Microsoft Corporation"], ["Paint.NET", "5.0.9", "5.1.1", "dotPDN LLC"],
+  ["FileZilla", "3.67.0", "3.68.1", "Tim Kosse"], ["Python 3.12", "3.12.3", "3.12.7", "Python Software Foundation"], ["Node.js", "20.14.0", "20.18.0", "OpenJS Foundation"],
+  ["LibreOffice", "24.2.3", "24.8.2", "The Document Foundation"], ["Thunderbird", "128.0", "128.3", "Mozilla"], ["KeePass", "2.56", "2.57", "Dominik Reichl"],
+];
+
 // Ereignisse eines Geräts: [{ minAgo, kind, summary, detail, at? }], neueste zuletzt nicht garantiert.
-function timelineEvents(host, { now = Date.now(), version = "2.7.0", ram = false } = {}) {
+function timelineEvents(host, { now = Date.now(), version = "2.7.0", ram = false, hw = true, bundle = false } = {}) {
   const ev = require("./lib/device-events");
   const h = nodeCrypto.createHash("md5").update(`${host}/timeline`).digest();
   const out = [];
@@ -603,20 +612,45 @@ function timelineEvents(host, { now = Date.now(), version = "2.7.0", ram = false
   const upd = ev.agentUpdated("2.6.0", version);
   if (upd) out.push({ ...upd, minAgo: 20 * 24 * 60 + (h[4] % 300) });
   if (ram) {
-    const [hw] = ev.diffHardware({ memGb: 7.8 }, { memGb: 15.9 });
-    out.push({ ...hw, minAgo: 25 * 24 * 60 + 90 });
+    const [hwe] = ev.diffHardware({ memGb: 7.8 }, { memGb: 15.9 });
+    out.push({ ...hwe, tag: "hw", minAgo: 25 * 24 * 60 + 90 });
+  } else if (hw) {
+    // Jedes weitere Gerät: ein Hardware-Ereignis in den letzten Tagen (sichtbar im Zeitfenster „Alle“), je Gerät anders.
+    const steps = [[3.8, 7.8], [7.8, 15.9], [15.9, 31.8]];
+    const [from, to] = steps[h[5] % steps.length];
+    const [hwe] = ev.diffHardware({ memGb: from }, { memGb: to });
+    out.push({ ...hwe, tag: "hw", minAgo: (3 + (h[6] % 7)) * 24 * 60 + (h[7] % 600) });
+  }
+  if (bundle) {
+    // Ein Softwarelauf, der 13 Programme in derselben Minute aktualisiert: in der Oberfläche EIN aufklappbarer
+    // Eintrag „13 Programme geändert“. Alle Ereignisse tragen denselben Zeitpunkt.
+    const before = TIMELINE_BUNDLE_APPS.map(([name, v, , pub]) => ({ name, version: v, publisher: pub }));
+    const after = TIMELINE_BUNDLE_APPS.map(([name, , v, pub]) => ({ name, version: v, publisher: pub }));
+    const minAgo = 2 * 24 * 60 + (h[8] % 300);
+    for (const e of ev.diffSoftware(before, after)) out.push({ ...e, tag: "bundle", detail: { ...(e.detail || {}), demo: "bundle" }, minAgo });
   }
   return out;
 }
 
-// Schreibt die Geräte-Ereignisse EINES Kunden (Erst-Seed und Nachzug seedTimelineForCustomer).
+// Schreibt die Geräte-Ereignisse EINES Kunden (Erst-Seed und Nachzug seedTimelineForCustomer). Idempotent je Art:
+// Grundereignisse nur für Agenten ganz ohne Ereignisse, das Hardware-Ereignis nur für Agenten ohne ein solches, die
+// Bündelgruppe (13 Programme in einer Minute) an höchstens zwei Arbeitsplätzen je Kunde.
 async function seedTimelineRows(w, { customerId, agents, now }) {
-  let ramDone = false;
+  const rowsOf = async (sql) => (await w.query(sql, [customerId])).rows;
+  const hasAny = new Set((await rowsOf(`SELECT DISTINCT agent_id FROM rmm_device_events WHERE customer_id = $1`)).map((r) => r.agent_id));
+  const hasHw = new Set((await rowsOf(`SELECT DISTINCT agent_id FROM rmm_device_events WHERE customer_id = $1 AND kind = 'hardware.changed'`)).map((r) => r.agent_id));
+  const bundled = new Set((await rowsOf(`SELECT DISTINCT agent_id FROM rmm_device_events WHERE customer_id = $1 AND detail->>'demo' = 'bundle'`)).map((r) => r.agent_id));
+  let bundlesLeft = 2 - bundled.size;
+  let ramDone = hasHw.size > 0;
   for (const [host, a] of agents) {
     if (a.status !== "active" || a.approval_pending_at) continue;
-    const ram = !ramDone && !isServer(host);
+    const ram = !ramDone && !isServer(host) && !hasHw.has(a.id);
     if (ram) ramDone = true;
-    for (const e of timelineEvents(host, { now, version: a.agent_version || "2.7.0", ram })) {
+    const bundle = bundlesLeft > 0 && !isServer(host) && !bundled.has(a.id);
+    if (bundle) bundlesLeft -= 1;
+    for (const e of timelineEvents(host, { now, version: a.agent_version || "2.7.0", ram, bundle })) {
+      if (!e.tag && hasAny.has(a.id)) continue;
+      if (e.tag === "hw" && hasHw.has(a.id)) continue;
       const t = e.at instanceof Date ? e.at : new Date(now - e.minAgo * MIN);
       await w.ins("rmm_device_events", {
         agent_id: a.id, general_device_id: a.general_device_id || null, customer_id: customerId, kind: e.kind,
@@ -2244,9 +2278,8 @@ async function seedTimelineForCustomer(db, c, customerId, { now = Date.now(), co
   const agents = new Map();
   for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1 ORDER BY id`, [customerId])).rows) agents.set(a.hostname, a);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
-  const have = await db.query(`SELECT 1 FROM rmm_device_events WHERE customer_id = $1 LIMIT 1`, [customerId]);
-  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
   await seedTimelineRows(w, { customerId, agents, now });
+  if (!counts.rmm_device_events) return { counts, skipped: "schon vorhanden" };
   return { counts };
 }
 
@@ -2267,7 +2300,7 @@ async function dryRunCounts(customers) {
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
   SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, GRUNDSCHUTZ, MAINTENANCE_DELTA, AUTOMATION, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
-  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedGrundschutzForCustomer, seedMaintenanceForCustomer, healthCurve, seedTimelineForCustomer, timelineEvents, TIMELINE_SOFTWARE,
+  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedGrundschutzForCustomer, seedMaintenanceForCustomer, healthCurve, seedTimelineForCustomer, timelineEvents, TIMELINE_SOFTWARE, TIMELINE_BUNDLE_SIZE,
   seedAutomationForCustomer,
   dryRunCounts, demoGuid, enrollToken,
 };

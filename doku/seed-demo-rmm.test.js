@@ -284,10 +284,17 @@ test("Geräte-Ereignisse der Demo (P2 timeline): je Gerät 10–20 über 60 Tage
     const kinds = list.map((e) => e.kind);
     assert.ok(kinds.filter((k) => k === "device.rebooted").length >= 6, `${host}: Neustarts`);
     assert.deepEqual(kinds.filter((k) => k.startsWith("software.")).sort(), ["software.installed", "software.removed", "software.updated"]);
-    assert.ok(!kinds.includes("hardware.changed"));
+    const hwEv = list.filter((e) => e.kind === "hardware.changed");
+    assert.equal(hwEv.length, 1, `${host}: genau ein Hardware-Ereignis`);
+    assert.match(hwEv[0].summary, /Arbeitsspeicher [0-9]+ GB → [0-9]+ GB/);
+    assert.ok(hwEv[0].minAgo <= 10 * 24 * 60, "jung genug für das Zeitfenster „Alle“");
     assert.deepEqual(rmm.timelineEvents(host, { now }), rmm.timelineEvents(host, { now }), "deterministisch");
   }
   assert.ok(rmm.timelineEvents("PC-WEBER", { now, ram: true }).some((e) => e.kind === "hardware.changed" && /8 GB → 16 GB/.test(e.summary)));
+  // Bündelgruppe: 13 Programm-Ereignisse in derselben Minute (die Oberfläche bündelt ab mehr als 10).
+  const bundle = rmm.timelineEvents("PC-WEBER", { now, bundle: true }).filter((e) => e.tag === "bundle");
+  assert.equal(bundle.length, rmm.TIMELINE_BUNDLE_SIZE);
+  assert.ok(bundle.every((e) => e.kind === "software.updated" && e.minAgo === bundle[0].minAgo));
   assert.ok(!rmm.timelineEvents("PC-X", { now, version: "2.6.0" }).some((e) => e.kind === "agent.updated"), "veralteter Agent: keine Aktualisierung");
   // Trockenlauf: jeder Demo-Kunde bekommt Geräte-Ereignisse.
   for (const c of seed.DEMO_CUSTOMERS) {

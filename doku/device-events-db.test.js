@@ -192,12 +192,15 @@ if (!enabled) {
       assert.equal(first.skipped, undefined);
       assert.ok(first.counts.rmm_device_events >= 20);
       const second = await rmmSeed.seedTimelineForCustomer(client, { name: "Musterbau GmbH" }, cid);
-      assert.equal(second.skipped, "schon vorhanden");
+      assert.equal(second.skipped, "schon vorhanden", "zweiter Lauf legt nichts doppelt an");
     } finally {
       client.release();
     }
     const n = (await q(`SELECT kind, count(*)::int AS n FROM rmm_device_events WHERE customer_id = $1 GROUP BY kind ORDER BY kind`, [cid])).rows;
-    assert.ok(n.find((r) => r.kind === "hardware.changed").n === 1, "ein RAM-Ausbau je Kunde");
+    assert.equal(n.find((r) => r.kind === "hardware.changed").n, 2, "ein Hardware-Ereignis je Gerät mit Agent");
+    const bundles = (await q(`SELECT agent_id, count(*)::int AS n FROM rmm_device_events WHERE customer_id = $1 AND detail->>'demo' = 'bundle' GROUP BY agent_id, date_trunc('minute', at)`, [cid])).rows;
+    assert.equal(bundles.length, 1, "Bündelgruppe nur an Arbeitsplätzen (kein Server)");
+    assert.ok(bundles[0].n >= 12, "mehr als 10 Programme in derselben Minute");
     const resolved = (await data.resolveScope(db.pool, { customerId: cid, device: { kind: "g", id: g } })).scope;
     const feed = await data.loadActivity(db.pool, resolved, { customerId: cid, kind: "device", days: 90, before: null, limit: 50 });
     assert.ok(feed.rows.length >= 10 && feed.rows.every((r) => r.title && r.sub));
