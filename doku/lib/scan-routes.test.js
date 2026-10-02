@@ -118,6 +118,22 @@ test("ohne rmm.view: kein Zugriff auf Agent, Alarme und Schlüssel — und keine
   for (const c of pool.calls) assert.doesNotMatch(c.sql, /rmm_agents|rmm_alerts|rmm_device_secrets/, "RMM-Tabelle ohne Recht gelesen");
 });
 
+test("Verlauf nach Recht (Nachbesserung Welle H): mit rmm.view auch die Befehle am Gerät, ohne nur die Änderungen an den Feldern", async () => {
+  const withRmm = fakePool(FOUND);
+  await call(register(withRmm, ["rmm.view"]), TOKEN);
+  const a = withRmm.calls.find((c) => /FROM audit_log/.test(c.sql));
+  assert.match(a.sql, /device_id\s*=\s*\$3/, "RMM-Zweig (Befehle, Agenten, Wartung) mit dem Recht");
+  assert.equal(a.params.length, 3);
+  assert.match(a.sql, /LIMIT 5\b/);
+  const without = fakePool(FOUND);
+  const res = await call(register(without, []), TOKEN);
+  const b = without.calls.find((c) => /FROM audit_log/.test(c.sql));
+  assert.doesNotMatch(b.sql, /device_id/, "ohne Recht kein device_id-Zweig – Befehle werden nicht erst geladen");
+  assert.equal(b.params.length, 2);
+  assert.match(b.sql, /LIMIT 5\b/);
+  assert.equal(res.body.activity.length, 1, "die Änderungen am Gerät bleiben");
+});
+
 test("Schrankgerät: Token aus devices, r<id>, Schrank als Zusatz, nie ein RMM-Agent", async () => {
   const pool = fakePool({
     "FROM devices d JOIN racks r": [{ id: 4, name: "SW-1", kind: "switch", rack_name: "Schrank 1", location: "Serverraum", customer_id: 7, customer_name: "Musterbau GmbH", customer_central_id: "central-7" }],

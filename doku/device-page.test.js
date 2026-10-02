@@ -26,11 +26,12 @@ test("Gerät ohne Agent: kein Patching, keine Software, keine Werkzeuge; Details
   assert.deepEqual(keys(settings.subs), ["allgemein", "richtlinie", "wartung"]);
 });
 
-test("ohne rmm.view: keine RMM-Reiter und -Unterpunkte (kein Knopf, kein Abruf)", () => {
+test("ohne rmm.view: keine RMM-Reiter und -Unterpunkte (kein Knopf, kein Abruf) — auch nicht Alarme und Laufwerke", () => {
+  // Alarme und Messwerte (Laufwerke) sind RMM-Angaben (Nachbesserung Welle H, Hinweis 8): ohne das Recht fehlen sie ganz.
   const c = { device: true, agent: true, rmm: false, software: false, hyperv: false, tools: [], alerts: 0 };
-  assert.deepEqual(keys(P.tabsFor(c)), ["ueberblick", "details", "alarme", "aktivitaeten", "doku", "einstellungen"]);
+  assert.deepEqual(keys(P.tabsFor(c)), ["ueberblick", "details", "aktivitaeten", "doku", "einstellungen"]);
   const details = P.tabsFor(c).find((t) => t.key === "details");
-  assert.deepEqual(keys(details.subs), ["laufwerke", "netzwerk", "hardware"]);
+  assert.deepEqual(keys(details.subs), ["netzwerk", "hardware"]);
   assert.deepEqual(keys(P.tabsFor(c).find((t) => t.key === "einstellungen").subs), ["allgemein"]);
 });
 
