@@ -733,7 +733,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
   const index = await customerIndex(pool);
   const items = [];
 
-  const [offline, alerts, suggestions, profiles, credentials, assetItems, licenseRows, warrantyRows] = await Promise.all([
+  const [offline, alerts, suggestions, profiles, credentials, assetItems, licenseRows, warrantyRows, meshUnsynced] = await Promise.all([
     pool.query(
       `SELECT a.id, a.hostname, a.customer_id, ${OFFLINE_CONTACT_SQL("a")} AS last_contact
          FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
@@ -781,6 +781,16 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
     typeof expiringLicenses === "function" ? expiringLicenses(30, null) : Promise.resolve([]),
     // Garantieende der Geräte (Paket P17 fristen): optional, ein Ausfall der Quelle kippt die Queue nicht.
     typeof expiringWarranties === "function" ? Promise.resolve(expiringWarranties(30, null)).catch(() => []) : Promise.resolve([]),
+    // Fernsteuerungs-Rechte, die MeshCentral nicht abgleichen kann, weil es den Knoten nicht kennt
+    // (Paket H1, lib/mesh-users.js): je Kunde die Zahl der Geräte. Ein Ausfall der Abfrage (z. B.
+    // Migration 068 noch nicht da) kippt die Queue nicht.
+    Promise.resolve().then(() => pool.query(
+      `SELECT a.customer_id, count(DISTINCT g.agent_id)::int AS n, min(g.mesh_missing_since) AS since
+         FROM rmm_remote_grants g JOIN rmm_agents a ON a.id = g.agent_id
+         JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+        WHERE NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL
+        GROUP BY a.customer_id`
+    )).catch(() => ({ rows: [] })),
   ]);
 
   for (const a of offline.rows) {
@@ -983,6 +993,29 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       action: { label: "Agenten ansehen", url },
       kind: "frist",
       dueAt: left ? new Date(p.expires_at).toISOString() : null,
+    });
+  }
+
+  // Fernsteuerungs-Abgleich (Paket H1): Geräte, deren Recht MeshCentral nicht bestätigen kann, weil
+  // es den Knoten nicht kennt (Demo-Gerät, Mesh-Agent neu installiert, Knoten gelöscht). Statt einer
+  // Logzeile alle fünf Minuten ein Befund je Kunde; nach sieben Tagen schließt der Aufräumlauf ein
+  // reines Entziehen selbst ab (lib/mesh-users.js).
+  for (const m of meshUnsynced.rows || []) {
+    const url = deepLink(domain, index, m.customer_id, "/geraete");
+    items.push({
+      id: `doku:mesh-unsynced:${m.customer_id}`,
+      severity: "warning",
+      module: "doku",
+      customer: attentionCustomer(index, m.customer_id),
+      object: { type: "Fernsteuerung", label: `${m.n} ${m.n === 1 ? "Gerät" : "Geräte"}`, url },
+      problem: `${m.n} ${m.n === 1 ? "Gerät" : "Geräte"} nicht abgleichbar (Fernsteuerung)`,
+      since: m.since ? new Date(m.since).toISOString() : null,
+      impact: "MeshCentral kennt den Knoten nicht; ein entzogenes Fernsteuerungs-Recht lässt sich dort nicht bestätigen. doku versucht es täglich und schließt es nach 7 Tagen ab.",
+      owner: null,
+      ownerName: null,
+      action: { label: "Geräte ansehen", url },
+      kind: "abgleich",
+      dueAt: null,
     });
   }
 

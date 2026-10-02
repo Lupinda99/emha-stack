@@ -965,6 +965,13 @@ Die Fernwartung stellst du als **Stufe** ein:
 eingerichtet ist — neu einrichten musst du nichts. Verlangt die Richtlinie neu eine Zustimmung, trennt
 doku laufende Fernsteuerungen dieser Geräte; wer weitermachen will, schaltet neu auf und wird gefragt.
 
+**„n Geräte nicht abgleichbar (Fernsteuerung)“** in der Aufmerksamkeit heißt: ein Fernsteuerungs-Recht
+auf diesen Geräten ist entzogen, aber die Fernsteuerung (MeshCentral) kennt das Gerät nicht mehr —
+etwa nach einer Neuinstallation des Fernwartungs-Agenten oder bei einem Demo-Gerät. Ein Gerät, das
+die Fernsteuerung nicht kennt, hat dort auch keine Rechte; doku versucht den Abgleich einmal am Tag
+und schließt das Entziehen nach 7 Tagen selbst ab (Eintrag im Verlauf). Kommt das Gerät vorher
+zurück, wird es normal abgeglichen.
+
 „Individuell — jeden Schalter einzeln …“ zeigt die einzelnen Schalter. Wählst du es nach einer
 Stufe, beginnen die Schalter mit deren Werten. Technisches (Intervalle, Rollout-Ringe,
 Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade nichts bewirken

@@ -42,6 +42,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   vorhandene BLOBs (gegengelesen, mehrfach ausführbar), täglich verschwinden Dateien ohne Zeile. Download liest die
   Datei, fehlt sie: 404 „Der Bericht ist nicht mehr verfügbar.“; Zurücknehmen/Ersetzen löscht die Datei mit.
   Neu: `scripts/test/backup-scope.test.js` prüft den Backup-Umfang gegen `docker-compose.yml`.
+- **doku – Fernsteuerungs-Abgleich ohne Endlosschleife**: MeshCentral beantwortet Rechte auf unbekannte Knoten gar
+  nicht (je Paar 8 s Wartezeit, alle 5 Minuten „2 Abgleich-Fehler“). Der Abgleich fragt jetzt zuerst die Knotenliste;
+  Paare ohne Knoten werden vorgemerkt (`mesh_missing_since`/`mesh_retry_at`/`mesh_error`, Migration 068) und nur einmal
+  am Tag erneut versucht, ein reines Entziehen nach 7 Tagen ohne Knoten abgeschlossen (Verlaufseintrag). Logzeilen nennen
+  Gerät (Rechnername, Kunde) und Grund; Aufmerksamkeit „n Geräte nicht abgleichbar (Fernsteuerung)“ je Kunde.
 
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die

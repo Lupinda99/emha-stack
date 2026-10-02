@@ -72,3 +72,16 @@ CREATE TABLE IF NOT EXISTS audit_redact_queue (
   last_try_at TIMESTAMPTZ,
   last_error  TEXT NOT NULL DEFAULT ''
 );
+
+-- 3. Fernsteuerungs-Abgleich ohne Endlosschleife (Paket H1, Punkt 5; lib/mesh-users.js). MeshCentral
+--    beantwortet Rechte auf einen Knoten, den es nicht kennt, gar nicht — doku versuchte solche Paare
+--    alle fünf Minuten erneut („2 Abgleich-Fehler“, dauerhaft). Jetzt je Recht:
+--      mesh_missing_since  seit wann MeshCentral den Knoten nicht kennt (NULL = kennt ihn),
+--      mesh_retry_at       nächster Versuch (einmal am Tag; NULL = im nächsten Lauf),
+--      mesh_error          letzter Grund als Wort (ohne Geheimnisse; '' = kein Fehler).
+--    Rein additiv, mehrfach ausführbar.
+ALTER TABLE rmm_remote_grants ADD COLUMN IF NOT EXISTS mesh_missing_since TIMESTAMPTZ;
+ALTER TABLE rmm_remote_grants ADD COLUMN IF NOT EXISTS mesh_retry_at TIMESTAMPTZ;
+ALTER TABLE rmm_remote_grants ADD COLUMN IF NOT EXISTS mesh_error TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_remote_grants_missing ON rmm_remote_grants (mesh_missing_since)
+  WHERE NOT mesh_synced AND mesh_missing_since IS NOT NULL;

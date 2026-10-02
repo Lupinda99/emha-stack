@@ -317,6 +317,39 @@ test("buildAttention (H1): Token läuft in 7 Tagen ab, ohne angehängte Agenten 
   assert.ok(!/Agent/.test(item.problem), "ohne Agenten keine Agentenzahl");
 });
 
+test("buildAttention (H1): Fernsteuerung nicht abgleichbar → ein Befund je Kunde mit Zahl als Wort", async () => {
+  const since = new Date("2026-09-30T10:00:00Z");
+  const pool = fakePool([
+    [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],
+    [/FROM rmm_agents a JOIN customers/, []],
+    [/FROM rmm_alerts al/, []],
+    [/FROM rmm_sync_suggestions s/, []],
+    [/FROM rmm_enrollment_profiles p/, []],
+    [/FROM rmm_remote_grants g JOIN rmm_agents a/, [{ customer_id: 7, n: 2, since }]],
+  ]);
+  const { items } = await buildAttention(pool, { domain: "example.test" });
+  const item = items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.ok(item, "Befund fehlt");
+  assert.equal(item.severity, "warning");
+  assert.equal(item.problem, "2 Geräte nicht abgleichbar (Fernsteuerung)");
+  assert.equal(item.since, since.toISOString());
+  assert.equal(item.customer.id, CENTRAL);
+  assert.match(item.action.url, /\?customer=/);
+});
+
+test("buildAttention (H1): fehlt die Abfrage (Migration noch nicht da), bleibt die übrige Liste", async () => {
+  const pool = fakePool([
+    [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],
+    [/FROM rmm_agents a JOIN customers/, [{ id: 3, hostname: "srv01", customer_id: 7, last_contact: new Date(Date.now() - 2 * 3600 * 1000) }]],
+    [/FROM rmm_alerts al/, []],
+    [/FROM rmm_sync_suggestions s/, []],
+    [/FROM rmm_enrollment_profiles p/, []],
+  ]);
+  const { items } = await buildAttention(pool, { domain: "example.test" });
+  assert.ok(items.some((i) => i.id === "doku:agent-offline:3"));
+  assert.ok(!items.some((i) => i.id.startsWith("doku:mesh-unsynced:")));
+});
+
 test("buildAttention (H1): schon abgelaufene Zugänge fragt die Abfrage nicht mehr ab", async () => {
   const pool = fakePool([
     [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],

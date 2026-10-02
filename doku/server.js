@@ -4698,7 +4698,12 @@ async function runMeshCleanup() {
     const p = await require("./remote-routes").revokeByPolicy(pool, meshClient, meshUsers, { actor: "Aufräumlauf" });
     if (p.requested) console.log(`Fernsteuerung: ${p.requested} Rechte entzogen (Richtlinie/Agent-Status)`);
     if (r.expired || r.retried || r.deleted.length) console.log(`Fernsteuerung: ${r.expired} Rechte abgelaufen, ${r.retried} nachgezogen, ${r.deleted.length} MeshCentral-Konten gelöscht`);
-    if (r.errors.length) console.error(`Fernsteuerung: ${r.errors.length} Abgleich-Fehler, nächster Versuch in 5 Minuten`);
+    // Paket H1: je Gerät mit Grund (ohne Geheimnisse); Paare ohne Knoten in MeshCentral nicht mehr alle
+    // 5 Minuten, sondern einmal am Tag (lib/mesh-users.js) — sie stehen in der Aufmerksamkeit
+    // „n Geräte nicht abgleichbar“.
+    if (r.errors.length) console.error(`Fernsteuerung: ${r.errors.length} Abgleich-Fehler, nächster Versuch in 5 Minuten — ${r.errors.slice(0, 3).join("; ")}${r.errors.length > 3 ? " …" : ""}`);
+    if (r.missing.length) console.warn(`Fernsteuerung: ${r.missing.length} Gerät(e) ohne Knoten in MeshCentral — ${r.missing.slice(0, 3).join("; ")}${r.missing.length > 3 ? " …" : ""}; nächster Versuch in ${meshUsers.MISSING_RETRY_HOURS} h`);
+    if (r.closed.length) console.log(`Fernsteuerung: ${r.closed.length} Recht(e) ohne Knoten seit ${meshUsers.MISSING_CLOSE_DAYS} Tagen als entzogen abgeschlossen — ${r.closed.slice(0, 3).join("; ")}`);
   } catch (err) {
     console.error("Fernsteuerung aufräumen:", err.message);
   }
