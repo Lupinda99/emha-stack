@@ -94,28 +94,26 @@
         <p class="mb-0 mt-2 text-sm"><a href="#/rmm/richtlinien">Richtlinien</a></p></section>`;
     }
     const cid = d.customerId;
+    // Verlaufsliste (.feed-list): bricht in der schmalen ersten Spalte der Geräteseite sauber um. Das
+    // Zeichen steht zusätzlich als Wort in der Zeile darunter (Vorlesehilfen hören das Wort).
     const rows = items.map((it) => {
       const v = stateView(it);
       const detail = String((it.detail && it.detail.text) || "");
-      const meta2 = [
-        it.state === "deviation" ? `Schwere ${esc((SEVERITY[it.severity] || {}).word || it.severity)}` : "",
-        it.since && it.state !== "pending" ? `seit ${esc(deDate(it.since))}` : "",
-        `aus ${layerLinkHtml(it.layer, cid)}`,
-      ].filter(Boolean).join(" · ");
+      const sev = it.state === "deviation" ? ` · Schwere ${esc((SEVERITY[it.severity] || {}).word || it.severity)}` : "";
+      const since = it.since && it.state !== "pending" ? `<time datetime="${esc(it.since)}">seit ${esc(deDate(it.since))}</time>` : "";
       const action = it.state === "deviation" && canScript
-        ? `<a class="btn btn-ghost btn-sm" href="${scriptHref(cid, d)}" title="Öffnet die Skripte dieses Geräts — ausgeführt wird erst nach deiner Auswahl, mit Bedenkzeit">Skript ausführen</a>` : "";
-      return `<li><div class="stripe-row ${v.st}">
-        <span class="stripe-row-icon">${SHIELD_ICON}</span>
-        <span class="stripe-row-main"><span class="stripe-row-name">${esc(it.label)}</span>
-          <span class="stripe-row-sub" title="${esc(detail)}">${esc(detail)}</span>
-          <span class="stripe-row-sub">${meta2}</span></span>
-        <span class="stripe-row-counts">${stateHtml(it)}${action}</span></div></li>`;
+        ? ` · <a href="${scriptHref(cid, d)}" title="Öffnet die Skripte dieses Geräts — ausgeführt wird erst nach deiner Auswahl, mit Bedenkzeit">Skript ausführen</a>` : "";
+      return `<li class="${v.st}">
+        <div class="feed-head"><span class="feed-glyph" aria-hidden="true">${esc(v.sign)}</span><b>${esc(it.label)}</b>${since}</div>
+        <p><span class="${v.cls}">${esc(v.word)}</span>${sev}${detail ? ` — ${esc(detail)}` : ""}</p>
+        <p>aus ${layerLinkHtml(it.layer, cid)}${action}</p>
+      </li>`;
     }).join("");
     const agent28 = items.some((it) => it.state === "unknown" && it.detail && it.detail.hint === "agent28");
     return `${open}${head}
       ${figureHtml(d.summary)}
       ${legendHtml(d.summary)}
-      <ul class="stripe-list mt-2">${rows}</ul>
+      <ul class="feed-list mt-2">${rows}</ul>
       ${agent28 ? `<p class="mt-2 mb-0 text-xs muted">${sign("–")} unbekannt: ${esc(AGENT28)} Bis dahin zählt die Regel nicht in den Prozentwert.</p>` : ""}
       <p class="mt-2 mb-0 text-xs muted">Nur Vergleich: behoben wird nichts automatisch. „Skript ausführen“ öffnet die Skripte des Geräts.</p>
     </section>`;
@@ -126,7 +124,9 @@
   function kpiHtml({ value, label, meta = "", tone = "" }) {
     return `<div class="kpi${tone ? ` is-${tone}` : ""}"><span class="kpi-value">${esc(value)}</span><span class="kpi-label">${esc(label)}</span>${meta ? `<span class="kpi-meta">${esc(meta)}</span>` : ""}</div>`;
   }
-  function customerSectionHtml(c, { customerId, canScript = false, canEdit = false } = {}) {
+  // menuButton(label): der „⋯“-Knopf des gemeinsamen Zeilenmenüs (shared/row-menu.js), im Browser
+  // window.stackRowMenu.buttonHtml — ohne ihn öffnet das Menü weiter per Rechtsklick.
+  function customerSectionHtml(c, { customerId, canScript = false, canEdit = false, menuButton = null } = {}) {
     const cid = customerId || (c && c.customerId);
     const pdf = `/api/rmm/customers/${encodeURIComponent(cid)}/grundschutz.pdf`;
     const editBtn = canEdit ? '<button type="button" class="btn btn-ghost btn-sm" data-gs-edit>Soll-Vorgaben bearbeiten …</button>' : "";
@@ -150,7 +150,7 @@
             <td data-label="Seit">${esc(deDate(r.since))}</td>
             <td data-label="Schwere">${severityHtml(r.severity)}</td>
             <td data-label="Befund" class="text-sm">${esc(r.detail)}</td>
-            <td class="row-menu-cell"><div data-row-actions hidden>${canScript ? `<a class="btn btn-ghost btn-sm" href="${scriptHref(cid, r)}">Skript ausführen</a>` : ""}</div></td>
+            <td class="row-menu-cell">${menuButton ? menuButton(`Aktionen für ${r.name}`) : ""}<div data-row-actions hidden>${canScript ? `<a class="btn btn-ghost btn-sm" href="${scriptHref(cid, r)}">Skript ausführen</a>` : ""}</div></td>
           </tr>`).join("")}</tbody></table></div>`
       : `<p class="mt-3 mb-0"><span class="status-ok">${sign("✓")} Keine Abweichungen</span> — alle geprüften Vorgaben sind erfüllt.</p>`;
     const rules = `<h3 class="mt-4">Vorgaben</h3>
@@ -158,7 +158,7 @@
         <caption class="sr-only">Vorgaben mit Zahl der Geräte</caption>
         <thead><tr><th scope="col">Vorgabe</th><th scope="col">Erfüllt</th><th scope="col">Abweichend</th><th scope="col">Unbekannt</th><th scope="col">Gilt aus</th></tr></thead>
         <tbody>${(c.rules || []).map((r) => `<tr>
-          <th scope="row" data-label="Vorgabe">${esc(r.texts && r.texts.length === 1 ? r.texts[0] : r.label)}${r.agent28 ? `<div class="text-xs fw-normal muted">${esc(AGENT28)}</div>` : ""}</th>
+          <th scope="row" data-label="Vorgabe">${esc(r.texts && r.texts.length === 1 ? r.texts[0] : r.label)}${r.unknownAgent28 ? `<div class="text-xs fw-normal muted">${esc(`${r.unknownAgent28} unbekannt: ${AGENT28}`)}</div>` : ""}</th>
           <td data-label="Erfüllt" class="num">${Number(r.ok)}</td>
           <td data-label="Abweichend" class="num">${Number(r.deviation)}</td>
           <td data-label="Unbekannt" class="num">${Number(r.unknown)}</td>
@@ -298,7 +298,7 @@
     return `<fieldset class="field-group" data-rule-kind="${esc(kind)}">
       <legend>${esc(def.label)}</legend>
       <p class="m-0 text-sm muted">${esc(def.help)}</p>
-      ${def.agent28 ? `<p class="m-0 text-xs muted">${sign("–")} ${esc(AGENT28)} Bis dahin steht der Zustand auf „unbekannt“.</p>` : ""}
+      ${def.agent28 ? `<p class="m-0 text-xs muted">${sign("–")} ${esc(def.agent28Note || `${AGENT28} Bis dahin steht der Zustand auf „unbekannt“.`)}</p>` : ""}
       <div class="field"><label for="${id}-state">Soll-Vorgabe</label>
         <select id="${id}-state" data-rule-field="state">
           ${opt("", inheritedText(inherited[kind], catalog), state)}${opt("on", "an", state)}${opt("off", "aus", state)}
@@ -380,6 +380,7 @@ async function mountGrundschutz(el, customerId, { onEdit = null } = {}) {
   if (!el.isConnected) return;
   el.innerHTML = window.dokuGrundschutz.customerSectionHtml(data, {
     customerId, canScript: can("rmm.script.run"), canEdit: can("rmm.policies.edit") && typeof onEdit === "function",
+    menuButton: window.stackRowMenu ? (label) => window.stackRowMenu.buttonHtml(label) : null,
   });
   el.querySelectorAll("[data-gs-edit]").forEach((btn) => btn.addEventListener("click", () => onEdit()));
 }

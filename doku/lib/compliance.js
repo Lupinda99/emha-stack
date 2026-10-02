@@ -68,6 +68,7 @@ const RULE_KINDS = Object.freeze({
   },
   defender_tamper_protection: {
     label: "Manipulationsschutz an (Microsoft Defender)", group: "Schutz", severity: "medium", agent28: true,
+    agent28Note: "Vollständig ab Agent 2.8; bis dahin aus der Virenschutz-Überwachung, wo Microsoft Defender aktiv ist.",
     help: "Der Manipulationsschutz verhindert, dass Schadsoftware Microsoft Defender abschaltet. Gilt nur, wo Defender der aktive Virenschutz ist.",
     fields: {},
   },
