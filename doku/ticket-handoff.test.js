@@ -188,3 +188,38 @@ test("headersFor: X-Via-Ticket nur bei POST auf die vier Handlungen und nur sola
   H.clear();
   assert.deepEqual(H.headersFor("POST", "/api/agents/5/commands", 2000), {});
 });
+
+// --- Hinweis bleibt sichtbar, wenn der Fokus gesetzt wird (Live-Check 2026-10-01) ------------------------
+// Vorher rollte scrollIntoView({ block: "center" }) das Feld in die Mitte und schob den Hinweis darüber
+// („Aus Ticket … Zurück zum Ticket“) aus dem sichtbaren Bereich. Jetzt: Hinweis zuerst in Sicht, dann der
+// Fokus OHNE eigenes Scrollen des Browsers, dann nur bei Bedarf minimal zum Feld nachrollen.
+test("apply: Hinweis wird zuerst in Sicht gerollt, danach Fokus ohne Sprung, danach höchstens minimal zum Feld", () => {
+  H.clear();
+  H.activate(H.fromHandoff(handoff({ action: "reboot" })), 1000);
+  const log = [];
+  const notice = { scrollIntoView: (o) => log.push(`notice:${o.block}`) };
+  const field = { focus: (o) => log.push(`focus:${o && o.preventScroll ? "preventScroll" : "scrollt"}`), scrollIntoView: (o) => log.push(`field:${o.block}`) };
+  const root = {
+    insertAdjacentHTML() {},
+    querySelector: (sel) => (sel === "[data-ticket-handoff]" ? notice : sel === "#rr-reason" ? field : null),
+  };
+  assert.equal(H.apply({ tab: "details", sub: "benutzer", root, now: 2000, deps: { ...fakeTimers(), escape: esc } }), true);
+  assert.deepEqual(log, ["notice:start", "focus:preventScroll", "field:nearest"]);
+  // Nie mehr „center“: das schob den Hinweis über dem Feld aus dem Bild.
+  assert.ok(!log.includes("field:center"));
+});
+
+test("apply: ohne auffindbaren Hinweis (nicht verfügbar o. Ä.) bleibt der Fokus wie zuvor, nur ohne Mittelstellung", () => {
+  H.clear();
+  H.activate(H.fromHandoff(handoff({ action: "script" })), 1000);
+  const log = [];
+  const field = { focus: () => log.push("focus"), scrollIntoView: (o) => log.push(`field:${o.block}`) };
+  const root = { insertAdjacentHTML() {}, querySelector: (sel) => (sel === "#run-script" ? field : null) };
+  H.apply({ tab: "werkzeuge", sub: "skripte", root, now: 2000, deps: { ...fakeTimers(), escape: esc } });
+  assert.deepEqual(log, ["focus", "field:nearest"]);
+});
+
+test("Hinweis hat Abstand zur festen Kopfleiste, damit „Aus Ticket … Zurück zum Ticket“ beim Rollen nicht dahinter landet", () => {
+  const css = fs.readFileSync(path.join(__dirname, "public", "styles.css"), "utf8");
+  assert.match(css, /\[data-ticket-handoff\] \{[^}]*scroll-margin-top:[^;}]*var\(--shell-header-h, var\(--header-h\)\)/);
+});

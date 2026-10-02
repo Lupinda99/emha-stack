@@ -1881,3 +1881,6 @@ a.tab-btn { display: inline-flex; align-items: center; }
 /* Gesundheitsscore (Paket D1, health-score-ui.js): Schwellen 85 und 60 im Mini-Verlauf, gestrichelt. */
 .health-spark .health-threshold { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .health-spark { margin-bottom: var(--space-1); }
+
+/* Hinweis „Aus Ticket … geöffnet“ (ticket-handoff.js): beim Hinrollen nicht hinter die feste Kopfleiste. */
+[data-ticket-handoff] { scroll-margin-top: calc(var(--shell-header-h, var(--header-h)) + var(--space-3)); }
