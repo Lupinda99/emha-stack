@@ -1396,7 +1396,7 @@
     if (!protokollScript) {
       protokollScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/protokoll.js?v=20261001-p12";
+        s.src = "/protokoll.js?v=20261002-e2";
         s.onload = () => resolve(!!window.settingsProtokoll);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);

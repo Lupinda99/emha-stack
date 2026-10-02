@@ -9,12 +9,18 @@
 //                                                  mit Namen unter drei Zeichen oder reinen Ziffern
 //                                                  (Inventarnummern-Reste) gibt es keine Zuordnung — ein
 //                                                  Name ist nur mit Kunde ein Bezug, „PC" ist keiner.
-//   Wissenseintrag → nichts: die verknüpften Tickets nennt tickets selbst (tickets.know_entry_id).
+//   Wissenseintrag (emha:know:entry:<id>) → der Kunde des Eintrags als Bezug (Gruppe „Bezüge“, wie tickets
+//                                                  sie für ein Ticket liefert). Ohne zentrale Kundenkennung
+//                                                  (Freitext-Kunde) oder bei Kunde im Papierkorb nichts. Die
+//                                                  verknüpften Tickets nennt tickets selbst (know_entry_id) —
+//                                                  hier KEINE zweite Ticket-Gruppe, sonst stünden sie doppelt da.
+//                                                  Vorher beantwortete know Einträge gar nicht: der Chip blieb
+//                                                  an jedem Eintrag leer und damit unsichtbar.
 //
 // know kennt keine feinere ACL als „Einträge lesen" (lib/permissions.js); mayRead() ist der zweite
 // Rechtefilter neben dem des Kundenstamms. Kunden im zentralen Papierkorb: nichts.
 
-const { plural } = require("./object-ref");
+const { plural, deepLinkFor } = require("./object-ref");
 const { searchEntryUrl, summaryUrl } = require("./customersInternal");
 
 const MAX_ITEMS = 5;
@@ -75,8 +81,18 @@ function group(items, count, baseUrl, centralId) {
   };
 }
 
-async function relatedGroups(pool, query, { baseUrl, trashed = new Set() } = {}) {
+async function relatedGroups(pool, query, { baseUrl, domain = "", trashed = new Set() } = {}) {
   const ref = query.ref;
+  if (ref.app === "know" && ref.type === "entry") {
+    const id = Number(ref.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return [];
+    const { rows } = await pool.query("SELECT id, customer, customer_central_id FROM entries WHERE id = $1", [id]);
+    const e = rows[0];
+    if (!e || !e.customer_central_id || trashed.has(e.customer_central_id)) return [];
+    const cref = `emha:customers:customer:${e.customer_central_id}`;
+    const item = { ref: cref, title: String(e.customer || "").trim() || "Kunde", url: deepLinkFor(cref, { domain, customer: e.customer_central_id }) };
+    return [{ key: "context", title: "Bezüge", count: 1, summary: "Kunde", items: [item] }];
+  }
   if (ref.app === "customers" && ref.type === "customer") {
     if (trashed.has(ref.id)) return [];
     const { rows } = await pool.query(

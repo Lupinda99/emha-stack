@@ -603,6 +603,8 @@ const PAGE_ALIASES = { verwaltung: "report" };
 const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new", "zeit"];
 let activeTab = "tickets";
 let activeTicketId = null;
+// { id, label } des zuletzt geladenen Tickets — für window.opsAssistantContext (Beispiele mit {ticket}).
+let assistantTicket = null;
 
 // Query-Teil (z. B. "?customer=5") getrennt vom Pfad, damit ein von außen geöffneter Link wie
 // "#/tickets?customer=5" (Cockpit-Kachel im Kundenstamm) nicht auf "tickets" zurückfällt, weil
@@ -3252,6 +3254,7 @@ async function renderTicketDetail(id) {
     return;
   }
   if (stale()) return false;
+  assistantTicket = { id, label: t.label };
   const customer = customersCache.find((c) => c.id === t.customerId) || null;
   // Regel 1.7: die Akte gehört zu genau einem Kunden — der Kundenchip der Shell zeigt ihn.
   if (customer) syncShellCustomer(customer);
@@ -5540,7 +5543,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     <section class="card admin-sec" data-sec="tpl">
       <div class="card-head"><h2>Ticket-Vorlagen</h2><span class="muted">${templates.templates.length}</span></div>
       <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Gruppe, Tags und eine Liste von Aufgaben. Wer „Aufgaben vor dem Schließen erledigen“ einschaltet, wird beim Lösen oder Schließen gefragt, solange etwas offen ist. Beim Anlegen eines Tickets steht die Vorlage unter „Vorlage“; Aufgaben lassen sich auch später aus einer Vorlage hinzufügen. Stillgelegte Vorlagen sind nirgends mehr wählbar.</p>
-      ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorlagen</caption>
+      ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen.</p>` : `<div class="table-wrap"><table class="data-table is-compact"><caption class="sr-only">Vorlagen</caption>
         <thead><tr><th scope="col">Vorlage</th><th scope="col">Titel</th><th scope="col">Priorität</th><th scope="col">Gruppe</th><th scope="col" class="num">Aufgaben</th><th scope="col">Tags</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${templates.templates.map((t) => `<tr data-row-menu="">
           <td><button type="button" class="row-link tpl-edit" data-id="${t.id}">${escapeHtml(t.name)}</button>${t.category ? `<br><span class="muted text-xs">${escapeHtml(t.category)}</span>` : ""}</td>
@@ -6701,8 +6704,14 @@ window.opsAssistantAllowedActions = [
   { method: "PATCH", pattern: /^\/api\/tickets\/\d+$/ },
   { method: "POST", pattern: /^\/api\/tickets\/\d+\/time$/ },
 ];
-// Der Assistent bekommt mit, welches Ticket gerade offen ist.
-window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId } : undefined);
+// Der Assistent bekommt mit, welches Ticket gerade offen ist — die Kennung für den Server, die Nummer
+// („T-1021“) für die Beispiele im Widget (Platzhalter {ticket}, shared/assistant-widget.js).
+// assistantTicket steht oben bei activeTicketId (renderTicketDetail setzt es, auch vor dieser Zeile).
+window.opsAssistantContext = () => {
+  if (!activeTicketId) return undefined;
+  const label = assistantTicket && String(assistantTicket.id) === String(activeTicketId) ? assistantTicket.label : undefined;
+  return label ? { ticketId: activeTicketId, ticket: label } : { ticketId: activeTicketId };
+};
 
 // Wird erfüllt, sobald /api/me und /api/meta geladen sind (Rechte): public/work-shell-ui.js baut die Seitenleiste
 // erst dann auf.

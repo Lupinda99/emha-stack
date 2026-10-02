@@ -122,3 +122,37 @@ test("Lagebild: Verteilung als Balken mit Textalternative, Legende mit Zeichen, 
   const empty = U.overviewCardHtml({ devices: { total: 0 }, customers: { total: 0 }, worst: [] });
   assert.match(empty, /Noch kein Gerät mit Agent/);
 });
+
+// --- Verlauf mit wenigen Tageswerten (Live-Check 2026-10-01) ---------------------------------------------
+// Mit weniger als sieben Tageswerten wirkt der Mini-Verlauf leer (ein Punkt oder ein kurzer Strich in einem
+// 30-Tage-Feld). Die Linie wird trotzdem gezeichnet, aber ein Satz sagt, warum sie noch dünn ist.
+const withValues = (n) => {
+  const h = days(30);
+  for (let i = 0; i < n; i += 1) h[29 - i].score = 80 - i;
+  return h;
+};
+
+test("Verlauf: unter 7 Tageswerten steht ein Hinweis als Wort, die Linie wird trotzdem gezeichnet", () => {
+  for (const [n, word] of [[1, "bisher 1 Tageswert"], [3, "bisher 3 Tageswerte"], [6, "bisher 6 Tageswerte"]]) {
+    const dev = U.deviceCardHtml({ score: 80, level: "gut", word: "gut", sign: "✓", reasons: [], hints: [], history: withValues(n) });
+    assert.match(dev, /<svg class="spark health-spark"/, `${n}: Linie gezeichnet`);
+    assert.match(dev, /<p class="mt-2 mb-0 text-xs muted" data-history-hint><span aria-hidden="true">–<\/span> Verlauf entsteht ab 7 Tagen/, `${n}: Hinweis`);
+    assert.ok(dev.includes(word), `${n}: ${word}`);
+    const cust = U.customerCardHtml({ available: true, score: 80, level: "gut", word: "gut", sign: "✓", counts: { gut: 1 }, trend: null, worst: [], history: withValues(n) }, { customerId: 7 });
+    assert.match(cust, /<svg class="spark health-spark"/);
+    assert.match(cust, /Verlauf entsteht ab 7 Tagen/);
+  }
+});
+
+test("Verlauf: ab 7 Tageswerten kein Hinweis; ganz ohne Wert Überschrift und Hinweis statt einer leeren Stelle", () => {
+  const seven = U.deviceCardHtml({ score: 80, level: "gut", word: "gut", sign: "✓", reasons: [], hints: [], history: withValues(7) });
+  assert.match(seven, /<svg class="spark health-spark"/);
+  assert.doesNotMatch(seven, /Verlauf entsteht ab 7 Tagen/);
+  const none = U.deviceCardHtml({ score: 80, level: "gut", word: "gut", sign: "✓", reasons: [], hints: [], history: days(30) });
+  assert.doesNotMatch(none, /<svg class="spark/);
+  assert.match(none, /Verlauf 30 Tage/);
+  assert.match(none, /Verlauf entsteht ab 7 Tagen — noch kein Tageswert/);
+  assert.equal(U.historyHintHtml(withValues(7)), "");
+  assert.equal(U.valuedDays(withValues(4)), 4);
+  assert.equal(U.valuedDays(null), 0);
+});

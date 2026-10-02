@@ -85,6 +85,7 @@
     .ops-assistant-msg { padding: 0.6rem 0.8rem; border-radius: var(--radius-sm); font-size: 0.88rem; line-height: 1.4; max-width: 90%; white-space: pre-wrap; }
     .ops-assistant-msg-user { background: var(--accent-solid); color: white; align-self: flex-end; }
     .ops-assistant-msg-bot { background: var(--bg); border: 1px solid var(--border); align-self: flex-start; }
+    .ops-assistant-msg a { overflow-wrap: anywhere; }
     .ops-assistant-intro { color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
     .ops-assistant-examples { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0 1rem 0.8rem; }
     .ops-assistant-examples:empty { display: none; }
@@ -237,6 +238,15 @@
     risk.append(glyph, make("span", "risk-word", "Öffnet " + name));
     const desc = make("div", "desc");
     desc.append(make("strong", "", data.title), make("br"), data.description);
+    // Was wirklich vorbefüllt wird, sagt der Server (prefilled) — nicht der Modelltext (Live-Check
+    // 2026-10-02: „Beschreibung vorbefüllt“ bei leerer Beschreibung). Ältere Server ohne Angabe: keine Zeile.
+    const extras = [];
+    const prefilled = prefilledLabels(data.prefilled);
+    if (prefilled) {
+      extras.push(make("div", "ops-assistant-intro", prefilled.length ? "Vorbefüllt: " + prefilled.join(", ") : "Nichts vorbefüllt — die Ziel-App öffnet ein leeres Formular."));
+    }
+    const notice = typeof data.notice === "string" ? data.notice.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+    if (notice) extras.push(make("div", "ops-assistant-intro", notice));
     const hint = make("div", "ops-assistant-intro", "Du bestätigst dort selbst — hier wird nichts gespeichert.");
     const details = make("details", "call");
     const summary = make("summary");
@@ -254,8 +264,86 @@
       if (typeof o.onOpen === "function") o.onOpen(data.url);
     });
     actions.append(cancel, go);
-    card.append(risk, desc, hint, details, actions);
+    card.append(risk, desc, ...extras, hint, details, actions);
     return card;
+  }
+
+  // Feldnamen für „Vorbefüllt: …“: nur kurze, einzeilige Zeichenketten. null = keine Angabe.
+  function prefilledLabels(list) {
+    if (!Array.isArray(list)) return null;
+    return list.filter((s) => typeof s === "string" && s.trim() && s.length <= 40 && !/[\r\n]/.test(s)).slice(0, 8);
+  }
+
+  // --- Lesbarer Text im Chat (Live-Check 2026-10-02) -------------------------------------------------
+  // Antworten wie der Wissenseintrags-Entwurf kamen mit rohem Markdown („**Symptom**“) und einer
+  // nicht klickbaren Adresse. appendRichText baut daraus Knoten — nur createElement/textContent, nie
+  // Markup aus dem Text: „**fett**“ und „## Überschrift“ werden <strong>, eine Adresse wird nur dann
+  // ein Link, wenn sie eine Stack-App derselben Basisdomain ist (isSafeHandoffUrl); alles andere bleibt Text.
+  const URL_IN_TEXT_RE = /https:\/\/[^\s<>"'„“”]+/g;
+  function appendLinks(doc, parent, text, loc) {
+    let last = 0;
+    for (const m of text.matchAll(URL_IN_TEXT_RE)) {
+      const url = m[0].replace(/[.,;:!?)\]]+$/, "");
+      const check = isSafeHandoffUrl(url, loc);
+      if (!check.ok) continue;
+      if (m.index > last) parent.append(text.slice(last, m.index));
+      const a = doc.createElement("a");
+      a.setAttribute("href", check.url);
+      a.textContent = describeTarget(check.url);
+      parent.append(a);
+      last = m.index + url.length;
+    }
+    if (last < text.length) parent.append(text.slice(last));
+  }
+  function appendInline(doc, parent, line, loc) {
+    for (const part of line.split(/(\*\*[^*\n]+\*\*)/)) {
+      if (!part) continue;
+      const bold = /^\*\*([^*\n]+)\*\*$/.exec(part);
+      if (bold) {
+        const strong = doc.createElement("strong");
+        appendLinks(doc, strong, bold[1], loc);
+        parent.append(strong);
+      } else {
+        appendLinks(doc, parent, part.replace(/`([^`\n]*)`/g, "$1"), loc);
+      }
+    }
+  }
+  function appendRichText(doc, parent, text, loc) {
+    String(text == null ? "" : text).split("\n").forEach((line, i) => {
+      if (i) parent.append("\n");
+      const heading = /^\s{0,3}#{1,6}\s+(.+)$/.exec(line);
+      if (heading) {
+        const strong = doc.createElement("strong");
+        strong.textContent = heading[1].replace(/\*\*/g, "").trim();
+        parent.append(strong);
+        return;
+      }
+      appendInline(doc, parent, line, loc);
+    });
+  }
+
+  // --- Beispiele aus dem Seitenkontext ----------------------------------------------------------------
+  // Ein Profil darf Platzhalter wie {ticket} tragen; der Wert kommt aus window.opsAssistantContext
+  // (z. B. { ticket: "T-1021" }). Ohne gültigen Wert fällt das Beispiel weg — ein Beispiel, das auf ein
+  // fremdes Ticket zeigt, lehrt das Falsche (vorher fest „T-1003“).
+  const PLACEHOLDER_RE = /\{([a-z]{2,20})\}/g;
+  const CONTEXT_VALUE_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._#/-]{0,39}$/u;
+  const MAX_EXAMPLES = 6;
+  function fillExamples(examples, ctx) {
+    const out = [];
+    for (const example of Array.isArray(examples) ? examples : []) {
+      if (typeof example !== "string") continue;
+      let ok = true;
+      const filled = example.replace(PLACEHOLDER_RE, (_, key) => {
+        const value = ctx && typeof ctx === "object" ? ctx[key] : undefined;
+        if (typeof value === "string" && CONTEXT_VALUE_RE.test(value)) return value;
+        ok = false;
+        return "";
+      });
+      if (ok && filled.trim()) out.push(filled);
+      if (out.length >= MAX_EXAMPLES) break;
+    }
+    return out;
   }
 
   // --- Gibt es auf dieser Herkunft überhaupt ein Backend? -----------------------------------------
@@ -324,7 +412,8 @@
           typeof data.placeholder === "string" && data.placeholder.trim()
             ? data.placeholder.trim()
             : GENERIC_PROFILE.placeholder,
-        examples: Array.isArray(data.examples) ? data.examples.filter((e) => typeof e === "string" && e.trim()).slice(0, 6) : [],
+        // Bis zu zehn, angezeigt werden höchstens sechs (fillExamples, nach dem Einsetzen der Platzhalter).
+        examples: Array.isArray(data.examples) ? data.examples.filter((e) => typeof e === "string" && e.trim()).slice(0, 10) : [],
         capabilities: Array.isArray(data.capabilities) ? data.capabilities.filter((c) => c && typeof c.key === "string") : [],
       };
     } catch (err) {
@@ -412,19 +501,33 @@
     fab.setAttribute("aria-label", profile.title + " öffnen");
     input.setAttribute("placeholder", profile.placeholder);
 
+    // Seitenkontext der Host-Seite (Objekt oder Funktion), bei jedem Aufruf neu gelesen.
+    function pageContextNow() {
+      try {
+        return typeof window.opsAssistantContext === "function" ? window.opsAssistantContext() : window.opsAssistantContext;
+      } catch (err) {
+        return undefined;
+      }
+    }
+
     // Beispiele als anklickbare Pillen statt als Absatz: ein Beispiel, das man
-    // abtippen muss, wird nicht benutzt.
-    profile.examples.forEach((text) => {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "chip";
-      chip.textContent = text;
-      chip.addEventListener("click", () => {
-        input.value = text;
-        input.focus();
+    // abtippen muss, wird nicht benutzt. Neu gebaut bei jedem Öffnen — die Platzhalter
+    // ({ticket}) hängen an der gerade geöffneten Ansicht.
+    function renderExamples() {
+      examplesEl.replaceChildren();
+      fillExamples(profile.examples, pageContextNow()).forEach((text) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip";
+        chip.textContent = text;
+        chip.addEventListener("click", () => {
+          input.value = text;
+          input.focus();
+        });
+        examplesEl.appendChild(chip);
       });
-      examplesEl.appendChild(chip);
-    });
+    }
+    renderExamples();
 
     let history = [];
     let greeted = false;
@@ -438,6 +541,7 @@
 
     function open() {
       previouslyFocused = document.activeElement;
+      renderExamples();
       panel.classList.remove("hidden");
       if (!greeted) {
         greeted = true;
@@ -466,7 +570,10 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
     function addBotMessage(text) {
-      messagesEl.appendChild(el(`<div class="ops-assistant-msg ops-assistant-msg-bot">${escapeHtml(text)}</div>`));
+      const msg = document.createElement("div");
+      msg.className = "ops-assistant-msg ops-assistant-msg-bot";
+      appendRichText(document, msg, text);
+      messagesEl.appendChild(msg);
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
     function addHandoff(data) {
@@ -589,12 +696,7 @@
       messagesEl.appendChild(typing);
       messagesEl.scrollTop = messagesEl.scrollHeight;
       try {
-        let pageContext;
-        try {
-          pageContext = typeof window.opsAssistantContext === "function" ? window.opsAssistantContext() : window.opsAssistantContext;
-        } catch (err) {
-          pageContext = undefined;
-        }
+        const pageContext = pageContextNow();
         // Der aktive Kunde der App-Shell reist mit: ohne ihn muss der Nutzer in
         // jedem Satz wiederholen, an wem er gerade arbeitet. Das Backend darf ihn
         // benutzen, um die Auswahl einzugrenzen — als Berechtigung zählt er
@@ -661,7 +763,7 @@
   // Ohne document (Node-Test): die reinen Teile herausgeben, nichts starten.
   if (typeof document === "undefined") {
     if (typeof module === "object" && module.exports) {
-      module.exports = { isSafeHandoffUrl, describeTarget, buildHandoffCard, maskParams };
+      module.exports = { isSafeHandoffUrl, describeTarget, buildHandoffCard, maskParams, appendRichText, fillExamples };
     }
     return;
   }

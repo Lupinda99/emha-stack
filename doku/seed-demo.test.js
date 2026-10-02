@@ -234,12 +234,83 @@ test("--dry-run nennt die Scan-Tokens", () => {
   assert.match(runSeed(["--dry-run"]), /Scan-Tokens \(Geräte-Etiketten\)\s+\d+/);
 });
 
-test("Musterbau: ein Notebook mit Garantieende in 15 Tagen (Fristart Garantie), sonst keine Garantie im Seed", () => {
+const tageBis = (iso) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z")) / 86400000);
+
+test("Musterbau: zwei Notebooks mit Garantieende (in 15 und in 200 Tagen), sonst keine Garantie im Seed", () => {
   const musterbau = seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH");
   const mitGarantie = musterbau.devices.filter((d) => d.garantie);
-  assert.equal(mitGarantie.length, 1);
-  assert.equal(mitGarantie[0].name, "NB-HOFFMANN");
-  assert.match(mitGarantie[0].garantie, /^\d{4}-\d{2}-\d{2}$/);
-  const tage = Math.round((Date.parse(`${mitGarantie[0].garantie}T00:00:00Z`) - Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z")) / 86400000);
-  assert.ok(tage >= 14 && tage <= 16, `Garantie in etwa 15 Tagen, ist ${tage}`);
+  assert.deepEqual(mitGarantie.map((d) => d.name).sort(), ["NB-HOFFMANN", "NB-SCHMITT"]);
+  for (const d of mitGarantie) {
+    assert.equal(d.typ, "Notebook");
+    assert.match(d.garantie, /^\d{4}-\d{2}-\d{2}$/);
+  }
+  const tage = Object.fromEntries(mitGarantie.map((d) => [d.name, tageBis(d.garantie)]));
+  assert.ok(tage["NB-HOFFMANN"] >= 14 && tage["NB-HOFFMANN"] <= 16, `Garantie in etwa 15 Tagen, ist ${tage["NB-HOFFMANN"]}`);
+  assert.ok(tage["NB-SCHMITT"] >= 199 && tage["NB-SCHMITT"] <= 201, `Garantie in etwa 200 Tagen, ist ${tage["NB-SCHMITT"]}`);
+});
+
+// Nachziehen bei Demo-Kunden, die es schon vor der Fristart Garantie gab (der Erst-Seed setzt die
+// Garantie nur bei neu angelegten Kunden). Attrappe statt Datenbank: die CI läuft ohne Postgres.
+function fakePool({ own = [{ id: 7 }], existing = {} } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (/FROM customers c/.test(sql)) return { rows: own };
+      if (/^\s*UPDATE general_devices/.test(sql)) {
+        const [, name] = params;
+        if (existing[name]) return { rowCount: 0 };
+        existing[name] = params[2];
+        return { rowCount: 1 };
+      }
+      throw new Error(`unerwartete Abfrage: ${sql}`);
+    },
+  };
+}
+
+test("Garantie nachziehen: füllt nur leere Werte der Seed-Geräte, nie ein vorhandenes Datum", async () => {
+  const targets = seed.warrantyTargets(seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH"));
+  assert.deepEqual(targets.map((t) => t.name).sort(), ["NB-HOFFMANN", "NB-SCHMITT"]);
+  const pool = fakePool({ existing: { "NB-HOFFMANN": "2027-01-01" } });
+  const logged = [];
+  const orig = console.log;
+  console.log = (m) => logged.push(m);
+  try {
+    await seed.runWarranty(pool);
+  } finally {
+    console.log = orig;
+  }
+  const updates = pool.calls.filter((c) => /^\s*UPDATE general_devices/.test(c.sql));
+  assert.equal(updates.length, 2);
+  for (const u of updates) {
+    assert.match(u.sql, /COALESCE\(warranty_until, ''\) = ''/, "überschreibt nie ein vorhandenes Datum");
+    assert.match(u.sql, /customer_id = \$1 AND name = \$2/);
+  }
+  assert.equal(pool.calls[0].params[1], seed.ACTOR);
+  assert.ok(logged.some((m) => /1 Gerät/.test(m)), logged.join(" | "));
+  // Zweiter Lauf: nichts mehr zu tun, nichts geändert.
+  const second = fakePool({ existing: { "NB-HOFFMANN": "x", "NB-SCHMITT": "y" } });
+  console.log = () => {};
+  try {
+    await seed.runWarranty(second);
+  } finally {
+    console.log = orig;
+  }
+  assert.ok(second.calls.filter((c) => /^\s*UPDATE/.test(c.sql)).every((c) => c.sql.includes("COALESCE")));
+});
+
+test("Garantie nachziehen: ein Kunde, den dieser Seed nicht angelegt hat, bleibt unberührt", async () => {
+  const pool = fakePool({ own: [] });
+  const orig = console.log;
+  console.log = () => {};
+  try {
+    await seed.runWarranty(pool);
+  } finally {
+    console.log = orig;
+  }
+  assert.equal(pool.calls.filter((c) => /UPDATE/.test(c.sql)).length, 0);
+  const sel = pool.calls.find((c) => /FROM customers c/.test(c.sql));
+  assert.match(sel.sql, /a\.actor = \$2/, "Kunde muss vom Seed selbst angelegt sein");
+  assert.match(sel.sql, /deleted_at IS NULL/);
 });

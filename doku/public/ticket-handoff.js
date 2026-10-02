@@ -108,12 +108,19 @@
 
   // Fokus auf das Eingabefeld, sobald das Werkzeug geladen ist (die Panels füllen sich asynchron):
   // sofort versuchen, sonst alle 200 ms, höchstens maxTries mal.
+  //
+  // Reihenfolge ist Absicht: erst der Hinweis in den sichtbaren Bereich, DANN der Fokus ohne eigenes
+  // Scrollen des Browsers, dann höchstens minimal zum Feld nachrollen. Vorher stellte
+  // scrollIntoView({ block: "center" }) das Feld in die Mitte — der Hinweis darüber („Aus Ticket …
+  // Zurück zum Ticket“) lag danach außerhalb des Bildes (Live-Check 2026-10-01).
   function focusWhenReady(rootEl, selector, deps) {
     const attempt = () => {
       const el = rootEl.querySelector(selector);
       if (!el) return false;
-      if (typeof el.focus === "function") el.focus();
-      if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
+      const notice = rootEl.querySelector("[data-ticket-handoff]");
+      if (notice && typeof notice.scrollIntoView === "function") notice.scrollIntoView({ block: "start" });
+      if (typeof el.focus === "function") el.focus({ preventScroll: true });
+      if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
       return true;
     };
     if (attempt()) return;

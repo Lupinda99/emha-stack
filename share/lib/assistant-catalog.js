@@ -10,7 +10,7 @@ const ACTIONS = [
   {
     name: "create_share",
     title: "Datei freigeben",
-    description: "Öffnet das Formular für eine neue Freigabe mit Titel, Kunde und Ticket; die Datei wählt der Mensch selbst.",
+    description: "Öffnet das Formular für eine neue Freigabe zu einem Kunden oder Ticket; die Datei wählt der Mensch selbst.",
     params: {
       title: { type: "string", required: false, hint: "Titel der Freigabe (z. B. Rechnung September)" },
       customer: { type: "customer", required: false, hint: "Kunde, dem die Freigabe zugeordnet wird" },

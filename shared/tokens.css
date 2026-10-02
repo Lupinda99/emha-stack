@@ -1637,6 +1637,19 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   font-weight: var(--fw-semibold);
   line-height: 1.6;
   white-space: nowrap;
+  /* Nie breiter als der Platz, in dem es steht (Handy: Ergebnis-Etikett mit einem ganzen Satz
+     trug die Seite auf 391 px). Ein einzelnes überlanges Wort (Hash, Pfad) bricht notfalls mitten
+     im Wort — „anywhere“ senkt auch die Mindestbreite, „break-word“ täte das nicht. */
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+/* Etikett mit einem ganzen Satz („✓ Kette unverändert · 1.234 Zeilen geprüft · 3 Tagesanker
+   stimmen“): darf umbrechen, das Zeichen bleibt am Zeilenanfang. Kurze Zustandswörter behalten
+   den Standard (kein Umbruch zwischen Zeichen und Wort in schmalen Tabellenzellen). */
+.badge-wrap {
+  white-space: normal;
+  align-items: flex-start;
+  border-radius: var(--radius-md);
 }
 /* Kontrast im hellen Thema (axe, serious — gefunden 2026-09-22 in der neuen
    status-Übersicht, wo viele Etiketten nebeneinander stehen).

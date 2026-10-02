@@ -180,3 +180,34 @@ test("Überlappende Läufe werden übersprungen", async () => {
   release();
   await first;
 });
+
+test("settings (lokale Quelle) wird im selben Takt abgeholt wie die anderen — auch ohne neue Zeilen", async () => {
+  const db = openDb(":memory:");
+  db.prepare("INSERT INTO audit (ts, actor, action, target, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?)").run(T0, "a.schmidt", "company.update", "Unternehmen", "{}", '{"name":"Neu GmbH"}');
+  let t = T0;
+  const c = createCollector({
+    db, env: ENV, usersDirectory: users, now: () => t,
+    sources: [{ app: "tickets", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }],
+    fetch: fakeApps({ tickets: [row("tickets", 1)] }),
+  });
+  await c.runOnce();
+  const first = Object.fromEntries(c.status().sources.map((s) => [s.app, s]));
+  assert.equal(first.settings.lastOkAt, T0);
+  assert.equal(first.settings.imported, 1);
+  // Eine Minute später: nichts Neues in `audit`. Der Zeitstempel „zuletzt abgeholt“ rückt trotzdem
+  // mit (sonst stand settings bei 01:30, die anderen bei 01:33 — sah nach Ausfall aus).
+  t = T0 + 60 * 1000;
+  await c.runOnce();
+  const second = Object.fromEntries(c.status().sources.map((s) => [s.app, s]));
+  assert.equal(second.tickets.lastOkAt, t);
+  assert.equal(second.settings.lastOkAt, t, "settings im selben Takt wie tickets");
+  assert.equal(second.settings.lastRunAt, t);
+  assert.equal(second.settings.imported, 1, "nichts doppelt übernommen");
+  assert.equal(second.settings.lastError, null);
+  // Der Cursor bleibt, neue Zeile wird danach genau einmal übernommen.
+  db.prepare("INSERT INTO audit (ts, actor, action, target, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?)").run(t, "a.schmidt", "company.update", "Unternehmen", "{}", '{"name":"Noch neuer"}');
+  t += 60 * 1000;
+  const r = await c.runOnce();
+  assert.equal(r.settings.imported, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_central WHERE app = 'settings'").get().n, 2);
+});

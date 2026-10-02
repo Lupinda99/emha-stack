@@ -8,6 +8,24 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Behoben (Live-Check Assistent, 2026-10-02)
+- **Assistent doku/tickets – Übergabe-Karte zuverlässig**: „Lege ein Ticket zu diesem Gerät an“ (doku) endete
+  meist in „ungültige oder zu lange Angaben“. Ursachen: Modellantwort mit ```json-Zaun, rohen Umbrüchen,
+  Anführungszeichen im Text oder bei `max_tokens` abgeschnitten; Gerät als Zahl aus `device_id`, als Name mit
+  Typ („FW-01 (Firewall)“), „dieses Gerät“ oder groß geschrieben; Aliasnamen (`deviceKey`, `customer_id`,
+  `description`); zu lange Freitexte. Jetzt: robuster JSON-Weg (`parseAssistantJson`, eine abgeschnittene
+  Übergabe zählt als Vorbefüllung), Aliasnamen und verpackte Werte, Freitext gekürzt statt abgelehnt,
+  Geräte-/Kunden-/Ticketnamen in Varianten aufgelöst, nicht zuordenbare optionale Angaben fallen mit Hinweis
+  weg. Testreihe mit 24 realistischen Modellantworten: 24/24 Karten.
+- **Assistent tickets – Wissenseintrag**: „anlegen/erstellen“ wird zur Übergabe `know.create_entry` (wählt das
+  Modell den Textentwurf, wird der Entwurf zur Vorbefüllung), „entwirf/formuliere“ bleibt Text im Chat; das
+  geöffnete Ticket kommt aus dem Seitenkontext.
+- **Assistent-Widget**: die Karte nennt nur, was wirklich vorbefüllt wird („Vorbefüllt: Titel, Gerät“), kein
+  hängender Trenner im Titel; Chat-Text ohne rohes Markdown, Stack-Adressen als Links; Beispiele aus dem
+  geöffneten Ticket statt fest „T-1003“.
+- **Protokoll**: abgelehnte Vorschläge mit Grund und Feldnamen, nicht verwertbare Antworten nur mit ihrer
+  Form — nie Werte.
+
 ### Behoben (Live-Check Welle A, 2026-10-02)
 - **Assistent doku**: kennt das geöffnete Gerät (Schlüssel und Name aus der Geräteseite, serverseitig gegen
   den Kunden geprüft) — „Lege ein Ticket zu diesem Gerät an“ klappt. Nennt das Modell einen Gerätenamen statt

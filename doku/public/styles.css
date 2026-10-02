@@ -1165,17 +1165,22 @@ button.summary-row:hover { background: var(--accent-wash); }
 /* Doku-Vorschläge am Gerät (Kap. 54/122) */
 .sugg-panel { border-left: 3px solid var(--accent); margin-bottom: var(--space-4); }
 .sugg-list { list-style: none; margin: 0; padding: 0; }
-.sugg-row { display: grid; grid-template-columns: 11rem minmax(0, 1fr) auto; gap: var(--space-3); align-items: center;
+/* Feld | Werte | Aktionen. Kein festes Raster: 11rem | 1fr | auto gab der Wertespalte in der schmalen
+   Mittelspalte der Geräteseite (1366 px: 176 | 0 | 265) null Pixel, der Wert brach Zeichen für
+   Zeichen um. Die Werte bekommen mindestens 14rem; reicht die Breite nicht, rutschen die Aktionen
+   unter die Werte (breit bleibt alles in einer Zeile). */
+.sugg-row { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center;
   padding: var(--space-2) 0; border-top: 1px solid var(--border); }
 .sugg-row:first-child { border-top: 0; }
-.sugg-field { font-weight: 600; }
-.sugg-values { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; min-width: 0; }
+.sugg-field { font-weight: 600; flex: 0 0 11rem; max-width: 100%; }
+.sugg-values { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; min-width: 0; flex: 1 1 14rem; }
+.sugg-actions { flex: 0 1 auto; }
 .sugg-old { text-decoration: line-through; color: var(--text-muted); overflow-wrap: anywhere; }
 .sugg-new { font-weight: 600; overflow-wrap: anywhere; }
 .sugg-arrow { color: var(--text-muted); }
 .live-inv h3 .muted { font-weight: 400; font-size: var(--fs-xs, 0.75rem); margin-left: var(--space-2); }
 @media (max-width: 720px) {
-  .sugg-row { grid-template-columns: 1fr; gap: var(--space-2); }
+  .sugg-field, .sugg-values { flex-basis: 100%; }
   .sugg-actions { flex-wrap: wrap; }
 }
 
@@ -1876,3 +1881,6 @@ a.tab-btn { display: inline-flex; align-items: center; }
 /* Gesundheitsscore (Paket D1, health-score-ui.js): Schwellen 85 und 60 im Mini-Verlauf, gestrichelt. */
 .health-spark .health-threshold { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .health-spark { margin-bottom: var(--space-1); }
+
+/* Hinweis „Aus Ticket … geöffnet“ (ticket-handoff.js): beim Hinrollen nicht hinter die feste Kopfleiste. */
+[data-ticket-handoff] { scroll-margin-top: calc(var(--shell-header-h, var(--header-h)) + var(--space-3)); }

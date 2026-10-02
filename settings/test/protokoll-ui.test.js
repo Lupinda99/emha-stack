@@ -34,8 +34,35 @@ test("Kette prüfen: Ergebnis als Wort mit Zeichen", () => {
   assert.match(P.verifyText({ ok: true, rows: 1234, redacted: 0, anchors: { checked: 3, broken: 0 } }), /^✓ Kette unverändert · 1\.234 Zeilen geprüft/);
   assert.match(P.verifyText({ ok: false, rows: 9, firstBrokenId: 7, anchors: { checked: 1, broken: 0 } }), /^! Kette verändert ab Zeile 7/);
   assert.match(P.verifyText({ ok: false, rows: 9, firstBrokenId: null, anchors: { checked: 2, broken: 1, firstBrokenDay: "2026-09-30" } }), /^! Tagesanker vom 30\.09\.2026 stimmt nicht/);
-  assert.match(P.verifyBadge({ ok: true, rows: 1, anchors: {} }), /class="badge badge-ok"/);
-  assert.match(P.verifyBadge({ ok: false, rows: 1, firstBrokenId: 1, anchors: {} }), /class="badge badge-danger"/);
+  assert.match(P.verifyBadge({ ok: true, rows: 1, anchors: {} }), /class="badge badge-ok badge-wrap"/);
+  assert.match(P.verifyBadge({ ok: false, rows: 1, firstBrokenId: 1, anchors: {} }), /class="badge badge-danger badge-wrap"/);
+});
+
+test("Kette prüfen: Einzahl und Mehrzahl (1 Tagesanker stimmt, 2 stimmen; 1 Zeile)", () => {
+  assert.match(P.verifyText({ ok: true, rows: 5, anchors: { checked: 1, broken: 0 } }), /· 1 Tagesanker stimmt$/);
+  assert.match(P.verifyText({ ok: true, rows: 5, anchors: { checked: 2, broken: 0 } }), /· 2 Tagesanker stimmen$/);
+  assert.match(P.verifyText({ ok: true, rows: 1, anchors: {} }), /· 1 Zeile geprüft$/);
+  assert.match(P.verifyText({ ok: true, rows: 0, anchors: {} }), /· 0 Zeilen geprüft$/);
+  assert.ok(!P.verifyText({ ok: true, rows: 5, anchors: { checked: 1 } }).includes("1 Tagesanker stimmen"));
+});
+
+test("Ergebnis-Etikett: ein ganzer Satz darf umbrechen (zentrale .badge-wrap; die Regel prüft scripts/test/feinschliff-e2.test.js)", () => {
+  for (const v of [null, { ok: true, rows: 3, anchors: {} }, { ok: false, rows: 3, firstBrokenId: 2, anchors: {} }]) {
+    assert.match(P.verifyBadge(v), /class="badge[^"]* badge-wrap"/);
+  }
+});
+
+test("Namen der Quellen: Protokoll nennt „Kundenportal“, nicht den Slug portal", () => {
+  const prev = globalThis.stack;
+  globalThis.stack = { appName: (slug) => ({ portal: "Kundenportal", doku: "Dokumentation" }[slug] || slug) };
+  try {
+    assert.equal(P.appLabel("portal"), "Kundenportal");
+    assert.match(P.sourcesHtml({ sources: [{ app: "portal", configured: true, lastOkAt: 1, imported: 2, rejected: 0 }] }, (t) => `T${t}`), /<td>Kundenportal<\/td>/);
+    assert.match(P.filterFormHtml({ apps: ["portal"] }, {}), /<option value="portal">Kundenportal<\/option>/);
+  } finally {
+    if (prev === undefined) delete globalThis.stack;
+    else globalThis.stack = prev;
+  }
 });
 
 test("Stand je App: nie nur Farbe", () => {
