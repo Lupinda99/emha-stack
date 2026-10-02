@@ -57,6 +57,19 @@ test("Ergebnis-Etikett: ein ganzer Satz darf umbrechen (zentrale .badge-wrap, ke
   }
 });
 
+test("Namen der Quellen: Protokoll nennt „Kundenportal“, nicht den Slug portal", () => {
+  const prev = globalThis.stack;
+  globalThis.stack = { appName: (slug) => ({ portal: "Kundenportal", doku: "Dokumentation" }[slug] || slug) };
+  try {
+    assert.equal(P.appLabel("portal"), "Kundenportal");
+    assert.match(P.sourcesHtml({ sources: [{ app: "portal", configured: true, lastOkAt: 1, imported: 2, rejected: 0 }] }, (t) => `T${t}`), /<td>Kundenportal<\/td>/);
+    assert.match(P.filterFormHtml({ apps: ["portal"] }, {}), /<option value="portal">Kundenportal<\/option>/);
+  } finally {
+    if (prev === undefined) delete globalThis.stack;
+    else globalThis.stack = prev;
+  }
+});
+
 test("Stand je App: nie nur Farbe", () => {
   assert.match(P.sourceBadge({ configured: false, lastError: "nicht angebunden (X fehlt)" }), /– Nicht angebunden/);
   assert.match(P.sourceBadge({ configured: true, lastError: "HTTP 500", lastOkAt: null }), /! Fehler/);
