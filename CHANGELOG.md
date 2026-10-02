@@ -8,76 +8,48 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
-### Hinzugefügt (Grundschutz, Paket G2, 2026-10-02)
-- **doku – Soll-Vorgaben an den Richtlinien**: Reiter „Soll-Vorgaben“ im Richtlinien-Editor (Global,
+### Welle G (2026-10-02): Grundschutz, Wartungsserien, Qualitätspaket Service Desk, Härtung
+
+Aus den Paketen G2 Grundschutz, G1 Wartung-Delta, Q1 Qualität Service Desk und H1 Härtung klein.
+Migrationen: doku 066 (Wartungsserien), 067 (Grundschutz), 068 (Härtung); tickets 55 (Monatsbericht-PDFs).
+
+#### Hinzugefügt
+- **doku – Soll-Vorgaben an den Richtlinien (Grundschutz)**: Reiter „Soll-Vorgaben“ im Richtlinien-Editor (Global,
   Geräterolle, Kunde, Standort, Gerät; genaueste Ebene gewinnt, „aus“ nimmt eine Vorgabe von oben zurück).
   15 Regelarten: verbotene/Pflicht-Software (Muster mit `*`), Mindestversion, Virenschutz aktiv,
   Signaturalter, Datensicherung, Update-Rückstand, Neustart, BitLocker, Firewall alle Profile sowie ab
   Agent 2.8 lokale Administratoren, RDP aus/NLA, SMBv1 aus, Manipulationsschutz, Bildschirmsperre. Knopf
   „Vorlage Grundschutz übernehmen …“. Migration 067 (`rmm_policy_rules`, `rmm_compliance`,
   `rmm_device_security`). Nur Vergleich — keine Deinstallation, keine Auto-Behebung.
-- **doku – Abgleich und Anzeige**: täglich 05:45 Berlin, nach jedem Inventar/jeder Programmliste und nach
+- **doku – Grundschutz-Abgleich und Anzeige**: täglich 05:45 Berlin, nach jedem Inventar/jeder Programmliste und nach
   Änderungen der Vorgaben; Karte „Grundschutz“ auf der Geräteseite (✓ erfüllt / ! Abweichung /
   – unbekannt, Befund, seit, Herkunft, Übergabe „Skript ausführen“), Abschnitt „Grundschutz“ in Kunde ›
   RMM-Einstellungen (Grundschutz n %, Tabelle Abweichungen, Vorgaben je Gerätezahl), Karte im RMM-Dashboard.
-- **Nachweis**: `GET /api/rmm/customers/:id/grundschutz.pdf` (Datum, Richtlinie, Tabelle, Hinweis
+- **Grundschutz-Nachweis**: `GET /api/rmm/customers/:id/grundschutz.pdf` (Datum, Richtlinie, Tabelle, Hinweis
   „unbekannt“) und Abschnitt „Sicherheits-Grundschutz“ im RMM-Monatsbericht und im Kundenbericht (tickets).
-- **Verbunden**: Ereignis `policy.deviation` (neue Abweichung mit Schwere hoch; Katalog und Webhooks),
-  Kachel „Grundschutz n %“ und Attention „n Geräte mit verbotener Software“ im Kundenstamm (Kundenakte
-  zeigt jetzt neun Kacheln je Modul), Gesundheitsscore −15 verbotene Software, −10 fehlende
-  Pflicht-Software, −10 fehlende Verschlüsselung.
 - **Agent 2.8 vorbereitet**: Inventar-Block `security` wird bereinigt angenommen und gespeichert;
   Feldnamen verbindlich in `docs/rmm/grundschutz-felder.md`.
-- **Demo**: Musterbau-Kundenrichtlinie mit Vorlage Grundschutz (nie die Globalen Einstellungen), AnyDesk auf
-  PC-VOGEL, PC-WEBER ohne BitLocker.
-
-### Behoben (Grundschutz, Paket G2, 2026-10-02)
-- **doku – Kundenbericht ohne RMM-Zahlen**: die interne Route `/api/internal/report/monthly` war seit dem
-  Merge der Welle C nicht eingehängt (verlorenes `app.use(`), der Abschnitt „Geräte und Sicherheit“ im
-  Kundenbericht des Service Desk blieb leer. Wächter `doku/server-wiring.test.js`.
-- **doku – Papierkorb**: die Soll-Vorgaben einer Standort-Richtlinie kommen mit dem Standort zurück.
-
-### Hinzugefügt (Wartung-Delta: Wochenserien, Patches ins Fenster, Score ohne Fensterzeiten, Paket G1, 2026-10-02)
-- **Wartungsmodus – wöchentliche Serien** (doku, Migration 066): „Wartungsmodus …“ kennt jetzt **Wann → wöchentlich (Serie)**:
-  Wochentage, Beginn, Dauer (bis 24 Stunden) und optional „Bis“. Der Server legt die Termine der nächsten sieben Tage
-  jede Minute von selbst an (idempotent); jeder Termin ist ein gewöhnliches Wartungsfenster — es bleibt bei einer Tabelle
-  und einer Wahrheit (`ACTIVE_SQL`). Sommer- und Winterzeit stimmen (Dauer bleibt). Serie beenden, bearbeiten (Enddatum,
-  Grund) und löschen im Zeilenmenü; Rechte wie bisher. Die Liste sagt je Zeile **aktiv · geplant · Serie · beendet**, mit Zeichen.
-- **Patches bevorzugt in dieses Fenster**: Schalter am Fenster und an der Serie. Die Patch-Engine legt Installation und Neustart
-  in ein laufendes bevorzugtes Fenster bzw. wartet darauf, wenn es innerhalb der Ring-Frist (Fälligkeit + 7 Tage) beginnt;
-  sonst wie bisher. Freigabe, Halte und Gesundheits-Tor unberührt.
+- **doku – Wartungsmodus mit wöchentlichen Serien** (Migration 066): „Wartungsmodus …“ kennt jetzt **Wann →
+  wöchentlich (Serie)**: Wochentage, Beginn, Dauer (bis 24 Stunden) und optional „Bis“. Der Server legt die Termine der
+  nächsten sieben Tage jede Minute von selbst an (idempotent); jeder Termin ist ein gewöhnliches Wartungsfenster — es
+  bleibt bei einer Tabelle und einer Wahrheit (`ACTIVE_SQL`). Sommer- und Winterzeit stimmen (Dauer bleibt). Serie
+  beenden, bearbeiten (Enddatum, Grund) und löschen im Zeilenmenü; Rechte wie bisher. Die Liste sagt je Zeile
+  **aktiv · geplant · Serie · beendet**, mit Zeichen. Handbuch „Überwachen und alarmieren › Wartungsmodus“.
+- **Patches bevorzugt in dieses Fenster**: Schalter am Fenster und an der Serie. Die Patch-Engine legt Installation und
+  Neustart in ein laufendes bevorzugtes Fenster bzw. wartet darauf, wenn es innerhalb der Ring-Frist (Fälligkeit +
+  7 Tage) beginnt; sonst wie bisher. Freigabe, Halte und Gesundheits-Tor unberührt.
 - **Wartung jetzt (2 h)**: ein Klick in der Geräteakte (Aktionen und Wartungskarte), nur der Grund wird gefragt.
-- **Ereignisse** `maintenance.started` / `maintenance.ended` (Zeitleiste, Webhooks) und die Aufgabe **Dauerwartung prüfen**
-  für Einzelfenster über 7 Tage (Serien nie).
-- **Gesundheitsscore**: Stunden im Wartungsfenster zählen beim Offline-Anteil der letzten 7 Tage nicht mit.
-- **Korrekturen am Rand**: RMM-Verwaltung zählt aktive Fenster über `ACTIVE_SQL` und nennt die Serien; Offboarding listet eine
-  Serie einmal statt ihrer Termine; der Kundenfilter `#/rmm/wartung?kunde=` wirkt jetzt wirklich; abgeschlossene Fenster
-  und Termine fallen nach 400 Tagen aus der Tabelle.
-- Demo (Musterbau): Serie Sonntag 02:00–05:00 für Zentrale Ulm mit „Patches bevorzugt“, Verlauf und kommende Termine, PC-VOGEL
-  mit laufendem „Wartung jetzt“; Handbuch „Überwachen und alarmieren › Wartungsmodus“.
+- **Verbunden**: Ereignisse `policy.deviation` (neue Grundschutz-Abweichung mit Schwere hoch) sowie
+  `maintenance.started` / `maintenance.ended` (Katalog, Zeitleiste, Webhooks); im Kundenstamm Kachel „Grundschutz n %“
+  (die Kundenakte zeigt jetzt neun Kacheln je Modul) und die Attention-Einträge „n Geräte mit verbotener Software“ und
+  „Dauerwartung prüfen“ (Einzelfenster über 7 Tage, Serien nie).
+- **Gesundheitsscore**: Abzüge −15 verbotene Software, −10 fehlende Pflicht-Software, −10 fehlende Verschlüsselung;
+  Stunden im Wartungsfenster zählen beim Offline-Anteil der letzten 7 Tage nicht mit.
+- **Demo (Musterbau)**: Kundenrichtlinie mit Vorlage Grundschutz (nie die Globalen Einstellungen), AnyDesk auf
+  PC-VOGEL, PC-WEBER ohne BitLocker; Wartungsserie Sonntag 02:00–05:00 für Zentrale Ulm mit „Patches bevorzugt“,
+  Verlauf und kommende Termine, PC-VOGEL mit laufendem „Wartung jetzt“.
 
-### Behoben (Qualitätspaket Service Desk, Paket Q1 sd-qualitaet, 2026-10-02)
-- **status**: das Export-Paket der Kundenakte entfernt Zugangsdaten jetzt auch aus dem Ziel eines Monitors (Adresse
-  mit Anmeldedaten oder Token), aus der Störungsursache und aus den Meldungstexten (`scrubDeep()` des Export-Vertrags
-  wie in tickets und runbooks); Hostnamen bleiben lesbar, ein Hinweis nennt die Zahl der ersetzten Stellen, nie die
-  Werte. Handbuch › Kundenstamm › Export-Paket nennt es.
-- **customers**: das Cockpit der Kundenakte zeigt die einzelnen stillen Rechner von doku wieder, auch wenn alle acht
-  Kachelzeilen belegt sind (seit RMM-Abdeckung und Gesundheitsscore fielen sie bei jedem Kunden mit allen Kacheln still
-  weg): die Rechnerzeilen haben wie die Tätigkeiten eine eigene Obergrenze (fünf) außerhalb der acht Kachelzeilen.
-- **shared/doku/tickets**: der Assistent verdeckt am Seitenende nicht mehr den letzten Knopf — doku-Listen (Alarme,
-  Geräte) hatten den Pager „Weiter“ und das „⋯“ der letzten Zeile unter dem Knopf (Randhinweis R1 des Live-Checks).
-  Fensterscrollende Arbeitsseiten bekommen unten Luft (Handy wie bisher `:root main`, die `main.page-work` den
-  Arbeitsseiten von doku und tickets wieder wegnahm; 641–1180 px und ab 1181 px für Seiten ohne feste Arbeitsfläche).
-  Auf der Übersicht Datenpflege steht kein zweiter Krümel „Datenpflege“ mehr über der Überschrift (Hinweis N4).
-- **CI**: vier doku-Tests mit Wegwerf-Datenbank (`demo-customers-db`, `device-page-db`, `rmm-admin-db` und der
-  Datenbankteil von `agent27`) standen nicht in `scripts/ci.sh` und liefen deshalb nie gegen Postgres; sie sind
-  eingetragen (alle grün gegen Postgres 16). Der neue Wächter `scripts/test/ci-doku-db-tests.test.js` bricht die CI,
-  wenn eine doku-Testdatei mit `freshDb()` in der Liste fehlt oder nicht eingehängt ist.
-- **Tests**: E2E-Fälle für Welle C/D in tickets — Zufriedenheit (Schließen → Mail → Bewertung über den Link der Mail →
-  Ereignis, Attention, Auswertung), Fristen (Vertrag → Fristen-Route, Stufe, Erinnerung einmal → Verlängern) und
-  Textbausteine mit Variablen (Vorschau → Einfügen → Antwortmail ohne Platzhalter).
-
-### Geändert (Paket H1 „Härtung klein“, 2026-10-02)
+#### Geändert
 - **doku – Enrollment-Token laufen immer ab**: höchstens 90 Tage ab Ausstellung, `null` wird abgelehnt
   (Route: ablehnende Prüfung 1–90 Tage vor jedem Schreiben, `lib/enrollment-expiry.js`; Datenbank: Migration 068
   mit NOT NULL, Vorgabe 30 Tage und Trigger beim Anlegen; Registrierung ohne Ablauf abgelehnt). Migration 068
@@ -99,27 +71,55 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Wiederholversuch), doku beim Leeren seines Papierkorbs (`audit_redact_queue`, Migration 068, stündlich).
   Aufbewahrung 730 Tage jetzt mit Löschen als Vorgabe (nicht gesetzt = an, ausdrücklich `false` bleibt aus);
   Nachweise der Export-Pakete (`CUSTOMERS_EXPORT_DIR`) nach 90 Tagen weg. Neu: `docs/betrieb/aufbewahrung.md`.
-- **`scripts/secrets/rotate-meshcentral-admin.sh` hängt nicht mehr**: MeshCentral 1.2.5 lässt nach
-  `--resetaccount` den Starter-Prozess stehen (Produktion: 30+ Minuten, remote aus). Jetzt: Vorbereitung prüfen,
-  solange remote läuft; Reset im benannten Einweg-Container mit Frist (`--reset-wait`, Vorgabe 90 s, harte Grenze
-  `--reset-timeout`), Erfolg an „Done.“ erkannt, externe Anmeldung/unbekanntes Konto/Fehler klar gemeldet, bei
-  Zeitüberschreitung remote wieder an und Ausgabe ohne Kennwort. Auswertung in `scripts/secrets/lib.sh`, Tests ohne
-  Docker.
 - **tickets – Monatsbericht-PDFs aus der SQLite**: freigegebene Portal-Fassungen liegen als Datei `<portal_ref>.pdf`
   unter `TICKETS_REPORTS_DIR` (Vorgabe `/data/reports`, neues Volume `tickets_reports`, im Backup-Umfang);
   Migration 55 baut `portal_reports` mit `file_path` um (pdf darf NULL sein), ein Datenschritt beim Start verschiebt
   vorhandene BLOBs (gegengelesen, mehrfach ausführbar), täglich verschwinden Dateien ohne Zeile. Download liest die
   Datei, fehlt sie: 404 „Der Bericht ist nicht mehr verfügbar.“; Zurücknehmen/Ersetzen löscht die Datei mit.
   Neu: `scripts/test/backup-scope.test.js` prüft den Backup-Umfang gegen `docker-compose.yml`.
+- **Agent-Installer – Token nicht im msiexec-Protokoll**: `MsiHiddenProperties=ENROLLMENT_TOKEN` in
+  `agent/Installer/Package.wxs` (gewöhnliche Property-Zeile; wixl kennt kein `Hidden`-Attribut, schreibt aber jede
+  Property in die Tabelle), `agent/build.sh` prüft die Zeile im fertigen Paket. Wirkt ab dem nächsten Agent-Bau auf dem
+  VPS.
+
+#### Behoben
+- **doku – Kundenbericht ohne RMM-Zahlen**: die interne Route `/api/internal/report/monthly` war seit dem
+  Merge der Welle C nicht eingehängt (verlorenes `app.use(`), der Abschnitt „Geräte und Sicherheit“ im
+  Kundenbericht des Service Desk blieb leer. Wächter `doku/server-wiring.test.js`.
+- **doku – Papierkorb**: die Soll-Vorgaben einer Standort-Richtlinie kommen mit dem Standort zurück.
+- **doku – Wartung am Rand**: RMM-Verwaltung zählt aktive Fenster über `ACTIVE_SQL` und nennt die Serien; Offboarding
+  listet eine Serie einmal statt ihrer Termine; der Kundenfilter `#/rmm/wartung?kunde=` wirkt jetzt wirklich;
+  abgeschlossene Fenster und Termine fallen nach 400 Tagen aus der Tabelle.
 - **doku – Fernsteuerungs-Abgleich ohne Endlosschleife**: MeshCentral beantwortet Rechte auf unbekannte Knoten gar
   nicht (je Paar 8 s Wartezeit, alle 5 Minuten „2 Abgleich-Fehler“). Der Abgleich fragt jetzt zuerst die Knotenliste;
   Paare ohne Knoten werden vorgemerkt (`mesh_missing_since`/`mesh_retry_at`/`mesh_error`, Migration 068) und nur einmal
   am Tag erneut versucht, ein reines Entziehen nach 7 Tagen ohne Knoten abgeschlossen (Verlaufseintrag). Logzeilen nennen
   Gerät (Rechnername, Kunde) und Grund; Aufmerksamkeit „n Geräte nicht abgleichbar (Fernsteuerung)“ je Kunde.
-- **Agent-Installer – Token nicht im msiexec-Protokoll**: `MsiHiddenProperties=ENROLLMENT_TOKEN` in
-  `agent/Installer/Package.wxs` (gewöhnliche Property-Zeile; wixl kennt kein `Hidden`-Attribut, schreibt aber jede
-  Property in die Tabelle), `agent/build.sh` prüft die Zeile im fertigen Paket. Wirkt ab dem nächsten Agent-Bau auf dem
-  VPS.
+- **`scripts/secrets/rotate-meshcentral-admin.sh` hängt nicht mehr**: MeshCentral 1.2.5 lässt nach
+  `--resetaccount` den Starter-Prozess stehen (Produktion: 30+ Minuten, remote aus). Jetzt: Vorbereitung prüfen,
+  solange remote läuft; Reset im benannten Einweg-Container mit Frist (`--reset-wait`, Vorgabe 90 s, harte Grenze
+  `--reset-timeout`), Erfolg an „Done.“ erkannt, externe Anmeldung/unbekanntes Konto/Fehler klar gemeldet, bei
+  Zeitüberschreitung remote wieder an und Ausgabe ohne Kennwort. Auswertung in `scripts/secrets/lib.sh`, Tests ohne
+  Docker.
+- **status**: das Export-Paket der Kundenakte entfernt Zugangsdaten jetzt auch aus dem Ziel eines Monitors (Adresse
+  mit Anmeldedaten oder Token), aus der Störungsursache und aus den Meldungstexten (`scrubDeep()` des Export-Vertrags
+  wie in tickets und runbooks); Hostnamen bleiben lesbar, ein Hinweis nennt die Zahl der ersetzten Stellen, nie die
+  Werte. Handbuch › Kundenstamm › Export-Paket nennt es.
+- **customers**: das Cockpit der Kundenakte zeigt die einzelnen stillen Rechner von doku wieder, auch wenn alle
+  Kachelzeilen belegt sind (seit RMM-Abdeckung und Gesundheitsscore fielen sie bei jedem Kunden mit allen Kacheln still
+  weg): die Rechnerzeilen haben wie die Tätigkeiten eine eigene Obergrenze (fünf) außerhalb der neun Kachelzeilen.
+- **shared/doku/tickets**: der Assistent verdeckt am Seitenende nicht mehr den letzten Knopf — doku-Listen (Alarme,
+  Geräte) hatten den Pager „Weiter“ und das „⋯“ der letzten Zeile unter dem Knopf (Randhinweis R1 des Live-Checks).
+  Fensterscrollende Arbeitsseiten bekommen unten Luft (Handy wie bisher `:root main`, die `main.page-work` den
+  Arbeitsseiten von doku und tickets wieder wegnahm; 641–1180 px und ab 1181 px für Seiten ohne feste Arbeitsfläche).
+  Auf der Übersicht Datenpflege steht kein zweiter Krümel „Datenpflege“ mehr über der Überschrift (Hinweis N4).
+- **CI**: vier doku-Tests mit Wegwerf-Datenbank (`demo-customers-db`, `device-page-db`, `rmm-admin-db` und der
+  Datenbankteil von `agent27`) standen nicht in `scripts/ci.sh` und liefen deshalb nie gegen Postgres; sie sind
+  eingetragen (alle grün gegen Postgres 16). Der neue Wächter `scripts/test/ci-doku-db-tests.test.js` bricht die CI,
+  wenn eine doku-Testdatei mit `freshDb()` in der Liste fehlt oder nicht eingehängt ist.
+- **Tests**: E2E-Fälle für Welle C/D in tickets — Zufriedenheit (Schließen → Mail → Bewertung über den Link der Mail →
+  Ereignis, Attention, Auswertung), Fristen (Vertrag → Fristen-Route, Stufe, Erinnerung einmal → Verlängern) und
+  Textbausteine mit Variablen (Vorschau → Einfügen → Antwortmail ohne Platzhalter).
 
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
