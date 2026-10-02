@@ -2448,6 +2448,9 @@ async function openTicketDialog(existing, template, prefill) {
   const contractSel = overlay.querySelector("#tf-contract");
   const deviceSel = overlay.querySelector("#tf-device");
   const typeSel = overlay.querySelector("#tfa-type");
+  // Übergabe ohne Betreff (Assistent: „Lege ein Ticket zu diesem Gerät an“, kein Problem genannt): Kunde und
+  // Gerät stehen schon, der Mensch tippt jetzt den Titel — der Fokus gehört ins Titelfeld, nicht ins erste Feld.
+  if (!existing && p.handoffFrom && !t.title) overlay.querySelector("#tf-title").focus();
   let typeTouched = false;
   typeSel?.addEventListener("change", () => { typeTouched = true; });
   // Bearbeiten: die Mitnahme-Wahl erscheint erst, wenn Kunde oder Vertrag wirklich wechseln.

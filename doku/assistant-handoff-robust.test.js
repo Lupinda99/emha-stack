@@ -14,9 +14,9 @@ const H = require("./lib/assistant-handoff");
 const CREATE_TICKET = {
   name: "create_ticket", title: "Ticket anlegen", description: "Öffnet das Formular für ein neues Ticket zu einem Kunden oder Gerät.",
   params: {
-    title: { type: "string", required: true, hint: "Betreff des Tickets" },
+    title: { type: "string", required: false, hint: "Betreff; weglassen, wenn die Anfrage kein Problem nennt" },
     text: { type: "text", required: false, hint: "Beschreibung des Problems", label: "Beschreibung" },
-    customer: { type: "customer", required: false, hint: "Kunde, für den das Ticket gilt" },
+    customer: { type: "customer", required: true, hint: "Kunde, für den das Ticket gilt" },
     device: { type: "device", required: false, hint: "Geräteschlüssel aus der Dokumentation" },
   },
   target: "/#/new", permission: "tickets.anlegen", contexts: ["device", "customer"],
@@ -118,14 +118,20 @@ test("Quote: mindestens 95 % der Antworten enden in einer Karte", async () => {
   assert.ok(cards / CASES.length >= 0.95, `${cards} von ${CASES.length}`);
 });
 
-test("Gegenproben: mehrdeutiger Name fragt nach, unbekannte Aktion und fehlender Betreff werden abgelehnt", async () => {
+test("Gegenproben: mehrdeutiger Name fragt nach, unbekannte Aktion wird abgelehnt, fehlender Betreff ist keine Ablehnung", async () => {
   const many = await card(J(base({ title: "PC prüfen", customer: 7, device: "PC" })));
   assert.equal(many.understood, false);
   assert.match(many.message, /Welches Gerät meinst du mit „PC“\? In Frage kommen: PC-LAGER, PC-EMPFANG\./);
   const unknown = await card(J({ understood: true, action: "tickets.delete_all", params: { title: "x" } }));
   assert.equal(unknown.understood, false);
+  // Betreff und Beschreibung sind optional (Live-Check 2026-10-02): ohne sie kommt die Karte mit Kunde und Gerät.
   const noTitle = await card(J(base({ customer: 7, device: "g12" })));
-  assert.equal(noTitle.understood, false);
+  assert.equal(noTitle.kind, "handoff");
+  assert.deepEqual(noTitle.prefilled, ["Kunde", "Gerät"]);
+  assert.equal(new URLSearchParams(new URL(noTitle.url).hash.split("?")[1]).get("title"), null);
+  // Pflicht bleibt der Kunde: keiner genannt und keiner im Blick → keine Karte.
+  const noCustomer = await foreign.handoffResponse({ ...LOOKUPS, scopeCustomerId: null, openDevice: null, parsed: H.parseAssistantJson(J(base({ title: "FW-01 prüfen" }))) });
+  assert.equal(noCustomer.understood, false);
   // Ein erfundener Schlüssel, der nicht zum Kunden gehört, fällt weg (Kunde im Blick prüft ihn).
   const foreignKey = await card(J(base({ title: "t", customer: 7, device: "g99" })));
   assert.equal(foreignKey.kind, "handoff");

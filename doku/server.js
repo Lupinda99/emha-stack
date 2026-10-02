@@ -7260,6 +7260,8 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         "- Erfinde NIEMALS eine ID, die nicht oben im Kontext steht.\n" +
         "- Nenne in description und message NIE interne IDs (wie customer_id=33 oder port_a_id=4) — nur Namen, " +
         "die ein Mensch kennt. IDs gehören ausschließlich in params.\n" +
+        // Optionale Angaben einer Übergabe (z. B. Ticket ohne Problemtext) sind kein Grund zur Rückfrage.
+        assistantForeign.promptRules(assistantEntries) +
         "- Ist ein belegter Port als Ziel für create_connection gemeint, oder ist ein Kunde/Schrank/Gerät nicht " +
         "eindeutig auflösbar, oder passt die Anfrage zu keiner der obigen Aktionen: " +
         '{"understood": false, "message": "<kurze, freundliche Erklärung oder Rückfrage auf Deutsch>"}\n' +
@@ -7301,8 +7303,16 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
     // Aktion einer ANDEREN App („know.create_entry“): Übergabe statt API-Aufruf. Name und Parameter
     // gegen den Katalog geprüft, URL aus Slug + DOMAIN gebaut — nie aus dem Modelltext (Paket P5).
     const scoped = Number.isInteger(scopeCustomerId);
+    // Fragt das Modell bei „Lege ein Ticket zu diesem Gerät an“ nach dem Problem (Live-Check 2026-10-02),
+    // obwohl Kunde und Gerät bekannt sind: Übergabe ohne Betreff, der Mensch tippt ihn im Ticketdialog.
+    // Rückfragen zu Gerät oder Kunde bleiben unberührt.
+    const rescued = assistantForeign.ticketHandoffFromQuestion({
+      parsed, message, entries: assistantEntries, openDevice, scopeCustomerId: scoped ? scopeCustomerId : null,
+    });
+    if (rescued) console.info("doku: Assistent-Rückfrage nach dem Problem in Übergabe ohne Betreff umgewandelt");
+    const handoffParsed = rescued || parsed;
     const handoffBody = await assistantForeign.handoffResponse({
-      parsed, entries: assistantEntries, domain: DOMAIN, log: console,
+      parsed: handoffParsed, entries: assistantEntries, domain: DOMAIN, log: console,
       // Dieselbe Menge wie die Kundenliste im Prompt (buildAssistantContext: deleted_at IS NULL) — nie
       // eine Kennung, die das Modell nicht gesehen haben kann.
       centralIdOf: async (localId) => {
