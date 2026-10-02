@@ -102,6 +102,11 @@ Migration. Die CI nimmt für die doku-Datenbanktests `stack_db`, solange es das 
 docker network ls --filter driver=bridge -q | wc -l              # höchstens 25
 docker network ls --filter driver=bridge -q | xargs docker network inspect \
   -f '{{.Name}} {{range .IPAM.Config}}{{.Subnet}}{{end}}' | sort -k2
+
+# Installationsspezifische Caddy-Blöcke (caddy/extra, nicht versioniert): Caddy hängt danach nicht mehr im
+# alten Netz web. Jeder Upstream dort muss ein Dienst dieses Stacks in edge, auth oder remote sein (oder eine
+# Adresse im Internet) — ein fremder Container, den Caddy bisher über web erreichte, wäre sonst weg.
+grep -hoE 'reverse_proxy[^{]*' caddy/extra/*.Caddyfile 2>/dev/null   # leer oder nur Stack-Dienste
 ```
 
 Läge die Zahl darüber, zuerst verwaiste Netze gezielt entfernen (nicht `docker network prune`: das
@@ -145,7 +150,19 @@ $C exec -T authentik-worker ak healthcheck && echo ok                           
 # Internet: Postgres nein, Authentik/MeshCentral ja (Protokolle ohne Verbindungsfehler):
 $C exec -T postgresql wget -q -T 3 -O /dev/null https://example.com/ ; echo "Postgres: Rückgabe $? (erwartet ≠ 0)"
 $C logs --since 10m remote authentik-worker | grep -iE 'ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|unreachable' | tail   # leer
+
+# Die eigene öffentliche Adresse aus den neuen Netzen (über den Host zurück zu Caddy): MeshCentral lädt so beim
+# Start sein Zertifikat (certUrl) — scheitert das, verbinden sich die Mesh-Agenten nicht —, Monitore prüfen so die
+# eigenen Adressen. Vorher lag alles mit Caddy in web; jetzt kommt die Anfrage aus einem anderen Netz als dem, an
+# dem Caddys Ports hängen. Mit Dockers Standard (userland-proxy) geht das; ist er in /etc/docker/daemon.json
+# abgeschaltet, verwirft Docker den Weg zwischen den Netzen. Jede Zeile muss "ok" drucken (Dev-Server mit
+# internen Zertifikaten: zusätzlich --no-check-certificate):
+$C exec -T remote sh -c 'wget -q -T 5 -O /dev/null "https://$REMOTE_HOST/" && echo ok'                # remote → öffentlich
+$C exec -T status sh -c 'wget -q -T 5 -O /dev/null "https://status.$DOMAIN/public.css" && echo ok'   # edge → öffentlich
 ```
+
+Scheitert eine der beiden letzten Zeilen, sofort den Rückweg nehmen (unten) — mit abgeschaltetem userland-proxy
+braucht die Segmentierung zuerst eine Lösung für diesen Weg.
 
 Durchklick (Browser, frischer Kontext; an der Oberfläche ändert sich nichts):
 
@@ -180,6 +197,12 @@ cd /opt/stack
 docker network inspect web >/dev/null 2>&1 || docker network create web    # das alte Compose braucht es
 git log --oneline -3 -- docker-compose.yml                                 # Commit vor der Segmentierung
 git checkout <commit-vor-der-Segmentierung> -- docker-compose.yml
+# Die erweiterten vertrauten Proxys behalten: das alte Compose vertraute nur 172.16.0.0/12. Wurde web (nach dem
+# Aufräumen) neu angelegt, kann es in 192.168.x liegen — dann zählte Authentik jeden Fehlversuch auf Caddy und
+# sperrte nach fünf alle Logins. Die Zeile ist in beiden Ständen gleich sicher (erreichbar ist Authentik nur über
+# die Netze des Stacks).
+sed -i 's|AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12$|AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8|' docker-compose.yml
+grep -c 'TRUSTED_PROXY_CIDRS: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8' docker-compose.yml   # 1
 docker compose up -d --remove-orphans                                      # alles zurück in web/internal
 ```
 

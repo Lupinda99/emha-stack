@@ -273,6 +273,27 @@ test("CI, Installer und Hilfsskripte kennen die neuen Netze", () => {
   assert.doesNotMatch(read("install.sh"), /netz_anlegen|network create/, "install.sh legt kein Netz an");
 });
 
+// Review Welle I: drei Stellen, an denen die Umstellung sonst still bräche — der Rückweg (ein neu angelegtes web kann in
+// 192.168.x liegen; mit der alten Liste sperrte Authentik dann alle Logins), die öffentliche Adresse aus den neuen Netzen
+// (certUrl von MeshCentral, Monitore; scheitert ohne userland-proxy) und Upstreams in caddy/extra auf fremde Container in web.
+test("Runbook: Rückweg behält die vertrauten Proxys, prüft die öffentliche Adresse aus remote und edge und caddy/extra", () => {
+  const doc = read("docs/betrieb/netze.md");
+  const cidrs = /AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: (\S+)/.exec(read("docker-compose.yml"))[1];
+  assert.notEqual(cidrs, "172.16.0.0/12");
+  assert.ok(
+    doc.includes(`s|AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12$|AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: ${cidrs}|`),
+    "Rückweg: dieselbe Liste wie docker-compose.yml"
+  );
+  const rueckweg = doc.slice(doc.indexOf("### Rückweg"));
+  const checkout = rueckweg.indexOf("git checkout <commit-vor-der-Segmentierung> -- docker-compose.yml");
+  const sed = rueckweg.indexOf("sed -i 's|AUTHENTIK_LISTEN");
+  const up = rueckweg.indexOf("docker compose up -d --remove-orphans", checkout);
+  assert.ok(checkout >= 0 && checkout < sed && sed < up, "erst das alte Compose, dann die Liste, dann up");
+  assert.match(doc, /exec -T remote sh -c 'wget [^']*"https:\/\/\$REMOTE_HOST\/"/);
+  assert.match(doc, /exec -T status sh -c 'wget [^']*"https:\/\/status\.\$DOMAIN\/public\.css"/);
+  assert.match(doc, /grep -hoE 'reverse_proxy\[\^\{\]\*' caddy\/extra\/\*\.Caddyfile/);
+});
+
 test("docker compose config (falls Docker da ist): dasselbe Modell, derselbe Befund", (t) => {
   const version = spawnSync("docker", ["compose", "version", "--short"], { cwd: root, encoding: "utf8" });
   if (version.error || version.status !== 0) {
