@@ -16,6 +16,4 @@ test("Ticket-Vorlagen (#/kategorien): dichte Tabelle, damit sie in der 784-px-Ka
   // 0,875 rem / 1 rem). Acht Spalten mit je 32 px Polster waren allein 96 px zu breit (857 px in 784 px).
   assert.match(sec, /<table class="data-table is-compact">/);
   assert.match(sec, /<th scope="col">Vorlage<\/th>[^]*<th scope="col">Zustand<\/th>/, "alle Spalten bleiben");
-  const tokens = fs.readFileSync(path.join(__dirname, "..", "..", "shared", "tokens.css"), "utf8");
-  assert.match(tokens, /\.data-table\.is-compact :is\(th, td\) \{ padding: 0\.5rem 0\.625rem;/);
 });

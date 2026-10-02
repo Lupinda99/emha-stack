@@ -46,12 +46,7 @@ test("Kette prüfen: Einzahl und Mehrzahl (1 Tagesanker stimmt, 2 stimmen; 1 Zei
   assert.ok(!P.verifyText({ ok: true, rows: 5, anchors: { checked: 1 } }).includes("1 Tagesanker stimmen"));
 });
 
-test("Ergebnis-Etikett: ein ganzer Satz darf umbrechen (zentrale .badge-wrap, kein App-CSS)", () => {
-  const tokens = fs.readFileSync(path.join(__dirname, "..", "..", "shared", "tokens.css"), "utf8");
-  const base = tokens.match(/\n\.badge \{[^}]*\}/)[0];
-  assert.match(base, /max-width:\s*100%/);
-  assert.match(base, /overflow-wrap:\s*anywhere/);
-  assert.match(tokens, /\.badge-wrap \{[^}]*white-space:\s*normal/);
+test("Ergebnis-Etikett: ein ganzer Satz darf umbrechen (zentrale .badge-wrap; die Regel prüft scripts/test/feinschliff-e2.test.js)", () => {
   for (const v of [null, { ok: true, rows: 3, anchors: {} }, { ok: false, rows: 3, firstBrokenId: 2, anchors: {} }]) {
     assert.match(P.verifyBadge(v), /class="badge[^"]* badge-wrap"/);
   }
