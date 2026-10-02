@@ -124,6 +124,8 @@ internal static class CommandRunner
             var originHost = Uri.TryCreate(serverUrl, UriKind.Absolute, out var server) ? server.Host : "-";
             var now = clock.BoundedServerNow(DateTime.UtcNow, Core.ClockSync.SignatureMaxSkew);
             check = Core.CommandSignature.Verify(command, AgentIdentityStore.Current(), Signing.Store.Current, now, originHost);
+            // Review Welle H: ungebundene Argumente eines CMD-Skripts wären in cmd.exe Code (SignaturePolicy.ArgumentRule).
+            check = Core.SignaturePolicy.ArgumentRule(type, command, check);
             if (check.Ok && Signing.AlreadyExecuted(id))
                 check = new Core.SignatureCheck(Core.SignatureClass.Invalid, "Befehl mit dieser Signatur wurde schon ausgeführt (Wiederholung)", check.Kid);
         }

@@ -456,6 +456,61 @@ public sealed class SignaturePolicyTests
         // enforce ohne Prüfergebnis: nie ausführen (kein „fail open")
         Assert.False(SignaturePolicy.Decide(SignaturePolicy.Mode.Enforce, true, null).Execute);
     }
+
+    // Review Welle H: die Skriptsignatur bindet keine Argumente; cmd.exe setzt %EMHA_NAME% als Text in die Zeile.
+    private static JsonElement Cmd(string language, string args, string secrets = "null") =>
+        JsonDocument.Parse($"{{\"id\":\"x\",\"type\":\"RUN_SCRIPT\",\"params\":{{\"versionId\":1,\"args\":{args}}},\"secrets\":{secrets}," +
+                           $"\"script\":{{\"language\":\"{language}\",\"body\":\"ping %EMHA_ZIEL%\"}}}}").RootElement.Clone();
+
+    [Theory]
+    [InlineData("a & calc")]
+    [InlineData("a|b")]
+    [InlineData("a>b")]
+    [InlineData("a<b")]
+    [InlineData("a^b")]
+    [InlineData("\\\"x\\\"")]
+    [InlineData("(x)")]
+    [InlineData("%PATH%")]
+    [InlineData("!x!")]
+    [InlineData("a\\r\\nb")]
+    [InlineData("tab\\there")]
+    public void Cmd_arguments_with_shell_characters_are_unbound(string jsonValue)
+    {
+        var why = SignaturePolicy.UnboundCmdArgument(Cmd("cmd", $"{{\"Ziel\":\"{jsonValue}\"}}"));
+        Assert.Contains("Argument „Ziel“", why);
+        Assert.Contains("cmd.exe", why);
+    }
+
+    [Fact]
+    public void Cmd_rule_covers_secrets_never_shows_values_and_spares_powershell()
+    {
+        var secret = SignaturePolicy.UnboundCmdArgument(Cmd("cmd", "{\"Ziel\":\"srv-01\"}", "{\"Kennwort\":\"geheim&x\"}"));
+        Assert.Contains("Geheimnis „Kennwort“", secret);
+        Assert.DoesNotContain("geheim", secret);
+        Assert.Equal("", SignaturePolicy.UnboundCmdArgument(Cmd("cmd", "{\"Ziel\":\"srv-01.example.test\",\"Pfad\":\"C:\\\\Daten\\\\Export_2026\",\"Port\":443,\"An\":true}", "{\"Kennwort\":\"Sommer2026-x\"}")));
+        Assert.Equal("", SignaturePolicy.UnboundCmdArgument(Cmd("powershell", "{\"Ziel\":\"a & calc\"}", "{\"Kennwort\":\"|\"}")));
+        Assert.Equal("", SignaturePolicy.UnboundCmdArgument(Cmd("cmd", "null")));
+    }
+
+    [Fact]
+    public void Argument_rule_only_downgrades_a_valid_script_only_signature()
+    {
+        var bad = Cmd("cmd", "{\"Ziel\":\"a&b\"}");
+        var scriptOnly = new SignatureCheck(SignatureClass.Ok, "", "abcdefghij");
+        var r = SignaturePolicy.ArgumentRule("RUN_SCRIPT", bad, scriptOnly);
+        Assert.Equal(SignatureClass.Mismatch, r.Class);
+        Assert.Equal("abcdefghij", r.Kid);
+        Assert.False(SignaturePolicy.Decide(SignaturePolicy.Mode.Enforce, true, r).Execute);
+        Assert.True(SignaturePolicy.Decide(SignaturePolicy.Mode.Warn, true, r).Execute);   // warn: läuft, meldet die Klasse
+        // Mit Befehlssignatur (sie bindet params und Geheimnisse) gilt die Regel nicht.
+        var withCommand = new SignatureCheck(SignatureClass.Ok, "", "abcdefghij", new DateTime(2026, 10, 2, 10, 0, 0, DateTimeKind.Utc));
+        Assert.Same(withCommand, SignaturePolicy.ArgumentRule("RUN_SCRIPT", bad, withCommand));
+        // Andere Typen und schon abgelehnte Prüfungen bleiben, wie sie sind.
+        Assert.Same(scriptOnly, SignaturePolicy.ArgumentRule("RUN_CMD", bad, scriptOnly));
+        var missing = new SignatureCheck(SignatureClass.Missing, "Skriptsignatur fehlt");
+        Assert.Same(missing, SignaturePolicy.ArgumentRule("RUN_SCRIPT", bad, missing));
+        Assert.Same(scriptOnly, SignaturePolicy.ArgumentRule("RUN_SCRIPT", Cmd("cmd", "{\"Ziel\":\"srv-01\"}"), scriptOnly));
+    }
 }
 
 public sealed class SignedReplayGuardTests

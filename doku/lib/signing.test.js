@@ -70,6 +70,21 @@ test("Tor in refusal(): Versionsmatrix und unsignierte Skriptversion nur in enfo
   assert.equal(g({ kind: "script", mode: "warn" }), null);
 });
 
+// Review Welle H: ungebundene Argumente eines CMD-Skripts werden über %EMHA_NAME% Teil der Batch-Zeile.
+test("CMD-Skript: Argumente/Geheimnisse mit & | < > ^ \" ( ) % ! oder Steuerzeichen sind ungebunden — wie im Agenten", () => {
+  const u = S.unboundCmdArgument;
+  for (const bad of ["a & calc", "a|b", "a>b", "a<b", "a^b", "\"x\"", "(x)", "%PATH%", "!x!", "a\r\nb", "tab\there"]) {
+    assert.match(u("cmd", { Ziel: bad }, null), /Argument „Ziel“/, JSON.stringify(bad));
+  }
+  assert.match(u("cmd", { Ziel: "ok" }, { Kennwort: "x&y" }), /Geheimnis „Kennwort“/);
+  assert.ok(!u("cmd", {}, { Kennwort: "geheim&" }).includes("geheim"), "nie der Wert in der Meldung");
+  // unbedenklich: übliche Werte, Zahlen und Wahrheitswerte, PowerShell, fehlende Objekte
+  assert.equal(u("cmd", { Ziel: "srv-01.example.test", Pfad: "C:\\Daten\\Export_2026", Port: 443, An: true }, { Kennwort: "Sommer2026-x" }), "");
+  assert.equal(u("powershell", { Ziel: "a & calc" }, { Kennwort: "|" }), "");
+  assert.equal(u("cmd", null, undefined), "");
+  assert.equal(u("cmd", ["a&b"], null), "", "nur Objekte sind Argumente");
+});
+
 test("Befehls-Nutzlast (Format §2): kanonisch, Hashes wie der Agent, UUID als command_id, MachineGuid klein ohne Klammern", () => {
   const delivered = { id: "9B2F6A1C-0D3E-4F5A-8B6C-000000000001", type: "RUN_POWERSHELL", params: { timeoutSeconds: 300, command: "Grüße ✓" } };
   const nb = new Date("2026-10-02T10:00:00.000Z");

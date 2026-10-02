@@ -139,3 +139,10 @@ Listen-Vektoren ergeben im Server dieselbe Klasse wie im Agenten (`doku/lib/weba
    Verlauf `signature-rejected` und das Ereignis `rmm.signature_rejected` (warning; Gerät, Klasse, wer abgelehnt hat).
 11. **Offen (Backlog 2.9, §7.10)**: der Modus kommt unsigniert mit der Richtlinie — ein übernommener Server kann auf
    „aus“ zurückschalten. Vorschlag: signierter Mindestmodus in der Vertrauensliste.
+12. **CMD-Skripte (Review Welle H)**: eine reine Skriptsignatur (Stufe 1) bindet weder `params.args` noch die
+   Geheimnisse. cmd.exe setzt `%EMHA_NAME%` als Text in die Zeile und liest sie danach — ein Wert mit
+   `& | < > ^ " ( ) % !` oder einem Steuerzeichen wäre dort Code. Für `script.language == "cmd"` ohne Befehlssignatur
+   ergibt so ein Wert `mismatch` (Agent: `SignaturePolicy.ArgumentRule` nach der Kryptoprüfung; Server:
+   `enqueue()` lehnt in „erzwingen“ beim Anlegen ab, `lib/signing.js unboundCmdArgument`). PowerShell bekommt Werte
+   als Daten (Umgebung bzw. benannte Argumente) und ist nicht betroffen. Nicht gebunden bleibt außerdem
+   `script.language` selbst (nicht im UI änderbar, nur in der Datenbank) — Kandidat für Format v2.

@@ -14,6 +14,8 @@ const { enabled, freshDb } = require("./test-db");
 if (!enabled) {
   test("signing-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
+  // Geheime Skriptparameter (CMD-Regel, Review Welle H) werden verschlüsselt eingereiht.
+  process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
   const agentApi = require("./agent-api");
   const signing = require("./lib/signing");
@@ -525,6 +527,49 @@ if (!enabled) {
     const s = await call("GET", `/api/rmm/scripts/${scriptId}/versions/1/signing`);
     assert.equal(s.body.payload, pub.body.signing.payload);
     assert.equal((await call("GET", `/api/rmm/scripts/${scriptId}/versions/1/signing`, null, { user: "carol@example.test" })).status, 409);
+  });
+
+  // Review Welle H: die Skriptsignatur bindet keine Argumente. cmd.exe setzt %EMHA_NAME% als Text in die Zeile
+  // und liest sie danach — ein Wert mit & | < > ^ " ( ) % ! wäre dort Code. Ohne Befehlssignatur in
+  // „erzwingen" deshalb abgelehnt (wie der Agent, Core/SignaturePolicy.cs UnboundCmdArgument).
+  test("CMD-Skript in erzwingen: Argumente und Geheimnisse mit Steuerzeichen der Eingabeaufforderung werden abgelehnt", async () => {
+    const pub = await call("POST", "/api/rmm/scripts", {
+      name: "Erreichbarkeit (CMD)", language: "cmd", body: "ping -n 1 %EMHA_ZIEL%",
+      parameters: [{ name: "Ziel", type: "string" }, { name: "Kennwort", type: "secret" }], timeoutSeconds: 60,
+    });
+    assert.equal(pub.status, 200, JSON.stringify(pub.body));
+    const vId = pub.body.version.id;
+    const signed = await call("POST", `/api/rmm/scripts/${pub.body.id}/versions/1/signature`, { signature: sign(aliceMain, pub.body.signing.payload) });
+    assert.equal(signed.status, 200, JSON.stringify(signed.body));
+    const a = await agent(enforceCustomer);
+    const run = (args, extra = {}) => commandQueue.enqueue(db.pool, {
+      agent: a, type: "RUN_SCRIPT", params: { versionId: vId, sha256: pub.body.version.sha256, args }, scriptVersionId: vId,
+      createdBy: "system", source: "job", ...extra,
+    });
+    const bad = await run({ Ziel: "srv & powershell -enc QQBCAEMA" });
+    assert.match(bad.error, /cmd\.exe/);
+    assert.match(bad.error, /„Ziel“/);
+    assert.ok(!bad.error.includes("powershell -enc"), "der Wert selbst steht nie in der Meldung");
+    const secret = await run({ Ziel: "srv-01" }, { secrets: { Kennwort: "geheim|x" } });
+    assert.match(secret.error, /Geheimnis „Kennwort“/);
+    assert.ok(!secret.error.includes("geheim|x"));
+    const ok = await run({ Ziel: "srv-01.example.test" }, { secrets: { Kennwort: "Sommer2026-x" } });
+    assert.ok(ok.id, JSON.stringify(ok));
+    // PowerShell bekommt Werte als Daten: dort gilt die Regel nicht.
+    const ps = await commandQueue.enqueue(db.pool, {
+      agent: a, type: "RUN_SCRIPT", params: { versionId, sha256: (await q(`SELECT sha256 FROM rmm_script_versions WHERE id = $1`, [versionId])).rows[0].sha256, args: {} },
+      scriptVersionId: versionId, createdBy: "system", source: "job",
+    });
+    assert.ok(ps.id, JSON.stringify(ps));
+    // „warnen": läuft (das Gerät meldet die Klasse), erst „erzwingen" lehnt ab.
+    const warnCustomer = await customer("CMD warnen GmbH");
+    await setMode("customer", "warn", { customerId: warnCustomer });
+    const w = await agent(warnCustomer);
+    const warned = await commandQueue.enqueue(db.pool, {
+      agent: w, type: "RUN_SCRIPT", params: { versionId: vId, sha256: pub.body.version.sha256, args: { Ziel: "a&b" } }, scriptVersionId: vId,
+      createdBy: "system", source: "job",
+    });
+    assert.ok(warned.id, JSON.stringify(warned));
   });
 
   test("Veröffentlichen in erzwingen ohne eigenen Schlüssel bricht ab", async () => {

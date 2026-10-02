@@ -123,6 +123,36 @@ function gateReason({ mode, required, kind, agentVersion, versionSigned = false,
   return null;
 }
 
+// CMD-Skripte (Review Welle H). Die Skriptsignatur (Stufe 1) bindet Name, Text und Version — nicht die
+// Argumente und Geheimnisse, die der Server mitschickt. PowerShell bekommt sie als Daten (Umgebung bzw.
+// benannte Argumente); cmd.exe setzt %EMHA_NAME% dagegen als TEXT in die Zeile und liest sie danach: ein
+// Wert mit & | < > ^ " ( ) % ! oder einem Steuerzeichen wäre dort Code. Ohne Befehlssignatur wäre damit jede
+// signierte CMD-Version mit Parameter ein Weg für fremden Code. Derselbe Maßstab wie der Agent 2.8
+// (Core/SignaturePolicy.cs UnboundCmdArgument), der in „erzwingen" ebenso ablehnt. "" = unbedenklich;
+// sonst der Grund — mit dem Parameternamen, nie mit dem Wert (er kann ein Geheimnis sein).
+const CMD_UNSAFE = /[&|<>^"()%!\u0000-\u001f]/;
+function unboundCmdArgument(language, args, secrets) {
+  if (language !== "cmd") return "";
+  for (const [what, obj] of [["Argument", args], ["Geheimnis", secrets]]) {
+    if (!isObject(obj)) continue;
+    for (const [name, value] of Object.entries(obj)) {
+      if (typeof value === "string" && CMD_UNSAFE.test(value)) {
+        return `CMD-Skript: ${what} „${String(name).slice(0, 40)}“ enthält Zeichen, die cmd.exe als Befehl liest (& | < > ^ " ( ) % ! oder Steuerzeichen). Die Skriptsignatur bindet keine Argumente — im Modus „Signierte Befehle: erzwingen“ läuft das nicht. Wert ändern oder das Skript in PowerShell schreiben.`;
+      }
+    }
+  }
+  return "";
+}
+
+// Für enqueue() in „erzwingen": Sprache der Skriptversion nachsehen, dann unboundCmdArgument.
+async function cmdArgumentRefusal(db, { scriptVersionId, args, secrets }) {
+  const id = Number(scriptVersionId);
+  if (!Number.isInteger(id) || id <= 0) return "";
+  const row = (await db.query(
+    `SELECT s.language FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`, [id])).rows[0];
+  return row ? unboundCmdArgument(row.language, args, secrets) : "";
+}
+
 // Befehlssignatur beim Anlegen (alle signaturpflichtigen Typen außer RUN_SCRIPT). Liefert
 //   { action: "none" }                       Modus aus
 //   { action: "await", allow: [kid…] }       Befehl wartet auf die Signatur des Technikers
@@ -934,7 +964,7 @@ async function overview(db, { user, admin = false }) {
 module.exports = {
   MODES, MODE_WORDS, SIGN_WINDOW_MINUTES, MAX_KEYS_PER_USER,
   configure, rpId, originUrl, originHost, releasePem,
-  serverClass, modeOf, strictest, gateReason, decideCommand, newNonce, commandPayload, scriptPayload, etagOf, buildTrustlist, displayOf,
+  serverClass, modeOf, strictest, gateReason, unboundCmdArgument, cmdArgumentRefusal, decideCommand, newNonce, commandPayload, scriptPayload, etagOf, buildTrustlist, displayOf,
   loadTrust, invalidateTrust, currentEtag, serverTrust, usableKeys, versionSignatureState, gate, recordBlock, libraryMode, enforceKeyCount,
   identityOf, prepareAwaiting, awaitingResponse, contextFrom, noteAgentRejection,
   acceptCommandSignature, releaseUnsigned, versionRow, versionSigning, acceptVersionSignature,

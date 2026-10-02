@@ -78,6 +78,9 @@ Signaturspalten), 070 (Vertrauensliste, Sperrprotokoll der Automatik), 076 (`rmm
   Befehle (auch keine vorher eingereihten), „Fernsteuerung automatisch einrichten“ pausiert. Bedenkzeit-Anträge
   signaturpflichtiger Befehle entstehen erst nach der Signatur. Der Unveränderlichkeits-Trigger der Skriptversionen
   lässt die Signaturspalten zu (signieren, nach einem Widerruf neu signieren).
+- **CMD-Skripte in „erzwingen“** (Review): die Skriptsignatur bindet keine Argumente, und cmd.exe setzt `%EMHA_NAME%`
+  als Text in die Zeile — Argumente und Geheimnisse mit `& | < > ^ " ( ) % !` oder Steuerzeichen lehnen doku beim
+  Anlegen und der Agent 2.8 vor dem Start ab (`mismatch`; PowerShell bekommt Werte als Daten und ist nicht betroffen).
 - **Neustart-Steuerung** (Review): Rückfragen nehmen Betriebssystem, Rolle und MachineGuid des Agenten mit — vorher
   galt jedes Gerät als Server, und in „erzwingen“ scheiterte jede Rückfrage an „keine MachineGuid gemeldet“.
 - **Grundschutz mit Agent 2.8**: mit gemeldetem Block heißt `screen_lock_minutes: null` „keine Bildschirmsperre

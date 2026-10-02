@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Emha.Collector.Core;
 
 // Welche Befehle eine Signatur brauchen und was ohne gültige Signatur passiert (Agent 2.8,
@@ -51,6 +53,47 @@ internal static class SignaturePolicy
     // im Zweifel verlangt der Agent die Signatur, statt sie zu erlassen.
     public static bool IsServerClass(string? productType) =>
         !string.Equals((productType ?? "").Trim(), "WinNT", StringComparison.OrdinalIgnoreCase);
+
+    // CMD-Skripte (Review Welle H). Die Skriptsignatur (Format Stufe 1) bindet Name, Text und Version — nicht
+    // die Argumente (params.args) und Geheimnisse (secrets), die der Server mitschickt. PowerShell bekommt sie
+    // als Daten (Umgebung bzw. benannte Argumente, Tools/ScriptTools.cs); cmd.exe setzt %EMHA_NAME% dagegen als
+    // TEXT in die Zeile und liest sie danach: ein Wert mit & | < > ^ " ( ) % ! oder einem Steuerzeichen wäre
+    // dort Code. Ohne Befehlssignatur (sie bindet params und Geheimnisse über params_sha256/secrets_sha256)
+    // gilt so ein Befehl deshalb als mismatch — in enforce läuft er nicht. doku prüft beim Anlegen dasselbe
+    // (lib/signing.js unboundCmdArgument).
+    public const string CmdUnsafe = "&|<>^\"()%!";
+
+    // "" = unbedenklich, sonst der Grund — mit dem Parameternamen, nie mit dem Wert (er kann geheim sein).
+    public static string UnboundCmdArgument(JsonElement command)
+    {
+        if (command.ValueKind != JsonValueKind.Object || !command.TryGetProperty("script", out var script) || script.ValueKind != JsonValueKind.Object)
+            return "";
+        if (!script.TryGetProperty("language", out var lang) || lang.ValueKind != JsonValueKind.String || lang.GetString() != "cmd") return "";
+        var args = command.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object && p.TryGetProperty("args", out var a) ? a : default;
+        var secrets = command.TryGetProperty("secrets", out var s) ? s : default;
+        foreach (var (what, obj) in new[] { ("Argument", args), ("Geheimnis", secrets) })
+        {
+            if (obj.ValueKind != JsonValueKind.Object) continue;
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.String) continue;
+                var value = prop.Value.GetString() ?? "";
+                if (value.Any(c => c < 0x20 || CmdUnsafe.Contains(c)))
+                    return $"CMD-Skript: {what} „{(prop.Name.Length > 40 ? prop.Name[..40] : prop.Name)}“ enthält Zeichen, die cmd.exe als Befehl liest " +
+                           "(& | < > ^ \" ( ) % ! oder Steuerzeichen) — ohne Befehlssignatur nicht an die Signatur gebunden";
+            }
+        }
+        return "";
+    }
+
+    // Nach der Kryptoprüfung (CommandRunner.CheckSignature): eine gültige reine Skriptsignatur (ohne
+    // Befehlssignatur, ExpiresAtUtc null) deckt die Argumente eines CMD-Skripts nicht.
+    public static SignatureCheck ArgumentRule(string type, JsonElement command, SignatureCheck check)
+    {
+        if (!check.Ok || check.ExpiresAtUtc is not null || type != "RUN_SCRIPT") return check;
+        var why = UnboundCmdArgument(command);
+        return why.Length == 0 ? check : new SignatureCheck(SignatureClass.Mismatch, why, check.Kid);
+    }
 
     public sealed record Decision(bool Execute, bool Report, string Class, string Text);
 

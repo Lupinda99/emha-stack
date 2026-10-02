@@ -338,7 +338,10 @@ die anderen Apps; Nutzlast exakt kanonisch und genau mit den Feldern aus v1; `cr
 `not_before ≤ expires_at` und höchstens 7 Tage; Versatz der Serveruhr für Signaturen höchstens ± 24 h (eine
 Geräteuhr, die weiter daneben liegt, lässt signierte Befehle scheitern, bis sie stimmt); schon ausgeführte
 signierte IDs gelten bis Ablauf + 5 min + 48 h (eigene Uhr) als Wiederholung; doppelte JSON-Schlüssel und
-einzelne Surrogate werden abgelehnt.
+einzelne Surrogate werden abgelehnt. **CMD-Skripte** (Review Welle H): eine reine Skriptsignatur bindet keine
+Argumente und Geheimnisse, cmd.exe setzt `%EMHA_NAME%` aber als Text in die Zeile — ein Wert mit `& | < > ^ " ( ) % !`
+oder einem Steuerzeichen macht die Prüfung zu `mismatch` (`SignaturePolicy.ArgumentRule`; doku lehnt in `enforce`
+schon beim Anlegen ab). Mit Befehlssignatur (bindet `params_sha256`/`secrets_sha256`) und für PowerShell gilt das nicht.
 
 **Kanonisches JSON** wie `JSON.stringify`, Schlüssel nach UTF-16-Codeeinheiten sortiert (JS `sort()`): `B`
 vor `a`, Emoji vor U+FFFF, Zahlen wie `Number#toString` (`1.0` → `1`, `1e21` → `1e+21`), nur `"`, `\` und

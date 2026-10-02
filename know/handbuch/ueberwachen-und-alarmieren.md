@@ -1301,7 +1301,9 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
 - **Terminal**: signiert wird nur das Öffnen der Sitzung; was danach getippt wird, läuft über den Server.
   Ein offenes Terminal auf einem übernommenen Server bleibt ein voller Zugang — Terminals kurz halten.
 - **Skriptsignatur** bindet Name, Text und Version, nicht die Argumente und nicht das Gerät. Skripte, die
-  Befehle oder Pfade als Parameter nehmen, nur mit Bedacht signieren.
+  Befehle oder Pfade als Parameter nehmen, nur mit Bedacht signieren. **CMD-Skripte** setzen ihre Parameter als
+  Text in die Befehlszeile — in „erzwingen“ laufen sie deshalb nur mit Werten ohne `& | < > ^ " ( ) % !`
+  (auch Geheimnisse); für beliebige Werte das Skript in PowerShell schreiben.
 - **Nur signieren, was du gerade selbst ausgelöst hast.** Windows Hello zeigt nicht, was unterschrieben wird.
 - **Widerrufen** (Signierschlüssel → **Widerrufen …**): im Server sofort; die Geräte erfahren es erst mit der
   nächsten signierten Liste. Ein Signaturzähler, der rückwärts läuft, sperrt den Schlüssel von selbst

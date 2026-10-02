@@ -146,6 +146,11 @@ async function enqueue(db, {
     signatureNotice = d.notice || "";
   } else if (gate.required && gate.kind === "script" && gate.mode === "warn" && !gate.versionKid && source === "manual") {
     signatureNotice = "Skriptversion unsigniert — sie läuft (Richtlinie „Signierte Befehle: warnen“), das Gerät meldet die Signatur als fehlend.";
+  } else if (gate.required && gate.kind === "script" && gate.mode === "enforce") {
+    // CMD-Skripte (Review Welle H): ungebundene Argumente/Geheimnisse mit Zeichen, die cmd.exe als Befehl
+    // liest, lehnt der Agent in „erzwingen" ab — hier schon beim Anlegen, mit Grund (lib/signing.js).
+    const why = await signing.cmdArgumentRefusal(db, { scriptVersionId: scriptVersionId || params.versionId, args: params.args, secrets });
+    if (why) return { error: why };
   }
 
   // Skripte und Befehle dürfen so lange laufen, wie ihr Zeitlimit sagt — der Ablauf des Befehls
