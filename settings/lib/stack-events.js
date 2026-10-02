@@ -121,6 +121,12 @@ const EVENT_CATALOG = [
   { type: "av.threat", title: "Virenschutz: Bedrohung erkannt", producer: "doku", severity: "critical", fields: { count: "number" }, perm: "rmm.view" },
   { type: "patch.failed", title: "Update-Installation fehlgeschlagen", producer: "doku", severity: "warning", fields: { count: "number" }, perm: "rmm.view" },
   { type: "device.health_dropped", title: "Gesundheitsscore unter 60", producer: "doku", severity: "warning", fields: { device: "string", score: "number" }, perm: "rmm.view" },
+  // P2 timeline (2026-10-02): Geräte-Ereignisse aus Inventar und Messwerten (doku lib/device-events.js).
+  // Programme vollständig (Name, Version, Hersteller), damit eine Automatik darauf reagieren kann.
+  { type: "device.rebooted", title: "Gerät neu gestartet", producer: "doku", severity: "info", fields: { device: "string" }, perm: "rmm.view" },
+  { type: "hardware.changed", title: "Hardware geändert", producer: "doku", severity: "info", fields: { device: "string", field: "string" }, perm: "rmm.view" },
+  { type: "software.installed", title: "Programm installiert", producer: "doku", severity: "info", fields: { device: "string", name: "string", version: "string" }, perm: "rmm.view" },
+  { type: "software.removed", title: "Programm entfernt", producer: "doku", severity: "info", fields: { device: "string", name: "string", version: "string" }, perm: "rmm.view" },
   { type: "credential.viewed", title: "Zugangsdaten eingesehen", producer: "doku", severity: "info", fields: { record: "string" }, perm: "doku.secrets" },
   // Wissen
   { type: "knowledge.created", title: "Wissenseintrag angelegt", producer: "know", severity: "info", fields: { entry: "string" }, perm: "know.lesen" },

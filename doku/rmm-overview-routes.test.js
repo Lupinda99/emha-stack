@@ -157,3 +157,18 @@ test("Rechte lassen sich je Route ändern (Option rights), ohne die übrigen zu 
     await new Promise((res) => srv.close(res));
   }
 });
+
+test("Geräte-Ereignisse (P2 timeline): Art device mit rmm.view, ohne Recht 403 ohne Abfrage, auch in „all“", { skip: SKIP_ROUTES }, async () => {
+  calls.length = 0;
+  const d = await get("/api/rmm/activity?kind=device&customerId=7&device=5&days=all");
+  assert.equal(d.status, 200);
+  assert.deepEqual(d.body, { rows: [], next: null });
+  assert.ok(calls.some((c) => /FROM rmm_device_events/.test(c.sql) && c.params.includes(7)), "Kundenbindung als Parameter");
+  calls.length = 0;
+  assert.equal((await get("/api/rmm/activity?kind=device", { "x-perms": "rmm.software.read" })).status, 403);
+  assert.equal(calls.length, 0);
+  calls.length = 0;
+  await get("/api/rmm/activity?kind=all");
+  assert.ok(calls.some((c) => /FROM rmm_device_events/.test(c.sql)));
+  assert.equal((await get("/api/rmm/activity?customerId=7&device=99&kind=device")).status, 404, "fremdes Gerät");
+});

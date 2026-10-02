@@ -11,6 +11,8 @@
 //                                                         (rmm-monitor.js → trackPresence())
 //   device.health_dropped                                 Gesundheitsscore fällt unter 60, einmal je
 //                                                         Unterschreitung (lib/health-score-store.js)
+//   device.rebooted / hardware.changed /                  aus Inventar, Messwerten und Softwarebestand
+//   software.installed / software.removed                 (lib/device-events.js → fromDeviceEvents())
 //
 // Grundsätze: Ereignisse sind Anzeige, kein Audit. Nichts hier darf eine Fachänderung kippen —
 // jede Funktion fängt ihre Fehler, und geschrieben wird über den Pool, nie über den Transaktions-
@@ -266,6 +268,47 @@ async function healthDropped(db, row, outbox = {}) {
   }
 }
 
+// --- Geräte-Ereignisse (Paket P2 timeline, lib/device-events.js) ----------------------------------
+// Nach außen nur Neustart, Hardware geändert, Programm installiert/entfernt — der Rest bleibt
+// gerätelokal (rmm_device_events). Nie für Demo-Kunden. Programme vollständig (Name, Version,
+// Hersteller), damit eine Automatik darauf reagieren kann; höchstens MAX_SOFTWARE_OUT je Lauf (der
+// erste Lauf nach einer Neuinstallation kann Hunderte Zeilen haben — die stehen am Gerät).
+const MAX_SOFTWARE_OUT = 25;
+async function fromDeviceEvents(db, agent, events) {
+  try {
+    if (!state.emitter || !agent || !Array.isArray(events) || !events.length) return 0;
+    const pool = state.pool || db;
+    const demo = await require("./demo-customers").among(pool, [agent.customer_id]);
+    if (demo.has(agent.customer_id)) return 0;
+    const device = String(agent.hostname || "").slice(0, 200) || `Gerät ${agent.general_device_id || agent.id}`;
+    const subject = agent.general_device_id
+      ? deviceSubject(agent.customer_id, agent.general_device_id, agent.hostname)
+      : { type: "agent", id: String(agent.id), label: String(agent.hostname || `Agent ${agent.id}`).slice(0, 300) };
+    const text = (v, max = 200) => String(v == null ? "" : v).slice(0, max);
+    let software = 0;
+    let n = 0;
+    for (const e of events) {
+      const d = e && e.detail && typeof e.detail === "object" ? e.detail : {};
+      let data = null;
+      if (e.kind === "device.rebooted") {
+        data = { device, ...(e.at ? { bootedAt: new Date(e.at).toISOString() } : {}), ...(Number.isFinite(d.previousUptimeSeconds) ? { uptimeBefore: d.previousUptimeSeconds } : {}) };
+      } else if (e.kind === "hardware.changed") {
+        data = { device, field: text(d.field, 30), from: text(d.from), to: text(d.to) };
+      } else if (e.kind === "software.installed" || e.kind === "software.removed") {
+        if (software >= MAX_SOFTWARE_OUT) continue;
+        software++;
+        data = { device, name: text(d.name), version: text(d.version, 80), publisher: text(d.publisher) };
+      }
+      if (!data) continue;
+      if (await emit(pool, { type: e.kind, customerId: agent.customer_id, subject, data })) n++;
+    }
+    return n;
+  } catch (err) {
+    console.warn("doku: Geräte-Ereignisse nicht abgelegt:", err.message);
+    return 0;
+  }
+}
+
 // --- Online/Offline aus dem Herzschlag ------------------------------------------------------------
 function isOnline(agent, now) {
   const t = Math.max(new Date(agent.last_heartbeat_at || 0).getTime(), new Date(agent.last_seen_at || 0).getTime());
@@ -351,6 +394,6 @@ function outboxHandlers() {
 }
 
 module.exports = {
-  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, trackPresence, diffPresence, isOnline,
+  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, fromDeviceEvents, trackPresence, diffPresence, isOnline,
   outboxHandlers, centralIdOf, ONLINE_MS,
 };

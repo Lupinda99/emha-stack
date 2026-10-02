@@ -16,6 +16,7 @@
 const https = require("https");
 const commandQueue = require("./command-queue");
 const commandState = require("./command-state");
+const deviceEvents = require("./lib/device-events");
 
 const LOCK_SCAN = 7754;
 const LOCK_CVE = 7755;
@@ -31,22 +32,38 @@ function nameKey(name) {
     .replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
+// Geräte-Ereignisse (Paket P2 timeline, lib/device-events.js): vor dem DELETE den alten Stand lesen, danach
+// Diff und Ereigniszeilen in DERSELBEN Transaktion wie das Ersetzen — beides oder nichts. Ein zweites
+// gleiches Inventar erzeugt keine Zeile, die erste Liste eines Geräts merkt nur. Agenten in Quarantäne oder
+// mit offener Freigabe erzeugen keine Ereignisse. Nach außen (Katalog) erst nach dem COMMIT.
 async function ingestList(db, agent, data) {
   const list = Array.isArray(data?.software) ? data.software.slice(0, 2000) : [];
   const client = await db.connect();
+  let events = [];
   try {
     await client.query("BEGIN");
+    const before = deviceEvents.eventsAllowed(agent)
+      ? (await client.query(`SELECT name, version, publisher, name_key AS key FROM rmm_device_software WHERE agent_id = $1`, [agent.id])).rows
+      : [];
     await client.query(`DELETE FROM rmm_device_software WHERE agent_id = $1`, [agent.id]);
     const seen = new Set();
+    const after = [];
     for (const s of list) {
       const name = String(s?.name || "").replace(/\u0000/g, "").trim().slice(0, 255);
       const version = String(s?.version || "").replace(/\u0000/g, "").trim().slice(0, 80);
       if (!name || seen.has(`${name}|${version}`)) continue;
       seen.add(`${name}|${version}`);
+      const publisher = String(s.publisher || "").replace(/\u0000/g, "").slice(0, 200);
+      const key = nameKey(name);
       await client.query(
         `INSERT INTO rmm_device_software (agent_id, name, version, publisher, install_date, arch, name_key) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [agent.id, name, version, String(s.publisher || "").replace(/\u0000/g, "").slice(0, 200), String(s.installDate || "").slice(0, 8),
-         String(s.arch || "").slice(0, 8), nameKey(name)]);
+        [agent.id, name, version, publisher, String(s.installDate || "").slice(0, 8),
+         String(s.arch || "").slice(0, 8), key]);
+      after.push({ name, version, publisher, key });
+    }
+    if (before.length) {
+      events = deviceEvents.diffSoftware(before, after);
+      await deviceEvents.insertEvents(client, agent, events);
     }
     await client.query(`UPDATE rmm_agents SET software_scanned_at = now() WHERE id = $1`, [agent.id]);
     await client.query("COMMIT");
@@ -56,6 +73,8 @@ async function ingestList(db, agent, data) {
   } finally {
     client.release();
   }
+  if (events.length) await deviceEvents.publish(db, agent, events);
+  return { events: events.length };
 }
 
 async function ingestUpgrades(db, agent, data) {

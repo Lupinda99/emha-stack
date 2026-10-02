@@ -58,7 +58,7 @@ const SEEDED_TABLES = [
   "rmm_swupdate_state", "rmm_swupdate_approvals", "rmm_swupdate_log",
   "rmm_backup_agents", "rmm_backup_jobs", "rmm_backup_runs",
   "rmm_av_agents", "rmm_av_threats",
-  "rmm_health_daily", "rmm_health_customer_daily",
+  "rmm_health_daily", "rmm_health_customer_daily", "rmm_device_events",
   "rmm_device_secrets", "rmm_device_software", "rmm_device_software_upgrades", "rmm_software_catalog",
   "rmm_file_transfers", "rmm_incidents", "rmm_incident_events",
   "rmm_jobs", "rmm_job_runs", "rmm_job_run_targets", "rmm_scripts", "rmm_script_versions",
@@ -476,6 +476,68 @@ async function seedHealthRows(w, { c, customerId, agents, at, alertTime, now }) 
   for (const [day, list] of perDay) {
     const agg = hs.customerScore(list);
     await w.ins("rmm_health_customer_daily", { customer_id: customerId, day, score: agg.score, devices: agg.devices });
+  }
+}
+
+// --- Geräte-Ereignisse (Paket P2 timeline, Migration 072) --------------------------------------------
+//
+// Je Demo-Gerät mit aktivem, freigegebenem Agenten 10–20 Ereignisse über 60 Tage: Neustarts alle 5–8 Tage
+// (deterministisch je Gerät), drei Software-Änderungen (installiert, aktualisiert, entfernt) und die
+// Agent-Aktualisierung auf die laufende Version. Je Kunde EIN RAM-Ausbau (8 → 16 GB) am ersten Arbeitsplatz —
+// an jedem Gerät wäre er unglaubwürdig. Die Sätze kommen aus lib/device-events.js (dieselben wie live).
+const TIMELINE_SOFTWARE = [
+  { install: ["Notepad++ (64-bit x64)", "8.7.9", "Notepad++ Team"], update: ["Google Chrome", "139.0.7258.155", "140.0.7339.128", "Google LLC"], remove: ["TeamViewer", "15.58.5", "TeamViewer Germany GmbH"] },
+  { install: ["VLC media player", "3.0.21", "VideoLAN"], update: ["Mozilla Firefox (x64 de)", "142.0.1", "143.0", "Mozilla"], remove: ["Java 8 Update 451", "8.0.4510.10", "Oracle Corporation"] },
+  { install: ["PDF24 Creator", "11.26.1", "Geek Software GmbH"], update: ["Microsoft Edge", "139.0.3405.125", "140.0.3485.54", "Microsoft Corporation"], remove: ["WinRAR 6.24 (64-Bit)", "6.24.0", "win.rar GmbH"] },
+];
+
+// Ereignisse eines Geräts: [{ minAgo, kind, summary, detail, at? }], neueste zuletzt nicht garantiert.
+function timelineEvents(host, { now = Date.now(), version = "2.7.0", ram = false } = {}) {
+  const ev = require("./lib/device-events");
+  const h = nodeCrypto.createHash("md5").update(`${host}/timeline`).digest();
+  const out = [];
+  // Neustarts: alle 5–8 Tage, versetzt um 0–23 Stunden; Zeitpunkt über detectReboot wie im Eingang.
+  const every = (5 + (h[0] % 4)) * DAY;
+  let prevBoot = now - 61 * DAY;
+  for (let t = now - 60 * DAY + (h[1] % 24) * HOUR; t < now - HOUR; t += every) {
+    const prevAt = t - 5 * MIN;
+    const r = ev.detectReboot((prevAt - prevBoot) / 1000, prevAt, 300, t + 5 * MIN);
+    if (r) out.push({ ...r, minAgo: Math.round((now - t) / MIN) });
+    prevBoot = t;
+  }
+  const sw = TIMELINE_SOFTWARE[h[2] % TIMELINE_SOFTWARE.length];
+  const base = { name: "Basis", version: "1" };
+  const one = (list) => list[0];
+  const item = ([name, version, publisher]) => ({ name, version, publisher });
+  const changes = [
+    [50, one(ev.diffSoftware([base], [base, item(sw.install)]))],
+    [31, one(ev.diffSoftware([{ name: sw.update[0], version: sw.update[1], publisher: sw.update[3] }], [{ name: sw.update[0], version: sw.update[2], publisher: sw.update[3] }]))],
+    [12, one(ev.diffSoftware([base, item(sw.remove)], [base]))],
+  ];
+  for (const [days, e] of changes) if (e) out.push({ ...e, minAgo: days * 24 * 60 + (h[3] % 600) });
+  const upd = ev.agentUpdated("2.6.0", version);
+  if (upd) out.push({ ...upd, minAgo: 20 * 24 * 60 + (h[4] % 300) });
+  if (ram) {
+    const [hw] = ev.diffHardware({ memGb: 7.8 }, { memGb: 15.9 });
+    out.push({ ...hw, minAgo: 25 * 24 * 60 + 90 });
+  }
+  return out;
+}
+
+// Schreibt die Geräte-Ereignisse EINES Kunden (Erst-Seed und Nachzug seedTimelineForCustomer).
+async function seedTimelineRows(w, { customerId, agents, now }) {
+  let ramDone = false;
+  for (const [host, a] of agents) {
+    if (a.status !== "active" || a.approval_pending_at) continue;
+    const ram = !ramDone && !isServer(host);
+    if (ram) ramDone = true;
+    for (const e of timelineEvents(host, { now, version: a.agent_version || "2.7.0", ram })) {
+      const t = e.at instanceof Date ? e.at : new Date(now - e.minAgo * MIN);
+      await w.ins("rmm_device_events", {
+        agent_id: a.id, general_device_id: a.general_device_id || null, customer_id: customerId, kind: e.kind,
+        at: t, summary: e.summary, detail: J(e.detail || {}), created_at: t,
+      });
+    }
   }
 }
 
@@ -933,6 +995,7 @@ const COUNT_LABELS = {
   rmm_backup_agents: "Backup-Abfragestand", rmm_backup_jobs: "Sicherungsjobs", rmm_backup_runs: "Sicherungsläufe",
   rmm_av_agents: "Virenschutz-Stand", rmm_av_threats: "Virenschutz-Erkennungen",
   rmm_health_daily: "Gesundheitsscore je Gerät (Tage)", rmm_health_customer_daily: "Gesundheitsscore je Kunde (Tage)",
+  rmm_device_events: "Geräte-Ereignisse",
   rmm_device_secrets: "BitLocker/LAPS", rmm_device_software: "Software je Gerät", rmm_device_software_upgrades: "Software-Updates",
   rmm_software_catalog: "Softwarekatalog", rmm_file_transfers: "Dateiübertragungen", rmm_incidents: "Vorfälle",
   rmm_incident_events: "Vorfall-Ereignisse", rmm_jobs: "Jobs", rmm_job_runs: "Job-Läufe", rmm_job_run_targets: "Job-Ziele",
@@ -1498,6 +1561,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   await seedBackupRows(w, { c, customerId, agents, at, alertTime });
   await seedAvRows(w, { c, customerId, agents, at, alertTime });
   await seedHealthRows(w, { c, customerId, agents, at, alertTime, now });
+  await seedTimelineRows(w, { customerId, agents, now });
 
   // --- Netzwerk-Scan, SNMP -----------------------------------------------------------------------
   if (sc.networkScan) {
@@ -1890,6 +1954,20 @@ async function seedHealthForCustomer(db, c, customerId, { now = Date.now(), coun
   return { counts };
 }
 
+// Nachzug Geräte-Ereignisse (Paket P2 timeline) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über
+// das, was da ist: hat ein Agent des Kunden schon Ereignisse, passiert nichts.
+async function seedTimelineForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  if (!SCENARIOS[c.name]) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1 ORDER BY id`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const have = await db.query(`SELECT 1 FROM rmm_device_events WHERE customer_id = $1 LIMIT 1`, [customerId]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  await seedTimelineRows(w, { customerId, agents, now });
+  return { counts };
+}
+
 // Zahlen für --dry-run: derselbe Code ohne Datenbank.
 async function dryRunCounts(customers) {
   const per = [];
@@ -1907,6 +1985,6 @@ async function dryRunCounts(customers) {
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
   SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
-  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, healthCurve,
+  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, healthCurve, seedTimelineForCustomer, timelineEvents, TIMELINE_SOFTWARE,
   dryRunCounts, demoGuid, enrollToken,
 };

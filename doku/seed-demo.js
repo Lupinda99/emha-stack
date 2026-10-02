@@ -1562,6 +1562,7 @@ async function run() {
     await runAv(pool);
     await runReconcile(pool);
     await runHealth(pool);
+    await runTimeline(pool);
     await runBedenkzeit(pool);
     await runReportHistory(pool);
     await runTicketLabelFix(pool);
@@ -1817,6 +1818,46 @@ async function runHealth(pool) {
         [customerId, c.name, HEALTH_MARKER, `Gesundheitsscore-Demo aus seed-demo-rmm.js (frei erfunden)${out.skipped ? ` — ${out.skipped}` : ""}`, ACTOR]);
       await client.query("COMMIT");
       console.log(out.skipped ? `Gesundheitsscore: "${c.name}" ${out.skipped}.` : `Gesundheitsscore angelegt: "${c.name}"`);
+      if (!out.skipped) console.log(formatRmmCounts(out.counts, "    "));
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+// Stufe Geräte-Ereignisse (Paket P2 timeline, 2026-10-02): je Demo-Gerät 10–20 Ereignisse über 60 Tage (Neustarts,
+// drei Programme, Agent-Aktualisierung, je Kunde ein RAM-Ausbau; seed-demo-rmm.js seedTimelineForCustomer) für
+// Demo-Kunden, deren RMM-Daten schon standen. Eigene Marke 'rmm_demo_timeline'; beim Erst-Seed legt
+// seedRmmForCustomer die Zeilen schon an — dann setzt diese Stufe nur die Marke.
+const TIMELINE_MARKER = "rmm_demo_timeline";
+async function runTimeline(pool) {
+  for (const c of DEMO_CUSTOMERS) {
+    if (!rmmSeed.SCENARIOS[c.name]) continue;
+    const own = await pool.query(
+      `SELECT c.id FROM customers c
+        WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2 AND a.entity_type = $3)
+        ORDER BY c.id LIMIT 1`, [c.name, ACTOR, RMM_MARKER]);
+    if (!own.rows.length) continue;
+    const customerId = own.rows[0].id;
+    const done = await pool.query(`SELECT 1 FROM audit_log WHERE customer_id = $1 AND actor = $2 AND entity_type = $3 LIMIT 1`, [customerId, ACTOR, TIMELINE_MARKER]);
+    if (done.rows.length) {
+      console.log(`Geräte-Ereignisse übersprungen: "${c.name}" hat die Demo-Daten bereits.`);
+      continue;
+    }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const out = await rmmSeed.seedTimelineForCustomer(client, c, customerId, { counts: {} });
+      await client.query(
+        `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+         VALUES ($1, $2, $3, 'Geräte-Ereignisse-Demo', 'created', $4, $5)`,
+        [customerId, c.name, TIMELINE_MARKER, `Geräte-Ereignisse aus seed-demo-rmm.js (frei erfunden)${out.skipped ? ` — ${out.skipped}` : ""}`, ACTOR]);
+      await client.query("COMMIT");
+      console.log(out.skipped ? `Geräte-Ereignisse: "${c.name}" ${out.skipped}.` : `Geräte-Ereignisse angelegt: "${c.name}"`);
       if (!out.skipped) console.log(formatRmmCounts(out.counts, "    "));
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
