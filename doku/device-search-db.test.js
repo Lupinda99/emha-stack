@@ -256,4 +256,40 @@ if (!enabled) {
       assert.equal(a.hw_old, 1);
     });
   });
+
+  // Nachbesserung Welle G (Befund 8): Attention „Fernsteuerung nicht abgleichbar“ führt auf Kunde › Geräte mit
+  // ?filter=fernsteuerung. Die Liste markiert die betroffenen Geräte (mesh_unsynced) — nur mit rmm.view.
+  test("Kundenliste: mesh_unsynced markiert Geräte mit einem Fernsteuerungs-Recht, das MeshCentral nicht bestätigt; ohne rmm.view immer false", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Fernsteuer GmbH') RETURNING id`)).rows[0].id;
+    const other = (await q(`INSERT INTO customers (name) VALUES ('Anderer Kunde') RETURNING id`)).rows[0].id;
+    let n = 0;
+    async function withGrant(cid, name, { synced, missing }) {
+      n += 1;
+      const gd = await device(cid, name);
+      const ag = (await q(`INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, mesh_node_id, mesh_group) VALUES ($1, $2, $3, $4, 'active', $5, 'consent') RETURNING id`,
+        [cid, gd, `H-${n}`, `ds-mesh-${n}`, `node//m${n}`])).rows[0].id;
+      await q(`INSERT INTO rmm_remote_grants (agent_id, mesh_user, node_id, mode, granted_by, expires_at, revoked_at, revoke_reason, mesh_synced, mesh_missing_since)
+               VALUES ($1, $2, $3, 'desktop', 'tech@example.test', now() - interval '1 hour', now() - interval '1 hour', 'fehler', $4, $5)`,
+        [ag, `user//t-m${n}`, `node//m${n}`, synced, missing ? new Date(Date.now() - 600000) : null]);
+      return gd;
+    }
+    await withGrant(c, "PC-OFFEN", { synced: false, missing: true });
+    await withGrant(c, "PC-ABGEGLICHEN", { synced: true, missing: false });
+    await withGrant(c, "PC-NUR-VERSUCH", { synced: false, missing: false }); // MeshCentral kennt den Knoten, Abgleich läuft nur
+    await device(c, "PC-OHNE-AGENT");
+    await withGrant(other, "PC-FREMD", { synced: false, missing: true });
+    const flagged = async (rmm) => {
+      const r = await queries.devicesOverview(db.pool, c, { rmm });
+      return r.items.filter((i) => i.mesh_unsynced).map((i) => i.name);
+    };
+    assert.deepEqual(await flagged(true), ["PC-OFFEN"], "nur das Gerät, dessen Knoten MeshCentral nicht kennt");
+    assert.deepEqual(await flagged(false), [], "ohne rmm.view keine RMM-Angabe");
+    const all = await queries.devicesOverview(db.pool, c, { rmm: true });
+    assert.equal(all.total, 4);
+    assert.ok(all.items.every((i) => typeof i.mesh_unsynced === "boolean"), "immer ein Wahrheitswert");
+    // zusammen mit einer Suche: Parameter passen, Kundenbindung bleibt
+    const found = await queries.devicesOverview(db.pool, c, { q: "pc-offen", rmm: true });
+    assert.deepEqual(found.items.map((i) => [i.name, i.mesh_unsynced]), [["PC-OFFEN", true]]);
+    assert.deepEqual((await queries.devicesOverview(db.pool, other, { rmm: true })).items.map((i) => [i.name, i.mesh_unsynced]), [["PC-FREMD", true]]);
+  });
 }

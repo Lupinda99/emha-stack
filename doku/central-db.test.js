@@ -154,4 +154,48 @@ if (!enabled) {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].anwendung, "Fällig");
   });
+
+  // Nachbesserung Welle G (Befund 8): „n Geräte nicht abgleichbar (Fernsteuerung)“ nennt die Geräte beim Namen und führt auf die
+  // Geräteliste, die nur die betroffenen zeigt. Gegen echte Zeilen, damit auch die Abfrage (array_agg über Namen) läuft.
+  test("Attention gegen echte Zeilen: Fernsteuerung nicht abgleichbar mit Gerätenamen und gefiltertem Link; RMM-Befunde tragen rmm.view", async () => {
+    const { buildAttention } = require("./central-customers");
+    const central = "5f6a7b8c-1d2e-4f30-8a41-526374859607";
+    const cid = (await db.pool.query(`INSERT INTO customers (name, central_id) VALUES ('Mesh GmbH', $1) RETURNING id`, [central])).rows[0].id;
+    const names = ["PC-ZETA", "PC-ALPHA", "PC-GAMMA", "PC-BETA", "PC-OHNE-RECHT"];
+    let seq = 0;
+    for (const [i, name] of names.entries()) {
+      seq += 1;
+      const gd = (await db.pool.query(`INSERT INTO general_devices (customer_id, name) VALUES ($1, $2) RETURNING id`, [cid, name])).rows[0].id;
+      const ag = (await db.pool.query(
+        `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, mesh_node_id, mesh_group)
+         VALUES ($1, $2, $3, $4, 'active', $5, 'consent') RETURNING id`, [cid, gd, `HOST-${i}`, `mesh-attn-${seq}`, `node//${i}`])).rows[0].id;
+      // das letzte Gerät ist abgeglichen (mesh_synced) und darf nicht auftauchen
+      const synced = i === names.length - 1;
+      await db.pool.query(
+        `INSERT INTO rmm_remote_grants (agent_id, mesh_user, node_id, mode, granted_by, expires_at, revoked_at, revoke_reason, mesh_synced, mesh_missing_since)
+         VALUES ($1, $2, $3, 'desktop', 'tech@example.test', now() - interval '1 hour', now() - interval '1 hour', 'fehler', $4, $5)`,
+        [ag, `user//t-${seq}`, `node//${i}`, synced, synced ? null : new Date(Date.now() - 20 * 60000)]);
+    }
+    // Ein Agent ohne Doku-Gerät: sein Rechnername ersetzt den Gerätenamen.
+    const lone = (await db.pool.query(
+      `INSERT INTO rmm_agents (customer_id, hostname, credential_hash, status, mesh_node_id, mesh_group) VALUES ($1, 'NUR-AGENT', 'mesh-attn-lone', 'active', 'node//lone', 'consent') RETURNING id`, [cid])).rows[0].id;
+    await db.pool.query(
+      `INSERT INTO rmm_remote_grants (agent_id, mesh_user, node_id, mode, granted_by, expires_at, revoked_at, revoke_reason, mesh_synced, mesh_missing_since)
+       VALUES ($1, 'user//t-lone', 'node//lone', 'desktop', 'tech@example.test', now() - interval '1 hour', now() - interval '1 hour', 'fehler', false, now())`, [lone]);
+
+    const { items } = await buildAttention(db.pool, { domain: "example.test" });
+    const mesh = items.find((i) => i.id === `doku:mesh-unsynced:${cid}`);
+    assert.ok(mesh, "Befund fehlt");
+    assert.equal(mesh.problem, "5 Geräte nicht abgleichbar (Fernsteuerung)", "vier mit Doku-Gerät plus der Agent ohne Gerät");
+    assert.equal(mesh.object.label, "NUR-AGENT, PC-ALPHA, PC-BETA und 2 weitere", "alphabetisch, drei Namen, der Rest als Zahl");
+    assert.equal(mesh.action.url, `https://doku.example.test/?customer=${central}#/fernsteuerung`);
+    assert.equal(mesh.object.url, mesh.action.url);
+    assert.equal(mesh.perm, "rmm.view");
+    assert.ok(!mesh.object.label.includes("PC-OHNE-RECHT"), "abgeglichenes Recht zählt nicht");
+    // Alle RMM-Befunde dieser Datenbank tragen das Recht; keiner ohne RMM-Bezug fehlt zu Unrecht ohne.
+    for (const item of items) {
+      const open = /^doku:(license|warranty|asset|credentials-rotation):/.test(item.id);
+      assert.equal(item.perm === "rmm.view", !open, `${item.id}`);
+    }
+  });
 }

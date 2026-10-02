@@ -756,6 +756,18 @@ function markAttentionPerms(items) {
   return items.map((item) => (ATTENTION_WITHOUT_RMM.test(String(item.id)) ? item : { ...item, perm: ATTENTION_PERM }));
 }
 
+// Gerätename im Befund „Fernsteuerung nicht abgleichbar“: das dokumentierte Gerät, sonst der Rechnername des Agenten
+// (nur Name, nie IP oder Kennung). Dieselbe Formel in der Abfrage der Queue und der Geräteliste (lib/device-search-queries.js).
+const MESH_DEVICE_NAME_SQL = "COALESCE(NULLIF(btrim(gd.name), ''), NULLIF(btrim(a.hostname), ''), 'Agent ' || a.id::text)";
+// „PC-A, PC-B“ oder „PC-A, PC-B, PC-C und 4 weitere“; null ohne Namen.
+function meshDeviceNames(names, total) {
+  const list = (Array.isArray(names) ? names : []).map((x) => String(x == null ? "" : x).replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (!list.length) return null;
+  const shown = list.slice(0, 3);
+  const rest = Math.max(0, Number(total || list.length) - shown.length);
+  return `${shown.map((x) => x.slice(0, 40)).join(", ")}${rest > 0 ? ` und ${rest} weitere` : ""}`;
+}
+
 // Reihenfolge der Befunde (Review 1, Befund 3 — P1): die Console kappt die Liste, bevor sie
 // sortiert. Lieferte doku sie in Abfragereihenfolge, verschwänden ab 25 offline gemeldeten
 // Agenten sämtliche kritischen Alarme aus der Queue, ohne dass es jemandem auffiele. Also wird
@@ -831,8 +843,10 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
     // (Paket H1, lib/mesh-users.js): je Kunde die Zahl der Geräte. Ein Ausfall der Abfrage (z. B.
     // Migration 068 noch nicht da) kippt die Queue nicht.
     Promise.resolve().then(() => pool.query(
-      `SELECT a.customer_id, count(DISTINCT g.agent_id)::int AS n, min(g.mesh_missing_since) AS since
+      `SELECT a.customer_id, count(DISTINCT g.agent_id)::int AS n, min(g.mesh_missing_since) AS since,
+              array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) AS names
          FROM rmm_remote_grants g JOIN rmm_agents a ON a.id = g.agent_id
+         LEFT JOIN general_devices gd ON gd.id = a.general_device_id
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
         WHERE NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL
         GROUP BY a.customer_id`
@@ -1046,20 +1060,24 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
   // es den Knoten nicht kennt (Demo-Gerät, Mesh-Agent neu installiert, Knoten gelöscht). Statt einer
   // Logzeile alle fünf Minuten ein Befund je Kunde; nach sieben Tagen schließt der Aufräumlauf ein
   // reines Entziehen selbst ab (lib/mesh-users.js).
+  // Mit Namen der Geräte im Titel und einem Link auf die Geräteliste, die NUR die betroffenen zeigt (?filter=fernsteuerung,
+  // Nachbesserung Welle G); ohne zentrale Kundenkennung bleibt der Link die ungefilterte Liste.
   for (const m of meshUnsynced.rows || []) {
-    const url = deepLink(domain, index, m.customer_id, "/geraete");
+    const url = attentionCustomer(index, m.customer_id)
+      ? deepLink(domain, index, m.customer_id, "/fernsteuerung")
+      : deepLink(domain, index, m.customer_id, "/geraete");
     items.push({
       id: `doku:mesh-unsynced:${m.customer_id}`,
       severity: "warning",
       module: "doku",
       customer: attentionCustomer(index, m.customer_id),
-      object: { type: "Fernsteuerung", label: `${m.n} ${m.n === 1 ? "Gerät" : "Geräte"}`, url },
+      object: { type: "Fernsteuerung", label: meshDeviceNames(m.names, m.n) || `${m.n} ${m.n === 1 ? "Gerät" : "Geräte"}`, url },
       problem: `${m.n} ${m.n === 1 ? "Gerät" : "Geräte"} nicht abgleichbar (Fernsteuerung)`,
       since: m.since ? new Date(m.since).toISOString() : null,
       impact: "MeshCentral kennt den Knoten nicht; ein entzogenes Fernsteuerungs-Recht lässt sich dort nicht bestätigen. doku versucht es täglich und schließt es nach 7 Tagen ab.",
       owner: null,
       ownerName: null,
-      action: { label: "Geräte ansehen", url },
+      action: { label: "Betroffene Geräte ansehen", url },
       kind: "abgleich",
       dueAt: null,
     });

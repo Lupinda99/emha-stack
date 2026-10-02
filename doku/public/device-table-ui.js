@@ -40,7 +40,9 @@
   const SEGMENTS = [["", "Alle"], ["agent", "Mit Agent"], ["ohne", "Ohne Agent"], ["probleme", "Probleme"]];
   // Weitere ?filter=-Schlüssel der Kunden-Geräteliste, die nicht aus dem Lagebild kommen (also auch ohne RMM-Recht gelten):
   // „Erkannte Änderungen" = Geräte mit offenen Vorschlägen des Agenten (Karte Dokumentation im Kunden-Überblick, Abnahme Welle 2).
-  const EXTRA_FILTERS = { vorschlaege: "Erkannte Änderungen" };
+  // „Fernsteuerung nicht abgleichbar“ = Geräte mit einem Fernsteuerungs-Recht, das MeshCentral nicht bestätigen kann
+  // (Attention der Console; die Spalte kommt nur mit rmm.view aus der Geräteliste, ohne das Recht bleibt der Filter leer).
+  const EXTRA_FILTERS = { vorschlaege: "Erkannte Änderungen", fernsteuerung: "Fernsteuerung nicht abgleichbar" };
   // Dringlichkeit (Abnahme Welle 2, H7): kritisch, Aufmerksamkeit, offline, in Ordnung, ohne Agent — wie lib/rmm-fleet.js.
   const STATE_RANK = { "st-crit": 0, "st-warn": 1, "st-off": 2, "st-ok": 3, "st-none": 4 };
 
@@ -71,6 +73,7 @@
     if (key === "quarantaene") return Boolean(r.quarantined);
     if (key === "ohne-geraet") return r.rowKind === "agent";
     if (key === "vorschlaege") return (r.suggestions || 0) > 0;
+    if (key === "fernsteuerung") return Boolean(r.meshUnsynced);
     return (r.flags || []).includes(key);
   }
   function filterProblem(rows, key) {
@@ -288,6 +291,7 @@ function dtCustomerRows() {
         // Filter der Gerätegesundheit (?filter=…): Merker aus dem Lagebild, Freigabe und Quarantäne vom Agenten.
         flags: fleet ? fleet.flags || [] : [],
         suggestions: d ? d.pending_suggestions || 0 : 0,
+        meshUnsynced: Boolean(d && d.mesh_unsynced),
         pendingApproval: Boolean(a && a.approval_pending_at),
         quarantined: Boolean(a && a.status === "quarantined"),
         origin: r.deviceId != null ? "" : rack ? (rack.rackName ? `in ${rack.rackName}` : "") : "nur Agent",
