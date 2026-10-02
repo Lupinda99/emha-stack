@@ -83,7 +83,11 @@ Inventar und Agenten **aller** Kunden. Neue Rollen starten ohne, und auf einer n
 fehlt es auch der Standard-Rolle. Bestehende Rollen — die Standard-Rolle eingeschlossen — behalten
 es: für niemanden ändert sich mit dem Update etwas. Wer es nicht mehr jedem geben will, schaltet es in
 der Standard-Rolle aus und vergibt es über Rollen wie „Techniker“. Ohne das Recht zeigen die
-RMM-Ansichten „Kein Zugriff“ mit dem Namen des Rechts statt einer leeren Seite.
+RMM-Ansichten „Kein Zugriff“ mit dem Namen des Rechts statt einer leeren Seite. Das Recht gilt auch
+außerhalb der Dokumentation: ohne es zeigen die Kennzahlen der Übersicht, „Offene Probleme“, die Glocke und
+das Cockpit in der Kundenakte nichts aus den Geräten (Alarme, Offline-Geräte, Virenschutz,
+Datensicherung, Grundschutz, Wartung, Agent-Zugänge, „stille Rechner“) — weder Zahlen noch Namen.
+Fristen für Lizenzen, Garantien und Zugangsdaten bleiben für alle sichtbar. Administratoren sehen alles.
 
 **So wirken Rollen:**
 
@@ -141,7 +145,12 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
    Person hängt, und erledigt es Schritt für Schritt:
    - **Fernsteuerung entziehen**: alle Rechte auf Geräte weg, offene Sitzungen auf den Geräten der
      letzten zwei Tage getrennt, ihr Konto in der Fernsteuerung gelöscht. (Das passiert nach dem Deaktivieren ohnehin innerhalb
-     von fünf Minuten von selbst — der Knopf macht es sofort.)
+     von fünf Minuten von selbst — der Knopf macht es sofort.) Kann MeshCentral den Entzug für ein Gerät
+     nicht bestätigen, weil es den Knoten nicht kennt, steht auf der Startseite unter „Offene Probleme“
+     „n Geräte nicht abgleichbar (Fernsteuerung)“ mit den Gerätenamen im Titel. **Betroffene Geräte
+     ansehen** öffnet die Geräteliste des Kunden mit dem Filter „Fernsteuerung nicht abgleichbar“; sie
+     zeigt nur diese Geräte. doku versucht es täglich weiter und schließt den Entzug nach sieben Tagen
+     selbst ab.
    - **Jobs mit Zeitplan** einem Kollegen übergeben oder pausieren — sonst laufen sie weiter unter
      ihrem Namen.
    - **Alarmregeln**: ihre Mailadresse durch eine andere ersetzen oder die Regel abschalten. Regeln,

@@ -375,9 +375,18 @@ wirkt genau wie eines. Sommer- und Winterzeit stimmen: die Dauer bleibt, auch am
 Serie, die rund um die Uhr an allen sieben Tagen liefe, lehnt der Dialog ab (das wäre Dauerwartung).
 Eine neue Serie beginnt nie rückwirkend: der Termin, der heute schon läuft oder lief, gehört nicht mehr dazu.
 
+**Eingaben im Dialog**: „Wartungsmodus …“ prüft vor dem Absenden, ob ein Fenster länger als 30 Tage
+dauern würde (Dauerwartung), ob das Enddatum einer Serie schon vorbei ist und ob die Serie die ganze Woche
+abdeckt. Der Hinweis steht im Dialog, direkt über den Knöpfen. Lehnt der Server trotzdem ab, etwa weil dir
+das Recht inzwischen fehlt, bleibt der Dialog offen, deine Eingaben bleiben stehen, und der Grund steht im
+Dialog — nicht in einer Meldung, die du erst wegklicken müsstest.
+
 **Die Liste** unter **Konfiguration → Wartungsfenster** sagt zu jeder Zeile ein Wort mit Zeichen:
 **‖ aktiv** (läuft jetzt), **○ geplant** (beginnt später, auch die kommenden Termine einer Serie),
 **↻ Serie** (die Serie selbst, mit ihrem Rhythmus) und **✓ beendet** (mit „Auch beendete anzeigen“).
+Die Liste zeigt höchstens 200 Zeilen. Ist sie länger, steht darunter „Angezeigt werden 200 von n
+Einträgen“; aktive Fenster, Serien und Einzelfenster stehen dann vor den Terminen der Serien, und der
+Kundenfilter macht die Liste kürzer.
 Im Zeilenmenü einer Serie:
 
 - **Serie bearbeiten …**: Enddatum setzen oder entfernen, Grund ändern, „Patches bevorzugt“ umschalten.
@@ -402,6 +411,9 @@ und Gesundheits-Tor gelten unverändert. Der Neustart folgt der Richtlinie „Ne
 
 **Ereignisse und Aufgabenliste**: Beginn und Ende eines Fensters stehen als **Wartung begonnen** und
 **Wartung beendet** in der Zeitleiste des Kunden (Webhooks `maintenance.started` und `maintenance.ended`).
+Der Grund, den du bei der Wartung eingibst, steht nicht darin: er bleibt im Verlauf der Wartung und geht nicht
+nach außen. Am Gerät stehen die Vorgänge als Wörter im Verlauf: „Wartung gestartet“, „Wartung beendet“,
+„Wartungsserie angelegt“, „… geändert“, „… beendet“ und „… gelöscht“.
 Ein **einzelnes** Fenster, das länger als 7 Tage läuft, taucht in der Aufgabenliste als **Dauerwartung
 prüfen** auf — es hält Alarme länger still, als gewollt sein dürfte. Serien lösen das nie aus; sie sind
 dafür gedacht, dauerhaft zu laufen.
@@ -1134,7 +1146,9 @@ Geräte, nur Server, nur Arbeitsplätze und Notebooks) und, wo nötig, die Liste
 **aus**. Es vererbt sich wie die Einstellungen: die genaueste Ebene gewinnt, und „aus“ auf einer tieferen
 Ebene nimmt eine Vorgabe von oben zurück (z. B. ein Kunde, der TeamViewer bewusst nutzt). Gespeichert
 wird mit **Speichern** — Einstellungen und Soll-Vorgaben zusammen. Ändern darf, wer Richtlinien bearbeiten
-darf.
+darf. Das Fenster hat viele Regeln: **Speichern** und **Abbrechen** bleiben deshalb am unteren Rand stehen,
+auch beim Blättern; auf breiten Bildschirmen stehen die Regelblöcke in Spalten, **Schwere** und **Gilt für**
+nebeneinander, auf dem Handy untereinander.
 
 **Vorlage Grundschutz übernehmen …** füllt das Formular mit einem guten Anfang (danach prüfen und
 speichern):
@@ -1158,17 +1172,24 @@ Administratoren zählt ohne `\` nur der Kontoname (`Administrator`), mit `\` der
 oder der Agent liefert das Feld noch nicht — lokale Administratoren, Remotedesktop, SMBv1 und
 Bildschirmsperre kommen mit **Agent 2.8**. Unbekannt zählt nie als erfüllt und nie in den Prozentwert.
 
+**Firewall**: ein Profil, das ausdrücklich **aus** ist, genügt für eine Abweichung — auch wenn der Agent für ein
+anderes Profil nichts liefern kann; der Befund nennt dann, welche Profile fehlen („Aus: Öffentlich — Domäne,
+Privat nicht gemeldet“). „Alle an“ gilt nur, wenn alle drei Profile gemeldet sind.
+
 **Wo du es siehst**
 
 - **Geräteseite › Überblick**, Karte **Grundschutz**: jede Regel, die für das Gerät gilt, mit Zustand,
-  Befund, „seit“ und woher sie kommt (Link zur Richtlinie). Bei einer Abweichung führt **Skript
+  Befund, „seit“ und woher sie kommt (Link zur Richtlinie). Abweichungen und Unbekanntes stehen offen in der
+  Karte; die erfüllten Regeln sind unter „n erfüllt“ eingeklappt und lassen sich aufklappen. Bei einer
+  Abweichung führt **Skript
   ausführen** in die Skripte dieses Geräts — ausgeführt wird erst, was du dort wählst, mit Bedenkzeit
   und Rechten wie immer.
 - **Kunde › RMM-Einstellungen › Grundschutz**: **Grundschutz n %** (erfüllte Regeln über alle aktiven
   Geräte; unbekannt zählt nicht), die Abweichungen mit Schwere hoch, die Tabelle **Abweichungen** (Gerät,
   Vorgabe, seit, Schwere, Befund) und je Vorgabe die Zahl der Geräte. **Soll-Vorgaben bearbeiten …**
   öffnet den Editor der Kundenrichtlinie auf dem Reiter.
-- **RMM › Dashboard**: Karte **Grundschutz** mit den Abweichungen hoch über alle Kunden.
+- **RMM › Dashboard**: Karte **Grundschutz** mit den Abweichungen hoch über alle Kunden. Die Zeile
+  „Kunde · Vorgabe · seit“ bricht bei langen Namen um, statt abgeschnitten zu werden.
 - **Kundenakte im Kundenstamm**: die Zeile **Grundschutz n %** in der Kachel der Dokumentation; Geräte
   mit verbotener Software stehen in der Aufgabenliste („n Geräte mit verbotener Software“).
 - **Gesundheitsscore**: verbotene Software −15, fehlende Pflicht-Software −10, fehlende Verschlüsselung −10.
@@ -1177,7 +1198,8 @@ Bildschirmsperre kommen mit **Agent 2.8**. Unbekannt zählt nie als erfüllt und
 NIS2-Fragebogen oder die Cyber-Versicherung: Datum, Richtlinie, Prozentwert, je Vorgabe die Geräteanzahl
 erfüllt/abweichend/unbekannt, die Abweichungen und der Hinweis, was „unbekannt“ heißt. Der Abruf steht im
 Verlauf des Kunden. Der Monatsbericht (RMM-Monatsbericht und Kundenbericht im Service Desk) hat dazu den
-Abschnitt **Sicherheits-Grundschutz** mit denselben Zahlen.
+Abschnitt **Sicherheits-Grundschutz** mit denselben Zahlen — der Kundenbericht zeigt ihn im PDF und auf
+dem Bildschirm.
 
 **Wann abgeglichen wird**: jeden Morgen um 05:45 (beim Start von doku einmal nachgeholt), nach jedem
 Inventar und jeder Programmliste eines Geräts und kurz nach jeder Änderung der Soll-Vorgaben. Wird eine
@@ -1223,7 +1245,8 @@ nicht, wenn nur die Regel geändert wurde, nie für Demo-Kunden. Sehen darf das 
   es nicht mehr. Der Zugang beim Download je Standort gilt 30 Tage. Für einen längeren Rollout per
   Gruppenrichtlinie oder eine einmalige Aktion stellst du unter „Zugänge verwalten“ mit
   **Zugang ausstellen** einen eigenen aus: Standort, **Gültig für (Tage)** von 1 bis 90 (Vorgabe 30),
-  freiwillig eine Bezeichnung. Die Liste nennt die Restzeit als Wort („läuft ab in 12 Tagen“, „läuft
+  freiwillig eine Bezeichnung. Den Abschnitt „Zugänge verwalten“ mit dem Formular sieht, wer das Recht
+  „Enrollment verwalten“ hat — nicht nur die Administratorgruppe. Die Liste nennt die Restzeit als Wort („läuft ab in 12 Tagen“, „läuft
   morgen ab“); sieben Tage vorher steht der Zugang in der Aufmerksamkeit („Rollout-Paket erneuern“).
   Danach lehnt der Server neue Installationen damit ab — bereits registrierte Geräte melden weiter,
   ihr Agent hat ein eigenes Credential. Zugänge, die vor dem Update unbefristet waren, gelten seitdem

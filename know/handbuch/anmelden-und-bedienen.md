@@ -57,6 +57,10 @@ unten:
   (gerissen und bald fällig), Offene Alarme, Runbooks fällig und Geräte offline. Ein Klick auf
   eine Kachel öffnet genau diese Einträge in der Liste „Offene Probleme“. Kacheln für Apps, die
   du nicht nutzen darfst, erscheinen nicht. Ist ein Kunde gewählt, zählen nur seine Einträge.
+  **Offene Alarme** und **Geräte offline** gibt es nur mit dem Recht „RMM ansehen“: ohne es fehlen die
+  beiden Kacheln, und „Offene Probleme“ zeigt nichts aus den Geräten (Alarme, Virenschutz,
+  Datensicherung, Grundschutz, Zugänge, Abgleiche). Fristen (Lizenzen, Garantien, Ablaufdaten,
+  Zugangsdaten-Erneuerung) siehst du weiterhin.
 - **Meine Tickets** und **Offene Probleme** nebeneinander (auf kleinen Bildschirmen
   untereinander): je die fünf dringlichsten, darüber „Alle meine Tickets“ (Service Desk, nach dir
   gefiltert) bzw. „Alle ansehen“. Die ganze Liste lässt sich nach Dringlichkeit und Art filtern.
