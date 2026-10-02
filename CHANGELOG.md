@@ -8,6 +8,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Sicherheit (Netz-Segmentierung Stufe 1, Paket netz, 2026-10-02)
+- **Docker-Netze nach Aufgabe getrennt** statt eines gemeinsamen Netzes `web`: `edge` (Caddy und Apps),
+  `db` (Postgres ↔ know, doku, go, profile; ohne Internet), `auth-db` (Postgres ↔ Authentik; ohne
+  Internet), `auth` (Caddy, authbrand, settings ↔ Authentik), `remote` (Caddy, doku ↔ MeshCentral).
+  Eine App mit Lücke erreicht Authentik, MeshCentral und Postgres nicht mehr, außer sie braucht es.
+  Netzplan, Kanten-Tabelle und Runbook: `docs/betrieb/netze.md`.
+- Authentik nimmt `X-Forwarded-*` aus allen privaten Bereichen an (neue Netze bekommen freie Subnetze,
+  auch 192.168.x); erreichbar ist es nur noch für Caddy, authbrand und settings.
+- Wächter `scripts/test/compose-networks.test.js` und CI-Schritt mit `docker compose config`: jede
+  Dienst-zu-Dienst-Verbindung aus dem Code braucht einen Eintrag in `scripts/netze/netzplan.json` und
+  ein gemeinsames Netz; Infrastruktur erreicht nur, wer laut Plan darf.
+- Betrieb: beim Ausrollen erzeugt `docker compose up -d` jeden Container einmal neu (kurze
+  Unterbrechung). Kein Netz ist mehr extern — `install.sh` legt keins mehr an (früher `web`), das
+  ungenutzte `netz_anlegen` ist entfallen. Keine Migration, keine neuen Env-Schlüssel.
+
 ### Welle H (2026-10-02): signierte Befehle, Agent 2.8, Köderdateien
 
 Aus den Paketen H3 Agent 2.8.0 (gebaut, Rollout nach Code-Signing), H2 Signierte RMM-Befehle und H4 Grundschutz-2.

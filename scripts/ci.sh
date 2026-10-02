@@ -32,6 +32,18 @@ for skript in install.sh update.sh scripts/install/lib.sh scripts/promote.sh; do
 done
 scripts/install/test.sh
 
+echo "== Compose: Syntax und Netz-Segmentierung (docs/betrieb/netze.md) =="
+# Ebenfalls vorn, weil schnell. Erst mit Interpolation wie beim echten `up` (compose liest .env
+# selbst; ACME_EMAIL bekommt wie bei der Caddyfile-Prüfung unten einen Platzhalter, falls eine ältere
+# .env ihn nicht hat) nur validieren — ohne Ausgabe, sonst stünden Werte aus .env im Protokoll. Dann
+# ohne Interpolation als JSON (nur die ${…}-Verweise, keine Werte) an den Netz-Wächter: er prüft das
+# Modell von docker compose gegen scripts/netze/netzplan.json und vergleicht es mit seinem eigenen
+# YAML-Leser, den scripts/test/compose-networks.test.js unten ohne Docker benutzt.
+( set -a; source .env; set +a; ACME_EMAIL="${ACME_EMAIL:-ci@example.invalid}" docker compose -f docker-compose.yml config -q )
+docker compose -f docker-compose.yml config --no-interpolate --format json \
+  | docker run --rm -i -v "$PWD:/repo:ro" -w /repo node:24-alpine \
+      node scripts/netze/pruefen.js --compose-json - docker-compose.yml
+
 echo "== doku: node --test =="
 docker run --rm -v "$PWD/doku:/app:ro" -w /app node:24-alpine node --test
 
@@ -43,7 +55,12 @@ echo "== doku: API-Tests gegen Wegwerf-Datenbank (TEST_DB=1) =="
 # Umgebung des Aufrufers, argv bleibt frei davon (Audit 2026-09-21, N9).
 set -a; source .env; set +a
 docker build -q -t stack-doku doku >/dev/null
-PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
+# Netz der Datenbank: stack_db seit der Netz-Segmentierung (docs/betrieb/netze.md), davor
+# stack_internal. Die CI läuft vor dem Ausrollen gegen den laufenden Stack — bis der umgestellt
+# ist, gibt es nur das alte Netz. Beide sind internal: der Testcontainer erreicht nur Postgres.
+DB_NETZ=stack_db
+docker network inspect "$DB_NETZ" >/dev/null 2>&1 || DB_NETZ=stack_internal
+PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
   -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" \
   -v "$PWD/doku/agent27.test.js:/app/agent27.test.js:ro" \
   -v "$PWD/doku/demo-customers-db.test.js:/app/demo-customers-db.test.js:ro" \

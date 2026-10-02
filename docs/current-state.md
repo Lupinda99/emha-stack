@@ -291,6 +291,10 @@ doku/schema.sql         23 KB
 
 Netze: `web` (extern, von Caddy erreichbar) und `internal` (`internal: true`, kein Internetzugang). **PostgreSQL liegt ausschließlich in `internal`** — korrekt. Alle Anwendungs-Container liegen jedoch gemeinsam in `web`, sind also untereinander frei erreichbar; die Absicherung dagegen erfolgt nicht per Netzsegment, sondern per `X-Internal-Auth`-Shared-Secret pro Dienst (siehe A9).
 
+> Nachtrag 2026-10-02: überholt durch die Netz-Segmentierung Stufe 1 (`edge`, `db`, `auth-db`, `auth`,
+> `remote` — Authentik, MeshCentral und Postgres nur noch für die Dienste erreichbar, die sie brauchen),
+> siehe [betrieb/netze.md](betrieb/netze.md).
+
 Laufzeitstatus zum Erfassungszeitpunkt: alle 18 Container `healthy`.
 
 ### A5. Caddy-Routing

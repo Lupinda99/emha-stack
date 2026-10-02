@@ -53,7 +53,6 @@ shim docker '#!/bin/sh
 case "$*" in
   "version --format "*)   echo "${FAKE_DOCKER_VERSION:-27.1.1}" ;;
   "compose version --short") echo "${FAKE_COMPOSE_VERSION:-2.29.0}" ;;
-  "network inspect "*)    [ "${FAKE_NETZ_VORHANDEN:-0}" = 1 ] || exit 1 ;;
   "compose ps"*)          [ -n "${FAKE_COMPOSE_PS:-}" ] && echo "$FAKE_COMPOSE_PS" ;;
   # psql_super aus lib.sh: Existenzabfragen antworten aus FAKE_PG_ROLLE/FAKE_PG_DB; ein Aufruf
   # ohne -c (rolle_anlegen) bekommt sein SQL über stdin, das landet in FAKE_PSQL_STDIN.
@@ -268,13 +267,12 @@ pruefe_falsch "DNS zeigt woandershin" pruefe_dns "kunde.de"
 export FAKE_DNS_IP=""
 pruefe_falsch "DNS löst gar nicht auf" pruefe_dns "kunde.de"
 
-export FAKE_NETZ_VORHANDEN=1 DOCKER_LOG="$TMP/docker.log"
-: > "$DOCKER_LOG"
-netz_anlegen web >/dev/null
-pruefe_falsch "vorhandenes Netz wird nicht neu angelegt" grep -q "network create" "$DOCKER_LOG"
-export FAKE_NETZ_VORHANDEN=0
-netz_anlegen web >/dev/null
-pruefe_wahr "fehlendes Netz wird angelegt" grep -q "network create web" "$DOCKER_LOG"
+# Netz-Segmentierung (docs/betrieb/netze.md): alle Stack-Netze legt compose an, keines ist extern —
+# install.sh legt kein Netz mehr an (früher das externe „web"; netz_anlegen ist deshalb entfallen).
+export DOCKER_LOG="$TMP/docker.log"
+pruefe "install.sh legt kein Docker-Netz an" "0" "$(grep -cE 'network create|netz_anlegen' "$REPO/install.sh")"
+pruefe "docker-compose.yml deklariert kein externes Netz" "0" \
+       "$(sed -n '/^networks:/,/^[a-z]/p' "$REPO/docker-compose.yml" | grep -c 'external:')"
 
 # --- 8. Cron ---------------------------------------------------------------------------------------
 

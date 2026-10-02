@@ -51,15 +51,18 @@ if ! docker exec stack-postgresql-1 psql -U authentik -d postgres -Atc \"SELECT 
 fi
 set -a; source /opt/stack/.env; set +a
 docker rm -f doku-dev doku-dev-proxy >/dev/null 2>&1 || true
-# stack_internal ist ein internes Netz — dort lässt Docker keine Port-Freigabe zu. Deshalb wird
-# der Container erst im Standardnetz mit Freigabe angelegt, dann zusätzlich ans interne Netz
-# gehängt (für postgresql) und erst danach gestartet.
+# stack_db (vor der Netz-Segmentierung stack_internal, docs/betrieb/netze.md) ist ein internes
+# Netz — dort lässt Docker keine Port-Freigabe zu. Deshalb wird der Container erst im Standardnetz
+# mit Freigabe angelegt, dann zusätzlich ans interne Netz gehängt (für postgresql) und erst danach
+# gestartet.
 PGPASSWORD=\"\$PG_PASS\" docker create --name doku-dev --network bridge \
   -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD -e PGDATABASE=doku_dev \
   -e DOKU_ENCRYPTION_KEY -e INTERNAL_SECRET=dev-secret -e PUBLIC_BASE_URL=http://localhost:8099 \
   -e DOMAIN=localhost -e BRAND_NAME -e BRAND_WORDMARK -e BRAND_TAGLINE \
   -p 127.0.0.1:3998:3000 stack-doku-dev >/dev/null
-docker network connect stack_internal doku-dev
+DB_NETZ=stack_db
+docker network inspect \$DB_NETZ >/dev/null 2>&1 || DB_NETZ=stack_internal
+docker network connect \$DB_NETZ doku-dev
 docker start doku-dev >/dev/null
 docker run -d --name doku-dev-proxy --network host -v '$REMOTE_DIR':/w:ro -w /w \
   -e INTERNAL_SECRET=dev-secret -e DOMAIN=localhost -e BRAND_NAME -e BRAND_WORDMARK -e BRAND_TAGLINE \
