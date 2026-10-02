@@ -8114,6 +8114,8 @@ const RMM_MONTHLY_REPORT_PDF = {
 rmmMonthlyReportRoutes.register(app, { pool, requirePermission, logAudit, currentUser, pdf: RMM_MONTHLY_REPORT_PDF });
 // Grundschutz lesen und als PDF nachweisen (Paket G2): dieselben PDF-Hilfen wie der Monatsbericht.
 require("./lib/compliance-routes").register(app, { pool, requirePermission, logAudit, currentUser, pdf: RMM_MONTHLY_REPORT_PDF });
+// Köderdateien lesen (Paket H4): Karte der Geräteseite. Die Meldungen nimmt agent-extras.js an.
+require("./lib/canary-routes").register(app, { pool, requirePermission });
 const rmmMonthlyReportJob = rmmMonthlyReportRoutes.createMonthlyReportJob({
   listCustomers: () => rmmMonthlyReportRoutes.customersWithAgents(pool),
   buildReport: (customerId, month, opts) => rmmMonthlyReportRoutes.buildMonthlyReport(pool, customerId, month, opts),

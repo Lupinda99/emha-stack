@@ -63,6 +63,33 @@ Migrationen: doku 069 (Schlüssel, Signaturspalten), 070 (Vertrauensliste, Sperr
   signaturpflichtiger Befehle entstehen erst nach der Signatur. Der Unveränderlichkeits-Trigger der Skriptversionen
   lässt die Signaturspalten zu (signieren, nach einem Widerruf neu signieren).
 
+### Paket H4 „Grundschutz-2“ (2026-10-02): Köderdateien, Grundschutz mit Agent 2.8
+
+Migration doku 076 (`rmm_canary_hits`).
+
+#### Hinzugefügt
+- **doku – Köderdateien (ab Agent 2.8)**: Richtliniengruppe „Köderdateien“ (Vorgabe aus): an/aus, nur melden oder
+  melden und isolieren, Köder je Ordner (1–6), zusätzliche Ordner (je Zeile, lokal, höchstens 10), Bedenkzeit,
+  zusätzlich erreichbare Adressen, Totmannschalter — ablehnend geprüft mit denselben Grenzen wie der Agent und als
+  ein Block `canary` im Heartbeat (Adressen wie im Vorfall-Modus).
+- **Köder-Meldung → Vorfall**: `POST /api/agent/v1/help` mit `kind: "canary"` wird ein Treffer (`rmm_canary_hits`),
+  ein Vorfall (Ransomware-Verdacht, Automatik angehalten) und ein kritischer Vorfall-Alarm, der auch im
+  Wartungsfenster meldet; Ticket nach „Automatische Vorgänge“; Ereignis `rmm.canary_triggered` (nicht für
+  Demo-Kunden, ohne Pfad und Benutzer). Kommt auch von Agenten in Quarantäne, die auf Freigabe warten oder keinem
+  Doku-Gerät zugeordnet sind, an (bisher 403/409). Meldet der Agent „isoliert durch Köder“, übernimmt der Vorfall
+  den Stand; aufgehoben wird wie immer im Vorfall.
+- **Anzeige**: Karte „Köderdateien“ auf der Geräteseite (Richtlinie und Herkunft, Agent-Version, offener Vorfall,
+  Treffer 30 Tage mit Zeichen und Wort), Treffer in der Zeitleiste des Vorfalls (Quelle „Köderdatei“), Hinweis in
+  „Heute“ mit Sprung zum Gerät. Demo: Musterbau mit Köderdateien an (nur melden).
+
+#### Geändert
+- **Grundschutz mit Agent 2.8**: mit gemeldetem Block heißt `screen_lock_minutes: null` „keine Bildschirmsperre
+  vorgegeben“ (Abweichung) — so liefert es der Agent; andere fehlende Werte stehen als „unbekannt“ mit Grund statt
+  „ab Agent 2.8“. Vertrag `docs/rmm/grundschutz-felder.md` angeglichen.
+- **Vorfall-Modus**: Vorfälle eines Agenten ohne Doku-Gerät lassen sich vom Server aufheben; Abschluss schließt auch
+  Köder-Alarme, die am Vorfall hängen; die Arbeitsliste führt von jedem Köder-Alarm zu seinem Vorfall.
+- Aufbewahrung: Köder-Treffer solange der Vorfall offen ist und ein Jahr danach.
+
 ### Welle G (2026-10-02): Grundschutz, Wartungsserien, Qualitätspaket Service Desk, Härtung
 
 Aus den Paketen G2 Grundschutz, G1 Wartung-Delta, Q1 Qualität Service Desk und H1 Härtung klein.

@@ -528,18 +528,52 @@ aufgesetzt wird).
 > Skripte stehen auch einzeln in der Skriptbibliothek (Kategorie „Vorfall“), ohne „Wirklich …“
 > prüfen sie nur.
 
-> [!hinweis] **Köderdateien (ab Agent 2.8, Vorgabe aus).** Eingeschaltet in der Richtlinie legt der
-> Agent drei unauffällige Dateien (etwa „!Archiv_Rechnungen_2023.xlsx“) in „Öffentliche Dokumente“ und
-> in die Dokumente der angemeldeten Benutzer — nicht in OneDrive-Ordner. Niemand hat einen Grund, sie
-> zu ändern; eine Verschlüsselungssoftware fasst sie als Erstes an. Wird eine geändert, umbenannt oder
-> gelöscht, kommt sofort ein Alarm mit Datei, Prozess und angemeldetem Benutzer (bis die eigene
-> Köder-Ansicht da ist als „Hilfe angefordert von Köderdatei (Ransomware-Verdacht)“). Öffnen und Lesen
-> löst nichts aus, Speichern schon. Steht die Richtlinie auf „isolieren“, isoliert sich das Gerät selbst,
-> sobald **mindestens zwei** Köder verändert oder umbenannt wurden — eine Verschlüsselung erwischt sie in
-> Sekunden, ein neugieriger Benutzer meist nur einen (dann gibt es nur den Alarm; Löschen meldet ebenfalls
-> nur). Isoliert wird mit demselben Skript wie oben, nur unser Server bleibt erreichbar. Aufheben wie
-> gewohnt im Vorfall („Isolierung aufheben“) oder mit dem Skript „unisolate-device“. Schaltest du die
-> Köder aus, räumt der Agent sie weg (eine veränderte Datei bleibt als Beweis liegen).
+### Köderdateien: Frühwarnung vor Verschlüsselung (ab Agent 2.8)
+
+Der Agent legt einige unauffällige Dateien mit verlockenden Namen ab (etwa
+`!Archiv_Rechnungen_2023.xlsx`, `Zugangsdaten_alt.docx`) — in die Öffentlichen Dokumente, in die
+Dokumente jedes angemeldeten Benutzers und in zusätzliche Ordner aus der Richtlinie. Niemand hat einen
+Grund, sie zu ändern; eine Verschlüsselungssoftware fasst sie als erste an. OneDrive-, Netzwerk- und
+Systemordner bleiben aus (die Synchronisation würde fehlalarmieren). Öffnen ohne Speichern, das Attribut
+„versteckt“ oder ein Virenscanner lösen nichts aus.
+
+**Einschalten** in der Richtlinie (Globale Einstellungen, Geräterolle, Kunde, Standort oder Gerät), Gruppe
+**Köderdateien**; Vorgabe ist **aus**:
+
+| Feld | Bedeutung |
+|---|---|
+| Köderdateien | an/aus |
+| Bei Auslösung | **nur melden** oder **melden und Gerät isolieren** |
+| Köder je Ordner | 1 bis 6 (Vorgabe 3) |
+| Zusätzliche Ordner | ein lokaler Ordner je Zeile, z. B. `D:\Daten` oder `%PUBLIC%\Daten` — keine Freigaben, keine Platzhalter, höchstens 10 |
+| Bedenkzeit vor dem Isolieren | 0 bis 900 Sekunden; wird die Richtlinie in der Zeit auf „nur melden“ gestellt, bricht der Agent ab |
+| Beim Isolieren zusätzlich erreichbar | z. B. ein Proxy (unser Server und die Fernsteuerung bleiben immer erreichbar) |
+| Totmannschalter | 0 bis 168 Stunden (Vorgabe 24, 0 = aus), wie im Vorfall |
+
+**Was passiert**: ändert, verschiebt oder löscht etwas einen Köder, meldet der Agent das binnen Sekunden
+— mit Datei, Prozess (etwa `WINWORD.EXE`) und angemeldetem Benutzer. doku öffnet dann von selbst einen
+**Vorfall** (Ransomware-Verdacht, Automatik angehalten — wie oben) und einen **kritischen Alarm**
+„Köderdatei ausgelöst …“, der auch im Wartungsfenster meldet; ein Ticket entsteht nach dem Schalter
+„Automatische Vorgänge“ der Kundenakte. Weitere Treffer derselben Auslösung führen den Alarm nach
+(„Treffer bisher: …“) statt neue zu öffnen. Ist für das Gerät schon ein Vorfall offen, hängen die Treffer
+an diesem, und ein eigener Köder-Alarm sorgt dafür, dass es trotzdem jemand erfährt.
+
+**Isolieren** nur bei „melden und Gerät isolieren“, und erst bei eindeutigem Bild: zwei verschiedene Köder
+binnen 10 Minuten geändert oder umbenannt (gibt es nur einen, genügt er). Löschen und Wegverschieben
+melden nur. Isoliert wird erst, wenn die Meldung bei uns angekommen ist. Der Vorfall zeigt dann
+„isoliert“ (Zeitleiste: „Isoliert durch Köderdatei“); **aufgehoben wird im Vorfall** mit
+„Isolierung aufheben …“ — das braucht „Skripte und Befehle“ in der Richtlinie, sonst bleiben
+Totmannschalter und Rücknahme-Skript.
+
+Die Meldung kommt **immer** an — auch von einem Agenten in Quarantäne, einem, der noch auf Freigabe
+wartet (den zuerst freigeben, dann aufheben), und einem, der keinem Doku-Gerät zugeordnet ist (dann
+hängt der Vorfall am Agenten und steht unter **Alarme → Vorfälle**).
+
+**Wo du es siehst**: Geräteseite › Überblick, Karte **Köderdateien** (an/aus und woher, ob der Agent es
+schon kann, offener Vorfall, Treffer der letzten 30 Tage — jeweils mit Zeichen und Wort), die Zeitleiste
+des Vorfalls (Quelle „Köderdatei“), Alarmliste und „Heute“. Ein **Fehlalarm** (jemand hat die Datei
+geöffnet und gespeichert): Vorfall mit Ergebnis abschließen — das schließt auch den Alarm. Der Agent legt
+einen ausgelösten Köder nach einer Stunde neu; die veränderte Datei bleibt als Beweis liegen. Schaltest du die Köder aus, räumt der Agent sie weg.
 
 ## Windows Update: Notbremse und Gesundheits-Tor
 
@@ -1170,6 +1204,8 @@ Administratoren zählt ohne `\` nur der Kontoname (`Administrator`), mit `\` der
 **– unbekannt**. Unbekannt heißt: es gibt noch keinen aktuellen Messwert (älter als 30 Tage zählt nicht),
 oder der Agent liefert das Feld noch nicht — lokale Administratoren, Remotedesktop, SMBv1 und
 Bildschirmsperre kommen mit **Agent 2.8**. Unbekannt zählt nie als erfüllt und nie in den Prozentwert.
+Meldet ein Agent 2.8 einen Wert nicht, steht der Grund dabei (etwa „SMBv1-Zustand nicht ermittelbar“); eine
+**fehlende Bildschirmsperre** meldet er als „keine Vorgabe“ — das ist eine Abweichung, kein „unbekannt“.
 
 **Wo du es siehst**
 

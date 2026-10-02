@@ -9,6 +9,9 @@
 //
 // Rein und datenbankfrei, damit die Vererbung ohne Datenbank testbar ist.
 
+// Köderdateien (Paket H4): Prüfregeln und Agent-Block. Selbst rein (lädt lib/incidents.js erst beim Aufruf).
+const canary = require("./lib/canary");
+
 const SCOPES = ["global", "role", "customer", "location", "device"];
 // Oberflächen-Namen (Auftrag doku-rmm 2026-09-29, „weniger Begriffe"): die globale Ebene heißt
 // überall „Globale Einstellungen", der eingebaute Wert ohne jede Ebene „Werkseinstellung".
@@ -165,6 +168,23 @@ const SETTINGS = {
                       valueLabels: { "emha-admin": "eigenes Konto emha-admin (wird angelegt)", builtin: "eingebautes Administratorkonto" } },
   lapsRotateDays:   { showIf: { lapsEnabled: [true] }, group: "Sicherheit", label: "LAPS: neues Kennwort alle … Tage", type: "int", min: 1, max: 365, default: 30, agent: true },
 
+  // Seit Agent 2.8 (Paket H4): Köderdateien. Gehen NICHT einzeln an den Agenten (kein `agent: true`),
+  // sondern als ein Block `canary` (agentView unten, lib/canary.js). Grenzen wie im Agenten.
+  canaryEnabled:    { group: "Köderdateien", label: "Köderdateien (Ransomware-Frühwarnung)", type: "bool", default: false,
+                      help: "Ab Agent 2.8: legt einige unauffällige Dateien in die Dokumente und meldet sofort, wenn etwas sie ändert, umbenennt oder löscht — Vorfall-Alarm, auch im Wartungsfenster. OneDrive- und Netzwerkordner bleiben aus." },
+  canaryAction:     { showIf: { canaryEnabled: [true] }, group: "Köderdateien", label: "Bei Auslösung", type: "enum", values: ["alert", "isolate"], default: "alert",
+                      valueLabels: { alert: "nur melden", isolate: "melden und Gerät isolieren" },
+                      help: "Isoliert wird erst, wenn zwei verschiedene Köder binnen 10 Minuten geändert oder umbenannt wurden, und nur nach angekommener Meldung. Löschen meldet nur. Aufheben im Vorfall („Isolierung aufheben“) — dafür braucht die Fernwartung „Skripte und Befehle“." },
+  canaryCount:      { showIf: { canaryEnabled: [true] }, group: "Köderdateien", label: "Köder je Ordner", type: "int", min: 1, max: 6, default: 3 },
+  canaryPaths:      { showIf: { canaryEnabled: [true] }, group: "Köderdateien", label: "Zusätzliche Ordner", type: "pathlist", max: 10, default: [],
+                      help: "Immer dabei: Öffentliche Dokumente und die Dokumente jedes angemeldeten Benutzers. Hier lokale Ordner wie D:\\Daten oder %PUBLIC%\\Daten — keine Freigaben, keine Platzhalter." },
+  canaryIsolateDelaySeconds: { showIf: { canaryEnabled: [true], canaryAction: ["isolate"] }, group: "Köderdateien", label: "Bedenkzeit vor dem Isolieren (Sekunden)", type: "int", min: 0, max: 900, default: 0,
+                      help: "Wird die Richtlinie in dieser Zeit auf „nur melden“ gestellt, bricht der Agent die Isolierung ab." },
+  canaryAllowHosts: { showIf: { canaryEnabled: [true], canaryAction: ["isolate"] }, group: "Köderdateien", label: "Beim Isolieren zusätzlich erreichbar", type: "hostlist", max: 10, default: [],
+                      help: "Der eigene Server und die Fernsteuerung bleiben immer erreichbar (wie im Vorfall-Modus). Hier z. B. ein Proxy." },
+  canaryDeadmanHours: { showIf: { canaryEnabled: [true], canaryAction: ["isolate"] }, group: "Köderdateien", label: "Totmannschalter (Stunden)", type: "int", min: 0, max: 168, default: 24,
+                      help: "So viele Stunden ohne Kontakt zum Server hebt das Gerät die Isolierung selbst auf. 0 = aus." },
+
   // Seit Agent 2.6 (Kap. 99): Benutzer.
   trayEnabled:      { group: "Benutzer", label: "Symbol in der Taskleiste", type: "bool", default: true, agent: true },
   userHelpEnabled:  { showIf: { trayEnabled: [true] }, group: "Benutzer", label: "„Hilfe anfordern“ im Taskleistensymbol", type: "bool", default: true, agent: true },
@@ -244,6 +264,12 @@ function validateLayer(input) {
       if (bad !== undefined) return { error: `${def.label}: „${String(bad).slice(0, 60)}“ ist keine gültige Paket-ID.` };
       out[key] = [...new Map(value.map((x) => [x.toLowerCase(), x])).values()];
       continue;
+    } else if (def.type === "pathlist" || def.type === "hostlist") {
+      // Köderdateien (Paket H4): lokale Ordner bzw. Hostnamen/IPv4 — dieselben Regeln wie im Agenten.
+      const r = def.type === "pathlist" ? canary.checkPaths(value, def.label) : canary.checkHosts(value, def.label);
+      if (r.error) return { error: r.error };
+      out[key] = r.value;
+      continue;
     }
     out[key] = value;
   }
@@ -317,6 +343,8 @@ function allows(values, capability, level = "") {
 function agentView(values) {
   const out = {};
   for (const [key, def] of Object.entries(SETTINGS)) if (def.agent) out[key] = values[key];
+  // Köderdateien (Agent 2.8, Paket H4): ein Block statt Einzelwerten, Feldnamen wie im Agenten.
+  out.canary = canary.agentBlock(values);
   return out;
 }
 

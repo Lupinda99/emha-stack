@@ -210,4 +210,90 @@ if (!enabled) {
     assert.equal((await send({ scriptVersion: 3, server: { hostname: "PC-SEC" }, security: "kaputt" })).status, 200);
     assert.equal((await q(`SELECT data FROM rmm_device_security WHERE agent_id = $1`, [en.agentId])).rows[0].data.rdp_enabled, true);
   });
+
+  // Paket H4: der gebaute Agent 2.8 (agent/README.md §2.8 „Grundschutz-Felder“, SecurityParseTests) schickt das
+  // Vollinventar (ExportRoot) mit dem Block `security` — Feldnamen identisch, null je Feld, Zeit mit Millisekunden.
+  test("Agent 2.8: Beispiel-Upload nach der Feldtabelle des Agenten wird bewertet — Abweichungen, null je Feld, dann alles erfüllt", async () => {
+    const compliance = require("./lib/compliance");
+    const C28 = (await q(`INSERT INTO customers (name) VALUES ('Agent28 KG') RETURNING id`)).rows[0].id;
+    const g28 = (await q(`INSERT INTO general_devices (customer_id, name, geraetetyp) VALUES ($1, 'PC-28', 'PC') RETURNING id`, [C28])).rows[0].id;
+    const token = agentApi.newToken();
+    await q(`INSERT INTO rmm_enrollment_profiles (customer_id, name, token_hash) VALUES ($1, 'p28', $2)`, [C28, agentApi.sha256(token)]);
+    const en = await (await fetch(`${base}/api/agent/v1/enroll`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ hostname: "PC-28", machineGuid: "guid-28", smbiosUuid: "uuid-28" }),
+    })).json();
+    await q(`UPDATE rmm_agents SET status = 'active', approval_pending_at = NULL, general_device_id = $2, agent_version = '2.8.0' WHERE id = $1`, [en.agentId, g28]);
+    const v = compliance.validateRules({
+      smb1_disabled: { active: true, severity: "high", config: { applies_to: "all" } },
+      rdp_disabled_or_nla: { active: true, severity: "high", config: { applies_to: "all" } },
+      local_admins_allowlist: { active: true, severity: "high", config: { allowed: ["Administrator", "MUSTER\\Domänen-Admins"], applies_to: "all" } },
+      screen_lock_max_minutes: { active: true, severity: "medium", config: { minutes: 15, applies_to: "all" } },
+      defender_tamper_protection: { active: true, severity: "medium", config: { applies_to: "all" } },
+      firewall_all_profiles: { active: true, severity: "high", config: { applies_to: "all" } },
+    });
+    assert.equal(v.error, undefined);
+    const pid = (await q(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{}'::jsonb) RETURNING id`, [C28])).rows[0].id;
+    for (const [kind, r] of Object.entries(v.rules)) {
+      await q(`INSERT INTO rmm_policy_rules (policy_id, kind, config, severity, active) VALUES ($1, $2, $3, $4, $5)`, [pid, kind, JSON.stringify(r.config), r.severity, r.active]);
+    }
+    // Zeitformat des Agenten: yyyy-MM-ddTHH:mm:ss.fffZ (SecurityCollector.cs).
+    const at = new Date(Date.now() - 5 * 60000).toISOString();
+    const exportRoot = (security) => ({
+      scriptVersion: 3,
+      collector: { version: "2.8.0", collectedAt: at, ranAsAdmin: true, modules: [{ name: "Grundschutz", status: "ok", detail: "", items: 7 }] },
+      server: { hostname: "PC-28", domain: "MUSTER", os: "Windows 11 Pro", ipAddresses: [], macAddresses: [], manufacturer: "", model: "", serialNumber: "", roles: [], deviceType: "Desktop", machineGuid: "guid-28", smbiosUuid: "uuid-28", adObjectGuid: "" },
+      network: { dns: "", gateway: "", ipRangeHint: "" }, users: [], computers: [], vms: [], printers: [], dhcpReservations: [], dnsRecords: [],
+      security,
+    });
+    const upload = async (security) => {
+      const r = await fetch(`${base}/api/agent/v1/inventory`, { method: "POST", headers: { authorization: `Bearer ${en.credential}`, "content-type": "application/json" }, body: JSON.stringify(exportRoot(security)) });
+      assert.equal(r.status, 200);
+      await store.evaluate(db.pool, { agentIds: [en.agentId], emit: false, log: null });
+      const d = await store.deviceCompliance(db.pool, { agentId: en.agentId, customerId: C28 });
+      return Object.fromEntries(d.items.map((it) => [it.kind, it]));
+    };
+
+    // 1. Lücken: RDP an ohne NLA, Firewall Öffentlich aus, Bildschirmsperre 30 min, ein gelöschtes Konto (SID) bei den Admins.
+    let s = await upload({
+      local_admins: ["Administrator", "MUSTER\\Domänen-Admins", "S-1-5-21-1-2-3-1107"], rdp_enabled: true, rdp_nla: false, smb1_enabled: false,
+      defender_tamper_protection: true, firewall_profiles: { domain: true, private: true, public: false }, screen_lock_minutes: 30, collected_at: at,
+    });
+    assert.equal(s.smb1_disabled.state, "ok");
+    assert.equal(s.rdp_disabled_or_nla.state, "deviation");
+    assert.equal(s.local_admins_allowlist.state, "deviation");
+    assert.match(s.local_admins_allowlist.detail.text, /S-1-5-21-1-2-3-1107/);
+    assert.equal(s.screen_lock_max_minutes.state, "deviation");
+    assert.match(s.screen_lock_max_minutes.detail.text, /nach 30 Minuten \(erlaubt: 15\)/);
+    assert.equal(s.firewall_all_profiles.state, "deviation");
+    assert.match(s.firewall_all_profiles.detail.text, /Öffentlich/);
+    assert.equal(s.defender_tamper_protection.state, "ok");
+    for (const it of Object.values(s)) assert.notEqual(it.detail && it.detail.hint, "agent28", `${it.kind}: kein „ab Agent 2.8“ mehr`);
+
+    // 2. Null je Feld: Bildschirmsperre null = keine Vorgabe (Abweichung); SMBv1 null = nicht ermittelbar;
+    //    Manipulationsschutz null = kein Defender (unbekannt); Firewall-Objekt null = Ersatzquelle oder unbekannt.
+    s = await upload({
+      local_admins: ["Administrator"], rdp_enabled: false, rdp_nla: null, smb1_enabled: null, defender_tamper_protection: null,
+      firewall_profiles: null, screen_lock_minutes: null, collected_at: at,
+    });
+    assert.equal(s.screen_lock_max_minutes.state, "deviation");
+    assert.match(s.screen_lock_max_minutes.detail.text, /Keine Bildschirmsperre vorgegeben/);
+    assert.equal(s.smb1_disabled.state, "unknown");
+    assert.match(s.smb1_disabled.detail.text, /nicht ermitteln/);
+    assert.equal(s.defender_tamper_protection.state, "unknown");
+    assert.equal(s.rdp_disabled_or_nla.state, "ok", "RDP aus — NLA egal");
+    assert.equal(s.local_admins_allowlist.state, "ok");
+
+    // 3. Genau der Block aus dem Test des Agenten (Security_block_serializes_with_the_agreed_field_names), nur mit Sperre.
+    s = await upload({
+      local_admins: ["Administrator"], rdp_enabled: false, rdp_nla: true, smb1_enabled: false, defender_tamper_protection: null,
+      firewall_profiles: { domain: true, private: true, public: true }, screen_lock_minutes: 10, collected_at: at,
+    });
+    for (const kind of ["smb1_disabled", "rdp_disabled_or_nla", "local_admins_allowlist", "screen_lock_max_minutes", "firewall_all_profiles"]) {
+      assert.equal(s[kind].state, "ok", kind);
+    }
+    const row = (await q(`SELECT data, collected_at FROM rmm_device_security WHERE agent_id = $1`, [en.agentId])).rows[0];
+    assert.deepEqual(Object.keys(row.data).sort(), ["defender_tamper_protection", "firewall_profiles", "local_admins", "rdp_enabled", "rdp_nla", "screen_lock_minutes", "smb1_enabled"]);
+    assert.equal(new Date(row.collected_at).toISOString(), at, "Erhebungszeit des Agenten in eigener Spalte");
+  });
 }
