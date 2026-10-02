@@ -99,8 +99,10 @@ Ausnahme: seine Nutzer sind Kunden, keine Authentik-Konten — siehe
    emha selbst, ein Kunde lässt das weg).
 
    **Was währenddessen passiert:** `.env` wird aus `.env.example` mit allen nötigen Secrets erzeugt
-   (`openssl rand -hex 32`, Datei danach `chmod 600`), die Docker-Netze und Datenverzeichnisse unter
-   `/opt/` werden angelegt, alle Images werden gebaut, Postgres startet zuerst und bekommt die
+   (`openssl rand -hex 32`, Datei danach `chmod 600`), das externe Docker-Netz `staging-link` und die
+   Datenverzeichnisse unter `/opt/` werden angelegt (die getrennten Netze `edge`, `db`, `auth`,
+   `auth-db`, `remote` legt compose selbst an, siehe [netze.md](netze.md)), alle Images werden
+   gebaut, Postgres startet zuerst und bekommt die
    App-Rollen/Datenbanken, danach starten alle Dienste. Zuletzt wendet der Installer die
    Authentik-Blueprints an (Zugriffskontrolle, Branding, Härtung) und legt den ersten
    Administrator-Account an. Ein zweiter Lauf von `install.sh` ist ungefährlich: vorhandene `.env`,

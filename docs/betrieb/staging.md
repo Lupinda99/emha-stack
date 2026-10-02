@@ -8,6 +8,7 @@ Seit 2026-09-16 läuft ein zweiter, vollständiger Stack auf demselben VPS:
 | Compose-Projekt | `stack` | `staging` (`docker-compose.yml` + `docker-compose.staging.yml`) |
 | Hosts | `*.emha.app` | `*.staging.emha.app` (z. B. `doku.staging.emha.app`) |
 | TLS | eigener Caddy, Port 80/443 | **Produktiv-Caddy** terminiert und reicht per HTTP über das Netz `staging-link` an `staging-caddy-1` weiter |
+| Docker-Netze | `stack_edge`, `stack_db`, … | `staging_edge`, `staging_db`, … — eigene, von compose angelegt ([netze.md](netze.md)) |
 | Datenbank | `stack-postgresql-1` | `staging-postgresql-1`, eigene Rollen/Passwörter, **keine Kundendaten** |
 | Secrets | `/opt/stack/.env` | `/opt/stack-staging/.env` — alle neu erzeugt, keine API-Keys (Anthropic/ElevenLabs/Azure leer) |
 | SSO | authentik | eigenes authentik mit **Kopie der Konfiguration** (Provider, Gruppen, Benutzer, TOTP) — Hosts umgeschrieben, Sitzungen/Tokens/Ereignisse gelöscht |
@@ -34,7 +35,7 @@ für Tests unerheblich, für ein „echtes" zweites Produkt wäre das der nächs
 ## Einmalige Einrichtung (bereits erledigt, für einen neuen Host)
 
 ```bash
-docker network create staging-link && docker network create staging-web
+docker network create staging-link     # einziges externes Netz; die übrigen legt compose an (staging_edge …, docs/betrieb/netze.md)
 git clone git@github-emha:Lupinda99/emha-stack.git /opt/stack-staging
 # .env nach .env.example anlegen, alle Werte neu (openssl rand -hex 24), DOMAIN=staging.emha.app
 cd /opt/stack-staging && scripts/staging/make-caddyfile.sh

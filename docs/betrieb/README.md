@@ -15,6 +15,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | **Geheimnisse & Rotation** | [secrets.md](secrets.md) | Secret-Manifest (jedes Geheimnis mit Zweck, Diensten, Rotationsweg, Intervall), Rotationsprotokoll + Einstellungen → System, `rotate-secret.sh`, `rotate-meshcentral-admin.sh`, Log-Wächter |
 | Schlüsselrotation (settings) | [schluesselrotation.md](schluesselrotation.md) | `SETTINGS_ENCRYPTION_KEY` tauschen ohne Neueingabe: alter Schlüssel nach `_RETIRED`, Neustart, Selbsttest/Umschlüsselung im Log |
 | Dienst-zu-Dienst-Auth | [service-auth.md](service-auth.md) | Ed25519-Tokens je App (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`), `scripts/secrets/add-service-keys.sh`, Übergang, `SERVICE_AUTH_STRICT`, Rotation |
+| **Netz-Segmentierung** | [netze.md](netze.md) | Docker-Netze `edge`/`db`/`auth-db`/`auth`/`remote`, wer welchen Dienst erreicht, Kanten-Tabelle (`scripts/netze/netzplan.json`), Wächter, Runbook Umstellung/Prüfung/Rückweg |
 | Microsoft 365 anbinden | [m365.md](m365.md) | App-Registrierung (mandantenfähig), Berechtigungen, Zustimmung je Kunde, Demo-Modus, Fehlerbilder, GDAP als Option |
 | Zentrales Protokoll | [protokoll.md](protokoll.md) | Kopie aller App-Protokolle mit Hash-Kette, „Kette prüfen", Tagesanker, Aufbewahrung, `PORTAL_AUDIT_SECRET` |
 | **Aufbewahrung & Löschen** | [aufbewahrung.md](aufbewahrung.md) | Fristen je Datenart (Protokoll 730 Tage, Exporte 24 h/90 Tage, Papierkörbe), Schwärzen im zentralen Protokoll beim endgültigen Löschen, Prüfbefehle |
