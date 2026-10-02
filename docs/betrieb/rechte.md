@@ -18,6 +18,17 @@
 > Vorlagen **Techniker** und **Techniker mit RMM-Vollzugriff** bekommen alle drei ausdrücklich
 > zurück, **Werkstatt** nur `doku.secrets`/`doku.secrets-edit` (nicht `doku.export`); siehe
 > `TECH_EXTRA`/`DOKU_SECRETS` in `settings/lib/roles.js`.
+>
+> **Seit 2026-10-02 (Paket H1, agent-sicherheit.md §9.3 Nr. 3): `rmm.view` ist kein Standardrecht
+> mehr.** Neue Installationen legen die Standard-Rolle ohne `rmm.view` an, neue Rollen starten ohne;
+> alle Vorlagen (auch Werkstatt, jetzt ausdrücklich) behalten es. Bestehende Rollen speichern ihre
+> Rechte ausdrücklich (`roles.permissions_json`) — auf einer bestehenden Installation ändert sich für
+> niemanden etwas, ein Datenumbau ist nicht nötig. Ausnahme: fehlt einer bestehenden Installation die
+> Standard-Rolle noch, wird sie mit den Rechten von damals angelegt (`FORMER_STANDARD_KEYS`). In doku
+> gilt ohne Rolle: Gruppenlogik, die Standard-Rolle nimmt `rmm.view` weg, wenn sie es nicht hat —
+> außer bei `rmm-operator`/`rmm-admin`, die es ausdrücklich gewähren (`permissions.resolvePermissions`,
+> Tests `doku/rmm-view-standard.test.js`, `settings/test/rmm-view-standard.test.js`). Wer RMM nicht
+> mehr jedem Angemeldeten zeigen will, schaltet `rmm.view` in der Standard-Rolle aus.
 
 Stand 2026-09-16 (D2 aus dem Rundumschlag-Plan). Quelle der Wahrheit: `doku/permissions.js`,
 Tests in `doku/permissions.test.js`. Die Auswertung passiert **nur serverseitig** (Masterplan

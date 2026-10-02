@@ -6,16 +6,22 @@
 # aber weiter, bis es geändert wird — dieses Skript verwirft es:
 #   1. erzeugt ein neues Zufallskennwort (32 Zeichen, nie ausgegeben, nie in einer Befehlszeile:
 #      es geht nur als Umgebungsvariable an docker),
-#   2. hält remote kurz an und setzt es mit `meshcentral --resetaccount emha --pass` im Container
-#      (die Agenten verbinden sich danach von selbst neu),
-#   3. startet remote und prüft per meshctrl: Anmeldung mit dem Login-Schlüssel (der Weg von doku)
-#      und mit dem neuen Kennwort,
-#   4. ersetzt den Wert von REMOTE_ADMIN_PASS in der .env, falls die Zeile existiert (nie anzeigen;
+#   2. prüft, solange remote noch läuft, alles Vorbereitende (Konfiguration im Container, Anmeldung
+#      mit dem Login-Schlüssel) — erst dann wird remote angehalten, die Ausfallzeit bleibt kurz,
+#   3. setzt es mit `meshcentral --resetaccount emha --pass` in einem Einweg-Container, begrenzt auf
+#      --reset-wait Sekunden (Vorgabe 90; harte Grenze --reset-timeout, Vorgabe 30 s mehr). Erfolg
+#      erkennt das Skript an MeshCentrals „Done.“, nicht am Ende des Prozesses — der Starter-Prozess
+#      von MeshCentral bleibt danach stehen (Paket H1, Zusatzpunkt 7; scripts/secrets/lib.sh). Ohne
+#      Bestätigung: remote wieder starten, .env unverändert, Ausgabe ohne Kennwort zeigen, Abbruch,
+#   4. startet remote und prüft per meshctrl: Anmeldung mit dem Login-Schlüssel (der Weg von doku)
+#      und mit dem neuen Kennwort (die Agenten verbinden sich von selbst neu),
+#   5. ersetzt den Wert von REMOTE_ADMIN_PASS in der .env, falls die Zeile existiert (nie anzeigen;
 #      ohne Zeile bleibt das Kennwort ungespeichert, ein Formular-Login als emha ist dann nicht vorgesehen),
-#   5. vermerkt die Rotation im Rotationsprotokoll.
+#   6. vermerkt die Rotation im Rotationsprotokoll.
 # doku braucht keinen Neustart: es öffnet den Steuerkanal je Vorgang neu und nutzt das Kennwort nicht.
 #
 #   scripts/secrets/rotate-meshcentral-admin.sh [--env <.env>] [--wait <sekunden>]
+#                                               [--reset-wait <sekunden>] [--reset-timeout <sekunden>]
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -24,14 +30,22 @@ source scripts/secrets/lib.sh
 
 ENV_FILE=".env"
 WAIT=180
+RESET_WAIT=90
+RESET_TIMEOUT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --env) ENV_FILE="${2:?--env braucht einen Pfad}"; shift 2 ;;
     --wait) WAIT="${2:?--wait braucht Sekunden}"; shift 2 ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --reset-wait) RESET_WAIT="${2:?--reset-wait braucht Sekunden}"; shift 2 ;;
+    --reset-timeout) RESET_TIMEOUT="${2:?--reset-timeout braucht Sekunden}"; shift 2 ;;
+    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unbekannte Option $1" >&2; exit 2 ;;
   esac
 done
+for n in "$WAIT" "$RESET_WAIT" "${RESET_TIMEOUT:-1}"; do
+  [[ "$n" =~ ^[1-9][0-9]{0,4}$ ]] || { echo "Wartezeiten als ganze Sekunden angeben." >&2; exit 2; }
+done
+RESET_TIMEOUT="${RESET_TIMEOUT:-$((RESET_WAIT + 30))}"
 [ -f "$ENV_FILE" ] || { echo "Keine $ENV_FILE gefunden." >&2; exit 1; }
 command -v docker >/dev/null || { echo "docker fehlt." >&2; exit 1; }
 command -v openssl >/dev/null || { echo "openssl fehlt." >&2; exit 1; }
@@ -59,12 +73,55 @@ login_pass_ok() {
   meshctrl_ok -e P remote sh -c 'cd /opt/meshcentral && node meshcentral/meshctrl.js --url ws://127.0.0.1:4430 --loginuser emha --loginpass "$P" serverinfo'
 }
 
+# Vorbereitung, solange remote noch läuft: erst wenn hier alles passt, wird es angehalten.
+echo "== Vorbereitung prüfen (remote läuft weiter)"
+if ! stack_compose exec -T remote test -f /opt/meshcentral/meshcentral-data/config.json >/dev/null 2>&1; then
+  echo "remote läuft nicht oder die MeshCentral-Konfiguration fehlt — nichts geändert." >&2
+  exit 1
+fi
+if ! login_key_ok; then
+  echo "Anmeldung mit REMOTE_LOGIN_KEY scheitert schon vor der Rotation — nichts geändert; docker compose logs remote prüfen." >&2
+  exit 1
+fi
+echo "   Konfiguration da, Login-Schlüssel ok"
+
 echo "== remote anhalten (Agenten verbinden sich danach neu)"
 stack_compose stop remote >/dev/null
-echo "== Kennwort von emha setzen"
-stack_compose run --rm --no-deps --entrypoint sh -e P remote -c \
-  'cd /opt/meshcentral && node meshcentral/meshcentral --configfile meshcentral-data/config.json --resetaccount emha --pass "$P" >/dev/null 2>&1' \
-  || { stack_compose start remote >/dev/null || true; echo "Zurücksetzen fehlgeschlagen — remote wieder gestartet, .env unverändert." >&2; exit 1; }
+
+echo "== Kennwort von emha setzen (höchstens ${RESET_WAIT} s)"
+# Einweg-Container mit festem Namen, damit er nach einer harten Zeitüberschreitung sicher wegkommt.
+RESET_NAME="remote-kennwort-$$"
+reset_file="$(mktemp)"
+MESH_RESET_WAIT="$RESET_WAIT"
+export MESH_RESET_WAIT
+stack_compose run --rm --no-deps -T --name "$RESET_NAME" --entrypoint sh -e P -e MESH_RESET_WAIT remote \
+  -c "$(mesh_reset_inner_script)" >"$reset_file" 2>&1 &
+reset_pid=$!
+# Harte Grenze: hängt schon der Aufruf selbst (Abbild, Docker), beendet ihn der Wächter.
+( sleep "$RESET_TIMEOUT"; kill "$reset_pid" ) >/dev/null 2>&1 &
+watch_pid=$!
+reset_rc=0
+wait "$reset_pid" || reset_rc=$?
+kill "$watch_pid" >/dev/null 2>&1 || true
+reset_out="$(cat "$reset_file")"
+rm -f "$reset_file"
+verdict="$(mesh_reset_verdict "$reset_out")"
+if [ "$verdict" != ok ]; then
+  docker rm -f "$RESET_NAME" >/dev/null 2>&1 || true
+  stack_compose start remote >/dev/null || true
+  case "$verdict" in
+    extern) why="MeshCentral meldet externe Anmeldung für diese Domäne — das Kennwort wurde NICHT gesetzt." ;;
+    unbekannt) why="MeshCentral kennt das Konto emha nicht." ;;
+    fehler) why="MeshCentral meldet einen Fehler beim Zurücksetzen." ;;
+    *) why="Keine Bestätigung von MeshCentral („Done.“) innerhalb von ${RESET_WAIT} s (Exitcode ${reset_rc})." ;;
+  esac
+  echo "$why remote wieder gestartet, .env unverändert, Rotation nicht vermerkt." >&2
+  echo "Ausgabe von MeshCentral (ohne Kennwort):" >&2
+  mesh_masked_output "$reset_out" "$P" >&2
+  exit 1
+fi
+echo "   MeshCentral bestätigt („Done.“)"
+
 echo "== remote starten"
 stack_compose start remote >/dev/null
 

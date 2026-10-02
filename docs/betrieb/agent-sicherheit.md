@@ -107,9 +107,12 @@ werden. Milder: *Quarantäne* — das Gerät meldet weiter, bekommt aber keine B
 
 ## 4. Was ein gestohlener **Enrollment-Token** kann
 
-Der Enrollment-Token gilt für einen **Standort**, nicht für ein Gerät, und ist 30 Tage gültig
-(automatisch erzeugte; von Hand ausgestellte können heute noch länger oder unbefristet sein —
-siehe Abschnitt 9, offene Punkte).
+Der Enrollment-Token gilt für einen **Standort**, nicht für ein Gerät, und läuft immer ab: der
+beim Download je Standort entstehende 30 Tage, ein unter „Zugänge verwalten“ ausgestellter 1 bis
+90 Tage. Unbefristete gibt es seit Paket H1 (2026-10-02, Migration 068) nicht mehr — die Route
+prüft 1–90 Tage ablehnend, die Datenbank verbietet `NULL` und mehr als 90 Tage ab Ausstellung
+(Trigger beim Anlegen), die Registrierung lehnt ein Profil ohne Ablauf ab. Altprofile ohne Ablauf
+bekamen „Ausstellung + 90 Tage, mindestens Update + 7 Tage“ mit Verlaufseintrag.
 
 | Kann | Kann nicht |
 |---|---|
@@ -325,10 +328,10 @@ Code-Signing-Schlüssel. Es gibt zwei Wege:
 |---|---|---|
 | 1 | Zertifikat bestellen (9.1/9.2) | Ohne das bleibt der Reifegrad „Pilotbetrieb". Kritischer Pfad. |
 | 2 | AP-1 vollständig: `buildTokenizedMsi` entfernen, Oberfläche auf den Paket-Weg | Ändert den Arbeitsablauf der Techniker von „Datei doppelklicken" zu „ZIP auspacken, PS1 starten". |
-| 3 | Bleibt `rmm.view` Standardrecht für jeden Angemeldeten? | Heute sieht **jeder Angemeldete** das gesamte RMM aller Kunden. Für den Eigenbetrieb vertretbar, für ein verkauftes Produkt nicht. Die Prüfstellen sind seit 2026-09-22 gesetzt und wirken, sobald das Recht nicht mehr jedem gehört. |
+| 3 | ~~Bleibt `rmm.view` Standardrecht für jeden Angemeldeten?~~ — **entschieden: nein** (Paket H1, 2026-10-02) | Im Katalog kein Standardrecht mehr: neue Installationen und neue Rollen starten ohne, die Vorlagen behalten es. Bestehende Rollen (auch „Standard – alle ohne Rolle“) speichern ihre Rechte ausdrücklich — hier ändert sich nichts, bis ein Admin `rmm.view` in der Standard-Rolle ausschaltet. Das ist der eine offene Handgriff für den Eigenbetrieb (Einstellungen → Rollen). |
 | 4 | Bekommt die Rechte-Matrix eine **Kundendimension**? | `rmm-operator` darf `RESTART_SERVICE` heute auf **jedem** Gerät **jedes** Kunden. Für ein Systemhaus mit wenigen Technikern vertretbar; mit Azubis oder externen Dienstleistern nicht. |
 | 5 | Vier-Augen-Freigabe für Reboot auf Servern, Massenwiderruf, Purge — bauen mit Standard „aus"? | Bei einem Ein-Personen-Betrieb blockiert Vier-Augen alles. Empfehlung: bauen, Standard aus, Notfall-Umgehung durch `admins` mit Pflichtbegründung. |
-| 6 | Enrollment-Token: Obergrenze 90 Tage erzwingen, `null` verbieten | Heute sind unbefristete Token möglich; zwei Altprofile (15, 16) haben keinen Ablauf. Serverseitige Grenze gehört nach `doku/server.js` (nicht in dieser Runde). |
+| 6 | ~~Enrollment-Token: Obergrenze 90 Tage erzwingen, `null` verbieten~~ — **erledigt** (Paket H1, 2026-10-02) | Route `lib/enrollment-routes.js` (1–90 Tage, ablehnend), Migration 068 (NOT NULL, Vorgabe 30, Trigger „höchstens 90 Tage ab Ausstellung“), Registrierung ohne Ablauf abgelehnt. Die Altprofile ohne Ablauf (15, 16) gelten bis Ausstellung + 90 Tage, mindestens 7 Tage ab dem Update; danach neues Paket ausstellen. |
 
 ### 9.4 Bekannte Lücken, die bewusst offen sind
 
@@ -344,9 +347,18 @@ Code-Signing-Schlüssel. Es gibt zwei Wege:
   der Anmeldung ist aktiv.
 - **Keine echten Einmal-Token.** Unvereinbar mit GPO-/Intune-Massenverteilung; ersetzt durch kurze
   Gültigkeit, Freigabepflicht und Massenwiderruf.
-- **`ENROLLMENT_TOKEN` steht nicht in `MsiHiddenProperties`** — ob `wixl` das Attribut
-  unterstützt, ist nicht geprüft. Bis dahin steht ein auf der Kommandozeile übergebener Token im
-  MSI-Protokoll unter `%TEMP%` und in der Prozessliste.
+- **`ENROLLMENT_TOKEN` steht seit Paket H1 (2026-10-02) in `MsiHiddenProperties`** — als
+  gewöhnliche Property-Zeile in `agent/Installer/Package.wxs`, nicht als `Hidden="yes"`: wixl kennt
+  am Property-Element nur `Value` und `Secure` (msitools `tools/wixl/wix.vala`, `WixProperty`) und
+  schreibt jede Property mit Wert unverändert in die Property-Tabelle (`builder.vala`,
+  `visit_property`) — genau das wertet Windows Installer aus. `agent/build.sh` prüft die Zeile nach
+  jedem Bau (`msiinfo export … Property`) und bricht sonst ab; der erste Bau auf dem VPS bestätigt
+  es. Wirkung laut Microsoft: der Wert erscheint nicht im msiexec-Protokoll (`/l*v` oder
+  Logging-Richtlinie unter `%TEMP%`). **Bleibt offen:** mit der Debug-Richtlinie 7 protokolliert
+  Windows die Kommandozeile trotzdem, und solange msiexec läuft, steht der Token in der Prozessliste
+  (`Installieren.ps1` übergibt ihn als `ENROLLMENT_TOKEN=…`). Ob die Aktionsdaten von
+  `WriteRegistryValues` im ausführlichen Protokoll ebenfalls maskiert werden, ist nicht belegt — beim
+  nächsten Windows-Test mit `msiexec /l*v` nachsehen.
 
 ---
 

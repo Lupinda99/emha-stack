@@ -20,6 +20,7 @@ const { invalidateWatchCache, newToken, sha256 } = require("./agent-api");
 const agentRecovery = require("./lib/agent-recovery");
 const { ensureLibraryVersion } = require("./lib/library-adopt");
 const enrollGuard = require("./lib/enroll-guard");
+const enrollmentRoutes = require("./lib/enrollment-routes");
 const remoteRoutes = require("./remote-routes");
 const alertKinds = require("./lib/alert-kinds");
 const alertTickets = require("./lib/alert-tickets");
@@ -738,10 +739,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     }
     // Rollout-Fortschritt je Profil (P0-5): registriert, letzte 24 h, wartend, 429 seit dem Start.
     const stats = await enrollGuard.profileStats(pool, profiles.rows.map((p) => p.id));
+    const nowMs = Date.now();
     for (const p of profiles.rows) {
       const st = stats.get(p.id) || { total: 0, last24h: 0, pending: 0 };
       const rej = enrollGuard.rejectedFor(p.token_hash);
       Object.assign(p, { agents_total: st.total, enrolled_24h: st.last24h, pending: st.pending, rejected_429: rej ? rej.n : 0 });
+      // Restzeit als Wort (Paket H1), dieselbe Rechnung wie die Liste beim Kunden.
+      enrollmentRoutes.withExpiry(p, nowMs);
       delete p.token_hash;
     }
     res.json({ days, stale: stale.rows, duplicates: [...groups.values()], profiles: profiles.rows, trash: trash.rows, retireDays: RETIRE_DAYS,

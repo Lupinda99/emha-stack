@@ -147,8 +147,9 @@ test("settings' eigenes Protokoll kommt als lokale Quelle in die Kette — ohne 
   assert.ok(!e.detail.includes("Neu GmbH"));
 });
 
-test("Tagesjobs: Anker nach dem Abholen, Aufbewahrung einmal je Tag und per Vorgabe ohne Löschen", async () => {
+test("Tagesjobs: Anker nach dem Abholen, Aufbewahrung einmal je Tag — ausdrücklich aus zählt nur, die Vorgabe (an, H1) löscht mit Anker", async () => {
   const db = openDb(":memory:");
+  kvSet(db, "audit_central_delete_enabled", false);
   let now = T0;
   const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => now, sources: [{ app: "tickets", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }], fetch: fakeApps({ tickets: [row("tickets", 1, { ts: T0 - 900 * 86400000 })] }) });
   await c.runOnce();
@@ -159,7 +160,8 @@ test("Tagesjobs: Anker nach dem Abholen, Aufbewahrung einmal je Tag und per Vorg
   assert.equal(logs[0].mode, "gezaehlt");
   assert.equal(logs[0].eligible, 1);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_central").get().n, 1);
-  kvSet(db, "audit_central_delete_enabled", true);
+  // Paket H1: nicht gesetzt = Vorgabe = an. Der Schalter wird zurückgenommen, am nächsten Tag wird gelöscht.
+  db.prepare("DELETE FROM kv WHERE key = 'audit_central_delete_enabled'").run();
   now = T0 + 86400000;
   await c.runOnce();
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_central").get().n, 0);

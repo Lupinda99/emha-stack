@@ -101,7 +101,8 @@ test("Aufbewahrung: zählt immer, löscht nur mit Schalter UND Anker, Kette blei
   const db = fresh();
   const old = Array.from({ length: 4 }, (_, i) => entry("tickets", i + 1, { ts: T0 - 800 * DAY + i }));
   C.append(db, "tickets", [...old, entry("tickets", 9)], { resolveActor: resolve, now: T0 });
-  assert.deepEqual(C.retentionSettings(db), { days: 730, deleteEnabled: false });
+  // Paket H1: Vorgabe an (nicht gesetzt = Vorgabe); gelöscht wird trotzdem nur mit Tagesanker.
+  assert.deepEqual(C.retentionSettings(db), { days: 730, deleteEnabled: true });
 
   const counted = C.runRetention(db, { now: T0, days: 730, deleteEnabled: false });
   assert.equal(counted.eligible, 4);

@@ -34,7 +34,7 @@
 // gültigen Recht einfach neu.
 "use strict";
 
-const { rightsFor, meshUserFor } = require("./mesh-control");
+const { rightsFor, meshUserFor, meshNodeId } = require("./mesh-control");
 
 const GRANT_MINUTES = Math.min(Math.max(Number(process.env.REMOTE_GRANT_MINUTES) || 120, 10), 720);
 const IDLE_DAYS = 30;
@@ -108,36 +108,120 @@ async function syncPair(db, c, meshUser, nodeId, { endSessions = false } = {}) {
   const modes = [...new Set(rows.filter((r) => r.wanted).map((r) => r.mode))];
   if (endSessions && !modes.includes("desktop")) c.endDesktop(meshUser, nodeId);
   await c.setDeviceRights(meshUser, nodeId, rightsFor(modes));
-  if (rows.length) await db.query(`UPDATE rmm_remote_grants SET mesh_synced = true WHERE id = ANY($1::bigint[])`, [rows.map((r) => r.id)]);
+  if (rows.length) {
+    await db.query(
+      `UPDATE rmm_remote_grants SET mesh_synced = true, mesh_retry_at = NULL, mesh_missing_since = NULL, mesh_error = ''
+        WHERE id = ANY($1::bigint[])`, [rows.map((r) => r.id)]);
+  }
   return modes;
 }
 
-// Alle Paare abgleichen, zu denen es Unbestätigtes gibt (optional eingeschränkt). Rückgabe: Fehler.
-async function syncPending(db, mesh, { meshUser = null, nodeId = null, pairs = null, endSessions = false } = {}) {
-  let list = pairs;
-  if (!list) {
-    list = (await db.query(
-      `SELECT DISTINCT mesh_user, node_id FROM rmm_remote_grants g
-        WHERE NOT g.mesh_synced AND ($1::text IS NULL OR mesh_user = $1) AND ($2::text IS NULL OR node_id = $2)`,
-      [meshUser, nodeId])).rows.map((r) => ({ meshUser: r.mesh_user, nodeId: r.node_id }));
-  }
-  const errors = [];
-  if (!list.length) return errors;
+// --- Knoten, die MeshCentral nicht kennt (Paket H1, Punkt 5) ------------------------------------------
+// MeshCentral 1.2.5 beantwortet `adddeviceuser` für einen unbekannten (oder für das Dienstkonto
+// unsichtbaren) Knoten gar nicht (meshuser.js serverCommandAddDeviceUser: node == null → return) —
+// doku wartete je Paar 8 s auf die Zeitüberschreitung, und der Aufräumlauf versuchte es alle fünf
+// Minuten wieder („Fernsteuerung: 2 Abgleich-Fehler, nächster Versuch in 5 Minuten“, dauerhaft).
+// Typischer Fall: ein Recht auf ein Demo-Gerät mit erfundener Knoten-ID oder auf einen Knoten, den
+// es nach einer Neuinstallation des Mesh-Agenten nicht mehr gibt. Jetzt fragt der Abgleich zuerst
+// die Knotenliste ab (`nodes`); ein Paar ohne Knoten wird als „kein Knoten“ markiert und erst nach
+// MISSING_RETRY_HOURS wieder versucht. Ist der Knoten MISSING_CLOSE_DAYS lang verschwunden und hängt
+// an dem Paar nur noch Entziehen (nichts Gültiges), gilt das Recht als entzogen: ein Knoten, den
+// MeshCentral nicht kennt, trägt dort auch keine Rechte. Die Aufmerksamkeit „n Geräte nicht
+// abgleichbar“ (central-customers.js) zeigt solche Paare bis dahin.
+const MISSING_RETRY_HOURS = 24;
+const MISSING_CLOSE_DAYS = 7;
+
+// Geräteangabe für Logzeilen (keine Geheimnisse): Rechnername und Kunden-Nummer in doku.
+async function pairLabel(db, meshUser, nodeId) {
+  try {
+    const { rows } = await db.query(
+      `SELECT a.hostname, a.customer_id FROM rmm_remote_grants g JOIN rmm_agents a ON a.id = g.agent_id
+        WHERE g.mesh_user = $1 AND g.node_id = $2 ORDER BY g.id DESC LIMIT 1`, [meshUser, nodeId]);
+    if (rows[0]) return `${rows[0].hostname || "ohne Namen"} (Kunde ${rows[0].customer_id})`;
+  } catch { /* nur für die Meldung */ }
+  return `Knoten ${String(nodeId).slice(0, 24)}`;
+}
+
+function reasonOf(err) {
+  const msg = String((err && err.message) || err || "unbekannt");
+  return msg.length > 200 ? `${msg.slice(0, 200)} …` : msg;
+}
+
+// Paar ohne Knoten: vormerken (erst morgen wieder) oder — nach MISSING_CLOSE_DAYS und ohne gültiges
+// Recht — als entzogen abschließen. Liefert "deferred" | "closed".
+async function markMissing(db, meshUser, nodeId) {
+  const closed = await db.query(
+    `UPDATE rmm_remote_grants g SET mesh_synced = true, mesh_retry_at = NULL,
+            mesh_error = 'kein Knoten in MeshCentral seit ${MISSING_CLOSE_DAYS} Tagen — als entzogen abgeschlossen'
+      WHERE g.mesh_user = $1 AND g.node_id = $2 AND NOT g.mesh_synced
+        AND g.mesh_missing_since IS NOT NULL AND g.mesh_missing_since <= now() - make_interval(days => $3)
+        AND NOT EXISTS (SELECT 1 FROM rmm_remote_grants w
+                         WHERE w.mesh_user = $1 AND w.node_id = $2 AND w.revoked_at IS NULL AND w.expires_at > now())
+      RETURNING g.id`, [meshUser, nodeId, MISSING_CLOSE_DAYS]);
+  if (closed.rows.length) return "closed";
+  await db.query(
+    `UPDATE rmm_remote_grants SET mesh_missing_since = COALESCE(mesh_missing_since, now()),
+            mesh_retry_at = now() + make_interval(hours => $3), mesh_error = 'kein Knoten in MeshCentral'
+      WHERE mesh_user = $1 AND node_id = $2 AND NOT mesh_synced`, [meshUser, nodeId, MISSING_RETRY_HOURS]);
+  return "deferred";
+}
+
+// Paare abgleichen. Liefert { errors, missing, closed }: errors = vorübergehende Fehler je Gerät mit
+// Grund, missing/closed = Geräteangaben der Paare ohne Knoten (vorgemerkt bzw. abgeschlossen).
+async function syncPairs(db, mesh, list, { endSessions = false } = {}) {
+  const out = { errors: [], missing: [], closed: [] };
+  if (!list.length) return out;
   try {
     await mesh.withSession(async (c) => {
+      // Knotenliste einmal je Lauf. Scheitert sie (oder kann der Client sie nicht), wird wie bisher
+      // jedes Paar direkt versucht — ein Entziehen soll nie an der Liste hängen bleiben.
+      let known = null;
+      if (typeof c.nodeGroups === "function") {
+        try { known = await c.nodeGroups(); } catch { known = null; }
+      }
       for (const p of list) {
+        if (known && !known.has(meshNodeId(p.nodeId))) {
+          const label = await pairLabel(db, p.meshUser, p.nodeId);
+          if ((await markMissing(db, p.meshUser, p.nodeId)) === "closed") out.closed.push(label);
+          else out.missing.push(label);
+          continue;
+        }
         try {
           await syncPair(db, c, p.meshUser, p.nodeId, { endSessions });
         } catch (err) {
-          errors.push(`${p.meshUser} @ ${p.nodeId}: ${err.message}`);
+          const reason = reasonOf(err);
+          await db.query(`UPDATE rmm_remote_grants SET mesh_error = $3 WHERE mesh_user = $1 AND node_id = $2 AND NOT mesh_synced`,
+            [p.meshUser, p.nodeId, reason]).catch(() => {});
+          out.errors.push(`${await pairLabel(db, p.meshUser, p.nodeId)}: ${reason}`);
         }
       }
     });
   } catch (err) {
-    errors.push(err.message);
+    out.errors.push(`Steuerkanal: ${reasonOf(err)}`);
   }
-  if (errors.length) console.error("Fernsteuerung: MeshCentral nicht abgeglichen —", errors.slice(0, 3).join("; "));
-  return errors;
+  return out;
+}
+
+// Alle Paare abgleichen, zu denen es Unbestätigtes gibt (optional eingeschränkt). Paare ohne Knoten
+// warten ihre Frist ab (mesh_retry_at), außer sie werden ausdrücklich genannt (pairs). Rückgabe:
+// Fehler (Liste von Texten „Gerät: Grund“), wie bisher; ausführlich liefert syncPendingDetailed.
+async function syncPendingDetailed(db, mesh, { meshUser = null, nodeId = null, pairs = null, endSessions = false } = {}) {
+  let list = pairs;
+  if (!list) {
+    list = (await db.query(
+      `SELECT DISTINCT mesh_user, node_id FROM rmm_remote_grants g
+        WHERE NOT g.mesh_synced AND ($1::text IS NULL OR mesh_user = $1) AND ($2::text IS NULL OR node_id = $2)
+          AND (g.mesh_retry_at IS NULL OR g.mesh_retry_at <= now())`,
+      [meshUser, nodeId])).rows.map((r) => ({ meshUser: r.mesh_user, nodeId: r.node_id }));
+  }
+  return syncPairs(db, mesh, list, { endSessions });
+}
+
+async function syncPending(db, mesh, opts = {}) {
+  const r = await syncPendingDetailed(db, mesh, opts);
+  if (r.errors.length) console.error("Fernsteuerung: MeshCentral nicht abgeglichen —", r.errors.slice(0, 3).join("; "));
+  if (r.missing.length) console.warn(`Fernsteuerung: kein Knoten in MeshCentral für ${r.missing.slice(0, 3).join(", ")} — erneuter Versuch in ${MISSING_RETRY_HOURS} h`);
+  return r.errors;
 }
 
 // Sitzungsstart: Konto sicherstellen, Recht eintragen, MeshCentral die Vereinigung der gültigen
@@ -324,19 +408,33 @@ async function usersFor(db, { uid, username, email }) {
 // oder Liste {uid, active} aus settings (GET /api/internal/users).
 async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
   const client = await pool.connect();
-  const out = { expired: 0, retried: 0, errors: [], deleted: [] };
+  const out = { expired: 0, retried: 0, errors: [], deleted: [], missing: [], closed: [] };
   try {
     const got = (await client.query(`SELECT pg_try_advisory_lock($1) AS ok`, [CLEANUP_LOCK])).rows[0].ok;
     if (!got) return out;
     try {
       const exp = await revokeGrants(client, mesh, { filter: { expired: true }, reason: "abgelaufen", actor: "Aufräumlauf" });
       out.expired = exp.revoked;
-      // Alles, was MeshCentral noch nicht bestätigt hat (frühere Fehler, Zeitüberschreitungen).
-      const pending = (await client.query(`SELECT count(DISTINCT (mesh_user, node_id))::int AS n FROM rmm_remote_grants WHERE NOT mesh_synced`)).rows[0].n;
+      // Alles, was MeshCentral noch nicht bestätigt hat (frühere Fehler, Zeitüberschreitungen) — außer
+      // Paaren ohne Knoten, deren Wartefrist noch läuft (Paket H1: einmal am Tag statt alle 5 Minuten).
+      const pending = (await client.query(
+        `SELECT count(DISTINCT (mesh_user, node_id))::int AS n FROM rmm_remote_grants
+          WHERE NOT mesh_synced AND (mesh_retry_at IS NULL OR mesh_retry_at <= now())`)).rows[0].n;
       if (pending) {
         out.retried = pending;
-        out.errors.push(...await syncPending(client, mesh));
+        const r = await syncPendingDetailed(client, mesh);
+        out.errors.push(...r.errors);
+        out.missing.push(...r.missing);
+        out.closed.push(...r.closed);
         await closeSessionsWithoutGrants(client);
+        if (logAudit) {
+          for (const label of r.closed) {
+            await logAudit(client, {
+              entityType: "rmm_remote_grants", entityName: label, action: "mesh-grant-closed", actor: "Aufräumlauf",
+              detail: `Fernsteuerungs-Recht als entzogen abgeschlossen: MeshCentral kennt den Knoten seit ${MISSING_CLOSE_DAYS} Tagen nicht`,
+            }).catch(() => {});
+          }
+        }
       }
       const { rows: users } = await client.query(
         `SELECT u.*, EXISTS (SELECT 1 FROM rmm_remote_grants g WHERE g.mesh_user = u.mesh_user AND ${LIVE_SQL}) AS busy
@@ -363,7 +461,7 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
             }).catch(() => {});
           }
         } else if (r.error) {
-          out.errors.push(r.error);
+          out.errors.push(`Konto ${u.mesh_user} (${reason}) nicht gelöscht: ${reasonOf(r.error)}`);
         }
       }
     } finally {
@@ -377,5 +475,6 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
 
 module.exports = {
   identityOf, openGrant, revokeGrants, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
-  onSessionReset, agentsToReset, GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL, RECENT_SESSION_HOURS,
+  syncPendingDetailed, onSessionReset, agentsToReset, GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL, RECENT_SESSION_HOURS,
+  MISSING_RETRY_HOURS, MISSING_CLOSE_DAYS,
 };

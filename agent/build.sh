@@ -137,6 +137,17 @@ if [ -z "$UNI" ] || [ -z "$SET" ] || [ "$UNI" -le "$INIT" ] || [ "$UNI" -ge "$RM
 fi
 echo "  Sequenzen geprueft: RunUninstall=$UNI, RunSetup=$SET"
 
+# Paket H1: ENROLLMENT_TOKEN muss in MsiHiddenProperties stehen, sonst landet ein auf der
+# Kommandozeile uebergebener Token im msiexec-Protokoll. wixl schreibt die Property-Zeile aus
+# Package.wxs unveraendert — hier wird nachgesehen, dass sie im fertigen Paket wirklich steht.
+PROPS="$(docker run --rm --entrypoint msiinfo -v "$(pwd):/src" -w /src emha-wixl \
+  export dist/EmhaCollector.msi Property | tr -d '\r')"
+HIDDEN="$(printf '%s\n' "$PROPS" | awk -F'\t' '$1 == "MsiHiddenProperties" { print $2 }')"
+case ";$HIDDEN;" in
+  *";ENROLLMENT_TOKEN;"*) echo "  MsiHiddenProperties geprueft: $HIDDEN" ;;
+  *) echo "FEHLER: ENROLLMENT_TOKEN fehlt in MsiHiddenProperties (gefunden: '${HIDDEN}')" >&2; exit 1 ;;
+esac
+
 # Versionsnummer fuer doku (/api/agent/info zeigt sie im Download-Fenster). Beim Bereitstellen
 # zusammen mit EXE und MSI nach /opt/stack/agent/dist kopieren.
 echo "$VERSION" > dist/VERSION

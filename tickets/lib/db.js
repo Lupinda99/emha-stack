@@ -1455,6 +1455,37 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Paket H1 „Härtung klein“ (2026-10-02), Punkt 4: freigegebene Monatsberichte als Datei unter
+  // TICKETS_REPORTS_DIR statt als BLOB (lib/report-files.js). portal_reports bekommt file_path, pdf
+  // darf NULL sein (SQLite kann NOT NULL nicht entfernen → Tabelle neu aufbauen, Daten 1:1). Eine
+  // Zeile hat immer Inhalt: BLOB (Altbestand, bis der Datenschritt beim Start ihn verschiebt) oder
+  // Datei. Mehrfach ausführbar: hat die Tabelle file_path schon, passiert nichts.
+  {
+    version: 55,
+    up: (db) => {
+      const cols = db.prepare("PRAGMA table_info(portal_reports)").all().map((c) => c.name);
+      if (cols.includes("file_path")) return;
+      db.exec(`
+        CREATE TABLE portal_reports_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          month TEXT NOT NULL,
+          portal_ref TEXT NOT NULL UNIQUE,
+          file_name TEXT NOT NULL,
+          pdf BLOB,
+          file_path TEXT,
+          released_by TEXT,
+          released_at INTEGER NOT NULL,
+          CHECK (pdf IS NOT NULL OR file_path IS NOT NULL)
+        );
+        INSERT INTO portal_reports_new (id, customer_id, month, portal_ref, file_name, pdf, file_path, released_by, released_at)
+          SELECT id, customer_id, month, portal_ref, file_name, pdf, NULL, released_by, released_at FROM portal_reports;
+        DROP TABLE portal_reports;
+        ALTER TABLE portal_reports_new RENAME TO portal_reports;
+        CREATE INDEX IF NOT EXISTS idx_portal_reports_customer ON portal_reports(customer_id, month);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

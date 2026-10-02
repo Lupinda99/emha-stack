@@ -32,6 +32,10 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/m365(\/.*)?$/, apps: ["doku"] },
   // Aufmerksamkeit der Console (Paket secret-hygiene): fällige Schlüsselrotationen, nur für Superuser.
   { methods: ["GET"], re: /^\/attention\/?$/, apps: ["customers"] },
+  // Paket H1: Details eines endgültig gelöschten Kunden im zentralen Protokoll schwärzen — doku nur
+  // seine eigene Kopie, der Kundenstamm alle Apps. NUR mit Dienst-Token (server.js lässt hier kein
+  // Übergangs-Geheimnis zu): der Absender bestimmt den Umfang.
+  { methods: ["POST"], re: /^\/audit\/redact\/?$/, apps: ["doku", "customers"] },
 ];
 
 function matchInternal(method, relPath) {

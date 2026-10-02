@@ -1014,6 +1014,13 @@ Die Fernwartung stellst du als **Stufe** ein:
 eingerichtet ist — neu einrichten musst du nichts. Verlangt die Richtlinie neu eine Zustimmung, trennt
 doku laufende Fernsteuerungen dieser Geräte; wer weitermachen will, schaltet neu auf und wird gefragt.
 
+**„n Geräte nicht abgleichbar (Fernsteuerung)“** in der Aufmerksamkeit heißt: ein Fernsteuerungs-Recht
+auf diesen Geräten ist entzogen, aber die Fernsteuerung (MeshCentral) kennt das Gerät nicht mehr —
+etwa nach einer Neuinstallation des Fernwartungs-Agenten oder bei einem Demo-Gerät. Ein Gerät, das
+die Fernsteuerung nicht kennt, hat dort auch keine Rechte; doku versucht den Abgleich einmal am Tag
+und schließt das Entziehen nach 7 Tagen selbst ab (Eintrag im Verlauf). Kommt das Gerät vorher
+zurück, wird es normal abgeglichen.
+
 „Individuell — jeden Schalter einzeln …“ zeigt die einzelnen Schalter. Wählst du es nach einer
 Stufe, beginnen die Schalter mit deren Werten. Technisches (Intervalle, Rollout-Ringe,
 Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade nichts bewirken
@@ -1119,6 +1126,15 @@ nicht, wenn nur die Regel geändert wurde, nie für Demo-Kunden. Sehen darf das 
 - **Token geleakt?** Unter Kunde → RMM-Einstellungen → Agent installieren → Zugänge verwalten → **Token geleakt …**: der Zugang wird
   gesperrt, alle seit dem angegebenen Zeitpunkt darüber registrierten Agenten warten wieder auf
   Freigabe, ihre wartenden Befehle werden zurückgezogen. Echte Geräte gibst du danach wieder frei.
+- **Jeder Zugang läuft ab** (Registrierung): höchstens 90 Tage nach dem Ausstellen, unbefristete gibt
+  es nicht mehr. Der Zugang beim Download je Standort gilt 30 Tage. Für einen längeren Rollout per
+  Gruppenrichtlinie oder eine einmalige Aktion stellst du unter „Zugänge verwalten“ mit
+  **Zugang ausstellen** einen eigenen aus: Standort, **Gültig für (Tage)** von 1 bis 90 (Vorgabe 30),
+  freiwillig eine Bezeichnung. Die Liste nennt die Restzeit als Wort („läuft ab in 12 Tagen“, „läuft
+  morgen ab“); sieben Tage vorher steht der Zugang in der Aufmerksamkeit („Rollout-Paket erneuern“).
+  Danach lehnt der Server neue Installationen damit ab — bereits registrierte Geräte melden weiter,
+  ihr Agent hat ein eigenes Credential. Zugänge, die vor dem Update unbefristet waren, gelten seitdem
+  bis 90 Tage nach dem Ausstellen, mindestens aber noch 7 Tage ab dem Update (Eintrag im Verlauf).
 - **Seriennummer**: Ein neuer Agent wird nur über MachineGuid, SMBIOS-UUID oder das AD-Konto
   automatisch einem Gerät zugeordnet — nie über die Seriennummer allein (sie steht auf dem
   Aufkleber). Passt nur die Seriennummer, ordnest du von Hand zu.

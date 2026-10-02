@@ -315,7 +315,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     const profile = rows[0];
     if (!profile) return null;
     if (!profile.enabled || profile.revoked_at) return null;
-    if (profile.expires_at && new Date(profile.expires_at) < new Date()) return null;
+    // Paket H1: ohne Ablaufdatum keine Registrierung (Migration 068 trägt es überall nach und
+    // verbietet NULL; das hier ist die dritte Stelle derselben Regel, falls je eine Zeile ohne kommt).
+    if (!profile.expires_at || new Date(profile.expires_at) < new Date()) return null;
     if (profile.max_uses !== null && profile.use_count >= profile.max_uses) return null;
     return profile;
   }

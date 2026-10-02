@@ -77,6 +77,50 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Ereignis, Attention, Auswertung), Fristen (Vertrag → Fristen-Route, Stufe, Erinnerung einmal → Verlängern) und
   Textbausteine mit Variablen (Vorschau → Einfügen → Antwortmail ohne Platzhalter).
 
+### Geändert (Paket H1 „Härtung klein“, 2026-10-02)
+- **doku – Enrollment-Token laufen immer ab**: höchstens 90 Tage ab Ausstellung, `null` wird abgelehnt
+  (Route: ablehnende Prüfung 1–90 Tage vor jedem Schreiben, `lib/enrollment-expiry.js`; Datenbank: Migration 068
+  mit NOT NULL, Vorgabe 30 Tage und Trigger beim Anlegen; Registrierung ohne Ablauf abgelehnt). Migration 068
+  trägt bei Profilen ohne Ablauf „Ausstellung + 90 Tage, mindestens heute + 7 Tage“ nach, mit Verlaufseintrag je
+  Profil; registrierte Agenten bleiben unberührt. Neu unter „Zugänge verwalten“: **Zugang ausstellen** mit
+  Standort, Gültigkeit (1–90 Tage, Vorgabe 30) und Bezeichnung. Liste und Agent-Lebenszyklus nennen die
+  Restzeit als Wort („läuft ab in 12 Tagen“); Aufmerksamkeit 7 Tage vor Ablauf (warning mit angehängten
+  Agenten, sonst info), abgelaufene Zugänge fallen dort heraus.
+- **Rechte – „RMM ansehen“ (`rmm.view`) ist kein Standardrecht mehr** (Katalog `stack-perms.js`, alle 13 Kopien).
+  Neue Installationen und neue Rollen starten ohne; alle Vorlagen behalten es (Werkstatt jetzt ausdrücklich).
+  Für bestehende Nutzer ändert sich nichts: Rollen speichern ihre Rechte ausdrücklich, auch die Standard-Rolle;
+  fehlt einer bestehenden Installation die Standard-Rolle noch, bekommt sie `rmm.view` mit. doku rechnet die
+  Rechte jetzt in `permissions.resolvePermissions` (rmm-*-Gruppen behalten die Sicht). Ohne das Recht: 403 mit
+  „RMM ansehen“ und die Sperrseite „Kein Zugriff“.
+- **Zentrales Protokoll – Schwärzen beim endgültigen Löschen, Aufbewahrung an**: neuer interner Endpunkt
+  `POST /api/internal/audit/redact` in settings (nur Dienst-Token; Kundenstamm = alle Apps, doku = nur die
+  doku-Kopie), Hash-Kette bleibt gültig, Schwärzungen gelten auch für später eingesammelte Zeilen
+  (`audit_central_redactions`). customers merkt beim Purge vor (`meta.audit_redact_pending`, täglicher
+  Wiederholversuch), doku beim Leeren seines Papierkorbs (`audit_redact_queue`, Migration 068, stündlich).
+  Aufbewahrung 730 Tage jetzt mit Löschen als Vorgabe (nicht gesetzt = an, ausdrücklich `false` bleibt aus);
+  Nachweise der Export-Pakete (`CUSTOMERS_EXPORT_DIR`) nach 90 Tagen weg. Neu: `docs/betrieb/aufbewahrung.md`.
+- **`scripts/secrets/rotate-meshcentral-admin.sh` hängt nicht mehr**: MeshCentral 1.2.5 lässt nach
+  `--resetaccount` den Starter-Prozess stehen (Produktion: 30+ Minuten, remote aus). Jetzt: Vorbereitung prüfen,
+  solange remote läuft; Reset im benannten Einweg-Container mit Frist (`--reset-wait`, Vorgabe 90 s, harte Grenze
+  `--reset-timeout`), Erfolg an „Done.“ erkannt, externe Anmeldung/unbekanntes Konto/Fehler klar gemeldet, bei
+  Zeitüberschreitung remote wieder an und Ausgabe ohne Kennwort. Auswertung in `scripts/secrets/lib.sh`, Tests ohne
+  Docker.
+- **tickets – Monatsbericht-PDFs aus der SQLite**: freigegebene Portal-Fassungen liegen als Datei `<portal_ref>.pdf`
+  unter `TICKETS_REPORTS_DIR` (Vorgabe `/data/reports`, neues Volume `tickets_reports`, im Backup-Umfang);
+  Migration 55 baut `portal_reports` mit `file_path` um (pdf darf NULL sein), ein Datenschritt beim Start verschiebt
+  vorhandene BLOBs (gegengelesen, mehrfach ausführbar), täglich verschwinden Dateien ohne Zeile. Download liest die
+  Datei, fehlt sie: 404 „Der Bericht ist nicht mehr verfügbar.“; Zurücknehmen/Ersetzen löscht die Datei mit.
+  Neu: `scripts/test/backup-scope.test.js` prüft den Backup-Umfang gegen `docker-compose.yml`.
+- **doku – Fernsteuerungs-Abgleich ohne Endlosschleife**: MeshCentral beantwortet Rechte auf unbekannte Knoten gar
+  nicht (je Paar 8 s Wartezeit, alle 5 Minuten „2 Abgleich-Fehler“). Der Abgleich fragt jetzt zuerst die Knotenliste;
+  Paare ohne Knoten werden vorgemerkt (`mesh_missing_since`/`mesh_retry_at`/`mesh_error`, Migration 068) und nur einmal
+  am Tag erneut versucht, ein reines Entziehen nach 7 Tagen ohne Knoten abgeschlossen (Verlaufseintrag). Logzeilen nennen
+  Gerät (Rechnername, Kunde) und Grund; Aufmerksamkeit „n Geräte nicht abgleichbar (Fernsteuerung)“ je Kunde.
+- **Agent-Installer – Token nicht im msiexec-Protokoll**: `MsiHiddenProperties=ENROLLMENT_TOKEN` in
+  `agent/Installer/Package.wxs` (gewöhnliche Property-Zeile; wixl kennt kein `Hidden`-Attribut, schreibt aber jede
+  Property in die Tabelle), `agent/build.sh` prüft die Zeile im fertigen Paket. Wirkt ab dem nächsten Agent-Bau auf dem
+  VPS.
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt

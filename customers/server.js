@@ -30,6 +30,7 @@ const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = require("./
 const { parseCustomerCsv, customersToCsv, csvTemplate, csvCell } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
 const purgeQueue = require("./lib/portal-purge-queue");
+const auditRedactQueue = require("./lib/audit-redact-queue");
 const ticketScrub = require("./lib/ticket-scrub-queue");
 const V = require("./lib/validate");
 const fields = require("./lib/fields");
@@ -1385,6 +1386,8 @@ function createApp(options = {}) {
     // Befund 9: sofortiger Versuch für die gerade eingetragenen (und alle noch offenen) Portal-
     // Purges -- nicht erst beim nächsten täglichen Lauf warten, wenn das Portal gerade erreichbar ist.
     purgeQueue.retry(db, { portalAdmin });
+    // Paket H1: die Schwärzung im zentralen Protokoll gleich melden (wirft nie; sonst täglicher Lauf).
+    auditRedactQueue.retry(db).catch(() => {});
     // P13: Export-Pakete des Kunden sofort mit löschen (Zeilen sind schon weg, Dateien verwaist).
     const exportDir = EXPORT_PKG.exportDirFrom(options.exportEnv || process.env);
     if (exportDir.dir) {
