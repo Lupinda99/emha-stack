@@ -105,7 +105,7 @@
   <script src="/diff.js"></script>
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
-  <script src="/deep-link.js?v=20261002-wG"></script>
+  <script src="/deep-link.js?v=20261002-nb"></script>
   <!-- Übergabe aus der Ticketakte (Paket rmm-im-ticket): shared/handoff.js liest from/ticket/device/action,
        ticket-handoff.js entscheidet (nur bekannte Aktionen, nichts ohne Klick). Vor app.js. -->
   <script src="/shared/handoff.js"></script>
@@ -134,7 +134,7 @@
   <!-- Filter „Kundengruppe“ (Mehrfachauswahl, reine Logik + mount, customer-groups-ui.test.js). Vor app.js. -->
   <script src="/customer-groups-ui.js?v=20261002-rl1"></script>
   <script src="/customer-list.js?v=20260928-d2"></script>
-  <script src="/app.js?v=20261002-wG"></script>
+  <script src="/app.js?v=20261002-nb"></script>
   <!-- Seitenleiste, Favoriten, Verlauf, Stern, volle Breite (Ninja-Rahmen 2026-09-30). Nach app.js (api, can,
        loadMe, escapeHtml) und work-shell-map.js. -->
   <script src="/work-shell-ui.js?v=20260930-ninja10"></script>
@@ -168,7 +168,7 @@
        nach app.js und ebenfalls erst zur Laufzeit aufgerufen. -->
   <script src="/completeness-ui.js?v=20260930-ninja5"></script>
   <!-- Fernwartung am Gerät (Dienste, Prozesse, Ereignisse …) und Richtlinien — Agent-Ausbau 2026-09-23. -->
-  <script src="/rmm-tools-ui.js?v=20261002-wG"></script>
+  <script src="/rmm-tools-ui.js?v=20261002-nb"></script>
   <!-- Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3) -->
   <script src="/rmm-hold-ui.js?v=20260930-ninja5"></script>
   <!-- Skriptbibliothek, Jobs, Massenaktionen (Agent-Ausbau 2026-09-23). -->
@@ -202,7 +202,7 @@
   <script src="/health-score-ui.js?v=20261002-e2"></script>
   <!-- Grundschutz (Paket G2): Karten der Geräteseite, der Kundenakte (RMM-Einstellungen) und des Dashboards,
        Reiter „Soll-Vorgaben“ im Richtlinien-Editor. Nach app.js (api, can, loadingTextHtml); aufgerufen erst aus route(). -->
-  <script src="/grundschutz-ui.js?v=20261002-wG"></script>
+  <script src="/grundschutz-ui.js?v=20261002-nb"></script>
   <!-- RMM › Dashboard: Überblick und Kunden (Ninja-Umbau Welle 2). -->
   <script src="/rmm-dashboard-ui.js?v=20261002-wG"></script>
   <!-- rmm-admin-ui.js (2026-09-28): RMM-Verwaltung mit Seitenleiste #/rmm/verwaltung. Nach
@@ -219,8 +219,8 @@
        rmmStatusBadge) und app.js (severityBadgeHtml, SEVERITY_LABELS). -->
   <!-- Wartungsoberfläche (Paket G1, rein: Zustandsworte, Zeilen, Anfrage aus dem Dialog; maintenance-ui.test.js).
        Vor rmm-worklist-ui.js, das sie benutzt. -->
-  <script src="/maintenance-ui.js?v=20261002-wG"></script>
-  <script src="/rmm-worklist-ui.js?v=20261002-wG"></script>
+  <script src="/maintenance-ui.js?v=20261002-nb"></script>
+  <script src="/rmm-worklist-ui.js?v=20261002-nb"></script>
   <script src="/rmm-incident-ui.js?v=20260930-ninja1"></script>
   <script src="/rmm-checks-ui.js?v=20260930-ninja10"></script>
   <!-- Offboarding (Paket rmm-p1-offboarding): #/verwaltung/ausscheiden, #/kunden/:id/abbau und
@@ -233,8 +233,8 @@
   <!-- Geräteseite und Gerätetabelle (Ninja-Umbau Welle 1, 2026-09-30): #/kunden/:id/geraete/:dev[/:reiter]
        in voller Breite und die dichte Tabelle unter Kunde › Geräte bzw. RMM › Alle Geräte. Nach
        device-file-ui.js und den rmm-*-ui.js, deren Bausteine sie zur Laufzeit benutzen. -->
-  <script src="/device-page-ui.js?v=20261002-wG"></script>
-  <script src="/device-table-ui.js?v=20261002-rl1"></script>
+  <script src="/device-page-ui.js?v=20261002-nb"></script>
+  <script src="/device-table-ui.js?v=20261002-nb"></script>
   <!-- Scan-Seite (Paket P11): #/scan/<token>, das Ziel des QR-Codes auf dem Geräte-Etikett. Nach
        device-page-ui.js (dpFeedHtml) und device-file-ui.js (moduleUrlDF); aufgerufen aus route(). -->
   <script src="/scan-ui.js?v=20260930-ninja11"></script>
