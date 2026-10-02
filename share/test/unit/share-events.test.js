@@ -28,7 +28,9 @@ const entry = {
   token: "GEHEIMES-LINK-TOKEN",
   title: "Angebot.pdf",
   message: "Hallo, hier das Angebot",
-  passwordHash: "abc",
+  // Kein Hex-Fragment wie „abc": das käme in der zufälligen Ereignis-UUID vor und ließe die
+  // Geheimnis-Prüfung unten zufällig rot werden (CI-Flake 2026-10-02).
+  passwordHash: "GEHEIMER-PASSWORT-HASH",
   createdByUsername: "a.schmidt",
   customerCentralId: "c-9",
   ticketNumber: "T-2026-0001",
@@ -46,7 +48,7 @@ test("share.created: Akteur, Kunde, ref und Verweis aufs Ticket — kein Token, 
   assert.deepEqual(e.actor, { kind: "user", name: "a.schmidt" });
   assert.deepEqual(e.data, { kind: "send", ticket: "T-2026-0001" });
   const raw = JSON.stringify(e);
-  for (const bad of ["GEHEIMES-LINK-TOKEN", "abc", "Hallo"]) assert.ok(!raw.includes(bad), bad);
+  for (const bad of ["GEHEIMES-LINK-TOKEN", "GEHEIMER-PASSWORT-HASH", "Hallo"]) assert.ok(!raw.includes(bad), bad);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
