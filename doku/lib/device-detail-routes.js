@@ -3,17 +3,21 @@
 // GET /api/general-devices/:id/detail – ein Gerät mit allem, was die Geräteseite (public/device-page-ui.js)
 // zeigt. Die Zugangsdaten hängen an der canViewSecrets-Berechtigung wie überall sonst auch.
 //
-// Rechte (Nachbesserung Welle H, Hinweis 8): Die Felder der Dokumentation – Stammdaten, Tags, Beziehungen,
-// Dokumente, Vorschläge des Agenten, Live-Inventar, der Agent im Kopf (Version, Kontakt) und der Verlauf der
+// Rechte (Nachbesserung Welle H, Hinweis 8; Review Welle I): Die Felder der Dokumentation – Stammdaten, Tags,
+// Beziehungen, Dokumente, die Vorschläge des Agenten zur Datenpflege (rmm_sync_suggestions) und der Verlauf der
 // Änderungen am Gerät – sieht jeder angemeldete doku-Nutzer. Was aus dem RMM stammt, liefert die Route nur mit
 // rmm.view:
-//   metrics   letzte Messwerte: Prozessor, Speicher, Laufwerke, Defender, Firewall, BitLocker, Neustart,
-//             angemeldeter Benutzer, Laufzeit, Uhrzeit-Abweichung
-//   alerts    offene Alarme des Geräts
-//   audit     die Einträge, die Befehle, Agenten, Alarme und Wartung an das Gerät gehängt haben (lib/device-audit.js)
-// Ohne das Recht kommen `metrics: null`, `alerts: []` und der Verlauf der Dokumentation allein – und es läuft
-// keine einzige Abfrage gegen rmm_device_metrics oder rmm_alerts. Die Oberfläche blendet die Abschnitte dann aus
-// (device-page-ui.js); sie zeigt nie ein „✓ Keine offenen Alarme“, das nur das fehlende Recht verdeckt.
+//   metrics        letzte Messwerte: Prozessor, Speicher, Laufwerke, Defender, Firewall, BitLocker, Neustart,
+//                  angemeldeter Benutzer, Laufzeit, Uhrzeit-Abweichung
+//   alerts         offene Alarme des Geräts
+//   audit          die Einträge, die Befehle, Agenten, Alarme und Wartung an das Gerät gehängt haben (lib/device-audit.js)
+//   agent          der verknüpfte Agent im Gerätekopf: Rechnername, Version, Kontakt, Freigabe, Quarantäne
+//   liveInventory  das Vollinventar des Agenten (Hardware und BIOS, Netzwerk, Rollen)
+// Ohne das Recht kommen `metrics: null`, `alerts: []`, `agent: null`, `liveInventory: null` und der Verlauf der
+// Dokumentation allein – und es läuft keine Abfrage gegen rmm_device_metrics, rmm_alerts oder rmm_inventory_uploads
+// und keine nach dem Agenten (wie die Scan-Seite, lib/scan-routes.js; rmm_agents liest nur noch die Vorschlagsliste für
+// ihren Absender, die Vorschläge bleiben ausdrücklich sichtbar). Die Oberfläche blendet die Abschnitte dann aus
+// (device-page-ui.js); sie zeigt nie ein „✓ Keine offenen Alarme“ oder „ohne Agent“, das nur das fehlende Recht verdeckt.
 
 const deviceAudit = require("./device-audit");
 const { auditActionHeading } = require("./rmm-overview-text");
@@ -84,24 +88,29 @@ async function loadDetail(pool, id, { rmm, canViewSecrets, maskSecret, documents
     ),
     // Live-Inventar (Kap. 56): das neueste Vollinventar des verknüpften Agenten als eigene,
     // schreibgeschützte Ebene. Bewusst nur server/collector – keine Benutzerlisten (Kap. 163),
-    // die bleiben im Prüfpfad des Eingangskorbs.
-    pool.query(
-      `SELECT u.received_at, u.collector_version, u.payload->'server' AS server, u.payload->'collector' AS collector,
-              jsonb_array_length(COALESCE(u.payload->'vms', '[]'::jsonb)) AS n_vms,
-              jsonb_array_length(COALESCE(u.payload->'printers', '[]'::jsonb)) AS n_printers,
-              jsonb_array_length(COALESCE(u.payload->'computers', '[]'::jsonb)) AS n_computers
-         FROM rmm_inventory_uploads u JOIN rmm_agents a ON a.id = u.agent_id
-        WHERE a.general_device_id = $1 ORDER BY u.received_at DESC LIMIT 1`,
-      [device.id]
-    ),
+    // die bleiben im Prüfpfad des Eingangskorbs. Nur mit rmm.view: es kommt vom Agenten.
+    rmm
+      ? pool.query(
+        `SELECT u.received_at, u.collector_version, u.payload->'server' AS server, u.payload->'collector' AS collector,
+                jsonb_array_length(COALESCE(u.payload->'vms', '[]'::jsonb)) AS n_vms,
+                jsonb_array_length(COALESCE(u.payload->'printers', '[]'::jsonb)) AS n_printers,
+                jsonb_array_length(COALESCE(u.payload->'computers', '[]'::jsonb)) AS n_computers
+           FROM rmm_inventory_uploads u JOIN rmm_agents a ON a.id = u.agent_id
+          WHERE a.general_device_id = $1 ORDER BY u.received_at DESC LIMIT 1`,
+        [device.id]
+      )
+      : { rows: [] },
   ]);
 
-  // Der verknüpfte Agent für den Gerätekopf (Kap. 120): Version, letzter Kontakt, Dienst-Modus.
-  const agentRes = await pool.query(
-    `SELECT id, hostname, customer_id, location_id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state, clock_offset_seconds
-       FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
-    [device.id]
-  );
+  // Der verknüpfte Agent für den Gerätekopf (Kap. 120): Version, letzter Kontakt, Dienst-Modus. Nur mit rmm.view
+  // (Review Welle I, wie die Scan-Seite): Name, Version und „online“ des Agenten sind RMM-Angaben.
+  const agentRes = rmm
+    ? await pool.query(
+      `SELECT id, hostname, customer_id, location_id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state, clock_offset_seconds
+         FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
+      [device.id]
+    )
+    : { rows: [] };
   // Offene Alarme: nur mit rmm.view (Alarme sind RMM-Angaben).
   const alertsRes = rmm
     ? await pool.query(

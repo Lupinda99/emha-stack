@@ -267,9 +267,11 @@ mit Agent (und Recht), Alarme, Aktivitäten und Dokumentation nur bei dokumentie
 Netzwerk (IP und MAC aus der Dokumentation), Aus der Dokumentation, Hardware und BIOS, Dokumentation und
 Einstellungen › Allgemein. Alles, was aus dem RMM kommt, fehlt dann ganz — der Server liefert es gar nicht erst:
 Prozessor, Arbeitsspeicher und Laufwerke, Sicherheit und Patching (Defender, Firewall, BitLocker, Neustart,
-angemeldeter Benutzer), offene Alarme (der Reiter **Alarme** und die Karte im Überblick) und die Befehle im
-Verlauf. **Aktivitäten** zeigt dann nur die Änderungen an den Feldern des Geräts. Es steht dort bewusst nie
-„Keine offenen Alarme“ oder „Noch keine Messwerte“ — das würde nur verdecken, dass dir das Recht fehlt. Dasselbe
+angemeldeter Benutzer), offene Alarme (der Reiter **Alarme** und die Karte im Überblick), die Befehle im
+Verlauf, der Agent im Kopf (Name, Version, Kontakt) und das Live-Inventar des Agenten. **Aktivitäten** zeigt dann nur
+die Änderungen an den Feldern des Geräts; die Vorschläge zur Datenpflege („n erkannte Änderungen“) bleiben. Es steht
+dort bewusst nie „Keine offenen Alarme“, „Noch keine Messwerte“ oder „ohne Agent“ — das würde nur verdecken, dass dir
+das Recht fehlt; der Kopf sagt stattdessen „Zustand nur mit RMM-Recht“. Dasselbe
 gilt für die Scan-Seite hinter dem QR-Code: ohne das Recht kein RMM-Block und keine Befehle in den letzten
 Aktivitäten.
 

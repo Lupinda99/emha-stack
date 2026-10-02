@@ -2370,8 +2370,10 @@ ergänzt nur Spalten und einen Minutentakt:
   inline in `server.js`) liefert Messwerte (`metrics`: Prozessor, Speicher, Laufwerke, Defender, Firewall, BitLocker, Neustart,
   angemeldeter Benutzer), offene Alarme (`alerts`) und im Verlauf (`audit`) alles, was Befehle, Agenten, Alarme und Wartung mit
   `device_id` anhängen, nur mit dem Recht. Ohne: `metrics: null`, `alerts: []`, nur die Änderungen an den Feldern des Geräts; die
-  Abfragen auf `rmm_device_metrics`/`rmm_alerts` laufen gar nicht. Die Doku-Felder, der Agent im Kopf (Version, Kontakt), das
-  Live-Inventar und die Vorschläge bleiben. Der Verlauf kommt aus `lib/device-audit.js` (`sql`/`params`/`rows`, ohne Recht ohne den
+  Abfragen auf `rmm_device_metrics`/`rmm_alerts` laufen gar nicht. Seit dem Review Welle I ebenso `agent` (Kopf: Rechnername,
+  Version, Kontakt, Freigabe, Quarantäne) und `liveInventory` (`rmm_inventory_uploads`): ohne Recht `null`, keine Abfrage — wie die
+  Scan-Seite; der Kopf zeigt dann „– Zustand nur mit RMM-Recht“ (`dpHealth`), nie „ohne Agent“ oder die Karte „Kein Agent“. Die
+  Doku-Felder und die Vorschläge zur Datenpflege bleiben. Der Verlauf kommt aus `lib/device-audit.js` (`sql`/`params`/`rows`, ohne Recht ohne den
   `device_id`-Zweig), auch für die Scan-Seite (`lib/scan-routes.js`). Oberfläche (`public/device-page-ui.js`): Reiter **Alarme** und
   Details › **Laufwerke** brauchen `rmm` (Tabellenmodell `need`), `dpLoadDevice` übernimmt ohne Recht nie Messwerte/Alarme, die linke
   Spalte zeigt dann nur das Netzwerk aus der Dokumentation, `dpAlarmsCardHtml` bleibt leer — nie ein „Keine offenen Alarme“, das nur das

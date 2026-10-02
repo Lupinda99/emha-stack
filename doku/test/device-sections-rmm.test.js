@@ -25,6 +25,7 @@ function page({ allowed = [], responses = {} } = {}) {
     window: win, console, escapeHtml: esc,
     can: (p) => allowed.includes(p),
     agentContact: () => ({ dot: "is-stale", label: "Offline seit 6 Tagen" }),
+    deviceStatus: (d) => (d.last_seen_at ? { dot: "is-stale", label: "Zuletzt vor 3 Stunden" } : { dot: "is-never", label: "Noch nie gemeldet" }),
     uptimeText: (s) => `${Math.round(s / 3600)} h`,
     alertRowHtml: (a) => `<li class="alert-row">${esc(a.title)}</li>`,
     loadingTextHtml: (t) => `<span class="loading">${esc(t)}</span>`,
@@ -37,7 +38,7 @@ function page({ allowed = [], responses = {} } = {}) {
     },
   });
   vm.runInContext(SOURCE, ctx, { filename: "device-page-ui.js" });
-  const fns = vm.runInContext("({ dpCaps, dpPerfColHtml, dpInfoCardHtml, dpAlarmsCardHtml, dpActivityCardHtml, dpLoadDevice, dpFeedHtml })", ctx);
+  const fns = vm.runInContext("({ dpCaps, dpPerfColHtml, dpInfoCardHtml, dpAlarmsCardHtml, dpActivityCardHtml, dpLoadDevice, dpFeedHtml, dpHealth, dpRenderDetail })", ctx);
   return { ...fns, calls, win };
 }
 
@@ -51,12 +52,16 @@ const ALERTS = [{ id: 1, title: "Neustart ausstehend", severity: "warning", stat
 const DOKU_ROW = { action: "updated", detail: "Standort gesetzt: Zentrale", actor: "tech", created_at: "2026-10-02T08:00:00Z", entity_type: "general_device" };
 const CMD_ROW = { action: "command-created", detail: "RUN_POWERSHELL Get-Service", actor: "tech", created_at: "2026-10-02T09:00:00Z", entity_type: "rmm_commands" };
 
-// So antwortet der Server: mit rmm.view alles, ohne nur die Dokumentation (lib/device-detail-routes.js).
+const INVENTORY = { received_at: "2026-10-01T10:00:00Z", collector_version: "2.7.0", server: { manufacturer: "Lenovo", model: "ThinkCentre M70q", ipAddresses: ["10.0.0.99"], domain: "corp.example" }, n_vms: 0 };
+const SUGGESTION = { id: 3, general_device_id: 12, agent_id: 5, field: "os", old_value: "Windows 10", new_value: "Windows 11 Pro", status: "pending" };
+
+// So antwortet der Server: mit rmm.view alles, ohne nur die Dokumentation und die Vorschläge zur Datenpflege
+// (lib/device-detail-routes.js; seit dem Review Welle I auch ohne Agent im Kopf und ohne Live-Inventar).
 const serverData = (rmm) => ({
-  device: DEVICE, relations: [], tags: [], suggestions: [], documents: [], liveInventory: null, canViewSecrets: false,
-  agent: AGENT, metrics: rmm ? METRICS : null, alerts: rmm ? ALERTS : [], audit: rmm ? [CMD_ROW, DOKU_ROW] : [DOKU_ROW],
+  device: DEVICE, relations: [], tags: [], suggestions: [SUGGESTION], documents: [], liveInventory: rmm ? INVENTORY : null, canViewSecrets: false,
+  agent: rmm ? AGENT : null, metrics: rmm ? METRICS : null, alerts: rmm ? ALERTS : [], audit: rmm ? [CMD_ROW, DOKU_ROW] : [DOKU_ROW],
 });
-const ctxOf = (rmm) => ({ kind: "device", customerId: "7", dev: "12", customer: { name: "Musterbau GmbH" }, device: DEVICE, agent: AGENT, agents: [AGENT], fleet: null, rmm, data: serverData(rmm) });
+const ctxOf = (rmm) => ({ kind: "device", customerId: "7", dev: "12", customer: { name: "Musterbau GmbH" }, device: DEVICE, agent: rmm ? AGENT : null, agents: rmm ? [AGENT] : [], fleet: null, rmm, data: serverData(rmm) });
 
 test("Reiter ohne rmm.view: kein Reiter Alarme, keine Laufwerke unter Details; mit dem Recht alles wie bisher", () => {
   const keys = (list) => list.map((x) => x.key);
@@ -80,7 +85,8 @@ test("ohne rmm.view: die linke Spalte zeigt keine Messwerte – nur das Netzwerk
   const html = dpPerfColHtml(ctxOf(false));
   assert.match(html, /<h2>Netzwerk<\/h2>/);
   assert.match(html, /10\.0\.0\.12/);
-  for (const word of ["Prozessor", "Arbeitsspeicher", "Laufwerke", "SMART", "Noch keine Messwerte", "Verlauf mit Zeitraum"]) {
+  // Seit dem Review Welle I kommt ohne Recht auch kein Agent: trotzdem nie die Karte „Kein Agent – nur dokumentiert“.
+  for (const word of ["Prozessor", "Arbeitsspeicher", "Laufwerke", "SMART", "Noch keine Messwerte", "Verlauf mit Zeitraum", "Kein Agent", "nur dokumentiert", "Agent installieren"]) {
     assert.ok(!html.includes(word), `ohne Recht sichtbar: ${word}`);
   }
 });
@@ -140,8 +146,9 @@ test("Aktivitäten: ohne rmm.view der Verlauf der Dokumentation (ohne Befehle), 
   assert.ok(yes.includes('id="dp-activity-card"'), "Feed des RMM speist die Karte");
 });
 
-test("Laden ohne rmm.view: keine RMM-Abrufe, und Messwerte/Alarme aus einer Antwort werden nicht übernommen", async () => {
-  // Ein Server, der noch alles mitschickt (älterer Stand): die Seite übernimmt Messwerte und Alarme ohne Recht nie.
+test("Laden ohne rmm.view: keine RMM-Abrufe, und Messwerte/Alarme/Agent/Inventar aus einer Antwort werden nicht übernommen", async () => {
+  // Ein Server, der noch alles mitschickt (älterer Stand): die Seite übernimmt Messwerte, Alarme, den Agenten im Kopf und
+  // das Live-Inventar ohne Recht nie (Review Welle I für Agent und Inventar); die Vorschläge zur Datenpflege bleiben.
   const responses = { "/api/general-devices/12/detail": serverData(true), "/api/customers/7$": { customer: { name: "Musterbau GmbH" } } };
   const p = page({ allowed: [], responses });
   const ctx = await p.dpLoadDevice("7", "12", 0);
@@ -151,7 +158,12 @@ test("Laden ohne rmm.view: keine RMM-Abrufe, und Messwerte/Alarme aus einer Antw
   assert.equal(p.dpCaps(ctx).alerts, 0, "keine Zahl am Reiter");
   assert.deepEqual(p.calls.filter((u) => /agents|fleet|quick-actions|incident|maintenance/.test(u)), [], "RMM-Abrufe ohne Recht");
   assert.equal(ctx.device.name, "PC-12", "Doku-Felder bleiben");
-  assert.equal(ctx.agent.agent_version, "2.7.0");
+  assert.equal(ctx.agent, null, "kein Agent im Kopf ohne Recht");
+  assert.equal(ctx.data.agent, null);
+  assert.equal(ctx.data.liveInventory, null, "kein Live-Inventar ohne Recht");
+  assert.equal(ctx.data.suggestions.length, 1, "Vorschläge zur Datenpflege bleiben");
+  assert.equal(p.dpCaps(ctx).agent, false);
+  assert.equal(p.dpCaps(ctx).hyperv, false);
   // Mit dem Recht bleibt alles wie geliefert.
   const q = page({ allowed: ["rmm.view"], responses });
   const full = await q.dpLoadDevice("7", "12", 0);
@@ -159,4 +171,46 @@ test("Laden ohne rmm.view: keine RMM-Abrufe, und Messwerte/Alarme aus einer Antw
   assert.equal(full.data.metrics.cpu_percent, 7);
   assert.equal(full.data.alerts.length, 1);
   assert.equal(q.dpCaps(full).alerts, 1);
+  assert.equal(full.agent.agent_version, "2.7.0");
+  assert.equal(full.data.liveInventory.collector_version, "2.7.0");
+});
+
+// Review Welle I (Entscheidung der Hauptsitzung): Agent im Gerätekopf und Live-Inventar nur mit rmm.view.
+test("Kopf ohne rmm.view: kein „ohne Agent“, kein Zustand des Agenten – neutral mit Grund; mit dem Recht wie bisher", () => {
+  const no = page({ allowed: [] }).dpHealth(ctxOf(false));
+  assert.equal(no.st, "st-none");
+  assert.equal(no.sign, "–", "Zeichen statt nur Farbe");
+  assert.equal(no.word, "Zustand nur mit RMM-Recht");
+  assert.notEqual(no.word, "ohne Agent", "das fehlende Recht ist kein fehlender Agent");
+  // Selbst wenn eine Seite den Agenten noch hätte: ohne Recht kein Zustand aus ihm.
+  assert.equal(page({ allowed: [] }).dpHealth({ ...ctxOf(false), agent: AGENT }).word, "Zustand nur mit RMM-Recht");
+  const yes = page({ allowed: ["rmm.view"] }).dpHealth(ctxOf(true));
+  assert.equal(yes.word, "Alarm offen", "mit Recht: Zustand aus Alarmen und Kontakt des Agenten");
+  assert.equal(page({ allowed: ["rmm.view"] }).dpHealth({ ...ctxOf(true), data: { ...serverData(true), alerts: [] } }).word, "Kontakt unregelmäßig");
+  // Mit Recht und ohne Agent bleibt die ehrliche Aussage „ohne Agent“.
+  assert.equal(page({ allowed: ["rmm.view"] }).dpHealth({ ...ctxOf(true), agent: null }).word, "ohne Agent");
+});
+
+test("Details › Hardware ohne rmm.view: kein Live-Inventar und kein Platzhalter „dieses Gerät hat keinen“; mit dem Recht das Inventar", () => {
+  const el = { innerHTML: "", querySelector: () => null };
+  page({ allowed: [] }).dpRenderDetail(ctxOf(false), "hardware", el);
+  assert.match(el.innerHTML, /Identität/, "die Identität aus der Dokumentation bleibt");
+  for (const word of ["Live-Inventar", "Kommt vom Agenten", "hat keinen", "Vollinventar", "Lenovo", "ThinkCentre"]) {
+    assert.ok(!el.innerHTML.includes(word), `ohne Recht sichtbar: ${word}`);
+  }
+  const yes = { innerHTML: "", querySelector: () => null };
+  page({ allowed: ["rmm.view"] }).dpRenderDetail({ ...ctxOf(true), data: { ...serverData(true), liveInventory: null } }, "hardware", yes);
+  assert.match(yes.innerHTML, /Live-Inventar/, "mit Recht: Platzhalter, solange der Agent kein Vollinventar geschickt hat");
+  assert.match(yes.innerHTML, /noch kein Vollinventar/);
+});
+
+test("Informationen ohne rmm.view: keine Agent-Zeile (Version, Kontakt); die begründete Ausnahme aus der Dokumentation bleibt", () => {
+  const html = page({ allowed: [] }).dpInfoCardHtml(ctxOf(false));
+  for (const word of ["2.7.0", "als Dienst", "geplante Aufgabe", "Offline seit 6 Tagen"]) {
+    assert.ok(!html.includes(word), `ohne Recht sichtbar: ${word}`);
+  }
+  const exempt = page({ allowed: [] }).dpInfoCardHtml({ ...ctxOf(false), device: { ...DEVICE, rmm_exempt: true, rmm_exempt_reason: "Kassensystem" } });
+  assert.match(exempt, /bewusst ohne Agent — Kassensystem/, "Dokumentation: Gerät ist begründet ohne Agent");
+  const yes = page({ allowed: ["rmm.view"] }).dpInfoCardHtml(ctxOf(true));
+  assert.match(yes, /2\.7\.0 · als Dienst · Offline seit 6 Tagen/);
 });

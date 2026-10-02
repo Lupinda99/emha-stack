@@ -17,6 +17,7 @@ const DEVICE = {
 const METRICS = { cpu_percent: 7, mem_percent: 56, mem_total_gb: 16, disks: [{ drive: "C:", totalGb: 476, freeGb: 201 }], defender_ok: true, firewall_ok: true, bitlocker: "On", logged_on_user: "DEMO\\pc-vogel" };
 const AGENT = { id: 5, hostname: "PC-12", customer_id: 7, agent_version: "2.7.0", status: "active", service_mode: true, clock_offset_seconds: 30 };
 const ALERTS = [{ id: 1, title: "Neustart ausstehend", detail: "", severity: "warning", status: "open", opened_at: "2026-10-01T09:00:00Z", acknowledged_by: null }];
+const SUGGESTION = { id: 3, general_device_id: 12, agent_id: 5, field: "os", old_value: "Windows 10", new_value: "Windows 11", status: "pending", agent_hostname: "PC-12" };
 const DOKU_AUDIT = { action: "updated", detail: "Standort gesetzt: Büro", actor: "tech", created_at: "2026-10-02T08:00:00Z", entity_type: "general_device" };
 const RMM_AUDIT = { action: "command-created", detail: "RUN_POWERSHELL Get-Service", actor: "tech", created_at: "2026-10-02T09:00:00Z", entity_type: "rmm_commands" };
 
@@ -35,7 +36,7 @@ function fakePool(overrides = {}) {
       if (/FROM rmm_agents/.test(sql)) return { rows: [{ ...AGENT }] };
       if (/FROM device_relations/.test(sql)) return { rows: [{ id: 1, label: "versorgt", direction: "out", related_device_id: 3, related_name: "SW-1", related_type: "switch" }] };
       if (/FROM tag_assignments/.test(sql)) return { rows: [{ id: 2, name: "Kasse" }] };
-      if (/FROM rmm_sync_suggestions/.test(sql)) return { rows: [] };
+      if (/FROM rmm_sync_suggestions/.test(sql)) return { rows: [{ ...SUGGESTION }] };
       if (/FROM rmm_inventory_uploads/.test(sql)) return { rows: [{ received_at: "2026-10-01T10:00:00Z", collector_version: "2.7.0", server: { os: "Windows 11" }, collector: {}, n_vms: 0, n_printers: 0, n_computers: 0 }] };
       return { rows: [] };
     },
@@ -98,6 +99,11 @@ test("mit rmm.view: Messwerte, offene Alarme und der volle Verlauf mit Befehlen 
   assert.match(audit.sql, /LIMIT 50\b/);
   assert.ok(pool.calls.some((c) => /FROM rmm_device_metrics/.test(c.sql)));
   assert.ok(pool.calls.some((c) => /FROM rmm_alerts/.test(c.sql)));
+  // Agent im Kopf und Live-Inventar wie bisher (Review Welle I: nur noch mit dem Recht).
+  assert.equal(b.agent.hostname, "PC-12");
+  assert.equal(b.agent.agent_version, "2.7.0");
+  assert.equal(b.liveInventory.collector_version, "2.7.0");
+  assert.equal(b.suggestions.length, 1);
 });
 
 test("ohne rmm.view: keine Messwerte, keine Alarme, kein Befehls-Verlauf – und keine einzige RMM-Abfrage", async () => {
@@ -112,15 +118,18 @@ test("ohne rmm.view: keine Messwerte, keine Alarme, kein Befehls-Verlauf – und
   assert.equal(JSON.stringify(b).includes("Neustart ausstehend"), false);
   assert.equal(JSON.stringify(b).includes("DEMO\\\\pc-vogel"), false, "auch der angemeldete Benutzer gehört zu den Messwerten");
   for (const c of pool.calls) {
-    assert.doesNotMatch(c.sql, /rmm_device_metrics|rmm_alerts/, "RMM-Tabelle ohne Recht gelesen");
+    assert.doesNotMatch(c.sql, /rmm_device_metrics|rmm_alerts|rmm_inventory_uploads/, "RMM-Tabelle ohne Recht gelesen");
+    assert.doesNotMatch(c.sql, /FROM rmm_agents\b/, "Agent des Geräts ohne Recht gelesen");
   }
   const audit = pool.calls.find((c) => /FROM audit_log/.test(c.sql));
   assert.doesNotMatch(audit.sql, /device_id/, "Verlauf ohne den device_id-Zweig der RMM-Einträge");
   assert.equal(audit.params.length, 2, "Parameterzahl passt zum SQL (Postgres lehnt überzählige ab)");
 });
 
-test("ohne rmm.view bleiben die Felder der Dokumentation: Stammdaten, Tags, Beziehungen, Dokumente, Agent-Kopf", async () => {
-  const { app } = setup({ allowed: [] });
+// Review Welle I (Entscheidung der Hauptsitzung): der Agent im Gerätekopf (Name, Version, Kontakt) und das Live-Inventar
+// sind RMM-Angaben wie auf der Scan-Seite — ohne rmm.view liefert die Route beide nicht. Die Vorschläge zur Datenpflege bleiben.
+test("ohne rmm.view bleiben die Felder der Dokumentation und die Vorschläge – Agent-Kopf und Live-Inventar nicht", async () => {
+  const { app, pool } = setup({ allowed: ["doku.write"] });
   const b = (await call(app)).body;
   assert.equal(b.device.name, "PC-12");
   assert.equal(b.device.customer_name, "Musterbau GmbH");
@@ -130,9 +139,29 @@ test("ohne rmm.view bleiben die Felder der Dokumentation: Stammdaten, Tags, Bezi
   assert.equal(b.relations.length, 1);
   assert.equal(b.relations[0].related_name, "SW-1");
   assert.equal(b.documents.length, 1);
-  assert.equal(b.agent.hostname, "PC-12", "der Agent-Kopf (Version, Kontakt) bleibt – er gehört zum verknüpften Doku-Gerät");
-  assert.equal(b.liveInventory.collector_version, "2.7.0");
-  assert.deepEqual(b.suggestions, []);
+  assert.equal(b.suggestions.length, 1, "Vorschläge zur Datenpflege bleiben sichtbar");
+  assert.equal(b.suggestions[0].new_value, "Windows 11");
+  assert.equal(b.agent, null, "kein Agent im Kopf: Name, Version und Kontakt sind RMM-Angaben");
+  assert.equal(b.liveInventory, null, "kein Live-Inventar ohne rmm.view");
+  const json = JSON.stringify(b);
+  for (const leak of ["2.7.0", "collector_version", "agent_version", "service_mode", "last_heartbeat_at"]) {
+    assert.ok(!json.includes(leak), `Antwort enthält ${leak}`);
+  }
+  assert.ok(!pool.calls.some((c) => /FROM rmm_inventory_uploads/.test(c.sql)), "Inventar ohne Recht gelesen");
+  assert.ok(!pool.calls.some((c) => /FROM rmm_agents WHERE general_device_id/.test(c.sql)), "Agent ohne Recht gelesen");
+});
+
+test("Rechte-Zweig: nur ein ausdrückliches rmm.view bringt Agent und Inventar – mit und ohne andere Rechte", async () => {
+  for (const allowed of [[], ["doku.secrets"], ["rmm.view.extra"], ["rmm.agent.quarantine"]]) {
+    const b = (await call(setup({ allowed }).app)).body;
+    assert.equal(b.agent, null, String(allowed));
+    assert.equal(b.liveInventory, null, String(allowed));
+  }
+  for (const allowed of [["rmm.view"], ["rmm.view", "doku.secrets"]]) {
+    const b = (await call(setup({ allowed }).app)).body;
+    assert.equal(b.agent.id, 5, String(allowed));
+    assert.equal(b.liveInventory.server.os, "Windows 11", String(allowed));
+  }
 });
 
 test("Zugangsdaten unverändert: Passwort nie im Klartext, Benutzername nur mit doku.secrets", async () => {

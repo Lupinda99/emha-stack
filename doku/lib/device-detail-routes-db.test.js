@@ -66,6 +66,16 @@ if (!enabled) {
       `INSERT INTO rmm_alerts (customer_id, general_device_id, title, severity, status)
        VALUES ($1, $2, 'Neustart ausstehend', 'warning', 'open'), ($1, $2, 'Alt erledigt', 'warning', 'resolved')`,
       [ids.customer, ids.dev]);
+    // Live-Inventar des Agenten und ein offener Vorschlag zur Datenpflege (Review Welle I: Inventar nur mit rmm.view,
+    // der Vorschlag für jeden doku-Nutzer).
+    await q(
+      `INSERT INTO rmm_inventory_uploads (customer_id, agent_id, collector_version, payload)
+       VALUES ($1, $2, '2.7.0', '{"server":{"manufacturer":"Lenovo","model":"ThinkCentre M70q"},"collector":{}}'::jsonb)`,
+      [ids.customer, ids.agent]);
+    await q(
+      `INSERT INTO rmm_sync_suggestions (customer_id, general_device_id, agent_id, field_name, documented_value, detected_value, kind)
+       VALUES ($1, $2, $3, 'os', 'Windows 10 Pro', 'Windows 11 Pro', 'conflict')`,
+      [ids.customer, ids.dev, ids.agent]);
     // Verlauf: zwei Änderungen an den Feldern (beide Schreibweisen), drei RMM-Einträge mit device_id, einer bei fremdem Kunden.
     const audit = (customer, type, name, action, detail, deviceId, minutesAgo) => q(
       `INSERT INTO audit_log (customer_id, entity_type, entity_name, action, detail, actor, device_id, created_at)
@@ -105,6 +115,11 @@ if (!enabled) {
     assert.deepEqual(b.alerts.map((a) => a.title), ["Neustart ausstehend"], "nur offene Alarme");
     assert.deepEqual(actions(b.audit), ["alert-acknowledged", "command-created", "created", "remote-session", "updated"]);
     assert.ok(b.audit.every((x) => !/fremder Kunde/.test(x.detail)), "Verlauf bleibt am Kunden");
+    assert.equal(b.agent.hostname, "PC-DETAIL");
+    assert.equal(b.agent.agent_version, "2.7.0");
+    assert.equal(b.liveInventory.collector_version, "2.7.0");
+    assert.equal(b.liveInventory.server.model, "ThinkCentre M70q");
+    assert.deepEqual(b.suggestions.map((s) => s.detected_value), ["Windows 11 Pro"]);
   });
 
   test("ohne rmm.view: keine Messwerte, keine Alarme, nur die Änderungen an den Feldern – die Doku-Felder bleiben", async () => {
@@ -123,8 +138,13 @@ if (!enabled) {
     assert.equal(b.device.location_name, "Zentrale");
     assert.equal(b.device.bemerkungen, "Hinter dem Tresen");
     assert.equal(b.device.ip_adresse, "10.0.0.7");
-    assert.equal(b.agent.hostname, "PC-DETAIL");
-    assert.equal(b.agent.agent_version, "2.7.0");
+    // Review Welle I: Agent im Kopf und Live-Inventar sind RMM-Angaben (wie auf der Scan-Seite) — die Vorschläge bleiben.
+    assert.equal(b.agent, null);
+    assert.equal(b.liveInventory, null);
+    for (const leak of ["2.7.0", "ThinkCentre", "Lenovo", "agent_version", "last_heartbeat_at"]) {
+      assert.ok(!json.includes(leak), `Antwort enthält ${leak}`);
+    }
+    assert.deepEqual(b.suggestions.map((s) => s.detected_value), ["Windows 11 Pro"], "Vorschläge zur Datenpflege bleiben");
   });
 
   test("Zugangsdaten unverändert: Passwort nie im Klartext, Benutzername nur mit doku.secrets – mit und ohne RMM-Recht", async () => {

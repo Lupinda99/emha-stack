@@ -332,11 +332,12 @@ async function dpLoadDevice(customerId, dev, token) {
     return null;
   }
   if (dpRouteMoved(token)) return null;
-  // Messwerte (Prozessor, Speicher, Laufwerke, Defender, Firewall, BitLocker) und offene Alarme sind RMM-Angaben:
-  // der Server liefert sie ohne rmm.view nicht (lib/device-detail-routes.js). Die Seite übernimmt sie dann auch nie —
-  // selbst wenn ein Server sie noch mitschickte —, damit nirgends ein „Noch keine Messwerte“ oder „Keine offenen
-  // Alarme“ steht, das nur das fehlende Recht verdeckt.
-  if (!can("rmm.view")) data = { ...data, metrics: null, alerts: [] };
+  // Messwerte (Prozessor, Speicher, Laufwerke, Defender, Firewall, BitLocker), offene Alarme, der Agent im Kopf (Name,
+  // Version, Kontakt) und sein Live-Inventar sind RMM-Angaben: der Server liefert sie ohne rmm.view nicht
+  // (lib/device-detail-routes.js). Die Seite übernimmt sie dann auch nie — selbst wenn ein Server sie noch mitschickte —,
+  // damit nirgends ein „Noch keine Messwerte“, „Keine offenen Alarme“ oder „ohne Agent“ steht, das nur das fehlende
+  // Recht verdeckt. Die Vorschläge zur Datenpflege bleiben (Review Welle I).
+  if (!can("rmm.view")) data = { ...data, metrics: null, alerts: [], agent: null, liveInventory: null };
   const device = data.device;
   // Ein Gerät eines anderen Kunden gehört in dessen Pfad (alte oder falsch gebaute Links).
   if (String(device.customer_id) !== String(customerId)) {
@@ -429,6 +430,9 @@ function dpContact(agent) {
   return c.dot === "is-ok" ? "online" : c.dot === "is-stale" ? "stale" : /noch nie/.test(c.label) ? "never" : "offline";
 }
 function dpHealth(ctx) {
+  // Ohne rmm.view kennt die Seite weder Agent noch Alarme: kein Zustand und kein „ohne Agent“, das nur das fehlende Recht
+  // verdeckt, sondern neutral der Grund (Review Welle I; Wortlaut wie die Sperrseiten: Recht „RMM ansehen“).
+  if (ctx.kind === "device" && !ctx.rmm) return { st: "st-none", sign: "–", word: "Zustand nur mit RMM-Recht" };
   const alerts = ctx.data ? ctx.data.alerts || [] : [];
   const rank = { critical: 0, error: 1, warning: 2, info: 3 };
   const worst = alerts.filter((a) => a.status !== "suppressed").map((a) => a.severity).sort((a, b) => (rank[a] ?? 9) - (rank[b] ?? 9))[0] || null;
@@ -1035,6 +1039,10 @@ function dpPerfColHtml(ctx) {
   const a = ctx.agent;
   const m = ctx.data ? ctx.data.metrics : null;
   const cid = ctx.customerId;
+  // Prozessor, Speicher und Laufwerke sind RMM-Angaben: ohne rmm.view fehlen sie ganz (der Server liefert sie nicht). Es bleibt
+  // das Netzwerk aus der Dokumentation (IP, MAC, Domäne) — und nie ein „Noch keine Messwerte“ oder „Kein Agent“, das nur das
+  // fehlende Recht verdeckt: ohne das Recht liefert der Server auch den Agenten nicht (Review Welle I), deshalb VOR `!a`.
+  if (!ctx.rmm) return d ? dpNetCardHtml(ctx) : "";
   if (!a) {
     // Nur dokumentiert: Weg zum Agenten statt leerer Messwerte.
     return `<section class="card dp-noagent"><div class="card-head"><h2>Kein Agent</h2></div>
@@ -1049,9 +1057,6 @@ function dpPerfColHtml(ctx) {
       <p class="m-0 text-sm muted">Der Agent hat sich gemeldet und wartet auf Freigabe (Hinweis oben). Erst danach bekommt er Befehle; Messwerte zeigt die Seite, sobald sie eintreffen.</p>
     </section>${m ? dpMetricsCardsHtml(ctx) : ""}`;
   }
-  // Prozessor, Speicher und Laufwerke sind RMM-Angaben: ohne rmm.view fehlen sie ganz (der Server liefert sie nicht). Es bleibt
-  // das Netzwerk aus der Dokumentation (IP, MAC, Domäne) — und nie ein „Noch keine Messwerte“, das nur das fehlende Recht verdeckt.
-  if (!ctx.rmm) return d ? dpNetCardHtml(ctx) : "";
   if (!d) {
     return `<section class="card"><div class="card-head"><h2>Noch keine Messwerte</h2></div>
       <p class="mt-0 text-sm muted">Messwerte gehören zum Doku-Gerät. Nach dem Zuordnen oder Anlegen (Hinweis oben) stehen hier Prozessor, Arbeitsspeicher und Laufwerke.</p></section>`;
@@ -1432,7 +1437,8 @@ function dpRenderDetail(ctx, sub, el) {
     renderHardwareTool(el.querySelector("#dp-vms"), a, { part: "vms" });
     return;
   }
-  // Hardware und BIOS: Identität, Live-Inventar des Agenten.
+  // Hardware und BIOS: Identität (Dokumentation), Live-Inventar des Agenten — das nur mit rmm.view, ohne das Recht auch kein
+  // Platzhalter „dieses Gerät hat keinen“ (Review Welle I: der Server liefert Agent und Inventar dann nicht).
   const identity = d ? [["Seriennummer", d.serial], ["Machine GUID", d.machine_guid], ["SMBIOS UUID", d.smbios_uuid], ["AD ObjectGUID", d.ad_object_guid]].filter(([, v]) => v) : [];
   el.innerHTML = `
     ${d ? card("Identität", identity.length
@@ -1440,7 +1446,7 @@ function dpRenderDetail(ctx, sub, el) {
       : `<p class="m-0 text-sm muted measure">Für dieses Gerät ist noch keine Identität hinterlegt. Sie entsteht beim ersten Lauf des Collectors — ab dann wird das Gerät auch nach Umbenennung oder Hardwaretausch wiedererkannt statt doppelt angelegt.</p>`) : ""}
     ${ctx.data && ctx.data.liveInventory ? `<section class="card">${liveInventoryHtml(ctx.data.liveInventory)}</section>` : ""}
     ${!d ? card("Vom Agenten gemeldet", `<dl class="kv-list">${dpKv("Rechner", a.hostname)}${dpKv("Betriebssystem", a.os)}${dpKv("Gerätetyp", a.device_type)}${dpKv("Version", a.agent_version)}</dl>`) : ""}
-    ${d && !(ctx.data && ctx.data.liveInventory) ? card("Live-Inventar", `<p class="m-0 text-sm muted">${a ? "Der Agent hat noch kein Vollinventar geschickt." : "Kommt vom Agenten — dieses Gerät hat keinen."}</p>`) : ""}`;
+    ${d && ctx.rmm && !(ctx.data && ctx.data.liveInventory) ? card("Live-Inventar", `<p class="m-0 text-sm muted">${a ? "Der Agent hat noch kein Vollinventar geschickt." : "Kommt vom Agenten — dieses Gerät hat keinen."}</p>`) : ""}`;
 }
 
 // Schwachstellen der Programme auf diesem Gerät (NVD/CISA-Abgleich, software-inventory.js).

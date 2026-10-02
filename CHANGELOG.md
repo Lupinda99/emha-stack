@@ -39,6 +39,10 @@ Env-Schlüssel. Migration: doku 077.
   das Netzwerk aus der Dokumentation) und zeigt nie ein „Keine offenen Alarme“/„Noch keine Messwerte“, das nur das fehlende
   Recht verdeckt. Dieselbe Abfrage des Verlaufs (`lib/device-audit.js`) nutzt die Scan-Seite: ohne Recht keine Befehle in den
   letzten Aktivitäten. Die Route wohnt jetzt in `lib/device-detail-routes.js` (unverändert verschoben, nur mit dem Recht-Zweig).
+  Review Welle I: auch der **Agent im Gerätekopf** (Rechnername, Version, Kontakt, Freigabe, Quarantäne) und das
+  **Live-Inventar** (Hardware und BIOS) kommen nur noch mit `rmm.view` (`agent: null`, `liveInventory: null`, keine Abfrage
+  danach) — wie die Scan-Seite. Der Kopf sagt ohne das Recht „– Zustand nur mit RMM-Recht“ statt „ohne Agent“, die Karte
+  „Kein Agent“ und der Platzhalter „Live-Inventar … hat keinen“ erscheinen nicht. Die Vorschläge zur Datenpflege bleiben.
 - **doku – Seite Signierschlüssel ohne „Skripte ausführen“** (Befund 4): statt der allgemeinen „Kein Zugriff“-Seite plus eines
   ungefangenen Fehlers in der Konsole ein Leerzustand „Signierschlüssel brauchen das Recht Skripte ausführen“, ohne eine
   Anfrage an die Schlüssel-API (kein 403); der Eintrag in der Seitenleiste fehlt ohne das Recht weiter. Ursache des
