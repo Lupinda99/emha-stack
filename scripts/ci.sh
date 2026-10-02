@@ -1,7 +1,7 @@
 #!/bin/bash
 # Alles, was vor einem Push grün sein muss (Masterplan Kap. 151: "bestehende Tests grün",
-# "Docker Build erfolgreich"). Läuft identisch als pre-push-Hook, in einer späteren CI und vor
-# jedem Staging-Deploy — eine Definition, mehrere Aufrufer.
+# "Docker Build erfolgreich"). Läuft identisch als pre-push-Hook (Dev-Server emha01, siehe
+# docs/betrieb/staging.md) und von Hand — eine Definition, mehrere Aufrufer.
 #
 # Aufruf: scripts/ci.sh            (prüft gegen HEAD~1: nur geänderte Apps werden neu gebaut)
 #         CI_BASE=<ref> scripts/ci.sh   (anderer Vergleichspunkt)
@@ -39,15 +39,10 @@ echo "== Compose: Syntax und Netz-Segmentierung (docs/betrieb/netze.md) =="
 # ohne Interpolation als JSON (nur die ${…}-Verweise, keine Werte) an den Netz-Wächter: er prüft das
 # Modell von docker compose gegen scripts/netze/netzplan.json und vergleicht es mit seinem eigenen
 # YAML-Leser, den scripts/test/compose-networks.test.js unten ohne Docker benutzt.
-compose_gueltig() { ( set -a; source .env; set +a; ACME_EMAIL="${ACME_EMAIL:-ci@example.invalid}" docker compose "$@" config -q ); }
-compose_gueltig -f docker-compose.yml
-compose_gueltig -f docker-compose.yml -f docker-compose.staging.yml
+( set -a; source .env; set +a; ACME_EMAIL="${ACME_EMAIL:-ci@example.invalid}" docker compose -f docker-compose.yml config -q )
 docker compose -f docker-compose.yml config --no-interpolate --format json \
   | docker run --rm -i -v "$PWD:/repo:ro" -w /repo node:24-alpine \
       node scripts/netze/pruefen.js --compose-json - docker-compose.yml
-docker compose -f docker-compose.yml -f docker-compose.staging.yml config --no-interpolate --format json \
-  | docker run --rm -i -v "$PWD:/repo:ro" -w /repo node:24-alpine \
-      node scripts/netze/pruefen.js --compose-json - docker-compose.yml docker-compose.staging.yml
 
 echo "== doku: node --test =="
 docker run --rm -v "$PWD/doku:/app:ro" -w /app node:24-alpine node --test
@@ -186,12 +181,6 @@ echo "== Caddyfile validieren =="
 docker run --rm -e DOMAIN="${DOMAIN:?DOMAIN fehlt in .env}" -e ACME_EMAIL="${ACME_EMAIL:-ci@example.invalid}" \
   -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$PWD/caddy/extra:/etc/caddy/extra:ro" \
   caddy:2 caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1
-echo "== Caddyfile.staging erzeugen und validieren =="
-scripts/staging/make-caddyfile.sh >/dev/null
-docker run --rm -e DOMAIN=staging.example -e ACME_EMAIL=ci@example.invalid \
-  -v "$PWD/caddy/Caddyfile.staging:/etc/caddy/Caddyfile:ro" \
-  caddy:2 caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1
-
 echo "== Migrationen: keine angewendete Datei geändert (Kap. 150) =="
 # Derselbe Check wie runMigrations() in doku/server.js, nur vor dem Push statt beim Containerstart.
 # psql über den Unix-Socket im Container (trust), deshalb kein Passwort nötig.

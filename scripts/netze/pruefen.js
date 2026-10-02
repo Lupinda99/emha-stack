@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Netz-Wächter (Paket netz, Stufe 1 — docs/betrieb/netze.md). Prüft docker-compose.yml und das
-// Staging-Overlay gegen scripts/netze/netzplan.json:
+// Netz-Wächter (Paket netz, Stufe 1 — docs/betrieb/netze.md). Prüft docker-compose.yml (auf Wunsch
+// mit Overlay-Dateien, zusammengeführt wie von docker compose) gegen scripts/netze/netzplan.json:
 //   - Netze und ihre Eigenschaften (internal, extern, kein fester Name) wie im Plan,
 //   - jeder Dienst hängt ausdrücklich in Netzen; eingeschränkte Netze haben genau ihre Mitglieder,
 //   - geschützte Dienste (Postgres, Authentik, MeshCentral) erreicht nur, wer laut Plan darf,
@@ -10,7 +10,7 @@
 //     serviceFetch("app"), *_URL/PGHOST in compose, Caddyfile-Upstreams), steht in der Tabelle.
 // Nur Node-Bordmittel; die Compose-Dateien liest scripts/netze/yaml.js.
 //
-//   node scripts/netze/pruefen.js                          Produktiv und Staging-Overlay prüfen
+//   node scripts/netze/pruefen.js [<datei> …]               docker-compose.yml (bzw. die Dateien) prüfen
 //   docker compose [-f …] config --no-interpolate --format json \
 //     | node scripts/netze/pruefen.js --compose-json - <datei> [<datei> …]
 //                                                          Modell von docker compose prüfen und mit
@@ -190,7 +190,7 @@ function topologieAbweichungen(a, b, nameA, nameB) {
 const SKIP_DIRS = new Set(["node_modules", "test", "tests", "public", "migrations", "data", "fixtures", "dist"]);
 const SKIP_DATEI = /(?:\.test\.js|^seed-demo.*\.js|^test-db\.js)$/;
 const CODE_DATEI = /\.(?:js|cjs|mjs|sh)$/;
-const CADDYFILE = /(?:^|\.)Caddyfile(?:\..+)?$/; // Caddyfile, Caddyfile.staging, extra/<name>.Caddyfile
+const CADDYFILE = /(?:^|\.)Caddyfile(?:\..+)?$/; // Caddyfile, extra/<name>.Caddyfile
 const URL_RE = /\b(?:https?|wss?):\/\/([a-z][a-z0-9-]*):(\d{2,5})\b/g;
 const FETCH_RE = /\bserviceFetch\(\s*["'`]([a-z][a-z0-9-]*)["'`]/g;
 // Empfänger-Allowlist der Dienst-Tokens: serviceAuth/authenticateService(…, { app: "x", allow: [...] }).
@@ -232,7 +232,6 @@ function verzeichnisse(m, root = ROOT) {
 
 function codeKanten(m, plan, root = ROOT) {
   const dienste = new Set(Object.keys(m.services));
-  const extern = new Set(Object.keys(plan.externeZiele || {}));
   const dirs = verzeichnisse(m, root);
   const alsDienst = (name) => (dienste.has(name) ? name : dirs.has(name) ? dirs.get(name).dienst : null);
   const kanten = new Map();
@@ -250,9 +249,7 @@ function codeKanten(m, plan, root = ROOT) {
         if (KOMMENTARZEILE.test(zeile)) return;
         const quelle = `${rel}:${i + 1}`;
         if (caddy) {
-          for (const t of zeile.replace(/\s#.*$/, "").matchAll(UPSTREAM_RE)) {
-            if (dienste.has(t[1]) || extern.has(t[1])) add(dienst, t[1], quelle);
-          }
+          for (const t of zeile.replace(/\s#.*$/, "").matchAll(UPSTREAM_RE)) if (dienste.has(t[1])) add(dienst, t[1], quelle);
           return;
         }
         for (const t of zeile.matchAll(URL_RE)) if (dienste.has(t[1])) add(dienst, t[1], quelle);
@@ -382,10 +379,7 @@ function pruefe(m, plan, { codeKanten: code = [] } = {}) {
       P(`Kante ${k.von} → ${k.nach}: Dienst ${k.von} gibt es nicht`);
       continue;
     }
-    const externNetz = (plan.externeZiele || {})[k.nach];
-    if (externNetz) {
-      if (!netze(k.von).includes(externNetz)) P(`Kante ${k.von} → ${k.nach}: ${k.von} hängt nicht in „${externNetz}"`);
-    } else if (!m.services[k.nach]) {
+    if (!m.services[k.nach]) {
       P(`Kante ${k.von} → ${k.nach}: Dienst ${k.nach} gibt es nicht`);
     } else if (!teilen(k.von, k.nach).length) {
       P(`Kante ${k.von} → ${k.nach} (${k.wozu}): kein gemeinsames Netz`);
@@ -419,11 +413,7 @@ function tabelle(m, plan) {
   // „über": je Ziel das erste gemeinsame Netz in der Reihenfolge des Plans (edge vor db …) — teilen
   // zwei Apps zusätzlich db, läuft der Aufruf trotzdem als App-Kante über edge.
   const reihenfolge = Object.keys(plan.netze);
-  const ueberFuer = (von, nach) => {
-    const extern = (plan.externeZiele || {})[nach];
-    if (extern) return extern;
-    return reihenfolge.find((x) => netze(von).includes(x) && netze(nach).includes(x)) || null;
-  };
+  const ueberFuer = (von, nach) => reihenfolge.find((x) => netze(von).includes(x) && netze(nach).includes(x)) || null;
   zeilen.push("", "### Kanten-Tabelle", "", "| Quelle | Ziel | über | Wofür |", "|---|---|---|---|");
   for (const k of plan.kanten) {
     const ueber = sortiert(k.nach.map((n) => ueberFuer(k.von, n)).filter(Boolean));
@@ -441,14 +431,9 @@ function dokuMitTabelle(text, tab) {
 
 // --- Aufruf ---------------------------------------------------------------------------------------
 
-function standardPruefung(plan) {
-  const ergebnisse = [];
-  const prod = composeModell(["docker-compose.yml"]);
-  const code = codeKanten(prod, plan);
-  ergebnisse.push(["docker-compose.yml", pruefe(prod, plan, { codeKanten: code })]);
-  const staging = composeModell(["docker-compose.yml", "docker-compose.staging.yml"]);
-  ergebnisse.push(["docker-compose.yml + docker-compose.staging.yml", pruefe(staging, plan, { codeKanten: code })]);
-  return ergebnisse;
+function dateiPruefung(plan, dateien) {
+  const m = composeModell(dateien);
+  return [[dateien.join(" + "), pruefe(m, plan, { codeKanten: codeKanten(m, plan) })]];
 }
 
 function main(argv) {
@@ -479,10 +464,10 @@ function main(argv) {
       ...pruefe(docker, plan, { codeKanten: codeKanten(docker, plan) }),
       ...topologieAbweichungen(eigen, docker, "eigener Leser", "docker compose").map((s) => `Abweichung: ${s}`),
     ]]];
-  } else if (argv.length === 0) {
-    ergebnisse = standardPruefung(plan);
+  } else if (argv.every((a) => !a.startsWith("-"))) {
+    ergebnisse = dateiPruefung(plan, argv.length ? argv : ["docker-compose.yml"]);
   } else {
-    console.error("Aufruf: node scripts/netze/pruefen.js [--tabelle [--write] | --compose-json - <datei> …]");
+    console.error("Aufruf: node scripts/netze/pruefen.js [<datei> … | --tabelle [--write] | --compose-json - <datei> …]");
     return 2;
   }
   let fehler = 0;
@@ -523,5 +508,5 @@ module.exports = {
   pruefe,
   tabelle,
   dokuMitTabelle,
-  standardPruefung,
+  dateiPruefung,
 };

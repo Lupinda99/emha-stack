@@ -1,8 +1,8 @@
-// Netz-Segmentierung (Paket netz, Stufe 1 — docs/betrieb/netze.md): docker-compose.yml und das
-// Staging-Overlay gegen den Netzplan scripts/netze/netzplan.json. Grün gegen den heutigen Stand, rot
-// gegen den Stand vor der Segmentierung (Fixture) und gegen typische Fehler (Mutationen). Ist Docker
-// da, zusätzlich gegen das Modell von `docker compose config`; in der CI macht das scripts/ci.sh
-// (die modulübergreifenden Tests laufen dort in node:24-alpine ohne Docker).
+// Netz-Segmentierung (Paket netz, Stufe 1 — docs/betrieb/netze.md): docker-compose.yml gegen den
+// Netzplan scripts/netze/netzplan.json. Grün gegen den heutigen Stand, rot gegen den Stand vor der
+// Segmentierung (Fixture) und gegen typische Fehler (Mutationen). Ist Docker da, zusätzlich gegen das
+// Modell von `docker compose config`; in der CI macht das scripts/ci.sh (die modulübergreifenden Tests
+// laufen dort in node:24-alpine ohne Docker).
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -17,7 +17,6 @@ const netz = require(path.join(root, "scripts", "netze", "pruefen.js"));
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const plan = netz.ladePlan();
 const prod = netz.composeModell(["docker-compose.yml"]);
-const staging = netz.composeModell(["docker-compose.yml", "docker-compose.staging.yml"]);
 const code = netz.codeKanten(prod, plan);
 const kopie = (m) => JSON.parse(JSON.stringify(m));
 const mutiert = (fn) => {
@@ -127,14 +126,33 @@ test("Netzplan: docker-compose.yml erfüllt den Plan (Netze, Mitglieder, Schutz,
   assert.deepEqual(netz.pruefe(prod, plan, { codeKanten: code }), []);
 });
 
-test("Netzplan: das Staging-Overlay erfüllt ihn ebenso und ändert an den Netzen nichts", () => {
-  assert.deepEqual(netz.pruefe(staging, plan, { codeKanten: code }), []);
-  assert.equal(staging.name, "staging");
-  assert.deepEqual(netz.topologie(staging), netz.topologie(prod));
-  assert.deepEqual(staging.services.caddy.ports, [], "Staging-Caddy ohne Host-Port (!override [])");
-  const overlay = yaml.parse(read("docker-compose.staging.yml"));
-  assert.equal(overlay.networks, undefined, "das Overlay deklariert keine eigenen Netze");
-  for (const [svc, d] of Object.entries(overlay.services)) assert.equal(d.networks, undefined, `Overlay setzt networks bei ${svc}`);
+test("Netzplan: kein Netz ist extern, keins hat einen festen Namen (compose legt alle an)", () => {
+  for (const [key, n] of Object.entries(prod.networks)) {
+    assert.equal(n.external, false, `Netz ${key} ist extern — install.sh müsste es anlegen`);
+    assert.equal(n.name, null, `Netz ${key} hat einen festen Namen`);
+  }
+});
+
+test("Overlay-Dateien werden wie von docker compose zusammengeführt (für --compose-json mit -f …)", () => {
+  const basis = yaml.parse(read("docker-compose.yml"));
+  const overlay = yaml.parse([
+    "name: zweit",
+    "services:",
+    "  caddy:",
+    "    ports: !override []",
+    "    environment:",
+    "      ZUSATZ: \"1\"",
+    "  tickets:",
+    "    networks:",
+    "      - db",
+  ].join("\n"));
+  const m = netz.modell(netz.zusammenfuehren([basis, overlay]));
+  assert.equal(m.name, "zweit");
+  assert.deepEqual(m.services.caddy.ports, [], "!override ersetzt die Liste");
+  assert.equal(m.services.caddy.env.ZUSATZ, "1");
+  assert.equal(m.services.caddy.env.DOMAIN, prod.services.caddy.env.DOMAIN, "Umgebung wird je Schlüssel ergänzt");
+  assert.deepEqual([...m.services.tickets.networks].sort(), ["db", "edge"], "Netzlisten werden vereinigt");
+  enthaelt(netz.pruefe(m, plan, { codeKanten: code }), /^Netz „db": tickets gehört nicht hinein/);
 });
 
 test("Netzplan: der Stand vor der Segmentierung fällt durch (Fixture)", () => {
@@ -162,7 +180,8 @@ test("Netzplan: typische Fehler fallen auf", () => {
     ["nur internes Netz", (m) => { m.services.speak.networks = ["db"]; }, [/^speak hätte kein Internet mehr/, /^Netz „db": speak gehört nicht hinein/]],
     ["undeklariertes Netz", (m) => { m.services.labels.networks.push("web"); }, [/^Dienst labels nutzt das nicht deklarierte Netz „web"/]],
     ["Ports außerhalb von Caddy", (m) => { m.services.status.ports = ["8080:3000"]; }, [/^status veröffentlicht Ports/]],
-    ["Caddy ohne staging-link", (m) => { m.services.caddy.networks = ["edge", "auth", "remote"]; }, [/^Kante caddy → staging-caddy-1: caddy hängt nicht in „staging-link"/]],
+    ["Caddy ohne remote", (m) => { m.services.caddy.networks = ["edge", "auth"]; }, [/^Kante caddy → remote .*kein gemeinsames Netz/, /^Netz „remote": caddy fehlt/]],
+    ["externes Netz", (m) => { m.networks.edge.external = true; }, [/^Netz „edge": external ist true, laut Plan false/]],
     ["neues Netz ohne Plan", (m) => { m.networks.mail = { internal: true, external: false, name: null }; }, [/^Netz „mail" steht nicht im Netzplan/]],
   ];
   for (const [name, fn, erwartet] of faelle) {
@@ -177,7 +196,7 @@ test("Netzplan: typische Fehler fallen auf", () => {
 test("Kanten: der Code nennt die bekannten Verbindungen, jede steht in der Tabelle", () => {
   const paare = new Set(code.map((k) => `${k.von}→${k.nach}`));
   for (const k of ["doku→remote", "settings→authentik-server", "authbrand→authentik-server", "caddy→authentik-server",
-    "caddy→remote", "caddy→staging-caddy-1", "caddy→sites-gateway", "know→postgresql", "authentik-worker→postgresql",
+    "caddy→remote", "caddy→dashboard", "caddy→sites-gateway", "know→postgresql", "authentik-worker→postgresql",
     "portal→tickets", "tickets→customers", "status→shared", "sites-gateway→settings"]) {
     assert.ok(paare.has(k), `Kante ${k} nicht im Code gefunden — Erkennung kaputt?`);
   }
@@ -205,13 +224,12 @@ test("Kanten: Kommentare und Tests zählen nicht, Verzeichnis sites ist der Dien
 
 test("Netzplan: jede Zeile der Tabelle ist gültig und jeder geschützte Dienst existiert", () => {
   const dienste = new Set(Object.keys(prod.services));
-  const extern = new Set(Object.keys(plan.externeZiele));
   const gesehen = new Set();
   for (const k of plan.kanten) {
     assert.ok(dienste.has(k.von), `unbekannte Quelle ${k.von}`);
     assert.ok(k.wozu && k.wozu.length > 5, `Kante ${k.von}: wozu fehlt`);
     for (const n of k.nach) {
-      assert.ok(dienste.has(n) || extern.has(n), `unbekanntes Ziel ${n}`);
+      assert.ok(dienste.has(n), `unbekanntes Ziel ${n}`);
       assert.notEqual(n, k.von);
     }
     const zeile = `${k.von}:${[...k.nach].sort().join(",")}`;
@@ -236,11 +254,9 @@ test("Doku: die Tabellen in docs/betrieb/netze.md sind aktuell (node scripts/net
 });
 
 test("authentik vertraut allen privaten Bereichen — neue Netze bekommen beliebige Subnetze", () => {
-  for (const m of [prod, staging]) {
-    for (const svc of ["authentik-server", "authentik-worker"]) {
-      const cidrs = (m.services[svc].env.AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS || "").split(",").map((s) => s.trim());
-      for (const c of ["172.16.0.0/12", "192.168.0.0/16", "10.0.0.0/8"]) assert.ok(cidrs.includes(c), `${m.name}/${svc}: ${c} fehlt`);
-    }
+  for (const svc of ["authentik-server", "authentik-worker"]) {
+    const cidrs = (prod.services[svc].env.AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS || "").split(",").map((s) => s.trim());
+    for (const c of ["172.16.0.0/12", "192.168.0.0/16", "10.0.0.0/8"]) assert.ok(cidrs.includes(c), `${svc}: ${c} fehlt`);
   }
 });
 
@@ -248,14 +264,13 @@ test("CI, Installer und Hilfsskripte kennen die neuen Netze", () => {
   const ci = read("scripts/ci.sh");
   assert.match(ci, /config --no-interpolate --format json/);
   assert.match(ci, /scripts\/netze\/pruefen\.js --compose-json - docker-compose\.yml/);
-  assert.match(ci, /docker-compose\.staging\.yml/);
   assert.match(ci, /DB_NETZ=stack_db/, "DB-Tests nehmen stack_db (Rückfall stack_internal vor dem Umstellen)");
   assert.doesNotMatch(ci, /--network stack_internal/);
-  assert.match(read("scripts/dev/doku-db-test.sh"), /stack_db/);
-  assert.match(read("scripts/dev/doku-dev-up.sh"), /staging_db/);
-  const install = read("install.sh");
-  assert.doesNotMatch(install, /netz_anlegen web\b/, "das externe Netz web braucht niemand mehr");
-  assert.match(install, /netz_anlegen staging-link/);
+  for (const f of ["scripts/dev/doku-db-test.sh", "scripts/dev/doku-dev-up.sh"]) {
+    assert.match(read(f), /DB_NETZ=stack_db/, f);
+    assert.doesNotMatch(read(f), /network (?:connect )?stack_internal/, f);
+  }
+  assert.doesNotMatch(read("install.sh"), /netz_anlegen|network create/, "install.sh legt kein Netz an");
 });
 
 test("docker compose config (falls Docker da ist): dasselbe Modell, derselbe Befund", (t) => {
@@ -264,12 +279,10 @@ test("docker compose config (falls Docker da ist): dasselbe Modell, derselbe Bef
     t.skip("kein docker compose — in der CI prüft scripts/ci.sh mit docker compose config");
     return;
   }
-  for (const dateien of [["docker-compose.yml"], ["docker-compose.yml", "docker-compose.staging.yml"]]) {
-    const args = ["compose", ...dateien.flatMap((f) => ["-f", f]), "config", "--no-interpolate", "--format", "json"];
-    const r = spawnSync("docker", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-    assert.equal(r.status, 0, `docker ${args.join(" ")}: ${r.stderr}`);
-    const docker = netz.modell(JSON.parse(r.stdout));
-    assert.deepEqual(netz.pruefe(docker, plan, { codeKanten: netz.codeKanten(docker, plan) }), [], dateien.join(" + "));
-    assert.deepEqual(netz.topologieAbweichungen(netz.composeModell(dateien), docker, "eigener Leser", "docker compose"), []);
-  }
+  const args = ["compose", "-f", "docker-compose.yml", "config", "--no-interpolate", "--format", "json"];
+  const r = spawnSync("docker", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(r.status, 0, `docker ${args.join(" ")}: ${r.stderr}`);
+  const docker = netz.modell(JSON.parse(r.stdout));
+  assert.deepEqual(netz.pruefe(docker, plan, { codeKanten: netz.codeKanten(docker, plan) }), []);
+  assert.deepEqual(netz.topologieAbweichungen(prod, docker, "eigener Leser", "docker compose"), []);
 });

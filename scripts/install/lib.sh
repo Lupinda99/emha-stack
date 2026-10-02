@@ -25,6 +25,22 @@ abbruch() {
   exit 1
 }
 
+# frage <text> [vorgabe] -> Antwort auf stdout, Eingabeaufforderung auf stderr.
+# Mit --yes gilt die Vorgabe ohne Rückfrage (Probelauf 2026-10-02: --yes blieb ohne --brand-tagline
+# an der Frage nach dem Untertitel hängen und brach ohne Terminal ab). Ohne Vorgabe und ohne
+# Terminal bleibt nur der Abbruch mit Hinweis auf die Optionen.
+frage() {
+  local text="$1" vorgabe="${2:-}" antwort
+  if [ "${OPT_JA:-0}" = "1" ] && [ -n "$vorgabe" ]; then printf '%s\n' "$vorgabe"; return 0; fi
+  if [ ! -t 0 ]; then
+    abbruch "Kein Terminal für die Rückfrage \"$text\"." \
+            "Alle Werte als Optionen übergeben, siehe ./install.sh --help"
+  fi
+  if [ -n "$vorgabe" ]; then printf '%s [%s]: ' "$text" "$vorgabe" >&2; else printf '%s: ' "$text" >&2; fi
+  read -r antwort
+  printf '%s\n' "${antwort:-$vorgabe}"
+}
+
 # --- Konstanten ------------------------------------------------------------------------------
 
 # Pflichtschlüssel in .env (Spec §1). Ohne einen davon startet mindestens ein Dienst nicht.
@@ -83,7 +99,7 @@ BLUEPRINT_REIHENFOLGE="dashboard-forward-auth.yaml access-control.yaml emha-bran
 # /opt/client-sites gehoert dem Container-Benutzer node (uid 1000): sites-admin schreibt dort neue
 # Kundensites an (Audit 2026-09-21, I3 — als root:755 angelegt scheiterte das Anlegen mit EACCES).
 # .inbox: Kontaktformular-Postfach, der einzige beschreibbare Mount des sites-gateway (Re-Audit S4).
-HOST_VERZEICHNISSE="/opt/client-sites:755:1000 /opt/client-sites/.inbox:750:1000 /opt/client-sites-staging:755:1000 /opt/client-sites-staging/.inbox:750:1000 /opt/status-disk-marker:755 /opt/backups:700"
+HOST_VERZEICHNISSE="/opt/client-sites:755:1000 /opt/client-sites/.inbox:750:1000 /opt/status-disk-marker:755 /opt/backups:700"
 
 # --- Secrets ---------------------------------------------------------------------------------
 
@@ -404,16 +420,7 @@ pruefe_dns() {
 }
 
 # --- Host vorbereiten ------------------------------------------------------------------------
-
-netz_anlegen() {
-  local netz="$1"
-  if docker network inspect "$netz" >/dev/null 2>&1; then
-    hinweis "Netz $netz vorhanden"
-  else
-    docker network create "$netz" >/dev/null
-    hinweis "Netz $netz angelegt"
-  fi
-}
+# Docker-Netze legt docker compose selbst an — keines ist extern deklariert (docs/betrieb/netze.md).
 
 verzeichnis_anlegen() { # verzeichnis_anlegen <pfad> [modus] [uid] — uid: Besitzer (z. B. 1000 = node)
   local pfad="$1" modus="${2:-755}" uid="${3:-}"
@@ -422,9 +429,9 @@ verzeichnis_anlegen() { # verzeichnis_anlegen <pfad> [modus] [uid] — uid: Besi
   if [ -n "$uid" ]; then chown "$uid:$uid" "$pfad"; hinweis "$pfad ($modus, uid $uid)"; else hinweis "$pfad ($modus)"; fi
 }
 
-# extra_caddyfiles_entfernen <stack-verzeichnis> — caddy/extra/*.Caddyfile ist bei emha die Kante
-# zum Staging-Stack. Beim Kunden würde Caddy dafür Zertifikate für *.staging.emha.app anfordern
-# und scheitern; deshalb weg, sofern nicht --keep-extra.
+# extra_caddyfiles_entfernen <stack-verzeichnis> — caddy/extra/*.Caddyfile sind installations-
+# spezifische Zusatzblöcke (nicht versioniert). Reste aus einer anderen Installation ließen Caddy
+# Zertifikate für fremde Hosts anfordern und scheitern; deshalb weg, sofern nicht --keep-extra.
 extra_caddyfiles_entfernen() {
   local verzeichnis="$1/caddy/extra" datei anzahl=0
   [ -d "$verzeichnis" ] || return 0
@@ -574,22 +581,36 @@ blueprint_fehlerprotokoll() {
 # authentik entdeckt die Dateien zwar von allein; der ausdrückliche Aufruf macht den Lauf
 # deterministisch (wir warten auf "successful", statt zu hoffen). Ein Aufruf kann Minuten dauern,
 # deshalb timeout; danach zählt ohnehin nur der Status in der Datenbank.
+blueprint_einmal_anwenden() { # blueprint_einmal_anwenden <datei> -> 0 bei Erfolg, Status auf stdout
+  local datei="$1" status cli_ok=1
+  if ! timeout "${BLUEPRINT_TIMEOUT:-600}" docker compose exec -T authentik-worker \
+       ak apply_blueprint "/blueprints/custom/$datei" >/dev/null 2>&1; then
+    cli_ok=0
+  fi
+  # Der Status in der Datenbank wird nur vom Worker-Task gesetzt, nicht vom CLI-Aufruf. Eine
+  # frisch entdeckte Datei steht deshalb nach erfolgreichem CLI-Lauf noch auf "unknown" (live
+  # gesehen 2026-09-18 auf emha.app). Erfolg = CLI ohne Fehler UND kein "error" in der DB.
+  status="$(blueprint_status "$datei")"
+  printf '%s\n' "$status"
+  [ "$cli_ok" = "1" ] && [ "$status" != "error" ]
+}
+
 blueprints_anwenden() {
-  local verzeichnis="$1" datei status cli_ok fehler=0
+  local verzeichnis="$1" datei status fehler=0
   while IFS= read -r datei; do
     [ -n "$datei" ] || continue
-    cli_ok=1
-    if ! timeout "${BLUEPRINT_TIMEOUT:-600}" docker compose exec -T authentik-worker \
-         ak apply_blueprint "/blueprints/custom/$datei" >/dev/null 2>&1; then
-      cli_ok=0
-      warnung "$datei: 'ak apply_blueprint' meldete einen Fehler oder lief in die Zeitüberschreitung"
-    fi
-    # Der Status in der Datenbank wird nur vom Worker-Task gesetzt, nicht vom CLI-Aufruf. Eine
-    # frisch entdeckte Datei steht deshalb nach erfolgreichem CLI-Lauf noch auf "unknown" (live
-    # gesehen 2026-09-18 auf emha.app). Erfolg = CLI ohne Fehler UND kein "error" in der DB.
-    status="$(blueprint_status "$datei")"
-    if [ "$cli_ok" = "1" ] && [ "$status" != "error" ]; then
+    if status="$(blueprint_einmal_anwenden "$datei")"; then
       hinweis "$datei: angewendet (Status '${status:-noch nicht entdeckt}')"
+      continue
+    fi
+    # Beim ersten Anwenden nach dem Start wendet der Worker dieselbe Datei gleichzeitig von selbst
+    # an (Datei-Watcher) — zwei Importer auf denselben Zeilen enden in einem Postgres-Deadlock, der
+    # Status steht dann auf "error" (Probelauf 2026-10-02). Ein zweiter Versuch nach kurzer Pause
+    # läuft allein und geht durch; erst wenn auch er scheitert, ist es ein echter Fehler.
+    warnung "$datei: Status '${status:-nicht in der Datenbank}' — zweiter Versuch in ${BLUEPRINT_PAUSE:-15}s"
+    sleep "${BLUEPRINT_PAUSE:-15}"
+    if status="$(blueprint_einmal_anwenden "$datei")"; then
+      hinweis "$datei: im zweiten Versuch angewendet (Status '${status:-noch nicht entdeckt}')"
     else
       warnung "$datei: Status '${status:-nicht in der Datenbank}'"
       fehler=1
@@ -691,7 +712,10 @@ gesundheit_pruefen() {
   schritt "Gesundheitsprüfung"
   compose ps --format '{{.Name}} {{.Status}}' | grep -v healthy || hinweis "alle Dienste gesund"
 
-  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://$domain/" 2>/dev/null || echo 000)"
+  # curl schreibt bei Verbindungsfehlern selbst "000" und beendet sich mit Fehler — ein zusätzliches
+  # "|| echo 000" ergab "000000" (Probelauf 2026-10-02).
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://$domain/" 2>/dev/null)" || true
+  [ -n "$code" ] || code=000
   case "$code" in
     200|301|302) hinweis "https://$domain antwortet mit HTTP $code" ;;
     *)           warnung "https://$domain antwortet mit HTTP $code (erwartet 302 zur Anmeldung)"; fehler=1 ;;

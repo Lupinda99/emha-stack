@@ -11,7 +11,7 @@
 # Diese Datei ist bewusst nur die Hülle: Argumente, Reihenfolge, Ausgabe. Die Logik steht in
 # scripts/install/lib.sh und wird von scripts/install/test.sh geprüft.
 #
-# Idempotent: ein zweiter Lauf erkennt .env, Netze, Rollen und Cron-Einträge und lässt sie in
+# Idempotent: ein zweiter Lauf erkennt .env, Rollen und Cron-Einträge und lässt sie in
 # Ruhe. Ein vorhandenes Secret wird nie überschrieben.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -33,19 +33,8 @@ fi
 if [ "$OPT_HILFE" = "1" ]; then hilfe; exit 0; fi
 
 # --- Eingaben --------------------------------------------------------------------------------
-# Ohne --yes und ohne vollständige Optionen wird gefragt. Ohne Terminal geht das nicht, dann
-# müssen alle Werte als Optionen kommen.
-
-frage() { # frage <text> [vorgabe] -> Antwort auf stdout, Eingabeaufforderung auf stderr
-  local text="$1" vorgabe="${2:-}" antwort
-  if [ ! -t 0 ]; then
-    abbruch "Kein Terminal für die Rückfrage \"$text\"." \
-            "Alle Werte als Optionen übergeben, siehe ./install.sh --help"
-  fi
-  if [ -n "$vorgabe" ]; then printf '%s [%s]: ' "$text" "$vorgabe" >&2; else printf '%s: ' "$text" >&2; fi
-  read -r antwort
-  printf '%s\n' "${antwort:-$vorgabe}"
-}
+# Ohne --yes und ohne vollständige Optionen wird gefragt (frage aus lib.sh). Ohne Terminal geht das
+# nicht, dann müssen alle Werte als Optionen kommen; mit --yes gilt die Vorgabe.
 
 # Eine bereits vorhandene .env liefert die Vorgaben für den zweiten Lauf.
 ENV_DATEI="$STACK_DIR/.env"
@@ -140,11 +129,10 @@ fi
 # --- 4. Host vorbereiten -----------------------------------------------------------------------
 
 schritt "Docker-Netze"
-# Die Netze des Stacks (edge, db, auth, auth-db, remote — docs/betrieb/netze.md) legt docker compose
-# beim ersten `up` selbst an. Nur staging-link ist extern deklariert: es bleibt beim Kunden leer,
-# muss aber existieren, weil der Caddy-Dienst daran hängt. Das frühere externe Netz „web" braucht
-# seit der Netz-Segmentierung (2026-10) niemand mehr.
-netz_anlegen staging-link
+# Die Netze des Stacks (edge, db, auth-db, auth, remote — docs/betrieb/netze.md) legt docker compose
+# beim ersten `up` selbst an; keines ist mehr extern deklariert. Das frühere externe Netz „web"
+# braucht seit der Netz-Segmentierung (2026-10) niemand mehr.
+hinweis "legt docker compose beim Start an (edge, db, auth-db, auth, remote)"
 
 schritt "Verzeichnisse auf dem Host"
 for eintrag in $HOST_VERZEICHNISSE; do

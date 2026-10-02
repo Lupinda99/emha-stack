@@ -1,4 +1,4 @@
-# Netz-Topologie von docker-compose.yml VOR der Segmentierung (Stand 2026-10-02, cf8b9c89):
+# Netz-Topologie von docker-compose.yml VOR der Segmentierung (Stand origin/main 69827420, 2026-10-02):
 # alle Dienste in „web", Postgres-Nutzer zusätzlich in „internal". Nur die Teile, die der
 # Netz-Wächter liest (Netze, Ports, build/image, Postgres- und URL-Variablen). Negativtest in
 # scripts/test/compose-networks.test.js: dieser Stand muss durchfallen.
@@ -9,8 +9,6 @@ networks:
     external: true
   internal:
     internal: true
-  staging-link:
-    external: true
 
 services:
   remote:
@@ -25,7 +23,6 @@ services:
       - "443:443"
     networks:
       - web
-      - staging-link
   postgresql:
     image: "docker.io/library/postgres:16-alpine"
     networks:

@@ -20,8 +20,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Dienst-zu-Dienst-Verbindung aus dem Code braucht einen Eintrag in `scripts/netze/netzplan.json` und
   ein gemeinsames Netz; Infrastruktur erreicht nur, wer laut Plan darf.
 - Betrieb: beim Ausrollen erzeugt `docker compose up -d` jeden Container einmal neu (kurze
-  Unterbrechung). `install.sh` legt das externe Netz `web` nicht mehr an, das Staging-Overlay braucht
-  keinen eigenen Netz-Abschnitt mehr. Keine Migration, keine neuen Env-Schlüssel.
+  Unterbrechung). Kein Netz ist mehr extern — `install.sh` legt keins mehr an (früher `web`), das
+  ungenutzte `netz_anlegen` ist entfallen. Keine Migration, keine neuen Env-Schlüssel.
+
+### Dev-Server emha01 (2026-10-02): Staging-Overlay entfernt
+
+Staging, CI und die `/opt/work`-Klone liegen jetzt auf dem Dev-Server emha01 (1:1-Klon von Prod unter
+eigener Domain, `docs/betrieb/staging.md`); der Produktiv-VPS ist allein Produktion. Entfernt:
+`docker-compose.staging.yml`, `scripts/staging/`, `caddy/extra/emha-staging-edge.Caddyfile`, das
+Netz `staging-link` am Caddy, die Staging-Delegation am sites-gateway und der zweite Caddyfile-Lauf in
+`scripts/ci.sh`. Neu: `CADDY_DEV_TLS=local_certs` in `.env` schaltet Caddy auf interne Zertifikate
+(Dev-Server im LAN); `scripts/dev/doku-dev-up.sh` arbeitet gegen emha01.
 
 ### Welle G (2026-10-02): Grundschutz, Wartungsserien, Qualitätspaket Service Desk, Härtung
 

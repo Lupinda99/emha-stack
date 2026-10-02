@@ -4,7 +4,7 @@ Stand 2026-10-02, Paket netz, **Stufe 1: Infrastruktur trennen**. Wer in welches
 Dienste miteinander sprechen, steht maschinenlesbar in `scripts/netze/netzplan.json`; die Tabellen
 unten sind daraus erzeugt. Der Wächter `scripts/test/compose-networks.test.js` (läuft in jeder CI)
 und der CI-Schritt „Compose: Syntax und Netz-Segmentierung" in `scripts/ci.sh` prüfen jede Änderung an
-`docker-compose.yml`, am Staging-Overlay und am Code dagegen.
+`docker-compose.yml` und am Code dagegen.
 
 ## Warum
 
@@ -28,16 +28,16 @@ einem gemeinsamen Netz; dort schützen weiter App-Sperre und Dienst-Tokens
 - **`auth-db`** (`internal`): Postgres und Authentik (Server, Worker).
 - **`auth`**: Caddy, authbrand und settings mit Authentik — sonst niemand.
 - **`remote`**: Caddy und doku mit MeshCentral — sonst niemand.
-- **`staging-link`** (extern): nur Caddy, Kante zum Staging-Stack.
 
-Compose legt die Netze selbst an (`stack_edge`, `stack_db` …, auf Staging `staging_edge` …). Kein Netz
-außer `staging-link` hat einen festen Namen — sonst teilten sich Produktiv und Staging ein Netz.
+Compose legt alle Netze selbst an (`stack_edge`, `stack_db` …). Keines ist extern und keines hat einen
+festen Namen: `install.sh` muss nichts vorbereiten, und ein zweiter Stack auf demselben Host bekäme
+eigene Netze.
 
 ### Entscheidungen und Abweichungen von der Spec
 
 1. **Kein eigenes `apps`-Netz.** Ein Docker-Netz ist kein Stern, sondern vollständig vermascht: alle
    Apps hängen für Caddy ohnehin in `edge` und erreichen sich darüber. Ein deckungsgleiches `apps`-Netz
-   brächte keine Trennung, kostete aber je Stack einen weiteren Adressbereich. Die Kanten-Tabelle wird
+   brächte keine Trennung, kostete aber einen weiteren Adressbereich. Die Kanten-Tabelle wird
    trotzdem gepflegt und geprüft — sie ist die Vorlage für Stufe 2.
 2. **`auth` ist zweigeteilt.** Hinge Postgres mit in `auth`, erreichten Caddy und settings erstmals die
    Datenbank (vorher nicht). Deshalb `auth` (Caddy, authbrand, settings ↔ Authentik) und `auth-db`
@@ -55,18 +55,17 @@ außer `staging-link` hat einen festen Namen — sonst teilten sich Produktiv un
    aufgebraucht, kommen 192.168er. Mit dem alten Wert `172.16.0.0/12` zählte Authentik dann jeden
    Fehlversuch auf die Caddy-Adresse und sperrte nach fünf Versuchen alle Benutzer. Weil nur noch
    Caddy, authbrand, settings, der Worker und Postgres Authentik erreichen, ist das enger als vorher.
-6. **Keine externen Netze mehr außer `staging-link`.** Das Staging-Overlay braucht deshalb keinen
-   eigenen `networks`-Abschnitt mehr (früher `web` → `staging-web`), und `install.sh` legt nur noch
-   `staging-link` an.
+6. **Kein externes Netz mehr.** `web` war das letzte (das Staging-Netz `staging-link` ist mit dem
+   Dev-Server entfallen, [staging.md](staging.md)); `install.sh` legt keine Netze mehr an.
 
 ## Der Wächter
 
 `scripts/test/compose-networks.test.js` (über `scripts/netze/pruefen.js`, YAML-Leser
-`scripts/netze/yaml.js`, nur Node-Bordmittel) prüft Produktiv und Produktiv + Staging-Overlay:
+`scripts/netze/yaml.js`, nur Node-Bordmittel) prüft `docker-compose.yml`:
 
-- Netze und Eigenschaften wie im Plan (`internal`, extern, kein fester Name),
-- jeder Dienst hängt ausdrücklich in Netzen; `db`, `auth-db`, `auth`, `remote`, `staging-link` haben
-  genau ihre Mitglieder, Caddy hängt in `edge`,
+- Netze und Eigenschaften wie im Plan (`internal`, nicht extern, kein fester Name),
+- jeder Dienst hängt ausdrücklich in Netzen; `db`, `auth-db`, `auth` und `remote` haben genau ihre
+  Mitglieder, Caddy hängt in `edge`,
 - geschützte Dienste (Postgres, Authentik, MeshCentral) erreicht nur, wer laut Plan darf,
 - wer Postgres-Zugangsdaten hat (`PGHOST`, `AUTHENTIK_POSTGRESQL__HOST`, `DATABASE_URL`), hängt in einem
   Postgres-Netz — und nur der; Postgres ohne Internet, alle anderen mit; nur Caddy veröffentlicht Ports,
@@ -79,7 +78,7 @@ außer `staging-link` hat einen festen Namen — sonst teilten sich Produktiv un
 
 In der CI prüft `scripts/ci.sh` zusätzlich mit Docker: `docker compose config -q` (mit .env) und das
 Modell aus `docker compose config --no-interpolate --format json` gegen denselben Plan, samt Vergleich
-mit dem eigenen YAML-Leser.
+mit dem eigenen YAML-Leser. Von Hand: `node scripts/netze/pruefen.js` (optional mit Overlay-Dateien).
 
 **Neue App oder neue Verbindung:** Netze in `docker-compose.yml` setzen, Kante(n) in
 `scripts/netze/netzplan.json` eintragen, `node scripts/netze/pruefen.js --tabelle --write`, dann
@@ -89,8 +88,9 @@ mit dem eigenen YAML-Leser.
 ## Runbook: Umstellung
 
 `docker compose up -d` legt die neuen Netze an und erzeugt **jeden** Container einmal neu (Compose
-erkennt die geänderte Netzliste). Jeder Dienst ist dabei Sekunden weg, Authentik bis etwa eine
-Minute; bis alle neu sind, scheitern einzelne App-zu-App-Aufrufe kurz. Keine Daten ändern sich, keine
+erkennt die geänderte Netzliste; `update.sh` und `promote.sh` tun das bei geänderter
+`docker-compose.yml` von selbst). Jeder Dienst ist dabei Sekunden weg, Authentik bis etwa eine Minute;
+bis alle neu sind, scheitern einzelne App-zu-App-Aufrufe kurz. Keine Daten ändern sich, keine
 Migration. Die CI nimmt für die doku-Datenbanktests `stack_db`, solange es das nicht gibt
 `stack_internal` — sie läuft also vor und nach der Umstellung.
 
@@ -98,27 +98,26 @@ Migration. Die CI nimmt für die doku-Datenbanktests `stack_db`, solange es das 
 
 ```bash
 # Platz für neue Netze: ohne eigene daemon.json reicht der Standardpool für etwa 30 Bridge-Netze.
-# Staging und Produktiv brauchen je 5 neue; die alten bleiben bis zum Aufräumen stehen.
-docker network ls --filter driver=bridge -q | wc -l              # vor Staging höchstens 20
+# Der Stack braucht 5 neue; die alten (web, stack_internal) bleiben bis zum Aufräumen stehen.
+docker network ls --filter driver=bridge -q | wc -l              # höchstens 25
 docker network ls --filter driver=bridge -q | xargs docker network inspect \
   -f '{{.Name}} {{range .IPAM.Config}}{{.Subnet}}{{end}}' | sort -k2
 ```
 
 Läge die Zahl darüber, zuerst verwaiste Netze gezielt entfernen (nicht `docker network prune`: das
-nähme auch die Netze des Rückwegs mit). Fehlen trotzdem Adressen, bricht `docker compose up` mit
-„could not find an available, non-overlapping IPv4 address pool" ab: Netze aufräumen und
-`docker compose up -d --remove-orphans` wiederholen, sonst Rückweg (unten).
+nähme auch die Netze des Rückwegs mit; auf dem VPS etwa Reste des alten Staging-Stacks wie
+`staging-link`, `staging-web`, `staging_internal`). Fehlen trotzdem Adressen, bricht
+`docker compose up` mit „could not find an available, non-overlapping IPv4 address pool" ab: Netze
+aufräumen und `docker compose up -d --remove-orphans` wiederholen, sonst Rückweg (unten).
 
-### 1. Staging
+### 1. Staging (Dev-Server, [staging.md](staging.md))
 
 ```bash
-/opt/stack-staging/scripts/staging/deploy.sh        # nach dem Merge auf main; up -d --build --remove-orphans
-cd /opt/stack-staging
-C="docker compose -f docker-compose.yml -f docker-compose.staging.yml"
-P=staging
+/opt/stack/update.sh origin/<branch>     # auf dem Dev-Server; Branch muss main enthalten (oder nach dem Merge: origin/main)
+cd /opt/stack && C="docker compose" P=stack
 ```
 
-### 2. Prüfen (Staging mit `C`/`P` von oben, Produktiv mit `C="docker compose"`, `P=stack`)
+### 2. Prüfen (Dev-Server und danach Produktiv, je in `/opt/stack`)
 
 ```bash
 $C ps --format '{{.Name}} {{.Status}}' | grep -v '(healthy)'      # nach 1–2 Minuten leer
@@ -148,7 +147,7 @@ $C exec -T postgresql wget -q -T 3 -O /dev/null https://example.com/ ; echo "Pos
 $C logs --since 10m remote authentik-worker | grep -iE 'ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|unreachable' | tail   # leer
 ```
 
-Durchklick (Browser, frischer Kontext; hell + dunkel ist hier nicht betroffen):
+Durchklick (Browser, frischer Kontext; an der Oberfläche ändert sich nichts):
 
 - **Login** end-to-end über `auth.<domain>`; danach unter Authentik → Ereignisse die echte Client-IP
   beim Login-Ereignis, **nicht** eine Docker-Adresse (sonst stimmen die vertrauten Proxys nicht).
@@ -166,14 +165,13 @@ Durchklick (Browser, frischer Kontext; hell + dunkel ist hier nicht betroffen):
 cd /opt/stack
 scripts/backup.sh               # Standard vor jedem Promote (die Umstellung ändert keine Daten)
 scripts/promote.sh              # docker-compose.yml geändert → up -d --remove-orphans für alle Dienste
-C="docker compose"; P=stack     # dann alle Prüfungen aus Schritt 2
+C="docker compose" P=stack      # dann alle Prüfungen aus Schritt 2
 ```
 
 ### Rückweg
 
-Staging: `/opt/stack-staging/scripts/staging/deploy.sh <commit-vor-der-Segmentierung>` (das alte
-Overlay braucht das externe Netz `staging-web`: `docker network inspect staging-web >/dev/null 2>&1 ||
-docker network create staging-web`).
+Dev-Server (Branch verworfen): `git -C /opt/stack reset --hard origin/main`, dann
+`docker compose up -d --remove-orphans` (das externe Netz `web` muss dafür noch existieren, siehe unten).
 
 Produktiv, sofort:
 
@@ -181,22 +179,21 @@ Produktiv, sofort:
 cd /opt/stack
 docker network inspect web >/dev/null 2>&1 || docker network create web    # das alte Compose braucht es
 git log --oneline -3 -- docker-compose.yml                                 # Commit vor der Segmentierung
-git checkout <commit-vor-der-Segmentierung> -- docker-compose.yml docker-compose.staging.yml
+git checkout <commit-vor-der-Segmentierung> -- docker-compose.yml
 docker compose up -d --remove-orphans                                      # alles zurück in web/internal
 ```
 
-Danach den Arbeitsbaum wieder sauber machen: `git checkout HEAD -- docker-compose.yml
-docker-compose.staging.yml` (ändert an den laufenden Containern nichts), Revert-Commit über den
-normalen Weg (Branch, Push mit CI, Merge) und `scripts/promote.sh`. Die neuen, dann leeren Netze
-entfernen: `docker network rm stack_edge stack_db stack_auth stack_auth-db stack_remote`.
+Danach den Arbeitsbaum wieder sauber machen: `git checkout HEAD -- docker-compose.yml` (ändert an den
+laufenden Containern nichts), Revert-Commit über den normalen Weg (Branch, Push mit CI, Merge) und
+`scripts/promote.sh`. Die neuen, dann leeren Netze entfernen:
+`docker network rm stack_edge stack_db stack_auth stack_auth-db stack_remote`.
 
 ### Aufräumen (nach einigen Tagen ohne Befund)
 
 ```bash
-docker network inspect stack_internal web staging_internal staging-web \
-  -f '{{.Name}}: {{range .Containers}}{{.Name}} {{end}}'      # alle ohne Container
-docker network rm stack_internal staging_internal               # legt ein Rückweg bei Bedarf neu an
-docker network rm web staging-web                               # Rückweg: docker network create web
+docker network inspect stack_internal web -f '{{.Name}}: {{range .Containers}}{{.Name}} {{end}}'   # beide ohne Container
+docker network rm stack_internal      # legt ein Rückweg bei Bedarf von selbst neu an
+docker network rm web                 # Rückweg: docker network create web
 ```
 
 ### Kundeninstallationen
@@ -211,7 +208,7 @@ entfernen. Neue Installationen legen `web` nicht mehr an.
 Paarweise statt gemeinsam: je App ein Netz zu Caddy (`edge-<app>`) und je Empfänger ein Netz mit genau
 seinen Aufrufern aus der Kanten-Tabelle (z. B. `to-settings`). Vorher nötig: ein eigener Adresspool
 (`default-address-pools` mit /24-Netzen in `/etc/docker/daemon.json`, Neustart des Docker-Dienstes),
-denn mit Staging wären das deutlich über 60 Netze; außerdem eine Antwort darauf, wie `status` die
+denn das wären deutlich über 40 Netze je Stack; außerdem eine Antwort darauf, wie `status` die
 Gesundheit aller Dienste prüft (eigenes Netz zu jedem oder über Caddy).
 
 ## Netzplan (erzeugt)
@@ -229,7 +226,6 @@ Nicht von Hand ändern — Quelle `scripts/netze/netzplan.json`, Mitglieder aus 
 | `auth-db` | nein (`internal: true`) | authentik-server, authentik-worker, postgresql | Postgres ↔ Authentik. Eigenes Netz, damit weder die DB-Apps Authentik noch Caddy/settings Postgres erreichen. |
 | `auth` | ja | authbrand, authentik-server, authentik-worker, caddy, settings | Caddy (forward_auth, auth.<domain>), authbrand (Standardoberfläche) und settings (Authentik-API) ↔ Authentik. Nicht internal: Authentik hatte bisher Internet und nutzt es (u. a. Mailversand des Workers, Versionsprüfung); das bleibt so. Die Trennung macht die Mitgliederliste, nicht das Flag. |
 | `remote` | ja | caddy, doku, remote | Caddy (remote.<domain>, Agenten) und doku (Steuerkanal ws://remote:4430) ↔ MeshCentral. Nicht internal: MeshCentral holt beim Start das TLS-Zertifikat über certUrl (https://remote.<domain>, also über die öffentliche Adresse) und lädt bei Bedarf fehlende Module nach. |
-| `staging-link` | extern angelegt | caddy | Nur Caddy: Produktiv-Caddy ↔ staging-caddy-1 (*.staging.<domain>, caddy/extra). Bei Kunden leer, muss aber existieren (install.sh legt es an). |
 
 ### Geschützte Dienste
 
@@ -247,7 +243,6 @@ Nicht von Hand ändern — Quelle `scripts/netze/netzplan.json`, Mitglieder aus 
 | caddy | authbrand, convert, customers, dashboard, doku, emergency, go, know, labels, lookup, pass, portal, profile, runbooks, settings, share, shared, sites-admin, sites-gateway, speak, status, tickets | `edge` | Host-Blöcke (reverse_proxy, import sso_app), forward_auth für remote.<domain> an doku, on-demand-TLS /ask an sites-gateway |
 | caddy | authentik-server | `auth` | forward_auth, /outpost.goauthentik.io/*, auth.<domain> |
 | caddy | remote | `remote` | remote.<domain>: MeshCentral-Oberfläche und Agent-Verbindungen |
-| caddy | staging-caddy-1 | `staging-link` | *.staging.<domain> an den Staging-Stack (caddy/extra, nur emha) |
 | authbrand | authentik-server | `auth` | ?ui=authentik: Durchreiche zur Authentik-Standardoberfläche (authbrand/Caddyfile) |
 | authentik-server | postgresql | `auth-db` | Authentik-Datenbank |
 | authentik-worker | postgresql | `auth-db` | Authentik-Datenbank |

@@ -1,5 +1,5 @@
 {
-  "hinweis": "Netzplan des Stacks (Paket netz, Stufe 1: Infrastruktur trennen). Quelle für den Wächter scripts/test/compose-networks.test.js (über scripts/netze/pruefen.js) und für die Tabellen in docs/betrieb/netze.md zwischen <!-- netzplan:start --> und <!-- netzplan:end -->. Pflege von Hand; nach jeder Änderung: node scripts/netze/pruefen.js --tabelle --write. netze: jedes Netz aus docker-compose.yml (intern = internal: true, nur = genau diese Mitglieder, mindestens = diese Mitglieder auf jeden Fall, postgres = Postgres-Netz). geschuetzt: wer einen Infrastruktur-Dienst überhaupt erreichen darf (über irgendein gemeinsames Netz). postgresDienst: der Datenbankdienst; ohneAusgang: Dienste ohne Internet; ports: wer Host-Ports veröffentlichen darf. allowlisten: Module mit exportierten ROUTES (Empfänger-Allowlists der Dienst-Tokens), deren Aufrufer ebenfalls als Kanten zählen — wie serviceAuth({ app, allow: [...] }) im Code. kanten: jede Verbindung Dienst → Dienst; jede, die der Code nennt (URL-Literale, serviceFetch(\"app\"), *_URL/PGHOST in compose, Caddyfile-Upstreams), muss hier stehen, und jede hier braucht ein gemeinsames Netz.",
+  "hinweis": "Netzplan des Stacks (Paket netz, Stufe 1: Infrastruktur trennen). Quelle für den Wächter scripts/test/compose-networks.test.js (über scripts/netze/pruefen.js) und für die Tabellen in docs/betrieb/netze.md zwischen <!-- netzplan:start --> und <!-- netzplan:end -->. Pflege von Hand; nach jeder Änderung: node scripts/netze/pruefen.js --tabelle --write. netze: jedes Netz aus docker-compose.yml (intern = internal: true, extern = external: true — derzeit keins, nur = genau diese Mitglieder, mindestens = diese Mitglieder auf jeden Fall, postgres = Postgres-Netz). geschuetzt: wer einen Infrastruktur-Dienst überhaupt erreichen darf (über irgendein gemeinsames Netz). postgresDienst: der Datenbankdienst; ohneAusgang: Dienste ohne Internet; ports: wer Host-Ports veröffentlichen darf. allowlisten: Module mit exportierten ROUTES (Empfänger-Allowlists der Dienst-Tokens), deren Aufrufer ebenfalls als Kanten zählen — wie serviceAuth({ app, allow: [...] }) im Code. kanten: jede Verbindung Dienst → Dienst; jede, die der Code nennt (URL-Literale, serviceFetch(\"app\"), *_URL/PGHOST in compose, Caddyfile-Upstreams), muss hier stehen, und jede hier braucht ein gemeinsames Netz.",
   "stand": "2026-10-02",
   "stufe": 1,
   "netze": {
@@ -31,11 +31,6 @@
       "nur": ["caddy", "doku", "remote"],
       "zweck": "Caddy (remote.<domain>, Agenten) und doku (Steuerkanal ws://remote:4430) ↔ MeshCentral.",
       "ausgang": "Nicht internal: MeshCentral holt beim Start das TLS-Zertifikat über certUrl (https://remote.<domain>, also über die öffentliche Adresse) und lädt bei Bedarf fehlende Module nach."
-    },
-    "staging-link": {
-      "extern": true,
-      "nur": ["caddy"],
-      "zweck": "Nur Caddy: Produktiv-Caddy ↔ staging-caddy-1 (*.staging.<domain>, caddy/extra). Bei Kunden leer, muss aber existieren (install.sh legt es an)."
     }
   },
   "geschuetzt": {
@@ -59,9 +54,6 @@
   "postgresDienst": "postgresql",
   "ohneAusgang": ["postgresql"],
   "ports": ["caddy"],
-  "externeZiele": {
-    "staging-caddy-1": "staging-link"
-  },
   "allowlisten": {
     "customers/lib/caller-auth.js": "customers",
     "settings/lib/internal-callers.js": "settings"
@@ -81,11 +73,6 @@
       "von": "caddy",
       "nach": ["remote"],
       "wozu": "remote.<domain>: MeshCentral-Oberfläche und Agent-Verbindungen"
-    },
-    {
-      "von": "caddy",
-      "nach": ["staging-caddy-1"],
-      "wozu": "*.staging.<domain> an den Staging-Stack (caddy/extra, nur emha)"
     },
     {
       "von": "authbrand",

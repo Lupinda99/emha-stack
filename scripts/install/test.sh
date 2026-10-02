@@ -53,7 +53,6 @@ shim docker '#!/bin/sh
 case "$*" in
   "version --format "*)   echo "${FAKE_DOCKER_VERSION:-27.1.1}" ;;
   "compose version --short") echo "${FAKE_COMPOSE_VERSION:-2.29.0}" ;;
-  "network inspect "*)    [ "${FAKE_NETZ_VORHANDEN:-0}" = 1 ] || exit 1 ;;
   "compose ps"*)          [ -n "${FAKE_COMPOSE_PS:-}" ] && echo "$FAKE_COMPOSE_PS" ;;
   # psql_super aus lib.sh: Existenzabfragen antworten aus FAKE_PG_ROLLE/FAKE_PG_DB; ein Aufruf
   # ohne -c (rolle_anlegen) bekommt sein SQL über stdin, das landet in FAKE_PSQL_STDIN.
@@ -268,17 +267,12 @@ pruefe_falsch "DNS zeigt woandershin" pruefe_dns "kunde.de"
 export FAKE_DNS_IP=""
 pruefe_falsch "DNS löst gar nicht auf" pruefe_dns "kunde.de"
 
-export FAKE_NETZ_VORHANDEN=1 DOCKER_LOG="$TMP/docker.log"
-: > "$DOCKER_LOG"
-netz_anlegen staging-link >/dev/null
-pruefe_falsch "vorhandenes Netz wird nicht neu angelegt" grep -q "network create" "$DOCKER_LOG"
-export FAKE_NETZ_VORHANDEN=0
-netz_anlegen staging-link >/dev/null
-pruefe_wahr "fehlendes Netz wird angelegt" grep -q "network create staging-link" "$DOCKER_LOG"
-# Netz-Segmentierung (docs/betrieb/netze.md): die Stack-Netze legt compose an, install.sh nur noch
-# das extern deklarierte staging-link — das alte externe Netz „web" nicht mehr.
-pruefe "install.sh legt genau ein Netz an (staging-link)" "netz_anlegen staging-link" \
-       "$(grep -E '^[[:space:]]*netz_anlegen ' "$REPO/install.sh" | sed 's/^[[:space:]]*//' | tr '\n' ' ' | sed 's/ $//')"
+# Netz-Segmentierung (docs/betrieb/netze.md): alle Stack-Netze legt compose an, keines ist extern —
+# install.sh legt kein Netz mehr an (früher das externe „web"; netz_anlegen ist deshalb entfallen).
+export DOCKER_LOG="$TMP/docker.log"
+pruefe "install.sh legt kein Docker-Netz an" "0" "$(grep -cE 'network create|netz_anlegen' "$REPO/install.sh")"
+pruefe "docker-compose.yml deklariert kein externes Netz" "0" \
+       "$(sed -n '/^networks:/,/^[a-z]/p' "$REPO/docker-compose.yml" | grep -c 'external:')"
 
 # --- 8. Cron ---------------------------------------------------------------------------------------
 
@@ -362,13 +356,22 @@ export FAKE_PSQL_STDIN="" FAKE_PG_ROLLE="" FAKE_PG_DB=""
 
 echo "== caddy/extra leeren"
 mkdir -p "$TMP/stack/caddy/extra"
-: > "$TMP/stack/caddy/extra/emha-staging-edge.Caddyfile"
+: > "$TMP/stack/caddy/extra/alte-kante.Caddyfile"
 : > "$TMP/stack/caddy/extra/README.md"
 extra_caddyfiles_entfernen "$TMP/stack" >/dev/null
-pruefe_falsch "Caddyfile ist weg"  test -f "$TMP/stack/caddy/extra/emha-staging-edge.Caddyfile"
+pruefe_falsch "Caddyfile ist weg"  test -f "$TMP/stack/caddy/extra/alte-kante.Caddyfile"
 pruefe_wahr   "README bleibt"      test -f "$TMP/stack/caddy/extra/README.md"
 pruefe_wahr   "zweiter Lauf ist harmlos" extra_caddyfiles_entfernen "$TMP/stack"
 pruefe_wahr   "fehlendes Verzeichnis ist harmlos" extra_caddyfiles_entfernen "$TMP/gibtsnicht"
+
+# --- 12. frage mit --yes ------------------------------------------------------------------------------
+
+echo "== frage mit --yes"
+OPT_JA=1
+pruefe "--yes nimmt die Vorgabe ohne Terminal" "Interne Tools & Dienste" "$(frage "Untertitel" "Interne Tools & Dienste" </dev/null)"
+pruefe_falsch "--yes ohne Vorgabe bricht ohne Terminal ab" bash -c 'source "$REPO/scripts/install/lib.sh"; OPT_JA=1; frage "Domain" </dev/null'
+OPT_JA=0
+pruefe_falsch "ohne --yes und ohne Terminal: Abbruch" bash -c 'source "$REPO/scripts/install/lib.sh"; OPT_JA=0; frage "Untertitel" "x" </dev/null'
 
 # --- Ergebnis ---------------------------------------------------------------------------------------------
 

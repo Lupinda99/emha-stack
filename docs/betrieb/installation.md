@@ -99,14 +99,13 @@ Ausnahme: seine Nutzer sind Kunden, keine Authentik-Konten — siehe
    emha selbst, ein Kunde lässt das weg).
 
    **Was währenddessen passiert:** `.env` wird aus `.env.example` mit allen nötigen Secrets erzeugt
-   (`openssl rand -hex 32`, Datei danach `chmod 600`), das externe Docker-Netz `staging-link` und die
-   Datenverzeichnisse unter `/opt/` werden angelegt (die getrennten Netze `edge`, `db`, `auth`,
-   `auth-db`, `remote` legt compose selbst an, siehe [netze.md](netze.md)), alle Images werden
-   gebaut, Postgres startet zuerst und bekommt die
-   App-Rollen/Datenbanken, danach starten alle Dienste. Zuletzt wendet der Installer die
+   (`openssl rand -hex 32`, Datei danach `chmod 600`), die Datenverzeichnisse unter `/opt/` werden
+   angelegt (die Docker-Netze `edge`, `db`, `auth`, `auth-db`, `remote` legt compose beim Start
+   selbst an, siehe [netze.md](netze.md)), alle Images werden gebaut, Postgres startet zuerst und
+   bekommt die App-Rollen/Datenbanken, danach starten alle Dienste. Zuletzt wendet der Installer die
    Authentik-Blueprints an (Zugriffskontrolle, Branding, Härtung) und legt den ersten
    Administrator-Account an. Ein zweiter Lauf von `install.sh` ist ungefährlich: vorhandene `.env`,
-   Netze, Rollen und Cron-Einträge werden erkannt und übersprungen, kein Secret wird überschrieben.
+   Rollen und Cron-Einträge werden erkannt und übersprungen, kein Secret wird überschrieben.
 4. **Dauer:** der Build allein braucht wegen `convert` (LibreOffice u. a.) und `speak`
    (Piper-Sprachmodelle) rund 10–15 Minuten, je nach Server und Internetanbindung. Der komplette
    Lauf inklusive Datenbank- und Authentik-Setup dauert insgesamt meist unter 20 Minuten.
@@ -159,6 +158,16 @@ Innerhalb von `doku` gibt es zusätzlich feinere Rechte, die über eigene Gruppe
 Diese vier Gruppen existieren nicht automatisch — sie werden bei Bedarf im Authentik-Admin-Interface
 angelegt und den passenden Benutzern zugewiesen; ohne sie gilt einfach das Basisrecht `doku.write`
 und `doku.secrets` für jeden angemeldeten Nutzer.
+
+### Fernwartung (MeshCentral) freischalten
+
+Der Installer legt den Dienst `remote` an, aber noch nicht den gemeinsamen Schlüssel zwischen `doku`
+und MeshCentral und die beiden Gerätegruppen. Das macht einmalig nach der Installation
+`scripts/remote-setup.sh` (als root im Stack-Verzeichnis): es erzeugt `REMOTE_LOGIN_KEY`, legt die
+Gruppen „ohne Rückfrage" und „mit Zustimmung" an und trägt `REMOTE_MESH_UNATTENDED` /
+`REMOTE_MESH_CONSENT` in `.env` ein. Ohne diesen Schritt meldet doku „Der Steuerkanal zu MeshCentral
+ist nicht eingerichtet". Festgestellt beim Installations-Probelauf 2026-10-02: die vier Variablen
+fehlten in der frisch erzeugten `.env`, weil sie bewusst erst hier entstehen.
 
 ### Branding anpassen
 
@@ -218,7 +227,7 @@ sie nicht von selbst dazu — `update.sh` fasst `.env` bewusst nicht an, das üb
 `install.sh`. Zwei Wege, das nachzuziehen:
 
 1. `./install.sh` erneut laufen lassen (siehe oben „Installation“, Schritt 3 — ungefährlich:
-   vorhandene Werte, Netze, Rollen und Cron-Einträge bleiben unangetastet, nur fehlende
+   vorhandene Werte, Rollen und Cron-Einträge bleiben unangetastet, nur fehlende
    `.env`-Schlüssel werden ergänzt), oder
 2. von Hand je fehlendem Schlüssel `echo "TICKETS_ALERTS_SECRET=$(openssl rand -hex 32)" >> .env`
    (Wert und Name anpassen) und danach nur die betroffenen Dienste neu erstellen, z. B.

@@ -11,7 +11,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | Changelog | [../../CHANGELOG.md](../../CHANGELOG.md) | Keep-a-Changelog, Versions-Tags ab `v2026.09` |
 | Versionen & Auslieferung | [releases.md](releases.md) | Tag-Schema, `scripts/release.sh`, Übernahme per `update.sh <tag>` |
 | Produkt vs. emha-intern | [produkt-vs-emha.md](produkt-vs-emha.md) | was ins Produkt gehört, was nur emha's eigene Infrastruktur ist |
-| Staging | [staging.md](staging.md) | zweiter Stack, deploy.sh → prüfen → promote.sh |
+| Dev-Server / Staging | [staging.md](staging.md) | emha01: 1:1-Klon von Prod, CI im Pre-Push-Hook, Push-Weg Windows → emha01 → GitHub → promote.sh |
 | **Geheimnisse & Rotation** | [secrets.md](secrets.md) | Secret-Manifest (jedes Geheimnis mit Zweck, Diensten, Rotationsweg, Intervall), Rotationsprotokoll + Einstellungen → System, `rotate-secret.sh`, `rotate-meshcentral-admin.sh`, Log-Wächter |
 | Schlüsselrotation (settings) | [schluesselrotation.md](schluesselrotation.md) | `SETTINGS_ENCRYPTION_KEY` tauschen ohne Neueingabe: alter Schlüssel nach `_RETIRED`, Neustart, Selbsttest/Umschlüsselung im Log |
 | Dienst-zu-Dienst-Auth | [service-auth.md](service-auth.md) | Ed25519-Tokens je App (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`), `scripts/secrets/add-service-keys.sh`, Übergang, `SERVICE_AUTH_STRICT`, Rotation |
