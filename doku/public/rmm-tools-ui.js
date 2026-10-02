@@ -700,7 +700,7 @@ async function mountDevicePolicy(el, data, opts = {}) {
             const src = eff.sources[k];
             const help = k === "remoteLevel" ? (def.valueHelp || {})[eff.values[k]] : def.help;
             return `<tr>
-              <th scope="row" data-label="Einstellung">${escapeHtml(def.label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
+              <th scope="row" data-label="Einstellung" data-card="title">${escapeHtml(def.label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
               <td data-label="Wert"><strong>${escapeHtml(policyValueText(def, eff.values[k]))}</strong></td>
               <td data-label="Woher">${src && src.scope === "device" ? rmmStatusBadge("info", "an diesem Gerät eingestellt") : policyOriginHtml(layerOf(src))}</td>
             </tr>`;

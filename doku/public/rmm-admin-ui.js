@@ -423,7 +423,7 @@ async function renderCustomerRmmSettings(customerId) {
   const policyRowsHtml = (keys) => keys.filter(visible).map((k) => {
     const help = k === "remoteLevel" ? (settings[k].valueHelp || {})[forCustomer[k]] : settings[k].help;
     return `<tr>
-      <th scope="row" data-label="Einstellung">${escapeHtml(settings[k].label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
+      <th scope="row" data-label="Einstellung" data-card="title">${escapeHtml(settings[k].label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
       <td data-label="Wert"><strong>${escapeHtml(policyValueText(settings[k], forCustomer[k]))}</strong></td>
       <td data-label="Woher">${originHtml(k)}</td></tr>`;
   }).join("");

@@ -3059,7 +3059,10 @@ button.row-link {
   .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="title"] {
     order: 0;
     flex: 1 1 0;
-    min-width: 0;
+    /* 1px statt 0: eine Titelzelle der Größe 0 ließe den Umbruch (::after, 100 %) noch auf dieselbe Zeile passen — ohne
+       Etikett neben dem Titel (Richtlinien: Einstellung + Hilfetext, Gruppen, Mitglieder) schrumpfte der Titel auf 0 px
+       und stand Buchstabe für Buchstabe untereinander. Mit 1px bricht der Umbruch immer um, der Titel füllt die Zeile. */
+    min-width: 1px;
     display: block;
     text-align: left;
     font-weight: var(--fw-semibold);
