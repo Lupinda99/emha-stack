@@ -7690,7 +7690,10 @@ const domReady = document.readyState === "loading"
 // gelesen wird aber nur der Hash. Pfad → Hash (nav-map.js), dann routet legacyRedirect weiter.
 const pathHash = window.dokuNav && window.dokuNav.pathToHash(window.location.pathname, window.location.hash);
 if (pathHash) history.replaceState(null, "", "/" + window.location.search + pathHash);
-Promise.all([loadMe(), domReady]).then(() => route());
+// Nicht `.then(() => route())`: route() liefert das Versprechen, an dem dispatchRoute einen Fehler schon abfängt und als
+// „Kein Zugriff"/„Nicht gefunden" zeigt; es hier zurückzugeben hinge es an eine Kette ohne Fänger und meldete beim
+// Direktaufruf zusätzlich „Uncaught (in promise)" in der Konsole (Staging-Check Welle H, Befund 4).
+Promise.all([loadMe(), domReady]).then(() => { route(); });
 
 // ============================================================================
 // Geräte: gemeinsame Bausteine
