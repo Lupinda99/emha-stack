@@ -346,6 +346,26 @@ test("buildAttention: Kunde unter 60 mit zentraler ID im Link; Fehler der Quelle
   assert.ok(!broken.items.some((i) => i.id.startsWith("doku:health-low:")));
 });
 
+// Grundschutz (Paket G2): „n Geräte mit verbotener Software" aus lib/compliance-store.js — Link in den
+// Abschnitt Grundschutz über die zentrale ID, ein Fehler der Quelle kippt die übrigen Befunde nicht.
+test("buildAttention: Geräte mit verbotener Software mit Link in den Grundschutz; Fehler lässt den Rest stehen", async () => {
+  const seen = [];
+  const grundschutzAttention = async ({ link, customer }) => {
+    seen.push(link(7));
+    return [{ id: "doku:grundschutz-verboten:7:2026-10-02", dedupeKey: "grundschutz-verboten:7:2026-10-02", severity: "warning", module: "doku", customer: customer(7),
+      object: { type: "Grundschutz", label: "Verbotene Software", url: link(7) }, problem: "1 Gerät mit verbotener Software",
+      since: null, impact: null, owner: null, ownerName: null, action: { label: "Abweichungen ansehen", url: link(7) }, dueAt: null }];
+  };
+  const { items } = await buildAttention(attentionPool(), { domain: "example.test", grundschutzAttention });
+  assert.deepEqual(seen, [`https://doku.example.test/?customer=${CENTRAL}#/grundschutz`]);
+  const hit = items.find((i) => i.id === "doku:grundschutz-verboten:7:2026-10-02");
+  assert.deepEqual(hit.customer, { id: CENTRAL, name: "Musterfirma" });
+  assert.equal(hit.problem, "1 Gerät mit verbotener Software");
+  const broken = await buildAttention(attentionPool(), { domain: "example.test", grundschutzAttention: async () => { throw new Error("kaputt"); } });
+  assert.ok(broken.items.some((i) => i.id === "doku:alert:9"));
+  assert.ok(!broken.items.some((i) => i.id.startsWith("doku:grundschutz-")));
+});
+
 test("buildAttention: ablaufende Lizenz ist <= 7 Tagen kritisch, sonst Warnung", async () => {
   const in3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
   const in20 = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);

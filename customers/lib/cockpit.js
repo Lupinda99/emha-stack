@@ -12,7 +12,9 @@
 const { COCKPIT_APPS, summaryPath } = require("./apps");
 const { callModule, sanitizeSummaryItems, groupScope, TIMEOUT_MS } = require("./console/fanout");
 
-const MAX_ITEMS = 8;
+// Neun seit dem Grundschutz (doku Paket G2): doku liefert Geräte, Standorte, Alarme, Dokumente, Abläufe,
+// Reifegrad, RMM-Abdeckung, Gesundheitsscore und Grundschutz — bei acht fiel die letzte Kachel weg.
+const MAX_ITEMS = 9;
 // Tätigkeiten (kind "activity", „Letzte Tätigkeiten") zählen NICHT gegen die acht Kachelzeilen:
 // sonst verdrängten fünf Tätigkeiten die Vertragszeilen, deren Reihenfolge tickets extra so gelegt
 // hat, dass sie unter die Kappung passen. Sie bekommen eine eigene Obergrenze.

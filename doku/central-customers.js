@@ -68,7 +68,7 @@ async function findLocalId(pool, centralId, { activeOnly = false } = {}) {
 // assetsRoutes.expiringAssets bzw. expiringLicenseRows durch) statt hier ein drittes Mal
 // geschrieben zu werden — dieselbe Begründung wie beim Ablauf-Dashboard selbst
 // (assets-routes.js, GET /api/ablauf).
-async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage, healthScore } = {}) {
+async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage, healthScore, grundschutz } = {}) {
   const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
   // Deep-Link-Konvention der Ops-Console (Vertrag Punkt 4, Architektur Z5): jede URL, die diese
@@ -119,12 +119,15 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
   const reifegrad = await completenessItem(completenessScore, customerId, deep);
   const coverage = await coverageItem(rmmCoverage, customerId, deep);
   const health = await healthItem(healthScore, customerId, deep);
+  const gs = await grundschutzItem(grundschutz, customerId, deep);
   return {
     // Die Zahlen der Kachel „RMM-Abdeckung" auch strukturiert (Inventar-Abgleich, Paket P6); null, wenn
     // nicht berechnet. Der Kundenstamm liest die Kachel aus `items`, dieses Feld ist für Aufrufer, die rechnen.
     rmmCoverage: coverage ? coverage.numbers : null,
     // Gesundheitsscore des Kunden (Paket D1): Wert, Stufe, Trend, kritische Geräte; null ohne Wert.
     health: health ? health.health : null,
+    // Grundschutz des Kunden (Paket G2): Prozentwert, Abweichungen (davon hoch), unbekannt; null ohne Vorgabe.
+    grundschutz: gs ? gs.grundschutz : null,
     items: [
       {
         kind: "count",
@@ -153,9 +156,10 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
         url: deep("/ablauf"),
       },
       ...(reifegrad ? [reifegrad] : []),
-      // Vor den einzelnen offline-Agenten: der Kundenstamm nimmt höchstens acht Kacheln je Modul.
+      // Vor den einzelnen offline-Agenten: der Kundenstamm nimmt höchstens neun Kacheln je Modul (customers/lib/cockpit.js).
       ...(coverage ? [coverage.item] : []),
       ...(health ? [health.item] : []),
+      ...(gs ? [gs.item] : []),
       ...offlineRes.rows.map((a) => ({
         kind: "device",
         label: a.hostname || `Agent ${a.id}`,
@@ -225,6 +229,21 @@ async function healthItem(healthScore, customerId, deep) {
     return t && t.item && t.health ? t : null;
   } catch (err) {
     console.error("Gesundheitsscore (Kachel):", err.message);
+    return null;
+  }
+}
+
+// Kachel „Grundschutz" (Paket G2): „87 % · 2 Abweichungen hoch", Schwere warning bei hohen Abweichungen;
+// Klick in Kunde › RMM-Einstellungen › Grundschutz. Der Wert kommt von außen (server.js: grundschutz →
+// lib/compliance-store.js summaryTile). Ohne Soll-Vorgabe für die Geräte des Kunden keine Kachel;
+// scheitert die Berechnung, fehlt nur diese Kachel.
+async function grundschutzItem(grundschutz, customerId, deep) {
+  if (typeof grundschutz !== "function") return null;
+  try {
+    const t = await grundschutz(customerId, deep("/grundschutz"));
+    return t && t.item && t.grundschutz ? t : null;
+  } catch (err) {
+    console.error("Grundschutz (Kachel):", err.message);
     return null;
   }
 }
@@ -728,7 +747,7 @@ function sortAttentionItems(items) {
   });
 }
 
-async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention } = {}) {
+async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention } = {}) {
   const index = await customerIndex(pool);
   const items = [];
 
@@ -1005,6 +1024,19 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       })));
     } catch (err) {
       console.error("Attention (Gesundheitsscore):", err.message);
+    }
+  }
+
+  // Grundschutz (Paket G2): „n Geräte mit verbotener Software" (warning, Schlüssel mit Tag). Die Zeilen
+  // kommen von außen (server.js: grundschutzAttention); scheitert das, fehlt nur dieser Befund.
+  if (typeof grundschutzAttention === "function") {
+    try {
+      items.push(...(await grundschutzAttention({
+        link: (localId) => deepLink(domain, index, localId, "/grundschutz"),
+        customer: (localId) => attentionCustomer(index, localId),
+      })));
+    } catch (err) {
+      console.error("Attention (Grundschutz):", err.message);
     }
   }
 
@@ -1356,7 +1388,7 @@ async function buildReconcile(pool) {
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
 // `auditExport` (P12, zentrales Protokoll): Handler aus lib/audit-export.js für /audit-export —
 // dieselbe Prüfung wie die Console-Pfade, Absender aber nur settings.
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention }) {
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
@@ -1389,7 +1421,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
         .catch(next);
     }
     if (path === "/attention") {
-      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention })
+      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention })
         .then((data) => res.json(data))
         .catch(next);
     }
@@ -1421,7 +1453,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
 // die bekannten Pfade (summary, devices, users, emergency-facts, billing-counts) werden von dieser
 // Funktion überhaupt beantwortet.
-function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage, healthScore }) {
+function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage, healthScore, grundschutz }) {
   return function internalCustomersMiddleware(req, res, next) {
     const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts|billing-counts)$/.exec(req.path);
     if (!m) return next();
@@ -1436,7 +1468,7 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
     const pool = getPool();
     const work =
       m[2] === "summary"
-        ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage, healthScore })
+        ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage, healthScore, grundschutz })
         : m[2] === "users"
           ? buildUsers(pool, centralId)
           : m[2] === "emergency-facts"

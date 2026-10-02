@@ -99,6 +99,14 @@ const DEADLINE_COLUMNS = [
   { key: "rest", label: "Rest", width: 110 },
 ];
 
+// Sicherheits-Grundschutz (doku Paket G2): je Vorgabe die Zahl der Geräte.
+const GRUNDSCHUTZ_COLUMNS = [
+  { key: "label", label: "Vorgabe", width: 235 },
+  { key: "ok", label: "Erfüllt", width: 90, align: "right" },
+  { key: "deviation", label: "Abweichend", width: 90, align: "right" },
+  { key: "unknown", label: "Unbekannt", width: 90, align: "right" },
+];
+
 // Neue Seite mit Kopf, wenn der Platz nicht reicht — für Überschriften und Textzeilen ohne Tabelle.
 // ensureSpace() aus nachweis-pdf zeichnete dort (ohne Spaltenraster) den Kopf der Leistungstabelle
 // nach; Tabellenzeilen nehmen weiter ensureSpace() mit ihrem Raster.
@@ -359,7 +367,29 @@ function securitySection(doc, report, ctx) {
     : "keine überwachten Geräte", ctx);
   const sev = Object.entries(s.alerts.bySeverityOpen).map(([k, n]) => `${n} ${SEVERITY_WORDS[k] || k}`).join(", ");
   factRow(doc, "Offene Alarme am Monatsende", s.alerts.openAtMonthEnd == null ? "keine Daten" : `${s.alerts.openAtMonthEnd}${sev ? ` (${sev})` : ""}; im Monat geöffnet: ${s.alerts.openedInMonth}`, ctx);
+  grundschutzBlock(doc, s.grundschutz, ctx);
   return undefined;
+}
+
+// Sicherheits-Grundschutz (doku Paket G2): Prozentwert und je Vorgabe die Geräteanzahl erfüllt/abweichend/
+// unbekannt — der Stand des letzten Abgleichs, nicht des Monats. Ohne Vorgaben beim Kunden kein Block.
+function grundschutzBlock(doc, g, ctx) {
+  if (!g) return;
+  subTitle(doc, "Sicherheits-Grundschutz", ctx);
+  const stand = g.checkedDay ? `; Stand ${fmtDay(g.checkedDay)}` : "";
+  textLine(doc, g.percent == null
+    ? `Noch kein Befund (${g.unknown} Prüfungen unbekannt)${stand}`
+    : `${g.percent} % der geprüften Vorgaben erfüllt (${g.ok} erfüllt, ${g.deviation} abweichend, ${g.unknown} unbekannt)${g.high ? `, davon ${plural(g.high, "Abweichung", "Abweichungen")} mit Schwere hoch` : ""}${stand}`, ctx);
+  if (g.rules.length) {
+    const gCtx = { ...ctx, columns: GRUNDSCHUTZ_COLUMNS };
+    tableHead(doc, GRUNDSCHUTZ_COLUMNS);
+    for (const r of g.rules) {
+      ensureSpace(doc, 20, gCtx);
+      tableRow(doc, { label: r.label, ok: String(r.ok), deviation: String(r.deviation), unknown: String(r.unknown) }, { columns: GRUNDSCHUTZ_COLUMNS });
+    }
+    doc.y += 2;
+  }
+  mutedLine(doc, "Zahlen je Vorgabe: Geräte. „Unbekannt“ heißt: der Agent liefert das Feld noch nicht (ab Agent-Version 2.8) oder es gibt keinen aktuellen Messwert; unbekannt zählt nicht in den Prozentwert.", ctx);
 }
 
 // --- Fristen (doku + Verträge) ------------------------------------------------------------------------------

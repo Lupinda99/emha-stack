@@ -20,6 +20,8 @@
 //   alerts            { high, medium } — offene Alarme (kritisch/Fehler bzw. Warnung)
 //   pendingRebootDays seit wann ein Neustart aussteht (Tage)
 //   warrantyExpired   Garantie abgelaufen (nur Hinweis, kein Abzug)
+//   grundschutz       { forbidden: [Namen], requiredMissing: [Muster], encryptionMissing } — Abweichungen
+//                     der Soll-Vorgaben (Paket G2, lib/compliance.js scoreInput; null = keine)
 "use strict";
 
 const WEIGHTS = Object.freeze({
@@ -39,6 +41,10 @@ const WEIGHTS = Object.freeze({
   alertMedium: 5, // je offener Alarm Schwere mittel (Warnung)
   alertsMax: 25, // Alarme zusammen höchstens
   rebootPending: 5, // Neustart länger als 14 Tage ausstehend
+  // Grundschutz (Paket G2): je Gerät einmal, nicht je Programm.
+  forbiddenSoftware: 15, // verbotene Software installiert
+  requiredSoftware: 10, // Pflicht-Software fehlt
+  diskEncryption: 10, // Systemlaufwerk nicht verschlüsselt
 });
 
 const LIMITS = Object.freeze({
@@ -140,6 +146,19 @@ function computeScore(input = {}, { now = Date.now() } = {}) {
     const pts = Math.min(WEIGHTS.alertsMax, high * WEIGHTS.alertHigh + medium * WEIGHTS.alertMedium);
     const parts = [high ? `${high} hoch` : "", medium ? `${medium} mittel` : ""].filter(Boolean).join(", ");
     take("alerts", pts, `${plural(high + medium, "offener Alarm", "offene Alarme")} (${parts})`);
+  }
+
+  // Grundschutz (Paket G2): nur die Abweichungen, die direkt Angriffsfläche sind — einmal je Gerät.
+  const g = x.grundschutz || null;
+  if (g) {
+    const names = (list) => {
+      const l = (Array.isArray(list) ? list : []).map((v) => String(v).slice(0, 80)).filter(Boolean);
+      const rest = l.length - 3;
+      return `${l.slice(0, 3).join(", ")}${rest > 0 ? ` und ${rest} ${rest === 1 ? "weiteres" : "weitere"}` : ""}`;
+    };
+    if (Array.isArray(g.forbidden) && g.forbidden.length) take("forbiddenSoftware", WEIGHTS.forbiddenSoftware, `Verbotene Software: ${names(g.forbidden)}`);
+    if (Array.isArray(g.requiredMissing) && g.requiredMissing.length) take("requiredSoftware", WEIGHTS.requiredSoftware, `Pflicht-Software fehlt: ${names(g.requiredMissing)}`);
+    if (g.encryptionMissing === true) take("diskEncryption", WEIGHTS.diskEncryption, "Systemlaufwerk nicht verschlüsselt (BitLocker)");
   }
 
   // Neustart

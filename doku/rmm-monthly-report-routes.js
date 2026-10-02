@@ -177,12 +177,14 @@ async function avStats(db, customerId, bounds, now) {
 async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now(), bounds = R.monthBounds(monthKey) } = {}) {
   const customer = await customerFor(db, customerId);
   if (!customer) return null;
-  const [agentRows, alerts, backupsMonth, avMonth] = await Promise.all([
+  const [agentRows, alerts, backupsMonth, avMonth, grundschutz] = await Promise.all([
     agentsWithData(db, customerId, bounds),
     alertStats(db, customerId, bounds),
     // Darf den Bericht nie verhindern: ohne Tabelle/Daten einfach ohne Abschnittsinhalt.
     backupStats(db, customerId, bounds, now).catch((err) => { console.error("Monatsbericht, Datensicherung:", err.message); return null; }),
     avStats(db, customerId, bounds, now).catch((err) => { console.error("Monatsbericht, Virenschutz:", err.message); return null; }),
+    // Sicherheits-Grundschutz (Paket G2): Stand des letzten Abgleichs; null ohne Soll-Vorgaben.
+    require("./lib/compliance-store").reportSection(db, customerId).catch((err) => { console.error("Monatsbericht, Grundschutz:", err.message); return null; }),
   ]);
 
   const devices = agentRows.map((row) => ({
@@ -230,7 +232,16 @@ async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now(), 
     disk: { count: diskRows.length, rows: diskRows },
     backups: backupsMonth,
     antivirus: avMonth,
+    grundschutz,
   };
+}
+
+// Eine Zeile Sicherheits-Grundschutz für Übersicht und Abschnitt (Paket G2).
+function grundschutzKpiLine(g) {
+  const day = g.checkedDay ? `; Stand ${g.checkedDay.slice(8, 10)}.${g.checkedDay.slice(5, 7)}.${g.checkedDay.slice(0, 4)}` : "";
+  if (g.percent === null || g.percent === undefined) return `Sicherheits-Grundschutz: noch kein Befund (${g.unknown} Prüfungen unbekannt)${day}`;
+  return `Sicherheits-Grundschutz: ${g.percent} % der geprüften Vorgaben erfüllt (${g.ok} erfüllt, ${g.deviation} abweichend, ${g.unknown} unbekannt)`
+    + `${g.high ? `, davon ${g.high} ${g.high === 1 ? "Abweichung" : "Abweichungen"} hoch` : ""}${day}`;
 }
 
 // Eine Zeile Virenschutz für Übersicht und Abschnitt: Geräte mit/ohne wirksamen Schutz, Bedrohungen.
@@ -271,6 +282,7 @@ async function buildReportPdf(pdf, report) {
       `Datensicherung: ${report.backups.total} Läufe${report.backups.rate !== null ? ` (${report.backups.rate} % erfolgreich)` : ""}, ${report.backups.failed} fehlgeschlagen; heute ${report.backups.problems ? `${report.backups.problems} Job${report.backups.problems === 1 ? "" : "s"} mit Problemen` : "alle Jobs in Ordnung"}`,
     ] : []),
     ...(report.antivirus && report.antivirus.counts ? [avKpiLine(report.antivirus)] : []),
+    ...(report.grundschutz ? [grundschutzKpiLine(report.grundschutz)] : []),
   ];
   doc.font("Body").fontSize(9.5).fillColor(colors.text);
   for (const line of kpis) {
@@ -378,6 +390,26 @@ async function buildReportPdf(pdf, report) {
       cells: [d.hostname, d.defender.label, R.statusCell(d.firewall), d.bitlocker.label],
     })),
   });
+
+  // Sicherheits-Grundschutz (Paket G2): je Vorgabe die Zahl der Geräte erfüllt/abweichend/unbekannt —
+  // Stand des letzten Abgleichs. Den ausführlichen Nachweis gibt es als eigenes PDF in der Kundenakte.
+  sectionHeading(doc, "Sicherheits-Grundschutz");
+  if (report.grundschutz) {
+    doc.font("Body").fontSize(9).fillColor(colors.text).text(grundschutzKpiLine(report.grundschutz), margin, doc.y, { width });
+    doc.moveDown(0.4);
+    table(doc, {
+      x: margin, width,
+      columns: [{ label: "Vorgabe", weight: 5 }, { label: "Erfüllt", weight: 1.5 }, { label: "Abweichend", weight: 1.7 }, { label: "Unbekannt", weight: 1.7 }],
+      rows: report.grundschutz.rules.map((r) => ({ cells: [r.label, r.ok, r.deviation, r.unknown] })),
+    });
+    doc.font("Body").fontSize(8).fillColor(colors.muted)
+      .text("Zahlen je Vorgabe: Geräte. „Unbekannt“ heißt: der Agent liefert das Feld noch nicht (ab Agent-Version 2.8) oder es gibt keinen aktuellen Messwert; unbekannt zählt nicht in den Prozentwert.", margin, doc.y, { width });
+    doc.moveDown(0.5);
+  } else {
+    doc.font("Body").fontSize(9).fillColor(colors.muted)
+      .text("Für die Geräte dieses Kunden gilt keine Soll-Vorgabe (Grundschutz).", margin, doc.y, { width });
+    doc.moveDown(0.5);
+  }
 
   sectionHeading(doc, "Alarme im Monat");
   table(doc, {
@@ -585,5 +617,5 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
 }
 
 module.exports = {
-  EVENT, register, buildMonthlyReport, buildReportPdf, customersWithAgents, inSendWindow, createMonthlyReportJob, alertStats, avStats, avKpiLine,
+  EVENT, register, buildMonthlyReport, buildReportPdf, customersWithAgents, inSendWindow, createMonthlyReportJob, alertStats, avStats, avKpiLine, grundschutzKpiLine,
 };

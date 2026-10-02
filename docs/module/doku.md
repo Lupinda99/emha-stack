@@ -2206,3 +2206,39 @@ zu bemerken.
   Bedrohungsalarm, SRV-DC01 gut, 30 Tage Verlauf je Agent und Kunde), Nachzug `seed-demo.js runHealth` (Marke `rmm_demo_health`).
 - Tests: `lib/health-score.test.js`, `lib/health-score-store.test.js`, `lib/health-score-routes.test.js` (express),
   `lib/health-score-db.test.js` (`TEST_DB=1`), `health-score-ui.test.js`, `central-customers.test.js`, `console-api.test.js`.
+
+## Grundschutz: Soll-Vorgaben, Abweichungen, Nachweis (Paket G2, 2026-10-02)
+
+- **Regeln** (Migration 067) `rmm_policy_rules (policy_id → rmm_policies, kind, config jsonb, severity low|medium|high, active,
+  updated_by, created_at, updated_at, UNIQUE(policy_id, kind))` — an denselben Ebenen wie die Einstellungen (keine zweite
+  Richtlinienwelt). Je Regelart gewinnt die genaueste Ebene (`lib/compliance.js effectiveRules`), eine abgeschaltete Zeile nimmt die
+  Vorgabe von oben zurück; `config.applies_to` all | servers | workstations (Geräterolle). Schreiben nur über `PUT /api/rmm/policies`
+  mit `rules` (Recht `rmm.policies.edit`, eine Transaktion mit den Einstellungen, ablehnend geprüft: Muster ≤ 200 Zeichen, ≤ 10 `*`,
+  Listen ≤ 100, Zahlenbereiche; Änderungen im Kundenprotokoll); eine Ebene ohne Einstellungen bleibt, solange sie Vorgaben hat.
+- **Vergleich** `lib/compliance.js` (rein): 15 Regelarten → `{ state: ok | deviation | unknown, detail: { text, items?, hint? } }`
+  aus dem Gerätebild (Software, Updates, Messwerte, Virenschutz-Überwachung, Backup-Überwachung, Sicherheitsblock). Muster ohne
+  Regex (Anfang/Ende/Teile), µ/μ als u; Versionen segmentweise numerisch (`rmm-overview-text.compareVersions`). Stand älter als
+  30 Tage → unbekannt. Felder ab Agent 2.8 ohne Block → unbekannt mit `hint: "agent28"`; Ersatzquellen: Manipulationsschutz und
+  Firewall-Profile aus `rmm_av_agents`, Firewall auch aus `rmm_device_metrics.firewall_ok`.
+- **Abgleich** `lib/compliance-store.js`: `rmm_compliance (agent_id, rule_id, state, detail, first_at, last_at, UNIQUE)`. Upsert,
+  `first_at` bleibt bei gleichem Zustand; nicht mehr geltende Zeilen fallen weg. Takt: `createDailyJob` (05:45 Berlin, beim Start
+  einmal), `createAgentQueue` (nach Inventar und SOFTWARE_LIST, gebündelt), `createRecheck` (nach Regeländerung; Global/Rolle alle,
+  sonst je Kunde). Advisory-Lock je Lauf.
+- **Ereignis** `policy.deviation` (`lib/doku-events.js policyDeviation`, `data: { device, rule, kind, severity, detail? }`): nur beim
+  Wechsel eines bestehenden Paares in eine Abweichung mit Schwere hoch, nicht wenn die Regel seit dem letzten Abgleich geändert wurde,
+  nie für Demo-Kunden; in der Transaktion des Abgleichs.
+- **Sicherheitsblock** des Inventars (`security`, Feldnamen `docs/rmm/grundschutz-felder.md`): `compliance.normalizeSecurity`
+  (Feld für Feld, Unbekanntes fällt weg) → `rmm_device_security (agent_id, data, collected_at, received_at)`.
+- **Lesen** (`lib/compliance-routes.js`, alles `rmm.view`): `GET /api/rmm/grundschutz/overview`, `/api/rmm/customers/:id/grundschutz`,
+  `/api/rmm/customers/:id/grundschutz/agents/:agentId` (Agent muss zum Kunden gehören, sonst 404),
+  `/api/rmm/customers/:id/grundschutz.pdf` (`lib/grundschutz-pdf.js`, PDF-Hilfen wie der Monatsbericht, Verlauf `export`, 409 ohne
+  Vorgabe). Summary-Fan-out: Kachel „Grundschutz“ (`value` „87 % · 2 Abweichungen hoch“) und Feld `grundschutz`; Attention
+  `doku:grundschutz-verboten:<kunde>:<tag>` „n Geräte mit verbotener Software“ (warning, Deep-Link `/grundschutz`). Monatsbericht:
+  `buildMonthlyReport().grundschutz` (Abschnitt im RMM-PDF), Kundenbericht `summarize().grundschutz` (tickets). Gesundheitsscore:
+  Abzüge aus `scoreInputs` (verbotene Software −15, Pflicht-Software −10, Verschlüsselung −10). Ausgenommene Geräte zählen nicht.
+- Oberfläche `public/grundschutz-ui.js` (Karte Geräteseite, Abschnitt Kunde › RMM-Einstellungen `?abschnitt=grundschutz`, Karte
+  RMM-Dashboard, Reiter „Soll-Vorgaben“ in `rmmEditPolicyLayer`).
+- Demo: `seed-demo-rmm.js GRUNDSCHUTZ` (Vorlage an der Musterbau-Kundenrichtlinie, AnyDesk auf PC-VOGEL, PC-WEBER ohne BitLocker),
+  Nachzug `seed-demo.js runGrundschutz` (Marke `rmm_demo_grundschutz`, danach Abgleich ohne Ereignis).
+- Tests: `lib/compliance.test.js`, `lib/compliance-db.test.js` und `grundschutz-routes-db.test.js` (`TEST_DB=1`),
+  `grundschutz-ui.test.js`, `server-wiring.test.js`, `lib/health-score.test.js`, `rmm-monthly-report-routes.test.js`.

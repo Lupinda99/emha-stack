@@ -195,6 +195,8 @@ app.use(
     rmmCoverage: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
     // Kachel „Gesundheitsscore" und Feld `health` (Paket D1). Erst beim Request ausgewertet (pool, TDZ).
     healthScore: (customerId, url) => require("./lib/health-score-store").summaryTile(pool, customerId, { url }),
+    // Kachel „Grundschutz" und Feld `grundschutz` (Paket G2). Erst beim Request ausgewertet (pool, TDZ).
+    grundschutz: (customerId, url) => require("./lib/compliance-store").summaryTile(pool, customerId, { url }),
   })
 );
 
@@ -249,6 +251,8 @@ app.use(
     auditExport: createAuditExport({ app: "doku", sources: auditSources(() => pool) }),
     // „Kunde unter 60: n Geräte kritisch" (Gesundheitsscore, Paket D1).
     healthAttention: (opts) => require("./lib/health-score-store").attentionItems(pool, opts),
+    // „n Geräte mit verbotener Software" (Grundschutz, Paket G2).
+    grundschutzAttention: (opts) => require("./lib/compliance-store").attentionItems(pool, opts),
   })
 );
 
@@ -279,6 +283,10 @@ app.get("/api/internal/assistant-catalog", (req, res) => {
 // Geheimnis wie die Fan-out-Routen darüber, also ebenfalls VOR der App-Sperre. Die Zahlen kommen aus
 // dem vorhandenen RMM-Monatsbericht (lib/customer-report.js); require erst beim Request (TDZ von
 // rmmMonthlyReportRoutes weiter unten, schwere Module erst bei Bedarf).
+// Paket G2 (2026-10-02): `app.use(` und die schließende Klammer fehlten seit dem Merge der Welle C — der
+// Ausdruck lief als wirkungsloser Komma-Ausdruck, die Route war nie eingehängt (Abschnitt „Geräte und
+// Sicherheit“ im Kundenbericht blieb leer). Wächter: server-wiring.test.js.
+app.use(
   "/api/internal/report",
   require("./lib/customer-report").monthlyReportRouter({
     getPool: () => pool,
@@ -289,6 +297,7 @@ app.get("/api/internal/assistant-catalog", (req, res) => {
     buildReport: (db, customerId, month, opts) => require("./rmm-monthly-report-routes").buildMonthlyReport(db, customerId, month, opts),
     coverageFor: (customerId) => rmmReconcile.coverageForCustomer(pool, customerId),
   })
+);
 
 // Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
 // auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der
@@ -4703,15 +4712,32 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 `;
 }
 
+// --- Grundschutz (Paket G2, lib/compliance-store.js) -------------------------------------------
+// Abgleich der Soll-Vorgaben: täglich ab 05:45 Berlin (nach dem Gesundheitsscore, der die Abweichungen
+// als Abzug liest) und einmal beim Start; nach jedem Inventar und jeder Programmliste gebündelt für das
+// Gerät; nach jeder Änderung der Vorgaben im Hintergrund (je Kunde, bei Global/Geräterolle für alle).
+const complianceStore = require("./lib/compliance-store");
+const grundschutzJob = complianceStore.createDailyJob({ pool });
+const grundschutzQueue = complianceStore.createAgentQueue({ pool });
+const grundschutzRecheck = complianceStore.createRecheck({ pool });
+function runGrundschutz() {
+  return grundschutzJob.tick()
+    .then((r) => { if (r && r.ran && r.raised) console.log(`Grundschutz: ${r.raised} neue Abweichung(en) mit Schwere hoch gemeldet`); })
+    .catch((err) => console.error("Grundschutz-Abgleich fehlgeschlagen:", err.message));
+}
+setInterval(runGrundschutz, 10 * 60 * 1000).unref();
+
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
 const agentChannels = agentApi.register(app, {
   pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo,
   onAgentLocked: (ids, reason) => revokeRemoteForAgents(ids, reason),
+  onInventory: (agent) => grundschutzQueue.push(agent.id),
 });
 rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission });
 require("./policy-routes").register(app, {
   pool, requirePermission, logAudit, currentUser,
+  onRulesChanged: ({ scope, customerId }) => grundschutzRecheck.request(scope === "global" || scope === "role" ? {} : { customerId }),
   onPolicyChanged: (actor) => {
     if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
     const remote = require("./remote-routes");
@@ -8030,6 +8056,8 @@ const RMM_MONTHLY_REPORT_PDF = {
   colors: { accent: PDF_ACCENT, accentLight: PDF_ACCENT_LIGHT, text: PDF_TEXT, muted: PDF_MUTED, border: PDF_BORDER },
 };
 rmmMonthlyReportRoutes.register(app, { pool, requirePermission, logAudit, currentUser, pdf: RMM_MONTHLY_REPORT_PDF });
+// Grundschutz lesen und als PDF nachweisen (Paket G2): dieselben PDF-Hilfen wie der Monatsbericht.
+require("./lib/compliance-routes").register(app, { pool, requirePermission, logAudit, currentUser, pdf: RMM_MONTHLY_REPORT_PDF });
 const rmmMonthlyReportJob = rmmMonthlyReportRoutes.createMonthlyReportJob({
   listCustomers: () => rmmMonthlyReportRoutes.customersWithAgents(pool),
   buildReport: (customerId, month, opts) => rmmMonthlyReportRoutes.buildMonthlyReport(pool, customerId, month, opts),
@@ -8231,6 +8259,8 @@ initDb()
     runJobOwnerGuard();
     // Gesundheitsscore: beim ersten Start des Tages nachholen (nach den Migrationen, Ereignisse laufen schon).
     runHealthScore();
+    // Grundschutz: beim Start einmal abgleichen (neue Vorgaben/Code nach einem Deploy), danach ab 05:45.
+    setTimeout(runGrundschutz, 30 * 1000).unref();
     // Feinschliff A (E11): Abschlüsse von Vorfällen an emergency nachtragen (idempotent) — beim
     // Start alles der letzten 400 Tage, danach täglich die der letzten zwei Tage (Abschluss während
     // emergency nicht erreichbar war).

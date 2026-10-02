@@ -85,6 +85,24 @@ async function fetchAvailability(centralId, month, { baseUrl, secret, fetchImpl,
 }
 
 // --- doku: RMM-Kennzahlen ----------------------------------------------------------------------------
+// Sicherheits-Grundschutz (doku Paket G2, lib/compliance-store.js reportSection): Prozentwert und je
+// Vorgabe die Geräteanzahl erfüllt/abweichend/unbekannt. Bereinigt wie der Rest: Zahlen als Zahlen,
+// Texte gekürzt, höchstens 20 Vorgaben, nichts Unbekanntes durchgereicht. Ohne Block null.
+const MAX_GRUNDSCHUTZ_RULES = 20;
+function cleanGrundschutz(g) {
+  if (!isObj(g)) return null;
+  const pct = num(g.percent);
+  const day = typeof g.checkedDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(g.checkedDay) ? g.checkedDay : null;
+  const rules = (Array.isArray(g.rules) ? g.rules : []).filter(isObj).slice(0, MAX_GRUNDSCHUTZ_RULES)
+    .map((r) => ({ label: str(r.label, 120), ok: nat(r.ok) || 0, deviation: nat(r.deviation) || 0, unknown: nat(r.unknown) || 0 }))
+    .filter((r) => r.label);
+  return {
+    percent: pct !== null && pct >= 0 && pct <= 100 ? pct : null,
+    ok: nat(g.ok) || 0, deviation: nat(g.deviation) || 0, unknown: nat(g.unknown) || 0, high: nat(g.high) || 0, devices: nat(g.devices) || 0,
+    checkedDay: day, rules,
+  };
+}
+
 function cleanSecurity(data) {
   if (!isObj(data) || !isObj(data.devices) || !isObj(data.patching)) return null;
   const d = data.devices;
@@ -101,6 +119,7 @@ function cleanSecurity(data) {
     backups: b ? { jobs: nat(b.jobs) || 0, runs: nat(b.runs) || 0, ok: nat(b.ok) || 0, warning: nat(b.warning) || 0, failed: nat(b.failed) || 0, rate: num(b.rate), problems: nat(b.problems) || 0 } : null,
     antivirus: a ? { devices: nat(a.devices) || 0, protected: nat(a.protected) || 0, noEffective: nat(a.noEffective) || 0, outdated: nat(a.outdated) || 0, unknown: nat(a.unknown) || 0, threatsMonth: nat(a.threatsMonth) || 0, threatsOpen: nat(a.threatsOpen) || 0 } : null,
     alerts: { openAtMonthEnd: nat(al.openAtMonthEnd), openedInMonth: nat(al.openedInMonth) || 0, bySeverityOpen: sev },
+    grundschutz: cleanGrundschutz(data.grundschutz),
   };
 }
 

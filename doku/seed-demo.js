@@ -1562,6 +1562,7 @@ async function run() {
     await runAv(pool);
     await runReconcile(pool);
     await runHealth(pool);
+    await runGrundschutz(pool);
     await runBedenkzeit(pool);
     await runReportHistory(pool);
     await runTicketLabelFix(pool);
@@ -1824,6 +1825,50 @@ async function runHealth(pool) {
     } finally {
       client.release();
     }
+  }
+}
+
+// Grundschutz (Paket G2, 2026-10-02): Soll-Vorgaben (Vorlage Grundschutz) an der Richtlinie des Demo-
+// Kunden, „AnyDesk“ auf einem Gerät, eines ohne BitLocker (seed-demo-rmm.js seedGrundschutzForCustomer)
+// für Demo-Kunden, deren RMM-Daten schon standen. Eigene Marke 'rmm_demo_grundschutz'; beim Erst-Seed
+// legt seedRmmForCustomer die Zeilen schon an — dann setzt diese Stufe nur die Marke. Danach rechnet
+// der Abgleich (lib/compliance-store.js) den Stand des Kunden, damit Geräteseite und Kundenakte nicht bis
+// 05:45 leer bleiben — ohne Ereignis (Demo-Kunden melden nie).
+const GRUNDSCHUTZ_MARKER = "rmm_demo_grundschutz";
+async function runGrundschutz(pool) {
+  for (const c of DEMO_CUSTOMERS) {
+    if (!rmmSeed.GRUNDSCHUTZ[c.name]) continue;
+    const own = await pool.query(
+      `SELECT c.id FROM customers c
+        WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2 AND a.entity_type = $3)
+        ORDER BY c.id LIMIT 1`, [c.name, ACTOR, RMM_MARKER]);
+    if (!own.rows.length) continue;
+    const customerId = own.rows[0].id;
+    const done = await pool.query(`SELECT 1 FROM audit_log WHERE customer_id = $1 AND actor = $2 AND entity_type = $3 LIMIT 1`, [customerId, ACTOR, GRUNDSCHUTZ_MARKER]);
+    if (done.rows.length) {
+      console.log(`Grundschutz übersprungen: "${c.name}" hat die Demo-Daten bereits.`);
+    } else {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const out = await rmmSeed.seedGrundschutzForCustomer(client, c, customerId, { counts: {} });
+        await client.query(
+          `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+           VALUES ($1, $2, $3, 'Grundschutz-Demo', 'created', $4, $5)`,
+          [customerId, c.name, GRUNDSCHUTZ_MARKER, `Grundschutz-Demo aus seed-demo-rmm.js (frei erfunden)${out.skipped ? ` — ${out.skipped}` : ""}`, ACTOR]);
+        await client.query("COMMIT");
+        console.log(out.skipped ? `Grundschutz: "${c.name}" ${out.skipped}.` : `Grundschutz angelegt: "${c.name}"`);
+        if (!out.skipped) console.log(formatRmmCounts(out.counts, "    "));
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+    const r = await require("./lib/compliance-store").evaluate(pool, { customerId, emit: false, log: null });
+    console.log(`Grundschutz abgeglichen: "${c.name}" — ${r.results} Prüfungen, ${r.deviations} Abweichungen.`);
   }
 }
 

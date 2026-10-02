@@ -43,6 +43,11 @@ const SECURITY = {
   backups: { jobs: 2, runs: 60, ok: 55, warning: 3, failed: 2, rate: 97, problems: 1 },
   antivirus: { devices: 4, protected: 3, noEffective: 1, outdated: 0, unknown: 0, threatsMonth: 2, threatsOpen: 1 },
   alerts: { openAtMonthEnd: 2, openedInMonth: 4, bySeverityOpen: { critical: 1, warning: 1 } },
+  // Paket G2: Abschnitt Sicherheits-Grundschutz (doku lib/compliance-store.js reportSection).
+  grundschutz: {
+    percent: 87, ok: 40, deviation: 6, unknown: 12, high: 2, devices: 4, checkedDay: "2026-10-02",
+    rules: [{ kind: "forbidden_software", label: "Verbotene Software", ok: 3, deviation: 1, unknown: 0 }, { kind: "smb1_disabled", label: "SMBv1 aus", ok: 0, deviation: 0, unknown: 4 }],
+  },
 };
 const DEADLINES = {
   items: [
@@ -188,6 +193,24 @@ test("fetchSecurity und fetchDeadlines: gleiche Signatur wie P17 (customer, days
   // Route gibt es (noch) nicht: 404 -> Abschnitt „Keine Daten“, kein Fehler
   const none = await RS.fetchDeadlines(CENTRAL, 90, { ...o, fetchImpl: fakeFetch(() => json(404, {})) });
   assert.deepEqual(none, { available: false, reason: "nicht-gefunden", items: [] });
+});
+
+test("fetchSecurity: Sicherheits-Grundschutz bereinigt (Zahlen, Längen, höchstens 20 Vorgaben), ohne Block null", async () => {
+  const o = (body) => ({ baseUrl: "http://doku:3000", secret: "s", fetchImpl: fakeFetch(() => json(200, body)) });
+  const messy = { ...SECURITY.grundschutz, extra: "weg", checkedDay: "kein Datum",
+    rules: [...SECURITY.grundschutz.rules, { label: "x".repeat(300), ok: -1, deviation: "2", unknown: 1, geheim: "nein" }, ...Array.from({ length: 30 }, (_, i) => ({ label: `R${i}`, ok: 1, deviation: 0, unknown: 0 }))] };
+  const sec = await RS.fetchSecurity(CENTRAL, "2026-09", o({ ...SECURITY, grundschutz: messy }));
+  assert.equal(sec.grundschutz.percent, 87);
+  assert.equal(sec.grundschutz.high, 2);
+  assert.equal(sec.grundschutz.extra, undefined);
+  assert.equal(sec.grundschutz.checkedDay, null, "nur JJJJ-MM-TT");
+  assert.equal(sec.grundschutz.rules.length, 20);
+  assert.deepEqual(sec.grundschutz.rules[2], { label: "x".repeat(120), ok: 0, deviation: 0, unknown: 1 });
+  const without = await RS.fetchSecurity(CENTRAL, "2026-09", o({ ...SECURITY, grundschutz: undefined }));
+  assert.equal(without.grundschutz, null);
+  const odd = await RS.fetchSecurity(CENTRAL, "2026-09", o({ ...SECURITY, grundschutz: { percent: 140, rules: "x" } }));
+  assert.equal(odd.grundschutz.percent, null);
+  assert.deepEqual(odd.grundschutz.rules, []);
 });
 
 test("fetchCsat: 404 = Abschnitt weglassen (null), anderer Fehler = keine Daten, Antwort = bereinigte Zahlen", async () => {
@@ -358,6 +381,22 @@ test("PDF (voll): alle Abschnitte in der vorgegebenen Reihenfolge, Zahlen mit Ei
   assert.match(all, /4,6/, "Zufriedenheit Durchschnitt");
   assert.match(all, /20\.10\.2026/, "Datum de-DE");
   assert.doesNotMatch(all, /[✓✕✔✖⚠]/u, "keine Sonderzeichen außerhalb WinAnsi, Status steht als Wort");
+});
+
+test("PDF: Abschnitt Sicherheits-Grundschutz mit Prozentwert, Vorgaben als Zeilen und Hinweis auf „unbekannt“", async () => {
+  const { texts } = renderTexts(await fullReport());
+  const all = texts.join("\n");
+  const at = idx(texts, "Sicherheits-Grundschutz");
+  assert.ok(at > idx(texts, "Geräte und Sicherheit") && at < idx(texts, "Fristen"), "im Abschnitt Geräte und Sicherheit");
+  assert.match(all, /87 % der geprüften Vorgaben erfüllt \(40 erfüllt, 6 abweichend, 12 unbekannt\), davon 2 Abweichungen mit Schwere hoch; Stand 02\.10\.2026/);
+  assert.ok(texts.includes("Verbotene Software") && texts.includes("SMBv1 aus"));
+  assert.match(all, /zählt nicht in den Prozentwert/);
+  assert.doesNotMatch(all, /[✓✕✔✖⚠]/u);
+  // Ohne Grundschutz-Daten (doku ohne Vorgaben): kein Unterabschnitt, der Rest bleibt.
+  const { grundschutz: _g, ...plain } = SECURITY;
+  const without = renderTexts(await fullReport(okSources({ security: async () => ({ available: true, ...plain }) }))).texts;
+  assert.equal(idx(without, "Sicherheits-Grundschutz"), -1);
+  assert.ok(idx(without, "Geräte und Sicherheit") >= 0);
 });
 
 test("PDF (degraded): „Keine Daten verfügbar“ mit Wort je ausgefallenem Abschnitt, Bericht entsteht", async () => {

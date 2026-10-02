@@ -66,6 +66,19 @@ test("summarize: ohne Agenten keine Compliance-Zahl (nicht 0 % und nicht 100 %)"
   assert.equal(s.patching.devicesTotal, 0);
 });
 
+test("summarize: Sicherheits-Grundschutz (Paket G2) mit Prozent, Stand und je Vorgabe den Gerätezahlen; ohne Vorgaben null", () => {
+  const grundschutz = {
+    checkedAt: "2026-10-02T03:45:00.000Z", checkedDay: "2026-10-02", percent: 87, ok: 40, deviation: 6, unknown: 12, high: 2, devices: 4, unknownAgent28: 9,
+    rules: [{ kind: "forbidden_software", label: "Verbotene Software", ok: 3, deviation: 1, unknown: 0, severity: "high" }],
+  };
+  const s = CR.summarize(fixtureReport({ grundschutz }), { coverage: COVERAGE, alertsOpenAtEnd: OPEN_END });
+  assert.deepEqual(s.grundschutz, {
+    percent: 87, ok: 40, deviation: 6, unknown: 12, high: 2, devices: 4, checkedDay: "2026-10-02",
+    rules: [{ kind: "forbidden_software", label: "Verbotene Software", ok: 3, deviation: 1, unknown: 0 }],
+  });
+  assert.equal(CR.summarize(fixtureReport(), { coverage: COVERAGE, alertsOpenAtEnd: OPEN_END }).grundschutz, null);
+});
+
 test("summarize: Backup ohne überwachte Jobs und Virenschutz ohne Zähler bleiben als leer erkennbar", () => {
   const s = CR.summarize(fixtureReport({ backups: { jobs: [], total: 0, success: 0, warning: 0, failed: 0, rate: null, problems: 0 }, antivirus: { devices: [], counts: null, threats: [] } }), { coverage: COVERAGE, alertsOpenAtEnd: OPEN_END });
   assert.deepEqual(s.backups, { jobs: 0, runs: 0, ok: 0, warning: 0, failed: 0, rate: null, problems: 0 });

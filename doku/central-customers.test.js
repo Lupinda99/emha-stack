@@ -796,3 +796,30 @@ test("buildSummary: ohne Gesundheitswert oder bei Fehler keine Kachel, health nu
   const without = await buildSummary(summaryPool(), "c-1", { domain: "example.test" });
   assert.equal(without.health, null);
 });
+
+// Kachel „Grundschutz" (Paket G2): Prozentwert, hohe Abweichungen als Schwere, Link in Kunde › RMM ›
+// Grundschutz, dazu das Feld `grundschutz`. Ohne Vorgabe oder bei Fehler fehlt nur diese Kachel.
+test("buildSummary: Grundschutz als Kachel nach dem Gesundheitsscore und als Feld grundschutz", async () => {
+  const seen = [];
+  const summary = await buildSummary(summaryPool(), "c-1", {
+    domain: "example.test",
+    healthScore: async (id, url) => ({ health: { score: 90 }, item: { kind: "count", label: "Gesundheitsscore", value: "90 · gut", url } }),
+    grundschutz: async (id, url) => {
+      seen.push([id, url]);
+      return {
+        grundschutz: { percent: 87, ok: 20, deviation: 3, unknown: 9, high: 2, devices: 4 },
+        item: { kind: "count", label: "Grundschutz", value: "87 % · 2 Abweichungen hoch", url, severity: "warning", meta: { percent: 87, high: 2 } },
+      };
+    },
+  });
+  assert.deepEqual(seen, [[7, "https://doku.example.test/?customer=c-1#/grundschutz"]]);
+  const tile = summary.items.find((i) => i.label === "Grundschutz");
+  assert.equal(tile.value, "87 % · 2 Abweichungen hoch");
+  assert.equal(tile.severity, "warning");
+  assert.equal(summary.items.indexOf(tile), summary.items.findIndex((i) => i.label === "Gesundheitsscore") + 1);
+  assert.equal(summary.grundschutz.percent, 87);
+  const none = await buildSummary(summaryPool(), "c-1", { domain: "example.test", grundschutz: async () => null });
+  assert.equal(none.grundschutz, null);
+  const broken = await buildSummary(summaryPool(), "c-1", { domain: "example.test", grundschutz: async () => { throw new Error("kaputt"); } });
+  assert.ok(!broken.items.some((i) => i.label === "Grundschutz"));
+});
