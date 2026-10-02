@@ -138,7 +138,16 @@ test("Markdown-Zaun mit abgeschnittener Übergabe ergibt trotzdem eine Karte", a
   const raw = "```json\n" + `{"understood": true, "action": "know.create_entry", "description": "Eintrag", "params": {"title": "VPN bricht ab", "ticket": ${solved.id}, "text": "Symptom: Tunnel bricht ab. Lösung: MTU auf 14`;
   const r = await run("Lege einen Wissenseintrag an", [raw]);
   assert.equal(r.body.kind, "handoff", r.body.message);
-  assert.equal(new URL(r.body.url).searchParams.get("text"), "Symptom: Tunnel bricht ab. Lösung: MTU auf 14");
+  assert.equal(new URL(r.body.url).searchParams.get("text"), "Symptom: Tunnel bricht ab. Lösung: MTU auf 14…", "der Schnitt bleibt sichtbar");
+});
+
+test("Abgeschnittene Ticketkennung wird nie zu einem anderen Ticket", async () => {
+  // „ticket": 1035 bei max_tokens als „103" abgeschnitten: die Zahl fällt weg, sie wird nicht aufgelöst.
+  const cut = String(solved.id * 10 + 7).slice(0, -1);
+  const raw = `{"understood": true, "action": "know.create_entry", "description": "Eintrag", "params": {"title": "VPN bricht ab", "ticket": ${cut}`;
+  const r = await run("Lege einen Wissenseintrag an", [raw]);
+  assert.equal(r.body.kind, "handoff", r.body.message);
+  assert.equal(new URL(r.body.url).searchParams.get("ticket"), null);
 });
 
 test("Der Prompt lenkt „anlegen/erstellen“ auf know.create_entry und draft_knowledge auf Entwürfe", async () => {

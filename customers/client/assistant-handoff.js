@@ -264,7 +264,8 @@ function fail(error, field) {
 //   parseAssistantJson(raw) → wie oben, zusätzlich eine ABGESCHNITTENE Übergabe („app.aktion" mit
 //                             Parametern): sie ist nur Vorbefüllung, der Mensch prüft sie in der Ziel-App.
 const JSON_ESCAPES = { "\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\f" };
-const BARE_VALUE_RE = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)$/;
+// Am Schnitt bleibt nur ein vollständiges Wort-Literal; eine Zahl könnte länger gewesen sein.
+const CUT_BARE_VALUE_RE = /^(?:true|false|null)$/;
 const MAX_JSON_STARTS = 5;
 
 // Beendet das Anführungszeichen an Stelle j-1 die Zeichenkette? Nach einem Schlüssel folgt „:",
@@ -362,6 +363,9 @@ function scanJson(text, start) {
   if (!stack.length) return null;
   // Abgeschnitten: offene Zeichenkette schließen (ein halber Schlüssel fällt weg), halbe Werte und
   // Schlüssel ohne Wert entfernen, dann alle offenen Klammern schließen.
+  // Eine Kennung darf dabei nie zu einer ANDEREN, gültigen werden (Review Welle E: „1035" → „103",
+  // "g12" → "g1"): eine abgeschnittene Zeichenkette endet auf „…" (Freitext zeigt den Schnitt, eine
+  // Kennung passt nicht mehr auf ihr Muster), eine abgeschnittene Zahl fällt ganz weg.
   if (inStr) {
     const t = top();
     if (isKey) {
@@ -371,7 +375,7 @@ function scanJson(text, start) {
       if (esc) out = out.slice(0, -1);
       const partial = /(\\+)u[0-9a-fA-F]{0,3}$/.exec(out);
       if (partial && partial[1].length % 2 === 1) out = out.slice(0, partial.index + partial[1].length - 1);
-      out += '"';
+      out += '…"';
       t.state = "comma";
     }
   }
@@ -379,7 +383,7 @@ function scanJson(text, start) {
     const t = top();
     if (t.state === "bare") {
       const token = out.slice(t.bareStart).trim();
-      if (!BARE_VALUE_RE.test(token)) out = t.close === "}" ? out.slice(0, t.keyStart) : out.slice(0, t.bareStart);
+      if (!CUT_BARE_VALUE_RE.test(token)) out = t.close === "}" ? out.slice(0, t.keyStart) : out.slice(0, t.bareStart);
     } else if (t.close === "}" && (t.state === "colon" || t.state === "value")) {
       out = out.slice(0, t.keyStart);
     }

@@ -101,15 +101,31 @@ test("extractModelJson: abgeschnittene Antwort wird geschlossen (truncated), par
   const r = H.extractModelJson(cut);
   assert.equal(r.truncated, true);
   assert.equal(r.value.params.title, "VPN bricht ab");
-  assert.equal(r.value.params.text, "Seit heute bricht der Tunnel nach zehn Min");
+  assert.equal(r.value.params.text, "Seit heute bricht der Tunnel nach zehn Min…", "der Schnitt bleibt sichtbar");
   assert.equal(H.parseModelJson(cut), null, "unvollständig ist für eigene Aktionen nie verwertbar");
   // Halbe Schlüssel, halbe Literale und halbe Escapes fallen weg statt das Ganze zu verderben.
   assert.deepEqual(H.extractModelJson('{"a": 1, "b": tr').value, { a: 1 });
   assert.deepEqual(H.extractModelJson('{"a": 1, "bb').value, { a: 1 });
   assert.deepEqual(H.extractModelJson('{"a": 1, "b":').value, { a: 1 });
-  assert.deepEqual(H.extractModelJson('{"a": "x\\u00').value, { a: "x" });
-  assert.deepEqual(H.extractModelJson('{"a": "x\\').value, { a: "x" });
-  assert.deepEqual(H.extractModelJson('{"a": [1, 2, {"b": "c').value, { a: [1, 2, { b: "c" }] });
+  assert.deepEqual(H.extractModelJson('{"a": "x\\u00').value, { a: "x…" });
+  assert.deepEqual(H.extractModelJson('{"a": "x\\').value, { a: "x…" });
+  assert.deepEqual(H.extractModelJson('{"a": [1, 2, {"b": "c').value, { a: [1, 2, { b: "c…" }] });
+  assert.deepEqual(H.extractModelJson('{"a": true, "b": true').value, { a: true, b: true }, "ein ganzes Wort-Literal bleibt");
+});
+
+test("Abgeschnittene Kennung wird nie zu einer anderen gültigen (Ticket 1035 → 103, Gerät g12 → g1)", async () => {
+  // Zahl am Schnitt: fällt weg, statt als kürzere Zahl stehen zu bleiben.
+  assert.deepEqual(H.extractModelJson('{"a": 1, "ticket": 103').value, { a: 1 });
+  assert.deepEqual(H.extractModelJson('{"a": [1, 10').value, { a: [1] });
+  // Zeichenkette am Schnitt: endet auf „…“ und passt damit auf kein Kennungsmuster mehr.
+  const raw = '{"understood": true, "action": "tickets.create_ticket", "params": {"title": "VPN", "customer": "k-7", "device": "g1';
+  const parsed = H.parseAssistantJson(raw);
+  assert.equal(parsed.params.device, "g1…");
+  const r = await H.resolveHandoff({ ...base, key: parsed.action, params: parsed.params, from: "doku" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.body.params.device, undefined, "die halbe Kennung fällt weg (optional) …");
+  assert.match(r.body.notice, /nicht zugeordnet/, "… mit Hinweis an der Karte");
+  assert.equal(r.body.params.customer, "k-7");
 });
 
 test("extractModelJson/parseModelJson: kein Objekt → null", () => {
