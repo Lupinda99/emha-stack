@@ -44,6 +44,16 @@
     quarantined: "der Agent steht unter Quarantäne.",
     pending: "der Agent wartet auf Freigabe.",
   };
+  // Dieselben Gründe kurz, als sichtbarer Text unter den Knöpfen (Handy und Tastatur haben kein Hover:
+  // ein Grund nur im title wäre dort unsichtbar).
+  const SHORT_WHY = {
+    delayed: "Gerät meldet sich verzögert",
+    offline: "Gerät ist offline",
+    never: "Gerät hat sich noch nie gemeldet",
+    quarantined: "Agent steht unter Quarantäne",
+    pending: "Agent wartet auf Freigabe",
+  };
+  const WHY_ID = "device-card-remote-why";
 
   function baseOf(base) {
     const b = typeof base === "string" ? base.trim() : "";
@@ -86,6 +96,7 @@
   function actionsHtml(brief, opts, esc) {
     const { ticket, base } = opts;
     const parts = [];
+    let hint = "";
     const agent = brief.agent;
     const can = brief.can || {};
     const link = (action, label) => {
@@ -96,7 +107,8 @@
       if (agent.online) parts.push(link("remote", ACTIONS.remote.label));
       else {
         const why = `${ACTIONS.remote.label} gerade nicht verfügbar: ${WHY_NOT_ONLINE[agent.state] || "der Zustand des Geräts ist unbekannt."}`;
-        parts.push(`<button type="button" class="btn btn-ghost btn-sm" aria-disabled="true" data-device-why="${esc(why)}" title="${esc(why)}">${esc(ACTIONS.remote.label)}</button>`);
+        parts.push(`<button type="button" class="btn btn-ghost btn-sm" aria-disabled="true" aria-describedby="${WHY_ID}" data-device-why="${esc(why)}">${esc(ACTIONS.remote.label)}</button>`);
+        hint = `<p class="hint device-card-why" id="${WHY_ID}"><span aria-hidden="true">!</span> ${esc(ACTIONS.remote.label)} nicht verfügbar: ${esc(SHORT_WHY[agent.state] || "Zustand des Geräts unbekannt")}.</p>`;
       }
     }
     if (agent && can.reboot) parts.push(link("reboot", ACTIONS.reboot.label));
@@ -104,7 +116,7 @@
     const url = deviceUrl(base, { customer: ticket.customerCentralId, device: ticket.deviceKey });
     if (url) parts.push(`<a class="btn btn-ghost btn-sm" href="${esc(url)}">Zur Geräteakte</a>`);
     const out = parts.filter(Boolean);
-    return out.length ? `<div class="toolbar no-print device-card-actions">${out.join(" ")}</div>` : "";
+    return out.length ? `<div class="toolbar no-print device-card-actions">${out.join(" ")}</div>${hint}` : "";
   }
 
   function okHtml(brief, opts, esc, fmt) {

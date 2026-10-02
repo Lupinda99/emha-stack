@@ -154,11 +154,34 @@ test("Knöpfe je Recht: ohne das Recht fehlt der Knopf ganz (nicht ausgegraut)",
 test("Fernzugriff nur, wenn das Gerät online ist: sonst gesperrter Knopf MIT Grund (fokussierbar, kein href)", () => {
   for (const [state, word] of [["offline", "offline"], ["delayed", "verzögert"], ["never", "noch nie gemeldet"], ["quarantined", "Quarantäne"], ["pending", "wartet auf Freigabe"]]) {
     const h = html(ok({ ...BRIEF, agent: { ...BRIEF.agent, state, word, online: false } }));
-    assert.match(h, /<button type="button" class="btn btn-ghost btn-sm" aria-disabled="true" data-device-why="Fernzugriff gerade nicht verfügbar: [^"]+"[^>]*>Fernzugriff<\/button>/, state);
+    assert.match(h, /<button type="button" class="btn btn-ghost btn-sm" aria-disabled="true"[^>]* data-device-why="Fernzugriff gerade nicht verfügbar: [^"]+"[^>]*>Fernzugriff<\/button>/, state);
     assert.ok(!hrefs(h).some((l) => /action=remote/.test(l)), state);
     // Neustart und Skript bleiben Sache von doku (Rechte + Richtlinie dort), sie werden nicht verweigert.
     assert.match(h, /Neustart anfragen<\/a>/, state);
   }
+});
+
+test("Gesperrter Fernzugriff: der Grund steht als sichtbarer Text unter den Knöpfen, nicht nur im title", () => {
+  for (const [state, word] of [["offline", "Gerät ist offline"], ["delayed", "meldet sich verzögert"], ["never", "noch nie gemeldet"], ["quarantined", "Quarantäne"], ["pending", "wartet auf Freigabe"]]) {
+    const h = html(ok({ ...BRIEF, agent: { ...BRIEF.agent, state, word: state, online: false } }));
+    const hint = h.match(/<p class="hint device-card-why" id="device-card-remote-why">([^]*?)<\/p>/);
+    assert.ok(hint, `${state}: sichtbarer Hinweis`);
+    assert.match(hint[1], /Fernzugriff nicht verfügbar: /, state);
+    assert.match(hint[1], new RegExp(word), state);
+    assert.match(hint[1], /<span aria-hidden="true">!<\/span>/, `${state}: Zeichen vor dem Wort`);
+    // Der Knopf verweist darauf (Screenreader, Tastatur); der Hinweis steht NACH den Knöpfen und nur einmal.
+    assert.match(h, /<button [^>]*aria-describedby="device-card-remote-why"[^>]*>Fernzugriff<\/button>/, state);
+    assert.ok(h.indexOf("device-card-why") > h.indexOf("Zur Geräteakte"), `${state}: unter der Knopfzeile`);
+    assert.equal(h.match(/id="device-card-remote-why"/g).length, 1);
+    // Kein Doppel aus title und Text für Screenreader.
+    assert.doesNotMatch(h, /<button [^>]*\btitle=/, state);
+  }
+  // Online: kein Hinweis. Ohne Recht: weder Knopf noch Hinweis.
+  assert.doesNotMatch(html(ok()), /device-card-why/);
+  assert.doesNotMatch(html(ok({ ...BRIEF, agent: { ...BRIEF.agent, state: "offline", online: false }, can: { remote: false, reboot: true, script: true } })), /device-card-why/);
+  // Unbekannter Zustand: trotzdem ein Wort.
+  const unknown = html(ok({ ...BRIEF, agent: { ...BRIEF.agent, state: "komisch", online: false } }));
+  assert.match(unknown, /id="device-card-remote-why">[^]*Fernzugriff nicht verfügbar: Zustand des Geräts unbekannt/);
 });
 
 test("Ohne Agent gibt es keine Knöpfe außer „Zur Geräteakte“, auch wenn die Rechte da wären", () => {
