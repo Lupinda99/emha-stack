@@ -127,7 +127,10 @@ const CATALOG = [
       {
         label: "RMM — Grundlagen",
         perms: [
-          { key: "rmm.view", label: "RMM ansehen", standard: true },
+          // Seit Paket H1 (2026-10-02, agent-sicherheit.md §9.3 Nr. 3) kein Standardrecht mehr: neue
+          // Installationen und neue Rollen starten ohne. Bestehende Rollen (auch „Standard – alle ohne
+          // Rolle“) speichern ihre Rechte ausdrücklich und behalten es (settings/lib/roles.js).
+          { key: "rmm.view", label: "RMM ansehen", hint: "Geräte, Alarme, Inventar und Agenten aller Kunden lesen", standard: false },
           { key: "rmm.command.inventory", label: "Inventar und Messwerte abrufen", standard: false },
           { key: "rmm.command.service", label: "Dienst-Neustart anstoßen", standard: false },
           { key: "rmm.command.reboot", label: "Geräte neu starten", standard: false },

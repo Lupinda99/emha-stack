@@ -803,22 +803,9 @@ function getPermissions(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   // Seit D2 (2026-09-16) kommt alles aus der Matrix in permissions.js; die drei bekannten Flags
   // bleiben als Abkürzung erhalten, damit keine der bestehenden Aufrufstellen umgebaut werden muss.
-  let set =
-    req.rolePerms && req.rolePerms.source === "rollen" && !groups.includes("admins")
-      ? permissions.permissionsFromRoles(req.rolePerms.permissions)
-      : permissions.permissionsFor(groups);
-  // Ohne Rolle: Gruppenlogik wie bisher, aber die Standard-Rolle der Einstellungen kann die
-  // doku-Grundrechte zusätzlich wegnehmen (nur mit echter Antwort von settings, nicht im Notfall-
-  // Rückfall ohne Verbindung — dann bleibt es bei den Gruppen).
-  if (req.rolePerms && req.rolePerms.source === "standard" && !req.rolePerms.reason && !groups.includes("admins")) {
-    set = permissions.restrictByStandardRole(set, req.rolePerms.permissions);
-  }
-  // Fail-closed (Tiefe-Audit A4, settings Befund 1): settings nicht erreichbar und keine zuletzt
-  // bekannte Rolle -> nur lesen, ohne Passwörter, ohne RMM (lib/stack-perms.js, source "gesperrt").
-  // Vorher fiel das auf die Gruppenlogik zurück, eine einschränkende Rolle öffnete sich so.
-  if (req.rolePerms && req.rolePerms.source === "gesperrt" && !groups.includes("admins")) {
-    set = permissions.restrictByStandardRole(set, []);
-  }
+  // Rollen, Standard-Rolle und der gesperrte Rückfall (Tiefe-Audit A4: settings nicht erreichbar →
+  // nur lesen, ohne Passwörter, ohne RMM) stehen in permissions.resolvePermissions (Paket H1).
+  const set = permissions.resolvePermissions(groups, req.rolePerms);
   return {
     isAdmin: groups.includes("admins"),
     canWrite: set.has("doku.write"),

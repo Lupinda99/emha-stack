@@ -78,6 +78,13 @@ ansehen“. Die Symbole und Menüpunkte auf der Geräteseite (Fernsteuerung, Ter
 Aufwecken, Nach Updates suchen, Nachricht an Benutzer, Neustart, Wartungsmodus …) gibt es jeweils nur
 mit ihrem eigenen Recht.
 
+**„RMM ansehen“ ist kein Standardrecht mehr** (seit 2026-10-02): Wer es hat, sieht Geräte, Alarme,
+Inventar und Agenten **aller** Kunden. Neue Rollen starten ohne, und auf einer neuen Installation
+fehlt es auch der Standard-Rolle. Bestehende Rollen — die Standard-Rolle eingeschlossen — behalten
+es: für niemanden ändert sich mit dem Update etwas. Wer es nicht mehr jedem geben will, schaltet es in
+der Standard-Rolle aus und vergibt es über Rollen wie „Techniker“. Ohne das Recht zeigen die
+RMM-Ansichten „Kein Zugriff“ mit dem Namen des Rechts statt einer leeren Seite.
+
 **So wirken Rollen:**
 
 - Hat jemand eine oder mehrere Rollen, gelten **genau** die Rechte dieser Rollen zusammen.

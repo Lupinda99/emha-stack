@@ -17,6 +17,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Standort, Gültigkeit (1–90 Tage, Vorgabe 30) und Bezeichnung. Liste und Agent-Lebenszyklus nennen die
   Restzeit als Wort („läuft ab in 12 Tagen“); Aufmerksamkeit 7 Tage vor Ablauf (warning mit angehängten
   Agenten, sonst info), abgelaufene Zugänge fallen dort heraus.
+- **Rechte – „RMM ansehen“ (`rmm.view`) ist kein Standardrecht mehr** (Katalog `stack-perms.js`, alle 13 Kopien).
+  Neue Installationen und neue Rollen starten ohne; alle Vorlagen behalten es (Werkstatt jetzt ausdrücklich).
+  Für bestehende Nutzer ändert sich nichts: Rollen speichern ihre Rechte ausdrücklich, auch die Standard-Rolle;
+  fehlt einer bestehenden Installation die Standard-Rolle noch, bekommt sie `rmm.view` mit. doku rechnet die
+  Rechte jetzt in `permissions.resolvePermissions` (rmm-*-Gruppen behalten die Sicht). Ohne das Recht: 403 mit
+  „RMM ansehen“ und die Sperrseite „Kein Zugriff“.
 
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
