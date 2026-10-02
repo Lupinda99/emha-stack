@@ -260,10 +260,12 @@ test("GET /api/assistant/profile liefert Titel, Beispiele und Fähigkeiten mit r
   const r = await call("GET", "/api/assistant/profile");
   assert.equal(r.status, 200);
   assert.equal(r.data.title, "Service-Desk-Assistent");
-  assert.ok(r.data.examples.includes("Fasse Ticket T-1003 zusammen"));
+  // Live-Check 2026-10-02: die Beispiele tragen den Platzhalter {ticket}; das Widget setzt das geöffnete Ticket ein.
+  assert.ok(r.data.examples.includes("Fasse {ticket} zusammen"));
   assert.ok(r.data.examples.some((e) => e.startsWith("Formuliere eine Antwort")));
   assert.ok(r.data.examples.some((e) => e.startsWith("Welches Runbook")));
-  assert.ok(r.data.examples.some((e) => e.startsWith("Bereite einen Wissenseintrag")));
+  assert.ok(r.data.examples.some((e) => e.startsWith("Lege einen Wissenseintrag")));
+  assert.ok(!r.data.examples.some((e) => e.includes("T-1003")));
   assert.ok(r.data.capabilities.length >= 5);
   for (const c of r.data.capabilities) {
     assert.ok(["read", "write", "critical"].includes(c.risk), `unerwartetes risk: ${c.risk}`);

@@ -196,11 +196,13 @@ test("Ohne Katalog vom Kundenstamm ist auch ein bekannter Name nicht gültig", a
   assert.equal(r.data.url, undefined);
 });
 
-test("Zu lange Parameter und fehlende Pflichtfelder werden abgelehnt, nicht gekürzt", async () => {
+// Live-Check 2026-10-02 (Entscheidung der Hauptsitzung): Übergaben sind Vorbefüllung — zu lange
+// Freitexte werden gekürzt; ein fehlendes Pflichtfeld bleibt eine Ablehnung.
+test("Zu lange Freitexte werden gekürzt, fehlende Pflichtfelder abgelehnt", async () => {
   model({ understood: true, action: "know.create_entry", description: "x", params: { title: "x".repeat(300) } });
   const tooLong = await ask("Wissenseintrag");
-  assert.equal(tooLong.data.understood, false);
-  assert.match(tooLong.data.message, /ungültige|zu lange/);
+  assert.equal(tooLong.data.kind, "handoff");
+  assert.ok(new URL(tooLong.data.url).searchParams.get("title").length <= 200);
   model({ understood: true, action: "know.create_entry", description: "x", params: { text: "nur Text" } });
   const missing = await ask("Wissenseintrag");
   assert.equal(missing.data.understood, false);
