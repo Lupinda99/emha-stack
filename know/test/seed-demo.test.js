@@ -20,8 +20,15 @@ test("buildDemoEntries liefert rund 10 allgemeine IT-Support-Einträge mit volls
     assert.ok(e.context.length > 0);
     assert.ok(Array.isArray(e.solution_steps));
     assert.ok(e.solution_steps.length > 0);
-    assert.equal(e.visibility, "intern");
-    assert.equal(e.customer, "");
+    // Genau ein Eintrag trägt den Kundenbezug (Musterbau GmbH, siehe seed-demo-kundenbezug.test.js),
+    // alle anderen sind allgemein.
+    if (e.title === "Drucker druckt nicht mehr (Druckaufträge stapeln sich)") {
+      assert.equal(e.visibility, "kunde");
+      assert.equal(e.customer, "Musterbau GmbH");
+    } else {
+      assert.equal(e.visibility, "intern");
+      assert.equal(e.customer, "");
+    }
     assert.equal(typeof e.template, "string");
   }
 });

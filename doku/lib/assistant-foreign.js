@@ -10,19 +10,39 @@
 // als „dieses Gerät" oder groß geschrieben, den Kunden auch als Namen. deviceResolver() und
 // pickByName() lösen das innerhalb des Kunden im Blick auf; fehlt der Kunde bei einer Aktion mit
 // Gerät, gilt der Kunde im Blick.
+//
+// Live-Check 2026-10-02 (zweiter Befund, 10 von 10 Mal): „Lege ein Ticket zu diesem Gerät an“ ohne
+// Problemtext ergab die Rückfrage „Was ist das Problem …?“ statt der Karte. Der Betreff ist für die
+// Übergabe optional (Katalog von tickets), der Mensch tippt ihn im Ticketdialog; Rückfragen gibt es nur,
+// wenn Gerät oder Kunde unklar sind. PROMPT_NOTE/promptRules() sagen das dem Modell,
+// ticketHandoffFromQuestion() wandelt die Rückfrage serverseitig um, falls es trotzdem nachfragt.
 "use strict";
 
 const H = require("./assistant-handoff");
 
 const SELF = "doku";
+const TICKET_ACTION = "tickets.create_ticket";
 
 const PROMPT_NOTE =
   "Bei Übergaben nennst du für params vom Typ Kunde die customer_id (Zahl) aus den Daten unten — " +
   "nie eine erfundene Zahl. Geräteschlüssel sind Text: ein Gerät aus der Schrankliste unten (device_id=5) " +
   "hat den Schlüssel \"r5\"; ein geöffnetes Gerät steht unten mit seinem Schlüssel (z. B. \"g12\"), " +
   "„dieses Gerät“ meint das geöffnete. Kennst du nur den Gerätenamen, setze den Namen ohne Zusätze ein — " +
-  "der Server löst ihn innerhalb des Kunden auf. Ticket zu einem Gerät: title = Gerätename und Problem in " +
-  "wenigen Worten, text = das Problem aus der Anfrage (weglassen, wenn keins genannt ist).\n\n";
+  "der Server löst ihn innerhalb des Kunden auf. Ticket zu einem Gerät: nennt die Anfrage ein Problem, ist " +
+  "title = Gerätename und Problem in wenigen Worten und text = das Problem aus der Anfrage; nennt sie keins, " +
+  "lass title und text weg — die Übergabe schlägst du trotzdem vor, der Mensch tippt den Betreff im " +
+  "Ticketformular. Rückfragen nur, wenn Gerät oder Kunde unklar sind.\n\n";
+
+// Regel für den Regelblock des Systemprompts (server.js). Nur mit tickets.create_ticket im Katalog —
+// sonst gibt es nichts zu regeln. Endet mit Zeilenumbruch.
+const PROMPT_RULE =
+  "- Fehlende OPTIONALE Angaben einer Übergabe sind kein Grund zur Rückfrage (z. B. kein Betreff und keine " +
+  "Beschreibung bei „Ticket anlegen“, wenn die Anfrage kein Problem nennt): schlage die Übergabe trotzdem " +
+  "vor und lass title und text weg — der Mensch ergänzt sie im Formular. Frage nur nach, wenn Gerät oder " +
+  "Kunde unklar sind.\n";
+
+const hasTicketAction = (entries) => Array.isArray(entries) && H.indexCatalog(entries, { exclude: SELF }).has(TICKET_ACTION);
+const promptRules = (entries) => (hasTicketAction(entries) ? PROMPT_RULE : "");
 
 // Abschnitt für den Systemprompt; leer, wenn der Browser keinen Katalog mitgeschickt hat.
 function promptSection(entries) {
@@ -95,6 +115,8 @@ function withScopeCustomer(action, params, scopeCustomerId) {
   return { ...params, [customer[0]]: String(scopeCustomerId) };
 }
 
+const NEEDS_CUSTOMER = "Für welchen Kunden soll das sein? Bitte den Kundennamen nennen oder die Kundenakte öffnen.";
+
 // null = keine Übergabe (die Antwort geht den bisherigen Weg weiter). Sonst der fertige Antworttext
 // für das Widget: eine Übergabe oder eine freundliche Ablehnung.
 // Datenbank als Funktionen (server.js), jede optional:
@@ -140,7 +162,66 @@ async function handoffResponse({
     return result.body;
   }
   if (log) log.warn(`doku: Assistent-Übergabe abgelehnt ${JSON.stringify(H.rejectionInfo({ key: parsed.action, params: rawParams, result }))}`);
+  // Fehlt der Pflicht-Kunde (keiner im Blick, keiner genannt, keiner zuzuordnen), sagt die Antwort das
+  // — nicht „ungültige Angaben“.
+  const failed = hit && result.field ? hit.action.params[result.field] : null;
+  if (result.error === "invalid_params" && failed && failed.type === "customer" && failed.required) {
+    return { understood: false, message: NEEDS_CUSTOMER };
+  }
   return { understood: false, message: result.message || H.FAIL_MESSAGES[result.error] || H.FAIL_MESSAGES.unknown_action };
+}
+
+// --- Rückfrage nach dem Problem → Übergabe -----------------------------------------------------------
+// „Lege ein Ticket zu diesem Gerät an“ nennt kein Problem. Der Betreff ist für die Übergabe optional, der
+// Mensch tippt ihn im Ticketdialog — das Modell soll trotzdem die Karte vorschlagen (PROMPT_NOTE). Fragt es
+// dennoch „Was ist das Problem?“ (understood:false), macht der Server daraus die Übergabe, wenn
+//   - die Anfrage ein Ticket anlegen will,
+//   - die Rückfrage nach Problem/Betreff fragt und NICHT nach Gerät oder Kunde,
+//   - der Kunde bekannt ist (Kunde im Blick) und
+//   - das Gerät klar ist: das geöffnete Gerät, oder die Anfrage nennt gar keins.
+// Unklar bleibt es bei der Rückfrage des Modells. Ergebnis: eine Modellantwort im Format von
+// handoffResponse() (nur Kunde und Gerät, nie Titel oder Text) oder null.
+const WANTS_TICKET_RE = /\bticket/i;
+const CREATE_VERB_RE = /\bleg(?:e|st|t)?\b|anleg|erstell|erzeug|eröffn|öffn|aufmach|\bmach|\bneu(?:es|e|en)?\s+ticket|\bticket\s+(?:an|auf)\b/i;
+const ASKS_PROBLEM_RE = /problem|titel|betreff|beschreib|worum|anliegen|störung|stoerung|fehler|thema|inhalt|\bwas (?:genau |soll |ist |liegt |funktioniert |passiert )/i;
+const ASKS_TARGET_RE = /welch\w*\s+(?:kunde|gerät|geraet|firewall|switch|router|server)|zu welchem|für welchen|meinst du|gemeint|eindeutig|zuordn|nicht (?:finden|gefunden|bekannt)/i;
+const DEVICE_WORD_RE = /ger(?:ä|ae)t|\bdevice\b/i;
+const THIS_DEVICE_MSG_RE = /(?:dies\w*|das|dem|den|aktuell\w*|geöffnet\w*|offen\w*)\s+(?:gerät|geraet|device)\b/i;
+const CUSTOMER_WORD_RE = /\bkund\w*/i;
+
+// Nennt die Anfrage ein anderes Gerät als das geöffnete? Erkannt wird ein Name mit Ziffer („FW-02“,
+// „SW-CORE-01“); alles, was in den Namen des geöffneten Geräts passt, ist dieses selbst.
+function namesOtherDevice(message, open) {
+  const own = open ? normName(open.name) : "";
+  return message.split(/[\s,;:!?()"„“”]+/).some((word) => {
+    const w = normName(word).replace(/[.]+$/, "");
+    return w.length >= 2 && /\d/.test(w) && /[a-zäöü]/.test(w) && !(own && own.includes(w));
+  });
+}
+
+function ticketHandoffFromQuestion({ parsed, message, entries, openDevice = null, scopeCustomerId = null } = {}) {
+  if (!parsed || parsed.understood !== false || typeof parsed.message !== "string") return null;
+  if (typeof message !== "string" || !WANTS_TICKET_RE.test(message) || !CREATE_VERB_RE.test(message)) return null;
+  if (!ASKS_PROBLEM_RE.test(parsed.message) || ASKS_TARGET_RE.test(parsed.message)) return null;
+  if (!hasTicketAction(entries)) return null;
+  if (!Number.isInteger(scopeCustomerId) || scopeCustomerId <= 0) return null;
+  const open = openDevice && typeof openDevice.key === "string" && DEVICE_KEY_RE.test(openDevice.key) ? openDevice : null;
+  const params = { customer: String(scopeCustomerId) };
+  if (namesOtherDevice(message, open)) return null;
+  if (open) {
+    // Geöffnetes Gerät: „dieses Gerät“, sein Name oder keine Gerätenennung. „Für diesen Kunden“ ohne
+    // Gerätebezug meint den Kunden allein.
+    const aboutDevice = THIS_DEVICE_MSG_RE.test(message) || DEVICE_WORD_RE.test(message) || (open.name && containsName(message, open.name));
+    if (aboutDevice || !CUSTOMER_WORD_RE.test(message)) params.device = open.key;
+  } else if (DEVICE_WORD_RE.test(message)) {
+    return null; // „dieses Gerät“, aber keins geöffnet: das Gerät ist unklar
+  }
+  return {
+    understood: true,
+    action: TICKET_ACTION,
+    description: open && params.device && open.name ? `Ticket zu ${open.name} anlegen` : "Neues Ticket anlegen",
+    params,
+  };
 }
 
 // Geöffnetes Gerät aus dem Seitenkontext (doku/public/device-page-ui.js): nur ein wohlgeformter
@@ -157,4 +238,6 @@ function deviceContextText(device) {
   return device ? `\nGeöffnetes Gerät: ${device.name || "(ohne Namen)"} — Geräteschlüssel ${device.key}\n` : "";
 }
 
-module.exports = { promptSection, handoffResponse, pageDevice, deviceContextText, deviceResolver, pickByName, containsName, SELF };
+module.exports = {
+  promptSection, promptRules, handoffResponse, ticketHandoffFromQuestion, pageDevice, deviceContextText, deviceResolver, pickByName, containsName, SELF,
+};

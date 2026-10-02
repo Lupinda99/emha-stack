@@ -52,7 +52,10 @@ zurück.
 > dann dieses Ticket.
 
 Auf der **Geräteseite** der Dokumentation genügt entsprechend *„Lege ein Ticket zu diesem Gerät an“*:
-Gerät und Kunde gehen mit, das Ticketformular im Service Desk öffnet sich vorbefüllt.
+Gerät und Kunde gehen mit, das Ticketformular im Service Desk öffnet sich vorbefüllt. Nennst du kein
+Problem, bleiben Titel und Beschreibung leer (die Karte sagt dann *„Vorbefüllt: Kunde, Gerät“*), der
+Cursor steht im Titelfeld und du tippst den Betreff selbst. Nur wenn Gerät oder Kunde unklar sind, fragt
+der Assistent nach.
 
 # Was der Assistent übergeben kann
 
@@ -62,7 +65,7 @@ Aktion gar nicht erst vor.
 | Aktion | Öffnet | Was vorbefüllt wird | Nötiges Recht |
 |---|---|---|---|
 | Wissenseintrag anlegen | [Wissen](app:know) | Titel, Text, Kunde, Ticketbezug | Einträge anlegen und bearbeiten |
-| Ticket anlegen | [Service Desk](app:tickets) | Titel, Beschreibung, Kunde, Gerät | Tickets anlegen |
+| Ticket anlegen | [Service Desk](app:tickets) | Kunde, Gerät; Titel und Beschreibung, wenn du ein Problem nennst | Tickets anlegen |
 | Tickets eines Kunden öffnen | [Service Desk](app:tickets) | Kundenfilter | — |
 | Etikett drucken | [Etiketten](app:labels) | Gerät des Kunden aus der Dokumentation, oder Aufdruck und Zusatzzeile | Etiketten erzeugen und drucken |
 | Runbook starten | [Runbooks](app:runbooks) | Betreff, Kunde, Gerät | Durchläufe starten und abarbeiten |

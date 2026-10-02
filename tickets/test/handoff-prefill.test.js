@@ -33,3 +33,17 @@ test("Hinweiszeile: callout mit role=status, Herkunft escaped, sagt, dass erst �
   assert.match(html, /angelegt wird das Ticket erst mit „Ticket anlegen“/);
   assert.doesNotMatch(html, /<b>/);
 });
+
+test("Übergabe ohne Betreff (Assistent ohne Problemtext): Kunde und Gerät kommen an, Titel und Beschreibung sind leer, from bleibt gesetzt", () => {
+  const r = P.fromHandoff(H({ customer: "0b9a5c1e-1111-4222-8333-444455556666", device: "g12" }, { app: "doku", ref: "" }));
+  assert.deepEqual(r, {
+    title: "", description: "", customer: "0b9a5c1e-1111-4222-8333-444455556666", device: "g12", from: { app: "doku", ref: "" },
+  });
+  // Der Dialog setzt den Fokus auf das Titelfeld, wenn from gesetzt und der Titel leer ist.
+  assert.ok(r.from && !r.title);
+});
+
+test("Ticketdialog: Fokus ins Titelfeld bei Übergabe ohne Betreff (Quelltext-Prüfung, kein Browser)", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(src, /if \(!existing && p\.handoffFrom && !t\.title\) overlay\.querySelector\("#tf-title"\)\.focus\(\);/);
+});

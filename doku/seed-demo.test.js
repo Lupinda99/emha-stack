@@ -236,7 +236,7 @@ test("--dry-run nennt die Scan-Tokens", () => {
 
 const tageBis = (iso) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z")) / 86400000);
 
-test("Musterbau: zwei Notebooks mit Garantieende (in 15 und in 200 Tagen), sonst keine Garantie im Seed", () => {
+test("Musterbau: zwei Notebooks mit Garantieende (in 15 und in 60 Tagen), beide im Standardzeitraum von 90 Tagen, sonst keine Garantie im Seed", () => {
   const musterbau = seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH");
   const mitGarantie = musterbau.devices.filter((d) => d.garantie);
   assert.deepEqual(mitGarantie.map((d) => d.name).sort(), ["NB-HOFFMANN", "NB-SCHMITT"]);
@@ -246,33 +246,39 @@ test("Musterbau: zwei Notebooks mit Garantieende (in 15 und in 200 Tagen), sonst
   }
   const tage = Object.fromEntries(mitGarantie.map((d) => [d.name, tageBis(d.garantie)]));
   assert.ok(tage["NB-HOFFMANN"] >= 14 && tage["NB-HOFFMANN"] <= 16, `Garantie in etwa 15 Tagen, ist ${tage["NB-HOFFMANN"]}`);
-  assert.ok(tage["NB-SCHMITT"] >= 199 && tage["NB-SCHMITT"] <= 201, `Garantie in etwa 200 Tagen, ist ${tage["NB-SCHMITT"]}`);
+  assert.ok(tage["NB-SCHMITT"] >= 59 && tage["NB-SCHMITT"] <= 61, `Garantie in etwa 60 Tagen, ist ${tage["NB-SCHMITT"]}`);
+  for (const [name, t] of Object.entries(tage)) assert.ok(t > 0 && t <= 90, `${name}: im Standardzeitraum der Fristen-Zentrale (90 Tage), ist ${t}`);
 });
 
 // Nachziehen bei Demo-Kunden, die es schon vor der Fristart Garantie gab (der Erst-Seed setzt die
 // Garantie nur bei neu angelegten Kunden). Attrappe statt Datenbank: die CI läuft ohne Postgres.
-function fakePool({ own = [{ id: 7 }], existing = {} } = {}) {
+// `warranty`: Name → aktuelles warranty_until der Geräte des Kunden (leer = nichts gesetzt).
+function fakePool({ own = [{ id: 7 }], warranty = {} } = {}) {
   const calls = [];
+  const ids = Object.fromEntries(Object.keys(warranty).map((n, i) => [n, 100 + i]));
   return {
     calls,
+    warranty,
     async query(sql, params) {
       calls.push({ sql, params });
       if (/FROM customers c/.test(sql)) return { rows: own };
+      if (/^\s*SELECT id, warranty_until FROM general_devices/.test(sql)) {
+        const name = params[1];
+        return { rows: name in warranty ? [{ id: ids[name], warranty_until: warranty[name] }] : [] };
+      }
       if (/^\s*UPDATE general_devices/.test(sql)) {
-        const [, name] = params;
-        if (existing[name]) return { rowCount: 0 };
-        existing[name] = params[2];
+        const [id, date, expected] = params;
+        const name = Object.keys(ids).find((n) => ids[n] === id);
+        if (!name || String(warranty[name] || "") !== expected) return { rowCount: 0 };
+        warranty[name] = date;
         return { rowCount: 1 };
       }
       throw new Error(`unerwartete Abfrage: ${sql}`);
     },
   };
 }
-
-test("Garantie nachziehen: füllt nur leere Werte der Seed-Geräte, nie ein vorhandenes Datum", async () => {
-  const targets = seed.warrantyTargets(seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH"));
-  assert.deepEqual(targets.map((t) => t.name).sort(), ["NB-HOFFMANN", "NB-SCHMITT"]);
-  const pool = fakePool({ existing: { "NB-HOFFMANN": "2027-01-01" } });
+const isoIn = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+async function runQuiet(pool) {
   const logged = [];
   const orig = console.log;
   console.log = (m) => logged.push(m);
@@ -281,23 +287,52 @@ test("Garantie nachziehen: füllt nur leere Werte der Seed-Geräte, nie ein vorh
   } finally {
     console.log = orig;
   }
-  const updates = pool.calls.filter((c) => /^\s*UPDATE general_devices/.test(c.sql));
-  assert.equal(updates.length, 2);
-  for (const u of updates) {
-    assert.match(u.sql, /COALESCE\(warranty_until, ''\) = ''/, "überschreibt nie ein vorhandenes Datum");
-    assert.match(u.sql, /customer_id = \$1 AND name = \$2/);
-  }
-  assert.equal(pool.calls[0].params[1], seed.ACTOR);
+  return logged;
+}
+
+test("Garantie nachziehen: Ziele tragen das Fenster des alten Seed-Werts nur dort, wo sich der Sollwert geändert hat", () => {
+  const targets = seed.warrantyTargets(seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH"));
+  assert.deepEqual(targets.map((t) => t.name).sort(), ["NB-HOFFMANN", "NB-SCHMITT"]);
+  const schmitt = targets.find((t) => t.name === "NB-SCHMITT");
+  const hoffmann = targets.find((t) => t.name === "NB-HOFFMANN");
+  assert.equal(hoffmann.staleUntil, null, "NB-HOFFMANN war nie anders: nur leere Werte füllen");
+  assert.ok(Math.abs(tageBis(schmitt.staleAfter) - 90) <= 1, "alt = hinter dem Standardzeitraum");
+  assert.ok(Math.abs(tageBis(schmitt.staleUntil) - 201) <= 1, "alt = höchstens der frühere Sollwert von 200 Tagen");
+});
+
+test("Garantie nachziehen: füllt leere Werte, zieht den alten Wert von NB-SCHMITT (200 Tage) auf 60 Tage, nie ein anderes Datum", async () => {
+  const pool = fakePool({ warranty: { "NB-HOFFMANN": "2027-01-01", "NB-SCHMITT": isoIn(193) } });
+  const logged = await runQuiet(pool);
+  assert.equal(pool.warranty["NB-HOFFMANN"], "2027-01-01", "ein von Hand gepflegtes Datum bleibt");
+  assert.equal(pool.warranty["NB-SCHMITT"], isoIn(60), "der alte Seed-Wert wird auf den neuen gezogen");
   assert.ok(logged.some((m) => /1 Gerät/.test(m)), logged.join(" | "));
-  // Zweiter Lauf: nichts mehr zu tun, nichts geändert.
-  const second = fakePool({ existing: { "NB-HOFFMANN": "x", "NB-SCHMITT": "y" } });
-  console.log = () => {};
-  try {
-    await seed.runWarranty(second);
-  } finally {
-    console.log = orig;
+  assert.equal(pool.calls[0].params[1], seed.ACTOR);
+  for (const u of pool.calls.filter((c) => /^\s*UPDATE general_devices/.test(c.sql))) {
+    assert.match(u.sql, /WHERE id = \$1 AND COALESCE\(warranty_until, ''\) = \$3/, "schreibt nur, wenn der gelesene Wert noch steht");
   }
-  assert.ok(second.calls.filter((c) => /^\s*UPDATE/.test(c.sql)).every((c) => c.sql.includes("COALESCE")));
+  // Leere Werte werden gefüllt.
+  const empty = fakePool({ warranty: { "NB-HOFFMANN": "", "NB-SCHMITT": null } });
+  await runQuiet(empty);
+  assert.equal(empty.warranty["NB-HOFFMANN"], isoIn(15));
+  assert.equal(empty.warranty["NB-SCHMITT"], isoIn(60));
+});
+
+test("Garantie nachziehen: zweiter Lauf ändert nichts, Handwerte außerhalb des alten Fensters und Freitext bleiben", async () => {
+  const pool = fakePool({ warranty: { "NB-HOFFMANN": isoIn(15), "NB-SCHMITT": isoIn(60) } });
+  await runQuiet(pool);
+  assert.deepEqual(pool.warranty, { "NB-HOFFMANN": isoIn(15), "NB-SCHMITT": isoIn(60) });
+  assert.equal(pool.calls.filter((c) => /^\s*UPDATE/.test(c.sql)).length, 0, "nichts zu schreiben");
+  for (const manual of [isoIn(30), isoIn(89), isoIn(260), "2031-05-01", "bis Ende 2027", "unbekannt"]) {
+    const keep = fakePool({ warranty: { "NB-HOFFMANN": isoIn(15), "NB-SCHMITT": manual } });
+    await runQuiet(keep);
+    assert.equal(keep.warranty["NB-SCHMITT"], manual, `${manual} bleibt`);
+  }
+  // Die Grenzen des alten Fensters: knapp hinter 90 Tagen wird gezogen, auch der volle frühere Wert (200 Tage).
+  for (const old of [isoIn(91), isoIn(150), isoIn(200)]) {
+    const move = fakePool({ warranty: { "NB-HOFFMANN": isoIn(15), "NB-SCHMITT": old } });
+    await runQuiet(move);
+    assert.equal(move.warranty["NB-SCHMITT"], isoIn(60), `${old} wird gezogen`);
+  }
 });
 
 test("Garantie nachziehen: ein Kunde, den dieser Seed nicht angelegt hat, bleibt unberührt", async () => {
