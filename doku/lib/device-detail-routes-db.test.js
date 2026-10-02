@@ -181,4 +181,48 @@ if (!enabled) {
     assert.equal((await scanRoutes.loadScan(db.pool, token, { rmm: false })).activity.length, 5);
     assert.equal((await scanRoutes.loadScan(db.pool, token, { rmm: true })).activity.length, 5);
   });
+
+  // Nachbesserung Welle J (Befund 5): der Verlauf nannte in den Details interne Feldnamen („machine_guid: …“, „bemerkungen: …“,
+  // „Passwort (general_devices.passwort) von Gerät … angezeigt“). Eigener Kunde und eigenes Gerät, damit die Verlaufs-Zählungen der
+  // Tests oben unberührt bleiben.
+  test("Verlauf: Details mit Feldbeschriftung statt Spalten- und Tabellennamen, Zugangsdaten nie mit Wert – Geräteseite und Scan-Seite, mit und ohne rmm.view", async () => {
+    const q = (sql, params) => db.pool.query(sql, params);
+    const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Verlauf GmbH', 'central-verlauf') RETURNING id`)).rows[0].id;
+    const dev = (await q(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'PC-VERLAUF') RETURNING id`, [c])).rows[0].id;
+    const audit = (action, detail, minutesAgo) => q(
+      `INSERT INTO audit_log (customer_id, entity_type, entity_name, action, detail, actor, created_at)
+       VALUES ($1, 'general_device', 'PC-VERLAUF', $2, $3, 'tech@example.test', now() - make_interval(mins => $4))`,
+      [c, action, detail, minutesAgo]);
+    await audit("suggestion-accepted", "machine_guid: „B47BEA63\" → „b47bea63\"", 40);
+    await audit("suggestion-accepted", "bemerkungen: „Vom Agenten angelegt\" → „EXTRA Computer GmbH\" (künftig automatisch)", 30);
+    await audit("secret-revealed", "Passwort (general_devices.passwort) von Gerät „PC-VERLAUF\" angezeigt", 20);
+    await audit("updated", "Import-Abgleich (scan): serial: — → 123, passwort: — → hunter2", 10);
+
+    const want = {
+      "suggestion-accepted|Machine GUID": "Machine GUID: „B47BEA63\" → „b47bea63\"",
+      "suggestion-accepted|Bemerkungen": "Bemerkungen: „Vom Agenten angelegt\" → „EXTRA Computer GmbH\" (künftig automatisch)",
+      "secret-revealed": "Passwort von Gerät „PC-VERLAUF\" angezeigt",
+      "updated": "Import-Abgleich (scan): Seriennummer: — → 123, Zugangsdaten geändert",
+    };
+    const wanted = Object.values(want);
+    const check = (details, where) => {
+      assert.deepEqual([...details].sort(), [...wanted].sort(), where);
+      const json = JSON.stringify(details);
+      for (const raw of ["machine_guid", "general_devices", "hunter2", "passwort", "serial:", "bemerkungen:"]) assert.ok(!json.includes(raw), `${where}: ${raw} steht noch im Verlauf`);
+    };
+    for (const perms of [[], ["rmm.view"]]) {
+      const r = await get(`/api/general-devices/${dev}/detail`, perms);
+      assert.equal(r.status, 200);
+      check(r.body.audit.map((x) => x.detail), `Geräteseite (${perms.join(",") || "ohne Recht"})`);
+    }
+    const token = (await q(`SELECT scan_token FROM general_devices WHERE id = $1`, [dev])).rows[0].scan_token;
+    for (const rmm of [false, true]) {
+      const scan = await scanRoutes.loadScan(db.pool, token, { rmm });
+      // Die Scan-Seite zeigt die letzten fünf – hier sind es vier.
+      check(scan.activity.map((x) => x.detail), `Scan-Seite (rmm ${rmm})`);
+    }
+    // Die Überschriften bleiben Wörter (kein Schlüssel).
+    const r = await get(`/api/general-devices/${dev}/detail`, []);
+    assert.ok(r.body.audit.every((x) => x.label && !/-/.test(x.label)), JSON.stringify(r.body.audit.map((x) => x.label)));
+  });
 }

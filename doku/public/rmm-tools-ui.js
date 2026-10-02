@@ -51,6 +51,16 @@ function rmmStatusBadge(kind, text) {
   return `<span class="badge ${cls}">${sign} ${escapeHtml(text)}</span>`;
 }
 
+// Inhalt einer Kartenzelle (.is-cards, Handy) mit gemischtem Inhalt — Text neben Elementen wie „geerbt von: <a>…</a>“, die
+// Kurzfassung einer Richtlinie („Dateizugriff: <strong>…</strong> · …“), eine Marke mit Zusatzzeile oder ein Datum mit Hinweis —
+// in EIN Hüllelement. Die Zelle ist auf dem Handy eine Flex-Zeile (Beschriftung | Wert, tokens.css 7c); jedes lose Textstück und
+// jedes Element darin wäre eine eigene Spalte und schrumpfte neben dem langen Rest Buchstabe für Buchstabe (Nachbesserung Welle J,
+// Befund 1; ui-playbook 7d.5). Oberhalb von 640 px ändert die Hülle nichts: ein Block in der Tabellenzelle. Titelzellen
+// (data-card="title", Zeilenlink) brauchen sie nicht – dort stehen die Teile ohnehin untereinander.
+function cardCellHtml(html) {
+  return `<div>${html}</div>`;
+}
+
 function rmmErrorHtml(message, retry = true) {
   return `<div class="callout callout-danger" role="alert">
     <p class="m-0">${escapeHtml(message)}</p>
@@ -702,7 +712,7 @@ async function mountDevicePolicy(el, data, opts = {}) {
             return `<tr>
               <th scope="row" data-label="Einstellung" data-card="title">${escapeHtml(def.label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
               <td data-label="Wert"><strong>${escapeHtml(policyValueText(def, eff.values[k]))}</strong></td>
-              <td data-label="Woher">${src && src.scope === "device" ? rmmStatusBadge("info", "an diesem Gerät eingestellt") : policyOriginHtml(layerOf(src))}</td>
+              <td data-label="Woher">${cardCellHtml(src && src.scope === "device" ? rmmStatusBadge("info", "an diesem Gerät eingestellt") : policyOriginHtml(layerOf(src)))}</td>
             </tr>`;
           }).join("")}</tbody>
         </table>
@@ -1298,8 +1308,8 @@ async function renderRmmPolicies() {
           const open = mayEdit ? `<button type="button" class="row-link" data-edit="${p.id}">${name}</button>` : href ? `<a class="row-link" href="${href}">${name}</a>` : name;
           return `<tr data-row-menu="" data-customer-id="${p.owner_customer_id || ""}">
             <th scope="row" data-label="Gilt für">${open}</th>
-            <td data-label="Art">${escapeHtml(scopeWord[p.scope] || p.scope)}${p.scope === "location" || p.scope === "device" ? `<div class="text-xs muted">${escapeHtml(p.customer_name || "")}</div>` : ""}</td>
-            <td data-label="Ändert" class="text-sm">${policySummaryHtml(settings, p.settings, (p.rules || []).length ? "keine Einstellung" : "ändert nichts")}${(p.rules || []).length && window.dokuGrundschutz ? `<div class="text-xs muted">${escapeHtml(window.dokuGrundschutz.rulesSummaryText(p.rules))}</div>` : ""}</td>
+            <td data-label="Art">${cardCellHtml(`${escapeHtml(scopeWord[p.scope] || p.scope)}${p.scope === "location" || p.scope === "device" ? `<div class="text-xs muted">${escapeHtml(p.customer_name || "")}</div>` : ""}`)}</td>
+            <td data-label="Ändert" class="text-sm">${cardCellHtml(`${policySummaryHtml(settings, p.settings, (p.rules || []).length ? "keine Einstellung" : "ändert nichts")}${(p.rules || []).length && window.dokuGrundschutz ? `<div class="text-xs muted">${escapeHtml(window.dokuGrundschutz.rulesSummaryText(p.rules))}</div>` : ""}`)}</td>
             <td data-label="Geändert" class="text-xs muted">${changed(p)}</td>
             <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${whoText(p)}`) : ""}<div data-row-actions hidden>
               ${mayEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-edit="${p.id}">Bearbeiten</button>` : ""}

@@ -131,6 +131,12 @@ test("planDeepLink: /fernsteuerung führt auf die Geräteliste mit genau den bet
   assert.equal(plan.toHash(7), "/kunden/7/geraete?filter=fernsteuerung");
 });
 
+test("planDeepLink: /ohne-geraet führt auf die Agenten ohne Geräteeintrag (dieselbe Attention, wenn nur solche betroffen sind; Welle J)", () => {
+  const plan = planDeepLink("/ohne-geraet", `?customer=${UUID}`, "");
+  assert.equal(plan.kind, "resolve");
+  assert.equal(plan.toHash(7), "/kunden/7/geraete?filter=ohne-geraet");
+});
+
 test("planDeepLink: /grundschutz führt zum Abschnitt Grundschutz der RMM-Einstellungen (Kachel, Attention, Paket G2)", () => {
   const plan = planDeepLink("/grundschutz", `?customer=${UUID}`, "");
   assert.equal(plan.kind, "resolve");

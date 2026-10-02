@@ -43,15 +43,18 @@ const DOKU_ATTENTION = [
 const TICKET_ATTENTION = [attentionItem("1", { kind: "sla", problem: "SLA läuft ab" })];
 
 // Cockpit-Kacheln von doku, wie buildSummary sie nach der Kennzeichnung liefert.
+// „Geräte“ ist frei, die Zahl „davon n mit Problemen“ zählt aber offene RMM-Alarme mit und steht deshalb in `withPerm` (Welle J).
 const DOKU_SUMMARY = [
-  { kind: "count", label: "Geräte", value: 4, url: "https://doku.beispiel.test/#/geraet" },
+  { kind: "count", label: "Geräte", value: 4, url: "https://doku.beispiel.test/#/geraet", withPerm: { perm: "rmm.view", value: "4, davon 2 mit Problemen", severity: "warning" } },
   { kind: "alarm", label: "Offene Alarme", value: 2, url: "https://doku.beispiel.test/#/alarme", severity: "warning", perm: "rmm.view" },
   { kind: "count", label: "Grundschutz", value: "80 % · 1 Abweichung hoch", url: "https://doku.beispiel.test/#/grundschutz", severity: "warning", perm: "rmm.view" },
   { kind: "count", label: "Neue RMM-Kachel", value: 1, url: "https://doku.beispiel.test/#/neu", perm: "rmm.view" },
   { kind: "device", label: "srv-geheim-01", value: "nicht erreichbar", severity: "critical", url: "https://doku.beispiel.test/#/agenten", perm: "rmm.view" },
 ];
 // Dasselbe von einem doku OHNE Kennzeichnung (ältere Stände beim Ausrollen): nur die Beschriftungsregel greift.
-const DOKU_SUMMARY_UNMARKED = DOKU_SUMMARY.filter((i) => i.label !== "Neue RMM-Kachel").map(({ perm, ...rest }) => rest);
+// Ein solches doku kennt auch `withPerm` nicht: die Zählung mit den RMM-Alarmen steht noch im freien Wert der Kachel „Geräte“.
+const DOKU_SUMMARY_UNMARKED = DOKU_SUMMARY.filter((i) => i.label !== "Neue RMM-Kachel")
+  .map(({ perm, withPerm, ...rest }) => (withPerm ? { ...rest, value: withPerm.value, severity: withPerm.severity } : rest));
 let dokuSummary = DOKU_SUMMARY;
 
 // --- Rollen ---------------------------------------------------------------------------------------
@@ -263,6 +266,7 @@ test("Heute und Glocke: ohne rmm.view zählt und zeigt nichts aus dem RMM", asyn
 
 // --- Kundenakte (Cockpit) --------------------------------------------------------------------------
 const dokuLabels = (r) => r.data.apps.find((a) => a.slug === "doku").items.map((i) => i.label);
+const dokuGeraete = (r) => r.data.apps.find((a) => a.slug === "doku").items.find((i) => i.label === "Geräte");
 
 test("Cockpit: ohne rmm.view fehlen Offene Alarme, Grundschutz, jede neue RMM-Kachel und die stillen Rechner", async () => {
   dokuSummary = DOKU_SUMMARY;
@@ -271,6 +275,10 @@ test("Cockpit: ohne rmm.view fehlen Offene Alarme, Grundschutz, jede neue RMM-Ka
   assert.deepEqual(dokuLabels(ohne), ["Geräte"]);
   assert.ok(!JSON.stringify(ohne.data).includes("srv-geheim-01"), "kein Rechnername");
   assert.ok(!JSON.stringify(ohne.data).includes('"perm"'));
+  // Welle J: die Kachel „Geräte“ bleibt, aber ohne die Zählung der Geräte mit RMM-Alarmen und ohne zweite Fassung.
+  assert.deepEqual(dokuGeraete(ohne), { kind: "count", label: "Geräte", value: 4, url: "https://doku.beispiel.test/#/geraet" });
+  assert.ok(!JSON.stringify(ohne.data).includes("Problemen"));
+  assert.ok(!JSON.stringify(ohne.data).includes("withPerm"));
 });
 
 test("Cockpit: mit rmm.view und als Admin bleibt alles wie vorher, perm wird nicht ausgeliefert", async () => {
@@ -280,6 +288,10 @@ test("Cockpit: mit rmm.view und als Admin bleibt alles wie vorher, perm wird nic
     const r = await call("GET", `/api/customers/${customerId}/cockpit`, { headers });
     assert.deepEqual(dokuLabels(r), want);
     assert.ok(!JSON.stringify(r.data).includes('"perm"'));
+    // Mit dem Recht und als Admin unverändert: die volle Fassung der Kachel „Geräte“, ohne Rohfeld.
+    assert.equal(dokuGeraete(r).value, "4, davon 2 mit Problemen");
+    assert.equal(dokuGeraete(r).severity, "warning");
+    assert.ok(!JSON.stringify(r.data).includes("withPerm"));
   }
   const again = await call("GET", `/api/customers/${customerId}/cockpit`, { headers: MIT });
   const none = await call("GET", `/api/customers/${customerId}/cockpit`, { headers: OHNE });
@@ -296,8 +308,11 @@ test("Cockpit: ein doku ohne Kennzeichnung (Übergang) verliert für Nutzer ohne
     const other = (await call("POST", "/api/customers", { body: { name: "Ohne Kennzeichnung AG" } })).data.customer.id;
     const ohne = await call("GET", `/api/customers/${other}/cockpit`, { headers: OHNE });
     assert.deepEqual(dokuLabels(ohne), ["Geräte"]);
+    // Auch die Zählung „davon n mit Problemen“ eines älteren doku (RMM-Alarme im freien Wert) fällt auf die nackte Zahl.
+    assert.deepEqual(dokuGeraete(ohne), { kind: "count", label: "Geräte", value: 4, url: "https://doku.beispiel.test/#/geraet" });
     const mit = await call("GET", `/api/customers/${other}/cockpit`, { headers: MIT });
     assert.deepEqual(dokuLabels(mit), ["Geräte", "Offene Alarme", "Grundschutz", "srv-geheim-01"]);
+    assert.equal(dokuGeraete(mit).value, "4, davon 2 mit Problemen");
   } finally {
     dokuSummary = DOKU_SUMMARY;
   }
@@ -309,4 +324,6 @@ test("Cockpit: scheitert die Rechteauskunft, bleiben die RMM-Zeilen zu (fail-clo
   const r = await call("GET", `/api/customers/${other}/cockpit`, { headers: GESPERRT });
   assert.equal(r.status, 200);
   assert.deepEqual(dokuLabels(r), ["Geräte"]);
+  assert.equal(dokuGeraete(r).value, 4, "ohne Auskunft auch nicht die volle Fassung der Kachel „Geräte“");
+  assert.ok(!JSON.stringify(r.data).includes("Problemen"));
 });

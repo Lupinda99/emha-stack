@@ -84,6 +84,42 @@ if (!enabled) {
     assert.equal(await buildDevices(db.pool, "central-unbekannt"), null);
   });
 
+  // Nachbesserung Welle J (Befund 2): „Geräte … davon n mit Problemen“ zählte die Geräte mit offenen RMM-Alarmen mit und zeigte die
+  // Zahl auch Konten ohne rmm.view. Jetzt: die freie Kachel zählt nur die abgelaufene Garantie (Dokumentation), die Zahl mit den
+  // Alarmen steht in withPerm. Gegen echte Zeilen, damit beide Zählungen im SQL laufen (Datum als TEXT, Alarmstatus).
+  test("buildSummary gegen echte Zeilen: Geräte-Kachel – abgelaufene Garantie frei, Geräte mit offenen RMM-Alarmen nur in withPerm", async () => {
+    const central = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const cid = (await db.pool.query(`INSERT INTO customers (name, central_id, active) VALUES ('Gerätezahl GmbH', $1, true) RETURNING id`, [central])).rows[0].id;
+    const device = async (name, warranty) =>
+      (await db.pool.query(`INSERT INTO general_devices (customer_id, name, warranty_until) VALUES ($1, $2, $3) RETURNING id`, [cid, name, warranty])).rows[0].id;
+    const alert = (deviceId, status) =>
+      db.pool.query(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity, status) VALUES ($1, $2, 'x', 'Platte', 'warning', $3)`, [cid, deviceId, status]);
+    const abgelaufen = await device("PC-ABGELAUFEN", "2020-01-31");
+    const nurAlarm = await device("PC-ALARM", "2099-12-31");
+    const beides = await device("PC-BEIDES", "2020-02-29");
+    await device("PC-GUT", "2099-12-31");
+    await device("PC-KAPUTTES-DATUM", "bald");
+    await alert(nurAlarm, "open");
+    await alert(beides, "acknowledged");
+    await alert(abgelaufen, "resolved"); // erledigte Alarme zählen nicht
+
+    const tile = (await buildSummary(db.pool, central, { domain: "example.test" })).items.find((i) => i.label === "Geräte");
+    assert.equal(tile.value, "5, davon 2 mit abgelaufener Garantie", "frei: nur die Garantie (PC-ABGELAUFEN, PC-BEIDES), kein Alarm");
+    assert.equal(tile.severity, "warning");
+    assert.deepEqual(tile.withPerm, { perm: "rmm.view", value: "5, davon 3 mit Problemen", severity: "warning" }, "voll: dazu PC-ALARM");
+    assert.equal(tile.perm, undefined);
+
+    // Ein Kunde nur mit einem offenen Alarm: frei die nackte Zahl, ohne Warnton.
+    const c2 = "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e";
+    const cid2 = (await db.pool.query(`INSERT INTO customers (name, central_id, active) VALUES ('Nur Alarm GmbH', $1, true) RETURNING id`, [c2])).rows[0].id;
+    const g2 = (await db.pool.query(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'SRV-1') RETURNING id`, [cid2])).rows[0].id;
+    await db.pool.query(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity) VALUES ($1, $2, 'SRV-1', 'CPU', 'critical')`, [cid2, g2]);
+    const tile2 = (await buildSummary(db.pool, c2, { domain: "example.test" })).items.find((i) => i.label === "Geräte");
+    assert.equal(tile2.value, 1);
+    assert.equal(tile2.severity, undefined);
+    assert.deepEqual(tile2.withPerm, { perm: "rmm.view", value: "1, davon 1 mit Problemen", severity: "warning" });
+  });
+
   // PATCH access-credentials/:id setzt last_rotated_at, wenn ein neues Passwort ankommt
   // (server.js' registerRecordType, Auftrag Punkt 2). server.js selbst lässt sich hier nicht laden
   // (verbindet beim Import zur echten Datenbank, siehe assets-db.test.js) — dieser Test führt
@@ -186,8 +222,11 @@ if (!enabled) {
     const { items } = await buildAttention(db.pool, { domain: "example.test" });
     const mesh = items.find((i) => i.id === `doku:mesh-unsynced:${cid}`);
     assert.ok(mesh, "Befund fehlt");
-    assert.equal(mesh.problem, "5 Geräte nicht abgleichbar (Fernsteuerung)", "vier mit Doku-Gerät plus der Agent ohne Gerät");
-    assert.equal(mesh.object.label, "NUR-AGENT, PC-ALPHA, PC-BETA und 2 weitere", "alphabetisch, drei Namen, der Rest als Zahl");
+    // Welle J (Befund 4): der aktive Agent ohne Geräteeintrag zählt weiter, steht aber nicht in der gefilterten Liste – der Text sagt es.
+    assert.equal(mesh.problem, "5 Geräte nicht abgleichbar (Fernsteuerung), davon 1 Agent ohne Geräteeintrag", "vier mit Doku-Gerät plus der Agent ohne Gerät");
+    assert.equal(mesh.object.label, "NUR-AGENT (Agent ohne Geräteeintrag), PC-ALPHA, PC-BETA und 2 weitere", "alphabetisch, drei Namen, der Rest als Zahl");
+    assert.equal(mesh.action.label, "Betroffene Geräte ansehen");
+    assert.match(mesh.impact, /Agent ohne Geräteeintrag steht nicht in der gefilterten Geräteliste/);
     assert.equal(mesh.action.url, `https://doku.example.test/?customer=${central}#/fernsteuerung`);
     assert.equal(mesh.object.url, mesh.action.url);
     assert.equal(mesh.perm, "rmm.view");
@@ -197,5 +236,84 @@ if (!enabled) {
       const open = /^doku:(license|warranty|asset|credentials-rotation):/.test(item.id);
       assert.equal(item.perm === "rmm.view", !open, `${item.id}`);
     }
+  });
+
+  // Nachbesserung Welle J (Befund 4): „2 Geräte nicht abgleichbar“ nannte einen entzogenen Agenten ohne Geräteeintrag mit, den die
+  // verlinkte Geräteliste (?filter=fernsteuerung) nicht zeigt – Zahl und Liste gingen auseinander. Jetzt: ein ENTZOGENER Agent ohne
+  // Geräteeintrag zählt nicht (er steht in keiner Liste, der Aufräumlauf schließt sein Recht nach 7 Tagen ab), ein entzogener MIT
+  // Eintrag und ein aktiver Agent ohne Eintrag zählen weiter; letzterer trägt den Zusatz „(Agent ohne Geräteeintrag)“.
+  test("Attention gegen echte Zeilen: Fernsteuerung – entzogener Agent ohne Geräteeintrag zählt nicht, aktiver ohne Eintrag ist benannt, Link nie auf eine leere Liste", async () => {
+    const { buildAttention } = require("./central-customers");
+    let seq = 0;
+    async function customer(name) {
+      const central = `c0ffee00-0000-4000-8000-0000000000${String(10 + (seq += 1))}`;
+      const cid = (await db.pool.query(`INSERT INTO customers (name, central_id) VALUES ($1, $2) RETURNING id`, [name, central])).rows[0].id;
+      return { cid, central };
+    }
+    // Ein Agent mit offenem, nicht abgleichbarem Fernsteuerungs-Recht; deviceName = Doku-Gerät dazu (oder keins), status/retired wie in der Praxis.
+    async function agent(cid, { host, deviceName = null, status = "active", retired = false }) {
+      const gd = deviceName ? (await db.pool.query(`INSERT INTO general_devices (customer_id, name) VALUES ($1, $2) RETURNING id`, [cid, deviceName])).rows[0].id : null;
+      seq += 1;
+      const ag = (await db.pool.query(
+        `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, retired_at, mesh_node_id, mesh_group)
+         VALUES ($1, $2, $3, $4, $5, ${retired ? "now()" : "NULL"}, $6, 'consent') RETURNING id`, [cid, gd, host, `mesh-j-${seq}`, status, `node//j${seq}`])).rows[0].id;
+      await db.pool.query(
+        `INSERT INTO rmm_remote_grants (agent_id, mesh_user, node_id, mode, granted_by, expires_at, revoked_at, revoke_reason, mesh_synced, mesh_missing_since)
+         VALUES ($1, $2, $3, 'desktop', 'tech@example.test', now() - interval '1 hour', now() - interval '1 hour', 'fehler', false, now())`, [ag, `user//j-${seq}`, `node//j${seq}`]);
+      return ag;
+    }
+    const meshOf = async (c) => (await buildAttention(db.pool, { domain: "example.test" })).items.find((i) => i.id === `doku:mesh-unsynced:${c.cid}`);
+
+    // Der Fall aus dem Browser-Check: ein Gerät mit Eintrag plus ein entzogener Agent ohne Eintrag -> nur das Gerät zählt.
+    const a = await customer("Entzogen GmbH");
+    await agent(a.cid, { host: "SRV-DC01", deviceName: "SRV-DC01" });
+    await agent(a.cid, { host: "DESKTOP-V5BNO00", status: "revoked", retired: true });
+    const mesh = await meshOf(a);
+    assert.equal(mesh.problem, "1 Gerät nicht abgleichbar (Fernsteuerung)");
+    assert.equal(mesh.object.label, "SRV-DC01");
+    assert.ok(!JSON.stringify(mesh).includes("V5BNO00"), "der entzogene Agent ohne Eintrag taucht nirgends auf");
+    assert.equal(mesh.action.url, `https://doku.example.test/?customer=${a.central}#/fernsteuerung`);
+
+    // Nur ein entzogener Agent ohne Eintrag: kein Befund (statt einer Zeile, die auf eine leere Liste führt).
+    const b = await customer("Nur Entzogen AG");
+    await agent(b.cid, { host: "ALT-PC", status: "revoked", retired: true });
+    await agent(b.cid, { host: "ALT-PC-2", status: "revoked" }); // Status allein genügt ebenso
+    assert.equal(await meshOf(b), undefined);
+
+    // Review Welle J: ein ABGEMELDETER (deinstallierter, status 'disabled') Agent ohne Eintrag ebenso – die Geräteliste zeigt ihn nicht
+    // als „Agent ohne Gerät“ (public/app.js: retired = revoked|disabled), und die Abmeldung entzieht seine Rechte (agent-api.js).
+    const b2 = await customer("Abgemeldet GmbH");
+    await agent(b2.cid, { host: "DEINSTALLIERT-PC", status: "disabled" });
+    assert.equal(await meshOf(b2), undefined, "nur ein abgemeldeter Agent ohne Eintrag: kein Befund");
+    await agent(b2.cid, { host: "SRV-AKTIV", deviceName: "SRV-AKTIV" });
+    const mixed = await meshOf(b2);
+    assert.equal(mixed.problem, "1 Gerät nicht abgleichbar (Fernsteuerung)", "der abgemeldete Agent zählt nicht mit");
+    assert.ok(!JSON.stringify(mixed).includes("DEINSTALLIERT"), "und taucht nirgends auf");
+    // Ein abgemeldeter Agent MIT Geräteeintrag steht in der gefilterten Liste und zählt.
+    const b3 = await customer("Abgemeldet Mit Eintrag KG");
+    await agent(b3.cid, { host: "PC-WEG", deviceName: "PC-WEG", status: "disabled" });
+    assert.equal((await meshOf(b3)).problem, "1 Gerät nicht abgleichbar (Fernsteuerung)");
+
+    // Ein entzogener Agent MIT Geräteeintrag steht in der Liste und zählt (wie vorher).
+    const c = await customer("Entzogen Mit Eintrag KG");
+    await agent(c.cid, { host: "PC-ALT", deviceName: "PC-ALT", status: "revoked", retired: true });
+    assert.equal((await meshOf(c)).problem, "1 Gerät nicht abgleichbar (Fernsteuerung)");
+
+    // Nur aktive Agenten ohne Eintrag: benannt, und der Link führt auf genau diese Agenten (Filter „Agent ohne Gerät“) statt auf eine
+    // leere gefilterte Liste.
+    const d = await customer("Nur Agenten OHG");
+    await agent(d.cid, { host: "AGENT-ZWEI" });
+    await agent(d.cid, { host: "AGENT-EINS" });
+    const only = await meshOf(d);
+    assert.equal(only.problem, "2 Agenten ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)");
+    assert.equal(only.object.label, "AGENT-EINS (Agent ohne Geräteeintrag), AGENT-ZWEI (Agent ohne Geräteeintrag)");
+    assert.equal(only.action.url, `https://doku.example.test/?customer=${d.central}#/ohne-geraet`);
+    assert.equal(only.action.label, "Agenten ohne Geräteeintrag ansehen");
+    assert.equal(only.perm, "rmm.view");
+
+    // Ein einzelner Agent ohne Eintrag: Einzahl.
+    const e = await customer("Ein Agent e.K.");
+    await agent(e.cid, { host: "EINZEL" });
+    assert.equal((await meshOf(e)).problem, "1 Agent ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)");
   });
 }

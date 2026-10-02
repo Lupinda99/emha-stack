@@ -68,6 +68,28 @@ function permOf(value) {
   return text(value, 64) || "?";
 }
 
+// Wert einer Kachel: eine Zahl bleibt Zahl — die Kachel setzt sie rechtsbündig mit Tabellenziffern —, Text wird
+// bereinigt und auf 80 Zeichen gekürzt, ein fehlender Wert ist „—“.
+function summaryValue(raw) {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string") return raw.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (raw == null) return "—";
+  return String(raw).slice(0, 80);
+}
+
+// Volle Fassung einer freien Kachel für Aufrufer mit einem Recht (Nachbesserung Welle J, doku „Geräte … davon n mit
+// Problemen“): `{ perm, value, severity }`. `value`/`severity` der Kachel gelten für jeden, der das Modul sehen darf; wer `perm`
+// hat, bekommt stattdessen diese Fassung (lib/cockpit.js withoutGatedItems). Ohne lesbares Recht gibt es keine zweite Fassung
+// (null) – nie eine, die jemand ohne Recht zu sehen bekäme; ein unleserliches Recht wird zum Schloss "?", das nur Admins öffnen.
+function withPermOf(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const perm = permOf(raw.perm);
+  if (!perm) return null;
+  const out = { perm, value: summaryValue(raw.value) };
+  if (SEVERITIES.includes(raw.severity)) out.severity = raw.severity;
+  return out;
+}
+
 // Reihenfolge der Attention Queue: erst die Schwere, dann das Alter (das Ältere zuerst gesehene
 // oben). Wird an zwei Stellen gebraucht — je Modul beim Kappen und noch einmal über alle Module.
 function bySeverityThenSince(a, b) {
@@ -184,21 +206,13 @@ function sanitizeSummaryItems(raw, { maxItems = 8 } = {}) {
     if (!item || typeof item !== "object") continue;
     const label = text(item.label, 80);
     if (!label) continue;
-    let value = item.value;
-    if (typeof value === "number" && Number.isFinite(value)) {
-      // Zahl bleibt Zahl — die Kachel setzt sie rechtsbündig mit Tabellenziffern.
-    } else if (typeof value === "string") {
-      value = value.replace(/\s+/g, " ").trim().slice(0, 80);
-    } else if (value == null) {
-      value = "—";
-    } else {
-      value = String(value).slice(0, 80);
-    }
-    const entry = { label, value, url: httpUrl(item.url) };
+    const entry = { label, value: summaryValue(item.value), url: httpUrl(item.url) };
     if (SUMMARY_KINDS.includes(item.kind)) entry.kind = item.kind;
     if (SEVERITIES.includes(item.severity)) entry.severity = item.severity;
     const perm = permOf(item.perm);
     if (perm) entry.perm = perm;
+    const withPerm = withPermOf(item.withPerm);
+    if (withPerm) entry.withPerm = withPerm;
     if (item.meta && typeof item.meta === "object" && !Array.isArray(item.meta)) {
       const meta = {};
       for (const [k, v] of Object.entries(item.meta).slice(0, 6)) {

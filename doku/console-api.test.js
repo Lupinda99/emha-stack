@@ -390,6 +390,77 @@ test("buildAttention (Welle G): Kunde ohne zentrale Kennung — der Link bleibt 
   assert.equal(item.action.url, "https://doku.example.test/#/geraete");
 });
 
+// Nachbesserung Welle J (Befund 4): die gefilterte Geräteliste zeigt nur Geräte mit Eintrag. Ein Agent ohne Geräteeintrag steht
+// im Text („(Agent ohne Geräteeintrag)“, „davon n …“), und der Link führt nie auf eine leere gefilterte Liste. Dass ein ENTZOGENER
+// Agent ohne Eintrag gar nicht erst gezählt wird, ist Sache der Abfrage (Test gegen echte Zeilen in central-db.test.js).
+test("buildAttention (Welle J): ein Agent ohne Geräteeintrag trägt den Zusatz, die Zahl bleibt, der Text nennt wie viele in der Liste fehlen", async () => {
+  const since = new Date("2026-09-30T10:00:00Z");
+  const pool = meshPool([{ customer_id: 7, n: 3, since, names: ["DESKTOP-V5BNO00", "PC-ALPHA", "SRV-DC01"], n_unlinked: 1, unlinked_names: ["DESKTOP-V5BNO00"] }]);
+  const item = (await buildAttention(pool, { domain: "example.test" })).items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.equal(item.object.label, "DESKTOP-V5BNO00 (Agent ohne Geräteeintrag), PC-ALPHA, SRV-DC01");
+  assert.equal(item.problem, "3 Geräte nicht abgleichbar (Fernsteuerung), davon 1 Agent ohne Geräteeintrag");
+  assert.match(item.impact, /Agent ohne Geräteeintrag steht nicht in der gefilterten Geräteliste, sondern in der Geräteliste unter „Agent ohne Gerät“/);
+  assert.equal(item.action.url, `https://doku.example.test/?customer=${CENTRAL}#/fernsteuerung`, "es gibt Geräte mit Eintrag: die gefilterte Liste zeigt sie");
+  assert.equal(item.action.label, "Betroffene Geräte ansehen");
+  // Ohne unverknüpfte Agenten bleibt alles wortgleich wie vorher (auch impact).
+  const plain = (await buildAttention(meshPool([{ customer_id: 7, n: 2, since, names: ["PC-A", "PC-B"], n_unlinked: 0, unlinked_names: null }]), { domain: "example.test" })).items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.equal(plain.problem, "2 Geräte nicht abgleichbar (Fernsteuerung)");
+  assert.equal(plain.object.label, "PC-A, PC-B");
+  assert.ok(!/Geräteeintrag/.test(plain.impact));
+});
+
+// Review Welle J: der Link führt auf genau die Agenten ohne Geräteeintrag (?filter=ohne-geraet, Zeilen „Agent ohne Gerät“), nicht auf
+// /agenten (?filter=agent) – das wären alle Geräte mit Agent, und die Zahl im Titel fände sich in der Liste nicht wieder.
+test("buildAttention (Welle J): sind alle Betroffenen Agenten ohne Geräteeintrag, führt der Link auf genau diese Agenten – nicht auf eine leere Geräteliste", async () => {
+  const since = new Date("2026-09-30T10:00:00Z");
+  const two = (await buildAttention(meshPool([{ customer_id: 7, n: 2, since, names: ["AGENT-EINS", "AGENT-ZWEI"], n_unlinked: 2, unlinked_names: ["AGENT-EINS", "AGENT-ZWEI"] }]), { domain: "example.test" }))
+    .items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.equal(two.problem, "2 Agenten ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)");
+  assert.equal(two.object.label, "AGENT-EINS (Agent ohne Geräteeintrag), AGENT-ZWEI (Agent ohne Geräteeintrag)");
+  assert.equal(two.action.url, `https://doku.example.test/?customer=${CENTRAL}#/ohne-geraet`);
+  assert.equal(two.object.url, two.action.url);
+  assert.equal(two.action.label, "Agenten ohne Geräteeintrag ansehen");
+  // Das Ziel gibt es in der Oberfläche: die Geräteliste des Kunden mit dem Filter „Agent ohne Gerät“.
+  const deep = require("./public/deep-link.js");
+  assert.equal(deep.CUSTOMER_CONTEXT_ROUTES["/ohne-geraet"]("7"), "/kunden/7/geraete?filter=ohne-geraet");
+  assert.ok(require("./public/rmm-health-map.js").isDeviceFilter("ohne-geraet"), "die Geräteliste versteht den Filter");
+  const one = (await buildAttention(meshPool([{ customer_id: 7, n: 1, since, names: ["EINZEL"], n_unlinked: 1, unlinked_names: ["EINZEL"] }]), { domain: "example.test" }))
+    .items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.equal(one.problem, "1 Agent ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)");
+  // Kunde ohne zentrale Kennung: wie bisher die ungefilterte Liste.
+  const local = (await buildAttention(meshPool([{ customer_id: 7, n: 1, since, names: ["EINZEL"], n_unlinked: 1, unlinked_names: ["EINZEL"] }], { id: 7, name: "Lokal", central_id: null }), { domain: "example.test" }))
+    .items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.equal(local.action.url, "https://doku.example.test/#/geraete");
+});
+
+test("buildAttention (Welle J): der Zusatz hängt hinter dem gekürzten Namen; eine unstimmige Zahl wird gekappt; Namen gleicher Schreibweise werden verglichen wie angezeigt", async () => {
+  const since = new Date();
+  const long = `${"X".repeat(60)} zwei`;
+  const item = (await buildAttention(meshPool([{ customer_id: 7, n: 2, since, names: [long, "PC-A"], n_unlinked: 5, unlinked_names: [`${"X".repeat(60)}  zwei`] }]), { domain: "example.test" }))
+    .items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.equal(item.object.label, `${"X".repeat(40)} (Agent ohne Geräteeintrag), PC-A`, "der Zusatz wird nicht mit abgeschnitten");
+  assert.equal(item.problem, "2 Agenten ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)", "mehr unverknüpfte als betroffene gibt es nicht: gekappt auf alle");
+  // Kein unverknüpfter Name -> keine Markierung, auch wenn n_unlinked > 0 gemeldet wird (der Text zählt nur, was die Namen belegen).
+  const unnamed = (await buildAttention(meshPool([{ customer_id: 7, n: 2, since, names: ["PC-A", "PC-B"], n_unlinked: 1, unlinked_names: null }]), { domain: "example.test" }))
+    .items.find((i) => i.id === "doku:mesh-unsynced:7");
+  assert.equal(unnamed.object.label, "PC-A, PC-B");
+});
+
+test("buildAttention (Welle J): die Abfrage nimmt entzogene Agenten ohne Geräteeintrag aus der Zählung und trennt die unverknüpften aus", async () => {
+  const pool = meshPool([]);
+  await buildAttention(pool, { domain: "example.test" });
+  const sql = pool.calls.find((c) => /FROM rmm_remote_grants g JOIN rmm_agents a/.test(c.sql)).sql;
+  // Dieselbe Grenze wie die Zeilen „Agent ohne Gerät“ der Geräteliste (public/app.js: retired = revoked|disabled) – ein abgemeldeter
+  // (deinstallierter) Agent ohne Eintrag stünde sonst nur in der Zahl (Review Welle J).
+  assert.match(sql, /AND NOT \(gd\.id IS NULL AND \(a\.status IN \('revoked', 'disabled'\) OR a\.retired_at IS NOT NULL\)\)/);
+  assert.match(sql, /\(count\(DISTINCT g\.agent_id\) FILTER \(WHERE gd\.id IS NULL\)\)::int AS n_unlinked/);
+  assert.match(sql, /FILTER \(WHERE gd\.id IS NULL\) AS unlinked_names/);
+  // Die Bindung an den Kunden und die Auswahl der betroffenen Rechte bleiben, wie sie waren.
+  assert.match(sql, /WHERE NOT g\.mesh_synced AND g\.mesh_missing_since IS NOT NULL/);
+  assert.match(sql, /JOIN customers c ON c\.id = a\.customer_id AND c\.deleted_at IS NULL/);
+  assert.match(sql, /GROUP BY a\.customer_id/);
+});
+
 test("buildAttention (H1): fehlt die Abfrage (Migration noch nicht da), bleibt die übrige Liste", async () => {
   const pool = fakePool([
     [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],

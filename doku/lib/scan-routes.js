@@ -19,7 +19,7 @@
 // Weiterleitung nach einer Gerätezusammenführung (device_scan_aliases, Migration 062).
 
 const { isScanToken } = require("./scan-token");
-const { auditActionHeading } = require("./rmm-overview-text");
+const { auditActionHeading, auditDetailText } = require("./rmm-overview-text");
 const deviceAudit = require("./device-audit");
 
 const NOT_FOUND = { error: "Nicht gefunden" };
@@ -132,7 +132,7 @@ async function loadScan(pool, token, { rmm = false } = {}) {
 }
 
 // `label`: deutsche Überschrift aus derselben Quelle wie der Feed der Aktivitäten (lib/rmm-overview-text.js).
-const activityOf = (r) => ({ action: r.action, label: auditActionHeading(r.action), detail: r.detail, actor: r.actor, created_at: r.created_at });
+const activityOf = (r) => ({ action: r.action, label: auditActionHeading(r.action), detail: auditDetailText(r), actor: r.actor, created_at: r.created_at });
 const alertOf = (r) => ({ id: r.id, title: r.title, severity: r.severity, status: r.status, opened_at: r.opened_at });
 
 function register(app, { pool, hasPermission, rateLimit, currentUser }) {

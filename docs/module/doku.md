@@ -1716,7 +1716,7 @@ Hinweis und Fokus, nie ein Klick.
 | `GET /api/internal/devices/tickets-by-device?customer=&devices=` | tickets | offene Tickets zu bis zu 200 Geräteschlüsseln (Geräteliste) |
 | `POST /api/internal/tickets/:id/rmm-note` | tickets | Rückkanal: nach einer Handlung aus einer Ticket-Übergabe (Neustart anfragen, Skript, Fernzugriff) eine interne Notiz ins Ticket (`lib/ticket-note.js`; Kopf `X-Via-Ticket`, nur nach 2xx, Best effort) |
 | `GET /api/internal/search?q=` | know | bis zu 5 Wissenstreffer (bestehender Endpunkt, wie in tickets' `lib/know-search.js`) |
-| `GET /api/internal/customers/:centralId/summary` | doku | Kachel „Geräte: N, davon M mit Problemen“ für customers (`central-customers.js` `buildSummary`) |
+| `GET /api/internal/customers/:centralId/summary` | doku | Kachel „Geräte“ für customers (`central-customers.js` `buildSummary`): frei „N“ bzw. „N, davon M mit abgelaufener Garantie“, mit rmm.view „N, davon M mit Problemen“ (zählt offene RMM-Alarme mit) – die volle Fassung als `withPerm` am Eintrag, der Kundenstamm wählt sie je Aufrufer (Welle J) |
 | `GET /api/internal/devices/runs?customer=&device=` | runbooks | Durchläufe eines Geräts (Karte „Runbooks“, Ausbau-Runde 2026-09-24 "Rückverweise") |
 | `GET /api/internal/customers/:centralId/systems/by-source?key=` | emergency | System im Notfallplan mit diesem `source_key` (Karte „Notfallplan“, dieselbe Runde) |
 
@@ -1726,7 +1726,11 @@ Kunde zu machen (bewusst unterlassen). status' Monitor-Detail zeigt noch kein �
 `GET /api/internal/devices/by-ip?ips=` in doku wäre billig genug, ist aber noch nicht gebaut). Die
 Kundenakte-Kachel „mit Problemen“ ist ein günstiger Näherungswert ohne Fan-out zu status/tickets
 (offene Alarme, abgelaufene Garantie) — die echte Zahl (inkl. Überwachung/Tickets) steht nur in der
-Geräteliste selbst.
+Geräteliste selbst. Die offenen Alarme sind eine RMM-Angabe: wer rmm.view nicht hat, sieht die Kachel
+„Geräte“ ohne diese Zählung (nur „N“ oder „N, davon M mit abgelaufener Garantie“, die die Dokumentation
+selbst kennt); `value`/`severity` des Eintrags sind die freie Fassung, `withPerm: { perm, value, severity }`
+die volle für rmm.view (`rmmVariant`), der Kundenstamm ersetzt je Aufrufer (`customers/lib/cockpit.js`
+`withoutGatedItems`) und liefert `withPerm` nie aus.
 
 ## Netzwerkplan (Paket R, seit 24.09.2026)
 
@@ -2404,3 +2408,32 @@ ergänzt nur Spalten und einen Minutentakt:
   `signing-routes.test.js`, `test/rmm-run-notice.test.js`, `canary-ui.test.js`, `test/policy-cards-phone.test.js`,
   `lib/queue-metrics.test.js` (+ `…-db.test.js`); Wurzel: `scripts/test/policy-cards-phone.test.js`,
   `scripts/test/status-contrast.test.js`.
+
+## Nachbesserung Welle J: Handy-Karten, Gerätekopf, Aufmerksamkeit, Aktivitäten (Paket Q4, 2026-10-02)
+
+- **Kartenzellen mit gemischtem Inhalt**: eine Zelle einer Kartentabelle (`.is-cards`, Handy) ist eine Flex-Zeile Beschriftung | Inhalt
+  (`shared/tokens.css` 7c); loser Text neben Elementen wird darin zu mehreren Spalten und schrumpft Buchstabe für Buchstabe. Der Inhalt
+  steht deshalb in EINEM Hüllelement, `cardCellHtml` (`public/rmm-tools-ui.js`, neben `rmmStatusBadge`): Richtlinie (Kunde: „Woher“,
+  „Weicht ab“ bei Standorten und Geräten; Gerät: „Woher“; RMM › Richtlinien: „Art“, „Ändert“), Datensicherung (Jobs, Sicherungsprogramme),
+  Virenschutz, Software-Updates (Pakete, Geräte, Verlauf). Titelrollen (`data-card="title|status|meta"`) und die Zelle mit
+  `.row-link` sind Block und brauchen sie nicht. Wächter: `test/card-cells.test.js` rendert diese Tabellenbauer mit den echten
+  Funktionen und zählt je beschriftete Zelle die Knoten auf oberster Ebene; `test/policy-cards-phone.test.js` prüft die Vorlagen in den
+  Closures, die sich nicht aufrufen lassen. Weitere Tabellenbauer mit Text neben Elementen (z. B. `rmm-software-ui.js`,
+  `rmm-worklist-ui.js`) tragen noch keine Hülle – sie stapeln nur bei langem Inhalt; neue Bauer gehören in `RENDERERS` des Wächters.
+- **Gerätekopf ohne `rmm.view`** (`dpHeadHtml`): kein Verbindungsabschnitt, nur „– Zustand nur mit RMM-Recht“, Typ · Standort · IP bleiben.
+- **Aufmerksamkeit „n Geräte nicht abgleichbar (Fernsteuerung)“** (`central-customers.js` `buildAttention`): ein ENTZOGENER oder
+  ABGEMELDETER Agent (`status` `revoked`/`disabled` oder `retired_at`, dieselbe Grenze wie die Zeilen „Agent ohne Gerät“ der Geräteliste)
+  ohne Geräteeintrag zählt nicht (steht in keiner Liste, Aufräumlauf schließt nach 7 Tagen); ein aktiver Agent ohne Geräteeintrag zählt
+  weiter, sein Name trägt „(Agent ohne Geräteeintrag)“, der Text „… davon n Agent(en) ohne Geräteeintrag“; sind alle Betroffenen so
+  einer, führt der Link auf `/ohne-geraet` (Geräteliste mit dem Filter „Agent ohne Gerät“) statt auf die leere gefilterte Liste.
+- **Verlauf eines Geräts**: `auditDetailText` (`lib/rmm-overview-text.js`, neben `auditActionHeading`) übersetzt die Details —
+  Abgleich mit dem Agenten (`suggestion-accepted/-ignored`, `auto-sync`: „feld: „alt" → „neu"“), Import-Abgleich („Import-Abgleich
+  (…): feld: …“) und aufgedeckte Kennwörter („Passwort (tabelle.spalte) von …“) — mit den Beschriftungen der Feldkarte
+  (`device-match.js` `IMPORT_FIELDS`). Felder mit Zugangsdaten nie mit Wert („Zugangsdaten geändert“), unbekannte Felder „Angabe
+  geändert“. Benutzt von `lib/device-detail-routes.js`, `lib/scan-routes.js` und `auditActivity` (Feed der Aktivitäten).
+- **Kachel „Geräte“ im Cockpit** (`buildSummary`): `value`/`severity` sind die freie Fassung (nur abgelaufene Garantie), `withPerm`
+  (`rmmVariant`) die für `rmm.view` (offene RMM-Alarme zählen mit). Der Kundenstamm wählt je Aufrufer (siehe oben, Schnittstellen).
+- Tests: `test/card-cells.test.js`, `test/policy-cards-phone.test.js`, `test/device-head-no-rmm.test.js`, `audit-detail.test.js`,
+  `console-api.test.js`, `central-customers.test.js`, `attention-perm.test.js`; `TEST_DB=1`: `central-db.test.js`,
+  `lib/device-detail-routes-db.test.js`; customers: `test/cockpit-with-perm.test.js`, `cockpit-rmm-filter.test.js`,
+  `console-rmm-perm.test.js`, `kpi.test.js`; Wurzel: `scripts/test/status-contrast.test.js`, `scripts/test/policy-cards-phone.test.js`.

@@ -71,8 +71,19 @@ async function findLocalId(pool, centralId, { activeOnly = false } = {}) {
 // der Vorgabewert, die Liste der offenen Kacheln ist ausdrücklich; eine neue Kachel bleibt zu, bis jemand
 // sie hier einträgt. Die Beschriftungen gehören zu Kacheln mit festem Text, nie zu Rechnernamen (kind "device").
 const SUMMARY_WITHOUT_RMM = new Set(["Geräte", "Standorte", "Dokumente", "Abläufe (90 Tage)", "Doku-Reifegrad"]);
+const SUMMARY_RMM_PERM = "rmm.view";
 function markSummaryPerms(items) {
-  return items.map((item) => (item.kind !== "device" && SUMMARY_WITHOUT_RMM.has(item.label) ? item : { ...item, perm: "rmm.view" }));
+  return items.map((item) => (item.kind !== "device" && SUMMARY_WITHOUT_RMM.has(item.label) ? item : { ...item, perm: SUMMARY_RMM_PERM }));
+}
+
+// Eine freie Kachel, deren Wert zum Teil aus dem RMM kommt (Nachbesserung Welle J: „Geräte … davon n mit Problemen“ zählte offene
+// RMM-Alarme mit), trägt zwei Fassungen: `value`/`severity` sind der freie Wert für jeden, der das Modul sehen darf — nur, was die
+// Dokumentation selbst weiß —, `withPerm: { perm, value, severity }` die volle Fassung. Der Kundenstamm ersetzt den freien Wert
+// beim Ausliefern nur für Aufrufer mit dem Recht durch die volle Fassung (customers/lib/cockpit.js withoutGatedItems); das Feld
+// verlässt den Kundenstamm nie. Der sichere Vorgabewert bleibt der freie Wert: ein Kundenstamm, der `withPerm` nicht kennt, zeigt
+// nie mehr als die Dokumentation.
+function rmmVariant(value, severity) {
+  return { withPerm: { perm: SUMMARY_RMM_PERM, value, ...(severity ? { severity } : {}) } };
 }
 
 // Fünf Kacheln fürs Cockpit des Kundenstamms (Design 2026-09-21, Abschnitt "Kunden-Cockpit"):
@@ -98,6 +109,8 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
     // wäre hier unverhältnismäßig): offene Alarme oder abgelaufene Garantie. Bewusst OHNE
     // rmm_agents-Bezug (stiller Agent) — der volle Zustand steht schon in der "Offline"-Kachel
     // unten, eine zweite, gröbere Fassung davon hier wäre nur Verwirrung.
+    // Zwei Zahlen (Nachbesserung Welle J): `problems` zählt die offenen RMM-Alarme mit und gehört nur dem, der rmm.view hat;
+    // `warranty_problems` ist der Teil, den die Dokumentation selbst kennt (abgelaufene Garantie) und für jeden frei bleibt.
     pool.query(
       `SELECT
          (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) +
@@ -108,7 +121,9 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
          (SELECT count(*)::int FROM general_devices gd WHERE gd.customer_id = $1 AND (
             (SELECT count(*) FROM rmm_alerts al WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) > 0
             OR ${safeDateSql("gd.warranty_until")} < CURRENT_DATE
-         )) AS problems`,
+         )) AS problems,
+         (SELECT count(*)::int FROM general_devices gd WHERE gd.customer_id = $1
+            AND ${safeDateSql("gd.warranty_until")} < CURRENT_DATE) AS warranty_problems`,
       [customerId]
     ),
     pool.query(`SELECT count(*)::int AS n FROM locations WHERE customer_id = $1`, [customerId]),
@@ -128,7 +143,10 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
     typeof expiringCredentials === "function" ? expiringCredentials(90, customerId) : Promise.resolve([]),
   ]);
   const alerts = alertsRes.rows[0].n;
-  const deviceProblems = devicesRes.rows[0].problems;
+  const deviceCount = devicesRes.rows[0].n;
+  // Alle Geräte mit Problem (offene Alarme oder abgelaufene Garantie) und der Teil davon, den die Dokumentation selbst kennt.
+  const deviceProblems = Number(devicesRes.rows[0].problems) || 0;
+  const warrantyProblems = Math.min(Number(devicesRes.rows[0].warranty_problems) || 0, deviceProblems);
   const reifegrad = await completenessItem(completenessScore, customerId, deep);
   const coverage = await coverageItem(rmmCoverage, customerId, deep);
   const health = await healthItem(healthScore, customerId, deep);
@@ -146,12 +164,15 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
         kind: "count",
         label: "Geräte",
         // Geräteakte (Paket T2): "N, davon M mit Problemen" statt der nackten Zahl — offene
-        // Alarme, stille Agenten, abgelaufene Garantien (deviceProblems oben). `/geraet` ohne
+        // Alarme, abgelaufene Garantien (deviceProblems oben). `/geraet` ohne
         // device-Parameter löst über deep-link.js auf die kombinierte Geräteliste auf, nicht mehr
         // auf die alte general_devices-only-Ansicht.
-        value: deviceProblems > 0 ? `${devicesRes.rows[0].n}, davon ${deviceProblems} mit Problemen` : devicesRes.rows[0].n,
+        // Nachbesserung Welle J: die Zahl mit den offenen RMM-Alarmen ist eine RMM-Angabe und steht nur in der Fassung für
+        // rmm.view (withPerm); die freie Kachel nennt nur die abgelaufene Garantie, die die Dokumentation selbst kennt.
+        value: warrantyProblems > 0 ? `${deviceCount}, davon ${warrantyProblems} mit abgelaufener Garantie` : deviceCount,
         url: deep("/geraet"),
-        ...(deviceProblems > 0 ? { severity: "warning" } : {}),
+        ...(warrantyProblems > 0 ? { severity: "warning" } : {}),
+        ...(deviceProblems > 0 ? rmmVariant(`${deviceCount}, davon ${deviceProblems} mit Problemen`, "warning") : {}),
       },
       { kind: "count", label: "Standorte", value: locationsRes.rows[0].n, url: deep("/kunde") },
       {
@@ -760,12 +781,19 @@ function markAttentionPerms(items) {
 // (nur Name, nie IP oder Kennung). Dieselbe Formel in der Abfrage der Queue und der Geräteliste (lib/device-search-queries.js).
 const MESH_DEVICE_NAME_SQL = "COALESCE(NULLIF(btrim(gd.name), ''), NULLIF(btrim(a.hostname), ''), 'Agent ' || a.id::text)";
 // „PC-A, PC-B“ oder „PC-A, PC-B, PC-C und 4 weitere“; null ohne Namen.
-function meshDeviceNames(names, total) {
-  const list = (Array.isArray(names) ? names : []).map((x) => String(x == null ? "" : x).replace(/\s+/g, " ").trim()).filter(Boolean);
+// Ein Agent ohne Eintrag unter den dokumentierten Geräten (`unlinkedNames`: noch nicht zugeordnet) steht nicht in der Geräteliste, auf
+// die der Link führt – sein Name trägt den Zusatz „(Agent ohne Geräteeintrag)“ (Nachbesserung Welle J, Befund 4). Der Zusatz hängt
+// hinter dem gekürzten Namen, damit ein langer Rechnername ihn nicht verschluckt.
+const MESH_UNLINKED_NOTE = "Agent ohne Geräteeintrag";
+function meshDeviceNames(names, total, unlinkedNames) {
+  const clean = (x) => String(x == null ? "" : x).replace(/\s+/g, " ").trim();
+  const list = (Array.isArray(names) ? names : []).map(clean).filter(Boolean);
   if (!list.length) return null;
+  const unlinked = new Set((Array.isArray(unlinkedNames) ? unlinkedNames : []).map(clean).filter(Boolean));
   const shown = list.slice(0, 3);
   const rest = Math.max(0, Number(total || list.length) - shown.length);
-  return `${shown.map((x) => x.slice(0, 40)).join(", ")}${rest > 0 ? ` und ${rest} weitere` : ""}`;
+  const label = (x) => `${x.slice(0, 40)}${unlinked.has(x) ? ` (${MESH_UNLINKED_NOTE})` : ""}`;
+  return `${shown.map(label).join(", ")}${rest > 0 ? ` und ${rest} weitere` : ""}`;
 }
 
 // Reihenfolge der Befunde (Review 1, Befund 3 — P1): die Console kappt die Liste, bevor sie
@@ -843,13 +871,21 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
     // Fernsteuerungs-Rechte, die MeshCentral nicht abgleichen kann, weil es den Knoten nicht kennt
     // (Paket H1, lib/mesh-users.js): je Kunde die Zahl der Geräte. Ein Ausfall der Abfrage (z. B.
     // Migration 068 noch nicht da) kippt die Queue nicht.
+    // Nachbesserung Welle J (Befund 4): die Geräteliste, auf die der Link führt, kennt nur Geräte mit Eintrag. Ein ENTZOGENER oder
+    // ABGEMELDETER Agent ohne Geräteeintrag (revoked/disabled/retired – dieselbe Grenze wie die Zeilen „Agent ohne Gerät“ der
+    // Geräteliste und customer-tab-counts.js) steht in keiner Liste, an ihm ist nichts zu tun und sein Recht schließt der
+    // Aufräumlauf nach sieben Tagen selbst ab – er zählt nicht mit. Ein aktiver Agent ohne Geräteeintrag zählt weiter (sein
+    // Fernzugriff geht nicht), wird aber benannt: `n_unlinked`/`unlinked_names` tragen ihn in den Text.
     Promise.resolve().then(() => pool.query(
       `SELECT a.customer_id, count(DISTINCT g.agent_id)::int AS n, min(g.mesh_missing_since) AS since,
-              array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) AS names
+              array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) AS names,
+              (count(DISTINCT g.agent_id) FILTER (WHERE gd.id IS NULL))::int AS n_unlinked,
+              array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) FILTER (WHERE gd.id IS NULL) AS unlinked_names
          FROM rmm_remote_grants g JOIN rmm_agents a ON a.id = g.agent_id
          LEFT JOIN general_devices gd ON gd.id = a.general_device_id
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
         WHERE NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL
+          AND NOT (gd.id IS NULL AND (a.status IN ('revoked', 'disabled') OR a.retired_at IS NOT NULL))
         GROUP BY a.customer_id`
     )).catch(() => ({ rows: [] })),
   ]);
@@ -1067,22 +1103,33 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
   // reines Entziehen selbst ab (lib/mesh-users.js).
   // Mit Namen der Geräte im Titel und einem Link auf die Geräteliste, die NUR die betroffenen zeigt (?filter=fernsteuerung,
   // Nachbesserung Welle G); ohne zentrale Kundenkennung bleibt der Link die ungefilterte Liste.
+  // Agenten ohne Geräteeintrag (Welle J): sie stehen nicht in der gefilterten Liste. Sind ALLE Betroffenen so einer, führt der
+  // Link auf die Geräteliste mit dem Filter „Agent ohne Gerät“ (?filter=ohne-geraet: genau die Agenten ohne Eintrag, nicht alle
+  // Geräte mit Agent) statt auf eine leere gefilterte Geräteliste; sonst bleibt die gefilterte Liste, und der Text nennt, wie
+  // viele darin fehlen und wo sie stehen.
   for (const m of meshUnsynced.rows || []) {
+    const n = Number(m.n) || 0;
+    const unlinked = Math.min(Number(m.n_unlinked) || 0, n);
+    const linked = n - unlinked;
     const url = attentionCustomer(index, m.customer_id)
-      ? deepLink(domain, index, m.customer_id, "/fernsteuerung")
+      ? deepLink(domain, index, m.customer_id, linked > 0 ? "/fernsteuerung" : "/ohne-geraet")
       : deepLink(domain, index, m.customer_id, "/geraete");
+    const devices = `${n} ${n === 1 ? "Gerät" : "Geräte"}`;
     items.push({
       id: `doku:mesh-unsynced:${m.customer_id}`,
       severity: "warning",
       module: "doku",
       customer: attentionCustomer(index, m.customer_id),
-      object: { type: "Fernsteuerung", label: meshDeviceNames(m.names, m.n) || `${m.n} ${m.n === 1 ? "Gerät" : "Geräte"}`, url },
-      problem: `${m.n} ${m.n === 1 ? "Gerät" : "Geräte"} nicht abgleichbar (Fernsteuerung)`,
+      object: { type: "Fernsteuerung", label: meshDeviceNames(m.names, n, m.unlinked_names) || devices, url },
+      problem: unlinked === 0 ? `${devices} nicht abgleichbar (Fernsteuerung)`
+        : linked === 0 ? `${unlinked} ${unlinked === 1 ? "Agent" : "Agenten"} ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)`
+        : `${devices} nicht abgleichbar (Fernsteuerung), davon ${unlinked} ${unlinked === 1 ? "Agent" : "Agenten"} ohne Geräteeintrag`,
       since: m.since ? new Date(m.since).toISOString() : null,
-      impact: "MeshCentral kennt den Knoten nicht; ein entzogenes Fernsteuerungs-Recht lässt sich dort nicht bestätigen. doku versucht es täglich und schließt es nach 7 Tagen ab.",
+      impact: `MeshCentral kennt den Knoten nicht; ein entzogenes Fernsteuerungs-Recht lässt sich dort nicht bestätigen. doku versucht es täglich und schließt es nach 7 Tagen ab.${
+        unlinked > 0 ? " Ein Agent ohne Geräteeintrag steht nicht in der gefilterten Geräteliste, sondern in der Geräteliste unter „Agent ohne Gerät“." : ""}`,
       owner: null,
       ownerName: null,
-      action: { label: "Betroffene Geräte ansehen", url },
+      action: { label: linked > 0 ? "Betroffene Geräte ansehen" : "Agenten ohne Geräteeintrag ansehen", url },
       kind: "abgleich",
       dueAt: null,
     });

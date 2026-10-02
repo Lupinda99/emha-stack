@@ -106,37 +106,80 @@ test("buildSummary: fünf Kacheln mit Werten und Links, Abläufe aus expiringAss
   assert.ok(summary.items.every((i) => i.url.includes("?customer=central-x")));
 });
 
-// Geräteakte (Paket T2, 2026-09-24, offener Punkt 8): "Geräte" trägt jetzt "N, davon M mit
-// Problemen" statt der nackten Zahl, sobald problems > 0, und zeigt severity: "warning".
-test("buildSummary: Geräte-Kachel zeigt \"davon M mit Problemen\", wenn die Abfrage problems > 0 liefert", async () => {
-  const pool = fakePool([
+// Geräteakte (Paket T2, 2026-09-24, offener Punkt 8): "Geräte" trägt "N, davon M mit Problemen" statt der nackten
+// Zahl, sobald es Probleme gibt, und zeigt severity: "warning". Nachbesserung Welle J: M zählt die Geräte mit offenen
+// RMM-Alarmen mit – eine RMM-Angabe. Die freie Fassung (`value`/`severity`, für jeden, der doku sehen darf) nennt deshalb
+// nur die abgelaufene Garantie, die die Dokumentation selbst kennt; "davon M mit Problemen" steht in `withPerm` und
+// kommt beim Aufrufer mit rmm.view an (customers/lib/cockpit.js withoutGatedItems).
+function devicePool(row) {
+  return fakePool([
     [/FROM rmm_agents/, []],
     [/FROM customers/, [{ id: 7 }]],
-    [/FROM general_devices/, [{ n: 12, problems: 3 }]],
+    [/FROM general_devices/, [row]],
     [/FROM locations/, [{ n: 2 }]],
     [/FROM rmm_alerts/, [{ n: 1 }]],
     [/FROM documents/, [{ n: 5 }]],
   ]);
-  const summary = await buildSummary(pool, "central-x", { domain: "example.test" });
-  const geraete = summary.items.find((i) => i.label === "Geräte");
-  assert.equal(geraete.value, "12, davon 3 mit Problemen");
-  assert.equal(geraete.severity, "warning");
+}
+const geraeteOf = async (row) => (await buildSummary(devicePool(row), "central-x", { domain: "example.test" })).items.find((i) => i.label === "Geräte");
+
+test("buildSummary: Geräte-Kachel – Probleme nur durch RMM-Alarme: freier Wert ist die nackte Zahl, die volle Fassung steht in withPerm", async () => {
+  const geraete = await geraeteOf({ n: 12, problems: 3, warranty_problems: 0 });
+  assert.equal(geraete.value, 12, "kein Zusatz ohne RMM-Recht");
+  assert.equal(geraete.severity, undefined, "kein Warnton aus einer RMM-Zahl");
+  assert.deepEqual(geraete.withPerm, { perm: "rmm.view", value: "12, davon 3 mit Problemen", severity: "warning" });
+  assert.equal(geraete.perm, undefined, "die Kachel selbst bleibt frei");
   assert.equal(geraete.url, "https://doku.example.test/?customer=central-x#/geraet");
+  // Nichts Freies verrät die RMM-Zahl: weder Wert noch Schwere noch Zusatzangaben.
+  const { withPerm, ...free } = geraete;
+  assert.ok(!JSON.stringify(free).includes("Problemen"), JSON.stringify(free));
 });
 
-test("buildSummary: Geräte-Kachel bleibt die nackte Zahl ohne severity, wenn problems 0 ist", async () => {
-  const pool = fakePool([
-    [/FROM rmm_agents/, []],
-    [/FROM customers/, [{ id: 7 }]],
-    [/FROM general_devices/, [{ n: 4, problems: 0 }]],
-    [/FROM locations/, [{ n: 2 }]],
-    [/FROM rmm_alerts/, [{ n: 0 }]],
-    [/FROM documents/, [{ n: 0 }]],
-  ]);
-  const summary = await buildSummary(pool, "central-x", { domain: "example.test" });
-  const geraete = summary.items.find((i) => i.label === "Geräte");
+test("buildSummary: Geräte-Kachel – abgelaufene Garantie bleibt in der freien Fassung (Dokumentation), RMM-Alarme kommen in der vollen dazu", async () => {
+  const geraete = await geraeteOf({ n: 12, problems: 3, warranty_problems: 1 });
+  assert.equal(geraete.value, "12, davon 1 mit abgelaufener Garantie");
+  assert.equal(geraete.severity, "warning");
+  assert.deepEqual(geraete.withPerm, { perm: "rmm.view", value: "12, davon 3 mit Problemen", severity: "warning" });
+});
+
+test("buildSummary: Geräte-Kachel – nur abgelaufene Garantie: beide Fassungen nennen dieselbe Zahl", async () => {
+  const geraete = await geraeteOf({ n: 4, problems: 2, warranty_problems: 2 });
+  assert.equal(geraete.value, "4, davon 2 mit abgelaufener Garantie");
+  assert.equal(geraete.withPerm.value, "4, davon 2 mit Problemen");
+});
+
+test("buildSummary: Geräte-Kachel – eine Garantiezahl über der Gesamtzahl der Probleme wird auf diese gekappt (nie mehr als alle Probleme)", async () => {
+  const geraete = await geraeteOf({ n: 4, problems: 1, warranty_problems: 5 });
+  assert.equal(geraete.value, "4, davon 1 mit abgelaufener Garantie");
+});
+
+test("buildSummary: Geräte-Kachel bleibt die nackte Zahl ohne severity und ohne zweite Fassung, wenn es keine Probleme gibt", async () => {
+  const geraete = await geraeteOf({ n: 4, problems: 0, warranty_problems: 0 });
   assert.equal(geraete.value, 4);
   assert.equal(geraete.severity, undefined);
+  assert.equal("withPerm" in geraete, false);
+  // Ältere Zeile ohne die neue Spalte (Attrappe, alter Stand): wie 0.
+  const old = await geraeteOf({ n: 4, problems: 0 });
+  assert.equal(old.value, 4);
+});
+
+test("buildSummary: Geräte-Kachel ohne die Spalte warranty_problems (alter Stand der Abfrage) verrät nichts Freies – die volle Fassung bleibt", async () => {
+  const geraete = await geraeteOf({ n: 12, problems: 3 });
+  assert.equal(geraete.value, 12);
+  assert.equal(geraete.severity, undefined);
+  assert.equal(geraete.withPerm.value, "12, davon 3 mit Problemen");
+});
+
+test("buildSummary: die Abfrage zählt abgelaufene Garantie getrennt von den Problemen mit RMM-Alarmen (SQL)", async () => {
+  const pool = devicePool({ n: 1, problems: 0, warranty_problems: 0 });
+  await buildSummary(pool, "central-x", { domain: "example.test" });
+  const sql = pool.calls.map((c) => c.sql).find((s) => /AS problems/.test(s));
+  assert.ok(sql, "Geräte-Abfrage nicht gefunden");
+  assert.match(sql, /AS warranty_problems/);
+  // Der freie Teil kennt keine Alarme: zwischen "warranty_problems" und dem Anfang seiner Zeile steht kein rmm_alerts.
+  const warranty = sql.slice(sql.indexOf("AS problems") + "AS problems".length);
+  assert.ok(!/rmm_alerts/.test(warranty), "warranty_problems darf nicht aus rmm_alerts rechnen");
+  assert.match(warranty, /warranty_until/);
 });
 
 test("buildSummary: ohne expiringAssets/expiringLicenses zählt die Abläufe-Kachel 0, statt zu werfen", async () => {

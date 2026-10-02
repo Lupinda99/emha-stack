@@ -54,7 +54,7 @@ Farbe und sind dafür gedacht, in der Dokumentation zu filtern (siehe unten).
 | Zusatzfelder | vom Administrator festgelegte eigene Felder, etwa „Wartungsvertrag“ |
 | Notizen | freier Text |
 | Fristen | alles, was für diesen Kunden abläuft oder fällig wird, aus allen Werkzeugen in einer Tabelle, siehe [Fristen der Kundenakte](kapitel:kundenstamm#fristen-der-kundenakte) |
-| Cockpit | je App eine Kachel mit Zahl und Link |
+| Cockpit | je App eine Kachel mit Zahl und Link. Zeilen aus dem RMM (offene Alarme, RMM-Abdeckung, Gesundheitsscore, Grundschutz, einzelne stille Rechner) und die Zahl der Geräte mit offenen Alarmen sieht nur, wer **RMM ansehen** hat; die Kachel „Geräte“ nennt sonst nur, was die Dokumentation selbst weiß („davon 2 mit abgelaufener Garantie“) |
 | Kundenportal | Schalter und Zugänge, siehe [Kundenportal einrichten](kapitel:kundenportal-einrichten) |
 | Änderungsprotokoll | wer wann was geändert hat, auch aus anderen Apps heraus — je Feld alt → neu, filterbar |
 

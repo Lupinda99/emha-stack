@@ -436,6 +436,79 @@ function auditActionHeading(action) {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
+// --- Details der Verlaufseinträge eines Geräts (Nachbesserung Welle J, Befund 5) ---------------------------------------------
+// Mehrere Stellen schreiben interne Feldnamen in das Detail eines Eintrags: der Abgleich mit dem Agenten
+// („machine_guid: „…" → „…""), der Import-Abgleich („Import-Abgleich (…): bemerkungen: ergänzt um …") und das Aufdecken eines
+// Kennworts („Passwort (general_devices.passwort) von Gerät … angezeigt"). Gezeigt wird die Beschriftung aus der Feldkarte der
+// Geräte (device-match.js IMPORT_FIELDS – dieselbe wie im Panel „erkannte Änderungen“), nie der Spalten- oder Tabellenname.
+// Felder mit Zugangsdaten zeigen nie einen Wert, nur „Zugangsdaten geändert“; ein Feld, das die Karte nicht kennt, heißt
+// „Angabe“ (auch dann ohne Werte – lieber zu wenig als ein unbekanntes Geheimnis). Alles andere bleibt, wie es ist.
+const deviceMatch = require("../device-match");
+
+const FIELD_LABEL = new Map(deviceMatch.IMPORT_FIELDS.map((f) => [f.name, f.label]));
+// Felder, deren Werte Zugangsdaten sind (general_devices.username/passwort, Zugangsdaten, Netzwerk-Admin …): Namen, die so
+// heißen oder so klingen. Sie stehen in keiner Karte der Abgleichs-Felder – ein Eintrag mit ihnen wäre eine Panne des Schreibers.
+// „benutzer“ und „benutzername“ (Review Welle J: vorher `^benutzername?$` – das traf „benutzer“ nicht, und der Import-Abschnitt
+// zeigte „undefined: — → <Benutzername>“).
+const SECRET_FIELD_RE = /passwor[dt]|kennwort|secret|token|credential|^username$|^benutzer(?:name)?$/;
+const SECRET_FIELDS_LISTED = ["passwort", "password", "kennwort", "username", "benutzername", "benutzer", "token", "secret"];
+const CREDENTIALS_CHANGED = "Zugangsdaten geändert";
+const UNKNOWN_FIELD_CHANGED = "Angabe geändert";
+
+const isSecretField = (name) => SECRET_FIELD_RE.test(String(name).toLowerCase());
+
+// „<feld>: „alt" → „neu"( (künftig automatisch))" – Vorschlag übernommen/ignoriert und automatisch abgeglichen.
+const FIELD_CHANGE_RE = /^([a-z][a-z0-9_]*): „[\s\S]*" → „[\s\S]*"(?: \([^()]*\))?$/;
+const FIELD_CHANGE_ACTIONS = new Set(["suggestion-accepted", "suggestion-ignored", "auto-sync"]);
+function relabelFieldChange(detail) {
+  const m = FIELD_CHANGE_RE.exec(detail);
+  if (!m) return detail;
+  const field = m[1];
+  if (isSecretField(field)) return CREDENTIALS_CHANGED;
+  const label = FIELD_LABEL.get(field);
+  return label ? `${label}${detail.slice(field.length)}` : UNKNOWN_FIELD_CHANGED;
+}
+
+// „Import-Abgleich (Quelle): feld: — → wert, feld: ergänzt um wert, feld: alt → neu": Abschnitte beginnen nur an bekannten
+// Feldnamen (Beginn oder „, “ davor), damit ein Komma im Wert den Text nicht zerlegt.
+const IMPORT_PREFIX_RE = /^(Import-Abgleich \(.*?\): )([\s\S]*)$/;
+const IMPORT_MARKER_RE = new RegExp(`(^|, )(${[...FIELD_LABEL.keys(), ...SECRET_FIELDS_LISTED].join("|")}): `, "g");
+function relabelImport(detail) {
+  const m = IMPORT_PREFIX_RE.exec(detail);
+  if (!m) return detail;
+  const rest = m[2];
+  const marks = [...rest.matchAll(IMPORT_MARKER_RE)];
+  if (!marks.length) return detail;
+  const parts = [];
+  if (marks[0].index > 0) parts.push(rest.slice(0, marks[0].index));
+  marks.forEach((mark, i) => {
+    const field = mark[2];
+    const value = rest.slice(mark.index + mark[0].length, i + 1 < marks.length ? marks[i + 1].index : rest.length);
+    // Ein Marker ohne Beschriftung kann nur aus der Liste der Zugangsdaten stammen: nie mit Wert, nie „undefined“.
+    const secret = isSecretField(field) || !FIELD_LABEL.has(field);
+    const part = secret ? CREDENTIALS_CHANGED : `${FIELD_LABEL.get(field)}: ${value}`;
+    if (!(secret && parts[parts.length - 1] === CREDENTIALS_CHANGED)) parts.push(part);
+  });
+  return `${m[1]}${parts.join(", ")}`;
+}
+
+// „Passwort (general_devices.passwort) von Gerät „X" angezeigt" → ohne die Klammer mit Tabelle und Spalte.
+const REVEAL_RE = /^(.+?) \([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\) (von [\s\S]+)$/;
+function withoutColumnName(detail) {
+  const m = REVEAL_RE.exec(detail);
+  return m ? `${m[1]} ${m[2]}` : detail;
+}
+
+// Das Detail eines Verlaufseintrags (audit_log: action, detail) für Leute: ohne Feld-, Spalten- und Tabellennamen.
+function auditDetailText(row) {
+  const action = String((row && row.action) || "");
+  const detail = String((row && row.detail) == null ? "" : row.detail);
+  if (!detail) return detail;
+  if (FIELD_CHANGE_ACTIONS.has(action)) return relabelFieldChange(detail);
+  if (action === "secret-revealed" || action === "secret-copied") return withoutColumnName(detail);
+  return relabelImport(detail);
+}
+
 // Diese Einträge zeigt die Übersicht über alle Geräte und Kunden nicht: Ablehnungen sind Zugriffsspuren
 // (Datenpflege › Änderungsverlauf), Alarme/Befehle/Fernsteuerung stehen in ihren eigenen Arten, und wer
 // welches Passwort angesehen hat, gehört nicht in einen Feed über alle Kunden.
@@ -537,7 +610,7 @@ function auditActivity(r) {
   return {
     kind: "changes", level: failed || denied ? LEVEL.warn : LEVEL.info,
     title: failed ? `${title} — fehlgeschlagen` : denied ? `${title} — abgelehnt` : title,
-    detail: clean(r.detail, 240), actor: clean(r.actor, 80),
+    detail: clean(auditDetailText(r), 240), actor: clean(r.actor, 80),
   };
 }
 
@@ -549,5 +622,5 @@ module.exports = {
   installDateIso, compareVersions, maxVersion,
   UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity, deviceEventActivity, DEVICE_EVENT_TITLE,
   AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ENTITIES, AUDIT_DEVICE_COVERED_SQL, rebootRequestActivity,
-  auditActionLabel, auditActionHeading, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
+  auditActionLabel, auditActionHeading, auditDetailText, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
 };

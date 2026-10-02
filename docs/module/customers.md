@@ -339,6 +339,14 @@ die Console die Authentik-Policy umgeht. Die Tabelle wird von
 `customers/test/console-modules.test.js` gegen `authentik/blueprints/access-control.yaml` geprüft:
 wer dort eine Anwendung hinzufügt und hier nicht, bricht die CI.
 
+**Einträge mit eigenem Recht** (Welle G/J): ein Modul kennzeichnet Kacheln und Befunde, die ein Recht verlangen (`perm`,
+z. B. doku `rmm.view` für alles aus dem RMM); der Kundenstamm liefert sie je Aufrufer beim Ausliefern, nicht im
+Zwischenspeicher (`lib/cockpit.js` `withoutGatedItems`, Rechteauskunft aus den Einstellungen, fail-closed, Admin = alles).
+Eine freie Kachel, deren Wert zum Teil aus so einem Bereich kommt, trägt zwei Fassungen: `value`/`severity` gelten für jeden,
+`withPerm: { perm, value, severity }` ersetzt sie nur für Aufrufer mit dem Recht (doku „Geräte“: „davon n mit Problemen“ zählt
+offene RMM-Alarme mit). Beide Felder verlassen den Kundenstamm nie; ein Kundenstamm, der `withPerm` nicht kennt, zeigt nur die
+freie Fassung. Für ein älteres doku ohne beides gibt es den Rückfall nach Beschriftung (`public/kpi.js` `withoutRmmItems`).
+
 Beim Fan-out reisen `X-Console-Actor` und `X-Console-Groups` mit, damit jede App ihre eigenen
 Sichtbarkeitsregeln anwenden kann; der Cache-Schlüssel endet deshalb auf einen Hash der sortierten
 Gruppenliste — sonst bekäme der nächste Nutzer die gefilterte Antwort des vorigen.

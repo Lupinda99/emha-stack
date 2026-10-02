@@ -71,12 +71,12 @@ function avTableHtml(agents, customerId, demo) {
     <caption class="sr-only">Virenschutz je Gerät</caption>
     <thead><tr><th scope="col">Stand</th><th scope="col">Gerät</th><th scope="col">Produkt</th><th scope="col">Signaturen</th><th scope="col">Letzter Scan</th><th scope="col">Bedrohungen (30 Tage)</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${agents.map((a) => `<tr>
-      <td data-label="Stand">${avStatusHtml(a)}${a.alertOpen ? `<div class="text-xs muted">Alarm offen</div>` : ""}</td>
-      <th scope="row" data-label="Gerät">${a.deviceId ? `<a href="#/kunden/${customerId}/geraete/${a.deviceId}">${escapeHtml(a.deviceName)}</a>` : escapeHtml(a.deviceName)}
-        <div class="text-xs fw-normal">${escapeHtml(a.reason)}</div>${avHintHtml(a)}</th>
-      <td data-label="Produkt">${avProductHtml(a)}</td>
+      <td data-label="Stand">${cardCellHtml(`${avStatusHtml(a)}${a.alertOpen ? `<div class="text-xs muted">Alarm offen</div>` : ""}`)}</td>
+      <th scope="row" data-label="Gerät">${cardCellHtml(`${a.deviceId ? `<a href="#/kunden/${customerId}/geraete/${a.deviceId}">${escapeHtml(a.deviceName)}</a>` : escapeHtml(a.deviceName)}
+        <div class="text-xs fw-normal">${escapeHtml(a.reason)}</div>${avHintHtml(a)}`)}</th>
+      <td data-label="Produkt">${cardCellHtml(avProductHtml(a))}</td>
       <td data-label="Signaturen" class="text-sm">${a.lastResultAt ? avSigHtml(a) : '<span class="muted">–</span>'}</td>
-      <td data-label="Letzter Scan" class="nowrap text-sm">${a.lastScanAt ? `${avTime(a.lastScanAt)}<div class="text-xs muted">${escapeHtml(a.lastScanType)}</div>` : '<span class="muted">–</span>'}</td>
+      <td data-label="Letzter Scan" class="nowrap text-sm">${a.lastScanAt ? cardCellHtml(`${avTime(a.lastScanAt)}<div class="text-xs muted">${escapeHtml(a.lastScanType)}</div>`) : '<span class="muted">–</span>'}</td>
       <td data-label="Bedrohungen (30 Tage)">${avThreatsHtml(a.threats)}</td>
       <td data-label="Aktionen"><div class="cluster gap-2"><button type="button" class="btn btn-ghost btn-sm" data-av-agent="${a.agentId}">Details …</button>${avScanButtonHtml(a, demo)}</div></td>
     </tr>`).join("")}</tbody></table></div>`;

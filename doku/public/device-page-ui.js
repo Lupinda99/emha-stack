@@ -492,7 +492,10 @@ function dpHeadHtml(ctx, tab, sub) {
     `<span aria-current="page">${escapeHtml(tab.label)}${sub ? ` › ${escapeHtml(sub.label)}` : ""}</span>`,
   ];
   // Statuszeile: Zustand (Zeichen + Wort) | Verbindung | Typ · Standort · IP · Agent/Kontakt/Quarantäne.
-  const contact = a ? agentContact(a) : d ? deviceStatus(d, null) : null;
+  // Ohne rmm.view kennt die Seite weder Agent noch Kontakt: der Kopf nennt nur den Grund („Zustand nur mit RMM-Recht“, dpHealth).
+  // Ein „Kein Kontakt (nur Dokumentation)“ daneben wäre falsch – das Gerät kann einen Agenten haben (Nachbesserung Welle J, Befund 3).
+  const noRmm = ctx.kind === "device" && !ctx.rmm;
+  const contact = noRmm ? null : a ? agentContact(a) : d ? deviceStatus(d, null) : null;
   // Verbindung ohne Wiederholung des Zustands („○ Offline | ○ Offline seit 4 Tagen" → „… | seit 4 Tagen").
   const contactText = contact
     ? window.dokuDevicePage.contactText(health.word, a ? contact.label : d.last_seen_at || d.last_source ? contact.label : "Kein Kontakt (nur Dokumentation)")

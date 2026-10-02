@@ -235,7 +235,9 @@
   --text: #eef0ea;
   --muted: #afbdca;
 
-  --accent: #64a1d7;            /* 6,4:1 auf dunklem --bg, 4,5:1 auf --surface-2 (2026-10-02: vorher #5b9bd5 mit 4,2:1 dort — „wartet“ in der Befehlsliste) */
+  --accent: #68a5d9;            /* 6,7:1 auf dunklem --bg, 5,9:1 auf --card, 4,8:1 auf --surface-2, 4,6:1 auf --card unter --accent-wash-strong
+                                   (2026-10-02: #5b9bd5 hatte 4,2:1 auf --surface-2 — „wartet“ in der Befehlsliste —, dann #64a1d7 mit 4,41:1 unter
+                                   --accent-wash-strong — aktiver Eintrag/Chip, go „30 Tage“; Nachbesserung Welle J) */
   --accent-solid: #2f6fae;      /* 5,3:1 gegen weiße Schrift */
   --accent-solid-hover: #24578c;
   --accent-wash: rgba(91, 155, 213, 0.10);
@@ -3968,13 +3970,17 @@ main.page-work {
 .work-nav-meta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--fs-2xs); font-weight: var(--fw-normal); }
 /* Zahl am Eintrag: neutral (grau), die Bezeichnung steht daneben. `.is-danger` nur für das, was Aufmerksamkeit
    braucht (offene Alarme, gerissene SLA) — dort steht zusätzlich ein Zeichen (✕) in der Zahl, nie nur die Farbe.
-   Der Motor (shared/work-shell.js) zeigt 0 nur, wenn die App es verlangt (showZero). */
+   Der Motor (shared/work-shell.js) zeigt 0 nur, wenn die App es verlangt (showZero).
+   Der Grund ist DECKEND über --card (der Fläche der Leiste), nicht durchsichtig: unter dem Eintrag der Seite, auf der man gerade
+   ist, liegt sonst die Tönung der Zeile (--accent-wash-strong), und die Zahl verliert Kontrast — „11“ der Alarme hell 4,4:1,
+   die graue Zahl dort 4,1:1 (Nachbesserung Welle J, Befund 6). Auf --card: 5,2:1 bzw. 4,8:1, in jedem Zustand gleich. Nachgerechnet
+   in scripts/test/status-contrast.test.js. */
 .work-nav-count {
   margin-left: auto;
   min-width: 20px;
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  background: color-mix(in srgb, var(--muted) 14%, var(--card));
   color: var(--muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
@@ -3983,7 +3989,7 @@ main.page-work {
   font-variant-numeric: tabular-nums;
 }
 .work-nav-count.is-danger {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, var(--card));
   color: var(--danger);
 }
 .work-nav-count > [aria-hidden="true"] { margin-right: 2px; }

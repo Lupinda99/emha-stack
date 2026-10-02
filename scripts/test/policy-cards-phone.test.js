@@ -59,3 +59,21 @@ test("Die beiden Richtlinien-Tabellen nutzen die Titelrolle (Gerät und Kunde) �
   const appCss = read("doku", "public", "styles.css");
   assert.doesNotMatch(appCss, /data-label="Einstellung"/, "keine app-eigene Kopie der Kartenregeln für die Richtlinien-Tabellen");
 });
+
+// --- Nachbesserung Welle J, Befund 1: Zellen mit gemischtem Inhalt (Woher, Weicht ab, Art, Ändert) ---------------------------
+// Die Vorlagen (cardCellHtml, EIN Hüllelement) prüft doku/test/policy-cards-phone.test.js. Hier die Voraussetzung in
+// tokens.css, auf der die Behebung beruht – wer sie ändert, muss die Zellen neu bedenken.
+test("tokens.css: eine Kartenzelle mit data-label ist auf dem Handy eine Flex-Zeile (Beschriftung | Wert) – gemischter Inhalt braucht eine Hülle", () => {
+  const css = read("shared", "tokens.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  // Die Grundregel der Kartenzelle: display: flex (Beschriftung ::before links, Inhalt rechts) – deshalb wird loser Text neben
+  // Elementen zu mehreren Spalten, solange er nicht in einem Hüllelement steht.
+  const cell = css.match(/\.data-table\.is-cards tbody :is\(td, th\) \{\s*display: flex;[^}]*\}/);
+  assert.ok(cell, "Grundregel der Kartenzelle (display: flex) nicht gefunden");
+  // Die Hülle ist das einzige Kind neben dem ::before: sie darf auf die freie Breite schrumpfen (min-width: 0) und bricht dort um.
+  assert.match(css, /\.data-table\.is-cards tbody :is\(td, th\)\[data-label\] > \* \{ min-width: 0; \}/);
+});
+
+test("Die Hülle ist keine App-Regel: doku/public/styles.css kennt weder die Zellen noch ein eigenes Kartenverhalten dafür", () => {
+  const appCss = read("doku", "public", "styles.css");
+  for (const label of ["Woher", "Weicht ab", "Ändert"]) assert.doesNotMatch(appCss, new RegExp(`data-label="${label}"`), label);
+});

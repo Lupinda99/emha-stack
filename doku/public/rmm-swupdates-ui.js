@@ -66,10 +66,10 @@ function swuPackagesHtml(data, mayApprove) {
         ${!(p.approval && p.approval.decision === "declined") ? `<button type="button" class="btn btn-ghost btn-sm" data-swu-decline="${escapeHtml(p.packageId)}">Nie aktualisieren …</button>` : ""}
         ${own ? `<button type="button" class="btn btn-ghost btn-sm" data-swu-reset="${escapeHtml(p.packageId)}">Entscheidung zurücknehmen …</button>` : ""}`;
       return `<tr>
-        <th scope="row" data-label="Paket">${escapeHtml(p.name)}<div class="text-xs fw-normal muted mono">${escapeHtml(p.packageId)}${p.source && p.source !== "winget" ? ` · Quelle ${escapeHtml(p.source)}` : ""}</div></th>
+        <th scope="row" data-label="Paket">${cardCellHtml(`${escapeHtml(p.name)}<div class="text-xs fw-normal muted mono">${escapeHtml(p.packageId)}${p.source && p.source !== "winget" ? ` · Quelle ${escapeHtml(p.source)}` : ""}</div>`)}</th>
         <td data-label="Verfügbar" class="mono">${escapeHtml(p.available || "–")}</td>
-        <td data-label="Geräte">${swuPackageCountsHtml(p)}</td>
-        <td data-label="Stand">${swuPackageStateHtml(p)}</td>
+        <td data-label="Geräte">${cardCellHtml(swuPackageCountsHtml(p))}</td>
+        <td data-label="Stand">${cardCellHtml(swuPackageStateHtml(p))}</td>
         ${mayApprove ? `<td data-label="Aktionen"><div class="cluster gap-2">${actions}</div></td>` : ""}
       </tr>`;
     }).join("")}</tbody></table></div>`;
@@ -84,12 +84,12 @@ function swuDevicesHtml(data, customerId) {
     <thead><tr><th scope="col">Gerät</th><th scope="col">Paket</th><th scope="col">Version</th><th scope="col" class="num">Ring</th><th scope="col">Stand</th><th scope="col">Warum / wann</th><th scope="col">Letzter Versuch</th></tr></thead>
     <tbody>${rows.map((d) => `<tr>
       <th scope="row" data-label="Gerät">${d.deviceId ? `<a class="row-link" href="#/kunden/${customerId}/geraete/${d.deviceId}">${escapeHtml(d.deviceName)}</a>` : escapeHtml(d.deviceName)}</th>
-      <td data-label="Paket">${escapeHtml(d.name)}<div class="text-xs muted mono">${escapeHtml(d.packageId)}</div></td>
+      <td data-label="Paket">${cardCellHtml(`${escapeHtml(d.name)}<div class="text-xs muted mono">${escapeHtml(d.packageId)}</div>`)}</td>
       <td data-label="Version" class="mono nowrap">${escapeHtml(d.installed || "?")} → ${escapeHtml(d.available || "?")}</td>
       <td data-label="Ring" class="num">${escapeHtml(String(d.ring))}</td>
       <td data-label="Stand">${rmmStatusBadge(SWU_STATUS_KIND[d.status] || "info", d.statusLabel)}</td>
       <td data-label="Warum / wann" class="text-sm">${escapeHtml(d.reason || "–")}</td>
-      <td data-label="Letzter Versuch" class="text-sm">${d.lastAttemptAt ? `${swuTime(d.lastAttemptAt)}: ` : ""}${escapeHtml(d.lastResult || "–")}${d.failStreak > 1 ? `<div class="text-xs muted">${d.failStreak}× in Folge fehlgeschlagen</div>` : ""}</td>
+      <td data-label="Letzter Versuch" class="text-sm">${cardCellHtml(`${d.lastAttemptAt ? `${swuTime(d.lastAttemptAt)}: ` : ""}${escapeHtml(d.lastResult || "–")}${d.failStreak > 1 ? `<div class="text-xs muted">${d.failStreak}× in Folge fehlgeschlagen</div>` : ""}`)}</td>
     </tr>`).join("")}</tbody></table></div>`;
 }
 
@@ -103,7 +103,7 @@ function swuHistoryHtml(data, customerId) {
       return `<tr>
         <td data-label="Zeit" class="nowrap">${swuTime(h.at)}</td>
         <th scope="row" data-label="Gerät">${h.deviceId ? `<a class="row-link" href="#/kunden/${customerId}/geraete/${h.deviceId}">${escapeHtml(h.hostname)}</a>` : escapeHtml(h.hostname || "–")}</th>
-        <td data-label="Paket">${escapeHtml(h.name || h.packageId)}<div class="text-xs muted mono">${escapeHtml(h.packageId)}</div></td>
+        <td data-label="Paket">${cardCellHtml(`${escapeHtml(h.name || h.packageId)}<div class="text-xs muted mono">${escapeHtml(h.packageId)}</div>`)}</td>
         <td data-label="Version" class="mono nowrap">${h.from || h.to ? `${escapeHtml(h.from || "?")} → ${escapeHtml(h.to || "?")}` : "–"}</td>
         <td data-label="Ergebnis">${rmmStatusBadge(kind, word)}</td>
         <td data-label="Grund" class="text-sm">${escapeHtml(h.reason || "–")}</td>
