@@ -33,7 +33,7 @@
   let activeCustomer = window.stackShell?.customer || null;
   const initialCustomerId = new URLSearchParams(location.search).get("customer");
   if (!activeCustomer && initialCustomerId) activeCustomer = { id: initialCustomerId };
-  const queue = { items: [], mine: [], degraded: [], available: false, mineAvailable: false, mineOn: false, page: 0, severity: "all", preset: "all", area: "all", loaded: false };
+  const queue = { items: [], mine: [], degraded: [], restricted: [], available: false, mineAvailable: false, mineOn: false, page: 0, severity: "all", preset: "all", area: "all", loaded: false };
   const myTickets = { loaded: false, available: false, assigned: 0, groups: 0, hasGroups: false };
   let requestNumber = 0, currentRequest = null, dialogOpener = null, ticketsRequest = 0, deadlinesRequest = 0;
   // Fristen ≤ 30 Tage (Paket P17 fristen): Zahl über alle Kunden (oder den gewählten) aus doku, status,
@@ -43,6 +43,10 @@
   const nameOf = (card) => card.querySelector(".name").textContent.trim();
   const allowed = (card) => card.dataset.allowed !== "false";
   const moduleAllowed = (slug) => !slug || !allowedModules || allowedModules.has(slug);
+  // Rechte, die dem Nutzer fehlen und Einträge der Queue sperren (Antwort `restricted` der Console): eine Kachel
+  // mit data-perm, die so ein Recht braucht, erscheint nicht — „0 · Nichts offen“ wäre für jemanden, der die
+  // RMM-Meldungen gar nicht sehen darf, eine falsche Auskunft (Nachbesserung Welle G).
+  const lacksRight = (key) => !!key && queue.restricted.includes(key);
   const appUrl = (slug) => window.stack?.url(slug) || "https://" + slug + "." + location.hostname;
   const customerUrl = (id) => appUrl("customers") + "/#/kunden/" + encodeURIComponent(id);
   const areaName = (slug) => (bySlug.has(slug) ? nameOf(bySlug.get(slug)) : AREA_NAMES[slug] || slug);
@@ -107,7 +111,7 @@
   function renderKpis() {
     document.querySelectorAll("#kpi-grid > li[data-kpi]").forEach((li) => {
       const key = li.dataset.kpi;
-      li.hidden = !moduleAllowed(li.dataset.module);
+      li.hidden = !moduleAllowed(li.dataset.module) || lacksRight(li.dataset.perm);
       if (!queue.loaded) return; // Ladezustand steht im Markup
       const tile = li.querySelector(".kpi");
       const value = tile.querySelector(".kpi-value"), meta = tile.querySelector(".kpi-meta");
@@ -473,12 +477,13 @@
       queue.mineAvailable = Array.isArray(data.mine);
       queue.items = queue.available ? data.items : [];
       queue.mine = queue.mineAvailable ? data.mine : [];
+      queue.restricted = queue.available && Array.isArray(data.restricted) ? data.restricted.filter((key) => typeof key === "string") : [];
       queue.degraded = queue.available && Array.isArray(data.degraded) ? data.degraded : [];
       if (!queue.mineAvailable) queue.mineOn = false;
       announce(queue.available ? queue.items.length + " offene Probleme, davon " + countBy(queue.items).critical + " kritisch." : "Problemübersicht momentan nicht verfügbar.");
     } catch {
       if (id !== requestNumber) return;
-      Object.assign(queue, { loaded: true, available: false, mineAvailable: false, items: [], mine: [], degraded: [], mineOn: false });
+      Object.assign(queue, { loaded: true, available: false, mineAvailable: false, items: [], mine: [], degraded: [], restricted: [], mineOn: false });
       announce("Problemübersicht momentan nicht verfügbar.");
     } finally {
       clearTimeout(timer);
