@@ -111,6 +111,43 @@ internal static class UserSession
         return (Answer.Timeout, "");
     }
 
+    // --- Dokumente der angemeldeten Benutzer (seit 2.8, Köderdateien) ---------------------------
+    //
+    // Über das Benutzer-Token statt C:\Users\<Name>\Documents: eine Umleitung (Ordnerumleitung per
+    // GPO, OneDrive-Sicherung) liefert so den Ordner, den der Benutzer wirklich benutzt. Ob er sich
+    // für Köder eignet (lokal, nicht synchronisiert), entscheidet der Aufrufer.
+    [DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid rfid, uint flags, IntPtr token, out IntPtr path);
+
+    private static readonly Guid FolderDocuments = new("FDD39AD0-238F-46AF-ADB4-6C85480369C7");
+
+    public static List<(string User, string Documents)> DocumentFolders()
+    {
+        var list = new List<(string, string)>();
+        foreach (var (id, user) in ActiveSessions().Concat(DisconnectedSessions()))
+        {
+            if (!WTSQueryUserToken(id, out var token)) continue;
+            try
+            {
+                if (SHGetKnownFolderPath(FolderDocuments, 0, token, out var p) != 0) continue;
+                try
+                {
+                    var path = Marshal.PtrToStringUni(p);
+                    if (!string.IsNullOrWhiteSpace(path)) list.Add((user, path));
+                }
+                finally
+                {
+                    Marshal.FreeCoTaskMem(p);
+                }
+            }
+            finally
+            {
+                CloseHandle(token);
+            }
+        }
+        return list;
+    }
+
     // --- Tray in jeder Sitzung ------------------------------------------------------------------
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

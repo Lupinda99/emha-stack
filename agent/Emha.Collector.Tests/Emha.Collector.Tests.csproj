@@ -18,9 +18,11 @@
   </ItemGroup>
 
   <!-- Testvektoren der signierten Befehle (Agent 2.8): dieselben Dateien prüft der Server
-       (doku/lib/webauthn-verify.js). Erzeugt von vectors/make-vectors.mjs. -->
+       (doku/lib/webauthn-verify.js). Erzeugt von vectors/make-vectors.mjs. Das eingebettete
+       Isolier-Skript wird gegen die Bibliotheksfassung verglichen, wenn das Repo daneben liegt. -->
   <ItemGroup>
     <None Include="vectors/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Emha.Collector/Resources/isolate-device.ps1" Link="resources/isolate-device.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

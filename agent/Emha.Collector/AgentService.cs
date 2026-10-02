@@ -92,6 +92,8 @@ internal sealed class AgentLoop
         // und in der Zeit sollen Heartbeat und Messwerte nicht stehen.
         var poller = Task.Run(() => PollLoopAsync(api, ct));
         Tools.HelpPipe.Start(_serverUrl, ct);
+        // 2.8: Köderdateien — eigene Schleife, tut nichts, solange die Richtlinie sie nicht einschaltet.
+        Tools.CanaryTools.Start(_serverUrl, ct);
 
         while (!ct.IsCancellationRequested)
         {
@@ -332,6 +334,8 @@ internal sealed class AgentLoop
                 Policy.Apply(pol.GetRawText());
                 if (Policy.Int("inventoryHour") != hourBefore) _nextInventory = NextDaily();
                 Tools.UpdatePolicy.Apply();
+                // 2.8: Köderdateien an die Richtlinie angleichen (an/aus, Pfade, Aktion).
+                Tools.CanaryTools.PolicyChanged();
             }
             // 2.8: wer dieser Agent beim Server ist — Maßstab für agent_id/customer_id in signierten
             // Befehlen (ein Server vor der Signaturprüfung schickt beides nicht).

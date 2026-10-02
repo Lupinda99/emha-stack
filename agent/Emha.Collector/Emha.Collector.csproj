@@ -102,6 +102,10 @@
          die haette bei einem self-contained Build das gesamte Windows-Desktop-Laufzeitpaket
          inklusive WPF nachgezogen, gemessene 47 MB unkomprimiert. -->
     <EmbeddedResource Include="tray-*.ico" />
+    <!-- Seit 2.8: Isolierung durch Köderdateien mit genau dem Skript des Vorfall-Modus —
+         byte-gleiche Kopie von doku/data/script-library/isolate-device.ps1 (Test
+         IsolationScriptTests), damit unisolate-device die Isolierung wie gewohnt aufhebt. -->
+    <EmbeddedResource Include="Resources/isolate-device.ps1" LogicalName="isolate-device.ps1" />
   </ItemGroup>
 
   <ItemGroup>

@@ -416,6 +416,9 @@ internal static class Modes
         ScheduledTasks.Remove();
         Report("Geplante Aufgaben entfernt.");
         RemoveStrayExports(Report);
+        // 2.8: Köderdateien liegen außerhalb des Datenordners (Dokumente) — vorher wegräumen, solange
+        // canary.json noch sagt, welche es sind.
+        Tools.CanaryTools.RemoveAll(Report);
         await DeregisterAsync(serverUrl, Report);
         Config.RemoveDataDir(Report);
         Config.RemoveRegistry(Report);
@@ -523,6 +526,7 @@ internal static class Modes
         Console.WriteLine($"  Warteschlange     {Spool.Count()} Paket(e){pause}, {Spool.ResultCount()} Ergebnis(se)");
         Policy.Load();
         Console.WriteLine($"  Signaturen        {Signing.Describe()}");
+        Console.WriteLine($"  Köderdateien      {Tools.CanaryTools.Describe()}");
         Console.WriteLine($"  Daten             {Config.DataDir}");
     }
 }
