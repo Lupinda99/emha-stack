@@ -32,7 +32,16 @@ const SCOPES = [
   { key: "customers:read", label: "Kunden lesen", hint: "Name, Kennung und offene Tickets aus dem Kundenstamm" },
   { key: "devices:read", label: "Geräte lesen (Grunddaten)", hint: "Name, Art, Standort aus der Dokumentation — nie Zugangsdaten" },
   { key: "devices:details", label: "Geräte: Seriennummer und IP-Adresse", hint: "Nur zusammen mit „Geräte lesen“" },
+  // RMM (Paket api-rmm): Rechte des Besitzers wie in der Oberfläche; Notaus, Richtlinie, Vorfall-Modus,
+  // Feature-Flags und Bedenkzeit gelten genauso (doku entscheidet).
+  { key: "rmm:read", label: "RMM lesen", hint: "Inventar, Software, Richtlinie, Alarme, Skripte, Befehle, Jobs — braucht beim Besitzer „RMM ansehen“" },
+  { key: "rmm:alerts", label: "RMM: Alarme quittieren und auflösen", hint: "Braucht beim Besitzer „Alarme bestätigen“" },
+  { key: "rmm:actions", label: "RMM: Befehle am Gerät", hint: "Neustart, Herunterfahren, Wecken, Updates, Inventar, Dienst — je Befehl das Recht des Besitzers; nur zusammen mit „Geräte lesen“" },
+  { key: "rmm:jobs", label: "RMM: Jobläufe starten", hint: "Höchstens 50 Geräte je Lauf; braucht beim Besitzer „Jobs und Massenaktionen“" },
+  { key: "rmm:scripts", label: "RMM: Skripte aus der Bibliothek ausführen", hint: "Braucht beim Besitzer „Skripte ausführen“; nur zusammen mit „Geräte lesen“" },
 ];
+// Bereiche, die an einem Gerät handeln, brauchen „Geräte lesen“ (die Geräte-Unterrouten tun es auch).
+const NEEDS_DEVICES_READ = ["devices:details", "rmm:actions", "rmm:scripts"];
 const SCOPE_KEYS = SCOPES.map((s) => s.key);
 
 const LIMITS = { name: 80, ipEntries: 20, ipEntry: 64 };
@@ -128,7 +137,11 @@ function validateKeyInput(body, now = Date.now()) {
     if (!SCOPE_KEYS.includes(s)) return { error: `Bereiche: unbekannter Bereich „${String(s).slice(0, 40)}“.` };
     if (!scopes.includes(s)) scopes.push(s);
   }
-  if (scopes.includes("devices:details") && !scopes.includes("devices:read")) return { error: "Bereiche: „Seriennummer und IP-Adresse“ nur zusammen mit „Geräte lesen“." };
+  for (const s of NEEDS_DEVICES_READ) {
+    if (scopes.includes(s) && !scopes.includes("devices:read")) {
+      return { error: `Bereiche: „${SCOPES.find((x) => x.key === s).label.replace(/^Geräte: /, "")}“ nur zusammen mit „Geräte lesen“.` };
+    }
+  }
   let expiresAt = null;
   if (b.expiresAt != null && b.expiresAt !== "") {
     const s = String(b.expiresAt);
@@ -373,7 +386,7 @@ function createStore(db, { now = () => Date.now() } = {}) {
 }
 
 module.exports = {
-  KEY_PREFIX, KEY_RE, SCOPES, SCOPE_KEYS, LIMITS,
+  KEY_PREFIX, KEY_RE, SCOPES, SCOPE_KEYS, NEEDS_DEVICES_READ, LIMITS,
   newKey, hashKey, keyHint, sameHash, ipAllowed, parseIpEntry, validateKeyInput, describe, keyState,
   createLimiter, createOwnerCheck, createStore,
 };

@@ -7,7 +7,7 @@ kurz: Den Service Desk mit n8n, eigenen Skripten und anderen Werkzeugen verbinde
 ---
 
 Über die **REST-API** lesen und schreiben Werkzeuge wie n8n oder eigene Skripte Tickets,
-Kommentare und Zeiten im [Service Desk](app:tickets) und lesen Kunden und Geräte. Über
+Kommentare und Zeiten im [Service Desk](app:tickets), lesen Kunden und Geräte und arbeiten im RMM der Dokumentation. Über
 **Webhooks** meldet der Service Desk selbst, wenn etwas passiert — etwa jedes neue Ticket an einen
 n8n-Ablauf. Beides richtest du im Service Desk unter **Einstellungen → Allgemein → API & Webhooks** ein
 (Recht „SLA, Signatur und automatische Monatsberichte einstellen“).
@@ -40,8 +40,14 @@ n8n-Ablauf. Beides richtest du im Service Desk unter **Einstellungen → Allgeme
 | Kunden lesen | Name, Kennung, offene Tickets | – |
 | Geräte lesen | Name, Art, Standort, Link aus der [Dokumentation](app:doku) | – |
 | Geräte: Seriennummer und IP-Adresse | zusätzlich Seriennummer und IP | – |
+| RMM lesen | Inventar, Software, Richtlinie, Alarme, Skripte (ohne Skripttext), Befehle, Jobs, Kundenzähler | „RMM ansehen“ (Software zusätzlich „Software lesen“) |
+| RMM: Alarme quittieren und auflösen | Alarm quittieren oder auflösen | „Alarme bestätigen“ |
+| RMM: Befehle am Gerät | Neustart, Herunterfahren, Wecken, Updates suchen/installieren, Inventar, Messwerte, Dienst neu starten — nur zusammen mit „Geräte lesen“ | je Befehl das Recht wie in der Oberfläche (z. B. „Geräte neu starten“) |
+| RMM: Jobläufe starten | einen vorhandenen Job laufen lassen (höchstens 50 Geräte) | „Jobs und Massenaktionen“ und das Recht jedes Schritts |
+| RMM: Skripte aus der Bibliothek ausführen | ein Bibliotheksskript auf einem Gerät — nur zusammen mit „Geräte lesen“ | „Skripte ausführen“ |
 
-Zugangsdaten und Passwörter gibt die API nie heraus.
+Zugangsdaten und Passwörter gibt die API nie heraus — auch keine BitLocker-Schlüssel, keine
+LAPS-Kennwörter und keinen Skripttext.
 
 # Die API benutzen
 
@@ -118,6 +124,100 @@ curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"
 
 **Kunden und Geräte:** `GET /customers?q=Muster`, `GET /customers/12`, `GET /customers/12/devices`.
 
+## RMM: Geräte, Alarme, Skripte, Jobs
+
+Seit Oktober 2026 kann ein Schlüssel auch das RMM der [Dokumentation](app:doku) lesen und —
+mit deinen Rechten — dort handeln. **Jede Handlung läuft durch dieselben Wächter wie die
+Oberfläche:** dein Recht, die Richtlinie des Geräts, Notaus, Vorfall-Modus, Funktionsschalter und
+die Bedenkzeit. Im Verlauf der Dokumentation steht sie mit deinem Namen und „via api
+(Name des Schlüssels)“. Zusätzlich gilt für die API:
+
+- **Demo-Kunden** lassen sich lesen, aber Handlungen antworten `403` (`forbidden`).
+- **Notaus** und **Vorfall-Modus** lehnen eine Handlung ab (`policy_denied`), statt sie still in die
+  Warteschlange zu legen.
+- Ein **Joblauf** trifft höchstens **50 Geräte** — auch mit dem Recht „Massenaktionen ohne
+  Grenze“. Mit `deviceIds` oder `groupId` grenzt du die Ziele des Jobs ein, nie darüber hinaus.
+- Handlungen haben ein eigenes Rate-Limit: **60 je Minute und Schlüssel**.
+
+Ein Gerät heißt in der API wie in `GET /customers/12/devices` (`key`, z. B. `g41`); einen Agenten
+ohne dokumentiertes Gerät erreichst du mit `a<Agent-Nummer>`. Seriennummer, IP- und MAC-Adressen im
+Inventar gibt es nur mit dem Bereich „Geräte: Seriennummer und IP-Adresse“.
+
+**Inventar eines Geräts** (Identität, Betriebssystem, Hersteller/Modell, Agent mit „online“,
+letzte Messwerte, ausstehende Updates, Virenschutz- und Datensicherungs-Ampel als Wort,
+Gesundheitsscore):
+
+```
+curl -H "Authorization: Bearer $KEY" "$API/devices/g41/inventory"
+curl -H "Authorization: Bearer $KEY" "$API/devices/g41/software"
+curl -H "Authorization: Bearer $KEY" "$API/devices/g41/policy"
+```
+
+Die Richtlinie kommt mit Wert und Herkunft je Einstellung (z. B. „gesetzt durch: Richtlinie Kunde
+Musterbau“); ändern lässt sie sich nur in der Oberfläche.
+
+**Alarme** (Vorgabe `status=open`; `severity` mehrere mit Komma; seitenweise mit `nextCursor`):
+
+```
+curl -H "Authorization: Bearer $KEY" "$API/alerts?customer=12&severity=critical,error&since=2026-10-01T00:00:00Z"
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"note":"Schaue ich mir an"}' "$API/alerts/88/ack"
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{}' "$API/alerts/88/resolve"
+```
+
+Sonderalarme (Vorfall, Gesundheits-Tor, Standort offline) schließen nur mit ihrem Zustand:
+`resolve` antwortet dann `409` (`not_resolvable`); in der Liste tragen sie `"resolvable": false`.
+
+**Befehl am Gerät** (`type`: `reboot`, `shutdown`, `wake`, `patch_scan`, `patch_install`,
+`inventory`, `metrics`, `service_restart`):
+
+```
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: neustart-g41-2026-10-02" \
+  -d '{"type":"reboot"}' "$API/devices/g41/actions"
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"type":"service_restart","params":{"service":"Spooler"}}' "$API/devices/g41/actions"
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"type":"patch_install","params":{"updateIds":["<GUID>"],"reboot":"policy"}}' "$API/devices/g41/actions"
+```
+
+Die Antwort ist `201` mit `{"data":{"commandId":"…","status":"queued"}}`. Greift die
+**Bedenkzeit** (z. B. Neustart eines Servers bei einem Kunden mit Bedenkzeit), kommt `202` mit
+`"status":"held"` und `releaseAt` (Zeitpunkt in UTC): der Befehl läuft dann, falls in der Oberfläche
+niemand abbricht. Den Zustand fragst du ab mit:
+
+```
+curl -H "Authorization: Bearer $KEY" "$API/commands/<commandId>"
+```
+
+Er liefert Zustand, Exit-Code und die Ausgabe — gekürzt auf 16 KB und nur, wenn du das Recht für
+diesen Befehl hast.
+
+**Skript aus der Bibliothek** (`GET /scripts` nennt Name, Sprache, Version und die Parameter mit
+Typ; ausgeführt wird die neueste Version):
+
+```
+curl -H "Authorization: Bearer $KEY" "$API/scripts"
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"params":{"Pfad":"C:\\Temp"}}' "$API/devices/g41/scripts/7/run"
+```
+
+**Jobs:**
+
+```
+curl -H "Authorization: Bearer $KEY" "$API/jobs"
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"deviceIds":["g41","g42"]}' "$API/jobs/5/run"
+curl -H "Authorization: Bearer $KEY" "$API/jobs/runs/<runId>"
+```
+
+**Zähler eines Kunden** (Geräte, online, offene Alarme nach Schwere, ausstehende Updates,
+Virenschutz- und Datensicherungs-Ampel, Gesundheitsscore):
+
+```
+curl -H "Authorization: Bearer $KEY" "$API/customers/12/rmm"
+```
+
 ## Fehler und Grenzen
 
 Fehler kommen immer gleich: `{"error": {"code": "…", "message": "…"}}`. Häufig:
@@ -128,14 +228,20 @@ Fehler kommen immer gleich: `{"error": {"code": "…", "message": "…"}}`. Häu
 | 403 | `insufficient_scope` | Dem Schlüssel fehlt der Bereich |
 | 403 | `forbidden` | Deiner Rolle fehlt das Recht (Feld `permission`) |
 | 403 | `ip_not_allowed` / `owner_inactive` | falsche IP-Adresse / Besitzer deaktiviert |
-| 404 | `not_found` | gibt es nicht oder du darfst es nicht sehen |
+| 403 | `policy_denied` | RMM: Richtlinie, Funktionsschalter, Notaus oder Vorfall-Modus erlauben es nicht; der Grund steht in `message` (Felder `policy` bzw. `flag`) |
+| 404 | `not_found` | gibt es nicht oder du darfst es nicht sehen (auch: Kunde nicht im Kundenstamm) |
 | 400 | `validation_error` | Eingabe ungültig, `message` sagt, was |
+| 409 | `conflict` | geht im aktuellen Zustand nicht (z. B. Agent in Quarantäne, Job über 50 Geräte) |
+| 409 | `not_resolvable` | RMM: Sonderalarm, schließt nur mit seinem Zustand |
+| 202 | `held` (kein Fehler) | RMM: Bedenkzeit, `data.status` ist `held`, `data.releaseAt` sagt ab wann |
 | 422 | `idempotency_mismatch` | Idempotency-Key schon für eine andere Anfrage benutzt |
 | 429 | `rate_limited` | zu viele Aufrufe; nach `Retry-After` Sekunden erneut |
 | 503 | `permissions_unavailable`, `owner_unknown` | Einstellungen gerade nicht erreichbar, gleich erneut |
+| 503 | `upstream_unavailable` | die Dokumentation ist gerade nicht erreichbar |
 
 Standardgrenze: **120 Aufrufe je Minute und Schlüssel** (Kopfzeilen `X-RateLimit-Limit` und
-`X-RateLimit-Remaining`). Die API ist für Server gedacht; aus einer fremden Webseite im Browser
+`X-RateLimit-Remaining`), RMM-Handlungen zusätzlich **60 je Minute**. Alle Zeitpunkte sind
+ISO 8601 in UTC. Die API ist für Server gedacht; aus einer fremden Webseite im Browser
 heraus wird sie abgelehnt.
 
 # Webhooks
@@ -188,6 +294,7 @@ zeigt sie nach Werkzeug gruppiert. Sie kommen über den Kundenstamm (das gemeins
 |---|---|---|
 | Service Desk | `ticket.closed`, `ticket.sla_at_risk`, `ticket.assigned`, `ticket.csat_answered`, `ticket.recurrence_detected` (wiederkehrende Störung erkannt) | Ticket sichtbar wie in der Liste |
 | Dokumentation | `device.offline`, `device.online`, `device.created`, `device.linked`, `alarm.raised`, `alarm.resolved`, `backup.failed`, `backup.ok_again`, `av.threat`, `patch.failed`, `device.health_dropped` | RMM ansehen |
+| Dokumentation | `command.finished` (Befehl von Hand oder über die API fertig: Gerät, Befehl, Zustand, Exit-Code — nie die Ausgabe), `job.finished` (Joblauf fertig: Zustand und Zähler je Ergebnis) | RMM ansehen |
 | Dokumentation | `credential.viewed` (nur wer welche Zugangsdaten aufgedeckt hat, nie der Inhalt) | Passwörter sehen |
 | Monitoring | `monitor.failed`, `monitor.recovered`, `backup.heartbeat.missed` | – |
 | Kundenstamm | `customer.created`, `customer.updated`, `customer.merged`, `customer.deleted`, `customer.restored`, `customer.purged` | – |

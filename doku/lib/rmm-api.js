@@ -531,15 +531,19 @@ function createLoopback(app, { secret, nonce }) {
   async function call({ method, path, body, actor, keyName, requestId }) {
     const s = await server();
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
-    const headers = {
-      "X-Internal-Auth": secret,
-      "X-Authentik-Username": enc(actor),
-      "X-Authentik-Name": enc(actor),
-      "X-Authentik-Groups": "",
-      "Sec-Fetch-Site": "same-origin",
-      "X-Via-Api": `${nonce}.${encodeURIComponent(String(keyName || "").slice(0, 80))}`,
-      Accept: "application/json",
-    };
+    // App-Sperre mit dem eigenen INTERNAL_SECRET (dauerhaft, wie Caddy) — gesetzt von serviceHeaders.
+    const headers = require("./service-auth").serviceHeaders("doku", {
+      legacySecret: secret,
+      iss: "doku",
+      headers: {
+        "X-Authentik-Username": enc(actor),
+        "X-Authentik-Name": enc(actor),
+        "X-Authentik-Groups": "",
+        "Sec-Fetch-Site": "same-origin",
+        "X-Via-Api": `${nonce}.${encodeURIComponent(String(keyName || "").slice(0, 80))}`,
+        Accept: "application/json",
+      },
+    });
     if (requestId) headers["X-Request-Id"] = String(requestId).slice(0, 64);
     if (payload) {
       headers["Content-Type"] = "application/json";

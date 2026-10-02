@@ -8,6 +8,23 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Neu (RMM-Lücken, Paket api-rmm, 2026-10-02)
+- **Öffentliche API – RMM**: neue Bereiche `rmm:read`, `rmm:alerts`, `rmm:actions`, `rmm:jobs`, `rmm:scripts`
+  (Handeln am Gerät nur zusammen mit `devices:read`). Routen unter `/api/public/v1`: `GET /devices/{id}/inventory`,
+  `…/software`, `…/policy` (Herkunft je Wert), `POST /devices/{id}/actions` (reboot, shutdown, wake, patch_scan,
+  patch_install, inventory, metrics, service_restart), `POST /devices/{id}/scripts/{scriptId}/run`, `GET /alerts`
+  (Cursor), `GET /alerts/{id}`, `POST /alerts/{id}/ack|resolve`, `GET /scripts` (ohne Skripttext),
+  `GET /commands/{id}` (Ausgabe ≤ 16 KB), `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/run` (≤ 50 Geräte),
+  `GET /jobs/runs/{runId}`, `GET /customers/{id}/rmm`. Neue Fehlercodes `policy_denied`, `not_resolvable`, Bedenkzeit
+  als `202` mit `status: held` und `releaseAt`. Eigenes Rate-Limit für Handlungen (60/min, `API_ACTION_RATE_MAX`).
+- **doku**: interne Routen `/api/internal/rmm/api/*` (nur tickets, nur Dienst-Token). Jede Handlung läuft über die
+  Route der Oberfläche als Besitzer des Schlüssels (Recht, Richtlinie, Flags, Neustart-Bremse, Bedenkzeit), dazu
+  für die API: Demo-Kunden gesperrt, Notaus und Vorfall-Modus lehnen ab. Befehle tragen `source: api` (Bedenkzeit
+  wie von Hand), der Verlauf „via api (Schlüsselname)“. `POST /api/rmm/jobs/:id/run` nimmt optional `agentIds`
+  (Teilmenge der Ziele).
+- **Ereignisse**: `command.finished` (Befehl von Hand/über die API, ohne Ausgabe) und `job.finished` im Katalog,
+  als Webhook abonnierbar. Handbuch „API und Webhooks“ um RMM ergänzt.
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt

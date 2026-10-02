@@ -1212,6 +1212,7 @@ function seedTelefonie(db, now, dryRun, summary) {
 // Demo-Webhook auf example.com (auflösbar). Sein Signatur-Geheimnis wird mit dem Server-Schlüssel gesiegelt,
 // fehlt der Schlüssel, bleibt ein Platzhalter („Geheimnis erneuern“ ersetzt ihn). Erkannt am Namen + demo = 1.
 const DEMO_API_KEY = "Demo: n8n Ticket-Import";
+const DEMO_API_KEY_RMM = "Demo: RMM-Überwachung (Alarme)";
 const DEMO_WEBHOOK = "Demo: neue Tickets an n8n";
 
 function seedApi(db, now, dryRun, summary) {
@@ -1226,6 +1227,18 @@ function seedApi(db, now, dryRun, summary) {
         `INSERT INTO api_keys (public_id, key_hash, key_hint, name, owner, owner_name, scopes_json, ip_allowlist_json, expires_at, demo, created_by, created_at)
          VALUES (?, ?, ?, ?, 'a.schmidt', 'Anna Schmidt', ?, '[]', ?, 1, 'demo', ?)`
       ).run(publicId, hash, `sdk_${publicId}…demo`, DEMO_API_KEY, JSON.stringify(["tickets:read", "tickets:write", "customers:read"]), now + 365 * DAY, now);
+    }
+  }
+  // Paket api-rmm: Demo-Schlüssel mit RMM-Bereichen (zeigt die neuen Bereiche in der Liste; ebenso ohne Klartext).
+  if (!db.prepare("SELECT 1 FROM api_keys WHERE name = ? AND demo = 1").get(DEMO_API_KEY_RMM)) {
+    summary.apiKeysCreated++;
+    if (!dryRun) {
+      const publicId = crypto.randomBytes(6).toString("hex");
+      const hash = crypto.createHash("sha256").update(crypto.randomBytes(32)).digest("hex");
+      db.prepare(
+        `INSERT INTO api_keys (public_id, key_hash, key_hint, name, owner, owner_name, scopes_json, ip_allowlist_json, expires_at, demo, created_by, created_at)
+         VALUES (?, ?, ?, ?, 'a.schmidt', 'Anna Schmidt', ?, '["203.0.113.0/24"]', ?, 1, 'demo', ?)`
+      ).run(publicId, hash, `sdk_${publicId}…demo`, DEMO_API_KEY_RMM, JSON.stringify(["devices:read", "customers:read", "rmm:read", "rmm:alerts"]), now + 180 * DAY, now);
     }
   }
   // Demo-Webhook: Ziel auf example.com (löst auf, damit sich das Formular ohne Fehler speichern
