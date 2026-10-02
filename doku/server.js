@@ -46,6 +46,7 @@ const policies = require("./policies");
 const featureFlags = require("./feature-flags");
 const rateLimit = require("./rate-limit");
 const metrics = require("./metrics");
+const queueMetrics = require("./lib/queue-metrics");
 const rmmMonitor = require("./rmm-monitor");
 const rmmRoutes = require("./rmm-routes");
 const rmmReconcile = require("./lib/rmm-reconcile");
@@ -470,14 +471,11 @@ app.use((req, res, next) => {
 // bekommt hier bewusst nichts — Betriebszahlen sind kein Doku-Inhalt.
 app.get("/metrics", async (req, res) => {
   if (headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username")) return res.status(404).end();
-  const q = await pool.query(
-    `SELECT count(*)::int AS queued,
-            COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at))), 0)::int AS oldest
-       FROM rmm_commands WHERE status = 'queued'`
-  );
+  // Wartend = ein echter Agent könnte abholen: ohne Demo-Kunden und ohne abgelaufene Befehle (lib/queue-metrics.js).
+  const q = await queueMetrics.queueGauges(pool);
   res.type("text/plain; version=0.0.4").send(metrics.render({
-    commands_queued: q.rows[0].queued,
-    commands_oldest_queued_seconds: q.rows[0].oldest,
+    commands_queued: q.queued,
+    commands_oldest_queued_seconds: q.oldest,
     db_pool_total: pool.totalCount, db_pool_idle: pool.idleCount, db_pool_waiting: pool.waitingCount,
   }));
 });
