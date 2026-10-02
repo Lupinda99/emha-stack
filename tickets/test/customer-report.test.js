@@ -563,8 +563,9 @@ test("Rechte: GET /api/reports/monatsuebersicht.csv verlangt abrechnung.sehen (w
 
 // Entscheidung der Nachbesserung Welle G (Befund 2, Teil 2): Eine Rolle ohne „RMM ansehen“ (rmm.view) darf den Kundenbericht weiter
 // erzeugen. Er ist eine Lieferung an den Kunden mit Zahlen aus dem RMM (Geräte, Patch-Stand, Sicherung, Virenschutz,
-// Grundschutz), keine RMM-Bedienung: kein Gerätename, keine Alarmliste, keine Zugangsdaten, nichts zum Anfassen. Das Recht dafür ist
-// abrechnung.sehen. Dieser Test hält die Entscheidung fest — wer sie ändern will, ändert sie bewusst und hier.
+// Grundschutz, Anzahl offener Alarme), keine RMM-Bedienung: keine Alarmliste, keine Zugangsdaten, nichts zum Anfassen. (Einzelne Geräte
+// nennt nur der Abschnitt Fristen: „Garantie <Gerät>“ — das ist Dokumentation, kein RMM-Wert.) Das Recht dafür ist abrechnung.sehen.
+// Dieser Test hält die Entscheidung fest — wer sie ändern will, ändert sie bewusst und hier.
 test("Rechte: Kundenbericht (Bildschirm, PDF, Portal-Freigabe) hängt an Abrechnung, nie an einem RMM-Recht", () => {
   for (const [method, route] of [["GET", "/api/reports/monatsbericht"], ["GET", "/api/reports/monatsbericht.pdf"], ["GET", "/api/reports/monatsuebersicht.csv"], ["POST", "/api/reports/monatsbericht/portal"]]) {
     const keys = permissions.ruleFor(method, route);
