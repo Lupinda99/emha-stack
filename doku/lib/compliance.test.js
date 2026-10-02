@@ -240,6 +240,41 @@ test("Firewall: alle drei Profile — aus dem Sicherheitsblock, der Virenschutz-
   assert.equal(ev("firewall_all_profiles", {}, {}).state, "unknown");
 });
 
+// Nachbesserung Welle G (Review-Rest): „mindestens ein Profil aus = Abweichung“ gilt auch, wenn der Agent die übrigen Profile nicht lesen
+// konnte (null). Vorher zählte eine Teilangabe als unvollständig und wurde übergangen — eine ausgeschaltete Firewall blieb unbemerkt.
+test("Firewall: ein Profil ausdrücklich aus = Abweichung, auch wenn andere Profile nicht gemeldet sind", () => {
+  const partialOff = ev("firewall_all_profiles", {}, sec({ firewall_profiles: { domain: true, private: null, public: false } }));
+  assert.equal(partialOff.state, "deviation");
+  assert.match(partialOff.detail.text, /Aus: Öffentlich/);
+  assert.match(partialOff.detail.text, /Privat nicht gemeldet/, "was fehlt, steht im Befund");
+  assert.equal(partialOff.detail.source, "agent");
+  const two = ev("firewall_all_profiles", {}, sec({ firewall_profiles: { domain: false, private: null, public: false } }));
+  assert.match(two.detail.text, /Aus: Domäne, Öffentlich/);
+  // Die Teilangabe des Agenten geht vor den übrigen Quellen: ein „alles an“ aus den Messwerten übertönt sie nicht.
+  const overMetrics = ev("firewall_all_profiles", {}, { ...sec({ firewall_profiles: { domain: null, private: true, public: false } }), metrics: { at: ago(0.01), firewallOk: true } });
+  assert.equal(overMetrics.state, "deviation");
+  // Auch die Virenschutz-Überwachung als Quelle.
+  const viaAv = ev("firewall_all_profiles", {}, { av: { at: ago(0.1), status: "ok", firewallProfiles: { domain: true, private: false, public: null } } });
+  assert.equal(viaAv.state, "deviation");
+  assert.equal(viaAv.detail.source, "av");
+  assert.match(viaAv.detail.text, /Aus: Privat/);
+});
+
+test("Firewall: eine Teilangabe OHNE ausdrückliches aus ist weder erfüllt noch Abweichung — die nächste Quelle entscheidet, sonst unbekannt", () => {
+  const partialOn = { firewall_profiles: { domain: true, private: null, public: true } };
+  assert.equal(ev("firewall_all_profiles", {}, sec(partialOn)).state, "unknown");
+  assert.equal(ev("firewall_all_profiles", {}, { ...sec(partialOn), metrics: { at: ago(0.01), firewallOk: true } }).state, "ok", "Messwerte entscheiden");
+  assert.equal(ev("firewall_all_profiles", {}, sec({ firewall_profiles: { domain: null, private: null, public: null } })).state, "unknown");
+  assert.equal(ev("firewall_all_profiles", {}, sec({ firewall_profiles: null })).state, "unknown");
+  assert.equal(ev("firewall_all_profiles", {}, sec({ firewall_profiles: { domain: true, private: true, public: true } })).detail.text, "Alle Profile an (Domäne, Privat, Öffentlich)", "vollständig an: Text unverändert");
+});
+
+test("Firewall: veraltete Sicherheitsangaben zählen nicht, auch mit einem Profil aus", () => {
+  const stale = { security: { ...sec({ firewall_profiles: { domain: true, private: true, public: false } }).security, collected_at: ago(40) } };
+  assert.notEqual(ev("firewall_all_profiles", {}, stale).state, "deviation");
+  assert.equal(ev("firewall_all_profiles", {}, stale).state, "unknown");
+});
+
 // --- Sicherheitsblock des Inventars ------------------------------------------------------------------
 test("Sicherheitsblock: nur bekannte Felder mit passendem Typ, Listen gekappt, Zeit nicht in der Zukunft", () => {
   assert.equal(C.normalizeSecurity(null), null);
