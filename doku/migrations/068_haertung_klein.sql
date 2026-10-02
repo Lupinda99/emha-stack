@@ -59,3 +59,16 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS trg_rmm_enrollment_expiry ON rmm_enrollment_profiles;
 CREATE TRIGGER trg_rmm_enrollment_expiry BEFORE INSERT ON rmm_enrollment_profiles
   FOR EACH ROW EXECUTE FUNCTION rmm_enrollment_expiry_guard();
+
+-- 2. Schwärzen im zentralen Protokoll beim endgültigen Löschen (Paket H1, Punkt 3;
+--    docs/betrieb/aufbewahrung.md). purgeDeletedCustomers() merkt sich die zentrale Kennung des
+--    abgeräumten Kunden hier und meldet sie settings (POST /api/internal/audit/redact, Dienst-Token,
+--    lib/audit-redact.js). Die Zeile verschwindet erst nach Bestätigung; antwortet settings nicht,
+--    versucht es der stündliche Aufräumlauf erneut. Nur die Kennung, nie ein Name.
+CREATE TABLE IF NOT EXISTS audit_redact_queue (
+  central_id  TEXT PRIMARY KEY,
+  queued_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  last_try_at TIMESTAMPTZ,
+  last_error  TEXT NOT NULL DEFAULT ''
+);

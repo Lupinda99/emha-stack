@@ -23,6 +23,13 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   fehlt einer bestehenden Installation die Standard-Rolle noch, bekommt sie `rmm.view` mit. doku rechnet die
   Rechte jetzt in `permissions.resolvePermissions` (rmm-*-Gruppen behalten die Sicht). Ohne das Recht: 403 mit
   „RMM ansehen“ und die Sperrseite „Kein Zugriff“.
+- **Zentrales Protokoll – Schwärzen beim endgültigen Löschen, Aufbewahrung an**: neuer interner Endpunkt
+  `POST /api/internal/audit/redact` in settings (nur Dienst-Token; Kundenstamm = alle Apps, doku = nur die
+  doku-Kopie), Hash-Kette bleibt gültig, Schwärzungen gelten auch für später eingesammelte Zeilen
+  (`audit_central_redactions`). customers merkt beim Purge vor (`meta.audit_redact_pending`, täglicher
+  Wiederholversuch), doku beim Leeren seines Papierkorbs (`audit_redact_queue`, Migration 068, stündlich).
+  Aufbewahrung 730 Tage jetzt mit Löschen als Vorgabe (nicht gesetzt = an, ausdrücklich `false` bleibt aus);
+  Nachweise der Export-Pakete (`CUSTOMERS_EXPORT_DIR`) nach 90 Tagen weg. Neu: `docs/betrieb/aufbewahrung.md`.
 
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die

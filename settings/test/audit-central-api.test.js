@@ -69,12 +69,13 @@ test("Abholen, Liste mit Filtern und Normalisierung, Stand je App", async () => 
   assert.ok(bad.data.fields.from);
 });
 
-test("Meta: Quellen mit Stand, Aufbewahrung nur zur Anzeige, Kundennamen", async () => {
+test("Meta: Quellen mit Stand, Aufbewahrung (Vorgabe an seit H1), Kundennamen", async () => {
   const m = await call("GET", "/api/audit/central/meta");
   assert.equal(m.status, 200);
   const portal = m.data.sources.find((s) => s.app === "portal");
   assert.equal(portal.configured, false);
-  assert.deepEqual(m.data.retention, { days: 730, deleteEnabled: false });
+  // Paket H1: Löschen älterer Einträge ist ab Werk an (nur mit Tagesanker), solange niemand es ausschaltet.
+  assert.deepEqual(m.data.retention, { days: 730, deleteEnabled: true });
   assert.deepEqual(m.data.customers.find((c) => c.id === "kunde-a"), { id: "kunde-a", name: "Musterbau GmbH" });
   assert.deepEqual(m.data.customers.find((c) => c.id === "kunde-b"), { id: "kunde-b", name: "" });
   assert.ok(m.data.apps.includes("doku"));

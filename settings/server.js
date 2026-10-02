@@ -153,6 +153,9 @@ function createApp(options = {}) {
   // Proxy-Geheimnis (Caddy).
   // Alte Geheimnis-Matrix für /api/internal/* (Übergang): true, wenn das Geheimnis diesen Pfad öffnet.
   function legacyInternalAllowed(req, p, matches) {
+    // Paket H1: Schwärzen im zentralen Protokoll nur mit Dienst-Token — der Absender (doku oder
+    // Kundenstamm) bestimmt den Umfang; ein geteiltes Geheimnis sagt nicht, wer fragt.
+    if (/^\/api\/internal\/audit\/redact\/*$/.test(p)) return false;
     // Vor der allgemeinen Prüfung: hier gilt NUR das eigene Geheimnis, nie SETTINGS_INTERNAL_SECRET.
     if (p === "/api/internal/m365" || p.startsWith("/api/internal/m365/")) return req.method === "GET" && matches(m365SecretOf());
     // Aufmerksamkeit der Console (Paket secret-hygiene): nur der Fan-out des Kundenstamms.
@@ -997,6 +1000,20 @@ function createApp(options = {}) {
     const v = await auditCentral.verify(db);
     audit(req, { action: "audit.central.verify", target: "Zentrales Protokoll", after: { ergebnis: v.ok ? "unverändert" : "verändert", zeilen: v.rows, ab: v.firstBrokenId, anker: v.anchors } });
     res.json(v);
+  });
+  // Endgültig gelöschter Kunde (Paket H1, docs/betrieb/aufbewahrung.md): Details im zentralen
+  // Protokoll schwärzen, die Hash-Kette bleibt gültig (sie läuft über detail_sha256). Nur mit
+  // Dienst-Token von doku oder dem Kundenstamm (lib/internal-callers.js; die Geheimnis-Matrix oben
+  // lässt diesen Pfad nie zu). doku schwärzt nur seine eigene Kopie, der Kundenstamm alle Apps.
+  app.post("/api/internal/audit/redact", (req, res) => {
+    if (req.serviceAuthVia !== "token" || !req.serviceCaller) return res.status(403).type("text/plain").send("Forbidden");
+    const v = auditCentral.validateRedact(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const scope = auditCentral.redactScopeFor(req.serviceCaller);
+    const n = auditCentral.redact(db, { customerCentralId: v.value.customerCentralId, app: scope, requestedBy: req.serviceCaller });
+    audit({ actor: `dienst:${req.serviceCaller}`, action: "audit.central.redact", target: "Zentrales Protokoll",
+      after: { kunde: v.value.customerCentralId, bereich: scope || "alle Apps", geschwaerzt: n } });
+    res.json({ redacted: n, scope: scope || "alle" });
   });
   app.post("/api/audit/central/collect", requireAdmin, async (req, res) => {
     const result = await collector.runOnce();

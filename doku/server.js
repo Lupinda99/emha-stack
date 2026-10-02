@@ -36,6 +36,7 @@ const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
 const assistantForeign = require("./lib/assistant-foreign");
 const commandQueue = require("./command-queue");
 const enrollGuard = require("./lib/enroll-guard");
+const auditRedact = require("./lib/audit-redact");
 const policyStore = require("./policy-store");
 const policies = require("./policies");
 const featureFlags = require("./feature-flags");
@@ -1557,7 +1558,7 @@ app.post("/api/customers/:id/restore", async (req, res) => {
 // genau das gelernt), dann der Kunde per CASCADE. Läuft aus dem Aufräumjob.
 async function purgeDeletedCustomers() {
   const due = await pool.query(
-    `SELECT id, name FROM customers WHERE deleted_at IS NOT NULL AND deleted_at < now() - ($1 || ' days')::interval`,
+    `SELECT id, name, central_id FROM customers WHERE deleted_at IS NOT NULL AND deleted_at < now() - ($1 || ' days')::interval`,
     [String(CUSTOMER_PURGE_DAYS)]
   );
   for (const c of due.rows) {
@@ -1597,10 +1598,17 @@ async function purgeDeletedCustomers() {
       }
     }
 
+    // Paket H1: die doku-Kopie im zentralen Protokoll (settings) schwärzen — vormerken, bevor die
+    // Zeile mit der zentralen Kennung verschwindet; gemeldet wird unten bzw. im Aufräumlauf.
+    const redactQueued = await auditRedact.queue(pool, c.central_id).catch((err) => {
+      console.error("Schwärzung vormerken:", err.message);
+      return false;
+    });
     await pool.query(`DELETE FROM customers WHERE id = $1`, [c.id]);
     await logAudit(pool, { customerId: null, customerName: c.name, entityType: "customer", entityName: c.name,
-      action: "purged", detail: `Endgültig entfernt, ${CUSTOMER_PURGE_DAYS} Tage nach dem Löschen`, actor: "system" });
+      action: "purged", detail: `Endgültig entfernt, ${CUSTOMER_PURGE_DAYS} Tage nach dem Löschen${redactQueued ? "; Details im zentralen Protokoll werden geschwärzt" : ""}`, actor: "system" });
   }
+  if (due.rows.length) await auditRedact.flush(pool).catch((err) => console.error("Schwärzung melden:", err.message));
   return due.rows.length;
 }
 
@@ -4984,6 +4992,8 @@ setInterval(async () => {
   } catch (err) {
     console.error("Aufräumen fehlgeschlagen:", err.message);
   }
+  // Paket H1: noch nicht bestätigte Schwärzungen im zentralen Protokoll erneut melden (wirft nie).
+  await auditRedact.flush(pool);
 }, RETENTION_INTERVAL_MS).unref();
 
 // Distinct domain names documented across a customer's Standorte — used purely as a display hint

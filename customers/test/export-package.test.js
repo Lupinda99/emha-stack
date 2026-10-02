@@ -179,6 +179,21 @@ test("Aufräumjob: abgelaufene und verwaiste Pakete weg, fremde Dateien und fris
   assert.ok(!fs.existsSync(path.join(EXPORT_DIR, created.file)), "nach 24 h abgelaufen");
 });
 
+test("Aufbewahrung (Paket H1): Nachweis eines Pakets 90 Tage, danach auch die Zeile", () => {
+  const db = getDb();
+  const now = Date.now();
+  const DAY = 24 * 3600 * 1000;
+  const ins = db.prepare("INSERT INTO export_packages (customer_id, file, created_at, expires_at, deleted_at) VALUES (?, ?, ?, ?, ?)");
+  const old = `${customer.id}-${PKG.stamp(now - 91 * DAY)}.zip`;
+  const young = `${customer.id}-${PKG.stamp(now - 89 * DAY)}.zip`;
+  ins.run(customer.id, old, now - 91 * DAY, now - 90 * DAY, now - 90 * DAY);
+  ins.run(customer.id, young, now - 89 * DAY, now - 88 * DAY, now - 88 * DAY);
+  PKG.cleanupExports(db, EXPORT_DIR, { now });
+  assert.equal(PKG.RECORD_KEEP_DAYS, 90);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM export_packages WHERE file = ?").get(old).n, 0, "älter als 90 Tage: Zeile weg");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM export_packages WHERE file = ?").get(young).n, 1, "jünger: Nachweis bleibt");
+});
+
 test("endgültiges Löschen des Kunden entfernt Pakete und Einrichtungszustand", async () => {
   const c = (await call("POST", "/api/customers", { body: { name: "Weg Damit GmbH" } })).data.customer;
   const p = (await call("POST", `/api/customers/${c.id}/export-package`)).data.package;

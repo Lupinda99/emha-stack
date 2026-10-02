@@ -17,6 +17,7 @@
 const { nextVersion, logChange, getMeta, setMeta } = require("./db");
 const purgeQueue = require("./portal-purge-queue");
 const ticketScrub = require("./ticket-scrub-queue");
+const auditRedact = require("./audit-redact-queue");
 const changes = require("./changes");
 
 const TRASH_DAYS_DEFAULT = 30;
@@ -126,6 +127,9 @@ function purgeCustomerRow(db, row, { actor = null, app = null, now = Date.now() 
      WHERE id = ?`
   ).run(now, now, nextVersion(db), row.id);
   logChange(db, row.id, { actor, app, ts: now, summary: "Endgültig gelöscht" });
+  // Paket H1: Details dieses Kunden im zentralen Protokoll (settings) in allen Apps schwärzen —
+  // vorgemerkt im selben Schreibvorgang, gemeldet von auditRedact.retry (Aufrufer bzw. täglicher Lauf).
+  auditRedact.queue(db, row.id);
   return db.prepare("SELECT * FROM customers WHERE id = ?").get(row.id);
 }
 
@@ -180,6 +184,8 @@ function schedulePurge(db, { intervalMs = DAY_MS, log = console, extra = null, p
     }
     // Re-Audit R2, R-T3: Anonymisierungen, die der Service Desk noch nicht bestätigt hat.
     ticketScrub.retry(db, { log }).catch((err) => log.error("customers: Anonymisierung im Service Desk fehlgeschlagen:", err));
+    // Paket H1: Schwärzungen im zentralen Protokoll, die settings noch nicht bestätigt hat.
+    auditRedact.retry(db, { log }).catch((err) => log.error("customers: Schwärzung im zentralen Protokoll fehlgeschlagen:", err));
     if (typeof extra === "function") {
       try {
         extra(db);
