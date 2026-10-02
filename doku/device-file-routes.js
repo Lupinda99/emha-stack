@@ -413,6 +413,11 @@ function allDevicesBaseSql(activeOnly) {
                         WHERE gd2.customer_id = r.customer_id AND gd2.linked_device_id = d.id::text)`;
 }
 
+// Gruppenkennungen aus ?group=a,b (höchstens 20, nur Kennungszeichen); Unbekanntes trifft einfach nichts.
+function parseGroupIds(value) {
+  return String(value || "").split(",").map((s) => s.trim()).filter((s) => /^[A-Za-z0-9_-]{1,64}$/.test(s)).slice(0, 20);
+}
+
 // Filter aus der Anfrage → WHERE-Teile und Parameter (ab $1). Unbekanntes wird ignoriert.
 function allDevicesFilter(f) {
   const where = [];
@@ -428,6 +433,10 @@ function allDevicesFilter(f) {
   if (f.location) where.push(`e.location = ${add(String(f.location))}`);
   const cust = Number(f.customer);
   if (Number.isInteger(cust) && cust > 0) where.push(`e.customer_id = ${add(cust)}`);
+  // Kundengruppen (Migration 074): Geräte der Kunden, die in MINDESTENS einer der Gruppen sind. Der Geltungsbereich
+  // bleibt wie heute — das ist nur ein weiterer Filter, kein Scope.
+  const groupIds = parseGroupIds(f.group);
+  if (groupIds.length) where.push(`e.customer_id IN (SELECT m.customer_id FROM customer_group_members m WHERE m.group_id = ANY(${add(groupIds)}::text[]))`);
   const online = "e.agent_seen > now() - interval '10 minutes'";
   const offline = "(e.agent_seen IS NULL OR e.agent_seen < now() - interval '30 minutes')";
   if (f.agent === "any") where.push("e.agent_id IS NOT NULL");
@@ -636,7 +645,7 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     try {
     const problemKeys = healthFlag ? rmmHealth.keysWithFlag(await rmmHealth.loadFlaggedFleet(pool), healthFlag) : undefined;
     const out = await queryDeviceFileItemsAllCustomers(pool, {
-      activeOnly: flag(q.activeOnly), q: q.q, type: q.type, location: q.location, customer: q.customer,
+      activeOnly: flag(q.activeOnly), q: q.q, type: q.type, location: q.location, customer: q.customer, group: q.group,
       agent: q.agent, alerts: flag(q.alerts), reboot: flag(q.reboot), problems: flag(q.problems),
       keys: index && state ? index.keys : undefined,
       problemKeys,
@@ -847,6 +856,7 @@ module.exports = {
   queryDeviceFileItemsAllCustomers,
   fleetStateIndex,
   allDevicesFilter,
+  parseGroupIds,
   allDevicesOrder,
   allDevicesStateCountsQuery,
   allDevicesBaseSql,

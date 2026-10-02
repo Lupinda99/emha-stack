@@ -234,6 +234,12 @@ async function attempt(db, rule, getSecret, msg, ctx) {
 }
 
 function logDelivery(db, ruleId, alertId, kind, r) {
+  // Ohne Alarm (Test, interne Meldung): alert_id bleibt NULL.
+  if (alertId == null) {
+    return db.query(
+      `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail, skipped) VALUES ($1, NULL, $2, $3, $4, $5)`,
+      [ruleId, kind, r.ok, r.detail, r.skipped === true]);
+  }
   return db.query(
     `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail, skipped) VALUES ($1, $2, $3, $4, $5, $6)`,
     [ruleId, alertId, kind, r.ok, r.detail, r.skipped === true]);

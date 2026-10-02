@@ -1138,12 +1138,15 @@ async function renderGlobalDeviceTable(query) {
   const filters = allDevicesFiltersFromQuery(query);
   const activeOnly = (query && query.get("aktive")) === "1";
   const token = dpRouteToken();
+  const groupData = await window.dokuCustomerGroups.load(api);
+  // Eine gelöschte Gruppe aus einer alten Adresse filtert nichts weg.
+  if (groupData) filters.group = window.dokuCustomerGroups.serializeIds(window.dokuCustomerGroups.knownOnly(window.dokuCustomerGroups.parseIds(filters.group), groupData.groups));
   const [first, prefs] = await Promise.all([api(allDevicesApiUrl(filters, activeOnly)), dtLoadPrefs()]);
   if (dpRouteMoved(token)) return;
   const data = await dtClampPage(filters, first, activeOnly);
   if (dpRouteMoved(token)) return;
   dtState = {
-    mode: "global", activeOnly, server: { filters, data }, items: data.items,
+    mode: "global", activeOnly, groupData, server: { filters, data }, items: data.items,
     selected: new Map(), prefs, columns: T.normalizeColumns(prefs, "global"), extras: null,
   };
   setHeaderPath(["RMM", "#/rmm"], "Geräte");
@@ -1155,6 +1158,7 @@ async function renderGlobalDeviceTable(query) {
     </div>
     <div class="work-body dt-body" id="dt-main">
       <div id="dt-states"></div>
+      <div id="dt-groups"></div>
       ${dtToolbarHtml()}
       ${dtBulkBarHtml()}
       <div class="table-wrap is-framed dt-wrap"><table class="data-table is-dense is-cards" id="dt-table"></table></div>
@@ -1163,7 +1167,21 @@ async function renderGlobalDeviceTable(query) {
   dtWireToolbar();
   dtWireBulk();
   dtRenderStates();
+  dtRenderGroups();
   dtRenderTable();
+}
+
+// Filter „Kundengruppe“ (Mehrfachauswahl) über der globalen Geräteliste; Auswahl in der Adresse (?gruppe=).
+function dtRenderGroups() {
+  const el = document.getElementById("dt-groups");
+  const s = dtState;
+  if (!el || !s || s.mode !== "global" || !s.groupData || !s.groupData.groups.length) return;
+  const GF = window.dokuCustomerGroups;
+  const f = s.server.filters;
+  GF.mount(el, {
+    groups: s.groupData.groups, selected: GF.parseIds(f.group), label: "Kundengruppe",
+    onChange: (ids) => { f.group = GF.serializeIds(ids); f.page = 1; dtReloadGlobal(); },
+  });
 }
 
 function dtGlobalToolbarHtml() {

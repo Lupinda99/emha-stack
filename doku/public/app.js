@@ -1338,6 +1338,8 @@ function dokuStartMoreMenuHtml() {
 // Sortierung der Kundenliste: modulweit wie kundenShowInactive (flüchtig, kein localStorage).
 // Standard „Dringlichkeit" — Kunden mit Alarmen oder nicht erreichbaren Agenten zuerst.
 let kundenSort = { field: "urgency", dir: "asc" };
+// Kundengruppen-Filter der Liste (Auswahl bleibt beim Neuzeichnen), siehe customer-groups-ui.js.
+let kundenGroupSel = [];
 
 // Kundenliste als sortierbare Tabelle (Design-Runde 2, Paket d2-doku; vorher eine Karte je Kunde).
 // Die Liste steht sofort mit Name und Nummer; Befund (Geräte, Alarme, letzte Änderung) und
@@ -1345,7 +1347,7 @@ let kundenSort = { field: "urgency", dir: "asc" };
 async function renderCustomerList() {
   setHeaderPath();
   view.innerHTML = loadingHtml("Lädt Kundenliste...");
-  const { customers: allCustomers } = await api("/api/customers");
+  const [{ customers: allCustomers }, groupData] = await Promise.all([api("/api/customers"), window.dokuCustomerGroups.load(api)]);
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
   const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);
   const L = window.dokuCustomerList;
@@ -1388,6 +1390,7 @@ async function renderCustomerList() {
       <div class="list-toolbar-filters">
         <label class="sr-only" for="kunden-sort">Sortierung</label>
         <select id="kunden-sort" title="Sortierung">${sortOptions}</select>
+        <div id="kunden-groups"></div>
         ${
           inactiveCount > 0
             ? `<label class="check"><input type="checkbox" id="kunden-show-inactive" ${kundenShowInactive ? "checked" : ""}> ${inactiveCount} inaktive anzeigen</label>`
@@ -1448,7 +1451,8 @@ async function renderCustomerList() {
     const activeRow = activeEl && activeEl.closest ? activeEl.closest("tr[data-customer-id]") : null;
     const focusId = activeRow ? activeRow.getAttribute("data-customer-id") : null;
     const focusMenu = !!(focusId && activeEl.closest(".row-menu-cell"));
-    const shown = L.sortCustomers(L.filterCustomers(rows, query), kundenSort.field, kundenSort.dir);
+    const shown = L.sortCustomers(L.filterCustomers(window.dokuCustomerGroups.filterRows(rows, kundenGroupSel, groupData && groupData.members), query), kundenSort.field, kundenSort.dir);
+    const narrowed = Boolean(query) || kundenGroupSel.length > 0;
     tbody.innerHTML = rows.length
       ? shown.map(rowHtml).join("")
       : `<tr><td colspan="7" class="muted">Kein aktiver Kunde — die inaktiven blendet das Kästchen oben ein.</td></tr>`;
@@ -1463,10 +1467,19 @@ async function renderCustomerList() {
       th.querySelector(".sort-arrow").textContent = active ? (kundenSort.dir === "asc" ? "↑" : "↓") : "";
     });
     document.getElementById("kunden-sort").value = kundenSort.field;
-    document.getElementById("kunden-count").textContent = query
+    document.getElementById("kunden-count").textContent = narrowed
       ? `${shown.length} von ${rows.length}`
       : `${rows.length} ${rows.length === 1 ? "Kunde" : "Kunden"}`;
-    document.getElementById("kunden-filter-empty").classList.toggle("hidden", shown.length > 0 || !query);
+    document.getElementById("kunden-filter-empty").classList.toggle("hidden", shown.length > 0 || !narrowed);
+  }
+  // Kundengruppen: Mehrfachauswahl als Chips (ohne Gruppen im Kundenstamm erscheint nichts).
+  let groupMount = null;
+  const groupHost = document.getElementById("kunden-groups");
+  if (groupHost && groupData && groupData.groups.length) {
+    groupMount = window.dokuCustomerGroups.mount(groupHost, { groups: groupData.groups, selected: kundenGroupSel, label: "Kundengruppe", onChange: (ids) => { kundenGroupSel = ids; draw(); } });
+    kundenGroupSel = groupMount.get();
+  } else {
+    kundenGroupSel = [];
   }
   draw();
 
@@ -1509,6 +1522,7 @@ async function renderCustomerList() {
   let kundenSearchTimeout;
 
   document.getElementById("kunden-filter-reset")?.addEventListener("click", () => {
+    if (groupMount) { groupMount.set([]); kundenGroupSel = []; }
     searchInput.value = "";
     searchInput.dispatchEvent(new Event("input"));
     searchInput.focus();

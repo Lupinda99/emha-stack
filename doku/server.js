@@ -58,6 +58,7 @@ const { auditSources } = require("./lib/audit-source");
 const { runDataMigrations } = require("./data-migrations");
 const searchLinks = require("./lib/search-links");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { createGroupsSync } = require("./lib/customer-groups-sync");
 const requestContext = require("./request-context");
 const trash = require("./trash");
 const { idParam } = require("./id-param");
@@ -596,6 +597,10 @@ const sync = createCustomerSync({
   log: console,
 });
 
+// Kundengruppen (Migration 074): eigener, schlanker Abgleich neben der gemeinsamen Bibliothek, die das Feld
+// `groups` nicht kennt (lib/customer-groups-sync.js). Läuft nach jedem Kunden-Abgleich.
+const groupsSync = createGroupsSync({ pool, baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET, log: console });
+
 // Die Bibliothek bietet keinen Haken für "es wurde gerade etwas zusammengeführt" — ihr eigener
 // Hintergrund-Timer (sync.start()) schluckt das Ergebnis jedes Pulls stillschweigend. sync.stop()
 // direkt nach dem ersten Pull (in initDb(), unten) kappt diesen Timer wieder; von da an treibt
@@ -605,6 +610,7 @@ let customersSyncTimer = null;
 async function pollCentralCustomers(reason) {
   try {
     const result = await sync.pull();
+    await groupsSync.pull();
     if (result && result.merges > 0) {
       console.warn(
         `customers-sync (doku): ${result.merges} Kunde(n) wurden im Kundenstamm zusammengeführt — ` +
@@ -623,6 +629,7 @@ async function startCentralCustomerSync() {
     return;
   }
   await sync.start(); // Übernahme (adopt) + erster Pull
+  await groupsSync.pull();
   sync.stop(); // Timer kappen — ab hier treibt pollCentralCustomers, siehe Kommentar oben
   customersSyncTimer = setInterval(() => pollCentralCustomers("timer"), 60000);
   if (typeof customersSyncTimer.unref === "function") customersSyncTimer.unref();
@@ -4833,6 +4840,7 @@ require("./network-routes").register(app, { pool, requirePermission, logAudit, c
 require("./rmm-admin-routes").register(app, { pool, requirePermission });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./customer-groups-routes").register(app, { pool });
 // Agent 2.6: Proben/SNMP/Hilfe/Geheimnisse vom Agenten, Neustart-Rückfragen, Softwarebestand, Schlüssel, SNMP
 require("./agent-extras").register(app, { pool, express, requireAgent: agentChannels.requireAgent, logAudit });
 // Alarm → Ticket (Paket alarm-ticket): Knopf am Alarm, Auto-Regel je Check (lib/alert-tickets.js).
