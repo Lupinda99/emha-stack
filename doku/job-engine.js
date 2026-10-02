@@ -279,12 +279,17 @@ async function onCommandFinished(db, command, { logAudit, reason = "" } = {}) {
 
 // Fertig, wenn kein Gerät mehr wartet oder läuft. Die Kopie der geheimen Parameter wird dabei
 // geleert — sie wird nicht mehr gebraucht (Kap. 88).
+// Genau der Aufruf, der den Lauf abschließt, meldet job.finished (Paket api-rmm; nicht abgewartet,
+// über den Pool von doku-events — nie über die Transaktion des Aufrufers).
 async function finishRunIfDone(db, runId) {
-  await db.query(
+  const { rows } = await db.query(
     `UPDATE rmm_job_runs SET finished_at = now(), secret_args = ''
       WHERE id = $1 AND finished_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM rmm_job_run_targets WHERE run_id = $1 AND status IN ('pending', 'running', 'held'))`,
+        AND NOT EXISTS (SELECT 1 FROM rmm_job_run_targets WHERE run_id = $1 AND status IN ('pending', 'running', 'held'))
+      RETURNING id, job_id, job_name, customer_id, trigger, started_by, cancelled_at,
+                (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = $1 GROUP BY status) x) AS counts`,
     [runId]);
+  if (rows && rows[0]) require("./lib/doku-events").jobFinished(db, rows[0], rows[0].counts);
 }
 
 // Zweite Stufe freigeben (R9): alle wartenden Geräte bekommen Schritt 1. Nur, solange der Lauf

@@ -63,6 +63,22 @@ test("Katalog: device.health_dropped (Gesundheitsscore, Paket D1) gehört doku, 
   assert.match(validateEvent(ev("device.health_dropped", { data: { device: "PC-1", score: "40" } })).error, /data.score muss vom Typ number/);
 });
 
+test("Katalog: command.finished und job.finished (Paket api-rmm) gehören doku, ohne Ausgabe, Recht rmm.view", () => {
+  const c = catalogEntry("command.finished");
+  assert.ok(c);
+  assert.equal(c.producer, "doku");
+  assert.deepEqual(c.fields, { device: "string", command: "string", status: "string" });
+  assert.equal(c.perm, "rmm.view");
+  const j = catalogEntry("job.finished");
+  assert.ok(j);
+  assert.equal(j.producer, "doku");
+  assert.deepEqual(j.fields, { job: "string", status: "string" });
+  assert.equal(j.perm, "rmm.view");
+  assert.equal(validateEvent(ev("command.finished"), { app: "doku" }).error, undefined);
+  assert.equal(validateEvent(ev("job.finished"), { app: "doku" }).error, undefined);
+  assert.match(validateEvent(ev("command.finished"), { app: "tickets" }).error, /gehört zu doku/);
+});
+
 // --- Validierung ----------------------------------------------------------------------------------
 test("Erzeuger: eine App darf nur ihre eigenen Typen senden", () => {
   assert.equal(validateEvent(ev("device.offline"), { app: "doku" }).error, undefined);
