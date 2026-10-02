@@ -34,8 +34,19 @@ test("Kette prüfen: Ergebnis als Wort mit Zeichen", () => {
   assert.match(P.verifyText({ ok: true, rows: 1234, redacted: 0, anchors: { checked: 3, broken: 0 } }), /^✓ Kette unverändert · 1\.234 Zeilen geprüft/);
   assert.match(P.verifyText({ ok: false, rows: 9, firstBrokenId: 7, anchors: { checked: 1, broken: 0 } }), /^! Kette verändert ab Zeile 7/);
   assert.match(P.verifyText({ ok: false, rows: 9, firstBrokenId: null, anchors: { checked: 2, broken: 1, firstBrokenDay: "2026-09-30" } }), /^! Tagesanker vom 30\.09\.2026 stimmt nicht/);
-  assert.match(P.verifyBadge({ ok: true, rows: 1, anchors: {} }), /class="badge badge-ok"/);
-  assert.match(P.verifyBadge({ ok: false, rows: 1, firstBrokenId: 1, anchors: {} }), /class="badge badge-danger"/);
+  assert.match(P.verifyBadge({ ok: true, rows: 1, anchors: {} }), /class="badge badge-ok badge-wrap"/);
+  assert.match(P.verifyBadge({ ok: false, rows: 1, firstBrokenId: 1, anchors: {} }), /class="badge badge-danger badge-wrap"/);
+});
+
+test("Ergebnis-Etikett: ein ganzer Satz darf umbrechen (zentrale .badge-wrap, kein App-CSS)", () => {
+  const tokens = fs.readFileSync(path.join(__dirname, "..", "..", "shared", "tokens.css"), "utf8");
+  const base = tokens.match(/\n\.badge \{[^}]*\}/)[0];
+  assert.match(base, /max-width:\s*100%/);
+  assert.match(base, /overflow-wrap:\s*anywhere/);
+  assert.match(tokens, /\.badge-wrap \{[^}]*white-space:\s*normal/);
+  for (const v of [null, { ok: true, rows: 3, anchors: {} }, { ok: false, rows: 3, firstBrokenId: 2, anchors: {} }]) {
+    assert.match(P.verifyBadge(v), /class="badge[^"]* badge-wrap"/);
+  }
 });
 
 test("Stand je App: nie nur Farbe", () => {

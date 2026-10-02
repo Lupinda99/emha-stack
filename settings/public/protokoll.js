@@ -35,7 +35,8 @@
     return "! Kette verändert";
   }
   function verifyBadge(v) {
-    const cls = !v ? "badge" : v.ok ? "badge badge-ok" : "badge badge-danger";
+    // badge-wrap: das Ergebnis ist ein ganzer Satz und darf auf dem Handy umbrechen (tokens.css).
+    const cls = !v ? "badge badge-wrap" : v.ok ? "badge badge-ok badge-wrap" : "badge badge-danger badge-wrap";
     return `<span class="${cls}" id="central-verify-result" role="status">${esc(verifyText(v))}</span>`;
   }
   function sourceBadge(s) {
