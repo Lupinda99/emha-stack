@@ -645,7 +645,7 @@ async function renderRmmMaintenance(query) {
       ${data.items.length ? `<div class="table-scroll"><table class="data-table is-cards">
         <caption class="sr-only">Wartungsfenster</caption>
         <thead><tr><th scope="col">Bereich</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Wann</th><th scope="col">Ende</th><th scope="col">Grund</th><th scope="col">Von</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${data.items.map((m) => dm.listRowHtml(m, ctx)).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>Keine Wartung ${all ? "eingetragen" : "aktiv oder geplant"}</h2><p>Alle Geräte melden Alarme wie gewohnt.</p></div>`}
+        <tbody>${data.items.map((m) => dm.listRowHtml(m, ctx)).join("")}</tbody></table></div>${dm.truncatedNoteHtml(data)}` : `<div class="empty-state"><h2>Keine Wartung ${all ? "eingetragen" : "aktiv oder geplant"}</h2><p>Alle Geräte melden Alarme wie gewohnt.</p></div>`}
     </section>
     ${may ? `<section class="card mt-4 mw-worklist-form">
       <h2>Kunde oder Standort in Wartung setzen</h2>

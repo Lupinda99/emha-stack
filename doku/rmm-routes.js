@@ -1018,7 +1018,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const all = String(req.query.all || "") === "1";
     const { rows } = await pool.query(
       `SELECT m.*, c.name AS customer_name, l.name AS location_name, gd.name AS device_name,
-              sm.id AS series_master_id, (${maintenance.ACTIVE_SQL("m")}) AS active
+              sm.id AS series_master_id, (${maintenance.ACTIVE_SQL("m")}) AS active,
+              count(*) OVER ()::int AS total_count
          FROM rmm_maintenance m JOIN customers c ON c.id = m.customer_id AND c.deleted_at IS NULL
          LEFT JOIN locations l ON l.id = m.location_id
          LEFT JOIN general_devices gd ON gd.id = m.general_device_id
@@ -1033,16 +1034,22 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                       AND COALESCE(m.recurrence->>'until', '9999-12-31') >= to_char(now() AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD')))
         ORDER BY (${maintenance.ACTIVE_SQL("m")}) DESC,
                  (m.recurrence IS NOT NULL AND m.ended_at IS NULL) DESC,
+                 -- Einzelfenster vor den Terminen einer Serie (Nachbesserung Welle G): jede Serie legt ihre Termine der nächsten
+                 -- sieben Tage als eigene Zeilen an, und viele Serien füllten die 200 Plätze, bevor ein später geplantes
+                 -- Einzelfenster drankam. Die Serie selbst steht schon als eigene Zeile (↻) in der Liste.
+                 (m.recurrence IS NULL AND m.series_id IS NULL AND m.ended_at IS NULL AND m.ends_at > now()) DESC,
                  (m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now()) DESC,
                  CASE WHEN m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now() THEN m.starts_at END ASC,
                  m.starts_at DESC
         LIMIT 200`,
       [customerId, deviceId, all]);
     const now = new Date();
-    const items = rows.map((m) => ({
+    // `total`: wie viele Zeilen es insgesamt gäbe; `truncated` sagt der Oberfläche, dass die Liste gekappt ist (nie stumm).
+    const total = rows.length ? rows[0].total_count : 0;
+    const items = rows.map(({ total_count: _t, ...m }) => ({
       ...m, state: maintenance.stateOf(m, now), recurrence_text: m.recurrence ? maintenanceSeries.describeRecurrence(m.recurrence) : "",
     }));
-    res.json({ items, scopes: maintenance.SCOPE_LABELS, maxDays: maintenance.MAX_DAYS });
+    res.json({ items, total, truncated: total > items.length, scopes: maintenance.SCOPE_LABELS, maxDays: maintenance.MAX_DAYS });
   });
 
   // Anlegen — einzeln oder für viele Geräte auf einmal (deviceIds, aus "Alle Geräte"). Mit `recurrence`

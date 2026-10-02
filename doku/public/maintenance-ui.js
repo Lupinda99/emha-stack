@@ -156,6 +156,14 @@
     return { payload: out };
   }
 
+  // Hinweis unter der Liste, wenn der Server sie gekappt hat (data: Antwort von GET /api/rmm/maintenance). Einzelfenster stehen
+  // vor den Terminen der Serien, deshalb fehlen im Zweifel nur Serientermine; der Kundenfilter engt die Liste ein.
+  function truncatedNoteHtml(data) {
+    if (!data || !data.truncated) return "";
+    const shown = Array.isArray(data.items) ? data.items.length : 0;
+    return `<p class="muted text-sm mt-3 mb-0" role="note">Angezeigt werden ${shown} von ${Number(data.total) || shown} Einträgen — Einzelfenster stehen vor den Terminen der Serien. Mit dem Kundenfilter wird die Liste kürzer.</p>`;
+  }
+
   // Rückmeldung nach dem Anlegen. out: Antwort des Servers ({ created, series?, text? }).
   function createdNotice(out) {
     const n = Number(out && out.created) || 0;
@@ -163,7 +171,7 @@
     return n === 1 ? "Wartung gestartet." : `Wartung für ${n} Geräte gestartet.`;
   }
 
-  const api = { WEEKDAYS, DURATIONS, MAX_DAYS, MAX_DURATION_MIN, scopeText, targetHref, stateBadgeHtml, rowActions, listRowHtml, payloadFromForm, seriesPatchFromForm, berlinToday, createdNotice, isSeries, isInstance, isLive };
+  const api = { WEEKDAYS, DURATIONS, MAX_DAYS, MAX_DURATION_MIN, scopeText, targetHref, stateBadgeHtml, rowActions, listRowHtml, payloadFromForm, seriesPatchFromForm, berlinToday, truncatedNoteHtml, createdNotice, isSeries, isInstance, isLive };
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.dokuMaintenance = api;
 })(typeof window !== "undefined" ? window : null);
