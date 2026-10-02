@@ -8,7 +8,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
-### Sicherheit (Netz-Segmentierung Stufe 1, Paket netz, 2026-10-02)
+### Welle I (2026-10-02): Netz-Segmentierung, Nachbesserung Welle G
+
+Aus den Paketen I1 Netz-Segmentierung Stufe 1 und Q2 Nachbesserung Welle G (aus Browser-Check und Review der
+Welle G, keine neuen Funktionen). Migration: doku 077.
+
+#### Sicherheit
 - **Docker-Netze nach Aufgabe getrennt** statt eines gemeinsamen Netzes `web`: `edge` (Caddy und Apps),
   `db` (Postgres ↔ know, doku, go, profile; ohne Internet), `auth-db` (Postgres ↔ Authentik; ohne
   Internet), `auth` (Caddy, authbrand, settings ↔ Authentik), `remote` (Caddy, doku ↔ MeshCentral).
@@ -22,6 +27,47 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - Betrieb: beim Ausrollen erzeugt `docker compose up -d` jeden Container einmal neu (kurze
   Unterbrechung). Kein Netz ist mehr extern — `install.sh` legt keins mehr an (früher `web`), das
   ungenutzte `netz_anlegen` ist entfallen. Keine Migration, keine neuen Env-Schlüssel.
+
+#### Behoben
+- **customers/doku/dashboard – RMM-Inhalte nur mit „RMM ansehen“** (mittel): Nutzer ohne `rmm.view` sahen die
+  Kennzahlen „Offene Alarme“ und „Geräte offline“, in „Offene Probleme“ die Einträge aus doku (Agent offline,
+  Virenschutz, Backup, verbotene Software, Zugänge, Abgleiche, Dauerwartung), Heute und Glocke sowie die Cockpit-Zeilen
+  „stille Rechner“. doku kennzeichnet jetzt seine Einträge mit dem nötigen Recht (`perm`; gesperrt ist der Vorgabewert,
+  frei bleiben nur Fristen für Lizenzen, Garantien, Ablaufdaten und Zugangsdaten-Erneuerung), customers filtert beim
+  Ausliefern je Aufrufer: eine Rechteänderung wirkt sofort, ohne Rechteauskunft bleibt es zu, Administratoren sehen alles,
+  `perm` verlässt den Kundenstamm nie. Das Dashboard blendet beide Kennzahlen ohne das Recht aus (Antwortfeld
+  `restricted`), statt ein „0 · Nichts offen“ zu zeigen. Mit Recht bleiben Zahlen und Einträge unverändert. Übergang
+  beim Ausrollen: ein doku ohne Kennzeichnung verliert für Nutzer ohne Recht trotzdem die bekannten RMM-Zeilen.
+  Handbuch „Benutzer und Rechte“ und „Anmelden und bedienen“.
+- **doku – Aktivitäten**: die Wartungs-Einträge heißen auch für Nutzer ohne RMM-Recht und auf der Scan-Seite „Wartung
+  gestartet“, „Wartung beendet“, „Wartungsserie angelegt/gelöscht …“ statt `maintenance-started` (eine Wörterliste
+  für Feed und Verlauf; Unbekanntes heißt „Geändert“, nie der rohe Schlüssel).
+- **doku – Karte Grundschutz auf der Geräteseite**: erfüllte Regeln sind unter „n erfüllt“ eingeklappt; Abweichungen
+  und Unbekanntes bleiben sichtbar.
+- **doku – Editor „Soll-Vorgaben“**: Speichern und Abbrechen stehen in einem fixierten Fuß (immer sichtbar, auch im
+  Formular mit Raster), die Regelblöcke füllen zwei Spalten ohne Lücken, Schwere und „Gilt für“ stehen ab 560 px
+  nebeneinander, auf dem Handy untereinander und kompakt. Bausteine `.dialog-foot`, `.field-groups.is-columns`,
+  `.field-row.is-1-2` in `tokens.css`, beschrieben in `design.html`.
+- **doku – Wartungsdialog**: prüft vorab im Dialog, ob ein Fenster länger als 30 Tage dauert, ob das Enddatum der
+  Serie in der Vergangenheit liegt und ob die Serie die ganze Woche abdeckt (mit den Texten des Servers); lehnt der Server
+  ab, bleibt der Dialog offen, die Eingaben bleiben, der Fehlertext steht im Dialog.
+- **doku – Lagebild-Karte Grundschutz**: die Zeile „Kunde · Vorgabe · seit“ bricht um (ab 641 px) und trägt den ganzen
+  Text als Hinweis, statt abgeschnitten zu werden; das Handy bleibt wie bisher.
+- **doku – „n Geräte nicht abgleichbar (Fernsteuerung)“**: der Eintrag nennt die Geräte (bis drei, dann „und n
+  weitere“) und führt auf die Geräteliste des Kunden, die nur die betroffenen zeigt (`?filter=fernsteuerung`).
+- **tickets – Monatsbericht-PDF**: ein Tabellenkopf bleibt nicht mehr allein am Seitenende (Umbruch vor der Tabelle,
+  z. B. vor „Fristen“), und „Abgerechnet“ bricht nicht mehr mitten im Wort um.
+- **tickets – Monatsbericht auf dem Bildschirm** zeigt den Block „Sicherheits-Grundschutz“ wie das PDF. Entscheidung:
+  den Kundenbericht darf weiter erzeugen, wer Monatsberichte sehen darf — auch ohne „RMM ansehen“ (Lieferung an den
+  Kunden, keine RMM-Bedienung); ein Test hält das fest. Handbuch „Berichte und Monatsbericht“.
+- **doku – Review-Reste**: die Zugangsliste (`/api/customers/:id/enrollment-profiles`) lehnt eine ungültige Kunden-ID mit 400
+  ab statt 500; „Zugang ausstellen“ erscheint für jeden mit dem Recht `rmm.enrollment.manage`, nicht nur für die
+  Administratorgruppe; Grundschutz Firewall: ein ausdrücklich ausgeschaltetes Profil ist eine Abweichung, auch wenn
+  der Agent die übrigen nicht lesen konnte; der Abgleich sperrt vor dem Rechnen (zwei gleichzeitige Läufe überschrieben
+  sich); eine leere Knotenliste von MeshCentral gilt als Fehler und nicht als „alle ohne Knoten“; die Wartungsliste
+  zeigt Einzelfenster vor den Serienterminen und meldet `total`/`truncated` samt Hinweis „Angezeigt werden n von m“;
+  `maintenance.started/-ended` tragen keinen Freitext-Grund mehr (Zeitleiste, Webhooks); Migration 077 setzt für Fenster,
+  die beim Einspielen von 066 schon liefen, auch die Ende-Marke (kein „Wartung beendet“ ohne „Wartung begonnen“).
 
 ### Welle H (2026-10-02): signierte Befehle, Agent 2.8, Köderdateien
 
@@ -236,51 +282,6 @@ Migrationen: doku 066 (Wartungsserien), 067 (Grundschutz), 068 (Härtung); ticke
 - **Tests**: E2E-Fälle für Welle C/D in tickets — Zufriedenheit (Schließen → Mail → Bewertung über den Link der Mail →
   Ereignis, Attention, Auswertung), Fristen (Vertrag → Fristen-Route, Stufe, Erinnerung einmal → Verlängern) und
   Textbausteine mit Variablen (Vorschau → Einfügen → Antwortmail ohne Platzhalter).
-
-### Nachbesserung Welle G (2026-10-02): Rechte-Lücke geschlossen, Feinschliff aus Browser-Check und Review
-
-Aus dem Browser-Check und dem Review der Welle G (Paket Q2). Keine neuen Funktionen. Migration: doku 077.
-
-#### Behoben
-- **customers/doku/dashboard – RMM-Inhalte nur mit „RMM ansehen“** (mittel): Nutzer ohne `rmm.view` sahen die
-  Kennzahlen „Offene Alarme“ und „Geräte offline“, in „Offene Probleme“ die Einträge aus doku (Agent offline,
-  Virenschutz, Backup, verbotene Software, Zugänge, Abgleiche, Dauerwartung), Heute und Glocke sowie die Cockpit-Zeilen
-  „stille Rechner“. doku kennzeichnet jetzt seine Einträge mit dem nötigen Recht (`perm`; gesperrt ist der Vorgabewert,
-  frei bleiben nur Fristen für Lizenzen, Garantien, Ablaufdaten und Zugangsdaten-Erneuerung), customers filtert beim
-  Ausliefern je Aufrufer: eine Rechteänderung wirkt sofort, ohne Rechteauskunft bleibt es zu, Administratoren sehen alles,
-  `perm` verlässt den Kundenstamm nie. Das Dashboard blendet beide Kennzahlen ohne das Recht aus (Antwortfeld
-  `restricted`), statt ein „0 · Nichts offen“ zu zeigen. Mit Recht bleiben Zahlen und Einträge unverändert. Übergang
-  beim Ausrollen: ein doku ohne Kennzeichnung verliert für Nutzer ohne Recht trotzdem die bekannten RMM-Zeilen.
-  Handbuch „Benutzer und Rechte“ und „Anmelden und bedienen“.
-- **doku – Aktivitäten**: die Wartungs-Einträge heißen auch für Nutzer ohne RMM-Recht und auf der Scan-Seite „Wartung
-  gestartet“, „Wartung beendet“, „Wartungsserie angelegt/gelöscht …“ statt `maintenance-started` (eine Wörterliste
-  für Feed und Verlauf; Unbekanntes heißt „Geändert“, nie der rohe Schlüssel).
-- **doku – Karte Grundschutz auf der Geräteseite**: erfüllte Regeln sind unter „n erfüllt“ eingeklappt; Abweichungen
-  und Unbekanntes bleiben sichtbar.
-- **doku – Editor „Soll-Vorgaben“**: Speichern und Abbrechen stehen in einem fixierten Fuß (immer sichtbar, auch im
-  Formular mit Raster), die Regelblöcke füllen zwei Spalten ohne Lücken, Schwere und „Gilt für“ stehen ab 560 px
-  nebeneinander, auf dem Handy untereinander und kompakt. Bausteine `.dialog-foot`, `.field-groups.is-columns`,
-  `.field-row.is-1-2` in `tokens.css`, beschrieben in `design.html`.
-- **doku – Wartungsdialog**: prüft vorab im Dialog, ob ein Fenster länger als 30 Tage dauert, ob das Enddatum der
-  Serie in der Vergangenheit liegt und ob die Serie die ganze Woche abdeckt (mit den Texten des Servers); lehnt der Server
-  ab, bleibt der Dialog offen, die Eingaben bleiben, der Fehlertext steht im Dialog.
-- **doku – Lagebild-Karte Grundschutz**: die Zeile „Kunde · Vorgabe · seit“ bricht um (ab 641 px) und trägt den ganzen
-  Text als Hinweis, statt abgeschnitten zu werden; das Handy bleibt wie bisher.
-- **doku – „n Geräte nicht abgleichbar (Fernsteuerung)“**: der Eintrag nennt die Geräte (bis drei, dann „und n
-  weitere“) und führt auf die Geräteliste des Kunden, die nur die betroffenen zeigt (`?filter=fernsteuerung`).
-- **tickets – Monatsbericht-PDF**: ein Tabellenkopf bleibt nicht mehr allein am Seitenende (Umbruch vor der Tabelle,
-  z. B. vor „Fristen“), und „Abgerechnet“ bricht nicht mehr mitten im Wort um.
-- **tickets – Monatsbericht auf dem Bildschirm** zeigt den Block „Sicherheits-Grundschutz“ wie das PDF. Entscheidung:
-  den Kundenbericht darf weiter erzeugen, wer Monatsberichte sehen darf — auch ohne „RMM ansehen“ (Lieferung an den
-  Kunden, keine RMM-Bedienung); ein Test hält das fest. Handbuch „Berichte und Monatsbericht“.
-- **doku – Review-Reste**: die Zugangsliste (`/api/customers/:id/enrollment-profiles`) lehnt eine ungültige Kunden-ID mit 400
-  ab statt 500; „Zugang ausstellen“ erscheint für jeden mit dem Recht `rmm.enrollment.manage`, nicht nur für die
-  Administratorgruppe; Grundschutz Firewall: ein ausdrücklich ausgeschaltetes Profil ist eine Abweichung, auch wenn
-  der Agent die übrigen nicht lesen konnte; der Abgleich sperrt vor dem Rechnen (zwei gleichzeitige Läufe überschrieben
-  sich); eine leere Knotenliste von MeshCentral gilt als Fehler und nicht als „alle ohne Knoten“; die Wartungsliste
-  zeigt Einzelfenster vor den Serienterminen und meldet `total`/`truncated` samt Hinweis „Angezeigt werden n von m“;
-  `maintenance.started/-ended` tragen keinen Freitext-Grund mehr (Zeitleiste, Webhooks); Migration 077 setzt für Fenster,
-  die beim Einspielen von 066 schon liefen, auch die Ende-Marke (kein „Wartung beendet“ ohne „Wartung begonnen“).
 
 ### Neu (RMM-Lücken, Paket P2 timeline, 2026-10-02)
 - **doku – Geräte-Historie ohne Technikeraktion**: Software installiert/entfernt/aktualisiert, Hardware geändert
