@@ -225,6 +225,7 @@
     benachrichtigungen: "Benachrichtigungen", wartung: "Wartungsfenster", software: "Softwarekatalog", updates: "Windows Update",
     skripte: "Skripte und Bibliothek", jobs: "Jobs", automatik: "Automatik", agenten: "Freigaben und Lebenszyklus", "agent-versionen": "Agent-Versionen",
     gruppen: "Gerätegruppen", flags: "Funktionsschalter und Notaus", monatsberichte: "Monatsberichte", abgleich: "Abgleich",
+    signierschluessel: "Signierschlüssel",
   };
   // parts: die Segmente der Adresse ohne Query (["rmm", "alarme"], ["kunden", "33", "rmm"]). Liefert den Titel der Ansicht,
   // wenn sie das Recht rmm.view verlangt (jede Adresse unter #/rmm und die Kundenreiter mit perm rmm.view), sonst null.

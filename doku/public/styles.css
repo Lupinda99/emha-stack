@@ -1633,6 +1633,8 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .run-item { min-width: 0; }
 .run-item summary code { overflow-wrap: anywhere; }
 .run-item summary { cursor: pointer; }
+/* Signaturzeile eines Laufs (Paket H2): eingerückt wie der Text in den Ausgabeblöcken darunter. */
+.run-item .run-signature { padding: var(--space-2) var(--space-3) 0; }
 
 /* Live-Terminal (rmm-access-ui.js): fester dunkler Grund in beiden Themes — eine Konsole ist dunkel,
    und die Schrift darin braucht ihren Kontrast unabhängig vom Seitenthema. Die Höhe ist begrenzt:

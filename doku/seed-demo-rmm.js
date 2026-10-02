@@ -89,6 +89,9 @@ const EXCLUDED_TABLES = {
   rmm_mesh_users: "je echtem Authentik-Konto ein MeshCentral-Benutzer; der Aufräumlauf würde Fantasie-Konten in MeshCentral löschen wollen",
   rmm_inventory_uploads: "Rohdaten des Inventar-Sammlers; die Abgleich-Vorschläge kommen ohne Upload (rmm_sync_suggestions)",
   rmm_holds: "Bedenkzeit-Anträge entstehen nur aus echten Aktionen; ein erfundener gehaltener Befehl ginge nach Ablauf in die Warteschlange",
+  rmm_signing_keys: "Signierschlüssel entstehen nur mit einem echten Authenticator (WebAuthn) — die Demo kann keine Signaturen erzeugen (Paket H2)",
+  rmm_trustlist: "Vertrauensliste ist offline mit dem Release-Schlüssel signiert und gilt global für alle Agenten — nie erfinden",
+  rmm_signature_blocks: "Sperrprotokoll der Automatik im Modus „erzwingen“ — füllt command-queue.js selbst, Demo-Kunden stehen auf „warnen“",
   rmm_hold_settings: "setzt seed-demo.js selbst (runBedenkzeit, idempotent, auch für schon befüllte Demo-Kunden) — nicht je RMM-Marke",
   rmm_compliance: "Ergebnis des Grundschutz-Abgleichs — rechnet lib/compliance-store.js aus Soll-Vorgaben und Gerätebild (seed-demo.js stößt ihn nach dem Seed an), nie von Hand",
   rmm_device_security: "Inventar-Block security liefert erst Agent 2.8; die Demo-Agenten sind 2.7 — ihre Regeln zeigen bewusst „unbekannt – ab Agent 2.8“",
@@ -774,6 +777,51 @@ async function seedAutomationForCustomer(db, c, customerId, { now = Date.now(), 
   if (have.rows.length) return { counts, skipped: "schon vorhanden" };
   await seedAutomationRows(w, { c, customerId, agents, at });
   return { counts };
+}
+
+// --- Signierte Befehle (Paket H2, 2026-10-02) --------------------------------------------------------
+//
+// Musterbau: die Kundenrichtlinie steht auf „Signierte Befehle: warnen“ — so zeigen Befehlslisten, Skriptlauf-Details,
+// Skriptbibliothek (Spalte Signatur) und die Attention „unsignierte Befehle in 24 h“ etwas. Schlüssel legt der Seed nie
+// an: WebAuthn braucht einen echten Authenticator, und ein erfundener Schlüssel in der Vertrauensliste wäre ein
+// Sicherheitsproblem. Zwei frühere Ad-hoc-Befehle tragen „unsigniert“ (Pflicht und Modus warn, keine Signatur); die
+// Demo-Agenten (2.7) melden kein Ergebnisfeld — das kommt erst mit Agent 2.8.
+const SIGNATUR = {
+  "Musterbau GmbH": {
+    mode: "warn",
+    commands: [
+      { host: "SRV-FILE01", type: "RUN_POWERSHELL", min: 95, params: { command: "Get-SmbShare | Select-Object Name, Path", timeoutSeconds: 120 }, output: "Name   Path\r\n----   ----\r\nDaten  D:\\Daten" },
+      { host: "PC-VOGEL", type: "RUN_CMD", min: 260, params: { command: "ipconfig /flushdns", timeoutSeconds: 60 }, output: "Der DNS-Auflösungscache wurde geleert." },
+    ],
+  },
+};
+
+async function seedSignaturRows(w, { c, customerId, agents, at }) {
+  const sc = SIGNATUR[c.name];
+  if (!sc) return;
+  // Kundenrichtlinie: Modus nur setzen, wenn die Ebene ihn noch nicht hat (wer ihn am Demo-Kunden geändert hat, behält ihn).
+  if (!w.dry) {
+    const cur = (await w.query(`SELECT id, settings FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1`, [customerId])).rows[0];
+    if (!cur) {
+      await w.ins("rmm_policies", { scope: "customer", customer_id: customerId, settings: J({ signedCommands: sc.mode }), updated_by: TECH.a, updated_at: at(24 * 60) });
+    } else if (!Object.prototype.hasOwnProperty.call(cur.settings || {}, "signedCommands")) {
+      await w.query(`UPDATE rmm_policies SET settings = settings || $2::jsonb WHERE id = $1`, [cur.id, J({ signedCommands: sc.mode })]);
+    }
+  } else {
+    await w.ins("rmm_policies", { scope: "customer", customer_id: customerId, settings: J({ signedCommands: sc.mode }) });
+  }
+  for (const cm of sc.commands) {
+    const a = agents.get(cm.host);
+    if (!a) continue;
+    const err = require("./command-state").validateParams(cm.type, cm.params);
+    if (err) throw new Error(`Demo-Befehl ${cm.type}: ${err}`);
+    const created = at(cm.min);
+    await w.ins("rmm_commands", {
+      customer_id: customerId, agent_id: a.id, type: cm.type, params: J(cm.params), status: "success", created_by: TECH.b, created_at: created,
+      expires_at: new Date(created.getTime() + 30 * MIN), delivered_at: new Date(created.getTime() + 15000), finished_at: new Date(created.getTime() + 40000),
+      exit_code: 0, output: cm.output, source: "manual", signature_required: true, signature_mode: sc.mode,
+    });
+  }
 }
 
 const ROLE_OF = {
@@ -1810,6 +1858,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   await seedGrundschutzRows(w, { c, customerId, agents, at, now });
   await seedTimelineRows(w, { customerId, agents, now });
   await seedAutomationRows(w, { c, customerId, agents, at });
+  await seedSignaturRows(w, { c, customerId, agents, at });
 
   // --- Netzwerk-Scan, SNMP -----------------------------------------------------------------------
   if (sc.networkScan) {
@@ -2283,6 +2332,22 @@ async function seedTimelineForCustomer(db, c, customerId, { now = Date.now(), co
   return { counts };
 }
 
+// Nachzug signierte Befehle (Paket H2) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über das, was
+// da ist: trägt die Kundenrichtlinie schon „Signierte Befehle“, passiert nichts (auch nicht an den Befehlen).
+async function seedSignaturForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  if (!SIGNATUR[c.name]) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const at = (minAgo) => new Date(now - minAgo * MIN);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const have = await db.query(
+    `SELECT 1 FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1 AND settings ? 'signedCommands' LIMIT 1`, [customerId]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  await seedSignaturRows(w, { c, customerId, agents, at });
+  return { counts };
+}
+
 // Zahlen für --dry-run: derselbe Code ohne Datenbank.
 async function dryRunCounts(customers) {
   const per = [];
@@ -2299,8 +2364,8 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, GRUNDSCHUTZ, MAINTENANCE_DELTA, AUTOMATION, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, GRUNDSCHUTZ, MAINTENANCE_DELTA, AUTOMATION, SIGNATUR, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
   seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedGrundschutzForCustomer, seedMaintenanceForCustomer, healthCurve, seedTimelineForCustomer, timelineEvents, TIMELINE_SOFTWARE, TIMELINE_BUNDLE_SIZE,
-  seedAutomationForCustomer,
+  seedAutomationForCustomer, seedSignaturForCustomer,
   dryRunCounts, demoGuid, enrollToken,
 };

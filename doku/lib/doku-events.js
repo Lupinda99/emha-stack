@@ -16,6 +16,8 @@
 //                                                         (lib/compliance-store.js)
 //   device.rebooted / hardware.changed /                  aus Inventar, Messwerten und Softwarebestand
 //   software.installed / software.removed                 (lib/device-events.js → fromDeviceEvents())
+//   rmm.signature_rejected                                Signatur abgelehnt — Server beim Annehmen oder
+//                                                         Gerät in „erzwingen" (lib/signing.js)
 //
 // Grundsätze: Ereignisse sind Anzeige, kein Audit. Nichts hier darf eine Fachänderung kippen —
 // jede Funktion fängt ihre Fehler, und geschrieben wird über den Pool, nie über den Transaktions-
@@ -472,6 +474,29 @@ async function jobFinished(db, run, counts) {
   }
 }
 
+// --- Signierte Befehle (Paket H2) -----------------------------------------------------------------
+// Eine Signatur wurde abgelehnt: vom Server beim Annehmen (POST /api/commands/:id/signature) oder vom
+// Gerät in „erzwingen" (Agent 2.8, Ergebnis failed mit Exitcode 7). In `data` nur Gerät, Klasse,
+// wer abgelehnt hat und der Befehlstyp — nie Nutzlast, Schlüssel, Parameter oder Skripttext.
+async function signatureRejected(db, agent, { cls = "invalid", by = "server", type = "" } = {}) {
+  try {
+    if (!state.emitter || !agent) return null;
+    const subject = agent.general_device_id
+      ? deviceSubject(agent.customer_id, agent.general_device_id, agent.hostname)
+      : { type: "agent", id: String(agent.id), label: String(agent.hostname || `Agent ${agent.id}`).slice(0, 300) };
+    const data = {
+      device: String(agent.hostname || "").slice(0, 200) || `Agent ${agent.id}`,
+      class: String(cls || "invalid").slice(0, 20),
+      by: by === "agent" ? "agent" : "server",
+      ...(type ? { command: String(type).slice(0, 40) } : {}),
+    };
+    return emit(state.pool || db, { type: "rmm.signature_rejected", customerId: agent.customer_id, subject, data });
+  } catch (err) {
+    console.warn("doku: rmm.signature_rejected nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
 // --- Wartungsfenster (Paket G1) -------------------------------------------------------------------
 // row = Zeile aus rmm_maintenance mit customer_name/device_name/location_name (lib/maintenance-series.js
 // emitTransitions). Betreff je Bereich: Gerät (Geräteakte), Standort oder Kunde. Der Beginn geschieht von
@@ -618,7 +643,7 @@ function outboxHandlers() {
 }
 
 module.exports = {
-  start, useForTests, emitter, subscribe, asAutomation, inAutomation, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, policyDeviation, fromDeviceEvents,
+  start, useForTests, emitter, subscribe, asAutomation, inAutomation, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, policyDeviation, signatureRejected, fromDeviceEvents,
   commandFinished, commandEventWanted, jobFinished, runStatus, maintenanceStarted, maintenanceEnded,
   trackPresence, diffPresence, isOnline,
   outboxHandlers, centralIdOf, ONLINE_MS,

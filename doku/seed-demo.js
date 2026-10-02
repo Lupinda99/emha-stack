@@ -1598,6 +1598,7 @@ async function run() {
     await runMaintenance(pool);
     await runTimeline(pool);
     await runAutomation(pool);
+    await runSignatur(pool);
     await runBedenkzeit(pool);
     await runReportHistory(pool);
     await runTicketLabelFix(pool);
@@ -2019,6 +2020,46 @@ async function runAutomation(pool) {
         [customerId, c.name, AUTOMATION_MARKER, `Automatik-Demo aus seed-demo-rmm.js (frei erfunden)${out.skipped ? ` — ${out.skipped}` : ""}`, ACTOR]);
       await client.query("COMMIT");
       console.log(out.skipped ? `Automatik: "${c.name}" ${out.skipped}.` : `Automatik angelegt: "${c.name}"`);
+      if (!out.skipped) console.log(formatRmmCounts(out.counts, "    "));
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+// Signierte Befehle (Paket H2, 2026-10-02): bei Musterbau steht die Kundenrichtlinie auf „Signierte Befehle: warnen“,
+// zwei frühere Ad-hoc-Befehle tragen „unsigniert“ (seed-demo-rmm.js seedSignaturForCustomer). Keine Schlüssel und
+// keine Vertrauensliste — WebAuthn braucht einen echten Authenticator. Eigene Marke 'rmm_demo_signatur'; beim
+// Erst-Seed legt seedRmmForCustomer die Zeilen schon an — dann setzt diese Stufe nur die Marke.
+const SIGNATUR_MARKER = "rmm_demo_signatur";
+async function runSignatur(pool) {
+  for (const c of DEMO_CUSTOMERS) {
+    if (!rmmSeed.SIGNATUR[c.name]) continue;
+    const own = await pool.query(
+      `SELECT c.id FROM customers c
+        WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2 AND a.entity_type = $3)
+        ORDER BY c.id LIMIT 1`, [c.name, ACTOR, RMM_MARKER]);
+    if (!own.rows.length) continue;
+    const customerId = own.rows[0].id;
+    const done = await pool.query("SELECT 1 FROM audit_log WHERE customer_id = $1 AND actor = $2 AND entity_type = $3 LIMIT 1", [customerId, ACTOR, SIGNATUR_MARKER]);
+    if (done.rows.length) {
+      console.log(`Signatur-Demo übersprungen: "${c.name}" hat die Demo-Daten bereits.`);
+      continue;
+    }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const out = await rmmSeed.seedSignaturForCustomer(client, c, customerId, { counts: {} });
+      await client.query(
+        `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+         VALUES ($1, $2, $3, 'Signatur-Demo', 'created', $4, $5)`,
+        [customerId, c.name, SIGNATUR_MARKER, `Signatur-Demo aus seed-demo-rmm.js (frei erfunden)${out.skipped ? ` — ${out.skipped}` : ""}`, ACTOR]);
+      await client.query("COMMIT");
+      console.log(out.skipped ? `Signatur-Demo: "${c.name}" ${out.skipped}.` : `Signatur-Demo angelegt: "${c.name}" (Richtlinie „warnen“)`);
       if (!out.skipped) console.log(formatRmmCounts(out.counts, "    "));
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});

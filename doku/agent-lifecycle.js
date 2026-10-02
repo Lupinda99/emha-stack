@@ -41,9 +41,12 @@ async function requestCancel(db, { cmd, agent, user, logAudit }) {
     // Antrag schon freigegeben, Befehl aber noch nicht umgestellt: gleich noch einmal ansehen.
     cmd = (await db.query(`SELECT * FROM rmm_commands WHERE id = $1`, [cmd.id])).rows[0];
   }
-  if (cmd.status === "queued") {
+  // Signierte Befehle (Paket H2): ein Befehl, der noch auf die Signatur wartet, war nie beim Agenten —
+  // abbrechen wie einen wartenden (die Oberfläche tut das, wenn das Signieren abgebrochen wird).
+  if (cmd.status === "queued" || cmd.status === "awaiting_signature") {
     const { rows } = await db.query(
-      `UPDATE rmm_commands SET status = 'cancelled', finished_at = now() WHERE id = $1 AND status = 'queued' RETURNING id`,
+      `UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), signature_payload = NULL
+        WHERE id = $1 AND status IN ('queued', 'awaiting_signature') RETURNING id`,
       [cmd.id]);
     if (rows.length > 0) {
       if (logAudit) {

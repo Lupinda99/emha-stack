@@ -137,6 +137,9 @@ const EVENT_CATALOG = [
   { type: "command.finished", title: "Befehl abgeschlossen", producer: "doku", severity: "info", fields: { device: "string", command: "string", status: "string" }, perm: "rmm.view" },
   { type: "job.finished", title: "Joblauf abgeschlossen", producer: "doku", severity: "info", fields: { job: "string", status: "string" }, perm: "rmm.view" },
   { type: "credential.viewed", title: "Zugangsdaten eingesehen", producer: "doku", severity: "info", fields: { record: "string" }, perm: "doku.secrets" },
+  // Signierte Befehle (Paket H2): Signatur abgelehnt — vom Server beim Annehmen oder vom Gerät (Agent 2.8)
+  // in „erzwingen". class = Klasse aus Signaturformat v1 §4 (invalid, unknown_key, mismatch …), by = server|agent.
+  { type: "rmm.signature_rejected", title: "Signatur abgelehnt", producer: "doku", severity: "warning", fields: { device: "string", class: "string" }, perm: "rmm.view" },
   // Wissen
   { type: "knowledge.created", title: "Wissenseintrag angelegt", producer: "know", severity: "info", fields: { entry: "string" }, perm: "know.lesen" },
   { type: "knowledge.updated", title: "Wissenseintrag geändert", producer: "know", severity: "info", fields: { entry: "string" }, perm: "know.lesen" },

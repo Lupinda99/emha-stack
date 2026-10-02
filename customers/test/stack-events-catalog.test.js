@@ -358,3 +358,15 @@ test("outboxHandlers: Zustand und Erneut zustellen; ohne Emitter enabled:false",
   await off.retry({}, r2);
   assert.equal(r2.body.revived, 0);
 });
+
+test("Katalog: rmm.signature_rejected (signierte Befehle, Paket H2) gehört doku, braucht Gerät und Klasse, Recht rmm.view", () => {
+  const e = catalogEntry("rmm.signature_rejected");
+  assert.ok(e);
+  assert.equal(e.producer, "doku");
+  assert.equal(e.severity, "warning");
+  assert.deepEqual(e.fields, { device: "string", class: "string" });
+  assert.equal(e.perm, "rmm.view");
+  assert.equal(validateEvent(ev("rmm.signature_rejected"), { app: "doku" }).error, undefined);
+  assert.match(validateEvent(ev("rmm.signature_rejected", { data: { device: "PC-1" } })).error, /Pflichtfeld fehlt: data.class/);
+  assert.match(validateEvent(ev("rmm.signature_rejected"), { app: "tickets" }).error || "", /doku/);
+});

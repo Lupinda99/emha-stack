@@ -8,6 +8,7 @@
 const policies = require("./policies");
 const policyStore = require("./policy-store");
 const compliance = require("./lib/compliance");
+const signing = require("./lib/signing");
 
 function register(app, { pool, requirePermission, logAudit, currentUser, onPolicyChanged = null, onRulesChanged = null }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -145,6 +146,21 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     const w = whereFor(ref);
     const after = checked.settings;
     const actor = currentUser(req);
+    // Signierte Befehle (Paket H2, Format §5): „erzwingen" nur mit mindestens zwei aktiven Schlüsseln in
+    // der hochgeladenen Vertrauensliste (Zweitschlüssel-Prinzip, keine Notfall-Umgehung) — sonst sperrt
+    // ein verlorener Schlüssel den Betrieb. Gilt beim Einschalten; eine Ebene, die schon erzwingt, bleibt.
+    if (after.signedCommands === "enforce") {
+      const prevRow = (await pool.query(`SELECT settings FROM rmm_policies WHERE ${w.sql}`, w.params)).rows[0];
+      if (!(prevRow && prevRow.settings && prevRow.settings.signedCommands === "enforce")) {
+        const active = await signing.enforceKeyCount(pool);
+        if (active < 2) {
+          return res.status(400).json({
+            error: `„Signierte Befehle: erzwingen“ braucht mindestens zwei aktive Schlüssel in der hochgeladenen Vertrauensliste (jetzt: ${active}). Zweiten Schlüssel registrieren (RMM › Konfiguration › Signierschlüssel), Liste neu signieren und hochladen — oder zunächst „warnen“ wählen.`,
+            field: "signedCommands", activeKeys: active,
+          });
+        }
+      }
+    }
     let before = {};
     let ruleChanges = [];
     const client = await pool.connect();
