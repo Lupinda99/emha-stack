@@ -99,7 +99,7 @@ BLUEPRINT_REIHENFOLGE="dashboard-forward-auth.yaml access-control.yaml emha-bran
 # /opt/client-sites gehoert dem Container-Benutzer node (uid 1000): sites-admin schreibt dort neue
 # Kundensites an (Audit 2026-09-21, I3 — als root:755 angelegt scheiterte das Anlegen mit EACCES).
 # .inbox: Kontaktformular-Postfach, der einzige beschreibbare Mount des sites-gateway (Re-Audit S4).
-HOST_VERZEICHNISSE="/opt/client-sites:755:1000 /opt/client-sites/.inbox:750:1000 /opt/client-sites-staging:755:1000 /opt/client-sites-staging/.inbox:750:1000 /opt/status-disk-marker:755 /opt/backups:700"
+HOST_VERZEICHNISSE="/opt/client-sites:755:1000 /opt/client-sites/.inbox:750:1000 /opt/status-disk-marker:755 /opt/backups:700"
 
 # --- Secrets ---------------------------------------------------------------------------------
 
@@ -438,9 +438,9 @@ verzeichnis_anlegen() { # verzeichnis_anlegen <pfad> [modus] [uid] — uid: Besi
   if [ -n "$uid" ]; then chown "$uid:$uid" "$pfad"; hinweis "$pfad ($modus, uid $uid)"; else hinweis "$pfad ($modus)"; fi
 }
 
-# extra_caddyfiles_entfernen <stack-verzeichnis> — caddy/extra/*.Caddyfile ist bei emha die Kante
-# zum Staging-Stack. Beim Kunden würde Caddy dafür Zertifikate für *.staging.emha.app anfordern
-# und scheitern; deshalb weg, sofern nicht --keep-extra.
+# extra_caddyfiles_entfernen <stack-verzeichnis> — caddy/extra/*.Caddyfile sind installations-
+# spezifische Zusatzblöcke (nicht versioniert). Reste aus einer anderen Installation ließen Caddy
+# Zertifikate für fremde Hosts anfordern und scheitern; deshalb weg, sofern nicht --keep-extra.
 extra_caddyfiles_entfernen() {
   local verzeichnis="$1/caddy/extra" datei anzahl=0
   [ -d "$verzeichnis" ] || return 0

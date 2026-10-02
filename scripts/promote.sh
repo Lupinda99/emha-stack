@@ -1,6 +1,7 @@
 #!/bin/bash
-# Produktiv auf den Stand bringen, der auf Staging geprüft wurde (Kap. 157: erst Staging, dann
-# Produktion). Baut nur die Dienste neu, deren Verzeichnis sich geändert hat.
+# Produktiv auf den Stand bringen, der auf dem Dev-Server emha01 geprüft wurde (Kap. 157: erst
+# Staging, dann Produktion; docs/betrieb/staging.md). Baut nur die Dienste neu, deren Verzeichnis
+# sich geändert hat.
 # Aufruf: /opt/stack/scripts/promote.sh   (holt origin/main per fast-forward)
 #
 # Die Umschaltlogik steht seit dem Installer-Umbau (2026-09-18) als stack_aktualisieren in

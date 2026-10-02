@@ -37,19 +37,16 @@ beides, geprüft gegen `git ls-files` auf `feat/installer` — kein Pfad hier is
 
 ## emha-intern (nie Teil einer Kundeninstallation)
 
-- **`caddy/extra/emha-staging-edge.Caddyfile`** — Zusatzblöcke für `*.staging.emha.app` und
-  `*.sites.staging.emha.app`. Wird von `install.sh` ohne `--keep-extra` automatisch gelöscht (siehe
-  Regel unten); `--keep-extra` existiert ausschließlich für emha selbst.
-- **`docker-compose.staging.yml`** — Staging-Overlay, setzt Ports/Volumes für den zweiten,
-  parallelen Stack unter `/opt/stack-staging`. Ein Kunde hat keinen zweiten Stack und startet nur
-  `docker-compose.yml`.
-- **`scripts/staging/`** (`deploy.sh`, `init-db.sh`, `make-caddyfile.sh`) — Staging-Deploy-Kette.
-  `init-db.sh` dient als Vorlage für die App-Rollen/Datenbanken-Logik im Installer, bleibt aber
-  selbst ein emha-Werkzeug.
+- **`caddy/extra/*.Caddyfile`** — installationsspezifische Zusatzblöcke, nicht versioniert (bis
+  2026-10-02 lag hier emha's Staging-Kante). `install.sh` löscht Reste ohne `--keep-extra` (siehe
+  Regel unten).
+- **Staging-Overlay** (`docker-compose.staging.yml`, `scripts/staging/`) — am 2026-10-02 entfernt.
+  Staging ist seitdem der Dev-Server emha01 mit dem normalen `docker-compose.yml`
+  ([staging.md](staging.md)).
 - **`scripts/promote.sh`** — `git pull --ff-only origin main` gegen emha's eigenes privates
   GitHub-Remote; ein Kunde hat dieses Remote nicht. Die reine Bau-Logik daraus wird von `update.sh`
   als Funktion wiederverwendet (siehe Installer-Spec Abschnitt 2), die Datei selbst bleibt aber
-  emha's Staging→Produktion-Werkzeug.
+  emha's Werkzeug für den Weg Dev-Server → Produktion.
 - **`scripts/create-client-site.sh`** — legt einen Kunden für die `sites`-Hosting-Funktion an;
   Kommentar im Skript selbst nennt noch hart `sites.emha.app` (nicht whitelabel-fähig) und geht von
   emha's Verzeichnisstruktur (`/opt/client-sites`) aus.
@@ -85,16 +82,16 @@ beides, geprüft gegen `git ls-files` auf `feat/installer` — kein Pfad hier is
 
 - **Aktiv entfernt** (ohne `--keep-extra`): nur `caddy/extra/*.Caddyfile`. Das ist der einzige Pfad,
   bei dem "emha-intern" tatsächlich bedeutet, dass er beim Kunden aus dem Arbeitsverzeichnis
-  verschwindet — weil er sonst aktiv schädlich wäre (Caddy würde Zertifikate für
-  `*.staging.emha.app` anfordern, die für den Kunden nie ausgestellt werden können).
+  verschwindet — weil Reste aus einer anderen Installation aktiv schädlich wären (Caddy würde
+  Zertifikate für fremde Hosts anfordern, die für den Kunden nie ausgestellt werden können).
 - **Bleibt im Repo, wird aber nie gebraucht:** alles andere in der emha-intern-Liste oben
-  (`scripts/staging/`, `scripts/promote.sh`, `scripts/create-client-site.sh`, `sites/agents/`,
-  `scripts/ci.sh`, `docker-compose.staging.yml`, `docs/`-Historie, die alte `emha-icon.svg`). Diese
+  (`scripts/promote.sh`, `scripts/create-client-site.sh`, `sites/agents/`, `scripts/ci.sh`,
+  `docs/`-Historie, die alte `emha-icon.svg`). Diese
   Dateien tun beim Kunden nichts von selbst — sie verweisen auf emha's eigene Infrastruktur (privates
-  GitHub-Remote, zweiter Staging-Stack, `sites.emha.app`) oder sind reine Entwicklungswerkzeuge ohne
+  GitHub-Remote, Dev-Server, `sites.emha.app`) oder sind reine Entwicklungswerkzeuge ohne
   Laufzeitwirkung. Sie schaden nicht, wenn sie liegen bleiben, sollten aber nicht in eine
   Kunden-Kurzanleitung aufgenommen werden.
-- **Ein Kunde braucht nie:** Zugriff auf `Lupinda99/emha-stack` auf GitHub, einen zweiten
-  (Staging-)Stack, die `site-*`-Subagenten-Prompts (die setzen Claude Code mit denselben
+- **Ein Kunde braucht nie:** Zugriff auf `Lupinda99/emha-stack` auf GitHub, einen eigenen
+  Dev-Server, die `site-*`-Subagenten-Prompts (die setzen Claude Code mit denselben
   Skills/Agenten voraus, die emha intern nutzt), oder `scripts/ci.sh` — sein Update-Weg ist
   ausschließlich `./update.sh`, nicht `git pull` plus manuelles Bauen.

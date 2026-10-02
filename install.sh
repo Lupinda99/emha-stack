@@ -129,10 +129,8 @@ fi
 # --- 4. Host vorbereiten -----------------------------------------------------------------------
 
 schritt "Docker-Netze"
-# Beide sind in docker-compose.yml als extern deklariert. staging-link bleibt beim Kunden leer,
-# muss aber existieren, weil der Caddy-Dienst daran hängt.
+# "web" ist in docker-compose.yml als extern deklariert und muss vor dem Start existieren.
 netz_anlegen web
-netz_anlegen staging-link
 
 schritt "Verzeichnisse auf dem Host"
 for eintrag in $HOST_VERZEICHNISSE; do

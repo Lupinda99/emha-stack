@@ -1,15 +1,15 @@
 #!/bin/bash
 # Legt einen neuen Kunden fuer das sites-gateway-Tool an: Ordner + Registry-Eintrag unter
-# /opt/client-sites (oder --staging: /opt/client-sites-staging). Website-Dateien danach per scp
+# /opt/client-sites. Website-Dateien danach per scp
 # in den ausgegebenen Ordner legen -- ohne weiteren Caddy-Restart sofort unter
 # https://<slug>.sites.emha.app erreichbar (On-Demand-TLS holt das Zertifikat beim ersten Aufruf).
 #
-# Aufruf: scripts/create-client-site.sh <slug> <label> [--password <pw>] [--staging]
+# Aufruf: scripts/create-client-site.sh <slug> <label> [--password <pw>]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [ "$#" -lt 2 ]; then
-  echo "Usage: $0 <slug> <label> [--password <pw>] [--staging]" >&2
+  echo "Usage: $0 <slug> <label> [--password <pw>]" >&2
   exit 1
 fi
 SLUG="$1"; LABEL="$2"; shift 2
@@ -19,7 +19,6 @@ EXTRA=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --password) EXTRA+=(--password "$2"); shift 2 ;;
-    --staging) DATA_DIR=/opt/client-sites-staging; shift ;;
     *) echo "Unbekannte Option: $1" >&2; exit 1 ;;
   esac
 done

@@ -2,7 +2,10 @@
 	# Kontakt fuer Let's Encrypt und die Basisdomain kommen aus .env (Whitelabel, siehe
 	# docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md): {$DOMAIN} wird beim
 	# Parsen durch den Wert der Umgebungsvariable ersetzt — dieselbe Datei laeuft auf emha.app,
-	# auf Staging (DOMAIN=staging.emha.app) und bei einem Kunden auf dessen Domain.
+	# auf dem Dev-Server emha01 (docs/betrieb/staging.md) und bei einem Kunden auf dessen Domain.
+	# Dev-Server ohne oeffentliche Erreichbarkeit: CADDY_DEV_TLS=local_certs in .env schaltet auf
+	# interne Zertifikate um (Caddy ersetzt den Platzhalter vor dem Parsen; leer = Let's Encrypt).
+	{$CADDY_DEV_TLS}
 	email {$ACME_EMAIL}
 	# Kunden-Site-Hosting (sites.<domain>): der Ask-Endpunkt entscheidet fail-closed, welche
 	# *.sites.<domain>-Slugs ueberhaupt ein Zertifikat bekommen -- ohne ihn koennte jede erfundene
@@ -913,6 +916,6 @@ portal.{$DOMAIN} {
 	}
 }
 
-# Installationsspezifische Zusatzbloecke (bei emha: die Kante fuer den Staging-Stack). Ein leerer
+# Installationsspezifische Zusatzbloecke (nicht versioniert, z. B. eigene Hosts). Ein leerer
 # Glob ist fuer Caddy nur eine Warnung, kein Fehler — ein Kunde ohne solche Datei braucht nichts.
 import /etc/caddy/extra/*.Caddyfile

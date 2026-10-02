@@ -9,14 +9,9 @@ secrets_rotation_log() {
   printf '%s/secrets-rotation/rotation.log\n' "$(cd "$(dirname "$env_file")" && pwd)"
 }
 
-# docker compose im Stack-Verzeichnis. Im Staging-Baum (/opt/stack-staging) gehört das Overlay dazu —
-# ohne -f docker-compose.staging.yml hieße das Projekt „stack" und träfe die Produktiv-Container.
+# docker compose im Stack-Verzeichnis (eine Stelle, falls je wieder ein Overlay dazukommt).
 stack_compose() {
-  if [ -z "${COMPOSE_FILE:-}" ] && [ "$(basename "$PWD")" = "stack-staging" ]; then
-    COMPOSE_FILE="docker-compose.yml:docker-compose.staging.yml" docker compose "$@"
-  else
-    docker compose "$@"
-  fi
+  docker compose "$@"
 }
 
 # Ist <name> ein Geheimnis laut scripts/secrets/manifest.json? (Geheimnisse sind dort Objekte,
