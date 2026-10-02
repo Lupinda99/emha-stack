@@ -66,6 +66,12 @@ internal static class ScriptTools
         return RunAsync(commandId, language, body, new(), new(), TimeSpan.FromSeconds(Math.Clamp(timeout, 10, 3600)), ct);
     }
 
+    // Seit 2.8: ein im Agenten mitgeliefertes Skript (Köder-Isolation: Resources/isolate-device.ps1,
+    // byte-gleich mit der Bibliotheksfassung). Derselbe Weg wie RUN_SCRIPT ohne param()-Kopf: die
+    // Werte kommen als Variablen aus der Umgebung dieses einen Prozesses.
+    internal static Task<CommandRunner.Outcome> RunBundledAsync(string runId, string body, Dictionary<string, string> values, TimeSpan timeout, CancellationToken ct) =>
+        RunAsync(runId, "powershell", body, values, new(StringComparer.OrdinalIgnoreCase), timeout, ct);
+
     private static void Collect(JsonElement obj, Dictionary<string, string> into)
     {
         if (obj.ValueKind != JsonValueKind.Object) return;

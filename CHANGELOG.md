@@ -8,6 +8,26 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Agent 2.8.0, Welle H, 2026-10-02 — gebaut, Rollout nach Code-Signing)
+- **Signierte Befehle, Agentseite** (Signaturformat v1): der Agent holt die offline signierte
+  Vertrauensliste (`GET /api/agent/v1/trustlist`, ETag, beim Start und stündlich; ältere Listen werden
+  abgelehnt) und prüft signaturpflichtige Befehle selbst — WebAuthn ES256, Challenge, rpId, UV, Nutzlast
+  gegen den gelieferten Befehl (Parameter, Skripttext, Geheimnisse), ± 5 min Serverzeit. Modus
+  `signedCommands` aus der Richtlinie: `off` (Vorgabe) wie bisher, `warn` führt aus und meldet
+  `signature: <Klasse>`, `enforce` lehnt ab („Signatur: <Klasse>", Exitcode 7). Liste der signaturpflichtigen
+  Typen fest im Agenten (auch Fernsteuerung einrichten sowie Herunterfahren/Neustart-Rückfrage auf Servern).
+  Signaturen müssen auf dem eigenen Server entstanden sein, die Serveruhr zählt dafür höchstens ± 24 h,
+  ausgeführte signierte Befehle lassen sich nicht erneut einspielen. Testvektoren unter
+  `agent/Emha.Collector.Tests/vectors/` für Agent und Server.
+- **Grundschutz-Felder im Inventar**: Block `security` mit lokalen Administratoren, RDP/NLA, SMBv1,
+  Defender-Manipulationsschutz, Firewall-Profilen (wirksamer Regelsatz) und Bildschirmsperre — nativ, unter
+  einer halben Sekunde, jedes Feld einzeln `null`, wenn nicht lesbar (Felder: `agent/README.md`).
+- **Köderdateien** (Richtlinie `canary`, Vorgabe aus): unauffällige Dateien in den Dokumenten, Überwachung
+  per Dateisystem-Ereignis und Hash; Änderung, Umbenennung oder Löschung meldet sofort einen Alarm über den
+  Hilfe-Weg (`kind: "canary"`, höchstens eine Meldung je Minute, weitere Treffer gezählt), auf Wunsch
+  Isolierung mit dem Skript des Vorfall-Modus, sobald mindestens zwei Köder verändert wurden (nur der
+  RMM-Server bleibt erreichbar, Aufheben vom Server; Löschen und Ordnerumzüge melden nur).
+- `--status` zeigt Signaturmodus, Vertrauensliste und Köderdateien; `--uninstall` räumt Köder weg.
 ### Welle G (2026-10-02): Grundschutz, Wartungsserien, Qualitätspaket Service Desk, Härtung
 
 Aus den Paketen G2 Grundschutz, G1 Wartung-Delta, Q1 Qualität Service Desk und H1 Härtung klein.
