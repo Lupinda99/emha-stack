@@ -149,7 +149,9 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
      nicht bestätigen, weil es den Knoten nicht kennt, steht auf der Startseite unter „Offene Probleme“
      „n Geräte nicht abgleichbar (Fernsteuerung)“ mit den Gerätenamen im Titel. **Betroffene Geräte
      ansehen** öffnet die Geräteliste des Kunden mit dem Filter „Fernsteuerung nicht abgleichbar“; sie
-     zeigt nur diese Geräte. doku versucht es täglich weiter und schließt den Entzug nach sieben Tagen
+     zeigt nur diese Geräte. Ein Agent ohne Geräteeintrag steht mit dem Zusatz „(Agent ohne Geräteeintrag)“ im Titel und
+     fehlt in dieser Liste (sind es nur solche Agenten, führt der Knopf auf die Agenten); ein entzogener Agent ohne
+     Geräteeintrag zählt nicht mit. doku versucht es täglich weiter und schließt den Entzug nach sieben Tagen
      selbst ab.
    - **Jobs mit Zeitplan** einem Kollegen übergeben oder pausieren — sonst laufen sie weiter unter
      ihrem Namen.

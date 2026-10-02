@@ -8,6 +8,36 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Welle J (2026-10-02): Nachbesserungen aus dem Browser-Check der Welle I
+
+Paket Q4, sechs niedrige Befunde aus dem Staging-Check der Welle I. Keine neuen Funktionen, Routen, Tabellen oder
+Env-Schlüssel; keine Migration. customers und doku zusammen ausrollen (die Kachel „Geräte“ trägt eine zweite Fassung,
+die der Kundenstamm kennen muss; ohne ihn zeigt die Kundenakte nur die freie Fassung).
+
+- **doku – Handy-Karten (Kunde › RMM-Einstellungen)**: „Woher“ und „Weicht ab“ standen als Buchstabenstapel da. Ursache:
+  eine Kartenzelle ist auf dem Handy eine Flex-Zeile, und loser Text neben Elementen wurde darin zu mehreren schmalen
+  Spalten. Der Inhalt steht jetzt in einem Hüllelement (`cardCellHtml`) – in der Richtlinie des Kunden, bei Standorten und
+  Geräten mit eigener Richtlinie, am Gerät (Richtlinie), in RMM › Richtlinien und in den Tabellen von Datensicherung,
+  Virenschutz und Software-Updates (gleiche Ursache, am echten Programm gefunden). Oberhalb von 640 px unverändert.
+  Neuer Wächter `doku/test/card-cells.test.js`.
+- **customers – Kundenakte › Überblick › Risiken**: die Kachel „Geräte … davon n mit Problemen“ zählte Geräte mit offenen
+  RMM-Alarmen mit und zeigte die Zahl auch Konten ohne „RMM ansehen“. Jetzt nennt sie dort nur, was die Dokumentation
+  selbst weiß („davon 2 mit abgelaufener Garantie“); mit dem Recht bleibt „davon n mit Problemen“. Technisch `withPerm`
+  an der Kachel (doku liefert beide Fassungen, der Kundenstamm wählt je Aufrufer und liefert das Feld nie aus).
+- **doku – Gerätekopf ohne „RMM ansehen“**: neben „Zustand nur mit RMM-Recht“ stand „Kein Kontakt (nur Dokumentation)“. Jetzt
+  nennt der Kopf nur den Grund.
+- **doku – „n Geräte nicht abgleichbar (Fernsteuerung)“**: ein entzogener Agent ohne Geräteeintrag zählt nicht mehr (er steht
+  in keiner Liste); ein aktiver Agent ohne Geräteeintrag wird im Titel benannt („(Agent ohne Geräteeintrag)“, „davon n …“),
+  und der Link führt auf die Agenten, wenn es keine Geräte zum Anzeigen gibt.
+- **doku – Gerät › Aktivitäten**: die Einträge nannten interne Feldnamen („machine_guid“, „bemerkungen“, „general_devices.passwort“).
+  Jetzt stehen die Beschriftungen aus der Feldkarte der Geräte („Machine GUID“, „Bemerkungen“); Zugangsdaten nie mit Wert, nur
+  „Zugangsdaten geändert“. Gilt für Geräteseite, Scan-Seite und den Feed der Aktivitäten.
+- **shared – Kontrast** (streng 4,5:1): die Zähler der Seitenleiste (RMM › Alarme „11“: 4,42 → 5,24; die graue Zahl am aktiven
+  Eintrag 4,11 → 4,83) haben einen deckenden Grund; `--accent` ist im dunklen Thema eine Spur heller (#64a1d7 → #68a5d9:
+  go „30 Tage“ und der aktive Eintrag der Seitenleiste 4,41 → 4,62).
+- Entscheidung: Vorfall-Zeilen in „Probleme“ für Konten ohne „RMM ansehen“ bleiben sichtbar (Vorfälle gehören zum
+  Notfallhandbuch mit eigenem Recht).
+
 ### Welle I (2026-10-02): Netz-Segmentierung, Nachbesserungen Welle G und H
 
 Aus den Paketen I1 Netz-Segmentierung Stufe 1, Q2 Nachbesserung Welle G (aus Browser-Check und Review der Welle G)

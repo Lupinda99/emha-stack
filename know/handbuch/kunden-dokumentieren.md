@@ -271,7 +271,10 @@ angemeldeter Benutzer), offene Alarme (der Reiter **Alarme** und die Karte im Ü
 Verlauf, der Agent im Kopf (Name, Version, Kontakt) und das Live-Inventar des Agenten. **Aktivitäten** zeigt dann nur
 die Änderungen an den Feldern des Geräts; die Vorschläge zur Datenpflege („n erkannte Änderungen“) bleiben. Es steht
 dort bewusst nie „Keine offenen Alarme“, „Noch keine Messwerte“ oder „ohne Agent“ — das würde nur verdecken, dass dir
-das Recht fehlt; der Kopf sagt stattdessen „Zustand nur mit RMM-Recht“. Dasselbe
+das Recht fehlt; der Kopf sagt stattdessen „Zustand nur mit RMM-Recht“ — ohne einen Kontakt daneben, denn das Gerät kann
+einen Agenten haben, den du hier nicht siehst. In **Aktivitäten** stehen die Änderungen mit den Namen der Felder aus der
+Dokumentation („Seriennummer“, „Machine GUID“, „Bemerkungen“), nie mit Spalten- oder Tabellennamen; Zugangsdaten stehen nie
+mit Wert da, nur als „Zugangsdaten geändert“. Dasselbe
 gilt für die Scan-Seite hinter dem QR-Code: ohne das Recht kein RMM-Block und keine Befehle in den letzten
 Aktivitäten.
 
