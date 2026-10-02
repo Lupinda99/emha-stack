@@ -570,7 +570,8 @@ wartet (den zuerst freigeben, dann aufheben), und einem, der keinem Doku-Gerät 
 hängt der Vorfall am Agenten und steht unter **Alarme → Vorfälle**).
 
 **Wo du es siehst**: Geräteseite › Überblick, Karte **Köderdateien** (an/aus und woher, ob der Agent es
-schon kann, offener Vorfall, Treffer der letzten 30 Tage — jeweils mit Zeichen und Wort), die Zeitleiste
+schon kann, offener Vorfall, Treffer der letzten 30 Tage — jeweils mit Zeichen und Wort; bei einem Agenten
+vor 2.8 steht „– Köder erst ab Agent 2.8“ statt „✓ keine Auslösung“, denn dort wird nichts überwacht), die Zeitleiste
 des Vorfalls (Quelle „Köderdatei“), Alarmliste und „Heute“. Ein **Fehlalarm** (jemand hat die Datei
 geöffnet und gespeichert): Vorfall mit Ergebnis abschließen — das schließt auch den Alarm. Der Agent legt
 einen ausgelösten Köder nach einer Stunde neu; die veränderte Datei bleibt als Beweis liegen. Schaltest du die Köder aus, räumt der Agent sie weg.
@@ -1250,7 +1251,9 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
 
 ### Einrichten
 
-1. **Zwei Schlüssel anlegen.** RMM › Konfiguration › **Signierschlüssel** → **Schlüssel anlegen**, einen Namen
+1. **Zwei Schlüssel anlegen.** (Die Seite öffnet, wer das Recht „Skripte ausführen“ hat. Ohne das Recht fehlt der
+   Eintrag in der Seitenleiste, und über ein Lesezeichen steht dort „Kein Zugriff“ mit dem Satz „Signierschlüssel
+   brauchen das Recht Skripte ausführen“.) RMM › Konfiguration › **Signierschlüssel** → **Schlüssel anlegen**, einen Namen
    vergeben („Arbeitsplatz – Windows Hello“), Windows Hello bestätigt. Dann einen **zweiten** anlegen —
    ein anderes Gerät oder einen Sicherheitsschlüssel, der im Tresor liegt. Ohne Zweitschlüssel lässt sich
    „erzwingen“ nicht einschalten: ein verlorener Schlüssel würde sonst den Betrieb sperren, und eine
@@ -1260,7 +1263,9 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
    Repo-Ordner `node agent/release/sign-trustlist.mjs trustlist.json` ausführen — das Skript zeigt den
    Mindestmodus und jeden Schlüssel mit Benutzer, Name und Fingerabdruck. **Nur bestätigen, wenn du jeden Eintrag
    kennst.** Es schreibt `trustlist.signed.json` daneben.
-3. **Hochladen**: **Signierte Liste hochladen …** und die Datei wählen. Die Agenten holen die Liste mit dem
+3. **Hochladen**: **Signierte Liste hochladen …** und die Datei `trustlist.signed.json` wählen (nicht die
+   exportierte `trustlist.json` — die ist noch nicht signiert; doku sagt dann „Die Datei ist nicht signiert – erst
+   mit sign-trustlist.mjs signieren“). Die Agenten holen die Liste mit dem
    nächsten Heartbeat. Die Karte zeigt Stand, aktive Schlüssel und warnt, wenn ein registrierter Schlüssel noch
    fehlt oder ein widerrufener noch aktiv in der Liste steht — dann die Schritte 2 und 3 wiederholen.
 4. **Modus wählen** in der Richtlinie (Konfiguration › Richtlinien › Sicherheit › **Signierte Befehle**), wie jede
@@ -1291,6 +1296,9 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
   Hello nach der PIN — fertig. Abgebrochen? Dann fragt doku, ob du erneut signieren willst; in „warnen“ kannst
   du den Befehl auch ausdrücklich ohne Signatur senden (steht mit deinem Namen im Verlauf). Sonst wird er
   verworfen. Ein Befehl wartet höchstens 5 Minuten auf die Signatur („wartet auf Signatur“, abbrechbar).
+  Geht er in „warnen“ unsigniert raus (du hast keinen Schlüssel, oder der Agent ist älter als 2.8), meldet doku das
+  sofort nach dem Anlegen („Unsigniert gesendet …“) — auch bei einem Gerät, das gerade aus ist, und nicht erst, wenn
+  es geantwortet hat.
 - **Skriptversion veröffentlichen**: direkt danach fragt Windows Hello; die Version ist dann für Läufe von Hand,
   Jobs, Prüfskripte und Abfragen signiert. Abgebrochen oder später: in der Versionsliste **Signieren …**.
   Wurde ein Schlüssel widerrufen, steht bei seinen Versionen „Signatur ungültig“ — **Neu signieren …** behebt das.
