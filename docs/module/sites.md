@@ -64,8 +64,10 @@ ja/nein" für Caddy. sites-admin ist nicht öffentlich.
 
 ## Umgebungsvariablen
 
-sites-gateway: `SITE_DOMAIN_SUFFIX` (z. B. `.sites.<domain>`), `STAGING_DELEGATE_SUFFIX`,
-`STAGING_DATA_DIR`, `SETTINGS_INTERNAL_SECRET`/`SETTINGS_URL` (Kontaktformular-Versand über
+sites-gateway: `SITE_DOMAIN_SUFFIX` (z. B. `.sites.<domain>`), optional `STAGING_DELEGATE_SUFFIX`/
+`STAGING_DATA_DIR` (zweiter, schreibgeschützter Datenordner unter eigenem Suffix — seit dem Abbau
+des Staging-Stacks 2026-10-02 in `docker-compose.yml` nicht mehr gesetzt, Code bleibt inert),
+`SETTINGS_INTERNAL_SECRET`/`SETTINGS_URL` (Kontaktformular-Versand über
 `settings`, bereits vorhandene Werte, dieselben wie bei tickets/status/share/doku/go/runbooks),
 `CUSTOMERS_INTERNAL_SECRET` (Attention Queue, `GET /api/internal/attention`, T-S2 — kein neues
 Geheimnis, dieselbe Variable wie bei tickets/status/runbooks/…; die Route liegt im Gateway, nicht
@@ -120,9 +122,9 @@ JSON-Antwort um.
 
 ## Datenhaltung und Backup
 
-Websites und `registry.json` liegen außerhalb des Repos unter `/opt/client-sites` (Produktion,
-schreibgeschützt eingebunden) bzw. `/opt/client-sites-staging`. `/opt/client-sites` ist im
-Backup (`BACKUP_HOST_PATHS`), der Staging-Ordner bewusst nicht. Eine per ZIP veröffentlichte
+Websites und `registry.json` liegen außerhalb des Repos unter `/opt/client-sites` (schreibgeschützt
+eingebunden; Entwürfe seit 2026-10-02 auf dem Dev-Server emha01 statt in einem Staging-Ordner).
+`/opt/client-sites` ist im Backup (`BACKUP_HOST_PATHS`). Eine per ZIP veröffentlichte
 Website liegt unter `<kürzel>/versions/<n>/`, `<kürzel>/current` zeigt per Symlink auf die aktive
 Version — beides Teil desselben, bereits gesicherten Ordners.
 

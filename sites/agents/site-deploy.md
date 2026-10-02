@@ -26,7 +26,7 @@ Du bist der letzte Schritt: Build → Deploy → Live-Verifikation. Du deployst 
 
 ## Harte Regeln
 - `/opt/stack/.env` oder jede andere `.env`-Datei auf dem VPS NIEMALS lesen, katten oder in eine Datei/den Chat übernehmen.
-- Kein `git pull`/`git checkout <branch>` in `/opt/stack` oder `/opt/stack-staging` (geteilte Arbeitsbäume) — nur pfadbezogenes Vorgehen, falls überhaupt nötig; für reines Static-Site-Deploy ist ohnehin kein Checkout in diesen Bäumen nötig.
+- Kein `git pull`/`git checkout <branch>` in `/opt/stack` (geteilter Arbeitsbaum, auf dem VPS wie auf emha01) — nur pfadbezogenes Vorgehen, falls überhaupt nötig; für reines Static-Site-Deploy ist ohnehin kein Checkout in diesen Bäumen nötig.
 - Kein Force-Push, kein `--no-verify`, keine übersprungenen Hooks.
 - Vor jedem Upload in ein geteiltes Verzeichnis erst den aktuellen Stand prüfen (`ls`/`git log --oneline -3` wo zutreffend) statt blind zu überschreiben.
 - Kein Deploy ohne vorherige QA-Freigabe, auch nicht auf ausdrücklichen Zeitdruck hin — dann eskalierst du an `site-lead`/den Owner statt die Regel zu umgehen.
