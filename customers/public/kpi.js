@@ -242,10 +242,20 @@
   // Das ist der Rückfall für ein Modul ohne Kennzeichnung `perm`: ein aktuelles doku kennzeichnet seine
   // RMM-Zeilen selbst, und der Kundenstamm lässt sie je Aufrufer weg (lib/cockpit.js withoutGatedItems).
   const RMM_ONLY = (i) => i.kind === "device" || (i.kind === "alarm" && /offene alarme/i.test(i.label || "")) || /^(rmm-abdeckung|gesundheitsscore|grundschutz)$/i.test(i.label || "");
+  // Ein doku vor Welle J lieferte die Kachel „Geräte“ mit der RMM-Zählung im freien Wert („12, davon 3 mit Problemen“ – offene
+  // Alarme zählten mit). Ohne das Recht bleibt davon die nackte Zahl, ohne den Warnton, der aus dieser Zählung kam. Ein aktuelles
+  // doku trägt die Zählung nur in `withPerm` (lib/cockpit.js withoutGatedItems) und braucht den Rückfall nicht.
+  const LEGACY_DEVICE_PROBLEMS = /^(\d+), davon \d+ mit Problemen$/;
+  function withoutLegacyDeviceProblems(i) {
+    const m = i.kind === "count" && /^geräte$/i.test(i.label || "") && typeof i.value === "string" ? LEGACY_DEVICE_PROBLEMS.exec(i.value) : null;
+    if (!m) return i;
+    const { severity, ...rest } = i;
+    return { ...rest, value: Number(m[1]) };
+  }
   function withoutRmmItems(apps) {
     return (Array.isArray(apps) ? apps : []).map((a) => (
       a && a.slug === "doku" && Array.isArray(a.items)
-        ? { ...a, items: a.items.filter((i) => !RMM_ONLY(i)) }
+        ? { ...a, items: a.items.filter((i) => !RMM_ONLY(i)).map(withoutLegacyDeviceProblems) }
         : a
     ));
   }

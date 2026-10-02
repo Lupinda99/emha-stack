@@ -148,6 +148,23 @@ test("withoutRmmItems entfernt nur die Alarm-Zeile der Doku-Kachel", () => {
   assert.deepEqual(withoutRmmItems(null), []);
 });
 
+// Nachbesserung Welle J (Befund 2): ein doku ohne `withPerm` (Übergang beim Ausrollen) zählt die RMM-Alarme noch im freien Wert mit.
+test("withoutRmmItems: „Geräte … davon n mit Problemen“ eines älteren doku wird zur nackten Zahl ohne Warnton; die freie Fassung eines aktuellen bleibt", () => {
+  const { withoutRmmItems } = require("../public/kpi");
+  const legacy = { kind: "count", label: "Geräte", value: "12, davon 3 mit Problemen", url: "https://doku.example/#/geraet", severity: "warning" };
+  const [old] = withoutRmmItems([{ slug: "doku", ok: true, items: [legacy] }]);
+  assert.deepEqual(old.items, [{ kind: "count", label: "Geräte", value: 12, url: "https://doku.example/#/geraet" }]);
+  assert.equal(legacy.value, "12, davon 3 mit Problemen", "Eingabe wird nicht verändert");
+  // Die freie Fassung eines aktuellen doku (abgelaufene Garantie, Dokumentation) bleibt mit Zahl und Warnton.
+  const free = { kind: "count", label: "Geräte", value: "12, davon 1 mit abgelaufener Garantie", severity: "warning" };
+  assert.deepEqual(withoutRmmItems([{ slug: "doku", ok: true, items: [free] }])[0].items, [free]);
+  // Andere Kacheln und andere Module bleiben, wie sie sind.
+  const other = { kind: "count", label: "Standorte", value: "2, davon 1 mit Problemen" };
+  assert.deepEqual(withoutRmmItems([{ slug: "doku", ok: true, items: [other] }])[0].items, [other]);
+  const tickets = { slug: "tickets", ok: true, items: [legacy] };
+  assert.equal(withoutRmmItems([tickets])[0], tickets);
+});
+
 test("withoutRmmItems entfernt auch „RMM-Abdeckung“ (Link in den RMM-Abgleich), die Zeile selbst bleibt sonst lesbar", () => {
   const { withoutRmmItems, cockpitRow } = require("../public/kpi");
   const tile = { kind: "count", label: "RMM-Abdeckung", value: "12/15 Geräte · 3 ohne Agent", url: "https://doku.example/?customer=c#/rmm/abgleich", severity: "info", meta: { withAgent: 12, total: 15, exempt: 0, orphaned: 3 } };

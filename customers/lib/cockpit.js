@@ -37,20 +37,26 @@ const CACHE_TTL_MS = 15000;
 
 // Kacheln und Zeilen mit eigenem Recht (`perm`, vom Modul gesetzt — doku: "rmm.view" für alles aus dem RMM)
 // bekommt nur, wer dieses Recht hat; das Feld selbst verlässt den Kundenstamm nicht (Nachbesserung Welle G).
+// Eine freie Kachel kann außerdem eine volle Fassung für Aufrufer mit einem Recht tragen (`withPerm: { perm, value,
+// severity }`, Nachbesserung Welle J – doku „Geräte … davon n mit Problemen“ zählt offene RMM-Alarme mit): wer das Recht
+// hat, bekommt `value`/`severity` daraus, alle anderen die der Kachel selbst; `withPerm` verlässt den Kundenstamm nie.
 // Eine NEUE Hülle statt Änderung: das Ergebnis kann aus dem Zwischenspeicher stammen und gilt für den nächsten
 // Aufrufer unverändert. `can(key)` ist die Rechteprüfung des Aufrufers (Admins: immer wahr).
 function withoutGatedItems(apps, can) {
+  const gated = (item) => item && (item.perm || item.withPerm);
   return (Array.isArray(apps) ? apps : []).map((app) => {
-    if (!app || !Array.isArray(app.items) || !app.items.some((item) => item && item.perm)) return app;
+    if (!app || !Array.isArray(app.items) || !app.items.some(gated)) return app;
     const items = [];
     for (const item of app.items) {
-      if (!item || !item.perm) {
+      if (!gated(item)) {
         items.push(item);
         continue;
       }
-      if (!can(item.perm)) continue;
-      const { perm, ...rest } = item;
-      items.push(rest);
+      if (item.perm && !can(item.perm)) continue;
+      const { perm, withPerm, ...rest } = item;
+      items.push(withPerm && can(withPerm.perm)
+        ? { ...rest, value: withPerm.value, ...(withPerm.severity ? { severity: withPerm.severity } : {}) }
+        : rest);
     }
     return { ...app, items };
   });
