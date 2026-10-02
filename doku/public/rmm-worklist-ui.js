@@ -431,8 +431,11 @@ async function wlOpenAlarm(id) {
 }
 
 // ============================================================================
-// R6 — Wartungsmodus
+// R6 — Wartungsmodus (Wartung-Delta, Paket G1: wöchentliche Serien, „Patches bevorzugt“, Wartung jetzt)
 // ============================================================================
+//
+// Der reine Teil (Zustandsworte, Zeilen, Anfrage aus dem Dialog) steht in maintenance-ui.js und ist in
+// maintenance-ui.test.js geprüft; hier hängen Dialoge, Seite und Geräteseite daran.
 
 // Dialog zum Anlegen. target: { scope, customerId, locationId, deviceId, deviceIds, label }.
 // Re-Audit R1, N1/N2: was die Wartung NICHT stumm schaltet (rmm-monitor.js, lib/alert-notifier.js).
@@ -440,41 +443,77 @@ const MW_ALWAYS_HTML = `<div class="callout" role="note"><p class="m-0"><span ar
   Checks mit „Auch im Wartungsfenster melden“ (Vorlagen Sicherheit und Backup, Defender und Firewall) öffnen weiter Alarme und benachrichtigen;
   ebenso Vorfälle und Hilfe-Anfragen vom Gerät. Eine automatische Behebung startet in der Wartung nicht.</p></div>`;
 
+// „Patches bevorzugt": patch-engine.js (patches.chooseInstallWindow).
+const MW_PREFER_HINT = "Windows-Updates und der Neustart danach werden nach Möglichkeit in dieses Wartungsfenster gelegt statt ins Update-Fenster der Richtlinie — wenn es innerhalb von 7 Tagen nach Fälligkeit der Updates beginnt, sonst wie bisher. Freigaben, Halte und das Gesundheits-Tor gelten unverändert.";
+
 // Liefert true, wenn angelegt.
 async function openMaintenanceDialog(target) {
+  const dm = window.dokuMaintenance;
   const inFour = wlLocalInput(new Date(Date.now() + 4 * 3600000));
   const answer = await rmmDialog(`
     <h2>Wartungsmodus: ${escapeHtml(target.label || "")}</h2>
     <form id="mw-form" class="stack">
-      <p class="m-0">Während der Wartung werten die Checks weiter aus, öffnen aber keine Alarme, eskalieren nicht, starten keine automatische Behebung und schicken keine Benachrichtigung — Ausnahmen siehe unten. Höchstens 30 Tage.</p>
+      <p class="m-0">Während der Wartung werten die Checks weiter aus, öffnen aber keine Alarme, eskalieren nicht, starten keine automatische Behebung und schicken keine Benachrichtigung — Ausnahmen siehe unten. Ein einzelnes Fenster dauert höchstens 30 Tage; eine wöchentliche Serie wiederholt sich von selbst.</p>
       ${MW_ALWAYS_HTML}
-      <div class="field-row">
+      <div class="field"><label for="mw-kind">Wann</label><select id="mw-kind">
+        <option value="once" selected>einmalig, ab jetzt</option><option value="weekly">wöchentlich (Serie)</option></select></div>
+      <div class="field-row" data-mw-kind="once">
         <div class="field"><label for="mw-dur">Dauer</label><select id="mw-dur">
           <option value="1">1 Stunde</option><option value="2">2 Stunden</option><option value="4" selected>4 Stunden</option>
           <option value="8">8 Stunden</option><option value="24">1 Tag</option><option value="72">3 Tage</option><option value="until">bis Zeitpunkt …</option></select></div>
         <div class="field" id="mw-until-field" hidden><label for="mw-until">Bis</label><input type="datetime-local" id="mw-until" value="${inFour}"></div>
       </div>
+      <div class="stack" data-mw-kind="weekly" hidden>
+        <div class="cluster" role="group" aria-label="Wochentage">
+          ${dm.WEEKDAYS.map(([n, l]) => `<label class="check"><input type="checkbox" data-mw-day="${n}"${n === 7 ? " checked" : ""}> ${l}</label>`).join("")}
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="mw-start">Beginn (Uhrzeit)</label><input type="time" id="mw-start" value="02:00"></div>
+          <div class="field"><label for="mw-len">Dauer</label><select id="mw-len">
+            ${dm.DURATIONS.map(([min, l]) => `<option value="${min}"${min === 180 ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+          <div class="field"><label for="mw-until-day">Bis (optional)</label><input type="date" id="mw-until-day">
+            <p class="hint">Letzter Tag, an dem noch ein Termin beginnt. Leer = unbefristet.</p></div>
+        </div>
+        <p class="hint m-0">Uhrzeiten gelten in deutscher Ortszeit, Sommer- und Winterzeit eingerechnet. Die Termine der nächsten sieben Tage legt der Server von selbst an; die Serie lässt sich später beenden, ändern oder löschen.</p>
+      </div>
       <div class="field"><label for="mw-reason">Grund</label><input id="mw-reason" maxlength="300" placeholder="z. B. Serverumzug, Updates"></div>
+      <label class="switch-line"><input type="checkbox" role="switch" id="mw-prefer" aria-describedby="mw-prefer-hint"> Patches bevorzugt in dieses Fenster</label>
+      <p class="hint m-0" id="mw-prefer-hint">${MW_PREFER_HINT}</p>
       <p class="field-error" id="mw-error" role="alert" hidden></p>
-      <div class="cluster"><button type="submit" class="btn btn-primary">Wartung starten</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+      <div class="cluster"><button type="submit" class="btn btn-primary" id="mw-submit">Wartung starten</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "mw-form", (form) => {
-    const out = { reason: form.querySelector("#mw-reason").value.trim() };
-    const dur = form.querySelector("#mw-dur").value;
-    if (dur === "until") {
-      const v = form.querySelector("#mw-until").value;
-      const until = v ? new Date(v) : null;
-      if (!until || Number.isNaN(until.getTime()) || until <= new Date()) {
-        const err = form.querySelector("#mw-error");
-        err.textContent = "Bitte einen Zeitpunkt in der Zukunft wählen.";
-        err.hidden = false;
-        return undefined;
-      }
-      out.until = until.toISOString();
-    } else out.hours = Number(dur);
-    return out;
+    const weekly = form.querySelector("#mw-kind").value === "weekly";
+    const built = dm.payloadFromForm({
+      kind: weekly ? "weekly" : "once",
+      reason: form.querySelector("#mw-reason").value,
+      preferPatching: form.querySelector("#mw-prefer").checked,
+      dur: form.querySelector("#mw-dur").value,
+      until: form.querySelector("#mw-until").value,
+      weekdays: [...form.querySelectorAll("[data-mw-day]:checked")].map((c) => Number(c.dataset.mwDay)),
+      startTime: form.querySelector("#mw-start").value,
+      durationMin: Number(form.querySelector("#mw-len").value),
+      untilDate: form.querySelector("#mw-until-day").value,
+    });
+    if (built.error) {
+      const err = form.querySelector("#mw-error");
+      err.textContent = built.error;
+      err.hidden = false;
+      return undefined;
+    }
+    return built.payload;
   }, (form) => {
+    const kind = form.querySelector("#mw-kind");
     const dur = form.querySelector("#mw-dur");
-    dur.addEventListener("change", () => { form.querySelector("#mw-until-field").hidden = dur.value !== "until"; });
+    const sync = () => {
+      const weekly = kind.value === "weekly";
+      form.querySelectorAll("[data-mw-kind]").forEach((el) => { el.hidden = el.dataset.mwKind !== kind.value; });
+      form.querySelector("#mw-until-field").hidden = weekly || dur.value !== "until";
+      form.querySelector("#mw-submit").textContent = weekly ? "Serie anlegen" : "Wartung starten";
+      form.querySelector("#mw-error").hidden = true;
+    };
+    kind.addEventListener("change", sync);
+    dur.addEventListener("change", sync);
+    sync();
   });
   if (!answer) return false;
   const body = target.deviceIds
@@ -482,7 +521,20 @@ async function openMaintenanceDialog(target) {
     : { ...answer, scope: target.scope, customerId: target.customerId, locationId: target.locationId, deviceId: target.deviceId };
   try {
     const out = await api("/api/rmm/maintenance", { method: "POST", body: JSON.stringify(body) });
-    stackDialog.notice(out.created === 1 ? "Wartung gestartet." : `Wartung für ${out.created} Geräte gestartet.`);
+    stackDialog.notice(dm.createdNotice(out));
+    return true;
+  } catch (err) { stackDialog.error(err.message); return false; }
+}
+
+// „Wartung jetzt (2 h)": ein Klick am Gerät, nur der Grund wird gefragt (leer erlaubt). Liefert true, wenn angelegt.
+async function startQuickMaintenance(target) {
+  const reason = await stackDialog.prompt("Grund (optional):", {
+    title: `Wartung jetzt: ${target.label || "Gerät"} (2 Stunden)`, confirmLabel: "Wartung starten", required: false, maxLength: 300,
+  });
+  if (reason === null) return false;
+  try {
+    await api("/api/rmm/maintenance", { method: "POST", body: JSON.stringify({ scope: target.scope, deviceId: target.deviceId, hours: 2, reason }) });
+    stackDialog.notice("Wartung gestartet — Alarme und Benachrichtigungen ruhen zwei Stunden.");
     return true;
   } catch (err) { stackDialog.error(err.message); return false; }
 }
@@ -493,48 +545,80 @@ async function endMaintenance(id) {
   catch (err) { stackDialog.error(err.message); return false; }
 }
 
+// Serie beenden: keine neuen Termine, die geplanten verschwinden, ein laufender Termin bleibt bis zu seinem Ende.
+async function endMaintenanceSeries(id) {
+  if (!(await stackDialog.confirm("Wartungsserie beenden? Es entstehen keine neuen Termine, die schon geplanten verschwinden. Ein gerade laufender Termin läuft noch bis zu seinem Ende.", { title: "Serie beenden", confirmLabel: "Beenden" }))) return false;
+  try { await api(`/api/rmm/maintenance/${id}/end`, { method: "POST" }); stackDialog.notice("Serie beendet."); return true; }
+  catch (err) { stackDialog.error(err.message); return false; }
+}
+
+async function deleteMaintenanceSeries(id) {
+  if (!(await stackDialog.confirm("Wartungsserie löschen? Die Serie und alle noch nicht begonnenen Termine verschwinden. Ein laufender Termin und vergangene Termine bleiben im Verlauf.", { title: "Serie löschen", confirmLabel: "Löschen" }))) return false;
+  try { await api(`/api/rmm/maintenance/${id}`, { method: "DELETE" }); stackDialog.notice("Serie gelöscht."); return true; }
+  catch (err) { stackDialog.error(err.message); return false; }
+}
+
+// Serie bearbeiten: Enddatum, Grund, „Patches bevorzugt“. Der Rhythmus bleibt (neue Serie anlegen und diese beenden).
+async function openSeriesEditDialog(m) {
+  const answer = await rmmDialog(`
+    <h2>Wartungsserie bearbeiten: ${escapeHtml(maintenanceScopeText(m))}</h2>
+    <form id="mw-edit" class="stack">
+      <p class="m-0">${escapeHtml(m.recurrence_text || "")}. Der Rhythmus selbst bleibt — für einen anderen Rhythmus eine neue Serie anlegen und diese beenden.</p>
+      <div class="field-row">
+        <div class="field"><label for="mwe-until">Bis (optional)</label><input type="date" id="mwe-until" value="${escapeHtml((m.recurrence && m.recurrence.until) || "")}">
+          <p class="hint">Letzter Tag, an dem noch ein Termin beginnt. Leer = unbefristet.</p></div>
+        <div class="field"><label for="mwe-reason">Grund</label><input id="mwe-reason" maxlength="300" value="${escapeHtml(m.reason || "")}"></div>
+      </div>
+      <label class="switch-line"><input type="checkbox" role="switch" id="mwe-prefer"${m.prefer_patching ? " checked" : ""} aria-describedby="mwe-prefer-hint"> Patches bevorzugt in diese Fenster</label>
+      <p class="hint m-0" id="mwe-prefer-hint">${MW_PREFER_HINT}</p>
+      <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "mw-edit", (form) => ({
+    until: form.querySelector("#mwe-until").value || null,
+    reason: form.querySelector("#mwe-reason").value.trim(),
+    preferPatching: form.querySelector("#mwe-prefer").checked,
+  }));
+  if (!answer) return false;
+  try {
+    await api(`/api/rmm/maintenance/${m.id}`, { method: "PATCH", body: JSON.stringify(answer) });
+    stackDialog.notice("Serie gespeichert.");
+    return true;
+  } catch (err) { stackDialog.error(err.message); return false; }
+}
+
 function maintenanceScopeText(m) {
-  if (m.scope === "device") return `Gerät ${m.device_name || `#${m.general_device_id}`}`;
-  if (m.scope === "location") return `Standort ${m.location_name || `#${m.location_id}`}`;
-  return "ganzer Kunde";
+  return window.dokuMaintenance.scopeText(m);
 }
 
 async function renderRmmMaintenance(query) {
   view.innerHTML = loadingHtml("Lädt Wartungsfenster …");
   setHeaderPath(["RMM", "#/rmm"], "Wartung");
+  const dm = window.dokuMaintenance;
   const all = query && query.get("alle") === "1";
+  const kunde = query && /^\d+$/.test(query.get("kunde") || "") ? query.get("kunde") : "";
+  const params = new URLSearchParams();
+  if (all) params.set("all", "1");
+  if (kunde) params.set("customer_id", kunde);
   const [data, customers] = await Promise.all([
-    api(`/api/rmm/maintenance${all ? "?all=1" : ""}`),
+    api(`/api/rmm/maintenance${params.toString() ? `?${params}` : ""}`),
     api("/api/customers").then((r) => r.customers).catch(() => []),
   ]);
   const may = can("rmm.alerts.ack");
+  const ctx = { may, fmt: { dateTime: wlDateTime }, rowMenuButton: (label) => (window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "") };
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Wartungsfenster</h1>
-        <p>Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".</p></div>
+        <p>Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Ein Fenster gilt einmalig oder als wöchentliche Serie (z. B. Sonntag 02:00–05:00), auf Wunsch mit „Patches bevorzugt“. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".</p></div>
       <div class="cluster"><a class="btn btn-secondary" href="#/rmm/alarme">Alarme</a></div>
     </div>
     <div class="toolbar">
       <label class="check"><input type="checkbox" id="mw-all"${all ? " checked" : ""}> Auch beendete anzeigen</label>
+      ${kunde ? `<span class="muted">Nur die Fenster dieses Kunden · <a href="#/rmm/wartung${all ? "?alle=1" : ""}">alle Kunden anzeigen</a></span>` : ""}
     </div>
     <section class="card">
       ${data.items.length ? `<div class="table-scroll"><table class="data-table is-cards">
         <caption class="sr-only">Wartungsfenster</caption>
-        <thead><tr><th scope="col">Bereich</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Beginn</th><th scope="col">Ende</th><th scope="col">Grund</th><th scope="col">Von</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${data.items.map((m) => {
-          const state = m.active ? rmmStatusBadge("warn", "läuft") : m.ended_at || new Date(m.ends_at) <= new Date() ? rmmStatusBadge("ok", "beendet") : rmmStatusBadge("info", "geplant");
-          const target = m.scope === "device" ? `#/kunden/${m.customer_id}/geraete/${m.general_device_id}` : `#/kunden/${m.customer_id}`;
-          return `<tr data-row-menu="" data-customer-id="${m.customer_id || ""}">
-            <td data-label="Bereich"><a class="row-link" href="${target}">${escapeHtml(maintenanceScopeText(m))}</a></td>
-            <td data-label="Kunde">${escapeHtml(m.customer_name)}</td>
-            <td data-label="Zustand">${state}</td>
-            <td data-label="Beginn">${escapeHtml(wlDateTime(m.starts_at))}</td>
-            <td data-label="Ende">${escapeHtml(wlDateTime(m.ended_at || m.ends_at))}${m.ended_at ? ` <span class="muted">(vorzeitig, ${escapeHtml(m.ended_by)})</span>` : ""}</td>
-            <td data-label="Grund">${escapeHtml(m.reason || "—")}</td>
-            <td data-label="Von">${escapeHtml(m.created_by)}</td>
-            <td class="row-menu-cell">${may && !m.ended_at && new Date(m.ends_at) > new Date() ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml("Aktionen") : ""}<div data-row-actions hidden><button type="button" class="btn btn-danger btn-sm" data-end="${m.id}">Wartung beenden</button></div>` : ""}</td>
-          </tr>`;
-        }).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>Keine Wartung ${all ? "eingetragen" : "aktiv oder geplant"}</h2><p>Alle Geräte melden Alarme wie gewohnt.</p></div>`}
+        <thead><tr><th scope="col">Bereich</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Beginn / Wiederholung</th><th scope="col">Ende</th><th scope="col">Grund</th><th scope="col">Von</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody>${data.items.map((m) => dm.listRowHtml(m, ctx)).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>Keine Wartung ${all ? "eingetragen" : "aktiv oder geplant"}</h2><p>Alle Geräte melden Alarme wie gewohnt.</p></div>`}
     </section>
     ${may ? `<section class="card mt-4 mw-worklist-form">
       <h2>Kunde oder Standort in Wartung setzen</h2>
@@ -552,7 +636,16 @@ async function renderRmmMaintenance(query) {
     if (e.target.checked) p.set("alle", "1"); else p.delete("alle");
     location.hash = `#/rmm/wartung${p.toString() ? `?${p}` : ""}`;
   });
-  view.querySelectorAll("[data-end]").forEach((b) => b.addEventListener("click", async () => { if (await endMaintenance(b.dataset.end)) renderRmmMaintenance(query); }));
+  view.querySelectorAll("[data-mw-action]").forEach((b) => b.addEventListener("click", async () => {
+    const id = Number(b.dataset.mwId);
+    const row = data.items.find((x) => x.id === id);
+    const act = b.dataset.mwAction;
+    const done = act === "end" ? await endMaintenance(id)
+      : act === "end-series" ? await endMaintenanceSeries(id)
+        : act === "delete-series" ? await deleteMaintenanceSeries(id)
+          : act === "edit-series" && row ? await openSeriesEditDialog(row) : false;
+    if (done) renderRmmMaintenance(query);
+  }));
   const form = document.getElementById("mw-new");
   if (form) {
     const cust = form.querySelector("#mw-cust");
@@ -576,29 +669,39 @@ async function renderRmmMaintenance(query) {
   }
 }
 
-// Geräteseite (Einstellungen › Wartung): Wartungsstand und Knopf. container ist ein leeres Element.
+// Geräteseite (Einstellungen › Wartung): Wartungsstand und Knöpfe. container ist ein leeres Element.
 // opts.onChange: nach Beginnen/Beenden statt nur den Kasten neu zu zeichnen (die Geräteseite lädt
 // dann ganz neu — Kopf-Plakette und Hinweisleiste hängen am selben Stand).
 async function mountDeviceMaintenance(container, customerId, deviceId, deviceName, opts = {}) {
   if (!container) return;
   let data;
   try { data = await api(`/api/rmm/maintenance?device_id=${deviceId}`); } catch { container.innerHTML = ""; return; }
-  const active = data.items.filter((m) => m.active);
-  const planned = data.items.filter((m) => !m.active);
+  const active = data.items.filter((m) => m.state && m.state.key === "active");
+  const planned = data.items.filter((m) => m.state && m.state.key === "planned");
+  const series = data.items.filter((m) => m.state && m.state.key === "series");
   const may = can("rmm.alerts.ack");
   container.innerHTML = `
     ${active.length ? `<div class="callout callout-warn" role="status"><p class="m-0"><span aria-hidden="true">‖</span> <strong>In Wartung</strong> bis ${escapeHtml(wlDateTime(active[0].ends_at))} (${escapeHtml(maintenanceScopeText(active[0]))}${active[0].reason ? ` — ${escapeHtml(active[0].reason)}` : ""}). Alarme und Benachrichtigungen ruhen — außer Sicherheits- und Backup-Prüfungen, Vorfällen und Hilfe-Anfragen.</p></div>` : ""}
-    ${planned.length ? `<p class="m-0 muted">Geplant: ${planned.map((m) => `${escapeHtml(wlDateTime(m.starts_at))}–${escapeHtml(wlDateTime(m.ends_at))}`).join(", ")}</p>` : ""}
+    ${planned.length ? `<p class="m-0 muted">Geplant: ${planned.slice(0, 4).map((m) => `${escapeHtml(wlDateTime(m.starts_at))}–${escapeHtml(wlDateTime(m.ends_at))}${m.prefer_patching ? " (Patches bevorzugt)" : ""}`).join(", ")}${planned.length > 4 ? " …" : ""}</p>` : ""}
+    ${series.length ? `<p class="m-0 muted">Serie: ${series.map((m) => `${escapeHtml(m.recurrence_text)} (${escapeHtml(maintenanceScopeText(m))}${m.prefer_patching ? ", Patches bevorzugt" : ""})`).join("; ")}</p>` : ""}
     ${may ? `<div class="cluster">
       ${active.filter((m) => m.scope === "device").map((m) => `<button type="button" class="btn btn-secondary btn-sm" data-mw-end="${m.id}">Wartung beenden</button>`).join("")}
+      ${series.filter((m) => m.scope === "device").map((m) => `<button type="button" class="btn btn-secondary btn-sm" data-mw-end-series="${m.id}">Serie beenden</button>`).join("")}
+      <button type="button" class="btn btn-secondary btn-sm" data-mw-now>Wartung jetzt (2 h)</button>
       <button type="button" class="btn btn-secondary btn-sm" data-mw-start>Wartungsmodus …</button>
     </div>` : ""}`;
   const changed = () => (opts.onChange ? opts.onChange() : mountDeviceMaintenance(container, customerId, deviceId, deviceName, opts));
+  container.querySelector("[data-mw-now]")?.addEventListener("click", async () => {
+    if (await startQuickMaintenance({ scope: "device", deviceId, label: deviceName })) changed();
+  });
   container.querySelector("[data-mw-start]")?.addEventListener("click", async () => {
     if (await openMaintenanceDialog({ scope: "device", deviceId, label: deviceName })) changed();
   });
   container.querySelectorAll("[data-mw-end]").forEach((b) => b.addEventListener("click", async () => {
     if (await endMaintenance(b.dataset.mwEnd)) changed();
+  }));
+  container.querySelectorAll("[data-mw-end-series]").forEach((b) => b.addEventListener("click", async () => {
+    if (await endMaintenanceSeries(b.dataset.mwEndSeries)) changed();
   }));
 }
 

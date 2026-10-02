@@ -649,7 +649,10 @@ function dpActionsMenuHtml(ctx) {
   }
   if (d && ctx.rmm) {
     sep();
-    if (can("rmm.alerts.ack")) items.push(btn("maint", "Wartungsmodus …"));
+    if (can("rmm.alerts.ack")) {
+      items.push(btn("maintNow", "Wartung jetzt (2 h) …"));
+      items.push(btn("maint", "Wartungsmodus …"));
+    }
     const inc = ctx.incident;
     if (inc && !inc.incident && inc.may && inc.prepare) items.push(btn("incident", "Vorfall melden …", " is-danger"));
   }
@@ -726,6 +729,10 @@ async function dpWireHead(ctx) {
       if (!await stackDialog.confirm(`„${host}“ jetzt herunterfahren?\n\nDanach ist das Gerät aus und meldet sich nicht mehr. Wieder einschalten geht nur vor Ort oder mit „Aufwecken“ (Wake-on-LAN muss eingerichtet sein).`, { title: "Herunterfahren", confirmLabel: "Herunterfahren", danger: true })) return;
       const out = await api(`/api/agents/${a.id}/commands`, { method: "POST", body: JSON.stringify({ type: "SHUTDOWN", params: {} }) });
       return done(out, "Herunterfahren eingereiht — das Gerät schaltet ab, sobald der Agent den Befehl abholt.");
+    }
+    if (action === "maintNow") {
+      if (await startQuickMaintenance({ scope: "device", deviceId: d.id, label: d.name })) dpReload();
+      return;
     }
     if (action === "maint") {
       if (await openMaintenanceDialog({ scope: "device", deviceId: d.id, label: d.name })) dpReload();

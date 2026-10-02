@@ -1094,7 +1094,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       await logAudit(pool, { customerId: v.customerId, entityType: "rmm_maintenance", entityName: v.label, action: "maintenance-started", ...where, actor,
         detail: `Wartung (${maintenance.SCOPE_LABELS[v.scope]}) bis ${v.endsAt.toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}${prefer}${v.reason ? ` — ${v.reason}` : ""}` });
     }
-    res.json(isSeries ? { created: ids.length, ids, series: true } : { created: ids.length, ids });
+    res.json(isSeries ? { created: ids.length, ids, series: true, text: maintenanceSeries.describeRecurrence(values[0].recurrence) } : { created: ids.length, ids });
   });
 
   // Name des Ziels einer Zeile (Gerät, Standort oder Kunde) für den Verlauf.

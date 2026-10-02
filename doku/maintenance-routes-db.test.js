@@ -72,6 +72,7 @@ if (!enabled) {
     const out = await call("POST", "/api/rmm/maintenance", { scope: "location", locationId: loc, recurrence: rule(), preferPatching: true, reason: "Patchtag Server" });
     assert.equal(out.status, 200, JSON.stringify(out.body));
     assert.equal(out.body.series, true);
+    assert.equal(out.body.text, "wöchentlich So 02:00–05:00 (3 h)", "Klartext für die Rückmeldung der Oberfläche");
     assert.equal(out.body.created, 1);
     assert.equal(out.body.ids.length, 1);
     assert.ok(asked.includes("POST /api/rmm/maintenance rmm.alerts.ack"));
