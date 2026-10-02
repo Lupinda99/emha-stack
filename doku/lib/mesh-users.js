@@ -182,7 +182,8 @@ async function syncPairs(db, mesh, list, { endSessions = false } = {}) {
       for (const p of list) {
         if (known && !known.has(meshNodeId(p.nodeId))) {
           const label = await pairLabel(db, p.meshUser, p.nodeId);
-          (await markMissing(db, p.meshUser, p.nodeId)) === "closed" ? out.closed.push(label) : out.missing.push(label);
+          if ((await markMissing(db, p.meshUser, p.nodeId)) === "closed") out.closed.push(label);
+          else out.missing.push(label);
           continue;
         }
         try {
