@@ -112,7 +112,7 @@ if (!enabled) {
     const g = await pendingRevoke(gone, "user//t-bbbbbbbbbbbb");
     await q(`UPDATE rmm_remote_grants SET mesh_missing_since = now() - interval '8 days', mesh_retry_at = now() - interval '1 minute' WHERE id = $1`, [g.id]);
     audits.length = 0;
-    const r = await meshUsers.cleanup(db.pool, fakeMesh({ known: [] }), { directory: null, logAudit });
+    const r = await meshUsers.cleanup(db.pool, fakeMesh({ known: ["node//ein-anderer-knoten"] }), { directory: null, logAudit });
     assert.deepEqual(r.closed, [`ALT-PC (Kunde ${customer})`]);
     const row = await grant(g.id);
     assert.equal(row.mesh_synced, true);
@@ -128,7 +128,7 @@ if (!enabled) {
     await q(`UPDATE rmm_remote_grants SET mesh_missing_since = now() - interval '8 days', mesh_retry_at = now() - interval '1 minute' WHERE id = $1`, [old.id]);
     await q(`INSERT INTO rmm_remote_grants (agent_id, mesh_user, node_id, mode, granted_by, expires_at, mesh_synced)
              VALUES ($1, 'user//t-cccccccccccc', $2, 'terminal', 'tech@example.test', now() + interval '1 hour', false)`, [live.id, live.mesh_node_id]);
-    const r = await meshUsers.cleanup(db.pool, fakeMesh({ known: [] }), { directory: null, logAudit });
+    const r = await meshUsers.cleanup(db.pool, fakeMesh({ known: ["node//ein-anderer-knoten"] }), { directory: null, logAudit });
     assert.deepEqual(r.closed, []);
     assert.deepEqual(r.missing, [`LIVE-PC (Kunde ${customer})`]);
     assert.equal((await grant(old.id)).mesh_synced, false);
@@ -154,5 +154,42 @@ if (!enabled) {
     assert.equal(mesh.ops.filter((o) => o[0] === "rights").length, 1, "direkt versucht");
     assert.deepEqual(r.missing, []);
     assert.equal((await q(`SELECT mesh_synced FROM rmm_remote_grants WHERE node_id = 'node//liste-weg'`)).rows[0].mesh_synced, true);
+  });
+
+  // Nachbesserung Welle G (Review-Rest): eine LEERE Knotenliste ist ein Verdacht, kein Befund. Vorher galten dann alle offenen
+  // Paare als „ohne Knoten“: jeder Entzug wurde 24 Stunden vertagt, die Aufmerksamkeit füllte sich mit „nicht abgleichbar“.
+  test("Knotenliste leer: kein Vormerken, kein „nicht abgleichbar“ — jedes Paar wird direkt versucht, der Verdacht steht im Fehler", async () => {
+    await q(`UPDATE rmm_remote_grants SET mesh_synced = true WHERE NOT mesh_synced`);
+    const a = await agent("LEER-PC-A", "node//leer-a");
+    const b = await agent("LEER-PC-B", "node//leer-b");
+    const ga = await pendingRevoke(a, "user//t-ffffffffffff");
+    const gb = await pendingRevoke(b, "user//t-gggggggggggg");
+    const mesh = fakeMesh({ known: [] }); // MeshCentral antwortet, aber ohne einen einzigen Knoten
+    const r = await meshUsers.cleanup(db.pool, mesh, { directory: null, logAudit });
+    assert.equal(mesh.ops.filter((o) => o[0] === "rights").length, 2, "beide Paare direkt versucht");
+    assert.deepEqual(r.missing, [], "nicht als „ohne Knoten“ vorgemerkt");
+    assert.deepEqual(r.closed, []);
+    assert.equal(r.errors.length, 1);
+    assert.match(r.errors[0], /Knotenliste: MeshCentral meldete keinen einzigen Knoten \(leere Liste\)/);
+    for (const g of [ga, gb]) {
+      const row = await grant(g.id);
+      assert.equal(row.mesh_synced, true, "der Entzug ging durch, ohne 24 h Verzögerung");
+      assert.equal(row.mesh_missing_since, null);
+      assert.equal(row.mesh_retry_at, null);
+    }
+  });
+
+  test("Knotenliste leer UND ein Gerät antwortet nicht: der Gerätefehler steht zusätzlich im Ergebnis, nichts wird vorgemerkt", async () => {
+    await q(`UPDATE rmm_remote_grants SET mesh_synced = true WHERE NOT mesh_synced`);
+    const pc = await agent("LEER-PC-C", "node//leer-c");
+    const g = await pendingRevoke(pc, "user//t-hhhhhhhhhhhh");
+    const r = await meshUsers.cleanup(db.pool, fakeMesh({ known: [], failRights: ["node//leer-c"] }), { directory: null, logAudit });
+    assert.equal(r.errors.length, 2);
+    assert.ok(r.errors.some((e) => /leere Liste/.test(e)));
+    assert.ok(r.errors.some((e) => e.startsWith(`LEER-PC-C (Kunde ${customer})`)));
+    assert.deepEqual(r.missing, []);
+    const row = await grant(g.id);
+    assert.equal(row.mesh_synced, false);
+    assert.equal(row.mesh_missing_since, null, "kein „seit“ erfunden");
   });
 }
