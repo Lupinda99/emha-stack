@@ -313,14 +313,38 @@
           ${opt("", inheritedText(inherited[kind], catalog), state)}${opt("on", "an", state)}${opt("off", "aus", state)}
         </select></div>
       <div class="stack" data-rule-detail${state === "on" ? "" : " hidden"}>
-        <div class="field"><label for="${id}-severity">Schwere</label>
-          <select id="${id}-severity" data-rule-field="severity">${["high", "medium", "low"].map((s) => opt(s, (catalog.severityLabels || {})[s] || s, sev)).join("")}</select>
-          <p class="hint">Hoch meldet eine neue Abweichung als Ereignis (Zeitleiste, Webhook).</p></div>
-        <div class="field"><label for="${id}-applies">Gilt für</label>
-          <select id="${id}-applies" data-rule-field="applies">${Object.entries(catalog.appliesTo || {}).map(([k, label]) => opt(k, label, applies)).join("")}</select></div>
+        <div class="field-row is-1-2">
+          <div class="field"><label for="${id}-severity">Schwere</label>
+            <select id="${id}-severity" data-rule-field="severity">${["high", "medium", "low"].map((s) => opt(s, (catalog.severityLabels || {})[s] || s, sev)).join("")}</select></div>
+          <div class="field"><label for="${id}-applies">Gilt für</label>
+            <select id="${id}-applies" data-rule-field="applies">${Object.entries(catalog.appliesTo || {}).map(([k, label]) => opt(k, label, applies)).join("")}</select></div>
+        </div>
         ${configHtml}
       </div>
     </fieldset>`;
+  }
+
+  // Grobe Höhe eines Feldblocks in px (Beschreibung + Auswahl; aufgeklappt zusätzlich Schwere/Gilt für und die
+  // Einstellung der Regel; gemessen bei 1440 px) — nur dafür, die beiden Spalten des Formulars gleich hoch zu verteilen.
+  function ruleBlockWeight(kind, { catalog, own }) {
+    const def = catalog.ruleKinds[kind];
+    const mine = (own || []).find((r) => r.kind === kind);
+    const f = fieldOf(kind, catalog);
+    let h = 165 + (def.agent28 ? 45 : 0);
+    if (mine && mine.active) h += 65 + (f ? (f.type === "int" ? 130 : 230) : 0);
+    return h;
+  }
+  // Index, ab dem die zweite Spalte beginnt: die Reihenfolge bleibt, die Höhen beider Spalten liegen so nah wie
+  // möglich beieinander; bei Gleichstand bekommt die linke Spalte mehr (15 gleich hohe Blöcke → 8 | 7).
+  function columnSplit(weights) {
+    const total = weights.reduce((a, b) => a + b, 0);
+    let best = Math.ceil(weights.length / 2), bestDiff = Infinity, left = 0;
+    for (let k = 1; k < weights.length; k++) {
+      left += weights[k - 1];
+      const diff = Math.abs(left - (total - left));
+      if (diff <= bestDiff) { best = k; bestDiff = diff; }
+    }
+    return best;
   }
 
   function rulesFormHtml({ catalog, own = [], above = [] }) {
@@ -328,11 +352,15 @@
     const groups = catalog.ruleGroups || [];
     const kinds = Object.keys(catalog.ruleKinds).sort((a, b) => groups.indexOf(catalog.ruleKinds[a].group) - groups.indexOf(catalog.ruleKinds[b].group));
     const templates = Object.entries(catalog.ruleTemplates || {});
-    return `<p class="m-0 muted measure">Soll-Vorgaben beschreiben, wie ein sicheres Gerät aussieht. Der Abgleich vergleicht sie täglich und nach jedem Inventar mit dem, was die Geräte melden — behoben wird nichts automatisch. Ohne eigene Vorgabe gilt, was darüber eingestellt ist (Vorgabe: aus).</p>
+    // Zwei Spalten in Katalogreihenfolge, nach Höhe verteilt (.field-groups.is-columns, tokens.css): keine Lücke neben
+    // einer aufgeklappten Regel; auf dem Handy stehen beide untereinander, in derselben Reihenfolge.
+    const blocks = kinds.map((k) => ruleBlockHtml(k, { catalog, own, inherited }));
+    const half = columnSplit(kinds.map((k) => ruleBlockWeight(k, { catalog, own })));
+    return `<p class="m-0 muted measure">Soll-Vorgaben beschreiben, wie ein sicheres Gerät aussieht. Der Abgleich vergleicht sie täglich und nach jedem Inventar mit dem, was die Geräte melden — behoben wird nichts automatisch. Ohne eigene Vorgabe gilt, was darüber eingestellt ist (Vorgabe: aus). Die Schwere „hoch“ meldet eine neue Abweichung zusätzlich als Ereignis (Zeitleiste, Webhook).</p>
       ${templates.map(([key, t]) => `<div class="cluster"><button type="button" class="btn btn-secondary btn-sm" data-gs-template="${esc(key)}">${esc(t.label)} übernehmen …</button>
         <span class="text-sm muted">${esc(t.description)}</span></div>`).join("")}
       <p class="m-0 text-sm" data-gs-template-note role="status" aria-live="polite"></p>
-      <div class="field-groups">${kinds.map((k) => ruleBlockHtml(k, { catalog, own, inherited })).join("")}</div>`;
+      <div class="field-groups is-columns"><div class="field-col">${blocks.slice(0, half).join("")}</div><div class="field-col">${blocks.slice(half).join("")}</div></div>`;
   }
 
   // „Soll-Vorgaben: 12 an, 1 aus“ für die Übersicht der Richtlinien.
@@ -346,7 +374,7 @@
 
   const api = {
     STATE, stateHtml, severityHtml, deviceHref, scriptHref, layerHref, legendHtml, deviceCardHtml, customerSectionHtml, overviewCardHtml,
-    inheritedRules, inheritedText, parseList, parseVersions, formatVersions, ruleFromValues, checkRuleValues, rulesFormHtml, rulesSummaryText, deDate,
+    inheritedRules, inheritedText, parseList, parseVersions, formatVersions, ruleFromValues, checkRuleValues, rulesFormHtml, rulesSummaryText, deDate, columnSplit, ruleBlockWeight,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuGrundschutz = api;

@@ -227,6 +227,74 @@ test("Formular: je Regelart ein Feldblock (Zustand, Schwere, Gilt für, Einstell
   assert.doesNotMatch(html, /style=/);
 });
 
+// Nachbesserung Welle G (Befund 5): Der Editor war 4151 px hoch (Handy 7273 px), Speichern/Abbrechen erst am Ende, rechts
+// Lücken im Raster. Jetzt: zwei Spalten (.field-groups.is-columns) statt Zeilen, Schwere und Gilt für nebeneinander, der
+// Hinweis zur Schwere einmal oben statt zwölfmal, der Fuß klebt (.dialog-foot).
+test("Formular: zwei Spalten mit je der Hälfte der Regelarten, Reihenfolge des Katalogs bleibt über beide Spalten erhalten", () => {
+  const html = U.rulesFormHtml({ catalog: CATALOG, own: [], above: [] });
+  assert.match(html, /<div class="field-groups is-columns"><div class="field-col">/);
+  assert.equal(count(html, /<div class="field-col">/g), 2);
+  const kindsIn = (s) => [...s.matchAll(/data-rule-kind="([a-z0-9_]+)"/g)].map((m) => m[1]);
+  const left = kindsIn(html.slice(html.indexOf('<div class="field-col">'), html.lastIndexOf('<div class="field-col">')));
+  const right = kindsIn(html.slice(html.lastIndexOf('<div class="field-col">')));
+  assert.equal(left.length + right.length, 15);
+  assert.equal(left.length, 8, "links die größere Hälfte");
+  assert.equal(right.length, 7);
+  const groups = CATALOG.ruleGroups;
+  const sorted = Object.keys(CATALOG.ruleKinds).sort((a, b) => groups.indexOf(CATALOG.ruleKinds[a].group) - groups.indexOf(CATALOG.ruleKinds[b].group));
+  assert.deepEqual([...left, ...right], sorted, "dieselbe Reihenfolge wie vorher, nur auf zwei Spalten verteilt");
+});
+
+test("Formular: Schwere und Gilt für stehen nebeneinander (.field-row), der Hinweis zur Schwere steht einmal oben, nicht je Regel", () => {
+  const html = U.rulesFormHtml({ catalog: CATALOG, own: [], above: [] });
+  assert.equal(count(html, /<div class="field-row is-1-2">\s*<div class="field"><label for="gs-[a-z0-9_]+-severity">Schwere<\/label>/g), 15);
+  assert.equal(count(html, /<label for="gs-[a-z0-9_]+-applies">Gilt für<\/label>/g), 15);
+  assert.doesNotMatch(html, /<p class="hint">Hoch meldet/, "kein Hinweis je Regel");
+  assert.equal(count(html, /Hoch meldet|Schwere „hoch“ meldet/g), 1);
+  assert.match(html.slice(0, html.indexOf("<button")), /Schwere „hoch“ meldet eine neue Abweichung zusätzlich als Ereignis \(Zeitleiste, Webhook\)/);
+  assert.doesNotMatch(html, /style=/);
+});
+
+test("Spaltenverteilung: Reihenfolge bleibt, beide Spalten nach Höhe gleich verteilt, bei Gleichstand bekommt links mehr", () => {
+  assert.equal(U.columnSplit([1, 1, 1, 1, 1]), 3, "fünf gleich hohe: 3 | 2");
+  assert.equal(U.columnSplit([1, 1, 1, 1]), 2);
+  assert.equal(U.columnSplit([5, 1, 1, 1, 1, 1]), 1, "ein hoher Block steht allein in der linken Spalte");
+  assert.equal(U.columnSplit([1, 1, 1, 1, 1, 5]), 5, "…oder allein in der rechten");
+  assert.equal(U.columnSplit([4, 4]), 1);
+  const k = U.columnSplit([3, 1, 1, 4, 1, 2, 1, 3, 2, 1]);
+  assert.ok(k >= 1 && k <= 9, "beide Spalten haben Inhalt");
+  const w = [3, 1, 1, 4, 1, 2, 1, 3, 2, 1];
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  for (let i = 1; i < w.length; i += 1) assert.ok(Math.abs(sum(w.slice(0, k)) - sum(w.slice(k))) <= Math.abs(sum(w.slice(0, i)) - sum(w.slice(i))), "kein anderer Schnitt ist näher an der Mitte");
+});
+
+test("Spaltenverteilung im Formular: aufgeklappte Regeln zählen mehr — die Spalten bleiben ungefähr gleich hoch", () => {
+  const own = Object.entries(C.TEMPLATES.grundschutz.rules).map(([kind, r]) => ({ kind, active: r.active, severity: r.severity, config: r.config }));
+  const weights = Object.keys(CATALOG.ruleKinds).sort((a, b) => CATALOG.ruleGroups.indexOf(CATALOG.ruleKinds[a].group) - CATALOG.ruleGroups.indexOf(CATALOG.ruleKinds[b].group))
+    .map((kind) => U.ruleBlockWeight(kind, { catalog: CATALOG, own }));
+  const k = U.columnSplit(weights);
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const left = sum(weights.slice(0, k));
+  const right = sum(weights.slice(k));
+  assert.ok(Math.abs(left - right) / Math.max(left, right) < 0.15, `Spalten ${left} / ${right} weichen zu stark ab`);
+  const html = U.rulesFormHtml({ catalog: CATALOG, own, above: [] });
+  const leftKinds = [...html.slice(html.indexOf('<div class="field-col">'), html.lastIndexOf('<div class="field-col">')).matchAll(/data-rule-kind="/g)].length;
+  assert.equal(leftKinds, k, "das Formular benutzt denselben Schnitt");
+  // Ein aufgeklapptes Textfeld wiegt mehr als eine zugeklappte Regel, eine Zahl liegt dazwischen.
+  const off = U.ruleBlockWeight("forbidden_software", { catalog: CATALOG, own: [] });
+  const onList = U.ruleBlockWeight("forbidden_software", { catalog: CATALOG, own: [{ kind: "forbidden_software", active: true }] });
+  const onNumber = U.ruleBlockWeight("patch_backlog_max_days", { catalog: CATALOG, own: [{ kind: "patch_backlog_max_days", active: true }] });
+  const offNumber = U.ruleBlockWeight("patch_backlog_max_days", { catalog: CATALOG, own: [] });
+  assert.ok(onList > onNumber && onNumber > offNumber && onList > off);
+});
+
+test("Formular: wer eine Regel aufklappt, ändert nur die Spalte, in der sie steht — Felder und IDs bleiben je Regel eindeutig", () => {
+  const html = U.rulesFormHtml({ catalog: CATALOG, own: [], above: [] });
+  const ids = [...html.matchAll(/ id="(gs-[^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length, "keine doppelte ID");
+  for (const m of html.matchAll(/<label for="(gs-[^"]+)"/g)) assert.ok(ids.includes(m[1]), `${m[1]} hat ein Gegenstück`);
+});
+
 test("Formularwerte → Regeln: Listen je Zeile, Versionen „Name = Version“, Zahlen, Prüfung vor dem Speichern", () => {
   assert.deepEqual(U.parseList(" AnyDesk*\n\n TeamViewer* \r\nuTorrent*"), ["AnyDesk*", "TeamViewer*", "uTorrent*"]);
   assert.deepEqual(U.parseVersions("Google Chrome = 120\n7-Zip* =23.1\n"), [{ pattern: "Google Chrome", version: "120" }, { pattern: "7-Zip*", version: "23.1" }]);
