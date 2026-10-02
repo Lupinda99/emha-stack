@@ -583,7 +583,16 @@ let customerA;
 let customerB;
 
 async function call(method, url, { body, headers = ADMIN, raw = false } = {}) {
-  const res = await fetch(base + url, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const init = { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined };
+  let res;
+  try {
+    res = await fetch(base + url, init);
+  } catch (e) {
+    // Keep-alive-Rennen in der CI: der Server schließt eine unbenutzte Verbindung genau dann, wenn der
+    // Client sie wiederverwendet (fetch failed / ECONNRESET). Einmal neu verbinden, sonst nichts abfangen.
+    if (e?.cause?.code !== "ECONNRESET") throw e;
+    res = await fetch(base + url, init);
+  }
   if (raw) return res;
   const text = await res.text();
   let data = {};
