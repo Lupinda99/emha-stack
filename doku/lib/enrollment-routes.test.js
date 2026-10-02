@@ -167,3 +167,23 @@ test("GET ohne rmm.view: 403", { skip: SKIP }, async () => {
   const res = await fetch(`${base}/api/customers/7/enrollment-profiles`, { headers: { "x-perms": "doku.write" } });
   assert.equal(res.status, 403);
 });
+
+// Nachbesserung Welle G (Review-Rest): die Liste prüft den Kunden-Parameter selbst. Im laufenden Server fängt app.param das
+// schon ab (id-param.js); die Route darf sich aber nicht darauf verlassen — ohne die zentrale Prüfung endete „abc“ als 500
+// („invalid input syntax for type integer“), hier als 400, bevor die Datenbank etwas sieht.
+test("GET mit unbrauchbarer Kunden-ID: 400 „Ungültige ID“ ohne Abfrage — Text, 0, negativ, zu groß, Exponent", { skip: SKIP }, async () => {
+  for (const id of ["abc", "0", "-1", "99999999999", "1e3", "7abc", "%20", "1.5"]) {
+    calls = [];
+    const res = await fetch(`${base}/api/customers/${id}/enrollment-profiles`);
+    assert.equal(res.status, 400, `ID „${id}“`);
+    assert.deepEqual(await res.json(), { error: "Ungültige ID" });
+    assert.equal(calls.length, 0, `ID „${id}“: keine Datenbankabfrage`);
+  }
+  const ok = await fetch(`${base}/api/customers/7/enrollment-profiles`);
+  assert.equal(ok.status, 200, "eine gültige ID geht weiter durch");
+});
+
+test("GET mit unbrauchbarer Kunden-ID ohne rmm.view: erst das Recht (403), dann die Form der ID", { skip: SKIP }, async () => {
+  const res = await fetch(`${base}/api/customers/abc/enrollment-profiles`, { headers: { "x-perms": "doku.write" } });
+  assert.equal(res.status, 403);
+});

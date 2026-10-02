@@ -7953,7 +7953,9 @@ function agentCardHtml(customerId, info, tokens, locations) {
       ${size ? `<p class="agent-hint">${info.version ? `Agent ${escapeHtml(info.version)}, ` : ""}${escapeHtml(size)}${info.files.msi.built ? `, bereitgestellt am ${escapeHtml(window.stackFormat.dateTime(info.files.msi.built))}` : ""}. Alle Kunden laden immer diese aktuelle Fassung.</p>` : ""}
 
       ${
-        meState.isAdmin
+        // Wer Zugänge ausstellen DARF (Recht des Servers, lib/enrollment-routes.js POST), sieht den Abschnitt — nicht nur die
+        // Administratorgruppe (Nachbesserung Welle G); ohne das Recht bliebe das Formular ein Knopf, der 403 liefert.
+        mayDownload
           ? `<details class="agent-advanced">
                <summary>Zugänge verwalten</summary>
                <p class="mt-3 mb-3 mx-0 text-sm measure muted">
