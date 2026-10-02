@@ -14,14 +14,19 @@
 // wenn der Agent nach der ersten Wartezeit noch nichts geliefert hat — die Oberfläche kann dann
 // sagen, dass das Gerät vermutlich aus ist, statt stumm zu hängen.
 async function rmmRun(agentId, type, params = {}, { onWaiting, rounds = 3 } = {}) {
+  // Anlegen ohne Wartezeit: die Antwort — und ein Hinweis wie „Unsigniert gesendet …“ (Modus warnen), den api() mit der Antwort
+  // zeigt — kommt sofort. Mit `wait: 25` im POST hing sie bei einem Offline-Gerät bis zu 25 s an der Zustellung (Staging-Check
+  // Welle H, Befund 5). Gewartet wird danach über GET /api/commands/:id?wait=25: dieselbe Gesamtwartezeit, die Zustell-Logik
+  // des Servers bleibt unberührt.
   let c = await api(`/api/agents/${agentId}/commands`, {
     method: "POST",
-    body: JSON.stringify({ type, params, wait: 25 }),
+    body: JSON.stringify({ type, params }),
   });
   // Bedenkzeit (rmm-hold-ui.js): nicht warten — der Befehl geht frühestens nach Ablauf raus.
   if (c && c.held) { rmmHoldNotice(c); return c; }
-  for (let i = 0; i < rounds && !c.done; i++) {
-    if (onWaiting) onWaiting(c);
+  for (let i = 0; i <= rounds && !c.done; i++) {
+    // „Gerät vermutlich aus“ erst, wenn die erste Wartezeit ohne Ergebnis blieb.
+    if (i > 0 && onWaiting) onWaiting(c);
     c = await api(`/api/commands/${c.id}?wait=25`);
   }
   return c;
