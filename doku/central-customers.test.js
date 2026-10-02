@@ -245,7 +245,7 @@ test("buildSummary: RMM-Abdeckung als Zahl + Wort, Link in RMM › Abgleich, rmm
   assert.equal(tile.kind, "count");
   assert.equal(tile.severity, "info");
   assert.deepEqual(summary.rmmCoverage, { withAgent: 12, total: 15, exempt: 1, orphaned: 2 });
-  // Vor den einzelnen offline-Agenten (der Kundenstamm nimmt höchstens acht Kacheln).
+  // Vor den einzelnen offline-Agenten (der Kundenstamm nimmt höchstens neun Kacheln; die Agenten zählt er getrennt).
   assert.equal(summary.items.indexOf(tile), 5);
 });
 

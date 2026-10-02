@@ -15,13 +15,13 @@ const { callModule, sanitizeSummaryItems, groupScope, TIMEOUT_MS } = require("./
 // Neun seit dem Grundschutz (doku Paket G2): doku liefert Geräte, Standorte, Alarme, Dokumente, Abläufe,
 // Reifegrad, RMM-Abdeckung, Gesundheitsscore und Grundschutz — bei acht fiel die letzte Kachel weg.
 const MAX_ITEMS = 9;
-// Tätigkeiten (kind "activity", „Letzte Tätigkeiten") zählen NICHT gegen die acht Kachelzeilen:
+// Tätigkeiten (kind "activity", „Letzte Tätigkeiten") zählen NICHT gegen die Kachelzeilen (MAX_ITEMS):
 // sonst verdrängten fünf Tätigkeiten die Vertragszeilen, deren Reihenfolge tickets extra so gelegt
 // hat, dass sie unter die Kappung passen. Sie bekommen eine eigene Obergrenze.
 const MAX_ACTIVITIES = 5;
 // Einzelne stille Rechner von doku (kind "device", Vertrag 2.2: bis zu fünf, „welcher Rechner ist still") — ebenfalls
-// außerhalb der acht Kachelzeilen. Seit RMM-Abdeckung und Gesundheitsscore dazukamen, füllten die Kacheln die acht
-// Zeilen allein und die Rechner fielen bei jedem Kunden still weg (Q1, Plan Welle D1).
+// außerhalb der Kachelzeilen (MAX_ITEMS). Seit RMM-Abdeckung und Gesundheitsscore dazukamen, füllten die Kacheln die
+// damals acht Zeilen allein und die Rechner fielen bei jedem Kunden still weg (Q1, Plan Welle D1).
 const MAX_DEVICES = 5;
 const UNREACHABLE = "nicht erreichbar";
 
