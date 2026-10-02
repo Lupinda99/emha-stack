@@ -61,7 +61,7 @@ test("Die beiden Richtlinien-Tabellen nutzen die Titelrolle (Gerät und Kunde) �
 });
 
 // --- Nachbesserung Welle J, Befund 1: Zellen mit gemischtem Inhalt (Woher, Weicht ab, Art, Ändert) ---------------------------
-// Die Vorlagen (policyCellHtml, EIN Hüllelement) prüft doku/test/policy-cards-phone.test.js. Hier die Voraussetzung in
+// Die Vorlagen (cardCellHtml, EIN Hüllelement) prüft doku/test/policy-cards-phone.test.js. Hier die Voraussetzung in
 // tokens.css, auf der die Behebung beruht – wer sie ändert, muss die Zellen neu bedenken.
 test("tokens.css: eine Kartenzelle mit data-label ist auf dem Handy eine Flex-Zeile (Beschriftung | Wert) – gemischter Inhalt braucht eine Hülle", () => {
   const css = read("shared", "tokens.css").replace(/\/\*[\s\S]*?\*\//g, "");
