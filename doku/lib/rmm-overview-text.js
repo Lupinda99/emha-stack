@@ -448,7 +448,9 @@ const deviceMatch = require("../device-match");
 const FIELD_LABEL = new Map(deviceMatch.IMPORT_FIELDS.map((f) => [f.name, f.label]));
 // Felder, deren Werte Zugangsdaten sind (general_devices.username/passwort, Zugangsdaten, Netzwerk-Admin …): Namen, die so
 // heißen oder so klingen. Sie stehen in keiner Karte der Abgleichs-Felder – ein Eintrag mit ihnen wäre eine Panne des Schreibers.
-const SECRET_FIELD_RE = /passwor[dt]|kennwort|secret|token|credential|^username$|^benutzername?$/;
+// „benutzer“ und „benutzername“ (Review Welle J: vorher `^benutzername?$` – das traf „benutzer“ nicht, und der Import-Abschnitt
+// zeigte „undefined: — → <Benutzername>“).
+const SECRET_FIELD_RE = /passwor[dt]|kennwort|secret|token|credential|^username$|^benutzer(?:name)?$/;
 const SECRET_FIELDS_LISTED = ["passwort", "password", "kennwort", "username", "benutzername", "benutzer", "token", "secret"];
 const CREDENTIALS_CHANGED = "Zugangsdaten geändert";
 const UNKNOWN_FIELD_CHANGED = "Angabe geändert";
@@ -482,8 +484,10 @@ function relabelImport(detail) {
   marks.forEach((mark, i) => {
     const field = mark[2];
     const value = rest.slice(mark.index + mark[0].length, i + 1 < marks.length ? marks[i + 1].index : rest.length);
-    const part = isSecretField(field) ? CREDENTIALS_CHANGED : `${FIELD_LABEL.get(field)}: ${value}`;
-    if (!(isSecretField(field) && parts[parts.length - 1] === CREDENTIALS_CHANGED)) parts.push(part);
+    // Ein Marker ohne Beschriftung kann nur aus der Liste der Zugangsdaten stammen: nie mit Wert, nie „undefined“.
+    const secret = isSecretField(field) || !FIELD_LABEL.has(field);
+    const part = secret ? CREDENTIALS_CHANGED : `${FIELD_LABEL.get(field)}: ${value}`;
+    if (!(secret && parts[parts.length - 1] === CREDENTIALS_CHANGED)) parts.push(part);
   });
   return `${m[1]}${parts.join(", ")}`;
 }

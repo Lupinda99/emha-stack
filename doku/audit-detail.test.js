@@ -41,7 +41,7 @@ test("jedes Feld der Feldkarte hat eine Beschriftung und nie den Spaltennamen im
 });
 
 test("Zugangsdaten und unbekannte Felder zeigen nie einen Wert", () => {
-  for (const field of ["passwort", "password", "kennwort", "username", "benutzername", "domaenen_admin_passwort", "bemerkung_user_passwort", "api_token", "client_secret"]) {
+  for (const field of ["passwort", "password", "kennwort", "username", "benutzer", "benutzername", "domaenen_admin_passwort", "bemerkung_user_passwort", "api_token", "client_secret"]) {
     const out = detail("suggestion-accepted", `${field}: „altes-geheimnis\" → „neues-geheimnis\"`);
     assert.equal(out, "Zugangsdaten geändert", field);
     assert.ok(!/geheimnis/.test(out));
@@ -65,6 +65,12 @@ test("Import-Abgleich: jeder Abschnitt mit Beschriftung, Werte mit Komma bleiben
   assert.ok(!/hunter2|passwort|username/.test(secret));
   const adjacent = detail("updated", "Import-Abgleich (scan): passwort: — → x, username: — → y");
   assert.equal(adjacent, "Import-Abgleich (scan): Zugangsdaten geändert", "zwei Zugangsdaten-Felder hintereinander: ein Hinweis");
+  // Review Welle J: jeder Name der Zugangsdaten-Liste, auch „benutzer“ (vorher „undefined: — → admin“) und in jeder Schreibweise.
+  for (const field of ["passwort", "password", "kennwort", "username", "benutzer", "benutzername", "token", "secret"]) {
+    const out = detail("updated", `Import-Abgleich (scan): name: PC-1 → PC-2, ${field}: — → geheim-wert`);
+    assert.equal(out, "Import-Abgleich (scan): Name: PC-1 → PC-2, Zugangsdaten geändert", field);
+    assert.ok(!/geheim-wert|undefined/.test(out), `${field}: ${out}`);
+  }
   // Quelle mit Klammer im Namen.
   assert.equal(detail("updated", "Import-Abgleich (windows (Server)): os: a → b"), "Import-Abgleich (windows (Server)): Betriebssystem: a → b");
 });
