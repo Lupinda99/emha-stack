@@ -270,11 +270,15 @@ pruefe_falsch "DNS löst gar nicht auf" pruefe_dns "kunde.de"
 
 export FAKE_NETZ_VORHANDEN=1 DOCKER_LOG="$TMP/docker.log"
 : > "$DOCKER_LOG"
-netz_anlegen web >/dev/null
+netz_anlegen staging-link >/dev/null
 pruefe_falsch "vorhandenes Netz wird nicht neu angelegt" grep -q "network create" "$DOCKER_LOG"
 export FAKE_NETZ_VORHANDEN=0
 netz_anlegen staging-link >/dev/null
 pruefe_wahr "fehlendes Netz wird angelegt" grep -q "network create staging-link" "$DOCKER_LOG"
+# Netz-Segmentierung (docs/betrieb/netze.md): die Stack-Netze legt compose an, install.sh nur noch
+# das extern deklarierte staging-link — das alte externe Netz „web" nicht mehr.
+pruefe "install.sh legt genau ein Netz an (staging-link)" "netz_anlegen staging-link" \
+       "$(grep -E '^[[:space:]]*netz_anlegen ' "$REPO/install.sh" | sed 's/^[[:space:]]*//' | tr '\n' ' ' | sed 's/ $//')"
 
 # --- 8. Cron ---------------------------------------------------------------------------------------
 

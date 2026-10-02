@@ -140,9 +140,10 @@ fi
 # --- 4. Host vorbereiten -----------------------------------------------------------------------
 
 schritt "Docker-Netze"
-# Beide sind in docker-compose.yml als extern deklariert. staging-link bleibt beim Kunden leer,
-# muss aber existieren, weil der Caddy-Dienst daran hängt.
-netz_anlegen web
+# Die Netze des Stacks (edge, db, auth, auth-db, remote — docs/betrieb/netze.md) legt docker compose
+# beim ersten `up` selbst an. Nur staging-link ist extern deklariert: es bleibt beim Kunden leer,
+# muss aber existieren, weil der Caddy-Dienst daran hängt. Das frühere externe Netz „web" braucht
+# seit der Netz-Segmentierung (2026-10) niemand mehr.
 netz_anlegen staging-link
 
 schritt "Verzeichnisse auf dem Host"
