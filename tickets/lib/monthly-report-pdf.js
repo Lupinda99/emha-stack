@@ -58,12 +58,14 @@ function deadlineKind(kind) {
 // MARGIN=45 (505 pt), wie in lib/nachweis-pdf.js.
 const TICKET_COLUMNS = [
   { key: "number", label: "Ticket", width: 44 },
-  { key: "title", label: "Titel", width: 150 },
+  // Titel 143 statt 150: „Abgerechnet“ (fett 8,5 pt: 52 pt) braucht 58 pt Textbreite (Spalte minus 6 pt Rand) und brach vorher
+  // mitten im Wort („Abgerechn/et“). Test: kein Wort einer Spaltenüberschrift ist breiter als seine Spalte.
+  { key: "title", label: "Titel", width: 143 },
   { key: "category", label: "Kategorie", width: 75 },
   { key: "priority", label: "Priorität", width: 55 },
   { key: "status", label: "Status", width: 75 },
   { key: "minutes", label: "Erfasst (Min.)", width: 53, align: "right" },
-  { key: "billable", label: "Abgerechnet (Min.)", width: 53, align: "right" },
+  { key: "billable", label: "Abgerechnet (Min.)", width: 60, align: "right" },
 ];
 
 const ACTIVITY_COLUMNS = [
@@ -116,18 +118,29 @@ function needSpace(doc, needed, ctx) {
   headerBand(doc, { ...ctx, continued: true });
 }
 
-function sectionTitle(doc, text, ctx) {
-  needSpace(doc, 48, ctx);
+// Platz, den eine Tabelle mindestens braucht, bevor sie anfängt: Kopfzeile und eine erste Zeile. Reicht er nicht, beginnt die Seite
+// VOR dem Titel — sonst stünden „Fristen“ und der Tabellenkopf allein am Seitenende und die Zeilen auf der nächsten Seite.
+const TABLE_KEEP = 46;
+
+// `keep`: so viel Platz soll hinter dem Titel noch frei sein (Tabelle bzw. erste Zeile folgt direkt).
+function sectionTitle(doc, text, ctx, keep = 0) {
+  needSpace(doc, 48 + keep, ctx);
   doc.y += 8;
   doc.font(FONT_BOLD).fontSize(11).fillColor(TEXT).text(winAnsi(text), MARGIN, doc.y);
   doc.y += 6;
 }
 
-function subTitle(doc, text, ctx) {
-  needSpace(doc, 36, ctx);
+function subTitle(doc, text, ctx, keep = 0) {
+  needSpace(doc, 36 + keep, ctx);
   doc.y += 4;
   doc.font(FONT_BOLD).fontSize(9.5).fillColor(TEXT).text(winAnsi(text), MARGIN, doc.y);
   doc.y += 4;
+}
+
+// Tabellenkopf nur, wenn mit ihm mindestens eine Zeile auf die Seite passt (siehe TABLE_KEEP).
+function startTable(doc, columns, ctx) {
+  needSpace(doc, TABLE_KEEP, { ...ctx, columns });
+  tableHead(doc, columns);
 }
 
 function mutedLine(doc, text, ctx) {
@@ -225,13 +238,13 @@ function ticketsSection(doc, report, ctx) {
     doc.fillColor(TEXT).y += 2;
   }
 
-  subTitle(doc, "Tickets im Monat", ctx);
+  subTitle(doc, "Tickets im Monat", ctx, TABLE_KEEP);
   const withheld = report.tickets.withheld;
   if (!report.tickets.list.length && !(withheld && withheld.count)) {
     mutedLine(doc, "Keine Tickets im Monat.", ctx);
   } else {
     const ticketCtx = { ...ctx, columns: TICKET_COLUMNS };
-    tableHead(doc, TICKET_COLUMNS);
+    startTable(doc, TICKET_COLUMNS, ctx);
     for (const tk of report.tickets.list) {
       ensureSpace(doc, 24, ticketCtx);
       tableRow(doc, {
@@ -258,9 +271,9 @@ function timesSection(doc, report, ctx) {
   sectionTitle(doc, "Zeiten", ctx);
 
   if (report.contracts.length) {
-    subTitle(doc, "Verträge und Kontingent", ctx);
+    subTitle(doc, "Verträge und Kontingent", ctx, TABLE_KEEP);
     const cCtx = { ...ctx, columns: CONTRACT_COLUMNS };
-    tableHead(doc, CONTRACT_COLUMNS);
+    startTable(doc, CONTRACT_COLUMNS, ctx);
     for (const c of report.contracts) {
       ensureSpace(doc, 24, cCtx);
       tableRow(doc, {
@@ -274,12 +287,12 @@ function timesSection(doc, report, ctx) {
     doc.y += 4;
   }
 
-  subTitle(doc, "Tätigkeiten je Zeitart", ctx);
+  subTitle(doc, "Tätigkeiten je Zeitart", ctx, TABLE_KEEP);
   if (!report.activities.types.length) {
     mutedLine(doc, "Keine Tätigkeiten im Monat.", ctx);
   } else {
     const typeCtx = { ...ctx, columns: ACTIVITY_COLUMNS };
-    tableHead(doc, ACTIVITY_COLUMNS);
+    startTable(doc, ACTIVITY_COLUMNS, ctx);
     for (const g of report.activities.types) {
       ensureSpace(doc, 20, typeCtx);
       tableRow(doc, { who: "", code: g.code, label: g.label, billing: billingWord(g.billable), minutes: String(g.minutes), billed: g.billable ? String(g.billedMinutes) : "-" }, { columns: ACTIVITY_COLUMNS });
@@ -297,12 +310,12 @@ function timesSection(doc, report, ctx) {
     doc.y += 12;
   }
 
-  subTitle(doc, "Tätigkeiten je Mitarbeiter und Zeitart", ctx);
+  subTitle(doc, "Tätigkeiten je Mitarbeiter und Zeitart", ctx, TABLE_KEEP);
   if (!report.activities.byUser.length) {
     mutedLine(doc, "Keine Tätigkeiten im Monat.", ctx);
   } else {
     const empCtx = { ...ctx, columns: ACTIVITY_COLUMNS };
-    tableHead(doc, ACTIVITY_COLUMNS);
+    startTable(doc, ACTIVITY_COLUMNS, ctx);
     const typeLabel = new Map(report.activities.types.map((g) => [g.code, g]));
     for (const u of report.activities.byUser) {
       ensureSpace(doc, 20, empCtx);
@@ -325,12 +338,12 @@ function timesSection(doc, report, ctx) {
 function availabilitySection(doc, report, ctx) {
   const a = report.availability;
   if (!a) return;
-  sectionTitle(doc, "Verfügbarkeit", ctx);
+  sectionTitle(doc, "Verfügbarkeit", ctx, TABLE_KEEP + 20);
   if (!a.available) return mutedLine(doc, `${NO_DATA}: ${CR.reasonText(a.reason)}.`, ctx);
   if (!a.monitors.length) return mutedLine(doc, "Für diesen Kunden sind keine überwachten Dienste eingerichtet.", ctx);
   textLine(doc, `Gesamtverfügbarkeit: ${fmtPercent(a.total.availabilityPercent, 2)}, ${plural(a.total.incidents, "Störung", "Störungen")}, ${a.total.downMinutes} Min. Ausfall (${a.total.monitors} überwachte ${a.total.monitors === 1 ? "Dienst" : "Dienste"})`, ctx, { bold: true });
   const aCtx = { ...ctx, columns: AVAILABILITY_COLUMNS };
-  tableHead(doc, AVAILABILITY_COLUMNS);
+  startTable(doc, AVAILABILITY_COLUMNS, ctx);
   for (const m of a.monitors) {
     ensureSpace(doc, 22, aCtx);
     tableRow(doc, {
@@ -375,14 +388,14 @@ function securitySection(doc, report, ctx) {
 // unbekannt — der Stand des letzten Abgleichs, nicht des Monats. Ohne Vorgaben beim Kunden kein Block.
 function grundschutzBlock(doc, g, ctx) {
   if (!g) return;
-  subTitle(doc, "Sicherheits-Grundschutz", ctx);
+  subTitle(doc, "Sicherheits-Grundschutz", ctx, TABLE_KEEP + 20);
   const stand = g.checkedDay ? `; Stand ${fmtDay(g.checkedDay)}` : "";
   textLine(doc, g.percent == null
     ? `Noch kein Befund (${g.unknown} Prüfungen unbekannt)${stand}`
     : `${g.percent} % der geprüften Vorgaben erfüllt (${g.ok} erfüllt, ${g.deviation} abweichend, ${g.unknown} unbekannt)${g.high ? `, davon ${plural(g.high, "Abweichung", "Abweichungen")} mit Schwere hoch` : ""}${stand}`, ctx);
   if (g.rules.length) {
     const gCtx = { ...ctx, columns: GRUNDSCHUTZ_COLUMNS };
-    tableHead(doc, GRUNDSCHUTZ_COLUMNS);
+    startTable(doc, GRUNDSCHUTZ_COLUMNS, ctx);
     for (const r of g.rules) {
       ensureSpace(doc, 20, gCtx);
       tableRow(doc, { label: r.label, ok: String(r.ok), deviation: String(r.deviation), unknown: String(r.unknown) }, { columns: GRUNDSCHUTZ_COLUMNS });
@@ -396,12 +409,12 @@ function grundschutzBlock(doc, g, ctx) {
 function deadlinesSection(doc, report, ctx) {
   const d = report.deadlines;
   if (!d) return;
-  sectionTitle(doc, "Fristen", ctx);
+  sectionTitle(doc, "Fristen", ctx, TABLE_KEEP);
   if (!d.available) return mutedLine(doc, `${NO_DATA}: ${CR.reasonText(d.sources && d.sources.doku ? d.sources.doku.reason : "fehler")}.`, ctx);
   if (!d.items.length) mutedLine(doc, `Keine Fristen in den nächsten ${d.days} Tagen.`, ctx);
   else {
     const dCtx = { ...ctx, columns: DEADLINE_COLUMNS };
-    tableHead(doc, DEADLINE_COLUMNS);
+    startTable(doc, DEADLINE_COLUMNS, ctx);
     for (const it of d.items) {
       ensureSpace(doc, 22, dCtx);
       tableRow(doc, { kind: deadlineKind(it.kind), title: it.title, due: fmtDay(it.due), rest: restWord(it.daysLeft) }, { columns: DEADLINE_COLUMNS });
@@ -472,4 +485,9 @@ function render(doc, report, { brandName = "", branding = null, drawLogos = null
   return range.count;
 }
 
-module.exports = { render, restWord, deadlineKind };
+module.exports = {
+  render, restWord, deadlineKind, TABLE_KEEP,
+  // Für die Umbruchprüfung (test/customer-report.test.js): jeder Abschnitt einzeln, an beliebiger Stelle der Seite begonnen.
+  sections: { summarySection, ticketsSection, timesSection, availabilitySection, securitySection, deadlinesSection, csatSection, notesSection },
+  COLUMN_SETS: { tickets: TICKET_COLUMNS, activity: ACTIVITY_COLUMNS, contract: CONTRACT_COLUMNS, availability: AVAILABILITY_COLUMNS, deadline: DEADLINE_COLUMNS, grundschutz: GRUNDSCHUTZ_COLUMNS },
+};

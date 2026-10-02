@@ -416,6 +416,85 @@ test("PDF (leer): ohne CSAT-Route fehlt der Abschnitt Zufriedenheit ganz; ohne F
   assert.match(texts.join("\n"), /Keine Fristen in den nächsten 90 Tagen/);
 });
 
+// --- Seitenumbruch (Nachbesserung Welle G, Befund 2) -------------------------------------------------------
+// Tabellenkopf und Titel hingen allein am Seitenende („Fristen“ + Kopf auf Seite 3, die Zeilen auf Seite 4), und
+// „Abgerechnet“ brach im Wort („Abgerechn/et“). Das Fenster, in dem der Kopf allein stand, ist nur ~17 pt hoch; ob ein
+// Bericht hineinfällt, hängt vom Inhalt davor ab. Deshalb wird jeder Abschnitt an JEDER Stelle der Seite begonnen
+// (Schritt 1 pt) und geprüft: Text vor dem Tabellenkopf, Kopf und erste Zeile stehen auf derselben Seite.
+const NP = require("../lib/nachweis-pdf");
+const PAGE_LIMIT = 841.89 - 45 - 26; // wie needSpace(): Seitenhöhe - Rand - Fuß
+
+function renderSection(sectionFn, report, startY) {
+  const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true });
+  const ctx = { title: "Monatsbericht", brandName: "Beispiel IT", subtitle: "Musterbau GmbH", metaLine: "September 2026" };
+  NP.headerBand(doc, ctx);
+  doc.y = startY;
+  const lines = [];
+  const orig = doc.text.bind(doc);
+  doc.text = (t, ...rest) => { lines.push({ text: String(t), page: doc.bufferedPageRange().count }); return orig(t, ...rest); };
+  doc.on("data", () => {});
+  sectionFn(doc, report, ctx);
+  doc.end();
+  return lines;
+}
+
+// Alle Stellen, an denen eine Folge von Zellen genau die Überschriften eines Spaltenrasters des Berichts ist.
+function headRuns(lines) {
+  const sets = Object.values(pdf.COLUMN_SETS).map((cols) => cols.map((c) => c.label));
+  const runs = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    for (const labels of sets) {
+      if (labels.every((label, k) => lines[i + k] && lines[i + k].text === label)) { runs.push({ at: i, length: labels.length }); break; }
+    }
+  }
+  return runs;
+}
+
+function brokenHeads(sectionFn, report) {
+  const problems = [];
+  let heads = 0;
+  for (let y = 100; y < PAGE_LIMIT; y += 1) {
+    const lines = renderSection(sectionFn, report, y);
+    for (const { at, length } of headRuns(lines)) {
+      heads += 1;
+      const page = lines[at].page;
+      const before = lines[at - 1];
+      const first = lines[at + length];
+      if (!first) problems.push(`y=${y}: Kopf ohne Zeile`);
+      else if (first.page !== page) problems.push(`y=${y}: Kopf auf Seite ${page}, erste Zeile „${first.text.slice(0, 20)}“ auf Seite ${first.page}`);
+      if (before && before.page !== page) problems.push(`y=${y}: „${before.text.slice(0, 24)}“ auf Seite ${before.page}, sein Tabellenkopf auf Seite ${page}`);
+    }
+  }
+  return { problems, heads };
+}
+
+for (const name of ["deadlinesSection", "availabilitySection", "ticketsSection", "timesSection", "securitySection"]) {
+  test(`PDF-Umbruch ${name}: an jeder Stelle der Seite begonnen — Titel, Tabellenkopf und erste Zeile bleiben zusammen`, async () => {
+    const report = await fullReport();
+    const { problems, heads } = brokenHeads(pdf.sections[name], report);
+    assert.ok(heads > 0, "der Abschnitt hat mindestens eine Tabelle");
+    assert.deepEqual(problems.slice(0, 5), [], `${problems.length} Verstöße, erste fünf`);
+  });
+}
+
+test("PDF-Spaltenköpfe: kein Wort ist breiter als seine Spalte — nichts bricht mitten im Wort („Abgerechn/et“)", () => {
+  const doc = new PDFDocument({ size: "A4", margin: 45 });
+  doc.font("Helvetica-Bold").fontSize(8.5);
+  const problems = [];
+  for (const [set, columns] of Object.entries(pdf.COLUMN_SETS)) {
+    assert.equal(columns.reduce((sum, c) => sum + c.width, 0), 505, `${set}: Spaltenbreiten ergeben die nutzbare Breite`);
+    for (const c of columns) {
+      for (const word of c.label.split(/\s+/)) {
+        const width = doc.widthOfString(word);
+        if (width > c.width - 6) problems.push(`${set}/${c.key}: „${word}“ ${width.toFixed(1)} pt > ${c.width - 6} pt`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
+  const billable = pdf.COLUMN_SETS.tickets.find((c) => c.key === "billable");
+  assert.equal(billable.label, "Abgerechnet (Min.)", "das Wort bleibt ausgeschrieben");
+});
+
 test("PDF: der alte Bericht ohne Fan-out-Daten (Portal-Fassung, ältere Aufrufer) rendert weiter", () => {
   const db = seedDb();
   const report = MR.buildMonthlyReport(db, 10, "2026-09", { now: NOW });
