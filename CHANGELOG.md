@@ -8,33 +8,32 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
-### Hinzugefügt (Agent 2.8.0, Welle H, 2026-10-02 — gebaut, Rollout nach Code-Signing)
-- **Signierte Befehle, Agentseite** (Signaturformat v1): der Agent holt die offline signierte
-  Vertrauensliste (`GET /api/agent/v1/trustlist`, ETag, beim Start und stündlich; ältere Listen werden
-  abgelehnt) und prüft signaturpflichtige Befehle selbst — WebAuthn ES256, Challenge, rpId, UV, Nutzlast
-  gegen den gelieferten Befehl (Parameter, Skripttext, Geheimnisse), ± 5 min Serverzeit. Modus
-  `signedCommands` aus der Richtlinie: `off` (Vorgabe) wie bisher, `warn` führt aus und meldet
-  `signature: <Klasse>`, `enforce` lehnt ab („Signatur: <Klasse>", Exitcode 7). Liste der signaturpflichtigen
-  Typen fest im Agenten (auch Fernsteuerung einrichten sowie Herunterfahren/Neustart-Rückfrage auf Servern).
-  Signaturen müssen auf dem eigenen Server entstanden sein, die Serveruhr zählt dafür höchstens ± 24 h,
-  ausgeführte signierte Befehle lassen sich nicht erneut einspielen. Testvektoren unter
-  `agent/Emha.Collector.Tests/vectors/` für Agent und Server.
-- **Grundschutz-Felder im Inventar**: Block `security` mit lokalen Administratoren, RDP/NLA, SMBv1,
-  Defender-Manipulationsschutz, Firewall-Profilen (wirksamer Regelsatz) und Bildschirmsperre — nativ, unter
-  einer halben Sekunde, jedes Feld einzeln `null`, wenn nicht lesbar (Felder: `agent/README.md`).
-- **Köderdateien** (Richtlinie `canary`, Vorgabe aus): unauffällige Dateien in den Dokumenten, Überwachung
-  per Dateisystem-Ereignis und Hash; Änderung, Umbenennung oder Löschung meldet sofort einen Alarm über den
-  Hilfe-Weg (`kind: "canary"`, höchstens eine Meldung je Minute, weitere Treffer gezählt), auf Wunsch
-  Isolierung mit dem Skript des Vorfall-Modus, sobald mindestens zwei Köder verändert wurden (nur der
-  RMM-Server bleibt erreichbar, Aufheben vom Server; Löschen und Ordnerumzüge melden nur).
-- `--status` zeigt Signaturmodus, Vertrauensliste und Köderdateien; `--uninstall` räumt Köder weg.
-### Signierte RMM-Befehle (Paket H2, 2026-10-02)
+### Welle H (2026-10-02): signierte Befehle, Agent 2.8, Köderdateien
 
-Serverseite zu Agent 2.8: Skriptversionen und heikle Befehle tragen eine WebAuthn-Signatur (ES256) des Technikers,
-der Agent prüft sie gegen eine offline signierte Vertrauensliste. Format: `docs/rmm/signatur-format.md`.
-Migrationen: doku 069 (Schlüssel, Signaturspalten), 070 (Vertrauensliste, Sperrprotokoll der Automatik).
+Aus den Paketen H3 Agent 2.8.0 (gebaut, Rollout nach Code-Signing), H2 Signierte RMM-Befehle und H4 Grundschutz-2.
+Skriptversionen und heikle Befehle tragen eine WebAuthn-Signatur (ES256) des Technikers, der Agent prüft sie gegen eine
+offline signierte Vertrauensliste. Format: `docs/rmm/signatur-format.md`. Migrationen: doku 069 (Schlüssel,
+Signaturspalten), 070 (Vertrauensliste, Sperrprotokoll der Automatik), 076 (`rmm_canary_hits`).
 
 #### Hinzugefügt
+- **Agent 2.8.0 – signierte Befehle** (Signaturformat v1): der Agent holt die offline signierte Vertrauensliste
+  (`GET /api/agent/v1/trustlist`, ETag, beim Start und stündlich; ältere Listen werden abgelehnt) und prüft
+  signaturpflichtige Befehle selbst — WebAuthn ES256, Challenge, rpId, UV, Nutzlast gegen den gelieferten Befehl
+  (Parameter, Skripttext, Geheimnisse), ± 5 min Serverzeit. Modus `signedCommands` aus der Richtlinie: `off` (Vorgabe)
+  wie bisher, `warn` führt aus und meldet `signature: <Klasse>`, `enforce` lehnt ab („Signatur: <Klasse>", Exitcode 7).
+  Liste der signaturpflichtigen Typen fest im Agenten (auch Fernsteuerung einrichten sowie
+  Herunterfahren/Neustart-Rückfrage auf Servern). Signaturen müssen auf dem eigenen Server entstanden sein, die
+  Serveruhr zählt dafür höchstens ± 24 h, ausgeführte signierte Befehle lassen sich nicht erneut einspielen.
+  Testvektoren unter `agent/Emha.Collector.Tests/vectors/` für Agent und Server.
+- **Agent 2.8.0 – Grundschutz-Felder im Inventar**: Block `security` mit lokalen Administratoren, RDP/NLA, SMBv1,
+  Defender-Manipulationsschutz, Firewall-Profilen (wirksamer Regelsatz) und Bildschirmsperre — nativ, unter einer
+  halben Sekunde, jedes Feld einzeln `null`, wenn nicht lesbar (Felder: `agent/README.md`).
+- **Agent 2.8.0 – Köderdateien** (Richtlinie `canary`, Vorgabe aus): unauffällige Dateien in den Dokumenten,
+  Überwachung per Dateisystem-Ereignis und Hash; Änderung, Umbenennung oder Löschung meldet sofort einen Alarm über
+  den Hilfe-Weg (`kind: "canary"`, höchstens eine Meldung je Minute, weitere Treffer gezählt), auf Wunsch Isolierung
+  mit dem Skript des Vorfall-Modus, sobald mindestens zwei Köder verändert wurden (erreichbar bleiben der RMM-Server
+  und die freigegebenen Adressen, Aufheben vom Server; Löschen und Ordnerumzüge melden nur). `--status` zeigt
+  Signaturmodus, Vertrauensliste und Köderdateien; `--uninstall` räumt Köder weg.
 - **doku – Signierschlüssel** (RMM › Konfiguration › Signierschlüssel): eigene Schlüssel anlegen (Windows Hello oder
   Sicherheitsschlüssel; nur ES256, Benutzerprüfung Pflicht, Attestation „none“, eigener CBOR-Leser) und widerrufen;
   Admins sehen alle Schlüssel und die **Vertrauensliste**: exportieren, mit `node agent/release/sign-trustlist.mjs
@@ -50,24 +49,11 @@ Migrationen: doku 069 (Schlüssel, Signaturspalten), 070 (Vertrauensliste, Sperr
   (Knopf „Signieren …“ in der Versionsliste, Spalte Signatur in der Bibliothek).
 - **Agent-API 1.5**: `GET /api/agent/v1/trustlist` (ETag/304), Heartbeat `agentId`, `customerId`, `trustlistEtag`,
   Befehle tragen `signature` bzw. `script_signature` + `script.scriptId`/`version`, Ergebnisfeld `signature`.
-- **Anzeige**: „signiert von …, Schlüssel …, geprüft“ bzw. „unsigniert“ und das Ergebnis des Geräts als Zeichen und
-  Wort in Befehlslisten und Skriptläufen; Attention „n Skripte unsigniert – Automatik ausgesetzt“ (erzwingen) und
-  „n unsignierte Befehle in 24 h“ (warnen); Ereignis `rmm.signature_rejected`; Verlauf `signing-key-added/-revoked`,
-  `trustlist-uploaded`, `command-signed`, `version-signed`, `signature-rejected`, `command-unsigned`.
-- **Demo**: Musterbau steht auf „warnen“ (zwei unsignierte Ad-hoc-Befehle); keine Schlüssel, keine Vertrauensliste.
-- Handbuch „Überwachen und alarmieren › Signierte Befehle“, Begriffe.
-
-#### Geändert
-- In „erzwingen“: Automatik nur mit signierten Skriptversionen, Agenten vor 2.8 bekommen keine signaturpflichtigen
-  Befehle (auch keine vorher eingereihten), „Fernsteuerung automatisch einrichten“ pausiert. Bedenkzeit-Anträge
-  signaturpflichtiger Befehle entstehen erst nach der Signatur. Der Unveränderlichkeits-Trigger der Skriptversionen
-  lässt die Signaturspalten zu (signieren, nach einem Widerruf neu signieren).
-
-### Paket H4 „Grundschutz-2“ (2026-10-02): Köderdateien, Grundschutz mit Agent 2.8
-
-Migration doku 076 (`rmm_canary_hits`).
-
-#### Hinzugefügt
+- **Anzeige signierter Befehle**: „signiert von …, Schlüssel …, geprüft“ bzw. „unsigniert“ und das Ergebnis des
+  Geräts als Zeichen und Wort in Befehlslisten und Skriptläufen; Attention „n Skripte unsigniert – Automatik
+  ausgesetzt“ (erzwingen) und „n unsignierte Befehle in 24 h“ (warnen); Ereignis `rmm.signature_rejected`; Verlauf
+  `signing-key-added/-revoked`, `trustlist-uploaded`, `command-signed`, `version-signed`, `signature-rejected`,
+  `command-unsigned`.
 - **doku – Köderdateien (ab Agent 2.8)**: Richtliniengruppe „Köderdateien“ (Vorgabe aus): an/aus, nur melden oder
   melden und isolieren, Köder je Ordner (1–6), zusätzliche Ordner (je Zeile, lokal, höchstens 10), Bedenkzeit,
   zusätzlich erreichbare Adressen, Totmannschalter — ablehnend geprüft mit denselben Grenzen wie der Agent und als
@@ -78,11 +64,20 @@ Migration doku 076 (`rmm_canary_hits`).
   Demo-Kunden, ohne Pfad und Benutzer). Kommt auch von Agenten in Quarantäne, die auf Freigabe warten oder keinem
   Doku-Gerät zugeordnet sind, an (bisher 403/409). Meldet der Agent „isoliert durch Köder“, übernimmt der Vorfall
   den Stand; aufgehoben wird wie immer im Vorfall.
-- **Anzeige**: Karte „Köderdateien“ auf der Geräteseite (Richtlinie und Herkunft, Agent-Version, offener Vorfall,
-  Treffer 30 Tage mit Zeichen und Wort), Treffer in der Zeitleiste des Vorfalls (Quelle „Köderdatei“), Hinweis in
-  „Heute“ mit Sprung zum Gerät. Demo: Musterbau mit Köderdateien an (nur melden).
+- **Anzeige Köderdateien**: Karte „Köderdateien“ auf der Geräteseite (Richtlinie und Herkunft, Agent-Version,
+  offener Vorfall, Treffer 30 Tage mit Zeichen und Wort; erste Spalte jetzt Score → Grundschutz → Köderdateien →
+  „Zuletzt am Gerät“ → Leistung), Treffer in der Zeitleiste des Vorfalls (Quelle „Köderdatei“), Hinweis in „Heute“
+  mit Sprung zum Gerät.
+- **Demo**: Musterbau steht auf „Signierte Befehle: warnen“ (zwei unsignierte Ad-hoc-Befehle; keine Schlüssel, keine
+  Vertrauensliste) und hat Köderdateien an (nur melden, keine erfundenen Treffer).
+- Handbuch „Überwachen und alarmieren › Signierte Befehle“ und „› Köderdateien“, Begriffe, Webhook-Ereignisse
+  `rmm.signature_rejected` und `rmm.canary_triggered`.
 
 #### Geändert
+- In „erzwingen“: Automatik nur mit signierten Skriptversionen, Agenten vor 2.8 bekommen keine signaturpflichtigen
+  Befehle (auch keine vorher eingereihten), „Fernsteuerung automatisch einrichten“ pausiert. Bedenkzeit-Anträge
+  signaturpflichtiger Befehle entstehen erst nach der Signatur. Der Unveränderlichkeits-Trigger der Skriptversionen
+  lässt die Signaturspalten zu (signieren, nach einem Widerruf neu signieren).
 - **Grundschutz mit Agent 2.8**: mit gemeldetem Block heißt `screen_lock_minutes: null` „keine Bildschirmsperre
   vorgegeben“ (Abweichung) — so liefert es der Agent; andere fehlende Werte stehen als „unbekannt“ mit Grund statt
   „ab Agent 2.8“. Vertrag `docs/rmm/grundschutz-felder.md` angeglichen.
