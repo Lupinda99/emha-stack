@@ -210,3 +210,52 @@ test("Outbox-Handler der Bibliothek sind verfügbar", () => {
   assert.equal(typeof h.status, "function");
   assert.equal(typeof h.retry, "function");
 });
+
+test("Geräte-Ereignisse (P2 timeline): nur Neustart, Hardware, Programm installiert/entfernt nach außen; vollständige Programme; Agent ohne Gerät", async () => {
+  require("./demo-customers").reset();
+  const agent = { id: 7, customer_id: 3, general_device_id: 41, hostname: "PC-WEBER" };
+  const events = [
+    { kind: "device.rebooted", at: new Date("2026-10-02T06:00:00Z"), summary: "Neustart erkannt", detail: { uptimeSeconds: 120, previousUptimeSeconds: 86400 } },
+    { kind: "hardware.changed", summary: "RAM", detail: { field: "memory", label: "Arbeitsspeicher", from: "8 GB", to: "16 GB" } },
+    { kind: "software.installed", summary: "x", detail: { name: "7-Zip", version: "24.08", publisher: "Igor Pavlov" } },
+    { kind: "software.removed", summary: "x", detail: { name: "TeamViewer", version: "15.1", publisher: "TeamViewer" } },
+    { kind: "software.updated", summary: "x", detail: { name: "Chrome", version: "130", publisher: "Google", from: "129" } },
+    { kind: "user.changed", summary: "x", detail: { from: "a", to: "b" } },
+    { kind: "device.renamed", summary: "x", detail: { from: "A", to: "B" } },
+  ];
+  assert.equal(await dokuEvents.fromDeviceEvents(pool, agent, events), 4);
+  const out = outbox();
+  assert.deepEqual(out.map((e) => e.type), ["device.rebooted", "hardware.changed", "software.installed", "software.removed"]);
+  for (const e of out) {
+    assert.equal(lib.validateEvent(e, { app: "doku" }).error, undefined, e.type);
+    assert.equal(e.subject.ref, "emha:doku:device:g41");
+    assert.equal(e.customer_id, "central-3");
+  }
+  assert.deepEqual(out[0].data, { device: "PC-WEBER", bootedAt: "2026-10-02T06:00:00.000Z", uptimeBefore: 86400 });
+  assert.deepEqual(out[1].data, { device: "PC-WEBER", field: "memory", from: "8 GB", to: "16 GB" });
+  assert.deepEqual(out[2].data, { device: "PC-WEBER", name: "7-Zip", version: "24.08", publisher: "Igor Pavlov" });
+  assert.ok(!JSON.stringify(out).includes("uptimeSeconds\":120,"), "nur die vereinbarten Felder");
+
+  setup();
+  await dokuEvents.fromDeviceEvents(pool, { id: 8, customer_id: 3, general_device_id: null, hostname: "NB-NEU" }, [events[0]]);
+  assert.equal(outbox()[0].subject.type, "agent");
+});
+
+test("Geräte-Ereignisse: höchstens 25 Programme je Lauf nach außen, nie für Demo-Kunden, Fehler werfen nicht", async () => {
+  require("./demo-customers").reset();
+  const agent = { id: 7, customer_id: 3, general_device_id: 41, hostname: "PC-1" };
+  const many = Array.from({ length: 40 }, (_, i) => ({ kind: "software.installed", summary: "x", detail: { name: `P${i}`, version: "1", publisher: "" } }));
+  assert.equal(await dokuEvents.fromDeviceEvents(pool, agent, [...many, { kind: "device.rebooted", summary: "x", detail: {} }]), 26);
+
+  setup();
+  const demoPool = { ...pool, query: async (sql, p) => (/FROM audit_log/.test(sql) ? { rows: [{ customer_id: 5 }] } : pool.query(sql, p)) };
+  dokuEvents.useForTests({ emitter: dokuEvents.emitter(), pool: demoPool, base: "https://doku.example.test" });
+  assert.equal(await dokuEvents.fromDeviceEvents(demoPool, { ...agent, customer_id: 5 }, many), 0);
+  assert.equal(outbox().length, 0, "Demo-Kunde: nichts nach außen");
+
+  const broken = { query: async () => { throw new Error("weg"); } };
+  dokuEvents.useForTests({ emitter: dokuEvents.emitter(), pool: broken, base: "" });
+  require("./demo-customers").reset();
+  assert.equal(await dokuEvents.fromDeviceEvents(broken, { ...agent, customer_id: 6 }, many), 0);
+  assert.equal(await dokuEvents.fromDeviceEvents(pool, null, many), 0);
+});

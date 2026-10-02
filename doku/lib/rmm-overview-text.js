@@ -490,6 +490,26 @@ function rebootRequestActivity(r) {
   };
 }
 
+// Geräte-Ereignisse (rmm_device_events, Paket P2 timeline): der Satz steht schon fertig in summary; `sub` ist die
+// Ereignisart (software.installed …), an der die Oberfläche Zeichen und Wort festmacht. Bei Programmen der Hersteller
+// als Einzelheit — nie mehr als Name, Version, Hersteller, Größen und Adressen (lib/device-events.js).
+const DEVICE_EVENT_TITLE = {
+  "software.installed": "Programm installiert", "software.removed": "Programm entfernt", "software.updated": "Programm aktualisiert",
+  "hardware.changed": "Hardware geändert", "device.rebooted": "Neustart erkannt", "device.renamed": "Gerätename geändert",
+  "device.ip_changed": "IP-Adresse geändert", "device.os_changed": "Betriebssystem geändert", "device.domain_changed": "Domäne geändert",
+  "agent.installed": "Agent installiert", "agent.updated": "Agent aktualisiert", "user.changed": "Angemeldeter Benutzer gewechselt",
+};
+function deviceEventActivity(r) {
+  const d = r.detail && typeof r.detail === "object" ? r.detail : {};
+  const sub = DEVICE_EVENT_TITLE[r.event_kind] ? r.event_kind : "";
+  return {
+    kind: "device", sub, level: LEVEL.info,
+    title: clean(r.summary, 200) || DEVICE_EVENT_TITLE[sub] || "Gerät geändert",
+    detail: String(sub).startsWith("software.") ? clean(d.publisher, 120) : "",
+    actor: "",
+  };
+}
+
 function auditActivity(r) {
   if (r.entity_type === "rmm_commands" && (r.action === "command-created" || r.action === "command-cancelled")) return commandAuditActivity(r);
   const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
@@ -511,7 +531,7 @@ module.exports = {
   CATEGORY_LABELS, categoryLabel, primaryCategory, categoryAliases, SEVERITY_LABELS, severityLabel, kbLabel,
   APPROVAL_LABELS, approvalLabel, patchStatus, patchDetail,
   installDateIso, compareVersions, maxVersion,
-  UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity,
+  UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity, deviceEventActivity, DEVICE_EVENT_TITLE,
   AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ENTITIES, AUDIT_DEVICE_COVERED_SQL, rebootRequestActivity,
   auditActionLabel, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
 };

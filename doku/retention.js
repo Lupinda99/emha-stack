@@ -19,6 +19,12 @@ function metricDays(env = process.env) {
   };
 }
 
+// Geräte-Ereignisse (Migration 072): Vorgabe 400 Tage (ein Jahr Historie und der Vorjahresmonat),
+// mindestens 90 Tage (der längste Zeitraum der Aktivitäten-Ansicht).
+function deviceEventDays(env = process.env) {
+  return days(env, "RMM_DEVICE_EVENTS_DAYS", 400, 90, 3650);
+}
+
 function buildRetention(env = process.env) {
   const m = metricDays(env);
   return [
@@ -74,6 +80,8 @@ function buildRetention(env = process.env) {
     // Gesundheitsscore (Migration 065): Tageswerte 400 Tage — ein Jahr Verlauf und der Vorjahresmonat.
     { table: "rmm_health_daily",          days: 400, sql: `DELETE FROM rmm_health_daily WHERE day < (now() - interval '400 days')::date` },
     { table: "rmm_health_customer_daily", days: 400, sql: `DELETE FROM rmm_health_customer_daily WHERE day < (now() - interval '400 days')::date` },
+    // Geräte-Ereignisse (Migration 072, Paket P2 timeline): Vorgabe 400 Tage, RMM_DEVICE_EVENTS_DAYS 90–3650.
+    { table: "rmm_device_events",      days: deviceEventDays(env), sql: `DELETE FROM rmm_device_events WHERE at < now() - interval '${deviceEventDays(env)} days'` },
     // Werkzeug-Ergebnisse (Migration 022): Dienst-, Prozess-, Ereignislisten sind Momentaufnahmen und
     // können Befehlszeilen oder Benutzernamen enthalten (Kap. 83, 163). Der Befehl selbst bleibt die
     // 90 Tage oben stehen — wer wann was angesehen hat —, nur die Liste wird nach einem Tag geleert.
@@ -190,4 +198,4 @@ function statements(env) {
   ];
 }
 
-module.exports = { RETENTION, AGGREGATE_HOURLY, AGGREGATE_DAILY, statements, metricDays, buildRetention };
+module.exports = { RETENTION, AGGREGATE_HOURLY, AGGREGATE_DAILY, statements, metricDays, deviceEventDays, buildRetention };

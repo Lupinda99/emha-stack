@@ -905,4 +905,74 @@ if (!enabled) {
     const row = (await db.pool.query(`SELECT detected_role FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0];
     assert.equal(row.detected_role, "domain-controller");
   });
+
+  // --- Geräte-Ereignisse (Paket P2 timeline, Migration 072) ------------------------------------
+  const devEvents = async (agentId) => (await db.pool.query(
+    `SELECT kind, summary, detail, general_device_id, customer_id FROM rmm_device_events WHERE agent_id = $1 ORDER BY id`, [agentId])).rows;
+
+  test("Geräte-Ereignisse: Registrierung = Agent installiert, Herzschlag mit neuer Version = Agent aktualisiert", async () => {
+    const c = await customer("DEV1");
+    const a = await enroll(c, { collectorVersion: "2.7.2" });
+    let ev = await devEvents(a.agentId);
+    assert.deepEqual(ev.map((e) => e.kind), ["agent.installed"]);
+    assert.equal(ev[0].customer_id, c);
+    assert.equal(ev[0].summary, "Agent installiert (Version 2.7.2)");
+    await json("POST", "/api/agent/v1/heartbeat", a.credential, { agentVersion: "2.7.2" });
+    assert.equal((await devEvents(a.agentId)).length, 1, "gleiche Version: nichts");
+    await json("POST", "/api/agent/v1/heartbeat", a.credential, { agentVersion: "2.7.3" });
+    ev = await devEvents(a.agentId);
+    assert.deepEqual(ev.map((e) => e.kind), ["agent.installed", "agent.updated"]);
+    assert.deepEqual(ev[1].detail, { from: "2.7.2", to: "2.7.3" });
+  });
+
+  test("Geräte-Ereignisse: Messwerte — erste Meldung merkt nur, dann Neustart, Benutzerwechsel, RAM; kein zusätzlicher Stand ohne Änderung", async () => {
+    const c = await customer("DEV2");
+    const a = await enroll(c);
+    await db.pool.query(`DELETE FROM rmm_device_events WHERE agent_id = $1`, [a.agentId]);
+    const m = (o) => json("POST", "/api/agent/v1/metrics", a.credential, { cpuPercent: 3, memPercent: 20, memTotalGb: 7.8, uptimeSeconds: 86400, loggedOnUser: "FIRMA-weber", disks: [{ drive: "C:", freeGb: 50, totalGb: 237.9 }], ...o });
+    assert.equal((await m({})).status, 202, "ohne Gerät: Messwerte verworfen, Stand trotzdem gemerkt");
+    const state = (await db.pool.query(`SELECT event_metrics_state FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0].event_metrics_state;
+    assert.equal(state.uptime, 86400);
+    assert.equal(state.user, "FIRMA-weber");
+    assert.deepEqual(await devEvents(a.agentId), []);
+    await m({ uptimeSeconds: 86401 });
+    assert.deepEqual(await devEvents(a.agentId), [], "läuft weiter");
+    await m({ uptimeSeconds: 60, loggedOnUser: "", memTotalGb: 15.9 });
+    const ev = await devEvents(a.agentId);
+    assert.deepEqual(ev.map((e) => e.kind), ["device.rebooted", "user.changed", "hardware.changed"]);
+    assert.equal(ev[2].detail.field, "memory");
+    const at = (await db.pool.query(`SELECT at FROM rmm_device_events WHERE agent_id = $1 AND kind = 'device.rebooted'`, [a.agentId])).rows[0].at;
+    assert.ok(Math.abs(Date.now() - 60000 - new Date(at).getTime()) < 30000, "Zeitpunkt = jetzt − Uptime");
+  });
+
+  test("Geräte-Ereignisse: Inventar — Name, IP, Betriebssystem, Domäne, Modell gegen den gemerkten Stand", async () => {
+    const c = await customer("DEV3");
+    const a = await enroll(c);
+    await db.pool.query(`DELETE FROM rmm_device_events WHERE agent_id = $1`, [a.agentId]);
+    const inv = (srv) => json("POST", "/api/agent/v1/inventory", a.credential, { scriptVersion: 3, collector: { version: "2.7.3" },
+      server: { hostname: "PC-ALT", ipAddresses: ["10.0.0.5"], os: "Windows 11 Pro 23H2", domain: "firma.local", manufacturer: "Dell Inc.", model: "OptiPlex 7010", serialNumber: "S1", ...srv } });
+    await inv({});
+    assert.deepEqual(await devEvents(a.agentId), [], "erste Meldung");
+    await inv({});
+    assert.deepEqual(await devEvents(a.agentId), [], "gleiches Inventar");
+    await inv({ hostname: "PC-NEU", ipAddresses: ["10.0.0.7"], os: "Windows 11 Pro 24H2", domain: "", model: "OptiPlex 7020" });
+    assert.deepEqual((await devEvents(a.agentId)).map((e) => e.kind),
+      ["device.renamed", "device.ip_changed", "device.os_changed", "device.domain_changed", "hardware.changed"]);
+  });
+
+  test("Geräte-Ereignisse: Agent in Quarantäne oder mit offener Freigabe erzeugt keine, merkt aber den Stand", async () => {
+    const c = await customer("DEV4");
+    const a = await enroll(c);
+    await db.pool.query(`DELETE FROM rmm_device_events WHERE agent_id = $1`, [a.agentId]);
+    await json("POST", "/api/agent/v1/metrics", a.credential, { uptimeSeconds: 86400, loggedOnUser: "a" });
+    await db.pool.query(`UPDATE rmm_agents SET status = 'quarantined' WHERE id = $1`, [a.agentId]);
+    await json("POST", "/api/agent/v1/metrics", a.credential, { uptimeSeconds: 30, loggedOnUser: "b" });
+    await json("POST", "/api/agent/v1/heartbeat", a.credential, { agentVersion: "9.9.9" });
+    assert.deepEqual(await devEvents(a.agentId), []);
+    const st = (await db.pool.query(`SELECT event_metrics_state FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0].event_metrics_state;
+    assert.equal(st.user, "b", "Stand gemerkt: nach der Freigabe zählen nur echte Änderungen");
+    await db.pool.query(`UPDATE rmm_agents SET status = 'active', approval_pending_at = now() WHERE id = $1`, [a.agentId]);
+    await json("POST", "/api/agent/v1/metrics", a.credential, { uptimeSeconds: 10, loggedOnUser: "c" });
+    assert.deepEqual(await devEvents(a.agentId), []);
+  });
 }

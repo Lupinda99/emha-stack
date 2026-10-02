@@ -89,3 +89,15 @@ test("Gesundheitsscore: Tageswerte je Gerät und Kunde 400 Tage", () => {
     assert.equal(rule.sql, `DELETE FROM ${t} WHERE day < (now() - interval '400 days')::date`);
   }
 });
+
+test("Geräte-Ereignisse: Vorgabe 400 Tage, RMM_DEVICE_EVENTS_DAYS in festen Grenzen (mindestens 90)", () => {
+  const rule = r.buildRetention({}).find((x) => x.table === "rmm_device_events");
+  assert.ok(rule);
+  assert.equal(rule.days, 400);
+  assert.equal(rule.sql, "DELETE FROM rmm_device_events WHERE at < now() - interval '400 days'");
+  assert.equal(r.deviceEventDays({ RMM_DEVICE_EVENTS_DAYS: "120" }), 120);
+  assert.equal(r.deviceEventDays({ RMM_DEVICE_EVENTS_DAYS: "30" }), 90, "nie unter 90");
+  assert.equal(r.deviceEventDays({ RMM_DEVICE_EVENTS_DAYS: "99999" }), 3650);
+  assert.equal(r.deviceEventDays({ RMM_DEVICE_EVENTS_DAYS: "'; DROP TABLE x; --" }), 400, "nur Zahlen landen im SQL");
+  assert.match(r.buildRetention({ RMM_DEVICE_EVENTS_DAYS: "200" }).find((x) => x.table === "rmm_device_events").sql, /interval '200 days'$/);
+});
