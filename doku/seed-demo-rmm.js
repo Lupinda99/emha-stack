@@ -421,6 +421,22 @@ const HEALTH = {
   },
 };
 
+// --- Wartung-Delta (Paket G1, 2026-10-02) --------------------------------------------------------------
+//
+// Musterbau: eine wöchentliche Wartungsserie Sonntag 02:00–05:00 für den Server-Standort (Zentrale Ulm, dort
+// stehen SRV-DC01, SRV-FILE01 und HV-01) mit „Patches bevorzugt“ — mit den Terminen der letzten drei Wochen als
+// Verlauf und denen der nächsten sieben Tage —, dazu ein Arbeitsplatz mit laufendem Ad-hoc-Fenster („Wartung
+// jetzt“, zwei Stunden, vor 25 Minuten begonnen). Die Serienzeile ist selbst kein Fenster (lib/maintenance.js).
+const MAINTENANCE_DELTA = {
+  "Musterbau GmbH": {
+    series: [
+      { scope: "location", location: "Zentrale Ulm", recurrence: { weekdays: [7], start_time: "02:00", duration_min: 180, tz: "Europe/Berlin", until: null },
+        preferPatching: true, reason: "Wöchentliches Patchfenster der Server", pastWeeks: 3 },
+    ],
+    adhoc: [{ device: "PC-VOGEL", startMin: -25, hours: 2, reason: "Treiber-Update vor Ort (Wartung jetzt)" }],
+  },
+};
+
 // Verlauf eines Agenten: von start nach end über `days` Tage, deterministisch schwankend (± 3).
 function healthCurve(host, [start, end], days = 30) {
   const out = [];
@@ -1296,6 +1312,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
     }
     await w.ins("rmm_maintenance", row);
   }
+  await seedMaintenanceRows(w, { c, customerId, devices, locations, now });
 
   // --- Skripte und Jobs ------------------------------------------------------------------------
   const scriptVersions = new Map(); // key -> [versionRows]
@@ -1867,6 +1884,57 @@ async function seedReportHistoryForCustomer(db, customerId, { now = Date.now() }
   return { counts };
 }
 
+// Schreibt die Wartung-Delta-Demo EINES Kunden (Erst-Seed und Nachzug seedMaintenanceForCustomer): Serienzeile,
+// ihre Termine (Verlauf der letzten Wochen mit Ereignis-Marken, die nächsten sieben Tage) und laufende
+// Ad-hoc-Fenster. Fehlt ein Standort oder Gerät, wird der Eintrag übersprungen.
+async function seedMaintenanceRows(w, { c, customerId, devices, locations, now }) {
+  const sc = MAINTENANCE_DELTA[c.name];
+  if (!sc) return;
+  const series = require("./lib/maintenance-series");
+  const when = (ms) => new Date(ms);
+  for (const [i, s] of sc.series.entries()) {
+    const locationId = s.scope === "location" ? locations.get(s.location) : null;
+    if (s.scope === "location" && !locationId) continue;
+    const seriesId = demoGuid(`maintenance-series/${c.name}/${i}`);
+    const validFrom = now - 28 * DAY;
+    const base = { scope: s.scope, customer_id: customerId, location_id: locationId, reason: s.reason, created_by: TECH.a, prefer_patching: Boolean(s.preferPatching), series_id: seriesId };
+    await w.ins("rmm_maintenance", {
+      ...base, starts_at: when(validFrom), ends_at: when(validFrom + s.recurrence.duration_min * MIN), created_at: when(validFrom), recurrence: J(s.recurrence),
+    }, { skipConflict: true });
+    const terms = series.nextOccurrences(s.recurrence, when(now - (s.pastWeeks || 0) * 7 * DAY), when(now + series.HORIZON_DAYS * DAY), { notBefore: when(validFrom) });
+    for (const o of terms) {
+      await w.ins("rmm_maintenance", {
+        ...base, starts_at: o.startsAt, ends_at: o.endsAt, created_at: when(validFrom),
+        started_event_at: o.startsAt.getTime() <= now ? o.startsAt : null, ended_event_at: o.endsAt.getTime() <= now ? o.endsAt : null,
+      }, { skipConflict: true });
+    }
+  }
+  for (const a of sc.adhoc || []) {
+    const deviceId = devices.get(a.device);
+    if (!deviceId) continue;
+    const start = now + a.startMin * MIN;
+    await w.ins("rmm_maintenance", {
+      scope: "device", customer_id: customerId, general_device_id: deviceId, starts_at: when(start), ends_at: when(start + a.hours * HOUR),
+      reason: a.reason, created_by: TECH.b, created_at: when(start), started_event_at: when(start),
+    });
+  }
+}
+
+// Nachzug Wartung-Delta (Paket G1) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über das, was da
+// ist: gibt es die Demo-Serie schon, passiert nichts.
+async function seedMaintenanceForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  const sc = MAINTENANCE_DELTA[c.name];
+  if (!sc) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const have = await db.query("SELECT 1 FROM rmm_maintenance WHERE customer_id = $1 AND series_id = ANY($2::uuid[]) LIMIT 1",
+    [customerId, sc.series.map((_, i) => demoGuid(`maintenance-series/${c.name}/${i}`))]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  const devices = await loadNames(w, customerId, "SELECT id, name FROM general_devices WHERE customer_id = $1");
+  const locations = await loadNames(w, customerId, "SELECT id, name FROM locations WHERE customer_id = $1");
+  await seedMaintenanceRows(w, { c, customerId, devices, locations, now });
+  return { counts };
+}
+
 // Nachzug Gesundheitsscore (Paket D1) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über
 // das, was da ist: gibt es schon Tageswerte oder den Demo-Fund, passiert nichts.
 async function seedHealthForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
@@ -1906,7 +1974,7 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
-  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, healthCurve,
+  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, MAINTENANCE_DELTA, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedMaintenanceForCustomer, healthCurve,
   dryRunCounts, demoGuid, enrollToken,
 };

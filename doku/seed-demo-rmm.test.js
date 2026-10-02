@@ -204,3 +204,55 @@ test("Gesundheitsscore-Demo: kritisches und gesundes Gerät mit Agent, Verlauf p
   assert.equal(total.rmm_health_customer_daily, 30 * Object.keys(rmm.HEALTH).length);
   assert.equal(total.rmm_health_daily % 30, 0);
 });
+
+// Paket G1 wartungsfenster: Musterbau bekommt eine wöchentliche Wartungsserie für den Server-Standort ("Patches
+// bevorzugt") und ein Gerät mit laufendem Ad-hoc-Fenster. Die Serie besteht die Prüfung der App.
+test("Wartung-Demo: Serie für den Server-Standort mit Patches bevorzugt, laufendes Ad-hoc-Fenster an einem Gerät mit Agent", () => {
+  const series = require("./lib/maintenance-series");
+  const maintenance = require("./lib/maintenance");
+  const sc = rmm.MAINTENANCE_DELTA["Musterbau GmbH"];
+  assert.ok(sc, "Szenario Musterbau");
+  const musterbau = seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH");
+  const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS["Musterbau GmbH"] || {}));
+  const ulm = sc.series.find((s) => s.location === "Zentrale Ulm");
+  assert.ok(ulm, "Serie für Zentrale Ulm");
+  assert.ok(musterbau.locations.some((l) => l.name === "Zentrale Ulm"), "Standort gibt es in der Demo");
+  assert.equal(ulm.preferPatching, true);
+  assert.deepEqual(ulm.recurrence.weekdays, [7]);
+  assert.equal(ulm.recurrence.start_time, "02:00");
+  assert.equal(ulm.recurrence.duration_min, 180);
+  // Die gespeicherte Form besteht die Prüfung der App.
+  assert.equal(series.validateRecurrence(ulm.recurrence, { now: new Date() }).error, undefined);
+  // Server dort: SRV-DC01, SRV-FILE01, HV-01 stehen in Zentrale Ulm und haben einen Agenten.
+  for (const host of ["SRV-DC01", "SRV-FILE01", "HV-01"]) {
+    assert.ok(withAgent.has(host), `${host} hat einen Agenten`);
+    assert.equal(musterbau.devices.find((d) => d.name === host).ort, "Zentrale Ulm");
+  }
+  for (const a of sc.adhoc) {
+    assert.ok(withAgent.has(a.device), `${a.device} hat einen Agenten`);
+    assert.ok(a.startMin < 0 && a.startMin + a.hours * 60 > 0, "das Fenster läuft zum Zeitpunkt des Seeds");
+    assert.ok(a.hours * 3600000 <= maintenance.MAX_DAYS * 86400000);
+  }
+});
+
+test("Wartung-Demo, Trockenlauf: Serienzeile, drei vergangene und die kommenden Termine, ein laufendes Ad-hoc-Fenster — Zahlen kommen aus demselben Code", async () => {
+  const musterbau = seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH");
+  const now = Date.parse("2026-10-02T08:00:00Z"); // Freitag 10:00 Uhr Berliner Zeit
+  const counts = {};
+  await rmm.seedRmmForCustomer(null, musterbau, 1, { now, counts });
+  const sc = rmm.SCENARIOS["Musterbau GmbH"];
+  // vorhandene Fenster der Szenarien + Serienzeile + 3 vergangene Sonntage + der kommende (4.10.) + 1 Ad-hoc
+  assert.equal(counts.rmm_maintenance, sc.maintenance.length + 1 + 3 + 1 + 1);
+  // Gegenprobe: ohne die neue Demo wären es nur die Szenario-Fenster.
+  const other = seed.DEMO_CUSTOMERS.find((c) => c.name === "Kanzlei Muster & Partner");
+  const c2 = {};
+  await rmm.seedRmmForCustomer(null, other, 2, { now, counts: c2 });
+  assert.equal(c2.rmm_maintenance, rmm.SCENARIOS["Kanzlei Muster & Partner"].maintenance.length);
+});
+
+test("Wartung-Demo: die Stufe im Seed ist eingebaut, hat eine eigene Marke und ist idempotent formuliert", () => {
+  const src = fs.readFileSync(path.join(__dirname, "seed-demo.js"), "utf8");
+  assert.match(src, /const MAINT_MARKER = "rmm_demo_maintenance"/);
+  assert.match(src, /await runMaintenance\(pool\);/);
+  assert.match(src, /seedMaintenanceForCustomer\(client, c, customerId/);
+});

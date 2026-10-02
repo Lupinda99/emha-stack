@@ -8,6 +8,25 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (Wartung-Delta: Wochenserien, Patches ins Fenster, Score ohne Fensterzeiten, Paket G1, 2026-10-02)
+- **Wartungsmodus – wöchentliche Serien** (doku, Migration 066): „Wartungsmodus …“ kennt jetzt **Wann → wöchentlich (Serie)**:
+  Wochentage, Beginn, Dauer (bis 24 Stunden) und optional „Bis“. Der Server legt die Termine der nächsten sieben Tage
+  jede Minute von selbst an (idempotent); jeder Termin ist ein gewöhnliches Wartungsfenster — es bleibt bei einer Tabelle
+  und einer Wahrheit (`ACTIVE_SQL`). Sommer- und Winterzeit stimmen (Dauer bleibt). Serie beenden, bearbeiten (Enddatum,
+  Grund) und löschen im Zeilenmenü; Rechte wie bisher. Die Liste sagt je Zeile **aktiv · geplant · Serie · beendet**, mit Zeichen.
+- **Patches bevorzugt in dieses Fenster**: Schalter am Fenster und an der Serie. Die Patch-Engine legt Installation und Neustart
+  in ein laufendes bevorzugtes Fenster bzw. wartet darauf, wenn es innerhalb der Ring-Frist (Fälligkeit + 7 Tage) beginnt;
+  sonst wie bisher. Freigabe, Halte und Gesundheits-Tor unberührt.
+- **Wartung jetzt (2 h)**: ein Klick in der Geräteakte (Aktionen und Wartungskarte), nur der Grund wird gefragt.
+- **Ereignisse** `maintenance.started` / `maintenance.ended` (Zeitleiste, Webhooks) und die Aufgabe **Dauerwartung prüfen**
+  für Einzelfenster über 7 Tage (Serien nie).
+- **Gesundheitsscore**: Stunden im Wartungsfenster zählen beim Offline-Anteil der letzten 7 Tage nicht mit.
+- **Korrekturen am Rand**: RMM-Verwaltung zählt aktive Fenster über `ACTIVE_SQL` und nennt die Serien; Offboarding listet eine
+  Serie einmal statt ihrer Termine; der Kundenfilter `#/rmm/wartung?kunde=` wirkt jetzt wirklich; abgeschlossene Fenster
+  und Termine fallen nach 400 Tagen aus der Tabelle.
+- Demo (Musterbau): Serie Sonntag 02:00–05:00 für Zentrale Ulm mit „Patches bevorzugt“, Verlauf und kommende Termine, PC-VOGEL
+  mit laufendem „Wartung jetzt“; Handbuch „Überwachen und alarmieren › Wartungsmodus“.
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt

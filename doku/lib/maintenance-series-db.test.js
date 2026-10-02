@@ -515,6 +515,65 @@ if (!enabled) {
     assert.equal(w.target, "Dauer GmbH");
   });
 
+  test("Demo-Seed (Nachzug): Serie für Zentrale Ulm mit Verlauf und kommenden Terminen, Ad-hoc-Fenster am Arbeitsplatz; zweimal = nichts; der Takt legt nichts doppelt an", async () => {
+    await resetWindows();
+    const rmmSeed = require("../seed-demo-rmm");
+    const cid = await customer("Musterbau GmbH", "cccccccc-0000-4000-8000-000000000006");
+    const ulm = await location(cid, "Zentrale Ulm");
+    const srv = await device(cid, "SRV-FILE01", { locationId: ulm, agent: false });
+    const pc = await device(cid, "PC-VOGEL", { agent: false });
+    const c = { name: "Musterbau GmbH" };
+    const out = await rmmSeed.seedMaintenanceForCustomer(db.pool, c, cid, { now: NOW.getTime(), counts: {} });
+    assert.equal(out.skipped, undefined);
+    assert.equal(out.counts.rmm_maintenance, 1 + 3 + 1 + 1, "Serienzeile, drei vergangene Sonntage, der kommende, ein Ad-hoc-Fenster");
+    const masterRow = (await rows(`SELECT * FROM rmm_maintenance WHERE customer_id = $1 AND recurrence IS NOT NULL`, [cid]))[0];
+    assert.equal(masterRow.scope, "location");
+    assert.equal(masterRow.location_id, ulm);
+    assert.equal(masterRow.prefer_patching, true);
+    assert.deepEqual(masterRow.recurrence, SUNDAY_RULE);
+    const terms = await instances(masterRow.series_id);
+    assert.deepEqual(terms.map((r) => iso(r.starts_at)), ["2026-09-13T00:00:00.000Z", "2026-09-20T00:00:00.000Z", "2026-09-27T00:00:00.000Z", "2026-10-04T00:00:00.000Z"]);
+    assert.ok(terms.slice(0, 3).every((r) => r.started_event_at && r.ended_event_at), "Verlauf: Ereignisse gelten als gemeldet");
+    assert.ok(terms[3].started_event_at === null && terms[3].ended_event_at === null, "der kommende ist noch offen");
+    assert.ok(terms.every((r) => r.prefer_patching && r.location_id === ulm && r.created_by === "t.kaiser"));
+    const adhoc = (await rows(`SELECT * FROM rmm_maintenance WHERE customer_id = $1 AND scope = 'device'`, [cid]))[0];
+    assert.equal(adhoc.general_device_id, pc.id);
+    assert.equal(iso(adhoc.starts_at), "2026-10-02T07:35:00.000Z");
+    assert.equal(iso(adhoc.ends_at), "2026-10-02T09:35:00.000Z");
+    assert.ok(adhoc.started_event_at);
+    // Idempotent: zweiter Lauf legt nichts an, der Takt ergänzt nichts Vorhandenes.
+    const again = await rmmSeed.seedMaintenanceForCustomer(db.pool, c, cid, { now: NOW.getTime(), counts: {} });
+    assert.equal(again.skipped, "schon vorhanden");
+    assert.equal((await rows(`SELECT count(*)::int AS n FROM rmm_maintenance WHERE customer_id = $1`, [cid]))[0].n, 1 + 4 + 1);
+    assert.equal((await series.materialize(db.pool, { now: NOW, seriesId: masterRow.series_id })).created, 0);
+    // Der Server in Zentrale Ulm steht im kommenden Termin in Wartung und bevorzugt Patches dort.
+    const pref = await maintenance.preferredWindows(db.pool, [srv.id], { from: NOW, to: new Date(NOW.getTime() + 7 * DAY) });
+    assert.deepEqual(pref.get(srv.id).map((w) => iso(w.from)), ["2026-10-04T00:00:00.000Z"]);
+    // Ein Kunde ohne Szenario bleibt unberührt.
+    assert.equal((await rmmSeed.seedMaintenanceForCustomer(db.pool, { name: "Irgendwer" }, cid, { counts: {} })).skipped, "kein Szenario");
+  });
+
+  test("Aufbewahrung: abgeschlossene Fenster und Termine nach 400 Tagen weg — Serienzeilen, Laufendes und Kommendes bleiben", async () => {
+    const retention = require("../retention");
+    const cid = await customer("Aufbewahrung GmbH");
+    const sid = crypto.randomUUID();
+    const row = async (startDays, endDays, extra = {}) => (await q(
+      `INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, ended_at, recurrence, series_id)
+       VALUES ('customer', $1, now() + ($2 || ' days')::interval, now() + ($3 || ' days')::interval, $4, $5::jsonb, $6) RETURNING id`,
+      [cid, String(startDays), String(endDays), extra.endedAt || null, extra.recurrence || null, extra.seriesId || null])).rows[0].id;
+    const old = await row(-420, -419.9);
+    const oldEarly = await row(-500, -300, { endedAt: new Date(Date.now() - 410 * DAY) });          // von Hand beendet vor 410 Tagen
+    const recent = await row(-300, -299.9);
+    const running = await row(-1, 1);
+    const upcoming = await row(5, 6);
+    const master = await row(-420, -419.9, { recurrence: JSON.stringify(SUNDAY_RULE), seriesId: sid });   // Serienzeile bleibt trotz altem Buchführungszeitraum
+    const oldTerm = await row(-415, -414.9, { seriesId: sid });
+    await q(retention.RETENTION.find((x) => x.table === "rmm_maintenance").sql);
+    const left = (await rows(`SELECT id FROM rmm_maintenance WHERE customer_id = $1`, [cid])).map((r) => r.id).sort((a, b) => a - b);
+    assert.deepEqual(left, [recent, running, upcoming, master].sort((a, b) => a - b));
+    void old; void oldEarly; void oldTerm;
+  });
+
   test("Dauerwartung als Attention-Eintrag: Art 'pruefung', Warnung, Link in die Wartungsfenster, ohne Papierkorb-Kunden", async () => {
     const cid = await customer("Attention GmbH");
     const dev = await device(cid, "SRV-ATT", { agent: false });

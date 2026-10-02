@@ -74,6 +74,9 @@ function buildRetention(env = process.env) {
     // Gesundheitsscore (Migration 065): Tageswerte 400 Tage — ein Jahr Verlauf und der Vorjahresmonat.
     { table: "rmm_health_daily",          days: 400, sql: `DELETE FROM rmm_health_daily WHERE day < (now() - interval '400 days')::date` },
     { table: "rmm_health_customer_daily", days: 400, sql: `DELETE FROM rmm_health_customer_daily WHERE day < (now() - interval '400 days')::date` },
+    // Wartungsfenster (Migration 038/066): abgeschlossene Fenster und Serientermine 400 Tage (Verlauf, Rückfragen „war da
+    // Wartung?“). Serienzeilen (recurrence) bleiben, bis jemand die Serie löscht; Laufendes und Kommendes nie.
+    { table: "rmm_maintenance",       days: 400, sql: `DELETE FROM rmm_maintenance WHERE recurrence IS NULL AND LEAST(ends_at, COALESCE(ended_at, ends_at)) < now() - interval '400 days'` },
     // Werkzeug-Ergebnisse (Migration 022): Dienst-, Prozess-, Ereignislisten sind Momentaufnahmen und
     // können Befehlszeilen oder Benutzernamen enthalten (Kap. 83, 163). Der Befehl selbst bleibt die
     // 90 Tage oben stehen — wer wann was angesehen hat —, nur die Liste wird nach einem Tag geleert.

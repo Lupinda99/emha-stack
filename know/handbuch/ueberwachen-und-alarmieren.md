@@ -340,6 +340,54 @@ Benachrichtigung geht hinaus. Geräte in Wartung tragen das Zeichen „‖ Wartu
 von selbst (höchstens 30 Tage) oder vorzeitig über „Wartung beenden“; besteht ein Fehler danach
 weiter, öffnet die nächste Messung den Alarm.
 
+**Wartung jetzt (2 h)**: für kurze Arbeiten am Gerät steht in der Geräteakte unter **Aktionen** und in
+Einstellungen › Wartung ein Knopf, der nach dem Grund fragt (darf leer bleiben) und das Gerät sofort für
+zwei Stunden in Wartung setzt. Die Hinweisleiste „‖ In Wartung bis 14:35“ steht dann über der Geräteakte.
+
+**Wöchentliche Serien**: wiederkehrende Arbeiten (jeden Sonntag Patchtag, Montag bis Freitag
+Nachtsicherung) trägst du einmal als Serie ein — im Dialog „Wartungsmodus …“ unter **Wann → wöchentlich
+(Serie)**: Wochentage ankreuzen, Beginn (Uhrzeit, deutsche Ortszeit), Dauer (höchstens 24 Stunden) und
+auf Wunsch **Bis** (letzter Tag, an dem noch ein Termin beginnt; leer = unbefristet). Der Server legt die
+Termine der nächsten sieben Tage von selbst an; jeder Termin ist ein ganz gewöhnliches Wartungsfenster und
+wirkt genau wie eines. Sommer- und Winterzeit stimmen: die Dauer bleibt, auch am Umstellungstag. Eine
+Serie, die rund um die Uhr an allen sieben Tagen liefe, lehnt der Dialog ab (das wäre Dauerwartung).
+Eine neue Serie beginnt nie rückwirkend: der Termin, der heute schon läuft oder lief, gehört nicht mehr dazu.
+
+**Die Liste** unter **Konfiguration → Wartungsfenster** sagt zu jeder Zeile ein Wort mit Zeichen:
+**‖ aktiv** (läuft jetzt), **○ geplant** (beginnt später, auch die kommenden Termine einer Serie),
+**↻ Serie** (die Serie selbst, mit ihrem Rhythmus) und **✓ beendet** (mit „Auch beendete anzeigen“).
+Im Zeilenmenü einer Serie:
+
+- **Serie bearbeiten …**: Enddatum setzen oder entfernen, Grund ändern, „Patches bevorzugt“ umschalten.
+  Der Rhythmus selbst bleibt — für einen anderen Rhythmus legst du eine neue Serie an und beendest die alte.
+- **Serie beenden**: es entstehen keine neuen Termine, die schon geplanten verschwinden; ein gerade
+  laufender Termin läuft bis zu seinem Ende.
+- **Serie löschen**: die Serie und alle noch nicht begonnenen Termine verschwinden; laufende und
+  vergangene Termine bleiben im Verlauf.
+
+Einen einzelnen Termin kannst du wie jedes Fenster mit **Wartung beenden** vorzeitig beenden — die
+Serie legt ihn nicht wieder an.
+
+**Patches bevorzugt in dieses Fenster**: ist der Schalter an (am einzelnen Fenster oder an der Serie), legt
+das Patchmanagement die Installation und den Neustart nach Möglichkeit in dieses Fenster statt ins
+Update-Fenster der Richtlinie. Läuft ein solches Fenster, wird dort installiert. Beginnt eines später,
+wartet das Update darauf — aber nur innerhalb der **Ring-Frist**: ein freigegebenes Update ist ab dem
+Zeitpunkt seines Rings fällig (Ring 0 sofort … Ring 3 nach 7 Tagen) und wartet höchstens 7 Tage auf ein
+bevorzugtes Fenster. Beginnt das nächste später oder ist die Frist verstrichen, gilt wie bisher das
+Update-Fenster der Richtlinie. Das Fenster bestimmt nur den **Zeitpunkt**; Freigaben, Halte, Beobachtungszeit
+und Gesundheits-Tor gelten unverändert. Der Neustart folgt der Richtlinie „Neustart nach Updates“: bei
+„im Wartungsfenster“ erfolgt er gleich nach den Updates, also im Fenster.
+
+**Ereignisse und Aufgabenliste**: Beginn und Ende eines Fensters stehen als **Wartung begonnen** und
+**Wartung beendet** in der Zeitleiste des Kunden (Webhooks `maintenance.started` und `maintenance.ended`).
+Ein **einzelnes** Fenster, das länger als 7 Tage läuft, taucht in der Aufgabenliste als **Dauerwartung
+prüfen** auf — es hält Alarme länger still, als gewollt sein dürfte. Serien lösen das nie aus; sie sind
+dafür gedacht, dauerhaft zu laufen.
+
+**Gesundheitsscore**: Stunden, die ein Wartungsfenster berühren, zählen beim Offline-Anteil der letzten
+7 Tage nicht mit (weder als erwartet noch als online). Ein Gerät, das für eine Migration bewusst aus war,
+verliert dafür keine Punkte.
+
 **Sicherheitsprüfungen bleiben aktiv.** Die Wartung macht die Sicherheits-Erkennung nicht blind:
 Checks mit dem Schalter **„Auch im Wartungsfenster melden“** öffnen ihren Alarm und benachrichtigen
 auch während der Wartung. Die Vorlagen „Sicherheit“ und „Backup-Überwachung“ setzen ihn für alle
@@ -884,8 +932,8 @@ Aufwecken) und das Menü **Aktionen**; den Aufbau der Seite beschreibt
 [Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite). Die Symbole öffnen
 nur das Werkzeug (bzw. Details › Netzwerkadapter beim Aufwecken); was wirkt, startest du dort mit einem
 eigenen Knopf. Im Menü **Aktionen** stehen **Nach Updates suchen**, **Nachricht an Benutzer …** (öffnet
-Details › Benutzer und Anmeldungen), **Neustart …** und **Herunterfahren …**, **Wartungsmodus …** und
-**Vorfall melden …**. Neustart und Herunterfahren fragen vorher nach und laufen ohne Rückfrage an den
+Details › Benutzer und Anmeldungen), **Neustart …** und **Herunterfahren …**, **Wartung jetzt (2 h) …**,
+**Wartungsmodus …** und **Vorfall melden …**. Neustart und Herunterfahren fragen vorher nach und laufen ohne Rückfrage an den
 Benutzer; mit Rückfrage: Details › Benutzer und Anmeldungen › Neustart anfragen.
 
 Angeboten wird nur, was du darfst. Was gerade nicht geht — wegen des Rechts, des Agenten (offline, nur
