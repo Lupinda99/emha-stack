@@ -64,6 +64,17 @@ async function findLocalId(pool, centralId, { activeOnly = false } = {}) {
   return rows.length ? rows[0].id : null;
 }
 
+// Kacheln und Zeilen des Cockpits, die auch ohne das Recht „RMM ansehen“ (rmm.view) sichtbar bleiben
+// (Nachbesserung Welle G). Alles andere — offene Alarme, RMM-Abdeckung, Gesundheitsscore, Grundschutz und die
+// einzelnen stillen Rechner (kind "device") — trägt `perm`, der Kundenstamm erzwingt es je Nutzer
+// (customers/server.js, GET /api/customers/:id/cockpit). Wie bei der Queue (markAttentionPerms): gesperrt ist
+// der Vorgabewert, die Liste der offenen Kacheln ist ausdrücklich; eine neue Kachel bleibt zu, bis jemand
+// sie hier einträgt. Die Beschriftungen gehören zu Kacheln mit festem Text, nie zu Rechnernamen (kind "device").
+const SUMMARY_WITHOUT_RMM = new Set(["Geräte", "Standorte", "Dokumente", "Abläufe (90 Tage)", "Doku-Reifegrad"]);
+function markSummaryPerms(items) {
+  return items.map((item) => (item.kind !== "device" && SUMMARY_WITHOUT_RMM.has(item.label) ? item : { ...item, perm: "rmm.view" }));
+}
+
 // Fünf Kacheln fürs Cockpit des Kundenstamms (Design 2026-09-21, Abschnitt "Kunden-Cockpit"):
 // Geräte, Standorte, offene Alarme, Dokumente, Abläufe in den nächsten 90 Tagen.
 // `expiringAssets`/`expiringLicenses` kommen von außen herein (server.js reicht
@@ -130,7 +141,7 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
     health: health ? health.health : null,
     // Grundschutz des Kunden (Paket G2): Prozentwert, Abweichungen (davon hoch), unbekannt; null ohne Vorgabe.
     grundschutz: gs ? gs.grundschutz : null,
-    items: [
+    items: markSummaryPerms([
       {
         kind: "count",
         label: "Geräte",
@@ -170,7 +181,7 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
         url: deep("/agenten"),
         meta: { since: a.last_contact ? new Date(a.last_contact).toISOString() : null },
       })),
-    ],
+    ]),
   };
 }
 
@@ -730,6 +741,21 @@ function ownerFields(actor) {
   return { owner: at > 0 ? value.slice(0, at) : value, ownerName: value };
 }
 
+// Welche Befunde der Queue ein Nutzer ohne das Recht „RMM ansehen“ (rmm.view) NICHT sehen darf
+// (Nachbesserung Welle G: Offline-Agenten, RMM-Alarme, Virenschutz/Backup, verbotene Software, Fernsteuerung,
+// Dauerwartung … standen vorher auch für Nutzer ohne das Recht im Dashboard). doku nennt das Recht am Eintrag
+// (`perm`), der Kundenstamm erzwingt es beim Ausliefern je Nutzer (customers/lib/console/attention.js).
+//
+// SICHERER VORGABEWERT: jeder Befund ist gesperrt, außer er steht ausdrücklich in dieser Liste der Befunde ohne
+// RMM-Bezug (Ablaufbefunde aus Lizenzen, Garantie, Assets, Zugangsdaten-Erneuerung). Ein neuer Befund, den
+// jemand später ergänzt — auch aus einem der von außen hereingereichten Pakete —, bleibt damit zu, bis
+// bewusst entschieden ist, dass ihn jeder sehen darf (Test in console-api.test.js zählt beide Seiten).
+const ATTENTION_PERM = "rmm.view";
+const ATTENTION_WITHOUT_RMM = /^doku:(license|warranty|asset|credentials-rotation):/;
+function markAttentionPerms(items) {
+  return items.map((item) => (ATTENTION_WITHOUT_RMM.test(String(item.id)) ? item : { ...item, perm: ATTENTION_PERM }));
+}
+
 // Reihenfolge der Befunde (Review 1, Befund 3 — P1): die Console kappt die Liste, bevor sie
 // sortiert. Lieferte doku sie in Abfragereihenfolge, verschwänden ab 25 offline gemeldeten
 // Agenten sämtliche kritischen Alarme aus der Queue, ohne dass es jemandem auffiele. Also wird
@@ -1094,7 +1120,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
   }
 
   // Sortiert, bevor die Console kappt (Review 1, Befund 3).
-  return { items: sortAttentionItems(items) };
+  return { items: sortAttentionItems(markAttentionPerms(items)) };
 }
 
 // --- Console-Suche ------------------------------------------------------------------------------
