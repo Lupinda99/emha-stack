@@ -154,6 +154,27 @@ test("Neustart ausstehend: über 14 Tage −5, genau 14 nicht", () => {
   assert.match(r.reasons[0].text, /15 Tagen/);
 });
 
+// --- Grundschutz (Paket G2) ------------------------------------------------------------------------
+test("Grundschutz: verbotene Software −15, Pflicht-Software fehlt −10, Verschlüsselung fehlt −10", () => {
+  assert.deepEqual([hs.WEIGHTS.forbiddenSoftware, hs.WEIGHTS.requiredSoftware, hs.WEIGHTS.diskEncryption], [15, 10, 10]);
+  const r = score(healthy({ grundschutz: { forbidden: ["AnyDesk 8.0.1", "TeamViewer 15"], requiredMissing: ["Veeam Agent*"], encryptionMissing: true } }));
+  assert.equal(points(r, "forbiddenSoftware"), 15);
+  assert.equal(points(r, "requiredSoftware"), 10);
+  assert.equal(points(r, "diskEncryption"), 10);
+  assert.equal(r.score, 65);
+  assert.match(r.reasons.find((x) => x.key === "forbiddenSoftware").text, /^Verbotene Software: AnyDesk 8\.0\.1, TeamViewer 15$/);
+  assert.match(r.reasons.find((x) => x.key === "requiredSoftware").text, /^Pflicht-Software fehlt: Veeam Agent\*$/);
+  assert.match(r.reasons.find((x) => x.key === "diskEncryption").text, /nicht verschlüsselt/);
+});
+
+test("Grundschutz: ohne Abweichung oder ohne Regel kein Abzug, Namen gekürzt", () => {
+  assert.equal(score(healthy({ grundschutz: null })).score, 100);
+  assert.equal(score(healthy({ grundschutz: { forbidden: [], requiredMissing: [], encryptionMissing: false } })).score, 100);
+  const many = score(healthy({ grundschutz: { forbidden: ["A", "B", "C", "D"], requiredMissing: [], encryptionMissing: false } }));
+  assert.equal(points(many, "forbiddenSoftware"), 15, "einmal je Gerät, nicht je Programm");
+  assert.match(many.reasons[0].text, /A, B, C und 1 weiteres/);
+});
+
 test("Garantie abgelaufen: nur Hinweis, kein Abzug", () => {
   const r = score(healthy({ warrantyExpired: true }));
   assert.equal(r.score, 100);
