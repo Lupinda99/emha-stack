@@ -160,7 +160,7 @@ test("Grundschutz: policy.deviation mit Gerät, Regel, Schwere und Befund; Agent
   assert.equal(lib.validateEvent(dev, { app: "doku" }).error, undefined);
 });
 
-test("Wartung (Paket G1): maintenance.started/-ended je Bereich mit Betreff, Ziel, Ende, Serie und Grund", async () => {
+test("Wartung (Paket G1): maintenance.started/-ended je Bereich mit Betreff, Ziel, Ende und Serie — ohne Freitext-Grund", async () => {
   const window = (over) => ({
     id: 5, scope: "device", customer_id: 3, location_id: null, general_device_id: 41, device_name: "SRV-FILE01", location_name: null, customer_name: "Muster GmbH",
     starts_at: "2026-10-04T00:00:00Z", ends_at: "2026-10-04T03:00:00Z", ended_at: null, ended_by: "", reason: "Patchtag", created_by: "a.schmidt",
@@ -174,17 +174,29 @@ test("Wartung (Paket G1): maintenance.started/-ended je Bereich mit Betreff, Zie
   assert.equal(dev.type, "maintenance.started");
   assert.equal(dev.customer_id, "central-3");
   assert.equal(dev.subject.ref, "emha:doku:device:g41");
-  assert.deepEqual(dev.data, { scope: "device", target: "SRV-FILE01", until: "2026-10-04T03:00:00.000Z", reason: "Patchtag" });
+  assert.deepEqual(dev.data, { scope: "device", target: "SRV-FILE01", until: "2026-10-04T03:00:00.000Z" }, "der Grund „Patchtag“ steht nicht im Ereignis");
   assert.deepEqual(dev.actor, { kind: "system", name: "doku" }, "der Beginn passiert von selbst");
   assert.equal(loc.subject.type, "location");
   assert.equal(loc.subject.ref, "emha:doku:location:9");
-  assert.deepEqual(loc.data, { scope: "location", target: "Zentrale Ulm", until: "2026-10-04T03:00:00.000Z", reason: "Patchtag", series: true, patches: true });
+  assert.deepEqual(loc.data, { scope: "location", target: "Zentrale Ulm", until: "2026-10-04T03:00:00.000Z", series: true, patches: true });
   assert.equal(cust.type, "maintenance.ended");
   assert.equal(cust.subject.type, "customer");
   assert.deepEqual(cust.data, { scope: "customer", target: "Muster GmbH", until: "2026-10-04T03:00:00.000Z" });
   assert.equal(early.data.early, true, "von Hand beendet");
   assert.deepEqual(early.actor, { kind: "user", name: "k.weber" });
   for (const e of [dev, loc, cust, early]) assert.equal(lib.validateEvent(e, { app: "doku" }).error, undefined, e.type);
+  // Nachbesserung Welle G: nirgends im Ereignis taucht der Freitext auf — weder in data noch im Betreff.
+  for (const e of [dev, loc, cust, early]) assert.ok(!JSON.stringify(e).includes("Patchtag"), `${e.type}: Grund im Ereignis`);
+});
+
+test("Wartung: auch ein langer oder heikler Grund erreicht das Ereignis nicht (Webhooks gehen nach außen)", async () => {
+  const row = { id: 6, scope: "customer", customer_id: 3, customer_name: "Muster GmbH", starts_at: "2026-10-04T00:00:00Z", ends_at: "2026-10-04T03:00:00Z", ended_at: null, ended_by: "",
+    reason: "Passwort des Domänenadmins wird getauscht — Herr Müller informieren " + "x".repeat(300), created_by: "a.schmidt", series_id: null, prefer_patching: false };
+  await dokuEvents.maintenanceStarted(pool, row);
+  const last = outbox().pop();
+  assert.equal(last.type, "maintenance.started");
+  assert.deepEqual(Object.keys(last.data).sort(), ["scope", "target", "until"]);
+  assert.ok(!JSON.stringify(last).includes("Passwort"));
 });
 
 test("Wartung: ohne Emitter, ohne Zeile oder bei kaputter Datenbank still — nie ein Fehler nach außen", async () => {
