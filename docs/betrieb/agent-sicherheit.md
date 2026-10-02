@@ -347,9 +347,18 @@ Code-Signing-Schlüssel. Es gibt zwei Wege:
   der Anmeldung ist aktiv.
 - **Keine echten Einmal-Token.** Unvereinbar mit GPO-/Intune-Massenverteilung; ersetzt durch kurze
   Gültigkeit, Freigabepflicht und Massenwiderruf.
-- **`ENROLLMENT_TOKEN` steht nicht in `MsiHiddenProperties`** — ob `wixl` das Attribut
-  unterstützt, ist nicht geprüft. Bis dahin steht ein auf der Kommandozeile übergebener Token im
-  MSI-Protokoll unter `%TEMP%` und in der Prozessliste.
+- **`ENROLLMENT_TOKEN` steht seit Paket H1 (2026-10-02) in `MsiHiddenProperties`** — als
+  gewöhnliche Property-Zeile in `agent/Installer/Package.wxs`, nicht als `Hidden="yes"`: wixl kennt
+  am Property-Element nur `Value` und `Secure` (msitools `tools/wixl/wix.vala`, `WixProperty`) und
+  schreibt jede Property mit Wert unverändert in die Property-Tabelle (`builder.vala`,
+  `visit_property`) — genau das wertet Windows Installer aus. `agent/build.sh` prüft die Zeile nach
+  jedem Bau (`msiinfo export … Property`) und bricht sonst ab; der erste Bau auf dem VPS bestätigt
+  es. Wirkung laut Microsoft: der Wert erscheint nicht im msiexec-Protokoll (`/l*v` oder
+  Logging-Richtlinie unter `%TEMP%`). **Bleibt offen:** mit der Debug-Richtlinie 7 protokolliert
+  Windows die Kommandozeile trotzdem, und solange msiexec läuft, steht der Token in der Prozessliste
+  (`Installieren.ps1` übergibt ihn als `ENROLLMENT_TOKEN=…`). Ob die Aktionsdaten von
+  `WriteRegistryValues` im ausführlichen Protokoll ebenfalls maskiert werden, ist nicht belegt — beim
+  nächsten Windows-Test mit `msiexec /l*v` nachsehen.
 
 ---
 

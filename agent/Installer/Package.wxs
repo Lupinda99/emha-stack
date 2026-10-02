@@ -141,6 +141,17 @@
          Dateien, und die Registrierung holt man mit "EmhaCollector.exe" mit den Schaltern setup und enroll (Token dahinter)
          nach. -->
 
+    <!-- MsiHiddenProperties (Paket H1, 2026-10-02): Windows Installer schreibt den Wert der hier
+         genannten Eigenschaften nicht ins Protokoll — ohne diese Zeile stand ein auf der Kommandozeile
+         uebergebener Token in jedem msiexec-Protokoll (/l*v, oder per Logging-Richtlinie immer unter
+         %TEMP%). Bewusst als gewoehnliche Property-Zeile und NICHT als Hidden="yes" am Property-
+         Element: wixl kennt nur Value und Secure (msitools tools/wixl/wix.vala, WixProperty) und
+         schreibt jede Property mit Wert unveraendert in die Property-Tabelle (builder.vala
+         visit_property) — genau das braucht Windows Installer. build.sh prueft die Zeile nach jedem
+         Bau. Grenzen (docs/betrieb/agent-sicherheit.md 9.4): mit der Debug-Richtlinie 7 protokolliert
+         Windows die Kommandozeile trotzdem, und in der Prozessliste steht sie, solange msiexec laeuft. -->
+    <Property Id="MsiHiddenProperties" Value="ENROLLMENT_TOKEN" />
+
     <!-- Takt der Messwerte in Minuten. Fuenf ist der Vorgabewert aus Kap. 101. -->
     <Property Id="METRICS_INTERVAL" Value="5" />
 
@@ -168,9 +179,9 @@
                      Ohne Uebergabe von ENROLLMENT_TOKEN bleibt der Wert leer; das Paket
                      installiert dann nur die Dateien.
 
-                     Offen (wixl-Faehigkeit nicht geprueft): ENROLLMENT_TOKEN gehoert zusaetzlich
-                     in MsiHiddenProperties, damit der Token nicht im msiexec-Protokoll unter
-                     %TEMP% landet. Siehe docs/betrieb/agent-sicherheit.md. -->
+                     Seit Paket H1 steht ENROLLMENT_TOKEN in MsiHiddenProperties (oben), damit
+                     der Token nicht im msiexec-Protokoll landet. Siehe
+                     docs/betrieb/agent-sicherheit.md 9.4. -->
                 <RegistryValue Name="EnrollmentToken" Type="string" Value="[ENROLLMENT_TOKEN]" />
               </RegistryKey>
             </Component>

@@ -47,6 +47,10 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Paare ohne Knoten werden vorgemerkt (`mesh_missing_since`/`mesh_retry_at`/`mesh_error`, Migration 068) und nur einmal
   am Tag erneut versucht, ein reines Entziehen nach 7 Tagen ohne Knoten abgeschlossen (Verlaufseintrag). Logzeilen nennen
   Gerät (Rechnername, Kunde) und Grund; Aufmerksamkeit „n Geräte nicht abgleichbar (Fernsteuerung)“ je Kunde.
+- **Agent-Installer – Token nicht im msiexec-Protokoll**: `MsiHiddenProperties=ENROLLMENT_TOKEN` in
+  `agent/Installer/Package.wxs` (gewöhnliche Property-Zeile; wixl kennt kein `Hidden`-Attribut, schreibt aber jede
+  Property in die Tabelle), `agent/build.sh` prüft die Zeile im fertigen Paket. Wirkt ab dem nächsten Agent-Bau auf dem
+  VPS.
 
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
