@@ -1092,6 +1092,78 @@ Regel mit Schwere **hoch** neu verletzt, entsteht einmal das Ereignis „Grundsc
 (Zeitleiste des Kunden, Webhook `policy.deviation`) — nicht beim ersten Abgleich einer neuen Regel und
 nicht, wenn nur die Regel geändert wurde, nie für Demo-Kunden. Sehen darf das alles, wer RMM ansehen darf.
 
+## Signierte Befehle
+
+Mit **signierten Befehlen** reicht ein übernommener Server oder eine gestohlene Anmeldung nicht mehr, um Code
+auf Kundengeräten auszuführen: Skriptversionen und heikle Befehle tragen die Unterschrift eines Technikers,
+gemacht mit **Windows Hello** (PIN, Gesicht, Fingerabdruck) oder einem **Sicherheitsschlüssel**. Der Agent ab
+Version 2.8 prüft sie selbst — gegen eine **Vertrauensliste**, die nur offline auf dem Arbeitsplatz des
+Betreibers signiert werden kann.
+
+**Was eine Unterschrift braucht**: PowerShell und CMD, Skripte aus der Bibliothek (die Unterschrift hängt an der
+**Version**, nicht am einzelnen Lauf), das Live-Terminal (nur das Öffnen), Dateien aufs Gerät schreiben,
+umbenennen, kopieren, verschieben oder löschen, Registry ändern, „Fernsteuerung einrichten“ und auf **Servern**
+Neustart, Herunterfahren und Neustart mit Rückfrage. Ansehen, Inventar, Messwerte, Dienste neu starten,
+Software aus dem Katalog und Windows-Updates brauchen keine.
+
+### Einrichten
+
+1. **Zwei Schlüssel anlegen.** RMM › Konfiguration › **Signierschlüssel** → **Schlüssel anlegen**, einen Namen
+   vergeben („Arbeitsplatz – Windows Hello“), Windows Hello bestätigt. Dann einen **zweiten** anlegen —
+   ein anderes Gerät oder einen Sicherheitsschlüssel, der im Tresor liegt. Ohne Zweitschlüssel lässt sich
+   „erzwingen“ nicht einschalten: ein verlorener Schlüssel würde sonst den Betrieb sperren, und eine
+   Notfall-Umgehung gibt es bewusst nicht.
+2. **Vertrauensliste signieren** (nur Admins, auf dem Arbeitsplatz mit dem Release-Schlüssel):
+   **Vertrauensliste exportieren** lädt `trustlist.json`. Im Repo-Ordner
+   `node agent/release/sign-trustlist.mjs trustlist.json` ausführen — das Skript zeigt jeden Schlüssel mit
+   Benutzer, Name und Fingerabdruck. **Nur bestätigen, wenn du jeden Eintrag kennst.** Es schreibt
+   `trustlist.signed.json` daneben.
+3. **Hochladen**: **Signierte Liste hochladen …** und die Datei wählen. Die Agenten holen die Liste mit dem
+   nächsten Heartbeat. Die Karte zeigt Stand, aktive Schlüssel und warnt, wenn ein registrierter Schlüssel noch
+   fehlt oder ein widerrufener noch aktiv in der Liste steht — dann die Schritte 2 und 3 wiederholen.
+4. **Modus wählen** in der Richtlinie (Konfiguration › Richtlinien › Sicherheit › **Signierte Befehle**), wie jede
+   andere Einstellung global, je Kunde, Standort oder Gerät:
+   - **aus** (Vorgabe): wie bisher, nichts wird signiert.
+   - **warnen**: wer einen Schlüssel hat, signiert; alles läuft trotzdem. Unsignierte Befehle stehen mit
+     „– unsigniert“ in den Listen, das Gerät meldet „Signatur fehlt“, und die Startseite zählt
+     „n unsignierte Befehle in 24 h“ je Kunde. So siehst du, was in „erzwingen“ hängen bliebe.
+   - **erzwingen**: signaturpflichtige Befehle laufen nur signiert. doku legt Unsigniertes gar nicht erst an,
+     der Agent lehnt es ebenfalls ab („Signatur: fehlt“, Exitcode 7). Braucht mindestens zwei aktive
+     Schlüssel in der hochgeladenen Liste.
+
+### Im Alltag
+
+- **Befehl am Gerät** (PowerShell, CMD, Terminal, Neustart eines Servers …): nach dem Klick fragt Windows
+  Hello nach der PIN — fertig. Abgebrochen? Dann fragt doku, ob du erneut signieren willst; in „warnen“ kannst
+  du den Befehl auch ausdrücklich ohne Signatur senden (steht mit deinem Namen im Verlauf). Sonst wird er
+  verworfen. Ein Befehl wartet höchstens 5 Minuten auf die Signatur („wartet auf Signatur“, abbrechbar).
+- **Skriptversion veröffentlichen**: direkt danach fragt Windows Hello; die Version ist dann für Läufe von Hand,
+  Jobs, Prüfskripte und Abfragen signiert. Abgebrochen oder später: in der Versionsliste **Signieren …**.
+  Wurde ein Schlüssel widerrufen, steht bei seinen Versionen „Signatur ungültig“ — **Neu signieren …** behebt das.
+- **Automatik** (Jobs nach Zeitplan, Prüfskripte, Behebung, Backup- und Virenschutz-Abfragen) läuft in
+  „erzwingen“ nur mit signierten Skriptversionen. Hängt etwas, zeigt die Startseite „n Skripte unsigniert –
+  Automatik ausgesetzt“ — die Version signieren, dann läuft sie wieder. Übernimmt doku eine neue Fassung aus der
+  Skriptbibliothek, ist die neue Version zunächst unsigniert.
+- In den Befehlslisten steht je Befehl **„signiert von …, Schlüssel …, geprüft“** oder **„unsigniert“**, dazu ab
+  „warnen“ das Ergebnis des Geräts („Gerät: Signatur gültig“, „Signatur fehlt“, „Schlüssel unbekannt oder widerrufen“ …).
+
+### Grenzen, die man kennen muss
+
+- **Agenten vor 2.8** prüfen keine Signaturen. In „erzwingen“ bekommen sie deshalb keine signaturpflichtigen
+  Befehle mehr („Agent zu alt für signierte Befehle“) — Inventar, Messwerte und Werkzeuge laufen weiter.
+- **Terminal**: signiert wird nur das Öffnen der Sitzung; was danach getippt wird, läuft über den Server.
+  Ein offenes Terminal auf einem übernommenen Server bleibt ein voller Zugang — Terminals kurz halten.
+- **Skriptsignatur** bindet Name, Text und Version, nicht die Argumente und nicht das Gerät. Skripte, die
+  Befehle oder Pfade als Parameter nehmen, nur mit Bedacht signieren.
+- **Nur signieren, was du gerade selbst ausgelöst hast.** Windows Hello zeigt nicht, was unterschrieben wird.
+- **Widerrufen** (Signierschlüssel → **Widerrufen …**): im Server sofort; die Geräte erfahren es erst mit der
+  nächsten signierten Liste. Ein Signaturzähler, der rückwärts läuft, sperrt den Schlüssel von selbst
+  (Verdacht auf Kopie) — Ereignis „Signatur abgelehnt“ in der Zeitleiste.
+- Automatisch „Fernsteuerung einrichten“ und die Neustart-Steuerung auf Servern pausieren in „erzwingen“ —
+  dort geht beides nur von Hand mit Signatur.
+- Der Modus selbst kommt (noch) unsigniert mit der Richtlinie; ein vollständig übernommener Server könnte auf
+  „aus“ zurückschalten. Jeder Wechsel steht im Protokoll des Geräts (ein Herabsetzen deutlich markiert).
+
 ## Viele Geräte auf einmal
 
 - **Gerätetabelle** (Seitenleiste → Geräte, oder beim Kunden der Reiter Geräte): Geräte ankreuzen,

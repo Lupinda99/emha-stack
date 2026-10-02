@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: EMHA Agent-API
-  version: "1.4"
+  version: "1.5"
   license: { name: "proprietär — EMHA, intern" }
   description: |
     Vertrag zwischen EMHA Collector/Agent und doku.emha.app (Masterplan Kap. 152).
@@ -21,6 +21,12 @@ info:
       `CANCEL_COMMAND` und `UNINSTALL_AGENT` (minAgent 2.7.0 — ältere Agenten bekommen sie nie);
       Ergebnisstatus `cancelled` und `expired`; bei Notaus werden an 2.7-Agenten
       `CANCEL_COMMAND` und `PROCESS_KILL` weiter zugestellt. Rein additiv.
+    - 1.5 (2026-10-02, Agent 2.8 — signierte Befehle, docs/rmm/signatur-format.md): neuer Endpunkt
+      `GET /api/agent/v1/trustlist` (offline signierte Vertrauensliste, ETag/304, 404 ohne Liste);
+      Heartbeat-Antwort trägt `agentId`, `customerId` und `trustlistEtag`, `policy` den Modus
+      `signedCommands` (off|warn|enforce); Befehle tragen `signature`, RUN_SCRIPT zusätzlich
+      `script_signature` und `script.scriptId`/`script.version`; Ergebnis darf `signature` (Klasse)
+      tragen. Agenten vor 2.8 bekommen in „erzwingen“ keine signaturpflichtigen Typen. Rein additiv.
 servers:
   - url: https://doku.emha.app
 security:
@@ -128,6 +134,15 @@ components:
           type: string
           format: date-time
           description: "Uhrzeit des Servers beim Antworten. Für Ablaufvergleiche mit dem Versatz zur eigenen Uhr (ab Agent 2.7). Seit 2026-09-26."
+        agentId:
+          type: integer
+          description: "Ab 1.5 (Agent 2.8): ID dieses Agenten beim Server — Maßstab für agent_id in signierten Befehlen."
+        customerId:
+          type: integer
+          description: "Ab 1.5 (Agent 2.8): Kunde dieses Agenten beim Server — Maßstab für customer_id in signierten Befehlen."
+        trustlistEtag:
+          type: string
+          description: "Ab 1.5: Stand der geltenden Vertrauensliste (genau der ETag von GET /api/agent/v1/trustlist, mit Anführungszeichen). Fehlt ohne gültige Liste. Ein neuer Wert lässt den Agenten die Liste sofort holen."
         commandsHalted:
           type: boolean
           description: "Nur der Notaus-Anteil von `quarantined`. Ab 1.3. Ein Agent ab 2.7 fragt bei Notaus weiter ab und führt nur die Gegenmittel aus (PROCESS_LIST, PROCESS_KILL, CANCEL_COMMAND — lib/command-guard.js ALWAYS_DELIVER; siehe agentQuarantined)."
@@ -177,6 +192,12 @@ components:
             Rechner passen). Ein Typ mit minAgent über der Agent-Version wird nie angelegt.
         params: { type: object, description: "Je Typ, siehe command-state.js; z. B. RESTART_SERVICE: {service: string}" }
         expiresAt: { type: string, format: date-time, description: "Danach nicht mehr ausführen (Kap. 128)." }
+        signature:
+          type: object
+          description: "Ab 1.5: Befehlssignatur (Signaturobjekt Format §3: v, kid, payload, client_data, authenticator_data, signature), vom Server beim Annehmen vollständig geprüft. Der Agent 2.8 prüft sie selbst (Format §4)."
+        script_signature:
+          type: object
+          description: "Ab 1.5, nur RUN_SCRIPT: Signatur der Skriptversion (kind script). Dazu trägt script die Felder scriptId und version."
     CommandResult:
       type: object
       required: [resultId, status]
@@ -192,6 +213,10 @@ components:
         data: { description: "Strukturiertes Ergebnis für Typen mit result: true (Listen)." }
         exitCode: { type: integer }
         output: { type: string, description: "Wird serverseitig auf 16 KB gekürzt." }
+        signature:
+          type: string
+          enum: [ok, missing, invalid, unknown_key, expired, mismatch, no_trustlist]
+          description: "Ab 1.5 (Agent 2.8): Ergebnis der Signaturprüfung auf dem Gerät. Der Server speichert es immer (rmm_commands.signature_state) und zeigt es ab „warnen“. In „erzwingen“ abgelehnt: status failed, exitCode 7, output „Signatur: <Klasse> — …“."
 paths:
   /api/agent/v1/enroll:
     post:
@@ -279,6 +304,19 @@ paths:
         unschädlich.
       responses:
         "200": { description: Abgemeldet, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, cancelledCommands: { type: integer } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/v1/trustlist:
+    get:
+      summary: Vertrauensliste der Signierschlüssel (Agent 2.8, ab 1.5)
+      description: |
+        Die geltende, offline signierte Liste ({trustlist, sig, signed_at}, Format §1). Der Server ist nur
+        Bote: der Agent prüft sig gegen seinen eingebauten Release-Schlüssel und nimmt keine Liste mit
+        älterem generated_at an. If-None-Match mit dem gespeicherten ETag → 304 ohne Körper.
+      parameters: [{ name: If-None-Match, in: header, required: false, schema: { type: string } }]
+      responses:
+        "200": { description: Liste mit Kopf ETag, content: { application/json: { schema: { type: object, properties: { trustlist: { type: object }, sig: { type: string }, signed_at: { type: string } } } } } }
+        "304": { description: Unverändert }
+        "404": { description: Noch keine (gültige) Liste hochgeladen }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /api/agent/v1/commands:
     get:

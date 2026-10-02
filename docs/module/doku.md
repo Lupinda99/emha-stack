@@ -343,6 +343,27 @@ Inventory/Commands `410 Gone` („Kunde gelöscht") statt weiter Daten anzunehme
 werden beim Löschen des Kunden automatisch geschlossen (`resolved_by = 'system-customer-deleted'`).
 Nach dem Wiederherstellen ist alles sofort wieder normal — keiner dieser Filter cacht etwas.
 
+## Signierte RMM-Befehle (seit 02.10.2026, Paket H2)
+
+Format und alle Regeln: `docs/rmm/signatur-format.md` (§8 = Umsetzung im Server). Kurz:
+
+- **Dateien**: `lib/webauthn-verify.js` (reine Prüfung wie Agent 2.8, Testvektoren `test/vectors/`),
+  `lib/webauthn-register.js` (Attestation/CBOR/COSE→SPKI), `lib/signing.js` (Modus, Tor, Nutzlast, Annahme,
+  Vertrauensliste, Attention, Ablauf), `signing-routes.js` (Routen), `public/rmm-signing-ui.js` (Seite
+  `#/rmm/signierschluessel`, `window.dokuSign` — app.js `api()` reicht jede 202-Antwort „awaiting_signature“ dorthin).
+- **Tabellen**: `rmm_signing_keys`, `rmm_trustlist` (unveränderlich), `rmm_signature_blocks`; Spalten an `rmm_commands`
+  (`signature`, `signature_kid`, `signed_by/at`, `signature_payload`, `signature_required`, `signature_mode`,
+  `signature_state`) und `rmm_script_versions` (`signature`, `signature_kid`, `signed_by/at`).
+- **Katalog**: `command-state.js` `signed` (true | "server" | false), Zustand `awaiting_signature`
+  (→ queued/held/cancelled/expired), `SIGNED_MIN_AGENT` 2.8.0. Richtlinie `signedCommands` (policies.js).
+- **Tor** in `command-queue.check()`/`refusal()`: erzwingen + pflichtig + Agent < 2.8 → abgelehnt; RUN_SCRIPT mit
+  unsignierter Version → abgelehnt (Automatik ins Sperrprotokoll). `enqueue({ signing })` legt Befehlssignaturen als
+  `awaiting_signature` an (Kopf `X-Doku-Sign` des Browsers). Zustellform gemeinsam: `command-queue.deliveryForm`.
+- **Takt**: jede Minute `signing.expireAwaiting` (5 Minuten Signierfenster, Sperrprotokoll nach 30 Tagen weg).
+- **Tests**: `lib/webauthn-verify.test.js`, `lib/webauthn-register.test.js`, `lib/signing.test.js`, `signing-ui.test.js`,
+  `signing-db.test.js` (DB, in `scripts/ci.sh`), Repo: `scripts/test/sign-trustlist.test.js`,
+  `scripts/test/signature-agent-parity.test.js` (Typliste und Vektoren gleich dem Agenten).
+
 ## Check-Engine (Stand 26.09.2026, Tiefe-Runde R2)
 
 `doku/rmm-monitor.js` `runChecks()` läuft jede Minute (server.js), der Agent misst alle fünf

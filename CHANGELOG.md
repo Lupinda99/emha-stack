@@ -8,6 +8,41 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Signierte RMM-Befehle (Paket H2, 2026-10-02)
+
+Serverseite zu Agent 2.8: Skriptversionen und heikle Befehle tragen eine WebAuthn-Signatur (ES256) des Technikers,
+der Agent prüft sie gegen eine offline signierte Vertrauensliste. Format: `docs/rmm/signatur-format.md`.
+Migrationen: doku 069 (Schlüssel, Signaturspalten), 070 (Vertrauensliste, Sperrprotokoll der Automatik).
+
+#### Hinzugefügt
+- **doku – Signierschlüssel** (RMM › Konfiguration › Signierschlüssel): eigene Schlüssel anlegen (Windows Hello oder
+  Sicherheitsschlüssel; nur ES256, Benutzerprüfung Pflicht, Attestation „none“, eigener CBOR-Leser) und widerrufen;
+  Admins sehen alle Schlüssel und die **Vertrauensliste**: exportieren, mit `node agent/release/sign-trustlist.mjs
+  trustlist.json` offline signieren (derselbe Schlüssel wie die Agent-Releases), hochladen. Prüfung beim Hochladen
+  und bei jedem Laden gegen den Release-Schlüssel; Rückspiel, unbekannte und hier widerrufene Schlüssel werden abgelehnt.
+- **Richtlinie „Signierte Befehle“** (`signedCommands` aus | warnen | erzwingen, Vorgabe aus, geht an den Agenten);
+  „erzwingen“ nur mit mindestens zwei aktiven Schlüsseln in der Liste (Zweitschlüssel-Prinzip).
+- **Signierfluss**: signaturpflichtige Befehle (PowerShell/CMD, Terminal-Öffnung, Dateien schreiben, Registry
+  ändern, Fernsteuerung einrichten, auf Servern Neustart/Herunterfahren/Rückfrage — dieselbe Liste wie der Agent)
+  entstehen als „wartet auf Signatur“; Windows Hello direkt nach dem Klick, Prüfung im Server wie im Agenten
+  (`doku/lib/webauthn-verify.js`, alle 49 Testvektoren des Agenten), dann zustellbar. Ohne Signatur nach 5 Minuten
+  verworfen; in „warnen“ auf Wunsch ohne Signatur. Skriptversionen werden nach dem Veröffentlichen signiert
+  (Knopf „Signieren …“ in der Versionsliste, Spalte Signatur in der Bibliothek).
+- **Agent-API 1.5**: `GET /api/agent/v1/trustlist` (ETag/304), Heartbeat `agentId`, `customerId`, `trustlistEtag`,
+  Befehle tragen `signature` bzw. `script_signature` + `script.scriptId`/`version`, Ergebnisfeld `signature`.
+- **Anzeige**: „signiert von …, Schlüssel …, geprüft“ bzw. „unsigniert“ und das Ergebnis des Geräts als Zeichen und
+  Wort in Befehlslisten und Skriptläufen; Attention „n Skripte unsigniert – Automatik ausgesetzt“ (erzwingen) und
+  „n unsignierte Befehle in 24 h“ (warnen); Ereignis `rmm.signature_rejected`; Verlauf `signing-key-added/-revoked`,
+  `trustlist-uploaded`, `command-signed`, `version-signed`, `signature-rejected`, `command-unsigned`.
+- **Demo**: Musterbau steht auf „warnen“ (zwei unsignierte Ad-hoc-Befehle); keine Schlüssel, keine Vertrauensliste.
+- Handbuch „Überwachen und alarmieren › Signierte Befehle“, Begriffe.
+
+#### Geändert
+- In „erzwingen“: Automatik nur mit signierten Skriptversionen, Agenten vor 2.8 bekommen keine signaturpflichtigen
+  Befehle (auch keine vorher eingereihten), „Fernsteuerung automatisch einrichten“ pausiert. Bedenkzeit-Anträge
+  signaturpflichtiger Befehle entstehen erst nach der Signatur. Der Unveränderlichkeits-Trigger der Skriptversionen
+  lässt die Signaturspalten zu (signieren, nach einem Widerruf neu signieren).
+
 ### Welle G (2026-10-02): Grundschutz, Wartungsserien, Qualitätspaket Service Desk, Härtung
 
 Aus den Paketen G2 Grundschutz, G1 Wartung-Delta, Q1 Qualität Service Desk und H1 Härtung klein.
