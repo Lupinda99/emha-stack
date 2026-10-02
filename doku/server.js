@@ -5031,7 +5031,7 @@ setInterval(async () => {
     // intakeState: das Gesundheits-Tor kennt den Fehlalarm-Schutz des Check-Laufs (Re-Audit R1, N5).
     const r = await patchEngine.tick(pool, { logAudit, intakeState: rmmMonitor.intakeState() });
     if (r && (r.scans || r.installs || r.released)) {
-      console.log(`Patches: ${r.scans} Suchen, ${r.installs} Installationen angestoßen, ${r.released} hängende Installationen freigegeben`);
+      console.log(`Patches: ${r.scans} Suchen, ${r.installs} Installationen angestoßen, ${r.released} hängende Installationen freigegeben${r.waiting ? `, ${r.waiting} warten auf ein bevorzugtes Wartungsfenster` : ""}`);
     }
   } catch (err) {
     console.error("Patch-Lauf fehlgeschlagen:", err.message);

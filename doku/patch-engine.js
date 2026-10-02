@@ -3,7 +3,9 @@
 //   ingestScan()     Suchergebnis eines Agenten → rmm_device_patches
 //   ingestInstall()  Installationsergebnis → Zustände je Update
 //   tick()           alle fünf Minuten: fällige Suchen anstoßen, Gesundheits-Tor prüfen, im
-//                    Wartungsfenster installieren
+//                    Wartungsfenster installieren — im Fenster der Richtlinie oder, wenn eines läuft bzw.
+//                    innerhalb der Ring-Frist beginnt, in einem Wartungsfenster mit „Patches bevorzugt"
+//                    (rmm_maintenance.prefer_patching, patches.chooseInstallWindow)
 //   evaluateGates()  Gesundheits-Tor (P1-3): auffällige Updates je Kunde (ab 2 Kunden überall) anhalten
 //   ringStatus()     Beobachtungszeit je Kunde und Ring für die Anzeige am Gerät
 //
@@ -365,7 +367,7 @@ async function ringStatus(db, agent, eff, updates, { now = new Date() } = {}) {
 // intakeState: Zustand des Fehlalarm-Schutzes (rmm-monitor.intakeState()); server.js reicht ihn durch.
 async function tick(pool, { logAudit = null, now = new Date(), intakeState = null } = {}) {
   const client = await pool.connect();
-  let scans = 0, installs = 0, released = 0;
+  let scans = 0, installs = 0, released = 0, waiting = 0;
   try {
     const lock = await client.query(`SELECT pg_try_advisory_lock($1) AS ok`, [LOCK_PATCH]);
     if (!lock.rows[0].ok) return null;
@@ -392,6 +394,14 @@ async function tick(pool, { logAudit = null, now = new Date(), intakeState = nul
       const effOf = new Map();
       for (const agent of agents) effOf.set(agent.id, (await policyStore.effectiveForAgent(client, agent)).values);
 
+      // Wartung-Delta (G1): laufende und kommende Wartungsfenster mit „Patches bevorzugt" je Gerät, so weit voraus wie
+      // die Ring-Frist reicht. Scheitert die Abfrage, gilt für diesen Takt das Richtlinienfenster wie bisher.
+      const deviceIds = [...new Set(agents.map((a) => a.general_device_id).filter(Boolean))];
+      const preferred = deviceIds.length
+        ? await maintenance.preferredWindows(client, deviceIds, { from: now, to: new Date(now.getTime() + patches.PREFER_GRACE_DAYS * 86400000) })
+          .catch((err) => { console.error("Bevorzugte Wartungsfenster:", err.message); return new Map(); })
+        : new Map();
+
       const candidates = [];
       for (const agent of agents) {
         const v = effOf.get(agent.id);
@@ -407,9 +417,13 @@ async function tick(pool, { logAudit = null, now = new Date(), intakeState = nul
           else await client.query(`UPDATE rmm_agents SET last_patch_scan_at = now() WHERE id = $1`, [agent.id]); // nicht jede Runde neu versuchen
         }
 
-        // 2. Im Wartungsfenster installieren (nur approve/auto).
+        // 2. Im Wartungsfenster installieren (nur approve/auto) — im bevorzugten Fenster, wenn eines läuft, sonst im
+        //    Fenster der Richtlinie (chooseInstallWindow: ein laufendes bevorzugtes Fenster geht vor).
         if (!policies.allows(v, "patchMode", "install") || installing.has(agent.id)) continue;
-        const win = currentWindow(v, now);
+        const prefs = (agent.general_device_id && preferred.get(agent.general_device_id)) || [];
+        const policyWin = currentWindow(v, now);
+        const choice = patches.chooseInstallWindow({ preferred: prefs, policyWindow: policyWin, now });
+        const win = choice.window;
         if (!win) continue;
         if (agent.last_patch_install_at && new Date(agent.last_patch_install_at) >= win.start) continue;
         const open = (await client.query(
@@ -421,7 +435,13 @@ async function tick(pool, { logAudit = null, now = new Date(), intakeState = nul
           since.set(p.update_id, d.since);
           return d.decision === "approved" && patches.ringAllows(v.patchRing, d.since, now) && !patches.heldFor(holds, p.update_id, agent.customer_id);
         }).map((p) => p.update_id);
-        if (ids.length) candidates.push({ agent, v, win, ids, since });
+        // Liegt ein bevorzugtes Fenster vor uns und beginnt innerhalb der Ring-Frist der fälligen Updates, wartet der
+        // Lauf darauf (Installation und Neustart gehören ins Fenster). Sonst wie bisher.
+        if (choice.mode === "policy" && prefs.length && ids.length) {
+          const later = patches.chooseInstallWindow({ preferred: prefs, policyWindow: policyWin, readySince: patches.earliestReady(ids, since, v.patchRing), now });
+          if (later.mode === "wait") { waiting++; continue; }
+        }
+        if (ids.length) candidates.push({ agent, v, win, ids, since, viaWindow: choice.mode === "preferred" });
       }
 
       // Beobachtungszeit je Kunde und Ring (P1-3): eine Abfrage für alle Kandidaten-Updates. Wer
@@ -430,7 +450,7 @@ async function tick(pool, { logAudit = null, now = new Date(), intakeState = nul
       const ringInfo = candidateIds.length ? patches.ringInfoByCustomer((await client.query(
         `SELECT agent_id, update_id, status, attempts, installed_at, first_seen_at, severity, categories, update_type, title
            FROM rmm_device_patches WHERE update_id = ANY($1::text[])`, [candidateIds])).rows, ringAgents(agents, effOf, byUpdate, holds, now)) : new Map();
-      for (const { agent, v, win, ids: all, since } of candidates) {
+      for (const { agent, v, win, ids: all, since, viaWindow } of candidates) {
         const forced = [];
         const ids = all.filter((id) => {
           const g = patches.soakAllows(v.patchRing, ringInfo.get(`${agent.customer_id}|${id}`), v.patchGateHours, now, { readySince: patches.ringReadyAt(v.patchRing, since.get(id)) });
@@ -442,7 +462,7 @@ async function tick(pool, { logAudit = null, now = new Date(), intakeState = nul
           agent, type: "PATCH_INSTALL",
           params: { updateIds: ids, reboot: v.rebootPolicy, deadlineHours: v.rebootDeadlineHours },
           createdBy: "Patchverwaltung (Wartungsfenster)", source: "patch", expiresAt: win.end, logAudit,
-          auditDetail: `PATCH_INSTALL: ${ids.length} Updates im Wartungsfenster${forced.length ? ` (Gesundheits-Tor: ${forced[0]})` : ""}`,
+          auditDetail: `PATCH_INSTALL: ${ids.length} Updates im ${viaWindow ? "bevorzugten " : ""}Wartungsfenster${forced.length ? ` (Gesundheits-Tor: ${forced[0]})` : ""}`,
         });
         if (out.error) continue;
         installs++;
@@ -454,7 +474,7 @@ async function tick(pool, { logAudit = null, now = new Date(), intakeState = nul
     } finally {
       await client.query(`SELECT pg_advisory_unlock($1)`, [LOCK_PATCH]);
     }
-    return { scans, installs, released };
+    return { scans, installs, released, waiting };
   } finally {
     client.release();
   }

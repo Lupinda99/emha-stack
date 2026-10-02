@@ -212,6 +212,48 @@ function ringReadyAt(ring, approvedSince) {
   return new Date(new Date(approvedSince).getTime() + RING_DELAY_DAYS[r] * 86400000);
 }
 
+// --- Bevorzugte Wartungsfenster (Wartung-Delta, Paket G1) ------------------------------------------------
+//
+// Ein Wartungsfenster mit „Patches bevorzugt" (rmm_maintenance.prefer_patching, Einzelfenster oder Termin einer
+// Serie) bittet die Patch-Engine, Installation und Neustart in dieses Fenster zu legen statt ins Fenster der
+// Richtlinie (patchDay/patchHour). Das erweitert die vorhandene Planung (patch-engine.js tick), es gibt keine
+// zweite Engine:
+//   - Läuft ein bevorzugtes Fenster, gilt es als Installationsfenster (der Befehl verfällt mit seinem Ende; der
+//     Neustart folgt der Richtlinie rebootPolicy und geschieht damit im Fenster).
+//   - Liegt eines vor uns, wartet der Lauf darauf — aber nur innerhalb der Ring-Frist: ein Update ist ab seinem
+//     Ring-Zeitpunkt (ringReadyAt, Ring 0 sofort … Ring 3 nach 7 Tagen) fällig und wartet höchstens
+//     PREFER_GRACE_DAYS auf ein bevorzugtes Fenster. Beginnt das nächste später, oder ist die Frist schon
+//     verstrichen, gilt wie bisher das Richtlinienfenster. Ein wöchentliches Fenster liegt immer in der Frist.
+// Die Ring-Freigabe selbst (Beobachtungszeit, Halte, Gesundheits-Tor) bleibt unberührt: das bevorzugte Fenster
+// bestimmt nur den Zeitpunkt, nie ob ein Update installiert werden darf.
+const PREFER_GRACE_DAYS = 7;
+
+// Frühester Ring-Zeitpunkt (Date) der übergebenen Updates; since: Map updateId → Zeitpunkt der Freigabe.
+// null, wenn keines fällig werden kann.
+function earliestReady(updateIds, since, ring) {
+  let best = null;
+  for (const id of updateIds || []) {
+    const at = ringReadyAt(ring, since && since.get(id));
+    if (at && (best === null || at < best)) best = at;
+  }
+  return best;
+}
+
+// preferred: [{ id, from, to }] aufsteigend (lib/maintenance.js preferredWindows); policyWindow: das aktuelle
+// Richtlinienfenster {start, end} oder null; readySince: frühester Ring-Zeitpunkt der Kandidaten (null = nichts fällig).
+// Rückgabe: { mode: "preferred", window, id } | { mode: "wait", until, id } | { mode: "policy", window }.
+function chooseInstallWindow({ preferred = [], policyWindow = null, readySince = null, now = new Date() } = {}) {
+  const t = now.getTime();
+  const active = (preferred || []).find((w) => new Date(w.from).getTime() <= t && new Date(w.to).getTime() > t);
+  if (active) return { mode: "preferred", window: { start: new Date(active.from), end: new Date(active.to) }, id: active.id };
+  const next = (preferred || []).find((w) => new Date(w.from).getTime() > t);
+  if (next && readySince) {
+    const deadline = new Date(readySince).getTime() + PREFER_GRACE_DAYS * 86400000;
+    if (t < deadline && new Date(next.from).getTime() <= deadline) return { mode: "wait", until: new Date(next.from), id: next.id };
+  }
+  return { mode: "policy", window: policyWindow };
+}
+
 // Ring-Übersicht je Kunde und Update. rows: rmm_device_patches-Zeilen ({agent_id, update_id,
 // status, attempts, installed_at, …}). agents: Map agentId → { customer_id, ring, stale,
 // canInstall(updateRow) }. Ein Gerät zählt, wenn es das Update installiert hat oder es
@@ -293,4 +335,5 @@ function normalizeInstall(data) {
 module.exports = {
   RING_DELAY_DAYS, GUID, GATE, autoApproves, decide, isFeatureUpdate, isDriverUpdate, ringAllows, normalizeScan, normalizeInstall,
   gateStats, gateTripped, gateText, soakAllows, ringReadyAt, ringInfoByCustomer, canInstall, heldFor,
+  PREFER_GRACE_DAYS, earliestReady, chooseInstallWindow,
 };

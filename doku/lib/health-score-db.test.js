@@ -326,4 +326,29 @@ if (!enabled) {
                            UNION ALL SELECT (CURRENT_DATE - day) FROM rmm_health_customer_daily WHERE customer_id = $2 AND day < CURRENT_DATE - 300`, [ids.aGut, ids.A])).rows.map((r) => r.age);
     assert.deepEqual(left, [399, 399]);
   });
+
+  // Wartung-Delta (Paket G1): Stunden im Wartungsfenster zählen im Offline-Anteil nicht (windowsForDevices).
+  test("Wartungsfenster: ein Gerät, das 40 Stunden bewusst aus war, bekommt keinen Offline-Abzug — ohne Fenster schon", async () => {
+    const cid = await customer("Wartung Score GmbH");
+    const gid = await device(cid, "SRV-MIGRATION");
+    const aid = await agent(cid, gid, "SRV-MIGRATION", 1);
+    await metric(gid, aid, 1);
+    // Stunden 60–99 zurück ohne Messwerte (40 Stunden), sonst durchgehend.
+    await q(`INSERT INTO rmm_device_metrics_hourly (general_device_id, hour, cpu_avg, mem_avg, samples)
+             SELECT $1, date_trunc('hour', now()) - (g || ' hours')::interval, 5, 20, 12 FROM generate_series(1, 168) g WHERE g NOT BETWEEN 60 AND 99`, [gid]);
+    const score = async () => (await store.computeLive(db.pool, { agentIds: [aid] }))[0];
+    const without = await score();
+    assert.ok(without.reasons.some((r) => r.key === "offlineShare"), "ohne Fenster: 24 % offline");
+    const win = (await q(`INSERT INTO rmm_maintenance (scope, customer_id, general_device_id, starts_at, ends_at, reason)
+                          VALUES ('device', $1, $2, date_trunc('hour', now()) - interval '100 hours', date_trunc('hour', now()) - interval '59 hours', 'Migration') RETURNING id`, [cid, gid])).rows[0].id;
+    const withWin = await score();
+    assert.equal(withWin.reasons.some((r) => r.key === "offlineShare"), false, "mit Fenster: die 40 Stunden zählen nicht");
+    assert.equal(withWin.score, without.score + 10, "genau der Abzug für den Offline-Anteil (10) fällt weg");
+    // Eine Serienzeile ist kein Fenster: sie nimmt keine Stunden heraus.
+    await q(`DELETE FROM rmm_maintenance WHERE id = $1`, [win]);
+    await q(`INSERT INTO rmm_maintenance (scope, customer_id, general_device_id, starts_at, ends_at, recurrence, series_id)
+             VALUES ('device', $1, $2, date_trunc('hour', now()) - interval '100 hours', date_trunc('hour', now()) - interval '59 hours',
+                     '{"weekdays":[7],"start_time":"02:00","duration_min":60,"tz":"Europe/Berlin","until":null}'::jsonb, gen_random_uuid())`, [cid, gid]);
+    assert.ok((await score()).reasons.some((r) => r.key === "offlineShare"), "Serienzeile ohne Wirkung auf den Score");
+  });
 }
