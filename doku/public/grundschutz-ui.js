@@ -96,7 +96,7 @@
     const cid = d.customerId;
     // Verlaufsliste (.feed-list): bricht in der schmalen ersten Spalte der Geräteseite sauber um. Das
     // Zeichen steht zusätzlich als Wort in der Zeile darunter (Vorlesehilfen hören das Wort).
-    const rows = items.map((it) => {
+    const rowHtml = (it) => {
       const v = stateView(it);
       const detail = String((it.detail && it.detail.text) || "");
       const sev = it.state === "deviation" ? ` · Schwere ${esc((SEVERITY[it.severity] || {}).word || it.severity)}` : "";
@@ -108,7 +108,16 @@
         <p><span class="${v.cls}">${esc(v.word)}</span>${sev}${detail ? ` — ${esc(detail)}` : ""}</p>
         <p>aus ${layerLinkHtml(it.layer, cid)}${action}</p>
       </li>`;
-    }).join("");
+    };
+    // Erfüllte Regeln einklappen (Nachbesserung Welle G): zwölf Regeln machten die Karte in der schmalen Spalte
+    // länger als die beiden anderen Spalten zusammen. Abweichungen, unbekannt und „noch nicht geprüft“ bleiben
+    // sichtbar; die erfüllten stehen in der gemeinsamen Gruppe (.feed-group, tokens.css) — Zeichen UND Wort.
+    const fulfilled = items.filter((it) => it.state === "ok");
+    const rows = items.filter((it) => it.state !== "ok").map(rowHtml).join("")
+      + (fulfilled.length
+        ? `<li class="st-ok"><details class="feed-group"><summary><span class="feed-head"><span class="feed-glyph" aria-hidden="true">✓</span><b>${fulfilled.length} erfüllt</b></span></summary>
+          <ul class="feed-list">${fulfilled.map(rowHtml).join("")}</ul></details></li>`
+        : "");
     const agent28 = items.some((it) => it.state === "unknown" && it.detail && it.detail.hint === "agent28");
     return `${open}${head}
       ${figureHtml(d.summary)}

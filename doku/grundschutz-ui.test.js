@@ -64,6 +64,65 @@ test("Geräteseite: Regeln mit Zustand, Befund, seit, Herkunft; Übergabe in die
   assert.doesNotMatch(noRight, /werkzeuge\/skripte/);
 });
 
+// Nachbesserung Welle G (Befund 4): zwölf Regeln machten die Karte in der schmalen Spalte ~1500 px hoch. Erfüllte
+// Regeln stehen jetzt in einer eingeklappten Gruppe („n erfüllt“, gemeinsame .feed-group), alles andere bleibt sichtbar.
+const OPEN_GROUP = /<li class="st-ok"><details class="feed-group"><summary>/;
+const outside = (html) => html.replace(/<li class="st-ok"><details class="feed-group">[\s\S]*?<\/details><\/li>/, "");
+const inside = (html) => (/<details class="feed-group">([\s\S]*?)<\/details>/.exec(html) || [])[1] || "";
+
+test("Geräteseite: erfüllte Regeln eingeklappt als „n erfüllt“, Abweichung und unbekannt bleiben sichtbar", () => {
+  const html = U.deviceCardHtml(DEVICE, { canScript: true });
+  assert.match(html, OPEN_GROUP);
+  assert.match(html, /<details class="feed-group"><summary><span class="feed-head"><span class="feed-glyph" aria-hidden="true">✓<\/span><b>2 erfüllt<\/b>/, "Zeichen und Wort");
+  assert.doesNotMatch(html, /<details[^>]* open/, "eingeklappt");
+  const visible = outside(html);
+  assert.match(visible, /Verbotene Software/);
+  assert.match(visible, /SMBv1 aus/);
+  assert.match(visible, /Gefunden: AnyDesk 8\.0\.1/);
+  assert.match(visible, /Skript ausführen/, "Übergabe bei der Abweichung bleibt vorn");
+  assert.doesNotMatch(visible, /Windows-Updates eingespielt|Systemlaufwerk verschlüsselt/, "erfüllte Regeln nicht in der offenen Liste");
+  const folded = inside(html);
+  assert.match(folded, /Windows-Updates eingespielt/);
+  assert.match(folded, /Systemlaufwerk verschlüsselt/);
+  assert.match(folded, /<span class="status-ok">erfüllt<\/span>/, "auch hinter dem Klappen steht das Wort");
+  assert.doesNotMatch(folded, /Verbotene Software|SMBv1/);
+  assert.equal(count(html, /<details/g), 1, "genau eine Gruppe");
+  // Zahlen und Legende bleiben die der ganzen Karte.
+  assert.match(html, /66&nbsp;% erfüllt/);
+  assert.match(html, /✓<\/span> erfüllt <b>2<\/b>/);
+});
+
+test("Geräteseite: noch nicht geprüfte Regeln bleiben sichtbar, nur erfüllte klappen ein", () => {
+  const d = { ...DEVICE, items: [
+    { ...DEVICE.items[0], state: "pending", detail: { text: "Noch nicht geprüft" }, since: null },
+    DEVICE.items[1],
+  ] };
+  const html = U.deviceCardHtml(d);
+  assert.match(outside(html), /Verbotene Software[\s\S]*noch nicht geprüft/);
+  assert.match(html, /<b>1 erfüllt<\/b>/);
+});
+
+test("Geräteseite: sind alle Regeln erfüllt, steht nur die eingeklappte Gruppe; ohne erfüllte Regel gibt es keine Gruppe", () => {
+  const allOk = U.deviceCardHtml({ ...DEVICE, summary: { ok: 2, deviation: 0, unknown: 0, total: 2, percent: 100 }, items: DEVICE.items.filter((it) => it.state === "ok") });
+  assert.match(allOk, /<ul class="feed-list mt-2"><li class="st-ok"><details class="feed-group">/);
+  assert.match(allOk, /<b>2 erfüllt<\/b>/);
+  assert.match(allOk, /100&nbsp;% erfüllt/);
+  const noneOk = U.deviceCardHtml({ ...DEVICE, summary: { ok: 0, deviation: 1, unknown: 1, total: 2, percent: 0 }, items: DEVICE.items.filter((it) => it.state !== "ok") });
+  assert.doesNotMatch(noneOk, /<details/);
+  assert.equal(count(noneOk, /<li class="st-[a-z]+">\s*<div class="feed-head">/g), 2);
+  const one = U.deviceCardHtml({ ...DEVICE, items: [DEVICE.items[1]] });
+  assert.match(one, /<b>1 erfüllt<\/b>/);
+});
+
+test("Geräteseite: zwölf Regeln, davon zehn erfüllt — zwei statt zwölf Zeilen in der offenen Liste", () => {
+  const ok = (n) => ({ ...DEVICE.items[1], ruleId: 100 + n, label: `Regel ${n}`, state: "ok" });
+  const items = [DEVICE.items[0], DEVICE.items[2], ...Array.from({ length: 10 }, (_, i) => ok(i + 1))];
+  const html = U.deviceCardHtml({ ...DEVICE, items, summary: { ok: 10, deviation: 1, unknown: 1, total: 12, percent: 91 } });
+  assert.equal(count(outside(html), /<li class="st-[a-z]+">\s*<div class="feed-head">/g), 2, "Abweichung und unbekannt");
+  assert.match(html, /<b>10 erfüllt<\/b>/);
+  assert.equal(count(inside(html), /<li class="st-ok">\s*<div class="feed-head">/g), 10);
+});
+
 test("Geräteseite: Agent ohne Abgleich, ohne Vorgabe, ohne Antwort — jeweils ein Satz statt einer leeren Karte", () => {
   assert.match(U.deviceCardHtml({ evaluated: false, note: "Der Agent wartet auf Freigabe …", items: [] }), /wartet auf Freigabe/);
   assert.match(U.deviceCardHtml({ ...DEVICE, items: [], summary: { ok: 0, deviation: 0, unknown: 0, total: 0, percent: null } }), /gilt keine Soll-Vorgabe/);
