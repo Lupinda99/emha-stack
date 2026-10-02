@@ -765,11 +765,39 @@ versuchen**; Bedenkzeit und Neu gemeldet bleiben trotzdem bedienbar.
 | Patching | die Windows-Updates aller Geräte, je Zeile Update, Schwere, Freigabe, Veröffentlicht, Gerät, Kunde und Status. Umschalter Ausstehend · Installiert · Fehlgeschlagen · Abgelehnt, dazu Kategorie, Suche nach KB-Nummer oder Name und CSV-Export. Freigeben und Ablehnen gibt es hier nicht: **Freigaben und Regeln** führt in die Konfiguration (Windows Update) bzw. zu den RMM-Einstellungen des Kunden |
 | Software | die Programme aller Kunden, zusammengefasst: Programm, Versionen, Verfügbar, Schwachstellen, WinGet-ID, Geräte. Filter Alle · Update verfügbar · Mit Schwachstellen; die Gerätezahl öffnet die Geräte mit diesem Programm, **Softwarekatalog** führt in die Konfiguration. Nur mit dem Recht „Software-Bestand ansehen“ |
 | Alarme | die Alarmliste, siehe „RMM-Alarme abarbeiten“; die Zahl am Reiter zählt die offenen |
-| Aktivitäten | was zuletzt geschah: Befehle und Skripte, Alarme, Updates, Änderungen an der Dokumentation, Fernsteuerungen. Umschalter Alle · Befehle und Skripte · Alarme · Updates · Änderungen · Fernsteuerung, Zeitraum von 24 Stunden bis 90 Tage (Vorgabe 7 Tage), **Mehr laden** |
+| Aktivitäten | was zuletzt geschah: Befehle und Skripte, Alarme, Updates, was die Geräte selbst melden, Änderungen an der Dokumentation, Fernsteuerungen. Umschalter Alle · Befehle und Skripte · Alarme · Updates · Gerät · Änderungen · Fernsteuerung, Zeitraum von 24 Stunden bis 90 Tage (Vorgabe 7 Tage), **Mehr laden** |
 
 Die Zahlen an den Reitern Kunden, Geräte und Alarme zählen die Zeilen der Liste dahinter. Dieselben
 Listen Patching, Software und Aktivitäten gibt es beim Kunden als gleichnamige Reiter (nur dieser
 Kunde) und am Gerät (nur dieses Gerät).
+
+### Was das Gerät selbst meldet (Umschalter „Gerät“)
+
+Jedes Gerät mit Agent bekommt eine Historie, die auch ohne dein Zutun wächst. Der Agent meldet Inventar,
+Programmliste und Messwerte; doku vergleicht jede Meldung mit der vorigen und schreibt nur, was sich
+geändert hat. Jeder Eintrag steht mit Zeichen und Wort da:
+
+| Zeichen | Bedeutung |
+|---|---|
+| **+ installiert** | ein Programm ist neu (oder der Agent wurde installiert) |
+| **− entfernt** | ein Programm ist weg |
+| **↻ aktualisiert** | ein Programm oder der Agent hat eine neue Version, mit alter und neuer Version |
+| **⟲ Neustart** | das Gerät wurde neu gestartet; der Zeitpunkt ist der Start, nicht die Meldung |
+| **≠ geändert** | Hardware (Arbeitsspeicher, Laufwerke, Hersteller, Modell, Seriennummer), Gerätename, IP-Adresse, Betriebssystem, Domäne oder der angemeldete Benutzer |
+
+Was du wissen solltest:
+
+- Die **erste Meldung** eines Geräts legt nur den Ausgangsstand fest, sie erzeugt keine Einträge.
+- Ein Neustart wird an der Laufzeit erkannt. Die Sommer-/Winterzeit-Umstellung und Messabweichungen bis zwei
+  Minuten zählen nicht als Neustart.
+- Ändert ein Softwarelauf mehr als zehn Programme desselben Geräts in derselben Minute (etwa nach einem großen
+  Update), steht dort ein Eintrag **„23 Programme geändert“** mit der Aufteilung; ein Klick klappt die
+  Einzelzeilen auf.
+- Beim angemeldeten Benutzer zählt nur der **Wechsel** (auch Abmelden), nicht jede Meldung.
+- Agenten in Quarantäne oder mit offener Freigabe erzeugen keine Einträge.
+- Neustart, Hardware geändert und Programm installiert/entfernt erscheinen zusätzlich in der Zeitleiste des
+  Kunden und lassen sich als Webhook abonnieren (nicht bei Demo-Kunden).
+- Die Einträge bleiben **400 Tage** erhalten.
 
 ## Gesundheitsscore
 

@@ -241,13 +241,13 @@ mit Agent (und Recht), Alarme, Aktivitäten und Dokumentation nur bei dokumentie
 
 | Reiter | Inhalt |
 |---|---|
-| Überblick | drei Spalten: links **Prozessor** und **Arbeitsspeicher** (mit Verlaufslinie der letzten Stunde), **Laufwerke** mit SMART-Stand und **Netzwerk**; in der Mitte **Informationen zum Gerät** (Stammdaten, Sicherheit und Patching, Netzwerk, Datensicherung, Aus der Dokumentation mit Tickets und Abhängigkeiten); rechts **Offene Alarme** und **Aktivitäten** |
+| Überblick | drei Spalten: links **Prozessor** und **Arbeitsspeicher** (mit Verlaufslinie der letzten Stunde), **Laufwerke** mit SMART-Stand und **Netzwerk**; in der Mitte **Informationen zum Gerät** (Stammdaten, Sicherheit und Patching, Netzwerk, Datensicherung, Aus der Dokumentation mit Tickets und Abhängigkeiten); dazu links oben **Zuletzt am Gerät** (die letzten fünf Dinge, die das Gerät selbst gemeldet hat: Programme, Hardware, Neustarts, Benennung; „alle“ öffnet Aktivitäten › Gerät); rechts **Offene Alarme** und **Aktivitäten** |
 | Details | Seitenleiste mit Hardware (Prozessor und Speicher mit Verlauf von 1 Stunde bis 1 Jahr und Plattenprognose, Laufwerke, Netzwerkadapter mit Wake-on-LAN, Hardware und BIOS) und System (Benutzer und Anmeldungen, Virenschutz, Datensicherung, Schwachstellen, Hyper-V nur bei Hyper-V-Hosts) |
 | Patching | Windows-Updates und Software-Updates (WinGet) dieses Geräts |
 | Software | die installierten Programme, live vom Agenten abgefragt, mit Aktualisierungen prüfen |
 | Werkzeuge | Zugriff: Fernsteuerung, Terminal, Dateien, Registry, Schlüssel (BitLocker, LAPS) · System: Prozesse, Dienste, Ereignisse · Automatisierung: Skripte, Befehl |
 | Alarme | die offenen Alarme des Geräts (erledigte stehen beim Kunden) |
-| Aktivitäten | was mit dem Gerät geschah, neueste zuerst: Befehle und Skripte, Alarme, Updates, Änderungen, Fernsteuerung; „Alle Änderungen des Kunden“ führt in den Änderungsverlauf |
+| Aktivitäten | was mit dem Gerät geschah, neueste zuerst: Befehle und Skripte, Alarme, Updates, Gerät (was der Agent selbst meldet: + installiert, − entfernt, ↻ aktualisiert, ⟲ Neustart, ≠ geändert, siehe [RMM: Dashboard, Geräte und Richtlinien](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien), Abschnitt „Was das Gerät selbst meldet“), Änderungen, Fernsteuerung; „Alle Änderungen des Kunden“ führt in den Änderungsverlauf |
 | Dokumentation | Zugänge, Schrank, Tickets, Runbooks, Notfallplan, Überwachung, Wissen, Dokumente und Verknüpfungen (siehe [So hängt alles zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)) |
 | Einstellungen | Allgemein (Daten der Dokumentation, Bearbeiten, Standort zuweisen, Tags) · Richtlinie (Wert und Herkunft jeder Einstellung) · Agent (Inventar und Messwerte jetzt, Dienst neu starten, Quarantäne, Sperren, Deinstallieren, Befehle) · Wartung (Wartungsmodus, Neustart) |
 

@@ -8,6 +8,20 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Neu (RMM-Lücken, Paket P2 timeline, 2026-10-02)
+- **doku – Geräte-Historie ohne Technikeraktion**: Software installiert/entfernt/aktualisiert, Hardware geändert
+  (RAM, Laufwerke, Hersteller/Modell/Seriennummer), Neustart (Zeitpunkt = jetzt − Laufzeit; Sommerzeit, Messrauschen
+  und Zähler-Wrap zählen nicht), Name/IP/Betriebssystem/Domäne geändert, Agent installiert/aktualisiert, angemeldeter
+  Benutzer gewechselt. Migration 072 `rmm_device_events` (+ `rmm_agents.event_metrics_state/event_inventory_state`),
+  reine Diff-Funktionen in `lib/device-events.js`; Softwarebestand vergleicht in derselben Transaktion wie das Ersetzen,
+  Messwerte ohne zusätzliche Abfrage je Herzschlag. Erste Meldung merkt nur; Quarantäne/offene Freigabe still.
+- **Aktivitäten**: Umschalter „Gerät“ (auch in „Alle“) mit Zeichen und Wort (+ installiert, − entfernt, ↻ aktualisiert,
+  ⟲ Neustart, ≠ geändert); mehr als zehn Programm-Änderungen derselben Minute werden ein aufklappbarer Eintrag
+  „23 Programme geändert“ (`.feed-group` in tokens.css). Geräteseite › Überblick: Karte **Zuletzt am Gerät**.
+- **Ereigniskatalog**: `device.rebooted`, `hardware.changed`, `software.installed`, `software.removed` (doku, Recht
+  rmm.view; Programme mit Name, Version, Hersteller; höchstens 25 Programme je Lauf, nie Demo-Kunden). Kopien neu gezogen.
+- **Aufbewahrung** 400 Tage (`RMM_DEVICE_EVENTS_DAYS`, 90–3650); Demo-Seed je Gerät 10–20 Ereignisse über 60 Tage.
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt
