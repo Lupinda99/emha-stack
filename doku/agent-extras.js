@@ -3,12 +3,14 @@
 //     Kunden, SNMP-Ziele, für die dieser Agent Standort-Poller ist
 //   - Messwerte: Probenergebnisse, Festplattenzustand, Hyper-V-VMs, SNMP-Ergebnisse
 //   - Hilfeanfrage aus dem Taskleistensymbol → Alarm (und damit Benachrichtigung)
+//   - Köderdatei ausgelöst (Agent 2.8, kind "canary" auf demselben Weg) → Vorfall-Alarm (lib/canary-store.js)
 //   - BitLocker-/LAPS-Geheimnisse → verschlüsselt in rmm_device_secrets
 // Eigene Datei statt weiterer Zeilen in agent-api.js; dort nur die Aufrufe.
 const checks = require("./checks");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 const featureFlags = require("./feature-flags");
 const alertTickets = require("./lib/alert-tickets");
+const canaryStore = require("./lib/canary-store");
 
 const secretAad = (customerId) => fieldAad("rmm_device_secrets", "secret_enc", customerId);
 const snmpAad = (customerId) => fieldAad("rmm_snmp_targets", "community_enc", customerId);
@@ -129,9 +131,27 @@ function quarantined(res, agent) {
 function register(app, { pool, express, requireAgent, logAudit }) {
   const small = express.json({ limit: 16 * 1024 });
 
+  // Köderdatei (Agent 2.8, Paket H4): derselbe Weg wie die Hilfe-Anfrage, erkannt an kind "canary" — ein
+  // älterer Server legte aus user/text einen Hilfe-Alarm an. Eigener Minutenzähler, und weder Quarantäne
+  // (auch „wartet auf Freigabe“) noch ein fehlendes Doku-Gerät halten die Meldung auf: ein Treffer darf nie
+  // verloren gehen. Erst gespeichert, dann 200 — der Agent isoliert nur nach angekommener Meldung; scheitert
+  // das Speichern, 503 und der Agent sendet in einer Minute erneut. Antwort ohne Kennungen (ein
+  // abgeflossenes Credential erfährt nichts über Vorfälle).
+  const canaryRoute = requireAgent(async (req, res, agent) => {
+    let out;
+    try {
+      out = await canaryStore.ingest(pool, agent, req.body);
+    } catch (err) {
+      console.error(`Köder-Meldung von Agent ${agent.id} nicht gespeichert:`, err.message);
+      return res.status(503).json({ error: "Meldung gerade nicht speicherbar — bitte in einer Minute erneut senden." });
+    }
+    res.json({ ok: true });
+    canaryStore.afterIngest(pool, out, { logAudit });
+  }, { bucket: "canary", limit: 30 });
+
   // Hilfeanfrage aus dem Tray → Alarm "Hilfe angefordert" (Schwere Warnung). Höchstens einer offen je
   // Gerät; eine weitere Anfrage aktualisiert ihn nur.
-  app.post("/api/agent/v1/help", small, requireAgent(async (req, res, agent) => {
+  const helpRoute = requireAgent(async (req, res, agent) => {
     if (quarantined(res, agent)) return;
     if (!agent.general_device_id) return res.status(409).json({ error: "Gerät nicht zugeordnet" });
     const user = str(req.body?.user, 100) || "unbekannter Benutzer";
@@ -167,7 +187,9 @@ function register(app, { pool, express, requireAgent, logAudit }) {
         .catch((err) => console.error("Hilfe-Anfrage als Ticket fehlgeschlagen:", err.message));
     }
     res.json({ ok: true });
-  }, { bucket: "help", limit: 6 }));
+  }, { bucket: "help", limit: 6 });
+
+  app.post("/api/agent/v1/help", small, (req, res) => (req.body && req.body.kind === "canary" ? canaryRoute : helpRoute)(req, res));
 
   // BitLocker-Schlüssel (Satz ersetzt den bisherigen) bzw. ein neues LAPS-Kennwort (ausstehend).
   app.post("/api/agent/v1/secrets", small, requireAgent(async (req, res, agent) => {

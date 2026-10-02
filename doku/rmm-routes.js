@@ -108,7 +108,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const { rows } = await pool.query(
       `SELECT al.*, COALESCE(c.name, '') AS customer_name, COALESCE(ck.type, '') AS check_type,
               (gd.id IS NOT NULL AND ${maintenance.DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance,
-              CASE WHEN al.kind = 'incident' THEN (SELECT i.id FROM rmm_incidents i WHERE i.alert_id = al.id LIMIT 1) END AS incident_id,
+              CASE WHEN al.kind = 'incident' THEN COALESCE((SELECT i.id FROM rmm_incidents i WHERE i.alert_id = al.id LIMIT 1),
+                -- Köder-Alarm während eines schon offenen Vorfalls (Paket H4): über seine Treffer verbunden.
+                (SELECT h.incident_id FROM rmm_canary_hits h WHERE h.alert_id = al.id AND h.incident_id IS NOT NULL ORDER BY h.id DESC LIMIT 1)) END AS incident_id,
               count(*) OVER ()::int AS total_count
          FROM rmm_alerts al LEFT JOIN customers c ON c.id = al.customer_id
          LEFT JOIN rmm_checks ck ON ck.id = al.check_id
@@ -248,7 +250,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
         WHERE p.installed_at IS NOT NULL AND p.installed_at <= $2::timestamptz + interval '5 minutes'
           AND p.installed_at > $2::timestamptz - interval '24 hours'
         ORDER BY p.installed_at DESC LIMIT 10`, [a.general_device_id, a.opened_at])).rows : [];
-    const incident = a.kind === "incident" ? (await pool.query(`SELECT id FROM rmm_incidents WHERE alert_id = $1`, [a.id])).rows[0] || null : null;
+    const incident = a.kind === "incident" ? (await pool.query(
+      `SELECT COALESCE((SELECT id FROM rmm_incidents WHERE alert_id = $1 LIMIT 1),
+                       (SELECT incident_id FROM rmm_canary_hits WHERE alert_id = $1 AND incident_id IS NOT NULL ORDER BY id DESC LIMIT 1)) AS id`,
+      [a.id])).rows.find((r) => r.id) || null : null;
     res.json({ alert: a, items: rows, recentPatches, incidentId: incident ? incident.id : null });
   });
 

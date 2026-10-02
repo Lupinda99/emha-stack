@@ -117,3 +117,52 @@ test("Messwert-Intervall: mindestens 300 s; ältere, kleinere Werte werden angeh
   assert.equal(values.metricsSeconds, 300);
   assert.equal(sources.metricsSeconds.scope, "customer");
 });
+
+// Köderdateien (Paket H4, Agent 2.8): eigene Gruppe, Vorgabe aus, ablehnend geprüft wie im Agenten, und an den
+// Agenten nur als EIN Block `canary` (Feldnamen wie dort) — nie als Einzelwerte.
+test("Köderdateien: Vorgabe aus, ablehnende Prüfung, Vererbung je Feld, ein Block im agentView", () => {
+  const keys = Object.keys(p.SETTINGS).filter((k) => k.startsWith("canary"));
+  assert.deepEqual(keys, ["canaryEnabled", "canaryAction", "canaryCount", "canaryPaths", "canaryIsolateDelaySeconds", "canaryAllowHosts", "canaryDeadmanHours"]);
+  for (const k of keys) {
+    assert.equal(p.SETTINGS[k].group, "Köderdateien", k);
+    assert.equal(p.SETTINGS[k].agent, undefined, `${k} geht nicht einzeln an den Agenten`);
+  }
+  assert.equal(p.SETTINGS.canaryEnabled.default, false);
+  assert.deepEqual(p.SETTINGS.canaryAllowHosts.showIf, { canaryEnabled: [true], canaryAction: ["isolate"] });
+
+  // Windows-Pfade im Test mit „/“ geschrieben und umgewandelt — keine Backslash-Akrobatik.
+  const P = (s) => s.replace(/\//g, String.fromCharCode(92));
+  const ok = p.validateLayer({
+    canaryEnabled: true, canaryAction: "isolate", canaryCount: 6, canaryPaths: [P("D:/Daten/"), P("%PUBLIC%/Daten")],
+    canaryIsolateDelaySeconds: 900, canaryAllowHosts: ["Proxy.Example.Test"], canaryDeadmanHours: 0,
+  });
+  assert.equal(ok.error, undefined);
+  assert.deepEqual(ok.settings.canaryPaths, [P("D:/Daten"), P("%PUBLIC%/Daten")]);
+  assert.deepEqual(ok.settings.canaryAllowHosts, ["proxy.example.test"]);
+  assert.match(p.validateLayer({ canaryCount: 7 }).error, /Köder je Ordner: erlaubt sind 1 bis 6/);
+  assert.match(p.validateLayer({ canaryCount: 0 }).error, /erlaubt sind 1 bis 6/);
+  assert.match(p.validateLayer({ canaryAction: "delete" }).error, /Bei Auslösung: unzulässiger Wert/);
+  assert.match(p.validateLayer({ canaryIsolateDelaySeconds: 901 }).error, /0 bis 900/);
+  assert.match(p.validateLayer({ canaryDeadmanHours: 169 }).error, /0 bis 168/);
+  assert.match(p.validateLayer({ canaryPaths: [P("//nas/daten")] }).error, /Zusätzliche Ordner: „.+“ — Netzwerkfreigaben gehen nicht/);
+  assert.match(p.validateLayer({ canaryPaths: [P("D:/*.xlsx")] }).error, /Platzhalter/);
+  assert.match(p.validateLayer({ canaryPaths: Array.from({ length: 11 }, (_, i) => P(`D:/D${i}`)) }).error, /höchstens 10 Ordner/);
+  assert.match(p.validateLayer({ canaryAllowHosts: ["http://proxy"] }).error, /kein Hostname und keine IPv4-Adresse/);
+  assert.match(p.validateLayer({ canaryEnabled: "ja" }).error, /ja oder nein/);
+
+  const eff = p.effectivePolicy([
+    { scope: "customer", label: "Kunde A", settings: { canaryEnabled: true, canaryPaths: [P("D:/Daten")] } },
+    { scope: "device", label: "Gerät B", settings: { canaryAction: "isolate" } },
+  ]);
+  assert.equal(eff.sources.canaryEnabled.label, "Kunde A");
+  assert.equal(eff.sources.canaryAction.label, "Gerät B");
+  const view = p.agentView(eff.values);
+  for (const k of keys) assert.equal(k in view, false, `${k} nicht einzeln`);
+  assert.equal(view.canary.enabled, true);
+  assert.equal(view.canary.action, "isolate");
+  assert.equal(view.canary.count, 3);
+  assert.deepEqual(view.canary.paths, [P("D:/Daten")]);
+  assert.equal(view.canary.deadmanHours, 24);
+  assert.deepEqual(Object.keys(view.canary), ["enabled", "action", "count", "paths", "isolateDelaySeconds", "allowHosts", "deadmanHours"]);
+  assert.deepEqual(p.agentView(p.effectivePolicy([]).values).canary.enabled, false, "ohne Richtlinie aus");
+});
