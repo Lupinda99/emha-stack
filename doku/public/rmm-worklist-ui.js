@@ -464,9 +464,10 @@ async function openMaintenanceDialog(target) {
         <div class="field" id="mw-until-field" hidden><label for="mw-until">Bis</label><input type="datetime-local" id="mw-until" value="${inFour}"></div>
       </div>
       <div class="stack" data-mw-kind="weekly" hidden>
-        <div class="cluster" role="group" aria-label="Wochentage">
-          ${dm.WEEKDAYS.map(([n, l]) => `<label class="check"><input type="checkbox" data-mw-day="${n}"${n === 7 ? " checked" : ""}> ${l}</label>`).join("")}
-        </div>
+        <div class="field"><span class="field-label" id="mw-days-label">Wochentage</span>
+          <div class="cluster" role="group" aria-labelledby="mw-days-label">
+            ${dm.WEEKDAYS.map(([n, l]) => `<label class="check"><input type="checkbox" data-mw-day="${n}"${n === 7 ? " checked" : ""}> ${l}</label>`).join("")}
+          </div></div>
         <div class="field-row">
           <div class="field"><label for="mw-start">Beginn (Uhrzeit)</label><input type="time" id="mw-start" value="02:00"></div>
           <div class="field"><label for="mw-len">Dauer</label><select id="mw-len">
@@ -617,7 +618,7 @@ async function renderRmmMaintenance(query) {
     <section class="card">
       ${data.items.length ? `<div class="table-scroll"><table class="data-table is-cards">
         <caption class="sr-only">Wartungsfenster</caption>
-        <thead><tr><th scope="col">Bereich</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Beginn / Wiederholung</th><th scope="col">Ende</th><th scope="col">Grund</th><th scope="col">Von</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <thead><tr><th scope="col">Bereich</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Wann</th><th scope="col">Ende</th><th scope="col">Grund</th><th scope="col">Von</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${data.items.map((m) => dm.listRowHtml(m, ctx)).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>Keine Wartung ${all ? "eingetragen" : "aktiv oder geplant"}</h2><p>Alle Geräte melden Alarme wie gewohnt.</p></div>`}
     </section>
     ${may ? `<section class="card mt-4 mw-worklist-form">

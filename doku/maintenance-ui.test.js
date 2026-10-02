@@ -30,7 +30,7 @@ test("Liste: laufendes Einzelfenster — Bereich als Zeilen-Link, Zustand aktiv,
   const html = U.listRowHtml(withState(base, "active"), ctx);
   assert.match(html, /<a class="row-link" href="#\/kunden\/3\/geraete\/41">Gerät SRV-FILE01<\/a>/);
   assert.match(html, /‖<\/span> aktiv/);
-  assert.match(html, /data-label="Beginn \/ Wiederholung">T\(2026-10-04T00:00:00Z\)</);
+  assert.match(html, /data-label="Wann">T\(2026-10-04T00:00:00Z\)</);
   assert.match(html, /data-label="Ende">T\(2026-10-04T03:00:00Z\)</);
   assert.match(html, /<div data-row-actions hidden><button type="button" class="btn btn-danger btn-sm" data-mw-action="end" data-mw-id="7">Wartung beenden<\/button><\/div>/);
   assert.match(html, /aria-label="Aktionen für Gerät SRV-FILE01"/);
@@ -44,7 +44,7 @@ test("Liste: Serie — Zustand Serie, Rhythmus statt Beginn, Enddatum oder unbef
   const html = U.listRowHtml(m, ctx);
   assert.match(html, /Standort Zentrale Ulm/);
   assert.match(html, /↻<\/span> Serie/);
-  assert.match(html, /data-label="Beginn \/ Wiederholung">wöchentlich So 02:00–05:00 \(3 h\)</);
+  assert.match(html, /data-label="Wann">wöchentlich So 02:00–05:00 \(3 h\)</);
   assert.match(html, /data-label="Ende">unbefristet</);
   assert.match(html, /<div class="text-xs muted">Patches bevorzugt<\/div>/);
   assert.match(html, /data-mw-action="edit-series" data-mw-id="7">Serie bearbeiten …</);

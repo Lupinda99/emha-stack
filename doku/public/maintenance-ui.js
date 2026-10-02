@@ -77,7 +77,7 @@
             <td data-label="Bereich"><a class="row-link" href="${esc(targetHref(m))}">${esc(scopeText(m))}</a></td>
             <td data-label="Kunde">${esc(m.customer_name)}</td>
             <td data-label="Zustand">${state}</td>
-            <td data-label="Beginn / Wiederholung">${begin}</td>
+            <td data-label="Wann">${begin}</td>
             <td data-label="Ende">${end}</td>
             <td data-label="Grund">${esc(m.reason || "—")}</td>
             <td data-label="Von">${esc(m.created_by)}</td>
