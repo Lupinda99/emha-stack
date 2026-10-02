@@ -82,6 +82,9 @@ function buildRetention(env = process.env) {
     { table: "rmm_health_customer_daily", days: 400, sql: `DELETE FROM rmm_health_customer_daily WHERE day < (now() - interval '400 days')::date` },
     // Geräte-Ereignisse (Migration 072, Paket P2 timeline): Vorgabe 400 Tage, RMM_DEVICE_EVENTS_DAYS 90–3650.
     { table: "rmm_device_events",      days: deviceEventDays(env), sql: `DELETE FROM rmm_device_events WHERE at < now() - interval '${deviceEventDays(env)} days'` },
+    // Automatik (Migration 075): Läufe 90 Tage wie Befehle, gemerkte Ereignisse (Trockenlauf) 14 Tage.
+    { table: "rmm_automation_runs",       days: 90,  sql: `DELETE FROM rmm_automation_runs WHERE status IN ('success','failed','skipped') AND started_at < now() - interval '90 days'` },
+    { table: "rmm_automation_events",     days: 14,  sql: `DELETE FROM rmm_automation_events WHERE at < now() - interval '14 days'` },
     // Werkzeug-Ergebnisse (Migration 022): Dienst-, Prozess-, Ereignislisten sind Momentaufnahmen und
     // können Befehlszeilen oder Benutzernamen enthalten (Kap. 83, 163). Der Befehl selbst bleibt die
     // 90 Tage oben stehen — wer wann was angesehen hat —, nur die Liste wird nach einem Tag geleert.

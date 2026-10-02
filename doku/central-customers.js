@@ -1158,6 +1158,8 @@ const ENCRYPTED_SPECIAL_COLUMNS = [
   { table: "rmm_commands", column: "secret_params", key: "id", via: "customer" },
   { table: "rmm_jobs", column: "secret_args", key: "id", via: "customer" },
   { table: "rmm_job_runs", column: "secret_args", key: "id", via: "customer" },
+  // Automatik-Regeln (Migration 075): Webhook-/Kanaladressen und geheime Skriptparameter je Aktion.
+  { table: "rmm_automation_rules", column: "secret_args", key: "id", via: "customer" },
   // Alarmregeln (Migration 029): Teams-/ntfy-/Webhook-Adresse einer kundengebundenen Regel.
   { table: "rmm_notification_rules", column: "target_secret", key: "id", via: "customer" },
   // Agent 2.6 (Migration 030): BitLocker/LAPS und SNMP-Communities.

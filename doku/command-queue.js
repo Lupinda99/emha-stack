@@ -80,6 +80,8 @@ async function enqueue(db, {
   agent, type, params = {}, secrets = null, createdBy, source = "manual",
   expiresAt = null, scriptVersionId = null, jobRunId = null, logAudit = null, auditDetail = "",
   notBefore = null, powerOverride = false, holdId = null, batchHoldMinutes = 0,
+  // Automatik-Regel (Migration 075): ihr Ende schaltet den Lauf weiter (lib/automation-engine.js).
+  automationRunId = null,
 }) {
   const why = await refusal(db, agent, type, { source, powerOverride, params, brake: false });
   if (why) return { error: why };
@@ -140,10 +142,10 @@ async function enqueue(db, {
     ? encryptField(JSON.stringify(secrets), secretAad(agent.customer_id))
     : "";
   const values = [agent.customer_id, agent.id, type, JSON.stringify(params), createdBy || "", expiresAt,
-    String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText, runLimit, notBefore, held ? "held" : "queued", holdId];
+    String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText, runLimit, notBefore, held ? "held" : "queued", holdId, automationRunId];
   const insertSql = `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, source,
-                               script_version_id, job_run_id, secret_params, run_limit_seconds, not_before, status, hold_id)
-     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11, $12, $13, $14, $15)
+                               script_version_id, job_run_id, secret_params, run_limit_seconds, not_before, status, hold_id, automation_run_id)
+     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11, $12, $13, $14, $15, $16)
      RETURNING id, expires_at, customer_id, agent_id`;
   // Eigener Antrag: Befehl und Antrag in EINER Anweisung — es gibt nie einen gehaltenen Befehl ohne
   // Antrag (den niemand freigäbe) und nie einen Antrag ohne Befehl.
@@ -151,7 +153,7 @@ async function enqueue(db, {
     ? conn.query(
       `WITH c AS (${insertSql}),
             h AS (INSERT INTO rmm_holds (customer_id, kind, command_id, agent_id, risk_class, summary, detail, requested_by, hold_until)
-                  SELECT customer_id, 'command', id, agent_id, $16, $17, $18, $19, now() + ($20 || ' minutes')::interval FROM c
+                  SELECT customer_id, 'command', id, agent_id, $17, $18, $19, $20, now() + ($21 || ' minutes')::interval FROM c
                   RETURNING *)
        SELECT c.id, c.expires_at, row_to_json(h.*) AS hold FROM c, h`,
       [...values, risk.riskClass, `${def.label || type} auf ${agent.hostname}`.slice(0, 500),

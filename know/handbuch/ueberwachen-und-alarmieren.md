@@ -348,6 +348,49 @@ beiden Arten hat ihn von Anfang an. Du kannst ihn am Check (Bearbeiten) ab- oder
 anschalten; die Checkliste zeigt „meldet auch in Wartung“. Ebenso melden **Vorfälle** und
 **Hilfe-Anfragen** vom Gerät immer. Eine automatische Behebung startet in der Wartung trotzdem nicht.
 
+## Automatik: Ereignis → Aktion
+
+Unter **Konfiguration → Automatik** legst du Regeln an, die auf ein Ereignis reagieren und dann
+selbst handeln. Eine Regel hat drei Teile:
+
+1. **Auslöser** — ein Ereignis, das das RMM ohnehin meldet: Alarm ausgelöst oder aufgelöst, Gerät
+   offline oder wieder online, Update-Installation fehlgeschlagen, Virenschutz-Bedrohung,
+   Datensicherung fehlgeschlagen, Gesundheitsscore unter 60, Software installiert oder entfernt,
+   Gerät neu gestartet, Hardware geändert. Dazu der Kunde (oder „alle Kunden“ — das darf nur, wer
+   Massen-Neustarts ohne Obergrenze darf).
+2. **Bedingungen** — alle müssen passen, z. B. „Check-Art ist service_running“, „Geräterolle ist
+   Windows-Server“, „Gerätegruppe ist Server“, „Tag ist Kasse“, „Standort ist Zentrale“ oder
+   „Betriebssystem enthält Server 2019“. Ohne Bedingung gilt die Regel für jedes Ereignis dieser Art.
+3. **Aktionen** — nacheinander: Skript aus der Bibliothek ausführen, Dienst starten oder neu starten,
+   Job auf dem Gerät starten, Ticket anlegen, benachrichtigen (über eine Benachrichtigungsregel oder
+   einen eigenen Kanal), Webhook aufrufen, Tag setzen oder entfernen, Wartung einschalten, Gerät
+   aufwecken. Mit ▲▼ änderst du die Reihenfolge; „Wann“ macht eine Aktion davon abhängig, ob die
+   vorige fehlschlug oder gelang. Eine Befehls-Aktion wartet, bis der Agent fertig ist.
+
+**Schutz eingebaut.** Je Gerät läuft eine Regel höchstens alle *Abstand* Minuten (mindestens 5),
+je Regel höchstens *Deckel* Läufe in der Stunde (höchstens 100). Dasselbe Ereignis löst eine Regel
+nie zweimal aus, und was eine Regel selbst bewirkt, löst keine Regel aus. In einem Wartungsfenster
+(außer mit „Auch im Wartungsfenster ausführen“), beim Notaus, bei der Notaus-Stufe „Skripte und
+Automatik“ und im Vorfall-Modus wird ein Lauf **übersprungen** — mit Grund im Verlauf. Die
+Richtlinie des Geräts gilt weiter: verbietet sie Skripte, scheitert die Skript-Aktion mit Grund.
+Skripte gehen nur als freigegebene Bibliotheksversion, Webhook-Adressen nur über https und nie an
+interne Adressen; Adressen und geheime Skriptwerte sind verschlüsselt gespeichert und werden nur
+maskiert gezeigt (Auge zum Aufdecken).
+
+**Vor dem Einschalten prüfen.** „Gegen die letzten 100 Ereignisse prüfen“ zeigt, welche der
+zuletzt gemeldeten Ereignisse gepasst hätten — ohne etwas auszuführen. Der **Verlauf** einer Regel
+listet jeden Lauf mit seinen Schritten (erfolgreich, fehlgeschlagen, übersprungen und warum); die
+Befehle stehen am Gerät unter **Aktivitäten** mit der Herkunft „Automatik: Name der Regel“.
+
+**Vorlagen** („Aus Vorlage …“):
+
+- *Dienst gestoppt → Dienst starten, nach 2. Fehlschlag Ticket* — Auslöser „Alarm ausgelöst“,
+  Bedingung „Check-Art ist service_running“; der Dienst kommt aus dem Check. Gelingt der erste Start,
+  ist Schluss; sonst ein zweiter Versuch und, wenn auch der scheitert, ein Ticket.
+- *Platte unter 10 % → Temp aufräumen + Ticket* — braucht das Bibliotheksskript
+  „Datenträgerbereinigung (Temp, Windows-Update-Cache)“ (unter Skripte und Bibliothek übernehmen).
+- *Software XY installiert → Ticket + Teams* — Programmname anpassen und die Teams-Adresse eintragen.
+
 ## Leistungsverlauf
 
 Die Geräteseite zeigt für Geräte mit Agent im Überblick Prozessor und Arbeitsspeicher als Verlaufslinie

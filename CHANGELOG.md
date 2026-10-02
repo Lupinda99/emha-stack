@@ -21,6 +21,15 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **Ereigniskatalog**: `device.rebooted`, `hardware.changed`, `software.installed`, `software.removed` (doku, Recht
   rmm.view; Programme mit Name, Version, Hersteller; höchstens 25 Programme je Lauf, nie Demo-Kunden). Kopien neu gezogen.
 - **Aufbewahrung** 400 Tage (`RMM_DEVICE_EVENTS_DAYS`, 90–3650); Demo-Seed je Gerät 10–20 Ereignisse über 60 Tage.
+### Hinzugefügt (RMM-Lücken: Automatik-Regeln, 2026-10-02)
+- **doku – Automatik „Ereignis → Bedingung → Aktionen“** (Konfiguration → Automatik, Migration 075): Regeln auf
+  vorhandene Ereignisse (Alarm, offline/online, Patch-/Backup-Fehler, Bedrohung, Gesundheitsscore, Software,
+  Neustart, Hardware) mit Bedingungen auf Ereignis- und Gerätefeldern und Aktionen nacheinander (Skript aus der
+  Bibliothek, Dienst starten, Job, Ticket, Benachrichtigung, Webhook, Tag, Wartung, Wecken). Abstand je Gerät,
+  Deckel je Regel, Idempotenz je Ereignis, Schleifenschutz; übersprungen mit Grund in Wartung, bei Notaus,
+  Notaus-Stufe „Skripte und Automatik“ und im Vorfall-Modus; Demo-Kunden nichts nach außen. Trockenlauf gegen die
+  letzten 100 Ereignisse, Verlauf je Regel, drei Vorlagen; Befehle am Gerät mit Herkunft „Automatik: Name der Regel“.
+  Geheimes (Webhook-Adressen, geheime Skriptwerte) verschlüsselt; „alle Kunden“ nur mit `rmm.mass.unlimited`.
 
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die

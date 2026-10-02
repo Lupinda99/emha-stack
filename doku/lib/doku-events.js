@@ -21,6 +21,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const { AsyncLocalStorage } = require("async_hooks");
 
 let lib = null;
 try {
@@ -32,6 +33,61 @@ try {
 const ONLINE_MS = 15 * 60 * 1000; // wie av-engine/backup-engine isOnline()
 
 const state = { emitter: null, pool: null, publicBase: "", centralCache: new Map() };
+
+// --- Zuhörer im Prozess (Paket P5 automation, lib/automation-engine.js) ---------------------------
+// Jedes Ereignis, das emit() erzeugt, geht zusätzlich an die Zuhörer hier — in-process, ohne
+// Polling, unabhängig davon, ob die Outbox an ist. Ein Zuhörer bekommt die LOKALE Sicht (Kunden-ID
+// von doku, Gerät/Agent aus dem Betreff) und läuft entkoppelt (setImmediate): er kann die
+// Fachänderung weder aufhalten noch kippen. Ereignisse, die eine Automatik selbst ausgelöst hat
+// (asAutomation()), tragen source: "automation" — die Engine lässt sie liegen (Schleifenschutz).
+const listeners = new Set();
+const scope = new AsyncLocalStorage();
+
+function subscribe(fn) {
+  if (typeof fn !== "function") throw new Error("doku-events: Zuhörer muss eine Funktion sein");
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+// fn läuft „als Automatik": Ereignisse darin lösen keine Regel aus.
+function asAutomation(fn) {
+  return scope.run({ automation: true }, fn);
+}
+function inAutomation() {
+  const s = scope.getStore();
+  return !!(s && s.automation);
+}
+
+// Gibt es überhaupt jemanden, der Ereignisse will (Outbox oder Zuhörer)?
+function active() {
+  return !!state.emitter || listeners.size > 0;
+}
+
+function localView({ type, customerId, actor, subject, data, eventId, source }) {
+  const s = subject || {};
+  const num = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  return {
+    type, eventId, customerId: num(customerId), actor: actor || null, subject: s, data: data || {}, source: source || "",
+    deviceId: s.type === "device" ? num(s.id) : null,
+    agentId: s.type === "agent" ? num(s.id) : null,
+  };
+}
+
+function dispatch(view) {
+  for (const fn of listeners) {
+    setImmediate(() => {
+      try {
+        Promise.resolve(fn(view)).catch((err) => console.warn(`doku: Zuhörer für ${view.type} gescheitert:`, err.message));
+      } catch (err) {
+        console.warn(`doku: Zuhörer für ${view.type} gescheitert:`, err.message);
+      }
+    });
+  }
+}
+
+function flushDeferred(views) {
+  for (const v of views || []) dispatch(v);
+}
 
 function publicBase() {
   if (state.publicBase) return state.publicBase;
@@ -91,21 +147,33 @@ function deviceSubject(customerId, deviceId, name) {
 
 // `outbox` geht an die Outbox weiter: { client } legt das Ereignis in die offene Transaktion dieses
 // Clients (nur für eigene Transaktionen wie in trackPresence, nie die eines Aufrufers).
+// outbox.deferred (Array): die Zuhörer bekommen das Ereignis NICHT sofort, der Aufrufer reicht es
+// nach seinem COMMIT weiter (flushDeferred) — ein zurückgerolltes Ereignis löst keine Regel aus.
 async function emit(db, { type, customerId, actor, subject, data }, outbox = {}) {
   const e = state.emitter;
+  if (!e && !listeners.size) return null;
+  const eventId = crypto.randomUUID();
+  const fromAutomation = inAutomation();
+  const payloadData = fromAutomation ? { ...(data || {}), source: "automation" } : data;
+  const { deferred, ...outboxOpts } = outbox || {};
+  if (listeners.size) {
+    const view = localView({ type, customerId, actor, subject, data: payloadData, eventId, source: fromAutomation ? "automation" : "" });
+    if (Array.isArray(deferred)) deferred.push(view);
+    else dispatch(view);
+  }
   if (!e) return null;
   try {
     const central = await centralIdOf(db || state.pool, customerId);
     return e.emit({
       schema: "stack.event/1",
-      event_id: crypto.randomUUID(),
+      event_id: eventId,
       type,
       ts: new Date().toISOString(),
       customer_id: central,
       actor: actor || { kind: "system", name: "doku" },
       subject,
-      data,
-    }, outbox);
+      data: payloadData,
+    }, outboxOpts);
   } catch (err) {
     console.warn(`doku: Ereignis ${type} nicht abgelegt:`, err.message);
     return null;
@@ -124,7 +192,7 @@ async function fromAudit(entry) {
   try {
     const e = entry || {};
     const db = state.pool;
-    if (!state.emitter || !db) return null;
+    if (!active() || !db) return null;
     const type = String(e.entityType || "");
     if ((type === "general_device" || type === "general_devices") && e.action === "created") {
       const id = Number.isInteger(e.recordId) ? e.recordId : Number.isInteger(e.deviceId) ? e.deviceId : null;
@@ -181,7 +249,7 @@ async function deviceName(db, id) {
 // alarm.raised); alles andere alarm.raised/alarm.resolved.
 async function fromAlerts(db, events) {
   try {
-    if (!state.emitter || !Array.isArray(events) || !events.length) return 0;
+    if (!active() || !Array.isArray(events) || !events.length) return 0;
     const ids = [...new Set(events.map((e) => Number(e.alertId)).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) return 0;
     const pool = state.pool || db;
@@ -217,7 +285,7 @@ async function fromAlerts(db, events) {
 // --- Virenschutz / Patches ------------------------------------------------------------------------
 async function avThreat(db, agent, threats) {
   try {
-    if (!state.emitter || !agent || !Array.isArray(threats) || !threats.length) return null;
+    if (!active() || !agent || !Array.isArray(threats) || !threats.length) return null;
     const names = [...new Set(threats.map((t) => String(t.name || "").trim()).filter(Boolean))].slice(0, 3).map((s) => s.slice(0, 120));
     const subject = agent.general_device_id
       ? deviceSubject(agent.customer_id, agent.general_device_id, agent.hostname)
@@ -232,7 +300,7 @@ async function avThreat(db, agent, threats) {
 // items = [{ update_id, kb?, title? }] der fehlgeschlagenen Updates eines Installationslaufs.
 async function patchFailed(db, agent, items) {
   try {
-    if (!state.emitter || !agent || !Array.isArray(items) || !items.length) return null;
+    if (!active() || !agent || !Array.isArray(items) || !items.length) return null;
     const kbs = [...new Set(items.map((i) => String(i.kb || "").trim()).filter(Boolean))].slice(0, 5).map((s) => s.slice(0, 20));
     const subject = agent.general_device_id
       ? deviceSubject(agent.customer_id, agent.general_device_id, agent.hostname)
@@ -250,7 +318,7 @@ async function patchFailed(db, agent, items) {
 // Ereignis entstehen zusammen oder gar nicht — ein zweiter Lauf am selben Tag meldet nicht erneut.
 async function healthDropped(db, row, outbox = {}) {
   try {
-    if (!state.emitter || !row) return null;
+    if (!active() || !row) return null;
     const subject = row.deviceId
       ? deviceSubject(row.customerId, row.deviceId, row.name)
       : { type: "agent", id: String(row.agentId), label: String(row.name || `Agent ${row.agentId}`).slice(0, 300) };
@@ -276,7 +344,7 @@ async function healthDropped(db, row, outbox = {}) {
 const MAX_SOFTWARE_OUT = 25;
 async function fromDeviceEvents(db, agent, events) {
   try {
-    if (!state.emitter || !agent || !Array.isArray(events) || !events.length) return 0;
+    if (!active() || !agent || !Array.isArray(events) || !events.length) return 0;
     const pool = state.pool || db;
     const demo = await require("./demo-customers").among(pool, [agent.customer_id]);
     if (demo.has(agent.customer_id)) return 0;
@@ -358,6 +426,7 @@ async function trackPresence(pool, { now = Date.now(), guard = null, demoAmong =
     for (const c of changes) {
       const a = c.agent;
       const client = await pool.connect();
+      const deferred = [];
       try {
         await client.query("BEGIN");
         await client.query(
@@ -371,10 +440,13 @@ async function trackPresence(pool, { now = Date.now(), guard = null, demoAmong =
             customerId: a.customer_id,
             subject: deviceSubject(a.customer_id, a.general_device_id, a.device_name || a.hostname),
             data: { device: String(a.device_name || a.hostname || "").slice(0, 200) || `Gerät ${a.general_device_id}`, lastSeen: since },
-          }, { client });
+          }, { client, deferred });
         }
         const done = await client.query("COMMIT");
-        if (id && done.command === "COMMIT") emitted++;
+        if (done.command === "COMMIT") {
+          if (id) emitted++;
+          flushDeferred(deferred);
+        }
       } catch (err) {
         await client.query("ROLLBACK").catch(() => {});
         console.warn(`doku: Online-Zustand von Agent ${a.id} nicht gemerkt:`, err.message);
@@ -394,6 +466,7 @@ function outboxHandlers() {
 }
 
 module.exports = {
-  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, fromDeviceEvents, trackPresence, diffPresence, isOnline,
+  start, useForTests, emitter, subscribe, asAutomation, inAutomation, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, fromDeviceEvents,
+  trackPresence, diffPresence, isOnline,
   outboxHandlers, centralIdOf, ONLINE_MS,
 };

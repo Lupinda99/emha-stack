@@ -1638,6 +1638,11 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           await jobEngine.onCommandFinished(pool, { ...cur, status: next }, { logAudit })
             .catch((err) => console.error("Job weiterschalten:", err.message));
         }
+        // Automatik-Regel (Migration 075): der nächste Schritt des Laufs; Verpasstes holt tick() nach.
+        if (cur.automation_run_id) {
+          await require("./lib/automation-engine").onCommandFinished({ ...cur, status: next })
+            .catch((err) => console.error("Automatik weiterschalten:", err.message));
+        }
         // Windows Update (Kap. 90): Suchergebnis und Installationsergebnis in die Patchliste.
         try {
           if (cur.type === "PATCH_SCAN" && next === "success") await patchEngine.ingestScan(pool, agent, b.data);
