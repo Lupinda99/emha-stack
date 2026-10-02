@@ -270,6 +270,8 @@ test("buildAttention: Vertrag 2.3 — Alarme mit dueAt ab Öffnung, Abläufe mit
 });
 
 test("buildAttention: Rollout-Paket erneuern, wenn der Token bald abläuft und Agenten daran hängen", async () => {
+  // Relativ zu jetzt (die Fixtur stand früher auf festen Daten und lief damit selbst ab).
+  const inDays = (n) => new Date(Date.now() + n * 86400000 + 3600000);
   const pool = fakePool([
     [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],
     [/FROM rmm_agents a JOIN customers/, []],
@@ -278,18 +280,55 @@ test("buildAttention: Rollout-Paket erneuern, wenn der Token bald abläuft und A
     [
       /FROM rmm_enrollment_profiles p/,
       [
-        { id: 20, name: "Laichingen", customer_id: 7, created_at: new Date("2026-09-20T00:00:00Z"), expires_at: new Date("2026-09-25T00:00:00Z"), agent_count: 12, expires_soon: true, stale_package: false },
-        { id: 21, name: "Altes Paket", customer_id: 7, created_at: new Date("2026-07-01T00:00:00Z"), expires_at: new Date("2026-12-01T00:00:00Z"), agent_count: 0, expires_soon: false, stale_package: true },
-        { id: 22, name: "Frisch", customer_id: 7, created_at: new Date(), expires_at: new Date("2026-12-01T00:00:00Z"), agent_count: 3, expires_soon: false, stale_package: false },
+        { id: 20, name: "Laichingen", customer_id: 7, created_at: inDays(-25), expires_at: inDays(5), agent_count: 12, expires_soon: true, stale_package: false },
+        { id: 21, name: "Altes Paket", customer_id: 7, created_at: inDays(-45), expires_at: inDays(40), agent_count: 0, expires_soon: false, stale_package: true },
+        { id: 22, name: "Frisch", customer_id: 7, created_at: new Date(), expires_at: inDays(60), agent_count: 3, expires_soon: false, stale_package: false },
       ],
     ],
   ]);
   const { items } = await buildAttention(pool, { domain: "example.test" });
   const renew = items.filter((i) => i.id.startsWith("doku:enrollment-renew:"));
   assert.equal(renew.length, 2, "das frische Profil darf keinen Befund erzeugen");
-  assert.equal(renew.find((i) => i.id.endsWith(":20")).severity, "warning");
-  assert.ok(renew.find((i) => i.id.endsWith(":20")).problem.includes("12 Agenten"));
+  const soon = renew.find((i) => i.id.endsWith(":20"));
+  assert.equal(soon.severity, "warning");
+  assert.ok(soon.problem.includes("12 Agenten"));
+  // Paket H1: die Restzeit steht als Wort da, nicht nur als Datum.
+  assert.match(soon.problem, /Enrollment-Token läuft ab in [56] Tagen \(\d{2}\.\d{2}\.\d{4}\)/);
+  assert.equal(soon.kind, "frist");
+  assert.ok(soon.dueAt);
   assert.equal(renew.find((i) => i.id.endsWith(":21")).severity, "info");
+});
+
+test("buildAttention (H1): Token läuft in 7 Tagen ab, ohne angehängte Agenten → Hinweis (info) mit Wort", async () => {
+  const pool = fakePool([
+    [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],
+    [/FROM rmm_agents a JOIN customers/, []],
+    [/FROM rmm_alerts al/, []],
+    [/FROM rmm_sync_suggestions s/, []],
+    [/FROM rmm_enrollment_profiles p/, [
+      { id: 30, name: "Neu, noch unbenutzt", customer_id: 7, created_at: new Date(Date.now() - 24 * 86400000), expires_at: new Date(Date.now() + 2 * 86400000 + 3600000), agent_count: 0, expires_soon: true, stale_package: false },
+    ]],
+  ]);
+  const { items } = await buildAttention(pool, { domain: "example.test" });
+  const item = items.find((i) => i.id === "doku:enrollment-renew:30");
+  assert.ok(item, "Befund fehlt");
+  assert.equal(item.severity, "info");
+  assert.match(item.problem, /läuft (ab in [23] Tagen|morgen ab)/);
+  assert.ok(!/Agent/.test(item.problem), "ohne Agenten keine Agentenzahl");
+});
+
+test("buildAttention (H1): schon abgelaufene Zugänge fragt die Abfrage nicht mehr ab", async () => {
+  const pool = fakePool([
+    [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],
+    [/FROM rmm_agents a JOIN customers/, []],
+    [/FROM rmm_alerts al/, []],
+    [/FROM rmm_sync_suggestions s/, []],
+    [/FROM rmm_enrollment_profiles p/, []],
+  ]);
+  await buildAttention(pool, { domain: "example.test" });
+  const call = pool.calls.find((c) => /FROM rmm_enrollment_profiles p/.test(c.sql));
+  assert.ok(call, "Abfrage fehlt");
+  assert.match(call.sql, /p\.expires_at > now\(\)/);
 });
 
 test("buildAttention: Zugangsdaten nur als Anzahl — nie der Name der Anwendung", async () => {

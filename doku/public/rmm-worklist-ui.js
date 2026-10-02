@@ -1027,7 +1027,7 @@ async function renderRmmAgentLifecycle(query) {
         <tbody>${data.profiles.map((p) => `<tr data-row-menu="">
           <td data-label="Profil"><a class="row-link" href="#/kunden/${p.customer_id}/rmm?abschnitt=installation">${escapeHtml(p.name || `Profil #${p.id}`)}</a></td>
           <td data-label="Kunde">${escapeHtml(p.customer_name)}</td>
-          <td data-label="Läuft ab">${p.expires_at ? `${escapeHtml(wlDateTime(p.expires_at))} ${new Date(p.expires_at) < new Date() ? rmmStatusBadge("danger", "abgelaufen") : soon(p) ? rmmStatusBadge("warn", "bald") : ""}` : rmmStatusBadge("warn", "nie — unbefristet")}</td>
+          <td data-label="Läuft ab">${p.expires_at ? `${escapeHtml(wlDateTime(p.expires_at))} ${p.expired || new Date(p.expires_at) < new Date() ? rmmStatusBadge("danger", "abgelaufen") : soon(p) ? rmmStatusBadge("warn", p.expiry_word || "bald") : p.expiry_word ? `<span class="text-xs muted">${escapeHtml(p.expiry_word)}</span>` : ""}` : rmmStatusBadge("warn", "nie — unbefristet")}</td>
           <td data-label="Benutzt" class="num">${p.use_count}${p.max_uses ? ` / ${p.max_uses}` : ""}</td>
           <td data-label="Neue Agenten">${p.purpose === "recovery" ? `<span class="muted">Wiederanlauf</span>` : p.auto_approve ? rmmStatusBadge("warn", "Neue Agents sofort aktiv — Freigabe empfohlen") : rmmStatusBadge("ok", "mit Freigabe")}</td>
           <td data-label="Rollout" class="text-sm">${p.enrolled_24h || 0} in 24 h${p.pending ? ` · ${rmmStatusBadge("warn", `${p.pending} wartend`)}` : ""}${p.rejected_429 ? ` · ${rmmStatusBadge("danger", `${p.rejected_429}× abgewiesen`)}` : ""}</td>

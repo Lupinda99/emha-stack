@@ -8,6 +8,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Geändert (Paket H1 „Härtung klein“, 2026-10-02)
+- **doku – Enrollment-Token laufen immer ab**: höchstens 90 Tage ab Ausstellung, `null` wird abgelehnt
+  (Route: ablehnende Prüfung 1–90 Tage vor jedem Schreiben, `lib/enrollment-expiry.js`; Datenbank: Migration 068
+  mit NOT NULL, Vorgabe 30 Tage und Trigger beim Anlegen; Registrierung ohne Ablauf abgelehnt). Migration 068
+  trägt bei Profilen ohne Ablauf „Ausstellung + 90 Tage, mindestens heute + 7 Tage“ nach, mit Verlaufseintrag je
+  Profil; registrierte Agenten bleiben unberührt. Neu unter „Zugänge verwalten“: **Zugang ausstellen** mit
+  Standort, Gültigkeit (1–90 Tage, Vorgabe 30) und Bezeichnung. Liste und Agent-Lebenszyklus nennen die
+  Restzeit als Wort („läuft ab in 12 Tagen“); Aufmerksamkeit 7 Tage vor Ablauf (warning mit angehängten
+  Agenten, sonst info), abgelaufene Zugänge fallen dort heraus.
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt

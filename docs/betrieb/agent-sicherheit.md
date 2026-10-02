@@ -107,9 +107,12 @@ werden. Milder: *Quarantäne* — das Gerät meldet weiter, bekommt aber keine B
 
 ## 4. Was ein gestohlener **Enrollment-Token** kann
 
-Der Enrollment-Token gilt für einen **Standort**, nicht für ein Gerät, und ist 30 Tage gültig
-(automatisch erzeugte; von Hand ausgestellte können heute noch länger oder unbefristet sein —
-siehe Abschnitt 9, offene Punkte).
+Der Enrollment-Token gilt für einen **Standort**, nicht für ein Gerät, und läuft immer ab: der
+beim Download je Standort entstehende 30 Tage, ein unter „Zugänge verwalten“ ausgestellter 1 bis
+90 Tage. Unbefristete gibt es seit Paket H1 (2026-10-02, Migration 068) nicht mehr — die Route
+prüft 1–90 Tage ablehnend, die Datenbank verbietet `NULL` und mehr als 90 Tage ab Ausstellung
+(Trigger beim Anlegen), die Registrierung lehnt ein Profil ohne Ablauf ab. Altprofile ohne Ablauf
+bekamen „Ausstellung + 90 Tage, mindestens Update + 7 Tage“ mit Verlaufseintrag.
 
 | Kann | Kann nicht |
 |---|---|
@@ -328,7 +331,7 @@ Code-Signing-Schlüssel. Es gibt zwei Wege:
 | 3 | Bleibt `rmm.view` Standardrecht für jeden Angemeldeten? | Heute sieht **jeder Angemeldete** das gesamte RMM aller Kunden. Für den Eigenbetrieb vertretbar, für ein verkauftes Produkt nicht. Die Prüfstellen sind seit 2026-09-22 gesetzt und wirken, sobald das Recht nicht mehr jedem gehört. |
 | 4 | Bekommt die Rechte-Matrix eine **Kundendimension**? | `rmm-operator` darf `RESTART_SERVICE` heute auf **jedem** Gerät **jedes** Kunden. Für ein Systemhaus mit wenigen Technikern vertretbar; mit Azubis oder externen Dienstleistern nicht. |
 | 5 | Vier-Augen-Freigabe für Reboot auf Servern, Massenwiderruf, Purge — bauen mit Standard „aus"? | Bei einem Ein-Personen-Betrieb blockiert Vier-Augen alles. Empfehlung: bauen, Standard aus, Notfall-Umgehung durch `admins` mit Pflichtbegründung. |
-| 6 | Enrollment-Token: Obergrenze 90 Tage erzwingen, `null` verbieten | Heute sind unbefristete Token möglich; zwei Altprofile (15, 16) haben keinen Ablauf. Serverseitige Grenze gehört nach `doku/server.js` (nicht in dieser Runde). |
+| 6 | ~~Enrollment-Token: Obergrenze 90 Tage erzwingen, `null` verbieten~~ — **erledigt** (Paket H1, 2026-10-02) | Route `lib/enrollment-routes.js` (1–90 Tage, ablehnend), Migration 068 (NOT NULL, Vorgabe 30, Trigger „höchstens 90 Tage ab Ausstellung“), Registrierung ohne Ablauf abgelehnt. Die Altprofile ohne Ablauf (15, 16) gelten bis Ausstellung + 90 Tage, mindestens 7 Tage ab dem Update; danach neues Paket ausstellen. |
 
 ### 9.4 Bekannte Lücken, die bewusst offen sind
 

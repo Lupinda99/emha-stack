@@ -1004,6 +1004,15 @@ Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade 
 - **Token geleakt?** Unter Kunde → RMM-Einstellungen → Agent installieren → Zugänge verwalten → **Token geleakt …**: der Zugang wird
   gesperrt, alle seit dem angegebenen Zeitpunkt darüber registrierten Agenten warten wieder auf
   Freigabe, ihre wartenden Befehle werden zurückgezogen. Echte Geräte gibst du danach wieder frei.
+- **Jeder Zugang läuft ab** (Registrierung): höchstens 90 Tage nach dem Ausstellen, unbefristete gibt
+  es nicht mehr. Der Zugang beim Download je Standort gilt 30 Tage. Für einen längeren Rollout per
+  Gruppenrichtlinie oder eine einmalige Aktion stellst du unter „Zugänge verwalten“ mit
+  **Zugang ausstellen** einen eigenen aus: Standort, **Gültig für (Tage)** von 1 bis 90 (Vorgabe 30),
+  freiwillig eine Bezeichnung. Die Liste nennt die Restzeit als Wort („läuft ab in 12 Tagen“, „läuft
+  morgen ab“); sieben Tage vorher steht der Zugang in der Aufmerksamkeit („Rollout-Paket erneuern“).
+  Danach lehnt der Server neue Installationen damit ab — bereits registrierte Geräte melden weiter,
+  ihr Agent hat ein eigenes Credential. Zugänge, die vor dem Update unbefristet waren, gelten seitdem
+  bis 90 Tage nach dem Ausstellen, mindestens aber noch 7 Tage ab dem Update (Eintrag im Verlauf).
 - **Seriennummer**: Ein neuer Agent wird nur über MachineGuid, SMBIOS-UUID oder das AD-Konto
   automatisch einem Gerät zugeordnet — nie über die Seriennummer allein (sie steht auf dem
   Aufkleber). Passt nur die Seriennummer, ordnest du von Hand zu.

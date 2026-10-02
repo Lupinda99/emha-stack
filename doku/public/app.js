@@ -7930,24 +7930,106 @@ function agentCardHtml(customerId, info, tokens, locations) {
       ${size ? `<p class="agent-hint">${info.version ? `Agent ${escapeHtml(info.version)}, ` : ""}${escapeHtml(size)}${info.files.msi.built ? `, bereitgestellt am ${escapeHtml(window.stackFormat.dateTime(info.files.msi.built))}` : ""}. Alle Kunden laden immer diese aktuelle Fassung.</p>` : ""}
 
       ${
-        (tokens || []).length > 0 && meState.isAdmin
+        meState.isAdmin
           ? `<details class="agent-advanced">
                <summary>Zugänge verwalten</summary>
                <p class="mt-3 mb-3 mx-0 text-sm measure muted">
-                 Je Standort gibt es genau einen Zugang; er entsteht beim ersten Download und wird
-                 wiederverwendet. Widerrufen sperrt nur neue Installationen — bereits gemeldete
-                 Geräte laufen weiter, und beim nächsten Download entsteht ein neuer Zugang.
+                 Je Standort gibt es genau einen Zugang; er entsteht beim ersten Download (${ENROLL_DEFAULT_DAYS} Tage
+                 gültig) und wird wiederverwendet. Jeder Zugang läuft ab, höchstens ${ENROLL_MAX_DAYS} Tage nach dem
+                 Ausstellen. Widerrufen sperrt nur neue Installationen — bereits gemeldete Geräte laufen
+                 weiter, und beim nächsten Download entsteht ein neuer Zugang.
                </p>
-               ${enrollTokenListHtml(tokens)}
+               ${(tokens || []).length > 0 ? enrollTokenListHtml(tokens) : ""}
+               ${enrollTokenFormHtml(list)}
              </details>`
           : ""
       }
     </section>`;
 }
 
+// Gültigkeit eines Enrollment-Tokens (Paket H1): Pflicht, 1 bis 90 Tage, Vorgabe 30 — dieselben
+// Grenzen prüft der Server (lib/enrollment-expiry.js) und die Datenbank (Migration 068).
+const ENROLL_MIN_DAYS = 1;
+const ENROLL_MAX_DAYS = 90;
+const ENROLL_DEFAULT_DAYS = 30;
+
+// Formular „Zugang mit eigener Gültigkeit ausstellen“ — für einen geplanten Rollout per
+// Gruppenrichtlinie (bis 90 Tage) oder eine einmalige Aktion (wenige Tage). Der Standard-Download
+// je Standort braucht es nicht; er stellt seinen Zugang mit der Vorgabe selbst aus.
+function enrollTokenFormHtml(locations) {
+  return `<form class="mt-4 stack" id="enroll-form" novalidate>
+      <h3 class="m-0">Zugang mit eigener Gültigkeit ausstellen</h3>
+      <p class="m-0 text-sm measure muted">Der neue Zugang steht danach oben in der Liste, mit Paket und Skript zum Herunterladen.</p>
+      <div class="field-row">
+        <div class="field">
+          <label for="enroll-loc">Standort</label>
+          <select id="enroll-loc">
+            <option value="">Ganzer Kunde (ohne Standort)</option>
+            ${(locations || []).map((l) => `<option value="${escapeHtml(String(l.id))}">${escapeHtml(l.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="enroll-days">Gültig für (Tage)</label>
+          <input id="enroll-days" type="number" inputmode="numeric" min="${ENROLL_MIN_DAYS}" max="${ENROLL_MAX_DAYS}" step="1"
+                 value="${ENROLL_DEFAULT_DAYS}" required aria-describedby="enroll-days-hint enroll-days-err">
+          <p class="hint" id="enroll-days-hint">${ENROLL_MIN_DAYS} bis ${ENROLL_MAX_DAYS} Tage, Vorgabe ${ENROLL_DEFAULT_DAYS}. Danach lehnt der Server neue Installationen mit diesem Zugang ab.</p>
+          <p class="field-error" id="enroll-days-err" role="alert"></p>
+        </div>
+        <div class="field">
+          <label for="enroll-name">Bezeichnung (freiwillig)</label>
+          <input id="enroll-name" type="text" maxlength="120" placeholder="z. B. Rollout Buchhaltung">
+        </div>
+      </div>
+      <div class="actions"><button type="submit" class="btn btn-primary btn-sm">Zugang ausstellen</button></div>
+    </form>`;
+}
+
+// Ablehnende Prüfung im Browser, bevor etwas abgeschickt wird (der Server prüft dasselbe noch einmal).
+function enrollDaysError(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) return `Bitte die Gültigkeit angeben (${ENROLL_MIN_DAYS} bis ${ENROLL_MAX_DAYS} Tage) — ein Zugang läuft immer ab.`;
+  const n = /^\d{1,3}$/.test(text) ? Number(text) : NaN;
+  if (!Number.isInteger(n) || n < ENROLL_MIN_DAYS || n > ENROLL_MAX_DAYS) return `Bitte eine ganze Zahl von ${ENROLL_MIN_DAYS} bis ${ENROLL_MAX_DAYS} Tagen angeben.`;
+  return "";
+}
+
 function wireAgentCard(customerId, locations, reload) {
-  // Kein "Token erzeugen" mehr und kein Befehlszeilen-Kopierknopf: der Zugang entsteht beim
-  // ersten Download je Standort von selbst, und die Datei traegt ihn bereits in sich.
+  // Kein Befehlszeilen-Kopierknopf: der Zugang entsteht beim ersten Download je Standort von selbst,
+  // und die Datei traegt ihn bereits in sich. Einen Zugang mit eigener Gültigkeit stellt das
+  // Formular unter „Zugänge verwalten“ aus (Paket H1); den Token zeigt es nie an — Paket und
+  // Skript in der Liste tragen ihn.
+  const enrollForm = view.querySelector("#enroll-form");
+  if (enrollForm) {
+    enrollForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const daysEl = enrollForm.querySelector("#enroll-days");
+      const errEl = enrollForm.querySelector("#enroll-days-err");
+      const problem = enrollDaysError(daysEl.value);
+      errEl.textContent = problem;
+      if (problem) {
+        daysEl.setAttribute("aria-invalid", "true");
+        daysEl.focus();
+        return;
+      }
+      daysEl.removeAttribute("aria-invalid");
+      const loc = enrollForm.querySelector("#enroll-loc").value;
+      const name = enrollForm.querySelector("#enroll-name").value.trim();
+      const submit = enrollForm.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      try {
+        const out = await api(`/api/customers/${customerId}/enrollment-profiles`, {
+          method: "POST",
+          body: JSON.stringify({ expiresInDays: Number(daysEl.value), ...(loc ? { locationId: Number(loc) } : {}), ...(name ? { name } : {}) }),
+        });
+        stackDialog.notice(`Zugang ausgestellt, gültig bis ${window.stackFormat.date(out.expiresAt)}. Paket und Skript stehen jetzt in der Liste.`);
+        if (reload) await reload();
+      } catch (err) {
+        errEl.textContent = err.message || "Der Zugang ließ sich nicht ausstellen.";
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  }
   view.querySelectorAll(".token-revoke-btn").forEach((b) => {
     b.addEventListener("click", async () => {
       if (!await stackDialog.confirm(`Zugang „${b.dataset.name}" widerrufen?
@@ -9021,16 +9103,20 @@ function enrollTokenListHtml(tokens) {
   const now = Date.now();
   return `<ul class="token-list">${tokens
     .map((t) => {
-      const expired = t.expires_at && new Date(t.expires_at).getTime() < now;
+      const expired = t.expired === true || (t.expires_at && new Date(t.expires_at).getTime() < now);
       const dead = t.revoked_at || !t.enabled || expired;
       const uses = t.max_uses ? `${t.use_count} / ${t.max_uses}` : `${t.use_count}`;
-      const note = t.revoked_at ? "widerrufen" : expired ? "abgelaufen" : t.expires_at
-        ? `bis ${new Date(t.expires_at).toLocaleDateString("de-DE")}`
-        : "ohne Ablauf";
-      // Befund 3: "unbegrenzt" stand bisher unauffällig zwischen den übrigen Angaben. Ein Token
-      // ohne Ablauf ist aber genau das, was man sehen soll — neu angelegte bekommen seither
-      // automatisch 30 Tage, die alten nicht. Deshalb als Warnabzeichen und nicht als Fließtext.
+      // Restzeit als Wort (Paket H1): der Server rechnet sie nach Berliner Kalendertag
+      // (lib/enrollment-expiry.js) — „läuft ab in 12 Tagen“, „läuft morgen ab“, „läuft heute ab“.
+      const until = t.expires_at ? window.stackFormat.date(t.expires_at) : "";
+      const note = t.revoked_at ? "widerrufen" : expired ? "abgelaufen" : t.expiry_word
+        ? `${t.expiry_word} (${until})`
+        : t.expires_at ? `bis ${until}` : "ohne Ablauf";
+      // Befund 3: ein Token ohne Ablauf ist genau das, was man sehen soll. Seit Migration 068 gibt es
+      // keinen mehr (expires_at Pflicht) — das Abzeichen bleibt als Rückfall für alte Antworten.
       const noExpiry = !t.revoked_at && !expired && !t.expires_at;
+      // In den letzten sieben Tagen als Abzeichen mit Wort: danach lehnt der Server neue Installationen ab.
+      const endingSoon = !dead && Number.isInteger(t.days_left) && t.days_left <= 7 && t.expiry_word;
       // Der Standort steht nur da, wenn er etwas hinzufuegt. Ein Token wird meist nach seinem
       // Standort benannt — dann stand "Laichingen Laichingen" nebeneinander und las sich wie ein
       // Fehler statt wie zwei Angaben.
@@ -9039,6 +9125,7 @@ function enrollTokenListHtml(tokens) {
         <span class="token-name">${escapeHtml(t.name)}</span>
         ${place ? `<span class="badge">${escapeHtml(place)}</span>` : ""}
         ${noExpiry ? `<span class="ver-badge -warn" title="Dieser Zugang läuft nie ab">ohne Ablauf</span>` : ""}
+        ${endingSoon ? `<span class="ver-badge -warn" title="Danach lehnt der Server neue Installationen mit diesem Zugang ab">! ${escapeHtml(t.expiry_word)}</span>` : ""}
         ${
           dead
             ? ""

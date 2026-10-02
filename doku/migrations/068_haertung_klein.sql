@@ -1,0 +1,61 @@
+-- 068_haertung_klein.sql — Paket H1 „Härtung klein“ (2026-10-02). Ein Paket, eine Nummer: die
+-- Abschnitte kamen Commit für Commit dazu, bevor die Datei irgendwo angewendet war. Mehrfach
+-- ausführbar (IF NOT EXISTS, CREATE OR REPLACE, Nachtrag nur für Zeilen ohne Wert).
+--
+-- 1. Enrollment-Token befristen (docs/betrieb/agent-sicherheit.md §9.3 Nr. 6). Bisher durfte
+--    expires_at NULL sein („läuft nie ab“). Jetzt:
+--    - Profile ohne Ablauf bekommen ihn nachgetragen. Aktive (enabled, nicht widerrufen): Ausstellung
+--      + 90 Tage, aber mindestens heute + 7 Tage — ein laufender Rollout bricht nicht über Nacht ab.
+--      Inaktive (widerrufen oder abgeschaltet): Ausstellung + 90 Tage. Je Profil ein Verlaufseintrag.
+--    - expires_at ist Pflicht (NOT NULL), Vorgabe 30 Tage wie Formular und Download
+--      (lib/enrollment-expiry.js).
+--    - Trigger BEFORE INSERT: kein NULL und höchstens 90 Tage ab created_at — fängt jeden künftigen
+--      Schreibweg, auch Skripte und Seeds. Bewusst nur beim Anlegen: ein nachgetragenes Altprofil
+--      (Ausstellung lange her, Ablauf heute + 7) muss beim Registrieren (use_count) änderbar bleiben.
+--    Alle Fristen in Stunden (24 × n), nicht in Kalendertagen: 'interval 90 days' hängt an der
+--    Zeitzone der Sitzung und wäre über die Sommerzeit-Umstellung eine Stunde länger oder kürzer —
+--    der Trigger lehnte dann im Frühjahr ein Formular mit genau 90 Tagen ab. Eine Minute Toleranz für
+--    die Uhr zwischen App und Datenbank.
+--    Registrierte Agenten sind nicht betroffen: ihr Credential ist kein Enrollment-Token.
+
+WITH fixed AS (
+  UPDATE rmm_enrollment_profiles p
+     SET expires_at = CASE
+           WHEN p.enabled AND p.revoked_at IS NULL
+             THEN GREATEST(p.created_at + make_interval(hours => 24 * 90), now() + make_interval(hours => 24 * 7))
+           ELSE p.created_at + make_interval(hours => 24 * 90)
+         END
+   WHERE p.expires_at IS NULL
+  RETURNING p.id, p.customer_id, p.name, p.expires_at, (p.enabled AND p.revoked_at IS NULL) AS active
+)
+INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+SELECT f.customer_id, COALESCE(c.name, ''), 'rmm_enrollment_profiles', f.name, 'updated',
+       CASE WHEN f.active
+         THEN 'Migration 068: Enrollment-Token hatte kein Ablaufdatum — gilt jetzt bis '
+              || to_char(f.expires_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY')
+              || ' (höchstens 90 Tage ab Ausstellung, mindestens 7 Tage ab heute). Bereits registrierte Agenten sind nicht betroffen.'
+         ELSE 'Migration 068: Ablaufdatum nachgetragen ('
+              || to_char(f.expires_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY')
+              || '); der Zugang war bereits widerrufen oder abgeschaltet.'
+       END,
+       'system'
+  FROM fixed f
+  LEFT JOIN customers c ON c.id = f.customer_id;
+
+ALTER TABLE rmm_enrollment_profiles ALTER COLUMN expires_at SET DEFAULT (now() + make_interval(hours => 24 * 30));
+ALTER TABLE rmm_enrollment_profiles ALTER COLUMN expires_at SET NOT NULL;
+
+CREATE OR REPLACE FUNCTION rmm_enrollment_expiry_guard() RETURNS trigger AS $$
+BEGIN
+  IF NEW.expires_at IS NULL THEN
+    RAISE EXCEPTION 'Enrollment-Token ohne Ablaufdatum sind nicht erlaubt (Migration 068).';
+  END IF;
+  IF NEW.expires_at > COALESCE(NEW.created_at, now()) + make_interval(hours => 24 * 90, mins => 1) THEN
+    RAISE EXCEPTION 'Enrollment-Token sind höchstens 90 Tage ab Ausstellung gültig (Migration 068).';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_rmm_enrollment_expiry ON rmm_enrollment_profiles;
+CREATE TRIGGER trg_rmm_enrollment_expiry BEFORE INSERT ON rmm_enrollment_profiles
+  FOR EACH ROW EXECUTE FUNCTION rmm_enrollment_expiry_guard();

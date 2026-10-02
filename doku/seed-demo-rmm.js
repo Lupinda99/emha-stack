@@ -30,6 +30,8 @@
 
 const nodeCrypto = require("crypto");
 const { encryptField, fieldAad } = require("./crypto-fields");
+// Grenze der Enrollment-Token (Paket H1): ohne npm-Pakete ladbar, gilt auch im Trockenlauf.
+const enrollmentExpiry = require("./lib/enrollment-expiry");
 
 const ACTOR = "seed-demo";
 const MIN = 60000;
@@ -1056,24 +1058,33 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   };
 
   // --- Registrierungs-Profile -------------------------------------------------------------------
-  const profile = await w.ins("rmm_enrollment_profiles", (() => {
+  // Dieselbe Grenze wie der Trigger aus Migration 068 (höchstens 90 Tage ab Ausstellung, nie ohne
+  // Ablauf) — schon im Trockenlauf geprüft, damit ein Demo-Wert nicht erst in der Datenbank scheitert.
+  const capped = (row) => {
+    if (!enrollmentExpiry.withinCap(row.created_at, row.expires_at)) throw new Error(`Demo-Profil „${row.name}“ verletzt die 90-Tage-Grenze der Enrollment-Token`);
+    return row;
+  };
+  const profile = await w.ins("rmm_enrollment_profiles", capped((() => {
     const token = enrollToken();
     return {
       customer_id: customerId, location_id: locations.get(sc.profile.location) || null, name: sc.profile.name,
       token_hash: nodeCrypto.createHash("sha256").update(token).digest("hex"),
       token_enc: seal("rmm_enrollment_profiles", "token_enc", token),
-      expires_at: inMin(60 * 24 * 60), max_uses: 25, use_count: sc.profile.uses, last_used_at: at(5 * 24 * 60),
-      created_by: TECH.a, created_at: at(80 * 24 * 60), default_role: "", purpose: "Arbeitsplätze und Server", auto_approve: false,
+      // Höchstens 90 Tage ab Ausstellung (Migration 068, Trigger): ausgestellt vor 60, gültig noch 25 Tage.
+      expires_at: inMin(25 * 24 * 60), max_uses: 25, use_count: sc.profile.uses, last_used_at: at(5 * 24 * 60),
+      created_by: TECH.a, created_at: at(60 * 24 * 60), default_role: "", purpose: "Arbeitsplätze und Server", auto_approve: false,
     };
-  })());
+  })()));
   if (sc.revokedProfile) {
     const token = enrollToken();
-    await w.ins("rmm_enrollment_profiles", {
+    await w.ins("rmm_enrollment_profiles", capped({
       customer_id: customerId, location_id: locations.get(sc.revokedProfile.location) || null, name: sc.revokedProfile.name,
       token_hash: nodeCrypto.createHash("sha256").update(token).digest("hex"),
       token_enc: seal("rmm_enrollment_profiles", "token_enc", token),
       enabled: false, revoked_at: at(200 * 24 * 60), use_count: 7, created_by: TECH.c, created_at: at(500 * 24 * 60), auto_approve: true,
-    });
+      // Ablauf Pflicht (Migration 068): 60 Tage nach der Ausstellung, lange vor dem Widerruf.
+      expires_at: at(440 * 24 * 60),
+    }));
   }
 
   // --- Agenten -------------------------------------------------------------------------------------

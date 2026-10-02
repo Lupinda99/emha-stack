@@ -28,6 +28,7 @@ const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./cr
 const rmmReconcile = require("./lib/rmm-reconcile");
 // Resttage der Fristen (daysUntil, Berliner Kalendertag) — ebenfalls ohne node_modules.
 const assets = require("./assets");
+const enrollmentExpiry = require("./lib/enrollment-expiry");
 
 // Dienst-Token (Paket service-auth, lib/service-auth.js) mit erlaubten Absendern `allow`; im
 // Übergang das gemeinsame Geheimnis (zeitkonstant, unter SERVICE_AUTH_STRICT=1 nicht mehr).
@@ -755,12 +756,13 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
          FROM rmm_sync_suggestions s JOIN customers c ON c.id = s.customer_id AND c.deleted_at IS NULL
         WHERE s.status = 'pending' GROUP BY s.customer_id`
     ),
-    // Enrollment-Profile, die eine Handlung verlangen (Wunsch 7 des RMM-Agenten, AP-8):
-    //  - ohne Ablaufdatum: gilt bis jemand es widerruft (info),
-    //  - läuft in < 7 Tagen ab UND es hängen noch Agenten daran: das Rollout-Paket auf der
-    //    Freigabe wird unbrauchbar, sobald der Token abläuft (warning),
+    // Enrollment-Profile, die eine Handlung verlangen (Wunsch 7 des RMM-Agenten, AP-8; Paket H1):
+    //  - läuft in den nächsten 7 Tagen ab: das Rollout-Paket auf der Freigabe wird danach
+    //    unbrauchbar — warning, wenn noch Agenten daran hängen, sonst info,
     //  - älter als 30 Tage: das Paket auf der Freigabe trägt einen alten Token im Klartext,
-    //    Betriebsregel „Installationspakete nach spätestens 30 Tagen ersetzen" (info).
+    //    Betriebsregel „Installationspakete nach spätestens 30 Tagen ersetzen" (info),
+    //  - ohne Ablaufdatum (info): seit Migration 068 ausgeschlossen, bleibt als Rückfall.
+    // Schon abgelaufene Zugänge sind keine Aufgabe mehr (der Server lehnt sie ohnehin ab).
     pool.query(
       `SELECT p.id, p.name, p.customer_id, p.created_at, p.expires_at,
               (SELECT count(*)::int FROM rmm_agents a WHERE a.profile_id = p.id AND a.status <> 'revoked') AS agent_count,
@@ -768,6 +770,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
               (p.created_at < now() - interval '30 days')                                                   AS stale_package
          FROM rmm_enrollment_profiles p JOIN customers c ON c.id = p.customer_id AND c.deleted_at IS NULL
         WHERE p.enabled AND p.revoked_at IS NULL
+          AND (p.expires_at IS NULL OR p.expires_at > now())
           AND (p.expires_at IS NULL
                OR p.expires_at < now() + interval '7 days'
                OR p.created_at < now() - interval '30 days')
@@ -953,30 +956,33 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       });
       continue;
     }
-    // „Rollout-Paket erneuern": entweder der Token läuft demnächst ab (und Geräte hängen daran),
-    // oder das Paket auf der Freigabe ist älter als die 30-Tage-Regel.
-    const dringend = p.expires_soon && p.agent_count > 0;
-    if (!dringend && !p.stale_package) continue;
+    // „Rollout-Paket erneuern": entweder der Token läuft in den nächsten 7 Tagen ab (Paket H1: auch
+    // ohne angehängte Agenten — ein ausgerolltes Paket wartet vielleicht noch auf Geräte; dann info),
+    // oder das Paket auf der Freigabe ist älter als die 30-Tage-Regel. Die Restzeit als Wort nach
+    // Berliner Kalendertag (lib/enrollment-expiry.js), wie in der Liste beim Kunden.
+    if (!p.expires_soon && !p.stale_package) continue;
+    const used = p.agent_count > 0;
+    const dringend = p.expires_soon && used;
+    const left = p.expires_soon ? enrollmentExpiry.expiryInfo(p.expires_at, Date.now()) : null;
+    const until = left ? new Date(p.expires_at).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" }) : "";
     items.push({
       id: `doku:enrollment-renew:${p.id}`,
       severity: dringend ? "warning" : "info",
       module: "doku",
       customer: attentionCustomer(index, p.customer_id),
       object: { type: "Enrollment-Profil", label: p.name, url },
-      problem: dringend
-        ? `Rollout-Paket erneuern — Token läuft am ${new Date(p.expires_at).toISOString().slice(0, 10)} ab, ${p.agent_count} ${
-            p.agent_count === 1 ? "Agent hängt" : "Agenten hängen"
-          } daran`
+      problem: left
+        ? `Rollout-Paket erneuern — Enrollment-Token ${left.word} (${until})${used ? `, ${p.agent_count} ${p.agent_count === 1 ? "Agent hängt" : "Agenten hängen"} daran` : ""}`
         : "Rollout-Paket erneuern — älter als 30 Tage",
       since: p.created_at ? new Date(p.created_at).toISOString() : null,
-      impact: dringend
+      impact: left
         ? "Nach Ablauf lehnt der Server neue Installationen aus diesem Paket ab."
         : "Das Paket auf der Freigabe trägt einen alten Token im Klartext.",
       owner: null,
       ownerName: null,
       action: { label: "Agenten ansehen", url },
       kind: "frist",
-      dueAt: dringend ? new Date(p.expires_at).toISOString() : null,
+      dueAt: left ? new Date(p.expires_at).toISOString() : null,
     });
   }
 

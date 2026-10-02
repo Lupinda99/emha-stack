@@ -3357,95 +3357,10 @@ app.get("/api/agent/download/:kind", async (req, res) => {
 // damit eine Rechtevergabe und keine Kleinigkeit — deshalb admin-gebunden, und deshalb wird jede
 // Ausstellung und jeder Widerruf auditiert.
 
-app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
-  // Befund 1: die Liste selbst enthält keinen Token, aber sehr wohl, welche Zugänge es gibt,
-  // wie oft sie benutzt wurden und wie sie heißen. Mindestens rmm.view — die Dateien darunter
-  // (msi/package/script) verlangen das deutlich schwerere rmm.enrollment.manage.
-  if (!requirePermission(req, res, "rmm.view")) return;
-  const { rows } = await pool.query(
-    `SELECT p.id, p.name, p.location_id, p.enabled, p.expires_at, p.max_uses, p.use_count,
-            p.last_used_at, p.revoked_at, p.created_by, p.created_at, p.auto_approve, p.purpose, p.token_hash, p.token_enc, p.customer_id,
-            COALESCE(l.name, '') AS location_name,
-            (SELECT count(*) FROM rmm_agents a WHERE a.profile_id = p.id) AS agent_count
-       FROM rmm_enrollment_profiles p
-       LEFT JOIN locations l ON l.id = p.location_id
-      WHERE p.customer_id = $1
-      ORDER BY p.created_at DESC`,
-    [req.params.id]
-  );
-  // Rollout-Fortschritt (Tiefen-Audit A8, P0-5): letzte 24 h, wartend, abgewiesen (429).
-  const stats = await enrollGuard.profileStats(pool, rows.map((r) => r.id));
-  for (const r of rows) {
-    const st = stats.get(r.id) || { last24h: 0, pending: 0 };
-    const rej = enrollGuard.rejectedFor(r.token_hash);
-    Object.assign(r, { enrolled_24h: st.last24h, pending: st.pending, rejected_429: rej ? rej.n : 0 }, packageAvailability(r));
-    delete r.token_hash;
-    delete r.token_enc;
-  }
-  res.json({ items: rows });
-});
-
-app.post("/api/customers/:id/enrollment-profiles", rateLimit.perUser(10, "enrollment", currentUser), async (req, res) => {
-  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
-
-  const customerId = Number(req.params.id);
-  const { rows: cust } = await pool.query(`SELECT name FROM customers WHERE id = $1`, [customerId]);
-  if (cust.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
-
-  const name = String(req.body?.name || "").trim().slice(0, 120) || "Standard";
-  const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
-  // Ein Standort muss zu diesem Kunden gehören — sonst könnte ein Token Geräte in die
-  // Dokumentation eines fremden Kunden einliefern.
-  if (locationId) {
-    const { rows } = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [
-      locationId, customerId,
-    ]);
-    if (rows.length === 0) return res.status(400).json({ error: "Standort gehört nicht zu diesem Kunden." });
-  }
-
-  // AP-8 (Sicherheitsbericht 2026-09-22): ein Enrollment-Token ist eine Rechtevergabe mit
-  // Klartext-Kopie im Installationspaket. Unbefristet ausstellen war bisher möglich (leeres Feld
-  // = `null` = „läuft nie ab") und ist genau der Zustand, den der Bericht als offene Flanke
-  // nennt. Ab hier ist die Gültigkeit Pflicht und auf 1 bis 90 Tage begrenzt — abgelehnt wird
-  // VOR jedem Schreibvorgang, als eigener Schritt (Bauregel 16), nicht stillschweigend korrigiert.
-  const days = Number(req.body?.expiresInDays);
-  if (!Number.isInteger(days) || days < 1 || days > 90) {
-    return res.status(400).json({ error: "Gültigkeit muss zwischen 1 und 90 Tagen liegen." });
-  }
-  const expiresAt = new Date(Date.now() + days * 86400000);
-  const maxUses = Number.isFinite(Number(req.body?.maxUses)) && Number(req.body.maxUses) > 0
-    ? Number(req.body.maxUses) : null;
-  // P0-5: neue Agenten warten standardmäßig auf Freigabe. Nur ausdrücklich true schaltet das ab.
-  const autoApprove = req.body?.autoApprove === true;
-
-  const token = agentApi.newToken();
-  const { rows } = await pool.query(
-    `INSERT INTO rmm_enrollment_profiles
-       (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by, auto_approve)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-    [
-      customerId, locationId, name,
-      agentApi.sha256(token),
-      // Der Hash bleibt der Ausweis; die verschluesselte Kopie existiert allein dafuer, dass sich
-      // das Installationsskript spaeter noch einmal erzeugen laesst (siehe Migration 004).
-      encryptField(token, fieldAad("rmm_enrollment_profiles", "token_enc", customerId)),
-      expiresAt, maxUses, currentUser(req), autoApprove,
-    ]
-  );
-
-  await logAudit(pool, {
-    customerId,
-    customerName: cust[0].name,
-    entityType: "rmm_enrollment_profiles",
-    entityName: name,
-    action: "created",
-    detail: `Enrollment-Token ausgestellt${expiresAt ? `, gültig bis ${expiresAt.toISOString().slice(0, 10)}` : ""}; neue Agenten ${autoApprove ? "sofort aktiv" : "warten auf Freigabe"}`,
-    actor: currentUser(req),
-  });
-
-  // Der Klartext existiert nur in dieser einen Antwort. Gespeichert ist ausschließlich der Hash;
-  // ein verlorener Token lässt sich nicht nachschlagen, nur ersetzen.
-  res.json({ id: rows[0].id, token });
+// Liste und Ausstellen (Gültigkeit Pflicht, 1–90 Tage, Vorgabe 30): lib/enrollment-routes.js (Paket H1).
+require("./lib/enrollment-routes").register(app, {
+  pool, requirePermission, rateLimit, currentUser, logAudit, encryptField, fieldAad, agentApi, enrollGuard,
+  packageAvailability: (row) => packageAvailability(row),
 });
 
 app.post("/api/enrollment-profiles/:id/revoke", async (req, res) => {
@@ -4250,7 +4165,8 @@ function sendMsiWithToken(res, { customerName, locationName, token }) {
 // erzeugt und danach jahrelang weiterverwendet; ohne Ablauf bleibt es unbefristet gültig, und ein
 // einmal aus einem Installationspaket abgeflossener Token bleibt es ebenso. 30 Tage reichen für
 // jeden realen Rollout — läuft er länger, legt der nächste Download automatisch einen neuen an.
-const AUTO_TOKEN_DAYS = 30;
+// Dieselbe Vorgabe wie das Formular (lib/enrollment-expiry.js, Paket H1).
+const AUTO_TOKEN_DAYS = require("./lib/enrollment-expiry").DEFAULT_DAYS;
 
 // Ein Profil taugt nur, wenn sein Token die Form hat, die agent-api beim Registrieren annimmt.
 // Der Demo-Seed legte bis 2026-09-28 Tokens ohne "emha_" an; das neueste Profil eines Standorts
@@ -4291,7 +4207,7 @@ async function tokenForLocation(customerId, locationId, actor, mayManage) {
       WHERE customer_id = $1
         AND location_id IS NOT DISTINCT FROM $2
         AND enabled AND revoked_at IS NULL
-        AND (expires_at IS NULL OR expires_at > now())
+        AND expires_at > now()
         AND token_enc <> ''
       ORDER BY created_at DESC`,
     [customerId, locationId]
