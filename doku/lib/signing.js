@@ -8,7 +8,8 @@
 //
 // Hier liegt alles, was die Routen (signing-routes.js), die Warteschlange (command-queue.js) und die
 // Agent-API brauchen:
-//   Modus       signedCommands aus der effektiven Richtlinie (off | warn | enforce, Vorgabe off)
+//   Modus       signedCommands aus der effektiven Richtlinie (off | warn | enforce, Vorgabe off), mindestens
+//               aber der offline signierte Mindestmodus der Vertrauensliste (min_mode, effectiveMode)
 //   Tor         refusal(): in enforce keine signaturpflichtigen Typen an Agenten < 2.8 (Versionsmatrix),
 //               keine unsignierte Skriptversion (Automatik wie Hand) — gateReason/gate
 //   Anlegen     enqueue(): Befehlssignatur nötig → awaiting_signature mit Nutzlast (decideCommand),
@@ -33,6 +34,8 @@ const MODE_RANK = { off: 0, warn: 1, enforce: 2 };
 const SIGN_WINDOW_MINUTES = 5;
 const MAX_KEYS_PER_USER = 10;
 const TRUST_CACHE_MS = 30 * 1000;
+// Eine Vertrauensliste darf höchstens so weit in der Zukunft stehen (Review N4; Agent: TrustListStore.FutureTolerance).
+const TRUST_FUTURE_MS = 10 * 60 * 1000;
 const RELEASE_PEM_FILE = path.join(__dirname, "..", "agent-update-public.pem");
 const MODE_WORDS = { off: "aus", warn: "warnen", enforce: "erzwingen" };
 
@@ -234,13 +237,16 @@ function etagOf(list, sig) {
   return `"${verify.sha256Hex(`${verify.canonicalize(list)}\n${sig}`).slice(0, 32)}"`;
 }
 
-// Unsignierter Export (Format §1): alle registrierten Schlüssel, widerrufene mit Zeitpunkt.
-function buildTrustlist(rows, { rpId: rp = rpId(), now = new Date() } = {}) {
+// Unsignierter Export (Format §1): alle registrierten Schlüssel, widerrufene mit Zeitpunkt. minMode
+// (Review M3): signierter Mindestmodus — nur wenn strenger als „off“ als Feld min_mode in der Liste
+// (fehlt das Feld, gilt „off“; so bleibt der Export ohne Mindestmodus genau wie bisher).
+function buildTrustlist(rows, { rpId: rp = rpId(), now = new Date(), minMode = "off" } = {}) {
   const sorted = [...rows].sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || String(a.kid).localeCompare(String(b.kid)));
   return {
     v: 1,
     rp_id: rp,
     generated_at: new Date(now).toISOString(),
+    ...(minMode && minMode !== "off" ? { min_mode: minMode } : {}),
     keys: sorted.map((r) => ({
       kid: r.kid, user: r.username, alg: "ES256", spki: r.spki, name: r.name,
       created_at: new Date(r.created_at).toISOString(),
@@ -307,6 +313,19 @@ async function currentEtag(db) {
   }
 }
 
+// Signierter Mindestmodus der geltenden Vertrauensliste (Review M3, Format §1 min_mode): „off“ ohne gültige
+// Liste oder ohne Feld. Die Agenten 2.8 rechnen genauso (CommandRunner.CheckSignature) — der Server richtet
+// Tor, Automatik und Anzeige danach, damit er nichts anlegt, was das Gerät ablehnt.
+async function trustMinMode(db) {
+  const { list } = await loadTrust(db);
+  return list && MODES.includes(list.minMode) ? list.minMode : "off";
+}
+
+// Wirksamer Modus = der strengere von Richtlinie (modeOf) und Mindestmodus der Vertrauensliste.
+async function effectiveMode(db, eff) {
+  return strictest([modeOf(eff), await trustMinMode(db)]);
+}
+
 // Sicht des Servers: hochgeladene Liste, dazu alles, was hier widerrufen ist (sofort wirksam; die
 // Agenten erfahren es mit der nächsten signierten Liste).
 async function serverTrust(db) {
@@ -351,7 +370,8 @@ async function versionSignatureState(db, versionId, trust = undefined) {
 async function gate(db, { agent, type, params = {}, effOf }) {
   const required = commandState.signatureRequired(type, serverClass(agent));
   if (!required) return { required: false, mode: "off", kind: commandState.signatureKind(type), refuse: null };
-  const mode = modeOf(await effOf());
+  // Wirksamer Modus: Richtlinie oder signierter Mindestmodus der Vertrauensliste, der strengere (Review M3).
+  const mode = await effectiveMode(db, await effOf());
   const kind = commandState.signatureKind(type);
   let vs = { signed: false };
   if (kind === "script" && mode !== "off") vs = await versionSignatureState(db, params && params.versionId);
@@ -384,7 +404,7 @@ async function libraryMode(db, customerId = null) {
       WHERE p.settings ? 'signedCommands'
         AND ($1::int IS NULL OR p.scope IN ('global', 'role') OR COALESCE(p.customer_id, l.customer_id, d.customer_id) = $1)`,
     [customerId]);
-  return strictest(rows.map((r) => r.m));
+  return strictest([...rows.map((r) => r.m), await trustMinMode(db)]);
 }
 
 // Wie viele Schlüssel tragen „erzwingen"? Aktiv in der hochgeladenen Liste UND hier nicht widerrufen.
@@ -551,7 +571,7 @@ async function releaseUnsigned(db, { commandId, user, logAudit = null }) {
   if (cmd.status !== "awaiting_signature") return { status: 409, error: `Der Befehl wartet nicht (mehr) auf eine Signatur (${cmd.status}).` };
   const agent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1`, [cmd.agent_id])).rows[0];
   if (!agent) return { status: 404, error: "Agent nicht gefunden." };
-  const mode = modeOf(await require("../policy-store").effectiveForAgent(db, agent));
+  const mode = await effectiveMode(db, await require("../policy-store").effectiveForAgent(db, agent));
   if (mode !== "warn") return { status: 409, error: `Ohne Signatur geht es nur im Modus „warnen" — hier gilt „${MODE_WORDS[mode]}".` };
   const rmmHold = require("./rmm-hold");
   const risk = await rmmHold.decideCommand(db, { agent, type: cmd.type, params: cmd.params || {}, source: cmd.source || "manual" });
@@ -773,17 +793,33 @@ async function revokeKey(db, { id, user, admin = false, reason = "", logAudit = 
 
 // --- Vertrauensliste exportieren und hochladen ------------------------------------------------------
 
-async function exportTrustlist(db, { now = new Date() } = {}) {
+// minMode (Review M3): signierter Mindestmodus für alle Agenten. Ablehnend geprüft: nur off|warn|enforce,
+// „erzwingen“ nur mit mindestens zwei aktiven Schlüsseln (Zweitschlüssel-Prinzip wie in der Richtlinie).
+// Liefert { status, error } oder { status: 200, list }.
+async function exportTrustlist(db, { now = new Date(), minMode = "off" } = {}) {
+  if (!MODES.includes(minMode)) return { status: 400, error: "Mindestmodus: nur „aus“, „warnen“ oder „erzwingen“." };
   const rows = (await db.query(`SELECT kid, username, spki, name, created_at, revoked_at FROM rmm_signing_keys ORDER BY created_at, id`)).rows;
-  return buildTrustlist(rows, { rpId: rpId(), now });
+  const active = rows.filter((r) => !r.revoked_at).length;
+  if (minMode === "enforce" && active < 2) {
+    return { status: 400, error: `Mindestmodus „erzwingen“ braucht mindestens zwei aktive Schlüssel (jetzt: ${active}) — sonst sperrt ein verlorener Schlüssel jedes Gerät. Zweiten Schlüssel registrieren oder zunächst „warnen“ wählen.` };
+  }
+  return { status: 200, list: buildTrustlist(rows, { rpId: rpId(), now, minMode }) };
 }
 
 // signed: { trustlist, sig, signed_at } (Objekt, wie sign-trustlist.mjs es schreibt).
-async function uploadTrustlist(db, { signed, user, logAudit = null }) {
+async function uploadTrustlist(db, { signed, user, logAudit = null, now = new Date() }) {
   const r = verify.verifyTrustlist(signed, releasePem());
   if (!r.ok) return { status: 400, error: `Vertrauensliste abgelehnt: ${r.error}.` };
   const list = r.list;
   if (list.rpId !== rpId()) return { status: 400, error: `Vertrauensliste abgelehnt: rp_id ${list.rpId} gehört nicht zu dieser Installation (${rpId()}).` };
+  // Stand in der Zukunft (Review N4): eine solche Liste ließe die Agenten jede spätere, echte Liste als
+  // „älter“ ablehnen (Rückspielschutz) — ein Widerruf käme nicht mehr an. Der Export setzt die Serverzeit.
+  if (list.generatedAt.getTime() > now.getTime() + TRUST_FUTURE_MS) {
+    return { status: 400, error: `Vertrauensliste abgelehnt: Stand ${list.generatedAt.toISOString()} liegt in der Zukunft — Liste neu exportieren und signieren.` };
+  }
+  if (list.minMode === "enforce" && list.keys.filter((k) => k.active).length < 2) {
+    return { status: 400, error: "Vertrauensliste abgelehnt: Mindestmodus „erzwingen“ braucht mindestens zwei aktive Schlüssel in der Liste." };
+  }
   const raw = signed.trustlist;
   const rawKeys = Array.isArray(raw.keys) ? raw.keys : [];
   const foreign = rawKeys.filter((k) => !k || k.alg !== "ES256");
@@ -791,6 +827,12 @@ async function uploadTrustlist(db, { signed, user, logAudit = null }) {
   const cur = await loadTrust(db, { fresh: true });
   if (cur.list && list.generatedAt < cur.list.generatedAt) {
     return { status: 409, error: `Vertrauensliste abgelehnt: Stand ${list.generatedAt.toISOString()} ist älter als der geltende (${cur.list.generatedAt.toISOString()}) — Agenten lehnten sie als Rückspiel ab.` };
+  }
+  // Gleicher Stand, anderer Inhalt (Review M3): zwischen zwei so signierten Listen könnte ein übernommener
+  // Server hin und her schalten (z. B. auf den schwächeren Mindestmodus). Jeder Export hat einen eigenen
+  // Stand; dieselbe Liste noch einmal signiert (anderer sig, gleicher Inhalt) bleibt erlaubt. Agent: ebenso.
+  if (cur.list && list.generatedAt.getTime() === cur.list.generatedAt.getTime() && verify.canonicalize(raw) !== verify.canonicalize(cur.row.body)) {
+    return { status: 409, error: "Vertrauensliste abgelehnt: gleicher Stand wie die geltende, aber anderer Inhalt — Liste neu exportieren und signieren." };
   }
   const kids = list.keys.map((k) => k.kid);
   const known = new Map((await db.query(
@@ -815,11 +857,11 @@ async function uploadTrustlist(db, { signed, user, logAudit = null }) {
   if (logAudit) {
     await logAudit(db, {
       entityType: "rmm_trustlist", entityName: `Stand ${list.generatedAt.toISOString()}`, action: "trustlist-uploaded",
-      detail: `Vertrauensliste hochgeladen: ${active} aktive von ${list.keys.length} Schlüsseln, Stand ${list.generatedAt.toISOString()}, ETag ${etag.slice(1, 9)}… — Agenten holen sie mit dem nächsten Heartbeat.`,
+      detail: `Vertrauensliste hochgeladen: ${active} aktive von ${list.keys.length} Schlüsseln, Mindestmodus „${MODE_WORDS[list.minMode] || "aus"}“, Stand ${list.generatedAt.toISOString()}, ETag ${etag.slice(1, 9)}… — Agenten holen sie mit dem nächsten Heartbeat.`,
       actor: user,
     });
   }
-  return { status: 200, ok: true, etag, active, total: list.keys.length };
+  return { status: 200, ok: true, etag, active, total: list.keys.length, minMode: list.minMode };
 }
 
 // --- Aufräumen ---------------------------------------------------------------------------------------
@@ -932,10 +974,12 @@ async function overview(db, { user, admin = false }) {
     rpId: rpId(), origin: originUrl(), admin, user,
     usable: (await usableKeys(db, user)).length,
     keys, modes: modeCounts,
+    // Signierter Mindestmodus der geltenden Liste (Review M3): gilt für alle Agenten 2.8, egal was die Richtlinie sagt.
+    minMode: list ? list.minMode : "off",
     trustlist: list ? {
       present: true, generatedAt: list.generatedAt.toISOString(), signedAt: list.signedAt || "",
       uploadedAt: t.row.uploaded_at, uploadedBy: t.row.uploaded_by, etag: t.etag,
-      activeKeys: list.keys.filter((k) => k.active).length, totalKeys: list.keys.length,
+      activeKeys: list.keys.filter((k) => k.active).length, totalKeys: list.keys.length, minMode: list.minMode,
     } : { present: false, invalid: t.invalid || null },
     enforceKeys: list ? await enforceKeyCount(db) : 0,
   };
@@ -962,10 +1006,10 @@ async function overview(db, { user, admin = false }) {
 }
 
 module.exports = {
-  MODES, MODE_WORDS, SIGN_WINDOW_MINUTES, MAX_KEYS_PER_USER,
+  MODES, MODE_RANK, MODE_WORDS, SIGN_WINDOW_MINUTES, MAX_KEYS_PER_USER, TRUST_FUTURE_MS,
   configure, rpId, originUrl, originHost, releasePem,
   serverClass, modeOf, strictest, gateReason, unboundCmdArgument, cmdArgumentRefusal, decideCommand, newNonce, commandPayload, scriptPayload, etagOf, buildTrustlist, displayOf,
-  loadTrust, invalidateTrust, currentEtag, serverTrust, usableKeys, versionSignatureState, gate, recordBlock, libraryMode, enforceKeyCount,
+  loadTrust, invalidateTrust, currentEtag, serverTrust, trustMinMode, effectiveMode, usableKeys, versionSignatureState, gate, recordBlock, libraryMode, enforceKeyCount,
   identityOf, prepareAwaiting, awaitingResponse, contextFrom, noteAgentRejection,
   acceptCommandSignature, releaseUnsigned, versionRow, versionSigning, acceptVersionSignature,
   issueChallenge, takeChallenge, checkKeyName, registrationOptions, finishRegistration, revokeKey,

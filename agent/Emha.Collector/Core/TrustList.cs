@@ -20,21 +20,36 @@ namespace Emha.Collector.Core;
 // Zusätzlich zum Format (Agent-Seite): eine Liste, deren generated_at ÄLTER ist als die schon
 // angenommene, wird abgelehnt. Sonst könnte ein übernommener Server eine alte, gültig signierte
 // Liste zurückspielen, in der ein inzwischen widerrufener (gestohlener) Schlüssel noch aktiv ist.
+// Ebenso eine, deren generated_at mehr als 10 min in der Zukunft liegt (Review N4): sie ließe jede
+// spätere, echte Liste als „älter“ scheitern — ein Widerruf käme nicht mehr an. Und eine mit GLEICHEM
+// Stand, aber anderem Inhalt (Review M3): zwischen zwei solchen könnte der Server hin und her schalten.
+//
+// min_mode (Review M3, optional): signierter Mindestmodus off|warn|enforce. Fehlt das Feld, gilt „off“;
+// jeder andere Wert macht die Liste ungültig. Der wirksame Signaturmodus ist der strengere von Richtlinie
+// und min_mode (SignaturePolicy.EffectiveMode) — den Mindestmodus kann ein übernommener Server nicht
+// senken, weil er mitsigniert ist.
 internal sealed class TrustList
 {
+    public static readonly string[] MinModes = { "off", "warn", "enforce" };
+
     public int V { get; }
     public string RpId { get; }
     public DateTime GeneratedAtUtc { get; }
     public IReadOnlyList<TrustKey> Keys { get; }
     public string SignedAt { get; }
+    public string MinMode { get; }
+    // Das signierte kanonische JSON von trustlist — zum Vergleich zweier Listen mit gleichem Stand.
+    internal string Canonical { get; }
 
-    private TrustList(int v, string rpId, DateTime generatedAtUtc, IReadOnlyList<TrustKey> keys, string signedAt)
+    private TrustList(int v, string rpId, DateTime generatedAtUtc, IReadOnlyList<TrustKey> keys, string signedAt, string minMode, string canonical)
     {
         V = v;
         RpId = rpId;
         GeneratedAtUtc = generatedAtUtc;
         Keys = keys;
         SignedAt = signedAt;
+        MinMode = minMode;
+        Canonical = canonical;
     }
 
     public int ActiveCount => Keys.Count(k => k.RevokedAt is null);
@@ -75,7 +90,7 @@ internal sealed class TrustList
                 return Fail("Signatur passt nicht zum Release-Schlüssel");
 
             var signedAt = root.TryGetProperty("signed_at", out var sa) && sa.ValueKind == JsonValueKind.String ? sa.GetString() ?? "" : "";
-            return Parse(list, signedAt);
+            return Parse(list, signedAt, canonical);
         }
         catch (JsonException ex)
         {
@@ -105,13 +120,20 @@ internal sealed class TrustList
         }
     }
 
-    private static VerifyResult Parse(JsonElement list, string signedAt)
+    private static VerifyResult Parse(JsonElement list, string signedAt, string canonical)
     {
         if (!list.TryGetProperty("v", out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var version) || version != 1)
             return Fail("Version (v) ist nicht 1");
         var rpId = Str(list, "rp_id").Trim();
         if (!IsHostName(rpId)) return Fail("rp_id fehlt oder ist kein Hostname");
         if (!TryTime(Str(list, "generated_at"), out var generated)) return Fail("generated_at fehlt oder ist kein Zeitpunkt");
+        var minMode = "off";
+        if (list.TryGetProperty("min_mode", out var mm))
+        {
+            var s = mm.ValueKind == JsonValueKind.String ? mm.GetString() : null;
+            if (s is null || !MinModes.Contains(s, StringComparer.Ordinal)) return Fail("min_mode ist weder off, warn noch enforce");
+            minMode = s;
+        }
         if (!list.TryGetProperty("keys", out var keysEl) || keysEl.ValueKind != JsonValueKind.Array) return Fail("keys fehlt");
 
         var keys = new List<TrustKey>();
@@ -138,7 +160,7 @@ internal sealed class TrustList
             }
             keys.Add(new TrustKey(kid, Str(k, "user"), Str(k, "name"), spki, revoked));
         }
-        return new VerifyResult(new TrustList(version, rpId.ToLowerInvariant(), generated, keys, signedAt), "");
+        return new VerifyResult(new TrustList(version, rpId.ToLowerInvariant(), generated, keys, signedAt, minMode, canonical), "");
     }
 
     private static bool IsP256(byte[] spki)
@@ -225,7 +247,7 @@ internal sealed class TrustListStore
                 _current = r.List;
                 _etag = File.Exists(etagFile) ? File.ReadAllText(etagFile).Trim() : "";
             }
-            return $"Vertrauensliste geladen ({r.List!.ActiveCount} aktive Schlüssel, Stand {r.List.GeneratedAtUtc:yyyy-MM-dd HH:mm} UTC)";
+            return $"Vertrauensliste geladen ({r.List!.ActiveCount} aktive Schlüssel, Mindestmodus {r.List.MinMode}, Stand {r.List.GeneratedAtUtc:yyyy-MM-dd HH:mm} UTC)";
         }
         catch (Exception ex)
         {
@@ -235,20 +257,32 @@ internal sealed class TrustListStore
 
     public enum Outcome { Accepted, Unchanged, Rejected }
 
-    // Neue Antwort des Servers. Nur eine gültige, nicht ältere Liste ersetzt die bisherige.
-    public (Outcome Outcome, string Message) Offer(string signedJson, string etag)
+    // Höchstens so weit darf der Stand einer Liste vor der Uhr liegen (Review N4; doku: TRUST_FUTURE_MS).
+    public static readonly TimeSpan FutureTolerance = TimeSpan.FromMinutes(10);
+
+    // Neue Antwort des Servers. Nur eine gültige, nicht ältere und nicht in der Zukunft liegende Liste
+    // ersetzt die bisherige. nowUtc: Uhr für die Zukunftsprüfung (Signing.cs: Serverzeit, höchstens ±24 h
+    // verschoben — wie für Signaturen).
+    public (Outcome Outcome, string Message) Offer(string signedJson, string etag, DateTime nowUtc)
     {
         var r = TrustList.Verify(signedJson, _pem);
         if (!r.Ok) return (Outcome.Rejected, $"Vertrauensliste abgelehnt: {r.Error} — die bisherige gilt weiter");
         var list = r.List!;
+        if (list.GeneratedAtUtc > nowUtc + FutureTolerance)
+            return (Outcome.Rejected, $"Vertrauensliste abgelehnt: Stand {list.GeneratedAtUtc:yyyy-MM-dd HH:mm} liegt in der Zukunft (Uhr {nowUtc:yyyy-MM-dd HH:mm} UTC) — die bisherige gilt weiter");
         lock (_gate)
         {
             if (_current is { } cur)
             {
                 if (list.GeneratedAtUtc < cur.GeneratedAtUtc)
                     return (Outcome.Rejected, $"Vertrauensliste abgelehnt: Stand {list.GeneratedAtUtc:yyyy-MM-dd HH:mm} ist älter als der angenommene ({cur.GeneratedAtUtc:yyyy-MM-dd HH:mm}) — Rückspielen einer alten Liste");
-                if (list.GeneratedAtUtc == cur.GeneratedAtUtc && SameKeys(list, cur))
+                if (list.GeneratedAtUtc == cur.GeneratedAtUtc)
                 {
+                    // Gleicher Stand, anderer Inhalt (Review M3): zwischen zwei solchen Listen könnte ein übernommener
+                    // Server hin und her schalten (Widerruf zurücknehmen, Mindestmodus senken). Jeder Export hat einen
+                    // eigenen Stand — dieselbe Liste mit neuer Signatur ist „unverändert“, alles andere abgelehnt.
+                    if (!string.Equals(list.Canonical, cur.Canonical, StringComparison.Ordinal))
+                        return (Outcome.Rejected, $"Vertrauensliste abgelehnt: gleicher Stand ({cur.GeneratedAtUtc:yyyy-MM-dd HH:mm}) wie die angenommene, aber anderer Inhalt — die bisherige gilt weiter");
                     _etag = SafeEtag(etag);
                     TryWrite(EtagFileName, _etag);
                     return (Outcome.Unchanged, "");
@@ -259,11 +293,8 @@ internal sealed class TrustListStore
         }
         TryWrite(FileName, signedJson);
         TryWrite(EtagFileName, SafeEtag(etag));
-        return (Outcome.Accepted, $"Vertrauensliste übernommen: {list.ActiveCount} aktive von {list.Keys.Count} Schlüsseln, Stand {list.GeneratedAtUtc:yyyy-MM-dd HH:mm} UTC");
+        return (Outcome.Accepted, $"Vertrauensliste übernommen: {list.ActiveCount} aktive von {list.Keys.Count} Schlüsseln, Mindestmodus {list.MinMode}, Stand {list.GeneratedAtUtc:yyyy-MM-dd HH:mm} UTC");
     }
-
-    private static bool SameKeys(TrustList a, TrustList b) =>
-        a.Keys.Count == b.Keys.Count && a.Keys.Zip(b.Keys).All(p => p.First.Kid == p.Second.Kid && p.First.RevokedAt == p.Second.RevokedAt);
 
     // ETag kommt vom Server und geht als Kopfzeile zurück: nur druckbares ASCII, begrenzt.
     internal static string SafeEtag(string? etag)

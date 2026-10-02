@@ -102,6 +102,37 @@ test("Ungültige Listen werden abgelehnt: rp_id, doppelte kid, fremdes Verfahren
   bad({ trustlist: list(), sig: "x" }, /schon eine signierte Liste/);
 });
 
+// Review M3/N4: signierter Mindestmodus und Stand in der Zukunft — die Uhr des Arbeitsplatzes ist die vertrauenswürdige.
+test("Mindestmodus wird mitsigniert und angezeigt; unbekannter Wert, „erzwingen“ mit einem Schlüssel und Zukunft abgelehnt", () => {
+  const dir = tmp();
+  const pem = keys(dir);
+  const input = path.join(dir, "trustlist.json");
+  fs.writeFileSync(input, JSON.stringify(list({ min_mode: "enforce" })));
+  const out = path.join(dir, "trustlist.signed.json");
+  const r = run(dir, input, ["--yes", "--out", out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /Mindestmodus: ERZWINGEN/);
+  const v = V.verifyTrustlist(fs.readFileSync(out, "utf8"), pem);
+  assert.equal(v.ok, true, v.error);
+  assert.equal(v.list.minMode, "enforce");
+  fs.writeFileSync(input, JSON.stringify(list()));
+  assert.match(run(dir, input, ["--yes", "--out", out]).stderr, /Mindestmodus: aus/, "ohne Feld: aus");
+
+  const bad = (l, re) => {
+    const file = path.join(dir, `in-${crypto.randomBytes(4).toString("hex")}.json`);
+    fs.writeFileSync(file, JSON.stringify(l));
+    const x = run(dir, file, ["--yes", "--out", path.join(dir, "out.json")]);
+    assert.equal(x.status, 2, x.stderr);
+    assert.match(x.stderr, re);
+  };
+  bad(list({ min_mode: "strict" }), /min_mode/);
+  bad(list({ min_mode: null }), /min_mode/);
+  const single = list({ min_mode: "enforce" });
+  single.keys[1].revoked_at = "2026-10-01T09:00:00.000Z";
+  bad(single, /mindestens zwei aktive/);
+  bad(list({ generated_at: new Date(Date.now() + 3600000).toISOString() }), /Zukunft/);
+});
+
 test("Privater Schlüssel passt nicht zum öffentlichen: abgelehnt (Agenten würden die Liste verwerfen)", () => {
   const dir = tmp();
   keys(dir);

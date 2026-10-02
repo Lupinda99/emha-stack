@@ -1,6 +1,6 @@
 {
-  "description": "Vertrauensliste v1: signiert mit einem TEST-Releaseschlüssel (release_public_key_pem). Erwartung je Fall: ok oder invalid.",
-  "release_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvWSxMcOjQbh9Xs6K/lb0h0Va/otu\nhMQHErnSzjespqd5toC99vFQM/rZ4hjVMgwsvs/0luDiwoMNgvSa10YvDQ==\n-----END PUBLIC KEY-----\n",
+  "description": "Vertrauensliste v1: signiert mit einem TEST-Releaseschlüssel (release_public_key_pem). Erwartung je Fall: ok oder invalid; bei ok der Mindestmodus min_mode (fehlt das Feld: off).",
+  "release_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEs+mHUFUCALGPqB+aEQtCeUwCFtFH\nv2XRCCh5WIw3qgf5c5W2GIFfEY/XtecHMMyIw2L21japXFn6xv6wKJPmPQ==\n-----END PUBLIC KEY-----\n",
   "cases": [
     {
       "name": "gültig (DER-Signatur, Format §1)",
@@ -11,38 +11,39 @@
           "generated_at": "2026-10-01T08:00:00.000Z",
           "keys": [
             {
-              "kid": "ehtWnOm2p-n_rVqr01VjNP8KlSUVARp0Sgg2ghW1NmE",
+              "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
               "user": "techniker1",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETIKIh2ULM+3iJdj9H8wz8fi9RuGLqJSMNrK4MTdKMCkOn4323RtM+z0QS11TDUkfBBiMkyCTkKymanvIsUF7LQ==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEU1r5hoKh65uLeKiFogkWKFue2q2le2FccUqZHRsLfPKfUun9bmy6fmKJ2uNJyxPP9dMhe8YTyHaIk9AFGZX06A==",
               "name": "Arbeitsplatz (Windows Hello)",
               "created_at": "2026-09-30T09:00:00.000Z",
               "revoked_at": null
             },
             {
-              "kid": "Q142WEmGcpFCcBXXUsJrhBr7CwslJxeERuI3L_4BeK4",
+              "kid": "8bKycjrWwHr_Lt0iKj4A4b3ei2M9ZURWDuiBfnHHnw4",
               "user": "techniker1",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEENbTmUEqDZ01VWB0Gf6cm21liAuyHl350yjBPARthWqNpgfzlmREMj+wtXXYImOTcs7Uz1jrO7ulOHK2DeZCzA==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1d6SS2bNr8+tbwGzm4erYn9RYuMtagttghwihkd/k6VPFeyzX+2Lk7ClasGSkXBt9SXc3nYAMHeACwQbUR67cw==",
               "name": "Ersatzschlüssel im Tresor",
               "created_at": "2026-09-30T09:05:00.000Z",
               "revoked_at": null
             },
             {
-              "kid": "7F9X_oZ9xiRYIksiwM0AtEEEkcyes1prYbJElqTHG50",
+              "kid": "q0geGPEDDnGA-ewaxCMHmiZwkidipWgrOdmvW2DJil4",
               "user": "techniker2",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE84qO4mKlJITAvXj8UiPR5p46BIFqFsu2eI43RSw5xnFmBPlavSs+aC/FUEyA/vGURDyuXbQLPcBes1tdJklCpg==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEnOfOFUKU7MaA6weSIKkWUpk6j6xaKOHp76y+LlZQhD8P6EsDUshT8Cicf1O2lqZ96jOCMH3vweKrbHsAqkXSA==",
               "name": "Notebook (verloren)",
               "created_at": "2026-09-20T09:00:00.000Z",
               "revoked_at": "2026-09-30T12:00:00.000Z"
             }
           ]
         },
-        "sig": "MEUCIQCGN2p8thdTcIYuvpUQ+Pg7aDKEoWYNXSbN42qzeqSChwIgSjOkvYqjMbZbqXskIFXVWUlNNKLSeyUIQvoJ0NIY+UY=",
+        "sig": "MEUCIQCex9HqcYzdJayfdLGW3x8Aht3acbGTHRFHeQFEQ1zKHQIgL5wLcQyVkxIrxP4zxIppks6dCpQx8xwL83vwDALvsBA=",
         "signed_at": "2026-10-01T08:01:00.000Z"
       },
-      "expect": "ok"
+      "expect": "ok",
+      "min_mode": "off"
     },
     {
       "name": "gültig (IEEE-P1363-Signatur, wie sign-release.mjs) – Agent nimmt hilfsweise an",
@@ -53,39 +54,40 @@
           "generated_at": "2026-10-01T08:00:00.000Z",
           "keys": [
             {
-              "kid": "ehtWnOm2p-n_rVqr01VjNP8KlSUVARp0Sgg2ghW1NmE",
+              "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
               "user": "techniker1",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETIKIh2ULM+3iJdj9H8wz8fi9RuGLqJSMNrK4MTdKMCkOn4323RtM+z0QS11TDUkfBBiMkyCTkKymanvIsUF7LQ==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEU1r5hoKh65uLeKiFogkWKFue2q2le2FccUqZHRsLfPKfUun9bmy6fmKJ2uNJyxPP9dMhe8YTyHaIk9AFGZX06A==",
               "name": "Arbeitsplatz (Windows Hello)",
               "created_at": "2026-09-30T09:00:00.000Z",
               "revoked_at": null
             },
             {
-              "kid": "Q142WEmGcpFCcBXXUsJrhBr7CwslJxeERuI3L_4BeK4",
+              "kid": "8bKycjrWwHr_Lt0iKj4A4b3ei2M9ZURWDuiBfnHHnw4",
               "user": "techniker1",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEENbTmUEqDZ01VWB0Gf6cm21liAuyHl350yjBPARthWqNpgfzlmREMj+wtXXYImOTcs7Uz1jrO7ulOHK2DeZCzA==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1d6SS2bNr8+tbwGzm4erYn9RYuMtagttghwihkd/k6VPFeyzX+2Lk7ClasGSkXBt9SXc3nYAMHeACwQbUR67cw==",
               "name": "Ersatzschlüssel im Tresor",
               "created_at": "2026-09-30T09:05:00.000Z",
               "revoked_at": null
             },
             {
-              "kid": "7F9X_oZ9xiRYIksiwM0AtEEEkcyes1prYbJElqTHG50",
+              "kid": "q0geGPEDDnGA-ewaxCMHmiZwkidipWgrOdmvW2DJil4",
               "user": "techniker2",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE84qO4mKlJITAvXj8UiPR5p46BIFqFsu2eI43RSw5xnFmBPlavSs+aC/FUEyA/vGURDyuXbQLPcBes1tdJklCpg==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEnOfOFUKU7MaA6weSIKkWUpk6j6xaKOHp76y+LlZQhD8P6EsDUshT8Cicf1O2lqZ96jOCMH3vweKrbHsAqkXSA==",
               "name": "Notebook (verloren)",
               "created_at": "2026-09-20T09:00:00.000Z",
               "revoked_at": "2026-09-30T12:00:00.000Z"
             }
           ]
         },
-        "sig": "jpw6nUVpYWMUMmbX43ujDlru1ACHm1UqY8VZec3Lqhk1+Vok3thHamsKmaPW4b8R7bhihDVmobULtth2sho3/g==",
+        "sig": "6Spo+FQ1jfS2VED0fjCKCtHGe23v/rZP4Lq3rng6reyjMF0S8XCz8kYV0TjtiK+S7NkZGpBPx1kuS6cR5tnNqg==",
         "signed_at": "2026-10-01T08:01:00.000Z"
       },
       "expect": "ok",
-      "agent_only": true
+      "agent_only": true,
+      "min_mode": "off"
     },
     {
       "name": "manipuliert: widerrufener Schlüssel nachträglich aktiv",
@@ -96,35 +98,35 @@
           "generated_at": "2026-10-01T08:00:00.000Z",
           "keys": [
             {
-              "kid": "ehtWnOm2p-n_rVqr01VjNP8KlSUVARp0Sgg2ghW1NmE",
+              "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
               "user": "techniker1",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETIKIh2ULM+3iJdj9H8wz8fi9RuGLqJSMNrK4MTdKMCkOn4323RtM+z0QS11TDUkfBBiMkyCTkKymanvIsUF7LQ==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEU1r5hoKh65uLeKiFogkWKFue2q2le2FccUqZHRsLfPKfUun9bmy6fmKJ2uNJyxPP9dMhe8YTyHaIk9AFGZX06A==",
               "name": "Arbeitsplatz (Windows Hello)",
               "created_at": "2026-09-30T09:00:00.000Z",
               "revoked_at": null
             },
             {
-              "kid": "Q142WEmGcpFCcBXXUsJrhBr7CwslJxeERuI3L_4BeK4",
+              "kid": "8bKycjrWwHr_Lt0iKj4A4b3ei2M9ZURWDuiBfnHHnw4",
               "user": "techniker1",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEENbTmUEqDZ01VWB0Gf6cm21liAuyHl350yjBPARthWqNpgfzlmREMj+wtXXYImOTcs7Uz1jrO7ulOHK2DeZCzA==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1d6SS2bNr8+tbwGzm4erYn9RYuMtagttghwihkd/k6VPFeyzX+2Lk7ClasGSkXBt9SXc3nYAMHeACwQbUR67cw==",
               "name": "Ersatzschlüssel im Tresor",
               "created_at": "2026-09-30T09:05:00.000Z",
               "revoked_at": null
             },
             {
-              "kid": "7F9X_oZ9xiRYIksiwM0AtEEEkcyes1prYbJElqTHG50",
+              "kid": "q0geGPEDDnGA-ewaxCMHmiZwkidipWgrOdmvW2DJil4",
               "user": "techniker2",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE84qO4mKlJITAvXj8UiPR5p46BIFqFsu2eI43RSw5xnFmBPlavSs+aC/FUEyA/vGURDyuXbQLPcBes1tdJklCpg==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEnOfOFUKU7MaA6weSIKkWUpk6j6xaKOHp76y+LlZQhD8P6EsDUshT8Cicf1O2lqZ96jOCMH3vweKrbHsAqkXSA==",
               "name": "Notebook (verloren)",
               "created_at": "2026-09-20T09:00:00.000Z",
               "revoked_at": null
             }
           ]
         },
-        "sig": "MEUCIQCGN2p8thdTcIYuvpUQ+Pg7aDKEoWYNXSbN42qzeqSChwIgSjOkvYqjMbZbqXskIFXVWUlNNKLSeyUIQvoJ0NIY+UY=",
+        "sig": "MEUCIQCex9HqcYzdJayfdLGW3x8Aht3acbGTHRFHeQFEQ1zKHQIgL5wLcQyVkxIrxP4zxIppks6dCpQx8xwL83vwDALvsBA=",
         "signed_at": "2026-10-01T08:01:00.000Z"
       },
       "expect": "invalid"
@@ -138,35 +140,165 @@
           "generated_at": "2026-10-01T08:00:00.000Z",
           "keys": [
             {
-              "kid": "ehtWnOm2p-n_rVqr01VjNP8KlSUVARp0Sgg2ghW1NmE",
+              "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
               "user": "techniker1",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETIKIh2ULM+3iJdj9H8wz8fi9RuGLqJSMNrK4MTdKMCkOn4323RtM+z0QS11TDUkfBBiMkyCTkKymanvIsUF7LQ==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEU1r5hoKh65uLeKiFogkWKFue2q2le2FccUqZHRsLfPKfUun9bmy6fmKJ2uNJyxPP9dMhe8YTyHaIk9AFGZX06A==",
               "name": "Arbeitsplatz (Windows Hello)",
               "created_at": "2026-09-30T09:00:00.000Z",
               "revoked_at": null
             },
             {
-              "kid": "Q142WEmGcpFCcBXXUsJrhBr7CwslJxeERuI3L_4BeK4",
+              "kid": "8bKycjrWwHr_Lt0iKj4A4b3ei2M9ZURWDuiBfnHHnw4",
               "user": "techniker1",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEENbTmUEqDZ01VWB0Gf6cm21liAuyHl350yjBPARthWqNpgfzlmREMj+wtXXYImOTcs7Uz1jrO7ulOHK2DeZCzA==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1d6SS2bNr8+tbwGzm4erYn9RYuMtagttghwihkd/k6VPFeyzX+2Lk7ClasGSkXBt9SXc3nYAMHeACwQbUR67cw==",
               "name": "Ersatzschlüssel im Tresor",
               "created_at": "2026-09-30T09:05:00.000Z",
               "revoked_at": null
             },
             {
-              "kid": "7F9X_oZ9xiRYIksiwM0AtEEEkcyes1prYbJElqTHG50",
+              "kid": "q0geGPEDDnGA-ewaxCMHmiZwkidipWgrOdmvW2DJil4",
               "user": "techniker2",
               "alg": "ES256",
-              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE84qO4mKlJITAvXj8UiPR5p46BIFqFsu2eI43RSw5xnFmBPlavSs+aC/FUEyA/vGURDyuXbQLPcBes1tdJklCpg==",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEnOfOFUKU7MaA6weSIKkWUpk6j6xaKOHp76y+LlZQhD8P6EsDUshT8Cicf1O2lqZ96jOCMH3vweKrbHsAqkXSA==",
               "name": "Notebook (verloren)",
               "created_at": "2026-09-20T09:00:00.000Z",
               "revoked_at": "2026-09-30T12:00:00.000Z"
             }
           ]
         },
-        "sig": "MEUCIEyoGD7JdmEYqnqeEOAeb9I68ua1Y5ANftuXGeD/Y8MUAiEAkuQ3hXrBONwDUfvfQDOI81mEu6Og7h6fKv8N60OdvDU=",
+        "sig": "MEUCIQDrDv+KacH0eFSezrQv4baPXujtI9k/9B4+ylTSiEmQZAIgSce7OqGzJjWLj25fAM/lPRDrcsPpTtc2gMl1xbJXR2s=",
+        "signed_at": "2026-10-01T08:01:00.000Z"
+      },
+      "expect": "invalid"
+    },
+    {
+      "name": "gültig mit signiertem Mindestmodus (min_mode enforce)",
+      "signed": {
+        "trustlist": {
+          "v": 1,
+          "rp_id": "example.test",
+          "generated_at": "2026-10-01T08:00:00.000Z",
+          "keys": [
+            {
+              "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+              "user": "techniker1",
+              "alg": "ES256",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEU1r5hoKh65uLeKiFogkWKFue2q2le2FccUqZHRsLfPKfUun9bmy6fmKJ2uNJyxPP9dMhe8YTyHaIk9AFGZX06A==",
+              "name": "Arbeitsplatz (Windows Hello)",
+              "created_at": "2026-09-30T09:00:00.000Z",
+              "revoked_at": null
+            },
+            {
+              "kid": "8bKycjrWwHr_Lt0iKj4A4b3ei2M9ZURWDuiBfnHHnw4",
+              "user": "techniker1",
+              "alg": "ES256",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1d6SS2bNr8+tbwGzm4erYn9RYuMtagttghwihkd/k6VPFeyzX+2Lk7ClasGSkXBt9SXc3nYAMHeACwQbUR67cw==",
+              "name": "Ersatzschlüssel im Tresor",
+              "created_at": "2026-09-30T09:05:00.000Z",
+              "revoked_at": null
+            },
+            {
+              "kid": "q0geGPEDDnGA-ewaxCMHmiZwkidipWgrOdmvW2DJil4",
+              "user": "techniker2",
+              "alg": "ES256",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEnOfOFUKU7MaA6weSIKkWUpk6j6xaKOHp76y+LlZQhD8P6EsDUshT8Cicf1O2lqZ96jOCMH3vweKrbHsAqkXSA==",
+              "name": "Notebook (verloren)",
+              "created_at": "2026-09-20T09:00:00.000Z",
+              "revoked_at": "2026-09-30T12:00:00.000Z"
+            }
+          ],
+          "min_mode": "enforce"
+        },
+        "sig": "MEUCIQD+17hsoaLtlsni2Igt5/urt1tr6muvH9uquHjevXCMRQIgB/LTq0uSJJ0Pdni7aAbultvwS2LBeMQZ1b2efBxzVJE=",
+        "signed_at": "2026-10-01T08:01:00.000Z"
+      },
+      "expect": "ok",
+      "min_mode": "enforce"
+    },
+    {
+      "name": "manipuliert: Mindestmodus nachträglich auf off gesenkt",
+      "signed": {
+        "trustlist": {
+          "v": 1,
+          "rp_id": "example.test",
+          "generated_at": "2026-10-01T08:00:00.000Z",
+          "keys": [
+            {
+              "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+              "user": "techniker1",
+              "alg": "ES256",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEU1r5hoKh65uLeKiFogkWKFue2q2le2FccUqZHRsLfPKfUun9bmy6fmKJ2uNJyxPP9dMhe8YTyHaIk9AFGZX06A==",
+              "name": "Arbeitsplatz (Windows Hello)",
+              "created_at": "2026-09-30T09:00:00.000Z",
+              "revoked_at": null
+            },
+            {
+              "kid": "8bKycjrWwHr_Lt0iKj4A4b3ei2M9ZURWDuiBfnHHnw4",
+              "user": "techniker1",
+              "alg": "ES256",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1d6SS2bNr8+tbwGzm4erYn9RYuMtagttghwihkd/k6VPFeyzX+2Lk7ClasGSkXBt9SXc3nYAMHeACwQbUR67cw==",
+              "name": "Ersatzschlüssel im Tresor",
+              "created_at": "2026-09-30T09:05:00.000Z",
+              "revoked_at": null
+            },
+            {
+              "kid": "q0geGPEDDnGA-ewaxCMHmiZwkidipWgrOdmvW2DJil4",
+              "user": "techniker2",
+              "alg": "ES256",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEnOfOFUKU7MaA6weSIKkWUpk6j6xaKOHp76y+LlZQhD8P6EsDUshT8Cicf1O2lqZ96jOCMH3vweKrbHsAqkXSA==",
+              "name": "Notebook (verloren)",
+              "created_at": "2026-09-20T09:00:00.000Z",
+              "revoked_at": "2026-09-30T12:00:00.000Z"
+            }
+          ],
+          "min_mode": "off"
+        },
+        "sig": "MEUCIQD+17hsoaLtlsni2Igt5/urt1tr6muvH9uquHjevXCMRQIgB/LTq0uSJJ0Pdni7aAbultvwS2LBeMQZ1b2efBxzVJE=",
+        "signed_at": "2026-10-01T08:01:00.000Z"
+      },
+      "expect": "invalid"
+    },
+    {
+      "name": "Mindestmodus mit unbekanntem Wert (min_mode strict) – ganze Liste ungültig",
+      "signed": {
+        "trustlist": {
+          "v": 1,
+          "rp_id": "example.test",
+          "generated_at": "2026-10-01T08:00:00.000Z",
+          "keys": [
+            {
+              "kid": "_UdZvP6jX0QxsgEdSr4EtIgpsrcjmtIeKU7lqHnMPnI",
+              "user": "techniker1",
+              "alg": "ES256",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEU1r5hoKh65uLeKiFogkWKFue2q2le2FccUqZHRsLfPKfUun9bmy6fmKJ2uNJyxPP9dMhe8YTyHaIk9AFGZX06A==",
+              "name": "Arbeitsplatz (Windows Hello)",
+              "created_at": "2026-09-30T09:00:00.000Z",
+              "revoked_at": null
+            },
+            {
+              "kid": "8bKycjrWwHr_Lt0iKj4A4b3ei2M9ZURWDuiBfnHHnw4",
+              "user": "techniker1",
+              "alg": "ES256",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1d6SS2bNr8+tbwGzm4erYn9RYuMtagttghwihkd/k6VPFeyzX+2Lk7ClasGSkXBt9SXc3nYAMHeACwQbUR67cw==",
+              "name": "Ersatzschlüssel im Tresor",
+              "created_at": "2026-09-30T09:05:00.000Z",
+              "revoked_at": null
+            },
+            {
+              "kid": "q0geGPEDDnGA-ewaxCMHmiZwkidipWgrOdmvW2DJil4",
+              "user": "techniker2",
+              "alg": "ES256",
+              "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEnOfOFUKU7MaA6weSIKkWUpk6j6xaKOHp76y+LlZQhD8P6EsDUshT8Cicf1O2lqZ96jOCMH3vweKrbHsAqkXSA==",
+              "name": "Notebook (verloren)",
+              "created_at": "2026-09-20T09:00:00.000Z",
+              "revoked_at": "2026-09-30T12:00:00.000Z"
+            }
+          ],
+          "min_mode": "strict"
+        },
+        "sig": "MEUCIQC1Ux+uVkQXKCMsmBmsFXErfq/reHE4HMUqE/i2HWY3awIgVALJ22TCEz+mJDih6TuBLW0sf4KlbyjNyqETIx1FKNA=",
         "signed_at": "2026-10-01T08:01:00.000Z"
       },
       "expect": "invalid"

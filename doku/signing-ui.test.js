@@ -106,6 +106,18 @@ test("Vertrauensliste: Stand, Hochgeladen, aktive Schlüssel; Hinweise bei fehle
   assert.match(U.modesHtml({ warn: 1, enforce: 2 }), /1 Ebene „warnen“[\s\S]*2 Ebenen „erzwingen“/);
 });
 
+// Review M3: signierter Mindestmodus der Vertrauensliste — immer mit Zeichen und Wort.
+test("Mindestmodus der Vertrauensliste: in der Liste und unter Modus, mit Zeichen und Wort", () => {
+  const html = U.trustlistHtml({ present: true, generatedAt: "2026-10-02T08:00:00Z", activeKeys: 2, totalKeys: 2, etag: '"0123456789abcdef0123456789abcdef"', minMode: "enforce" });
+  assert.match(html, /Mindestmodus \(signiert\)/);
+  assert.match(html, /status-ok"><span aria-hidden="true">✓<\/span> erzwingen/);
+  assert.match(U.trustlistHtml({ present: true, activeKeys: 1, totalKeys: 1 }), /aus — die Richtlinie entscheidet/, "ohne Feld: aus");
+  assert.match(U.minModeHtml("warn"), /status-warn"><span aria-hidden="true">!<\/span> warnen/);
+  const modes = U.modesHtml({ warn: 0, enforce: 0 }, "enforce");
+  assert.match(modes, /keine Richtlinie verlangt Signaturen[\s\S]*erzwingen[\s\S]*schwächere Richtlinien wirken nicht/);
+  assert.doesNotMatch(U.modesHtml({ warn: 1, enforce: 0 }, "off"), /Mindestmodus/);
+});
+
 test("Vor „erzwingen“: Liste der Skripte ohne gültig signierte neueste Version, sonst Entwarnung", () => {
   assert.match(U.unsignedScriptsHtml({ count: 0, items: [] }), /status-ok.*✓.*Alle Skripte/);
   const html = U.unsignedScriptsHtml({ count: 14, items: [{ id: 3, name: "Gerät isolieren <x>", version: 2, library: true }] });

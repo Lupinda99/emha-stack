@@ -136,7 +136,7 @@ internal sealed class AgentLoop
                 if (now >= _nextTrustList)
                 {
                     _nextTrustList = now.AddMinutes(5);   // falls der Abruf wirft
-                    var next = await Signing.RefreshAsync(api, credential);
+                    var next = await Signing.RefreshAsync(api, credential, _clock.BoundedServerNow(DateTime.UtcNow, ClockSync.SignatureMaxSkew));
                     _nextTrustList = DateTime.UtcNow.AddSeconds(Jitter((int)next.TotalSeconds, 0.1));
                 }
                 // Liegengebliebene Ergebnisse zuerst — sie sagen, was aus einem Befehl geworden ist.
@@ -341,8 +341,13 @@ internal sealed class AgentLoop
                 // Herabstufung, steht wenigstens laut im Protokoll des Geräts.
                 var modeAfter = SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
                 if (modeAfter != modeBefore)
+                {
+                    // Review M3: hält der signierte Mindestmodus der Vertrauensliste dagegen, steht das dabei.
+                    var effective = SignaturePolicy.EffectiveMode(modeAfter, Signing.Store.Current);
                     Config.Log($"Signaturmodus {SignaturePolicy.Name(modeBefore)} → {SignaturePolicy.Name(modeAfter)}" +
-                               (modeAfter < modeBefore ? " — HERABGESETZT durch die Richtlinie des Servers" : ""));
+                               (modeAfter < modeBefore ? " — HERABGESETZT durch die Richtlinie des Servers" : "") +
+                               (effective.FromTrustList ? $"; wirksam bleibt {effective.Text}" : ""));
+                }
                 // 2.8: Köderdateien an die Richtlinie angleichen (an/aus, Pfade, Aktion).
                 Tools.CanaryTools.PolicyChanged();
             }

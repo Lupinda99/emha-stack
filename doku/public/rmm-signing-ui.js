@@ -151,12 +151,20 @@
       </tr>`).join("")}</tbody></table>`;
   }
 
+  // Signierter Mindestmodus der Vertrauensliste (Review M3) als Zeichen und Wort.
+  function minModeHtml(minMode) {
+    if (minMode === "enforce") return statusHtml("status-ok", "✓", "erzwingen — nur Signiertes, auf allen Agenten ab 2.8");
+    if (minMode === "warn") return statusHtml("status-warn", "!", "warnen — mindestens melden, auf allen Agenten ab 2.8");
+    return statusHtml("status-unknown", "–", "aus — die Richtlinie entscheidet");
+  }
+
   // t = overview.trustlist (lib/signing.js overview).
   function trustlistHtml(t, { fmt = null } = {}) {
     const facts = t.present ? `<dl class="facts-grid">
         <div><dt>Stand</dt><dd>${esc(dateText(t.generatedAt, fmt))}</dd></div>
         <div><dt>Hochgeladen</dt><dd>${esc(dateText(t.uploadedAt, fmt))} · ${esc(t.uploadedBy || "–")}</dd></div>
         <div><dt>Aktive Schlüssel</dt><dd>${Number(t.activeKeys)} von ${Number(t.totalKeys)}</dd></div>
+        <div><dt>Mindestmodus (signiert)</dt><dd>${minModeHtml(t.minMode)}</dd></div>
         <div><dt>Stand für Agenten (ETag)</dt><dd class="mono">${esc(String(t.etag || "").replace(/"/g, "").slice(0, 12))}…</dd></div>
       </dl>`
       : `<p class="m-0">${statusHtml("status-warn", "!", "Noch keine Vertrauensliste hochgeladen")} — Agenten 2.8 prüfen in „erzwingen“ dann jede Signatur als ungültig.</p>`;
@@ -178,19 +186,25 @@
         ${u.count > u.items.length ? `<li>… und ${Number(u.count - u.items.length)} weitere (RMM › Skripte)</li>` : ""}</ul></div>`;
   }
 
-  function modesHtml(modes) {
+  // minMode (Review M3): signierter Mindestmodus der geltenden Vertrauensliste — gilt vor jeder Richtlinie.
+  function modesHtml(modes, minMode = "off") {
     const warn = Number(modes && modes.warn) || 0;
     const enforce = Number(modes && modes.enforce) || 0;
-    if (!warn && !enforce) return `<p class="m-0">${statusHtml("status-unknown", "–", "aus")} — keine Richtlinie verlangt Signaturen. Umschalten unter <a href="#/rmm/richtlinien">Richtlinien</a> › Sicherheit › „Signierte Befehle“.</p>`;
+    const floor = minMode === "warn" || minMode === "enforce"
+      ? `<p class="mt-2 mb-0">${minModeHtml(minMode)} — Mindestmodus der offline signierten Vertrauensliste: schwächere Richtlinien wirken nicht.</p>`
+      : "";
+    if (!warn && !enforce) {
+      return `<p class="m-0">${statusHtml("status-unknown", "–", "aus")} — keine Richtlinie verlangt Signaturen. Umschalten unter <a href="#/rmm/richtlinien">Richtlinien</a> › Sicherheit › „Signierte Befehle“.</p>${floor}`;
+    }
     return `<p class="m-0">${warn ? statusHtml("status-warn", "!", `${warn} ${warn === 1 ? "Ebene" : "Ebenen"} „warnen“`) : ""}
       ${enforce ? statusHtml("status-ok", "✓", `${enforce} ${enforce === 1 ? "Ebene" : "Ebenen"} „erzwingen“`) : ""}
-      · <a href="#/rmm/richtlinien">Richtlinien ansehen</a></p>`;
+      · <a href="#/rmm/richtlinien">Richtlinien ansehen</a></p>${floor}`;
   }
 
   const api = {
     STATE, MODE_WORDS, statusHtml, deviceStateHtml, commandSignatureHtml, versionSignatureHtml, keyStateHtml,
     toB64url, fromB64url, signatureObject, requestOptions, creationOptions, decodeTrustlistFile, mergeResult,
-    keysTableHtml, trustlistHtml, modesHtml, unsignedScriptsHtml,
+    keysTableHtml, trustlistHtml, modesHtml, minModeHtml, unsignedScriptsHtml,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuSigning = api;
@@ -306,7 +320,7 @@ async function renderSigningKeys() {
     </section>` : ""}
     <section class="mt-4 card">
       <div class="card-head"><h2>Modus</h2></div>
-      ${SIGN_KIT.modesHtml(data.modes)}
+      ${SIGN_KIT.modesHtml(data.modes, data.minMode)}
       <p class="mt-2 mb-0 text-sm muted">„warnen“: ausführen und melden. „erzwingen“: nur signiert — braucht mindestens zwei aktive Schlüssel in der Vertrauensliste
         (jetzt ${Number(data.enforceKeys)}). Agenten vor 2.8 bekommen in „erzwingen“ keine signaturpflichtigen Befehle.</p>
       ${SIGN_KIT.unsignedScriptsHtml(data.unsignedScripts)}
@@ -315,8 +329,15 @@ async function renderSigningKeys() {
       <div class="card-head"><h2>Vertrauensliste</h2><span class="card-meta">nur für Admins</span></div>
       ${SIGN_KIT.trustlistHtml(data.trustlist, { fmt })}
       <ol class="mt-3 mb-0 stack stack-sm text-sm measure">
-        <li><a class="btn btn-ghost btn-sm" href="/api/rmm/signing-keys/trustlist.json" download="trustlist.json">Vertrauensliste exportieren</a>
-          — enthält alle registrierten Schlüssel, widerrufene mit Zeitpunkt.</li>
+        <li><div class="field mb-2"><label for="sig-min-mode">Mindestmodus für alle Agenten (wird mitsigniert)</label>
+            <select id="sig-min-mode">
+              ${["off", "warn", "enforce"].map((m) => `<option value="${m}" ${(data.minMode || "off") === m ? "selected" : ""}>${
+                { off: "aus — die Richtlinie entscheidet", warn: "warnen — mindestens melden", enforce: "erzwingen — nur Signiertes (mindestens zwei aktive Schlüssel)" }[m]}</option>`).join("")}
+            </select>
+            <p class="hint">Agenten ab 2.8 prüfen mindestens so streng, egal was die Richtlinie sagt — ein übernommener Server kann das nicht senken.
+              Senken geht nur mit einer neu signierten Liste.</p></div>
+          <button type="button" class="btn btn-ghost btn-sm" id="sig-export">Vertrauensliste exportieren</button>
+          — enthält alle registrierten Schlüssel, widerrufene mit Zeitpunkt, und den Mindestmodus.</li>
         <li>Auf deinem Arbeitsplatz signieren (derselbe Schlüssel wie für Agent-Releases):
           <code>node agent/release/sign-trustlist.mjs trustlist.json</code> — prüfe die angezeigten Benutzer und Namen, bevor du bestätigst.</li>
         <li><button type="button" class="btn btn-ghost btn-sm" id="sig-upload">Signierte Liste hochladen …</button>
@@ -326,6 +347,7 @@ async function renderSigningKeys() {
     </section>` : ""}`;
   view.querySelector("#sig-add")?.addEventListener("click", (e) => signAddKey(e.currentTarget));
   view.querySelectorAll("[data-revoke]").forEach((btn) => btn.addEventListener("click", () => signRevokeKey(btn)));
+  view.querySelector("#sig-export")?.addEventListener("click", (e) => signExportTrustlist(e.currentTarget, view.querySelector("#sig-min-mode").value));
   const upload = view.querySelector("#sig-upload");
   const file = view.querySelector("#sig-upload-file");
   upload?.addEventListener("click", () => file.click());
@@ -374,6 +396,27 @@ async function signRevokeKey(btn) {
   }
 }
 
+// Export mit Mindestmodus (Review M3): über api(), damit eine Ablehnung (z. B. „erzwingen“ mit nur einem
+// Schlüssel) als Meldung kommt statt als heruntergeladene Fehlerdatei.
+async function signExportTrustlist(btn, minMode) {
+  btn.disabled = true;
+  try {
+    const list = await api(`/api/rmm/signing-keys/trustlist.json?minMode=${encodeURIComponent(minMode || "off")}`);
+    const url = URL.createObjectURL(new Blob([`${JSON.stringify(list, null, 2)}\n`], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "trustlist.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (err) {
+    stackDialog.error(err.message || "Export fehlgeschlagen.");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function signUploadTrustlist(input) {
   const f = input.files && input.files[0];
   input.value = "";
@@ -387,7 +430,8 @@ async function signUploadTrustlist(input) {
   }
   try {
     const r = await api("/api/rmm/signing-keys/trustlist", { method: "POST", body: JSON.stringify({ signed }) });
-    stackDialog.notice(r.unchanged ? "Diese Liste gilt schon." : `Vertrauensliste übernommen: ${r.active} aktive von ${r.total} Schlüsseln.`);
+    stackDialog.notice(r.unchanged ? "Diese Liste gilt schon."
+      : `Vertrauensliste übernommen: ${r.active} aktive von ${r.total} Schlüsseln, Mindestmodus „${SIGN_KIT.MODE_WORDS[r.minMode] || "aus"}“.`);
     await renderSigningKeys();
   } catch (err) {
     stackDialog.error(err.message || "Hochladen fehlgeschlagen.");

@@ -22,6 +22,9 @@
 //
 // Verfahren: ECDSA P-256 mit SHA-256 über das kanonische JSON von `trustlist` (Schlüssel rekursiv nach
 // UTF-16-Codeeinheiten sortiert wie JS sort(), keine Leerzeichen, UTF-8), Signatur DER, Base64.
+// Mitsigniert wird ein optionaler Mindestmodus `min_mode` (off|warn|enforce, Review M3): Agenten ab 2.8
+// prüfen mindestens so streng, egal was die (unsignierte) Richtlinie des Servers sagt. Ein Stand
+// `generated_at` mehr als 10 min nach der Uhr dieses Arbeitsplatzes wird nicht signiert (Review N4).
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
@@ -53,14 +56,27 @@ const asciiJson = (value) => JSON.stringify(value, null, 2).replace(/[\u007f-￿
 const HOST = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const B64URL = /^[A-Za-z0-9_-]+$/;
+// Signierter Mindestmodus (Review M3, optional; fehlt = off) und die Zukunftsgrenze (Review N4) — wie
+// Agent (TrustList.cs, TrustListStore.FutureTolerance) und doku (webauthn-verify.js, signing.js).
+const MIN_MODES = ["off", "warn", "enforce"];
+const MIN_MODE_WORDS = {
+  off: "aus — die Richtlinie entscheidet",
+  warn: "WARNEN — alle Agenten ab 2.8 melden mindestens, egal was die Richtlinie sagt",
+  enforce: "ERZWINGEN — alle Agenten ab 2.8 führen nur Signiertes aus, egal was die Richtlinie sagt",
+};
+const FUTURE_MS = 10 * 60 * 1000;
 
 // Liste streng lesen — dieselben Regeln wie Agent (TrustList.cs) und doku (Upload). Liefert Fehlertext oder "".
-function check(list) {
+function check(list, now = Date.now()) {
   if (!list || typeof list !== "object" || Array.isArray(list)) return "die Datei enthält kein JSON-Objekt";
   if (list.trustlist || list.sig) return "das ist schon eine signierte Liste (trustlist.signed.json) — bitte den unsignierten Export nehmen";
   if (list.v !== 1) return "Version (v) ist nicht 1";
   if (typeof list.rp_id !== "string" || !HOST.test(list.rp_id)) return "rp_id fehlt oder ist kein Hostname";
   if (typeof list.generated_at !== "string" || !ISO.test(list.generated_at) || !Number.isFinite(Date.parse(list.generated_at))) return "generated_at fehlt oder ist kein Zeitpunkt";
+  // Die Uhr dieses Arbeitsplatzes ist die vertrauenswürdige: ein Stand in der Zukunft ließe die Agenten
+  // jede spätere, echte Liste als „älter“ ablehnen — ein Widerruf käme nicht mehr an.
+  if (Date.parse(list.generated_at) > now + FUTURE_MS) return `generated_at (${list.generated_at}) liegt in der Zukunft — Export prüfen, nicht signieren`;
+  if (Object.prototype.hasOwnProperty.call(list, "min_mode") && !MIN_MODES.includes(list.min_mode)) return "min_mode ist weder off, warn noch enforce";
   if (!Array.isArray(list.keys)) return "keys fehlt";
   const seen = new Set();
   for (const [i, k] of list.keys.entries()) {
@@ -77,6 +93,9 @@ function check(list) {
       return `Schlüssel ${n}: spki ist kein öffentlicher Schlüssel`;
     }
     if (k.revoked_at !== null && (typeof k.revoked_at !== "string" || !ISO.test(k.revoked_at))) return `Schlüssel ${n}: revoked_at ist weder null noch ein Zeitpunkt`;
+  }
+  if (list.min_mode === "enforce" && list.keys.filter((k) => k.revoked_at === null).length < 2) {
+    return "Mindestmodus „erzwingen“ braucht mindestens zwei aktive Schlüssel — sonst sperrt ein verlorener Schlüssel jedes Gerät";
   }
   return "";
 }
@@ -119,13 +138,14 @@ if (existsSync(pubFile)) {
 const active = list.keys.filter((k) => k.revoked_at === null);
 const ageHours = (Date.now() - Date.parse(list.generated_at)) / 3600000;
 err(`Vertrauensliste für ${list.rp_id}, Stand ${de(list.generated_at)}${ageHours > 24 ? ` — ACHTUNG: Export ist ${Math.round(ageHours)} Stunden alt` : ""}`);
+err(`Mindestmodus: ${MIN_MODE_WORDS[list.min_mode || "off"]}`);
 err(`${active.length} aktive, ${list.keys.length - active.length} widerrufene Schlüssel:`);
 for (const k of list.keys) {
   const fp = createHash("sha256").update(Buffer.from(k.spki, "base64")).digest("hex").slice(0, 16);
   err(`  ${k.revoked_at === null ? "aktiv     " : "widerrufen"}  ${String(k.user || "?").padEnd(28)} ${String(k.name || "").padEnd(32)} kid ${k.kid.slice(0, 8)}…  Fingerabdruck ${fp}  seit ${de(k.created_at)}`);
 }
 if (active.length < 2) err("Hinweis: weniger als zwei aktive Schlüssel — „Signierte Befehle: erzwingen“ lässt sich damit nicht einschalten (Zweitschlüssel-Prinzip).");
-if (!flag("--yes") && !(await confirm("Stimmen Benutzer, Namen und Anzahl? Liste jetzt signieren? [j/N] "))) {
+if (!flag("--yes") && !(await confirm("Stimmen Benutzer, Namen, Anzahl und Mindestmodus? Liste jetzt signieren? [j/N] "))) {
   fail(process.stdin.isTTY ? "nicht bestätigt" : "keine Rückfrage möglich (keine Konsole) — nach eigener Prüfung mit --yes aufrufen", process.stdin.isTTY ? 1 : 2);
 }
 

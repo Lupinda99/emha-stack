@@ -114,7 +114,11 @@ internal static class CommandRunner
     // schon einmal ausgeführte signierte Befehls-ID gilt bis zum sicheren Ablauf als Wiederholung.
     public static Core.SignaturePolicy.Decision CheckSignature(string type, JsonElement command, Core.ClockSync clock, string id, string serverUrl)
     {
-        var mode = Core.SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
+        // Review M3: der Modus der Richtlinie kommt unsigniert — die angenommene Vertrauensliste kann ihn mit
+        // ihrem signierten Mindestmodus (min_mode) nur anheben, nie senken. Dieselbe Liste prüft danach die Signatur.
+        var trust = Signing.Store.Current;
+        var choice = Core.SignaturePolicy.EffectiveMode(Core.SignaturePolicy.ParseMode(Policy.Text("signedCommands")), trust);
+        var mode = choice.Mode;
         if (mode == Core.SignaturePolicy.Mode.Off) return Core.SignaturePolicy.Decide(mode, false, null);
         if (!Core.SignaturePolicy.Requires(type, AgentIdentityStore.ServerClass)) return Core.SignaturePolicy.Decide(mode, false, null);
         Core.SignatureCheck check;
@@ -123,7 +127,7 @@ internal static class CommandRunner
             // Kein lesbarer Server: ein Host, den es nicht gibt — dann passt keine Signatur.
             var originHost = Uri.TryCreate(serverUrl, UriKind.Absolute, out var server) ? server.Host : "-";
             var now = clock.BoundedServerNow(DateTime.UtcNow, Core.ClockSync.SignatureMaxSkew);
-            check = Core.CommandSignature.Verify(command, AgentIdentityStore.Current(), Signing.Store.Current, now, originHost);
+            check = Core.CommandSignature.Verify(command, AgentIdentityStore.Current(), trust, now, originHost);
             // Review Welle H: ungebundene Argumente eines CMD-Skripts wären in cmd.exe Code (SignaturePolicy.ArgumentRule).
             check = Core.SignaturePolicy.ArgumentRule(type, command, check);
             if (check.Ok && Signing.AlreadyExecuted(id))
@@ -133,10 +137,10 @@ internal static class CommandRunner
         {
             check = new Core.SignatureCheck(Core.SignatureClass.Invalid, $"Prüfung gescheitert ({ex.GetType().Name})");
         }
-        var decision = Core.SignaturePolicy.Decide(mode, true, check);
+        var decision = Core.SignaturePolicy.WithSource(Core.SignaturePolicy.Decide(mode, true, check), choice);
         if (decision.Execute && check.Ok && check.ExpiresAtUtc is { } expires) Signing.Executed(id, expires);
         var shortId = id.Length > 8 ? id[..8] : id;
-        Config.Log($"Befehl {type} ({shortId}): {check.Text}{(decision.Execute ? "" : " — NICHT ausgeführt")} [Signaturmodus {Core.SignaturePolicy.Name(mode)}]");
+        Config.Log($"Befehl {type} ({shortId}): {check.Text}{(decision.Execute ? "" : " — NICHT ausgeführt")} [Signaturmodus {choice.Text}]");
         return decision;
     }
 

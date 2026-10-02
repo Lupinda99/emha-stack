@@ -295,9 +295,9 @@ Welle H. Alles Neue ist **standardmäßig aus** bzw. nur lesend: ohne `signedCom
 
 | Thema | Verhalten ab 2.8 | Wo |
 |---|---|---|
-| Vertrauensliste | `GET /api/agent/v1/trustlist` (Bearer, `If-None-Match`) beim Start und stündlich; nach Netz-/Serverfehler in 5 min, ohne Liste beim Server (404) in 15 min erneut; nennt der Heartbeat ein neues `trustlistEtag`, sofort. Signatur gegen `UpdateKeys.PublicKeyPem` (ECDSA P-256 über SHA-256 des kanonischen JSON von `trustlist`; DER laut Format, IEEE-P1363 hilfsweise). Cache `C:\ProgramData\EMHA\Collector\trustlist.signed.json` + `trustlist.etag`, beim Start erneut geprüft. Ungültig, kaputt oder **älter** (`generated_at` kleiner als bei der angenommenen) → die bisherige bleibt. | `Core/TrustList.cs`, `Signing.cs` |
+| Vertrauensliste | `GET /api/agent/v1/trustlist` (Bearer, `If-None-Match`) beim Start und stündlich; nach Netz-/Serverfehler in 5 min, ohne Liste beim Server (404) in 15 min erneut; nennt der Heartbeat ein neues `trustlistEtag`, sofort. Signatur gegen `UpdateKeys.PublicKeyPem` (ECDSA P-256 über SHA-256 des kanonischen JSON von `trustlist`; DER laut Format, IEEE-P1363 hilfsweise). Cache `C:\ProgramData\EMHA\Collector\trustlist.signed.json` + `trustlist.etag`, beim Start erneut geprüft. Ungültig, kaputt, **älter** (`generated_at` kleiner als bei der angenommenen) oder mehr als 10 min **in der Zukunft** (Serverzeit, höchstens ± 24 h) oder mit **gleichem Stand, aber anderem Inhalt** → die bisherige bleibt. Optionales Feld `min_mode` (off\|warn\|enforce, fehlt = off; jeder andere Wert → Liste ungültig): signierter Mindestmodus. | `Core/TrustList.cs`, `Signing.cs` |
 | Signaturprüfung | Vor der Ausführung signaturpflichtiger Typen, Schritte Format §4 (kid, clientDataJSON, authenticatorData UP+UV, ES256, Nutzlast gegen den tatsächlich gelieferten Befehl, ± 5 min nach Serverzeit — deren Versatz zählt für Signaturen höchstens ± 24 h). Ausgeführte signierte Befehls-IDs merkt sich der Agent bis zum sicheren Ablauf (`signed-replay.txt`). Klassen `ok/missing/invalid/unknown_key/expired/mismatch/no_trustlist`. | `Core/CommandSignature.cs`, `Core/SignedReplayGuard.cs`, `CommandRunner.CheckSignature` |
-| Modi `signedCommands` | `off` (Vorgabe, fehlendes Feld = off): wie 2.7. `warn`: ausführen, Ergebnis trägt `signature: <Klasse>` (auch „running"). `enforce`: ohne `ok` nicht ausführen — Ergebnis `failed`, Exitcode 7, Ausgabe „Signatur: <Klasse> — <Grund>". Jeder Fehler in der Prüfung selbst zählt als ungültig. Jeder Moduswechsel steht im Protokoll, eine Herabstufung mit „HERABGESETZT". | `Core/SignaturePolicy.cs`, `AgentService.ExecuteAsync` |
+| Modi `signedCommands` | `off` (Vorgabe, fehlendes Feld = off): wie 2.7. `warn`: ausführen, Ergebnis trägt `signature: <Klasse>` (auch „running"). `enforce`: ohne `ok` nicht ausführen — Ergebnis `failed`, Exitcode 7, Ausgabe „Signatur: <Klasse> — <Grund>". Jeder Fehler in der Prüfung selbst zählt als ungültig. Jeder Moduswechsel steht im Protokoll, eine Herabstufung mit „HERABGESETZT". **Wirksam ist der strengere von Richtlinie und `min_mode` der angenommenen Vertrauensliste** (Review M3); hebt die Liste an, endet die Ausgabe mit „(Modus „enforce“ erzwungen durch die Vertrauensliste)", das Protokoll nennt „erzwungen durch die Vertrauensliste", `--status` beide Werte. Ohne gültige Liste gilt die Richtlinie. | `Core/SignaturePolicy.cs` (`EffectiveMode`), `CommandRunner.CheckSignature` |
 | Grundschutz | Block `security` im Vollinventar (Felder unten). Nativ (Registry, NetLocalGroupGetMembers, CIM), gemessen 0,2–0,4 s. | `Collectors/SecurityCollector.cs`, `Core/SecurityParse.cs` |
 | Köderdateien | Richtlinie `canary`, Vorgabe aus: Dateien anlegen, überwachen, melden, auf Wunsch isolieren. | `Tools/CanaryTools.cs`, `Core/CanaryLogic.cs` |
 
@@ -346,12 +346,15 @@ schon beim Anlegen ab). Mit Befehlssignatur (bindet `params_sha256`/`secrets_sha
 **Kanonisches JSON** wie `JSON.stringify`, Schlüssel nach UTF-16-Codeeinheiten sortiert (JS `sort()`): `B`
 vor `a`, Emoji vor U+FFFF, Zahlen wie `Number#toString` (`1.0` → `1`, `1e21` → `1e+21`), nur `"`, `\` und
 Steuerzeichen maskiert. Testvektoren aus einer unabhängigen JS-Umsetzung: `Emha.Collector.Tests/vectors/`
-(`canonical.json`, `trustlist.json` mit Test-Releaseschlüssel, `commands.json` mit 37 Fällen und erwarteter
-Klasse), erzeugt von `make-vectors.mjs`. Der Server kann dieselben Dateien prüfen.
+(`canonical.json`, `trustlist.json` mit Test-Releaseschlüssel und 7 Fällen, 3 davon mit `min_mode`, `commands.json`
+mit 37 Fällen und erwarteter Klasse), erzeugt von `make-vectors.mjs`. Der Server prüft dieselben Dateien.
 
-**Bekannte Grenze:** `signedCommands` kommt unsigniert mit der Richtlinie. Ein vollständig übernommener
-Server kann auf `off` zurückschalten — ebenso eine gestohlene doku-Sitzung mit dem Recht, Richtlinien zu ändern;
-dagegen hilft erst ein signierter Mindestmodus (etwa in der Vertrauensliste) — offen für 2.9.
+**Signierter Mindestmodus** (Review Welle H, M3): `signedCommands` kommt unsigniert mit der Richtlinie — ein
+übernommener Server oder eine gestohlene doku-Sitzung mit dem Recht, Richtlinien zu ändern, könnte auf `off`
+zurückschalten. Deshalb trägt die offline signierte Vertrauensliste `min_mode`; der Agent nimmt den strengeren Wert
+(`SignaturePolicy.EffectiveMode`). Senken geht nur mit einer neu signierten Liste. Grenze: ein Agent ohne angenommene
+Liste (neu installiert, Zwischenspeicher verloren) folgt der Richtlinie, und ein übernommener Server kann ihm eine
+ältere gültige Liste ohne `min_mode` geben — erst eine angenommene Liste mit `min_mode` schützt.
 
 ### Grundschutz-Felder
 
@@ -429,7 +432,10 @@ Totmannschalter des Isolier-Skripts).
    -EnableSMB1Protocol`, Bildschirmschoner-GPO, Gerät mit Fremd-Virenschutz (Manipulationsschutz `null`).
 3. **Vertrauensliste:** zwei Schlüssel registrieren, Liste signieren und hochladen → Protokoll
    „Vertrauensliste übernommen: 2 aktive …", `trustlist.signed.json` im Datenordner. Eine ältere Liste erneut
-   hochladen → „abgelehnt … älter", die neue gilt weiter.
+   hochladen → „abgelehnt … älter", die neue gilt weiter. **Mindestmodus** (Review M3): Liste mit Mindestmodus
+   „erzwingen“ exportieren, signieren, hochladen, Richtlinie auf „aus“ → `--status` zeigt „enforce, erzwungen durch die
+   Vertrauensliste (Richtlinie: off)“, ein unsignierter RUN_CMD endet mit Exitcode 7 und „… (Modus „enforce“ erzwungen
+   durch die Vertrauensliste)“. Danach eine neue Liste ohne Mindestmodus hochladen → wieder „off“.
 4. **warn:** signierter und unsignierter PowerShell-Befehl laufen beide; Ergebnis `signature: ok` bzw. `missing`.
 5. **enforce:** unsignierter RUN_CMD → `failed`, „Signatur: missing — …", Exitcode 7, nichts ausgeführt;
    signierter läuft; Skript mit signierter Version läuft, nach Änderung ohne neue Signatur nicht; REBOOT,

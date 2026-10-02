@@ -51,6 +51,22 @@ test("Signaturpflichtige Typen: doku-Katalog == SignaturePolicy.cs des Agenten",
   assert.deepEqual(servers, csSet(src, "OnServers"), "nur auf Servern signaturpflichtig");
 });
 
+// Review M3/N4: signierter Mindestmodus der Vertrauensliste (min_mode) und die Zukunftsgrenze (10 min) —
+// weichen sie ab, nimmt der Server Listen an, die der Agent verwirft, oder rechnet mit einem anderen Modus.
+const TRUSTLIST_CS = path.join(ROOT, "agent", "Emha.Collector", "Core", "TrustList.cs");
+test("Vertrauensliste: min_mode-Werte und Zukunftsgrenze gleich in Agent und doku", { skip: !fs.existsSync(TRUSTLIST_CS) && "Agent nicht im Baum" }, () => {
+  const V = require(path.join(ROOT, "doku", "lib", "webauthn-verify.js"));
+  const signing = require(path.join(ROOT, "doku", "lib", "signing.js"));
+  const src = fs.readFileSync(TRUSTLIST_CS, "utf8");
+  const m = /MinModes\s*=\s*\{([^}]*)\}/.exec(src);
+  assert.ok(m, "TrustList.MinModes nicht gefunden");
+  assert.deepEqual([...m[1].matchAll(/"([a-z]+)"/g)].map((x) => x[1]), V.MIN_MODES);
+  assert.deepEqual(V.MIN_MODES, signing.MODES, "Mindestmodus = Werte der Richtlinie signedCommands");
+  assert.match(src, /FutureTolerance\s*=\s*TimeSpan\.FromMinutes\(10\)/);
+  assert.equal(signing.TRUST_FUTURE_MS, 10 * 60 * 1000);
+  assert.match(fs.readFileSync(path.join(ROOT, "agent", "release", "sign-trustlist.mjs"), "utf8"), /FUTURE_MS = 10 \* 60 \* 1000/);
+});
+
 test("Richtlinienschlüssel signedCommands mit Vorgabe off auf beiden Seiten", { skip: !fs.existsSync(AGENT_POLICY_CS) && "Agent nicht im Baum" }, () => {
   assert.equal(policies.SETTINGS.signedCommands.default, "off");
   assert.equal(policies.SETTINGS.signedCommands.agent, true);

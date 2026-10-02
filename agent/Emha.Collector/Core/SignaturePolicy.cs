@@ -22,6 +22,25 @@ internal static class SignaturePolicy
 
     public static string Name(Mode m) => m switch { Mode.Warn => "warn", Mode.Enforce => "enforce", _ => "off" };
 
+    // Wirksamer Modus (Review M3): der strengere von Richtlinie (kommt unsigniert vom Server) und dem
+    // signierten Mindestmodus der angenommenen Vertrauensliste (min_mode). Ohne gültige Liste gilt die
+    // Richtlinie. FromTrustList: die Liste hat den Modus angehoben — steht so in Ergebnis und Protokoll.
+    public sealed record ModeChoice(Mode Mode, bool FromTrustList)
+    {
+        public string Text => FromTrustList ? $"{Name(Mode)}, erzwungen durch die Vertrauensliste" : Name(Mode);
+    }
+
+    public static ModeChoice EffectiveMode(Mode policy, TrustList? list)
+    {
+        var floor = list is null ? Mode.Off : ParseMode(list.MinMode);
+        return floor > policy ? new ModeChoice(floor, true) : new ModeChoice(policy, false);
+    }
+
+    // Abgelehnt, weil die Vertrauensliste den Modus angehoben hat: der Grund im Ergebnis sagt es dazu
+    // („Signatur: missing — … (Modus „enforce“ erzwungen durch die Vertrauensliste)“).
+    public static Decision WithSource(Decision d, ModeChoice choice) =>
+        !d.Execute && choice.FromTrustList ? d with { Text = $"{d.Text} (Modus „{Name(choice.Mode)}“ erzwungen durch die Vertrauensliste)" } : d;
+
     // Code ausführen, Dateien schreiben oder übertragen, Registry schreiben — und das Terminal
     // (nur die Sitzungsöffnung ist signierbar, die Eingaben laufen über den Server).
     private static readonly HashSet<string> Always = new(StringComparer.Ordinal)

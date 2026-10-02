@@ -669,6 +669,66 @@ if (!enabled) {
     assert.match(items.find((x) => x.id === `doku:signature-unsigned:${c}`).problem, /2 unsignierte Befehle in 24 h/);
   });
 
+  // Review M3/N4: der Modus der Richtlinie kommt unsigniert — die offline signierte Vertrauensliste trägt einen
+  // Mindestmodus, den weder ein übernommener Server noch eine gestohlene Sitzung senken kann.
+  test("Mindestmodus der Vertrauensliste: Export/Upload streng, wirksam vor jeder Richtlinie, Herabsetzen abgelehnt", async () => {
+    const DAVE = "dave@example.test";
+    assert.equal((await registerKey(DAVE, "Dave Arbeitsplatz", authenticator())).status, 200);
+    assert.equal((await registerKey(DAVE, "Dave Ersatz", authenticator())).status, 200);
+    // Export: unbekannter Wert abgelehnt; ohne Wert wie bisher (kein Feld)
+    assert.equal((await call("GET", "/api/rmm/signing-keys/trustlist.json?minMode=strict", null, { admin: true })).status, 400);
+    assert.equal(Object.prototype.hasOwnProperty.call(await exportList(), "min_mode"), false);
+    const ex = await call("GET", "/api/rmm/signing-keys/trustlist.json?minMode=enforce", null, { admin: true });
+    assert.equal(ex.status, 200, JSON.stringify(ex.body));
+    assert.equal(ex.body.min_mode, "enforce");
+    // Stand in der Zukunft (N4) und unbekannter Mindestmodus: abgelehnt
+    const future = { ...ex.body, generated_at: new Date(Date.now() + 3600000).toISOString() };
+    assert.match((await call("POST", "/api/rmm/signing-keys/trustlist", { signed: signList(future) }, { admin: true })).body.error, /Zukunft/);
+    assert.match((await call("POST", "/api/rmm/signing-keys/trustlist", { signed: signList({ ...ex.body, min_mode: "strict" }) }, { admin: true })).body.error, /min_mode/);
+    // Hochladen: gilt sofort im Server, die Agenten holen die Liste mit dem Feld
+    const up = await call("POST", "/api/rmm/signing-keys/trustlist", { signed: signList(ex.body) }, { admin: true });
+    assert.equal(up.status, 200, JSON.stringify(up.body));
+    assert.equal(up.body.minMode, "enforce");
+    assert.ok(audit.some((a) => a.action === "trustlist-uploaded" && /Mindestmodus „erzwingen“/.test(a.detail)));
+    // Gleicher Stand, anderer Inhalt (schwächerer Mindestmodus): abgelehnt; dieselbe Liste neu signiert: angenommen
+    const sameStand = await call("POST", "/api/rmm/signing-keys/trustlist", { signed: signList({ ...ex.body, min_mode: "warn" }) }, { admin: true });
+    assert.equal(sameStand.status, 409);
+    assert.match(sameStand.body.error, /gleicher Stand/);
+    assert.equal((await call("POST", "/api/rmm/signing-keys/trustlist", { signed: signList(ex.body) }, { admin: true })).status, 200);
+    const ov = await call("GET", "/api/rmm/signing-keys", null, { admin: true });
+    assert.equal(ov.body.minMode, "enforce");
+    assert.equal(ov.body.trustlist.minMode, "enforce");
+    // Kunde ohne eigene Richtlinie: wirksam „erzwingen“
+    const c = await customer("Mindestmodus GmbH");
+    const a = await agent(c);
+    assert.equal(V.verifyTrustlist(await (await bearer(a.credential, "/api/agent/v1/trustlist")).json(), RELEASE_PEM).list.minMode, "enforce");
+    const auto = await commandQueue.enqueue(db.pool, { agent: a, type: "RUN_CMD", params: { command: "dir", timeoutSeconds: 60 }, createdBy: "system", source: "job" });
+    assert.match(auto.error, /Automatik/);
+    const human = await commandQueue.enqueue(db.pool, { agent: a, type: "RUN_POWERSHELL", params: PS, createdBy: DAVE, signing: ctx(DAVE) });
+    assert.equal(human.awaitingSignature, true, JSON.stringify(human));
+    assert.equal(human.signing.mode, "enforce");
+    assert.equal((await call("POST", `/api/commands/${human.id}/signature`, { unsigned: true }, { user: DAVE })).status, 409, "ohne Signatur nur in warnen");
+    // Anzeige: wirksamer Modus mit der Liste als Herkunft, Hinweis am Feld
+    const eff = await call("GET", `/api/rmm/policies/effective?agentId=${a.id}`);
+    assert.equal(eff.body.values.signedCommands, "enforce");
+    assert.equal(eff.body.sources.signedCommands.scope, "trustlist");
+    assert.equal(eff.body.signingMinMode, "enforce");
+    assert.match(eff.body.settings.signedCommands.valueLabels.off, /wirkt nicht/);
+    // Richtlinie darunter: 400 mit Hinweis; gleich: angenommen
+    const low = await call("PUT", "/api/rmm/policies", { scope: "customer", customerId: c, settings: { signedCommands: "warn" } });
+    assert.equal(low.status, 400);
+    assert.match(low.body.error, /Vertrauensliste verlangt mindestens „erzwingen“/);
+    assert.equal(low.body.minMode, "enforce");
+    assert.equal((await call("PUT", "/api/rmm/policies", { scope: "customer", customerId: c, settings: { signedCommands: "enforce" } })).status, 200);
+    // Zurück: neuere Liste ohne Mindestmodus — danach entscheidet wieder die Richtlinie
+    const back = await call("POST", "/api/rmm/signing-keys/trustlist", { signed: signList(await exportList()) }, { admin: true });
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.equal(back.body.minMode, "off");
+    const a2 = await agent(await customer("Ohne Mindestmodus GmbH"));
+    const free = await commandQueue.enqueue(db.pool, { agent: a2, type: "RUN_CMD", params: { command: "dir", timeoutSeconds: 60 }, createdBy: "system", source: "job" });
+    assert.ok(free.id, JSON.stringify(free));
+  });
+
   test("Gefälschte Zeile in rmm_trustlist zählt nie (Signatur wird bei jedem Laden geprüft)", async () => {
     const list = await exportList();
     list.generated_at = new Date(Date.now() + 3600000).toISOString();

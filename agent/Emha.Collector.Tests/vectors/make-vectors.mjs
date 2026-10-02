@@ -67,15 +67,22 @@ const signList = (list, signer = release, encoding = "der") => ({
 const signedTrustlist = signList(trustlist);
 const tampered = structuredClone(signedTrustlist);
 tampered.trustlist.keys[2].revoked_at = null;   // widerrufenen Schlüssel wieder „aktiv“ machen
+// Signierter Mindestmodus (Review M3, optionales Feld min_mode): gültig mit off|warn|enforce, fehlt = off.
+const withMinMode = signList({ ...trustlist, min_mode: "enforce" });
+const loweredMinMode = structuredClone(withMinMode);
+loweredMinMode.trustlist.min_mode = "off";      // übernommener Server senkt den Mindestmodus
 
 writeFileSync(join(here, "trustlist.json"), JSON.stringify({
-  description: "Vertrauensliste v1: signiert mit einem TEST-Releaseschlüssel (release_public_key_pem). Erwartung je Fall: ok oder invalid.",
+  description: "Vertrauensliste v1: signiert mit einem TEST-Releaseschlüssel (release_public_key_pem). Erwartung je Fall: ok oder invalid; bei ok der Mindestmodus min_mode (fehlt das Feld: off).",
   release_public_key_pem: release.pem,
   cases: [
-    { name: "gültig (DER-Signatur, Format §1)", signed: signedTrustlist, expect: "ok" },
-    { name: "gültig (IEEE-P1363-Signatur, wie sign-release.mjs) – Agent nimmt hilfsweise an", signed: signList(trustlist, release, "ieee-p1363"), expect: "ok", agent_only: true },
+    { name: "gültig (DER-Signatur, Format §1)", signed: signedTrustlist, expect: "ok", min_mode: "off" },
+    { name: "gültig (IEEE-P1363-Signatur, wie sign-release.mjs) – Agent nimmt hilfsweise an", signed: signList(trustlist, release, "ieee-p1363"), expect: "ok", agent_only: true, min_mode: "off" },
     { name: "manipuliert: widerrufener Schlüssel nachträglich aktiv", signed: tampered, expect: "invalid" },
     { name: "falscher Signierer (Technikerschlüssel statt Releaseschlüssel)", signed: signList(trustlist, A), expect: "invalid" },
+    { name: "gültig mit signiertem Mindestmodus (min_mode enforce)", signed: withMinMode, expect: "ok", min_mode: "enforce" },
+    { name: "manipuliert: Mindestmodus nachträglich auf off gesenkt", signed: loweredMinMode, expect: "invalid" },
+    { name: "Mindestmodus mit unbekanntem Wert (min_mode strict) – ganze Liste ungültig", signed: signList({ ...trustlist, min_mode: "strict" }), expect: "invalid" },
   ],
 }, null, 2) + "\n");
 
@@ -241,4 +248,4 @@ writeFileSync(join(here, "canonical.json"), JSON.stringify({
   }),
 }, null, 2) + "\n");
 
-console.log(`Vektoren geschrieben: ${cases.length} Befehle, ${canonCases.length} Kanonisierungsfälle, 4 Vertrauenslisten.`);
+console.log(`Vektoren geschrieben: ${cases.length} Befehle, ${canonCases.length} Kanonisierungsfälle, 7 Vertrauenslisten (davon 3 mit Mindestmodus).`);

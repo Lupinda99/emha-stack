@@ -311,7 +311,9 @@ paths:
       description: |
         Die geltende, offline signierte Liste ({trustlist, sig, signed_at}, Format §1). Der Server ist nur
         Bote: der Agent prüft sig gegen seinen eingebauten Release-Schlüssel und nimmt keine Liste mit
-        älterem generated_at an. If-None-Match mit dem gespeicherten ETag → 304 ohne Körper.
+        älterem oder mehr als 10 min zukünftigem generated_at an. Optional trustlist.min_mode (off|warn|enforce):
+        signierter Mindestmodus, der Agent nimmt den strengeren von policy.signedCommands und min_mode.
+        If-None-Match mit dem gespeicherten ETag → 304 ohne Körper.
       parameters: [{ name: If-None-Match, in: header, required: false, schema: { type: string } }]
       responses:
         "200": { description: Liste mit Kopf ETag, content: { application/json: { schema: { type: object, properties: { trustlist: { type: object }, sig: { type: string }, signed_at: { type: string } } } } } }

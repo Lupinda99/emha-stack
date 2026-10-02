@@ -359,6 +359,10 @@ Format und alle Regeln: `docs/rmm/signatur-format.md` (§8 = Umsetzung im Server
 - **Tor** in `command-queue.check()`/`refusal()`: erzwingen + pflichtig + Agent < 2.8 → abgelehnt; RUN_SCRIPT mit
   unsignierter Version → abgelehnt (Automatik ins Sperrprotokoll). `enqueue({ signing })` legt Befehlssignaturen als
   `awaiting_signature` an (Kopf `X-Doku-Sign` des Browsers). Zustellform gemeinsam: `command-queue.deliveryForm`.
+- **Mindestmodus** (Review M3): optionales `min_mode` der offline signierten Vertrauensliste (Export `?minMode=`).
+  `signing.effectiveMode` = strengerer Wert von Richtlinie und `min_mode` — für Tor, Automatik, „ohne Signatur“,
+  Versionsmatrix, Fernsteuerung, Bibliothek; `PUT /api/rmm/policies` lehnt einen geänderten Wert darunter ab (400),
+  `…/policies/effective` zeigt Herkunft `trustlist`. Upload lehnt `generated_at` > 10 min in der Zukunft ab (N4).
 - **Takt**: jede Minute `signing.expireAwaiting` (5 Minuten Signierfenster, Sperrprotokoll nach 30 Tagen weg).
 - **Tests**: `lib/webauthn-verify.test.js`, `lib/webauthn-register.test.js`, `lib/signing.test.js`, `signing-ui.test.js`,
   `signing-db.test.js` (DB, in `scripts/ci.sh`), Repo: `scripts/test/sign-trustlist.test.js`,

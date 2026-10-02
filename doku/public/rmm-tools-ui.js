@@ -573,6 +573,8 @@ function policyLayerOf(row, roles = {}) {
 function policyLayerHref(layer) {
   if (!layer) return "";
   if (layer.scope === "global" || layer.scope === "role") return "#/rmm/richtlinien";
+  // Signierter Mindestmodus der Vertrauensliste (Review M3) — eingestellt auf der Seite Signierschlüssel.
+  if (layer.scope === "trustlist") return "#/rmm/signierschluessel";
   if (layer.scope === "device" && layer.customerId && layer.deviceId) return `#/kunden/${layer.customerId}/geraete/${layer.deviceId}/einstellungen/richtlinie`;
   if ((layer.scope === "customer" || layer.scope === "location") && layer.customerId) return `#/kunden/${layer.customerId}/rmm?abschnitt=richtlinie`;
   return "";

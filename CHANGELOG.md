@@ -44,7 +44,7 @@ Signaturspalten), 070 (Vertrauensliste, Sperrprotokoll der Automatik), 076 (`rmm
 - **Signierfluss**: signaturpflichtige Befehle (PowerShell/CMD, Terminal-Öffnung, Dateien schreiben, Registry
   ändern, Fernsteuerung einrichten, auf Servern Neustart/Herunterfahren/Rückfrage — dieselbe Liste wie der Agent)
   entstehen als „wartet auf Signatur“; Windows Hello direkt nach dem Klick, Prüfung im Server wie im Agenten
-  (`doku/lib/webauthn-verify.js`, alle 49 Testvektoren des Agenten), dann zustellbar. Ohne Signatur nach 5 Minuten
+  (`doku/lib/webauthn-verify.js`, alle 52 Testvektoren des Agenten), dann zustellbar. Ohne Signatur nach 5 Minuten
   verworfen; in „warnen“ auf Wunsch ohne Signatur. Skriptversionen werden nach dem Veröffentlichen signiert
   (Knopf „Signieren …“ in der Versionsliste, Spalte Signatur in der Bibliothek).
 - **Agent-API 1.5**: `GET /api/agent/v1/trustlist` (ETag/304), Heartbeat `agentId`, `customerId`, `trustlistEtag`,
@@ -78,6 +78,16 @@ Signaturspalten), 070 (Vertrauensliste, Sperrprotokoll der Automatik), 076 (`rmm
   Befehle (auch keine vorher eingereihten), „Fernsteuerung automatisch einrichten“ pausiert. Bedenkzeit-Anträge
   signaturpflichtiger Befehle entstehen erst nach der Signatur. Der Unveränderlichkeits-Trigger der Skriptversionen
   lässt die Signaturspalten zu (signieren, nach einem Widerruf neu signieren).
+- **Signierter Mindestmodus in der Vertrauensliste** (Review M3): die Richtlinie „Signierte Befehle“ kommt
+  unsigniert — ein übernommener Server oder eine gestohlene Sitzung könnte sie auf „aus“ stellen. Die Vertrauensliste trägt
+  deshalb optional `min_mode` (aus | warnen | erzwingen, Format v1, fehlt = aus), gewählt beim Export auf der Seite
+  Signierschlüssel und offline mitsigniert. Agent 2.8 und doku rechnen mit dem strengeren von Richtlinie und
+  Mindestmodus; schwächere Richtlinienwerte lehnt doku mit Hinweis ab, die Geräteseite zeigt „geerbt von:
+  Vertrauensliste“, abgelehnte Befehle nennen „erzwungen durch die Vertrauensliste“, `--status` beide Werte.
+  „erzwingen“ als Mindestmodus nur mit zwei aktiven Schlüsseln.
+- **Vertrauensliste aus der Zukunft** (Review N4): ein Stand mehr als 10 Minuten in der Zukunft wird nicht signiert
+  (Signierskript), nicht hochgeladen (doku) und nicht angenommen (Agent) — er ließe sonst jede spätere Liste als
+  „älter“ scheitern. Testvektoren um drei Listen mit Mindestmodus ergänzt.
 - **CMD-Skripte in „erzwingen“** (Review): die Skriptsignatur bindet keine Argumente, und cmd.exe setzt `%EMHA_NAME%`
   als Text in die Zeile — Argumente und Geheimnisse mit `& | < > ^ " ( ) % !` oder Steuerzeichen lehnen doku beim
   Anlegen und der Agent 2.8 vor dem Start ab (`mismatch`; PowerShell bekommt Werte als Daten und ist nicht betroffen).

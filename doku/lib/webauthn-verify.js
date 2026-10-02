@@ -199,7 +199,8 @@ function listFail(error) {
 }
 
 // signed: { trustlist, sig, signed_at } als Objekt oder JSON-Text. Liefert { ok, list, error }.
-// list = { v, rpId, generatedAt: Date, keys: [{ kid, user, name, spki: Buffer, revokedAt: Date|null, active }], signedAt }
+// list = { v, rpId, generatedAt: Date, keys: [{ kid, user, name, spki: Buffer, revokedAt: Date|null, active }], signedAt,
+//          minMode: "off" | "warn" | "enforce" }
 function verifyTrustlist(signed, releasePublicKeyPem) {
   let root = signed;
   if (typeof signed === "string") {
@@ -235,12 +236,24 @@ function verifyTrustlist(signed, releasePublicKeyPem) {
   return parseList(list, typeof root.signed_at === "string" ? root.signed_at : "");
 }
 
+// Signierter Mindestmodus (Review Welle H, M3): optionales Feld min_mode der Liste. Fehlt es, gilt „off“
+// (Format v1 unverändert); steht es da, muss es genau einer der drei Werte sein — sonst ist die ganze
+// Liste ungültig (wie im Agenten, TrustList.cs). Weil die Liste offline signiert ist, kann ein
+// übernommener Server diesen Mindestmodus nicht senken; Agent und Server rechnen mit dem strengeren
+// von Richtlinie und min_mode.
+const MIN_MODES = ["off", "warn", "enforce"];
+
 function parseList(list, signedAt) {
   if (!(typeof list.v === "number" && list.v === 1)) return listFail("Version (v) ist nicht 1");
   const rpId = str(list, "rp_id").trim();
   if (!isHostName(rpId)) return listFail("rp_id fehlt oder ist kein Hostname");
   const generated = tryTime(str(list, "generated_at"));
   if (generated === null) return listFail("generated_at fehlt oder ist kein Zeitpunkt");
+  let minMode = "off";
+  if (hasOwn(list, "min_mode")) {
+    if (!MIN_MODES.includes(list.min_mode)) return listFail("min_mode ist weder off, warn noch enforce");
+    minMode = list.min_mode;
+  }
   if (!Array.isArray(list.keys)) return listFail("keys fehlt");
   const keys = [];
   const seen = new Set();
@@ -264,7 +277,7 @@ function parseList(list, signedAt) {
     }
     keys.push({ kid, user: str(k, "user"), name: str(k, "name"), spki, revokedAt, active: revokedAt === null });
   }
-  return { ok: true, error: "", list: { v: 1, rpId: rpId.toLowerCase(), generatedAt: new Date(generated), keys, signedAt } };
+  return { ok: true, error: "", list: { v: 1, rpId: rpId.toLowerCase(), generatedAt: new Date(generated), keys, signedAt, minMode } };
 }
 
 // Schlüssel zur kid (Schreibweise egal: base64 oder base64url, mit oder ohne Auffüllung).
@@ -535,7 +548,7 @@ function authCounter(authData) {
 }
 
 module.exports = {
-  CLASSES, WORDS, COMMAND_KEYS, SCRIPT_KEYS, CLOCK_TOLERANCE_MS, MAX_WINDOW_MS,
+  CLASSES, WORDS, COMMAND_KEYS, SCRIPT_KEYS, CLOCK_TOLERANCE_MS, MAX_WINDOW_MS, MIN_MODES,
   describe, shortKid, canonicalize, isCanonical, sha256Hex, b64Decode, b64url, normalizeId, isHostName, tryTime,
   isP256, verifyRelease, verifyTrustlist, trustFind, withRevoked, originMatches, checkClientData, verifyCommand,
   signCountCheck, authCounter, normalizeGuid,

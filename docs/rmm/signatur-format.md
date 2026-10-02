@@ -12,10 +12,19 @@ im Agent, `doku/agent-update-public.pem` im Server).
 
 ## 1. Vertrauensliste
 ```json
-{ "v": 1, "rp_id": "<DOMAIN>", "generated_at": "<ISO>",
+{ "v": 1, "rp_id": "<DOMAIN>", "generated_at": "<ISO>", "min_mode": "off|warn|enforce (optional)",
   "keys": [ { "kid": "<credentialId base64url>", "user": "<username>", "alg": "ES256", "spki": "<base64 DER SubjectPublicKeyInfo P-256>",
               "name": "<Anzeigename>", "created_at": "<ISO>", "revoked_at": null } ] }
 ```
+`min_mode` (Review Welle H, M3; Format bleibt v1): signierter **Mindestmodus** für alle Agenten ab 2.8. Fehlt das Feld, gilt
+`off`; steht es da, muss es genau `off`, `warn` oder `enforce` sein — sonst ist die ganze Liste ungültig (Agent und Server).
+Wirksamer Modus = der strengere von Richtlinie `signedCommands` (§5, kommt unsigniert vom Server) und `min_mode` der geltenden
+Liste; ohne gültige Liste gilt die Richtlinie. Weil `min_mode` mitsigniert ist, kann ein übernommener Server oder eine gestohlene
+Sitzung ihn nicht senken — nur eine neu offline signierte Liste. Ein `generated_at` mehr als **10 min** in der Zukunft wird
+abgelehnt (Signierskript nach der Uhr des Arbeitsplatzes, Server beim Hochladen, Agent beim Annehmen nach der Serverzeit ±24 h):
+sonst ließe der Rückspielschutz jede spätere, echte Liste als „älter“ scheitern. Eine Liste mit **gleichem** Stand,
+aber anderem Inhalt als die angenommene wird ebenfalls abgelehnt (sonst könnte ein Server zwischen zwei so signierten Listen
+hin und her schalten); dieselbe Liste mit neuer Signatur gilt als unverändert.
 Signiert als `{ "trustlist": <obj>, "sig": "<base64 ECDSA-P256-DER über SHA-256(kanonisches JSON von trustlist)>", "signed_at": "<ISO>" }`.
 Kanonisches JSON = Schlüssel rekursiv alphabetisch sortiert, keine Leerzeichen, UTF-8. Signierer: `node agent/release/sign-trustlist.mjs trustlist.json > trustlist.signed.json`
 (neues Skript neben `sign-release.mjs`, derselbe private Schlüssel `%USERPROFILE%\.emha\agent-update-signing.pem`).
@@ -57,7 +66,8 @@ Server zeigt Warnhinweis und Attention „n unsignierte Befehle in 24 h“ je Ku
 Ergebnis `failed`, Grund „Signatur: <Klasse>“; Server reiht in `enforce` keine unsignierten signaturpflichtigen Befehle und keine unsignierten Skriptversionen
 für Automatik ein, Agents < 2.8.0 bekommen in `enforce` keine signaturpflichtigen Typen – Ablehnungsgrund „Agent zu alt für signierte Befehle“).
 `enforce` lässt sich nur setzen, wenn ≥ 2 aktive Schlüssel in der hochgeladenen Vertrauensliste stehen. Zustellung an den Agent im vorhandenen Policy-Objekt
-(`Policy.cs`) als `signedCommands: "off"|"warn"|"enforce"`.
+(`Policy.cs`) als `signedCommands: "off"|"warn"|"enforce"`. Der Agent nimmt davon und vom `min_mode` der Vertrauensliste (§1) den strengeren;
+hebt die Liste den Modus an, steht im Ergebnis „(Modus „enforce“ erzwungen durch die Vertrauensliste)“ und in `--status` die Quelle.
 
 ## 7. Festlegungen aus dem Agent-Bau (H3, 2026-10-02 – verbindlich für H2, Agent 2.8.0 setzt sie so um)
 Quelle: `agent/README.md` §2.8 im Branch `feat/vb-agent-28` (Feldtabelle `security`, Abschnitt „Strenger als Format“, Pflicht-Test) und Vektoren
@@ -76,6 +86,7 @@ Quelle: `agent/README.md` §2.8 im Branch `feat/vb-agent-28` (Feldtabelle `secur
 9. Köderdateien melden über `POST /api/agent/v1/help` mit `kind:"canary"` (Pfad, Art, Zeit, Prozess, Benutzer); Policy-Block `canary` im agentView:
    `{enabled, action:"alert"|"isolate", count, paths[], isolateDelaySeconds (Vorgabe 0), allowHosts[], deadmanHours}`; Isolation erst ab ≥ 2 geänderten Ködern in 10 min.
 10. Bekannte Grenze (Backlog 2.9): der Modus `signedCommands` kommt unsigniert, ein übernommener Server kann auf `off` stellen → signierter Mindestmodus in der Vertrauensliste.
+    **Umgesetzt im Review Welle H (M3) noch für 2.8.0:** `min_mode` in der Liste (§1), siehe §8.11.
 
 ## 6. Ablauf im Browser (doku)
 Ad-hoc-Befehl signaturpflichtigen Typs: `POST …/commands` mit `sign: true` legt den Befehl mit Status `awaiting_signature` an (nicht zustellbar, Ablauf 5 min)
@@ -89,8 +100,8 @@ Bibliotheksskripte (Stufe 1), nie über Ad-hoc-Text – eine Signatur je Version
 Stand 2026-10-02. Die Prüfung im Server (`doku/lib/webauthn-verify.js`) ist eine Zeile-für-Zeile-Entsprechung von
 `CommandSignature.Verify`: dieselbe Reihenfolge der Schritte, dieselben Klassen, dieselben Zusatzregeln aus §7
 (Origin genau der doku-Host, `crossOrigin: true` ungültig, Nutzlast exakt kanonisch mit genau den v1-Feldern,
-Fenster höchstens 7 Tage, P1363 für die Listensignatur hilfsweise). Alle 37 Befehls-, 8 Kanonisierungs- und 4
-Listen-Vektoren ergeben im Server dieselbe Klasse wie im Agenten (`doku/lib/webauthn-verify.test.js`).
+Fenster höchstens 7 Tage, P1363 für die Listensignatur hilfsweise). Alle 37 Befehls-, 8 Kanonisierungs- und 7
+Listen-Vektoren (3 davon mit `min_mode`) ergeben im Server dieselbe Klasse wie im Agenten (`doku/lib/webauthn-verify.test.js`).
 
 1. **Routen** (§1, §6): `GET /api/rmm/signing-keys/trustlist.json` (Export, Admin), `POST /api/rmm/signing-keys/trustlist`
    (Upload `{signed}`, Admin), `POST /api/rmm/signing-keys/registration` + `POST /api/rmm/signing-keys` (Schlüssel
@@ -116,11 +127,15 @@ Listen-Vektoren ergeben im Server dieselbe Klasse wie im Agenten (`doku/lib/weba
 5. **Vertrauensliste hochladen** (§1): Signatur gegen `doku/agent-update-public.pem` (DER, hilfsweise P1363),
    `rp_id` = DOMAIN dieser Installation, `generated_at` nicht älter als die geltende (sonst lehnten die Agenten sie
    als Rückspiel ab), jede `kid` hier registriert, `spki` gleich der Registrierung, kein in der Liste aktiver
-   Schlüssel hier widerrufen, nur ES256-Einträge. Die Liste wird bei **jedem** Laden erneut gegen den
-   Release-Schlüssel geprüft — eine von Hand in `rmm_trustlist` eingefügte Zeile zählt nie. ETag =
+   Schlüssel hier widerrufen, nur ES256-Einträge, `generated_at` höchstens 10 min nach der Serverzeit, bei gleichem
+   Stand wie die geltende nur derselbe Inhalt (409), `min_mode`
+   (falls da) off|warn|enforce und `enforce` nur mit ≥ 2 aktiven Schlüsseln in der Liste. Die Liste wird bei **jedem**
+   Laden erneut gegen den Release-Schlüssel geprüft — eine von Hand in `rmm_trustlist` eingefügte Zeile zählt nie. ETag =
    `"` + erste 32 Hex von SHA-256(kanonische Liste ‖ `\n` ‖ sig) + `"`; derselbe Wert steht im Heartbeat als `trustlistEtag`.
-6. **Export** (§1): `{v: 1, rp_id: DOMAIN, generated_at: <jetzt>, keys: [...]}` mit allen registrierten Schlüsseln,
-   widerrufene mit `revoked_at`. Signieren: `node agent/release/sign-trustlist.mjs trustlist.json` schreibt
+6. **Export** (§1): `{v: 1, rp_id: DOMAIN, generated_at: <jetzt>, [min_mode,] keys: [...]}` mit allen registrierten Schlüsseln,
+   widerrufene mit `revoked_at`; `?minMode=warn|enforce` (Seite Signierschlüssel, Auswahl „Mindestmodus“) schreibt
+   `min_mode` dazu (`off` = Feld fehlt, `enforce` nur mit ≥ 2 aktiven Schlüsseln, sonst 400). Das Signierskript zeigt den
+   Mindestmodus groß an und signiert keine Liste mit Stand in der Zukunft. Signieren: `node agent/release/sign-trustlist.mjs trustlist.json` schreibt
    `trustlist.signed.json` neben die Eingabe (mit Umleitung `> datei` auf die Standardausgabe); die Ausgabe ist reines
    ASCII (Umlaute als `\u`-Folge), damit eine PowerShell-Umleitung nichts verändert — der Upload liest auch UTF-16.
 7. **Einordnung als Server** (§5, §7.7): REBOOT/SHUTDOWN/REBOOT_PROMPT sind pflichtig, wenn das gemeldete
@@ -137,9 +152,17 @@ Listen-Vektoren ergeben im Server dieselbe Klasse wie im Agenten (`doku/lib/weba
 10. **Ergebnisfeld** (§7.8): `signature` (eine der sieben Klassen) wird immer gespeichert (`rmm_commands.signature_state`),
    gezeigt ab „warnen“. Ablehnung durch das Gerät (failed, Exitcode 7, „Signatur: …“) und durch den Server erzeugen
    Verlauf `signature-rejected` und das Ereignis `rmm.signature_rejected` (warning; Gerät, Klasse, wer abgelehnt hat).
-11. **Offen (Backlog 2.9, §7.10)**: der Modus kommt unsigniert mit der Richtlinie — ein übernommener Server kann auf
-   „aus“ zurückschalten, ebenso eine gestohlene Sitzung mit dem Recht, Richtlinien zu ändern. Vorschlag: signierter
-   Mindestmodus in der Vertrauensliste (oder Herabsetzen nur mit WebAuthn-Bestätigung).
+11. **Signierter Mindestmodus (Review Welle H, M3; vorher Backlog 2.9, §7.10)**: der Modus der Richtlinie kommt
+   unsigniert — ein übernommener Server oder eine gestohlene Sitzung mit dem Recht, Richtlinien zu ändern, könnte ihn auf
+   „aus“ stellen. Dagegen trägt die offline signierte Liste `min_mode` (§1). Wirksam ist überall der strengere Wert
+   (`lib/signing.js effectiveMode`): Tor beim Anlegen, Automatik, „ohne Signatur senden“ (nur in „warnen“),
+   Versionsmatrix bei der Zustellung, „Fernsteuerung automatisch einrichten“, Bibliothek. `PUT /api/rmm/policies` lehnt
+   einen geänderten Wert unter `min_mode` mit 400 ab (`field: signedCommands`, `minMode`); `GET …/policies/effective`
+   zeigt den wirksamen Wert mit Herkunft `{scope: "trustlist"}`, der Katalog markiert schwächere Werte „wirkt nicht“.
+   Gesenkt wird `min_mode` nur mit einer neu exportierten, offline signierten Liste ohne bzw. mit kleinerem Wert.
+   Grenze: ein Agent ohne angenommene Liste (neu installiert, Zwischenspeicher verloren) folgt der Richtlinie — und
+   ein übernommener Server kann ihm eine ältere gültige Liste ohne `min_mode` geben; erst eine angenommene Liste mit
+   `min_mode` schützt (ältere lehnt der Rückspielschutz dann ab).
 12. **CMD-Skripte (Review Welle H)**: eine reine Skriptsignatur (Stufe 1) bindet weder `params.args` noch die
    Geheimnisse. cmd.exe setzt `%EMHA_NAME%` als Text in die Zeile und liest sie danach — ein Wert mit
    `& | < > ^ " ( ) % !` oder einem Steuerzeichen wäre dort Code. Für `script.language == "cmd"` ohne Befehlssignatur

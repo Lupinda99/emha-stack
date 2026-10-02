@@ -7,7 +7,7 @@
 //     POST /api/rmm/signing-keys                        Registrierung abschließen (Attestation prüfen)
 //     POST /api/rmm/signing-keys/:id/revoke             widerrufen (Besitzer oder Admin)
 //   Vertrauensliste (nur Admins, Gruppe admins)
-//     GET  /api/rmm/signing-keys/trustlist.json         unsignierter Export zum Offline-Signieren
+//     GET  /api/rmm/signing-keys/trustlist.json         unsignierter Export zum Offline-Signieren (?minMode=off|warn|enforce)
 //     POST /api/rmm/signing-keys/trustlist              signierte Liste hochladen (Prüfung gegen den Release-Schlüssel)
 //   Signaturen
 //     POST /api/commands/:id/signature                  Befehlssignatur { signature } — Recht des Befehlstyps, nur der Anleger;
@@ -64,12 +64,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   // --- Vertrauensliste -------------------------------------------------------------------------------
 
+  // ?minMode=off|warn|enforce (Review M3): signierter Mindestmodus für alle Agenten, ablehnend geprüft.
   app.get("/api/rmm/signing-keys/trustlist.json", async (req, res) => {
     if (!requirePermission(req, res, "rmm.script.run") || !requireAdmin(req, res)) return;
-    const list = await signing.exportTrustlist(pool);
+    const minMode = req.query.minMode === undefined ? "off" : String(req.query.minMode);
+    const out = await signing.exportTrustlist(pool, { minMode });
+    if (out.error) return send(res, out);
     res.set("Content-Disposition", 'attachment; filename="trustlist.json"');
     res.set("Cache-Control", "no-store");
-    res.type("application/json").send(`${JSON.stringify(list, null, 2)}\n`);
+    res.type("application/json").send(`${JSON.stringify(out.list, null, 2)}\n`);
   });
 
   app.post("/api/rmm/signing-keys/trustlist", async (req, res) => {

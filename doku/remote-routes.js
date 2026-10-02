@@ -260,7 +260,7 @@ async function autoInstall(pool, agent, { logAudit = null, serviceMode = false }
   // Signierte Befehle „erzwingen" (Paket H2): REMOTE_INSTALL braucht die Signatur eines Technikers, die
   // Automatik hat keine — dann gar nicht erst versuchen (sonst je Heartbeat eine Ablehnung). Einrichten
   // geht dort über den Knopf „Fernsteuerung einrichten" mit Signatur.
-  if (require("./lib/signing").modeOf(eff) === "enforce") return null;
+  if ((await require("./lib/signing").effectiveMode(pool, eff)) === "enforce") return null;
   const group = wantedGroup(eff, agent);
   return commandQueue.enqueue(pool, {
     agent, type: "REMOTE_INSTALL", params: { url: installUrl(group), group }, createdBy: "system", source: "automation", logAudit,

@@ -90,6 +90,8 @@ for (const c of trustlists.cases) {
   test(`Vertrauensliste (Vektor): ${c.name}`, () => {
     const r = V.verifyTrustlist(c.signed, RELEASE_PEM);
     assert.equal(r.ok ? "ok" : "invalid", c.expect, r.error);
+    // Review M3: Mindestmodus wie im Agenten (fehlt das Feld: off)
+    if (r.ok && c.min_mode) assert.equal(r.list.minMode, c.min_mode);
   });
 }
 
@@ -139,6 +141,23 @@ test("Vertrauensliste: strenge Form (Version, rp_id, Zeit, doppelte kid, P-256, 
   assert.match(V.verifyTrustlist({ trustlist: base }, RELEASE_PEM).error, /sig/);
   assert.match(V.verifyTrustlist("x".repeat(600 * 1024), RELEASE_PEM).error, /groß/);
   assert.match(V.verifyTrustlist("[]", RELEASE_PEM).error, /Objekt/);
+});
+
+// Review M3: signierter Mindestmodus — fehlt das Feld, gilt off; jeder fremde Wert macht die Liste ungültig (wie TrustList.cs).
+test("Vertrauensliste: min_mode streng gelesen (off|warn|enforce, fehlt = off)", () => {
+  const base = trustlists.cases[0].signed.trustlist;
+  const variant = (value, present = true) => {
+    const l = clone(base);
+    if (present) l.min_mode = value; else delete l.min_mode;
+    const s = resign(l);
+    return V.verifyTrustlist(s.signed, s.pem);
+  };
+  assert.equal(variant(undefined, false).list.minMode, "off");
+  for (const m of ["off", "warn", "enforce"]) assert.equal(variant(m).list.minMode, m);
+  for (const bad of ["Enforce", "strict", "", null, 2, true, ["enforce"]]) {
+    assert.match(variant(bad).error, /min_mode/, JSON.stringify(bad));
+  }
+  assert.equal(V.withRevoked(variant("enforce").list, []).minMode, "enforce");
 });
 
 // --- Befehle (37 Vektoren) ---------------------------------------------------------------------------

@@ -1591,7 +1591,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         const cls = signing.serverClass(agent);
         const pflichtig = list.filter((c) => commandState.signatureRequired(c.type, cls));
         if (!pflichtig.length) return list;
-        const mode = signing.modeOf(await policyStore.effectiveForAgent(pool, agent));
+        // Wirksamer Modus: Richtlinie oder signierter Mindestmodus der Vertrauensliste (Review M3).
+        const mode = await signing.effectiveMode(pool, await policyStore.effectiveForAgent(pool, agent));
         if (mode !== "enforce") return list;
         const reason = signing.gateReason({ mode, required: true, kind: "command", agentVersion: agent.agent_version });
         for (const c of pflichtig) {

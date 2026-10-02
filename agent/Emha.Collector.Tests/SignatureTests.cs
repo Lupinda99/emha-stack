@@ -98,6 +98,7 @@ public sealed class CanonicalJsonTests
 public sealed class TrustListTests
 {
     public static IEnumerable<object[]> Cases => Vectors.Names("trustlist.json");
+    private static readonly DateTime Now = new(2026, 10, 2, 10, 0, 0, DateTimeKind.Utc);
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -108,6 +109,66 @@ public sealed class TrustListTests
         var c = Vectors.Case(doc, name);
         var r = TrustList.Verify(c.GetProperty("signed").GetRawText(), pem);
         Assert.Equal(c.GetProperty("expect").GetString() == "ok", r.Ok);
+        // Review M3: Mindestmodus wie im Server (fehlt das Feld: off)
+        if (r.Ok && c.TryGetProperty("min_mode", out var mm)) Assert.Equal(mm.GetString(), r.List!.MinMode);
+    }
+
+    // Review M3: signierter Mindestmodus — fehlt das Feld, gilt off; jeder fremde Wert macht die Liste ungültig.
+    [Theory]
+    [InlineData(null, true, "off")]
+    [InlineData("\"off\"", true, "off")]
+    [InlineData("\"warn\"", true, "warn")]
+    [InlineData("\"enforce\"", true, "enforce")]
+    [InlineData("\"Enforce\"", false, "")]
+    [InlineData("\"strict\"", false, "")]
+    [InlineData("null", false, "")]
+    [InlineData("2", false, "")]
+    [InlineData("\"\"", false, "")]
+    public void Min_mode_is_read_strictly(string? json, bool ok, string expected)
+    {
+        var release = new TestRelease();
+        var r = release.Verify(TestRelease.ListWithMinMode(json, TestRelease.Key()));
+        Assert.Equal(ok, r.Ok);
+        if (ok) Assert.Equal(expected, r.List!.MinMode);
+        else Assert.Contains("min_mode", r.Error);
+    }
+
+    [Fact]
+    public void Store_refuses_lists_from_the_future_and_same_stand_with_other_content()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "emha-trust-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var release = new TestRelease();
+            var key = TestRelease.Key();
+            var store = new TrustListStore(dir, release.Pem);
+            // Stand 11 min vor der Uhr: abgelehnt (Review N4); 9 min: angenommen (Uhrtoleranz)
+            var future = release.Sign(TestRelease.List(generatedAt: "2026-10-02T10:11:00.000Z", keys: new[] { key }));
+            var (outcome, message) = store.Offer(future, "\"f\"", Now);
+            Assert.Equal(TrustListStore.Outcome.Rejected, outcome);
+            Assert.Contains("Zukunft", message);
+            Assert.Null(store.Current);
+            var enforceList = TestRelease.ListWithMinMode("\"enforce\"", key).Replace("2026-10-01T08:00:00.000Z", "2026-10-02T10:09:00.000Z");
+            var (o1, m1) = store.Offer(release.Sign(enforceList), "\"s\"", Now);
+            Assert.Equal(TrustListStore.Outcome.Accepted, o1);
+            Assert.Contains("Mindestmodus enforce", m1);
+            // Dieselbe Liste neu signiert (anderes sig): unverändert
+            Assert.Equal(TrustListStore.Outcome.Unchanged, store.Offer(release.Sign(enforceList), "\"s1\"", Now).Outcome);
+            // Gleicher Stand, aber schwächerer Mindestmodus: abgelehnt — der Server könnte sonst hin und her schalten
+            var offList = TestRelease.ListWithMinMode("\"off\"", key).Replace("2026-10-01T08:00:00.000Z", "2026-10-02T10:09:00.000Z");
+            var (o2, m2) = store.Offer(release.Sign(offList), "\"s2\"", Now);
+            Assert.Equal(TrustListStore.Outcome.Rejected, o2);
+            Assert.Contains("gleicher Stand", m2);
+            Assert.Equal("enforce", store.Current!.MinMode);
+            // Ein neuerer Stand ohne Mindestmodus senkt ihn (nur so geht Senken)
+            var newer = release.Sign(TestRelease.List(generatedAt: "2026-10-02T10:09:30.000Z", keys: new[] { key }));
+            Assert.Equal(TrustListStore.Outcome.Accepted, store.Offer(newer, "\"n\"", Now).Outcome);
+            Assert.Equal("off", store.Current!.MinMode);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 
     [Fact]
@@ -174,19 +235,19 @@ public sealed class TrustListTests
             var newer = release.Sign(TestRelease.List(generatedAt: "2026-10-01T08:00:00.000Z", keys: new[] { key }));
 
             var store = new TrustListStore(dir, release.Pem);
-            Assert.Equal(TrustListStore.Outcome.Accepted, store.Offer(newer, "\"e1\"").Outcome);
+            Assert.Equal(TrustListStore.Outcome.Accepted, store.Offer(newer, "\"e1\"", Now).Outcome);
             Assert.Equal("\"e1\"", store.Etag);
-            Assert.Equal(TrustListStore.Outcome.Unchanged, store.Offer(newer, "\"e2\"").Outcome);
+            Assert.Equal(TrustListStore.Outcome.Unchanged, store.Offer(newer, "\"e2\"", Now).Outcome);
             Assert.Equal("\"e2\"", store.Etag);
 
             // Rückspielen einer älteren, gültig signierten Liste
-            var (outcome, message) = store.Offer(older, "\"e0\"");
+            var (outcome, message) = store.Offer(older, "\"e0\"", Now);
             Assert.Equal(TrustListStore.Outcome.Rejected, outcome);
             Assert.Contains("älter", message);
             Assert.Equal(new DateTime(2026, 10, 1, 8, 0, 0, DateTimeKind.Utc), store.Current!.GeneratedAtUtc);
 
             // Kaputte Antwort: alte Liste bleibt
-            Assert.Equal(TrustListStore.Outcome.Rejected, store.Offer("{\"trustlist\":{}}", "").Outcome);
+            Assert.Equal(TrustListStore.Outcome.Rejected, store.Offer("{\"trustlist\":{}}", "", Now).Outcome);
             Assert.NotNull(store.Current);
 
             // Neustart: gespeicherte Liste wird erneut geprüft und geladen
@@ -457,6 +518,41 @@ public sealed class SignaturePolicyTests
         Assert.False(SignaturePolicy.Decide(SignaturePolicy.Mode.Enforce, true, null).Execute);
     }
 
+    // Review M3: die signierte Vertrauensliste hebt den Modus der (unsignierten) Richtlinie an, senkt ihn nie.
+    [Theory]
+    [InlineData("off", "\"enforce\"", "enforce", true)]
+    [InlineData("warn", "\"enforce\"", "enforce", true)]
+    [InlineData("off", "\"warn\"", "warn", true)]
+    [InlineData("enforce", "\"warn\"", "enforce", false)]
+    [InlineData("enforce", "\"off\"", "enforce", false)]
+    [InlineData("warn", null, "warn", false)]
+    [InlineData("enforce", "\"enforce\"", "enforce", false)]
+    public void Effective_mode_is_the_stricter_of_policy_and_trust_list(string policy, string? minModeJson, string expected, bool fromList)
+    {
+        var list = new TestRelease().Verify(TestRelease.ListWithMinMode(minModeJson, TestRelease.Key())).List!;
+        var choice = SignaturePolicy.EffectiveMode(SignaturePolicy.ParseMode(policy), list);
+        Assert.Equal(expected, SignaturePolicy.Name(choice.Mode));
+        Assert.Equal(fromList, choice.FromTrustList);
+        if (fromList) Assert.Contains("erzwungen durch die Vertrauensliste", choice.Text);
+    }
+
+    [Fact]
+    public void Without_a_valid_trust_list_the_policy_decides_and_rejections_name_the_list()
+    {
+        Assert.Equal(new SignaturePolicy.ModeChoice(SignaturePolicy.Mode.Off, false), SignaturePolicy.EffectiveMode(SignaturePolicy.Mode.Off, null));
+        var fromList = new SignaturePolicy.ModeChoice(SignaturePolicy.Mode.Enforce, true);
+        var missing = new SignatureCheck(SignatureClass.Missing, "Befehlssignatur fehlt");
+        var rejected = SignaturePolicy.WithSource(SignaturePolicy.Decide(SignaturePolicy.Mode.Enforce, true, missing), fromList);
+        Assert.False(rejected.Execute);
+        Assert.StartsWith("Signatur: missing — Befehlssignatur fehlt", rejected.Text);
+        Assert.EndsWith("(Modus „enforce“ erzwungen durch die Vertrauensliste)", rejected.Text);
+        // ausgeführt (warn) oder aus der Richtlinie: Text bleibt
+        var warn = SignaturePolicy.Decide(SignaturePolicy.Mode.Warn, true, missing);
+        Assert.Same(warn, SignaturePolicy.WithSource(warn, new SignaturePolicy.ModeChoice(SignaturePolicy.Mode.Warn, true)));
+        var policy = SignaturePolicy.Decide(SignaturePolicy.Mode.Enforce, true, missing);
+        Assert.Same(policy, SignaturePolicy.WithSource(policy, new SignaturePolicy.ModeChoice(SignaturePolicy.Mode.Enforce, false)));
+    }
+
     // Review Welle H: die Skriptsignatur bindet keine Argumente; cmd.exe setzt %EMHA_NAME% als Text in die Zeile.
     private static JsonElement Cmd(string language, string args, string secrets = "null") =>
         JsonDocument.Parse($"{{\"id\":\"x\",\"type\":\"RUN_SCRIPT\",\"params\":{{\"versionId\":1,\"args\":{args}}},\"secrets\":{secrets}," +
@@ -575,6 +671,13 @@ internal sealed class TestRelease
         $"{{\"v\":{version},\"rp_id\":\"example.test\",\"generated_at\":\"{generatedAt}\",\"keys\":[" +
         string.Join(",", keys.Select(k => $"{{\"kid\":\"{k.Kid}\",\"user\":\"t\",\"alg\":\"{k.Alg}\",\"spki\":\"{k.Spki}\",\"name\":\"n\",\"created_at\":\"2026-09-30T00:00:00Z\",\"revoked_at\":{k.RevokedAt}}}")) +
         "]}";
+
+    // Liste mit Feld min_mode (roher JSON-Wert; null = Feld fehlt) — Review M3.
+    public static string ListWithMinMode(string? minModeJson, params KeyEntry[] keys)
+    {
+        var list = List(keys);
+        return minModeJson is null ? list : list.Replace("\"keys\":[", $"\"min_mode\":{minModeJson},\"keys\":[");
+    }
 
     public string Sign(string listJson)
     {

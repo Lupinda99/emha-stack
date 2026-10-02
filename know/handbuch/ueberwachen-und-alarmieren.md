@@ -1256,10 +1256,10 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
    „erzwingen“ nicht einschalten: ein verlorener Schlüssel würde sonst den Betrieb sperren, und eine
    Notfall-Umgehung gibt es bewusst nicht.
 2. **Vertrauensliste signieren** (nur Admins, auf dem Arbeitsplatz mit dem Release-Schlüssel):
-   **Vertrauensliste exportieren** lädt `trustlist.json`. Im Repo-Ordner
-   `node agent/release/sign-trustlist.mjs trustlist.json` ausführen — das Skript zeigt jeden Schlüssel mit
-   Benutzer, Name und Fingerabdruck. **Nur bestätigen, wenn du jeden Eintrag kennst.** Es schreibt
-   `trustlist.signed.json` daneben.
+   **Mindestmodus** wählen (siehe unten) und **Vertrauensliste exportieren** — das lädt `trustlist.json`. Im
+   Repo-Ordner `node agent/release/sign-trustlist.mjs trustlist.json` ausführen — das Skript zeigt den
+   Mindestmodus und jeden Schlüssel mit Benutzer, Name und Fingerabdruck. **Nur bestätigen, wenn du jeden Eintrag
+   kennst.** Es schreibt `trustlist.signed.json` daneben.
 3. **Hochladen**: **Signierte Liste hochladen …** und die Datei wählen. Die Agenten holen die Liste mit dem
    nächsten Heartbeat. Die Karte zeigt Stand, aktive Schlüssel und warnt, wenn ein registrierter Schlüssel noch
    fehlt oder ein widerrufener noch aktiv in der Liste steht — dann die Schritte 2 und 3 wiederholen.
@@ -1277,6 +1277,13 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
    deren neueste Version keine gültige Signatur hat. Zuerst die signieren, auf die du dich verlässt: die
    Vorfall-Skripte (Gerät isolieren, Isolierung aufheben, Beweise sichern) und die Abfragen der Backup- und
    Virenschutz-Überwachung — sonst laufen sie im Ernstfall nicht.
+5. **Mindestmodus festschreiben** (empfohlen, sobald „erzwingen“ läuft): die Richtlinie kommt unsigniert vom
+   Server — ein übernommener Server oder eine gestohlene Anmeldung könnte sie auf „aus“ stellen. Deshalb trägt die
+   **Vertrauensliste** einen **Mindestmodus** (aus, warnen, erzwingen), der mit ihr offline signiert wird. Jeder
+   Agent ab 2.8 prüft mindestens so streng, egal was die Richtlinie sagt; doku nimmt keine schwächere Einstellung
+   mehr an (Meldung „wirkt nicht: die offline signierte Vertrauensliste verlangt mindestens …“), und auf der
+   Geräteseite steht beim Wert „geerbt von: Vertrauensliste (Mindestmodus …)“. Senken geht nur mit einer neu
+   exportierten und signierten Liste. „erzwingen“ braucht auch hier mindestens zwei aktive Schlüssel.
 
 ### Im Alltag
 
@@ -1310,9 +1317,13 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
   (Verdacht auf Kopie) — Ereignis „Signatur abgelehnt“ in der Zeitleiste.
 - Automatisch „Fernsteuerung einrichten“ und die Neustart-Steuerung auf Servern pausieren in „erzwingen“ —
   dort geht beides nur von Hand mit Signatur.
-- Der Modus selbst kommt (noch) unsigniert mit der Richtlinie; ein vollständig übernommener Server könnte auf
-  „aus“ zurückschalten — ebenso eine gestohlene Anmeldung mit dem Recht, Richtlinien zu ändern. Jeder Wechsel
-  steht im Protokoll des Geräts (ein Herabsetzen deutlich markiert) und im Verlauf der Richtlinie.
+- Die **Richtlinie** kommt unsigniert; ein übernommener Server oder eine gestohlene Anmeldung mit dem Recht,
+  Richtlinien zu ändern, könnte sie auf „aus“ stellen. Davor schützt nur der **Mindestmodus der Vertrauensliste**
+  (Schritt 5) — und erst, wenn das Gerät eine Liste mit Mindestmodus angenommen hat: ein neu installierter Agent
+  folgt bis dahin der Richtlinie. Jeder Wechsel steht im Protokoll des Geräts (ein Herabsetzen deutlich markiert)
+  und im Verlauf der Richtlinie.
+- Eine Vertrauensliste mit Stand **in der Zukunft** (mehr als 10 Minuten) signiert das Skript nicht, und doku und
+  die Agenten nehmen sie nicht an — sonst ginge danach kein Widerruf mehr durch.
 
 ## Viele Geräte auf einmal
 

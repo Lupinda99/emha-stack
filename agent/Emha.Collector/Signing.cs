@@ -28,7 +28,8 @@ internal static class Signing
     // Stunde dieselbe Zeile. Rückgabe: wann der nächste Abruf fällig ist — nach einer Antwort in
     // einer Stunde, ohne Liste beim Server (404) in 15 Minuten, nach Netz- oder Serverfehlern in
     // fünf (ein frisch installierter Agent in enforce soll nicht eine Stunde ohne Liste dastehen).
-    public static async Task<TimeSpan> RefreshAsync(ApiClient api, string credential)
+    // nowUtc: Uhr für die Zukunftsprüfung der Liste (AgentLoop: Serverzeit, höchstens ±24 h verschoben).
+    public static async Task<TimeSpan> RefreshAsync(ApiClient api, string credential, DateTime nowUtc)
     {
         var store = Store;
         var r = await api.GetWithEtagAsync(credential, "/api/agent/v1/trustlist", store.Etag);
@@ -41,7 +42,7 @@ internal static class Signing
         }
         else if (r.Ok)
         {
-            var (outcome, message) = store.Offer(r.Body, r.ETag);
+            var (outcome, message) = store.Offer(r.Body, r.ETag, nowUtc);
             if (outcome != TrustListStore.Outcome.Unchanged && message.Length > 0) Config.Log(message);
             problem = outcome == TrustListStore.Outcome.Rejected ? message : "";
             next = TimeSpan.FromHours(1);
@@ -95,12 +96,14 @@ internal static class Signing
     // Für --status (eigener Prozess): die gespeicherte Liste prüfen, ohne ins Protokoll zu schreiben.
     public static string Describe()
     {
-        var mode = SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
+        var policy = SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
         var store = new TrustListStore(Config.DataDir, UpdateKeys.PublicKeyPem);
         store.Load();
         var list = store.Current;
-        return $"{SignaturePolicy.Name(mode)}, Vertrauensliste " +
-               (list is null ? "fehlt" : $"{list.ActiveCount} aktive Schlüssel (Stand {list.GeneratedAtUtc:yyyy-MM-dd HH:mm} UTC)");
+        // Review M3: wirksamer Modus mit Quelle — die Vertrauensliste kann die Richtlinie nur anheben.
+        var choice = SignaturePolicy.EffectiveMode(policy, list);
+        return $"{choice.Text}{(choice.FromTrustList ? $" (Richtlinie: {SignaturePolicy.Name(policy)})" : "")}, Vertrauensliste " +
+               (list is null ? "fehlt" : $"{list.ActiveCount} aktive Schlüssel, Mindestmodus {list.MinMode} (Stand {list.GeneratedAtUtc:yyyy-MM-dd HH:mm} UTC)");
     }
 }
 
