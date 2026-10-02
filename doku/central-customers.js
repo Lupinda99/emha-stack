@@ -156,7 +156,7 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
         url: deep("/ablauf"),
       },
       ...(reifegrad ? [reifegrad] : []),
-      // Vor den einzelnen offline-Agenten: der Kundenstamm nimmt höchstens acht Kacheln je Modul.
+      // Vor den einzelnen offline-Agenten: der Kundenstamm nimmt höchstens neun Kacheln je Modul (customers/lib/cockpit.js).
       ...(coverage ? [coverage.item] : []),
       ...(health ? [health.item] : []),
       ...(gs ? [gs.item] : []),
