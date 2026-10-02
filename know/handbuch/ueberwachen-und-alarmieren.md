@@ -177,6 +177,28 @@ fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des
 > [!hinweis] Sobald du einen Alarm **quittierst**, hören Wiederholung und Eskalation auf, bis die
 > Quittierung abläuft oder der Monitor wieder da ist. Im Wartungsfenster gilt dasselbe.
 
+## Alarme der Geräte per SMS
+
+Die Alarmregeln der Geräte (Dokumentation → RMM → **Benachrichtigungen**) kennen neben E-Mail, Teams, Push
+und Webhook auch den Kanal **SMS**. Das ist der Weg für Alarme, die nachts jemanden wecken müssen.
+
+- **Regel anlegen**: Kanal „SMS“, die **Rufnummern** im internationalen Format (zum Beispiel +491701234567,
+  höchstens fünf, durch Komma getrennt) und ab welcher Schwere gemeldet wird. Eine Nummer mit führender Null
+  oder ohne Landesvorwahl lehnt die Regel ab. Der Text ist ein Kurztext bis 160 Zeichen, zum Beispiel
+  „[Kurzname] ✕ kritisch: Festplatte voll – SRV-01 (Muster GmbH)“. Eine Behoben-Meldung kommt nur, wenn die Regel
+  „Melden, wenn der Alarm behoben ist“ hat.
+- **Gateway nötig**: SMS gehen über ein SMS-Gateway, das die Administration einmalig einrichtet. Solange keins
+  eingerichtet ist, steht beim Kanal **„nicht eingerichtet“**. Die Regel lässt sich trotzdem anlegen; im
+  Versandprotokoll steht dann **„übersprungen“**, und es wird nichts gesendet.
+- **Kosten**: Jede SMS kostet Geld, deshalb gibt es zwei Bremsen. Erinnerungen („solange unbestätigt“) gehen per
+  SMS **höchstens alle 6 Stunden** raus, auch wenn die Regel häufiger sagt. Und je Regel gibt es einen
+  **Tagesdeckel** (Vorgabe 50 Zustellungen pro Tag, deutscher Kalendertag). Ist er erreicht, steht an der Regel
+  **„Tagesdeckel erreicht“**, weitere Meldungen erscheinen im Versandprotokoll als „übersprungen“ mit Grund und
+  gehen nicht nachträglich raus.
+- **Test senden** prüft die ganze Kette mit einer echten SMS (zählt gegen den Tagesdeckel). Das Protokoll zeigt
+  Kanal, „gesendet“, „übersprungen“ oder „fehlgeschlagen“ und eine gekürzte Antwort des Gateways, nie das Passwort
+  und nie die volle Rufnummer.
+
 # Geplante Arbeiten und Störungsmeldungen
 
 - **Wartungsfenster** (einmalig oder wöchentlich, je Monitor oder Kunde): in dieser Zeit gibt es

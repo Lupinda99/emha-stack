@@ -531,6 +531,8 @@ function allDevicesFiltersFromQuery(query) {
   const stateParam = q.get("zustand") || (q.get("agent") === "offline" ? "offline" : q.get("probleme") === "1" ? "problems" : "");
   return {
     q: q.get("q") || "", type: q.get("typ") || "", location: q.get("standort") || "", customer: q.get("kunde") || "",
+    // Kundengruppen (Migration 074): ?gruppe=a,b — Geräte der Kunden in mindestens einer der Gruppen.
+    group: q.get("gruppe") || "",
     agent: q.get("agent") === "offline" ? "" : agentByHash[q.get("agent")] || (q.get("filter") === "agent" ? "any" : q.get("filter") === "ohne" ? "none" : ""),
     alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1",
     // „Älter als 5 Jahre" (Hardwarealter, Migration 073): ?alter=5.
@@ -557,6 +559,7 @@ function allDevicesHash(f, activeOnly = false) {
   if (f.type) p.set("typ", f.type);
   if (f.location) p.set("standort", f.location);
   if (f.customer) p.set("kunde", f.customer);
+  if (f.group) p.set("gruppe", f.group);
   if (f.agent) p.set("agent", ALL_DEVICES_AGENT_HASH[f.agent]);
   if (f.alerts) p.set("alarme", "1");
   if (f.reboot) p.set("neustart", "1");
@@ -572,7 +575,7 @@ function allDevicesHash(f, activeOnly = false) {
 
 function allDevicesApiUrl(f, activeOnly) {
   const p = new URLSearchParams({ activeOnly: activeOnly ? "1" : "0", page: String(f.page) });
-  for (const k of ["q", "type", "location", "customer", "agent"]) if (f[k]) p.set(k, f[k]);
+  for (const k of ["q", "type", "location", "customer", "agent", "group"]) if (f[k]) p.set(k, f[k]);
   for (const k of ["alerts", "reboot", "alter5"]) if (f[k]) p.set(k, "1");
   if (f.state) p.set("state", f.state);
   if (f.sort) p.set("sort", f.sort);

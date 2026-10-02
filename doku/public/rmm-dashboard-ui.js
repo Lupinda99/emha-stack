@@ -182,7 +182,7 @@ async function renderRmmCustomers(query) {
   view.innerHTML = loadingHtml("Lädt Kunden...");
   const H = window.dokuRmmHealth;
   const filterKey = query && H.CUSTOMER_FILTERS.includes(query.get("filter")) ? query.get("filter") : "";
-  const [o, sum, swRaw, bkRaw, avRaw, comp] = await Promise.all([
+  const [o, sum, swRaw, bkRaw, avRaw, comp, groupData] = await Promise.all([
     api("/api/rmm/overview"),
     rmmFleetSummary().catch(() => null),
     // Software-Updates, Datensicherung, Virenschutz: dürfen fehlen, dann ohne Spalte.
@@ -190,6 +190,8 @@ async function renderRmmCustomers(query) {
     api("/api/rmm/backups/summary").catch(() => null),
     api("/api/rmm/av/summary").catch(() => null),
     api("/api/rmm/compliance").catch(() => null),
+    // Kundengruppen aus dem Kundenstamm (Mehrfachauswahl-Filter); fehlt die Auskunft, gibt es den Filter einfach nicht.
+    window.dokuCustomerGroups.load(api),
   ]);
   if (dpRouteMoved(token)) return;
   setHeaderPath(["RMM", "#/rmm"], "Kunden");
@@ -204,6 +206,9 @@ async function renderRmmCustomers(query) {
   // Ohne Auswertung lässt sich nicht filtern: alle Kunden, dazu der Hinweis.
   const withFilter = (c) => !filterKey || !sum || ((stateOf.get(c.id) || { values: {} }).values[filterKey] || 0) > 0;
   const customers = o.customers.filter(withFilter);
+  // Gruppenfilter (?gruppe=a,b): läuft im Browser über die Zeilen, die Zahlen bleiben die des Kunden.
+  const GF = window.dokuCustomerGroups;
+  let groupSel = GF.knownOnly(GF.parseIds(query && query.get("gruppe")), groupData ? groupData.groups : []);
 
   // Zahlen je Kunde: dieselben Definitionen wie auf dem Dashboard (Auswertung fleet-summary: Geräte mit dem Merker, nicht Agenten
   // oder Jobs) und dieselben Ziele (rmm-health-map.js hrefFor) — Zahl = Zeilen der Liste (Abnahme M3). Fehlt die Auswertung,
@@ -300,7 +305,7 @@ async function renderRmmCustomers(query) {
     const st = stateOf.get(c.id);
     const m = model(c);
     const fails = failsText(c);
-    return `<tr class="${st ? rmmCustomerStripe(st) : "st-none"}" data-name="${escapeHtml(String(c.name).toLowerCase())}" data-i="${i}">
+    return `<tr class="${st ? rmmCustomerStripe(st) : "st-none"}" data-name="${escapeHtml(String(c.name).toLowerCase())}" data-customer-id="${c.id}" data-i="${i}">
       <td class="st-cell" data-card="hide"></td>
       <th scope="row" data-card="title"><a class="row-link cell-name" href="${nameHref(c)}" title="${escapeHtml(c.name)}">${rmmIcon("building", 16)}<span class="dt-clip dt-clip-custname">${escapeHtml(c.name)}</span></a></th>
       <td data-label="Agenten" class="num"${comp ? "" : ' data-card="status"'}>${m.agents}</td>
@@ -334,7 +339,7 @@ async function renderRmmCustomers(query) {
     <div class="work-body dt-body">
       ${filterKey ? rmmCustomersFilterHtml(filterKey, !sum) : ""}
       <div class="list-toolbar dt-toolbar" role="search">
-        <div class="list-toolbar-filters"></div>
+        <div class="list-toolbar-filters" id="rmm-cust-groups"></div>
         <div class="list-toolbar-search"><input type="search" id="rmm-cust-table-q" placeholder="Kunde suchen" aria-label="Kunden suchen" autocomplete="off"></div>
         <div class="list-toolbar-actions"><button type="button" class="btn-icon" id="rmm-cust-csv" title="Als CSV exportieren" aria-label="Als CSV exportieren">${rmmIcon("download", 16)}</button></div>
       </div>
@@ -344,16 +349,34 @@ async function renderRmmCustomers(query) {
   if (typeof dtFitCheck === "function") dtFitCheck();
   const q = document.getElementById("rmm-cust-table-q");
   const tbody = document.querySelector("#rmm-cust-table tbody");
-  q?.addEventListener("input", () => {
-    const needle = q.value.trim().toLowerCase();
+  // Suche und Gruppenfilter wirken zusammen; die Zeile bleibt, wenn beides passt (CSV und Zähler lesen tr.hidden).
+  const applyRowFilters = () => {
+    if (!tbody) return;
+    const needle = q ? q.value.trim().toLowerCase() : "";
     let n = 0;
     for (const tr of tbody.children) {
-      const hit = !needle || tr.dataset.name.includes(needle);
+      const hit = (!needle || tr.dataset.name.includes(needle)) && GF.matches(tr.dataset.customerId, groupSel, groupData && groupData.members);
       tr.hidden = !hit;
       if (hit) n += 1;
     }
     document.getElementById("rmm-cust-foot").textContent = `${n} ${n === 1 ? "Kunde" : "Kunden"}`;
-  });
+  };
+  q?.addEventListener("input", applyRowFilters);
+  const groupHost = document.getElementById("rmm-cust-groups");
+  if (groupHost && groupData && groupData.groups.length) {
+    GF.mount(groupHost, {
+      groups: groupData.groups, selected: groupSel, label: "Kundengruppe",
+      onChange: (ids) => {
+        groupSel = ids;
+        // Adresse mitführen (Lesezeichen, Zurück): ?gruppe=… neben einem vorhandenen ?filter=…
+        const p = new URLSearchParams(location.hash.split("?")[1] || "");
+        if (ids.length) p.set("gruppe", GF.serializeIds(ids)); else p.delete("gruppe");
+        history.replaceState(null, "", `#/rmm/kunden${p.toString() ? `?${p}` : ""}`);
+        applyRowFilters();
+      },
+    });
+  }
+  applyRowFilters();
   document.getElementById("rmm-cust-csv")?.addEventListener("click", () => {
     // Nur die sichtbaren Zeilen (Suche), Text aus den Daten statt aus dem Markup.
     const rows = [...tbody.children].filter((tr) => !tr.hidden).map((tr) => csvData[Number(tr.dataset.i)]);

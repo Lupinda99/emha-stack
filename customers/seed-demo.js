@@ -11,6 +11,7 @@ const { nextNumber } = require("./lib/numbers");
 const V = require("./lib/validate");
 const { recordEvent } = require("./lib/console/events");
 const PORTAL_SECTIONS = require("./lib/portal-sections");
+const GROUPS = require("./lib/groups");
 
 const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || `https://customers.${process.env.DOMAIN || "localhost"}`).replace(/\/+$/, "");
 
@@ -35,6 +36,8 @@ Setzt einmalig die Automatik-Schalter (Musterbau an/an, Zahnarztpraxis an/aus, K
 steht dazu schon ein Eintrag im Änderungsprotokoll, bleibt der Schalter, wie er ist.
 Belegt für Musterbau GmbH die Einrichtung halb vor (Stammdaten, Ansprechpartner, doku, Portal
 erledigt; Vertrag, Monitore, Wissen, Notfall, Agent-Profil offen) — nur fehlende Schritte.
+Legt drei Kundengruppen an (Wartungsvertrag Gold, Region Süd, Ohne Vertrag) und ordnet die Demo-Kunden
+zu, solange sie noch in keiner Gruppe sind (Änderungen von Hand bleiben).
 
 Aufruf:
   node seed-demo.js [--dry-run] [--help]
@@ -392,7 +395,47 @@ function run({ dryRun = false } = {}) {
   }
 
   summary.eventsCreated = seedTimeline(db, { dryRun, now });
+  Object.assign(summary, seedGroups(db, { dryRun, now }));
   return summary;
+}
+
+// Kundengruppen (P4 rl-sms-kundengruppen): drei Gruppen, Demo-Kunden verteilt. Gruppen werden nur angelegt, wenn der
+// Name fehlt (name_norm); zugeordnet wird nur ein Demo-Kunde OHNE Gruppen — was jemand von Hand geändert hat, bleibt.
+const DEMO_GROUPS = [
+  { name: "Wartungsvertrag Gold", color: "gelb" },
+  { name: "Region Süd", color: "blau" },
+  { name: "Ohne Vertrag", color: "grau" },
+];
+const DEMO_GROUP_MEMBERS = {
+  "Musterbau GmbH": ["Wartungsvertrag Gold", "Region Süd"],
+  "Zahnarztpraxis Dr. Beispiel": ["Region Süd"],
+  "Kanzlei Muster & Partner": ["Ohne Vertrag"],
+};
+
+function seedGroups(db, { dryRun = false, now = Date.now() } = {}) {
+  const out = { groupsCreated: 0, groupsAssigned: 0 };
+  const byNorm = (name) => db.prepare("SELECT * FROM customer_groups WHERE name_norm = ?").get(normalizeName(name));
+  const ids = new Map();
+  for (const g of DEMO_GROUPS) {
+    const existing = byNorm(g.name);
+    if (existing) { ids.set(g.name, existing.id); continue; }
+    out.groupsCreated++;
+    if (dryRun) continue;
+    const made = GROUPS.createGroup(db, { name: g.name, color: g.color }, { actor: "seed-demo", app: "seed-demo", now });
+    if (made.group) ids.set(g.name, made.group.id);
+  }
+  const byName = db.prepare("SELECT * FROM customers WHERE name_norm = ? AND deleted_at IS NULL AND merged_into IS NULL AND purged_at IS NULL");
+  for (const [customerName, groupNames] of Object.entries(DEMO_GROUP_MEMBERS)) {
+    const row = byName.get(normalizeName(customerName));
+    if (!row || !isDemoCustomer(db, row)) continue;
+    if (GROUPS.groupsOf(db, row.id).length) continue;
+    const want = groupNames.map((n) => ids.get(n)).filter(Boolean);
+    if (dryRun) { if (!ids.size || want.length) out.groupsAssigned++; continue; }
+    if (!want.length) continue;
+    GROUPS.setCustomerGroups(db, row, want, { actor: "seed-demo", app: "seed-demo", now });
+    out.groupsAssigned++;
+  }
+  return out;
 }
 
 // Ereignis-Rückgrat (2026-10-01): ein paar Ereignisse der neuen Katalogtypen in der Zeitleiste des
@@ -445,9 +488,10 @@ function printSummary(summary, dryRun) {
   if (summary.portalSections) {
     console.log(`  Portal-Bereiche Status und Dateien ${dryRun ? "würden eingeschaltet" : "eingeschaltet"} für "${PORTAL_DEMO_CUSTOMER}"`);
   }
+  if (summary.groupsCreated || summary.groupsAssigned) console.log(`  Kundengruppen ${verb}: ${summary.groupsCreated}, Kunden zugeordnet: ${summary.groupsAssigned}`);
   if (summary.eventsCreated) console.log(`  Zeitleiste: ${summary.eventsCreated} Demo-Ereignis(se) ${verb}`);
   if (summary.onboarding) console.log(`  Einrichtung (halb erledigt) ${dryRun ? "würde vorbelegt" : "vorbelegt"} für "${PORTAL_DEMO_CUSTOMER}"`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched && !summary.portalEnabled && !summary.portalSections && !summary.automation && !summary.eventsCreated && !summary.onboarding) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched && !summary.portalEnabled && !summary.portalSections && !summary.automation && !summary.eventsCreated && !summary.onboarding && !summary.groupsCreated && !summary.groupsAssigned) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -467,4 +511,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { run, demoCustomers, isDemoCustomer, DEMO_TAGS };
+module.exports = { run, demoCustomers, isDemoCustomer, DEMO_TAGS, DEMO_GROUPS, DEMO_GROUP_MEMBERS };

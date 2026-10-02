@@ -473,6 +473,32 @@ const MIGRATIONS = [
       `);
     },
   },
+  // P4 rl-sms-kundengruppen (RMM-Lücken, 2026-10-02): Kundengruppen („Wartungsvertrag Gold“, „Region Süd“).
+  // customer_groups: name_norm ist der Dublettenschlüssel (ohne Groß/Klein, wie bei Kunden), color aus dem
+  // festen Satz der Tags (lib/groups.js COLORS). customer_group_members: ein Kunde in mehreren Gruppen,
+  // PK (Kunde, Gruppe). Jede Änderung erhöht customers.version (lib/groups.js), sonst kommt sie nie in den
+  // Sync. Rein additiv. (Nummer 19 hat ein anderes Paket vorab bekommen.)
+  {
+    version: 20,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS customer_groups (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          name_norm TEXT NOT NULL UNIQUE,
+          color TEXT NOT NULL DEFAULT 'grau',
+          sort INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS customer_group_members (
+          customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          group_id TEXT NOT NULL REFERENCES customer_groups(id) ON DELETE CASCADE,
+          PRIMARY KEY (customer_id, group_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_customer_group_members_group ON customer_group_members(group_id);
+      `);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

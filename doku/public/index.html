@@ -131,6 +131,8 @@
   <!-- Skripte nach Kategorie filtern/gruppieren (reine Logik, script-category.test.js): Skriptbibliothek und Dialog „Skript ausführen". -->
   <script src="/script-category.js?v=20261002-rl1"></script>
   <!-- Sortierung/Filter der Kundenliste (reine Logik, customer-list.test.js). Vor app.js. -->
+  <!-- Filter „Kundengruppe“ (Mehrfachauswahl, reine Logik + mount, customer-groups-ui.test.js). Vor app.js. -->
+  <script src="/customer-groups-ui.js?v=20261002-rl1"></script>
   <script src="/customer-list.js?v=20260928-d2"></script>
   <script src="/app.js?v=20261002-rl1"></script>
   <!-- Seitenleiste, Favoriten, Verlauf, Stern, volle Breite (Ninja-Rahmen 2026-09-30). Nach app.js (api, can,
@@ -203,7 +205,7 @@
   <!-- rmm-admin-ui.js (2026-09-28): RMM-Verwaltung mit Seitenleiste #/rmm/verwaltung. Nach
        rmm-fleet-ui.js (withRmmTabs) und rmm-tools-ui.js (Richtlinien-Editor, policyGroups). -->
   <script src="/rmm-admin-ui.js?v=20261002-rl1"></script>
-  <script src="/rmm-notify-ui.js?v=20260930-w0b"></script>
+  <script src="/rmm-notify-ui.js?v=20261002-rl1"></script>
   <script src="/rmm-device-ui.js?v=20260930-ninja1"></script>
   <!-- RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E): Monat wählen, PDF/ZIP herunterladen.
        Nach rmm-tools-ui.js (rmmDialog) und app.js; der Aufruf aus rmm-software-ui.js passiert erst
