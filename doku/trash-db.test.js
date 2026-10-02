@@ -735,7 +735,9 @@ if (!enabled) {
       [loc, kunde]
     );
     const w1 = (await db.pool.query(`INSERT INTO wlans (location_id, ssid, passwort) VALUES ($1, 'Büro', 'v1:CHIFFRAT-WLAN') RETURNING id`, [loc])).rows[0].id;
-    await db.pool.query(`INSERT INTO rmm_policies (scope, location_id, settings) VALUES ('location', $1, '{"patch":"auto"}')`, [loc]);
+    const polId = (await db.pool.query(`INSERT INTO rmm_policies (scope, location_id, settings) VALUES ('location', $1, '{"patch":"auto"}') RETURNING id`, [loc])).rows[0].id;
+    // Grundschutz (Paket G2): die Soll-Vorgaben der Standort-Richtlinie gehen per CASCADE mit und kommen mit zurück.
+    await db.pool.query(`INSERT INTO rmm_policy_rules (policy_id, kind, config, severity, active) VALUES ($1, 'forbidden_software', '{"patterns":["AnyDesk*"],"applies_to":"all"}', 'high', true)`, [polId]);
     const schrank = await rack(kunde, "Serverraum");
     await db.pool.query(`UPDATE racks SET location_id = $1 WHERE id = $2`, [loc, schrank]);
     const gd = await generalDevice(kunde, "PC-STANDORT");
@@ -764,8 +766,10 @@ if (!enabled) {
     assert.deepEqual(no.rows[0], { domaene: "corp.local", domaenen_admin_passwort: "v1:CHIFFRAT-DOM" }, "Chiffrat unverändert zurück");
     const wl = await db.pool.query(`SELECT id, passwort FROM wlans WHERE location_id = $1`, [loc]);
     assert.deepEqual(wl.rows, [{ id: w1, passwort: "v1:CHIFFRAT-WLAN" }], "WLAN mit derselben id und demselben Chiffrat");
-    const pol = await db.pool.query(`SELECT settings FROM rmm_policies WHERE location_id = $1`, [loc]);
+    const pol = await db.pool.query(`SELECT id, settings FROM rmm_policies WHERE location_id = $1`, [loc]);
     assert.deepEqual(pol.rows[0].settings, { patch: "auto" });
+    const rules = await db.pool.query(`SELECT kind, config, severity, active FROM rmm_policy_rules WHERE policy_id = $1`, [pol.rows[0].id]);
+    assert.deepEqual(rules.rows, [{ kind: "forbidden_software", config: { patterns: ["AnyDesk*"], applies_to: "all" }, severity: "high", active: true }], "Soll-Vorgaben zurück");
     assert.equal((await db.pool.query(`SELECT location_id FROM racks WHERE id = $1`, [schrank])).rows[0].location_id, loc);
     assert.equal((await db.pool.query(`SELECT location_id FROM general_devices WHERE id = $1`, [gd])).rows[0].location_id, loc);
     assert.equal((await db.pool.query(`SELECT 1 FROM document_links WHERE entity_type = 'location' AND entity_id = $1`, [loc])).rows.length, 1);

@@ -264,7 +264,11 @@ const CHILDREN = {
         const { rows } = await client.query(`SELECT id FROM ${t} WHERE location_id = $1 ORDER BY id`, [id]);
         if (rows.length) backrefs[t] = rows.map((r) => r.id);
       }
-      return { networkOverview: overview, wlans, rmmPolicies, backrefs };
+      // Soll-Vorgaben der Standort-Richtlinie (Grundschutz, Paket G2) gehen per CASCADE mit der Richtlinie.
+      const rmmPolicyRules = rmmPolicies.length
+        ? (await client.query(`SELECT * FROM rmm_policy_rules WHERE policy_id = ANY($1::int[]) ORDER BY id`, [rmmPolicies.map((p) => p.id)])).rows
+        : [];
+      return { networkOverview: overview, wlans, rmmPolicies, rmmPolicyRules, backrefs };
     },
     async restore(client, children, { recordId }) {
       const skipped = [];
@@ -277,9 +281,13 @@ const CHILDREN = {
       if ((children.wlans || []).length) await restoreSequence(client, "wlans");
       for (const p of children.rmmPolicies || []) {
         const inserted = await insertKeepingId(client, "rmm_policies", { ...p, location_id: recordId }, { onConflict: "DO NOTHING" });
-        if (!inserted) skipped.push("Standort-Richtlinie (inzwischen neu angelegt)");
+        if (!inserted) { skipped.push("Standort-Richtlinie (inzwischen neu angelegt)"); continue; }
+        for (const r of (children.rmmPolicyRules || []).filter((x) => x.policy_id === p.id)) {
+          await insertKeepingId(client, "rmm_policy_rules", { ...r, policy_id: inserted, config: JSON.stringify(r.config || {}) }, { onConflict: "DO NOTHING" });
+        }
       }
       if ((children.rmmPolicies || []).length) await restoreSequence(client, "rmm_policies");
+      if ((children.rmmPolicyRules || []).length) await restoreSequence(client, "rmm_policy_rules");
       for (const [t, ids] of Object.entries(children.backrefs || {})) {
         if (!LOCATION_BACKREF_TABLES.includes(t) || !Array.isArray(ids) || ids.length === 0) continue;
         await client.query(`UPDATE ${t} SET location_id = $1 WHERE id = ANY($2::int[]) AND location_id IS NULL`, [recordId, ids.map(Number)]);
