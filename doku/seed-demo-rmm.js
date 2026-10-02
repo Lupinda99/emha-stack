@@ -91,6 +91,7 @@ const EXCLUDED_TABLES = {
   rmm_hold_settings: "setzt seed-demo.js selbst (runBedenkzeit, idempotent, auch für schon befüllte Demo-Kunden) — nicht je RMM-Marke",
   rmm_compliance: "Ergebnis des Grundschutz-Abgleichs — rechnet lib/compliance-store.js aus Soll-Vorgaben und Gerätebild (seed-demo.js stößt ihn nach dem Seed an), nie von Hand",
   rmm_device_security: "Inventar-Block security liefert erst Agent 2.8; die Demo-Agenten sind 2.7 — ihre Regeln zeigen bewusst „unbekannt – ab Agent 2.8“",
+  rmm_canary_hits: "Köder-Treffer meldet nur ein echter Agent ab 2.8; ein erfundener öffnete einen Vorfall mit angehaltener Automatik — die Demo zeigt die Richtlinie (Köderdateien an, nur melden)",
 };
 
 // Tabellen außerhalb von rmm_*, die bewusst leer bleiben (Bericht/Test, keine Pflicht):
@@ -513,8 +514,23 @@ const GRUNDSCHUTZ = {
     template: "grundschutz",
     forbidden: { host: "PC-VOGEL", software: [["AnyDesk", "8.0.1", "AnyDesk Software GmbH"]] },
     noBitlocker: "PC-WEBER",
+    // Köderdateien (Paket H4): in der Kundenrichtlinie an, nur melden. Die Demo-Agenten (2.7) legen keine
+    // Köder — die Geräteseite zeigt deshalb „ab Agent 2.8“. Treffer werden nie erfunden (EXCLUDED_TABLES).
+    canary: { canaryEnabled: true, canaryAction: "alert" },
   },
 };
+
+// Köderdateien-Einstellung der Demo-Kundenrichtlinie setzen — idempotent und schonend: vorhandene Werte
+// der Richtlinie gewinnen (jsonb ||), und nur, solange dort noch nichts zu Köderdateien steht. Für Erst-Seed
+// und Nachzug (seed-demo.js runGrundschutz).
+async function ensureCanaryDemo(db, c, customerId) {
+  const sc = GRUNDSCHUTZ[c.name];
+  if (!sc || !sc.canary || !db) return 0;
+  const r = await db.query(
+    `UPDATE rmm_policies SET settings = $2::jsonb || settings
+      WHERE scope = 'customer' AND customer_id = $1 AND NOT (settings ? 'canaryEnabled')`, [customerId, J(sc.canary)]);
+  return r.rowCount || 0;
+}
 
 // Schreibt die Grundschutz-Demo EINES Kunden (Erst-Seed und Nachzug seedGrundschutzForCustomer).
 async function seedGrundschutzRows(w, { c, customerId, agents, at, now }) {
@@ -536,6 +552,7 @@ async function seedGrundschutzRows(w, { c, customerId, agents, at, now }) {
       created_at: at(2 * 24 * 60), updated_at: at(2 * 24 * 60),
     }, { skipConflict: true });
   }
+  if (!w.dry) await ensureCanaryDemo(w, c, customerId);
   const nameKey = w.dry ? () => "" : require("./software-inventory").nameKey;
   const fa = agents.get(sc.forbidden.host);
   if (fa) {
@@ -2069,7 +2086,7 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, GRUNDSCHUTZ, MAINTENANCE_DELTA, avDemoParsed, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
+  SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, GRUNDSCHUTZ, MAINTENANCE_DELTA, avDemoParsed, ensureCanaryDemo, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
   seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedGrundschutzForCustomer, seedMaintenanceForCustomer, healthCurve,
   dryRunCounts, demoGuid, enrollToken,
 };

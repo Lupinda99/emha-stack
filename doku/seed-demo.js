@@ -1868,6 +1868,8 @@ async function runGrundschutz(pool) {
         client.release();
       }
     }
+    // Köderdateien (Paket H4): auch für schon befüllte Demo-Kunden nachziehen — idempotent, vorhandene Werte gewinnen.
+    if (await rmmSeed.ensureCanaryDemo(pool, c, customerId)) console.log(`Köderdateien: "${c.name}" — Richtlinie an, nur melden.`);
     const r = await require("./lib/compliance-store").evaluate(pool, { customerId, emit: false, log: null });
     console.log(`Grundschutz abgeglichen: "${c.name}" — ${r.results} Prüfungen, ${r.deviations} Abweichungen.`);
   }

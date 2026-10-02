@@ -221,6 +221,26 @@ test("Grundschutz-Demo: Vorlage an der Kundenrichtlinie, AnyDesk auf einem Gerä
   assert.equal(total.rmm_policy_rules, Object.keys(compliance.TEMPLATES.grundschutz.rules).length * Object.keys(rmm.GRUNDSCHUTZ).length);
 });
 
+// Paket H4: Köderdateien an der Demo-Kundenrichtlinie (nur melden) — gültig wie im Editor, schonend gesetzt
+// (vorhandene Werte gewinnen, nur solange noch nichts zu Köderdateien dasteht); Treffer werden nie erfunden.
+test("Köderdateien-Demo: gültige Einstellung, schonend gesetzt, keine erfundenen Treffer", async () => {
+  const policies = require("./policies");
+  for (const [name, g] of Object.entries(rmm.GRUNDSCHUTZ)) {
+    if (!g.canary) continue;
+    assert.equal(policies.validateLayer(g.canary).error, undefined, name);
+    assert.equal(g.canary.canaryAction, "alert", "die Demo isoliert nie");
+    const calls = [];
+    const n = await rmm.ensureCanaryDemo({ query: async (sql, params) => { calls.push({ sql, params }); return { rowCount: 1 }; } }, { name }, 42);
+    assert.equal(n, 1);
+    assert.match(calls[0].sql, /SET settings = \$2::jsonb \|\| settings/);
+    assert.match(calls[0].sql, /NOT \(settings \? 'canaryEnabled'\)/);
+    assert.match(calls[0].sql, /scope = 'customer' AND customer_id = \$1/);
+    assert.deepEqual(calls[0].params, [42, JSON.stringify(g.canary)]);
+  }
+  assert.equal(await rmm.ensureCanaryDemo({ query: async () => { throw new Error("nie gerufen"); } }, { name: "Unbekannt GmbH" }, 1), 0);
+  assert.match(rmm.EXCLUDED_TABLES.rmm_canary_hits, /nie|erfunden/);
+});
+
 // Paket G1 wartungsfenster: Musterbau bekommt eine wöchentliche Wartungsserie für den Server-Standort ("Patches
 // bevorzugt") und ein Gerät mit laufendem Ad-hoc-Fenster. Die Serie besteht die Prüfung der App.
 test("Wartung-Demo: Serie für den Server-Standort mit Patches bevorzugt, laufendes Ad-hoc-Fenster an einem Gerät mit Agent", () => {
