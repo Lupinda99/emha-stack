@@ -39,6 +39,7 @@ internal static class CanaryTools
     private static readonly Channel<Ev> Events = Channel.CreateBounded<Ev>(new BoundedChannelOptions(1000) { FullMode = BoundedChannelFullMode.DropOldest });
     private static readonly OwnWriteGuard Guard = new();
     private static readonly CanaryDebouncer Debounce = new();
+    private static readonly CanaryIsolationGate IsolationGate = new();
     private static readonly Dictionary<string, FileSystemWatcher> Watchers = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Names = new(CanaryFiles.Templates.Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Complained = new(StringComparer.OrdinalIgnoreCase);
@@ -51,6 +52,7 @@ internal static class CanaryTools
     private static volatile bool _isolating;
     private static Unsent? _unsent;
     private static CanaryReport.Hit? _lastHit;
+    private static DateTime? _lastDelivered;
 
     private static string StateFile => Path.Combine(Config.DataDir, "canary.json");
 
@@ -158,6 +160,10 @@ internal static class CanaryTools
             else
                 _state.Entries.Remove(e);       // verändert (Beweis) oder weg: nicht mehr unser Köder
         }
+        // Benutzerprofil gelöscht (der ganze Ordner ist weg): dessen Köder austragen, ohne Alarm.
+        var profiles = ProfilesRoot();
+        _state.Entries.RemoveAll(e => profiles.Length > 0 && e.Path.StartsWith(profiles + "\\", StringComparison.OrdinalIgnoreCase)
+                                      && Path.GetDirectoryName(e.Path) is { } d && !Directory.Exists(d));
 
         var configured = ConfiguredDirectories(cfg);
         var dirs = DesiredDirectories(configured);
@@ -266,8 +272,7 @@ internal static class CanaryTools
     // wenn der Benutzer gerade abgemeldet ist (die Dateien sind ja noch da und werden überwacht).
     private static void RemoveUndesired(List<string> configured)
     {
-        var profiles = Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments)) is { } pub
-            ? Path.GetDirectoryName(pub) ?? "" : "";
+        var profiles = ProfilesRoot();
         var gone = _state.Entries.Where(e =>
                 !configured.Any(d => SameDir(e.Path, d)) &&
                 !(profiles.Length > 0 && e.Path.StartsWith(profiles + "\\", StringComparison.OrdinalIgnoreCase)))
@@ -345,12 +350,27 @@ internal static class CanaryTools
         }
         else if (ev.Change == WatcherChangeTypes.Deleted)
         {
-            if (Armed(ev.Path) is { } deleted) await TriggerAsync(deleted, CanaryEvent.Deleted, "", null, ct);
+            if (Armed(ev.Path) is { } deleted && !await FolderRemovedAsync(deleted.Path, ct))
+                await TriggerAsync(deleted, CanaryEvent.Deleted, "", null, ct);
         }
         else if (Armed(ev.Path) is { } changed)
         {
             await VerifyAsync(changed, ct);
         }
+    }
+
+    // Verschwindet der ganze Ordner (Profil beim Abmelden gelöscht, Ordner verschoben), ist das kein
+    // Angriff auf einen Köder: kurz abwarten, dann die Köder dieses Ordners stillschweigend austragen.
+    private static async Task<bool> FolderRemovedAsync(string path, CancellationToken ct)
+    {
+        await Task.Delay(1500, ct);
+        var dir = Path.GetDirectoryName(path);
+        if (dir is null || Directory.Exists(dir)) return false;
+        var gone = _state.Entries.Where(e => SameDir(e.Path, dir)).ToList();
+        foreach (var e in gone) _state.Entries.Remove(e);
+        SaveState();
+        Config.Log($"Köderdateien: Ordner {dir} ist weg — {gone.Count} Köder ausgetragen, kein Alarm");
+        return true;
     }
 
     // Nach einem Ereignis: wer hat die Datei offen (solange sie es noch ist), dann Hash mit kurzen
@@ -362,7 +382,7 @@ internal static class CanaryTools
         {
             if (!File.Exists(e.Path))
             {
-                await TriggerAsync(e, CanaryEvent.Deleted, "", who, ct);
+                if (!await FolderRemovedAsync(e.Path, ct)) await TriggerAsync(e, CanaryEvent.Deleted, "", who, ct);
                 return;
             }
             var hash = HashOf(e.Path);
@@ -419,8 +439,10 @@ internal static class CanaryTools
         var hit = new CanaryReport.Hit(what, e.Path, newPath, now, who?.Name ?? "", who?.Pid, users);
         _lastHit = hit;
         Config.Log($"KÖDERDATEI AUSGELÖST: {e.Path} {CanaryCheck.Word(what)}{(newPath.Length > 0 ? $" → {newPath}" : "")}; Prozess {(who is { } w ? $"{w.Name} (PID {w.Pid})" : "unbekannt")}; Benutzer {(users.Length > 0 ? users : "-")}");
+        IsolationGate.Record(what, e.Path, now);
         var hits = Debounce.Hit(now);
         if (hits > 0) await ReportAsync(hit, hits, 1, ct);
+        else MaybeIsolate(hit, ct);   // weiterer Treffer in derselben Minute: Meldung kommt nach, isoliert wird jetzt
     }
 
     private static async Task FlushReportsAsync(CancellationToken ct)
@@ -445,7 +467,10 @@ internal static class CanaryTools
     private static async Task ReportAsync(CanaryReport.Hit hit, int hits, int attempt, CancellationToken ct)
     {
         var cfg = _config;
-        var isolation = !cfg.Isolate ? "none" : File.Exists(IsolationStateFile) ? "skipped" : "pending";
+        var now = DateTime.UtcNow;
+        var isolation = !cfg.Isolate ? "none"
+            : File.Exists(IsolationStateFile) ? "skipped"
+            : IsolationGate.Ready(now, _state.Entries.Count) ? "pending" : "waiting";
         var body = CanaryReport.Body(hit, hits, cfg.Action, isolation, cfg.IsolateDelaySeconds,
             isolation == "skipped" ? "Gerät ist bereits isoliert" : "");
         if (!await PostAsync(body, ct))
@@ -455,11 +480,20 @@ internal static class CanaryTools
             return;
         }
         _unsent = null;
-        if (isolation == "pending" && !_isolating)
-        {
-            _isolating = true;
-            _ = Task.Run(() => IsolateAsync(hit, ct), CancellationToken.None);
-        }
+        _lastDelivered = now;
+        MaybeIsolate(hit, ct);
+    }
+
+    // Isolieren nur mit action isolate, nach einer in den letzten zehn Minuten angekommenen Meldung
+    // und wenn das Bild eindeutig ist (CanaryIsolationGate: zwei veränderte Köder).
+    private static void MaybeIsolate(CanaryReport.Hit hit, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        if (!_config.Isolate || _isolating || File.Exists(IsolationStateFile)) return;
+        if (_lastDelivered is not { } delivered || now - delivered > CanaryIsolationGate.Window) return;
+        if (!IsolationGate.Ready(now, _state.Entries.Count)) return;
+        _isolating = true;
+        _ = Task.Run(() => IsolateAsync(hit, ct), CancellationToken.None);
     }
 
     private static async Task<bool> PostAsync(string body, CancellationToken ct)
@@ -485,17 +519,18 @@ internal static class CanaryTools
                 Config.Log($"Köder: Isolierung in {delay} s (abbrechen: Richtlinie auf „nur melden“ oder aus)");
                 await Task.Delay(TimeSpan.FromSeconds(delay), ct);
             }
-            // Bedenkzeit: die Richtlinie zählt, wie sie JETZT ist.
+            // Bedenkzeit: die Richtlinie zählt, wie sie JETZT ist. Die Zustandsmeldungen tragen die
+            // Aktion, die ausgelöst hat ("isolate"), auch wenn die Richtlinie inzwischen anders steht.
             var cfg = CanaryConfig.Parse(Policy.Element("canary"));
             if (!cfg.Isolate)
             {
                 Config.Log("Köder: Isolierung abgebrochen — Richtlinie verlangt sie nicht mehr");
-                await PostAsync(CanaryReport.Body(hit, 0, cfg.Action, "aborted", 0), ct);
+                await PostAsync(CanaryReport.Body(hit, 0, "isolate", "aborted", 0), ct);
                 return;
             }
             if (File.Exists(IsolationStateFile))
             {
-                await PostAsync(CanaryReport.Body(hit, 0, cfg.Action, "skipped", 0, "Gerät ist bereits isoliert"), ct);
+                await PostAsync(CanaryReport.Body(hit, 0, "isolate", "skipped", 0, "Gerät ist bereits isoliert"), ct);
                 return;
             }
             var outcome = await RunIsolationAsync(cfg, ct);
@@ -504,7 +539,7 @@ internal static class CanaryTools
             var isolated = outcome.ExitCode is 0 or 1;
             Config.Log($"Köder: {(isolated ? "Gerät isoliert" : "Isolierung gescheitert")} — {first}");
             if (isolated) Events.Writer.TryWrite(new Ev(Signal.Isolated));
-            await PostAsync(CanaryReport.Body(hit, 0, cfg.Action, isolated ? "isolated" : "failed", 0, first), ct);
+            await PostAsync(CanaryReport.Body(hit, 0, "isolate", isolated ? "isolated" : "failed", 0, first), ct);
         }
         catch (OperationCanceledException)
         {
@@ -513,6 +548,7 @@ internal static class CanaryTools
         catch (Exception ex)
         {
             Config.Log($"Köder: Isolierung gescheitert — {ex.Message}");
+            try { await PostAsync(CanaryReport.Body(hit, 0, "isolate", "failed", 0, $"Fehler: {ex.GetType().Name}"), ct); } catch { }
         }
         finally
         {
@@ -686,4 +722,9 @@ internal static class CanaryTools
 
     private static bool SameDir(string file, string dir) =>
         string.Equals(Path.GetDirectoryName(file), dir, StringComparison.OrdinalIgnoreCase);
+
+    // Ordner der Benutzerprofile (C:\Users), abgeleitet aus %PUBLIC%\Documents.
+    private static string ProfilesRoot() =>
+        Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments)) is { } pub
+            ? Path.GetDirectoryName(pub) ?? "" : "";
 }

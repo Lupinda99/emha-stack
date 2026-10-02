@@ -28,18 +28,12 @@ internal static class SecurityCollector
         var info = new SecurityInfo { CollectedAt = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture) };
         var notes = new List<string>();
 
+        // Auch die lokale Gruppe parallel: auf einem Notebook ohne Verbindung zur Domäne kann das
+        // Auflösen der Domänenmitglieder hängen.
+        var admins = Task.Run(LocalAdministrators);
         var smb = Task.Run(Smb1);
         var tamper = Task.Run(TamperProtection);
         var firewall = Task.Run(Firewall);
-
-        try
-        {
-            info.LocalAdmins = LocalAdministrators();
-        }
-        catch (Exception ex)
-        {
-            notes.Add($"Administratoren: {ex.Message}");
-        }
 
         using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         const string policyTs = @"SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services";
@@ -58,18 +52,23 @@ internal static class SecurityCollector
             notes.Add($"Bildschirmsperre: {ex.Message}");
         }
 
+        // Was schon fertig ist, zählt immer; gewartet wird nur auf den Rest des Budgets.
         T? Wait<T>(Task<T> task, string label)
         {
-            var left = Budget - watch.Elapsed;
-            if (left <= TimeSpan.Zero || !((IAsyncResult)task).AsyncWaitHandle.WaitOne(left))
+            if (!task.IsCompleted)
             {
-                notes.Add($"{label}: keine Antwort in {Budget.TotalSeconds:0} s");
-                return default;
+                var left = Budget - watch.Elapsed;
+                if (left <= TimeSpan.Zero || !((IAsyncResult)task).AsyncWaitHandle.WaitOne(left))
+                {
+                    notes.Add($"{label}: keine Antwort in {Budget.TotalSeconds:0} s");
+                    return default;
+                }
             }
             if (task.IsCompletedSuccessfully) return task.Result;
             notes.Add($"{label}: {Shorten(task.Exception?.GetBaseException().Message ?? "Fehler")}");
             return default;
         }
+        info.LocalAdmins = Wait(admins, "Administratoren");
         info.Smb1Enabled = Wait(smb, "SMB")
             ?? SecurityParse.Smb1FromRegistry(Dword(hklm, @"SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters", "SMB1"));
         info.DefenderTamperProtection = Wait(tamper, "Defender");

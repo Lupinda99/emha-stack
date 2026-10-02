@@ -421,8 +421,10 @@ aufgesetzt wird).
 > zu ändern; eine Verschlüsselungssoftware fasst sie als Erstes an. Wird eine geändert, umbenannt oder
 > gelöscht, kommt sofort ein Alarm mit Datei, Prozess und angemeldetem Benutzer (bis die eigene
 > Köder-Ansicht da ist als „Hilfe angefordert von Köderdatei (Ransomware-Verdacht)“). Öffnen und Lesen
-> löst nichts aus, Speichern schon. Steht die Richtlinie auf „isolieren“, isoliert sich das Gerät nach
-> dem Alarm selbst — mit demselben Skript wie oben, nur unser Server bleibt erreichbar. Aufheben wie
+> löst nichts aus, Speichern schon. Steht die Richtlinie auf „isolieren“, isoliert sich das Gerät selbst,
+> sobald **mindestens zwei** Köder verändert oder umbenannt wurden — eine Verschlüsselung erwischt sie in
+> Sekunden, ein neugieriger Benutzer meist nur einen (dann gibt es nur den Alarm; Löschen meldet ebenfalls
+> nur). Isoliert wird mit demselben Skript wie oben, nur unser Server bleibt erreichbar. Aufheben wie
 > gewohnt im Vorfall („Isolierung aufheben“) oder mit dem Skript „unisolate-device“. Schaltest du die
 > Köder aus, räumt der Agent sie weg (eine veränderte Datei bleibt als Beweis liegen).
 

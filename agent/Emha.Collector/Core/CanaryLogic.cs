@@ -346,6 +346,38 @@ internal sealed class OwnWriteGuard
     }
 }
 
+// Wann aus einem Köder-Alarm eine Isolierung wird (Entscheidung 2026-10-02 Nr. 4: ein Fehlalarm darf
+// kein Gerät vom Netz nehmen): erst wenn mindestens zwei VERSCHIEDENE Köder binnen zehn Minuten
+// geändert oder umbenannt wurden. Eine Verschlüsselung trifft die drei Köder eines Ordners in
+// Sekunden; ein Benutzer, der eine verlockende Datei öffnet und speichert, löst nur den Alarm aus.
+// Löschen und Wegverschieben zählen nie (Ordnerumzug, OneDrive-Umleitung, gelöschtes Profil) —
+// sie melden nur. Gibt es insgesamt nur einen Köder, genügt dessen Treffer.
+internal sealed class CanaryIsolationGate
+{
+    public static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
+    public const int Needed = 2;
+
+    private readonly object _gate = new();
+    private readonly List<(string Path, DateTime At)> _hits = new();
+
+    public void Record(CanaryEvent what, string path, DateTime nowUtc)
+    {
+        if (what is not (CanaryEvent.Modified or CanaryEvent.Renamed)) return;
+        lock (_gate) _hits.Add((path, nowUtc));
+    }
+
+    public int Distinct(DateTime nowUtc)
+    {
+        lock (_gate)
+        {
+            _hits.RemoveAll(h => nowUtc - h.At > Window);
+            return _hits.Select(h => h.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        }
+    }
+
+    public bool Ready(DateTime nowUtc, int totalCanaries) => Distinct(nowUtc) >= Math.Clamp(totalCanaries, 1, Needed);
+}
+
 // Höchstens eine Meldung je Minute; was dazwischen auslöst, wird gezählt und mit der nächsten
 // Meldung nachgereicht.
 internal sealed class CanaryDebouncer
@@ -437,6 +469,7 @@ internal static class CanaryReport
         var act = action != "isolate" ? "nur Meldung"
             : isolation switch
             {
+                "waiting" => "Isolierung, sobald ein zweiter Köder geändert wird",
                 "pending" => delaySeconds > 0 ? $"Isolierung in {delaySeconds} s" : "Isolierung läuft",
                 "isolated" => "isoliert (nur noch der RMM-Server erreichbar)",
                 "failed" => "Isolierung gescheitert",

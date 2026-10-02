@@ -25,30 +25,71 @@ internal static class Signing
 
     // GET /api/agent/v1/trustlist mit ETag. Jede Antwort, die keine gültige, nicht ältere Liste ist,
     // lässt die bisherige stehen (TrustListStore.Offer). Ins Protokoll nur Änderungen — nicht jede
-    // Stunde dieselbe Zeile.
-    public static async Task RefreshAsync(ApiClient api, string credential)
+    // Stunde dieselbe Zeile. Rückgabe: wann der nächste Abruf fällig ist — nach einer Antwort in
+    // einer Stunde, ohne Liste beim Server (404) in 15 Minuten, nach Netz- oder Serverfehlern in
+    // fünf (ein frisch installierter Agent in enforce soll nicht eine Stunde ohne Liste dastehen).
+    public static async Task<TimeSpan> RefreshAsync(ApiClient api, string credential)
     {
         var store = Store;
         var r = await api.GetWithEtagAsync(credential, "/api/agent/v1/trustlist", store.Etag);
         string problem;
+        TimeSpan next;
         if ((int)r.Status == 304)
         {
             problem = "";
+            next = TimeSpan.FromHours(1);
         }
         else if (r.Ok)
         {
             var (outcome, message) = store.Offer(r.Body, r.ETag);
             if (outcome != TrustListStore.Outcome.Unchanged && message.Length > 0) Config.Log(message);
             problem = outcome == TrustListStore.Outcome.Rejected ? message : "";
+            next = TimeSpan.FromHours(1);
+        }
+        else if ((int)r.Status == 404)
+        {
+            problem = "Server liefert keine Vertrauensliste (404: noch keine hochgeladen oder Server älter als die Signaturprüfung)";
+            next = TimeSpan.FromMinutes(15);
         }
         else
         {
-            problem = (int)r.Status == 404
-                ? "Server liefert keine Vertrauensliste (404: noch keine hochgeladen oder Server älter als die Signaturprüfung)"
-                : $"Vertrauensliste nicht abrufbar: {ApiClient.Describe(new ApiClient.Result(false, r.Status, r.Body))}";
+            problem = $"Vertrauensliste nicht abrufbar: {ApiClient.Describe(new ApiClient.Result(false, r.Status, r.Body))}";
+            next = TimeSpan.FromMinutes(5);
         }
         if (problem.Length > 0 && problem != _lastProblem) Config.Log(problem + (store.Current is null ? " — signaturpflichtige Befehle gelten in enforce als ungültig." : " — die gespeicherte Liste gilt weiter."));
         _lastProblem = problem;
+        return next;
+    }
+
+    // --- Wiederholungsschutz (Core/SignedReplayGuard.cs) ------------------------------------------
+
+    private static string ReplayFile => Path.Combine(Config.DataDir, "signed-replay.txt");
+    private static readonly object ReplayGate = new();
+    private static readonly Lazy<SignedReplayGuard> Replay = new(() =>
+    {
+        try { return SignedReplayGuard.Parse(File.Exists(ReplayFile) ? File.ReadAllText(ReplayFile) : ""); }
+        catch { return new SignedReplayGuard(); }
+    });
+
+    public static bool AlreadyExecuted(string commandId) => Replay.Value.Seen(commandId, DateTime.UtcNow);
+
+    public static void Executed(string commandId, DateTime expiresAtUtc)
+    {
+        Replay.Value.Remember(commandId, expiresAtUtc, DateTime.UtcNow);
+        lock (ReplayGate)
+        {
+            try
+            {
+                Config.EnsureDataDir();
+                var tmp = ReplayFile + ".tmp";
+                File.WriteAllText(tmp, Replay.Value.Serialize(), new UTF8Encoding(false));
+                File.Move(tmp, ReplayFile, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                Config.Log($"signed-replay.txt nicht geschrieben: {ex.Message}");
+            }
+        }
     }
 
     // Für --status (eigener Prozess): die gespeicherte Liste prüfen, ohne ins Protokoll zu schreiben.

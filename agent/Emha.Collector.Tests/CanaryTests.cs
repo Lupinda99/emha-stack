@@ -144,6 +144,27 @@ public sealed class CanaryTests
     }
 
     [Fact]
+    public void Isolation_needs_two_different_modified_canaries_within_ten_minutes()
+    {
+        var g = new CanaryIsolationGate();
+        const string a = "C:\\Users\\max\\Documents\\!Archiv_Rechnungen_2023.xlsx";
+        const string b = "C:\\Users\\max\\Documents\\Zugangsdaten_alt.docx";
+        g.Record(CanaryEvent.Modified, a, T0);
+        Assert.False(g.Ready(T0, 6));                                  // ein gespeicherter Köder: nur Alarm
+        g.Record(CanaryEvent.Modified, a.ToUpperInvariant(), T0.AddSeconds(5));
+        Assert.False(g.Ready(T0.AddSeconds(5), 6));                    // derselbe Köder zählt einmal
+        g.Record(CanaryEvent.Deleted, b, T0.AddSeconds(6));
+        Assert.False(g.Ready(T0.AddSeconds(6), 6));                    // Löschen zählt nie (Ordnerumzug, OneDrive)
+        g.Record(CanaryEvent.Renamed, b, T0.AddSeconds(7));
+        Assert.True(g.Ready(T0.AddSeconds(7), 6));                     // zweiter Köder umbenannt → isolieren
+        Assert.False(g.Ready(T0.AddMinutes(11), 6));                   // außerhalb des Fensters
+
+        var single = new CanaryIsolationGate();
+        single.Record(CanaryEvent.Modified, a, T0);
+        Assert.True(single.Ready(T0, 1));                              // nur ein Köder überhaupt: der genügt
+    }
+
+    [Fact]
     public void Report_body_works_for_old_and_new_servers()
     {
         var hit = new CanaryReport.Hit(CanaryEvent.Modified, "C:\\Users\\max\\Documents\\!Archiv_Rechnungen_2023.xlsx", "", T0, "evil.exe", 4711, "MUSTER\\max");
@@ -168,6 +189,8 @@ public sealed class CanaryTests
 
         var isolated = CanaryReport.Text(hit, 1, "isolate", "isolated", 0, "ERGEBNIS: Geraet isoliert");
         Assert.StartsWith("GERÄT ISOLIERT DURCH KÖDER", isolated);
+        Assert.Contains("sobald ein zweiter Köder", CanaryReport.Text(hit, 1, "isolate", "waiting", 0));
+        Assert.DoesNotContain("Treffer", CanaryReport.Text(hit, 0, "isolate", "aborted", 0));   // Zustandsmeldung
         var longPath = hit with { Path = "C:\\" + new string('x', 900) };
         Assert.True(CanaryReport.Text(longPath, 1, "alert", "", 0).Length <= 500);
     }

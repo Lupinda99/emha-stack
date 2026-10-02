@@ -51,6 +51,7 @@ internal sealed class AgentLoop
     private DateTime _nextTray = DateTime.MinValue, _nextSecrets = DateTime.UtcNow.AddMinutes(10);
     // Seit 2.8: Vertrauensliste der Signierschlüssel — beim Start und stündlich (Signing.cs).
     private DateTime _nextTrustList = DateTime.MinValue;
+    private string _trustEtagHint = "";
     private readonly HashSet<string> _done;
     private readonly object _doneGate = new();
     // _quarantined: nichts ausführen, nicht einmal abfragen (Quarantäne). _halted (2.7): Notaus —
@@ -134,8 +135,9 @@ internal sealed class AgentLoop
                 }
                 if (now >= _nextTrustList)
                 {
-                    _nextTrustList = now.AddSeconds(Jitter(3600, 0.1));
-                    await Signing.RefreshAsync(api, credential);
+                    _nextTrustList = now.AddMinutes(5);   // falls der Abruf wirft
+                    var next = await Signing.RefreshAsync(api, credential);
+                    _nextTrustList = DateTime.UtcNow.AddSeconds(Jitter((int)next.TotalSeconds, 0.1));
                 }
                 // Liegengebliebene Ergebnisse zuerst — sie sagen, was aus einem Befehl geworden ist.
                 if (Spool.ResultCount() > 0) await Spool.FlushResultsAsync(api, credential);
@@ -331,9 +333,16 @@ internal sealed class AgentLoop
             if (root.TryGetProperty("policy", out var pol) && pol.ValueKind == JsonValueKind.Object)
             {
                 var hourBefore = Policy.Int("inventoryHour");
+                var modeBefore = SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
                 Policy.Apply(pol.GetRawText());
                 if (Policy.Int("inventoryHour") != hourBefore) _nextInventory = NextDaily();
                 Tools.UpdatePolicy.Apply();
+                // 2.8: der Signaturmodus kommt unsigniert — jede Änderung, vor allem eine
+                // Herabstufung, steht wenigstens laut im Protokoll des Geräts.
+                var modeAfter = SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
+                if (modeAfter != modeBefore)
+                    Config.Log($"Signaturmodus {SignaturePolicy.Name(modeBefore)} → {SignaturePolicy.Name(modeAfter)}" +
+                               (modeAfter < modeBefore ? " — HERABGESETZT durch die Richtlinie des Servers" : ""));
                 // 2.8: Köderdateien an die Richtlinie angleichen (an/aus, Pfade, Aktion).
                 Tools.CanaryTools.PolicyChanged();
             }
@@ -342,6 +351,14 @@ internal sealed class AgentLoop
             static long? Id(JsonElement r, string name) =>
                 r.TryGetProperty(name, out var x) && x.ValueKind == JsonValueKind.Number && x.TryGetInt64(out var n) && n > 0 ? n : null;
             AgentIdentityStore.Observe(Id(root, "agentId"), Id(root, "customerId"));
+            // 2.8: nennt der Server den Stand seiner Vertrauensliste (trustlistEtag) und ist er neu,
+            // gleich holen statt bis zu einer Stunde zu warten (Widerruf eines Schlüssels).
+            if (root.TryGetProperty("trustlistEtag", out var te) && te.ValueKind == JsonValueKind.String &&
+                te.GetString() is { Length: > 0 and <= 200 } hint && hint != _trustEtagHint)
+            {
+                _trustEtagHint = hint;
+                if (hint != Signing.Store.Etag) _nextTrustList = DateTime.MinValue;
+            }
             // Quarantäne und Notaus (2.7 getrennt): ab Server-Stand 2.7 sagt agentQuarantined, ob
             // DIESER Agent in Quarantäne ist; commandsHalted ist der Notaus. Ein älterer Server
             // kennt nur "quarantined" (beides zusammen) — dann wie bis 2.6: gar nicht abfragen.
@@ -573,7 +590,7 @@ internal sealed class AgentLoop
         }
         // 2.8: Signatur (Signaturformat v1 §4/§5) — vor "läuft", damit auch die Zwischenmeldung die
         // Klasse trägt. In enforce ohne gültige Signatur: nicht ausführen, failed mit Grund.
-        var sig = CommandRunner.CheckSignature(type, command, _clock, id);
+        var sig = CommandRunner.CheckSignature(type, command, _clock, id, _serverUrl);
         var sigClass = sig.Report ? sig.Class : null;
         if (!sig.Execute)
         {

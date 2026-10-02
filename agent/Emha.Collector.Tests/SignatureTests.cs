@@ -292,6 +292,62 @@ public sealed class CommandSignatureTests
         Assert.Equal(SignatureClass.Invalid, CommandSignature.Verify(Changed(n => n["signature"]!["kid"] = "***"), identity, trust, now).Class);
     }
 
+    [Fact]
+    public void Origin_must_be_the_agents_own_server_when_given()
+    {
+        using var doc = Vectors.Load("commands.json");
+        var (identity, now) = Context(doc);
+        var trust = Vectors.TrustList();
+        var viaDoku = Vectors.Case(doc, "gültig: RUN_POWERSHELL, Schlüssel A").GetProperty("command");
+        var viaApex = Vectors.Case(doc, "gültig: Origin ist die Domain selbst").GetProperty("command");
+        Assert.True(CommandSignature.Verify(viaDoku, identity, trust, now, "doku.example.test").Ok);
+        Assert.True(CommandSignature.Verify(viaDoku, identity, trust, now, "DOKU.example.test").Ok);
+        // Format §4.2 ließe jede Unterdomain zu — der Agent nimmt nur seinen eigenen Server.
+        var apex = CommandSignature.Verify(viaApex, identity, trust, now, "doku.example.test");
+        Assert.Equal(SignatureClass.Invalid, apex.Class);
+        Assert.Contains("Server dieses Agenten", apex.Reason);
+        Assert.Equal(SignatureClass.Invalid, CommandSignature.Verify(viaDoku, identity, trust, now, "kunde.sites.example.test").Class);
+    }
+
+    [Fact]
+    public void Command_signatures_carry_their_expiry_script_signatures_do_not()
+    {
+        using var doc = Vectors.Load("commands.json");
+        var (identity, now) = Context(doc);
+        var trust = Vectors.TrustList();
+        var ps = CommandSignature.Verify(Vectors.Case(doc, "gültig: RUN_POWERSHELL, Schlüssel A").GetProperty("command"), identity, trust, now);
+        Assert.Equal(now.AddMinutes(10), ps.ExpiresAtUtc);
+        var scriptOnly = CommandSignature.Verify(Vectors.Case(doc, "gültig: RUN_SCRIPT nur mit Skriptsignatur (Stufe 1)").GetProperty("command"), identity, trust, now);
+        Assert.True(scriptOnly.Ok);
+        Assert.Null(scriptOnly.ExpiresAtUtc);
+        var both = CommandSignature.Verify(Vectors.Case(doc, "gültig: RUN_SCRIPT mit Skript- und Befehlssignatur samt Geheimnissen").GetProperty("command"), identity, trust, now);
+        Assert.True(both.Ok);
+        Assert.NotNull(both.ExpiresAtUtc);
+    }
+
+    [Fact]
+    public void A_hijacked_server_clock_cannot_revive_an_expired_signature()
+    {
+        using var doc = Vectors.Load("commands.json");
+        var (identity, signedAt) = Context(doc);
+        var trust = Vectors.TrustList();
+        var cmd = FirstOk(doc);   // gültig bis signedAt + 10 min
+        var clock = new ClockSync();
+        var local = signedAt.AddDays(3);
+        // Der Server behauptet, es sei noch signedAt (Versatz −3 Tage) …
+        Assert.True(clock.Update(signedAt.ToString("o"), local, local));
+        Assert.Equal(signedAt, clock.ServerNow(local));
+        // … für Signaturen zählt der Versatz aber höchstens 24 h: weiterhin abgelaufen.
+        var bounded = clock.BoundedServerNow(local, ClockSync.SignatureMaxSkew);
+        Assert.Equal(local.AddHours(-24), bounded);
+        Assert.Equal(SignatureClass.Expired, CommandSignature.Verify(cmd, identity, trust, bounded).Class);
+        // Eine normal falsch gehende Geräteuhr (20 min) wird dagegen voll ausgeglichen.
+        var drift = new ClockSync();
+        Assert.True(drift.Update(signedAt.ToString("o"), signedAt.AddMinutes(20), signedAt.AddMinutes(20)));
+        Assert.True(CommandSignature.Verify(cmd, identity, trust, drift.BoundedServerNow(signedAt.AddMinutes(20), ClockSync.SignatureMaxSkew)).Ok);
+        Assert.Equal(signedAt.AddMinutes(1), new ClockSync().BoundedServerNow(signedAt.AddMinutes(1), ClockSync.SignatureMaxSkew));
+    }
+
     [Theory]
     [InlineData("https://example.test", true)]
     [InlineData("https://doku.example.test", true)]
@@ -345,6 +401,13 @@ public sealed class SignaturePolicyTests
     [InlineData("REG_DELETE_KEY", false, true)]
     [InlineData("REBOOT", true, true)]
     [InlineData("REBOOT", false, false)]
+    [InlineData("SHUTDOWN", true, true)]
+    [InlineData("SHUTDOWN", false, false)]
+    [InlineData("REBOOT_PROMPT", true, true)]       // startet ohne angemeldeten Benutzer sofort neu
+    [InlineData("REBOOT_PROMPT", false, false)]
+    [InlineData("REMOTE_INSTALL", false, true)]     // lädt eine EXE und startet sie als SYSTEM
+    [InlineData("LAPS_ROTATE", true, false)]
+    [InlineData("UNINSTALL_AGENT", true, false)]
     [InlineData("RUN_INVENTORY", true, false)]
     [InlineData("RUN_METRICS", true, false)]
     [InlineData("RESTART_SERVICE", true, false)]
@@ -392,6 +455,48 @@ public sealed class SignaturePolicyTests
         Assert.Equal("ok", eo.Class);
         // enforce ohne Prüfergebnis: nie ausführen (kein „fail open")
         Assert.False(SignaturePolicy.Decide(SignaturePolicy.Mode.Enforce, true, null).Execute);
+    }
+}
+
+public sealed class SignedReplayGuardTests
+{
+    private static readonly DateTime T0 = new(2026, 10, 2, 10, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Executed_ids_stay_blocked_until_the_signature_is_safely_over()
+    {
+        var g = new SignedReplayGuard();
+        const string id = "9b2f6a1c-0d3e-4f5a-8b6c-000000000001";
+        Assert.False(g.Seen(id, T0));
+        g.Remember(id, T0.AddMinutes(10), T0);
+        Assert.True(g.Seen(id.ToUpperInvariant(), T0.AddDays(1)));
+        // Sicher vorbei = Ablauf + 5 min Toleranz + 2 × 24 h maximale Uhrverschiebung (eigene Uhr)
+        var keep = SignedReplayGuard.KeepUntil(T0.AddMinutes(10));
+        Assert.Equal(T0.AddMinutes(15).AddHours(48), keep);
+        Assert.True(g.Seen(id, keep));
+        Assert.False(g.Seen(id, keep.AddSeconds(1)));
+    }
+
+    [Fact]
+    public void Roundtrip_prune_and_cap()
+    {
+        var g = new SignedReplayGuard();
+        g.Remember("a", T0, T0);
+        g.Remember("b", T0.AddDays(5), T0);
+        var back = SignedReplayGuard.Parse(g.Serialize());
+        Assert.Equal(2, back.Count);
+        Assert.True(back.Seen("b", T0.AddDays(6)));
+        // Beim nächsten Merken fällt Abgelaufenes weg
+        back.Remember("c", T0.AddDays(10), T0.AddDays(4));
+        Assert.Equal(2, back.Count);
+        Assert.False(back.Seen("a", T0.AddDays(4)));
+        Assert.Equal(0, SignedReplayGuard.Parse("kaputt\n;\nx;kein-datum").Count);
+
+        var big = new SignedReplayGuard();
+        for (var i = 0; i < SignedReplayGuard.MaxEntries + 10; i++) big.Remember($"id{i}", T0.AddMinutes(i), T0);
+        Assert.Equal(SignedReplayGuard.MaxEntries, big.Count);
+        Assert.False(big.Seen("id0", T0));                               // die ältesten gehen zuerst
+        Assert.True(big.Seen($"id{SignedReplayGuard.MaxEntries + 9}", T0));
     }
 }
 

@@ -109,7 +109,10 @@ internal static class CommandRunner
     // beim Server. Terminal: geprüft wird nur die Sitzungsöffnung (TERMINAL_OPEN); die Eingaben
     // danach laufen über den Server (TerminalTools.cs) — bekannte Grenze von Format v1.
     // Jeder Fehler in der Prüfung selbst zählt als ungültig: in enforce wird dann nicht ausgeführt.
-    public static Core.SignaturePolicy.Decision CheckSignature(string type, JsonElement command, Core.ClockSync clock, string id)
+    // Die Uhr ist die des Servers, aber höchstens ±24 h verschoben (ClockSync.BoundedServerNow);
+    // die Signatur muss auf dem Server dieses Agenten entstanden sein (Origin = ServerUrl); eine
+    // schon einmal ausgeführte signierte Befehls-ID gilt bis zum sicheren Ablauf als Wiederholung.
+    public static Core.SignaturePolicy.Decision CheckSignature(string type, JsonElement command, Core.ClockSync clock, string id, string serverUrl)
     {
         var mode = Core.SignaturePolicy.ParseMode(Policy.Text("signedCommands"));
         if (mode == Core.SignaturePolicy.Mode.Off) return Core.SignaturePolicy.Decide(mode, false, null);
@@ -117,13 +120,19 @@ internal static class CommandRunner
         Core.SignatureCheck check;
         try
         {
-            check = Core.CommandSignature.Verify(command, AgentIdentityStore.Current(), Signing.Store.Current, clock.ServerNow(DateTime.UtcNow));
+            // Kein lesbarer Server: ein Host, den es nicht gibt — dann passt keine Signatur.
+            var originHost = Uri.TryCreate(serverUrl, UriKind.Absolute, out var server) ? server.Host : "-";
+            var now = clock.BoundedServerNow(DateTime.UtcNow, Core.ClockSync.SignatureMaxSkew);
+            check = Core.CommandSignature.Verify(command, AgentIdentityStore.Current(), Signing.Store.Current, now, originHost);
+            if (check.Ok && Signing.AlreadyExecuted(id))
+                check = new Core.SignatureCheck(Core.SignatureClass.Invalid, "Befehl mit dieser Signatur wurde schon ausgeführt (Wiederholung)", check.Kid);
         }
         catch (Exception ex)
         {
             check = new Core.SignatureCheck(Core.SignatureClass.Invalid, $"Prüfung gescheitert ({ex.GetType().Name})");
         }
         var decision = Core.SignaturePolicy.Decide(mode, true, check);
+        if (decision.Execute && check.Ok && check.ExpiresAtUtc is { } expires) Signing.Executed(id, expires);
         var shortId = id.Length > 8 ? id[..8] : id;
         Config.Log($"Befehl {type} ({shortId}): {check.Text}{(decision.Execute ? "" : " — NICHT ausgeführt")} [Signaturmodus {Core.SignaturePolicy.Name(mode)}]");
         return decision;

@@ -129,15 +129,16 @@ internal static class UserSession
             if (!WTSQueryUserToken(id, out var token)) continue;
             try
             {
-                if (SHGetKnownFolderPath(FolderDocuments, 0, token, out var p) != 0) continue;
+                // Den Puffer gibt der Aufrufer frei — auch wenn der Aufruf scheitert (Win32-Doku).
+                var hr = SHGetKnownFolderPath(FolderDocuments, 0, token, out var p);
                 try
                 {
-                    var path = Marshal.PtrToStringUni(p);
+                    var path = hr == 0 ? Marshal.PtrToStringUni(p) : null;
                     if (!string.IsNullOrWhiteSpace(path)) list.Add((user, path));
                 }
                 finally
                 {
-                    Marshal.FreeCoTaskMem(p);
+                    if (p != IntPtr.Zero) Marshal.FreeCoTaskMem(p);
                 }
             }
             finally

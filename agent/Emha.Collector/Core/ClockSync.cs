@@ -49,6 +49,22 @@ internal sealed class ClockSync
     public bool IsExpired(DateTime? expiresAtUtc, DateTime localUtc) =>
         expiresAtUtc is { } due && due < ServerNow(localUtc);
 
+    // Seit 2.8, für die Signaturprüfung: der Versatz kommt unsigniert vom Server. Ein übernommener
+    // Server soll damit nicht beliebig alte signierte Befehle wieder gültig machen können — er darf
+    // die Uhr für Signaturen höchstens um diese Spanne verschieben. Eine Geräteuhr, die weiter
+    // daneben liegt, lässt signierte Befehle als abgelaufen scheitern, bis sie stimmt.
+    public static readonly TimeSpan SignatureMaxSkew = TimeSpan.FromHours(24);
+
+    public DateTime BoundedServerNow(DateTime localUtc, TimeSpan maxSkew)
+    {
+        lock (_gate)
+        {
+            if (_offset is not { } o) return localUtc;
+            var bounded = o < -maxSkew ? -maxSkew : o > maxSkew ? maxSkew : o;
+            return localUtc + bounded;
+        }
+    }
+
     // Für Meldungen an Menschen: "geht 12 min vor" / "geht 3 h nach".
     public static string Describe(int? offsetSeconds)
     {

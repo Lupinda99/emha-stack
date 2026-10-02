@@ -51,8 +51,9 @@ internal static class SignatureClass
 }
 
 // Ergebnis einer Prüfung. Reason nennt den ersten Grund in Worten — ohne Parameterwerte,
-// Geheimnisse oder Skripttext (geht ins Protokoll und an den Server).
-internal sealed record SignatureCheck(string Class, string Reason, string Kid = "")
+// Geheimnisse oder Skripttext (geht ins Protokoll und an den Server). ExpiresAtUtc: Ende der
+// geprüften Befehlssignatur (für den Wiederholungsschutz); null bei reiner Skriptsignatur.
+internal sealed record SignatureCheck(string Class, string Reason, string Kid = "", DateTime? ExpiresAtUtc = null)
 {
     public bool Ok => Class == SignatureClass.Ok;
 
@@ -81,8 +82,11 @@ internal static class CommandSignature
     private static readonly string[] ScriptKeys = { "kind", "name", "script_id", "sha256", "v", "version" };
 
     // command: der zugestellte Befehl ({id, type, params, secrets?, script?, signature?, script_signature?}).
-    // now: Serverzeit (ClockSync.ServerNow).
-    public static SignatureCheck Verify(JsonElement command, AgentIdentity identity, TrustList? trust, DateTime nowUtc)
+    // now: Serverzeit, für Signaturen begrenzt (ClockSync.BoundedServerNow).
+    // originHost: Host des Servers, mit dem der Agent spricht. Gesetzt muss die Signatur genau dort
+    // entstanden sein (strenger als Format §4.2, das jede Unterdomain der rp_id zulässt — dort liegen
+    // auch Kundenwebseiten und die anderen Apps); null = nur die Regel aus dem Format.
+    public static SignatureCheck Verify(JsonElement command, AgentIdentity identity, TrustList? trust, DateTime nowUtc, string? originHost = null)
     {
         if (command.ValueKind != JsonValueKind.Object) return new(SignatureClass.Invalid, "Befehl ist kein Objekt");
         var type = Str(command, "type");
@@ -92,14 +96,14 @@ internal static class CommandSignature
         {
             var hasScriptSig = TryGetScriptSignature(command, out var scriptSig);
             if (!hasScriptSig) return new(SignatureClass.Missing, "Skriptsignatur fehlt");
-            var s = VerifyOne(scriptSig, "script", command, identity, trust, nowUtc);
+            var s = VerifyOne(scriptSig, "script", command, identity, trust, nowUtc, originHost);
             if (!s.Ok || !hasCommandSig) return s;
-            var c = VerifyOne(commandSig, "command", command, identity, trust, nowUtc);
-            return c.Ok ? s : c;
+            // Mit zusätzlicher Befehlssignatur zählt auch sie — und ihr Ablauf (Wiederholungsschutz).
+            return VerifyOne(commandSig, "command", command, identity, trust, nowUtc, originHost);
         }
 
         if (!hasCommandSig) return new(SignatureClass.Missing, "Befehlssignatur fehlt");
-        return VerifyOne(commandSig, "command", command, identity, trust, nowUtc);
+        return VerifyOne(commandSig, "command", command, identity, trust, nowUtc, originHost);
     }
 
     // Signaturobjekt am Befehl. Erwartet als Objekt; als JSON-Zeichenkette verpackt wird es
@@ -136,7 +140,7 @@ internal static class CommandSignature
         return command.TryGetProperty("script", out var script) && TryGetSignature(script, "signature", out sig);
     }
 
-    private static SignatureCheck VerifyOne(JsonElement sig, string kind, JsonElement command, AgentIdentity identity, TrustList? trust, DateTime nowUtc)
+    private static SignatureCheck VerifyOne(JsonElement sig, string kind, JsonElement command, AgentIdentity identity, TrustList? trust, DateTime nowUtc, string? originHost)
     {
         // --- Form des Signaturobjekts (§3) ---
         if (sig.ValueKind != JsonValueKind.Object) return new(SignatureClass.Invalid, "Signaturobjekt ist kein JSON-Objekt");
@@ -160,7 +164,7 @@ internal static class CommandSignature
 
         // --- 2. clientDataJSON ---
         var challenge = SHA256.HashData(Encoding.UTF8.GetBytes(payload));
-        var cd = CheckClientData(clientData, challenge, trust.RpId);
+        var cd = CheckClientData(clientData, challenge, trust.RpId, originHost);
         if (cd.Length > 0) return new(SignatureClass.Invalid, cd, kid);
 
         // --- 3. authenticatorData ---
@@ -210,13 +214,14 @@ internal static class CommandSignature
                     return new(SignatureClass.Invalid, "Gültigkeitszeitraum ungültig oder länger als 7 Tage", kid);
                 if (nowUtc < notBefore - ClockTolerance) return new(SignatureClass.Expired, "Signatur ist noch nicht gültig (not_before)", kid);
                 if (nowUtc > expiresAt + ClockTolerance) return new(SignatureClass.Expired, "Signatur ist abgelaufen (expires_at)", kid);
+                return new(SignatureClass.Ok, "", kid, expiresAt);
             }
         }
         return new(SignatureClass.Ok, "", kid);
     }
 
     // "" = in Ordnung, sonst der Grund.
-    internal static string CheckClientData(byte[] clientDataJson, byte[] expectedChallenge, string rpId)
+    internal static string CheckClientData(byte[] clientDataJson, byte[] expectedChallenge, string rpId, string? originHost = null)
     {
         try
         {
@@ -226,7 +231,10 @@ internal static class CommandSignature
             if (Str(c, "type") != "webauthn.get") return "clientDataJSON: type ist nicht webauthn.get";
             var challenge = B64.Decode(Str(c, "challenge"), 64);
             if (challenge is null || !challenge.AsSpan().SequenceEqual(expectedChallenge)) return "Challenge passt nicht zur Nutzlast";
-            if (!OriginMatches(Str(c, "origin"), rpId)) return "Origin gehört nicht zur Domain der Vertrauensliste";
+            var origin = Str(c, "origin");
+            if (!OriginMatches(origin, rpId)) return "Origin gehört nicht zur Domain der Vertrauensliste";
+            if (originHost is not null && !string.Equals(origin, "https://" + originHost, StringComparison.OrdinalIgnoreCase))
+                return "Signatur stammt nicht vom Server dieses Agenten (Origin)";
             if (c.TryGetProperty("crossOrigin", out var co) && co.ValueKind == JsonValueKind.True) return "Signatur stammt aus einem fremden Rahmen (crossOrigin)";
             return "";
         }

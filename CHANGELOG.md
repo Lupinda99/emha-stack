@@ -15,14 +15,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   gegen den gelieferten Befehl (Parameter, Skripttext, Geheimnisse), ± 5 min Serverzeit. Modus
   `signedCommands` aus der Richtlinie: `off` (Vorgabe) wie bisher, `warn` führt aus und meldet
   `signature: <Klasse>`, `enforce` lehnt ab („Signatur: <Klasse>", Exitcode 7). Liste der signaturpflichtigen
-  Typen fest im Agenten. Testvektoren unter `agent/Emha.Collector.Tests/vectors/` für Agent und Server.
+  Typen fest im Agenten (auch Fernsteuerung einrichten sowie Herunterfahren/Neustart-Rückfrage auf Servern).
+  Signaturen müssen auf dem eigenen Server entstanden sein, die Serveruhr zählt dafür höchstens ± 24 h,
+  ausgeführte signierte Befehle lassen sich nicht erneut einspielen. Testvektoren unter
+  `agent/Emha.Collector.Tests/vectors/` für Agent und Server.
 - **Grundschutz-Felder im Inventar**: Block `security` mit lokalen Administratoren, RDP/NLA, SMBv1,
   Defender-Manipulationsschutz, Firewall-Profilen (wirksamer Regelsatz) und Bildschirmsperre — nativ, unter
   einer halben Sekunde, jedes Feld einzeln `null`, wenn nicht lesbar (Felder: `agent/README.md`).
 - **Köderdateien** (Richtlinie `canary`, Vorgabe aus): unauffällige Dateien in den Dokumenten, Überwachung
   per Dateisystem-Ereignis und Hash; Änderung, Umbenennung oder Löschung meldet sofort einen Alarm über den
-  Hilfe-Weg (`kind: "canary"`, höchstens eine Meldung je Minute, weitere Treffer gezählt), auf Wunsch danach
-  Isolierung mit dem Skript des Vorfall-Modus (nur der RMM-Server bleibt erreichbar, Aufheben vom Server).
+  Hilfe-Weg (`kind: "canary"`, höchstens eine Meldung je Minute, weitere Treffer gezählt), auf Wunsch
+  Isolierung mit dem Skript des Vorfall-Modus, sobald mindestens zwei Köder verändert wurden (nur der
+  RMM-Server bleibt erreichbar, Aufheben vom Server; Löschen und Ordnerumzüge melden nur).
 - `--status` zeigt Signaturmodus, Vertrauensliste und Köderdateien; `--uninstall` räumt Köder weg.
 
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)

@@ -293,9 +293,9 @@ Welle H. Alles Neue ist **standardmäßig aus** bzw. nur lesend: ohne `signedCom
 
 | Thema | Verhalten ab 2.8 | Wo |
 |---|---|---|
-| Vertrauensliste | `GET /api/agent/v1/trustlist` (Bearer, `If-None-Match`) beim Start und stündlich. Signatur gegen `UpdateKeys.PublicKeyPem` (ECDSA P-256 über SHA-256 des kanonischen JSON von `trustlist`; DER laut Format, IEEE-P1363 hilfsweise). Cache `C:\ProgramData\EMHA\Collector\trustlist.signed.json` + `trustlist.etag`, beim Start erneut geprüft. Ungültig, kaputt oder **älter** (`generated_at` kleiner als bei der angenommenen) → die bisherige bleibt. | `Core/TrustList.cs`, `Signing.cs` |
-| Signaturprüfung | Vor der Ausführung signaturpflichtiger Typen, Schritte Format §4 (kid, clientDataJSON, authenticatorData UP+UV, ES256, Nutzlast gegen den tatsächlich gelieferten Befehl, ± 5 min nach Serverzeit). Klassen `ok/missing/invalid/unknown_key/expired/mismatch/no_trustlist`. | `Core/CommandSignature.cs`, `CommandRunner.CheckSignature` |
-| Modi `signedCommands` | `off` (Vorgabe, fehlendes Feld = off): wie 2.7. `warn`: ausführen, Ergebnis trägt `signature: <Klasse>` (auch „running"). `enforce`: ohne `ok` nicht ausführen — Ergebnis `failed`, Exitcode 7, Ausgabe „Signatur: <Klasse> — <Grund>". Jeder Fehler in der Prüfung selbst zählt als ungültig. | `Core/SignaturePolicy.cs`, `AgentService.ExecuteAsync` |
+| Vertrauensliste | `GET /api/agent/v1/trustlist` (Bearer, `If-None-Match`) beim Start und stündlich; nach Netz-/Serverfehler in 5 min, ohne Liste beim Server (404) in 15 min erneut; nennt der Heartbeat ein neues `trustlistEtag`, sofort. Signatur gegen `UpdateKeys.PublicKeyPem` (ECDSA P-256 über SHA-256 des kanonischen JSON von `trustlist`; DER laut Format, IEEE-P1363 hilfsweise). Cache `C:\ProgramData\EMHA\Collector\trustlist.signed.json` + `trustlist.etag`, beim Start erneut geprüft. Ungültig, kaputt oder **älter** (`generated_at` kleiner als bei der angenommenen) → die bisherige bleibt. | `Core/TrustList.cs`, `Signing.cs` |
+| Signaturprüfung | Vor der Ausführung signaturpflichtiger Typen, Schritte Format §4 (kid, clientDataJSON, authenticatorData UP+UV, ES256, Nutzlast gegen den tatsächlich gelieferten Befehl, ± 5 min nach Serverzeit — deren Versatz zählt für Signaturen höchstens ± 24 h). Ausgeführte signierte Befehls-IDs merkt sich der Agent bis zum sicheren Ablauf (`signed-replay.txt`). Klassen `ok/missing/invalid/unknown_key/expired/mismatch/no_trustlist`. | `Core/CommandSignature.cs`, `Core/SignedReplayGuard.cs`, `CommandRunner.CheckSignature` |
+| Modi `signedCommands` | `off` (Vorgabe, fehlendes Feld = off): wie 2.7. `warn`: ausführen, Ergebnis trägt `signature: <Klasse>` (auch „running"). `enforce`: ohne `ok` nicht ausführen — Ergebnis `failed`, Exitcode 7, Ausgabe „Signatur: <Klasse> — <Grund>". Jeder Fehler in der Prüfung selbst zählt als ungültig. Jeder Moduswechsel steht im Protokoll, eine Herabstufung mit „HERABGESETZT". | `Core/SignaturePolicy.cs`, `AgentService.ExecuteAsync` |
 | Grundschutz | Block `security` im Vollinventar (Felder unten). Nativ (Registry, NetLocalGroupGetMembers, CIM), gemessen 0,2–0,4 s. | `Collectors/SecurityCollector.cs`, `Core/SecurityParse.cs` |
 | Köderdateien | Richtlinie `canary`, Vorgabe aus: Dateien anlegen, überwachen, melden, auf Wunsch isolieren. | `Tools/CanaryTools.cs`, `Core/CanaryLogic.cs` |
 
@@ -304,10 +304,19 @@ Welle H. Alles Neue ist **standardmäßig aus** bzw. nur lesend: ohne `signedCom
 **Signaturpflichtig** (fest im Agenten, nicht vom Server): `RUN_POWERSHELL`, `RUN_CMD`, `RUN_SCRIPT`
 (Skriptsignatur), `TERMINAL_OPEN` (nur die Sitzungsöffnung), alle Dateibefehle mit `filesAccess full`
 (`FILE_PUSH`, `FILE_MKDIR`, `FILE_RENAME`, `FILE_COPY`, `FILE_MOVE`, `FILE_DELETE`), Registry-Schreiben
-(`REG_SET_VALUE`, `REG_DELETE_VALUE`, `REG_CREATE_KEY`, `REG_DELETE_KEY`) und `REBOOT` auf Servern — nach
-der eigenen Einordnung des Agenten (`ProductOptions\ProductType` ServerNT/LanmanNT; unlesbar gilt als
-Server). `WINGET_INSTALL` nicht (nur aus dem Katalog, eigene Route). Dieselbe Liste muss doku in
-`command-state.js` (`signed`) führen.
+(`REG_SET_VALUE`, `REG_DELETE_VALUE`, `REG_CREATE_KEY`, `REG_DELETE_KEY`), **`REMOTE_INSTALL`** (lädt eine
+EXE und startet sie als SYSTEM — im Format nicht genannt, ohne Signatur aber der Weg an enforce vorbei) und
+auf Servern `REBOOT`, **`SHUTDOWN`** und **`REBOOT_PROMPT`** (startet ohne angemeldeten Benutzer sofort neu)
+— nach der eigenen Einordnung des Agenten (`ProductOptions\ProductType` ServerNT/LanmanNT; unlesbar gilt als
+Server). Nicht: `WINGET_INSTALL` (nur aus dem Katalog), `LAPS_ROTATE`/`BITLOCKER_BACKUP` (kein Code; die
+Werte liegen ohnehin beim Server), `UNINSTALL_AGENT`. Dieselbe Liste muss doku in `command-state.js`
+(`signed`) führen — sonst scheitern solche Befehle in enforce.
+
+**Bewusst nicht gebunden** (Format v1, Stufe 1): eine Skriptsignatur bindet Name, ID, Version und Text —
+nicht Argumente, Geheimnisse, Gerät oder Zeit. Ein übernommener Server kann ein signiertes Bibliotheksskript
+also mit eigenen Argumenten auf beliebige Geräte lenken (keinen fremden Code). Skripte, die Befehle, Pfade
+oder Adressen als Parameter nehmen, deshalb nur mit Bedacht signieren. `agent_id`/`customer_id` kommen
+vom Server; die eigentliche Gerätebindung ist `machine_guid`.
 
 **Was der Agent vom Server erwartet** (Abstimmung mit H2):
 
@@ -321,10 +330,13 @@ Server). `WINGET_INSTALL` nicht (nur aus dem Katalog, eigene Route). Dieselbe Li
 - `params_sha256` über das gelieferte `params` (fehlt es: `{}`), `secrets_sha256` über das gelieferte
   `secrets` (fehlt es: `null`), `script_sha256` über `script.body` (fehlt es: `null`).
 
-**Strenger als Format §4** (bitte serverseitig gleich prüfen): Nutzlast exakt kanonisch und genau mit den
-Feldern aus v1; `crossOrigin: true` ungültig; Origin ohne Port und Pfad; `not_before ≤ expires_at` und
-höchstens 7 Tage (die Befehlshistorie schützt nur die letzten 1000 IDs vor Wiederholung); doppelte
-JSON-Schlüssel und einzelne Surrogate werden abgelehnt.
+**Strenger als Format §4** (bitte serverseitig gleich prüfen): Origin muss genau `https://<Host der
+ServerUrl>` sein — das Format ließe jede Unterdomain der rp_id zu, dort liegen aber auch Kundenwebseiten und
+die anderen Apps; Nutzlast exakt kanonisch und genau mit den Feldern aus v1; `crossOrigin: true` ungültig;
+`not_before ≤ expires_at` und höchstens 7 Tage; Versatz der Serveruhr für Signaturen höchstens ± 24 h (eine
+Geräteuhr, die weiter daneben liegt, lässt signierte Befehle scheitern, bis sie stimmt); schon ausgeführte
+signierte IDs gelten bis Ablauf + 5 min + 48 h (eigene Uhr) als Wiederholung; doppelte JSON-Schlüssel und
+einzelne Surrogate werden abgelehnt.
 
 **Kanonisches JSON** wie `JSON.stringify`, Schlüssel nach UTF-16-Codeeinheiten sortiert (JS `sort()`): `B`
 vor `a`, Emoji vor U+FFFF, Zahlen wie `Number#toString` (`1.0` → `1`, `1e21` → `1e+21`), nur `"`, `\` und
@@ -378,18 +390,23 @@ Totmannschalter des Isolier-Skripts).
 - **Überwachung:** FileSystemWatcher (Name, Inhalt, Größe — Attribute und Zugriffszeit nie) und alle 60 s ein
   Hashvergleich. Eigene Schreibvorgänge 10 s ausgenommen. Eine nur kurz gesperrte Datei (Virenscanner) löst
   im Takt nicht aus; nach einem Ereignis gilt eine 3 s lang gesperrte Datei als verändert. Ein fehlender
-  Ordner (Laufwerk abgezogen) löst nicht aus. Ausgelöste Köder werden nach einer Stunde neu gelegt;
-  veränderte bleiben als Beweis liegen.
+  Ordner (Laufwerk abgezogen) löst nicht aus; verschwindet der ganze Ordner (Profil beim Abmelden gelöscht,
+  Ordner verschoben), werden seine Köder ohne Alarm ausgetragen. Ausgelöste Köder werden nach einer Stunde
+  neu gelegt; veränderte bleiben als Beweis liegen.
 - **Meldung:** sofort `POST /api/agent/v1/help` mit `user` „Köderdatei (Ransomware-Verdacht)", `text`
   (höchstens 500 Zeichen mit allem Wesentlichen — ein Server ohne Köder-Unterstützung legt daraus einen
   Hilfe-Alarm an) und zusätzlich `kind: "canary"` mit `canary: {event modified|renamed|deleted, path,
-  newPath?, at, process?, pid?, loggedOnUser, hits, action, isolation none|pending|isolated|failed|skipped|aborted,
-  isolateInSeconds?, detail?}` für H4. Höchstens eine Meldung je Minute, weitere Treffer werden gezählt und
+  newPath?, at, process?, pid?, loggedOnUser, hits, action, isolation
+  none|waiting|pending|isolated|failed|skipped|aborted, isolateInSeconds?, detail?}` für H4. Höchstens eine Meldung je Minute, weitere Treffer werden gezählt und
   nachgereicht (`hits`); `hits: 0` ist eine Zustandsmeldung zur Isolierung. Nicht zugestellt → jede Minute
   neu, höchstens eine Stunde lang. Den Prozess nennt der Restart-Manager (best effort, nur solange die Datei
   offen ist).
-- **Isolierung** (`action: isolate`): **nur nach angekommener Meldung**, nach `isolateDelaySeconds`, mit
-  `Resources/isolate-device.ps1` — byte-gleiche Kopie des Bibliotheksskripts (Test `IsolationScriptTests`;
+- **Isolierung** (`action: isolate`): erst bei eindeutigem Bild — **mindestens zwei verschiedene Köder
+  binnen 10 min geändert oder umbenannt** (gibt es nur einen Köder, genügt er); Löschen und Wegverschieben
+  melden nur (Ordnerumzug, OneDrive-Umleitung, ein Benutzer löscht eine fremde Datei). Eine Verschlüsselung
+  trifft die drei Köder eines Ordners in Sekunden; ein Fehlalarm nimmt so kein Gerät vom Netz
+  (Entscheidung 2026-10-02 Nr. 4). Bis dahin meldet der Agent `isolation: waiting`. Dann **nur nach
+  angekommener Meldung**, nach `isolateDelaySeconds`, mit `Resources/isolate-device.ps1` — byte-gleiche Kopie des Bibliotheksskripts (Test `IsolationScriptTests`;
   ändert sich die Bibliotheksfassung, Kopie nachziehen und neuen Agenten bauen). Erreichbar bleiben der
   eigene Server (`ServerUrl`) und `allowHosts`; DNS ist wie im Vorfall-Modus gesperrt, die Servernamen stehen
   in der hosts-Datei. Danach eine zweite Meldung „isoliert durch Köder" mit der Ergebniszeile. Ist das Gerät
@@ -410,15 +427,18 @@ Totmannschalter des Isolier-Skripts).
    hochladen → „abgelehnt … älter", die neue gilt weiter.
 4. **warn:** signierter und unsignierter PowerShell-Befehl laufen beide; Ergebnis `signature: ok` bzw. `missing`.
 5. **enforce:** unsignierter RUN_CMD → `failed`, „Signatur: missing — …", Exitcode 7, nichts ausgeführt;
-   signierter läuft; Skript mit signierter Version läuft, nach Änderung ohne neue Signatur nicht; REBOOT auf
-   einem Server nur signiert, auf einem PC auch unsigniert; Geräteuhr 10 min verstellen → signierter Befehl
-   läuft (Serverzeit); Schlüssel widerrufen und Liste neu hochladen → `unknown_key`.
+   signierter läuft; Skript mit signierter Version läuft, nach Änderung ohne neue Signatur nicht; REBOOT,
+   SHUTDOWN und Neustart-Rückfrage auf einem Server nur signiert, auf einem PC auch unsigniert; „Fernsteuerung
+   einrichten" nur signiert; Geräteuhr 10 min verstellen → signierter Befehl läuft (Serverzeit); Schlüssel
+   widerrufen und Liste neu hochladen → `unknown_key`; Moduswechsel steht im Protokoll.
 6. **Köder melden:** `canary {enabled, action alert}` → in `%PUBLIC%\Documents` und den Dokumenten des
    Benutzers je 3 Dateien; eine öffnen und ohne Speichern schließen → kein Alarm; Attribut „versteckt" setzen
    → kein Alarm; in Word speichern → Alarm in doku binnen Sekunden mit Pfad, Prozess (WINWORD.EXE) und
    Benutzer; innerhalb derselben Minute eine zweite löschen → Nachmeldung „Treffer: 1".
-7. **Köder isolieren** (nur auf dem Test-PC): `action isolate` → Alarm, danach „isoliert durch Köder"; nur der
-   Server erreichbar, der Agent meldet weiter; „Isolierung aufheben" bzw. `unisolate-device` hebt auf. Mit
-   `isolateDelaySeconds: 120` und Umstellen auf `alert` in der Zeit → „Isolierung abgebrochen".
+7. **Köder isolieren** (nur auf dem Test-PC): `action isolate`; eine Köderdatei speichern → nur Alarm
+   („Isolierung, sobald ein zweiter Köder geändert wird"); eine löschen → nur Alarm; eine zweite speichern →
+   „isoliert durch Köder", nur der Server erreichbar, der Agent meldet weiter; „Isolierung aufheben" bzw.
+   `unisolate-device` hebt auf. Mit `isolateDelaySeconds: 120` und Umstellen auf `alert` in der Zeit →
+   „Isolierung abgebrochen". Benutzer abmelden/Profil löschen → kein Alarm.
 8. **Köder aus:** `enabled: false` → unveränderte Köder verschwinden, die in Schritt 6 geänderte bleibt;
    `--uninstall` entfernt die übrigen.

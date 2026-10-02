@@ -30,11 +30,19 @@ internal static class SignaturePolicy
         // (sethc.exe ersetzen), Löschen für Datenverlust.
         "FILE_PUSH", "FILE_MKDIR", "FILE_RENAME", "FILE_COPY", "FILE_MOVE", "FILE_DELETE",
         "REG_SET_VALUE", "REG_DELETE_VALUE", "REG_CREATE_KEY", "REG_DELETE_KEY",
+        // Lädt eine EXE von der Fernsteuerungs-Adresse und startet sie als SYSTEM, ohne
+        // Authenticode — ohne Signatur wäre das der Weg an enforce vorbei (Format §5 nennt den Typ
+        // nicht; Review 2026-10-02).
+        "REMOTE_INSTALL",
     };
 
-    // Neustart nur auf Servern und Domänencontrollern signaturpflichtig.
+    // Auf Servern und Domänencontrollern: Neustart (Format §5) und alles, was auf dasselbe
+    // hinausläuft — Herunterfahren, und die Neustart-Rückfrage, die ohne angemeldeten Benutzer (der
+    // Normalfall auf Servern) sofort neu startet.
+    private static readonly HashSet<string> OnServers = new(StringComparer.Ordinal) { "REBOOT", "SHUTDOWN", "REBOOT_PROMPT" };
+
     public static bool Requires(string type, bool serverClass) =>
-        Always.Contains(type) || (type == "REBOOT" && serverClass);
+        Always.Contains(type) || (serverClass && OnServers.Contains(type));
 
     public static IReadOnlyCollection<string> AlwaysSigned => Always;
 
