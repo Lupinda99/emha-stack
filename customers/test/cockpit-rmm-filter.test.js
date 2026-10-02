@@ -15,11 +15,16 @@ const settings = http.createServer((req, res) => {
   res.end(JSON.stringify({ roles: ["techniker"], permissions: ALL_KEYS.filter((k) => k !== "rmm.view") }));
 });
 
+// Gesundheitsscore (Paket D1) und Grundschutz (Paket G2) lesen in doku nur mit rmm.view — ihre Kacheln
+// gehören genauso wenig in die Antwort für jemanden ohne dieses Recht (Review Welle G).
 const DOKU_ITEMS = [
   { kind: "count", label: "Geräte", value: 4, url: "https://doku.example/#/geraet" },
   { kind: "alarm", label: "Offene Alarme", value: 2, url: "https://doku.example/#/alarme", severity: "warning" },
   { kind: "count", label: "RMM-Abdeckung", value: "3/4 Geräte · 1 ohne Agent", url: "https://doku.example/#/rmm/abgleich" },
+  { kind: "count", label: "Gesundheitsscore", value: "72 · ausreichend", url: "https://doku.example/#/kunden/1/rmm" },
+  { kind: "count", label: "Grundschutz", value: "80 % · 1 Abweichung hoch", url: "https://doku.example/#/grundschutz", severity: "warning" },
 ];
+const RMM_LABELS = ["Geräte", "Offene Alarme", "RMM-Abdeckung", "Gesundheitsscore", "Grundschutz"];
 let server;
 let base = "";
 const call = caller(() => base);
@@ -44,16 +49,16 @@ after(() => {
   delete process.env.SETTINGS_URL;
 });
 
-test("ohne rmm.view fehlen Offene Alarme und RMM-Abdeckung in der Antwort, mit Recht sind sie da", async () => {
+test("ohne rmm.view fehlen Offene Alarme, RMM-Abdeckung, Gesundheitsscore und Grundschutz in der Antwort, mit Recht sind sie da", async () => {
   const customer = (await call("POST", "/api/customers", { body: { name: "Rmmfilter GmbH" }, headers: AUTH })).data.customer;
   const labels = (r) => r.data.apps.find((a) => a.slug === "doku").items.map((i) => i.label);
   const admin = await call("GET", `/api/customers/${customer.id}/cockpit`, { headers: AUTH });
   assert.equal(admin.status, 200);
-  assert.deepEqual(labels(admin), ["Geräte", "Offene Alarme", "RMM-Abdeckung"]);
+  assert.deepEqual(labels(admin), RMM_LABELS);
   // Mitglied von tool-doku (sonst fehlt die Doku-Kachel ganz), aber ohne Recht rmm.view.
   const user = await call("GET", `/api/customers/${customer.id}/cockpit`, { headers: { ...USER, "X-Authentik-Groups": "tool-customers|tool-doku" } });
   assert.equal(user.status, 200);
   assert.deepEqual(labels(user), ["Geräte"], "nur ohne RMM-Zeilen");
   const again = await call("GET", `/api/customers/${customer.id}/cockpit`, { headers: AUTH });
-  assert.deepEqual(labels(again), ["Geräte", "Offene Alarme", "RMM-Abdeckung"], "Zwischenspeicher bleibt unverändert");
+  assert.deepEqual(labels(again), RMM_LABELS, "Zwischenspeicher bleibt unverändert");
 });
