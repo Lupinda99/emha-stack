@@ -47,6 +47,7 @@ const lazy = {
   policyStore: () => require("../policy-store"),
   alertTickets: () => require("./alert-tickets"),
   notifier: () => require("./alert-notifier"),
+  sms: () => require("./sms"),
   dokuEvents: () => require("./doku-events"),
   crypto: () => require("../crypto-fields"),
   network: () => require("../network-routes"),
@@ -528,12 +529,16 @@ async function execute(db, { action, run, rule, ctx, secret }) {
             `SELECT * FROM rmm_notification_rules WHERE id = $1 AND (customer_id IS NULL OR customer_id = $2)`, [p.ruleId, run.customer_id])).rows[0];
           if (!target) return { status: "failed", error: "Benachrichtigungsregel nicht gefunden oder bei einem anderen Kunden." };
           if (!target.enabled) return { status: "skipped", error: "Die Benachrichtigungsregel ist ausgeschaltet." };
-          if (target.channel !== "email") targetSecret = dep("openNotifySecret")(target) || {};
+          if (target.channel !== "email" && target.channel !== "sms") targetSecret = dep("openNotifySecret")(target) || {};
         } else {
           target = { id: null, channel: p.channel, recipients: p.recipients || "" };
           targetSecret = secret || {};
         }
-        if (target.channel !== "email" && !targetSecret.url) return { status: "failed", error: "Zieladresse fehlt." };
+        if (target.channel === "sms") {
+          // SMS-Regel (Review rl-w1): keine Adresse, aber Gateway-Prüfung und Tagesdeckel wie beim Alarmversand.
+          const why = await dep("sms").skipReason(db, target);
+          if (why) return { status: "skipped", error: clip(why) };
+        } else if (target.channel !== "email" && !targetSecret.url) return { status: "failed", error: "Zieladresse fehlt." };
         const device = ctx.device ? ctx.device.name : "";
         const what = ctx.alert ? ctx.alert.title : R.triggerLabel(run.event_type);
         const msg = {
@@ -544,6 +549,11 @@ async function execute(db, { action, run, rule, ctx, secret }) {
           alert: { id: ctx.alert ? ctx.alert.id : null, customerId: run.customer_id, customer: ctx.customer.name, device, title: what, severity: (ctx.alert && ctx.alert.severity) || "warning", status: "open" },
         };
         const detail = await dep("notifier").sendTo(target, targetSecret, msg, { stackMail: dep("stackMail") });
+        // Eine SMS zählt im Protokoll der Regel — sonst liefe ihr Tagesdeckel (sms.sentToday) an der Automatik vorbei.
+        if (target.channel === "sms" && target.id) {
+          await db.query(`INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail, skipped) VALUES ($1, NULL, 'automation', true, $2, false)`,
+            [target.id, clip(`Automatik „${rule.name}“, Lauf #${run.id}: ${detail}`, 300)]);
+        }
         return { status: "success", detail: clip(detail, 120) };
       }
       case "webhook": {
@@ -683,6 +693,6 @@ function attach(events = dep("dokuEvents")) {
 }
 
 module.exports = {
-  configure, reset, attach, handleEvent, advance, onCommandFinished, tick, dryRun, sealSecrets, openSecrets,
+  configure, reset, attach, handleEvent, advance, onCommandFinished, tick, dryRun, sealSecrets, openSecrets, execute,
   eventRefOf, runOutcome, onlyIfRefusal, resolveIds, buildContext, guardReason, LOCK_TICK, LOCK_RULE, LOCK_RUN,
 };

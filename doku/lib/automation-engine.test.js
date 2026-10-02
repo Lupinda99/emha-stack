@@ -70,3 +70,51 @@ test("Geheimnisse: versiegelt mit AAD des Kunden, leere Einträge fallen weg, fr
   assert.deepEqual(engine.openSecrets({ customer_id: 4, secret_args: blob }), {}, "anderer Kunde → nichts");
   assert.deepEqual(engine.openSecrets({ customer_id: null, secret_args: "" }), {});
 });
+
+// Review rl-w1: „Benachrichtigen“ über eine SMS-Regel. Eine SMS-Regel hat keine Adresse (Rufnummern in
+// recipients, Gateway aus der Umgebung) — vorher scheiterte jeder solche Schritt an „Zieladresse fehlt“.
+// Dazu gelten Gateway-Prüfung und Tagesdeckel der Regel wie beim Alarmversand, und eine Zustellung
+// zählt im Protokoll (sonst liefe der Deckel an der Automatik vorbei).
+function smsHarness({ skip = null, channel = "sms" } = {}) {
+  const calls = { sent: [], log: [] };
+  const target = { id: 5, enabled: true, channel, customer_id: 1, recipients: "+491701234567", secret: "" };
+  const db = {
+    query: async (sql, params) => {
+      if (/FROM rmm_notification_rules/.test(sql)) return { rows: [target] };
+      if (/INSERT INTO rmm_notification_log/.test(sql)) { calls.log.push(params); return { rows: [] }; }
+      throw new Error(`unerwartete Abfrage: ${sql}`);
+    },
+  };
+  engine.configure({
+    notifier: { sendTo: async (rule, secret, msg) => { calls.sent.push({ rule, secret, msg }); return "SMS an 1 Nummer (+49…567)"; } },
+    sms: { skipReason: async () => skip },
+    openNotifySecret: () => ({}),
+    stackMail: {},
+    baseUrl: "https://doku.example.test",
+  });
+  const args = {
+    action: { key: "k1", kind: "notify", params: { ruleId: 5 } },
+    run: { id: 9, customer_id: 1, event_type: "alarm.raised" },
+    rule: { id: 3, name: "Regel" },
+    ctx: { customer: { id: 1, name: "Kunde" }, device: null, alert: null, event: { data: {} }, demo: false },
+    secret: null,
+  };
+  return { db, args, calls };
+}
+
+test("notify über eine SMS-Regel: wird gesendet und im Protokoll gezählt (Tagesdeckel)", async () => {
+  const h = smsHarness();
+  const out = await engine.execute(h.db, h.args);
+  assert.equal(out.status, "success", out.error);
+  assert.equal(h.calls.sent.length, 1);
+  assert.equal(h.calls.log.length, 1, "Zustellung im Protokoll, sonst zählt der Tagesdeckel sie nicht");
+  assert.equal(h.calls.log[0][0], 5);
+});
+
+test("notify über eine SMS-Regel: Tagesdeckel/Gateway fehlt → übersprungen, nichts gesendet", async () => {
+  const h = smsHarness({ skip: "Tagesdeckel erreicht (50 SMS-Zustellungen je Regel und Tag)" });
+  const out = await engine.execute(h.db, h.args);
+  assert.equal(out.status, "skipped");
+  assert.match(out.error, /Tagesdeckel/);
+  assert.equal(h.calls.sent.length, 0);
+});
