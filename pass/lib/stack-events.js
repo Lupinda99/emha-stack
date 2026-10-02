@@ -121,6 +121,9 @@ const EVENT_CATALOG = [
   { type: "av.threat", title: "Virenschutz: Bedrohung erkannt", producer: "doku", severity: "critical", fields: { count: "number" }, perm: "rmm.view" },
   { type: "patch.failed", title: "Update-Installation fehlgeschlagen", producer: "doku", severity: "warning", fields: { count: "number" }, perm: "rmm.view" },
   { type: "device.health_dropped", title: "Gesundheitsscore unter 60", producer: "doku", severity: "warning", fields: { device: "string", score: "number" }, perm: "rmm.view" },
+  // Wartung-Delta (G1): ein Wartungsfenster (Gerät, Standort oder Kunde; einzeln oder Termin einer Serie) beginnt / endet.
+  { type: "maintenance.started", title: "Wartung begonnen", producer: "doku", severity: "info", fields: { scope: "string", target: "string" }, perm: "rmm.view" },
+  { type: "maintenance.ended", title: "Wartung beendet", producer: "doku", severity: "ok", fields: { scope: "string", target: "string" }, perm: "rmm.view" },
   { type: "credential.viewed", title: "Zugangsdaten eingesehen", producer: "doku", severity: "info", fields: { record: "string" }, perm: "doku.secrets" },
   // Wissen
   { type: "knowledge.created", title: "Wissenseintrag angelegt", producer: "know", severity: "info", fields: { entry: "string" }, perm: "know.lesen" },
