@@ -81,3 +81,16 @@ test("Kopfzeile jeder App: Name aus APP_NAMES über data-brand=\"app\"", () => {
   }
   assert.ok(checked >= 15, `Kopfzeilen geprüft: ${checked}`);
 });
+
+// Zentrales Protokoll (settings → Protokoll → Alle Apps): „Stand je App“ und der App-Filter nannten
+// das Kundenportal „portal“, weil es in APP_NAMES fehlte. Jede abgeholte Quelle braucht einen Namen.
+test("Quellen des zentralen Protokolls haben einen Anzeigenamen (nie der Slug)", () => {
+  const src = read("settings/lib/audit-collector.js");
+  const slugs = [...src.matchAll(/\{ app: "([\w-]+)", secretEnv:/g)].map((m) => m[1]);
+  assert.ok(slugs.includes("portal") && slugs.length >= 8, `Quellen gefunden: ${slugs.join(", ")}`);
+  for (const slug of [...slugs, "settings"]) {
+    assert.ok(NAMES[slug], `${slug}: kein Name in APP_NAMES (shared/links.js)`);
+    assert.notEqual(NAMES[slug], slug, `${slug}: Name ist der Slug`);
+  }
+  assert.equal(NAMES.portal, "Kundenportal");
+});

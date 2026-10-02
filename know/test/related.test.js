@@ -67,9 +67,37 @@ test("Gerät: ohne Kunde, ohne oder mit unbrauchbarem Namen → leer, ohne Abfra
   }
 });
 
-test("Wissenseintrag, Ticket und andere Typen beantwortet know nicht (tickets kennt die Verknüpfung)", async () => {
-  for (const ref of ["emha:know:entry:1", "emha:tickets:ticket:1", "emha:doku:location:1"]) {
-    assert.deepEqual(await relatedGroups(fakePool([]), q(ref), { baseUrl: BASE, trashed: new Set() }), []);
+test("Wissenseintrag → der Kunde des Eintrags als Bezug (Chip „Verknüpft“ war bei jedem Eintrag leer)", async () => {
+  const pool = fakePool([{ id: 5, customer: "Musterbau GmbH", customer_central_id: C }]);
+  const groups = await relatedGroups(pool, q("emha:know:entry:5"), { baseUrl: BASE, domain: "example.test", trashed: new Set() });
+  assert.equal(groups.length, 1);
+  const [g] = groups;
+  assert.equal(g.key, "context");
+  assert.equal(g.title, "Bezüge");
+  assert.equal(g.count, 1);
+  assert.equal(g.summary, "Kunde");
+  assert.deepEqual(g.items, [{ ref: `emha:customers:customer:${C}`, title: "Musterbau GmbH", url: `https://customers.example.test/?customer=${C}#/kunden/${C}` }]);
+  assert.deepEqual(pool.calls[0].params, [5], "Eintrag als Zahl-Parameter, nie im SQL-Text");
+  assert.match(pool.calls[0].sql, /FROM entries WHERE id = \$1/);
+  // Ohne Namen am Eintrag (nur die Kennung) steht trotzdem ein Wort da.
+  const unnamed = await relatedGroups(fakePool([{ id: 5, customer: "", customer_central_id: C }]), q("emha:know:entry:5"), { baseUrl: BASE, domain: "example.test", trashed: new Set() });
+  assert.equal(unnamed[0].items[0].title, "Kunde");
+});
+
+test("Wissenseintrag ohne zentralen Kunden, unbekannt oder Kunde im Papierkorb → nichts (kein Chip ins Leere)", async () => {
+  const opts = { baseUrl: BASE, domain: "example.test", trashed: new Set() };
+  assert.deepEqual(await relatedGroups(fakePool([{ id: 5, customer: "Freitext GmbH", customer_central_id: null }]), q("emha:know:entry:5"), opts), [], "Freitext-Kunde hat keine Identität im Stack");
+  assert.deepEqual(await relatedGroups(fakePool([]), q("emha:know:entry:999"), opts), [], "Eintrag gibt es nicht");
+  const pool = fakePool([{ id: 5, customer: "Alt GmbH", customer_central_id: C }]);
+  assert.deepEqual(await relatedGroups(pool, q("emha:know:entry:5"), { ...opts, trashed: new Set([C]) }), [], "Kunde im Papierkorb");
+});
+
+test("Wissenseintrag: die Tickets nennt tickets selbst (kein Doppel hier), Ticket und andere Typen beantwortet know nicht", async () => {
+  const pool = fakePool([{ id: 1, customer: "X", customer_central_id: C }]);
+  const [g] = await relatedGroups(pool, q("emha:know:entry:1"), { baseUrl: BASE, domain: "example.test", trashed: new Set() });
+  assert.ok(!/ticket/i.test(`${g.key} ${g.title}`), "keine Ticket-Gruppe von know");
+  for (const ref of ["emha:tickets:ticket:1", "emha:doku:location:1"]) {
+    assert.deepEqual(await relatedGroups(fakePool([]), q(ref), { baseUrl: BASE, domain: "example.test", trashed: new Set() }), []);
   }
 });
 

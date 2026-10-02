@@ -320,7 +320,8 @@ app.get("/api/internal/console-search", async (req, res) => {
 });
 
 // „Verknüpft" (Paket objektref, 2026-10-01): Einträge zu einer Objektreferenz (lib/related.js) —
-// Kunde → seine Einträge, Gerät → Einträge desselben Kunden mit dem Gerätenamen als ganzem Wort.
+// Kunde → seine Einträge, Gerät → Einträge desselben Kunden mit dem Gerätenamen als ganzem Wort,
+// Eintrag → der Kunde des Eintrags (die Tickets dazu nennt tickets).
 // Hinter der /api/internal-Sperre oben (CUSTOMERS_INTERNAL_SECRET). Abfrage als eigener, ablehnender
 // Schritt (400); ohne Aufrufer, ohne tool-know oder ohne „Einträge lesen" leer — nie 403 mit Details.
 app.get("/api/internal/related", async (req, res) => {
@@ -329,7 +330,7 @@ app.get("/api/internal/related", async (req, res) => {
   const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
   if (!(await RELATED.mayRead(headerUtf8(req, "X-Console-Actor"), groups, PERMS))) return res.json({ groups: [] });
   try {
-    res.json({ groups: await RELATED.relatedGroups(pool, query, { baseUrl: PUBLIC_BASE_URL, trashed: await trashedIds() }) });
+    res.json({ groups: await RELATED.relatedGroups(pool, query, { baseUrl: PUBLIC_BASE_URL, domain: DOMAIN, trashed: await trashedIds() }) });
   } catch (err) {
     console.error("related error", err);
     res.status(500).json({ error: "Laden fehlgeschlagen" });

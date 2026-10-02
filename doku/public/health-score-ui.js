@@ -72,6 +72,17 @@
       + `<line class="spark-base" x1="0" y1="${base}" x2="${w}" y2="${base}"></line>${thr(85)}${thr(60)}${lines}${hits}</svg>`;
   }
 
+  // Tage mit einem Wert. Unter MIN_HISTORY_DAYS wirkt der Verlauf leer (ein Punkt oder ein kurzer Strich in
+  // einem 30-Tage-Feld): die Linie wird trotzdem gezeichnet, aber ein Satz sagt, warum sie noch dünn ist.
+  const MIN_HISTORY_DAYS = 7;
+  const valuedDays = (history) => (Array.isArray(history) ? history : [])
+    .filter((p) => p && p.score !== null && p.score !== undefined && Number.isFinite(Number(p.score))).length;
+  function historyHintHtml(history) {
+    const n = valuedDays(history);
+    if (n >= MIN_HISTORY_DAYS) return "";
+    return `<p class="mt-2 mb-0 text-xs muted" data-history-hint>${sign("–")} Verlauf entsteht ab ${MIN_HISTORY_DAYS} Tagen — ${n ? `bisher ${plural(n, "Tageswert", "Tageswerte")}` : "noch kein Tageswert"}</p>`;
+  }
+
   function reasonsHtml(reasons) {
     const list = (Array.isArray(reasons) ? reasons : []).filter((r) => r && r.points > 0);
     if (!list.length) return `<p class="m-0 text-sm">${sign("✓")} Keine Abzüge.</p>`;
@@ -110,7 +121,7 @@
     return `<section class="card dp-hscore" id="dp-hscore">${head}
       <p class="health-figure m-0"><b>${Number(d.score)}</b> <span class="muted text-xs fw-normal">von 100</span> ${levelBadgeHtml(d)}</p>
       ${reasonsHtml(d.reasons)}${hints}
-      ${svg ? `<h3 class="kv-heading">Verlauf 30 Tage</h3>${svg}<p class="m-0 text-xs muted">${stored}gestrichelt: Schwellen 85 (gut) und 60 (kritisch darunter)</p>` : ""}
+      <h3 class="kv-heading">Verlauf 30 Tage</h3>${svg}${historyHintHtml(d.history)}${svg ? `<p class="m-0 text-xs muted">${stored}gestrichelt: Schwellen 85 (gut) und 60 (kritisch darunter)</p>` : ""}
     </section>`;
   }
 
@@ -136,7 +147,7 @@
       <p class="health-figure m-0"><b>${Number(c.score)}</b> <span class="muted text-xs fw-normal">von 100${c.devices ? ` · Mittel aus ${plural(Number(c.devices), "Gerät", "Geräten")}` : ""}</span> ${levelBadgeHtml(c)}</p>
       ${trendHtml(c.trend)}
       ${legendHtml(c.counts)}
-      ${svg ? `<h3 class="kv-heading">Verlauf 30 Tage</h3>${svg}` : ""}
+      <h3 class="kv-heading">Verlauf 30 Tage</h3>${svg}${historyHintHtml(c.history)}
       ${worst.length ? `<h3 class="kv-heading">Schlechteste Geräte</h3>${worstListHtml(worst, { customerId: id })}` : `<p class="mt-2 mb-0 text-sm">${sign("✓")} Kein Gerät unter 85.</p>`}
       <p class="mb-0 mt-2 text-sm"><a href="#/kunden/${encodeURIComponent(id)}/geraete">Alle Geräte des Kunden</a></p>
     </section>`;
@@ -163,7 +174,7 @@
     </section>`;
   }
 
-  const api = { LEVEL, levelBadgeHtml, historySvgHtml, reasonsHtml, deviceCardHtml, customerCardHtml, overviewCardHtml, trendHtml, deDate };
+  const api = { LEVEL, levelBadgeHtml, historySvgHtml, historyHintHtml, valuedDays, reasonsHtml, deviceCardHtml, customerCardHtml, overviewCardHtml, trendHtml, deDate };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuHealthScore = api;
 })(typeof window !== "undefined" ? window : globalThis);

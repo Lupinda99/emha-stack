@@ -178,7 +178,7 @@ const MUSTERBAU = {
     { name: "PC-KRUEGER", ip: "10.10.0.103", typ: "PC", os: "Windows 11 Pro", mac: "8C:16:45:0A:00:67", ort: "Zentrale Ulm", hersteller: "Lenovo ThinkCentre M70q", note: "Buchhaltung, DATEV-Arbeitsplatz", user: "", pw: "" },
     { name: "PC-BAUER", ip: "10.10.0.104", typ: "PC", os: "Windows 11 Pro", mac: "F8:BC:12:0A:00:68", ort: "Zentrale Ulm", hersteller: "Dell OptiPlex 7010", note: "Bauleitung", user: "", pw: "" },
     { name: "NB-HOFFMANN", ip: "10.10.0.105", typ: "Notebook", os: "Windows 11 Pro", mac: "F8:BC:12:0A:00:69", ort: "Zentrale Ulm", hersteller: "Dell Latitude 5440", note: "Bauleitung, VPN-Zugang", user: "", pw: "", garantie: datumInTagen(15) },
-    { name: "NB-SCHMITT", ip: "10.10.0.106", typ: "Notebook", os: "Windows 11 Pro", mac: "F8:BC:12:0A:00:6A", ort: "Zentrale Ulm", hersteller: "Dell Latitude 5440", note: "Bauleitung Außendienst, VPN-Zugang", user: "", pw: "" },
+    { name: "NB-SCHMITT", ip: "10.10.0.106", typ: "Notebook", os: "Windows 11 Pro", mac: "F8:BC:12:0A:00:6A", ort: "Zentrale Ulm", hersteller: "Dell Latitude 5440", note: "Bauleitung Außendienst, VPN-Zugang", user: "", pw: "", garantie: datumInTagen(200) },
     { name: "PC-EMPFANG", ip: "10.10.0.107", typ: "PC", os: "Windows 11 Pro", mac: "8C:16:45:0A:00:6B", ort: "Zentrale Ulm", hersteller: "Lenovo ThinkCentre M70q", note: "Empfang, Telefonzentrale", user: "", pw: "" },
     { name: "ROUTER-BAUHOF", ip: "10.11.0.1", typ: "Router", os: "FRITZ!OS 7.57", mac: "34:31:C4:0B:00:01", ort: "Bauhof Neu-Ulm", hersteller: "AVM FRITZ!Box 7590", note: "VDSL 100/40, IPsec-Tunnel zur Zentrale", user: "fritzadmin", pw: "Demo-2026!Bauhof-Router" },
     { name: "SW-BAUHOF-01", ip: "10.11.0.2", typ: "Switch", os: "UniFi 8.0", mac: "78:8A:20:0B:00:02", ort: "Bauhof Neu-Ulm", hersteller: "Ubiquiti USW-24-PoE", note: "Werkstatt und Polierbüro", user: "admin", pw: "Demo-2026!SwBauhof" },
@@ -1161,7 +1161,8 @@ Verhalten:
     mit AAD-Bindung an Tabelle, Spalte und Kunde). Dafür muss DOKU_ENCRYPTION_KEY gesetzt sein.
   * Die Ablaufdaten der Assets liegen relativ zum Lauf (z. B. Domain in 40 Tagen), damit die
     Ablauf-Ansicht in einer Vorführung immer etwas zu zeigen hat. Dasselbe gilt für die Garantie
-    eines Musterbau-Notebooks (in 15 Tagen, Fristart „Garantie“, Paket P17 fristen).
+    zweier Musterbau-Notebooks (in 15 und in 200 Tagen, Fristart „Garantie“, Paket P17 fristen); bei
+    Demo-Kunden, die es schon gab, füllt der Lauf ein leeres Garantiedatum nach (ein gesetztes bleibt).
 
 Umgebung (wie bei server.js): PGHOST, PGUSER, PGPASSWORD, PGDATABASE, DOKU_ENCRYPTION_KEY.
 `;
@@ -1562,6 +1563,7 @@ async function run() {
     await runBedenkzeit(pool);
     await runReportHistory(pool);
     await runTicketLabelFix(pool);
+    await runWarranty(pool);
   } finally {
     await pool.end();
   }
@@ -1823,6 +1825,36 @@ async function runHealth(pool) {
   }
 }
 
+// Zehnte Stufe (Befund Live-Check 2026-10-01): Garantie (Fristart „Garantie“, Paket P17) bei Demo-
+// Kunden nachziehen, die es schon vor der Fristart gab — der Erst-Seed setzt `garantie` nur bei neu
+// angelegten Kunden, die Fristen-Zentrale blieb leer. Gefüllt wird nur ein LEERES warranty_until
+// (ein von Hand gepflegtes Datum bleibt, ein zweiter Lauf ändert nichts) und nur bei einem Kunden,
+// den dieser Seed selbst angelegt hat — nie bei einem echten Kunden gleichen Namens.
+function warrantyTargets(customer) {
+  return (customer.devices || []).filter((d) => d.garantie).map((d) => ({ name: d.name, date: d.garantie }));
+}
+async function runWarranty(pool) {
+  for (const c of DEMO_CUSTOMERS) {
+    const targets = warrantyTargets(c);
+    if (!targets.length) continue;
+    const own = await pool.query(
+      `SELECT c.id FROM customers c
+        WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2
+                       AND a.entity_type = 'customer' AND a.action = 'created')
+        ORDER BY c.id LIMIT 1`, [c.name, ACTOR]);
+    if (!own.rows.length) continue;
+    let filled = 0;
+    for (const t of targets) {
+      const r = await pool.query(
+        `UPDATE general_devices SET warranty_until = $3
+          WHERE customer_id = $1 AND name = $2 AND COALESCE(warranty_until, '') = ''`, [own.rows[0].id, t.name, t.date]);
+      filled += r.rowCount || 0;
+    }
+    console.log(filled ? `Garantie nachgezogen: "${c.name}" (${filled} Gerät${filled === 1 ? "" : "e"})` : `Garantie: "${c.name}" hat sie schon (unverändert).`);
+  }
+}
+
 // Vierte Stufe: frühere Läufe haben Demo-Alarmen und dem Demo-Vorfall Ticketnummern (T-2026-0417,
 // T-2026-0421) als reinen Freitext mitgegeben; im Service Desk gibt es diese Tickets nicht (dort
 // zählt der Kreis T-10xx). Der Verweis wird bei Demo-Kunden dieses Seeds entfernt (idempotent:
@@ -1959,4 +1991,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { demoScanToken, runTicketLabelFix, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };
+module.exports = { ACTOR, demoScanToken, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };

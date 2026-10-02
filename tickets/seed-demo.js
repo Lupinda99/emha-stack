@@ -25,13 +25,14 @@ const WEBHOOKS = require("./lib/webhooks");
 const MR = require("./lib/monthly-report");
 const RECUR = require("./lib/recurrence");
 const dokuDevices = require("./lib/doku-devices");
+const knowSearch = require("./lib/know-search");
 
 const HELP = `Demo-Seed für tickets
 
 Legt drei fiktive Demo-Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanzlei Muster &
 Partner) mit je einem Wartungsvertrag, zwölf Tickets mit Kommentaren, Tätigkeiten (Zeitarten
 AZ0, AZN, MSP1/MSP2, AZG, AZOB, ANF mit „Betrifft" und Ort) und Verlauf sowie einem aktiven
-Meldeformular an. Dazu vier Tags an einigen Tickets, acht Textbausteine (Team und persönlich, mit Kürzel und Variablen) und drei Ticket-Vorlagen
+Meldeformular an. Dazu vier Tags an einigen Tickets, neun Textbausteine (Team und persönlich, mit Kürzel und Variablen, darunter eine Antwort mit {{kunde}} und dem Vornamen des Ansprechpartners) und drei Ticket-Vorlagen
 mit Aufgaben (Neuer Mitarbeiter einrichten, Gerät austauschen, Störung Drucker), zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
 vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
 geplant, einer erledigt). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
@@ -42,6 +43,9 @@ und ein Demo-Alarm, der in drei Wochen dreimal ausgelöst hat — daraus zwei Mu
 Ist die IT-Dokumentation erreichbar und der Kunde mit zentraler Kennung synchronisiert, bekommen zwei
 Demo-Tickets der Musterbau GmbH ein Gerät (FW-01 am VPN-Ticket, PC-LAGER an den Office-Lizenzen), damit
 die Karte „Gerät“ der Ticketakte etwas zeigt; sonst holt ein späterer Lauf das nach.
+Ist know erreichbar, bekommt das Demo-Ticket „Drucker im Bauleiterbüro druckt nicht“ einen Verweis auf den
+passenden Demo-Eintrag der Wissensdatenbank (Chip „Verknüpft“ am Eintrag); ohne den Eintrag gibt es keinen
+Verweis, und ein Verweis auf einen nicht vorhandenen Eintrag wird durch den vorhandenen ersetzt.
 Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am Tickettitel (Material
 und Termine: Demo-Ticket + Bezeichnung/Notiz) und legt nichts doppelt an. Nicht-Demo-Tickets
 fasst der Seed nicht an.
@@ -133,6 +137,7 @@ const DEMO_TEXT_TEMPLATES = [
   { kind: "reply", scope: "team", title: "Erledigt — bitte bestätigen", shortcut: "erledigt", category: "Abschluss", body: "{{ansprechpartner.anrede}},\n\nwir haben das Problem behoben. Bitte prüfen Sie kurz, ob alles wieder funktioniert. Wenn wir nichts von Ihnen hören, schließen wir {{ticket.nummer}} in drei Tagen.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
   { kind: "reply", scope: "team", title: "Fernwartung vorschlagen", shortcut: "fernwartung", category: "Termin", body: "{{ansprechpartner.anrede}},\n\nwir würden das Problem gern per Fernwartung lösen. Bitte halten Sie dafür Ihren Rechner bereit und melden Sie sich kurz bei uns, wenn es Ihnen passt.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
   { kind: "reply", scope: "team", title: "Frist nennen", shortcut: "frist", category: "Information", body: "{{ansprechpartner.anrede}},\n\nwir kümmern uns um {{ticket.nummer}} und rechnen mit einer Lösung bis {{frist}}. Sollte sich daran etwas ändern, melden wir uns bei Ihnen.\n\nMit freundlichen Grüßen\n{{techniker.name}}" },
+  { kind: "reply", scope: "team", title: "Rückruf anbieten", shortcut: "rueckruf", category: "Rückruf", body: "Guten Tag {{ansprechpartner.vorname}},\n\nzu {{ticket.nummer}} ({{ticket.betreff}}) haben wir für {{kunde}} einiges klären können und rufen Sie gern kurz an. Wann passt es Ihnen heute?\n\nMit freundlichen Grüßen\n{{techniker.name}}\n{{firma}}" },
   { kind: "reply", scope: "personal", owner: "a.schmidt", title: "Nicht erreicht", shortcut: "nichterreicht", category: "Rückruf", body: "{{ansprechpartner.anrede}},\n\nwir haben Sie telefonisch leider nicht erreicht. Wir versuchen es morgen erneut; Sie können uns auch gern zurückrufen.\n\nMit freundlichen Grüßen\n{{techniker.vorname}}" },
   { kind: "activity", scope: "team", title: "Windows-Updates", shortcut: "updates", category: "Wartung", body: "Windows-Updates installiert, Neustart durchgeführt, Funktion geprüft." },
   { kind: "activity", scope: "team", title: "Fernwartung Analyse", shortcut: "analyse", category: "Wartung", body: "Fernwartung: Fehlerbild mit dem Anwender nachgestellt, Ereignisprotokolle geprüft, Ursache eingegrenzt." },
@@ -429,7 +434,7 @@ function findTicket(db, customerId, title) {
   return db.prepare("SELECT * FROM tickets WHERE customer_id = ? AND title = ?").get(customerId, title);
 }
 
-function run({ dryRun = false, contacts = null, devices = null } = {}) {
+function run({ dryRun = false, contacts = null, devices = null, knowEntries = null } = {}) {
   const db = getDb();
   const now = Date.now();
   const today = todayIso(now);
@@ -780,6 +785,7 @@ function run({ dryRun = false, contacts = null, devices = null } = {}) {
   linkDemoContacts(db, contacts, dryRun, summary);
   seedRecurrence(db, { contractsByCustomer, now, dryRun, summary });
   linkDemoDevices(db, devices, dryRun, summary);
+  linkDemoKnowEntries(db, knowEntries, dryRun, summary);
   return summary;
 }
 
@@ -947,6 +953,41 @@ function linkDemoDevices(db, devices, dryRun, summary) {
     if (dryRun) continue;
     db.prepare("UPDATE tickets SET device_ref_json = ? WHERE id = ? AND device_ref_json IS NULL").run(JSON.stringify(v.value), row.id);
     db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, NULL, 'device', ?, ?)").run(row.id, JSON.stringify({ name: v.value.name, key: v.value.key, from: null }), Date.now());
+  }
+}
+
+// Demo-Tickets mit einem Verweis auf den Demo-Eintrag der Wissensdatenbank (Chip „Verknüpft“ am Eintrag,
+// „Wissensartikel öffnen“ an der Ticketakte). `entry` ist der Titel, unter dem der know-Seed
+// (know/seed-demo.js) den Eintrag anlegt — die Kennung, über die der Aufruf ihn in know findet. Offene
+// Tickets: die gelösten behalten die Karte „Wissen sichern?“ (shouldPromptKnow zeigt sie nur ohne Verweis).
+const DEMO_KNOW_TICKETS = [
+  { customer: PORTAL_DEMO_CUSTOMER, title: "Drucker im Bauleiterbüro druckt nicht", entry: "Drucker druckt nicht mehr (Druckaufträge stapeln sich)" },
+];
+// `entries`: Treffer aus know ([{ id, title, url }], vorab geholt von fetchDemoKnowEntries). Ohne Liste oder
+// ohne den Eintrag mit genau diesem Titel geschieht nichts — nie ein Verweis auf etwas, das es nicht gibt.
+// Nur das Demo-Ticket selbst (Kunde, Titel UND Demo-Beschreibung); ein Verweis auf einen anderen Eintrag
+// (etwa ein früherer, inzwischen gelöschter) wird auf den vorhandenen Demo-Eintrag gesetzt. Kein Verlaufs-
+// eintrag: „als Wissensartikel übernommen“ wäre hier falsch, der Eintrag stammt nicht aus dem Ticket.
+function linkDemoKnowEntries(db, entries, dryRun, summary) {
+  summary.knowLinksSet = 0;
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  const byTitle = new Map();
+  for (const e of entries) {
+    if (e && e.id != null && typeof e.title === "string") byTitle.set(e.title.trim().toLowerCase(), e);
+  }
+  const find = db.prepare(
+    `SELECT t.id, t.know_entry_id FROM tickets t JOIN customers c ON c.id = t.customer_id
+      WHERE c.name = ? AND t.title = ? AND t.description = ?`
+  );
+  for (const spec of DEMO_KNOW_TICKETS) {
+    const ticket = find.get(spec.customer, spec.title, demoDescription(spec.title));
+    const entry = byTitle.get(spec.entry.trim().toLowerCase());
+    const id = entry ? Number(entry.id) : NaN;
+    if (!ticket || !Number.isInteger(id) || id <= 0 || ticket.know_entry_id === id) continue;
+    summary.knowLinksSet++;
+    if (dryRun) continue;
+    const url = typeof entry.url === "string" && /^https?:\/\//.test(entry.url) ? entry.url.slice(0, 500) : null;
+    db.prepare("UPDATE tickets SET know_entry_id = ?, know_entry_url = ? WHERE id = ?").run(id, url, ticket.id);
   }
 }
 
@@ -1329,9 +1370,10 @@ function printSummary(summary, dryRun) {
   console.log(`  Zufriedenheit (Demo-Bewertungen aus dem Kundenportal, eine davon schlecht) ${verb}: ${summary.csatRatingsCreated || 0}`);
   console.log(`  Ansprechpartner-Verknüpfung (Demo-Tickets/-Anrufe) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.contactLinksSet || 0}${summary.aiSuggestionsUpdated ? ` · KI-Beispielvorschläge nachgezogen: ${summary.aiSuggestionsUpdated}` : ""}`);
   console.log(`  Gerät an Demo-Tickets (Karte „Gerät“, FW-01 / PC-LAGER) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.deviceRefsSet || 0}`);
+  console.log(`  Verweis auf Demo-Eintrag der Wissensdatenbank (Drucker-Ticket) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.knowLinksSet || 0}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Wiederkehrende Störungen ${verb}: ${summary.recurrenceTicketsCreated || 0} Demo-Tickets (3 gleichartige + 1 Alarm 3×) · ${summary.recurrencesCreated || 0} Muster (${DEMO_RECURRENCE.customer})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && !summary.contractRenewalsSet && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated && !summary.recurrenceTicketsCreated && !summary.recurrencesCreated) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && !summary.contractRenewalsSet && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated && !summary.recurrenceTicketsCreated && !summary.recurrencesCreated && !summary.knowLinksSet) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -1368,6 +1410,24 @@ async function fetchDemoDevices() {
   return r.devices;
 }
 
+// Die Demo-Einträge aus know (nur lesen): je Titel aus DEMO_KNOW_TICKETS eine Suche, wie die Karte „Wissen“
+// der Ticketakte sie macht. Ohne Secret oder wenn know nicht antwortet: null — der Seed läuft dann ohne
+// Verweis weiter und meldet das; ein späterer Lauf holt ihn nach.
+async function fetchDemoKnowEntries() {
+  const secret = process.env.CUSTOMERS_INTERNAL_SECRET;
+  if (!secret) return null;
+  const found = [];
+  for (const title of new Set(DEMO_KNOW_TICKETS.map((s) => s.entry))) {
+    const r = await knowSearch.search(title, { baseUrl: process.env.KNOW_URL || "http://know:3000", secret });
+    if (!r.available) {
+      console.warn(`  Hinweis: Wissensdatenbank nicht abrufbar (${r.reason}) — Verweis auf Demo-Eintrag übersprungen.`);
+      return null;
+    }
+    found.push(...r.items);
+  }
+  return found;
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
@@ -1375,8 +1435,8 @@ if (require.main === module) {
     process.exit(0);
   }
   const dryRun = args.includes("--dry-run");
-  Promise.all([fetchContacts(), fetchDemoDevices()])
-    .then(([contacts, devices]) => printSummary(run({ dryRun, contacts, devices }), dryRun))
+  Promise.all([fetchContacts(), fetchDemoDevices(), fetchDemoKnowEntries()])
+    .then(([contacts, devices, knowEntries]) => printSummary(run({ dryRun, contacts, devices, knowEntries }), dryRun))
     .catch((err) => {
       console.error("Demo-Seed fehlgeschlagen:", err.message);
       process.exit(1);
@@ -1384,4 +1444,4 @@ if (require.main === module) {
 }
 
 module.exports = {
-  demoHistoryTickets, run, seedProjects, seedCsat, DEMO_CSAT, DEMO_RECURRENCE, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_TEMPLATES, DEMO_TEXT_TEMPLATES, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+  DEMO_KNOW_TICKETS, linkDemoKnowEntries, demoHistoryTickets, run, seedProjects, seedCsat, DEMO_CSAT, DEMO_RECURRENCE, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_TEMPLATES, DEMO_TEXT_TEMPLATES, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };

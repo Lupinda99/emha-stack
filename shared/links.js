@@ -74,6 +74,7 @@
     labels: "Etiketten",
     go: "Kampagnen",
     sites: "Websites",
+    portal: "Kundenportal",
     profile: "Mein Profil",
     settings: "Einstellungen"
   });
