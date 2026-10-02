@@ -8,6 +8,22 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Hinzugefügt (RMM-Lücken, Paket sms-kundengruppen, 2026-10-02)
+- **doku – SMS als Kanal für Alarmregeln** (Migration 074): Rufnummern in E.164 (ablehnende Prüfung), Versand über ein
+  HTTP-SMS-Gateway, das nur über die Umgebung eingestellt wird (`SMS_GATEWAY_URL`, `SMS_GATEWAY_TOKEN`, `SMS_GATEWAY_FROM`,
+  `SMS_GATEWAY_FORMAT` = json|seven, `SMS_DAILY_CAP`). Kurztext bis 160 Zeichen mit Zeichen und Wort für den Zustand,
+  Erinnerungen per SMS höchstens alle 6 Stunden, Tagesdeckel je Regel (Vorgabe 50). Ohne Gateway zeigt die Oberfläche
+  „nicht eingerichtet“ und der Versand wird als „übersprungen“ protokolliert (Spalte `rmm_notification_log.skipped`;
+  übersprungen ist weder gesendet noch Fehlversuch). Testversand wie bei den anderen Kanälen, Protokoll ohne Token und ohne
+  volle Rufnummer.
+- **customers – Kundengruppen** (Migration 20): Tabellen `customer_groups`, `customer_group_members`, API `/api/groups` und
+  `PUT /api/customers/:id/groups` (Recht „Stammdaten bearbeiten“), Chips und Dialog „Gruppen verwalten“ in der Kundenakte und
+  Kundenliste, Listenfilter `group=`. Jede Änderung (auch Umbenennen, Umfärben, Löschen, Zusammenführen) erhöht die Version der
+  betroffenen Kunden; der interne Sync liefert `groups: [{id,name,color}]` je Kunde und den Katalog. Demo-Seed: drei Gruppen.
+- **doku – Filter Kundengruppe** (Migration 074, Spiegel `customer_groups`/`customer_group_members`/`customer_groups_sync`,
+  Abgleich `lib/customer-groups-sync.js`, Route `GET /api/customer-groups`): Mehrfachauswahl in der Kundenliste, im RMM-Reiter
+  Kunden und in der Geräteliste über alle Kunden (`?gruppe=`, Geräteliste serverseitig). Kein neuer Geltungsbereich.
+
 ### Behoben (Live-Check Assistent, zweiter Befund, 2026-10-02)
 - **Assistent doku – Übergabe auch ohne Problemtext**: „Lege ein Ticket zu diesem Gerät an“ (10 von 10 Mal die
   Rückfrage „Was ist das Problem?“) öffnet jetzt die Übergabe-Karte mit Kunde und Gerät vorbefüllt
