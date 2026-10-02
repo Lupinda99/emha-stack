@@ -63,6 +63,18 @@ test("Katalog: device.health_dropped (Gesundheitsscore, Paket D1) gehört doku, 
   assert.match(validateEvent(ev("device.health_dropped", { data: { device: "PC-1", score: "40" } })).error, /data.score muss vom Typ number/);
 });
 
+test("Katalog: policy.deviation (Grundschutz, Paket G2) gehört doku, braucht Gerät und Regel, Recht rmm.view", () => {
+  const e = catalogEntry("policy.deviation");
+  assert.ok(e);
+  assert.equal(e.producer, "doku");
+  assert.equal(e.severity, "warning");
+  assert.deepEqual(e.fields, { device: "string", rule: "string" });
+  assert.equal(e.perm, "rmm.view");
+  assert.equal(validateEvent(ev("policy.deviation"), { app: "doku" }).error, undefined);
+  assert.match(validateEvent(ev("policy.deviation", { data: { device: "PC-1" } })).error, /Pflichtfeld fehlt: data.rule/);
+  assert.match(validateEvent(ev("policy.deviation"), { app: "tickets" }).error || "", /doku/);
+});
+
 // --- Validierung ----------------------------------------------------------------------------------
 test("Erzeuger: eine App darf nur ihre eigenen Typen senden", () => {
   assert.equal(validateEvent(ev("device.offline"), { app: "doku" }).error, undefined);

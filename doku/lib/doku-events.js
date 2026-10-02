@@ -11,6 +11,8 @@
 //                                                         (rmm-monitor.js → trackPresence())
 //   device.health_dropped                                 Gesundheitsscore fällt unter 60, einmal je
 //                                                         Unterschreitung (lib/health-score-store.js)
+//   policy.deviation                                      neue Grundschutz-Abweichung mit Schwere hoch
+//                                                         (lib/compliance-store.js)
 //
 // Grundsätze: Ereignisse sind Anzeige, kein Audit. Nichts hier darf eine Fachänderung kippen —
 // jede Funktion fängt ihre Fehler, und geschrieben wird über den Pool, nie über den Transaktions-
@@ -266,6 +268,31 @@ async function healthDropped(db, row, outbox = {}) {
   }
 }
 
+// --- Grundschutz (Paket G2) -----------------------------------------------------------------------
+// row = { agentId, customerId, deviceId, name, kind, rule, severity, detail } aus lib/compliance-store.js.
+// Nur bei NEUER Abweichung mit Schwere hoch (die Auswahl trifft der Abgleich); in dessen Transaktion
+// ({ client }), damit Zustand und Ereignis zusammen entstehen. `detail` ist der Befund in Worten
+// (Programm- oder Kontoname), nie ein Geheimnis.
+async function policyDeviation(db, row, outbox = {}) {
+  try {
+    if (!state.emitter || !row) return null;
+    const subject = row.deviceId
+      ? deviceSubject(row.customerId, row.deviceId, row.name)
+      : { type: "agent", id: String(row.agentId), label: String(row.name || `Agent ${row.agentId}`).slice(0, 300) };
+    const data = {
+      device: String(row.name || "").slice(0, 200) || `Gerät ${row.deviceId || row.agentId}`,
+      rule: String(row.rule || row.kind || "Grundschutz").slice(0, 200),
+      kind: String(row.kind || "").slice(0, 40),
+      severity: String(row.severity || "high").slice(0, 10),
+      ...(row.detail ? { detail: String(row.detail).slice(0, 200) } : {}),
+    };
+    return emit(db || state.pool, { type: "policy.deviation", customerId: row.customerId, subject, data }, outbox);
+  } catch (err) {
+    console.warn("doku: policy.deviation nicht abgelegt:", err.message);
+    return null;
+  }
+}
+
 // --- Online/Offline aus dem Herzschlag ------------------------------------------------------------
 function isOnline(agent, now) {
   const t = Math.max(new Date(agent.last_heartbeat_at || 0).getTime(), new Date(agent.last_seen_at || 0).getTime());
@@ -351,6 +378,6 @@ function outboxHandlers() {
 }
 
 module.exports = {
-  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, trackPresence, diffPresence, isOnline,
+  start, useForTests, emitter, fromAudit, fromAlerts, avThreat, patchFailed, healthDropped, policyDeviation, trackPresence, diffPresence, isOnline,
   outboxHandlers, centralIdOf, ONLINE_MS,
 };

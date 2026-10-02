@@ -147,6 +147,19 @@ test("Gesundheitsscore: device.health_dropped mit Gerät, Wert, Vortag und Haupt
   assert.equal(lib.validateEvent(dev, { app: "doku" }).error, undefined);
 });
 
+test("Grundschutz: policy.deviation mit Gerät, Regel, Schwere und Befund; Agent ohne Gerät als agent", async () => {
+  await dokuEvents.policyDeviation(pool, { agentId: 7, customerId: 3, deviceId: 41, name: "PC-VOGEL", kind: "forbidden_software", rule: "Verbotene Software", severity: "high", detail: "Gefunden: AnyDesk 8.0.1" });
+  await dokuEvents.policyDeviation(pool, { agentId: 8, customerId: 3, deviceId: null, name: "nb-neu", kind: "smb1_disabled", rule: "SMBv1 aus", severity: "high", detail: "x".repeat(400) });
+  const [dev, ag] = outbox();
+  assert.equal(dev.type, "policy.deviation");
+  assert.equal(dev.subject.ref, "emha:doku:device:g41");
+  assert.deepEqual(dev.data, { device: "PC-VOGEL", rule: "Verbotene Software", kind: "forbidden_software", severity: "high", detail: "Gefunden: AnyDesk 8.0.1" });
+  assert.equal(dev.customer_id, "central-3");
+  assert.equal(ag.subject.type, "agent");
+  assert.equal(ag.data.detail.length, 200);
+  assert.equal(lib.validateEvent(dev, { app: "doku" }).error, undefined);
+});
+
 test("Online-Zustand: nur Wechsel, erster Blick still, Eingangslage hält offline zurück", () => {
   const now = Date.parse("2026-10-01T12:00:00Z");
   const fresh = new Date(now - 60_000).toISOString();
