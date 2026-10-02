@@ -39,7 +39,7 @@ test("Ruhezeit über Mitternacht und am Tag (Europe/Berlin)", () => {
 
 test("Regel prüfen: Kanäle, Adressen, Ruhezeit, Geheimnis behalten", () => {
   const base = { name: "x", minSeverity: "error" };
-  assert.match(routes.cleanRule({ ...base, channel: "sms" }).error, /Kanal/);
+  assert.match(routes.cleanRule({ ...base, channel: "fax" }).error, /Kanal/);
   assert.match(routes.cleanRule({ ...base, channel: "email", recipients: "" }).error, /Empfänger/);
   assert.equal(routes.cleanRule({ ...base, channel: "email", recipients: "a@b.de, rmm-admin" }).value.recipients, "a@b.de, rmm-admin");
   assert.match(routes.cleanRule({ ...base, channel: "email", recipients: "a@b" }).error, /Ungültiger Empfänger/);

@@ -16,7 +16,7 @@ const PATCH_STATUS = ["pending", "installed", "failed", "rejected", "open", "all
 const SOFTWARE_FILTER = ["all", "updates", "vulns"];
 // scripts, reboots und swupdates sind die Mengen der Karte „Ausgeführte Aktionen“ (erfolgreich Ausgeführtes im Zeitraum):
 // jede Zahl der Karte führt auf die Liste mit genau dieser Menge (gleiche Bedingungen, lib/rmm-overview-data.js).
-const ACTIVITY_KINDS = ["all", "commands", "alerts", "updates", "changes", "remote", "scripts", "reboots", "swupdates"];
+const ACTIVITY_KINDS = ["all", "commands", "alerts", "updates", "device", "changes", "remote", "scripts", "reboots", "swupdates"];
 
 // Express liefert bei ?a=1&a=2 ein Array und bei ?a[x]=1 ein Objekt: beides ist hier ungültig.
 function single(query, name) {

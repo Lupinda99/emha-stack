@@ -19,6 +19,7 @@ const EXEMPT_DELETE = {
   "/api/document-templates/:id": "nur Admins (requireAdmin)",
   "/api/fristen/einstellungen/:fristart": "nur Admins (requireAdmin), Einstellung statt Datensatz",
   "/api/rmm/jobs/:id": "RMM-Recht an der Route",
+  "/api/rmm/automation/rules/:id": "RMM-Recht an der Route (rmm.automation.edit; alle Kunden zusätzlich rmm.mass.unlimited)",
   "/api/rmm/notification-rules/:id": "RMM-Recht an der Route",
   "/api/rmm/checks/:id": "RMM-Recht an der Route",
   "/api/rmm/groups/:id": "RMM-Recht an der Route",

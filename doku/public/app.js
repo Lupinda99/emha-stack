@@ -58,6 +58,7 @@ const ROUTE_AREA_NAMES = {
   aktivitaeten: "die Aktivitäten", alarme: "die Alarme", konfiguration: "die RMM-Konfiguration", updates: "die Windows-Update-Konfiguration",
   agenten: "den Agent-Lebenszyklus", checks: "die Prüfungen", skripte: "die Skriptbibliothek", benachrichtigungen: "die Benachrichtigungen",
   vorfaelle: "die Vorfälle", wartung: "die Wartungsfenster", gruppen: "die Gerätegruppen", monatsberichte: "die Monatsberichte", richtlinien: "die Richtlinien", jobs: "die Jobs",
+  automatik: "die Automatik-Regeln",
 };
 function routeAreaName(hash) {
   const parts = String(hash || "").replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
@@ -1023,6 +1024,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(withRmmAdmin("skripte", renderRmmScripts(parts[2] || null), query));
   if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(withRmmAdmin("jobs", renderRmmJobRun(parts[3])));
   if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(withRmmAdmin("jobs", renderRmmJobs(parts[2] || null)));
+  // rmm-automation-rules-ui.js: Automatik-Regeln „Ereignis → Bedingung → Aktionen" (Paket P5) und Verlauf je Regel.
+  if (parts[0] === "rmm" && parts[1] === "automatik") return dispatchRoute(withRmmAdmin("automatik", renderRmmAutomation(parts[2] || null), query));
   if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(withRmmAdmin("updates", renderRmmUpdates(), query));
   // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
   if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware(), query));
@@ -1338,6 +1341,8 @@ function dokuStartMoreMenuHtml() {
 // Sortierung der Kundenliste: modulweit wie kundenShowInactive (flüchtig, kein localStorage).
 // Standard „Dringlichkeit" — Kunden mit Alarmen oder nicht erreichbaren Agenten zuerst.
 let kundenSort = { field: "urgency", dir: "asc" };
+// Kundengruppen-Filter der Liste (Auswahl bleibt beim Neuzeichnen), siehe customer-groups-ui.js.
+let kundenGroupSel = [];
 
 // Kundenliste als sortierbare Tabelle (Design-Runde 2, Paket d2-doku; vorher eine Karte je Kunde).
 // Die Liste steht sofort mit Name und Nummer; Befund (Geräte, Alarme, letzte Änderung) und
@@ -1345,7 +1350,7 @@ let kundenSort = { field: "urgency", dir: "asc" };
 async function renderCustomerList() {
   setHeaderPath();
   view.innerHTML = loadingHtml("Lädt Kundenliste...");
-  const { customers: allCustomers } = await api("/api/customers");
+  const [{ customers: allCustomers }, groupData] = await Promise.all([api("/api/customers"), window.dokuCustomerGroups.load(api)]);
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
   const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);
   const L = window.dokuCustomerList;
@@ -1388,6 +1393,7 @@ async function renderCustomerList() {
       <div class="list-toolbar-filters">
         <label class="sr-only" for="kunden-sort">Sortierung</label>
         <select id="kunden-sort" title="Sortierung">${sortOptions}</select>
+        <div id="kunden-groups"></div>
         ${
           inactiveCount > 0
             ? `<label class="check"><input type="checkbox" id="kunden-show-inactive" ${kundenShowInactive ? "checked" : ""}> ${inactiveCount} inaktive anzeigen</label>`
@@ -1448,7 +1454,8 @@ async function renderCustomerList() {
     const activeRow = activeEl && activeEl.closest ? activeEl.closest("tr[data-customer-id]") : null;
     const focusId = activeRow ? activeRow.getAttribute("data-customer-id") : null;
     const focusMenu = !!(focusId && activeEl.closest(".row-menu-cell"));
-    const shown = L.sortCustomers(L.filterCustomers(rows, query), kundenSort.field, kundenSort.dir);
+    const shown = L.sortCustomers(L.filterCustomers(window.dokuCustomerGroups.filterRows(rows, kundenGroupSel, groupData && groupData.members), query), kundenSort.field, kundenSort.dir);
+    const narrowed = Boolean(query) || kundenGroupSel.length > 0;
     tbody.innerHTML = rows.length
       ? shown.map(rowHtml).join("")
       : `<tr><td colspan="7" class="muted">Kein aktiver Kunde — die inaktiven blendet das Kästchen oben ein.</td></tr>`;
@@ -1463,10 +1470,19 @@ async function renderCustomerList() {
       th.querySelector(".sort-arrow").textContent = active ? (kundenSort.dir === "asc" ? "↑" : "↓") : "";
     });
     document.getElementById("kunden-sort").value = kundenSort.field;
-    document.getElementById("kunden-count").textContent = query
+    document.getElementById("kunden-count").textContent = narrowed
       ? `${shown.length} von ${rows.length}`
       : `${rows.length} ${rows.length === 1 ? "Kunde" : "Kunden"}`;
-    document.getElementById("kunden-filter-empty").classList.toggle("hidden", shown.length > 0 || !query);
+    document.getElementById("kunden-filter-empty").classList.toggle("hidden", shown.length > 0 || !narrowed);
+  }
+  // Kundengruppen: Mehrfachauswahl als Chips (ohne Gruppen im Kundenstamm erscheint nichts).
+  let groupMount = null;
+  const groupHost = document.getElementById("kunden-groups");
+  if (groupHost && groupData && groupData.groups.length) {
+    groupMount = window.dokuCustomerGroups.mount(groupHost, { groups: groupData.groups, selected: kundenGroupSel, label: "Kundengruppe", onChange: (ids) => { kundenGroupSel = ids; draw(); } });
+    kundenGroupSel = groupMount.get();
+  } else {
+    kundenGroupSel = [];
   }
   draw();
 
@@ -1509,6 +1525,7 @@ async function renderCustomerList() {
   let kundenSearchTimeout;
 
   document.getElementById("kunden-filter-reset")?.addEventListener("click", () => {
+    if (groupMount) { groupMount.set([]); kundenGroupSel = []; }
     searchInput.value = "";
     searchInput.dispatchEvent(new Event("input"));
     searchInput.focus();
@@ -1545,7 +1562,7 @@ async function renderCustomerList() {
             (r) => `
           <tr>
             <td>${escapeHtml(r.type)}</td>
-            <td><a href="#${escapeHtml(r.link)}">${escapeHtml(r.label)}</a></td>
+            <td><a href="#${escapeHtml(r.link)}">${escapeHtml(r.label)}</a>${r.matchReason ? `<div class="text-xs muted">Treffer: ${escapeHtml(r.matchReason)}</div>` : ""}</td>
             <td>${escapeHtml(r.customerName)}</td>
           </tr>`
           )
@@ -3720,6 +3737,8 @@ const RECORD_TYPES = [
       // Geräteakte und ihre Liste werten die Spalte selbst aus (device-file-ui.js), ein
       // zusätzlicher Fristen-Eintrag dafür wäre ein zweites System für dieselbe Frage.
       { name: "warranty_until", label: "Garantie bis", type: "date", group: "system", compact: true },
+      // Hardwarealter (Paket rl-suche-bericht, Migration 073): neben der Garantie; das Alter rechnet die Geräteliste, nie geschätzt.
+      { name: "anschaffungsdatum", label: "Anschaffungsdatum", type: "date", group: "system", compact: true },
       { name: "bemerkungen", label: "Bemerkungen", clamp: true, group: "system", compact: true },
       { name: "linked_device_id", label: "Verknüpftes Rack-Gerät", type: "device-select", group: "system", compact: true },
     ],
@@ -7271,6 +7290,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
           ip_adresse: document.getElementById("ci-server-ip").value,
           os: document.getElementById("ci-server-os").value,
           bemerkungen: document.getElementById("ci-server-bemerkungen").value,
+          anschaffungsdatum: server.anschaffungsdatum || "",
           geraetetyp: "Server",
         };
     const networkIncludeEl = document.getElementById("ci-network-include");
@@ -7340,6 +7360,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
         os: tr.querySelector(".ci-device-os").value,
         standort: d.standort || "",
         bemerkungen: d.bemerkungen || "",
+        anschaffungsdatum: d.anschaffungsdatum || "",
         sources: d.sources,
         lastLogonUser: d.lastLogonUser || "",
         isVm: !!d.isVm,

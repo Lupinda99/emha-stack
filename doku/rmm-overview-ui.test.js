@@ -266,11 +266,11 @@ test("CSV: Semikolon, Anführungszeichen, Formeln entschärft, Spalten je Ebene"
   assert.equal(O.csvName("software", "", new Date("2026-09-30T10:00:00Z")), "software-2026-09-30.csv");
 });
 
-test("Bedienbausteine sind vollständig: vier Segmente, drei Filter, sechs Arten, Zeiträume", () => {
+test("Bedienbausteine sind vollständig: vier Segmente, drei Filter, sieben Arten, Zeiträume", () => {
   assert.deepEqual(O.PATCH_SEGMENTS.map((s) => s[1]), ["Ausstehend", "Installiert", "Fehlgeschlagen", "Abgelehnt"]);
   assert.deepEqual(O.SOFTWARE_FILTERS.map((s) => s[1]), ["Alle", "Update verfügbar", "Mit Schwachstellen"]);
-  assert.deepEqual(O.ACTIVITY_KINDS.map((s) => s[1]), ["Alle", "Befehle und Skripte", "Alarme", "Updates", "Änderungen", "Fernsteuerung"]);
-  assert.deepEqual(O.ACTIVITY_KINDS.map((s) => s[0]), ["all", "commands", "alerts", "updates", "changes", "remote"], "Schlüssel der API");
+  assert.deepEqual(O.ACTIVITY_KINDS.map((s) => s[1]), ["Alle", "Befehle und Skripte", "Alarme", "Updates", "Gerät", "Änderungen", "Fernsteuerung"]);
+  assert.deepEqual(O.ACTIVITY_KINDS.map((s) => s[0]), ["all", "commands", "alerts", "updates", "device", "changes", "remote"], "Schlüssel der API");
   assert.deepEqual(O.ACTIVITY_DAYS.map((d) => d[0]), [1, 7, 30, 90]);
   // Nur über die Karte „Ausgeführte Aktionen“ erreichbar: eigene Arten mit eigenem Segment, solange gewählt.
   assert.deepEqual(O.ACTIVITY_EXTRA_KINDS.map((s) => s[0]), ["scripts", "reboots", "swupdates"]);
@@ -444,4 +444,80 @@ test("Konventionen: keine Popups, kein style=, kein onclick, kein Klick-Zuhörer
   assert.ok(!/\b(row|tr)\.addEventListener\(\s*["']click/.test(src));
   assert.ok(src.includes('stackRowMenu.define("doku-overview-row"'));
   assert.ok(!/\bstyle\./.test(src.replace(/\/\/.*$/gm, "")), "Handy/Desktop: nichts von Hand am Stil");
+});
+
+// --- Geräte-Ereignisse (Paket P2 timeline) ---------------------------------------------------------
+
+const devRow = (o = {}) => ({ at: "2026-10-02T08:15:00.000Z", kind: "device", sub: "software.installed", level: "info", title: "Programm installiert: 7-Zip 24.08",
+  detail: "Igor Pavlov", actor: "", customerId: 33, customerName: "Muster GmbH", device: "513", deviceName: "PC-1", href: "#/kunden/33/geraete/513", ...o });
+
+test("Geräte-Ereignisse: Zeichen und Wort je Art (+ installiert, − entfernt, ↻ aktualisiert, ⟲ Neustart, ≠ geändert)", () => {
+  const now = new Date("2026-10-02T10:00:00Z");
+  const want = {
+    "software.installed": ["+", "installiert"], "software.removed": ["−", "entfernt"], "software.updated": ["↻", "aktualisiert"],
+    "device.rebooted": ["⟲", "Neustart"], "hardware.changed": ["≠", "geändert"], "device.renamed": ["≠", "geändert"],
+    "device.ip_changed": ["≠", "geändert"], "user.changed": ["≠", "geändert"], "agent.installed": ["+", "installiert"], "agent.updated": ["↻", "aktualisiert"],
+    "unbekannt": ["≠", "geändert"],
+  };
+  for (const [sub, [glyph, word]] of Object.entries(want)) {
+    const h = O.activityItemHtml(devRow({ sub }), G, now);
+    assert.ok(h.startsWith('<li class="st-none" data-kind="device"'), sub);
+    assert.ok(h.includes(`<span class="feed-glyph" aria-hidden="true">${glyph}</span>`), `${sub}: Zeichen`);
+    assert.ok(h.includes(`>${word}</span>`), `${sub}: Wort sichtbar`);
+    assert.equal(O.activityLevelWord(devRow({ sub })), word, `${sub}: Wort in der CSV`);
+  }
+  assert.ok(O.activityCsv([devRow()], G).split("\r\n")[1].includes(";Gerät;installiert;Programm installiert: 7-Zip 24.08;Igor Pavlov;"));
+});
+
+test("Geräte-Ereignisse: mehr als 10 Programme derselben Minute und desselben Geräts werden zu einem aufklappbaren Eintrag", () => {
+  const now = new Date("2026-10-02T10:00:00Z");
+  const many = Array.from({ length: 23 }, (_, i) => devRow({
+    at: `2026-10-02T08:15:${String(i).padStart(2, "0")}.000Z`, sub: i < 5 ? "software.installed" : i < 8 ? "software.removed" : "software.updated", title: `Programm ${i}`,
+  }));
+  const other = devRow({ at: "2026-10-02T08:15:30.000Z", sub: "device.rebooted", title: "Neustart erkannt" });
+  const otherDevice = devRow({ device: "514", deviceName: "PC-2", title: "Fremd" });
+  const items = O.groupActivityRows([other, ...many.slice(0, 12), otherDevice, ...many.slice(12)]);
+  assert.equal(items.length, 3, "Neustart, Gruppe, anderes Gerät");
+  assert.equal(items[0].row, other);
+  assert.equal(items[1].group, true);
+  assert.equal(items[1].rows.length, 23);
+  assert.equal(items[2].row, otherDevice);
+  const html = O.activityListHtml([other, ...many, otherDevice], D, now);
+  assert.equal((html.match(/<details class="feed-group">/g) || []).length, 1);
+  assert.ok(html.includes("<b>23 Programme geändert</b>"));
+  assert.ok(html.includes("5 installiert · 3 entfernt · 15 aktualisiert"));
+  assert.ok(html.includes('data-group="23"') && html.includes('<time datetime="2026-10-02T08:15:00.000Z"'));
+  assert.equal((html.match(/data-kind="device"/g) || []).length, 1 + 1 + 23 + 1, "Einträge bleiben in der Gruppe einzeln lesbar");
+  // Bis zehn bleiben einzeln; andere Minute bricht die Gruppe.
+  assert.ok(O.groupActivityRows(many.slice(0, 10)).every((x) => x.row));
+  const split = O.groupActivityRows([...many.slice(0, 6), ...many.slice(6, 12).map((r) => ({ ...r, at: "2026-10-02T08:16:01.000Z" }))]);
+  assert.ok(split.every((x) => x.row));
+  // Gruppe zeigt Gerät und Kunde je Ebene wie ein Einzeleintrag.
+  const g = O.activityListHtml(many, G, now);
+  assert.ok(g.includes('<a class="row-sublink" href="#/kunden/33/geraete/513">PC-1</a>') && g.includes(">Muster GmbH</a>"));
+  // Eingaben aus der Datenbank nie als Markup.
+  const evil = O.activityListHtml(many.map((r) => ({ ...r, deviceName: "<img src=x>" })), G, now);
+  assert.ok(!evil.includes("<img"));
+});
+
+test("Ladeanzeige und Feed: Liste und Karte zeichnen über activityListHtml (Bündelung auch nach „Mehr laden“)", () => {
+  const src = read("rmm-overview-ui.js");
+  const mount = src.slice(src.indexOf("async function ovMountActivity("), src.indexOf("// --- Routen (app.js)"));
+  assert.ok(mount.includes("O.activityListHtml(S.rows, scope, now())"));
+  const card = src.slice(src.indexOf("async function renderDeviceActivityCard("));
+  assert.ok(card.includes("O.activityListHtml(data.rows, scope, now)"));
+});
+
+test("Geräte-Überblick: Karte „Zuletzt am Gerät“ mit den letzten 5 Geräte-Ereignissen und Link auf Aktivitäten › Gerät", () => {
+  const src = read("rmm-overview-ui.js");
+  const fn = src.slice(src.indexOf("async function renderDeviceRecentCard("));
+  assert.ok(fn.includes('{ kind: "device", days: null }') && fn.includes("limit = 5"));
+  assert.ok(fn.includes("data-ov-retry"), "Fehler mit Erneut-Knopf");
+  const dp = read("device-page-ui.js");
+  const card = dp.slice(dp.indexOf("function dpRecentCardHtml(ctx)"), dp.indexOf("function dpRecentCardHtml(ctx)") + 900);
+  assert.ok(card.includes("Zuletzt am Gerät"));
+  assert.ok(card.includes('dpHref(ctx, "aktivitaeten")}?kind=device'));
+  assert.ok(card.includes('typeof renderDeviceRecentCard !== "function"') && card.includes("!ctx.rmm") && card.includes('ctx.kind !== "device"'), "nur mit rmm.view, an einem Doku-Gerät und mit geladenem Skript");
+  const overview = dp.slice(dp.indexOf("function dpRenderOverview("), dp.indexOf("function dpAgentShortcutsHtml"));
+  assert.ok(overview.includes("dpRecentCardHtml(ctx)") && overview.includes('renderDeviceRecentCard(recentCard, ctx.customerId, ctx.dev)'));
 });

@@ -6,9 +6,10 @@
 // geht nie zurück an die Oberfläche; angezeigt wird nur der Host.
 const notifier = require("./lib/alert-notifier");
 const stackMail = require("./lib/stack-mail");
+const sms = require("./lib/sms");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 
-const CHANNELS = ["email", "teams", "ntfy", "webhook"];
+const CHANNELS = ["email", "teams", "ntfy", "webhook", "sms"];
 const SEVERITIES = ["info", "warning", "error", "critical"];
 const aad = (customerId) => fieldAad("rmm_notification_rules", "target_secret", customerId ?? null);
 
@@ -57,6 +58,12 @@ function cleanRule(body, { existingSecret = null } = {}) {
       if (t.includes("@") ? !/^[^\s@<>]{1,64}@[^\s@<>]{1,190}\.[A-Za-z]{2,}$/.test(t) : !/^[A-Za-z0-9_.-]{1,80}$/.test(t)) return { error: `Ungültiger Empfänger: ${t}` };
     }
     recipients = tokens.join(", ");
+  } else if (b.channel === "sms") {
+    // Rufnummern (E.164) in `recipients`; Adresse und Token gibt es hier nicht — das Gateway kommt aus der
+    // Umgebung (lib/sms.js). Ablehnend vor dem Speichern (Bauregel 16).
+    const parsed = sms.parsePhones(b.recipients);
+    if (parsed.error) return { error: parsed.error };
+    recipients = parsed.numbers.join(", ");
   } else {
     const url = String(b.url || "").trim();
     const token = String(b.token || "").trim();
@@ -94,7 +101,7 @@ function publicRule(r) {
   };
 }
 
-function register(app, { pool, requirePermission, logAudit, currentUser }) {
+function register(app, { pool, requirePermission, logAudit, currentUser, env = process.env, smsFetch }) {
   const load = async (id) => (await pool.query(`SELECT * FROM rmm_notification_rules WHERE id = $1`, [Number(id)])).rows[0] || null;
 
   app.get("/api/rmm/notification-rules", async (req, res) => {
@@ -102,13 +109,29 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const { rows } = await pool.query(
       `SELECT r.*, c.name AS customer_name FROM rmm_notification_rules r LEFT JOIN customers c ON c.id = r.customer_id ORDER BY lower(r.name)`);
     const mail = await stackMail.mailStatus();
-    res.json({ items: rows.map(publicRule), mailConfigured: mail.ok && mail.configured });
+    // SMS: Gateway eingerichtet? Und je SMS-Regel die Zustellungen von heute (Berliner Tag) gegen den Tagesdeckel —
+    // die Oberfläche zeigt „Tagesdeckel erreicht“ als Wort (Attention in der Regelliste).
+    const cap = sms.dailyCap(env);
+    const today = new Map();
+    if (rows.some((r) => r.channel === "sms")) {
+      const t = await pool.query(
+        `SELECT rule_id, count(*)::int AS n FROM rmm_notification_log
+          WHERE ok AND created_at >= ${sms.TODAY_BERLIN_SQL} AND rule_id = ANY($1::int[]) GROUP BY rule_id`,
+        [rows.filter((r) => r.channel === "sms").map((r) => r.id)]);
+      for (const x of t.rows) today.set(x.rule_id, x.n);
+    }
+    const items = rows.map((r) => {
+      const pub = publicRule(r);
+      if (r.channel === "sms") { pub.sms_today = today.get(r.id) || 0; pub.sms_cap_reached = pub.sms_today >= cap; }
+      return pub;
+    });
+    res.json({ items, mailConfigured: mail.ok && mail.configured, smsConfigured: sms.gatewayConfig(env).configured, smsDailyCap: cap });
   });
 
   app.get("/api/rmm/notification-log", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const { rows } = await pool.query(
-      `SELECT l.id, l.kind, l.ok, l.detail, l.created_at, r.name AS rule_name, r.channel, a.title AS alert_title, a.device_name
+      `SELECT l.id, l.kind, l.ok, l.skipped, l.detail, l.created_at, r.name AS rule_name, r.channel, a.title AS alert_title, a.device_name
          FROM rmm_notification_log l JOIN rmm_notification_rules r ON r.id = l.rule_id LEFT JOIN rmm_alerts a ON a.id = l.alert_id
         ORDER BY l.created_at DESC LIMIT 100`);
     res.json({ items: rows });
@@ -181,15 +204,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const msg = notifier.messageFor("test", fake, (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, ""));
     msg.dedupe = `rmm-test-${rule.id}-${Date.now()}`;
     msg.alert = { id: 0, test: true };
-    try {
-      const detail = await notifier.sendTo(rule, rule.channel === "email" ? {} : openSecret(rule), msg, { stackMail });
-      await pool.query(`INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail) VALUES ($1, NULL, 'test', true, $2)`, [rule.id, detail]);
-      res.json({ ok: true, detail });
-    } catch (err) {
-      const detail = String(err.message || err).slice(0, 300);
-      await pool.query(`INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail) VALUES ($1, NULL, 'test', false, $2)`, [rule.id, detail]);
-      res.status(502).json({ error: `Versand fehlgeschlagen: ${detail}` });
-    }
+    msg.sms = sms.smsText("test", { title: fake.title, severity: fake.severity, device: fake.device_name, customer: fake.customer_name }, { brand: process.env.BRAND_NAME || "" });
+    // attempt() fasst Versand, Gateway-/Tagesdeckel-Prüfung (SMS) und Fehler zusammen; übersprungen ist kein Fehler des Ziels.
+    const r = await notifier.attempt(pool, rule, () => openSecret(rule), msg, { stackMail, env, fetchImpl: smsFetch });
+    await notifier.logDelivery(pool, rule.id, null, "test", r);
+    if (r.ok) return res.json({ ok: true, detail: r.detail });
+    if (r.skipped) return res.status(409).json({ error: `Nicht gesendet: ${r.detail}.` });
+    res.status(502).json({ error: `Versand fehlgeschlagen: ${r.detail}` });
   });
 }
 

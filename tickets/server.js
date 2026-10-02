@@ -6675,6 +6675,7 @@ function createApp(options = {}) {
     db, VIS, PERMISSIONS, sync, baseUrl: PUBLIC_BASE_URL, internalSecret: INTERNAL_SECRET,
     customersSecret: CUSTOMERS_INTERNAL_SECRET, dokuUrl: process.env.DOKU_URL || "http://doku:3000",
     rateMax: Number(process.env.API_RATE_MAX) || 120, failMax: Number(process.env.API_FAIL_MAX) || 20,
+    actionRateMax: Number(process.env.API_ACTION_RATE_MAX) || 60,
     ownerActive: apiOwnerActive, fetchImpl: options.apiFetch,
   });
   app.publicApi = publicApi;

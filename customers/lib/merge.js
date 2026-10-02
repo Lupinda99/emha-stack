@@ -203,6 +203,8 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     for (const f of plan.billingAdopted) {
       db.prepare(`UPDATE customers SET ${f.field} = ? WHERE id = ?`).run(f.value, target.id);
     }
+    // 6c. Kundengruppen: Vereinigung am Ziel (P4); die neue Version des Ziels folgt gleich.
+    require("./groups").mergeInto(db, source.id, target.id);
     // 7. Ziel bekommt eine neue Version, sonst holen die Apps die übernommenen Felder nie ab.
     db.prepare("UPDATE customers SET updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), target.id);
 

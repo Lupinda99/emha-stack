@@ -147,6 +147,45 @@ test("Gesundheitsscore: device.health_dropped mit Gerät, Wert, Vortag und Haupt
   assert.equal(lib.validateEvent(dev, { app: "doku" }).error, undefined);
 });
 
+test("command.finished (Paket api-rmm): Befehl von Hand/über die API mit Zustand und Exit-Code, nie Ausgabe; Automatik still", async () => {
+  const agent = { id: 7, customer_id: 3, general_device_id: 41, hostname: "PC-07" };
+  const base = { id: "0b0c3e1a-1111-4222-8333-444455556666", type: "REBOOT", status: "success", exit_code: 0, output: "geheime Ausgabe", created_by: "b.keller" };
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "api" }, { def: { label: "Neustart" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "manual", status: "failed", exit_code: 5 }, { def: { label: "Neustart" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "job" }, { def: { label: "Neustart" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "check" }, {});
+  // Lese-Werkzeug der Geräteansicht von Hand: still; dasselbe über die API: gemeldet.
+  await dokuEvents.commandFinished(pool, agent, { ...base, type: "PROCESS_LIST", source: "manual" }, { def: { audit: "read" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, type: "PROCESS_LIST", source: "api" }, { def: { audit: "read" } });
+  await dokuEvents.commandFinished(pool, agent, { ...base, source: "api", status: "running" }, {});
+  const events = outbox();
+  assert.equal(events.length, 3);
+  const [api, manual, read] = events;
+  assert.equal(api.type, "command.finished");
+  assert.deepEqual(api.data, { device: "PC-07", command: "REBOOT", status: "success", commandId: base.id, source: "api", label: "Neustart", exitCode: 0 });
+  assert.equal(api.subject.ref, "emha:doku:device:g41");
+  assert.deepEqual(api.actor, { kind: "user", name: "b.keller" });
+  assert.equal(manual.data.status, "failed");
+  assert.equal(manual.data.exitCode, 5);
+  assert.equal(read.data.command, "PROCESS_LIST");
+  assert.equal(JSON.stringify(events).includes("geheime Ausgabe"), false);
+  assert.equal(lib.validateEvent(api, { app: "doku" }).error, undefined);
+});
+
+test("job.finished (Paket api-rmm): Zustand aus den Zählern, globaler Job ohne Kunde", async () => {
+  await dokuEvents.jobFinished(pool, { id: 31, job_id: 8, job_name: "Temp leeren", customer_id: 3, trigger: "manual", started_by: "b.keller" }, { success: 4, failed: 1 });
+  await dokuEvents.jobFinished(pool, { id: 32, job_id: null, job_name: "Massenaktion: Inventar", customer_id: null, trigger: "mass-action", started_by: "system" }, { success: 2 });
+  const [a, b] = outbox();
+  assert.equal(a.type, "job.finished");
+  assert.deepEqual(a.data, { job: "Temp leeren", status: "failed", runId: 31, jobId: 8, trigger: "manual", counts: { success: 4, failed: 1 } });
+  assert.equal(a.customer_id, "central-3");
+  assert.equal(b.customer_id, null);
+  assert.equal(b.data.status, "success");
+  assert.equal(lib.validateEvent(a, { app: "doku" }).error, undefined);
+  assert.equal(dokuEvents.runStatus({ cancelled_at: "x" }, { success: 1 }), "cancelled");
+  assert.equal(dokuEvents.runStatus({}, { skipped: 2 }), "skipped");
+});
+
 test("Online-Zustand: nur Wechsel, erster Blick still, Eingangslage hält offline zurück", () => {
   const now = Date.parse("2026-10-01T12:00:00Z");
   const fresh = new Date(now - 60_000).toISOString();
@@ -209,4 +248,143 @@ test("Outbox-Handler der Bibliothek sind verfügbar", () => {
   const h = dokuEvents.outboxHandlers();
   assert.equal(typeof h.status, "function");
   assert.equal(typeof h.retry, "function");
+});
+
+test("Geräte-Ereignisse (P2 timeline): nur Neustart, Hardware, Programm installiert/entfernt nach außen; vollständige Programme; Agent ohne Gerät", async () => {
+  require("./demo-customers").reset();
+  const agent = { id: 7, customer_id: 3, general_device_id: 41, hostname: "PC-WEBER" };
+  const events = [
+    { kind: "device.rebooted", at: new Date("2026-10-02T06:00:00Z"), summary: "Neustart erkannt", detail: { uptimeSeconds: 120, previousUptimeSeconds: 86400 } },
+    { kind: "hardware.changed", summary: "RAM", detail: { field: "memory", label: "Arbeitsspeicher", from: "8 GB", to: "16 GB" } },
+    { kind: "software.installed", summary: "x", detail: { name: "7-Zip", version: "24.08", publisher: "Igor Pavlov" } },
+    { kind: "software.removed", summary: "x", detail: { name: "TeamViewer", version: "15.1", publisher: "TeamViewer" } },
+    { kind: "software.updated", summary: "x", detail: { name: "Chrome", version: "130", publisher: "Google", from: "129" } },
+    { kind: "user.changed", summary: "x", detail: { from: "a", to: "b" } },
+    { kind: "device.renamed", summary: "x", detail: { from: "A", to: "B" } },
+  ];
+  assert.equal(await dokuEvents.fromDeviceEvents(pool, agent, events), 4);
+  const out = outbox();
+  assert.deepEqual(out.map((e) => e.type), ["device.rebooted", "hardware.changed", "software.installed", "software.removed"]);
+  for (const e of out) {
+    assert.equal(lib.validateEvent(e, { app: "doku" }).error, undefined, e.type);
+    assert.equal(e.subject.ref, "emha:doku:device:g41");
+    assert.equal(e.customer_id, "central-3");
+  }
+  assert.deepEqual(out[0].data, { device: "PC-WEBER", bootedAt: "2026-10-02T06:00:00.000Z", uptimeBefore: 86400 });
+  assert.deepEqual(out[1].data, { device: "PC-WEBER", field: "memory", from: "8 GB", to: "16 GB" });
+  assert.deepEqual(out[2].data, { device: "PC-WEBER", name: "7-Zip", version: "24.08", publisher: "Igor Pavlov" });
+  assert.ok(!JSON.stringify(out).includes("uptimeSeconds\":120,"), "nur die vereinbarten Felder");
+
+  setup();
+  await dokuEvents.fromDeviceEvents(pool, { id: 8, customer_id: 3, general_device_id: null, hostname: "NB-NEU" }, [events[0]]);
+  assert.equal(outbox()[0].subject.type, "agent");
+});
+
+test("Geräte-Ereignisse: höchstens 25 Programme je Lauf nach außen, nie für Demo-Kunden, Fehler werfen nicht", async () => {
+  require("./demo-customers").reset();
+  const agent = { id: 7, customer_id: 3, general_device_id: 41, hostname: "PC-1" };
+  const many = Array.from({ length: 40 }, (_, i) => ({ kind: "software.installed", summary: "x", detail: { name: `P${i}`, version: "1", publisher: "" } }));
+  assert.equal(await dokuEvents.fromDeviceEvents(pool, agent, [...many, { kind: "device.rebooted", summary: "x", detail: {} }]), 26);
+
+  setup();
+  const demoPool = { ...pool, query: async (sql, p) => (/FROM audit_log/.test(sql) ? { rows: [{ customer_id: 5 }] } : pool.query(sql, p)) };
+  dokuEvents.useForTests({ emitter: dokuEvents.emitter(), pool: demoPool, base: "https://doku.example.test" });
+  assert.equal(await dokuEvents.fromDeviceEvents(demoPool, { ...agent, customer_id: 5 }, many), 0);
+  assert.equal(outbox().length, 0, "Demo-Kunde: nichts nach außen");
+
+  const broken = { query: async () => { throw new Error("weg"); } };
+  dokuEvents.useForTests({ emitter: dokuEvents.emitter(), pool: broken, base: "" });
+  require("./demo-customers").reset();
+  assert.equal(await dokuEvents.fromDeviceEvents(broken, { ...agent, customer_id: 6 }, many), 0);
+  assert.equal(await dokuEvents.fromDeviceEvents(pool, null, many), 0);
+});
+
+// --- Zuhörer im Prozess (Paket P5 automation) -------------------------------------------------------
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("Zuhörer: bekommt die lokale Sicht (Kunde, Gerät, Daten), entkoppelt vom Aufrufer", async () => {
+  const seen = [];
+  const off = dokuEvents.subscribe((ev) => { seen.push(ev); });
+  try {
+    await dokuEvents.patchFailed(pool, { id: 5, customer_id: 3, general_device_id: 41, hostname: "pc41" }, [{ update_id: "u1", kb: "KB1" }]);
+    assert.equal(seen.length, 0, "erst nach setImmediate — der Aufrufer wartet nie auf Zuhörer");
+    await tick();
+    assert.equal(seen.length, 1);
+    const ev = seen[0];
+    assert.equal(ev.type, "patch.failed");
+    assert.equal(ev.customerId, 3);
+    assert.equal(ev.deviceId, 41);
+    assert.equal(ev.agentId, null);
+    assert.deepEqual(ev.data, { count: 1, kbs: ["KB1"] });
+    assert.equal(ev.source, "");
+    assert.equal(ev.eventId, outbox()[0].event_id, "dieselbe Kennung wie in der Outbox");
+  } finally {
+    off();
+  }
+});
+
+test("Zuhörer ohne Outbox: Ereignisse erreichen ihn trotzdem; ein werfender Zuhörer kippt nichts", async () => {
+  dokuEvents.useForTests({ emitter: null, pool });
+  const seen = [];
+  const offA = dokuEvents.subscribe(() => { throw new Error("kaputt"); });
+  const offB = dokuEvents.subscribe((ev) => { seen.push(ev.type); });
+  const original = console.warn;
+  console.warn = () => {};
+  try {
+    const out = await dokuEvents.avThreat(pool, { id: 7, customer_id: 3, hostname: "nb7" }, [{ name: "EICAR" }]);
+    assert.equal(out, null, "ohne Outbox keine Kennung");
+    await tick();
+    assert.deepEqual(seen, ["av.threat"]);
+  } finally {
+    console.warn = original;
+    offA();
+    offB();
+  }
+});
+
+test("Schleifenschutz: Ereignisse aus einer Automatik tragen source: automation (auch in der Outbox)", async () => {
+  const seen = [];
+  const off = dokuEvents.subscribe((ev) => { seen.push(ev); });
+  try {
+    assert.equal(dokuEvents.inAutomation(), false);
+    await dokuEvents.asAutomation(async () => {
+      assert.equal(dokuEvents.inAutomation(), true);
+      await dokuEvents.patchFailed(pool, { id: 5, customer_id: 3, general_device_id: 41, hostname: "pc41" }, [{ update_id: "u1" }]);
+    });
+    await tick();
+    assert.equal(seen[0].source, "automation");
+    assert.equal(outbox()[0].data.source, "automation");
+    assert.equal(lib.validateEvent(outbox()[0], { app: "doku" }).error, undefined);
+  } finally {
+    off();
+  }
+});
+
+test("trackPresence: Zuhörer erst nach dem COMMIT, nie bei ROLLBACK", async () => {
+  const now = Date.now();
+  setup({
+    agents: [{ id: 2, customer_id: 3, general_device_id: 41, hostname: "srv01", device_name: "SRV-01", last_seen_at: new Date(now - 3600_000).toISOString() }],
+    presence: [{ agent_id: 2, online: true }],
+  });
+  const seen = [];
+  const off = dokuEvents.subscribe((ev) => { seen.push(ev.type); });
+  try {
+    await dokuEvents.trackPresence(pool, { now });
+    await tick();
+    assert.deepEqual(seen, ["device.offline"]);
+    // Zweiter Fall: COMMIT scheitert (meldet ROLLBACK) → kein Zuhörer.
+    seen.length = 0;
+    const failing = {
+      ...pool,
+      async connect() {
+        return { release() {}, query: async (sql, params) => (sql === "COMMIT" ? { rows: [], command: "ROLLBACK" } : pool.query(sql, params)) };
+      },
+    };
+    pool.pres.set(2, true);
+    await dokuEvents.trackPresence(failing, { now });
+    await tick();
+    assert.deepEqual(seen, []);
+  } finally {
+    off();
+  }
 });

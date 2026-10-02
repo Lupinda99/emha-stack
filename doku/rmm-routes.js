@@ -23,6 +23,7 @@ const remoteRoutes = require("./remote-routes");
 const alertKinds = require("./lib/alert-kinds");
 const alertTickets = require("./lib/alert-tickets");
 const rmmHold = require("./lib/rmm-hold");
+const hardwareAge = require("./lib/hardware-age");
 
 const ALERT_TRANSITIONS = {
   ack:      { from: ["open"], to: "acknowledged" },
@@ -1215,7 +1216,11 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged') AND al.severity = 'info') AS hints,
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged') AND al.severity = 'warning') AS warnings,
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged') AND al.severity IN ('error', 'critical')) AS critical,
-              ${pendingPatchCountSql("a.customer_id = c.id")} AS updates_pending
+              ${pendingPatchCountSql("a.customer_id = c.id")} AS updates_pending,
+              -- Hardwarealter (Migration 073): Geräte mit gepflegtem Anschaffungsdatum und davon über fünf Jahre alt
+              -- (Dashboard › Kunden, Spalte „> 5 Jahre“; ohne Datum bei keinem Kunden gibt es die Spalte nicht).
+              (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id AND ${hardwareAge.datedSql("g.anschaffungsdatum")}) AS hw_dated,
+              (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id AND ${hardwareAge.olderThanSql("g.anschaffungsdatum", 5)}) AS hw_old
          FROM customers c WHERE c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
     );
     // Gruppen nacheinander, aber aus dem 60-s-Cache — der Schnappschuss wird je Gruppe höchstens

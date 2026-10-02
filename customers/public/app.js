@@ -183,7 +183,7 @@ let reconcileOpen = 0;
 
 function listParams() {
   const params = new URLSearchParams();
-  for (const k of ["q", "status", "tag", "owner"]) if (filter[k]) params.set(k, filter[k]);
+  for (const k of ["q", "status", "tag", "owner", "group"]) if (filter[k]) params.set(k, filter[k]);
   if (listState.sort !== "name" || listState.dir !== "asc") {
     params.set("sort", listState.sort);
     params.set("dir", listState.dir);
@@ -191,7 +191,7 @@ function listParams() {
   return params;
 }
 function filterActive() {
-  return Boolean(filter.q || filter.status || filter.tag || filter.owner);
+  return Boolean(filter.q || filter.status || filter.tag || filter.owner || filter.group);
 }
 function exportHref() {
   const params = listParams().toString();
@@ -329,7 +329,7 @@ async function render() {
 // Tiefe-Runde 2026-09-26 (Paket 8): Sortierung, Seiten und Filter laufen serverseitig
 // (/api/customers?page=…); Auswahl-Häkchen für Massenaktionen bleiben über Seitenwechsel erhalten;
 // gespeicherte Filter liegen je Nutzer in den Console-Einstellungen (/api/saved-filters).
-let filter = { q: "", status: "", tag: "", owner: "" };
+let filter = { q: "", status: "", tag: "", owner: "", group: "" };
 let listState = { sort: "name", dir: "asc", page: 1, pageSize: 50 };
 let ownersCache = [];
 let savedFilters = [];
@@ -374,7 +374,7 @@ function staffOptionsHtml(current, emptyLabel) {
 }
 
 async function loadListHelpers() {
-  const [o, f] = await Promise.all([api("/api/owners").catch(() => ({ owners: [] })), api("/api/saved-filters").catch(() => ({ filters: [] })), loadStaff()]);
+  const [o, f] = await Promise.all([api("/api/owners").catch(() => ({ owners: [] })), api("/api/saved-filters").catch(() => ({ filters: [] })), loadStaff(), loadGroups()]);
   ownersCache = o.owners || [];
   savedFilters = f.filters || [];
 }
@@ -398,6 +398,8 @@ async function renderCustomers() {
       <select id="f-tag"><option value="">Alle Tags</option>${tagsCache.map((t) => `<option value="${escapeHtml(t.name)}" ${filter.tag === t.name ? "selected" : ""}>${escapeHtml(t.name)} (${t.count})</option>`).join("")}</select>
       <label class="sr-only" for="f-owner">Zuständig</label>
       <select id="f-owner">${ownerOptionsHtml(filter.owner)}</select>
+      <label class="sr-only" for="f-group">Kundengruppe</label>
+      <select id="f-group" title="Kundengruppe">${groupFilterOptionsHtml(filter.group)}</select>
       </div>
       <div class="list-toolbar-search">
         <label class="sr-only" for="f-q">Suche</label>
@@ -405,6 +407,7 @@ async function renderCustomers() {
       </div>
       <div class="list-toolbar-actions">
       <button type="button" class="btn btn-ghost btn-sm" id="f-reset"${filterActive() ? "" : " hidden"}>Zurücksetzen</button>
+      ${can("customers.bearbeiten") ? `<button type="button" class="btn btn-ghost btn-sm" id="f-groups">Gruppen verwalten</button>` : ""}
       <span class="saved-filters">
         <label class="sr-only" for="f-saved">Gespeicherten Filter anwenden</label>
         <select id="f-saved">${savedFilterOptionsHtml()}</select>
@@ -417,22 +420,22 @@ async function renderCustomers() {
     ${bulkBarHtml()}
     <div id="customers-body"></div>
   `;
-  const controls = () => ({ q: document.getElementById("f-q"), status: document.getElementById("f-status"), tag: document.getElementById("f-tag"), owner: document.getElementById("f-owner") });
+  const controls = () => ({ q: document.getElementById("f-q"), status: document.getElementById("f-status"), tag: document.getElementById("f-tag"), owner: document.getElementById("f-owner"), group: document.getElementById("f-group") });
   const apply = () => {
     const c = controls();
-    filter = { q: c.q.value.trim(), status: c.status.value, tag: c.tag.value, owner: c.owner.value };
+    filter = { q: c.q.value.trim(), status: c.status.value, tag: c.tag.value, owner: c.owner.value, group: c.group.value };
     listState.page = 1;
     loadCustomerList();
   };
-  ["f-status", "f-tag", "f-owner"].forEach((id) => document.getElementById(id).addEventListener("change", apply));
+  ["f-status", "f-tag", "f-owner", "f-group"].forEach((id) => document.getElementById(id).addEventListener("change", apply));
   document.getElementById("filter-form").addEventListener("submit", (e) => { e.preventDefault(); apply(); });
   let qTimer;
   document.getElementById("f-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(apply, 350); });
   document.getElementById("f-reset").addEventListener("click", () => {
-    filter = { q: "", status: "", tag: "", owner: "" };
+    filter = { q: "", status: "", tag: "", owner: "", group: "" };
     listState = { ...listState, sort: "name", dir: "asc", page: 1 };
     const c = controls();
-    c.q.value = ""; c.status.value = ""; c.tag.value = ""; c.owner.value = "";
+    c.q.value = ""; c.status.value = ""; c.tag.value = ""; c.owner.value = ""; c.group.value = "";
     document.getElementById("f-saved").value = "";
     document.getElementById("f-saved-delete").hidden = true;
     loadCustomerList();
@@ -445,12 +448,21 @@ async function renderCustomers() {
     document.getElementById("f-saved-delete").hidden = !f;
     if (!f) return;
     const p = new URLSearchParams(f.query || "");
-    filter = { q: p.get("q") || "", status: p.get("status") || "", tag: p.get("tag") || "", owner: p.get("owner") || "" };
+    filter = { q: p.get("q") || "", status: p.get("status") || "", tag: p.get("tag") || "", owner: p.get("owner") || "", group: p.get("group") || "" };
     listState = { ...listState, sort: SORT_COLUMNS[p.get("sort")] ? p.get("sort") : "name", dir: p.get("dir") === "desc" ? "desc" : "asc", page: 1 };
     const c = controls();
-    c.q.value = filter.q; c.status.value = filter.status; c.tag.value = filter.tag; c.owner.value = filter.owner;
+    c.q.value = filter.q; c.status.value = filter.status; c.tag.value = filter.tag; c.owner.value = filter.owner; c.group.value = filter.group;
     loadCustomerList();
   });
+  // Gruppen verwalten: danach Katalog und Filterauswahl neu zeichnen, die Liste bleibt.
+  document.getElementById("f-groups")?.addEventListener("click", () => openGroupsManager(() => {
+    const sel = document.getElementById("f-group");
+    if (sel) {
+      if (filter.group && filter.group !== "-" && !groupsCache.some((g) => g.id === filter.group)) filter.group = "";
+      sel.innerHTML = groupFilterOptionsHtml(filter.group);
+    }
+    loadCustomerList();
+  }));
   document.getElementById("f-save").addEventListener("click", async () => {
     const name = await stackDialog.prompt("Unter welchem Namen soll der aktuelle Filter (mit Sortierung) gespeichert werden?", { title: "Filter speichern", value: "" });
     if (!name || !name.trim()) return;
@@ -873,6 +885,7 @@ async function renderCustomerDetail(id) {
             <span class="field-label">Tags</span>
             <div class="cluster">${tagChips(c.tags)}${c.purgedAt || !can("customers.bearbeiten") ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="tags-btn">Tags ändern</button>`}</div>
           </div>
+          ${groupsFieldHtml(c)}
           <div class="field masterdata-logo">
             <span class="field-label">Logo</span>
             <div class="cluster">
@@ -932,6 +945,7 @@ async function renderCustomerDetail(id) {
   // die IDs bleiben beim Verdrahten erhalten, fold.js verschiebt die Knoten nur.
   window.stackFold?.wire(view, { storageKey: "customers.folds" });
   document.getElementById("tags-btn")?.addEventListener("click", () => openTagsDialog(c));
+  document.getElementById("groups-btn")?.addEventListener("click", () => openGroupsDialog(c));
   // Kundenlogo: eigener Upload (PNG/JPEG, ≤ 1 MB), serverseitig geprüft (lib/stack-branding.js).
   document.getElementById("logo-file")?.addEventListener("change", async (ev) => {
     const f = ev.target.files && ev.target.files[0];

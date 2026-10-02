@@ -16,6 +16,8 @@ const Anthropic = require("@anthropic-ai/sdk");
 const { encryptField, decryptField, fieldAad, aadParts, isDecryptFailure } = require("./crypto-fields");
 const { parseScanFile, guessDeviceType, diffAgainstExisting } = require("./import-scan");
 const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
+const { importDate } = require("./lib/import-date");
+const deviceSearchQueries = require("./lib/device-search-queries");
 const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
 const deviceMerge = require("./device-merge");
@@ -58,6 +60,7 @@ const { auditSources } = require("./lib/audit-source");
 const { runDataMigrations } = require("./data-migrations");
 const searchLinks = require("./lib/search-links");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { createGroupsSync } = require("./lib/customer-groups-sync");
 const requestContext = require("./request-context");
 const trash = require("./trash");
 const { idParam } = require("./id-param");
@@ -305,6 +308,53 @@ app.use(
   require("./lib/rmm-status-internal").rmmStatusRouter({ express, getPool: () => pool })
 );
 
+// Öffentliche API, RMM-Teil (Paket api-rmm, lib/rmm-api.js): tickets ruft hier im Namen des
+// Schlüssel-Besitzers. Nur Dienst-Token von tickets (kein Übergang über ein altes Geheimnis), daher
+// VOR der Sperre. Lesen über dieselben Bausteine wie die Oberfläche; jede Handlung geht über die Route
+// der Oberfläche (Aufruf der eigenen App über 127.0.0.1 mit dem Besitzer, Marke RMM_API_NONCE) —
+// alles erst beim Request aufgelöst (TDZ: INTERNAL_SECRET, jobEngine stehen weiter unten).
+const RMM_API_NONCE = nodeCrypto.randomBytes(24).toString("base64url");
+let rmmApiLoopback = null;
+app.use(
+  "/api/internal/rmm/api",
+  express.json({ limit: "64kb" }),
+  require("./lib/rmm-api").rmmApiRouter({
+    getPool: () => pool,
+    dispatch: (args) => {
+      if (!rmmApiLoopback) rmmApiLoopback = require("./lib/rmm-api").createLoopback(app, { secret: INTERNAL_SECRET, nonce: RMM_API_NONCE });
+      return rmmApiLoopback.call(args);
+    },
+    ownerPermissions: (username) => apiOwnerPermissions(username),
+    demoAmong: (db, ids) => require("./lib/demo-customers").among(db, ids),
+    haltState: (db, agent) => commandGuard.haltState(db, agent),
+    incidentPaused: (db, deviceId) => require("./lib/incidents").automationPausedFor(db, deviceId),
+    flagEnabled: (db, flag, ctx) => featureFlags.isEnabled(db, flag, ctx),
+    flagOffText: (flag) => featureFlags.offSentence(flag),
+    effectivePolicy: (db, agent) => policyStore.effectiveForAgent(db, agent),
+    policyAllows: (values, cap, level) => policies.allows(values, cap, level),
+    policySettings: policies.SETTINGS,
+    roleOf: (agent) => policyStore.roleOf(agent),
+    refusal: (db, agent, type, opts) => commandQueue.refusal(db, agent, type, opts),
+    commandDef: (type) => commandState.commandDef(type),
+    isSpecialAlert: (kind) => require("./lib/alert-kinds").isSpecial(kind),
+    resolveRefusal: (alert) => require("./lib/alert-kinds").resolveRefusal(alert),
+    healthOf: async (db, agent, { now }) => {
+      const store = require("./lib/health-score-store");
+      const rows = await store.loadAgents(db, { agentIds: [agent.id] });
+      if (!rows.length) return { inputs: null, health: null };
+      const inputs = (await store.loadInputs(db, rows, { now })).get(rows[0].id) || null;
+      return { inputs, health: inputs ? require("./lib/health-score").computeScore(inputs, { now }) : null };
+    },
+    customerSummary: async (db, customerId) => {
+      const rmmHealth = require("./lib/rmm-health");
+      return rmmHealth.summaryFor(await rmmHealth.loadHealth(db), customerId);
+    },
+    customerHealth: (db, customerId) => require("./lib/health-score-store").customerHealth(db, customerId),
+    resolveJobTargets: (db, job, { groupId } = {}) => jobEngine.resolveTargets(db, groupId ? { ...job, target: { groupId } } : job, { groupMembers: rmmMonitor.groupMembers }),
+    scheduleText: (schedule) => require("./job-schedule").describe(schedule),
+  })
+);
+
 // Ereignis-Rückgrat (2026-10-01): Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse"
 // in settings über customers). Dieselbe Prüfung wie die Fan-out-Endpunkte darüber (Dienst-Token
 // nur von customers, im Übergang CUSTOMERS_INTERNAL_SECRET, sonst 404) — daher ebenfalls VOR der Sperre.
@@ -335,6 +385,10 @@ app.use((req, res, next) => {
 // oben, damit ein abgewiesener Fremdaufruf keinen Kontext bekommt, und vor allem anderen, damit
 // jeder Verlaufseintrag und jede Ablehnung darunter die Kennung traegt.
 app.use(requestContext.middleware);
+// Aufrufe der öffentlichen API über lib/rmm-api.js (Marke RMM_API_NONCE): Befehle mit source 'api',
+// Verlaufseinträge mit „via api (<Schlüsselname>)". Eine fremde Marke bleibt wirkungslos.
+app.use(require("./lib/rmm-api").viaApiMiddleware(RMM_API_NONCE));
+const commandSource = require("./lib/rmm-api").commandSource;
 // Zugriffsprotokoll und Metriken (Kap. 158): eine JSON-Zeile je API-Anfrage mit Kennung, nie mit
 // Body oder Secret (Kap. 155.11). Statische Dateien und die Gesundheitspfade bleiben still.
 app.use((req, res, next) => {
@@ -596,6 +650,10 @@ const sync = createCustomerSync({
   log: console,
 });
 
+// Kundengruppen (Migration 074): eigener, schlanker Abgleich neben der gemeinsamen Bibliothek, die das Feld
+// `groups` nicht kennt (lib/customer-groups-sync.js). Läuft nach jedem Kunden-Abgleich.
+const groupsSync = createGroupsSync({ pool, baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET, log: console });
+
 // Die Bibliothek bietet keinen Haken für "es wurde gerade etwas zusammengeführt" — ihr eigener
 // Hintergrund-Timer (sync.start()) schluckt das Ergebnis jedes Pulls stillschweigend. sync.stop()
 // direkt nach dem ersten Pull (in initDb(), unten) kappt diesen Timer wieder; von da an treibt
@@ -605,6 +663,7 @@ let customersSyncTimer = null;
 async function pollCentralCustomers(reason) {
   try {
     const result = await sync.pull();
+    await groupsSync.pull();
     if (result && result.merges > 0) {
       console.warn(
         `customers-sync (doku): ${result.merges} Kunde(n) wurden im Kundenstamm zusammengeführt — ` +
@@ -623,6 +682,7 @@ async function startCentralCustomerSync() {
     return;
   }
   await sync.start(); // Übernahme (adopt) + erster Pull
+  await groupsSync.pull();
   sync.stop(); // Timer kappen — ab hier treibt pollCentralCustomers, siehe Kommentar oben
   customersSyncTimer = setInterval(() => pollCentralCustomers("timer"), 60000);
   if (typeof customersSyncTimer.unref === "function") customersSyncTimer.unref();
@@ -927,6 +987,8 @@ const DEVICE_TYPES = ["switch", "patchpanel", "firewall", "router", "server", "u
 async function logAudit(db, { customerId, customerName, entityType, entityName, action, detail, actor,
   result, deviceId, agentId, locationId, recordTable, recordId }) {
   const ctx = requestContext.current();
+  // Öffentliche API (lib/rmm-api.js viaApiMiddleware): jeder Eintrag dieser Anfrage nennt den Schlüssel.
+  if (ctx.via) detail = [detail, ctx.via].filter(Boolean).join(" · ");
   await db.query(
     `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor,
                             request_id, session_id, source_ip, result, device_id, agent_id, location_id,
@@ -2683,7 +2745,7 @@ function dateFieldValue(field, raw, label) {
   throw err;
 }
 
-const DATE_FIELD_LABELS = { ablaufdatum: "Ablaufdatum", warranty_until: "Garantie bis" };
+const DATE_FIELD_LABELS = { ablaufdatum: "Ablaufdatum", warranty_until: "Garantie bis", anschaffungsdatum: "Anschaffungsdatum" };
 
 // Weitere geprüfte Felder (Paket doku-passwort): IP, MAC, VLAN-ID — dieselbe Regel wie beim Datum,
 // nur mit der Feldart aus lib/field-validate.js. Ergebnis ist der normalisierte Wert.
@@ -2986,8 +3048,10 @@ registerRecordType(app, {
     // Geräteakte (Paket T2, 2026-09-24): Migration 032. TEXT wie ablaufdatum; seit dem
     // Tiefen-Audit (Befund 18) über dateFields geprüft und als ISO gespeichert.
     "warranty_until",
+    // Hardwarealter (Paket rl-suche-bericht): Migration 073, wie warranty_until ein ISO-Datum als TEXT.
+    "anschaffungsdatum",
   ],
-  dateFields: ["warranty_until"],
+  dateFields: ["warranty_until", "anschaffungsdatum"],
   // IP-Adresse(n) v4/v6 oder „DHCP", MAC-Adresse(n) normalisiert auf AA:BB:CC:DD:EE:FF.
   fieldTypes: [["ip_adresse", "ipList"], ["mac_adresse", "macList"]],
   encryptedField: "passwort",
@@ -3039,38 +3103,12 @@ app.get("/api/customers/:id/general-devices-list", async (req, res) => {
 app.get("/api/customers/:id/devices-overview", async (req, res) => {
   const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
   const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
-  const q = String(req.query.q || "").trim().slice(0, 80);
-  const params = [req.params.id];
-  let where = "gd.customer_id = $1";
-  if (q) {
-    params.push(`%${q}%`);
-    where += ` AND (gd.name ILIKE $2 OR gd.ip_adresse ILIKE $2 OR gd.geraetetyp ILIKE $2 OR gd.os ILIKE $2 OR COALESCE(l.name,'') ILIKE $2)`;
-  }
-  params.push(limit, offset);
-  const { rows } = await pool.query(
-    `SELECT gd.id, gd.name, gd.geraetetyp, gd.ip_adresse, gd.location_id,
-            gd.last_seen_at, gd.last_source, NULLIF(btrim(gd.os), '') AS os,
-            COALESCE(l.name, '') AS location_name,
-            (SELECT count(*)::int FROM rmm_sync_suggestions s
-              WHERE s.general_device_id = gd.id AND s.status = 'pending') AS pending_suggestions,
-            (SELECT count(*)::int FROM rmm_alerts al
-              WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) AS open_alerts,
-            (SELECT a.id FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.status <> 'revoked' LIMIT 1) AS agent_id,
-            -- Abschluss-Fixrunde 3 (Review M6): Tags für den Tag-Filter von Kunde › Geräte gleich mit,
-            -- statt die ganze Geräteliste ein zweites Mal zu laden.
-            COALESCE((SELECT array_agg(t.name ORDER BY lower(t.name)) FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id
-                       WHERE ta.entity_type = 'general_device' AND ta.entity_id = gd.id), '{}') AS tags,
-            count(*) OVER ()::int AS total
-       FROM general_devices gd
-       LEFT JOIN locations l ON l.id = gd.location_id
-      WHERE ${where}
-      ORDER BY COALESCE(l.name, 'ZZZ') , lower(gd.name)
-      LIMIT $${params.length - 1} OFFSET $${params.length}`,
-    params
-  );
-  const total = rows.length ? rows[0].total : (q ? 0 : (await pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1`, [req.params.id])).rows[0].n);
-  for (const r of rows) delete r.total;
-  res.json({ items: rows, total, offset, limit });
+  const q = String(req.query.q || "").trim().slice(0, 100);
+  // Ein Suchfeld für Name, IP, Typ, Betriebssystem, Standort, Seriennummer, MAC, Tags — und mit
+  // rmm.view auch Agent-Hostname und zuletzt angemeldeter Benutzer (lib/device-search.js). Jede Zeile
+  // sagt über match_reason, warum sie passt, wenn der Grund nicht in der Zeile steht.
+  const { items, total } = await deviceSearchQueries.devicesOverview(pool, req.params.id, { q, limit, offset, rmm: hasPermission(req, "rmm.view") });
+  res.json({ items, total, offset, limit });
 });
 
 // Ein Gerät mit allem, was die Detailansicht zeigt. Die Zugangsdaten hängen an der
@@ -3986,7 +4024,8 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   // Implementierung statt zweier (Review Welle 3). Die Prüfungen oben bleiben für die
   // ausführlichen Meldungen und die „denied"-Einträge im Verlauf.
   const params = req.body?.params && typeof req.body.params === "object" ? req.body.params : {};
-  const out = await commandQueue.enqueue(pool, { agent, type, params, createdBy: currentUser(req), logAudit });
+  // source 'api' nur über die öffentliche API (lib/rmm-api.js); Bedenkzeit gilt dort genauso.
+  const out = await commandQueue.enqueue(pool, { agent, type, params, createdBy: currentUser(req), logAudit, source: commandSource(req) });
   if (out.error) return res.status(/Neustarts/.test(out.error) ? 429 : 409).json({ error: out.error });
   if (out.held) {
     const { notice, ...held } = out;
@@ -4729,9 +4768,18 @@ require("./policy-routes").register(app, {
     }
   },
 });
-require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
+require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express, commandSource });
 require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+// Automatik „Ereignis → Bedingung → Aktionen“ (Paket P5, Migration 075): Routen, Engine an den
+// Ereignissen von doku (lib/doku-events.js, in-process), Minutentakt unten.
+require("./automation-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+const automationEngine = require("./lib/automation-engine");
+automationEngine.configure({
+  pool, logAudit, groupMembers: rmmMonitor.groupMembers,
+  baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
+});
+automationEngine.attach();
 // Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3, lib/rmm-hold.js): Routen, Abhängigkeiten
 // und unten der Takt, der fällige Anträge freigibt.
 require("./hold-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
@@ -4741,7 +4789,7 @@ rmmHold.configure({
   logAudit, pool,
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
 });
-require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, commandSource });
 // Reiter Patching · Software · Aktivitäten und Karte „Ausgeführte Aktionen“ (lesend, Paket D).
 require("./rmm-overview-routes").register(app, { pool, requirePermission });
 // RMM › Abgleich (Paket P6): unverknüpfte Agenten, verwaiste Geräte, Konflikte (rmm-reconcile-routes.js).
@@ -4828,11 +4876,12 @@ require("./backup-routes").register(app, { pool, requirePermission, logAudit, cu
 // Virenschutz-Überwachung (Welle 4, 2026-09-30): Kunde › RMM › Virenschutz, Geräteansicht,
 // Lagebild-Kachel, Defender-Schnellscan. Takt unten neben der Datensicherung.
 require("./av-routes").register(app, { pool, requirePermission, logAudit, currentUser });
-require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser, commandSource });
 // RMM-Verwaltung (Portal 2026-09-28): Stand aller Einstellungsbereiche für die Kacheln.
 require("./rmm-admin-routes").register(app, { pool, requirePermission });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./customer-groups-routes").register(app, { pool });
 // Agent 2.6: Proben/SNMP/Hilfe/Geheimnisse vom Agenten, Neustart-Rückfragen, Softwarebestand, Schlüssel, SNMP
 require("./agent-extras").register(app, { pool, express, requireAgent: agentChannels.requireAgent, logAudit });
 // Alarm → Ticket (Paket alarm-ticket): Knopf am Alarm, Auto-Regel je Check (lib/alert-tickets.js).
@@ -4995,6 +5044,16 @@ setInterval(async () => {
     if (r && r.started) console.log(`Jobs: ${r.started} per Zeitplan gestartet`);
   } catch (err) {
     console.error("Job-Lauf fehlgeschlagen:", err.message);
+  }
+}, 60 * 1000).unref();
+// Automatik-Regeln (lib/automation-engine.js): hängende Läufe weiterschalten (Befehlsende verpasst,
+// Neustart), nach 24 h aufgeben.
+setInterval(async () => {
+  try {
+    const r = await automationEngine.tick();
+    if (r && (r.advanced || r.timedOut)) console.log(`Automatik: ${r.advanced} Läufe weitergeschaltet, ${r.timedOut} nach 24 h aufgegeben`);
+  } catch (err) {
+    console.error("Automatik-Takt fehlgeschlagen:", err.message);
   }
 }, 60 * 1000).unref();
 // Bedenkzeit: alle 30 s fällige Anträge freigeben (jeder wird atomar beansprucht).
@@ -5393,6 +5452,7 @@ app.post("/api/customers/:id/windows-import/commit", async (req, res) => {
           os: s.os,
           mac_adresse: "",
           bemerkungen: s.bemerkungen,
+          anschaffungsdatum: importDate(s.anschaffungsdatum),
           linked_device_id: "",
           location_id: deviceLocationId,
         },
@@ -5910,6 +5970,7 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
           os: s.os,
           mac_adresse: "",
           bemerkungen: s.bemerkungen,
+          anschaffungsdatum: importDate(s.anschaffungsdatum),
           linked_device_id: "",
           location_id: deviceLocationId,
         },
@@ -6036,6 +6097,7 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
         os: d.os,
         mac_adresse: d.mac_adresse,
         bemerkungen: d.bemerkungen,
+        anschaffungsdatum: importDate(d.anschaffungsdatum),
         linked_device_id: "",
         // Der vom RMM-Standort abgeleitete Vorschlag gewinnt vor dem pauschalen Import-Standort —
         // insertRecordRow prüft ohnehin, dass die Location zu diesem Kunden gehört.
@@ -6603,6 +6665,21 @@ async function globalSearch(q, { includeAgents = false } = {}) {
     );
   }
 
+  // Vertiefte Gerätesuche (Paket rl-suche-bericht): Geräte, die nur über MAC (aa:bb wie AA-BB wie aabb),
+  // Tag, und mit rmm.view auch Seriennummer, Agent-Hostname oder angemeldeten Benutzer passen. Die
+  // Registry-Suche oben fand sie nicht; was sie schon fand (gleicher Link), steht nicht doppelt da.
+  // Zeile: Kunde · Gerät · Treffergrund (matchReason, in der Console-Antwort als „Treffer: …").
+  try {
+    const known = new Set(results.filter((r) => r.entityType === "general_device").map((r) => r.link));
+    for (const d of await deviceSearchQueries.extraDeviceHits(pool, q, { rmm: includeAgents, serial: includeAgents })) {
+      const link = searchLinks.recordHitLink("general-devices", d.customer_id, d.id);
+      if (known.has(link)) continue;
+      results.push({ type: "Gerät", entityType: "general_device", label: d.name, customerId: d.customer_id, customerName: d.customer_name, link, matchReason: d.match_reason });
+    }
+  } catch (err) {
+    console.error("Zusatzsuche Geräte fehlgeschlagen:", err.message);
+  }
+
   // Reine Agent-Geräte (Nutzermeldung 2026-09-29): ein Rechner, der nur als RMM-Agent existiert, hat
   // keine general_devices-Zeile und blieb deshalb unauffindbar. Nur Agenten OHNE verknüpftes
   // Doku-Gerät (sonst doppelte Treffer neben dem Gerät) und nicht gesperrt/deinstalliert (die
@@ -6688,6 +6765,20 @@ async function consolePermissionSet(req) {
 async function briefPermissionSet(req) {
   if (!serviceAuth.trustCallerContext(req, ["tickets"])) return null;
   return permissionSetFor(String((req.query && req.query.user) || "").trim().slice(0, 150), req.header("X-Console-Groups") || "");
+}
+
+// Öffentliche API (lib/rmm-api.js): Rechte des Schlüssel-Besitzers genau so, wie getPermissions()
+// sie für dieselbe Anfrage über die eigene App (Nutzer ohne Gruppen) rechnet — Rolle aus den
+// Einstellungen, sonst Standard-Rolle; fail-closed. Nie der Admin-Bypass (Gruppen sind ohne
+// Anmeldung nicht prüfbar, wie bei den Schlüsseln in tickets).
+async function apiOwnerPermissions(username) {
+  const view = { header: () => "" };
+  try {
+    view.rolePerms = await stackPerms.permissionsFor(String(username || ""));
+  } catch {
+    view.rolePerms = { source: "gesperrt", roles: [], permissions: new Set(), reason: "fehler" };
+  }
+  return getPermissions(view).set;
 }
 
 async function permissionSetFor(username, rawGroups) {

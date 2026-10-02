@@ -784,6 +784,34 @@ async function changeRows(pool, scope, q, { since }) {
   });
 }
 
+// Geräte-Ereignisse (rmm_device_events, Migration 072, Paket P2 timeline): Software, Hardware, Neustarts, Benennung,
+// Agent, angemeldeter Benutzer — entstehen im Eingang des Agenten, ohne Technikeraktion. Auf einem Doku-Gerät auch
+// die Ereignisse früherer Agenten desselben Geräts (general_device_id), auf einem Schrankgerät keine.
+async function deviceEventRows(pool, scope, q, { since }) {
+  const p = makeParams();
+  const tie = `'dev:' || e.id::text`;
+  const w = [...timeConds("e.at", tie, timeParams(p, since, q.before))];
+  if (scope.customerId) w.push(`e.customer_id = ${p.add(scope.customerId)}::int`);
+  if (scope.device) {
+    const ors = [];
+    if (scope.agentIds && scope.agentIds.length) ors.push(`e.agent_id = ANY(${p.add(scope.agentIds)}::int[])`);
+    if (scope.generalDeviceId) ors.push(`e.general_device_id = ${p.add(scope.generalDeviceId)}::int`);
+    w.push(ors.length ? `(${ors.join(" OR ")})` : "false");
+  }
+  const sql = `SELECT e.id, e.kind AS event_kind, e.summary, e.detail, e.at, ${AT_US("e.at")} AS at_us, e.customer_id, cu.name AS customer_name,
+        e.agent_id, a.hostname, COALESCE(e.general_device_id, a.general_device_id) AS general_device_id, gd.name AS gd_name
+      FROM rmm_device_events e
+      JOIN customers cu ON cu.id = e.customer_id AND cu.deleted_at IS NULL
+      LEFT JOIN rmm_agents a ON a.id = e.agent_id
+      LEFT JOIN general_devices gd ON gd.id = COALESCE(e.general_device_id, a.general_device_id) AND gd.customer_id = e.customer_id
+     WHERE ${w.join(" AND ")}
+     ORDER BY ${order("e.at", tie)} LIMIT ${p.add(q.limit + 1)}::int`;
+  return (await pool.query(sql, p.list)).rows.map((r) => {
+    const d = deviceFields(scope, r);
+    return row(r, `dev:${r.id}`, text.deviceEventActivity(r), d, r.customer_id, r.customer_name, text.deviceHref(r.customer_id, d.device));
+  });
+}
+
 async function loadActivity(pool, scope, q, { now = new Date(), canChanges = true } = {}) {
   // days null (days=all): ohne Zeitgrenze — die Geräteseite zeigt so wie der frühere Verlauf mindestens die letzten Einträge.
   const since = q.days ? new Date(now.getTime() - q.days * 86400000) : null;
@@ -806,6 +834,7 @@ async function loadActivity(pool, scope, q, { now = new Date(), canChanges = tru
     jobs.push(swupdateRows(pool, scope, q, ctx));
   }
   if (wants("alerts")) jobs.push(alertRows(pool, scope, q, ctx));
+  if (wants("device")) jobs.push(deviceEventRows(pool, scope, q, ctx));
   if (wants("remote")) jobs.push(remoteRows(pool, scope, q, ctx));
   if (wants("changes") && canChanges) jobs.push(changeRows(pool, scope, q, ctx));
   return mergeActivity(await Promise.all(jobs), q.limit);
@@ -824,6 +853,8 @@ function mergeActivity(lists, limit) {
       at: text.iso(r.at), kind: r.kind, level: r.level, title: r.title, detail: r.detail, actor: r.actor,
       customerId: r.customerId || null, customerName: r.customerName || "", device: r.device || null, deviceName: r.deviceName || "",
       href: r.href || null,
+      // Geräte-Ereignisse: Ereignisart (software.installed …) für Zeichen, Wort und Bündelung in der Oberfläche.
+      ...(r.sub ? { sub: r.sub } : {}),
     })),
     next: all.length > limit && last ? `${last.atUs}|${last.tie}` : null,
   };

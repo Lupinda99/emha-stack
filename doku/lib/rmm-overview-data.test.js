@@ -110,20 +110,21 @@ test("Aktivitäten: welche Quellen laufen bei welcher Art", async () => {
     const pool = fakePool();
     await data.loadActivity(pool, SCOPES.kunde, { customerId: 7, kind, days: 7, before: null, limit: 10 }, { now: new Date(), ...opts });
     return pool.calls.map((c) => (/FROM rmm_commands/.test(c.sql) ? "commands" : /FROM rmm_swupdate_log/.test(c.sql) ? "swupdate" : /FROM rmm_alerts/.test(c.sql)
-      ? "alerts" : /FROM rmm_remote_sessions/.test(c.sql) ? "remote" : /FROM audit_log/.test(c.sql) ? "audit" : /FROM rmm_reboot_requests/.test(c.sql) ? "reboot" : "sonst"));
+      ? "alerts" : /FROM rmm_remote_sessions/.test(c.sql) ? "remote" : /FROM audit_log/.test(c.sql) ? "audit" : /FROM rmm_reboot_requests/.test(c.sql) ? "reboot" : /FROM rmm_device_events/.test(c.sql) ? "device" : "sonst"));
   };
   assert.deepEqual((await run("commands")).sort(), ["commands", "reboot"]);
   assert.deepEqual((await run("updates")).sort(), ["commands", "swupdate"]);
   assert.deepEqual((await run("alerts")).sort(), ["alerts"]);
   assert.deepEqual((await run("remote")).sort(), ["remote"]);
   assert.deepEqual((await run("changes")).sort(), ["audit"]);
-  assert.deepEqual((await run("all")).sort(), ["alerts", "audit", "commands", "commands", "reboot", "remote", "swupdate"]);
+  assert.deepEqual((await run("device")).sort(), ["device"]);
+  assert.deepEqual((await run("all")).sort(), ["alerts", "audit", "commands", "commands", "device", "reboot", "remote", "swupdate"]);
   // Mengen der Karte „Ausgeführte Aktionen“.
   assert.deepEqual((await run("scripts")).sort(), ["commands"]);
   assert.deepEqual((await run("reboots")).sort(), ["commands", "reboot"]);
   assert.deepEqual((await run("swupdates")).sort(), ["swupdate"]);
   // Ohne Verlaufsrecht fehlt „changes" in „all" und läuft für „changes" gar nicht erst.
-  assert.deepEqual((await run("all", { canChanges: false })).sort(), ["alerts", "commands", "commands", "reboot", "remote", "swupdate"]);
+  assert.deepEqual((await run("all", { canChanges: false })).sort(), ["alerts", "commands", "commands", "device", "reboot", "remote", "swupdate"]);
   assert.deepEqual(await run("changes", { canChanges: false }), []);
 });
 
@@ -280,4 +281,42 @@ test("Geräte-Feed: alles außer dem, was schon als eigene Zeile steht", async (
   assert.ok(!cust.calls[0].sql.includes("alert-opened"), "Kunde und alle Kunden: Alarme, Befehle und Fernsteuerung nur als eigene Arten");
   const ex2 = cust.calls[0].list.find((v) => Array.isArray(v) && v.includes("request"));
   assert.ok(ex2.includes("rmm_alerts") && ex2.includes("rmm_commands") && ex2.includes("rmm_remote_sessions"));
+});
+
+test("Geräte-Ereignisse (P2 timeline): Bereich je Ebene, Kundenbindung im SQL, Zeile mit Ereignisart", async () => {
+  const sqlOf = async (scope) => {
+    const pool = fakePool();
+    await data.loadActivity(pool, scope, { customerId: scope.customerId, kind: "device", days: 7, before: null, limit: 10 }, { now: new Date("2026-10-02T12:00:00Z") });
+    assert.equal(pool.calls.length, 1);
+    return pool.calls[0];
+  };
+  const g = await sqlOf(SCOPES.geraet);
+  assert.match(g.sql, /FROM rmm_device_events e/);
+  assert.match(g.sql, /e\.customer_id = \$\d+::int/);
+  assert.match(g.sql, /\(e\.agent_id = ANY\(\$\d+::int\[\]\) OR e\.general_device_id = \$\d+::int\)/, "auch frühere Agenten des Doku-Geräts");
+  assert.match(g.sql, /cu\.deleted_at IS NULL/);
+  assert.ok(g.list.includes(7) && g.list.includes(5));
+  const a = await sqlOf(SCOPES.agent);
+  assert.match(a.sql, /\(e\.agent_id = ANY\(\$\d+::int\[\]\)\)/);
+  assert.doesNotMatch(a.sql, /e\.general_device_id = \$/);
+  assert.match((await sqlOf(SCOPES.schrank)).sql, / AND false/, "Schrankgerät: keine Agent-Ereignisse");
+  const glob = await sqlOf(SCOPES.global);
+  assert.doesNotMatch(glob.sql, /e\.customer_id = \$/);
+
+  const pool = fakePool({
+    "FROM rmm_device_events": [
+      { id: 12, event_kind: "software.installed", summary: "Programm installiert: 7-Zip 24.08", detail: { name: "7-Zip", version: "24.08", publisher: "Igor Pavlov" },
+        at: new Date("2026-10-02T10:00:00.123Z"), at_us: "2026-10-02T10:00:00.123000Z", customer_id: 7, customer_name: "Muster GmbH", agent_id: 3, hostname: "PC-1", general_device_id: 5, gd_name: "PC-1" },
+      { id: 11, event_kind: "erfunden", summary: "", detail: null,
+        at: new Date("2026-10-02T09:00:00Z"), at_us: "2026-10-02T09:00:00.000000Z", customer_id: 7, customer_name: "Muster GmbH", agent_id: 9, hostname: "NB-X", general_device_id: null, gd_name: null },
+    ],
+  });
+  const out = await data.loadActivity(pool, SCOPES.kunde, { customerId: 7, kind: "device", days: 7, before: null, limit: 10 });
+  assert.deepEqual(out.rows[0], {
+    at: "2026-10-02T10:00:00.123Z", kind: "device", level: "info", title: "Programm installiert: 7-Zip 24.08", detail: "Igor Pavlov", actor: "",
+    customerId: 7, customerName: "Muster GmbH", device: "5", deviceName: "PC-1", href: "#/kunden/7/geraete/5", sub: "software.installed",
+  });
+  assert.equal(out.rows[1].title, "Gerät geändert", "unbekannte Art: neutraler Titel, kein sub");
+  assert.equal(out.rows[1].sub, undefined);
+  assert.equal(out.rows[1].device, "agent-9");
 });
