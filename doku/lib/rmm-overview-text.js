@@ -423,6 +423,15 @@ function auditActionLabel(action) {
   return "geändert";
 }
 
+// Überschrift eines Verlaufseintrags auf der Geräteseite für Nutzer OHNE rmm.view und auf der Scan-Seite (public/
+// device-page-ui.js dpFeedHtml): dieselbe Quelle wie der Feed der Aktivitäten (AUDIT_ACTION), mit großem Anfangs-
+// buchstaben. Was dort nicht steht, heißt „Geändert“ — nie der rohe Schlüssel („maintenance-started“, Nachbesserung
+// Welle G; der Browser hat keine zweite Wörterliste für neue Aktionen).
+function auditActionHeading(action) {
+  const word = auditActionLabel(action);
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
 // Diese Einträge zeigt die Übersicht über alle Geräte und Kunden nicht: Ablehnungen sind Zugriffsspuren
 // (Datenpflege › Änderungsverlauf), Alarme/Befehle/Fernsteuerung stehen in ihren eigenen Arten, und wer
 // welches Passwort angesehen hat, gehört nicht in einen Feed über alle Kunden.
@@ -536,5 +545,5 @@ module.exports = {
   installDateIso, compareVersions, maxVersion,
   UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity, deviceEventActivity, DEVICE_EVENT_TITLE,
   AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ENTITIES, AUDIT_DEVICE_COVERED_SQL, rebootRequestActivity,
-  auditActionLabel, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
+  auditActionLabel, auditActionHeading, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
 };
