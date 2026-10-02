@@ -37,6 +37,9 @@ const AGENT_REMOVE_TYPES = ["UNINSTALL_AGENT"];
 // Typen, die überhaupt riskant sein können — alles andere spart sich die Datenbank.
 // PATCH_INSTALL zählt, wenn es neu startet (commandGuard.isPowerCommand) — wie REBOOT.
 const CANDIDATE_TYPES = new Set([...AD_HOC_TYPES, ...SERVER_POWER_TYPES, ...AGENT_REMOVE_TYPES, "RUN_SCRIPT", "PATCH_INSTALL"]);
+// Menschliche Auslöser: von Hand in der Oberfläche ('manual') und über die öffentliche API ('api',
+// lib/rmm-api.js — ein Skript eines Technikers, kein Zeitplan). Beide bekommen die Bedenkzeit.
+const HUMAN_SOURCES = ["manual", "api"];
 
 const RISK_LABELS = {
   "adhoc-server": "Befehl oder Terminal auf einem Server",
@@ -90,7 +93,7 @@ function holdMinutes(env = process.env) {
 
 // Ein Befehl an ein Gerät. null = nicht riskant.
 function classifyCommand({ type, params = {}, server = false, scriptKnown = true, source = "manual" } = {}) {
-  if (source !== "manual") return null;
+  if (!HUMAN_SOURCES.includes(source)) return null;
   if (AD_HOC_TYPES.includes(type) && server) return { riskClass: "adhoc-server" };
   if (SERVER_POWER_TYPES.includes(type) && server) return { riskClass: "power-server" };
   if (type === "PATCH_INSTALL" && server && commandGuard.isPowerCommand(type, params)) return { riskClass: "power-server" };
@@ -148,7 +151,7 @@ async function knownScriptCustomers(db, versionId, customerIds) {
 
 // Ein einzelner Befehl (command-queue.enqueue, server.js POST /api/agents/:id/commands).
 async function decideCommand(db, { agent, type, params = {}, source = "manual", scriptVersionId = null }) {
-  if (source !== "manual" || !CANDIDATE_TYPES.has(type) || !agent) return null;
+  if (!HUMAN_SOURCES.includes(source) || !CANDIDATE_TYPES.has(type) || !agent) return null;
   if (!(await isEnabled(db, agent.customer_id))) return null;
   let scriptKnown = true;
   if (type === "RUN_SCRIPT") {
@@ -478,7 +481,7 @@ async function listHolds(db, { customerId = null, status = "waiting", limit = 10
 }
 
 module.exports = {
-  DEFAULT_MINUTES, MIN_MINUTES, MAX_MINUTES, MASS_LIMIT, AD_HOC_TYPES, SERVER_POWER_TYPES, RISK_LABELS,
+  DEFAULT_MINUTES, MIN_MINUTES, MAX_MINUTES, MASS_LIMIT, AD_HOC_TYPES, SERVER_POWER_TYPES, RISK_LABELS, HUMAN_SOURCES,
   configure, holdMinutes, classifyCommand, classifyBatch, cancelPermission,
   enabledCustomers, isEnabled, knownScriptCustomers, decideCommand, decideBatch,
   createHold, announce, notifyAdmins, cancelHold, releaseOne, releaseDue, listHolds, heldResponse, berlinTime, registerAction,

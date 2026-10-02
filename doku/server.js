@@ -305,6 +305,53 @@ app.use(
   require("./lib/rmm-status-internal").rmmStatusRouter({ express, getPool: () => pool })
 );
 
+// Öffentliche API, RMM-Teil (Paket api-rmm, lib/rmm-api.js): tickets ruft hier im Namen des
+// Schlüssel-Besitzers. Nur Dienst-Token von tickets (kein Übergang über ein altes Geheimnis), daher
+// VOR der Sperre. Lesen über dieselben Bausteine wie die Oberfläche; jede Handlung geht über die Route
+// der Oberfläche (Aufruf der eigenen App über 127.0.0.1 mit dem Besitzer, Marke RMM_API_NONCE) —
+// alles erst beim Request aufgelöst (TDZ: INTERNAL_SECRET, jobEngine stehen weiter unten).
+const RMM_API_NONCE = nodeCrypto.randomBytes(24).toString("base64url");
+let rmmApiLoopback = null;
+app.use(
+  "/api/internal/rmm/api",
+  express.json({ limit: "64kb" }),
+  require("./lib/rmm-api").rmmApiRouter({
+    getPool: () => pool,
+    dispatch: (args) => {
+      if (!rmmApiLoopback) rmmApiLoopback = require("./lib/rmm-api").createLoopback(app, { secret: INTERNAL_SECRET, nonce: RMM_API_NONCE });
+      return rmmApiLoopback.call(args);
+    },
+    ownerPermissions: (username) => apiOwnerPermissions(username),
+    demoAmong: (db, ids) => require("./lib/demo-customers").among(db, ids),
+    haltState: (db, agent) => commandGuard.haltState(db, agent),
+    incidentPaused: (db, deviceId) => require("./lib/incidents").automationPausedFor(db, deviceId),
+    flagEnabled: (db, flag, ctx) => featureFlags.isEnabled(db, flag, ctx),
+    flagOffText: (flag) => featureFlags.offSentence(flag),
+    effectivePolicy: (db, agent) => policyStore.effectiveForAgent(db, agent),
+    policyAllows: (values, cap, level) => policies.allows(values, cap, level),
+    policySettings: policies.SETTINGS,
+    roleOf: (agent) => policyStore.roleOf(agent),
+    refusal: (db, agent, type, opts) => commandQueue.refusal(db, agent, type, opts),
+    commandDef: (type) => commandState.commandDef(type),
+    isSpecialAlert: (kind) => require("./lib/alert-kinds").isSpecial(kind),
+    resolveRefusal: (alert) => require("./lib/alert-kinds").resolveRefusal(alert),
+    healthOf: async (db, agent, { now }) => {
+      const store = require("./lib/health-score-store");
+      const rows = await store.loadAgents(db, { agentIds: [agent.id] });
+      if (!rows.length) return { inputs: null, health: null };
+      const inputs = (await store.loadInputs(db, rows, { now })).get(rows[0].id) || null;
+      return { inputs, health: inputs ? require("./lib/health-score").computeScore(inputs, { now }) : null };
+    },
+    customerSummary: async (db, customerId) => {
+      const rmmHealth = require("./lib/rmm-health");
+      return rmmHealth.summaryFor(await rmmHealth.loadHealth(db), customerId);
+    },
+    customerHealth: (db, customerId) => require("./lib/health-score-store").customerHealth(db, customerId),
+    resolveJobTargets: (db, job, { groupId } = {}) => jobEngine.resolveTargets(db, groupId ? { ...job, target: { groupId } } : job, { groupMembers: rmmMonitor.groupMembers }),
+    scheduleText: (schedule) => require("./job-schedule").describe(schedule),
+  })
+);
+
 // Ereignis-Rückgrat (2026-10-01): Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse"
 // in settings über customers). Dieselbe Prüfung wie die Fan-out-Endpunkte darüber (Dienst-Token
 // nur von customers, im Übergang CUSTOMERS_INTERNAL_SECRET, sonst 404) — daher ebenfalls VOR der Sperre.
@@ -335,6 +382,10 @@ app.use((req, res, next) => {
 // oben, damit ein abgewiesener Fremdaufruf keinen Kontext bekommt, und vor allem anderen, damit
 // jeder Verlaufseintrag und jede Ablehnung darunter die Kennung traegt.
 app.use(requestContext.middleware);
+// Aufrufe der öffentlichen API über lib/rmm-api.js (Marke RMM_API_NONCE): Befehle mit source 'api',
+// Verlaufseinträge mit „via api (<Schlüsselname>)". Eine fremde Marke bleibt wirkungslos.
+app.use(require("./lib/rmm-api").viaApiMiddleware(RMM_API_NONCE));
+const commandSource = require("./lib/rmm-api").commandSource;
 // Zugriffsprotokoll und Metriken (Kap. 158): eine JSON-Zeile je API-Anfrage mit Kennung, nie mit
 // Body oder Secret (Kap. 155.11). Statische Dateien und die Gesundheitspfade bleiben still.
 app.use((req, res, next) => {
@@ -927,6 +978,8 @@ const DEVICE_TYPES = ["switch", "patchpanel", "firewall", "router", "server", "u
 async function logAudit(db, { customerId, customerName, entityType, entityName, action, detail, actor,
   result, deviceId, agentId, locationId, recordTable, recordId }) {
   const ctx = requestContext.current();
+  // Öffentliche API (lib/rmm-api.js viaApiMiddleware): jeder Eintrag dieser Anfrage nennt den Schlüssel.
+  if (ctx.via) detail = [detail, ctx.via].filter(Boolean).join(" · ");
   await db.query(
     `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor,
                             request_id, session_id, source_ip, result, device_id, agent_id, location_id,
@@ -3986,7 +4039,8 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   // Implementierung statt zweier (Review Welle 3). Die Prüfungen oben bleiben für die
   // ausführlichen Meldungen und die „denied"-Einträge im Verlauf.
   const params = req.body?.params && typeof req.body.params === "object" ? req.body.params : {};
-  const out = await commandQueue.enqueue(pool, { agent, type, params, createdBy: currentUser(req), logAudit });
+  // source 'api' nur über die öffentliche API (lib/rmm-api.js); Bedenkzeit gilt dort genauso.
+  const out = await commandQueue.enqueue(pool, { agent, type, params, createdBy: currentUser(req), logAudit, source: commandSource(req) });
   if (out.error) return res.status(/Neustarts/.test(out.error) ? 429 : 409).json({ error: out.error });
   if (out.held) {
     const { notice, ...held } = out;
@@ -4729,7 +4783,7 @@ require("./policy-routes").register(app, {
     }
   },
 });
-require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
+require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express, commandSource });
 require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 // Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3, lib/rmm-hold.js): Routen, Abhängigkeiten
@@ -4741,7 +4795,7 @@ rmmHold.configure({
   logAudit, pool,
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
 });
-require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, commandSource });
 // Reiter Patching · Software · Aktivitäten und Karte „Ausgeführte Aktionen“ (lesend, Paket D).
 require("./rmm-overview-routes").register(app, { pool, requirePermission });
 // RMM › Abgleich (Paket P6): unverknüpfte Agenten, verwaiste Geräte, Konflikte (rmm-reconcile-routes.js).
@@ -4828,7 +4882,7 @@ require("./backup-routes").register(app, { pool, requirePermission, logAudit, cu
 // Virenschutz-Überwachung (Welle 4, 2026-09-30): Kunde › RMM › Virenschutz, Geräteansicht,
 // Lagebild-Kachel, Defender-Schnellscan. Takt unten neben der Datensicherung.
 require("./av-routes").register(app, { pool, requirePermission, logAudit, currentUser });
-require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser, commandSource });
 // RMM-Verwaltung (Portal 2026-09-28): Stand aller Einstellungsbereiche für die Kacheln.
 require("./rmm-admin-routes").register(app, { pool, requirePermission });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
@@ -6688,6 +6742,20 @@ async function consolePermissionSet(req) {
 async function briefPermissionSet(req) {
   if (!serviceAuth.trustCallerContext(req, ["tickets"])) return null;
   return permissionSetFor(String((req.query && req.query.user) || "").trim().slice(0, 150), req.header("X-Console-Groups") || "");
+}
+
+// Öffentliche API (lib/rmm-api.js): Rechte des Schlüssel-Besitzers genau so, wie getPermissions()
+// sie für dieselbe Anfrage über die eigene App (Nutzer ohne Gruppen) rechnet — Rolle aus den
+// Einstellungen, sonst Standard-Rolle; fail-closed. Nie der Admin-Bypass (Gruppen sind ohne
+// Anmeldung nicht prüfbar, wie bei den Schlüsseln in tickets).
+async function apiOwnerPermissions(username) {
+  const view = { header: () => "" };
+  try {
+    view.rolePerms = await stackPerms.permissionsFor(String(username || ""));
+  } catch {
+    view.rolePerms = { source: "gesperrt", roles: [], permissions: new Set(), reason: "fehler" };
+  }
+  return getPermissions(view).set;
 }
 
 async function permissionSetFor(username, rawGroups) {

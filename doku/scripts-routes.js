@@ -8,7 +8,8 @@ const scripts = require("./scripts");
 const commandQueue = require("./command-queue");
 const commandBus = require("./lib/command-bus");
 
-function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express }) {
+// commandSource(req): 'api' für Aufrufe der öffentlichen API (lib/rmm-api.js), sonst 'manual'.
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express, commandSource = () => "manual" }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   // Skripte bis 256 KB — der globale Parser von doku ist enger gefasst.
   const bigBody = express.json({ limit: "600kb" });
@@ -172,7 +173,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const params = { versionId: v.id, sha256: v.sha256, ...(Object.keys(a.values).length ? { args: a.values } : {}) };
     const out = await commandQueue.enqueue(pool, {
       agent, type: "RUN_SCRIPT", params, secrets: a.secrets, createdBy: currentUser(req),
-      scriptVersionId: v.id, logAudit,
+      scriptVersionId: v.id, logAudit, source: commandSource(req),
       auditDetail: `RUN_SCRIPT „${v.name}" v${v.version}${Object.keys(a.values).length ? " " + JSON.stringify(a.values) : ""}`,
     });
     if (out.error) return res.status(409).json({ error: out.error });
