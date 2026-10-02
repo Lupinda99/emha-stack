@@ -1716,7 +1716,7 @@ Hinweis und Fokus, nie ein Klick.
 | `GET /api/internal/devices/tickets-by-device?customer=&devices=` | tickets | offene Tickets zu bis zu 200 Geräteschlüsseln (Geräteliste) |
 | `POST /api/internal/tickets/:id/rmm-note` | tickets | Rückkanal: nach einer Handlung aus einer Ticket-Übergabe (Neustart anfragen, Skript, Fernzugriff) eine interne Notiz ins Ticket (`lib/ticket-note.js`; Kopf `X-Via-Ticket`, nur nach 2xx, Best effort) |
 | `GET /api/internal/search?q=` | know | bis zu 5 Wissenstreffer (bestehender Endpunkt, wie in tickets' `lib/know-search.js`) |
-| `GET /api/internal/customers/:centralId/summary` | doku | Kachel „Geräte: N, davon M mit Problemen“ für customers (`central-customers.js` `buildSummary`) |
+| `GET /api/internal/customers/:centralId/summary` | doku | Kachel „Geräte“ für customers (`central-customers.js` `buildSummary`): frei „N“ bzw. „N, davon M mit abgelaufener Garantie“, mit rmm.view „N, davon M mit Problemen“ (zählt offene RMM-Alarme mit) – die volle Fassung als `withPerm` am Eintrag, der Kundenstamm wählt sie je Aufrufer (Welle J) |
 | `GET /api/internal/devices/runs?customer=&device=` | runbooks | Durchläufe eines Geräts (Karte „Runbooks“, Ausbau-Runde 2026-09-24 "Rückverweise") |
 | `GET /api/internal/customers/:centralId/systems/by-source?key=` | emergency | System im Notfallplan mit diesem `source_key` (Karte „Notfallplan“, dieselbe Runde) |
 
@@ -1726,7 +1726,11 @@ Kunde zu machen (bewusst unterlassen). status' Monitor-Detail zeigt noch kein �
 `GET /api/internal/devices/by-ip?ips=` in doku wäre billig genug, ist aber noch nicht gebaut). Die
 Kundenakte-Kachel „mit Problemen“ ist ein günstiger Näherungswert ohne Fan-out zu status/tickets
 (offene Alarme, abgelaufene Garantie) — die echte Zahl (inkl. Überwachung/Tickets) steht nur in der
-Geräteliste selbst.
+Geräteliste selbst. Die offenen Alarme sind eine RMM-Angabe: wer rmm.view nicht hat, sieht die Kachel
+„Geräte“ ohne diese Zählung (nur „N“ oder „N, davon M mit abgelaufener Garantie“, die die Dokumentation
+selbst kennt); `value`/`severity` des Eintrags sind die freie Fassung, `withPerm: { perm, value, severity }`
+die volle für rmm.view (`rmmVariant`), der Kundenstamm ersetzt je Aufrufer (`customers/lib/cockpit.js`
+`withoutGatedItems`) und liefert `withPerm` nie aus.
 
 ## Netzwerkplan (Paket R, seit 24.09.2026)
 

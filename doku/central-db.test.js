@@ -84,6 +84,42 @@ if (!enabled) {
     assert.equal(await buildDevices(db.pool, "central-unbekannt"), null);
   });
 
+  // Nachbesserung Welle J (Befund 2): „Geräte … davon n mit Problemen“ zählte die Geräte mit offenen RMM-Alarmen mit und zeigte die
+  // Zahl auch Konten ohne rmm.view. Jetzt: die freie Kachel zählt nur die abgelaufene Garantie (Dokumentation), die Zahl mit den
+  // Alarmen steht in withPerm. Gegen echte Zeilen, damit beide Zählungen im SQL laufen (Datum als TEXT, Alarmstatus).
+  test("buildSummary gegen echte Zeilen: Geräte-Kachel – abgelaufene Garantie frei, Geräte mit offenen RMM-Alarmen nur in withPerm", async () => {
+    const central = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const cid = (await db.pool.query(`INSERT INTO customers (name, central_id, active) VALUES ('Gerätezahl GmbH', $1, true) RETURNING id`, [central])).rows[0].id;
+    const device = async (name, warranty) =>
+      (await db.pool.query(`INSERT INTO general_devices (customer_id, name, warranty_until) VALUES ($1, $2, $3) RETURNING id`, [cid, name, warranty])).rows[0].id;
+    const alert = (deviceId, status) =>
+      db.pool.query(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity, status) VALUES ($1, $2, 'x', 'Platte', 'warning', $3)`, [cid, deviceId, status]);
+    const abgelaufen = await device("PC-ABGELAUFEN", "2020-01-31");
+    const nurAlarm = await device("PC-ALARM", "2099-12-31");
+    const beides = await device("PC-BEIDES", "2020-02-29");
+    await device("PC-GUT", "2099-12-31");
+    await device("PC-KAPUTTES-DATUM", "bald");
+    await alert(nurAlarm, "open");
+    await alert(beides, "acknowledged");
+    await alert(abgelaufen, "resolved"); // erledigte Alarme zählen nicht
+
+    const tile = (await buildSummary(db.pool, central, { domain: "example.test" })).items.find((i) => i.label === "Geräte");
+    assert.equal(tile.value, "5, davon 2 mit abgelaufener Garantie", "frei: nur die Garantie (PC-ABGELAUFEN, PC-BEIDES), kein Alarm");
+    assert.equal(tile.severity, "warning");
+    assert.deepEqual(tile.withPerm, { perm: "rmm.view", value: "5, davon 3 mit Problemen", severity: "warning" }, "voll: dazu PC-ALARM");
+    assert.equal(tile.perm, undefined);
+
+    // Ein Kunde nur mit einem offenen Alarm: frei die nackte Zahl, ohne Warnton.
+    const c2 = "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e";
+    const cid2 = (await db.pool.query(`INSERT INTO customers (name, central_id, active) VALUES ('Nur Alarm GmbH', $1, true) RETURNING id`, [c2])).rows[0].id;
+    const g2 = (await db.pool.query(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'SRV-1') RETURNING id`, [cid2])).rows[0].id;
+    await db.pool.query(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity) VALUES ($1, $2, 'SRV-1', 'CPU', 'critical')`, [cid2, g2]);
+    const tile2 = (await buildSummary(db.pool, c2, { domain: "example.test" })).items.find((i) => i.label === "Geräte");
+    assert.equal(tile2.value, 1);
+    assert.equal(tile2.severity, undefined);
+    assert.deepEqual(tile2.withPerm, { perm: "rmm.view", value: "1, davon 1 mit Problemen", severity: "warning" });
+  });
+
   // PATCH access-credentials/:id setzt last_rotated_at, wenn ein neues Passwort ankommt
   // (server.js' registerRecordType, Auftrag Punkt 2). server.js selbst lässt sich hier nicht laden
   // (verbindet beim Import zur echten Datenbank, siehe assets-db.test.js) — dieser Test führt

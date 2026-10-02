@@ -71,8 +71,19 @@ async function findLocalId(pool, centralId, { activeOnly = false } = {}) {
 // der Vorgabewert, die Liste der offenen Kacheln ist ausdrücklich; eine neue Kachel bleibt zu, bis jemand
 // sie hier einträgt. Die Beschriftungen gehören zu Kacheln mit festem Text, nie zu Rechnernamen (kind "device").
 const SUMMARY_WITHOUT_RMM = new Set(["Geräte", "Standorte", "Dokumente", "Abläufe (90 Tage)", "Doku-Reifegrad"]);
+const SUMMARY_RMM_PERM = "rmm.view";
 function markSummaryPerms(items) {
-  return items.map((item) => (item.kind !== "device" && SUMMARY_WITHOUT_RMM.has(item.label) ? item : { ...item, perm: "rmm.view" }));
+  return items.map((item) => (item.kind !== "device" && SUMMARY_WITHOUT_RMM.has(item.label) ? item : { ...item, perm: SUMMARY_RMM_PERM }));
+}
+
+// Eine freie Kachel, deren Wert zum Teil aus dem RMM kommt (Nachbesserung Welle J: „Geräte … davon n mit Problemen“ zählte offene
+// RMM-Alarme mit), trägt zwei Fassungen: `value`/`severity` sind der freie Wert für jeden, der das Modul sehen darf — nur, was die
+// Dokumentation selbst weiß —, `withPerm: { perm, value, severity }` die volle Fassung. Der Kundenstamm ersetzt den freien Wert
+// beim Ausliefern nur für Aufrufer mit dem Recht durch die volle Fassung (customers/lib/cockpit.js withoutGatedItems); das Feld
+// verlässt den Kundenstamm nie. Der sichere Vorgabewert bleibt der freie Wert: ein Kundenstamm, der `withPerm` nicht kennt, zeigt
+// nie mehr als die Dokumentation.
+function rmmVariant(value, severity) {
+  return { withPerm: { perm: SUMMARY_RMM_PERM, value, ...(severity ? { severity } : {}) } };
 }
 
 // Fünf Kacheln fürs Cockpit des Kundenstamms (Design 2026-09-21, Abschnitt "Kunden-Cockpit"):
@@ -98,6 +109,8 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
     // wäre hier unverhältnismäßig): offene Alarme oder abgelaufene Garantie. Bewusst OHNE
     // rmm_agents-Bezug (stiller Agent) — der volle Zustand steht schon in der "Offline"-Kachel
     // unten, eine zweite, gröbere Fassung davon hier wäre nur Verwirrung.
+    // Zwei Zahlen (Nachbesserung Welle J): `problems` zählt die offenen RMM-Alarme mit und gehört nur dem, der rmm.view hat;
+    // `warranty_problems` ist der Teil, den die Dokumentation selbst kennt (abgelaufene Garantie) und für jeden frei bleibt.
     pool.query(
       `SELECT
          (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) +
@@ -108,7 +121,9 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
          (SELECT count(*)::int FROM general_devices gd WHERE gd.customer_id = $1 AND (
             (SELECT count(*) FROM rmm_alerts al WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) > 0
             OR ${safeDateSql("gd.warranty_until")} < CURRENT_DATE
-         )) AS problems`,
+         )) AS problems,
+         (SELECT count(*)::int FROM general_devices gd WHERE gd.customer_id = $1
+            AND ${safeDateSql("gd.warranty_until")} < CURRENT_DATE) AS warranty_problems`,
       [customerId]
     ),
     pool.query(`SELECT count(*)::int AS n FROM locations WHERE customer_id = $1`, [customerId]),
@@ -128,7 +143,10 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
     typeof expiringCredentials === "function" ? expiringCredentials(90, customerId) : Promise.resolve([]),
   ]);
   const alerts = alertsRes.rows[0].n;
-  const deviceProblems = devicesRes.rows[0].problems;
+  const deviceCount = devicesRes.rows[0].n;
+  // Alle Geräte mit Problem (offene Alarme oder abgelaufene Garantie) und der Teil davon, den die Dokumentation selbst kennt.
+  const deviceProblems = Number(devicesRes.rows[0].problems) || 0;
+  const warrantyProblems = Math.min(Number(devicesRes.rows[0].warranty_problems) || 0, deviceProblems);
   const reifegrad = await completenessItem(completenessScore, customerId, deep);
   const coverage = await coverageItem(rmmCoverage, customerId, deep);
   const health = await healthItem(healthScore, customerId, deep);
@@ -146,12 +164,15 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
         kind: "count",
         label: "Geräte",
         // Geräteakte (Paket T2): "N, davon M mit Problemen" statt der nackten Zahl — offene
-        // Alarme, stille Agenten, abgelaufene Garantien (deviceProblems oben). `/geraet` ohne
+        // Alarme, abgelaufene Garantien (deviceProblems oben). `/geraet` ohne
         // device-Parameter löst über deep-link.js auf die kombinierte Geräteliste auf, nicht mehr
         // auf die alte general_devices-only-Ansicht.
-        value: deviceProblems > 0 ? `${devicesRes.rows[0].n}, davon ${deviceProblems} mit Problemen` : devicesRes.rows[0].n,
+        // Nachbesserung Welle J: die Zahl mit den offenen RMM-Alarmen ist eine RMM-Angabe und steht nur in der Fassung für
+        // rmm.view (withPerm); die freie Kachel nennt nur die abgelaufene Garantie, die die Dokumentation selbst kennt.
+        value: warrantyProblems > 0 ? `${deviceCount}, davon ${warrantyProblems} mit abgelaufener Garantie` : deviceCount,
         url: deep("/geraet"),
-        ...(deviceProblems > 0 ? { severity: "warning" } : {}),
+        ...(warrantyProblems > 0 ? { severity: "warning" } : {}),
+        ...(deviceProblems > 0 ? rmmVariant(`${deviceCount}, davon ${deviceProblems} mit Problemen`, "warning") : {}),
       },
       { kind: "count", label: "Standorte", value: locationsRes.rows[0].n, url: deep("/kunde") },
       {
