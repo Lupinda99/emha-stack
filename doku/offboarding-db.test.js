@@ -82,6 +82,14 @@ if (!enabled) {
     await q(`INSERT INTO rmm_notification_rules (name, channel, recipients, created_by) VALUES ('Privat', 'ntfy', 'alice-handy', $1)`, [ALICE.email]);
     alertId = (await q(`INSERT INTO rmm_alerts (customer_id, title, severity, status, assignee) VALUES ($1, 'Platte voll', 'error', 'open', 'alice') RETURNING id`, [customerId])).rows[0].id;
     await q(`INSERT INTO rmm_maintenance (scope, customer_id, ends_at, reason, created_by) VALUES ('customer', $1, now() + interval '2 hours', 'Umzug', $2)`, [customerId, ALICE.email]);
+    // Wochenserie von Alice (Serienzeile + zwei Termine): in der Übersicht erscheint die Serie einmal, nicht ihre Termine.
+    const seriesId = "5e5e5e5e-0000-4000-8000-00000000a11c";
+    await q(`INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, created_by, recurrence, series_id)
+             VALUES ('customer', $1, now() - interval '3 days', now() - interval '3 days' + interval '3 hours', 'Patchtag', $2, $3::jsonb, $4)`,
+      [customerId, ALICE.email, JSON.stringify({ weekdays: [7], start_time: "02:00", duration_min: 180, tz: "Europe/Berlin", until: null }), seriesId]);
+    await q(`INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, created_by, series_id)
+             SELECT 'customer', $1, now() + (g || ' days')::interval, now() + (g || ' days')::interval + interval '3 hours', 'Patchtag', $2, $3::uuid FROM generate_series(1, 2) g`,
+      [customerId, ALICE.email, seriesId]);
     await q(`INSERT INTO rmm_enrollment_profiles (customer_id, name, token_hash, token_enc, created_by) VALUES ($1, 'Standard', md5('x'), '', 'admin')`, [customerId]);
     // Fernsteuerung: Alice hat ein Konto und ein gültiges Recht.
     await meshUsers.openGrant(db.pool, mesh, { identity: ALICE, agent: { id: agentId, customer_id: customerId, mesh_node_id: "node//laps" }, mode: "desktop", sessionId: null, actor: ALICE.email });
@@ -130,7 +138,9 @@ if (!enabled) {
     const rules = Object.fromEntries(r.data.rules.map((x) => [x.name, x]));
     assert.equal(rules.Bereitschaft.matchesRecipient, true);
     assert.equal(rules.Privat.reviewRecipient, true);
-    assert.equal(r.data.maintenance.length, 1);
+    assert.equal(r.data.maintenance.length, 2, "ein Einzelfenster und die Serie — nicht ihre Termine");
+    assert.deepEqual(r.data.maintenance.map((m) => m.series).sort(), ["", "wöchentlich So 02:00–05:00 (3 h)"]);
+    assert.equal(r.data.maintenance.every((m) => m.recurrence === undefined), true, "der Rohwert bleibt im Server");
     assert.deepEqual(r.data.alerts.map((a) => a.id), [alertId]);
     const rec = r.data.secrets.records;
     assert.equal(rec.length, 1);

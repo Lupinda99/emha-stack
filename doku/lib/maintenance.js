@@ -114,6 +114,33 @@ async function longWindows(db) {
   return rows;
 }
 
+// „Dauerwartung prüfen" für die Attention-Liste der Console (central-customers.js buildAttention): ein Eintrag je
+// aktivem Einzelfenster über LONG_WINDOW_DAYS. Nur Ziel und Dauer — der Grund ist freier Text und bleibt draußen.
+// link(kundenId) und customer(kundenId) kommen vom Aufrufer (zentrale Kennung, Link in die Wartungsfenster).
+async function attentionItems(db, { link, customer } = {}) {
+  const day = 86400000;
+  return (await longWindows(db)).map((w) => {
+    const total = Math.round((new Date(w.ends_at) - new Date(w.starts_at)) / day);
+    const url = link(w.customer_id);
+    return {
+      id: `doku:maintenance-long:${w.id}`,
+      dedupeKey: `maintenance-long:${w.id}`,
+      severity: "warning",
+      module: "doku",
+      customer: customer(w.customer_id),
+      object: { type: "Wartungsfenster", label: w.target, url },
+      problem: `Dauerwartung prüfen: ${w.target} ist ${total} Tage in Wartung`,
+      since: new Date(w.starts_at).toISOString(),
+      impact: "Solange das Fenster läuft, öffnen sich keine Alarme und geht keine Benachrichtigung hinaus (außer Sicherheitsprüfungen, Vorfälle und Hilfe-Anfragen).",
+      owner: null,
+      ownerName: null,
+      action: { label: "Wartung ansehen", url },
+      kind: "pruefung",
+      dueAt: new Date(w.ends_at).toISOString(),
+    };
+  });
+}
+
 // --- Eingabe prüfen (rein) -------------------------------------------------------------------------
 
 const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -195,6 +222,6 @@ function stateOf(row, now = new Date()) {
 
 module.exports = {
   SCOPES, SCOPE_LABELS, MAX_DAYS, LONG_WINDOW_DAYS, STATES, ACTIVE_SQL, DEVICE_IN_MAINTENANCE_SQL,
-  devicesInMaintenance, windowsForDevices, preferredWindows, longWindows,
+  devicesInMaintenance, windowsForDevices, preferredWindows, longWindows, attentionItems,
   validateTarget, validatePrefer, validateWindow, cleanReason, stateOf,
 };

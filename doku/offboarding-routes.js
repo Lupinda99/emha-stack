@@ -28,6 +28,7 @@ const agentLifecycle = require("./agent-lifecycle");
 const { meshUserFor } = require("./lib/mesh-control");
 // Paket P13 on-offboarding: Export-Schritt ↔ Export-Paket der Kundenakte, Ereignis customer.offboarded.
 const decommissionExport = require("./lib/decommission-export");
+const maintenanceSeries = require("./lib/maintenance-series");
 
 const SECRET_DAYS = 90;
 const MAX_IDS = 500;
@@ -134,13 +135,19 @@ function register(app, {
     }));
   }
 
+  // Laufende Einzelfenster und Wochenserien der Person. Von einer Serie zählt die Serienzeile (eine Zeile je Serie, mit
+  // Klartext des Rhythmus), nicht ihre Termine — die laufen mit der Serie von selbst aus bzw. werden mit ihr beendet.
   async function activeMaintenance(p) {
-    return (await pool.query(
-      `SELECT m.id, m.scope, m.ends_at, m.reason, c.name AS customer, COALESCE(g.name, l.name, '') AS target
+    const rows = (await pool.query(
+      `SELECT m.id, m.scope, m.ends_at, m.reason, m.recurrence, c.name AS customer, COALESCE(g.name, l.name, '') AS target
          FROM rmm_maintenance m JOIN customers c ON c.id = m.customer_id
          LEFT JOIN general_devices g ON g.id = m.general_device_id LEFT JOIN locations l ON l.id = m.location_id
-        WHERE m.ended_at IS NULL AND m.ends_at > now() AND lower(m.created_by) = ANY($1)
-        ORDER BY m.ends_at`, [p.keys])).rows;
+        WHERE m.ended_at IS NULL AND lower(m.created_by) = ANY($1)
+          AND ((m.recurrence IS NULL AND m.series_id IS NULL AND m.ends_at > now())
+               OR (m.recurrence IS NOT NULL
+                   AND COALESCE(m.recurrence->>'until', '9999-12-31') >= to_char(now() AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD')))
+        ORDER BY m.ends_at, m.id`, [p.keys])).rows;
+    return rows.map(({ recurrence, ...m }) => ({ ...m, series: recurrence ? maintenanceSeries.describeRecurrence(recurrence) : "" }));
   }
 
   async function checkOverrides(p) {

@@ -346,6 +346,27 @@ test("buildAttention: Kunde unter 60 mit zentraler ID im Link; Fehler der Quelle
   assert.ok(!broken.items.some((i) => i.id.startsWith("doku:health-low:")));
 });
 
+// Wartung-Delta (Paket G1): „Dauerwartung prüfen“ kommt aus lib/maintenance.js; hier nur die Verdrahtung —
+// Link in die Wartungsfenster über die zentrale ID, Art „pruefung“, ein Fehler der Quelle kippt nichts.
+test("buildAttention: Dauerwartung prüfen mit Link in die Wartungsfenster; Fehler der Quelle lässt den Rest stehen", async () => {
+  const seen = [];
+  const maintenanceAttention = async ({ link, customer }) => {
+    seen.push(link(7));
+    return [{ id: "doku:maintenance-long:3", dedupeKey: "maintenance-long:3", severity: "warning", module: "doku", customer: customer(7),
+      object: { type: "Wartungsfenster", label: "SRV-FILE01", url: link(7) }, problem: "Dauerwartung prüfen: SRV-FILE01 ist 20 Tage in Wartung",
+      since: null, impact: null, owner: null, ownerName: null, action: { label: "Wartung ansehen", url: link(7) }, kind: "pruefung", dueAt: null }];
+  };
+  const { items } = await buildAttention(attentionPool(), { domain: "example.test", maintenanceAttention });
+  assert.deepEqual(seen, [`https://doku.example.test/?customer=${CENTRAL}#/rmm/wartung`]);
+  const hit = items.find((i) => i.id === "doku:maintenance-long:3");
+  assert.ok(hit);
+  assert.deepEqual(hit.customer, { id: CENTRAL, name: "Musterfirma" });
+  assert.equal(hit.kind, "pruefung");
+  const broken = await buildAttention(attentionPool(), { domain: "example.test", maintenanceAttention: async () => { throw new Error("kaputt"); } });
+  assert.ok(broken.items.some((i) => i.id === "doku:alert:9"));
+  assert.ok(!broken.items.some((i) => i.id.startsWith("doku:maintenance-long:")));
+});
+
 test("buildAttention: ablaufende Lizenz ist <= 7 Tagen kritisch, sonst Warnung", async () => {
   const in3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
   const in20 = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);

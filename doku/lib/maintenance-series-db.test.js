@@ -514,4 +514,28 @@ if (!enabled) {
     const w = (await maintenance.longWindows(db.pool)).find((x) => x.id === long);
     assert.equal(w.target, "Dauer GmbH");
   });
+
+  test("Dauerwartung als Attention-Eintrag: Art 'pruefung', Warnung, Link in die Wartungsfenster, ohne Papierkorb-Kunden", async () => {
+    const cid = await customer("Attention GmbH");
+    const dev = await device(cid, "SRV-ATT", { agent: false });
+    const id = (await q(`INSERT INTO rmm_maintenance (scope, customer_id, general_device_id, starts_at, ends_at, reason, created_by)
+                         VALUES ('device', $1, $2, now() - interval '2 days', now() + interval '18 days', 'Migration', 'anna') RETURNING id`, [cid, dev.id])).rows[0].id;
+    const trash = await customer("Papierkorb Attention GmbH");
+    await q(`INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at) VALUES ('customer', $1, now() - interval '1 day', now() + interval '20 days')`, [trash]);
+    await q(`UPDATE customers SET deleted_at = now() WHERE id = $1`, [trash]);
+    const items = await maintenance.attentionItems(db.pool, { now: Date.now(), link: (cust) => `https://doku.example.test/?customer=${cust}#/rmm/wartung`, customer: (cust) => ({ id: `central-${cust}`, name: "x" }) });
+    const mine = items.filter((i) => i.id === `doku:maintenance-long:${id}`);
+    assert.equal(mine.length, 1);
+    const [it] = mine;
+    assert.equal(it.severity, "warning");
+    assert.equal(it.kind, "pruefung");
+    assert.equal(it.module, "doku");
+    assert.equal(it.problem, "Dauerwartung prüfen: SRV-ATT ist 20 Tage in Wartung");
+    assert.equal(it.object.label, "SRV-ATT");
+    assert.equal(it.action.url, `https://doku.example.test/?customer=${cid}#/rmm/wartung`);
+    assert.deepEqual(it.customer, { id: `central-${cid}`, name: "x" });
+    assert.ok(it.since && it.dueAt);
+    assert.equal(items.some((i) => i.customer && i.customer.id === `central-${trash}`), false, "Kunde im Papierkorb");
+    assert.ok(!JSON.stringify(it).includes("Migration"), "der Grund (freier Text) bleibt aus dem Attention-Eintrag");
+  });
 }

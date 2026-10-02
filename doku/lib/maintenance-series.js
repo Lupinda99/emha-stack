@@ -209,8 +209,11 @@ function validateSeries(body, now = new Date()) {
 
 // Änderung einer Serie prüfen (rein). body: { until?, preferPatching?, reason? } — mindestens eins.
 // series: die Serienzeile (recurrence, starts_at). until: null löscht das Enddatum.
+const PATCH_FIELDS = ["until", "preferPatching", "reason"];
 function validateSeriesPatch(body, series, { now = new Date() } = {}) {
-  const b = body || {};
+  const b = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  const unknown = Object.keys(b).find((k) => !PATCH_FIELDS.includes(k));
+  if (unknown) return { error: "Nur Enddatum, Patches bevorzugt und Grund lassen sich ändern. Für einen anderen Rhythmus eine neue Serie anlegen." };
   const out = {};
   if ("until" in b) {
     const rec = validateRecurrence({ ...(series.recurrence || {}), until: b.until }, { now });
