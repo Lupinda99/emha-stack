@@ -131,6 +131,17 @@ der echte Signierfluss mit einem Agenten 2.8). Keine Migration, keine neuen Rout
   die Titelzelle einer Kartenzeile ohne Etikett daneben schrumpft nicht mehr auf 0 px (`min-width: 1px`) — das betraf auch
   andere Titelzeilen ohne Status (RMM › Gruppen, Mitglieder). Desktop unverändert.
 
+- **doku – Kachel „Befehlswarteschlange“ in status** (Prod-Check Hinweis c): stand seit Tagen auf „gestört“ (24 wartend,
+  ältester seit 96 min), weil die erfundenen Agenten der Demo-Kunden nie Befehle abholen. `GET /metrics` zählt jetzt nur
+  wartende Befehle echter Kunden innerhalb ihrer Gültigkeit (`doku/lib/queue-metrics.js`) — Demo-Kunden und noch nicht
+  aufgeräumte abgelaufene Befehle nicht; die Namen der Kennzahlen bleiben. Der Aufräumlauf setzt abgelaufene Befehle auch bei
+  Demo-Kunden schon auf „abgelaufen“ (jede Minute), mehr war dafür nicht nötig.
+- **Statuswörter erreichen 4,5:1** (Prod-Check Hinweis d): „erledigt“ (4,14) und „Warnung“ (4,36) im hellen, „wartet“ (4,24)
+  im dunklen Thema — die Farben standen auf getönten Flächen (`--surface-2`, eigene Pille). `--ok` #3f7d4e → #3b7549, `--warn`
+  #856009 → #815d09 (hell), `--accent` #5b9bd5 → #64a1d7 (dunkel) in `shared/tokens.css`; `scripts/test/status-contrast.test.js`
+  rechnet nach und ist am Browser-Messwert geeicht. (`remote/theme/theme.css` und die PDF-Farben führen eigene Kopien der
+  Hexwerte und bleiben unverändert.)
+
 #### Behoben
 - Seite Signierschlüssel, Vertrauensliste: „… erst nach dem nächsten Hochladen kann können sie signieren.“ (Befund 1) —
   jetzt „können sie“ bzw. „kann er“.

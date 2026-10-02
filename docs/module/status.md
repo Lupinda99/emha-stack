@@ -352,7 +352,7 @@ unterscheidbar von „gibt es nicht".
 | `INTERNAL_SECRET` | ja | Geheimnis, das Caddy als `X-Internal-Auth` mitschickt; leer = alles 403 |
 | `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für Kundenstamm-Abgleich, Cockpit-Summary, `attention`, `search` und den Ereignisversand; leer = Abgleich aus, Kunden bleiben lokal, die Console-Endpunkte antworten 404 |
 | `CUSTOMERS_URL` | optional (Standard `http://customers:3000`) | Basis-URL des zentralen Kundenstamms |
-| `DOKU_INTERNAL_SECRET` | optional | nur zum Lesen von `doku:3000/metrics` (Kachel „doku Befehlswarteschlange") |
+| `DOKU_INTERNAL_SECRET` | optional | nur zum Lesen von `doku:3000/metrics` (Kachel „doku Befehlswarteschlange", gestört ab 10 min; doku zählt dort seit 2026-10-02 nur wartende Befehle echter Kunden innerhalb ihrer Gültigkeit — Demo-Kunden und abgelaufene Befehle nicht, `doku/lib/queue-metrics.js`) |
 | `TICKETS_ALERTS_SECRET` | optional | Störung → Ticket (Alarm-Eingang von tickets); leer = aus |
 | `TICKETS_URL` | optional (Standard `http://tickets:3000`) | Basis-URL von tickets für die Störungsmeldung |
 | `PUBLIC_BASE_URL` | ja (Compose setzt `https://status.${DOMAIN}`) | Basis für Heartbeat-Adressen, öffentliche Seiten und alle Deep-Links |
