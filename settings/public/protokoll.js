@@ -26,9 +26,9 @@
     if (!v) return "– Noch nicht geprüft";
     const anchors = v.anchors || {};
     if (v.ok) {
-      return `✓ Kette unverändert · ${num(v.rows)} Zeilen geprüft` +
+      return `✓ Kette unverändert · ${num(v.rows)} ${v.rows === 1 ? "Zeile" : "Zeilen"} geprüft` +
         (v.redacted ? ` · ${num(v.redacted)} davon geschwärzt` : "") +
-        (anchors.checked ? ` · ${num(anchors.checked)} Tagesanker stimmen` : "");
+        (anchors.checked ? ` · ${num(anchors.checked)} Tagesanker ${anchors.checked === 1 ? "stimmt" : "stimmen"}` : "");
     }
     if (v.firstBrokenId) return `! Kette verändert ab Zeile ${v.firstBrokenId} — Einträge ab dort sind nicht mehr belegt`;
     if (anchors.broken) return `! Tagesanker vom ${germanDay(anchors.firstBrokenDay)} stimmt nicht — die Kette wurde nachträglich neu berechnet`;

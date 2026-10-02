@@ -38,6 +38,14 @@ test("Kette prüfen: Ergebnis als Wort mit Zeichen", () => {
   assert.match(P.verifyBadge({ ok: false, rows: 1, firstBrokenId: 1, anchors: {} }), /class="badge badge-danger badge-wrap"/);
 });
 
+test("Kette prüfen: Einzahl und Mehrzahl (1 Tagesanker stimmt, 2 stimmen; 1 Zeile)", () => {
+  assert.match(P.verifyText({ ok: true, rows: 5, anchors: { checked: 1, broken: 0 } }), /· 1 Tagesanker stimmt$/);
+  assert.match(P.verifyText({ ok: true, rows: 5, anchors: { checked: 2, broken: 0 } }), /· 2 Tagesanker stimmen$/);
+  assert.match(P.verifyText({ ok: true, rows: 1, anchors: {} }), /· 1 Zeile geprüft$/);
+  assert.match(P.verifyText({ ok: true, rows: 0, anchors: {} }), /· 0 Zeilen geprüft$/);
+  assert.ok(!P.verifyText({ ok: true, rows: 5, anchors: { checked: 1 } }).includes("1 Tagesanker stimmen"));
+});
+
 test("Ergebnis-Etikett: ein ganzer Satz darf umbrechen (zentrale .badge-wrap, kein App-CSS)", () => {
   const tokens = fs.readFileSync(path.join(__dirname, "..", "..", "shared", "tokens.css"), "utf8");
   const base = tokens.match(/\n\.badge \{[^}]*\}/)[0];
