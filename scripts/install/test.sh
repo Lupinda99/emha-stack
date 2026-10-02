@@ -366,6 +366,15 @@ pruefe_wahr   "README bleibt"      test -f "$TMP/stack/caddy/extra/README.md"
 pruefe_wahr   "zweiter Lauf ist harmlos" extra_caddyfiles_entfernen "$TMP/stack"
 pruefe_wahr   "fehlendes Verzeichnis ist harmlos" extra_caddyfiles_entfernen "$TMP/gibtsnicht"
 
+# --- 12. frage mit --yes ------------------------------------------------------------------------------
+
+echo "== frage mit --yes"
+OPT_JA=1
+pruefe "--yes nimmt die Vorgabe ohne Terminal" "Interne Tools & Dienste" "$(frage "Untertitel" "Interne Tools & Dienste" </dev/null)"
+pruefe_falsch "--yes ohne Vorgabe bricht ohne Terminal ab" bash -c 'source "$REPO/scripts/install/lib.sh"; OPT_JA=1; frage "Domain" </dev/null'
+OPT_JA=0
+pruefe_falsch "ohne --yes und ohne Terminal: Abbruch" bash -c 'source "$REPO/scripts/install/lib.sh"; OPT_JA=0; frage "Untertitel" "x" </dev/null'
+
 # --- Ergebnis ---------------------------------------------------------------------------------------------
 
 echo ""
