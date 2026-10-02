@@ -62,7 +62,6 @@ const requestContext = require("./request-context");
 const trash = require("./trash");
 const { idParam } = require("./id-param");
 const { parseBulkLocationTarget } = require("./lib/bulk-location");
-const { parseModelJson } = require("./llm-json");
 const anthropicGuard = require("./lib/anthropic-guard");
 const { computeAssetVersion, versionAssetUrls } = require("./lib/asset-version");
 const PDFDocument = require("pdfkit");
@@ -7111,8 +7110,10 @@ async function assistantDeviceOfCustomer(customerId, device) {
 }
 
 // Gerätename → Schlüssel innerhalb eines Kunden (Übergaben des Assistenten, assistant-handoff.js
-// nameResolvers): genau ein Gerät mit diesem Namen (ohne Groß-/Kleinschreibung) → { key }; mehrere
-// oder nur ähnliche → { candidates } für die Rückfrage; nichts → null.
+// nameResolvers): genau ein Gerät mit diesem Namen (ohne Groß-/Kleinschreibung) oder genau ein
+// Teiltreffer → { key }; mehrere → { candidates } für die Rückfrage; nichts → null
+// (assistantForeign.pickByName).
+const likePattern = (text) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
 async function assistantDeviceByName(customerId, name) {
   const text = String(name || "").trim();
   if (!text) return null;
@@ -7125,13 +7126,32 @@ async function assistantDeviceByName(customerId, name) {
        FROM devices d JOIN racks r ON r.id = d.rack_id
       WHERE r.customer_id = $1 AND d.name ILIKE '%' || $3 || '%'
       ORDER BY 3 DESC, 2 LIMIT 6`,
-    [customerId, text, text.replace(/[\\%_]/g, (c) => `\\${c}`)]
+    [customerId, text, likePattern(text)]
   );
-  const exact = rows.filter((r) => r.exact);
-  if (exact.length === 1) return { key: exact[0].key };
-  const list = exact.length ? exact : rows;
-  const names = list.map((r) => r.name);
-  return { candidates: list.map((r) => (names.filter((n) => n === r.name).length > 1 ? `${r.name} (${r.key})` : r.name)) };
+  return assistantForeign.pickByName(rows, text);
+}
+
+// Zahl statt Schlüssel (das Modell liest device_id=5 aus der Schrankliste): Schrankgerät r<n> des
+// Kunden, sonst allgemeines Gerät g<n> des Kunden, sonst null.
+async function assistantDeviceByNumber(customerId, n) {
+  if (!Number.isInteger(n) || n <= 0) return null;
+  for (const key of [`r${n}`, `g${n}`]) {
+    if (await assistantDeviceOfCustomer(customerId, { key })) return { key };
+  }
+  return null;
+}
+
+// Kundenname → lokale Kundennummer (dieselbe Menge wie die Kundenliste im Prompt: deleted_at IS NULL).
+async function assistantCustomerByName(name) {
+  const text = String(name || "").trim();
+  if (!text) return null;
+  const { rows } = await pool.query(
+    `SELECT id::text AS key, name, lower(btrim(name)) = lower($1) AS exact
+       FROM customers WHERE deleted_at IS NULL AND name ILIKE '%' || $2 || '%'
+      ORDER BY 3 DESC, 2 LIMIT 6`,
+    [text, likePattern(text)]
+  );
+  return assistantForeign.pickByName(rows, text);
 }
 
 function assistantRateLimited(req) {
@@ -7236,7 +7256,7 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         context +
         assistantForeign.deviceContextText(openDevice) +
         "\nRegeln:\n" +
-        "- Antworte AUSSCHLIESSLICH mit validem JSON, kein Markdown drumherum.\n" +
+        "- Antworte AUSSCHLIESSLICH mit validem JSON — kein Markdown, keine ```-Zäune, kein Text davor oder danach.\n" +
         "- Erfinde NIEMALS eine ID, die nicht oben im Kontext steht.\n" +
         "- Nenne in description und message NIE interne IDs (wie customer_id=33 oder port_a_id=4) — nur Namen, " +
         "die ein Mensch kennt. IDs gehören ausschließlich in params.\n" +
@@ -7248,24 +7268,27 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         '"description": "<eine für Menschen verständliche Zusammenfassung auf Deutsch, was passieren würde>", ' +
         '"params": {...}}';
     const ask = async (turns) => {
-      const msg = await anthropic.messages.create({ model: "claude-haiku-4-5-20251001", max_tokens: 800, system, messages: turns });
+      const msg = await anthropic.messages.create({ model: "claude-haiku-4-5-20251001", max_tokens: 1000, system, messages: turns });
       return ((msg.content && msg.content[0] && msg.content[0].text) || "").trim();
     };
     const turns = [...history, { role: "user", content: message }];
     let raw = await ask(turns);
-    let parsed = parseModelJson(raw);
+    // Zäune, Vorrede, rohe Umbrüche und Kommas zu viel repariert die Bibliothek; eine abgeschnittene
+    // Antwort zählt nur als Übergabe (Vorbefüllung), nie als eigene Aktion (Live-Check 2026-10-02).
+    // Protokolliert wird nur die FORM der Antwort, nie ihr Inhalt (Kundendaten).
+    let parsed = ASSISTANT_HANDOFF.parseAssistantJson(raw);
     // Nicht verwertbar: EINMAL mit dem ausdrücklichen Hinweis „nur JSON“ nachfragen. Der zweite
     // Aufruf zählt im Mengenbegrenzer mit — ist das Kontingent erschöpft, bleibt es bei der Meldung.
     if (!parsed && !assistantRateLimited(req)) {
-      console.error("assistant JSON parse failed, retrying once; raw model output was:", raw.slice(0, 500));
+      console.warn(`doku: Assistent-Antwort war kein JSON, frage einmal nach ${JSON.stringify(ASSISTANT_HANDOFF.describeModelText(raw))}`);
       raw = await ask([...turns, { role: "assistant", content: raw.slice(0, 2000) || "(leer)" }, { role: "user", content: ASSISTANT_JSON_RETRY }]);
-      parsed = parseModelJson(raw);
+      parsed = ASSISTANT_HANDOFF.parseAssistantJson(raw);
     }
     if (!parsed) {
       // Kaputte oder abgeschnittene Modellantwort weich abfangen statt als 500 zu enden (Bauregel
       // 17): die Anfrage war legitim, nur die Antwort nicht verwertbar. Gleiche Form wie eine
       // ehrliche Rückfrage, damit das Widget sie ohne Sonderfall anzeigt.
-      console.error("assistant JSON parse failed, raw model output was:", raw.slice(0, 500));
+      console.error(`doku: Assistent-Antwort war kein JSON ${JSON.stringify(ASSISTANT_HANDOFF.describeModelText(raw))}`);
       return res.json({
         understood: false,
         message: "Die Antwort des Assistenten war nicht verwertbar. Bitte die Anfrage anders formulieren oder erneut versuchen.",
@@ -7277,16 +7300,23 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
 
     // Aktion einer ANDEREN App („know.create_entry“): Übergabe statt API-Aufruf. Name und Parameter
     // gegen den Katalog geprüft, URL aus Slug + DOMAIN gebaut — nie aus dem Modelltext (Paket P5).
+    const scoped = Number.isInteger(scopeCustomerId);
     const handoffBody = await assistantForeign.handoffResponse({
-      parsed, entries: assistantEntries, domain: DOMAIN,
+      parsed, entries: assistantEntries, domain: DOMAIN, log: console,
       // Dieselbe Menge wie die Kundenliste im Prompt (buildAssistantContext: deleted_at IS NULL) — nie
       // eine Kennung, die das Modell nicht gesehen haben kann.
       centralIdOf: async (localId) => {
         const { rows } = await pool.query(`SELECT central_id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [localId]);
         return rows[0] && rows[0].central_id ? String(rows[0].central_id) : null;
       },
-      // Gerätename statt Schlüssel: nur innerhalb des Kunden im Blick, sonst Rückfrage.
-      deviceByName: Number.isInteger(scopeCustomerId) ? (name) => assistantDeviceByName(scopeCustomerId, name) : null,
+      customerByName: assistantCustomerByName,
+      // Gerät (Name, Zahl, „dieses Gerät“) nur innerhalb des Kunden im Blick; ein Schlüssel, der nicht
+      // zu ihm gehört, fällt weg. Ohne Kunde im Blick gibt es keine Geräteauflösung.
+      openDevice,
+      scopeCustomerId: scoped ? scopeCustomerId : null,
+      deviceByName: scoped ? (name) => assistantDeviceByName(scopeCustomerId, name) : null,
+      deviceByNumber: scoped ? (n) => assistantDeviceByNumber(scopeCustomerId, n) : null,
+      deviceOfCustomer: scoped ? async (key) => ((await assistantDeviceOfCustomer(scopeCustomerId, { key })) ? key : null) : null,
     });
     if (handoffBody) return res.json(handoffBody);
 
@@ -7296,6 +7326,8 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         parsed.params && typeof parsed.params === "object" ? parsed.params : {}
       );
       if (!validParams) {
+        // Protokoll mit Aktion und Feldnamen, nie Werten (Live-Check 2026-10-02).
+        console.warn(`doku: Assistent-Vorschlag abgelehnt ${JSON.stringify(ASSISTANT_HANDOFF.rejectionInfo({ key: parsed.action, params: parsed.params, result: { error: "invalid_params" } }))}`);
         return res.json({
           understood: false,
           message: "Der Assistent hat ungültige Parameter für diese Aktion vorgeschlagen. Bitte die Anfrage präziser formulieren.",

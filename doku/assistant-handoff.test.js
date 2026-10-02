@@ -73,9 +73,11 @@ test("handoffResponse: unbekannter Name, eigene App, Prototyp-Namen → abgelehn
   assert.equal(await foreign.handoffResponse({ ...base, parsed: { understood: true, action: "know.__proto__", params: {} } }), null);
 });
 
-test("handoffResponse: zu lange oder fehlende Pflicht-Parameter → abgelehnt; erfundene customer_id fällt weg", async () => {
+test("handoffResponse: fehlende Pflicht-Parameter → abgelehnt; zu langer Titel gekürzt; erfundene customer_id fällt weg", async () => {
+  // Live-Check 2026-10-02: Übergaben sind Vorbefüllung — ein zu langer Freitext wird gekürzt.
   const long = await foreign.handoffResponse({ ...base, parsed: { understood: true, action: "know.create_entry", params: { title: "x".repeat(300) } } });
-  assert.equal(long.understood, false);
+  assert.equal(long.kind, "handoff");
+  assert.ok(new URL(long.url).searchParams.get("title").length <= 200);
   const missing = await foreign.handoffResponse({ ...base, parsed: { understood: true, action: "know.create_entry", params: {} } });
   assert.equal(missing.understood, false);
   const invented = await foreign.handoffResponse({ ...base, parsed: { understood: true, action: "know.create_entry", params: { title: "t", customer: 999 } } });
@@ -125,10 +127,14 @@ test("handoffResponse: Gerätename wird innerhalb des Kunden zum Schlüssel, meh
   const many = await foreign.handoffResponse({ ...base, deviceByName, parsed: parsed("PC") });
   assert.equal(many.understood, false);
   assert.match(many.message, /Welches Gerät meinst du mit „PC“\? In Frage kommen: PC-LAGER, PC-EMPFANG\./);
+  // Unbekannt (Gerät optional): Karte ohne Gerät, mit Hinweis statt Ablehnung (Live-Check 2026-10-02).
   const none = await foreign.handoffResponse({ ...base, deviceByName, parsed: parsed("Toaster") });
-  assert.match(none.message, /Ein Gerät „Toaster“ finde ich hier nicht/);
-  // Ohne Kunde im Blick (kein deviceByName) bleibt es bei der Ablehnung wie bisher.
+  assert.equal(none.kind, "handoff");
+  assert.equal(none.params.device, undefined);
+  assert.match(none.notice, /Gerät „Toaster“ habe ich nicht zugeordnet/);
+  // Ohne Kunde im Blick (kein deviceByName) gibt es keine Auflösung: der Name fällt ebenso mit Hinweis weg.
   const plain = await foreign.handoffResponse({ ...base, parsed: parsed("PC-LAGER") });
-  assert.equal(plain.understood, false);
-  assert.equal(plain.message, H.FAIL_MESSAGES.invalid_params);
+  assert.equal(plain.kind, "handoff");
+  assert.equal(plain.params.device, undefined);
+  assert.match(plain.notice, /PC-LAGER/);
 });
