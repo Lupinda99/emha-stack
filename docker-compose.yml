@@ -32,10 +32,6 @@ networks:
     external: true
   internal:
     internal: true
-  # Verbindung zum Staging-Stack (Kap. 157): nur der Caddy hängt daran und reicht *.staging.emha.app
-  # an staging-caddy-1 weiter. Anlegen mit: docker network create staging-link
-  staging-link:
-    external: true
 
 volumes:
   caddy_data:
@@ -152,12 +148,15 @@ services:
       # Ops-Console (2026-09-22): drittes Geheimnis fuer /api/console/*, das NUR Caddy und
       # customers kennen — siehe Snippet console_api in caddy/Caddyfile. Bewusst in keiner App.
       CONSOLE_PROXY_SECRET: ${CONSOLE_PROXY_SECRET}
+      # Dev-Server ohne oeffentliche Erreichbarkeit (docs/betrieb/staging.md): local_certs schaltet
+      # Caddy auf interne Zertifikate; leer (Produktiv, Kunde) = Let's Encrypt.
+      CADDY_DEV_TLS: ${CADDY_DEV_TLS:-}
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      # Installationsspezifische Zusatzbloecke (bei emha die Staging-Kante); die Haupt-Caddyfile
+      # Installationsspezifische Zusatzbloecke (nicht versioniert); die Haupt-Caddyfile
       # importiert /etc/caddy/extra/*.Caddyfile, ein leeres Verzeichnis ist in Ordnung.
       - ./caddy/extra:/etc/caddy/extra:ro
       - caddy_data:/data
@@ -165,7 +164,6 @@ services:
       - caddy_logs:/var/log/caddy
     networks:
       - web
-      - staging-link
     depends_on:
       - dashboard
 
@@ -783,9 +781,8 @@ services:
 
   # Kunden-Site-Hosting (sites.emha.app, siehe docs/superpowers/specs/2026-09-17-client-sites-
   # hosting-design.md). Bewusst OHNE Internal-Auth-Middleware/emha-CSP -- liefert fremden,
-  # oeffentlichen Kundencode aus, keine SSO-gebundene interne Oberflaeche. Beide Datenverzeichnisse
-  # liegen ausserhalb von Git; der zweite (Staging-)Mount dient nur dem /ask-Endpunkt fuer
-  # On-Demand-TLS der *.sites.staging.emha.app-Domains (Prod-Caddy haengt nicht am Staging-Netz).
+  # oeffentlichen Kundencode aus, keine SSO-gebundene interne Oberflaeche. Das Datenverzeichnis
+  # liegt ausserhalb von Git.
   sites-gateway:
     <<: *service-hardening
     build: ./sites
@@ -805,9 +802,6 @@ services:
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       SERVICE_AUTH_STRICT: ${SERVICE_AUTH_STRICT:-}
       SITE_DOMAIN_SUFFIX: .sites.${DOMAIN}
-      # emha-spezifisch (Staging-Delegation); bei einem Kunden ohne Staging-Stack wirkungslos.
-      STAGING_DELEGATE_SUFFIX: .sites.staging.${DOMAIN}
-      STAGING_DATA_DIR: /data/sites-staging-readonly
       # Kontaktformular (Ziel 2, Paket P): Versand ausschliesslich ueber den zentralen
       # Mail-Konnektor (sites/lib/stack-mail.js, byteidentische Kopie von
       # settings/client/stack-mail.js). Beide Werte existieren bereits fuer andere Apps (siehe
@@ -824,7 +818,6 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
     volumes:
       - /opt/client-sites:/data/sites:ro
-      - /opt/client-sites-staging:/data/sites-staging-readonly:ro
       - /opt/client-sites/.inbox:/data/inbox:rw
     networks:
       - web

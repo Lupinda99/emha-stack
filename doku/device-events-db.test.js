@@ -21,7 +21,7 @@ if (!enabled) {
   const lib = require("./lib/stack-events");
   const dokuEvents = require("./lib/doku-events");
   const demoCustomers = require("./lib/demo-customers");
-  let db, q;
+  let db, q, emitter;
   const ids = {};
   const quiet = { log() {}, warn() {}, error() {} };
   let seq = 0;
@@ -37,13 +37,19 @@ if (!enabled) {
       [cid, gid, host, `dev-ev-${seq}`, status, pending ? new Date() : null])).rows[0];
   };
   const rows = async (agentId) => (await q(`SELECT kind, summary, detail FROM rmm_device_events WHERE agent_id = $1 ORDER BY kind, id`, [agentId])).rows;
-  const outbox = async () => (await q(`SELECT payload_json FROM event_outbox ORDER BY created_at, event_id`)).rows.map((r) => JSON.parse(r.payload_json));
+  // Der pg-Adapter schreibt die Outbox asynchron (stack-events.js: emit() kehrt vor dem INSERT zurück);
+  // emitter.flush() wartet die offenen Schreibvorgänge ab — sonst hängt das Ergebnis von der Last ab
+  // (auf emha01 mit 11 parallelen Testdateien schlug es fehl, auf dem VPS nie).
+  const outbox = async () => {
+    await emitter.flush();
+    return (await q(`SELECT payload_json FROM event_outbox ORDER BY created_at, event_id`)).rows.map((r) => JSON.parse(r.payload_json));
+  };
   const list = (...items) => ({ software: items.map(([name, version, publisher = "Hersteller"]) => ({ name, version, publisher })) });
 
   before(async () => {
     db = await freshDb();
     q = (sql, params) => db.pool.query(sql, params);
-    const emitter = lib.createEventEmitter({ app: "doku", adapter: lib.pgOutbox(db.pool), log: quiet, reportIntervalMs: 0, fetchImpl: async () => { throw new Error("kein Kundenstamm"); } });
+    emitter = lib.createEventEmitter({ app: "doku", adapter: lib.pgOutbox(db.pool), log: quiet, reportIntervalMs: 0, fetchImpl: async () => { throw new Error("kein Kundenstamm"); } });
     await emitter.start();
     dokuEvents.useForTests({ emitter, pool: db.pool, base: "https://doku.example.test" });
     demoCustomers.reset();

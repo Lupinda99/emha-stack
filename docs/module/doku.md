@@ -2073,10 +2073,11 @@ Instanz auf den VPS, ohne Staging oder Produktion anzufassen:
   API-Testabschnitt in `scripts/ci.sh`, nur mit dem Arbeitsbaum statt `HEAD`. Ein neues Modul muss
   dafür in der `COPY`-Liste des `doku/Dockerfile` stehen.
 - **`scripts/dev/doku-dev-up.sh [--fresh|--down]`** startet eine laufende Entwicklungsinstanz
-  gegen `doku_dev`, eine **Wegwerf-Kopie der Staging-Datenbank** (`CREATE DATABASE doku_dev
-  TEMPLATE doku` auf `staging-postgresql`) mit einem lokalen Entwicklungs-Proxy statt Caddy/
+  gegen `doku_dev`, eine **Wegwerf-Kopie der doku-Datenbank des Dev-Servers emha01** (`CREATE
+  DATABASE doku_dev TEMPLATE doku` auf `stack-postgresql-1` dort; bis 2026-10-02 Staging auf dem
+  VPS) mit einem lokalen Entwicklungs-Proxy statt Caddy/
   Authentik davor, erreichbar über einen SSH-Tunnel auf `http://localhost:8099`. `--fresh` kopiert
-  `doku_dev` zusätzlich neu aus Staging (nötig, wenn sich eine bereits angewendete Migration
+  `doku_dev` zusätzlich neu aus der Vorlage (nötig, wenn sich eine bereits angewendete Migration
   geändert hat — `initDb()` lehnt eine veränderte Prüfsumme sonst zu Recht ab), `--down` stoppt den
   Container und löscht `doku_dev` wieder. Geheimnisse (`DOKU_ENCRYPTION_KEY`, Postgres-Passwort)
   liest der VPS in-process aus `/opt/stack-staging/.env`; sie stehen nie in argv oder Ausgabe.

@@ -273,8 +273,8 @@ export FAKE_NETZ_VORHANDEN=1 DOCKER_LOG="$TMP/docker.log"
 netz_anlegen web >/dev/null
 pruefe_falsch "vorhandenes Netz wird nicht neu angelegt" grep -q "network create" "$DOCKER_LOG"
 export FAKE_NETZ_VORHANDEN=0
-netz_anlegen staging-link >/dev/null
-pruefe_wahr "fehlendes Netz wird angelegt" grep -q "network create staging-link" "$DOCKER_LOG"
+netz_anlegen web >/dev/null
+pruefe_wahr "fehlendes Netz wird angelegt" grep -q "network create web" "$DOCKER_LOG"
 
 # --- 8. Cron ---------------------------------------------------------------------------------------
 
@@ -358,13 +358,22 @@ export FAKE_PSQL_STDIN="" FAKE_PG_ROLLE="" FAKE_PG_DB=""
 
 echo "== caddy/extra leeren"
 mkdir -p "$TMP/stack/caddy/extra"
-: > "$TMP/stack/caddy/extra/emha-staging-edge.Caddyfile"
+: > "$TMP/stack/caddy/extra/alte-kante.Caddyfile"
 : > "$TMP/stack/caddy/extra/README.md"
 extra_caddyfiles_entfernen "$TMP/stack" >/dev/null
-pruefe_falsch "Caddyfile ist weg"  test -f "$TMP/stack/caddy/extra/emha-staging-edge.Caddyfile"
+pruefe_falsch "Caddyfile ist weg"  test -f "$TMP/stack/caddy/extra/alte-kante.Caddyfile"
 pruefe_wahr   "README bleibt"      test -f "$TMP/stack/caddy/extra/README.md"
 pruefe_wahr   "zweiter Lauf ist harmlos" extra_caddyfiles_entfernen "$TMP/stack"
 pruefe_wahr   "fehlendes Verzeichnis ist harmlos" extra_caddyfiles_entfernen "$TMP/gibtsnicht"
+
+# --- 12. frage mit --yes ------------------------------------------------------------------------------
+
+echo "== frage mit --yes"
+OPT_JA=1
+pruefe "--yes nimmt die Vorgabe ohne Terminal" "Interne Tools & Dienste" "$(frage "Untertitel" "Interne Tools & Dienste" </dev/null)"
+pruefe_falsch "--yes ohne Vorgabe bricht ohne Terminal ab" bash -c 'source "$REPO/scripts/install/lib.sh"; OPT_JA=1; frage "Domain" </dev/null'
+OPT_JA=0
+pruefe_falsch "ohne --yes und ohne Terminal: Abbruch" bash -c 'source "$REPO/scripts/install/lib.sh"; OPT_JA=0; frage "Untertitel" "x" </dev/null'
 
 # --- Ergebnis ---------------------------------------------------------------------------------------------
 

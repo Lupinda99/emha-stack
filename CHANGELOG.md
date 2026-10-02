@@ -100,6 +100,15 @@ Signaturspalten), 070 (Vertrauensliste, Sperrprotokoll der Automatik), 076 (`rmm
   Köder-Alarme, die am Vorfall hängen; die Arbeitsliste führt von jedem Köder-Alarm zu seinem Vorfall.
 - Aufbewahrung: Köder-Treffer solange der Vorfall offen ist und ein Jahr danach.
 
+### Dev-Server emha01 (2026-10-02): Staging-Overlay entfernt
+
+Staging, CI und die `/opt/work`-Klone liegen jetzt auf dem Dev-Server emha01 (1:1-Klon von Prod unter
+eigener Domain, `docs/betrieb/staging.md`); der Produktiv-VPS ist allein Produktion. Entfernt:
+`docker-compose.staging.yml`, `scripts/staging/`, `caddy/extra/emha-staging-edge.Caddyfile`, das
+Netz `staging-link` am Caddy, die Staging-Delegation am sites-gateway und der zweite Caddyfile-Lauf in
+`scripts/ci.sh`. Neu: `CADDY_DEV_TLS=local_certs` in `.env` schaltet Caddy auf interne Zertifikate
+(Dev-Server im LAN); `scripts/dev/doku-dev-up.sh` arbeitet gegen emha01.
+
 ### Welle G (2026-10-02): Grundschutz, Wartungsserien, Qualitätspaket Service Desk, Härtung
 
 Aus den Paketen G2 Grundschutz, G1 Wartung-Delta, Q1 Qualität Service Desk und H1 Härtung klein.

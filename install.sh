@@ -33,19 +33,8 @@ fi
 if [ "$OPT_HILFE" = "1" ]; then hilfe; exit 0; fi
 
 # --- Eingaben --------------------------------------------------------------------------------
-# Ohne --yes und ohne vollständige Optionen wird gefragt. Ohne Terminal geht das nicht, dann
-# müssen alle Werte als Optionen kommen.
-
-frage() { # frage <text> [vorgabe] -> Antwort auf stdout, Eingabeaufforderung auf stderr
-  local text="$1" vorgabe="${2:-}" antwort
-  if [ ! -t 0 ]; then
-    abbruch "Kein Terminal für die Rückfrage \"$text\"." \
-            "Alle Werte als Optionen übergeben, siehe ./install.sh --help"
-  fi
-  if [ -n "$vorgabe" ]; then printf '%s [%s]: ' "$text" "$vorgabe" >&2; else printf '%s: ' "$text" >&2; fi
-  read -r antwort
-  printf '%s\n' "${antwort:-$vorgabe}"
-}
+# Ohne --yes und ohne vollständige Optionen wird gefragt (frage aus lib.sh). Ohne Terminal geht das
+# nicht, dann müssen alle Werte als Optionen kommen; mit --yes gilt die Vorgabe.
 
 # Eine bereits vorhandene .env liefert die Vorgaben für den zweiten Lauf.
 ENV_DATEI="$STACK_DIR/.env"
@@ -140,10 +129,8 @@ fi
 # --- 4. Host vorbereiten -----------------------------------------------------------------------
 
 schritt "Docker-Netze"
-# Beide sind in docker-compose.yml als extern deklariert. staging-link bleibt beim Kunden leer,
-# muss aber existieren, weil der Caddy-Dienst daran hängt.
+# "web" ist in docker-compose.yml als extern deklariert und muss vor dem Start existieren.
 netz_anlegen web
-netz_anlegen staging-link
 
 schritt "Verzeichnisse auf dem Host"
 for eintrag in $HOST_VERZEICHNISSE; do

@@ -27,8 +27,9 @@ hinterlegt ist:
   origin  git@github-emha:Lupinda99/emha-stack.git
   ```
 
-  Jeder Checkout (`/opt/stack`, `/opt/stack-staging`, jeder `/opt/work/<paket>`-Worktree) nutzt
-  denselben Alias und denselben Deploy-Key.
+  Jeder Checkout (`/opt/stack`, jeder `/opt/work/<paket>`-Worktree) nutzt denselben Alias und
+  denselben Deploy-Key. Der Dev-Server emha01 hat einen eigenen Deploy-Key unter demselben
+  Alias und Pfad (siehe [staging.md](staging.md)).
 
 ## Pre-Push-Hook = volle CI
 
@@ -48,6 +49,6 @@ Remote — ein Force-Push würde ihnen die Historie unter den Füßen wegziehen.
 
 ## Worktrees
 
-`/opt/stack` und `/opt/stack-staging` sind geteilte Arbeitsbäume paralleler Sessions: dort nie
+`/opt/stack` (auf dem VPS wie auf emha01) ist ein geteilter Arbeitsbaum paralleler Sessions: dort nie
 `git pull`/`checkout <branch>`, nur pfadbezogen `git checkout <ref> -- <app>/`. Für neue Arbeit
 `/opt/work/<paket>` als eigener Worktree auf `feat/<paket>`, von `origin/main` abgezweigt.

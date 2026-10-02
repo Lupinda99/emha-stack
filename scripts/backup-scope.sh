@@ -14,8 +14,6 @@ BACKUP_VOLUMES="authentik_media know_uploads speak_library share_files doku_uplo
 # siehe docs/superpowers/specs/2026-09-17-client-sites-hosting-design.md). Kein "stack_"-Praefix,
 # das sind eigenstaendige Verzeichnisse auf dem Host, keine Docker-Volumes -- der Restore-Test
 # vergleicht deshalb nicht automatisch dagegen, nur backup.sh liest diese Variable.
-# /opt/client-sites-staging ist bewusst NICHT dabei: Test-/Entwurfsdaten, gleiche Konvention wie
-# die uebrigen Staging-Secrets.
 BACKUP_HOST_PATHS="/opt/client-sites"
 
 # Bewusst NICHT gesichert — jeder Eintrag mit Begründung, sonst weiß in einem Jahr niemand mehr,
