@@ -12,6 +12,7 @@
 const { loadActiveWindows, isInMaintenance } = require("./maintenance");
 const { visibleCustomerSql } = require("./customer-visibility");
 const { loadDependencyMap, consequenceOfMap } = require("./dependencies");
+const { FAILED_BEAT_PREFIX } = require("./heartbeat");
 
 // Fristen für Zertifikate und Domains. Beides sind Kalenderereignisse, keine Ausfälle: drei Tage
 // vorher ist es kritisch (danach steht der Dienst still), vierzehn Tage vorher eine Warnung.
@@ -190,7 +191,7 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
       // selbst gestört ist, ist dies eine FOLGE — kein eigener Alarm (lib/scheduler.js), hier nur
       // die Anzeige: leiser (severity "info", wie eine Quittierung) und mit Ursache im Text.
       const consequence = consequenceOfMap(depMap, row.id);
-      const rawProblem = row.kind === "heartbeat" ? `Kein Signal — ${row.last_detail || "überfällig"}` : `Nicht erreichbar — ${row.last_detail || "Prüfung fehlgeschlagen"}`;
+      const rawProblem = row.kind === "heartbeat" ? (String(row.last_detail || "").startsWith(FAILED_BEAT_PREFIX) ? row.last_detail : `Kein Signal — ${row.last_detail || "überfällig"}`) : `Nicht erreichbar — ${row.last_detail || "Prüfung fehlgeschlagen"}`;
       alerts.push(
         applySuppression({
           ...base,

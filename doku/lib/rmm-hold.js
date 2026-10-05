@@ -15,8 +15,10 @@
 //   agent-remove   UNINSTALL_AGENT
 //   mass           Massenaktion oder Joblauf von Hand mit mehr als MASS_LIMIT Zielen
 //   agent-revoke / profile-revoke / job / setting-off  (eigene Wege, siehe Aufrufer)
-// Automatik (Jobs per Zeitplan, Patch, Checks, Auto-Remediation) wird nie gehalten; stattdessen
-// wird die Anlage/Änderung eines riskanten Jobs gehalten (kind 'job').
+// Automatik (Jobs per Zeitplan, Patch, Checks, Auto-Remediation, Automatik-Regeln) wird nie gehalten;
+// stattdessen wird die Anlage/Änderung eines riskanten Jobs (kind 'job'), eines Checks mit neuem
+// Skript (kind 'check') und einer Automatik-Regel mit Geräte-Aktion (kind 'automation_rule',
+// automation-routes.js, Migration 078) gehalten.
 //
 // Durchgesetzt wird das Halten im Datenmodell: ein gehaltener Befehl steht auf 'held' und damit in
 // keiner Zustellabfrage (agent-api.js fragt nur queued/delivered ab). Nur releaseDue() setzt ihn nach
@@ -54,13 +56,14 @@ const RISK_LABELS = {
   check: "Check mit Skript, das bei einem Kunden noch nie erfolgreich lief",
   "reboot-request": "Neustart-Rückfrage an einen Server",
   "setting-off": "Bedenkzeit ausschalten",
+  "automation-rule": "Automatik-Regel mit Geräte-Aktion angelegt, geändert oder eingeschaltet",
 };
 
 // Wer einen Antrag abbrechen darf: dasselbe Recht, das die Aktion selbst braucht (Admins haben alle).
 const CANCEL_PERMISSION = {
   job_run: "rmm.jobs.edit", job: "rmm.jobs.edit", check: "rmm.checks.edit",
   agent_revoke: "rmm.agent.revoke", agent_retire: "rmm.agent.revoke", profile_revoke: "rmm.agent.revoke",
-  reboot_request: "rmm.command.reboot", setting_off: "rmm.flags.edit",
+  reboot_request: "rmm.command.reboot", setting_off: "rmm.flags.edit", automation_rule: "rmm.automation.edit",
 };
 
 // Laufzeit-Abhängigkeiten (server.js setzt sie beim Start, Tests eigene).
@@ -322,6 +325,9 @@ async function cancelHold(db, id, { user, reason = "", logAudit = state.logAudit
   } else if (hold.kind === "check") {
     // Wie beim Job: der Check bleibt, ist aber aus — ein Mensch muss ihn bewusst wieder einschalten.
     await db.query(`UPDATE rmm_checks SET hold_id = NULL, enabled = false WHERE hold_id = $1`, [hold.id]);
+  } else if (hold.kind === "automation_rule") {
+    // Wie Check und Job: die Regel bleibt, ist aber aus — ein Mensch muss sie bewusst wieder einschalten.
+    await db.query(`UPDATE rmm_automation_rules SET hold_id = NULL, enabled = false, updated_at = now() WHERE hold_id = $1`, [hold.id]);
   }
   if (logAudit) {
     await logAudit(db, {
@@ -382,6 +388,10 @@ async function runAction(db, hold, { logAudit }) {
       const r = await db.query(`UPDATE rmm_checks SET hold_id = NULL WHERE hold_id = $1`, [hold.id]);
       if (!r.rowCount) return { error: "Check inzwischen gelöscht oder erneut geändert." };
       return { invalidateWatch: true, note: r.rowCount > 1 ? `${r.rowCount} Checks aktiv` : "" };
+    }
+    case "automation_rule": {
+      const r = await db.query(`UPDATE rmm_automation_rules SET hold_id = NULL WHERE hold_id = $1`, [hold.id]);
+      return r.rowCount ? {} : { error: "Regel inzwischen gelöscht oder erneut geändert." };
     }
     case "setting_off":
       await db.query(

@@ -780,19 +780,22 @@ function markAttentionPerms(items) {
 // Gerätename im Befund „Fernsteuerung nicht abgleichbar“: das dokumentierte Gerät, sonst der Rechnername des Agenten
 // (nur Name, nie IP oder Kennung). Dieselbe Formel in der Abfrage der Queue und der Geräteliste (lib/device-search-queries.js).
 const MESH_DEVICE_NAME_SQL = "COALESCE(NULLIF(btrim(gd.name), ''), NULLIF(btrim(a.hostname), ''), 'Agent ' || a.id::text)";
-// „PC-A, PC-B“ oder „PC-A, PC-B, PC-C und 4 weitere“; null ohne Namen.
-// Ein Agent ohne Eintrag unter den dokumentierten Geräten (`unlinkedNames`: noch nicht zugeordnet) steht nicht in der Geräteliste, auf
+// „PC-A, PC-B“ oder „PC-A, PC-B, PC-C und 4 weitere“; null ohne Namen. `entries`: je betroffenem Gerät { name, unlinked } (die Abfrage
+// unten, eine Zeile je Gerät mit Eintrag bzw. je Agent ohne Eintrag).
+// Ein Agent ohne Eintrag unter den dokumentierten Geräten (`unlinked`: noch nicht zugeordnet) steht nicht in der Geräteliste, auf
 // die der Link führt – sein Name trägt den Zusatz „(Agent ohne Geräteeintrag)“ (Nachbesserung Welle J, Befund 4). Der Zusatz hängt
+// am Eintrag selbst, nicht am Namen (Review Welle J: heißen ein Gerät und ein Agent ohne Eintrag gleich, traf er sonst beide), und
 // hinter dem gekürzten Namen, damit ein langer Rechnername ihn nicht verschluckt.
 const MESH_UNLINKED_NOTE = "Agent ohne Geräteeintrag";
-function meshDeviceNames(names, total, unlinkedNames) {
+function meshDeviceNames(entries, total) {
   const clean = (x) => String(x == null ? "" : x).replace(/\s+/g, " ").trim();
-  const list = (Array.isArray(names) ? names : []).map(clean).filter(Boolean);
+  const list = (Array.isArray(entries) ? entries : [])
+    .map((e) => ({ name: clean(e && e.name), unlinked: Boolean(e && e.unlinked) }))
+    .filter((e) => e.name);
   if (!list.length) return null;
-  const unlinked = new Set((Array.isArray(unlinkedNames) ? unlinkedNames : []).map(clean).filter(Boolean));
   const shown = list.slice(0, 3);
   const rest = Math.max(0, Number(total || list.length) - shown.length);
-  const label = (x) => `${x.slice(0, 40)}${unlinked.has(x) ? ` (${MESH_UNLINKED_NOTE})` : ""}`;
+  const label = (e) => `${e.name.slice(0, 40)}${e.unlinked ? ` (${MESH_UNLINKED_NOTE})` : ""}`;
   return `${shown.map(label).join(", ")}${rest > 0 ? ` und ${rest} weitere` : ""}`;
 }
 
@@ -875,18 +878,23 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
     // ABGEMELDETER Agent ohne Geräteeintrag (revoked/disabled/retired – dieselbe Grenze wie die Zeilen „Agent ohne Gerät“ der
     // Geräteliste und customer-tab-counts.js) steht in keiner Liste, an ihm ist nichts zu tun und sein Recht schließt der
     // Aufräumlauf nach sieben Tagen selbst ab – er zählt nicht mit. Ein aktiver Agent ohne Geräteeintrag zählt weiter (sein
-    // Fernzugriff geht nicht), wird aber benannt: `n_unlinked`/`unlinked_names` tragen ihn in den Text.
+    // Fernzugriff geht nicht), wird aber benannt: `n_unlinked` und der Merker `unlinked` je Eintrag tragen ihn in den Text.
+    // Gezählt wird je Zeile der Geräteliste (Review Welle J): ein Gerät mit Eintrag einmal, auch wenn zwei Agenten daran hängen
+    // (vorher „2 Geräte“ bei einer Listenzeile), ein Agent ohne Eintrag je Agent (je eine Zeile „Agent ohne Gerät“). `entries`:
+    // je Zeile Name und Merker, alphabetisch.
     Promise.resolve().then(() => pool.query(
-      `SELECT a.customer_id, count(DISTINCT g.agent_id)::int AS n, min(g.mesh_missing_since) AS since,
-              array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) AS names,
-              (count(DISTINCT g.agent_id) FILTER (WHERE gd.id IS NULL))::int AS n_unlinked,
-              array_agg(DISTINCT ${MESH_DEVICE_NAME_SQL} ORDER BY ${MESH_DEVICE_NAME_SQL}) FILTER (WHERE gd.id IS NULL) AS unlinked_names
-         FROM rmm_remote_grants g JOIN rmm_agents a ON a.id = g.agent_id
-         LEFT JOIN general_devices gd ON gd.id = a.general_device_id
-         JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
-        WHERE NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL
-          AND NOT (gd.id IS NULL AND (a.status IN ('revoked', 'disabled') OR a.retired_at IS NOT NULL))
-        GROUP BY a.customer_id`
+      `SELECT x.customer_id, count(*)::int AS n, min(x.since) AS since,
+              (count(*) FILTER (WHERE x.unlinked))::int AS n_unlinked,
+              jsonb_agg(jsonb_build_object('name', x.name, 'unlinked', x.unlinked) ORDER BY x.name, x.unlinked, x.ref) AS entries
+         FROM (SELECT a.customer_id, COALESCE('g' || gd.id::text, 'a' || a.id::text) AS ref, bool_and(gd.id IS NULL) AS unlinked,
+                      min(${MESH_DEVICE_NAME_SQL}) AS name, min(g.mesh_missing_since) AS since
+                 FROM rmm_remote_grants g JOIN rmm_agents a ON a.id = g.agent_id
+                 LEFT JOIN general_devices gd ON gd.id = a.general_device_id
+                 JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+                WHERE NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL
+                  AND NOT (gd.id IS NULL AND (a.status IN ('revoked', 'disabled') OR a.retired_at IS NOT NULL))
+                GROUP BY a.customer_id, COALESCE('g' || gd.id::text, 'a' || a.id::text)) x
+        GROUP BY x.customer_id`
     )).catch(() => ({ rows: [] })),
   ]);
 
@@ -1120,7 +1128,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       severity: "warning",
       module: "doku",
       customer: attentionCustomer(index, m.customer_id),
-      object: { type: "Fernsteuerung", label: meshDeviceNames(m.names, n, m.unlinked_names) || devices, url },
+      object: { type: "Fernsteuerung", label: meshDeviceNames(m.entries, n) || devices, url },
       problem: unlinked === 0 ? `${devices} nicht abgleichbar (Fernsteuerung)`
         : linked === 0 ? `${unlinked} ${unlinked === 1 ? "Agent" : "Agenten"} ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)`
         : `${devices} nicht abgleichbar (Fernsteuerung), davon ${unlinked} ${unlinked === 1 ? "Agent" : "Agenten"} ohne Geräteeintrag`,

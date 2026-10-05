@@ -132,6 +132,8 @@ test("Compliance: Bewertung je Kriterium", () => {
     last_contact: "2026-09-23T11:50:00Z", agent_version: "2.5.0", patches_scanned: true, patches_open: 0,
     defender_ok: true, firewall_ok: true, bitlocker: "Aktiviert", disks: [{ drive: "C:", freeGb: 100, totalGb: 200 }],
     pending_reboot: false, open_alerts: 0,
+    // Agent 2.9 (Inventar-Tiefe): TPM und Secure Boot aus rmm_device_hardware
+    hw_at: "2026-09-23T06:00:00Z", hw_tpm: { present: true, version: "2.0", ready: true }, hw_secure_boot: true, hw_firmware: "UEFI",
   };
   const a = report.assess(good, { now, recommended: "2.4.0" });
   assert.equal(a.compliant, true);
@@ -154,11 +156,34 @@ test("Compliance: Bewertung je Kriterium", () => {
   assert.equal(report.assess({ ...good, open_alerts: 2, worst_alert: "critical" }, { now }).checks.alerts[0], "fail");
 });
 
+test("Compliance: TPM und Secure Boot (Agent 2.9) — nur „prüfen“, nie Verstoß; ältere Agenten „nicht gemeldet“", () => {
+  const now = Date.parse("2026-09-23T12:00:00Z");
+  const base = { last_contact: "2026-09-23T11:50:00Z", hw_at: "2026-09-23T06:00:00Z", hw_firmware: "UEFI" };
+  const tpm = (t) => report.assess({ ...base, hw_tpm: t }, { now }).checks.tpm;
+  assert.deepEqual(tpm({ present: true, version: "2.0", ready: true }), ["ok", "2.0 bereit"]);
+  assert.deepEqual(tpm({ present: false, version: "", ready: false }), ["warn", "fehlt"]);
+  assert.deepEqual(tpm({ present: true, version: "2.0", ready: false }), ["warn", "2.0 nicht bereit"]);
+  assert.deepEqual(tpm({ present: true, version: "2.0", ready: null }), ["unknown", "2.0 vorhanden"]);
+  assert.deepEqual(tpm(null), ["unknown", "nicht lesbar"]);
+  const sb = (v, fw = "UEFI") => report.assess({ ...base, hw_secure_boot: v, hw_firmware: fw }, { now }).checks.secureBoot;
+  assert.deepEqual(sb(true), ["ok", "an"]);
+  assert.deepEqual(sb(false), ["warn", "aus"]);
+  assert.deepEqual(sb(null), ["unknown", "nicht ermittelbar"]);
+  assert.deepEqual(sb(null, "BIOS"), ["unknown", "BIOS-Start"]);
+  const old = report.assess({ last_contact: base.last_contact }, { now });
+  assert.deepEqual(old.checks.tpm, ["unknown", "nicht gemeldet"]);
+  assert.deepEqual(old.checks.secureBoot, ["unknown", "nicht gemeldet"]);
+  const off = report.assess({ ...base, hw_tpm: { present: false }, hw_secure_boot: false }, { now });
+  assert.notEqual(off.checks.tpm[0], "fail");
+  assert.notEqual(off.checks.secureBoot[0], "fail");
+  assert.ok(report.CRITERIA.some((c) => c.key === "tpm") && report.CRITERIA.some((c) => c.key === "secureBoot"));
+});
+
 test("Compliance-CSV: Semikolon, BOM, keine Formeln", () => {
   const csv = report.toCsv({
     criteria: [{ key: "online", label: "Erreichbar" }],
     devices: [{ hostname: "=HYPERLINK(\"x\")", location: "Ulm; Nord", os: "Win 11", compliant: false, checks: { online: ["fail", "nie gemeldet"] } }],
   });
-  assert.ok(csv.startsWith("﻿Gerät;Standort;Betriebssystem;Konform;Erreichbar\r\n"));
-  assert.match(csv, /"'=HYPERLINK\(""x""\)";"Ulm; Nord";Win 11;nein;nie gemeldet/);
+  assert.ok(csv.startsWith("﻿Gerät;Standort;Betriebssystem;Konform;Erreichbar;Entra ID\r\n"));
+  assert.match(csv, /"'=HYPERLINK\(""x""\)";"Ulm; Nord";Win 11;nein;nie gemeldet;\r\n/);
 });

@@ -156,12 +156,13 @@
     return { payload: out };
   }
 
-  // Hinweis unter der Liste, wenn der Server sie gekappt hat (data: Antwort von GET /api/rmm/maintenance). Einzelfenster stehen
-  // vor den Terminen der Serien, deshalb fehlen im Zweifel nur Serientermine; der Kundenfilter engt die Liste ein.
+  // Hinweis unter der Liste, wenn der Server sie gekappt hat (data: Antwort von GET /api/rmm/maintenance). Beim Kappen gehen
+  // laufende und geplante Einzelfenster allem anderen vor (keep_rank in rmm-routes.js), deshalb fehlen im Zweifel Serien und ihre
+  // Termine; der Kundenfilter engt die Liste ein.
   function truncatedNoteHtml(data) {
     if (!data || !data.truncated) return "";
     const shown = Array.isArray(data.items) ? data.items.length : 0;
-    return `<p class="muted text-sm mt-3 mb-0" role="note">Angezeigt werden ${shown} von ${Number(data.total) || shown} Einträgen — Einzelfenster stehen vor den Terminen der Serien. Mit dem Kundenfilter wird die Liste kürzer.</p>`;
+    return `<p class="muted text-sm mt-3 mb-0" role="note">Angezeigt werden ${shown} von ${Number(data.total) || shown} Einträgen — Einzelfenster gehen vor, gekürzt werden zuerst Serien und ihre Termine. Mit dem Kundenfilter wird die Liste kürzer.</p>`;
   }
 
   // Rückmeldung nach dem Anlegen. out: Antwort des Servers ({ created, series?, text? }).

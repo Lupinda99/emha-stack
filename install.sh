@@ -246,6 +246,7 @@ cat <<NAECHSTE
      TICKETS_SMTP_*       Bestätigungs-E-Mails des Service Desks an Melder
      TICKETS_IMAP_*       E-Mail-Eingang des Service Desks (Postfach → Tickets)
      SHARE_SMTP_*         Benachrichtigung bei Download/Upload einer Freigabe
+     SMS_GATEWAY_*        SMS-Kanal der RMM-Benachrichtigungen (doku)
   5. Backup: läuft täglich um 03:15 nach /opt/backups, 14 Tage Vorhaltung — ausschließlich auf
      diesem Server. Ein Ziel außerhalb dieser Maschine einrichten, sonst ist ein Totalverlust
      des Servers auch ein Totalverlust der Daten.

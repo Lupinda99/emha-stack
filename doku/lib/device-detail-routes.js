@@ -13,11 +13,12 @@
 //   audit          die Einträge, die Befehle, Agenten, Alarme und Wartung an das Gerät gehängt haben (lib/device-audit.js)
 //   agent          der verknüpfte Agent im Gerätekopf: Rechnername, Version, Kontakt, Freigabe, Quarantäne
 //   liveInventory  das Vollinventar des Agenten (Hardware und BIOS, Netzwerk, Rollen)
-// Ohne das Recht kommen `metrics: null`, `alerts: []`, `agent: null`, `liveInventory: null` und der Verlauf der
-// Dokumentation allein – und es läuft keine Abfrage gegen rmm_device_metrics, rmm_alerts oder rmm_inventory_uploads
-// und keine nach dem Agenten (wie die Scan-Seite, lib/scan-routes.js; rmm_agents liest nur noch die Vorschlagsliste für
-// ihren Absender, die Vorschläge bleiben ausdrücklich sichtbar). Die Oberfläche blendet die Abschnitte dann aus
-// (device-page-ui.js); sie zeigt nie ein „✓ Keine offenen Alarme“ oder „ohne Agent“, das nur das fehlende Recht verdeckt.
+//   device.last_seen_at / device.last_source   letzter Lauf und Herkunft – beides schreibt nur der Agent (Collector)
+// Ohne das Recht kommen `metrics: null`, `alerts: []`, `agent: null`, `liveInventory: null`, am Gerät `last_seen_at: null`
+// und `last_source: ""` (Review Welle I) und der Verlauf der Dokumentation allein – und es läuft keine Abfrage gegen
+// rmm_device_metrics, rmm_alerts, rmm_inventory_uploads oder rmm_agents (wie die Scan-Seite, lib/scan-routes.js; die
+// Vorschläge bleiben ausdrücklich sichtbar, ohne den Rechnernamen ihres Agenten). Die Oberfläche blendet die Abschnitte dann
+// aus (device-page-ui.js); sie zeigt nie ein „✓ Keine offenen Alarme“ oder „ohne Agent“, das nur das fehlende Recht verdeckt.
 
 const deviceAudit = require("./device-audit");
 const { auditActionHeading, auditDetailText } = require("./rmm-overview-text");
@@ -41,6 +42,10 @@ async function loadDetail(pool, id, { rmm, canViewSecrets, maskSecret, documents
   // wer Passwörter sehen darf.
   const device = maskSecret(rows[0], "passwort");
   if (!canViewSecrets) device.username = "";
+  if (!rmm) {
+    device.last_seen_at = null;
+    device.last_source = "";
+  }
 
   const [relations, tags, audit, metrics, suggestions, liveInventory] = await Promise.all([
     // Beide Richtungen (Auftrag Punkt 6): „versorgt" sind die selbst erfassten Beziehungen,
@@ -79,10 +84,10 @@ async function loadDetail(pool, id, { rmm, canViewSecrets, maskSecret, documents
     rmm
       ? pool.query(`SELECT * FROM rmm_device_metrics WHERE general_device_id = $1 ORDER BY collected_at DESC LIMIT 1`, [device.id])
       : { rows: [] },
-    // Offene Vorschläge des Agenten (Kap. 122) – das Panel "n erkannte Änderungen".
+    // Offene Vorschläge des Agenten (Kap. 122) – das Panel "n erkannte Änderungen". Ohne den Rechnernamen des Agenten
+    // (`agent_hostname`, eine RMM-Angabe): das Panel zeigt ihn nicht (Review Welle I).
     pool.query(
-      `SELECT s.*, COALESCE(a.hostname, '') AS agent_hostname
-         FROM rmm_sync_suggestions s LEFT JOIN rmm_agents a ON a.id = s.agent_id
+      `SELECT s.* FROM rmm_sync_suggestions s
         WHERE s.general_device_id = $1 AND s.status = 'pending' ORDER BY s.detected_at DESC`,
       [device.id]
     ),

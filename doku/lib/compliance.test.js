@@ -12,11 +12,12 @@ const ev = (kind, config, device) => C.evaluate(kind, { ...C.defaultConfig(kind)
 const sw = (list, at = ago(1)) => ({ at, list: list.map(([name, version = ""]) => ({ name, version })) });
 
 // --- Katalog -----------------------------------------------------------------------------------------
-test("Katalog: genau die 15 Regelarten der Spec, jede mit Wort, Gruppe, Schwere und Feldern", () => {
+test("Katalog: genau die 17 Regelarten (15 der Spec G2, TPM und Secure Boot ab Agent 2.9), jede mit Wort, Gruppe, Schwere und Feldern", () => {
   assert.deepEqual([...C.KINDS].sort(), [
     "av_active", "av_signatures_max_days", "backup_last_success_max_days", "defender_tamper_protection", "disk_encryption",
     "firewall_all_profiles", "forbidden_software", "local_admins_allowlist", "min_version", "patch_backlog_max_days",
-    "rdp_disabled_or_nla", "reboot_pending_max_days", "required_software", "screen_lock_max_minutes", "smb1_disabled",
+    "rdp_disabled_or_nla", "reboot_pending_max_days", "required_software", "screen_lock_max_minutes", "secure_boot_on", "smb1_disabled",
+    "tpm_ready",
   ]);
   for (const k of C.KINDS) {
     const d = C.RULE_KINDS[k];
@@ -29,6 +30,7 @@ test("Katalog: genau die 15 Regelarten der Spec, jede mit Wort, Gruppe, Schwere 
   // Was der Agent heute nicht liefert, ist markiert (Hinweis „ab Agent 2.8“ in der Oberfläche).
   assert.deepEqual(C.KINDS.filter((k) => C.RULE_KINDS[k].agent28).sort(),
     ["defender_tamper_protection", "local_admins_allowlist", "rdp_disabled_or_nla", "screen_lock_max_minutes", "smb1_disabled"]);
+  assert.deepEqual(C.KINDS.filter((k) => /2\.9/.test(C.RULE_KINDS[k].agentNote || "")).sort(), ["secure_boot_on", "tpm_ready"]);
   assert.equal(C.SEVERITY_LABELS.high, "hoch");
 });
 
@@ -441,4 +443,35 @@ test("Kurztext einer Regel für Übersicht und Verlauf", () => {
   assert.equal(C.ruleText("patch_backlog_max_days", { days: 30 }), "Windows-Updates höchstens 30 Tage offen");
   assert.equal(C.ruleText("screen_lock_max_minutes", { minutes: 15, applies_to: "workstations" }), "Bildschirmsperre nach höchstens 15 Minuten (nur Arbeitsplätze und Notebooks)");
   assert.equal(C.ruleText("smb1_disabled", {}), "SMBv1 aus");
+});
+
+// --- Agent 2.9: TPM und Secure Boot aus dem Block hardware -------------------------------------------------
+test("tpm_ready: TPM 2.0 bereit = erfüllt; fehlt, 1.2 oder nicht bereit = Abweichung; ohne Block unbekannt (ab 2.9)", () => {
+  const hw = (tpm, extra = {}) => ({ hardware: { tpm, secureBoot: true, notes: {}, collected_at: ago(1), ...extra } });
+  assert.deepEqual(ev("tpm_ready", {}, hw({ present: true, version: "2.0", ready: true })).state, "ok");
+  assert.equal(ev("tpm_ready", {}, hw({ present: true, version: "2.0", ready: true })).detail.text, "TPM 2.0 bereit");
+  assert.equal(ev("tpm_ready", {}, hw({ present: false, version: "", ready: false })).state, "deviation");
+  assert.equal(ev("tpm_ready", {}, hw({ present: true, version: "1.2", ready: true })).state, "deviation");
+  assert.equal(ev("tpm_ready", {}, hw({ present: true, version: "2.0", ready: false })).state, "deviation");
+  const unread = ev("tpm_ready", {}, hw({ present: true, version: "2.0", ready: null }, { notes: { tpm: "Bereitschaft: kein Zugriff (Administratorrechte nötig)" } }));
+  assert.equal(unread.state, "unknown");
+  assert.match(unread.detail.text, /Administratorrechte/);
+  assert.equal(ev("tpm_ready", {}, hw(null)).state, "unknown");
+  const old = ev("tpm_ready", {}, {});
+  assert.equal(old.state, "unknown");
+  assert.equal(old.detail.hint, "agent29");
+  assert.equal(old.detail.text, "Liefert der Agent ab Version 2.9.");
+  assert.equal(ev("tpm_ready", {}, hw({ present: false }, { collected_at: ago(45) })).state, "unknown", "veraltet");
+});
+
+test("secure_boot_on: an/aus; BIOS-Start und nicht lesbar sind unbekannt", () => {
+  const hw = (secureBoot, firmwareType = "UEFI", notes = {}) => ({ hardware: { secureBoot, bios: { firmwareType }, notes, collected_at: ago(1) } });
+  assert.equal(ev("secure_boot_on", {}, hw(true)).state, "ok");
+  assert.equal(ev("secure_boot_on", {}, hw(false)).state, "deviation");
+  const bios = ev("secure_boot_on", {}, hw(null, "BIOS"));
+  assert.equal(bios.state, "unknown");
+  assert.match(bios.detail.text, /BIOS-Modus/);
+  assert.match(ev("secure_boot_on", {}, hw(null, "UEFI", { secureBoot: "Zustand nicht lesbar" })).detail.text, /nicht ermittelbar \(Zustand nicht lesbar\)/);
+  assert.equal(ev("secure_boot_on", {}, {}).detail.hint, "agent29");
+  assert.equal(C.validateRules({ tpm_ready: { active: true, severity: "medium", config: { applies_to: "workstations" } }, secure_boot_on: { active: true, severity: "high", config: {} } }).error, undefined);
 });

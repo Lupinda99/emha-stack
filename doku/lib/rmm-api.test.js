@@ -103,6 +103,7 @@ function router(over = {}) {
     customerHealth: async () => null,
     healthOf: async () => ({ inputs: { av: { status: "ok", threatsOpen: 0 }, backup: { jobs: 2, failed: 1, staleDays: 0 } }, health: { score: 70, level: "beobachten", word: "beobachten" } }),
     now: () => Date.now(),
+    ...(over.ownerEmail ? { ownerEmail: over.ownerEmail } : {}),
   };
   return { mw: api.rmmApiRouter(deps), calls };
 }
@@ -343,6 +344,28 @@ test("Alarm quittieren/auflösen über die Oberflächen-Route; Sonderalarm → 4
   assert.equal((await call(mw, { path: "/alerts/6", headers: TICKETS() })).body.data.resolvable, false);
 });
 
+// Review rl-w1, Befund 3: tickets fragt vor jeder Handlung den Kunden des Ziels ab.
+test("Kundenbindung vor der Handlung: /scope nennt nur den Kunden (Gerät, Alarm, Job; globaler Job null), fremd → 404", async () => {
+  const JOB = (customer) => ({ id: 8, name: "J", steps: [], schedule: { kind: "manual" }, enabled: true, ...(customer ? { customer_id: 3, central_id: "c-musterbau", customer_name: "Musterbau GmbH" } : { customer_id: null }) });
+  let job = JOB(true);
+  const pool = fakePool([...DEVICE_FOUND, [/FROM rmm_alerts al JOIN customers c/, (p) => (p[0] === 5 ? [ALERT(5)] : [])], [/FROM rmm_jobs j/, (p) => (p[1] === 8 || p[0] === 8 ? [job] : [])]]);
+  const { mw, calls } = router({ pool });
+  const want = { centralId: "c-musterbau", name: "Musterbau GmbH" };
+  for (const path of ["/scope/devices/g12", "/scope/devices/a7", "/scope/alerts/5", "/scope/jobs/8"]) {
+    const r = await call(mw, { path, headers: TICKETS() });
+    assert.equal(r.statusCode, 200, path);
+    assert.deepEqual(r.body, { data: { customer: want } }, path);
+  }
+  job = JOB(false);
+  assert.deepEqual((await call(mw, { path: "/scope/jobs/8", headers: TICKETS() })).body, { data: { customer: null } });
+  for (const path of ["/scope/devices/g99", "/scope/devices/kaputt", "/scope/alerts/6", "/scope/alerts/x", "/scope/jobs/9", "/scope/geraete/1"]) {
+    const r = await call(mw, { path, headers: TICKETS() });
+    assert.equal(r.statusCode, 404, path);
+  }
+  assert.equal(calls.dispatch.length, 0, "keine Handlung");
+  assert.equal((await call(mw, { method: "POST", path: "/scope/alerts/5", headers: TICKETS() })).statusCode, 404, "nur GET");
+});
+
 // --- Befehle, Jobs ----------------------------------------------------------------------------------
 test("Befehl: Ausgabe höchstens 16 KB, nur mit dem Recht des Befehlstyps; nie params", async () => {
   const big = "ä".repeat(20000);
@@ -493,6 +516,51 @@ test("Bedenkzeit gilt für source 'api' wie für 'manual' (Neustart eines Server
   assert.equal(rmmHold.classifyCommand({ type: "RUN_SCRIPT", scriptKnown: false, source: "api" }).riskClass, "new-script");
   assert.equal(rmmHold.classifyCommand({ type: "REBOOT", server: true, source: "job" }), null);
   assert.ok(rmmHold.HUMAN_SOURCES.includes("api"));
+});
+
+// Review rl-w1, Befund 9: Verlauf nennt den API-Besitzer mit Mailadresse wie die Oberfläche.
+test("createOwnerEmail: Mail aus dem settings-Verzeichnis, zwischengespeichert; unbekannt, ungültig oder settings weg → leer", async () => {
+  let t = 0;
+  let calls = 0;
+  let users = [{ username: "B.Keller", email: "b.keller@example.test" }, { username: "x", email: "kaputt" }, { username: "y", email: "a@b\r\nX-Evil: 1" }];
+  const lookup = api.createOwnerEmail({ fetchUsers: async () => { calls++; return users; }, now: () => t });
+  assert.equal(await lookup("b.keller"), "b.keller@example.test");
+  assert.equal(await lookup("x"), "", "ungültige Adresse fällt weg");
+  assert.equal(await lookup("y"), "", "Zeilenumbruch fällt weg");
+  assert.equal(await lookup(""), "");
+  assert.equal(calls, 1, "ein Abruf für alle");
+  t += 6 * 60 * 1000;
+  users = null; // settings nicht erreichbar → letzter Stand bleibt
+  assert.equal(await lookup("b.keller"), "b.keller@example.test");
+  assert.equal(calls, 2);
+  assert.equal(await lookup("b.keller"), "b.keller@example.test");
+  assert.equal(calls, 2, "Fehlschlag 30 s gemerkt");
+  const none = api.createOwnerEmail({ fetchUsers: async () => { throw new Error("weg"); } });
+  assert.equal(await none("b.keller"), "");
+  assert.equal(await api.createOwnerEmail({})("b.keller"), "");
+});
+
+test("Loopback: X-Authentik-Email nur mit gültiger Adresse, Benutzername bleibt; Router reicht die Mail des Besitzers weiter", async () => {
+  const seen = [];
+  const app = (req, res) => { seen.push(req.headers); res.setHeader("content-type", "application/json"); res.end("{}"); };
+  const lb = api.createLoopback(app, { secret: "s", nonce: "n".repeat(32) });
+  try {
+    await lb.call({ method: "POST", path: "/x", body: {}, actor: "b.keller", keyName: "K", email: "b.keller@example.test" });
+    await lb.call({ method: "POST", path: "/x", body: {}, actor: "b.keller", keyName: "K", email: "" });
+    await lb.call({ method: "POST", path: "/x", body: {}, actor: "b.keller", keyName: "K", email: "kein mail" });
+  } finally {
+    lb.close();
+  }
+  assert.equal(seen[0]["x-authentik-email"], "b.keller@example.test");
+  assert.equal(seen[0]["x-authentik-username"], "b.keller");
+  assert.equal(seen[1]["x-authentik-email"], undefined);
+  assert.equal(seen[2]["x-authentik-email"], undefined);
+  const pool = fakePool([[/FROM rmm_alerts al JOIN customers c/, () => [ALERT(5)]]]);
+  const { mw, calls } = router({ pool, ownerEmail: async (u) => (u === "b.keller" ? "b.keller@example.test" : ""), dispatchResult: () => ({ status: 200, data: {} }) });
+  const res = await call(mw, { method: "POST", path: "/alerts/5/ack", headers: TICKETS(), body: {} });
+  assert.equal(res.statusCode, 200);
+  assert.equal(calls.dispatch[0].actor, "b.keller");
+  assert.equal(calls.dispatch[0].email, "b.keller@example.test");
 });
 
 test("cutOutput schneidet kein Zeichen entzwei; parseDeviceRef nimmt g/a/Zahl", () => {

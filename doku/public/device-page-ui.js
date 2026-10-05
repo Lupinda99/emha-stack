@@ -25,6 +25,8 @@
     { key: "netzwerk", label: "Netzwerkadapter", group: "Hardware", need: [] },
     { key: "hardware", label: "Hardware und BIOS", group: "Hardware", need: [] },
     { key: "benutzer", label: "Benutzer und Anmeldungen", group: "System", need: ["agent", "rmm"] },
+    // Agent 2.9 (Inventar-Tiefe, hardware-ui.js): Edition, Laufzeiten, Office, Browser, Store-Apps — RMM-Angaben.
+    { key: "system", label: "Betriebssystem und Software", group: "System", need: ["agent", "rmm"] },
     { key: "virenschutz", label: "Virenschutz", group: "System", need: ["device", "agent", "rmm"] },
     { key: "datensicherung", label: "Datensicherung", group: "System", need: ["device", "agent", "rmm"] },
     { key: "schwachstellen", label: "Schwachstellen", group: "System", need: ["device", "agent", "software"] },
@@ -121,7 +123,10 @@
   const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
   // Zustand für Streifen und Statuszeile (Zeichen + Wort, nie nur Farbe). fleet = Zeile aus dem
   // Lagebild (lib/rmm-fleet.js), contact = online|stale|never|offline aus dem Agenten.
-  function healthOf({ hasAgent, pending, fleet, contact, worstAlert }) {
+  // rmm === false (Aufrufer ohne rmm.view): die Liste kennt weder Agent noch Alarme – kein „ohne Agent“, das nur das fehlende
+  // Recht verdeckt, sondern neutral der Grund (wie der Kopf der Geräteseite, Review Welle I).
+  function healthOf({ hasAgent, pending, fleet, contact, worstAlert, rmm }) {
+    if (rmm === false) return { st: "st-none", sign: "–", word: "nur mit RMM-Recht" };
     if (!hasAgent) return { st: "st-none", sign: "–", word: "ohne Agent" };
     if (pending) return { st: "st-warn", sign: "!", word: "wartet auf Freigabe" };
     if (fleet && fleet.state) {
@@ -1192,6 +1197,7 @@ function dpInfoCardHtml(ctx) {
   const m = ctx.data ? ctx.data.metrics : null;
   const inv = ctx.data && ctx.data.liveInventory ? ctx.data.liveInventory.server || {} : {};
   const agentText = a ? `${a.agent_version || "?"}${a.service_mode ? " · als Dienst" : " · geplante Aufgabe"} · ${agentContact(a).label}` : "";
+  const seen = d && ctx.rmm && d.last_seen_at ? d.last_seen_at : null;
   const general = d ? [
     dpKv("Betriebssystem", d.os || inv.os),
     dpKv("Hersteller / Modell", [inv.manufacturer, inv.model].filter(Boolean).join(" ")),
@@ -1205,8 +1211,10 @@ function dpInfoCardHtml(ctx) {
     m ? dpKv("Angemeldet", m.logged_on_user || "niemand") : "",
     m ? dpKv("Laufzeit", uptimeText(m.uptime_seconds)) : "",
     dpClockSkew(m),
-    dpKv("Zuletzt gemeldet", d.last_seen_at ? window.stackFormat.dateTime(d.last_seen_at) : ""),
-    dpKv("Quelle", d.last_source),
+    // Letzter Lauf und Herkunft schreibt nur der Agent (Collector): ohne rmm.view nicht (der Server lässt sie dann schon weg,
+    // Review Welle I – hier zusätzlich, falls ein älterer Server sie noch liefert).
+    seen ? dpKv("Zuletzt gemeldet", window.stackFormat.dateTime(d.last_seen_at)) : "",
+    ctx.rmm ? dpKv("Quelle", d.last_source) : "",
     // Ohne Agent und im Abgleich als „ohne Agent (begründet)" markiert: Zeichen, Wort und Grund (Paket P6).
     dpKv("Agent", agentText || (d.rmm_exempt ? `○ bewusst ohne Agent — ${d.rmm_exempt_reason || ""}` : "")),
   ] : [
@@ -1239,7 +1247,7 @@ function dpInfoCardHtml(ctx) {
     </dl>
     <div class="dp-ov-tickets"><p class="kv-subhead text-xs muted mb-1 mt-2">Tickets</p><div id="dp-ov-tickets">${loadingTextHtml("Lädt Tickets...")}</div></div>` : "";
   return `<section class="card is-fill dp-info">
-    <div class="card-head"><h2>Informationen zum Gerät</h2>${d && d.last_seen_at ? `<span class="card-meta">Stand ${escapeHtml(window.stackFormat.dateTime(d.last_seen_at))}</span>` : ""}</div>
+    <div class="card-head"><h2>Informationen zum Gerät</h2>${seen ? `<span class="card-meta">Stand ${escapeHtml(window.stackFormat.dateTime(seen))}</span>` : ""}</div>
     <div class="card-scroll">
       <dl class="kv-list">${general.join("")}</dl>
       ${security}${net}${backup}${doc}
@@ -1388,8 +1396,10 @@ function dpRenderDetail(ctx, sub, el) {
           return `<tr><th scope="row" data-label="Laufwerk">${escapeHtml(dk.drive || "")}</th><td data-label="Größe" class="num">${dpNum(total)} GB</td><td data-label="Frei" class="num">${dpNum(Number(dk.freeGb) || 0)} GB</td>
             <td data-label="Belegt"><span class="${t}">${t === "status-fail" ? "✕ " : t === "status-warn" ? "! " : ""}${used} %</span></td></tr>`;
         }).join("")}</tbody></table></div>` : `<p class="m-0 text-sm muted">${a ? "Noch keine Laufwerke gemeldet." : "Laufwerke meldet der Agent — dieses Gerät hat keinen."}</p>`, m ? `Stand ${escapeHtml(window.stackFormat.dateTime(m.collected_at))}` : "")}
-      ${a && ctx.rmm ? card("Zustand der Festplatten (SMART)", `<div id="dp-smart"></div>`) : ""}`;
+      ${a && ctx.rmm ? card("Zustand der Festplatten (SMART)", `<div id="dp-smart"></div>`) : ""}
+      ${a && ctx.rmm ? `<div id="dp-pdisks"></div>` : ""}`;
     if (a && ctx.rmm) renderHardwareTool(el.querySelector("#dp-smart"), a, { part: "disks" });
+    dpMountHardware(ctx, el.querySelector("#dp-pdisks"), "disks");
     return;
   }
   if (sub === "netzwerk") {
@@ -1406,7 +1416,9 @@ function dpRenderDetail(ctx, sub, el) {
         ${dpKv("MAC-Adressen (Agent)", (inv.macAddresses || []).join(", "), { mono: true })}
         ${dpKv("Domäne", inv.domain)}
       </dl>`)}
+      ${a && ctx.rmm ? `<div id="dp-nics"></div>` : ""}
       ${a && ctx.rmm && RMM_TOOLS.some((t) => t.key === "netzwerk" && can(t.perm)) ? `<div id="dp-nettool"></div>` : ""}`;
+    dpMountHardware(ctx, el.querySelector("#dp-nics"), "nics");
     // Aufwecken (rmm-software-ui.js): mit Agent über dessen MAC, sonst über die dokumentierte.
     wireDeviceWake(el.querySelector("#dp-wake-btn"), d || { id: null }, a);
     const tool = el.querySelector("#dp-nettool");
@@ -1435,6 +1447,11 @@ function dpRenderDetail(ctx, sub, el) {
     return;
   }
   if (sub === "schwachstellen") return dpRenderVulns(ctx, el);
+  if (sub === "system") {
+    el.innerHTML = `<div id="dp-system"></div>`;
+    dpMountHardware(ctx, el.querySelector("#dp-system"), "system");
+    return;
+  }
   if (sub === "hyper-v") {
     el.innerHTML = card("Hyper-V", `<div id="dp-vms"></div>`);
     renderHardwareTool(el.querySelector("#dp-vms"), a, { part: "vms" });
@@ -1449,7 +1466,16 @@ function dpRenderDetail(ctx, sub, el) {
       : `<p class="m-0 text-sm muted measure">Für dieses Gerät ist noch keine Identität hinterlegt. Sie entsteht beim ersten Lauf des Collectors — ab dann wird das Gerät auch nach Umbenennung oder Hardwaretausch wiedererkannt statt doppelt angelegt.</p>`) : ""}
     ${ctx.data && ctx.data.liveInventory ? `<section class="card">${liveInventoryHtml(ctx.data.liveInventory)}</section>` : ""}
     ${!d ? card("Vom Agenten gemeldet", `<dl class="kv-list">${dpKv("Rechner", a.hostname)}${dpKv("Betriebssystem", a.os)}${dpKv("Gerätetyp", a.device_type)}${dpKv("Version", a.agent_version)}</dl>`) : ""}
-    ${d && ctx.rmm && !(ctx.data && ctx.data.liveInventory) ? card("Live-Inventar", `<p class="m-0 text-sm muted">${a ? "Der Agent hat noch kein Vollinventar geschickt." : "Kommt vom Agenten — dieses Gerät hat keinen."}</p>`) : ""}`;
+    ${d && ctx.rmm && !(ctx.data && ctx.data.liveInventory) ? card("Live-Inventar", `<p class="m-0 text-sm muted">${a ? "Der Agent hat noch kein Vollinventar geschickt." : "Kommt vom Agenten — dieses Gerät hat keinen."}</p>`) : ""}
+    ${a && ctx.rmm ? `<div id="dp-hw"></div>` : ""}`;
+  dpMountHardware(ctx, el.querySelector("#dp-hw"), "hardware");
+}
+
+// Inventar-Tiefe ab Agent 2.9 (hardware-ui.js): nur mit Agent und rmm.view — ohne das Recht gibt es den Platzhalter gar
+// nicht (wie das übrige Live-Inventar), ein Agent vor 2.9 bekommt „nicht gemeldet (ab Agent 2.9)“.
+function dpMountHardware(ctx, el, part) {
+  if (!el || !ctx.agent || !ctx.rmm || !window.dokuHardware) return;
+  window.dokuHardware.mount(el, { customerId: ctx.customerId, agentId: ctx.agent.id, part });
 }
 
 // Schwachstellen der Programme auf diesem Gerät (NVD/CISA-Abgleich, software-inventory.js).

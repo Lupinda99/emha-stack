@@ -75,3 +75,46 @@ test("Statuszeile der Geräteliste: der erste Befund steht nicht doppelt (Wort u
   const off = { health: { st: "st-off", sign: "○", word: "Offline" }, issue: "", connection: { dot: "is-never", label: "Offline seit 4 Tagen" } };
   assert.equal(text(coDeviceStatusHtml(off)).trim(), "○ Offline seit 4 Tagen");
 });
+
+// Review Welle I (niedrig): ohne rmm.view zeigte die Geräteliste (Kunde › Überblick und Kunde › Geräte) „ohne Agent“ für jedes Gerät,
+// in der Verbindung den letzten Lauf des Collectors und die offenen RMM-Alarme. Der Server liefert sie nicht mehr
+// (lib/device-search-queries.js); die Liste zeigt ohne das Recht auch dann nichts davon, wenn ein älterer Server sie noch schickt.
+test("Geräteliste ohne rmm.view: Zustand „nur mit RMM-Recht“, keine Collector-Verbindung, keine Alarme; mit Recht wie bisher", () => {
+  const seen = [];
+  const rowsCtx = vm.createContext({
+    escapeHtml: esc,
+    window: { dokuDeviceListMerge: require("./public/device-list-merge.js"), dokuDevicePage: require("./public/device-page-ui.js") },
+    toMergeAgent: (a) => a,
+    dtContactOf: () => "online",
+    agentContact: () => ({ dot: "is-ok", label: "Online" }),
+    deviceStatus: (d) => { seen.push(d.id); return { dot: "is-stale", label: "Zuletzt vor 3 Tagen" }; },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "public", "customer-overview-ui.js"), "utf8"), rowsCtx, { filename: "customer-overview-ui.js" });
+  const build = vm.runInContext("coDeviceRows", rowsCtx);
+  const devices = [{ id: 5, name: "PC-KASSE", geraetetyp: "PC", location_name: "Laden", last_seen_at: "2026-10-01T08:00:00Z", last_source: "Collector", open_alerts: 2 }];
+  const withRmm = build({ devices, agents: [], fileItems: [], fleetItems: [], customerId: "33", rmm: true })[0];
+  assert.equal(withRmm.health.word, "ohne Agent");
+  assert.equal(withRmm.connection.label, "Zuletzt vor 3 Tagen");
+  assert.equal(withRmm.alerts, 2);
+  seen.length = 0;
+  const without = build({ devices, agents: [], fileItems: [], fleetItems: [], customerId: "33", rmm: false })[0];
+  assert.deepEqual({ ...without.health }, { st: "st-none", sign: "–", word: "nur mit RMM-Recht" });
+  assert.equal(without.connection.label, "");
+  assert.equal(without.alerts, 0);
+  assert.deepEqual(seen, [], "ohne Recht wird der Collector-Zeitstempel gar nicht ausgewertet");
+  assert.equal(without.name, "PC-KASSE");
+  // Die Seite reicht das Recht durch.
+  assert.ok(fs.readFileSync(path.join(__dirname, "public", "customer-overview-ui.js"), "utf8").includes("fleetItems: fleetRes ? fleetRes.items : [], customerId, rmm,"));
+});
+
+test("Verdrahtung Kunde › Geräte: dieselbe Regel in dtCustomerRows (Zustand, Verbindung, Sortierzeit, Alarme)", () => {
+  const src = fs.readFileSync(path.join(__dirname, "public", "device-table-ui.js"), "utf8");
+  const body = src.slice(src.indexOf("function dtCustomerRows("), src.indexOf("function dtGlobalRows("));
+  for (const part of [
+    'const rmm = can("rmm.view");',
+    "P.healthOf({ rmm, hasAgent:",
+    'const conn = !rmm ? { dot: "is-never", label: "" }',
+    "seenMs: rmm ? dtSeenMs(a, d) : null",
+    "alerts: d && rmm ? d.open_alerts || 0 : null",
+  ]) assert.ok(body.includes(part), part);
+});

@@ -390,4 +390,64 @@ if (!enabled) {
     assert.equal(small.body.total, 0);
     assert.deepEqual(small.body.items, []);
   });
+
+  // Review Welle G (Rest): Einzelfenster standen nur vor den Serienterminen, aber hinter allen Serienzeilen und laufenden Fenstern. Eine
+  // Serie für viele Geräte auf einmal legt je Gerät eine Serienzeile an (bis 1000), und zur selben Stunde laufen deren Termine alle – beides
+  // füllte die 200 Plätze, bevor ein geplantes Einzelfenster drankam. Jetzt behält die Kappung zuerst jedes laufende oder geplante
+  // Einzelfenster; die Anzeigereihenfolge bleibt.
+  test("Liste: viele Serienzeilen und laufende Serientermine verdrängen kein Einzelfenster; Anzeige wie bisher", async () => {
+    const cid = await customer("Massenserie GmbH");
+    const dev = await device(cid, "SRV-MASSE");
+    const made = await call("POST", "/api/rmm/maintenance", { scope: "device", deviceId: dev, recurrence: rule({ weekdays: [1, 2, 3, 4, 5, 6, 7], durationMin: 60 }) });
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const master = (await q(`SELECT * FROM rmm_maintenance WHERE id = $1`, [made.body.ids[0]])).rows[0];
+    // 210 weitere Serienzeilen (wie „Wartungsserie für viele Geräte“) und 150 gerade laufende Termine der ersten Serie.
+    await q(
+      `INSERT INTO rmm_maintenance (scope, customer_id, general_device_id, starts_at, ends_at, reason, created_by, series_id, recurrence)
+       SELECT 'device', $1, $2, $3, $4, '', 'tester', gen_random_uuid(), $5::jsonb FROM generate_series(1, 210)`,
+      [cid, dev, master.starts_at, master.ends_at, JSON.stringify(master.recurrence)]);
+    const runningInstances = (from, to) => q(
+      `INSERT INTO rmm_maintenance (scope, customer_id, general_device_id, starts_at, ends_at, reason, created_by, series_id)
+       SELECT 'device', $1, $2, now() - interval '30 minutes' - (g * interval '1 second'), now() + interval '30 minutes', '', 'tester', $3
+         FROM generate_series($4::int, $5::int) AS g`, [cid, dev, master.series_id, from, to]);
+    await runningInstances(1, 150);
+    const singles = [];
+    for (const days of [20, 21]) {
+      const r = await call("POST", "/api/rmm/maintenance", { scope: "device", deviceId: dev, startsAt: new Date(Date.now() + days * 86400000).toISOString(), hours: 2, reason: `Einzel ${days}` });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      singles.push(r.body.ids[0]);
+    }
+    const running = await call("POST", "/api/rmm/maintenance", { scope: "device", deviceId: dev, hours: 1, reason: "läuft jetzt" });
+    assert.equal(running.status, 200, JSON.stringify(running.body));
+    const kept = [...singles, running.body.ids[0]];
+    const list = await call("GET", `/api/rmm/maintenance?customer_id=${cid}`);
+    assert.equal(list.status, 200);
+    const ids = list.body.items.map((m) => m.id);
+    for (const id of kept) assert.ok(ids.includes(id), `Einzelfenster ${id} fehlt in der Liste`);
+    assert.equal(list.body.items.length, 200, "gekappt auf 200");
+    // Alle Zeilen des Kunden sind laufend oder geplant (dazu die Termine, die die erste Serie selbst angelegt hat).
+    const all = (await q(`SELECT count(*)::int AS n FROM rmm_maintenance WHERE customer_id = $1`, [cid])).rows[0].n;
+    assert.ok(all >= 1 + 210 + 150 + 3);
+    assert.equal(list.body.total, all);
+    assert.equal(list.body.truncated, true);
+    assert.equal(list.body.items.some((m) => "keep_rank" in m || "total_count" in m), false, "interne Spalten bleiben draußen");
+    // Gekürzt wurden Serienzeilen (nach allen laufenden Terminen), nicht die Einzelfenster.
+    const seriesRows = list.body.items.filter((m) => m.recurrence).length;
+    assert.ok(seriesRows > 0 && seriesRows < 211, `Serienzeilen in der Liste: ${seriesRows}`);
+    assert.equal(list.body.items.filter((m) => m.active).length, 200 - seriesRows - singles.length, "alle laufenden Fenster sind da");
+    // Anzeige wie bisher: Laufendes zuerst, dann Serienzeilen, dann die geplanten Einzelfenster.
+    const pos = (id) => ids.indexOf(id);
+    const lastActive = list.body.items.map((m) => m.active).lastIndexOf(true);
+    const firstSeries = list.body.items.findIndex((m) => m.recurrence);
+    assert.ok(pos(running.body.ids[0]) <= lastActive && lastActive < firstSeries, "laufende Fenster oben");
+    assert.ok(singles.every((id) => pos(id) > firstSeries), "geplante Einzelfenster nach den Serienzeilen");
+
+    // Zur selben Stunde laufen mehr Termine, als die Liste fasst: die Einzelfenster bleiben trotzdem.
+    await runningInstances(151, 260);
+    const full = await call("GET", `/api/rmm/maintenance?customer_id=${cid}`);
+    const fullIds = full.body.items.map((m) => m.id);
+    for (const id of kept) assert.ok(fullIds.includes(id), `Einzelfenster ${id} fehlt, wenn viele Termine laufen`);
+    assert.equal(full.body.items.length, 200);
+    assert.ok(full.body.items.every((m) => m.active || singles.includes(m.id)), "sonst nur laufende Fenster");
+  });
 }

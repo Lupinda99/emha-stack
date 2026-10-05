@@ -240,6 +240,28 @@ internal static class Program
             }
         }
 
+        // Seit 2.9: Inventar-Tiefe (Prozessor, Speicherriegel, Platten, Adapter, BIOS, TPM, Secure Boot,
+        // Akku, Monitore, USB, Entra ID, Betriebssystem-Details, letzte Anmeldung) — nur lesend, jeder Teil
+        // einzeln fehlertolerant, höchstens zehn Sekunden. Was fehlte, steht im Block (notes) und hier.
+        if (options.Skip.Contains("hardware"))
+            Skip(export, options, "Hardware", "übersprungen (--skip hardware)");
+        else
+        {
+            var missing = "";
+            Step(export, options, "Hardware", () =>
+            {
+                var (hw, parts) = HardwareCollector.Collect();
+                export.Hardware = hw;
+                missing = string.Join("; ", hw.Notes.Select(n => $"{n.Key}: {n.Value}"));
+                return parts;
+            });
+            if (missing.Length > 0 && export.Collector.Modules.LastOrDefault() is { Name: "Hardware", Status: "ok" } m)
+            {
+                m.Detail = missing.Length <= 1000 ? missing : missing[..1000] + "…";
+                Log(options, $"            {m.Detail}");
+            }
+        }
+
         if (options.PublicIp)
             Step(export, options, "Öffentliche IP", () =>
             {
@@ -405,7 +427,7 @@ internal static class Program
               --server <url>     Serveradresse übersteuern. Standard: aus der Registry.
               --interval <min>   Takt der Messwerte bei --setup. Standard: 5.
               --out <Pfad>       Zieldatei oder Zielordner. Standard: neben der EXE.
-              --skip <Liste>     Quellen auslassen: ad, dhcp, dns, hyperv, printers, security
+              --skip <Liste>     Quellen auslassen: ad, dhcp, dns, hyperv, printers, security, hardware
               --public-ip        Öffentliche IP über api.ipify.org ermitteln.
                                  Standard aus — das ist die einzige ausgehende Verbindung
                                  neben der zu emha.app selbst.

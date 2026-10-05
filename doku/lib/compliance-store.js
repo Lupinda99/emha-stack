@@ -85,7 +85,7 @@ async function loadPictures(db, agents, { now = Date.now(), policyRows = [] } = 
   const out = new Map();
   if (!ids.length) return out;
   const at = new Date(now);
-  const [swRes, patchRes, seenRes, metricRes, avRes, bAgentRes, bJobRes, secRes] = await Promise.all([
+  const [swRes, patchRes, seenRes, metricRes, avRes, bAgentRes, bJobRes, secRes, hwRes] = await Promise.all([
     db.query(`SELECT agent_id, name, version FROM rmm_device_software WHERE agent_id = ANY($1::int[])`, [ids]),
     // Wie der Gesundheitsscore: kritische/wichtige ausstehende Updates, abgelehnte zählen nicht.
     db.query(
@@ -118,6 +118,11 @@ async function loadPictures(db, agents, { now = Date.now(), policyRows = [] } = 
         WHERE j.agent_id = ANY($1::int[]) AND j.monitored AND NOT j.missing
         GROUP BY j.agent_id`, [ids, at]),
     db.query(`SELECT agent_id, data, collected_at, received_at FROM rmm_device_security WHERE agent_id = ANY($1::int[])`, [ids]),
+    // Inventar-Tiefe ab Agent 2.9 (Migration 080): nur was TPM und Secure Boot brauchen, nicht der ganze Block.
+    db.query(
+      `SELECT agent_id, jsonb_build_object('tpm', data->'tpm', 'secureBoot', data->'secureBoot', 'bios', data->'bios', 'notes', data->'notes') AS data,
+              collected_at, received_at
+         FROM rmm_device_hardware WHERE agent_id = ANY($1::int[])`, [ids]),
   ]);
 
   const software = new Map();
@@ -136,6 +141,7 @@ async function loadPictures(db, agents, { now = Date.now(), policyRows = [] } = 
   const bAgents = new Map(bAgentRes.rows.map((r) => [r.agent_id, r]));
   const bJobs = new Map(bJobRes.rows.map((r) => [r.agent_id, r]));
   const security = new Map(secRes.rows.map((r) => [r.agent_id, r]));
+  const hardware = new Map(hwRes.rows.map((r) => [r.agent_id, r]));
   // Virenschutz wie die Überwachung selbst: wirksame Richtlinie je Agent und av.evaluate.
   const av = require("../av");
   const { bulkPolicyResolver } = require("./rmm-health");
@@ -156,6 +162,7 @@ async function loadPictures(db, agents, { now = Date.now(), policyRows = [] } = 
       av: null,
       backup: null,
       security: null,
+      hardware: null,
     };
     const avRow = avRows.get(a.id);
     if (avRow) {
@@ -177,6 +184,8 @@ async function loadPictures(db, agents, { now = Date.now(), policyRows = [] } = 
     }
     const sec = security.get(a.id);
     if (sec) picture.security = { ...(sec.data || {}), collected_at: iso(sec.collected_at || sec.received_at) };
+    const hw = hardware.get(a.id);
+    if (hw) picture.hardware = { ...(hw.data || {}), collected_at: iso(hw.collected_at || hw.received_at) };
     out.set(a.id, picture);
   }
   return out;
@@ -483,6 +492,7 @@ async function customerCompliance(db, customerId) {
       kind: k.kind, label: k.label, ok: s.ok, deviation: s.deviation, unknown: s.unknown, severity: sev, severityLabel: severityLabel(sev),
       texts: [...k.texts], origins: [...k.origins], agent28: C.RULE_KINDS[k.kind].agent28 === true,
       unknownAgent28: k.rows.filter((r) => r.state === "unknown" && r.detail && r.detail.hint === "agent28").length,
+      unknownAgent29: k.rows.filter((r) => r.state === "unknown" && r.detail && r.detail.hint === "agent29").length,
     };
   });
   const devices = new Map();
@@ -499,6 +509,7 @@ async function customerCompliance(db, customerId) {
     high: deviations.filter((d) => d.severity === "high").length,
     devices: deviceList.length, devicesWithDeviation: deviceList.filter((d) => d.deviation > 0).length,
     unknownAgent28: rows.filter((r) => r.state === "unknown" && r.detail && r.detail.hint === "agent28").length,
+    unknownAgent29: rows.filter((r) => r.state === "unknown" && r.detail && r.detail.hint === "agent29").length,
     origins: [...new Set(rows.map((r) => r.origin))],
     checkedAt: checked.length ? checked[checked.length - 1] : null,
     rules, deviations, deviceList,

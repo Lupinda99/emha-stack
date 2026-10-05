@@ -184,14 +184,44 @@ internal sealed class TrustList
         host.Length is > 0 and <= 253 && System.Text.RegularExpressions.Regex.IsMatch(host,
             "^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$");
 
+    // Zeitpunkte nur in der ISO-8601-Form, die auch der Server annimmt (doku/lib/webauthn-verify.js
+    // ISO_RE, Review Welle H N2): JJJJ-MM-TT, T oder Leerzeichen, hh:mm[:ss[.Bruch bis 9 Stellen]], dann
+    // Z, ±hh:mm, ±hhmm oder nichts (= UTC). Bis 2.8 nahm DateTime.TryParse jede Form an („05.10.2026",
+    // „Oct 5 2026" …). Strenger als der Server: einen ungültigen Kalendertag (30.02.) oder 24:00 lehnt der
+    // Agent ab, statt ihn wie V8 weiterzurechnen — der Server schreibt ohnehin nur toISOString().
+    private static readonly System.Text.RegularExpressions.Regex IsoTime = new(
+        "^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,9}))?)?([Zz]|[+-][0-9]{2}:?[0-9]{2})?\\z",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     internal static bool TryTime(string? text, out DateTime utc)
     {
         utc = default;
         if (string.IsNullOrWhiteSpace(text) || text.Length > 40) return false;
-        if (!DateTime.TryParse(text, CultureInfo.InvariantCulture,
-                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)) return false;
-        utc = DateTime.SpecifyKind(t, DateTimeKind.Utc);
-        return true;
+        var m = IsoTime.Match(text.Trim());
+        if (!m.Success) return false;
+        static int N(System.Text.RegularExpressions.Group g) => g.Success ? int.Parse(g.Value, NumberStyles.None, CultureInfo.InvariantCulture) : 0;
+        try
+        {
+            var t = new DateTime(N(m.Groups[1]), N(m.Groups[2]), N(m.Groups[3]), N(m.Groups[4]), N(m.Groups[5]), N(m.Groups[6]), DateTimeKind.Utc);
+            if (m.Groups[7].Success)
+                t = t.AddTicks(long.Parse(m.Groups[7].Value.PadRight(7, '0')[..7], NumberStyles.None, CultureInfo.InvariantCulture));
+            var zone = m.Groups[8].Value;
+            if (zone.Length > 1)
+            {
+                var digits = zone[1..].Replace(":", "", StringComparison.Ordinal);
+                var hours = int.Parse(digits[..2], NumberStyles.None, CultureInfo.InvariantCulture);
+                var minutes = int.Parse(digits[2..], NumberStyles.None, CultureInfo.InvariantCulture);
+                if (hours > 23 || minutes > 59) return false;
+                var offset = new TimeSpan(hours, minutes, 0);
+                t = zone[0] == '+' ? t - offset : t + offset;
+            }
+            utc = t;
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
     }
 
     private static string Str(JsonElement o, string name) =>

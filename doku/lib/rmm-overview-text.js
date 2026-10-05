@@ -451,7 +451,6 @@ const FIELD_LABEL = new Map(deviceMatch.IMPORT_FIELDS.map((f) => [f.name, f.labe
 // „benutzer“ und „benutzername“ (Review Welle J: vorher `^benutzername?$` – das traf „benutzer“ nicht, und der Import-Abschnitt
 // zeigte „undefined: — → <Benutzername>“).
 const SECRET_FIELD_RE = /passwor[dt]|kennwort|secret|token|credential|^username$|^benutzer(?:name)?$/;
-const SECRET_FIELDS_LISTED = ["passwort", "password", "kennwort", "username", "benutzername", "benutzer", "token", "secret"];
 const CREDENTIALS_CHANGED = "Zugangsdaten geändert";
 const UNKNOWN_FIELD_CHANGED = "Angabe geändert";
 
@@ -469,26 +468,37 @@ function relabelFieldChange(detail) {
   return label ? `${label}${detail.slice(field.length)}` : UNKNOWN_FIELD_CHANGED;
 }
 
-// „Import-Abgleich (Quelle): feld: — → wert, feld: ergänzt um wert, feld: alt → neu": Abschnitte beginnen nur an bekannten
-// Feldnamen (Beginn oder „, “ davor), damit ein Komma im Wert den Text nicht zerlegt.
+// „Import-Abgleich (Quelle): feld: — → wert, feld: ergänzt um wert, feld: alt → neu" (server.js applyImportUpdate). Ein Abschnitt
+// beginnt an „<name>: " (am Anfang oder nach „, ") – aber nur, wenn danach die Form eines Abschnitts folgt: „ergänzt um …" oder ein
+// Pfeil („— → neu", „alt → neu"). Ein Komma im Wert zerlegt so nichts, und „Drucker im Flur, standort: EG" in den Bemerkungen bleibt
+// ganz (Review Welle J; vorher begann an jedem bekannten Feldnamen ein Abschnitt). Geprüft wird von hinten: der Wert eines Abschnitts
+// reicht bis zum nächsten gültigen. Felder mit Zugangsdaten sind immer ein Abschnitt und zeigen nie einen Wert. Einen Namen, den die
+// Feldkarte nicht kennt, zeigt der Text als „Angabe geändert" ohne Wert (Review Welle J; vorher kam er roh mit Wert durch) – ebenso Text
+// vor dem ersten Abschnitt oder ganz ohne Abschnitt, den der Abgleich selbst nie schreibt.
 const IMPORT_PREFIX_RE = /^(Import-Abgleich \(.*?\): )([\s\S]*)$/;
-const IMPORT_MARKER_RE = new RegExp(`(^|, )(${[...FIELD_LABEL.keys(), ...SECRET_FIELDS_LISTED].join("|")}): `, "g");
+const IMPORT_MARKER_RE = /(^|, )([a-z][a-z0-9_]*): /g;
+const IMPORT_SECTION_RE = /^ergänzt um | → /;
 function relabelImport(detail) {
   const m = IMPORT_PREFIX_RE.exec(detail);
   if (!m) return detail;
   const rest = m[2];
-  const marks = [...rest.matchAll(IMPORT_MARKER_RE)];
-  if (!marks.length) return detail;
-  const parts = [];
-  if (marks[0].index > 0) parts.push(rest.slice(0, marks[0].index));
-  marks.forEach((mark, i) => {
-    const field = mark[2];
-    const value = rest.slice(mark.index + mark[0].length, i + 1 < marks.length ? marks[i + 1].index : rest.length);
-    // Ein Marker ohne Beschriftung kann nur aus der Liste der Zugangsdaten stammen: nie mit Wert, nie „undefined“.
-    const secret = isSecretField(field) || !FIELD_LABEL.has(field);
-    const part = secret ? CREDENTIALS_CHANGED : `${FIELD_LABEL.get(field)}: ${value}`;
-    if (!(secret && parts[parts.length - 1] === CREDENTIALS_CHANGED)) parts.push(part);
-  });
+  const all = [...rest.matchAll(IMPORT_MARKER_RE)];
+  const marks = [];
+  let end = rest.length;
+  for (let i = all.length - 1; i >= 0; i--) {
+    const field = all[i][2];
+    const value = rest.slice(all[i].index + all[i][0].length, end);
+    if (!isSecretField(field) && !IMPORT_SECTION_RE.test(value)) continue;
+    marks.unshift({ field, value });
+    end = all[i].index;
+  }
+  const parts = end > 0 || !marks.length ? [UNKNOWN_FIELD_CHANGED] : [];
+  for (const { field, value } of marks) {
+    const part = isSecretField(field) ? CREDENTIALS_CHANGED : FIELD_LABEL.has(field) ? `${FIELD_LABEL.get(field)}: ${value}` : UNKNOWN_FIELD_CHANGED;
+    // Zwei Hinweise ohne Wert hintereinander sagen nicht mehr als einer.
+    if ((part === CREDENTIALS_CHANGED || part === UNKNOWN_FIELD_CHANGED) && parts[parts.length - 1] === part) continue;
+    parts.push(part);
+  }
   return `${m[1]}${parts.join(", ")}`;
 }
 

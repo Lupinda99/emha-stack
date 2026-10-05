@@ -2237,6 +2237,35 @@ zu bemerken.
 - Tests: `lib/health-score.test.js`, `lib/health-score-store.test.js`, `lib/health-score-routes.test.js` (express),
   `lib/health-score-db.test.js` (`TEST_DB=1`), `health-score-ui.test.js`, `central-customers.test.js`, `console-api.test.js`.
 
+## Inventar-Tiefe ab Agent 2.9 (Paket rp-agent29, 2026-10-05)
+
+- **Block `hardware`** im Vollinventar (Formatversion 4, Felder und Quellen in `agent/README.md` §2.9): `lib/hardware-inventory.js`
+  `normalizeHardware` prüft ablehnend/begrenzend VOR dem Speichern (kein Objekt oder > 256 KB → nur der Block verworfen; Feld für
+  Feld Typen, Bereiche, Aufzählungen, IP/MAC/GUID/Datum, Listen gekürzt, unbekannte Schlüssel weg). Im Eingang (`agent-api.js`)
+  ersetzt die bereinigte Form auch den Block im Rohinventar.
+- **Speicher** (Migration **080**): `rmm_device_hardware (agent_id PK → rmm_agents CASCADE, data jsonb, collected_at, received_at)`,
+  je Agent der letzte Stand; ein Inventar ohne Block (Agent < 2.9) lässt ihn stehen. `lib/hardware-store.js`.
+- **Lesen**: `GET /api/rmm/customers/:id/hardware/agents/:agentId` (`lib/hardware-routes.js`, `rmm.view`, Kundenbindung in SQL →
+  404) liefert `{ reported, notReported, agentVersion, minAgent, collectedAt, purchaseDate, age, hardware }`; `age` = geschätztes
+  Alter aus BIOS-Datum bzw. Monitor-Baujahr nur ohne `anschaffungsdatum` (Berichte und Suche zählen weiter nur das Datum).
+- **Oberfläche** `public/hardware-ui.js`: Geräteseite › Details › Hardware und BIOS, Laufwerke, Netzwerkadapter und der Unterpunkt
+  `system` „Betriebssystem und Software“ (Agent + `rmm.view`).
+- **Gruppen** `device-groups.js`: `hw.tpm` (bereit | nicht bereit | vorhanden | fehlt), `hw.secureBoot`, `hw.entra` (entra | hybrid |
+  registriert | keine), `hw.batteryHealth`, `hw.cpuName`, `sw.officeVersion` — `rmm-monitor.loadSnapshots` liest nur diese Pfade.
+- **Checks** `checks.js`: `tpm_missing`, `secureboot_off`, `battery_health_below` (`hardware: true`, gezählt je Inventar über
+  `sampleAt = collected_at`, nie gemeldet → kein Urteil, älter als 3 Tage → unbekannt; Vorgabe-Schwelle 1 statt 3 in
+  `rmm-routes.js checkBody` und im Formular) und `bitlocker_off` (Messwerte).
+- **Grundschutz** `lib/compliance.js`: 17 Regelarten — neu `tpm_ready` (TPM ≥ 2.0 und bereit) und `secure_boot_on`, ohne Block
+  unbekannt mit `hint: "agent29"`; `loadPictures` liest `tpm`, `secureBoot`, `bios`, `notes` aus `rmm_device_hardware`.
+- **Compliance-Bericht** `rmm-report.js`: Kriterien `tpm`, `secureBoot` (ok | warn | unknown — nie fail), Entra ID als Angabe und
+  CSV-Spalte. **Zeitleiste** `lib/device-events.js`: `hardware.changed` für Speicherriegel, Platten, Monitore (Fingerabdrücke im
+  `event_inventory_state`, Monitore nicht bei Notebooks, höchstens 10 je Inventar; Platten an USB/SD/MMC/1394 und eingehängte
+  VHDs zählen nicht, eine leere Monitorliste lässt den gemerkten Stand stehen).
+- Demo: `seed-demo-rmm.js demoHardware`/`seedHardwareForCustomer`, Nachzug `seed-demo.js runHardware` (Marke `rmm_demo_hardware`).
+- Tests: `lib/hardware-inventory.test.js`, `hardware-ui.test.js`, Ergänzungen in `lib/device-events.test.js`, `device-groups.test.js`,
+  `checks.test.js`, `check-engine.test.js`, `lib/compliance.test.js`, `software-network.test.js`, `seed-demo-rmm.test.js`; DB:
+  `agent-api.test.js`, `lib/device-detail-routes-db.test.js`, `lib/compliance-db.test.js`, `check-engine-db.test.js`.
+
 ## Grundschutz: Soll-Vorgaben, Abweichungen, Nachweis (Paket G2, 2026-10-02)
 
 - **Regeln** (Migration 067) `rmm_policy_rules (policy_id → rmm_policies, kind, config jsonb, severity low|medium|high, active,

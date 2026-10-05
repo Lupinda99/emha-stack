@@ -397,4 +397,51 @@ if (!enabled) {
     assert.ok(lock < firstRead, "erst die Sperre, dann gelesen und gerechnet: " + order.slice(0, 4).join(" | "));
     assert.equal(order[0], "BEGIN");
   });
+
+  // --- Agent 2.9 (Inventar-Tiefe, Migration 080): TPM und Secure Boot aus rmm_device_hardware ----------------------
+  test("Migration 080 + Abgleich: tpm_ready und secure_boot_on aus dem Hardware-Block; ohne Block unbekannt mit Hinweis ab Agent 2.9", async () => {
+    const hw = require("./hardware-inventory");
+    const cid = await customer("HW-Grundschutz GmbH");
+    const pol = await policyOf("customer", { value: cid });
+    await rule(pol, "tpm_ready", {}, { severity: "medium" });
+    await rule(pol, "secure_boot_on", {}, { severity: "medium" });
+    const g1 = await device(cid, "PC-TPM-OK");
+    const g2 = await device(cid, "PC-ALT");
+    const g3 = await device(cid, "PC-28");
+    const a1 = await agent(cid, g1, "PC-TPM-OK");
+    const a2 = await agent(cid, g2, "PC-ALT");
+    const a3 = await agent(cid, g3, "PC-28");
+    const at = new Date(NOW - 3600000).toISOString();
+    await require("./hardware-store").save(db.pool, a1, hw.normalizeHardware({ tpm: { present: true, version: "2.0", ready: true }, secureBoot: true, bios: { firmwareType: "UEFI" }, collectedAt: at }, { now: NOW }));
+    await require("./hardware-store").save(db.pool, a2, hw.normalizeHardware({ tpm: { present: false }, secureBoot: false, bios: { firmwareType: "UEFI" }, collectedAt: at }, { now: NOW }));
+    await run({ now: NOW + 60000, agentIds: [a1, a2, a3] });
+    assert.equal(await stateOf(a1, "tpm_ready"), "ok");
+    assert.equal(await stateOf(a1, "secure_boot_on"), "ok");
+    assert.equal(await stateOf(a2, "tpm_ready"), "deviation");
+    assert.equal(await stateOf(a2, "secure_boot_on"), "deviation");
+    const old = (await rows(a3)).find((r) => r.kind === "tpm_ready");
+    assert.equal(old.state, "unknown");
+    assert.equal(old.detail.hint, "agent29");
+    const c = await store.customerCompliance(db.pool, cid);
+    assert.equal(c.unknownAgent29, 2, "zwei Regeln am Agenten ohne Block");
+  });
+
+  test("Migration 080 auf einem Altbestand: vorhandene Soll-Vorgaben bleiben, neue Regelarten gehen, Unbekanntes weiter nicht", async () => {
+    const { applyMigration } = require("../test-db");
+    const old = await freshDb({ upto: "077" });
+    try {
+      const pq = (sql, params) => old.pool.query(sql, params);
+      const pid = (await pq(`SELECT id FROM rmm_policies WHERE scope = 'global'`)).rows[0].id;
+      await pq(`INSERT INTO rmm_policy_rules (policy_id, kind) VALUES ($1, 'smb1_disabled')`, [pid]);
+      await assert.rejects(pq(`INSERT INTO rmm_policy_rules (policy_id, kind) VALUES ($1, 'tpm_ready')`, [pid]), /rmm_policy_rules_kind_check/);
+      await applyMigration(old.pool, "080");
+      await applyMigration(old.pool, "080");   // mehrfach ausführbar
+      assert.equal((await pq(`SELECT count(*)::int AS n FROM rmm_policy_rules WHERE kind = 'smb1_disabled'`)).rows[0].n, 1);
+      await pq(`INSERT INTO rmm_policy_rules (policy_id, kind) VALUES ($1, 'tpm_ready'), ($1, 'secure_boot_on')`, [pid]);
+      await assert.rejects(pq(`INSERT INTO rmm_policy_rules (policy_id, kind) VALUES ($1, 'quatsch')`, [pid]), /rmm_policy_rules_kind_check/);
+      await assert.rejects(pq(`INSERT INTO rmm_device_hardware (agent_id, data) VALUES (1, '[]'::jsonb)`), /rmm_device_hardware_data_check|foreign key|Fremdschlüssel/);
+    } finally {
+      await old.drop();
+    }
+  });
 }

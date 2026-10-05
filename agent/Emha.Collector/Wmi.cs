@@ -31,7 +31,10 @@ internal static class Wmi
         }
     }
 
-    public static IEnumerable<ManagementObject> Query(string query, string ns = @"root\cimv2")
+    public static IEnumerable<ManagementObject> Query(string query, string ns = @"root\cimv2") => Query(query, ns, QueryTimeout);
+
+    // Mit eigener Zeitgrenze (Inventar-Tiefe 2.9: je Abfrage wenige Sekunden statt 45).
+    public static IEnumerable<ManagementObject> Query(string query, string ns, TimeSpan timeout)
     {
         var scope = new ManagementScope(ns);
         scope.Connect();
@@ -40,7 +43,7 @@ internal static class Wmi
         // Usings ebenfalls im Sichtbereich.
         var options = new System.Management.EnumerationOptions
         {
-            Timeout = QueryTimeout,
+            Timeout = timeout,
             ReturnImmediately = true,
             Rewindable = false,
             // Ohne das wirft die Aufzählung bei einem einzelnen fehlerhaften Objekt die gesamte

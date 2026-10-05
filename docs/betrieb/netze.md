@@ -211,6 +211,11 @@ laufenden Containern nichts), Revert-Commit über den normalen Weg (Branch, Push
 `scripts/promote.sh`. Die neuen, dann leeren Netze entfernen:
 `docker network rm stack_edge stack_db stack_auth stack_auth-db stack_remote`.
 
+Bleiben die neuen Netze nach dem Rückweg leer stehen, ist das für die CI unschädlich: `scripts/ci.sh` nimmt für die
+DB-Tests das Netz, an dem der Postgres-Container wirklich hängt (`docker inspect`, `scripts/ci-db-netz.sh`), nicht
+blind `stack_db`, nur weil es existiert; ohne Auskunft bleibt es bei der Wahl nach Existenz (`stack_db`, sonst
+`stack_internal`).
+
 ### Aufräumen (nach einigen Tagen ohne Befund)
 
 ```bash

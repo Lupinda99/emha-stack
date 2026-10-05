@@ -472,6 +472,8 @@ services:
       RMM_METRICS_RAW_DAYS: ${RMM_METRICS_RAW_DAYS:-}
       RMM_METRICS_HOURLY_DAYS: ${RMM_METRICS_HOURLY_DAYS:-}
       RMM_METRICS_DAILY_DAYS: ${RMM_METRICS_DAILY_DAYS:-}
+      # Aufbewahrung der Geräte-Ereignisse (Timeline, Migration 072) in Tagen, 90–3650 (doku/retention.js).
+      RMM_DEVICE_EVENTS_DAYS: ${RMM_DEVICE_EVENTS_DAYS:-400}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       DOKU_ENCRYPTION_KEY: ${DOKU_ENCRYPTION_KEY}
       # Fruehere Schluessel nur zum Lesen ("<keyId>:<hex>", kommagetrennt; doku/crypto-fields.js).
@@ -486,6 +488,15 @@ services:
       # Vorfall-Modus (Tiefen-Audit A8, P1-1): weitere Hosts/IPv4 (Komma), die beim Isolieren eines
       # Geraets erreichbar bleiben (z. B. Proxy). doku-Host und REMOTE_HOST sind immer dabei. Kein Geheimnis.
       INCIDENT_ALLOW_HOSTS: ${INCIDENT_ALLOW_HOSTS:-}
+      # SMS-Kanal der RMM-Benachrichtigungen (doku/lib/sms.js): https-Gateway, POST { to, text, from }.
+      # Leer = Kanal „nicht eingerichtet“, SMS-Regeln werden übersprungen. Den Zugangsschlüssel nur in
+      # SMS_GATEWAY_TOKEN, nie in die Query der Adresse. FORMAT json = Authorization: Bearer, seven = X-Api-Key.
+      SMS_GATEWAY_URL: ${SMS_GATEWAY_URL:-}
+      SMS_GATEWAY_TOKEN: ${SMS_GATEWAY_TOKEN:-}
+      SMS_GATEWAY_FROM: ${SMS_GATEWAY_FROM:-}
+      SMS_GATEWAY_FORMAT: ${SMS_GATEWAY_FORMAT:-json}
+      # Höchstens so viele SMS-Zustellungen je Regel und Berliner Kalendertag (Kostenbremse).
+      SMS_DAILY_CAP: ${SMS_DAILY_CAP:-50}
     volumes:
       - doku_uploads:/app/uploads
       # Die gebauten Collector-Dateien, nur lesbar. Als Bind-Mount statt im Image, damit ein neuer
@@ -1047,6 +1058,9 @@ services:
       # Freigegebene Monatsberichte als Dateien statt BLOB in der SQLite (Paket H1, Migration 55,
       # tickets/lib/report-files.js). Eigenes Volume tickets_reports, im Backup-Umfang.
       TICKETS_REPORTS_DIR: /data/reports
+      # Öffentliche API, RMM-Teil: Handlungen (Neustart, Skript, Joblauf, ack/resolve) je Schlüssel und
+      # Minute (tickets/lib/public-api-rmm.js); Lesen hat sein eigenes, weiteres Limit.
+      API_ACTION_RATE_MAX: ${API_ACTION_RATE_MAX:-60}
     volumes:
       - tickets_data:/data
       - tickets_reports:/data/reports

@@ -212,6 +212,18 @@ if (!enabled) {
     assert.equal(on.status, 202);
   });
 
+  test("Hardware-Check ohne Schwelle: Vorgabe 1 (je Tagesinventar), andere Arten weiter 3; eine gesetzte Schwelle gilt", async () => {
+    const c = await customer("Schwelle GmbH");
+    const hw = await call("POST", "/api/rmm/checks", { name: "Kein TPM", type: "tpm_missing", params: {}, customer_id: c });
+    assert.equal(hw.status, 200, JSON.stringify(hw.body));
+    const cpu = await call("POST", "/api/rmm/checks", { name: "CPU", type: "cpu_percent", params: { greaterThan: 90 }, customer_id: c });
+    const set = await call("POST", "/api/rmm/checks", { name: "Akku", type: "battery_health_below", params: { lessThan: 60 }, failure_threshold: 2, customer_id: c });
+    const th = async (id) => (await q(`SELECT failure_threshold FROM rmm_checks WHERE id = $1`, [id])).rows[0].failure_threshold;
+    assert.equal(await th(hw.body.id), 1);
+    assert.equal(await th(cpu.body.id), 3);
+    assert.equal(await th(set.body.id), 2);
+  });
+
   test("Neustart-Rückfrage an einen Server: gehalten, Anfrage entsteht erst nach Ablauf; Arbeitsplatz sofort", async () => {
     const c = await customer("Rückfrage GmbH");
     const srv = await agent(c, "windows-server");

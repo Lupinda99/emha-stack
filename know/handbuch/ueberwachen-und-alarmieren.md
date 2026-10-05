@@ -162,6 +162,10 @@ eine geheime Adresse auf. Bleibt der Aufruf länger aus als eingestellt, gibt es
 **Heartbeats** → „Heartbeat anlegen“ oben rechts im Kopf. Die Adresse steht maskiert im Dialog, mit Kopieren-Knopf und
 fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des Backup-Skripts.
 
+Scheitert der Lauf, kann das Skript das selbst melden: dieselbe Adresse mit `?fail=1` (optional `&msg=Grund`) macht den
+Heartbeat sofort rot („Fehlschlag gemeldet …“), ohne die Frist abzuwarten; der nächste normale Aufruf setzt ihn zurück. Das
+nächtliche Backup des Stacks (Monitor „Tägliches Backup“) meldet Erfolg und Fehlschlag von sich aus.
+
 # Damit Alarme ankommen
 
 > [!warnung] Ohne **Regel** wird nichts verschickt. Ein Kanal allein reicht nicht.
@@ -385,7 +389,8 @@ Dialog — nicht in einer Meldung, die du erst wegklicken müsstest.
 **‖ aktiv** (läuft jetzt), **○ geplant** (beginnt später, auch die kommenden Termine einer Serie),
 **↻ Serie** (die Serie selbst, mit ihrem Rhythmus) und **✓ beendet** (mit „Auch beendete anzeigen“).
 Die Liste zeigt höchstens 200 Zeilen. Ist sie länger, steht darunter „Angezeigt werden 200 von n
-Einträgen“; aktive Fenster, Serien und Einzelfenster stehen dann vor den Terminen der Serien, und der
+Einträgen“. Gekürzt werden dann zuerst Serien und ihre geplanten Termine: jedes laufende oder geplante
+Einzelfenster bleibt in der Liste, auch wenn eine Serie für viele Geräte angelegt wurde. Der
 Kundenfilter macht die Liste kürzer.
 Im Zeilenmenü einer Serie:
 
@@ -452,9 +457,37 @@ selbst handeln. Eine Regel hat drei Teile:
 **Schutz eingebaut.** Je Gerät läuft eine Regel höchstens alle *Abstand* Minuten (mindestens 5),
 je Regel höchstens *Deckel* Läufe in der Stunde (höchstens 100). Dasselbe Ereignis löst eine Regel
 nie zweimal aus, und was eine Regel selbst bewirkt, löst keine Regel aus. In einem Wartungsfenster
-(außer mit „Auch im Wartungsfenster ausführen“), beim Notaus, bei der Notaus-Stufe „Skripte und
-Automatik“ und im Vorfall-Modus wird ein Lauf **übersprungen** — mit Grund im Verlauf. Die
+(außer mit „Auch im Wartungsfenster ausführen“) und im Vorfall-Modus wird ein Lauf **übersprungen** —
+mit Grund im Verlauf. Beim **Notaus** (beide Stufen, auch „Skripte und Automatik“) gilt das für jede
+Regel mit einer **Geräte-Aktion** (Skript, Dienst, Job, Wecken, Tag, Wartung); reine Ticket- und
+Benachrichtigungsregeln (Ticket anlegen, Benachrichtigen, Webhook) laufen weiter, damit du gerade im
+Notfall erfährst, was passiert. Eine Regel, die beides mischt, wird ganz übersprungen. Die
 Richtlinie des Geräts gilt weiter: verbietet sie Skripte, scheitert die Skript-Aktion mit Grund.
+
+**Neustart-Schleife ausgeschlossen.** „Gerät neu gestartet“, „Gerät offline“ und „Gerät wieder
+online“ entstehen bei jedem Neustart. Eine solche Regel mit einem Skript oder Job braucht deshalb
+einen Abstand je Gerät von mindestens **24 Stunden** (ein Skript könnte das Gerät selbst neu
+starten) — kürzer lässt sie sich nicht speichern oder einschalten, und auch eine ältere Regel läuft
+je Gerät höchstens einmal am Tag („Schleifenschutz“ im Verlauf). Ein Job mit Neustart-Schritt auf
+einen dieser Auslöser wird gar nicht angenommen.
+
+**Agent ohne Doku-Gerät.** Meldet ein Agent, der mit keinem Gerät der Doku verknüpft ist, ein
+Ereignis, laufen Skript, Dienst, Job und Wecken über den Agenten. Tag setzen/entfernen und Wartung
+einschalten brauchen den Geräteeintrag und scheitern mit dem Hinweis, den Agenten unter Kunde ›
+Geräte (Filter „Agent ohne Gerät“) zuzuordnen.
+
+**Nichts doppelt, nichts verloren.** Jede Aktion läuft höchstens einmal: wird doku mitten in einer
+Aktion neu gestartet, findet der nächste Durchlauf einen schon eingereihten Befehl wieder, statt einen
+zweiten zu schicken; wo das nicht feststellbar ist (Job, Wartung, Benachrichtigung, Webhook), steht
+der Schritt als fehlgeschlagen mit Grund im Verlauf. Ist tickets kurz nicht erreichbar, wartet
+„Ticket anlegen“ und versucht es mit wachsendem Abstand erneut (bis etwa zwei Stunden, der Schritt
+zeigt „neuer Versuch um …“).
+
+**Bedenkzeit.** Hat ein Kunde die Bedenkzeit eingeschaltet, wartet eine Regel mit Geräte-Aktion
+beim Anlegen, beim Einschalten und bei jeder Änderung an Auslöser, Bedingungen, Aktionen oder Kunde
+erst die Bedenkzeit ab (Stand „! Bedenkzeit bis …“, Admins und doku-Team bekommen eine Nachricht).
+Eine Regel für alle Kunden wartet, sobald irgendein Kunde die Bedenkzeit an hat. Bis dahin löst sie
+nichts aus; ein Abbruch schaltet sie aus. Name, Abstand und Deckel ändern sich ohne Wartezeit.
 Skripte gehen nur als freigegebene Bibliotheksversion, Webhook-Adressen nur über https und nie an
 interne Adressen; Adressen und geheime Skriptwerte sind verschlüsselt gespeichert und werden nur
 maskiert gezeigt (Auge zum Aufdecken).
@@ -583,7 +616,8 @@ hängt der Vorfall am Agenten und steht unter **Alarme → Vorfälle**).
 
 **Wo du es siehst**: Geräteseite › Überblick, Karte **Köderdateien** (an/aus und woher, ob der Agent es
 schon kann, offener Vorfall, Treffer der letzten 30 Tage — jeweils mit Zeichen und Wort; bei einem Agenten
-vor 2.8 steht „– Köder erst ab Agent 2.8“ statt „✓ keine Auslösung“, denn dort wird nichts überwacht), die Zeitleiste
+vor 2.8 steht „– Köder erst ab Agent 2.8“ statt „✓ keine Auslösung“ und die Einstellung neutral „– an“ statt grün „✓ an“,
+denn dort wird nichts überwacht), die Zeitleiste
 des Vorfalls (Quelle „Köderdatei“), Alarmliste und „Heute“. Ein **Fehlalarm** (jemand hat die Datei
 geöffnet und gespeichert): Vorfall mit Ergebnis abschließen — das schließt auch den Alarm. Der Agent legt
 einen ausgelösten Köder nach einer Stunde neu; die veränderte Datei bleibt als Beweis liegen. Schaltest du die Köder aus, räumt der Agent sie weg.
@@ -1182,6 +1216,58 @@ Stufe, beginnen die Schalter mit deren Werten. Technisches (Intervalle, Rollout-
 Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade nichts bewirken
 (etwa das LAPS-Konto bei ausgeschaltetem LAPS), blendet der Editor aus.
 
+## Hardware und Software eines Geräts (ab Agent 2.9)
+
+Ab **Agent 2.9** schickt der Agent mit dem täglichen Inventar (und mit „Inventar jetzt“) die Hardware und die
+installierten Laufzeiten mit. Er liest nur — nichts wird am Gerät verändert, und er braucht dafür keine
+Verbindung außer der zu doku. Du siehst es auf der **Geräteseite › Details** (Recht „RMM sehen“), jede Angabe
+an genau einer Stelle:
+
+- **Hardware und BIOS**: Prozessor, Arbeitsspeicher mit jedem Riegel (Steckplatz, Größe, Takt, Hersteller,
+  Teilenummer, „2 von 4 Steckplätzen belegt“), BIOS mit Datum, **TPM**, **Secure Boot** und **Entra ID**
+  mit Zeichen und Wort (✓ bereit / an / Entra ID, ✕ kein TPM / aus, – nicht ermittelbar), bei Notebooks der
+  **Akku** (✓ ab 80 % gut, ! ab 50 % schwach, ✕ darunter verbraucht, dazu Kapazität und Ladezyklen),
+  **Monitore** mit Größe, Baujahr und Seriennummer und die **USB-Geräte** nach Art (Massenspeicher, Drucker,
+  Audio, Eingabe, Hub).
+- **Laufwerke**: unter der Belegung die **physischen Datenträger** mit Typ (SSD, HDD, NVMe), Anschluss,
+  Größe, Firmware und Seriennummer.
+- **Netzwerkadapter**: die **physischen Adapter** mit Status (✓ verbunden mit Geschwindigkeit, – getrennt),
+  MAC-Adresse, IP-Adressen, DHCP und Treiberversion.
+- **Betriebssystem und Software** (neuer Unterpunkt): Edition und Build, installiert am, letzter Start,
+  Gebietsschema, Zeitzone, **letzte Anmeldung** (wer sich zuletzt an der Konsole oder per Remotedesktop
+  angemeldet hat), **Office**, **Browser** (Chrome, Edge, Firefox), **.NET**, **Java**, **PowerShell**,
+  die eingeschalteten **Windows-Funktionen** und die **Store-Apps** (ohne Systembestandteile).
+
+Was der Agent nicht lesen konnte, steht mit Grund da („nicht lesbar: kein Zugriff (Administratorrechte nötig)“)
+statt einer leeren Zeile. Ein Gerät mit einem **älteren Agenten** zeigt an diesen Stellen „nicht gemeldet
+(ab Agent 2.9)“ und die Version seines Agenten — nach dem Update kommt alles mit dem nächsten Inventar.
+
+**Hardwarealter**: Ist am Gerät kein **Anschaffungsdatum** gepflegt (Einstellungen › Allgemein), schätzt die
+Karte „Firmware und Sicherheit“ das Alter aus dem BIOS-Datum („mindestens 4,5 Jahre (geschätzt aus dem
+BIOS-Datum)“ — nach einem BIOS-Update ist das Gerät älter) bzw. aus dem Baujahr des Monitors. Berichte, Suche
+und „älter als 5 Jahre“ zählen weiter nur das gepflegte Anschaffungsdatum.
+
+**Damit arbeiten**:
+
+- **Gruppen** (RMM › Gruppen): die Felder **TPM** (bereit, nicht bereit, vorhanden, fehlt), **Secure Boot an**
+  (ja/nein), **Entra ID** (entra, hybrid, registriert, keine), **Akku-Gesundheit %**, **Prozessor** und
+  **Office-Version** — etwa „alle Geräte ohne TPM“ für die Windows-11-Planung. Geräte mit älterem Agent haben
+  die Felder leer („ist leer“ trifft sie).
+- **Checks**: **Kein TPM vorhanden**, **Secure Boot aus**, **Akku-Gesundheit unter …%** (aus dem täglichen
+  Inventar — jedes Inventar zählt einmal, deshalb steht „Alarm nach“ beim Anlegen von selbst auf **1 Fehler**;
+  3 hieße drei Tage) und **BitLocker auf dem
+  Systemlaufwerk aus** (aus den Messwerten, statt des Prüfskripts). Ohne Meldung des Agenten gibt es kein
+  Urteil und keinen Alarm; ist das letzte Inventar älter als drei Tage, steht der Check auf „unbekannt“.
+- **Grundschutz**: die Regeln **TPM 2.0 vorhanden und bereit** und **Secure Boot an** (siehe unten).
+- **Compliance-Bericht** (Kunde › Geräte › Compliance-Bericht): Spalten **TPM** und **Secure Boot** — dort nur
+  „prüfen“, nie „Verstoß“ (alte Server ohne TPM sollen den Bericht nicht rot färben; verbindlich ist die
+  Grundschutz-Regel), dazu der **Entra-ID-Beitritt** in der Gerätezeile und als Spalte in der CSV.
+- **Zeitleiste**: ein eingebauter oder entfernter **Speicherriegel**, eine neue oder ausgebaute **Platte** und
+  ein angeschlossener oder entfernter **Monitor** erscheinen als „Hardware geändert“ (Seriennummer gekürzt).
+  Monitore nicht bei Notebooks — die wechseln mit der Dockingstation jeden Tag. Externe Datenträger (USB,
+  SD-Karte) zählen nicht als Platte, und ein Arbeitsplatz ohne aktiven Monitor (aus oder im Ruhezustand) behält den
+  zuletzt gemeldeten Stand.
+
 ## Grundschutz: Soll-Vorgaben, Abweichungen, Nachweis
 
 Verbotene Fernwartungsprogramme, fehlender Virenschutz oder fehlende Datensicherung, alte Updates und
@@ -1224,6 +1310,12 @@ oder der Agent liefert das Feld noch nicht — lokale Administratoren, Remotedes
 Bildschirmsperre kommen mit **Agent 2.8**. Unbekannt zählt nie als erfüllt und nie in den Prozentwert.
 Meldet ein Agent 2.8 einen Wert nicht, steht der Grund dabei (etwa „SMBv1-Zustand nicht ermittelbar“); eine
 **fehlende Bildschirmsperre** meldet er als „keine Vorgabe“ — das ist eine Abweichung, kein „unbekannt“.
+
+**TPM und Secure Boot** (ab **Agent 2.9**, nicht in der Vorlage — für Arbeitsplätze meist sinnvoll, alte Server
+haben oft kein TPM): **TPM 2.0 vorhanden und bereit** ist erfüllt bei einem eingeschalteten, aktivierten TPM 2.0;
+kein TPM, TPM 1.2 oder „nicht bereit“ ist eine Abweichung. **Secure Boot an** weicht ab, wenn Secure Boot aus ist;
+ein Gerät, das noch im alten BIOS-Modus startet, kann kein Secure Boot und bleibt „unbekannt“ (mit diesem Grund).
+Bis zum Update auf 2.9 stehen beide auf „unbekannt – ab Agent 2.9“.
 
 **Firewall**: ein Profil, das ausdrücklich **aus** ist, genügt für eine Abweichung — auch wenn der Agent für ein
 anderes Profil nichts liefern kann; der Befund nennt dann, welche Profile fehlen („Aus: Öffentlich — Domäne,
@@ -1437,9 +1529,10 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
   Umgehung gibt es nicht. Nach Ablauf wird alles noch einmal geprüft (Richtlinie, Feature Flag,
   Agent noch aktiv, Neustart-Bremse), ein gezogener Notaus hält die Aktion weiter zurück.
   Automatik (Zeitpläne, Patches, Checks, automatische Behebung) läuft unverändert; stattdessen
-  wartet das **Anlegen oder Ändern eines Jobs** mit Zeitplan, der so etwas täte, und eines **Checks**
+  wartet das **Anlegen oder Ändern eines Jobs** mit Zeitplan, der so etwas täte, eines **Checks**
   mit einem Prüf- oder Behebungsskript, das beim Kunden noch nie erfolgreich lief (auch aus einer
-  Vorlage) — bis dahin laufen sie nicht, ein Abbruch schaltet sie aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
+  Vorlage), und einer **Automatik-Regel mit Geräte-Aktion** (anlegen, einschalten, Aktionen ändern)
+  — bis dahin laufen sie nicht, ein Abbruch schaltet sie aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
   (einschalten wirkt sofort). Im Änderungsverlauf stehen Anlage, Abbruch (mit Namen) und Ablauf.
 - **Laufenden Befehl abbrechen** (ab Agent 2.7): Auf der Geräteseite unter Einstellungen › Agent › **Befehle** hat auch ein
   zugestellter oder laufender Befehl den Knopf **Abbrechen**. Der Agent beendet dann alle

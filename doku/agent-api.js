@@ -49,6 +49,9 @@ const commandGuard = require("./lib/command-guard");
 const agentLifecycle = require("./agent-lifecycle");
 // Paket P2 timeline (Migration 072): Geräte-Ereignisse aus Inventar, Messwerten, Herzschlag, Registrierung.
 const deviceEvents = require("./lib/device-events");
+// Inventar-Tiefe ab Agent 2.9 (Migration 080): Block hardware prüfen und je Agent speichern.
+const hardwareInventory = require("./lib/hardware-inventory");
+const hardwareStore = require("./lib/hardware-store");
 // Signierte Befehle (Paket H2): Vertrauensliste, Versionsmatrix, Ergebnisfeld signature.
 const signing = require("./lib/signing");
 const signatureVerify = require("./lib/webauthn-verify");
@@ -1049,6 +1052,19 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       }
       metrics.inc("agent_inventory_total");
 
+      // Inventar-Tiefe (Agent 2.9, Migration 080): Block `hardware` VOR jedem Speichern prüfen und begrenzen
+      // (lib/hardware-inventory.js) — danach steht auch im Rohinventar nur die bereinigte Form. Ein abgelehnter
+      // Block (kein Objekt, größer als 256 KB) fällt weg; das übrige Inventar bleibt, der gespeicherte Stand auch.
+      let hardware = null;
+      if (payload.hardware !== undefined) {
+        hardware = hardwareInventory.normalizeHardware(payload.hardware);
+        if (hardware) payload.hardware = hardware;
+        else {
+          delete payload.hardware;
+          console.warn(`Inventar von Agent ${agent.id}: Block hardware abgelehnt (kein Objekt oder zu groß).`);
+        }
+      }
+
       // Kap. 59: Rolle aus dem Gemeldeten ableiten (Serverrollen stehen nur im Inventar) und am
       // Agenten ablegen, damit der Heartbeat die Richtlinie ohne Inventar-Lesen rechnen kann.
       const detectedRole = policies.deriveRole({
@@ -1087,6 +1103,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       if (payload.security !== undefined) {
         await require("./lib/compliance-store").saveSecurity(pool, agent.id, payload.security)
           .catch((err) => console.error("Sicherheitsblock des Inventars:", err.message));
+      }
+      if (hardware) {
+        await hardwareStore.save(pool, agent.id, hardware)
+          .catch((err) => console.error("Hardwareblock des Inventars:", err.message));
       }
       // Ereignisse erst nach dem Eingang (record wirft nie; Quarantäne/Freigabe → keine Zeile, siehe eventsAllowed).
       if (invEval.events.length) await deviceEvents.record(pool, agent, invEval.events);

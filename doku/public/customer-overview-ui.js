@@ -13,8 +13,9 @@
 // --- Geräteliste ------------------------------------------------------------------------------------
 
 // Eine Zeile je Maschine wie in Kunde › Geräte (Doku-Geräte, Agenten ohne Gerät, Schrankgeräte), mit
-// Zustand aus dem Lagebild; ohne RMM-Recht nur die dokumentierten Geräte.
-function coDeviceRows({ devices, agents, fileItems, fleetItems, customerId }) {
+// Zustand aus dem Lagebild; ohne RMM-Recht (rmm: false) nur die dokumentierten Geräte, Zustand „nur mit RMM-Recht“ statt
+// „ohne Agent“, ohne Verbindung und Alarme – nie der letzte Lauf des Collectors (Review Welle I, wie Kunde › Geräte).
+function coDeviceRows({ devices, agents, fileItems, fleetItems, customerId, rmm = true }) {
   const M = window.dokuDeviceListMerge;
   const P = window.dokuDevicePage;
   const deviceIds = new Set(devices.map((d) => d.id));
@@ -34,8 +35,8 @@ function coDeviceRows({ devices, agents, fileItems, fleetItems, customerId }) {
     const rack = r.rackDeviceId != null;
     const health = rack
       ? { st: "st-none", sign: "–", word: "nur Schrank" }
-      : P.healthOf({ hasAgent: Boolean(a), pending: Boolean(a && a.approval_pending_at), fleet, contact: a ? dtContactOf(a) : null, worstAlert: d && d.open_alerts ? "warning" : null });
-    const conn = a ? agentContact(a) : d ? deviceStatus(d, null) : { dot: "is-never", label: "" };
+      : P.healthOf({ rmm, hasAgent: Boolean(a), pending: Boolean(a && a.approval_pending_at), fleet, contact: a ? dtContactOf(a) : null, worstAlert: d && d.open_alerts ? "warning" : null });
+    const conn = !rmm ? { dot: "is-never", label: "" } : a ? agentContact(a) : d ? deviceStatus(d, null) : { dot: "is-never", label: "" };
     const os = (fleet && fleet.os) || (d && d.os) || (a && a.os) || "";
     return {
       key: r.key, name: r.name, health, os, type: r.type || "",
@@ -44,7 +45,7 @@ function coDeviceRows({ devices, agents, fileItems, fleetItems, customerId }) {
       rowKind: r.deviceId != null ? "device" : rack ? "rack" : "agent",
       connection: { dot: conn.dot, label: a || (d && d.last_seen_at) ? conn.label : "" },
       issue: fleet && fleet.issues && fleet.issues[0] ? fleet.issues[0].text : "",
-      alerts: d ? d.open_alerts || 0 : 0,
+      alerts: d && rmm ? d.open_alerts || 0 : 0,
       customerId,
     };
   });
@@ -322,7 +323,7 @@ async function renderCustomerDashboard(customerId) {
 
   const rows = window.dokuDeviceTable.sortRows(coDeviceRows({
     devices: overview.items, agents: agentsRes ? agentsRes.items : [], fileItems: fileList ? fileList.items || [] : [],
-    fleetItems: fleetRes ? fleetRes.items : [], customerId,
+    fleetItems: fleetRes ? fleetRes.items : [], customerId, rmm,
   }), "zustand");
   const left = coDevicesCardHtml(rows, customerId);
   const types = coTypesCardHtml(deviceTypes, topTags);

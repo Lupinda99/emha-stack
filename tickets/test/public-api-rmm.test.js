@@ -105,6 +105,9 @@ after(() => {
 });
 
 const CUSTOMER_A = { centralId: CENTRAL_A, name: "Musterbau GmbH" };
+// Vor jeder Handlung fragt tickets doku nach dem Kunden des Ziels (…/scope/<art>/<id>).
+const withScope = (fn, customer = CUSTOMER_A) => (c) => (c.path.includes("/scope/") ? { status: 200, body: { data: { customer } } } : fn(c));
+const posts = () => dokuCalls.filter((c) => c.method === "POST");
 const INVENTORY = () => ({ data: { key: "g12", customer: { ...CUSTOMER_A }, hardware: { serial: "SN-1", manufacturer: "Dell" }, network: { ips: ["192.0.2.7"], macs: ["00-11"] } } });
 
 test("Bereiche: rmm:* im Katalog; Handeln am Gerät nur zusammen mit „Geräte lesen“", () => {
@@ -197,7 +200,7 @@ test("Alarme: Filter customer als Kunden-ID → zentrale Kennung an doku; unbeka
 });
 
 test("Alarm auflösen: Sonderalarm → 409 not_resolvable; Notiz wird geprüft", async () => {
-  dokuHandler = () => ({ status: 409, body: { error: { code: "not_resolvable", message: "Vorfall: dieser Alarm wird nicht von Hand aufgelöst." } } });
+  dokuHandler = withScope(() => ({ status: 409, body: { error: { code: "not_resolvable", message: "Vorfall: dieser Alarm wird nicht von Hand aufgelöst." } } }));
   const r = await api("POST", "/alerts/5/resolve", keys.full, {});
   assert.equal(r.status, 409);
   assert.equal(r.data.error.code, "not_resolvable");
@@ -206,22 +209,61 @@ test("Alarm auflösen: Sonderalarm → 409 not_resolvable; Notiz wird geprüft",
 });
 
 test("Aktion: policy_denied mit Grund, held mit releaseAt (202), unbekannter Fehlercode → internal_error", async () => {
-  dokuHandler = () => ({ status: 403, body: { error: { code: "policy_denied", message: "Die Richtlinie dieses Geräts erlaubt das nicht (patchMode, gesetzt durch: Richtlinie Gerät PC-07).", policy: "patchMode" } } });
+  dokuHandler = withScope(() => ({ status: 403, body: { error: { code: "policy_denied", message: "Die Richtlinie dieses Geräts erlaubt das nicht (patchMode, gesetzt durch: Richtlinie Gerät PC-07).", policy: "patchMode" } } }));
   let r = await api("POST", "/devices/g12/actions", keys.full, { type: "patch_scan" });
   assert.equal(r.status, 403);
   assert.equal(r.data.error.code, "policy_denied");
   assert.equal(r.data.error.policy, "patchMode");
   assert.match(r.data.error.message, /gesetzt durch/);
-  dokuHandler = () => ({ status: 202, body: { data: { commandId: "0b0c3e1a-1111-4222-8333-444455556666", status: "held", releaseAt: "2026-10-02T10:10:00.000Z" } } });
+  dokuHandler = withScope(() => ({ status: 202, body: { data: { commandId: "0b0c3e1a-1111-4222-8333-444455556666", status: "held", releaseAt: "2026-10-02T10:10:00.000Z" } } }));
   r = await api("POST", "/devices/g12/actions", keys.full, { type: "reboot" });
   assert.equal(r.status, 202);
   assert.equal(r.data.data.status, "held");
   assert.equal(r.data.data.releaseAt, "2026-10-02T10:10:00.000Z");
-  dokuHandler = () => ({ status: 418, body: { error: { code: "teapot", message: "intern: Stack-Trace" } } });
+  dokuHandler = withScope(() => ({ status: 418, body: { error: { code: "teapot", message: "intern: Stack-Trace" } } }));
   r = await api("POST", "/devices/g12/actions", keys.full, { type: "inventory" });
   assert.equal(r.status, 500);
   assert.equal(r.data.error.code, "internal_error");
   assert.equal(JSON.stringify(r.data).includes("Stack-Trace"), false);
+});
+
+// Review rl-w1, Befund 3: Kundensichtbarkeit wird VOR der Handlung geprüft, nicht erst in der Antwort.
+test("Handlung am fremden Kunden → 404 ohne Seiteneffekt (Gerät, Skript, Alarm, Job); globaler Job erlaubt", async () => {
+  const FOREIGN = { centralId: "c-unbekannt", name: "Fremd" };
+  const cases = [
+    ["/devices/g13/actions", { type: "inventory" }, "/scope/devices/g13"],
+    ["/devices/a9/scripts/5/run", {}, "/scope/devices/a9"],
+    ["/alerts/8/ack", {}, "/scope/alerts/8"],
+    ["/alerts/8/resolve", { note: "erledigt" }, "/scope/alerts/8"],
+    ["/jobs/4/run", { deviceIds: ["g13"] }, "/scope/jobs/4"],
+  ];
+  for (const [url, body, scopePath] of cases) {
+    dokuCalls.length = 0;
+    dokuHandler = withScope(() => ({ status: 201, body: { data: { commandId: "x", status: "queued" } } }), FOREIGN);
+    const r = await api("POST", url, keys.full, body);
+    assert.equal(r.status, 404, url);
+    assert.equal(r.data.error.code, "not_found", url);
+    assert.equal(posts().length, 0, `${url}: keine Handlung in doku`);
+    assert.equal(dokuCalls[0].path, `/api/internal/rmm/api${scopePath}`);
+    assert.equal(decodeURIComponent(dokuCalls[0].headers["x-api-actor"]), "a.schmidt");
+  }
+  // Gerät ohne Kunden-Angabe (null) ist nie „global“ → 404; doku kennt die Prüfung nicht → 503, keine Handlung.
+  dokuCalls.length = 0;
+  dokuHandler = withScope(() => ({ status: 201, body: {} }), null);
+  assert.equal((await api("POST", "/devices/g12/actions", keys.full, { type: "inventory" })).status, 404);
+  dokuHandler = (c) => (c.path.includes("/scope/") ? { status: 200, body: { data: [] } } : { status: 201, body: { data: {} } });
+  const old = await api("POST", "/alerts/8/ack", keys.full, {});
+  assert.equal(old.status, 503);
+  assert.equal(old.data.error.code, "upstream_unavailable");
+  // doku: Ziel unbekannt → 404 durchgereicht, keine Handlung.
+  dokuHandler = (c) => (c.path.includes("/scope/") ? { status: 404, body: { error: { code: "not_found", message: "Alarm nicht gefunden." } } } : { status: 200, body: {} });
+  assert.equal((await api("POST", "/alerts/99/resolve", keys.full, {})).status, 404);
+  assert.equal(posts().length, 0);
+  // Globaler Job (customer null): Handlung geht weiter.
+  dokuHandler = withScope(() => ({ status: 201, body: { data: { runId: 5, status: "started", targets: 1 } } }), null);
+  const g = await api("POST", "/jobs/4/run", keys.full, {});
+  assert.equal(g.status, 201, JSON.stringify(g.data));
+  assert.equal(posts().length, 1);
 });
 
 test("doku weist den Absender ab (404 ohne Fehlerobjekt) oder ist weg → 503 upstream_unavailable", async () => {
@@ -236,7 +278,7 @@ test("doku weist den Absender ab (404 ohne Fehlerobjekt) oder ist weg → 503 up
 
 test("Idempotency-Key: gleiche Aktion zweimal → einmal an doku, Antwort wiederholt", async () => {
   dokuCalls.length = 0;
-  dokuHandler = () => ({ status: 201, body: { data: { commandId: "0b0c3e1a-1111-4222-8333-444455556666", status: "queued" } } });
+  dokuHandler = withScope(() => ({ status: 201, body: { data: { commandId: "0b0c3e1a-1111-4222-8333-444455556666", status: "queued" } } }));
   const h = { "Idempotency-Key": "inv-2026-10-02" };
   const a = await api("POST", "/devices/g12/actions", keys.full, { type: "inventory" }, h);
   const b = await api("POST", "/devices/g12/actions", keys.full, { type: "inventory" }, h);
@@ -244,7 +286,8 @@ test("Idempotency-Key: gleiche Aktion zweimal → einmal an doku, Antwort wieder
   assert.equal(b.status, 201);
   assert.equal(b.headers.get("idempotent-replayed"), "true");
   assert.deepEqual(b.data, a.data);
-  assert.equal(dokuCalls.length, 1);
+  assert.equal(posts().length, 1);
+  assert.equal(dokuCalls.length, 2, "einmal Kundenprüfung, einmal Handlung — die Wiederholung fragt doku nicht");
   const c = await api("POST", "/devices/g12/actions", keys.full, { type: "metrics" }, h);
   assert.equal(c.status, 422);
 });
@@ -252,6 +295,8 @@ test("Idempotency-Key: gleiche Aktion zweimal → einmal an doku, Antwort wieder
 test("Skript, Joblauf, Befehl, Jobliste, Kundenzähler: Pfade an doku, Kunde umgesetzt", async () => {
   dokuCalls.length = 0;
   dokuHandler = (c) => {
+    if (c.path.endsWith("/scope/jobs/3")) return { status: 200, body: { data: { customer: null } } };
+    if (c.path.includes("/scope/")) return { status: 200, body: { data: { customer: { ...CUSTOMER_A } } } };
     if (c.path.endsWith("/run") && c.path.includes("/scripts/")) return { status: 201, body: { data: { commandId: "0b0c3e1a-1111-4222-8333-444455556666", status: "queued" } } };
     if (c.path.endsWith("/jobs/3/run")) return { status: 201, body: { data: { runId: 31, status: "started", targets: 2 } } };
     if (c.path.includes("/commands/")) return { status: 200, body: { data: { id: "x", status: "success", customer: { ...CUSTOMER_A } } } };
@@ -278,7 +323,7 @@ test("Skript, Joblauf, Befehl, Jobliste, Kundenzähler: Pfade an doku, Kunde umg
 });
 
 test("Rate-Limit für Handlungen enger als für Lesen (hier 20/min) → 429 mit Retry-After", async () => {
-  dokuHandler = () => ({ status: 201, body: { data: { commandId: "0b0c3e1a-1111-4222-8333-444455556666", status: "queued" } } });
+  dokuHandler = withScope(() => ({ status: 201, body: { data: { commandId: "0b0c3e1a-1111-4222-8333-444455556666", status: "queued" } } }));
   const key = await newKey("a.schmidt", RMM_ALL, "Limit");
   const codes = [];
   for (let i = 0; i < 22; i++) codes.push((await api("POST", "/devices/g12/actions", key, { type: "inventory" })).status);

@@ -82,9 +82,30 @@ shim getent '#!/bin/sh
 echo "$FAKE_DNS_IP STREAM $2"
 exit 0'
 
+# curl: Erreichbarkeitsprobe (lib.sh erreichbarkeit_probe) ruft http://<name>/.well-known/emha-probe/<token>
+# ab. 127.0.0.1 antwortet (der Probe-Listener), außer FAKE_LISTENER_TOT=1. FAKE_PROBE_HOSTS: Namen, die
+# von außen den Token liefern; FAKE_PROBE_FALSCH: Namen, hinter denen eine fremde Seite antwortet
+# (Router-Oberfläche). Alles andere: curl scheitert (-f). Ohne Probe-URL die öffentliche Adresse (ipify).
 shim curl '#!/bin/sh
+for a in "$@"; do
+  case "$a" in
+    http://*/.well-known/emha-probe/*)
+      rest="${a#http://}"; host="${rest%%/*}"; token="${rest##*/}"
+      [ -n "${FAKE_CURL_LOG:-}" ] && echo "probe $host $token" >> "$FAKE_CURL_LOG"
+      case " ${FAKE_PROBE_FALSCH:-} " in *" $host "*) printf "%s" "<html>Router</html>"; exit 0 ;; esac
+      if [ "$host" = "127.0.0.1" ] && [ "${FAKE_LISTENER_TOT:-0}" != "1" ]; then printf "%s" "$token"; exit 0; fi
+      case " ${FAKE_PROBE_HOSTS:-} " in *" $host "*) printf "%s" "$token"; exit 0 ;; esac
+      exit 22 ;;
+  esac
+done
 echo "${FAKE_PUBLIC_IP:-}"
 exit 0'
+
+# python3: der Probe-Listener. Protokolliert pid und Argumente und bleibt als sleep stehen (exec),
+# damit der Test prüfen kann, dass der Installer ihn wieder beendet.
+shim python3 '#!/bin/sh
+[ -n "${FAKE_PYTHON_LOG:-}" ] && echo "$$ $*" >> "$FAKE_PYTHON_LOG"
+exec sleep 60'
 
 # --- 1. Secrets ---------------------------------------------------------------------------------
 
@@ -266,6 +287,113 @@ export FAKE_DNS_IP="198.51.100.9"
 pruefe_falsch "DNS zeigt woandershin" pruefe_dns "kunde.de"
 export FAKE_DNS_IP=""
 pruefe_falsch "DNS löst gar nicht auf" pruefe_dns "kunde.de"
+
+# Erreichbarkeitsprobe (Paket rp-stack 2026-10-05): hinter NAT/Portfreigabe zeigt der A-Record nicht
+# auf eine Adresse dieser Maschine. Ein Probe-Listener auf Port 80 mit Zufallstoken beweist, dass der
+# Name trotzdem hierher führt. Der Listener wird in jedem Fall beendet.
+echo "== Erreichbarkeitsprobe"
+export FAKE_PYTHON_LOG="$TMP/python.log" FAKE_CURL_LOG="$TMP/curl.log" PROBE_WARTE_VERSUCHE=2
+export FAKE_PORTS_BELEGT="" FAKE_COMPOSE_PS="" FAKE_PROBE_HOSTS="" FAKE_PROBE_FALSCH="" FAKE_LISTENER_TOT=0
+neustart_protokolle() { : > "$FAKE_PYTHON_LOG"; : > "$FAKE_CURL_LOG"; }
+# Listener nach dem Lauf weg? Jede Zeile des Python-Protokolls beginnt mit der pid des Listeners.
+listener_beendet() {
+  local pid
+  while read -r pid _; do
+    [ -n "$pid" ] || continue
+    if kill -0 "$pid" 2>/dev/null; then return 1; fi
+  done < "$FAKE_PYTHON_LOG"
+  return 0
+}
+zeilen() { wc -l < "$1" | tr -d '[:space:]'; }
+# Selbsttest der Prüfung: ein noch laufender Prozess (diese Shell) darf nicht als „beendet“ durchgehen.
+neustart_protokolle
+echo "$$ python3 -m http.server" >> "$FAKE_PYTHON_LOG"
+pruefe_falsch "Selbsttest: laufender Prozess gilt nicht als beendet" listener_beendet
+PROBE_NAMEN="kunde.de auth.kunde.de _probe.kunde.de"
+
+export FAKE_DNS_IP="198.51.100.9"   # zeigt nicht auf diese Maschine (NAT, Dyn-DNS, ipify stumm)
+neustart_protokolle
+export FAKE_PROBE_HOSTS="$PROBE_NAMEN"
+pruefe_wahr "NAT: Probe erreicht alle Namen -> DNS und Portfreigabe in Ordnung" pruefe_dns "kunde.de"
+neustart_protokolle
+AUSGABE="$(pruefe_dns "kunde.de" 2>&1)"
+pruefe_wahr "NAT: Hinweis nennt Port 80 und den Treffer" grep -q "über Port 80 erreichbar" <<<"$AUSGABE"
+pruefe_falsch "NAT: keine Warnung 'zeigt auf'"           grep -q "nicht auf diese Maschine" <<<"$AUSGABE"
+pruefe "NAT: Listener genau einmal gestartet" "1" "$(zeilen "$FAKE_PYTHON_LOG")"
+pruefe_wahr "Listener: python3 -m http.server auf Port 80 mit eigenem Verzeichnis" grep -qE ' -m http\.server 80 .*--directory ' "$FAKE_PYTHON_LOG"
+pruefe_wahr "Listener nach dem Lauf beendet" listener_beendet
+TOKEN1="$(awk 'NR==1 {print $3}' "$FAKE_CURL_LOG")"
+pruefe_wahr "Token: 32 Hex-Zeichen" grep -qE '^[0-9a-f]{32}$' <<<"$TOKEN1"
+pruefe "Probe fragt 127.0.0.1 (Bereitschaft) und alle drei Namen ab" "4" "$(grep -c '^probe ' "$FAKE_CURL_LOG")"
+neustart_protokolle
+pruefe_dns "kunde.de" >/dev/null 2>&1
+TOKEN2="$(awk 'NR==1 {print $3}' "$FAKE_CURL_LOG")"
+pruefe_falsch "Token ist bei jedem Lauf neu" test "$TOKEN1" = "$TOKEN2"
+
+export FAKE_PROBE_HOSTS="kunde.de"
+neustart_protokolle
+pruefe_falsch "nur ein Name erreichbar -> weiter Warnung (weich)" pruefe_dns "kunde.de"
+pruefe_wahr "Listener nach teilweisem Treffer beendet" listener_beendet
+
+export FAKE_PROBE_HOSTS="" FAKE_PROBE_FALSCH="$PROBE_NAMEN"
+neustart_protokolle
+pruefe_falsch "fremde Seite auf Port 80 (Router) zählt nicht als Treffer" pruefe_dns "kunde.de"
+pruefe_wahr "Listener nach fremder Antwort beendet" listener_beendet
+
+export FAKE_PROBE_HOSTS="" FAKE_PROBE_FALSCH=""
+neustart_protokolle
+AUSGABE="$(pruefe_dns "kunde.de" 2>&1)"
+pruefe_falsch "kein Treffer: weiter Warnung" pruefe_dns "kunde.de"
+pruefe_wahr "kein Treffer: Hinweis auf Portfreigabe und NAT-Loopback" grep -q "NAT-Loopback" <<<"$AUSGABE"
+pruefe_wahr "Listener nach Fehlschlag beendet" listener_beendet
+
+export FAKE_PROBE_HOSTS="$PROBE_NAMEN" FAKE_LISTENER_TOT=1
+neustart_protokolle
+AUSGABE="$(pruefe_dns "kunde.de" 2>&1)"
+pruefe_falsch "Listener kommt nicht hoch -> Probe übersprungen, Warnung bleibt" pruefe_dns "kunde.de"
+pruefe_wahr "Hinweis: Listener nicht erreichbar" grep -q "Erreichbarkeitsprobe übersprungen" <<<"$AUSGABE"
+pruefe_wahr "Listener nach Fehlstart beendet" listener_beendet
+export FAKE_LISTENER_TOT=0
+
+export FAKE_PORTS_BELEGT="80"
+neustart_protokolle
+AUSGABE="$(pruefe_dns "kunde.de" 2>&1)"
+pruefe_falsch "Port 80 belegt (Caddy): Probe übersprungen, Warnung bleibt" pruefe_dns "kunde.de"
+pruefe_wahr "Hinweis: Probe übersprungen, Port 80 belegt" grep -q "übersprungen: Port 80 ist belegt" <<<"$AUSGABE"
+pruefe "Port 80 belegt: kein Listener gestartet" "0" "$(zeilen "$FAKE_PYTHON_LOG")"
+export FAKE_PORTS_BELEGT=""
+
+neustart_protokolle
+AUSGABE="$(PROBE_PYTHON=gibt-es-nicht pruefe_dns "kunde.de" 2>&1)"
+pruefe_wahr "python3 fehlt: Hinweis zur Nachinstallation" grep -q "python3 fehlt" <<<"$AUSGABE"
+pruefe "python3 fehlt: kein Listener" "0" "$(zeilen "$FAKE_PYTHON_LOG")"
+
+# Keine Probe, wenn sie nichts beitragen kann: Adresse stimmt schon, oder der Name löst nicht auf.
+export FAKE_PROBE_HOSTS="$PROBE_NAMEN" FAKE_DNS_IP="203.0.113.7"
+neustart_protokolle
+pruefe_wahr "Adresse stimmt: Erfolg ohne Probe" pruefe_dns "kunde.de"
+pruefe "Adresse stimmt: kein Listener gestartet" "0" "$(zeilen "$FAKE_PYTHON_LOG")"
+export FAKE_DNS_IP=""
+neustart_protokolle
+pruefe_falsch "Name löst nicht auf: Probe kann nicht helfen" pruefe_dns "kunde.de"
+pruefe "Name löst nicht auf: kein Listener gestartet" "0" "$(zeilen "$FAKE_PYTHON_LOG")"
+# install.sh --check läuft unter set -euo pipefail: die Probe darf den Vorabcheck dort nicht abbrechen
+# (der Test oben ruft pruefe_dns ohne -e/-u auf). Als „root“ per id-Attrappe; ob das Betriebssystem
+# hart durchfällt (Windows ohne /etc/os-release), ist egal — entscheidend: die Ausgabe nach der DNS-
+# Prüfung erscheint, also lief der Vorabcheck bis zum Ende.
+mkdir -p "$TMP/rootbin"
+printf '#!/bin/sh
+echo 0
+' > "$TMP/rootbin/id"; chmod +x "$TMP/rootbin/id"
+export FAKE_DNS_IP="198.51.100.9" FAKE_PROBE_HOSTS="$PROBE_NAMEN"
+neustart_protokolle
+AUSGABE="$(PATH="$TMP/rootbin:$PATH" bash "$REPO/install.sh" --check --domain kunde.de 2>&1 </dev/null)"
+pruefe_wahr "install.sh --check: Probe läuft unter set -euo pipefail und meldet den Treffer" grep -q "über Port 80 erreichbar" <<<"$AUSGABE"
+pruefe_wahr "install.sh --check: Vorabcheck läuft bis zum Ende" grep -qE "Prüfung beendet|Die Voraussetzungen sind nicht erfüllt" <<<"$AUSGABE"
+pruefe_falsch "install.sh --check: kein Shell-Fehler" grep -qE "unbound variable|Syntaxfehler|syntax error|command not found" <<<"$AUSGABE"
+pruefe_wahr "install.sh --check: Listener danach beendet" listener_beendet
+export FAKE_DNS_IP="" FAKE_PROBE_HOSTS="" FAKE_PYTHON_LOG="" FAKE_CURL_LOG=""
+unset PROBE_WARTE_VERSUCHE
 
 # Netz-Segmentierung (docs/betrieb/netze.md): alle Stack-Netze legt compose an, keines ist extern —
 # install.sh legt kein Netz mehr an (früher das externe „web"; netz_anlegen ist deshalb entfallen).

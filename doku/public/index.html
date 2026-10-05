@@ -175,7 +175,7 @@
   <script src="/rmm-automation-ui.js?v=20261002-wH"></script>
   <!-- Automatik-Regeln „Ereignis → Bedingung → Aktionen" (Paket P5, 2026-10-02). Nach rmm-automation-ui.js
        (scriptArgsFieldsHtml, collectArgs, wireSecretButtons, fmtTime). -->
-  <script src="/rmm-automation-rules-ui.js?v=20261002-rl1"></script>
+  <script src="/rmm-automation-rules-ui.js?v=20261005-rp1"></script>
   <!-- Signierte RMM-Befehle (Paket H2): Seite Signierschlüssel und Signierfluss (window.dokuSign) für api(). -->
   <script src="/rmm-signing-ui.js?v=20261002-h2"></script>
   <!-- Skript-Vorlagenbibliothek "Bibliothek" innerhalb von #/rmm/skripte (Ausbau-Playbook
@@ -187,7 +187,7 @@
   <script src="/rmm-patches-ui.js?v=20260930-ninja5"></script>
   <!-- Dateien, Registry, Live-Terminal am Gerät (Agent-Ausbau 2026-09-23). -->
   <script src="/rmm-access-ui.js?v=20261002-h2"></script>
-  <script src="/rmm-software-ui.js?v=20260930-ninja5"></script>
+  <script src="/rmm-software-ui.js?v=20261005-rp2"></script>
   <!-- Software-Updates (Drittanbieter, WinGet) als Richtlinie (Welle 1, 2026-09-30): Abschnitt in
        Kunde › RMM-Einstellungen. Nach rmm-tools-ui.js (rmmStatusBadge, rmmErrorHtml). -->
   <script src="/rmm-swupdates-ui.js?v=20260930-w0b"></script>
@@ -204,9 +204,9 @@
   <script src="/health-score-ui.js?v=20261002-e2"></script>
   <!-- Grundschutz (Paket G2): Karten der Geräteseite, der Kundenakte (RMM-Einstellungen) und des Dashboards,
        Reiter „Soll-Vorgaben“ im Richtlinien-Editor. Nach app.js (api, can, loadingTextHtml); aufgerufen erst aus route(). -->
-  <script src="/grundschutz-ui.js?v=20261002-nb"></script>
+  <script src="/grundschutz-ui.js?v=20261005-rp2"></script>
   <!-- Köderdateien (Paket H4): Karte der Geräteseite. Nach app.js (api), aufgerufen erst aus route(). -->
-  <script src="/canary-ui.js?v=20261002-h4"></script>
+  <script src="/canary-ui.js?v=20261005-rp1"></script>
   <!-- RMM › Dashboard: Überblick und Kunden (Ninja-Umbau Welle 2). -->
   <script src="/rmm-dashboard-ui.js?v=20261002-wG"></script>
   <!-- rmm-admin-ui.js (2026-09-28): RMM-Verwaltung mit Seitenleiste #/rmm/verwaltung. Nach
@@ -223,10 +223,10 @@
        rmmStatusBadge) und app.js (severityBadgeHtml, SEVERITY_LABELS). -->
   <!-- Wartungsoberfläche (Paket G1, rein: Zustandsworte, Zeilen, Anfrage aus dem Dialog; maintenance-ui.test.js).
        Vor rmm-worklist-ui.js, das sie benutzt. -->
-  <script src="/maintenance-ui.js?v=20261002-nb"></script>
+  <script src="/maintenance-ui.js?v=20261005-rp1"></script>
   <script src="/rmm-worklist-ui.js?v=20261002-nb"></script>
   <script src="/rmm-incident-ui.js?v=20260930-ninja1"></script>
-  <script src="/rmm-checks-ui.js?v=20260930-ninja10"></script>
+  <script src="/rmm-checks-ui.js?v=20261005-rp2"></script>
   <!-- Offboarding (Paket rmm-p1-offboarding): #/verwaltung/ausscheiden, #/kunden/:id/abbau und
        „Rotieren empfohlen" an Kennwortfeldern. Nach app.js und rmm-tools-ui.js (rmmStatusBadge). -->
   <script src="/offboarding-ui.js?v=20261002-wG"></script>
@@ -237,8 +237,10 @@
   <!-- Geräteseite und Gerätetabelle (Ninja-Umbau Welle 1, 2026-09-30): #/kunden/:id/geraete/:dev[/:reiter]
        in voller Breite und die dichte Tabelle unter Kunde › Geräte bzw. RMM › Alle Geräte. Nach
        device-file-ui.js und den rmm-*-ui.js, deren Bausteine sie zur Laufzeit benutzen. -->
-  <script src="/device-page-ui.js?v=20261002-wI"></script>
-  <script src="/device-table-ui.js?v=20261002-nb"></script>
+  <!-- Inventar-Tiefe ab Agent 2.9 (Details › Hardware, Laufwerke, Netzwerkadapter, Betriebssystem und Software). -->
+  <script src="/hardware-ui.js?v=20261005-a29"></script>
+  <script src="/device-page-ui.js?v=20261005-rp2"></script>
+  <script src="/device-table-ui.js?v=20261005-rp1"></script>
   <!-- Scan-Seite (Paket P11): #/scan/<token>, das Ziel des QR-Codes auf dem Geräte-Etikett. Nach
        device-page-ui.js (dpFeedHtml) und device-file-ui.js (moduleUrlDF); aufgerufen aus route(). -->
   <script src="/scan-ui.js?v=20260930-ninja11"></script>
@@ -259,6 +261,6 @@
        wird sie erst aus route(). -->
   <script src="/customer-tabs-ui.js?v=20260930-ninja11"></script>
   <!-- Kunde › Überblick (Ninja-Umbau Welle 2). -->
-  <script src="/customer-overview-ui.js?v=20261002-wD"></script>
+  <script src="/customer-overview-ui.js?v=20261005-rp1"></script>
 </body>
 </html>

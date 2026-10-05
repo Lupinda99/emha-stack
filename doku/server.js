@@ -143,7 +143,7 @@ app.get("/readyz", async (req, res) => {
 
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
-// nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
+// nach bestandener forward_auth-Pruefung setzt. Alles im Netz `edge` (Caddy und alle Apps) kann diesen Container aber
 // direkt auf Port 3000 erreichen und damit die Pruefung komplett umgehen. Caddy stempelt daher
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
@@ -332,6 +332,8 @@ app.use(
 // alles erst beim Request aufgelöst (TDZ: INTERNAL_SECRET, jobEngine stehen weiter unten).
 const RMM_API_NONCE = nodeCrypto.randomBytes(24).toString("base64url");
 let rmmApiLoopback = null;
+// Verlauf nennt den Besitzer mit Mailadresse wie die Oberfläche (Review rl-w1, Befund 9).
+const rmmApiOwnerEmail = require("./lib/rmm-api").createOwnerEmail({ fetchUsers: () => require("./lib/settings-users").fetchUsers() });
 app.use(
   "/api/internal/rmm/api",
   express.json({ limit: "64kb" }),
@@ -342,6 +344,7 @@ app.use(
       return rmmApiLoopback.call(args);
     },
     ownerPermissions: (username) => apiOwnerPermissions(username),
+    ownerEmail: (username) => rmmApiOwnerEmail(username),
     demoAmong: (db, ids) => require("./lib/demo-customers").among(db, ids),
     haltState: (db, agent) => commandGuard.haltState(db, agent),
     incidentPaused: (db, deviceId) => require("./lib/incidents").automationPausedFor(db, deviceId),
@@ -3133,10 +3136,11 @@ require("./lib/device-detail-routes").register(app, {
 // Kap. 54: übernehmen, ignorieren, oder für dieses Feld künftig automatisch übernehmen (dann legt
 // die Agent-API beim nächsten Inventar selbst Hand an — nur für dieses Feld, nur an diesem Gerät).
 
+// Die Vorschläge sieht jeder doku-Nutzer – ohne den Rechnernamen ihres Agenten (`agent_hostname`, RMM-Angabe, von keiner
+// Oberfläche gezeigt; Review Welle I, wie lib/device-detail-routes.js).
 app.get("/api/general-devices/:id/suggestions", async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT s.*, COALESCE(a.hostname, '') AS agent_hostname
-       FROM rmm_sync_suggestions s LEFT JOIN rmm_agents a ON a.id = s.agent_id
+    `SELECT s.* FROM rmm_sync_suggestions s
       WHERE s.general_device_id = $1 AND s.status = 'pending'
       ORDER BY s.detected_at DESC`,
     [req.params.id]
@@ -6911,7 +6915,7 @@ const ASSISTANT_PARAM_VALIDATORS = {
   },
 };
 
-// Server-to-server call over the internal Docker network (doku and know share the `internal`
+// Server-to-server call over the internal Docker network (doku and know both sit in the `edge`
 // network) — never a browser cross-origin request, so this needs no CORS/cookie handling at all.
 // Read-only fallback: reuses know's own existing KB-assistant endpoint rather than reimplementing
 // retrieval+answering here.
@@ -8010,6 +8014,8 @@ rmmMonthlyReportRoutes.register(app, { pool, requirePermission, logAudit, curren
 require("./lib/compliance-routes").register(app, { pool, requirePermission, logAudit, currentUser, pdf: RMM_MONTHLY_REPORT_PDF });
 // Köderdateien lesen (Paket H4): Karte der Geräteseite. Die Meldungen nimmt agent-extras.js an.
 require("./lib/canary-routes").register(app, { pool, requirePermission });
+// Inventar-Tiefe ab Agent 2.9 (Migration 080): Geräteseite › Details. Gespeichert wird im Inventar-Eingang.
+require("./lib/hardware-routes").register(app, { pool, requirePermission });
 const rmmMonthlyReportJob = rmmMonthlyReportRoutes.createMonthlyReportJob({
   listCustomers: () => rmmMonthlyReportRoutes.customersWithAgents(pool),
   buildReport: (customerId, month, opts) => rmmMonthlyReportRoutes.buildMonthlyReport(pool, customerId, month, opts),

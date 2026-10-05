@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: EMHA Agent-API
-  version: "1.5"
+  version: "1.6"
   license: { name: "proprietär — EMHA, intern" }
   description: |
     Vertrag zwischen EMHA Collector/Agent und doku.emha.app (Masterplan Kap. 152).
@@ -27,6 +27,12 @@ info:
       `signedCommands` (off|warn|enforce); Befehle tragen `signature`, RUN_SCRIPT zusätzlich
       `script_signature` und `script.scriptId`/`script.version`; Ergebnis darf `signature` (Klasse)
       tragen. Agenten vor 2.8 bekommen in „erzwingen“ keine signaturpflichtigen Typen. Rein additiv.
+    - 1.6 (2026-10-05, Agent 2.9 — Inventar-Tiefe, agent/README.md §2.9): das Inventar trägt
+      `scriptVersion: 4` und den Block `hardware` (Prozessor, Speicherriegel, Platten, Adapter, BIOS,
+      TPM, Secure Boot, Akku, Monitore, USB, Entra ID, Betriebssystem-Details, letzte Anmeldung,
+      `notes`). Der Server prüft und begrenzt ihn vor dem Speichern (doku/lib/hardware-inventory.js,
+      höchstens 256 KB, sonst wird nur der Block verworfen) und hält je Agent den letzten Stand
+      (Migration 080). Ein Inventar ohne Block (Agent vor 2.9) lässt ihn stehen. Rein additiv.
 servers:
   - url: https://doku.emha.app
 security:
@@ -106,6 +112,28 @@ components:
         printers: { type: array, items: { type: object } }
         dhcpReservations: { type: array, items: { type: object } }
         dnsRecords: { type: array, items: { type: object } }
+        security: { type: object, description: "Ab 1.5 (Agent 2.8): Grundschutz-Felder, docs/rmm/grundschutz-felder.md." }
+        hardware:
+          type: object
+          description: |
+            Ab 1.6 (Agent 2.9): Inventar-Tiefe, Feldnamen und Quellen in agent/README.md §2.9. Jeder Teil darf null
+            sein (nicht lesbar — Grund in notes); ein leerer Teil heißt „gibt es nicht“ (tpm.present false, monitors []).
+          properties:
+            cpu: { type: [object, "null"], properties: { name: { type: string }, cores: { type: [integer, "null"] }, logicalProcessors: { type: [integer, "null"] }, maxClockMHz: { type: [integer, "null"] }, sockets: { type: integer } } }
+            memory: { type: [object, "null"], properties: { totalGb: { type: [number, "null"] }, slotsTotal: { type: [integer, "null"] }, slots: { type: array, maxItems: 64, items: { type: object } } } }
+            disks: { type: [array, "null"], maxItems: 32, items: { type: object, properties: { mediaType: { type: string, enum: [SSD, HDD, NVMe, SCM, ""] } } } }
+            nics: { type: [array, "null"], maxItems: 32, items: { type: object } }
+            bios: { type: [object, "null"], properties: { releaseDate: { type: string, description: "JJJJ-MM-TT oder leer" }, firmwareType: { type: string, enum: [UEFI, BIOS, ""] } } }
+            tpm: { type: [object, "null"], properties: { present: { type: boolean }, version: { type: string }, ready: { type: [boolean, "null"] } } }
+            secureBoot: { type: [boolean, "null"] }
+            battery: { type: [object, "null"], properties: { present: { type: boolean }, healthPercent: { type: [integer, "null"], minimum: 0, maximum: 100 } } }
+            monitors: { type: [array, "null"], maxItems: 16, items: { type: object } }
+            usb: { type: [array, "null"], maxItems: 100, items: { type: object, properties: { class: { type: string, enum: [hub, storage, hid, printer, audio, other] } } } }
+            entra: { type: [object, "null"], properties: { joined: { type: string, enum: [azureAd, hybrid, workplace, none] } } }
+            os: { type: [object, "null"] }
+            lastLogon: { type: [object, "null"], properties: { user: { type: string }, at: { type: string } } }
+            notes: { type: object, additionalProperties: { type: string } }
+            collectedAt: { type: string }
     Heartbeat:
       type: object
       properties:

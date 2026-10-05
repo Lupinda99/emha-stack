@@ -60,6 +60,9 @@ test("Karte: Agent vor 2.8 – statt „✓ keine Auslösung“ neutral „– K
   const old = U.cardHtml({ policy: { enabled: true, action: "alert", source: "Richtlinie Kunde Musterbau GmbH" }, agent: { version: "2.7.0", supported: false }, hits: [], incident: null });
   assert.match(old, /<p class="m-0 mt-2 text-sm"><span class="status-unknown"><span aria-hidden="true">–<\/span> Köder erst ab Agent 2\.8<\/span><\/p>/);
   assert.doesNotMatch(old, /keine Auslösung/);
+  // Browser-Check Welle H/I (Hinweis 8): auch die Richtlinienzeile ist dann nicht grün – „an“ ist nur die Einstellung.
+  assert.match(old, /<span class="status-unknown"><span aria-hidden="true">–<\/span> an<\/span> — nur melden/);
+  assert.doesNotMatch(old, /status-ok|✓/, "kein grünes Häkchen auf der ganzen Karte");
   assert.doesNotMatch(old, /letzten 30 Tagen<\/span><\/p>/, "kein „in den letzten 30 Tagen“ hinter einer Prüfung, die es nie gab");
   assert.match(old, /Agent 2\.7\.0:<\/span> Köderdateien gibt es erst ab Agent 2\.8/, "der Hinweis darüber bleibt");
   // Version unbekannt (noch kein Heartbeat mit Version): ebenso.

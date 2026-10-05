@@ -24,6 +24,14 @@ umask 077
 # Relativ zum Skript, nicht fest /opt/stack: eine Kundeninstallation kann in einem anderen
 # Verzeichnis liegen (install.sh traegt diesen Pfad so in die crontab ein).
 STACK_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+
+# Ausgang an status melden (Heartbeat-Monitor „Tägliches Backup“, scripts/backup-heartbeat.sh): am
+# Ende ein Erfolgssignal, bei jedem vorzeitigen Abbruch (set -e, Pipe, Signal) per EXIT-Falle ein
+# Fehlschlag. Best effort — ist status nicht erreichbar, scheitert das Backup deshalb nie.
+# shellcheck disable=SC1091
+source "$STACK_DIR/scripts/backup-heartbeat.sh"
+trap backup_exit_trap EXIT
+
 BACKUP_ROOT=/opt/backups
 RETENTION_DAYS=14
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
@@ -105,6 +113,8 @@ find "$BACKUP_ROOT" -maxdepth 1 -mindepth 1 -type d -name '[0-9]*-[0-9]*' -mtime
 # Fertig-Marke für scripts/backup-offsite.sh: nur vollständige Stände gehen nach außen.
 touch "$DEST/.complete"
 echo "$(date -Iseconds) backup complete: $DEST ($(du -sh "$DEST" | cut -f1))"
+BACKUP_FINISHED=1
+status_heartbeat ok "backup.sh ok: $TIMESTAMP ($(du -sh "$DEST" | cut -f1))"
 
 # Off-Site-Abholung (scripts/backup-offsite.sh) überwachen. Der Abholer pingt zusätzlich einen
 # Heartbeat-Monitor in status — dort kommt der Alarm her; diese Zeile ist die Spur im Protokoll.

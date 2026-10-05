@@ -354,3 +354,35 @@ test("Signatur-Demo: Musterbau auf „warnen“, zwei unsignierte Ad-hoc-Befehle
   assert.match(src, /await runSignatur\(pool\);/);
   assert.match(src, /seedSignaturForCustomer\(client, c, customerId/);
 });
+
+test("Inventar-Tiefe (Agent 2.9): Demo-Hardware besteht die Prüfung, je Kunde ohne TPM/mit schwachem Akku, Stufe in seed-demo.js", async () => {
+  const hw = require("./lib/hardware-inventory");
+  const now = Date.parse("2026-10-05T08:00:00Z");
+  for (const c of seed.DEMO_CUSTOMERS) {
+    for (const host of Object.keys(rmm.AGENT_STAMPS[c.name] || {})) {
+      const server = /^(SRV|HV)-/.test(host);
+      const notebook = host.startsWith("NB-");
+      for (const index of [0, 1, 2]) {
+        const raw = rmm.demoHardware(host, { now, customer: c.name, index, server, notebook });
+        const n = hw.normalizeHardware(raw, { now });
+        assert.ok(n, `${c.name}/${host}: abgelehnt`);
+        assert.deepEqual(n.cpu, raw.cpu, `${host}: unverändert durch die Prüfung`);
+        assert.ok(!/emha/i.test(JSON.stringify(raw)), "keine Marke");
+      }
+    }
+  }
+  const old = rmm.demoHardware("PC-X", { now, customer: "Musterbau GmbH", index: 1 });
+  assert.equal(old.tpm.present, false);
+  assert.equal(old.secureBoot, false);
+  assert.equal(rmm.demoHardware("NB-X", { now, customer: "Musterbau GmbH", index: 1, notebook: true }).battery.healthPercent, 53);
+  const musterbau = seed.DEMO_CUSTOMERS.find((c) => c.name === "Musterbau GmbH");
+  const counts = {};
+  await rmm.seedRmmForCustomer(null, musterbau, 1, { now, counts });
+  const agents = Object.keys(rmm.AGENT_STAMPS["Musterbau GmbH"]).length;
+  const outdated = (rmm.SCENARIOS["Musterbau GmbH"].outdatedAgents || []).length;
+  assert.ok(counts.rmm_device_hardware > 0 && counts.rmm_device_hardware <= agents - outdated, "veraltete Agenten (2.6) ohne Block");
+  const src = fs.readFileSync(path.join(__dirname, "seed-demo.js"), "utf8");
+  assert.match(src, /const HARDWARE_MARKER = "rmm_demo_hardware"/);
+  assert.match(src, /await runHardware\(pool\);/);
+  assert.match(src, /seedHardwareForCustomer\(client, c, customerId/);
+});

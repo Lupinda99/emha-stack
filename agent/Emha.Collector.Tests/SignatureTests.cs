@@ -439,6 +439,76 @@ public sealed class CommandSignatureTests
     }
 }
 
+// Review Welle H: N2 (Zeitpunkte nur als ISO 8601 wie der Server) und N3 (ungültiges UTF-8 in
+// clientDataJSON ist „invalid" mit Grund, keine Ausnahme).
+public sealed class IsoTimeAndClientDataTests
+{
+    [Theory]
+    [InlineData("2026-10-05T10:00:00Z", "2026-10-05T10:00:00.0000000Z")]
+    [InlineData("2026-10-05T10:00:00.123Z", "2026-10-05T10:00:00.1230000Z")]
+    [InlineData("2026-10-05T10:00:00.123456789Z", "2026-10-05T10:00:00.1234567Z")]
+    [InlineData("2026-10-05 10:00Z", "2026-10-05T10:00:00.0000000Z")]
+    [InlineData("2026-10-05t10:00z", "2026-10-05T10:00:00.0000000Z")]
+    [InlineData("2026-10-05T10:00:00", "2026-10-05T10:00:00.0000000Z")]
+    [InlineData("2026-10-05T12:00:00+02:00", "2026-10-05T10:00:00.0000000Z")]
+    [InlineData("2026-10-05T12:00:00+0200", "2026-10-05T10:00:00.0000000Z")]
+    [InlineData("2026-10-05T08:30:00-01:30", "2026-10-05T10:00:00.0000000Z")]
+    [InlineData(" 2026-10-05T10:00:00Z ", "2026-10-05T10:00:00.0000000Z")]
+    [InlineData("2026-10-05T10:00:00.1234567+00:00", "2026-10-05T10:00:00.1234567Z")]
+    public void Time_accepts_iso_8601_like_the_server(string text, string expected)
+    {
+        Assert.True(TrustList.TryTime(text, out var t));
+        Assert.Equal(DateTimeKind.Utc, t.Kind);
+        Assert.Equal(expected, t.ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("05.10.2026 10:00")]
+    [InlineData("10/05/2026 10:00:00")]
+    [InlineData("Oct 5 2026 10:00")]
+    [InlineData("Mon, 05 Oct 2026 10:00:00 GMT")]
+    [InlineData("2026-10-05")]
+    [InlineData("2026-10-05T10")]
+    [InlineData("2026-10-05T10:00:00 Z")]
+    [InlineData("2026-10-05T10:00:00UTC")]
+    [InlineData("2026-02-30T10:00:00Z")]
+    [InlineData("2026-10-05T24:00:00Z")]
+    [InlineData("2026-10-05T10:00:60Z")]
+    [InlineData("2026-10-05T10:00:00+25:00")]
+    [InlineData("2026-10-05T10:00:00+01:60")]
+    [InlineData("0000-01-01T00:00:00Z")]
+    [InlineData("٢٠٢٦-10-05T10:00:00Z")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Time_rejects_every_other_form(string? text) => Assert.False(TrustList.TryTime(text, out _));
+
+    private static byte[] ClientDataWithBrokenUtf8() =>
+        Encoding.ASCII.GetBytes("{\"type\":\"webauthn.get").Concat(new byte[] { 0xC3, 0x28 })
+            .Concat(Encoding.ASCII.GetBytes("\",\"challenge\":\"x\",\"origin\":\"https://doku.example.test\"}")).ToArray();
+
+    [Fact]
+    public void Client_data_with_invalid_utf8_has_a_reason_instead_of_an_exception()
+    {
+        var why = CommandSignature.CheckClientData(ClientDataWithBrokenUtf8(), new byte[32], "example.test");
+        Assert.Equal("clientDataJSON enthält ungültiges UTF-8", why);
+    }
+
+    [Fact]
+    public void Command_with_invalid_utf8_client_data_is_invalid()
+    {
+        using var doc = Vectors.Load("commands.json");
+        var a = doc.RootElement.GetProperty("agent");
+        var identity = new AgentIdentity(a.GetProperty("machine_guid").GetString()!, a.GetProperty("agent_id").GetInt64(), a.GetProperty("customer_id").GetInt64());
+        Assert.True(TrustList.TryTime(doc.RootElement.GetProperty("now").GetString(), out var now));
+        var ok = doc.RootElement.GetProperty("cases").EnumerateArray().First(c => c.GetProperty("expect").GetString() == "ok").GetProperty("command");
+        var node = JsonNode.Parse(ok.GetRawText())!;
+        node["signature"]!["client_data"] = Convert.ToBase64String(ClientDataWithBrokenUtf8()).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var check = CommandSignature.Verify(JsonDocument.Parse(node.ToJsonString()).RootElement, identity, Vectors.TrustList(), now);
+        Assert.Equal(SignatureClass.Invalid, check.Class);
+        Assert.Contains("UTF-8", check.Reason);
+    }
+}
+
 public sealed class SignaturePolicyTests
 {
     [Theory]

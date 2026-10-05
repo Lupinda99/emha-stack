@@ -6,6 +6,94 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-10-05 – rp-doku-rest
+
+Restposten der Reviews vom 2026-10-02 (niedrig) in doku. Keine neuen Routen, Tabellen oder Env-Schlüssel, keine Migration.
+
+- **doku – ohne „RMM ansehen“**: Geräteliste (Kunde › Geräte, Kunde › Überblick) und Info-Karte der Geräteseite zeigen nicht
+  mehr den letzten Lauf des Collectors („Zuletzt gemeldet“, „Quelle“, „Stand …“, Spalte „Verbindung“); der Server liefert
+  dort ohne das Recht auch keine Alarmzahl und keinen Agenten mehr. Der Zustand heißt in der Liste „– nur mit RMM-Recht“ statt
+  „ohne Agent“ (wie der Gerätekopf). Vorschläge zur Datenpflege ohne den ungenutzten Rechnernamen des Agenten.
+- **doku – Wartungsliste**: jedes laufende oder geplante Einzelfenster bleibt in der auf 200 Zeilen gekappten Liste, auch bei
+  einer Serie für viele Geräte oder vielen gleichzeitig laufenden Terminen; gekürzt werden zuerst Serien und ihre Termine.
+- **doku – „n Geräte nicht abgleichbar (Fernsteuerung)“**: zählt je Zeile der Geräteliste (zwei Agenten an einem Gerät = ein
+  Gerät); der Zusatz „(Agent ohne Geräteeintrag)“ hängt am Eintrag, nicht mehr am Namen.
+- **doku – Aktivitäten (Import-Abgleich)**: ein Feldname im Freitext („…, standort: EG“ in den Bemerkungen) zerlegt den
+  Eintrag nicht mehr; ein unbekanntes Feld steht als „Angabe geändert“ ohne Wert da.
+- **doku – Köderkarte**: bei einem Agenten vor 2.8 steht die Einstellung neutral „– an“ statt grün „✓ an“.
+
+## 2026-10-05 – rp-stack
+
+Restposten Stack und Betrieb. Migration status 17 (additiv: `heartbeat_state.last_beat_ok`), sonst keine neuen Routen oder
+Env-Schlüssel. status neu bauen (Image enthält jetzt `bin/`).
+
+- **status – Backup-Heartbeat**: der gesperrte Monitor „Tägliches Backup“ war seit dem 16.09. „überfällig“, weil nichts ihn
+  pingte. `scripts/backup.sh` meldet jetzt ohne Token im Skript über `docker compose exec -T status node bin/heartbeat.js`
+  (derselbe Codepfad wie `/h/<token>`, `lib/heartbeat.js` `recordBeat`): Erfolgssignal am Ende, bei jedem Abbruch per
+  EXIT-Falle einen Fehlschlag (Monitor sofort gestört, „Fehlschlag gemeldet …“). Best effort — ein nicht erreichbares status
+  lässt das Backup nie scheitern. Auch `/h/<token>?fail=1` meldet einen Fehlschlag. `docs/betrieb/backup.md`.
+- **settings – Auslöser per E-Mail**: war schon umgesetzt (`notify.plan` vergleicht Benutzername oder E-Mail, ohne Groß-/
+  Kleinschreibung); neue Tests für `notifyActor` und den Posteingang mit E-Mail als Auslöser.
+- **Installer – Erreichbarkeitsprobe**: zeigt ein A-Record nicht auf die Maschine (NAT, Portfreigabe, Dyn-DNS), startet
+  `pruefe_dns` kurz `python3 -m http.server` auf Port 80 mit Zufallstoken und ruft ihn über den öffentlichen Namen ab; Treffer =
+  DNS und Portfreigabe in Ordnung. Port 80 belegt oder python3 fehlt: übersprungen. Ergebnis bleibt weich, der Listener wird in
+  jedem Fall beendet. `docs/betrieb/installation.md`.
+- **Seitenleiste – Kontrast**: der Zähler des aktiven Eintrags (`.side-nav-count`) ist eine Stufe dunkler (hell zuvor 4,48:1, jetzt
+  mindestens 4,67:1; dunkel mindestens 5,60:1). Nur `shared/tokens.css`.
+- **Kommentare**: „web-Netz“ in 13 Dateien auf das Netz `edge` aus dem Netzplan umgestellt (nur Kommentare).
+- **CI**: `scripts/ci.sh` nimmt für die DB-Tests das Netz, an dem der Postgres-Container wirklich hängt
+  (`scripts/ci-db-netz.sh`), nicht nur „stack_db, sobald es existiert“.
+
+## 2026-10-05 – rp-automatik
+
+Restposten der Welle „RMM-Lücken“ (Review rl-w1, Befunde 3–10), Migration doku 078.
+
+- **Automatik: Bedenkzeit** – Regeln mit Geräte-Aktion warten beim Anlegen, Einschalten und Ändern von Auslöser,
+  Bedingungen, Aktionen oder Kunde die Bedenkzeit ab, wenn ein betroffener Kunde sie an hat (Regel für alle Kunden:
+  irgendein Kunde). Stand „! Bedenkzeit bis …“, Abbruch schaltet die Regel aus.
+- **Automatik: Notaus** – hält nur noch Regeln mit Geräte-Aktion an; reine Ticket-/Benachrichtigungsregeln laufen weiter.
+- **Automatik: Neustart-Schleife** – „Gerät neu gestartet/offline/online“ mit Skript oder Job nur mit ≥ 24 h Abstand je
+  Gerät (auch für ältere Regeln), Job mit Neustart-Schritt auf diese Auslöser abgelehnt.
+- **Automatik: höchstens einmal** – Schritt „wird ausgeführt“ vor jeder Handlung, Befehle tragen den Schritt-Schlüssel
+  (eindeutig je Lauf); nach einem Neustart von doku kein doppelter Befehl. „Ticket anlegen“ wiederholt vorübergehende
+  Fehler mit wachsendem Abstand.
+- **Automatik: Agent ohne Doku-Gerät** – Skript, Dienst, Job und Wecken laufen über den Agenten; Tag/Wartung melden,
+  dass das Gerät zugeordnet werden muss.
+- **Öffentliche API (RMM)** – tickets prüft die Kundensichtbarkeit vor jeder Handlung (404 ohne Seiteneffekt); der
+  Verlauf in doku nennt den Schlüssel-Besitzer mit Mailadresse wie die Oberfläche.
+- **SMS** – Query-Werte der Gateway-Adresse (mögliche Provider-Schlüssel) in allen Fehlertexten maskiert.
+- **Kundengruppen** – der Abgleich hängt nicht mehr an einem Kunden, den doku nie übernimmt.
+- **Betrieb** – `SMS_GATEWAY_*`, `SMS_DAILY_CAP`, `RMM_DEVICE_EVENTS_DAYS` (doku) und `API_ACTION_RATE_MAX` (tickets) in
+  Compose, `.env.example`, Secret-Manifest und Installer.
+
+## 2026-10-05 – rp-agent29
+
+Agent 2.9.0 „Inventar-Tiefe“ (Spec agent-29 Paket A; Paket B „Werkzeuge“ bleibt Spec) und zwei Befunde aus dem Review
+Welle H. Gebaut und getestet, **kein Release**: MSI-Build auf dem VPS, Signieren und Test-PC folgen (agent/README.md §2.9).
+Migration doku **080** (rein additiv). Neue Route `GET /api/rmm/customers/:id/hardware/agents/:agentId` (rmm.view). Keine
+neuen Env-Schlüssel, keine neuen Rechte. doku vor dem Agenten ausrollen; ein älterer doku-Server ignoriert den neuen Block.
+
+- **agent 2.9.0 – Block `hardware` im Vollinventar** (Formatversion 4, nur lesend, ohne Netzwerkzugriff, jeder Teil einzeln
+  fehlertolerant, höchstens 10 s): Prozessor, Speicherriegel, physische Platten (SSD/HDD/NVMe), physische Netzwerkadapter,
+  BIOS/Firmware-Art, TPM, Secure Boot, Akku-Gesundheit, Monitore (EDID), USB nach Art, Entra ID, Betriebssystem-Details
+  (Edition, Installation, letzter Start, Gebietsschema, Zeitzone, .NET, PowerShell, Office, Browser, Java,
+  Windows-Funktionen, Store-Apps) und die letzte interaktive Anmeldung. Fehlendes mit Grund in `hardware.notes`;
+  `--skip hardware`.
+- **agent – Review Welle H N2/N3**: Zeitpunkte der Vertrauensliste und signierter Befehle nur noch als ISO 8601 wie der
+  Server; ungültiges UTF-8 in `clientDataJSON` ist „invalid“ mit Grund statt einer Ausnahme.
+- **doku – Übernahme**: Block vor dem Speichern geprüft und begrenzt (kein Objekt oder > 256 KB → nur der Block verworfen),
+  je Agent in `rmm_device_hardware`; ein Inventar ohne Block (Agent < 2.9) lässt den Stand stehen.
+- **doku – Geräteseite › Details**: Hardware und BIOS (Prozessor, Riegel, TPM/Secure Boot/Entra ID mit Zeichen und Wort,
+  Akku, Monitore, USB, Hardwarealter „geschätzt“ nur ohne Anschaffungsdatum), Laufwerke (physische Datenträger),
+  Netzwerkadapter (physische Adapter) und neu **Betriebssystem und Software**. Älterer Agent: „nicht gemeldet (ab Agent 2.9)“.
+- **doku – Gruppen, Checks, Grundschutz, Bericht, Zeitleiste**: Gruppenfelder hw.tpm, hw.secureBoot, hw.entra,
+  hw.batteryHealth, hw.cpuName, sw.officeVersion; Checks „Kein TPM“, „Secure Boot aus“, „Akku-Gesundheit unter …%“,
+  „BitLocker aus“; Grundschutz-Regeln „TPM 2.0 vorhanden und bereit“ und „Secure Boot an“; Compliance-Bericht mit TPM,
+  Secure Boot (nur „prüfen“) und Entra ID; `hardware.changed` für Speicherriegel, Platten und Monitore.
+- **doku – Demo**: Hardware-Block je Demo-Gerät (Stufe `runHardware`, Marke `rmm_demo_hardware`).
+- Agent-API 1.6 (`docs/agent-api.openapi.yaml`), Handbuch „Überwachen und alarmieren“ (Hardware und Software eines Geräts,
+  TPM/Secure Boot im Grundschutz).
+
 ## [Unreleased]
 
 ### Welle J (2026-10-02): Nachbesserungen aus dem Browser-Check der Welle I

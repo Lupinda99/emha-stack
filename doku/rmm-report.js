@@ -5,6 +5,7 @@
 // "unknown" (keine Daten — das ist KEIN Verstoß, wird aber gezählt, damit Lücken auffallen).
 // Ein Gerät gilt als konform, wenn kein Kriterium "fail" ist.
 const commandState = require("./command-state");
+const hardwareInventory = require("./lib/hardware-inventory");
 
 const LAST_CONTACT = (a) => `COALESCE(CASE WHEN ${a}.service_mode THEN ${a}.last_heartbeat_at ELSE ${a}.last_seen_at END, ${a}.last_seen_at)`;
 
@@ -15,6 +16,10 @@ const CRITERIA = [
   { key: "defender", label: "Virenschutz" },
   { key: "firewall", label: "Firewall" },
   { key: "bitlocker", label: "Verschlüsselung" },
+  // Agent 2.9 (Inventar-Tiefe): nur „prüfen“, nie Verstoß — alte Server ohne TPM oder mit BIOS-Start sollen den
+  // Bericht nicht rot färben; die verbindliche Vorgabe ist die Grundschutz-Regel (tpm_ready, secure_boot_on).
+  { key: "tpm", label: "TPM" },
+  { key: "secureBoot", label: "Secure Boot" },
   { key: "disk", label: "Speicherplatz" },
   { key: "reboot", label: "Neustart" },
   { key: "alerts", label: "Alarme" },
@@ -58,6 +63,18 @@ function assess(row, { now = Date.now(), recommended = "" } = {}) {
     const text = `${worst.drive} ${Math.round(worst.pct)} % frei`;
     r.disk = worst.pct < 5 ? ["fail", text] : worst.pct < 15 ? ["warn", text] : ["ok", text];
   }
+
+  const hwReported = row.hw_at !== null && row.hw_at !== undefined;
+  const tpm = row.hw_tpm && typeof row.hw_tpm === "object" ? row.hw_tpm : null;
+  const tw = hardwareInventory.tpmWord(tpm);
+  if (!hwReported) r.tpm = ["unknown", "nicht gemeldet"];
+  else if (!tw) r.tpm = ["unknown", "nicht lesbar"];
+  else if (tw === "bereit") r.tpm = ["ok", `${tpm.version || ""} bereit`.trim()];
+  else if (tw === "vorhanden") r.tpm = ["unknown", `${tpm.version || ""} vorhanden`.trim()];
+  else r.tpm = ["warn", tw === "fehlt" ? "fehlt" : `${tpm.version || ""} nicht bereit`.trim()];
+  const sb = row.hw_secure_boot;
+  r.secureBoot = !hwReported ? ["unknown", "nicht gemeldet"] : sb === true ? ["ok", "an"] : sb === false ? ["warn", "aus"]
+    : ["unknown", row.hw_firmware === "BIOS" ? "BIOS-Start" : "nicht ermittelbar"];
 
   r.reboot = row.pending_reboot === true ? ["warn", "ausstehend"] : row.pending_reboot === false ? ["ok", "nicht nötig"] : ["unknown", "keine Daten"];
   const alerts = Number(row.open_alerts) || 0;
@@ -107,9 +124,12 @@ async function buildReport(db, customerId) {
     `SELECT a.id, a.hostname, a.os, a.agent_version, a.status, l.name AS location_name, ${LAST_CONTACT("a")} AS last_contact,
             m.defender_ok, m.firewall_ok, m.bitlocker, m.disks, m.pending_reboot, m.collected_at AS metrics_at,
             p.open AS patches_open, p.critical AS patches_critical, p.old AS patches_old, p.scanned AS patches_scanned,
-            al.n AS open_alerts, al.worst AS worst_alert
+            al.n AS open_alerts, al.worst AS worst_alert,
+            h.data->'tpm' AS hw_tpm, h.data->'secureBoot' AS hw_secure_boot, h.data->'bios'->>'firmwareType' AS hw_firmware,
+            h.data->'entra'->>'joined' AS hw_entra, COALESCE(h.collected_at, h.received_at) AS hw_at
        FROM rmm_agents a
        LEFT JOIN locations l ON l.id = a.location_id
+       LEFT JOIN rmm_device_hardware h ON h.agent_id = a.id
        LEFT JOIN LATERAL (
          SELECT * FROM rmm_device_metrics dm
           WHERE a.general_device_id IS NOT NULL AND dm.general_device_id = a.general_device_id
@@ -136,6 +156,8 @@ async function buildReport(db, customerId) {
     return {
       id: row.id, hostname: row.hostname, os: row.os, location: row.location_name || "", agentVersion: row.agent_version,
       lastContact: row.last_contact, metricsAt: row.metrics_at, checks, compliant,
+      // Entra-ID-Beitritt (Agent 2.9) als Angabe, kein Kriterium: „kein Beitritt“ ist an einem Domänengerät richtig.
+      entra: row.hw_entra ? hardwareInventory.ENTRA_LABELS[row.hw_entra] || "" : "",
     };
   });
   const summary = {};
@@ -157,11 +179,11 @@ function csvCell(v) {
 }
 
 function toCsv(report) {
-  const head = ["Gerät", "Standort", "Betriebssystem", "Konform", ...report.criteria.map((c) => c.label)];
+  const head = ["Gerät", "Standort", "Betriebssystem", "Konform", ...report.criteria.map((c) => c.label), "Entra ID"];
   const lines = [head.map(csvCell).join(";")];
   for (const d of report.devices) {
     lines.push([d.hostname, d.location, d.os, d.compliant ? "ja" : "nein",
-      ...report.criteria.map((c) => d.checks[c.key][1])].map(csvCell).join(";"));
+      ...report.criteria.map((c) => d.checks[c.key][1]), d.entra || ""].map(csvCell).join(";"));
   }
   return "﻿" + lines.join("\r\n") + "\r\n";
 }
