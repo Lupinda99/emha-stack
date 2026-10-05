@@ -1182,6 +1182,55 @@ Stufe, beginnen die Schalter mit deren Werten. Technisches (Intervalle, Rollout-
 Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade nichts bewirken
 (etwa das LAPS-Konto bei ausgeschaltetem LAPS), blendet der Editor aus.
 
+## Hardware und Software eines Geräts (ab Agent 2.9)
+
+Ab **Agent 2.9** schickt der Agent mit dem täglichen Inventar (und mit „Inventar jetzt“) die Hardware und die
+installierten Laufzeiten mit. Er liest nur — nichts wird am Gerät verändert, und er braucht dafür keine
+Verbindung außer der zu doku. Du siehst es auf der **Geräteseite › Details** (Recht „RMM sehen“), jede Angabe
+an genau einer Stelle:
+
+- **Hardware und BIOS**: Prozessor, Arbeitsspeicher mit jedem Riegel (Steckplatz, Größe, Takt, Hersteller,
+  Teilenummer, „2 von 4 Steckplätzen belegt“), BIOS mit Datum, **TPM**, **Secure Boot** und **Entra ID**
+  mit Zeichen und Wort (✓ bereit / an / Entra ID, ✕ kein TPM / aus, – nicht ermittelbar), bei Notebooks der
+  **Akku** (✓ ab 80 % gut, ! ab 50 % schwach, ✕ darunter verbraucht, dazu Kapazität und Ladezyklen),
+  **Monitore** mit Größe, Baujahr und Seriennummer und die **USB-Geräte** nach Art (Massenspeicher, Drucker,
+  Audio, Eingabe, Hub).
+- **Laufwerke**: unter der Belegung die **physischen Datenträger** mit Typ (SSD, HDD, NVMe), Anschluss,
+  Größe, Firmware und Seriennummer.
+- **Netzwerkadapter**: die **physischen Adapter** mit Status (✓ verbunden mit Geschwindigkeit, – getrennt),
+  MAC-Adresse, IP-Adressen, DHCP und Treiberversion.
+- **Betriebssystem und Software** (neuer Unterpunkt): Edition und Build, installiert am, letzter Start,
+  Gebietsschema, Zeitzone, **letzte Anmeldung** (wer sich zuletzt an der Konsole oder per Remotedesktop
+  angemeldet hat), **Office**, **Browser** (Chrome, Edge, Firefox), **.NET**, **Java**, **PowerShell**,
+  die eingeschalteten **Windows-Funktionen** und die **Store-Apps** (ohne Systembestandteile).
+
+Was der Agent nicht lesen konnte, steht mit Grund da („nicht lesbar: kein Zugriff (Administratorrechte nötig)“)
+statt einer leeren Zeile. Ein Gerät mit einem **älteren Agenten** zeigt an diesen Stellen „nicht gemeldet
+(ab Agent 2.9)“ und die Version seines Agenten — nach dem Update kommt alles mit dem nächsten Inventar.
+
+**Hardwarealter**: Ist am Gerät kein **Anschaffungsdatum** gepflegt (Einstellungen › Allgemein), schätzt die
+Karte „Firmware und Sicherheit“ das Alter aus dem BIOS-Datum („mindestens 4,5 Jahre (geschätzt aus dem
+BIOS-Datum)“ — nach einem BIOS-Update ist das Gerät älter) bzw. aus dem Baujahr des Monitors. Berichte, Suche
+und „älter als 5 Jahre“ zählen weiter nur das gepflegte Anschaffungsdatum.
+
+**Damit arbeiten**:
+
+- **Gruppen** (RMM › Gruppen): die Felder **TPM** (bereit, nicht bereit, vorhanden, fehlt), **Secure Boot an**
+  (ja/nein), **Entra ID** (entra, hybrid, registriert, keine), **Akku-Gesundheit %**, **Prozessor** und
+  **Office-Version** — etwa „alle Geräte ohne TPM“ für die Windows-11-Planung. Geräte mit älterem Agent haben
+  die Felder leer („ist leer“ trifft sie).
+- **Checks**: **Kein TPM vorhanden**, **Secure Boot aus**, **Akku-Gesundheit unter …%** (aus dem täglichen
+  Inventar — jedes Inventar zählt einmal, deshalb **Alarm nach 1 Fehler** einstellen) und **BitLocker auf dem
+  Systemlaufwerk aus** (aus den Messwerten, statt des Prüfskripts). Ohne Meldung des Agenten gibt es kein
+  Urteil und keinen Alarm; ist das letzte Inventar älter als drei Tage, steht der Check auf „unbekannt“.
+- **Grundschutz**: die Regeln **TPM 2.0 vorhanden und bereit** und **Secure Boot an** (siehe unten).
+- **Compliance-Bericht** (Kunde › Geräte › Compliance-Bericht): Spalten **TPM** und **Secure Boot** — dort nur
+  „prüfen“, nie „Verstoß“ (alte Server ohne TPM sollen den Bericht nicht rot färben; verbindlich ist die
+  Grundschutz-Regel), dazu der **Entra-ID-Beitritt** in der Gerätezeile und als Spalte in der CSV.
+- **Zeitleiste**: ein eingebauter oder entfernter **Speicherriegel**, eine neue oder ausgebaute **Platte** und
+  ein angeschlossener oder entfernter **Monitor** erscheinen als „Hardware geändert“ (Seriennummer gekürzt).
+  Monitore nicht bei Notebooks — die wechseln mit der Dockingstation jeden Tag.
+
 ## Grundschutz: Soll-Vorgaben, Abweichungen, Nachweis
 
 Verbotene Fernwartungsprogramme, fehlender Virenschutz oder fehlende Datensicherung, alte Updates und
@@ -1224,6 +1273,12 @@ oder der Agent liefert das Feld noch nicht — lokale Administratoren, Remotedes
 Bildschirmsperre kommen mit **Agent 2.8**. Unbekannt zählt nie als erfüllt und nie in den Prozentwert.
 Meldet ein Agent 2.8 einen Wert nicht, steht der Grund dabei (etwa „SMBv1-Zustand nicht ermittelbar“); eine
 **fehlende Bildschirmsperre** meldet er als „keine Vorgabe“ — das ist eine Abweichung, kein „unbekannt“.
+
+**TPM und Secure Boot** (ab **Agent 2.9**, nicht in der Vorlage — für Arbeitsplätze meist sinnvoll, alte Server
+haben oft kein TPM): **TPM 2.0 vorhanden und bereit** ist erfüllt bei einem eingeschalteten, aktivierten TPM 2.0;
+kein TPM, TPM 1.2 oder „nicht bereit“ ist eine Abweichung. **Secure Boot an** weicht ab, wenn Secure Boot aus ist;
+ein Gerät, das noch im alten BIOS-Modus startet, kann kein Secure Boot und bleibt „unbekannt“ (mit diesem Grund).
+Bis zum Update auf 2.9 stehen beide auf „unbekannt – ab Agent 2.9“.
 
 **Firewall**: ein Profil, das ausdrücklich **aus** ist, genügt für eine Abweichung — auch wenn der Agent für ein
 anderes Profil nichts liefern kann; der Befund nennt dann, welche Profile fehlen („Aus: Öffentlich — Domäne,
