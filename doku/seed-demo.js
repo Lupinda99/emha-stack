@@ -2107,7 +2107,7 @@ async function runNachzugBereinigung(pool, { dryRun = false } = {}) {
       const r = await require("./lib/compliance-store").evaluate(pool, { customerId, emit: false, log: null });
       console.log(`Grundschutz abgeglichen: "${c.name}" — ${r.results} Prüfungen, ${r.deviations} Abweichungen.`);
     }
-    if (renamed) console.log(`Demo-Automatik-Regel umbenannt: "${c.name}" — „${rmmSeed.AUTOMATION[c.name].inactive.name}“ (ohne Bedingung).`);
+    if (renamed) console.log(`Demo-Automatik-Regel umbenannt: "${c.name}" — "${rmmSeed.AUTOMATION[c.name].inactive.name}" (ohne Bedingung).`);
   }
   return out;
 }
@@ -2133,7 +2133,7 @@ async function bereinigungDryRunReport() {
     });
     const out = await runNachzugBereinigung(pool, { dryRun: true });
     for (const h of out.hardware) lines.push(`  würde löschen: Demo-Hardware an "${h.hostname}" (Agent #${h.id}, Kunde "${h.customer}")`);
-    for (const a of out.automation) lines.push(`  würde umbenennen: „${a.from}“ → „${a.to}“ (Kunde "${a.customer}")`);
+    for (const a of out.automation) lines.push(`  würde umbenennen: "${a.from}" → "${a.to}" (Kunde "${a.customer}")`);
     if (!out.hardware.length && !out.automation.length) lines.push("  Nichts zu bereinigen.");
   } catch (err) {
     lines.push(`  Datenbank nicht lesbar (${err.message}) — betroffene Geräte unbekannt.`);
