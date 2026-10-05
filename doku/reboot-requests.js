@@ -10,6 +10,8 @@
 //                  Befehl REBOOT nicht; deshalb eine letzte Rückfrage mit dem Hinweis, dass der
 //                  Neustart jetzt kommt) → rebooting
 //   rebooting  → sobald der Agent sich nach dem Neustart meldet (Uptime klein) → done
+//   Gerät offline (über eine Stunde still) oder eine frühere Rückfrage noch offen → keine neue Rückfrage, kein
+//                  Befehl, kein Verlaufseintrag; die Anfrage bleibt pending und wird in 15 min wieder geprüft.
 //
 // Entstehen: aus der Oberfläche ("Neustart anfragen") oder nach Windows-Updates, wenn die
 // Richtlinie rebootPolicy "notify" oder "force_after_deadline" ist (patch-engine.js).
@@ -19,6 +21,15 @@ const commandGuard = require("./lib/command-guard");
 const rmmHold = require("./lib/rmm-hold");
 
 const LOCK = 7753;
+
+// Offline wie überall, wo „offline“ steht (central-customers.js OFFLINE_WHERE_SQL, Agentenliste): letzter Kontakt
+// (Dienstmodus per Heartbeat, sonst Datenupload) älter als eine Stunde oder nie gemeldet. Fester SQL-Text auf rmm_agents a.
+const CONTACT_SQL = "COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at)";
+const OFFLINE_SQL = `(${CONTACT_SQL} IS NULL OR ${CONTACT_SQL} < now() - interval '1 hour')`;
+// Eine Rückfrage, die noch zugestellt werden oder laufen kann (auch gehalten oder wartend auf Signatur).
+const OPEN_PROMPT_STATUSES = ["queued", "delivered", "running", "held", "awaiting_signature"];
+const WAIT_OFFLINE = "Gerät offline — Rückfrage, sobald es sich wieder meldet";
+const WAIT_OPEN_PROMPT = "Frühere Rückfrage noch offen — keine zweite";
 
 async function create(db, agent, { reason, requestedBy, deadlineHours = null, deferMinutes = 60, logAudit = null }) {
   if (commandState.compareVersions(agent.agent_version || "0.0.0", "2.6.0") < 0) return { error: "Agent zu alt für Neustart-Rückfragen (ab 2.6)." };
@@ -90,10 +101,21 @@ async function tick(pool, { logAudit } = {}) {
       // und in „erzwingen" scheiterte jede Rückfrage an „keine MachineGuid gemeldet".
       const due = (await client.query(
         `SELECT r.*, a.hostname, a.agent_version, a.status AS agent_status, a.service_mode, a.customer_id AS a_customer, a.location_id, a.general_device_id,
-                a.os AS a_os, a.device_type AS a_device_type, a.role AS a_role, a.detected_role AS a_detected_role, a.machine_guid AS a_machine_guid
+                a.os AS a_os, a.device_type AS a_device_type, a.role AS a_role, a.detected_role AS a_detected_role, a.machine_guid AS a_machine_guid,
+                ${OFFLINE_SQL} AS a_offline,
+                EXISTS (SELECT 1 FROM rmm_commands c WHERE c.agent_id = r.agent_id AND c.type = 'REBOOT_PROMPT'
+                         AND c.status IN (${OPEN_PROMPT_STATUSES.map((s) => `'${s}'`).join(", ")})) AS open_prompt
            FROM rmm_reboot_requests r JOIN rmm_agents a ON a.id = r.agent_id
           WHERE r.status = 'pending' AND r.next_prompt_at <= now()`)).rows;
       for (const r of due) {
+        // Nachzug rp, Befund F3: ein seit Tagen stiller Agent bekam alle ~90 min eine neue Rückfrage (Befehl bleibt
+        // unzugestellt, verfällt, die Anfrage gilt als verwaist → wieder pending → nächste Rückfrage samt Verlaufseintrag).
+        // Offline oder mit noch offener Rückfrage: keine neue — nur in 15 Minuten wieder nachsehen, ohne Befehl und Verlauf.
+        if (r.a_offline || r.open_prompt) {
+          const why = r.open_prompt ? WAIT_OPEN_PROMPT : WAIT_OFFLINE;
+          await client.query(`UPDATE rmm_reboot_requests SET next_prompt_at = now() + interval '15 minutes', last_answer = $2 WHERE id = $1`, [r.id, why]);
+          continue;
+        }
         const agent = { id: r.agent_id, customer_id: r.a_customer, location_id: r.location_id, general_device_id: r.general_device_id,
           hostname: r.hostname, agent_version: r.agent_version, status: r.agent_status, service_mode: r.service_mode,
           os: r.a_os, device_type: r.a_device_type, role: r.a_role, detected_role: r.a_detected_role, machine_guid: r.a_machine_guid };
@@ -199,4 +221,4 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   });
 }
 
-module.exports = { create, tick, ingestResult, register, promptText };
+module.exports = { create, tick, ingestResult, register, promptText, OFFLINE_SQL, OPEN_PROMPT_STATUSES, WAIT_OFFLINE, WAIT_OPEN_PROMPT };

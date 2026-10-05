@@ -248,4 +248,72 @@ if (!enabled) {
     assert.equal(r.status, 202, JSON.stringify(r.body));
     assert.deepEqual((await commandsFor([srv.id])).map((x) => x.status), ["held"]);
   });
+
+  // Nachzug rp, Befund F3: PC-VOGEL (Agent seit 9 Tagen still) bekam etwa alle 90 Minuten eine neue „Neustart-Rückfrage n
+  // (Frist erreicht)“ — n = 141. Zeitsteuerung über die Zeitstempel in der Datenbank (der Takt rechnet mit now()).
+  test("Neustart-Rückfrage (Befund F3): offline keine neue, keine zweite neben einer offenen; erst wieder, wenn das Gerät sich meldet", async () => {
+    const reboot = require("./reboot-requests");
+    const c = await customer("Vogel GmbH", { hold: false });
+    const pc = await agent(c);
+    const setContact = (ago) => q(`UPDATE rmm_agents SET last_seen_at = now() - $2::interval, last_heartbeat_at = now() - $2::interval WHERE id = $1`, [pc.id, ago]);
+    await setContact("9 days");
+    const { id } = await reboot.create(db.pool, pc, { reason: "Windows-Updates", requestedBy: "Patch-Engine", deadlineHours: 24, logAudit });
+    // Frist längst vorbei (wie bei PC-VOGEL).
+    await q(`UPDATE rmm_reboot_requests SET deadline_at = now() - interval '8 days' WHERE id = $1`, [id]);
+    const makeRequestDue = () => q(`UPDATE rmm_reboot_requests SET next_prompt_at = now() - interval '1 second' WHERE id = $1`, [id]);
+    const prompts = async () => (await q(`SELECT id, status FROM rmm_commands WHERE agent_id = $1 AND type = 'REBOOT_PROMPT' ORDER BY id`, [pc.id])).rows;
+    const req = async () => (await q(`SELECT status, prompts, last_answer, next_prompt_at > now() + interval '14 minutes' AS later FROM rmm_reboot_requests WHERE id = $1`, [id])).rows[0];
+    const promptAudits = () => audit.filter((a) => a.entityType === "rmm_commands" && a.action === "command-created" && /Neustart-Rückfrage/.test(a.detail || "") && a.agentId === pc.id);
+
+    // Zwölf Stunden offline, jede Viertelstunde fällig: keine Rückfrage, kein Befehl, kein Verlaufseintrag.
+    for (let i = 0; i < 48; i++) {
+      await makeRequestDue();
+      await reboot.tick(db.pool, { logAudit });
+    }
+    assert.deepEqual(await prompts(), []);
+    assert.equal(promptAudits().length, 0);
+    assert.deepEqual(await req(), { status: "pending", prompts: 0, last_answer: reboot.WAIT_OFFLINE, later: true });
+    // Nie gemeldet gilt ebenfalls als offline.
+    await q(`UPDATE rmm_agents SET last_seen_at = NULL, last_heartbeat_at = NULL WHERE id = $1`, [pc.id]);
+    await makeRequestDue();
+    await reboot.tick(db.pool, { logAudit });
+    assert.deepEqual(await prompts(), []);
+
+    // Das Gerät meldet sich: genau eine Rückfrage, mit Frist-Hinweis.
+    await setContact("2 minutes");
+    await makeRequestDue();
+    await reboot.tick(db.pool, { logAudit });
+    const first = await prompts();
+    assert.equal(first.length, 1);
+    assert.equal((await req()).status, "prompting");
+    assert.deepEqual(promptAudits().map((a) => a.detail.replace(/ \[reboot\]$/, "")), ["Neustart-Rückfrage 1 (Frist erreicht)"]);
+
+    // Die Rückfrage bleibt unzugestellt (Agent fragt nicht ab), nach 45 Minuten gilt die Anfrage als verwaist und wird
+    // wieder fällig — solange der Befehl noch zugestellt werden kann, kommt keine zweite.
+    await q(`UPDATE rmm_commands SET created_at = now() - interval '50 minutes' WHERE id = $1`, [first[0].id]);
+    await reboot.tick(db.pool, { logAudit });
+    assert.equal((await req()).status, "pending");
+    await makeRequestDue();
+    await reboot.tick(db.pool, { logAudit });
+    assert.equal((await prompts()).length, 1);
+    assert.equal((await req()).last_answer, reboot.WAIT_OPEN_PROMPT);
+
+    // Der Befehl verfällt, das Gerät ist inzwischen wieder still: weiterhin keine neue Rückfrage.
+    await q(`UPDATE rmm_commands SET status = 'expired', finished_at = now() WHERE id = $1`, [first[0].id]);
+    await setContact("2 hours");
+    for (let i = 0; i < 8; i++) {
+      await makeRequestDue();
+      await reboot.tick(db.pool, { logAudit });
+    }
+    assert.equal((await prompts()).length, 1);
+    assert.equal((await req()).last_answer, reboot.WAIT_OFFLINE);
+
+    // Online und keine offene Rückfrage mehr: die nächste geht raus (bisheriges Verhalten).
+    await setContact("1 minute");
+    await makeRequestDue();
+    await reboot.tick(db.pool, { logAudit });
+    assert.equal((await prompts()).length, 2);
+    assert.equal(promptAudits().length, 2);
+    assert.equal((await req()).prompts, 2);
+  });
 }

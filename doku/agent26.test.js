@@ -117,3 +117,19 @@ test("Neustart-Rückfrage: Text mit Aufschub und Frist", () => {
   assert.match(t, /Spätestens/);
   assert.match(reboot.promptText({ reason: "", defer_minutes: 60 }, true), /Frist für den Neustart ist erreicht/);
 });
+
+// Nachzug rp, Befund F3: keine neue Rückfrage an ein stilles Gerät oder neben einer offenen. „Offline“ heißt dasselbe wie
+// in der Agentenliste (central-customers.js OFFLINE_WHERE_SQL mit einer Stunde); gegen echte Zeilen prüft rmm-hold-routes-db.
+test("Neustart-Rückfrage: offline wie in der Agentenliste, offene Rückfragen in allen noch zustellbaren Zuständen", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const central = fs.readFileSync(path.join(__dirname, "central-customers.js"), "utf8");
+  const contact = /function OFFLINE_CONTACT_SQL\(alias\) \{\s+return `([^`]+)`;/.exec(central)[1].replace(/\$\{alias\}/g, "a");
+  assert.equal(reboot.OFFLINE_SQL, `(${contact} IS NULL OR ${contact} < now() - interval '1 hour')`);
+  assert.match(central, /OFFLINE_WHERE_SQL\("a", "1 hour"\)/);
+  assert.deepEqual(reboot.OPEN_PROMPT_STATUSES, ["queued", "delivered", "running", "held", "awaiting_signature"]);
+  const src = fs.readFileSync(path.join(__dirname, "reboot-requests.js"), "utf8");
+  const loop = src.slice(src.indexOf("for (const r of due)"), src.indexOf("commandQueue.enqueue(client"));
+  assert.match(loop, /if \(r\.a_offline \|\| r\.open_prompt\) \{/, "die Prüfung steht vor dem Einreihen");
+  assert.match(loop, /continue;/);
+});
