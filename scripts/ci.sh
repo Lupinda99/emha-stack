@@ -27,7 +27,7 @@ image_bereit() {
 echo "== Installer: Syntax und Funktionstests =="
 # Zuerst, weil es Sekunden dauert und kein Docker braucht: ein Tippfehler in install.sh soll nicht
 # erst nach zehn Minuten Image-Bau auffallen. bash -n nimmt nur eine Datei je Aufruf.
-for skript in install.sh update.sh scripts/install/lib.sh scripts/promote.sh; do
+for skript in install.sh update.sh scripts/install/lib.sh scripts/promote.sh scripts/ci-db-netz.sh; do
   bash -n "$skript"
 done
 scripts/install/test.sh
@@ -58,8 +58,13 @@ docker build -q -t stack-doku doku >/dev/null
 # Netz der Datenbank: stack_db seit der Netz-Segmentierung (docs/betrieb/netze.md), davor
 # stack_internal. Die CI läuft vor dem Ausrollen gegen den laufenden Stack — bis der umgestellt
 # ist, gibt es nur das alte Netz. Beide sind internal: der Testcontainer erreicht nur Postgres.
+# Nach einem Rückweg ohne Netz-Entfernen (netze.md) existiert stack_db leer weiter, Postgres hängt aber
+# wieder an stack_internal: deshalb gewinnt das Netz, an dem der Postgres-Container wirklich hängt
+# (docker inspect, scripts/ci-db-netz.sh); ohne Auskunft bleibt die Wahl nach Existenz.
+source scripts/ci-db-netz.sh
 DB_NETZ=stack_db
 docker network inspect "$DB_NETZ" >/dev/null 2>&1 || DB_NETZ=stack_internal
+DB_NETZ="$(db_netz_des_postgres "$DB_NETZ")"
 PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
   -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" \
   -v "$PWD/doku/agent27.test.js:/app/agent27.test.js:ro" \
