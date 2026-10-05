@@ -452,9 +452,37 @@ selbst handeln. Eine Regel hat drei Teile:
 **Schutz eingebaut.** Je Gerät läuft eine Regel höchstens alle *Abstand* Minuten (mindestens 5),
 je Regel höchstens *Deckel* Läufe in der Stunde (höchstens 100). Dasselbe Ereignis löst eine Regel
 nie zweimal aus, und was eine Regel selbst bewirkt, löst keine Regel aus. In einem Wartungsfenster
-(außer mit „Auch im Wartungsfenster ausführen“), beim Notaus, bei der Notaus-Stufe „Skripte und
-Automatik“ und im Vorfall-Modus wird ein Lauf **übersprungen** — mit Grund im Verlauf. Die
+(außer mit „Auch im Wartungsfenster ausführen“) und im Vorfall-Modus wird ein Lauf **übersprungen** —
+mit Grund im Verlauf. Beim **Notaus** (beide Stufen, auch „Skripte und Automatik“) gilt das für jede
+Regel mit einer **Geräte-Aktion** (Skript, Dienst, Job, Wecken, Tag, Wartung); reine Ticket- und
+Benachrichtigungsregeln (Ticket anlegen, Benachrichtigen, Webhook) laufen weiter, damit du gerade im
+Notfall erfährst, was passiert. Eine Regel, die beides mischt, wird ganz übersprungen. Die
 Richtlinie des Geräts gilt weiter: verbietet sie Skripte, scheitert die Skript-Aktion mit Grund.
+
+**Neustart-Schleife ausgeschlossen.** „Gerät neu gestartet“, „Gerät offline“ und „Gerät wieder
+online“ entstehen bei jedem Neustart. Eine solche Regel mit einem Skript oder Job braucht deshalb
+einen Abstand je Gerät von mindestens **24 Stunden** (ein Skript könnte das Gerät selbst neu
+starten) — kürzer lässt sie sich nicht speichern oder einschalten, und auch eine ältere Regel läuft
+je Gerät höchstens einmal am Tag („Schleifenschutz“ im Verlauf). Ein Job mit Neustart-Schritt auf
+einen dieser Auslöser wird gar nicht angenommen.
+
+**Agent ohne Doku-Gerät.** Meldet ein Agent, der mit keinem Gerät der Doku verknüpft ist, ein
+Ereignis, laufen Skript, Dienst, Job und Wecken über den Agenten. Tag setzen/entfernen und Wartung
+einschalten brauchen den Geräteeintrag und scheitern mit dem Hinweis, den Agenten unter Kunde ›
+Geräte (Filter „Agent ohne Gerät“) zuzuordnen.
+
+**Nichts doppelt, nichts verloren.** Jede Aktion läuft höchstens einmal: wird doku mitten in einer
+Aktion neu gestartet, findet der nächste Durchlauf einen schon eingereihten Befehl wieder, statt einen
+zweiten zu schicken; wo das nicht feststellbar ist (Job, Wartung, Benachrichtigung, Webhook), steht
+der Schritt als fehlgeschlagen mit Grund im Verlauf. Ist tickets kurz nicht erreichbar, wartet
+„Ticket anlegen“ und versucht es mit wachsendem Abstand erneut (bis etwa zwei Stunden, der Schritt
+zeigt „neuer Versuch um …“).
+
+**Bedenkzeit.** Hat ein Kunde die Bedenkzeit eingeschaltet, wartet eine Regel mit Geräte-Aktion
+beim Anlegen, beim Einschalten und bei jeder Änderung an Auslöser, Bedingungen, Aktionen oder Kunde
+erst die Bedenkzeit ab (Stand „! Bedenkzeit bis …“, Admins und doku-Team bekommen eine Nachricht).
+Eine Regel für alle Kunden wartet, sobald irgendein Kunde die Bedenkzeit an hat. Bis dahin löst sie
+nichts aus; ein Abbruch schaltet sie aus. Name, Abstand und Deckel ändern sich ohne Wartezeit.
 Skripte gehen nur als freigegebene Bibliotheksversion, Webhook-Adressen nur über https und nie an
 interne Adressen; Adressen und geheime Skriptwerte sind verschlüsselt gespeichert und werden nur
 maskiert gezeigt (Auge zum Aufdecken).
@@ -1437,9 +1465,10 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
   Umgehung gibt es nicht. Nach Ablauf wird alles noch einmal geprüft (Richtlinie, Feature Flag,
   Agent noch aktiv, Neustart-Bremse), ein gezogener Notaus hält die Aktion weiter zurück.
   Automatik (Zeitpläne, Patches, Checks, automatische Behebung) läuft unverändert; stattdessen
-  wartet das **Anlegen oder Ändern eines Jobs** mit Zeitplan, der so etwas täte, und eines **Checks**
+  wartet das **Anlegen oder Ändern eines Jobs** mit Zeitplan, der so etwas täte, eines **Checks**
   mit einem Prüf- oder Behebungsskript, das beim Kunden noch nie erfolgreich lief (auch aus einer
-  Vorlage) — bis dahin laufen sie nicht, ein Abbruch schaltet sie aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
+  Vorlage), und einer **Automatik-Regel mit Geräte-Aktion** (anlegen, einschalten, Aktionen ändern)
+  — bis dahin laufen sie nicht, ein Abbruch schaltet sie aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
   (einschalten wirkt sofort). Im Änderungsverlauf stehen Anlage, Abbruch (mit Namen) und Ablauf.
 - **Laufenden Befehl abbrechen** (ab Agent 2.7): Auf der Geräteseite unter Einstellungen › Agent › **Befehle** hat auch ein
   zugestellter oder laufender Befehl den Knopf **Abbrechen**. Der Agent beendet dann alle
