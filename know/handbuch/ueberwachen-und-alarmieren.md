@@ -584,7 +584,8 @@ hängt der Vorfall am Agenten und steht unter **Alarme → Vorfälle**).
 
 **Wo du es siehst**: Geräteseite › Überblick, Karte **Köderdateien** (an/aus und woher, ob der Agent es
 schon kann, offener Vorfall, Treffer der letzten 30 Tage — jeweils mit Zeichen und Wort; bei einem Agenten
-vor 2.8 steht „– Köder erst ab Agent 2.8“ statt „✓ keine Auslösung“, denn dort wird nichts überwacht), die Zeitleiste
+vor 2.8 steht „– Köder erst ab Agent 2.8“ statt „✓ keine Auslösung“ und die Einstellung neutral „– an“ statt grün „✓ an“,
+denn dort wird nichts überwacht), die Zeitleiste
 des Vorfalls (Quelle „Köderdatei“), Alarmliste und „Heute“. Ein **Fehlalarm** (jemand hat die Datei
 geöffnet und gespeichert): Vorfall mit Ergebnis abschließen — das schließt auch den Alarm. Der Agent legt
 einen ausgelösten Köder nach einer Stunde neu; die veränderte Datei bleibt als Beweis liegen. Schaltest du die Köder aus, räumt der Agent sie weg.
