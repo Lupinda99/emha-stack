@@ -242,6 +242,12 @@ internal static class CommandSignature
         {
             return "clientDataJSON ist kein JSON";
         }
+        catch (InvalidOperationException)
+        {
+            // Review Welle H N3: ungültiges UTF-8 in einer Zeichenkette fällt erst bei GetString() auf.
+            // Bisher fing erst CheckSignature die Ausnahme (Ergebnis ebenfalls invalid) — jetzt mit Grund.
+            return "clientDataJSON enthält ungültiges UTF-8";
+        }
     }
 
     // https://<host> ohne Port, Pfad oder Benutzerangabe; host == rp_id oder endet auf .rp_id.
