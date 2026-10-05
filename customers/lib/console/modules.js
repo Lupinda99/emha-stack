@@ -176,7 +176,7 @@ function allowedSlugs(groups = []) {
   return MODULES.filter((m) => isAllowed(m, groups)).map((m) => m.slug);
 }
 
-// Interne Adresse im Docker-Netz `web` — nie über Caddy, nie mit TLS.
+// Interne Adresse im Docker-Netz `edge` — nie über Caddy, nie mit TLS.
 // `host` ist der Docker-Dienstname -- normalerweise der Modul-Slug, aber nicht immer (siehe
 // `containerName` oben bei "sites"): der Aufrufer (fanout.js) reicht `mod.containerName || mod.slug`.
 function internalUrl(host, pathname) {

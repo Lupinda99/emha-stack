@@ -124,7 +124,7 @@ function createApp(opts = {}) {
 
   // --- Interne Aufruf-Sperre ---
   // Dieser Dienst vertraut den X-Authentik-*-Headern, die Caddy nach bestandener forward_auth setzt.
-  // Alles im web-Netz koennte den Container sonst direkt erreichen und die Pruefung umgehen. Caddy
+  // Alles im Netz `edge` (Caddy und alle Apps) koennte den Container sonst direkt erreichen und die Pruefung umgehen. Caddy
   // stempelt daher jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt nichts
   // durch (fail-closed, auch wenn das Secret aus Versehen leer waere).
   app.use((req, res, next) => {

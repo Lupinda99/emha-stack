@@ -82,6 +82,14 @@ Ausnahme: seine Nutzer sind Kunden, keine Authentik-Konten — siehe
    ```
    Prüft root, Betriebssystem, Docker/Compose-Version, freie Ports 80/443, RAM/Platte und ob
    `<domain>`, `auth.<domain>` sowie ein Wildcard-Test tatsächlich auf diesen Server auflösen.
+   Zeigt ein Name auf eine Adresse, die nicht zu diesem Server gehört (hinter NAT/Portfreigabe, bei
+   Dyn-DNS oder wenn `api.ipify.org` nicht antwortet, ist das normal), startet der Installer für ein
+   paar Sekunden einen Test-Listener auf Port 80 (`python3 -m http.server`, Zufallstoken unter
+   `/.well-known/emha-probe/<token>`) und ruft den Token über den öffentlichen Namen ab. Ein Treffer
+   belegt DNS und Portfreigabe zugleich und gilt als bestanden. Die Probe wird übersprungen, wenn Port
+   80 belegt ist (läuft schon Caddy) oder `python3` fehlt; ein Fehlschlag bleibt eine Warnung (weich,
+   mit `--yes` überstimmbar), denn mancher Router kann von innen kein NAT-Loopback — dann von außen
+   prüfen. Der Listener wird in jedem Fall wieder beendet.
 3. Installation starten — entweder interaktiv (fragt Domain, Markenname, ACME-Mail-Adresse und
    Admin-E-Mail ab) …
    ```bash

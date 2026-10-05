@@ -22,6 +22,28 @@ Restposten der Reviews vom 2026-10-02 (niedrig) in doku. Keine neuen Routen, Tab
   Eintrag nicht mehr; ein unbekanntes Feld steht als „Angabe geändert“ ohne Wert da.
 - **doku – Köderkarte**: bei einem Agenten vor 2.8 steht die Einstellung neutral „– an“ statt grün „✓ an“.
 
+## 2026-10-05 – rp-stack
+
+Restposten Stack und Betrieb. Migration status 17 (additiv: `heartbeat_state.last_beat_ok`), sonst keine neuen Routen oder
+Env-Schlüssel. status neu bauen (Image enthält jetzt `bin/`).
+
+- **status – Backup-Heartbeat**: der gesperrte Monitor „Tägliches Backup“ war seit dem 16.09. „überfällig“, weil nichts ihn
+  pingte. `scripts/backup.sh` meldet jetzt ohne Token im Skript über `docker compose exec -T status node bin/heartbeat.js`
+  (derselbe Codepfad wie `/h/<token>`, `lib/heartbeat.js` `recordBeat`): Erfolgssignal am Ende, bei jedem Abbruch per
+  EXIT-Falle einen Fehlschlag (Monitor sofort gestört, „Fehlschlag gemeldet …“). Best effort — ein nicht erreichbares status
+  lässt das Backup nie scheitern. Auch `/h/<token>?fail=1` meldet einen Fehlschlag. `docs/betrieb/backup.md`.
+- **settings – Auslöser per E-Mail**: war schon umgesetzt (`notify.plan` vergleicht Benutzername oder E-Mail, ohne Groß-/
+  Kleinschreibung); neue Tests für `notifyActor` und den Posteingang mit E-Mail als Auslöser.
+- **Installer – Erreichbarkeitsprobe**: zeigt ein A-Record nicht auf die Maschine (NAT, Portfreigabe, Dyn-DNS), startet
+  `pruefe_dns` kurz `python3 -m http.server` auf Port 80 mit Zufallstoken und ruft ihn über den öffentlichen Namen ab; Treffer =
+  DNS und Portfreigabe in Ordnung. Port 80 belegt oder python3 fehlt: übersprungen. Ergebnis bleibt weich, der Listener wird in
+  jedem Fall beendet. `docs/betrieb/installation.md`.
+- **Seitenleiste – Kontrast**: der Zähler des aktiven Eintrags (`.side-nav-count`) ist eine Stufe dunkler (hell zuvor 4,48:1, jetzt
+  mindestens 4,67:1; dunkel mindestens 5,60:1). Nur `shared/tokens.css`.
+- **Kommentare**: „web-Netz“ in 13 Dateien auf das Netz `edge` aus dem Netzplan umgestellt (nur Kommentare).
+- **CI**: `scripts/ci.sh` nimmt für die DB-Tests das Netz, an dem der Postgres-Container wirklich hängt
+  (`scripts/ci-db-netz.sh`), nicht nur „stack_db, sobald es existiert“.
+
 ## [Unreleased]
 
 ### Welle J (2026-10-02): Nachbesserungen aus dem Browser-Check der Welle I

@@ -162,6 +162,10 @@ eine geheime Adresse auf. Bleibt der Aufruf länger aus als eingestellt, gibt es
 **Heartbeats** → „Heartbeat anlegen“ oben rechts im Kopf. Die Adresse steht maskiert im Dialog, mit Kopieren-Knopf und
 fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des Backup-Skripts.
 
+Scheitert der Lauf, kann das Skript das selbst melden: dieselbe Adresse mit `?fail=1` (optional `&msg=Grund`) macht den
+Heartbeat sofort rot („Fehlschlag gemeldet …“), ohne die Frist abzuwarten; der nächste normale Aufruf setzt ihn zurück. Das
+nächtliche Backup des Stacks (Monitor „Tägliches Backup“) meldet Erfolg und Fehlschlag von sich aus.
+
 # Damit Alarme ankommen
 
 > [!warnung] Ohne **Regel** wird nichts verschickt. Ein Kanal allein reicht nicht.

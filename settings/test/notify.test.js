@@ -159,3 +159,25 @@ test("notifyActor (doku.rmm_hold): der Auslöser bekommt Mail und Posteingang tr
   assert.deepEqual(reasons, { carl: "keine-adresse", dora: "inaktiv" });
   assert.ok(nm.sent.some((m) => String(m.to).includes("anna@example.test")));
 });
+
+test("notifyActor mit Auslöser als E-Mail (doku: X-Authentik-Email, Groß-/Kleinschreibung egal): bekommt die Meldung trotzdem", async () => {
+  nm.sent.length = 0;
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: {
+    app: "doku", event: "doku.rmm_hold", actor: "ANNA@example.TEST", recipients: { groups: ["tool-tickets"] },
+    subject: "Bedenkzeit: Agent sperren", text: "Eine riskante RMM-Aktion wartet.", dedupeKey: "rmm-hold-notify-actor-mail",
+  } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const reasons = Object.fromEntries(r.data.skipped.map((s) => [s.username, s.reason]));
+  assert.ok(!Object.values(reasons).includes("selbst-ausgeloest"), JSON.stringify(reasons));
+  assert.ok(nm.sent.some((m) => String(m.to).includes("anna@example.test")));
+});
+
+test("Auslöser als E-Mail wird nur dann ausgeschlossen, wenn sie genau zu einem Empfänger gehört", async () => {
+  nm.sent.length = 0;
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ actor: "jemand.anderes@example.test", recipients: { groups: ["tool-tickets"] } }) });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const reasons = Object.fromEntries(r.data.skipped.map((s) => [s.username, s.reason]));
+  assert.ok(!Object.values(reasons).includes("selbst-ausgeloest"), "fremde Adresse schließt niemanden aus");
+  assert.notEqual(reasons.anna, "selbst-ausgeloest");
+  assert.ok(nm.sent.some((m) => String(m.to).includes("anna@example.test")), JSON.stringify(r.data));
+});

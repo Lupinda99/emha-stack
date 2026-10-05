@@ -37,6 +37,33 @@ settings). Nach einer Rotation den alten Schlüssel mindestens so lange in
 - **Monatlich am 1. um 04:00**: `scripts/backup-restore-test.sh`, Protokoll
   `/var/log/stack-restore-test.log`.
 
+### Überwachung: Heartbeat „Tägliches Backup“ (seit 2026-10-05)
+
+status legt beim Start den gesperrten Heartbeat-Monitor „Tägliches Backup“ an (Intervall 24 h plus
+4 h Frist). Bis 2026-10-05 pingte ihn nichts — er stand seit dem 16.09. auf „überfällig“. Jetzt meldet
+`scripts/backup.sh` selbst, **ohne Token im Skript**:
+
+- Am Ende (nach der Fertig-Marke `.complete`) ein Erfolgssignal, mit Ordnername und Größe als
+  Meldung.
+- Bei jedem vorzeitigen Abbruch (`set -e`, Fehler in einer Pipe, Signal) meldet eine EXIT-Falle
+  einen **Fehlschlag**: der Monitor wird sofort rot („Fehlschlag gemeldet … Exit n“), ohne die
+  28 Stunden abzuwarten. Das nächste erfolgreiche Backup setzt ihn zurück.
+- Der Weg: `docker compose exec -T status node bin/heartbeat.js --monitor "Tägliches Backup" [--fail]
+  [--message …]`. `status/bin/heartbeat.js` liegt im Image und benutzt denselben Codepfad wie der
+  öffentliche Empfänger `/h/<token>` (`status/lib/heartbeat.js`, `recordBeat`). Die Funktionen
+  stehen in `scripts/backup-heartbeat.sh` (von `backup.sh` eingebunden).
+- **Best effort:** ist status nicht erreichbar, läuft der Container nicht oder hängt `docker`
+  (Zeitlimit 30 s), steht eine WARNUNG im Protokoll — das Backup scheitert daran nie.
+- Handprobe (auf dem Server, ändert nichts außer dem Signal): `cd /opt/stack && docker compose exec -T
+  status node bin/heartbeat.js --monitor "Tägliches Backup" --message "Handprobe"` → Ausgabe `OK —
+  Signal … gespeichert`; unter *status → Monitore* steht „letztes Signal gerade eben“.
+
+Auch der öffentliche Empfänger kennt den Fehlschlag jetzt: `/h/<token>?fail=1&msg=…`.
+
+Die Off-Site-Abholung braucht keinen zweiten Monitor von `backup-offsite.sh` aus: den pingt der
+Windows-Abholer nach bestätigter Abholung, und `backup.sh` schreibt die WARNUNG ins Protokoll (siehe
+unten).
+
 ### Off-Site (seit 2026-09-26)
 
 Ein Rechner außerhalb des VPS holt das jüngste Nachtbackup ab (Pull) — anfangs der Windows-PC des

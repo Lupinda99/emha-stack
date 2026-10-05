@@ -395,22 +395,115 @@ dns_a_record() {
   getent ahostsv4 "$1" 2>/dev/null | awk 'NR==1 {print $1}'
 }
 
-# pruefe_dns <domain> — $DOMAIN, auth.$DOMAIN und ein Wildcard-Test müssen hierher zeigen.
+# --- Erreichbarkeitsprobe ------------------------------------------------------------------------
+# Hinter NAT/Portfreigabe, bei Dyn-DNS oder wenn api.ipify.org nicht antwortet, zeigt der A-Record
+# nicht auf eine Adresse dieser Maschine, obwohl alles richtig eingerichtet ist. Dann ist die Probe
+# der bessere Beweis: ein kurzer Listener auf Port 80 liefert einen Zufallstoken aus, der über den
+# öffentlichen Namen abgerufen wird — ein Treffer belegt DNS und Portfreigabe zugleich. Ein Fehlschlag
+# beweist nichts (manche Router können von innen kein NAT-Loopback), bleibt also eine weiche Warnung.
+# Der Listener ist python3 -m http.server (auf Ubuntu Server vorhanden); ohne python3 oder bei
+# belegtem Port 80 (läuft schon Caddy) wird die Probe mit Hinweis übersprungen.
+
+PROBE_PFAD="/.well-known/emha-probe"
+
+# probe_abrufen <name> <token> — wahr, wenn http://<name>/.well-known/emha-probe/<token> genau den
+# Token liefert (eine fremde Seite, z. B. die Router-Oberfläche, zählt nicht).
+probe_abrufen() {
+  local antwort
+  antwort="$(curl -4 -fsS --connect-timeout 4 --max-time 8 "http://$1$PROBE_PFAD/$2" 2>/dev/null)" || return 1
+  [ "$antwort" = "$2" ]
+}
+
+# erreichbarkeit_probe <name>... — Namen, die über Port 80 diese Maschine erreichen, einer je Zeile
+# auf stdout. Rückgabe 0: Probe lief (auch ohne Treffer); 1: übersprungen (Grund auf stderr).
+# Der Listener läuft in einer Unter-Shell mit EXIT-/INT-/TERM-Falle und wird in jedem Fall beendet;
+# die Traps des Aufrufers bleiben unberührt.
+erreichbarkeit_probe() {
+  local py="${PROBE_PYTHON:-python3}"
+  if ! port_frei 80; then
+    hinweis "Erreichbarkeitsprobe übersprungen: Port 80 ist belegt (läuft schon Caddy?)." >&2
+    return 1
+  fi
+  if ! command -v "$py" >/dev/null 2>&1; then
+    hinweis "Erreichbarkeitsprobe übersprungen: python3 fehlt ('apt-get install -y python3')." >&2
+    return 1
+  fi
+  (
+    local verzeichnis token name pid="" versuch=0 bereit=0
+    verzeichnis="$(mktemp -d)" || exit 1
+    # shellcheck disable=SC2317  # wird über die trap aufgerufen
+    probe_aufraeumen() {
+      if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+      fi
+      rm -rf "$verzeichnis"
+    }
+    trap probe_aufraeumen EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    token="$(secret_hex 16)"
+    mkdir -p "$verzeichnis$PROBE_PFAD"
+    printf '%s' "$token" > "$verzeichnis$PROBE_PFAD/$token"
+    "$py" -m http.server 80 --bind 0.0.0.0 --directory "$verzeichnis" >/dev/null 2>&1 &
+    pid=$!
+    while [ "$versuch" -lt "${PROBE_WARTE_VERSUCHE:-10}" ]; do
+      if probe_abrufen 127.0.0.1 "$token"; then bereit=1; break; fi
+      versuch=$((versuch + 1))
+      sleep 0.3
+    done
+    if [ "$bereit" != 1 ]; then
+      hinweis "Erreichbarkeitsprobe übersprungen: der Test-Listener auf Port 80 kam nicht hoch (python3-Paket unvollständig?)." >&2
+      exit 1
+    fi
+    for name in "$@"; do
+      if probe_abrufen "$name" "$token"; then echo "$name"; fi
+    done
+    exit 0
+  )
+}
+
+# pruefe_dns <domain> — $DOMAIN, auth.$DOMAIN und ein Wildcard-Test müssen hierher zeigen. Zeigt ein
+# Name auf eine fremde Adresse, entscheidet die Erreichbarkeitsprobe (siehe oben).
 pruefe_dns() {
-  local domain="$1" eigene name ip fehler=0
+  local domain="$1" eigene name ip fehler=0 treffer="" probe_lief=0 i
+  local -a abw_namen=() abw_ips=()
   eigene="$(eigene_adressen)"
   for name in "$domain" "auth.$domain" "_probe.$domain"; do
     ip="$(dns_a_record "$name")"
     if [ -z "$ip" ]; then
       warnung "$name löst nicht auf."
       fehler=1
-    elif ! printf '%s\n' "$eigene" | grep -qx "$ip"; then
-      warnung "$name zeigt auf $ip, nicht auf diese Maschine."
-      fehler=1
-    else
+    elif printf '%s
+' "$eigene" | grep -qx "$ip"; then
       hinweis "$name -> $ip"
+    else
+      abw_namen+=("$name")
+      abw_ips+=("$ip")
     fi
   done
+  if [ "${#abw_namen[@]}" -gt 0 ]; then
+    hinweis "Erreichbarkeitsprobe: Adresse von ${abw_namen[*]} gehört nicht zu dieser Maschine (NAT, Dyn-DNS?); prüfe über Port 80 ..."
+    if treffer="$(erreichbarkeit_probe "${abw_namen[@]}")"; then probe_lief=1; fi
+    local verfehlt=0
+    for i in "${!abw_namen[@]}"; do
+      name="${abw_namen[$i]}"
+      ip="${abw_ips[$i]}"
+      if [ "$probe_lief" = 1 ] && printf '%s
+' "$treffer" | grep -qx "$name"; then
+        hinweis "$name -> $ip (nicht diese Maschine selbst, aber über Port 80 erreichbar: DNS und Portfreigabe stimmen)"
+      else
+        warnung "$name zeigt auf $ip, nicht auf diese Maschine."
+        fehler=1
+        verfehlt=1
+      fi
+    done
+    if [ "$probe_lief" = 1 ] && [ "$verfehlt" = 1 ]; then
+      warnung "Die Probe über Port 80 hat diese Maschine nicht erreicht: Portfreigabe 80/443 auf diese"
+      warnung "Maschine prüfen. Ein Router ohne NAT-Loopback scheitert auch bei richtiger Freigabe, wenn"
+      warnung "der Test von innen läuft — dann von außen prüfen."
+    fi
+  fi
   if [ "$fehler" -ne 0 ]; then
     warnung "Nötig sind A-Records für $domain, auth.$domain und ein Wildcard *.$domain auf diese"
     warnung "Maschine. Ohne sie kann Let's Encrypt keine Zertifikate ausstellen und kein Dienst"

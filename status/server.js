@@ -25,7 +25,7 @@ const { loadActiveWindows, windowIsActive, isValidTimeZone, DEFAULT_TZ } = requi
 const { fmtDateTime, fmtDate } = require("./lib/time");
 const { isBlockedIp, isBlockedHostname, resolveGuardedTarget, BlockedTargetError } = require("./lib/ssrf");
 const net = require("net");
-const { touchHeartbeat } = require("./lib/heartbeat");
+const { recordBeat } = require("./lib/heartbeat");
 const { sendToChannel, emailAvailable, validateWebhookTarget, startCentralStatusPolling, mailRoute } = require("./lib/alerts");
 const { exposedMessage } = require("./lib/errors");
 const { renderSlaPdf } = require("./lib/sla");
@@ -1277,10 +1277,11 @@ function createApp() {
   // --- Heartbeat public ping -------------------------------------------------------------------
   const heartbeatLimiter = rateLimiter({ windowMs: 60000, max: 120 });
   app.all("/h/:token", heartbeatLimiter, (req, res) => {
-    const row = db.prepare("SELECT id FROM monitors WHERE kind = 'heartbeat' AND json_extract(config, '$.heartbeatToken') = ?").get(req.params.token);
-    if (!row) return res.status(404).type("text/plain").send("Unbekanntes Token");
-    const detail = req.query.msg ? String(req.query.msg).slice(0, 200) : null;
-    touchHeartbeat(db, row.id, detail);
+    // Gleicher Codepfad wie bin/heartbeat.js (lib/heartbeat.js recordBeat). `?fail=1` meldet einen
+    // gescheiterten Lauf: der Monitor ist sofort gestört, das nächste normale Signal setzt ihn zurück.
+    const fail = ["1", "true"].includes(String(req.query.fail || "").toLowerCase());
+    const beat = recordBeat(db, { token: req.params.token, message: req.query.msg, fail });
+    if (!beat.ok) return res.status(404).type("text/plain").send("Unbekanntes Token");
     res.status(200).type("text/plain").send("OK");
   });
 
