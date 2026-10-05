@@ -1,7 +1,7 @@
 // request_id / session_id / source_ip je Anfrage (Masterplan Kap. 112, 158).
 //
 // Die request_id kommt von Caddy (header_up X-Request-Id {http.request.uuid}) und wird hier nur
-// durchgereicht; fehlt sie — etwa bei einem direkten Aufruf im web-Netz —, wird eine erzeugt, damit
+// durchgereicht; fehlt sie — etwa bei einem direkten Aufruf im Netz `edge` —, wird eine erzeugt, damit
 // jede Logzeile und jeder Verlaufseintrag eine hat. Sie geht als Antwort-Header zurück, so dass ein
 // Techniker die ID aus den Entwicklerwerkzeugen ablesen und im Verlauf danach suchen kann.
 //

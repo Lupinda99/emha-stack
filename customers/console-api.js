@@ -6,7 +6,7 @@
 //   /api/internal/*  vertraut dem geteilten Kundenstamm-Secret und IGNORIERT alle X-Authentik-*.
 //   /api/console/*   vertraut den Identitätsheadern — aber nur, wenn die Anfrage das DRITTE
 //                    Geheimnis `CONSOLE_PROXY_SECRET` trägt, das ausschließlich Caddy kennt.
-// Ohne diese Trennung könnte jeder Container im Netz `web`, der das Kundenstamm-Secret kennt,
+// Ohne diese Trennung könnte jeder Container im Netz `edge`, der das Kundenstamm-Secret kennt,
 // sich selbst `X-Authentik-Groups: admins` setzen und wäre Administrator der ganzen Console
 // (Sicherheitsbericht 3.1). Es gibt deshalb KEINE Oder-Verknüpfung der beiden Geheimnisse; eine
 // leere Variable schließt die Console (503), sie öffnet sie nicht.

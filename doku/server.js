@@ -143,7 +143,7 @@ app.get("/readyz", async (req, res) => {
 
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
-// nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
+// nach bestandener forward_auth-Pruefung setzt. Alles im Netz `edge` (Caddy und alle Apps) kann diesen Container aber
 // direkt auf Port 3000 erreichen und damit die Pruefung komplett umgehen. Caddy stempelt daher
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
@@ -6911,7 +6911,7 @@ const ASSISTANT_PARAM_VALIDATORS = {
   },
 };
 
-// Server-to-server call over the internal Docker network (doku and know share the `internal`
+// Server-to-server call over the internal Docker network (doku and know both sit in the `edge`
 // network) — never a browser cross-origin request, so this needs no CORS/cookie handling at all.
 // Read-only fallback: reuses know's own existing KB-assistant endpoint rather than reimplementing
 // retrieval+answering here.

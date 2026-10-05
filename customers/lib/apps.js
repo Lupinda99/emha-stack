@@ -1,5 +1,5 @@
 // Die Apps, die in der Kundenakte eine Cockpit-Kachel bekommen. Der Kundenstamm fragt jede von
-// ihnen im Docker-Netz `web` unter ihrem Dienstnamen nach einer Zusammenfassung zu diesem Kunden:
+// ihnen über das Docker-Netz `edge` unter ihrem Dienstnamen nach einer Zusammenfassung zu diesem Kunden:
 //
 //   GET http://<slug>:3000/api/internal/customers/<centralId>/summary
 //   Header: X-Service-Token (lib/service-auth.js; Übergang: CUSTOMERS_INTERNAL_SECRET)

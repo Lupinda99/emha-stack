@@ -66,7 +66,7 @@ app.get("/readyz", async (req, res) => {
 internal.mount(app);
 
 // Internal-secret gate: this service has no login of its own, it trusts the X-Authentik-* headers
-// Caddy sets after forward_auth. Anything on the web network could reach port 3000 directly and
+// Caddy sets after forward_auth. Anything on the `edge` network (Caddy and every app) could reach port 3000 directly and
 // bypass that check, so Caddy stamps every legitimate request with a shared secret — in every
 // handle block, including the public ones.
 // App-Sperre (Caddy → go): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.

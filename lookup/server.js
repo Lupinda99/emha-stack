@@ -111,7 +111,7 @@ app.get("/api/internal/audit-export", createAuditExport({ app: "lookup", sources
 
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
-// nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
+// nach bestandener forward_auth-Pruefung setzt. Alles im Netz `edge` (Caddy und alle Apps) kann diesen Container aber
 // direkt auf Port 3000 erreichen und damit die Pruefung komplett umgehen. Caddy stempelt daher
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
