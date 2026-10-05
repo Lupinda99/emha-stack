@@ -28,6 +28,20 @@ const FIELDS = {
   "sw.officeVersion":       { label: "Office-Version", kind: "version" },
 };
 const OPERATORS = ["equals", "not_equals", "contains", "less_than", "greater_than", "is_empty", "older_than_minutes"];
+// Ja/Nein-Felder (kind boolean): nur diese Vergleiche ergeben einen Sinn (Nachzug rp, Befund F2).
+const BOOLEAN_OPERATORS = ["equals", "not_equals", "is_empty"];
+
+// Wert einer Ja/Nein-Regel: ja/nein, an/aus, true/false, 1/0 (auch als echte Wahrheitswerte und Zahlen, Groß-/
+// Kleinschreibung egal). Alles andere ist null — eine solche Regel wird beim Speichern abgelehnt und trifft nie.
+// Früher galt jedes Wort außer „true“ still als falsch: „Secure Boot an ist gleich ja“ fand die Geräte mit Secure Boot AUS.
+const BOOL_WORDS = new Map([["ja", true], ["an", true], ["true", true], ["1", true], ["nein", false], ["aus", false], ["false", false], ["0", false]]);
+function parseBool(value) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value === 1 ? true : value === 0 ? false : null;
+  if (typeof value !== "string") return null;
+  const b = BOOL_WORDS.get(value.trim().toLowerCase());
+  return b === undefined ? null : b;
+}
 
 function resolveField(field, dev) {
   if (!(field in FIELDS)) return undefined;
@@ -48,11 +62,16 @@ function testRule(rule, dev, now) {
   if (!def || !OPERATORS.includes(rule.operator)) return false;
   const actual = resolveField(rule.field, dev);
   const expected = rule.value;
+  if (def.kind === "boolean" && rule.operator !== "is_empty") {
+    // Unbekannter Wert oder unpassender Vergleich trifft nie — weder bei „ist gleich“ noch bei „ist nicht“.
+    const want = parseBool(expected);
+    if (want === null || !BOOLEAN_OPERATORS.includes(rule.operator)) return false;
+    return rule.operator === "equals" ? actual === want : actual !== want;
+  }
   switch (rule.operator) {
     case "is_empty":
       return actual === undefined || actual === null || String(actual).trim() === "";
     case "equals":
-      if (def.kind === "boolean") return actual === (expected === true || expected === "true");
       if (def.kind === "version") return cmpVersion(actual, expected) === 0;
       return String(actual ?? "").toLowerCase() === String(expected ?? "").toLowerCase();
     case "not_equals":
@@ -94,8 +113,13 @@ function validateRules(rules) {
     if (!FIELDS[r?.field]) return `Unbekanntes Feld: ${String(r?.field).slice(0, 40)}`;
     if (!OPERATORS.includes(r.operator)) return `Unbekannter Operator: ${String(r.operator).slice(0, 40)}`;
     if (r.operator !== "is_empty" && (r.value === undefined || String(r.value).length > 200)) return "Wert fehlt oder ist zu lang.";
+    if (FIELDS[r.field].kind === "boolean") {
+      const label = FIELDS[r.field].label;
+      if (!BOOLEAN_OPERATORS.includes(r.operator)) return `„${label}“ ist ein Ja/Nein-Feld: nur „ist gleich“, „ist nicht“ oder „ist leer“.`;
+      if (r.operator !== "is_empty" && parseBool(r.value) === null) return `„${label}“: Wert „${String(r.value).slice(0, 40)}“ ist weder ja noch nein.`;
+    }
   }
   return null;
 }
 
-module.exports = { FIELDS, OPERATORS, matchesGroup, validateRules, resolveField };
+module.exports = { FIELDS, OPERATORS, BOOLEAN_OPERATORS, matchesGroup, validateRules, resolveField, parseBool };
