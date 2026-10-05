@@ -511,6 +511,41 @@ function customerRmmDto(summary, health, customer) {
 // CSRF-Prüfung Sec-Fetch-Site: same-origin, der Nutzer kommt als X-Authentik-Username OHNE
 // Gruppen. X-Via-Api trägt eine prozessweite Zufallsmarke — nur dieser Aufruf kennt sie, ein
 // Browser kann damit nichts als „via api" ausgeben.
+// Mailadresse des Schlüssel-Besitzers für den Verlauf (Review rl-w1, Befund 9): die Oberfläche schreibt
+// X-Authentik-Email, sonst den Benutzernamen (currentUser) — über die API kam nur der Benutzername an,
+// dieselbe Person stand also mal als Mail, mal als Name im Verlauf. Quelle ist das Verzeichnis aus
+// settings (lib/settings-users.js, GET /api/internal/users; die Kante doku → settings gibt es schon),
+// 5 min zwischengespeichert, nach einem Fehlschlag 30 s. Unbekannt oder settings weg → "" (dann wie
+// bisher der Benutzername). Nur Anzeige: Rechte rechnet doku weiter über den Benutzernamen.
+const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}$/;
+function createOwnerEmail({ fetchUsers, ttlMs = 5 * 60 * 1000, failTtlMs = 30 * 1000, now = () => Date.now() } = {}) {
+  let cache = null;
+  let pending = null;
+  function load() {
+    if (cache && now() - cache.at < cache.ttl) return Promise.resolve(cache.map);
+    if (!pending) {
+      pending = (async () => {
+        let users = null;
+        try { users = await fetchUsers(); } catch { users = null; }
+        const map = new Map();
+        for (const u of Array.isArray(users) ? users : []) {
+          const email = String((u && u.email) || "").trim();
+          if (u && u.username && EMAIL_RE.test(email)) map.set(String(u.username).toLowerCase(), email);
+        }
+        // Fehlschlag: den letzten bekannten Stand behalten, aber bald wieder fragen.
+        cache = Array.isArray(users) ? { at: now(), ttl: ttlMs, map } : { at: now(), ttl: failTtlMs, map: cache ? cache.map : map };
+        return cache.map;
+      })().finally(() => { pending = null; });
+    }
+    return pending;
+  }
+  return async function ownerEmail(username) {
+    const u = String(username || "").trim().toLowerCase();
+    if (!u || typeof fetchUsers !== "function") return "";
+    try { return (await load()).get(u) || ""; } catch { return ""; }
+  };
+}
+
 function createLoopback(app, { secret, nonce }) {
   let ready = null;
   function server() {
@@ -528,8 +563,9 @@ function createLoopback(app, { secret, nonce }) {
   }
   // Authentik-Köpfe kommen in der App als Latin-1 an und werden nach UTF-8 umgedeutet (headerUtf8).
   const enc = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
-  async function call({ method, path, body, actor, keyName, requestId }) {
+  async function call({ method, path, body, actor, keyName, requestId, email = "" }) {
     const s = await server();
+    const mail = String(email || "").trim();
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
     // App-Sperre mit dem eigenen INTERNAL_SECRET (dauerhaft, wie Caddy) — gesetzt von serviceHeaders.
     const headers = require("./service-auth").serviceHeaders("doku", {
@@ -538,6 +574,7 @@ function createLoopback(app, { secret, nonce }) {
       headers: {
         "X-Authentik-Username": enc(actor),
         "X-Authentik-Name": enc(actor),
+        ...(EMAIL_RE.test(mail) ? { "X-Authentik-Email": enc(mail) } : {}),
         "X-Authentik-Groups": "",
         "Sec-Fetch-Site": "same-origin",
         "X-Via-Api": `${nonce}.${encodeURIComponent(String(keyName || "").slice(0, 80))}`,
@@ -605,6 +642,7 @@ function fail(res, status, code, message, extra = {}) {
 //   getPool()                         pg-Pool
 //   dispatch({method,path,body,actor,keyName,requestId}) → {status, data}   (createLoopback().call)
 //   ownerPermissions(username) → Set   Rechte des Besitzers wie getPermissions() ohne Gruppen
+//   ownerEmail(username) → string      Mailadresse für den Verlauf (createOwnerEmail), optional
 //   authenticate(req) → {ok}          Dienst-Token, nur tickets (Vorgabe: lib/service-auth)
 //   demoAmong(db, ids) → Set           lib/demo-customers.among
 //   haltState(db, agent) → {all, scripts}
@@ -668,7 +706,11 @@ function rmmApiRouter(deps) {
     fail(res, 403, "forbidden", `Dem Besitzer des Schlüssels fehlt das Recht „${perm}“.`, { permission: perm });
     return false;
   }
-  const dispatch = (req, args) => d.dispatch({ ...args, actor: req.apiActor, keyName: req.apiKeyName, requestId: req.get ? req.get("x-request-id") : "" });
+  // Mit der Mailadresse des Besitzers (createOwnerEmail), damit der Verlauf ihn so nennt wie die Oberfläche.
+  const dispatch = async (req, args) => d.dispatch({
+    ...args, actor: req.apiActor, keyName: req.apiKeyName, requestId: req.get ? req.get("x-request-id") : "",
+    ...(d.ownerEmail ? { email: await d.ownerEmail(req.apiActor) } : {}),
+  });
 
   // Wächter der API vor jeder Handlung an einem Agenten (Reihenfolge = Wichtigkeit der Meldung).
   // Liefert null oder { status, code, message }.
@@ -1019,6 +1061,31 @@ function rmmApiRouter(deps) {
     res.json({ data: { device: { key: deviceKeyOf(found.deviceId, found.agent && found.agent.id) }, ...policyDto(eff, d.policySettings) } });
   }
 
+  // Kundenbindung VOR einer Handlung (Review rl-w1, Befund 3): tickets fragt hier, bevor es ack/resolve,
+  // eine Geräteaktion, einen Skript- oder Joblauf weitergibt, und handelt nur, wenn der Kunde dort
+  // sichtbar ist. Antwort: nur der Kunde des Ziels (zentrale Kennung + Name), keine Inhalte; ein
+  // globaler Job nennt keinen (customer null). Kein eigenes Recht — tickets hat Bereich und Recht der
+  // Handlung vorher geprüft, und die Antwort verlässt tickets nie. Kundenbindung in SQL wie überall.
+  async function scope(req, res, kind, raw) {
+    if (kind === "devices") {
+      let decoded = raw;
+      try { decoded = decodeURIComponent(raw); } catch { decoded = ""; }
+      const ref = parseDeviceRef(decoded);
+      const found = ref ? await loadDevice(ref) : null;
+      if (!found) return fail(res, 404, "not_found", "Gerät nicht gefunden.");
+      return res.json({ data: { customer: customerRef(found.customer) } });
+    }
+    const id = intId(raw);
+    if (kind === "alerts") {
+      const a = id ? await loadAlert(id) : null;
+      if (!a) return fail(res, 404, "not_found", "Alarm nicht gefunden.");
+      return res.json({ data: { customer: customerRef(a) } });
+    }
+    const job = id ? await loadJob(id) : null;
+    if (!job) return fail(res, 404, "not_found", "Job nicht gefunden.");
+    return res.json({ data: { customer: job.customer_id ? customerRef(job) : null } });
+  }
+
   async function customerRmm(req, res, central) {
     if (!permit(req, res, "rmm.view")) return;
     const c = (await pool().query(
@@ -1049,6 +1116,7 @@ function rmmApiRouter(deps) {
     ["GET", /^\/jobs\/([^/]+)$/, (req, res, m) => withInt(res, m[1], "Job", (id) => jobOne(req, res, id))],
     ["POST", /^\/jobs\/([^/]+)\/run$/, (req, res, m) => withInt(res, m[1], "Job", (id) => jobRun(req, res, id))],
     ["GET", /^\/customers\/([A-Za-z0-9_-]{1,64})\/rmm$/, (req, res, m) => customerRmm(req, res, m[1])],
+    ["GET", /^\/scope\/(devices|alerts|jobs)\/([^/]+)$/, (req, res, m) => scope(req, res, m[1], m[2])],
   ];
   function withRef(req, res, raw, fn) {
     let decoded = raw;
@@ -1098,5 +1166,5 @@ module.exports = {
   validateAction, validateScriptRun, validateJobRun, mapUiError, heldOrQueued,
   inventoryDto, softwareDto, alertDto, scriptDto, commandDto, jobDto, runDto, runTargetDto, policyDto, customerRmmDto,
   ampelAv, ampelBackup,
-  createLoopback, viaApiMiddleware, commandSource, rmmApiRouter,
+  createLoopback, createOwnerEmail, viaApiMiddleware, commandSource, rmmApiRouter,
 };

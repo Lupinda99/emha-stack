@@ -414,15 +414,28 @@ if (!enabled) {
     assert.equal((await runsOf(id2))[0].status, "success");
     await q(`UPDATE rmm_maintenance SET ended_at = now() WHERE customer_id = $1`, [c]);
 
-    // Notaus-Stufe „Skripte und Automatik" für diesen Kunden.
+    // Notaus-Stufe „Skripte und Automatik" für diesen Kunden: die Regel mit Geräte-Aktion wird
+    // übersprungen, die reine Ticketregel läuft weiter (Entscheidung Hauptsitzung 2026-10-05).
     const c2 = await customer();
     const b = await agent(c2);
-    const id3 = await rule(c2);
+    const id3 = await rule(c2, { actions: [{ kind: "restart_service", params: { service: "Spooler" } }, { kind: "create_ticket", params: {}, onlyIf: "previous_failed" }] });
+    const id3b = await rule(c2);
     await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('automation_commands', 'customer', $1, false)`, [c2]);
     await engine.handleEvent(raised(b, await alarm(b)));
     runs = await runsOf(id3);
     assert.equal(runs[0].status, "skipped");
-    assert.match(runs[0].reason, /Skripte und Automatik/);
+    assert.match(runs[0].reason, /Skripte und Automatik.*Geräte-Aktion/);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_commands WHERE agent_id = $1`, [b.id])).rows[0].n, 0, "kein Befehl");
+    assert.equal((await runsOf(id3b))[0].status, "success", "reine Ticketregel läuft im Notaus weiter");
+    // Notaus „Befehle ausliefern" (beide Stufen): dasselbe Bild.
+    const c2b = await customer();
+    const b2 = await agent(c2b);
+    const id3c = await rule(c2b, { actions: [{ kind: "add_tag", params: { tag: "Notaus" } }] });
+    const id3d = await rule(c2b, { actions: [{ kind: "webhook", secrets: { url: "https://hooks.example.org/x" } }] });
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('agent_commands', 'customer', $1, false)`, [c2b]);
+    await engine.handleEvent(raised(b2, await alarm(b2)));
+    assert.match((await runsOf(id3c))[0].reason, /Notaus: Befehlsauslieferung angehalten/);
+    assert.equal((await runsOf(id3d))[0].status, "success");
 
     // Vorfall-Modus am Gerät.
     const c3 = await customer();
@@ -558,5 +571,254 @@ if (!enabled) {
     assert.equal(disk().available, true);
     assert.equal(disk().rule.actions[0].params.scriptVersionId, v);
     assert.equal(meta.templates.length, 3);
+  });
+
+  // --- Paket rp-automatik (Review rl-w1, Befunde 4–9 und Bedenkzeit) -----------------------------
+  const rmmHold = require("./lib/rmm-hold");
+  const holdNotices = [];
+  async function fakeRun(ruleId, c, a, steps, status = "running") {
+    return (await q(
+      `INSERT INTO rmm_automation_runs (rule_id, customer_id, general_device_id, agent_id, event_type, event_ref, status, steps)
+       VALUES ($1, $2, $3, $4, 'alarm.raised', $5, $6, $7::jsonb) RETURNING *`,
+      [ruleId, c, a.general_device_id, a.id, `test:${++seq}`, status, JSON.stringify(steps)])).rows[0];
+  }
+  const ruleRow = async (id) => (await q(`SELECT * FROM rmm_automation_rules WHERE id = $1`, [id])).rows[0];
+  const runRow = async (id) => (await q(`SELECT * FROM rmm_automation_runs WHERE id = $1`, [id])).rows[0];
+
+  test("Migration 078: Schritt-Schlüssel am Befehl eindeutig je Lauf, Antragsart automation_rule, hold_id an der Regel", async () => {
+    const c = await customer();
+    const a = await agent(c);
+    const id = await rule(c);
+    const run = await fakeRun(id, c, a, []);
+    const ins = (step) => q(`INSERT INTO rmm_commands (customer_id, agent_id, type, expires_at, automation_run_id, automation_step) VALUES ($1, $2, 'RUN_INVENTORY', now() + interval '1 hour', $3, $4)`, [c, a.id, run.id, step]);
+    await ins("k1");
+    await assert.rejects(ins("k1"), /idx_commands_automation_step|duplicate/);
+    await ins("k2");
+    await ins(null);
+    await ins(null);
+    const h = (await q(`INSERT INTO rmm_holds (customer_id, kind, risk_class, requested_by, hold_until) VALUES ($1, 'automation_rule', 'automation-rule', 't', now()) RETURNING id`, [c])).rows[0].id;
+    await q(`UPDATE rmm_automation_rules SET hold_id = $2 WHERE id = $1`, [id, h]);
+    await assert.rejects(q(`INSERT INTO rmm_holds (customer_id, kind, risk_class, requested_by, hold_until) VALUES ($1, 'unbekannt', 'x', 't', now())`, [c]));
+    await q(`DELETE FROM rmm_holds WHERE id = $1`, [h]);
+    assert.equal((await ruleRow(id)).hold_id, null, "ON DELETE SET NULL");
+  });
+
+  test("Befund 4: Absturz zwischen Einreihen und Speichern → kein zweiter Befehl (Schlüssel wiedergefunden, sonst genau einmal)", async () => {
+    await enableFlag("service_restart_command");
+    const c = await customer();
+    const a = await agent(c);
+    const id = await rule(c, { actions: [{ kind: "restart_service", params: { service: "Spooler" } }, { kind: "webhook", secrets: { url: "https://hooks.example.org/w" } }] });
+    const keys = (await ruleRow(id)).actions.map((x) => x.key);
+    const step = (i, status) => ({ key: keys[i], kind: i ? "webhook" : "restart_service", label: "x", onlyIf: "always", status });
+    // a) Der Befehl kam an, der Schritt blieb auf „sending“: wiederfinden statt neu anlegen.
+    let run = await fakeRun(id, c, a, [step(0, "sending"), step(1, "pending")]);
+    const cmdId = (await q(`INSERT INTO rmm_commands (customer_id, agent_id, type, params, expires_at, source, automation_run_id, automation_step)
+       VALUES ($1, $2, 'SERVICE_START', '{"service":"Spooler"}', now() + interval '1 hour', 'automation', $3, $4) RETURNING id`, [c, a.id, run.id, keys[0]])).rows[0].id;
+    await engine.advance(run.id);
+    run = await runRow(run.id);
+    assert.equal(run.steps[0].status, "running");
+    assert.equal(run.steps[0].commandId, cmdId);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_commands WHERE automation_run_id = $1`, [run.id])).rows[0].n, 1);
+    // b) Das Einreihen kam nie an: genau ein neuer Befehl mit Schlüssel; ein zweiter Takt legt keinen weiteren an.
+    let run2 = await fakeRun(id, c, a, [step(0, "sending"), step(1, "pending")]);
+    await engine.advance(run2.id);
+    await engine.advance(run2.id);
+    const cmds = (await q(`SELECT id, automation_step FROM rmm_commands WHERE automation_run_id = $1`, [run2.id])).rows;
+    assert.equal(cmds.length, 1);
+    assert.equal(cmds[0].automation_step, keys[0]);
+    run2 = await runRow(run2.id);
+    assert.equal(run2.steps[0].commandId, cmds[0].id);
+    // c) Ein Webhook auf „sending“ ist nicht feststellbar: nicht wiederholen, failed mit Grund.
+    sent.length = 0;
+    let run3 = await fakeRun(id, c, a, [step(0, "success"), step(1, "sending")]);
+    await engine.advance(run3.id);
+    run3 = await runRow(run3.id);
+    assert.equal(run3.steps[1].status, "failed");
+    assert.match(run3.steps[1].error, /nicht wiederholt, damit nichts doppelt passiert/);
+    assert.equal(sent.length, 0);
+    assert.equal(run3.status, "failed");
+    // Neue Läufe tragen den Schlüssel von Anfang an (anderes Gerät — für dieses gilt noch der Abstand).
+    const a2 = await agent(c);
+    await engine.handleEvent(raised(a2, await alarm(a2)));
+    const fresh = (await runsOf(id)).filter((r) => !String(r.event_ref).startsWith("test:"))[0];
+    const c1 = (await q(`SELECT automation_step FROM rmm_commands WHERE id = $1`, [fresh.steps[0].commandId])).rows[0];
+    assert.equal(c1.automation_step, keys[0]);
+  });
+
+  test("Bedenkzeit: Regel mit Geräte-Aktion wartet beim Anlegen, Ändern der Aktionen und Einschalten; reine Ticketregel nicht", async () => {
+    rmmHold.configure({ pool: db.pool, notify: async (p) => { holdNotices.push(p); return { ok: true }; }, logAudit: async (_db, e) => { audit.push(e); } });
+    holdNotices.length = 0;
+    await enableFlag("service_restart_command");
+    const c = await customer("Mit Bedenkzeit");
+    const a = await agent(c);
+    await q(`INSERT INTO rmm_hold_settings (customer_id, enabled) VALUES ($1, true)`, [c]);
+    const body = { name: "Dienst", customerId: c, trigger: { event: "alarm.raised" }, actions: [{ kind: "restart_service", params: { service: "Spooler" } }] };
+    const r = await call("POST", "/api/rmm/automation/rules", body);
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    assert.equal(r.body.held, true);
+    assert.match(r.body.message, /Bedenkzeit/);
+    const id = r.body.id;
+    let row = await ruleRow(id);
+    assert.ok(row.hold_id, "gleich MIT hold_id geschrieben");
+    const hold = (await q(`SELECT * FROM rmm_holds WHERE id = $1`, [row.hold_id])).rows[0];
+    assert.equal(hold.kind, "automation_rule");
+    assert.equal(hold.customer_id, c);
+    await new Promise((res) => setTimeout(res, 50));
+    assert.equal(holdNotices.length, 1);
+    assert.deepEqual(holdNotices[0].recipients, { groups: ["admins", "tool-doku"] });
+    assert.equal(holdNotices[0].event, "doku.rmm_hold");
+    // Während der Bedenkzeit löst nichts die Regel aus; die Liste zeigt den Stand.
+    await engine.handleEvent(raised(a, await alarm(a)));
+    assert.equal((await runsOf(id)).length, 0);
+    const list = (await call("GET", `/api/rmm/automation/rules?customerId=${c}`)).body.items.find((x) => x.id === id);
+    assert.ok(list.hold_id && list.hold_until);
+    // Reine Ticketregel beim selben Kunden: sofort aktiv.
+    assert.equal((await call("POST", "/api/rmm/automation/rules", { ...body, name: "Nur Ticket", actions: [{ kind: "create_ticket" }] })).status, 201);
+    // Name ändern hält nicht neu (dieselbe Bedenkzeit bleibt); Aktionen ändern ersetzt sie.
+    const key = row.actions[0].key;
+    assert.equal((await call("PUT", `/api/rmm/automation/rules/${id}`, { ...body, name: "Dienst neu", actions: [{ key, kind: "restart_service", params: { service: "Spooler" } }] })).status, 200);
+    assert.equal((await ruleRow(id)).hold_id, row.hold_id);
+    const upd = await call("PUT", `/api/rmm/automation/rules/${id}`, { ...body, actions: [{ key, kind: "restart_service", params: { service: "Spooler", mode: "restart" } }] });
+    assert.equal(upd.status, 202);
+    const old = (await q(`SELECT status, cancel_reason FROM rmm_holds WHERE id = $1`, [row.hold_id])).rows[0];
+    assert.deepEqual(old, { status: "cancelled", cancel_reason: "durch eine neuere Änderung ersetzt" });
+    row = await ruleRow(id);
+    assert.ok(row.hold_id && row.enabled);
+    // Ablauf: freigegeben → läuft.
+    await q(`UPDATE rmm_holds SET hold_until = now() - interval '1 second' WHERE id = $1`, [row.hold_id]);
+    await rmmHold.releaseDue(db.pool);
+    assert.equal((await ruleRow(id)).hold_id, null);
+    await engine.handleEvent(raised(a, await alarm(a)));
+    assert.equal((await runsOf(id)).length, 1);
+    // Ausschalten und wieder einschalten: Einschalten wartet erneut; Ausschalten bricht ab.
+    assert.equal((await call("POST", `/api/rmm/automation/rules/${id}/enabled`, { enabled: false })).status, 200);
+    const on = await call("POST", `/api/rmm/automation/rules/${id}/enabled`, { enabled: true });
+    assert.equal(on.status, 202);
+    row = await ruleRow(id);
+    assert.ok(row.enabled && row.hold_id);
+    assert.equal((await call("POST", `/api/rmm/automation/rules/${id}/enabled`, { enabled: false })).status, 200);
+    assert.equal((await q(`SELECT status FROM rmm_holds WHERE id = $1`, [row.hold_id])).rows[0].status, "cancelled");
+    assert.equal((await ruleRow(id)).hold_id, null);
+    // Abbruch in der Bedenkzeit schaltet die Regel aus.
+    assert.equal((await call("POST", `/api/rmm/automation/rules/${id}/enabled`, { enabled: true })).status, 202);
+    row = await ruleRow(id);
+    const cancelled = await rmmHold.cancelHold(db.pool, row.hold_id, { user: "admin@example.test", reason: "nicht gewollt" });
+    assert.equal(cancelled.status, 200);
+    row = await ruleRow(id);
+    assert.equal(row.enabled, false);
+    assert.equal(row.hold_id, null);
+    assert.equal(rmmHold.cancelPermission({ kind: "automation_rule" }), "rmm.automation.edit");
+    // Kunde ohne Bedenkzeit: sofort; Regel für alle Kunden: wartet, weil ein Kunde die Bedenkzeit an hat.
+    const free = await customer("Ohne Bedenkzeit");
+    assert.equal((await call("POST", "/api/rmm/automation/rules", { ...body, customerId: free })).status, 201);
+    const all = await call("POST", "/api/rmm/automation/rules", { ...body, customerId: null, name: "Alle" });
+    assert.equal(all.status, 202);
+    // Löschen bricht eine wartende Bedenkzeit ab.
+    const allRow = await ruleRow(all.body.id);
+    assert.equal((await call("DELETE", `/api/rmm/automation/rules/${all.body.id}`)).status, 200);
+    assert.equal((await q(`SELECT status FROM rmm_holds WHERE id = $1`, [allRow.hold_id])).rows[0].status, "cancelled");
+    await q(`DELETE FROM rmm_hold_settings WHERE customer_id = $1`, [c]);
+  });
+
+  test("Bedenkzeit während eines Laufs: eine gehaltene Fassung führt keine weitere Aktion aus", async () => {
+    const c = await customer();
+    const a = await agent(c);
+    const id = await rule(c, { actions: [{ kind: "create_ticket" }, { kind: "add_tag", params: { tag: "Neu" } }] });
+    const keys = (await ruleRow(id)).actions.map((x) => x.key);
+    const h = (await q(`INSERT INTO rmm_holds (customer_id, kind, risk_class, requested_by, hold_until) VALUES ($1, 'automation_rule', 'automation-rule', 't', now() + interval '10 minutes') RETURNING id`, [c])).rows[0].id;
+    await q(`UPDATE rmm_automation_rules SET hold_id = $2 WHERE id = $1`, [id, h]);
+    let run = await fakeRun(id, c, a, [{ key: keys[0], kind: "create_ticket", status: "success" }, { key: keys[1], kind: "add_tag", status: "pending", onlyIf: "always" }]);
+    await engine.advance(run.id);
+    run = await runRow(run.id);
+    assert.equal(run.steps[1].status, "skipped");
+    assert.match(run.steps[1].error, /Bedenkzeit/);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM tag_assignments WHERE entity_id = $1`, [a.general_device_id])).rows[0].n, 0);
+  });
+
+  test("Befund 6: Agent ohne Doku-Gerät — Befehl über die Agent-ID, Tag scheitert mit verständlichem Grund", async () => {
+    await enableFlag("service_restart_command");
+    const c = await customer();
+    const a = await agent(c);
+    await q(`UPDATE rmm_agents SET general_device_id = NULL WHERE id = $1`, [a.id]);
+    const id = await rule(c, {
+      trigger: { event: "patch.failed" }, conditions: [],
+      actions: [{ kind: "restart_service", params: { service: "wuauserv" } }, { kind: "add_tag", params: { tag: "Updates kaputt" } }],
+    });
+    await engine.handleEvent({ type: "patch.failed", eventId: `p-${++seq}`, customerId: c, deviceId: null, agentId: a.id, subject: { type: "agent", id: String(a.id) }, data: { count: 2 }, source: "" });
+    let [run] = await runsOf(id);
+    assert.ok(run, "Lauf für den Agenten ohne Gerät");
+    assert.equal(run.general_device_id, null);
+    assert.equal(run.agent_id, a.id);
+    assert.equal(run.steps[0].status, "running", run.steps[0].error);
+    const cmd = (await q(`SELECT * FROM rmm_commands WHERE id = $1`, [run.steps[0].commandId])).rows[0];
+    assert.equal(cmd.agent_id, a.id);
+    assert.deepEqual(cmd.params, { service: "wuauserv" });
+    await q(`UPDATE rmm_commands SET status = 'success', finished_at = now() WHERE id = $1`, [cmd.id]);
+    await engine.onCommandFinished({ ...cmd, status: "success" });
+    [run] = await runsOf(id);
+    assert.equal(run.steps[0].status, "success");
+    assert.equal(run.steps[1].status, "failed");
+    assert.match(run.steps[1].error, /braucht ein Gerät in der Doku.*Agent ohne Gerät/);
+  });
+
+  test("Befund 7: Neustart-Schleife — Skript braucht 24 h Abstand, Job mit Neustart abgelehnt, ältere Regeln halten die Sperrfrist ein", async () => {
+    const c = await customer();
+    const a = await agent(c);
+    const v = await script(null);
+    const base = { name: "Nach Neustart", customerId: c, trigger: { event: "device.rebooted" }, conditions: [] };
+    let r = await call("POST", "/api/rmm/automation/rules", { ...base, actions: [{ kind: "run_script", params: { scriptVersionId: v.id } }], cooldownMinutes: 60 });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /Schleifenschutz/);
+    r = await call("POST", "/api/rmm/automation/rules", { ...base, actions: [{ kind: "run_script", params: { scriptVersionId: v.id } }], cooldownMinutes: 1440 });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const job = (await q(`INSERT INTO rmm_jobs (customer_id, name, steps, target, schedule) VALUES ($1, 'Neustart', '[{"type":"REBOOT","params":{}}]', '{}', '{"kind":"manual"}') RETURNING id`, [c])).rows[0].id;
+    r = await call("POST", "/api/rmm/automation/rules", { ...base, trigger: { event: "device.online" }, actions: [{ kind: "run_job", params: { jobId: job } }], cooldownMinutes: 1440 });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /Neustart-Schleife.*Neustart/);
+    // Ältere Regel (vor der Prüfung gespeichert, Abstand 60): die Engine hält trotzdem 24 h ein.
+    const legacy = (await q(
+      `INSERT INTO rmm_automation_rules (customer_id, name, trigger, actions, cooldown_minutes, enabled) VALUES ($1, 'Alt', '{"event":"device.rebooted"}', $2::jsonb, 60, true) RETURNING id`,
+      [c, JSON.stringify([{ key: "abcdef01", kind: "run_script", params: { scriptVersionId: v.id, sha256: v.sha256, args: {} }, onlyIf: "always" }])])).rows[0].id;
+    await q(`INSERT INTO rmm_automation_runs (rule_id, customer_id, general_device_id, agent_id, event_type, event_ref, status, started_at, finished_at)
+             VALUES ($1, $2, $3, $4, 'device.rebooted', 'alt-1', 'success', now() - interval '2 hours', now() - interval '2 hours')`, [legacy, c, a.general_device_id, a.id]);
+    await engine.handleEvent({ type: "device.rebooted", eventId: `r-${++seq}`, customerId: c, deviceId: a.general_device_id, agentId: null, subject: { type: "device", id: String(a.general_device_id) }, data: {}, source: "" });
+    const runs = (await runsOf(legacy)).filter((x) => x.event_ref !== "alt-1");
+    assert.equal(runs[0].status, "skipped");
+    assert.match(runs[0].reason, /Schleifenschutz.*24 Stunden/);
+    // Einschalten einer solchen älteren Regel wird abgelehnt.
+    await q(`UPDATE rmm_automation_rules SET enabled = false WHERE id = $1`, [legacy]);
+    const on = await call("POST", `/api/rmm/automation/rules/${legacy}/enabled`, { enabled: true });
+    assert.equal(on.status, 400);
+    assert.match(on.body.error, /Schleifenschutz/);
+  });
+
+  test("Befund 9: Ticket-Anlage mit Wiederholung über die Lauf-Schritte (Abstand, dann Erfolg)", async () => {
+    const answers = [{ ok: false, retry: true, error: "tickets antwortet mit HTTP 503" }, { ok: true, ticket: { label: "T-77" } }];
+    let calls = 0;
+    engine.configure({ alertTickets: { enabled: () => true, report: async () => { calls++; return answers.shift(); }, backoffMs: () => 60000 } });
+    try {
+      const c = await customer();
+      const a = await agent(c);
+      const id = await rule(c);
+      await engine.handleEvent(raised(a, await alarm(a)));
+      let [run] = await runsOf(id);
+      assert.equal(run.status, "running");
+      assert.equal(run.steps[0].status, "running");
+      assert.equal(run.steps[0].attempts, 1);
+      assert.ok(Date.parse(run.steps[0].retryAt) > Date.now() + 30000);
+      assert.match(run.steps[0].error, /HTTP 503 — neuer Versuch um/);
+      await engine.advance(run.id);
+      assert.equal(calls, 1, "vor dem Abstand kein zweiter Versuch");
+      await q(`UPDATE rmm_automation_runs SET steps = jsonb_set(steps, '{0,retryAt}', to_jsonb(to_char((now() - interval '1 second') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))), started_at = now() - interval '2 minutes' WHERE id = $1`, [run.id]);
+      await engine.tick();
+      [run] = await runsOf(id);
+      assert.equal(calls, 2);
+      assert.equal(run.status, "success");
+      assert.equal(run.steps[0].ticket, "T-77");
+      assert.equal(run.steps[0].retryAt, undefined);
+      assert.equal(run.steps[0].error, undefined);
+    } finally {
+      engine.configure({ alertTickets: { enabled: () => true, report: async (_db, alert, state) => { tickets.push({ alert, state }); return { ok: true, ticket: { label: `T-${tickets.length}` } }; } } });
+    }
   });
 }

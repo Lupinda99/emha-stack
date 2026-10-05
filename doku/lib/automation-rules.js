@@ -176,9 +176,13 @@ function firstMiss(rule, ctx) {
 }
 
 // --- Aktionen ----------------------------------------------------------------------------------
-// device:   braucht ein Gerät aus dem Ereignis (Validierung ablehnend, Laufzeit „kein Gerät")
-// external: verlässt das System (Demo-Kunden: übersprungen)
-// command:  Befehlstyp(en) für Recht und Notaus; perm: Recht, das der Anlegende zusätzlich braucht
+// device:     Geräte-Aktion — braucht ein Gerät oder einen Agenten aus dem Ereignis (Validierung
+//             ablehnend, Laufzeit „kein Gerät"). Geräte-Aktionen hält der Notaus an und sie lösen beim
+//             Anlegen/Ändern/Einschalten die Bedenkzeit aus (rp-automatik, siehe hasDeviceAction).
+// dokuDevice: braucht ein Gerät in der Doku (Tags, Wartung hängen am Geräteeintrag); ein Agent ohne
+//             verknüpftes Gerät reicht nicht. Befehle (Skript, Dienst, Job, Wecken) gehen über den Agenten.
+// external:   verlässt das System (Demo-Kunden: übersprungen)
+// command:    Befehlstyp(en) für Recht und Notaus; perm: Recht, das der Anlegende zusätzlich braucht
 const ACTION_KINDS = {
   run_script:      { label: "Skript ausführen", device: true, external: true, command: "RUN_SCRIPT" },
   restart_service: { label: "Dienst starten", device: true, external: true, command: "SERVICE_START" },
@@ -186,11 +190,33 @@ const ACTION_KINDS = {
   create_ticket:   { label: "Ticket anlegen", device: false, external: true, perm: "rmm.alerts.ack" },
   notify:          { label: "Benachrichtigen", device: false, external: true, perm: "rmm.notifications.edit" },
   webhook:         { label: "Webhook aufrufen", device: false, external: true, perm: "rmm.notifications.edit" },
-  add_tag:         { label: "Tag setzen", device: true, external: false, perm: "doku.write" },
-  remove_tag:      { label: "Tag entfernen", device: true, external: false, perm: "doku.write" },
-  set_maintenance: { label: "Wartung einschalten", device: true, external: false, perm: "rmm.alerts.ack" },
+  add_tag:         { label: "Tag setzen", device: true, dokuDevice: true, external: false, perm: "doku.write" },
+  remove_tag:      { label: "Tag entfernen", device: true, dokuDevice: true, external: false, perm: "doku.write" },
+  set_maintenance: { label: "Wartung einschalten", device: true, dokuDevice: true, external: false, perm: "rmm.alerts.ack" },
   wake:            { label: "Gerät aufwecken", device: true, external: true, command: "WAKE_ON_LAN" },
 };
+
+// Hat die Regel eine Geräte-Aktion? Dann hält sie der Notaus (beide Stufen) ganz an, und Anlegen,
+// Ändern und Einschalten gehen durch die Bedenkzeit. Reine Ticket-/Benachrichtigungsregeln (Ticket,
+// Benachrichtigen, Webhook) laufen auch im Notaus weiter (Entscheidung Hauptsitzung 2026-10-05).
+function hasDeviceAction(actions) {
+  return (Array.isArray(actions) ? actions : []).some((a) => a && ACTION_KINDS[a.kind] && ACTION_KINDS[a.kind].device);
+}
+
+// Neustart-Schleife (Review rl-w1, Befund 7): ein Auslöser, den ein Neustart selbst erzeugt
+// (Neustart erkannt; offline/online gehen mit jedem Neustart einher), und eine Aktion, die neu starten
+// KANN. Ein Skript lässt sich nicht sicher darauf prüfen (Restart-Computer, shutdown /r, ein Patch-
+// oder Installationsaufruf im Skript …), deshalb Sperrfrist statt Rätselraten: solche Regeln brauchen
+// einen Abstand je Gerät von mindestens LOOP_COOLDOWN_MINUTES (Validierung beim Speichern), und die
+// Engine wendet ihn auch auf ältere Regeln an. Ein Job mit Neustart-Schritt ist sicher erkennbar und
+// wird von den Routen ganz abgelehnt (automation-routes.js).
+const LOOP_TRIGGERS = ["device.rebooted", "device.online", "device.offline"];
+const REBOOT_CAPABLE = ["run_script", "run_job"];
+const LOOP_COOLDOWN_MINUTES = 24 * 60;
+function loopRisk(rule) {
+  const event = rule && (rule.trigger ? rule.trigger.event : rule.event);
+  return LOOP_TRIGGERS.includes(event) && (Array.isArray(rule.actions) ? rule.actions : []).some((a) => a && REBOOT_CAPABLE.includes(a.kind));
+}
 const ONLY_IF = ["always", "previous_failed", "previous_success"];
 const ONLY_IF_LABELS = { always: "immer", previous_failed: "nur wenn die vorige Aktion fehlschlug", previous_success: "nur wenn die vorige Aktion gelang" };
 const NOTIFY_CHANNELS = ["email", "teams", "ntfy", "webhook"];
@@ -394,6 +420,9 @@ function validateRule(body, { existingSecrets = {}, knownKeys = new Set(), newKe
   if (!Number.isInteger(cooldown) || cooldown < 5 || cooldown > 10080) return { error: "Abstand je Gerät: 5 Minuten bis 7 Tage." };
   const maxPerHour = b.maxPerHour === undefined || b.maxPerHour === "" ? 20 : Number(b.maxPerHour);
   if (!Number.isInteger(maxPerHour) || maxPerHour < 1 || maxPerHour > 100) return { error: "Höchstens je Stunde: 1 bis 100 Läufe." };
+  if (loopRisk({ trigger: { event }, actions }) && cooldown < LOOP_COOLDOWN_MINUTES) {
+    return { error: `Schleifenschutz: „${trigger.label}“ mit Skript oder Job — ein Skript oder Job kann das Gerät selbst neu starten und die Regel so immer wieder auslösen. Abstand je Gerät mindestens ${LOOP_COOLDOWN_MINUTES} Minuten (24 Stunden).` };
+  }
   return {
     value: {
       name, description: String(b.description || "").trim().slice(0, 1000), customerId, enabled: b.enabled !== false,
@@ -488,12 +517,13 @@ function publicMeta() {
     channels: NOTIFY_CHANNELS,
     severities: TICKET_SEVERITIES,
     limits: { maxConditions: MAX_CONDITIONS, maxActions: MAX_ACTIONS, cooldownMin: 5, cooldownMax: 10080, maxPerHourMax: 100, maintMin: MAINT_MIN, maintMax: MAINT_MAX },
+    loop: { triggers: LOOP_TRIGGERS, actions: REBOOT_CAPABLE, cooldownMin: LOOP_COOLDOWN_MINUTES },
   };
 }
 
 module.exports = {
   TRIGGERS, EVENT_TYPES, FIELDS, EVENT_FIELDS, DEVICE_FIELDS, OPERATORS, OPERATOR_LABELS, OPS_FOR_KIND, ACTION_KINDS, ONLY_IF, ONLY_IF_LABELS,
-  TEMPLATES, MAX_CONDITIONS, MAX_ACTIONS, STEP_KEY,
-  fieldsFor, needsGroups, testCondition, matches, firstMiss, validateAction, validateRule, checkHttpsUrl, commandTypeOf,
+  TEMPLATES, MAX_CONDITIONS, MAX_ACTIONS, STEP_KEY, LOOP_TRIGGERS, REBOOT_CAPABLE, LOOP_COOLDOWN_MINUTES,
+  fieldsFor, needsGroups, testCondition, matches, firstMiss, validateAction, validateRule, checkHttpsUrl, commandTypeOf, hasDeviceAction, loopRisk,
   triggerLabel, actionLabel, describeActions, describeCondition, publicMeta, hostOf,
 };

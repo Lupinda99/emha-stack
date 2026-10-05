@@ -156,3 +156,36 @@ test("Rumpf an den Server: Schlüssel, Reihenfolge, Grenzen; Geheimes nur in sec
   const v = R.validateRule(JSON.parse(JSON.stringify(body)), { newKey: () => "zzzzzz000000" });
   assert.ok(v.value, v.error);
 });
+
+// Paket rp-automatik: Bedenkzeit als eigener Stand, Schritt „wird ausgeführt“, Hinweis 202, Schleifenschutz im Dialog.
+test("Stand: Regel in der Bedenkzeit mit Zeichen und Wort (läuft noch nicht), Schritt „sending“ als Wort, Notaus-Text", async () => {
+  const items = [
+    { id: 4, name: "Neustart-Skript", customer_id: 3, customer_name: "Musterbau", enabled: true, hold_id: 12, hold_until: "2026-10-05T10:42:00Z",
+      conditions: [], triggerLabel: "Alarm ausgelöst", actionsText: "Skript ausführen", last_id: null, runs_24h: 0, failed_24h: 0, skipped_24h: 0 },
+  ];
+  const ui = sandbox({ responses: { "/api/rmm/automation/rules": { items, flagHint: "" }, "/api/rmm/automation/meta": meta() } });
+  await ui.renderRmmAutomation();
+  const html = ui.view.innerHTML;
+  assert.match(html, /! Bedenkzeit bis T\(2026-10-05T10:42:00Z\)/);
+  assert.doesNotMatch(html, /✓ aktiv/, "gehaltene Regel ist nicht „aktiv“");
+  assert.match(html, /beim Notaus nur\s+noch Regeln ohne Geräte-Aktion/);
+  assert.match(ui.amStepsHtml({ steps: [{ status: "sending", label: "Skript ausführen" }] }), /! wird ausgeführt/);
+  const notices = [];
+  ui.rmmHoldNotice = (r) => notices.push(r.message);
+  ui.amHeld({ held: true, message: "Bedenkzeit: wird um 10:42 Uhr ausgeführt" });
+  ui.amHeld({ ok: true });
+  assert.deepEqual(notices, ["Bedenkzeit: wird um 10:42 Uhr ausgeführt"]);
+});
+
+test("Schleifenschutz im Dialog wie der Server: Neustart/offline/online mit Skript oder Job", () => {
+  const ui = sandbox();
+  const m = R.publicMeta();
+  assert.equal(m.loop.cooldownMin, 1440);
+  assert.equal(ui.amLoopRisk(m, "device.rebooted", [{ kind: "run_script" }]), true);
+  assert.equal(ui.amLoopRisk(m, "device.online", [{ kind: "create_ticket" }, { kind: "run_job" }]), true);
+  assert.equal(ui.amLoopRisk(m, "device.rebooted", [{ kind: "restart_service" }]), false, "Dienst neu starten startet das Gerät nicht neu");
+  assert.equal(ui.amLoopRisk(m, "alarm.raised", [{ kind: "run_script" }]), false);
+  for (const [event, actions] of [["device.rebooted", [{ kind: "run_script" }]], ["device.offline", [{ kind: "run_job" }]], ["alarm.raised", [{ kind: "run_script" }]], ["device.rebooted", [{ kind: "create_ticket" }]]]) {
+    assert.equal(ui.amLoopRisk(m, event, actions), R.loopRisk({ trigger: { event }, actions }), `${event} gleich wie der Server`);
+  }
+});

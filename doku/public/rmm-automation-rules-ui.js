@@ -14,9 +14,22 @@
 
 const AM_RUN_STATUS = {
   queued: ["info", "wartet"], running: ["warn", "läuft"], success: ["ok", "erfolgreich"], failed: ["danger", "fehlgeschlagen"],
-  skipped: ["warn", "übersprungen"], pending: ["info", "wartet"],
+  skipped: ["warn", "übersprungen"], pending: ["info", "wartet"], sending: ["warn", "wird ausgeführt"],
 };
 const amBadge = (status) => { const [k, t] = AM_RUN_STATUS[status] || ["info", status]; return rmmStatusBadge(k, t); };
+// Stand einer Regel: aus / in der Bedenkzeit (läuft noch nicht) / aktiv — immer mit Zeichen und Wort.
+const amStandBadge = (r) => (!r.enabled ? rmmStatusBadge("info", "aus")
+  : r.hold_id ? rmmStatusBadge("warn", r.hold_until ? `Bedenkzeit bis ${fmtTime(r.hold_until)}` : "Bedenkzeit")
+  : rmmStatusBadge("ok", "aktiv"));
+// Antwort 202 (Bedenkzeit): Hinweis wie bei Jobs und Checks (rmm-hold-ui.js).
+function amHeld(r) {
+  if (r && r.held && typeof rmmHoldNotice === "function") rmmHoldNotice(r);
+  return r;
+}
+// Schleifenschutz wie der Server (automation-rules.loopRisk): Auslöser, den ein Neustart erzeugt, mit Skript oder Job.
+function amLoopRisk(meta, event, actions) {
+  return !!(meta.loop && meta.loop.triggers.includes(event) && actions.some((a) => meta.loop.actions.includes(a.kind)));
+}
 const AM_SEVERITY = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
 const AM_CHANNELS = { email: "E-Mail", teams: "Microsoft Teams", ntfy: "Push (ntfy)", webhook: "Webhook" };
 const AM_ROLES = {
@@ -51,7 +64,9 @@ async function renderRmmAutomation(id) {
       <div><div class="crumb"><a href="#/rmm/konfiguration">Globale RMM-Einstellungen</a></div><h1>Automatik</h1>
         <p class="measure">Eine Regel reagiert auf ein Ereignis (Alarm, Gerät offline, Update fehlgeschlagen …), prüft Bedingungen und führt dann
           Aktionen nacheinander aus — etwa einen Dienst starten, ein Bibliotheksskript ausführen, ein Ticket anlegen oder benachrichtigen.
-          Je Gerät gilt ein Mindestabstand, je Regel ein Stundendeckel; in einer Wartung, beim Notaus und im Vorfall-Modus läuft nichts.</p></div>
+          Je Gerät gilt ein Mindestabstand, je Regel ein Stundendeckel; in einer Wartung und im Vorfall-Modus läuft nichts, beim Notaus nur
+          noch Regeln ohne Geräte-Aktion (Ticket, Benachrichtigung, Webhook). Regeln mit Geräte-Aktion warten beim Anlegen und Ändern die
+          Bedenkzeit ab, wenn der Kunde sie eingeschaltet hat.</p></div>
       ${mayEdit ? `<div class="view-header-actions"><button type="button" class="btn btn-secondary" data-am-templates>Aus Vorlage …</button>
         <button type="button" class="btn btn-primary" data-am-new data-shortcut="new">Regel anlegen</button></div>` : ""}
     </div>
@@ -66,7 +81,7 @@ async function renderRmmAutomation(id) {
             <div class="text-xs muted">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}</div></td>
           <td data-label="Auslöser">${escapeHtml(r.triggerLabel)}${r.conditions.length ? `<div class="text-xs muted">${r.conditions.length} ${r.conditions.length === 1 ? "Bedingung" : "Bedingungen"}</div>` : ""}</td>
           <td data-label="Aktionen" class="text-sm">${escapeHtml(r.actionsText)}</td>
-          <td data-label="Stand">${r.enabled ? rmmStatusBadge("ok", "aktiv") : rmmStatusBadge("info", "aus")}</td>
+          <td data-label="Stand">${amStandBadge(r)}</td>
           <td data-label="Letzter Lauf">${r.last_id ? `${amBadge(r.last_status)}<div class="text-xs muted">${escapeHtml(fmtTime(r.last_started_at))}</div>` : '<span class="muted">–</span>'}</td>
           <td data-label="Läufe 24 h" class="num">${r.runs_24h}${r.skipped_24h ? `<div class="text-xs muted">${r.skipped_24h} übersprungen</div>` : ""}</td>
           <td data-label="Fehler 24 h" class="num">${r.failed_24h ? rmmStatusBadge("danger", String(r.failed_24h)) : "0"}</td>
@@ -94,7 +109,7 @@ async function amTableClick(e) {
     const full = await api(`/api/rmm/automation/rules/${id}`);
     if (await amOpenDialog(full)) renderRmmAutomation();
   } else if (t.dataset.amToggle) {
-    try { await api(`/api/rmm/automation/rules/${id}/enabled`, { method: "POST", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) }); renderRmmAutomation(); }
+    try { amHeld(await api(`/api/rmm/automation/rules/${id}/enabled`, { method: "POST", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) })); renderRmmAutomation(); }
     catch (err) { stackDialog.error(err.message); }
   } else if (t.dataset.amDel) {
     if (!(await stackDialog.confirm(`Regel „${r.name}“ löschen? Ihr Verlauf wird mit gelöscht; das Prüfprotokoll bleibt.`, { title: "Regel löschen", confirmLabel: "Löschen", danger: true }))) return;
@@ -127,7 +142,7 @@ async function renderAutomationRule(view, id, page = 1) {
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm/konfiguration">Globale RMM-Einstellungen</a> / <a href="#/rmm/automatik">Automatik</a></div>
         <h1>${escapeHtml(rule.name)}</h1>
-        <p class="measure">${rule.enabled ? rmmStatusBadge("ok", "aktiv") : rmmStatusBadge("info", "aus")} · ${rule.customer_name ? escapeHtml(rule.customer_name) : "alle Kunden"}
+        <p class="measure">${amStandBadge(rule)} · ${rule.customer_name ? escapeHtml(rule.customer_name) : "alle Kunden"}
           ${rule.description ? ` · ${escapeHtml(rule.description)}` : ""}</p></div>
       <div class="view-header-actions">
         <button type="button" class="btn btn-secondary" data-am-dry>Gegen die letzten 100 Ereignisse prüfen</button>
@@ -420,7 +435,8 @@ async function amOpenDialog(rule) {
     <div><button type="button" class="btn btn-ghost btn-sm" data-am-act-add>Aktion hinzufügen</button></div>
     <div class="field-row">
       <div class="field"><label for="am-cool">Abstand je Gerät (Minuten)</label><input id="am-cool" type="number" min="5" max="10080" value="${state.cooldownMinutes}">
-        <span class="hint">Mindestens 5. Kommt das Ereignis am selben Gerät früher wieder, wird der Lauf übersprungen.</span></div>
+        <span class="hint">Mindestens 5. Kommt das Ereignis am selben Gerät früher wieder, wird der Lauf übersprungen. Bei „Gerät neu gestartet“,
+          „offline“ oder „online“ mit Skript oder Job mindestens ${escapeHtml(String((meta.loop && meta.loop.cooldownMin) || 1440))} (24 Stunden) — das Skript könnte das Gerät selbst neu starten.</span></div>
       <div class="field"><label for="am-max">Höchstens Läufe je Stunde</label><input id="am-max" type="number" min="1" max="100" value="${state.maxPerHour}">
         <span class="hint">Deckel über alle Geräte, höchstens 100.</span></div>
     </div>
@@ -503,6 +519,9 @@ async function amOpenDialog(rule) {
     if (n === 2 && state.conditions.some((c) => !String(c.value).trim())) errors.push("Jede Bedingung braucht einen Wert.");
     if (n === 3 && !state.actions.length) errors.push("Mindestens eine Aktion.");
     if (n === 3 && state.actions.some((a) => a.kind === "run_script" && !(a.params && a.params.scriptVersionId))) errors.push("Skript-Aktion: Skript wählen.");
+    if (n === 3 && amLoopRisk(meta, state.event, state.actions) && Number(state.cooldownMinutes) < meta.loop.cooldownMin) {
+      errors.push(`Schleifenschutz: bei diesem Auslöser mit Skript oder Job Abstand je Gerät mindestens ${meta.loop.cooldownMin} Minuten (24 Stunden).`);
+    }
     return errors;
   };
   const saved = await rmmWizard({
@@ -519,8 +538,8 @@ async function amOpenDialog(rule) {
     onSubmit: async () => {
       amReadForm(form, state);
       const body = amBody(state);
-      if (editing) await api(`/api/rmm/automation/rules/${editing.id}`, { method: "PUT", body: JSON.stringify(body) });
-      else await api("/api/rmm/automation/rules", { method: "POST", body: JSON.stringify(body) });
+      if (editing) amHeld(await api(`/api/rmm/automation/rules/${editing.id}`, { method: "PUT", body: JSON.stringify(body) }));
+      else amHeld(await api("/api/rmm/automation/rules", { method: "POST", body: JSON.stringify(body) }));
       return true;
     },
   });

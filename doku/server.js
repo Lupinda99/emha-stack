@@ -332,6 +332,8 @@ app.use(
 // alles erst beim Request aufgelöst (TDZ: INTERNAL_SECRET, jobEngine stehen weiter unten).
 const RMM_API_NONCE = nodeCrypto.randomBytes(24).toString("base64url");
 let rmmApiLoopback = null;
+// Verlauf nennt den Besitzer mit Mailadresse wie die Oberfläche (Review rl-w1, Befund 9).
+const rmmApiOwnerEmail = require("./lib/rmm-api").createOwnerEmail({ fetchUsers: () => require("./lib/settings-users").fetchUsers() });
 app.use(
   "/api/internal/rmm/api",
   express.json({ limit: "64kb" }),
@@ -342,6 +344,7 @@ app.use(
       return rmmApiLoopback.call(args);
     },
     ownerPermissions: (username) => apiOwnerPermissions(username),
+    ownerEmail: (username) => rmmApiOwnerEmail(username),
     demoAmong: (db, ids) => require("./lib/demo-customers").among(db, ids),
     haltState: (db, agent) => commandGuard.haltState(db, agent),
     incidentPaused: (db, deviceId) => require("./lib/incidents").automationPausedFor(db, deviceId),

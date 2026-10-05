@@ -16,6 +16,9 @@
 // GET /customers). Ein Kunde, den es hier nicht (aktiv) gibt, ist „nicht gefunden"; in Listen fällt
 // die Zeile weg. Seriennummer, IP- und MAC-Adressen nur mit dem Bereich devices:details.
 // Handlungen: eigenes, engeres Rate-Limit je Schlüssel (Vorgabe 60/min), Idempotency-Key wie überall.
+// Vor jeder Handlung fragt tickets doku nach dem Kunden des Ziels (GET …/scope/<art>/<id>) und gibt
+// die Handlung nur weiter, wenn er hier sichtbar ist — fremder Kunde → 404 ohne Seiteneffekt (Review
+// rl-w1, Befund 3; vorher prüfte erst die Antwort, also nach getaner Handlung).
 "use strict";
 const { serviceFetch } = require("./service-auth");
 
@@ -123,6 +126,23 @@ function installRmm(app, ctx) {
     return res.status(r.status).json({ ...r.data, data: list, nextCursor: (r.data && r.data.nextCursor) || null });
   }
 
+  // Kundenbindung VOR der Handlung. global: ein Job ohne Kunden (kundenübergreifend) ist erlaubt —
+  // seine Ziele bindet doku selbst in SQL (CUSTOMER_OK_SQL). Gerät und Alarm haben immer einen Kunden.
+  async function targetVisible(req, res, path, notFound, { global = false } = {}) {
+    const r = await doku(req, res, "GET", `/scope/${path}`);
+    if (!r) return false;
+    const d = r.data && r.data.data;
+    if (!d || typeof d !== "object" || Array.isArray(d) || !("customer" in d)) {
+      fail(res, 503, "upstream_unavailable", "Die Dokumentation nennt den Kunden des Ziels nicht — keine Handlung ausgeführt.");
+      return false;
+    }
+    if ((d.customer === null && !global) || !mapCustomer(d, new Map())) {
+      fail(res, 404, "not_found", notFound);
+      return false;
+    }
+    return true;
+  }
+
   function deviceRef(req, res) {
     const ref = String(req.params.id || "");
     if (!DEVICE_REF.test(ref)) {
@@ -183,6 +203,7 @@ function installRmm(app, ctx) {
     let passed = false;
     need("rmm:actions", [perm])(req, res, () => { passed = true; });
     if (!passed) return undefined;
+    if (!(await targetVisible(req, res, `devices/${ref}`, "Gerät nicht gefunden."))) return undefined;
     const r = await doku(req, res, "POST", `/devices/${ref}/actions`, { body: b, timeoutMs: 35000 });
     return r && res.status(r.status).json(r.data);
   }));
@@ -194,6 +215,7 @@ function installRmm(app, ctx) {
     if (!sid) return fail(res, 404, "not_found", "Skript nicht gefunden.");
     const b = bodyObject(req, res);
     if (!b) return undefined;
+    if (!(await targetVisible(req, res, `devices/${ref}`, "Gerät nicht gefunden."))) return undefined;
     const r = await doku(req, res, "POST", `/devices/${ref}/scripts/${sid}/run`, { body: b, timeoutMs: 35000 });
     return r && res.status(r.status).json(r.data);
   }));
@@ -230,6 +252,7 @@ function installRmm(app, ctx) {
       if (!b) return undefined;
       for (const k of Object.keys(b)) if (k !== "note") return fail(res, 400, "validation_error", `Unbekanntes Feld „${k.slice(0, 40)}“ (erlaubt: note).`);
       if (b.note !== undefined && (typeof b.note !== "string" || b.note.length > 1000)) return fail(res, 400, "validation_error", "note: Text bis 1000 Zeichen.");
+      if (!(await targetVisible(req, res, `alerts/${id}`, "Alarm nicht gefunden."))) return undefined;
       const r = await doku(req, res, "POST", `/alerts/${id}/${action}`, { body: b.note ? { note: b.note } : {} });
       return r && sendOne(res, r, { notFound: "Alarm nicht gefunden." });
     }));
@@ -273,6 +296,7 @@ function installRmm(app, ctx) {
     if (!id) return fail(res, 404, "not_found", "Job nicht gefunden.");
     const b = bodyObject(req, res);
     if (!b) return undefined;
+    if (!(await targetVisible(req, res, `jobs/${id}`, "Job nicht gefunden.", { global: true }))) return undefined;
     const r = await doku(req, res, "POST", `/jobs/${id}/run`, { body: b, timeoutMs: 35000 });
     return r && res.status(r.status).json(r.data);
   }));

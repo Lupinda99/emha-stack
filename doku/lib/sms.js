@@ -101,6 +101,46 @@ function gatewayConfig(env = process.env) {
   };
 }
 
+// Was in keiner Meldung stehen darf (Review rl-w1, Befund 10): der Token und jeder Wert aus der Query
+// der Gateway-Adresse — manche Anbieter erwarten den Schlüssel dort (?key=…). Roh, dekodiert und
+// URL-kodiert; Werte unter 4 Zeichen (format=1) sind keine Schlüssel und bleiben stehen.
+function secretParts(cfg) {
+  const out = new Set();
+  if (cfg && cfg.token) out.add(cfg.token);
+  try {
+    const u = new URL(cfg.url);
+    for (const [, v] of u.searchParams) if (v) { out.add(v); out.add(encodeURIComponent(v)); }
+    for (const part of u.search.slice(1).split("&")) {
+      const eq = part.indexOf("=");
+      if (eq >= 0) out.add(part.slice(eq + 1));
+    }
+  } catch { /* Adresse prüft gatewayConfig */ }
+  return [...out].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length);
+}
+
+// Gateway-Adresse für Anzeige und Protokoll: Query-Werte als ***.
+function maskUrl(raw) {
+  try {
+    const u = new URL(String(raw || ""));
+    const keys = [...u.searchParams.keys()];
+    return `${u.origin}${u.pathname}${keys.length ? `?${keys.map((k) => `${encodeURIComponent(k)}=***`).join("&")}` : ""}`;
+  } catch {
+    return "(Adresse ungültig)";
+  }
+}
+
+// Text für Meldungen und Protokoll: erst schwärzen, dann kürzen (sonst bliebe ein angeschnittener
+// Schlüssel stehen, den die Ersetzung nicht mehr findet).
+function scrubber(cfg) {
+  const parts = secretParts(cfg);
+  return (s, max = 120) => {
+    let out = oneLine(s);
+    if (cfg && cfg.url) out = out.split(cfg.url).join(maskUrl(cfg.url));
+    for (const p of parts) out = out.split(p).join("***");
+    return out.slice(0, max);
+  };
+}
+
 function dailyCap(env = process.env) {
   const n = Number.parseInt(env && env.SMS_DAILY_CAP, 10);
   return Number.isInteger(n) && n >= 1 && n <= 100000 ? n : DEFAULT_DAILY_CAP;
@@ -116,11 +156,7 @@ async function sendSms(numbers, text, { env = process.env, fetchImpl = (...a) =>
     if (cfg.format === "seven") headers["X-Api-Key"] = cfg.token;
     else headers.Authorization = `Bearer ${cfg.token}`;
   }
-  const scrub = (s) => {
-    let out = oneLine(s).slice(0, 120);
-    if (cfg.token) out = out.split(cfg.token).join("***");
-    return out;
-  };
+  const scrub = scrubber(cfg);
   let ok = 0;
   const failures = [];
   for (const to of numbers) {
@@ -135,7 +171,7 @@ async function sendSms(numbers, text, { env = process.env, fetchImpl = (...a) =>
       failures.push(`${maskPhone(to)}: ${scrub((err && err.message) || "Verbindung fehlgeschlagen")}`);
     }
   }
-  if (failures.length) throw new Error(`SMS: ${failures.length} von ${numbers.length} fehlgeschlagen (${failures.join("; ")})`.slice(0, 300));
+  if (failures.length) throw new Error(scrub(`SMS: ${failures.length} von ${numbers.length} fehlgeschlagen (${failures.join("; ")})`, 300));
   return `SMS an ${ok} Nummer${ok === 1 ? "" : "n"} (${numbers.map(maskPhone).join(", ")})`;
 }
 
@@ -172,4 +208,5 @@ async function skipReason(db, rule, { env = process.env } = {}) {
 module.exports = {
   SMS_MAX_CHARS, SMS_REPEAT_MIN_MINUTES, DEFAULT_DAILY_CAP, MAX_RECIPIENTS,
   normalizePhone, parsePhones, maskPhone, smsText, gatewayConfig, dailyCap, sendSms, SmsSkip, skipReason, sentToday, TODAY_BERLIN_SQL,
+  maskUrl, scrubber,
 };

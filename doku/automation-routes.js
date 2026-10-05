@@ -9,6 +9,15 @@
 //
 // Kundenbindung: kundeneigene Skripte, Jobs und Benachrichtigungsregeln gehen nur in eine Regel
 // DESSELBEN Kunden; eine Regel für alle Kunden darf nur Globales benutzen.
+//
+// Bedenkzeit (lib/rmm-hold.js, kind 'automation_rule', Migration 078): eine Regel mit Geräte-Aktion
+// läuft später ohne Menschen — deshalb wartet ihr Anlegen, Einschalten und jede Änderung an Auslöser,
+// Bedingungen, Aktionen oder Kunde, wenn ein betroffener Kunde die Bedenkzeit an hat (Muster wie Checks
+// und Jobs: geschrieben wird gleich MIT hold_id, kein Moment ohne Bedenkzeit). Eine Regel für alle
+// Kunden betrifft jeden Kunden — sie wartet, sobald irgendein Kunde die Bedenkzeit an hat (der strengere
+// Weg). Ein Abbruch schaltet die Regel aus.
+// Neustart-Schleife (Review rl-w1, Befund 7): ein Job mit Neustart-Schritt auf „Neustart erkannt“,
+// „offline“ oder „online“ wird abgelehnt; für Skripte gilt die 24-h-Sperrfrist (automation-rules.loopRisk).
 // Geheimnisse (Webhook-/Kanaladresse, geheime Skriptparameter) gehen nie zurück an die Oberfläche —
 // nur, DASS etwas gespeichert ist (storedSecrets) und der Host.
 "use strict";
@@ -18,6 +27,15 @@ const jobEngine = require("./job-engine");
 const R = require("./lib/automation-rules");
 const engine = require("./lib/automation-engine");
 const ssrf = require("./lib/ssrf");
+const rmmHold = require("./lib/rmm-hold");
+const commandGuard = require("./lib/command-guard");
+
+// JSON mit sortierten Schlüsseln — für „hat sich am Riskanten etwas geändert?“.
+function stable(v) {
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
+  return JSON.stringify(v === undefined ? null : v);
+}
 
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -94,7 +112,54 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         if (nr.customer_id && nr.customer_id !== rule.customerId) return { error: `${n}: eine kundeneigene Benachrichtigungsregel geht nur in einer Regel desselben Kunden.` };
       }
     }
+    const loop = await loopError(rule);
+    if (loop) return { error: loop };
     return { ...rule, secrets };
+  }
+
+  // Neustart-Schleife: ein Job, der neu startet, auf einen Auslöser, den ein Neustart erzeugt → ablehnen.
+  // Auch beim Einschalten einer älteren Regel (der Job kann sich seitdem geändert haben).
+  async function loopError(rule) {
+    const event = rule.trigger && rule.trigger.event;
+    if (!R.LOOP_TRIGGERS.includes(event)) return null;
+    const cooldown = rule.cooldownMinutes !== undefined ? rule.cooldownMinutes : rule.cooldown_minutes;
+    if (R.loopRisk(rule) && cooldown < R.LOOP_COOLDOWN_MINUTES) {
+      return `Schleifenschutz: „${R.triggerLabel(event)}“ mit Skript oder Job braucht einen Abstand je Gerät von mindestens ${R.LOOP_COOLDOWN_MINUTES} Minuten (24 Stunden).`;
+    }
+    const actions = rule.actions || [];
+    for (let i = 0; i < actions.length; i++) {
+      if (actions[i].kind !== "run_job") continue;
+      const job = (await pool.query(`SELECT name, steps FROM rmm_jobs WHERE id = $1`, [actions[i].params.jobId])).rows[0];
+      if (job && (Array.isArray(job.steps) ? job.steps : []).some((s) => s && commandGuard.isPowerCommand(s.type, s.params || {}))) {
+        return `Aktion ${i + 1}: Neustart-Schleife — der Job „${job.name}“ startet das Gerät neu, und „${R.triggerLabel(event)}“ löste die Regel danach wieder aus. Einen anderen Auslöser oder einen Job ohne Neustart wählen.`;
+      }
+    }
+    return null;
+  }
+
+  // --- Bedenkzeit ------------------------------------------------------------------------------------
+  // Braucht diese Fassung die Bedenkzeit? Nur eingeschaltete Regeln mit Geräte-Aktion, nur wenn ein
+  // betroffener Kunde sie an hat (Regel für alle Kunden: irgendein Kunde).
+  async function ruleRisk(customerId, actions, enabled) {
+    if (!enabled || !R.hasDeviceAction(actions)) return null;
+    const ids = customerId ? [customerId] : (await pool.query(`SELECT customer_id FROM rmm_hold_settings WHERE enabled`)).rows.map((r) => r.customer_id);
+    return (await rmmHold.enabledCustomers(pool, ids)).size ? { riskClass: "automation-rule" } : null;
+  }
+  // write(holdId) schreibt die Regel gleich MIT hold_id und liefert die Zeile.
+  async function holdRule(req, rule, write) {
+    let result;
+    const { hold } = await rmmHold.createHold(pool, {
+      kind: "automation_rule", customerId: rule.customerId !== undefined ? rule.customerId : rule.customer_id, riskClass: "automation-rule",
+      requestedBy: currentUser(req), summary: `Automatik-Regel „${rule.name}“ (${R.describeActions(rule.actions)})`.slice(0, 500),
+      detail: { trigger: rule.trigger && rule.trigger.event },
+    }, { logAudit, attach: async (h) => { result = await write(h.id); } });
+    return { result, hold };
+  }
+  // Änderung am Riskanten: Auslöser, Bedingungen, Aktionen (samt geheimer Werte), Kunde oder Einschalten.
+  function riskyChange(existing, r) {
+    const before = { c: existing.customer_id || null, t: existing.trigger, k: existing.conditions, a: existing.actions, s: engine.openSecrets(existing) };
+    const after = { c: r.customerId || null, t: r.trigger, k: r.conditions, a: r.actions, s: r.secrets };
+    return stable(before) !== stable(after) || (!existing.enabled && r.enabled);
   }
 
   const auditRule = (req, action, row, detail) => logAudit(pool, {
@@ -117,9 +182,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   // Notaus-Stufe global aus? (Hinweis in der Liste.)
   async function flagHint() {
-    const halt = await require("./lib/command-guard").haltState(pool, { customer_id: null, location_id: null, general_device_id: null });
-    if (halt.all) return "Notaus ist aktiv: Automatik-Regeln laufen nicht (jeder Lauf wird mit Grund übersprungen).";
-    if (halt.scripts) return "Die Notaus-Stufe „Skripte und Automatik“ ist aktiv (Funktionsschalter automation_commands): Regeln laufen nicht, jeder Lauf wird mit Grund übersprungen.";
+    const halt = await commandGuard.haltState(pool, { customer_id: null, location_id: null, general_device_id: null });
+    if (halt.all) return "Notaus ist aktiv: Regeln mit Geräte-Aktion laufen nicht (jeder Lauf wird mit Grund übersprungen); reine Ticket- und Benachrichtigungsregeln laufen weiter.";
+    if (halt.scripts) return "Die Notaus-Stufe „Skripte und Automatik“ ist aktiv (Funktionsschalter automation_commands): Regeln mit Geräte-Aktion laufen nicht, jeder Lauf wird mit Grund übersprungen; reine Ticket- und Benachrichtigungsregeln laufen weiter.";
     return "";
   }
 
@@ -155,9 +220,10 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
               (SELECT count(*)::int FROM rmm_automation_runs x WHERE x.rule_id = r.id AND x.started_at > now() - interval '24 hours' AND x.status <> 'skipped') AS runs_24h,
               (SELECT count(*)::int FROM rmm_automation_runs x WHERE x.rule_id = r.id AND x.started_at > now() - interval '24 hours' AND x.status = 'failed') AS failed_24h,
               (SELECT count(*)::int FROM rmm_automation_runs x WHERE x.rule_id = r.id AND x.started_at > now() - interval '24 hours' AND x.status = 'skipped') AS skipped_24h,
-              l.id AS last_id, l.status AS last_status, l.started_at AS last_started_at
+              l.id AS last_id, l.status AS last_status, l.started_at AS last_started_at, h.hold_until
          FROM rmm_automation_rules r
          LEFT JOIN customers c ON c.id = r.customer_id
+         LEFT JOIN rmm_holds h ON h.id = r.hold_id AND h.status = 'waiting'
          LEFT JOIN LATERAL (SELECT id, status, started_at FROM rmm_automation_runs WHERE rule_id = r.id ORDER BY started_at DESC LIMIT 1) l ON true
         WHERE (r.customer_id IS NULL OR c.deleted_at IS NULL)
           AND ($1::int IS NULL OR r.customer_id IS NULL OR r.customer_id = $1)
@@ -167,7 +233,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   async function loadRule(id) {
     return id ? (await pool.query(
-      `SELECT r.*, c.name AS customer_name FROM rmm_automation_rules r LEFT JOIN customers c ON c.id = r.customer_id
+      `SELECT r.*, c.name AS customer_name, h.hold_until FROM rmm_automation_rules r LEFT JOIN customers c ON c.id = r.customer_id
+         LEFT JOIN rmm_holds h ON h.id = r.hold_id AND h.status = 'waiting'
         WHERE r.id = $1 AND (r.customer_id IS NULL OR c.deleted_at IS NULL)`, [id])).rows[0] || null : null;
   }
 
@@ -210,13 +277,17 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const r = await readRule(req);
     if (r.error) return res.status(r.status || 400).json({ error: r.error });
     const actor = currentUser(req);
-    const row = (await pool.query(
+    const insert = async (holdId) => (await pool.query(
       `INSERT INTO rmm_automation_rules (customer_id, name, description, enabled, trigger, conditions, actions, secret_args,
-                                         cooldown_minutes, max_per_hour, stop_on_error, run_in_maintenance, created_by, updated_by)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $13) RETURNING *`,
+                                         cooldown_minutes, max_per_hour, stop_on_error, run_in_maintenance, created_by, updated_by, hold_id)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $13, $14) RETURNING *`,
       [r.customerId, r.name, r.description, r.enabled, JSON.stringify(r.trigger), JSON.stringify(r.conditions), JSON.stringify(r.actions),
-       engine.sealSecrets(r.customerId, r.secrets), r.cooldownMinutes, r.maxPerHour, r.stopOnError, r.runInMaintenance, actor])).rows[0];
-    await auditRule(req, "automation-rule-created", row, describe(r));
+       engine.sealSecrets(r.customerId, r.secrets), r.cooldownMinutes, r.maxPerHour, r.stopOnError, r.runInMaintenance, actor, holdId])).rows[0];
+    const risk = await ruleRisk(r.customerId, r.actions, r.enabled);
+    const held = risk ? await holdRule(req, r, insert) : null;
+    const row = held ? held.result : await insert(null);
+    await auditRule(req, "automation-rule-created", row, `${describe(r)}${held ? " · in der Bedenkzeit" : ""}`);
+    if (held) return res.status(202).json({ id: row.id, ...rmmHold.heldResponse(held.hold) });
     res.status(201).json({ id: row.id });
   });
 
@@ -226,15 +297,28 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
     const r = await readRule(req, existing);
     if (r.error) return res.status(r.status || 400).json({ error: r.error });
+    // Bedenkzeit nur, wenn sich am Riskanten etwas ändert (Auslöser, Bedingungen, Aktionen, Kunde,
+    // Einschalten). Name, Abstand, Deckel halten nicht. Eine noch wartende Bedenkzeit gilt der alten
+    // Fassung: mit Audit abbrechen (die Zeile wird unten ohnehin neu geschrieben).
+    const changed = r.enabled && riskyChange(existing, r);
+    const risk = changed ? await ruleRisk(r.customerId, r.actions, true) : null;
+    if (existing.hold_id && (risk || changed || !r.enabled)) {
+      await rmmHold.cancelHold(pool, existing.hold_id, { user: currentUser(req), reason: "durch eine neuere Änderung ersetzt", logAudit });
+    }
+    const keepHold = existing.hold_id && !(risk || changed || !r.enabled) ? existing.hold_id : null;
     // Kundenwechsel: geheime Werte hängen per AAD am Kunden — neu versiegelt mit dem neuen Kunden.
-    const row = (await pool.query(
+    const update = async (holdId) => (await pool.query(
       `UPDATE rmm_automation_rules SET customer_id = $2, name = $3, description = $4, enabled = $5, trigger = $6::jsonb, conditions = $7::jsonb,
               actions = $8::jsonb, secret_args = $9, cooldown_minutes = $10, max_per_hour = $11, stop_on_error = $12, run_in_maintenance = $13,
-              updated_by = $14, updated_at = now()
+              updated_by = $14, updated_at = now(),
+              hold_id = (SELECT id FROM rmm_holds WHERE id = $15::int AND status = 'waiting')
         WHERE id = $1 RETURNING *`,
       [existing.id, r.customerId, r.name, r.description, r.enabled, JSON.stringify(r.trigger), JSON.stringify(r.conditions), JSON.stringify(r.actions),
-       engine.sealSecrets(r.customerId, r.secrets), r.cooldownMinutes, r.maxPerHour, r.stopOnError, r.runInMaintenance, currentUser(req)])).rows[0];
-    await auditRule(req, "automation-rule-updated", row, describe(r));
+       engine.sealSecrets(r.customerId, r.secrets), r.cooldownMinutes, r.maxPerHour, r.stopOnError, r.runInMaintenance, currentUser(req), holdId])).rows[0];
+    const held = risk ? await holdRule(req, r, update) : null;
+    const row = held ? held.result : await update(keepHold);
+    await auditRule(req, "automation-rule-updated", row, `${describe(r)}${held ? " · in der Bedenkzeit" : ""}`);
+    if (held) return res.status(202).json({ ok: true, ...rmmHold.heldResponse(held.hold) });
     res.json({ ok: true });
   });
 
@@ -246,14 +330,29 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden ändert nur, wer das Recht rmm.mass.unlimited hat." });
     if (typeof (req.body || {}).enabled !== "boolean") return res.status(400).json({ error: "enabled fehlt." });
     // Einschalten setzt die Aktionen in Gang — dieselbe Rechteprüfung wie Ändern (Review rl-w1). Ausschalten geht immer.
-    if (req.body.enabled && !existing.enabled) {
+    const turningOn = req.body.enabled && !existing.enabled;
+    if (turningOn) {
       const missing = missingActionPerm(req, existing.actions);
       if (missing) return res.status(403).json({ error: missing });
+      // Ablehnend vor dem Speichern: eine ältere Regel oder ein inzwischen geänderter Job darf keine Schleife ergeben.
+      const loop = await loopError(existing);
+      if (loop) return res.status(400).json({ error: loop });
     }
-    const row = (await pool.query(
-      `UPDATE rmm_automation_rules SET enabled = $2, updated_by = $3, updated_at = now() WHERE id = $1 RETURNING *`,
-      [existing.id, req.body.enabled, currentUser(req)])).rows[0];
-    await auditRule(req, req.body.enabled ? "automation-rule-enabled" : "automation-rule-disabled", row, req.body.enabled ? "eingeschaltet" : "ausgeschaltet");
+    // Ausschalten bricht eine wartende Bedenkzeit ab (mit Audit) — sie gälte sonst einer Regel, die aus ist.
+    if (!req.body.enabled && existing.hold_id) {
+      await rmmHold.cancelHold(pool, existing.hold_id, { user: currentUser(req), reason: "Regel ausgeschaltet", logAudit });
+    }
+    const write = async (holdId) => (await pool.query(
+      `UPDATE rmm_automation_rules SET enabled = $2, updated_by = $3, updated_at = now(),
+              hold_id = CASE WHEN $4::int IS NOT NULL THEN $4::int WHEN $2 THEN hold_id ELSE NULL END
+        WHERE id = $1 RETURNING *`,
+      [existing.id, req.body.enabled, currentUser(req), holdId])).rows[0];
+    const risk = turningOn ? await ruleRisk(existing.customer_id, existing.actions, true) : null;
+    const held = risk ? await holdRule(req, existing, write) : null;
+    const row = held ? held.result : await write(null);
+    await auditRule(req, req.body.enabled ? "automation-rule-enabled" : "automation-rule-disabled", row,
+      req.body.enabled ? `eingeschaltet${held ? " · in der Bedenkzeit" : ""}` : "ausgeschaltet");
+    if (held) return res.status(202).json({ ok: true, enabled: row.enabled, ...rmmHold.heldResponse(held.hold) });
     res.json({ ok: true, enabled: row.enabled });
   });
 
@@ -262,6 +361,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const existing = await loadRule(intId(req.params.id));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
     if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden löscht nur, wer das Recht rmm.mass.unlimited hat." });
+    if (existing.hold_id) await rmmHold.cancelHold(pool, existing.hold_id, { user: currentUser(req), reason: "Regel gelöscht", logAudit });
     await pool.query(`DELETE FROM rmm_automation_rules WHERE id = $1`, [existing.id]);
     await auditRule(req, "automation-rule-deleted", existing, `${R.triggerLabel(existing.trigger.event)} → ${R.describeActions(existing.actions)}`);
     res.json({ ok: true });

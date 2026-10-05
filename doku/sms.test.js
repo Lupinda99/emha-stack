@@ -103,6 +103,26 @@ test("Versand: Fehler ohne Token und ohne volle Rufnummer im Protokoll; Teilfehl
   await assert.rejects(sms.sendSms(["+491701234567"], "x", { env: ENV, fetchImpl: async () => { throw new Error("ECONNRESET tok-geheim-123"); } }), (err) => !err.message.includes("tok-geheim-123"));
 });
 
+// Review rl-w1, Befund 10: ein Provider-Schlüssel in der Query von SMS_GATEWAY_URL steht nie in einer Meldung.
+test("Versand: Query-Werte der Gateway-Adresse (Provider-Schlüssel) in jedem Fehlertext maskiert", async () => {
+  const env = { ...ENV, SMS_GATEWAY_URL: "https://gateway.example.test/sms?key=qk-geheim%2B987&user=konto-4711&f=1" };
+  const echo = async (url) => ({ ok: false, status: 403, text: async () => `abgelehnt: ${url} key=qk-geheim+987 user konto-4711 ${"x".repeat(150)}` });
+  await assert.rejects(sms.sendSms(["+491701234567"], "x", { env, fetchImpl: echo }), (err) => {
+    for (const s of ["qk-geheim", "konto-4711", "qk-geheim%2B987"]) assert.ok(!err.message.includes(s), `${s} geschwärzt: ${err.message}`);
+    assert.match(err.message, /HTTP 403/);
+    assert.match(err.message, /gateway\.example\.test\/sms\?key=\*\*\*&user=\*\*\*&f=\*\*\*/, "Adresse nur maskiert");
+    return true;
+  });
+  // fetch-Fehler, der die Adresse nennt; Schlüssel am Ende eines langen Texts wird vor dem Kürzen geschwärzt.
+  const boom = async (url) => { throw new Error(`${"y".repeat(110)} request to ${url} failed`); };
+  await assert.rejects(sms.sendSms(["+491701234567"], "x", { env, fetchImpl: boom }), (err) => !/qk-geheim|konto-47|konto-4/.test(err.message));
+  assert.equal(sms.maskUrl("https://g.example/x?key=abc&b=2"), "https://g.example/x?key=***&b=***");
+  assert.equal(sms.maskUrl("https://g.example/x"), "https://g.example/x");
+  const scrub = sms.scrubber(sms.gatewayConfig(env));
+  assert.equal(scrub("Token tok-geheim-123 und user=konto-4711"), "Token *** und user=***");
+  assert.equal(scrub("f=1 bleibt"), "f=1 bleibt", "kurze Werte sind keine Schlüssel");
+});
+
 test("Nicht eingerichtet: SmsSkip statt Fehler, nichts wird gesendet", async () => {
   let called = false;
   await assert.rejects(sms.sendSms(["+491701234567"], "x", { env: {}, fetchImpl: async () => { called = true; } }), (err) => err instanceof sms.SmsSkip && err.skipped === true && /nicht eingerichtet/.test(err.message));
