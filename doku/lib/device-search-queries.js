@@ -10,6 +10,8 @@ const deviceSearch = require("./device-search");
 // Bewusst schlank und ohne Passwortfelder. `rmm`: der Aufrufer hat rmm.view (Benutzer, Hostname).
 // Jede Zeile trägt `match_reason` (Seriennummer, MAC, Hostname, Benutzer, Tag) oder null bei einem
 // direkten Treffer bzw. ohne Suchbegriff.
+// Ohne rmm.view keine RMM-Angaben (Review Welle I): `last_seen_at`/`last_source` schreibt nur der Agent (Collector – letzter Lauf
+// und Herkunft), `open_alerts` zählt RMM-Alarme, `agent_id` verrät den Agenten. Dann null bzw. '' – die Liste zeigt dazu „–“.
 async function devicesOverview(pool, customerId, { q = "", limit = 100, offset = 0, rmm = false } = {}) {
   const params = [customerId];
   const add = (v) => { params.push(v); return `$${params.length}`; };
@@ -29,13 +31,15 @@ async function devicesOverview(pool, customerId, { q = "", limit = 100, offset =
   const rmmP = add(Boolean(rmm));
   const { rows } = await pool.query(
     `SELECT gd.id, gd.name, gd.geraetetyp, gd.ip_adresse, gd.location_id,
-            gd.last_seen_at, gd.last_source, NULLIF(btrim(gd.os), '') AS os,
+            CASE WHEN ${rmmP}::boolean THEN gd.last_seen_at END AS last_seen_at,
+            CASE WHEN ${rmmP}::boolean THEN gd.last_source ELSE '' END AS last_source,
+            NULLIF(btrim(gd.os), '') AS os,
             COALESCE(l.name, '') AS location_name,
             (SELECT count(*)::int FROM rmm_sync_suggestions s
               WHERE s.general_device_id = gd.id AND s.status = 'pending') AS pending_suggestions,
-            (SELECT count(*)::int FROM rmm_alerts al
-              WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) AS open_alerts,
-            (SELECT a.id FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.status <> 'revoked' LIMIT 1) AS agent_id,
+            CASE WHEN ${rmmP}::boolean THEN (SELECT count(*)::int FROM rmm_alerts al
+              WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) END AS open_alerts,
+            CASE WHEN ${rmmP}::boolean THEN (SELECT a.id FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.status <> 'revoked' LIMIT 1) END AS agent_id,
             -- Fernsteuerungs-Recht, das MeshCentral nicht bestätigen kann (Filter ?filter=fernsteuerung der Attention):
             -- RMM-Angabe, deshalb nur mit rmm.view (sonst immer false).
             (${rmmP}::boolean AND EXISTS (SELECT 1 FROM rmm_remote_grants g JOIN rmm_agents ra ON ra.id = g.agent_id

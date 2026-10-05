@@ -385,7 +385,8 @@ Dialog — nicht in einer Meldung, die du erst wegklicken müsstest.
 **‖ aktiv** (läuft jetzt), **○ geplant** (beginnt später, auch die kommenden Termine einer Serie),
 **↻ Serie** (die Serie selbst, mit ihrem Rhythmus) und **✓ beendet** (mit „Auch beendete anzeigen“).
 Die Liste zeigt höchstens 200 Zeilen. Ist sie länger, steht darunter „Angezeigt werden 200 von n
-Einträgen“; aktive Fenster, Serien und Einzelfenster stehen dann vor den Terminen der Serien, und der
+Einträgen“. Gekürzt werden dann zuerst Serien und ihre geplanten Termine: jedes laufende oder geplante
+Einzelfenster bleibt in der Liste, auch wenn eine Serie für viele Geräte angelegt wurde. Der
 Kundenfilter macht die Liste kürzer.
 Im Zeilenmenü einer Serie:
 
@@ -583,7 +584,8 @@ hängt der Vorfall am Agenten und steht unter **Alarme → Vorfälle**).
 
 **Wo du es siehst**: Geräteseite › Überblick, Karte **Köderdateien** (an/aus und woher, ob der Agent es
 schon kann, offener Vorfall, Treffer der letzten 30 Tage — jeweils mit Zeichen und Wort; bei einem Agenten
-vor 2.8 steht „– Köder erst ab Agent 2.8“ statt „✓ keine Auslösung“, denn dort wird nichts überwacht), die Zeitleiste
+vor 2.8 steht „– Köder erst ab Agent 2.8“ statt „✓ keine Auslösung“ und die Einstellung neutral „– an“ statt grün „✓ an“,
+denn dort wird nichts überwacht), die Zeitleiste
 des Vorfalls (Quelle „Köderdatei“), Alarmliste und „Heute“. Ein **Fehlalarm** (jemand hat die Datei
 geöffnet und gespeichert): Vorfall mit Ergebnis abschließen — das schließt auch den Alarm. Der Agent legt
 einen ausgelösten Köder nach einer Stunde neu; die veränderte Datei bleibt als Beweis liegen. Schaltest du die Köder aus, räumt der Agent sie weg.

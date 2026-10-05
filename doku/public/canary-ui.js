@@ -56,7 +56,10 @@
   function policyHtml(policy, agent) {
     if (!policy) return '<p class="m-0 text-sm muted">Kein Agent an diesem Gerät — Köderdateien legt nur ein Agent ab Version 2.8 an.</p>';
     const on = policy.enabled;
-    const line = `<p class="m-0 text-sm"><span class="${on ? "status-ok" : "status-unknown"}"><span aria-hidden="true">${on ? "✓" : "–"}</span> ${esc(on ? "an" : "aus")}</span>${on ? ` — ${esc(policy.action === "isolate" ? "melden und Gerät isolieren (ab dem zweiten Köder)" : "nur melden")}` : ""} <span class="muted">(${esc(policy.source || "Werkseinstellung")})</span></p>`;
+    // Grün mit „✓“ nur, wenn die Köder auch wirken: bei einem Agenten vor 2.8 ist „an“ nur die Einstellung – neutral „–“, der
+    // Hinweis darunter sagt warum (Browser-Check Welle H/I, Hinweis 8: das grüne „✓ an“ täuschte Schutz vor).
+    const works = on && !(agent && !agent.supported);
+    const line = `<p class="m-0 text-sm"><span class="${works ? "status-ok" : "status-unknown"}"><span aria-hidden="true">${works ? "✓" : "–"}</span> ${esc(on ? "an" : "aus")}</span>${on ? ` — ${esc(policy.action === "isolate" ? "melden und Gerät isolieren (ab dem zweiten Köder)" : "nur melden")}` : ""} <span class="muted">(${esc(policy.source || "Werkseinstellung")})</span></p>`;
     const old = on && agent && !agent.supported
       ? `<p class="m-0 mt-1 text-sm"><span class="status-warn"><span aria-hidden="true">!</span> Agent ${esc(agent.version || "unbekannt")}:</span> Köderdateien gibt es erst ab Agent 2.8 — bis zum Update bleibt das Gerät ohne Köder.</p>`
       : "";

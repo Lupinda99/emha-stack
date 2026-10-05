@@ -75,6 +75,37 @@ test("Import-Abgleich: jeder Abschnitt mit Beschriftung, Werte mit Komma bleiben
   assert.equal(detail("updated", "Import-Abgleich (windows (Server)): os: a → b"), "Import-Abgleich (windows (Server)): Betriebssystem: a → b");
 });
 
+// Review Welle J (niedrig): ein Feldname mitten im Freitext („…, standort: EG“ in den Bemerkungen) begann einen eigenen Abschnitt, und
+// ein Name außerhalb der Feldkarte kam roh mit Wert durch. Jetzt beginnt ein Abschnitt nur mit der Form, die der Abgleich schreibt
+// („ergänzt um …“ oder ein Pfeil), und ein unbekannter Name heißt „Angabe geändert“ ohne Wert.
+test("Import-Abgleich: ein Feldname im Freitext zerlegt die Bemerkungen nicht", () => {
+  assert.equal(
+    detail("updated", "Import-Abgleich (scan): bemerkungen: ergänzt um Drucker im Flur, standort: EG, hinweis: Akku tauschen, os: a → b"),
+    "Import-Abgleich (scan): Bemerkungen: ergänzt um Drucker im Flur, standort: EG, hinweis: Akku tauschen, Betriebssystem: a → b"
+  );
+  // Am Ende des Textes ebenso – und ein bekannter Feldname mit „— → “ bleibt ein eigener Abschnitt.
+  assert.equal(
+    detail("updated", "Import-Abgleich (scan): serial: — → SN-1, bemerkungen: ergänzt um Raum 2, name: Empfang"),
+    "Import-Abgleich (scan): Seriennummer: — → SN-1, Bemerkungen: ergänzt um Raum 2, name: Empfang"
+  );
+  // Ein Zugangsdaten-Name im Freitext bleibt verdeckt (lieber zu wenig zeigen).
+  const secret = detail("updated", "Import-Abgleich (scan): bemerkungen: ergänzt um Login, passwort: hunter2");
+  assert.equal(secret, "Import-Abgleich (scan): Bemerkungen: ergänzt um Login, Zugangsdaten geändert");
+  assert.ok(!/hunter2/.test(secret));
+});
+
+test("Import-Abgleich: ein Feld außerhalb der Feldkarte zeigt weder Namen noch Wert – am Anfang, mittendrin und ganz ohne Abschnitt", () => {
+  const first = detail("updated", "Import-Abgleich (scan): interne_spalte: — → geheim, name: PC-1 → PC-2");
+  assert.equal(first, "Import-Abgleich (scan): Angabe geändert, Name: PC-1 → PC-2");
+  const middle = detail("updated", "Import-Abgleich (scan): name: PC-1 → PC-2, interne_spalte: alt → geheim, andere_spalte: — → x");
+  assert.equal(middle, "Import-Abgleich (scan): Name: PC-1 → PC-2, Angabe geändert", "zwei unbekannte hintereinander: ein Hinweis");
+  const none = detail("updated", "Import-Abgleich (scan): irgendein Text ohne Abschnitt");
+  assert.equal(none, "Import-Abgleich (scan): Angabe geändert");
+  for (const out of [first, middle, none]) assert.ok(!/interne_spalte|andere_spalte|geheim|irgendein/.test(out), out);
+  // Ein bekannter Abschnitt mit unbekanntem Text davor: der Text davor zählt als unbekannte Angabe.
+  assert.equal(detail("updated", "Import-Abgleich (scan): Vorspann, os: a → b"), "Import-Abgleich (scan): Angabe geändert, Betriebssystem: a → b");
+});
+
 // --- Kennwort aufgedeckt (secret-routes.js) ----------------------------------------------------------------------------------
 
 test("Kennwort angezeigt/kopiert: ohne Tabelle und Spalte in Klammern", () => {

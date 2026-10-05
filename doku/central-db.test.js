@@ -315,5 +315,19 @@ if (!enabled) {
     const e = await customer("Ein Agent e.K.");
     await agent(e.cid, { host: "EINZEL" });
     assert.equal((await meshOf(e)).problem, "1 Agent ohne Geräteeintrag nicht abgleichbar (Fernsteuerung)");
+
+    // Review Welle J (niedrig): gezählt wird je Zeile der Geräteliste. Zwei Agenten am selben Gerät (der alte entzogen, der neue aktiv –
+    // beide mit offenem Recht) sind EIN Gerät (vorher „2 Geräte“); ein gleichnamiger Agent ohne Eintrag ist eine eigene Zeile und trägt
+    // als einziger den Zusatz (vorher über den Namen zugeordnet – beide trugen ihn).
+    const f = await customer("Doppel GmbH");
+    const oldAgent = await agent(f.cid, { host: "PC-DOPPEL", deviceName: "PC-DOPPEL", status: "revoked", retired: true });
+    const gdId = (await db.pool.query(`SELECT general_device_id FROM rmm_agents WHERE id = $1`, [oldAgent])).rows[0].general_device_id;
+    const newAgent = await agent(f.cid, { host: "PC-DOPPEL-NEU" });
+    await db.pool.query(`UPDATE rmm_agents SET general_device_id = $1 WHERE id = $2`, [gdId, newAgent]);
+    await agent(f.cid, { host: "PC-DOPPEL" });
+    const doppel = await meshOf(f);
+    assert.equal(doppel.problem, "2 Geräte nicht abgleichbar (Fernsteuerung), davon 1 Agent ohne Geräteeintrag");
+    assert.equal(doppel.object.label, "PC-DOPPEL, PC-DOPPEL (Agent ohne Geräteeintrag)");
+    assert.equal(doppel.action.url, `https://doku.example.test/?customer=${f.central}#/fernsteuerung`);
   });
 }

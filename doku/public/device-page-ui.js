@@ -121,7 +121,10 @@
   const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
   // Zustand für Streifen und Statuszeile (Zeichen + Wort, nie nur Farbe). fleet = Zeile aus dem
   // Lagebild (lib/rmm-fleet.js), contact = online|stale|never|offline aus dem Agenten.
-  function healthOf({ hasAgent, pending, fleet, contact, worstAlert }) {
+  // rmm === false (Aufrufer ohne rmm.view): die Liste kennt weder Agent noch Alarme – kein „ohne Agent“, das nur das fehlende
+  // Recht verdeckt, sondern neutral der Grund (wie der Kopf der Geräteseite, Review Welle I).
+  function healthOf({ hasAgent, pending, fleet, contact, worstAlert, rmm }) {
+    if (rmm === false) return { st: "st-none", sign: "–", word: "nur mit RMM-Recht" };
     if (!hasAgent) return { st: "st-none", sign: "–", word: "ohne Agent" };
     if (pending) return { st: "st-warn", sign: "!", word: "wartet auf Freigabe" };
     if (fleet && fleet.state) {
@@ -1192,6 +1195,7 @@ function dpInfoCardHtml(ctx) {
   const m = ctx.data ? ctx.data.metrics : null;
   const inv = ctx.data && ctx.data.liveInventory ? ctx.data.liveInventory.server || {} : {};
   const agentText = a ? `${a.agent_version || "?"}${a.service_mode ? " · als Dienst" : " · geplante Aufgabe"} · ${agentContact(a).label}` : "";
+  const seen = d && ctx.rmm && d.last_seen_at ? d.last_seen_at : null;
   const general = d ? [
     dpKv("Betriebssystem", d.os || inv.os),
     dpKv("Hersteller / Modell", [inv.manufacturer, inv.model].filter(Boolean).join(" ")),
@@ -1205,8 +1209,10 @@ function dpInfoCardHtml(ctx) {
     m ? dpKv("Angemeldet", m.logged_on_user || "niemand") : "",
     m ? dpKv("Laufzeit", uptimeText(m.uptime_seconds)) : "",
     dpClockSkew(m),
-    dpKv("Zuletzt gemeldet", d.last_seen_at ? window.stackFormat.dateTime(d.last_seen_at) : ""),
-    dpKv("Quelle", d.last_source),
+    // Letzter Lauf und Herkunft schreibt nur der Agent (Collector): ohne rmm.view nicht (der Server lässt sie dann schon weg,
+    // Review Welle I – hier zusätzlich, falls ein älterer Server sie noch liefert).
+    seen ? dpKv("Zuletzt gemeldet", window.stackFormat.dateTime(d.last_seen_at)) : "",
+    ctx.rmm ? dpKv("Quelle", d.last_source) : "",
     // Ohne Agent und im Abgleich als „ohne Agent (begründet)" markiert: Zeichen, Wort und Grund (Paket P6).
     dpKv("Agent", agentText || (d.rmm_exempt ? `○ bewusst ohne Agent — ${d.rmm_exempt_reason || ""}` : "")),
   ] : [
@@ -1239,7 +1245,7 @@ function dpInfoCardHtml(ctx) {
     </dl>
     <div class="dp-ov-tickets"><p class="kv-subhead text-xs muted mb-1 mt-2">Tickets</p><div id="dp-ov-tickets">${loadingTextHtml("Lädt Tickets...")}</div></div>` : "";
   return `<section class="card is-fill dp-info">
-    <div class="card-head"><h2>Informationen zum Gerät</h2>${d && d.last_seen_at ? `<span class="card-meta">Stand ${escapeHtml(window.stackFormat.dateTime(d.last_seen_at))}</span>` : ""}</div>
+    <div class="card-head"><h2>Informationen zum Gerät</h2>${seen ? `<span class="card-meta">Stand ${escapeHtml(window.stackFormat.dateTime(seen))}</span>` : ""}</div>
     <div class="card-scroll">
       <dl class="kv-list">${general.join("")}</dl>
       ${security}${net}${backup}${doc}

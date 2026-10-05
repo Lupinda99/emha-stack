@@ -160,7 +160,7 @@ test("Hinweis bei gekappter Liste: nur wenn der Server truncated meldet, mit Zah
   const html = U.truncatedNoteHtml({ items: new Array(200).fill({}), total: 437, truncated: true });
   assert.match(html, /role="note"/);
   assert.match(html, /Angezeigt werden 200 von 437 Einträgen/);
-  assert.match(html, /Einzelfenster stehen vor den Terminen der Serien/);
+  assert.match(html, /Einzelfenster gehen vor, gekürzt werden zuerst Serien und ihre Termine/);
   assert.match(html, /Kundenfilter/);
   assert.match(U.truncatedNoteHtml({ items: [{}, {}], truncated: true }), /2 von 2 Einträgen/, "ohne total nicht NaN");
 });

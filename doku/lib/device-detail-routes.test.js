@@ -13,11 +13,12 @@ const deviceAudit = require("./device-audit");
 const DEVICE = {
   id: 12, customer_id: 7, name: "PC-12", geraetetyp: "PC", os: "Windows 11", ip_adresse: "10.0.0.12", mac_adresse: "",
   username: "admin", passwort: "geheim-chiffrat", bemerkungen: "Hinter dem Tresen", location_name: "Büro", customer_name: "Musterbau GmbH",
+  last_seen_at: "2026-10-02T07:00:00Z", last_source: "Collector",
 };
 const METRICS = { cpu_percent: 7, mem_percent: 56, mem_total_gb: 16, disks: [{ drive: "C:", totalGb: 476, freeGb: 201 }], defender_ok: true, firewall_ok: true, bitlocker: "On", logged_on_user: "DEMO\\pc-vogel" };
 const AGENT = { id: 5, hostname: "PC-12", customer_id: 7, agent_version: "2.7.0", status: "active", service_mode: true, clock_offset_seconds: 30 };
 const ALERTS = [{ id: 1, title: "Neustart ausstehend", detail: "", severity: "warning", status: "open", opened_at: "2026-10-01T09:00:00Z", acknowledged_by: null }];
-const SUGGESTION = { id: 3, general_device_id: 12, agent_id: 5, field: "os", old_value: "Windows 10", new_value: "Windows 11", status: "pending", agent_hostname: "PC-12" };
+const SUGGESTION = { id: 3, general_device_id: 12, agent_id: 5, field: "os", old_value: "Windows 10", new_value: "Windows 11", status: "pending" };
 const DOKU_AUDIT = { action: "updated", detail: "Standort gesetzt: Büro", actor: "tech", created_at: "2026-10-02T08:00:00Z", entity_type: "general_device" };
 const RMM_AUDIT = { action: "command-created", detail: "RUN_POWERSHELL Get-Service", actor: "tech", created_at: "2026-10-02T09:00:00Z", entity_type: "rmm_commands" };
 
@@ -104,6 +105,26 @@ test("mit rmm.view: Messwerte, offene Alarme und der volle Verlauf mit Befehlen 
   assert.equal(b.agent.agent_version, "2.7.0");
   assert.equal(b.liveInventory.collector_version, "2.7.0");
   assert.equal(b.suggestions.length, 1);
+  // Letzter Lauf und Herkunft (schreibt nur der Agent) mit dem Recht wie bisher.
+  assert.equal(b.device.last_seen_at, "2026-10-02T07:00:00Z");
+  assert.equal(b.device.last_source, "Collector");
+});
+
+// Review Welle I (niedrig): ohne rmm.view zeigte die Info-Karte „Zuletzt gemeldet“/„Quelle: Collector“ und „Stand …“ weiter den
+// letzten Lauf des Collectors – beides schreibt nur der Agent. Die Vorschläge trugen den Rechnernamen ihres Agenten (agent_hostname),
+// den keine Oberfläche zeigt.
+test("ohne rmm.view: keine Collector-Zeit und -Herkunft am Gerät; Vorschläge ohne Rechnernamen des Agenten, mit und ohne Recht", async () => {
+  const { app, pool } = setup({ allowed: ["doku.write"] });
+  const b = (await call(app)).body;
+  assert.equal(b.device.last_seen_at, null);
+  assert.equal(b.device.last_source, "");
+  assert.ok(!JSON.stringify(b).includes("Collector"), "Herkunft „Collector“ steht nirgends in der Antwort");
+  assert.equal(b.device.name, "PC-12", "die Dokumentation bleibt");
+  for (const c of pool.calls) assert.doesNotMatch(c.sql, /rmm_agents|agent_hostname/, "ohne Recht keine Abfrage am Agenten, auch nicht für die Vorschläge");
+  const withRmm = setup({ allowed: ["rmm.view"] });
+  await call(withRmm.app);
+  const sugg = withRmm.pool.calls.find((c) => /FROM rmm_sync_suggestions/.test(c.sql));
+  assert.doesNotMatch(sugg.sql, /rmm_agents|agent_hostname/, "der Rechnername des Agenten ist ungenutzt und bleibt draußen");
 });
 
 test("ohne rmm.view: keine Messwerte, keine Alarme, kein Befehls-Verlauf – und keine einzige RMM-Abfrage", async () => {
@@ -217,4 +238,13 @@ test("Verlauf trägt je Eintrag das Wort aus lib/rmm-overview-text.js (label), m
       assert.notEqual(r.label, r.action, "nie der rohe Schlüssel");
     }
   }
+});
+
+test("GET /api/general-devices/:id/suggestions (server.js): Vorschläge ohne Rechnernamen des Agenten, wie die Geräteseite", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "server.js"), "utf8");
+  const start = src.indexOf('app.get("/api/general-devices/:id/suggestions"');
+  assert.ok(start > 0, "Route gefunden");
+  const block = src.slice(start, src.indexOf("});", start));
+  assert.ok(block.includes("FROM rmm_sync_suggestions s"), block);
+  assert.ok(!block.includes("rmm_agents") && !block.includes("agent_hostname"), "kein Rechnername des Agenten ohne rmm.view");
 });
