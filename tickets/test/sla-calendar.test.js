@@ -234,7 +234,9 @@ test("SLA-Pause in Geschäftszeit: pausierte Geschäftszeit wird gespeichert, Fr
   assert.ok(ticketRow(t).sla_paused_at, "Pause läuft");
   // Pause auf letzten Freitag 16:00 (Berlin) zurückdatieren: über ein Wochenende hinweg
   const pausedAt = Date.now() - 9 * 24 * HOUR;
-  db().prepare("UPDATE tickets SET sla_paused_at = ?, sla_response_due_at = ?, sla_resolve_due_at = ? WHERE id = ?").run(pausedAt, pausedAt + 3 * HOUR, pausedAt + 30 * HOUR, t);
+  // Lösungsfrist weit nach vorn: mit pausedAt + 30 h landete die verschobene Frist je nach Wochentag
+  // genau auf „jetzt“, galt beim Prioritätswechsel als verletzt (keepBreaches) und blieb stehen.
+  db().prepare("UPDATE tickets SET sla_paused_at = ?, sla_response_due_at = ?, sla_resolve_due_at = ? WHERE id = ?").run(pausedAt, pausedAt + 3 * HOUR, pausedAt + 30 * 24 * HOUR, t);
   const before = ticketRow(t);
   await call("PATCH", `/api/tickets/${t}`, { body: { status: "offen" } });
   const after1 = ticketRow(t);
