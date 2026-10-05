@@ -33,6 +33,7 @@ const commandBus = require("./lib/command-bus");
 const commandGuard = require("./lib/command-guard");
 const rmmHold = require("./lib/rmm-hold");
 const overviewText = require("./lib/rmm-overview-text");
+const deviceAudit = require("./lib/device-audit");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
 const assistantForeign = require("./lib/assistant-foreign");
@@ -2503,6 +2504,7 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
   const customerId = req.params.id;
   const customerRes = await pool.query(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const recentRmmFilter = deviceAudit.feedWhere({ rmm: hasPermission(req, "rmm.view") });
 
   const [locationsRes, countsRes, unassignedRes, typesRes, expiringRes, recentRes, tagsRes] = await Promise.all([
     pool.query(
@@ -2566,9 +2568,11 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
        ORDER BY ablaufdatum ASC LIMIT 8`,
       [customerId]
     ),
+    // „Letzte Änderungen": ohne rmm.view keine RMM-Einträge (Befehle, Alarme, Agenten …) — dieselbe Regel wie
+    // der Verlauf auf der Geräteseite (lib/device-audit.js), im SQL, damit trotzdem acht Zeilen kommen.
     pool.query(
       `SELECT id, entity_type, entity_name, action, detail, result, actor, created_at FROM audit_log
-       WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 8`,
+       WHERE customer_id = $1${recentRmmFilter ? ` AND ${recentRmmFilter}` : ""} ORDER BY created_at DESC LIMIT 8`,
       [customerId]
     ),
     pool.query(
@@ -6701,6 +6705,9 @@ app.get("/api/audit-log", async (req, res) => {
   const params = [];
   if (customerId) { params.push(customerId); where.push(`customer_id = $${params.length}`); }
   if (requestId) { params.push(requestId); where.push(`request_id = $${params.length}`); }
+  // Ohne rmm.view keine RMM-Einträge (Befund F1, Nachzug rp): dieselbe Regel wie der Verlauf der Geräteseite.
+  const rmmFilter = deviceAudit.feedWhere({ rmm: hasPermission(req, "rmm.view") });
+  if (rmmFilter) where.push(rmmFilter);
   params.push(AUDIT_LOG_PAGE_SIZE, offset);
   const { rows } = await pool.query(
     `SELECT * FROM audit_log ${where.length ? "WHERE " + where.join(" AND ") : ""}
