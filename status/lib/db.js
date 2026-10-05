@@ -384,6 +384,16 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Paket rp-stack (2026-10-05), rein additiv: ein Heartbeat-Signal kann jetzt auch „gescheitert“
+  // melden (backup.sh im Fehlerzweig, bin/heartbeat.js --fail, /h/<token>?fail=1). Bestehende
+  // Zeilen gelten als Erfolg (Vorgabe 1).
+  {
+    version: 17,
+    up: (db) => {
+      const cols = db.prepare("PRAGMA table_info(heartbeat_state)").all().map((c) => c.name);
+      if (!cols.includes("last_beat_ok")) db.exec("ALTER TABLE heartbeat_state ADD COLUMN last_beat_ok INTEGER NOT NULL DEFAULT 1");
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne
