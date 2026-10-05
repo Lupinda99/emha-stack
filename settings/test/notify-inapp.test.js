@@ -137,3 +137,20 @@ test("Nahtstellen R3: channels [\"inapp\"] füllt nur den Posteingang (App mit e
     assert.equal(bad.status, 400, JSON.stringify(channels));
   }
 });
+
+test("notify: Auslöser als E-Mail (doku) bekommt auch keinen Posteingangseintrag; notifyActor-Ereignis schon", async () => {
+  pushed.length = 0;
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ actor: "Anna@Example.test", recipients: { groups: ["tool-tickets"] } }) });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  await app.settleInbox();
+  assert.deepEqual(pushed[0].users.sort(), ["b.keller", "ben", "carl"], "anna (Auslöser per E-Mail) fehlt");
+
+  pushed.length = 0;
+  const hold = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: {
+    app: "doku", event: "doku.rmm_hold", actor: "anna@example.test", recipients: { groups: ["tool-tickets"] },
+    subject: "Bedenkzeit", text: "Eine riskante RMM-Aktion wartet.", dedupeKey: "inapp-actor-mail",
+  } });
+  assert.equal(hold.status, 200, JSON.stringify(hold.data));
+  await app.settleInbox();
+  assert.ok(pushed[0].users.includes("anna"), "notifyActor: Auslöser bekommt die Glocke trotzdem");
+});
