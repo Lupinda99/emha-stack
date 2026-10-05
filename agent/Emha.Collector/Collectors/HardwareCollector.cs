@@ -114,8 +114,11 @@ internal static class HardwareCollector
         return (info, parts);
     }
 
+    // LongRunning = je Teil ein eigener Thread statt des Threadpools: die Teile blockieren (WMI, dsregcmd,
+    // PowerShell, Ereignisprotokoll), und auf einem Server mit ein, zwei Kernen gibt der Pool zusätzliche Threads
+    // nur nach und nach frei — die letzten Teile starteten dann erst kurz vor dem Budget und blieben leer.
     private static Task<T?> Run<T>(string key, Func<T?> part, ConcurrentDictionary<string, string> notes) where T : class =>
-        Task.Run(() =>
+        Task.Factory.StartNew(() =>
         {
             try
             {
@@ -126,7 +129,7 @@ internal static class HardwareCollector
                 notes.TryAdd(key, Reason(ex));
                 return null;
             }
-        });
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     // Gründe in Worten — ohne Stapel und ohne Pfade.
     internal static string Reason(Exception ex) => ex switch
