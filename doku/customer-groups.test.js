@@ -85,6 +85,25 @@ test("Spiegel: unbekannter Kunde hält den Zeiger zurück (kommt beim nächsten 
   assert.deepEqual(db.of(1), ["g1"]);
 });
 
+// Review rl-w1, Befund 8: ein Kunde, den doku nie anlegen wird, darf den Zeiger nicht für immer halten.
+test("Spiegel: Kunde im Papierkorb des Kundenstamms oder seit über einer Stunde unbekannt hält den Zeiger nicht", async () => {
+  const now = Date.UTC(2026, 9, 5, 10, 0, 0);
+  const db = fakeDb([{ id: 1, central: "c1" }]);
+  const run = (extra) => sync.apply(db, { groups: [G("g1", "A")], customers: [{ id: "c1", version: 5, groups: [G("g1", "A")] }, extra] }, { cursor: 2, now });
+  let r = await run({ id: "c9", version: 4, deletedAt: now - 1000, updatedAt: now - 1000, groups: [] });
+  assert.equal(r.held, false, "Papierkorb: legt der Kunden-Abgleich nie an");
+  assert.equal(r.cursor, 5);
+  r = await run({ id: "c9", version: 4, updatedAt: now - sync.HOLD_MAX_MS - 1, groups: [G("g1", "A")] });
+  assert.equal(r.held, false, "seit über einer Stunde nicht angelegt → kommt nicht von selbst");
+  assert.equal(r.cursor, 5);
+  r = await run({ id: "c9", version: 4, updatedAt: now - 60 * 1000, groups: [G("g1", "A")] });
+  assert.equal(r.held, true, "frisch angelegt: der Kunden-Abgleich folgt gleich");
+  assert.equal(r.cursor, 3);
+  r = await run({ id: "c9", version: 4, groups: [G("g1", "A")] });
+  assert.equal(r.held, true, "ohne Zeitangabe wie bisher halten");
+  assert.deepEqual(db.of(1), ["g1"]);
+});
+
 test("Spiegel: Müll im Payload bricht nichts (Farbe, Name, Kennung, Typen)", async () => {
   const db = fakeDb([{ id: 1, central: "c1" }]);
   const r = await sync.apply(db, {

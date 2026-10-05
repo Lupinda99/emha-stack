@@ -10,7 +10,12 @@
 //   - je gelieferter Kunde wird seine Zugehörigkeit ERSETZT (nie ergänzt), also wirken auch Entfernen
 //     und Umbenennen,
 //   - ein Kunde, den doku (noch) nicht kennt, hält den Zeiger zurück: er wird beim nächsten Lauf
-//     erneut geliefert, sobald der Abgleich der Kunden selbst ihn angelegt hat,
+//     erneut geliefert, sobald der Abgleich der Kunden selbst ihn angelegt hat. Nicht halten
+//     (Review rl-w1, Befund 8 — sonst holte jeder Lauf ab ihm neu, für immer): Kunden im Papierkorb
+//     des Kundenstamms (die legt customers-sync.js nie an, „if (!active) continue") und Kunden, deren
+//     letzte Änderung länger als HOLD_MAX_MS zurückliegt — der Kunden-Abgleich läuft jede Minute, was
+//     bis dahin fehlt, kommt nicht von selbst. Wird so ein Kunde später doch angelegt oder aus dem
+//     Papierkorb geholt, liefert ihn seine nächste Änderung (neue Version) mit den Gruppen,
 //   - Endgültig gelöschte und zusammengeführte Kunden verlieren ihre Zuordnung.
 // doku ändert Gruppen nie selbst. Fehler bleiben im Log, der Cache bleibt stehen.
 "use strict";
@@ -20,6 +25,7 @@ const { serviceHeaders } = require("./service-auth");
 const COLORS = ["grau", "blau", "gruen", "gelb", "rot"];
 const NAME_MAX = 60;
 const TIMEOUT_MS = 8000;
+const HOLD_MAX_MS = 60 * 60 * 1000;
 
 function cleanGroup(g, sort) {
   if (!g || typeof g.id !== "string" || !g.id || g.id.length > 64) return null;
@@ -37,7 +43,7 @@ async function upsertGroup(db, g) {
 
 // Antwort des Kundenstamms in die Tabellen schreiben. db: Client mit query() (in einer Transaktion).
 // Rückgabe: { cursor, customers, groups, held } — cursor ist der neue Zeiger.
-async function apply(db, payload, { cursor = 0 } = {}) {
+async function apply(db, payload, { cursor = 0, now = Date.now() } = {}) {
   const customers = Array.isArray(payload && payload.customers) ? payload.customers : [];
   const catalog = Array.isArray(payload && payload.groups) ? payload.groups : null;
   let groupCount = 0;
@@ -58,8 +64,11 @@ async function apply(db, payload, { cursor = 0 } = {}) {
     const local = (await db.query(`SELECT id FROM customers WHERE central_id = $1`, [c.id])).rows[0];
     const gone = Boolean(c.purgedAt || c.mergedInto);
     if (!local) {
-      // Noch nicht angelegt (der Abgleich der Kunden folgt) — nicht darüber hinwegzählen. Ein Kunde, der schon weg ist, braucht nichts.
-      if (!gone && Number.isFinite(version)) heldAt = heldAt === null ? version : Math.min(heldAt, version);
+      // Noch nicht angelegt (der Abgleich der Kunden folgt) — nicht darüber hinwegzählen. Ein Kunde, der schon weg ist,
+      // im Papierkorb liegt oder seit über einer Stunde fehlt, hält nichts (siehe Kopf).
+      const updated = Number(c.updatedAt);
+      const stale = c.updatedAt != null && Number.isFinite(updated) && now - updated > HOLD_MAX_MS;
+      if (!gone && !c.deletedAt && !stale && Number.isFinite(version)) heldAt = heldAt === null ? version : Math.min(heldAt, version);
       continue;
     }
     await db.query(`DELETE FROM customer_group_members WHERE customer_id = $1`, [local.id]);
@@ -136,4 +145,4 @@ function createGroupsSync({ pool, baseUrl, secret, app = "doku", fetchImpl, log 
   return { pull };
 }
 
-module.exports = { apply, createGroupsSync, cleanGroup, COLORS };
+module.exports = { apply, createGroupsSync, cleanGroup, COLORS, HOLD_MAX_MS };
