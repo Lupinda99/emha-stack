@@ -343,6 +343,28 @@ test("Alarm quittieren/auflösen über die Oberflächen-Route; Sonderalarm → 4
   assert.equal((await call(mw, { path: "/alerts/6", headers: TICKETS() })).body.data.resolvable, false);
 });
 
+// Review rl-w1, Befund 3: tickets fragt vor jeder Handlung den Kunden des Ziels ab.
+test("Kundenbindung vor der Handlung: /scope nennt nur den Kunden (Gerät, Alarm, Job; globaler Job null), fremd → 404", async () => {
+  const JOB = (customer) => ({ id: 8, name: "J", steps: [], schedule: { kind: "manual" }, enabled: true, ...(customer ? { customer_id: 3, central_id: "c-musterbau", customer_name: "Musterbau GmbH" } : { customer_id: null }) });
+  let job = JOB(true);
+  const pool = fakePool([...DEVICE_FOUND, [/FROM rmm_alerts al JOIN customers c/, (p) => (p[0] === 5 ? [ALERT(5)] : [])], [/FROM rmm_jobs j/, (p) => (p[1] === 8 || p[0] === 8 ? [job] : [])]]);
+  const { mw, calls } = router({ pool });
+  const want = { centralId: "c-musterbau", name: "Musterbau GmbH" };
+  for (const path of ["/scope/devices/g12", "/scope/devices/a7", "/scope/alerts/5", "/scope/jobs/8"]) {
+    const r = await call(mw, { path, headers: TICKETS() });
+    assert.equal(r.statusCode, 200, path);
+    assert.deepEqual(r.body, { data: { customer: want } }, path);
+  }
+  job = JOB(false);
+  assert.deepEqual((await call(mw, { path: "/scope/jobs/8", headers: TICKETS() })).body, { data: { customer: null } });
+  for (const path of ["/scope/devices/g99", "/scope/devices/kaputt", "/scope/alerts/6", "/scope/alerts/x", "/scope/jobs/9", "/scope/geraete/1"]) {
+    const r = await call(mw, { path, headers: TICKETS() });
+    assert.equal(r.statusCode, 404, path);
+  }
+  assert.equal(calls.dispatch.length, 0, "keine Handlung");
+  assert.equal((await call(mw, { method: "POST", path: "/scope/alerts/5", headers: TICKETS() })).statusCode, 404, "nur GET");
+});
+
 // --- Befehle, Jobs ----------------------------------------------------------------------------------
 test("Befehl: Ausgabe höchstens 16 KB, nur mit dem Recht des Befehlstyps; nie params", async () => {
   const big = "ä".repeat(20000);

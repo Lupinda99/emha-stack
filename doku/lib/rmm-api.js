@@ -1019,6 +1019,31 @@ function rmmApiRouter(deps) {
     res.json({ data: { device: { key: deviceKeyOf(found.deviceId, found.agent && found.agent.id) }, ...policyDto(eff, d.policySettings) } });
   }
 
+  // Kundenbindung VOR einer Handlung (Review rl-w1, Befund 3): tickets fragt hier, bevor es ack/resolve,
+  // eine Geräteaktion, einen Skript- oder Joblauf weitergibt, und handelt nur, wenn der Kunde dort
+  // sichtbar ist. Antwort: nur der Kunde des Ziels (zentrale Kennung + Name), keine Inhalte; ein
+  // globaler Job nennt keinen (customer null). Kein eigenes Recht — tickets hat Bereich und Recht der
+  // Handlung vorher geprüft, und die Antwort verlässt tickets nie. Kundenbindung in SQL wie überall.
+  async function scope(req, res, kind, raw) {
+    if (kind === "devices") {
+      let decoded = raw;
+      try { decoded = decodeURIComponent(raw); } catch { decoded = ""; }
+      const ref = parseDeviceRef(decoded);
+      const found = ref ? await loadDevice(ref) : null;
+      if (!found) return fail(res, 404, "not_found", "Gerät nicht gefunden.");
+      return res.json({ data: { customer: customerRef(found.customer) } });
+    }
+    const id = intId(raw);
+    if (kind === "alerts") {
+      const a = id ? await loadAlert(id) : null;
+      if (!a) return fail(res, 404, "not_found", "Alarm nicht gefunden.");
+      return res.json({ data: { customer: customerRef(a) } });
+    }
+    const job = id ? await loadJob(id) : null;
+    if (!job) return fail(res, 404, "not_found", "Job nicht gefunden.");
+    return res.json({ data: { customer: job.customer_id ? customerRef(job) : null } });
+  }
+
   async function customerRmm(req, res, central) {
     if (!permit(req, res, "rmm.view")) return;
     const c = (await pool().query(
@@ -1049,6 +1074,7 @@ function rmmApiRouter(deps) {
     ["GET", /^\/jobs\/([^/]+)$/, (req, res, m) => withInt(res, m[1], "Job", (id) => jobOne(req, res, id))],
     ["POST", /^\/jobs\/([^/]+)\/run$/, (req, res, m) => withInt(res, m[1], "Job", (id) => jobRun(req, res, id))],
     ["GET", /^\/customers\/([A-Za-z0-9_-]{1,64})\/rmm$/, (req, res, m) => customerRmm(req, res, m[1])],
+    ["GET", /^\/scope\/(devices|alerts|jobs)\/([^/]+)$/, (req, res, m) => scope(req, res, m[1], m[2])],
   ];
   function withRef(req, res, raw, fn) {
     let decoded = raw;
