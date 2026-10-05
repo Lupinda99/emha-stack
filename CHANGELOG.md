@@ -6,6 +6,27 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-10-05 – rp-nachzug
+
+Befunde des Browser-Checks der Welle rp auf Produktion (alle vorbestehend) in doku. Keine neuen Routen, Tabellen oder
+Env-Schlüssel, keine Migration. Der Demo-Seed bereinigt beim nächsten Lauf (`node seed-demo.js`, vorher `--dry-run`).
+
+- **doku – Rechte (F1)**: „Letzte Änderungen“ der Kunden-Übersicht und Datenpflege › Änderungsverlauf liefern ohne
+  „RMM ansehen“ keine RMM-Einträge mehr (Befehle wie „Neustart-Rückfrage … · Patch-Engine“, Alarme, Agenten, Richtlinien) —
+  serverseitig, dieselbe Regel wie der Verlauf der Geräteseite (`lib/device-audit.js`).
+- **doku – Gruppenregeln (F2)**: Ja/Nein-Felder (Secure Boot, Neustart ausstehend, Defender, Firewall, Dienst) bekommen im
+  Regel-Editor eine Auswahl ja/nein und nur „ist gleich“, „ist nicht“, „ist leer“; der Server versteht ja/nein, an/aus,
+  true/false, 1/0 und lehnt Unbekanntes mit Grund ab, statt es still als „nein“ zu lesen.
+- **doku – Neustart-Rückfrage (F3)**: an ein Gerät, das über eine Stunde still ist, oder neben einer noch offenen Rückfrage
+  geht keine neue hinaus (bisher alle ~90 Minuten eine weitere samt Verlaufseintrag); die Anfrage wartet mit Grund unter
+  „Letzte Antwort“. Vorhandene Rückfragen und Einträge bleiben.
+- **doku – Demo-Seed (F4)**: erfundene RMM-Daten nur noch an Agenten, die der Seed selbst angelegt hat (MachineGuid aus dem
+  Seed) — ein echter Rechner in einem Demo-Kunden bleibt unberührt (Inventar-Tiefe, Geräte-Ereignisse, Gesundheitsverlauf,
+  Berichtsverlauf). Die Bereinigung löscht Demo-Hardware (Seriennummern „DEMO-…“) an echten Agenten; die Demo-Regel
+  „Gesundheit unter 40“ heißt wie ihr Auslöser „Gesundheit unter 60“.
+- **doku – Compliance-Bericht und Geräteseite**: Standort im Bericht wie in Liste und Geräteseite (Doku-Gerät vor
+  Installationsprofil); „kein TPM“ und Secure Boot „aus“ auf der Geräteseite als Hinweis „!“ wie im Bericht.
+
 ## 2026-10-05 – rp-doku-rest
 
 Restposten der Reviews vom 2026-10-02 (niedrig) in doku. Keine neuen Routen, Tabellen oder Env-Schlüssel, keine Migration.
