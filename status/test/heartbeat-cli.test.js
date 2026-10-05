@@ -126,9 +126,9 @@ test("heartbeatFreshness: ohne lastBeat-Argument unverändert; ok = 0 ist sofort
   assert.match(r.detail, /^Fehlschlag gemeldet .*: kaputt$/);
 });
 
-test("das Image enthält bin/ (Dockerfile kopiert bin und Datei existiert)", () => {
-  const dockerfile = fs.readFileSync(path.join(__dirname, "..", "Dockerfile"), "utf8");
-  assert.match(dockerfile, /^COPY bin \.\/bin$/m);
+// Läuft in der CI im gebauten Image (ohne Dockerfile): dort beweist die Datei, dass bin/ mitkommt.
+// Die Dockerfile-Zeile selbst prüft scripts/test/backup-heartbeat.test.js.
+test("das Image enthält bin/heartbeat.js", () => {
   assert.ok(fs.existsSync(path.join(__dirname, "..", "bin", "heartbeat.js")));
 });
 
