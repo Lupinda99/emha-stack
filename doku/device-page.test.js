@@ -39,7 +39,8 @@ test("Agent ohne Doku-Gerät (agent-<id>): keine Alarme/Aktivitäten/Dokumentati
   const c = { device: false, agent: true, rmm: true, software: true, hyperv: false, tools: ALL_TOOLS, alerts: 0 };
   assert.deepEqual(keys(P.tabsFor(c)), ["ueberblick", "details", "patching", "software", "werkzeuge", "einstellungen"]);
   assert.deepEqual(keys(P.tabsFor(c).find((t) => t.key === "einstellungen").subs), ["agent"]);
-  assert.deepEqual(keys(P.tabsFor(c).find((t) => t.key === "details").subs), ["laufwerke", "netzwerk", "hardware", "benutzer"]);
+  // Betriebssystem und Software (Agent 2.9, Inventar-Tiefe) wie Benutzer: nur mit Agent und rmm.view
+  assert.deepEqual(keys(P.tabsFor(c).find((t) => t.key === "details").subs), ["laufwerke", "netzwerk", "hardware", "benutzer", "system"]);
 });
 
 test("Hyper-V nur für Hosts; Werkzeuge nur mit Recht je Werkzeug, gruppiert", () => {

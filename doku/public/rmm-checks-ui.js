@@ -10,6 +10,11 @@
 let ckState = null;
 // Wie checks.ALWAYS_REPORT_TYPES (Server): neue Checks dieser Arten melden auch in der Wartung.
 const CK_ALWAYS_REPORT_TYPES = new Set(["defender_off", "firewall_off"]);
+// Hardware-Checks (ab Agent 2.9) zählen je Tagesinventar, nicht je Messung: Vorgabe 1 statt 3, sonst käme der
+// Alarm erst nach drei Tagen.
+const ckThresholdHint = (t) => (t && t.hardware
+  ? "Gezählt wird je Inventar — der Agent schickt es einmal am Tag: 1 heißt Alarm mit dem nächsten Inventar, 3 erst nach drei Tagen."
+  : "Der Agent misst etwa alle fünf Minuten: 3 heißt rund 15 Minuten. So löst eine kurze Spitze keinen Alarm aus.");
 
 function ckParamText(meta, c) {
   const def = meta.types[c.type];
@@ -225,7 +230,7 @@ async function ckOpenDialog(c) {
     <div class="field-row">
       <div class="field"><label for="ck-sev">Schwere des Alarms</label><select id="ck-sev">${meta.severities.map((s) => `<option value="${s}"${sel(s, c ? c.severity : "warning")}>${SEVERITY_LABELS[s]}</option>`).join("")}</select></div>
       <div class="field"><label for="ck-th">Alarm nach … Fehlern hintereinander</label><input id="ck-th" type="number" min="1" max="100" required value="${c ? c.failure_threshold : 3}">
-        <span class="hint">Der Agent misst etwa alle fünf Minuten: 3 heißt rund 15 Minuten. So löst eine kurze Spitze keinen Alarm aus.</span></div>
+        <span class="hint" id="ck-th-hint">${escapeHtml(ckThresholdHint(types[type]))}</span></div>
     </div>
     <div class="field"><label for="ck-ticket-mode">Ticket im Service Desk bei Alarm</label><select id="ck-ticket-mode">${ckTicketModeOptionsHtml((c && c.ticket_mode) || "inherit", undefined)}</select>
       <span class="hint">„Kundenvorgabe“ folgt dem Schalter „Automatische Vorgänge“ in der Kundenakte (Vorgabe an); „immer“ und „nie“ gelten unabhängig davon.</span></div>
@@ -287,6 +292,8 @@ async function ckWireForm(form, c) {
   typeSel.addEventListener("change", () => {
     // Neue Checks der Art Defender aus / Firewall aus melden standardmäßig auch in der Wartung.
     if (!c && CK_ALWAYS_REPORT_TYPES.has(typeSel.value)) form.querySelector("#ck-maint").checked = true;
+    if (!c) form.querySelector("#ck-th").value = types[typeSel.value]?.hardware ? "1" : "3";
+    form.querySelector("#ck-th-hint").textContent = ckThresholdHint(types[typeSel.value]);
     form.querySelector("#ck-params").innerHTML = ckParamFieldsHtml(typeSel.value, types[typeSel.value].example || {}, custSel.value);
     applySnmp();
   });

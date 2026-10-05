@@ -18,6 +18,14 @@ const FIELDS = {
   "agent.status":           { label: "Agent-Status", kind: "string" },
   "agent.last_heartbeat_at":{ label: "Letzter Heartbeat", kind: "date" },
   "agent.service_mode":     { label: "Agent läuft als Dienst", kind: "boolean" },
+  // Inventar-Tiefe ab Agent 2.9 (lib/hardware-inventory.js snapshotFields). Werte als Wörter, damit eine Regel
+  // lesbar bleibt; ohne Block (Agent vor 2.9) ist das Feld leer („ist leer“ trifft).
+  "hw.tpm":                 { label: "TPM (bereit, nicht bereit, vorhanden, fehlt)", kind: "string" },
+  "hw.secureBoot":          { label: "Secure Boot an", kind: "boolean" },
+  "hw.entra":               { label: "Entra ID (entra, hybrid, registriert, keine)", kind: "string" },
+  "hw.batteryHealth":       { label: "Akku-Gesundheit %", kind: "number" },
+  "hw.cpuName":             { label: "Prozessor", kind: "string" },
+  "sw.officeVersion":       { label: "Office-Version", kind: "version" },
 };
 const OPERATORS = ["equals", "not_equals", "contains", "less_than", "greater_than", "is_empty", "older_than_minutes"];
 

@@ -40,6 +40,13 @@ const CHECK_TYPES = {
   // Tiefen-Audit A8, P1-5: Uhrzeit des Geräts gegen die Serverzeit (Abweichung beim Empfang der
   // Messwerte, lib/clock-skew.js). Eine falsche Uhr lässt Befehle beim Agenten still verfallen.
   clock_skew:            { label: "Uhrzeit des Geräts weicht um mehr als … Minuten ab", params: { maxSkewMinutes: "number" }, example: { maxSkewMinutes: 5 } },
+  // Agent 2.9 (Inventar-Tiefe, Migration 080): Zustände aus dem täglichen Block hardware (hardware: true) — ein
+  // Urteil je Inventar, deshalb Fehlerschwelle 1. Ohne Block (Agent vor 2.9) kein Urteil, kein Alarm.
+  tpm_missing:           { label: "Kein TPM vorhanden (täglich, ab Agent 2.9)", hardware: true, params: {}, example: {} },
+  secureboot_off:        { label: "Secure Boot aus (täglich, ab Agent 2.9)", hardware: true, params: {}, example: {} },
+  battery_health_below:  { label: "Akku-Gesundheit unter …% (täglich, ab Agent 2.9)", hardware: true, params: { lessThan: "number" }, example: { lessThan: 60 } },
+  // Bisher nur als Prüfskript (Vorlage „BitLocker schützt das Systemlaufwerk“); jetzt direkt aus den Messwerten.
+  bitlocker_off:         { label: "BitLocker auf dem Systemlaufwerk aus", params: {}, example: {} },
   // SNMP-Geräte (snmp: true): gelten für die eingerichteten SNMP-Ziele, nicht für Agenten-Geräte.
   snmp_unreachable:      { label: "SNMP-Gerät antwortet nicht", snmp: true, params: {}, example: {} },
   printer_supply_low:    { label: "Drucker: Verbrauchsmaterial unter …%", snmp: true, params: { lessThan: "number" }, example: { lessThan: 10 } },
@@ -83,6 +90,18 @@ function evaluateSnmp(check, status, now = new Date()) {
   }
 }
 const PROBE_TYPES = Object.keys(CHECK_TYPES).filter((t) => CHECK_TYPES[t].probe);
+const HARDWARE_TYPES = Object.keys(CHECK_TYPES).filter((t) => CHECK_TYPES[t].hardware);
+// Das Inventar kommt täglich; ohne neues seit drei Tagen ist der Zustand unbekannt.
+const HARDWARE_STALE_MS = 3 * 24 * 3600000;
+
+// BitLocker-Wert aus den Messwerten (MetricsCollector.cs übersetzt ProtectionStatus in „Aktiviert“/„Nicht
+// aktiviert“; Rohwerte On/Off/1/0 und „FullyEncrypted“ gelten gleich) — wie compliance.js disk_encryption.
+function bitlockerState(v) {
+  const s = String(v || "").trim();
+  if (["Aktiviert", "On", "1", "FullyEncrypted"].includes(s)) return "on";
+  if (["Nicht aktiviert", "Off", "0"].includes(s) || /decrypt/i.test(s)) return "off";
+  return s ? "unclear" : "unknown";
+}
 
 // Schlüssel einer Probe: gleiche Frage (Typ + Messparameter) = gleicher Schlüssel, auch über
 // mehrere Checks und Kunden hinweg. Schwellen (minCount, maxMs, days, expectStatus) gehören NICHT
@@ -151,9 +170,33 @@ function offlineStamp(agent) {
 
 // Rückgabe { failed, value }. Unbekanntes ist NICHT kaputt: ohne Messwert kein Fehlschlag —
 // sonst würde jedes frisch angelegte Gerät sofort alarmieren.
-function evaluateCheck(check, { metrics, agent, now, scriptResult }) {
+function evaluateCheck(check, { metrics, agent, now, scriptResult, hardware }) {
   const p = check.params || {};
   switch (check.type) {
+    case "tpm_missing": {
+      const t = hardware?.tpm;
+      if (!t || typeof t.present !== "boolean") return { failed: false, value: "nicht ermittelbar" };
+      if (!t.present) return { failed: true, value: "kein TPM" };
+      return { failed: false, value: `TPM${t.version ? ` ${t.version}` : ""} ${t.ready === true ? "bereit" : t.ready === false ? "nicht bereit" : "vorhanden"}` };
+    }
+    case "secureboot_off": {
+      const s = hardware?.secureBoot;
+      if (typeof s !== "boolean") return { failed: false, value: "nicht ermittelbar" };
+      return { failed: !s, value: s ? "an" : "aus" };
+    }
+    case "battery_health_below": {
+      const b = hardware?.battery;
+      if (!b || b.present !== true) return { failed: false, value: b && b.present === false ? "kein Akku" : "nicht ermittelbar" };
+      const h = b.healthPercent;
+      if (!Number.isInteger(h)) return { failed: false, value: "Gesundheit nicht lesbar" };
+      return { failed: h < Number(p.lessThan), value: `${h} %` };
+    }
+    case "bitlocker_off": {
+      const st = bitlockerState(metrics?.bitlocker);
+      if (st === "unknown") return { failed: false, value: "" };
+      if (st === "unclear") return { failed: false, value: `unklar: ${String(metrics.bitlocker).slice(0, 60)}` };
+      return { failed: st === "off", value: st === "off" ? "aus" : "an" };
+    }
     case "disk_free_percent":
       return diskVerdict(metrics, p);
     case "cpu_percent": {
@@ -340,8 +383,16 @@ function offlineVerdict(check, { agent, now, guard }) {
   return r;
 }
 
-function verdict(check, { metrics, agent, now, scriptResult, lastSampleAt = null, offlineGuard = null }) {
+function verdict(check, { metrics, agent, now, scriptResult, lastSampleAt = null, offlineGuard = null, hardware = null }) {
   if (check.type === "agent_offline_minutes") return offlineVerdict(check, { agent, now, guard: offlineGuard });
+  if (HARDWARE_TYPES.includes(check.type)) {
+    // Agent 2.9: gezählt wird je Inventar (sampleAt = Sammelzeit des Blocks). Nie gemeldet → kein Urteil und kein
+    // „unbekannt“, das bei jedem älteren Agenten dauerhaft stünde; veraltet → unbekannt.
+    if (!hardware || !hardware.collected_at) return { failed: false, value: "nicht gemeldet (ab Agent 2.9)", sampleAt: null };
+    const at = new Date(hardware.collected_at);
+    if (!Number.isFinite(at.getTime()) || now - at > HARDWARE_STALE_MS) return { failed: false, unknown: true, value: "unbekannt: kein aktuelles Inventar", sampleAt: null };
+    return { ...evaluateCheck(check, { hardware }), sampleAt: at };
+  }
   if (check.type === "script_check") {
     // Frische wie bei Messwerten: drei Prüfintervalle ohne neues Ergebnis = unbekannt.
     const staleMs = 3 * Math.max(5, Number(check.params?.intervalMinutes) || 15) * 60000;
@@ -477,7 +528,7 @@ function validateCheck(check) {
   }
   if (check.type === "hyperv_vm" && !/^[^\u0000-\u001f]{1,100}$/.test(p.vm)) return "VM-Name fehlt.";
   if (check.type === "snmp_interface_down" && !/^[^\u0000-\u001f]{1,120}$/.test(p.interface)) return "Portname fehlt.";
-  if (["printer_supply_low", "ups_charge_low"].includes(check.type) && !(Number(p.lessThan) >= 1 && Number(p.lessThan) <= 100)) return "Prozent: 1 bis 100.";
+  if (["printer_supply_low", "ups_charge_low", "battery_health_below"].includes(check.type) && !(Number(p.lessThan) >= 1 && Number(p.lessThan) <= 100)) return "Prozent: 1 bis 100.";
   if (check.type === "service_running" && !/^[A-Za-z0-9_.\-]{1,80}$/.test(p.service)) return "Ungültiger Dienstname.";
   if (check.type === "process_running" && !/^[A-Za-z0-9_. \-]{1,100}$/.test(p.process)) return "Ungültiger Prozessname.";
   if (check.type === "disk_free_percent") {
@@ -708,7 +759,7 @@ function templateLibraryIds(key) {
 }
 
 module.exports = {
-  CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS, SNMP_STALE_MS,
+  CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, HARDWARE_TYPES, HARDWARE_STALE_MS, bitlockerState, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS, SNMP_STALE_MS,
   PARAM_FIELDS, ROLE_GROUPS, CHECK_TEMPLATES, OVERRIDABLE_PARAMS, templateLibraryIds,
   ALWAYS_REPORT_TYPES, alwaysReports, templateAlwaysReports,
   diskList, diskVerdict,

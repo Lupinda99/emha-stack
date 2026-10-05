@@ -34,6 +34,15 @@ if (!enabled) {
     db = await freshDb();
     const app = express();
     app.param(["id"], idParam);
+    // Inventar-Tiefe (Agent 2.9, lib/hardware-routes.js): dieselbe Rechte-Quelle wie oben.
+    require("./hardware-routes").register(app, {
+      pool: db.pool,
+      requirePermission: (req, res, name) => {
+        if (permsOf(req).has(name)) return true;
+        res.status(403).json({ error: "Keine Berechtigung." });
+        return false;
+      },
+    });
     detailRoutes.register(app, {
       pool: db.pool,
       getPermissions: (req) => { const set = permsOf(req); return { canViewSecrets: set.has("doku.secrets"), set }; },
@@ -224,5 +233,49 @@ if (!enabled) {
     // Die Überschriften bleiben Wörter (kein Schlüssel).
     const r = await get(`/api/general-devices/${dev}/detail`, []);
     assert.ok(r.body.audit.every((x) => x.label && !/-/.test(x.label)), JSON.stringify(r.body.audit.map((x) => x.label)));
+  });
+
+  // --- Inventar-Tiefe (Agent 2.9, Migration 080): GET /api/rmm/customers/:id/hardware/agents/:agentId -------------
+  test("Hardware-Inventar: nur mit rmm.view, Kundenbindung in SQL, Agent vor 2.9 „nicht gemeldet“, mit Block samt geschätztem Alter", async () => {
+    const q = (sql, params) => db.pool.query(sql, params);
+    const hw = require("./hardware-inventory");
+    const path = `/api/rmm/customers/${ids.customer}/hardware/agents/${ids.agent}`;
+    assert.equal((await get(path, ["doku.write"])).status, 403, "ohne rmm.view kein Inventar");
+    assert.equal((await get(`/api/rmm/customers/${ids.other}/hardware/agents/${ids.agent}`, ["rmm.view"])).status, 404, "fremder Kunde");
+    assert.equal((await get(`/api/rmm/customers/${ids.customer}/hardware/agents/999999`, ["rmm.view"])).status, 404);
+    assert.equal((await get(`/api/rmm/customers/abc/hardware/agents/${ids.agent}`, ["rmm.view"])).status, 400);
+    const none = await get(path, ["rmm.view"]);
+    assert.equal(none.status, 200);
+    assert.equal(none.body.reported, false);
+    assert.equal(none.body.notReported, "nicht gemeldet (ab Agent 2.9)");
+    assert.equal(none.body.agentVersion, "2.7.0");
+    assert.equal(none.body.hardware, null);
+
+    const data = hw.normalizeHardware({
+      bios: { vendor: "LENOVO", version: "1.0", releaseDate: "2022-04-02", smbiosVersion: "3.4", firmwareType: "UEFI" },
+      tpm: { present: true, version: "2.0", ready: true, manufacturer: "INTC" }, secureBoot: true,
+      os: { officeVersion: "16.0.1" }, notes: {}, collectedAt: new Date(Date.now() - 3600000).toISOString(),
+    });
+    await require("./hardware-store").save(db.pool, ids.agent, data);
+    const full = await get(path, ["rmm.view"]);
+    assert.equal(full.body.reported, true);
+    assert.equal(full.body.hardware.tpm.version, "2.0");
+    assert.equal(full.body.hardware.collectedAt, undefined, "Sammelzeit steht in der eigenen Spalte");
+    assert.ok(full.body.collectedAt);
+    assert.equal(full.body.age.source, "bios");
+    assert.match(full.body.age.text, /geschätzt aus dem BIOS-Datum/);
+    // Mit Anschaffungsdatum wird nicht geschätzt.
+    await q(`UPDATE general_devices SET anschaffungsdatum = '2021-06-01' WHERE id = $1`, [ids.dev]);
+    const bought = await get(path, ["rmm.view"]);
+    assert.equal(bought.body.age, null);
+    assert.equal(bought.body.purchaseDate, "2021-06-01");
+    // Gelöschter Kunde: 404
+    await q(`UPDATE customers SET deleted_at = now() WHERE id = $1`, [ids.customer]);
+    try {
+      assert.equal((await get(path, ["rmm.view"])).status, 404);
+    } finally {
+      await q(`UPDATE customers SET deleted_at = NULL WHERE id = $1`, [ids.customer]);
+      await q(`UPDATE general_devices SET anschaffungsdatum = '' WHERE id = $1`, [ids.dev]);
+    }
   });
 }

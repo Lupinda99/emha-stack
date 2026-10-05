@@ -8014,6 +8014,8 @@ rmmMonthlyReportRoutes.register(app, { pool, requirePermission, logAudit, curren
 require("./lib/compliance-routes").register(app, { pool, requirePermission, logAudit, currentUser, pdf: RMM_MONTHLY_REPORT_PDF });
 // Köderdateien lesen (Paket H4): Karte der Geräteseite. Die Meldungen nimmt agent-extras.js an.
 require("./lib/canary-routes").register(app, { pool, requirePermission });
+// Inventar-Tiefe ab Agent 2.9 (Migration 080): Geräteseite › Details. Gespeichert wird im Inventar-Eingang.
+require("./lib/hardware-routes").register(app, { pool, requirePermission });
 const rmmMonthlyReportJob = rmmMonthlyReportRoutes.createMonthlyReportJob({
   listCustomers: () => rmmMonthlyReportRoutes.customersWithAgents(pool),
   buildReport: (customerId, month, opts) => rmmMonthlyReportRoutes.buildMonthlyReport(pool, customerId, month, opts),

@@ -29,6 +29,7 @@
   // Inline-SVG im Strichstil der übrigen Symbole (Schild) — keine Emojis.
   const SHIELD_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/></svg>';
   const AGENT28 = "Liefert der Agent ab Version 2.8.";
+  const AGENT29 = "Liefert der Agent ab Version 2.9.";
   const STATE = {
     ok: { sign: "✓", word: "erfüllt", cls: "status-ok", st: "st-ok" },
     deviation: { sign: "!", word: "Abweichung", cls: "status-warn", st: "st-warn" },
@@ -119,11 +120,13 @@
           <ul class="feed-list">${fulfilled.map(rowHtml).join("")}</ul></details></li>`
         : "");
     const agent28 = items.some((it) => it.state === "unknown" && it.detail && it.detail.hint === "agent28");
+    const agent29 = items.some((it) => it.state === "unknown" && it.detail && it.detail.hint === "agent29");
     return `${open}${head}
       ${figureHtml(d.summary)}
       ${legendHtml(d.summary)}
       <ul class="feed-list mt-2">${rows}</ul>
       ${agent28 ? `<p class="mt-2 mb-0 text-xs muted">${sign("–")} unbekannt: ${esc(AGENT28)} Bis dahin zählt die Regel nicht in den Prozentwert.</p>` : ""}
+      ${agent29 ? `<p class="mt-2 mb-0 text-xs muted">${sign("–")} unbekannt: ${esc(AGENT29)} Bis dahin zählt die Regel nicht in den Prozentwert.</p>` : ""}
       <p class="mt-2 mb-0 text-xs muted">Nur Vergleich: behoben wird nichts automatisch. „Skript ausführen“ öffnet die Skripte des Geräts.</p>
     </section>`;
   }
@@ -147,7 +150,7 @@
     const kpis = `<div class="kpi-grid">
       ${kpiHtml({ value: c.percent === null || c.percent === undefined ? "–" : `${c.percent} %`, label: "Grundschutz", meta: `${c.ok} erfüllt, ${c.deviation} abweichend`, tone: c.percent === null ? "muted" : c.deviation ? "warn" : "ok" })}
       ${kpiHtml({ value: String(c.high || 0), label: "Abweichungen hoch", meta: c.devicesWithDeviation ? `${plural(c.devicesWithDeviation, "Gerät", "Geräte")} mit Abweichungen` : "kein Gerät mit Abweichungen", tone: c.high ? "danger" : "ok" })}
-      ${kpiHtml({ value: String(c.unknown || 0), label: "Unbekannt", meta: c.unknownAgent28 ? `${c.unknownAgent28} ab Agent 2.8` : "zählt nicht", tone: c.unknown ? "muted" : "" })}
+      ${kpiHtml({ value: String(c.unknown || 0), label: "Unbekannt", meta: c.unknownAgent28 || c.unknownAgent29 ? [c.unknownAgent28 ? `${c.unknownAgent28} ab Agent 2.8` : "", c.unknownAgent29 ? `${c.unknownAgent29} ab Agent 2.9` : ""].filter(Boolean).join(", ") : "zählt nicht", tone: c.unknown ? "muted" : "" })}
     </div>`;
     const deviations = (c.deviations || []).length
       ? `<div class="table-scroll mt-3"><table class="data-table is-cards">
@@ -167,7 +170,7 @@
         <caption class="sr-only">Vorgaben mit Zahl der Geräte</caption>
         <thead><tr><th scope="col">Vorgabe</th><th scope="col">Erfüllt</th><th scope="col">Abweichend</th><th scope="col">Unbekannt</th><th scope="col">Gilt aus</th></tr></thead>
         <tbody>${(c.rules || []).map((r) => `<tr>
-          <th scope="row" data-label="Vorgabe">${esc(r.texts && r.texts.length === 1 ? r.texts[0] : r.label)}${r.unknownAgent28 ? `<div class="text-xs fw-normal muted">${esc(`${r.unknownAgent28} unbekannt: ${AGENT28}`)}</div>` : ""}</th>
+          <th scope="row" data-label="Vorgabe">${esc(r.texts && r.texts.length === 1 ? r.texts[0] : r.label)}${r.unknownAgent28 ? `<div class="text-xs fw-normal muted">${esc(`${r.unknownAgent28} unbekannt: ${AGENT28}`)}</div>` : ""}${r.unknownAgent29 ? `<div class="text-xs fw-normal muted">${esc(`${r.unknownAgent29} unbekannt: ${AGENT29}`)}</div>` : ""}</th>
           <td data-label="Erfüllt" class="num">${Number(r.ok)}</td>
           <td data-label="Abweichend" class="num">${Number(r.deviation)}</td>
           <td data-label="Unbekannt" class="num">${Number(r.unknown)}</td>
@@ -312,7 +315,7 @@
     return `<fieldset class="field-group" data-rule-kind="${esc(kind)}">
       <legend>${esc(def.label)}</legend>
       <p class="m-0 text-sm muted">${esc(def.help)}</p>
-      ${def.agent28 ? `<p class="m-0 text-xs muted">${sign("–")} ${esc(def.agent28Note || `${AGENT28} Bis dahin steht der Zustand auf „unbekannt“.`)}</p>` : ""}
+      ${def.agent28 || def.agentNote ? `<p class="m-0 text-xs muted">${sign("–")} ${esc(def.agentNote || def.agent28Note || `${AGENT28} Bis dahin steht der Zustand auf „unbekannt“.`)}</p>` : ""}
       <div class="field"><label for="${id}-state">Soll-Vorgabe</label>
         <select id="${id}-state" data-rule-field="state">
           ${opt("", inheritedText(inherited[kind], catalog), state)}${opt("on", "an", state)}${opt("off", "aus", state)}
@@ -335,7 +338,7 @@
     const def = catalog.ruleKinds[kind];
     const mine = (own || []).find((r) => r.kind === kind);
     const f = fieldOf(kind, catalog);
-    let h = 165 + (def.agent28 ? 45 : 0);
+    let h = 165 + (def.agent28 || def.agentNote ? 45 : 0);
     if (mine && mine.active) h += 65 + (f ? (f.type === "int" ? 130 : 230) : 0);
     return h;
   }

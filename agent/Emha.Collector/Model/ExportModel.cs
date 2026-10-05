@@ -16,7 +16,9 @@ public sealed class ExportRoot
     // 2 = das Format mit vms/printers/dhcpReservations/dnsRecords.
     // 3 = zusätzlich Identitätsfelder und deviceType. Der Parser prüft die Zahl nicht hart, sie ist
     //     für Fehlersuche und für spätere Formatwechsel da.
-    [JsonPropertyName("scriptVersion")] public int ScriptVersion { get; set; } = 3;
+    // 4 = zusätzlich der Block hardware (Agent 2.9, Inventar-Tiefe). Rückwärtskompatibel: ein Server
+    //     ohne Kenntnis des Blocks ignoriert ihn, ein Inventar ohne ihn heißt „älterer Agent“.
+    [JsonPropertyName("scriptVersion")] public int ScriptVersion { get; set; } = 4;
     [JsonPropertyName("collector")] public CollectorInfo Collector { get; set; } = new();
     [JsonPropertyName("server")] public ServerInfo Server { get; set; } = new();
     [JsonPropertyName("network")] public NetworkInfo Network { get; set; } = new();
@@ -31,6 +33,11 @@ public sealed class ExportRoot
     [JsonPropertyName("security")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Core.SecurityInfo? Security { get; set; }
+    // Seit 2.9: Inventar-Tiefe (Core/HardwareParse.cs, agent/README.md Abschnitt 2.9). Fehlt der Block,
+    // ist der Agent älter (oder --skip hardware) — der Server zeigt dann „nicht gemeldet (ab Agent 2.9)".
+    [JsonPropertyName("hardware")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Core.HardwareInfo? Hardware { get; set; }
 }
 
 // Was gelaufen ist und was dabei nicht ging. Steht mit im Export, damit beim Review nachvollziehbar

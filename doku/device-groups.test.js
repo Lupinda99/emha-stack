@@ -51,3 +51,18 @@ test("validateRules", () => {
   assert.match(validateRules({ all: [{ field: "os", operator: "matches", value: "x" }] }), /Operator/);
   assert.match(validateRules("os = server"), /Regeln müssen/);
 });
+
+test("Inventar-Tiefe (Agent 2.9): hw.* und sw.* aus dem Schnappschuss; ohne Block leer", () => {
+  const d = { ...dev, hw: { tpm: "fehlt", secureBoot: false, entra: "hybrid", batteryHealth: 54, cpuName: "Intel(R) Core(TM) i5-6500" }, sw: { officeVersion: "16.0.19127.20264" } };
+  assert.equal(matchesGroup({ all: [{ field: "hw.tpm", operator: "equals", value: "fehlt" }] }, d, now), true);
+  assert.equal(matchesGroup({ all: [{ field: "hw.secureBoot", operator: "equals", value: false }] }, d, now), true);
+  assert.equal(matchesGroup({ all: [{ field: "hw.entra", operator: "equals", value: "Hybrid" }] }, d, now), true);
+  assert.equal(matchesGroup({ all: [{ field: "hw.batteryHealth", operator: "less_than", value: 60 }] }, d, now), true);
+  assert.equal(matchesGroup({ all: [{ field: "hw.cpuName", operator: "contains", value: "i5-6" }] }, d, now), true);
+  assert.equal(matchesGroup({ all: [{ field: "sw.officeVersion", operator: "less_than", value: "16.0.19200" }] }, d, now), true);
+  const old = { ...dev, hw: {}, sw: {} };
+  assert.equal(matchesGroup({ all: [{ field: "hw.secureBoot", operator: "equals", value: false }] }, old, now), false, "nicht gemeldet ist nicht „aus“");
+  assert.equal(matchesGroup({ all: [{ field: "hw.tpm", operator: "is_empty" }] }, old, now), true);
+  assert.equal(matchesGroup({ all: [{ field: "hw.batteryHealth", operator: "less_than", value: 60 }] }, dev, now), false);
+  assert.equal(validateRules({ all: [{ field: "hw.tpm", operator: "equals", value: "fehlt" }, { field: "sw.officeVersion", operator: "is_empty" }] }), null);
+});

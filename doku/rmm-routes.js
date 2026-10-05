@@ -339,7 +339,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       name: String(b.name || "").trim().slice(0, 120), type: String(b.type || ""),
       params: checks.normalizeParams(String(b.type || ""), b.params && typeof b.params === "object" ? b.params : {}),
       severity: String(b.severity || "warning"),
-      failure_threshold: Number.isInteger(Number(b.failure_threshold)) ? Number(b.failure_threshold) : 3,
+      // Ohne Angabe 3 Fehlmessungen; Hardware-Checks (Agent 2.9) urteilen je Tagesinventar — dort 1.
+      failure_threshold: Number.isInteger(Number(b.failure_threshold)) ? Number(b.failure_threshold)
+        : checks.CHECK_TYPES[String(b.type || "")]?.hardware ? 1 : 3,
       enabled: b.enabled !== false,
       customer_id: b.customer_id === null || b.customer_id === undefined || b.customer_id === "" ? null : intId(b.customer_id),
       remediation: b.remediation && typeof b.remediation === "object" ? b.remediation : null,

@@ -975,4 +975,63 @@ if (!enabled) {
     await json("POST", "/api/agent/v1/metrics", a.credential, { uptimeSeconds: 10, loggedOnUser: "c" });
     assert.deepEqual(await devEvents(a.agentId), []);
   });
+
+  // --- Inventar-Tiefe (Agent 2.9, Migration 080) -----------------------------------------------------------------
+  const hwBlock = (over = {}) => ({
+    cpu: { name: "Intel(R) Core(TM) i5-11500", cores: 6, logicalProcessors: 12, maxClockMHz: 2712, sockets: 1 },
+    memory: { totalGb: 16, slotsTotal: 4, slots: [{ bankLabel: "DIMM 1", capacityGb: 8, speedMHz: 2400, manufacturer: "Samsung", partNumber: "M391A1" },
+      { bankLabel: "DIMM 2", capacityGb: 8, speedMHz: 2400, manufacturer: "Samsung", partNumber: "M391A1" }] },
+    tpm: { present: true, version: "2.0", ready: true, manufacturer: "INTC" }, secureBoot: true,
+    nics: [{ name: "LAN", mac: "50:EB:F6:00:00:01", ipv4: ["10.0.0.9", "kein-ip"], ipv6: [], up: true }],
+    notes: { lastLogon: "kein Zugriff (Administratorrechte nötig)" },
+    collectedAt: new Date(Date.now() - 60000).toISOString(),
+    ...over,
+  });
+
+  test("Inventar-Tiefe: Block hardware geprüft gespeichert (Tabelle und Rohinventar); ohne Block bleibt der Stand; abgelehnter Block kostet nur sich", async () => {
+    const c = await customer("HW1");
+    const a = await enroll(c);
+    const inv = (extra) => json("POST", "/api/agent/v1/inventory", a.credential, { scriptVersion: 4, collector: { version: "2.9.0" }, server: { hostname: "PC-HW" }, ...extra });
+    let r = await inv({ hardware: { ...hwBlock(), evil: "<script>", cpu: { ...hwBlock().cpu, cores: "6" } } });
+    assert.equal(r.status, 200);
+    const row = (await db.pool.query(`SELECT data, collected_at FROM rmm_device_hardware WHERE agent_id = $1`, [a.agentId])).rows[0];
+    assert.equal(row.data.tpm.version, "2.0");
+    assert.equal(row.data.cpu.cores, null, "Text statt Zahl wird null");
+    assert.equal(row.data.evil, undefined, "unbekannte Schlüssel fallen weg");
+    assert.deepEqual(row.data.nics[0].ipv4, ["10.0.0.9"]);
+    assert.ok(row.collected_at);
+    const raw = (await db.pool.query(`SELECT payload, schema_version FROM rmm_inventory_uploads WHERE agent_id = $1 ORDER BY id DESC LIMIT 1`, [a.agentId])).rows[0];
+    assert.equal(raw.schema_version, 4);
+    assert.equal(raw.payload.hardware.evil, undefined, "auch das Rohinventar trägt nur die bereinigte Form");
+    assert.equal(raw.payload.hardware.cpu.cores, null);
+
+    // Agent vor 2.9 (kein Block): der gespeicherte Stand bleibt.
+    r = await inv({});
+    assert.equal(r.status, 200);
+    assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM rmm_device_hardware WHERE agent_id = $1`, [a.agentId])).rows[0].n, 1);
+
+    // Zu groß bzw. kein Objekt: das Inventar kommt an, der Block nicht; der alte Stand bleibt.
+    const huge = hwBlock({ os: { storeApps: Array.from({ length: 3000 }, (_, i) => ({ name: `App${"x".repeat(80)}${i}`, version: "1", publisher: "p".repeat(60) })) } });
+    r = await inv({ hardware: huge });
+    assert.equal(r.status, 200);
+    const last = (await db.pool.query(`SELECT payload FROM rmm_inventory_uploads WHERE agent_id = $1 ORDER BY id DESC LIMIT 1`, [a.agentId])).rows[0];
+    assert.equal(last.payload.hardware, undefined, "abgelehnter Block nicht im Rohinventar");
+    assert.equal((await db.pool.query(`SELECT data FROM rmm_device_hardware WHERE agent_id = $1`, [a.agentId])).rows[0].data.os, null, "alter Stand unverändert");
+    r = await inv({ hardware: "kaputt" });
+    assert.equal(r.status, 200);
+  });
+
+  test("Geräte-Ereignisse: Speicherriegel aus dem Hardware-Block — erster Stand merkt nur, dann je Riegel ein Ereignis", async () => {
+    const c = await customer("HW2");
+    const a = await enroll(c);
+    await db.pool.query(`DELETE FROM rmm_device_events WHERE agent_id = $1`, [a.agentId]);
+    const inv = (hardware) => json("POST", "/api/agent/v1/inventory", a.credential, { scriptVersion: 4, server: { hostname: "PC-HW2", deviceType: "PC" }, hardware });
+    await inv(hwBlock());
+    assert.deepEqual(await devEvents(a.agentId), []);
+    await inv(hwBlock({ memory: { totalGb: 24, slots: [...hwBlock().memory.slots, { bankLabel: "DIMM 3", capacityGb: 8, manufacturer: "Kingston", partNumber: "KF432" }] } }));
+    const ev = await devEvents(a.agentId);
+    assert.deepEqual(ev.map((e) => e.kind), ["hardware.changed"]);
+    assert.equal(ev[0].summary, "Hardware geändert: Speicherriegel eingebaut (DIMM 3: 8 GB Kingston KF432)");
+    assert.equal(ev[0].detail.field, "ram");
+  });
 }

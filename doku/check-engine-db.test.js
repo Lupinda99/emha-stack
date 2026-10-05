@@ -212,4 +212,28 @@ if (!enabled) {
     const out = await commandQueue.enqueue(db.pool, { agent, type: "WINGET_INSTALL", params: { packageId: "7zip.7zip" }, createdBy: "t" });
     assert.match(out.error || "", /Katalogpaket passt nicht/);
   });
+
+  // --- Agent 2.9 (Inventar-Tiefe, Migration 080): Hardware-Check über loadSnapshots ---------------------------------
+  test("Hardware-Check tpm_missing: Alarm aus dem gespeicherten Block, Gruppenfeld hw.tpm im Schnappschuss; Gerät ohne Block bleibt still", async () => {
+    const hw = require("./lib/hardware-inventory");
+    const c = (await q(`INSERT INTO customers (name) VALUES ('TPM GmbH') RETURNING id`)).rows[0].id;
+    const alt = await device(c, "PC-ALT-TPM");
+    const neu = await device(c, "PC-ALT-28");
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold)
+                            VALUES ($1, 'Kein TPM', 'tpm_missing', '{}', 'warning', 1) RETURNING id`, [c])).rows[0].id;
+    await require("./lib/hardware-store").save(db.pool, alt.agentId,
+      hw.normalizeHardware({ tpm: { present: false }, secureBoot: false, collectedAt: new Date(Date.now() - 3600000).toISOString() }));
+    const snaps = await rmmMonitor.loadSnapshots(db.pool, c);
+    const s = snaps.find((x) => x.id === alt.id);
+    assert.equal(s.hw.tpm, "fehlt");
+    assert.equal(s.hw.secureBoot, false);
+    assert.equal(s.hardware.tpm.present, false);
+    assert.deepEqual(snaps.find((x) => x.id === neu.id).hw, {});
+    await run();
+    assert.equal((await alerts(alt, check)).length, 1, "Alarm am Gerät ohne TPM");
+    assert.equal((await alerts(neu, check)).length, 0, "Agent ohne Block: kein Alarm");
+    assert.equal((await stateOf(check, neu)).last_value, "nicht gemeldet (ab Agent 2.9)");
+    await run();
+    assert.equal((await alerts(alt, check)).length, 1, "dasselbe Inventar zählt einmal");
+  });
 }

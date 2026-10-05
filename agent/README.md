@@ -127,7 +127,7 @@ Ohne erhöhte Rechte fehlen Rollen-, AD- und Druckerdaten — das Programm sagt 
 | `--server <url>` | Serveradresse übersteuern. Standard: aus der Registry. |
 | `--interval <min>` | Takt der Messwerte bei `--setup`. Standard: 5. |
 | `--out <Pfad>` | Zieldatei oder Zielordner. Standard: neben der EXE. |
-| `--skip <Liste>` | Quellen auslassen: `ad,dhcp,dns,hyperv,printers` |
+| `--skip <Liste>` | Quellen auslassen: `ad,dhcp,dns,hyperv,printers,security,hardware` |
 | `--public-ip` | Öffentliche IP ermitteln. **Die einzige ausgehende Verbindung**, deshalb standardmäßig aus. |
 | `--quiet` | Nur Fehler ausgeben. |
 
@@ -138,10 +138,12 @@ Hyper-V auf einmal. Auf einem einzelnen PC beschreibt er nur diesen PC.
 
 Identität (`MachineGuid`, SMBIOS-UUID, Seriennummer, AD-ObjectGUID), Betriebssystem, Hersteller
 und Modell, Netzwerkkonfiguration, AD-Benutzer und -Computer, DHCP-Reservierungen, DNS-A-Einträge,
-Hyper-V-VMs, Netzwerkdrucker.
+Hyper-V-VMs, Netzwerkdrucker. Seit 2.8 der Block `security` (Grundschutz), seit 2.9 der Block
+`hardware` (Inventar-Tiefe, Abschnitt unten).
 
 **Nicht** gesammelt: Passwörter, Hashes, Kerberos-Secrets, private Schlüssel, Dateiinhalte,
-Dateinamen, Kommandozeilen, Event Logs (Masterplan Kap. 11 und 163).
+Dateinamen, Kommandozeilen, Event Logs (Masterplan Kap. 11 und 163) — einzige Ausnahme seit 2.9:
+Name und Zeitpunkt der letzten interaktiven Anmeldung (Ereignis 4624), sonst nichts aus dem Protokoll.
 
 ## Technische Entscheidungen
 
@@ -453,3 +455,67 @@ Totmannschalter des Isolier-Skripts).
    „Isolierung abgebrochen". Benutzer abmelden/Profil löschen → kein Alarm.
 8. **Köder aus:** `enabled: false` → unveränderte Köder verschwinden, die in Schritt 6 geänderte bleibt;
    `--uninstall` entfernt die übrigen.
+
+## Agent 2.9.0 — Inventar-Tiefe (gebaut, Rollout nach Code-Signing)
+
+Grundlage: Spec `agent-29` Paket A (Paket B „Werkzeuge“ bleibt Spec). Dazu aus dem Review Welle H: **N2** —
+`TrustList.TryTime` nimmt nur noch die ISO-8601-Form des Servers (`webauthn-verify.js` `ISO_RE`; ungültige
+Kalendertage, 24:00 und fremde Ziffern lehnt der Agent zusätzlich ab), **N3** — ungültiges UTF-8 in
+`clientDataJSON` ist „invalid“ mit Grund statt einer Ausnahme. Format v2 (N1) nicht.
+
+Neu ist nur Lesen: im Vollinventar (`POST /api/agent/v1/inventory`, täglich, „Inventar jetzt“, Exportdatei)
+der Block `hardware`, Formatversion 4 (`scriptVersion`). Kein Netzwerkzugriff, nichts wird am Gerät verändert.
+Jeder Teil läuft als eigener Task, einzeln fehlertolerant, je WMI-Abfrage 6 s, alle zusammen höchstens 10 s
+(gemessen auf dem Test-PC: rund 2 s für den ganzen Lauf). Ein Teil, der fehlt, ist `null`, der Grund steht in
+`hardware.notes` (Teil → Grund) und als Hinweis im Modul „Hardware“ (`collector.modules`). `--skip hardware`
+lässt den Block weg. Modell und reine Auswertung: `Core/HardwareParse.cs`, Windows-Seite:
+`Collectors/HardwareCollector.cs`.
+
+| Teil | Felder | Quelle | ohne Administratorrechte |
+|---|---|---|---|
+| `cpu` | name, cores, logicalProcessors, maxClockMHz, sockets | `Win32_Processor` | vollständig |
+| `memory` | totalGb, slotsTotal, slots[bankLabel, capacityGb, speedMHz, manufacturer (JEDEC übersetzt), partNumber] | `Win32_PhysicalMemory`, `Win32_PhysicalMemoryArray` | vollständig |
+| `disks` | model, serial, sizeGb, mediaType SSD/HDD/NVMe/SCM, busType, firmware | `MSFT_PhysicalDisk` (= Get-PhysicalDisk), Rückfall `Win32_DiskDrive` | vollständig |
+| `nics` | name, description, mac, ipv4[], ipv6[] (ohne link-lokal), dhcp, speedMbps, up, driverVersion — nur physische Adapter | `MSFT_NetAdapter` (= Get-NetAdapter) + `NetworkInterface` | vollständig |
+| `bios` | vendor, version, releaseDate, smbiosVersion, firmwareType UEFI/BIOS | `Win32_BIOS`, `GetFirmwareType` | vollständig |
+| `tpm` | present, version, ready, manufacturer | `Win32_Tpm` | nur vorhanden + Version (Geräte-Manager), `ready` null |
+| `secureBoot` | true, false oder null (BIOS-Start, nicht lesbar) | Registry `SecureBoot\State\UEFISecureBootEnabled` | vollständig |
+| `battery` | present, designCapacity, fullChargeCapacity (mWh), cycleCount, healthPercent | `Win32_Battery`, `root\wmi` | je nach Treiber |
+| `monitors` | manufacturer, model, serial, yearOfManufacture, sizeInches | `WmiMonitorID` + `WmiMonitorBasicDisplayParams`, Rückfall EDID aus der Registry | vollständig |
+| `usb` | name, vendorId, productId, class hub/storage/hid/printer/audio/other — je VID/PID einmal | `Win32_PnPEntity` (Treiberdienst) | vollständig |
+| `entra` | joined azureAd/hybrid/workplace/none, tenantId, tenantName, deviceId | `dsregcmd /status` (8 s) | vollständig |
+| `os` | edition, displayVersion, build, installDate, lastBootTime, locale, timeZone, netVersions[], powershellVersion, powershellCoreVersion, officeVersion, officeProduct, browsers[], javaVersions[], windowsFeatures[], storeApps[] | WMI, Registry, Dateiversion (Chrome/Edge/Firefox maschinenweit), `dotnet\shared`, `Win32_OptionalFeature`, `Get-AppxPackage` (9 s) | Store-Apps nur des aufrufenden Kontos |
+| `lastLogon` | user, at | Sicherheitsprotokoll, Ereignis 4624 Typ 2/10/11 (ohne DWM/UMFD/Computerkonten) | fehlt (Hinweis) |
+
+Der Dienst läuft als SYSTEM und liefert damit alles. Store-Apps ohne Frameworks, Ressourcenpakete und
+Systembestandteile, je Name die höchste Version. Browser nur maschinenweit installiert (eine Chrome-Installation
+im Benutzerprofil sieht der Dienst bewusst nicht). Listen begrenzt (Riegel 64, Platten 32, Adapter 32, Monitore
+16, USB 100, Funktionen und Store-Apps je 300).
+
+**Serverseite (doku, Migration 080):** `lib/hardware-inventory.js` prüft und begrenzt den Block vor dem Speichern
+(kein Objekt oder > 256 KB → Block verworfen, das Inventar bleibt), `rmm_device_hardware` hält je Agent den letzten
+Stand, ein Inventar ohne Block (Agent < 2.9) lässt ihn stehen. Anzeige: Geräteseite › Details › Hardware und BIOS,
+Laufwerke, Netzwerkadapter und der neue Unterpunkt „Betriebssystem und Software“ (`rmm.view`); ein älterer Agent
+zeigt „nicht gemeldet (ab Agent 2.9)“. Dazu Gruppenfelder `hw.tpm`, `hw.secureBoot`, `hw.entra`, `hw.batteryHealth`,
+`hw.cpuName`, `sw.officeVersion`, Checks `tpm_missing`, `secureboot_off`, `battery_health_below`, `bitlocker_off`,
+Grundschutz-Regeln „TPM 2.0 vorhanden und bereit“ und „Secure Boot an“, Zeitleiste `hardware.changed` für
+Speicherriegel, Platten und Monitore, Compliance-Bericht mit TPM, Secure Boot und Entra ID. Ein älterer Server
+ignoriert den Block (Agent-API 1.6 ist rein additiv).
+
+**Tests:** 105 neue xUnit-Tests (`HardwareParseTests`, `IsoTimeAndClientDataTests`) — CIM-Zeitstempel, JEDEC,
+Medientyp, EDID, USB-Gruppierung, dsregcmd, .NET-Release, Java, Store-Apps, 4624-Filter, JSON-Vertrag.
+**Rauchtest** ohne Installation (Windows 11 Pro 25H2, Desktop): `EmhaCollector.exe --out <Ordner> --skip
+ad,dhcp,dns,hyperv,printers` — als Administrator alle Teile außer `lastLogon` (Sicherheitsprotokoll übergelaufen),
+mit eingeschränktem Konto zusätzlich ohne TPM-Bereitschaft und mit Store-Apps nur des Kontos, jeweils mit Grund.
+
+### Pflicht-Test auf dem Test-PC vor dem Rollout (2.9)
+
+1. **Upgrade 2.8.0 → 2.9.0** per MSI: Dienst läuft, „Inventar jetzt“ → doku zeigt unter Details alle vier Stellen
+   gefüllt, Modul „Hardware“ ohne Hinweise (als SYSTEM auch `lastLogon` und TPM-Bereitschaft).
+2. **Laufzeit:** Protokoll des Inventarlaufs — „Hardware“ unter 10 s; mit angehaltenem WMI-Dienst bleibt der Lauf
+   trotzdem fertig, die Teile tragen „keine Antwort in 10 s“.
+3. **Gegenproben:** Secure Boot im BIOS aus → „aus“ und Grundschutz-Abweichung; Notebook mit Akku → Gesundheit
+   und Ladezyklen; Dockingstation mit Monitor → Monitor erscheint, an einem Notebook kein Zeitleisten-Ereignis;
+   Entra-ID-Gerät → „Entra ID (Cloud)“ mit Mandant; RAM-Riegel tauschen → `hardware.changed` „Speicherriegel …“.
+4. **Server ohne GUI / Server 2016:** Inventar kommt an, fehlende Klassen (z. B. `MSFT_NetAdapter`, Store-Apps)
+   stehen als Grund im Block, nichts scheitert.

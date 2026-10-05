@@ -194,3 +194,22 @@ test("Prüfskript bei dauerhaft ausgeschaltetem Gerät: unbekannt nach drei Inte
   // Frisches Ergebnis ohne gezähltes Vorher: weiter "wartet".
   assert.equal(verdict(check, { scriptResult: null, lastSampleAt: null, now: new Date(T0) }).pending, true);
 });
+
+test("Schnappschuss (Agent 2.9): hw/sw für Gruppen, hardware für die Checks — nur wenn ein Block gespeichert ist", () => {
+  const { snapshotOf } = require("./rmm-monitor");
+  const base = { id: 1, customer_id: 2, name: "PC", agent_id: 3, agent_status: "active", collected_at: null, os: "Windows 11 Pro" };
+  const none = snapshotOf(base);
+  assert.deepEqual(none.hw, {});
+  assert.equal(none.hardware, null);
+  const s = snapshotOf({ ...base, hw_at: "2026-10-05T06:00:00Z", hw_tpm: { present: false, version: "", ready: false }, hw_secure_boot: false,
+    hw_battery: { present: true, healthPercent: 53 }, hw_entra: "azureAd", hw_cpu: "Intel(R) Core(TM) i5-6500", hw_office: "16.0.1" });
+  assert.deepEqual(s.hw, { tpm: "fehlt", secureBoot: false, entra: "entra", batteryHealth: 53, cpuName: "Intel(R) Core(TM) i5-6500" });
+  assert.deepEqual(s.sw, { officeVersion: "16.0.1" });
+  assert.equal(s.hardware.collected_at, "2026-10-05T06:00:00Z");
+  assert.equal(s.hardware.secureBoot, false);
+  // Hardware-Check über den Schnappschuss: zählt je Inventar
+  const v = verdict({ type: "tpm_missing", params: {} }, { hardware: s.hardware, now: new Date("2026-10-05T12:00:00Z") });
+  assert.equal(v.failed, true);
+  const m = snapshotOf({ ...base, collected_at: "2026-10-05T06:00:00Z", bitlocker: "Nicht aktiviert" });
+  assert.equal(m.metrics.bitlocker, "Nicht aktiviert");
+});

@@ -277,3 +277,67 @@ test("Agent: installiert und aktualisiert", () => {
   assert.equal(ev.agentUpdated("", "2.7.3"), null, "erste Versionsmeldung ist keine Aktualisierung");
   assert.equal(ev.agentUpdated("2.7.3", ""), null);
 });
+
+// --- Inventar-Tiefe (Agent 2.9): Speicherriegel, Platten, Monitore ------------------------------------
+const hwBlock = (over = {}) => ({
+  memory: { totalGb: 16, slotsTotal: 4, slots: [{ bankLabel: "DIMM 1", capacityGb: 8, speedMHz: 3200, manufacturer: "Samsung", partNumber: "M471A1" },
+    { bankLabel: "DIMM 2", capacityGb: 8, speedMHz: 3200, manufacturer: "Samsung", partNumber: "M471A1" }] },
+  disks: [{ model: "Samsung SSD 980 1TB", serial: "S1234567", sizeGb: 932, mediaType: "NVMe", busType: "NVMe", firmware: "1" }],
+  monitors: [{ manufacturer: "Dell", model: "U2720Q", serial: "CN0001", yearOfManufacture: 2021, sizeInches: 27 }],
+  ...over,
+});
+const invPayload = (hardware, deviceType = "PC") => ({ server: { hostname: "PC-1", deviceType }, hardware });
+
+test("Hardware-Listen: erster Stand merkt nur; Riegel, Platte und Monitor hinzu/weg → je ein Ereignis mit gekürzter Seriennummer", () => {
+  const first = ev.evaluateInventory(null, invPayload(hwBlock()));
+  assert.deepEqual(first.events, []);
+  assert.equal(first.state.ram.length, 2);
+  const same = ev.evaluateInventory(first.state, invPayload(hwBlock()));
+  assert.deepEqual(same.events, [], "gleiches Inventar");
+  const changed = ev.evaluateInventory(first.state, invPayload(hwBlock({
+    memory: { totalGb: 24, slots: [...hwBlock().memory.slots, { bankLabel: "DIMM 3", capacityGb: 8, manufacturer: "Kingston", partNumber: "KF432" }] },
+    disks: [{ model: "WD Blue SN580 1TB", serial: "W9876543", sizeGb: 931, mediaType: "NVMe" }],
+    monitors: [{ manufacturer: "Dell", model: "P2422H", serial: "CN0002" }],
+  })));
+  const texts = changed.events.map((e) => e.summary);
+  assert.ok(texts.includes("Hardware geändert: Speicherriegel eingebaut (DIMM 3: 8 GB Kingston KF432)"), texts.join(" | "));
+  assert.ok(texts.includes("Hardware geändert: Platte eingebaut (WD Blue SN580 1TB (NVMe, 931 GB, S/N …6543))"));
+  assert.ok(texts.includes("Hardware geändert: Platte entfernt (Samsung SSD 980 1TB (NVMe, 932 GB, S/N …4567))"));
+  assert.ok(texts.includes("Hardware geändert: Monitor entfernt (Dell U2720Q (S/N …0001))"));
+  assert.ok(texts.includes("Hardware geändert: Monitor angeschlossen (Dell P2422H (S/N …0002))"));
+  assert.ok(changed.events.every((e) => e.kind === "hardware.changed"));
+  assert.ok(!JSON.stringify(changed.events).includes("S1234567"), "volle Seriennummer nie im Ereignis");
+});
+
+test("Hardware-Listen: fehlt ein Teil, bleibt der gemerkte Stand; Notebooks ohne Monitor-Ereignisse; höchstens zehn plus Sammelzeile", () => {
+  const first = ev.evaluateInventory(null, invPayload(hwBlock()));
+  const without = ev.evaluateInventory(first.state, invPayload({ ...hwBlock(), memory: null, disks: null, monitors: null }));
+  assert.deepEqual(without.events, []);
+  assert.deepEqual(without.state.ram, first.state.ram, "Speicherriegel weiter gemerkt");
+  const old = ev.evaluateInventory(first.state, { server: { hostname: "PC-1" } });
+  assert.deepEqual(old.state.pdisks, first.state.pdisks, "Agent vor 2.9: Stand bleibt");
+  const back = ev.evaluateInventory(without.state, invPayload(hwBlock({ monitors: [{ manufacturer: "Dell", model: "P2422H", serial: "CN0002" }] })));
+  assert.equal(back.events.length, 2, "nur der Monitortausch — Riegel und Platte unverändert gegen den gemerkten Stand");
+  // Arbeitsplatz, Monitor aus/im Ruhezustand (leere Liste) und wieder an: kein Ereignis, der gemerkte Stand bleibt.
+  const dark = ev.evaluateInventory(first.state, invPayload(hwBlock({ monitors: [] })));
+  assert.deepEqual(dark.events, []);
+  assert.deepEqual(dark.state.monitors, first.state.monitors);
+  assert.deepEqual(ev.evaluateInventory(dark.state, invPayload(hwBlock())).events, []);
+  // Virtuelle Maschine (Hyper-V-Server: deviceType „Server“, Modell „Virtual Machine“): keine Speicherriegel-Ereignisse.
+  const vmPayload = (hardware) => ({ server: { hostname: "SRV-1", deviceType: "Server", manufacturer: "Microsoft Corporation", model: "Virtual Machine" }, hardware });
+  const vm1 = ev.evaluateInventory(null, vmPayload(hwBlock()));
+  assert.equal(vm1.state.ram, undefined);
+  assert.deepEqual(ev.evaluateInventory(vm1.state, vmPayload(hwBlock({ memory: { slots: [{ bankLabel: "M0002", capacityGb: 2, partNumber: "" }] } }))).events, []);
+  assert.equal(ev.evaluateInventory(null, { server: { hostname: "VM-2", deviceType: "VM" }, hardware: hwBlock() }).state.ram, undefined);
+  // Externe USB-Platte an/ab ist kein Ein-/Ausbau.
+  const usb = { model: "WD Elements 25A3", serial: "WX1", sizeGb: 1863, mediaType: "HDD", busType: "USB" };
+  assert.deepEqual(ev.evaluateInventory(first.state, invPayload(hwBlock({ disks: [...hwBlock().disks, usb] }))).events, []);
+  const nb1 = ev.evaluateInventory(null, invPayload(hwBlock(), "Notebook"));
+  assert.equal(nb1.state.monitors, undefined);
+  const nb2 = ev.evaluateInventory(nb1.state, invPayload(hwBlock({ monitors: [] }), "Notebook"));
+  assert.deepEqual(nb2.events, [], "Dockingstation an/ab ist kein Ereignis");
+  const many = Array.from({ length: 14 }, (_, i) => ({ bankLabel: `S${i}`, capacityGb: 4, partNumber: `P${i}` }));
+  const m1 = ev.evaluateInventory(first.state, invPayload(hwBlock({ memory: { slots: many } })));
+  assert.equal(m1.events.length, 11);
+  assert.match(m1.events[10].summary, /^Hardware geändert: \d+ weitere Änderungen/);
+});
