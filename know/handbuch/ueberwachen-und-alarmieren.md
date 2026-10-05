@@ -385,7 +385,8 @@ Dialog — nicht in einer Meldung, die du erst wegklicken müsstest.
 **‖ aktiv** (läuft jetzt), **○ geplant** (beginnt später, auch die kommenden Termine einer Serie),
 **↻ Serie** (die Serie selbst, mit ihrem Rhythmus) und **✓ beendet** (mit „Auch beendete anzeigen“).
 Die Liste zeigt höchstens 200 Zeilen. Ist sie länger, steht darunter „Angezeigt werden 200 von n
-Einträgen“; aktive Fenster, Serien und Einzelfenster stehen dann vor den Terminen der Serien, und der
+Einträgen“. Gekürzt werden dann zuerst Serien und ihre geplanten Termine: jedes laufende oder geplante
+Einzelfenster bleibt in der Liste, auch wenn eine Serie für viele Geräte angelegt wurde. Der
 Kundenfilter macht die Liste kürzer.
 Im Zeilenmenü einer Serie:
 

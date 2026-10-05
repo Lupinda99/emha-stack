@@ -1021,37 +1021,48 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const customerId = intId(req.query.customer_id);
     const deviceId = intId(req.query.device_id);
     const all = String(req.query.all || "") === "1";
+    // Welche 200 Zeilen bleiben, entscheidet `keep_rank`, nicht die Anzeigereihenfolge: zuerst jedes laufende oder geplante
+    // Einzelfenster, dann laufende Termine, Serienzeilen, geplante Termine, zuletzt Vergangenes. Vorher (Nachbesserung Welle G) standen
+    // Einzelfenster nur vor den Serienterminen, aber hinter den Serienzeilen und allen laufenden Fenstern – eine Serie für viele Geräte
+    // auf einmal (je Gerät eine Serienzeile, bis 1000) verdrängte sie weiter (Review Welle G, Rest). Angezeigt wird wie bisher:
+    // Laufendes, Serien, Einzelfenster, Termine, Vergangenes.
     const { rows } = await pool.query(
-      `SELECT m.*, c.name AS customer_name, l.name AS location_name, gd.name AS device_name,
-              sm.id AS series_master_id, (${maintenance.ACTIVE_SQL("m")}) AS active,
-              count(*) OVER ()::int AS total_count
-         FROM rmm_maintenance m JOIN customers c ON c.id = m.customer_id AND c.deleted_at IS NULL
-         LEFT JOIN locations l ON l.id = m.location_id
-         LEFT JOIN general_devices gd ON gd.id = m.general_device_id
-         LEFT JOIN rmm_maintenance sm ON sm.series_id = m.series_id AND sm.recurrence IS NOT NULL AND m.recurrence IS NULL
-        WHERE ($1::int IS NULL OR m.customer_id = $1)
-          AND ($2::int IS NULL OR m.scope = 'customer'
-               OR (m.scope = 'device' AND m.general_device_id = $2)
-               OR (m.scope = 'location' AND m.location_id = (SELECT location_id FROM general_devices WHERE id = $2)))
-          AND ($2::int IS NULL OR m.customer_id = (SELECT customer_id FROM general_devices WHERE id = $2))
-          AND ($3 OR (m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now())
-                  OR (m.recurrence IS NOT NULL AND m.ended_at IS NULL
-                      AND COALESCE(m.recurrence->>'until', '9999-12-31') >= to_char(now() AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD')))
-        ORDER BY (${maintenance.ACTIVE_SQL("m")}) DESC,
-                 (m.recurrence IS NOT NULL AND m.ended_at IS NULL) DESC,
-                 -- Einzelfenster vor den Terminen einer Serie (Nachbesserung Welle G): jede Serie legt ihre Termine der nächsten
-                 -- sieben Tage als eigene Zeilen an, und viele Serien füllten die 200 Plätze, bevor ein später geplantes
-                 -- Einzelfenster drankam. Die Serie selbst steht schon als eigene Zeile (↻) in der Liste.
-                 (m.recurrence IS NULL AND m.series_id IS NULL AND m.ended_at IS NULL AND m.ends_at > now()) DESC,
-                 (m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now()) DESC,
-                 CASE WHEN m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now() THEN m.starts_at END ASC,
-                 m.starts_at DESC
-        LIMIT 200`,
+      `SELECT * FROM (
+         SELECT m.*, c.name AS customer_name, l.name AS location_name, gd.name AS device_name,
+                sm.id AS series_master_id, (${maintenance.ACTIVE_SQL("m")}) AS active,
+                count(*) OVER ()::int AS total_count,
+                row_number() OVER (ORDER BY
+                  (m.recurrence IS NULL AND m.series_id IS NULL AND m.ended_at IS NULL AND m.ends_at > now()) DESC,
+                  (${maintenance.ACTIVE_SQL("m")}) DESC,
+                  (m.recurrence IS NOT NULL AND m.ended_at IS NULL) DESC,
+                  (m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now()) DESC,
+                  CASE WHEN m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now() THEN m.starts_at END ASC,
+                  m.starts_at DESC, m.id DESC) AS keep_rank
+           FROM rmm_maintenance m JOIN customers c ON c.id = m.customer_id AND c.deleted_at IS NULL
+           LEFT JOIN locations l ON l.id = m.location_id
+           LEFT JOIN general_devices gd ON gd.id = m.general_device_id
+           LEFT JOIN rmm_maintenance sm ON sm.series_id = m.series_id AND sm.recurrence IS NOT NULL AND m.recurrence IS NULL
+          WHERE ($1::int IS NULL OR m.customer_id = $1)
+            AND ($2::int IS NULL OR m.scope = 'customer'
+                 OR (m.scope = 'device' AND m.general_device_id = $2)
+                 OR (m.scope = 'location' AND m.location_id = (SELECT location_id FROM general_devices WHERE id = $2)))
+            AND ($2::int IS NULL OR m.customer_id = (SELECT customer_id FROM general_devices WHERE id = $2))
+            AND ($3 OR (m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now())
+                    OR (m.recurrence IS NOT NULL AND m.ended_at IS NULL
+                        AND COALESCE(m.recurrence->>'until', '9999-12-31') >= to_char(now() AT TIME ZONE 'Europe/Berlin', 'YYYY-MM-DD')))
+       ) w
+        WHERE w.keep_rank <= 200
+        ORDER BY w.active DESC,
+                 (w.recurrence IS NOT NULL AND w.ended_at IS NULL) DESC,
+                 (w.recurrence IS NULL AND w.series_id IS NULL AND w.ended_at IS NULL AND w.ends_at > now()) DESC,
+                 (w.recurrence IS NULL AND w.ended_at IS NULL AND w.ends_at > now()) DESC,
+                 CASE WHEN w.recurrence IS NULL AND w.ended_at IS NULL AND w.ends_at > now() THEN w.starts_at END ASC,
+                 w.starts_at DESC`,
       [customerId, deviceId, all]);
     const now = new Date();
     // `total`: wie viele Zeilen es insgesamt gäbe; `truncated` sagt der Oberfläche, dass die Liste gekappt ist (nie stumm).
     const total = rows.length ? rows[0].total_count : 0;
-    const items = rows.map(({ total_count: _t, ...m }) => ({
+    const items = rows.map(({ total_count: _t, keep_rank: _k, ...m }) => ({
       ...m, state: maintenance.stateOf(m, now), recurrence_text: m.recurrence ? maintenanceSeries.describeRecurrence(m.recurrence) : "",
     }));
     res.json({ items, total, truncated: total > items.length, scopes: maintenance.SCOPE_LABELS, maxDays: maintenance.MAX_DAYS });
