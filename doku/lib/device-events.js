@@ -316,6 +316,7 @@ function ipv4List(list) {
   return [...out].sort().slice(0, 10);
 }
 
+const VM_MARKERS = /virtual machine|vmware|virtualbox|kvm|qemu|xen|hyper-v/i;
 function inventoryState(payload) {
   const srv = isObj(payload) && isObj(payload.server) ? payload.server : {};
   const str = (v, max) => (typeof v === "string" ? clean(v, max) : "");
@@ -330,9 +331,12 @@ function inventoryState(payload) {
   };
   // Agent 2.9: Fingerabdrücke aus dem (im Eingang schon bereinigten) Block hardware. Monitore nicht bei
   // Notebooks — die wechseln mit der Dockingstation täglich und füllten die Zeitleiste mit Rauschen.
+  // Speicherriegel nicht bei virtuellen Maschinen: es gibt keine, und dynamischer Arbeitsspeicher (Hyper-V) meldet
+  // nach jedem Neustart andere „Riegel“ (Merkmale wie SystemCollector.DeriveDeviceType).
   if (isObj(payload) && isObj(payload.hardware)) {
     const lists = require("./hardware-inventory").eventLists(payload.hardware);
     if (/notebook/i.test(str(srv.deviceType, 60))) delete lists.monitors;
+    if (/^vm$/i.test(str(srv.deviceType, 60)) || VM_MARKERS.test(`${state.manufacturer} ${state.model}`)) delete lists.ram;
     Object.assign(state, lists);
   }
   return state;

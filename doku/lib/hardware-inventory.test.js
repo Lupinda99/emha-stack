@@ -90,6 +90,22 @@ test("Feld für Feld: falsche Typen werden null, unbekannte Schlüssel fallen we
   assert.equal(n.extra, undefined);
 });
 
+test("Musterfelder nur als Zeichenkette — eine Liste, die als Text wie ein Wert aussieht, wird nicht gespeichert", () => {
+  const raw = sample();
+  raw.bios.smbiosVersion = ["3.3"];
+  raw.tpm = { present: true, version: [["2.0"]], ready: true };
+  raw.os.build = [26200];
+  raw.os.locale = ["de-DE"];
+  raw.usb = [{ name: "Maus", vendorId: ["046D"], productId: "C077", class: "hid" }, { name: "Tastatur", vendorId: "046d", productId: "c31c", class: "hid" }];
+  const n = H.normalizeHardware(raw, { now: NOW });
+  assert.equal(n.bios.smbiosVersion, "");
+  assert.equal(n.tpm.version, "");
+  assert.equal(n.os.build, "");
+  assert.equal(n.os.locale, "");
+  assert.deepEqual(n.usb, [{ name: "Tastatur", vendorId: "046D", productId: "C31C", class: "hid" }]);
+  for (const v of [n.bios.smbiosVersion, n.tpm.version, n.os.build, n.os.locale]) assert.equal(typeof v, "string");
+});
+
 test("Listen: gekürzt, ungültige Einträge fallen weg, Adressen und Kennungen streng", () => {
   const raw = sample();
   raw.disks = [...Array.from({ length: 40 }, (_, i) => ({ model: `D${i}`, mediaType: "Floppy" })), "kaputt"];
@@ -185,4 +201,14 @@ test("Zeitleiste: Fingerabdrücke je Riegel, Platte, Monitor — Seriennummern n
   assert.equal(l.monitors[0].text, "Iiyama PLE2483H (S/N …ST58)");
   assert.ok(!JSON.stringify(l.pdisks.map((x) => x.text)).includes("G1TEST0003"));
   assert.deepEqual(H.eventLists({ ...n, memory: null, disks: null, monitors: null }), {});
+});
+
+test("Zeitleiste: steckbare Datenträger zählen nicht, eine leere Monitorliste heißt „nicht gelesen“", () => {
+  const n = H.normalizeHardware(sample(), { now: NOW });
+  const usbDisk = { model: "WD Elements 25A3", serial: "WX1", sizeGb: 1863, mediaType: "HDD", busType: "USB", firmware: "1" };
+  const sd = { model: "SD Card", serial: "", sizeGb: 59, mediaType: "", busType: "SD", firmware: "" };
+  const l = H.eventLists({ ...n, disks: [...n.disks, usbDisk, sd], monitors: [] });
+  assert.deepEqual(l.pdisks.map((d) => d.text), ["TS512GMTE110S (NVMe, 477 GB, S/N …0003)"]);
+  assert.equal(l.monitors, undefined, "Monitor aus/Ruhezustand ist kein Ausbau");
+  assert.deepEqual(H.eventLists({ ...n, disks: [usbDisk] }).pdisks, [], "nur eine externe Platte → keine eingebaute");
 });

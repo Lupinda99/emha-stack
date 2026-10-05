@@ -48,6 +48,9 @@ function text(v, max = LIMITS.text) {
   return s.length > max ? s.slice(0, max) : s;
 }
 const textOrNull = (v, max) => (typeof v === "string" ? text(v, max) || null : null);
+// Kurzer Text nach festem Muster — nur echte Zeichenketten. String(v) ließe ein Feld ["3.3"] durch und
+// speicherte dann die Liste statt des Textes.
+const matching = (v, re) => (typeof v === "string" && re.test(v) ? v : "");
 // Ganze bzw. gebrochene Zahl in [min, max], sonst null.
 function int(v, min, max) {
   return Number.isInteger(v) && v >= min && v <= max ? v : null;
@@ -143,7 +146,7 @@ function bios(raw) {
   if (!isObj(raw)) return null;
   return {
     vendor: text(raw.vendor, LIMITS.name), version: text(raw.version, 80), releaseDate: validDay(raw.releaseDate),
-    smbiosVersion: /^\d{1,2}\.\d{1,2}$/.test(String(raw.smbiosVersion || "")) ? raw.smbiosVersion : "",
+    smbiosVersion: matching(raw.smbiosVersion, /^\d{1,2}\.\d{1,2}$/),
     firmwareType: typeof raw.firmwareType === "string" && FIRMWARE_TYPES.has(raw.firmwareType) ? raw.firmwareType : "",
   };
 }
@@ -152,7 +155,7 @@ function tpm(raw) {
   if (!isObj(raw) || typeof raw.present !== "boolean") return null;
   return {
     present: raw.present,
-    version: /^\d\.\d{1,2}$/.test(String(raw.version || "")) ? raw.version : "",
+    version: matching(raw.version, /^\d\.\d{1,2}$/),
     ready: raw.present ? bool(raw.ready) : false,
     manufacturer: text(raw.manufacturer, 20),
   };
@@ -181,8 +184,8 @@ function monitor(m) {
 
 function usb(u) {
   if (!isObj(u)) return null;
-  const vendorId = /^[0-9A-F]{4}$/i.test(String(u.vendorId || "")) ? String(u.vendorId).toUpperCase() : "";
-  const productId = /^[0-9A-F]{4}$/i.test(String(u.productId || "")) ? String(u.productId).toUpperCase() : "";
+  const vendorId = matching(u.vendorId, /^[0-9A-F]{4}$/i).toUpperCase();
+  const productId = matching(u.productId, /^[0-9A-F]{4}$/i).toUpperCase();
   if (!vendorId || !productId) return null;
   return { name: text(u.name, LIMITS.name), vendorId, productId, class: USB_CLASSES.has(u.class) ? u.class : "other" };
 }
@@ -206,10 +209,10 @@ function os(raw, now) {
   return {
     edition: text(raw.edition, LIMITS.short),
     displayVersion: text(raw.displayVersion, 20),
-    build: /^[0-9][0-9.]{0,29}$/.test(String(raw.build || "")) ? raw.build : "",
+    build: matching(raw.build, /^[0-9][0-9.]{0,29}$/),
     installDate: isoTime(raw.installDate, now),
     lastBootTime: isoTime(raw.lastBootTime, now),
-    locale: /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,3}$/.test(String(raw.locale || "")) ? raw.locale : "",
+    locale: matching(raw.locale, /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,3}$/),
     timeZone: text(raw.timeZone, 80),
     netVersions: stringList(raw.netVersions, LIMITS.net, LIMITS.short),
     powershellVersion: versionText(raw.powershellVersion),
@@ -341,8 +344,13 @@ function estimateAge(data, { purchaseDate = "", today } = {}) {
 // --- Zeitleiste -------------------------------------------------------------------------------------
 
 const lastFour = (s) => (s && s.length > 4 ? `…${s.slice(-4)}` : s || "");
+// Steckbare Datenträger (USB-Stick, externe Platte, SD-Karte, eingehängte VHD) wechseln ständig — kein Ein-/Ausbau.
+// Werte wie HardwareParse.BusTypeName bzw. Win32_DiskDrive.InterfaceType im Rückfall.
+const REMOVABLE_BUS = new Set(["usb", "sd", "mmc", "ieee 1394", "1394", "virtuell (datei)"]);
 // Je Liste ein sortierter Satz von Fingerabdrücken {key, text}; key vergleicht, text steht im Ereignis.
-// Teil null (nicht gelesen) → undefined: dann bleibt der gemerkte Stand stehen (device-events.js).
+// Teil null (nicht gelesen) → undefined: dann bleibt der gemerkte Stand stehen (device-events.js). Ebenso eine
+// LEERE Monitorliste: ein Arbeitsplatz ohne aktiven Monitor hat ihn fast immer nur aus/im Ruhezustand (DisplayPort
+// meldet ihn dann ab) — sonst stünde je nach Uhrzeit des Inventars täglich „entfernt“/„angeschlossen“ in der Zeitleiste.
 function eventLists(data) {
   if (!isObj(data)) return {};
   const out = {};
@@ -353,12 +361,12 @@ function eventLists(data) {
     });
   }
   if (Array.isArray(data.disks)) {
-    out.pdisks = data.disks.map((d) => ({
+    out.pdisks = data.disks.filter((d) => !REMOVABLE_BUS.has(String(d.busType || "").toLowerCase())).map((d) => ({
       key: `${d.model}|${d.serial}`.toLowerCase(),
       text: `${d.model || "Platte"} (${[d.mediaType, d.sizeGb ? `${d.sizeGb} GB` : "", d.serial ? `S/N ${lastFour(d.serial)}` : ""].filter(Boolean).join(", ")})`,
     }));
   }
-  if (Array.isArray(data.monitors)) {
+  if (Array.isArray(data.monitors) && data.monitors.length) {
     out.monitors = data.monitors.map((m) => ({
       key: `${m.manufacturer}|${m.model}|${m.serial}`.toLowerCase(),
       text: `${[m.manufacturer, m.model].filter(Boolean).join(" ")}${m.serial ? ` (S/N ${lastFour(m.serial)})` : ""}`,
