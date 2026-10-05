@@ -486,11 +486,11 @@ async function seedHealthRows(w, { c, customerId, agents, at, alertTime, now }) 
       ticket_external_id: `av:threats:${crit.id}`,
     });
   }
-  // Verlauf: nur Agenten, die einen Wert bekommen (aktiv, nicht auf Freigabe wartend).
+  // Verlauf: nur Agenten, die einen Wert bekommen (aktiv, nicht auf Freigabe wartend) — und nur Demo-Agenten (Befund F4).
   const today = hs.berlinDay(now);
   const perDay = new Map();
   for (const [host, a] of agents) {
-    if (a.status !== "active" || a.approval_pending_at) continue;
+    if (!isDemoAgent(c, a) || a.status !== "active" || a.approval_pending_at) continue;
     for (const pt of healthCurve(host, sc.history[host] || [96, 95])) {
       const day = hs.addDays(today, -pt.daysAgo);
       await w.ins("rmm_health_daily", { agent_id: a.id, day, score: pt.score, reasons_json: J([]), created_at: at(pt.daysAgo * 24 * 60 - 330) });
@@ -584,6 +584,36 @@ async function seedGrundschutzRows(w, { c, customerId, agents, at, now }) {
   }
 }
 
+// --- Echte Agenten in Demo-Kunden (Nachzug rp, Befund F4) ------------------------------------------------
+//
+// Ein echter Rechner kann in einen Demo-Kunden eingeschrieben sein (Produktion: DESKTOP-4DNMTAB, Agent 2.7.4, bei
+// Musterbau). Die Nachzüge lesen ALLE Agenten des Kunden; wer namentlich bekannte Demo-Rechner nachschlägt (Grundschutz,
+// Software-Updates, Sicherung, Virenschutz, Automatik, Signatur, kritischer Fund der Gesundheit), trifft den echten nie —
+// wer über alle aktiven Agenten läuft (Inventar-Tiefe, Geräte-Ereignisse, Gesundheitsverlauf), gab ihm erfundene Daten.
+// Erkennung: die Demo-Agenten legt der Seed selbst mit der MachineGuid demoGuid(Kunde/Rechner/mg) an; ein echter Agent
+// meldet die seines Windows und trifft sie nie (auch nicht unter einem Demo-Rechnernamen).
+function isDemoAgent(c, a) {
+  return Boolean(c && a && a.hostname && a.machine_guid === demoGuid(`${c.name}/${a.hostname}/mg`));
+}
+
+// Demo-Hardware erkennt man an den erfundenen Seriennummern: jede Platte aus demoHardware trägt „DEMO-…“, ein echter
+// Agent meldet nie eine solche. Fester SQL-Text auf rmm_device_hardware h.
+const DEMO_HARDWARE_SQL = `jsonb_path_exists(h.data, '$.disks[*].serial ? (@ starts with "DEMO-")')`;
+
+// Löscht Demo-Hardware an echten Agenten EINES Demo-Kunden (idempotent: ein zweiter Lauf findet nichts mehr). dryRun
+// liest nur. Rückgabe: die betroffenen Agenten [{ id, hostname }].
+async function cleanupDemoHardware(db, c, customerId, { dryRun = false } = {}) {
+  if (!db || !SCENARIOS[c.name]) return [];
+  const rows = (await db.query(
+    `SELECT a.id, a.hostname, a.machine_guid FROM rmm_device_hardware h JOIN rmm_agents a ON a.id = h.agent_id
+      WHERE a.customer_id = $1 AND ${DEMO_HARDWARE_SQL} ORDER BY lower(a.hostname), a.id`, [customerId])).rows;
+  const real = rows.filter((a) => !isDemoAgent(c, a)).map((a) => ({ id: a.id, hostname: a.hostname }));
+  if (!dryRun && real.length) {
+    await db.query(`DELETE FROM rmm_device_hardware h WHERE h.agent_id = ANY($1::int[]) AND ${DEMO_HARDWARE_SQL}`, [real.map((a) => a.id)]);
+  }
+  return real;
+}
+
 // --- Inventar-Tiefe (Agent 2.9, Migration 080) ---------------------------------------------------------
 //
 // Der Block hardware je Demo-Gerät mit aktivem Agenten — erfunden, deterministisch aus dem Rechnernamen, und durch
@@ -674,7 +704,8 @@ async function seedHardwareRows(w, { c, agents, now }) {
   const hw = require("./lib/hardware-inventory");
   const counters = { workstation: 0, notebook: 0 };
   for (const [host, a] of [...agents.entries()].sort(([x], [y]) => x.localeCompare(y))) {
-    if (a.status !== "active" || outdated.has(host)) continue;
+    // Nur Demo-Agenten (Befund F4) — ein echter Rechner im Demo-Kunden behält seinen eigenen Stand.
+    if (!isDemoAgent(c, a) || a.status !== "active" || outdated.has(host)) continue;
     const server = isServer(host);
     const notebook = isNotebook(host);
     const index = server ? 0 : counters[notebook ? "notebook" : "workstation"]++;
@@ -756,15 +787,16 @@ function timelineEvents(host, { now = Date.now(), version = "2.7.0", ram = false
 // Schreibt die Geräte-Ereignisse EINES Kunden (Erst-Seed und Nachzug seedTimelineForCustomer). Idempotent je Art:
 // Grundereignisse nur für Agenten ganz ohne Ereignisse, das Hardware-Ereignis nur für Agenten ohne ein solches, die
 // Bündelgruppe (13 Programme in einer Minute) an höchstens zwei Arbeitsplätzen je Kunde.
-async function seedTimelineRows(w, { customerId, agents, now }) {
+async function seedTimelineRows(w, { c, customerId, agents, now }) {
   const rowsOf = async (sql) => (await w.query(sql, [customerId])).rows;
   const hasAny = new Set((await rowsOf(`SELECT DISTINCT agent_id FROM rmm_device_events WHERE customer_id = $1`)).map((r) => r.agent_id));
   const hasHw = new Set((await rowsOf(`SELECT DISTINCT agent_id FROM rmm_device_events WHERE customer_id = $1 AND kind = 'hardware.changed'`)).map((r) => r.agent_id));
   const bundled = new Set((await rowsOf(`SELECT DISTINCT agent_id FROM rmm_device_events WHERE customer_id = $1 AND detail->>'demo' = 'bundle'`)).map((r) => r.agent_id));
   let bundlesLeft = 2 - bundled.size;
-  let ramDone = hasHw.size > 0;
+  let ramDone = [...agents.values()].some((a) => hasHw.has(a.id) && isDemoAgent(c, a));
   for (const [host, a] of agents) {
-    if (a.status !== "active" || a.approval_pending_at) continue;
+    // Nur Demo-Agenten (Befund F4): ein echter Rechner im Demo-Kunden bekommt keine erfundenen Ereignisse.
+    if (!isDemoAgent(c, a) || a.status !== "active" || a.approval_pending_at) continue;
     const ram = !ramDone && !isServer(host) && !hasHw.has(a.id);
     if (ram) ramDone = true;
     const bundle = bundlesLeft > 0 && !isServer(host) && !bundled.has(a.id);
@@ -786,9 +818,12 @@ async function seedTimelineRows(w, { customerId, agents, now }) {
 // Musterbau: eine eingeschaltete Regel „Druckdienst gestoppt: starten, sonst Ticket" (Vorlage 1) mit
 // Verlauf — ein Lauf, der beim ersten Start gelang, einer, bei dem beide Starts scheiterten und das
 // Ticket entstand, einer, der in einer Wartung übersprungen wurde —, dazu eine ausgeschaltete Regel
-// „Gesundheit unter 40: Tag „prüfen“". Die Befehle der Läufe tragen automation_run_id und erscheinen
+// „Gesundheit unter 60: Tag „prüfen“". Die Befehle der Läufe tragen automation_run_id und erscheinen
 // am Gerät unter Aktivitäten mit „Automatik: <Regel>". Ein paar gemerkte Ereignisse füllen den
 // Trockenlauf. Demo-Kunden bekommen von der Engine ohnehin nichts nach außen (lib/automation-engine.js).
+// Die ausgeschaltete Regel hieß bis zum Nachzug rp „Gesundheit unter 40“ mit der Bedingung „unter 40“ — der Auslöser
+// (device.health_dropped) heißt aber „Gesundheitsscore unter 60“, und die Liste zeigte beides nebeneinander (Hinweis c).
+// Jetzt heißt sie wie ihr Auslöser und braucht keine Bedingung; fixDemoAutomationRule zieht die alte Zeile nach.
 const AUTOMATION = {
   "Musterbau GmbH": {
     active: {
@@ -805,13 +840,31 @@ const AUTOMATION = {
       ],
     },
     inactive: {
-      name: "Gesundheit unter 40: Tag „prüfen“",
+      name: "Gesundheit unter 60: Tag „prüfen“",
       event: "device.health_dropped",
-      conditions: [{ field: "health.score", op: "less_than", value: "40" }],
+      conditions: [],
       actions: [{ key: "demo0tag0001", kind: "add_tag", params: { tag: "prüfen" }, onlyIf: "always" }],
+      legacy: { name: "Gesundheit unter 40: Tag „prüfen“", conditions: [{ field: "health.score", op: "less_than", value: "40" }] },
     },
   },
 };
+
+// Hinweis c (Nachzug rp): die frühere Fassung der ausgeschalteten Demo-Regel auf den heutigen Stand bringen — nur die
+// unveränderte Seed-Zeile (alter Name, Seed-Beschreibung, Auslöser und Bedingung wie gesät); wer sie von Hand geändert
+// hat, behält seine Fassung. dryRun zählt nur. Rückgabe: Zahl der (zu) ändernden Zeilen.
+async function fixDemoAutomationRule(db, c, customerId, { dryRun = false } = {}) {
+  const r = AUTOMATION[c.name] && AUTOMATION[c.name].inactive;
+  if (!r || !r.legacy || !db) return 0;
+  const where = `customer_id = $1 AND name = $2 AND description = 'Demo-Regel (frei erfunden)'
+     AND trigger->>'event' = $3 AND conditions = $4::jsonb`;
+  const params = [customerId, r.legacy.name, r.event, J(r.legacy.conditions)];
+  if (dryRun) return (await db.query(`SELECT count(*)::int AS n FROM rmm_automation_rules WHERE ${where}`, params)).rows[0].n;
+  const upd = await db.query(
+    `UPDATE rmm_automation_rules SET name = $5, conditions = $6::jsonb, updated_at = now() WHERE ${where}
+        AND NOT EXISTS (SELECT 1 FROM rmm_automation_rules x WHERE x.customer_id = $1 AND x.name = $5)`,
+    [...params, r.name, J(r.conditions)]);
+  return upd.rowCount || 0;
+}
 
 // Schreibt die Automatik-Demo EINES Kunden (Erst-Seed und Nachzug seedAutomationForCustomer).
 async function seedAutomationRows(w, { c, customerId, agents, at }) {
@@ -888,10 +941,10 @@ async function seedAutomationForCustomer(db, c, customerId, { now = Date.now(), 
   if (!sc) return { counts, skipped: "kein Szenario" };
   const w = createWriter(db, counts);
   const at = (minAgo) => new Date(now - minAgo * MIN);
-  const agents = new Map();
-  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  const agents = await loadDemoAgents(db, c, customerId);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
-  const have = await db.query(`SELECT 1 FROM rmm_automation_rules WHERE customer_id = $1 AND name = ANY($2::text[]) LIMIT 1`, [customerId, [sc.active.name, sc.inactive.name]]);
+  const names = [sc.active.name, sc.inactive.name, ...(sc.inactive.legacy ? [sc.inactive.legacy.name] : [])];
+  const have = await db.query(`SELECT 1 FROM rmm_automation_rules WHERE customer_id = $1 AND name = ANY($2::text[]) LIMIT 1`, [customerId, names]);
   if (have.rows.length) return { counts, skipped: "schon vorhanden" };
   await seedAutomationRows(w, { c, customerId, agents, at });
   return { counts };
@@ -1471,6 +1524,17 @@ async function loadNames(w, customerId, sql) {
   return map;
 }
 
+// Agenten eines Demo-Kunden für die Nachzüge (Rechnername → Zeile): nur die, die der Seed selbst angelegt hat
+// (isDemoAgent, Befund F4) — ein echter Rechner im Demo-Kunden bekommt aus keinem Nachzug erfundene Daten, auch nicht
+// unter dem Namen eines Demo-Rechners.
+async function loadDemoAgents(db, c, customerId) {
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1 ORDER BY id`, [customerId])).rows) {
+    if (isDemoAgent(c, a)) agents.set(a.hostname, a);
+  }
+  return agents;
+}
+
 // Die Hauptfunktion: alle RMM-Demo-Daten EINES Kunden. `c` ist der Kunde aus DEMO_CUSTOMERS.
 async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
   const sc = SCENARIOS[c.name];
@@ -1974,7 +2038,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   await seedAvRows(w, { c, customerId, agents, at, alertTime });
   await seedHealthRows(w, { c, customerId, agents, at, alertTime, now });
   await seedGrundschutzRows(w, { c, customerId, agents, at, now });
-  await seedTimelineRows(w, { customerId, agents, now });
+  await seedTimelineRows(w, { c, customerId, agents, now });
   await seedAutomationRows(w, { c, customerId, agents, at });
   await seedSignaturRows(w, { c, customerId, agents, at });
   await seedHardwareRows(w, { c, agents, now });
@@ -2191,8 +2255,7 @@ async function seedSwUpdatesForCustomer(db, c, customerId, { now = Date.now(), c
   if (!SW_UPDATES[c.name]) return { counts, skipped: "kein Szenario" };
   const w = createWriter(db, counts);
   const at = (minAgo) => new Date(now - minAgo * MIN);
-  const agents = new Map();
-  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  const agents = await loadDemoAgents(db, c, customerId);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
   const have = await db.query(`SELECT 1 FROM rmm_swupdate_state WHERE agent_id = ANY($1::int[]) LIMIT 1`, [[...agents.values()].map((a) => a.id)]);
   if (have.rows.length) return { counts, skipped: "schon vorhanden" };
@@ -2226,8 +2289,7 @@ async function seedBackupsForCustomer(db, c, customerId, { now = Date.now(), cou
   if (!BACKUPS[c.name]) return { counts, skipped: "kein Szenario" };
   const w = createWriter(db, counts);
   const at = (minAgo) => new Date(now - minAgo * MIN);
-  const agents = new Map();
-  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  const agents = await loadDemoAgents(db, c, customerId);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
   const ids = [...agents.values()].map((a) => a.id);
   const have = await db.query(
@@ -2247,8 +2309,7 @@ async function seedAvForCustomer(db, c, customerId, { now = Date.now(), counts =
   if (!AV[c.name]) return { counts, skipped: "kein Szenario" };
   const w = createWriter(db, counts);
   const at = (minAgo) => new Date(now - minAgo * MIN);
-  const agents = new Map();
-  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  const agents = await loadDemoAgents(db, c, customerId);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
   const ids = [...agents.values()].map((a) => a.id);
   const have = await db.query(
@@ -2267,8 +2328,10 @@ async function seedAvForCustomer(db, c, customerId, { now = Date.now(), counts =
 // der Demo-Seed läuft (die übrigen Demo-Daten liegen relativ zum Lauf und reichen nicht in den
 // Vormonat). Je Bereich idempotent über „im Vormonat schon etwas da?“; nur INSERT, nur Tabellen, die
 // der Seed ohnehin füllt, und nur an Agenten/Jobs, die der Seed dem Demo-Kunden angelegt hat.
-// Aufrufer: seed-demo.js runReportHistory (Kunde aus dem Seed, nie ein echter).
-async function seedReportHistoryForCustomer(db, customerId, { now = Date.now() } = {}) {
+// Aufrufer: seed-demo.js runReportHistory (Kunde aus dem Seed, nie ein echter). Mit `customer` (der Kunde aus
+// DEMO_CUSTOMERS) nur die Demo-Agenten (isDemoAgent, Befund F4) — sonst bekäme der überwachte Sicherungsjob eines echten
+// Rechners im Demo-Kunden erfundene Läufe.
+async function seedReportHistoryForCustomer(db, customerId, { now = Date.now(), customer = null } = {}) {
   const R = require("./lib/rmm-monthly-report");
   const bounds = R.berlinMonthBounds(R.previousMonthKey(now));
   const start = bounds.start.getTime();
@@ -2277,7 +2340,8 @@ async function seedReportHistoryForCustomer(db, customerId, { now = Date.now() }
   const w = createWriter(db, counts);
   const inMonth = (dayOfMonth, hourUtc = 0) => new Date(start + (dayOfMonth - 1) * DAY + hourUtc * HOUR);
   const days = Math.round((end - start) / DAY);
-  const agents = (await db.query(`SELECT id, hostname, general_device_id FROM rmm_agents WHERE customer_id = $1 AND status <> 'revoked' ORDER BY id`, [customerId])).rows;
+  const agents = (await db.query(`SELECT id, hostname, general_device_id, machine_guid FROM rmm_agents WHERE customer_id = $1 AND status <> 'revoked' ORDER BY id`, [customerId])).rows
+    .filter((a) => !customer || isDemoAgent(customer, a));
   if (!agents.length) return { counts, skipped: "keine Agenten" };
   const ids = agents.map((a) => a.id);
 
@@ -2405,8 +2469,7 @@ async function seedHealthForCustomer(db, c, customerId, { now = Date.now(), coun
   if (!sc) return { counts, skipped: "kein Szenario" };
   const w = createWriter(db, counts);
   const at = (minAgo) => new Date(now - minAgo * MIN);
-  const agents = new Map();
-  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  const agents = await loadDemoAgents(db, c, customerId);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
   const ids = [...agents.values()].map((a) => a.id);
   const have = await db.query(
@@ -2428,8 +2491,7 @@ async function seedGrundschutzForCustomer(db, c, customerId, { now = Date.now(),
   if (!GRUNDSCHUTZ[c.name]) return { counts, skipped: "kein Szenario" };
   const w = createWriter(db, counts);
   const at = (minAgo) => new Date(now - minAgo * MIN);
-  const agents = new Map();
-  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  const agents = await loadDemoAgents(db, c, customerId);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
   const have = await db.query(
     `SELECT 1 FROM rmm_policy_rules r JOIN rmm_policies p ON p.id = r.policy_id WHERE p.scope = 'customer' AND p.customer_id = $1 LIMIT 1`, [customerId]);
@@ -2443,10 +2505,9 @@ async function seedGrundschutzForCustomer(db, c, customerId, { now = Date.now(),
 async function seedTimelineForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
   if (!SCENARIOS[c.name]) return { counts, skipped: "kein Szenario" };
   const w = createWriter(db, counts);
-  const agents = new Map();
-  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1 ORDER BY id`, [customerId])).rows) agents.set(a.hostname, a);
+  const agents = await loadDemoAgents(db, c, customerId);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
-  await seedTimelineRows(w, { customerId, agents, now });
+  await seedTimelineRows(w, { c, customerId, agents, now });
   if (!counts.rmm_device_events) return { counts, skipped: "schon vorhanden" };
   return { counts };
 }
@@ -2457,8 +2518,7 @@ async function seedSignaturForCustomer(db, c, customerId, { now = Date.now(), co
   if (!SIGNATUR[c.name]) return { counts, skipped: "kein Szenario" };
   const w = createWriter(db, counts);
   const at = (minAgo) => new Date(now - minAgo * MIN);
-  const agents = new Map();
-  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1`, [customerId])).rows) agents.set(a.hostname, a);
+  const agents = await loadDemoAgents(db, c, customerId);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
   const have = await db.query(
     `SELECT 1 FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1 AND settings ? 'signedCommands' LIMIT 1`, [customerId]);
@@ -2472,8 +2532,7 @@ async function seedSignaturForCustomer(db, c, customerId, { now = Date.now(), co
 async function seedHardwareForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
   if (!SCENARIOS[c.name]) return { counts, skipped: "kein Szenario" };
   const w = createWriter(db, counts);
-  const agents = new Map();
-  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1 ORDER BY id`, [customerId])).rows) agents.set(a.hostname, a);
+  const agents = await loadDemoAgents(db, c, customerId);
   if (!agents.size) return { counts, skipped: "keine Agenten" };
   const have = await db.query(`SELECT 1 FROM rmm_device_hardware WHERE agent_id = ANY($1::int[]) LIMIT 1`, [[...agents.values()].map((a) => a.id)]);
   if (have.rows.length) return { counts, skipped: "schon vorhanden" };
@@ -2499,6 +2558,7 @@ module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
   SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, GRUNDSCHUTZ, MAINTENANCE_DELTA, AUTOMATION, SIGNATUR, avDemoParsed, ensureCanaryDemo, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
   seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedGrundschutzForCustomer, seedMaintenanceForCustomer, healthCurve, seedTimelineForCustomer, timelineEvents, TIMELINE_SOFTWARE, TIMELINE_BUNDLE_SIZE,
-  seedAutomationForCustomer, seedSignaturForCustomer, seedHardwareForCustomer, demoHardware,
+  seedAutomationForCustomer, seedSignaturForCustomer, seedHardwareForCustomer, demoHardware, isDemoAgent, loadDemoAgents, cleanupDemoHardware,
+  DEMO_HARDWARE_SQL, fixDemoAutomationRule,
   dryRunCounts, demoGuid, enrollToken,
 };

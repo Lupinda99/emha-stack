@@ -1212,7 +1212,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
         WHERE ${aliveOrGlobal("g.customer_id")}
         ORDER BY g.customer_id NULLS FIRST, g.name`
     );
-    res.json({ items: rows, fields: deviceGroups.FIELDS, operators: deviceGroups.OPERATORS });
+    res.json({ items: rows, fields: deviceGroups.FIELDS, operators: deviceGroups.OPERATORS, booleanOperators: deviceGroups.BOOLEAN_OPERATORS });
   });
 
   // Nicht im Auftrag genannt (der zählt :29, :39, :75, :136, :207), aber dieselbe Sorte Route:

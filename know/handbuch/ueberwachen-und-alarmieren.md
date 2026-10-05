@@ -1122,7 +1122,9 @@ nur das Werkzeug (bzw. Details › Netzwerkadapter beim Aufwecken); was wirkt, s
 eigenen Knopf. Im Menü **Aktionen** stehen **Nach Updates suchen**, **Nachricht an Benutzer …** (öffnet
 Details › Benutzer und Anmeldungen), **Neustart …** und **Herunterfahren …**, **Wartung jetzt (2 h) …**,
 **Wartungsmodus …** und **Vorfall melden …**. Neustart und Herunterfahren fragen vorher nach und laufen ohne Rückfrage an den
-Benutzer; mit Rückfrage: Details › Benutzer und Anmeldungen › Neustart anfragen.
+Benutzer; mit Rückfrage: Details › Benutzer und Anmeldungen › Neustart anfragen. Ist das Gerät offline (über eine Stunde
+still) oder wartet dort noch eine frühere Rückfrage, geht keine neue hinaus — die Anfrage bleibt offen, unter „Letzte
+Antwort“ steht der Grund, und die Rückfrage folgt, sobald sich das Gerät wieder meldet.
 
 Angeboten wird nur, was du darfst. Was gerade nicht geht — wegen des Rechts, des Agenten (offline, nur
 als geplante Aufgabe, Version), des Funktionsschalters (Neustart und Herunterfahren sind standardmäßig
@@ -1252,7 +1254,8 @@ und „älter als 5 Jahre“ zählen weiter nur das gepflegte Anschaffungsdatum.
 - **Gruppen** (RMM › Gruppen): die Felder **TPM** (bereit, nicht bereit, vorhanden, fehlt), **Secure Boot an**
   (ja/nein), **Entra ID** (entra, hybrid, registriert, keine), **Akku-Gesundheit %**, **Prozessor** und
   **Office-Version** — etwa „alle Geräte ohne TPM“ für die Windows-11-Planung. Geräte mit älterem Agent haben
-  die Felder leer („ist leer“ trifft sie).
+  die Felder leer („ist leer“ trifft sie). Ja/Nein-Felder (Secure Boot, Neustart ausstehend, Defender, Firewall,
+  Dienst) wählst du aus einer Liste **ja**/**nein** und vergleichst mit „ist gleich“, „ist nicht“ oder „ist leer“.
 - **Checks**: **Kein TPM vorhanden**, **Secure Boot aus**, **Akku-Gesundheit unter …%** (aus dem täglichen
   Inventar — jedes Inventar zählt einmal, deshalb steht „Alarm nach“ beim Anlegen von selbst auf **1 Fehler**;
   3 hieße drei Tage) und **BitLocker auf dem

@@ -66,3 +66,58 @@ test("Inventar-Tiefe (Agent 2.9): hw.* und sw.* aus dem Schnappschuss; ohne Bloc
   assert.equal(matchesGroup({ all: [{ field: "hw.batteryHealth", operator: "less_than", value: 60 }] }, dev, now), false);
   assert.equal(validateRules({ all: [{ field: "hw.tpm", operator: "equals", value: "fehlt" }, { field: "sw.officeVersion", operator: "is_empty" }] }), null);
 });
+
+// Nachzug rp, Befund F2: „Secure Boot an ist gleich ja“ fand die Geräte mit Secure Boot AUS — jedes Wort außer „true“
+// galt still als falsch. Jetzt ja/nein/an/aus/true/false/1/0 (auch echte Wahrheitswerte und Zahlen), Unbekanntes trifft
+// nie und wird beim Speichern abgelehnt; Ja/Nein-Felder nur mit „ist gleich“, „ist nicht“, „ist leer“.
+const { parseBool, BOOLEAN_OPERATORS } = require("./device-groups");
+
+test("parseBool: ja/nein, an/aus, true/false, 1/0 — sonst null", () => {
+  for (const v of [true, "true", "TRUE", " ja ", "Ja", "an", "AN", "1", 1]) assert.equal(parseBool(v), true, String(v));
+  for (const v of [false, "false", "nein", "Nein", "aus", "0", 0]) assert.equal(parseBool(v), false, String(v));
+  for (const v of ["", "yes", "vielleicht", "2", 2, -1, null, undefined, {}, [], "ja!"]) assert.equal(parseBool(v), null, String(v));
+});
+
+test("Ja/Nein-Regel: „ja“ und „an“ wie true, „nein“ und „aus“ wie false; Unbekanntes trifft weder bei „ist gleich“ noch bei „ist nicht“", () => {
+  const on = { ...dev, hw: { secureBoot: true } };
+  const off = { ...dev, hw: { secureBoot: false } };
+  const none = { ...dev, hw: {} };
+  const rule = (operator, value) => ({ all: [{ field: "hw.secureBoot", operator, value }] });
+  for (const v of [true, "true", "ja", "an", "1", 1]) {
+    assert.equal(matchesGroup(rule("equals", v), on, now), true, `an = ${v}`);
+    assert.equal(matchesGroup(rule("equals", v), off, now), false, `aus ≠ ${v}`);
+    assert.equal(matchesGroup(rule("not_equals", v), off, now), true, `aus ist nicht ${v}`);
+  }
+  for (const v of [false, "false", "nein", "aus", "0", 0]) {
+    assert.equal(matchesGroup(rule("equals", v), off, now), true, `aus = ${v}`);
+    assert.equal(matchesGroup(rule("equals", v), on, now), false, `an ≠ ${v}`);
+  }
+  for (const v of ["vielleicht", "yes", ""]) {
+    for (const d of [on, off, none]) {
+      assert.equal(matchesGroup(rule("equals", v), d, now), false, `unbekannt ${v} (gleich)`);
+      assert.equal(matchesGroup(rule("not_equals", v), d, now), false, `unbekannt ${v} (nicht)`);
+    }
+  }
+  // Nicht gemeldet ist weder an noch aus: „ist nicht ja“ trifft es (wie bisher), „ist gleich nein“ nicht.
+  assert.equal(matchesGroup(rule("equals", "nein"), none, now), false);
+  assert.equal(matchesGroup(rule("not_equals", "ja"), none, now), true);
+  assert.equal(matchesGroup(rule("is_empty"), none, now), true);
+  // Unpassender Vergleich an einem Ja/Nein-Feld trifft nie (gespeicherte Altregel).
+  assert.equal(matchesGroup(rule("contains", "true"), on, now), false);
+  // Die Demo-Gruppe „Neustart ausstehend“ (Wert "true" als Text) trifft weiter.
+  assert.equal(matchesGroup({ all: [{ field: "metrics.pending_reboot", operator: "equals", value: "true" }] }, dev, now), true);
+});
+
+test("validateRules: Ja/Nein-Felder lehnen unbekannte Werte und unpassende Vergleiche mit Grund ab", () => {
+  assert.deepEqual(BOOLEAN_OPERATORS, ["equals", "not_equals", "is_empty"]);
+  for (const value of [true, false, "ja", "nein", "an", "aus", "true", "false", 1, 0, "1", "0"]) {
+    assert.equal(validateRules({ all: [{ field: "hw.secureBoot", operator: "equals", value }] }), null, String(value));
+  }
+  assert.match(validateRules({ all: [{ field: "hw.secureBoot", operator: "equals", value: "vielleicht" }] }), /„Secure Boot an“: Wert „vielleicht“ ist weder ja noch nein/);
+  assert.match(validateRules({ all: [{ field: "hw.secureBoot", operator: "not_equals", value: "" }] }), /weder ja noch nein/);
+  assert.match(validateRules({ all: [{ field: "metrics.defender_ok", operator: "contains", value: "ja" }] }), /Ja\/Nein-Feld: nur „ist gleich“, „ist nicht“ oder „ist leer“/);
+  assert.match(validateRules({ all: [{ field: "agent.service_mode", operator: "greater_than", value: 0 }] }), /Ja\/Nein-Feld/);
+  assert.equal(validateRules({ all: [{ field: "hw.secureBoot", operator: "is_empty" }] }), null);
+  // Andere Arten unverändert: Freitext bleibt Freitext.
+  assert.equal(validateRules({ all: [{ field: "hw.tpm", operator: "equals", value: "ja" }] }), null);
+});

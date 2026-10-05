@@ -386,3 +386,42 @@ test("Inventar-Tiefe (Agent 2.9): Demo-Hardware besteht die Prüfung, je Kunde o
   assert.match(src, /await runHardware\(pool\);/);
   assert.match(src, /seedHardwareForCustomer\(client, c, customerId/);
 });
+
+// Nachzug rp, Befund F4: erfundene Daten nur an Demo-Agenten (MachineGuid aus demoGuid); die Bereinigung erkennt Demo-
+// Hardware an „DEMO-…“-Seriennummern — die trägt jede Fassung von demoHardware, ein echter Agent nie. Gegen echte Zeilen
+// prüft demo-customers-db.test.js.
+test("Befund F4: Demo-Agenten an der MachineGuid, Demo-Hardware an DEMO-Seriennummern, jede Nachzug-Stufe nur mit Demo-Agenten", async () => {
+  const now = Date.parse("2026-10-05T08:00:00Z");
+  const c = { name: "Musterbau GmbH" };
+  assert.equal(rmm.isDemoAgent(c, { hostname: "PC-WEBER", machine_guid: rmm.demoGuid("Musterbau GmbH/PC-WEBER/mg") }), true);
+  assert.equal(rmm.isDemoAgent(c, { hostname: "PC-WEBER", machine_guid: "{4d3c2b1a-0000-4000-8000-123456789abc}" }), false);
+  assert.equal(rmm.isDemoAgent(c, { hostname: "PC-WEBER", machine_guid: "" }), false);
+  assert.equal(rmm.isDemoAgent(c, { hostname: "", machine_guid: rmm.demoGuid("Musterbau GmbH//mg") }), false);
+  // Jede Fassung (Server, Notebook, alter Arbeitsplatz, normaler) hat mindestens eine Platte mit DEMO-Seriennummer.
+  for (const opts of [{ server: true }, { notebook: true }, { index: 1 }, { index: 0 }, { notebook: true, index: 1 }]) {
+    const d = rmm.demoHardware("X-1", { now, customer: c.name, ...opts });
+    assert.ok(d.disks.length && d.disks.every((x) => x.serial.startsWith("DEMO-")), JSON.stringify(opts));
+  }
+  assert.equal(rmm.DEMO_HARDWARE_SQL, `jsonb_path_exists(h.data, '$.disks[*].serial ? (@ starts with "DEMO-")')`);
+  // Die Nachzüge laden ihre Agenten nur noch über loadDemoAgents, die Schleifen über alle Agenten prüfen isDemoAgent.
+  const src = fs.readFileSync(path.join(__dirname, "seed-demo-rmm.js"), "utf8");
+  assert.ok(!/agents\.set\(a\.hostname, a\);\s*$/m.test(src.replace(/if \(isDemoAgent\(c, a\)\) agents\.set\(a\.hostname, a\);/, "")), "ein Nachzug lädt noch alle Agenten");
+  for (const fn of ["seedHardwareRows", "seedTimelineRows", "seedHealthRows"]) {
+    const body = src.slice(src.indexOf(`async function ${fn}(`), src.indexOf("\n}\n", src.indexOf(`async function ${fn}(`)));
+    assert.match(body, /isDemoAgent\(c, a\)/, `${fn} prüft nicht auf Demo-Agenten`);
+  }
+  const loaders = src.match(/await loadDemoAgents\(db, c, customerId\)/g) || [];
+  assert.equal(loaders.length, 9);
+  // Erst-Seed unverändert: alle selbst angelegten Agenten sind Demo-Agenten.
+  const musterbau = seed.DEMO_CUSTOMERS.find((x) => x.name === "Musterbau GmbH");
+  const counts = {};
+  await rmm.seedRmmForCustomer(null, musterbau, 1, { now, counts });
+  const outdated = (rmm.SCENARIOS["Musterbau GmbH"].outdatedAgents || []).length;
+  assert.equal(counts.rmm_device_hardware, Object.keys(rmm.AGENT_STAMPS["Musterbau GmbH"]).length - outdated);
+  // seed-demo.js: Bereinigung nach der Stufe Inventar-Tiefe, im Trockenlauf beschrieben, Berichtsverlauf nur an Demo-Agenten.
+  const main = fs.readFileSync(path.join(__dirname, "seed-demo.js"), "utf8");
+  assert.match(main, /await runHardware\(pool\);\s+await runNachzugBereinigung\(pool\);/);
+  assert.match(main, /seedReportHistoryForCustomer\(client, own\.rows\[0\]\.id, \{ customer: MUSTERBAU \}\)/);
+  const dry = await seed.bereinigungDryRunReport();
+  assert.match(dry, /Demo-Hardware \(Platten-Seriennummer „DEMO-…“\)/);
+});

@@ -235,6 +235,87 @@ if (!enabled) {
     assert.ok(r.body.audit.every((x) => x.label && !/-/.test(x.label)), JSON.stringify(r.body.audit.map((x) => x.label)));
   });
 
+  // Nachzug rp, Befund F1: „Letzte Änderungen“ der Kunden-Übersicht und Datenpflege › Änderungsverlauf zeigten Nutzern
+  // ohne rmm.view RMM-Befehle („Befehl angelegt · PC-VOGEL: Neustart-Rückfrage …“), die Geräteseite nicht. Beide Feeds
+  // hängen jetzt device-audit.feedWhere() an ihr SQL. Eigener Kunde, damit die Zählungen oben unberührt bleiben.
+  test("Kunden-Feeds (Befund F1): ohne rmm.view fehlen genau die RMM-Einträge – dieselbe Regel wie auf der Geräteseite", async () => {
+    const deviceAudit = require("./device-audit");
+    const q = (sql, params) => db.pool.query(sql, params);
+    const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Feed GmbH', 'central-feed') RETURNING id`)).rows[0].id;
+    const dev = (await q(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'PC-FEED') RETURNING id`, [c])).rows[0].id;
+    const agent = (await q(
+      `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status) VALUES ($1, $2, 'PC-FEED', 'hash-feed', 'active') RETURNING id`,
+      [c, dev])).rows[0].id;
+    const audit = (type, name, action, { deviceId = null, agentId = null } = {}) => q(
+      `INSERT INTO audit_log (customer_id, entity_type, entity_name, action, detail, actor, device_id, agent_id)
+       VALUES ($1, $2, $3, $4, $5, 'tech@example.test', $6, $7)`, [c, type, name, action, `${type} ${action}`, deviceId, agentId]);
+    // Doku: Feldänderung (ohne und mit device_id), vom Agenten angelegtes Gerät, Standort, Kennwort angesehen.
+    await audit("general_device", "PC-FEED", "updated");
+    await audit("general_device", "PC-FEED", "secret-revealed", { deviceId: dev });
+    await audit("general_devices", "PC-FEED", "created", { deviceId: dev, agentId: agent });
+    await audit("location", "Zentrale", "updated");
+    // RMM: Befehl (wie die Neustart-Rückfrage der Patch-Engine), Alarm, Fernsteuerung, Neustart-Anfrage nur mit Agent,
+    // Richtlinie ohne Gerät, abgelehnte Anfrage an einem Gerät.
+    await audit("rmm_commands", "PC-FEED", "command-created", { deviceId: dev, agentId: agent });
+    await audit("rmm_alerts", "PC-FEED", "alert-acknowledged", { deviceId: dev });
+    await audit("rmm_remote_sessions", "PC-FEED", "remote-session", { deviceId: dev, agentId: agent });
+    await audit("rmm_reboot_requests", "PC-FEED", "reboot-requested", { agentId: agent });
+    await audit("rmm_policies", "Feed GmbH", "updated");
+    await audit("request", "POST /api/agents/1/commands", "denied", { deviceId: dev });
+
+    const feed = async (rmm) => {
+      const extra = deviceAudit.feedWhere({ rmm });
+      return (await q(`SELECT entity_type, action FROM audit_log WHERE customer_id = $1${extra ? ` AND ${extra}` : ""} ORDER BY id`, [c]))
+        .rows.map((r) => `${r.entity_type}/${r.action}`);
+    };
+    const all = await feed(true);
+    const without = await feed(false);
+    assert.equal(all.length, 10);
+    assert.deepEqual(without, ["general_device/updated", "general_device/secret-revealed", "general_devices/created", "location/updated"]);
+    assert.deepEqual(all.filter((x) => !without.includes(x)), [
+      "rmm_commands/command-created", "rmm_alerts/alert-acknowledged", "rmm_remote_sessions/remote-session",
+      "rmm_reboot_requests/reboot-requested", "rmm_policies/updated", "request/denied",
+    ]);
+    // Unklares Recht (kein ausdrückliches true) gilt als „ohne“.
+    assert.deepEqual(await feed("true"), without);
+    assert.deepEqual(await feed(undefined), without);
+
+    // Gleiche Regel wie die Geräteseite: was sie ohne Recht zeigt, steht im Kunden-Feed ohne Recht – und umgekehrt
+    // fehlt dort jeder Eintrag, den sie nur mit rmm.view zeigt.
+    const page = async (perms) => (await get(`/api/general-devices/${dev}/detail`, perms)).body.audit.map((x) => x.action).sort();
+    const pageWithout = await page([]);
+    const pageWith = await page(["rmm.view"]);
+    const actionsWithout = without.map((x) => x.split("/")[1]);
+    for (const a of pageWithout) assert.ok(actionsWithout.includes(a), `Geräteseite ohne Recht zeigt ${a}, der Kunden-Feed nicht`);
+    for (const a of pageWith.filter((x) => !pageWithout.includes(x))) assert.ok(!actionsWithout.includes(a), `${a} ist RMM und steht trotzdem im Kunden-Feed`);
+    // Mit Alias (Abfragen mit JOIN) dieselben Zeilen.
+    const aliased = (await q(`SELECT count(*)::int AS n FROM audit_log al WHERE al.customer_id = $1 AND ${deviceAudit.feedWhere({ rmm: false, alias: "al" })}`, [c])).rows[0].n;
+    assert.equal(aliased, without.length);
+  });
+
+  // Hinweis a (Nachzug rp): der Compliance-Bericht nannte für DESKTOP-4DNMTAB den Standort des Installationsprofils
+  // („Bauhof Neu-Ulm“), Geräteliste und Geräteseite den des Doku-Geräts („Zentrale Ulm“). Jetzt wie die Liste.
+  test("Compliance-Bericht: Standort des Doku-Geräts vor dem des Agenten, ohne Gerät der des Agenten", async () => {
+    const report = require("../rmm-report");
+    const q = (sql, params) => db.pool.query(sql, params);
+    const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Standort GmbH', 'central-standort') RETURNING id`)).rows[0].id;
+    const loc = async (name) => (await q(`INSERT INTO locations (customer_id, name) VALUES ($1, $2) RETURNING id`, [c, name])).rows[0].id;
+    const zentrale = await loc("Zentrale Ulm");
+    const bauhof = await loc("Bauhof Neu-Ulm");
+    const dev = (await q(`INSERT INTO general_devices (customer_id, name, location_id) VALUES ($1, 'PC-STANDORT', $2) RETURNING id`, [c, zentrale])).rows[0].id;
+    const devOhne = (await q(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'PC-OHNE-ORT') RETURNING id`, [c])).rows[0].id;
+    const agent = (host, gd, locationId) => q(
+      `INSERT INTO rmm_agents (customer_id, general_device_id, location_id, hostname, credential_hash, status) VALUES ($1, $2, $3, $4, md5($4), 'active')`,
+      [c, gd, locationId, host]);
+    await agent("PC-STANDORT", dev, bauhof);
+    await agent("PC-OHNE-ORT", devOhne, bauhof);
+    await agent("PC-OHNE-GERAET", null, bauhof);
+    const r = await report.buildReport(db.pool, c);
+    const where = Object.fromEntries(r.devices.map((d) => [d.hostname, d.location]));
+    assert.deepEqual(where, { "PC-OHNE-GERAET": "Bauhof Neu-Ulm", "PC-OHNE-ORT": "Bauhof Neu-Ulm", "PC-STANDORT": "Zentrale Ulm" });
+    assert.match(report.toCsv(r), /PC-STANDORT;Zentrale Ulm;/);
+  });
+
   // --- Inventar-Tiefe (Agent 2.9, Migration 080): GET /api/rmm/customers/:id/hardware/agents/:agentId -------------
   test("Hardware-Inventar: nur mit rmm.view, Kundenbindung in SQL, Agent vor 2.9 „nicht gemeldet“, mit Block samt geschätztem Alter", async () => {
     const q = (sql, params) => db.pool.query(sql, params);

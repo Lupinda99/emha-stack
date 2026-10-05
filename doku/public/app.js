@@ -8533,6 +8533,16 @@ const GROUP_OPERATOR_LABELS = {
   equals: "ist gleich", not_equals: "ist nicht", contains: "enthält", less_than: "kleiner als",
   greater_than: "größer als", is_empty: "ist leer", older_than_minutes: "älter als (Minuten)",
 };
+// Ja/Nein-Felder (kind boolean, z. B. „Secure Boot an“): Auswahl ja/nein statt Freitext und nur die passenden
+// Vergleiche (Nachzug rp, Befund F2 — „ja“ galt früher still als falsch). Gespeichert wird true/false; ältere Regeln
+// mit „ja“, „an“, „1“ … zeigen dieselbe Auswahl (wie device-groups.js parseBool). Unlesbares bleibt „bitte wählen“,
+// dann lehnt der Server das Speichern mit Grund ab statt still falsch zu suchen.
+const GROUP_BOOL_WORDS = { ja: true, an: true, true: true, 1: true, nein: false, aus: false, false: false, 0: false };
+function groupBoolValue(value) {
+  const key = String(value === undefined || value === null ? "" : value).trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(GROUP_BOOL_WORDS, key) ? GROUP_BOOL_WORDS[key] : null;
+}
+const isBoolField = (fields, field) => Boolean(fields && fields[field] && fields[field].kind === "boolean");
 // Eine Regel als lesbarer Satz für die Tabelle: „Gerätetyp ist gleich Server und …".
 function groupRulesText(rules, fields) {
   const all = (rules && rules.all) || [];
@@ -8540,15 +8550,25 @@ function groupRulesText(rules, fields) {
   return all.map((r) => {
     const f = (fields && fields[r.field] && fields[r.field].label) || r.field;
     const op = GROUP_OPERATOR_LABELS[r.operator] || r.operator;
-    const v = r.value === true || r.value === "true" ? "ja" : r.value === false || r.value === "false" ? "nein" : r.value === undefined ? "" : String(r.value);
+    const b = isBoolField(fields, r.field) || typeof r.value === "boolean" ? groupBoolValue(r.value) : null;
+    const v = b === true ? "ja" : b === false ? "nein" : r.value === undefined ? "" : String(r.value);
     return r.operator === "is_empty" ? `${f} ${op}` : `${f} ${op} ${v}`;
   }).join(" und ");
 }
-function ruleRowHtml(fields, operators, rule = {}) {
+function ruleValueHtml(isBool, value) {
+  if (!isBool) return `<input class="rule-value" aria-label="Wert" value="${escapeHtml(value === undefined ? "" : String(value))}" placeholder="Wert">`;
+  const b = groupBoolValue(value);
+  return `<select class="rule-value" aria-label="Wert">${b === null ? '<option value="" selected>bitte wählen</option>' : ""}
+      <option value="true"${b === true ? " selected" : ""}>ja</option><option value="false"${b === false ? " selected" : ""}>nein</option></select>`;
+}
+function ruleRowHtml(fields, operators, rule = {}, boolOperators = []) {
+  const field = rule.field && fields[rule.field] ? rule.field : Object.keys(fields)[0];
+  const isBool = isBoolField(fields, field);
+  const ops = isBool && boolOperators.length ? operators.filter((o) => boolOperators.includes(o)) : operators;
   return `<div class="rule-row cluster">
-    <select class="rule-field" aria-label="Feld">${Object.entries(fields).map(([k, f]) => `<option value="${k}" ${rule.field === k ? "selected" : ""}>${escapeHtml(f.label)}</option>`).join("")}</select>
-    <select class="rule-op" aria-label="Vergleich">${operators.map((o) => `<option value="${o}" ${rule.operator === o ? "selected" : ""}>${escapeHtml(GROUP_OPERATOR_LABELS[o] || o.replace(/_/g, " "))}</option>`).join("")}</select>
-    <input class="rule-value" aria-label="Wert" value="${escapeHtml(rule.value === undefined ? "" : String(rule.value))}" placeholder="Wert">
+    <select class="rule-field" aria-label="Feld">${Object.entries(fields).map(([k, f]) => `<option value="${k}" ${field === k ? "selected" : ""}>${escapeHtml(f.label)}</option>`).join("")}</select>
+    <select class="rule-op" aria-label="Vergleich">${ops.map((o) => `<option value="${o}" ${rule.operator === o ? "selected" : ""}>${escapeHtml(GROUP_OPERATOR_LABELS[o] || o.replace(/_/g, " "))}</option>`).join("")}</select>
+    ${ruleValueHtml(isBool, rule.value)}
     <button type="button" class="btn btn-ghost btn-sm rule-del" aria-label="Regel entfernen">×</button>
   </div>`;
 }
@@ -8564,7 +8584,7 @@ function rulesFromForm(form) {
 
 async function renderRmmGroups(groupId) {
   view.innerHTML = loadingHtml("Lädt Gruppen...");
-  const [{ items, fields, operators }, { customers }] = await Promise.all([api("/api/rmm/groups"), api("/api/customers")]);
+  const [{ items, fields, operators, booleanOperators = [] }, { customers }] = await Promise.all([api("/api/rmm/groups"), api("/api/customers")]);
   setHeaderPath("Gruppen");
   const editable = can("rmm.checks.edit");
   const selected = groupId ? items.find((g) => String(g.id) === String(groupId)) : null;
@@ -8602,7 +8622,7 @@ async function renderRmmGroups(groupId) {
           </div>
           <fieldset class="field-group">
             <legend>Regeln (alle müssen zutreffen)</legend>
-            <div id="rules">${((selected && selected.rules && selected.rules.all) || [{}]).map((r) => ruleRowHtml(fields, operators, r)).join("")}</div>
+            <div id="rules">${((selected && selected.rules && selected.rules.all) || [{}]).map((r) => ruleRowHtml(fields, operators, r, booleanOperators)).join("")}</div>
             <button type="button" class="btn btn-ghost btn-sm" id="rule-add">+ Regel</button>
           </fieldset>
           <div class="cluster">
@@ -8628,7 +8648,22 @@ async function renderRmmGroups(groupId) {
     const rules = document.getElementById("rules");
     const wireDel = () => rules.querySelectorAll(".rule-del").forEach((b) => (b.onclick = () => { if (rules.children.length > 1) b.closest(".rule-row").remove(); }));
     wireDel();
-    document.getElementById("rule-add").addEventListener("click", () => { rules.insertAdjacentHTML("beforeend", ruleRowHtml(fields, operators)); wireDel(); });
+    document.getElementById("rule-add").addEventListener("click", () => { rules.insertAdjacentHTML("beforeend", ruleRowHtml(fields, operators, {}, booleanOperators)); wireDel(); });
+    // Anderes Feld: Vergleiche und Wertfeld passend zur Art neu (Ja/Nein-Auswahl oder Freitext); was passt, bleibt stehen.
+    rules.addEventListener("change", (e) => {
+      const sel = e.target.closest(".rule-field");
+      if (!sel) return;
+      const row = sel.closest(".rule-row");
+      const input = row.querySelector(".rule-value");
+      const value = input.value;
+      const wasBool = input.tagName === "SELECT";
+      const keep = isBoolField(fields, sel.value) ? (groupBoolValue(value) === null ? undefined : value) : (wasBool ? undefined : value);
+      row.insertAdjacentHTML("afterend", ruleRowHtml(fields, operators, { field: sel.value, operator: row.querySelector(".rule-op").value, value: keep }, booleanOperators));
+      const fresh = row.nextElementSibling;
+      row.remove();
+      wireDel();
+      fresh.querySelector(".rule-field").focus();
+    });
     document.getElementById("group-preview").addEventListener("click", async () => {
       const out = document.getElementById("group-preview-out");
       try {
