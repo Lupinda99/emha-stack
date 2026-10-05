@@ -511,6 +511,41 @@ function customerRmmDto(summary, health, customer) {
 // CSRF-Prüfung Sec-Fetch-Site: same-origin, der Nutzer kommt als X-Authentik-Username OHNE
 // Gruppen. X-Via-Api trägt eine prozessweite Zufallsmarke — nur dieser Aufruf kennt sie, ein
 // Browser kann damit nichts als „via api" ausgeben.
+// Mailadresse des Schlüssel-Besitzers für den Verlauf (Review rl-w1, Befund 9): die Oberfläche schreibt
+// X-Authentik-Email, sonst den Benutzernamen (currentUser) — über die API kam nur der Benutzername an,
+// dieselbe Person stand also mal als Mail, mal als Name im Verlauf. Quelle ist das Verzeichnis aus
+// settings (lib/settings-users.js, GET /api/internal/users; die Kante doku → settings gibt es schon),
+// 5 min zwischengespeichert, nach einem Fehlschlag 30 s. Unbekannt oder settings weg → "" (dann wie
+// bisher der Benutzername). Nur Anzeige: Rechte rechnet doku weiter über den Benutzernamen.
+const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}$/;
+function createOwnerEmail({ fetchUsers, ttlMs = 5 * 60 * 1000, failTtlMs = 30 * 1000, now = () => Date.now() } = {}) {
+  let cache = null;
+  let pending = null;
+  function load() {
+    if (cache && now() - cache.at < cache.ttl) return Promise.resolve(cache.map);
+    if (!pending) {
+      pending = (async () => {
+        let users = null;
+        try { users = await fetchUsers(); } catch { users = null; }
+        const map = new Map();
+        for (const u of Array.isArray(users) ? users : []) {
+          const email = String((u && u.email) || "").trim();
+          if (u && u.username && EMAIL_RE.test(email)) map.set(String(u.username).toLowerCase(), email);
+        }
+        // Fehlschlag: den letzten bekannten Stand behalten, aber bald wieder fragen.
+        cache = Array.isArray(users) ? { at: now(), ttl: ttlMs, map } : { at: now(), ttl: failTtlMs, map: cache ? cache.map : map };
+        return cache.map;
+      })().finally(() => { pending = null; });
+    }
+    return pending;
+  }
+  return async function ownerEmail(username) {
+    const u = String(username || "").trim().toLowerCase();
+    if (!u || typeof fetchUsers !== "function") return "";
+    try { return (await load()).get(u) || ""; } catch { return ""; }
+  };
+}
+
 function createLoopback(app, { secret, nonce }) {
   let ready = null;
   function server() {
@@ -528,8 +563,9 @@ function createLoopback(app, { secret, nonce }) {
   }
   // Authentik-Köpfe kommen in der App als Latin-1 an und werden nach UTF-8 umgedeutet (headerUtf8).
   const enc = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
-  async function call({ method, path, body, actor, keyName, requestId }) {
+  async function call({ method, path, body, actor, keyName, requestId, email = "" }) {
     const s = await server();
+    const mail = String(email || "").trim();
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
     // App-Sperre mit dem eigenen INTERNAL_SECRET (dauerhaft, wie Caddy) — gesetzt von serviceHeaders.
     const headers = require("./service-auth").serviceHeaders("doku", {
@@ -538,6 +574,7 @@ function createLoopback(app, { secret, nonce }) {
       headers: {
         "X-Authentik-Username": enc(actor),
         "X-Authentik-Name": enc(actor),
+        ...(EMAIL_RE.test(mail) ? { "X-Authentik-Email": enc(mail) } : {}),
         "X-Authentik-Groups": "",
         "Sec-Fetch-Site": "same-origin",
         "X-Via-Api": `${nonce}.${encodeURIComponent(String(keyName || "").slice(0, 80))}`,
@@ -605,6 +642,7 @@ function fail(res, status, code, message, extra = {}) {
 //   getPool()                         pg-Pool
 //   dispatch({method,path,body,actor,keyName,requestId}) → {status, data}   (createLoopback().call)
 //   ownerPermissions(username) → Set   Rechte des Besitzers wie getPermissions() ohne Gruppen
+//   ownerEmail(username) → string      Mailadresse für den Verlauf (createOwnerEmail), optional
 //   authenticate(req) → {ok}          Dienst-Token, nur tickets (Vorgabe: lib/service-auth)
 //   demoAmong(db, ids) → Set           lib/demo-customers.among
 //   haltState(db, agent) → {all, scripts}
@@ -668,7 +706,11 @@ function rmmApiRouter(deps) {
     fail(res, 403, "forbidden", `Dem Besitzer des Schlüssels fehlt das Recht „${perm}“.`, { permission: perm });
     return false;
   }
-  const dispatch = (req, args) => d.dispatch({ ...args, actor: req.apiActor, keyName: req.apiKeyName, requestId: req.get ? req.get("x-request-id") : "" });
+  // Mit der Mailadresse des Besitzers (createOwnerEmail), damit der Verlauf ihn so nennt wie die Oberfläche.
+  const dispatch = async (req, args) => d.dispatch({
+    ...args, actor: req.apiActor, keyName: req.apiKeyName, requestId: req.get ? req.get("x-request-id") : "",
+    ...(d.ownerEmail ? { email: await d.ownerEmail(req.apiActor) } : {}),
+  });
 
   // Wächter der API vor jeder Handlung an einem Agenten (Reihenfolge = Wichtigkeit der Meldung).
   // Liefert null oder { status, code, message }.
@@ -1124,5 +1166,5 @@ module.exports = {
   validateAction, validateScriptRun, validateJobRun, mapUiError, heldOrQueued,
   inventoryDto, softwareDto, alertDto, scriptDto, commandDto, jobDto, runDto, runTargetDto, policyDto, customerRmmDto,
   ampelAv, ampelBackup,
-  createLoopback, viaApiMiddleware, commandSource, rmmApiRouter,
+  createLoopback, createOwnerEmail, viaApiMiddleware, commandSource, rmmApiRouter,
 };
