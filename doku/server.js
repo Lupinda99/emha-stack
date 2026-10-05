@@ -3133,10 +3133,11 @@ require("./lib/device-detail-routes").register(app, {
 // Kap. 54: übernehmen, ignorieren, oder für dieses Feld künftig automatisch übernehmen (dann legt
 // die Agent-API beim nächsten Inventar selbst Hand an — nur für dieses Feld, nur an diesem Gerät).
 
+// Die Vorschläge sieht jeder doku-Nutzer – ohne den Rechnernamen ihres Agenten (`agent_hostname`, RMM-Angabe, von keiner
+// Oberfläche gezeigt; Review Welle I, wie lib/device-detail-routes.js).
 app.get("/api/general-devices/:id/suggestions", async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT s.*, COALESCE(a.hostname, '') AS agent_hostname
-       FROM rmm_sync_suggestions s LEFT JOIN rmm_agents a ON a.id = s.agent_id
+    `SELECT s.* FROM rmm_sync_suggestions s
       WHERE s.general_device_id = $1 AND s.status = 'pending'
       ORDER BY s.detected_at DESC`,
     [req.params.id]

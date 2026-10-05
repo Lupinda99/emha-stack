@@ -276,7 +276,9 @@ einen Agenten haben, den du hier nicht siehst. In **Aktivitäten** stehen die Ä
 Dokumentation („Seriennummer“, „Machine GUID“, „Bemerkungen“), nie mit Spalten- oder Tabellennamen; Zugangsdaten stehen nie
 mit Wert da, nur als „Zugangsdaten geändert“. Dasselbe
 gilt für die Scan-Seite hinter dem QR-Code: ohne das Recht kein RMM-Block und keine Befehle in den letzten
-Aktivitäten.
+Aktivitäten. Auch **Zuletzt gemeldet** und **Quelle** (der letzte Lauf des Agenten) fehlen dann in den
+Informationen zum Gerät, und die Geräteliste (Kunde › Geräte und Kunde › Überblick) sagt beim Zustand
+„nur mit RMM-Recht“ statt „ohne Agent“ und lässt Verbindung und Alarme leer.
 
 Patching und Werkzeuge klappen ihre Unterpunkte als Menü auf; im Reiter selbst stehen sie zusätzlich
 als Seitenleiste, und jeder Unterpunkt hat eine eigene Adresse. Die Werkzeuge brauchen den Agenten als

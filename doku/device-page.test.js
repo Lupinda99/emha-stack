@@ -90,6 +90,12 @@ test("healthOf: Zeichen und Wort je Zustand, Befund aus dem Lagebild", () => {
   assert.equal(P.healthOf({ hasAgent: true, contact: "online", worstAlert: "error" }).st, "st-crit");
   assert.equal(P.healthOf({ hasAgent: true, contact: "stale" }).st, "st-warn");
   assert.equal(P.healthOf({ hasAgent: true, contact: "online" }).st, "st-ok");
+  // Review Welle I: ohne rmm.view (rmm: false) weder „ohne Agent“ noch ein Zustand aus Alarmen – neutral der Grund; ohne Angabe wie bisher.
+  for (const c of [{ hasAgent: false }, { hasAgent: true, worstAlert: "critical" }, { hasAgent: true, fleet: { state: "ok", issues: [] } }]) {
+    assert.deepEqual(P.healthOf({ ...c, rmm: false }), { st: "st-none", sign: "–", word: "nur mit RMM-Recht" }, JSON.stringify(c));
+  }
+  assert.equal(P.healthOf({ hasAgent: false, rmm: true }).word, "ohne Agent");
+  assert.equal(P.healthOf({ hasAgent: false, rmm: undefined }).word, "ohne Agent");
 });
 
 test("kindOf: Symbol aus Gerätetyp, sonst aus dem Betriebssystem", () => {
@@ -163,4 +169,18 @@ test("toolBlock: wartet auf Freigabe vor geplanter Aufgabe; freigegebener Dienst
   // Ein wartender Agent als Dienst bekommt trotzdem keine Befehle: die Freigabe blockiert allein.
   const svc = P.toolBlock({ service_mode: true, approval_pending_at: "2026-09-30T10:00:00Z" });
   assert.deepEqual([svc.pending, svc.taskOnly], [true, false]);
+});
+
+// Review Welle I (niedrig): die Info-Karte zeigt „Zuletzt gemeldet“, „Quelle“ (Collector) und „Stand …“ nur mit rmm.view – der Server
+// lässt beide Felder ohne das Recht schon weg (lib/device-detail-routes.js), die Karte zusätzlich, falls ein älterer Server sie schickt.
+test("Info-Karte: Collector-Zeit und -Herkunft nur mit rmm.view (Verdrahtung)", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "public", "device-page-ui.js"), "utf8");
+  const body = src.slice(src.indexOf("function dpInfoCardHtml("), src.indexOf("function dpClockSkew("));
+  for (const part of [
+    "const seen = d && ctx.rmm && d.last_seen_at ? d.last_seen_at : null;",
+    'seen ? dpKv("Zuletzt gemeldet", window.stackFormat.dateTime(d.last_seen_at)) : ""',
+    'ctx.rmm ? dpKv("Quelle", d.last_source) : ""',
+    "${seen ? `<span class=\"card-meta\">Stand ",
+  ]) assert.ok(body.includes(part), part);
+  assert.ok(!/d\.last_seen_at \? `<span class="card-meta">/.test(body), "kein „Stand“ am Recht vorbei");
 });

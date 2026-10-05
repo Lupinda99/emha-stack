@@ -125,6 +125,27 @@ if (!enabled) {
     assert.deepEqual(names(await queries.devicesOverview(db.pool, ids.A, { q: "hmi", rmm: true })), ["PC-BUCHHALTUNG"]);
   });
 
+  // Review Welle I (niedrig): ohne rmm.view zeigte die Liste in „Verbindung“ weiter den letzten Lauf des Collectors (last_seen_at,
+  // last_source = Collector) – beides schreibt nur der Agent. Ebenso Alarmzahl und Agent: RMM-Angaben, ohne das Recht leer.
+  test("Kundenliste: ohne rmm.view weder Collector-Zeit noch -Herkunft, Alarmzahl oder Agent; die Dokumentation bleibt", async () => {
+    await q(`UPDATE general_devices SET last_seen_at = now(), last_source = 'Collector' WHERE id = $1`, [ids.host]);
+    const withRmm = (await queries.devicesOverview(db.pool, ids.A, { q: "Arbeitsplatz 7", rmm: true })).items[0];
+    assert.equal(withRmm.last_source, "Collector");
+    assert.ok(withRmm.last_seen_at instanceof Date);
+    assert.equal(withRmm.open_alerts, 0);
+    assert.equal(typeof withRmm.agent_id, "number");
+    const without = (await queries.devicesOverview(db.pool, ids.A, { q: "Arbeitsplatz 7", rmm: false })).items[0];
+    assert.equal(without.name, "Arbeitsplatz 7");
+    assert.equal(without.last_seen_at, null);
+    assert.equal(without.last_source, "");
+    assert.equal(without.open_alerts, null);
+    assert.equal(without.agent_id, null);
+    assert.equal(without.mesh_unsynced, false);
+    // Ohne Suchbegriff ebenso, für jede Zeile.
+    const all = await queries.devicesOverview(db.pool, ids.A, { rmm: false });
+    assert.ok(all.items.every((r) => r.last_seen_at === null && r.last_source === "" && r.open_alerts === null && r.agent_id === null));
+  });
+
   test("Kundenliste: % und _ sind Text, Kundenbindung bleibt", async () => {
     assert.deepEqual(names(await queries.devicesOverview(db.pool, ids.A, { q: "%", rmm: true })), ["Lager 100%_Rest"]);
     assert.deepEqual(names(await queries.devicesOverview(db.pool, ids.A, { q: "0%_R", rmm: true })), ["Lager 100%_Rest"]);

@@ -252,6 +252,9 @@ function dtCustomerRows() {
   const byAgent = new Map(s.agents.map((a) => [a.id, a]));
   const byFile = new Map((s.fileItems || []).map((i) => [i.key, i]));
   const cid = s.customerId;
+  // Ohne rmm.view kennt die Liste weder Agent noch Kontakt noch Alarme (die Routen liefern sie nicht): Zustand „nur mit RMM-Recht“
+  // statt „ohne Agent“, Verbindung und Alarme „–“ – nie der letzte Lauf des Collectors (Review Welle I).
+  const rmm = can("rmm.view");
   return M.filterByTag(M.filterByType(merged, s.type), s.tag)
     .filter((r) => !s.location || (r.location || "") === s.location)
     .map((r) => {
@@ -264,8 +267,8 @@ function dtCustomerRows() {
       const rack = r.rackDeviceId != null ? (s.racks || []).find((x) => x.id === r.rackDeviceId) : null;
       const health = rack
         ? { st: "st-none", sign: "–", word: "nur Schrank" }
-        : P.healthOf({ hasAgent: Boolean(a), pending: Boolean(a && a.approval_pending_at), fleet, contact: a ? dtContactOf(a) : null, worstAlert: d && d.open_alerts ? "warning" : null });
-      const conn = a ? agentContact(a) : d ? deviceStatus(d, null) : { dot: "is-never", label: "" };
+        : P.healthOf({ rmm, hasAgent: Boolean(a), pending: Boolean(a && a.approval_pending_at), fleet, contact: a ? dtContactOf(a) : null, worstAlert: d && d.open_alerts ? "warning" : null });
+      const conn = !rmm ? { dot: "is-never", label: "" } : a ? agentContact(a) : d ? deviceStatus(d, null) : { dot: "is-never", label: "" };
       return {
         key: r.key,
         // Routenschlüssel wie in der Adresse: Zahl, agent-<id>, r<id>.
@@ -278,10 +281,10 @@ function dtCustomerRows() {
         health, issues: fleet ? fleet.issues || [] : [],
         // Nur dokumentiert, nie gemeldet: kein Kontakt („–"), der Zustand sagt schon „ohne Agent".
         connection: { dot: conn.dot, label: a || (d && d.last_seen_at) ? conn.label : "" },
-        seenMs: dtSeenMs(a, d),
+        seenMs: rmm ? dtSeenMs(a, d) : null,
         updates: fleet ? fleet.patchesOpen : a && file ? file.patchesOpen : null,
-        // Alarme hängen am Doku-Gerät: ohne Gerät (nur Agent, nur Schrank) „–" statt einer geratenen 0.
-        alerts: d ? d.open_alerts || 0 : null,
+        // Alarme hängen am Doku-Gerät: ohne Gerät (nur Agent, nur Schrank) oder ohne RMM-Recht „–" statt einer geratenen 0.
+        alerts: d && rmm ? d.open_alerts || 0 : null,
         tags: r.tags || [],
         warranty: file ? file.warrantyUntil || "" : "",
         ...dtAgeOf(file ? file.acquiredAt : ""),
