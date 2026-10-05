@@ -128,7 +128,11 @@ async function buildReport(db, customerId) {
             h.data->'tpm' AS hw_tpm, h.data->'secureBoot' AS hw_secure_boot, h.data->'bios'->>'firmwareType' AS hw_firmware,
             h.data->'entra'->>'joined' AS hw_entra, COALESCE(h.collected_at, h.received_at) AS hw_at
        FROM rmm_agents a
-       LEFT JOIN locations l ON l.id = a.location_id
+       -- Standort wie in Geräteliste und Geräteseite: der des Doku-Geräts, nur ohne ihn der des Agenten (Installations-
+       -- profil) — dieselbe Regel wie lib/rmm-overview-data.js (Hinweis a, Nachzug rp: der Bericht nannte sonst den
+       -- Standort aus dem Installationsprofil, die Liste den gepflegten).
+       LEFT JOIN general_devices gd ON gd.id = a.general_device_id AND gd.customer_id = a.customer_id
+       LEFT JOIN locations l ON l.id = COALESCE(gd.location_id, a.location_id)
        LEFT JOIN rmm_device_hardware h ON h.agent_id = a.id
        LEFT JOIN LATERAL (
          SELECT * FROM rmm_device_metrics dm

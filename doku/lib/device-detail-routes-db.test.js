@@ -293,6 +293,29 @@ if (!enabled) {
     assert.equal(aliased, without.length);
   });
 
+  // Hinweis a (Nachzug rp): der Compliance-Bericht nannte für DESKTOP-4DNMTAB den Standort des Installationsprofils
+  // („Bauhof Neu-Ulm“), Geräteliste und Geräteseite den des Doku-Geräts („Zentrale Ulm“). Jetzt wie die Liste.
+  test("Compliance-Bericht: Standort des Doku-Geräts vor dem des Agenten, ohne Gerät der des Agenten", async () => {
+    const report = require("../rmm-report");
+    const q = (sql, params) => db.pool.query(sql, params);
+    const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Standort GmbH', 'central-standort') RETURNING id`)).rows[0].id;
+    const loc = async (name) => (await q(`INSERT INTO locations (customer_id, name) VALUES ($1, $2) RETURNING id`, [c, name])).rows[0].id;
+    const zentrale = await loc("Zentrale Ulm");
+    const bauhof = await loc("Bauhof Neu-Ulm");
+    const dev = (await q(`INSERT INTO general_devices (customer_id, name, location_id) VALUES ($1, 'PC-STANDORT', $2) RETURNING id`, [c, zentrale])).rows[0].id;
+    const devOhne = (await q(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'PC-OHNE-ORT') RETURNING id`, [c])).rows[0].id;
+    const agent = (host, gd, locationId) => q(
+      `INSERT INTO rmm_agents (customer_id, general_device_id, location_id, hostname, credential_hash, status) VALUES ($1, $2, $3, $4, md5($4), 'active')`,
+      [c, gd, locationId, host]);
+    await agent("PC-STANDORT", dev, bauhof);
+    await agent("PC-OHNE-ORT", devOhne, bauhof);
+    await agent("PC-OHNE-GERAET", null, bauhof);
+    const r = await report.buildReport(db.pool, c);
+    const where = Object.fromEntries(r.devices.map((d) => [d.hostname, d.location]));
+    assert.deepEqual(where, { "PC-OHNE-GERAET": "Bauhof Neu-Ulm", "PC-OHNE-ORT": "Bauhof Neu-Ulm", "PC-STANDORT": "Zentrale Ulm" });
+    assert.match(report.toCsv(r), /PC-STANDORT;Zentrale Ulm;/);
+  });
+
   // --- Inventar-Tiefe (Agent 2.9, Migration 080): GET /api/rmm/customers/:id/hardware/agents/:agentId -------------
   test("Hardware-Inventar: nur mit rmm.view, Kundenbindung in SQL, Agent vor 2.9 „nicht gemeldet“, mit Block samt geschätztem Alter", async () => {
     const q = (sql, params) => db.pool.query(sql, params);

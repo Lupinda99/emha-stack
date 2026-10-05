@@ -40,7 +40,9 @@
     const t = isObj(hw) ? hw.tpm : null;
     const note = noteOf(hw, "tpm");
     if (!isObj(t) || typeof t.present !== "boolean") return { kind: "unknown", word: `nicht lesbar${note ? ` (${note})` : ""}` };
-    if (!t.present) return { kind: "fail", word: "kein TPM" };
+    // Kein TPM und Secure Boot aus sind Hinweise („!“, prüfen), keine Störung — wie im Compliance-Bericht (rmm-report.js
+    // „warn“) und in den Checks (Hinweis b, Nachzug rp). Ein Verstoß wird es erst über eine Grundschutz-Vorgabe.
+    if (!t.present) return { kind: "warn", word: "kein TPM" };
     const v = t.version ? ` ${t.version}` : "";
     if (t.ready === true) return { kind: "ok", word: `TPM${v} bereit` };
     if (t.ready === false) return { kind: "warn", word: `TPM${v} vorhanden, nicht bereit` };
@@ -50,7 +52,7 @@
   function secureBootView(hw) {
     const s = isObj(hw) ? hw.secureBoot : null;
     if (s === true) return { kind: "ok", word: "an" };
-    if (s === false) return { kind: "fail", word: "aus" };
+    if (s === false) return { kind: "warn", word: "aus" };
     if (isObj(hw) && isObj(hw.bios) && hw.bios.firmwareType === "BIOS") return { kind: "unknown", word: "nicht möglich (BIOS-Start)" };
     const note = noteOf(hw, "secureBoot");
     return { kind: "unknown", word: `nicht ermittelbar${note ? ` (${note})` : ""}` };

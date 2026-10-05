@@ -32,9 +32,10 @@ const resp = (over = {}, extra = {}) => ({ agentId: 7, agentVersion: "2.9.0", mi
 
 test("Zustände mit Zeichen und Wort", () => {
   assert.deepEqual(U.tpmView(hw()), { kind: "ok", word: "TPM 2.0 bereit" });
-  assert.deepEqual(U.tpmView(hw({ tpm: { present: false } })), { kind: "fail", word: "kein TPM" });
+  // Hinweis b (Nachzug rp): kein TPM / Secure Boot aus sind Hinweise („!“) wie im Compliance-Bericht, keine Störung („✕“).
+  assert.deepEqual(U.tpmView(hw({ tpm: { present: false } })), { kind: "warn", word: "kein TPM" });
   assert.equal(U.tpmView(hw({ tpm: { present: true, version: "2.0", ready: null }, notes: { tpm: "Bereitschaft: kein Zugriff" } })).word, "TPM 2.0 vorhanden, Bereitschaft nicht lesbar (Bereitschaft: kein Zugriff)");
-  assert.deepEqual(U.secureBootView(hw({ secureBoot: false })), { kind: "fail", word: "aus" });
+  assert.deepEqual(U.secureBootView(hw({ secureBoot: false })), { kind: "warn", word: "aus" });
   assert.equal(U.secureBootView(hw({ secureBoot: null, bios: { firmwareType: "BIOS" } })).word, "nicht möglich (BIOS-Start)");
   assert.equal(U.entraView(hw()).word, "Entra ID (Cloud)");
   assert.equal(U.entraView(hw({ entra: { joined: "none" } })).kind, "unknown");
@@ -105,4 +106,22 @@ test("alles maskiert — auch Werte, die vom Gerät kommen", () => {
   assert.ok(!html.includes("<img src=x"));
   assert.ok(!html.includes("<script>"));
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+});
+
+// Hinweis b (Nachzug rp): Geräteseite und Compliance-Bericht zeigen für TPM und Secure Boot dasselbe Zeichen je Zustand —
+// der Bericht stuft „kein TPM“/„aus“ als „warn“ (prüfen, nie Verstoß), die Seite jetzt ebenso („!“).
+test("TPM und Secure Boot: dieselbe Stufe auf der Geräteseite wie im Compliance-Bericht", () => {
+  const report = require("./rmm-report");
+  const base = { last_contact: new Date().toISOString(), hw_at: "2026-10-05T05:00:00Z", hw_firmware: "UEFI" };
+  const cases = [
+    [{ present: false }, false],
+    [{ present: true, version: "2.0", ready: false }, true],
+    [{ present: true, version: "2.0", ready: true }, true],
+  ];
+  for (const [tpm, sb] of cases) {
+    const r = report.assess({ ...base, hw_tpm: tpm, hw_secure_boot: sb }, { now: Date.now() }).checks;
+    assert.equal(U.tpmView(hw({ tpm })).kind, r.tpm[0], `TPM ${JSON.stringify(tpm)}`);
+    assert.equal(U.secureBootView(hw({ secureBoot: sb })).kind, r.secureBoot[0], `Secure Boot ${sb}`);
+  }
+  assert.match(U.stateHtml(U.tpmView(hw({ tpm: { present: false } })).kind, "kein TPM"), /<span aria-hidden="true">!<\/span> kein TPM/);
 });
