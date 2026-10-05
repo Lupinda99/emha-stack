@@ -6,6 +6,22 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-10-05 – rp-doku-rest
+
+Restposten der Reviews vom 2026-10-02 (niedrig) in doku. Keine neuen Routen, Tabellen oder Env-Schlüssel, keine Migration.
+
+- **doku – ohne „RMM ansehen“**: Geräteliste (Kunde › Geräte, Kunde › Überblick) und Info-Karte der Geräteseite zeigen nicht
+  mehr den letzten Lauf des Collectors („Zuletzt gemeldet“, „Quelle“, „Stand …“, Spalte „Verbindung“); der Server liefert
+  dort ohne das Recht auch keine Alarmzahl und keinen Agenten mehr. Der Zustand heißt in der Liste „– nur mit RMM-Recht“ statt
+  „ohne Agent“ (wie der Gerätekopf). Vorschläge zur Datenpflege ohne den ungenutzten Rechnernamen des Agenten.
+- **doku – Wartungsliste**: jedes laufende oder geplante Einzelfenster bleibt in der auf 200 Zeilen gekappten Liste, auch bei
+  einer Serie für viele Geräte oder vielen gleichzeitig laufenden Terminen; gekürzt werden zuerst Serien und ihre Termine.
+- **doku – „n Geräte nicht abgleichbar (Fernsteuerung)“**: zählt je Zeile der Geräteliste (zwei Agenten an einem Gerät = ein
+  Gerät); der Zusatz „(Agent ohne Geräteeintrag)“ hängt am Eintrag, nicht mehr am Namen.
+- **doku – Aktivitäten (Import-Abgleich)**: ein Feldname im Freitext („…, standort: EG“ in den Bemerkungen) zerlegt den
+  Eintrag nicht mehr; ein unbekanntes Feld steht als „Angabe geändert“ ohne Wert da.
+- **doku – Köderkarte**: bei einem Agenten vor 2.8 steht die Einstellung neutral „– an“ statt grün „✓ an“.
+
 ## [Unreleased]
 
 ### Welle J (2026-10-02): Nachbesserungen aus dem Browser-Check der Welle I
