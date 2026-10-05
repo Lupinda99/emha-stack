@@ -37,6 +37,7 @@ const STATES = ["ok", "deviation", "unknown"];
 const PROFILE_LABELS = Object.freeze({ domain: "Domäne", private: "Privat", public: "Öffentlich" });
 const LIMITS = Object.freeze({ patternLength: 200, listMax: 100, starsMax: 10, accountLength: 256, detailItems: 10, itemLength: 160 });
 const AGENT28_TEXT = "Liefert der Agent ab Version 2.8.";
+const AGENT29_TEXT = "Liefert der Agent ab Version 2.9.";
 
 // Der Katalog. `fields` beschreibt die Einstellungen je Regelart für Prüfung und Formular; `agent28`
 // markiert Regelarten, deren Zustand erst der Inventar-Block `security` von Agent 2.8 vollständig liefert.
@@ -116,6 +117,17 @@ const RULE_KINDS = Object.freeze({
     label: "Bildschirmsperre", group: "System", severity: "medium", agent28: true,
     help: "Der Bildschirm sperrt sich nach höchstens so vielen Minuten ohne Eingabe.",
     fields: { minutes: { type: "int", min: 1, max: 240, default: 15, label: "Spätestens nach … Minuten" } },
+  },
+  // Agent 2.9 (Inventar-Tiefe, Migration 080): Zustand aus dem Block hardware (lib/hardware-inventory.js).
+  tpm_ready: {
+    label: "TPM 2.0 vorhanden und bereit", group: "System", severity: "medium", agentNote: "Liefert der Agent ab Version 2.9. Bis dahin steht der Zustand auf „unbekannt“.",
+    help: "Ein TPM 2.0 ist vorhanden, eingeschaltet und aktiviert — Voraussetzung für Windows 11, BitLocker ohne Kennwort und Windows Hello.",
+    fields: {},
+  },
+  secure_boot_on: {
+    label: "Secure Boot an", group: "System", severity: "medium", agentNote: "Liefert der Agent ab Version 2.9. Bis dahin steht der Zustand auf „unbekannt“.",
+    help: "Die UEFI-Firmware startet nur signierte Bootlader — schützt vor Bootkits. Geräte mit altem BIOS-Start können es nicht und bleiben „unbekannt“.",
+    fields: {},
   },
 });
 const KINDS = Object.freeze(Object.keys(RULE_KINDS));
@@ -480,7 +492,45 @@ const EVALUATORS = {
     if (v > limit) return out("deviation", `Sperre erst nach ${v} Minuten (erlaubt: ${limit})`, { source: "agent" });
     return out("ok", `Sperre nach ${v} ${v === 1 ? "Minute" : "Minuten"} (erlaubt: ${limit})`, { source: "agent" });
   },
+
+  tpm_ready(config, device, now) {
+    const gate = hardwareGate(device, now);
+    if (gate) return gate;
+    const t = device.hardware.tpm;
+    const note = hardwareNote(device, "tpm");
+    if (!isObj(t) || typeof t.present !== "boolean") return out("unknown", `TPM nicht lesbar${note}`, { source: "agent" });
+    if (!t.present) return out("deviation", "Kein TPM gefunden (fehlt oder in der Firmware ausgeschaltet)", { source: "agent" });
+    const version = typeof t.version === "string" ? t.version : "";
+    const major = Number.parseFloat(version);
+    if (version && Number.isFinite(major) && major < 2) return out("deviation", `TPM ${version} — verlangt ist 2.0`, { source: "agent" });
+    if (t.ready === false) return out("deviation", `TPM${version ? ` ${version}` : ""} vorhanden, aber nicht bereit (ausgeschaltet oder nicht aktiviert)`, { source: "agent" });
+    if (t.ready !== true) return out("unknown", `TPM${version ? ` ${version}` : ""} vorhanden, Bereitschaft nicht lesbar${note}`, { source: "agent" });
+    if (!version) return out("unknown", "TPM bereit, Version nicht lesbar", { source: "agent" });
+    return out("ok", `TPM ${version} bereit`, { source: "agent" });
+  },
+
+  secure_boot_on(config, device, now) {
+    const gate = hardwareGate(device, now);
+    if (gate) return gate;
+    const s = device.hardware.secureBoot;
+    if (s === true) return out("ok", "Secure Boot an", { source: "agent" });
+    if (s === false) return out("deviation", "Secure Boot aus", { source: "agent" });
+    const bios = isObj(device.hardware.bios) && device.hardware.bios.firmwareType === "BIOS";
+    return out("unknown", bios ? "Gerät startet im alten BIOS-Modus — kein Secure Boot möglich" : `Secure Boot nicht ermittelbar${hardwareNote(device, "secureBoot")}`, { source: "agent" });
+  },
 };
+
+// Inventar-Block hardware (ab Agent 2.9): fehlt er, unbekannt mit dem Hinweis agent29; ist er älter als
+// STALE_DAYS, kein Befund.
+function hardwareGate(device, now) {
+  const h = device.hardware;
+  if (!isObj(h)) return out("unknown", AGENT29_TEXT, { hint: "agent29" });
+  return staleCheck(h.collected_at, now, "Hardware-Inventar des Agenten");
+}
+function hardwareNote(device, part) {
+  const n = isObj(device.hardware) && isObj(device.hardware.notes) ? device.hardware.notes[part] : "";
+  return typeof n === "string" && n ? ` (${n.slice(0, LIMITS.itemLength)})` : "";
+}
 
 // Ergebnis { state, detail } einer Regel für ein Gerät. Unbekannte Regelart: unbekannt, nie „erfüllt“.
 function evaluate(kind, config, device, { now = Date.now() } = {}) {

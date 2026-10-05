@@ -51,3 +51,49 @@ test("validateCheck lehnt Unsinn ab und nimmt Gültiges an", () => {
   assert.match(validateCheck({ type: "cpu_percent", name: "x", severity: "info", params: { greaterThan: "viel" }, failure_threshold: 1 }), /Zahl/);
   assert.match(validateCheck({ type: "cpu_percent", name: "x", severity: "info", params: { greaterThan: 1 }, failure_threshold: 0 }), /Fehlerschwelle/);
 });
+
+// --- Agent 2.9: Hardware-Checks aus dem täglichen Inventar, BitLocker aus den Messwerten ----------------
+test("Hardware-Checks: TPM, Secure Boot, Akku — ohne Wert kein Fehlschlag", () => {
+  const C = require("./checks");
+  const chk = (type, params = {}) => ({ type, params });
+  const hw = (over) => ({ tpm: { present: true, version: "2.0", ready: true }, secureBoot: true, battery: { present: false }, ...over });
+  assert.deepEqual(C.evaluateCheck(chk("tpm_missing"), { hardware: hw({}) }), { failed: false, value: "TPM 2.0 bereit" });
+  assert.deepEqual(C.evaluateCheck(chk("tpm_missing"), { hardware: hw({ tpm: { present: false } }) }), { failed: true, value: "kein TPM" });
+  assert.equal(C.evaluateCheck(chk("tpm_missing"), { hardware: hw({ tpm: null }) }).failed, false);
+  assert.deepEqual(C.evaluateCheck(chk("secureboot_off"), { hardware: hw({ secureBoot: false }) }), { failed: true, value: "aus" });
+  assert.deepEqual(C.evaluateCheck(chk("secureboot_off"), { hardware: hw({ secureBoot: null }) }), { failed: false, value: "nicht ermittelbar" });
+  const bat = (b) => C.evaluateCheck(chk("battery_health_below", { lessThan: 60 }), { hardware: hw({ battery: b }) });
+  assert.deepEqual(bat({ present: true, healthPercent: 53 }), { failed: true, value: "53 %" });
+  assert.deepEqual(bat({ present: true, healthPercent: 87 }), { failed: false, value: "87 %" });
+  assert.deepEqual(bat({ present: false }), { failed: false, value: "kein Akku" });
+  assert.equal(bat({ present: true, healthPercent: null }).failed, false);
+  assert.equal(C.validateCheck({ type: "battery_health_below", name: "x", severity: "warning", failure_threshold: 1, params: { lessThan: 0 } }), "Prozent: 1 bis 100.");
+  assert.equal(C.validateCheck({ type: "tpm_missing", name: "x", severity: "warning", failure_threshold: 1, params: {} }), null);
+  assert.deepEqual(C.HARDWARE_TYPES.sort(), ["battery_health_below", "secureboot_off", "tpm_missing"]);
+});
+
+test("Hardware-Checks: gezählt je Inventar; nie gemeldet = kein Urteil, älter als drei Tage = unbekannt", () => {
+  const C = require("./checks");
+  const check = { type: "tpm_missing", params: {} };
+  const t = new Date("2026-10-05T12:00:00Z");
+  const fresh = C.verdict(check, { now: t, hardware: { tpm: { present: false }, collected_at: "2026-10-05T06:00:00Z" } });
+  assert.equal(fresh.failed, true);
+  assert.equal(fresh.sampleAt.toISOString(), "2026-10-05T06:00:00.000Z");
+  const never = C.verdict(check, { now: t, hardware: null, metrics: { collected_at: t.toISOString() } });
+  assert.deepEqual(never, { failed: false, value: "nicht gemeldet (ab Agent 2.9)", sampleAt: null });
+  const stale = C.verdict(check, { now: t, hardware: { tpm: { present: false }, collected_at: "2026-10-01T06:00:00Z" } });
+  assert.equal(stale.unknown, true);
+  assert.equal(stale.failed, false);
+});
+
+test("bitlocker_off: aus den Messwerten, wie die Grundschutz-Regel", () => {
+  const C = require("./checks");
+  const ev = (v) => C.evaluateCheck({ type: "bitlocker_off", params: {} }, { metrics: { bitlocker: v } });
+  assert.deepEqual(ev("Aktiviert"), { failed: false, value: "an" });
+  assert.deepEqual(ev("Nicht aktiviert"), { failed: true, value: "aus" });
+  assert.deepEqual(ev("Off"), { failed: true, value: "aus" });
+  assert.deepEqual(ev("DecryptionInProgress"), { failed: true, value: "aus" });
+  assert.deepEqual(ev(""), { failed: false, value: "" });
+  assert.equal(ev("Gesperrt").failed, false);
+  assert.match(ev("Gesperrt").value, /^unklar/);
+});

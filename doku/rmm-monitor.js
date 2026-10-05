@@ -17,6 +17,7 @@ const policyStore = require("./policy-store");
 const demoCustomers = require("./lib/demo-customers");
 const maintenance = require("./lib/maintenance");
 const intakeGuard = require("./lib/intake-guard");
+const hardwareInventory = require("./lib/hardware-inventory");
 // Spät geladen (in den Funktionen): command-queue zieht policy-store und crypto-fields nach, und
 // dieses Modul wird von Tests ohne Schlüssel geladen.
 let commandQueue = null;
@@ -183,8 +184,13 @@ async function loadSnapshots(pool, customerId) {
             a.id AS agent_id, a.status AS agent_status, a.service_mode, a.last_heartbeat_at, a.last_seen_at, a.agent_version,
             a.role AS agent_role, a.detected_role, a.os AS agent_os, a.device_type,
             a.clock_offset_seconds,
-            m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.uptime_seconds, m.collected_at, m.watch, m.disk_health, m.vms
+            m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.bitlocker, m.uptime_seconds, m.collected_at, m.watch, m.disk_health, m.vms,
+            -- Inventar-Tiefe (Agent 2.9, Migration 080): nur die Felder für Gruppen und Checks, nicht der ganze Block.
+            h.data->'tpm' AS hw_tpm, h.data->'secureBoot' AS hw_secure_boot, h.data->'battery' AS hw_battery,
+            h.data->'entra'->>'joined' AS hw_entra, h.data->'cpu'->>'name' AS hw_cpu, h.data->'os'->>'officeVersion' AS hw_office,
+            COALESCE(h.collected_at, h.received_at) AS hw_at
        FROM rmm_agents a
+       LEFT JOIN rmm_device_hardware h ON h.agent_id = a.id
        JOIN general_devices gd ON gd.id = a.general_device_id
        -- 2026-09-21: ein soft-gelöschter Kunde (customers.deleted_at) darf hier nicht mehr
        -- auftauchen — loadSnapshots() ist die EINE Quelle für Geräteliste, Gruppen-Mitgliedschaft
@@ -198,21 +204,35 @@ async function loadSnapshots(pool, customerId) {
       ORDER BY gd.customer_id, lower(gd.name)`,
     customerId ? [customerId] : []
   );
-  return rows.map((r) => ({
+  return rows.map((r) => snapshotOf(r));
+}
+
+// Eine Zeile aus loadSnapshots als Geräteschnappschuss. hw/sw: Felder der dynamischen Gruppen ab Agent 2.9
+// (hardware-inventory.snapshotFields), hardware: was die Hardware-Checks brauchen (null = nie gemeldet).
+function snapshotOf(r) {
+  const reported = r.hw_at !== null && r.hw_at !== undefined;
+  const partial = reported ? {
+    tpm: r.hw_tpm, secureBoot: r.hw_secure_boot, battery: r.hw_battery,
+    entra: r.hw_entra ? { joined: r.hw_entra } : null, cpu: r.hw_cpu ? { name: r.hw_cpu } : null, os: r.hw_office ? { officeVersion: r.hw_office } : null,
+  } : null;
+  const { hw, sw } = hardwareInventory.snapshotFields(partial);
+  return {
     id: r.id, customer_id: r.customer_id, customer_name: r.customer_name, location_id: r.location_id,
     name: r.name, os: r.os, geraetetyp: r.geraetetyp, standort: r.standort, ip_adresse: r.ip_adresse,
+    hw, sw,
+    hardware: reported ? { tpm: r.hw_tpm ?? null, secureBoot: typeof r.hw_secure_boot === "boolean" ? r.hw_secure_boot : null, battery: r.hw_battery ?? null, collected_at: r.hw_at } : null,
     // Geräterolle wie in den Richtlinien (policy-store.roleOf) — für den Geltungsbereich der Checks.
     role: policyStore.roleOf({ role: r.agent_role, detected_role: r.detected_role, os: r.agent_os || r.os, device_type: r.device_type }),
     agent: { id: r.agent_id, status: r.agent_status, service_mode: r.service_mode, last_heartbeat_at: r.last_heartbeat_at,
              last_seen_at: r.last_seen_at, agent_version: r.agent_version },
     metrics: r.collected_at
       ? { cpu_percent: r.cpu_percent, mem_percent: r.mem_percent, disks: r.disks, pending_reboot: r.pending_reboot,
-          defender_ok: r.defender_ok, firewall_ok: r.firewall_ok, uptime_seconds: r.uptime_seconds, collected_at: r.collected_at,
+          defender_ok: r.defender_ok, firewall_ok: r.firewall_ok, bitlocker: r.bitlocker ?? null, uptime_seconds: r.uptime_seconds, collected_at: r.collected_at,
           // P1-5: agenttypische Abweichung der Agent-Uhr (lib/clock-skew.js, Migration 041).
           clock_skew_seconds: r.clock_offset_seconds ?? null,
           watch: r.watch || null, disk_health: r.disk_health || null, vms: r.vms || null }
       : null,
-  }));
+  };
 }
 
 async function withLock(pool, key, fn) {
@@ -522,7 +542,7 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
             // bleibt es zu lange aus, wird der Zustand "unbekannt" (verdict, lastSampleAt).
             if (lastDone && ["success", "failed", "warning"].includes(last.status)) scriptResult = last;
           }
-          const v = checks.verdict(check, { metrics: dev.metrics, agent: dev.agent, now, scriptResult,
+          const v = checks.verdict(check, { metrics: dev.metrics, agent: dev.agent, hardware: dev.hardware, now, scriptResult,
             lastSampleAt: st?.last_sample_at || st?.last_evaluated_at || null,
             offlineGuard: check.type === "agent_offline_minutes" ? intakeGuard.guardFor(intake.state, dev, { now }) : null });
           if (v.held) {
@@ -689,5 +709,5 @@ async function groupMembers(pool, group, customerId) {
 }
 function invalidateGroupCache() { groupCache.clear(); }
 
-module.exports = { loadSnapshots, runChecks, runRetention, groupMembers, invalidateGroupCache, expireStaleCommands,
+module.exports = { loadSnapshots, snapshotOf, runChecks, runRetention, groupMembers, invalidateGroupCache, expireStaleCommands,
   noteStartup, intakeStatus, intakeState, resetIntake, intakeAuditText, SITE_ALERT_TITLE };

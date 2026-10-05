@@ -60,7 +60,7 @@ const SEEDED_TABLES = [
   "rmm_swupdate_state", "rmm_swupdate_approvals", "rmm_swupdate_log",
   "rmm_backup_agents", "rmm_backup_jobs", "rmm_backup_runs",
   "rmm_av_agents", "rmm_av_threats",
-  "rmm_health_daily", "rmm_health_customer_daily", "rmm_device_events",
+  "rmm_health_daily", "rmm_health_customer_daily", "rmm_device_events", "rmm_device_hardware",
   "rmm_automation_rules", "rmm_automation_runs", "rmm_automation_events",
   "rmm_device_secrets", "rmm_device_software", "rmm_device_software_upgrades", "rmm_software_catalog",
   "rmm_file_transfers", "rmm_incidents", "rmm_incident_events",
@@ -581,6 +581,107 @@ async function seedGrundschutzRows(w, { c, customerId, agents, at, now }) {
         pending_reboot: false, defender_ok: true, firewall_ok: true, bitlocker: "Nicht aktiviert",
       });
     }
+  }
+}
+
+// --- Inventar-Tiefe (Agent 2.9, Migration 080) ---------------------------------------------------------
+//
+// Der Block hardware je Demo-Gerät mit aktivem Agenten — erfunden, deterministisch aus dem Rechnernamen, und durch
+// dieselbe Prüfung wie im Eingang (normalizeHardware). Die Demo-Agenten melden Version 2.7.0; der Block steht trotzdem
+// da, damit Geräteseite (Details › Hardware, Laufwerke, Netzwerkadapter, Betriebssystem und Software), Gruppenfelder
+// hw.*, die Checks und die Grundschutz-Regeln TPM/Secure Boot etwas zu zeigen haben. Agenten aus outdatedAgents
+// (2.6.0) bekommen bewusst keinen: dort steht „nicht gemeldet (ab Agent 2.9)“. Je Kunde ein alter Arbeitsplatz ohne
+// TPM und mit Secure Boot aus (der zweite Arbeitsplatz), ein Notebook mit schwachem Akku (das zweite Notebook).
+function demoHardware(host, { now = Date.now(), customer = "", index = 0, server = false, notebook = false } = {}) {
+  const h = nodeCrypto.createHash("sha256").update(`doku-demo-hw:${customer}/${host}`).digest();
+  const pick = (list, i) => list[h[i] % list.length];
+  const serial = (prefix, i) => `DEMO-${prefix}${h.readUInt32BE(i).toString(16).toUpperCase().padStart(8, "0")}`;
+  const old = !server && !notebook && index === 1;
+  const iso = (msAgo) => new Date(now - msAgo).toISOString();
+  const day = (msAgo) => iso(msAgo).slice(0, 10);
+  const YEAR = 365.25 * 86400000;
+  const mac = (i) => ["02", ...[0, 1, 2, 3, 4].map((k) => h[i + k].toString(16).padStart(2, "0"))].join(":").toUpperCase();
+  const cpu = server ? { name: "Intel(R) Xeon(R) Silver 4310 CPU @ 2.10GHz", cores: 12, logicalProcessors: 24, maxClockMHz: 2100, sockets: 1 }
+    : old ? { name: "Intel(R) Core(TM) i5-6500 CPU @ 3.20GHz", cores: 4, logicalProcessors: 4, maxClockMHz: 3192, sockets: 1 }
+      : pick([{ name: "Intel(R) Core(TM) i5-1345U", cores: 10, logicalProcessors: 12, maxClockMHz: 1600, sockets: 1 },
+        { name: "Intel(R) Core(TM) i7-13700", cores: 16, logicalProcessors: 24, maxClockMHz: 2100, sockets: 1 },
+        { name: "AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics", cores: 8, logicalProcessors: 16, maxClockMHz: 3301, sockets: 1 }], 0);
+  const slotGb = server ? 32 : old ? 4 : notebook ? 8 : 16;
+  const slotCount = server ? 4 : 2;
+  const slots = Array.from({ length: slotCount }, (_, i) => ({
+    bankLabel: server ? `DIMM_A${i + 1}` : notebook ? `Controller0-ChannelA-DIMM${i}` : `DIMM ${i + 1}`,
+    capacityGb: slotGb, speedMHz: server ? 3200 : old ? 2133 : 4800,
+    manufacturer: pick(["Samsung", "SK Hynix", "Micron", "Kingston"], 1),
+    partNumber: server ? "M393A4K40EB3-CWE" : old ? "HMA451U6AFR8N-TF" : pick(["M425R1GB4BB0-CQK", "HMCG66AGBSA095N", "KF548C38-16"], 2),
+  }));
+  const disks = server
+    ? [0, 1].map((i) => ({ model: "SAMSUNG MZ7L3960HCJR", serial: serial("SSD", 4 + i * 4), sizeGb: 894, mediaType: "SSD", busType: "RAID", firmware: "JXTC404Q" }))
+    : old ? [{ model: "ST500DM002-1SB10A", serial: serial("HDD", 4), sizeGb: 466, mediaType: "HDD", busType: "SATA", firmware: "DD26" }]
+      : [{ model: pick(["Samsung SSD 980 PRO 1TB", "KIOXIA KXG80ZNV512G", "WD PC SN740 SDDPNQD-512G"], 3), serial: serial("NVME", 4), sizeGb: pick([954, 477, 477], 3), mediaType: "NVMe", busType: "NVMe", firmware: pick(["5B2QGXA7", "AEGA0102", "73110000"], 3) }];
+  const nics = [{
+    name: notebook ? "WLAN" : "Ethernet", description: notebook ? "Intel(R) Wi-Fi 6E AX211 160MHz" : server ? "Broadcom NetXtreme Gigabit Ethernet" : "Intel(R) Ethernet Connection (17) I219-LM",
+    mac: mac(8), ipv4: [`10.20.${(h[13] % 4) + 1}.${(h[14] % 200) + 20}`], ipv6: [], dhcp: !server, speedMbps: notebook ? 1201 : 1000, up: true,
+    driverVersion: notebook ? "23.60.0.10" : server ? "214.0.0.0" : "12.19.2.45",
+  }];
+  if (notebook) nics.push({ name: "Ethernet", description: "Intel(R) Ethernet Connection (16) I219-V", mac: mac(16), ipv4: [], ipv6: [], dhcp: true, speedMbps: null, up: false, driverVersion: "12.19.2.45" });
+  const biosAge = server ? 2.6 : old ? 8.4 : 1 + (h[17] % 30) / 10;
+  const monitors = server ? [] : notebook
+    ? [{ manufacturer: "LG Display", model: "LGD07A1", serial: "", yearOfManufacture: new Date(now - biosAge * YEAR).getUTCFullYear(), sizeInches: 14 },
+      { manufacturer: "Dell", model: "DELL P2723DE", serial: serial("MON", 20), yearOfManufacture: 2023, sizeInches: 27 }]
+    : [{ manufacturer: old ? "Fujitsu" : pick(["Dell", "Iiyama", "Philips"], 18), model: old ? "B24T-7 LED" : pick(["DELL P2422H", "PL2493H", "243V7"], 18), serial: serial("MON", 20), yearOfManufacture: old ? 2016 : 2021 + (h[19] % 3), sizeInches: 24 }];
+  const usb = server ? [] : [
+    { name: "USB-Eingabegerät", vendorId: "046D", productId: "C534", class: "hid" },
+    ...(notebook ? [{ name: "Jabra Evolve2 65", vendorId: "0B0E", productId: "24DC", class: "audio" }] : []),
+    ...(index === 0 && !notebook ? [{ name: "USB-Massenspeichergerät", vendorId: "0781", productId: "5581", class: "storage" }] : []),
+  ];
+  const tenantId = demoGuid(`${customer}/tenant`);
+  return {
+    cpu, memory: { totalGb: slotGb * slotCount, slotsTotal: server ? 16 : notebook ? 2 : 4, slots }, disks, nics,
+    bios: { vendor: server ? "Dell Inc." : old ? "FUJITSU // AMI" : pick(["LENOVO", "HP", "Dell Inc."], 21), version: server ? "1.13.2" : old ? "V5.0.0.11 R1.29.0" : `1.${h[22] % 30}.0`, releaseDate: day(biosAge * YEAR), smbiosVersion: server || !old ? "3.4" : "3.0", firmwareType: "UEFI" },
+    tpm: old ? { present: false, version: "", ready: false, manufacturer: "" } : { present: true, version: "2.0", ready: true, manufacturer: server ? "STM" : "INTC" },
+    secureBoot: !old,
+    battery: notebook ? { present: true, designCapacity: 57000, fullChargeCapacity: index === 1 ? 30200 : 49600, cycleCount: index === 1 ? 612 : 143, healthPercent: index === 1 ? 53 : 87 }
+      : { present: false, designCapacity: null, fullChargeCapacity: null, cycleCount: null, healthPercent: null },
+    monitors, usb,
+    entra: server ? { joined: "none", tenantId: null, tenantName: null, deviceId: null }
+      : notebook ? { joined: "azureAd", tenantId, tenantName: customer, deviceId: demoGuid(`${customer}/${host}/entra`) }
+        : { joined: "hybrid", tenantId, tenantName: customer, deviceId: demoGuid(`${customer}/${host}/entra`) },
+    os: {
+      edition: server ? "ServerStandard" : "Professional", displayVersion: server ? "21H2" : "24H2", build: server ? "20348.4171" : "26100.6584",
+      installDate: iso((biosAge - 0.2) * YEAR), lastBootTime: iso((2 + (h[23] % 5)) * 86400000), locale: "de-DE", timeZone: "W. Europe Standard Time",
+      netVersions: server ? ["Framework 4.8", ".NET 8.0.20"] : ["Framework 4.8.1", ".NET Desktop 8.0.20"],
+      powershellVersion: server ? "5.1.20348.4171" : "5.1.26100.6584", powershellCoreVersion: index === 0 ? "7.5.3" : "",
+      officeVersion: server ? "" : "16.0.19127.20264", officeProduct: server ? "" : "O365BusinessRetail",
+      browsers: server ? [{ name: "Microsoft Edge", version: "140.0.3485.94" }] : [{ name: "Google Chrome", version: "141.0.7390.66" }, { name: "Microsoft Edge", version: "140.0.3485.94" }],
+      javaVersions: index === 0 && !server ? ["Temurin JRE 17.0.16.8"] : [],
+      windowsFeatures: server ? ["NetFx4-AdvSrvs", "Printing-Foundation-Features", "SearchEngine-Client-Package"] : ["MediaPlayback", "MSRDC-Infrastructure", "NetFx4-AdvSrvs", "Printing-Foundation-Features", "SmbDirect"],
+      storeApps: server ? [] : [
+        { name: "Microsoft.WindowsCalculator", version: "11.2508.4.0", publisher: "Microsoft Corporation" },
+        { name: "Microsoft.CompanyPortal", version: "11.2.1495.0", publisher: "Microsoft Corporation" },
+        { name: "Microsoft.WindowsTerminal", version: "1.22.12111.0", publisher: "Microsoft Corporation" },
+        { name: "MSTeams", version: "25255.703.3981.1698", publisher: "Microsoft Corporation" },
+      ],
+    },
+    lastLogon: server ? { user: `${customer.split(" ")[0].toUpperCase()}\\admin.demo`, at: iso(6 * 3600000) } : { user: `${customer.split(" ")[0].toUpperCase()}\\${host.split("-").pop().toLowerCase()}`, at: iso(3 * 3600000) },
+    notes: {},
+    collectedAt: iso(5 * 3600000),
+  };
+}
+
+async function seedHardwareRows(w, { c, agents, now }) {
+  const sc = SCENARIOS[c.name] || {};
+  const outdated = new Set(sc.outdatedAgents || []);
+  const hw = require("./lib/hardware-inventory");
+  const counters = { workstation: 0, notebook: 0 };
+  for (const [host, a] of [...agents.entries()].sort(([x], [y]) => x.localeCompare(y))) {
+    if (a.status !== "active" || outdated.has(host)) continue;
+    const server = isServer(host);
+    const notebook = isNotebook(host);
+    const index = server ? 0 : counters[notebook ? "notebook" : "workstation"]++;
+    const data = hw.normalizeHardware(demoHardware(host, { now, customer: c.name, index, server, notebook }), { now });
+    if (!data) throw new Error(`Demo-Hardware ${c.name}/${host}: Prüfung abgelehnt`);
+    const { collectedAt, ...rest } = data;
+    await w.ins("rmm_device_hardware", { agent_id: a.id, data: J(rest), collected_at: collectedAt, received_at: collectedAt }, { skipConflict: true });
   }
 }
 
@@ -1295,7 +1396,7 @@ const COUNT_LABELS = {
   rmm_backup_agents: "Backup-Abfragestand", rmm_backup_jobs: "Sicherungsjobs", rmm_backup_runs: "Sicherungsläufe",
   rmm_av_agents: "Virenschutz-Stand", rmm_av_threats: "Virenschutz-Erkennungen",
   rmm_health_daily: "Gesundheitsscore je Gerät (Tage)", rmm_health_customer_daily: "Gesundheitsscore je Kunde (Tage)",
-  rmm_device_events: "Geräte-Ereignisse",
+  rmm_device_events: "Geräte-Ereignisse", rmm_device_hardware: "Hardware-Inventar (Agent 2.9)",
   rmm_automation_rules: "Automatik-Regeln", rmm_automation_runs: "Automatik-Läufe", rmm_automation_events: "Automatik-Ereignisse (Trockenlauf)",
   rmm_device_secrets: "BitLocker/LAPS", rmm_device_software: "Software je Gerät", rmm_device_software_upgrades: "Software-Updates",
   rmm_software_catalog: "Softwarekatalog", rmm_file_transfers: "Dateiübertragungen", rmm_incidents: "Vorfälle",
@@ -1876,6 +1977,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   await seedTimelineRows(w, { customerId, agents, now });
   await seedAutomationRows(w, { c, customerId, agents, at });
   await seedSignaturRows(w, { c, customerId, agents, at });
+  await seedHardwareRows(w, { c, agents, now });
 
   // --- Netzwerk-Scan, SNMP -----------------------------------------------------------------------
   if (sc.networkScan) {
@@ -2365,6 +2467,20 @@ async function seedSignaturForCustomer(db, c, customerId, { now = Date.now(), co
   return { counts };
 }
 
+// Nachzug Inventar-Tiefe (Agent 2.9, Migration 080) für Demo-Kunden, deren RMM-Daten schon standen. Idempotent über
+// das, was da ist: hat ein Agent des Kunden schon einen Hardware-Block, passiert nichts.
+async function seedHardwareForCustomer(db, c, customerId, { now = Date.now(), counts = {} } = {}) {
+  if (!SCENARIOS[c.name]) return { counts, skipped: "kein Szenario" };
+  const w = createWriter(db, counts);
+  const agents = new Map();
+  for (const a of (await db.query(`SELECT * FROM rmm_agents WHERE customer_id = $1 ORDER BY id`, [customerId])).rows) agents.set(a.hostname, a);
+  if (!agents.size) return { counts, skipped: "keine Agenten" };
+  const have = await db.query(`SELECT 1 FROM rmm_device_hardware WHERE agent_id = ANY($1::int[]) LIMIT 1`, [[...agents.values()].map((a) => a.id)]);
+  if (have.rows.length) return { counts, skipped: "schon vorhanden" };
+  await seedHardwareRows(w, { c, agents, now });
+  return { counts };
+}
+
 // Zahlen für --dry-run: derselbe Code ohne Datenbank.
 async function dryRunCounts(customers) {
   const per = [];
@@ -2383,6 +2499,6 @@ module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
   SW_UPDATES, SW_POLICY, BACKUPS, AV, RECONCILE, HEALTH, GRUNDSCHUTZ, MAINTENANCE_DELTA, AUTOMATION, SIGNATUR, avDemoParsed, ensureCanaryDemo, seedRmmForCustomer, seedSwUpdatesForCustomer, seedBackupsForCustomer, seedAvForCustomer,
   seedReconcileForCustomer, seedReportHistoryForCustomer, seedHealthForCustomer, seedGrundschutzForCustomer, seedMaintenanceForCustomer, healthCurve, seedTimelineForCustomer, timelineEvents, TIMELINE_SOFTWARE, TIMELINE_BUNDLE_SIZE,
-  seedAutomationForCustomer, seedSignaturForCustomer,
+  seedAutomationForCustomer, seedSignaturForCustomer, seedHardwareForCustomer, demoHardware,
   dryRunCounts, demoGuid, enrollToken,
 };

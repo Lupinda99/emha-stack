@@ -211,10 +211,56 @@ function diffHardware(oldState, newState) {
       if (!from || !to || same(from, to)) continue;
       out.push(event("hardware.changed", `Hardware geändert: ${HW_TEXT[field]} ${from} → ${to}`, { field, label: HW_TEXT[field], from, to }));
     }
+    out.push(...diffHardwareLists(oldState, newState));
     return out;
   } catch {
     return [];
   }
+}
+
+// Inventar-Tiefe (Agent 2.9): Speicherriegel, physische Platten, Monitore als Listen von Fingerabdrücken
+// {key, text} (lib/hardware-inventory.js eventLists). Verglichen wird nur, wenn BEIDE Stände die Liste haben —
+// der erste Stand eines 2.9-Agenten merkt nur. Höchstens MAX_LIST_EVENTS Ereignisse je Inventar, der Rest als
+// eine Sammelzeile.
+const LIST_TEXT = {
+  ram: { label: "Speicherriegel", added: "eingebaut", removed: "entfernt" },
+  pdisks: { label: "Platte", added: "eingebaut", removed: "entfernt" },
+  monitors: { label: "Monitor", added: "angeschlossen", removed: "entfernt" },
+};
+const MAX_LIST_EVENTS = 10;
+function fingerprints(list) {
+  if (!Array.isArray(list)) return null;
+  return list.filter((x) => isObj(x) && typeof x.key === "string" && x.key).slice(0, 64)
+    .map((x) => ({ key: clean(x.key, 300).toLowerCase(), text: clean(x.text, 160) }));
+}
+function diffHardwareLists(oldState, newState) {
+  const out = [];
+  let more = 0;
+  for (const field of Object.keys(LIST_TEXT)) {
+    const a = fingerprints(oldState[field]);
+    const b = fingerprints(newState[field]);
+    if (!a || !b) continue;
+    const count = (xs) => xs.reduce((m, x) => m.set(x.key, (m.get(x.key) || 0) + 1), new Map());
+    const ca = count(a);
+    const cb = count(b);
+    const t = LIST_TEXT[field];
+    const changes = [];
+    for (const x of b) {
+      if ((ca.get(x.key) || 0) > 0) ca.set(x.key, ca.get(x.key) - 1);
+      else changes.push({ kind: "added", text: x.text });
+    }
+    for (const x of a) {
+      if ((cb.get(x.key) || 0) > 0) cb.set(x.key, cb.get(x.key) - 1);
+      else changes.push({ kind: "removed", text: x.text });
+    }
+    for (const c of changes) {
+      if (out.length >= MAX_LIST_EVENTS) { more++; continue; }
+      out.push(event("hardware.changed", `Hardware geändert: ${t.label} ${t[c.kind]} (${c.text})`,
+        { field, label: t.label, from: c.kind === "removed" ? c.text : "", to: c.kind === "added" ? c.text : "" }));
+    }
+  }
+  if (more) out.push(event("hardware.changed", `Hardware geändert: ${more} weitere Änderungen an Speicherriegeln, Platten oder Monitoren`, { field: "lists", label: "weitere", count: more }));
+  return out;
 }
 
 // --- Neustart ------------------------------------------------------------------------------------
@@ -273,7 +319,7 @@ function ipv4List(list) {
 function inventoryState(payload) {
   const srv = isObj(payload) && isObj(payload.server) ? payload.server : {};
   const str = (v, max) => (typeof v === "string" ? clean(v, max) : "");
-  return {
+  const state = {
     hostname: str(srv.hostname, 200),
     ips: ipv4List(srv.ipAddresses),
     os: str(srv.os, 200),
@@ -282,6 +328,14 @@ function inventoryState(payload) {
     model: str(srv.model, 120),
     serial: str(srv.serialNumber, 120),
   };
+  // Agent 2.9: Fingerabdrücke aus dem (im Eingang schon bereinigten) Block hardware. Monitore nicht bei
+  // Notebooks — die wechseln mit der Dockingstation täglich und füllten die Zeitleiste mit Rauschen.
+  if (isObj(payload) && isObj(payload.hardware)) {
+    const lists = require("./hardware-inventory").eventLists(payload.hardware);
+    if (/notebook/i.test(str(srv.deviceType, 60))) delete lists.monitors;
+    Object.assign(state, lists);
+  }
+  return state;
 }
 
 const ipText = (list) => (list.length ? list.join(", ") : "keine");
@@ -316,7 +370,13 @@ function diffIdentity(oldState, newState) {
 function evaluateInventory(prevState, payload) {
   const state = inventoryState(payload);
   if (!isObj(prevState)) return { state, events: [] };
-  return { state, events: [...diffIdentity(prevState, state), ...diffHardware(prevState, state)] };
+  const events = [...diffIdentity(prevState, state), ...diffHardware(prevState, state)];
+  // Fehlt eine Liste im neuen Inventar (Teil nicht lesbar, Agent vor 2.9, --skip hardware), bleibt die gemerkte
+  // stehen — sonst ginge die nächste echte Änderung verloren.
+  for (const k of Object.keys(LIST_TEXT)) {
+    if (!Array.isArray(state[k]) && Array.isArray(prevState[k])) state[k] = prevState[k];
+  }
+  return { state, events };
 }
 
 // --- Messwerte -----------------------------------------------------------------------------------
