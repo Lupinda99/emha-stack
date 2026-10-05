@@ -216,11 +216,11 @@ test("Vererbung im Formular: genaueste Ebene darüber gewinnt, Wortlaut „geerb
   assert.equal(U.inheritedText(undefined, CATALOG), "geerbt: aus (keine Vorgabe darüber)");
 });
 
-test("Formular: je Regelart ein Feldblock (Zustand, Schwere, Gilt für, Einstellungen), Vorlage-Knopf, Hinweis ab Agent 2.8", () => {
+test("Formular: je Regelart ein Feldblock (Zustand, Schwere, Gilt für, Einstellungen), Vorlage-Knopf, Hinweis ab Agent 2.8/2.9", () => {
   const own = [{ kind: "forbidden_software", active: true, severity: "high", config: { patterns: ["AnyDesk*", "TeamViewer*"], applies_to: "all" } },
     { kind: "min_version", active: false, severity: "medium", config: { items: [{ pattern: "Google Chrome", version: "120" }], applies_to: "all" } }];
   const html = U.rulesFormHtml({ catalog: CATALOG, own, above: [] });
-  assert.equal(count(html, /<fieldset class="field-group" data-rule-kind="/g), 15);
+  assert.equal(count(html, /<fieldset class="field-group" data-rule-kind="/g), 17);
   assert.match(html, /<legend>Verbotene Software<\/legend>/);
   assert.match(html, /data-gs-template="grundschutz"[^>]*>Vorlage Grundschutz übernehmen …<\/button>/);
   assert.match(html, /<option value="on" selected>an<\/option>/);
@@ -228,6 +228,8 @@ test("Formular: je Regelart ein Feldblock (Zustand, Schwere, Gilt für, Einstell
   assert.match(html, /AnyDesk\*\nTeamViewer\*<\/textarea>/);
   assert.match(html, /Google Chrome = 120<\/textarea>/);
   assert.equal(count(html, /Liefert der Agent ab Version 2\.8/g), 4);
+  // Agent 2.9 (Inventar-Tiefe): TPM und Secure Boot
+  assert.equal(count(html, /Liefert der Agent ab Version 2\.9/g), 2);
   assert.match(html, /Vollständig ab Agent 2\.8; bis dahin aus der Virenschutz-Überwachung/, "Manipulationsschutz hat heute schon eine Quelle");
   assert.doesNotMatch(html, /data-key=/, "keine Kollision mit den Feldern der Einstellungen");
   assert.doesNotMatch(html, /style=/);
@@ -243,9 +245,9 @@ test("Formular: zwei Spalten mit je der Hälfte der Regelarten, Reihenfolge des 
   const kindsIn = (s) => [...s.matchAll(/data-rule-kind="([a-z0-9_]+)"/g)].map((m) => m[1]);
   const left = kindsIn(html.slice(html.indexOf('<div class="field-col">'), html.lastIndexOf('<div class="field-col">')));
   const right = kindsIn(html.slice(html.lastIndexOf('<div class="field-col">')));
-  assert.equal(left.length + right.length, 15);
-  assert.equal(left.length, 8, "links die größere Hälfte");
-  assert.equal(right.length, 7);
+  assert.equal(left.length + right.length, 17);
+  assert.equal(left.length, 9, "links die größere Hälfte");
+  assert.equal(right.length, 8);
   const groups = CATALOG.ruleGroups;
   const sorted = Object.keys(CATALOG.ruleKinds).sort((a, b) => groups.indexOf(CATALOG.ruleKinds[a].group) - groups.indexOf(CATALOG.ruleKinds[b].group));
   assert.deepEqual([...left, ...right], sorted, "dieselbe Reihenfolge wie vorher, nur auf zwei Spalten verteilt");
@@ -253,8 +255,8 @@ test("Formular: zwei Spalten mit je der Hälfte der Regelarten, Reihenfolge des 
 
 test("Formular: Schwere und Gilt für stehen nebeneinander (.field-row), der Hinweis zur Schwere steht einmal oben, nicht je Regel", () => {
   const html = U.rulesFormHtml({ catalog: CATALOG, own: [], above: [] });
-  assert.equal(count(html, /<div class="field-row is-1-2">\s*<div class="field"><label for="gs-[a-z0-9_]+-severity">Schwere<\/label>/g), 15);
-  assert.equal(count(html, /<label for="gs-[a-z0-9_]+-applies">Gilt für<\/label>/g), 15);
+  assert.equal(count(html, /<div class="field-row is-1-2">\s*<div class="field"><label for="gs-[a-z0-9_]+-severity">Schwere<\/label>/g), 17);
+  assert.equal(count(html, /<label for="gs-[a-z0-9_]+-applies">Gilt für<\/label>/g), 17);
   assert.doesNotMatch(html, /<p class="hint">Hoch meldet/, "kein Hinweis je Regel");
   assert.equal(count(html, /Hoch meldet|Schwere „hoch“ meldet/g), 1);
   assert.match(html.slice(0, html.indexOf("<button")), /Schwere „hoch“ meldet eine neue Abweichung zusätzlich als Ereignis \(Zeitleiste, Webhook\)/);

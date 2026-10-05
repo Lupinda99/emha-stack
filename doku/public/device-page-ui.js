@@ -25,6 +25,8 @@
     { key: "netzwerk", label: "Netzwerkadapter", group: "Hardware", need: [] },
     { key: "hardware", label: "Hardware und BIOS", group: "Hardware", need: [] },
     { key: "benutzer", label: "Benutzer und Anmeldungen", group: "System", need: ["agent", "rmm"] },
+    // Agent 2.9 (Inventar-Tiefe, hardware-ui.js): Edition, Laufzeiten, Office, Browser, Store-Apps — RMM-Angaben.
+    { key: "system", label: "Betriebssystem und Software", group: "System", need: ["agent", "rmm"] },
     { key: "virenschutz", label: "Virenschutz", group: "System", need: ["device", "agent", "rmm"] },
     { key: "datensicherung", label: "Datensicherung", group: "System", need: ["device", "agent", "rmm"] },
     { key: "schwachstellen", label: "Schwachstellen", group: "System", need: ["device", "agent", "software"] },
@@ -1388,8 +1390,10 @@ function dpRenderDetail(ctx, sub, el) {
           return `<tr><th scope="row" data-label="Laufwerk">${escapeHtml(dk.drive || "")}</th><td data-label="Größe" class="num">${dpNum(total)} GB</td><td data-label="Frei" class="num">${dpNum(Number(dk.freeGb) || 0)} GB</td>
             <td data-label="Belegt"><span class="${t}">${t === "status-fail" ? "✕ " : t === "status-warn" ? "! " : ""}${used} %</span></td></tr>`;
         }).join("")}</tbody></table></div>` : `<p class="m-0 text-sm muted">${a ? "Noch keine Laufwerke gemeldet." : "Laufwerke meldet der Agent — dieses Gerät hat keinen."}</p>`, m ? `Stand ${escapeHtml(window.stackFormat.dateTime(m.collected_at))}` : "")}
-      ${a && ctx.rmm ? card("Zustand der Festplatten (SMART)", `<div id="dp-smart"></div>`) : ""}`;
+      ${a && ctx.rmm ? card("Zustand der Festplatten (SMART)", `<div id="dp-smart"></div>`) : ""}
+      ${a && ctx.rmm ? `<div id="dp-pdisks"></div>` : ""}`;
     if (a && ctx.rmm) renderHardwareTool(el.querySelector("#dp-smart"), a, { part: "disks" });
+    dpMountHardware(ctx, el.querySelector("#dp-pdisks"), "disks");
     return;
   }
   if (sub === "netzwerk") {
@@ -1406,7 +1410,9 @@ function dpRenderDetail(ctx, sub, el) {
         ${dpKv("MAC-Adressen (Agent)", (inv.macAddresses || []).join(", "), { mono: true })}
         ${dpKv("Domäne", inv.domain)}
       </dl>`)}
+      ${a && ctx.rmm ? `<div id="dp-nics"></div>` : ""}
       ${a && ctx.rmm && RMM_TOOLS.some((t) => t.key === "netzwerk" && can(t.perm)) ? `<div id="dp-nettool"></div>` : ""}`;
+    dpMountHardware(ctx, el.querySelector("#dp-nics"), "nics");
     // Aufwecken (rmm-software-ui.js): mit Agent über dessen MAC, sonst über die dokumentierte.
     wireDeviceWake(el.querySelector("#dp-wake-btn"), d || { id: null }, a);
     const tool = el.querySelector("#dp-nettool");
@@ -1435,6 +1441,11 @@ function dpRenderDetail(ctx, sub, el) {
     return;
   }
   if (sub === "schwachstellen") return dpRenderVulns(ctx, el);
+  if (sub === "system") {
+    el.innerHTML = `<div id="dp-system"></div>`;
+    dpMountHardware(ctx, el.querySelector("#dp-system"), "system");
+    return;
+  }
   if (sub === "hyper-v") {
     el.innerHTML = card("Hyper-V", `<div id="dp-vms"></div>`);
     renderHardwareTool(el.querySelector("#dp-vms"), a, { part: "vms" });
@@ -1449,7 +1460,16 @@ function dpRenderDetail(ctx, sub, el) {
       : `<p class="m-0 text-sm muted measure">Für dieses Gerät ist noch keine Identität hinterlegt. Sie entsteht beim ersten Lauf des Collectors — ab dann wird das Gerät auch nach Umbenennung oder Hardwaretausch wiedererkannt statt doppelt angelegt.</p>`) : ""}
     ${ctx.data && ctx.data.liveInventory ? `<section class="card">${liveInventoryHtml(ctx.data.liveInventory)}</section>` : ""}
     ${!d ? card("Vom Agenten gemeldet", `<dl class="kv-list">${dpKv("Rechner", a.hostname)}${dpKv("Betriebssystem", a.os)}${dpKv("Gerätetyp", a.device_type)}${dpKv("Version", a.agent_version)}</dl>`) : ""}
-    ${d && ctx.rmm && !(ctx.data && ctx.data.liveInventory) ? card("Live-Inventar", `<p class="m-0 text-sm muted">${a ? "Der Agent hat noch kein Vollinventar geschickt." : "Kommt vom Agenten — dieses Gerät hat keinen."}</p>`) : ""}`;
+    ${d && ctx.rmm && !(ctx.data && ctx.data.liveInventory) ? card("Live-Inventar", `<p class="m-0 text-sm muted">${a ? "Der Agent hat noch kein Vollinventar geschickt." : "Kommt vom Agenten — dieses Gerät hat keinen."}</p>`) : ""}
+    ${a && ctx.rmm ? `<div id="dp-hw"></div>` : ""}`;
+  dpMountHardware(ctx, el.querySelector("#dp-hw"), "hardware");
+}
+
+// Inventar-Tiefe ab Agent 2.9 (hardware-ui.js): nur mit Agent und rmm.view — ohne das Recht gibt es den Platzhalter gar
+// nicht (wie das übrige Live-Inventar), ein Agent vor 2.9 bekommt „nicht gemeldet (ab Agent 2.9)“.
+function dpMountHardware(ctx, el, part) {
+  if (!el || !ctx.agent || !ctx.rmm || !window.dokuHardware) return;
+  window.dokuHardware.mount(el, { customerId: ctx.customerId, agentId: ctx.agent.id, part });
 }
 
 // Schwachstellen der Programme auf diesem Gerät (NVD/CISA-Abgleich, software-inventory.js).
