@@ -1175,16 +1175,20 @@ und zwei Tags für die Suche; bei schon angelegten Demo-Kunden werden beide nach
 
 Aufruf:
   node seed-demo.js              Demo-Kunden anlegen (idempotent)
-  node seed-demo.js --dry-run    nur anzeigen, was angelegt würde — ohne Datenbank
+  node seed-demo.js --dry-run    nur anzeigen, was angelegt würde — ohne Datenbank; ist PGPASSWORD
+                                 gesetzt, liest es zusätzlich (nur lesend), was die Bereinigung ändern würde
   node seed-demo.js --help       diese Hilfe
 
 Verhalten:
   * Ein Kunde, den es unter demselben Namen schon gibt, wird vollständig übersprungen.
   * Die RMM-Daten bekommt ein Demo-Kunde genau einmal, und nur, wenn seed-demo.js ihn selbst
     angelegt hat (Marke im Prüfprotokoll). Zweiter Lauf: „RMM-Daten bereits vorhanden".
-  * Es wird ausschließlich eingefügt — kein UPDATE, kein DELETE an bestehenden Daten. Einzige
-    Ausnahme: der Papierkorb-Eintrag entsteht über trash.moveToTrash() an einem eigens dafür
-    angelegten Datensatz, genau wie beim Löschen in der Oberfläche.
+  * Erfundene RMM-Daten bekommen nur Agenten, die der Seed selbst angelegt hat — ein echter Rechner,
+    der in einen Demo-Kunden eingeschrieben ist, bleibt unberührt.
+  * Es wird ausschließlich eingefügt — kein UPDATE, kein DELETE an bestehenden Daten. Ausnahmen:
+    der Papierkorb-Eintrag entsteht über trash.moveToTrash() an einem eigens dafür angelegten
+    Datensatz, genau wie beim Löschen in der Oberfläche; die Bereinigung löscht Demo-Hardware an
+    echten Agenten in Demo-Kunden und benennt die frühere Demo-Regel „Gesundheit unter 40“ um.
   * Nichts Kundenübergreifendes (keine globalen Checks, Richtlinien, Patch-Freigaben, Skripte,
     Agent-Releases); Alarmregeln der Demo-Kunden sind ausgeschaltet.
   * Passwortfelder werden wie in der App über crypto-fields.js verschlüsselt (AES-256-GCM
@@ -1600,6 +1604,7 @@ async function run() {
     await runAutomation(pool);
     await runSignatur(pool);
     await runHardware(pool);
+    await runNachzugBereinigung(pool);
     await runBedenkzeit(pool);
     await runReportHistory(pool);
     await runTicketLabelFix(pool);
@@ -1653,7 +1658,7 @@ async function runReportHistory(pool) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const out = await rmmSeed.seedReportHistoryForCustomer(client, own.rows[0].id);
+    const out = await rmmSeed.seedReportHistoryForCustomer(client, own.rows[0].id, { customer: MUSTERBAU });
     await client.query("COMMIT");
     const n = Object.values(out.counts).reduce((a, b) => a + b, 0);
     console.log(out.skipped ? `Berichtsverlauf: "${MUSTERBAU.name}" ${out.skipped}.` : n ? `Berichtsverlauf Vormonat ergänzt: "${MUSTERBAU.name}" (${n} Zeilen)` : `Berichtsverlauf: "${MUSTERBAU.name}" hat den Vormonat schon (unverändert).`);
@@ -2073,6 +2078,71 @@ async function runSignatur(pool) {
   }
 }
 
+// Bereinigung (Nachzug rp, 2026-10-05) für Demo-Kunden dieses Seeds — beide Schritte idempotent, ohne Marke:
+//  * Befund F4: der Nachzug Inventar-Tiefe gab auch einem ECHTEN Rechner, der im Demo-Kunden eingeschrieben ist
+//    (Produktion: DESKTOP-4DNMTAB bei Musterbau), einen erfundenen Hardware-Block. Demo-Hardware (Platten-Seriennummer
+//    „DEMO-…“) an Agenten, die der Seed nicht selbst angelegt hat (seed-demo-rmm.js isDemoAgent), wird gelöscht; danach
+//    rechnet der Abgleich den Grundschutz des Kunden neu (TPM/Secure Boot dieses Geräts wieder „unbekannt“).
+//  * Hinweis c: die ausgeschaltete Demo-Automatik-Regel „Gesundheit unter 40“ (Auslöser „unter 60“) heißt wie ihr
+//    Auslöser — nur die unveränderte Seed-Zeile (seed-demo-rmm.js fixDemoAutomationRule).
+// dryRun liest nur und liefert, was geändert würde (--dry-run mit Datenbank).
+async function runNachzugBereinigung(pool, { dryRun = false } = {}) {
+  const out = { hardware: [], automation: [] };
+  for (const c of DEMO_CUSTOMERS) {
+    if (!rmmSeed.SCENARIOS[c.name]) continue;
+    const own = await pool.query(
+      `SELECT c.id FROM customers c
+        WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2 AND a.entity_type = $3)
+        ORDER BY c.id LIMIT 1`, [c.name, ACTOR, RMM_MARKER]);
+    if (!own.rows.length) continue;
+    const customerId = own.rows[0].id;
+    const removed = await rmmSeed.cleanupDemoHardware(pool, c, customerId, { dryRun });
+    for (const r of removed) out.hardware.push({ customer: c.name, ...r });
+    const renamed = await rmmSeed.fixDemoAutomationRule(pool, c, customerId, { dryRun });
+    if (renamed) out.automation.push({ customer: c.name, from: rmmSeed.AUTOMATION[c.name].inactive.legacy.name, to: rmmSeed.AUTOMATION[c.name].inactive.name });
+    if (dryRun) continue;
+    if (removed.length) {
+      console.log(`Demo-Hardware an echten Agenten entfernt: "${c.name}" — ${removed.map((r) => `${r.hostname} (Agent #${r.id})`).join(", ")}`);
+      const r = await require("./lib/compliance-store").evaluate(pool, { customerId, emit: false, log: null });
+      console.log(`Grundschutz abgeglichen: "${c.name}" — ${r.results} Prüfungen, ${r.deviations} Abweichungen.`);
+    }
+    if (renamed) console.log(`Demo-Automatik-Regel umbenannt: "${c.name}" — „${rmmSeed.AUTOMATION[c.name].inactive.name}“ (ohne Bedingung).`);
+  }
+  return out;
+}
+
+// --dry-run: was die Bereinigung ändern würde. Ohne Datenbank (kein PGPASSWORD, kein pg-Modul) nur die Regel; mit
+// Datenbank liest sie (nur SELECT) die betroffenen Geräte und Regeln.
+async function bereinigungDryRunReport() {
+  const lines = [
+    "Bereinigung (Nachzug rp): Demo-Hardware (Platten-Seriennummer „DEMO-…“) an Agenten, die dieser Seed nicht",
+    "selbst angelegt hat (echte Rechner in Demo-Kunden), wird gelöscht; die Demo-Regel „Gesundheit unter 40“ heißt",
+    "danach „Gesundheit unter 60“ wie ihr Auslöser (nur die unveränderte Seed-Zeile).",
+  ];
+  if (!process.env.PGPASSWORD) {
+    lines.push("  Ohne Datenbank (PGPASSWORD nicht gesetzt): betroffene Geräte hier nicht ermittelbar.");
+    return lines.join("\n");
+  }
+  let pool = null;
+  try {
+    const { Pool } = require("pg");
+    pool = new Pool({
+      host: process.env.PGHOST || "postgresql", user: process.env.PGUSER || "doku", password: process.env.PGPASSWORD,
+      database: process.env.PGDATABASE || "doku", connectionTimeoutMillis: 5000,
+    });
+    const out = await runNachzugBereinigung(pool, { dryRun: true });
+    for (const h of out.hardware) lines.push(`  würde löschen: Demo-Hardware an "${h.hostname}" (Agent #${h.id}, Kunde "${h.customer}")`);
+    for (const a of out.automation) lines.push(`  würde umbenennen: „${a.from}“ → „${a.to}“ (Kunde "${a.customer}")`);
+    if (!out.hardware.length && !out.automation.length) lines.push("  Nichts zu bereinigen.");
+  } catch (err) {
+    lines.push(`  Datenbank nicht lesbar (${err.message}) — betroffene Geräte unbekannt.`);
+  } finally {
+    if (pool) await pool.end().catch(() => {});
+  }
+  return lines.join("\n");
+}
+
 // Stufe Inventar-Tiefe (Agent 2.9, Migration 080): je Demo-Gerät mit aktivem Agenten der Block hardware (Prozessor,
 // Speicherriegel, Platten, Adapter, BIOS, TPM, Secure Boot, Akku, Monitore, USB, Entra ID, Betriebssystem und Software;
 // seed-demo-rmm.js seedHardwareForCustomer) für Demo-Kunden, deren RMM-Daten schon standen. Eigene Marke
@@ -2318,6 +2388,8 @@ async function main(argv) {
     console.log(dryRunReport(DEMO_CUSTOMERS));
     console.log("");
     console.log(await rmmDryRunReport(DEMO_CUSTOMERS));
+    console.log("");
+    console.log(await bereinigungDryRunReport());
     return 0;
   }
   const unknown = args.filter((a) => a.startsWith("-"));
@@ -2341,4 +2413,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };
+module.exports = { ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };

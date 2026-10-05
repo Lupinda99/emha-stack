@@ -190,8 +190,14 @@ if (!enabled) {
     const rmmSeed = require("./seed-demo-rmm");
     const cid = await customer("Musterbau GmbH");
     const g = await device(cid, "PC-WEBER");
-    await agent(cid, g, "PC-WEBER");
-    await agent(cid, null, "SRV-DC01");
+    // Demo-Agenten tragen die MachineGuid des Seeds (seed-demo-rmm.js isDemoAgent, Nachzug rp F4); ein echter Rechner
+    // im Demo-Kunden bekommt keine erfundenen Ereignisse.
+    const demoGuidOf = (host) => rmmSeed.demoGuid(`Musterbau GmbH/${host}/mg`);
+    for (const [gid, host] of [[g, "PC-WEBER"], [null, "SRV-DC01"]]) {
+      const a = await agent(cid, gid, host);
+      await q(`UPDATE rmm_agents SET machine_guid = $2 WHERE id = $1`, [a.id, demoGuidOf(host)]);
+    }
+    const echt = await agent(cid, await device(cid, "DESKTOP-ECHT"), "DESKTOP-ECHT");
     const client = await db.pool.connect();
     try {
       const first = await rmmSeed.seedTimelineForCustomer(client, { name: "Musterbau GmbH" }, cid);
@@ -204,6 +210,7 @@ if (!enabled) {
     }
     const n = (await q(`SELECT kind, count(*)::int AS n FROM rmm_device_events WHERE customer_id = $1 GROUP BY kind ORDER BY kind`, [cid])).rows;
     assert.equal(n.find((r) => r.kind === "hardware.changed").n, 2, "ein Hardware-Ereignis je Gerät mit Agent");
+    assert.equal((await rows(echt.id)).length, 0, "der echte Rechner im Demo-Kunden bleibt ohne erfundene Ereignisse");
     const bundles = (await q(`SELECT agent_id, count(*)::int AS n FROM rmm_device_events WHERE customer_id = $1 AND detail->>'demo' = 'bundle' GROUP BY agent_id, date_trunc('minute', at)`, [cid])).rows;
     assert.equal(bundles.length, 1, "Bündelgruppe nur an Arbeitsplätzen (kein Server)");
     assert.ok(bundles[0].n >= 12, "mehr als 10 Programme in derselben Minute");

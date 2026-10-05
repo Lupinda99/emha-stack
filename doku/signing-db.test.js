@@ -651,9 +651,10 @@ if (!enabled) {
   test("Demo-Seed (Paket H2): Musterbau auf „warnen“, zwei unsignierte Befehle, idempotent, keine Schlüssel", async () => {
     const rmmSeed = require("./seed-demo-rmm");
     const c = await customer("Musterbau GmbH");
+    // Demo-Agenten mit der MachineGuid des Seeds (seed-demo-rmm.js isDemoAgent, Nachzug rp F4).
     for (const host of ["SRV-FILE01", "PC-VOGEL"]) {
       const a = await agent(c);
-      await q(`UPDATE rmm_agents SET hostname = $2 WHERE id = $1`, [a.id, host]);
+      await q(`UPDATE rmm_agents SET hostname = $2, machine_guid = $3 WHERE id = $1`, [a.id, host, rmmSeed.demoGuid(`Musterbau GmbH/${host}/mg`)]);
     }
     const keysBefore = (await q(`SELECT count(*)::int AS n FROM rmm_signing_keys`)).rows[0].n;
     const first = await rmmSeed.seedSignaturForCustomer(db.pool, { name: "Musterbau GmbH" }, c);
