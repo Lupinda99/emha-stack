@@ -2128,6 +2128,11 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 }
 :root[data-theme="dark"] .side-nav-link[aria-current="page"] { border-left-color: var(--accent); }
 .side-nav-count { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
+/* Der Zähler des aktiven Eintrags liegt auf der getönten Fläche (--surface-2, bei Zeiger darüber --accent-wash): --muted
+   hatte dort im hellen Thema 4,48:1 (Zeiger über aktivem Eintrag auf Karte). Eine Stufe dunkler = 15 % --text beigemischt
+   (hell #4e5a67): hell mindestens 4,67:1 auch auf den gestapelten Tönungen, dunkel mindestens 5,60:1 (--text ist dort
+   hell, der Zähler wird also heller). Nachgerechnet in scripts/test/status-contrast.test.js. */
+.side-nav-link[aria-current="page"] .side-nav-count { color: color-mix(in srgb, var(--muted) 85%, var(--text)); }
 .side-nav .field { margin: 0; padding: 0 var(--space-3); }
 @media (max-width: 900px) {
   .side-nav-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }

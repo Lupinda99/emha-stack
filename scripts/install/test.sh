@@ -320,7 +320,7 @@ AUSGABE="$(pruefe_dns "kunde.de" 2>&1)"
 pruefe_wahr "NAT: Hinweis nennt Port 80 und den Treffer" grep -q "über Port 80 erreichbar" <<<"$AUSGABE"
 pruefe_falsch "NAT: keine Warnung 'zeigt auf'"           grep -q "nicht auf diese Maschine" <<<"$AUSGABE"
 pruefe "NAT: Listener genau einmal gestartet" "1" "$(zeilen "$FAKE_PYTHON_LOG")"
-pruefe_wahr "Listener: python3 -m http.server auf Port 80 mit eigenem Verzeichnis" grep -qE ' -m http.server 80 .*--directory ' "$FAKE_PYTHON_LOG"
+pruefe_wahr "Listener: python3 -m http.server auf Port 80 mit eigenem Verzeichnis" grep -qE ' -m http\.server 80 .*--directory ' "$FAKE_PYTHON_LOG"
 pruefe_wahr "Listener nach dem Lauf beendet" listener_beendet
 TOKEN1="$(awk 'NR==1 {print $3}' "$FAKE_CURL_LOG")"
 pruefe_wahr "Token: 32 Hex-Zeichen" grep -qE '^[0-9a-f]{32}$' <<<"$TOKEN1"

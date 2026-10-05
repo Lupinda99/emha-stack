@@ -229,3 +229,55 @@ test("Die Stellen stehen noch dort, wo der Test sie sucht: go .range-btn.active 
   assert.match(css, /\.work-nav-link\[aria-current\]\s*\{[^}]*background:\s*var\(--accent-wash-strong\)[^}]*color:\s*var\(--accent\)/);
   assert.match(css, /\.work-side\s*\{[^}]*background:\s*var\(--card\)/, "die Leiste liegt auf --card (Basis der Zähler)");
 });
+
+// ===========================================================================================================================
+// Paket rp-stack (2026-10-05): Zähler des aktiven Eintrags der Seitenleiste (.side-nav-count in .side-nav-link[aria-current]),
+// hell 4,45:1 mit --muted. Er liegt auf --surface-2 (8 % --text), beim Überfahren mit dem aktiven Eintrag darüber auf --accent-wash.
+// Behebung: eine Stufe dunkler — 15 % --text in --muted gemischt (im Dunklen wird der Zähler dadurch heller).
+// ===========================================================================================================================
+function sideCountSurfaces(block, s) {
+  const text = rgb(token(block, "text"));
+  const wash = washOf(block, "accent-wash");
+  const strong = washOf(block, "accent-wash-strong");
+  const out = {};
+  for (const base of ["card", "bg"]) {
+    const s2 = over(text, SURFACE2, s[base]);
+    out[`--${base}`] = s[base];
+    out[`--surface-2 über --${base}`] = s2;
+    out[`--accent-wash über --${base}`] = over(wash.rgb, wash.alpha, s[base]);
+    out[`--accent-wash-strong über --${base}`] = over(strong.rgb, strong.alpha, s[base]);
+    out[`--accent-wash über --surface-2 über --${base} (gestapelt)`] = over(wash.rgb, wash.alpha, s2);
+  }
+  return out;
+}
+function sideCountColor(block) {
+  const m = css.match(/\.side-nav-link\[aria-current="page"\] \.side-nav-count\s*\{\s*color:\s*color-mix\(in srgb, var\(--muted\) (\d+)%, var\(--text\)\);\s*\}/);
+  assert.ok(m, "Regel für den Zähler des aktiven Eintrags (color-mix aus --muted und --text) fehlt in tokens.css");
+  const p = Number(m[1]) / 100;
+  const muted = rgb(token(block, "muted"));
+  const text = rgb(token(block, "text"));
+  return muted.map((v, i) => v * p + text[i] * (1 - p));
+}
+
+test("Zähler des aktiven Eintrags der Seitenleiste (.side-nav-count): auf allen Flächen mindestens 4,5:1, hell und dunkel", () => {
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    const color = sideCountColor(block);
+    for (const [name, surface] of Object.entries(sideCountSurfaces(block, s))) {
+      assert.ok(ratio(color, surface) >= AA, `${theme}: Zähler auf ${name}: ${ratio(color, surface).toFixed(2)}:1`);
+    }
+  }
+});
+
+test("Zähler der Seitenleiste: der Ausgangswert (--muted) lag hell auf der gestapelten Tönung unter 4,5:1 — die Rechnung zeigt den Befund (≈ 4,48)", () => {
+  const { block, surfaces: s } = THEMES.hell;
+  const stacked = sideCountSurfaces(block, s)["--accent-wash über --surface-2 über --card (gestapelt)"];
+  const old = ratio(rgb(token(block, "muted")), stacked);
+  assert.ok(old < AA && old > 4.3, `--muted auf der gestapelten Tönung: ${old.toFixed(2)}:1`);
+});
+
+test("Zähler der Seitenleiste: inaktive Einträge behalten --muted (nur der aktive wird dunkler), und --muted bleibt auf Karte und Seite lesbar", () => {
+  assert.match(css, /\n\.side-nav-count\s*\{[^}]*color:\s*var\(--muted\)/);
+  for (const { block, surfaces: s } of Object.values(THEMES)) {
+    for (const base of ["card", "bg"]) assert.ok(ratio(rgb(token(block, "muted")), s[base]) >= AA);
+  }
+});
