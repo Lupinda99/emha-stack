@@ -2253,12 +2253,14 @@ zu bemerken.
 - **Gruppen** `device-groups.js`: `hw.tpm` (bereit | nicht bereit | vorhanden | fehlt), `hw.secureBoot`, `hw.entra` (entra | hybrid |
   registriert | keine), `hw.batteryHealth`, `hw.cpuName`, `sw.officeVersion` — `rmm-monitor.loadSnapshots` liest nur diese Pfade.
 - **Checks** `checks.js`: `tpm_missing`, `secureboot_off`, `battery_health_below` (`hardware: true`, gezählt je Inventar über
-  `sampleAt = collected_at`, nie gemeldet → kein Urteil, älter als 3 Tage → unbekannt) und `bitlocker_off` (Messwerte).
+  `sampleAt = collected_at`, nie gemeldet → kein Urteil, älter als 3 Tage → unbekannt; Vorgabe-Schwelle 1 statt 3 in
+  `rmm-routes.js checkBody` und im Formular) und `bitlocker_off` (Messwerte).
 - **Grundschutz** `lib/compliance.js`: 17 Regelarten — neu `tpm_ready` (TPM ≥ 2.0 und bereit) und `secure_boot_on`, ohne Block
   unbekannt mit `hint: "agent29"`; `loadPictures` liest `tpm`, `secureBoot`, `bios`, `notes` aus `rmm_device_hardware`.
 - **Compliance-Bericht** `rmm-report.js`: Kriterien `tpm`, `secureBoot` (ok | warn | unknown — nie fail), Entra ID als Angabe und
   CSV-Spalte. **Zeitleiste** `lib/device-events.js`: `hardware.changed` für Speicherriegel, Platten, Monitore (Fingerabdrücke im
-  `event_inventory_state`, Monitore nicht bei Notebooks, höchstens 10 je Inventar).
+  `event_inventory_state`, Monitore nicht bei Notebooks, höchstens 10 je Inventar; Platten an USB/SD/MMC/1394 und eingehängte
+  VHDs zählen nicht, eine leere Monitorliste lässt den gemerkten Stand stehen).
 - Demo: `seed-demo-rmm.js demoHardware`/`seedHardwareForCustomer`, Nachzug `seed-demo.js runHardware` (Marke `rmm_demo_hardware`).
 - Tests: `lib/hardware-inventory.test.js`, `hardware-ui.test.js`, Ergänzungen in `lib/device-events.test.js`, `device-groups.test.js`,
   `checks.test.js`, `check-engine.test.js`, `lib/compliance.test.js`, `software-network.test.js`, `seed-demo-rmm.test.js`; DB:

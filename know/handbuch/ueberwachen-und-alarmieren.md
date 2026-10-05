@@ -1220,7 +1220,8 @@ und „älter als 5 Jahre“ zählen weiter nur das gepflegte Anschaffungsdatum.
   **Office-Version** — etwa „alle Geräte ohne TPM“ für die Windows-11-Planung. Geräte mit älterem Agent haben
   die Felder leer („ist leer“ trifft sie).
 - **Checks**: **Kein TPM vorhanden**, **Secure Boot aus**, **Akku-Gesundheit unter …%** (aus dem täglichen
-  Inventar — jedes Inventar zählt einmal, deshalb **Alarm nach 1 Fehler** einstellen) und **BitLocker auf dem
+  Inventar — jedes Inventar zählt einmal, deshalb steht „Alarm nach“ beim Anlegen von selbst auf **1 Fehler**;
+  3 hieße drei Tage) und **BitLocker auf dem
   Systemlaufwerk aus** (aus den Messwerten, statt des Prüfskripts). Ohne Meldung des Agenten gibt es kein
   Urteil und keinen Alarm; ist das letzte Inventar älter als drei Tage, steht der Check auf „unbekannt“.
 - **Grundschutz**: die Regeln **TPM 2.0 vorhanden und bereit** und **Secure Boot an** (siehe unten).
@@ -1229,7 +1230,9 @@ und „älter als 5 Jahre“ zählen weiter nur das gepflegte Anschaffungsdatum.
   Grundschutz-Regel), dazu der **Entra-ID-Beitritt** in der Gerätezeile und als Spalte in der CSV.
 - **Zeitleiste**: ein eingebauter oder entfernter **Speicherriegel**, eine neue oder ausgebaute **Platte** und
   ein angeschlossener oder entfernter **Monitor** erscheinen als „Hardware geändert“ (Seriennummer gekürzt).
-  Monitore nicht bei Notebooks — die wechseln mit der Dockingstation jeden Tag.
+  Monitore nicht bei Notebooks — die wechseln mit der Dockingstation jeden Tag. Externe Datenträger (USB,
+  SD-Karte) zählen nicht als Platte, und ein Arbeitsplatz ohne aktiven Monitor (aus oder im Ruhezustand) behält den
+  zuletzt gemeldeten Stand.
 
 ## Grundschutz: Soll-Vorgaben, Abweichungen, Nachweis
 
