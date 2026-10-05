@@ -119,7 +119,9 @@ async function enqueue(db, {
   expiresAt = null, scriptVersionId = null, jobRunId = null, logAudit = null, auditDetail = "",
   notBefore = null, powerOverride = false, holdId = null, batchHoldMinutes = 0, signing: signCtx = null,
   // Automatik-Regel (Migration 075): ihr Ende schaltet den Lauf weiter (lib/automation-engine.js).
-  automationRunId = null,
+  // automationStep (Migration 078): Schlüssel des Schritts — mit automationRunId eindeutig, damit ein
+  // Absturz zwischen Einreihen und Speichern des Schritts keinen zweiten Befehl erzeugt.
+  automationRunId = null, automationStep = null,
 }) {
   const checked = await check(db, agent, type, { source, powerOverride, params, brake: false });
   if (checked.why) return { error: checked.why };
@@ -212,12 +214,13 @@ async function enqueue(db, {
   const createdAt = new Date();
   const values = [agent.customer_id, agent.id, type, JSON.stringify(params), createdBy || "", expiresAt,
     String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText, runLimit, notBefore, status, holdId, automationRunId,
-    Boolean(gate.required), gate.mode || "off", gate.versionKid || null, gate.versionKid ? gate.versionSignedBy || null : null];
+    Boolean(gate.required), gate.mode || "off", gate.versionKid || null, gate.versionKid ? gate.versionSignedBy || null : null,
+    automationRunId && automationStep ? String(automationStep).slice(0, 32) : null];
   const insertSql = `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, source,
                                script_version_id, job_run_id, secret_params, run_limit_seconds, not_before, status, hold_id, automation_run_id,
-                               signature_required, signature_mode, signature_kid, signed_by)
+                               signature_required, signature_mode, signature_kid, signed_by, automation_step)
      VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11, $12, $13, $14, $15, $16,
-             $17, $18, $19, $20)
+             $17, $18, $19, $20, $21)
      RETURNING id, expires_at, customer_id, agent_id`;
   // Eigener Antrag: Befehl und Antrag in EINER Anweisung — es gibt nie einen gehaltenen Befehl ohne
   // Antrag (den niemand freigäbe) und nie einen Antrag ohne Befehl.
@@ -225,7 +228,7 @@ async function enqueue(db, {
     ? conn.query(
       `WITH c AS (${insertSql}),
             h AS (INSERT INTO rmm_holds (customer_id, kind, command_id, agent_id, risk_class, summary, detail, requested_by, hold_until)
-                  SELECT customer_id, 'command', id, agent_id, $21, $22, $23, $24, now() + ($25 || ' minutes')::interval FROM c
+                  SELECT customer_id, 'command', id, agent_id, $22, $23, $24, $25, now() + ($26 || ' minutes')::interval FROM c
                   RETURNING *)
        SELECT c.id, c.expires_at, row_to_json(h.*) AS hold FROM c, h`,
       [...values, holdNow.riskClass, `${def.label || type} auf ${agent.hostname}`.slice(0, 500),

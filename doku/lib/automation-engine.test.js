@@ -118,3 +118,83 @@ test("notify über eine SMS-Regel: Tagesdeckel/Gateway fehlt → übersprungen, 
   assert.match(out.error, /Tagesdeckel/);
   assert.equal(h.calls.sent.length, 0);
 });
+
+// --- Paket rp-automatik -------------------------------------------------------------------------
+test("Notaus (beide Stufen) hält nur Regeln mit Geräte-Aktion an; reine Ticket-/Benachrichtigungsregeln laufen weiter", async () => {
+  let halt = { all: false, scripts: true };
+  const asked = [];
+  engine.configure({ commandGuard: { haltState: async (_db, scope) => { asked.push(scope); return halt; } }, incidents: { automationPausedFor: async () => false } });
+  const db = { query: async () => ({ rows: [] }) };
+  const ctx = { customer: { id: 3, deleted: false }, device: null, agent: null };
+  const ticketRule = { actions: [{ kind: "create_ticket" }, { kind: "notify" }, { kind: "webhook" }], run_in_maintenance: true };
+  assert.equal(await engine.guardReason(db, ticketRule, ctx), null);
+  assert.equal(asked.length, 0, "Notaus wird für eine reine Ticketregel gar nicht gefragt");
+  const deviceRule = { actions: [{ kind: "create_ticket" }, { kind: "run_script" }], run_in_maintenance: true };
+  assert.match(await engine.guardReason(db, deviceRule, ctx), /Skripte und Automatik.*Geräte-Aktion/);
+  halt = { all: true, scripts: true };
+  assert.match(await engine.guardReason(db, deviceRule, ctx), /Notaus: Befehlsauslieferung angehalten/);
+  assert.equal(await engine.guardReason(db, ticketRule, ctx), null);
+  assert.match(await engine.guardReason(db, { actions: [{ kind: "add_tag" }], run_in_maintenance: true }, ctx), /Notaus/, "Tag zählt als Geräte-Aktion");
+});
+
+test("Wartung beim Agenten ohne Doku-Gerät: Fenster von Kunde/Standort gelten (Gerät = keins)", async () => {
+  engine.configure({ commandGuard: { haltState: async () => ({ all: false, scripts: false }) }, maintenance: require("./maintenance") });
+  const seen = [];
+  const db = { query: async (sql, params) => { seen.push({ sql, params }); return { rows: [{ m: true }] }; } };
+  const why = await engine.guardReason(db, { actions: [{ kind: "run_script" }] }, { customer: { id: 3 }, device: null, agent: { id: 9, location_id: 4 } });
+  assert.match(why, /Wartungsfenster/);
+  assert.match(seen[0].sql, /SELECT NULL::int AS id, \$1::int AS customer_id, \$2::int AS location_id/);
+  assert.deepEqual(seen[0].params, [3, 4]);
+});
+
+function agentOnly(over = {}) {
+  const calls = [];
+  engine.configure({
+    commandQueue: { enqueue: async (_db, args) => { calls.push(args); return { id: "cmd-1" }; } },
+    baseUrl: "https://doku.example.test",
+    ...over,
+  });
+  const ctx = { customer: { id: 3, name: "Kunde", centralId: "c-3" }, device: null, agent: { id: 9, hostname: "PC-OHNE", customer_id: 3 }, alert: { service: "Spooler", title: "Dienst" }, event: { data: {} }, demo: false };
+  return { calls, ctx, run: { id: 41, customer_id: 3, event_type: "alarm.raised" }, rule: { id: 5, name: "Regel" } };
+}
+
+test("Agent ohne Doku-Gerät: Befehle über die Agent-ID mit Schritt-Schlüssel; Tag/Wartung mit verständlichem Grund", async () => {
+  const h = agentOnly();
+  const out = await engine.execute({ query: async () => ({ rows: [] }) }, { action: { key: "k1", kind: "restart_service", params: {} }, run: h.run, rule: h.rule, ctx: h.ctx, secret: null, step: { key: "k1" } });
+  assert.equal(out.status, "running", out.error);
+  assert.equal(out.commandId, "cmd-1");
+  assert.equal(h.calls[0].agent.id, 9);
+  assert.equal(h.calls[0].automationRunId, 41);
+  assert.equal(h.calls[0].automationStep, "k1", "Idempotenzschlüssel am Befehl");
+  assert.deepEqual(h.calls[0].params, { service: "Spooler" });
+  for (const kind of ["add_tag", "set_maintenance"]) {
+    const r = await engine.execute({}, { action: { key: "k2", kind, params: { tag: "x", minutes: 30 } }, run: h.run, rule: h.rule, ctx: h.ctx, secret: null });
+    assert.equal(r.status, "failed", kind);
+    assert.match(r.error, /braucht ein Gerät in der Doku.*PC-OHNE.*Agent ohne Gerät/, kind);
+  }
+  const none = await engine.execute({}, { action: { key: "k3", kind: "run_script", params: { scriptVersionId: 1 } }, run: h.run, rule: h.rule, ctx: { ...h.ctx, agent: null }, secret: null });
+  assert.match(none.error, /weder Gerät noch Agent/);
+});
+
+test("Ticket-Anlage: vorübergehender Fehler → Schritt wartet mit retryAt (Abstand wie die Outbox), nach dem 8. Versuch failed", async () => {
+  let answer = { ok: false, retry: true, error: "tickets antwortet nicht (Zeitüberschreitung)" };
+  const reported = [];
+  const h = agentOnly({ alertTickets: { enabled: () => true, report: async (_db, pseudo) => { reported.push(pseudo); return answer; }, backoffMs: (n) => n * 1000 } });
+  const args = (step) => ({ action: { key: "t1", kind: "create_ticket", params: {} }, run: h.run, rule: h.rule, ctx: h.ctx, secret: null, step });
+  const before = Date.now();
+  let out = await engine.execute({}, args({ key: "t1" }));
+  assert.equal(out.status, "running");
+  assert.equal(out.attempts, 1);
+  assert.ok(Date.parse(out.retryAt) >= before + 1000 && Date.parse(out.retryAt) <= Date.now() + 1000, "Abstand aus backoffMs");
+  assert.match(out.error, /\(Zeitüberschreitung\) — neuer Versuch um \d\d:\d\d Uhr \(Versuch 1 von 8\)/);
+  assert.equal(reported[0].ticket_external_id, "automation:5:agent:9", "stabile externe ID je Agent");
+  out = await engine.execute({}, args({ key: "t1", attempts: 7 }));
+  assert.equal(out.status, "failed");
+  assert.match(out.error, /nach 8 Versuchen/);
+  answer = { ok: false, retry: false, error: "Kunde unbekannt" };
+  out = await engine.execute({}, args({ key: "t1" }));
+  assert.equal(out.status, "failed", "dauerhafter Fehler: keine Wiederholung");
+  answer = { ok: true, ticket: { label: "T-9" } };
+  out = await engine.execute({}, args({ key: "t1", attempts: 3 }));
+  assert.deepEqual(out, { status: "success", ticket: "T-9" });
+});

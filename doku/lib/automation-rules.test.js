@@ -247,3 +247,28 @@ test("P2-Ereignisdaten (fromDeviceEvents): Programmfelder und Hardware-Text aus 
   assert.equal(R.matches(rule([{ field: "hardware.summary", op: "contains", value: "16 GB" }], "hardware.changed"), hw), true);
   assert.equal(R.matches(rule([{ field: "hardware.summary", op: "contains", value: "memory" }], "hardware.changed"), hw), true);
 });
+
+// --- Paket rp-automatik -------------------------------------------------------------------------
+test("Geräte-Aktion: Skript, Dienst, Job, Wecken, Tag, Wartung ja — Ticket, Benachrichtigung, Webhook nein; Tag/Wartung brauchen das Doku-Gerät", () => {
+  for (const k of ["run_script", "restart_service", "run_job", "wake", "add_tag", "remove_tag", "set_maintenance"]) assert.equal(R.hasDeviceAction([{ kind: k }]), true, k);
+  assert.equal(R.hasDeviceAction([{ kind: "create_ticket" }, { kind: "notify" }, { kind: "webhook" }]), false);
+  assert.equal(R.hasDeviceAction([{ kind: "create_ticket" }, { kind: "wake" }]), true);
+  assert.equal(R.hasDeviceAction(null), false);
+  assert.deepEqual(Object.keys(R.ACTION_KINDS).filter((k) => R.ACTION_KINDS[k].dokuDevice).sort(), ["add_tag", "remove_tag", "set_maintenance"]);
+});
+
+test("Schleifenschutz: Neustart/offline/online mit Skript oder Job braucht ≥ 24 h Abstand je Gerät (ablehnend)", () => {
+  const body = (event, actions, cooldownMinutes) => ({ name: "Nach Neustart", trigger: { event }, actions, ...(cooldownMinutes !== undefined ? { cooldownMinutes } : {}) });
+  const script = { kind: "run_script", params: { scriptVersionId: 3 } };
+  for (const event of ["device.rebooted", "device.online", "device.offline"]) {
+    assert.match(R.validateRule(body(event, [script])).error, /Schleifenschutz.*1440 Minuten/, event);
+    assert.match(R.validateRule(body(event, [{ kind: "run_job", params: { jobId: 2 } }], 600)).error, /Schleifenschutz/, event);
+    assert.equal(R.validateRule(body(event, [script], 1440)).value.cooldownMinutes, 1440, event);
+  }
+  assert.ok(R.validateRule(body("device.rebooted", [{ kind: "restart_service", params: { service: "Spooler" } }])).value, "Dienst neu starten startet das Gerät nicht neu");
+  assert.ok(R.validateRule(body("device.rebooted", [{ kind: "create_ticket" }])).value);
+  assert.ok(R.validateRule(body("alarm.raised", [script])).value, "andere Auslöser wie bisher");
+  assert.equal(R.loopRisk({ trigger: { event: "device.rebooted" }, actions: [script] }), true);
+  assert.equal(R.loopRisk({ trigger: { event: "device.rebooted" }, actions: [{ kind: "wake" }] }), false);
+  assert.deepEqual(R.publicMeta().loop, { triggers: ["device.rebooted", "device.online", "device.offline"], actions: ["run_script", "run_job"], cooldownMin: 1440 });
+});

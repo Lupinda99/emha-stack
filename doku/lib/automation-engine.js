@@ -9,9 +9,23 @@
 //
 // Vor dem Lauf, in dieser Reihenfolge (ein Grund → Lauf „skipped" mit Grund, ohne Aktionen):
 //   Idempotenz (dasselbe Ereignis zweimal) → gar keine Zeile
-//   Deckel max_per_hour je Regel, Abstand cooldown_minutes je Gerät und Regel
+//   Deckel max_per_hour je Regel, Abstand cooldown_minutes je Gerät und Regel (Schleifenschutz:
+//   Neustart-/offline-/online-Regeln mit Skript oder Job mindestens 24 h, automation-rules.loopRisk)
 //   Kunde im Papierkorb, Gerät in Wartung (außer „auch in Wartung"), Notaus (agent_commands) und
-//   Notaus-Stufe „Skripte und Automatik" (automation_commands), Vorfall-Modus am Gerät
+//   Notaus-Stufe „Skripte und Automatik" (automation_commands) — beide nur für Regeln mit einer
+//   Geräte-Aktion; reine Ticket-/Benachrichtigungsregeln laufen im Notaus weiter (Entscheidung
+//   2026-10-05) —, Vorfall-Modus am Gerät
+// Regeln in der Bedenkzeit (hold_id, lib/rmm-hold.js kind 'automation_rule') laufen gar nicht; ein
+// schon laufender Lauf führt keine weitere Aktion einer gehaltenen Fassung aus.
+// Agent ohne verknüpftes Doku-Gerät: Befehle (Skript, Dienst, Job, Wecken) gehen über den Agenten,
+// Tag und Wartung brauchen das Gerät und scheitern mit verständlichem Grund.
+//
+// Höchstens einmal je Schritt (Review rl-w1, Befund 4): vor jeder Handlung steht der Schritt auf
+// „sending". Findet der nächste Takt ihn so (Prozess mittendrin beendet), sieht er nach: einen Befehl
+// über seinen Schlüssel (rmm_commands.automation_step, Migration 078, eindeutig je Lauf), Tag und Ticket
+// (tickets fasst dieselbe externe ID zusammen) werden wiederholt, alles andere nicht (Grund im Schritt).
+// Ticket-Anlage mit Wiederholung: ein vorübergehender Fehler (Netz, 5xx, 429) lässt den Schritt mit
+// retryAt warten (Abstand wie die Ticket-Outbox, alert-tickets.backoffMs), tick() versucht erneut.
 // Je Schritt: Demo-Kunden (lib/demo-customers.js) — nichts nach außen (Befehle, Ticket, Benachrichtigung,
 // Webhook) → Schritt „skipped"; Geräterichtlinie und Feature-Flags des Befehls prüft
 // command-queue.enqueue → Schritt „failed" mit Grund.
@@ -34,6 +48,9 @@ const LOCK_RUN = 7783;   // pg_try_advisory_lock(LOCK_RUN, run_id): ein Lauf wir
 const FINAL_COMMAND = new Set(["success", "failed", "warning", "expired", "cancelled"]);
 const RUN_TIMEOUT_HOURS = 24;
 const DRY_RUN_LIMIT = 100;
+const TICKET_MAX_ATTEMPTS = 8; // 30 s, 1, 2, 4, 8, 16, 32, 60 min — rund zwei Stunden
+// Nach einem Abbruch mitten in der Handlung gefahrlos zu wiederholen (Befehle findet ihr Schlüssel wieder).
+const RETRY_SAFE = new Set(["add_tag", "remove_tag", "create_ticket"]);
 
 // Abhängigkeiten — im Dienst aus den echten Modulen, in Tests ersetzbar (configure).
 const deps = {};
@@ -205,7 +222,7 @@ async function handleEvent(ev) {
   if (!ids.customerId) return { rules: 0 };
   const rules = (await db.query(
     `SELECT r.* FROM rmm_automation_rules r
-      WHERE r.enabled AND r.trigger->>'event' = $1 AND (r.customer_id IS NULL OR r.customer_id = $2)
+      WHERE r.enabled AND r.hold_id IS NULL AND r.trigger->>'event' = $1 AND (r.customer_id IS NULL OR r.customer_id = $2)
       ORDER BY r.id`, [ev.type, ids.customerId])).rows;
   if (!rules.length) return { rules: 0 };
   const ctx = await buildContext(db, ev, ids);
@@ -230,9 +247,13 @@ async function handleEvent(ev) {
 // Grund, warum ein Lauf gar nicht erst startet (oder null). Reihenfolge siehe Kopf.
 async function guardReason(db, rule, ctx) {
   if (ctx.customer && ctx.customer.deleted) return "Kunde liegt im Papierkorb.";
-  if (ctx.device && !rule.run_in_maintenance) {
+  if (!rule.run_in_maintenance && (ctx.device || ctx.agent)) {
     const m = dep("maintenance");
-    const r = (await db.query(`SELECT ${m.DEVICE_IN_MAINTENANCE_SQL("gd")} AS m FROM general_devices gd WHERE gd.id = $1`, [ctx.device.id])).rows[0];
+    // Agent ohne Doku-Gerät: Fenster des Kunden oder seines Standorts gelten trotzdem (Gerät = keins).
+    const r = ctx.device
+      ? (await db.query(`SELECT ${m.DEVICE_IN_MAINTENANCE_SQL("gd")} AS m FROM general_devices gd WHERE gd.id = $1`, [ctx.device.id])).rows[0]
+      : (await db.query(`SELECT ${m.DEVICE_IN_MAINTENANCE_SQL("gd")} AS m FROM (SELECT NULL::int AS id, $1::int AS customer_id, $2::int AS location_id) gd`,
+        [ctx.customer ? ctx.customer.id : null, ctx.agent.location_id || null])).rows[0];
     if (r && r.m) return "Gerät steht in einem Wartungsfenster.";
   }
   const scope = {
@@ -240,9 +261,10 @@ async function guardReason(db, rule, ctx) {
     location_id: ctx.device ? ctx.device.locationId : ctx.agent ? ctx.agent.location_id : null,
     general_device_id: ctx.device ? ctx.device.id : null,
   };
-  const halt = await dep("commandGuard").haltState(db, scope);
-  if (halt.all) return "Notaus: Befehlsauslieferung angehalten.";
-  if (halt.scripts) return "Notaus-Stufe „Skripte und Automatik“ ist aktiv (Funktionsschalter automation_commands).";
+  // Notaus hält nur Regeln mit Geräte-Aktion an; reine Ticket-/Benachrichtigungsregeln laufen weiter.
+  const halt = R.hasDeviceAction(rule.actions) ? await dep("commandGuard").haltState(db, scope) : { all: false, scripts: false };
+  if (halt.all) return "Notaus: Befehlsauslieferung angehalten (Regel mit Geräte-Aktion).";
+  if (halt.scripts) return "Notaus-Stufe „Skripte und Automatik“ ist aktiv (Funktionsschalter automation_commands) — Regel mit Geräte-Aktion.";
   if (ctx.device && (await dep("incidents").automationPausedFor(db, ctx.device.id))) return "Gerät im Vorfall-Modus: Automatik angehalten.";
   return null;
 }
@@ -266,12 +288,19 @@ async function startRun(db, rule, ev, ref, ctx) {
       [rule.id])).rows[0].n;
     if (perHour >= rule.max_per_hour) reason = `Deckel erreicht: höchstens ${rule.max_per_hour} Läufe je Stunde.`;
     if (!reason && (agentId || deviceId)) {
+      // Schleifenschutz (Befund 7): auch eine ältere Regel, die vor der Prüfung gespeichert wurde, hält die 24 h ein.
+      const loop = R.loopRisk(rule) && rule.cooldown_minutes < R.LOOP_COOLDOWN_MINUTES;
+      const minutes = loop ? R.LOOP_COOLDOWN_MINUTES : rule.cooldown_minutes;
       const recent = (await client.query(
         `SELECT 1 FROM rmm_automation_runs
           WHERE rule_id = $1 AND status <> 'skipped' AND started_at > now() - ($4 || ' minutes')::interval
             AND (($2::int IS NOT NULL AND agent_id = $2) OR ($3::int IS NOT NULL AND general_device_id = $3)) LIMIT 1`,
-        [rule.id, agentId, deviceId, String(rule.cooldown_minutes)])).rows[0];
-      if (recent) reason = `Abstand: die Regel lief vor weniger als ${rule.cooldown_minutes} Minuten für dieses Gerät.`;
+        [rule.id, agentId, deviceId, String(minutes)])).rows[0];
+      if (recent) {
+        reason = loop
+          ? "Schleifenschutz: Regel auf Neustart/offline/online mit Skript oder Job läuft je Gerät höchstens alle 24 Stunden (sie könnte den Neustart selbst auslösen)."
+          : `Abstand: die Regel lief vor weniger als ${rule.cooldown_minutes} Minuten für dieses Gerät.`;
+      }
     }
     if (!reason) reason = await guardReason(client, rule, ctx);
     const steps = (rule.actions || []).map((a) => ({
@@ -396,32 +425,41 @@ async function advance(runId) {
     const ctx = await loadRunContext(db, run);
     ctx.demo = ctx.customer ? (await dep("demoCustomers").among(db, [ctx.customer.id])).has(ctx.customer.id) : false;
     const secrets = openSecrets(rule);
+    // Eine Aktion ausführen. Vorher steht der Schritt auf „sending" (gespeichert): stirbt der Prozess
+    // mittendrin, sieht der nächste Takt nach (recoverSending), statt blind zu wiederholen.
+    const perform = async (st, action) => {
+      if (!action) return { status: "failed", error: "Die Aktion wurde aus der Regel entfernt." };
+      if (rule.hold_id) return { status: "skipped", error: "Die Regel wurde geändert und wartet in der Bedenkzeit — diese Aktion lief nicht." };
+      st.status = "sending";
+      st.at = new Date().toISOString();
+      await saveSteps(db, run.id, steps);
+      return dep("dokuEvents").asAutomation(() => execute(db, { action, run, rule, ctx, secret: secrets[st.key] || null, step: st }));
+    };
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i];
-      if (st.status === "running") {
-        const res = await pollWaiting(db, run, st);
-        if (!res) { await saveSteps(db, run.id, steps); return { waiting: true }; }
-        st.status = res.status;
-        if (res.error) st.error = res.error; else delete st.error;
-        st.at = new Date().toISOString();
+      const action = (rule.actions || []).find((a) => a.key === st.key) || null;
+      let out;
+      if (st.status === "running" && st.retryAt) {
+        // Wiederholung mit Abstand (Ticket): erst wenn fällig.
+        if (Date.parse(st.retryAt) > Date.now()) return { waiting: true };
+        out = await perform(st, action);
+      } else if (st.status === "running") {
+        out = await pollWaiting(db, run, st);
+        if (!out) { await saveSteps(db, run.id, steps); return { waiting: true }; }
+      } else if (st.status === "sending") {
+        const rec = await recoverSending(db, run, st, action);
+        out = rec.redo ? await perform(st, action) : rec;
       } else if (st.status === "pending") {
         const why = onlyIfRefusal(steps, i);
-        if (why) {
-          st.status = "skipped";
-          st.error = why;
-        } else {
-          const action = (rule.actions || []).find((a) => a.key === st.key);
-          const out = action
-            ? await dep("dokuEvents").asAutomation(() => execute(db, { action, run, rule, ctx, secret: secrets[st.key] || null }))
-            : { status: "failed", error: "Die Aktion wurde aus der Regel entfernt." };
-          Object.assign(st, out);
-          if (!out.error) delete st.error;
-        }
-        st.at = new Date().toISOString();
-        if (st.status === "running") { await saveSteps(db, run.id, steps); return { waiting: true }; }
+        out = why ? { status: "skipped", error: why } : await perform(st, action);
       } else {
         continue;
       }
+      Object.assign(st, out);
+      if (!out.error) delete st.error;
+      if (!out.retryAt) delete st.retryAt;
+      st.at = new Date().toISOString();
+      if (st.status === "running") { await saveSteps(db, run.id, steps); return { waiting: true }; }
       await saveSteps(db, run.id, steps);
       if (st.status === "failed" && rule.stop_on_error) {
         for (let k = i + 1; k < steps.length; k++) if (steps[k].status === "pending") { steps[k].status = "skipped"; steps[k].error = "abgebrochen nach Fehler"; }
@@ -433,6 +471,22 @@ async function advance(runId) {
   });
 }
 
+// Ein Schritt stand beim Abbruch auf „sending" — war die Handlung schon geschehen?
+//   Befehl (Skript, Dienst, Wecken): am Schlüssel des Schritts wiederfinden (Migration 078, eindeutig je
+//     Lauf) → weiter warten; gibt es keinen, kam das Einreihen nie an → neu ausführen.
+//   Tag setzen/entfernen, Ticket (dieselbe externe ID landet im offenen Ticket): gefahrlos wiederholen.
+//   Job, Wartung, Benachrichtigung, Webhook: nicht feststellbar → höchstens einmal, Schritt „failed".
+// Liefert { redo: true } oder das Ergebnis des Schritts.
+async function recoverSending(db, run, st, action) {
+  if (!action) return { status: "failed", error: "Die Aktion wurde aus der Regel entfernt." };
+  if (R.commandTypeOf(action)) {
+    const c = (await db.query(`SELECT id FROM rmm_commands WHERE automation_run_id = $1 AND automation_step = $2`, [run.id, st.key])).rows[0];
+    return c ? { status: "running", commandId: c.id } : { redo: true };
+  }
+  if (RETRY_SAFE.has(action.kind)) return { redo: true };
+  return { status: "failed", error: "Unterbrochen (Dienst neu gestartet) — ob die Aktion schon ausgeführt wurde, ist unklar; sie wird nicht wiederholt, damit nichts doppelt passiert." };
+}
+
 async function finish(db, runId, steps, outcome) {
   await db.query(
     `UPDATE rmm_automation_runs SET steps = $2::jsonb, status = $3, reason = $4, finished_at = now() WHERE id = $1 AND status IN ('queued', 'running')`,
@@ -442,24 +496,40 @@ async function finish(db, runId, steps, outcome) {
 // --- Aktionen ------------------------------------------------------------------------------------
 const clip = (s, n = 300) => String(s == null ? "" : s).slice(0, n);
 const createdBy = (rule) => clip(`Automatik: ${rule.name}`, 150);
-const deviceUrl = (ctx) => (ctx.device ? `${baseUrl()}/#/kunden/${ctx.customer.id}/geraete/${ctx.device.id}` : `${baseUrl()}/#/rmm/konfiguration`);
+// Gerät der Doku, sonst Agent ohne Gerät (Geräteseite agent-<id>), sonst die Konfiguration.
+const deviceUrl = (ctx) => (ctx.device ? `${baseUrl()}/#/kunden/${ctx.customer.id}/geraete/${ctx.device.id}`
+  : ctx.agent ? `${baseUrl()}/#/kunden/${ctx.customer.id}/geraete/agent-${ctx.agent.id}` : `${baseUrl()}/#/rmm/konfiguration`);
+const deviceName = (ctx) => (ctx.device ? ctx.device.name : ctx.agent ? ctx.agent.hostname || `Agent ${ctx.agent.id}` : "");
+const berlinClock = (d) => d.toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
+// Abstand der Ticket-Wiederholung: derselbe wie die Ticket-Outbox (alert-tickets.backoffMs).
+function ticketBackoffMs(alertTickets, attempts) {
+  if (alertTickets && typeof alertTickets.backoffMs === "function") return alertTickets.backoffMs(attempts);
+  return Math.min(30000 * Math.pow(2, Math.max(0, attempts - 1)), 60 * 60 * 1000);
+}
 
-async function enqueueCommand(db, { rule, run, ctx, agent, type, params, secrets = null, scriptVersionId = null, detail }) {
+async function enqueueCommand(db, { rule, run, ctx, agent, type, params, secrets = null, scriptVersionId = null, detail, stepKey = null }) {
   const out = await dep("commandQueue").enqueue(db, {
     agent, type, params, secrets, createdBy: createdBy(rule), source: "automation",
-    scriptVersionId, logAudit: deps.logAudit || null, automationRunId: run.id,
+    scriptVersionId, logAudit: deps.logAudit || null, automationRunId: run.id, automationStep: stepKey,
     auditDetail: clip(`${detail} (Automatik „${rule.name}", Lauf #${run.id})`, 500),
   });
   if (out.error) return { status: "failed", error: clip(out.error) };
   return { status: "running", commandId: out.id, ...(out.held ? { note: "Bedenkzeit" } : {}) };
 }
 
-async function execute(db, { action, run, rule, ctx, secret }) {
+// step: der Schritt aus rmm_automation_runs.steps (Schlüssel für den Befehl, Versuche der Ticket-Anlage).
+async function execute(db, { action, run, rule, ctx, secret, step = null }) {
   const def = R.ACTION_KINDS[action.kind];
   if (!def) return { status: "failed", error: "Unbekannte Aktion." };
-  if (def.device && !ctx.device) return { status: "failed", error: "Das Ereignis nennt kein Gerät." };
+  // Agent ohne verknüpftes Doku-Gerät (Review rl-w1, Befund 6): Befehle gehen über den Agenten; Tag und
+  // Wartung hängen am Geräteeintrag der Doku.
+  if (def.device && !ctx.device && !ctx.agent) return { status: "failed", error: "Das Ereignis nennt weder Gerät noch Agent." };
+  if (def.dokuDevice && !ctx.device) {
+    return { status: "failed", error: `„${def.label}“ braucht ein Gerät in der Doku — der Agent ${deviceName(ctx)} ist mit keinem verknüpft (Kunde › Geräte, Filter „Agent ohne Gerät“: zuordnen).` };
+  }
   if (def.external && ctx.demo) return { status: "skipped", error: "Demo-Kunde: nichts nach außen." };
   const p = action.params || {};
+  const stepKey = step && step.key ? step.key : action.key || null;
   try {
     switch (action.kind) {
       case "run_script": {
@@ -472,7 +542,7 @@ async function execute(db, { action, run, rule, ctx, secret }) {
         const args = p.args && typeof p.args === "object" && Object.keys(p.args).length ? { args: p.args } : {};
         return await enqueueCommand(db, {
           rule, run, ctx, agent: ctx.agent, type: "RUN_SCRIPT", params: { versionId: v.id, sha256: v.sha256, ...args },
-          secrets: secret && Object.keys(secret).length ? secret : null, scriptVersionId: v.id, detail: "RUN_SCRIPT",
+          secrets: secret && Object.keys(secret).length ? secret : null, scriptVersionId: v.id, detail: "RUN_SCRIPT", stepKey,
         });
       }
       case "restart_service": {
@@ -480,20 +550,21 @@ async function execute(db, { action, run, rule, ctx, secret }) {
         const service = String(p.service || (ctx.alert && ctx.alert.service) || "").trim();
         if (!service) return { status: "failed", error: "Kein Dienstname (weder in der Aktion noch im Check des Alarms)." };
         const type = R.commandTypeOf(action);
-        return await enqueueCommand(db, { rule, run, ctx, agent: ctx.agent, type, params: { service }, detail: `${type} ${service}` });
+        return await enqueueCommand(db, { rule, run, ctx, agent: ctx.agent, type, params: { service }, detail: `${type} ${service}`, stepKey });
       }
       case "wake": {
         const net = dep("network");
-        const mac = net.normMac((ctx.agent && ctx.agent.mac_address) || String(ctx.device.mac || "").split(/[\s,;]+/)[0] || "");
+        const dev = ctx.device || {};
+        const mac = net.normMac((ctx.agent && ctx.agent.mac_address) || String(dev.mac || "").split(/[\s,;]+/)[0] || "");
         if (!mac) return { status: "failed", error: "Für dieses Gerät ist keine MAC-Adresse bekannt." };
         const relay = await net.pickRelay(db, {
-          customer_id: run.customer_id, id: ctx.agent ? ctx.agent.id : 0, location_id: ctx.device.locationId || (ctx.agent && ctx.agent.location_id) || null,
-          ip_address: (ctx.agent && ctx.agent.ip_address) || ctx.device.ip || "",
+          customer_id: run.customer_id, id: ctx.agent ? ctx.agent.id : 0, location_id: dev.locationId || (ctx.agent && ctx.agent.location_id) || null,
+          ip_address: (ctx.agent && ctx.agent.ip_address) || dev.ip || "",
         });
         if (!relay) return { status: "failed", error: "Kein Agent am Standort kann das Gerät gerade wecken." };
         const relayAgent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1 AND customer_id = $2`, [relay.id, run.customer_id])).rows[0];
         if (!relayAgent) return { status: "failed", error: "Weckender Agent nicht gefunden." };
-        return await enqueueCommand(db, { rule, run, ctx, agent: relayAgent, type: "WAKE_ON_LAN", params: { mac }, detail: `Wake-on-LAN für ${ctx.device.name} (${mac}) über ${relayAgent.hostname}` });
+        return await enqueueCommand(db, { rule, run, ctx, agent: relayAgent, type: "WAKE_ON_LAN", params: { mac }, detail: `Wake-on-LAN für ${deviceName(ctx)} (${mac}) über ${relayAgent.hostname}`, stepKey });
       }
       case "run_job": {
         if (!ctx.agent) return { status: "failed", error: "Das Gerät hat keinen Agenten." };
@@ -512,14 +583,23 @@ async function execute(db, { action, run, rule, ctx, secret }) {
         const title = clip(p.title || `${rule.name}: ${what}`, 160);
         const pseudo = {
           id: null, kind: "", customer_id: run.customer_id, customer_central_id: ctx.customer.centralId,
-          general_device_id: ctx.device ? ctx.device.id : null, device_name: ctx.device ? ctx.device.name : "",
+          general_device_id: ctx.device ? ctx.device.id : null, device_name: deviceName(ctx),
           title, severity: p.severity || "warning",
           detail: clip(`Automatik „${rule.name}" (Lauf #${run.id}) nach „${R.triggerLabel(run.event_type)}"${ctx.alert ? `: ${ctx.alert.title}` : ""}.`, 1000),
-          ticket_external_id: `automation:${rule.id}:${ctx.device ? `device:${ctx.device.id}` : `customer:${run.customer_id}`}`,
+          ticket_external_id: `automation:${rule.id}:${ctx.device ? `device:${ctx.device.id}` : ctx.agent ? `agent:${ctx.agent.id}` : `customer:${run.customer_id}`}`,
         };
         const out = await at.report(db, pseudo, "firing");
-        if (!out.ok) return { status: "failed", error: clip(out.error || "Ticket nicht angelegt.") };
-        return { status: "success", ticket: out.ticket && out.ticket.label ? clip(out.ticket.label, 40) : undefined };
+        if (out.ok) return { status: "success", ticket: out.ticket && out.ticket.label ? clip(out.ticket.label, 40) : undefined };
+        // Vorübergehender Fehler (Netz, Zeitüberschreitung, 5xx, 429): der Schritt wartet, tick() versucht
+        // es mit wachsendem Abstand erneut (wie die Ticket-Outbox). Dieselbe externe ID landet in tickets im
+        // selben offenen Ticket, eine Wiederholung nach unklarem Ausgang legt also keins doppelt an.
+        const attempts = (step && Number(step.attempts) > 0 ? Number(step.attempts) : 0) + 1;
+        const why = out.error || "Ticket nicht angelegt.";
+        if (out.retry && attempts < TICKET_MAX_ATTEMPTS) {
+          const next = new Date(Date.now() + ticketBackoffMs(at, attempts));
+          return { status: "running", retryAt: next.toISOString(), attempts, error: clip(`${why} — neuer Versuch um ${berlinClock(next)} Uhr (Versuch ${attempts} von ${TICKET_MAX_ATTEMPTS})`) };
+        }
+        return { status: "failed", attempts, error: clip(`${why}${attempts > 1 ? ` (nach ${attempts} Versuchen)` : ""}`) };
       }
       case "notify": {
         let target;
@@ -539,7 +619,7 @@ async function execute(db, { action, run, rule, ctx, secret }) {
           const why = await dep("sms").skipReason(db, target);
           if (why) return { status: "skipped", error: clip(why) };
         } else if (target.channel !== "email" && !targetSecret.url) return { status: "failed", error: "Zieladresse fehlt." };
-        const device = ctx.device ? ctx.device.name : "";
+        const device = deviceName(ctx);
         const what = ctx.alert ? ctx.alert.title : R.triggerLabel(run.event_type);
         const msg = {
           title: clip(`Automatik „${rule.name}“: ${what}${device ? ` — ${device}` : ""}`, 250),
@@ -562,7 +642,8 @@ async function execute(db, { action, run, rule, ctx, secret }) {
         if (secret.token) headers.Authorization = `Bearer ${secret.token}`;
         const payload = {
           event: { type: run.event_type, ref: run.event_ref, data: ctx.event.data || {} },
-          device: ctx.device ? { id: ctx.device.id, name: ctx.device.name, role: ctx.device.role, location: ctx.device.locationName || null, url: deviceUrl(ctx) } : null,
+          device: ctx.device ? { id: ctx.device.id, name: ctx.device.name, role: ctx.device.role, location: ctx.device.locationName || null, url: deviceUrl(ctx) }
+            : ctx.agent ? { id: null, agentId: ctx.agent.id, name: deviceName(ctx), role: null, location: null, url: deviceUrl(ctx) } : null,
           customer: { id: ctx.customer.id, name: ctx.customer.name },
           rule: { id: rule.id, name: rule.name }, run: run.id, at: new Date().toISOString(),
         };
