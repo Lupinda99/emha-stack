@@ -6,6 +6,28 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-10-05 – rp-automatik
+
+Restposten der Welle „RMM-Lücken“ (Review rl-w1, Befunde 3–10), Migration doku 078.
+
+- **Automatik: Bedenkzeit** – Regeln mit Geräte-Aktion warten beim Anlegen, Einschalten und Ändern von Auslöser,
+  Bedingungen, Aktionen oder Kunde die Bedenkzeit ab, wenn ein betroffener Kunde sie an hat (Regel für alle Kunden:
+  irgendein Kunde). Stand „! Bedenkzeit bis …“, Abbruch schaltet die Regel aus.
+- **Automatik: Notaus** – hält nur noch Regeln mit Geräte-Aktion an; reine Ticket-/Benachrichtigungsregeln laufen weiter.
+- **Automatik: Neustart-Schleife** – „Gerät neu gestartet/offline/online“ mit Skript oder Job nur mit ≥ 24 h Abstand je
+  Gerät (auch für ältere Regeln), Job mit Neustart-Schritt auf diese Auslöser abgelehnt.
+- **Automatik: höchstens einmal** – Schritt „wird ausgeführt“ vor jeder Handlung, Befehle tragen den Schritt-Schlüssel
+  (eindeutig je Lauf); nach einem Neustart von doku kein doppelter Befehl. „Ticket anlegen“ wiederholt vorübergehende
+  Fehler mit wachsendem Abstand.
+- **Automatik: Agent ohne Doku-Gerät** – Skript, Dienst, Job und Wecken laufen über den Agenten; Tag/Wartung melden,
+  dass das Gerät zugeordnet werden muss.
+- **Öffentliche API (RMM)** – tickets prüft die Kundensichtbarkeit vor jeder Handlung (404 ohne Seiteneffekt); der
+  Verlauf in doku nennt den Schlüssel-Besitzer mit Mailadresse wie die Oberfläche.
+- **SMS** – Query-Werte der Gateway-Adresse (mögliche Provider-Schlüssel) in allen Fehlertexten maskiert.
+- **Kundengruppen** – der Abgleich hängt nicht mehr an einem Kunden, den doku nie übernimmt.
+- **Betrieb** – `SMS_GATEWAY_*`, `SMS_DAILY_CAP`, `RMM_DEVICE_EVENTS_DAYS` (doku) und `API_ACTION_RATE_MAX` (tickets) in
+  Compose, `.env.example`, Secret-Manifest und Installer.
+
 ## [Unreleased]
 
 ### Welle J (2026-10-02): Nachbesserungen aus dem Browser-Check der Welle I
