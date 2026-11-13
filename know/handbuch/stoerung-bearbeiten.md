@@ -16,7 +16,7 @@ landet in derselben Liste:
 | Meldeformular | Der Kunde füllt den Formular-Link aus, den wir ihm gegeben haben | formular |
 | E-Mail | Mails an das Service-Desk-Postfach werden zu Tickets, Antworten hängen sich an das bestehende Ticket | email |
 | Kundenportal | Ein Ansprechpartner meldet im Portal | portal |
-| Wartungsplan | Wiederkehrende Tickets, zum Beispiel monatliche Serverwartung | wartungsplan |
+| Wiederkehrendes Ticket | Tickets in festem Takt, zum Beispiel monatliche Serverwartung | wartungsplan |
 | Monitoring | „Ticket anlegen“ auf einer Alarmkarte, vorbelegt mit Kunde und Monitor | intern |
 | Alarm, automatisch | Monitor, Check oder Watchlist-Eintrag mit eingeschaltetem „Ticket bei Störung/Alarm/Befund“, oder „Ticket anlegen“ an einem RMM-Alarm | monitoring |
 | Geräteseite | „Ticket anlegen“ oben rechts auf der Geräteseite in der Dokumentation, Gerät schon zugeordnet | intern |
@@ -54,14 +54,14 @@ Tickets des Sammelkunden „Unzugeordnet“, für den Kunden sowie ein Gerät de
 > gekürzt), keine Anhänge; E-Mail-Adressen, Telefonnummern und IBAN werden vorher durch Platzhalter
 > ersetzt. Die Verarbeitung durch Anthropic ist eine Auftragsverarbeitung. Deshalb ist die Funktion
 > ab Werk **aus**: erst den Auftragsverarbeitungsvertrag abschließen, die Kunden informieren, dann
-> einschalten. Im Abschnitt „KI-Einordnung neuer Tickets“ unter Einstellungen → Allgemein →
-> Einstellungen stehen Aufrufe, Fehler und die geschätzten Kosten; eine
+> einschalten. Unter Einstellungen → Erweitert → KI-Einordnung
+> stehen Aufrufe, Fehler und die geschätzten Kosten; eine
 > einstellbare Stundengrenze bremst die Kosten.
 
 # Mehrere Postfächer und Regeln für den E-Mail-Eingang
 
 Wer mehrere Adressen betreibt (`support@`, `rechnung@` …), richtet sie im [Service Desk](app:tickets)
-unter **Einstellungen → Allgemein → E-Mail-Eingang** (Seitenleiste ganz unten) als eigene
+unter **Einstellungen → Eingang → E-Mail** (Seitenleiste ganz unten) als eigene
 **Postfächer** ein. Das Recht dazu heißt „Einstellungen verwalten“.
 
 Ein Postfach hat:
@@ -118,8 +118,8 @@ Ein Ticket durchläuft diese Zustände:
   dann neu.
 - Antwortet er auf ein **geschlossenes** Ticket, wird es wieder geöffnet, solange das Schließen
   höchstens 14 Tage zurückliegt. Danach entsteht ein neues Ticket „Folgevorgang zu T-…“, verknüpft
-  mit dem alten, und die Antwort steht dort. Die Frist stellst du unter Einstellungen → Allgemein →
-  Einstellungen im Abschnitt „Kundenantwort auf erledigte Tickets“ ein.
+  mit dem alten, und die Antwort steht dort. Die Frist stellst du unter Einstellungen → Abläufe →
+  Kundenantwort ein.
 - Jeder Wechsel steht im Verlauf.
 
 Aus Vertrag und Priorität ergeben sich zwei **SLA-Fristen**: Reaktion und Lösung. Ohne eigenen
@@ -153,8 +153,7 @@ vorausgewählt auf Geschäftszeiten. Bestehende Verträge stehen weiter auf 24/7
 sich also nicht von allein. Einzelne Prioritäten, zum Beispiel **Kritisch**, kannst du am Vertrag
 trotzdem rund um die Uhr laufen lassen.
 
-Die Zeiten pflegst du unter **Einstellungen → Allgemein → Einstellungen** im Abschnitt
-**Geschäftszeiten und Feiertage**:
+Die Zeiten pflegst du unter **Einstellungen → Service-Level → Geschäftszeiten & Feiertage**:
 
 - **Geschäftszeiten je Wochentag**, auch mehrere Blöcke, etwa `08:00–12:00, 13:00–17:00`.
   Leer heißt geschlossen. Die Zeitzone ist fest Europe/Berlin, die Umstellung auf Sommer- und
@@ -179,10 +178,10 @@ Pause über das Wochenende verschiebt die Frist nur um die Stunden, die in deine
 
 Die Liste ist die Startseite des Service Desk. Links steht die **Seitenleiste** (alle Einträge
 stehen unter [Seitenleiste im Service Desk](kapitel:anmelden-und-bedienen#seitenleiste-im-service-desk)).
-Sie legt fest, **wessen** Tickets du siehst: *Mir zugewiesen*, *Meine Gruppen*, *Alle Tickets*,
+Sie legt fest, **wessen** Tickets du siehst: *Mir zugewiesen*, *Meine Teams*, *Alle Tickets*,
 *Nicht zugewiesen* oder *SLA gerissen*. Die Zahl daneben ist genau die Zahl der Tickets in der
-Liste dahinter. „Meine Gruppen“ meint die Gruppen, in denen du Mitglied bist (Einstellungen →
-Stammdaten → Kategorien, Gruppen, Tags & Vorlagen → Gruppen).
+Liste dahinter. „Meine Teams“ meint die Teams, in denen du Mitglied bist (Einstellungen →
+Stammdaten → Teams). Teams hießen früher „Gruppen“.
 
 Der **Kopf** der Seite nennt den gewählten Umfang als Überschrift, bei einer gewählten Ansicht
 deren Namen. Darunter steht die Statuszeile mit *Heute geplant* (die heutigen Termine; ein Klick
@@ -221,9 +220,9 @@ lassen sich mit der Maus, der Tastatur oder über das Menü verschieben. Für vi
 Die **Planung** zeigt dieselben Termine je Techniker und Gruppe, wahlweise als Wochentabelle oder
 — Umschalter **Woche · Monat** — als Monatskalender; **Zurück · Heute · Weiter** blättern durch
 den Zeitraum. Der Schalter „Wartungen einblenden“ legt die
-fälligen Wartungspläne dazu: mit Zuständigem in dessen Zeile (der „Zeigen“-Filter greift also
+fälligen wiederkehrenden Tickets dazu: mit Zuständigem in dessen Zeile (der „Zeigen“-Filter greift also
 auch für sie), ohne Zuständigen in einer eigenen Sammelzeile. Ein Klick auf eine Wartung öffnet
-direkt ihren Wartungsplan zum Bearbeiten.
+direkt das wiederkehrende Ticket zum Bearbeiten.
 
 Die Ansicht **Tafel** (Umschalter **Woche · Monat · Tafel**) ist die Dispositionstafel mit Uhrzeiten,
 Ticketliste und Ziehen — siehe unten „Disposition“.
@@ -240,14 +239,18 @@ Zwei Einträge der Seitenleiste führen auf Seiten mit eigener Unternavigation:
   **Monatsberichte**. Jeder Reiter erscheint nur mit dem passenden Recht; der Eintrag der
   Seitenleiste öffnet den ersten erlaubten. Der Rechnungs-Export (CSV) ist ein Knopf im Kopf des
   Leistungsnachweises.
-- **Einstellungen** (ganz unten in der Seitenleiste) haben links eine Unternavigation in drei
-  Gruppen: **Allgemein** mit *Einstellungen* (SLA-Standardwerte, Geschäftszeiten und Feiertage,
-  Kundenantwort auf erledigte Tickets, Alarme als Tickets, KI-Einordnung, Monatsbericht),
-  *E-Mail-Eingang*, *Telefonie (3CX)* und *API & Webhooks*; **Abläufe** mit *Automationen* und
-  *Wartungspläne*; **Stammdaten** mit *Kategorien, Gruppen, Tags & Vorlagen*, *Zeitarten*,
-  *Textbausteine* und *Kunden-Meldeformulare*. Ganz am Ende führt **Papierkorb ↗** in den
-  Kundenstamm. Du siehst nur die Seiten, die du öffnen darfst. In diesem Handbuch heißen die
-  Wege deshalb zum Beispiel „Einstellungen → Abläufe → Automationen“.
+- **Einstellungen** (ganz unten in der Seitenleiste) gliedern sich in sechs Bereiche, die als Reiter
+  unter dem Kopf stehen; innerhalb eines Bereichs wählst du die Unterseite als Pille darunter.
+  Jeder Bereich und jede Unterseite hat eine eigene Adresse. **Service-Level** (*Reaktions- und
+  Lösungszeiten*, *Geschäftszeiten & Feiertage*), **Eingang** (*E-Mail* mit Postfächern, Regeln und
+  Signatur, *Telefonie (3CX)*, *Meldeformulare*), **Abläufe** (*Automationen*, *Wiederkehrende
+  Tickets*, *Alarme als Tickets*, *Kundenantwort*, *Monatsbericht-Versand*), **Stammdaten**
+  (*Kategorien & Ticket-Tags*, *Teams*, *Ticket-Vorlagen*, *Textbausteine*, *Zeitarten*),
+  **Ortung & Besuche** und **Erweitert** (*KI-Einordnung*, *API & Webhooks*). Alle Einstellungen
+  speichern sich selbst; unter jeder Karte steht „Gespeichert ✓“ mit der Uhrzeit. Du siehst nur die
+  Bereiche und Seiten, die du öffnen darfst. Die früheren Adressen (zum Beispiel für Wartungspläne
+  oder die lange Seite „Einstellungen“) führen automatisch an die neue Stelle. In diesem Handbuch
+  heißen die Wege deshalb zum Beispiel „Einstellungen → Abläufe → Automationen“.
 
 # Disposition: Techniker planen und Outlook abgleichen
 
@@ -298,7 +301,7 @@ Die Tafel warnt mit Zeichen und Wort — gespeichert wird trotzdem:
 - **! Abwesend** — laut „Mein Konto“ ist er abwesend; steht dort eine Vertretung, wird sie genannt.
 - **! Außerhalb der Geschäftszeit** — vor oder nach den Geschäftszeiten, über die Mittagspause, an
   einem Feiertag, einem freien Tag oder am Wochenende. Grundlage ist der Geschäftszeiten-Kalender
-  der SLA (Einstellungen → Allgemein → Einstellungen, Abschnitt „Geschäftszeiten und Feiertage“).
+  der SLA (Einstellungen → Service-Level → Geschäftszeiten & Feiertage).
 
 Alle Hinweise des Zeitraums stehen zusammengefasst in einem Kasten über der Tafel.
 
@@ -418,7 +421,7 @@ mit einfachen Klammern (`{kunde}`, `{ticket}`, `{melder}`, `{ich}`) gilt weiter.
 - **Meine Textbausteine** sind nur für dich sichtbar. Anlegen, ändern und löschen darfst du selbst;
   niemand sonst sieht sie, auch Administratoren nicht.
 - **Team-Textbausteine** sehen alle Techniker. Anlegen, ändern, stilllegen und löschen darf nur, wer
-  das Recht **Kategorien, Tags, Vorlagen, Gruppen und Zeitarten verwalten** hat.
+  das Recht **Kategorien, Tags, Vorlagen, Teams und Zeitarten verwalten** hat.
 
 Je Baustein pflegst du Titel, Kürzel (1 bis 20 Zeichen aus Buchstaben, Ziffern, - und _), Kategorie,
 Text und den Schalter **Aktiv**; stillgelegte Team-Bausteine bleiben in der Pflege, lassen sich aber
@@ -458,8 +461,8 @@ kann bestätigen; der Verlauf hält dann „trotz 3 offener Aufgaben“ fest. Oh
 Massenaktion und der Weg über die API lassen sich damit nicht schließen, und „Schon erledigt“ beim
 Anlegen ist mit offenen Pflicht-Aufgaben nicht möglich.
 
-**Vorlagen pflegen:** Einstellungen → Stammdaten → **Kategorien, Gruppen, Tags & Vorlagen**, Karte
-**Ticket-Vorlagen** (Recht: Kategorien, Tags, Vorlagen, Gruppen und Zeitarten verwalten). Im
+**Vorlagen pflegen:** Einstellungen → Stammdaten → **Ticket-Vorlagen** (Recht: Kategorien, Tags,
+Vorlagen, Teams und Zeitarten verwalten). Im
 Formular stehen Name, Titel, Beschreibung, Priorität, Kategorie, **Gruppe**, Tags, die **Aufgaben**
 als Zeilen-Editor (je Zeile eine Aufgabe, Pfeile zum Umordnen, Enter legt darunter eine neue an), der
 Schalter **Aufgaben müssen vor dem Schließen erledigt sein** und **Vorlage ist aktiv**. Stillgelegte

@@ -19,6 +19,13 @@ Ergebnis des Sicherheits-Grundchecks (Befunde 1–5). Keine Migration, keine neu
 - **postgresql – `postgres:16.16-alpine`** (Minor-Update, 16.15 → 16.16, Datenverzeichnis bleibt).
 - **Betrieb – wöchentliches Docker-Aufräumen** `scripts/docker-aufraeumen.sh` (Build-Cache > 7 Tage, unbenutzte
   Images > 14 Tage, Volumes bleiben), Cron sonntags 05:00 auch in `install.sh`.
+## 2026-11-13 – tickets-einstellungen
+
+Einstellungen des Service Desk neu gegliedert (Audit B, Paket W1-T): sechs Bereiche (Service-Level, Eingang, Abläufe,
+Stammdaten, Ortung, Erweitert) mit eigener Adresse `#/<bereich>/<unterseite>` statt der Sammelseite `#/admin` und einer
+zweiten Navigationsspalte; frühere Adressen leiten weiter. Ein Speichermodell (Autosave, kein Speichern-Knopf).
+„Wartungspläne“ heißen Wiederkehrende Tickets, Gruppen heißen Teams (nur Beschriftungen). Keine API-, Datenbank- oder
+Rechteänderung. Inventar: `docs/plans/2026-11-13-tickets-einstellungen.md`.
 
 ## 2026-11-13 – ortung
 

@@ -173,7 +173,7 @@ const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig
 const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok", pausiert: "" };
 // Zeichen vor der Restzeit: der Zustand darf nie allein an der Farbe des Etiketts hängen.
 const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓", pausiert: "‖" };
-const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal", monitoring: "Monitoring", telefon: "Telefon (3CX)" };
+const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wiederkehrendes Ticket", portal: "Kundenportal", monitoring: "Monitoring", telefon: "Telefon (3CX)" };
 // Bugfix 2026-09-24, Befund 5: die vier Anzeigezustaende des Schalters "Im Kundenportal
 // sichtbar" (server-seitig berechnet, siehe lib/portal-link.js portalVisibilityState()).
 const PORTAL_VISIBILITY_LABELS = { stichtag: "✓ sichtbar (neu seit Freischaltung)", freigegeben: "✓ sichtbar (freigegeben)", nicht_sichtbar: "– nicht sichtbar", verborgen: "✕ verborgen" };
@@ -327,7 +327,7 @@ async function loadTeams() {
   return teamsCache;
 }
 // Gruppen-Auswahl: inaktive nur, wenn sie der aktuelle Wert sind (wie bei Kunden).
-function teamOptionsHtml(selected, { empty = "— keine Gruppe —" } = {}) {
+function teamOptionsHtml(selected, { empty = "— kein Team —" } = {}) {
   const options = teamsCache.filter((t) => t.active || String(t.id) === String(selected));
   return `<option value="">${empty}</option>` + options.map((t) => `<option value="${t.id}" ${String(selected) === String(t.id) ? "selected" : ""}>${escapeHtml(t.name)}</option>`).join("");
 }
@@ -579,15 +579,23 @@ const DAILY_TABS = ["tickets", "board", "planung"];
 // Seite fehlt).
 const PAGES = {
   projekte: { title: "Projekte", group: "Service Desk", perm: "projekte.sehen" },
-  wartungsplaene: { title: "Wartungspläne", group: "Abläufe", perm: "wartungsplaene.verwalten" },
+  wartungsplaene: { title: "Wiederkehrende Tickets", group: "Abläufe", perm: "wartungsplaene.verwalten" },
   automationen: { title: "Automationen", group: "Abläufe", perm: "automatisierungen.verwalten" },
   angebote: { title: "Angebote", group: "Service Desk", perm: "angebote.sehen" },
-  email: { title: "E-Mail-Eingang", group: "Allgemein", perm: "einstellungen.verwalten" },
-  kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
+  email: { title: "E-Mail", group: "Eingang", perm: "einstellungen.verwalten" },
+  kategorien: { title: "Kategorien & Ticket-Tags", group: "Stammdaten", perm: "stammdaten.verwalten" },
+  teams: { title: "Teams", group: "Stammdaten", perm: "stammdaten.verwalten" },
+  vorlagen: { title: "Ticket-Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
+  sla: { title: "Reaktions- und Lösungszeiten", group: "Service-Level", perm: "einstellungen.verwalten" },
+  slacal: { title: "Geschäftszeiten & Feiertage", group: "Service-Level", perm: "einstellungen.verwalten" },
+  alarme: { title: "Alarme als Tickets", group: "Abläufe", perm: "einstellungen.verwalten" },
+  kundenantwort: { title: "Kundenantwort", group: "Abläufe", perm: "einstellungen.verwalten" },
+  berichtsversand: { title: "Monatsbericht-Versand", group: "Abläufe", perm: "einstellungen.verwalten" },
+  ki: { title: "KI-Einordnung", group: "Erweitert", perm: "einstellungen.verwalten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
   textvorlagen: { title: "Textbausteine", group: "Stammdaten" },
   contracts: { title: "Serviceverträge", group: "Service Desk" },
-  customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
+  customers: { title: "Meldeformulare", group: "Eingang" },
   abrechnung: { title: "Abrechnung", group: "Auswertung", perm: "abrechnung.laeufe" },
   report: { title: "Leistungsnachweis", group: "Auswertung", perm: "abrechnung.sehen" },
   stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
@@ -595,15 +603,14 @@ const PAGES = {
   // Paket D2: Muster wiederkehrender Störungen (public/recurrences.js); die Übersicht ist Teil der Auswertung
   // und braucht deren Recht (Marker und Einzelfälle in der Ticketakte sieht jeder), Aktionen „Tickets bearbeiten“.
   wiederkehrend: { title: "Wiederkehrende Störungen", group: "Auswertung", perm: "abrechnung.sehen" },
-  telefonie: { title: "Telefonie (3CX)", group: "Allgemein", perm: "einstellungen.verwalten" },
+  telefonie: { title: "Telefonie (3CX)", group: "Eingang", perm: "einstellungen.verwalten" },
   // Ortung (public/ortung.js): eigene Besuche für alle, die Verwaltung unter Einstellungen.
   besuche: { title: "Besuche", group: "Service Desk", intro: "Ankunft und Abfahrt bei Kunden, erkannt vom Handy. Prüfen, Ticket wählen, buchen." },
-  ortung: { title: "Ortung & Besuche", group: "Allgemein", perm: "einstellungen.verwalten", intro: "Büro, Regeln und Kundenorte für die automatische Erfassung von Besuchen." },
-  api: { title: "API & Webhooks", group: "Allgemein", perm: "einstellungen.verwalten" },
-  admin: { title: "Einstellungen", group: "Allgemein", perm: "einstellungen.verwalten" },
+  ortung: { title: "Ortung & Besuche", group: "Ortung", perm: "einstellungen.verwalten" },
+  api: { title: "API & Webhooks", group: "Erweitert", perm: "einstellungen.verwalten" },
 };
 const PAGE_ALIASES = { verwaltung: "report" };
-const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new", "zeit"];
+const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), ...window.ticketsWorkShell.AREA_KEYS, "new", "zeit"];
 let activeTab = "tickets";
 let activeTicketId = null;
 // { id, label } des zuletzt geladenen Tickets — für window.opsAssistantContext (Beispiele mit {ticket}).
@@ -618,6 +625,8 @@ function parseHash() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [pathPart, queryPart] = raw.split("?");
   const [rawTab, id] = pathPart.split("/");
+  // Einstellungen: „#/eingang/telefonie“ — das zweite Segment ist die Unterseite des Bereichs, keine Kennung.
+  const sub = window.ticketsWorkShell.isSettingsArea(rawTab) ? id || "" : "";
   // Nur ein wirkliches "#/tickets/<id>" öffnet eine Akte — ein unbekannter Pfad mit einem zweiten
   // Segment (z. B. ein Tippfehler) fällt auf die Liste zurück, statt aus Versehen ein Ticket zu öffnen.
   // Zweite Ausnahme: „#/abrechnung/<id>“ ist die Laufakte (public/billing.js). Ohne sie fiel die Adresse
@@ -625,7 +634,7 @@ function parseHash() {
   // Angebote: „#/angebote/6“ ist derselbe Link wie „#/angebote?id=6“ (Regressionslauf 2026-09-30, F7).
   const quoteId = rawTab === "angebote" && /^\d+$/.test(id || "") ? id : "";
   const query = quoteId && !new URLSearchParams(queryPart || "").has("id") ? `id=${quoteId}${queryPart ? `&${queryPart}` : ""}` : queryPart || "";
-  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", id: (rawTab === "tickets" || rawTab === "abrechnung" || rawTab === "projekte") && id ? Number(id) || null : null, query };
+  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", sub, id: (rawTab === "tickets" || rawTab === "abrechnung" || rawTab === "projekte") && id ? Number(id) || null : null, query };
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -867,27 +876,21 @@ function setModuleHeader() {
 function evalHeaderTabs(activeKey) {
   return window.ticketsWorkShell.evalTabs(activeKey, PAGES, pageAllowed);
 }
-// Einstellungen: .side-nav links neben dem Inhalt (vorhandenes Bauteil, design.html „Seitenleiste“) mit den
-// erlaubten Seiten; ohne activeKey wird sie weggenommen (alle anderen Seiten).
-function setSettingsNav(activeKey) {
-  const body = document.getElementById("page-body");
-  const nav = document.getElementById("settings-nav");
-  if (!body || !nav) return;
-  body.classList.toggle("side-nav-layout", !!activeKey);
-  view.classList.toggle("side-nav-main", !!activeKey);
-  nav.hidden = !activeKey;
-  if (!activeKey) { nav.innerHTML = ""; return; }
-  const groups = window.ticketsWorkShell.settingsNav(activeKey, PAGES, pageAllowed, moduleUrl("customers", "/#/papierkorb"));
-  const link = (it) => `<a class="side-nav-link" href="${escapeHtml(it.href)}"${it.current ? ' aria-current="page"' : ""}>${escapeHtml(it.label)}${it.external ? '<span aria-hidden="true">↗</span><span class="sr-only"> (öffnet den Kundenstamm)</span>' : ""}</a>`;
-  nav.innerHTML = groups.map((g) => `<div class="side-nav-group">${g.title ? `<p class="side-nav-title">${escapeHtml(g.title)}</p>` : ""}${g.items.map(link).join("")}</div>`).join("");
-  // Unter 900 px ist die Unternavigation eine wischbare Zeile: die aktuelle Seite soll darin sichtbar sein.
-  const here = nav.querySelector('[aria-current="page"]');
-  if (here && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = Math.max(0, here.getBoundingClientRect().left - nav.getBoundingClientRect().left + nav.scrollLeft - (nav.clientWidth - here.offsetWidth) / 2);
+// Einstellungen: die Unterseiten eines Bereichs als Pillen (.tabs.is-pills) zwischen Kopf und Inhalt; ohne
+// activeKey (alle anderen Seiten) oder mit nur einer Unterseite wird die Zeile weggenommen.
+function setSettingsSub(activeKey) {
+  const nav = document.getElementById("settings-sub");
+  if (!nav) return;
+  const list = activeKey ? window.ticketsWorkShell.settingsSubTabs(activeKey, pageAllowed, (k) => PAGES[k].title) : [];
+  nav.hidden = !list.length;
+  nav.innerHTML = headTabsHtml(list);
+  const loc = activeKey && window.ticketsWorkShell.settingsLocation(activeKey);
+  nav.setAttribute("aria-label", loc ? `${loc.area.title}: Bereich wählen` : "Bereich");
 }
 // Erste erlaubte Einstellungsseite (Ziel des Pfadglieds „Einstellungen“).
 function settingsHomeHref() {
   const key = window.ticketsWorkShell.SETTINGS_KEYS.find(pageAllowed);
-  return key ? `#/${key}` : "#/tickets";
+  return key ? window.ticketsWorkShell.settingsHref(key) : "#/tickets";
 }
 
 // Kopf einer Seite außer Liste/Board/Planung. Auswertung: ein Kopf „Auswertung“ mit den Reitern; Einstellungen:
@@ -897,16 +900,20 @@ function setPageHeader(key, { primary = null, secondary = null } = {}) {
   const M = window.ticketsWorkShell;
   if (M.isEvalPage(key)) {
     setHeader({ crumbs: [SERVICE_DESK_CRUMB, { label: "Auswertung" }], title: "Auswertung", docTitle: page.title, primary, secondary, tabs: evalHeaderTabs(key), tabsLabel: "Auswertung" });
-    setSettingsNav(null);
+    setSettingsSub(null);
   } else if (M.isSettingsPage(key)) {
+    // Ein Bereich = ein Kopf: H1 ist der Name des Bereichs (wie sein Reiter), die Einleitung gehört zur Unterseite.
+    const loc = M.settingsLocation(key);
     setHeader({
-      crumbs: key === "admin" ? [SERVICE_DESK_CRUMB, { label: "Einstellungen" }] : [SERVICE_DESK_CRUMB, { label: "Einstellungen", href: settingsHomeHref() }, { label: page.title }],
-      title: page.title, intro: page.intro || "", primary, secondary,
+      crumbs: [SERVICE_DESK_CRUMB, { label: "Einstellungen", href: settingsHomeHref() }, { label: loc.area.title }],
+      title: loc.area.title, intro: loc.tab.intro, primary, secondary,
+      tabs: M.settingsAreaTabs(key, pageAllowed), tabsLabel: "Einstellungen",
+      docTitle: loc.area.tabs.length > 1 ? `${loc.area.title} · ${page.title}` : loc.area.title,
     });
-    setSettingsNav(key);
+    setSettingsSub(key);
   } else {
     setHeader({ crumbs: [SERVICE_DESK_CRUMB, { label: page.title }], title: page.title, intro: page.intro || "", primary, secondary });
-    setSettingsNav(null);
+    setSettingsSub(null);
   }
 }
 
@@ -966,8 +973,16 @@ async function render() {
     history.replaceState(null, "", `#/planung?${qp}`);
     return render();
   }
+  // Frühere Einstellungsadressen (#/admin, #/telefonie, #/wartungsplaene?plan=3 …) führen auf die neue Adresse.
+  const movedTo = window.ticketsWorkShell.legacyRedirect(location.hash);
+  if (movedTo) {
+    history.replaceState(null, "", movedTo);
+    return render();
+  }
   const parsed = parseHash();
-  const tab = PAGE_ALIASES[parsed.tab] || parsed.tab;
+  let tab = PAGE_ALIASES[parsed.tab] || parsed.tab;
+  // Ein Bereich der Einstellungen (#/eingang[/telefonie]) zeigt die gewählte oder die erste erlaubte Unterseite.
+  if (window.ticketsWorkShell.isSettingsArea(tab)) tab = window.ticketsWorkShell.resolveSettingsPage(tab, parsed.sub, pageAllowed);
   const { id, query } = parsed;
   activeTab = tab;
   activeTicketId = tab === "tickets" ? id : null;
@@ -1067,7 +1082,7 @@ async function render() {
   closeAllDialogs();
   if (window.stackMoreMenu) window.stackMoreMenu.close();
   // Die Einstellungs-Unternavigation gehört nur den Einstellungsseiten (setPageHeader setzt sie dort neu).
-  if (!(PAGES[tab] && window.ticketsWorkShell.isSettingsPage(tab))) setSettingsNav(null);
+  if (!(PAGES[tab] && window.ticketsWorkShell.isSettingsPage(tab))) setSettingsSub(null);
   showLoadingState();
   try {
     if (tab === "new") { setModuleHeader(); await renderNewTicketRoute(query); }
@@ -1166,7 +1181,7 @@ async function renderPage(tab, query) {
     document.getElementById("hdr-new-rule").addEventListener("click", () => openAutomationDialog(null));
     await renderAdmin(["aut"]);
   } else if (tab === "wartungsplaene") {
-    setPageHeader(tab, { primary: { id: "hdr-new-plan", label: "Wartungsplan anlegen", icon: PLUS_ICON } });
+    setPageHeader(tab, { primary: { id: "hdr-new-plan", label: "Wiederkehrendes Ticket anlegen", icon: PLUS_ICON } });
     document.getElementById("hdr-new-plan").addEventListener("click", () => openRecurringDialog(null));
     await renderAdmin(["rec"]);
     // F5 (Fix-Runde): Klick auf eine Wartung in der Planung öffnet genau diesen Plan
@@ -1178,17 +1193,25 @@ async function renderPage(tab, query) {
       if (plan) openRecurringDialog(plan);
     }
   } else if (tab === "kategorien") {
+    setPageHeader(tab);
+    await renderAdmin(["cat", "tag"]);
+  } else if (tab === "teams") {
+    setPageHeader(tab);
+    await renderAdmin(["team"]);
+  } else if (tab === "vorlagen") {
     setPageHeader(tab, { primary: { id: "hdr-new-template", label: "Vorlage anlegen", icon: PLUS_ICON } });
     document.getElementById("hdr-new-template").addEventListener("click", () => openTemplateDialog(null));
-    await renderAdmin(["cat", "team", "tag", "tpl"]);
+    await renderAdmin(["tpl"]);
   } else if (tab === "email") {
     // Postfächer und Routing-Regeln (public/mailboxes.js) stehen zwischen dem Konto und der Signatur.
     setPageHeader(tab, can("einstellungen.verwalten") ? { primary: { id: "hdr-new-mailbox", label: "Postfach anlegen", icon: PLUS_ICON } } : {});
     await renderAdmin(["mail", "sig"]);
     if (can("einstellungen.verwalten")) await renderMailboxes();
   } else {
+    // sla, slacal, alarme, kundenantwort, berichtsversand, ki: je eine Karte, die frühere Sammelseite „Einstellungen“.
+    const SECTION_OF = { sla: "sla", slacal: "slacal", alarme: "alerts", kundenantwort: "reopen", berichtsversand: "reportauto", ki: "ai" };
     setPageHeader(tab);
-    await renderAdmin(["sla", "reopen", "alerts", "ai", "reportauto"]);
+    await renderAdmin([SECTION_OF[tab]]);
   }
 }
 
@@ -1565,9 +1588,9 @@ function wireTableMenu(onChange) {
 // Planung statt einer leeren Ansicht ohne Erklärung.
 function groupsEmptyStateHtml() {
   return `<div class="empty-state">
-    <h2>Du bist in keiner Gruppe</h2>
-    <p>„Meine Gruppen" zeigt Tickets der Gruppen, in denen du Mitglied bist. Mitgliedschaften pflegt die Gruppenverwaltung.</p>
-    <a class="btn btn-primary" href="#/kategorien">Zur Gruppenpflege</a>
+    <h2>Du bist in keinem Team</h2>
+    <p>„Mein Teamn" zeigt Tickets der Teams, in denen du Mitglied bist. Mitgliedschaften pflegt die Teamverwaltung.</p>
+    <a class="btn btn-primary" href="#/stammdaten/teams">Zur Teampflege</a>
   </div>`;
 }
 
@@ -1707,7 +1730,7 @@ function respBarHtml(facets) {
     ${chip("all", "Alle", f.all)}
     ${me.username ? chip(`user:${me.username}`, "Meine", count(f.assignees, me.username)) : ""}
     ${chip("none", "Nicht zugewiesen", f.unassigned)}
-    ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Gruppen</span>${teams.map((t) => chip(`team:${t.id}`, t.name, count(f.teams, t.id))).join("")}` : ""}
+    ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Teams</span>${teams.map((t) => chip(`team:${t.id}`, t.name, count(f.teams, t.id))).join("")}` : ""}
     ${others.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Personen</span>${others.map((p) => chip(`user:${p.username}`, p.name, count(f.assignees, p.username))).join("")}` : ""}
   </div>`;
 }
@@ -1732,7 +1755,7 @@ function statusBarHtml(facets) {
 }
 const SORT_OPTIONS = [
   ["updated", "Zuletzt aktualisiert"], ["created", "Anlage"], ["number", "Nummer"], ["title", "Titel"], ["status", "Status"],
-  ["priority", "Priorität"], ["due", "SLA-Fälligkeit"], ["customer", "Kunde"], ["assignee", "Bearbeiter"], ["team", "Gruppe"],
+  ["priority", "Priorität"], ["due", "SLA-Fälligkeit"], ["customer", "Kunde"], ["assignee", "Bearbeiter"], ["team", "Team"],
 ];
 // Neue Sortierung: Texte von A nach Z, Zeiten und Priorität mit dem Neuesten/Dringendsten zuerst.
 const SORT_DEFAULT_DIR = { updated: "desc", created: "desc", number: "desc", priority: "desc", due: "asc" };
@@ -1785,7 +1808,7 @@ function teamFilterOptionsHtml() {
   const cur = String(ticketFilter.teamId || "");
   const multi = cur.includes(",");
   const names = splitList(cur).map((id) => (teamsCache.find((t) => String(t.id) === id) || {}).name || id);
-  return `<option value="">Alle Gruppen</option>${multi ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(names.join(" + "))}</option>` : ""}${teamOptionsForFilter()
+  return `<option value="">Alle Teams</option>${multi ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(names.join(" + "))}</option>` : ""}${teamOptionsForFilter()
     .map((t) => `<option value="${t.id}" ${!multi && cur === String(t.id) ? "selected" : ""}>${escapeHtml(t.name)}</option>`)
     .join("")}`;
 }
@@ -1861,7 +1884,7 @@ async function renderTickets() {
         ${field(`<label for="f-dir">Richtung</label>`, `<select id="f-dir"><option value="desc" ${dirAsc ? "" : "selected"}>↓ absteigend</option><option value="asc" ${dirAsc ? "selected" : ""}>↑ aufsteigend</option></select>`)}
       </div>
       <div class="field-row">
-        ${field(`<label for="f-team">Gruppe</label>`, `<select id="f-team">${teamFilterOptionsHtml()}</select>`)}
+        ${field(`<label for="f-team">Team</label>`, `<select id="f-team">${teamFilterOptionsHtml()}</select>`)}
         ${field(`<label for="f-person">Person</label>`, `<select id="f-person">${personFilterOptionsHtml()}</select>`)}
       </div>
       <div class="field-row">
@@ -1973,8 +1996,8 @@ function bulkBarHtml() {
     <select id="bulk-status"><option value="">Status unverändert</option>${meta.statuses.map((s) => `<option value="${s}">${STATUS_LABELS[s]}</option>`).join("")}</select>
     <label class="sr-only" for="bulk-assignee">Zuständig setzen</label>
     <select id="bulk-assignee"><option value="">Zuständig unverändert</option><option value="__none__">— niemand —</option>${usersCache.map((u) => `<option value="${escapeHtml(u.username)}">${escapeHtml(u.name || u.username)}</option>`).join("")}</select>
-    ${teamsCache.length ? `<label class="sr-only" for="bulk-team">Gruppe setzen</label>
-    <select id="bulk-team"><option value="">Gruppe unverändert</option><option value="__none__">— keine Gruppe —</option>${teamsCache.filter((t) => t.active).map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}</select>` : ""}
+    ${teamsCache.length ? `<label class="sr-only" for="bulk-team">Team setzen</label>
+    <select id="bulk-team"><option value="">Team unverändert</option><option value="__none__">— kein Team —</option>${teamsCache.filter((t) => t.active).map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}</select>` : ""}
     <label class="sr-only" for="bulk-priority">Priorität setzen</label>
     <select id="bulk-priority"><option value="">Priorität unverändert</option>${meta.priorities.map((p) => `<option value="${p}">${PRIORITY_LABELS[p]}</option>`).join("")}</select>
     ${tagsCache.length ? `<label class="sr-only" for="bulk-add-tag">Tag hinzufügen</label>
@@ -2034,13 +2057,13 @@ function wireBulkBar(scope) {
     const changes = [
       status ? `Status → ${STATUS_LABELS[status] || status}` : "",
       assignee ? `Zuständig → ${assignee === "__none__" ? "niemand" : userLabel(assignee)}` : "",
-      teamId ? `Gruppe → ${teamId === "__none__" ? "keine" : (teamsCache.find((t) => String(t.id) === teamId) || {}).name || teamId}` : "",
+      teamId ? `Team → ${teamId === "__none__" ? "keine" : (teamsCache.find((t) => String(t.id) === teamId) || {}).name || teamId}` : "",
       priority ? `Priorität → ${PRIORITY_LABELS[priority] || priority}` : "",
       addTagId ? `Tag „${(tagsCache.find((t) => String(t.id) === addTagId) || {}).name || addTagId}“ hinzufügen` : "",
       removeTagId ? `Tag „${(tagsCache.find((t) => String(t.id) === removeTagId) || {}).name || removeTagId}“ entfernen` : "",
       customerId ? `Kunde → ${customerName(Number(customerId))}` : "",
     ].filter(Boolean);
-    if (changes.length === 0) { error.textContent = "Nichts zu ändern (Status, Zuständiger, Gruppe, Priorität, Tag oder Kunde angeben)."; error.hidden = false; return; }
+    if (changes.length === 0) { error.textContent = "Nichts zu ändern (Status, Zuständiger, Team, Priorität, Tag oder Kunde angeben)."; error.hidden = false; return; }
     const ok = await confirmDialog(
       `${ticketIds.length === 1 ? "1 Ticket ist betroffen" : `${ticketIds.length} Tickets sind betroffen`}: ${changes.join(", ")}. Die Änderung wird sofort wirksam.`,
       "Jetzt anwenden"
@@ -2409,14 +2432,14 @@ async function openTicketDialog(existing, template, prefill) {
         ${field(`<label for="tf-assignee">Zuständig</label>`, `<select id="tf-assignee">${userOptionsHtml(t.assignee || me.username)}</select>`)}
       </div>`}
       <details class="fold" id="tf-more"${extrasFilled ? " open" : ""}>
-        <summary>Erweitert <span class="fold-count">Kategorie, Vertrag, ${existing ? "" : "Gruppe, "}Melder, Fälligkeit${existing ? "" : ", Gerät"}</span></summary>
+        <summary>Erweitert <span class="fold-count">Kategorie, Vertrag, ${existing ? "" : "Team, "}Melder, Fälligkeit${existing ? "" : ", Gerät"}</span></summary>
         <div class="fold-body stack">
           <div class="field-row">
             ${field(`<label for="tf-category">Kategorie</label>`, `<input id="tf-category" list="tf-categories" maxlength="60" value="${escapeHtml(t.category || "")}" placeholder="Störung"><datalist id="tf-categories">${categoryOptionsHtml()}</datalist>`)}
             ${field(`<label for="tf-contract">Vertrag</label>`, `<select id="tf-contract"><option value="">— automatisch (erster aktiver Vertrag) —</option></select>`)}
           </div>
           <div class="field-row">
-            ${existing || teamsCache.length === 0 ? "" : field(`<label for="tf-team">Gruppe</label>`, `<select id="tf-team">${teamOptionsHtml(t.teamId || "")}</select>`)}
+            ${existing || teamsCache.length === 0 ? "" : field(`<label for="tf-team">Team</label>`, `<select id="tf-team">${teamOptionsHtml(t.teamId || "")}</select>`)}
             ${field(`<label for="tf-due">Fälligkeitsdatum</label>`, `<input id="tf-due" type="date" value="${t.dueAt ? localIsoDay(new Date(t.dueAt)) : ""}">`)}
           </div>
           <div class="field-row">
@@ -2568,7 +2591,7 @@ async function openTicketDialog(existing, template, prefill) {
     setIfEmpty("#tf-team", tp.teamId ? String(tp.teamId) : "");
     const bits = [`${tp.checklist.length} ${tp.checklist.length === 1 ? "Aufgabe" : "Aufgaben"}`];
     if (tp.tags.length) bits.push(`die Tags ${tp.tags.map((x) => x.name).join(", ")}`);
-    if (tp.teamName) bits.push(`die Gruppe ${tp.teamName}`);
+    if (tp.teamName) bits.push(`das Team ${tp.teamName}`);
     overlay.querySelector("#tf-template-hint").textContent = `Übernommen werden ${bits.join(", ")}.${tp.requireChecklistBeforeClose && tp.checklist.length ? " Die Aufgaben müssen vor dem Schließen erledigt sein." : ""}`;
   });
 
@@ -2680,7 +2703,7 @@ function customerLinkHtml(t) {
   if (t.customerCentralId && window.stack && window.stack.url) {
     return `<a href="${window.stack.url("customers")}/#/kunden/${encodeURIComponent(t.customerCentralId)}">${name}</a>`;
   }
-  return `<a href="#/customers">${name}</a>`;
+  return `<a href="#/eingang/formulare">${name}</a>`;
 }
 // Gerät als Link in die Geräteakte (doku, Paket T 2026-09-24) statt nur als Text — `key` ist der
 // eindeutige Schlüssel (`g<id>`/`r<id>`, siehe lib/doku-devices.js sanitizeRef). Ein Ticket, das
@@ -2881,7 +2904,7 @@ function eventTextFor(e) {
   if (e.kind === "call_booked") return `Tätigkeit aus Anruf erfasst (${p.minutes} Minuten)`;
   if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}${p.offeneAufgaben ? ` – trotz ${p.offeneAufgaben} offener ${p.offeneAufgaben === 1 ? "Aufgabe" : "Aufgaben"}` : ""}`;
   if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
-  if (e.kind === "team") return `Gruppe: ${p.from || "keine"} → ${p.to || "keine"}`;
+  if (e.kind === "team") return `Team: ${p.from || "keine"} → ${p.to || "keine"}`;
   if (e.kind === "project") return `Projekt: ${p.from || "keins"} → ${p.to || "keins"}${p.deleted ? " (Projekt gelöscht)" : ""}${p.customerChanged ? " (Kundenwechsel)" : ""}`;
   if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
   if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
@@ -2892,7 +2915,7 @@ function eventTextFor(e) {
     const lead = ({ wartet: "wartet, danach laufen die weiteren Schritte", fortgesetzt: "hat nach der Wartezeit weitergemacht", abgebrochen: "wurde nach der Wartezeit abgebrochen", gebremst: "wurde gebremst (Rate-Bremse)", fehler: "hatte einen Fehler" })[p.ergebnis] || "hat gegriffen";
     return `Automatisierungsregel „${p.name}“ ${lead}${steps}`;
   }
-  if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
+  if (e.kind === "wartungsplan") return `Aus Wiederkehrendes Ticket „${p.name}“ (${p.takt || ""})`;
   if (e.kind === "device") {
     if (p.removed) return `Gerätezuordnung entfernt${p.from ? `: ${p.from}` : ""}`;
     return p.from ? `Gerät gewechselt: ${p.from} → ${p.name}` : `Gerät zugeordnet: ${p.name}`;
@@ -3224,7 +3247,7 @@ function ticketStatusLineHtml(t) {
   return [
     statusBadge(t.status),
     `<span>${customerLinkHtml(t)}</span>`,
-    `<span>Zuständig: ${who}${team ? `${who ? " · " : ""}Gruppe ${escapeHtml(team)}` : ""}</span>`,
+    `<span>Zuständig: ${who}${team ? `${who ? " · " : ""}Team ${escapeHtml(team)}` : ""}</span>`,
     `<span>SLA ${t.sla && t.sla.worst ? slaCell(t) : '<span class="muted">keins</span>'}</span>`,
     `<span>${t.contract ? `Vertrag ${escapeHtml(t.contract.name)}` : '<span class="muted">kein Vertrag</span>'}</span>`,
   ];
@@ -3349,7 +3372,7 @@ async function renderTicketDetail(id) {
           <dl class="kv-list ticket-props">
             <dt><label for="td-status">Status</label></dt><dd><select id="td-status" class="fact-select">${meta.statuses.map((s) => `<option value="${s}" ${s === t.status ? "selected" : ""}>${STATUS_SIGN[s]} ${STATUS_LABELS[s]}</option>`).join("")}</select></dd>
             <dt><label for="td-assignee">Zuständig</label></dt><dd><select id="td-assignee" class="fact-select">${userOptionsHtml(t.assignee || "")}</select><div id="td-assignee-hint">${absenceHintHtml(t.assignee || "")}</div></dd>
-            ${teamsCache.length ? `<dt><label for="td-team">Gruppe</label></dt><dd><select id="td-team" class="fact-select">${teamOptionsHtml(t.teamId || "")}</select></dd>` : ""}
+            ${teamsCache.length ? `<dt><label for="td-team">Team</label></dt><dd><select id="td-team" class="fact-select">${teamOptionsHtml(t.teamId || "")}</select></dd>` : ""}
             <dt><label for="td-priority">Priorität</label></dt><dd><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></dd>
             <dt>Kunde</dt><dd>${customerLinkHtml(t)}</dd>
             ${t.contacts && t.contacts.length ? `<dt><label for="td-contact">Ansprechpartner</label></dt><dd>
@@ -4415,7 +4438,7 @@ function openCustomerDialog(existing) {
         await api(`/api/customers/${existing.id}`, { method: "PUT", body });
         held.commit(body);
       },
-      afterClose: () => { if (activeTab === "customers") render(); else navigate("#/customers"); },
+      afterClose: () => { if (activeTab === "customers") render(); else navigate("#/eingang/formulare"); },
     });
     return;
   }
@@ -4423,7 +4446,7 @@ function openCustomerDialog(existing) {
     await saveRecord("/api/customers", null, readCustomer());
     overlay.remove();
     if (activeTab === "customers") render();
-    else navigate("#/customers");
+    else navigate("#/eingang/formulare");
   });
 }
 
@@ -5497,7 +5520,7 @@ function calHolidaysHtml(calCfg) {
 async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "alerts", "mail", "sig", "reportauto", "ai"]) {
   // Je Abschnitt ein eigenes Recht (Einstellungen → „Rollen“); nur was erlaubt ist, wird geladen
   // und gezeigt.
-  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", alerts: "einstellungen.verwalten", reportauto: "einstellungen.verwalten", ai: "einstellungen.verwalten" };
+  const SEC_PERM = { slacal: "einstellungen.verwalten", cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", alerts: "einstellungen.verwalten", reportauto: "einstellungen.verwalten", ai: "einstellungen.verwalten" };
   sections = sections.filter((s) => can(SEC_PERM[s]));
   if (!sections.length) {
     view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Einstellungen fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
@@ -5509,7 +5532,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     needs("cat", "team", "tag", "tpl") ? api("/api/categories") : { categories: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/tags") : { tags: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/templates") : { templates: [] },
-    needs("sla", "reopen", "alerts", "mail", "sig", "reportauto", "ai") ? api("/api/settings") : noCfg,
+    needs("sla", "slacal", "reopen", "alerts", "mail", "sig", "reportauto", "ai") ? api("/api/settings") : noCfg,
     needs("rec") ? api("/api/recurring") : { recurring: [] },
     needs("aut") ? api("/api/automations") : { automations: [] },
   ]);
@@ -5552,10 +5575,10 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     <section class="card admin-sec" data-sec="tag">
       <div class="card-head"><h2>Tags</h2><span class="muted">${tags.tags.length}</span></div>
       <p class="muted">Tags sind frei vergebbare Etiketten für die Ticketliste (z. B. „Hardware“, „Rückruf“). Die Farbe ist nur Verstärkung — der Name steht immer dabei.</p>
-      ${tags.tags.length === 0 ? `<p class="muted">Noch keine Tags.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tags</caption>
+      ${tags.tags.length === 0 ? `<p class="muted">Noch keine Tags. Unten einen Namen eingeben und „Anlegen“ wählen.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tags</caption>
         <thead><tr><th scope="col">Tag</th><th scope="col">Farbe</th><th scope="col" class="num">Tickets</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${tags.tags.map((t) => `<tr data-row-menu="">
-          <td><button type="button" class="row-link tag-edit" data-id="${t.id}" data-name="${escapeHtml(t.name)}" data-color="${escapeHtml(t.color)}">${tagBadgeHtml(t)}</button>${t.group ? ` <span class="badge" title="Heißt wie eine Gruppe — Gruppen werden als Zuständig gewählt">– Gruppe, nicht wählbar</span>` : ""}</td>
+          <td><button type="button" class="row-link tag-edit" data-id="${t.id}" data-name="${escapeHtml(t.name)}" data-color="${escapeHtml(t.color)}">${tagBadgeHtml(t)}</button>${t.group ? ` <span class="badge" title="Heißt wie ein Team — Teams werden als Zuständig gewählt">– Team, nicht wählbar</span>` : ""}</td>
           <td>${escapeHtml(TAG_COLOR_LABELS[t.color] || t.color)}</td>
           <td class="num">${t.ticketCount}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden>
@@ -5575,9 +5598,9 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="tpl">
       <div class="card-head"><h2>Ticket-Vorlagen</h2><span class="muted">${templates.templates.length}</span></div>
-      <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Gruppe, Tags und eine Liste von Aufgaben. Wer „Aufgaben vor dem Schließen erledigen“ einschaltet, wird beim Lösen oder Schließen gefragt, solange etwas offen ist. Beim Anlegen eines Tickets steht die Vorlage unter „Vorlage“; Aufgaben lassen sich auch später aus einer Vorlage hinzufügen. Stillgelegte Vorlagen sind nirgends mehr wählbar.</p>
-      ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen.</p>` : `<div class="table-wrap"><table class="data-table is-compact"><caption class="sr-only">Vorlagen</caption>
-        <thead><tr><th scope="col">Vorlage</th><th scope="col">Titel</th><th scope="col">Priorität</th><th scope="col">Gruppe</th><th scope="col" class="num">Aufgaben</th><th scope="col">Tags</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Team, Tags und eine Liste von Aufgaben. Wer „Aufgaben vor dem Schließen erledigen“ einschaltet, wird beim Lösen oder Schließen gefragt, solange etwas offen ist. Beim Anlegen eines Tickets steht die Vorlage unter „Vorlage“; Aufgaben lassen sich auch später aus einer Vorlage hinzufügen. Stillgelegte Vorlagen sind nirgends mehr wählbar.</p>
+      ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen. Mit „Vorlage anlegen“ oben rechts entsteht die erste.</p>` : `<div class="table-wrap"><table class="data-table is-compact"><caption class="sr-only">Vorlagen</caption>
+        <thead><tr><th scope="col">Vorlage</th><th scope="col">Titel</th><th scope="col">Priorität</th><th scope="col">Team</th><th scope="col" class="num">Aufgaben</th><th scope="col">Tags</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${templates.templates.map((t) => `<tr data-row-menu="">
           <td><button type="button" class="row-link tpl-edit" data-id="${t.id}">${escapeHtml(t.name)}</button>${t.category ? `<br><span class="muted text-xs">${escapeHtml(t.category)}</span>` : ""}</td>
           <td>${escapeHtml(t.title)}</td>
@@ -5595,9 +5618,9 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     </section>
 
     <section class="card admin-sec" data-sec="rec">
-      <div class="card-head"><h2>Wartungspläne</h2><span class="muted">${plans.recurring.length}</span></div>
-      <p class="muted">Ein Wartungsplan legt in festem Takt ein Ticket an — etwa die monatliche Serverprüfung. Der Dienst sieht jede Minute nach, ob ein Plan fällig ist; ein verpasster Termin wird beim nächsten Start nachgeholt, aber nie mehrfach.</p>
-      ${plans.recurring.length === 0 ? `<p class="muted">Noch keine Wartungspläne.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Wartungspläne</caption>
+      <div class="card-head"><h2>Wiederkehrende Tickets</h2><span class="muted">${plans.recurring.length}</span></div>
+      <p class="muted">Ein wiederkehrendes Ticket legt in festem Takt ein neues Ticket an — etwa die monatliche Serverprüfung. Der Dienst sieht jede Minute nach, ob ein Plan fällig ist; ein verpasster Termin wird beim nächsten Start nachgeholt, aber nie mehrfach.</p>
+      ${plans.recurring.length === 0 ? `<p class="muted">Noch keine wiederkehrenden Tickets. Mit „Wiederkehrendes Ticket anlegen“ entsteht das erste.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Wiederkehrende Tickets</caption>
         <thead><tr><th scope="col">Titel</th><th scope="col">Kunde</th><th scope="col">Takt</th><th scope="col">Nächster Termin</th><th scope="col">Priorität</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${plans.recurring.map((p) => `<tr data-row-menu="">
           <td><button type="button" class="row-link rec-edit" data-id="${p.id}">${escapeHtml(p.title)}</button>${p.checklist.length ? `<br><span class="muted text-xs">${p.checklist.length} Checklistenpunkt(e)</span>` : ""}</td>
@@ -5612,15 +5635,15 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
-      <div class="toolbar hidden mt-3"><button type="button" class="btn btn-ghost btn-sm" id="rec-new">${PLUS_ICON} Wartungsplan anlegen</button></div>
+      <div class="toolbar hidden mt-3"><button type="button" class="btn btn-ghost btn-sm" id="rec-new">${PLUS_ICON} Wiederkehrendes Ticket anlegen</button></div>
       <p class="field-error form-error" hidden></p>
     </section>
 
     <section class="card admin-sec" data-sec="aut">
       <div class="card-head"><h2>Automatisierungsregeln</h2><span class="muted">${rules.automations.length}</span></div>
-      <p class="muted">Eine Regel prüft Bedingungen (Gruppen mit UND, untereinander ODER) und führt dann mehrere Aktionen der Reihe nach aus — Gruppe, Zuständig, Priorität, Kategorie, Tag setzen, Notiz schreiben, dem Melder mit einer Vorlage antworten, Beobachter ergänzen, Status setzen, benachrichtigen, zwischendurch warten. Auslöser: Anlegen, Änderung, Antwort des Kunden, Zeitsteuerung. Ohne Bedingung gilt sie für jedes Ticket. Aktionen einer Regel lösen keine weitere Regel aus; je Regel und Ticket bremst sie nach 3 Ausführungen pro Stunde. Im Dialog probierst du eine Regel gegen ein Ticket, ohne etwas zu ändern. RMM-Regeln (Auslöser „RMM: …") prüfen einmal je Minute die Geräte aus der IT-Dokumentation und legen bei einem Treffer ein Ticket an.</p>
+      <p class="muted">Eine Regel prüft Bedingungen (Gruppen mit UND, untereinander ODER) und führt dann mehrere Aktionen der Reihe nach aus — Team, Zuständig, Priorität, Kategorie, Tag setzen, Notiz schreiben, dem Melder mit einer Vorlage antworten, Beobachter ergänzen, Status setzen, benachrichtigen, zwischendurch warten. Auslöser: Anlegen, Änderung, Antwort des Kunden, Zeitsteuerung. Ohne Bedingung gilt sie für jedes Ticket. Aktionen einer Regel lösen keine weitere Regel aus; je Regel und Ticket bremst sie nach 3 Ausführungen pro Stunde. Im Dialog probierst du eine Regel gegen ein Ticket, ohne etwas zu ändern. RMM-Regeln (Auslöser „RMM: …") prüfen einmal je Minute die Geräte aus der IT-Dokumentation und legen bei einem Treffer ein Ticket an.</p>
       ${rmmStatusHtml(rmmStatus, hasRmmRules)}
-      ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
+      ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln. Mit „Regel anlegen“ oben rechts entsteht die erste.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Auslöser</th><th scope="col">Wirkung</th><th scope="col">Zuletzt</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${rules.automations.map((a) => `<tr data-row-menu="">
           <td><button type="button" class="row-link aut-edit" data-id="${a.id}">${escapeHtml(a.name)}</button>${a.customerName ? `<br><span class="muted text-xs">nur ${escapeHtml(a.customerName)}</span>` : ""}</td>
@@ -5644,11 +5667,11 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
         <fieldset class="field-group"><legend>Reaktionszeit in Stunden</legend>${slaInputs("sla-resp", cfg.slaDefaults.response)}</fieldset>
         <fieldset class="field-group"><legend>Lösungszeit in Stunden</legend>${slaInputs("sla-res", cfg.slaDefaults.resolve)}</fieldset>
         <p class="field-error form-error" hidden></p>
-        <div class="actions" style="justify-content:flex-start;"><span class="autosave-status" id="sla-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
+        ${autosaveNoteHtml("sla-status")}
       </form>
     </section>
 
-    <section class="card admin-sec" data-sec="sla">
+    <section class="card admin-sec" data-sec="slacal">
       <h2>Geschäftszeiten und Feiertage</h2>
       <p class="muted">Für Verträge mit dem Kalender „Geschäftszeiten“: die SLA-Uhr läuft nur in diesen Zeiten, nicht am Wochenende, an Feiertagen und an freien Tagen. Zeitzone Europe/Berlin (fest). Änderungen wirken auf neue Tickets, auf Prioritäts- und Vertragswechsel und auf die Restzeit-Anzeige; schon berechnete Fristen bleiben stehen.</p>
       <form id="slacal-form" class="stack">
@@ -5670,19 +5693,19 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
         </fieldset>
         <details id="cal-holidays"><summary>Gesetzliche Feiertage ansehen</summary><div id="cal-holidays-body">${calHolidaysHtml(cfg.slaCalendar)}</div></details>
         <p class="field-error form-error" hidden></p>
-        <div class="actions" style="justify-content:flex-start;"><span class="autosave-status" id="slacal-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
+        ${autosaveNoteHtml("slacal-status")}
       </form>
     </section>
 
     <section class="card admin-sec" data-sec="mail">
       <h2>E-Mail-Konto</h2>
-      <p class="muted">Versand und Eingang laufen über den zentralen E-Mail-Konnektor in den <a href="#" data-link="app:settings">Einstellungen</a>. Ist in der Umgebung des Dienstes (Datei <code>.env</code>) ein eigenes Konto gesetzt, hat es Vorrang; es lässt sich hier bewusst nicht ändern oder anzeigen.</p>
+      <p class="muted">Versand und Eingang laufen über den zentralen E-Mail-Konnektor in den <a href="#" data-link="app:settings">Einstellungen</a>. Ein eigenes Konto, das die Administration auf dem Server eingerichtet hat, hat Vorrang; es lässt sich hier bewusst nicht ändern oder anzeigen.</p>
       <dl class="facts">
         <div><dt>Versand</dt><dd>${cfg.mail.outbound.configured ? `<span class="status-ok">✓ eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}</span>` : '<span class="status-unknown">– nicht eingerichtet</span>'}</dd></div>
         <div><dt>Eigener Eingang (IMAP)</dt><dd>${cfg.mail.inbound.configured ? `<span class="status-ok">✓ eingerichtet</span> <span class="muted">${escapeHtml(cfg.mail.inbound.user || "")} auf ${escapeHtml(cfg.mail.inbound.host || "")}:${cfg.mail.inbound.port}${cfg.mail.inbound.secure ? ", TLS" : ""}, Ordner ${escapeHtml(cfg.mail.inbound.folder || "INBOX")}</span>` : '<span class="status-unknown">– nicht eingerichtet</span>'}</dd></div>
         <div><dt>Abruf</dt><dd>${cfg.mail.inbound.configured ? "alle 60 Sekunden, nur ungelesene Nachrichten; gelesen markiert, nie gelöscht" : "aus"}</dd></div>
       </dl>
-      ${cfg.mail.inbound.configured ? "" : `<p class="callout mt-3">Eingehende Mails übernimmt sonst der zentrale Konnektor (Schalter „Eingehende Mails als Tickets übernehmen“ in den Einstellungen). Nur für ein eigenes Konto in der Umgebung setzen, Eingang: <code>TICKETS_IMAP_HOST</code>, <code>TICKETS_IMAP_USER</code>, <code>TICKETS_IMAP_PASS</code>, optional <code>TICKETS_IMAP_PORT</code>, <code>TICKETS_IMAP_SECURE</code>, <code>TICKETS_IMAP_FOLDER</code>. Versand: <code>TICKETS_SMTP_HOST</code>, <code>TICKETS_SMTP_PORT</code>, <code>TICKETS_SMTP_FROM</code>.</p>`}
+      ${cfg.mail.inbound.configured ? "" : `<p class="callout mt-3">Eingehende Mails übernimmt sonst der zentrale Konnektor (Schalter „Eingehende Mails als Tickets übernehmen“ in den Einstellungen). Ein eigenes Konto für Eingang oder Versand richtet die Administration auf dem Server ein. Die Schritte stehen im Handbuch unter „Einstellungen“.</p>`}
     </section>
 
     <section class="card admin-sec" data-sec="sig">
@@ -5691,7 +5714,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <form id="sig-form" class="stack">
         ${field(`<label for="sig-text">Signatur</label>`, `<textarea id="sig-text" rows="4" maxlength="1000" placeholder="Beispiel IT · Service Desk · 0731 000000">${escapeHtml(cfg.signature || "")}</textarea>`, `<span class="hint">Höchstens 1000 Zeichen. Platzhalter: <code>{{techniker.name}}</code>, <code>{{techniker.email}}</code>, <code>{{techniker.telefon}}</code>, <code>{{techniker.mobil}}</code> — gefüllt mit der antwortenden bzw. zuständigen Person; Telefon/Mobil nur, wenn sie es in „Mein Profil“ freigegeben hat. Eine Zeile, deren Platzhalter alle leer bleiben, fällt weg.</span>`)}
         <p class="field-error form-error" hidden></p>
-        <div class="actions" style="justify-content:flex-start;"><span class="autosave-status" id="sig-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
+        ${autosaveNoteHtml("sig-status")}
       </form>
     </section>
 
@@ -5701,7 +5724,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <form id="reopen-form" class="stack form-grid" data-form-layout="off">
         <div class="field-row">${field(`<label for="reopen-days">Wiedereröffnen bis (Tage)</label>`, `<input id="reopen-days" type="number" min="0" max="365" step="1" required value="${Number.isInteger(cfg.reopenWindowDays) ? cfg.reopenWindowDays : 14}">`, `<span class="hint">Tage nach dem Schließen. Vorgabe: 14.</span>`)}</div>
         <p class="field-error form-error" hidden></p>
-        <div class="actions"><span class="autosave-status" id="reopen-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
+        ${autosaveNoteHtml("reopen-status")}
       </form>
     </section>
 
@@ -5712,8 +5735,11 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     <section class="card admin-sec" data-sec="reportauto">
       <h2>Monatsbericht</h2>
       <p class="muted">Verschickt am 1. jedes Monats, 06:00–07:59 Uhr, automatisch den <a href="#/monatsbericht">Monatsbericht</a> jedes Kunden mit Aktivität im Vormonat an <code>tool-tickets</code> (PDF-Anhang). Vorgabe: aus.</p>
-      <label class="check-line"><input type="checkbox" id="ra-enabled" ${cfg.reportMonthlyAuto ? "checked" : ""}> Monatsbericht automatisch versenden</label>
-      <p class="field-error form-error" hidden></p>
+      <form id="ra-form" class="stack">
+        <label class="switch-line"><input type="checkbox" role="switch" id="ra-enabled" ${cfg.reportMonthlyAuto ? "checked" : ""}> Monatsbericht automatisch versenden</label>
+        <p class="field-error form-error" hidden></p>
+        ${autosaveNoteHtml("ra-status")}
+      </form>
     </section>
   `;
   // data-link im nachgeladenen Markup (Link zu den Einstellungen) auflösen.
@@ -5770,15 +5796,15 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
   view.querySelector("#rec-new").addEventListener("click", () => openRecurringDialog(null));
   view.querySelectorAll(".rec-edit").forEach((b) => b.addEventListener("click", () => openRecurringDialog(plans.recurring.find((p) => p.id === Number(b.dataset.id)))));
   view.querySelectorAll(".rec-run").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Wartungsplan „${b.dataset.title}“ jetzt ausführen? Es entsteht sofort ein Ticket.`, "Ausführen"))) return;
+    if (!(await confirmDialog(`Wiederkehrendes Ticket „${b.dataset.title}“ jetzt ausführen? Es entsteht sofort ein Ticket.`, "Ausführen"))) return;
     try {
       const r = await api(`/api/recurring/${b.dataset.id}/run`, { method: "POST" });
-      flash(`Ticket T-${r.number} aus dem Wartungsplan angelegt.`);
+      flash(`Ticket T-${r.number} aus dem wiederkehrenden Ticket angelegt.`);
       render();
     } catch (err) { showFormError(recSection, err.message); }
   }));
   view.querySelectorAll(".rec-del").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Wartungsplan „${b.dataset.title}“ löschen? Bereits angelegte Tickets bleiben erhalten.`))) return;
+    if (!(await confirmDialog(`Wiederkehrendes Ticket „${b.dataset.title}“ löschen? Bereits angelegte Tickets bleiben erhalten.`))) return;
     try {
       await api(`/api/recurring/${b.dataset.id}`, { method: "DELETE" });
       render();
@@ -5862,16 +5888,12 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
   wireAlertSettings(view);
   wireAiSettings(view);
 
-  const raSection = view.querySelector("#ra-enabled")?.closest("section");
-  view.querySelector("#ra-enabled")?.addEventListener("change", async (e) => {
-    const enabled = e.target.checked;
-    try {
-      await api("/api/settings/report-monthly-auto", { method: "PUT", body: { enabled } });
-      flash(enabled ? "Monatsbericht wird ab dem nächsten Monatsersten automatisch versendet." : "Automatischer Monatsbericht ausgeschaltet.");
-    } catch (err) {
-      e.target.checked = !enabled;
-      showFormError(raSection, err.message);
-    }
+  const raForm = view.querySelector("#ra-form");
+  if (raForm) wireAutosaveForm(raForm, {
+    statusEl: view.querySelector("#ra-status"),
+    save: async () => {
+      await api("/api/settings/report-monthly-auto", { method: "PUT", body: { enabled: document.getElementById("ra-enabled").checked } });
+    },
   });
 
   const sigForm = view.querySelector("#sig-form");
@@ -5896,7 +5918,7 @@ function alertSettingsHtml(a) {
   return `<section class="card admin-sec" data-sec="alerts">
       <h2>Alarme als Tickets</h2>
       <p class="muted">Monitoring (status), RMM (doku) und die Watchlist (lookup) legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist. Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.</p>
-      <p>${a.intake ? '<span class="status-ok">✓ Eingang bereit</span>' : '<span class="status-unknown">– Eingang aus</span> <span class="muted">(in der Umgebung fehlt <code>TICKETS_ALERTS_SECRET</code>)</span>'}</p>
+      <p>${a.intake ? '<span class="status-ok">✓ Eingang bereit</span>' : '<span class="status-unknown">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
       <form id="alerts-form" class="stack">
         <fieldset class="field-group"><legend>Priorität nach Schwere des Alarms</legend>
           <div class="field-row">${ALERT_SEVERITIES.map(([sev, label]) => field(`<label for="al-prio-${sev}">${label}</label>`, `<select id="al-prio-${sev}">${meta.priorities.map((p) => `<option value="${p}" ${a.priorities[sev] === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)).join("")}</div>
@@ -5915,7 +5937,7 @@ function alertSettingsHtml(a) {
         <label class="switch-line"><input type="checkbox" role="switch" id="al-portal" ${a.portalVisible ? "checked" : ""}> Alarm-Tickets im Kundenportal zeigen</label>
         <p class="hint">Vorgabe: aus — Alarm-Tickets (auch Sammeltickets) entstehen im Portal verborgen; einzeln freigeben geht in der Ticketakte.</p>
         <p class="field-error form-error" hidden></p>
-        <div class="actions"><span class="autosave-status" id="alerts-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
+        ${autosaveNoteHtml("alerts-status")}
       </form>
     </section>`;
 }
@@ -5947,9 +5969,9 @@ async function mountTeamsAdmin(afterEl) {
   sec.className = "card admin-sec";
   sec.dataset.sec = "team";
   sec.innerHTML = `
-    <div class="card-head"><h2>Gruppen</h2><span class="muted">${data.teams.length}</span></div>
-    <p class="muted">Gruppen sind Warteschlangen neben der Person (z. B. „Ad-hoc“, „Werkstatt“). Ein Ticket kann eine Gruppe und zusätzlich einen Bearbeiter haben. Deaktivierte stehen nicht mehr zur Auswahl, bleiben an bestehenden Tickets aber erhalten.</p>
-    <div class="table-wrap"><table class="data-table"><caption class="sr-only">Gruppen</caption>
+    <div class="card-head"><h2>Teams</h2><span class="muted">${data.teams.length}</span></div>
+    <p class="muted">Teams sind Warteschlangen neben der Person (z. B. „Ad-hoc“, „Werkstatt“). Ein Ticket kann ein Team und zusätzlich einen Bearbeiter haben. Deaktivierte stehen nicht mehr zur Auswahl, bleiben an bestehenden Tickets aber erhalten.</p>
+    <div class="table-wrap"><table class="data-table"><caption class="sr-only">Teams</caption>
       <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col" class="num">Mitglieder</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${data.teams.map((g) => `<tr data-row-menu="">
         <td><button type="button" class="row-link team-edit" data-id="${g.id}">${escapeHtml(g.name)}</button></td>
@@ -5964,8 +5986,8 @@ async function mountTeamsAdmin(afterEl) {
       </tr>`).join("")}</tbody>
     </table></div>
     <form class="toolbar mt-3" id="team-form">
-      <label class="sr-only" for="team-name">Neue Gruppe</label>
-      <input id="team-name" maxlength="60" placeholder="Neue Gruppe" style="flex:1;">
+      <label class="sr-only" for="team-name">Neues Team</label>
+      <input id="team-name" maxlength="60" placeholder="Neues Team" style="flex:1;">
       <label class="sr-only" for="team-sort">Reihenfolge</label>
       <input id="team-sort" type="number" min="0" step="10" placeholder="Reihenfolge" class="mw-9rem">
       <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Anlegen</button>
@@ -5987,9 +6009,9 @@ async function mountTeamsAdmin(afterEl) {
   sec.querySelectorAll(".team-edit").forEach((b) => b.addEventListener("click", () => {
     const g = data.teams.find((x) => String(x.id) === b.dataset.id);
     const overlay = openDialog(`
-      <h2>Gruppe bearbeiten</h2>
+      <h2>Team bearbeiten</h2>
       <form id="team-edit-form" class="stack">
-        ${field(`<label for="te-name">Name <span aria-hidden="true">*</span></label>`, `<input id="te-name" required maxlength="60" value="${escapeHtml(g.name)}">`, `<span class="hint">Tickets behalten die Gruppe, nur der Name ändert sich.</span>`)}
+        ${field(`<label for="te-name">Name <span aria-hidden="true">*</span></label>`, `<input id="te-name" required maxlength="60" value="${escapeHtml(g.name)}">`, `<span class="hint">Tickets behalten die Team, nur der Name ändert sich.</span>`)}
         ${field(`<label for="te-sort">Reihenfolge</label>`, `<input id="te-sort" type="number" min="0" step="10" value="${escapeHtml(String(g.sortOrder))}">`)}
         <label class="check-line"><input type="checkbox" id="te-active" ${g.active ? "checked" : ""}> Aktiv (steht zur Auswahl)</label>
         <p class="field-error form-error" hidden></p>
@@ -6007,7 +6029,7 @@ async function mountTeamsAdmin(afterEl) {
   }));
   sec.querySelectorAll(".team-del").forEach((b) => b.addEventListener("click", async () => {
     const g = data.teams.find((x) => String(x.id) === b.dataset.id);
-    if (!(await confirmDialog(`Gruppe „${g.name}“ löschen?`))) return;
+    if (!(await confirmDialog(`Team „${g.name}“ löschen?`))) return;
     try {
       await api(`/api/teams/${g.id}`, { method: "DELETE" });
       render();
@@ -6019,7 +6041,7 @@ async function mountTeamsAdmin(afterEl) {
     const choices = teamMemberChoices(await loadUsers(), g.members);
     const overlay = openDialog(`
       <h2>Mitglieder von „${escapeHtml(g.name)}“</h2>
-      <p class="muted">Wer hier steht, sieht die Gruppe unter „Meine Gruppen“.</p>
+      <p class="muted">Wer hier steht, sieht das Team unter „Mein Teamn“.</p>
       <form id="team-members-form" class="stack">
         <div class="prot-pick">${choices.length ? choices.map((c) => `<label class="check"><input type="checkbox" value="${escapeHtml(c.username)}" ${c.checked ? "checked" : ""}> ${escapeHtml(c.label)}</label>`).join("") : '<p class="muted">Noch niemand in der Nutzerliste.</p>'}</div>
         <p class="field-error form-error" hidden></p>
@@ -6087,7 +6109,7 @@ function openTemplateDialog(existing) {
       ${field(`<label for="tp-desc">Beschreibung</label>`, `<textarea id="tp-desc" rows="3" maxlength="20000">${escapeHtml(t.description || "")}</textarea>`)}
       ${field(`<label for="tp-prio">Priorität</label>`, `<select id="tp-prio">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
       ${field(`<label for="tp-cat">Kategorie</label>`, `<input id="tp-cat" list="tp-cats" maxlength="60" value="${escapeHtml(t.category || "")}"><datalist id="tp-cats">${categoryOptionsHtml()}</datalist>`)}
-      ${teamsCache.length ? field(`<label for="tp-team">Gruppe</label>`, `<select id="tp-team" data-search>${teamOptionsHtml(t.teamId || "")}</select>`, `<span class="hint">Neue Tickets aus dieser Vorlage gehen an die Gruppe, wenn beim Anlegen keine andere gewählt wird.</span>`) : ""}
+      ${teamsCache.length ? field(`<label for="tp-team">Team</label>`, `<select id="tp-team" data-search>${teamOptionsHtml(t.teamId || "")}</select>`, `<span class="hint">Neue Tickets aus dieser Vorlage gehen an die Team, wenn beim Anlegen keine andere gewählt wird.</span>`) : ""}
       ${tagsCache.length ? `<fieldset class="field-group"><legend>Tags</legend><div class="chips">${tagsCache.map((x) => `<label class="check"><input type="checkbox" class="tp-tag" value="${x.id}" ${t.tagIds.includes(x.id) ? "checked" : ""}> ${escapeHtml(x.name)}</label>`).join("")}</div></fieldset>` : ""}
       ${taskEditorHtml(t.checklist || [], { id: "tp-tasks", label: "Aufgaben", max: meta.limits.checklistItems })}
       <div class="field">
@@ -6141,7 +6163,7 @@ function openTemplateDialog(existing) {
 function openRecurringDialog(existing) {
   const p = existing || { priority: "normal", interval: "monatlich", dayOfMonth: 1, weekday: 1, checklist: [], tagIds: [], active: true };
   const overlay = openDialog(`
-    <h2>${existing ? "Wartungsplan bearbeiten" : "Wartungsplan anlegen"}</h2>
+    <h2>${existing ? "Wiederkehrendes Ticket bearbeiten" : "Wiederkehrendes Ticket anlegen"}</h2>
     <form id="rec-form" class="stack">
       ${field(`<label for="rc-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="rc-customer" required>${customerOptionsHtml(p.customerId)}</select>`)}
       ${field(`<label for="rc-title">Titel des Tickets <span aria-hidden="true">*</span></label>`, `<input id="rc-title" required maxlength="200" value="${escapeHtml(p.title || "")}" placeholder="Monatliche Serverprüfung">`)}
@@ -6168,7 +6190,7 @@ function openRecurringDialog(existing) {
       <label class="check-line"><input type="checkbox" id="rc-active" ${p.active !== false ? "checked" : ""}> Aktiv (erzeugt Tickets)</label>
       ${existing ? `<p class="hint" id="rc-live"${p.active !== false ? "" : " hidden"}>! Der Plan ist aktiv: Änderungen wirken sofort. Ein- oder Ausschalten gilt erst mit „Fertig“.</p>` : ""}
       <p class="field-error form-error" hidden></p>
-      ${existing ? autosaveActionsHtml("rc") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Wartungsplan anlegen</button></div>`}
+      ${existing ? autosaveActionsHtml("rc") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Wiederkehrendes Ticket anlegen</button></div>`}
     </form>
   `);
   const intervalSel = overlay.querySelector("#rc-interval");
@@ -6245,20 +6267,20 @@ const AUT_TRIGGER_OPTIONS = [
   ["inaktiv", "Bei Inaktivität (jede Minute)"],
 ];
 const AUT_TRIGGER_HINTS = {
-  anlage: "Läuft, sobald ein Ticket entsteht (intern, Formular, E-Mail, Wartungsplan).",
-  geaendert: "Läuft nach jeder Änderung eines Nutzers am Ticket (Status, Zuständig, Gruppe, Priorität, Titel …), nie durch eine Regel selbst.",
+  anlage: "Läuft, sobald ein Ticket entsteht (intern, Formular, E-Mail, wiederkehrendes Ticket).",
+  geaendert: "Läuft nach jeder Änderung eines Nutzers am Ticket (Status, Zuständig, Team, Priorität, Titel …), nie durch eine Regel selbst.",
   kunden_kommentar: "Läuft, wenn der Kunde per E-Mail, Statuslink oder Portal antwortet. „Text“ prüft dann auch diese Antwort.",
   zeit: "Prüft jede Minute alle offenen Tickets — für Bedingungen mit Zeitbezug wie „Status seit x Stunden“ oder „SLA wird knapp“. Je Ticket höchstens einmal.",
   inaktiv: "Prüft jede Minute, an welchen offenen Tickets seit n Tagen nichts passiert ist. Je Ticket höchstens einmal.",
 };
 const AUT_COND_TYPES = [
-  ["customer", "Kunde"], ["contract", "Vertrag"], ["category", "Kategorie"], ["priority", "Priorität"], ["team", "Gruppe"],
+  ["customer", "Kunde"], ["contract", "Vertrag"], ["category", "Kategorie"], ["priority", "Priorität"], ["team", "Team"],
   ["source", "Quelle"], ["text", "Betreff/Text enthält"], ["status_since", "Status seit x Stunden"], ["sla", "SLA"], ["time", "Tag/Uhrzeit"],
 ];
 const AUT_STEP_TYPES = [
-  ["assignee", "Zuständig setzen"], ["team", "Gruppe setzen"], ["priority", "Priorität setzen"], ["category", "Kategorie setzen"],
+  ["assignee", "Zuständig setzen"], ["team", "Team setzen"], ["priority", "Priorität setzen"], ["category", "Kategorie setzen"],
   ["tag", "Tag hinzufügen"], ["note", "Interne Notiz schreiben"], ["reply", "Vorlage-Antwort an den Melder"], ["watcher", "Beobachter hinzufügen"],
-  ["status", "Status setzen"], ["notify", "Benachrichtigen (Person oder Gruppe)"], ["wait", "Warten, dann weiter wenn Bedingung noch gilt"],
+  ["status", "Status setzen"], ["notify", "Benachrichtigen (Person oder Team)"], ["wait", "Warten, dann weiter wenn Bedingung noch gilt"],
 ];
 const AUT_CONTRACT_KINDS = [["stundenpaket", "Stundenpaket"], ["flatrate", "Flatrate"], ["einzelabrechnung", "Einzelabrechnung"]];
 const AUT_SOURCE_LABELS = { ...SOURCE_LABELS, monitoring: "Alarm (Monitoring)" };
@@ -6311,7 +6333,7 @@ function autControl(spec, obj, ctx) {
   switch (spec.kind) {
     case "select": control = `<select ${key}>${spec.options.map(([v, l]) => opt(v, l, String(val) === String(v))).join("")}</select>`; break;
     case "customer": control = `<select ${key}>${customerOptionsHtml(val || "", { empty: "— Kunde wählen —" })}</select>`; break;
-    case "team": control = `<select ${key}>${teamOptionsHtml(val || "", { empty: spec.empty || "— Gruppe wählen —" })}</select>`; break;
+    case "team": control = `<select ${key}>${teamOptionsHtml(val || "", { empty: spec.empty || "— Team wählen —" })}</select>`; break;
     case "user": control = `<select ${key}>${userOptionsHtml(val || "", { empty: "— Person wählen —" })}</select>`; break;
     case "tag": control = `<select ${key}><option value="">— Tag wählen —</option>${tagsCache.map((t) => opt(t.id, t.name, String(val) === String(t.id))).join("")}</select>`; break;
     case "template": control = `<select ${key}><option value="">— Vorlage wählen —</option>${ctx.templates.map((t) => opt(t.id, t.title, String(val) === String(t.id))).join("")}</select>`; break;
@@ -6334,7 +6356,7 @@ function autFields(scope, obj, ctx) {
       case "contract": return [{ k: "mode", label: "Vertrag", kind: "select", options: [["vorhanden", "hat einen Vertrag"], ["keiner", "hat keinen Vertrag"], ["art", "hat einen Vertrag der Art …"]] }, ...(obj.mode === "art" ? [{ k: "kind", label: "Vertragsart", kind: "select", options: AUT_CONTRACT_KINDS }] : [])];
       case "category": return [{ k: "value", label: "Kategorie ist", kind: "text", list: "au-cats", maxlength: 60 }];
       case "priority": return [{ k: "value", label: "Priorität ist", kind: "select", options: prios }];
-      case "team": return [{ k: "teamId", label: "Gruppe ist", kind: "team", empty: "— ohne Gruppe —" }];
+      case "team": return [{ k: "teamId", label: "Team ist", kind: "team", empty: "— ohne Team —" }];
       case "source": return [{ k: "value", label: "Quelle ist", kind: "select", options: sources }];
       case "text": return [{ k: "field", label: "Suchen in", kind: "select", options: [["betreff", "Betreff"], ["text", "Text (und Kundenantwort)"], ["beides", "Betreff oder Text"]] }, { k: "contains", label: "enthält", kind: "text", maxlength: 200 }];
       case "status_since": return [{ k: "status", label: "Status ist", kind: "select", options: statuses }, { k: "hours", label: "seit mindestens (Stunden)", kind: "number", min: 1, max: 8760 }];
@@ -6344,7 +6366,7 @@ function autFields(scope, obj, ctx) {
   }
   switch (obj.type) {
     case "assignee": return [{ k: "username", label: "Zuständig", kind: "user" }];
-    case "team": return [{ k: "teamId", label: "Gruppe", kind: "team" }];
+    case "team": return [{ k: "teamId", label: "Team", kind: "team" }];
     case "priority": return [{ k: "value", label: "Priorität", kind: "select", options: prios }];
     case "category": return [{ k: "value", label: "Kategorie", kind: "text", list: "au-cats", maxlength: 60 }];
     case "tag": return [{ k: "tagId", label: "Tag", kind: "tag" }];
@@ -6352,7 +6374,7 @@ function autFields(scope, obj, ctx) {
     case "reply": return [{ k: "templateId", label: "Antwortvorlage", kind: "template" }];
     case "watcher": return [{ k: "username", label: "Beobachter", kind: "user" }];
     case "status": return [{ k: "value", label: "Status", kind: "select", options: statuses }];
-    case "notify": return [{ k: "teamId", label: "Gruppe benachrichtigen", kind: "team", empty: "— stattdessen eine Person —" }, ...(obj.teamId ? [] : [{ k: "username", label: "Person benachrichtigen", kind: "user" }])];
+    case "notify": return [{ k: "teamId", label: "Team benachrichtigen", kind: "team", empty: "— stattdessen eine Person —" }, ...(obj.teamId ? [] : [{ k: "username", label: "Person benachrichtigen", kind: "user" }])];
     default: return [{ k: "minutes", label: "Minuten warten", kind: "number", min: 1, max: 10080 }];
   }
 }
@@ -6438,13 +6460,13 @@ function autFlowProblem(state, trigger) {
     const s = state.steps[i];
     const at = `Aktion ${i + 1}`;
     if ((s.type === "assignee" || s.type === "watcher") && !s.username) return `${at}: Person wählen.`;
-    if (s.type === "team" && !Number(s.teamId)) return `${at}: Gruppe wählen.`;
+    if (s.type === "team" && !Number(s.teamId)) return `${at}: Team wählen.`;
     if (s.type === "category" && !String(s.value || "").trim()) return `${at}: Kategorie fehlt.`;
     if (s.type === "tag" && !Number(s.tagId)) return `${at}: Tag wählen.`;
     if (s.type === "note" && !String(s.text || "").trim()) return `${at}: Text der Notiz fehlt.`;
     if (s.type === "reply" && !Number(s.templateId)) return `${at}: Antwortvorlage wählen.`;
     if (s.type === "reply" && !s.toCustomer) return `${at}: „Geht an den Kunden“ bitte ausdrücklich bestätigen.`;
-    if (s.type === "notify" && !Number(s.teamId) && !s.username) return `${at}: Person oder Gruppe wählen.`;
+    if (s.type === "notify" && !Number(s.teamId) && !s.username) return `${at}: Person oder Team wählen.`;
     if (s.type === "wait" && !(Number(s.minutes) >= 1 && Number(s.minutes) <= 10080)) return `${at}: Wartezeit zwischen 1 und 10080 Minuten.`;
   }
   if (!state.steps.some((s) => s.type !== "wait")) return "Mindestens eine Aktion angeben.";

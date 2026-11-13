@@ -16,7 +16,7 @@
 <script src="/shared/links.js"></script>
 <script src="/shared/format.js"></script>
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20261002-e2">
+<link rel="stylesheet" href="/styles.css?v=20261113-w1t">
 <link rel="stylesheet" href="/dispatch.css?v=20261001-tl2">
 </head>
 <body>
@@ -71,12 +71,12 @@
         <div class="page-title-row"><div class="page-title"><div><div class="page-title-line"><h1>Service Desk</h1></div></div></div></div>
       </div>
       <nav class="tabs" id="view-tabs" aria-label="Reiter" hidden></nav>
-      <!-- Nur Einstellungsseiten: links die .side-nav, rechts der Inhalt (setSettingsNav in app.js); sonst ist
-           #page-body ein einfacher Block um #view. Serviceverträge, Auswertung, Stammdaten und Einstellungen
-           haben ihre alten Hash-Adressen behalten (#/contracts, #/report, #/stats, #/customers, #/admin,
-           #/verwaltung). -->
+      <!-- Einstellungen: die Unterseiten eines Bereichs als Pillen zwischen Kopf und Inhalt (setSettingsSub in app.js),
+           verborgen auf allen anderen Seiten. Serviceverträge und Auswertung haben ihre Hash-Adressen behalten
+           (#/contracts, #/report, #/stats, #/verwaltung); die Einstellungen liegen unter #/<bereich>/<unterseite>,
+           die früheren Adressen (#/admin, #/customers …) leiten weiter. -->
+      <nav class="tabs is-pills" id="settings-sub" aria-label="Bereich" hidden></nav>
       <div id="page-body">
-        <nav class="side-nav" id="settings-nav" aria-label="Einstellungen" hidden></nav>
         <div id="view"></div>
       </div>
       <!-- Laufende Stoppuhr: sitzt am unteren Rand, bleibt beim Wechsel der Ansicht stehen und
@@ -107,11 +107,11 @@
   <script src="/shared/print-brand.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/autosave.js?v=20260930-w5"></script>
+  <script src="/autosave.js?v=20261113-w1t"></script>
   <script src="/activities.js?v=20261001-w0"></script>
-  <script src="/planning.js?v=20261001-tl4"></script>
+  <script src="/planning.js?v=20261113-w1t"></script>
   <script src="/dispatch-core.js?v=20260930-w3"></script>
-  <script src="/dispatch.js?v=20261001-tl4"></script>
+  <script src="/dispatch.js?v=20261113-w1t"></script>
   <script src="/travel.js?v=20260930-w5"></script>
   <script src="/materials.js?v=20260929-w2"></script>
   <script src="/billing.js?v=20261001-tl2"></script>
@@ -127,22 +127,22 @@
   <script src="/shared/work-shell.js"></script>
   <!-- Reine Logik der Arbeitsfläche (window.ticketsWorkShell): Umfang, aktiver Eintrag, Reiter, Unternavigation.
        Vor app.js, das sie beim Rendern des Kopfes benutzt. Geprüft in test/work-shell-map.test.js. -->
-  <script src="/work-shell-map.js?v=20261113-or"></script>
-  <script src="/saved-views.js?v=20261001-tl4"></script>
+  <script src="/work-shell-map.js?v=20261113-w1t"></script>
+  <script src="/saved-views.js?v=20261113-w1t"></script>
   <script src="/reply-template-core.js?v=20261002-wD"></script>
-  <script src="/text-templates.js?v=20261002-wD"></script>
+  <script src="/text-templates.js?v=20261113-w1t"></script>
   <script src="/tasks.js?v=20261002-wD"></script>
-  <script src="/rmm-rules.js?v=20260930-w5"></script>
-  <script src="/mailboxes.js?v=20260930-w0c"></script>
+  <script src="/rmm-rules.js?v=20261113-w1t"></script>
+  <script src="/mailboxes.js?v=20261113-w1t"></script>
   <script src="/threecx.js?v=20260930-w4b"></script>
-  <script src="/ortung.js?v=20261113-or2"></script>
-  <script src="/api-webhooks.js?v=20261001-wA"></script>
-  <script src="/ai-triage-ui.js?v=20260930-w0c"></script>
+  <script src="/ortung.js?v=20261113-w1t"></script>
+  <script src="/api-webhooks.js?v=20261113-w1t"></script>
+  <script src="/ai-triage-ui.js?v=20261113-w1t"></script>
   <script src="/shared/handoff.js"></script>
   <script src="/device-card.js?v=20261002-e2"></script>
   <script src="/handoff-prefill.js"></script>
   <script src="/know-prompt-ui.js?v=20261002-wC"></script>
-  <script src="/app.js?v=20261113-or"></script>
+  <script src="/app.js?v=20261113-w1t"></script>
   <!-- Seitenleiste, Favoriten, Verlauf, Zahlen (Tickets-Leiste 2026-09-30). Nach app.js (api, can, appReady, PAGES). -->
   <script src="/work-shell-ui.js?v=20261113-or"></script>
 </body>

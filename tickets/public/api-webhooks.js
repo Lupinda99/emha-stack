@@ -144,7 +144,7 @@ function apiHooksHtml(d) {
       </div></td>
     </tr>`).join("");
   const notReady = d.webhooksReady === false
-    ? '<p class="callout callout-warn">! Webhooks sind noch nicht eingerichtet: auf dem Server fehlt der Schlüssel <span class="mono">TICKETS_WEBHOOK_KEY</span>. Ohne ihn lässt sich kein Webhook anlegen und nichts zustellen. Die Administration setzt ihn in der .env und startet den Service Desk neu.</p>'
+    ? '<p class="callout callout-warn">! Webhooks sind noch nicht eingerichtet: auf dem Server fehlt der Webhook-Schlüssel. Ohne ihn lässt sich kein Webhook anlegen und nichts zustellen. Die Administration richtet ihn ein; Die Schritte stehen im Handbuch unter „Einstellungen“.</p>'
     : "";
   const newBtn = (cls) => (d.webhooksReady === false ? "" : `<button type="button" class="${cls} apiw-new">${PLUS_ICON} Webhook anlegen</button>`);
   return `<section class="card admin-sec" data-sec="api-hooks">

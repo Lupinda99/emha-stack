@@ -118,7 +118,7 @@ async function openTextTemplatePicker(textarea, kind, ctx, opts = {}) {
     <h2>Textbaustein einfügen</h2>
     <form id="rt-form" class="stack" novalidate>
       ${empty
-        ? `<p class="muted">Noch keine Textbausteine dieser Art. Persönliche und Team-Bausteine legst du unter <a href="#/textvorlagen">Einstellungen → Textbausteine</a> an.</p>`
+        ? `<p class="muted">Noch keine Textbausteine dieser Art. Persönliche und Team-Bausteine legst du unter <a href="#/stammdaten/textbausteine">Einstellungen → Textbausteine</a> an.</p>`
         : `${field(`<label for="rt-pick">Textbaustein</label>`, `<select id="rt-pick" data-search>${group("personal")}${group("team")}</select>`, `<span class="hint">Suchen: Auswahl öffnen und tippen — Titel, Kürzel oder Kategorie. Im Textfeld geht auch <code>/kürzel</code> und Tab.</span>`)}
       <div class="field">
         <span class="field-label" id="rt-preview-label">Vorschau</span>
@@ -231,7 +231,7 @@ async function renderTextTemplatesPage() {
     return `<section class="card" aria-labelledby="h-tt-${scope}">
       <div class="card-head"><h2 id="h-tt-${scope}">${scope === "personal" ? "Meine Textbausteine" : "Team-Textbausteine"}</h2><span class="muted">${rows.length}</span></div>
       <p class="muted">${escapeHtml(intro)}</p>
-      ${rows.length === 0 ? `<p class="muted">Noch keine Textbausteine.</p>` : `<div class="table-wrap"><table class="data-table is-cards tt-table"><caption class="sr-only">${escapeHtml(s.label)}e Textbausteine</caption>
+      ${rows.length === 0 ? `<p class="muted">Noch keine Textbausteine. Mit „Textbaustein anlegen“ oben rechts entsteht der erste.</p>` : `<div class="table-wrap"><table class="data-table is-cards tt-table"><caption class="sr-only">${escapeHtml(s.label)}e Textbausteine</caption>
         <thead><tr><th scope="col">Titel</th><th scope="col">Art</th><th scope="col">Kürzel</th><th scope="col">Text</th><th scope="col" class="num">Eingefügt</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${rows.map(textTemplateRowHtml).join("")}</tbody>
       </table></div>`}

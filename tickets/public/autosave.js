@@ -309,6 +309,12 @@ function wireAutosaveForm(form, { validate = () => "", save, statusEl = null, de
   return saver;
 }
 
+// Statuszeile unter einem Einstellungsformular mit Autosave (ohne Speichern-Knopf): ein Speichermodell für alle
+// Einstellungsseiten des Service Desk (Audit B, 2026-11-13). Das Skript setzt Text und Zustand nach jedem Speichern.
+function autosaveNoteHtml(id) {
+  return `<div class="actions"><span class="autosave-status" id="${id}" role="status" aria-live="polite">Änderungen werden automatisch gespeichert.</span></div>`;
+}
+
 // Fußzeile eines Bearbeiten-Dialogs mit Autosave: Statuszeile + „Fertig" (statt Speichern/Abbrechen).
 function autosaveActionsHtml(id) {
   return `<div class="actions"><span class="autosave-status" id="${id}-status" role="status" aria-live="polite">Änderungen werden automatisch gespeichert.</span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>`;
