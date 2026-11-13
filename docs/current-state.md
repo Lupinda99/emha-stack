@@ -270,14 +270,14 @@ doku/schema.sql         23 KB
 
 | Service | Image / Build | Netze | DB | Volume |
 |---|---|---|---|---|
-| caddy | `caddy:2-alpine` | web | – | caddy_data, caddy_config |
-| postgresql | `postgres:16-alpine` | **internal** | – | pg_data |
+| caddy | `caddy:2.11.9-alpine` | web | – | caddy_data, caddy_config |
+| postgresql | `postgres:16.16-alpine` | **internal** | – | pg_data |
 | authentik-server | `ghcr.io/goauthentik/server:2026.8.3` | internal, web | authentik | authentik_media/templates |
 | authentik-worker | dito | internal, web | authentik | + authentik_certs |
-| dashboard | `caddy:2-alpine` (statisch) | web | – | – |
-| pass | `caddy:2-alpine` (statisch) | web | – | – |
-| authbrand | `caddy:2-alpine` (statisch) | web | – | – |
-| shared | `caddy:2-alpine` (statisch) | web | – | – |
+| dashboard | `caddy:2.11.9-alpine` (statisch) | web | – | – |
+| pass | `caddy:2.11.9-alpine` (statisch) | web | – | – |
+| authbrand | `caddy:2.11.9-alpine` (statisch) | web | – | – |
+| shared | `caddy:2.11.9-alpine` (statisch) | web | – | – |
 | doku | build `./doku` | internal, web | doku | doku_uploads |
 | know | build `./know` | internal, web | know | know_uploads |
 | go | build `./go` | internal, web | go | – |
