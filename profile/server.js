@@ -26,13 +26,23 @@ async function initDb(pool) {
   await pool.query(schema);
 }
 
+// Verliert ein Leerlauf-Client die Verbindung (Postgres-Neustart, Netzabbruch), feuert der Pool 'error'.
+// Ohne Handler beendet dieses Ereignis den ganzen Prozess. Protokollieren reicht: der Pool verwirft den
+// kaputten Client und baut beim nächsten Query eine neue Verbindung auf.
+function guardPool(pool) {
+  pool.on("error", (err) => {
+    console.error("profile: Postgres-Verbindung im Leerlauf verloren (wird beim nächsten Zugriff neu aufgebaut):", err && err.message);
+  });
+  return pool;
+}
+
 function start() {
-  const pool = new Pool({
+  const pool = guardPool(new Pool({
     host: process.env.PGHOST || "postgresql",
     user: process.env.PGUSER || "profile",
     password: process.env.PGPASSWORD,
     database: process.env.PGDATABASE || "profile",
-  });
+  }));
   const app = createApp({ pool });
   const settingsClient = createSettingsClient();
 
@@ -70,4 +80,4 @@ function start() {
 
 if (require.main === module) start();
 
-module.exports = { createApp, initDb, start, syncWithDirectory };
+module.exports = { createApp, initDb, start, syncWithDirectory, guardPool };

@@ -176,7 +176,7 @@ details.roles-app { padding: 0; }
 }
 
 /* Benutzer-Panel: „Stammdaten“ klebte ohne Abstand unter der Zeile „Letzter Login“. */
-dl.facts + form.su-section { margin-top: var(--space-5); }
+dl.facts + form.su-panel-form { margin-top: var(--space-5); }
 
 /* Microsoft 365: Umleitungs-URI in voller Breite, damit die Adresse nicht abgeschnitten wird. */
 #f-m365-redirect { min-width: 0; width: 100%; max-width: none; text-overflow: clip; }

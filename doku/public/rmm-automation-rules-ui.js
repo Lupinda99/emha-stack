@@ -1,4 +1,4 @@
-// RMM › Konfiguration › Automatik (#/rmm/automatik): Regeln „Ereignis → Bedingung → Aktionen“
+// RMM-Einstellungen › Automatisierung › Automatik (#/rmm/automatik): Regeln „Ereignis → Bedingung → Aktionen“
 // (Paket P5 automation, Migration 075; Server: automation-routes.js, lib/automation-engine.js).
 //
 // Liste mit Auslöser, Aktionen als Wörtern, aktiv/aus, letztem Lauf, Läufen und Fehlern der letzten

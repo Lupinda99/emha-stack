@@ -92,7 +92,7 @@
       refresh();
     });
 
-    const guard = (ev) => { if (dirty) { ev.preventDefault(); ev.returnValue = ""; } };
+    const guard = (ev) => { if (dirty && form.isConnected !== false) { ev.preventDefault(); ev.returnValue = ""; } };
     window.addEventListener("beforeunload", guard);
     const handle = {
       isDirty: () => dirty && form.isConnected !== false,

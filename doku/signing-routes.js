@@ -133,7 +133,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!p) return;
     const out = await signing.versionSigning(pool, { ...p, user: currentUser(req) });
     if (!out) return res.status(404).json({ error: "Skriptversion nicht gefunden." });
-    if (!out.payload) return res.status(409).json({ error: "Du hast keinen Signierschlüssel in der Vertrauensliste (RMM › Konfiguration › Signierschlüssel)." });
+    if (!out.payload) return res.status(409).json({ error: "Du hast keinen Signierschlüssel in der Vertrauensliste (RMM › RMM-Einstellungen › Erweitert › Signierschlüssel)." });
     res.json(out);
   });
 

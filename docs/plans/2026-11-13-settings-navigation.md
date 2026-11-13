@@ -56,10 +56,8 @@ fallen auf den ersten sichtbaren Bereich zurück. Die Adresse wird per `replaceS
 ## Bewusst nicht in diesem Paket
 
 - Geschäftszeiten und Signatur mit tickets zusammenlegen (eigener Auftrag).
-- Benutzer-Panel auf einen Speichern-Knopf umstellen (drei Knöpfe: Stammdaten, App-Zugang, Rollen). Die gemeinsame Leiste
-  (`shared/save-bar.js`) steht bereit, das Panel ist ein eigener Umbau.
 - Rollen-Editor nutzt weiter seine eigene klebende Leiste (gleiches Aussehen), nicht die gemeinsame Komponente.
-- Microsoft 365 und Chat-Kanäle speichern weiter über Dialog/Knopf im eigenen Formular.
+- Chat-Kanäle und Abrechnungs-Exportvorlagen speichern weiter im Dialog (Dialogform wie in tickets).
 - Eingangsschalter „Eingehende Mails als Tickets übernehmen“ bleibt in E-Mail (Verschiebung nach tickets wäre app-übergreifend).
 
 ## Speichermuster
@@ -67,3 +65,15 @@ fallen auf den ersten sichtbaren Bereich zurück. Die Adresse wird per `replaceS
 Formulare: schwebende Leiste „Ungespeicherte Änderungen · Verwerfen · Speichern“ (`shared/save-bar.js`, Katalog `shared/design.html`).
 Schalter und Listen, die sofort wirken (Benachrichtigungs-Vorgaben, Tags, Zusatzfelder, Logo): Autosave mit Hinweis.
 Beim Bereichswechsel mit ungespeicherten Änderungen fragt settings nach.
+
+## Nachzug Integration (2026-11-13)
+
+- Benutzer-Panel: Stammdaten, App-Zugang und Rollen sind ein Formular mit der gemeinsamen Speichern-Leiste; gespeichert
+  wird nur der geänderte Teil (je Teil weiter eigener Endpunkt). Schließen mit ungespeicherten Änderungen fragt nach.
+- Microsoft 365 › App-Registrierung: Speichern über die Leiste; „Anmeldung testen“ bleibt ein eigener Knopf.
+- System › Schlüsselrotation ist für jeden Administrator sichtbar; die Karte „Verschlüsselung der Geheimnisse“
+  (Jetzt umschlüsseln) hängt nicht mehr am Rotationsprotokoll, nur der Rotationsstand.
+- Alle Apps: Adressen von tickets und doku auf die neue Gliederung umgestellt (Ortung ergänzt);
+  `scripts/test/settings-index-routes.test.js` prüft jede Adresse gegen die Routen-Tabellen.
+- Dashboard: Filter heißt wieder „Werkzeuge“ und zeigt dieselben Apps wie das Menü „Werkzeuge“ (Quelle TOOLBOX in
+  `shared/app-shell.js`, zur Laufzeit `stackShell.toolboxSlugs()`).

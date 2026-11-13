@@ -2013,6 +2013,12 @@
     followCustomer: followCustomer,
     toast: toast,
     refreshNav: refreshNav,
+    // Die Apps des Menüs „Werkzeuge“ (ohne Rechtefilter): das Dashboard gruppiert seinen Filter „Werkzeuge“
+    // danach, damit Filterzähler und Menü dieselbe Menge zeigen.
+    toolboxSlugs: function () {
+      return TOOLBOX.filter(function (m) { return ACCOUNT_APPS.indexOf(m.slug) < 0; }).map(function (m) { return m.slug; })
+        .concat(extraServerModules().map(function (m) { return m.slug; }));
+    },
   };
   Object.defineProperty(shellApi, "apiAvailable", {
     enumerable: true,

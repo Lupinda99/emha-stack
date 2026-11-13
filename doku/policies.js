@@ -158,7 +158,7 @@ const SETTINGS = {
   // „enforce" setzt policy-routes.js nur mit mindestens zwei aktiven Schlüsseln in der Liste.
   signedCommands:   { group: "Sicherheit", label: "Signierte Befehle", type: "enum", values: ["off", "warn", "enforce"], default: "off", agent: true,
                       valueLabels: { off: "aus", warn: "warnen (unsignierte melden)", enforce: "erzwingen (nur signierte)" },
-                      help: "Skripte, PowerShell/CMD, Terminal, Dateien, Registry, Fernsteuerung einrichten und Neustarts von Servern nur mit der Signatur eines Technikers (Windows Hello oder Sicherheitsschlüssel). Prüft der Agent ab Version 2.8; „erzwingen“ braucht mindestens zwei aktive Schlüssel in der hochgeladenen Vertrauensliste (RMM › Konfiguration › Signierschlüssel)." },
+                      help: "Skripte, PowerShell/CMD, Terminal, Dateien, Registry, Fernsteuerung einrichten und Neustarts von Servern nur mit der Signatur eines Technikers (Windows Hello oder Sicherheitsschlüssel). Prüft der Agent ab Version 2.8; „erzwingen“ braucht mindestens zwei aktive Schlüssel in der hochgeladenen Vertrauensliste (RMM › RMM-Einstellungen › Erweitert › Signierschlüssel)." },
   // Seit Agent 2.6 (Kap. 100): Wiederherstellung.
   bitlockerBackup:  { group: "Sicherheit", label: "BitLocker-Wiederherstellungsschlüssel sichern", type: "bool", default: true, agent: true,
                       help: "Verschlüsselt in der Doku, sichtbar nur mit Recht auf Kennwörter; jeder Abruf steht im Verlauf." },

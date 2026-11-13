@@ -40,7 +40,7 @@ class Refusal extends Error {
 function agentRefusal(a) {
   if (a.status === "revoked" || a.retired_at) return new Refusal(409, "Der Agent ist außer Betrieb genommen.", { reason: "retired" });
   if (a.status === "quarantined") {
-    return new Refusal(409, "Der Agent steht in Quarantäne und lässt sich erst nach der Freigabe verknüpfen (RMM › Konfiguration › Freigaben).", { reason: "quarantined" });
+    return new Refusal(409, "Der Agent steht in Quarantäne und lässt sich erst nach der Freigabe verknüpfen (RMM › RMM-Einstellungen › Geräte › Agent-Freigaben).", { reason: "quarantined" });
   }
   if (a.status !== "active") return new Refusal(409, "Der Agent ist nicht aktiv.", { reason: "inactive" });
   if (a.general_device_id) return new Refusal(409, "Der Agent ist schon mit einem Gerät verknüpft.", { reason: "linked" });

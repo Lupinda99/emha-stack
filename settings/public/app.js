@@ -726,7 +726,7 @@
     window.stackSaveBar.attach(form, { onSave: save, onDiscard: () => renderMail() });
   }
 
-  // --- Benutzer (Teil B) ----------------------------------------------------------------------- ---------------------------------------------------------------
+  // --- Benutzer (Teil B) ---------------------------------------------------------------------------
   let usersScript = null;
   function loadUsersScript() {
     if (window.settingsUsers) return Promise.resolve(true);
@@ -734,7 +734,7 @@
     if (!usersScript) {
       usersScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/users.js?v=20260930-w4";
+        s.src = "/users.js?v=20261113-w1";
         s.onload = () => resolve(!!window.settingsUsers);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -749,7 +749,7 @@
     if (!rolesScript) {
       rolesScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/roles.js?v=20260928-d1";
+        s.src = "/roles.js?v=20261113-w1";
         s.onload = () => resolve(!!window.settingsRoles);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -819,7 +819,7 @@
     if (!m365Script) {
       m365Script = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/m365.js?v=20260929-fg1";
+        s.src = "/m365.js?v=20261113-w1";
         s.onload = () => resolve(!!window.settingsM365);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -843,7 +843,7 @@
     if (!systemScript) {
       systemScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/system.js?v=20261001-sh";
+        s.src = "/system.js?v=20261113-w1";
         s.onload = () => resolve(!!window.settingsSystem);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -852,11 +852,9 @@
     return systemScript;
   }
   // Verschlüsselung der Geheimnisse (vorher doppelt unter „E-Mail“) gehört zur Schlüsselrotation.
+  // Der Bereich steht jedem Administrator offen (sonst wäre „Jetzt umschlüsseln“ ohne Rotationsprotokoll
+  // unerreichbar); der Rotationsstand kommt nur dazu, wenn der Server das Protokoll meldet.
   async function renderSystem() {
-    if (!(await loadSystemScript())) {
-      view.innerHTML = '<p class="field-error">Der Bereich System konnte nicht geladen werden.</p>';
-      return;
-    }
     const mail = await api("/api/mail").catch(() => null);
     view.innerHTML = '<div class="stack-lg"><div id="enc-box"></div><div id="rot-box"></div></div>';
     if (mail && mail.encryption) {
@@ -864,7 +862,16 @@
       const rekeyBtn = document.getElementById("btn-rekey");
       if (rekeyBtn) rekeyBtn.addEventListener("click", runRekey);
     }
-    await window.settingsSystem.render(document.getElementById("rot-box"), { api, escapeHtml });
+    const rot = document.getElementById("rot-box");
+    if (!me.secretRotation) {
+      rot.innerHTML = '<p class="muted small">Der Rotationsstand erscheint hier, sobald das Rotationsprotokoll auf dem Server eingebunden ist.</p>';
+      return;
+    }
+    if (!(await loadSystemScript())) {
+      rot.innerHTML = '<p class="field-error">Der Rotationsstand konnte nicht geladen werden.</p>';
+      return;
+    }
+    await window.settingsSystem.render(rot, { api, escapeHtml });
   }
 
   async function renderUsers() {
@@ -1371,7 +1378,7 @@
     if (!protokollScript) {
       protokollScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/protokoll.js?v=20261002-e2";
+        s.src = "/protokoll.js?v=20261113-w1";
         s.onload = () => resolve(!!window.settingsProtokoll);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);

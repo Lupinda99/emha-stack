@@ -27,11 +27,18 @@ test("Gruppen laut Auftrag: Firma · Kommunikation · Zugänge · Integrationen 
   assert.equal(group("m365"), "Integrationen");
 });
 
-test("Chat und System: Rechte und Bedingung wie vor dem Umbau", () => {
+test("Chat und System: nur für Administratoren; „Jetzt umschlüsseln“ auch ohne Rotationsprotokoll erreichbar", () => {
   const chat = idx.SECTIONS.find((s) => s.id === "chat");
   assert.ok(chat.admin && chat.title === "Chat-Kanäle");
+  // Die Verschlüsselungskarte (früher unter E-Mail, immer sichtbar) liegt jetzt im Bereich System. Hinge der
+  // ganze Bereich am Rotationsprotokoll, wäre das Umschlüsseln ohne Protokoll unerreichbar: nur der
+  // Rotationsteil hängt daran.
   const sys = idx.SECTIONS.find((s) => s.id === "system");
-  assert.ok(sys.admin && sys.needs === "secretRotation");
+  assert.ok(sys.admin);
+  assert.equal(sys.needs, undefined);
+  const fn = /async function renderSystem\(\) \{[\s\S]*?\n  \}\n/.exec(appJs)[0];
+  assert.match(fn, /btn-rekey/);
+  assert.match(fn, /if \(!me\.secretRotation\)/);
 });
 
 test("Begriffe: „Benutzer“ statt „Benutzer & Rechte“, Rollen als Unterbereich von Benutzer", () => {

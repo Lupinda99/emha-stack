@@ -186,7 +186,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
         const active = await signing.enforceKeyCount(pool);
         if (active < 2) {
           return res.status(400).json({
-            error: `„Signierte Befehle: erzwingen“ braucht mindestens zwei aktive Schlüssel in der hochgeladenen Vertrauensliste (jetzt: ${active}). Zweiten Schlüssel registrieren (RMM › Konfiguration › Signierschlüssel), Liste neu signieren und hochladen — oder zunächst „warnen“ wählen.`,
+            error: `„Signierte Befehle: erzwingen“ braucht mindestens zwei aktive Schlüssel in der hochgeladenen Vertrauensliste (jetzt: ${active}). Zweiten Schlüssel registrieren (RMM › RMM-Einstellungen › Erweitert › Signierschlüssel), Liste neu signieren und hochladen — oder zunächst „warnen“ wählen.`,
             field: "signedCommands", activeKeys: active,
           });
         }
@@ -195,7 +195,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
       if (after.signedCommands !== prevMode && signing.MODE_RANK[after.signedCommands] < signing.MODE_RANK[minMode]) {
         const word = (m) => signing.MODE_WORDS[m] || m;
         return res.status(400).json({
-          error: `„Signierte Befehle: ${word(after.signedCommands)}“ wirkt nicht: die offline signierte Vertrauensliste verlangt mindestens „${word(minMode)}“ — die Agenten ab 2.8 prüfen so streng, egal was die Richtlinie sagt. „${word(minMode)}“ wählen oder das Feld leer lassen (geerbt). Senken geht nur mit einer neu signierten Liste (RMM › Konfiguration › Signierschlüssel).`,
+          error: `„Signierte Befehle: ${word(after.signedCommands)}“ wirkt nicht: die offline signierte Vertrauensliste verlangt mindestens „${word(minMode)}“ — die Agenten ab 2.8 prüfen so streng, egal was die Richtlinie sagt. „${word(minMode)}“ wählen oder das Feld leer lassen (geerbt). Senken geht nur mit einer neu signierten Liste (RMM › RMM-Einstellungen › Erweitert › Signierschlüssel).`,
           field: "signedCommands", minMode,
         });
       }

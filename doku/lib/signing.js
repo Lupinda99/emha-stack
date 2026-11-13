@@ -121,7 +121,7 @@ function gateReason({ mode, required, kind, agentVersion, versionSigned = false,
     return `Agent zu alt für signierte Befehle (${agentVersion || "unbekannt"}, nötig ${commandState.SIGNED_MIN_AGENT}) — im Modus „Signierte Befehle: erzwingen" bekommt er keine signaturpflichtigen Befehle.`;
   }
   if (kind === "script" && !versionSigned) {
-    return `Skriptversion nicht signiert${versionReason ? ` (${versionReason})` : ""} — im Modus „Signierte Befehle: erzwingen" führt das Gerät sie nicht aus. Version signieren: RMM › Konfiguration › Skripte.`;
+    return `Skriptversion nicht signiert${versionReason ? ` (${versionReason})` : ""} — im Modus „Signierte Befehle: erzwingen" führt das Gerät sie nicht aus. Version signieren: RMM › RMM-Einstellungen › Automatisierung › Skriptbibliothek.`;
   }
   return null;
 }
@@ -188,8 +188,8 @@ function decideCommand({ mode, agentVersion, machineGuid, human, capable, usable
   }
   if (!usableKeys.length) {
     return enforce
-      ? refuse("Signatur nötig: kein Signierschlüssel in der Vertrauensliste. Unter RMM › Konfiguration › Signierschlüssel einen Schlüssel registrieren und die Vertrauensliste neu signieren lassen.")
-      : unsigned("Unsigniert gesendet: du hast keinen Signierschlüssel in der Vertrauensliste (RMM › Konfiguration › Signierschlüssel).");
+      ? refuse("Signatur nötig: kein Signierschlüssel in der Vertrauensliste. Unter RMM › RMM-Einstellungen › Erweitert › Signierschlüssel einen Schlüssel registrieren und die Vertrauensliste neu signieren lassen.")
+      : unsigned("Unsigniert gesendet: du hast keinen Signierschlüssel in der Vertrauensliste (RMM › RMM-Einstellungen › Erweitert › Signierschlüssel).");
   }
   return { action: "await", allow: [...usableKeys] };
 }

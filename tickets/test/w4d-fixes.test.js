@@ -14,14 +14,18 @@ function fn(name) {
   return src.slice(at, end + 3);
 }
 function sandbox(hash, extra = "") {
-  const ctx = vm.createContext({ location: { hash }, URLSearchParams, TABS: ["tickets", "angebote", "projekte", "abrechnung", "new"], escapeHtml: (x) => String(x), meta: { categories: [] } });
+  const ctx = vm.createContext({ location: { hash }, URLSearchParams, TABS: ["tickets", "angebote", "projekte", "abrechnung", "new"], escapeHtml: (x) => String(x), meta: { categories: [] }, window: { ticketsWorkShell: require("../public/work-shell-map.js") } });
   vm.runInContext(`${fn("parseHash")}\n${fn("categoryOptionsHtml")}\n${extra}`, ctx);
   return ctx;
 }
 
 test("F7: #/angebote/6 öffnet dasselbe wie #/angebote?id=6", () => {
   const p = JSON.parse(JSON.stringify(sandbox("#/angebote/6").parseHash()));
-  assert.deepEqual(p, { tab: "angebote", id: null, query: "id=6" });
+  assert.deepEqual(p, { tab: "angebote", sub: "", id: null, query: "id=6" });
+  // Einstellungsbereiche: das zweite Segment ist die Unterseite, keine Kennung (W1-T).
+  const set = sandbox("#/eingang/telefonie").parseHash();
+  assert.equal(set.sub, "telefonie");
+  assert.equal(set.id, null);
   assert.equal(new URLSearchParams(sandbox("#/angebote?id=6").parseHash().query).get("id"), "6");
   assert.equal(sandbox("#/angebote/6?version=2").parseHash().query, "id=6&version=2");
   assert.equal(sandbox("#/angebote/6?id=9").parseHash().query, "id=9", "ausdrückliches id= gewinnt");

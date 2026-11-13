@@ -54,7 +54,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const mode = await signing.libraryMode(pool, customerId || null);
     if (mode !== "enforce") return { mode };
     if ((await signing.usableKeys(pool, currentUser(req))).length) return { mode };
-    return { mode, error: "Signatur nötig: in einer Richtlinie gilt „Signierte Befehle: erzwingen“, und du hast keinen Signierschlüssel in der Vertrauensliste. Unter RMM › Konfiguration › Signierschlüssel einen registrieren und die Liste neu signieren lassen." };
+    return { mode, error: "Signatur nötig: in einer Richtlinie gilt „Signierte Befehle: erzwingen“, und du hast keinen Signierschlüssel in der Vertrauensliste. Unter RMM › RMM-Einstellungen › Erweitert › Signierschlüssel einen registrieren und die Liste neu signieren lassen." };
   }
   // Nach dem Veröffentlichen: Nutzlast zum Signieren (wenn der Benutzer einen Schlüssel hat), sonst in
   // „warnen" ein Hinweis.

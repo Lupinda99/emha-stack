@@ -337,18 +337,26 @@
         .filter((r) => !r.isDefault)
         .map((r) => `<label class="check"><input type="checkbox" name="role" value="${r.id}" ${mine.has(r.id) ? "checked" : ""} ${readonly ? "disabled" : ""}> <span>${esc(r.name)}${r.description ? `<span class="su-hint">${esc(r.description)}</span>` : ""}</span></label>`)
         .join("");
-      return `<form class="su-section su-roles-form stack" novalidate>
+      return `<section class="su-section su-roles-form stack">
           <h3>Rollen</h3>
           <p class="hint">Rollen regeln, was der Benutzer in den Apps tun darf (Abrechnung, Passwörter, RMM …). Die Rollen selbst stellst du unter Benutzer › <a href="#/benutzer/rollen">Rollen</a> ein.</p>
           <div class="su-roles">${boxes || '<p class="muted">Noch keine Rollen angelegt.</p>'}</div>
           <div class="su-effective-box"><p class="muted">Lädt …</p></div>
-          ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Rollen speichern</button></div>'}
-        </form>`;
+        </section>`;
     }
 
     // --- Panel: Benutzer anlegen / bearbeiten -------------------------------------------------
-    function closePanel() {
+    async function closePanel() {
       if (!panel) return;
+      // Ungespeicherte Änderungen im Panel (gemeinsame Speichern-Leiste): erst nachfragen.
+      if (panel.saveBar && panel.saveBar.isDirty() && window.stackDialog &&
+        !(await window.stackDialog.confirm("Die Änderungen an diesem Benutzer sind noch nicht gespeichert. Panel trotzdem schließen?", { title: "Änderungen verwerfen?", confirmLabel: "Verwerfen und schließen" }))) return;
+      removePanel();
+    }
+    // Sofort entfernen, ohne Nachfrage (Neuaufbau nach dem Speichern, Wechsel zu einem anderen Benutzer).
+    function removePanel() {
+      if (!panel) return;
+      if (panel.saveBar) panel.saveBar.detach();
       panel.overlay.remove();
       panel.el.remove();
       panel = null;
@@ -457,7 +465,7 @@
 
     // resultHtml: Meldung, die oben im Panel stehen soll (z. B. Einladungslink nach dem Anlegen).
     function openPanel(user, opener, resultHtml) {
-      closePanel();
+      removePanel();
       if (!state.data) return;
       const isNew = !user;
       const me = state.data.me;
@@ -495,19 +503,19 @@
                   <div><dt>Status</dt><dd>${statusCell(user)}</dd></div>
                   <div><dt>Letzter Login</dt><dd>${esc(fmtDate(user.lastLogin))}</dd></div>
                 </dl>
-                <form class="su-section su-edit stack" novalidate>
+                <form class="su-panel-form stack" novalidate>
+                <section class="su-section su-edit stack">
                   <h3>Stammdaten</h3>
                   ${fieldHtml("su-f-name", "Name", user.name, readonly ? "disabled" : 'autocomplete="off"')}
                   ${fieldHtml("su-f-email", "E-Mail", user.email, readonly ? "disabled" : 'type="email" autocomplete="off"')}
-                  ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Stammdaten speichern</button></div>'}
-                </form>
-                <form class="su-section su-access stack" novalidate>
+                </section>
+                <section class="su-section su-access stack">
                   <h3>App-Zugang</h3>
                   <p class="hint">Welche Apps der Benutzer öffnen darf. Was er darin tun darf, regeln die Rollen.</p>
                   ${modulesHtml(user, readonly)}
-                  ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">App-Zugang speichern</button></div>'}
-                </form>
+                </section>
                 ${rolesFormHtml(user, readonly)}
+                </form>
                 ${
                   readonly
                     ? ""
@@ -586,52 +594,65 @@
         return;
       }
 
+      // Stammdaten, App-Zugang und Rollen: ein Formular, eine Speichern-Leiste (shared/save-bar.js). Gespeichert
+      // wird nur der Teil, der sich geändert hat — jeder Teil hat weiter seinen eigenen Endpunkt und seine Prüfung.
+      const panelForm = el.querySelector(".su-panel-form");
       const edit = el.querySelector(".su-edit");
-      if (edit && !readonly) {
-        edit.addEventListener("submit", (e) => {
-          e.preventDefault();
-          busy(edit.querySelector('button[type="submit"]'), async () => {
-            const body = { name: edit.querySelector("#su-f-name").value, email: edit.querySelector("#su-f-email").value };
-            const r = await api(`/${user.pk}`, { method: "PATCH", body });
-            showFieldErrors(el, {});
-            toast("Stammdaten gespeichert.");
-            panel.user = await afterChange(r.user);
-            el.querySelector("#su-panel-title").textContent = panel.user.name || panel.user.username;
-            setResult('<div class="callout callout-ok" role="status">✓ Stammdaten gespeichert.</div>');
-          });
-        });
-      }
       const access = el.querySelector(".su-access");
-      if (access && !readonly) {
-        access.addEventListener("submit", (e) => {
-          e.preventDefault();
-          busy(access.querySelector('button[type="submit"]'), async () => {
-            const r = await api(`/${user.pk}/access`, { method: "PUT", body: readAccess(access) });
-            toast("App-Zugang gespeichert.");
-            panel.user = await afterChange(r.user);
-            setResult('<div class="callout callout-ok" role="status">✓ App-Zugang gespeichert. Er gilt ab der nächsten Anmeldung bzw. Sitzungserneuerung.</div>');
-          });
+      const rolesForm = el.querySelector(".su-roles-form");
+      const fieldsOf = (sec) => (sec ? sec.querySelectorAll("input, select, textarea") : []);
+      const snap = (sec) => window.stackSaveBar.snapshot(fieldsOf(sec));
+      const showEffective = (eff) => {
+        const box = rolesForm && rolesForm.querySelector(".su-effective-box");
+        if (box) box.innerHTML = effectiveHtml(eff, user.admin || user.superuser);
+      };
+      if (rolesForm) {
+        rolesApi(`/user/${encodeURIComponent(user.username)}`).then((r) => showEffective(r.effective)).catch(() => {
+          const box = rolesForm.querySelector(".su-effective-box");
+          if (box) box.innerHTML = "";
         });
       }
-      const rolesForm = el.querySelector(".su-roles-form");
-      if (rolesForm) {
-        const box = rolesForm.querySelector(".su-effective-box");
-        const showEffective = (eff) => { box.innerHTML = effectiveHtml(eff, user.admin || user.superuser); };
-        rolesApi(`/user/${encodeURIComponent(user.username)}`).then((r) => showEffective(r.effective)).catch(() => { box.innerHTML = ""; });
-        if (!readonly) {
-          rolesForm.addEventListener("submit", (e) => {
-            e.preventDefault();
-            busy(rolesForm.querySelector('button[type="submit"]'), async () => {
+      if (panelForm && !readonly && window.stackSaveBar) {
+        const base = { edit: snap(edit), access: snap(access), roles: snap(rolesForm) };
+        const save = async () => {
+          const done = [];
+          try {
+            if (edit && snap(edit) !== base.edit) {
+              const body = { name: edit.querySelector("#su-f-name").value, email: edit.querySelector("#su-f-email").value };
+              const r = await api(`/${user.pk}`, { method: "PATCH", body });
+              showFieldErrors(el, {});
+              panel.user = await afterChange(r.user);
+              el.querySelector("#su-panel-title").textContent = panel.user.name || panel.user.username;
+              base.edit = snap(edit);
+              done.push("Stammdaten");
+            }
+            if (access && snap(access) !== base.access) {
+              const r = await api(`/${user.pk}/access`, { method: "PUT", body: readAccess(access) });
+              panel.user = await afterChange(r.user);
+              base.access = snap(access);
+              done.push("App-Zugang (gilt ab der nächsten Anmeldung bzw. Sitzungserneuerung)");
+            }
+            if (rolesForm && snap(rolesForm) !== base.roles) {
               const roleIds = [...rolesForm.querySelectorAll('input[name="role"]:checked')].map((i) => Number(i.value));
               const r = await rolesApi(`/user/${encodeURIComponent(user.username)}`, { method: "PUT", body: { roleIds } });
               showEffective(r.effective);
               state.roles = await rolesApi("").catch(() => state.roles);
               renderList();
-              toast("Rollen gespeichert.");
-              setResult('<div class="callout callout-ok" role="status">✓ Rollen gespeichert. Die Apps übernehmen sie innerhalb einer Minute.</div>');
-            });
-          });
-        }
+              base.roles = snap(rolesForm);
+              done.push("Rollen (die Apps übernehmen sie innerhalb einer Minute)");
+            }
+          } catch (err) {
+            if (err.fields) showFieldErrors(el, err.fields);
+            const saved = done.length ? ` Gespeichert wurde bereits: ${done.join(", ")}.` : "";
+            setResult(`<div class="callout callout-danger" role="alert">! ${esc(err.message)}${esc(saved)}</div>`);
+            throw err; // die Leiste bleibt offen
+          }
+          if (done.length) {
+            toast("Gespeichert.");
+            setResult(`<div class="callout callout-ok" role="status">✓ Gespeichert: ${esc(done.join(", "))}.</div>`);
+          }
+        };
+        panel.saveBar = window.stackSaveBar.attach(panelForm, { onSave: save, onDiscard: () => { panel.saveBar.detach(); panel.saveBar = null; openPanel(panel.user, opener); } });
       }
       const resetBtn = el.querySelector(".su-reset-pw");
       if (resetBtn) {
@@ -664,7 +685,7 @@
     }
 
     load();
-    return { reload: load, destroy: closePanel };
+    return { reload: load, destroy: removePanel };
   }
 
   window.settingsUsers = { render, _suggestUsername: suggestUsername };

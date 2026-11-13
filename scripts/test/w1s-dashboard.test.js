@@ -18,12 +18,20 @@ test("App-Raster: keine Kacheln für Profil und Einstellungen (sie bleiben im Ko
   assert.match(html, /data-link="app:settings">Einstellungen/);
 });
 
-test("Filter „Werkzeuge 8“ gegen Menü „Werkzeuge“ mit 11: der Filter heißt anders und zählt nur Kacheln, die es gibt", () => {
-  assert.doesNotMatch(html, /data-filter="tools"[^>]*>Werkzeuge/);
-  assert.match(html, /data-filter="tools"[^>]*>Hilfsmittel/);
-  assert.match(js, /tools: "Hilfsmittel"/);
-  const tools = html.split('<article class="app-card"').slice(1).filter((a) => /data-group="tools"/.test(a.slice(0, 80)));
-  assert.equal(tools.length, 6, "share, convert, speak, go, labels, sites");
+test("Filter „Werkzeuge“ und Menü „Werkzeuge“ zeigen dieselbe Menge (eine Quelle: TOOLBOX in app-shell.js)", () => {
+  const shell = read("shared/app-shell.js");
+  const box = /const TOOLBOX = \[([\s\S]*?)\n  \];/.exec(shell)[1];
+  const account = JSON.parse(/const ACCOUNT_APPS = (\[[^\]]*\])/.exec(shell)[1]);
+  const menu = [...box.matchAll(/slug: "([a-z]+)"/g)].map((m) => m[1]).filter((s) => !account.includes(s)).sort();
+  const tools = html.split('<article class="app-card"').slice(1)
+    .map((a) => /data-slug="([a-z]+)" data-group="([a-z]+)"/.exec(a.slice(0, 120)))
+    .filter((m) => m && m[2] === "tools").map((m) => m[1]).sort();
+  assert.deepEqual(tools, menu);
+  assert.match(html, /data-filter="tools"[^>]*>Werkzeuge/);
+  assert.match(js, /tools: "Werkzeuge"/);
+  // Zur Laufzeit gruppiert das Dashboard nach stackShell.toolboxSlugs() (auch Apps, die nur der Server kennt).
+  assert.match(js, /window\.stackShell\.toolboxSlugs\(\)/);
+  assert.match(shell, /toolboxSlugs: function \(\)/);
 });
 
 test("Alles ruhig: eine Zeile statt Nullkacheln, nur wenn jede Quelle erreichbar und leer ist", () => {

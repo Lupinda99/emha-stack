@@ -70,8 +70,7 @@
         data.permissions.map((p) => '<li><span class="mono">' + esc(p.name) + "</span> — " + esc(p.why) + "</li>").join("") +
         "</ul><p class=\"muted small\">Nur Anwendungsberechtigungen, nur lesend. Danach „Administratorzustimmung erteilen“ für den eigenen Tenant nicht nötig — die Zustimmung erteilt jeder Kunde für sich.</p></div></details>" +
         '<p class="form-error flash flash-error" hidden></p>' +
-        '<div class="form-actions"><button type="submit" class="btn btn-primary">Speichern</button>' +
-        '<button type="button" class="btn btn-secondary" id="m365-verify">Anmeldung testen</button></div>' +
+        '<div class="form-actions"><button type="button" class="btn btn-secondary" id="m365-verify">Anmeldung testen</button></div>' +
         "</form>" +
         '<label class="switch-line"><input type="checkbox" role="switch" id="m365-demo"' + (cfg.demo.active ? " checked" : "") + (cfg.demo.fromEnv ? " disabled" : "") + "> Demo-Modus " +
         '<span class="hint">' + (cfg.demo.fromEnv ? "Durch die Umgebung eingeschaltet (M365_DEMO=1)." : "An: „Verbinden“ legt ohne Microsoft einen Demo-Tenant mit Beispieldaten an. Echte Tenants liefern immer echte Daten; einschalten geht nur, solange kein echter Tenant verbunden ist.") + "</span></label>" +
@@ -172,8 +171,8 @@
         document.getElementById("m365-secret-box").hidden = mode.value === "certificate";
         document.getElementById("m365-cert-box").hidden = mode.value !== "certificate";
       });
-      form.addEventListener("submit", async (ev) => {
-        ev.preventDefault();
+      // Speichern über die gemeinsame Leiste (shared/save-bar.js); „Anmeldung testen“ prüft den gespeicherten Stand.
+      const save = async () => {
         const errEl = form.querySelector(".form-error");
         errEl.hidden = true;
         try {
@@ -194,8 +193,10 @@
           errEl.textContent = err.message;
           errEl.hidden = false;
           if (err.fields) showFieldErrors(form, err.fields);
+          throw err; // die Leiste bleibt offen
         }
-      });
+      };
+      window.stackSaveBar.attach(form, { onSave: save, onDiscard: () => draw() });
       document.getElementById("m365-verify").addEventListener("click", async (ev) => {
         const btn = ev.currentTarget;
         btn.disabled = true;

@@ -55,9 +55,13 @@ test("Hinweise: ohne Protokoll der --init-Aufruf, bei Lesefehler eine Warnung mi
   assert.equal(UI.noticeHtml({}, escapeHtml), "");
 });
 
-test("app.js: Reiter System nur für Admins und nur mit eingebundenem Protokoll, Skript nachgeladen", () => {
+test("app.js: Bereich System nur für Admins; Rotationsstand nur mit eingebundenem Protokoll, Skript nachgeladen", () => {
   const app = read("app.js");
-  assert.match(app, /secretRotation: \(\) => !!me\.secretRotation/);
   assert.match(app, /\(!s\.admin \|\| me\.isAdmin\) && \(!s\.needs \|\| \(NEEDS\[s\.needs\] && NEEDS\[s\.needs\]\(\)\)\)/);
+  // „Jetzt umschlüsseln“ muss auch ohne Rotationsprotokoll erreichbar bleiben: nur der Rotationsteil hängt
+  // daran (Bereichsdefinition: scripts/test/w1s-settings-nav.test.js).
+  const fn = /async function renderSystem\(\) \{[\s\S]*?\n  \}\n/.exec(app)[0];
+  assert.match(fn, /btn-rekey/);
+  assert.match(fn, /if \(!me\.secretRotation\)/);
   assert.match(app, /s\.src = "\/system\.js\?v=/);
 });

@@ -54,7 +54,7 @@ test("Verzeichnis: jede Einstellung hat Titel, Beschreibung und eine echte Hash-
     assert.ok(a.intro && a.items.length, a.slug);
     for (const i of a.items) {
       assert.ok(i.title && i.desc, `${a.slug}: ${i.title}`);
-      assert.ok(i.hash === "" || /^#\/[\w/-]+$/.test(i.hash), `${a.slug}: ${i.hash}`);
+      assert.ok(i.hash === "" || /^#\/[\w/-]+(\?[\w=&-]+)?$/.test(i.hash), `${a.slug}: ${i.hash}`);
     }
   }
   assert.deepEqual(idx.appDirectory().map((a) => a.slug), idx.APPS.map((a) => a.slug));
@@ -72,8 +72,8 @@ test("Suche: Synonyme finden den Bereich (smtp, benutzer, rolle, signatur …)",
   assert.equal(top("rolle"), "Einstellungen › Rollen");
   assert.match(idx.search("signatur", ctx).map((e) => e.label).join("|"), /Unternehmen/);
   assert.match(idx.search("logo", ctx).map((e) => e.label).join("|"), /Unternehmen/);
-  assert.match(idx.search("sla", ctx).map((e) => e.label).join("|"), /Service Desk › Allgemein und SLA/);
-  assert.match(idx.search("winget", ctx).map((e) => e.label).join("|"), /Dokumentation › Softwarekatalog/);
+  assert.match(idx.search("sla", ctx).map((e) => e.label).join("|"), /Service Desk › Service-Level › Zeiten/);
+  assert.match(idx.search("winget", ctx).map((e) => e.label).join("|"), /Dokumentation › Software › Softwarekatalog/);
   assert.match(idx.search("alarmregeln", ctx).map((e) => e.label).join("|"), /Monitoring/);
   assert.equal(top("nummernkreis"), "Einstellungen › Kundenstamm");
 });
@@ -90,7 +90,7 @@ test("Suche: Treffer tragen die richtige Adresse (Einstellungen: #/<bereich>, Ap
   const e = idx.search("smtp", ctx)[0];
   assert.equal(e.url, "https://settings.example.test/#/email");
   const t = idx.search("automationen", ctx).find((x) => x.slug === "tickets");
-  assert.equal(t.url, "https://tickets.example.test/#/automationen");
+  assert.equal(t.url, "https://tickets.example.test/#/ablaeufe/automationen");
   const noBase = idx.search("smtp", { appName: ctx.appName });
   assert.deepEqual(noBase, [], "ohne Adresse keine toten Treffer");
 });

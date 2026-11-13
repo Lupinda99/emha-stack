@@ -16,7 +16,11 @@
   const cards = Array.from(document.querySelectorAll(".app-card[data-slug]")); // Katalog-Reihenfolge, fest
   const bySlug = new Map(cards.map((card) => [card.dataset.slug, card]));
   const filters = Array.from(document.querySelectorAll(".seg-btn[data-filter]"));
-  const titles = { all: "Alle Apps", kunden: "Kunden & Doku", service: "Service & Prozesse", infra: "Infrastruktur", tools: "Hilfsmittel" };
+  // Filter „Werkzeuge“ = Menü „Werkzeuge“ der Kopfleiste: eine Quelle (stackShell.toolboxSlugs aus app-shell.js).
+  // Das Markup trägt dieselbe Zuordnung schon statisch (Test scripts/test/w1s-dashboard.test.js).
+  const toolbox = window.stackShell && typeof window.stackShell.toolboxSlugs === "function" ? new Set(window.stackShell.toolboxSlugs()) : null;
+  if (toolbox) cards.forEach((card) => { if (toolbox.has(card.dataset.slug)) card.dataset.group = "tools"; });
+  const titles = { all: "Alle Apps", kunden: "Kunden & Doku", service: "Service & Prozesse", infra: "Infrastruktur", tools: "Werkzeuge" };
   const dialog = $("attention-dialog");
   const PAGE_SIZE = 6;
   const SEVERITY = {
