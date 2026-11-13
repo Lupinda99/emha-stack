@@ -144,10 +144,10 @@
   function rulesLink(kind, scope) {
     if (kind === "patching") {
       return scope.customerId ? { href: `#/kunden/${scope.customerId}/rmm?abschnitt=updates`, label: "Freigaben und Regeln", title: "Freigaberegeln, Wartungsfenster und Notbremse des Kunden" }
-        : { href: "#/rmm/updates", label: "Freigaben und Regeln", title: "Konfiguration › Windows Update: Freigaben, Halt und Notbremse" };
+        : { href: "#/rmm/updates", label: "Freigaben und Regeln", title: "RMM-Einstellungen › Windows Update: Freigaben, Halt und Notbremse" };
     }
     return scope.customerId ? { href: `#/kunden/${scope.customerId}/rmm?abschnitt=software-updates`, label: "Regeln für Software-Updates", title: "Richtlinie und Freigaben für Software-Updates des Kunden" }
-      : { href: "#/rmm/software", label: "Softwarekatalog", title: "Konfiguration › Software: Katalog und Schwachstellen-Zuordnung" };
+      : { href: "#/rmm/software", label: "Softwarekatalog", title: "RMM-Einstellungen › Software: Katalog und Schwachstellen-Zuordnung" };
   }
 
   // --- Zeit und Zahlen ----------------------------------------------------------------------------
@@ -974,7 +974,7 @@ function ovHeadHtml(title, intro) {
 }
 
 const OV_INTRO = {
-  patching: "Windows-Updates aller Geräte aller Kunden: was aussteht, was installiert wurde, was fehlgeschlagen ist. Freigaben und Regeln stehen unter Konfiguration › Windows Update.",
+  patching: "Windows-Updates aller Geräte aller Kunden: was aussteht, was installiert wurde, was fehlgeschlagen ist. Freigaben und Regeln stehen unter RMM-Einstellungen › Windows Update.",
   programme: "Installierte Programme aller Kunden, zusammengefasst — mit verfügbaren Updates und bekannten Schwachstellen. Ein Klick auf die Gerätezahl zeigt die Geräte dazu.",
   aktivitaeten: "Was zuletzt geschah: Skripte und Befehle, Alarme, Updates, was die Geräte selbst melden (Programme, Hardware, Neustarts, Benennung), Änderungen an der Dokumentation und Fernsteuerungen.",
 };

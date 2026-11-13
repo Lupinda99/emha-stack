@@ -181,14 +181,14 @@
   // Recht ohnehin (rmm-admin-ui.js); hierher kommt man nur über ein Lesezeichen oder einen Link.
   function noRightHtml() {
     return `<div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">Konfiguration</a></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">RMM-Einstellungen</a></div>
         <h1>Signierschlüssel</h1>
         <p>Mit deinem Schlüssel (Windows Hello oder Sicherheitsschlüssel) unterschreibst du Skriptversionen und heikle Befehle.</p></div>
     </div>
     <div class="empty-state" id="sig-no-right">
       <h2>Kein Zugriff</h2>
       <p>Signierschlüssel brauchen das Recht „Skripte ausführen“ (rmm.script.run). Frag bei Bedarf einen Administrator.</p>
-      <a class="btn btn-primary" href="#/rmm/konfiguration">Zur Konfiguration</a>
+      <a class="btn btn-primary" href="#/rmm/konfiguration">Zu den RMM-Einstellungen</a>
     </div>`;
   }
 
@@ -311,20 +311,20 @@ async function renderSigningKeys() {
   // Die Schlüssel-API verlangt rmm.script.run (signing-routes.js). Ohne das Recht gar nicht erst fragen: kein 403 in Konsole
   // und Netzwerk, kein ungefangener Fehler, statt der allgemeinen „Kein Zugriff"-Seite ein Leerzustand, der sagt, was fehlt.
   if (!can("rmm.script.run")) {
-    setHeaderPath(["RMM", "#/rmm"], ["Konfiguration", "#/rmm/konfiguration"], "Signierschlüssel");
+    setHeaderPath(["RMM", "#/rmm"], ["RMM-Einstellungen", "#/rmm/konfiguration"], "Signierschlüssel");
     view.innerHTML = SIGN_KIT.noRightHtml();
     return;
   }
   view.innerHTML = loadingHtml("Lädt Signierschlüssel …");
   const data = await api("/api/rmm/signing-keys");
-  setHeaderPath(["RMM", "#/rmm"], ["Konfiguration", "#/rmm/konfiguration"], "Signierschlüssel");
+  setHeaderPath(["RMM", "#/rmm"], ["RMM-Einstellungen", "#/rmm/konfiguration"], "Signierschlüssel");
   const fmt = (d) => window.stackFormat.dateTime(d);
   const capable = signCapable();
   const mine = data.keys.filter((k) => k.own);
   const others = data.keys.filter((k) => !k.own);
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">Konfiguration</a></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">RMM-Einstellungen</a></div>
         <h1>Signierschlüssel</h1>
         <p>Mit deinem Schlüssel (Windows Hello oder Sicherheitsschlüssel) unterschreibst du Skriptversionen und heikle Befehle.
           Ein Agent ab 2.8 führt in „erzwingen“ nur aus, was ein Schlüssel aus der offline signierten Vertrauensliste unterschrieben hat —

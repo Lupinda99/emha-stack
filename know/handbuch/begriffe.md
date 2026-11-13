@@ -13,7 +13,7 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Hauptkontakt | Der eine Ansprechpartner je Kunde, der in Listen erscheint und beim Kundenportal automatisch Zugang bekommt. |
 | Kunde wählen | Die bewusste Auswahl eines Kunden oben in der Kopfzeile. Danach zeigen alle Apps nur diesen Kunden. |
 | Geräteseite | Die eigene Seite eines Geräts in der Dokumentation (früher Geräteakte). Sie hat einen Kopf mit Symbolen und dem Menü Aktionen und die Reiter Überblick, Details, Patching, Software, Werkzeuge, Alarme, Aktivitäten, Dokumentation und Einstellungen; in der Dokumentation laufen Tickets, Überwachung, Runbooks, Notfallplan und Wissen zu diesem Gerät zusammen. |
-| Seitenleiste | Die Navigation links in der Dokumentation (Dashboard, Geräte, Alarme, Kunden, Konfiguration, Favoriten, Zuletzt besucht, Datenpflege) und im Service Desk (Mir zugewiesen, Meine Gruppen, Alle Tickets, Nicht zugewiesen, SLA gerissen, Projekte, Angebote, Serviceverträge, Auswertung, Ansichten, Favoriten, Zuletzt besucht, Einstellungen). Die Zahlen daran sind die Zahlen der Listen dahinter. |
+| Seitenleiste | Die Navigation links in der Dokumentation (Dashboard, Geräte, Alarme, Agent-Zuordnung, Kunden, RMM-Einstellungen, Favoriten, Zuletzt besucht, Datenpflege) und im Service Desk (Mir zugewiesen, Meine Gruppen, Alle Tickets, Nicht zugewiesen, SLA gerissen, Projekte, Angebote, Serviceverträge, Auswertung, Ansichten, Favoriten, Zuletzt besucht, Einstellungen). Die Zahlen daran sind die Zahlen der Listen dahinter. |
 | Favorit | Ein Kunde oder Gerät (Dokumentation) bzw. ein Ticket (Service Desk), das du mit dem Stern neben dem Namen markiert hast. Favoriten stehen in der Seitenleiste und gehören dir. |
 | Zuletzt besucht | Die zehn Kunden und Geräte, die du zuletzt in der Dokumentation geöffnet hast, bzw. die zehn Tickets, die du zuletzt im Service Desk geöffnet hast (Seitenleiste). |
 | Dashboard | Die Startseite des RMM: Zustand aller Geräte aller Kunden mit Geräte-Betriebszustand, Gerätegesundheit, Ausgeführten Aktionen, Bedenkzeit und Neu gemeldet. Jede Zahl führt in die passende Liste. |
@@ -21,7 +21,7 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Gerätegesundheit | Die Zeilen im Dashboard, die zählen, was zu tun ist (Fehlerhaft, Erfordert Aufmerksamkeit, Routine, Bestand). Jede Zahl ist ein Link auf die Liste dahinter. |
 | Bedenkzeit | Eine Wartezeit von 10 Minuten, bevor riskante Aktionen bei einem Kunden laufen; bis dahin lassen sie sich im Dashboard abbrechen. |
 | Signierte Befehle | Skripte, PowerShell/CMD, Terminal, Dateien, Registry und Neustarts von Servern tragen die Unterschrift eines Technikers (Windows Hello oder Sicherheitsschlüssel); der Agent ab 2.8 prüft sie selbst. Modus je Richtlinie: aus, warnen, erzwingen — mindestens der Mindestmodus der Vertrauensliste. |
-| Signierschlüssel | Der eigene Schlüssel eines Technikers zum Unterschreiben (RMM › Konfiguration › Signierschlüssel). Immer zwei: Arbeitsplatz und Ersatz. |
+| Signierschlüssel | Der eigene Schlüssel eines Technikers zum Unterschreiben (RMM › RMM-Einstellungen › Erweitert › Signierschlüssel). Immer zwei: Arbeitsplatz und Ersatz. |
 | Vertrauensliste | Die Liste der Signierschlüssel, denen die Agenten glauben, samt Mindestmodus für signierte Befehle. Nur offline mit dem Release-Schlüssel signierbar; ein Admin lädt sie in doku hoch. |
 | Gerätetabelle | Die Liste der Geräte eines Kunden (Reiter Geräte) oder aller Kunden (Seitenleiste Geräte) mit Filtern, Suche, Spaltenwahl, CSV-Export, Auswahlleiste und Zeilenmenü. |
 | Zugänge | Zugangsdaten und Provider eines Kunden in der Dokumentation. Passwörter sind verschlüsselt gespeichert und nur mit Recht sichtbar. |
@@ -48,7 +48,7 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Papierkorb | Gelöschte Kunden und Datensätze liegen dort 30 Tage, bevor sie endgültig verschwinden. |
 | Rolle | Bündel von Rechten („Techniker“, „Buchhaltung“ …), das ein Administrator Benutzern zuweist. |
 | Agent | Kleines Programm auf Windows-Geräten der Kunden, das Inventar und Messwerte an die Dokumentation meldet. Derzeit im Pilotbetrieb. |
-| Globale RMM-Einstellungen | Alles, was im RMM für alle Kunden gilt (Richtlinien, Checks, Benachrichtigungen, Skripte …). Dokumentation → Seitenleiste → Konfiguration. |
+| RMM-Einstellungen | Alles, was im RMM für alle Kunden gilt (Richtlinien, Checks, Benachrichtigungen, Skripte …), gegliedert in Überblick, Regeln, Software, Automatisierung, Geräte und Erweitert. Dokumentation → Seitenleiste → RMM-Einstellungen. |
 | Globale Einstellungen | Die Grund-Richtlinie für alle Geräte: was der Agent darf und wie Windows-Updates laufen. |
 | Richtlinie | Ändert einzelne Werte der Globalen Einstellungen für eine Geräterolle (z. B. alle Server), einen Kunden, einen Standort oder ein Gerät. |
 | geerbt | Ein Wert ist an dieser Stelle nicht eigens eingestellt und kommt von weiter oben. „geerbt von: …“ nennt die Stelle, ein Klick führt hin. |

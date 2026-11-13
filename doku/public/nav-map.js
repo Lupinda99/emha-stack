@@ -221,10 +221,10 @@
   // entstehen. Schlüssel = zweites Adresssegment unter #/rmm.
   const RMM_LOCK_TITLES = {
     "": "Dashboard", kunden: "Kunden", geraete: "Geräte", patching: "Patching", programme: "Software", aktivitaeten: "Aktivitäten",
-    alarme: "Alarme", vorfaelle: "Vorfälle", konfiguration: "Konfiguration", richtlinien: "Richtlinien", checks: "Checks und Vorlagen",
+    alarme: "Alarme", vorfaelle: "Vorfälle", konfiguration: "RMM-Einstellungen", richtlinien: "Richtlinien", checks: "Checks",
     benachrichtigungen: "Benachrichtigungen", wartung: "Wartungsfenster", software: "Softwarekatalog", updates: "Windows Update",
-    skripte: "Skripte und Bibliothek", jobs: "Jobs", automatik: "Automatik", agenten: "Freigaben und Lebenszyklus", "agent-versionen": "Agent-Versionen",
-    gruppen: "Gerätegruppen", flags: "Funktionsschalter und Notaus", monatsberichte: "Monatsberichte", abgleich: "Abgleich",
+    skripte: "Skriptbibliothek", jobs: "Jobs", automatik: "Automatik", agenten: "Agent-Freigaben", "agent-versionen": "Agent-Versionen",
+    gruppen: "Dynamische Gruppen", flags: "Funktionsschalter und Notaus", monatsberichte: "Monatsberichte", abgleich: "Agent-Zuordnung",
     signierschluessel: "Signierschlüssel",
   };
   // parts: die Segmente der Adresse ohne Query (["rmm", "alarme"], ["kunden", "33", "rmm"]). Liefert den Titel der Ansicht,

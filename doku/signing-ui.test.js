@@ -151,7 +151,7 @@ test("Seite Signierschlüssel ohne das Recht Skripte ausführen: Leerzustand mit
   assert.match(html, /<div class="empty-state"/);
   assert.match(html, /<h2>Kein Zugriff<\/h2>/);
   assert.match(html, /Signierschlüssel brauchen das Recht „Skripte ausführen“ \(rmm\.script\.run\)/);
-  assert.match(html, /href="#\/rmm\/konfiguration">Zur Konfiguration<\/a>/);
+  assert.match(html, /href="#\/rmm\/konfiguration">Zu den RMM-Einstellungen<\/a>/);
   assert.doesNotMatch(html, /sig-add|Schlüssel anlegen|<table|sig-trustlist/);
 });
 
@@ -181,7 +181,7 @@ test("renderSigningKeys ohne rmm.script.run: keine einzige Anfrage (kein 403, ke
   assert.match(p.view.innerHTML, /Signierschlüssel brauchen das Recht „Skripte ausführen“/);
   assert.doesNotMatch(p.view.innerHTML, /Lädt Signierschlüssel/);
   assert.equal(p.paths.length, 1);
-  assert.equal(JSON.stringify(p.paths[0]), JSON.stringify([["RMM", "#/rmm"], ["Konfiguration", "#/rmm/konfiguration"], "Signierschlüssel"]));
+  assert.equal(JSON.stringify(p.paths[0]), JSON.stringify([["RMM", "#/rmm"], ["RMM-Einstellungen", "#/rmm/konfiguration"], "Signierschlüssel"]));
 });
 
 test("renderSigningKeys mit rmm.script.run: wie bisher – Schlüssel laden und die Seite zeichnen", async () => {

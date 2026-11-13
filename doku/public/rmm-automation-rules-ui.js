@@ -61,7 +61,7 @@ async function renderRmmAutomation(id) {
   const items = data.items;
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">Globale RMM-Einstellungen</a></div><h1>Automatik</h1>
+      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a></div><h1>Automatik</h1>
         <p class="measure">Eine Regel reagiert auf ein Ereignis (Alarm, Gerät offline, Update fehlgeschlagen …), prüft Bedingungen und führt dann
           Aktionen nacheinander aus — etwa einen Dienst starten, ein Bibliotheksskript ausführen, ein Ticket anlegen oder benachrichtigen.
           Je Gerät gilt ein Mindestabstand, je Regel ein Stundendeckel; in einer Wartung und im Vorfall-Modus läuft nichts, beim Notaus nur
@@ -134,13 +134,13 @@ async function renderAutomationRule(view, id, page = 1) {
     amState ? Promise.resolve(amState) : amLoadMeta(),
   ]);
   amState = { ...base, items: amState ? amState.items : [] };
-  setHeaderPath(["RMM", "#/rmm"], ["Konfiguration", "#/rmm/konfiguration"], ["Automatik", "#/rmm/automatik"], rule.name);
+  setHeaderPath(["RMM", "#/rmm"], ["RMM-Einstellungen", "#/rmm/konfiguration"], ["Automatik", "#/rmm/automatik"], rule.name);
   const meta = amState.meta;
   const mayEdit = can("rmm.automation.edit");
   const fieldLabel = (f) => (meta.fields[f] ? meta.fields[f].label : f);
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">Globale RMM-Einstellungen</a> / <a href="#/rmm/automatik">Automatik</a></div>
+      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a> / <a href="#/rmm/automatik">Automatik</a></div>
         <h1>${escapeHtml(rule.name)}</h1>
         <p class="measure">${amStandBadge(rule)} · ${rule.customer_name ? escapeHtml(rule.customer_name) : "alle Kunden"}
           ${rule.description ? ` · ${escapeHtml(rule.description)}` : ""}</p></div>

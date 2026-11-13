@@ -88,6 +88,30 @@ const UPDATE_STATE = {
   installed: ["ok", "installiert"], rolled_back: ["danger", "zurückgerollt"], failed: ["danger", "fehlgeschlagen"],
 };
 
+// Dateifeld als zentrale Drop-Zone (shared/tokens.css): das echte Feld sitzt unsichtbar darin, der Text nennt die gewählte Datei.
+// Das native Feld spricht die Sprache des Browsers („Choose File") — diese Fläche immer Deutsch.
+function relFileFieldHtml(id, label, accept) {
+  return `<div class="field"><span class="field-label" id="${id}-label">${label}</span>
+    <label for="${id}" class="drop-zone drop-zone-sm" data-rel-drop aria-labelledby="${id}-label ${id}-name"><span id="${id}-name">Datei hierher ziehen oder hier klicken</span>
+      <input type="file" id="${id}" accept="${accept}" class="sr-only" required></label></div>`;
+}
+function wireRelDropZones(scope) {
+  scope.querySelectorAll("[data-rel-drop]").forEach((zone) => {
+    const input = zone.querySelector("input[type=file]");
+    const name = zone.querySelector("span");
+    const show = () => { name.textContent = input.files && input.files[0] ? input.files[0].name : "Datei hierher ziehen oder hier klicken"; };
+    for (const ev of ["dragenter", "dragover"]) zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.add("drag-over"); });
+    for (const ev of ["dragleave", "drop"]) zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove("drag-over"); });
+    zone.addEventListener("drop", (e) => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      try { const dt = new DataTransfer(); dt.items.add(files[0]); input.files = dt.files; } catch { return; }
+      show();
+    });
+    input.addEventListener("change", show);
+  });
+}
+
 async function mountAgentReleases(container) {
   if (!container) return;
   container.innerHTML = loadingHtml("Lädt Releases …");
@@ -116,10 +140,10 @@ async function mountAgentReleases(container) {
         </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 muted">Noch kein Release hochgeladen.</p>`}
       ${may ? `<form id="rel-form" class="stack">
         <h3 class="m-0">Release hochladen</h3>
-        <div class="field-row">
-          <div class="field"><label for="rel-msi">MSI</label><input id="rel-msi" type="file" accept=".msi" required></div>
-          <div class="field"><label for="rel-manifest">Manifest (.manifest.json)</label><input id="rel-manifest" type="file" accept=".json" required></div>
-          <div class="field"><label for="rel-sig">Signatur (.sig)</label><input id="rel-sig" type="file" accept=".sig" required></div>
+        <div class="form-grid">
+          ${relFileFieldHtml("rel-msi", "MSI-Installationsdatei", ".msi")}
+          ${relFileFieldHtml("rel-manifest", "Manifest (.manifest.json)", ".json")}
+          ${relFileFieldHtml("rel-sig", "Signatur (.sig)", ".sig")}
           <div class="field"><label for="rel-ring">Zunächst bis Ring</label><select id="rel-ring"><option value="0">0 (intern)</option><option value="1">1 (Pilot)</option><option value="2">2</option><option value="3">3 (alle)</option></select></div>
         </div>
         <p class="field-error" id="rel-error" role="alert" hidden></p>
@@ -136,6 +160,7 @@ async function mountAgentReleases(container) {
     catch (err) { stackDialog.error(err.message); }
     mountAgentReleases(container);
   }));
+  wireRelDropZones(container);
   container.querySelector("#rel-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = container.querySelector("#rel-error");

@@ -82,7 +82,7 @@ async function renderRmmChecks() {
   ckState = { meta, customers, groups, scripts, editing: null, byId: (id) => items.find((c) => c.id === Number(id)) };
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">Globale RMM-Einstellungen</a></div><h1>Checks</h1>
+      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a></div><h1>Checks</h1>
         <p class="measure">Ein Check prüft regelmäßig etwas auf den Geräten — etwa, ob genug Platz auf der Festplatte ist oder ein Dienst läuft.
           Schlägt er mehrmals hintereinander fehl, entsteht ein Alarm; ist wieder alles gut, löst sich der Alarm von selbst.
           Am schnellsten geht es mit einer Vorlage (Grundschutz für Server und Arbeitsplätze).</p></div>
@@ -222,7 +222,7 @@ async function ckOpenDialog(c) {
     </div>
     <details class="fold" data-scope-extra${c && (c.scope_group_id || c.scope_location_id) ? " open" : ""}><summary>Weiter eingrenzen: Gerätegruppe oder Standort</summary>
       <div class="field-row">
-        <div class="field"><label for="ck-group">Gerätegruppe</label><select id="ck-group"></select><span class="hint">Gruppen entstehen unter Globale RMM-Einstellungen › Gerätegruppen.</span></div>
+        <div class="field"><label for="ck-group">Gerätegruppe</label><select id="ck-group"></select><span class="hint">Gruppen entstehen unter RMM-Einstellungen › Dynamische Gruppen.</span></div>
         <div class="field"><label for="ck-loc">Standort</label><select id="ck-loc"></select><span class="hint">Nur mit einem Kunden.</span></div>
       </div></details>
     <p class="m-0 muted" id="ck-snmp-hint" hidden>SNMP-Checks gelten für die SNMP-Ziele des Kunden (Drucker, USV, Switches); Rolle, Gruppe und Standort gibt es dort nicht.</p>`;

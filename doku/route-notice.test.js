@@ -19,7 +19,7 @@ const build = (hash) => fns(escapeHtml, (status, title, intro) => JSON.stringify
 test("Ansicht aus der Adresse: RMM-Seiten, Kundenreiter, sonst allgemein", () => {
   const n = (hash) => build(hash).routeAreaName(hash);
   assert.equal(n("#/rmm/alarme"), "die Alarme");
-  assert.equal(n("#/rmm/konfiguration"), "die RMM-Konfiguration");
+  assert.equal(n("#/rmm/konfiguration"), "die RMM-Einstellungen");
   assert.equal(n("#/rmm"), "das RMM-Dashboard");
   assert.equal(n("#/rmm/patching?status=open"), "Patching");
   assert.equal(n("#/rmm/unbekannt"), "diese RMM-Ansicht");

@@ -127,7 +127,7 @@ test("Seite: Kopf mit H1 und Einleitung über den Reitern, Kundenfilter, Abdecku
     coverageText: "12/15 Geräte · 3 ohne Agent", customers: [{ id: 7, name: "Muster GmbH" }], rights: { edit: false },
   };
   const html = U.pageHtml({ tab: "agenten", customerId: 7 }, data, { dateTime: fmt });
-  assert.match(html, /^<div class="view-header">\s*<div><h1>Abgleich<\/h1><p>/);
+  assert.match(html, /^<div class="view-header">\s*<div><h1>Agent-Zuordnung<\/h1><p>/);
   assert.ok(html.indexOf("view-header") < html.indexOf('class="tabs'), "Reiter direkt unter dem Kopf");
   assert.match(html, /<option value="7" selected>Muster GmbH<\/option>/);
   assert.ok(html.includes("RMM-Abdeckung:</strong> 12/15 Geräte · 3 ohne Agent"));
@@ -154,7 +154,7 @@ test("Einbindung: Route, Skript, Seitenleiste, Sperrtitel, Deep-Link aus dem Kun
   assert.ok(M.NAV_ITEMS.some((i) => i.key === "abgleich" && i.href === "#/rmm/abgleich" && i.rmm));
   assert.deepEqual(M.activeNav("#/rmm/abgleich?reiter=geraete"), { key: "abgleich", exact: true });
   const N = require("./public/nav-map.js");
-  assert.equal(N.rmmLockTitle(["rmm", "abgleich"]), "Abgleich");
+  assert.equal(N.rmmLockTitle(["rmm", "abgleich"]), "Agent-Zuordnung");
   const D = require("./public/deep-link.js");
   assert.equal(D.CUSTOMER_CONTEXT_ROUTES["/rmm/abgleich"](12), "/rmm/abgleich?kunde=12");
   // „Geräte zusammenführen" führt in die vorhandene Doppel-Einträge-Suche der Geräteliste.

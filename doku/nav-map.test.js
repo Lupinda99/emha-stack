@@ -283,7 +283,7 @@ test("rmmLockTitle: Titel jeder RMM-Ansicht und der Kundenreiter, die rmm.view v
   assert.equal(t("rmm"), "Dashboard");
   assert.equal(t("rmm/alarme"), "Alarme");
   assert.equal(t("rmm/vorfaelle/12"), "Vorfälle");
-  assert.equal(t("rmm/konfiguration"), "Konfiguration");
+  assert.equal(t("rmm/konfiguration"), "RMM-Einstellungen");
   assert.equal(t("rmm/flags"), "Funktionsschalter und Notaus");
   assert.equal(t("rmm/programme"), "Software");
   assert.equal(t("rmm/irgendwas"), "RMM", "unbekannte RMM-Adresse: trotzdem gesperrt, Titel RMM");
