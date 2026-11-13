@@ -637,7 +637,7 @@ go.{$DOMAIN} {
 #   - Caddys Caddyfile kennt fuer on_demand_tls kein `interval`/`burst` mehr (aus dem aktuellen
 #     Options-Schema entfernt); eine zusaetzliche Drossel der Zertifikat-ANFRAGEN selbst muesste
 #     ueber das externe caddy-ratelimit-Modul kommen, das einen eigenen xcaddy-Build braucht --
-#     dieser Stack faehrt bewusst das Standard-Image `caddy:2-alpine`. Das bleibt eine mögliche
+#     dieser Stack faehrt bewusst das Standard-Image `caddy:2.11.9-alpine`. Das bleibt eine mögliche
 #     Weiterentwicklung (siehe Bericht), ist fuer den Start aber nicht noetig: /ask selbst ist
 #     billig (ein JSON-Datei-Read, keine externen Aufrufe) und bleibt trotzdem fail-closed.
 #   - Gleiche Haertungs-Snippets wie *.sites.{$DOMAIN} direkt darueber (nur oeffentliche Haertung,
@@ -658,7 +658,7 @@ https:// {
 # 2026-09-26; vorher hing der ganze Host ohne SSO im Netz, samt Login-Formular des Dienstkontos):
 #
 #   1. Agenten (MeshAgent auf Kundengeraeten) haben kein Browser-Login. Oeffentlich bleiben genau
-#      die Pfade, die MeshCentral 1.2.5 auch auf seinem reinen Agent-Port bedient (webserver.js,
+#      die Pfade, die MeshCentral 1.2.5/1.3.1 auch auf seinem reinen Agent-Port bedient (webserver.js,
 #      "Setup the alternative agent-only port"): agent.ashx, meshrelay.ashx, devicefile.ashx,
 #      agenttransfer.ashx, agentdownload.ashx und meshagents — letzteres nur mit ?id= (Kern-/Agent-
 #      Update und der Installer-Download von REMOTE_INSTALL); die Uebersichtsseite ohne id bleibt

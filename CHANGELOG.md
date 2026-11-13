@@ -6,6 +6,20 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-11-13 – sicherheitsupdates
+
+Ergebnis des Sicherheits-Grundchecks (Befunde 1–5). Keine Migration, keine neuen Env-Schlüssel.
+
+- **remote – MeshCentral 1.2.5 → 1.3.1** (Sicherheitsupdate gegen aktiv ausgenutzte Übernahmen; 1.2.6 brachte
+  Agent-Signaturprüfung). Die von doku nachgebildeten Stellen (`decodeCookieAESGCM`, `adddeviceuser`,
+  `?login=`-Verarbeitung, Agent-Pfade in `webserver.js`, `entrypoint.sh`, Konfigurationsschlüssel) sind gegenüber
+  1.2.5 unverändert; `doku/lib/mesh-control.live.test.js` gegen einen Wegwerf-Container 1.3.1 grün.
+- **caddy, dashboard, authbrand, shared – `caddy:2.11.9-alpine`** statt floating `caddy:2-alpine` (lief 2.11.4).
+  `scripts/ci.sh` validiert mit demselben Image.
+- **postgresql – `postgres:16.16-alpine`** (Minor-Update, 16.15 → 16.16, Datenverzeichnis bleibt).
+- **Betrieb – wöchentliches Docker-Aufräumen** `scripts/docker-aufraeumen.sh` (Build-Cache > 7 Tage, unbenutzte
+  Images > 14 Tage, Volumes bleiben), Cron sonntags 05:00 auch in `install.sh`.
+
 ## 2026-11-13 – ortung
 
 Besuche beim Kunden automatisch erfassen (tickets). Migration 56 (rein additiv: `ortung_devices`, `ortung_places`,

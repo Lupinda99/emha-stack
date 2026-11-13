@@ -1979,7 +1979,7 @@ Fernsteuerungs-Sitzungen nicht getrennt". Ablauf eines Rechts trennt weiterhin n
 Sitzungsstart nach verschärfter Richtlinie wartet doku bis 25 s auf das Trennen, damit der Neustart
 nicht die neue Sitzung trifft.
 
-Geprüft gegen ein Wegwerf-MeshCentral 1.2.5: `doku/lib/mesh-control.live.test.js` (nur mit
+Geprüft gegen ein Wegwerf-MeshCentral 1.2.5 und 1.3.1 (2026-11-13): `doku/lib/mesh-control.live.test.js` (nur mit
 `MESH_LIVE_URL`/`MESH_LIVE_KEY`), dazu `lib/mesh-control.test.js` und `mesh-users-db.test.js`.
 
 ## Offboarding (Paket rmm-p1-offboarding, Tiefe-Audit A8 Szenarien 7 und 8)

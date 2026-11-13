@@ -187,7 +187,7 @@ echo "== Caddyfile validieren =="
 # geladen; caddy/extra wird mit validiert, weil die Haupt-Caddyfile es importiert.
 docker run --rm -e DOMAIN="${DOMAIN:?DOMAIN fehlt in .env}" -e ACME_EMAIL="${ACME_EMAIL:-ci@example.invalid}" \
   -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$PWD/caddy/extra:/etc/caddy/extra:ro" \
-  caddy:2 caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1
+  caddy:2.11.9-alpine caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1
 echo "== Migrationen: keine angewendete Datei geändert (Kap. 150) =="
 # Derselbe Check wie runMigrations() in doku/server.js, nur vor dem Push statt beim Containerstart.
 # psql über den Unix-Socket im Container (trust), deshalb kein Passwort nötig.

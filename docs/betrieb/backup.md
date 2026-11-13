@@ -36,6 +36,9 @@ settings). Nach einer Rotation den alten Schlüssel mindestens so lange in
   Sicherungen (`pre-migration-…`, `authentik-pre-…`) bleiben liegen.
 - **Monatlich am 1. um 04:00**: `scripts/backup-restore-test.sh`, Protokoll
   `/var/log/stack-restore-test.log`.
+- **Sonntags 05:00** (seit 2026-11-13): `scripts/docker-aufraeumen.sh` löscht Docker-Build-Cache
+  älter als 7 Tage und unbenutzte Images älter als 14 Tage, Protokoll `/var/log/stack-docker-prune.log`.
+  Volumes bleiben unangetastet.
 
 ### Überwachung: Heartbeat „Tägliches Backup“ (seit 2026-10-05)
 

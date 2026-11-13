@@ -1,9 +1,15 @@
-// Durchstich gegen ein ECHTES MeshCentral 1.2.5 (Wegwerf-Container, nie Live): nur mit
+// Durchstich gegen ein ECHTES MeshCentral (Wegwerf-Container, nie Live; grün mit 1.2.5 und 1.3.1): nur mit
 //   MESH_LIVE_URL  ws://<host>:4430/control.ashx
 //   MESH_LIVE_KEY  derselbe 80-Byte-Hex-Schlüssel wie loginCookieEncryptionKey dort
 // Prüft: Dienstkonto meldet sich per Cookie an, Technikerkonto entsteht ohne Site-Admin, sieht
 // nach adddeviceuser GENAU den einen Knoten mit den gesetzten Rechten, nach dem Entziehen keinen,
 // und ist nach deleteuser weg (Anmeldung als Techniker scheitert).
+//
+// Wegwerf-Container (so am 2026-11-13 gefahren): config.json mit `cert` MIT Punkt (sonst schaltet
+// MeshCentral in den LAN-only-Modus und createmesh mit relayid scheitert mit „Invalid group type“),
+// port 4430, tlsOffload, WANonly, loginCookieEncryptionKey; Konto per `--createaccount emha` und
+// `--adminaccount emha` (Server gestoppt). Den Containernamen ohne Punkte wählen (`mctest131`, nicht
+// `mctest-1.3.1`): eine Ziffer am Ende des Hostnamens macht ihn für `new WebSocket` zur IPv4-Adresse.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");

@@ -92,9 +92,9 @@ services:
   # im doku-Prozess. Konfiguration aus remote/emha-init.sh; Ersteinrichtung scripts/remote-setup.sh.
   remote:
     <<: *service-hardening
-    # remote/Dockerfile: MeshCentral 1.2.5 plus rsvg-convert und Schrift für das Branding.
+    # remote/Dockerfile: MeshCentral 1.3.1 plus rsvg-convert und Schrift für das Branding.
     build: ./remote
-    image: emha-remote:1.2.5
+    image: emha-remote:1.3.1
     restart: unless-stopped
     logging: *default-logging
     entrypoint: ["/bin/bash", "/emha-init.sh"]
@@ -123,7 +123,9 @@ services:
       - remote
 
   caddy:
-    image: caddy:2-alpine
+    # Version fest gepinnt (2026-11-13; vorher floating 2-alpine, nie neu gezogen). Gilt auch für
+    # dashboard, authbrand und shared. Updates bewusst von Hand, alle vier gemeinsam.
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
@@ -190,7 +192,9 @@ services:
       - dashboard
 
   postgresql:
-    image: docker.io/library/postgres:16-alpine
+    # Minor-Version fest gepinnt (2026-11-13: 16.16). Minor-Updates tauschen nur das Image, das
+    # Datenverzeichnis bleibt; ein Major-Wechsel braucht pg_upgrade/Dump.
+    image: docker.io/library/postgres:16.16-alpine
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
@@ -285,7 +289,7 @@ services:
       - postgresql
 
   dashboard:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
@@ -336,7 +340,7 @@ services:
       - edge
 
   authbrand:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
@@ -357,7 +361,7 @@ services:
       - auth
 
   shared:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
