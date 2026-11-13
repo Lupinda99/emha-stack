@@ -1,4 +1,4 @@
-// Reiter „Rollen" (Rechtegruppen): Rollen anlegen und je Recht per Kippschalter einstellen.
+// Bereich „Benutzer › Rollen" (Rechtegruppen): Rollen anlegen und je Recht per Kippschalter einstellen.
 // Server: routes/roles.js, Modell lib/roles.js, Katalog client/stack-perms.js.
 // Geladen von app.js wie users.js; stellt window.settingsRoles.render(container, ctx) bereit.
 (function () {
@@ -6,11 +6,11 @@
 
   function render(container, ctx) {
     const { api, escapeHtml: esc, toast } = ctx;
-    const state = { roles: [], catalog: [], selectedId: null, draft: null, dirty: false, filter: "" };
+    const state = { roles: [], catalog: [], selectedId: null, draft: null, dirty: false, filter: "", openApps: new Set() };
 
     container.innerHTML = `
       <div class="stack">
-        <p class="muted roles-intro">Eine Rolle bündelt Rechte. Jeder Benutzer bekommt unter „Benutzer &amp; Rechte“ eine oder mehrere Rollen; er darf dann alles, was eine seiner Rollen erlaubt. Benutzer ohne Rolle bekommen die Rechte der Rolle „Standard – alle ohne Rolle“ (ab Werk: so wie bisher). Administratoren dürfen immer alles. Ob jemand eine App überhaupt öffnen darf, steuert weiterhin der App-Zugang beim Benutzer.</p>
+        <p class="muted roles-intro">Jeder Benutzer bekommt unter „Benutzer“ eine oder mehrere Rollen und darf alles, was eine seiner Rollen erlaubt. Benutzer ohne Rolle bekommen die Rechte der Rolle „Standard – alle ohne Rolle“ (ab Werk: so wie bisher). Administratoren dürfen immer alles. <strong>App-Zugang</strong> (welche Apps jemand öffnen darf) steuert weiterhin der Benutzer selbst, nicht die Rolle.</p>
         <div class="roles-layout">
           <section class="card roles-list-card" aria-labelledby="roles-list-h">
             <div class="card-head"><h2 id="roles-list-h">Rollen</h2><button type="button" class="btn btn-primary btn-sm" id="roles-new">+ Neue Rolle</button></div>
@@ -131,13 +131,13 @@
           </div>
           <div class="toolbar">
             <label class="sr-only" for="role-filter">Rechte durchsuchen</label>
-            <input id="role-filter" type="search" placeholder="Rechte durchsuchen, z. B. „Passwort“ oder „Abrechnung“" value="${esc(state.filter)}" style="flex:1;">
+            <input id="role-filter" type="search" placeholder="Rechte durchsuchen, z. B. „Passwort“ oder „Abrechnung“" value="${esc(state.filter)}"><span class="muted small" id="role-filter-note" role="status"></span>
           </div>
           ${state.catalog
             .map(
-              (a) => `<fieldset class="roles-app" data-app="${esc(a.app)}">
-                <legend>${esc(a.label)}</legend>
-                <div class="roles-app-actions"><button type="button" class="btn btn-ghost btn-sm" data-all="${esc(a.app)}" data-on="1">Alle an</button><button type="button" class="btn btn-ghost btn-sm" data-all="${esc(a.app)}" data-on="0">Alle aus</button></div>
+              (a) => `<details class="fold roles-app" data-app="${esc(a.app)}"${state.openApps.has(a.app) ? " open" : ""}>
+                <summary>${esc(a.label)} <span class="fold-count" data-app-count="${esc(a.app)}"></span></summary>
+                <div class="fold-body"><div class="roles-app-actions"><button type="button" class="btn btn-ghost btn-sm" data-all="${esc(a.app)}" data-on="1">Alle an</button><button type="button" class="btn btn-ghost btn-sm" data-all="${esc(a.app)}" data-on="0">Alle aus</button></div>
                 ${a.groups
                   .map(
                     (g) => `<div class="roles-group">
@@ -146,7 +146,7 @@
                     </div>`
                   )
                   .join("")}
-              </fieldset>`
+              </div></details>`
             )
             .join("")}
           <p class="field-error form-error" id="role-error" hidden></p>
@@ -161,16 +161,28 @@
         state.dirty = true;
         editorEl.querySelector("#role-dirty").textContent = "Nicht gespeichert";
       };
+      // Zähler je App („Service Desk · 18 von 32“) neben dem Gesamtzähler.
       const syncCount = () => {
         state.draft.permissions = [...form.querySelectorAll("input[data-key]:checked")].map((i) => i.dataset.key);
         editorEl.querySelector("#role-count").textContent = `${state.draft.permissions.length} von ${total} Rechten`;
+        form.querySelectorAll(".roles-app").forEach((f) => {
+          const all = f.querySelectorAll("input[data-key]");
+          const active = [...all].filter((i) => i.checked).length;
+          f.querySelector("[data-app-count]").textContent = `${active} von ${all.length}`;
+        });
       };
+      form.querySelectorAll(".roles-app").forEach((f) => f.addEventListener("toggle", () => {
+        // Nur die eigene Wahl merken; die Suche klappt vorübergehend auf.
+        if (state.filter.trim()) return;
+        if (f.open) state.openApps.add(f.dataset.app); else state.openApps.delete(f.dataset.app);
+      }));
+      syncCount();
       form.querySelectorAll("input[data-key]").forEach((i) => i.addEventListener("change", () => { syncCount(); markDirty(); }));
       form.querySelector("#role-name").addEventListener("input", (e) => { state.draft.name = e.target.value; markDirty(); });
       form.querySelector("#role-desc").addEventListener("input", (e) => { state.draft.description = e.target.value; markDirty(); });
       form.querySelectorAll("[data-all]").forEach((b) =>
         b.addEventListener("click", () => {
-          form.querySelectorAll(`fieldset[data-app="${b.dataset.all}"] input[data-key]`).forEach((i) => {
+          form.querySelectorAll(`.roles-app[data-app="${b.dataset.all}"] input[data-key]`).forEach((i) => {
             if (!i.closest(".role-switch").hidden) i.checked = b.dataset.on === "1";
           });
           syncCount();
@@ -181,7 +193,13 @@
         const q = fold(state.filter.trim());
         form.querySelectorAll(".role-switch").forEach((l) => { l.hidden = !!q && !l.dataset.search.includes(q); });
         form.querySelectorAll(".roles-group").forEach((g) => { g.hidden = !g.querySelector(".role-switch:not([hidden])"); });
-        form.querySelectorAll(".roles-app").forEach((f) => { f.hidden = !f.querySelector(".roles-group:not([hidden])"); });
+        form.querySelectorAll(".roles-app").forEach((f) => {
+          f.hidden = !f.querySelector(".roles-group:not([hidden])");
+          // Suche klappt Treffer auf; ohne Suche gilt wieder die eigene Wahl.
+          f.open = q ? true : state.openApps.has(f.dataset.app);
+        });
+        const hits = form.querySelectorAll(".role-switch:not([hidden])").length;
+        form.querySelector("#role-filter-note").textContent = q ? (hits ? `${hits} ${hits === 1 ? "Recht" : "Rechte"} gefunden` : "Kein Recht gefunden") : "";
       };
       form.querySelector("#role-filter").addEventListener("input", (e) => { state.filter = e.target.value; applyFilter(); });
       applyFilter();

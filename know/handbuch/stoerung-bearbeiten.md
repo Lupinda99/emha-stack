@@ -295,7 +295,7 @@ den Termin angelegt hat, der eingeplante Techniker oder ein Administrator).
 Die Tafel warnt mit Zeichen und Wort — gespeichert wird trotzdem:
 
 - **! Überschneidung** — der Techniker hat zur selben Zeit einen anderen Termin.
-- **! Abwesend** — laut „Mein Konto“ ist er abwesend; steht dort eine Vertretung, wird sie genannt.
+- **! Abwesend** — laut seinem [Profil](app:profile) (Abwesenheit) ist er abwesend; steht dort eine Vertretung, wird sie genannt.
 - **! Außerhalb der Geschäftszeit** — vor oder nach den Geschäftszeiten, über die Mittagspause, an
   einem Feiertag, einem freien Tag oder am Wochenende. Grundlage ist der Geschäftszeiten-Kalender
   der SLA (Einstellungen → Allgemein → Einstellungen, Abschnitt „Geschäftszeiten und Feiertage“).
@@ -583,7 +583,7 @@ mit „Fertig“.
 Wer ein Ticket anlegt, kommentiert oder zugewiesen bekommt, **beobachtet** es automatisch. Die
 **Glocke** oben im Service Desk sammelt, was sich an beobachteten Tickets tut. Zusätzlich kommt
 höchstens eine Mail je Ticket und zehn Minuten. Welche Mails du bekommst, stellst du in den
-Einstellungen unter „Mein Konto“ ein.
+[Profil](app:profile) unter „Benachrichtigungen“ ein.
 
 # Zufriedenheit
 

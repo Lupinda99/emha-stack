@@ -6,8 +6,8 @@ zielgruppe: admin
 kurz: Mitarbeiter einladen, App-Zugang geben, Rollen mit Kippschaltern pflegen, Passwort zurücksetzen und Konten deaktivieren.
 ---
 
-Alles in diesem Kapitel passiert in den [Einstellungen](app:settings) unter **Benutzer & Rechte**
-und **Rollen**. Beides sehen nur Administratoren.
+Alles in diesem Kapitel passiert in den [Einstellungen](app:settings) in der Gruppe **Zugänge**:
+unter **Benutzer** und, als Unterpunkt, **Rollen**. Beides sehen nur Administratoren.
 
 # Zwei Ebenen: Zugang und Rechte
 
@@ -22,8 +22,8 @@ und **Rollen**. Beides sehen nur Administratoren.
 
 # Einen Mitarbeiter einladen
 
-1. **Benutzer & Rechte** → **„Benutzer anlegen“** oben rechts im Kopf: Name, E-Mail, Benutzername.
-2. App-Zugänge anhaken.
+1. **Zugänge → Benutzer** → **„Benutzer anlegen“** oben rechts im Kopf: Name, E-Mail, Benutzername.
+2. Den **App-Zugang** anhaken (Abschnitt „App-Zugang“, in der Liste die Spalte „Apps“).
 3. Eine oder mehrere **Rollen** zuweisen, etwa „Techniker“.
 4. Speichern. Der Mitarbeiter bekommt eine Mail mit einem Link zum Passwortsetzen und richtet beim
    ersten Anmelden den zweiten Faktor ein.
@@ -106,7 +106,7 @@ Fristen für Lizenzen, Garantien und Zugangsdaten bleiben für alle sichtbar. Ad
   lesen“ in Wissen) — Schreibrechte schaltest du dort selbst ein. Jede Ergänzung steht im
   Protokoll.
 - **„Was darf dieser Nutzer?“** am Benutzer zeigt das Ergebnis aller Rollen zusammen. Jeder sieht
-  seine eigenen Rechte unter „Mein Konto“ → „Meine Rechte“.
+  seine eigenen Rechte unter Einstellungen → „Meine Rechte“.
 
 > [!hinweis] Das Recht **„Fernsteuerung (Remote Desktop)“** gilt doppelt: Es erlaubt, in der
 > Dokumentation eine Fernsitzung zu öffnen, und nur damit kommt man überhaupt auf die Seite der

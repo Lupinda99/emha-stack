@@ -11,8 +11,10 @@
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
 <script src="/shared/format.js"></script>
+<script src="/shared/settings-index.js"></script>
+<script src="/shared/save-bar.js"></script>
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20261002-wD">
+<link rel="stylesheet" href="/styles.css?v=20261113-w1s">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -39,26 +41,34 @@
   </header>
 
   <main class="page-wide" id="main">
-    <!-- Standardaufbau (docs/superpowers/specs/2026-09-22-uebersicht-design.md, Abschnitt 1):
-         Kopf, dann Reiter (Mein Konto für alle, die übrigen nur für Administratoren), dann Inhalt. -->
+    <!-- Standardaufbau: Kopf (H1 + ein Einleitungssatz je Bereich), darunter Seitennavigation mit Gruppen und Inhalt.
+         Gruppen, Titel und Einleitungen kommen aus shared/settings-index.js. Unter 900 px ersetzt eine
+         Auswahlliste die Leiste, damit jeder Bereich ohne Seitwärtswischen erreichbar ist. -->
     <div class="view-header" id="view-head">
-      <div class="view-title"><h1 id="view-title">Einstellungen</h1></div>
+      <div class="view-title"><h1 id="view-title">Einstellungen</h1><p id="view-intro"></p></div>
       <div class="view-actions" id="view-actions"></div>
     </div>
-    <div class="tabs" role="tablist" aria-label="Bereiche der Einstellungen" id="tabs"></div>
-    <div id="view" role="tabpanel" aria-labelledby="tab-konto" tabindex="-1">
-      <div class="loading-state"><span class="spinner" aria-hidden="true"></span> Wird geladen …</div>
+    <div class="side-nav-layout" id="layout">
+      <div class="settings-nav" id="nav-wrap">
+        <nav class="side-nav" id="side-nav" aria-label="Bereiche der Einstellungen"></nav>
+        <div class="field settings-nav-select"><label for="nav-select">Bereich</label><select id="nav-select"></select></div>
+      </div>
+      <div class="side-nav-main">
+        <div id="view" role="region" aria-labelledby="view-title" tabindex="-1">
+          <div class="loading-state"><span class="spinner" aria-hidden="true"></span> Wird geladen …</div>
+        </div>
+      </div>
     </div>
   </main>
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/more-menu.js"></script>
-  <script src="/shared/tablist.js"></script>
   <script src="/shared/row-menu.js"></script>
   <script src="/shared/dialog.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/app.js?v=20261002-e2"></script>
+  <script src="/mail-errors.js?v=20261113-w1s"></script>
+  <script src="/app.js?v=20261113-w1s"></script>
 </body>
 </html>

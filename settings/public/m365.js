@@ -46,7 +46,7 @@
         '<p class="muted small">Eine mandantenfähige App in deinem eigenen Microsoft-Tenant (Entra ID → App-Registrierungen, „Konten in einem beliebigen Organisationsverzeichnis“). Die Kunden stimmen ihr einmal zu; Kundenpasswörter werden nie gebraucht. Anleitung: Handbuch → Einstellungen, Abschnitt Microsoft 365.</p>' +
         '<form id="m365-app-form" class="stack form-grid" novalidate>' +
         '<div class="field-row">' +
-        '<div class="field"><label for="f-m365-client">Anwendungs-ID (Client-ID)</label><input id="f-m365-client" name="clientId" class="mono" spellcheck="false" autocomplete="off" value="' + esc(cfg.clientId) + '" placeholder="11111111-2222-3333-4444-555555555555"></div>' +
+        '<div class="field"><label for="f-m365-client">Anwendungs-ID (Client-ID)</label><input id="f-m365-client" name="clientId" class="mono" spellcheck="false" autocomplete="off" value="' + esc(cfg.clientId) + '"><span class="hint">Die Anwendungs-ID aus Entra (36 Zeichen, mit Bindestrichen).</span></div>' +
         '<div class="field"><label for="f-m365-home">Verzeichnis-ID deines Tenants</label><input id="f-m365-home" name="homeTenantId" class="mono" spellcheck="false" autocomplete="off" value="' + esc(cfg.homeTenantId) + '"><span class="hint">Nur für „Anmeldung testen“.</span></div>' +
         "</div>" +
         '<div class="field"><label for="f-m365-mode">Anmeldung der App</label><select id="f-m365-mode" name="authMode">' +
@@ -127,7 +127,7 @@
         '<section class="card stack" data-fold="m365-tenants" aria-labelledby="m365-tenants-h">' +
         '<div class="card-head"><h2 id="m365-tenants-h">Kunden-Tenants</h2><span class="muted small">' + data.tenants.length + " verbunden</span></div>" +
         '<p class="muted small">Je Kunde ein Tenant. Die Dokumentation holt Benutzer, Lizenzen und MFA-Stand täglich und auf Knopfdruck (IT-Dokumentation → Benutzer). Übernommen wird dort nur, was ein Mensch bestätigt.</p>' +
-        (data.syncSecretSet ? "" : '<div class="callout callout-warn">! M365_SYNC_SECRET ist nicht gesetzt — die Dokumentation kann die Daten noch nicht abholen.</div>') +
+        (data.syncSecretSet ? "" : '<div class="callout callout-warn">! Der Abgleich mit der Dokumentation ist noch nicht eingerichtet: Die Dokumentation kann die Daten erst abholen, wenn der Betreiber das Abgleich-Geheimnis bei der Installation gesetzt hat.</div>') +
         (data.customersError ? '<div class="callout callout-danger">! Kundenstamm: ' + esc(data.customersError) + "</div>" : "") +
         '<form class="toolbar" id="m365-connect-form">' +
         '<label for="m365-customer" class="sr-only">Kunde</label><select id="m365-customer" required><option value="">Kunde wählen …</option>' +

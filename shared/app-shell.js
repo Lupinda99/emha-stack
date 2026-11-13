@@ -121,10 +121,11 @@
     devices: "Geräte",
     docs: "Dokumentation",
     runbooks: "Runbooks",
+    settings: "Einstellungen",
     knowledge: "Wissen",
     monitors: "Monitore",
     actions: "Aktionen",
-    modules: "Module",
+    modules: "Apps",
   };
   const GROUP_ORDER = Object.keys(GROUP_LABELS);
 
@@ -641,6 +642,7 @@
 
     renderNavLinks();
     renderToolbox();
+    markToolboxActive();
     buildChip();
     placeChip();
     return true;
@@ -658,8 +660,19 @@
     });
   }
 
-  function toolboxEntries() {
-    return TOOLBOX.filter((m) => moduleAllowed(m.slug)).concat(extraServerModules());
+  // Profil und Einstellungen gehören ins Kontomenü, nicht ins Werkzeugmenü und nicht in die App-Liste der
+  // Palette (W1-S, Audit 2026-11-13). Das Telefon-Sheet zeigt weiter alles (all = true).
+  const ACCOUNT_APPS = ["profile", "settings"];
+  function toolboxEntries(all) {
+    return TOOLBOX.filter((m) => moduleAllowed(m.slug) && (all || ACCOUNT_APPS.indexOf(m.slug) < 0)).concat(extraServerModules());
+  }
+  // Wer in einer Werkzeug-App ist (nicht in einem Hauptbereich), sieht „Werkzeuge“ als aktiv markiert.
+  function markToolboxActive() {
+    if (!toolboxBtn) return;
+    const inCore = CORE.some((m) => m.slug === appSlug);
+    const inTools = !inCore && !!appSlug && appSlug !== "dashboard";
+    if (inTools) toolboxBtn.setAttribute("aria-current", "page");
+    else toolboxBtn.removeAttribute("aria-current");
   }
 
   function renderToolbox() {
@@ -1121,6 +1134,7 @@
   function openPalette(opts) {
     if (!paletteOverlay) buildPalette();
     paletteMode = opts && opts.mode === "customer" ? "customer" : "all";
+    ensureSettingsIndex();
     ignoreCustomerFilter = false;
     paletteInput.value = "";
     paletteInput.setAttribute(
@@ -1163,6 +1177,34 @@
     });
     paletteScope.appendChild(label);
     paletteScope.appendChild(btn);
+  }
+
+  // Einstellungs-Ansichten aller Apps (shared/settings-index.js, dieselbe Quelle wie settings › Alle Apps).
+  // Wird beim ersten Öffnen der Palette nachgeladen; ohne Datei bleibt die Gruppe einfach leer.
+  let settingsIndexReady = null;
+  function ensureSettingsIndex() {
+    if (window.stackSettingsIndex) return Promise.resolve(true);
+    if (!settingsIndexReady) {
+      settingsIndexReady = new Promise((resolve) => {
+        const sc = document.createElement("script");
+        sc.src = "/shared/settings-index.js";
+        sc.onload = () => resolve(!!window.stackSettingsIndex);
+        sc.onerror = () => resolve(false);
+        document.head.appendChild(sc);
+      });
+    }
+    return settingsIndexReady;
+  }
+  function staticSettingsOptions(query) {
+    const ix = window.stackSettingsIndex;
+    if (!ix || paletteMode === "customer") return [];
+    const base = (slug) => {
+      const u = moduleUrl(slug);
+      return u === "#" ? "" : String(u).replace(/\/+$/, "");
+    };
+    return ix.search(query, { url: base, appName: (slug) => moduleLabel(slug, slug) })
+      .filter((e) => moduleAllowed(e.slug))
+      .map((e) => ({ kind: "settings", slug: e.slug, label: e.label, sub: e.sub, url: e.url }));
   }
 
   function staticModuleOptions(query) {
@@ -1426,6 +1468,7 @@
         return;
       }
       renderGroups([
+        { key: "settings", label: GROUP_LABELS.settings, results: staticSettingsOptions(q) },
         { key: "actions", label: GROUP_LABELS.actions, results: staticActionOptions(q) },
         { key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) },
       ], []);
@@ -1441,6 +1484,7 @@
       return;
     }
     if (!apiAvailable) return;
+    await ensureSettingsIndex();
     const seq = ++searchSeq;
     if (!immediate) renderLoading();
     const params = new URLSearchParams({ q: q, limit: "20" });
@@ -1459,6 +1503,11 @@
         // Aktionen und Module kommen aus dem Register dieser Datei (gleiche Rechte über
         // moduleAllowed, Kategorie statt Kurzname) — die Servergruppen gleichen Namens würden
         // dieselben Einträge ein zweites Mal zeigen.
+        if (key === "settings") {
+          const own = staticSettingsOptions(q);
+          if (own.length) ordered.push({ key: key, label: GROUP_LABELS[key], results: own });
+          return;
+        }
         if (key === "actions" || key === "modules") {
           const own = key === "actions" ? staticActionOptions(q) : staticModuleOptions(q);
           if (own.length) ordered.push({ key: key, label: GROUP_LABELS[key], results: own });
@@ -1481,10 +1530,11 @@
     } catch (err) {
       if (seq !== searchSeq) return;
       renderGroups([
+        { key: "settings", label: GROUP_LABELS.settings, results: staticSettingsOptions(q) },
         { key: "actions", label: GROUP_LABELS.actions, results: staticActionOptions(q) },
         { key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) },
       ], []);
-      renderNote("Suche nicht erreichbar — nur Module werden angezeigt.");
+      renderNote("Suche nicht erreichbar — nur Apps, Aktionen und Einstellungen werden angezeigt.");
     }
   }
 
@@ -1579,7 +1629,7 @@
 
   let keysOverlay = null;
   const SHORTCUTS = [
-    ["Strg + K", "Suche und Befehle (Kunden, Tickets, Aktionen, Module)"],
+    ["Strg + K", "Suche und Befehle (Kunden, Tickets, Einstellungen, Aktionen, Apps)"],
     ["/", "Suchfeld der Liste auf dieser Seite"],
     ["n", "Primäraktion der Seite, z. B. „Ticket anlegen“"],
     ["?", "Diese Übersicht"],
@@ -1767,7 +1817,7 @@
 
     const toolSec = el('<div class="sheet-section"><div class="section-label">Werkzeuge</div></div>');
     const favs = Array.isArray(prefs.favorites) ? prefs.favorites : [];
-    toolboxEntries().forEach((m) => {
+    toolboxEntries(true).forEach((m) => {
       const link = sheetLink(
         moduleLabel(m.slug, m.label),
         withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)),

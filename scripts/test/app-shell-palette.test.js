@@ -116,3 +116,34 @@ test("dynamicHostAction: kein Treffer, wenn die Eingabe nicht wie ein Host aussi
   // scheitern, obwohl die Struktur gleich ist.
   assert.equal(dynamicHostAction("ticket anlegen").length, 0);
 });
+
+// --- Einstellungen in der Palette (W1-S) ------------------------------------------------------------
+test("staticSettingsOptions: „smtp“ und „benutzer“ finden Einstellungs-Ansichten mit Adresse, Gruppe „Einstellungen“ steht vor „Wissen“", () => {
+  const idx = require("../../shared/settings-index.js");
+  const globals = {
+    paletteMode: "all",
+    window: { stackSettingsIndex: idx },
+    moduleUrl: (slug) => `https://${slug}.emha.app`,
+    moduleLabel: (slug) => ({ settings: "Einstellungen", tickets: "Service Desk" })[slug] || slug,
+    moduleAllowed: () => true,
+  };
+  const { staticSettingsOptions } = load(["staticSettingsOptions"], globals);
+  const smtp = staticSettingsOptions("smtp");
+  assert.equal(smtp[0].label, "Einstellungen › E-Mail");
+  assert.equal(smtp[0].url, "https://settings.emha.app/#/email");
+  assert.equal(smtp[0].kind, "settings");
+  assert.equal(staticSettingsOptions("benutzer")[0].label, "Einstellungen › Benutzer");
+  // Kundenmodus der Palette: keine Einstellungen.
+  const { staticSettingsOptions: inCustomer } = load(["staticSettingsOptions"], { ...globals, paletteMode: "customer" });
+  assert.equal(inCustomer("smtp").length, 0);
+  // Reihenfolge der Gruppen und Wort „Apps“ statt „Module“.
+  const order = /const GROUP_LABELS = \{([\s\S]*?)\};/.exec(SRC)[1];
+  assert.ok(order.indexOf("settings:") > 0 && order.indexOf("settings:") < order.indexOf("knowledge:"), "Einstellungen vor Wissen");
+  assert.match(order, /modules: "Apps"/);
+});
+
+test("Werkzeugmenü: Profil und Einstellungen sind nicht darunter, Werkzeug-Apps markieren „Werkzeuge“ als aktiv", () => {
+  assert.match(SRC, /const ACCOUNT_APPS = \["profile", "settings"\];/);
+  assert.match(SRC, /function toolboxEntries\(all\) \{\s*return TOOLBOX\.filter\(\(m\) => moduleAllowed\(m\.slug\) && \(all \|\| ACCOUNT_APPS\.indexOf\(m\.slug\) < 0\)\)/);
+  assert.match(SRC, /toolboxBtn\.setAttribute\("aria-current", "page"\)/);
+});

@@ -16,6 +16,10 @@ body:has(.problems-dialog[open]) { overflow: hidden; }
 .dash-worklist { margin-top: var(--space-5); }
 .dash-worklist .kpi-grid { --kpi-min: 11rem; }
 .dash-worklist .kpi-grid > li[hidden] { display: none; }
+.kpi-grid[hidden] { display: none; }
+/* Ruhe-Zeile statt Nullkacheln (renderCalm in app.js): ein Satz, Zeichen + Wort, kein Alarmton. */
+.dash-calm { margin: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); color: var(--text); font-size: var(--fs-sm); }
+.dash-calm[hidden] { display: none; }
 #worklist-degraded:not(:empty) { margin-top: var(--space-3); }
 .dash-columns { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--space-4); margin-top: var(--space-4); }
 /* Links die zwei Ticketzahlen (schmal), rechts die Bereichsübersicht. */

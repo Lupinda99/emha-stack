@@ -30,8 +30,9 @@ Oben rechts, der Kreis mit deinem Anfangsbuchstaben. Das Menü ist in jeder App 
 
 - **Profil bearbeiten**: dein Konto — Kontakt, Benachrichtigungen, Sicherheit, Abwesenheit und
   Visitenkarte mit QR-Code ([Mein Profil](app:profile)).
-- **Einstellungen**: dort legst du unter „Mein Konto“ fest, bei welchen Ereignissen du eine
-  E-Mail bekommst und welche in der Glocke landen, und siehst unter „Meine Rechte“, was du darfst.
+- **Einstellungen**: Firma, Zugänge und die Einstellungen aller Apps (Administratoren); alle sehen dort „Meine Rechte“.
+  Bei welchen Ereignissen du eine E-Mail bekommst und welche in der Glocke landen, legst du im
+  Profil unter „Benachrichtigungen“ fest.
 - **Passwort ändern**
 - **Admin-Panel**: nur für Administratoren, die Benutzerverwaltung der Anmeldung selbst.
 - **Handbuch**: dieses Handbuch.
@@ -215,7 +216,7 @@ Quittierte und zurückgestellte Einträge stehen eingeklappt unter der Liste. Do
 einem Klick zurück.
 
 > [!hinweis] Welche Ereignisse im Posteingang landen, stellst du unter
-> [Einstellungen](app:settings) → Mein Konto in der Spalte „In der App“ ein. Zuweisungen,
+> [Profil](app:profile) → Benachrichtigungen in der Spalte „In der App“ ein. Zuweisungen,
 > Kundenantworten, SLA-Warnungen und Alarme sind von Anfang an eingeschaltet. Die Glocke im
 > Service Desk selbst (Meldungen zu beobachteten Tickets) gibt es weiterhin.
 

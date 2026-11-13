@@ -107,6 +107,7 @@
     <a href="#aufbau">Seitenaufbau</a>
     <a href="#schaltflaechen">Schaltflächen</a>
     <a href="#formular">Formularfelder</a>
+    <a href="#speichern">Speichern-Leiste</a>
     <a href="#reiter">Reiter und Filter</a>
     <a href="#etiketten">Etiketten und Zustand</a>
     <a href="#tabelle">Tabelle und Fakten</a>
@@ -456,6 +457,33 @@
       nie vage. Das <code>!</code> davor kommt aus dem System, damit die Aussage auch ohne
       Farbwahrnehmung ankommt.
     </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="speichern">
+    <h2>Speichern — schwebende Leiste</h2>
+    <p class="muted">
+      Ein Muster für Formulare: Sobald sich ein Feld ändert, erscheint unten im Formular eine klebende
+      Leiste „Ungespeicherte Änderungen · Verwerfen · Speichern“. Der Zustand steht als Wort da, nicht nur
+      als Farbe. Das Formular braucht keinen eigenen Speichern-Knopf; Enter löst ebenfalls das Speichern aus.
+      Schalter und Listen, die sofort wirken (Haken in Vorgabetabellen, Tags, Logo-Upload), speichern dagegen
+      selbst und melden es mit einem Hinweis — dort gibt es keine Leiste.
+    </p>
+    <div class="save-bar" role="region" aria-label="Beispiel: Ungespeicherte Änderungen">
+      <span class="save-bar-text" role="status"><span aria-hidden="true">●</span> Ungespeicherte Änderungen</span>
+      <span class="save-bar-actions">
+        <button type="button" class="btn btn-ghost">Verwerfen</button>
+        <button type="button" class="btn btn-primary">Speichern</button>
+      </span>
+    </div>
+<pre>&lt;script src="/shared/save-bar.js"&gt;&lt;/script&gt;
+
+const bar = window.stackSaveBar.attach(form, {
+  onSave: async () =&gt; { await api(…); },   // bei Fehler werfen: die Leiste bleibt offen
+  onDiscard: () =&gt; render(),                // Standard: form.reset()
+});
+// bar.markClean(), bar.isDirty(), bar.detach(); stackSaveBar.isDirty() für „Seite verlassen?“
+// Felder mit data-save-ignore zählen nicht (z. B. ein Datei-Upload, der sofort wirkt).</pre>
   </section>
 
   <!-- ================================================================== -->
