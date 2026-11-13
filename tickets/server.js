@@ -47,6 +47,7 @@ const inbound = require("./lib/mail-inbound");
 const MB = require("./lib/mailboxes");
 const { staffRecipients } = require("./lib/staff-recipients");
 const THREECX = require("./lib/threecx-routes");
+const ORTUNG = require("./lib/ortung-routes");
 const PHONE = require("./lib/phone");
 const mailboxPoll = require("./lib/mailbox-poll");
 const mailboxSecrets = require("./lib/mailbox-secrets");
@@ -6670,6 +6671,8 @@ function createApp(options = {}) {
       mineCount: mine.length,
       groupsCount,
       todayPlannedCount,
+      // Ortung: eigene Besuche, die noch bestätigt werden wollen (Eintrag „Besuche“ in der Leiste).
+      visitsOpenCount: db.prepare(`SELECT COUNT(*) AS n FROM ortung_visits WHERE username = ? AND status IN ('open','onsite')${VIS.andActiveCustomer("ortung_visits.customer_id")}`).get(u.username || "").n,
       overdueCount: overdue.length,
       resolvedLast7,
       today,
@@ -6691,6 +6694,28 @@ function createApp(options = {}) {
     customersSecret: CUSTOMERS_INTERNAL_SECRET,
     rateMax: Number(process.env.THREECX_RATE_MAX) || 240,
     failMax: Number(process.env.THREECX_FAIL_MAX) || 10,
+  });
+  // --- Ortung (lib/ortung-routes.js, Migration 56): OwnTracks meldet Ankunft/Abfahrt an Kundenorten unter
+  // /api/public/ortung/owntracks (Gerätetoken), daraus werden Besuche, die der Techniker unter #/besuche bucht.
+  ORTUNG.install(app, {
+    db, authUser, V, VIS, PERMISSIONS, resolveActivity, insertActivity, q, ticketLabel,
+    createTicket: (...args) => createTicket(...args),
+    announceNewTicket: (...args) => announceNewTicket(...args),
+    baseUrl: PUBLIC_BASE_URL,
+    // Adressen kommen aus dem Kundenstamm (der lokale Kundenspiegel kennt sie nicht).
+    customersFetch: CUSTOMERS_INTERNAL_SECRET || options.ortungCustomersFetch
+      ? options.ortungCustomersFetch || (async () => {
+        const r = await serviceAuth.serviceFetch("customers", `${CUSTOMERS_URL.replace(/\/+$/, "")}/api/internal/customers?since=0`, { legacySecret: CUSTOMERS_INTERNAL_SECRET, iss: "tickets", timeoutMs: 15000 });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        return Array.isArray(data.customers) ? data.customers : [];
+      })
+      : null,
+    // Geokodierung der Kundenadressen. Standard: OpenStreetMap Nominatim (Adressen von Firmenkunden, keine
+    // Personendaten); ORTUNG_GEOCODER_URL=off schaltet ab, dann nur Koordinaten von Hand.
+    geocoderUrl: process.env.ORTUNG_GEOCODER_URL === "off" ? null : process.env.ORTUNG_GEOCODER_URL || "https://nominatim.openstreetmap.org/search",
+    fetchImpl: options.ortungFetch,
+    timers: options.ortungTimers !== false && process.env.NODE_ENV !== "test",
   });
   // --- Öffentliche REST-API v1 + Webhooks (lib/public-api.js, lib/webhooks.js, lib/api-admin.js,
   // Migration 44). /api/public/v1/* liegt wie 3CX im offenen Caddy-Zweig; Schutz = API-Schlüssel.

@@ -24,12 +24,12 @@
   // Seiten außerhalb der Arbeitsansichten (Schlüssel wie PAGES in app.js; der Test prüft, dass keiner fehlt).
   const EVAL_KEYS = ["abrechnung", "report", "stats", "monatsbericht", "wiederkehrend"];
   const SETTINGS_GROUPS = [
-    { title: "Allgemein", keys: ["admin", "email", "telefonie", "api"] },
+    { title: "Allgemein", keys: ["admin", "email", "telefonie", "api", "ortung"] },
     { title: "Abläufe", keys: ["automationen", "wartungsplaene"] },
     { title: "Stammdaten", keys: ["kategorien", "zeitarten", "textvorlagen", "customers"] },
   ];
   const SETTINGS_KEYS = SETTINGS_GROUPS.flatMap((g) => g.keys);
-  const PLAIN_KEYS = ["projekte", "angebote", "contracts"];
+  const PLAIN_KEYS = ["projekte", "angebote", "contracts", "besuche"];
   const ALIASES = { verwaltung: "report" };
   const PAGE_KEYS = new Set([...EVAL_KEYS, ...SETTINGS_KEYS, ...PLAIN_KEYS, ...Object.keys(ALIASES)]);
   const pageKeyOf = (seg) => ALIASES[seg] || seg;
@@ -120,6 +120,7 @@
     if (page === "projekte") return { key: "projekte", exact: parts.length === 1 && !query.get("id") };
     if (page === "angebote") return { key: "angebote", exact: parts.length === 1 && !query.get("id") };
     if (page === "contracts") return { key: "contracts", exact: true };
+    if (page === "besuche") return { key: "besuche", exact: !query.get("status") };
     if (EVAL_KEYS.includes(page)) return { key: "auswertung", exact: !(page === "abrechnung" && b) };
     return { key: "settings", exact: true };
   }
@@ -149,6 +150,8 @@
     { key: "projekte", label: "Projekte", href: "#/projekte", icon: "folder", page: "projekte" },
     { key: "angebote", label: "Angebote", href: "#/angebote", icon: "file", page: "angebote" },
     { key: "contracts", label: "Serviceverträge", href: "#/contracts", icon: "contract", page: "contracts" },
+    // Ortung: zu bestätigende Besuche der angemeldeten Person (Zahl aus /api/dashboard).
+    { key: "besuche", label: "Besuche", href: "#/besuche", icon: "pin", page: "besuche", count: "visitsOpenCount" },
   ];
 
   // Die Zahl „alle aktiven" (Status neu/offen/wartet): /api/dashboard liefert sie als allActiveCount, ältere
@@ -177,7 +180,13 @@
       else if (n != null) { out.srPrefix = "Anzahl: "; out.title = `${it.label} (${n}${soon})`; }
       return out;
     });
-    for (const it of PLAIN_ITEMS) if (allowed(it.page)) main.push({ key: it.key, label: it.label, href: it.href, icon: it.icon, current: current(it.key) });
+    for (const it of PLAIN_ITEMS) {
+      if (!allowed(it.page)) continue;
+      const entry = { key: it.key, label: it.label, href: it.href, icon: it.icon, current: current(it.key) };
+      const n = it.count ? countOf(it, counts) : null;
+      if (n) { entry.count = n; entry.srPrefix = "Zu bestätigen: "; entry.title = `${it.label} (${n} zu bestätigen)`; }
+      main.push(entry);
+    }
     const evalFirst = firstAllowed(EVAL_KEYS, allowed);
     if (evalFirst) main.push({ key: "auswertung", label: "Auswertung", href: `#/${evalFirst}`, icon: "chart", current: current("auswertung") });
     const settingsFirst = firstAllowed(SETTINGS_KEYS, allowed);

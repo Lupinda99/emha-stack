@@ -102,8 +102,15 @@ test("historyTarget und parseFav: nur Tickets", () => {
 test("navModel: Einträge, Zahlen (neutral, SLA gerissen rot mit Zeichen), aktiver Eintrag, Rechte", () => {
   const counts = { mineCount: 3, groupsCount: 0, allActiveCount: 25, unassignedCount: 1, slaViolatedCount: 4 };
   const m = M.navModel({ hash: "#/tickets?umfang=alle", counts, allowed: ALL });
-  assert.deepEqual(m.main.map((i) => i.key), ["mir", "gruppen", "alle", "unassigned", "sla", "projekte", "angebote", "contracts", "auswertung"]);
+  assert.deepEqual(m.main.map((i) => i.key), ["mir", "gruppen", "alle", "unassigned", "sla", "projekte", "angebote", "contracts", "besuche", "auswertung"]);
   assert.deepEqual(m.main.map((i) => i.count).slice(0, 5), [3, 0, 25, 1, 4]);
+  // Besuche: Zahl nur, wenn etwas zu bestätigen ist
+  assert.equal(m.main.find((i) => i.key === "besuche").count, undefined);
+  const withVisits = M.navModel({ hash: "#/besuche", counts: { ...counts, visitsOpenCount: 2 }, allowed: ALL });
+  const visits = withVisits.main.find((i) => i.key === "besuche");
+  assert.equal(visits.count, 2);
+  assert.equal(visits.current, "page");
+  assert.equal(visits.title, "Besuche (2 zu bestätigen)");
   assert.deepEqual(m.main.find((i) => i.key === "alle").current, "page");
   assert.equal(m.main.filter((i) => i.current).length, 1);
   const sla = m.main.find((i) => i.key === "sla");
@@ -213,7 +220,7 @@ test("Zuordnung ist vollständig: jede Seite aus PAGES (app.js) gehört zu Reite
   // Wo jede Seite steht, ist in der Breite und im aktiven Eintrag gleich: keine Arbeitsansicht, ein Leisteneintrag
   for (const k of keys) {
     assert.equal(M.isWorkRoute(`#/${k}`), false, k);
-    assert.ok(["projekte", "angebote", "contracts", "auswertung", "settings"].includes(M.activeNav(`#/${k}`, {}).key), k);
+    assert.ok(["projekte", "angebote", "contracts", "besuche", "auswertung", "settings"].includes(M.activeNav(`#/${k}`, {}).key), k);
   }
 });
 

@@ -1486,6 +1486,9 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Ortung (2026-11-13): Geräte (OwnTracks), Orte (Büro + Kundenorte aus dem Kundenstamm), Besuche.
+  // Rein additiv, Schema in lib/ortung.js migrate56().
+  { version: 56, up: (db) => require("./ortung").migrate56(db) },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

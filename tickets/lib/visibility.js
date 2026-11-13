@@ -70,6 +70,9 @@ const CUSTOMER_REFS = [
   ["alert_floods", "customer_id"],
   // Muster wiederkehrender Störungen (Migration 53, lib/recurrence.js): beim Löschen weg, beim Zusammenführen mit.
   ["ticket_recurrences", "customer_id"],
+  // Ortung (Migration 56): Besuche gehören zum Kunden — beim Löschen weg, beim Zusammenführen mit. Die Orte
+  // (ortung_places) hängen an der zentralen Kennung und werden beim Abgleich bereinigt.
+  ["ortung_visits", "customer_id"],
 ];
 
 module.exports = { TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };
