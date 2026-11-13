@@ -1,4 +1,4 @@
-// rmm-reconcile-ui.js — RMM › Abgleich (Inventar-Abgleich, Paket P6, 2026-10-01).
+// rmm-reconcile-ui.js — RMM › Agent-Zuordnung (früher „Abgleich") (Inventar-Abgleich, Paket P6, 2026-10-01).
 //
 // #/rmm/abgleich[?reiter=agenten|geraete|konflikte][&kunde=<lokale id>] — drei Reiter:
 //   Unverknüpfte Agenten  Agenten ohne Doku-Gerät mit Vorschlägen (Seriennummer, Hostname, MAC);
@@ -45,7 +45,7 @@
   }
 
   function tabsHtml(st, counts = {}) {
-    return `<nav class="tabs rc-tabs" aria-label="Bereiche des Abgleichs">${TABS.map((t) => {
+    return `<nav class="tabs rc-tabs" aria-label="Bereiche der Agent-Zuordnung">${TABS.map((t) => {
       const on = t.key === st.tab;
       const n = counts[t.count];
       return `<a class="tab-btn${on ? " active" : ""}" href="${esc(hrefFor({ ...st, tab: t.key }))}"${on ? ' aria-current="page"' : ""}>${esc(t.label)}${n ? ` <span class="tab-count">${n}</span>` : ""}</a>`;
@@ -197,7 +197,7 @@
       if (merge) buttons.push(`<a class="btn btn-ghost btn-sm" href="#/kunden/${esc(a.customer_id)}/geraete?werkzeug=dubletten">Geräte zusammenführen</a>`);
     }
     const qNote = quarantined
-      ? `<p class="m-0"><span class="badge badge-warn">! in Quarantäne</span> Umhängen geht erst nach der Freigabe (<a href="#/rmm/agenten">Freigaben und Lebenszyklus</a>).</p>`
+      ? `<p class="m-0"><span class="badge badge-warn">! in Quarantäne</span> Umhängen geht erst nach der Freigabe (<a href="#/rmm/agenten">Agent-Freigaben</a>).</p>`
       : "";
     return `<section class="card rc-conflict">
       <h2 class="mt-0">${esc(a.hostname)} → ${esc(d.name)}</h2>
@@ -240,7 +240,7 @@
     else if (st.tab === "konflikte") body = data.conflicts.length ? `<div class="stack">${data.conflicts.map((c) => conflictCardHtml(c, o)).join("")}</div>` : emptyHtml("konflikte");
     else body = unlinkedTableHtml(data.unlinked, o);
     return `<div class="view-header">
-        <div><h1>Abgleich</h1><p>${esc(INTRO[st.tab])}</p></div>
+        <div><h1>Agent-Zuordnung</h1><p>${esc(INTRO[st.tab])}</p></div>
       </div>
       ${tabsHtml(st, data.counts)}
       <form class="list-toolbar" role="search" id="rc-toolbar"><div class="list-toolbar-filters">${select}</div></form>
@@ -269,9 +269,9 @@ async function renderRmmReconcile(query) {
   const U = window.dokuReconcile;
   const st = U.parseState(query);
   const mine = ++rcLoadSeq;
-  setHeaderPath(["RMM", "#/rmm"], "Abgleich");
+  setHeaderPath(["RMM", "#/rmm"], "Agent-Zuordnung");
   setShellCustomer(null);
-  view.innerHTML = loadingHtml("Lädt Abgleich …");
+  view.innerHTML = loadingHtml("Lädt Agent-Zuordnung …");
   let data;
   try {
     data = await api(U.apiPath(st));

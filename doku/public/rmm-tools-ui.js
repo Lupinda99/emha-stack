@@ -45,6 +45,11 @@ function rmmFailureText(c) {
 const RMM_ICON_REFRESH =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"></path><path d="M21 4v5h-5"></path></svg>';
 
+// Wer eine Einstellung zuletzt geändert hat: die Einträge der ersten Datenbank-Einrichtung heißen intern „migration NNN“ — für Menschen „Grundeinstellung“.
+function rmmAuthorName(name) {
+  return /^migration [0-9]+/i.test(String(name || "")) ? "Grundeinstellung" : String(name || "");
+}
+
 function rmmStatusBadge(kind, text) {
   const sign = { ok: "✓", warn: "!", danger: "✕", info: "–" }[kind] || "–";
   const cls = { ok: "badge-ok", warn: "badge-warn", danger: "badge-danger", info: "" }[kind] || "";
@@ -1275,11 +1280,11 @@ async function renderRmmPolicies() {
     : p.scope === "customer" ? p.customer_name || `#${p.customer_id}`
     : p.scope === "location" ? p.location_name || `#${p.location_id}`
     : p.device_name || `#${p.general_device_id}`;
-  const changed = (p) => `${escapeHtml(p.updated_by || "–")} · ${escapeHtml(window.stackFormat.date(p.updated_at))}`;
+  const changed = (p) => `${escapeHtml(rmmAuthorName(p.updated_by) || "–")} · ${escapeHtml(window.stackFormat.date(p.updated_at))}`;
 
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">Globale RMM-Einstellungen</a></div><h1>Richtlinien</h1>
+      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a></div><h1>Richtlinien</h1>
         <p class="measure">Eine Richtlinie legt fest, was der Agent auf den Geräten darf und wie Windows-Updates laufen.
           Die <strong>Globalen Einstellungen</strong> gelten für alle Geräte. Eine Richtlinie für eine Geräterolle, einen Kunden,
           einen Standort oder ein einzelnes Gerät ändert davon nur einzelne Werte — alles andere wird <strong>geerbt</strong>.</p></div>

@@ -90,7 +90,7 @@ function offSentence(flag) {
   const def = FLAGS[flag];
   if (def && def.offText) return def.offText;
   const what = def ? `„${def.label}“` : "Diese Funktion";
-  return `${what} ist für dieses Gerät nicht freigeschaltet (RMM › Konfiguration › Funktionsschalter und Notaus).`;
+  return `${what} ist für dieses Gerät nicht freigeschaltet (RMM › RMM-Einstellungen › Erweitert › Funktionsschalter und Notaus).`;
 }
 
 module.exports = { FLAGS, SCOPES, resolve, isEnabled, offSentence };

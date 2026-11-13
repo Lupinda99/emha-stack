@@ -55,8 +55,8 @@ function routeNoticeHtml(status, title, intro, next, action) {
 // Name der Ansicht für „Kein Zugriff auf …“, aus der Adresse (Live-Check H6: der Titel „Kein Zugriff“ allein sagte nicht, worauf).
 const ROUTE_AREA_NAMES = {
   "": "das RMM-Dashboard", kunden: "die RMM-Kundenliste", geraete: "die RMM-Geräteliste", patching: "Patching", programme: "Software", software: "den Softwarekatalog",
-  aktivitaeten: "die Aktivitäten", alarme: "die Alarme", konfiguration: "die RMM-Konfiguration", updates: "die Windows-Update-Konfiguration",
-  agenten: "den Agent-Lebenszyklus", checks: "die Prüfungen", skripte: "die Skriptbibliothek", benachrichtigungen: "die Benachrichtigungen",
+  aktivitaeten: "die Aktivitäten", alarme: "die Alarme", konfiguration: "die RMM-Einstellungen", updates: "die Windows-Update-Einstellungen",
+  agenten: "die Agent-Freigaben", checks: "die Prüfungen", skripte: "die Skriptbibliothek", benachrichtigungen: "die Benachrichtigungen",
   vorfaelle: "die Vorfälle", wartung: "die Wartungsfenster", gruppen: "die Gerätegruppen", monatsberichte: "die Monatsberichte", richtlinien: "die Richtlinien", jobs: "die Jobs",
   automatik: "die Automatik-Regeln",
 };
@@ -948,6 +948,10 @@ function route() {
   return routeAfterCustomer(hash, parts, query, queryString);
 }
 
+// Kunden-IDs, die schon einmal geladen werden konnten. Unbekannte IDs (veraltetes Lesezeichen, gelöschter Kunde) werden
+// EINMAL geprüft, statt dass jede Teilansicht (Kopf, Zähler, Reiter, Inhalt) für sich eine 404 erzeugt (Audit B).
+const knownCustomerIds = new Set();
+
 function routeAfterCustomer(hash, parts, query, queryString) {
   // Kundenrahmen (customer-tabs-ui.js) bei JEDER Route zurücksetzen (Fix-Runde 1, C1): sonst
   // bleibt der MutationObserver von withCustomerTabs aktiv und setzt den Kopf/Reiter eines
@@ -963,6 +967,14 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (legacyTo) {
     history.replaceState(null, "", "#" + legacyTo);
     return route();
+  }
+  if (parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1]) && !knownCustomerIds.has(parts[1])) {
+    const customerId = parts[1];
+    return dispatchRoute(api(`/api/customers/${customerId}`).then(() => {
+      knownCustomerIds.add(customerId);
+      // Während der Prüfung weitergeklickt: die neuere Route gewinnt.
+      if (window.location.hash.slice(1).split("?")[0].split("/").filter(Boolean)[1] === customerId) return routeAfterCustomer(hash, parts, query, queryString);
+    }));
   }
   if (parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1])) {
     window.opsAssistantContext = { customerId: Number(parts[1]), customer: activeCentralCustomerId || undefined };
@@ -1021,10 +1033,10 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "konfiguration") return dispatchRoute(withRmmAdmin("start", renderRmmAdmin()));
   if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(withRmmAdmin("checks", renderRmmChecks(), query));
   if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(withRmmAdmin("wartung", renderRmmMaintenance(query), query));
-  if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(withRmmAdmin("agenten", renderRmmAgentLifecycle(query)));
+  if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(withRmmAdmin(query.get("ansicht") === "lebenszyklus" || query.has("seit") || query.has("tage") ? "lebenszyklus" : "agenten", renderRmmAgentLifecycle(query)));
   if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(withRmmAdmin("gruppen", renderRmmGroups(parts[2] || null), query));
   // Monatsberichte (Ausbau-Playbook 2026-09-24, Paket E) — rmm-monthly-report-ui.js.
-  if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(withRmmAdmin("monatsberichte", renderRmmMonthlyReports()));
+  if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(withRmmTabs("berichte", renderRmmMonthlyReports()));
   if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(withRmmAdmin("agent-versionen", renderAgentVersions()));
   // Signierte Befehle (Paket H2): eigene Schlüssel, Vertrauensliste (rmm-signing-ui.js).
   if (parts[0] === "rmm" && parts[1] === "signierschluessel") return dispatchRoute(withRmmAdmin("signierschluessel", renderSigningKeys()));
@@ -1776,7 +1788,14 @@ function ensureDatenpflegeCrumb() {
   if (old) old.outerHTML = crumbHtml;
   else {
     const h1 = head.querySelector("h1");
-    if (h1) h1.insertAdjacentHTML("beforebegin", crumbHtml);
+    if (h1) {
+      if (h1.parentElement === head) {
+        const wrap = document.createElement("div");
+        h1.before(wrap);
+        wrap.append(h1, ...[...head.children].filter((el) => el !== wrap && el.matches("p")));
+      }
+      h1.insertAdjacentHTML("beforebegin", crumbHtml);
+    }
   }
 }
 function withDatenpflege(key, rendering) {
@@ -1816,16 +1835,19 @@ async function renderTrashView() {
   try {
     ({ items } = await api("/api/customers-deleted"));
   } catch (err) {
-    view.innerHTML = `<div class="view-header"><h1>Papierkorb</h1></div>
+    view.innerHTML = `<div class="view-header"><div><h1>Papierkorb</h1>
+        <p class="measure muted">Gelöschte Kunden, die sich noch zurückholen lassen.</p></div></div>
       <div class="callout callout-warn"><p>${escapeHtml(err.message)}</p></div>`;
     return;
   }
   view.innerHTML = `
-    <div class="view-header"><h1>Papierkorb</h1></div>
+    <div class="view-header"><div><h1>Papierkorb</h1>
+      <p class="measure muted">Gelöschte Kunden, die sich noch zurückholen lassen.</p></div></div>
     ${
       items.length === 0
         ? `<div class="empty-state"><h2>Der Papierkorb ist leer</h2>
-             <p>Gelöschte Kunden erscheinen hier und lassen sich 30 Tage lang zurückholen.</p></div>`
+             <p>Gelöschte Kunden erscheinen hier und lassen sich 30 Tage lang zurückholen. Einen Kunden löschst du auf seiner Kundenseite.</p>
+             <a class="btn btn-secondary" href="#/kunden">Zur Kundenliste</a></div>`
         : `<ul class="rel-list">${items
             .map(
               (c) => `<li class="gap-3 flex-wrap rel-item">
@@ -1857,7 +1879,8 @@ async function renderReconcileView() {
   const data = await api("/api/customers/merge-befunde");
   const findings = data.mergedSourcesWithData || [];
   view.innerHTML = `
-    <div class="view-header"><h1>Abgleich mit dem Kundenstamm</h1></div>
+    <div class="view-header"><div><h1>Abgleich mit dem Kundenstamm</h1>
+      <p class="measure muted">Was der Kundenstamm zusammengeführt hat und in der Dokumentation noch am bisherigen Kunden hängt.</p></div></div>
     <p class="measure muted">
       Führt der Kundenstamm zwei Kunden zusammen, bleiben die Datensätze in der Dokumentation beim bisherigen
       Kunden stehen. Das ist Absicht: hinter Geräten, Dokumenten und Zugangsdaten liegen echte
@@ -3465,14 +3488,14 @@ async function renderTemplates() {
   const { templates } = await api("/api/device-templates");
   view.innerHTML = `
     <div class="view-header">
-      <h1>Geräte-Vorlagen</h1>
-      <button class="btn btn-primary" id="new-template-btn">+ Neue Vorlage</button>
+      <div><h1>Geräte-Vorlagen</h1>
+        <p class="measure muted">Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.</p></div>
+      <div class="view-header-actions"><button class="btn btn-primary" id="new-template-btn">Vorlage anlegen</button></div>
     </div>
-    <p class="muted">Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.</p>
     <div class="list">
       ${
         templates.length === 0
-          ? `<p class="muted">Noch keine Vorlagen angelegt.</p>`
+          ? `<div class="empty-state"><h2>Noch keine Vorlagen</h2><p>Lege oben eine Vorlage für ein Gerät an, das du oft einbaust (zum Beispiel einen Switch mit 24 Ports). Beim Einbau im Schrank wählst du sie dann mit einem Klick.</p></div>`
           : templates
               .map(
                 (t) => `
@@ -8187,134 +8210,7 @@ function killSwitchOverridesHtml(overrides) {
   </li>`).join("")}</ul>`;
 }
 
-// Feature Flags (Kap. 154): eine Tabelle je Flag — globaler Schalter plus Ausnahmen je Kunde,
-// Standort oder Gerät. Die spezifischste Ebene gewinnt.
-async function renderFeatureFlags() {
-  view.innerHTML = loadingHtml("Lädt...");
-  const [{ flags, items }, { customers }] = await Promise.all([api("/api/rmm/flags"), api("/api/customers")]);
-  setHeaderPath(["RMM", "#/rmm"], "Funktionsschalter und Notaus");
-  const editable = can("rmm.flags.edit");
-  const scopeLabel = { customer: "Kunde", location: "Standort", device: "Gerät" };
-  view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Funktionsschalter und Notaus</h1></div>
-    </div>
-    <p class="measure muted">Riskante Funktionen sind aus, bis jemand sie freischaltet — global oder nur für einen
-      Kunden, Standort oder ein Gerät. Die spezifischste Ebene gewinnt.</p>
-    ${Object.entries(flags).map(([key, def]) => {
-      // Geplantes Flag (feature-flags.js, planned: true): sichtbar als Ankündigung, aber ohne
-      // Schalter und ohne Ausnahmen — der Server lehnt ein PUT dafür ohnehin ab.
-      if (def.planned) {
-        return `<section class="dash-card flag-card" data-flag="${key}">
-          <header class="dash-card-head">
-            <h2>${escapeHtml(def.label)} <code class="muted">${key}</code></h2>
-            <span class="text-sm muted">geplant, noch kein Schalter</span>
-          </header>
-          <p class="m-0 text-sm muted">${escapeHtml(def.description)}</p>
-        </section>`;
-      }
-      const rows = items.filter((i) => i.flag === key);
-      const global = rows.find((r) => r.scope === "global");
-      const overrides = rows.filter((r) => r.scope !== "global");
-      // `defaultEnabled: true` gilt für den Notaus (agent_commands): ohne globale Zeile ist das
-      // Flag AN. Der Schalter muss diesen Standard abbilden, sonst zeigt er „aus" für einen
-      // Zustand, in dem Befehle sehr wohl ausgeliefert werden (Hinweis des RMM-Agenten, 6b).
-      const defaultOn = def.defaultEnabled === true;
-      const effectiveOn = global ? !!global.enabled : defaultOn;
-      return `<section class="dash-card flag-card" data-flag="${key}">
-        <header class="dash-card-head">
-          <h2>${escapeHtml(def.label)} <code class="muted">${key}</code></h2>
-          ${key === "patch_rollout"
-            // Abschluss-Fixrunde 3 (N1): die Patch-Notbremse schaltet man global in Windows Update, je Kunde
-            // beim Kunden — hier nur der Zustand mit Link.
-            ? `<span class="flag-global">${effectiveOn ? `<span class="status-ok"><span aria-hidden="true">✓</span> global an</span>` : `<span class="status-fail"><span aria-hidden="true">✕</span> Notbremse global gezogen</span>`} · <a href="#/rmm/updates">in Windows Update schalten</a></span>`
-            : `<label class="flag-global">
-            <input type="checkbox" class="flag-global-toggle" data-flag="${key}" data-default-on="${defaultOn ? "1" : "0"}" ${effectiveOn ? "checked" : ""} ${editable && !(def.killSwitch && !effectiveOn && !can("rmm.notaus.loesen")) ? "" : "disabled"}>
-            global ${effectiveOn ? "an" : "aus"} <span class="muted">(Standard: ${defaultOn ? "an" : "aus"})</span>
-          </label>`}
-        </header>
-        ${
-          defaultOn && !effectiveOn
-            ? `<div class="callout callout-warn" role="status"><p><span aria-hidden="true">!</span>
-                 ${key === "automation_commands"
-                   ? `<strong>Skripte und Automatik angehalten.</strong> Werkzeuge am Gerät gehen weiter; Skripte
-                      bleiben in der Warteschlange, Jobs, Checks und Patchverwaltung legen keine neuen Befehle an.`
-                   : `<strong>Befehlsauslieferung angehalten.</strong> Die Agenten melden weiter, holen aber
-                      keine Befehle mehr ab — außer „Prozesse anzeigen“ und „Prozess beenden“, damit sich ein
-                      laufendes Skript stoppen lässt. Warteschlangen bleiben stehen, bis dieses Flag wieder an ist.`}
-                 ${can("rmm.notaus.loesen") ? "" : " Aufheben darf nur, wer das Recht „Notaus lösen“ hat (Standard: Admins)."}</p></div>`
-            : ""
-        }
-        <p class="mt-0 mb-3 mx-0 text-sm muted">${escapeHtml(def.description)}</p>
-        ${def.killSwitch ? killSwitchOverridesHtml(overrides) : overrides.length ? `<ul class="rel-list">${overrides.map((o) => `<li class="gap-3 rel-item">
-            <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong> <span class="muted">(#${o.scope_id})</span>: ${o.enabled ? "an" : "aus"}</span>
-            <span class="text-xs muted">${escapeHtml(o.updated_by || "")}</span>
-            ${editable && !(def.killSwitch && !o.enabled && !can("rmm.notaus.loesen")) ? `<button type="button" class="ml-auto btn btn-ghost btn-sm flag-del-btn" data-id="${o.id}">Entfernen</button>` : ""}
-          </li>`).join("")}</ul>` : `<p class="text-sm muted">Keine Ausnahmen.</p>`}
-        ${editable && !def.killSwitch ? `<form class="mt-3 flex-wrap gap-2 flag-add-form cluster" data-flag="${key}">
-          <select name="scope" aria-label="Ebene">
-            <option value="customer">Kunde</option><option value="location">Standort (ID)</option><option value="device">Gerät (ID)</option>
-          </select>
-          <select name="customer_id" aria-label="Kunde">${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select>
-          <input name="scope_id" type="number" min="1" placeholder="ID" aria-label="Kennung" class="hidden w-7">
-          <select name="enabled" aria-label="Zustand"><option value="true">an</option><option value="false">aus</option></select>
-          <button type="submit" class="btn btn-ghost btn-sm">Ausnahme hinzufügen</button>
-        </form>` : ""}
-      </section>`;
-    }).join("")}`;
-
-  view.querySelectorAll(".flag-global-toggle").forEach((cb) =>
-    cb.addEventListener("change", async () => {
-      // Ein Flag global AUSzuschalten, das standardmäßig an ist, ist der Notaus: er hält die
-      // Befehlsauslieferung für JEDES Gerät an. Vorher die Zahl der betroffenen Geräte zeigen
-      // (Sicherheitsbericht 4, Punkt 4 — „kein Modul zeigt, wie viele Objekte betroffen sind").
-      if (cb.dataset.defaultOn === "1" && !cb.checked) {
-        const overview = await api("/api/rmm/overview").catch(() => null);
-        const n = overview?.agents?.total ?? null;
-        const scriptsOnly = cb.dataset.flag === "automation_commands";
-        const frage =
-          (scriptsOnly ? `Skripte und Automatik für ALLE Agenten anhalten?\n\n` : `Befehlsauslieferung für ALLE Agenten anhalten?\n\n`) +
-          (n === null ? "" : `${n} ${n === 1 ? "Gerät ist" : "Geräte sind"} betroffen.\n\n`) +
-          (scriptsOnly
-            ? `Werkzeuge am Gerät bleiben nutzbar. Skripte bleiben in der Warteschlange; Jobs, Checks, Automatik und Patchverwaltung legen keine neuen Befehle an.`
-            : `Die Agenten melden weiter; wartende Befehle bleiben in der Warteschlange stehen, bis der Schalter wieder an ist. „Prozesse anzeigen“ und „Prozess beenden“ gehen weiter durch.`);
-        if (!await stackDialog.confirm(frage)) {
-          cb.checked = true;
-          return;
-        }
-      }
-      try {
-        await api("/api/rmm/flags", { method: "PUT", body: JSON.stringify({ flag: cb.dataset.flag, scope: "global", enabled: cb.checked }) });
-        await renderFeatureFlags();
-      } catch (err) { cb.checked = !cb.checked; stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
-    })
-  );
-  view.querySelectorAll(".flag-del-btn").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      try { await api(`/api/rmm/flags/${btn.dataset.id}`, { method: "DELETE" }); await renderFeatureFlags(); }
-      catch (err) { stackDialog.error(err.message || "Entfernen fehlgeschlagen."); }
-    })
-  );
-  view.querySelectorAll(".flag-add-form").forEach((form) => {
-    const scopeSel = form.querySelector('[name="scope"]');
-    const custSel = form.querySelector('[name="customer_id"]');
-    const idInput = form.querySelector('[name="scope_id"]');
-    scopeSel.addEventListener("change", () => {
-      const isCustomer = scopeSel.value === "customer";
-      custSel.classList.toggle("hidden", !isCustomer);
-      idInput.classList.toggle("hidden", isCustomer);
-    });
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const scope = scopeSel.value;
-      const scope_id = Number(scope === "customer" ? custSel.value : idInput.value);
-      try {
-        await api("/api/rmm/flags", { method: "PUT", body: JSON.stringify({ flag: form.dataset.flag, scope, scope_id, enabled: form.querySelector('[name="enabled"]').value === "true" }) });
-        await renderFeatureFlags();
-      } catch (err) { stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
-    });
-  });
-}
+// Funktionsschalter und Notaus (Kap. 154): renderFeatureFlags steht seit Audit B in rmm-flags-ui.js.
 
 
 // ============================================================================
@@ -8485,7 +8381,7 @@ function notausBannerHtml(flagState) {
 function intakeBannerHtml(intake) {
   if (!intake) return "";
   const time = (iso) => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-  const link = `<a href="#/rmm/agenten">Wiederanlauf prüfen</a>`;
+  const link = `<a href="#/rmm/agenten?ansicht=lebenszyklus">Wiederanlauf prüfen</a>`;
   const parts = [];
   if (intake.gap) {
     parts.push(`<div class="mb-4 callout callout-danger" role="alert">
@@ -8611,7 +8507,7 @@ async function renderRmmGroups(groupId) {
           <caption class="sr-only">Gerätegruppen</caption>
           <thead><tr><th scope="col">Name</th><th scope="col">Gilt für</th><th scope="col">Regel</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
           <tbody>${groupRows}</tbody>
-        </table></div>` : `<p class="m-0 muted">Noch keine Gruppe.</p>`}
+        </table></div>` : `<div class="empty-state"><h2>Noch keine Gruppe</h2><p>Lege unten eine Gruppe an, zum Beispiel „Alle Server“ mit der Regel Gerätetyp ist Server. Sie füllt sich von selbst, sobald ein Gerät passt.</p></div>`}
       </section>
       <section class="dash-card">
         <header class="dash-card-head"><h2>${selected ? escapeHtml(selected.name) : "Neue Gruppe"}</h2>${selected ? `<span class="muted">${members.total} ${members.total === 1 ? "Gerät" : "Geräte"}</span>` : ""}</header>
@@ -8697,23 +8593,25 @@ async function renderAgentVersions() {
   const m = await api("/api/rmm/agent-versions");
   setHeaderPath(["RMM", "#/rmm"], "Agent-Versionen");
   const field = (name, label, value, hint) => `
-    <div class="form-field">
+    <div class="field">
       <label for="ver-${name}">${label}</label>
       <input id="ver-${name}" name="${name}" type="text" inputmode="numeric" pattern="\\d+\\.\\d+\\.\\d+" placeholder="z. B. 2.0.0" value="${escapeHtml(value || "")}">
-      <span class="text-xs muted">${hint}</span>
+      <span class="hint">${hint}</span>
     </div>`;
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Agent-Versionen</h1></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Agent-Versionen</h1>
+        <p class="measure muted">Welche Agent-Version als aktuell, empfohlen und mindestens gilt, und welche Releases die Agenten selbst einspielen.</p></div>
     </div>
-    <section class="dash-card mw-agentver">
+    <section class="card">
+      <h2 class="mt-0">Versionsgrenzen</h2>
       <form id="ver-form" class="form-grid">
         ${field("current_version", "Aktuelle Version", m.current_version, "Was heute gebaut wird. Agenten darunter zeigen „Update verfügbar“.")}
         ${field("recommended_version", "Empfohlene Version", m.recommended_version, "Ab hier gilt ein Agent als in Ordnung; darunter „veraltet“.")}
         ${field("minimum_version", "Mindestversion", m.minimum_version, "Darunter „nicht unterstützt“ — Pflichtfeld.")}
-        <div class="mt-3 cluster">
+        <div class="cluster">
           <button type="submit" class="btn btn-primary" ${can("rmm.versions.edit") ? "" : "disabled"}>Speichern</button>
-          <span class="text-xs muted">${m.updated_by ? `Zuletzt ${window.stackFormat.dateTime(m.updated_at)} · ${escapeHtml(m.updated_by)}` : ""}</span>
+          <span class="text-xs muted">${m.updated_by ? `Zuletzt ${window.stackFormat.dateTime(m.updated_at)} · ${escapeHtml(rmmAuthorName(m.updated_by))}` : ""}</span>
         </div>
       </form>
     </section>

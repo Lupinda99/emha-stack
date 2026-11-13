@@ -57,6 +57,8 @@ const RMM_DASH_TABS = [
   { key: "programme", label: "Software", href: "#/rmm/programme", perm: "rmm.software.read" },
   { key: "alarme", label: "Alarme", href: "#/rmm/alarme", count: "alerts" },
   { key: "aktivitaeten", label: "Aktivitäten", href: "#/rmm/aktivitaeten" },
+  // Monatsberichte (Audit B, Q5): sind keine Einstellung, sondern ein Bericht — bis 2026-11-13 unter Konfiguration.
+  { key: "berichte", label: "Berichte", href: "#/rmm/monatsberichte" },
 ];
 const RMM_DASH_DEFAULT_INTRO = "Alle Kunden auf einen Blick. Jede Zahl führt zur passenden Geräteliste.";
 // Schlüssel, unter denen die Seiten withRmmTabs rufen (Überblick heißt „lagebild", Software „programme").
@@ -100,7 +102,7 @@ function rmmApplyTabCounts(counts) {
 
 function rmmDashHeadHtml(tab, { intro = "" } = {}) {
   const sep = '<span aria-hidden="true">›</span>';
-  const config = can("rmm.view") ? `<a class="btn btn-secondary" href="#/rmm/konfiguration">${rmmIcon("gear", 16)} Konfiguration</a>` : "";
+  const config = can("rmm.view") ? `<a class="btn btn-secondary" href="#/rmm/konfiguration">${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : "";
   return `<div class="view-header page-head rmm-head">
     <nav class="page-crumbs" aria-label="Pfad"><a href="#/rmm">RMM</a>${sep}<a href="#/rmm">Dashboard</a>${sep}<span aria-current="page">${escapeHtml(tab.label)}</span></nav>
     <div class="page-title-row">
@@ -114,7 +116,7 @@ function rmmDashHeadHtml(tab, { intro = "" } = {}) {
 
 // Titel, die der Kopf schon sagt — jeder andere Titel einer eingebetteten Seite (Vorfall #12 …) bleibt
 // als Unterüberschrift stehen.
-const RMM_KNOWN_TITLES = ["Dashboard", "RMM", "Alarme", "Vorfälle", "Geräte", "Alle Geräte", "Kunden", "Patching", "Software", "Aktivitäten", "Überblick", "Lagebild"];
+const RMM_KNOWN_TITLES = ["Dashboard", "RMM", "Alarme", "Vorfälle", "Geräte", "Alle Geräte", "Kunden", "Patching", "Software", "Aktivitäten", "Berichte", "Monatsberichte", "Überblick", "Lagebild"];
 
 let rmmTabsActive = null;
 let rmmTabsObserver = null;
@@ -163,7 +165,7 @@ function rmmConfigCrumb() {
   const links = crumb.querySelectorAll("a");
   if (links.length !== 1 || links[0].getAttribute("href") !== "#/rmm") return;
   crumb.dataset.rmmCrumb = "1";
-  crumb.innerHTML = `<a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">Konfiguration</a>`;
+  crumb.innerHTML = `<a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">RMM-Einstellungen</a>`;
 }
 
 // Setzt Kopf und Reiter über jede Seite des RMM-Dashboards. route() meldet den aktiven Reiter; der

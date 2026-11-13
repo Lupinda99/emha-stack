@@ -649,6 +649,7 @@ async function renderRmmMaintenance(query) {
     </section>
     ${may ? `<section class="card mt-4 mw-worklist-form">
       <h2>Kunde oder Standort in Wartung setzen</h2>
+      ${customers.length ? "" : `<p class="muted measure">Noch kein Kunde angelegt. Lege zuerst einen Kunden an und installiere dort den Agenten, dann kannst du ihn hier in Wartung setzen. <a href="#/kunden">Kunden öffnen</a></p>`}
       <form id="mw-new" class="stack">
         <div class="field-row">
           <div class="field"><label for="mw-cust">Kunde</label><select id="mw-cust" required><option value="">Kunde wählen …</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
@@ -930,7 +931,7 @@ function lcRecoveryHtml(rec, { mayEnroll, mayRemote }) {
       <td data-label="Zuletzt">${escapeHtml(lcTime(f.lastAt))}</td>
     </tr>`).join("");
   return `
-    <section class="card" data-fold="lc-recovery">
+    <section class="mt-4 card" data-fold="lc-recovery"${rec.intake && rec.intake.gap || (rec.agents && rec.agents.length) ? "" : ' data-fold-default="closed"'}>
       <h2>Wiederanlauf nach Ausfall</h2>
       <p class="mt-0 mb-2 mx-0">${status}</p>
       <p class="mt-0 mb-3 mx-0 text-sm measure muted">
@@ -1091,7 +1092,7 @@ function wireLcPending(query) {
 }
 
 // Wartende Agenten freigeben — EINE Funktion für beide Einstiege (Navigations-Umbau Abschluss-
-// Fixrunde): kundenübergreifend hier (Konfiguration › Freigaben und Lebenszyklus) und je Kunde in
+// Fixrunde): kundenübergreifend hier (RMM-Einstellungen › Agent-Freigaben) und je Kunde in
 // der Hinweisleiste über Kunde › Geräte. Rückfrage, Aufruf, Meldung; true = etwas freigegeben.
 async function approveAgents(agentIds) {
   const n = agentIds.length;
@@ -1109,7 +1110,11 @@ async function approveAgents(agentIds) {
 
 async function renderRmmAgentLifecycle(query) {
   view.innerHTML = loadingHtml("Lädt Agenten …");
-  setHeaderPath(["RMM", "#/rmm"], "Agent-Lebenszyklus");
+  // Zwei Ansichten einer Seite (Audit B, D8): „Agent-Freigaben" (Geräte) ist der Alltag — wer wartet auf Freigabe;
+  // „Agent-Lebenszyklus" (Erweitert) ist Wiederanlauf, Stilllegung, Dubletten, Zugänge und Papierkorb.
+  const lifecycle = !!(query && (query.get("ansicht") === "lebenszyklus" || query.has("seit") || query.has("tage")));
+  const pageTitle = lifecycle ? "Agent-Lebenszyklus" : "Agent-Freigaben";
+  setHeaderPath(["RMM", "#/rmm"], ["RMM-Einstellungen", "#/rmm/konfiguration"], pageTitle);
   const days = query && ["90", "180"].includes(query.get("tage")) ? query.get("tage") : "30";
   const since = query && query.get("seit") ? `?since=${encodeURIComponent(query.get("seit"))}` : "";
   const [data, rec] = await Promise.all([
@@ -1121,10 +1126,20 @@ async function renderRmmAgentLifecycle(query) {
   const soon = (p) => p.expires_at && new Date(p.expires_at).getTime() < Date.now() + 14 * 86400000;
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Agent-Lebenszyklus</h1>
-        <p>Neue Agenten, die auf Freigabe warten, Wiederanlauf nach einem Ausfall, Agenten, die lange still sind, doppelt registrierte Geräte (geklonte Images) und Enrollment-Profile mit Ablauf. Außer Betrieb genommene Agenten liegen ${data.retireDays} Tage im Papierkorb.</p></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>${pageTitle}</h1>
+        <p>${lifecycle
+          ? `Wiederanlauf nach einem Ausfall, Agenten, die lange still sind, doppelt registrierte Geräte (geklonte Images) und Zugänge mit Ablauf. Außer Betrieb genommene Agenten liegen ${data.retireDays} Tage im Papierkorb.`
+          : "Neue Agenten melden sich hier an und bekommen erst nach deiner Freigabe Befehle."}</p></div>
     </div>
-    ${data.pending && data.pending.length ? lcPendingHtml(data.pending, { mayApprove: can("rmm.agent.quarantine") }) : ""}
+    <div data-lc-part="freigaben"${lifecycle ? " hidden" : ""}>
+      ${data.pending && data.pending.length ? lcPendingHtml(data.pending, { mayApprove: can("rmm.agent.quarantine") }) : `<section class="mt-4 card">
+        <h2 class="mt-0">Wartet auf Freigabe</h2>
+        <div class="empty-state"><p><span aria-hidden="true">✓</span> Kein Agent wartet auf Freigabe. Neue Agenten erscheinen hier, sobald sie sich anmelden.</p>
+          <p>Einen Agenten installierst du beim Kunden unter RMM-Einstellungen › Agent installieren.</p>
+          <a class="btn btn-secondary" href="#/kunden">Kunden öffnen</a></div>
+      </section>`}
+    </div>
+    <div data-lc-part="lebenszyklus"${lifecycle ? "" : " hidden"}>
     ${rec.error ? `<div class="callout callout-danger" role="alert"><p><span aria-hidden="true">✕</span> Wiederanlauf: ${escapeHtml(rec.error)}</p></div>`
       : lcRecoveryHtml(rec, { mayEnroll: can("rmm.enrollment.manage"), mayRemote: can("rmm.remote.desktop") })}
     ${may ? `<div class="toolbar" id="lc-bulk" role="region" aria-label="Sammelaktionen" hidden>
@@ -1173,9 +1188,10 @@ async function renderRmmAgentLifecycle(query) {
           select: false,
           extra: `<td data-label="Außer Betrieb">${escapeHtml(wlDateTime(a.retired_at))} · ${escapeHtml(a.retired_by)}</td>
             <td class="row-menu-cell">${may ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${a.hostname}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-ghost btn-sm" data-restore="${a.id}">Wiederherstellen (in Quarantäne)</button></div>` : ""}</td>`,
-        })).join("")}</tbody></table></div>` : `<p class="m-0 muted">Leer.</p>`}
-    </section>`;
-  document.getElementById("lc-days").addEventListener("change", (e) => { location.hash = e.target.value === "30" ? "#/rmm/agenten" : `#/rmm/agenten?tage=${e.target.value}`; });
+        })).join("")}</tbody></table></div>` : `<p class="m-0 muted">Kein Agent außer Betrieb genommen. Agenten, die du unter „Veraltet“ außer Betrieb nimmst, liegen hier ${data.retireDays} Tage und lassen sich zurückholen.</p>`}
+    </section>
+    </div>`;
+  document.getElementById("lc-days").addEventListener("change", (e) => { location.hash = `#/rmm/agenten?ansicht=lebenszyklus${e.target.value === "30" ? "" : `&tage=${e.target.value}`}`; });
   if (!rec.error) wireLcRecovery(rec, query);
   wireLcPending(query);
   const selected = new Set();

@@ -27,11 +27,11 @@
     return parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1]);
   }
 
-  // Die Adressen der RMM-Konfiguration: jede Seite mit der Seitenleiste „Globale RMM-Einstellungen".
+  // Die Adressen der RMM-Konfiguration: jede Seite mit der Seitenleiste „RMM-Einstellungen".
   // Alles andere unter #/rmm, das nicht Dashboard, Geräte oder Alarme ist, gehört dorthin. Die Reiter des
   // Dashboards heißen kunden, patching, programme (Software) und aktivitaeten; #/rmm/software bleibt der
   // Softwarekatalog der Konfiguration und gehört zu „Konfiguration".
-  const RMM_DASHBOARD_PAGES = new Set(["kunden", "patching", "programme", "aktivitaeten"]);
+  const RMM_DASHBOARD_PAGES = new Set(["kunden", "patching", "programme", "aktivitaeten", "monatsberichte"]);
 
   // Aktiver Eintrag der Seitenleiste zu einer Adresse: { key, exact }. exact = die Seite ist genau
   // die des Eintrags (aria-current="page"), sonst liegt sie darunter (aria-current="true").
@@ -91,9 +91,9 @@
     { key: "geraete", label: "Geräte", href: "#/rmm/geraete", icon: "devices", rmm: true },
     { key: "alarme", label: "Alarme", href: "#/rmm/alarme", icon: "alert", rmm: true, count: true },
     // Inventar-Abgleich (Paket P6): Agenten ohne Gerät, Geräte ohne Agent, Konflikte. Symbol aus work-shell-ui.js.
-    { key: "abgleich", label: "Abgleich", href: "#/rmm/abgleich", icon: "match", rmm: true },
+    { key: "abgleich", label: "Agent-Zuordnung", href: "#/rmm/abgleich", icon: "match", rmm: true },
     { key: "kunden", label: "Kunden", href: "#/kunden", icon: "building" },
-    { key: "konfiguration", label: "Konfiguration", href: "#/rmm/konfiguration", icon: "gear", rmm: true },
+    { key: "konfiguration", label: "RMM-Einstellungen", href: "#/rmm/konfiguration", icon: "gear", rmm: true },
   ];
   const NAV_BOTTOM = [{ key: "datenpflege", label: "Datenpflege", href: "#/datenpflege", icon: "tool" }];
 
