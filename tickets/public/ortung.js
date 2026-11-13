@@ -51,8 +51,8 @@ async function renderBesuche(query) {
   document.getElementById("hdr-ortung-device")?.addEventListener("click", () => openOrtDeviceDialog(me));
   const openCount = (me.counts.open || 0) + (me.counts.onsite || 0);
   const seg = `<div class="segmented" role="group" aria-label="Besuche">
-      <a class="seg-btn${done ? "" : " is-active"}" href="#/besuche" ${done ? "" : 'aria-current="page"'}>Zu bestätigen <span class="chip-count">${openCount}</span></a>
-      <a class="seg-btn${done ? " is-active" : ""}" href="#/besuche?status=erledigt" ${done ? 'aria-current="page"' : ""}>✓ Erledigt</a>
+      <button type="button" class="seg-btn${done ? "" : " is-active"}" data-href="#/besuche" aria-pressed="${!done}">Zu bestätigen <span class="chip-count">${openCount}</span></button>
+      <button type="button" class="seg-btn${done ? " is-active" : ""}" data-href="#/besuche?status=erledigt" aria-pressed="${done}">✓ Erledigt</button>
     </div>`;
   let body;
   if (!me.device) {
@@ -70,6 +70,7 @@ async function renderBesuche(query) {
     <form class="list-toolbar" aria-label="Besuche filtern"><div class="list-toolbar-filters">${seg}</div></form>
     ${body}</div>`;
   view.querySelector("form.list-toolbar")?.addEventListener("submit", (e) => e.preventDefault());
+  view.querySelectorAll(".seg-btn[data-href]").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.href)));
   view.querySelector("#ort-setup")?.addEventListener("click", () => openOrtDeviceDialog(me));
   view.querySelectorAll(".ort-book").forEach((b) => b.addEventListener("click", () => openOrtBookDialog(ortVisits.find((v) => String(v.id) === b.dataset.id))));
   view.querySelectorAll(".ort-dismiss").forEach((b) => b.addEventListener("click", () => dismissOrtVisit(ortVisits.find((v) => String(v.id) === b.dataset.id))));
