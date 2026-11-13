@@ -276,7 +276,7 @@ function describeListFilter() {
     f.status ? `Status ${f.status === "open" ? "alle aktiven" : splitList(f.status).map((x) => STATUS_LABELS[x] || x).join(" oder ")}` : "",
     f.customerId && customerFilterSet() ? `Kunde ${customerName(Number(f.customerId))}` : "",
     f.assignee ? `Zuständig ${splitList(f.assignee).map(userLabel).join(" oder ")}` : "",
-    f.teamId ? `Gruppe ${splitList(f.teamId).map((id) => (teamsCache.find((t) => String(t.id) === id) || {}).name || id).join(" oder ")}` : "",
+    f.teamId ? `Team ${splitList(f.teamId).map((id) => (teamsCache.find((t) => String(t.id) === id) || {}).name || id).join(" oder ")}` : "",
     f.unassigned ? "nicht zugewiesen" : "",
     f.q ? `Suche „${f.q}“` : "",
     ...activeExtraChips().filter((c) => c.key !== "timeDay").map((c) => `${c.label}: ${c.value(c.raw)}`),

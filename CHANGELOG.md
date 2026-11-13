@@ -6,6 +6,14 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-11-13 – tickets-einstellungen
+
+Einstellungen des Service Desk neu gegliedert (Audit B, Paket W1-T): sechs Bereiche (Service-Level, Eingang, Abläufe,
+Stammdaten, Ortung, Erweitert) mit eigener Adresse `#/<bereich>/<unterseite>` statt der Sammelseite `#/admin` und einer
+zweiten Navigationsspalte; frühere Adressen leiten weiter. Ein Speichermodell (Autosave, kein Speichern-Knopf).
+„Wartungspläne“ heißen Wiederkehrende Tickets, Gruppen heißen Teams (nur Beschriftungen). Keine API-, Datenbank- oder
+Rechteänderung. Inventar: `docs/plans/2026-11-13-tickets-einstellungen.md`.
+
 ## 2026-11-13 – ortung
 
 Besuche beim Kunden automatisch erfassen (tickets). Migration 56 (rein additiv: `ortung_devices`, `ortung_places`,

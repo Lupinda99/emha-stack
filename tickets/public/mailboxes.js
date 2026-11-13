@@ -40,7 +40,7 @@ function mailboxDefaultsText(m) {
 function mailboxesSectionHtml(d) {
   const c = d.central;
   const central = c.envBlocked
-    ? "Ein eigenes Konto in der Umgebung (TICKETS_IMAP_*) belegt den zentralen Eingang."
+    ? "Ein eigenes Konto, das die Administration auf dem Server eingerichtet hat, belegt den zentralen Eingang."
     : !c.configured
       ? "Der zentrale Konnektor in den Einstellungen ist nicht eingerichtet."
       : c.inbound
@@ -60,11 +60,11 @@ function mailboxesSectionHtml(d) {
   return `<section class="card admin-sec" data-sec="postfaecher">
     <div class="card-head"><h2>Postfächer</h2><span class="muted">${d.mailboxes.length}</span></div>
     <p class="muted">Jedes Postfach hat eine eigene Adresse, eine Zielgruppe und Vorgaben für Kategorie und Priorität. Mails, die an diese Adresse gehen, landen mit diesen Vorgaben im Service Desk; die Antwort geht von diesem Postfach raus. Abruf alle ${d.pollSeconds} Sekunden, nur ungelesene Nachrichten, nie gelöscht. ${escapeHtml(central)}</p>
-    ${d.secretsReady ? "" : '<p class="callout callout-warn">! Schlüssel fehlt: Passwörter lassen sich nicht speichern. Bitte den Administrator, TICKETS_MAILBOX_KEY im Dienst zu setzen.</p>'}
+    ${d.secretsReady ? "" : '<p class="callout callout-warn">! Schlüssel fehlt: Passwörter lassen sich nicht speichern. Bitte die Administration, den Postfach-Schlüssel einzurichten (Handbuch, „Einstellungen“).</p>'}
     ${d.mailboxes.length === 0
-      ? `<div class="empty-state"><h3>Noch kein eigenes Postfach</h3><p>Ohne Postfach läuft der Eingang wie bisher über das Konto in der Umgebung bzw. den zentralen Konnektor. Ein Postfach anzulegen lohnt sich, sobald Mails an mehrere Adressen (support@, rechnung@ …) in verschiedene Gruppen sortiert werden sollen.</p><button type="button" class="btn btn-primary mb-new">${PLUS_ICON} Postfach anlegen</button></div>`
+      ? `<div class="empty-state"><h3>Noch kein eigenes Postfach</h3><p>Ohne Postfach läuft der Eingang wie bisher über das eingerichtete Konto bzw. den zentralen Konnektor. Ein Postfach anzulegen lohnt sich, sobald Mails an mehrere Adressen (support@, rechnung@ …) in verschiedene Teams sortiert werden sollen.</p><button type="button" class="btn btn-primary mb-new">${PLUS_ICON} Postfach anlegen</button></div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Postfächer</caption>
-      <thead><tr><th scope="col">Postfach</th><th scope="col">Art</th><th scope="col">Vorgaben (Gruppe · Kategorie · Priorität)</th><th scope="col">Tickets</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <thead><tr><th scope="col">Postfach</th><th scope="col">Art</th><th scope="col">Vorgaben (Team · Kategorie · Priorität)</th><th scope="col">Tickets</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody></table></div>
       <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm mb-new">${PLUS_ICON} Postfach anlegen</button></div>`}
     <p class="field-error form-error" hidden></p>
@@ -74,7 +74,7 @@ function mailboxesSectionHtml(d) {
 function ruleEffectText(r) {
   const bits = [];
   if (r.customerName) bits.push(`Kunde ${r.customerName}`);
-  if (r.teamName) bits.push(`Gruppe ${r.teamName}`);
+  if (r.teamName) bits.push(`Team ${r.teamName}`);
   if (r.category) bits.push(`Kategorie ${r.category}`);
   if (r.priority) bits.push(`Priorität ${PRIORITY_LABELS[r.priority] || r.priority}`);
   return bits.join(", ") || "—";
@@ -96,7 +96,7 @@ function mailRulesSectionHtml(d) {
     </tr>`).join("");
   return `<section class="card admin-sec" data-sec="mailregeln">
     <div class="card-head"><h2>Routing-Regeln</h2><span class="muted">${d.rules.length}</span></div>
-    <p class="muted">Von oben nach unten geprüft, die <strong>erste passende Regel</strong> gilt. „Absender-Domain“ kann einem unbekannten Absender einen Kunden zuordnen (ein bekannter Ansprechpartner wird weiterhin automatisch erkannt und hat Vorrang); „Betreff enthält“ setzt Gruppe, Kategorie und Priorität. Was eine Regel offen lässt, kommt aus den Vorgaben des Postfachs, sonst gilt Störung, Normal, ohne Gruppe.</p>
+    <p class="muted">Von oben nach unten geprüft, die <strong>erste passende Regel</strong> gilt. „Absender-Domain“ kann einem unbekannten Absender einen Kunden zuordnen (ein bekannter Ansprechpartner wird weiterhin automatisch erkannt und hat Vorrang); „Betreff enthält“ setzt Team, Kategorie und Priorität. Was eine Regel offen lässt, kommt aus den Vorgaben des Postfachs, sonst gilt Störung, Normal, ohne Team.</p>
     ${d.rules.length === 0 ? '<p class="muted">Noch keine Regeln.</p>' : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Routing-Regeln in der Reihenfolge, in der sie geprüft werden</caption>
       <thead><tr><th scope="col">Nr.</th><th scope="col">Name</th><th scope="col">Bedingung</th><th scope="col">Wirkung</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody></table></div>`}
@@ -188,7 +188,7 @@ function wireMailboxes(d) {
     const out = ruleSec.querySelector("#rt-result");
     try {
       const r = await api("/api/settings/mail-rules/try", { method: "POST", body: { from: ruleSec.querySelector("#rt-from").value, subject: ruleSec.querySelector("#rt-subject").value, mailboxId: ruleSec.querySelector("#rt-box").value || null } });
-      out.textContent = `${r.ruleName ? `Regel „${r.ruleName}“ greift.` : "Keine Regel greift."} Kunde: ${r.customerName ? `${r.customerName} (per Regel)` : "wie bisher über den Absender, sonst „Unzugeordnet“"}. Gruppe: ${r.teamName || "keine"}. Kategorie: ${r.category}. Priorität: ${PRIORITY_LABELS[r.priority] || r.priority}.`;
+      out.textContent = `${r.ruleName ? `Regel „${r.ruleName}“ greift.` : "Keine Regel greift."} Kunde: ${r.customerName ? `${r.customerName} (per Regel)` : "wie bisher über den Absender, sonst „Unzugeordnet“"}. Team: ${r.teamName || "keine"}. Kategorie: ${r.category}. Priorität: ${PRIORITY_LABELS[r.priority] || r.priority}.`;
       out.hidden = false;
       showFormError(ruleSec, "");
     } catch (err) {
@@ -230,7 +230,7 @@ function openMailboxDialog(existing) {
         </div>
       </fieldset>
       <fieldset class="field-group is-full" data-for="imap"><legend>Versand für Antworten (optional)</legend>
-        <p class="hint">Ohne eigenen Versand geht die Antwort über den allgemeinen Weg (Umgebung oder zentraler Konnektor); die Adresse dieses Postfachs steht dann als Antwortadresse darin.</p>
+        <p class="hint">Ohne eigenen Versand geht die Antwort über den allgemeinen Weg (eingerichtetes Konto oder zentraler Konnektor); die Adresse dieses Postfachs steht dann als Antwortadresse darin.</p>
         <div class="form-grid">
           ${field('<label for="mb-smtp-host">Versandserver</label>', `<input id="mb-smtp-host" maxlength="253" value="${escapeHtml(sm.host)}" placeholder="smtp.beispiel.de">`)}
           ${field('<label for="mb-smtp-port">Port</label>', `<input id="mb-smtp-port" type="number" min="1" max="65535" step="1" value="${sm.port || 587}">`)}
@@ -240,7 +240,7 @@ function openMailboxDialog(existing) {
       </fieldset>
       <fieldset class="field-group is-full"><legend>Vorgaben für neue Tickets</legend>
         <div class="form-grid">
-          ${field('<label for="mb-team">Gruppe</label>', `<select id="mb-team">${teamOptionsHtml(m.teamId || "")}</select>`)}
+          ${field('<label for="mb-team">Team</label>', `<select id="mb-team">${teamOptionsHtml(m.teamId || "")}</select>`)}
           ${field('<label for="mb-cat">Kategorie</label>', `<select id="mb-cat"><option value="">— Vorgabe (Störung) —</option>${mailboxCategories.map((c) => opt(c.name, c.name, m.defaultCategory === c.name)).join("")}</select>`)}
           ${field('<label for="mb-prio">Priorität</label>', `<select id="mb-prio"><option value="">— Vorgabe (Normal) —</option>${mailboxData.priorities.map((p) => opt(p, `${PRIORITY_SIGN[p] || ""} ${PRIORITY_LABELS[p]}`.trim(), m.defaultPriority === p)).join("")}</select>`)}
           ${field('<label for="mb-sig">Signatur dieses Postfachs</label>', `<textarea id="mb-sig" rows="3" maxlength="1000" placeholder="Leer = allgemeine Signatur">${escapeHtml(m.signature || "")}</textarea>`, '<span class="hint">Steht unter jeder Mail an den Melder, wenn das Ticket über dieses Postfach kam. Platzhalter wie in der allgemeinen Signatur.</span>')}
@@ -320,7 +320,7 @@ function openMailRuleDialog(existing) {
       <fieldset class="field-group is-full"><legend>Wirkung</legend>
         <div class="form-grid">
           <div class="field" data-for="sender_domain"><label for="rl-customer">Kunde zuordnen</label><select id="rl-customer">${customerOptionsHtml(r.customerId || "", { empty: "— nicht ändern —" })}</select><span class="hint">Nur für Absender, die der Kundenstamm nicht kennt.</span></div>
-          ${field('<label for="rl-team">Gruppe</label>', `<select id="rl-team">${teamOptionsHtml(r.teamId || "", { empty: "— Vorgabe des Postfachs —" })}</select>`)}
+          ${field('<label for="rl-team">Team</label>', `<select id="rl-team">${teamOptionsHtml(r.teamId || "", { empty: "— Vorgabe des Postfachs —" })}</select>`)}
           ${field('<label for="rl-cat">Kategorie</label>', `<select id="rl-cat"><option value="">— Vorgabe des Postfachs —</option>${mailboxCategories.map((c) => opt(c.name, c.name, r.category === c.name)).join("")}</select>`)}
           ${field('<label for="rl-prio">Priorität</label>', `<select id="rl-prio"><option value="">— Vorgabe des Postfachs —</option>${mailboxData.priorities.map((p) => opt(p, `${PRIORITY_SIGN[p] || ""} ${PRIORITY_LABELS[p]}`.trim(), r.priority === p)).join("")}</select>`)}
         </div>

@@ -2,7 +2,7 @@
 titel: Wiederkehrende Abläufe
 teil: ablaeufe
 reihenfolge: 7
-kurz: Runbooks für On- und Offboarding, Wartung und Übungen, mit Zeitplänen und Nachweis; Wartungspläne im Service Desk.
+kurz: Runbooks für On- und Offboarding, Wartung und Übungen, mit Zeitplänen und Nachweis; wiederkehrende Tickets im Service Desk.
 ---
 
 Was regelmäßig gleich abläuft, soll jedes Mal gleich gut ablaufen, egal wer es macht. Dafür gibt
@@ -10,7 +10,7 @@ es zwei Werkzeuge:
 
 - **Runbooks** für Abläufe mit vielen Schritten, die abgehakt und nachgewiesen werden
   (Mitarbeiter-Onboarding beim Kunden, Offboarding, Neukunden-Aufnahme, Notfallübung).
-- **Wartungspläne** im Service Desk für Arbeiten, die als wiederkehrendes **Ticket** laufen sollen
+- **Wiederkehrende Tickets** im Service Desk (früher „Wartungspläne“) für Arbeiten, die als wiederkehrendes **Ticket** laufen sollen
   (monatliche Serverwartung, Quartalsprüfung).
 
 # Runbooks: Vorlage und Durchlauf
@@ -75,9 +75,9 @@ Durchläufe nicht.
 
 Ein Durchlauf kann ein Gerät tragen. Er erscheint dann im Reiter Dokumentation der Geräteseite.
 
-# Wartungspläne im Service Desk
+# Wiederkehrende Tickets im Service Desk
 
-Im [Service Desk](app:tickets) unter **Einstellungen → Abläufe → Wartungspläne**: Titel, Kunde, Takt
+Im [Service Desk](app:tickets) unter **Einstellungen → Abläufe → Wiederkehrende Tickets**: Titel, Kunde, Takt
 (wöchentlich, monatlich, vierteljährlich, jährlich), optional ein Zuständiger. Zum Termin entsteht
 ein Ticket mit der Quelle „wartungsplan“. In der **Planung** (Woche oder Monat) zeigt der Schalter
 „Wartungen einblenden“ alle fälligen Wartungen — mit Zuständigem in dessen Zeile neben seinen
@@ -88,5 +88,5 @@ Terminen, ohne Zuständigen gesammelt. Ein Klick öffnet den Plan zum Bearbeiten
 | Situation | Werkzeug |
 |---|---|
 | Viele Schritte, Nachweis mit Unterschrift nötig | Runbook |
-| Eine Arbeit, die Zeit kostet und abgerechnet wird | Wartungsplan (Ticket) |
-| Beides: Ticket für die Zeit, Checkliste für die Schritte | Wartungsplan plus Regel „Kategorie → Vorlage“ |
+| Eine Arbeit, die Zeit kostet und abgerechnet wird | Wiederkehrendes Ticket |
+| Beides: Ticket für die Zeit, Checkliste für die Schritte | Wiederkehrendes Ticket plus Regel „Kategorie → Vorlage“ |

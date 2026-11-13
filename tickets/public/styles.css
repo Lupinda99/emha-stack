@@ -758,21 +758,15 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
 main.page-work { display: flex; flex-direction: column; }
 main.page-work > #page-body { flex: 1 1 auto; min-width: 0; }
 main.page-work #page-body > #view { margin-top: 0; }
-/* Einstellungsseiten: .side-nav links, der Inhalt rechts; #view ist dabei der Inhalt (.side-nav-main). */
-#page-body.side-nav-layout { margin-top: var(--space-5); }
-#page-body.side-nav-layout > #view { margin-top: 0; }
-#page-body > .side-nav { min-width: 0; }
-/* Unter 900 px ist die .side-nav eine wischbare Zeile (overflow-x: auto): ein Nachkomme mit position: absolute (.sr-only im
-   Papierkorb-Link) wird nur dann mitgeschnitten, wenn sein Bezugsrahmen innerhalb der Zeile liegt — sonst verlängert
-   er die ganze Seite nach rechts. */
-#settings-nav .side-nav-link { position: relative; }
+/* Einstellungen: die Pillen-Zeile unter dem Kopf-Reiter bekommt etwas Abstand zum Inhalt. */
+#settings-sub { margin: var(--space-3) 0 var(--space-4); }
 /* Die Kopf-Statuszeile ist eine Reihe von Links mit fetter Zahl (Heute geplant 4 · Heute erfasst 0:06 h). */
 .page-status > span > a { color: inherit; text-decoration: none; }
 .page-status > span > a:hover { color: var(--accent); text-decoration: underline; }
 .page-status b { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
 /* Auf Papier: Reiter und Unternavigation fallen weg (Seitenleiste und Schubladenknopf macht tokens.css). */
 @media print {
-  #view-tabs, #settings-nav { display: none !important; }
+  #view-tabs, #settings-sub { display: none !important; }
 }
 /* Neben der Seitenleiste ist auf den Seiten mit heutiger Breite (Abrechnung, Verträge, Berichte …) weniger Platz:
    Zahlen mit Einheit („25:37 h“, „5.573,20 €“) brechen nicht mehr mitten im Wert um. */
@@ -784,3 +778,4 @@ main.page-work #page-body > #view { margin-top: 0; }
    brechen nicht um (die Mittelspalte der Akte ist schmal). */
 .recurrence-children .ticket-number,
 .recurrence-children .cell-date { white-space: nowrap; }
+#settings-sub[hidden] { display: none; }

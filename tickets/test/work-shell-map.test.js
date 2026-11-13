@@ -46,7 +46,7 @@ test("scopeInfo: Name des Umfangs für Titel und Pfad", () => {
   const label = (q) => M.scopeInfo(q, ctx).label;
   assert.equal(label("umfang=mir"), "Mir zugewiesen");
   assert.equal(label(""), "Mir zugewiesen");
-  assert.equal(label("umfang=gruppen"), "Meine Gruppen");
+  assert.equal(label("umfang=gruppen"), "Meine Teams");
   assert.equal(label("umfang=alle"), "Alle Tickets");
   assert.equal(label("umfang=alle&unassigned=1"), "Nicht zugewiesen");
   assert.equal(label("umfang=alle&sla=gerissen"), "SLA gerissen");
@@ -123,7 +123,7 @@ test("navModel: Einträge, Zahlen (neutral, SLA gerissen rot mit Zeichen), aktiv
   assert.deepEqual(m.main.find((i) => i.key === "mir").href, "#/tickets?umfang=mir");
   assert.equal(m.main.find((i) => i.key === "unassigned").href, "#/tickets?umfang=alle&unassigned=1");
   assert.equal(m.main.find((i) => i.key === "sla").href, "#/tickets?umfang=alle&sla=gerissen");
-  assert.deepEqual(m.bottom.map((i) => [i.key, i.href]), [["settings", "#/admin"]]);
+  assert.deepEqual(m.bottom.map((i) => [i.key, i.href]), [["settings", "#/service-level/zeiten"]]);
   // SLA gerissen 0 bleibt neutral
   const zero = M.navModel({ hash: "", counts: { ...counts, slaViolatedCount: 0 }, allowed: ALL });
   assert.equal(zero.main.find((i) => i.key === "sla").tone, undefined);
@@ -138,7 +138,7 @@ test("navModel: Einträge, Zahlen (neutral, SLA gerissen rot mit Zeichen), aktiv
   const limited = M.navModel({ hash: "#/contracts", counts, allowed: (k) => ["contracts", "zeitarten", "textvorlagen", "customers"].includes(k) });
   assert.deepEqual(limited.main.map((i) => i.key), ["mir", "gruppen", "alle", "unassigned", "sla", "contracts"]);
   assert.equal(limited.main.find((i) => i.key === "contracts").current, "page");
-  assert.deepEqual(limited.bottom.map((i) => i.href), ["#/zeitarten"], "erste erlaubte Einstellungsseite");
+  assert.deepEqual(limited.bottom.map((i) => i.href), ["#/eingang/formulare"], "erste erlaubte Einstellungsseite");
   // Auswertung: erste erlaubte Seite
   const ev = M.navModel({ hash: "", counts, allowed: (k) => ["monatsbericht", "stats"].includes(k) });
   assert.equal(ev.main.find((i) => i.key === "auswertung").href, "#/stats");
@@ -193,19 +193,53 @@ test("evalTabs: Abrechnung · Leistungsnachweis · Berichte · Monatsberichte, j
   assert.deepEqual(M.evalTabs("stats", PAGES, () => false), []);
 });
 
-test("settingsNav: Gruppen Allgemein · Abläufe · Stammdaten, nur erlaubte Seiten, Papierkorb zum Kundenstamm", () => {
-  const g = M.settingsNav("zeitarten", PAGES, ALL, "https://kunden.example/#/papierkorb");
-  assert.deepEqual(g.map((x) => x.title), ["Allgemein", "Abläufe", "Stammdaten", ""]);
-  assert.deepEqual(g[0].items.map((i) => i.href), ["#/admin", "#/email", "#/telefonie", "#/api"]);
-  assert.deepEqual(g[1].items.map((i) => i.href), ["#/automationen", "#/wartungsplaene"]);
-  assert.deepEqual(g[2].items.map((i) => i.href), ["#/kategorien", "#/zeitarten", "#/textvorlagen", "#/customers"]);
-  assert.equal(g[2].items.find((i) => i.key === "zeitarten").current, true);
-  assert.equal(g.flatMap((x) => x.items).filter((i) => i.current).length, 1);
-  assert.deepEqual(g[3].items, [{ key: "trash", label: "Papierkorb", href: "https://kunden.example/#/papierkorb", external: true, hint: "im Kundenstamm" }]);
-  // Nur erlaubte Seiten; leere Gruppen fallen weg; ohne Papierkorb-Adresse kein Eintrag
-  const few = M.settingsNav("zeitarten", PAGES, (k) => ["zeitarten", "textvorlagen", "customers"].includes(k), "");
-  assert.deepEqual(few.map((x) => x.title), ["Stammdaten"]);
-  assert.deepEqual(few[0].items.map((i) => i.key), ["zeitarten", "textvorlagen", "customers"]);
+test("Einstellungen: sechs Bereiche mit eigener Adresse, Unterseiten als Pillen, keine zweite Navigationsspalte", () => {
+  assert.deepEqual(M.SETTINGS_AREAS.map((a) => a.key), ["service-level", "eingang", "ablaeufe", "stammdaten", "ortung", "erweitert"]);
+  assert.deepEqual(M.SETTINGS_AREAS.map((a) => a.title), ["Service-Level", "Eingang", "Abläufe", "Stammdaten", "Ortung & Besuche", "Erweitert"]);
+  for (const a of M.SETTINGS_AREAS) for (const t of a.tabs) assert.ok(t.intro && t.intro.endsWith("."), `${a.key}/${t.sub}: ein Einleitungssatz`);
+  const tabs = M.settingsAreaTabs("telefonie", ALL);
+  assert.deepEqual(tabs.map((t) => [t.key, t.href, t.current]), [
+    ["service-level", "#/service-level/zeiten", false], ["eingang", "#/eingang/email", true], ["ablaeufe", "#/ablaeufe/automationen", false],
+    ["stammdaten", "#/stammdaten/kategorien", false], ["ortung", "#/ortung", false], ["erweitert", "#/erweitert/ki", false]]);
+  const label = (k) => k.toUpperCase();
+  assert.deepEqual(M.settingsSubTabs("telefonie", ALL, label).map((t) => [t.label, t.href, t.current]),
+    [["EMAIL", "#/eingang/email", false], ["TELEFONIE", "#/eingang/telefonie", true], ["CUSTOMERS", "#/eingang/formulare", false]]);
+  assert.deepEqual(M.settingsSubTabs("ortung", ALL, label), [], "ein Bereich mit einer Seite braucht keine Pillen");
+  assert.deepEqual(M.settingsSubTabs("telefonie", (k) => k === "telefonie", label), [], "nur eine erlaubte Seite: keine Pillen");
+  // Bereiche und Unterseiten ohne Recht fallen weg
+  const only = M.settingsAreaTabs("zeitarten", (k) => ["zeitarten", "textvorlagen", "customers"].includes(k));
+  assert.deepEqual(only.map((t) => [t.key, t.href]), [["eingang", "#/eingang/formulare"], ["stammdaten", "#/stammdaten/textbausteine"]]);
+});
+
+test("Einstellungen: frühere Adressen leiten weiter, nichts geht verloren (Inventar alt → neu)", () => {
+  const moves = {
+    "#/admin": "#/service-level/zeiten", "#/email": "#/eingang/email", "#/telefonie": "#/eingang/telefonie", "#/customers": "#/eingang/formulare",
+    "#/automationen": "#/ablaeufe/automationen", "#/wartungsplaene": "#/ablaeufe/wiederkehrend", "#/wartungsplaene?plan=7": "#/ablaeufe/wiederkehrend?plan=7",
+    "#/kategorien": "#/stammdaten/kategorien", "#/zeitarten": "#/stammdaten/zeitarten", "#/textvorlagen": "#/stammdaten/textbausteine", "#/api": "#/erweitert/api",
+  };
+  for (const [from, to] of Object.entries(moves)) assert.equal(M.legacyRedirect(from), to, from);
+  for (const h of ["#/ortung", "#/eingang", "#/eingang/telefonie", "#/tickets", "#/contracts", "", "#/admin/x"]) assert.equal(M.legacyRedirect(h), null, h);
+  // Jede Seite hat genau eine Adresse und liegt in genau einem Bereich
+  const seen = new Set();
+  for (const k of M.SETTINGS_KEYS) { const h = M.settingsHref(k); assert.ok(h, k); assert.ok(!seen.has(h), `doppelte Adresse ${h}`); seen.add(h); }
+  assert.equal(M.SETTINGS_KEYS.length, new Set(M.SETTINGS_KEYS).size);
+  // Alle Seiten der früheren Sammelseite #/admin sind erreichbar
+  for (const k of ["sla", "slacal", "kundenantwort", "alarme", "ki", "berichtsversand"]) assert.ok(M.settingsHref(k), k);
+});
+
+test("Einstellungen: resolveSettingsPage wählt die Unterseite oder die erste erlaubte", () => {
+  assert.equal(M.resolveSettingsPage("eingang", "telefonie", ALL), "telefonie");
+  assert.equal(M.resolveSettingsPage("eingang", "", ALL), "email");
+  assert.equal(M.resolveSettingsPage("eingang", "gibtsnicht", ALL), "email");
+  assert.equal(M.resolveSettingsPage("stammdaten", "", (k) => k === "zeitarten"), "zeitarten", "erste erlaubte");
+  assert.equal(M.resolveSettingsPage("ortung", "", ALL), "ortung");
+  assert.equal(M.resolveSettingsPage("tickets", "", ALL), null);
+  assert.equal(M.isSettingsArea("erweitert"), true);
+  assert.equal(M.isSettingsArea("admin"), false);
+  for (const h of ["#/service-level", "#/eingang/telefonie", "#/ablaeufe/wiederkehrend", "#/stammdaten", "#/ortung", "#/erweitert/api"]) {
+    assert.equal(M.isWorkRoute(h), false, h);
+    assert.deepEqual(M.activeNav(h, {}), { key: "settings", exact: true }, h);
+  }
 });
 
 test("Zuordnung ist vollständig: jede Seite aus PAGES (app.js) gehört zu Reitern, Unternavigation oder Leiste", () => {
@@ -237,7 +271,7 @@ test("Kopf-Vertrag: setHeader() in app.js kennt die Felder aus dem Auftrag (Quel
 
 test("Gerüst: index.html hat Leiste, Schubladenknopf, Reiter-Container und die Skripte in der richtigen Reihenfolge", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
-  for (const id of ["work-shell", "work-side", "work-side-backdrop", "work-side-open", "view-head", "view-tabs", "page-body", "settings-nav", "view", "timer-bar", 'id="main"']) assert.ok(html.includes(id.includes("=") ? id : `id="${id}"`), id);
+  for (const id of ["work-shell", "work-side", "work-side-backdrop", "work-side-open", "view-head", "view-tabs", "page-body", "settings-sub", "view", "timer-bar", 'id="main"']) assert.ok(html.includes(id.includes("=") ? id : `id="${id}"`), id);
   assert.match(html, /<a class="skip-link" href="#main">/);
   const at = (s) => html.indexOf(s);
   assert.ok(at("/shared/work-shell.js") > 0 && at("/shared/work-shell.js") < at("/app.js"), "Motor vor app.js");

@@ -23,15 +23,85 @@
 
   // Seiten außerhalb der Arbeitsansichten (Schlüssel wie PAGES in app.js; der Test prüft, dass keiner fehlt).
   const EVAL_KEYS = ["abrechnung", "report", "stats", "monatsbericht", "wiederkehrend"];
-  const SETTINGS_GROUPS = [
-    { title: "Allgemein", keys: ["admin", "email", "telefonie", "api", "ortung"] },
-    { title: "Abläufe", keys: ["automationen", "wartungsplaene"] },
-    { title: "Stammdaten", keys: ["kategorien", "zeitarten", "textvorlagen", "customers"] },
+  // Einstellungen (Audit B, Paket W1-T, 2026-11-13): sechs Bereiche mit je eigener Adresse (#/<bereich>[/<unterseite>]).
+  // Die Bereiche stehen als Reiter unter dem Kopf, die Unterseiten eines Bereichs als Pillen darunter (keine zweite
+  // Navigationsspalte). `page` ist der Schlüssel in PAGES (app.js: Titel, Recht, Renderer), `sub` das Adressstück.
+  // LEGACY_SETTINGS sind die früheren Adressen, die auf die neue weiterleiten (legacyRedirect).
+  const SETTINGS_AREAS = [
+    { key: "service-level", title: "Service-Level", tabs: [
+      { page: "sla", sub: "zeiten", intro: "Standardwerte für Reaktions- und Lösungszeit, wenn ein Vertrag nichts anderes regelt." },
+      { page: "slacal", sub: "geschaeftszeiten", intro: "Geschäftszeiten, Feiertage und freie Tage, nach denen die SLA-Uhr läuft." },
+    ] },
+    { key: "eingang", title: "Eingang", tabs: [
+      { page: "email", sub: "email", intro: "Postfächer, Regeln für eingehende Mails und die Signatur unter jeder Antwort." },
+      { page: "telefonie", sub: "telefonie", intro: "Telefonanlagen verbinden, damit Anrufe als Tätigkeit oder Ticket landen." },
+      { page: "customers", sub: "formulare", intro: "Meldeformulare, über die Kunden Störungen melden." },
+    ] },
+    { key: "ablaeufe", title: "Abläufe", tabs: [
+      { page: "automationen", sub: "automationen", intro: "Regeln, die Tickets automatisch zuweisen, einordnen oder beantworten." },
+      { page: "wartungsplaene", sub: "wiederkehrend", intro: "Tickets, die in festem Takt automatisch entstehen, etwa die monatliche Serverprüfung." },
+      { page: "alarme", sub: "alarme", intro: "Wie Alarme aus Monitoring und RMM zu Tickets werden." },
+      { page: "kundenantwort", sub: "kundenantwort", intro: "Was passiert, wenn ein Kunde auf ein erledigtes Ticket antwortet." },
+      { page: "berichtsversand", sub: "berichte", intro: "Automatischer Versand der Monatsberichte an die Kunden." },
+    ] },
+    { key: "stammdaten", title: "Stammdaten", tabs: [
+      { page: "kategorien", sub: "kategorien", intro: "Kategorien und Tags, mit denen Tickets eingeordnet und gefunden werden." },
+      { page: "teams", sub: "teams", intro: "Teams sind Warteschlangen neben der Person, zum Beispiel Werkstatt oder Ad-hoc." },
+      { page: "vorlagen", sub: "vorlagen", intro: "Ticket-Vorlagen füllen ein neues Ticket vor." },
+      { page: "textvorlagen", sub: "textbausteine", intro: "Textbausteine für Antworten und Notizen, persönlich oder fürs Team." },
+      { page: "zeitarten", sub: "zeitarten", intro: "Zeitarten, mit denen Tätigkeiten gebucht und abgerechnet werden." },
+    ] },
+    { key: "ortung", title: "Ortung & Besuche", tabs: [
+      { page: "ortung", sub: "", intro: "Büro, Regeln und Kundenorte für die automatische Erfassung von Besuchen." },
+    ] },
+    { key: "erweitert", title: "Erweitert", tabs: [
+      { page: "ki", sub: "ki", intro: "KI-Einordnung neuer Tickets: Vorschläge, Übernahme und Kostenbremse." },
+      { page: "api", sub: "api", intro: "Schlüssel und Webhooks für Anbindungen an andere Systeme." },
+    ] },
   ];
-  const SETTINGS_KEYS = SETTINGS_GROUPS.flatMap((g) => g.keys);
+  // Frühere Adressen (ein Segment) → Seite. admin war die lange Sammelseite; sie führt zum ersten Bereich.
+  const LEGACY_SETTINGS = { admin: "sla", email: "email", telefonie: "telefonie", api: "api", customers: "customers", automationen: "automationen",
+    wartungsplaene: "wartungsplaene", kategorien: "kategorien", zeitarten: "zeitarten", textvorlagen: "textvorlagen" };
+  const SETTINGS_KEYS = SETTINGS_AREAS.flatMap((a) => a.tabs.map((t) => t.page));
+  const AREA_KEYS = SETTINGS_AREAS.map((a) => a.key);
+  const areaByKey = (k) => SETTINGS_AREAS.find((a) => a.key === k) || null;
+  // Seite (PAGES-Schlüssel) → { area, tab }.
+  function settingsLocation(page) {
+    for (const area of SETTINGS_AREAS) {
+      const tab = area.tabs.find((t) => t.page === page);
+      if (tab) return { area, tab };
+    }
+    return null;
+  }
+  // Kanonische Adresse einer Seite: #/eingang/telefonie, #/ortung.
+  function settingsHref(page) {
+    const loc = settingsLocation(page);
+    return loc ? `#/${loc.area.key}${loc.tab.sub ? `/${loc.tab.sub}` : ""}` : "";
+  }
+  // Frühere oder direkte Seiten-Adresse → neue Adresse (Query bleibt), sonst null. #/admin, #/telefonie, #/sla …
+  function legacyRedirect(hash) {
+    const { parts } = parseHash(hash);
+    const seg = parts[0];
+    if (!seg || parts.length > 1 || AREA_KEYS.includes(seg)) return null;
+    const page = LEGACY_SETTINGS[seg] || (SETTINGS_KEYS.includes(seg) ? seg : "");
+    if (!page) return null;
+    const q = queryString(hash);
+    return `${settingsHref(page)}${q ? `?${q}` : ""}`;
+  }
+  // Bereich + Unterseite aus der Adresse → die Seite (PAGES-Schlüssel). Ohne passende Unterseite die erste erlaubte.
+  function resolveSettingsPage(areaKey, sub, allowed) {
+    const area = areaByKey(areaKey);
+    if (!area) return null;
+    allowed = typeof allowed === "function" ? allowed : () => true;
+    const hit = sub ? area.tabs.find((t) => t.sub === sub) : null;
+    if (hit) return hit.page;
+    const first = area.tabs.find((t) => allowed(t.page));
+    return (first || area.tabs[0]).page;
+  }
+  const isSettingsArea = (key) => AREA_KEYS.includes(key);
   const PLAIN_KEYS = ["projekte", "angebote", "contracts", "besuche"];
   const ALIASES = { verwaltung: "report" };
-  const PAGE_KEYS = new Set([...EVAL_KEYS, ...SETTINGS_KEYS, ...PLAIN_KEYS, ...Object.keys(ALIASES)]);
+  const PAGE_KEYS = new Set([...EVAL_KEYS, ...SETTINGS_KEYS, ...AREA_KEYS, ...Object.keys(LEGACY_SETTINGS), ...PLAIN_KEYS, ...Object.keys(ALIASES)]);
   const pageKeyOf = (seg) => ALIASES[seg] || seg;
 
   // Volle Breite (main.page-work): Liste, Akte, Board, Planung und was sonst als Liste gerendert wird (leerer
@@ -48,7 +118,7 @@
   const SLA_BROKEN = new Set(["gerissen", "verletzt"]);
   const SLA_DANGER = new Set(["gefaehrdet", "gefährdet", "gefahr"]);
   const SLA_SOON = new Set(["bald", "bald_faellig"]);
-  const SCOPE_LABEL = { mir: "Mir zugewiesen", gruppen: "Meine Gruppen", alle: "Alle Tickets", unassigned: "Nicht zugewiesen", sla: "SLA gerissen" };
+  const SCOPE_LABEL = { mir: "Mir zugewiesen", gruppen: "Meine Teams", alle: "Alle Tickets", unassigned: "Nicht zugewiesen", sla: "SLA gerissen" };
 
   // Query einer Liste → { key: mir|gruppen|alle|unassigned|sla|view, view, extras }. extras = die Adresse legt
   // zusätzlich eine Person oder einen Tag fest (Offboarding, Kachel „Heute erfasst"): der Eintrag gilt dann nur
@@ -141,7 +211,7 @@
   // --- Einträge der Seitenleiste -----------------------------------------------------------------
   const SCOPE_ITEMS = [
     { key: "mir", label: "Mir zugewiesen", href: "#/tickets?umfang=mir", icon: "user", count: "mineCount" },
-    { key: "gruppen", label: "Meine Gruppen", href: "#/tickets?umfang=gruppen", icon: "users", count: "groupsCount" },
+    { key: "gruppen", label: "Meine Teams", href: "#/tickets?umfang=gruppen", icon: "users", count: "groupsCount" },
     { key: "alle", label: "Alle Tickets", href: "#/tickets?umfang=alle", icon: "list", count: "allActiveCount" },
     { key: "unassigned", label: "Nicht zugewiesen", href: "#/tickets?umfang=alle&unassigned=1", icon: "inbox", count: "unassignedCount" },
     { key: "sla", label: "SLA gerissen", href: "#/tickets?umfang=alle&sla=gerissen", icon: "alert", count: "slaViolatedCount", danger: true },
@@ -190,7 +260,7 @@
     const evalFirst = firstAllowed(EVAL_KEYS, allowed);
     if (evalFirst) main.push({ key: "auswertung", label: "Auswertung", href: `#/${evalFirst}`, icon: "chart", current: current("auswertung") });
     const settingsFirst = firstAllowed(SETTINGS_KEYS, allowed);
-    const bottom = settingsFirst ? [{ key: "settings", label: "Einstellungen", href: `#/${settingsFirst}`, icon: "gear", current: current("settings") }] : [];
+    const bottom = settingsFirst ? [{ key: "settings", label: "Einstellungen", href: settingsHref(settingsFirst), icon: "gear", current: current("settings") }] : [];
     return { main, bottom };
   }
 
@@ -224,23 +294,32 @@
     allowed = typeof allowed === "function" ? allowed : () => true;
     return EVAL_KEYS.filter((k) => pages && pages[k] && allowed(k)).map((k) => ({ key: k, label: pages[k].title, href: `#/${k}`, current: k === activeKey }));
   }
-  // Einstellungen: Gruppen der .side-nav mit den erlaubten Seiten. trashUrl: Papierkorb im Kundenstamm (oder "").
-  function settingsNav(activeKey, pages, allowed, trashUrl) {
+  // Einstellungen: Bereiche als Reiter unter dem Kopf (nur Bereiche mit mindestens einer erlaubten Seite).
+  function settingsAreaTabs(activePage, allowed) {
     allowed = typeof allowed === "function" ? allowed : () => true;
-    const groups = SETTINGS_GROUPS.map((g) => ({
-      title: g.title,
-      items: g.keys.filter((k) => pages && pages[k] && allowed(k)).map((k) => ({ key: k, label: pages[k].title, href: `#/${k}`, current: k === activeKey })),
-    })).filter((g) => g.items.length);
-    if (trashUrl) groups.push({ title: "", items: [{ key: "trash", label: "Papierkorb", href: trashUrl, external: true, hint: "im Kundenstamm" }] });
-    return groups;
+    const cur = settingsLocation(activePage);
+    return SETTINGS_AREAS.filter((a) => a.tabs.some((t) => allowed(t.page))).map((a) => {
+      const first = a.tabs.find((t) => allowed(t.page));
+      return { key: a.key, label: a.title, href: settingsHref(first.page), current: !!cur && cur.area.key === a.key };
+    });
+  }
+  // Unterseiten des Bereichs der aktiven Seite als Pillen; label(page) liefert den Namen (PAGES[page].title).
+  // Ein Bereich mit nur einer erlaubten Seite braucht keine Pillen.
+  function settingsSubTabs(activePage, allowed, label) {
+    allowed = typeof allowed === "function" ? allowed : () => true;
+    const loc = settingsLocation(activePage);
+    if (!loc) return [];
+    const list = loc.area.tabs.filter((t) => allowed(t.page));
+    if (list.length < 2) return [];
+    return list.map((t) => ({ key: t.page, label: typeof label === "function" ? label(t.page) : t.page, href: settingsHref(t.page), current: t.page === activePage }));
   }
   const isSettingsPage = (key) => SETTINGS_KEYS.includes(key);
   const isEvalPage = (key) => EVAL_KEYS.includes(key);
 
   const api = {
     parseHash, isWorkRoute, scopeOf, scopeInfo, activeNav, historyTarget, parseFav, navModel, viewItems,
-    listTabs, evalTabs, settingsNav, isSettingsPage, isEvalPage, countOf, DEFAULT_LIST_HASH,
-    EVAL_KEYS, SETTINGS_GROUPS, SETTINGS_KEYS, PLAIN_KEYS, SCOPE_ITEMS, SCOPE_LABEL,
+    listTabs, evalTabs, settingsAreaTabs, settingsSubTabs, settingsLocation, settingsHref, legacyRedirect, resolveSettingsPage, isSettingsArea, isSettingsPage, isEvalPage, countOf, DEFAULT_LIST_HASH,
+    EVAL_KEYS, SETTINGS_AREAS, SETTINGS_KEYS, AREA_KEYS, LEGACY_SETTINGS, PLAIN_KEYS, SCOPE_ITEMS, SCOPE_LABEL,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ticketsWorkShell = api;

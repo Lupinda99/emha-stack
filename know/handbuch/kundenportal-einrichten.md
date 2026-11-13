@@ -21,7 +21,7 @@ Zugang**. Beides schaltest du gezielt ein.
 3. Weiteren Ansprechpartnern Zugang geben: **kein Zugang**, **eigene Tickets** (nur selbst
    gemeldete) oder **alle Tickets** des Kunden.
 4. Je Ansprechpartner **„Einladung senden“**. Das verschickt eine Mail mit Anmeldelink.
-5. Im [Service Desk](app:tickets) unter **Einstellungen → Stammdaten → Kategorien, Gruppen, Tags & Vorlagen** festlegen, welche Kategorien im
+5. Im [Service Desk](app:tickets) unter **Einstellungen → Stammdaten → Kategorien & Ticket-Tags** festlegen, welche Kategorien im
    Portal wählbar sind („Im Kundenportal wählbar“), etwa nur „Störung“ und „Anfrage“.
 
 Ein freigeschalteter Ansprechpartner kann sich auch ohne Einladung jederzeit selbst auf der

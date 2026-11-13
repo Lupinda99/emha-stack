@@ -3,7 +3,7 @@
 // nur angezeigt und auf Klick übernommen oder verworfen — nichts ändert sich ohne Zustimmung.
 // Nutzt die Hilfen aus app.js (api, escapeHtml, flash, field, showFormError, wireAutosaveForm).
 
-const AI_FIELD_HELP = { category: "Kategorie", priority: "Priorität", team: "Gruppe", customer: "Kunde", device: "Gerät" };
+const AI_FIELD_HELP = { category: "Kategorie", priority: "Priorität", team: "Team", customer: "Kunde", device: "Gerät" };
 const AI_PRIORITY_WORDS = { niedrig: "Niedrig", normal: "Normal", hoch: "Hoch", kritisch: "Kritisch" };
 
 function aiValueText(key, value) {
@@ -73,18 +73,18 @@ function aiSettingsHtml(a) {
   const u = a.usage;
   return `<section class="card admin-sec" data-sec="ai">
       <h2>KI-Einordnung neuer Tickets</h2>
-      <p class="muted">Bei jedem neuen Ticket (E-Mail, Kundenportal, Meldeformular, von Hand) macht eine KI im Hintergrund einen Vorschlag für Kategorie, Priorität, Gruppe, Kunde und Gerät und fasst das Anliegen kurz zusammen. Der Vorschlag steht als Karte „KI-Vorschlag“ in der Ticketakte und ändert nichts, bis jemand auf „Übernehmen“ klickt. Schlägt die KI fehl, gibt es keinen Vorschlag — das Ticket entsteht in jedem Fall.</p>
-      <p>${a.configured ? '<span class="status-ok">✓ Schlüssel vorhanden</span>' : '<span class="status-unknown">– kein Schlüssel</span> <span class="muted">(in der Umgebung fehlt <code>ANTHROPIC_API_KEY</code>)</span>'} <span class="muted">Modell: <code>${escapeHtml(a.model)}</code></span></p>
+      <p class="muted">Bei jedem neuen Ticket (E-Mail, Kundenportal, Meldeformular, von Hand) macht eine KI im Hintergrund einen Vorschlag für Kategorie, Priorität, Team, Kunde und Gerät und fasst das Anliegen kurz zusammen. Der Vorschlag steht als Karte „KI-Vorschlag“ in der Ticketakte und ändert nichts, bis jemand auf „Übernehmen“ klickt. Schlägt die KI fehl, gibt es keinen Vorschlag — das Ticket entsteht in jedem Fall.</p>
+      <p>${a.configured ? '<span class="status-ok">✓ Schlüssel vorhanden</span>' : '<span class="status-unknown">– kein Schlüssel</span> <span class="muted">(Die Administration muss den KI-Schlüssel hinterlegen. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'} <span class="muted">Modell: <code>${escapeHtml(a.model)}</code></span></p>
       <div class="callout"><p><strong>Datenschutz (DSGVO).</strong> ${escapeHtml(a.note)} Die Verarbeitung durch Anthropic ist eine Auftragsverarbeitung: Vor dem Einschalten den Auftragsverarbeitungsvertrag (AVV) mit Anthropic abschließen und die Kunden in der Datenschutzerklärung darüber informieren. Vorgabe: aus.</p></div>
       <form id="ai-form" class="stack">
         <label class="switch-line"><input type="checkbox" role="switch" id="ai-enabled" ${a.enabled ? "checked" : ""}> KI-Einordnung einschalten</label>
         <label class="switch-line"><input type="checkbox" role="switch" id="ai-auto-category" ${a.autoCategory ? "checked" : ""}> Kategorie automatisch übernehmen</label>
         <p class="hint">Nur bei Tickets aus E-Mail und Meldeformular (dort hat niemand eine Kategorie gewählt). Im Verlauf steht „KI-Vorschlag automatisch übernommen“.</p>
-        <label class="switch-line"><input type="checkbox" role="switch" id="ai-auto-team" ${a.autoTeam ? "checked" : ""}> Gruppe automatisch übernehmen</label>
-        <p class="hint">Nur, wenn das Ticket noch keine Gruppe hat. Die Priorität wird nie automatisch gesetzt, sie bleibt ein Vorschlag.</p>
+        <label class="switch-line"><input type="checkbox" role="switch" id="ai-auto-team" ${a.autoTeam ? "checked" : ""}> Team automatisch übernehmen</label>
+        <p class="hint">Nur, wenn das Ticket noch kein Team hat. Die Priorität wird nie automatisch gesetzt, sie bleibt ein Vorschlag.</p>
         <div class="field-row">${field(`<label for="ai-max">Aufrufe pro Stunde, höchstens</label>`, `<input id="ai-max" type="number" min="1" max="1000" step="1" required value="${a.maxPerHour}">`, `<span class="hint">Kostenbremse. Ist die Grenze erreicht, gibt es für weitere Tickets in dieser Stunde keinen Vorschlag. Vorgabe: 30.</span>`)}</div>
         <p class="field-error form-error" hidden></p>
-        <div class="actions"><span class="autosave-status" id="ai-status" role="status" aria-live="polite"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
+        ${autosaveNoteHtml("ai-status")}
       </form>
       <h3 class="side-subtitle">Nutzung und geschätzte Kosten</h3>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Aufrufe und Kosten der KI-Einordnung</caption>

@@ -338,7 +338,7 @@ async function renderOrtungSettings() {
         ${field('<label for="os-retention">Aufbewahrung (Tage)</label>', `<input id="os-retention" type="number" min="7" max="730" value="${s.retentionDays}">`, '<span class="hint">Danach werden erledigte und unbestätigte Besuche gelöscht. Gebuchte Zeiten bleiben am Ticket.</span>')}
         ${field('<label for="os-mode">Reiseart (Vorgabe)</label>', `<select id="os-mode">${d.travelModes.map((m) => `<option value="${m.value}" ${m.value === s.travelMode ? "selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}</select>`)}
         <p class="field-error form-error is-full" hidden></p>
-        <div class="actions is-full"><span class="spacer"></span><button type="submit" class="btn btn-primary">Speichern</button></div>
+        <div class="is-full">${autosaveNoteHtml("os-status")}</div>
       </form>
       <p class="hint">Mitarbeitende richten ihr Handy selbst unter „Besuche → Handy einrichten“ ein und können die Ortung jederzeit pausieren. Vor dem Einsatz alle Betroffenen informieren und, falls vorhanden, den Betriebsrat beteiligen.</p>
     </section>
@@ -370,10 +370,10 @@ function ortParseCoords(raw) {
 
 function wireOrtungSettings() {
   const $ = (id) => view.querySelector(`#${id}`);
-  const general = view.querySelector('[data-sec="ort-general"]');
   const placesSec = view.querySelector('[data-sec="ort-places"]');
-  $("ort-settings").addEventListener("submit", async (e) => {
-    e.preventDefault();
+  // Einstellungen speichern sich selbst (ein Speichermodell für alle Einstellungsseiten, autosave.js). Kein render()
+  // im Speichern: das wartet selbst auf diesen Weg.
+  const readOrt = () => {
     const body = {
       enabled: $("os-enabled").checked, officeAddress: $("os-office").value.trim(), radiusM: Number($("os-radius").value), minStayMin: Number($("os-minstay").value),
       maxTravelH: Number($("os-maxtravel").value), retentionDays: Number($("os-retention").value), travelMode: $("os-mode").value,
@@ -381,17 +381,22 @@ function wireOrtungSettings() {
     const rawCoords = $("os-office-coords").value.trim();
     if (rawCoords) {
       const c = ortParseCoords(rawCoords);
-      if (!c) return showFormError(general, "Büro-Koordinaten: Breite, Länge (z. B. 48.39840, 9.99160).");
+      if (!c) return { error: "Büro-Koordinaten: Breite, Länge (z. B. 48.39840, 9.99160)." };
       body.officeLat = c.lat;
       body.officeLon = c.lon;
     }
-    try {
-      const r = await api("/api/settings/ortung", { method: "PUT", body });
-      flash(r.office && r.office.status === "not_found" ? "Gespeichert. Die Büroadresse wurde nicht gefunden, bitte Koordinaten setzen." : "Einstellungen gespeichert.");
-      render();
-    } catch (err) {
-      showFormError(general, err.message);
-    }
+    return { body };
+  };
+  const ortForm = $("ort-settings");
+  wireAutosaveForm(ortForm, {
+    statusEl: $("os-status"),
+    validate: () => formValidityMessage(ortForm) || readOrt().error || "",
+    save: async () => {
+      const r = readOrt();
+      if (r.error) throw new Error(r.error);
+      const res = await api("/api/settings/ortung", { method: "PUT", body: r.body });
+      if (res.office && res.office.status === "not_found") flash("Die Büroadresse wurde nicht gefunden, bitte Koordinaten setzen.", "warn");
+    },
   });
   $("ort-sync").addEventListener("click", async (e) => {
     const btn = e.currentTarget;

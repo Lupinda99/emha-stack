@@ -105,7 +105,7 @@ function dispTicketHtml(t) {
     <div class="disp-ticket-body">
       <p class="disp-ticket-due"><span class="badge ${badge}">${DISP_DUE_SIGN[t.dueState] || ""} ${escapeHtml(t.dueWord)}</span></p>
       <p class="disp-ticket-title"><a href="#/tickets/${t.id}"><strong>${escapeHtml(t.label)}</strong></a> ${escapeHtml(t.title)}</p>
-      <p class="disp-ticket-meta muted">${escapeHtml(t.customerName || "—")} · ${escapeHtml(PRIORITY_LABELS[t.priority] || t.priority)}${t.assignee ? ` · ${escapeHtml((usersCache.find((u) => u.username === t.assignee) || {}).name || t.assignee)}` : t.teamName ? ` · Gruppe ${escapeHtml(t.teamName)}` : " · nicht zugewiesen"}</p>
+      <p class="disp-ticket-meta muted">${escapeHtml(t.customerName || "—")} · ${escapeHtml(PRIORITY_LABELS[t.priority] || t.priority)}${t.assignee ? ` · ${escapeHtml((usersCache.find((u) => u.username === t.assignee) || {}).name || t.assignee)}` : t.teamName ? ` · Team ${escapeHtml(t.teamName)}` : " · nicht zugewiesen"}</p>
       <button type="button" class="btn btn-secondary btn-sm" data-plan="${t.id}">${PLAN_CAL_ICON} Einplanen…</button>
     </div>
   </li>`;
@@ -246,7 +246,7 @@ async function renderDispatch() {
     gridHtml = `<div class="disp-scroll"><div class="disp-board is-day" role="table" aria-label="Disposition ${escapeHtml(apptDayLong(planDayDate(from).getTime()))}, Techniker nach Uhrzeit" data-mode="tag" data-axis-start="${axis.startMs}" data-axis-end="${axis.endMs}">
       <div class="disp-row disp-head" role="row"><div class="disp-who" role="columnheader">Techniker</div><div class="disp-axis" role="columnheader" style="--hours: ${hours}">${ticks}</div></div>
       ${shownTechs.map((t) => laneRow(t.name || t.username, absenceBadge(t.username, from, from), t.username, appts.filter((a) => a.username === t.username), false)).join("")}
-      ${groupAppts.length ? laneRow("Gruppentermine (ohne Person)", "", "", groupAppts, true) : ""}
+      ${groupAppts.length ? laneRow("Teamtermine (ohne Person)", "", "", groupAppts, true) : ""}
     </div></div>`;
   } else {
     const head = days.map((iso) => {
@@ -270,7 +270,7 @@ async function renderDispatch() {
     gridHtml = `<div class="disp-scroll"><div class="disp-board is-week" role="table" aria-label="Disposition KW ${week}, Techniker nach Tagen" data-mode="woche">
       <div class="disp-row disp-head" role="row"><div class="disp-who" role="columnheader">Techniker</div>${head}</div>
       ${shownTechs.map((t) => weekRow(t.name || t.username, absenceBadge(t.username, from, to), t.username, false)).join("")}
-      ${groupAppts.length ? weekRow("Gruppentermine (ohne Person)", "", "", true) : ""}
+      ${groupAppts.length ? weekRow("Teamtermine (ohne Person)", "", "", true) : ""}
     </div></div>`;
   }
 
@@ -293,7 +293,7 @@ async function renderDispatch() {
         }).join("")}</ul>` : '<p class="muted">Keine Termine.</p>'}
       </section>`;
     }).join("")}
-    ${groupAppts.length ? `<section class="card disp-mobile-tech"><h3>Gruppentermine (ohne Person)</h3><ul class="disp-mobile-list">${groupAppts.map((a) => `<li class="disp-mobile-item"><p><strong>${dispFmtClockSpan(a)}</strong> · <a href="#/tickets/${a.ticketId}">${escapeHtml(a.ticketLabel)}</a> ${escapeHtml(apptWho(a))}</p></li>`).join("")}</ul></section>` : ""}
+    ${groupAppts.length ? `<section class="card disp-mobile-tech"><h3>Teamtermine (ohne Person)</h3><ul class="disp-mobile-list">${groupAppts.map((a) => `<li class="disp-mobile-item"><p><strong>${dispFmtClockSpan(a)}</strong> · <a href="#/tickets/${a.ticketId}">${escapeHtml(a.ticketLabel)}</a> ${escapeHtml(apptWho(a))}</p></li>`).join("")}</ul></section>` : ""}
   </div>`;
 
   const freeDay = mode === "tag" && info(from) && info(from).freeLabel ? `<p class="callout callout-warn disp-dayinfo">! ${escapeHtml(dayHead(from))} ist kein Geschäftstag (${escapeHtml(info(from).freeLabel)}).</p>` : "";

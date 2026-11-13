@@ -129,7 +129,7 @@ Auch der [Service Desk](app:tickets) hat links eine **Seitenleiste**, dasselbe B
 | Eintrag | Führt zu |
 |---|---|
 | **Mir zugewiesen** | den aktiven Tickets, die dir zugewiesen sind. Das ist die Startseite des Service Desks |
-| **Meine Gruppen** | den aktiven Tickets der Gruppen, in denen du Mitglied bist |
+| **Meine Teams** | den aktiven Tickets der Teams, in denen du Mitglied bist |
 | **Alle Tickets** | allen aktiven Tickets (Status Neu, Offen oder Wartet) |
 | **Nicht zugewiesen** | den Tickets ohne Zuständigen und ohne Gruppe |
 | **SLA gerissen** | den Tickets mit überschrittener SLA-Frist. Ist die Zahl größer als 0, steht sie rot mit ✕; der Hinweistext nennt auch, wie viele bald fällig sind |
@@ -138,7 +138,7 @@ Auch der [Service Desk](app:tickets) hat links eine **Seitenleiste**, dasselbe B
 | **Ansichten** | den eingebauten und deinen eigenen gespeicherten Ansichten, zum Beispiel „SLA in Gefahr“; die gerade offene ist markiert |
 | **Favoriten** | den Tickets, die du mit dem **Stern** markiert hast |
 | **Zuletzt besucht** | den zehn Tickets, die du zuletzt geöffnet hast, neueste oben |
-| **Einstellungen** | ganz unten: die Einstellungen des Service Desks mit E-Mail-Eingang, Telefonie, API, Automationen, Wartungsplänen und den Stammdaten |
+| **Einstellungen** | ganz unten: die Einstellungen des Service Desks in sechs Bereichen: Service-Level, Eingang, Abläufe, Stammdaten, Ortung und Erweitert |
 
 - **Die Zahl zählt wie die Liste**: Die Zahl an einem Eintrag ist genau die Zahl der Tickets, die du nach dem Klick in der Liste siehst. Ist oben in der Kopfleiste ein Kunde gewählt, zählen nur seine Tickets. Die Zahlen werden höchstens einmal je 30 Sekunden neu geladen, außerdem kurz nach deinen eigenen Änderungen.
 - **Stern**: Er steht im Kopf jeder Ticketakte, gleich hinter dem Titel. Ein Klick nimmt das Ticket in die Favoriten auf („Zu Favoriten“), ein zweiter nimmt es wieder heraus („Aus Favoriten entfernen“). Es passen höchstens 100 Favoriten hinein. Tickets, die du nicht mehr sehen darfst, erscheinen in Favoriten und Zuletzt besucht nicht.

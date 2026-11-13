@@ -40,7 +40,7 @@ const RMM_SEVERITIES = [["info", "Info"], ["warning", "Warnung"], ["error", "Feh
 function rmmStatusHtml(status, hasRules) {
   if (!hasRules) return "";
   if (!status || !status.configured) {
-    return `<p class="callout callout-warn">! RMM-Regeln sind angelegt, aber die Anbindung an die IT-Dokumentation fehlt (TICKETS_ALERTS_SECRET ist nicht gesetzt). Die Regeln laufen erst, wenn das Geheimnis in tickets und doku eingetragen ist.</p>`;
+    return `<p class="callout callout-warn">! RMM-Regeln sind angelegt, aber die Anbindung an die IT-Dokumentation fehlt (die gemeinsame Verbindung ist nicht eingerichtet). Die Regeln laufen erst, wenn die Administration sie in Service Desk und IT-Dokumentation einträgt (Handbuch, „Einstellungen“).</p>`;
   }
   const r = status.lastRun;
   if (!r) return `<p class="muted">RMM-Regeln: noch kein Lauf seit dem letzten Start — sie laufen einmal je Minute.</p>`;
@@ -90,7 +90,7 @@ function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline", conve
         <legend>Aktion: Ticket anlegen</legend>
         <div class="field-row">
           ${field(`<label for="rr-priority">Priorität</label>`, `<select id="rr-priority">${meta.priorities.map((p) => opt(p, `${PRIORITY_SIGN[p] || ""} ${PRIORITY_LABELS[p]}`.trim(), (act.priority || (a.trigger === "rmm_offline" ? "kritisch" : "normal")) === p)).join("")}</select>`)}
-          ${teamsCache.length ? field(`<label for="rr-team">Gruppe</label>`, `<select id="rr-team">${teamOptionsHtml(act.teamId || "")}</select>`) : ""}
+          ${teamsCache.length ? field(`<label for="rr-team">Team</label>`, `<select id="rr-team">${teamOptionsHtml(act.teamId || "")}</select>`) : ""}
           ${field(`<label for="rr-assignee">Zuständig</label>`, `<select id="rr-assignee">${userOptionsHtml(act.assignee || "")}</select>`)}
         </div>
         <div class="field-row">

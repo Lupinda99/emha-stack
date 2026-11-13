@@ -106,7 +106,7 @@ So verhält es sich:
 - Erholt sich der Dienst, steht „Erholt um …“ im Ticket. Ob das Ticket dann von selbst gelöst
   wird, sagt der Kundenschalter „Automatisch schließen bei Entwarnung“ des Ticket-Kunden. Nur für
   Alarm-Tickets ohne Kunden (Unzugeordnet) gilt weiter die Einstellung im Service Desk unter
-  Einstellungen → Allgemein → Einstellungen → „Alarme als Tickets“.
+  Einstellungen → Abläufe → Alarme als Tickets.
 - Ist der Kundenstamm kurz nicht erreichbar, gilt der zuletzt bekannte Schalter des Kunden, sonst
   die Vorgabe (an). Eine Änderung in der Kundenakte wirkt nach spätestens einer Minute.
 - Schließt sich ein RMM-Alarm nur, weil das Gerät sich 24 Stunden nicht gemeldet hat („Zustand

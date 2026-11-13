@@ -40,7 +40,7 @@ function apptSpan(a) {
   return `${apptDayShort(a.startsAt)} ${apptClock(a.startsAt)}–${sameDay ? "" : `${apptDayShort(a.endsAt)} `}${apptClock(a.endsAt)}`;
 }
 function apptWho(a) {
-  return a.userName || a.username || a.teamName || "Gruppe";
+  return a.userName || a.username || a.teamName || "Team";
 }
 function apptLocationWord(loc) {
   return loc === "remote" ? "remote" : "vor Ort";
@@ -117,7 +117,7 @@ function appointmentEventText(e) {
   const from = p.from || {};
   if (from.status && from.status !== p.status) return `Termin ${(APPT_STATUS[p.status] || { word: p.status }).word}: ${tail}`;
   if (from.startsAt && (from.startsAt !== p.startsAt || from.endsAt !== p.endsAt)) return `Termin verschoben: ${apptSpan(from)} → ${tail}`;
-  if ((from.username || null) !== (p.username || null)) return `Termin umgeplant: ${from.userName || from.username || "Gruppe"} → ${tail}`;
+  if ((from.username || null) !== (p.username || null)) return `Termin umgeplant: ${from.userName || from.username || "Team"} → ${tail}`;
   return `Termin geändert: ${tail}`;
 }
 
@@ -143,7 +143,7 @@ function appointmentItemHtml(a) {
   return `<li class="appt-item is-${escapeHtml(a.status)}">
     <div class="appt-main">
       <p class="appt-when"><strong>${escapeHtml(apptDayLong(a.startsAt))}</strong> <span class="appt-clock">${apptClock(a.startsAt)}–${localIsoDay(new Date(a.startsAt)) === localIsoDay(new Date(a.endsAt - 1)) ? "" : `${escapeHtml(apptDayShort(a.endsAt))} `}${apptClock(a.endsAt)}</span></p>
-      <p class="appt-who">${escapeHtml(a.userName || a.username || "")}${a.teamName ? teamBadgeHtml(a.teamName) : ""}${!a.username && !a.teamName ? '<span class="muted">Gruppe gelöscht</span>' : ""} <span class="muted">· ${apptLocationWord(a.location)}</span></p>
+      <p class="appt-who">${escapeHtml(a.userName || a.username || "")}${a.teamName ? teamBadgeHtml(a.teamName) : ""}${!a.username && !a.teamName ? '<span class="muted">Team gelöscht</span>' : ""} <span class="muted">· ${apptLocationWord(a.location)}</span></p>
       <p class="appt-state">${apptStatusHtml(a.status)} ${conflict}</p>
       ${a.note ? `<p class="appt-note">${escapeHtml(a.note)}</p>` : ""}
     </div>
@@ -243,7 +243,7 @@ function openActivityFromAppointment(t, a) {
 function apptTechOptionsHtml(selected) {
   const list = usersCache.length ? usersCache : [{ username: me.username, name: me.name }];
   const known = list.some((u) => u.username === selected);
-  return `<option value="">— nur Gruppe —</option>` +
+  return `<option value="">— nur Team —</option>` +
     (selected && !known ? `<option value="${escapeHtml(selected)}" selected>${escapeHtml(selected)}</option>` : "") +
     list.map((u) => `<option value="${escapeHtml(u.username)}" ${u.username === selected ? "selected" : ""}>${escapeHtml(u.name || u.username)}${u.username === me.username ? " (ich)" : ""}</option>`).join("");
 }
@@ -276,7 +276,7 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
       <p class="callout callout-warn" id="apd-warn" role="status" hidden></p>
       <div class="field-row">
         ${field('<label for="apd-user">Techniker</label>', `<select id="apd-user">${apptTechOptionsHtml(tech)}</select>`)}
-        ${teamsCache.length ? field('<label for="apd-team">Gruppe</label>', `<select id="apd-team">${teamOptionsHtml(teamId, { empty: "— keine Gruppe —" })}</select>`) : ""}
+        ${teamsCache.length ? field('<label for="apd-team">Team</label>', `<select id="apd-team">${teamOptionsHtml(teamId, { empty: "— kein Team —" })}</select>`) : ""}
       </div>
       <div class="field-row">
         ${locationFieldHtml("apd", a ? a.location : "vor_ort")}
@@ -302,7 +302,7 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
     if (end <= start) end = new Date(`${planAddDays(date, 1)}T${to}:00`).getTime();
     const username = val("apd-user");
     const team = val("apd-team");
-    if (!username && !team) return { error: "Techniker oder Gruppe wählen." };
+    if (!username && !team) return { error: "Techniker oder Team wählen." };
     const loc = overlay.querySelector('input[name="apd-loc"]:checked');
     const body = {
       startsAt: start,
@@ -439,7 +439,7 @@ function wartungRowKey(e) {
   return e.assignee ? `user:${e.assignee}` : "wartungen";
 }
 function wartungCardHtml(e) {
-  return `<a class="plan-card is-wartung" href="#/wartungsplaene?plan=${e.recurringId}" title="${escapeHtml(`Wartung: ${e.title} · ${e.customerName} · ${e.rhythm}`)}">
+  return `<a class="plan-card is-wartung" href="#/ablaeufe/wiederkehrend?plan=${e.recurringId}" title="${escapeHtml(`Wartung: ${e.title} · ${e.customerName} · ${e.rhythm}`)}">
     <span class="plan-card-top"><span class="plan-card-time">Wartung</span></span>
     <span class="plan-card-ticket">${escapeHtml(e.customerName || "—")}</span>
     <span class="plan-card-title">${escapeHtml(e.title)}</span>
@@ -449,7 +449,7 @@ function wartungCardHtml(e) {
 // dessen Monatsraster zeigte Wartungen genau so, als schmale klickbare Zeile je Tag).
 function planMonthEntryHtml(kind, item) {
   if (kind === "wartung") {
-    return `<a class="plan-month-event is-wartung" href="#/wartungsplaene?plan=${item.recurringId}" title="${escapeHtml(`Wartung: ${item.title} · ${item.customerName || "—"} · ${item.rhythm}`)}">Wartung: ${escapeHtml(item.customerName || item.title)}</a>`;
+    return `<a class="plan-month-event is-wartung" href="#/ablaeufe/wiederkehrend?plan=${item.recurringId}" title="${escapeHtml(`Wartung: ${item.title} · ${item.customerName || "—"} · ${item.rhythm}`)}">Wartung: ${escapeHtml(item.customerName || item.title)}</a>`;
   }
   const s = APPT_STATUS[item.status] || APPT_STATUS.geplant;
   return `<a class="plan-month-event is-${escapeHtml(item.status)}" href="#/tickets/${item.ticketId}" title="${escapeHtml(`${item.ticketLabel} · ${item.ticketTitle} · ${s.word}`)}">${apptClock(item.startsAt)} ${s.sign} ${escapeHtml(item.ticketLabel)}</a>`;
@@ -548,7 +548,7 @@ async function renderPlanning() {
   const teamIds = [...new Set(appts.filter((a) => !a.username && a.teamId != null).map((a) => a.teamId))];
   for (const id of teamIds) {
     const team = teamsCache.find((x) => x.id === id);
-    rows.push({ key: `team:${id}`, label: `Gruppe ${team ? team.name : appts.find((a) => a.teamId === id).teamName || id}`, isTeam: true });
+    rows.push({ key: `team:${id}`, label: `Team ${team ? team.name : appts.find((a) => a.teamId === id).teamName || id}`, isTeam: true });
   }
   if (appts.some((a) => planRowKey(a) === "none")) rows.push({ key: "none", label: "Ohne Zuordnung", isTeam: true });
   if (wartungenOn) {
@@ -562,7 +562,7 @@ async function renderPlanning() {
     if (key.startsWith("user:")) rows.push({ key, label: names.get(key.slice(5)) || key.slice(5) });
     else if (key.startsWith("team:")) {
       const team = teamsCache.find((x) => String(x.id) === key.slice(5));
-      if (team) rows.push({ key, label: `Gruppe ${team.name}`, isTeam: true });
+      if (team) rows.push({ key, label: `Team ${team.name}`, isTeam: true });
     }
   }
   const shownRows = selected.size ? rows.filter((r) => selected.has(r.key)) : rows;
@@ -580,7 +580,7 @@ async function renderPlanning() {
     if (days.includes(iso)) return iso;
     return ts < planDayDate(from).getTime() ? days[0] : null;
   };
-  const cell = new Map(); // "rowKey|iso" → Termine (Wochentabelle je Techniker/Gruppe)
+  const cell = new Map(); // "rowKey|iso" → Termine (Wochentabelle je Techniker/Team)
   for (const a of shown) {
     const key = dayKeyOf(a.startsAt);
     if (!key) continue;
@@ -679,14 +679,14 @@ async function renderPlanning() {
       <span class="chip-group-label">Zeigen</span>
       ${chip("all", "Alle")}
       ${me.username ? chip(`user:${me.username}`, "Meine") : ""}
-      ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Gruppen</span>${teams.map((t) => chip(`team:${t.id}`, t.name)).join("")}` : ""}
+      ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Teams</span>${teams.map((t) => chip(`team:${t.id}`, t.name)).join("")}` : ""}
       ${others.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Personen</span>${others.map((u) => chip(`user:${u.username}`, u.name || u.username)).join("")}` : ""}
     </div>
     ${planSelectionNote()}
     <div class="work-body is-fit plan-body">
     <p class="list-count" role="status"><strong>${shown.length}</strong> ${shown.length === 1 ? "Termin" : "Termine"}${monthView ? ` in ${monthLabel()}` : ` in KW ${week}`}${cancelledShown ? `, davon ${cancelledShown} abgesagt` : ""}${selected.size ? " (gefiltert)" : ""}${wartungenOn ? ` · ${shownWartungen.length} ${shownWartungen.length === 1 ? "Wartung" : "Wartungen"}` : ""}</p>
     ${shownRows.length === 0
-      ? '<div class="empty-state"><h2>Niemand ausgewählt</h2><p>Oben „Alle" wählen oder eine Person/Gruppe.</p></div>'
+      ? '<div class="empty-state"><h2>Niemand ausgewählt</h2><p>Oben „Alle" wählen oder eine Person/Team.</p></div>'
       : monthView ? monthGridHtml() : `<div class="plan-scroll"><table class="plan-grid">
       <caption class="sr-only">Termine KW ${week}, ${rangeText}, je Techniker und Wochentag</caption>
       <thead><tr><th scope="col" class="plan-who-head">Techniker</th>${days.map((iso) => `<th scope="col" class="plan-day-head${iso === today ? " is-today" : ""}">${dayHead(iso)}</th>`).join("")}</tr></thead>

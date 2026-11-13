@@ -9,7 +9,7 @@ kurz: Den Service Desk mit n8n, eigenen Skripten und anderen Werkzeugen verbinde
 Über die **REST-API** lesen und schreiben Werkzeuge wie n8n oder eigene Skripte Tickets,
 Kommentare und Zeiten im [Service Desk](app:tickets), lesen Kunden und Geräte und arbeiten im RMM der Dokumentation. Über
 **Webhooks** meldet der Service Desk selbst, wenn etwas passiert — etwa jedes neue Ticket an einen
-n8n-Ablauf. Beides richtest du im Service Desk unter **Einstellungen → Allgemein → API & Webhooks** ein
+n8n-Ablauf. Beides richtest du im Service Desk unter **Einstellungen → Erweitert → API & Webhooks** ein
 (Recht „SLA, Signatur und automatische Monatsberichte einstellen“).
 
 # Das Wichtigste zur Sicherheit
