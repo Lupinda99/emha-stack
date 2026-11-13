@@ -126,7 +126,7 @@ Kontomenü → „Profil bearbeiten“.
   **Ticket-Signatur** erscheinen und ob Kolleg:innen dich in ein **Notfallhandbuch** übernehmen
   dürfen — beide sind aus, bis du sie einschaltest.
 - **Benachrichtigungen**: je Ereignis per E-Mail und/oder in der Glocke (dieselbe Auswahl wie in
-  den Einstellungen unter „Mein Konto“).
+  dem [Profil](app:profile) unter „Benachrichtigungen“).
 - **Sicherheit**: wann du dich zuletzt angemeldet hast; Passwort ändern, Zwei-Faktor/Passkeys und
   angemeldete Sitzungen verwalten.
 - **Abwesenheit und Vertretung**: Zeitraum und Vertretung eintragen — der Service Desk zeigt es

@@ -194,7 +194,9 @@ test("Keine Emojis, keine Inline-Stile, keine Inline-Handler in der Oberfläche"
 });
 
 test("app.js: Reiter „Chat-Kanäle“ nur für Administratoren, lädt chat.js erst beim Öffnen", () => {
-  assert.match(appJs, /\{ id: "chat", label: "Chat-Kanäle", admin: true, render: renderChat \}/);
+  // Seit W1-S steht die Bereichsliste in shared/settings-index.js (Prüfung: scripts/test/w1s-settings-nav.test.js),
+  // app.js ordnet nur die Zeichenfunktion zu.
+  assert.match(appJs, /\bchat: renderChat\b/);
   assert.match(appJs, /function loadChatScript\(/);
   assert.match(appJs, /window\.settingsChat\.render\(view,/);
 });

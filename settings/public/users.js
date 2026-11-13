@@ -1,4 +1,4 @@
-// Reiter „Benutzer & Rechte“ des Einstellungen-Portals (Vertrag Abschnitt 6 und 8).
+// Bereich „Benutzer“ (früher „Benutzer & Rechte“) des Einstellungen-Portals (Vertrag Abschnitt 6 und 8).
 //
 //   window.settingsUsers.render(container, ctx)
 //     container  leeres Element im Reiter; wird vollständig von hier gefüllt
@@ -128,8 +128,8 @@
             </select>
           </div>
           <div class="field">
-            <label class="sr-only" for="su-module">Modul</label>
-            <select id="su-module"><option value="">Alle Module</option></select>
+            <label class="sr-only" for="su-module">App</label>
+            <select id="su-module"><option value="">Alle Apps</option></select>
           </div>
           <label class="cluster su-internal-toggle"><input type="checkbox" id="su-internal"> Interne Konten</label>
           <button type="button" class="btn btn-ghost btn-sm su-reset hidden">Zurücksetzen</button>
@@ -212,15 +212,15 @@
       const chips = [];
       if (u.admin) chips.push('<span class="badge badge-info">Administrator</span>');
       else if (u.superuser) chips.push('<span class="badge badge-info">Superuser</span>');
-      // Bis zu drei Module einzeln, darüber eine Zusammenfassung („12 Module“) mit allen Namen im
+      // Bis zu drei Apps einzeln, darüber eine Zusammenfassung („12 Apps“) mit allen Namen im
       // title und für Screenreader — sonst bricht die Badge-Reihe mehrzeilig um und bläht die Zeile auf.
       if (u.modules.length <= 3) {
         for (const s of u.modules) chips.push(`<span class="badge">${esc(moduleLabel(s))}</span>`);
       } else {
         const names = u.modules.map(moduleLabel).join(", ");
-        chips.push(`<span class="badge" title="${esc(names)}">${u.modules.length} Module<span class="sr-only">: ${esc(names)}</span></span>`);
+        chips.push(`<span class="badge" title="${esc(names)}">${u.modules.length} Apps<span class="sr-only">: ${esc(names)}</span></span>`);
       }
-      // Rollen (Rechtegruppen, Reiter „Rollen“) — nur die Namen; ohne Rolle gelten die Standardrechte.
+      // Rollen (Rechtegruppen, Bereich „Rollen“) — nur die Namen; ohne Rolle gelten die Standardrechte.
       const roleIds = (state.roles && state.roles.assignments[String(u.username).toLowerCase()]) || [];
       for (const id of roleIds) {
         const r = state.roles.roles.find((x) => x.id === id);
@@ -245,10 +245,10 @@
       list.innerHTML = `
         <div class="table-wrap">
           <table class="data-table su-table">
-            <caption class="sr-only">Benutzer mit Status, letztem Login und freigeschalteten Modulen</caption>
+            <caption class="sr-only">Benutzer mit Status, letztem Login und freigeschalteten Apps</caption>
             <thead><tr>
               <th scope="col">Name</th><th scope="col" class="su-col-user">Benutzername</th><th scope="col" class="su-col-email">E-Mail</th>
-              <th scope="col">Status</th><th scope="col" class="su-col-login">Letzter Login</th><th scope="col">Module</th>
+              <th scope="col">Status</th><th scope="col" class="su-col-login">Letzter Login</th><th scope="col">Apps</th>
             </tr></thead>
             <tbody>
               ${rows
@@ -279,7 +279,7 @@
       const sel = $("#su-module");
       const keep = state.module;
       sel.innerHTML =
-        '<option value="">Alle Module</option><option value="__admin">Administratoren</option>' +
+        '<option value="">Alle Apps</option><option value="__admin">Administratoren</option>' +
         state.data.modules.map((m) => `<option value="${esc(m.slug)}">${esc(m.label)}</option>`).join("");
       sel.value = keep;
     }
@@ -339,7 +339,7 @@
         .join("");
       return `<form class="su-section su-roles-form stack" novalidate>
           <h3>Rollen</h3>
-          <p class="hint">Rollen regeln, was der Benutzer in den Apps tun darf (Abrechnung, Passwörter, RMM …). Die Rollen selbst stellst du im Reiter „Rollen“ ein.</p>
+          <p class="hint">Rollen regeln, was der Benutzer in den Apps tun darf (Abrechnung, Passwörter, RMM …). Die Rollen selbst stellst du unter Benutzer › <a href="#/benutzer/rollen">Rollen</a> ein.</p>
           <div class="su-roles">${boxes || '<p class="muted">Noch keine Rollen angelegt.</p>'}</div>
           <div class="su-effective-box"><p class="muted">Lädt …</p></div>
           ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Rollen speichern</button></div>'}
@@ -374,7 +374,7 @@
           ? "Eigene Administratorrechte lassen sich nicht entziehen."
           : ag.superuser && !me.superuser
             ? "Nur Superuser können Administratoren ernennen."
-            : "Voller Zugriff auf alle Module und die Authentik-Verwaltung.";
+            : "Voller Zugriff auf alle Apps und die Authentik-Verwaltung.";
       const mods = state.data.modules
         .map((m) => {
           const on = u ? u.modules.includes(m.slug) : false;
@@ -383,8 +383,8 @@
         })
         .join("");
       return `<fieldset class="field-group">
-          <legend>Module</legend>
-          <div class="su-modules">${mods || '<p class="muted">Keine Modulgruppen (tool-*) in Authentik gefunden.</p>'}</div>
+          <legend>Apps</legend>
+          <div class="su-modules">${mods || '<p class="muted">Keine App-Gruppen (tool-*) in Authentik gefunden.</p>'}</div>
           ${state.data.modules.some((m) => m.open) ? '<p class="hint">„für alle offen“: Zugang haben alle Mitarbeiter; die Gruppe steuert Zuständigkeit und Benachrichtigungen.</p>' : ""}
           <p class="field-error" id="su-f-modules-err"></p>
         </fieldset>
@@ -502,9 +502,10 @@
                   ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Stammdaten speichern</button></div>'}
                 </form>
                 <form class="su-section su-access stack" novalidate>
-                  <h3>Rechte</h3>
+                  <h3>App-Zugang</h3>
+                  <p class="hint">Welche Apps der Benutzer öffnen darf. Was er darin tun darf, regeln die Rollen.</p>
                   ${modulesHtml(user, readonly)}
-                  ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Rechte speichern</button></div>'}
+                  ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">App-Zugang speichern</button></div>'}
                 </form>
                 ${rolesFormHtml(user, readonly)}
                 ${
@@ -606,9 +607,9 @@
           e.preventDefault();
           busy(access.querySelector('button[type="submit"]'), async () => {
             const r = await api(`/${user.pk}/access`, { method: "PUT", body: readAccess(access) });
-            toast("Rechte gespeichert.");
+            toast("App-Zugang gespeichert.");
             panel.user = await afterChange(r.user);
-            setResult('<div class="callout callout-ok" role="status">✓ Rechte gespeichert. Sie gelten ab der nächsten Anmeldung bzw. Sitzungserneuerung.</div>');
+            setResult('<div class="callout callout-ok" role="status">✓ App-Zugang gespeichert. Er gilt ab der nächsten Anmeldung bzw. Sitzungserneuerung.</div>');
           });
         });
       }

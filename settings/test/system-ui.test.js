@@ -57,7 +57,7 @@ test("Hinweise: ohne Protokoll der --init-Aufruf, bei Lesefehler eine Warnung mi
 
 test("app.js: Reiter System nur für Admins und nur mit eingebundenem Protokoll, Skript nachgeladen", () => {
   const app = read("app.js");
-  assert.match(app, /\{ id: "system", label: "System", admin: true, render: renderSystem, when: \(\) => !!me\.secretRotation \}/);
-  assert.match(app, /\(!t\.admin \|\| me\.isAdmin\) && \(!t\.when \|\| t\.when\(\)\)/);
+  assert.match(app, /secretRotation: \(\) => !!me\.secretRotation/);
+  assert.match(app, /\(!s\.admin \|\| me\.isAdmin\) && \(!s\.needs \|\| \(NEEDS\[s\.needs\] && NEEDS\[s\.needs\]\(\)\)\)/);
   assert.match(app, /s\.src = "\/system\.js\?v=/);
 });

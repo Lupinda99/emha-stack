@@ -21,6 +21,36 @@
   const germanDay = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : String(d || ""));
   const shortHash = (h) => (h ? `${String(h).slice(0, 12)}…${String(h).slice(-6)}` : "—");
 
+  // --- Klartext statt Rohschlüssel (W1-S, Audit 2026-11-13) --------------------------------------------
+  // Aktionen und Objekttypen der Apps kommen als technische Schlüssel (command-created, rmm_commands).
+  // Ganze Schlüssel zuerst, sonst Wort für Wort; Unbekanntes bleibt lesbar (Bindestriche → Leerzeichen).
+  const ACTION_FULL = { assignee: "Zuständigkeit geändert", "automation.ausgefuehrt": "Automatik ausgeführt", "command-created": "RMM-Befehl angelegt" };
+  const WORDS = {
+    created: "angelegt", create: "angelegt", updated: "geändert", update: "geändert", deleted: "gelöscht", delete: "gelöscht",
+    ausgefuehrt: "ausgeführt", executed: "ausgeführt", command: "Befehl", commands: "Befehle", automation: "Automatik",
+    login: "Anmeldung", logout: "Abmeldung", export: "Export", exported: "exportiert", import: "Import", imported: "importiert",
+    revealed: "angezeigt", copied: "kopiert", secret: "Geheimnis", status: "Status", assigned: "zugewiesen", closed: "geschlossen",
+    opened: "geöffnet", sent: "gesendet", failed: "fehlgeschlagen", approved: "freigegeben", rejected: "abgelehnt", enabled: "eingeschaltet",
+    disabled: "ausgeschaltet", ticket: "Ticket", device: "Gerät", customer: "Kunde", user: "Benutzer", role: "Rolle", settings: "Einstellungen",
+  };
+  const ENTITY_FULL = { rmm_commands: "RMM-Befehl", rmm_devices: "Gerät", tickets: "Ticket", customers: "Kunde", users: "Benutzer", agents: "Agent" };
+  const capital = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+  function words(key) {
+    return String(key || "").split(/[._\s-]+/).filter(Boolean).map((t) => WORDS[t.toLowerCase()] || t.toLowerCase());
+  }
+  function actionLabel(key) {
+    const k = String(key || "");
+    if (ACTION_FULL[k]) return ACTION_FULL[k];
+    const w = words(k);
+    return w.length ? capital(w.join(" ")) : "—";
+  }
+  function entityLabel(type) {
+    const k = String(type || "");
+    if (ENTITY_FULL[k]) return ENTITY_FULL[k];
+    const w = words(k);
+    return w.length ? capital(w.join(" ")) : "";
+  }
+
   // --- Bausteine ----------------------------------------------------------------------------------
   function verifyText(v) {
     if (!v) return "– Noch nicht geprüft";
@@ -95,10 +125,15 @@
           : e.actorRaw
             ? `${esc(e.actorRaw)} <span class="small muted">(nicht zugeordnet)</span>`
             : '<span class="muted">—</span>';
-        const customer = e.customerCentralId ? esc(names.get(e.customerCentralId) || e.customerCentralId) : '<span class="muted">—</span>';
-        const object = [e.entityType, e.entityId].filter(Boolean).map(esc).join(" · ") || '<span class="muted">—</span>';
+        // Kunde nicht mehr im Stamm (gelöscht): Klartext statt UUID; die Kennung bleibt im Tooltip.
+        const customer = e.customerCentralId
+          ? names.get(e.customerCentralId)
+            ? esc(names.get(e.customerCentralId))
+            : `<span class="muted" title="${esc(e.customerCentralId)}">gelöschter Kunde</span>`
+          : '<span class="muted">—</span>';
+        const object = [entityLabel(e.entityType), e.entityId].filter(Boolean).map(esc).join(" · ") || '<span class="muted">—</span>';
         return `<tr><td class="nowrap">${esc(fmt(e.ts))}</td><td>${esc(appLabel(e.app))}</td><td>${who}</td><td>${customer}</td>` +
-          `<td>${esc(e.action)}</td><td>${object}</td><td>${detailHtml(e)}</td></tr>`;
+          `<td><span title="${esc(e.action)}">${esc(actionLabel(e.action))}</span></td><td>${object}</td><td>${detailHtml(e)}</td></tr>`;
       })
       .join("");
   }
@@ -142,10 +177,10 @@
         '<button type="button" class="btn btn-secondary" id="central-collect">Jetzt abholen</button></div>' +
         chainFactsHtml(meta) +
         "</section>" +
-        '<section class="card stack" aria-labelledby="central-sources-h"><h2 id="central-sources-h">Stand je App</h2>' +
+        '<details class="fold card" id="central-sources"><summary>Stand je App <span class="fold-count">' + (meta.sources || []).filter((x) => x.lastError || x.rejected).length + ' mit Hinweis</span></summary>' +
         '<p class="muted">Abgeholt wird jede Minute. „Abgelehnt“ zählt Zeilen, die die Prüfung beim Übernehmen nicht bestanden haben.</p>' +
         sourcesHtml(meta, fmt) +
-        "</section>" +
+        "</details>" +
         '<section class="card stack" aria-labelledby="central-list-h"><h2 id="central-list-h">Einträge</h2>' +
         filterFormHtml(meta, filters) +
         '<p class="muted small" id="central-count" role="status"></p><div id="central-list"></div>' +
@@ -221,7 +256,7 @@
     paint();
   }
 
-  const exported = { esc, appLabel, verifyText, verifyBadge, sourceBadge, queryString, filterFormHtml, rowsHtml, sourcesHtml, chainFactsHtml, render };
+  const exported = { esc, appLabel, actionLabel, entityLabel, verifyText, verifyBadge, sourceBadge, queryString, filterFormHtml, rowsHtml, sourcesHtml, chainFactsHtml, render };
   if (typeof module !== "undefined" && module.exports) module.exports = exported;
   else root.settingsProtokoll = exported;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -128,7 +128,11 @@ section[hidden], .imap-fields[hidden] { display: none; }
 .roles-row { min-height: 0; padding: var(--space-3); }
 .roles-row.is-current { border-color: var(--accent-solid); background: var(--accent-wash); }
 .roles-app { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4) var(--space-4); margin: 0; }
-.roles-app > legend { font-weight: var(--fw-semibold); padding: 0 var(--space-2); }
+details.roles-app { padding: 0; }
+.roles-app > .fold-body { padding-top: 0; }
+.roles-app > summary .fold-count { margin-left: var(--space-2); }
+#role-filter-note { white-space: nowrap; }
+.toolbar:has(#role-filter) #role-filter { flex: 1; }
 .roles-app-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
 .roles-group + .roles-group { margin-top: var(--space-3); }
 .roles-group > h3 { font-size: var(--fs-sm); color: var(--muted); margin: 0 0 var(--space-2); text-transform: uppercase; letter-spacing: 0.04em; }
@@ -152,3 +156,32 @@ section[hidden], .imap-fields[hidden] { display: none; }
 .chat-events-app > legend { font-weight: var(--fw-semibold); padding: 0 var(--space-2); }
 .chat-switches { display: grid; gap: var(--space-2); }
 #chat-cust-box { margin-bottom: var(--space-2); }
+
+/* --- Seitennavigation (2026-11-13) ----------------------------------------------------------------
+   Leiste, Gruppen und Links kommen aus tokens.css (.side-nav-*). Hier nur: Eingerückter Unterpunkt,
+   Auswahlliste fürs Handy und der Fall „nur ein Bereich“ (kein Administrator → keine Leiste). */
+.side-nav-layout#layout { margin-top: var(--space-5); }
+.side-nav-layout#layout #view { margin-top: 0; }
+.side-nav-layout.no-nav { grid-template-columns: minmax(0, 1fr); }
+.side-nav-link.is-sub { padding-left: calc(var(--space-3) + var(--space-4)); font-size: var(--fs-xs); }
+.settings-nav { position: sticky; top: var(--space-4); }
+.settings-nav .side-nav { position: static; }
+.settings-nav-select { display: none; }
+@media (max-width: 900px) {
+  /* Alle Bereiche bleiben erreichbar: statt einer wischbaren Zeile eine Auswahlliste mit Gruppen. */
+  .settings-nav { position: static; }
+  .settings-nav .side-nav { display: none; }
+  .settings-nav-select { display: block; }
+  .settings-nav-select select { width: 100%; min-height: 44px; }
+}
+
+/* Benutzer-Panel: „Stammdaten“ klebte ohne Abstand unter der Zeile „Letzter Login“. */
+dl.facts + form.su-section { margin-top: var(--space-5); }
+
+/* Microsoft 365: Umleitungs-URI in voller Breite, damit die Adresse nicht abgeschnitten wird. */
+#f-m365-redirect { min-width: 0; width: 100%; max-width: none; text-overflow: clip; }
+.field:has(#f-m365-redirect) .input-with-actions { max-width: none; }
+#f-m365-redirect ~ .btn-icon { flex: none; }
+.field:has(#f-m365-redirect) { grid-column: 1 / -1; }
+
+.notify-table td, .notify-table th { vertical-align: middle; }

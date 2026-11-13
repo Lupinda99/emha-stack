@@ -206,6 +206,11 @@ stackDialog.notice("3 Datensätze übernommen.");
   die das wieder zusammenziehen.
 - Passwort-/Zugangsfelder: maskiert, Auge zum Aufdecken, Kopieren-Knopf.
 - Validierung ist ein eigener, ablehnender Schritt vor dem Speichern.
+- **Speichern (seit 2026-11-13): ein Muster.** Formulare speichern über die schwebende Leiste
+  „Ungespeicherte Änderungen · Verwerfen · Speichern" (`shared/save-bar.js`, Katalog „Speichern-Leiste" in
+  `shared/design.html`): `stackSaveBar.attach(form, { onSave, onDiscard })`, kein eigener Speichern-Knopf am
+  Seitenende oder mitten im Formular. `onSave` wirft bei Fehler, dann bleibt die Leiste offen. Schalter und
+  Listen, die sofort wirken (Vorgabetabellen, Tags, Upload), speichern selbst und melden es mit einem Hinweis.
 
 ## 4a. Scrollposition (seit 2026-09-29)
 
@@ -227,8 +232,13 @@ kennt, darf `window.stackScroll.settled()` rufen.
 ## 6. Einstellungen gehören zentral
 
 Einstellungen, die ein Administrator einmal setzt, stehen in der App **Einstellungen**
-(`settings`), Reiter „Werkzeuge". Apps verlinken dorthin (Mehr-Menü → „Einstellungen") statt eine
-eigene Seite zu haben. Erreichbar über Kontomenü, Dashboard unten links und Dashboard-Kachel.
+(`settings`). Seit 2026-11-13 hat sie eine Seitennavigation mit Gruppen (Firma · Kommunikation · Zugänge ·
+Integrationen · Apps · System); Gruppen, Titel und Einleitungen stehen in `shared/settings-index.js`, derselben
+Datenquelle wie das Verzeichnis „Apps" und die Suche in der Befehlspalette (Strg+K). **Neue Einstellungsseite
+einer App = dort eintragen**, sonst ist sie weder im Verzeichnis noch per Suche zu finden. Persönliches
+(Name, Passwort, Benachrichtigungen) gehört ins Profil, nicht in settings. Erreichbar über das Kontomenü
+(„Einstellungen"); Profil und Einstellungen sind keine Werkzeuge und stehen weder im Werkzeugmenü noch als
+App-Kachel im Dashboard.
 
 ## 7. Kopfleiste
 

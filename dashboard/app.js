@@ -16,7 +16,7 @@
   const cards = Array.from(document.querySelectorAll(".app-card[data-slug]")); // Katalog-Reihenfolge, fest
   const bySlug = new Map(cards.map((card) => [card.dataset.slug, card]));
   const filters = Array.from(document.querySelectorAll(".seg-btn[data-filter]"));
-  const titles = { all: "Alle Apps", kunden: "Kunden & Doku", service: "Service & Prozesse", infra: "Infrastruktur", tools: "Werkzeuge" };
+  const titles = { all: "Alle Apps", kunden: "Kunden & Doku", service: "Service & Prozesse", infra: "Infrastruktur", tools: "Hilfsmittel" };
   const dialog = $("attention-dialog");
   const PAGE_SIZE = 6;
   const SEVERITY = {
@@ -263,6 +263,7 @@
   function renderPanels() {
     renderMyTickets();
     renderDeadlines();
+    renderCalm();
     const areasList = $("areas-list");
     areasList.replaceChildren();
     if (!queue.loaded) skeletons(areasList, 2);
@@ -291,6 +292,24 @@
       banner.append(retry);
       degraded.append(banner);
     }
+  }
+  // Alles ruhig: statt fünf bis sieben Nullkacheln eine Zeile (Audit 2026-11-13). Sobald irgendetwas nicht
+  // null ist oder eine Quelle fehlt, kommen die Kacheln zurück — eine Null aus Unwissen wäre falsch beruhigend.
+  function renderCalm() {
+    const grid = $("kpi-grid"), calm = $("kpi-calm");
+    const shown = [...grid.querySelectorAll(":scope > li[data-kpi]")].filter((li) => !li.hidden);
+    const queueQuiet = queue.loaded && queue.available && queue.degraded.length === 0 && shown.every((li) => presetItems(li.dataset.kpi).length === 0);
+    const deadlinesQuiet = deadlines.loaded && deadlines.available && deadlines.degraded.length === 0 && !deadlines.due30 && !deadlines.overdue;
+    const quiet = queueQuiet && deadlinesQuiet;
+    const words = { sla: "keine SLA-Gefahr", alarms: "keine offenen Alarme", runbooks: "keine Runbooks fällig", offline: "keine Geräte offline" };
+    grid.hidden = quiet;
+    calm.hidden = !quiet;
+    if (quiet) calm.textContent = "✓ Alles ruhig: " + shown.map((li) => words[li.dataset.kpi]).concat("keine Fristen in 30 Tagen").join(", ") + ".";
+    // Meine Tickets: zwei Nullen sind ebenfalls eine Zeile.
+    const mineQuiet = myTickets.loaded && myTickets.available && !myTickets.assigned && !myTickets.groups;
+    $("mine-grid").hidden = mineQuiet;
+    $("mine-calm").hidden = !mineQuiet;
+    if (mineQuiet) $("mine-calm").textContent = "✓ Nichts, das drängt: Dir ist nichts zugewiesen" + (myTickets.hasGroups ? ", und in deinen Gruppen ist nichts offen." : ".");
   }
   function renderWorklist() { renderKpis(); renderPanels(); }
 
@@ -434,7 +453,7 @@
       Object.assign(myTickets, { loaded: true, available: false });
     }
     $("mine-panel").setAttribute("aria-busy", "false");
-    renderMyTickets();
+    renderMyTickets(); renderCalm();
   }
 
   async function loadDeadlines() {
@@ -450,7 +469,7 @@
       if (id !== deadlinesRequest) return;
       Object.assign(deadlines, { loaded: true, available: false });
     }
-    renderDeadlines();
+    renderDeadlines(); renderCalm();
   }
 
   async function loadAttention() {

@@ -6,7 +6,10 @@
 (function () {
   "use strict";
 
+  // Vorgabe „Braucht Aufmerksamkeit“ (fällig oder nicht protokolliert): von rund 90 Zeilen bleiben die, um
+  // die sich jemand kümmern muss; „Alle“ zeigt wie bisher alles (W1-S, Audit 2026-11-13).
   const FILTERS = [
+    ["aufmerksamkeit", "Braucht Aufmerksamkeit"],
     ["", "Alle"],
     ["faellig", "Fällig"],
     ["offen", "Nicht protokolliert"],
@@ -57,8 +60,8 @@
     return "";
   }
 
-  function tableHtml(rows, esc) {
-    if (!rows.length) return '<div class="empty-state"><p>Keine Schlüssel in dieser Auswahl.</p></div>';
+  function tableHtml(rows, esc, filter) {
+    if (!rows.length) return '<div class="empty-state"><p>' + (filter === "aufmerksamkeit" ? "✓ Nichts braucht Aufmerksamkeit. Mit „Alle“ siehst du jeden Schlüssel." : "Keine Schlüssel in dieser Auswahl.") + "</p></div>";
     return (
       '<div class="table-wrap"><table class="data-table"><thead><tr>' +
       '<th scope="col">Schlüssel</th><th scope="col">Zweck</th><th scope="col">Letzte Rotation</th><th scope="col">Alter</th><th scope="col">Intervall</th><th scope="col">Zustand</th>' +
@@ -67,6 +70,7 @@
   }
 
   function filterRows(rows, filter) {
+    if (filter === "aufmerksamkeit") return rows.filter((r) => r.state === "faellig" || r.state === "offen");
     return filter ? rows.filter((r) => r.state === filter) : rows;
   }
 
@@ -77,22 +81,22 @@
       container.innerHTML = '<div class="empty-state"><p>Das Rotationsprotokoll ist in diesem Stack nicht eingebunden (SECRETS_ROTATION_LOG).</p></div>';
       return;
     }
-    let filter = data.summary.faellig ? "faellig" : "";
+    let filter = "aufmerksamkeit";
     container.innerHTML =
       '<div class="stack">' +
-      '<p class="muted">Wann jedes Geheimnis des Stacks zuletzt rotiert wurde — aus dem Rotationsprotokoll auf dem Server, nie aus der Konfiguration selbst. Werte sind hier nie sichtbar. Rotiert wird auf dem Server mit den Skripten unter <code>scripts/secrets/</code> (Anleitung: <code>docs/betrieb/secrets.md</code>); sie tragen jede Rotation selbst ein.</p>' +
+      '<p class="muted small">Aus dem Rotationsprotokoll auf dem Server, nie aus der Konfiguration selbst; Werte sind hier nie sichtbar. Rotiert wird auf dem Server mit den Skripten unter <code>scripts/secrets/</code> (Anleitung: <code>docs/betrieb/secrets.md</code>); sie tragen jede Rotation selbst ein.</p>' +
       noticeHtml(data, esc) +
       '<section class="card stack" aria-labelledby="sys-rot-h"><div class="card-head"><h2 id="sys-rot-h">Schlüsselrotation</h2></div>' +
       summaryHtml(data.summary) +
       '<div class="toolbar"><label for="sys-rot-filter" class="sr-only">Auswahl</label><select id="sys-rot-filter">' +
       FILTERS.map(([v, l]) => '<option value="' + v + '"' + (v === filter ? " selected" : "") + ">" + l + "</option>").join("") +
       "</select></div>" +
-      '<div id="sys-rot-table">' + tableHtml(filterRows(data.rows, filter), esc) + "</div>" +
+      '<div id="sys-rot-table">' + tableHtml(filterRows(data.rows, filter), esc, filter) + "</div>" +
       "</section></div>";
     const tableEl = container.querySelector("#sys-rot-table");
     container.querySelector("#sys-rot-filter").addEventListener("change", (ev) => {
       filter = ev.target.value;
-      tableEl.innerHTML = tableHtml(filterRows(data.rows, filter), esc);
+      tableEl.innerHTML = tableHtml(filterRows(data.rows, filter), esc, filter);
     });
   }
 

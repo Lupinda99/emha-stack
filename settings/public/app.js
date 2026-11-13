@@ -1,13 +1,14 @@
 // settings — Oberfläche der Einstellungen. Vanilla JS, kein Build-Schritt, keine Inline-Skripte
-// (CSP script-src 'self'). Reiter oben (Standardaufbau): Mein Konto (alle) · Unternehmen · E-Mail ·
-// Chat-Kanäle (public/chat.js) · Benutzer & Rechte · Rollen · Werkzeuge · Abrechnung · Microsoft 365 (public/m365.js) · Protokoll (nur
-// Administratoren; der Server prüft jede Admin-Route
-// selbst). „Werkzeuge" bündelt die Einstellungen der Apps: den Kundenstamm direkt hier, die übrigen
-// als Karte mit Sprung in die Einstellungsseite der jeweiligen App.
+// (CSP script-src 'self'). Seit 2026-11-13 eine Seitennavigation mit Gruppen (Firma · Kommunikation ·
+// Zugänge · Integrationen · Apps · System) statt elf flacher Reiter; Gruppen, Titel, Einleitungen und
+// alte Adressen stammen aus shared/settings-index.js. Jede Ansicht hat eine eigene H1 mit einem
+// Einleitungssatz. Formulare speichern über die schwebende Leiste (shared/save-bar.js).
+// Administratoren sehen alle Bereiche (der Server prüft jede Admin-Route selbst), alle anderen nur
+// „Meine Rechte“ — Persönliches und Benachrichtigungen liegen im Profil.
 //
-// Benutzer & Rechte baut routes/users.js + public/users.js (eigener Teil, Vertrag Abschnitt 8):
-// diese Datei lädt /users.js nach und ruft window.settingsUsers.render(container, ctx). Fehlt die
-// Datei, zeigt der Reiter einen leeren Zustand.
+// Benutzer baut routes/users.js + public/users.js (eigener Teil, Vertrag Abschnitt 8): diese Datei
+// lädt /users.js nach und ruft window.settingsUsers.render(container, ctx). Fehlt die Datei, zeigt der
+// Bereich einen leeren Zustand.
 (function () {
   "use strict";
   // Anzeigename statt Slug in Hilfetexten (window.stack.appName aus shared/links.js, wie lookup);
@@ -15,9 +16,9 @@
   const STATUS_NAME = (window.stack && typeof window.stack.appName === "function" && window.stack.appName("status")) || "Monitoring";
 
   const view = document.getElementById("view");
-  const tabsEl = document.getElementById("tabs");
   const titleEl = document.getElementById("view-title");
   const actionsEl = document.getElementById("view-actions");
+  const introEl = document.getElementById("view-intro");
   let me = { username: "", name: "", email: "", isAdmin: false, mailConfigured: false, usersModule: false, domain: "", brandName: "" };
 
   // --- Hilfen -----------------------------------------------------------------------------------
@@ -164,141 +165,98 @@
     }
   });
 
-  // --- Reiter und Routen ------------------------------------------------------------------------
-  const TABS = [
-    { id: "konto", label: "Mein Konto", admin: false, render: renderKonto },
-    { id: "unternehmen", label: "Unternehmen", admin: true, render: renderCompany },
-    { id: "email", label: "E-Mail", admin: true, render: renderMail },
-    { id: "chat", label: "Chat-Kanäle", admin: true, render: renderChat },
-    { id: "benutzer", label: "Benutzer & Rechte", admin: true, render: renderUsers },
-    { id: "rollen", label: "Rollen", admin: true, render: renderRoles },
-    { id: "werkzeuge", label: "Werkzeuge", admin: true, render: renderTools },
-    { id: "abrechnung", label: "Abrechnung", admin: true, render: renderBilling },
-    { id: "m365", label: "Microsoft 365", admin: true, render: renderM365 },
-    // Rotationsstand der Geheimnisse (public/system.js); nur, wenn das Protokoll eingebunden ist.
-    { id: "system", label: "System", admin: true, render: renderSystem, when: () => !!me.secretRotation },
-    { id: "protokoll", label: "Protokoll", admin: true, render: renderAudit },
-  ];
-  function visibleTabs() {
-    return TABS.filter((t) => (!t.admin || me.isAdmin) && (!t.when || t.when()));
+  // --- Bereiche und Routen -----------------------------------------------------------------------
+  // Gruppen, Titel, Einleitung und alte Adressen stehen in shared/settings-index.js (die eine Quelle,
+  // auch für „Alle Apps“ und die Befehlspalette); hier steht nur, welche Funktion einen Bereich zeichnet.
+  const IDX = window.stackSettingsIndex;
+  const RENDERERS = {
+    unternehmen: renderCompany, abrechnung: renderBilling, email: renderMail, chat: renderChat,
+    benachrichtigungen: renderNotifyDefaults, benutzer: renderUsers, "benutzer/rollen": renderRoles,
+    konto: renderKonto, m365: renderM365, kundenstamm: renderCustomersPage, apps: renderApps,
+    system: renderSystem, protokoll: renderAudit, ereignisse: renderEvents,
+  };
+  // „needs“ eines Bereichs: nur, wenn der Server die Fähigkeit meldet (Rotationsprotokoll eingebunden).
+  const NEEDS = { secretRotation: () => !!me.secretRotation };
+  function visibleSections() {
+    return IDX.SECTIONS.filter((s) => (!s.admin || me.isAdmin) && (!s.needs || (NEEDS[s.needs] && NEEDS[s.needs]())));
   }
-  function currentTab() {
-    const id = (location.hash.replace(/^#\/?/, "").split("/")[0] || "konto").toLowerCase();
-    return visibleTabs().find((t) => t.id === id) || visibleTabs()[0];
+  // Aktueller Bereich aus dem Hash. Alte Adressen (#/rollen, #/werkzeuge) lösen auf den neuen Bereich auf;
+  // ein Bereich ohne Zugriff (kein Administrator) fällt auf den ersten sichtbaren zurück.
+  function currentRoute() {
+    const vis = visibleSections();
+    const r = IDX.resolve(location.hash);
+    const hit = r.section && vis.find((x) => x.id === r.section.id);
+    return hit ? { section: hit, rest: r.rest } : { section: vis[0], rest: [] };
   }
-  function renderTabs(active) {
-    tabsEl.innerHTML = visibleTabs()
-      .map((t) => '<button type="button" class="tab-btn" role="tab" id="tab-' + t.id + '" aria-controls="view" aria-selected="' + (t.id === active.id) + '" tabindex="' + (t.id === active.id ? "0" : "-1") + '" data-tab="' + t.id + '">' + escapeHtml(t.label) + "</button>")
+  function renderNav(active) {
+    const vis = visibleSections();
+    const layout = document.getElementById("layout");
+    const nav = document.getElementById("side-nav");
+    const sel = document.getElementById("nav-select");
+    const single = vis.length < 2;
+    layout.classList.toggle("no-nav", single);
+    document.getElementById("nav-wrap").hidden = single;
+    if (single) return;
+    const groups = IDX.GROUPS.map((g) => ({ g, items: vis.filter((x) => x.group === g) })).filter((x) => x.items.length);
+    nav.innerHTML = groups
+      .map(({ g, items }) =>
+        '<div class="side-nav-group"><p class="side-nav-title">' + escapeHtml(g) + "</p>" +
+        items.map((x) => '<a class="side-nav-link' + (x.sub ? " is-sub" : "") + '" href="#/' + x.id + '"' + (x.id === active.id ? ' aria-current="page"' : "") + ">" + escapeHtml(x.title) + "</a>").join("") +
+        "</div>")
       .join("");
-    view.setAttribute("aria-labelledby", "tab-" + active.id);
-    if (typeof window.wireTablist === "function") {
-      window.wireTablist(tabsEl, (tab) => {
-        location.hash = "#/" + tab.dataset.tab;
-      });
-    }
-    tabsEl.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { location.hash = "#/" + b.dataset.tab; }));
+    // Handy: die Leiste wird eine Auswahlliste, damit jeder Bereich ohne Seitwärtswischen erreichbar ist.
+    sel.innerHTML = groups
+      .map(({ g, items }) => '<optgroup label="' + escapeHtml(g) + '">' + items.map((x) => '<option value="' + x.id + '"' + (x.id === active.id ? " selected" : "") + ">" + (x.sub ? "› " : "") + escapeHtml(x.title) + "</option>").join("") + "</optgroup>")
+      .join("");
   }
   async function route() {
-    const tab = currentTab();
-    renderTabs(tab);
-    titleEl.textContent = "Einstellungen";
+    const { section, rest } = currentRoute();
+    // Alte Adresse → neue, ohne den Verlauf zu füllen.
+    const canonical = "#/" + section.id + (rest.length ? "/" + rest.join("/") : "");
+    if (location.hash && location.hash !== canonical) history.replaceState(null, "", canonical);
+    renderNav(section);
+    titleEl.textContent = section.title;
+    introEl.textContent = section.intro;
     actionsEl.innerHTML = "";
     view.innerHTML = '<div class="loading-state"><span class="spinner" aria-hidden="true"></span> Wird geladen …</div>';
     try {
-      await tab.render();
+      await RENDERERS[section.id]();
     } catch (err) {
       view.innerHTML = '<div class="callout callout-danger">! ' + escapeHtml(err.status === 403 ? "Dieser Bereich ist Administratoren vorbehalten." : err.message) + "</div>";
     }
   }
-  window.addEventListener("hashchange", () => {
-    route().then(() => {
-      const t = document.getElementById("tab-" + currentTab().id);
-      if (t && document.activeElement && document.activeElement.closest && document.activeElement.closest("#tabs")) t.focus();
-    });
+  window.addEventListener("hashchange", route);
+  // Ungespeicherte Änderungen (shared/save-bar.js): vor dem Bereichswechsel nachfragen.
+  async function leaveOk() {
+    if (!window.stackSaveBar || !window.stackSaveBar.isDirty()) return true;
+    return window.stackDialog.confirm("Im aktuellen Bereich gibt es ungespeicherte Änderungen. Wirklich wechseln und sie verwerfen?", { title: "Änderungen verwerfen?", confirmLabel: "Verwerfen und wechseln" });
+  }
+  document.addEventListener("click", async (ev) => {
+    const a = ev.target.closest && ev.target.closest(".side-nav-link");
+    if (!a || !window.stackSaveBar || !window.stackSaveBar.isDirty()) return;
+    ev.preventDefault();
+    if (await leaveOk()) location.hash = a.getAttribute("href");
+  });
+  document.getElementById("nav-select").addEventListener("change", async (ev) => {
+    const target = ev.target.value;
+    if (await leaveOk()) location.hash = "#/" + target;
+    else renderNav(currentRoute().section);
   });
 
-  // --- Mein Konto -------------------------------------------------------------------------------
+  // --- Meine Rechte ---------------------------------------------------------------------------------
+  // Die Benachrichtigungstabelle ist ins Profil gezogen (profile → Benachrichtigungen), damit es nur
+  // eine persönliche Seite gibt. Hier bleibt, was nur settings weiß: die eigenen Rechte aus den Rollen.
   async function renderKonto() {
-    const data = await api("/api/me/notifications");
-    const groups = {};
-    data.events.forEach((e) => { (groups[e.appLabel] = groups[e.appLabel] || []).push(e); });
-    // Eine Zelle je Kanal: Schalter, Wort (an/aus), Herkunft (Vorgabe/eigene Wahl) und bei eigener
-    // Wahl „Zurück zur Vorgabe". `key` ist der Schlüssel für PUT /api/me/notifications: das Ereignis
-    // selbst für E-Mail, „inapp:<Ereignis>" für die Glocke.
-    const channelCell = (e, channel) => {
-      const inapp = channel === "inapp";
-      const on = inapp ? e.inapp : e.mail;
-      const own = inapp ? e.inappOwn : e.own;
-      const key = (inapp ? "inapp:" : "") + e.event;
-      const id = (inapp ? "ni-" : "n-") + e.event.replace(/\W/g, "-");
-      const label = (inapp ? "In der App: " : "Per E-Mail: ") + e.label;
-      return (
-        '<td class="nowrap"><label class="check"><input type="checkbox" id="' + id + '" data-event="' + escapeHtml(key) + '" aria-label="' + escapeHtml(label) + '"' + (on ? " checked" : "") + '> <span class="state-word">' + (on ? "an" : "aus") + "</span></label>" +
-        ' <span class="small muted">(' + (own === null ? "Vorgabe" : "eigene Wahl") + ")</span>" +
-        (own !== null ? ' <button type="button" class="btn btn-ghost btn-sm" data-reset="' + escapeHtml(key) + '">Zurück zur Vorgabe</button>' : "") +
-        "</td>"
-      );
-    };
-    const rows = Object.entries(groups)
-      .map(([app, list]) =>
-        '<tr class="group-row"><th colspan="4" scope="colgroup">' + escapeHtml(app) + "</th></tr>" +
-        list
-          .map((e) =>
-            "<tr>" +
-            "<td>" + escapeHtml(e.label) + "</td>" +
-            '<td class="muted">' + escapeHtml(e.audience) + "</td>" +
-            channelCell(e, "mail") +
-            channelCell(e, "inapp") +
-            "</tr>"
-          )
-          .join("")
-      )
-      .join("");
     view.innerHTML =
-      '<section class="card stack">' +
-      "<h2>Benachrichtigungen</h2>" +
-      '<p class="muted">Jedes Ereignis kann per E-Mail kommen und in der App — im Posteingang der Glocke oben rechts auf jeder Seite.</p>' +
-      (data.email
-        ? '<p class="muted">Mails gehen an <strong>' + escapeHtml(data.email) + '</strong> — die Adresse aus deinem Konto. <a href="#" data-link="profile">Profil bearbeiten</a></p>'
-        : '<div class="callout callout-warn">! Für dein Konto ist keine E-Mail-Adresse hinterlegt. <a href="#" data-link="profile">Profil bearbeiten</a></div>') +
-      (data.mailConfigured ? "" : '<div class="callout callout-warn">! Es ist noch kein E-Mail-Konnektor eingerichtet — bis dahin werden keine Mails verschickt. Deine Auswahl bleibt gespeichert.</div>') +
-      '<div class="table-wrap"><table class="data-table notify-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Wer bekommt es</th><th scope="col">Per E-Mail</th><th scope="col">In der App</th></tr></thead><tbody>' +
-      rows +
-      "</tbody></table></div>" +
-      '<p class="small muted">Über deine eigenen Aktionen bekommst du keine Nachricht. Die Glocke im Service Desk (Meldungen zu beobachteten Tickets) bleibt davon unberührt.</p>' +
-      "</section>" +
-      '<section class="card stack" id="my-perms"><h2>Meine Rechte</h2><p class="muted">Lädt …</p></section>';
+      '<section class="card stack"><h2>Persönliche Angaben und Benachrichtigungen</h2>' +
+      '<p class="muted">Name, E-Mail-Adresse, Passwort, Abwesenheit und die Wahl, welche Ereignisse dich per E-Mail oder in der App erreichen, pflegst du in deinem Profil.</p>' +
+      '<div class="form-actions"><a class="btn btn-primary" href="#" data-link="profile">Profil bearbeiten</a></div></section>' +
+      '<section class="card stack" id="my-perms"><h2>Rechte in den Apps</h2><p class="muted">Lädt …</p></section>';
     if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
-    renderMyPermissions();
-    view.querySelectorAll("[data-event]").forEach((cb) =>
-      cb.addEventListener("change", async () => {
-        cb.disabled = true;
-        try {
-          await api("/api/me/notifications", { method: "PUT", body: { [cb.dataset.event]: cb.checked } });
-          toast("Gespeichert.");
-          await renderKonto();
-          document.getElementById(cb.id)?.focus();
-        } catch (err) {
-          cb.checked = !cb.checked;
-          cb.disabled = false;
-          toast(err.message, "danger");
-        }
-      })
-    );
-    view.querySelectorAll("[data-reset]").forEach((b) =>
-      b.addEventListener("click", async () => {
-        try {
-          await api("/api/me/notifications", { method: "PUT", body: { [b.dataset.reset]: null } });
-          toast("Auf Vorgabe zurückgesetzt.");
-          await renderKonto();
-        } catch (err) {
-          toast(err.message, "danger");
-        }
-      })
-    );
+    await renderMyPermissions();
   }
 
-  // Was darf ich? Aus den Rollen (Reiter „Rollen“ der Admins), sonst die Standardrechte.
+  // Was darf ich? Aus den Rollen (Bereich „Rollen“ der Admins), sonst die Standardrechte.
   async function renderMyPermissions() {
     const box = document.getElementById("my-perms");
     if (!box) return;
@@ -318,9 +276,9 @@
               return '<details class="fold"><summary>' + escapeHtml(a.label) + " (" + a.groups.flatMap((g) => g.perms).filter((x) => on.has(x.key)).length + ")</summary><ul class=\"plain-list\">" + items.join("") + "</ul></details>";
             })
             .join("");
-      box.innerHTML = "<h2>Meine Rechte</h2><p>" + intro + "</p>" + apps;
+      box.innerHTML = "<h2>Rechte in den Apps</h2><p>" + intro + "</p>" + apps;
     } catch (err) {
-      box.innerHTML = "<h2>Meine Rechte</h2><p class=\"muted\">Konnte nicht geladen werden.</p>";
+      box.innerHTML = "<h2>Rechte in den Apps</h2><p class=\"muted\">Konnte nicht geladen werden.</p>";
     }
   }
 
@@ -388,7 +346,7 @@
       '<section class="card stack" id="logo-card"><h2>Logo</h2>' +
       '<p class="muted small">Steht in allen PDFs und Druckansichten der Apps oben links (Leistungsnachweis, Einsatzprotokoll, IT-Dokumentation, Berichte). PNG oder JPEG, höchstens 1 MB; am besten ein breites Logo mit transparentem oder weißem Hintergrund.</p>' +
       '<div class="logo-preview" id="logo-preview">' + (logo && logo.set ? '<img src="/api/company/logo?v=' + escapeHtml(String(logo.updatedAt)) + '" alt="Aktuelles Logo">' : '<span class="muted">Noch kein Logo hinterlegt.</span>') + "</div>" +
-      '<div class="cluster"><label class="btn btn-secondary" for="logo-file">Logo hochladen</label><input id="logo-file" type="file" accept="image/png,image/jpeg" class="sr-only">' +
+      '<div class="cluster"><label class="btn btn-secondary" for="logo-file">Logo hochladen</label><input id="logo-file" type="file" accept="image/png,image/jpeg" class="sr-only" data-save-ignore>' +
       (logo && logo.set ? '<button type="button" class="btn btn-ghost" id="logo-remove">Entfernen</button>' : "") + "</div>" +
       "</section>" +
       '<section class="card stack"><h2>Geschäftszeiten</h2><p class="muted small">Zeitzone Europe/Berlin.</p>' +
@@ -403,7 +361,6 @@
       '<dl class="facts"><div class="fact"><dt>Marke</dt><dd>' + escapeHtml(brand.brandName) + '</dd></div><div class="fact"><dt>Domain</dt><dd class="mono">' + escapeHtml(brand.domain) + "</dd></div></dl>" +
       "</section>" +
       '<p class="form-error flash flash-error" hidden></p>' +
-      '<div class="form-actions"><button type="submit" class="btn btn-primary">Speichern</button></div>' +
       "</form>";
     const form = document.getElementById("company-form");
     wireLogo();
@@ -416,8 +373,7 @@
         });
       })
     );
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
+    const save = async () => {
       const f = new FormData(form);
       const body = { hours: {} };
       ["name", "street", "zip", "city", "country", "phone", "email", "website", "privacyUrl", "vatId", "senderName", "signature"].forEach((k) => { body[k] = f.get(k) || ""; });
@@ -437,8 +393,10 @@
           Object.entries(err.fields).forEach(([k, v]) => { mapped[k.startsWith("hours.") ? k + ".from" : k] = v; });
           showFieldErrors(form, mapped);
         }
+        throw err; // die Leiste bleibt offen
       }
-    });
+    };
+    window.stackSaveBar.attach(form, { onSave: save, onDiscard: () => renderCompany() });
   }
 
   // --- E-Mail-Konnektor -------------------------------------------------------------------------
@@ -449,7 +407,16 @@
   function mailStatusCard(v) {
     const st = v.status;
     const rt = v.runtime || {};
-    const errLine = (label, msg, at) => (msg ? '<div class="fact"><dt>' + label + '</dt><dd><span class="badge badge-danger">! Fehler</span> ' + escapeHtml(msg) + ' <span class="muted small">(' + fmtDate(at) + ")</span></dd></div>" : "");
+    // Rohe Serverfehler (englisch, mit Codes) erst in Anwendersprache, das Original als Detail. Ein Sendefehler,
+    // der älter ist als der letzte erfolgreiche Versand, ist erledigt und bleibt weg.
+    const friendly = (window.settingsMailErrors && window.settingsMailErrors.friendlyMailError) || ((m) => ({ text: "", raw: m }));
+    const errLine = (label, msg, at, okAt) => {
+      if (!msg || (okAt && at && okAt > at)) return "";
+      const f = friendly(msg);
+      return '<div class="fact"><dt>' + label + '</dt><dd><span class="badge badge-danger">! Fehler</span> ' +
+        (f.text ? escapeHtml(f.text) + ' <span class="muted small">(' + fmtDate(at) + ')</span><details><summary class="small">Meldung des Servers</summary><code class="small">' + escapeHtml(f.raw) + "</code></details>"
+          : escapeHtml(f.raw) + ' <span class="muted small">(' + fmtDate(at) + ")</span>") + "</dd></div>";
+    };
     return (
       '<section class="card stack" aria-labelledby="mail-status-h"><h2 id="mail-status-h">Status</h2><dl class="facts">' +
       '<div class="fact"><dt>Konnektor</dt><dd>' + stateBadge(st.configured, "eingerichtet: " + kindLabel(st.kind), "nicht eingerichtet") + "</dd></div>" +
@@ -457,7 +424,7 @@
       '<div class="fact"><dt>Zuletzt gesendet</dt><dd>' + fmtDate(rt.lastSentAt) + "</dd></div>" +
       '<div class="fact"><dt>Eingang Service Desk</dt><dd>' + (v.inboundLockedByEnv ? '<span class="badge badge-info">• durch Umgebung belegt</span>' : stateBadge(st.inbound, "aktiv", "aus")) + (rt.lastFetchAt ? ' <span class="muted small">zuletzt abgeholt ' + fmtDate(rt.lastFetchAt) + "</span>" : "") + "</dd></div>" +
       '<div class="fact"><dt>Letzter Verbindungstest</dt><dd>' + (rt.lastVerifiedAt ? "✓ " + fmtDate(rt.lastVerifiedAt) : "—") + "</dd></div>" +
-      errLine("Letzter Sendefehler", rt.lastSendError, rt.lastSendErrorAt) +
+      errLine("Letzter Sendefehler", rt.lastSendError, rt.lastSendErrorAt, rt.lastSentAt) +
       errLine("Letzter Abruffehler", rt.lastFetchError, rt.lastFetchErrorAt) +
       errLine("Letzter Testfehler", rt.lastVerifyError, rt.lastVerifyErrorAt) +
       '<div class="fact"><dt>Verschlüsselung</dt><dd>' + encryptionBadge(v.encryption) + "</dd></div>" +
@@ -550,7 +517,7 @@
       '<fieldset class="kind-choice" data-error-for="kind"><legend class="sr-only">Art des Konnektors</legend>' +
       radio("none", "Kein Konnektor") + radio("smtp", "SMTP/IMAP (eigener Mailserver)") + radio("m365", "Microsoft 365 (OAuth)") +
       "</fieldset>" +
-      '<p class="muted small">Ein zentrales Postfach für den ganzen Stack. Apps mit eigenem SMTP in der Umgebung (z. B. TICKETS_SMTP_*) nutzen weiterhin ihren eigenen Versand.</p>' +
+      '<p class="muted small">Ein zentrales Postfach für den ganzen Stack. Apps, für die bei der Installation ein eigener Mailversand eingerichtet wurde, nutzen weiterhin diesen.</p>' +
       "</section>" +
       // SMTP / IMAP
       '<section class="card stack form-grid" data-kind="smtp"' + (kind === "smtp" ? "" : " hidden") + "><h2>Ausgang (SMTP)</h2>" +
@@ -586,16 +553,21 @@
       '<section class="card stack" data-kind-any' + (kind === "none" ? " hidden" : "") + "><h2>Service Desk</h2>" +
       '<label class="check"><input type="checkbox" name="inboundToTickets"' + (c.inboundToTickets ? " checked" : "") + (v.inboundLockedByEnv ? " disabled" : "") + "> Eingehende Mails als Tickets übernehmen</label>" +
       (v.inboundLockedByEnv
-        ? '<p class="callout">• Durch Umgebung belegt: tickets ruft sein Postfach selbst ab (TICKETS_IMAP_* ist gesetzt). Ein zweiter Abruf ist gesperrt.</p>'
+        ? '<p class="callout">• Durch die Installation belegt: Der Service Desk ruft sein Postfach selbst ab. Ein zweiter Abruf ist gesperrt.</p>'
         : '<p class="muted small">Holt alle 60 Sekunden ungelesene Mails ab und legt daraus Tickets oder Kommentare an. Erst nach erfolgreicher Übernahme wird die Mail als gelesen markiert, gelöscht wird nie.</p>' +
           ticketsHint(v.ticketsInbound, c.inboundToTickets)) +
       "</section>" +
       '<p class="form-error flash flash-error" hidden></p>' +
-      '<div class="form-actions"><button type="submit" class="btn btn-primary">Speichern</button></div>' +
       "</form>"
     );
   }
-  function defaultsCard(events) {
+  // Vorgaben für Benachrichtigungen (vorher aufklappbar unter „E-Mail“, obwohl sie auch für „In der App“
+  // gelten): jetzt ein eigener Bereich unter Kommunikation. Jede Zeile speichert sofort (Autosave + Hinweis).
+  async function renderNotifyDefaults() {
+    const d = await api("/api/notifications/defaults");
+    const events = d.events;
+    const groups = {};
+    events.forEach((e) => { (groups[e.appLabel] = groups[e.appLabel] || []).push(e); });
     const cell = (e, inapp) => {
       const on = inapp ? e.inapp : e.mail;
       const id = (inapp ? "di-" : "d-") + e.event.replace(/\W/g, "-");
@@ -603,18 +575,33 @@
       const label = (inapp ? "Vorgabe in der App: " : "Vorgabe per E-Mail: ") + e.label;
       return '<td class="nowrap"><label class="check"><input type="checkbox" id="' + id + '" data-default="' + escapeHtml(key) + '" aria-label="' + escapeHtml(label) + '"' + (on ? " checked" : "") + '> <span class="state-word">' + (on ? "an" : "aus") + "</span></label></td>";
     };
-    return (
-      '<details class="fold card"><summary>Vorgaben für Benachrichtigungen <span class="fold-count">' + events.filter((e) => e.mail).length + " von " + events.length + " per E-Mail, " + events.filter((e) => e.inapp).length + " in der App</span></summary>" +
-      '<p class="muted small">Gilt für alle, die selbst nichts gewählt haben. Jeder kann es unter „Mein Konto“ für sich ändern. „In der App“ ist der Posteingang der Glocke oben rechts.</p>' +
-      '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Modul</th><th scope="col">Per E-Mail</th><th scope="col">In der App</th></tr></thead><tbody>' +
-      events
-        .map((e) => "<tr><td>" + escapeHtml(e.label) + '<div class="small muted">' + escapeHtml(e.audience) + "</div></td><td>" + escapeHtml(e.appLabel) + "</td>" + cell(e, false) + cell(e, true) + "</tr>")
-        .join("") +
-      "</tbody></table></div></details>"
+    const rows = Object.entries(groups)
+      .map(([app, list]) =>
+        '<tr class="group-row"><th colspan="3" scope="colgroup">' + escapeHtml(app) + "</th></tr>" +
+        list.map((e) => "<tr><td>" + escapeHtml(e.label) + '<div class="small muted">' + escapeHtml(e.audience) + "</div></td>" + cell(e, false) + cell(e, true) + "</tr>").join(""))
+      .join("");
+    view.innerHTML =
+      '<section class="card stack"><h2>Vorgaben für alle</h2>' +
+      '<p class="muted">' + events.filter((e) => e.mail).length + " von " + events.length + " Ereignissen gehen per E-Mail, " + events.filter((e) => e.inapp).length + ' in die App (Posteingang der Glocke oben rechts). Gilt für alle, die selbst nichts gewählt haben; jeder ändert es für sich im <a href="#" data-link="profile">Profil</a> unter „Benachrichtigungen“. Änderungen wirken sofort.</p>' +
+      (me.mailConfigured ? "" : '<div class="callout callout-warn">! Es ist noch kein E-Mail-Konnektor eingerichtet — E-Mails gehen erst nach der Einrichtung unter <a href="#/email">E-Mail</a> raus.</div>') +
+      '<div class="table-wrap"><table class="data-table notify-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Per E-Mail</th><th scope="col">In der App</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+      "</section>";
+    if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
+    view.querySelectorAll("[data-default]").forEach((cb) =>
+      cb.addEventListener("change", async () => {
+        try {
+          await api("/api/notifications/defaults", { method: "PUT", body: { [cb.dataset.default]: cb.checked } });
+          cb.parentElement.querySelector(".state-word").textContent = cb.checked ? "an" : "aus";
+          toast("Vorgabe gespeichert.");
+        } catch (err) {
+          cb.checked = !cb.checked;
+          toast(err.message, "danger");
+        }
+      })
     );
   }
   async function renderMail() {
-    const [v, d] = await Promise.all([api("/api/mail"), api("/api/notifications/defaults")]);
+    const v = await api("/api/mail");
     mailState = v;
     actionsEl.innerHTML =
       '<button type="button" class="btn btn-secondary" id="btn-verify">' + ICON.plug + " Verbindung testen</button>" +
@@ -625,12 +612,8 @@
       mailStatusCard(v) +
       skippedCard(v.inboundSkipped) +
       mailForm(v) +
-      encryptionCard(v.encryption) +
-      defaultsCard(d.events) +
       "</div>";
     wireMailForm();
-    const rekeyBtn = document.getElementById("btn-rekey");
-    if (rekeyBtn) rekeyBtn.addEventListener("click", runRekey);
     view.querySelectorAll("[data-retry]").forEach((b) =>
       b.addEventListener("click", async () => {
         b.disabled = true;
@@ -646,18 +629,6 @@
     );
     document.getElementById("btn-verify").addEventListener("click", (ev) => runMailAction(ev.currentTarget, "/api/mail/verify", "Verbindung wird geprüft …"));
     document.getElementById("btn-testmail").addEventListener("click", (ev) => runMailAction(ev.currentTarget, "/api/mail/test-send", "Testmail wird gesendet …"));
-    view.querySelectorAll("[data-default]").forEach((cb) =>
-      cb.addEventListener("change", async () => {
-        try {
-          await api("/api/notifications/defaults", { method: "PUT", body: { [cb.dataset.default]: cb.checked } });
-          cb.parentElement.querySelector(".state-word").textContent = cb.checked ? "an" : "aus";
-          toast("Vorgabe gespeichert.");
-        } catch (err) {
-          cb.checked = !cb.checked;
-          toast(err.message, "danger");
-        }
-      })
-    );
   }
   async function runRekey(ev) {
     const btn = ev.currentTarget;
@@ -672,7 +643,7 @@
       const res = r.result;
       if (res.failed) stackDialog.warn(res.rekeyed + " umgeschlüsselt, " + res.failed + " nicht lesbar — diese Werte blieben unverändert.");
       else toast(res.rekeyed + " Geheimnis(se) umgeschlüsselt.");
-      await renderMail();
+      await route();
     } catch (err) {
       btn.disabled = false;
       stackDialog.error(err.message);
@@ -688,7 +659,8 @@
       out.innerHTML = '<span class="badge badge-ok">✓ Erfolgreich</span> ' + escapeHtml(r.detail || (r.to ? "Testmail an " + r.to + " gesendet." : ""));
       toast(r.to ? "Testmail an " + r.to + " gesendet." : "Verbindung in Ordnung.");
     } catch (err) {
-      out.innerHTML = '<span class="badge badge-danger">! Fehlgeschlagen</span> ' + escapeHtml(err.message);
+      const f = window.settingsMailErrors ? window.settingsMailErrors.friendlyMailError(err.message) : { text: "", raw: err.message };
+      out.innerHTML = '<span class="badge badge-danger">! Fehlgeschlagen</span> ' + escapeHtml(f.text || f.raw) + (f.text ? '<details><summary class="small">Meldung des Servers</summary><code class="small">' + escapeHtml(f.raw) + "</code></details>" : "");
     } finally {
       btn.disabled = false;
     }
@@ -715,8 +687,7 @@
     });
     const imapOn = form.querySelector('[name="imap.enabled"]');
     imapOn.addEventListener("change", () => { form.querySelector(".imap-fields").hidden = !imapOn.checked; });
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
+    const save = async () => {
       const val = (n) => (form.querySelector('[name="' + n + '"]') || {}).value || "";
       const chk = (n) => !!(form.querySelector('[name="' + n + '"]') || {}).checked;
       const kind = (form.querySelector('[name="kind"]:checked') || {}).value || "none";
@@ -739,19 +710,23 @@
             err.message + " Nur wenn der alte Schlüssel wirklich verloren ist: die unlesbaren Geheimnisse des Konnektors verwerfen und durch die eingegebenen ersetzen?",
             { title: "Schlüssel passt nicht", confirmLabel: "Verwerfen und speichern" }
           );
-          if (!discard) return;
+          if (!discard) throw new Error("abgebrochen");
           await api("/api/mail", { method: "PUT", body: Object.assign({}, body, { discardUnreadable: true }) });
         }
         toast("E-Mail-Konnektor gespeichert.");
         await renderMail();
       } catch (err) {
-        formError(form, err.message);
-        if (err.fields) showFieldErrors(form, err.fields);
+        if (err.message !== "abgebrochen") {
+          formError(form, err.message);
+          if (err.fields) showFieldErrors(form, err.fields);
+        }
+        throw err; // die Leiste bleibt offen
       }
-    });
+    };
+    window.stackSaveBar.attach(form, { onSave: save, onDiscard: () => renderMail() });
   }
 
-  // --- Benutzer & Rechte (Teil B) ---------------------------------------------------------------
+  // --- Benutzer (Teil B) ----------------------------------------------------------------------- ---------------------------------------------------------------
   let usersScript = null;
   function loadUsersScript() {
     if (window.settingsUsers) return Promise.resolve(true);
@@ -876,12 +851,20 @@
     }
     return systemScript;
   }
+  // Verschlüsselung der Geheimnisse (vorher doppelt unter „E-Mail“) gehört zur Schlüsselrotation.
   async function renderSystem() {
     if (!(await loadSystemScript())) {
       view.innerHTML = '<p class="field-error">Der Bereich System konnte nicht geladen werden.</p>';
       return;
     }
-    await window.settingsSystem.render(view, { api, escapeHtml });
+    const mail = await api("/api/mail").catch(() => null);
+    view.innerHTML = '<div class="stack-lg"><div id="enc-box"></div><div id="rot-box"></div></div>';
+    if (mail && mail.encryption) {
+      document.getElementById("enc-box").innerHTML = encryptionCallout(mail.encryption) + encryptionCard(mail.encryption);
+      const rekeyBtn = document.getElementById("btn-rekey");
+      if (rekeyBtn) rekeyBtn.addEventListener("click", runRekey);
+    }
+    await window.settingsSystem.render(document.getElementById("rot-box"), { api, escapeHtml });
   }
 
   async function renderUsers() {
@@ -889,7 +872,7 @@
     if (!ok || !window.settingsUsers || typeof window.settingsUsers.render !== "function") {
       view.innerHTML =
         '<div class="empty-state">' + ICON.users +
-        "<h2>Benutzer &amp; Rechte</h2>" +
+        "<h2>Benutzer</h2>" +
         "<p>Die Benutzerverwaltung ist in dieser Installation noch nicht eingerichtet. Bis dahin werden Benutzer und Gruppen im Authentik-Admin-Panel gepflegt.</p>" +
         '<p><a class="btn btn-secondary" href="#" data-link="admin" target="_blank" rel="noopener">Admin-Panel öffnen</a></p>' +
         "</div>";
@@ -900,62 +883,49 @@
     await window.settingsUsers.render(view, { api, me, escapeHtml, toast, fmtDate, secretField, showFieldErrors, actionsEl, mailConfigured: me.mailConfigured });
   }
 
-  // --- Werkzeuge --------------------------------------------------------------------------------
-  // Kundenstamm direkt hier (Server: /api/tools/customers → customers /api/internal/*). Die übrigen
-  // Apps behalten ihre Einstellungsseiten; die Karte springt dorthin. links.js löst nur Hostlabels
-  // auf (data-link="app:x"), deshalb stack.url(app) + Hash-Route.
-  const TOOL_LINKS = [
-    {
-      app: "tickets", title: "Service Desk",
-      text: "SLA-Standardwerte, E-Mail-Konto und Signatur; dazu Zeitarten, Kategorien, Gruppen, Tags, Vorlagen, Automationen und Wartungspläne.",
-      links: [["#/admin", "Einstellungen"], ["#/zeitarten", "Zeitarten"], ["#/textvorlagen", "Textvorlagen"], ["#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen"], ["#/automationen", "Automationen"], ["#/wartungsplaene", "Wartungspläne"], ["#/email", "E-Mail-Eingang"]],
-    },
-    {
-      app: "doku", title: "Dokumentation",
-      text: "RMM-Einstellungen (Checks, Gruppen, Agent-Versionen, Feature Flags) und die Asset-Typen der IT-Dokumentation.",
-      links: [["#/rmm/checks", "RMM-Checks"], ["#/rmm/gruppen", "RMM-Gruppen"], ["#/rmm/agent-versionen", "Agent-Versionen"], ["#/rmm/flags", "Feature Flags"], ["#/verwaltung/asset-typen", "Asset-Typen"]],
-    },
-    {
-      app: "go", title: "Kampagnen",
-      text: "Aufbewahrung von IP-Adressen und Koordinaten sowie der Datenschutztext der Tracking-Links.",
-      links: [["#/settings", "Einstellungen"]],
-    },
-    {
-      app: "know", title: "Wissen",
-      text: "Prüfintervalle je Kategorie. In der App über „Mehr“ → „Prüfintervalle“ erreichbar.",
-      links: [["", "Wissen öffnen"]],
-    },
-  ];
+  // --- Apps und Kundenstamm ---------------------------------------------------------------------------
+  // Das Verzeichnis entsteht aus shared/settings-index.js (dieselbe Quelle wie die Befehlspalette), nie von Hand.
+  // Der Kundenstamm steht direkt hier (Server: /api/tools/customers → customers /api/internal/*). links.js löst nur
+  // Hostlabels auf (data-link="app:x"), deshalb stack.url(app) + Hash-Route.
   function appHref(app, hash) {
     const base = window.stack && typeof window.stack.url === "function" ? window.stack.url(app) : "";
     return base ? base + "/" + (hash || "") : "#";
   }
-  function toolCard(t) {
-    const [first, ...rest] = t.links;
+  function appCard(a) {
+    const name = appDisplayName(a.slug);
     return (
-      '<section class="card stack tool-card" aria-labelledby="tool-' + t.app + '-h">' +
-      '<div class="card-head"><h3 id="tool-' + t.app + '-h">' + escapeHtml(t.title) + '</h3><span class="muted small mono">' + escapeHtml(t.app) + "</span></div>" +
-      '<p class="muted small">' + escapeHtml(t.text) + "</p>" +
-      (rest.length ? '<ul class="tool-links">' + rest.map(([hash, label]) => '<li><a href="' + escapeHtml(appHref(t.app, hash)) + '">' + escapeHtml(label) + "</a></li>").join("") + "</ul>" : "") +
-      '<div class="form-actions"><a class="btn btn-secondary" href="' + escapeHtml(appHref(t.app, first[0])) + '">Öffnen<span class="sr-only">: ' + escapeHtml(t.title + " – " + first[1]) + "</span></a></div>" +
+      '<section class="card stack tool-card" aria-labelledby="app-' + a.slug + '-h">' +
+      '<div class="card-head"><h2 id="app-' + a.slug + '-h">' + escapeHtml(name) + "</h2></div>" +
+      '<p class="muted small">' + escapeHtml(a.intro) + "</p>" +
+      '<ul class="tool-links">' + a.items.map((i) => '<li><a href="' + escapeHtml(appHref(a.slug, i.hash)) + '">' + escapeHtml(i.title) + '</a> <span class="muted small">– ' + escapeHtml(i.desc) + "</span></li>").join("") + "</ul>" +
       "</section>"
     );
+  }
+  async function renderApps() {
+    const dir = IDX.appDirectory();
+    const none = IDX.NO_SETTINGS.map((slug) => '<li><a href="' + escapeHtml(appHref(slug, "")) + '">' + escapeHtml(appDisplayName(slug)) + "</a></li>").join("");
+    view.innerHTML =
+      '<div class="tool-grid">' +
+      '<section class="card stack tool-card" aria-labelledby="app-customers-h"><div class="card-head"><h2 id="app-customers-h">' + escapeHtml(appDisplayName("customers")) + "</h2></div>" +
+      '<p class="muted small">Nummernkreis, Papierkorb-Frist, Tags und Zusatzfelder der Kundenakte.</p>' +
+      '<ul class="tool-links"><li><a href="#/kundenstamm">Kundenstamm</a> <span class="muted small">– steht hier in den Einstellungen</span></li></ul></section>' +
+      dir.map(appCard).join("") +
+      '<section class="card stack tool-card" aria-labelledby="app-none-h"><div class="card-head"><h2 id="app-none-h">Ohne eigene Einstellungen</h2></div>' +
+      '<p class="muted small">Diese Apps richten sich nach Firma, Benutzern und Rollen und haben keine eigene Einstellungsseite.</p>' +
+      '<ul class="tool-links">' + none + "</ul></section>" +
+      "</div>";
   }
 
   let customersTags = [];
   let customersColors = [];
   let customersFields = [];
   const FIELD_TYPE_LABELS = { text: "Text", multiline: "Mehrzeilig", number: "Zahl", date: "Datum", bool: "Ja/Nein", select: "Auswahl mit Werten", link: "Link" };
-  async function renderTools() {
+  async function renderCustomersPage() {
     view.innerHTML =
-      '<div class="stack-lg">' +
       '<section class="card stack" id="tool-customers" aria-labelledby="tool-customers-h">' +
-      '<div class="card-head"><h2 id="tool-customers-h">Kunden</h2><a class="btn btn-ghost btn-sm" href="' + escapeHtml(appHref("customers", "")) + '">Kundenstamm öffnen</a></div>' +
+      '<div class="card-head"><h2 id="tool-customers-h">Kundenakte</h2><a class="btn btn-ghost btn-sm" href="' + escapeHtml(appHref("customers", "")) + '">Kundenstamm öffnen</a></div>' +
       '<div id="customers-tool-body"><div class="loading-state"><span class="spinner" aria-hidden="true"></span> Wird geladen …</div></div>' +
-      "</section>" +
-      '<div><h2 class="tools-heading">Weitere Werkzeuge</h2><p class="muted small">Diese Apps pflegen ihre Einstellungen selbst. „Öffnen“ springt direkt dorthin.</p></div>' +
-      '<div class="tool-grid">' + TOOL_LINKS.map(toolCard).join("") + "</div>" +
-      "</div>";
+      "</section>";
     await loadCustomersTool();
   }
 
@@ -982,7 +952,6 @@
       '<div class="field"><label for="f-trashDays">Papierkorb-Frist (Tage)</label><input id="f-trashDays" name="trashDays" type="number" inputmode="numeric" min="' + s.trashDaysMin + '" max="' + s.trashDaysMax + '" step="1" value="' + escapeHtml(String(s.trashDays)) + '">' +
       '<span class="hint">Gelöschte Kunden werden nach so vielen Tagen endgültig gelöscht — systemweit, in allen Werkzeugen (' + s.trashDaysMin + "–" + s.trashDaysMax + ").</span></div>" +
       '<p class="form-error flash flash-error" hidden></p>' +
-      '<div class="form-actions"><button type="submit" class="btn btn-primary">Speichern</button></div>' +
       "</form>" +
       '<div class="stack">' +
       "<h3>Tags</h3>" +
@@ -1153,8 +1122,7 @@
 
   function wireCustomersSettings() {
     const form = document.getElementById("customers-settings-form");
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
+    const save = async () => {
       formError(form, "");
       try {
         await api("/api/tools/customers/settings", {
@@ -1165,8 +1133,10 @@
         await loadCustomersTool();
       } catch (err) {
         formError(form, err.message);
+        throw err;
       }
-    });
+    };
+    window.stackSaveBar.attach(form, { onSave: save, onDiscard: () => loadCustomersTool() });
     const tagForm = document.getElementById("tag-new-form");
     tagForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
@@ -1297,7 +1267,12 @@
     "audit.central.verify": "Zentrales Protokoll: Kette geprüft",
     "audit.central.export": "Zentrales Protokoll: CSV exportiert",
   };
-  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Werkzeuge"], ["m365", "Microsoft 365"], ["audit", "Zentrales Protokoll"]];
+  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer und Rollen"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Kundenstamm"], ["m365", "Microsoft 365"], ["audit", "Zentrales Protokoll"]];
+  // Prüfläufe der Hash-Kette („Zentrales Protokoll: Kette geprüft“) verdrängten die echten Änderungen:
+  // standardmäßig ausgeblendet, per Schalter wieder da.
+  let auditShowChecks = false;
+  const isCheckRun = (e) => e.action === "audit.central.verify";
+  const auditShown = (list) => (auditShowChecks ? list : list.filter((e) => !isCheckRun(e)));
   function auditRows(entries) {
     return entries
       .map((e) => {
@@ -1371,7 +1346,7 @@
       try {
         const r = await api("/api/events/retry", { method: "POST", body: { app: btn.dataset.eventsRetry } });
         toast(r.mode === "queued" ? "Vorgemerkt — die App stellt beim nächsten Abgleich erneut zu (spätestens in 5 Minuten)." : (r.revived || 0) + " Ereignis(se) erneut zur Zustellung freigegeben.");
-        await renderAudit(document.getElementById("audit-filter") ? document.getElementById("audit-filter").value : "");
+        await renderEvents();
       } catch (err) {
         btn.disabled = false;
         toast(err.message, "danger");
@@ -1413,28 +1388,30 @@
     await window.settingsProtokoll.render(view, { api, toast, fmt: fmtDateSeconds }, auditSwitchHtml("alle"));
     wireAuditSwitch();
   }
+  // Ereigniszustellung (vorher über dem Änderungsprotokoll versteckt): eigener Bereich unter System.
+  async function renderEvents() {
+    const events = await api("/api/events").catch((err) => ({ ok: false, error: err.message, producers: [], subscriptions: [] }));
+    view.innerHTML = eventsCard(events);
+    wireEventsCard(view);
+  }
   async function renderAudit(filter) {
     if (location.hash.replace(/^#\/?/, "").split("/")[1] === "alle") return renderCentralAudit();
     const f = typeof filter === "string" ? filter : "";
-    const [data, events] = await Promise.all([
-      api("/api/audit?limit=100" + (f ? "&action=" + encodeURIComponent(f) : "")),
-      api("/api/events").catch((err) => ({ ok: false, error: err.message, producers: [], subscriptions: [] })),
-    ]);
+    const data = await api("/api/audit?limit=100" + (f ? "&action=" + encodeURIComponent(f) : ""));
     let entries = data.entries;
     view.innerHTML =
       auditSwitchHtml("settings") +
-      eventsCard(events) +
       '<div class="toolbar"><label for="audit-filter" class="sr-only">Bereich</label><select id="audit-filter">' +
       AUDIT_FILTERS.map(([v, l]) => '<option value="' + v + '"' + (v === f ? " selected" : "") + ">" + l + "</option>").join("") +
-      "</select></div>" +
-      (entries.length
+      '</select><label class="check"><input type="checkbox" id="audit-checks"' + (auditShowChecks ? " checked" : "") + "> Prüfläufe der Hash-Kette zeigen</label></div>" +
+      (auditShown(entries).length
         ? '<div class="table-wrap"><table class="data-table audit-table"><thead><tr><th scope="col">Wann</th><th scope="col">Wer</th><th scope="col">Was</th><th scope="col">Ziel</th><th scope="col">Vorher / nachher</th></tr></thead><tbody id="audit-body">' +
-          auditRows(entries) +
+          auditRows(auditShown(entries)) +
           "</tbody></table></div>" +
           (entries.length >= 100 ? '<p><button type="button" class="btn btn-secondary" id="audit-more">Ältere laden</button></p>' : "")
         : '<div class="empty-state"><p>Noch keine Einträge.</p></div>');
     wireAuditSwitch();
-    wireEventsCard(view);
+    document.getElementById("audit-checks").addEventListener("change", (ev) => { auditShowChecks = ev.target.checked; renderAudit(f).catch((err) => toast(err.message, "danger")); });
     document.getElementById("audit-filter").addEventListener("change", (ev) => renderAudit(ev.target.value).catch((err) => toast(err.message, "danger")));
     const more = document.getElementById("audit-more");
     if (more) {
@@ -1442,7 +1419,7 @@
         const last = entries[entries.length - 1];
         const next = await api("/api/audit?limit=100&before=" + last.id + (f ? "&action=" + encodeURIComponent(f) : ""));
         entries = entries.concat(next.entries);
-        document.getElementById("audit-body").insertAdjacentHTML("beforeend", auditRows(next.entries));
+        document.getElementById("audit-body").insertAdjacentHTML("beforeend", auditRows(auditShown(next.entries)));
         if (next.entries.length < 100) more.remove();
       });
     }
