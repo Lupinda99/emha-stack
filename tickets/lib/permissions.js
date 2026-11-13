@@ -54,6 +54,7 @@ const RULES = [
   [WRITE, /^\/api\/(projects(\/\d+(\/tasks)?)?|project-tasks\/\d+)$/, "projekte.bearbeiten"],
   [/^GET$/, /^\/api\/projects(\/|$)/, "projekte.sehen"],
   [/^POST$/, /^\/api\/tickets\/bulk$/, "tickets.massenaktionen"],
+  [/^POST$/, /^\/api\/ortung\/visits\/\d+\/book$/, "zeiten.erfassen"],
   [/^POST$/, /^\/api\/tickets$/, "tickets.anlegen"],
   [/^POST$/, /^\/api\/tickets\/\d+\/merge$/, "tickets.zusammenfuehren"],
   [/^POST$/, /^\/api\/tickets\/\d+\/comments$/, "tickets.kommentieren"],

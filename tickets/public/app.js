@@ -596,6 +596,9 @@ const PAGES = {
   // und braucht deren Recht (Marker und Einzelfälle in der Ticketakte sieht jeder), Aktionen „Tickets bearbeiten“.
   wiederkehrend: { title: "Wiederkehrende Störungen", group: "Auswertung", perm: "abrechnung.sehen" },
   telefonie: { title: "Telefonie (3CX)", group: "Allgemein", perm: "einstellungen.verwalten" },
+  // Ortung (public/ortung.js): eigene Besuche für alle, die Verwaltung unter Einstellungen.
+  besuche: { title: "Besuche", group: "Service Desk", intro: "Ankunft und Abfahrt bei Kunden, erkannt vom Handy. Prüfen, Ticket wählen, buchen." },
+  ortung: { title: "Ortung & Besuche", group: "Allgemein", perm: "einstellungen.verwalten", intro: "Büro, Regeln und Kundenorte für die automatische Erfassung von Besuchen." },
   api: { title: "API & Webhooks", group: "Allgemein", perm: "einstellungen.verwalten" },
   admin: { title: "Einstellungen", group: "Allgemein", perm: "einstellungen.verwalten" },
 };
@@ -898,11 +901,11 @@ function setPageHeader(key, { primary = null, secondary = null } = {}) {
   } else if (M.isSettingsPage(key)) {
     setHeader({
       crumbs: key === "admin" ? [SERVICE_DESK_CRUMB, { label: "Einstellungen" }] : [SERVICE_DESK_CRUMB, { label: "Einstellungen", href: settingsHomeHref() }, { label: page.title }],
-      title: page.title, primary, secondary,
+      title: page.title, intro: page.intro || "", primary, secondary,
     });
     setSettingsNav(key);
   } else {
-    setHeader({ crumbs: [SERVICE_DESK_CRUMB, { label: page.title }], title: page.title, primary, secondary });
+    setHeader({ crumbs: [SERVICE_DESK_CRUMB, { label: page.title }], title: page.title, intro: page.intro || "", primary, secondary });
     setSettingsNav(null);
   }
 }
@@ -1142,6 +1145,11 @@ async function renderPage(tab, query) {
     setPageHeader(tab, can("stammdaten.verwalten") ? { primary: { id: "hdr-new-type", label: "Zeitart anlegen", icon: PLUS_ICON } } : {});
     document.getElementById("hdr-new-type")?.addEventListener("click", () => openActivityTypeDialog(null));
     await renderActivityTypesPage();
+  } else if (tab === "besuche") {
+    await renderBesuche(query); // ortung.js, setzt den Kopf selbst
+  } else if (tab === "ortung") {
+    setPageHeader(tab);
+    await renderOrtungSettings(); // ortung.js
   } else if (tab === "telefonie") {
     setPageHeader(tab, { primary: { id: "hdr-new-3cx", label: "3CX-Anlage anlegen", icon: PLUS_ICON } });
     await renderTelefonie(); // threecx.js

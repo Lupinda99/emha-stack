@@ -6,6 +6,25 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-11-13 – ortung
+
+Besuche beim Kunden automatisch erfassen (tickets). Migration 56 (rein additiv: `ortung_devices`, `ortung_places`,
+`ortung_visits`). Neuer offener Pfad `/api/public/ortung/owntracks` im bestehenden Caddy-Zweig `/api/public/*`, Schutz
+durch Gerätetoken. Neuer optionaler Env-Schlüssel `ORTUNG_GEOCODER_URL` (Vorgabe OpenStreetMap Nominatim, `off`
+schaltet die Ortssuche ab).
+
+- **tickets – Handy einrichten**: OwnTracks (HTTP-Modus) mit Einrichtungslink `owntracks:///config?inline=…`;
+  Passwort einmal im Klartext, gespeichert nur als SHA-256. Rate-Limit je Gerät, Fehlversuch-Sperre je IP.
+- **tickets – Bereiche**: Büro und die nächstgelegenen Kunden (höchstens 19, iOS-Grenze 20) gehen per `cmd setWaypoints`
+  in der Antwort ans Handy. Keine Bewegungsspur, die letzte Position wird überschrieben.
+- **tickets – Besuche** (`#/besuche`, Eintrag in der Leiste mit Zahl): Ankunft/Abfahrt aus Bereichsereignissen, Rückfall
+  über `inrids`; Vorbeifahrt unter Mindestaufenthalt verworfen; Anfahrt seit der letzten Abfahrt, Rückfahrt bis zum Büro.
+  Buchen = Tätigkeit Vor-Ort-Service + Reisezeit (RZ) je Fahrt, auf ein offenes oder neues Ticket. Pausieren, Gerät
+  entfernen (löscht unbestätigte Besuche), Aufbewahrung einstellbar.
+- **tickets – Einstellungen „Ortung & Besuche“**: Büro, Radius, Mindestaufenthalt, längste Fahrt, Aufbewahrung,
+  Reiseart; Kundenorte aus dem Kundenstamm mit Ortssuche und Koordinaten von Hand; Geräteübersicht ohne Positionen.
+- **know – Handbuch**: Kapitel „Besuche beim Kunden automatisch erfassen“.
+
 ## 2026-10-05 – rp-nachzug
 
 Befunde des Browser-Checks der Welle rp auf Produktion (alle vorbestehend) in doku. Keine neuen Routen, Tabellen oder
