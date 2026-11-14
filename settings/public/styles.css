@@ -77,7 +77,6 @@ section[hidden], .imap-fields[hidden] { display: none; }
    die Karten der übrigen Apps. */
 .tool-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-6); align-items: start; }
 .tool-columns h3, .tool-card h3 { margin: 0; font-size: var(--fs-md); }
-.tools-heading { margin: 0; font-size: var(--fs-lg); }
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-4); align-items: stretch; }
 .tool-card { display: flex; flex-direction: column; }
 .tool-card > .form-actions { margin-top: auto; padding-top: var(--space-3); }
