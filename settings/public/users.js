@@ -616,29 +616,31 @@
         const base = { edit: snap(edit), access: snap(access), roles: snap(rolesForm) };
         const save = async () => {
           const done = [];
+          // Stand beim Klick: was während des Speicherns getippt wird, bleibt „ungespeichert“.
+          const now = { edit: snap(edit), access: snap(access), roles: snap(rolesForm) };
           try {
-            if (edit && snap(edit) !== base.edit) {
+            if (edit && now.edit !== base.edit) {
               const body = { name: edit.querySelector("#su-f-name").value, email: edit.querySelector("#su-f-email").value };
               const r = await api(`/${user.pk}`, { method: "PATCH", body });
               showFieldErrors(el, {});
               panel.user = await afterChange(r.user);
               el.querySelector("#su-panel-title").textContent = panel.user.name || panel.user.username;
-              base.edit = snap(edit);
+              base.edit = now.edit;
               done.push("Stammdaten");
             }
-            if (access && snap(access) !== base.access) {
+            if (access && now.access !== base.access) {
               const r = await api(`/${user.pk}/access`, { method: "PUT", body: readAccess(access) });
               panel.user = await afterChange(r.user);
-              base.access = snap(access);
+              base.access = now.access;
               done.push("App-Zugang (gilt ab der nächsten Anmeldung bzw. Sitzungserneuerung)");
             }
-            if (rolesForm && snap(rolesForm) !== base.roles) {
+            if (rolesForm && now.roles !== base.roles) {
               const roleIds = [...rolesForm.querySelectorAll('input[name="role"]:checked')].map((i) => Number(i.value));
               const r = await rolesApi(`/user/${encodeURIComponent(user.username)}`, { method: "PUT", body: { roleIds } });
               showEffective(r.effective);
               state.roles = await rolesApi("").catch(() => state.roles);
               renderList();
-              base.roles = snap(rolesForm);
+              base.roles = now.roles;
               done.push("Rollen (die Apps übernehmen sie innerhalb einer Minute)");
             }
           } catch (err) {

@@ -32,3 +32,11 @@ test("Felder ohne Namen und Id werden ignoriert, leere Liste ist leer", () => {
   assert.equal(snapshot([]), "");
   assert.equal(snapshot(undefined), "");
 });
+
+test("Während des Speicherns Getipptes bleibt ungespeichert: Grundlage ist der Stand beim Klick", () => {
+  const src = require("node:fs").readFileSync(require.resolve("./save-bar.js"), "utf8");
+  const save = /async function save\(ev\) \{[\s\S]*?\n    \}\n/.exec(src)[0];
+  assert.ok(save.indexOf("const sent = snapshot(form.elements)") < save.indexOf("await o.onSave()"), "Stand vor onSave gemerkt");
+  assert.match(save, /base = sent;/);
+  assert.doesNotMatch(save, /await o\.onSave\(\);\s*base = snapshot/);
+});

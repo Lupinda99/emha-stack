@@ -69,9 +69,12 @@
       discardBtn.disabled = true;
       const label = saveBtn.textContent;
       saveBtn.textContent = "Speichert …";
+      // Stand beim Klick merken: was während des Speicherns noch getippt wird, ist danach weiter „ungespeichert“
+      // (sonst ginge es lautlos verloren, weil die Leiste den neuen Stand für gespeichert hielte).
+      const sent = snapshot(form.elements);
       try {
         await o.onSave();
-        base = snapshot(form.elements);
+        base = sent;
       } catch (err) {
         // Den Fehler zeigt onSave selbst (Feldmeldung); die Leiste bleibt offen.
       } finally {
