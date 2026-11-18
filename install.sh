@@ -146,7 +146,9 @@ verzeichnis_anlegen "$STACK_DIR/agent/dist" 755
 # --- 5. Bauen, Postgres, Datenbanken -----------------------------------------------------------
 
 schritt "Images bauen (dauert beim ersten Mal 10–20 Minuten)"
-compose build
+# BUILD_ID wie in stack_aktualisieren (scripts/install/lib.sh): Cache-Kennung für ?v=__BUILD__.
+# Ohne Git-Stand (Tarball-Installation) setzen die Dockerfiles eine Prüfsumme über public/ ein.
+compose build --build-arg "BUILD_ID=$(git rev-parse --short=12 HEAD 2>/dev/null || true)"
 
 schritt "Postgres starten"
 compose up -d postgresql

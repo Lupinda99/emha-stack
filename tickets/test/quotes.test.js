@@ -695,7 +695,7 @@ test("quotes.js: benutzte Hilfen stehen in app.js, autosave.js, text-templates.j
   assert.match(app, /angebote: \{ title: "Angebote", group: "Service Desk", perm: "angebote\.sehen" \}/);
   assert.match(app, /renderQuotesPage\(query\)/);
   assert.match(app, /createQuoteFromTicket\(t\)/);
-  assert.match(pub("index.html"), /\/quotes\.js\?v=\d{8}-\w+/);
+  assert.match(pub("index.html"), /\/quotes\.js\?v=[\w.-]+"/);
   assert.ok(pub("index.html").indexOf("/quotes.js") < pub("index.html").indexOf("/app.js"), "quotes.js wird vor app.js geladen");
 });
 

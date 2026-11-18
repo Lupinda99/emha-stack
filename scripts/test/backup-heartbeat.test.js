@@ -47,9 +47,8 @@ test("der Monitor-Name im Skript ist der, den status anlegt (status/lib/seed.js)
 });
 
 test("status/Dockerfile kopiert bin/ ins Image", () => {
-  const dockerfile = fs.readFileSync(path.join(root, "status", "Dockerfile"), "utf8");
-  assert.match(dockerfile, /^COPY bin \.\/bin$/m);
-  assert.ok(fs.existsSync(path.join(root, "status", "bin", "heartbeat.js")));
+  // COPY . . + .dockerignore (Architektur-Review S3): bin/ darf nicht ausgeschlossen sein.
+  assert.ok(require("./lib/docker-context").inImage("status", "bin/heartbeat.js"), "status/bin/heartbeat.js fehlt im Image");
 });
 
 test("Syntax: bash -n für backup.sh und backup-heartbeat.sh", { skip: skipBash }, () => {
@@ -194,7 +193,6 @@ test("EXIT-Falle: scheitert auch die Fehlmeldung, bleibt der ursprüngliche Exit
 });
 
 test("status/Dockerfile kopiert bin/ ins Image (sonst fehlt die Heartbeat-CLI)", () => {
-  const dockerfile = fs.readFileSync(path.join(root, "status", "Dockerfile"), "utf8");
-  assert.match(dockerfile, /^COPY bin \.\/bin$/m);
-  assert.ok(fs.existsSync(path.join(root, "status", "bin", "heartbeat.js")));
+  // COPY . . + .dockerignore (Architektur-Review S3): bin/ darf nicht ausgeschlossen sein.
+  assert.ok(require("./lib/docker-context").inImage("status", "bin/heartbeat.js"), "status/bin/heartbeat.js fehlt im Image");
 });

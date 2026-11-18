@@ -446,4 +446,4 @@ innerhalb einer `.card`.
 2. Gruppieren: (a) zentral in `shared/` für alle Apps, (b) pro App, (c) Geschmacksfragen.
 3. Zentrales zuerst bauen, dann Apps (parallel möglich, je App ein Auftrag).
 4. Prüfen: Tests/CI, dann live in **hell und dunkel**, Desktop und schmal (≈ 390 px).
-5. Nach Änderung in `shared/`: `docker compose restart shared`; App-CSS/JS: `?v=` hochzählen.
+5. Nach Änderung in `shared/`: `docker compose restart shared`; App-CSS/JS: mit `?v=__BUILD__` einbinden, der Docker-Build setzt die Kennung ein (nichts hochzählen).

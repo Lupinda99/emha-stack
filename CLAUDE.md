@@ -46,7 +46,9 @@ Node/Express:
 - Internal-Auth-Middleware (`X-Internal-Auth`) als erste Middleware.
 - Keine Inline-Scripts, keine `onclick=` (CSP `script-src 'self'`).
 - `package-lock.json` committen, Build mit `npm ci --omit=dev`.
-- Neue Dateien in die `COPY`-Zeile des Dockerfiles aufnehmen.
+- Dockerfiles kopieren mit `COPY . .`; was nicht ins Image darf (Tests, Daten, Secrets), steht in
+  `<app>/.dockerignore` (geprüft von `scripts/test/dockerfiles.test.js`). Eigene Skripte/Styles in
+  `public/` mit `?v=__BUILD__` einbinden — der Build setzt die Kennung ein, nie von Hand hochzählen.
 - Validierung als eigener, ablehnender Schritt vor dem Persistieren.
 - jsonb vor dem Schreiben `JSON.stringify()`; `JSON.parse` von LLM-Ausgaben immer im eigenen try/catch.
 
