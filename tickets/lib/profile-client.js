@@ -70,23 +70,7 @@ function createProfileClient(overrides = {}) {
   return { phones, absences };
 }
 
-// Platzhalter der Signatur ({{techniker.name}}, {{techniker.email}}, {{techniker.telefon}},
-// {{techniker.mobil}}). Eine Zeile, in der ALLE Platzhalter leer blieben, fällt weg — sonst stünde
-// z. B. „Mobil: " ohne Nummer in der Mail. Ohne Platzhalter bleibt die Signatur unverändert.
-const PLACEHOLDER_RE = /\{\{\s*techniker\.(name|email|telefon|mobil)\s*\}\}/g;
-function renderSignature(template, tech = {}) {
-  const text = String(template || "");
-  if (!/\{\{\s*techniker\./.test(text)) return text;
-  return text
-    .split("\n")
-    .map((line) => {
-      const keys = [...line.matchAll(PLACEHOLDER_RE)].map((m) => m[1]);
-      if (!keys.length) return line;
-      if (keys.every((k) => !String(tech[k] || "").trim())) return null;
-      return line.replace(PLACEHOLDER_RE, (_, k) => String(tech[k] || "").trim());
-    })
-    .filter((line) => line !== null)
-    .join("\n");
-}
+// Platzhalter der Signatur: gemeinsam mit settings in lib/stack-company.js (renderSignature).
+const { renderSignature } = require("./stack-company");
 
 module.exports = { createProfileClient, renderSignature };

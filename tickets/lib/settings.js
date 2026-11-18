@@ -1,5 +1,6 @@
-// Einstellungen der Verwaltung: SLA-Standardwerte je Priorität und die Signatur unter
-// Antwortmails. Alles liegt als Text in der Tabelle `settings`; strukturierte Werte als JSON,
+// Einstellungen der Verwaltung: SLA-Standardwerte je Priorität, dazu der zuletzt bekannte Stand
+// der Firmenangaben aus settings › Unternehmen (Geschäftszeiten, Feiertage, Signatur, Anschrift —
+// seit Welle 2 der Vereinfachung 2026-11-18 ist settings die einzige Quelle). Alles liegt als Text in der Tabelle `settings`; strukturierte Werte als JSON,
 // das hier — und nur hier — geparst wird. Fehlt oder bricht ein Wert, gilt der eingebaute
 // Standard: eine kaputte Zeile darf den Service Desk nicht lahmlegen.
 const { DEFAULT_SLA } = require("./sla");
@@ -12,6 +13,8 @@ const KEYS = {
   reportMonthlyAuto: "report_monthly_auto",
   reopenWindowDays: "reopen_window_days",
   slaCalendar: "sla_calendar",
+  // Letzter Stand von GET settings/api/internal/company (lib/stack-company.js), überlebt Neustarts.
+  companySnapshot: "company_snapshot",
 };
 
 const SIGNATURE_MAX = 1000;
@@ -54,21 +57,52 @@ function readTable(db, key, fallback) {
   return out;
 }
 
-// Geschäftszeiten-Kalender der SLA-Uhr (Speicherform, wie die Verwaltung ihn bearbeitet): Zeiten je
-// Wochentag, Bundesland (Vorgabe Baden-Württemberg), eigene freie Tage und der Kalender für Tickets
-// OHNE Vertrag (Vorgabe 24/7 — nichts ändert sich still). Ist nichts gespeichert oder der Wert
-// kaputt, gilt Mo–Fr 08:00–17:00 in BW.
-function slaCalendarInput(db) {
-  const raw = readRaw(db, KEYS.slaCalendar);
-  if (raw) {
-    try {
-      const parsed = BC.parseCalendarInput(JSON.parse(raw));
-      if (!parsed.error) return parsed.value;
-    } catch {
-      // kaputter Wert: Vorgabe
-    }
+// Firmenangaben aus settings (Speicherform von lib/stack-company.js snapshotOf) oder null.
+function companySnapshot(db) {
+  const raw = readRaw(db, KEYS.companySnapshot);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
   }
-  return BC.defaultInput();
+}
+
+function setCompanySnapshot(db, snapshot) {
+  writeRaw(db, KEYS.companySnapshot, JSON.stringify(snapshot), "settings");
+}
+
+// Eigener Eintrag `sla_calendar`: trägt seit 2026-11-18 nur noch den Kalender für Tickets OHNE
+// Vertrag (defaultMode, Vorgabe 24/7). Früher gespeicherte Zeiten/Feiertage bleiben stehen (keine
+// Daten verwerfen) und dienen nur als Rückfall, solange settings noch nie geantwortet hat.
+function ownCalendar(db) {
+  const raw = readRaw(db, KEYS.slaCalendar);
+  let parsed = null;
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch {
+    parsed = null;
+  }
+  const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  const defaultMode = BC.MODES.includes(obj.defaultMode) ? obj.defaultMode : "24x7";
+  const legacy = obj.hours ? BC.parseCalendarInput({ ...obj, defaultMode }) : null;
+  return { defaultMode, legacy: legacy && !legacy.error ? legacy.value : null };
+}
+
+// Geschäftszeiten-Kalender der SLA-Uhr (Speicherform): Zeiten je Wochentag, Bundesland und eigene
+// freie Tage aus settings › Unternehmen, dazu der eigene Kalender für Tickets ohne Vertrag.
+// Rückfall in dieser Reihenfolge: zuletzt bekannter settings-Stand → früherer tickets-Wert →
+// Mo–Fr 08:00–17:00 in BW. `source` sagt der Verwaltung, welcher gilt.
+function slaCalendarInput(db) {
+  const own = ownCalendar(db);
+  const snap = companySnapshot(db);
+  if (snap && snap.calendar) {
+    const parsed = BC.parseCalendarInput({ ...snap.calendar, defaultMode: own.defaultMode });
+    if (!parsed.error) return { ...parsed.value, source: "settings", at: snap.at || null };
+  }
+  if (own.legacy) return { ...own.legacy, source: "tickets-alt", at: null };
+  return { ...BC.defaultInput(), defaultMode: own.defaultMode, source: "vorgabe", at: null };
 }
 
 // Kompilierte Form für lib/sla.js (computeDueDates, ticketSla).
@@ -80,8 +114,17 @@ function slaCalendar(db) {
   return cal;
 }
 
-function setSlaCalendar(db, value, actor) {
-  writeRaw(db, KEYS.slaCalendar, JSON.stringify(value), actor);
+// Nur der Kalender für Tickets ohne Vertrag ist noch hier einstellbar; ein früherer Rest im selben
+// Eintrag bleibt erhalten.
+function setSlaDefaultMode(db, defaultMode, actor) {
+  let obj = {};
+  try {
+    const parsed = JSON.parse(readRaw(db, KEYS.slaCalendar) || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) obj = parsed;
+  } catch {
+    obj = {};
+  }
+  writeRaw(db, KEYS.slaCalendar, JSON.stringify({ ...obj, defaultMode }), actor);
 }
 
 // Standard-SLA, wie ihn die Verwaltung gesetzt hat (Vertragswerte gehen weiterhin vor). `calendar`
@@ -99,11 +142,21 @@ function setSlaDefaults(db, { response, resolve }, actor) {
   if (resolve) writeRaw(db, KEYS.slaResolve, JSON.stringify(resolve), actor);
 }
 
-function signature(db) {
+// Signatur unter Antwortmails: die aus settings › Unternehmen. Der frühere tickets-Text
+// (`mail_signature`) bleibt nur Rückfall, solange settings keine Signatur kennt.
+function signatureInfo(db) {
+  const snap = companySnapshot(db);
+  const company = snap && typeof snap.signature === "string" ? snap.signature.trim() : "";
+  if (company) return { text: snap.signature, source: "settings" };
   const raw = readRaw(db, KEYS.signature);
-  return raw == null ? "" : String(raw).slice(0, SIGNATURE_MAX);
+  const legacy = raw == null ? "" : String(raw).slice(0, SIGNATURE_MAX);
+  return { text: legacy, source: legacy.trim() ? "tickets-alt" : "leer" };
+}
+function signature(db) {
+  return signatureInfo(db).text;
 }
 
+// Nur noch für Tests und alte Datenbestände: der frühere tickets-eigene Text.
 function setSignature(db, text, actor) {
   writeRaw(db, KEYS.signature, String(text == null ? "" : text).slice(0, SIGNATURE_MAX), actor);
 }
@@ -142,6 +195,7 @@ function portalCategories(db) {
 }
 
 module.exports = {
-  KEYS, SIGNATURE_MAX, slaDefaults, slaCalendar, slaCalendarInput, setSlaCalendar, setSlaDefaults, signature, setSignature, reportMonthlyAuto, setReportMonthlyAuto, readRaw, writeRaw,
+  KEYS, SIGNATURE_MAX, slaDefaults, slaCalendar, slaCalendarInput, setSlaDefaultMode, setSlaDefaults, signature, signatureInfo, setSignature,
+  companySnapshot, setCompanySnapshot, reportMonthlyAuto, setReportMonthlyAuto, readRaw, writeRaw,
   portalCategories, reopenWindowDays, setReopenWindowDays, REOPEN_WINDOW_DEFAULT, REOPEN_WINDOW_MAX,
 };

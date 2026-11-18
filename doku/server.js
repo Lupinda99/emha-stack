@@ -4596,6 +4596,22 @@ function runGrundschutz() {
 }
 setInterval(runGrundschutz, 10 * 60 * 1000).unref();
 
+// Geschäftszeiten und Feiertage aus settings › Unternehmen (Welle 2 Vereinfachung 2026-11-18): der
+// Hinweis „Es ist Geschäftszeit“ bei Massen-Neustarts rechnet damit. Alle 5 Minuten nachladen; ohne
+// Antwort gilt der zuletzt bekannte Stand, ganz ohne Stand die frühere Faustregel.
+{
+  const companySource = require("./lib/stack-company").createCompanySource({ app: "doku" });
+  const BCAL = require("./lib/business-calendar");
+  let compiled = { at: null, cal: null };
+  require("./lib/command-guard").setBusinessCalendarSource(() => {
+    const snap = companySource.current();
+    if (!snap || !snap.calendar) return null;
+    if (compiled.at !== snap.at) compiled = { at: snap.at, cal: BCAL.compileCalendar({ ...snap.calendar, defaultMode: "business" }) };
+    return compiled.cal;
+  });
+  companySource.start();
+}
+
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
 const agentChannels = agentApi.register(app, {

@@ -159,11 +159,20 @@ test("SLA-Standardwerte: Verwaltung setzt sie, neue Tickets rechnen damit", asyn
   assert.equal(t.slaHours.responseHours, 2);
 });
 
-test("Signatur: Länge begrenzt, wird gespeichert und zurückgeliefert", async () => {
-  assert.equal((await call("PUT", "/api/settings/signature", { body: { signature: "x".repeat(1001) } })).status, 400);
-  const r = await call("PUT", "/api/settings/signature", { body: { signature: "Anna Schmidt\nService Desk" } });
-  assert.equal(r.status, 200);
-  assert.equal((await call("GET", "/api/settings")).data.signature, "Anna Schmidt\nService Desk");
+test("Signatur: kommt aus settings › Unternehmen, der frühere tickets-Text bleibt nur Rückfall", async () => {
+  const settings = require("../lib/settings");
+  const { getDb } = require("../lib/db");
+  // Ändern geht hier nicht mehr
+  assert.equal((await call("PUT", "/api/settings/signature", { body: { signature: "Anna Schmidt\nService Desk" } })).status, 410);
+  // Früherer eigener Text, settings noch ohne Signatur → Rückfall mit Quelle
+  settings.setSignature(getDb(), "Alt\nService Desk", "test");
+  let sig = (await call("GET", "/api/settings")).data.signature;
+  assert.deepEqual(sig, { text: "Alt\nService Desk", source: "tickets-alt" });
+  // settings kennt eine Signatur → sie gilt
+  settings.setCompanySnapshot(getDb(), { at: Date.now(), signature: "Beispiel IT\n{{techniker.name}}", calendar: null, address: {} });
+  sig = (await call("GET", "/api/settings")).data.signature;
+  assert.deepEqual(sig, { text: "Beispiel IT\n{{techniker.name}}", source: "settings" });
+  getDb().prepare("DELETE FROM settings WHERE key IN (?, ?)").run(settings.KEYS.companySnapshot, settings.KEYS.signature);
 });
 
 test("Monatsbericht automatisch versenden: Vorgabe aus, nur Administratoren schalten um (Paket Q)", async () => {

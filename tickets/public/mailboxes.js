@@ -243,7 +243,7 @@ function openMailboxDialog(existing) {
           ${field('<label for="mb-team">Team</label>', `<select id="mb-team">${teamOptionsHtml(m.teamId || "")}</select>`)}
           ${field('<label for="mb-cat">Kategorie</label>', `<select id="mb-cat"><option value="">— Vorgabe (Störung) —</option>${mailboxCategories.map((c) => opt(c.name, c.name, m.defaultCategory === c.name)).join("")}</select>`)}
           ${field('<label for="mb-prio">Priorität</label>', `<select id="mb-prio"><option value="">— Vorgabe (Normal) —</option>${mailboxData.priorities.map((p) => opt(p, `${PRIORITY_SIGN[p] || ""} ${PRIORITY_LABELS[p]}`.trim(), m.defaultPriority === p)).join("")}</select>`)}
-          ${field('<label for="mb-sig">Signatur dieses Postfachs</label>', `<textarea id="mb-sig" rows="3" maxlength="1000" placeholder="Leer = allgemeine Signatur">${escapeHtml(m.signature || "")}</textarea>`, '<span class="hint">Steht unter jeder Mail an den Melder, wenn das Ticket über dieses Postfach kam. Platzhalter wie in der allgemeinen Signatur.</span>')}
+          ${field('<label for="mb-sig">Signatur dieses Postfachs</label>', `<textarea id="mb-sig" rows="3" maxlength="1000" placeholder="Leer = Signatur aus Einstellungen › Unternehmen">${escapeHtml(m.signature || "")}</textarea>`, '<span class="hint">Steht unter jeder Mail an den Melder, wenn das Ticket über dieses Postfach kam. Platzhalter wie in der allgemeinen Signatur.</span>')}
         </div>
       </fieldset>
       <label class="switch-line is-full"><input type="checkbox" role="switch" id="mb-active" ${m.active ? "checked" : ""}> Aktiv (wird abgerufen, nimmt Mails an)</label>

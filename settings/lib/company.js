@@ -10,7 +10,7 @@ function emptyCompany() {
     // Datenschutzerklaerung-URL (Bugfix 2026-09-24): fuer den Fuss des Kundenportals -- ohne
     // gesetzte URL bleibt dort einfach kein Link.
     privacyUrl: "",
-    timezone: "Europe/Berlin", hours: defaultHours(), senderName: "", signature: "",
+    timezone: "Europe/Berlin", hours: defaultHours(), holidayState: "BW", freeDays: [], senderName: "", signature: "",
   };
 }
 

@@ -1,4 +1,10 @@
-// Geschäftszeiten-Kalender für die SLA-Uhr (Paket „SLA mit Geschäftszeiten und Feiertagen").
+// Geschäftszeiten-Kalender (Paket „SLA mit Geschäftszeiten und Feiertagen", seit Welle 2 der
+// Vereinfachung 2026-11-18 firmenweit): Quelle der Geschäftszeiten, des Bundeslands und der eigenen
+// freien Tage ist settings › Unternehmen. Die Apps holen sie über GET /api/internal/company
+// (Feld `calendar`, client/stack-company.js) und rechnen hier.
+//
+// KANONISCHE DATEI: settings/client/business-calendar.js. Byteidentische Kopien liegen unter
+// tickets/lib/ und doku/lib/ (Drift-Test settings/test/client-copies.test.js). Nur hier ändern.
 //
 // Alles hier ist reine Rechnung ohne Datenbank und ohne externe Dienste:
 //   - Zeitzone fest Europe/Berlin. Die Sommerzeit wird aus der EU-Regel abgeleitet (letzter
@@ -337,8 +343,31 @@ function businessMsBetween(aMs, bMs, cal) {
   return sum;
 }
 
+// --- Unternehmen (settings) → Kalender ----------------------------------------------------------
+// settings speichert je Wochentag { closed, from, to, from2?, to2? } unter mon … sun, dazu
+// holidayState und freeDays. Daraus wird die Speicherform oben (ohne defaultMode — welcher Kalender
+// für Tickets OHNE Vertrag gilt, entscheidet tickets selbst).
+const COMPANY_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+function fromCompany(company) {
+  const c = company && typeof company === "object" ? company : {};
+  const src = c.hours && typeof c.hours === "object" ? c.hours : {};
+  const hours = {};
+  COMPANY_DAYS.forEach((key, i) => {
+    const h = src[key] && typeof src[key] === "object" ? src[key] : { closed: true };
+    const blocks = [];
+    if (!h.closed) {
+      if (h.from && h.to) blocks.push([h.from, h.to]);
+      if (h.from2 && h.to2) blocks.push([h.from2, h.to2]);
+    }
+    hours[i + 1] = blocks;
+  });
+  const state = STATES[c.holidayState] ? c.holidayState : DEFAULT_STATE;
+  const days = Array.isArray(c.freeDays) ? c.freeDays.map((d) => ({ from: d.from, to: d.to || d.from, label: d.label || "" })) : [];
+  return { hours, state, days };
+}
+
 module.exports = {
-  STATES, DEFAULT_STATE, MODES, DEFAULT_HOURS, WEEKDAY_LABELS, HOUR, DAY,
+  STATES, DEFAULT_STATE, MODES, DEFAULT_HOURS, WEEKDAY_LABELS, HOUR, DAY, COMPANY_DAYS, fromCompany,
   easterSunday, holidaysOf, holidayList, parseCalendarInput, compileCalendar, defaultCalendar, defaultInput,
   addBusinessMs, businessMsBetween, isFreeDay, intervalsOfDay, offsetAt, localToUtc, localParts, validIsoDay, fmtHm, parseHm,
 };

@@ -936,7 +936,7 @@ async function rmmPowerConfirm(d, message) {
     message,
     d.servers ? `Darunter ${d.servers} Server/DC: ${d.serverNames.join(", ")}${d.servers > d.serverNames.length ? " …" : ""}.` : "",
     d.skippedServers ? `${d.skippedServers} Server/DC werden ausgelassen.` : "",
-    d.businessHours ? "Achtung: Es ist Geschäftszeit (Mo–Fr 7–18 Uhr) — angemeldete Benutzer verlieren ungesicherte Arbeit." : "",
+    d.businessHours ? "Achtung: Es ist Geschäftszeit (laut Einstellungen › Unternehmen) — angemeldete Benutzer verlieren ungesicherte Arbeit." : "",
     d.delayMinutes ? `Start in ${d.delayMinutes} min; bis dahin lässt sich der Lauf abbrechen.` : "Start sofort, ohne Vorlauf.",
     d.overrideBrake ? "Die Neustart-Bremse wird dafür aufgehoben (Recht „Massen-Neustarts ohne Obergrenze“)." : "",
     `Zur Bestätigung ${d.total} eintippen:`,

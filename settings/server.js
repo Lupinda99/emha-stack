@@ -46,6 +46,7 @@ const { createAudit, listAudit } = require("./lib/audit");
 const auditCentral = require("./lib/audit-central");
 const { createCollector } = require("./lib/audit-collector");
 const { getCompany, saveCompany, brandInfo, getLogo, logoInfo, saveLogo, deleteLogo } = require("./lib/company");
+const BC = require("./client/business-calendar");
 const { checkLogo } = require("./client/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
@@ -605,7 +606,9 @@ function createApp(options = {}) {
 
   app.get("/api/internal/company", (req, res) => {
     const { configured, ...company } = getCompany(db);
-    res.json({ ...company, configured, ...brandInfo() });
+    // `calendar`: Geschäftszeiten, Bundesland und freie Tage in der Rechenform von
+    // client/business-calendar.js — tickets (SLA) und doku (Geschäftszeit-Hinweis) lesen nur sie.
+    res.json({ ...company, configured, calendar: BC.fromCompany(company), ...brandInfo() });
   });
 
   // Bugfix 2026-09-24: einziges Feld statt der ganzen Firma -- das Kundenportal bekommt nie
@@ -652,7 +655,16 @@ function createApp(options = {}) {
   });
 
   // --- Oberfläche: Admin ----------------------------------------------------------------------------
-  app.get("/api/company", requireAdmin, (req, res) => res.json({ company: getCompany(db), brand: brandInfo(), logo: logoInfo(db) }));
+  // Zur Kontrolle in der Oberfläche: Länderliste und die gesetzlichen Feiertage dieses und des
+  // nächsten Jahres im gewählten Bundesland.
+  function holidaysPayload(state) {
+    const year = new Date().getFullYear();
+    return { states: BC.STATES, list: { [year]: BC.holidayList(year, state), [year + 1]: BC.holidayList(year + 1, state) } };
+  }
+  app.get("/api/company", requireAdmin, (req, res) => {
+    const company = getCompany(db);
+    res.json({ company, brand: brandInfo(), logo: logoInfo(db), holidays: holidaysPayload(company.holidayState) });
+  });
 
   // Logo des IT-Betriebs (Paket A des Ausbau-Playbooks): Oberfläche + interner Lesepfad für PDFs.
   const sendLogo = (res, logo) => {
@@ -678,14 +690,18 @@ function createApp(options = {}) {
   });
 
   app.put("/api/company", requireAdmin, (req, res) => {
-    const v = V.validateCompany(req.body);
-    if (v.errors) return badRequest(res, v.errors);
     const before = getCompany(db);
+    // Ältere Oberflächen schicken Feiertagsfelder nicht mit — dann bleiben die gespeicherten.
+    const body = { ...(req.body || {}) };
+    if (body.holidayState === undefined) body.holidayState = before.holidayState;
+    if (body.freeDays === undefined) body.freeDays = before.freeDays;
+    const v = V.validateCompany(body);
+    if (v.errors) return badRequest(res, v.errors);
     const saved = saveCompany(db, v.value, actorOf(req));
     const { configured: _b, ...b } = before;
     const { configured: _a, ...a } = saved;
     audit(req, { action: "company.update", target: "Unternehmen", before: b, after: a });
-    res.json({ company: saved, brand: brandInfo() });
+    res.json({ company: saved, brand: brandInfo(), holidays: holidaysPayload(saved.holidayState) });
   });
 
   function mailView() {

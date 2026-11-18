@@ -81,3 +81,22 @@ test("Geschäftszeit: Mo–Fr 7–18 Uhr deutscher Zeit", () => {
   assert.equal(g.businessHours(new Date("2026-09-27T10:00:00Z")), false);  // So
   assert.equal(g.businessHours(new Date("2026-09-28T04:30:00Z")), false);  // Mo 06:30 MESZ
 });
+
+test("Geschäftszeit aus settings › Unternehmen: Zeiten und Feiertage von dort, ohne Stand die Faustregel", () => {
+  const BC = require("./business-calendar");
+  const company = { hours: { mon: { closed: false, from: "08:00", to: "12:00" }, tue: { closed: false, from: "08:00", to: "17:00" }, wed: { closed: true }, thu: { closed: true }, fri: { closed: false, from: "08:00", to: "15:00" }, sat: { closed: true }, sun: { closed: true } }, holidayState: "BW", freeDays: [] };
+  const cal = BC.compileCalendar({ ...BC.fromCompany(company), defaultMode: "business" });
+  g.setBusinessCalendarSource(() => cal);
+  try {
+    assert.equal(g.businessHours(new Date("2026-09-28T08:00:00Z")), true);   // Mo 10:00 MESZ
+    assert.equal(g.businessHours(new Date("2026-09-28T11:00:00Z")), false);  // Mo 13:00 — nach 12:00 geschlossen
+    assert.equal(g.businessHours(new Date("2026-09-30T08:00:00Z")), false);  // Mi geschlossen
+    assert.equal(g.businessHours(new Date("2026-10-02T13:30:00Z")), false);  // Fr 15:30 — settings schließt um 15:00
+    assert.equal(g.businessHours(new Date("2026-11-02T09:00:00Z")), true);   // Mo 10:00 MEZ
+    assert.equal(g.businessHours(new Date("2026-06-04T07:00:00Z")), false);  // Do Fronleichnam (BW) — ohnehin zu
+    assert.equal(g.businessHours(new Date("2026-11-03T09:00:00Z")), true);   // Di 10:00 MEZ
+  } finally {
+    g.setBusinessCalendarSource(null);
+  }
+  assert.equal(g.businessHours(new Date("2026-09-28T11:00:00Z")), true);     // wieder Faustregel
+});

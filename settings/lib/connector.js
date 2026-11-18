@@ -9,6 +9,7 @@
 //     m365: { tenantId, clientId, mailbox, inbound, clientSecretEnc? } }
 // Die *Enc-Felder verlassen dieses Modul nie; publicConfig() ersetzt sie durch { set: true }.
 "use strict";
+const { renderSignature } = require("../client/stack-company");
 const { serviceFetch } = require("./service-auth");
 const { kvGet, kvSet } = require("./db");
 const secrets = require("./secrets");
@@ -211,8 +212,10 @@ function fromHeader(cfg, company) {
   return name ? { name: name.replace(/["\r\n]/g, ""), address: addr } : addr;
 }
 
+// Die Signatur aus Unternehmen kann Techniker-Platzhalter tragen (tickets füllt sie selbst). Wer hier
+// signature:true schickt, kennt keinen Techniker: Zeilen nur aus Platzhaltern fallen weg.
 function withSignature(text, company) {
-  const sig = String((company && company.signature) || "").trim();
+  const sig = renderSignature(String((company && company.signature) || ""), {}).trim();
   return sig ? `${text}\n\n-- \n${sig}` : text;
 }
 

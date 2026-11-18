@@ -557,15 +557,16 @@ function validateSlaDefaults(body) {
   return { value: out };
 }
 
-// Geschäftszeiten-Kalender der Verwaltung (lib/business-calendar.js prüft Uhrzeiten, Bundesland, freie Tage).
+// Kalender der SLA-Uhr für Tickets ohne Vertrag (Geschäftszeiten oder 24/7). Zeiten, Bundesland und
+// freie Tage kommen aus settings › Unternehmen — wer sie hier mitschickt, bekommt einen klaren Fehler.
 function validateSlaCalendar(body) {
-  return BC.parseCalendarInput(body);
-}
-
-function validateSignature(body) {
   const b = body || {};
-  if (tooLong(b.signature, LIMITS.signature)) return { error: `Signatur darf höchstens ${LIMITS.signature} Zeichen haben` };
-  return { value: { signature: str(b.signature, LIMITS.signature) } };
+  if (b.hours !== undefined || b.state !== undefined || b.days !== undefined) {
+    return { error: "Geschäftszeiten, Bundesland und freie Tage pflegt Einstellungen › Unternehmen" };
+  }
+  const defaultMode = b.defaultMode == null || b.defaultMode === "" ? "24x7" : String(b.defaultMode);
+  if (!BC.MODES.includes(defaultMode)) return { error: "Kalender für Tickets ohne Vertrag: Geschäftszeiten oder 24/7" };
+  return { value: { defaultMode } };
 }
 
 // Tätigkeit (Zeiteintrag). Ohne `existing` ist es eine neue Tätigkeit; mit `existing` (die
@@ -908,7 +909,7 @@ module.exports = {
   STATUSES, PRIORITIES, CATEGORY_SUGGESTIONS, TAG_COLORS, LIMITS, LINK_KINDS, SOURCES, PORTAL_MODES,
   validateBulk, validateLink, validateMerge, validateRecurring, validateAutomation, validatePublicReply,
   validateCustomer, validateContract, validateTicket, validateTicketPatch, validateComment, validateTimeEntry, validatePublicForm,
-  validateTag, validateCategory, validateTemplate, validateChecklistText, validateSlaDefaults, validateSlaCalendar, validateSignature, idList,
+  validateTag, validateCategory, validateTemplate, validateChecklistText, validateSlaDefaults, validateSlaCalendar, idList,
   validateTeamMembers,
   validateMaterial, MATERIAL_UNITS,
   LOCATIONS, SUBJECT_KINDS,

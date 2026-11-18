@@ -5487,29 +5487,16 @@ const CAL_WEEKDAYS = [[1, "Montag"], [2, "Dienstag"], [3, "Mittwoch"], [4, "Donn
 function calBlocksToText(blocks) {
   return (blocks || []).map(([a, b]) => `${a}–${b}`).join(", ");
 }
-// „08:00–12:00, 13:00-17:00“ → [["08:00","12:00"],["13:00","17:00"]]; leer = geschlossen. Die genaue
-// Prüfung (Reihenfolge, Überschneidung) macht der Server; hier nur die Form, damit der Fehler am Feld steht.
-function calTextToBlocks(text, label) {
-  const t = String(text || "").trim();
-  if (!t) return { blocks: [] };
-  const blocks = [];
-  for (const part of t.split(",")) {
-    const m = /^\s*(\d{1,2}):(\d{2})\s*(?:-|–|—|bis)\s*(\d{1,2}):(\d{2})\s*$/.exec(part);
-    if (!m) return { error: `${label}: „${part.trim()}“ ist kein Zeitblock (Beispiel 08:00–17:00).` };
-    const pad = (h, min) => `${String(h).padStart(2, "0")}:${min}`;
-    blocks.push([pad(m[1], m[2]), pad(m[3], m[4])]);
-  }
-  return { blocks };
+// Adresse in den Einstellungen (settings) — Firmenangaben pflegt nur settings › Unternehmen.
+function settingsHref(hash) {
+  return window.stack && typeof window.stack.url === "function" ? `${window.stack.url("settings")}/${hash}` : "#";
 }
-let calDayCounter = 0;
-function calDayRowHtml(d) {
-  const n = ++calDayCounter;
-  return `<div class="field-row" data-cal-day>
-    ${field(`<label for="cal-d-from-${n}">Von</label>`, `<input id="cal-d-from-${n}" type="date" data-f="from" value="${escapeHtml(d.from || "")}">`)}
-    ${field(`<label for="cal-d-to-${n}">Bis (optional)</label>`, `<input id="cal-d-to-${n}" type="date" data-f="to" value="${escapeHtml(d.to && d.to !== d.from ? d.to : "")}">`)}
-    ${field(`<label for="cal-d-label-${n}">Bezeichnung</label>`, `<input id="cal-d-label-${n}" data-f="label" maxlength="80" placeholder="z. B. Heiligabend" value="${escapeHtml(d.label || "")}">`)}
-    <div class="field"><button type="button" class="btn btn-ghost btn-sm" data-cal-remove>Entfernen</button></div>
-  </div>`;
+// „aus Unternehmen übernommen · ändern ↗“ samt Stand; bei einem Rückfall steht der Grund dabei.
+function companySourceHtml(source, at) {
+  const link = `<a href="${escapeHtml(settingsHref("#/unternehmen"))}">ändern ↗</a>`;
+  if (source === "settings") return `<p class="muted">✓ Aus Einstellungen › Unternehmen übernommen${at ? ` (Stand ${escapeHtml(fmtDate(at))})` : ""} · ${link}</p>`;
+  if (source === "tickets-alt") return `<p class="callout">! Einstellungen › Unternehmen war noch nicht erreichbar bzw. ist leer — bis dahin gilt der frühere Wert aus dem Service Desk. ${link}</p>`;
+  return `<p class="callout">! Noch nichts aus Einstellungen › Unternehmen übernommen — es gilt die Vorgabe. ${link}</p>`;
 }
 function calHolidaysHtml(calCfg) {
   const years = Object.keys(calCfg.holidays || {}).sort();
@@ -5527,7 +5514,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     return;
   }
   const needs = (...secs) => secs.some((s) => sections.includes(s));
-  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, slaCalendar: { hours: {}, state: "BW", days: [], defaultMode: "24x7", states: {}, holidays: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14, alerts: null, aiTriage: null };
+  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, slaCalendar: { hours: {}, state: "BW", days: [], defaultMode: "24x7", states: {}, holidays: {}, source: "vorgabe" }, mail: { inbound: {}, outbound: {} }, signature: { text: "", source: "leer" }, reportMonthlyAuto: false, reopenWindowDays: 14, alerts: null, aiTriage: null };
   const [cats, tags, templates, cfg, plans, rules] = await Promise.all([
     needs("cat", "team", "tag", "tpl") ? api("/api/categories") : { categories: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/tags") : { tags: [] },
@@ -5673,25 +5660,18 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="slacal">
       <h2>Geschäftszeiten und Feiertage</h2>
-      <p class="muted">Für Verträge mit dem Kalender „Geschäftszeiten“: die SLA-Uhr läuft nur in diesen Zeiten, nicht am Wochenende, an Feiertagen und an freien Tagen. Zeitzone Europe/Berlin (fest). Änderungen wirken auf neue Tickets, auf Prioritäts- und Vertragswechsel und auf die Restzeit-Anzeige; schon berechnete Fristen bleiben stehen.</p>
-      <form id="slacal-form" class="stack">
-        <fieldset class="field-group"><legend>Geschäftszeiten je Wochentag</legend>
-          <div class="table-wrap"><table class="data-table"><caption class="sr-only">Geschäftszeiten je Wochentag</caption>
-            <thead><tr><th scope="col">Wochentag</th><th scope="col">Zeitblöcke</th></tr></thead>
-            <tbody>${CAL_WEEKDAYS.map(([wd, name]) => `<tr><th scope="row">${name}</th><td><input id="cal-h-${wd}" maxlength="90" autocomplete="off" placeholder="geschlossen" aria-label="${name}: Zeitblöcke" value="${escapeHtml(calBlocksToText((cfg.slaCalendar.hours || {})[wd]))}"></td></tr>`).join("")}</tbody>
-          </table></div>
-          <p class="hint">Mehrere Blöcke mit Komma trennen, zum Beispiel 08:00–12:00, 13:00–17:00. Leer heißt geschlossen.</p>
-        </fieldset>
+      <p class="muted">Für Verträge mit dem Kalender „Geschäftszeiten“: die SLA-Uhr läuft nur in diesen Zeiten, nicht am Wochenende, an Feiertagen und an freien Tagen. Schon berechnete Fristen bleiben bei einer Änderung stehen.</p>
+      ${companySourceHtml(cfg.slaCalendar.source, cfg.slaCalendar.at)}
+      <dl class="facts">
+        ${CAL_WEEKDAYS.map(([wd, name]) => `<div><dt>${name}</dt><dd>${escapeHtml(calBlocksToText((cfg.slaCalendar.hours || {})[wd]) || "geschlossen")}</dd></div>`).join("")}
+        <div><dt>Bundesland</dt><dd>${escapeHtml((cfg.slaCalendar.states || {})[cfg.slaCalendar.state] || cfg.slaCalendar.state || "")}</dd></div>
+        <div><dt>Eigene freie Tage</dt><dd>${(cfg.slaCalendar.days || []).length ? (cfg.slaCalendar.days || []).map((d) => escapeHtml(`${fmtDay(d.from)}${d.to && d.to !== d.from ? `–${fmtDay(d.to)}` : ""}${d.label ? ` ${d.label}` : ""}`)).join("<br>") : "keine"}</dd></div>
+      </dl>
+      <details id="cal-holidays"><summary>Gesetzliche Feiertage ansehen</summary><div id="cal-holidays-body">${calHolidaysHtml(cfg.slaCalendar)}</div></details>
+      <form id="slacal-form" class="stack mt-3">
         <div class="field-row">
-          ${field(`<label for="cal-state">Bundesland (gesetzliche Feiertage)</label>`, `<select id="cal-state">${Object.entries(cfg.slaCalendar.states || {}).map(([code, name]) => `<option value="${code}" ${cfg.slaCalendar.state === code ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select>`, `<span class="hint">Feste und bewegliche Feiertage (Ostern, Pfingsten, Fronleichnam …) werden berechnet, ohne externen Dienst.</span>`)}
           ${field(`<label for="cal-default">Kalender für Tickets ohne Vertrag</label>`, `<select id="cal-default"><option value="24x7" ${cfg.slaCalendar.defaultMode !== "business" ? "selected" : ""}>24/7 (rund um die Uhr)</option><option value="business" ${cfg.slaCalendar.defaultMode === "business" ? "selected" : ""}>Geschäftszeiten</option></select>`, `<span class="hint">Verträge wählen ihren Kalender selbst.</span>`)}
         </div>
-        <fieldset class="field-group"><legend>Eigene freie Tage</legend>
-          <div id="cal-days-list" class="stack">${(cfg.slaCalendar.days || []).map((d) => calDayRowHtml(d)).join("")}</div>
-          <div class="toolbar"><button type="button" class="btn btn-ghost btn-sm" id="cal-day-add">${PLUS_ICON} Freien Tag hinzufügen</button></div>
-          <p class="hint">Zum Beispiel 24.12. und 31.12. oder Betriebsurlaub als Zeitraum. „Bis“ leer heißt nur dieser Tag.</p>
-        </fieldset>
-        <details id="cal-holidays"><summary>Gesetzliche Feiertage ansehen</summary><div id="cal-holidays-body">${calHolidaysHtml(cfg.slaCalendar)}</div></details>
         <p class="field-error form-error" hidden></p>
         ${autosaveNoteHtml("slacal-status")}
       </form>
@@ -5699,23 +5679,13 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="mail">
       <h2>E-Mail-Konto</h2>
-      <p class="muted">Versand und Eingang laufen über den zentralen E-Mail-Konnektor in den <a href="#" data-link="app:settings">Einstellungen</a>. Ein eigenes Konto, das die Administration auf dem Server eingerichtet hat, hat Vorrang; es lässt sich hier bewusst nicht ändern oder anzeigen.</p>
-      <dl class="facts">
-        <div><dt>Versand</dt><dd>${cfg.mail.outbound.configured ? `<span class="status-ok">✓ eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}</span>` : '<span class="status-unknown">– nicht eingerichtet</span>'}</dd></div>
-        <div><dt>Eigener Eingang (IMAP)</dt><dd>${cfg.mail.inbound.configured ? `<span class="status-ok">✓ eingerichtet</span> <span class="muted">${escapeHtml(cfg.mail.inbound.user || "")} auf ${escapeHtml(cfg.mail.inbound.host || "")}:${cfg.mail.inbound.port}${cfg.mail.inbound.secure ? ", TLS" : ""}, Ordner ${escapeHtml(cfg.mail.inbound.folder || "INBOX")}</span>` : '<span class="status-unknown">– nicht eingerichtet</span>'}</dd></div>
-        <div><dt>Abruf</dt><dd>${cfg.mail.inbound.configured ? "alle 60 Sekunden, nur ungelesene Nachrichten; gelesen markiert, nie gelöscht" : "aus"}</dd></div>
-      </dl>
-      ${cfg.mail.inbound.configured ? "" : `<p class="callout mt-3">Eingehende Mails übernimmt sonst der zentrale Konnektor (Schalter „Eingehende Mails als Tickets übernehmen“ in den Einstellungen). Ein eigenes Konto für Eingang oder Versand richtet die Administration auf dem Server ein. Die Schritte stehen im Handbuch unter „Einstellungen“.</p>`}
+      <p>${cfg.mail.outbound.configured ? `<span class="status-ok">✓ Versand eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}${cfg.mail.inbound.configured ? ` · eigener Eingang ${escapeHtml(cfg.mail.inbound.user || "")}` : ""}</span>` : '<span class="status-unknown">– Versand nicht eingerichtet</span>'} · <a href="${escapeHtml(settingsHref("#/email"))}">E-Mail-Konnektor ↗</a></p>
     </section>
 
     <section class="card admin-sec" data-sec="sig">
       <h2>Signatur</h2>
-      <p class="muted">Steht unter jeder E-Mail an den Melder (Eingangsbestätigung, Antwort, Lösungsmeldung), abgetrennt durch eine Trennzeile.</p>
-      <form id="sig-form" class="stack">
-        ${field(`<label for="sig-text">Signatur</label>`, `<textarea id="sig-text" rows="4" maxlength="1000" placeholder="Beispiel IT · Service Desk · 0731 000000">${escapeHtml(cfg.signature || "")}</textarea>`, `<span class="hint">Höchstens 1000 Zeichen. Platzhalter: <code>{{techniker.name}}</code>, <code>{{techniker.email}}</code>, <code>{{techniker.telefon}}</code>, <code>{{techniker.mobil}}</code> — gefüllt mit der antwortenden bzw. zuständigen Person; Telefon/Mobil nur, wenn sie es in „Mein Profil“ freigegeben hat. Eine Zeile, deren Platzhalter alle leer bleiben, fällt weg.</span>`)}
-        <p class="field-error form-error" hidden></p>
-        ${autosaveNoteHtml("sig-status")}
-      </form>
+      <p class="muted">Steht unter jeder E-Mail an den Melder (Eingangsbestätigung, Antwort, Lösungsmeldung). Ein Postfach mit eigener Signatur ersetzt sie (E-Mail-Eingang → Postfach). Platzhalter wie <code>{{techniker.name}}</code> füllt der Service Desk mit der antwortenden Person.</p>
+      ${cfg.signature.source === "leer" ? `<p class="callout">! Noch keine Signatur hinterlegt. <a href="${escapeHtml(settingsHref("#/unternehmen"))}">In Einstellungen › Unternehmen anlegen ↗</a></p>` : `${companySourceHtml(cfg.signature.source === "settings" ? "settings" : "tickets-alt", null)}<pre>${escapeHtml(cfg.signature.text || "")}</pre>`}
     </section>
 
     <section class="card admin-sec" data-sec="reopen">
@@ -5837,44 +5807,12 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
   });
 
   const calForm = view.querySelector("#slacal-form");
-  if (calForm) {
-    const daysList = calForm.querySelector("#cal-days-list");
-    const changed = () => calForm.dispatchEvent(new Event("input", { bubbles: true }));
-    const wireRemove = (row) => row.querySelector("[data-cal-remove]").addEventListener("click", () => { row.remove(); changed(); });
-    daysList.querySelectorAll("[data-cal-day]").forEach(wireRemove);
-    calForm.querySelector("#cal-day-add").addEventListener("click", () => {
-      daysList.insertAdjacentHTML("beforeend", calDayRowHtml({}));
-      const row = daysList.lastElementChild;
-      wireRemove(row);
-      row.querySelector("input").focus();
-    });
-    const readCal = () => {
-      const hours = {};
-      for (const [wd, name] of CAL_WEEKDAYS) {
-        const r = calTextToBlocks(calForm.querySelector(`#cal-h-${wd}`).value, name);
-        if (r.error) return { error: r.error };
-        hours[wd] = r.blocks;
-      }
-      const days = [];
-      for (const row of daysList.querySelectorAll("[data-cal-day]")) {
-        const [from, to, label] = ["from", "to", "label"].map((k) => row.querySelector(`[data-f="${k}"]`).value.trim());
-        if (!from && !to && !label) continue;
-        if (!from) return { error: "Eigene freie Tage: das Datum „Von“ fehlt." };
-        days.push({ from, to: to || from, label });
-      }
-      return { body: { hours, state: calForm.querySelector("#cal-state").value, days, defaultMode: calForm.querySelector("#cal-default").value } };
-    };
-    wireAutosaveForm(calForm, {
-      statusEl: view.querySelector("#slacal-status"),
-      validate: () => formValidityMessage(calForm) || readCal().error || "",
-      save: async () => {
-        const r = readCal();
-        if (r.error) throw new Error(r.error);
-        const res = await api("/api/settings/sla-calendar", { method: "PUT", body: r.body });
-        calForm.querySelector("#cal-holidays-body").innerHTML = calHolidaysHtml(res.slaCalendar);
-      },
-    });
-  }
+  if (calForm) wireAutosaveForm(calForm, {
+    statusEl: view.querySelector("#slacal-status"),
+    save: async () => {
+      await api("/api/settings/sla-calendar", { method: "PUT", body: { defaultMode: calForm.querySelector("#cal-default").value } });
+    },
+  });
 
   const reopenForm = view.querySelector("#reopen-form");
   if (reopenForm) wireAutosaveForm(reopenForm, {
@@ -5896,14 +5834,6 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     },
   });
 
-  const sigForm = view.querySelector("#sig-form");
-  wireAutosaveForm(sigForm, {
-    statusEl: view.querySelector("#sig-status"),
-    validate: () => formValidityMessage(sigForm),
-    save: async () => {
-      await api("/api/settings/signature", { method: "PUT", body: { signature: document.getElementById("sig-text").value } });
-    },
-  });
   // Die Seiten aus dem Mehr-Menü zeigen je nur ihre Abschnitte (Kategorien/Tags/Vorlagen,
   // Automationen, Wartungspläne, E-Mail, Einstellungen). Gebaut und verdrahtet wird alles wie
   // bisher; was nicht zur Seite gehört, fällt danach wieder heraus.
