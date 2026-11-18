@@ -55,6 +55,7 @@ test("Dockerfile jeder App kopiert lib/ ins Image", () => {
   for (const app of APPS) {
     const file = path.join(root, app, "Dockerfile");
     if (!fs.existsSync(file)) continue;
-    assert.match(fs.readFileSync(file, "utf8"), /^COPY lib \.\/lib\s*$/m, `${app}/Dockerfile: COPY lib ./lib`);
+    // COPY . . + .dockerignore (Architektur-Review S3): lib/log-scrub.js darf nicht ausgeschlossen sein.
+    assert.ok(require("./lib/docker-context").inImage(app, "lib/log-scrub.js"), `${app}: lib/log-scrub.js fehlt im Image`);
   }
 });

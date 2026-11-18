@@ -1,0 +1,57 @@
+# Build-Kontext dieser App: das Dockerfile kopiert mit `COPY . .` alles, was hier NICHT steht
+# (Architektur-Review S3, 2026-11-18). Neue Laufzeitdateien landen damit automatisch im Image.
+# Hier steht, was nie hinein darf: Secrets, Laufzeitdaten, Sicherungen, Protokolle, Tests.
+# Gleicher Grundblock in jeder App, geprüft von scripts/test/dockerfiles.test.js.
+
+# Werkzeug und Versionsverwaltung
+.git
+.gitignore
+.dockerignore
+Dockerfile
+
+# Abhängigkeiten entstehen im Build (npm ci), nie aus dem Arbeitsbaum
+node_modules
+**/node_modules
+
+# Secrets
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.key
+**/*.p12
+**/*.pfx
+**/*private*.pem
+
+# Laufzeitdaten, lokale Datenbanken, Uploads (liegen in Docker-Volumes)
+uploads
+**/*.sqlite
+**/*.sqlite3
+**/*.sqlite-*
+**/*.db
+**/*.db-*
+
+# Sicherungen und Protokolle
+backups
+**/*.bak
+**/*.bak-*
+**/*.orig
+**/*.sql.gz
+**/*.tar.gz
+**/*.dump
+**/*.log
+**/npm-debug.log*
+
+# Tests und Entwicklungswerkzeuge (die CI hängt Tests aus dem Arbeitsbaum ein)
+test
+tests
+**/*.test.js
+test-db.js
+dev
+coverage
+
+# Kein versioniertes data/ in dieser App: ein solcher Ordner wären lokale Laufzeitdaten
+data
+
+# Agent-Beschreibungen für die Website-Produktion, keine Laufzeitdateien
+agents

@@ -211,11 +211,10 @@ test("Hinweis oben: abgeschaltete Kanäle mit Grund, Wort „abgeschaltet“ und
   assert.equal(UI.alertsHtml([channel()], ctx), "");
 });
 
-test("Seite: Reiterkopf lädt chat.js nicht vorab, Cache-Marke ist hochgezählt", () => {
+test("Seite: Reiterkopf lädt chat.js nicht vorab, beide mit Cache-Kennung", () => {
   const index = read("index.html");
   assert.doesNotMatch(index, /chat\.js/, "chat.js wird erst beim Öffnen des Reiters geladen");
-  // Ab Welle C hochgezählt (spätere Wellen zählen weiter, z. B. 20261002-wD).
-  const v = /\/app\.js\?v=(\d{8})-[A-Za-z0-9]+"/.exec(index);
-  assert.ok(v && v[1] >= "20261002", "app.js-Version aus Welle C oder später");
-  assert.match(appJs, /\/chat\.js\?v=20261001-wA/);
+  // Die Kennung setzt der Build ein (?v=__BUILD__, Architektur-Review S4), nicht mehr von Hand.
+  assert.match(index, /\/app\.js\?v=[\w.-]+"/);
+  assert.match(appJs, /\/chat\.js\?v=[\w.-]+"/);
 });

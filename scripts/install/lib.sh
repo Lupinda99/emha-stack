@@ -759,8 +759,11 @@ stack_aktualisieren() {
   dienste="$(printf '%s\n' "$bereiche" | dienste_aus_bereichen)"
   if [ -n "$dienste" ]; then
     schritt "Dienste neu bauen und starten:$dienste"
+    # BUILD_ID: die Git-Kennung des neuen Stands. Die Dockerfiles setzen sie für jedes ?v=__BUILD__
+    # unter public/ ein (Cache-Busting ohne Handpflege, Architektur-Review S4). Dienste ohne
+    # ARG BUILD_ID (remote) ignorieren das Argument mit einer Warnung.
     # shellcheck disable=SC2086
-    compose build -q $dienste
+    compose build -q --build-arg "BUILD_ID=$(git rev-parse --short=12 "$nachher")" $dienste
     # shellcheck disable=SC2086
     compose up -d $dienste
   fi

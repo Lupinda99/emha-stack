@@ -734,7 +734,7 @@
     if (!usersScript) {
       usersScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/users.js?v=20261114-w1b";
+        s.src = "/users.js?v=__BUILD__";
         s.onload = () => resolve(!!window.settingsUsers);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -749,7 +749,7 @@
     if (!rolesScript) {
       rolesScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/roles.js?v=20261113-w1";
+        s.src = "/roles.js?v=__BUILD__";
         s.onload = () => resolve(!!window.settingsRoles);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -772,7 +772,7 @@
     if (!billingScript) {
       billingScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/billing.js?v=20260928-d4";
+        s.src = "/billing.js?v=__BUILD__";
         s.onload = () => resolve(!!window.settingsBilling);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -796,7 +796,7 @@
     if (!chatScript) {
       chatScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/chat.js?v=20261001-wA";
+        s.src = "/chat.js?v=__BUILD__";
         s.onload = () => resolve(!!window.settingsChat);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -819,7 +819,7 @@
     if (!m365Script) {
       m365Script = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/m365.js?v=20261113-w1";
+        s.src = "/m365.js?v=__BUILD__";
         s.onload = () => resolve(!!window.settingsM365);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -843,7 +843,7 @@
     if (!systemScript) {
       systemScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/system.js?v=20261113-w1";
+        s.src = "/system.js?v=__BUILD__";
         s.onload = () => resolve(!!window.settingsSystem);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -1378,7 +1378,7 @@
     if (!protokollScript) {
       protokollScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/protokoll.js?v=20261113-w1";
+        s.src = "/protokoll.js?v=__BUILD__";
         s.onload = () => resolve(!!window.settingsProtokoll);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);

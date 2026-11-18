@@ -239,7 +239,7 @@ test("Autosave-Feld: die Auswahl „Projekt“ speichert sofort wie Zuständig (
   assert.match(app, /getElementById\("td-project"\)\?\.addEventListener\("change"[\s\S]{0,200}patch\(\{ projectId:/);
   assert.match(app, /e\.kind === "project"/);
   const idx = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
-  assert.match(idx, /projects\.js\?v=\d{8}-\w+/);
+  assert.match(idx, /projects\.js\?v=[\w.-]+"/);
   const proj = fs.readFileSync(path.join(__dirname, "..", "public", "projects.js"), "utf8");
   assert.match(proj, /wireAutosaveDialog\(overlay, "#project-form"/);
   assert.doesNotMatch(proj, /(^|[^.\w])(alert|confirm|prompt)\(|onclick=/m);

@@ -201,7 +201,7 @@ test("Chips: Zustand als Zeichen und Wort, nicht nur Farbe; leer ohne Gruppen; H
   assert.equal(UI.chipsHtml({ groups: [], selected: [] }), "");
 });
 
-test("Oberfläche: Filter in Kundenliste, RMM › Kunden und Geräteliste; Skript vor app.js; Dockerfile kennt die Route", () => {
+test("Oberfläche: Filter in Kundenliste, RMM › Kunden und Geräteliste; Skript vor app.js", () => {
   const html = read("public", "index.html");
   assert.ok(html.indexOf("/customer-groups-ui.js") > 0 && html.indexOf("/customer-groups-ui.js") < html.indexOf("/app.js"));
   const app = read("public", "app.js");
@@ -218,7 +218,7 @@ test("Oberfläche: Filter in Kundenliste, RMM › Kunden und Geräteliste; Skrip
   const files = read("public", "device-file-ui.js");
   assert.match(files, /q\.get\("gruppe"\)/);
   assert.match(files, /"group"\]\) if \(f\[k\]\)/);
-  assert.match(read("Dockerfile"), /customer-groups-routes\.js/);
+  // Dass customer-groups-routes.js ins Image kommt, prüft scripts/test/dockerfiles.test.js (COPY . .).
   assert.match(read("server.js"), /require\("\.\/customer-groups-routes"\)\.register/);
   assert.match(read("server.js"), /groupsSync\.pull\(\)/);
 });

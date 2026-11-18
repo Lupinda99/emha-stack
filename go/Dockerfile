@@ -2,13 +2,17 @@ FROM node:24-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js schema.sql seed-demo.js ./
-COPY lib ./lib
-COPY routes ./routes
-COPY data ./data
-COPY test ./test
-COPY public ./public
+# Alles außer dem, was .dockerignore ausschließt (Tests, Daten, Secrets, node_modules) —
+# neue Dateien brauchen keine eigene COPY-Zeile mehr (Architektur-Review S3).
+COPY . .
 RUN mkdir -p /data/uploads/images /data/uploads/files && chown -R node:node /app /data
+# Cache-Busting (Architektur-Review S4): jedes ?v=__BUILD__ unter public/ wird zur Build-Kennung.
+# BUILD_ID setzt stack_aktualisieren (scripts/install/lib.sh) auf den Git-Stand; ohne Angabe
+# (Handbau, CI) nimmt der Build eine Prüfsumme über public/. Kein ?v= mehr von Hand hochzählen.
+ARG BUILD_ID=
+RUN id="${BUILD_ID:-$(find public -type f -exec sha256sum {} + | sort | sha256sum | cut -c1-12)}" \
+ && case "$id" in ""|*[!A-Za-z0-9._-]*) echo "BUILD_ID ungültig: $id" >&2; exit 1 ;; esac \
+ && grep -rlF "__BUILD__" public | xargs -r sed -i "s/__BUILD__/$id/g"
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

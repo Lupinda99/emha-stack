@@ -503,7 +503,7 @@ app.post(
         ]
       );
       const row = result.rows[0];
-      knowEvents.entryChanged("knowledge.created", { id: row.id, title: row.title, category: v.category || "Sonstiges", visibility: vis.visibility, customer_central_id: centralId }, askedBy || "tickets");
+      knowEvents.entryChanged("knowledge.created", { id: row.id, title: row.title, category: v.category || "Sonstiges", visibility: place.visibility, customer_central_id: place.centralId }, askedBy || "tickets");
       res.json({ entry: { id: row.id, title: row.title, url: searchEntryUrl(PUBLIC_BASE_URL, row.id) } });
     } catch (err) {
       console.error("entries/from-ticket insert error", err);

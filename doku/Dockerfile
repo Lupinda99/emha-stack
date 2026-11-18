@@ -8,16 +8,17 @@ WORKDIR /app
 RUN apk add --no-cache font-dejavu
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js agent-api.js request-context.js sync-suggestions.js permissions.js command-state.js feature-flags.js rate-limit.js metrics.js checks.js device-groups.js retention.js rmm-monitor.js rmm-routes.js crypto-fields.js import-scan.js bulk-import.js windows-import.js rmm-import.js device-match.js id-param.js llm-json.js documents.js documents-routes.js assets.js assets-routes.js attachments-routes.js rack-routes.js tools-routes.js central-customers.js data-migrations.js trash.js policies.js policy-store.js policy-routes.js scripts.js scripts-routes.js script-library.js script-library-routes.js job-schedule.js job-engine.js jobs-routes.js hold-routes.js agent-revoke-routes.js command-queue.js patches.js patch-engine.js patch-routes.js flag-routes.js incident-routes.js terminal-routes.js files-routes.js agent-releases.js agent-update-public.pem remote-routes.js software-routes.js network-routes.js rmm-admin-routes.js rmm-report.js rmm-monthly-report-routes.js notification-routes.js customer-groups-routes.js agent-extras.js reboot-requests.js software-inventory.js swupdates.js swupdate-engine.js swupdate-routes.js backups.js backup-engine.js backup-routes.js av.js av-engine.js av-routes.js device-secrets-routes.js snmp-routes.js deadline-reminder-routes.js device-file-routes.js device-merge.js network-plan.js network-plan-routes.js secret-routes.js user-nav-routes.js m365-routes.js agent-lifecycle.js offboarding-routes.js customer-tab-counts.js package-availability.js rmm-overview-routes.js rmm-reconcile-routes.js signing-routes.js automation-routes.js ./
-# Demo-Daten: liegt im Image, damit `docker compose exec doku node seed-demo.js` ohne Mount geht.
-COPY seed-demo.js seed-demo-rmm.js ./
-# Hilfsmodule (z. B. lib/anthropic-guard.js): ohne diese Zeile startet der Container mit MODULE_NOT_FOUND.
-COPY lib ./lib
-# schema.sql ist in migrations/001_baseline.sql aufgegangen (Masterplan Kap. 150).
-COPY migrations ./migrations
-COPY data ./data
-COPY public ./public
+# Alles außer dem, was .dockerignore ausschließt (Tests, Daten, Secrets, node_modules) —
+# neue Dateien brauchen keine eigene COPY-Zeile mehr (Architektur-Review S3).
+COPY . .
 RUN mkdir -p /app/uploads && chown -R node:node /app
+# Cache-Busting (Architektur-Review S4): jedes ?v=__BUILD__ unter public/ wird zur Build-Kennung.
+# BUILD_ID setzt stack_aktualisieren (scripts/install/lib.sh) auf den Git-Stand; ohne Angabe
+# (Handbau, CI) nimmt der Build eine Prüfsumme über public/. Kein ?v= mehr von Hand hochzählen.
+ARG BUILD_ID=
+RUN id="${BUILD_ID:-$(find public -type f -exec sha256sum {} + | sort | sha256sum | cut -c1-12)}" \
+ && case "$id" in ""|*[!A-Za-z0-9._-]*) echo "BUILD_ID ungültig: $id" >&2; exit 1 ;; esac \
+ && grep -rlF "__BUILD__" public | xargs -r sed -i "s/__BUILD__/$id/g"
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

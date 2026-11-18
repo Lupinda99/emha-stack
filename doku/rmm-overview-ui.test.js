@@ -410,17 +410,15 @@ test("CSV der Aktivitäten: Spalten je Ebene, Zeit in Berlin, Stufe als Wort, Fo
   assert.ok(src.includes('id="ov-csv"'));
 });
 
-test("index.html: Skript nach device-table-ui.js, geänderte Dateien mit neuer Version", () => {
+test("index.html: Skript nach device-table-ui.js, alle mit Cache-Kennung", () => {
   const html = read("index.html");
   const at = (name) => html.indexOf(`/${name}?v=`);
   assert.ok(at("rmm-overview-ui.js") > at("device-table-ui.js") && at("device-table-ui.js") > 0);
   assert.ok(at("rmm-overview-ui.js") > at("app.js"));
-  // Genaue Versionsnummern ändern sich bei jedem Zusammenführen; geprüft wird nur, dass die in dieser Runde
-  // geänderten Dateien eine Version aus dieser Runde oder einer späteren tragen (sonst liefert der Browser die
-  // alte aus dem Cache) — spätere Wellen zählen sie weiter hoch (Welle D: 20261002-wD).
+  // Die Kennung setzt seit 2026-11-18 der Build ein (?v=__BUILD__, Architektur-Review S4) — im
+  // Arbeitsbaum steht der Platzhalter, im Image die Build-Kennung. Von Hand wird nichts mehr hochgezählt.
   for (const f of ["app.js", "device-page-ui.js", "styles.css", "rmm-overview-ui.js"]) {
-    const m = new RegExp(`/${f.replace(".", "\\.")}\\?v=(\\d{8})-[A-Za-z0-9]+"`).exec(html);
-    assert.ok(m && m[1] >= "20260930", f);
+    assert.match(html, new RegExp(`/${f.replace(".", "\\.")}\\?v=[\\w.-]+"`), f);
   }
 });
 

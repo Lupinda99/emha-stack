@@ -38,13 +38,20 @@ RUN echo "Testlauf" | /opt/piper/piper --model /opt/voices/de_DE-thorsten-high/m
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js db.js library.js templates.js templates-data.js holidays.js presets.js pricing.js voices.js elevenlabs-voices.js synth.js seed-demo.js pronunciation-store.js music-beds.js ./
-COPY lib ./lib
-COPY public ./public
+# Alles außer dem, was .dockerignore ausschließt (Tests, Daten, Secrets, node_modules) —
+# neue Dateien brauchen keine eigene COPY-Zeile mehr (Architektur-Review S3).
+COPY . .
 # Pre-create the library mount point owned by node — a named volume mounted here on first run
 # inherits an empty directory's permissions from the image, so this avoids a root-owned volume
 # the app can't write into.
 RUN mkdir -p /data/library && chown -R node:node /data/library
+# Cache-Busting (Architektur-Review S4): jedes ?v=__BUILD__ unter public/ wird zur Build-Kennung.
+# BUILD_ID setzt stack_aktualisieren (scripts/install/lib.sh) auf den Git-Stand; ohne Angabe
+# (Handbau, CI) nimmt der Build eine Prüfsumme über public/. Kein ?v= mehr von Hand hochzählen.
+ARG BUILD_ID=
+RUN id="${BUILD_ID:-$(find public -type f -exec sha256sum {} + | sort | sha256sum | cut -c1-12)}" \
+ && case "$id" in ""|*[!A-Za-z0-9._-]*) echo "BUILD_ID ungültig: $id" >&2; exit 1 ;; esac \
+ && grep -rlF "__BUILD__" public | xargs -r sed -i "s/__BUILD__/$id/g"
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

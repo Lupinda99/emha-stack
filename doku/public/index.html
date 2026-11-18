@@ -18,7 +18,7 @@
 <!-- Shell der Ops-Console (Vertrag 2.5). Die Datei gehört dem Shell/Design-Agenten; fehlt sie,
      lädt der Browser sie einfach nicht und doku sieht aus wie bisher. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20261002-wH">
+<link rel="stylesheet" href="/styles.css?v=__BUILD__">
 </head>
 <body>
   <!-- Erstes fokussierbares Element der Seite (Vertrag 2.5). Ziel ist die bestehende id des
@@ -105,52 +105,52 @@
   <script src="/diff.js"></script>
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
-  <script src="/deep-link.js?v=20261002-nb"></script>
+  <script src="/deep-link.js?v=__BUILD__"></script>
   <!-- Übergabe aus der Ticketakte (Paket rmm-im-ticket): shared/handoff.js liest from/ticket/device/action,
        ticket-handoff.js entscheidet (nur bekannte Aktionen, nichts ohne Klick). Vor app.js. -->
   <script src="/shared/handoff.js"></script>
-  <script src="/ticket-handoff.js?v=20261002-e2"></script>
+  <script src="/ticket-handoff.js?v=__BUILD__"></script>
   <!-- Routentabelle der Navigation (2026-09-28): Kundenreiter + Umleitung alter Adressen
        (window.dokuNav). Reine Logik, geprüft in nav-map.test.js. Vor app.js: route() greift beim
        ersten Lauf darauf zu. -->
-  <script src="/nav-map.js?v=20261113-wd"></script>
+  <script src="/nav-map.js?v=__BUILD__"></script>
   <!-- Gemeinsamer Motor der Arbeitsfläche (Seitenleiste, Schublade, Stern, Verlauf; seit der Tickets-Leiste
        2026-09-30 geteilt mit tickets) — vor work-shell-ui.js, das ihn konfiguriert. -->
   <script src="/shared/work-shell.js"></script>
   <!-- Reine Logik der Arbeitsfläche (2026-09-30): volle Breite je Adresse, aktiver Eintrag der Seitenleiste,
        Verlauf, Stern (window.dokuWorkShell). Geprüft in work-shell-map.test.js. Vor work-shell-ui.js. -->
-  <script src="/work-shell-map.js?v=20261113-wd"></script>
+  <script src="/work-shell-map.js?v=__BUILD__"></script>
   <!-- Katalog der Gerätegesundheit (Zeilen, Filter, Ziele; Ninja-Umbau Welle 2) — ohne DOM, auch vom Server benutzt.
        Geprüft in rmm-health-map.test.js. -->
-  <script src="/rmm-health-map.js?v=20260930-ninja7"></script>
+  <script src="/rmm-health-map.js?v=__BUILD__"></script>
   <!-- Eine Geräteliste je Kunde (2026-09-28): führt Doku-Geräte und RMM-Agenten zusammen
        (window.dokuDeviceListMerge). Reine Logik, geprüft in device-list-merge.test.js. Vor app.js. -->
-  <script src="/device-list-merge.js?v=20260928-nav6"></script>
+  <script src="/device-list-merge.js?v=__BUILD__"></script>
   <!-- Hardwarealter aus dem Anschaffungsdatum (reine Logik, device-age.test.js); Gerätetabelle und Geräteformular. Vor app.js. -->
-  <script src="/device-age.js?v=20261002-rl1"></script>
+  <script src="/device-age.js?v=__BUILD__"></script>
   <!-- Skripte nach Kategorie filtern/gruppieren (reine Logik, script-category.test.js): Skriptbibliothek und Dialog „Skript ausführen". -->
-  <script src="/script-category.js?v=20261002-rl1"></script>
+  <script src="/script-category.js?v=__BUILD__"></script>
   <!-- Sortierung/Filter der Kundenliste (reine Logik, customer-list.test.js). Vor app.js. -->
   <!-- Filter „Kundengruppe“ (Mehrfachauswahl, reine Logik + mount, customer-groups-ui.test.js). Vor app.js. -->
-  <script src="/customer-groups-ui.js?v=20261002-rl1"></script>
-  <script src="/customer-list.js?v=20260928-d2"></script>
-  <script src="/app.js?v=20261113-wd"></script>
+  <script src="/customer-groups-ui.js?v=__BUILD__"></script>
+  <script src="/customer-list.js?v=__BUILD__"></script>
+  <script src="/app.js?v=__BUILD__"></script>
   <!-- Seitenleiste, Favoriten, Verlauf, Stern, volle Breite (Ninja-Rahmen 2026-09-30). Nach app.js (api, can,
        loadMe, escapeHtml) und work-shell-map.js. -->
-  <script src="/work-shell-ui.js?v=20260930-ninja10"></script>
+  <script src="/work-shell-ui.js?v=__BUILD__"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
-  <script src="/documents-ui.js?v=20260929-tag1"></script>
+  <script src="/documents-ui.js?v=__BUILD__"></script>
   <!-- Flexible Assets, Verknuepfungen und Ablauf-Dashboard. Nach documents-ui.js, weil dessen
        Dokumentseite den Verknuepfungs-Baustein von hier benutzt (aufgerufen wird er erst zur
        Laufzeit, die Reihenfolge ist also nur Ordnung, keine Bedingung). -->
-  <script src="/assets-ui.js?v=20260930-ninja12"></script>
+  <script src="/assets-ui.js?v=__BUILD__"></script>
   <!-- Fristen-Leiste ueber den Reitern der IT-Dokumentation. Eigene Datei, weil sie nichts mit
        der Seite darunter zu tun hat: sie holt eine Zahl und verlinkt die Ablauf-Ansicht. -->
-  <script src="/fristen-ui.js?v=20260928-nav2"></script>
-  <script src="/deadline-reminders-ui.js?v=20260928-nav2"></script>
+  <script src="/fristen-ui.js?v=__BUILD__"></script>
+  <script src="/deadline-reminders-ui.js?v=__BUILD__"></script>
   <!-- Microsoft 365 (synchronisiert): Abschnitte in den Reitern Benutzer und Lizenzen. -->
-  <script src="/m365-ui.js?v=20260930-ninja7"></script>
+  <script src="/m365-ui.js?v=__BUILD__"></script>
   <!-- Anhaenge (Liste, Hochladen, Loeschen) als EIN Baustein fuer Schraenke, Rack-Geraete, alle
        Datensatztypen, Dokumente und Assets. Vor trash-ui.js, aber die Reihenfolge ist nur Ordnung:
        aufgerufen wird beides erst zur Laufzeit aus app.js/documents-ui.js/assets-ui.js. -->
@@ -163,105 +163,105 @@
   <script src="/trash-ui.js"></script>
   <!-- IP-Plan je Standort (Abschnitt im Reiter Netzwerk). Nach app.js, weil er dessen Bausteine
        benutzt (api, escapeHtml, loadingTextHtml); aufgerufen wird er erst aus drawItDoku. -->
-  <script src="/ip-plan-ui.js?v=20260928-nav3"></script>
+  <script src="/ip-plan-ui.js?v=__BUILD__"></script>
   <!-- Doku-Reifegrad: Kachel auf dem Kunden-Dashboard, Kurzform in der Kundenliste. Ebenfalls
        nach app.js und ebenfalls erst zur Laufzeit aufgerufen. -->
-  <script src="/completeness-ui.js?v=20260930-ninja5"></script>
+  <script src="/completeness-ui.js?v=__BUILD__"></script>
   <!-- Fernwartung am Gerät (Dienste, Prozesse, Ereignisse …) und Richtlinien — Agent-Ausbau 2026-09-23. -->
-  <script src="/rmm-tools-ui.js?v=20261113-wd"></script>
+  <script src="/rmm-tools-ui.js?v=__BUILD__"></script>
   <!-- Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3) -->
-  <script src="/rmm-hold-ui.js?v=20260930-ninja5"></script>
+  <script src="/rmm-hold-ui.js?v=__BUILD__"></script>
   <!-- Skriptbibliothek, Jobs, Massenaktionen (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-automation-ui.js?v=20261002-wH"></script>
+  <script src="/rmm-automation-ui.js?v=__BUILD__"></script>
   <!-- Automatik-Regeln „Ereignis → Bedingung → Aktionen" (Paket P5, 2026-10-02). Nach rmm-automation-ui.js
        (scriptArgsFieldsHtml, collectArgs, wireSecretButtons, fmtTime). -->
-  <script src="/rmm-automation-rules-ui.js?v=20261113-wd"></script>
+  <script src="/rmm-automation-rules-ui.js?v=__BUILD__"></script>
   <!-- Signierte RMM-Befehle (Paket H2): Seite Signierschlüssel und Signierfluss (window.dokuSign) für api(). -->
-  <script src="/rmm-signing-ui.js?v=20261113-wd"></script>
+  <script src="/rmm-signing-ui.js?v=__BUILD__"></script>
   <!-- Skript-Vorlagenbibliothek "Bibliothek" innerhalb von #/rmm/skripte (Ausbau-Playbook
        2026-09-24, Paket M): fertige PowerShell-Bausteine zum Übernehmen. Nach rmm-automation-ui.js
        (dieselben globalen Helfer: api, escapeHtml, can, loadingHtml) und nach documents-ui.js
        (docDiffRowHtml/DokuDiff für den Versionsvergleich). -->
-  <script src="/rmm-script-library-ui.js?v=20260928-d3"></script>
+  <script src="/rmm-script-library-ui.js?v=__BUILD__"></script>
   <!-- Windows Update am Gerät und Freigaben (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-patches-ui.js?v=20261113-wd"></script>
+  <script src="/rmm-patches-ui.js?v=__BUILD__"></script>
   <!-- Dateien, Registry, Live-Terminal am Gerät (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-access-ui.js?v=20261002-h2"></script>
-  <script src="/rmm-software-ui.js?v=20261005-rp2"></script>
+  <script src="/rmm-access-ui.js?v=__BUILD__"></script>
+  <script src="/rmm-software-ui.js?v=__BUILD__"></script>
   <!-- Software-Updates (Drittanbieter, WinGet) als Richtlinie (Welle 1, 2026-09-30): Abschnitt in
        Kunde › RMM-Einstellungen. Nach rmm-tools-ui.js (rmmStatusBadge, rmmErrorHtml). -->
-  <script src="/rmm-swupdates-ui.js?v=20260930-w0b"></script>
+  <script src="/rmm-swupdates-ui.js?v=__BUILD__"></script>
   <!-- Backup-Überwachung (Welle 2, 2026-09-30): Kunde › RMM › Datensicherung, Geräteansicht.
        Nach rmm-tools-ui.js (rmmStatusBadge, rmmErrorHtml, rmmDialog). -->
-  <script src="/rmm-backup-ui.js?v=20260930-w0c"></script>
+  <script src="/rmm-backup-ui.js?v=__BUILD__"></script>
   <!-- Virenschutz-Überwachung (Welle 4, 2026-09-30): Kunde › RMM › Virenschutz, Geräteansicht.
        Nach rmm-tools-ui.js (rmmStatusBadge, rmmErrorHtml, rmmDialog). -->
-  <script src="/rmm-av-ui.js?v=20260930-w4b"></script>
+  <script src="/rmm-av-ui.js?v=__BUILD__"></script>
   <!-- rmm-fleet-ui.js (2026-09-28): RMM-Reiter und Geräte-Lagebild #/rmm/geraete. Nach app.js. -->
-  <script src="/rmm-fleet-ui.js?v=20261113-wd"></script>
+  <script src="/rmm-fleet-ui.js?v=__BUILD__"></script>
   <!-- Gesundheitsscore (Paket D1): Karten der Geräteseite, der Kundenakte und des Dashboards. Nach app.js
        (api, loadingTextHtml); aufgerufen erst aus route(). -->
-  <script src="/health-score-ui.js?v=20261002-e2"></script>
+  <script src="/health-score-ui.js?v=__BUILD__"></script>
   <!-- Grundschutz (Paket G2): Karten der Geräteseite, der Kundenakte (RMM-Einstellungen) und des Dashboards,
        Reiter „Soll-Vorgaben“ im Richtlinien-Editor. Nach app.js (api, can, loadingTextHtml); aufgerufen erst aus route(). -->
-  <script src="/grundschutz-ui.js?v=20261005-rp2"></script>
+  <script src="/grundschutz-ui.js?v=__BUILD__"></script>
   <!-- Köderdateien (Paket H4): Karte der Geräteseite. Nach app.js (api), aufgerufen erst aus route(). -->
-  <script src="/canary-ui.js?v=20261005-rp1"></script>
+  <script src="/canary-ui.js?v=__BUILD__"></script>
   <!-- RMM › Dashboard: Überblick und Kunden (Ninja-Umbau Welle 2). -->
-  <script src="/rmm-dashboard-ui.js?v=20261113-wd"></script>
+  <script src="/rmm-dashboard-ui.js?v=__BUILD__"></script>
   <!-- rmm-admin-ui.js (2026-09-28): RMM-Verwaltung mit Seitenleiste #/rmm/verwaltung. Nach
        rmm-fleet-ui.js (withRmmTabs) und rmm-tools-ui.js (Richtlinien-Editor, policyGroups). -->
-  <script src="/rmm-admin-ui.js?v=20261113-wd"></script>
-  <script src="/rmm-flags-ui.js?v=20261113-wd"></script>
-  <script src="/rmm-notify-ui.js?v=20261002-rl1"></script>
-  <script src="/rmm-device-ui.js?v=20260930-ninja1"></script>
+  <script src="/rmm-admin-ui.js?v=__BUILD__"></script>
+  <script src="/rmm-flags-ui.js?v=__BUILD__"></script>
+  <script src="/rmm-notify-ui.js?v=__BUILD__"></script>
+  <script src="/rmm-device-ui.js?v=__BUILD__"></script>
   <!-- RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E): Monat wählen, PDF/ZIP herunterladen.
        Nach rmm-tools-ui.js (rmmDialog) und app.js; der Aufruf aus rmm-software-ui.js passiert erst
        beim Klick, die Reihenfolge der beiden Dateien untereinander ist also nur Ordnung. -->
-  <script src="/rmm-monthly-report-ui.js?v=20260928-nav2"></script>
+  <script src="/rmm-monthly-report-ui.js?v=__BUILD__"></script>
   <!-- RMM-Arbeitslisten (Tiefe-Runde, Paket rmm-tiefe): Alarm-Arbeitsliste #/rmm/alarme, Wartungs-
        fenster #/rmm/wartung, Checks per Formular #/rmm/checks. Nach rmm-tools-ui.js (rmmDialog,
        rmmStatusBadge) und app.js (severityBadgeHtml, SEVERITY_LABELS). -->
   <!-- Wartungsoberfläche (Paket G1, rein: Zustandsworte, Zeilen, Anfrage aus dem Dialog; maintenance-ui.test.js).
        Vor rmm-worklist-ui.js, das sie benutzt. -->
-  <script src="/maintenance-ui.js?v=20261005-rp1"></script>
-  <script src="/rmm-worklist-ui.js?v=20261113-wd"></script>
-  <script src="/rmm-incident-ui.js?v=20260930-ninja1"></script>
-  <script src="/rmm-checks-ui.js?v=20261113-wd"></script>
+  <script src="/maintenance-ui.js?v=__BUILD__"></script>
+  <script src="/rmm-worklist-ui.js?v=__BUILD__"></script>
+  <script src="/rmm-incident-ui.js?v=__BUILD__"></script>
+  <script src="/rmm-checks-ui.js?v=__BUILD__"></script>
   <!-- Offboarding (Paket rmm-p1-offboarding): #/verwaltung/ausscheiden, #/kunden/:id/abbau und
        „Rotieren empfohlen" an Kennwortfeldern. Nach app.js und rmm-tools-ui.js (rmmStatusBadge). -->
-  <script src="/offboarding-ui.js?v=20261002-wG"></script>
+  <script src="/offboarding-ui.js?v=__BUILD__"></script>
   <!-- Geräteakte (Paket T, Ausbau-Playbook 2026-09-24): Karten des Reiters Dokumentation, das
        Schrankgerät ohne Doku-Datensatz und die Filter von RMM › Alle Geräte. -->
-  <script src="/device-tickets.js?v=20261002-wD"></script>
-  <script src="/device-file-ui.js?v=20261002-rl1"></script>
+  <script src="/device-tickets.js?v=__BUILD__"></script>
+  <script src="/device-file-ui.js?v=__BUILD__"></script>
   <!-- Geräteseite und Gerätetabelle (Ninja-Umbau Welle 1, 2026-09-30): #/kunden/:id/geraete/:dev[/:reiter]
        in voller Breite und die dichte Tabelle unter Kunde › Geräte bzw. RMM › Alle Geräte. Nach
        device-file-ui.js und den rmm-*-ui.js, deren Bausteine sie zur Laufzeit benutzen. -->
   <!-- Inventar-Tiefe ab Agent 2.9 (Details › Hardware, Laufwerke, Netzwerkadapter, Betriebssystem und Software). -->
-  <script src="/hardware-ui.js?v=20261005-rp3"></script>
-  <script src="/device-page-ui.js?v=20261005-rp2"></script>
-  <script src="/device-table-ui.js?v=20261005-rp1"></script>
+  <script src="/hardware-ui.js?v=__BUILD__"></script>
+  <script src="/device-page-ui.js?v=__BUILD__"></script>
+  <script src="/device-table-ui.js?v=__BUILD__"></script>
   <!-- Scan-Seite (Paket P11): #/scan/<token>, das Ziel des QR-Codes auf dem Geräte-Etikett. Nach
        device-page-ui.js (dpFeedHtml) und device-file-ui.js (moduleUrlDF); aufgerufen aus route(). -->
-  <script src="/scan-ui.js?v=20260930-ninja11"></script>
+  <script src="/scan-ui.js?v=__BUILD__"></script>
   <!-- Reiter Patching · Software · Aktivitäten (Ninja-Umbau Welle 2, Paket D): #/rmm/patching, #/rmm/programme,
        #/rmm/aktivitaeten, #/kunden/:id/patching|software|aktivitaeten und der Feed der Geräteseite. Nach
        device-table-ui.js (dpEnterPlace) und app.js; aufgerufen wird sie erst aus route(). -->
-  <script src="/rmm-overview-ui.js?v=20261113-wd"></script>
+  <script src="/rmm-overview-ui.js?v=__BUILD__"></script>
   <!-- RMM › Abgleich (Inventar-Abgleich, Paket P6): #/rmm/abgleich mit den Reitern Unverknüpfte Agenten,
        Verwaiste Geräte, Konflikte. Nach app.js und rmm-tools-ui.js (rmmDialog); aufgerufen erst aus route(). -->
-  <script src="/rmm-reconcile-ui.js?v=20261113-wd"></script>
+  <script src="/rmm-reconcile-ui.js?v=__BUILD__"></script>
   <!-- Netzwerkplan (Paket R, Ausbau-Playbook 2026-09-24): #/kunden/:id/netzwerkplan. Nach
        device-file-ui.js, weil ein Knoten dorthin verlinkt und weil beide Dateien dieselben
        globalen Bausteine aus app.js benutzen; aufgerufen wird sie erst aus dispatchRoute(). -->
-  <script src="/network-plan-ui.js?v=20260928-nav3"></script>
+  <script src="/network-plan-ui.js?v=__BUILD__"></script>
   <!-- customer-tabs-ui.js (Navigations-Umbau Welle 1, 2026-09-28): Kundenrahmen mit festen
        Reitern (#/kunden/:id …). Nach app.js (toolsMenuHtml, openCustomerDialog …) und
        rmm-incident-ui.js (renderRmmIncidents, für den Reiter „Alarme" › Vorfälle); aufgerufen
        wird sie erst aus route(). -->
-  <script src="/customer-tabs-ui.js?v=20260930-ninja11"></script>
+  <script src="/customer-tabs-ui.js?v=__BUILD__"></script>
   <!-- Kunde › Überblick (Ninja-Umbau Welle 2). -->
-  <script src="/customer-overview-ui.js?v=20261005-rp1"></script>
+  <script src="/customer-overview-ui.js?v=__BUILD__"></script>
 </body>
 </html>

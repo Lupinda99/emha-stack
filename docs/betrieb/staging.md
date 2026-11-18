@@ -33,6 +33,21 @@ ist eine Kopie der emha01-`.env`: CI braucht `DOMAIN` für die Caddyfile-Prüfun
 Postgres-Zugang für die doku-DB-Tests (laufen gegen das Netz `stack_db` des emha01-Stacks, vor der
 Netz-Segmentierung `stack_internal` — `scripts/ci.sh` nimmt, was es gibt; [netze.md](netze.md)).
 
+Seit 2026-11-18 (Architektur-Review S2–S4, M5/M6) gehören zur CI außerdem:
+- **doku-Tests ohne Liste:** ein Lauf `node --test` über den ganzen doku-Ordner im Image mit
+  `TEST_DB=1` — neue Testdateien laufen ohne Änderung an `ci.sh` mit.
+- **Statische Prüfungen** (`scripts/lint/run.cjs` im Image `stack-lint`): ESLint-Fehler blockieren
+  (no-undef im Node-Code, `require()` ins Leere, Syntax), Warnungen und `tsc --noEmit`-Befunde
+  (checkJs für `shared/` und `*/lib/`) werden nur gezählt.
+- **Browser-Smoke** (`scripts/smoke/run.sh`, nicht blockierend): öffnet mit einem Testkonto jede
+  App-Startseite hell und dunkel gegen den laufenden Klon. Zugangsdaten in
+  `~/.config/stack-smoke.env` auf emha01 (chmod 600, nicht in `.env`):
+  `SMOKE_DOMAIN`, `SMOKE_USER`, `SMOKE_PASSWORD`, `SMOKE_TOTP_SECRET`. Fehlt die Datei, überspringt
+  er sich. `SMOKE_STRICT=1` macht ihn blockierend.
+- **Cache-Busting:** `stack_aktualisieren` (promote.sh, update.sh) baut mit
+  `--build-arg BUILD_ID=<Git-Kurzkennung>`; die Dockerfiles ersetzen damit jedes `?v=__BUILD__` in
+  `public/`. Ohne Argument (Handbau) nehmen sie eine Prüfsumme über `public/`.
+
 ```bash
 # 1. lokal committen und auf emha01 ablegen (dieser Push löst keinen Hook aus)
 git push origin feat/x
