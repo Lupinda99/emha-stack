@@ -116,6 +116,7 @@ test("install(): legt die Identität fest; nur mit Dienstschlüssel (ohne Geheim
   try { assert.equal(install({ app: "labels", env, target: t }), true); } finally { console.warn = warn; }
   assert.equal(sa.currentApp({}), "labels");
   await t.fetch("http://customers:3000/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "shared" } });
-  assert.equal(calls[0].init.headers["X-Internal-Auth"], "shared", "ohne eigenes Geheimnis bleibt das gemeinsame stehen");
+  assert.equal(calls[0].init.headers["X-Internal-Auth"], undefined, "mit Token geht kein altes Geheimnis mehr mit (strikt ist Standard)");
+  assert.equal(calls[0].init.headers["X-Stack-Caller"], undefined);
   assert.ok(calls[0].init.headers["X-Service-Token"]);
 });

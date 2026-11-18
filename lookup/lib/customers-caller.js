@@ -25,32 +25,44 @@ const CALLER = "X-Stack-Caller";
 const TOKEN = serviceAuth.TOKEN_HEADER;
 const OWN = new Set([LEGACY, CALLER].map((h) => h.toLowerCase()));
 
+// Mit Token (vom Aufrufer oder hier signiert) gehen KEINE alten Header mehr mit (strikt ist Standard,
+// Paket vf-w2-h) — auch ein von der Aufrufstelle selbst gesetztes X-Internal-Auth fliegt raus. Nur
+// ohne eigenen Dienstschlüssel (Entwicklung, Tests) stempelt der Wrapper wie bisher Geheimnis + Name.
 function stampHeaders(headers, { app, secret, env = process.env }) {
   const token = () => serviceAuth.signServiceToken({ iss: app, aud: "customers", env });
   if (headers && typeof headers.get === "function" && typeof headers.set === "function") {
     const h = new Headers(headers);
-    if (secret) h.set(LEGACY, secret);
-    h.set(CALLER, app);
     if (!h.get(TOKEN)) {
       const t = token();
       if (t) h.set(TOKEN, t);
     }
+    if (h.get(TOKEN)) {
+      h.delete(LEGACY);
+      h.delete(CALLER);
+      return h;
+    }
+    if (secret) h.set(LEGACY, secret);
+    h.set(CALLER, app);
     return h;
   }
   const entries = Array.isArray(headers) ? headers : Object.entries(headers || {});
   const out = {};
-  let hasToken = false;
+  let tokenValue = "";
   for (const [k, v] of entries) {
     const lower = String(k).toLowerCase();
-    if (lower === TOKEN.toLowerCase() && v) hasToken = true;
+    if (lower === TOKEN.toLowerCase() && v) tokenValue = v;
     if (!OWN.has(lower) || (lower === LEGACY.toLowerCase() && !secret)) out[k] = v;
   }
-  if (secret) out[LEGACY] = secret;
-  out[CALLER] = app;
-  if (!hasToken) {
+  if (!tokenValue) {
     const t = token();
     if (t) out[TOKEN] = t;
   }
+  if (tokenValue || out[TOKEN]) {
+    for (const k of Object.keys(out)) if (OWN.has(k.toLowerCase())) delete out[k];
+    return out;
+  }
+  if (secret) out[LEGACY] = secret;
+  out[CALLER] = app;
   return out;
 }
 

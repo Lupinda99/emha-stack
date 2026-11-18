@@ -53,7 +53,7 @@ async function buildSummary(db, centralId, baseUrl = BASE_URL) {
 
 function mount(app) {
   // Seit Paket service-auth: Dienst-Token vom Kundenstamm (alle drei Routen fragt nur customers an);
-  // CUSTOMERS_INTERNAL_SECRET nur noch Übergang (zeitkonstant, unter SERVICE_AUTH_STRICT=1 abgelehnt).
+  // CUSTOMERS_INTERNAL_SECRET nur noch Übergang (zeitkonstant, im strikten Betrieb — Standard — abgelehnt).
   app.use("/api/internal", (req, res, next) => {
     if (!serviceAuth.authenticateService(req, { app: "go", allow: ["customers"], legacy: CUSTOMERS_SECRET }).ok) return res.status(404).end();
     next();

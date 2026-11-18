@@ -42,7 +42,7 @@ async function withServer(fn) {
 }
 const status = async (base, url, headers) => (await fetch(base + url, { headers })).status;
 
-test("Absender je Pfad, Übergang und strict", async () => {
+test("Absender je Pfad; strikt ist Standard", async () => {
   const warn = console.warn;
   console.warn = () => {};
   try {
@@ -51,26 +51,20 @@ test("Absender je Pfad, Übergang und strict", async () => {
       assert.equal(await status(base, "/api/internal/profiles/jmueller", T("emergency")), 404);
       assert.equal(await status(base, "/api/internal/staff-contacts", T("emergency")), 200);
       assert.equal(await status(base, "/api/internal/staff-contacts", T("doku")), 404);
-      assert.equal(await status(base, "/api/internal/profiles/jmueller", { "X-Internal-Auth": "cust-secret" }), 200, "Übergang");
-      process.env.SERVICE_AUTH_STRICT = "1";
-      try {
-        assert.equal(await status(base, "/api/internal/profiles/jmueller", { "X-Internal-Auth": "cust-secret" }), 404);
-        assert.equal(await status(base, "/api/internal/profiles/jmueller", T("tickets")), 200);
-        assert.equal(await status(base, "/api/me", { ...T("tickets"), "X-Authentik-Username": "a" }), 403, "Token öffnet die App-Sperre nicht");
-      } finally {
-        delete process.env.SERVICE_AUTH_STRICT;
-      }
+      assert.equal(await status(base, "/api/internal/profiles/jmueller", { "X-Internal-Auth": "cust-secret" }), 404, "altes Geheimnis öffnet nichts mehr");
+      assert.equal(await status(base, "/api/internal/profiles/jmueller", T("tickets")), 200);
+      assert.equal(await status(base, "/api/me", { ...T("tickets"), "X-Authentik-Username": "a" }), 403, "Token öffnet die App-Sperre nicht");
     });
   } finally {
     console.warn = warn;
   }
 });
 
-test("settings-Client schickt ein Token (iss profile, aud settings) und im Übergang das Geheimnis", async () => {
+test("settings-Client schickt ein Token (iss profile, aud settings) ohne altes Geheimnis", async () => {
   let seen;
   const fetchImpl = async (url, init) => { seen = init.headers; return new Response("{}", { status: 200 }); };
   const client = createSettingsClient({ secret: "settings-secret", fetchImpl });
   await client.users();
   assert.deepEqual(sa.verifyServiceToken(seen["X-Service-Token"], { aud: "settings", env: { SERVICE_PUBKEYS: process.env.SERVICE_PUBKEYS } }), { ok: true, iss: "profile" });
-  assert.equal(seen["X-Internal-Auth"], "settings-secret");
+  assert.equal(seen["X-Internal-Auth"], undefined);
 });

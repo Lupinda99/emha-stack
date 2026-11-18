@@ -66,7 +66,7 @@ test("Alarme: Token von status/doku/lookup statt TICKETS_ALERTS_SECRET; tickets 
   const body = { source: "status", externalId: "svc-auth-1", title: "Test-Alarm", state: "resolved" };
   assert.notEqual((await call("POST", "/api/internal/alerts", { headers: T("status"), body })).status, 404);
   assert.equal((await call("POST", "/api/internal/alerts", { headers: T("customers"), body })).status, 404);
-  assert.notEqual((await call("POST", "/api/internal/alerts", { headers: { "X-Internal-Auth": "alerts-secret" }, body })).status, 404, "Übergang");
+  assert.equal((await call("POST", "/api/internal/alerts", { headers: { "X-Internal-Auth": "alerts-secret" }, body })).status, 404, "TICKETS_ALERTS_SECRET öffnet nichts mehr");
 });
 
 test("Mail-Eingang: ohne TICKETS_INBOUND_SECRET nur noch per Token von settings erreichbar", async () => {
@@ -90,8 +90,7 @@ test("App-Sperre bleibt am Caddy-Geheimnis: ein Dienst-Token öffnet die Oberfl�
   assert.equal((await call("GET", "/api/me", { headers: { ...user, "X-Internal-Auth": "test" } })).status, 200);
 });
 
-test("strict: CUSTOMERS_INTERNAL_SECRET und TICKETS_ALERTS_SECRET öffnen nichts mehr, Tokens schon", async () => {
-  process.env.SERVICE_AUTH_STRICT = "1";
+test("strikt ist Standard: CUSTOMERS_INTERNAL_SECRET und TICKETS_ALERTS_SECRET öffnen nichts mehr, Tokens schon", async () => {
   const warn = console.warn;
   const lines = [];
   console.warn = (m) => lines.push(String(m));
@@ -104,15 +103,14 @@ test("strict: CUSTOMERS_INTERNAL_SECRET und TICKETS_ALERTS_SECRET öffnen nichts
     assert.equal((await call("GET", "/api/me", { headers: { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" } })).status, 200);
   } finally {
     console.warn = warn;
-    delete process.env.SERVICE_AUTH_STRICT;
   }
 });
 
-test("Absender: Geräteliste an doku trägt ein Token (iss tickets, aud doku) und im Übergang das Geheimnis", async () => {
+test("Absender: Geräteliste an doku trägt ein Token (iss tickets, aud doku) ohne altes Geheimnis", async () => {
   const { fetchDevices } = require("../lib/doku-devices");
   let seen;
   const fetchImpl = async (url, init) => { seen = init.headers; return new Response(JSON.stringify({ devices: [] }), { status: 200 }); };
   await fetchDevices("c-1", { secret: "console-secret", fetchImpl });
   assert.deepEqual(sa.verifyServiceToken(seen["X-Service-Token"], { aud: "doku", env: { SERVICE_PUBKEYS: process.env.SERVICE_PUBKEYS } }), { ok: true, iss: "tickets" });
-  assert.equal(seen["X-Internal-Auth"], "console-secret");
+  assert.equal(seen["X-Internal-Auth"], undefined);
 });

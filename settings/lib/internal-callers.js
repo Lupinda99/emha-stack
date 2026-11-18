@@ -1,7 +1,7 @@
 // Wer darf welchen internen Endpunkt von settings aufrufen — Allowlist für Dienst-Tokens (Paket
 // service-auth 2026-10-01, lib/service-auth.js). Ein gültiges X-Service-Token öffnet einen Pfad nur,
-// wenn sein Absender (iss) hier steht; mit SERVICE_AUTH_STRICT=1 ist das der einzige Weg. Im
-// Übergang gilt daneben weiter die Geheimnis-Matrix in server.js. Inventar aus dem Code vom
+// wenn sein Absender (iss) hier steht; im strikten Betrieb (Standard) ist das der einzige Weg.
+// Ohne eingerichtete Schlüssel (Entwicklung) gilt daneben weiter die Geheimnis-Matrix in server.js. Inventar aus dem Code vom
 // 2026-10-01 (Kanten-Tabelle, Inventar Punkt 1). Pfade relativ zu /api/internal, klein geschrieben.
 "use strict";
 

@@ -14,7 +14,8 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | Dev-Server / Staging | [staging.md](staging.md) | emha01: 1:1-Klon von Prod, CI im Pre-Push-Hook, Push-Weg Windows → emha01 → GitHub → promote.sh |
 | **Geheimnisse & Rotation** | [secrets.md](secrets.md) | Secret-Manifest (jedes Geheimnis mit Zweck, Diensten, Rotationsweg, Intervall), Rotationsprotokoll + Einstellungen → System, `rotate-secret.sh`, `rotate-meshcentral-admin.sh`, Log-Wächter |
 | Schlüsselrotation (settings) | [schluesselrotation.md](schluesselrotation.md) | `SETTINGS_ENCRYPTION_KEY` tauschen ohne Neueingabe: alter Schlüssel nach `_RETIRED`, Neustart, Selbsttest/Umschlüsselung im Log |
-| Dienst-zu-Dienst-Auth | [service-auth.md](service-auth.md) | Ed25519-Tokens je App (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`), `scripts/secrets/add-service-keys.sh`, Übergang, `SERVICE_AUTH_STRICT`, Rotation |
+| Dienst-zu-Dienst-Auth | [service-auth.md](service-auth.md) | Ed25519-Tokens je App (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`), `scripts/secrets/add-service-keys.sh`, strikt als Standard, Rotation |
+| **Ressourcen** | [ressourcen.md](ressourcen.md) | `mem_limit`/`pids_limit`/`cap_drop`/`no-new-privileges` je Dienst, Messwerte und Begründung, Prüfung nach dem Ausrollen |
 | **Netz-Segmentierung** | [netze.md](netze.md) | Docker-Netze `edge`/`db`/`auth-db`/`auth`/`remote`, wer welchen Dienst erreicht, Kanten-Tabelle (`scripts/netze/netzplan.json`), Wächter, Runbook Umstellung/Prüfung/Rückweg |
 | Microsoft 365 anbinden | [m365.md](m365.md) | App-Registrierung (mandantenfähig), Berechtigungen, Zustimmung je Kunde, Demo-Modus, Fehlerbilder, GDAP als Option |
 | Zentrales Protokoll | [protokoll.md](protokoll.md) | Kopie aller App-Protokolle mit Hash-Kette, „Kette prüfen", Tagesanker, Aufbewahrung, `PORTAL_AUDIT_SECRET` |

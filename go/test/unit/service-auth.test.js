@@ -22,7 +22,7 @@ const sa = require("../../lib/service-auth");
 const internal = require("../../routes/internal");
 const T = (iss) => ({ "X-Service-Token": sa.signServiceToken({ iss, aud: "go", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: K[iss].priv } }) });
 
-test("Sperre: customers per Token ja, andere Dienste nein, Übergang mit Geheimnis, strict ohne", async () => {
+test("Sperre: customers per Token ja, andere Dienste nein, altes Geheimnis nicht mehr (strikt ist Standard)", async () => {
   const app = express();
   internal.mount(app);
   app.get("/api/internal/__probe", (req, res) => res.json({ caller: req.serviceCaller }));
@@ -35,12 +35,9 @@ test("Sperre: customers per Token ja, andere Dienste nein, Übergang mit Geheimn
   try {
     assert.equal(await get(T("customers")), 200);
     assert.equal(await get(T("tickets")), 404);
-    assert.equal(await get({ "X-Internal-Auth": "cust" }), 200);
-    process.env.SERVICE_AUTH_STRICT = "1";
-    assert.equal(await get({ "X-Internal-Auth": "cust" }), 404);
+    assert.equal(await get({ "X-Internal-Auth": "cust" }), 404, "strikt ist Standard");
     assert.equal(await get(T("customers")), 200);
   } finally {
-    delete process.env.SERVICE_AUTH_STRICT;
     console.warn = warn;
     server.close();
   }

@@ -1,6 +1,6 @@
 'use strict';
 // Paket service-auth: die Console-Route des sites-gateway nur per Dienst-Token vom Kundenstamm
-// (aud "sites", der Dienst heißt sites-gateway), CUSTOMERS_INTERNAL_SECRET nur Übergang.
+// (aud "sites", der Dienst heißt sites-gateway), CUSTOMERS_INTERNAL_SECRET öffnet nichts mehr (strikt ist Standard).
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -38,21 +38,15 @@ after(async () => {
 });
 const get = async (headers) => (await fetch(`http://127.0.0.1:${port}/api/internal/attention`, { headers })).status;
 
-test('attention: customers per Token ja, tickets und falsche aud nein; Übergang; strict', async () => {
+test('attention: customers per Token ja, tickets und falsche aud nein; altes Geheimnis nicht (strikt ist Standard)', async () => {
   const warn = console.warn;
   console.warn = () => {};
   try {
     assert.equal(await get(T('customers')), 200);
     assert.equal(await get(T('tickets')), 404);
     assert.equal(await get(T('customers', 'sites-gateway')), 404, 'aud ist der App-Name sites');
-    assert.equal(await get({ 'X-Internal-Auth': 'cust' }), 200);
-    process.env.SERVICE_AUTH_STRICT = '1';
-    try {
-      assert.equal(await get({ 'X-Internal-Auth': 'cust' }), 404);
-      assert.equal(await get(T('customers')), 200);
-    } finally {
-      delete process.env.SERVICE_AUTH_STRICT;
-    }
+    assert.equal(await get({ 'X-Internal-Auth': 'cust' }), 404);
+    assert.equal(await get(T('customers')), 200);
   } finally {
     console.warn = warn;
   }

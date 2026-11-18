@@ -1,6 +1,6 @@
 # Dienst-zu-Dienst-Auth mit signierten Kurzzeit-Tokens
 
-Stand 2026-10-01 (Paket service-auth). Betrifft alle Aufrufe der Apps untereinander im Docker-Netz
+Stand 2026-10-01 (Paket service-auth), strikt als Standard seit 2026-11-18 (Paket vf-w2-h). Betrifft alle Aufrufe der Apps untereinander im Docker-Netz
 (`/api/internal/*`, doku `/metrics`). Nicht betroffen: Nutzer-Anmeldung (Authentik-Header), die
 App-Sperre Caddy → App (`<APP>_INTERNAL_SECRET`), Caddy → customers (`CUSTOMERS_UI_SECRET`), RMM-Agent.
 
@@ -37,31 +37,49 @@ docker compose logs --since 10m | grep -E 'service-auth \(.*\): SERVICE_(KEY_|PU
 Das Skript ist idempotent (vorhandene Schlüssel bleiben) und nutzt `node` vom Host oder, falls es
 keins gibt, `node:24-alpine` ohne Netz. Neue Installationen bekommen die Schlüssel von `install.sh`.
 
-## Übergang
+## Strikt ist Standard (seit 2026-11-18)
 
-Bis `SERVICE_AUTH_STRICT=1` gesetzt ist, schicken Absender zusätzlich das bisherige Geheimnis
-(`X-Internal-Auth`, z. B. `CUSTOMERS_INTERNAL_SECRET`, `TICKETS_ALERTS_SECRET`) und ihren Namen.
-Empfänger nehmen ein gültiges Token, sonst das alte Geheimnis und protokollieren
-`service-auth: legacy akzeptiert (würde ablehnen) <ip> <pfad>` (je Pfad höchstens alle 10 Minuten).
-Ein gültiges Token eines nicht erlaubten Absenders erzeugt `… steht nicht in der Allowlist … (würde
-ablehnen)` und fällt auf das alte Geheimnis zurück. Fehlt einer App ihr `SERVICE_KEY_<APP>`, schickt
-sie nur die alten Header und prüft nur alt (Warnung beim Start) — ein Promote vor dem Skript ist
-also harmlos. Ausnahme: status liest doku `/metrics` im Übergang mit `CUSTOMERS_INTERNAL_SECRET`;
-`DOKU_INTERNAL_SECRET` steht nicht mehr im status-Container.
+Bis 2026-11-18 gab es einen Übergang mit dem Schalter `SERVICE_AUTH_STRICT=1`. In Prod war er seit
+dem 02./05.10. an; die Logs aller 17 Apps zeigten bis zum 18.11. keine einzige Zeile
+`legacy abgelehnt`, `Token abgelehnt` oder `nicht in der Allowlist`. Seitdem (Paket vf-w2-h):
 
-## Strict schalten
+- Ein **Empfänger mit eigenem Schlüssel und `SERVICE_PUBKEYS`** nimmt auf Dienst-Routen nur noch
+  Tokens an. Das alte Geheimnis wird abgelehnt (`service-auth: legacy abgelehnt <iss?> <pfad>`,
+  Antwort wie bei einem falschen Geheimnis: 401/403/404 je Route). Ein Token eines nicht erlaubten
+  Absenders → 403 bzw. der Ablehnungsstatus der Route.
+- Ein **Absender mit eigenem Schlüssel** schickt nur noch `X-Service-Token` — kein
+  `X-Internal-Auth`, kein `X-Stack-Caller`/`X-Origin-App`. Auch ein Geheimnis, das eine Aufrufstelle
+  selbst in die Header legt, entfernt der customers-caller-Wrapper, sobald ein Token mitgeht.
+- **Ohne eingerichtete Schlüssel** (lokale Entwicklung, Unit-Tests) sendet und prüft eine App wie
+  früher das alte Geheimnis und warnt beim Start (`… fehlt — sende nur die alten Header …`). In Prod
+  darf diese Warnung nie erscheinen.
+- `SERVICE_AUTH_STRICT` wird nicht mehr gelesen; compose, `.env.example`, Installer und Manifest
+  kennen ihn nicht mehr. Die Zeile in einer bestehenden `.env` ist wirkungslos und kann weg.
 
-1. Nach dem Einrichten einige Stunden (mindestens ein Tageslauf: Abgleich, Berichte, Fristen)
-   die Logs prüfen: `docker compose logs --since 24h | grep 'service-auth:'`. Es dürfen keine Zeilen
-   `legacy akzeptiert` und `nicht in der Allowlist` mehr kommen — jede nennt Pfad und Absender.
-2. `SERVICE_AUTH_STRICT=1` in `.env`, dann `docker compose up -d`.
-3. Danach lehnen die Empfänger den alten Weg ab (`service-auth: legacy abgelehnt <iss?> <pfad>`,
-   Antwort wie bei einem falschen Geheimnis: 401/403/404 je Route). Die App-Sperre (Caddy) bleibt
-   unverändert. Strict wirkt nur in Apps mit eigenem Schlüssel und gesetztem `SERVICE_PUBKEYS`.
-4. Zurück: Zeile auf `SERVICE_AUTH_STRICT=` und erneut `docker compose up -d`.
+Die App-Sperre (Caddy → App, `X-Internal-Auth` mit `<APP>_INTERNAL_SECRET` bzw.
+`CUSTOMERS_UI_SECRET`/`SETTINGS_PROXY_SECRET`) ist **kein** Teil davon und bleibt dauerhaft: Caddy
+kann keine Ed25519-Tokens signieren, und ohne die Sperre könnte jeder Nachbarcontainer im Netz
+`edge` mit selbst gesetzten `X-Authentik-*`-Kopfzeilen als beliebiger Nutzer auftreten.
 
-Die alten Geheimnisse bleiben bis zu einem eigenen Rückbau-Paket in `.env` und compose (die Absender
-schicken sie mit; manche Aufrufstellen prüfen noch, ob sie gesetzt sind).
+Prüfen nach dem Ausrollen:
+
+```sh
+docker compose logs --since 30m | grep 'service-auth' | grep -v 'strikt — alte Geheimnisse'   # muss leer sein
+```
+
+Zurück gibt es nicht per Schalter, nur per Rückrollen des Codes (die alten Geheimnisse stehen noch in
+`.env` und compose, siehe unten).
+
+## Rückbau der alten Geheimnisse (offen)
+
+Die Dienst-Geheimnisse des alten Wegs öffnen in Prod nichts mehr, stehen aber noch in compose und
+`.env`, weil viele Aufrufstellen an ihnen noch erkennen, ob eine Verbindung „eingerichtet" ist
+(z. B. `if (!process.env.CUSTOMERS_INTERNAL_SECRET) return`). Betroffen: `CUSTOMERS_INTERNAL_SECRET`,
+`SETTINGS_INTERNAL_SECRET`, `TICKETS_ALERTS_SECRET`, `SETTINGS_PERMS_SECRET` (Alias) und die
+schmalen Kundenstamm-Geheimnisse `CUSTOMERS_SECRET_<APP>`. Vor dem Streichen müssen diese
+Prüfungen auf `serviceAuth.hasOwnKey(<app>)` umgestellt und die Tests auf Tokens umgeschrieben
+werden (Inventar im Bericht des Pakets vf-w2-h). Die `<APP>_INTERNAL_SECRET` der App-Sperre
+bleiben.
 
 ## Rotation eines Schlüssels
 
@@ -81,4 +99,4 @@ Neu erzeugte Schlüssel und `--promote` landen im Rotationsprotokoll neben der `
 
 `SERVICE_PUBKEYS` darf eine App mehrfach enthalten; der Empfänger nimmt jeden ihrer Schlüssel. Bei
 Verdacht auf einen kompromittierten Schlüssel: `--rotate`, `--promote` und `--retire` direkt
-hintereinander (kurze Fehler während der Neuerzeugung möglich, im Übergang fängt sie das alte Geheimnis ab).
+hintereinander (kurze Fehler während der Neuerzeugung möglich — es gibt keinen Rückfall auf das alte Geheimnis mehr).

@@ -1,7 +1,7 @@
 // Dienst-zu-Dienst-Auth mit signierten Kurzzeit-Tokens (Paket service-auth, 2026-10-01).
 // KANONISCH liegt diese Datei in customers/client/service-auth.js; byte-identische Kopien in
 // <app>/lib/service-auth.js und settings/client/service-auth.js (Wächter
-// scripts/test/service-auth-env.test.js). Betrieb, Übergang, Rotation: docs/betrieb/service-auth.md.
+// scripts/test/service-auth-env.test.js). Betrieb, Entwicklungsmodus, Rotation: docs/betrieb/service-auth.md.
 //
 // Token   v1.<base64url(payload)>.<base64url(signatur)>, payload {iss, aud, iat, exp, jti},
 //         Ed25519-Signatur über die Bytes "v1.<payloadB64>", exp - iat ≤ 300 s, jti 16 Zufallsbytes.
@@ -10,15 +10,16 @@
 //         SERVICE_PUBKEYS=app1:<base64 SPKI-DER>,app2:… überall (eine App darf zweimal stehen:
 //         Rotation). Erzeugt von scripts/secrets/add-service-keys.sh.
 //
-// Übergang: Absender schicken zusätzlich das bisherige Geheimnis und ihren Namen (alte Header).
-// NUR diese Datei (und der customers-caller-Wrapper) kennt die alten Header-Namen — Aufrufstellen
-// geben das Geheimnis als `legacySecret` mit, Empfänger als `legacy`. Empfänger nehmen ein gültiges
-// Token, sonst das alte Geheimnis (Log „würde ablehnen"). SERVICE_AUTH_STRICT=1 lehnt den alten Weg
-// ab — aber nur, wenn der Empfänger selbst einen Schlüssel hat und SERVICE_PUBKEYS gesetzt ist;
-// sonst prüft er nur alt (Warnung beim Start), damit ein Promote vor dem Schlüsselskript überlebt.
+// Strikt ist Standard (seit 2026-11-18, Paket vf-w2-h; vorher Schalter SERVICE_AUTH_STRICT=1, in
+// Prod seit 10-02/10-05 ohne einen einzigen Rückfall): Ein Empfänger mit eigenem Schlüssel und
+// SERVICE_PUBKEYS nimmt NUR Tokens an, ein Absender mit eigenem Schlüssel schickt NUR das Token.
+// Den alten Weg (Geheimnis im Header X-Internal-Auth, Name in X-Stack-Caller/X-Origin-App) gibt es
+// nur noch ohne eingerichtete Schlüssel (lokale Entwicklung, Tests): dann sendet und prüft eine App
+// alt und warnt beim Start. NUR diese Datei (und der customers-caller-Wrapper) kennt die alten
+// Header-Namen — Aufrufstellen geben das Geheimnis als `legacySecret` mit, Empfänger als `legacy`.
 //
 // Die App-Sperre (Caddy → App, Geheimnis INTERNAL_SECRET) ist KEIN Übergang: hasLegacySecret()
-// bleibt dafür dauerhaft, auch unter SERVICE_AUTH_STRICT.
+// bleibt dafür dauerhaft, auch im strikten Betrieb.
 "use strict";
 const crypto = require("node:crypto");
 
@@ -118,9 +119,9 @@ function publicKeys(env = process.env) {
 function hasOwnKey(app, env = process.env) {
   return !!privateKeyFor(normalizeApp(app), env);
 }
-// Strikt nur, wenn der Empfänger selbst eingerichtet ist (eigener Schlüssel + SERVICE_PUBKEYS).
+// Strikt, sobald der Empfänger eingerichtet ist (eigener Schlüssel + SERVICE_PUBKEYS) — ohne Schalter.
 function isStrict(app, env = process.env) {
-  return String(env.SERVICE_AUTH_STRICT || "") === "1" && hasOwnKey(app, env) && publicKeys(env).size > 0;
+  return hasOwnKey(app, env) && publicKeys(env).size > 0;
 }
 
 function startupCheck({ app, env = process.env, log = console } = {}) {
@@ -130,7 +131,7 @@ function startupCheck({ app, env = process.env, log = console } = {}) {
     warnOnce(`start:key:${me}`, `service-auth (${me}): ${keyVar(me)} fehlt — sende nur die alten Header und prüfe nur alt (scripts/secrets/add-service-keys.sh).`, log);
   } else if (publicKeys(env).size === 0) {
     warnOnce(`start:pub:${me}`, `service-auth (${me}): SERVICE_PUBKEYS fehlt — eingehende Tokens sind nicht prüfbar, es gilt nur der alte Weg.`, log);
-  } else if (String(env.SERVICE_AUTH_STRICT || "") === "1") {
+  } else {
     log.log(`service-auth (${me}): strikt — alte Geheimnisse öffnen keine Dienst-Routen mehr.`);
   }
 }
@@ -343,14 +344,18 @@ function plainHeaders(headers) {
   return out;
 }
 
-// Header für einen Dienstaufruf: Token (falls eigener Schlüssel), im Übergang das alte Geheimnis
-// und der eigene Name. Vom Aufrufer gesetzte gleichnamige Header werden ersetzt.
+// Header für einen Dienstaufruf: das Token (falls eigener Schlüssel), sonst — nur ohne eingerichtete
+// Schlüssel — das alte Geheimnis und der eigene Name. Vom Aufrufer gesetzte gleichnamige Header
+// werden ersetzt bzw. entfernt.
 function serviceHeaders(targetApp, { legacySecret, headers, iss, env = process.env } = {}) {
   const out = {};
   for (const [k, v] of Object.entries(plainHeaders(headers))) if (!OWN_HEADERS.has(String(k).toLowerCase())) out[k] = v;
   const me = normalizeApp(iss) || currentApp(env);
   const token = signServiceToken({ iss: me, aud: targetApp, env });
-  if (token) out[TOKEN_HEADER] = token;
+  if (token) {
+    out[TOKEN_HEADER] = token;
+    return out;
+  }
   if (legacySecret) out[LEGACY_HEADER] = String(legacySecret);
   if (me) for (const h of LEGACY_CALLER_HEADERS) out[h] = me;
   return out;

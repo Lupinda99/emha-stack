@@ -22,7 +22,7 @@ const serviceAuth = require("./service-auth");
 //
 // Seit Paket service-auth (2026-10-01) zuerst ein Dienst-Token (lib/service-auth.js); `allowFor(req)`
 // nennt die erlaubten Absender je Pfad (undefined = jede App aus SERVICE_PUBKEYS). Das Geheimnis
-// ist nur noch Übergang (SERVICE_AUTH_STRICT=1 → abgelehnt).
+// ist nur noch Übergang (im strikten Betrieb — Standard — abgelehnt).
 function createInternalAuthMiddleware(secret, allowFor = () => undefined) {
   return function internalAuth(req, res, next) {
     if (serviceAuth.authenticateService(req, { app: "know", allow: allowFor(req), legacy: secret }).ok) return next();

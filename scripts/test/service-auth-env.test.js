@@ -1,6 +1,6 @@
 // Paket service-auth (2026-10-01): Dienst-zu-Dienst-Tokens. Die Kette muss überall zusammenpassen:
 //   Schlüssel-Liste (scripts/secrets/service-keys.js APPS) ⇔ compose (SERVICE_KEY_<APP> nur im eigenen
-//   Container, SERVICE_PUBKEYS + SERVICE_AUTH_STRICT überall) ⇔ .env.example ⇔ Installer ⇔
+//   Container, SERVICE_PUBKEYS überall; SERVICE_AUTH_STRICT gibt es seit 2026-11-18 nicht mehr — strikt ist Standard) ⇔ .env.example ⇔ Installer ⇔
 //   byte-identische Kopien von customers/client/service-auth.js ⇔ Identität in jeder App.
 // Und: die alten Header-Namen stehen nur noch in der Bibliothek (Übergangs-Logik).
 "use strict";
@@ -31,7 +31,7 @@ function serviceBlock(name) {
 }
 const services = compose.split("\n").map((l) => /^  ([a-z0-9-]+):\s*$/.exec(l)).filter(Boolean).map((m) => m[1]);
 
-test("compose: jede App der Schlüssel-Liste bekommt ihren Schlüssel, SERVICE_PUBKEYS und SERVICE_AUTH_STRICT", () => {
+test("compose: jede App der Schlüssel-Liste bekommt ihren Schlüssel und SERVICE_PUBKEYS, keinen Strict-Schalter mehr", () => {
   for (const app of APPS) {
     const svc = SERVICE_OF[app] || app;
     const block = serviceBlock(svc);
@@ -39,7 +39,7 @@ test("compose: jede App der Schlüssel-Liste bekommt ihren Schlüssel, SERVICE_P
     const v = `SERVICE_KEY_${upper(app)}`;
     assert.match(block, new RegExp(`^\\s+${v}: \\$\\{${v}:-\\}\\s*$`, "m"), `${svc}: ${v}`);
     assert.match(block, /^\s+SERVICE_PUBKEYS: \$\{SERVICE_PUBKEYS:-\}\s*$/m, `${svc}: SERVICE_PUBKEYS`);
-    assert.match(block, /^\s+SERVICE_AUTH_STRICT: \$\{SERVICE_AUTH_STRICT:-\}\s*$/m, `${svc}: SERVICE_AUTH_STRICT`);
+    assert.doesNotMatch(block, /SERVICE_AUTH_STRICT/, `${svc}: SERVICE_AUTH_STRICT entfällt`);
   }
 });
 
@@ -60,10 +60,11 @@ test("Schlüsselskript, Installer und .env.example kennen jeden Schlüssel", () 
   const example = read(".env.example");
   const lib = read("scripts/install/lib.sh");
   const optional = /ENV_OPTIONAL="([^"]+)"/.exec(lib)[1].split(/\s+/);
-  for (const v of [...APPS.map((a) => `SERVICE_KEY_${upper(a)}`), "SERVICE_PUBKEYS", "SERVICE_AUTH_STRICT"]) {
+  for (const v of [...APPS.map((a) => `SERVICE_KEY_${upper(a)}`), "SERVICE_PUBKEYS"]) {
     assert.match(example, new RegExp(`^${v}=$`, "m"), `.env.example: ${v}`);
     assert.ok(optional.includes(v), `lib.sh ENV_OPTIONAL: ${v}`);
   }
+  assert.doesNotMatch(example + lib + read("scripts/secrets/manifest.json"), /SERVICE_AUTH_STRICT/, "Schalter entfällt");
   assert.match(read("install.sh"), /scripts\/secrets\/add-service-keys\.sh" "\$ENV_DATEI"/);
   assert.match(read("scripts/secrets/add-service-keys.sh"), /service-keys\.js/);
 });

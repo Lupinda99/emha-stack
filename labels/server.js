@@ -82,7 +82,7 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // Aktionskatalog für den Assistenten (Paket P5): customers sammelt die Kataloge aller Apps ein
 // (Fan-out-Muster der übrigen Apps) — deshalb VOR der Sperre unten, die nur Caddys Geheimnis kennt.
 // Seit Paket service-auth: Dienst-Token nur vom Kundenstamm (allow), im Übergang weiter
-// CUSTOMERS_INTERNAL_SECRET (unter SERVICE_AUTH_STRICT=1 nicht). Jede andere Anfrage bekommt 404.
+// CUSTOMERS_INTERNAL_SECRET (im strikten Betrieb — Standard — nicht). Jede andere Anfrage bekommt 404.
 // Der Katalog enthält nur Übergabe-Ziele (Titel, Felder, Pfad), keine Daten und keine Geheimnisse.
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 app.get(

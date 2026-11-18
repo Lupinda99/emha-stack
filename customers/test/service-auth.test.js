@@ -161,50 +161,46 @@ test("authenticateService: gültiges Token → via token, req.serviceCaller gese
   assert.equal(log.lines.length, 0);
 });
 
-test("Übergang: altes Geheimnis wird angenommen und protokolliert (würde ablehnen)", () => {
+test("strikt ist Standard: eingerichteter Empfänger lehnt das alte Geheimnis ab (401, Log); Token gilt", () => {
   const log = quietLog();
-  const req = fakeReq({ "X-Internal-Auth": "alt", "X-Origin-App": "doku" });
-  const r = sa.authenticateService(req, { app: "tickets", legacy: ["anderes", "alt"], env: envOf("tickets"), log });
-  assert.deepEqual(r, { ok: true, iss: "doku", via: "legacy" });
-  assert.match(log.lines[0], /^service-auth: legacy akzeptiert \(würde ablehnen\) 10\.0\.0\.9 \/api\/internal\/x$/);
-  // Zweite gleiche Anfrage: kein neuer Logeintrag (höchstens alle 10 Minuten je Pfad).
-  sa.authenticateService(fakeReq({ "X-Internal-Auth": "alt" }), { app: "tickets", legacy: "alt", env: envOf("tickets"), log });
-  assert.equal(log.lines.length, 1);
-});
-
-test("strict: altes Geheimnis → 401 mit Log; Token weiter gültig", () => {
-  const log = quietLog();
-  const env = envOf("tickets", { SERVICE_AUTH_STRICT: "1" });
-  const r = sa.authenticateService(fakeReq({ "X-Internal-Auth": "alt", "X-Stack-Caller": "status" }), { app: "tickets", legacy: "alt", env, log });
+  const env = envOf("tickets");
+  assert.equal(sa.isStrict("tickets", env), true);
+  const r = sa.authenticateService(fakeReq({ "X-Internal-Auth": "alt", "X-Stack-Caller": "status" }), { app: "tickets", legacy: ["anderes", "alt"], env, log });
   assert.deepEqual(r, { ok: false, status: 401, reason: "legacy" });
   assert.match(log.lines[0], /^service-auth: legacy abgelehnt status \/api\/internal\/x$/);
   const token = sa.signServiceToken({ iss: "doku", aud: "tickets", env: envOf("doku") });
   assert.equal(sa.authenticateService(fakeReq({ "X-Service-Token": token, "X-Internal-Auth": "alt" }), { app: "tickets", legacy: "alt", env, log }).via, "token");
+  // Der frühere Schalter ändert nichts mehr.
+  assert.equal(sa.isStrict("tickets", envOf("tickets", { SERVICE_AUTH_STRICT: "" })), true);
 });
 
-test("strict ohne eigenen Schlüssel oder ohne SERVICE_PUBKEYS: prüft nur alt", () => {
+test("ohne eigenen Schlüssel oder ohne SERVICE_PUBKEYS (Entwicklung): prüft nur alt und protokolliert", () => {
   const log = quietLog();
-  for (const env of [{ SERVICE_AUTH_STRICT: "1", SERVICE_PUBKEYS: PUBKEYS }, { SERVICE_AUTH_STRICT: "1", SERVICE_KEY_TICKETS: K.tickets.priv }]) {
+  for (const env of [{ SERVICE_PUBKEYS: PUBKEYS }, { SERVICE_KEY_TICKETS: K.tickets.priv }]) {
     assert.equal(sa.isStrict("tickets", env), false);
-    const r = sa.authenticateService(fakeReq({ "X-Internal-Auth": "alt" }), { app: "tickets", legacy: "alt", env, log });
-    assert.equal(r.ok, true);
-    assert.equal(r.via, "legacy");
+    const r = sa.authenticateService(fakeReq({ "X-Internal-Auth": "alt", "X-Origin-App": "doku" }), { app: "tickets", legacy: "alt", env, log });
+    assert.deepEqual(r, { ok: true, iss: "doku", via: "legacy" });
   }
+  assert.match(log.lines[0], /^service-auth: legacy akzeptiert \(würde ablehnen\) 10\.0\.0\.9 \/api\/internal\/x$/);
+  // Zweite gleiche Anfrage: kein neuer Logeintrag (höchstens alle 10 Minuten je Pfad).
+  assert.equal(log.lines.length, 1);
 });
 
-test("Allowlist: fremder iss → strict 403, im Übergang Rückfall auf das alte Geheimnis", () => {
+test("Allowlist: fremder iss → 403, kein Rückfall auf das alte Geheimnis", () => {
   const log = quietLog();
   const mk = () => sa.signServiceToken({ iss: "customers", aud: "tickets", env: envOf("customers") });
-  const strictEnv = envOf("tickets", { SERVICE_AUTH_STRICT: "1" });
-  assert.deepEqual(sa.authenticateService(fakeReq({ "X-Service-Token": mk(), "X-Internal-Auth": "alt" }), { app: "tickets", allow: ["doku"], legacy: "alt", env: strictEnv, log }),
+  assert.deepEqual(sa.authenticateService(fakeReq({ "X-Service-Token": mk(), "X-Internal-Auth": "alt" }), { app: "tickets", allow: ["doku"], legacy: "alt", env: envOf("tickets"), log }),
     { ok: false, status: 403, reason: "not-allowed", iss: "customers" });
-  const req = fakeReq({ "X-Service-Token": mk(), "X-Internal-Auth": "alt", "X-Origin-App": "customers" });
-  const r = sa.authenticateService(req, { app: "tickets", allow: ["doku"], legacy: "alt", env: envOf("tickets"), log });
-  assert.equal(r.ok, true);
-  assert.equal(r.via, "legacy");
-  assert.equal(req.serviceCaller, null, "nicht erlaubter iss wird nicht als Aufrufer übernommen");
-  assert.ok(log.lines.some((l) => /nicht in der Allowlist .*würde ablehnen/.test(l)));
   assert.equal(sa.authenticateService(fakeReq({ "X-Service-Token": mk() }), { app: "tickets", allow: ["doku"], env: envOf("tickets"), log }).status, 403);
+  assert.ok(log.lines.some((l) => /customers darf .* nicht aufrufen/.test(l)));
+});
+
+test("Absender mit eigenem Schlüssel schickt nur das Token, ohne Schlüssel nur die alten Header", () => {
+  const withKey = sa.serviceHeaders("tickets", { legacySecret: "alt", iss: "doku", env: envOf("doku"), headers: { "X-Internal-Auth": "vom Aufrufer", "X-Origin-App": "x", accept: "a" } });
+  assert.deepEqual(Object.keys(withKey).sort(), ["X-Service-Token", "accept"]);
+  const without = sa.serviceHeaders("tickets", { legacySecret: "alt", iss: "doku", env: {} });
+  assert.equal(without["X-Internal-Auth"], "alt");
+  assert.equal(without["X-Service-Token"], undefined);
 });
 
 test("weder Token noch Geheimnis → 401; leeres Geheimnis öffnet nie", () => {
@@ -240,9 +236,9 @@ function listen(app) {
   });
 }
 
-test("serviceAuth + serviceFetch Ende zu Ende über HTTP (Token, Übergang, strict, 404-Modus)", async () => {
+test("serviceAuth + serviceFetch Ende zu Ende über HTTP (Token, Entwicklung, strikt, 404-Modus)", async () => {
   const log = quietLog();
-  const recvEnv = envOf("tickets");
+  const recvEnv = { SERVICE_PUBKEYS: PUBKEYS }; // erst ohne eigenen Schlüssel: Entwicklungsmodus
   const app = express();
   app.get("/api/internal/ping", sa.serviceAuth({ app: "tickets", allow: ["doku"], legacy: () => ["alt"], env: recvEnv, log }), (req, res) => res.json({ caller: req.serviceCaller, via: req.serviceAuthVia }));
   app.get("/api/internal/hidden", sa.serviceAuth({ app: "tickets", allow: ["doku"], legacy: "alt", rejectStatus: 404, env: recvEnv, log }), (req, res) => res.json({ ok: true }));
@@ -260,7 +256,7 @@ test("serviceAuth + serviceFetch Ende zu Ende über HTTP (Token, Übergang, stri
     assert.equal(hidden.status, 404);
     const redirected = await sa.serviceFetch("tickets", `${base}/redirect`, { iss: "doku", env: {} });
     assert.equal(redirected.status, 302, "kein Redirect wird verfolgt");
-    recvEnv.SERVICE_AUTH_STRICT = "1";
+    recvEnv.SERVICE_KEY_TICKETS = K.tickets.priv; // eingerichtet → strikt, ohne Schalter
     const strictLegacy = await sa.serviceFetch("tickets", `${base}/api/internal/ping`, { iss: "doku", legacySecret: "alt", env: {} });
     assert.equal(strictLegacy.status, 401);
     const strictToken = await sa.serviceFetch("tickets", `${base}/api/internal/ping`, { iss: "doku", legacySecret: "alt", env: envOf("doku") });
@@ -313,7 +309,7 @@ test("dieselbe Anfrage zweimal geprüft (Router + Route): kein Fehlalarm der Wie
   const log = quietLog();
   const token = sa.signServiceToken({ iss: "doku", aud: "tickets", env: envOf("doku") });
   const req = fakeReq({ "X-Service-Token": token });
-  const opts = { app: "tickets", allow: ["doku"], env: envOf("tickets", { SERVICE_AUTH_STRICT: "1" }), log };
+  const opts = { app: "tickets", allow: ["doku"], env: envOf("tickets"), log };
   assert.equal(sa.authenticateService(req, opts).via, "token");
   assert.equal(sa.authenticateService(req, opts).via, "token");
   // Eine NEUE Anfrage mit demselben Token bleibt eine Wiederholung.
