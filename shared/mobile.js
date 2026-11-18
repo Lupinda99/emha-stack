@@ -136,8 +136,12 @@
         el.addEventListener("scroll", () => lastScroll.set(key, el.scrollLeft), { passive: true });
       }
       const active = row.querySelector('.tab-btn.active, .tab-btn[aria-selected="true"], [aria-current="page"]');
-      if (!active || shown.get(row) === active) continue;
-      shown.set(row, active);
+      // Neu zentrieren, wenn der aktive Reiter wechselt ODER die Reihe breiter wird (Zähler an den Reitern kommen
+      // oft erst nach dem Laden dazu und schieben den aktiven Reiter aus dem Bild: doku-RMM-Einstellungen, 390 px).
+      const sig = active ? active.textContent + "|" + el.scrollWidth : "";
+      const before = shown.get(row);
+      if (!active || (before && before.el === active && before.sig === sig)) continue;
+      shown.set(row, { el: active, sig });
       const a = active.getBoundingClientRect();
       const b = el.getBoundingClientRect();
       if (a.width && (a.right > b.right || a.left < b.left)) el.scrollLeft += a.left - b.left - (b.width - a.width) / 2;

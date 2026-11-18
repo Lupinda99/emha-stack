@@ -244,7 +244,7 @@ Zwei Einträge der Seitenleiste führen auf Seiten mit eigener Unternavigation:
   Jeder Bereich und jede Unterseite hat eine eigene Adresse. **Service-Level** (*Reaktions- und
   Lösungszeiten*, *Geschäftszeiten & Feiertage*), **Eingang** (*E-Mail* mit Postfächern, Regeln und
   Signatur, *Telefonie (3CX)*, *Meldeformulare*), **Abläufe** (*Automationen*, *Wiederkehrende
-  Tickets*, *Alarme als Tickets*, *Kundenantwort*, *Monatsbericht-Versand*), **Stammdaten**
+  Tickets*, *Alarme als Tickets*, *Kundenantwort*, *Berichtsversand*), **Stammdaten**
   (*Kategorien & Ticket-Tags*, *Teams*, *Ticket-Vorlagen*, *Textbausteine*, *Zeitarten*),
   **Ortung & Besuche** und **Erweitert** (*KI-Einordnung*, *API & Webhooks*). Alle Einstellungen
   speichern sich selbst; unter jeder Karte steht „Gespeichert ✓“ mit der Uhrzeit. Du siehst nur die

@@ -590,7 +590,7 @@ const PAGES = {
   slacal: { title: "Geschäftszeiten & Feiertage", group: "Service-Level", perm: "einstellungen.verwalten" },
   alarme: { title: "Alarme als Tickets", group: "Abläufe", perm: "einstellungen.verwalten" },
   kundenantwort: { title: "Kundenantwort", group: "Abläufe", perm: "einstellungen.verwalten" },
-  berichtsversand: { title: "Monatsbericht-Versand", group: "Abläufe", perm: "einstellungen.verwalten" },
+  berichtsversand: { title: "Berichtsversand", group: "Abläufe", perm: "einstellungen.verwalten" },
   ki: { title: "KI-Einordnung", group: "Erweitert", perm: "einstellungen.verwalten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
   textvorlagen: { title: "Textbausteine", group: "Stammdaten" },
@@ -1109,8 +1109,7 @@ async function render() {
       else await renderPlanning(); // planning.js
     } else if (PAGES[tab]) {
       if (PAGES[tab].perm && !can(PAGES[tab].perm)) {
-        setPageHeader(tab);
-        view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Seite fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
+        renderNoAccess(tab);
       } else await renderPage(tab, query);
     } else {
       // Unerreichbar, solange parseHash() jeden unbekannten Pfad auf "tickets" abbildet — als
@@ -5517,13 +5516,20 @@ function calHolidaysHtml(calCfg) {
   return years.map((y) => `<h3 class="side-subtitle">${y}</h3><dl class="facts">${calCfg.holidays[y].map((h) => `<div><dt>${escapeHtml(fmtDay(h.date))}</dt><dd>${escapeHtml(h.name)}</dd></div>`).join("")}</dl>`).join("");
 }
 
+// Seite ohne Recht, überall gleich (Vereinfachung Welle 2): Kopf des Bereichs (H1, Pfad, Reiter — ohne die
+// Aktionsknöpfe, die sonst ins Leere führten) und darunter „Kein Zugriff“.
+function renderNoAccess(tab) {
+  if (tab && PAGES[tab]) setPageHeader(tab);
+  view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Seite fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
+}
+
 async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "alerts", "mail", "sig", "reportauto", "ai"]) {
   // Je Abschnitt ein eigenes Recht (Einstellungen → „Rollen“); nur was erlaubt ist, wird geladen
   // und gezeigt.
   const SEC_PERM = { slacal: "einstellungen.verwalten", cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", alerts: "einstellungen.verwalten", reportauto: "einstellungen.verwalten", ai: "einstellungen.verwalten" };
   sections = sections.filter((s) => can(SEC_PERM[s]));
   if (!sections.length) {
-    view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Einstellungen fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
+    renderNoAccess(activeTab);
     return;
   }
   const needs = (...secs) => secs.some((s) => sections.includes(s));
