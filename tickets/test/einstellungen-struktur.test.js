@@ -24,10 +24,12 @@ test("jede Einstellungsseite hat einen Titel in PAGES und einen Renderer in rend
 
 test("Einstellungskarten speichern sich selbst: kein Speichern-Knopf, Statuszeile statt dessen", () => {
   const files = ["app.js", "ai-triage-ui.js", "ortung.js"].map(read).join("\n");
-  for (const id of ["sla", "slacal", "sig", "reopen", "alerts", "ai", "ra", "os"]) {
+  for (const id of ["sla", "slacal", "reopen", "alerts", "ai", "ra", "os"]) {
     assert.match(files, new RegExp(`autosaveNoteHtml\\("${id}-status"\\)`), `${id}: Statuszeile`);
     assert.doesNotMatch(files, new RegExp(`id="${id}-status"[^\\n]*>Speichern</button>`), `${id}: kein Speichern-Knopf`);
   }
+  // Signatur pflegt seit Welle 2 (2026-11-18) nur Einstellungen › Unternehmen: hier nur Anzeige.
+  assert.doesNotMatch(app, /id="sig-form"/);
   // Der Monatsbericht-Schalter speicherte früher sofort ohne Statuszeile: jetzt ein Autosave-Formular.
   assert.match(app, /id="ra-form"/);
   assert.doesNotMatch(app, /#ra-enabled"\)\?\.addEventListener\("change"/);
