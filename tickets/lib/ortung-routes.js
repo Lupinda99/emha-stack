@@ -21,7 +21,7 @@ function zoned(ms, tz) {
 function install(app, deps) {
   const {
     db, authUser, V, VIS, PERMISSIONS, resolveActivity, insertActivity, createTicket, announceNewTicket, ticketLabel, q, baseUrl,
-    customersFetch, geocoderUrl, fetchImpl, tz = process.env.TICKETS_TZ || "Europe/Berlin",
+    customersFetch, geocoderUrl, fetchImpl, tz = process.env.TICKETS_TZ || "Europe/Berlin", companyAddress = () => "",
     rateMax = 600, failMax = 10, log = console,
   } = deps;
   const ortung = O.createOrtung({ db, customersFetch, geocoderUrl, fetchImpl, log });
@@ -312,8 +312,22 @@ function install(app, deps) {
     };
   }
 
-  app.get("/api/settings/ortung", (req, res) => {
+  // Ohne eigene Büroadresse gilt die Firmenanschrift aus settings › Unternehmen. Ändert sie sich dort,
+  // zieht das Büro nach — außer es wurde von Hand (Koordinaten) gesetzt.
+  function officeFromCompany() {
+    const s = ortung.settings();
+    if (s.officeAddress) return false;
+    const addr = String(companyAddress() || "").trim();
+    if (!addr) return false;
+    const office = db.prepare("SELECT * FROM ortung_places WHERE kind = 'office'").get();
+    if (office && (office.source === "manual" || office.address === addr)) return false;
+    ortung.setOffice({ address: addr, coords: null });
+    return true;
+  }
+
+  app.get("/api/settings/ortung", async (req, res) => {
     noStore(res);
+    if (officeFromCompany()) await ortung.geocodePending({ limit: 1 }).catch(() => {});
     const places = db.prepare("SELECT * FROM ortung_places ORDER BY kind DESC, label COLLATE NOCASE").all();
     const officePlace = places.find((p) => p.kind === "office");
     const devices = db.prepare(
@@ -323,6 +337,7 @@ function install(app, deps) {
     ).all();
     res.json({
       settings: ortung.settings(),
+      companyAddress: String(companyAddress() || ""),
       travelModes: TRAVEL.TRAVEL_MODES.map((m) => ({ value: m, label: TRAVEL.travelModeLabel(m) })),
       geocoder: !!geocoderUrl,
       office: officePlace ? placeOut(officePlace) : null,
@@ -347,7 +362,9 @@ function install(app, deps) {
     const s = ortung.saveSettings(v.value, u.username);
     if (v.value.officeAddress !== undefined || coords) {
       const office = db.prepare("SELECT * FROM ortung_places WHERE kind = 'office'").get();
-      if (coords || !office || office.address !== (s.officeAddress || null) || before.officeAddress !== s.officeAddress) {
+      if (!coords && !s.officeAddress && officeFromCompany()) {
+        // leer = Firmenanschrift übernommen (officeFromCompany hat das Büro gesetzt)
+      } else if (coords || !office || office.address !== (s.officeAddress || null) || before.officeAddress !== s.officeAddress) {
         ortung.setOffice({ address: s.officeAddress, coords });
       }
       await ortung.geocodePending({ limit: 1 });

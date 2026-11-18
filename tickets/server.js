@@ -104,7 +104,7 @@ const PROT = require("./lib/protocols");
 const PERMISSIONS = require("./lib/permissions");
 const PROJECTS = require("./lib/projects");
 const { createProfileClient } = require("./lib/profile-client");
-const { createCompanySource, renderSignature, hasPlaceholders } = require("./lib/stack-company");
+const { createCompanySource, renderSignature, hasPlaceholders, addressLine } = require("./lib/stack-company");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
 const PORTAL_LINK = require("./lib/portal-link");
@@ -6715,6 +6715,12 @@ function createApp(options = {}) {
     createTicket: (...args) => createTicket(...args),
     announceNewTicket: (...args) => announceNewTicket(...args),
     baseUrl: PUBLIC_BASE_URL,
+    // Büroadresse: Vorgabe ist die Firmenanschrift aus settings › Unternehmen (Audit B Q8); die
+    // Ortung darf davon abweichen (eigene Adresse oder Koordinaten).
+    companyAddress: () => {
+      const snap = settings.companySnapshot(db);
+      return snap ? addressLine(snap.address) : "";
+    },
     // Adressen kommen aus dem Kundenstamm (der lokale Kundenspiegel kennt sie nicht).
     customersFetch: CUSTOMERS_INTERNAL_SECRET || options.ortungCustomersFetch
       ? options.ortungCustomersFetch || (async () => {
