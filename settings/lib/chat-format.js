@@ -18,7 +18,7 @@ const REDACTED = "[entfernt]";
 // Unsichtbares Zeichen, das Erwähnungen und Link-Syntax entschärft, ohne sichtbar zu sein.
 const ZWSP = String.fromCharCode(0x200b);
 const SEVERITY_LABELS = { info: "Information", warning: "Warnung", critical: "Kritisch" };
-const KINDS = ["teams", "slack", "mattermost", "generic"];
+const KINDS = ["teams", "slack", "mattermost", "generic", "discord", "ntfy", "email"];
 
 function normalizeSeverity(value) {
   const s = String(value == null ? "" : value).trim().toLowerCase();
@@ -189,7 +189,24 @@ function formatGeneric(m) {
   return { event: m.event, title: m.title, text: m.text, url: m.url, customer: m.customer, severity: m.severity || "info", at: m.at };
 }
 
-const FORMATTERS = { teams: formatTeams, slack: formatSlack, mattermost: formatMattermost, generic: formatGeneric };
+// Seit Welle 2 der Vereinfachung (2026-11-18) sind das die Kanäle des ganzen Stacks (vorher auch in
+// status und doku): Discord, ntfy (Push aufs Handy; lib/chat.js ergänzt das Thema) und E-Mail.
+function plainLines(m) {
+  return [m.title, m.text, facts(m).map(([title, value]) => `${title}: ${value}`).join(" · "), m.url ? `Öffnen: ${m.url}` : ""].filter(Boolean);
+}
+function formatDiscord(m) {
+  return { content: neutralizeMentions(plainLines(m).join("\n")).slice(0, 1900), allowed_mentions: { parse: [] } };
+}
+const NTFY_PRIORITY = { critical: 5, warning: 4, info: 3 };
+function formatNtfy(m) {
+  const out = { title: m.title, message: [m.text, footer(m)].filter(Boolean).join("\n"), priority: NTFY_PRIORITY[m.severity] || 3 };
+  if (m.url) out.click = m.url;
+  return out;
+}
+function formatEmail(m) {
+  return { subject: m.title, text: plainLines(m).concat([footer(m)]).join("\n\n") };
+}
+const FORMATTERS = { teams: formatTeams, slack: formatSlack, mattermost: formatMattermost, generic: formatGeneric, discord: formatDiscord, ntfy: formatNtfy, email: formatEmail };
 
 function format(kind, message) {
   const f = FORMATTERS[kind];

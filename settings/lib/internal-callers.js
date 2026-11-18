@@ -30,6 +30,10 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/billing\/templates(\/[^/]+)?\/?$/, apps: ["tickets"] },
   { methods: ["POST"], re: /^\/billing\/(push|cancel)\/*$/, apps: ["tickets"] },
   { methods: ["GET"], re: /^\/m365(\/.*)?$/, apps: ["doku"] },
+  // Kanäle zentral (Welle 2 Vereinfachung 2026-11-18): Liste, Zustellung und Übernahme alter Kanäle.
+  { methods: ["GET"], re: /^\/channels\/?$/, apps: ["status", "doku"] },
+  { methods: ["POST"], re: /^\/channels\/import\/?$/, apps: ["status", "doku"] },
+  { methods: ["POST"], re: /^\/channels\/[A-Za-z0-9_-]{1,80}\/send\/?$/, apps: ["status", "doku"] },
   // Aufmerksamkeit der Console (Paket secret-hygiene): fällige Schlüsselrotationen, nur für Superuser.
   { methods: ["GET"], re: /^\/attention\/?$/, apps: ["customers"] },
   // Paket H1: Details eines endgültig gelöschten Kunden im zentralen Protokoll schwärzen — doku nur

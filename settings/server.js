@@ -38,7 +38,7 @@ const V = require("./lib/validate");
 const connector = require("./lib/connector");
 const secrets = require("./lib/secrets");
 const notify = require("./lib/notify");
-const { createChat } = require("./lib/chat");
+const { createChat, validateChannel } = require("./lib/chat");
 const inbound = require("./lib/inbound");
 const dmarc = require("./lib/dmarc");
 const { createDirectory } = require("./lib/directory");
@@ -457,7 +457,56 @@ function createApp(options = {}) {
     runChat(n, { exclude: [channel.id] });
     await notify.deliver(db, n, planned.targets, { sendFn: (msg) => sendValidated(msg) });
   }
-  const chat = createChat({ db, sender: options.chatSender, schedule: options.chatSchedule, now: options.chatNow, onDisabled: notifyChatDisabled });
+  const chat = createChat({
+    db, sender: options.chatSender, schedule: options.chatSchedule, now: options.chatNow, onDisabled: notifyChatDisabled,
+    // Kanäle der Art „E-Mail“ gehen über den zentralen Konnektor.
+    mailer: (m) => mail.send({ app: "settings", to: m.to, subject: m.subject, text: m.text }),
+  });
+
+  // --- Kanäle für die Apps (Welle 2 Vereinfachung 2026-11-18) ----------------------------------------
+  // status-Alarme und RMM-Regeln wählen nur noch Kanäle aus Einstellungen › Kanäle. Liste ohne Adressen,
+  // Zustellung an einen Kanal und die einmalige Übernahme alter Kanäle aus den Apps (idempotent).
+  app.get("/api/internal/channels", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json({ channels: chat.list().map((c) => ({ id: c.id, name: c.name, kind: c.kind, kindLabel: c.kindLabel, hint: c.url.hint, active: c.active, state: c.state, lastError: c.lastError })) });
+  });
+  const EVENT_RE = /^[a-z]+\.[a-z0-9_]{1,60}$/;
+  const SEVERITIES = ["info", "warning", "critical"];
+  app.post("/api/internal/channels/:id/send", limit("notify"), async (req, res) => {
+    const b = req.body || {};
+    const errors = {};
+    const caller = req.serviceCaller || String(req.get("x-stack-app") || "").toLowerCase() || "app";
+    const subject = typeof b.title === "string" ? b.title.trim() : "";
+    if (!subject) errors.title = "Titel fehlt.";
+    if (b.text != null && typeof b.text !== "string") errors.text = "Text muss Text sein.";
+    if (b.severity != null && !SEVERITIES.includes(b.severity)) errors.severity = "info, warning oder critical.";
+    if (b.event != null && !EVENT_RE.test(String(b.event))) errors.event = "Ereignisname ungültig.";
+    if (Object.keys(errors).length) return badRequest(res, errors);
+    const r = await chat.sendDirect(req.params.id, {
+      app: caller, event: b.event || `${caller}.alarm`, subject, text: b.text || "", url: b.url || null,
+      severity: b.severity || "info", customerName: b.customerName || null,
+    });
+    if (!r.ok) return res.status(r.status || 502).json({ error: r.error });
+    res.json({ ok: true, state: r.state });
+  });
+  const IMPORT_KEY_RE = /^(status|doku):[A-Za-z0-9_-]{1,60}$/;
+  app.post("/api/internal/channels/import", (req, res) => {
+    const b = req.body || {};
+    const key = String(b.key || "");
+    const caller = req.serviceCaller || null;
+    // Mit Dienst-Token nur die eigene Herkunft; im Übergang (Geheimnis) entscheidet das Präfix.
+    if (!IMPORT_KEY_RE.test(key) || (caller && !key.startsWith(`${caller}:`))) return badRequest(res, { key: "Herkunft ungültig." });
+    const v = validateChannel({ name: b.name, kind: b.kind, url: b.url, events: [], customers: [] });
+    if (v.errors) return badRequest(res, v.errors);
+    try {
+      const out = chat.importChannel(key, v.value, `${key.split(":")[0]} (Übernahme)`);
+      if (out.created) audit({ actor: "system", action: "chat.channel.import", target: `Kanal „${out.channel.name}“`, after: { herkunft: key, art: out.channel.kind, host: out.channel.url.hint } });
+      res.status(out.created ? 201 : 200).json({ id: out.channel.id, created: out.created });
+    } catch (err) {
+      if (err && err.code === "NO_KEY") return res.status(503).json({ error: "Kein Schlüssel für Geheimnisse eingerichtet." });
+      throw err;
+    }
+  });
 
   app.post("/api/internal/notify", limit("notify"), async (req, res) => {
     const v = V.validateNotify(req.body, getEvent);

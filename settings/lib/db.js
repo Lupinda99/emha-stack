@@ -190,6 +190,30 @@ function ensureAuditFts(db) {
   }
 }
 
+// Migrationen nach dem Grundschema (idempotent, jede nur einmal; schema_version merkt sie sich).
+//   4  (Welle 2 Vereinfachung 2026-11-18): Kanäle zentral — chat_channels.source_key. Kanäle, die
+//      status oder doku aus ihrem alten Bestand übernehmen, tragen die Herkunft („status:12“); ein
+//      zweiter Import findet sie wieder statt sie zu verdoppeln.
+const MIGRATIONS = [
+  {
+    version: 4,
+    up(db) {
+      const cols = db.prepare("PRAGMA table_info(chat_channels)").all().map((c) => c.name);
+      if (!cols.includes("source_key")) db.exec("ALTER TABLE chat_channels ADD COLUMN source_key TEXT");
+      db.exec("CREATE UNIQUE INDEX IF NOT EXISTS chat_channels_source_key ON chat_channels (source_key) WHERE source_key IS NOT NULL");
+    },
+  },
+];
+function migrate(db) {
+  for (const m of MIGRATIONS) {
+    if (db.prepare("SELECT 1 FROM schema_version WHERE version = ?").get(m.version)) continue;
+    db.transaction(() => {
+      m.up(db);
+      db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (?, ?)").run(m.version, Date.now());
+    })();
+  }
+}
+
 let singleton = null;
 
 function dataDir() {
@@ -204,6 +228,7 @@ function openDb(file) {
   ensureAuditFts(db);
   const has = db.prepare("SELECT 1 FROM schema_version WHERE version = 1").get();
   if (!has) db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (1, ?)").run(Date.now());
+  migrate(db);
   return db;
 }
 
@@ -238,4 +263,4 @@ function kvSet(db, key, value, actor = null) {
   ).run(key, JSON.stringify(value), Date.now(), actor);
 }
 
-module.exports = { getDb, resetDb, openDb, kvGet, kvSet };
+module.exports = { getDb, resetDb, openDb, kvGet, kvSet, MIGRATIONS };

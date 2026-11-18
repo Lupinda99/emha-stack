@@ -13,6 +13,9 @@
     slack: "Slack: unter api.slack.com/apps eine App mit „Incoming Webhooks“ anlegen, einem Kanal zuweisen und die Adresse (beginnt mit https://hooks.slack.com/services/) hier eintragen.",
     mattermost: "Mattermost: unter Integrationen → Eingehende Webhooks einen Webhook anlegen und seine Adresse (https://<Server>/hooks/…) hier eintragen.",
     generic: "Generisch: ein beliebiger https-Empfänger. Er bekommt einen POST mit JSON aus event, title, text, url, customer, severity und at.",
+    discord: "Discord: unter Servereinstellungen → Integrationen → Webhooks einen Webhook anlegen und seine Adresse (https://discord.com/api/webhooks/…) hier eintragen.",
+    ntfy: "ntfy: die Adresse des Themas, z. B. https://ntfy.sh/mein-geheimes-thema — die App ntfy auf dem Handy abonniert dasselbe Thema.",
+    email: "E-Mail: eine oder mehrere Adressen, mit Komma getrennt (höchstens 10). Versand über den zentralen E-Mail-Konnektor.",
   };
   const kindHint = (kind) => KIND_HINTS[kind] || "";
 
@@ -36,8 +39,8 @@
     const esc = ctx.esc;
     if (!channels.length) {
       return (
-        '<div class="empty-state"><h3>Noch kein Chat-Kanal</h3>' +
-        "<p>Ohne Chat-Kanal kommen Benachrichtigungen wie bisher per E-Mail und in der Glocke. Ein Kanal liefert sie zusätzlich in Teams, Slack oder Mattermost.</p>" +
+        '<div class="empty-state"><h3>Noch kein Kanal</h3>' +
+        "<p>Ohne Kanal kommen Benachrichtigungen wie bisher per E-Mail und in der Glocke. Ein Kanal liefert sie zusätzlich nach Teams, Slack, Mattermost, Discord, ntfy oder an feste E-Mail-Adressen — und ist Ziel für Monitoring-Alarme und RMM-Benachrichtigungen.</p>" +
         '<button type="button" class="btn btn-primary" id="chat-new-empty">' + PLUS + " Kanal anlegen</button></div>"
       );
     }
@@ -47,9 +50,9 @@
         return (
           '<tr data-row-menu="">' +
           '<td data-label="Name"><button type="button" class="row-link" data-chat-edit="' + esc(ch.id) + '">' + esc(ch.name) + "</button>" +
-          '<div class="small muted">' + esc(ch.url.hint) + "</div></td>" +
+          '<div class="small muted">' + esc(ch.url.hint) + (ch.source ? " · übernommen aus " + esc(ch.source === "status" ? "Monitoring" : ch.source === "doku" ? "RMM" : ch.source) : "") + "</div></td>" +
           '<td data-label="Art">' + esc(ch.kindLabel) + "</td>" +
-          '<td data-label="Ereignisse">' + ch.events.length + (ch.events.length === 1 ? " Ereignis" : " Ereignisse") + "</td>" +
+          '<td data-label="Ereignisse">' + (ch.events.length ? ch.events.length + (ch.events.length === 1 ? " Ereignis" : " Ereignisse") : '<span class="muted">nur für Regeln</span>') + "</td>" +
           '<td data-label="Kunden">' + customersLabel(ch, esc) + "</td>" +
           '<td data-label="Zustand">' + stateBadge(ch) +
           (ch.lastError ? '<div class="small">' + esc(ch.lastError) + "</div>" : "") +
@@ -150,10 +153,10 @@
       '<div class="field"><label for="chat-kind">Art</label><select id="chat-kind" name="kind">' +
       o.kinds.map((k) => '<option value="' + esc(k.kind) + '"' + (k.kind === kind ? " selected" : "") + ">" + esc(k.label) + "</option>").join("") +
       "</select></div></div>" +
-      ctx.secretField("url", "Webhook-Adresse", !!ch, null, { hint: urlHint }) +
+      ctx.secretField("url", "Adresse bzw. Empfänger", !!ch, null, { hint: urlHint }) +
       '<p class="hint" data-kind-hint>' + esc(kindHint(kind)) + "</p>" +
-      '<fieldset class="field-group" data-error-for="events"><legend>Ereignisse</legend>' +
-      '<p class="hint">Diese Ereignisse kommen in den Kanal. E-Mail und Glocke bleiben davon unberührt.</p>' +
+      '<fieldset class="field-group" data-error-for="events"><legend>Ereignisse (optional)</legend>' +
+      '<p class="hint">Diese Ereignisse kommen in den Kanal. E-Mail und Glocke bleiben davon unberührt. Ohne Ereignis ist der Kanal nur Ziel für Regeln in Monitoring (Alarme) und RMM (Benachrichtigungen).</p>' +
       '<div class="cluster">' +
       '<button type="button" class="btn btn-ghost btn-sm" data-chat-events="all">Alle wählen</button>' +
       '<button type="button" class="btn btn-ghost btn-sm" data-chat-events="none">Keine</button>' +
@@ -197,7 +200,7 @@
 
     container.innerHTML =
       '<div class="stack">' +
-      '<p class="muted">Chat-Kanäle liefern Benachrichtigungen zusätzlich zu E-Mail und Glocke in Microsoft Teams, Slack oder Mattermost — oder an einen eigenen Empfänger. Je Kanal wählst du die Ereignisse und optional die Kunden. Die Webhook-Adresse wird verschlüsselt gespeichert und nie wieder angezeigt. Nach drei Fehlschlägen in Folge wird ein Kanal abgeschaltet und die Administration benachrichtigt.</p>' +
+      '<p class="muted">Die Kanäle des ganzen Stacks: Teams, Slack, Mattermost, Discord, ntfy, feste E-Mail-Adressen oder ein eigener Empfänger. Je Kanal wählst du die Ereignisse und optional die Kunden; Monitoring-Alarme und RMM-Benachrichtigungen wählen ihre Ziele ebenfalls hier. Die Adresse wird verschlüsselt gespeichert und nie wieder angezeigt. Nach drei Fehlschlägen in Folge wird ein Kanal abgeschaltet und die Administration benachrichtigt.</p>' +
       '<div id="chat-alerts" class="stack"></div>' +
       '<section class="card" aria-labelledby="chat-h"><div class="card-head"><h2 id="chat-h">Kanäle</h2></div><div id="chat-list"></div></section>' +
       '<section class="card" id="chat-editor" hidden aria-live="polite"></section>' +

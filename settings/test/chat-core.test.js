@@ -64,7 +64,9 @@ test("validate: lehnt ab — Name, Art, Adresse, Ereignisse, Kunden", () => {
   bad({ url: "https://127.0.0.1/x" }, "url", /private/);
   bad({ url: "https://localhost/x" }, "url");
   bad({ url: "" }, "url", /erforderlich/);
-  bad({ events: [] }, "events", /mindestens/);
+  // Ohne Ereignis ist ein Kanal reines Ziel für App-Regeln (Welle 2 Vereinfachung).
+  assert.deepEqual(C.validateChannel({ ...valid(), events: [] }).value.events, []);
+  bad({ kind: "email", url: "keine-adresse" }, "url", /E-Mail/);
   bad({ events: "x" }, "events");
   bad({ events: ["tickets.gibts_nicht"] }, "events", /Unbekannt/);
   bad({ events: ["settings.chat_channel_test"] }, "events", /Unbekannt/);

@@ -103,7 +103,7 @@ test("Formular neu: Adresse maskiert (password), Auge und Kopieren, keine Testna
 test("Formular: vier Arten im Auswahlfeld, Hilfe zur Adresse je Art, Raster-Felder mit Beschriftung", () => {
   const html = UI.formHtml(opts(), ctx);
   for (const k of KINDS) assert.match(html, new RegExp(`<option value="${k.kind}"[^>]*>${k.label.replace(/[()]/g, "\\$&")}</option>`));
-  for (const kind of ["teams", "slack", "mattermost", "generic"]) assert.ok(UI.kindHint(kind).length > 30, kind);
+  for (const kind of ["teams", "slack", "mattermost", "generic", "discord", "ntfy", "email"]) assert.ok(UI.kindHint(kind).length > 30, kind);
   assert.match(html, /data-kind-hint/);
   for (const m of html.matchAll(/<(?:select|input)[^>]*\bid="([^"]+)"/g)) {
     if (m[1] === "chat-cust-add") continue;

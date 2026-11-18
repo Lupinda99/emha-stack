@@ -120,7 +120,7 @@ test("GET /api/chat: Kanäle, vier Arten, wählbare Ereignisse (ohne Testereigni
   const r = await call("GET", "/api/chat");
   assert.equal(r.status, 200);
   assert.deepEqual(r.data.channels, []);
-  assert.deepEqual(r.data.kinds.map((k) => k.kind), ["teams", "slack", "mattermost", "generic"]);
+  assert.deepEqual(r.data.kinds.map((k) => k.kind), ["teams", "slack", "mattermost", "discord", "ntfy", "generic", "email"]);
   assert.ok(r.data.events.length >= 23);
   assert.ok(!r.data.events.some((e) => e.event === "settings.chat_channel_test"));
   assert.ok(r.data.events.every((e) => e.appLabel && e.label));
@@ -157,7 +157,7 @@ test("POST: ungültige Eingaben → 400 mit Feldfehlern, ohne die Adresse zu wie
     [{ url: `https://localhost/${SECRET_A}` }, "url"],
     [{ name: "" }, "name"],
     [{ kind: "irc" }, "kind"],
-    [{ events: [] }, "events"],
+    [{ events: "x" }, "events"],
     [{ events: ["gibt.es.nicht"] }, "events"],
     [{ customers: [{ id: "a b" }] }, "customers"],
   ];

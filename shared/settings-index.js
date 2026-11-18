@@ -33,9 +33,9 @@
       words: "smtp imap postfach mailserver konnektor mail versand eingang testmail oauth verschlüsselung dmarc",
     },
     {
-      id: "chat", group: "Kommunikation", title: "Chat-Kanäle", admin: true,
-      intro: "Teams, Slack, Mattermost oder ein eigener Webhook als dritter Benachrichtigungskanal.",
-      words: "teams slack mattermost webhook kanal chat alarme benachrichtigung",
+      id: "chat", group: "Kommunikation", title: "Kanäle", admin: true,
+      intro: "Die Benachrichtigungskanäle des Stacks (Teams, Slack, Mattermost, Discord, ntfy, E-Mail, Webhook) — auch für Monitoring-Alarme und RMM.",
+      words: "teams slack mattermost discord ntfy push sms webhook kanal kanäle chat-kanäle alarme alarmkanal benachrichtigung e-mail-verteiler",
     },
     {
       id: "benachrichtigungen", group: "Kommunikation", title: "Benachrichtigungen", admin: true,
