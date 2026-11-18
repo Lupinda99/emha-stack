@@ -26,7 +26,8 @@ const { fmtDateTime, fmtDate } = require("./lib/time");
 const { isBlockedIp, isBlockedHostname, resolveGuardedTarget, BlockedTargetError } = require("./lib/ssrf");
 const net = require("net");
 const { recordBeat } = require("./lib/heartbeat");
-const { sendToChannel, emailAvailable, validateWebhookTarget, startCentralStatusPolling, mailRoute } = require("./lib/alerts");
+const { sendToChannel, emailAvailable, startCentralStatusPolling, mailRoute } = require("./lib/alerts");
+const centralChannels = require("./lib/central-channels");
 const { exposedMessage } = require("./lib/errors");
 const { renderSlaPdf } = require("./lib/sla");
 const monthlyReport = require("./lib/monthly-report");
@@ -1406,57 +1407,35 @@ function createApp() {
     const config = JSON.parse(row.config || "{}");
     return { id: row.id, name: row.name, type: row.type, active: !!row.active, config: isAdmin ? config : { ...config, url: config.url ? "***" : undefined } };
   }
-  app.get("/api/alert-channels", requireAdmin, (req, res) => {
-    res.json({ channels: db.prepare("SELECT * FROM alert_channels ORDER BY id ASC").all().map((r) => redactChannel(r, true)) });
-  });
-  // Webhook URLs are admin-chosen outbound targets and go through the same SSRF guard as monitor
-  // targets — as a rejecting step before anything is stored (400 with the guard's own message), and
-  // again on every send (lib/alerts.js). Returns the validated URL string or an error response.
-  async function checkedWebhookUrl(raw, res) {
+  // Kanäle kommen aus Einstellungen › Kanäle (Welle 2 Vereinfachung 2026-11-18); hier nur Liste
+  // und Test. `legacy`: alte hier angelegte Kanäle, die noch nicht übernommen sind (settings war
+  // nicht erreichbar) — sie senden bis dahin selbst.
+  app.get("/api/alert-channels", requireAdmin, async (req, res) => {
+    const legacy = db.prepare("SELECT * FROM alert_channels WHERE settings_channel_id IS NULL AND type <> 'settings' ORDER BY id ASC").all().map((r) => redactChannel(r, true));
     try {
-      return await validateWebhookTarget(raw);
+      const list = await centralChannels.listCentral({ fresh: true });
+      for (const c of list) {
+        const row = db.prepare("SELECT id FROM alert_channels WHERE settings_channel_id = ? LIMIT 1").get(c.id);
+        if (row) db.prepare("UPDATE alert_channels SET name = ? WHERE settings_channel_id = ? AND name <> ?").run(c.name, c.id, c.name);
+      }
+      res.json({ central: true, channels: list.map((c) => ({ id: c.id, name: c.name, type: c.kind, typeLabel: c.kindLabel, hint: c.hint, active: c.active, state: c.state })), legacy });
     } catch (err) {
       const message = exposedMessage(err);
-      if (!message) throw err;
-      res.status(400).json({ error: message });
-      return null;
+      res.json({ central: false, error: message || "Einstellungen nicht erreichbar", channels: [], legacy });
     }
-  }
-  app.post("/api/alert-channels", requireAdmin, async (req, res) => {
-    const b = req.body || {};
-    const validTypes = ["webhook_teams", "webhook_slack", "webhook_discord", "webhook_generic", "email"];
-    if (!validTypes.includes(b.type)) return res.status(400).json({ error: "Unbekannter Kanaltyp" });
-    if (b.type === "email" && !emailAvailable()) return res.status(400).json({ error: "E-Mail-Versand ist nicht eingerichtet" });
-    if (b.type.startsWith("webhook") && !b.config?.url) return res.status(400).json({ error: "Webhook-URL erforderlich" });
-    if (b.type === "email" && !b.config?.to) return res.status(400).json({ error: "Empfängeradresse erforderlich" });
-    const config = { ...(b.config || {}) };
-    if (b.type.startsWith("webhook")) {
-      const url = await checkedWebhookUrl(config.url, res);
-      if (url === null) return;
-      config.url = url;
-    }
-    const info = db.prepare("INSERT INTO alert_channels (name, type, config, active, created_at) VALUES (?, ?, ?, 1, ?)").run(String(b.name || b.type).trim(), b.type, JSON.stringify(config), Date.now());
-    res.status(201).json({ id: info.lastInsertRowid });
   });
-  app.put("/api/alert-channels/:id", requireAdmin, async (req, res) => {
-    const row = db.prepare("SELECT * FROM alert_channels WHERE id = ?").get(req.params.id);
-    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    const b = req.body || {};
-    const config = { ...JSON.parse(row.config || "{}"), ...(b.config || {}) };
-    if (row.type.startsWith("webhook") && b.config && b.config.url !== undefined) {
-      const url = await checkedWebhookUrl(config.url, res);
-      if (url === null) return;
-      config.url = url;
-    }
-    db.prepare("UPDATE alert_channels SET name = ?, config = ?, active = ? WHERE id = ?").run(String(b.name || row.name).trim(), JSON.stringify(config), b.active === false ? 0 : 1, row.id);
-    res.json({ ok: true });
-  });
-  app.delete("/api/alert-channels/:id", requireAdmin, (req, res) => {
-    db.prepare("DELETE FROM alert_channels WHERE id = ?").run(req.params.id);
-    res.json({ ok: true });
-  });
-  app.post("/api/alert-channels/:id/test", requireAdmin, async (req, res) => {
-    const row = db.prepare("SELECT * FROM alert_channels WHERE id = ?").get(req.params.id);
+  // Anlegen, Ändern und Löschen gibt es nur noch in Einstellungen › Kanäle.
+  const MOVED = { error: "Kanäle pflegt jetzt Einstellungen › Kanäle." };
+  app.post("/api/alert-channels", requireAdmin, (req, res) => res.status(410).json(MOVED));
+  app.put("/api/alert-channels/:id", requireAdmin, (req, res) => res.status(410).json(MOVED));
+  app.delete("/api/alert-channels/:id", requireAdmin, (req, res) => res.status(410).json(MOVED));
+  app.post("/api/alert-channels/:channelKey/test", requireAdmin, async (req, res) => {
+    // Kennung eines settings-Kanals (Text) oder einer alten lokalen Zeile (Zahl).
+    const id = String(req.params.channelKey);
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return res.status(400).json({ error: "Ungültige Kanal-Kennung" });
+    const row = /^\d+$/.test(id)
+      ? db.prepare("SELECT * FROM alert_channels WHERE id = ?").get(Number(id))
+      : { id, type: "settings", settings_channel_id: id };
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     try {
       await sendToChannel(row, { kind: "test", monitorName: "Testalarm", customerName: null, detail: `Dies ist ein Testalarm von ${BRAND_NAME}.`, ts: Date.now() });
@@ -1471,18 +1450,44 @@ function createApp() {
     }
   });
 
+  // channelId = Kennung des settings-Kanals, solange die Zeile verknüpft ist (sonst die alte lokale id).
   app.get("/api/alert-rules", requireAdmin, (req, res) => {
-    res.json({ rules: db.prepare("SELECT id, monitor_id as monitorId, channel_id as channelId, escalate_after_minutes as escalateAfterMinutes, repeat_minutes as repeatMinutes FROM alert_rules ORDER BY id ASC").all() });
+    res.json({ rules: db.prepare(
+      `SELECT r.id, r.monitor_id AS monitorId, COALESCE(c.settings_channel_id, CAST(r.channel_id AS TEXT)) AS channelId, c.name AS channelName,
+              r.escalate_after_minutes AS escalateAfterMinutes, r.repeat_minutes AS repeatMinutes
+         FROM alert_rules r LEFT JOIN alert_channels c ON c.id = r.channel_id ORDER BY r.id ASC`
+    ).all() });
   });
   // Ablehnender Schritt vor dem Speichern einer Regel (POST und PUT): Kanal muss existieren
   // (sonst FK-Fehler/500), Monitor optional aber bekannt, Minuten ganzzahlig zwischen 1 und 7 Tagen
   // (0 oder negativ hieße: Wiederholung in jedem Tick).
-  function ruleInput(b, res) {
-    const channelId = Number(b.channelId);
-    if (!Number.isInteger(channelId) || channelId <= 0 || !db.prepare("SELECT id FROM alert_channels WHERE id = ?").get(channelId)) {
-      res.status(400).json({ error: b.channelId ? "Unbekannter Kanal" : "Kanal erforderlich" });
+  // Kanal: Kennung eines Kanals aus Einstellungen › Kanäle (→ lokale Spiegelzeile) oder, für alte
+  // Regeln, die lokale id einer noch nicht übernommenen Zeile.
+  async function ruleChannel(raw) {
+    const id = raw == null ? "" : String(raw).trim();
+    if (!id) return { error: "Kanal erforderlich" };
+    if (/^\d+$/.test(id)) {
+      const row = db.prepare("SELECT id FROM alert_channels WHERE id = ?").get(Number(id));
+      return row ? { channelId: row.id } : { error: "Unbekannter Kanal" };
+    }
+    const linked = db.prepare("SELECT id FROM alert_channels WHERE settings_channel_id = ? ORDER BY id LIMIT 1").get(id);
+    if (linked) return { channelId: linked.id };
+    let list;
+    try {
+      list = await centralChannels.listCentral({ fresh: true });
+    } catch (err) {
+      return { error: exposedMessage(err) || "Einstellungen nicht erreichbar", status: 502 };
+    }
+    const hit = list.find((c) => c.id === id);
+    return hit ? { channelId: centralChannels.mirror(db, hit) } : { error: "Unbekannter Kanal" };
+  }
+  async function ruleInput(b, res) {
+    const ch = await ruleChannel(b.channelId);
+    if (ch.error) {
+      res.status(ch.status || 400).json({ error: ch.error });
       return null;
     }
+    const channelId = ch.channelId;
     const monitorId = checkedMonitorId(b.monitorId, res);
     if (monitorId === undefined) return null;
     const minutes = (value, label) => {
@@ -1500,16 +1505,16 @@ function createApp() {
     if (repeat === undefined) return null;
     return { channelId, monitorId, escalate, repeat };
   }
-  app.post("/api/alert-rules", requireAdmin, (req, res) => {
-    const input = ruleInput(req.body || {}, res);
+  app.post("/api/alert-rules", requireAdmin, async (req, res) => {
+    const input = await ruleInput(req.body || {}, res);
     if (!input) return;
     const info = db.prepare("INSERT INTO alert_rules (monitor_id, channel_id, escalate_after_minutes, repeat_minutes, created_at) VALUES (?, ?, ?, ?, ?)").run(input.monitorId, input.channelId, input.escalate, input.repeat, Date.now());
     res.status(201).json({ id: info.lastInsertRowid });
   });
-  app.put("/api/alert-rules/:id", requireAdmin, (req, res) => {
+  app.put("/api/alert-rules/:id", requireAdmin, async (req, res) => {
     const row = db.prepare("SELECT id FROM alert_rules WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    const input = ruleInput(req.body || {}, res);
+    const input = await ruleInput(req.body || {}, res);
     if (!input) return;
     db.prepare("UPDATE alert_rules SET monitor_id = ?, channel_id = ?, escalate_after_minutes = ?, repeat_minutes = ? WHERE id = ?").run(input.monitorId, input.channelId, input.escalate, input.repeat, row.id);
     res.json({ ok: true });
@@ -1762,6 +1767,8 @@ function start() {
   startScheduler(getDb());
   // Zentraler E-Mail-Konnektor (settings): Zustand im Minutentakt merken, nur ohne STATUS_SMTP_*.
   startCentralStatusPolling();
+  // Alte Alarmkanäle einmalig nach Einstellungen › Kanäle übernehmen (lib/central-channels.js).
+  centralChannels.startLegacyImport(getDb());
   // DMARC-Sammelberichte aus settings (lib/dmarc.js), alle 10 Minuten.
   require("./lib/dmarc").startPulling(getDb());
   // Im Container immer 3000; PORT nur für die lokale Prüfung neben anderen Apps.

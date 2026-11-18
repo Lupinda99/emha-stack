@@ -394,6 +394,18 @@ const MIGRATIONS = [
       if (!cols.includes("last_beat_ok")) db.exec("ALTER TABLE heartbeat_state ADD COLUMN last_beat_ok INTEGER NOT NULL DEFAULT 1");
     },
   },
+  // Welle 2 der Vereinfachung (2026-11-18), rein additiv: Kanäle pflegt Einstellungen › Kanäle.
+  // settings_channel_id verknüpft eine Zeile mit dem Kanal dort — bei übernommenen alten Kanälen
+  // (lib/central-channels.js importLegacy, Adresse bleibt hier stehen) und bei Spiegelzeilen
+  // (type 'settings', ohne Adresse) für Regeln, die einen settings-Kanal wählen.
+  {
+    version: 18,
+    up: (db) => {
+      const cols = db.prepare("PRAGMA table_info(alert_channels)").all().map((c) => c.name);
+      if (!cols.includes("settings_channel_id")) db.exec("ALTER TABLE alert_channels ADD COLUMN settings_channel_id TEXT");
+      db.exec("CREATE INDEX IF NOT EXISTS idx_alert_channels_settings ON alert_channels (settings_channel_id)");
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne

@@ -12,6 +12,7 @@ const { Agent, fetch: undiciFetch } = require("undici");
 const { resolveGuardedTarget, isBlockedIp, isBlockedHostname, BlockedTargetError } = require("./ssrf");
 const { UserError } = require("./errors");
 const stackMail = require("./stack-mail");
+const central = require("./central-channels");
 const { fmtDateTime } = require("./time");
 
 // STATUS_SMTP_ALLOW_PLAIN=true: opt-out for an internal relay that offers no STARTTLS at all.
@@ -233,6 +234,8 @@ function genericEvent(event) {
 // deps ({ resolveTarget, fetchImpl }) is filled by tests only; production always takes the defaults.
 async function sendToChannel(channel, event, deps = {}) {
   const { title, text } = buildMessage(event);
+  // Kanäle aus Einstellungen › Kanäle (Welle 2 Vereinfachung): Zustellung macht settings.
+  if (channel.settings_channel_id) return central.sendCentral(channel.settings_channel_id, { title, text }, event, deps);
   const color = event.kind === "down" ? "d9534f" : event.kind === "up" ? "5cb85c" : "f0ad4e";
   const config = JSON.parse(channel.config || "{}");
   switch (channel.type) {
