@@ -365,7 +365,7 @@
       '<div class="cluster"><label class="btn btn-secondary" for="logo-file">Logo hochladen</label><input id="logo-file" type="file" accept="image/png,image/jpeg" class="sr-only" data-save-ignore>' +
       (logo && logo.set ? '<button type="button" class="btn btn-ghost" id="logo-remove">Entfernen</button>' : "") + "</div>" +
       "</section>" +
-      '<section class="card stack" id="hours-card"><h2>Geschäftszeiten und Feiertage</h2><p class="muted small">Gilt für alle Apps: SLA-Uhr und Planung im Service Desk, Hinweise im RMM. Zeitzone Europe/Berlin. Der zweite Block ist freiwillig, z. B. nach der Mittagspause.</p>' +
+      '<section class="card stack is-full" id="hours-card"><h2>Geschäftszeiten und Feiertage</h2><p class="muted small">Gilt für alle Apps: SLA-Uhr und Planung im Service Desk, Hinweise im RMM. Zeitzone Europe/Berlin. Der zweite Block ist freiwillig, z. B. nach der Mittagspause.</p>' +
       '<div class="table-wrap"><table class="data-table hours-table" data-error-for="hours"><thead><tr><th scope="col">Tag</th><th scope="col">Status</th><th scope="col">von</th><th scope="col">bis</th><th scope="col">2. Block von</th><th scope="col">2. Block bis</th></tr></thead><tbody>' + hours + "</tbody></table></div>" +
       '<div class="hours-errors" data-error-for="hours.mon"></div>' +
       '<div class="field"><label for="f-holidayState">Bundesland (gesetzliche Feiertage)</label><select id="f-holidayState" name="holidayState">' +
