@@ -23,12 +23,36 @@ const S = require("./chat-send");
 const { brandInfo } = require("./company");
 const { settingsUrl } = require("./notify");
 
+// Kanäle des ganzen Stacks (Welle 2 der Vereinfachung 2026-11-18): status-Alarme und RMM-Regeln wählen
+// nur noch hier angelegte Kanäle. `target` sagt, was im Adressfeld steht (verschlüsselt wie bisher).
 const KINDS = {
-  teams: { label: "Microsoft Teams" },
-  slack: { label: "Slack" },
-  mattermost: { label: "Mattermost" },
-  generic: { label: "Generisch (JSON)" },
+  teams: { label: "Microsoft Teams", target: "url" },
+  slack: { label: "Slack", target: "url" },
+  mattermost: { label: "Mattermost", target: "url" },
+  discord: { label: "Discord", target: "url" },
+  ntfy: { label: "ntfy (Push aufs Handy)", target: "url" },
+  generic: { label: "Generisch (JSON)", target: "url" },
+  email: { label: "E-Mail", target: "email" },
 };
+const EMAIL_MAX = 10;
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+// „a@x.de, b@y.de“ → Liste oder { error }.
+function parseRecipients(raw) {
+  const list = String(raw == null ? "" : raw).split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (!list.length) return { error: "Bitte mindestens eine E-Mail-Adresse angeben." };
+  if (list.length > EMAIL_MAX) return { error: `Höchstens ${EMAIL_MAX} Empfänger.` };
+  const bad = list.find((a) => a.length > 254 || !EMAIL_RE.test(a));
+  if (bad) return { error: `Keine gültige E-Mail-Adresse: ${bad.slice(0, 60)}` };
+  return { value: [...new Set(list)] };
+}
+function targetHint(kind, target) {
+  if (kind === "email") {
+    const list = String(target || "").split(",").filter(Boolean);
+    const domain = list[0] ? list[0].split("@")[1] || "" : "";
+    return `${list.length} Empfänger${domain ? ` @${domain}` : ""}`;
+  }
+  return S.hostHint(target);
+}
 const BACKOFF_MS = Object.freeze([30 * 1000, 2 * 60 * 1000, 10 * 60 * 1000]);
 const DISABLE_AFTER = 3;
 const DEDUPE_MS = 60 * 60 * 1000;
@@ -86,15 +110,21 @@ function validateChannel(body, { existing = null } = {}) {
   value.kind = kind;
 
   const rawUrl = b.url == null ? "" : String(b.url).trim();
-  if (rawUrl === "" && existing) {
-    // Beim Ändern: leer = unverändert.
+  if (rawUrl === "" && existing && kind === existing.kind) {
+    // Beim Ändern: leer = unverändert (nur ohne Wechsel der Art — sonst passte die Adresse nicht).
+  } else if (KINDS[kind] && KINDS[kind].target === "email") {
+    const r = parseRecipients(rawUrl);
+    if (r.error) errors.url = r.error;
+    else value.url = r.value.join(",");
   } else {
     const check = S.checkUrl(rawUrl);
     if (check.error) errors.url = check.error;
     else value.url = check.value;
   }
 
-  if (!Array.isArray(b.events)) errors.events = "Ereignisse: mindestens eines wählen.";
+  // Ohne Ereignis ist ein Kanal reines Ziel für Regeln in den Apps (Monitoring-Alarme, RMM).
+  if (b.events === undefined) value.events = existing ? parseList(existing.events_json) : [];
+  else if (!Array.isArray(b.events)) errors.events = "Ereignisse: Liste erwartet.";
   else {
     const events = [];
     for (const e of b.events) {
@@ -104,7 +134,6 @@ function validateChannel(body, { existing = null } = {}) {
       }
       if (!events.includes(e)) events.push(e);
     }
-    if (!errors.events && events.length === 0) errors.events = "Ereignisse: mindestens eines wählen.";
     value.events = events;
   }
 
@@ -167,7 +196,9 @@ function defaultSchedule(fn, ms) {
   if (timer.unref) timer.unref();
 }
 
-function createChat({ db, sender = S.createSender(), schedule = defaultSchedule, now = Date.now, brand = () => brandInfo().brandName, onDisabled = null, log = console } = {}) {
+// mailer({ to:[…], subject, text }) → { ok, error? }: Versand für Kanäle der Art „E-Mail“ über den
+// zentralen Konnektor (server.js reicht ihn herein).
+function createChat({ db, sender = S.createSender(), schedule = defaultSchedule, now = Date.now, brand = () => brandInfo().brandName, onDisabled = null, mailer = null, log = console } = {}) {
   const rowOf = (id) => db.prepare("SELECT * FROM chat_channels WHERE id = ?").get(String(id || "")) || null;
 
   function readable(row) {
@@ -187,6 +218,8 @@ function createChat({ db, sender = S.createSender(), schedule = defaultSchedule,
       kind: row.kind,
       kindLabel: (KINDS[row.kind] || { label: row.kind }).label,
       url: { set: !!row.url_enc, hint: row.url_hint || "", readable: !!row.url_enc && readable(row) },
+      target: (KINDS[row.kind] || { target: "url" }).target,
+      source: row.source_key ? String(row.source_key).split(":")[0] : null,
       events: parseList(row.events_json),
       customers: parseList(row.customer_filter_json),
       active: !!row.active,
@@ -212,8 +245,18 @@ function createChat({ db, sender = S.createSender(), schedule = defaultSchedule,
     db.prepare(
       "INSERT INTO chat_channels (id, name, kind, url_enc, url_hint, events_json, customer_filter_json, active, fail_count, last_error, last_ok_at, created_by, created_at) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, ?, ?)"
-    ).run(id, value.name, value.kind, sealed, S.hostHint(value.url), JSON.stringify(value.events), JSON.stringify(value.customers), actor || null, now());
+    ).run(id, value.name, value.kind, sealed, targetHint(value.kind, value.url), JSON.stringify(value.events), JSON.stringify(value.customers), actor || null, now());
     return get(id);
+  }
+
+  // Übernahme aus einer App (status, doku): gleiche Herkunft = derselbe Kanal, nie doppelt. Ein schon
+  // übernommener Kanal bleibt, wie er hier inzwischen gepflegt wurde.
+  function importChannel(sourceKey, value, actor) {
+    const hit = db.prepare("SELECT id FROM chat_channels WHERE source_key = ?").get(sourceKey);
+    if (hit) return { channel: get(hit.id), created: false };
+    const created = create({ ...value, events: [], customers: [] }, actor);
+    db.prepare("UPDATE chat_channels SET source_key = ? WHERE id = ?").run(sourceKey, created.id);
+    return { channel: get(created.id), created: true };
   }
 
   function update(id, value) {
@@ -226,7 +269,7 @@ function createChat({ db, sender = S.createSender(), schedule = defaultSchedule,
         // Neue Adresse = Neustart der Fehlerserie (der Kanal bleibt so, wie er war: ein abgeschalteter
         // wird erst durch „Erneut aktivieren“ wieder eingeschaltet).
         db.prepare("UPDATE chat_channels SET url_enc = ?, url_hint = ?, fail_count = 0, last_error = NULL WHERE id = ?")
-          .run(secrets.seal(value.url, aadOf(row.id)), S.hostHint(value.url), row.id);
+          .run(secrets.seal(value.url, aadOf(row.id)), targetHint(value.kind, value.url), row.id);
       }
     })();
     return get(row.id);
@@ -296,6 +339,33 @@ function createChat({ db, sender = S.createSender(), schedule = defaultSchedule,
 
   const describe = (res, row) => `${res.error || "Fehler"} (${res.host || row.url_hint || "?"})`;
 
+  // Zustellung je Art: Webhooks per JSON-POST (SSRF-geprüft im sender); ntfy über die JSON-Schnittstelle
+  // am Server (Thema = Pfad der Adresse); E-Mail über den zentralen Konnektor.
+  async function sendTo(kind, target, body) {
+    if (kind === "email") {
+      if (!mailer) return { ok: false, permanent: true, error: "E-Mail-Versand nicht verfügbar" };
+      const m = JSON.parse(body);
+      try {
+        const r = await mailer({ to: String(target).split(",").filter(Boolean), subject: m.subject, text: m.text });
+        return r && r.ok ? { ok: true } : { ok: false, permanent: !!(r && r.status && r.status < 500), error: (r && (r.error || r.reason)) || "Versand fehlgeschlagen", host: "E-Mail" };
+      } catch {
+        return { ok: false, permanent: false, error: "Versand fehlgeschlagen", host: "E-Mail" };
+      }
+    }
+    if (kind === "ntfy") {
+      let u;
+      try {
+        u = new URL(target);
+      } catch {
+        return { ok: false, permanent: true, error: "ntfy-Adresse ungültig" };
+      }
+      const topic = u.pathname.replace(/^\/+|\/+$/g, "");
+      if (!topic) return { ok: false, permanent: true, error: "ntfy-Adresse ohne Thema", host: u.host };
+      return sender(`${u.origin}/`, JSON.stringify({ ...JSON.parse(body), topic }));
+    }
+    return sender(target, body);
+  }
+
   // ctx: { attempt (1-basiert), dedupe (Schlüssel oder null), test }
   async function deliver(id, body, ctx) {
     const row = rowOf(id);
@@ -310,7 +380,7 @@ function createChat({ db, sender = S.createSender(), schedule = defaultSchedule,
     } catch {
       url = null;
     }
-    const res = url ? await sender(url, body) : { ok: false, permanent: true, error: "Adresse nicht lesbar (Schlüssel prüfen)", host: row.url_hint };
+    const res = url ? await sendTo(row.kind, url, body) : { ok: false, permanent: true, error: "Adresse nicht lesbar (Schlüssel prüfen)", host: row.url_hint };
     if (res.ok) {
       markOk(row.id);
       return { state: "ok" };
@@ -396,10 +466,22 @@ function createChat({ db, sender = S.createSender(), schedule = defaultSchedule,
     return r.state === "ok" ? { ok: true, channel: get(row.id) } : { ok: false, error: r.error, channel: get(row.id) };
   }
 
-  return { get, list, create, update, remove, setActive, defaults, setDefaults, selectableEvents, dispatch, sendTest };
+  // Direkte Zustellung an EINEN Kanal für Regeln in den Apps (status-Alarme, RMM): n wie bei notify
+  // (app, event, subject, text, url, severity, customerName). Ein Versuch plus die üblichen
+  // Wiederholungen im Hintergrund; „retry“ gilt dem Aufrufer als angenommen.
+  async function sendDirect(id, n) {
+    const row = rowOf(id);
+    if (!row) return { ok: false, status: 404, error: "Kanal unbekannt" };
+    if (!row.active) return { ok: false, status: 409, error: "Kanal ist abgeschaltet" };
+    const message = F.build(n, { brandName: brand(), now: now() });
+    const r = await deliver(row.id, JSON.stringify(F.format(row.kind, message)), { attempt: 1, dedupe: null, test: false });
+    return r.state === "ok" || r.state === "retry" ? { ok: true, state: r.state } : { ok: false, status: 502, error: r.error || "Zustellung fehlgeschlagen" };
+  }
+
+  return { get, list, create, update, remove, setActive, defaults, setDefaults, selectableEvents, dispatch, sendTest, sendDirect, importChannel };
 }
 
 module.exports = {
   KINDS, BACKOFF_MS, DISABLE_AFTER, CHAT_DEFAULT_ON, NAME_MAX, CUSTOMERS_MAX,
-  aadOf, selectableEvents, validateChannel, validateDefaults, customerMatches, stateOf, createChat,
+  aadOf, selectableEvents, validateChannel, validateDefaults, customerMatches, stateOf, createChat, parseRecipients,
 };

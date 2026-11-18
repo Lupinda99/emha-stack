@@ -1617,7 +1617,6 @@ function ticketRefHtml(ref, url) {
 }
 
 // --- Alarme ----------------------------------------------------------------------------------
-const CHANNEL_TYPE_LABELS = { webhook_teams: "Microsoft Teams", webhook_slack: "Slack", webhook_discord: "Discord", webhook_generic: "Webhook (allgemein)", email: "E-Mail" };
 // `alert_log.kind` trägt seit der Ops-Console-Runde nicht mehr nur gesendete Alarme, sondern auch
 // die Bedienhandlungen an einer Alarmkarte — deshalb hier Klartext statt der rohen Schlüssel.
 const LOG_KIND_LABELS = {
@@ -1638,29 +1637,32 @@ const LOG_KIND_LABELS = {
 };
 
 async function renderAlerts() {
-  const [channels, rules, log, emailInfo, monitorsData] = await Promise.all([
-    api("/api/alert-channels"), api("/api/alert-rules"), api("/api/alert-log"), api("/api/alerts/email-available"), api("/api/monitors?locked=false&summary=0"),
+  const [channels, rules, log, monitorsData] = await Promise.all([
+    api("/api/alert-channels"), api("/api/alert-rules"), api("/api/alert-log"), api("/api/monitors?locked=false&summary=0"),
   ]);
   const monitors = monitorsData.monitors;
   view.innerHTML = `
     <section class="card">
-      <div class="toolbar"><h2 class="m-0">Kanäle</h2><span class="spacer"></span>${can("status.alarmregeln") ? `<button class="btn btn-primary" id="add-channel-btn">+ Kanal</button>` : ""}</div>
+      <div class="toolbar"><h2 class="m-0">Kanäle</h2><span class="spacer"></span><a class="btn btn-ghost btn-sm" href="${escapeHtml(settingsChannelsHref())}">Kanäle verwalten ↗</a></div>
+      <p class="muted">Kanäle (Teams, Slack, Discord, ntfy, E-Mail …) pflegt Einstellungen › Kanäle für den ganzen Stack. Hier wählen die Regeln nur aus.</p>
+      ${channels.central ? "" : `<p class="callout callout-warn">! ${escapeHtml(channels.error || "Einstellungen nicht erreichbar")} Bestehende Regeln senden weiter.</p>`}
       ${
         channels.channels.length === 0
-          ? `<p class="muted">Noch kein Alarmkanal eingerichtet.</p>`
-          : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Alarmkanäle</caption><thead><tr><th scope="col">Name</th><th scope="col">Typ</th><th scope="col">Ziel</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+          ? `<p class="muted">Noch kein Kanal in den Einstellungen.</p>`
+          : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Kanäle aus den Einstellungen</caption><thead><tr><th scope="col">Name</th><th scope="col">Art</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
         ${channels.channels
           .map(
             (c) => `<tr>
-          <td>${escapeHtml(c.name)}${c.active ? "" : ` <span class="badge">inaktiv</span>`}</td>
-          <td>${escapeHtml(CHANNEL_TYPE_LABELS[c.type] || c.type)}</td>
-          <td data-label="Ziel">${c.config.url ? maskedFieldHtml(`ch-url-${c.id}`, c.config.url, `Webhook-Adresse von ${c.name}`) : escapeHtml(c.config.to || "—")}</td>
-          <td><button class="btn btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${c.id}">Test</button> ${can("status.alarmregeln") ? `<button class="btn btn-sm ch-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</td>
+          <td>${escapeHtml(c.name)}${c.hint ? `<div class="small muted">${escapeHtml(c.hint)}</div>` : ""}</td>
+          <td>${escapeHtml(c.typeLabel || c.type)}</td>
+          <td>${c.active ? signed("✓", "aktiv", "badge-ok") : signed("–", "abgeschaltet", "badge")}</td>
+          <td><button class="btn btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${escapeHtml(c.id)}">Test</button></td>
         </tr>`
           )
           .join("")}
       </tbody></table></div>`
       }
+      ${channels.legacy && channels.legacy.length ? `<p class="small muted">${channels.legacy.length} ältere Kanäle von hier werden übernommen, sobald die Einstellungen erreichbar sind; bis dahin senden sie selbst.</p>` : ""}
     </section>
     <section class="card mt-5">
       <div class="toolbar"><h2 class="m-0">Regeln</h2></div>
@@ -1671,8 +1673,7 @@ async function renderAlerts() {
         ${rules.rules
           .map((r) => {
             const monitor = monitors.find((m) => m.id === r.monitorId);
-            const channel = channels.channels.find((c) => c.id === r.channelId);
-            return `<tr><td>${monitor ? escapeHtml(monitor.name) : "Alle Monitore"}</td><td>${channel ? escapeHtml(channel.name) : "—"}</td><td>${r.escalateAfterMinutes ? r.escalateAfterMinutes + " min" : "—"}</td><td>${r.repeatMinutes ? r.repeatMinutes + " min" : "—"}</td><td>${can("status.alarmregeln") ? `<button class="btn btn-sm rule-edit-btn" data-id="${r.id}">Bearbeiten</button> <button class="btn btn-sm rule-delete-btn" data-id="${r.id}">Löschen</button>` : ""}</td></tr>`;
+            return `<tr><td>${monitor ? escapeHtml(monitor.name) : "Alle Monitore"}</td><td>${r.channelName ? escapeHtml(r.channelName) : "—"}</td><td>${r.escalateAfterMinutes ? r.escalateAfterMinutes + " min" : "—"}</td><td>${r.repeatMinutes ? r.repeatMinutes + " min" : "—"}</td><td>${can("status.alarmregeln") ? `<button class="btn btn-sm rule-edit-btn" data-id="${r.id}">Bearbeiten</button> <button class="btn btn-sm rule-delete-btn" data-id="${r.id}">Löschen</button>` : ""}</td></tr>`;
           })
           .join("")}
       </tbody></table></div>`
@@ -1695,12 +1696,11 @@ async function renderAlerts() {
       }
     </section>
   `;
-  wireMaskedFields(view);
   view.querySelectorAll(".ch-test-btn").forEach((btn) =>
     btn.addEventListener("click", async () => {
       btn.textContent = "…";
       try {
-        await api(`/api/alert-channels/${btn.dataset.id}/test`, { method: "POST" });
+        await api(`/api/alert-channels/${encodeURIComponent(btn.dataset.id)}/test`, { method: "POST" });
         btn.textContent = "✓ gesendet";
       } catch (err) {
         btn.textContent = "Fehlgeschlagen";
@@ -1709,19 +1709,6 @@ async function renderAlerts() {
     })
   );
   if (can("status.alarmregeln")) {
-    // Löschen nur nach Rückfrage (Bauregel 22) — ein gelöschter Kanal nimmt seine Regeln mit.
-    view.querySelectorAll(".ch-delete-btn").forEach((btn) =>
-      btn.addEventListener("click", async () => {
-        const ch = channels.channels.find((c) => String(c.id) === btn.dataset.id);
-        if (!(await confirmDialog(`Kanal „${ch ? ch.name : ""}“ löschen? Alle Regeln, die ihn benutzen, werden mit gelöscht.`))) return;
-        try {
-          await api(`/api/alert-channels/${btn.dataset.id}`, { method: "DELETE" });
-          renderAlerts();
-        } catch (err) {
-          announceError(err.message);
-        }
-      })
-    );
     view.querySelectorAll(".rule-delete-btn").forEach((btn) =>
       btn.addEventListener("click", async () => {
         if (!(await confirmDialog("Alarmregel löschen? Der Kanal wird für diese Monitore dann nicht mehr benachrichtigt."))) return;
@@ -1736,8 +1723,6 @@ async function renderAlerts() {
     view.querySelectorAll(".rule-edit-btn").forEach((btn) =>
       btn.addEventListener("click", () => openRuleDialog(monitors, channels.channels, rules.rules.find((r) => String(r.id) === btn.dataset.id)))
     );
-    const addChBtn = document.getElementById("add-channel-btn");
-    if (addChBtn) addChBtn.addEventListener("click", () => openChannelDialog(emailInfo.available));
   }
   if (activeTab === "alerts") {
     setHeaderAction(
@@ -1748,44 +1733,9 @@ async function renderAlerts() {
   }
 }
 
-function openChannelDialog(emailAvailable) {
-  const types = ["webhook_teams", "webhook_slack", "webhook_discord", "webhook_generic"].concat(emailAvailable ? ["email"] : []);
-  const overlay = openDialog(`
-    <h2>Neuer Alarmkanal</h2>
-    <form id="ch-form" class="field-group">
-      ${field(`<label for="ch-name">Name</label>`, `<input id="ch-name" required placeholder="Teams — IT-Team">`)}
-      ${field(`<label for="ch-type">Typ</label>`, `<select id="ch-type">${types.map((t) => `<option value="${t}">${CHANNEL_TYPE_LABELS[t]}</option>`).join("")}</select>`)}
-      <div id="ch-target-field" class="field-row"></div>
-      <p id="ch-error" class="field-error"></p>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost" id="ch-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">Anlegen</button>
-      </div>
-    </form>
-  `);
-  const typeSelect = overlay.querySelector("#ch-type");
-  const targetField = overlay.querySelector("#ch-target-field");
-  function refresh() {
-    targetField.innerHTML =
-      typeSelect.value === "email"
-        ? field(`<label for="ch-to">Empfänger-E-Mail</label>`, `<input id="ch-to" type="email" required>`)
-        : field(`<label for="ch-url">Webhook-URL</label>`, `<input id="ch-url" type="url" required placeholder="https://...">`);
-  }
-  refresh();
-  typeSelect.addEventListener("change", refresh);
-  overlay.querySelector("#ch-cancel").addEventListener("click", () => overlay.remove());
-  overlay.querySelector("#ch-form").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const config = typeSelect.value === "email" ? { to: document.getElementById("ch-to").value } : { url: document.getElementById("ch-url").value };
-    try {
-      await api("/api/alert-channels", { method: "POST", body: { name: document.getElementById("ch-name").value, type: typeSelect.value, config } });
-      overlay.remove();
-      renderAlerts();
-    } catch (err) {
-      overlay.querySelector("#ch-error").textContent = err.message;
-      announceError(err.message);
-    }
-  });
+// Einstellungen › Kanäle (settings, gleicher Tab wie alle Links in andere Apps).
+function settingsChannelsHref() {
+  return window.stack && typeof window.stack.url === "function" ? `${window.stack.url("settings")}/#/chat` : "#";
 }
 
 // Anlegen und Bearbeiten (PUT) im selben Dialog. Quittierte Alarme und Alarme im Wartungsfenster
@@ -1812,7 +1762,7 @@ function openRuleDialog(monitors, channels, rule = null) {
     ev.preventDefault();
     const body = {
       monitorId: document.getElementById("rule-monitor").value || null,
-      channelId: Number(document.getElementById("rule-channel").value),
+      channelId: document.getElementById("rule-channel").value,
       escalateAfterMinutes: document.getElementById("rule-escalate").value ? Number(document.getElementById("rule-escalate").value) : null,
       repeatMinutes: document.getElementById("rule-repeat").value ? Number(document.getElementById("rule-repeat").value) : null,
     };

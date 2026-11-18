@@ -143,3 +143,29 @@ test("Kopien von billing-formats.js sind byteweise identisch", (t) => {
     assert.ok(bytes.equals(fs.readFileSync(copy)), `${app}/lib/billing-formats.js weicht vom Original ab`);
   }
 });
+
+// Firmenangaben aus settings › Unternehmen (Welle 2 Vereinfachung 2026-11-18): Geschäftszeiten-
+// Rechnung und der Lese-Client mit Rückfall auf den zuletzt bekannten Stand.
+const COMPANY_FILES = [
+  { file: "business-calendar.js", apps: ["tickets", "doku"], names: ["fromCompany", "compileCalendar", "holidayList", "addBusinessMs"] },
+  { file: "stack-company.js", apps: ["tickets", "doku"], names: ["createCompanySource", "renderSignature", "addressLine"] },
+];
+for (const { file, apps, names } of COMPANY_FILES) {
+  const canonical = path.join(__dirname, "..", "client", file);
+  test(`client/${file} exportiert die vereinbarten Namen`, () => {
+    const mod = require(canonical);
+    for (const name of names) assert.equal(typeof mod[name], "function", name);
+  });
+  test(`Kopien von ${file} sind byteweise identisch`, (t) => {
+    if (!repoAvailable()) {
+      t.skip("Repo liegt nicht daneben (Image-Kontext)");
+      return;
+    }
+    const bytes = fs.readFileSync(canonical);
+    for (const app of apps) {
+      const copy = path.join(REPO, app, "lib", file);
+      assert.ok(fs.existsSync(copy), `${app}/lib/${file} fehlt — aus settings/client/ kopieren`);
+      assert.ok(bytes.equals(fs.readFileSync(copy)), `${app}/lib/${file} weicht ab — aus settings/client/${file} erneut kopieren`);
+    }
+  });
+}

@@ -58,7 +58,8 @@ nicht. Die Verwaltung sieht nur, ob und wann sich ein Handy gemeldet hat.
 
 **Einstellungen → Ortung & Besuche** (Recht „Einstellungen verwalten“):
 
-- **Allgemein:** Ortung ein oder aus, Büroadresse, Radius um einen Ort, Mindestaufenthalt, längste Fahrt,
+- **Allgemein:** Ortung ein oder aus, Büroadresse (leer = Firmenanschrift aus Einstellungen ›
+  Unternehmen; eine eigene Adresse oder Koordinaten weichen davon ab), Radius um einen Ort, Mindestaufenthalt, längste Fahrt,
   Aufbewahrung (unbestätigte und erledigte Besuche werden danach gelöscht) und die Vorgabe der Reiseart.
 - **Kundenorte:** **Mit Kundenstamm abgleichen** liest die Adressen aus dem [Kundenstamm](app:customers) und sucht
   ihre Koordinaten bei OpenStreetMap. Wird eine Adresse nicht gefunden, setzt du die Koordinaten von Hand

@@ -14,7 +14,7 @@ Einleitungssatz.
 | Gruppe | Bereiche |
 |---|---|
 | Firma | Unternehmen · Abrechnung |
-| Kommunikation | E-Mail · Chat-Kanäle · Benachrichtigungen |
+| Kommunikation | E-Mail · Kanäle · Benachrichtigungen |
 | Zugänge | Benutzer · Rollen · Meine Rechte |
 | Integrationen | Microsoft 365 |
 | Apps | Kundenstamm · Alle Apps |
@@ -34,8 +34,20 @@ E-Mail, „rolle“ zu Rollen, „signatur“ zu Unternehmen, „sla“ zu den S
 
 # Unternehmen
 
-Firmenname, Anschrift, Kontaktdaten und Öffnungszeiten. Daraus kommen Absendername und Fußzeile
-aller Mails.
+Firmenname, Anschrift, Kontaktdaten, Geschäftszeiten mit Feiertagen und die Signatur. Das ist die
+**eine Quelle** für den ganzen Stack: Der Service Desk rechnet seine SLA-Uhr mit diesen
+Geschäftszeiten, die Ortung nimmt die Anschrift als Büro, jede Antwortmail trägt diese Signatur, und
+das RMM warnt bei Massen-Neustarts in der Geschäftszeit. Die Apps zeigen die Werte nur an und
+verlinken hierher („aus Unternehmen übernommen · ändern ↗“).
+
+- **Geschäftszeiten**: je Wochentag „von–bis“, auf Wunsch ein **zweiter Block** (etwa nach der
+  Mittagspause), oder „geschlossen“. Zeitzone Europe/Berlin.
+- **Bundesland** für die gesetzlichen Feiertage (Ostern, Pfingsten, Fronleichnam … werden berechnet;
+  „Gesetzliche Feiertage ansehen“ zeigt die Liste) und **eigene freie Tage** (24.12., Betriebsurlaub
+  als Zeitraum).
+- **E-Mail-Signatur** mit Platzhaltern `{{techniker.name}}`, `{{techniker.email}}`,
+  `{{techniker.telefon}}`, `{{techniker.mobil}}`: der Service Desk füllt sie mit der antwortenden
+  Person. Ein Postfach im Service Desk kann eine eigene Signatur haben, die dann für dieses Postfach gilt.
 
 - **Logo des IT-Betriebs** (PNG oder JPEG, bis 1 MB): steht links oben in allen PDFs und
   Druckansichten. Rechts steht das Logo des jeweiligen Kunden aus der Kundenakte.
@@ -92,14 +104,21 @@ die Vorgaben für alle unter **Kommunikation → Benachrichtigungen**, ebenfalls
 wirkt sofort. Ohne eingerichteten Konnektor gibt es keine Mails, der Posteingang und die Glocke im Service
 Desk funktionieren trotzdem.
 
-Ein dritter Weg sind die **Chat-Kanäle** (nächster Abschnitt). Sie gelten für einen Kanal in Teams,
-Slack oder Mattermost, nicht für eine Person, und hängen deshalb nicht an diesen Schaltern.
+Ein dritter Weg sind die **Kanäle** (nächster Abschnitt). Sie gelten für einen Kanal in Teams,
+Slack, Discord, ntfy oder einen E-Mail-Verteiler, nicht für eine Person, und hängen deshalb nicht an
+diesen Schaltern.
 
-# Chat-Kanäle
+# Kanäle
 
-Benachrichtigungen können zusätzlich in **Microsoft Teams**, **Slack** oder **Mattermost**
-erscheinen, oder an einen eigenen Empfänger gehen (**Generisch**, JSON). Der Bereich
-**Chat-Kanäle** (Kommunikation) ist nur für Administratoren.
+Die Benachrichtigungskanäle des ganzen Stacks: **Microsoft Teams**, **Slack**, **Mattermost**,
+**Discord**, **ntfy** (Push aufs Handy), feste **E-Mail**-Empfänger (bis 10, über den zentralen
+Konnektor) oder ein eigener Empfänger (**Generisch**, JSON). Der Bereich **Kanäle** (Kommunikation,
+früher „Chat-Kanäle“, gleiche Adresse) ist nur für Administratoren.
+
+Die **Alarmregeln im Monitoring** wählen ihre Ziele nur noch hier; früher dort angelegte Kanäle
+wurden einmalig hierher übernommen („übernommen aus Monitoring“). Ein Kanal **ohne Ereignis** ist
+reines Ziel für solche Regeln. Die RMM-Benachrichtigungen haben ihre Ziele noch je Regel; sie
+verweisen hierher.
 
 **Kanal anlegen** (oben rechts):
 

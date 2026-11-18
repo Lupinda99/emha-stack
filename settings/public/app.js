@@ -322,15 +322,31 @@
     });
   }
 
+  // Eine Zeile „eigener freier Tag“ (von, bis, Bezeichnung) im Reiter Unternehmen.
+  function freeDayRowHtml(d) {
+    return '<div class="field-row" data-free-day>' +
+      '<div class="field"><label>Von<input type="date" data-f="from" value="' + escapeHtml(d.from || "") + '"></label></div>' +
+      '<div class="field"><label>Bis<input type="date" data-f="to" value="' + escapeHtml(d.to && d.to !== d.from ? d.to : "") + '"></label></div>' +
+      '<div class="field"><label>Bezeichnung<input type="text" maxlength="80" data-f="label" value="' + escapeHtml(d.label || "") + '" placeholder="z. B. Betriebsurlaub"></label></div>' +
+      '<div class="field"><button type="button" class="btn btn-ghost btn-sm" data-free-remove>Entfernen</button></div></div>';
+  }
+  function holidaysHtml(h) {
+    const list = (h && h.list) || {};
+    return Object.entries(list).map(([year, days]) => "<h3>" + escapeHtml(year) + '</h3><ul class="small">' +
+      days.map((x) => "<li>" + escapeHtml(x.date.split("-").reverse().join(".")) + " — " + escapeHtml(x.name) + "</li>").join("") + "</ul>").join("");
+  }
+
   async function renderCompany() {
-    const { company: c, brand, logo } = await api("/api/company");
+    const { company: c, brand, logo, holidays } = await api("/api/company");
     const hours = DAYS.map(([d, label]) => {
       const h = (c.hours && c.hours[d]) || { closed: true };
       return (
         '<tr data-day="' + d + '"><th scope="row">' + label + "</th>" +
         '<td><label class="check"><input type="checkbox" name="hours.' + d + '.closed"' + (h.closed ? " checked" : "") + "> geschlossen</label></td>" +
         '<td><label class="sr-only" for="h-' + d + '-from">' + label + " von</label><input id=\"h-" + d + '-from" name="hours.' + d + '.from" type="time" value="' + escapeHtml(h.from || "") + '"' + (h.closed ? " disabled" : "") + "></td>" +
-        '<td><label class="sr-only" for="h-' + d + '-to">' + label + " bis</label><input id=\"h-" + d + '-to" name="hours.' + d + '.to" type="time" value="' + escapeHtml(h.to || "") + '"' + (h.closed ? " disabled" : "") + "></td></tr>"
+        '<td><label class="sr-only" for="h-' + d + '-to">' + label + " bis</label><input id=\"h-" + d + '-to" name="hours.' + d + '.to" type="time" value="' + escapeHtml(h.to || "") + '"' + (h.closed ? " disabled" : "") + "></td>" +
+        '<td><label class="sr-only" for="h-' + d + '-from2">' + label + " zweiter Block von</label><input id=\"h-" + d + '-from2" name="hours.' + d + '.from2" type="time" value="' + escapeHtml(h.from2 || "") + '"' + (h.closed ? " disabled" : "") + "></td>" +
+        '<td><label class="sr-only" for="h-' + d + '-to2">' + label + " zweiter Block bis</label><input id=\"h-" + d + '-to2" name="hours.' + d + '.to2" type="time" value="' + escapeHtml(h.to2 || "") + '"' + (h.closed ? " disabled" : "") + "></td></tr>"
       );
     }).join("");
     view.innerHTML =
@@ -349,13 +365,20 @@
       '<div class="cluster"><label class="btn btn-secondary" for="logo-file">Logo hochladen</label><input id="logo-file" type="file" accept="image/png,image/jpeg" class="sr-only" data-save-ignore>' +
       (logo && logo.set ? '<button type="button" class="btn btn-ghost" id="logo-remove">Entfernen</button>' : "") + "</div>" +
       "</section>" +
-      '<section class="card stack"><h2>Geschäftszeiten</h2><p class="muted small">Zeitzone Europe/Berlin.</p>' +
-      '<div class="table-wrap"><table class="data-table hours-table" data-error-for="hours"><thead><tr><th scope="col">Tag</th><th scope="col">Status</th><th scope="col">von</th><th scope="col">bis</th></tr></thead><tbody>' + hours + "</tbody></table></div>" +
+      '<section class="card stack" id="hours-card"><h2>Geschäftszeiten und Feiertage</h2><p class="muted small">Gilt für alle Apps: SLA-Uhr und Planung im Service Desk, Hinweise im RMM. Zeitzone Europe/Berlin. Der zweite Block ist freiwillig, z. B. nach der Mittagspause.</p>' +
+      '<div class="table-wrap"><table class="data-table hours-table" data-error-for="hours"><thead><tr><th scope="col">Tag</th><th scope="col">Status</th><th scope="col">von</th><th scope="col">bis</th><th scope="col">2. Block von</th><th scope="col">2. Block bis</th></tr></thead><tbody>' + hours + "</tbody></table></div>" +
       '<div class="hours-errors" data-error-for="hours.mon"></div>' +
+      '<div class="field"><label for="f-holidayState">Bundesland (gesetzliche Feiertage)</label><select id="f-holidayState" name="holidayState">' +
+      Object.entries((holidays && holidays.states) || {}).map(([code, name]) => '<option value="' + escapeHtml(code) + '"' + (c.holidayState === code ? " selected" : "") + ">" + escapeHtml(name) + "</option>").join("") +
+      '</select><span class="hint">Feste und bewegliche Feiertage (Ostern, Pfingsten, Fronleichnam …) werden berechnet, ohne externen Dienst.</span></div>' +
+      '<fieldset class="field-group"><legend>Eigene freie Tage</legend><div id="free-days" class="stack" data-error-for="freeDays">' + (c.freeDays || []).map(freeDayRowHtml).join("") + "</div>" +
+      '<div class="toolbar"><button type="button" class="btn btn-ghost btn-sm" id="free-day-add">Freien Tag hinzufügen</button></div>' +
+      '<p class="hint">Zum Beispiel 24.12. und 31.12. oder Betriebsurlaub als Zeitraum. „Bis“ leer heißt nur dieser Tag.</p></fieldset>' +
+      '<details><summary>Gesetzliche Feiertage ansehen</summary>' + holidaysHtml(holidays) + "</details>" +
       "</section>" +
       '<section class="card stack"><h2>Absender für Mails</h2>' +
       textField("senderName", "Absendername", c.senderName, { hint: "Steht in jeder Mail als Absender, z. B. „Muster IT Service“." }) +
-      '<div class="field"><label for="f-signature">E-Mail-Signatur</label><textarea id="f-signature" name="signature" rows="5">' + escapeHtml(c.signature || "") + '</textarea><span class="hint">Nur Text. Die Apps hängen sie an, wo es passt (z. B. Ticketantworten).</span></div>' +
+      '<div class="field"><label for="f-signature">E-Mail-Signatur</label><textarea id="f-signature" name="signature" rows="5">' + escapeHtml(c.signature || "") + '</textarea><span class="hint">Nur Text. Die einzige Signatur des Stacks: Ticketantworten, Eingangsbestätigungen und Lösungsmeldungen im Service Desk und alle anderen Apps hängen sie an. Platzhalter: <code>{{techniker.name}}</code>, <code>{{techniker.email}}</code>, <code>{{techniker.telefon}}</code>, <code>{{techniker.mobil}}</code> — gefüllt mit der antwortenden bzw. zuständigen Person (Telefon/Mobil nur mit Freigabe in „Mein Profil“). Eine Zeile, deren Platzhalter alle leer bleiben, fällt weg.</span></div>' +
       "</section>" +
       '<section class="card stack"><h2>Marke und Domain</h2><p class="muted small">Kommen aus der Installation (.env) und lassen sich hier nicht ändern.</p>' +
       '<dl class="facts"><div class="fact"><dt>Marke</dt><dd>' + escapeHtml(brand.brandName) + '</dd></div><div class="fact"><dt>Domain</dt><dd class="mono">' + escapeHtml(brand.domain) + "</dd></div></dl>" +
@@ -369,16 +392,30 @@
         const row = cb.closest("tr");
         row.querySelectorAll('input[type="time"]').forEach((t) => {
           t.disabled = cb.checked;
-          if (!cb.checked && !t.value) t.value = t.name.endsWith(".from") ? "08:00" : "17:00";
+          if (!cb.checked && !t.value && /\.(from|to)$/.test(t.name)) t.value = t.name.endsWith(".from") ? "08:00" : "17:00";
         });
       })
     );
+    const freeList = document.getElementById("free-days");
+    const changed = () => form.dispatchEvent(new Event("input", { bubbles: true }));
+    const wireFreeDay = (row) => row.querySelector("[data-free-remove]").addEventListener("click", () => { row.remove(); changed(); });
+    freeList.querySelectorAll("[data-free-day]").forEach(wireFreeDay);
+    document.getElementById("free-day-add").addEventListener("click", () => {
+      freeList.insertAdjacentHTML("beforeend", freeDayRowHtml({}));
+      wireFreeDay(freeList.lastElementChild);
+      freeList.lastElementChild.querySelector("input").focus();
+    });
     const save = async () => {
       const f = new FormData(form);
-      const body = { hours: {} };
+      const body = { hours: {}, holidayState: f.get("holidayState") || "BW", freeDays: [] };
+      freeList.querySelectorAll("[data-free-day]").forEach((row) => {
+        const [from, to, label] = ["from", "to", "label"].map((k) => row.querySelector('[data-f="' + k + '"]').value.trim());
+        if (from || to || label) body.freeDays.push({ from, to: to || from, label });
+      });
       ["name", "street", "zip", "city", "country", "phone", "email", "website", "privacyUrl", "vatId", "senderName", "signature"].forEach((k) => { body[k] = f.get(k) || ""; });
       DAYS.forEach(([d]) => {
-        body.hours[d] = { closed: !!form.querySelector('[name="hours.' + d + '.closed"]').checked, from: form.querySelector('[name="hours.' + d + '.from"]').value, to: form.querySelector('[name="hours.' + d + '.to"]').value };
+        const val = (k) => form.querySelector('[name="hours.' + d + "." + k + '"]').value;
+        body.hours[d] = { closed: !!form.querySelector('[name="hours.' + d + '.closed"]').checked, from: val("from"), to: val("to"), from2: val("from2"), to2: val("to2") };
       });
       formError(form, "");
       try {
@@ -806,7 +843,7 @@
   }
   async function renderChat() {
     if (!(await loadChatScript())) {
-      view.innerHTML = '<p class="field-error">Die Chat-Kanäle konnten nicht geladen werden.</p>';
+      view.innerHTML = '<p class="field-error">Die Kanäle konnten nicht geladen werden.</p>';
       return;
     }
     await window.settingsChat.render(view, { api, escapeHtml, toast, fmtDate, secretField, showFieldErrors, formError, actionsEl });

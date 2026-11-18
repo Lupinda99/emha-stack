@@ -62,7 +62,8 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   await call("GET", "/api/me");
   customerId = (await call("POST", "/api/customers", { body: { name: "Musterbau GmbH", contactEmail: "petra@musterbau.example" } })).data.id;
-  await call("PUT", "/api/settings/signature", { body: { signature: "Anna Schmidt · Beispiel IT · 0731 1234" } });
+  // Signatur kommt aus settings › Unternehmen (letzter Stand in company_snapshot).
+  require("../lib/settings").setCompanySnapshot(require("../lib/db").getDb(), { at: Date.now(), signature: "Anna Schmidt · Beispiel IT · 0731 1234", calendar: null, address: {} });
 });
 after(() => server.close());
 

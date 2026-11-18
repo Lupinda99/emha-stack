@@ -86,6 +86,24 @@ test("Hilfen: Entfernung, Schätzung, Vorschlag, Bereichskennung", () => {
   assert.equal(O.addressOf({ street: "X 1" }), null, "ohne PLZ/Ort keine Adresse");
 });
 
+test("Büro: ohne eigene Adresse gilt die Firmenanschrift aus settings › Unternehmen", async () => {
+  const settings = require("../lib/settings");
+  GEO["Firmenweg 3, 89073 Ulm"] = { lat: 48.401, lon: 9.99 };
+  settings.setCompanySnapshot(db, { at: Date.now(), calendar: null, signature: "", address: { street: "Firmenweg 3", zip: "89073", city: "Ulm", country: "Deutschland" } });
+  const got = await call("GET", "/api/settings/ortung");
+  assert.equal(got.status, 200, JSON.stringify(got.data));
+  assert.equal(got.data.companyAddress, "Firmenweg 3, 89073 Ulm");
+  assert.equal(got.data.settings.officeAddress, "");
+  assert.equal(got.data.office.address, "Firmenweg 3, 89073 Ulm");
+  assert.equal(got.data.office.status, "ok");
+  // Eigene Adresse weicht ab (die Koordinaten-Variante folgt im nächsten Test)
+  const own = await call("PUT", "/api/settings/ortung", { body: { officeAddress: "Bürostraße 1, 89073 Ulm" } });
+  assert.equal(own.data.office.address, "Bürostraße 1, 89073 Ulm");
+  // Wieder leer → zurück zur Firmenanschrift
+  const back = await call("PUT", "/api/settings/ortung", { body: { officeAddress: "" } });
+  assert.equal(back.data.office.address, "Firmenweg 3, 89073 Ulm");
+});
+
 test("Verwaltung: Büro von Hand, Orte aus dem Kundenstamm, Geokodierung", async () => {
   const bad = await call("PUT", "/api/settings/ortung", { body: { radiusM: 5 } });
   assert.equal(bad.status, 400);

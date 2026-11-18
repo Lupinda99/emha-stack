@@ -81,6 +81,35 @@ test("Unternehmen speichern: Validierung lehnt ab, gültige Daten landen in /api
   assert.equal(internal.data.privacyUrl, "https://www.muster.de/datenschutz");
 });
 
+test("Geschäftszeiten und Feiertage: zweiter Block, Bundesland, freie Tage; /api/internal/company liefert den Kalender", async () => {
+  const hours = { mon: { closed: false, from: "08:00", to: "12:00", from2: "13:00", to2: "17:00" }, tue: { closed: false, from: "08:00", to: "17:00" }, wed: { closed: false, from: "08:00", to: "17:00" }, thu: { closed: false, from: "08:00", to: "17:00" }, fri: { closed: false, from: "08:00", to: "15:00" }, sat: { closed: true }, sun: { closed: true } };
+  const base = { name: "Muster IT GmbH", city: "Ulm", senderName: "Muster IT Service", signature: "Muster IT GmbH\nUlm", privacyUrl: "www.muster.de/datenschutz", hours };
+  for (const [body, field] of [
+    [{ ...base, holidayState: "XX" }, "holidayState"],
+    [{ ...base, freeDays: [{ from: "2026-13-01" }] }, "freeDays"],
+    [{ ...base, hours: { ...hours, mon: { closed: false, from: "08:00", to: "12:00", from2: "11:00", to2: "17:00" } } }, "hours.mon"],
+  ]) {
+    const r = await call("PUT", "/api/company", { body });
+    assert.equal(r.status, 400, field);
+    assert.ok(r.data.fields[field], field);
+  }
+  const ok = await call("PUT", "/api/company", { body: { ...base, holidayState: "nw", freeDays: [{ from: "2026-12-31", label: "Silvester" }, { from: "2026-12-24", to: "2026-12-24", label: "Heiligabend" }] } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.company.holidayState, "NW");
+  assert.deepEqual(ok.data.company.freeDays.map((d) => d.from), ["2026-12-24", "2026-12-31"]);
+  assert.ok(Object.values(ok.data.holidays.list)[0].some((h) => h.name === "Fronleichnam"));
+  // Ältere Oberfläche ohne Feiertagsfelder: gespeicherte bleiben stehen
+  const keep = await call("PUT", "/api/company", { body: base });
+  assert.equal(keep.data.company.holidayState, "NW");
+  assert.equal(keep.data.company.freeDays.length, 2);
+  const internal = (await call("GET", "/api/internal/company", { headers: H.INTERNAL })).data;
+  assert.deepEqual(internal.calendar.hours["1"], [["08:00", "12:00"], ["13:00", "17:00"]]);
+  assert.deepEqual(internal.calendar.hours["5"], [["08:00", "15:00"]]);
+  assert.deepEqual(internal.calendar.hours["6"], []);
+  assert.equal(internal.calendar.state, "NW");
+  assert.deepEqual(internal.calendar.days[1], { from: "2026-12-31", to: "2026-12-31", label: "Silvester" });
+});
+
 test("Konnektor: Geheimnisse nie an den Browser, nur {set:true}; verschlüsselt in der DB", async () => {
   const r = await call("PUT", "/api/mail", {
     body: { kind: "smtp", smtp: { host: "smtp.firma.de", port: 587, security: "starttls", user: "it@firma.de", password: "Sehr-Geheim-123", from: "it@firma.de" } },

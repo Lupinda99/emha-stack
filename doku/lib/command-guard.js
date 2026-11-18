@@ -19,6 +19,7 @@
 // Neustart-Bremse — REBOOT/SHUTDOWN zählen je Kunde UND global, offen oder in den letzten
 // POWER_WINDOW_MINUTES angelegt (vorher: nur offene, nur je Kunde — „alle Geräte" × 50 Kunden
 // waren 1.000 Neustarts auf einmal).
+const BC = require("./business-calendar");
 const featureFlags = require("../feature-flags");
 const policyStore = require("../policy-store");
 
@@ -288,8 +289,21 @@ async function massPowerCheck(db, { agents: all, body: b, unlimited, verb = "sta
   };
 }
 
-// Geschäftszeit (Hinweis, keine Sperre): Mo–Fr 7–18 Uhr deutscher Zeit.
+// Geschäftszeit (Hinweis, keine Sperre). Seit Welle 2 der Vereinfachung (2026-11-18) gelten die
+// Geschäftszeiten und Feiertage aus settings › Unternehmen: server.js setzt dafür eine Quelle
+// (lib/stack-company.js), die den zuletzt bekannten Kalender liefert. Ohne Stand (settings noch nie
+// erreicht) bleibt die frühere Faustregel Mo–Fr 7–18 Uhr deutscher Zeit.
+let calendarOf = null;
+function setBusinessCalendarSource(fn) {
+  calendarOf = typeof fn === "function" ? fn : null;
+}
 function businessHours(date = new Date()) {
+  const cal = calendarOf ? calendarOf() : null;
+  if (cal) {
+    const now = date.getTime();
+    const p = BC.localParts(now);
+    return BC.intervalsOfDay(cal, p.y, p.m, p.d).some(([s, e]) => now >= s && now < e);
+  }
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/Berlin", weekday: "short", hour: "2-digit", hourCycle: "h23",
   }).formatToParts(date).map((p) => [p.type, p.value]));
@@ -302,5 +316,5 @@ module.exports = {
   isPowerCommand, brakeApplies, channelStop, withPowerLock, massPowerCheck,
   POWER_WINDOW_MINUTES, POWER_PER_CUSTOMER, POWER_GLOBAL, MASS_POWER_MAX, MASS_POWER_DELAY_DEFAULT, MASS_POWER_DELAY_MAX,
   haltState, deliveryState, isDeliverable, deliverableSql, quarantineDeliverableSql, incidentReachable, creationRefusal, EMERGENCY_TYPES,
-  powerUsage, powerBrake, planPower, isServerAgent, businessHours,
+  powerUsage, powerBrake, planPower, isServerAgent, businessHours, setBusinessCalendarSource,
 };

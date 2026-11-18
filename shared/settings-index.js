@@ -19,8 +19,8 @@
   const SECTIONS = [
     {
       id: "unternehmen", group: "Firma", title: "Unternehmen", admin: true,
-      intro: "Firmendaten, Logo, Geschäftszeiten und der Absender, der in Mails und PDFs der Apps erscheint.",
-      words: "firma stammdaten adresse logo geschäftszeiten öffnungszeiten absender absendername signatur unterschrift ust steuer impressum datenschutz",
+      intro: "Firmendaten, Logo, Geschäftszeiten mit Feiertagen, Absender und Signatur — die eine Quelle für alle Apps.",
+      words: "firma stammdaten adresse büroadresse logo geschäftszeiten öffnungszeiten feiertage bundesland freie tage betriebsurlaub sla-kalender absender absendername signatur unterschrift ust steuer impressum datenschutz",
     },
     {
       id: "abrechnung", group: "Firma", title: "Abrechnung", admin: true,
@@ -33,9 +33,9 @@
       words: "smtp imap postfach mailserver konnektor mail versand eingang testmail oauth verschlüsselung dmarc",
     },
     {
-      id: "chat", group: "Kommunikation", title: "Chat-Kanäle", admin: true,
-      intro: "Teams, Slack, Mattermost oder ein eigener Webhook als dritter Benachrichtigungskanal.",
-      words: "teams slack mattermost webhook kanal chat alarme benachrichtigung",
+      id: "chat", group: "Kommunikation", title: "Kanäle", admin: true,
+      intro: "Die Benachrichtigungskanäle des Stacks (Teams, Slack, Mattermost, Discord, ntfy, E-Mail, Webhook) — auch für Monitoring-Alarme und RMM.",
+      words: "teams slack mattermost discord ntfy push sms webhook kanal kanäle chat-kanäle alarme alarmkanal benachrichtigung e-mail-verteiler",
     },
     {
       id: "benachrichtigungen", group: "Kommunikation", title: "Benachrichtigungen", admin: true,
@@ -105,8 +105,8 @@
       intro: "Service-Level, Eingang (E-Mail, Telefonie, Meldeformulare), Abläufe, Stammdaten, Ortung und Anbindungen des Service Desks.",
       items: [
         { title: "Service-Level › Zeiten", hash: "#/service-level/zeiten", desc: "Standardwerte für Reaktions- und Lösungszeit.", words: "sla eskalation reaktionszeit lösungszeit" },
-        { title: "Service-Level › Geschäftszeiten", hash: "#/service-level/geschaeftszeiten", desc: "Geschäftszeiten, Feiertage und freie Tage für die SLA-Uhr.", words: "geschäftszeiten feiertage sla-kalender öffnungszeiten" },
-        { title: "Eingang › E-Mail", hash: "#/eingang/email", desc: "Postfächer, Regeln für eingehende Mails und Signatur.", words: "postfach routing mailbox eingang signatur regel" },
+        { title: "Service-Level › Geschäftszeiten", hash: "#/service-level/geschaeftszeiten", desc: "Kalender für Tickets ohne Vertrag; Zeiten und Feiertage kommen aus Einstellungen › Unternehmen.", words: "sla-kalender 24/7 ohne vertrag" },
+        { title: "Eingang › E-Mail", hash: "#/eingang/email", desc: "Postfächer und Regeln für eingehende Mails.", words: "postfach routing mailbox eingang regel" },
         { title: "Eingang › Telefonie", hash: "#/eingang/telefonie", desc: "Telefonanlagen verbinden, Anrufe als Tätigkeit oder Ticket.", words: "3cx telefon anruf anrufer tapi" },
         { title: "Eingang › Meldeformulare", hash: "#/eingang/formulare", desc: "Formulare, über die Kunden Störungen melden.", words: "formular meldeformular kundenformular störung melden" },
         { title: "Abläufe › Automationen", hash: "#/ablaeufe/automationen", desc: "Regeln, die Tickets automatisch zuweisen, einordnen oder beantworten.", words: "automatik regeln workflow" },

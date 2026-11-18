@@ -80,6 +80,7 @@ test("Verwaltung: Vorgabe Mo–Fr 08–17 in Baden-Württemberg, Länderliste un
   assert.deepEqual(cal.hours["1"], [["08:00", "17:00"]]);
   assert.deepEqual(cal.hours["6"], []);
   assert.equal(cal.defaultMode, "24x7");
+  assert.equal(cal.source, "vorgabe");
   assert.equal(Object.keys(cal.states).length, 16);
   const year = String(new Date().getFullYear());
   assert.ok(cal.holidays[year].some((h) => h.name === "Fronleichnam"));
@@ -88,41 +89,82 @@ test("Verwaltung: Vorgabe Mo–Fr 08–17 in Baden-Württemberg, Länderliste un
   assert.equal((await call("GET", "/api/meta")).data.defaultSla.calendar, undefined);
 });
 
-test("Verwaltung: Kalender speichern, Fehler werden abgelehnt, Wert bleibt erhalten", async () => {
-  const good = { hours: { 1: [["08:00", "12:00"], ["13:00", "17:00"]], 2: [["08:00", "17:00"]], 3: [["08:00", "17:00"]], 4: [["08:00", "17:00"]], 5: [["08:00", "16:00"]], 6: [], 7: [] }, state: "NW", days: [{ from: "2026-12-24", to: "2026-12-24", label: "Heiligabend" }], defaultMode: "24x7" };
-  const put = await call("PUT", "/api/settings/sla-calendar", { body: good });
-  assert.equal(put.status, 200);
-  assert.equal(put.data.slaCalendar.state, "NW");
-  assert.equal(settings.slaCalendar(db()).state, "NW"); // Zwischenspeicher nach dem Schreiben geleert
+// Seit Welle 2 der Vereinfachung (2026-11-18) kommen Zeiten, Bundesland und freie Tage aus
+// settings › Unternehmen (GET /api/internal/company → Feld `calendar`, lib/stack-company.js). tickets
+// speichert den letzten Stand in `company_snapshot` und rechnet damit.
+const COMPANY_CAL = { hours: { 1: [["08:00", "12:00"], ["13:00", "17:00"]], 2: [["08:00", "17:00"]], 3: [["08:00", "17:00"]], 4: [["08:00", "17:00"]], 5: [["08:00", "15:00"]], 6: [], 7: [] }, state: "NW", days: [{ from: "2026-12-24", to: "2026-12-24", label: "Heiligabend" }] };
+const setCompany = (calendar, extra = {}) => settings.setCompanySnapshot(db(), { at: Date.now(), calendar, signature: "", address: {}, ...extra });
+const clearCompany = () => db().prepare("DELETE FROM settings WHERE key = ?").run(settings.KEYS.companySnapshot);
+
+test("Geschäftszeiten aus settings: Anzeige mit Quelle, SLA rechnet mit den settings-Zeiten", async () => {
+  setCompany(COMPANY_CAL);
   const got = (await call("GET", "/api/settings")).data.slaCalendar;
+  assert.equal(got.source, "settings");
+  assert.equal(got.state, "NW");
   assert.deepEqual(got.hours["1"], [["08:00", "12:00"], ["13:00", "17:00"]]);
+  assert.deepEqual(got.hours["5"], [["08:00", "15:00"]]);
   assert.deepEqual(got.days, [{ from: "2026-12-24", to: "2026-12-24", label: "Heiligabend" }]);
-  for (const [bad, re] of [
-    [{ ...good, state: "XX" }, /Bundesland/],
-    [{ ...good, hours: { ...good.hours, 1: [["17:00", "08:00"]] } }, /nach dem Beginn/],
-    [{ ...good, hours: { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] } }, /Mindestens ein Wochentag/],
-    [{ ...good, days: [{ from: "kaputt" }] }, /Datum/],
-    [{ hours: null }, /Geschäftszeiten je Wochentag/],
-  ]) {
-    const r = await call("PUT", "/api/settings/sla-calendar", { body: bad });
-    assert.equal(r.status, 400);
-    assert.match(r.data.error, re);
-  }
-  assert.equal(settings.slaCalendar(db()).state, "NW", "ein abgelehnter Wert ändert nichts");
-  // Zurück auf die Vorgabe für die folgenden Tests
-  assert.equal((await call("PUT", "/api/settings/sla-calendar", { body: BC.defaultInput() })).status, 200);
+  const cal = settings.slaCalendar(db());
+  assert.equal(cal.state, "NW");
+  // Freitag 14:00 + 2 h Geschäftszeit: settings schließt um 15:00 → Montag 09:00 (nicht Freitag 16:00)
+  const fri = at("2026-05-08T14:00+02:00");
+  assert.equal(BC.addBusinessMs(fri, 2 * HOUR, cal), at("2026-05-11T09:00+02:00"));
+  // Mittagspause aus dem zweiten Block zählt nicht: Mo 11:00 + 2 h → 14:00
+  assert.equal(BC.addBusinessMs(at("2026-05-11T11:00+02:00"), 2 * HOUR, cal), at("2026-05-11T14:00+02:00"));
+  // Fronleichnam gilt in NW, Heiligabend als eigener freier Tag
+  assert.equal(BC.isFreeDay(cal, 2026, 5, 4), true);
+  assert.equal(BC.isFreeDay(cal, 2026, 11, 24), true);
+  // Ticket im Geschäftszeiten-Vertrag bekommt die Frist aus dem settings-Kalender
+  const contract = (await call("POST", "/api/contracts", { body: contractBody({ slaCalendar: "business", slaResponseHours: { hoch: 4 } }) })).data.id;
+  const t = (await call("POST", "/api/tickets", { body: { customerId, contractId: contract, title: "settings-Zeiten", priority: "hoch" } })).data.id;
+  const row = ticketRow(t);
+  assert.equal(row.sla_response_due_at, BC.addBusinessMs(row.created_at, 4 * HOUR, cal));
+  clearCompany();
 });
 
-test("Verwaltung: kaputter gespeicherter Wert fällt auf die Vorgabe zurück", () => {
+test("Geschäftszeiten: Rückfall — kaputter settings-Stand → früherer tickets-Wert → Vorgabe", () => {
+  // Früher in tickets gespeicherter Kalender (bleibt erhalten, gilt nur ohne settings-Stand)
+  settings.writeRaw(db(), settings.KEYS.slaCalendar, JSON.stringify({ ...COMPANY_CAL, state: "BY", defaultMode: "24x7" }), "test");
+  assert.equal(settings.slaCalendarInput(db()).source, "tickets-alt");
+  assert.equal(settings.slaCalendar(db()).state, "BY");
+  // Ein unbrauchbarer settings-Stand (kein Wochentag offen) verdrängt ihn nicht
+  setCompany({ hours: { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] }, state: "HH", days: [] });
+  assert.equal(settings.slaCalendarInput(db()).source, "tickets-alt");
+  // Ein gültiger settings-Stand geht vor
+  setCompany(COMPANY_CAL);
+  assert.equal(settings.slaCalendarInput(db()).source, "settings");
+  // Kaputtes JSON überall → Vorgabe Mo–Fr 08–17 BW
   settings.writeRaw(db(), settings.KEYS.slaCalendar, "{kaputt", "test");
+  settings.writeRaw(db(), settings.KEYS.companySnapshot, "{kaputt", "test");
+  const input = settings.slaCalendarInput(db());
+  assert.equal(input.source, "vorgabe");
   assert.equal(settings.slaCalendar(db()).state, "BW");
-  assert.deepEqual(settings.slaCalendarInput(db()).hours["5"], [["08:00", "17:00"]]);
-  settings.setSlaCalendar(db(), BC.defaultInput(), "test");
+  assert.deepEqual(input.hours["5"], [["08:00", "17:00"]]);
+  clearCompany();
+  settings.writeRaw(db(), settings.KEYS.slaCalendar, JSON.stringify({ defaultMode: "24x7" }), "test");
+});
+
+test("Verwaltung: nur der Kalender ohne Vertrag ist in tickets einstellbar, Zeiten werden abgelehnt", async () => {
+  const put = await call("PUT", "/api/settings/sla-calendar", { body: { defaultMode: "business" } });
+  assert.equal(put.status, 200);
+  assert.equal(put.data.slaCalendar.defaultMode, "business");
+  const tries = await call("PUT", "/api/settings/sla-calendar", { body: { ...COMPANY_CAL, defaultMode: "24x7" } });
+  assert.equal(tries.status, 400);
+  assert.match(tries.data.error, /Unternehmen/);
+  assert.equal((await call("PUT", "/api/settings/sla-calendar", { body: { defaultMode: "immer" } })).status, 400);
+  assert.equal(settings.slaCalendar(db()).defaultMode, "business", "ein abgelehnter Wert ändert nichts");
+  // Ein früher gespeicherter Kalender bleibt beim Umschalten erhalten (keine Daten verwerfen)
+  settings.writeRaw(db(), settings.KEYS.slaCalendar, JSON.stringify({ ...COMPANY_CAL, defaultMode: "business" }), "test");
+  assert.equal((await call("PUT", "/api/settings/sla-calendar", { body: { defaultMode: "24x7" } })).status, 200);
+  const raw = JSON.parse(settings.readRaw(db(), settings.KEYS.slaCalendar));
+  assert.equal(raw.defaultMode, "24x7");
+  assert.equal(raw.state, "NW");
+  settings.writeRaw(db(), settings.KEYS.slaCalendar, JSON.stringify({ defaultMode: "24x7" }), "test");
 });
 
 test("Verwaltung: Kalender darf nur mit dem Recht „einstellungen.verwalten“ geändert werden", async () => {
   const noRights = { ...AUTH, "X-Authentik-Username": "n.nutzer", "X-Authentik-Groups": "tool-tickets" };
-  const r = await call("PUT", "/api/settings/sla-calendar", { body: BC.defaultInput(), headers: noRights });
+  const r = await call("PUT", "/api/settings/sla-calendar", { body: { defaultMode: "24x7" }, headers: noRights });
   assert.equal(r.status, 403);
 });
 
@@ -187,12 +229,12 @@ test("Ticket ohne Vertrag und im 24/7-Vertrag: Wanduhr wie bisher; Kalender ohne
   const t2 = (await call("POST", "/api/tickets", { body: { customerId: bare, title: "Ohne Vertrag", priority: "hoch" } })).data.id;
   assert.equal(ticketRow(t2).sla_response_due_at, ticketRow(t2).created_at + 4 * HOUR);
   // Vorgabe ohne Vertrag auf Geschäftszeiten stellen
-  assert.equal((await call("PUT", "/api/settings/sla-calendar", { body: { ...BC.defaultInput(), defaultMode: "business" } })).status, 200);
+  assert.equal((await call("PUT", "/api/settings/sla-calendar", { body: { defaultMode: "business" } })).status, 200);
   const t3 = (await call("POST", "/api/tickets", { body: { customerId: bare, title: "Ohne Vertrag Geschäftszeit", priority: "hoch" } })).data.id;
   const r3 = ticketRow(t3);
   assert.equal(r3.sla_calendar, "business");
   assert.equal(r3.sla_response_due_at, BC.addBusinessMs(r3.created_at, 4 * HOUR, BC.defaultCalendar()));
-  assert.equal((await call("PUT", "/api/settings/sla-calendar", { body: BC.defaultInput() })).status, 200);
+  assert.equal((await call("PUT", "/api/settings/sla-calendar", { body: { defaultMode: "24x7" } })).status, 200);
 });
 
 test("Priorität kritisch darf 24/7 laufen; Prioritätswechsel schaltet den Modus am Ticket um", async () => {

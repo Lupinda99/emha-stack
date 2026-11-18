@@ -41,6 +41,7 @@ async function renderRmmNotifications() {
     <section class="card stack">
       <p class="m-0">Offene Alarme gehen je Regel per E-Mail, SMS, Teams, Push (ntfy) oder Webhook raus — sobald sie entstehen, bei Eskalation,
         auf Wunsch als Erinnerung, solange niemand sie bestätigt hat, und wenn sie behoben sind. Eine neue Regel gilt für Alarme ab ihrem Anlegen.</p>
+      <p class="callout m-0">Kanäle (Teams, Slack, Discord, ntfy, E-Mail-Verteiler, Webhook) pflegt der ganze Stack zentral unter <a href="${escapeHtml(window.stack && window.stack.url ? `${window.stack.url("settings")}/#/chat` : "#")}">Einstellungen › Kanäle ↗</a> — dort auch für Monitoring-Alarme. Die Ziele hier stehen noch je Regel; die Umstellung auf die zentralen Kanäle folgt.</p>
       ${data.mailConfigured ? "" : `<div class="callout callout-warn">Der E-Mail-Konnektor ist noch nicht eingerichtet (Einstellungen → E-Mail). Mail-Regeln scheitern bis dahin; Teams, ntfy und Webhook gehen trotzdem.</div>`}
       ${data.smsConfigured || !data.items.some((r) => r.channel === "sms") ? "" : `<div class="callout callout-warn"><strong>SMS: nicht eingerichtet.</strong> Es ist kein SMS-Gateway hinterlegt. SMS-Regeln bleiben gespeichert, gesendet wird nichts — im Versandprotokoll steht „übersprungen“, bis der Administrator das Gateway einrichtet.</div>`}
     </section>

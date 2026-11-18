@@ -8,6 +8,8 @@ const HOST_RE = /^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TENANT_DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const BC = require("../client/business-calendar");
+const MAX_FREE_DAYS = 200;
 
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const WEEKDAY_LABELS = { mon: "Montag", tue: "Dienstag", wed: "Mittwoch", thu: "Donnerstag", fri: "Freitag", sat: "Samstag", sun: "Sonntag" };
@@ -95,12 +97,36 @@ function validateCompany(input) {
       value.hours[d] = { closed: true, from: "", to: "" };
       continue;
     }
+    // Zweiter Block (z. B. nach der Mittagspause) ist freiwillig; beide Felder oder keins.
+    const from2 = line(h.from2, 5);
+    const to2 = line(h.to2, 5);
     if (!TIME_RE.test(from) || !TIME_RE.test(to)) {
       errors[`hours.${d}`] = `${WEEKDAY_LABELS[d]}: Zeiten im Format HH:MM oder „geschlossen“.`;
     } else if (from >= to) {
       errors[`hours.${d}`] = `${WEEKDAY_LABELS[d]}: „bis“ muss nach „von“ liegen.`;
+    } else if (from2 || to2) {
+      if (!TIME_RE.test(from2) || !TIME_RE.test(to2)) errors[`hours.${d}`] = `${WEEKDAY_LABELS[d]}: zweiter Block braucht „von“ und „bis“ im Format HH:MM.`;
+      else if (from2 >= to2) errors[`hours.${d}`] = `${WEEKDAY_LABELS[d]}: im zweiten Block muss „bis“ nach „von“ liegen.`;
+      else if (from2 < to) errors[`hours.${d}`] = `${WEEKDAY_LABELS[d]}: der zweite Block beginnt erst nach dem Ende des ersten.`;
     }
-    value.hours[d] = { closed: false, from, to };
+    value.hours[d] = from2 || to2 ? { closed: false, from, to, from2, to2 } : { closed: false, from, to };
+  }
+  // Feiertage: Bundesland (gesetzliche Feiertage werden berechnet) und eigene freie Tage.
+  const state = String(src.holidayState || BC.DEFAULT_STATE).toUpperCase();
+  if (!BC.STATES[state]) errors.holidayState = "Unbekanntes Bundesland.";
+  value.holidayState = BC.STATES[state] ? state : BC.DEFAULT_STATE;
+  value.freeDays = [];
+  if (src.freeDays != null && !Array.isArray(src.freeDays)) errors.freeDays = "Eigene freie Tage müssen eine Liste sein.";
+  else if (Array.isArray(src.freeDays)) {
+    if (src.freeDays.length > MAX_FREE_DAYS) errors.freeDays = `Höchstens ${MAX_FREE_DAYS} eigene freie Tage.`;
+    for (const fd of src.freeDays.slice(0, MAX_FREE_DAYS)) {
+      const fromDay = line(fd && fd.from, 10);
+      const toDay = line(fd && fd.to, 10) || fromDay;
+      if (!BC.validIsoDay(fromDay) || !BC.validIsoDay(toDay)) { errors.freeDays = "Freie Tage brauchen ein gültiges Datum (JJJJ-MM-TT)."; break; }
+      if (toDay < fromDay) { errors.freeDays = `Freier Tag: das Ende ${toDay} liegt vor dem Beginn ${fromDay}.`; break; }
+      value.freeDays.push({ from: fromDay, to: toDay, label: line(fd.label, 80) });
+    }
+    value.freeDays.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
   }
   return result(value, errors);
 }

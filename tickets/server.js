@@ -103,7 +103,8 @@ const DISPATCH = require("./lib/dispatch");
 const PROT = require("./lib/protocols");
 const PERMISSIONS = require("./lib/permissions");
 const PROJECTS = require("./lib/projects");
-const { createProfileClient, renderSignature } = require("./lib/profile-client");
+const { createProfileClient } = require("./lib/profile-client");
+const { createCompanySource, renderSignature, hasPlaceholders, addressLine } = require("./lib/stack-company");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
 const PORTAL_LINK = require("./lib/portal-link");
@@ -1258,10 +1259,19 @@ function createApp(options = {}) {
   // Name/E-Mail aus users_seen, Telefon/Mobil aus profile (nur mit Freigabe des Technikers).
   // Ohne Platzhalter im Text wird profile gar nicht gefragt.
   const profileClient = options.profileClient || createProfileClient();
-  // `mailbox` (mailboxCtx): trägt das Postfach eine eigene Signatur, ersetzt sie die allgemeine.
+  // Firmenangaben aus settings › Unternehmen (Geschäftszeiten, Feiertage, Signatur, Anschrift):
+  // zuletzt bekannter Stand liegt in der eigenen Tabelle `settings` (lib/settings.js), start()
+  // lädt ihn alle 5 Minuten nach.
+  const companySource = options.companySource || createCompanySource({
+    app: "tickets",
+    store: { load: () => settings.companySnapshot(db), save: (snap) => settings.setCompanySnapshot(db, snap) },
+  });
+  app.companySource = companySource;
+  // `mailbox` (mailboxCtx): trägt das Postfach eine eigene Signatur, ersetzt sie die allgemeine
+  // aus settings › Unternehmen.
   async function signatureFor(username, mailbox = null) {
     const template = (mailbox && mailbox.signature) || settings.signature(db);
-    if (!/\{\{\s*techniker\./.test(template)) return template;
+    if (!hasPlaceholders(template)) return template;
     const seen = username ? db.prepare("SELECT name, email FROM users_seen WHERE username = ?").get(username) : null;
     const phones = await profileClient.phones(username);
     return renderSignature(template, { name: (seen && seen.name) || "", email: (seen && seen.email) || "", ...phones });
@@ -3548,11 +3558,14 @@ function createApp(options = {}) {
   // es eingerichtet ist — Zugangsdaten verlassen den Server nie.
   app.get("/api/settings", (req, res) => {
     const imap = inbound.imapStatus();
+    companySource.touch(); // wer hier nachsieht, bekommt beim nächsten Laden den frischen Stand
     res.json({
       slaDefaults: slaDefaultsPublic(),
       builtinSla: DEFAULT_SLA,
       slaCalendar: calendarSettingsPayload(),
-      signature: settings.signature(db),
+      // Signatur kommt aus settings › Unternehmen; `source` "tickets-alt" = früherer eigener Text
+      // als Rückfall, solange dort keine steht.
+      signature: settings.signatureInfo(db),
       reportMonthlyAuto: settings.reportMonthlyAuto(db),
       reopenWindowDays: settings.reopenWindowDays(db),
       aiTriage: aiSettingsPayload(),
@@ -3579,8 +3592,8 @@ function createApp(options = {}) {
     res.json({ ok: true, slaDefaults: slaDefaultsPublic() });
   });
 
-  // Geschäftszeiten und Feiertage der SLA-Uhr (Speicherform), dazu Länderliste und die Feiertage des
-  // laufenden und des nächsten Jahres zur Kontrolle in der Verwaltung.
+  // Geschäftszeiten und Feiertage der SLA-Uhr (aus settings › Unternehmen, nur Anzeige), dazu
+  // Länderliste und die Feiertage des laufenden und des nächsten Jahres zur Kontrolle.
   function calendarSettingsPayload() {
     const input = settings.slaCalendarInput(db);
     const year = new Date().getFullYear();
@@ -3596,18 +3609,18 @@ function createApp(options = {}) {
     return { response, resolve };
   }
 
+  // Hier bleibt nur der Kalender für Tickets OHNE Vertrag. Zeiten, Bundesland und freie Tage pflegt
+  // settings › Unternehmen; ein Versuch, sie hier zu ändern, wird abgelehnt statt still verworfen.
   app.put("/api/settings/sla-calendar", (req, res) => {
     const v = V.validateSlaCalendar(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
-    settings.setSlaCalendar(db, v.value, authUser(req).username);
+    settings.setSlaDefaultMode(db, v.value.defaultMode, authUser(req).username);
     res.json({ ok: true, slaCalendar: calendarSettingsPayload() });
   });
 
+  // Signatur: nur noch in settings › Unternehmen (Welle 2 Vereinfachung).
   app.put("/api/settings/signature", (req, res) => {
-    const v = V.validateSignature(req.body);
-    if (v.error) return res.status(400).json({ error: v.error });
-    settings.setSignature(db, v.value.signature, authUser(req).username);
-    res.json({ ok: true, signature: settings.signature(db) });
+    res.status(410).json({ error: "Die Signatur pflegt jetzt Einstellungen › Unternehmen." });
   });
 
   // Monatlicher Versand des Monatsberichts an tool-tickets — Vorgabe: aus (Paket Q).
@@ -6702,6 +6715,12 @@ function createApp(options = {}) {
     createTicket: (...args) => createTicket(...args),
     announceNewTicket: (...args) => announceNewTicket(...args),
     baseUrl: PUBLIC_BASE_URL,
+    // Büroadresse: Vorgabe ist die Firmenanschrift aus settings › Unternehmen (Audit B Q8); die
+    // Ortung darf davon abweichen (eigene Adresse oder Koordinaten).
+    companyAddress: () => {
+      const snap = settings.companySnapshot(db);
+      return snap ? addressLine(snap.address) : "";
+    },
     // Adressen kommen aus dem Kundenstamm (der lokale Kundenspiegel kennt sie nicht).
     customersFetch: CUSTOMERS_INTERNAL_SECRET || options.ortungCustomersFetch
       ? options.ortungCustomersFetch || (async () => {
@@ -7232,6 +7251,9 @@ function start() {
   // Zentraler Konnektor (settings): Zustand im Minutentakt merken, damit emailAvailable() ohne
   // Netzaufruf antworten kann. Mit eigenem Umgebungs-SMTP unnötig, aber harmlos.
   if (!envSmtpAvailable()) startCentralStatusPolling();
+  // Firmenangaben (Geschäftszeiten, Feiertage, Signatur, Anschrift) aus settings: sofort und alle
+  // 5 Minuten; ohne Antwort gilt der zuletzt gespeicherte Stand.
+  app.companySource.start();
   // Nahtstellen R3 (S2-Audit Bug 7): ohne dieses Geheimnis erreicht keine Meldung den zentralen
   // Posteingang — und eine zweite, lokale Glocke gibt es seit shell-ux nicht mehr.
   if (!N.inboxReachable()) console.warn("tickets: SETTINGS_INTERNAL_SECRET fehlt — Meldungen (Zuweisung, Kundenantwort, Termine, SLA) erreichen den zentralen Posteingang nicht.");
