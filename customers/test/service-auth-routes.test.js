@@ -38,23 +38,15 @@ before(async () => {
 });
 after(() => server.close());
 
-test("Token ohne jedes Geheimnis: Aufrufer = iss, Allowlist gilt (Übergang: alter Weg, strict: 403)", async () => {
+test("Token ohne jedes Geheimnis: Aufrufer = iss, Allowlist gilt (strikt ist Standard: 403)", async () => {
   assert.equal((await call("GET", "/api/internal/customers?since=0", { headers: T("tickets") })).status, 200);
   assert.equal((await call("GET", "/api/internal/tags", { headers: T("settings") })).status, 200);
-  // Nicht erlaubt: im Übergang entscheidet der alte Weg (hier kein Geheimnis → 401) und es wird protokolliert.
-  assert.equal((await call("POST", "/api/internal/tags", { headers: T("go"), body: { name: "vip" } })).status, 401);
-  assert.ok(log.msgs.some((m) => /Allowlist würde go \(Dienst-Token\)/.test(m)));
+  const denied = await call("POST", "/api/internal/tags", { headers: T("go"), body: { name: "vip" } });
+  assert.equal(denied.status, 403);
+  assert.match(denied.data.error, /Dienst go darf/);
   // Glocke: nur settings — der Name kommt aus dem Token, ein X-Origin-App: settings hilft tickets nicht.
-  assert.equal((await call("POST", "/api/internal/inbox", { headers: { ...T("tickets"), "X-Origin-App": "settings" }, body: {} })).status, 401);
+  assert.equal((await call("POST", "/api/internal/inbox", { headers: { ...T("tickets"), "X-Origin-App": "settings" }, body: {} })).status, 403);
   assert.notEqual((await call("POST", "/api/internal/inbox", { headers: T("settings"), body: {} })).status, 403);
-  process.env.SERVICE_AUTH_STRICT = "1";
-  try {
-    const denied = await call("POST", "/api/internal/tags", { headers: T("go"), body: { name: "vip" } });
-    assert.equal(denied.status, 403);
-    assert.match(denied.data.error, /Dienst go darf/);
-  } finally {
-    delete process.env.SERVICE_AUTH_STRICT;
-  }
 });
 
 test("abgelaufenes, wiederholtes oder fremd adressiertes Token öffnet nichts", async () => {
@@ -66,17 +58,16 @@ test("abgelaufenes, wiederholtes oder fremd adressiertes Token öffnet nichts", 
   assert.equal((await call("GET", "/api/internal/customers?since=0", { headers: { "X-Service-Token": old } })).status, 401, "abgelaufen");
 });
 
-test("Portal-Pfade: nur iss portal (sonst 404 wie bisher), Übergang mit PORTAL_API_SECRET", async () => {
+test("Portal-Pfade: nur iss portal (sonst 404 wie bisher), PORTAL_API_SECRET öffnet nichts mehr", async () => {
   const body = { email: "niemand@example.test" };
   assert.equal((await call("POST", "/api/internal/portal/login-candidates", { headers: T("portal"), body })).status, 200);
   assert.equal((await call("POST", "/api/internal/portal/login-candidates", { headers: T("tickets"), body })).status, 404);
-  assert.equal((await call("POST", "/api/internal/portal/login-candidates", { headers: { "X-Internal-Auth": "portal-sec" }, body })).status, 200);
+  assert.equal((await call("POST", "/api/internal/portal/login-candidates", { headers: { "X-Internal-Auth": "portal-sec" }, body })).status, 404);
   assert.equal((await call("POST", "/api/internal/portal/login-candidates", { headers: { "X-Internal-Auth": "test" }, body })).status, 404);
 });
 
-test("strict: alter Weg → 401 (eigenes wie gemeinsames Geheimnis), Token weiter 200", async () => {
-  process.env.SERVICE_AUTH_STRICT = "1";
-  try {
+test("strikt ist Standard: alter Weg → 401 (eigenes wie gemeinsames Geheimnis), Token weiter 200", async () => {
+  {
     assert.equal((await call("GET", "/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "test", "X-Origin-App": "tickets" } })).status, 401);
     assert.equal((await call("GET", "/api/internal/tags", { headers: { "X-Internal-Auth": "s-sec", "X-Stack-Caller": "settings" } })).status, 401);
     assert.equal((await call("POST", "/api/internal/portal/login-candidates", { headers: { "X-Internal-Auth": "portal-sec" }, body: { email: "x@example.test" } })).status, 404);
@@ -85,8 +76,6 @@ test("strict: alter Weg → 401 (eigenes wie gemeinsames Geheimnis), Token weite
     // Die Oberfläche (Caddy → customers) bleibt am Geheimnis, auch unter strict.
     const ui = await call("GET", "/api/tags", { headers: { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" } });
     assert.equal(ui.status, 200);
-  } finally {
-    delete process.env.SERVICE_AUTH_STRICT;
   }
 });
 
@@ -99,5 +88,5 @@ test("Fan-out: Token je Modul (aud = Slug, auch wenn der Dienst anders heißt)",
   assert.equal(seen[0].url, "http://sites-gateway:3000/api/internal/attention");
   assert.deepEqual(sa.verifyServiceToken(seen[0].headers["X-Service-Token"], { aud: "sites", env }), { ok: true, iss: "customers" });
   assert.deepEqual(sa.verifyServiceToken(seen[1].headers["X-Service-Token"], { aud: "tickets", env }), { ok: true, iss: "customers" });
-  assert.equal(seen[1].headers["X-Internal-Auth"], "test", "Übergang: altes Geheimnis reist mit");
+  assert.equal(seen[1].headers["X-Internal-Auth"], undefined, "mit Token kein altes Geheimnis");
 });

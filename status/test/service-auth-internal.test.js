@@ -50,11 +50,10 @@ test("Absender je Route: Console customers, Monitore doku/lookup", async () => {
   assert.equal(await get("/api/internal/monitors/states?ids=1", T("doku")), 200);
   assert.equal(await get("/api/internal/monitors/states?ids=1", T("customers")), 404);
   assert.equal(await get("/api/internal/monitors/by-target?targets=x", T("lookup")), 404, "by-target nur doku");
-  assert.equal(await get("/api/internal/attention", { "X-Internal-Auth": "cust-secret" }), 200, "Übergang");
+  assert.equal(await get("/api/internal/attention", { "X-Internal-Auth": "cust-secret" }), 404, "strikt ist Standard");
 });
 
-test("strict: CUSTOMERS_INTERNAL_SECRET öffnet nichts mehr, Token schon; App-Sperre bleibt am Caddy-Geheimnis", async () => {
-  process.env.SERVICE_AUTH_STRICT = "1";
+test("strikt: CUSTOMERS_INTERNAL_SECRET öffnet nichts mehr, Token schon; App-Sperre bleibt am Caddy-Geheimnis", async () => {
   const warn = console.warn;
   console.warn = () => {};
   try {
@@ -63,11 +62,10 @@ test("strict: CUSTOMERS_INTERNAL_SECRET öffnet nichts mehr, Token schon; App-Sp
     assert.equal(await get("/api/monitors", { ...T("customers"), "X-Authentik-Username": "a" }), 403);
   } finally {
     console.warn = warn;
-    delete process.env.SERVICE_AUTH_STRICT;
   }
 });
 
-test("rmm-queue: doku:/metrics mit Token (aud doku) und im Übergang CUSTOMERS_INTERNAL_SECRET", async () => {
+test("rmm-queue: doku:/metrics mit Token (aud doku), kein altes Geheimnis", async () => {
   const orig = globalThis.fetch;
   let seen;
   globalThis.fetch = async (url, init) => { seen = { url, headers: init.headers }; return new Response("commands_queued 0\ncommands_oldest_queued_seconds 0\n", { status: 200 }); };
@@ -79,5 +77,5 @@ test("rmm-queue: doku:/metrics mit Token (aud doku) und im Übergang CUSTOMERS_I
   }
   assert.equal(seen.url, "http://doku:3000/metrics");
   assert.deepEqual(sa.verifyServiceToken(seen.headers["X-Service-Token"], { aud: "doku", env: { SERVICE_PUBKEYS: process.env.SERVICE_PUBKEYS } }), { ok: true, iss: "status" });
-  assert.equal(seen.headers["X-Internal-Auth"], "cust-secret");
+  assert.equal(seen.headers["X-Internal-Auth"], undefined);
 });
