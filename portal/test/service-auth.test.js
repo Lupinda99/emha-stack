@@ -1,6 +1,6 @@
 "use strict";
 // Paket service-auth: Verwaltungs-Endpunkte des Portals (/api/internal/contacts/*) nur per
-// Dienst-Token von customers (im Übergang PORTAL_ADMIN_SECRET), App-Sperre am Caddy-Geheimnis;
+// Dienst-Token von customers (PORTAL_ADMIN_SECRET öffnet nichts mehr), App-Sperre am Caddy-Geheimnis;
 // das Portal schickt seine Aufrufe an customers/tickets/know … mit Token für das jeweilige Ziel.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -38,28 +38,22 @@ before(async () => {
 after(() => new Promise((r) => server.close(r)));
 const get = async (url, headers) => (await fetch(base + url, { headers })).status;
 
-test("Verwaltung: Token von customers ja, von tickets nein; Übergang; strict", async () => {
+test("Verwaltung: Token von customers ja, von tickets nein; altes Geheimnis nicht (strikt ist Standard)", async () => {
   const warn = console.warn;
   console.warn = () => {};
   try {
     const url = "/api/internal/contacts/unbekannt/activity";
     assert.notEqual(await get(url, T("customers")), 404, "customers kommt durch die Sperre");
     assert.equal(await get(url, T("tickets")), 404);
-    assert.notEqual(await get(url, { "X-Internal-Auth": "portal-admin-secret" }), 404, "Übergang");
-    process.env.SERVICE_AUTH_STRICT = "1";
-    try {
-      assert.equal(await get(url, { "X-Internal-Auth": "portal-admin-secret" }), 404);
-      assert.notEqual(await get(url, T("customers")), 404);
-      assert.equal(await get("/api/me", T("customers")), 403, "Token öffnet die App-Sperre nicht");
-    } finally {
-      delete process.env.SERVICE_AUTH_STRICT;
-    }
+    assert.equal(await get(url, { "X-Internal-Auth": "portal-admin-secret" }), 404);
+    assert.notEqual(await get(url, T("customers")), 404);
+    assert.equal(await get("/api/me", T("customers")), 403, "Token öffnet die App-Sperre nicht");
   } finally {
     console.warn = warn;
   }
 });
 
-test("Absender: Inhalte an know mit Token (iss portal, aud know), Kontext und Geheimnis reisen mit", async () => {
+test("Absender: Inhalte an know mit Token (iss portal, aud know), Kontext reist mit, kein altes Geheimnis", async () => {
   const content = require("../lib/content-client");
   const orig = globalThis.fetch;
   let seen;
@@ -72,5 +66,5 @@ test("Absender: Inhalte an know mit Token (iss portal, aud know), Kontext und Ge
   assert.match(seen.url, /\/api\/internal\/portal\/anleitungen$/);
   assert.deepEqual(sa.verifyServiceToken(seen.headers["X-Service-Token"], { aud: "know", env: process.env }), { ok: true, iss: "portal" });
   assert.equal(seen.headers["X-Portal-Context"], "ctx-123");
-  assert.equal(seen.headers["X-Internal-Auth"], "portal-api-secret");
+  assert.equal(seen.headers["X-Internal-Auth"], undefined);
 });

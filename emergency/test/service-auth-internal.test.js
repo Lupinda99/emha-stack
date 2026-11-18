@@ -49,11 +49,10 @@ test("Absender je Route: Console customers, Systeme je Quelle und Vorfälle doku
   // Unbekannter Kunde → 404 auch für den richtigen Absender; der falsche Absender kommt gar nicht so weit.
   assert.equal(await call("GET", "/api/internal/customers/unbekannt/systems/by-source?key=g1", T("customers")), 404);
   assert.equal(await call("PUT", "/api/internal/customers/unbekannt/incidents/doku/1", T("tickets"), { title: "x" }), 404);
-  assert.equal(await call("GET", "/api/internal/attention", { "X-Internal-Auth": "central-secret" }), 200, "Übergang");
+  assert.equal(await call("GET", "/api/internal/attention", { "X-Internal-Auth": "central-secret" }), 404, "strikt ist Standard");
 });
 
-test("strict: altes Geheimnis aus, Token weiter; App-Sperre bleibt am Caddy-Geheimnis", async () => {
-  process.env.SERVICE_AUTH_STRICT = "1";
+test("strikt: altes Geheimnis aus, Token weiter; App-Sperre bleibt am Caddy-Geheimnis", async () => {
   const warn = console.warn;
   console.warn = () => {};
   try {
@@ -63,7 +62,6 @@ test("strict: altes Geheimnis aus, Token weiter; App-Sperre bleibt am Caddy-Gehe
     assert.equal(await call("GET", "/api/customers", { "X-Internal-Auth": "test", "X-Authentik-Username": "a", "X-Authentik-Groups": "admins" }), 200);
   } finally {
     console.warn = warn;
-    delete process.env.SERVICE_AUTH_STRICT;
   }
 });
 

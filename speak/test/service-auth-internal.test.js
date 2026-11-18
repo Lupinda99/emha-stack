@@ -1,5 +1,5 @@
 // Paket service-auth: Kachel und Suche von speak nur per Dienst-Token vom Kundenstamm (im
-// Übergang CUSTOMERS_INTERNAL_SECRET), App-Sperre am Caddy-Geheimnis.
+// CUSTOMERS_INTERNAL_SECRET öffnet nichts mehr), App-Sperre am Caddy-Geheimnis.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -36,21 +36,15 @@ before(async () => {
 after(() => server.close());
 const get = async (url, headers) => (await fetch(base + url, { headers })).status;
 
-test("Suche: customers per Token ja, andere nein; Übergang; strict", async () => {
+test("Suche: customers per Token ja, andere nein; altes Geheimnis nicht (strikt ist Standard)", async () => {
   const warn = console.warn;
   console.warn = () => {};
   try {
     assert.equal(await get("/api/internal/search?q=ansage", T("customers")), 200);
     assert.equal(await get("/api/internal/search?q=ansage", T("tickets")), 404);
-    assert.equal(await get("/api/internal/search?q=ansage", { "X-Internal-Auth": "cust" }), 200);
-    process.env.SERVICE_AUTH_STRICT = "1";
-    try {
-      assert.equal(await get("/api/internal/search?q=ansage", { "X-Internal-Auth": "cust" }), 404);
-      assert.equal(await get("/api/internal/search?q=ansage", T("customers")), 200);
-      assert.equal(await get("/api/customers", { ...T("customers"), "X-Authentik-Username": "a" }), 403, "Token öffnet die App-Sperre nicht");
-    } finally {
-      delete process.env.SERVICE_AUTH_STRICT;
-    }
+    assert.equal(await get("/api/internal/search?q=ansage", { "X-Internal-Auth": "cust" }), 404);
+    assert.equal(await get("/api/internal/search?q=ansage", T("customers")), 200);
+    assert.equal(await get("/api/customers", { ...T("customers"), "X-Authentik-Username": "a" }), 403, "Token öffnet die App-Sperre nicht");
   } finally {
     console.warn = warn;
   }

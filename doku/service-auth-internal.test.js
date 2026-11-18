@@ -1,7 +1,7 @@
 // Paket service-auth: interne Routen von doku mit Dienst-Token — ohne Datenbank und ohne
 // node_modules (läuft im nackten node:24-alpine der CI). Geprüft: Absender je Kundenpfad
 // (central-customers.js), Console nur customers, /metrics nur status (lib/metrics-access.js),
-// Übergang mit dem alten Geheimnis, strict, und dass die Absender Tokens schicken.
+// strikt als Standard (altes Geheimnis öffnet nichts mehr), und dass die Absender nur Tokens schicken.
 "use strict";
 
 const { test } = require("node:test");
@@ -38,10 +38,10 @@ function res() {
 }
 const quiet = (fn) => { const w = console.warn; console.warn = () => {}; try { return fn(); } finally { console.warn = w; } };
 
-test("secretMatches: Token mit erlaubtem Absender ja, fremder Absender nein, Übergang mit Geheimnis", () => quiet(() => {
+test("secretMatches: Token mit erlaubtem Absender ja, fremder Absender nein, altes Geheimnis nein", () => quiet(() => {
   assert.equal(secretMatches(req({ headers: { "X-Service-Token": token("tickets") } }), "alt", ["tickets"]), true);
   assert.equal(secretMatches(req({ headers: { "X-Service-Token": token("status") } }), "alt", ["tickets"]), false);
-  assert.equal(secretMatches(req({ headers: { "X-Internal-Auth": "alt" } }), "alt", ["tickets"]), true);
+  assert.equal(secretMatches(req({ headers: { "X-Internal-Auth": "alt" } }), "alt", ["tickets"]), false, "strikt ist Standard");
   assert.equal(secretMatches(req({ headers: { "X-Service-Token": token("tickets") } }), "", ["tickets"]), true, "ohne altes Geheimnis");
 }));
 
@@ -71,20 +71,13 @@ test("Console-Endpunkte (/attention, /search, /reconcile): nur customers", () =>
   assert.deepEqual(ok.body, { results: [] });
 });
 
-test("/metrics: Token von status oder (Übergang) CUSTOMERS_INTERNAL_SECRET; nie für andere Pfade oder Absender", () => quiet(() => {
+test("/metrics: nur Token von status; altes CUSTOMERS_INTERNAL_SECRET nicht mehr; nie für andere Pfade oder Absender", () => quiet(() => {
   const opts = { customersSecret: "cust" };
   assert.equal(metricsByService(req({ path: "/metrics", headers: { "X-Service-Token": token("status") } }), opts), true);
   assert.equal(metricsByService(req({ path: "/metrics", headers: { "X-Service-Token": token("tickets") } }), opts), false);
-  assert.equal(metricsByService(req({ path: "/metrics", headers: { "X-Internal-Auth": "cust" } }), opts), true);
+  assert.equal(metricsByService(req({ path: "/metrics", headers: { "X-Internal-Auth": "cust" } }), opts), false, "strikt ist Standard");
   assert.equal(metricsByService(req({ path: "/api/customers", headers: { "X-Service-Token": token("status") } }), opts), false);
   assert.equal(metricsByService(req({ path: "/metrics", method: "POST", headers: { "X-Service-Token": token("status") } }), opts), false);
-  process.env.SERVICE_AUTH_STRICT = "1";
-  try {
-    assert.equal(metricsByService(req({ path: "/metrics", headers: { "X-Internal-Auth": "cust" } }), opts), false, "strict: kein Übergang");
-    assert.equal(metricsByService(req({ path: "/metrics", headers: { "X-Service-Token": token("status") } }), opts), true);
-  } finally {
-    delete process.env.SERVICE_AUTH_STRICT;
-  }
 }));
 
 test("Absender: Geräteakte fragt tickets/status/runbooks/emergency/know mit Token für das jeweilige Ziel", async () => {
@@ -97,5 +90,5 @@ test("Absender: Geräteakte fragt tickets/status/runbooks/emergency/know mit Tok
   await files.fetchDeviceTickets({ ticketsUrl: "http://tickets:3000", secret: "alt", centralId: "c-1", deviceKey: "g1", caller: { actor: "a", groups: [] }, fetchImpl });
   const t = seen[0].headers["X-Service-Token"];
   assert.deepEqual(sa.verifyServiceToken(t, { aud: "tickets", env: { SERVICE_PUBKEYS: process.env.SERVICE_PUBKEYS } }), { ok: true, iss: "doku" });
-  assert.equal(seen[0].headers["X-Internal-Auth"], "alt");
+  assert.equal(seen[0].headers["X-Internal-Auth"], undefined, "mit Token kein altes Geheimnis");
 });

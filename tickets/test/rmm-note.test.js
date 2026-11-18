@@ -1,7 +1,7 @@
 // Paket rmm-im-ticket (D4), Rückkanal doku → Ticket: POST /api/internal/tickets/:id/rmm-note.
 // Wer in doku aus einer Ticket-Übergabe heraus handelt (Neustart anfragen, Skript, Fernzugriff),
 // lässt doku eine interne Notiz ins Ticket schreiben („Neustart angefragt von …“). Geprüft:
-// Absender nur doku (Dienst-Token; im Übergang CUSTOMERS_INTERNAL_SECRET), Validierung als eigener
+// Absender nur doku (nur Dienst-Token), Validierung als eigener
 // ablehnender Schritt, Bindung an Gerät und Kunde des Tickets, Wortlaut baut tickets selbst, keine
 // Wirkung auf Status, Reaktionszeit oder Benachrichtigungen, Obergrenze je Ticket.
 const { test, before, after } = require("node:test");
@@ -77,14 +77,14 @@ const note = (over = {}) => ({ kind: "reboot", outcome: "done", deviceKey: "g12"
 const post = (id, body, headers = T("doku")) => call("POST", `/api/internal/tickets/${id}/rmm-note`, { headers, body });
 const comments = (id) => db.prepare("SELECT author, body, internal FROM ticket_comments WHERE ticket_id = ? ORDER BY id").all(id);
 
-test("Absender: nur doku (Token); status, runbooks und customers werden abgewiesen, ohne Ausweis 404, Übergang mit dem alten Geheimnis", async () => {
+test("Absender: nur doku (Token); status, runbooks und customers werden abgewiesen, ohne Ausweis 404, altes Geheimnis nicht mehr", async () => {
   const id = await ticket();
   assert.equal((await post(id, note())).status, 200);
   for (const iss of ["status", "runbooks", "customers"]) assert.equal((await post(id, note(), T(iss))).status, 404, iss);
   assert.equal((await post(id, note(), {})).status, 404);
   assert.equal((await post(id, note(), { "X-Internal-Auth": "test" })).status, 404, "die App-Sperre (INTERNAL_SECRET) ist kein Ausweis für diese Route");
-  assert.equal((await post(id, note(), { "X-Internal-Auth": "console-secret", "X-Stack-Caller": "doku" })).status, 200, "Übergang");
-  assert.equal(comments(id).length, 2, "nur die beiden angenommenen Aufrufe haben geschrieben");
+  assert.equal((await post(id, note(), { "X-Internal-Auth": "console-secret", "X-Stack-Caller": "doku" })).status, 404, "strikt ist Standard");
+  assert.equal(comments(id).length, 1, "nur der angenommene Aufruf hat geschrieben");
 });
 
 test("Neustart angefragt: interne Notiz von „doku“ mit Anzeigename des Nutzers und Gerätename", async () => {

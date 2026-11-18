@@ -51,16 +51,10 @@ test("Absender je Pfad: search tickets/doku, assistant doku, Console customers, 
   assert.equal((await call("GET", "/api/internal/customers/c-1/summary", T("doku"))).status, 403);
 }));
 
-test("Übergang: CUSTOMERS_INTERNAL_SECRET wie bisher; strict lehnt es ab", () => quiet(async () => {
-  assert.deepEqual(await call("GET", "/api/internal/attention", { "X-Internal-Auth": "cust-secret", "X-Origin-App": "customers" }), { status: 200, data: { caller: "customers" } });
+test("strikt ist Standard: CUSTOMERS_INTERNAL_SECRET öffnet nichts mehr, Token schon", () => quiet(async () => {
+  assert.equal((await call("GET", "/api/internal/attention", { "X-Internal-Auth": "cust-secret", "X-Origin-App": "customers" })).status, 403);
   assert.equal((await call("GET", "/api/internal/attention", { "X-Internal-Auth": "falsch" })).status, 403);
-  process.env.SERVICE_AUTH_STRICT = "1";
-  try {
-    assert.equal((await call("GET", "/api/internal/attention", { "X-Internal-Auth": "cust-secret" })).status, 403);
-    assert.equal((await call("GET", "/api/internal/attention", T("customers"))).status, 200);
-  } finally {
-    delete process.env.SERVICE_AUTH_STRICT;
-  }
+  assert.equal((await call("GET", "/api/internal/attention", T("customers"))).status, 200);
 }));
 
 test("Absender: Kundenliste an customers und Tickets je Eintrag an tickets mit Token", async () => {

@@ -265,7 +265,7 @@ function createApp(options = {}) {
 
   // Dieselbe Prüfung für alle Console-Endpunkte. Immer 404, nie 403 (siehe oben). Seit Paket
   // service-auth: Dienst-Token, dessen Absender in `allow` steht (ohne allow: jede App aus
-  // SERVICE_PUBKEYS); im Übergang weiter CUSTOMERS_INTERNAL_SECRET (unter SERVICE_AUTH_STRICT=1 nicht).
+  // SERVICE_PUBKEYS); im Übergang weiter CUSTOMERS_INTERNAL_SECRET (im strikten Betrieb — Standard — nicht).
   function consoleAuthOk(req, allow) {
     return serviceAuth.authenticateService(req, { app: "tickets", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
   }

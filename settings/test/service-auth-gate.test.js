@@ -50,8 +50,7 @@ after(async () => {
 test("Token öffnet nur die Pfade seines Absenders, ganz ohne Geheimnis", async () => {
   assert.equal((await call("GET", "/api/internal/mail/status", { headers: T("status") })).status, 200);
   assert.equal((await call("GET", "/api/internal/user-notifications?user=b.keller", { headers: T("profile") })).status, 200);
-  // status darf keine Nutzereinstellungen lesen, tickets keine Tenants — Übergang: fällt auf das
-  // (hier fehlende) Geheimnis zurück und bleibt gesperrt.
+  // status darf keine Nutzereinstellungen lesen, tickets keine Tenants (403).
   assert.equal((await call("GET", "/api/internal/user-notifications?user=b.keller", { headers: T("status") })).status, 403);
   assert.equal((await call("GET", "/api/internal/m365/tenants", { headers: T("tickets") })).status, 403);
   // Ein Token öffnet nie die Oberfläche.
@@ -67,8 +66,7 @@ test("Nutzerliste: doku vollständig, customers nur Kennung und Name", async () 
   for (const u of staff.data.users) assert.deepEqual(Object.keys(u).sort(), ["name", "username"]);
 });
 
-test("strict: Geheimnis-Matrix → 401, Token weiter; nicht erlaubter Absender → 403", async () => {
-  process.env.SERVICE_AUTH_STRICT = "1";
+test("strikt ist Standard: Geheimnis-Matrix → 401, Token weiter; nicht erlaubter Absender → 403", async () => {
   const warn = console.warn;
   const lines = [];
   console.warn = (m) => lines.push(String(m));
@@ -81,7 +79,6 @@ test("strict: Geheimnis-Matrix → 401, Token weiter; nicht erlaubter Absender �
     assert.equal((await call("GET", "/api/me", { headers: H.ADMIN })).status, 200);
   } finally {
     console.warn = warn;
-    delete process.env.SERVICE_AUTH_STRICT;
   }
 });
 

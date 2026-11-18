@@ -297,7 +297,7 @@ test("Route: Token von tickets bekommt die Karte, Absender status nicht (404), M
   assert.equal((await call(router(), req({ path: "/g12/brief", headers: { "X-Service-Token": token("status") } }))).r.statusCode, 404);
   assert.equal((await call(router(), req({ path: "/g12/brief" }))).r.statusCode, 404, "ohne Ausweis");
   const legacy = await call(router(), req({ path: "/g12/brief", headers: { "X-Internal-Auth": "alt" } }));
-  assert.equal(legacy.r.statusCode, 200, "Übergang über das alte Geheimnis");
+  assert.equal(legacy.r.statusCode, 404, "altes Geheimnis öffnet nichts mehr (strikt ist Standard)");
   assert.equal((await call(router(), req({ path: "/g12/brief", method: "POST", headers: { "X-Service-Token": token("tickets") } }))).nexted, true);
   assert.equal((await call(router(), req({ path: "/g12/other", headers: { "X-Service-Token": token("tickets") } }))).nexted, true);
 });

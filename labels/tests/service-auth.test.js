@@ -20,13 +20,13 @@ process.env.SERVICE_KEY_LABELS = K.labels.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
 const sa = require("../lib/service-auth");
 
-test("Geräte aus doku: Token (iss labels, aud doku) und im Übergang das Geheimnis", async () => {
+test("Geräte aus doku: Token (iss labels, aud doku), kein altes Geheimnis", async () => {
   const { createDokuProxy } = require("../lib/doku-proxy");
   let seen;
   const fetchImpl = async (url, init) => { seen = init.headers; return new Response(JSON.stringify({ devices: [] }), { status: 200 }); };
   await createDokuProxy({ secret: "cust", fetchImpl, log: { warn() {} } }).devices("c-1");
   assert.deepEqual(sa.verifyServiceToken(seen["X-Service-Token"], { aud: "doku", env: process.env }), { ok: true, iss: "labels" });
-  assert.equal(seen["X-Internal-Auth"], "cust");
+  assert.equal(seen["X-Internal-Auth"], undefined, "mit Token kein altes Geheimnis");
 });
 
 test("App-Sperre bleibt am Caddy-Geheimnis (hasLegacySecret), einzige Dienst-Route ist der Aktionskatalog", () => {
@@ -38,7 +38,7 @@ test("App-Sperre bleibt am Caddy-Geheimnis (hasLegacySecret), einzige Dienst-Rou
   assert.doesNotMatch(src, /["'`]X-Internal-Auth["'`]/, "kein roher Vergleich mit dem alten Header");
 });
 
-test("Aktionskatalog: nur der Kundenstamm (Token oder Übergangs-Geheimnis), sonst 404", () => {
+test("Aktionskatalog: nur der Kundenstamm per Token, sonst 404", () => {
   const C = pair();
   const env2 = { ...process.env, SERVICE_PUBKEYS: `${process.env.SERVICE_PUBKEYS},customers:${C.pub}` };
   const run = (headers) => {
@@ -52,6 +52,6 @@ test("Aktionskatalog: nur der Kundenstamm (Token oder Übergangs-Geheimnis), son
   const token = (iss, k) => sa.signServiceToken({ iss, aud: "labels", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: k.priv } });
   assert.equal(run({ "x-service-token": token("customers", C) }), 200);
   assert.equal(run({ "x-service-token": token("doku", K.doku) }), 404, "doku darf den Katalog nicht abrufen");
-  assert.equal(run({ "x-internal-auth": "cust" }), 200, "Übergang: altes Geheimnis");
+  assert.equal(run({ "x-internal-auth": "cust" }), 404, "altes Geheimnis öffnet nichts mehr (strikt ist Standard)");
   assert.equal(run({}), 404);
 });

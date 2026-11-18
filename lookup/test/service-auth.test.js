@@ -31,7 +31,7 @@ test("Verdrahtung: /api/internal per Token (Kachel und attention nur customers, 
   }
 });
 
-test("Absender: Monitor-Übernahme an status mit Token (iss lookup, aud status) und im Übergang dem Geheimnis", async () => {
+test("Absender: Monitor-Übernahme an status mit Token (iss lookup, aud status) ohne altes Geheimnis", async () => {
   const { createStatusLink } = require("../lib/status-link");
   const orig = globalThis.fetch;
   let seen;
@@ -43,5 +43,5 @@ test("Absender: Monitor-Übernahme an status mit Token (iss lookup, aud status) 
   }
   assert.equal(seen.url, "http://status:3000/api/internal/monitors/from-lookup");
   assert.deepEqual(sa.verifyServiceToken(seen.headers["X-Service-Token"], { aud: "status", env: process.env }), { ok: true, iss: "lookup" });
-  assert.equal(seen.headers["X-Internal-Auth"], "cust");
+  assert.equal(seen.headers["X-Internal-Auth"], undefined);
 });

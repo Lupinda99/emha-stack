@@ -55,6 +55,15 @@
 	}
 }
 
+# Wie security_headers_hsts_only, aber ERSETZT ein HSTS des Upstreams (">" = setzen beim
+# Ausliefern) statt einen zweiten Header daneben zu stellen. Für remote: MeshCentral schickt selbst
+# HSTS (max-age 2 Jahre, ohne includeSubDomains), die 302 des Outposts dagegen gar keins.
+(security_headers_hsts_replace) {
+	header {
+		>Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+}
+
 (hardening) {
 	header {
 		-Server
@@ -150,8 +159,20 @@
 	@shared_assets path /shared/*
 	handle @shared_assets {
 		uri strip_prefix /shared
-		reverse_proxy shared:80
+		reverse_proxy shared:80 {
+			import upstream_retry
+		}
 	}
+}
+
+# Gemeinsame Vorlage für JEDEN reverse_proxy zu einem eigenen Dienst (Architektur-Review S5, Paket
+# vf-w2-h): ist der Container gerade weg (promote/`docker compose up -d` erzeugt ihn neu), wartet
+# Caddy bis zu 15 s und versucht es alle 250 ms erneut, statt sofort 502 zu zeigen. Caddy wiederholt
+# nur, wenn die Verbindung gar nicht zustande kam — eine Anfrage, die die App schon erreicht hat,
+# wird nie doppelt geschickt. Einbinden IN den reverse_proxy-Block: `import upstream_retry`.
+(upstream_retry) {
+	lb_try_duration 15s
+	lb_try_interval 250ms
 }
 
 # Der SSO-Zweig einer normalen App: Outpost-Callback, forward_auth, dann die App mit ihrem
@@ -169,6 +190,7 @@
 			}
 
 			reverse_proxy {args[0]} {
+				import upstream_retry
 				header_up X-Internal-Auth {args[1]}
 			}
 		}
@@ -201,6 +223,7 @@
 			}
 
 			reverse_proxy customers:3000 {
+				import upstream_retry
 				header_up X-Internal-Auth {env.CUSTOMERS_UI_SECRET}
 				header_up X-Console-Auth {env.CONSOLE_PROXY_SECRET}
 			}
@@ -232,12 +255,16 @@ auth.{$DOMAIN} {
 		header Access-Control-Allow-Origin "*"
 		encode zstd gzip
 		uri strip_prefix /shared
-		reverse_proxy shared:80
+		reverse_proxy shared:80 {
+			import upstream_retry
+		}
 	}
 
 	@ownui path /if/flow/* /account /account/* /logout /logout/* /app.js /qrcode.js
 	handle @ownui {
-		reverse_proxy authbrand:80
+		reverse_proxy authbrand:80 {
+			import upstream_retry
+		}
 	}
 	handle {
 		reverse_proxy authentik-server:9000
@@ -274,6 +301,7 @@ know.{$DOMAIN} {
 	handle @share {
 		import strip_client_identity
 		reverse_proxy know:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.KNOW_INTERNAL_SECRET}
 		}
 	}
@@ -308,6 +336,7 @@ doku.{$DOMAIN} {
 	handle @agent {
 		import strip_client_identity
 		reverse_proxy doku:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.DOKU_INTERNAL_SECRET}
 			header_up X-Request-Id {http.request.uuid}
 		}
@@ -325,6 +354,7 @@ doku.{$DOMAIN} {
 			}
 
 			reverse_proxy doku:3000 {
+				import upstream_retry
 				header_up X-Internal-Auth {env.DOKU_INTERNAL_SECRET}
 				header_up X-Request-Id {http.request.uuid}
 			}
@@ -375,6 +405,7 @@ pass.{$DOMAIN} {
 	@public path /s/* /reveal.js /lib/crypto-envelope.js
 	handle @public {
 		reverse_proxy pass:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.PASS_INTERNAL_SECRET}
 		}
 	}
@@ -389,6 +420,7 @@ pass.{$DOMAIN} {
 		}
 
 		reverse_proxy pass:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.PASS_INTERNAL_SECRET}
 		}
 	}
@@ -434,6 +466,7 @@ share.{$DOMAIN} {
 	@public path /d/* /u/* /chunked-upload.js /upload-request.js
 	handle @public {
 		reverse_proxy share:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.SHARE_INTERNAL_SECRET}
 		}
 	}
@@ -448,6 +481,7 @@ share.{$DOMAIN} {
 		}
 
 		reverse_proxy share:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.SHARE_INTERNAL_SECRET}
 		}
 	}
@@ -493,6 +527,7 @@ status.{$DOMAIN} {
 	@public path /h/* /p/* /api/public/* /public.css /public.js
 	handle @public {
 		reverse_proxy status:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.STATUS_INTERNAL_SECRET}
 		}
 	}
@@ -507,6 +542,7 @@ status.{$DOMAIN} {
 		}
 
 		reverse_proxy status:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.STATUS_INTERNAL_SECRET}
 		}
 	}
@@ -557,6 +593,7 @@ go.{$DOMAIN} {
 	@public_exact path /t.js /pixel.js /gps-redirect.js /interstitial.js /api/beacon /api/beacon/* /api/conversions /api/hits/*/client /api/hits/*/gps /px/* /i/* /f/* /datenschutz /healthz
 	handle @public_exact {
 		reverse_proxy go:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.GO_INTERNAL_SECRET}
 		}
 	}
@@ -577,6 +614,7 @@ go.{$DOMAIN} {
 		}
 
 		reverse_proxy go:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.GO_INTERNAL_SECRET}
 		}
 	}
@@ -584,6 +622,7 @@ go.{$DOMAIN} {
 	# Everything else at the root is a short code and must resolve without login.
 	handle {
 		reverse_proxy go:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.GO_INTERNAL_SECRET}
 		}
 	}
@@ -609,7 +648,9 @@ go.{$DOMAIN} {
 	import security_headers
 	import hardening_public
 	import perf
-	reverse_proxy sites-gateway:3000
+	reverse_proxy sites-gateway:3000 {
+		import upstream_retry
+	}
 }
 
 # Ziel 1 (Ausbau-Runde 2026-09-24, Paket P, eigene Kundendomain fuer eine Website unter sites):
@@ -651,7 +692,9 @@ https:// {
 	import security_headers
 	import hardening_public
 	import perf
-	reverse_proxy sites-gateway:3000
+	reverse_proxy sites-gateway:3000 {
+		import upstream_retry
+	}
 }
 
 # Fernsteuerung (MeshCentral, Dienst "remote"). Zwei Arten von Besuchern (Paket remote-sicher,
@@ -671,13 +714,24 @@ https:// {
 #
 # Das Zugriffsprotokoll filtert ?login= (Token), ?auth=/?rauth= (MeshCentral-Sitzungscookies der
 # Relays) — siehe Snippet accesslog. WebSockets reicht reverse_proxy von selbst durch.
+#
+# Header (Grundcheck 2026-11-13 Nr. 10, Paket vf-w2-h): eigene HSTS-Antwort und hardening (entfernt
+# Server/Via/X-Powered-By — vorher stand "X-Powered-By: authentik" in jeder 302). Bewusst NICHT
+# security_headers und keine CSP: MeshCentral setzt X-Frame-Options/CSP für seine Oberfläche selbst,
+# doppelte Header wären unvorhersagbar (wie bei auth.{$DOMAIN}). Die Header-Snippets wirken nur auf
+# Antworten, nie auf die Agent-Verbindungen selbst (WebSocket-Upgrade bleibt unberührt). Geprüft
+# 2026-11-18: MeshCentral liefert eigene CSP, X-Frame-Options sameorigin und HSTS.
 remote.{$DOMAIN} {
+	import security_headers_hsts_replace
+	import hardening
 	import accesslog
 
 	@remote_agent path /agent.ashx /meshrelay.ashx /devicefile.ashx /agenttransfer.ashx /agentdownload.ashx
 	handle @remote_agent {
 		import strip_client_identity
-		reverse_proxy remote:4430
+		reverse_proxy remote:4430 {
+			import upstream_retry
+		}
 	}
 
 	@remote_agent_download {
@@ -686,7 +740,9 @@ remote.{$DOMAIN} {
 	}
 	handle @remote_agent_download {
 		import strip_client_identity
-		reverse_proxy remote:4430
+		reverse_proxy remote:4430 {
+			import upstream_retry
+		}
 	}
 
 	handle {
@@ -711,7 +767,9 @@ remote.{$DOMAIN} {
 
 			# MeshCentral braucht die Identitaets-Header nicht (JWT nicht unnoetig weiterreichen).
 			import strip_client_identity
-			reverse_proxy remote:4430
+			reverse_proxy remote:4430 {
+				import upstream_retry
+			}
 		}
 	}
 }
@@ -808,6 +866,7 @@ tickets.{$DOMAIN} {
 	@public path /f/* /t/* /api/public/* /form.css /form.js /status.css /status.js
 	handle @public {
 		reverse_proxy tickets:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.TICKETS_INTERNAL_SECRET}
 		}
 	}
@@ -822,6 +881,7 @@ tickets.{$DOMAIN} {
 		}
 
 		reverse_proxy tickets:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.TICKETS_INTERNAL_SECRET}
 		}
 	}
@@ -889,7 +949,9 @@ portal.{$DOMAIN} {
 			X-Content-Type-Options "nosniff"
 		}
 		uri strip_prefix /shared
-		reverse_proxy shared:80
+		reverse_proxy shared:80 {
+			import upstream_retry
+		}
 	}
 	@shared_rest path /shared/*
 	handle @shared_rest {
@@ -911,6 +973,7 @@ portal.{$DOMAIN} {
 			max_size 55MB
 		}
 		reverse_proxy portal:3000 {
+			import upstream_retry
 			header_up X-Internal-Auth {env.PORTAL_INTERNAL_SECRET}
 		}
 	}

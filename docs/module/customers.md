@@ -239,7 +239,7 @@ immer erst zentral.
    und in `scripts/secrets/add-customers-secrets.sh` ergänzen — `scripts/test/customers-secrets-env.test.js`
    prüft die ganze Kette. Seit 2026-10-01 außerdem Dienst-Tokens: Kopie von
    `customers/client/service-auth.js` nach `<app>/lib/`, die App in `scripts/secrets/service-keys.js`
-   (`APPS`) und compose (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`, `SERVICE_AUTH_STRICT`) eintragen —
+   (`APPS`) und compose (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`) eintragen —
    `scripts/test/service-auth-env.test.js`; Betrieb in `docs/betrieb/service-auth.md`.
 4. **Sync beim Start**: `await sync.start()` — Übernahme der vorhandenen Zeilen, erster Pull,
    Timer (60 s, `unref()`). Vor jeder Kundenliste `await sync.ensureFresh()` (Pull, wenn der

@@ -49,11 +49,10 @@ test("Absender je Route", async () => {
   assert.equal(await get("/api/internal/offboarding?user=a", T("status")), 404);
   assert.equal(await get("/api/internal/exercise-templates", T("emergency")), 200);
   assert.equal(await get("/api/internal/exercise-templates", T("customers")), 404);
-  assert.equal(await get("/api/internal/attention", { "X-Internal-Auth": "central-secret" }), 200, "Übergang");
+  assert.equal(await get("/api/internal/attention", { "X-Internal-Auth": "central-secret" }), 404, "strikt ist Standard");
 });
 
-test("strict: altes Geheimnis aus, Token weiter; App-Sperre bleibt am Caddy-Geheimnis", async () => {
-  process.env.SERVICE_AUTH_STRICT = "1";
+test("strikt: altes Geheimnis aus, Token weiter; App-Sperre bleibt am Caddy-Geheimnis", async () => {
   const warn = console.warn;
   console.warn = () => {};
   try {
@@ -62,7 +61,6 @@ test("strict: altes Geheimnis aus, Token weiter; App-Sperre bleibt am Caddy-Gehe
     assert.equal(await get("/api/runbooks", { ...T("customers"), "X-Authentik-Username": "a" }), 403);
   } finally {
     console.warn = warn;
-    delete process.env.SERVICE_AUTH_STRICT;
   }
 });
 

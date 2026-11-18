@@ -32,7 +32,7 @@ const assets = require("./assets");
 const enrollmentExpiry = require("./lib/enrollment-expiry");
 
 // Dienst-Token (Paket service-auth, lib/service-auth.js) mit erlaubten Absendern `allow`; im
-// Übergang das gemeinsame Geheimnis (zeitkonstant, unter SERVICE_AUTH_STRICT=1 nicht mehr).
+// Übergang das gemeinsame Geheimnis (zeitkonstant, im strikten Betrieb — Standard — nicht mehr).
 function secretMatches(req, secret, allow) {
   return serviceAuth.authenticateService(req, { app: "doku", allow, legacy: secret }).ok;
 }

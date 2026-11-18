@@ -21,8 +21,8 @@
 //
 // Dienst-Tokens (Paket service-auth 2026-10-01, lib/service-auth.js): Ein gültiges X-Service-Token
 // (aud customers) bestätigt den Aufrufer = iss; die Allowlist wird dann wie beim eigenen Geheimnis
-// durchgesetzt (403). Ohne gültiges Token gilt der Weg oben weiter — unter SERVICE_AUTH_STRICT=1
-// nicht mehr (401, Log „legacy abgelehnt"), sonst mit Log „legacy akzeptiert (würde ablehnen)".
+// durchgesetzt (403). Ohne gültiges Token gilt der Weg oben weiter — mit eingerichtetem Schlüssel
+// (strikt ist Standard) nicht mehr (401, Log „legacy abgelehnt"), sonst mit Log „legacy akzeptiert (würde ablehnen)".
 "use strict";
 const crypto = require("crypto");
 const serviceAuth = require("./service-auth");

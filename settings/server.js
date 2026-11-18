@@ -149,7 +149,7 @@ function createApp(options = {}) {
   // der Pfad; das jeweils andere wird abgelehnt, auch wenn es gültig wäre.
   // Seit Paket service-auth (2026-10-01) öffnet /api/internal/* zuerst ein Dienst-Token, dessen
   // Absender laut lib/internal-callers.js diesen Pfad nutzen darf. Die Geheimnis-Matrix darunter
-  // ist nur noch Übergang (SERVICE_AUTH_STRICT=1 → 401). Die Oberfläche bleibt dauerhaft am
+  // ist nur noch Übergang (im strikten Betrieb — Standard — 401). Die Oberfläche bleibt dauerhaft am
   // Proxy-Geheimnis (Caddy).
   // Alte Geheimnis-Matrix für /api/internal/* (Übergang): true, wenn das Geheimnis diesen Pfad öffnet.
   function legacyInternalAllowed(req, p, matches) {

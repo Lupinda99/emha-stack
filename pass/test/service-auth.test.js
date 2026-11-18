@@ -20,7 +20,7 @@ process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`)
 process.env.SETTINGS_PERMS_SECRET = "perms";
 process.env.SETTINGS_URL = "http://settings:3000";
 
-test("Rechte aus settings: Token (iss pass, aud settings) und im Übergang das Geheimnis", async () => {
+test("Rechte aus settings: Token (iss pass, aud settings) ohne altes Geheimnis", async () => {
   const sa = require("../lib/service-auth");
   const perms = require("../lib/stack-perms");
   const orig = globalThis.fetch;
@@ -33,7 +33,7 @@ test("Rechte aus settings: Token (iss pass, aud settings) und im Übergang das G
   }
   assert.match(seen.url, /^http:\/\/settings:3000\/api\/internal\/permissions\?user=a\.schmidt$/);
   assert.deepEqual(sa.verifyServiceToken(seen.headers["X-Service-Token"], { aud: "settings", env: process.env }), { ok: true, iss: "pass" });
-  assert.equal(seen.headers["X-Internal-Auth"], "perms");
+  assert.equal(seen.headers["X-Internal-Auth"], undefined);
 });
 
 test("App-Sperre bleibt am Caddy-Geheimnis, Identität per configure", () => {

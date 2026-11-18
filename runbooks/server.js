@@ -79,7 +79,7 @@ function authUser(req) {
 
 // Dienstaufruf prüfen (Paket service-auth 2026-10-01): Dienst-Token, dessen Absender in `allow`
 // steht (ohne allow: jede App aus SERVICE_PUBKEYS); das alte Geheimnis nur noch Übergang
-// (zeitkonstant; leer passt nie; unter SERVICE_AUTH_STRICT=1 abgelehnt).
+// (zeitkonstant; leer passt nie; im strikten Betrieb — Standard — abgelehnt).
 function internalAuthOk(req, secret, allow) {
   return serviceAuth.authenticateService(req, { app: "runbooks", allow, legacy: secret }).ok;
 }
