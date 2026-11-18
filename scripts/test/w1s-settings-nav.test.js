@@ -29,7 +29,7 @@ test("Gruppen laut Auftrag: Firma · Kommunikation · Zugänge · Integrationen 
 
 test("Chat und System: nur für Administratoren; „Jetzt umschlüsseln“ auch ohne Rotationsprotokoll erreichbar", () => {
   const chat = idx.SECTIONS.find((s) => s.id === "chat");
-  assert.ok(chat.admin && chat.title === "Chat-Kanäle");
+  assert.ok(chat.admin && chat.title === "Kanäle");
   // Die Verschlüsselungskarte (früher unter E-Mail, immer sichtbar) liegt jetzt im Bereich System. Hinge der
   // ganze Bereich am Rotationsprotokoll, wäre das Umschlüsseln ohne Protokoll unerreichbar: nur der
   // Rotationsteil hängt daran.

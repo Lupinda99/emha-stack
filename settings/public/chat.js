@@ -69,7 +69,7 @@
       })
       .join("");
     return (
-      '<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Chat-Kanäle</caption>' +
+      '<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Kanäle</caption>' +
       '<thead><tr><th scope="col">Name</th><th scope="col">Art</th><th scope="col">Ereignisse</th><th scope="col">Kunden</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>' +
       "<tbody>" + rows + "</tbody></table></div>"
     );
@@ -254,7 +254,7 @@
     async function removeChannel(id) {
       const ch = byId(id);
       if (!ch) return;
-      const ok = await window.stackDialog.confirm("Chat-Kanal „" + ch.name + "“ löschen? Es werden keine Benachrichtigungen mehr dorthin gesendet.", { title: "Kanal löschen", confirmLabel: "Löschen" });
+      const ok = await window.stackDialog.confirm("Kanal „" + ch.name + "“ löschen? Es werden keine Benachrichtigungen mehr dorthin gesendet.", { title: "Kanal löschen", confirmLabel: "Löschen" });
       if (!ok) return;
       if (await run("/api/chat/channels/" + encodeURIComponent(id), "DELETE", "Kanal gelöscht.")) {
         if (state.editing && state.editing.id === id) closeEditor();

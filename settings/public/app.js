@@ -843,7 +843,7 @@
   }
   async function renderChat() {
     if (!(await loadChatScript())) {
-      view.innerHTML = '<p class="field-error">Die Chat-Kanäle konnten nicht geladen werden.</p>';
+      view.innerHTML = '<p class="field-error">Die Kanäle konnten nicht geladen werden.</p>';
       return;
     }
     await window.settingsChat.render(view, { api, escapeHtml, toast, fmtDate, secretField, showFieldErrors, formError, actionsEl });

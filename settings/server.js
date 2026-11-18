@@ -443,7 +443,7 @@ function createApp(options = {}) {
         event: "settings.chat_channel_disabled",
         recipients: { groups: ["admins"] },
         subject: `Chat-Kanal „${channel.name}“ abgeschaltet`,
-        text: `Der Chat-Kanal „${channel.name}“ (${channel.kindLabel}) wurde nach ${failCount} Fehlschlägen in Folge abgeschaltet. Letzter Fehler: ${error}. Unter Einstellungen → Chat-Kanäle lässt er sich mit einer Testnachricht prüfen und wieder aktivieren.`,
+        text: `Der Chat-Kanal „${channel.name}“ (${channel.kindLabel}) wurde nach ${failCount} Fehlschlägen in Folge abgeschaltet. Letzter Fehler: ${error}. Unter Einstellungen → Kanäle lässt er sich mit einer Testnachricht prüfen und wieder aktivieren.`,
         url: `${notify.settingsUrl()}/#/chat`,
         // Zeitanteil: die Glocke entdoppelt sonst 90 Tage lang (Vertrag in customers/lib/console/inbox.js).
         dedupeKey: `chat-disabled:${channel.id}:${Date.now()}`,
