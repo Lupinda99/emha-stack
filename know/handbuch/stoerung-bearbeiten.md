@@ -153,17 +153,17 @@ vorausgewählt auf Geschäftszeiten. Bestehende Verträge stehen weiter auf 24/7
 sich also nicht von allein. Einzelne Prioritäten, zum Beispiel **Kritisch**, kannst du am Vertrag
 trotzdem rund um die Uhr laufen lassen.
 
-Die Zeiten pflegst du unter **Einstellungen → Service-Level → Geschäftszeiten & Feiertage**:
+Die Zeiten kommen aus **Einstellungen › Unternehmen** (die eine Quelle für alle Apps):
+Geschäftszeiten je Wochentag mit optionalem zweitem Block, Bundesland für die gesetzlichen
+Feiertage und eigene freie Tage. **Service-Level → Geschäftszeiten** im Service Desk zeigt sie nur an
+(„aus Unternehmen übernommen · ändern ↗“) und hat genau eine eigene Einstellung:
 
-- **Geschäftszeiten je Wochentag**, auch mehrere Blöcke, etwa `08:00–12:00, 13:00–17:00`.
-  Leer heißt geschlossen. Die Zeitzone ist fest Europe/Berlin, die Umstellung auf Sommer- und
-  Winterzeit rechnet die Anwendung selbst.
-- **Bundesland** für die gesetzlichen Feiertage (Vorgabe Baden-Württemberg). Ostern, Pfingsten,
-  Fronleichnam und die anderen beweglichen Feiertage werden berechnet, ein Blick in die Liste
-  zeigt, was für das Jahr gilt. Regionale Sonderfälle einzelner Gemeinden sind nicht enthalten,
-  die trägst du als freien Tag ein.
-- **Eigene freie Tage**, zum Beispiel 24. und 31. Dezember oder Betriebsurlaub als Zeitraum.
 - **Kalender für Tickets ohne Vertrag** (Vorgabe 24/7).
+
+Die Zeitzone ist fest Europe/Berlin, die Umstellung auf Sommer- und Winterzeit rechnet die
+Anwendung selbst. Regionale Sonderfälle einzelner Gemeinden sind nicht enthalten, die trägst du in
+Unternehmen als freien Tag ein. Ist Einstellungen kurz nicht erreichbar, rechnet der Service Desk mit
+dem zuletzt bekannten Stand weiter.
 
 Am Ticket steht die Frist mit Datum, Uhrzeit und dem Zusatz **„(Geschäftszeit)“**. Die Restzeit in
 Liste, Board und Dashboard zählt nur Geschäftszeit, am Wochenende steht sie still. Wartet ein
@@ -242,8 +242,9 @@ Zwei Einträge der Seitenleiste führen auf Seiten mit eigener Unternavigation:
 - **Einstellungen** (ganz unten in der Seitenleiste) gliedern sich in sechs Bereiche, die als Reiter
   unter dem Kopf stehen; innerhalb eines Bereichs wählst du die Unterseite als Pille darunter.
   Jeder Bereich und jede Unterseite hat eine eigene Adresse. **Service-Level** (*Reaktions- und
-  Lösungszeiten*, *Geschäftszeiten & Feiertage*), **Eingang** (*E-Mail* mit Postfächern, Regeln und
-  Signatur, *Telefonie (3CX)*, *Meldeformulare*), **Abläufe** (*Automationen*, *Wiederkehrende
+  Lösungszeiten*, *Geschäftszeiten* — nur Anzeige, gepflegt in Einstellungen › Unternehmen),
+  **Eingang** (*E-Mail* mit Postfächern und Regeln; die Signatur kommt aus Einstellungen ›
+  Unternehmen, *Telefonie (3CX)*, *Meldeformulare*), **Abläufe** (*Automationen*, *Wiederkehrende
   Tickets*, *Alarme als Tickets*, *Kundenantwort*, *Monatsbericht-Versand*), **Stammdaten**
   (*Kategorien & Ticket-Tags*, *Teams*, *Ticket-Vorlagen*, *Textbausteine*, *Zeitarten*),
   **Ortung & Besuche** und **Erweitert** (*KI-Einordnung*, *API & Webhooks*). Alle Einstellungen
@@ -301,7 +302,7 @@ Die Tafel warnt mit Zeichen und Wort — gespeichert wird trotzdem:
 - **! Abwesend** — laut seinem [Profil](app:profile) (Abwesenheit) ist er abwesend; steht dort eine Vertretung, wird sie genannt.
 - **! Außerhalb der Geschäftszeit** — vor oder nach den Geschäftszeiten, über die Mittagspause, an
   einem Feiertag, einem freien Tag oder am Wochenende. Grundlage ist der Geschäftszeiten-Kalender
-  der SLA (Einstellungen → Service-Level → Geschäftszeiten & Feiertage).
+  der SLA (Einstellungen › Unternehmen).
 
 Alle Hinweise des Zeitraums stehen zusammengefasst in einem Kasten über der Tafel.
 

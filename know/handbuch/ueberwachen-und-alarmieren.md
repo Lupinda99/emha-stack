@@ -170,8 +170,9 @@ nächtliche Backup des Stacks (Monitor „Tägliches Backup“) meldet Erfolg un
 
 > [!warnung] Ohne **Regel** wird nichts verschickt. Ein Kanal allein reicht nicht.
 
-1. **Alarme** → Kanal anlegen: Microsoft Teams, Slack, Discord, Webhook oder E-Mail (E-Mail nur mit
-   eingerichtetem Mailversand).
+1. Einen **Kanal** in [Einstellungen › Kanäle](app:settings) anlegen: Microsoft Teams, Slack,
+   Discord, ntfy, Webhook oder E-Mail. Der Reiter **Alarme** zeigt die Kanäle nur an (mit Test) und
+   verlinkt dorthin; früher hier angelegte Kanäle wurden einmalig übernommen.
 2. Danach eine **Regel**: welcher Monitor (oder alle) an welchen Kanal meldet, auf Wunsch mit
    Eskalationsfrist und Wiederholung. Regeln lassen sich über „Bearbeiten“ ändern.
 3. Mit einer echten Störung oder einem Test-Monitor prüfen, ob die Meldung ankommt. Jede Meldung
