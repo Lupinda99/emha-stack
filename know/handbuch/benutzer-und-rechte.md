@@ -71,7 +71,7 @@ In den Apps sind Knöpfe ohne passendes Recht **ausgegraut**; der Hinweis beim D
 Grund. Manche Aktionen erscheinen ohne Recht gar nicht erst (etwa „Löschen“ im Wissenseintrag).
 
 In der Dokumentation bestimmt das Recht **„RMM ansehen“**, was die Seitenleiste und die Kundenseite
-zeigen: Ohne es bleiben in der Seitenleiste nur Kunden, Favoriten, Zuletzt besucht und Datenpflege, und
+zeigen: Ohne es bleiben in der Seitenleiste nur Kunden, Fristen, Favoriten, Zuletzt besucht, Änderungsverlauf und Dokumentations-Einstellungen, und
 am Kunden fehlen die Reiter Patching, Alarme und Aktivitäten sowie der Knopf RMM-Einstellungen. Der
 Reiter **Software** (beim Kunden, im RMM-Dashboard und am Gerät) braucht zusätzlich „Software-Bestand
 ansehen“. Die Symbole und Menüpunkte auf der Geräteseite (Fernsteuerung, Terminal, Skripte, Dateien,
@@ -168,7 +168,7 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
    trotzdem wechseln.
 
 Jeder Schritt steht im Änderungsverlauf der Dokumentation. Die Seite erreichst du auch direkt:
-Dokumentation → Seitenleiste **Datenpflege** (ganz unten) → **Ausscheiden (Offboarding)**.
+Einstellungen → **Benutzer** → die Person öffnen → **Ausscheiden vorbereiten**. Die Seite selbst gehört zur Dokumentation (Adresse `#/ausscheiden`), weil sie deren Fernsteuerung, Jobs und Regeln ändert; auch Strg+K findet sie.
 
 Jobs mit Zeitplan, deren Besitzer in Authentik **deaktiviert** ist, schaltet die Dokumentation
 stündlich selbst aus (Protokoll „Offboarding-Abgleich“, Grund in der Jobliste). Übergib sie im

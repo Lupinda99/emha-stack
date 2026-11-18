@@ -44,7 +44,7 @@ Geräteseite). Alles zum Anschalten, Bausteine in `tokens.css` Abschnitt 11, Bei
 `/shared/design.html#arbeitsflaeche`:
 
 - **Rahmen** `.work-shell` = Seitenleiste `.work-side` (Dashboard · Geräte · Alarme mit Zahl · Kunden ·
-  Konfiguration · Favoriten · Zuletzt besucht · Datenpflege; einklappbar, unter 900 px Schublade) +
+  Konfiguration · Favoriten · Zuletzt besucht · Änderungsverlauf · Dokumentations-Einstellungen; einklappbar, unter 900 px Schublade) +
   `main.page-work`. Das Fenster bleibt der Scroll-Container.
 - **Kopf** `.view-header.page-head` (kompakte Form, Konvention „jede Ansicht hat einen .view-header"
   bleibt): Pfad, Titel mit Symbol/Stern/Schnellsymbolen, Aktionen rechts, Statuszeile, darunter `.tabs`.

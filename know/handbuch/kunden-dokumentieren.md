@@ -299,8 +299,8 @@ Windows-Dienst (ab Version 2.0). Ist der Agent offline, fragt die Seite vor eine
 
 Lizenzen, Verträge, Garantien und fällige Passwortwechsel haben Ablaufdaten. Die **Fristen-Leiste**
 über den Reitern zeigt, was in den nächsten 90 Tagen fällig ist. Über alle Kunden zeigt es
-**Datenpflege → Fristen und Abläufe** (Seitenleiste); darunter stellen Admins die Vorlaufstufen der
-Fristen-Erinnerungen ein. Erinnerungen kommen gestaffelt vorher als Sammelmail.
+**Fristen** (Seitenleiste); die Vorlaufstufen der Fristen-Erinnerungen stellen Admins unter
+**Dokumentations-Einstellungen → Fristen-Erinnerungen** ein. Erinnerungen kommen gestaffelt vorher als Sammelmail.
 
 Ablaufdatum und Garantie nehmen `2026-12-31` oder `31.12.2026` an und speichern immer das erste
 Format. Ein Datum, das es nicht gibt (etwa der 30. Februar), wird beim Speichern abgelehnt.
@@ -316,7 +316,7 @@ vorhandenes Gerät behält sein Datum. Die Auswertung steht im
 [Monatsbericht](kapitel:berichte#hardwarealter-im-rmm-monatsbericht).
 
 **Garantie als Frist**: Das Feld „Garantie bis“ eines Geräts ist eine eigene Fristart („Garantie“). Sie erscheint in
-**Datenpflege → Fristen und Abläufe** (Art „nur Garantien“), im Wochen-Digest und in „Heute“, sobald sie in 30 Tagen
+**Fristen** (Art „nur Garantien“), im Wochen-Digest und in „Heute“, sobald sie in 30 Tagen
 abläuft. Die Vorlaufstufen der Erinnerung sind **90 und 30 Tage** (eine Garantie verlängert man früh und mit
 Angebot); Admins stellen sie wie bei den anderen Fristarten unter „Fristen-Erinnerungen“ ein, einzelne Geräte lassen
 sich über den Stift in der Liste abweichend einstellen oder abschalten. Garantien, die länger als 30 Tage
@@ -359,7 +359,7 @@ Unter **Lizenzen & Verträge** stehen die gekauften Abonnements mit Menge und Ve
 Der Überblick des Kunden zeigt in der Karte Dokumentation die Zeile **MFA (Microsoft 365)**: „6 von 12 aktiven Konten“ mit MFA,
 dazu, wie viele keine haben (**ohne MFA** öffnet genau diese Konten hier im Reiter Microsoft 365) und wie viele unbekannt sind.
 Verlängerungen erscheinen unter
-**Datenpflege → Fristen und Abläufe** und in den Fristen-Erinnerungen.
+**Fristen** und in den Fristen-Erinnerungen.
 
 Der Abgleich läuft jede Nacht und auf Knopfdruck (**Jetzt abgleichen**). Er ändert deine
 Dokumentation nie von selbst. Was abweicht, steht als **Vorschlag** da:

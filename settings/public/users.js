@@ -526,7 +526,7 @@
                     ${user.active ? (isSelf ? "" : '<button type="button" class="btn btn-danger su-toggle">Deaktivieren</button>') : '<button type="button" class="btn btn-secondary su-toggle">Aktivieren</button>'}
                   </div>
                   <p class="hint">${isSelf ? "Das eigene Konto lässt sich hier nicht deaktivieren." : user.active ? "Deaktivieren sperrt die Anmeldung sofort und beendet laufende Sitzungen. Gelöscht wird niemand." : "Das Konto ist gesperrt. Aktivieren erlaubt die Anmeldung wieder."}</p>
-                  ${isSelf ? "" : `<p class="hint">Scheidet jemand aus: Fernwartungs-Zugänge entziehen, Jobs, Alarmregeln und Zuständigkeiten übergeben, aufgedeckte Kennwörter zum Wechseln markieren — <a class="su-offboard" href="#" target="_blank" rel="noopener">Ausscheiden in doku vorbereiten</a>.</p>`}
+                  ${isSelf ? "" : `<p class="hint">Scheidet jemand aus: Fernwartungs-Zugänge entziehen, Jobs, Alarmregeln und Zuständigkeiten übergeben, aufgedeckte Kennwörter zum Wechseln markieren — <a class="su-offboard" href="#" target="_blank" rel="noopener">Ausscheiden vorbereiten (öffnet doku)</a>.</p>`}
                 </div>`
                 }`
           }
@@ -539,7 +539,7 @@
       // Offboarding lebt in doku (Paket rmm-p1-offboarding); Host aus links.js, nie im Code.
       const offboard = el.querySelector(".su-offboard");
       if (offboard && window.stack && window.stack.url) {
-        offboard.href = `${window.stack.url("doku")}/#/verwaltung/ausscheiden?user=${encodeURIComponent(user.username)}`;
+        offboard.href = `${window.stack.url("doku")}/#/ausscheiden?user=${encodeURIComponent(user.username)}`;
       } else if (offboard) {
         offboard.closest("p").remove();
       }

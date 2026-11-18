@@ -40,7 +40,9 @@
     const [a, b] = parts;
     if (!a) return { key: "kunden", exact: true };
     if (a === "kunden") return { key: "kunden", exact: parts.length === 1 };
-    if (a === "datenpflege") return { key: "datenpflege", exact: parts.length === 1 };
+    if (a === "fristen") return { key: "fristen", exact: parts.length === 1 };
+    if (a === "verlauf") return { key: "verlauf", exact: parts.length === 1 };
+    if (a === "einstellungen") return { key: "einstellungen", exact: parts.length === 1 };
     if (a === "rmm") {
       if (!b) {
         if (query.get("ansicht") === "geraete") return { key: "geraete", exact: true };
@@ -93,9 +95,14 @@
     // Inventar-Abgleich (Paket P6): Agenten ohne Gerät, Geräte ohne Agent, Konflikte. Symbol aus work-shell-ui.js.
     { key: "abgleich", label: "Agent-Zuordnung", href: "#/rmm/abgleich", icon: "match", rmm: true },
     { key: "kunden", label: "Kunden", href: "#/kunden", icon: "building" },
+    // Arbeitsliste: was bei allen Kunden demnächst abläuft (vorher Datenpflege › Fristen und Abläufe).
+    { key: "fristen", label: "Fristen", href: "#/fristen", icon: "clock" },
     { key: "konfiguration", label: "RMM-Einstellungen", href: "#/rmm/konfiguration", icon: "gear", rmm: true },
   ];
-  const NAV_BOTTOM = [{ key: "datenpflege", label: "Datenpflege", href: "#/datenpflege", icon: "tool" }];
+  const NAV_BOTTOM = [
+    { key: "verlauf", label: "Änderungsverlauf", href: "#/verlauf", icon: "log" },
+    { key: "einstellungen", label: "Dokumentations-Einstellungen", href: "#/einstellungen", icon: "tool" },
+  ];
 
   function navModel({ can, hash, alerts }) {
     const cur = activeNav(hash);

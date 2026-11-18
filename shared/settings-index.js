@@ -126,7 +126,7 @@
     },
     {
       slug: "doku",
-      intro: "RMM-Einstellungen (Regeln, Software, Automatisierung, Geräte, Erweitert) und die Asset-Typen der IT-Dokumentation.",
+      intro: "RMM-Einstellungen (Regeln, Software, Automatisierung, Geräte, Erweitert), Dokumentations-Einstellungen (Asset-Typen, Geräte-Vorlagen, Fristen-Erinnerungen) und das Ausscheiden von Mitarbeitern.",
       items: [
         { title: "RMM-Einstellungen › Überblick", hash: "#/rmm/konfiguration", desc: "Einrichtung und Zustand des RMM auf einen Blick.", words: "rmm konfiguration überblick einrichtung" },
         { title: "Regeln › Richtlinien", hash: "#/rmm/richtlinien", desc: "Was der Agent darf, je Rolle, Kunde, Standort oder Gerät.", words: "policy richtlinie fernwartung" },
@@ -144,7 +144,10 @@
         { title: "Erweitert › Agent-Versionen", hash: "#/rmm/agent-versionen", desc: "Welche Agent-Version gilt und welche Releases ausgerollt werden.", words: "agent version release" },
         { title: "Erweitert › Signierschlüssel", hash: "#/rmm/signierschluessel", desc: "Signierte Befehle und Vertrauensliste.", words: "signatur webauthn schlüssel signieren" },
         { title: "Erweitert › Agent-Lebenszyklus", hash: "#/rmm/agenten?ansicht=lebenszyklus", desc: "Stilllegung, Dubletten, Zugänge mit Ablauf, Wiederanlauf.", words: "agent lebenszyklus stilllegung dubletten wiederanlauf" },
-        { title: "Asset-Typen", hash: "#/datenpflege/asset-typen", desc: "Arten von Dokumentationseinträgen und ihre Felder.", words: "asset typ felder dokumentation" },
+        { title: "Dokumentations-Einstellungen › Asset-Typen", hash: "#/einstellungen/asset-typen", desc: "Arten von Dokumentationseinträgen und ihre Felder.", words: "asset typ felder dokumentation" },
+        { title: "Dokumentations-Einstellungen › Geräte-Vorlagen", hash: "#/einstellungen/vorlagen", desc: "Vorlagen für neue Geräte und Schrankeinbauten.", words: "vorlage gerät schrank hardware preset" },
+        { title: "Dokumentations-Einstellungen › Fristen-Erinnerungen", hash: "#/einstellungen/fristen", desc: "Wie früh vor einer Frist erinnert wird, je Fristart.", words: "frist erinnerung ablauf vorlauf stufen lizenz garantie" },
+        { title: "Ausscheiden (Mitarbeiter)", hash: "#/ausscheiden", desc: "Fernsteuerung entziehen, Jobs und Zuständigkeiten übergeben, gesehene Kennwörter wechseln. Einstieg auch bei den Benutzern.", words: "offboarding ausscheiden mitarbeiter austritt techniker kündigung" },
       ],
     },
     {

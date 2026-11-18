@@ -53,7 +53,7 @@ test("Kunden-Übersicht und Änderungsverlauf hängen die Regel nach rmm.view an
 // eingetragen werden.
 test("jede Abfrage auf audit_log ist eingeordnet (Befund F1: kein Feed vergessen)", () => {
   const known = {
-    "server.js": 3, // Risiken-Liste (nur max(created_at)), Kunden-Übersicht, Änderungsverlauf
+    "server.js": 4, // Risiken-Liste (nur max(created_at)), Kunden-Übersicht, Änderungsverlauf (Zählung + Seite, beide mit feedWhere)
     "lib/device-audit.js": 1, // Geräteseite und Scan-Seite: RMM-Zweig nur mit rmm.view
     "lib/rmm-overview-data.js": 1, // Aktivitäten: Route verlangt rmm.view
     "rmm-routes.js": 1, // Alarm-Verlauf: requirePermission rmm.view

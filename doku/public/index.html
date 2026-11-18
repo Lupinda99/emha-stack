@@ -105,7 +105,7 @@
   <script src="/diff.js"></script>
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
-  <script src="/deep-link.js?v=20261002-nb"></script>
+  <script src="/deep-link.js?v=20261118-vf2"></script>
   <!-- Übergabe aus der Ticketakte (Paket rmm-im-ticket): shared/handoff.js liest from/ticket/device/action,
        ticket-handoff.js entscheidet (nur bekannte Aktionen, nichts ohne Klick). Vor app.js. -->
   <script src="/shared/handoff.js"></script>
@@ -113,13 +113,13 @@
   <!-- Routentabelle der Navigation (2026-09-28): Kundenreiter + Umleitung alter Adressen
        (window.dokuNav). Reine Logik, geprüft in nav-map.test.js. Vor app.js: route() greift beim
        ersten Lauf darauf zu. -->
-  <script src="/nav-map.js?v=20261113-wd"></script>
+  <script src="/nav-map.js?v=20261118-vf2"></script>
   <!-- Gemeinsamer Motor der Arbeitsfläche (Seitenleiste, Schublade, Stern, Verlauf; seit der Tickets-Leiste
        2026-09-30 geteilt mit tickets) — vor work-shell-ui.js, das ihn konfiguriert. -->
   <script src="/shared/work-shell.js"></script>
   <!-- Reine Logik der Arbeitsfläche (2026-09-30): volle Breite je Adresse, aktiver Eintrag der Seitenleiste,
        Verlauf, Stern (window.dokuWorkShell). Geprüft in work-shell-map.test.js. Vor work-shell-ui.js. -->
-  <script src="/work-shell-map.js?v=20261113-wd"></script>
+  <script src="/work-shell-map.js?v=20261118-vf2"></script>
   <!-- Katalog der Gerätegesundheit (Zeilen, Filter, Ziele; Ninja-Umbau Welle 2) — ohne DOM, auch vom Server benutzt.
        Geprüft in rmm-health-map.test.js. -->
   <script src="/rmm-health-map.js?v=20260930-ninja7"></script>
@@ -134,21 +134,22 @@
   <!-- Filter „Kundengruppe“ (Mehrfachauswahl, reine Logik + mount, customer-groups-ui.test.js). Vor app.js. -->
   <script src="/customer-groups-ui.js?v=20261002-rl1"></script>
   <script src="/customer-list.js?v=20260928-d2"></script>
-  <script src="/app.js?v=20261113-wd"></script>
+  <script src="/app.js?v=20261118-vf2"></script>
   <!-- Seitenleiste, Favoriten, Verlauf, Stern, volle Breite (Ninja-Rahmen 2026-09-30). Nach app.js (api, can,
        loadMe, escapeHtml) und work-shell-map.js. -->
-  <script src="/work-shell-ui.js?v=20260930-ninja10"></script>
+  <script src="/work-shell-ui.js?v=20261118-vf2"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
   <script src="/documents-ui.js?v=20260929-tag1"></script>
   <!-- Flexible Assets, Verknuepfungen und Ablauf-Dashboard. Nach documents-ui.js, weil dessen
        Dokumentseite den Verknuepfungs-Baustein von hier benutzt (aufgerufen wird er erst zur
        Laufzeit, die Reihenfolge ist also nur Ordnung, keine Bedingung). -->
-  <script src="/assets-ui.js?v=20260930-ninja12"></script>
+  <script src="/assets-ui.js?v=20261118-vf2"></script>
   <!-- Fristen-Leiste ueber den Reitern der IT-Dokumentation. Eigene Datei, weil sie nichts mit
        der Seite darunter zu tun hat: sie holt eine Zahl und verlinkt die Ablauf-Ansicht. -->
-  <script src="/fristen-ui.js?v=20260928-nav2"></script>
-  <script src="/deadline-reminders-ui.js?v=20260928-nav2"></script>
+  <script src="/fristen-ui.js?v=20261118-vf2"></script>
+  <script src="/deadline-reminders-ui.js?v=20261118-vf2"></script>
+  <script src="/doku-settings-ui.js?v=20261118-vf2"></script>
   <!-- Microsoft 365 (synchronisiert): Abschnitte in den Reitern Benutzer und Lizenzen. -->
   <script src="/m365-ui.js?v=20260930-ninja7"></script>
   <!-- Anhaenge (Liste, Hochladen, Loeschen) als EIN Baustein fuer Schraenke, Rack-Geraete, alle
@@ -230,7 +231,7 @@
   <script src="/rmm-checks-ui.js?v=20261113-wd"></script>
   <!-- Offboarding (Paket rmm-p1-offboarding): #/verwaltung/ausscheiden, #/kunden/:id/abbau und
        „Rotieren empfohlen" an Kennwortfeldern. Nach app.js und rmm-tools-ui.js (rmmStatusBadge). -->
-  <script src="/offboarding-ui.js?v=20261002-wG"></script>
+  <script src="/offboarding-ui.js?v=20261118-vf2"></script>
   <!-- Geräteakte (Paket T, Ausbau-Playbook 2026-09-24): Karten des Reiters Dokumentation, das
        Schrankgerät ohne Doku-Datensatz und die Filter von RMM › Alle Geräte. -->
   <script src="/device-tickets.js?v=20261002-wD"></script>
@@ -240,7 +241,7 @@
        device-file-ui.js und den rmm-*-ui.js, deren Bausteine sie zur Laufzeit benutzen. -->
   <!-- Inventar-Tiefe ab Agent 2.9 (Details › Hardware, Laufwerke, Netzwerkadapter, Betriebssystem und Software). -->
   <script src="/hardware-ui.js?v=20261005-rp3"></script>
-  <script src="/device-page-ui.js?v=20261005-rp2"></script>
+  <script src="/device-page-ui.js?v=20261118-vf2"></script>
   <script src="/device-table-ui.js?v=20261005-rp1"></script>
   <!-- Scan-Seite (Paket P11): #/scan/<token>, das Ziel des QR-Codes auf dem Geräte-Etikett. Nach
        device-page-ui.js (dpFeedHtml) und device-file-ui.js (moduleUrlDF); aufgerufen aus route(). -->
@@ -248,7 +249,7 @@
   <!-- Reiter Patching · Software · Aktivitäten (Ninja-Umbau Welle 2, Paket D): #/rmm/patching, #/rmm/programme,
        #/rmm/aktivitaeten, #/kunden/:id/patching|software|aktivitaeten und der Feed der Geräteseite. Nach
        device-table-ui.js (dpEnterPlace) und app.js; aufgerufen wird sie erst aus route(). -->
-  <script src="/rmm-overview-ui.js?v=20261113-wd"></script>
+  <script src="/rmm-overview-ui.js?v=20261118-vf2"></script>
   <!-- RMM › Abgleich (Inventar-Abgleich, Paket P6): #/rmm/abgleich mit den Reitern Unverknüpfte Agenten,
        Verwaiste Geräte, Konflikte. Nach app.js und rmm-tools-ui.js (rmmDialog); aufgerufen erst aus route(). -->
   <script src="/rmm-reconcile-ui.js?v=20261113-wd"></script>
@@ -260,8 +261,8 @@
        Reitern (#/kunden/:id …). Nach app.js (toolsMenuHtml, openCustomerDialog …) und
        rmm-incident-ui.js (renderRmmIncidents, für den Reiter „Alarme" › Vorfälle); aufgerufen
        wird sie erst aus route(). -->
-  <script src="/customer-tabs-ui.js?v=20260930-ninja11"></script>
+  <script src="/customer-tabs-ui.js?v=20261118-vf2"></script>
   <!-- Kunde › Überblick (Ninja-Umbau Welle 2). -->
-  <script src="/customer-overview-ui.js?v=20261005-rp1"></script>
+  <script src="/customer-overview-ui.js?v=20261118-vf2"></script>
 </body>
 </html>

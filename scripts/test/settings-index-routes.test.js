@@ -52,15 +52,18 @@ test("tickets: jede Einstellungsseite steht im Verzeichnis (neue Seite = Eintrag
 
 test("doku: jede Adresse wird vom Router in app.js bedient und nicht weitergeleitet", () => {
   const app = read("doku/public/app.js");
-  const datenpflege = /if \(parts\[0\] === "datenpflege"\) \{\s*const pages = \{([\s\S]*?)\};/.exec(app)[1];
+  const dokuSettings = read("doku/public/doku-settings-ui.js");
   for (const it of itemsOf("doku")) {
     assert.equal(dokuNav.legacyRedirect(it.hash), null, `${it.hash} wird weitergeleitet`);
     const { parts } = split(it.hash);
     if (parts[0] === "rmm") {
       assert.equal(parts.length, 2, it.hash);
       assert.ok(app.includes(`parts[0] === "rmm" && parts[1] === "${parts[1]}"`), `${it.hash}: keine Route in doku/public/app.js`);
-    } else if (parts[0] === "datenpflege") {
-      assert.ok(new RegExp(`(^|\\s)"?${parts[1]}"?:`).test(datenpflege), `${it.hash}: keine Datenpflege-Seite`);
+    } else if (parts[0] === "einstellungen") {
+      assert.ok(dokuSettings.includes(`key: "${parts[1]}"`), `${it.hash}: keine Dokumentations-Einstellung`);
+      assert.ok(app.includes('parts[0] === "einstellungen"'), "Route #/einstellungen");
+    } else if (parts[0] === "ausscheiden") {
+      assert.ok(app.includes('parts[0] === "ausscheiden"'), `${it.hash}: keine Route`);
     } else {
       assert.fail(`${it.hash}: unbekannter Bereich`);
     }

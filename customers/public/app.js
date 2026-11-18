@@ -1762,7 +1762,7 @@ function renderFindingRow(f) {
     <div class="cluster">
       ${cand.length === 2 && me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm rc-merge" data-source="${escapeHtml(cand[0].id)}" data-target="${escapeHtml(cand[1].id)}">${MERGE_ICON} Zusammenführen</button>` : ""}
       ${cand.length >= 1 ? `<a class="btn btn-ghost btn-sm" href="#/kunden/${escapeHtml(cand[0].id)}">Kundenakte</a>` : ""}
-      ${target ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(target)}">In App öffnen</a>` : ""}
+      ${target ? (f.kind === "merge-nicht-nachgezogen" ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(target)}/#/uebernahme">Datensätze übernehmen</a>` : `<a class="btn btn-ghost btn-sm" href="${escapeHtml(target)}">In App öffnen</a>`) : ""}
       ${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm rc-ignore" data-id="${escapeHtml(String(f.id))}" data-label="${escapeHtml(f.subjectLabel || f.kindLabel)}">Ignorieren</button>` : ""}
     </div>
   </li>`;

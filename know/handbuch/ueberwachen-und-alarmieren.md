@@ -1107,7 +1107,7 @@ auf der Geräteseite; NAS, Drucker und Netzwerkgeräte zählen nicht). Drei Reit
   beim bisherigen Agenten; der andere steht danach unter „Unverknüpfte Agenten“. „Geräte
   zusammenführen“ öffnet die vorhandene Suche nach Doppel-Einträgen in den Geräten des Kunden.
 
-Jede Handlung steht im Verlauf (Datenpflege › Verlauf) mit Agent und Gerät. Sehen darf die Listen, wer
+Jede Handlung steht im Verlauf (Änderungsverlauf) mit Agent und Gerät. Sehen darf die Listen, wer
 das RMM sehen darf; Knöpfe hat nur, wer Agenten zuordnen darf (Gruppe rmm-operator oder Admin) — wer
 nur lesen darf, sieht die Listen ohne Knöpfe. In der Kundenakte im Kundenstamm steht dieselbe Zahl als
 Kachel **RMM-Abdeckung**, ein Klick öffnet die Agent-Zuordnung dieses Kunden. Hat ein Kunde mehr als drei
