@@ -1,0 +1,13 @@
+{
+  "name": "stack-lint",
+  "private": true,
+  "description": "Werkzeuge für die statischen Prüfungen in scripts/ci.sh (ESLint, tsc --noEmit). Läuft im Image stack-lint (scripts/lint/Dockerfile), nie in einer App.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@types/node": "24.19.2",
+    "eslint": "10.14.0",
+    "eslint-plugin-n": "18.5.0",
+    "globals": "17.14.0",
+    "typescript": "5.9.3"
+  }
+}

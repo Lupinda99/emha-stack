@@ -1,0 +1,21 @@
+{
+  "//": "Typprüfung light (Architektur-Review M5): tsc --noEmit mit checkJs, zunächst für shared/ und die lib/-Ordner der Apps. Läuft in scripts/ci.sh nicht blockierend (scripts/lint/run.sh zählt die Befunde); App für App scharf schalten.",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "noImplicitAny": false,
+    "skipLibCheck": true,
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "commonjs",
+    "moduleResolution": "node10",
+    "resolveJsonModule": true,
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types", "/lint/node_modules/@types"],
+    "maxNodeModuleJsDepth": 0
+  },
+  "include": ["../../shared/*.js", "../../*/lib/**/*.js"],
+  "exclude": ["../../**/node_modules/**", "../../**/*.test.js", "../../shared/brand.js", "../../pass/public/**"]
+}
