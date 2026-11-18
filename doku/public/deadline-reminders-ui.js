@@ -2,7 +2,7 @@
 //   1. In der Ablauf-Ansicht (assets-ui.js' renderAblaufView) je Frist eine Spalte, welche
 //      Vorlaufstufe als Nächstes kommt bzw. dass die Erinnerung abgeschaltet ist, mit einem
 //      Bearbeiten-Knopf für eine Überschreibung/Abschaltung genau dieser einen Frist.
-//   2. Die Admin-Ansicht der Fristart-Vorgaben (#/datenpflege/fristen?einstellungen=1).
+//   2. Die Admin-Ansicht der Fristart-Vorgaben (#/einstellungen/fristen).
 //
 // Eigene Datei nach dem Muster von fristen-ui.js/trash-ui.js — geladen nach app.js/assets-ui.js,
 // benutzt deren globale Bausteine (escapeHtml, api, openDialog, closeDialog, dispatchRoute,
@@ -122,7 +122,7 @@ function openFristUeberschreibungDialog(item, onSaved) {
 
 // ============================================================================
 // Fristart-Vorgaben — nur Administratoren. Seit dem Navigations-Umbau (Welle 2) eine Karte unter
-// den Abläufen in Datenpflege › Fristen und Abläufe (#/datenpflege/fristen, ?einstellungen=1
+// Dokumentations-Einstellungen › Fristen-Erinnerungen (#/einstellungen/fristen;
 // springt hierher); vorher eigene Seite #/verwaltung/fristen-erinnerungen.
 // ============================================================================
 
@@ -143,7 +143,7 @@ async function mountFristenEinstellungenCard(el) {
 
   el.innerHTML = `
     <section class="card">
-      <h2 class="mt-0">Fristen-Erinnerungen</h2>
+      <h2 class="mt-0">Vorlaufstufen je Fristart</h2>
       <p class="mt-1 mb-3 mx-0 muted measure">
         Standard-Vorlaufstufen je Fristart (z. B. ${escapeHtml(data.defaultStages.join("/"))} Tage vorher). Der
         tägliche Takt meldet jede erreichte Stufe einmal per Mail an tool-doku, zusätzlich zum

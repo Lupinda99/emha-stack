@@ -245,7 +245,7 @@ Zwei Einträge der Seitenleiste führen auf Seiten mit eigener Unternavigation:
   Lösungszeiten*, *Geschäftszeiten* — nur Anzeige, gepflegt in Einstellungen › Unternehmen),
   **Eingang** (*E-Mail* mit Postfächern und Regeln; die Signatur kommt aus Einstellungen ›
   Unternehmen, *Telefonie (3CX)*, *Meldeformulare*), **Abläufe** (*Automationen*, *Wiederkehrende
-  Tickets*, *Alarme als Tickets*, *Kundenantwort*, *Monatsbericht-Versand*), **Stammdaten**
+  Tickets*, *Alarme als Tickets*, *Kundenantwort*, *Berichtsversand*), **Stammdaten**
   (*Kategorien & Ticket-Tags*, *Teams*, *Ticket-Vorlagen*, *Textbausteine*, *Zeitarten*),
   **Ortung & Besuche** und **Erweitert** (*KI-Einordnung*, *API & Webhooks*). Alle Einstellungen
   speichern sich selbst; unter jeder Karte steht „Gespeichert ✓“ mit der Uhrzeit. Du siehst nur die

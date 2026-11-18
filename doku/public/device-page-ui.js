@@ -1527,7 +1527,7 @@ function dpRenderActivity(ctx, body) {
     return;
   }
   body.innerHTML = `<div class="work-body"><section class="card">
-    <div class="card-head"><h2>Aktivitäten</h2><span class="card-meta">neueste zuerst · <a href="#/datenpflege/verlauf/${ctx.customerId}">Alle Änderungen des Kunden</a></span></div>
+    <div class="card-head"><h2>Aktivitäten</h2><span class="card-meta">neueste zuerst · <a href="#/verlauf/${ctx.customerId}">Alle Änderungen des Kunden</a></span></div>
     ${dpFeedHtml(ctx.data.audit, 50)}
   </section></div>`;
 }

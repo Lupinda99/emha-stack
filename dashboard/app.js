@@ -252,7 +252,7 @@
     // Ziel der Kachel: mit gewähltem Kunden dessen Akte (Karte „Fristen"), sonst die Fristen-Ansicht in doku
     // (nur mit Zugriff darauf; ohne bleibt die Kachel eine reine Zahl).
     const to = activeCustomer?.id ? appUrl("customers") + "/#/kunden/" + encodeURIComponent(activeCustomer.id)
-      : moduleAllowed("doku") ? appUrl("doku") + "/#/datenpflege/fristen?tage=30" : "";
+      : moduleAllowed("doku") ? appUrl("doku") + "/#/fristen?tage=30" : "";
     if (to) tile.href = to; else tile.removeAttribute("href");
     if (!deadlines.loaded) { value.textContent = "…"; meta.textContent = "Wird geladen …"; return; }
     if (!deadlines.available) { value.textContent = "–"; meta.textContent = "Nicht verfügbar"; tile.classList.add("is-muted"); return; }

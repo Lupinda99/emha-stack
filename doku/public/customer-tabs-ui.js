@@ -78,7 +78,7 @@ function customerHeaderHtml(customer) {
     // Review M14: wie vorher in der IT-Doku nur mit Schreibrecht.
     ...(meState.canWrite ? [{ label: "Daten importieren", id: "ctabs-import-btn" }] : []),
     ...(can("doku.export") ? [{ label: "Alles exportieren", id: "ctabs-export-all-btn" }] : []),
-    { label: "Änderungsverlauf", href: `#/datenpflege/verlauf/${id}` },
+    { label: "Änderungsverlauf", href: `#/verlauf/${id}` },
     ...notfallblattMenuItems(id),
     ...customerModuleItems(customer.central_id, { tickets: false }),
     ...(meState.isAdmin ? [{ label: "Kunde abbauen (Kündigung)", href: `#/kunden/${id}/abbau` }] : []),

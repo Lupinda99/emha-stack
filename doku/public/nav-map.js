@@ -176,13 +176,18 @@
       p.delete("kunde");
       return withQuery(kunde ? `/kunden/${kunde}/alarme` : "/rmm/alarme", p.toString(), { ansicht: "vorfaelle" });
     }],
-    [/^verwaltung$/, (m, q) => withQuery("/datenpflege", q)],
-    [/^verwaltung\/(papierkorb|abgleich|asset-typen|ausscheiden)$/, (m, q) => withQuery(`/datenpflege/${m[1]}`, q)],
-    [/^verwaltung\/fristen-erinnerungen$/, (m, q) => withQuery("/datenpflege/fristen", q, { einstellungen: "1" })],
-    [/^ablauf$/, (m, q) => withQuery("/datenpflege/fristen", q)],
-    [/^lizenzen-ablauf$/, (m, q) => withQuery("/datenpflege/fristen", q, { tage: "60", art: "license" })],
-    [/^vorlagen$/, (m, q) => withQuery("/datenpflege/vorlagen", q)],
-    [/^verlauf(?:\/(.+))?$/, (m, q) => withQuery(`/datenpflege/verlauf${m[1] ? `/${m[1]}` : ""}`, q)],
+    // Datenpflege aufgelöst (Vereinfachung Welle 2, Paket P): Fristen = Arbeitsliste #/fristen, Asset-Typen · Geräte-Vorlagen ·
+    // Fristen-Erinnerungen = Dokumentations-Einstellungen #/einstellungen/…, Änderungsverlauf #/verlauf, Ausscheiden #/ausscheiden.
+    // Papierkorb und Kundenstamm-Abgleich gehören customers (crossAppTarget unten).
+    [/^(?:verwaltung|datenpflege)$/, (m, q) => withQuery("/einstellungen", q)],
+    [/^(?:verwaltung|datenpflege)\/asset-typen$/, (m, q) => withQuery("/einstellungen/asset-typen", q)],
+    [/^(?:verwaltung|datenpflege)\/ausscheiden$/, (m, q) => withQuery("/ausscheiden", q)],
+    [/^verwaltung\/fristen-erinnerungen$/, (m, q) => withQuery("/einstellungen/fristen", q)],
+    [/^datenpflege\/fristen$/, (m, q) => (new URLSearchParams(q || "").get("einstellungen") === "1" ? "/einstellungen/fristen" : withQuery("/fristen", q))],
+    [/^ablauf$/, (m, q) => withQuery("/fristen", q)],
+    [/^lizenzen-ablauf$/, (m, q) => withQuery("/fristen", q, { tage: "60", art: "license" })],
+    [/^(?:datenpflege\/)?vorlagen$/, (m, q) => withQuery("/einstellungen/vorlagen", q)],
+    [/^datenpflege\/verlauf(?:\/(.+))?$/, (m, q) => withQuery(`/verlauf${m[1] ? `/${m[1]}` : ""}`, q)],
     // Live-Check N3: Alarme ohne Kunde = RMM › Alarme; die IT-Doku-Listen gab es nur je Kunde —
     // ohne Kunde bleibt nur die Kundenliste (statt „Seite nicht gefunden").
     [/^alerts$/, (m, q) => withQuery("/rmm/alarme", q)],
@@ -207,6 +212,15 @@
       if (m) return to(m, q);
     }
     return null;
+  }
+  // Seiten, die in eine andere App gezogen sind: Kunden-Papierkorb und Kundenstamm-Abgleich gehören customers
+  // (Vereinfachung Welle 2, Paket P). { app, hash } oder null; die App löst den Host über stack.url(app) auf.
+  function crossAppTarget(hash) {
+    const raw = String(hash || "").replace(/^#?\/?/, "");
+    const [path, q] = raw.split("?");
+    const m = /^(?:verwaltung|datenpflege)\/(papierkorb|abgleich)$/.exec(path);
+    if (!m) return null;
+    return { app: "customers", hash: `/${m[1]}${q ? `?${q}` : ""}` };
   }
   // Fix-Runde 1 (C1): welcher Kunde (falls einer) zu einem Hash gehört — reine Hilfsfunktion für
   // den MutationObserver von withCustomerTabs (customer-tabs-ui.js), der seinen Kopf/seine Reiter
@@ -238,7 +252,7 @@
     }
     return null;
   }
-  const api = { CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash, rmmLockTitle };
+  const api = { CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, crossAppTarget, customerIdFromHash, pathToHash, rmmLockTitle };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuNav = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -2,7 +2,7 @@
 // 032): ein TEXT-Datum je Gerät, bisher nur in der Geräteliste angezeigt und als „Garantie
 // abgelaufen“ unter „Probleme“ gezählt — nie als Frist mit Vorlauf. Jetzt läuft sie wie Lizenzen und
 // Asset-Ablauffelder durch dieselbe Zusammenstellung (assets-routes.js collectAblaufItems): Ablauf-
-// Ansicht #/datenpflege/fristen, Fristen-Erinnerungen (lib/deadline-reminder.js, Fristart
+// Ansicht #/fristen, Fristen-Erinnerungen (lib/deadline-reminder.js, Fristart
 // 'warranty', Vorgabe 90/30 Tage), Wochen-Digest, Attention und die Fristen-Route.
 //
 // UNTERGRENZE. Zeilen mit Garantieende bis 30 Tage in der Vergangenheit zählen noch (die Frist ist

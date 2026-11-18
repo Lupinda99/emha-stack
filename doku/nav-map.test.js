@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { CUSTOMER_TABS, CUSTOMER_PAGES, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash, rmmLockTitle } = require("./public/nav-map.js");
+const { CUSTOMER_TABS, CUSTOMER_PAGES, customerTabHref, legacyRedirect, crossAppTarget, customerIdFromHash, pathToHash, rmmLockTitle } = require("./public/nav-map.js");
 
 test("Kundenreiter in fester Reihenfolge (Ninja-Umbau Welle 2)", () => {
   assert.deepEqual(CUSTOMER_TABS.map((t) => t.key), ["ueberblick", "geraete", "patching", "software", "alarme", "aktivitaeten", "it-doku", "tickets"]);
@@ -74,11 +74,23 @@ test("Lagebild-Umschalter → eigene Adressen, Überblick und Glocken-Links blei
   assert.equal(legacyRedirect("/rmm/geraete?kunde=abc"), null, "nur eine Zahl gilt als Kunde");
 });
 test("alte Verwaltungsadressen", () => {
-  assert.equal(legacyRedirect("/verwaltung"), "/datenpflege");
-  assert.equal(legacyRedirect("/verwaltung/papierkorb"), "/datenpflege/papierkorb");
-  assert.equal(legacyRedirect("/ablauf?tage=60"), "/datenpflege/fristen?tage=60");
-  assert.equal(legacyRedirect("/vorlagen"), "/datenpflege/vorlagen");
-  assert.equal(legacyRedirect("/verlauf"), "/datenpflege/verlauf");
+  assert.equal(legacyRedirect("/verwaltung"), "/einstellungen");
+  assert.equal(legacyRedirect("/datenpflege"), "/einstellungen");
+  assert.equal(legacyRedirect("/verwaltung/asset-typen"), "/einstellungen/asset-typen");
+  assert.equal(legacyRedirect("/datenpflege/asset-typen"), "/einstellungen/asset-typen");
+  assert.equal(legacyRedirect("/datenpflege/ausscheiden?user=x"), "/ausscheiden?user=x");
+  assert.equal(legacyRedirect("/datenpflege/fristen?tage=30"), "/fristen?tage=30");
+  assert.equal(legacyRedirect("/datenpflege/fristen?einstellungen=1"), "/einstellungen/fristen");
+  assert.equal(legacyRedirect("/datenpflege/verlauf/7?q=a"), "/verlauf/7?q=a");
+  assert.equal(legacyRedirect("/datenpflege/vorlagen"), "/einstellungen/vorlagen");
+  assert.equal(legacyRedirect("/ablauf?tage=60"), "/fristen?tage=60");
+  assert.equal(legacyRedirect("/vorlagen"), "/einstellungen/vorlagen");
+  // Papierkorb und Abgleich: nicht mehr in doku, sondern customers (crossAppTarget)
+  assert.equal(legacyRedirect("/verwaltung/papierkorb"), null);
+  assert.deepEqual(crossAppTarget("#/datenpflege/papierkorb"), { app: "customers", hash: "/papierkorb" });
+  assert.deepEqual(crossAppTarget("/verwaltung/abgleich?x=1"), { app: "customers", hash: "/abgleich?x=1" });
+  assert.equal(crossAppTarget("/kunden/7"), null);
+  assert.equal(legacyRedirect("/verlauf"), null);
 });
 test("IT-Doku-Abschnitte (Task 4) in fester Reihenfolge", () => {
   const { IT_DOKU_SECTIONS } = require("./public/nav-map.js");
@@ -116,16 +128,16 @@ test("Welle 2: Query bleibt erhalten (M3)", () => {
   assert.equal(legacyRedirect("/geraete-alle?kunde=3&agent=offline"), "/kunden/3/geraete?filter=probleme");
   assert.equal(legacyRedirect("/geraete-alle?agent=offline&neustart=1"), "/rmm/geraete?agent=offline&neustart=1");
   assert.equal(legacyRedirect("/geraete-alle?kunde=3&agent=mit"), "/kunden/3/geraete?filter=agent");
-  assert.equal(legacyRedirect("/verwaltung/fristen-erinnerungen"), "/datenpflege/fristen?einstellungen=1");
-  assert.equal(legacyRedirect("/lizenzen-ablauf"), "/datenpflege/fristen?tage=60&art=license");
-  assert.equal(legacyRedirect("/vorlagen?x=1"), "/datenpflege/vorlagen?x=1");
-  assert.equal(legacyRedirect("/verlauf/7?request=abc"), "/datenpflege/verlauf/7?request=abc");
-  assert.equal(legacyRedirect("/ablauf?kunde=7&tage=90"), "/datenpflege/fristen?kunde=7&tage=90");
+  assert.equal(legacyRedirect("/verwaltung/fristen-erinnerungen"), "/einstellungen/fristen");
+  assert.equal(legacyRedirect("/lizenzen-ablauf"), "/fristen?tage=60&art=license");
+  assert.equal(legacyRedirect("/vorlagen?x=1"), "/einstellungen/vorlagen?x=1");
+  assert.equal(legacyRedirect("/verlauf/7?request=abc"), null);
+  assert.equal(legacyRedirect("/ablauf?kunde=7&tage=90"), "/fristen?kunde=7&tage=90");
   assert.equal(legacyRedirect("/rmm/vorfaelle?status=open&kunde=7"), "/kunden/7/alarme?status=open&ansicht=vorfaelle");
 });
 test("Welle 2: Links aus anderen Apps und Glocke bleiben unverändert (Review Focus 5)", () => {
   for (const h of ["/kunden/7/geraete/5", "/kunden/7/geraete/5/werkzeuge/dienste", "/rmm?bedenkzeit=3", "/rmm/vorfaelle/9", "/kunden/7",
-    "/rmm/konfiguration", "/rmm/alarme?ansicht=vorfaelle", "/datenpflege", "/datenpflege/fristen?einstellungen=1",
+    "/rmm/konfiguration", "/rmm/alarme?ansicht=vorfaelle", "/fristen", "/einstellungen/fristen", "/verlauf/7", "/ausscheiden",
     "/kunden/7/rmm?abschnitt=installation", "/rmm/checks?kunde=7"]) {
     assert.equal(legacyRedirect(h), null, h);
   }
@@ -135,8 +147,8 @@ test("Schleifenschutz: kein Umleitungsziel wird erneut umgeleitet", () => {
     "/kunden/7/vlans", "/kunden/7/verbindungen", "/kunden/7/netzwerkplan?geraet=r4", "/kunden/7/assets", "/kunden/7/dokumente", "/kunden/7/schraenke",
     "/kunden/7/geraet/g12", "/rmm/verwaltung/kunde/7/agenten", "/rmm/verwaltung/kunde/7", "/rmm/verwaltung",
     "/rmm/geraete?kunde=7", "/geraete-alle", "/geraete-alle?kunde=3", "/rmm?ansicht=kunden", "/rmm?ansicht=geraete&zustand=critical", "/rmm/vorfaelle", "/verwaltung",
-    "/verwaltung/papierkorb", "/verwaltung/abgleich", "/verwaltung/asset-typen", "/verwaltung/ausscheiden",
-    "/verwaltung/fristen-erinnerungen", "/ablauf", "/lizenzen-ablauf", "/vorlagen", "/verlauf", "/verlauf/7"];
+    "/verwaltung/asset-typen", "/verwaltung/ausscheiden",
+    "/verwaltung/fristen-erinnerungen", "/ablauf", "/lizenzen-ablauf", "/vorlagen"];
   for (const s of samples) {
     const to = legacyRedirect(s);
     assert.ok(to, s);
@@ -291,7 +303,7 @@ test("rmmLockTitle: Titel jeder RMM-Ansicht und der Kundenreiter, die rmm.view v
   assert.equal(t("kunden/33/alarme"), "Alarme");
   assert.equal(t("kunden/33/patching"), "Patching");
   assert.equal(t("kunden/33/aktivitaeten"), "Aktivitäten");
-  for (const open of ["kunden", "kunden/33", "kunden/33/geraete", "kunden/33/geraete/511", "kunden/33/it-doku", "kunden/33/tickets", "kunden/33/software", "datenpflege", "schrank/4", ""]) {
+  for (const open of ["kunden", "kunden/33", "kunden/33/geraete", "kunden/33/geraete/511", "kunden/33/it-doku", "kunden/33/tickets", "kunden/33/software", "fristen", "schrank/4", ""]) {
     assert.equal(t(open), null, open || "(leer)");
   }
   assert.equal(rmmLockTitle(undefined), null);

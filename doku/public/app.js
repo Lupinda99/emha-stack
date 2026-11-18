@@ -959,10 +959,12 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // withCustomerTabs setzt den Rahmen im selben Aufruf gleich wieder, wenn die Route tatsächlich
   // eine Kundenseite ist — kein Flackern, nur ein sauberer Zustand vor jedem Routenwechsel.
   if (window.resetCustomerTabs) window.resetCustomerTabs();
-  datenpflegeActive = null;   // Krümel „Datenpflege" nur auf deren Seiten (withDatenpflege)
   // Alte Adressen (Task 1, Navigations-Umbau 2026-09-28): nav-map.js kennt jede verschobene
   // Route rein (ohne DOM, getestet in nav-map.test.js). Ein Treffer schreibt den neuen Hash und
   // routet neu; kein Treffer läuft unverändert weiter (auch Adressen, die schon neu sind).
+  // Papierkorb und Kundenstamm-Abgleich liegen in customers: hart dorthin (andere App, anderer Host).
+  const crossTo = window.dokuNav && window.dokuNav.crossAppTarget(hash + (queryString ? `?${queryString}` : ""));
+  if (crossTo && window.stack && window.stack.url) { window.location.replace(`${window.stack.url(crossTo.app)}/#${crossTo.hash}`); return; }
   const legacyTo = window.dokuNav && window.dokuNav.legacyRedirect(hash + (queryString ? `?${queryString}` : ""));
   if (legacyTo) {
     history.replaceState(null, "", "#" + legacyTo);
@@ -989,25 +991,19 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     const denied = rmmRenderDenied(lockTitle, lockedCustomer);
     return dispatchRoute(lockedCustomer ? withCustomerTabs(lockedCustomer, parts[2], denied) : denied);
   }
-  // Datenpflege (Navigations-Umbau Welle 2; vorher „Verwaltung" plus die Einzelseiten #/ablauf,
-  // #/vorlagen, #/verlauf): seltene, kundenübergreifende Pflege. Alte Adressen leitet nav-map.js um.
-  if (parts[0] === "datenpflege") {
-    const pages = {
-      "": () => renderDatenpflegeView(),
-      papierkorb: () => renderTrashView(),
-      abgleich: () => renderReconcileView(),
-      fristen: () => renderFristenPage(query),
-      "asset-typen": () => renderAssetTypesView(),
-      // offboarding-ui.js (Paket rmm-p1-offboarding): Techniker scheidet aus.
-      ausscheiden: () => renderOffboarding(query),
-      vorlagen: () => renderTemplates(),
-      verlauf: () => renderAuditLog(parts[2], query.get("request") || ""),
-    };
-    const key = parts[1] || "";
-    if (Object.prototype.hasOwnProperty.call(pages, key) && (key === "verlauf" || parts.length <= 2)) {
-      return dispatchRoute(withDatenpflege(key, pages[key]()));
-    }
+  // Datenpflege ist aufgelöst (Vereinfachung Welle 2, Paket P): Fristen = Arbeitsliste, Asset-Typen · Geräte-Vorlagen ·
+  // Fristen-Erinnerungen = Dokumentations-Einstellungen, Änderungsverlauf, Ausscheiden (Einstieg in settings › Benutzer),
+  // Datensätze übernehmen (vom Kundenstamm-Abgleich in customers aus). Alte Adressen leitet nav-map.js um.
+  if (parts[0] === "fristen" && parts.length === 1) return dispatchRoute(renderAblaufView(query));
+  if (parts[0] === "einstellungen" && parts.length <= 2) {
+    const key = parts[1] || DOKU_SETTINGS_ITEMS[0].key;
+    const item = DOKU_SETTINGS_ITEMS.find((i) => i.key === key);
+    if (item) return dispatchRoute(withDokuSettings(key, item.render()));
   }
+  if (parts[0] === "verlauf" && parts.length <= 2) return dispatchRoute(renderAuditLog(parts[1], query));
+  // offboarding-ui.js (Paket rmm-p1-offboarding): Techniker scheidet aus.
+  if (parts[0] === "ausscheiden" && parts.length === 1) return dispatchRoute(renderOffboarding(query));
+  if (parts[0] === "uebernahme" && parts.length === 1) return dispatchRoute(renderTakeoverView());
   // RMM › Dashboard (Ninja-Umbau Welle 2): Überblick · Kunden · Geräte · Patching · Software · Alarme ·
   // Aktivitäten (Kopf und Reiter: withRmmTabs, rmm-fleet-ui.js), dazu die Konfiguration. Der alte Umschalter
   // ?ansicht=kunden|geraete und #/geraete-alle leiten über nav-map.js auf #/rmm/kunden und #/rmm/geraete um.
@@ -1356,12 +1352,12 @@ function rmmButtonHtml() {
   return `<a class="btn btn-secondary" href="#/rmm" title="RMM-Dashboard">${RMM_BTN_ICON} RMM</a>`;
 }
 
-// Mehr-Menü der Startansicht (Navigations-Umbau Welle 2): nur noch „Datenpflege". Was hier früher
+// Mehr-Menü der Startansicht (Navigations-Umbau Welle 2; seit Vereinfachung Welle 2 ohne Datenpflege). Was hier früher
 // stand, liegt jetzt an genau einem Ort: Alle Geräte, RMM-Alarme, Vorfälle, RMM-Verwaltung unter
 // RMM (Knopf daneben); Abläufe, Geräte-Vorlagen, Änderungsverlauf, Abgleich, Asset-Typen,
-// Fristen-Erinnerungen, Ausscheiden, Papierkorb unter Datenpflege.
+// Fristen-Erinnerungen unter Dokumentations-Einstellungen, Papierkorb/Abgleich in customers, Ausscheiden in settings › Benutzer.
 function dokuStartMoreMenuHtml() {
-  return toolsMenuHtml([{ label: "Datenpflege", href: "#/datenpflege" }]);
+  return toolsMenuHtml([{ label: "Fristen", href: "#/fristen" }, { label: "Dokumentations-Einstellungen", href: "#/einstellungen" }, { label: "Änderungsverlauf", href: "#/verlauf" }]);
 }
 
 // Sortierung der Kundenliste: modulweit wie kundenShowInactive (flüchtig, kein localStorage).
@@ -1730,174 +1726,22 @@ function openCustomerDialog(customer, onSaved) {
   });
 }
 
-// --- Datenpflege (Navigations-Umbau Welle 2; vorher „Verwaltung", Ops-Console 2026-09-22) --------
-//
-// Papierkorb und Kundenstamm-Abgleich standen bisher als Anhängsel unter der Kundenliste. Beides
-// sind seltene Pflegehandlungen und haben in der Ansicht, die jeden Tag benutzt wird, nichts
-// verloren (UX-Konzept, Auftrag Punkt 1). Seit Welle 2 dazu Fristen und Abläufe (mit den
-// Fristen-Erinnerungen), Geräte-Vorlagen und der Änderungsverlauf — je genau eine Adresse.
-const DATENPFLEGE_PAGES = [
-  { key: "papierkorb", label: "Papierkorb", meta: "Gelöschte Kunden 30 Tage lang zurückholen" },
-  { key: "abgleich", label: "Abgleich mit dem Kundenstamm", meta: "Zusammenführungen nachziehen, nicht übernommene Kunden sehen" },
-  { key: "fristen", label: "Fristen und Abläufe", meta: "Was bei allen Kunden demnächst abläuft; für Admins die Vorlaufstufen der Fristen-Erinnerungen" },
-  { key: "asset-typen", label: "Asset-Typen", meta: "Felder und Ablaufdaten der flexiblen Assets" },
-  { key: "ausscheiden", label: "Ausscheiden (Offboarding)", meta: "Techniker scheidet aus: Fernsteuerung entziehen, Jobs und Zuständigkeiten übergeben, gesehene Kennwörter wechseln", admin: true },
-  { key: "vorlagen", label: "Geräte-Vorlagen", meta: "Vorlagen für neue Geräte und Schrankeinbauten" },
-  { key: "verlauf", label: "Änderungsverlauf", meta: "Wer hat wann was geändert — einschließlich aufgedeckter Passwörter" },
-];
-
-async function renderDatenpflegeView() {
-  setHeaderPath("Datenpflege");
-  view.innerHTML = `
-    <div class="view-header"><div><h1>Datenpflege</h1>
-      <p class="measure muted">Seltene, kundenübergreifende Pflege. Was einen einzelnen Kunden betrifft, steht bei ihm.</p></div></div>
-    <div class="list">
-      ${DATENPFLEGE_PAGES.filter((p) => !p.admin || meState.isAdmin).map((p) => `<a class="list-row" href="#/datenpflege/${p.key}"><div>
-          <div class="name">${escapeHtml(p.label)}</div>
-          <div class="meta">${escapeHtml(p.meta)}</div>
-        </div></a>`).join("")}
-    </div>`;
-}
-
-// Kopf-Krümel „Datenpflege / <Seite>" für alle Unterseiten, auch nach einem Neuzeichnen der Seite
-// (Wiederherstellen, Filter …): ein Beobachter wie bei withRmmTabs, damit die Seiten selbst
-// unverändert bleiben (Global Constraint 5). routeAfterCustomer setzt datenpflegeActive zurück.
-let datenpflegeActive = null;
-let datenpflegeObserver = null;
-function ensureDatenpflegeCrumb() {
-  // Schlüssel "" = die Übersicht #/datenpflege selbst: ihre Überschrift heißt schon „Datenpflege", ein Krümel mit
-  // demselben Wort darüber wäre dieselbe Seite zweimal (Live-Check tickets 2026-10-01, N4).
-  if (datenpflegeActive === null || datenpflegeActive === "" || !window.location.hash.startsWith("#/datenpflege")) return;
-  const head = view.querySelector(":scope > .view-header");
-  if (!head || head.querySelector("[data-dp-crumb]")) return;
-  const page = DATENPFLEGE_PAGES.find((p) => p.key === datenpflegeActive);
-  let crumbHtml = `<div class="crumb" data-dp-crumb><a href="#/datenpflege">Datenpflege</a></div>`;
-  const old = head.querySelector(".crumb");
-  // Verlauf eines Kunden (#/datenpflege/verlauf/:id): „Datenpflege / Änderungsverlauf / <Kunde>".
-  const customerLink = old && datenpflegeActive === "verlauf" ? old.querySelector('a[href^="#/kunden/"]') : null;
-  if (customerLink && page) {
-    crumbHtml = `<div class="crumb" data-dp-crumb><a href="#/datenpflege">Datenpflege</a> / <a href="#/datenpflege/verlauf">${escapeHtml(page.label)}</a> / ${customerLink.outerHTML}</div>`;
-  }
-  if (old && old.querySelector('a[href="#/datenpflege"]')) { old.setAttribute("data-dp-crumb", ""); return; }
-  if (old && old.querySelector('a[href^="#/datenpflege/"]')) {
-    // Unterseite (z. B. „<Name> scheidet aus"): Datenpflege davor, den eigenen Krümel behalten.
-    old.insertAdjacentHTML("afterbegin", '<a href="#/datenpflege">Datenpflege</a> / ');
-    old.setAttribute("data-dp-crumb", "");
-    return;
-  }
-  if (old) old.outerHTML = crumbHtml;
-  else {
-    const h1 = head.querySelector("h1");
-    if (h1) {
-      if (h1.parentElement === head) {
-        const wrap = document.createElement("div");
-        h1.before(wrap);
-        wrap.append(h1, ...[...head.children].filter((el) => el !== wrap && el.matches("p")));
-      }
-      h1.insertAdjacentHTML("beforebegin", crumbHtml);
-    }
-  }
-}
-function withDatenpflege(key, rendering) {
-  datenpflegeActive = key;
-  if (!datenpflegeObserver) {
-    datenpflegeObserver = new MutationObserver(ensureDatenpflegeCrumb);
-    datenpflegeObserver.observe(view, { childList: true });
-  }
-  return Promise.resolve(rendering).then((result) => {
-    if (datenpflegeActive !== key) return result;
-    ensureDatenpflegeCrumb();
-    const page = DATENPFLEGE_PAGES.find((p) => p.key === key);
-    // Der Verlauf eines Kunden behält seinen eigenen Pfad (Kunde › Verlauf) aus renderAuditLog.
-    if (page && !(key === "verlauf" && window.location.hash.startsWith("#/datenpflege/verlauf/"))) setHeaderPath(["Datenpflege", "#/datenpflege"], page.label);
-    return result;
-  });
-}
-
-// Datenpflege › Fristen und Abläufe (#/datenpflege/fristen): die Ablaufliste (assets-ui.js
-// renderAblaufView, vorher #/ablauf) und darunter — nur für Admins — die Fristen-Erinnerungen
-// (deadline-reminders-ui.js, vorher #/verwaltung/fristen-erinnerungen). ?einstellungen=1 springt
-// zur Karte.
-async function renderFristenPage(query) {
-  await renderAblaufView(query);
-  // Review Welle 2 M2: nur einfügen, wenn wir noch auf dieser Seite sind.
-  if (!meState.isAdmin || !window.location.hash.startsWith("#/datenpflege/fristen")) return;
-  view.insertAdjacentHTML("beforeend", `<div class="mt-4" id="fristen-einstellungen"></div>`);
-  const el = document.getElementById("fristen-einstellungen");
-  await mountFristenEinstellungenCard(el);
-  if (query && query.get("einstellungen") === "1") el.scrollIntoView({ block: "start" });
-}
-
-async function renderTrashView() {
-  setHeaderPath(["Datenpflege", "#/datenpflege"], "Papierkorb");
-  view.innerHTML = loadingHtml("Lädt Papierkorb …");
-  let items = [];
-  try {
-    ({ items } = await api("/api/customers-deleted"));
-  } catch (err) {
-    view.innerHTML = `<div class="view-header"><div><h1>Papierkorb</h1>
-        <p class="measure muted">Gelöschte Kunden, die sich noch zurückholen lassen.</p></div></div>
-      <div class="callout callout-warn"><p>${escapeHtml(err.message)}</p></div>`;
-    return;
-  }
-  view.innerHTML = `
-    <div class="view-header"><div><h1>Papierkorb</h1>
-      <p class="measure muted">Gelöschte Kunden, die sich noch zurückholen lassen.</p></div></div>
-    ${
-      items.length === 0
-        ? `<div class="empty-state"><h2>Der Papierkorb ist leer</h2>
-             <p>Gelöschte Kunden erscheinen hier und lassen sich 30 Tage lang zurückholen. Einen Kunden löschst du auf seiner Kundenseite.</p>
-             <a class="btn btn-secondary" href="#/kunden">Zur Kundenliste</a></div>`
-        : `<ul class="rel-list">${items
-            .map(
-              (c) => `<li class="gap-3 flex-wrap rel-item">
-          <strong>${escapeHtml(c.name)}</strong>
-          <span class="text-xs muted">gelöscht ${window.stackFormat.dateTime(c.deleted_at)} · ${escapeHtml(c.deleted_by)} · ${c.device_count} Geräte · endgültig am ${window.stackFormat.date(c.purge_at)}</span>
-          <button type="button" class="ml-auto btn btn-ghost btn-sm customer-restore-btn" data-id="${c.id}" data-name="${escapeHtml(c.name)}">Wiederherstellen</button>
-        </li>`
-            )
-            .join("")}</ul>`
-    }`;
-  view.querySelectorAll(".customer-restore-btn").forEach((b) =>
-    b.addEventListener("click", async () => {
-      try {
-        await api(`/api/customers/${b.dataset.id}/restore`, { method: "POST" });
-        renderTrashView();
-      } catch (err) {
-        stackDialog.error(err.message || "Wiederherstellen fehlgeschlagen.");
-      }
-    })
-  );
-}
-
-// Abgleich: was der Kundenstamm zusammengeführt hat und in doku noch an der Quellzeile hängt
-// (Migration 019). Kein Automatismus — pro Befund eine Vorschau mit Zählung je Tabelle und eine
-// Bestätigung, in der der Name des Quellkunden abgetippt werden muss.
-async function renderReconcileView() {
-  setHeaderPath(["Datenpflege", "#/datenpflege"], "Abgleich");
-  view.innerHTML = loadingHtml("Lädt Abgleich …");
+// Datensätze übernehmen (#/uebernahme): was der Kundenstamm zusammengeführt hat und in der Dokumentation noch an der
+// Quellzeile hängt (Migration 019). Der Abgleich selbst (Befunde, App-Zustand, nicht übernommene Kunden) ist seit
+// Vereinfachung Welle 2 nur noch in customers; sein Befund „Zusammenführung nicht nachgezogen“ führt hierher. Kein
+// Automatismus — pro Befund eine Vorschau mit Zählung je Tabelle und eine Bestätigung, in der der Name des
+// Quellkunden abgetippt werden muss.
+async function renderTakeoverView() {
+  setHeaderPath("Datensätze übernehmen");
+  view.innerHTML = loadingHtml("Lädt Zusammenführungen …");
   const data = await api("/api/customers/merge-befunde");
   const findings = data.mergedSourcesWithData || [];
+  const customersUrl = window.stack && window.stack.url ? `${window.stack.url("customers")}/#/abgleich` : "";
   view.innerHTML = `
-    <div class="view-header"><div><h1>Abgleich mit dem Kundenstamm</h1>
-      <p class="measure muted">Was der Kundenstamm zusammengeführt hat und in der Dokumentation noch am bisherigen Kunden hängt.</p></div></div>
-    <p class="measure muted">
-      Führt der Kundenstamm zwei Kunden zusammen, bleiben die Datensätze in der Dokumentation beim bisherigen
-      Kunden stehen. Das ist Absicht: hinter Geräten, Dokumenten und Zugangsdaten liegen echte
-      Kundendaten, und ein automatisches Umhängen wäre nicht zurückzunehmen. Hier steht, was
-      nachzuziehen ist.
-    </p>
-    <section class="mt-4 dash-card">
-      <header class="dash-card-head"><h2>Nicht im Kundenstamm übernommen</h2>
-        <span class="${data.unadopted > 0 ? "status-warn" : "status-ok"}"><span aria-hidden="true">${data.unadopted > 0 ? "!" : "✓"}</span> ${data.unadopted}</span>
-      </header>
-      ${
-        data.unadopted === 0
-          ? `<p class="muted">Jeder Kunde in der Dokumentation hat eine Entsprechung im Kundenstamm.</p>`
-          : `<p class="muted">Diese Kunden gibt es nur lokal in der Dokumentation. Sie gehören einzeln geprüft — Namen wie „Test" oder „Kunde 1" dürfen nicht zentral angelegt werden.</p>
-             <ul class="rel-list">${(data.unadoptedNames || []).map((n) => `<li class="rel-item"><strong>${escapeHtml(n)}</strong></li>`).join("")}</ul>`
-      }
-    </section>
+    <div class="view-header"><div><h1>Datensätze übernehmen</h1>
+      <p class="measure muted">Führt der Kundenstamm zwei Kunden zusammen, bleiben Geräte, Dokumente und Zugangsdaten in der Dokumentation beim bisherigen Kunden stehen. Das ist Absicht: ein automatisches Umhängen wäre nicht zurückzunehmen. Hier steht, was nachzuziehen ist.</p></div>
+      ${customersUrl ? `<div class="view-header-actions"><a class="btn btn-ghost" href="${escapeHtml(customersUrl)}">Zum Abgleich im Kundenstamm</a></div>` : ""}
+    </div>
     <section class="mt-4 dash-card">
       <header class="dash-card-head"><h2>Zusammenführungen mit Datenbestand</h2>
         <span class="${findings.length > 0 ? "status-warn" : "status-ok"}"><span aria-hidden="true">${findings.length > 0 ? "!" : "✓"}</span> ${findings.length}</span>
@@ -2590,7 +2434,7 @@ function renderRackView(rack, devices, connections, templates) {
         ${toolsMenuHtml([
           { label: "Freien Port finden", id: "free-port-btn" },
           { label: `Kompakt: ${compact ? "An" : "Aus"}`, id: "rack-compact-btn" },
-          { label: "Änderungsverlauf", href: `#/datenpflege/verlauf/${rack.customer_id}` },
+          { label: "Änderungsverlauf", href: `#/verlauf/${rack.customer_id}` },
           { label: "QR-Code", id: "qr-btn" },
           { label: "Fotos", id: "rack-photos-btn" },
           { label: "Drucken", id: "print-btn" },
@@ -3499,16 +3343,14 @@ async function renderTemplates() {
           : templates
               .map(
                 (t) => `
-        <div class="list-row">
+        <div class="list-row" data-row-menu="doku-template" data-id="${t.id}" data-name="${escapeHtml(t.name)}">
           <div>
             <div class="name">${escapeHtml(t.name)}</div>
             <div class="meta">${TYPE_LABELS[t.type] || t.type} · ${t.height_u} HE · ${t.port_count} Ports${
                   t.sfp_port_count ? " + " + t.sfp_port_count + " SFP" : ""
                 }${t.poe ? " · PoE" : ""}</div>
           </div>
-          <div class="actions">
-            <button class="btn btn-danger" data-id="${t.id}">Löschen</button>
-          </div>
+          <div class="actions">${window.stackRowMenu.buttonHtml(`Aktionen für ${t.name}`)}</div>
         </div>
       `
               )
@@ -3516,13 +3358,21 @@ async function renderTemplates() {
       }
     </div>
   `;
-  view.querySelectorAll("[data-id]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (!await stackDialog.confirm("Vorlage wirklich löschen?")) return;
-      await api(`/api/device-templates/${btn.dataset.id}`, { method: "DELETE" });
-      renderTemplates();
-    });
-  });
+  window.stackRowMenu.define("doku-template", (row) => [
+    {
+      label: "Löschen",
+      danger: true,
+      run: async () => {
+        if (!await stackDialog.confirm(`Vorlage „${row.dataset.name}“ wirklich löschen?`, { title: "Vorlage löschen", confirmLabel: "Löschen" })) return;
+        try {
+          await api(`/api/device-templates/${row.dataset.id}`, { method: "DELETE" });
+          renderTemplates();
+        } catch (err) {
+          stackDialog.error(err.message || "Löschen fehlgeschlagen.");
+        }
+      },
+    },
+  ]);
   document.getElementById("new-template-btn").addEventListener("click", () => {
     openDialog(`
       <h2>Neue Vorlage</h2>
@@ -3837,7 +3687,7 @@ const RECORD_TYPES = [
       { name: "kundennummer", label: "Kundennummer", compact: true },
       // Erneuerungs-Erinnerung (2026-09-21): server.js setzt last_rotated_at automatisch, sobald
       // dieses Speichern ein neues Passwort enthält — GET /api/ablauf sammelt die Fälligkeit
-      // (letzte Rotation bzw. Anlage + dieses Intervall) für #/datenpflege/fristen ein.
+      // (letzte Rotation bzw. Anlage + dieses Intervall) für #/fristen ein.
       { name: "rotation_interval_days", label: "Erneuerung alle n Tage", type: "number", compact: true },
       { name: "bemerkung", label: "Bemerkung", clamp: true },
     ],
@@ -3993,7 +3843,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
           // Löschen) steht einmal im Kundenkopf; Verbindungen/Netzwerkplan sind Abschnitte im
           // Reiter Netzwerk. Der Rahmen sortiert diese Einträge in das eine Menü des Kopfs ein.
           [
-            { label: "Fristen dieses Kunden", href: `#/datenpflege/fristen?tage=90&kunde=${customerId}` },
+            { label: "Fristen dieses Kunden", href: `#/fristen?tage=90&kunde=${customerId}` },
             { label: "IP-Plan", id: "itdoku-ipplan-btn" },
             { label: "Checklisten (On-/Offboarding)", id: "itdoku-checklists-btn" },
             { label: "Drucken / Exportieren", id: "itdoku-print-btn" },
@@ -7589,7 +7439,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
 }
 
 // Die eigene Seite „Ablaufende Lizenzen" gibt es seit dem 21.09.2026 nicht mehr: sie ist in der
-// Ansicht #/datenpflege/fristen aufgegangen, die dasselbe für Lizenzen UND für die Ablauffelder der Assets
+// Ansicht #/fristen aufgegangen, die dasselbe für Lizenzen UND für die Ablauffelder der Assets
 // zeigt (assets-ui.js, renderAblaufView). /api/licenses/expiring bleibt als Endpunkt bestehen —
 // das Ablauf-Dashboard benutzt dieselbe Abfrage serverseitig weiter.
 
@@ -7632,7 +7482,7 @@ function auditRowHtml(e, showCustomer) {
   // Anfragekennung als Link auf den gefilterten Verlauf; Herkunft nur, wenn der Server sie
   // mitgibt (nur Admins, Kap. 163).
   const traceParts = [];
-  if (e.request_id) traceParts.push(`<a href="#/datenpflege/verlauf?request=${encodeURIComponent(e.request_id)}" title="Alle Einträge dieser Anfrage">Anfrage ${escapeHtml(e.request_id.slice(0, 8))}</a>`);
+  if (e.request_id) traceParts.push(`<a href="#/verlauf?request=${encodeURIComponent(e.request_id)}" title="Alle Einträge dieser Anfrage">Anfrage ${escapeHtml(e.request_id.slice(0, 8))}</a>`);
   if (e.source_ip) traceParts.push(escapeHtml(e.source_ip));
   return `<div class="list-row">
     <div>
@@ -7646,60 +7496,96 @@ function auditRowHtml(e, showCustomer) {
   </div>`;
 }
 
-// Was a flat LIMIT 300 with no way to see anything older — a "Mehr laden" button (same pattern as
-// know.emha.app's entry list) pages through offsets instead of that entries just disappearing.
-const AUDIT_LOG_PAGE_SIZE = 100;
+// Änderungsverlauf seitenweise (Vereinfachung Welle 2, P4): Filter oben (Suchtext, Gegenstand, Handlung, Zeitraum),
+// darunter eine Seite mit 50 Einträgen und Zurück/Weiter. Alles steht in der Adresse
+// (#/verlauf[/<Kunde>]?q=&entity=&action=&days=&seite=&request=), damit Seite und Filter ein Lesezeichen sind.
+const AUDIT_LOG_PAGE_SIZE = 50;
+const AUDIT_DAY_RANGES = [[0, "Gesamter Zeitraum"], [1, "Letzte 24 Stunden"], [7, "Letzte 7 Tage"], [30, "Letzte 30 Tage"], [90, "Letzte 90 Tage"]];
 
-async function renderAuditLog(customerId, requestId = "") {
+function auditHash(customerId, f, page) {
+  const p = new URLSearchParams();
+  if (f.q) p.set("q", f.q);
+  if (f.entity) p.set("entity", f.entity);
+  if (f.action) p.set("action", f.action);
+  if (f.days) p.set("days", String(f.days));
+  if (f.requestId) p.set("request", f.requestId);
+  if (page > 1) p.set("seite", String(page));
+  const qs = p.toString();
+  return `#/verlauf${customerId ? "/" + customerId : ""}${qs ? "?" + qs : ""}`;
+}
+
+async function renderAuditLog(customerId, query) {
+  const q = query instanceof URLSearchParams ? query : new URLSearchParams(typeof query === "string" && query ? { request: query } : "");
+  const f = {
+    q: (q.get("q") || "").slice(0, 100),
+    entity: (q.get("entity") || "").replace(/[^A-Za-z0-9_-]/g, ""),
+    action: (q.get("action") || "").replace(/[^A-Za-z0-9_-]/g, ""),
+    days: AUDIT_DAY_RANGES.some(([d]) => d === Number(q.get("days"))) ? Number(q.get("days")) : 0,
+    requestId: (q.get("request") || "").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64),
+  };
+  const page = Math.max(1, parseInt(q.get("seite"), 10) || 1);
   view.innerHTML = loadingHtml("Lädt Verlauf...");
-  const baseQuery = new URLSearchParams();
-  if (customerId) baseQuery.set("customer_id", customerId);
-  if (requestId) baseQuery.set("request_id", requestId);
-  const [{ entries, hasMore }, customer] = await Promise.all([
-    api(`/api/audit-log?${baseQuery}`),
+  const apiQuery = new URLSearchParams();
+  if (customerId) apiQuery.set("customer_id", customerId);
+  if (f.requestId) apiQuery.set("request_id", f.requestId);
+  for (const k of ["q", "entity", "action", "days"]) if (f[k]) apiQuery.set(k, String(f[k]));
+  apiQuery.set("offset", String((page - 1) * AUDIT_LOG_PAGE_SIZE));
+  const [{ entries, hasMore, total }, customer] = await Promise.all([
+    api(`/api/audit-log?${apiQuery}`),
     customerId ? api(`/api/customers/${customerId}`).then((r) => r.customer) : Promise.resolve(null),
   ]);
   setHeaderPath(...(customer ? [[customer.name, `#/kunden/${customerId}`], "Verlauf"] : ["Änderungsverlauf"]));
+  const filtered = !!(f.q || f.entity || f.action || f.days || f.requestId);
+  const pages = Math.max(1, Math.ceil((total || 0) / AUDIT_LOG_PAGE_SIZE));
+  const opt = (value, label, current) => `<option value="${escapeHtml(String(value))}"${String(value) === String(current) ? " selected" : ""}>${escapeHtml(label)}</option>`;
   view.innerHTML = `
     <div class="view-header">
       <div>
-        ${
-          customer
-            ? `<div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(
-                customer.name
-              )}</a></div><h1>Verlauf</h1>`
-            : `<div class="crumb"><a href="#/kunden">Kunden</a></div><h1>Änderungsverlauf</h1>`
-        }
+        ${customer ? `<div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div><h1>Verlauf</h1>` : `<h1>Änderungsverlauf</h1>`}
+        <p class="measure muted">Wer hat wann was geändert — einschließlich aufgedeckter Passwörter${customer ? " bei diesem Kunden" : ""}.</p>
       </div>
     </div>
-    ${
-      requestId
-        ? `<p class="muted audit-filter">Gefiltert nach Anfrage <code>${escapeHtml(requestId)}</code> ·
-             <a href="#/datenpflege/verlauf${customerId ? "/" + customerId : ""}">alle Einträge</a></p>`
-        : ""
-    }
+    <form class="toolbar" id="audit-filter" role="search">
+      <label for="audit-q" class="sr-only">Suchtext</label>
+      <input id="audit-q" type="search" placeholder="Suche nach Name, Person, Notiz" value="${escapeHtml(f.q)}" maxlength="100">
+      <label for="audit-entity" class="sr-only">Gegenstand</label>
+      <select id="audit-entity">${opt("", "Alle Gegenstände", f.entity)}${Object.entries(AUDIT_ENTITY_LABELS).map(([k, l]) => opt(k, l, f.entity)).join("")}</select>
+      <label for="audit-action" class="sr-only">Handlung</label>
+      <select id="audit-action">${opt("", "Alle Handlungen", f.action)}${Object.entries(AUDIT_ACTION_LABELS).map(([k, l]) => opt(k, l, f.action)).join("")}</select>
+      <label for="audit-days" class="sr-only">Zeitraum</label>
+      <select id="audit-days">${AUDIT_DAY_RANGES.map(([d, l]) => opt(d, l, f.days)).join("")}</select>
+      ${filtered ? `<a class="btn btn-ghost btn-sm" href="${auditHash(customerId, {}, 1)}">Filter zurücksetzen</a>` : ""}
+    </form>
+    ${f.requestId ? `<p class="muted audit-filter">Gefiltert nach Anfrage <code>${escapeHtml(f.requestId)}</code></p>` : ""}
+    <p class="muted" role="status">${total} ${total === 1 ? "Eintrag" : "Einträge"}${filtered ? " (gefiltert)" : ""}${total > AUDIT_LOG_PAGE_SIZE ? ` · Seite ${page} von ${pages}` : ""}</p>
     ${
       entries.length === 0
-        ? `<p class="muted">${requestId ? "Zu dieser Anfrage gibt es keine Einträge." : "Noch keine Änderungen protokolliert."}</p>`
-        : `<div class="list" id="audit-list">${entries.map((e) => auditRowHtml(e, !customer)).join("")}</div>
-           <button type="button" class="btn btn-ghost load-more-btn ${hasMore ? "" : "hidden"}" id="audit-load-more">Mehr laden</button>`
+        ? `<p class="muted">${filtered ? "Zu diesem Filter gibt es keine Einträge." : "Noch keine Änderungen protokolliert."}</p>`
+        : `<div class="list" id="audit-list">${entries.map((e) => auditRowHtml(e, !customer)).join("")}</div>`
+    }
+    ${
+      page > 1 || hasMore
+        ? `<nav class="toolbar mt-3" aria-label="Seiten des Verlaufs">
+             ${page > 1 ? `<a class="btn btn-ghost" href="${auditHash(customerId, f, page - 1)}">Zurück</a>` : `<span class="btn btn-ghost" aria-disabled="true">Zurück</span>`}
+             <span class="muted">Seite ${page} von ${pages}</span>
+             ${hasMore ? `<a class="btn btn-ghost" href="${auditHash(customerId, f, page + 1)}">Weiter</a>` : `<span class="btn btn-ghost" aria-disabled="true">Weiter</span>`}
+           </nav>`
+        : ""
     }
   `;
-  const loadMoreBtn = document.getElementById("audit-load-more");
-  if (loadMoreBtn) {
-    let offset = entries.length;
-    loadMoreBtn.addEventListener("click", async () => {
-      loadMoreBtn.disabled = true;
-      const moreQuery = new URLSearchParams(baseQuery);
-      moreQuery.set("offset", String(offset));
-      const url = `/api/audit-log?${moreQuery}`;
-      const more = await api(url);
-      document.getElementById("audit-list").insertAdjacentHTML("beforeend", more.entries.map((e) => auditRowHtml(e, !customer)).join(""));
-      offset += more.entries.length;
-      loadMoreBtn.classList.toggle("hidden", !more.hasMore);
-      loadMoreBtn.disabled = false;
-    });
-  }
+  // Filter übernehmen: Auswahl sofort, Suchtext mit Enter (Seite beginnt wieder bei 1).
+  const form = document.getElementById("audit-filter");
+  const apply = () => {
+    window.location.hash = auditHash(customerId, {
+      q: document.getElementById("audit-q").value.trim(),
+      entity: document.getElementById("audit-entity").value,
+      action: document.getElementById("audit-action").value,
+      days: Number(document.getElementById("audit-days").value) || 0,
+      requestId: f.requestId,
+    }, 1);
+  };
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); apply(); });
+  ["audit-entity", "audit-action", "audit-days"].forEach((id) => document.getElementById(id).addEventListener("change", apply));
 }
 
 // Erst routen, wenn auch die nach app.js eingebundenen Dateien (documents-ui.js … completeness-ui.js)

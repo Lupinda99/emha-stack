@@ -85,12 +85,19 @@ test("Unbekannte Kunden-Adresse: einmal geprüft, bevor die Teilansichten laden"
   assert.match(src, /!knownCustomerIds\.has\(parts\[1\]\)/);
 });
 
-test("Datenpflege: Krümel wird nie neben die Überschrift in den Flex-Kopf gesetzt", () => {
-  const src = read("public", "app.js");
+test("Dokumentations-Einstellungen: Krümel wird nie neben die Überschrift in den Flex-Kopf gesetzt (Audit B, P1)", () => {
+  const src = read("public", "doku-settings-ui.js");
   assert.match(src, /if \(h1\.parentElement === head\) \{/);
-  for (const title of ["Papierkorb", "Abgleich mit dem Kundenstamm", "Geräte-Vorlagen"]) {
-    assert.match(src, new RegExp(`<div class="view-header">\\s*<div><h1>${title}</h1>`), title);
-  }
+  // Jede Einstellungsseite hat Kopf mit H1 im Innen-<div> — der Krümel wird dort davorgesetzt.
+  const app = read("public", "app.js");
+  assert.match(app, /<div class="view-header">\s*<div><h1>Geräte-Vorlagen<\/h1>/);
+  assert.match(read("public", "assets-ui.js"), /<div class="view-header">\s*<div>\s*<div class="crumb"><a href="#\/kunden">Kunden<\/a><\/div>\s*<h1>Asset-Typen<\/h1>/);
+});
+
+test("Geräte-Vorlagen: Zeilenmenü ⋯ statt rotem Löschen-Knopf (Audit B, P3)", () => {
+  const app = read("public", "app.js");
+  assert.match(app, /stackRowMenu\.define\("doku-template"/);
+  assert.doesNotMatch(app, /<button class="btn btn-danger" data-id="\$\{t\.id\}">Löschen<\/button>/);
 });
 
 test("Begriffe: kein sichtbares „Globale RMM-Einstellungen“ oder „RMM / Konfiguration“ mehr in der Oberfläche", () => {

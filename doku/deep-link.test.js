@@ -52,8 +52,8 @@ test("planDeepLink: /zugangsdaten öffnet den vorhandenen Reiter der IT-Dokument
 });
 
 test("planDeepLink: /ablauf behält die bestehende kunde=-Form (Z5: `kunde=` bleibt)", () => {
-  // Navigations-Umbau: Abläufe liegen unter Datenpflege › Fristen (kunde= bleibt).
-  assert.equal(planDeepLink("/ablauf", `?customer=${UUID}`, "").toHash(9), "/datenpflege/fristen?kunde=9");
+  // Navigations-Umbau: Abläufe heißen Fristen (#/fristen) (kunde= bleibt).
+  assert.equal(planDeepLink("/ablauf", `?customer=${UUID}`, "").toHash(9), "/fristen?kunde=9");
 });
 
 test("planDeepLink: uuid an einer Route mit Kunde im Pfad merkt nur den Kontext", () => {

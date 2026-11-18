@@ -113,13 +113,15 @@ In der [Dokumentation](app:doku) steht links eine **Seitenleiste**. Sie bringt d
 | **RMM-Einstellungen** | allem, was im RMM für alle Kunden gilt (Richtlinien, Checks, Skripte …), in sechs Reitern |
 | **Favoriten** | den Kunden und Geräten, die du mit dem **Stern** markiert hast |
 | **Zuletzt besucht** | den zehn Kunden und Geräten, die du zuletzt geöffnet hast, neueste oben |
-| **Datenpflege** | ganz unten: Fristen, Änderungsverlauf, Papierkorb und die übrigen Pflegelisten |
+| **Fristen** | allem, was bei allen Kunden demnächst abläuft (Lizenzen, Garantien, Zugangsdaten, Ablauffelder) |
+| **Änderungsverlauf** | ganz unten: wer wann was geändert hat, seitenweise mit Filtern oben |
+| **Dokumentations-Einstellungen** | ganz unten: Asset-Typen, Geräte-Vorlagen und Fristen-Erinnerungen |
 
 - **Stern**: Er steht im Kopf jeder Kundenseite und jeder Geräteseite, gleich hinter dem Namen. Ein Klick nimmt den Kunden oder das Gerät in die Favoriten auf („Zu Favoriten“), ein zweiter Klick nimmt ihn wieder heraus („Aus Favoriten entfernen“). Es passen höchstens 100 Favoriten hinein.
 - Favoriten und „Zuletzt besucht“ gehören dir und liegen auf dem Server: Du findest sie an jedem Rechner und in jedem Browser wieder. Die beiden Überschriften klappen einzeln auf und zu.
 - **Einklappen**: Der Pfeil ganz unten in der Leiste macht sie schmal (nur Symbole) und wieder breit. Die Wahl gilt für dein Konto. Hast du nie selbst umgeschaltet, ist die Leiste in Fenstern unter 1320 Pixel Breite eingeklappt, damit breite Tabellen Platz haben. Auch **Favoriten** und **Zuletzt besucht** stehen in der schmalen Leiste als Symbol da (der Name steht im Hinweistext); ein Klick darauf klappt die Leiste aus und öffnet die Gruppe.
 - **Auf dem Handy** (unter 900 Pixel Breite) ist die Leiste eine **Schublade**: Der Knopf mit den drei Strichen ganz links in der Kopfleiste („Navigation öffnen“) schiebt sie auf. Ein Klick auf einen Eintrag, ein Klick daneben oder <kbd>Esc</kbd> schließt sie wieder.
-- **Rechte**: Ohne das Recht „RMM ansehen“ zeigt die Leiste nur Kunden, Favoriten, Zuletzt besucht und Datenpflege.
+- **Rechte**: Ohne das Recht „RMM ansehen“ zeigt die Leiste nur Kunden, Fristen, Favoriten, Zuletzt besucht, Änderungsverlauf und Dokumentations-Einstellungen.
 
 Die RMM-Seiten und alles unter einem Kunden nutzen die **volle Bildschirmbreite**; ab etwa 1180 Pixel Breite scrollen die Spalten einzeln, Kopf und Reiter bleiben stehen. Die Kundenliste und die Datenpflege bleiben so schmal wie bisher.
 

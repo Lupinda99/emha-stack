@@ -6711,7 +6711,8 @@ app.get("/api/search", async (req, res) => {
 
 // --- Audit log ---
 
-const AUDIT_LOG_PAGE_SIZE = 100;
+// Seitenweise (Vereinfachung Welle 2, P4): 50 je Seite, Filter Suchtext, Gegenstand, Handlung und Zeitraum.
+const AUDIT_LOG_PAGE_SIZE = 50;
 
 app.get("/api/audit-log", async (req, res) => {
   const customerId = req.query.customer_id ? parseInt(req.query.customer_id, 10) : null;
@@ -6721,9 +6722,23 @@ app.get("/api/audit-log", async (req, res) => {
   const params = [];
   if (customerId) { params.push(customerId); where.push(`customer_id = $${params.length}`); }
   if (requestId) { params.push(requestId); where.push(`request_id = $${params.length}`); }
+  // Filter oben auf der Seite: Gegenstand (entity_type), Handlung (action), Suchtext, Zeitraum in Tagen.
+  const entity = String(req.query.entity || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (entity) { params.push(entity); where.push(`entity_type = $${params.length}`); }
+  const actionFilter = String(req.query.action || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (actionFilter) { params.push(actionFilter); where.push(`action = $${params.length}`); }
+  const text = String(req.query.q || "").trim().slice(0, 100);
+  if (text) {
+    params.push(`%${text.replace(/[\\%_]/g, "\\$&")}%`);
+    where.push(`(entity_name ILIKE $${params.length} OR detail ILIKE $${params.length} OR actor ILIKE $${params.length} OR customer_name ILIKE $${params.length})`);
+  }
+  const days = parseInt(req.query.days, 10);
+  if (days > 0 && days <= 3650) { params.push(days); where.push(`created_at >= now() - ($${params.length} || ' days')::interval`); }
   // Ohne rmm.view keine RMM-Einträge (Befund F1, Nachzug rp): dieselbe Regel wie der Verlauf der Geräteseite.
   const rmmFilter = deviceAudit.feedWhere({ rmm: hasPermission(req, "rmm.view") });
   if (rmmFilter) where.push(rmmFilter);
+  const whereSql = where.length ? "WHERE " + where.join(" AND ") : "";
+  const { rows: [{ n: total }] } = await pool.query(`SELECT count(*)::int AS n FROM audit_log ${whereSql}`, params);
   params.push(AUDIT_LOG_PAGE_SIZE, offset);
   const { rows } = await pool.query(
     `SELECT * FROM audit_log ${where.length ? "WHERE " + where.join(" AND ") : ""}
@@ -6732,7 +6747,7 @@ app.get("/api/audit-log", async (req, res) => {
   );
   // source_ip nur fuer Admins (Kap. 163: Herkunftsdaten sind personenbeziehbar).
   if (!isAdminReq(req)) for (const r of rows) r.source_ip = "";
-  res.json({ entries: rows, hasMore: rows.length === AUDIT_LOG_PAGE_SIZE });
+  res.json({ entries: rows, hasMore: offset + rows.length < total, total, pageSize: AUDIT_LOG_PAGE_SIZE, offset });
 });
 
 // --- Ops assistant ---

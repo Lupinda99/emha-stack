@@ -1015,7 +1015,7 @@ function renderCustomerActivity(customerId, query) { return ovRenderCustomer("ac
 // query: Art und Zeitraum aus der Adresse der Geräteseite (#/kunden/:id/geraete/:dev/aktivitaeten?kind=…&days=…); name: für den CSV-Dateinamen.
 function renderDeviceActivity(host, customerId, deviceKey, query, name) {
   return ovMountActivity(host, window.dokuOverview.scopeOf(customerId, deviceKey), query || null, {
-    cardLink: { href: `#/datenpflege/verlauf/${customerId}`, label: "Alle Änderungen des Kunden" },
+    cardLink: { href: `#/verlauf/${customerId}`, label: "Alle Änderungen des Kunden" },
     exportName: name || "",
   });
 }

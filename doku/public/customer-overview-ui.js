@@ -186,7 +186,7 @@ function coDocuCardHtml({ customerId, counts, expiring, deviceRows = null, sugge
   const runState = overdue > 0
     ? ` <span class="status-fail"><span aria-hidden="true">✕</span> ${overdue} davon abgelaufen</span>`
     : e.total > 0 ? ` <span class="status-warn"><span aria-hidden="true">!</span> nichts überfällig</span>` : note("nichts in Sicht");
-  rows.push([`Abläufe in ${e.days} Tagen`, `${link(`#/datenpflege/fristen?tage=${e.days}&kunde=${id}`, e.total)}${runState}`]);
+  rows.push([`Abläufe in ${e.days} Tagen`, `${link(`#/fristen?tage=${e.days}&kunde=${id}`, e.total)}${runState}`]);
   return `<section class="card" id="co-docu">
     <div class="card-head"><h2>Dokumentation</h2><span class="card-meta" id="co-docu-level"></span></div>
     <div id="co-completeness"><p class="muted text-sm m-0">Lädt Reifegrad …</p></div>
@@ -294,7 +294,7 @@ function coRecentCardHtml(customerId, recent) {
         <span class="dash-list-main">${coRecentText(e)}</span>
         <span class="dash-list-meta muted">${window.stackFormat.dateTimeSeconds(e.created_at)} · ${escapeHtml(e.actor)}</span>
       </li>`).join("")}</ul>`;
-  return `<section class="card"><div class="card-head"><h2>Letzte Änderungen</h2><span class="card-meta"><a href="#/datenpflege/verlauf/${customerId}">Verlauf</a></span></div>${body}</section>`;
+  return `<section class="card"><div class="card-head"><h2>Letzte Änderungen</h2><span class="card-meta"><a href="#/verlauf/${customerId}">Verlauf</a></span></div>${body}</section>`;
 }
 
 // --- Seite ---------------------------------------------------------------------------------------------

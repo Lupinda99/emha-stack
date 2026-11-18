@@ -155,7 +155,7 @@ async function renderAssetsSection(container, customerId) {
                </button>`
             : ""
         }
-        ${meState.isAdmin && !itDokuHost ? `<a class="btn btn-ghost btn-sm" href="#/datenpflege/asset-typen">Asset-Typen verwalten</a>` : ""}
+        ${meState.isAdmin && !itDokuHost ? `<a class="btn btn-ghost btn-sm" href="#/einstellungen/asset-typen">Asset-Typen verwalten</a>` : ""}
       </aside>
       <div class="doc-main">
         <div class="toolbar doc-toolbar">
@@ -227,7 +227,7 @@ async function renderAssetsSection(container, customerId) {
       items: [
         writable && { label: "Asset anlegen", run: () => openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload) },
         activeType && !state.showDeleted && can("doku.export") && { label: `${activeType.name} als CSV`, href: `/api/customers/${customerId}/assets/export.csv?type=${activeType.id}`, download: true },
-        meState.isAdmin && { label: "Asset-Typen verwalten", href: "#/datenpflege/asset-typen" },
+        meState.isAdmin && { label: "Asset-Typen verwalten", href: "#/einstellungen/asset-typen" },
       ],
     });
   }
@@ -495,7 +495,7 @@ function drawAssetPage(data) {
   actions.innerHTML = `
     ${toolsMenuHtml([
       ...(can("doku.export") ? [{ label: "Alle Assets dieser Art als CSV", href: `/api/customers/${asset.customer_id}/assets/export.csv?type=${type.id}` }] : []),
-      { label: "Abläufe dieses Kunden", href: `#/datenpflege/fristen?kunde=${asset.customer_id}` },
+      { label: "Fristen dieses Kunden", href: `#/fristen?kunde=${asset.customer_id}` },
       ...(canEdit ? [{ label: "Löschen", id: "asset-delete-btn", danger: true }] : []),
       ...(meState.canWrite && asset.deleted_at ? [{ label: "Wiederherstellen", id: "asset-restore-page-btn" }] : []),
     ])}
@@ -855,13 +855,13 @@ function openRelationDialog(anchor, onDone) {
 }
 
 // ============================================================================
-// Ablauf-Dashboard (#/datenpflege/fristen)
+// Ablauf-Dashboard (#/fristen)
 // ============================================================================
 
 const ABLAUF_RANGES = [30, 60, 90, 180, 365];
 
 async function renderAblaufView(query) {
-  setHeaderPath("Abläufe");
+  setHeaderPath("Fristen");
   view.innerHTML = loadingHtml("Lädt Abläufe...");
 
   const days = ABLAUF_RANGES.includes(Number(query.get("tage"))) ? Number(query.get("tage")) : 90;
@@ -886,13 +886,13 @@ async function renderAblaufView(query) {
   view.innerHTML = `
     <div class="view-header">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a></div>
-        <h1>Abläufe</h1>
+        <h1>Fristen</h1>
         <p class="mt-1 mb-0 mx-0 muted">
           Alles, was in den nächsten ${days} Tagen abläuft oder schon abgelaufen ist — Ablauffelder der Assets,
           Ablaufdaten der Lizenzen, fällige Erneuerungen von Zugangsdaten und das Garantieende der Geräte, über alle Kunden.
         </p>
       </div>
+      ${meState.isAdmin ? `<div class="view-header-actions"><a class="btn btn-ghost" href="#/einstellungen/fristen">Erinnerungen einstellen</a></div>` : ""}
     </div>
 
     <form class="toolbar ablauf-filter" id="ablauf-filter">
@@ -919,18 +919,18 @@ async function renderAblaufView(query) {
     </form>
 
     <div class="kpi-grid">
-      ${kpiTileHtml({ label: "Insgesamt", value: data.items.length, href: "#/datenpflege/fristen", sub: `in ${days} Tagen` })}
+      ${kpiTileHtml({ label: "Insgesamt", value: data.items.length, href: "#/fristen", sub: `in ${days} Tagen` })}
       ${kpiTileHtml({
         label: "Abgelaufen",
         value: overdue,
-        href: "#/datenpflege/fristen",
+        href: "#/fristen",
         sub: overdue > 0 ? "sofort ansehen" : "nichts überfällig",
         tone: overdue > 0 ? "danger" : "",
       })}
       ${kpiTileHtml({
         label: "Nächste 30 Tage",
         value: soon,
-        href: "#/datenpflege/fristen?tage=30",
+        href: "#/fristen?tage=30",
         sub: soon > 0 ? "läuft demnächst ab" : "nichts in Sicht",
         tone: soon > 0 ? "warn" : "",
       })}
@@ -979,7 +979,7 @@ async function renderAblaufView(query) {
     if (k) p.set("kunde", k);
     const a = document.getElementById("ablauf-art").value;
     if (a) p.set("art", a);
-    window.location.hash = `/datenpflege/fristen?${p.toString()}`;
+    window.location.hash = `/fristen?${p.toString()}`;
   }
   ["ablauf-tage", "ablauf-kunde", "ablauf-art"].forEach((id) =>
     document.getElementById(id).addEventListener("change", applyFilter)
@@ -988,7 +988,7 @@ async function renderAblaufView(query) {
 }
 
 // ============================================================================
-// Asset-Typen verwalten (#/datenpflege/asset-typen) — nur Administratoren
+// Asset-Typen verwalten (#/einstellungen/asset-typen) — nur Administratoren
 // ============================================================================
 
 async function renderAssetTypesView() {
@@ -1007,7 +1007,7 @@ async function renderAssetTypesView() {
         </p>
       </div>
       <div class="cluster">
-        <a class="btn btn-ghost" href="#/datenpflege/fristen">Abläufe</a>
+        <a class="btn btn-ghost" href="#/fristen">Fristen</a>
         ${data.canEdit ? `<button type="button" class="btn btn-primary" id="asset-type-new">+ Neuer Typ</button>` : ""}
       </div>
     </div>
