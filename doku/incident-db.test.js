@@ -16,6 +16,9 @@ if (!enabled) {
   process.env.DOMAIN = "emha.test";
   process.env.REMOTE_HOST = "remote.emha.test";
   process.env.TICKETS_URL = "http://tickets.test:3000";
+  // Seit vf-w3b-auth ist der Pflichten-Client mit Dienst-Schlüssel aktiv: emergency gibt es hier
+  // nicht, die Verbindung soll sofort scheitern statt bis zum Zeitlimit zu hängen.
+  process.env.EMERGENCY_URL = "http://127.0.0.1:9";
   require("@emha/stack-core/service-auth-testkit").install("doku");
   delete process.env.PUBLIC_BASE_URL;
   delete process.env.INCIDENT_ALLOW_HOSTS;
