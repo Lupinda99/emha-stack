@@ -9,7 +9,6 @@ const { setup, caller, listen, AUTH } = require("./helper");
 setup("customers-backbone-");
 process.env.DOMAIN = "beispiel.test";
 process.env.CONSOLE_PROXY_SECRET = "console-geheim";
-require("@emha/stack-core/service-auth-testkit").on("customers", "tickets", "settings", "know", "runbooks", "emergency", "share", "status");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const events = require("../lib/console/events");

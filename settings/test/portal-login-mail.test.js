@@ -8,7 +8,6 @@ const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-portal-mail-");
-require("@emha/stack-core/service-auth-testkit").on("settings", "customers", "tickets", "know", "runbooks", "emergency", "share", "status");
 const { createApp } = require("../server");
 
 const directory = H.fakeDirectory({

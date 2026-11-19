@@ -13,7 +13,6 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-portal-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "settings", "know", "runbooks", "emergency", "share", "status");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 process.env.BRAND_NAME = "Beispiel IT";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";

@@ -11,7 +11,6 @@ const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH, USER } = require("./helper");
 
 setup("customers-portal-sections-");
-require("@emha/stack-core/service-auth-testkit").on("customers", "tickets", "settings", "know", "runbooks", "emergency", "share", "status");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");

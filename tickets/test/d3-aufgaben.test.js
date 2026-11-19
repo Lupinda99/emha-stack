@@ -17,7 +17,6 @@ process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
 process.env.SETTINGS_URL = "http://127.0.0.1:3572";
 process.env.API_RATE_MAX = "1000";
-require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "settings", "know", "runbooks", "emergency", "share", "status");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];
 

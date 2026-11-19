@@ -14,7 +14,6 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-report-files-"));
 delete process.env.TICKETS_REPORTS_DIR;
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "settings", "know", "runbooks", "emergency", "share", "status");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 delete process.env.TICKETS_SMTP_HOST;
 
