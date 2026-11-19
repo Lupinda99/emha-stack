@@ -19,7 +19,7 @@ function pair() {
 const K = { sites: pair(), customers: pair(), tickets: pair() };
 process.env.SERVICE_KEY_SITES = K.sites.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(',');
-const sa = require('../../lib/service-auth');
+const sa = require('@emha/stack-core/service-auth');
 const { createApp } = require('../../lib/app');
 const T = (iss, aud = 'sites') => ({ 'X-Service-Token': sa.signServiceToken({ iss, aud, env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: K[iss].priv } }) });
 

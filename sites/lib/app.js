@@ -2,12 +2,12 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const serviceAuth = require('./service-auth');
+const serviceAuth = require('@emha/stack-core/service-auth');
 const { slugFromHost, loadRegistry, getEntry, endsWithSuffix, findCustomDomain } = require('./registry');
 const { createVerifyCache, parseBasicAuth } = require('./auth');
 const { createFailureLimiter } = require('./ratelimit');
 const { createFormTokens } = require('./formtoken');
-const { sendMail } = require('./stack-mail');
+const { sendMail } = require('@emha/stack-core/stack-mail');
 const inbox = require('./inbox');
 const attention = require('./attention');
 
