@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
-const app = read("public/app.js");
+const app = require("../test/app-source").appSource();
 const page = read("public/device-page-ui.js");
 const table = read("public/device-table-ui.js");
 const fnBody = (src, name) => {

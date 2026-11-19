@@ -33,7 +33,7 @@ test("Monatsberichte sind keine Einstellung mehr: nicht in der Gliederung, dafü
   const keys = groups(ALL).flatMap((g) => g.items).map((i) => i.key);
   assert.ok(!keys.includes("monatsberichte"));
   assert.match(read("public", "rmm-fleet-ui.js"), /\{ key: "berichte", label: "Berichte", href: "#\/rmm\/monatsberichte" \}/);
-  assert.match(read("public", "app.js"), /parts\[1\] === "monatsberichte"\) return dispatchRoute\(withRmmTabs\("berichte"/);
+  assert.match(require("./test/app-source").appSource(), /parts\[1\] === "monatsberichte"\) return dispatchRoute\(withRmmTabs\("berichte"/);
 });
 
 test("Jeder Eintrag hat eine eigene Adresse, einen Einleitungssatz und keinen Namen mit „Konfiguration“ oder „Globale“", () => {
@@ -80,7 +80,7 @@ test("Funktionsschalter: Notaus-Stufen und übrige Schalter getrennt, geplante b
 });
 
 test("Unbekannte Kunden-Adresse: einmal geprüft, bevor die Teilansichten laden", () => {
-  const src = read("public", "app.js");
+  const src = require("./test/app-source").appSource();
   assert.match(src, /const knownCustomerIds = new Set\(\);/);
   assert.match(src, /!knownCustomerIds\.has\(parts\[1\]\)/);
 });
@@ -89,13 +89,13 @@ test("Dokumentations-Einstellungen: Krümel wird nie neben die Überschrift in d
   const src = read("public", "doku-settings-ui.js");
   assert.match(src, /if \(h1\.parentElement === head\) \{/);
   // Jede Einstellungsseite hat Kopf mit H1 im Innen-<div> — der Krümel wird dort davorgesetzt.
-  const app = read("public", "app.js");
+  const app = require("./test/app-source").appSource();
   assert.match(app, /<div class="view-header">\s*<div><h1>Geräte-Vorlagen<\/h1>/);
   assert.match(read("public", "assets-ui.js"), /<div class="view-header">\s*<div>\s*<div class="crumb"><a href="#\/kunden">Kunden<\/a><\/div>\s*<h1>Asset-Typen<\/h1>/);
 });
 
 test("Geräte-Vorlagen: Zeilenmenü ⋯ statt rotem Löschen-Knopf (Audit B, P3)", () => {
-  const app = read("public", "app.js");
+  const app = require("./test/app-source").appSource();
   assert.match(app, /stackRowMenu\.define\("doku-template"/);
   assert.doesNotMatch(app, /<button class="btn btn-danger" data-id="\$\{t\.id\}">Löschen<\/button>/);
 });

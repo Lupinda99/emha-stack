@@ -134,7 +134,20 @@
   <!-- Filter „Kundengruppe“ (Mehrfachauswahl, reine Logik + mount, customer-groups-ui.test.js). Vor app.js. -->
   <script src="/customer-groups-ui.js?v=__BUILD__"></script>
   <script src="/customer-list.js?v=__BUILD__"></script>
+  <!-- Die App selbst (Vereinfachung Welle 3, M7: früher eine app.js mit 9 000 Zeilen): klassische Skripte im
+       selben globalen Gültigkeitsbereich, genau in dieser Reihenfolge. app.js ist der Kern (api, Dialog,
+       Router), app-audit.js startet die App (route() nach DOMContentLoaded), rmm.js ist der RMM-Teil.
+       „Nach app.js" in den Hinweisen unten heißt: nach diesem ganzen Block. -->
   <script src="/app.js?v=__BUILD__"></script>
+  <script src="/app-customers.js?v=__BUILD__"></script>
+  <script src="/app-racks.js?v=__BUILD__"></script>
+  <script src="/app-itdoku.js?v=__BUILD__"></script>
+  <script src="/app-itdoku-tabs.js?v=__BUILD__"></script>
+  <script src="/app-records.js?v=__BUILD__"></script>
+  <script src="/app-import.js?v=__BUILD__"></script>
+  <script src="/app-audit.js?v=__BUILD__"></script>
+  <script src="/app-devices.js?v=__BUILD__"></script>
+  <script src="/rmm.js?v=__BUILD__"></script>
   <!-- Seitenleiste, Favoriten, Verlauf, Stern, volle Breite (Ninja-Rahmen 2026-09-30). Nach app.js (api, can,
        loadMe, escapeHtml) und work-shell-map.js. -->
   <script src="/work-shell-ui.js?v=__BUILD__"></script>

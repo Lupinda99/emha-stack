@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const app = fs.readFileSync(path.join(__dirname, "public", "app.js"), "utf8");
+const app = require("./test/app-source").appSource();
 const from = app.indexOf("function agentDownloadButtons(");
 const to = app.indexOf("// Ablehnende Prüfung im Browser, bevor etwas abgeschickt wird");
 assert.ok(from > 0 && to > from, "Quelltext der Agent-Karte nicht gefunden");

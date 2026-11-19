@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const pub = (f) => fs.readFileSync(path.join(__dirname, "public", f), "utf8");
-const app = pub("app.js");
+const app = require("./test/app-source").appSource();
 
 test("B4/E1: Download-Links auf /api/ laufen über fetch, Fehler erscheinen als Meldung statt als Datei", () => {
   assert.match(app, /async function downloadFile\(url\)/);
@@ -62,7 +62,7 @@ test("C: Rückfragen vor Test senden, Ausnahme entfernen, Beziehung entfernen, S
     ["rmm-notify-ui.js", /data-test\]"\)[\s\S]{0,700}stackDialog\.confirm/],
     ["rmm-checks-ui.js", /data-ovr-del\]"\)[\s\S]{0,500}stackDialog\.confirm/],
     ["assets-ui.js", /rel-remove-btn"\)[\s\S]{0,900}stackDialog\.confirm/],
-    ["app.js", /relation-delete-btn"\)[\s\S]{0,500}stackDialog\.confirm/],
+    ["app-records.js", /relation-delete-btn"\)[\s\S]{0,500}stackDialog\.confirm/],
     ["rmm-automation-ui.js", /\[data-archive\]"\)[\s\S]{0,500}stackDialog\.confirm/],
     ["rmm-device-ui.js", /\[data-reboot\]"\)[\s\S]{0,800}stackDialog\.confirm/],
   ];

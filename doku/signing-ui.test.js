@@ -210,7 +210,7 @@ test("Navigation: der Eintrag Signierschlüssel steht nur mit dem Recht Skripte 
 });
 
 test("Direktaufruf einer Route, die mit 403 endet: dispatchRoute meldet den Fehler schon — der Start reicht ihn nicht als „ungefangen“ weiter", () => {
-  const app = fs.readFileSync(path.join(__dirname, "public", "app.js"), "utf8");
+  const app = require("./test/app-source").appSource();
   // route() liefert dasselbe Versprechen, an dem dispatchRoute .catch hängt; ein `.then(() => route())` gäbe es an die Kette
   // ohne Fänger zurück („Uncaught (in promise) Error: Dafür fehlt das Recht.“ beim Direktaufruf).
   assert.match(app, /Promise\.all\(\[loadMe\(\), domReady\]\)\.then\(\(\) => \{ route\(\); \}\);/);

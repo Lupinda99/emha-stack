@@ -308,7 +308,7 @@ test("rmmLockTitle: Titel jeder RMM-Ansicht und der Kundenreiter, die rmm.view v
   }
   assert.equal(rmmLockTitle(undefined), null);
   // Jede Seite unter #/rmm, die app.js kennt, hat einen eigenen Titel (nicht nur den Rückfall).
-  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "public", "app.js"), "utf8");
+  const src = require("./test/app-source").appSource();
   const keys = new Set([...src.matchAll(/parts\[0\] === "rmm"[^\n]*?parts\[1\] === "([a-z-]+)"/g)].map((m) => m[1]));
   assert.ok(keys.size >= 15, "die Routen unter #/rmm wurden gefunden");
   for (const k of keys) assert.notEqual(t("rmm/" + k), "RMM", `rmm/${k} hat einen Titel`);

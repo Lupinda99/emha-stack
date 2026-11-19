@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+const app = require("../test/app-source").appSource();
 const deep = require("../public/deep-link.js");
 
 test("Kachel „Offene Alarme“ zeigt auf die Route /alarme, und die gibt es als Kunde › RMM › Alarme", () => {

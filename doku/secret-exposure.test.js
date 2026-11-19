@@ -133,7 +133,7 @@ test("Registry, Historien-Ziele und Test-Registry passen zu server.js", () => {
 });
 
 test("Oberfläche: kein Passwort aus Listendaten, jedes Auge mit Abruf-URL", () => {
-  for (const file of ["public/app.js", "public/device-file-ui.js"]) {
+  for (const file of [...require("./test/app-source").appFiles(), "public/device-file-ui.js"]) {
     const src = read(file);
     // Früher: resolveValue las den Klartext aus dem Listeneintrag.
     assert.ok(!/\?\.passwort \|\| ""|item\.passwort;|d\.passwort \|\| ""/.test(src), `${file}: liest ein Passwort aus Listendaten`);

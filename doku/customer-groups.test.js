@@ -204,7 +204,7 @@ test("Chips: Zustand als Zeichen und Wort, nicht nur Farbe; leer ohne Gruppen; H
 test("Oberfläche: Filter in Kundenliste, RMM › Kunden und Geräteliste; Skript vor app.js", () => {
   const html = read("public", "index.html");
   assert.ok(html.indexOf("/customer-groups-ui.js") > 0 && html.indexOf("/customer-groups-ui.js") < html.indexOf("/app.js"));
-  const app = read("public", "app.js");
+  const app = require("./test/app-source").appSource();
   assert.match(app, /id="kunden-groups"/);
   assert.match(app, /label: "Kundengruppe"/);
   assert.match(app, /filterRows\(rows, kundenGroupSel/);

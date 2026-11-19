@@ -146,7 +146,7 @@ test("Leerzustände sagen, was fehlt, mit Wort", () => {
 });
 
 test("Einbindung: Route, Skript, Seitenleiste, Sperrtitel, Deep-Link aus dem Kundenstamm", () => {
-  assert.match(read("app.js"), /parts\[1\] === "abgleich"[^\n]*renderRmmReconcile\(query\)/);
+  assert.match(require("./test/app-source").appSource(), /parts\[1\] === "abgleich"[^\n]*renderRmmReconcile\(query\)/);
   assert.match(read("index.html"), /<script src="\/rmm-reconcile-ui\.js\?v=[^"]+"><\/script>/);
   const html = read("index.html");
   assert.ok(html.indexOf("/rmm-reconcile-ui.js") > html.indexOf("/app.js?"), "nach app.js");

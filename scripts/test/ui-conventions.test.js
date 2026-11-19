@@ -454,7 +454,9 @@ const STYLE_ALLOWLIST = {
   "convert/public/shared.js": 3,
   "convert/public/tools/charset.js": 2,
   "convert/public/tools/pdf.js": 2,
-  "doku/public/app.js": 12, // Rest: Balken-/Legendenfarben und -breiten aus Gerätedaten (Rack, Dashboard), keine festen Werte
+  // Früher app.js (12, tatsächlich 10), seit Welle 3 (M7) auf die Teile verteilt:
+  "doku/public/app-racks.js": 7, // Balken-/Legendenfarben und -breiten aus Gerätedaten (Rack), keine festen Werte
+  "doku/public/app-records.js": 3, // Gerätetyp-Farbpunkt aus Daten (type-dot)
   "doku/public/documents-ui.js": 1, // Baumtiefe der Dokumente (padding-left aus f.depth)
   "doku/public/rack-tools.js": 1, // Fortschrittsbalken-Breite aus Daten
   "go/public/charts.js": 2, // Diagrammfarbe/-breite pro Balken, aus Daten berechnet
@@ -482,7 +484,9 @@ test("kein style=\"\" mit Farbe/Größe/Abstand in */public/*.{html,js} — Zäh
 
 const TABLE_ALLOWLIST = {
   "authbrand/qrcode.js": 1, // Fremdbibliothek (QR-Code als Tabelle)
-  "doku/public/app.js": 3, // 2× .print-table (reines Druck-Layout, @media print), 1× sectionTableHtml(sec, tableClass) — Aufrufer übergeben "data-table" oder "print-table", von der Zählung nicht auflösbar
+  // Früher app.js (3), seit Welle 3 (M7) auf die Teile verteilt:
+  "doku/public/app-itdoku-tabs.js": 2, // 2× .print-table (reines Druck-Layout, @media print)
+  "doku/public/app-import.js": 1, // 1× sectionTableHtml(sec, tableClass) — Aufrufer übergeben "data-table" oder "print-table", von der Zählung nicht auflösbar
   "doku/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
   "doku/public/rack-tools.js": 1, // .print-table, Patchliste zum Ausdrucken
   "know/public/markdown.js": 1, // Markdown-Tabellen im Fließtext

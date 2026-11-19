@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const app = fs.readFileSync(path.join(__dirname, "public", "app.js"), "utf8");
+const app = require("./test/app-source").appSource();
 const cut = (from, to) => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from)));
 const escapeHtml = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const code = `${cut("const ROUTE_AREA_NAMES", "// Kein Zugriff auf die App selbst")}
