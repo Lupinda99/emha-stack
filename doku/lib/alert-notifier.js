@@ -22,6 +22,7 @@ const { resolveGuardedTarget } = require("./ssrf");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
 const demoCustomers = require("./demo-customers");
 const sms = require("./sms");
+const central = require("./central-channels");
 
 const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 const SEVERITY_LABEL = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
@@ -144,7 +145,10 @@ async function guardedPost(rawUrl, body, headers = {}, { timeoutMs = 10000 } = {
 
 const NTFY_PRIORITY = { info: "2", warning: "3", error: "4", critical: "5" };
 
-async function sendTo(rule, secret, msg, { stackMail, env = process.env, fetchImpl } = {}) {
+async function sendTo(rule, secret, msg, { stackMail, env = process.env, fetchImpl, centralFetch } = {}) {
+  // Kanal aus Einstellungen › Kanäle (lib/central-channels.js): Adresse und Format liegen dort.
+  const centralId = central.settingsChannelOf(rule);
+  if (centralId) return central.sendCentral(centralId, msg, centralFetch ? { fetchImpl: centralFetch } : {});
   switch (rule.channel) {
     case "sms": {
       // Rufnummern liegen wie die Mail-Empfänger in `recipients` (kein Zugangsgeheimnis); das

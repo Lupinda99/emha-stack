@@ -221,6 +221,9 @@ module.exports = function register(app, deps) {
   require("../rmm-admin-routes").register(app, { pool, requirePermission });
   require("../rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
   require("../notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  // Ziele alter Alarmregeln (Teams/ntfy/Webhook) einmalig nach Einstellungen › Kanäle übernehmen (idempotent);
+  // verzögert, damit Migrationen und settings schon laufen.
+  setTimeout(() => require("../lib/central-channels").startLegacyImport(pool, require("../notification-routes").openSecret), 20 * 1000).unref();
   require("../customer-groups-routes").register(app, { pool });
   // Agent 2.6: Proben/SNMP/Hilfe/Geheimnisse vom Agenten, Neustart-Rückfragen, Softwarebestand, Schlüssel, SNMP
   require("../agent-extras").register(app, { pool, express, requireAgent: agentChannels.requireAgent, logAudit });

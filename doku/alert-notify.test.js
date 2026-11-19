@@ -43,12 +43,12 @@ test("Regel prüfen: Kanäle, Adressen, Ruhezeit, Geheimnis behalten", () => {
   assert.match(routes.cleanRule({ ...base, channel: "email", recipients: "" }).error, /Empfänger/);
   assert.equal(routes.cleanRule({ ...base, channel: "email", recipients: "a@b.de, rmm-admin" }).value.recipients, "a@b.de, rmm-admin");
   assert.match(routes.cleanRule({ ...base, channel: "email", recipients: "a@b" }).error, /Ungültiger Empfänger/);
-  assert.match(routes.cleanRule({ ...base, channel: "teams", url: "http://x.de/h" }).error, /https/);
-  assert.match(routes.cleanRule({ ...base, channel: "ntfy", url: "https://ntfy.sh/" }).error, /Thema/);
-  assert.deepEqual(routes.cleanRule({ ...base, channel: "ntfy", url: "https://ntfy.sh/abc", token: "t" }).secret, { url: "https://ntfy.sh/abc", token: "t" });
+  assert.match(routes.cleanRule({ ...base, channel: "teams", url: "http://x.de/h" }, { existingSecret: {} }).error, /https/);
+  assert.match(routes.cleanRule({ ...base, channel: "ntfy", url: "https://ntfy.sh/" }, { existingSecret: {} }).error, /Thema/);
+  assert.deepEqual(routes.cleanRule({ ...base, channel: "ntfy", url: "https://ntfy.sh/abc", token: "t" }, { existingSecret: {} }).secret, { url: "https://ntfy.sh/abc", token: "t" });
   assert.deepEqual(routes.cleanRule({ ...base, channel: "ntfy", url: "" }, { existingSecret: { url: "https://ntfy.sh/alt", token: "t" } }).secret,
     { url: "https://ntfy.sh/alt", token: "t" }, "leeres Feld behält Adresse und Token");
-  assert.match(routes.cleanRule({ ...base, channel: "teams", url: "https://u:p@x.de/h" }).error, /Zugangsdaten/);
+  assert.match(routes.cleanRule({ ...base, channel: "teams", url: "https://u:p@x.de/h" }, { existingSecret: {} }).error, /Zugangsdaten/);
   assert.match(routes.cleanRule({ ...base, channel: "email", recipients: "a@b.de", quietStart: 22 }).error, /Beginn und Ende/);
   assert.match(routes.cleanRule({ ...base, channel: "email", recipients: "a@b.de", repeatMinutes: 5 }).error, /Erinnerung/);
 });

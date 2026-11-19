@@ -7,9 +7,14 @@
 const notifier = require("./lib/alert-notifier");
 const stackMail = require("@emha/stack-core/stack-mail");
 const sms = require("./lib/sms");
+const central = require("./lib/central-channels");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 
-const CHANNELS = ["email", "teams", "ntfy", "webhook", "sms"];
+// "settings" ist ein Kanal aus Einstellungen › Kanäle; gespeichert als webhook + recipients "settings:<ID>"
+// (lib/central-channels.js, keine Schemaänderung). Teams/ntfy/Webhook mit eigener Adresse legt hier niemand
+// mehr neu an — bestehende Regeln übernimmt der Start nach settings (importLegacy).
+const CHANNELS = ["email", "teams", "ntfy", "webhook", "sms", "settings"];
+const NEW_CHANNELS = ["email", "sms", "settings"];
 const SEVERITIES = ["info", "warning", "error", "critical"];
 const aad = (customerId) => fieldAad("rmm_notification_rules", "target_secret", customerId ?? null);
 
@@ -33,6 +38,8 @@ function cleanRule(body, { existingSecret = null } = {}) {
   const name = String(b.name || "").trim().slice(0, 120);
   if (!name) return { error: "Name fehlt." };
   if (!CHANNELS.includes(b.channel)) return { error: "Unbekannter Kanal." };
+  // Eigene Adressen nur noch für Regeln, die schon so gespeichert sind und es bleiben (Bearbeiten ohne Wechsel).
+  if (!NEW_CHANNELS.includes(b.channel) && !existingSecret) return { error: "Teams, Push und Webhook gehören in Einstellungen › Kanäle — dort anlegen und hier auswählen." };
   if (!SEVERITIES.includes(b.minSeverity)) return { error: "Ungültige Mindest-Schwere." };
   let customerId = null;
   if (b.customerId !== undefined && b.customerId !== null && b.customerId !== "") {
@@ -58,6 +65,10 @@ function cleanRule(body, { existingSecret = null } = {}) {
       if (t.includes("@") ? !/^[^\s@<>]{1,64}@[^\s@<>]{1,190}\.[A-Za-z]{2,}$/.test(t) : !/^[A-Za-z0-9_.-]{1,80}$/.test(t)) return { error: `Ungültiger Empfänger: ${t}` };
     }
     recipients = tokens.join(", ");
+  } else if (b.channel === "settings") {
+    const id = String(b.settingsChannelId || "");
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return { error: "Bitte einen Kanal aus den Einstellungen wählen." };
+    recipients = central.PREFIX + id;
   } else if (b.channel === "sms") {
     // Rufnummern (E.164) in `recipients`; Adresse und Token gibt es hier nicht — das Gateway kommt aus der
     // Umgebung (lib/sms.js). Ablehnend vor dem Speichern (Bauregel 16).
@@ -82,7 +93,7 @@ function cleanRule(body, { existingSecret = null } = {}) {
   }
   return {
     value: {
-      name, enabled: b.enabled !== false, customerId, minSeverity: b.minSeverity, channel: b.channel, recipients,
+      name, enabled: b.enabled !== false, customerId, minSeverity: b.minSeverity, channel: b.channel === "settings" ? "webhook" : b.channel, recipients,
       quietStart, quietEnd, quietExceptCritical: b.quietExceptCritical !== false, repeatMinutes: repeat,
       notifyResolved: b.notifyResolved !== false,
     },
@@ -90,11 +101,14 @@ function cleanRule(body, { existingSecret = null } = {}) {
   };
 }
 
-function publicRule(r) {
-  const s = r.channel === "email" ? {} : openSecret(r);
+function publicRule(r, channels = []) {
+  const centralId = central.settingsChannelOf(r);
+  const s = r.channel === "email" || r.channel === "sms" || centralId ? {} : openSecret(r);
+  const named = centralId ? channels.find((c) => c.id === centralId) : null;
   return {
     id: r.id, name: r.name, enabled: r.enabled, customer_id: r.customer_id, customer_name: r.customer_name || null,
-    min_severity: r.min_severity, channel: r.channel, recipients: r.recipients,
+    min_severity: r.min_severity, channel: centralId ? "settings" : r.channel, recipients: centralId ? "" : r.recipients,
+    settings_channel_id: centralId, settings_channel_name: centralId ? (named ? named.name : "Kanal nicht mehr vorhanden") : null,
     target_host: s.url ? hostOf(s.url) : "", has_token: Boolean(s.token),
     quiet_start: r.quiet_start, quiet_end: r.quiet_end, quiet_except_critical: r.quiet_except_critical,
     repeat_minutes: r.repeat_minutes, notify_resolved: r.notify_resolved, created_by: r.created_by, created_at: r.created_at,
@@ -120,12 +134,16 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
         [rows.filter((r) => r.channel === "sms").map((r) => r.id)]);
       for (const x of t.rows) today.set(x.rule_id, x.n);
     }
+    // Kanäle aus Einstellungen (ohne Adressen); ohne Antwort bleibt die Liste leer und die Oberfläche sagt es.
+    let channels = [];
+    let channelsError = "";
+    try { channels = await central.listCentral(); } catch (err) { channelsError = err.message; }
     const items = rows.map((r) => {
-      const pub = publicRule(r);
+      const pub = publicRule(r, channels);
       if (r.channel === "sms") { pub.sms_today = today.get(r.id) || 0; pub.sms_cap_reached = pub.sms_today >= cap; }
       return pub;
     });
-    res.json({ items, mailConfigured: mail.ok && mail.configured, smsConfigured: sms.gatewayConfig(env).configured, smsDailyCap: cap });
+    res.json({ items, channels: channels.map((c) => ({ id: c.id, name: c.name, kind: c.kind, kindLabel: c.kindLabel, hint: c.hint, active: c.active })), channelsError, mailConfigured: mail.ok && mail.configured, smsConfigured: sms.gatewayConfig(env).configured, smsDailyCap: cap });
   });
 
   app.get("/api/rmm/notification-log", async (req, res) => {
@@ -139,9 +157,16 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
 
   async function save(req, res, existing) {
     // Die gespeicherte Adresse gilt nur weiter, solange der Kanal derselbe bleibt.
-    const c = cleanRule(req.body, { existingSecret: existing && existing.channel === req.body?.channel ? openSecret(existing) : null });
+    const c = cleanRule(req.body, { existingSecret: existing && existing.channel === req.body?.channel && !central.settingsChannelOf(existing) ? openSecret(existing) : null });
     if (c.error) return res.status(400).json({ error: c.error });
     const v = c.value;
+    // Der gewählte Kanal muss in den Einstellungen existieren (eigener, ablehnender Schritt, Bauregel 16).
+    if (req.body.channel === "settings") {
+      const id = v.recipients.slice(central.PREFIX.length);
+      let list;
+      try { list = await central.listCentral({ fresh: true }); } catch (err) { return res.status(502).json({ error: err.message }); }
+      if (!list.some((x) => x.id === id)) return res.status(400).json({ error: "Dieser Kanal existiert in den Einstellungen nicht (mehr)." });
+    }
     // Die AAD hängt am Kunden: ändert sich der Kunde einer Regel, wird mit dem neuen verschlüsselt.
     const secretText = c.secret ? encryptField(JSON.stringify(c.secret), aad(v.customerId)) : "";
     const params = [v.name, v.enabled, v.customerId, v.minSeverity, v.channel, v.recipients, secretText,
