@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { Pool } = require("pg");
+const { migratePostgres } = require("@emha/stack-core/migrate");
 const crypto = require("crypto");
 const { parseUa, detectEmailClient, detectBot } = require("./ua");
 
@@ -85,7 +86,11 @@ async function migrateV2() {
 async function initDb() {
   const schema = fs.readFileSync(path.join(__dirname, "..", "schema.sql"), "utf8");
   await pool.query(schema);
-  return migrateV2();
+  const result = await migrateV2();
+  // schema.sql und migrateV2 sind eingefroren (Architektur-Review M3): neue Schemaänderungen als
+  // Datei in go/migrations/ (YYYYMMDDHHMM_name.sql|js), siehe docs/betrieb/migrationen.md.
+  await migratePostgres(pool, { dir: path.join(__dirname, "..", "migrations") });
+  return result;
 }
 
 async function getSetting(key, fallback = "") {
