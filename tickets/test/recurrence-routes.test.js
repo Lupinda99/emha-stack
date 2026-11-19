@@ -15,7 +15,7 @@ function pair() {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
   return { priv: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"), pub: publicKey.export({ format: "der", type: "spki" }).toString("base64") };
 }
-const APPS = ["tickets", "customers", "doku", "know"];
+const APPS = ["tickets", "customers", "doku", "know", "settings"]; // settings: Rechte-Abfrage (canCall)
 const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-recurrence-"));
