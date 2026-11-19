@@ -114,7 +114,7 @@ function accepts(req, aud) {
 
 // Private Schlüssel weiterer Apps in die Umgebung legen — für Tests, in denen eine Bibliothek im
 // selben Prozess als andere App spricht (z. B. customers-sync als tickets gegen den echten Kundenstamm).
-function keys(...apps) {
+function addKeys(...apps) {
   for (const a of apps) process.env[`SERVICE_KEY_${envName(a)}`] = pair(a).priv;
 }
 
@@ -130,4 +130,4 @@ function envFor(iss, base = {}) {
   return { ...base, [`SERVICE_KEY_${envName(iss)}`]: pair(iss).priv, SERVICE_PUBKEYS: install(null, { env: {} }).SERVICE_PUBKEYS };
 }
 
-module.exports = { APPS, install, uninstall, on, off, without, accepts, strip, keys, token, headers, envFor, pair };
+module.exports = { APPS, install, uninstall, on, off, without, accepts, strip, keys: addKeys, token, headers, envFor, pair };
