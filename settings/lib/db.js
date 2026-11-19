@@ -18,6 +18,7 @@
 const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3");
+const { migrateSqlite } = require("@emha/stack-core/migrate");
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -212,6 +213,9 @@ function migrate(db) {
       db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (?, ?)").run(m.version, Date.now());
     })();
   }
+  // MIGRATIONS oben ist eingefroren (Architektur-Review M3): neue Schemaänderungen als Datei in
+  // settings/migrations/ (YYYYMMDDHHMM_name.sql|js), siehe docs/betrieb/migrationen.md.
+  migrateSqlite(db, { dir: path.join(__dirname, "..", "migrations") });
 }
 
 let singleton = null;
