@@ -11,7 +11,7 @@
 // Ausgeliefert wird das Geheimnis nie — nur „gesetzt am … von …".
 "use strict";
 const secrets = require("./secrets");
-const F = require("../client/billing-formats");
+const F = require("@emha/stack-core/billing-formats");
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS billing_templates (

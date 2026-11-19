@@ -8,7 +8,7 @@ const HOST_RE = /^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TENANT_DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-const BC = require("../client/business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 const MAX_FREE_DAYS = 200;
 
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];

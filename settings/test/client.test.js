@@ -10,7 +10,7 @@ const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const connector = require("../lib/connector");
 const V = require("../lib/validate");
-const stackMail = require("../client/stack-mail");
+const stackMail = require("@emha/stack-core/stack-mail");
 
 const nm = H.fakeNodemailer();
 let server;

@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const zlib = require("zlib");
-const { checkLogo, createBranding, drawLogos } = require("../client/stack-branding");
+const { checkLogo, createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
 
 // Kleinstes gültiges PNG (w × h, schwarz).
 function png(w, h) {

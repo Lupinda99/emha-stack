@@ -6,7 +6,7 @@ const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
 
-const PERMS = require("../client/stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 const state = { up: true, status: 200, answers: {} };
 let server;

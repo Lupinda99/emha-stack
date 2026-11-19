@@ -12,7 +12,7 @@
 // Vor jedem Durchlauf: GET tickets/api/internal/mail/inbound → { accepting, reason }; bei
 // accepting:false (z. B. TICKETS_IMAP_* gesetzt) wird nicht abgerufen.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const connector = require("./connector");
 
 const POLL_INTERVAL_MS = 60 * 1000;

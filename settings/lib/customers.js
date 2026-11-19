@@ -8,7 +8,7 @@
 // Änderungsprotokoll. Caddy beantwortet /api/internal/* von außen mit 404.
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const TIMEOUT_MS = 5000;
 
 // HTTP-Header sind Latin-1; customers dekodiert sie mit headerUtf8() zurück (Bauregel 11).

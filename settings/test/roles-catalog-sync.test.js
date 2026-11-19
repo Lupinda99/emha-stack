@@ -11,7 +11,7 @@ const http = require("http");
 
 const { openDb } = require("../lib/db");
 const R = require("../lib/roles");
-const PERMS = require("../client/stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 function tmpDb() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-catalog-"));

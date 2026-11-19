@@ -9,8 +9,8 @@
 //     m365: { tenantId, clientId, mailbox, inbound, clientSecretEnc? } }
 // Die *Enc-Felder verlassen dieses Modul nie; publicConfig() ersetzt sie durch { set: true }.
 "use strict";
-const { renderSignature } = require("../client/stack-company");
-const { serviceFetch } = require("./service-auth");
+const { renderSignature } = require("@emha/stack-core/stack-company");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const { kvGet, kvSet } = require("./db");
 const secrets = require("./secrets");
 const { keyAvailable } = secrets;

@@ -14,7 +14,7 @@
 const express = require("express");
 const secrets = require("../lib/secrets");
 const BT = require("../lib/billing");
-const F = require("../client/billing-formats");
+const F = require("@emha/stack-core/billing-formats");
 
 module.exports = function billingRouter({ db, requireAdmin, audit, push = null }) {
   BT.ensureBillingSchema(db);

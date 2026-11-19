@@ -67,7 +67,7 @@ test("send: löst den Namen vor jedem Versuch auf und verbindet mit genau dieser
 });
 
 test("send: Name zeigt auf eine interne Adresse → abgelehnt, nie verbunden, dauerhaft (kein Wiederholen)", async () => {
-  const guard = require("../lib/ssrf-guard");
+  const guard = require("@emha/stack-core/ssrf-guard");
   const { send, calls } = sender({ resolve: async () => { throw new guard.BlockedTargetError(); } });
   const r = await send("https://rebind.example.test/x", "{}");
   assert.equal(r.ok, false);

@@ -20,7 +20,7 @@ H.setup("settings-service-auth-");
 process.env.SERVICE_KEY_SETTINGS = KEYS.settings.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(KEYS).map(([a, k]) => `${a}:${k.pub}`).join(",");
 const { createApp } = require("../server");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const { createClient, createDirectory } = require("../lib/authentik");
 const { createFakeAuthentik } = require("../lib/authentik/fake");
 const { ROUTES } = require("../lib/internal-callers");

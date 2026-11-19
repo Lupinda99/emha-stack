@@ -12,10 +12,10 @@
 // der eigene Name; der Aufruf an customers läuft über den installierten Wrapper
 // lib/customers-caller.js, der ihn mit CUSTOMERS_CALLER_SECRET umstempelt.
 "use strict";
-const L = require("../client/audit-export");
+const L = require("@emha/stack-core/audit-export");
 const AC = require("./audit-central");
 const { kvGet, kvSet } = require("./db");
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const DEFAULT_SOURCES = [
   { app: "doku", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },

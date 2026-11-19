@@ -12,7 +12,7 @@
 "use strict";
 const https = require("https");
 const net = require("net");
-const SSRF = require("./ssrf-guard");
+const SSRF = require("@emha/stack-core/ssrf-guard");
 
 const TIMEOUT_MS = 5000;
 const MAX_RESPONSE = 64 * 1024;

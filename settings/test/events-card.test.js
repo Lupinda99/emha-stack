@@ -9,7 +9,7 @@ const H = require("./helper");
 
 H.setup("settings-events-");
 const { createApp } = require("../server");
-const lib = require("../lib/stack-events");
+const lib = require("@emha/stack-core/stack-events");
 const settingsEvents = require("../lib/settings-events");
 const { getEvent } = require("../lib/events");
 

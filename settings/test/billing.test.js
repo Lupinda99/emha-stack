@@ -6,7 +6,7 @@ const H = require("./helper");
 
 H.setup("settings-billing-");
 const { createApp } = require("../server");
-const F = require("../client/billing-formats");
+const F = require("@emha/stack-core/billing-formats");
 const { getDb } = require("../lib/db");
 const secrets = require("../lib/secrets");
 

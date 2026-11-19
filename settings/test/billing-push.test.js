@@ -10,7 +10,7 @@ H.setup("settings-billing-push-");
 process.env.BILLING_PUSH_SECRET = "billing-push-test";
 const PUSH_AUTH = { "X-Internal-Auth": "billing-push-test" };
 const { createApp } = require("../server");
-const F = require("../client/billing-formats");
+const F = require("@emha/stack-core/billing-formats");
 
 const directory = H.fakeDirectory({ users: { "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example.test", isActive: true, isSuperuser: true } } });
 const calls = [];

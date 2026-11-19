@@ -4,7 +4,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { openDb, kvSet } = require("../lib/db");
-const L = require("../client/audit-export");
+const L = require("@emha/stack-core/audit-export");
 const { createCollector, DEFAULT_SOURCES } = require("../lib/audit-collector");
 
 const T0 = Date.parse("2026-09-15T08:00:00Z");

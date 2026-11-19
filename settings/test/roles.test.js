@@ -6,7 +6,7 @@ const H = require("./helper");
 
 H.setup("settings-roles-");
 const { createApp } = require("../server");
-const { STANDARD_KEYS, ALL_KEYS } = require("../client/stack-perms");
+const { STANDARD_KEYS, ALL_KEYS } = require("@emha/stack-core/stack-perms");
 
 const directory = H.fakeDirectory({
   users: {

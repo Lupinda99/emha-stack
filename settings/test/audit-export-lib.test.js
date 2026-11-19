@@ -3,7 +3,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const L = require("../client/audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 test("scrubText: Schlüsselwort mit : oder = verliert den Wert", () => {
   assert.equal(L.scrubText("Passwort: Geheim123!"), "Passwort: [entfernt]");

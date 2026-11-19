@@ -95,7 +95,7 @@ const H = require("./helper");
 H.setup("settings-redact-");
 process.env.SERVICE_KEY_SETTINGS = KEYS.settings.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(KEYS).map(([a, k]) => `${a}:${k.pub}`).join(",");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const { createApp } = require("../server");
 const T = (iss) => ({ "X-Service-Token": sa.signServiceToken({ iss, aud: "settings", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: KEYS[iss].priv } }) });
 

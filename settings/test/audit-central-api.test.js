@@ -7,7 +7,7 @@ const H = require("./helper");
 H.setup("settings-auditcentral-");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
-const L = require("../client/audit-export");
+const L = require("@emha/stack-core/audit-export");
 const { createCollector } = require("../lib/audit-collector");
 
 const directory = H.fakeDirectory({

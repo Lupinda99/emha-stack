@@ -17,7 +17,7 @@
 // entscheidet der Admin, was „ohne Rolle“ heißt).
 "use strict";
 
-const { CATALOG, ALL_KEYS, STANDARD_KEYS, READ_KEYS } = require("../client/stack-perms");
+const { CATALOG, ALL_KEYS, STANDARD_KEYS, READ_KEYS } = require("@emha/stack-core/stack-perms");
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS roles (

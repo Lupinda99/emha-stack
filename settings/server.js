@@ -1,4 +1,4 @@
-"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+"use strict"; require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // settings — Einstellungen des Werkzeug-Stacks: persönliche Benachrichtigungen, Unternehmensdaten,
 // zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benutzer & Rechte (über die
 // Authentik-API, routes/users.js), Werkzeuge (Kundenstamm-Einstellungen über lib/customers.js,
@@ -21,9 +21,9 @@
 "use strict";
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "settings" });
+require("@emha/stack-core/customers-caller").install({ app: "settings" });
 // Dienst-Tokens (Paket service-auth): Prüfung eingehender Aufrufe, Allowlist je Pfad.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const { matchInternal } = require("./lib/internal-callers");
 const express = require("express");
 const fs = require("fs");
@@ -46,8 +46,8 @@ const { createAudit, listAudit } = require("./lib/audit");
 const auditCentral = require("./lib/audit-central");
 const { createCollector } = require("./lib/audit-collector");
 const { getCompany, saveCompany, brandInfo, getLogo, logoInfo, saveLogo, deleteLogo } = require("./lib/company");
-const BC = require("./client/business-calendar");
-const { checkLogo } = require("./client/stack-branding");
+const BC = require("@emha/stack-core/business-calendar");
+const { checkLogo } = require("@emha/stack-core/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
 const settingsEvents = require("./lib/settings-events");
