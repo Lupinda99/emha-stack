@@ -15,7 +15,9 @@ Verzeichnis), Docker Compose, Caddy, Authentik-SSO, Postgres. Gemeinsame Oberfl�
 - Vor dem Push `scripts/ci.sh` (volle CI; braucht Docker und für die DB-Tests eine `.env`). Ohne
   Docker mindestens `node --test` in jeder geänderten App und
   `node --test scripts/test/ui-conventions.test.js`.
-- Angewendete Migrationsdateien nie ändern; neue Migrationen bekommen die nächste freie Nummer.
+- Neue Migrationen nur als `<app>/migrations/YYYYMMDDHHMM_name.sql|js` (Runner `@emha/stack-core/migrate`,
+  `docs/betrieb/migrationen.md`) — keine Nummern vorab vergeben; alte Mechanismen sind eingefroren.
+  Angewendete Migrationsdateien nie ändern.
 - Keine Geheimnisse, Hostnamen, Kunden- oder Personendaten in Code, Commits oder Doku.
 - Commit-Nachrichten auf Deutsch, erste Zeile `<app>: <was>`.
 
