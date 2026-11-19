@@ -489,12 +489,12 @@ if (!enabled) {
     assert.equal(fremd.body.racks[0].used_u, 1);
   });
 
-  test("server.js holt die Schrankliste über racksForCustomer, nicht über eine eigene Abfrage", () => {
+  test("routes/customers.js (früher server.js) holt die Schrankliste über racksForCustomer, nicht über eine eigene Abfrage", () => {
     // Der Stellvertreter in before() ist nur so viel wert, wie server.js wirklich denselben Weg
     // geht. Absichtlich lose geprüft (nur: der Helfer wird benutzt), damit ein Umbau an server.js
     // durch eine andere Aufgabe diesen Test nicht grundlos rot macht.
-    const src = require("fs").readFileSync(require("path").join(__dirname, "server.js"), "utf8");
-    assert.match(src, /racksForCustomer\(/, "server.js baut die Schrankliste wieder selbst — used_u fehlt dann dort");
+    const src = require("fs").readFileSync(require("path").join(__dirname, "routes", "customers.js"), "utf8");
+    assert.match(src, /racksForCustomer\(/, "routes/customers.js baut die Schrankliste wieder selbst — used_u fehlt dann dort");
   });
 
   // --- Inventar-Verknüpfung (Spec §5.5) -------------------------------------------------------------

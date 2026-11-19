@@ -219,7 +219,7 @@ test("Oberfläche: Filter in Kundenliste, RMM › Kunden und Geräteliste; Skrip
   assert.match(files, /q\.get\("gruppe"\)/);
   assert.match(files, /"group"\]\) if \(f\[k\]\)/);
   // Dass customer-groups-routes.js ins Image kommt, prüft scripts/test/dockerfiles.test.js (COPY . .).
-  assert.match(read("server.js"), /require\("\.\/customer-groups-routes"\)\.register/);
+  assert.match(read("rmm", "engines.js"), /require\("\.\.\/customer-groups-routes"\)\.register/);
   assert.match(read("server.js"), /groupsSync\.pull\(\)/);
 });
 

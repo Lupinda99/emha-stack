@@ -33,11 +33,13 @@ test("rmmEntrySql: RMM-Datensatztypen, an Gerät/Agent gehängte Einträge – n
 });
 
 test("Kunden-Übersicht und Änderungsverlauf hängen die Regel nach rmm.view an ihr SQL", () => {
-  const src = read("server.js");
+  // Seit Welle 3 (M7): Kunden-Übersicht in routes/relations-dashboard.js, Verlauf in routes/search.js
+  // (eingerückt im register()-Rumpf, daher endet eine Route an der nächsten app.-Zeile beliebiger Einrückung).
+  const src = require("./test/server-source").serverSource();
   const route = (head) => {
     const i = src.indexOf(head);
     assert.ok(i > 0, `${head} fehlt`);
-    const end = src.indexOf("\napp.", i + head.length);
+    const end = i + head.length + src.slice(i + head.length).search(/\n\s*app\./);
     return src.slice(i, end);
   };
   const dash = route('app.get("/api/customers/:id/dashboard"');
@@ -53,7 +55,9 @@ test("Kunden-Übersicht und Änderungsverlauf hängen die Regel nach rmm.view an
 // eingetragen werden.
 test("jede Abfrage auf audit_log ist eingeordnet (Befund F1: kein Feed vergessen)", () => {
   const known = {
-    "server.js": 4, // Risiken-Liste (nur max(created_at)), Kunden-Übersicht, Änderungsverlauf (Zählung + Seite, beide mit feedWhere)
+    "routes/customers.js": 1, // Risiken-Liste (nur max(created_at))
+    "routes/relations-dashboard.js": 1, // Kunden-Übersicht (mit feedWhere)
+    "routes/search.js": 2, // Änderungsverlauf (Zählung + Seite, beide mit feedWhere)
     "lib/device-audit.js": 1, // Geräteseite und Scan-Seite: RMM-Zweig nur mit rmm.view
     "lib/rmm-overview-data.js": 1, // Aktivitäten: Route verlangt rmm.view
     "rmm-routes.js": 1, // Alarm-Verlauf: requirePermission rmm.view

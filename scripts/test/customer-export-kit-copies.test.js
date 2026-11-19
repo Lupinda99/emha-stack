@@ -25,7 +25,9 @@ test("jede Export-App hält eine byte-identische Kopie, keine andere App", () =>
 test("jede Export-App registriert GET /api/internal/export", () => {
   for (const app of EXPORT_APPS) {
     const dir = path.join(root, app);
-    const sources = [path.join(dir, "server.js"), ...fs.readdirSync(path.join(dir, "lib")).map((f) => path.join(dir, "lib", f))]
+    // routes/: doku hängt die internen Routen seit Welle 3 (M7) aus routes/internal.js ein.
+    const subdirs = ["lib", "routes"].filter((d) => fs.existsSync(path.join(dir, d)));
+    const sources = [path.join(dir, "server.js"), ...subdirs.flatMap((d) => fs.readdirSync(path.join(dir, d)).map((f) => path.join(dir, d, f)))]
       .filter((f) => f.endsWith(".js") && fs.existsSync(f));
     const found = sources.some((f) => /["'`]\/api\/internal\/export["'`]/.test(fs.readFileSync(f, "utf8")));
     assert.ok(found, `${app}: keine Route /api/internal/export gefunden`);

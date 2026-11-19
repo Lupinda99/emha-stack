@@ -34,7 +34,8 @@ const EXEMPT_DELETE = {
 
 function sourceFiles() {
   const out = [];
-  for (const dir of [APP_DIR, path.join(APP_DIR, "lib")]) {
+  // routes/ und rmm/: seit Welle 3 (M7) aus server.js ausgelagerte Routen.
+  for (const dir of [APP_DIR, path.join(APP_DIR, "lib"), path.join(APP_DIR, "routes"), path.join(APP_DIR, "rmm")]) {
     for (const f of fs.readdirSync(dir)) {
       if (f.endsWith(".js") && !f.endsWith(".test.js")) out.push(path.join(dir, f));
     }
