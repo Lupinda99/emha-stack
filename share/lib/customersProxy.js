@@ -1,5 +1,5 @@
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 // customersProxy -- Server-Proxy für den zentralen Kundenstamm (`customers`). Kopie von
 // know/lib/customersProxy.js (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): share
 // bekommt wie know KEINE lokale Kundentabelle/Kopie von customers/client/customers-sync.js --

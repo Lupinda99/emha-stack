@@ -1,4 +1,4 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // File sharing for sending files to customers without email attachments, and for receiving
 // files from them (upload requests) — both directions, chunked/resumable for large files.
 //
@@ -15,9 +15,9 @@ require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/be
 // password, download cap, and disable switch.
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "share" });
+require("@emha/stack-core/customers-caller").install({ app: "share" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const multer = require("multer");
 const fs = require("fs");
@@ -32,7 +32,7 @@ const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
 const transfer = require("./lib/transfer");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const { createRateLimiter } = require("./lib/ratelimit");
-const { sameOriginGuard } = require("./lib/same-origin");
+const { sameOriginGuard } = require("@emha/stack-core/same-origin");
 const { RULES: PERM_RULES, guard: perms, mayManageForeign, canViewShare, PERMS } = require("./lib/permissions");
 const { createNotifier } = require("./lib/notify");
 const rawRender = require("./lib/render");
@@ -43,12 +43,12 @@ const { createCustomersProxy } = require("./lib/customersProxy");
 const { sanitizeAssignment } = require("./lib/assignment");
 const shareConsole = require("./lib/console");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
-const EXPORT_KIT = require("./lib/customer-export-kit");
+const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { buildShareExport } = require("./lib/customer-export");
 // P9 portal-eins: Dateien im Kundenportal (Liste, Download, „Datei an uns senden“).
 const sharePortal = require("./lib/portal");
 const shareRelated = require("./lib/related");
-const OBJECT_REF = require("./lib/object-ref");
+const OBJECT_REF = require("@emha/stack-core/object-ref");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;

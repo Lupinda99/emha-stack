@@ -10,7 +10,7 @@ const path = require("path");
 const express = require("express");
 
 const { createStore } = require("../../lib/store");
-const portalContext = require("../../lib/portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 const P = require("../../lib/portal");
 const { createRateLimiter } = require("../../lib/ratelimit");
 

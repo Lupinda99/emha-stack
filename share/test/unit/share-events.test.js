@@ -7,7 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const lib = require("../../lib/stack-events");
+const lib = require("@emha/stack-core/stack-events");
 const shareEvents = require("../../lib/share-events");
 
 const quiet = { log() {}, warn() {}, error() {} };

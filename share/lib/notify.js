@@ -42,7 +42,7 @@ function createNotifier(env = process.env, deps = {}) {
     return { enabled: false, via: null, notify: async () => {}, refresh: async () => false, start: () => null };
   }
 
-  const stackMail = deps.stackMail || require("./stack-mail");
+  const stackMail = deps.stackMail || require("@emha/stack-core/stack-mail");
   let configured = false;
   async function refresh() {
     const r = await stackMail.mailStatus();

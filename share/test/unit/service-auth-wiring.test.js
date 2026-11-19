@@ -37,7 +37,7 @@ test("Nutzer-Kopfzeilen nur vom Kundenstamm, App-Sperre dauerhaft am Caddy-Gehei
 });
 
 test("Prüfung mit der Bibliothekskopie: customers ja, tickets nur für Ticket-Freigaben", () => {
-  const sa = require("../../lib/service-auth");
+  const sa = require("@emha/stack-core/service-auth");
   const pair = () => {
     const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
     return { priv: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"), pub: publicKey.export({ format: "der", type: "spki" }).toString("base64") };

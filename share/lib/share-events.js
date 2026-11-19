@@ -12,7 +12,7 @@ const path = require("path");
 
 let lib = null;
 try {
-  lib = require("./stack-events");
+  lib = require("@emha/stack-core/stack-events");
 } catch {
   lib = null;
 }

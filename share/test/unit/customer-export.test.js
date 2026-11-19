@@ -2,7 +2,7 @@
 // Freigaben EINES Kunden — ohne Dateiinhalte, ohne Token, ohne Passwort-Hash.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const KIT = require("../../lib/customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 const { buildShareExport } = require("../../lib/customer-export");
 
 const A = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";

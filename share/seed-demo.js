@@ -17,7 +17,7 @@ const path = require("path");
 const crypto = require("crypto");
 
 // Dienst-Token für den Kundenstamm (Paket service-auth).
-const { serviceFetch } = require("./lib/service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const { createStore } = require("./lib/store");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
@@ -272,7 +272,7 @@ async function main() {
   }
 
   // Wie server.js: Aufrufe an customers mit dem eigenen Kundenstamm-Geheimnis dieses Dienstes.
-  require("./lib/customers-caller").install({ app: "share" });
+  require("@emha/stack-core/customers-caller").install({ app: "share" });
   const portalCustomerId = await findPortalDemoCustomer();
   const store = createStore(DATA_DIR);
   const result = runSeed(store, { dryRun: false, portalCustomerId });

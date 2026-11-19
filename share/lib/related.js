@@ -4,7 +4,7 @@
 // `visible(entry)` herein. Kein Token, kein Passwort, keine Dateinamen — nur Titel und Art.
 "use strict";
 
-const { plural } = require("./object-ref");
+const { plural } = require("@emha/stack-core/object-ref");
 
 const MAX_ITEMS = 5;
 

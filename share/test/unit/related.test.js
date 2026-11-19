@@ -4,7 +4,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { relatedGroups, mayAsk } = require("../../lib/related");
-const { parseRef } = require("../../lib/object-ref");
+const { parseRef } = require("@emha/stack-core/object-ref");
 
 const NOW = Date.parse("2026-10-01T10:00:00Z");
 const H = 3600e3;

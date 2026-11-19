@@ -467,7 +467,7 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
   // Paket service-auth: ein gültiges Dienst-Token eines nicht erlaubten Absenders (hier share an
   // sich selbst) öffnet die Console-Route nicht. Ohne SERVICE_KEY_SHARE (Übergang) nicht prüfbar.
   await t("intern (service-auth): Token eines nicht erlaubten Absenders ist 404", async () => {
-    const token = require("../lib/service-auth").signServiceToken({ iss: "share", aud: "share" });
+    const token = require("@emha/stack-core/service-auth").signServiceToken({ iss: "share", aud: "share" });
     if (!token) return;
     const r = await fetch(BASE + "/api/internal/attention", { headers: { "X-Service-Token": token } });
     assert.equal(r.status, 404);
