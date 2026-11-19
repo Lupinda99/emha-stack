@@ -131,7 +131,7 @@ test("E11: „Fristen laufen weiter“ hält offene Fristen in Heute; Nachzug en
 // --- E12 ---------------------------------------------------------------------------------------
 
 test("E12: Zusammenführen — strengere Einstufung gewinnt, fehlende Stufen/Pflichten wandern mit, Protokoll", () => {
-  const { sqliteAdapter } = require("../lib/customers-sync");
+  const { sqliteAdapter } = require("@emha/stack-core/customers-sync");
   const { withMergeDedupe } = require("../lib/merge-dedupe");
   const refs = ["contacts", "handbook_meta", "notification_profile", "notification_duties", "alarm_chain", "alarm_levels"].map((t) => [t, "customer_id"]);
   const merged = [];
@@ -209,7 +209,7 @@ test("E13: Widerruf markiert nur, schwärzt für Kunden, Heute mit „Nummer ent
   assert.ok(anna.consent_revoked_at);
   assert.deepEqual(await app.runStaffConsentSync(), { checked: true, marked: 0, unmarked: 0 }, "zweiter Lauf: nichts zu tun");
 
-  const portalContext = require("../lib/portal-context");
+  const portalContext = require("@emha/stack-core/portal-context");
   const headers = { "X-Internal-Auth": "portal-api-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "k1", customerCentralId: CENTRAL_A, scope: "all" }, "portal-context-secret") };
   let p = (await call("GET", "/api/internal/portal/notfall", { headers })).data;
   assert.equal(p.contacts.find((c) => c.name === "Anna Keller").phone, "", "aus der Freigabe geschwärzt");

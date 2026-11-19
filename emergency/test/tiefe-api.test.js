@@ -297,7 +297,7 @@ test("Freigabe schreibt Alarmierung/Prozesse/Übungen fest; PDF mit neuen Kapite
   const relPdf = await call("GET", `/api/customers/${idA}/releases/${rel.data.id}/handbook.pdf`);
   assert.equal(relPdf.status, 200);
 
-  const portalContext = require("../lib/portal-context");
+  const portalContext = require("@emha/stack-core/portal-context");
   const headers = { "X-Internal-Auth": "portal-api-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "k1", customerCentralId: CENTRAL_A, scope: "all" }, "portal-context-secret") };
   const p = await call("GET", "/api/internal/portal/notfall", { headers });
   assert.equal(p.status, 200);

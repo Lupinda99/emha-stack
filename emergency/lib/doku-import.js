@@ -12,7 +12,7 @@
 // existingSystems) — dieselbe Trennung wie doku/central-customers.js: server.js lädt, diese Datei
 // entscheidet, api.test.js prüft die Entscheidung ohne echte SQLite-Datei.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 

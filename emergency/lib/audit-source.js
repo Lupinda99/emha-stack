@@ -4,7 +4,7 @@
 // Kontaktzeilen (entity = contact) ohne Zusammenfassung: sie nennt die Person (Notfallkontakt mit
 // Einwilligung) — die zentrale Kopie ist hash-verkettet und folgt einem Widerruf nicht.
 "use strict";
-const L = require("./audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 function keys(s) {
   try {

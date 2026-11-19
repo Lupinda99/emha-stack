@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { isCrossSite, sameOriginGuard } = require("../lib/sameOrigin");
+const { isCrossSite, sameOriginGuard } = require("@emha/stack-core/sameOrigin");
 
 function fakeReq(method, headers) {
   const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));

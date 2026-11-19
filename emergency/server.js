@@ -1,26 +1,26 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // emergency — IT-Notfallhandbuch und Notfallkarte je Kunde (angelehnt an das BSI-Muster
 // „IT-Notfallkarte“). Routen + Verdrahtung; die Logik liegt in lib/.
 //
 // PUBLIC PATHS: keine. Jeder Pfad außer /healthz liegt hinter der Internal-Auth-Sperre.
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "emergency" });
+require("@emha/stack-core/customers-caller").install({ app: "emergency" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
-const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const { computeCompleteness } = require("./lib/completeness");
 const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./lib/templates");
-const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 const { DokuUnavailableError, fetchDokuFacts, checksumOf, buildPreview, openChanges, previewKeys } = require("./lib/doku-import");
 const releases = require("./lib/releases");
-const OBJECT_REF = require("./lib/object-ref");
+const OBJECT_REF = require("@emha/stack-core/object-ref");
 const RELATED = require("./lib/related");
 const staffConsent = require("./lib/staff-consent");
 const { withMergeDedupe } = require("./lib/merge-dedupe");
@@ -28,11 +28,11 @@ const { withMergeDedupe } = require("./lib/merge-dedupe");
 // geprüft“ warf einen ReferenceError und die ganze Liste antwortete 500.
 const { validityState, reviewState, reminderLines, fmtDay, STALE_REVIEW_MS } = require("./lib/reminders");
 const deadlinesLib = require("./lib/deadlines");
-const stackMail = require("./lib/stack-mail");
+const stackMail = require("@emha/stack-core/stack-mail");
 const { buildHandbookPdf } = require("./lib/pdf");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
-const EXPORT_KIT = require("./lib/customer-export-kit");
-const { sameOriginGuard } = require("./lib/sameOrigin");
+const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
+const { sameOriginGuard } = require("@emha/stack-core/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const {
   validateCustomer,
@@ -62,7 +62,7 @@ const { createRunbooksClient, RunbooksUnavailableError } = require("./lib/runboo
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für Druckansichten (lib/stack-branding.js, Kopie von settings/client/; shared/print-brand.js).
-const { createBranding } = require("./lib/stack-branding");
+const { createBranding } = require("@emha/stack-core/stack-branding");
 const branding = createBranding({ app: "emergency" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 // Deep-Links (Console, Cockpit, Mail) — wie know/runbooks über PUBLIC_BASE_URL statt fest
@@ -678,7 +678,7 @@ function createApp() {
   // berechtigt“ ist 404 bzw. {available:false}.
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
   const PORTAL_CONTEXT_SECRET = process.env.PORTAL_CONTEXT_SECRET || "";
-  const portalContext = require("./lib/portal-context");
+  const portalContext = require("@emha/stack-core/portal-context");
   // Seit Paket service-auth: Dienst-Token von portal, PORTAL_API_SECRET nur Übergang.
   function portalAuthOk(req) {
     return serviceAuth.authenticateService(req, { app: "emergency", allow: ["portal"], legacy: PORTAL_API_SECRET }).ok;

@@ -10,7 +10,7 @@
 "use strict";
 
 const PDFDocument = require("pdfkit");
-const { drawLogos } = require("./stack-branding");
+const { drawLogos } = require("@emha/stack-core/stack-branding");
 
 const PDF_ACCENT = "#7a1220"; // Rot wie die Notfallkarte ("Sofort anrufen") — bewusst nur im Kopf/als Akzent, nicht als generische Markenfarbe.
 const PDF_ACCENT_LIGHT = "#eccdd1";

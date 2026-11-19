@@ -3,7 +3,7 @@
 // Geheimnis wie Kundenstamm- und doku-Abgleich, kein neues. Nur auf ausdrücklichen Klick.
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 class RunbooksUnavailableError extends Error {
   constructor(message) {
     super(message || "Prozesse (runbooks) sind gerade nicht erreichbar.");

@@ -27,7 +27,7 @@ process.env.SERVICE_KEY_EMERGENCY = KEYS.emergency.priv;
 process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");
 
 const { createApp } = require("../server");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const T = (iss) => ({ "X-Service-Token": sa.signServiceToken({ iss, aud: "emergency", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: KEYS[iss].priv } }) });
 
 let server;
