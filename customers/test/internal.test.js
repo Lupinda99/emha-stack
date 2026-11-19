@@ -9,6 +9,8 @@ let server;
 let base = "";
 const call = caller(() => base);
 const APP = { ...AUTH, "X-Origin-App": "tickets", "X-Actor": "a.schmidt" };
+// Ansprechpartner eines Kunden liest laut Allowlist nur doku.
+const DOKU = { ...AUTH, "X-Origin-App": "doku", "X-Actor": "a.schmidt" };
 
 before(async () => {
   server = await listen(createApp());
@@ -125,9 +127,9 @@ test("Kontakte: anlegen, ändern, lesen, entfernen", async () => {
   const upd = await call("PUT", `/api/internal/contacts/${contactId}`, { body: { role: "Verwaltung" }, headers: APP });
   assert.equal(upd.data.contact.role, "Verwaltung");
 
-  const list = await call("GET", `/api/internal/customers/${musterbau.id}/contacts`, { headers: APP });
+  const list = await call("GET", `/api/internal/customers/${musterbau.id}/contacts`, { headers: DOKU });
   assert.equal(list.data.contacts.length, 1);
-  assert.equal((await call("GET", "/api/internal/customers/gibtsnicht/contacts", { headers: APP })).status, 404);
+  assert.equal((await call("GET", "/api/internal/customers/gibtsnicht/contacts", { headers: DOKU })).status, 404);
 });
 
 test("lookup findet über Kontakt- und Kundenadresse, unabhängig von Groß/Klein", async () => {
@@ -154,7 +156,7 @@ test("Kontakt entfernen ist ein Tombstone im Pull", async () => {
   const tomb = delta.data.contacts.find((c) => c.id === contactId);
   assert.ok(tomb, "gelöschter Kontakt muss im Pull auftauchen");
   assert.ok(tomb.deletedAt > 0);
-  assert.equal((await call("GET", `/api/internal/customers/${musterbau.id}/contacts`, { headers: APP })).data.contacts.length, 0);
+  assert.equal((await call("GET", `/api/internal/customers/${musterbau.id}/contacts`, { headers: DOKU })).data.contacts.length, 0);
 });
 
 test("DELETE ist ein Soft-Delete und erscheint als Tombstone", async () => {

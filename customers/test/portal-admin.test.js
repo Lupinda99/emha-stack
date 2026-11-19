@@ -235,19 +235,22 @@ test("interne API: Portal einschalten/ausschalten wird abgelehnt, unveränderter
   assert.equal(created.status, 400, "eine App legt keinen Kunden mit eingeschaltetem Portal an");
 });
 
-test("interne API: Portalzugang vergeben/ändern wird abgelehnt, Adresse eines Portal-Kontakts nicht änderbar", async () => {
+test("interne API: Ansprechpartner schreiben darf kein Dienst (Allowlist leer) — Portalzugang und Adresse bleiben unberührt", async () => {
+  // Früher ließ das gemeinsame Geheimnis diese Pfade zu und die Route lehnte Portalfelder fachlich ab
+  // (400/409). Seit nur noch Tokens gelten, weist schon die Allowlist jeden Dienst ab.
   const up = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { portalAccess: "own" }, headers: INTERNAL });
-  assert.equal(up.status, 400);
+  assert.equal(up.status, 403);
   const add = await call("POST", `/api/internal/customers/${customer.id}/contacts`, { body: { name: "Mallory", email: "mallory@evil.example", portalAccess: "all" }, headers: INTERNAL });
-  assert.equal(add.status, 400);
+  assert.equal(add.status, 403);
   const mail = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { email: "mallory@evil.example" }, headers: INTERNAL });
-  assert.equal(mail.status, 409);
-  const phone = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { phone: "0731 1", portalAccess: "all" }, headers: INTERNAL });
-  assert.equal(phone.status, 200, "andere Felder und ein unveränderter Zugang bleiben erlaubt");
+  assert.equal(mail.status, 403);
+  const legacy = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { email: "mallory@evil.example" }, headers: { "X-Internal-Auth": "test" }, legacy: true });
+  assert.equal(legacy.status, 401, "altes Geheimnis allein öffnet nichts");
   const check = await call("GET", `/api/internal/customers/${customer.id}/contacts`, { headers: INTERNAL });
   const c = check.data.contacts.find((x) => x.id === contact.id);
   assert.equal(c.email, "petra@ostermann.example");
   assert.equal(c.portalAccess, "all");
+  assert.ok(!check.data.contacts.some((x) => x.email === "mallory@evil.example"));
 });
 
 test("Kundenakte: Adresse eines Portal-Kontakts ändert nur customers.portal; danach Sitzungen beendet und alte Adresse benachrichtigt", async () => {
