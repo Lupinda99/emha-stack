@@ -1,4 +1,4 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // pass.emha.app — password/passphrase generator (static, see public/) plus the Einmal-
 // Geheimnis-Link, which is what turns this into a real backend. Trust boundary: /api/* is only
 // ever reached through Caddy's forward_auth on pass.emha.app — only logged-in staff can create,
@@ -14,9 +14,9 @@ require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/be
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Ereignis-Rückgrat 2026-10-01, Muster der
 // Härtung 2026-09-26): vor allen anderen Modulen, damit der Versand der Ereignisse an customers
 // umgestempelt wird (lib/customers-caller.js; legt zugleich die Identität für Dienst-Tokens fest).
-require("./lib/customers-caller").install({ app: "pass" });
+require("@emha/stack-core/customers-caller").install({ app: "pass" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität (pass ruft settings für Rechte).
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 serviceAuth.configure({ app: "pass" });
 const express = require("express");
 const crypto = require("crypto");
@@ -26,7 +26,7 @@ const { getDb } = require("./lib/db");
 const secrets = require("./lib/secrets");
 const passEvents = require("./lib/pass-events");
 const { rateLimiter } = require("./lib/ratelimit");
-const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
+const { wrapRouteMethods, errorHandler } = require("@emha/stack-core/route-safety");
 const { createHibpLookup, createHibpHandler } = require("./lib/hibp");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 

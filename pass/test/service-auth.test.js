@@ -21,8 +21,8 @@ process.env.SETTINGS_PERMS_SECRET = "perms";
 process.env.SETTINGS_URL = "http://settings:3000";
 
 test("Rechte aus settings: Token (iss pass, aud settings) ohne altes Geheimnis", async () => {
-  const sa = require("../lib/service-auth");
-  const perms = require("../lib/stack-perms");
+  const sa = require("@emha/stack-core/service-auth");
+  const perms = require("@emha/stack-core/stack-perms");
   const orig = globalThis.fetch;
   let seen;
   globalThis.fetch = async (url, init) => { seen = { url, headers: init.headers }; return new Response(JSON.stringify({ source: "standard", roles: [], permissions: [] }), { status: 200 }); };

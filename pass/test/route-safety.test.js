@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { wrapRouteMethods, errorHandler } = require("../lib/route-safety");
+const { wrapRouteMethods, errorHandler } = require("@emha/stack-core/route-safety");
 
 // Minimaler App-Ersatz: merkt sich die registrierten Handler, statt einen Server zu starten.
 function fakeApp() {

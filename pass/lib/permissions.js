@@ -7,7 +7,7 @@
 // bleiben ohne Recht — sie speichern nichts. Die öffentliche Seite /s/… liegt nicht unter /api.
 "use strict";
 
-const PERMS = require("./stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 const RULES = [
   [/^POST$/, /^\/api\/secrets$/, "pass.anlegen"],

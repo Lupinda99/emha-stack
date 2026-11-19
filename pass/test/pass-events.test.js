@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const Database = require("better-sqlite3");
 
-const lib = require("../lib/stack-events");
+const lib = require("@emha/stack-core/stack-events");
 const passEvents = require("../lib/pass-events");
 
 const quiet = { log() {}, warn() {}, error() {} };
