@@ -75,7 +75,7 @@ test("Gerätekarte: brief — tickets ruft /api/internal/devices/:key/brief, dok
   assert.match(read("tickets", "lib", "device-brief.js"), /\/api\/internal\/devices\/\$\{key\}\/brief/);
   // doku: interne Routen in routes/internal.js, briefPermissionSet in routes/search.js (Welle 3, M7).
   assert.match(read("doku", "routes", "internal.js"), /"\/api\/internal\/devices",\s*\n\s*require\("\.\.\/lib\/device-brief"\)\.briefRouter\(/);
-  assert.match(read("doku", "lib", "device-brief.js"), /secretMatches\(req, secret, \["tickets"\]\)/);
+  assert.match(read("doku", "lib", "device-brief.js"), /secretMatches\(req, \["tickets"\]\)/);
   assert.match(read("doku", "routes", "search.js"), /trustCallerContext\(req, \["tickets"\]\)/);
 });
 

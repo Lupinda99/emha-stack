@@ -95,13 +95,13 @@ test("rotate-secret.js (ohne bash, läuft auch in der CI): doppelte Zeilen, Län
   const { rotateEnv } = require(path.join(root, "scripts", "secrets", "rotate-secret.js"));
   let n = 0;
   const random = (bytes) => `${"x".repeat(bytes * 2 - 1)}${++n}`;
-  const r = rotateEnv("# Kopf\nTICKETS_ALERTS_SECRET=a\nDOMAIN=d\nTICKETS_ALERTS_SECRET=b\n", ["TICKETS_ALERTS_SECRET", "REMOTE_LOGIN_KEY"], { manifest, random });
+  const r = rotateEnv("# Kopf\nSHARE_INTERNAL_SECRET=a\nDOMAIN=d\nSHARE_INTERNAL_SECRET=b\n", ["SHARE_INTERNAL_SECRET", "REMOTE_LOGIN_KEY"], { manifest, random });
   const lines = r.text.split("\n");
-  assert.equal(lines.filter((l) => l.startsWith("TICKETS_ALERTS_SECRET=")).length, 2, "beide Zeilen ersetzt, keine entfernt");
-  assert.ok(lines.filter((l) => l.startsWith("TICKETS_ALERTS_SECRET=")).every((l) => l === `TICKETS_ALERTS_SECRET=${"x".repeat(63)}1`));
+  assert.equal(lines.filter((l) => l.startsWith("SHARE_INTERNAL_SECRET=")).length, 2, "beide Zeilen ersetzt, keine entfernt");
+  assert.ok(lines.filter((l) => l.startsWith("SHARE_INTERNAL_SECRET=")).every((l) => l === `SHARE_INTERNAL_SECRET=${"x".repeat(63)}1`));
   assert.equal(envValue(r.text, "REMOTE_LOGIN_KEY").length, 160, "80 Byte laut Manifest");
   assert.deepEqual(r.added, ["REMOTE_LOGIN_KEY"]);
-  assert.deepEqual(r.services, [...new Set([...manifest.geheimnisse.TICKETS_ALERTS_SECRET.dienste, ...manifest.geheimnisse.REMOTE_LOGIN_KEY.dienste])].sort());
+  assert.deepEqual(r.services, [...new Set([...manifest.geheimnisse.SHARE_INTERNAL_SECRET.dienste, ...manifest.geheimnisse.REMOTE_LOGIN_KEY.dienste])].sort());
   assert.equal(lines[0], "# Kopf");
   for (const name of ["DOKU_ENCRYPTION_KEY", "SERVICE_KEY_DOKU", "DOMAIN", "GIBT_ES_NICHT"]) assert.throws(() => rotateEnv("", [name], { manifest }), /kein Geheimnis|nicht einfach tauschen/, name);
 });
@@ -123,11 +123,11 @@ test("rotation-log.sh: schreibt <datum> <name>, --date, lehnt Unbekanntes ab, --
     assert.equal(r.status, 0, r.out);
     // Grundstand nur für gesetzte Geheimnisse ohne Eintrag: hier keins (beide schon da, ANTHROPIC leer).
     assert.equal(readLog(t), before);
-    fs.appendFileSync(t.file, "TICKETS_ALERTS_SECRET=geheim\n");
+    fs.appendFileSync(t.file, "SHARE_INTERNAL_SECRET=geheim\n");
     run("rotation-log.sh", ["--init", "--env", t.file]);
-    assert.equal(readLog(t), `${before}${today()} TICKETS_ALERTS_SECRET erfasst\n`);
+    assert.equal(readLog(t), `${before}${today()} SHARE_INTERNAL_SECRET erfasst\n`);
     run("rotation-log.sh", ["--init", "--env", t.file]);
-    assert.equal(readLog(t), `${before}${today()} TICKETS_ALERTS_SECRET erfasst\n`, "zweites --init ändert nichts");
+    assert.equal(readLog(t), `${before}${today()} SHARE_INTERNAL_SECRET erfasst\n`, "zweites --init ändert nichts");
     assert.doesNotMatch(r.out, /geheim|abc/);
   } finally {
     t.cleanup();
@@ -147,19 +147,19 @@ test("rotation-log.sh: SECRETS_ROTATION_LOG lenkt die Datei um", { skip: skipBas
 });
 
 test("add-customers-secrets.sh: zweiter Lauf ändert nichts, Platzhalter in place, nur Neues protokolliert", { skip: skipOpenssl }, () => {
-  const t = tmpEnv("# Kopf\nDOMAIN=beispiel.test\nCUSTOMERS_SECRET_DOKU=schon-gesetzt-1234567\nCUSTOMERS_SECRET_GO=\n");
+  // Seit vf-w3b-auth erzeugt das Skript nur noch CUSTOMERS_UI_SECRET (keine CUSTOMERS_SECRET_<APP>).
+  const t = tmpEnv("# Kopf\nDOMAIN=beispiel.test\nCUSTOMERS_UI_SECRET=\nCUSTOMERS_SECRET_DOKU=alt-bleibt-unangetastet\n");
   try {
     const r1 = run("add-customers-secrets.sh", [t.file]);
     assert.equal(r1.status, 0, r1.out);
     const first = fs.readFileSync(t.file, "utf8");
-    assert.equal(envValue(first, "CUSTOMERS_SECRET_DOKU"), "schon-gesetzt-1234567");
-    assert.match(envValue(first, "CUSTOMERS_SECRET_GO"), /^[0-9a-f]{64}$/);
-    assert.equal(first.split("\n").filter((l) => l.startsWith("CUSTOMERS_SECRET_GO=")).length, 1);
-    for (const line of first.split("\n").filter((l) => /^CUSTOMERS_/.test(l))) assert.ok(!r1.out.includes(line.slice(line.indexOf("=") + 1)) || line.endsWith("="), "Wert im Ausgabetext");
+    assert.match(envValue(first, "CUSTOMERS_UI_SECRET"), /^[0-9a-f]{64}$/);
+    assert.equal(first.split("\n").filter((l) => l.startsWith("CUSTOMERS_UI_SECRET=")).length, 1, "Platzhalter in place gefüllt");
+    assert.equal(envValue(first, "CUSTOMERS_SECRET_DOKU"), "alt-bleibt-unangetastet");
+    assert.ok(!r1.out.includes(envValue(first, "CUSTOMERS_UI_SECRET")), "Wert im Ausgabetext");
     const log1 = readLog(t);
-    assert.match(log1, new RegExp(`^${today()} CUSTOMERS_SECRET_GO$`, "m"));
     assert.match(log1, new RegExp(`^${today()} CUSTOMERS_UI_SECRET$`, "m"));
-    assert.doesNotMatch(log1, /CUSTOMERS_SECRET_DOKU/);
+    assert.doesNotMatch(log1, /CUSTOMERS_SECRET_/);
     const r2 = run("add-customers-secrets.sh", [t.file]);
     assert.equal(r2.status, 0, r2.out);
     assert.match(r2.out, /nichts zu tun/);
@@ -220,7 +220,7 @@ test("rotate-secret.sh: tauscht nur den Wert, protokolliert, erzeugt die Dienste
 });
 
 test("rotate-secret.sh: verweigert Schlüssel mit Datenbezug und Unbekanntes, --dry-run ändert nichts", { skip: skipBash }, () => {
-  const t = tmpEnv("DOKU_ENCRYPTION_KEY=aaaa\nPORTAL_API_SECRET=alt-alt-alt-alt-alt\n");
+  const t = tmpEnv("DOKU_ENCRYPTION_KEY=aaaa\nPORTAL_CONTEXT_SECRET=alt-alt-alt-alt-alt\n");
   const docker = fakeDocker(t.dir);
   try {
     const before = fs.readFileSync(t.file, "utf8");
@@ -228,9 +228,9 @@ test("rotate-secret.sh: verweigert Schlüssel mit Datenbezug und Unbekanntes, --
       const r = run("rotate-secret.sh", ["--env", t.file, name], { pathPrefix: docker.bin });
       assert.notEqual(r.status, 0, name);
     }
-    const r = run("rotate-secret.sh", ["--env", t.file, "--dry-run", "PORTAL_API_SECRET"], { pathPrefix: docker.bin });
+    const r = run("rotate-secret.sh", ["--env", t.file, "--dry-run", "PORTAL_CONTEXT_SECRET"], { pathPrefix: docker.bin });
     assert.equal(r.status, 0, r.out);
-    assert.match(r.out, /PORTAL_API_SECRET/);
+    assert.match(r.out, /PORTAL_CONTEXT_SECRET/);
     assert.equal(fs.readFileSync(t.file, "utf8"), before);
     assert.equal(readLog(t), "");
     assert.equal(docker.calls(), "");

@@ -91,8 +91,10 @@ test("Herkunft passt zu install.sh und scripts/secrets/*", () => {
   const generated = ["ENV_SECRET_HEX", "ENV_SECRET_ALNUM"].flatMap((v) => new RegExp(`${v}="([^"]+)"`).exec(lib)[1].split(/\s+/).filter(Boolean));
   for (const n of generated) assert.match(S[n].erzeugtVon, /install\.sh/, `${n}: install.sh erzeugt es`);
   const cust = read("scripts/secrets/add-customers-secrets.sh");
-  const custApps = /^APPS="([^"]+)"/m.exec(cust)[1].split(/\s+/);
-  for (const n of ["CUSTOMERS_UI_SECRET", ...custApps.map((a) => `CUSTOMERS_SECRET_${a}`)]) assert.match(S[n].erzeugtVon, /add-customers-secrets\.sh/, n);
+  // Seit vf-w3b-auth erzeugt das Skript nur noch CUSTOMERS_UI_SECRET (keine CUSTOMERS_SECRET_<APP> mehr).
+  assert.doesNotMatch(cust, /^APPS=/m);
+  assert.match(S.CUSTOMERS_UI_SECRET.erzeugtVon, /add-customers-secrets\.sh/);
+  assert.deepEqual(Object.keys(S).filter((n) => /^CUSTOMERS_SECRET_|^CUSTOMERS_INTERNAL_SECRET$|^SETTINGS_INTERNAL_SECRET$|^PORTAL_API_SECRET$|^TICKETS_ALERTS_SECRET$/.test(n)), [], "alte Dienst-Geheimnisse stehen nicht mehr im Manifest");
   const { APPS } = require(path.join(root, "scripts", "secrets", "service-keys.js"));
   for (const a of APPS) {
     const n = `SERVICE_KEY_${a.toUpperCase()}`;
