@@ -11,6 +11,7 @@ require("@emha/stack-core/service-auth").configure({ app: "profile" });
 const path = require("path");
 const fs = require("fs");
 const { Pool } = require("pg");
+const { migratePostgres } = require("@emha/stack-core/migrate");
 const { createApp } = require("./lib/app");
 const { createSettingsClient } = require("./lib/settings-client");
 const { syncWithDirectory } = require("./lib/directory-sync");
@@ -24,6 +25,9 @@ const SYNC_INTERVAL_MS = 15 * 60 * 1000;
 async function initDb(pool) {
   const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
   await pool.query(schema);
+  // schema.sql ist eingefroren (Architektur-Review M3): neue Schemaänderungen als Datei in
+  // profile/migrations/ (YYYYMMDDHHMM_name.sql|js), siehe docs/betrieb/migrationen.md.
+  await migratePostgres(pool, { dir: path.join(__dirname, "migrations") });
 }
 
 // Verliert ein Leerlauf-Client die Verbindung (Postgres-Neustart, Netzabbruch), feuert der Pool 'error'.
