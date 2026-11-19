@@ -3,6 +3,7 @@
 // je Check. Der Aufruf an tickets ist per setFetch ersetzt. Läuft nur mit TEST_DB=1 (test-db.js).
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+const svcHeaders = (from) => require("@emha/stack-core/service-auth-testkit").headers(from, "doku");
 
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
@@ -236,9 +237,9 @@ if (!enabled) {
 
     assert.equal((await post({})).status, 404, "ohne Geheimnis");
     assert.equal((await post({ "X-Internal-Auth": "falsch" })).status, 404);
-    const bad = await fetch(`${base}/api/internal/rmm/alert-ticket-closed`, { method: "POST", headers: { "content-type": "application/json", "X-Internal-Auth": "alerts-secret" }, body: JSON.stringify({ externalIds: ["x"], status: "geloest" }) });
+    const bad = await fetch(`${base}/api/internal/rmm/alert-ticket-closed`, { method: "POST", headers: { "content-type": "application/json", ...svcHeaders("tickets") }, body: JSON.stringify({ externalIds: ["x"], status: "geloest" }) });
     assert.equal(bad.status, 400);
-    const res = await post({ "X-Internal-Auth": "alerts-secret" });
+    const res = await post(svcHeaders("tickets"));
     assert.equal(res.status, 200);
     const out = await res.json();
     assert.equal(out.resolved, 2);

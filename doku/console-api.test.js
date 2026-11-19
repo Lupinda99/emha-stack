@@ -7,6 +7,7 @@
 // central-db.test.js gegen die echte Datenbank). Läuft deshalb ungated bei jedem `node --test`.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+const svcHeaders = (from) => require("@emha/stack-core/service-auth-testkit").headers(from, "doku");
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -823,7 +824,7 @@ test("internalConsoleRouter: Auth, Fehlersemantik und Header-Disziplin", { skip:
         return [];
       },
     });
-    const res = await get(server, "/api/internal/search?q=a", { "X-Internal-Auth": "geheim" });
+    const res = await get(server, "/api/internal/search?q=a", svcHeaders("customers"));
     assert.equal(res.status, 200);
     assert.deepEqual(res.body, { results: [] });
     assert.equal(called, 0);
@@ -844,14 +845,14 @@ test("internalConsoleRouter: Auth, Fehlersemantik und Header-Disziplin", { skip:
       domain: "example.test",
       search: async () => many,
     });
-    const res = await get(server, "/api/internal/search?q=ab&limit=999", { "X-Internal-Auth": "geheim" });
+    const res = await get(server, "/api/internal/search?q=ab&limit=999", svcHeaders("customers"));
     assert.equal(res.body.results.length, 20);
     server.close();
   });
 
   await t.test("unbekannter Pfad fällt an die App-eigene Sperre durch", async () => {
     const server = await serve({ getPool: () => fakePool([]), secret: "geheim", domain: "example.test", search: async () => [] });
-    const res = await get(server, "/api/internal/irgendwas", { "X-Internal-Auth": "geheim" });
+    const res = await get(server, "/api/internal/irgendwas", svcHeaders("customers"));
     assert.equal(res.status, 403);
     server.close();
   });

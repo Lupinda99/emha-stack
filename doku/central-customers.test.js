@@ -11,6 +11,7 @@
 // Dateikopf, sonst wäre die ganze Datei im nackten node:20-alpine-Lauf nicht ladbar.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("doku");
+const svcHeaders = (from) => require("@emha/stack-core/service-auth-testkit").headers(from, "doku");
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -634,7 +635,7 @@ if (!enabled) {
     const pool = fakePool([]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
-      const res = await getJson(`${base}/%E0%A4%A/summary`, { "X-Internal-Auth": "richtig" });
+      const res = await getJson(`${base}/%E0%A4%A/summary`, svcHeaders("customers"));
       assert.equal(res.status, 404);
     });
   });
@@ -661,7 +662,7 @@ if (!enabled) {
     const pool = fakePool([[/FROM customers/, []]]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
-      const res = await getJson(`${base}/unbekannt/summary`, { "X-Internal-Auth": "richtig" });
+      const res = await getJson(`${base}/unbekannt/summary`, svcHeaders("customers"));
       assert.equal(res.status, 404);
     });
   });
@@ -678,7 +679,7 @@ if (!enabled) {
     ]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
-      const res = await getJson(`${base}/central-x/summary`, { "X-Internal-Auth": "richtig" });
+      const res = await getJson(`${base}/central-x/summary`, svcHeaders("customers"));
       assert.equal(res.status, 200);
       assert.equal(res.json.items.length, 5);
     });
@@ -692,7 +693,7 @@ if (!enabled) {
     ]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
-      const res = await getJson(`${base}/central-x/devices`, { "X-Internal-Auth": "richtig" });
+      const res = await getJson(`${base}/central-x/devices`, svcHeaders("customers"));
       assert.equal(res.status, 200);
       assert.equal(res.json.devices.length, 1);
     });
@@ -705,7 +706,7 @@ if (!enabled) {
     ]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
-      const res = await getJson(`${base}/central-x/users`, { "X-Internal-Auth": "richtig" });
+      const res = await getJson(`${base}/central-x/users`, svcHeaders("tickets"));
       assert.equal(res.status, 200);
       assert.equal(res.json.users.length, 1);
       assert.deepEqual(Object.keys(res.json.users[0]).sort(), [...USER_FIELDS].sort());
@@ -717,7 +718,7 @@ if (!enabled) {
     const pool = fakePool([[/FROM customers/, []]]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
-      assert.equal((await getJson(`${base}/unbekannt/users`, { "X-Internal-Auth": "richtig" })).status, 404);
+      assert.equal((await getJson(`${base}/unbekannt/users`, svcHeaders("tickets"))).status, 404);
       assert.equal((await getJson(`${base}/central-x/users`, { "X-Internal-Auth": "falsch" })).status, 404);
     });
   });
@@ -737,7 +738,7 @@ if (!enabled) {
       fetchCentralContacts: async () => [{ id: 5, name: "M. Muster", role: "IT-Leitung", phone: "0731 123", mobile: "", email: "", isPrimary: true, deletedAt: null }],
     });
     await withRouter(middleware, async (base) => {
-      const res = await getJson(`${base}/central-x/emergency-facts`, { "X-Internal-Auth": "richtig" });
+      const res = await getJson(`${base}/central-x/emergency-facts`, svcHeaders("emergency"));
       assert.equal(res.status, 200);
       assert.equal(res.json.devices.length, 1);
       assert.equal(res.json.contacts[0].name, "M. Muster");
@@ -756,7 +757,7 @@ if (!enabled) {
     ]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
-      const res = await getJson(`${base}/central-x/emergency-facts`, { "X-Internal-Auth": "richtig" });
+      const res = await getJson(`${base}/central-x/emergency-facts`, svcHeaders("emergency"));
       assert.equal(res.status, 200);
       assert.deepEqual(res.json.contacts, []);
       assert.equal(res.json.devices.length, 1);
@@ -767,7 +768,7 @@ if (!enabled) {
     const pool = fakePool([[/FROM customers/, []]]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
-      assert.equal((await getJson(`${base}/unbekannt/emergency-facts`, { "X-Internal-Auth": "richtig" })).status, 404);
+      assert.equal((await getJson(`${base}/unbekannt/emergency-facts`, svcHeaders("emergency"))).status, 404);
       assert.equal((await getJson(`${base}/central-x/emergency-facts`, { "X-Internal-Auth": "falsch" })).status, 404);
     });
   });
@@ -776,7 +777,7 @@ if (!enabled) {
     const pool = fakePool([]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
-      const res = await getJson(`${base}/central-x/unbekannt`, { "X-Internal-Auth": "richtig" });
+      const res = await getJson(`${base}/central-x/unbekannt`, svcHeaders("customers"));
       // Kein next()-Handler in dieser Mini-Test-App -> Express' eigenes "Cannot GET" — der Punkt
       // ist nur: die Middleware selbst antwortet hier NICHT mit ihrem eigenen 404 (das täte sie
       // nur für /summary, /devices und /users), sie lässt die Anfrage durch.

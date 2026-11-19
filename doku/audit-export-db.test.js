@@ -33,7 +33,7 @@ if (!enabled) {
     const handler = L.createExportHandler({ app: "doku", sources: auditSources(() => db.pool) });
     const out = {};
     const res = { status(s) { out.status = s; return this; }, set() { return this; }, json(b) { out.body = b; return this; }, end() { return this; } };
-    await handler({ query: {}, get: (h) => (h === "X-Stack-Caller" ? "settings" : "") }, res, (err) => { throw err; });
+    await handler({ query: {}, serviceCaller: "settings", get: () => "" }, res, (err) => { throw err; });
     assert.deepEqual(out.body.entries.map((e) => e.detail.name), ["Drucker", "Router"]);
     assert.equal(out.body.entries[0].customerCentralId, "kunde-zentral-1");
     assert.equal(out.body.entries[0].detail.text, "IP 10.0.0.0/24");

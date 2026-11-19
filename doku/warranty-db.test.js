@@ -7,6 +7,7 @@
 // mit echtem Protokoll und GET /api/internal/deadlines.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+const svcHeaders = (from) => require("@emha/stack-core/service-auth-testkit").headers(from, "doku");
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -235,7 +236,7 @@ if (!enabled) {
   // --- Fristen-Route -------------------------------------------------------------------------------
 
   test("GET /api/internal/deadlines: Kundenfilter, Normalform, Garantie, nur aktive Kunden", async () => {
-    const auth = { "X-Internal-Auth": "geheim" };
+    const auth = svcHeaders("customers");
     const r = await json(`${consoleBase}/api/internal/deadlines?customer=${CENTRAL}&days=90`, auth);
     assert.equal(r.status, 200);
     const titles = r.body.items.map((i) => i.title);
