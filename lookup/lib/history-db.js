@@ -18,6 +18,8 @@
 
 const fs = require("node:fs");
 const { DatabaseSync } = require("node:sqlite");
+const path = require("node:path");
+const { migrateSqlite } = require("@emha/stack-core/migrate");
 
 const DAY_MS = 86400000;
 const DEFAULT_RETENTION_DAYS = 180;
@@ -64,6 +66,9 @@ function migrate(db) {
       throw err;
     }
   }
+  // MIGRATIONS oben ist eingefroren (Architektur-Review M3): neue Schemaänderungen als Datei in
+  // lookup/migrations/ (YYYYMMDDHHMM_name.sql|js), siehe docs/betrieb/migrationen.md.
+  migrateSqlite(db, { dir: path.join(__dirname, "..", "migrations") });
 }
 
 function parseJson(text, fallback) {
