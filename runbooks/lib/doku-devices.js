@@ -1,5 +1,5 @@
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 // Geräte eines Kunden aus doku holen (Kopie der Leseseite von tickets/lib/doku-devices.js,
 // Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2). runbooks kennt selbst keine Geräte;
 // die Auswahlliste beim Anlegen eines Durchlaufs kommt bei Bedarf über doku's internen Endpunkt.

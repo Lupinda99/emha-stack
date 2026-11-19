@@ -1,4 +1,4 @@
-"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+"use strict"; require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // runbooks — Prozessvorlagen und Durchläufe mit Nachweis (Onboarding, Offboarding, Wartung …).
 // Logik in lib/, hier nur Routen und Verdrahtung. Keine eigene Anmeldung: Identität kommt aus den
 // X-Authentik-*-Headern, die Caddy nach forward_auth setzt; X-Internal-Auth sperrt Direktzugriffe.
@@ -7,9 +7,9 @@
 "use strict";
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "runbooks" });
+require("@emha/stack-core/customers-caller").install({ app: "runbooks" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const express = require("express");
 const crypto = require("crypto");
@@ -17,7 +17,7 @@ const path = require("path");
 
 const { getDb, withPurgeMarker, DATA_DIR } = require("./lib/db");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
-const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const {
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
@@ -33,9 +33,9 @@ const { createTicketOutbox, kindForTransition, buildNote } = require("./lib/tick
 const { createRunbookEvents } = require("./lib/runbook-events");
 const runsQuery = require("./lib/runs-query");
 const reminders = require("./lib/reminders");
-const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("./lib/customers-sync");
-const { sameOriginGuard } = require("./lib/sameOrigin");
-const EXPORT_KIT = require("./lib/customer-export-kit");
+const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("@emha/stack-core/customers-sync");
+const { sameOriginGuard } = require("@emha/stack-core/sameOrigin");
+const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { buildRunbooksExport } = require("./lib/customer-export");
 const { RULES: PERM_RULES, guard: perms, mayChangeCompleted, NACHWEIS } = require("./lib/permissions");
 const schedule = require("./lib/schedule");
@@ -44,7 +44,7 @@ const { notifyAutoStart } = require("./lib/notify");
 // Musters aus tickets/lib/doku-devices.js, nur die Leseseite (fetchDevices): runbooks kennt selbst
 // keine Geräte, die Auswahlliste beim Anlegen eines Durchlaufs kommt live aus doku.
 const dokuDevices = require("./lib/doku-devices");
-const OBJECT_REF = require("./lib/object-ref");
+const OBJECT_REF = require("@emha/stack-core/object-ref");
 const RELATED = require("./lib/related");
 
 // Alle paar Minuten nachsehen, ob ein Zeitplan fällig ist — der "tägliche Job" aus dem Auftrag ist
@@ -54,7 +54,7 @@ const SCHEDULE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für Druckansichten (lib/stack-branding.js, Kopie von settings/client/; shared/print-brand.js).
-const { createBranding } = require("./lib/stack-branding");
+const { createBranding } = require("@emha/stack-core/stack-branding");
 const branding = createBranding({ app: "runbooks" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://runbooks.${DOMAIN}`;
@@ -657,7 +657,7 @@ function createApp() {
   // in SQL; nach außen nur die opake runs.portal_ref und die Felder aus lib/portal-nachweis.js.
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
   const PORTAL_CONTEXT_SECRET = process.env.PORTAL_CONTEXT_SECRET || "";
-  const portalContext = require("./lib/portal-context");
+  const portalContext = require("@emha/stack-core/portal-context");
   const portalNachweis = require("./lib/portal-nachweis");
   const PORTAL_RUNS_SQL = `SELECT r.*, t.name AS template_name, c.name AS customer_name
        FROM runs r
@@ -2313,7 +2313,7 @@ function createApp() {
 
   // Erinnerungen (R7) und Rückkanal ins Ticket (R3) laufen im selben Hintergrund-Takt; beide sind
   // idempotent (run_reminders bzw. ticket_outbox) und werfen nie.
-  const stackMail = require("./lib/stack-mail");
+  const stackMail = require("@emha/stack-core/stack-mail");
   app.sendReminders = (now = Date.now()) =>
     reminders.sendReminders(db, { now, notify: stackMail.notify, runUrl, enabled: !!process.env.SETTINGS_INTERNAL_SECRET });
   app.flushTicketOutbox = (now = Date.now()) => outbox.flush(now);

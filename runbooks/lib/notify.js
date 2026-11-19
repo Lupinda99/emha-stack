@@ -6,7 +6,7 @@
 // SETTINGS_INTERNAL_SECRET (Dienst nicht angebunden) bleibt es still — ein Zeitplan darf nie
 // daran scheitern, dass der Mail-Konnektor fehlt. Wirft nie, damit der Zeitplan-Job weiterläuft.
 "use strict";
-const stackMail = require("./stack-mail");
+const stackMail = require("@emha/stack-core/stack-mail");
 
 const EVENT = "runbooks.run_auto_started";
 

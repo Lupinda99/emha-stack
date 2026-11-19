@@ -11,7 +11,7 @@
 // gar keine Einträge). tickets erkennt Wiederholungen am `key` (idempotent).
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const KINDS = {
   started: "Durchlauf begonnen",
   completed: "Durchlauf abgeschlossen",

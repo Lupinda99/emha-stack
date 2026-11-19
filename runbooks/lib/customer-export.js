@@ -2,7 +2,7 @@
 // EINES Kunden mit ihren Schritten als JSON + CSV. Route GET /api/internal/export in server.js,
 // Vertrag in lib/customer-export-kit.js. Freitexte und Feldwerte laufen durch scrubDeep().
 "use strict";
-const KIT = require("./customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 
 const iso = (ts) => (ts ? new Date(Number(ts)).toISOString() : null);
 function parseJson(text, fallback) {

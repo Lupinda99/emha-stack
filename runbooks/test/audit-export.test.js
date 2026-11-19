@@ -13,7 +13,7 @@ process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
-const L = require("../lib/audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 let server;
 let base;

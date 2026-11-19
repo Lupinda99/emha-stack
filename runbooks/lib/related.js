@@ -9,7 +9,7 @@
 // genannt sein, sonst antwortet server.js leer.
 "use strict";
 
-const { plural } = require("./object-ref");
+const { plural } = require("@emha/stack-core/object-ref");
 
 const OPEN = new Set(["offen", "in_arbeit"]);
 const STATE_WORDS = { offen: "offen", in_arbeit: "in Arbeit", erledigt: "erledigt", abgebrochen: "abgebrochen" };

@@ -7,7 +7,7 @@ const path = require("path");
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-db-"));
 
 const { openDb, migrate, MIGRATIONS, getDb, withPurgeMarker } = require("../lib/db");
-const { sqliteAdapter } = require("../lib/customers-sync");
+const { sqliteAdapter } = require("@emha/stack-core/customers-sync");
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 

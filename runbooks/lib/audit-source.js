@@ -3,7 +3,7 @@
 //   audit_log → Lauf, Schritt, Begründung und die NAMEN der geänderten Felder (keys von
 //   before/after) — die Vorher-/Nachher-Werte bleiben in runbooks.
 "use strict";
-const L = require("./audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 function keys(s) {
   try {
