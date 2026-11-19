@@ -18,7 +18,7 @@ function pair() {
 const K = { lookup: pair(), status: pair(), customers: pair() };
 process.env.SERVICE_KEY_LOOKUP = K.lookup.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
 
 test("Verdrahtung: /api/internal per Token (Kachel und attention nur customers, Protokoll nur settings), App-Sperre am Caddy-Geheimnis", () => {

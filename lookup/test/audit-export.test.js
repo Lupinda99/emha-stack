@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHistoryDb } = require("../lib/history-db");
 const { auditSources } = require("../lib/audit-source");
-const L = require("../lib/audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 function seeded() {
   const h = createHistoryDb({ file: ":memory:" });

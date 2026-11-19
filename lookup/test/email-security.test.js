@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const es = require("../lib/email-security");
+const es = require("@emha/stack-core/email-security");
 
 test("parseSpfRecord: simple record with -all", () => {
   const r = es.parseSpfRecord("v=spf1 include:_spf.example.com -all");

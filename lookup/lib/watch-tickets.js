@@ -1,5 +1,5 @@
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 // Watchlist-Befund → Ticket (Tiefe-Runde, Paket alarm-ticket). Je Eintrag schaltbar
 // („Ticket bei Befund", entry.ticketOnFinding, Vorgabe aus). Nach jeder Prüfung (Stundenlauf,

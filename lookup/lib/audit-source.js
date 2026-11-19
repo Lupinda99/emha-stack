@@ -6,7 +6,7 @@
 // Hinweis Aufbewahrung: lookup selbst hält den Verlauf 180 Tage (lib/history-db.js), die zentrale
 // Kopie folgt der Frist des zentralen Protokolls (settings, Vorgabe 730 Tage).
 "use strict";
-const L = require("./audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 function auditSources(historyDb) {
   const page = historyDb.db.prepare(

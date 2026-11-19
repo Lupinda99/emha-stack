@@ -1,9 +1,9 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "lookup" });
+require("@emha/stack-core/customers-caller").install({ app: "lookup" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const nodeCrypto = require("crypto");
 const path = require("path");
@@ -14,14 +14,14 @@ const tls = require("tls");
 const http = require("http");
 const https = require("https");
 const geoip = require("geoip-lite");
-const emailSecurity = require("./lib/email-security");
+const emailSecurity = require("@emha/stack-core/email-security");
 const dnsPropagation = require("./lib/dns-propagation");
 const tlsDeep = require("./lib/tls-deep");
 const httpScore = require("./lib/http-security-score");
 const { createRateLimiter, limitMiddleware } = require("./lib/rate-limit");
 const watchlistMerge = require("./lib/watchlist-merge");
 const { createWatchTickets } = require("./lib/watch-tickets");
-const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
+const { wrapRouteMethods, errorHandler } = require("@emha/stack-core/route-safety");
 const historyDiff = require("./lib/history-diff");
 const domainExpiry = require("./lib/domain-expiry");
 const reportPdf = require("./lib/report-pdf");
@@ -33,7 +33,7 @@ const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-g
 const { createStatusLink, TRANSFER_TYPES, MAX_BULK: MAX_TRANSFER_BULK } = require("./lib/status-link");
 const statusReconcile = require("./lib/status-reconcile");
 const { createHistoryDb } = require("./lib/history-db");
-const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const { resolveCheckCustomer } = require("./lib/check-context");
 const customerSummary = require("./lib/customer-summary");
@@ -44,7 +44,7 @@ const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/cus
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
-const { createBranding, drawLogos } = require("./lib/stack-branding");
+const { createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
 const branding = createBranding({ app: "lookup" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
