@@ -1,5 +1,6 @@
 // Console-API: Auth (drittes Geheimnis), Rechtefilter vor dem Fan-out, Prefs, Quick-Aktionen
 // und die Invariante „der aktive Kunde ist keine Autorisierung".
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH } = require("./helper");
@@ -100,7 +101,7 @@ test("/api/internal/* ignoriert X-Authentik-Groups: admins (zwei Vertrauensmodel
   const r = await call("GET", "/api/console/nav", { headers: { ...AUTH, "X-Authentik-Groups": "admins" } });
   assert.equal(r.status, 401);
   // Und umgekehrt: die interne Route arbeitet ohne jeden Identitätsheader.
-  const pull = await call("GET", "/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "test" } });
+  const pull = await call("GET", "/api/internal/customers?since=0", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "customers") } });
   assert.equal(pull.status, 200);
   assert.ok(pull.data.customers.length >= 1);
 });

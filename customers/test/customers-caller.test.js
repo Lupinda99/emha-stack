@@ -1,5 +1,8 @@
-// client/customers-caller.js: stempelt Aufrufe an den Kundenstamm auf das eigene Geheimnis um.
+// @emha/stack-core/customers-caller: setzt Aufrufen an den Kundenstamm das Dienst-Token und entfernt
+// alte Header (X-Internal-Auth, X-Stack-Caller, X-Origin-App). Seit vf-w3b-auth kein Geheimnis mehr.
 "use strict";
+const kit = require("@emha/stack-core/service-auth-testkit");
+kit.install("customers");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { install, wrapFetch } = require("@emha/stack-core/customers-caller");
@@ -9,26 +12,29 @@ function recorder() {
   const f = async (input, init) => { calls.push({ input, init }); return { ok: true }; };
   return { f, calls };
 }
-const OPTS = { app: "tickets", secret: "own", baseUrl: "http://customers:3000" };
+const OPTS = { app: "tickets", baseUrl: "http://customers:3000", env: kit.envFor("tickets") };
+const tokenOf = (h) => String((h && (h["X-Service-Token"] || h["x-service-token"])) || "");
 
-test("Aufruf an customers /api/internal/* mit gemeinsamem Geheimnis → eigenes + X-Stack-Caller", async () => {
+test("Aufruf an customers /api/internal/*: Token statt altem Geheimnis und Absendernamen", async () => {
   const { f, calls } = recorder();
   const w = wrapFetch(f, OPTS);
   await w("http://customers:3000/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "shared", "X-Origin-App": "tickets", accept: "application/json" } });
   const h = calls[0].init.headers;
-  assert.equal(h["X-Internal-Auth"], "own");
-  assert.equal(h["X-Stack-Caller"], "tickets");
-  assert.equal(h["X-Origin-App"], "tickets");
+  assert.match(tokenOf(h), /^v1./);
+  assert.equal(h["X-Internal-Auth"], undefined);
+  assert.equal(h["X-Stack-Caller"], undefined);
+  assert.equal(h["X-Origin-App"], undefined);
   assert.equal(h.accept, "application/json");
 });
 
-test("Headers-Objekt und kleingeschriebene Schlüssel werden ebenso umgestempelt", async () => {
+test("Headers-Objekt und kleingeschriebene Schlüssel werden ebenso bereinigt", async () => {
   const { f, calls } = recorder();
   const w = wrapFetch(f, OPTS);
   await w("http://customers:3000/api/internal/tags", { headers: new Headers({ "x-internal-auth": "shared" }) });
-  assert.equal(calls[0].init.headers.get("x-internal-auth"), "own");
+  assert.equal(calls[0].init.headers.get("x-internal-auth"), null);
+  assert.match(String(calls[0].init.headers.get("x-service-token")), /^v1./);
   await w(new URL("http://customers:3000/api/internal/tags"), { headers: { "x-internal-auth": "shared" } });
-  assert.equal(calls[1].init.headers["X-Internal-Auth"], "own");
+  assert.match(tokenOf(calls[1].init.headers), /^v1./);
   assert.equal(calls[1].init.headers["x-internal-auth"], undefined);
 });
 
@@ -39,47 +45,43 @@ test("andere Dienste, Portal-Pfade und Oberfläche bleiben unverändert", async 
   await w("http://runbooks:3000/api/internal/customers/1/summary", same);
   await w("http://customers:3000/api/internal/portal/contacts/1", same);
   await w("http://customers:3000/api/customers", same);
-  for (const c of calls) assert.equal(c.init.headers["X-Internal-Auth"], "shared");
+  for (const c of calls) {
+    assert.equal(c.init.headers["X-Internal-Auth"], "shared");
+    assert.equal(tokenOf(c.init.headers), "");
+  }
 });
 
-test("an customers wird nach URL gestempelt, egal welches oder ob ein Geheimnis gesetzt war", async () => {
+test("an customers wird nach URL gestempelt, auch ohne mitgegebene Header", async () => {
   const { f, calls } = recorder();
   const w = wrapFetch(f, OPTS);
   await w("http://customers:3000/api/internal/customers", { headers: { "X-Internal-Auth": "other" } });
   await w("http://customers:3000/api/internal/customers");
   await w("http://customers:3000/api/internal/events", { method: "POST", headers: [["x-stack-caller", "fake"]] });
   for (const c of calls) {
-    assert.equal(c.init.headers["X-Internal-Auth"], "own");
-    assert.equal(c.init.headers["X-Stack-Caller"], "tickets");
+    assert.match(tokenOf(c.init.headers), /^v1./);
+    assert.equal(c.init.headers["X-Stack-Caller"], undefined);
     assert.equal(c.init.headers["x-stack-caller"], undefined);
   }
   assert.equal(calls[2].init.method, "POST");
 });
 
-test("install(): ohne eigenes Geheimnis oder gleich dem gemeinsamen → nichts geändert", () => {
+test("install(): ohne eigenen Dienst-Schlüssel nichts geändert — ein altes Geheimnis reicht nicht mehr", () => {
   const f = async () => {};
   const t1 = { fetch: f };
-  assert.equal(install({ app: "go", env: { CUSTOMERS_INTERNAL_SECRET: "shared" }, target: t1 }), false);
-  // ohne gemeinsames Geheimnis reicht das eigene (Vorbereitung auf dessen Entfernung)
-  const t3 = { fetch: f };
-  assert.equal(install({ app: "go", env: { CUSTOMERS_CALLER_SECRET: "own" }, target: t3 }), true);
+  assert.equal(install({ app: "go", env: { CUSTOMERS_INTERNAL_SECRET: "shared", CUSTOMERS_CALLER_SECRET: "own" }, target: t1 }), false);
   assert.equal(t1.fetch, f);
-  const t2 = { fetch: f };
-  const warn = console.warn; console.warn = () => {};
-  try { assert.equal(install({ app: "go", env: { CUSTOMERS_INTERNAL_SECRET: "x", CUSTOMERS_CALLER_SECRET: "x" }, target: t2 }), false); }
-  finally { console.warn = warn; }
-  assert.equal(t2.fetch, f);
 });
 
-test("install(): mit eigenem Geheimnis genau einmal gewickelt", async () => {
+test("install(): mit Dienst-Schlüssel genau einmal gewickelt", async () => {
   const { f, calls } = recorder();
   const t = { fetch: f };
-  const env = { CUSTOMERS_INTERNAL_SECRET: "shared", CUSTOMERS_CALLER_SECRET: "own", CUSTOMERS_URL: "http://customers:3000/" };
+  const env = kit.envFor("go", { CUSTOMERS_URL: "http://customers:3000/" });
   assert.equal(install({ app: "go", env, target: t }), true);
   assert.equal(install({ app: "go", env, target: t }), false);
   await t.fetch("http://customers:3000/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "shared" } });
-  assert.equal(calls[0].init.headers["X-Internal-Auth"], "own");
-  assert.equal(calls[0].init.headers["X-Stack-Caller"], "go");
+  assert.match(tokenOf(calls[0].init.headers), /^v1./);
+  assert.equal(calls[0].init.headers["X-Internal-Auth"], undefined);
+  assert.equal(calls[0].init.headers["X-Stack-Caller"], undefined);
 });
 
 // Paket service-auth: der Wrapper setzt zusätzlich das Dienst-Token (aud customers), wenn die
@@ -107,7 +109,7 @@ test("Dienst-Token: fehlt es, setzt der Wrapper eins für customers; vorhandenes
   assert.ok(calls[2].init.headers.get("x-service-token"));
 });
 
-test("install(): legt die Identität fest; nur mit Dienstschlüssel (ohne Geheimnis) wird für das Token gewickelt", async () => {
+test("install(): legt die Identität fest und wickelt für das Token", async () => {
   sa._reset();
   const env = { ...keyEnv("labels"), CUSTOMERS_URL: "http://customers:3000" };
   const { f, calls } = recorder();
@@ -116,7 +118,7 @@ test("install(): legt die Identität fest; nur mit Dienstschlüssel (ohne Geheim
   try { assert.equal(install({ app: "labels", env, target: t }), true); } finally { console.warn = warn; }
   assert.equal(sa.currentApp({}), "labels");
   await t.fetch("http://customers:3000/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "shared" } });
-  assert.equal(calls[0].init.headers["X-Internal-Auth"], undefined, "mit Token geht kein altes Geheimnis mehr mit (strikt ist Standard)");
+  assert.equal(calls[0].init.headers["X-Internal-Auth"], undefined, "kein altes Geheimnis mehr");
   assert.equal(calls[0].init.headers["X-Stack-Caller"], undefined);
   assert.ok(calls[0].init.headers["X-Service-Token"]);
 });

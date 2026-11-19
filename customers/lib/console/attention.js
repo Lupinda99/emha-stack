@@ -19,6 +19,7 @@
 
 const { fanout, sanitizeAttentionItems, bySeverityThenSince } = require("./fanout");
 const { allowedWithCapability, moduleUrl } = require("./modules");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const TTL_MS = 30000;
 const MAX_TOTAL = 200;
@@ -91,7 +92,7 @@ function ownItems(db, { env = process.env, limit = 25 } = {}) {
 }
 
 // DSGVO-Anonymisierung im Service Desk offen (Nahtstellen R3, S2-Audit Bug 4): lib/ticket-scrub-
-// queue.js hält Aufträge, die tickets noch nicht bestätigt hat — ohne CONTACT_SCRUB_SECRET (etwa
+// queue.js hält Aufträge, die tickets noch nicht bestätigt hat — ohne Dienst-Schlüssel (etwa
 // Bestandsinstallation ohne den neuen .env-Eintrag) für immer und bisher ohne jeden Hinweis. Fällig
 // einen Tag nach dem ältesten Auftrag, damit es dann in „Heute" steht. Nur Anzahl und Alter, keine
 // Kennungen.
@@ -104,7 +105,7 @@ function scrubItems(db, { env = process.env } = {}) {
     return [];
   }
   if (!row || !row.n) return [];
-  const noSecret = !env.CONTACT_SCRUB_SECRET;
+  const noSecret = !serviceAuth.isReady(env);
   const days = Math.floor((Date.now() - row.oldest) / SCRUB_DUE_MS);
   const base = moduleUrl("customers", env);
   return [{
@@ -116,7 +117,7 @@ function scrubItems(db, { env = process.env } = {}) {
     problem: "Anonymisierung im Service Desk offen",
     since: new Date(row.oldest).toISOString(),
     impact: noSecret
-      ? "CONTACT_SCRUB_SECRET fehlt in der Umgebung von customers/tickets — die DSGVO-Löschung erreicht den Service Desk nicht."
+      ? "Der Dienst-Schlüssel von customers (SERVICE_KEY_CUSTOMERS) fehlt — die DSGVO-Löschung erreicht den Service Desk nicht."
       : `Seit ${days < 1 ? "heute" : `${days} Tag${days === 1 ? "" : "en"}`} nicht bestätigt — Service Desk nicht erreichbar? Der tägliche Lauf versucht es erneut.`,
     owner: null,
     ownerName: null,
@@ -168,13 +169,13 @@ function eventItems(db, { groups = [], env = process.env, now = Date.now() } = {
   return out;
 }
 
-async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", perms, secret, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
+async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", perms, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
   const mods = allowedWithCapability("attention", groups);
   const { results, degraded } = await fanout(mods, {
     capability: "attention",
     pathname: "/api/internal/attention",
     cache, ttlMs: TTL_MS, keyOf: (m) => `attention:${m.slug}`,
-    secret, actor, groups, timeoutMs, fetchImpl,
+    actor, groups, timeoutMs, fetchImpl,
   });
 
   let items = [];

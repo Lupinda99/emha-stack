@@ -1,5 +1,6 @@
 // Ereignis-Bibliothek: Validierung (Allowlist, Katalog, Geheimnis-Schlüssel, Größe/Tiefe),
 // Outbox-Adapter gegen eine In-Memory-SQLite und der Versandlauf mit gefälschtem fetch.
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const Database = require("better-sqlite3");
@@ -86,7 +87,7 @@ function makeEmitter(fetchImpl, options = {}) {
 test("emit() schreibt synchron in die Outbox und flush() stellt im Batch zu", async () => {
   const seen = [];
   const { emitter, adapter } = makeEmitter(async (url, opts) => {
-    seen.push({ url, auth: opts.headers["X-Internal-Auth"], origin: opts.headers["X-Origin-App"], body: JSON.parse(opts.body) });
+    seen.push({ url, auth: opts.headers["X-Service-Token"], origin: opts.headers["X-Origin-App"], body: JSON.parse(opts.body) });
     return new Response(JSON.stringify({ accepted: 2, ignored: 0 }), { headers: { "content-type": "application/json" } });
   });
   const id = emitter.emit(baseEvent());
@@ -99,8 +100,8 @@ test("emit() schreibt synchron in die Outbox und flush() stellt im Batch zu", as
   assert.equal(adapter.counts().pending, 0);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].url, "http://customers:3000/api/internal/events");
-  assert.equal(seen[0].auth, "s");
-  assert.equal(seen[0].origin, "tickets");
+  assert.match(String(seen[0].auth), /^v1\./);
+  assert.equal(seen[0].origin, undefined);
   assert.equal(seen[0].body.events.length, 2);
   assert.equal(seen[0].body.events[0].schema, SCHEMA);
 });

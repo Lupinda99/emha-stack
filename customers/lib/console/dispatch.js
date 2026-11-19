@@ -94,7 +94,7 @@ function eventPayload(row) {
   };
 }
 
-function createDispatcher({ db, secret, fetchImpl, now = () => Date.now(), intervalMs = INTERVAL_MS, log = console, post = postModule } = {}) {
+function createDispatcher({ db, fetchImpl, now = () => Date.now(), intervalMs = INTERVAL_MS, log = console, post = postModule } = {}) {
   let timer = null;
   let running = null;
 
@@ -131,7 +131,7 @@ function createDispatcher({ db, secret, fetchImpl, now = () => Date.now(), inter
     for (const sub of activeSubscriptions(db)) {
       const rows = due(sub, t);
       if (!rows.length) continue;
-      const r = await post(sub.consumer_app, sub.path, { events: rows.map(eventPayload) }, { secret, fetchImpl });
+      const r = await post(sub.consumer_app, sub.path, { events: rows.map(eventPayload) }, { fetchImpl });
       if (r.ok) {
         const rejected = new Set(r.data && Array.isArray(r.data.rejectedIds) ? r.data.rejectedIds.map(String) : []);
         const good = rows.filter((x) => !rejected.has(x.event_id)).map((x) => x.event_id);

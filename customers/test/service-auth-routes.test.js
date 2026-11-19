@@ -1,6 +1,7 @@
 // Paket service-auth: interne API des Kundenstamms mit Dienst-Token (Aufrufer = iss), Allowlist je
 // Route gegen iss, Portal-Pfade nur iss portal, strict lehnt den alten Weg ab; Fan-out schickt Tokens.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -18,7 +19,7 @@ const KEYS = Object.fromEntries(["customers", "tickets", "settings", "portal", "
 setup("customers-serviceauth-");
 process.env.SERVICE_KEY_CUSTOMERS = KEYS.customers.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(KEYS).map(([a, k]) => `${a}:${k.pub}`).join(",");
-process.env.PORTAL_API_SECRET = "portal-sec";
+require("@emha/stack-core/service-auth-testkit").install("customers");
 const { createApp } = require("../server");
 const sa = require("@emha/stack-core/service-auth");
 const { callModule } = require("../lib/console/fanout");

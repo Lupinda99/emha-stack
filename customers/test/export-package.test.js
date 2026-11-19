@@ -3,6 +3,7 @@
 // für Administratoren mit Protokoll, Rate-Limit, Aufräumjob, Löschen mit dem Kunden und die
 // interne Abfrage für doku. Die sieben Apps sind über options.fetch gefälscht.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
@@ -27,7 +28,7 @@ async function fakeFetch(url, init = {}) {
   const u = new URL(url);
   if (u.pathname !== "/api/internal/export") return json(404, {});
   const customer = u.searchParams.get("customer");
-  asked.push({ app: u.hostname, customer, auth: init.headers["X-Internal-Auth"], origin: init.headers["X-Origin-App"] });
+  asked.push({ app: u.hostname, customer, auth: init.headers["X-Service-Token"], origin: init.headers["X-Origin-App"] });
   if (u.hostname === "know") return json(500, { error: "kaputt" });
   const env = KIT.createEnvelope({ app: u.hostname, version: `${u.hostname}-1.0`, customer });
   if (u.hostname === "share") env.notFound();
@@ -85,7 +86,7 @@ test("Paket: Ordner je App, Kundenstamm, Manifest mit Prüfsummen, fehlende App 
   assert.equal(created.available, true);
   assert.ok(Math.abs(created.expiresAt - created.createdAt - 24 * 3600 * 1000) < 1000);
   assert.deepEqual([...new Set(asked.map((a) => a.app))].sort(), PKG.EXPORT_APPS.map((a) => a.slug).sort());
-  assert.ok(asked.every((a) => a.customer === customer.id && a.auth === "test" && a.origin === "customers"), "nur dieser Kunde, Fan-out-Geheimnis");
+  assert.ok(asked.every((a) => a.customer === customer.id && /^v1\./.test(String(a.auth)) && a.origin === undefined), "nur dieser Kunde, Fan-out-Geheimnis");
   const full = path.join(EXPORT_DIR, created.file);
   assert.ok(fs.existsSync(full));
   if (process.platform !== "win32") assert.equal(fs.statSync(full).mode & 0o777, 0o600);
@@ -137,13 +138,13 @@ test("Liste und Download: nur Administratoren, Download protokolliert, fremde/un
 });
 
 test("doku fragt das letzte Paket ab (Allowlist nur doku)", async () => {
-  const doku = await call("GET", `/api/internal/customers/${customer.id}/export-package/latest`, { headers: { "X-Internal-Auth": "doku-eigen", "X-Stack-Caller": "doku" } });
+  const doku = await call("GET", `/api/internal/customers/${customer.id}/export-package/latest`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "customers") } });
   assert.equal(doku.status, 200);
   assert.equal(doku.data.latest.createdAt, created.createdAt);
   assert.equal(doku.data.freshDays, 7);
-  const none = await call("GET", `/api/internal/customers/${otherCustomer.id}/export-package/latest`, { headers: { "X-Internal-Auth": "doku-eigen", "X-Stack-Caller": "doku" } });
+  const none = await call("GET", `/api/internal/customers/${otherCustomer.id}/export-package/latest`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "customers") } });
   assert.equal(none.data.latest, null);
-  const tickets = await call("GET", `/api/internal/customers/${customer.id}/export-package/latest`, { headers: { "X-Internal-Auth": "tickets-eigen", "X-Stack-Caller": "tickets" } });
+  const tickets = await call("GET", `/api/internal/customers/${customer.id}/export-package/latest`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers") } });
   assert.equal(tickets.status, 403);
 });
 

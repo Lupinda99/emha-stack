@@ -2,12 +2,13 @@
 // bekannte Rolle, ist Ändern gesperrt (503 mit Klartext) -- nie der Rückfall auf Standardrechte.
 // Lesen bleibt möglich, Administratoren sind nicht betroffen.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH, USER } = require("./helper");
 
 setup("customers-perms-failclosed-");
-process.env.SETTINGS_PERMS_SECRET = "perms-secret";
+require("@emha/stack-core/service-auth-testkit").install("customers");
 process.env.SETTINGS_URL = "http://127.0.0.1:9"; // nichts lauscht dort: settings "ausgefallen"
 const { createApp } = require("../server");
 
@@ -21,7 +22,7 @@ before(async () => {
 });
 after(() => {
   server.close();
-  delete process.env.SETTINGS_PERMS_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("customers"); // Grundzustand der Datei wiederherstellen
 });
 
 test("settings ausgefallen: Nutzer ohne bekannte Rolle kann lesen, aber nichts ändern (503, Klartext)", async () => {

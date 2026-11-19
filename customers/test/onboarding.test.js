@@ -84,7 +84,7 @@ test("Prüfen: Stammdaten + Kontakt erledigt, doku noch nicht da → offen mit H
   assert.equal(r.data.complete, false);
   const summaryCalls = fake.calls.filter((c) => c.path.endsWith("/summary"));
   assert.ok(summaryCalls.length >= 5);
-  assert.ok(summaryCalls.every((c) => c.auth === "test" && c.origin === "customers"), "Fan-out-Geheimnis und Absender");
+  assert.ok(summaryCalls.every((c) => /^v1\./.test(String(c.auth)) && c.origin === undefined), "Fan-out-Geheimnis und Absender");
 });
 
 test("doku da, Vertrag fehlt → nicht abgeschlossen; Vertrag überspringen → abgeschlossen, Ereignis genau einmal", async () => {

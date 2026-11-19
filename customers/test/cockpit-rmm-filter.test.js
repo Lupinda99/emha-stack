@@ -1,6 +1,7 @@
 // Live-Befund Welle B: „Offene Alarme" und „RMM-Abdeckung" der Doku-Kachel nur mit dem Recht
 // „RMM ansehen" (rmm.view) — gefiltert schon in GET /api/customers/:id/cockpit, nicht erst im Browser.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -35,7 +36,7 @@ const call = caller(() => base);
 
 before(async () => {
   await new Promise((r) => settings.listen(0, "127.0.0.1", r));
-  process.env.SETTINGS_PERMS_SECRET = "perms-secret";
+  require("@emha/stack-core/service-auth-testkit").install("customers");
   process.env.SETTINGS_URL = `http://127.0.0.1:${settings.address().port}`;
   const { createApp } = require("../server");
   const fakeFetch = async (url) => {
@@ -49,7 +50,7 @@ before(async () => {
 after(() => {
   server.close();
   settings.close();
-  delete process.env.SETTINGS_PERMS_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("customers");
   delete process.env.SETTINGS_URL;
 });
 

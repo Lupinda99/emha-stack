@@ -2,6 +2,7 @@
 // GET /api/internal/assistant-catalog, Rechtefilter nach Gruppen UND Rechten (stack-perms), 5 min
 // Cache, misstrauisches Lesen der Antworten. Alles ohne Netz und ohne Datenbank.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { assistantCatalog, TTL_MS } = require("../lib/console/assistant-catalog");
@@ -104,8 +105,8 @@ test("Fan-out trägt Secret, Herkunft und Aufrufer-Kontext", async () => {
   assert.ok(log.length >= 7);
   for (const l of log) {
     assert.match(l.url, /\/api\/internal\/assistant-catalog$/);
-    assert.equal(l.headers["X-Internal-Auth"], "fan-geheim");
-    assert.equal(l.headers["X-Origin-App"], "customers");
+    assert.match(String(l.headers["X-Service-Token"] || l.headers["x-service-token"] || ""), /^v1\./);
+    assert.equal(l.headers["X-Origin-App"], undefined);
     assert.equal(l.headers["X-Console-Actor"], "a.schmidt");
   }
 });

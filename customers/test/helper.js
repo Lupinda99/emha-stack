@@ -9,6 +9,7 @@ function setup(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   process.env.CUSTOMERS_DATA_DIR = dir;
   process.env.INTERNAL_SECRET = "test";
+  process.env.UI_SECRET = "test"; // App-Sperre der Oberfläche (CUSTOMERS_UI_SECRET), kein Rückfall mehr
   return dir;
 }
 

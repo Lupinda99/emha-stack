@@ -3,12 +3,11 @@
 // anderen Apps bedienen. Routen und Verdrahtung; die Logik (Validierung, Nummernkreis, Cockpit,
 // Zusammenführen, CSV) liegt in lib/.
 //
-// PUBLIC PATHS: keine. Jeder Pfad (außer /healthz) verlangt X-Internal-Auth.
-//
-// Zwei APIs hinter demselben Geheimnis:
-//   /api/internal/*  für die App-Backends (Pull, match, Kontakte, lookup) — im Stack heißt das
-//                    Geheimnis bei den Apps CUSTOMERS_INTERNAL_SECRET, hier INTERNAL_SECRET.
-//   /api/*           für die eigene Oberfläche hinter Authentik (Caddy setzt denselben Header).
+// PUBLIC PATHS: keine. Jeder Pfad (außer /healthz) verlangt eine Prüfung:
+//   /api/internal/*  für die App-Backends (Pull, match, Kontakte, lookup) — nur Dienst-Tokens
+//                    (lib/caller-auth.js, Allowlist je Route; /portal/* nur iss portal).
+//   /api/*, Oberfläche hinter Authentik — App-Sperre X-Internal-Auth = UI_SECRET (CUSTOMERS_UI_SECRET),
+//                    das nur Caddy stempelt; /api/console/* zusätzlich CONSOLE_PROXY_SECRET.
 "use strict";
 // Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität für lib/service-auth.js.
 const serviceAuth = require("@emha/stack-core/service-auth");
@@ -59,7 +58,7 @@ const { ensureSubscriptions, createDispatcher } = require("./lib/console/dispatc
 const { purgeInbox } = require("./lib/console/inbox");
 const { purgeAttentionState } = require("./lib/console/attention-state");
 const reconcile = require("./lib/reconcile");
-const { createCallerAuth, parseAppSecrets } = require("./lib/caller-auth");
+const { createCallerAuth } = require("./lib/caller-auth");
 // P13 on-offboarding: „Kunde einrichten" und Export-Paket der Kundenakte.
 const ONBOARDING = require("./lib/onboarding");
 const EXPORT_PKG = require("./lib/export-package");
@@ -165,35 +164,20 @@ function createApp(options = {}) {
 
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
-  const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-  // Kundenportal (Spec §1.2): /api/internal/portal/* hat ein EIGENES Geheimnis (PORTAL_API_SECRET,
-  // nicht INTERNAL_SECRET/CUSTOMERS_INTERNAL_SECRET) und eine eigene, engere Prüfung — VOR der
-  // allgemeinen Sperre unten. Ein kompromittiertes Portal soll mit seinem Geheimnis nie an den
-  // ganzen Kundenstamm kommen; umgekehrt soll CUSTOMERS_INTERNAL_SECRET (das jede andere App
-  // kennt) diese Endpunkte nie öffnen. Immer 404, nie 403 — ein falsches Secret soll sich wie ein
-  // unbekannter Pfad anfühlen, nicht wie "hier ist etwas, nur nicht für dich".
-  // Seit Paket service-auth zusätzlich per Dienst-Token, nur iss portal (PORTAL_API_SECRET = Übergang).
-  const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
-  app.use("/api/internal/portal", serviceAuth.serviceAuth({ app: "customers", allow: ["portal"], legacy: () => PORTAL_API_SECRET, rejectStatus: 404, log: options.log || console }));
-  // Übrige interne API: je aufrufendem Dienst ein eigenes Geheimnis + Allowlist je Route
-  // (lib/caller-auth.js, Härtung 2026-09-26). Das gemeinsame INTERNAL_SECRET gilt dort nur noch
-  // als Übergang für Dienste ohne eigenes Geheimnis.
-  const callerAuth = createCallerAuth({
-    legacySecret: INTERNAL_SECRET,
-    appSecrets: options.appSecrets || parseAppSecrets(process.env),
-    log: options.log || console,
-  });
+  // Kundenportal (Spec §1.2): /api/internal/portal/* hat eine eigene, engere Prüfung — VOR der
+  // allgemeinen Aufrufer-Prüfung unten: nur ein Dienst-Token von portal. Ein kompromittiertes Portal
+  // kommt so nie an den ganzen Kundenstamm, und kein anderer Dienst an diese Endpunkte. Immer 404,
+  // nie 403 — eine Ablehnung soll sich wie ein unbekannter Pfad anfühlen.
+  app.use("/api/internal/portal", serviceAuth.serviceAuth({ app: "customers", allow: ["portal"], rejectStatus: 404, log: options.log || console }));
+  // Übrige interne API: Dienst-Token + Allowlist je Route (lib/caller-auth.js).
+  const callerAuth = createCallerAuth({ log: options.log || console });
   app.use(callerAuth.middleware);
   // Oberfläche, /api/* und /api/console/*: Caddy stempelt UI_SECRET (= CUSTOMERS_UI_SECRET), das
-  // NUR Caddy und customers kennen (Härtung 2026-09-26, Folgeauftrag). Bisher war es dasselbe
-  // CUSTOMERS_INTERNAL_SECRET, das jede App hat — ein kompromittierter Dienst konnte damit plus
-  // gefälschtem X-Authentik-Groups: admins als Administrator löschen. Übergang: solange UI_SECRET
-  // leer ist, gilt weiter INTERNAL_SECRET (einmalige Warnung).
+  // NUR Caddy und customers kennen (Härtung 2026-09-26). Der frühere Rückfall auf das gemeinsame
+  // CUSTOMERS_INTERNAL_SECRET ist seit Paket vf-w3b-auth weg: ohne UI_SECRET ist die Oberfläche zu.
   const UI_SECRET = options.uiSecret !== undefined ? options.uiSecret : (process.env.UI_SECRET || "");
-  if (!UI_SECRET && INTERNAL_SECRET) {
-    (options.log || console).warn("customers: CUSTOMERS_UI_SECRET fehlt — die Oberfläche akzeptiert übergangsweise das gemeinsame CUSTOMERS_INTERNAL_SECRET (scripts/secrets/add-customers-secrets.sh).");
-  }
-  const uiWant = UI_SECRET || INTERNAL_SECRET;
+  if (!UI_SECRET) (options.log || console).warn("customers: UI_SECRET (CUSTOMERS_UI_SECRET) fehlt — die Oberfläche lehnt jede Anfrage ab.");
+  const uiWant = UI_SECRET;
   app.use((req, res, next) => {
     // Bereits oben geprüft (eigenes Geheimnis bzw. Aufrufer-Prüfung) — die allgemeine Sperre
     // unten gilt nur noch für Oberfläche und /api/* (Caddy stempelt UI_SECRET).
@@ -222,7 +206,7 @@ function createApp(options = {}) {
   // (Middleware oben). Mountpunkt VOR dem allgemeinen express.json() unten — der Router bringt
   // sein eigenes body-parser-Limit mit, kleiner als das der übrigen internen API.
   // Ereignisse des Portals (portal.login, portal.request): eigener Pfad hinter derselben
-  // PORTAL_API_SECRET-Sperre wie der Portal-Router — das Portal kennt das Kundenstamm-Geheimnis
+  // Portal-Sperre (nur Token von portal) wie der Portal-Router — das Portal kennt das Kundenstamm-Geheimnis
   // bewusst nicht. Herkunft ist fest "portal"; der Katalog lässt nur portal.* zu. Eigener
   // Body-Parser VOR dem Router (dessen 8-KB-Grenze reicht für einen Batch nicht).
   app.post("/api/internal/portal/events", express.json({ limit: "64kb" }), (req, res) => {
@@ -269,15 +253,14 @@ function createApp(options = {}) {
   } catch (err) {
     console.warn("customers: Ereignis-Abonnenten nicht gesät:", err && err.message);
   }
-  app.locals.eventDispatcher = createDispatcher({ db, secret: INTERNAL_SECRET, fetchImpl });
+  app.locals.eventDispatcher = createDispatcher({ db, fetchImpl });
   app.use("/api/internal", createInternalConsoleRouter({
-    db, headerUtf8, secret: INTERNAL_SECRET, fetchImpl,
+    db, headerUtf8, fetchImpl,
     // Sammel-Katalog für doku/tickets: derselbe Zwischenspeicher wie die Console-Route.
     cache: consoleCache, timeoutMs: options.consoleTimeoutMs || cockpitTimeoutMs, permissionsFor: options.permissionsFor,
   }));
   app.use("/api/console", createConsoleRouter({
     db,
-    secret: INTERNAL_SECRET,
     consoleSecret: () => (options.consoleSecret !== undefined ? options.consoleSecret : (process.env.CONSOLE_PROXY_SECRET || "")),
     fetchImpl,
     timeoutMs: options.consoleTimeoutMs || cockpitTimeoutMs,
@@ -437,8 +420,8 @@ function createApp(options = {}) {
     return "Die E-Mail-Adresse eines Ansprechpartners mit Portalzugang ändert nur, wer das Recht „Kundenportal freischalten“ hat.";
   }
 
-  // Tiefe-Audit A4 (customers, Befund 1): Die interne API (CUSTOMERS_INTERNAL_SECRET, das rund 15
-  // Container kennen) vergibt NIE Portalzugänge. Sonst könnte jede kompromittierte App das Portal
+  // Tiefe-Audit A4 (customers, Befund 1): Die interne API (rund 15 Apps dürfen sie
+  // per Dienst-Token aufrufen) vergibt NIE Portalzugänge. Sonst könnte jede kompromittierte App das Portal
   // eines Kunden einschalten, einem Kontakt "alle Tickets" geben, seine Adresse umbiegen und per
   // Anmeldelink alle Tickets lesen. Ein unveränderter Wert (Rundreise eines gelesenen Datensatzes)
   // bleibt erlaubt, nur eine ÄNDERUNG wird abgelehnt -- eigener, ablehnender Schritt vor dem Speichern.
@@ -833,7 +816,7 @@ function createApp(options = {}) {
     // Nachreview (klein): 'seed-demo' ist die Marke, an der customers/seed-demo.js (und seit K2
     // auch die Portalfreischaltung) "unseren" Demo-Kunden erkennt -- geschrieben wird sie NUR
     // dort, direkt in der SQL-Anlage, nie über diese oder eine andere interne Route. Ohne diese
-    // Sperre könnte jeder Aufrufer mit CUSTOMERS_INTERNAL_SECRET sie sich über den Anfragerumpf
+    // Sperre könnte jeder berechtigte Dienst-Aufrufer sie sich über den Anfragerumpf
     // erschleichen und einen Kunden faelschlich als Demo-Kunden markieren.
     if (String(originApp || "").toLowerCase() === "seed-demo") {
       return res.status(400).json({ error: "origin_app 'seed-demo' ist reserviert." });
@@ -1546,7 +1529,7 @@ function createApp(options = {}) {
     let tickets;
     try {
       const url = `${TICKETS_INTERNAL_URL}/api/internal/contacts/${encodeURIComponent(row.id)}/auskunft${row.email ? `?email=${encodeURIComponent(row.email)}` : ""}`;
-      const r = await serviceAuth.serviceFetch("tickets", url, { fetch: fetchImpl, legacySecret: INTERNAL_SECRET, headers: { "X-Console-Actor": ctx.actor || "" }, signal: AbortSignal.timeout(5000) });
+      const r = await serviceAuth.serviceFetch("tickets", url, { fetch: fetchImpl, headers: { "X-Console-Actor": ctx.actor || "" }, signal: AbortSignal.timeout(5000) });
       tickets = r.ok ? await r.json() : { fehler: `Service Desk antwortet mit ${r.status}` };
     } catch {
       tickets = { fehler: "Service Desk nicht erreichbar" };
@@ -1665,7 +1648,6 @@ function createApp(options = {}) {
   const onboarding = ONBOARDING.createOnboarding({
     db,
     fetchImpl,
-    secret: INTERNAL_SECRET,
     logChange: (customerId, { actor, summary }) => logChange(db, customerId, { actor, app: "customers", kind: "system", ts: Date.now(), summary }),
     emit: options.emitEvent || ((type, row, ctx, data) => emitCustomerEvent(type, row, ctx, data)),
     enablePortal: (row, ctx) => {
@@ -1758,7 +1740,6 @@ function createApp(options = {}) {
         actor: ctx.actor,
         dir: d.dir,
         fetchImpl,
-        secret: INTERNAL_SECRET,
         version: require("./package.json").version,
         timeoutMs: options.exportTimeoutMs,
       });
@@ -2054,7 +2035,7 @@ function createApp(options = {}) {
     const allowed = new Set(allowedWithCapability("summary", authUser(req).groups).map((m) => m.slug));
     const apps = cockpitApps.filter((a) => allowed.has(a.slug));
     const caller = authUser(req);
-    const result = await cockpit(row.id, { apps, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups });
+    const result = await cockpit(row.id, { apps, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups });
     // Kacheln mit eigenem Recht (doku kennzeichnet alles aus dem RMM mit `perm`: Offene Alarme, RMM-Abdeckung,
     // Gesundheitsscore, Grundschutz, die einzelnen stillen Rechner) bekommt nur, wer es hat — je Aufrufer beim
     // Ausliefern, der Zwischenspeicher bleibt unberührt (Nachbesserung Welle G; Live-Befund Welle B: vorher nur
@@ -2075,7 +2056,7 @@ function createApp(options = {}) {
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const caller = authUser(req);
     const mods = allowedWithCapability("deadlines", caller.groups);
-    res.json(await fristenDeadlines({ mods, customer: row.id, days: parsed.days, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, cache: consoleCache, actor: caller.username, groups: caller.groups }));
+    res.json(await fristenDeadlines({ mods, customer: row.id, days: parsed.days, fetchImpl, timeoutMs: cockpitTimeoutMs, cache: consoleCache, actor: caller.username, groups: caller.groups }));
   });
 
   app.post("/api/customers/:id/merge-preview", (req, res) => {

@@ -1,6 +1,7 @@
 // Ereignis-Rückgrat (2026-10-01), zentrale Seite: ablehnender Ingest (Erzeuger, Pflichtfelder,
 // Rate) mit Reject-Protokoll, Outbox-Meldung der Apps, Zustellung an Abonnenten (Dispatcher),
 // Portal-Pfad, Übersicht/Erneut zustellen für settings, Attention und Timeline-Anzeige.
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH } = require("./helper");
@@ -8,7 +9,7 @@ const { setup, caller, listen, AUTH } = require("./helper");
 setup("customers-backbone-");
 process.env.DOMAIN = "beispiel.test";
 process.env.CONSOLE_PROXY_SECRET = "console-geheim";
-process.env.PORTAL_API_SECRET = "portal-geheim";
+require("@emha/stack-core/service-auth-testkit").install("customers");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const events = require("../lib/console/events");
@@ -85,7 +86,7 @@ test("Ingest: Herkunft muss ein Erzeuger des Katalogs sein; portal nur über sei
   const portal = await call("POST", "/api/internal/events", { headers: app("portal"), body: { events: [ev("portal.login")] } });
   assert.equal(portal.status, 400);
 
-  const wrong = await call("POST", "/api/internal/portal/events", { headers: { "X-Internal-Auth": "test" }, body: { events: [ev("portal.login")] } });
+  const wrong = await call("POST", "/api/internal/portal/events", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "customers") }, body: { events: [ev("portal.login")] } });
   assert.equal(wrong.status, 404, "Kundenstamm-Geheimnis öffnet den Portal-Pfad nicht");
   const ok = await call("POST", "/api/internal/portal/events", {
     headers: { "X-Internal-Auth": "portal-geheim" },

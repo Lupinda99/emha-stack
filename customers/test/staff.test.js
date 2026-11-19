@@ -1,6 +1,7 @@
 // Zuständigen-Auswahl (Nutzermeldung 2026-09-29: nur der Angemeldete wurde angeboten): /api/staff
 // liefert die aktiven Benutzer aus Authentik (über settings), ergänzt um vergebene Zuständige.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen } = require("./helper");
@@ -45,12 +46,12 @@ test("mergeStaff: keine Doppelten, Angemeldeter ergänzt", () => {
 });
 
 test("createStaffDirectory: ohne Geheimnis null, Antwort gefiltert und zwischengespeichert", async () => {
-  assert.equal(await createStaffDirectory({ secret: "" }).list(), null);
+  await require("@emha/stack-core/service-auth-testkit").without("customers", async () => { assert.equal(await createStaffDirectory({ secret: "" }).list(), null); });
   let calls = 0;
   const fetchImpl = async (url, opts) => {
     calls++;
     assert.match(String(url), /\/api\/internal\/users$/);
-    assert.equal(opts.headers["X-Internal-Auth"], "s");
+    assert.match(String(opts.headers["X-Service-Token"] || opts.headers["x-service-token"] || ""), /^v1\./);
     return new Response(JSON.stringify({ users: [{ username: "a", name: "A" }, { username: "", name: "leer" }, { username: "d", active: false }] }), { status: 200 });
   };
   const dir = createStaffDirectory({ secret: "s", url: "http://settings:3000/", fetchImpl });

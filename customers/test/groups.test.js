@@ -15,7 +15,7 @@ let server;
 let base = "";
 const call = caller(() => base);
 const ADMIN = AUTH;
-const INTERNAL = { "X-Internal-Auth": "test", "X-Actor": "system", "X-Origin-App": "doku" };
+const INTERNAL = require("@emha/stack-core/service-auth-testkit").headers("doku", "customers", { "X-Actor": "system", "X-Origin-App": "doku" }); // Dienst-Token (vf-w3b-auth)
 
 before(async () => {
   server = await listen(createApp());

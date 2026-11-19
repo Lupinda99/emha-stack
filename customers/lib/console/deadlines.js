@@ -76,7 +76,7 @@ function byDueThenTitle(a, b) {
 }
 
 // `mods` sind bereits auf die Rechte des Nutzers gefiltert (allowedWithCapability("deadlines", groups)).
-async function deadlines({ mods, customer = null, days = 90, secret, fetchImpl = fetch, cache = null, actor = "", groups = [], timeoutMs, now = Date.now() }) {
+async function deadlines({ mods, customer = null, days = 90, fetchImpl = fetch, cache = null, actor = "", groups = [], timeoutMs, now = Date.now() }) {
   const pathname = `/api/internal/deadlines?${customer ? `customer=${encodeURIComponent(customer)}&` : ""}days=${days}`;
   const { results, degraded } = await fanout(mods, {
     capability: "deadlines",
@@ -84,7 +84,7 @@ async function deadlines({ mods, customer = null, days = 90, secret, fetchImpl =
     keyOf: (mod) => `deadlines:${mod.slug}:${customer || "*"}:${days}`,
     cache,
     ttlMs: TTL_MS,
-    secret,
+    
     actor,
     groups,
     timeoutMs,

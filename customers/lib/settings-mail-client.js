@@ -4,18 +4,15 @@
 // Betreff und Text baut settings selbst (settings/lib/portal-invite-mail.js); customers kann
 // darüber nie einen eigenen Betreff/Text unterschieben.
 //
-// Review 2026-09-24, Befund 6: Auth EIGENES Geheimnis PORTAL_INVITE_SECRET -- NICHT mehr
-// CUSTOMERS_INTERNAL_SECRET (das kennen mehrere Apps fürs Firmenlogo bei settings, unnötig breit
-// für einen Mailversand-Pfad) und NICHT SETTINGS_INTERNAL_SECRET (das öffnet den ganzen
-// Mailversand/die ganze Benachrichtigung).
+// Auth: Dienst-Token (iss customers); settings lässt nur diese zwei Pfade für customers zu
+// (settings/lib/internal-callers.js). Ohne eigenen Dienst-Schlüssel kein Aufruf ("kein-secret").
 //
 // Grundsatz wie die übrigen internen Clients: NIE werfen.
 "use strict";
 
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 function config() {
   return {
-    secret: process.env.PORTAL_INVITE_SECRET || "",
     baseUrl: String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, ""),
   };
 }
@@ -28,12 +25,11 @@ function reasonFor(status) {
 }
 
 async function post(path, body, { timeoutMs = 8000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!isReady()) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("settings", `${baseUrl}${path}`, {
       method: "POST",
-      legacySecret: secret,
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),

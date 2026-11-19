@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const A = require("@emha/stack-core/customer-automation");
 
-const ENV = { CUSTOMERS_URL: "http://customers.test:3000", CUSTOMERS_INTERNAL_SECRET: "shared" };
+const ENV = require("@emha/stack-core/service-auth-testkit").envFor("tickets", { ...require("@emha/stack-core/service-auth-testkit").envFor("doku"), SERVICE_APP: "tickets", CUSTOMERS_URL: "http://customers.test:3000" });
 const quiet = { warn: () => {} };
 
 function fakeFetch(answers) {
@@ -60,8 +60,8 @@ test("Abruf: Pfad, Geheimnis, Absender; danach 60 s aus dem Zwischenspeicher, da
   const a = A.createCustomerAutomation({ app: "doku", env: ENV, fetchImpl: f, now: () => t, log: quiet });
   assert.deepEqual(await a.get("k-1"), { autoTickets: false, autoResolve: true, source: "fresh" });
   assert.equal(f.calls[0].url, "http://customers.test:3000/api/internal/customers/k-1/automation");
-  assert.equal(f.calls[0].opts.headers["X-Internal-Auth"], "shared");
-  assert.equal(f.calls[0].opts.headers["X-Origin-App"], "doku");
+  assert.match(String(f.calls[0].opts.headers["X-Service-Token"] || f.calls[0].opts.headers["x-service-token"] || ""), /^v1\./);
+  assert.equal(f.calls[0].opts.headers["X-Origin-App"], undefined);
   t += 59000;
   assert.equal((await a.get("k-1")).source, "cache");
   assert.equal(f.calls.length, 1);
