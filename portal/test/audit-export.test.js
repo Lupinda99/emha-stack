@@ -2,6 +2,7 @@
 // settings — eigenes Geheimnis PORTAL_AUDIT_SECRET (kennen nur portal und settings), vor dem
 // INTERNAL_SECRET-Gate, Allowlist nur settings, nie die Kontaktkennung.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("portal"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,9 +11,7 @@ const path = require("path");
 
 process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-auditexport-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.PORTAL_API_SECRET = "portal-api-secret";
-process.env.PORTAL_ADMIN_SECRET = "portal-admin-secret";
-process.env.PORTAL_AUDIT_SECRET = "portal-audit-secret";
+require("@emha/stack-core/service-auth-testkit").install("portal");
 process.env.PUBLIC_BASE_URL = "https://portal.example.test";
 
 const { getDb } = require("../lib/db");
@@ -21,7 +20,7 @@ const L = require("@emha/stack-core/audit-export");
 
 let server;
 let base;
-const SETTINGS = { "X-Internal-Auth": "portal-audit-secret", "X-Stack-Caller": "settings" };
+const SETTINGS = require("@emha/stack-core/service-auth-testkit").headers("settings", "portal"); // Dienst-Token (vf-w3b-auth)
 async function get(p, headers = SETTINGS) {
   const res = await fetch(base + p, { headers });
   return { status: res.status, data: await res.json().catch(() => null) };
@@ -42,7 +41,7 @@ test("nur mit PORTAL_AUDIT_SECRET (sonst 404, auch nicht mit dem App- oder Admin
   for (const secret of ["test", "portal-admin-secret", "portal-api-secret", "falsch"]) {
     assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": secret, "X-Stack-Caller": "settings" })).status, 404, secret);
   }
-  assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": "portal-audit-secret", "X-Stack-Caller": "customers" })).status, 403);
+  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("customers", "portal"))).status, 403);
 });
 
 test("Normalform ohne Kontaktkennung, Netz als Präfix, Cursor", async () => {

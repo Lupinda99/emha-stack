@@ -5,6 +5,7 @@
 // je Kontakt bremst (10/min), (4) „Datei an uns senden“ ungepuffert an share streamt, mit CSRF,
 // Größen- und Mengengrenzen, und (5) die Seiten in Sie-Form mit Zeichen + Wort anzeigen.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("portal"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -15,8 +16,7 @@ const vm = require("vm");
 
 process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-eins-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.PORTAL_API_SECRET = "portal-api-secret";
-process.env.PORTAL_ADMIN_SECRET = "portal-admin-secret";
+require("@emha/stack-core/service-auth-testkit").install("portal");
 process.env.BRAND_NAME = "Beispiel IT";
 
 const { getDb } = require("../lib/db");
@@ -40,7 +40,7 @@ const fake = http.createServer((req, res) => {
     const url = new URL(req.url, "http://x");
     const p = url.pathname;
     const raw = Buffer.concat(chunks);
-    seen.push({ method: req.method, path: p + url.search, auth: req.headers["x-internal-auth"], ctx: req.headers["x-portal-context"], headers: req.headers, size: raw.length });
+    seen.push({ method: req.method, path: p + url.search, auth: req.headers["x-service-token"], ctx: req.headers["x-portal-context"], headers: req.headers, size: raw.length });
     if (req.headers["x-internal-auth"] !== "portal-api-secret") return send(res, 404, {});
     if (req.method === "GET" && p === "/api/internal/portal/contacts/k-1") {
       return send(res, 200, {
@@ -157,7 +157,7 @@ test("Status: Kontext unverändert mit PORTAL_API_SECRET an status, Antwort durc
   const c = targetCalls().find((s) => s.path.startsWith("/api/internal/portal/monitors"));
   assert.equal(c.path, "/api/internal/portal/monitors", "keine Kundenkennung aus der Anfrage");
   assert.equal(c.ctx, CONTEXT);
-  assert.equal(c.auth, "portal-api-secret");
+  assert.match(String(c.auth), /^v1\./);
 });
 
 test("Status: 404 von status → 404, Fehler → 503 mit freundlichem Text", async () => {
@@ -229,7 +229,7 @@ test("Senden: ungepuffert an share, Bytes und Name unverändert, Kontext + Gehei
   const c = targetCalls().find((s) => s.method === "POST");
   assert.equal(c.path, "/api/internal/portal/uploads");
   assert.equal(c.ctx, CONTEXT);
-  assert.equal(c.auth, "portal-api-secret");
+  assert.match(String(c.auth), /^v1\./);
   assert.equal(c.headers["content-length"], String(content.length));
   assert.equal(decodeURIComponent(c.headers["x-file-name"]), "Bericht ä.txt");
   assert.deepEqual(db.prepare("SELECT kind FROM audit").all().map((a) => a.kind), ["file_sent"]);

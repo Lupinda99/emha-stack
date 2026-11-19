@@ -14,6 +14,7 @@ const http = require("http");
 const https = require("https");
 
 const { serviceFetch, serviceHeaders } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const TARGETS = {
   know: () => process.env.KNOW_URL || "http://know:3000",
   emergency: () => process.env.EMERGENCY_URL || "http://emergency:3000",
@@ -33,12 +34,11 @@ function urlFor(target, path) {
 function headers(ctx, extra = {}) {
   return { "X-Portal-Context": ctx.context || "", ...extra };
 }
-const legacySecret = () => process.env.PORTAL_API_SECRET || "";
 
 async function getJson(target, ctx, path, { timeoutMs = 5000 } = {}) {
-  if (!process.env.PORTAL_API_SECRET || !TARGETS[target]) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.isReady() || !TARGETS[target]) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await serviceFetch(target, urlFor(target, path), { legacySecret: legacySecret(), headers: headers(ctx, { Accept: "application/json" }), signal: AbortSignal.timeout(timeoutMs) });
+    const res = await serviceFetch(target, urlFor(target, path), { headers: headers(ctx, { Accept: "application/json" }), signal: AbortSignal.timeout(timeoutMs) });
     if (res.status === 404) return { ok: false, status: 404 };
     if (!res.ok) return { ok: false, status: res.status };
     const data = await res.json().catch(() => null);
@@ -51,9 +51,9 @@ async function getJson(target, ctx, path, { timeoutMs = 5000 } = {}) {
 
 // Rohe Antwort für Downloads (PDF, Anhang) -- der Aufrufer streamt sie an den Browser weiter.
 async function stream(target, ctx, path, { timeoutMs = 20000 } = {}) {
-  if (!process.env.PORTAL_API_SECRET || !TARGETS[target]) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.isReady() || !TARGETS[target]) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await serviceFetch(target, urlFor(target, path), { legacySecret: legacySecret(), headers: headers(ctx), signal: AbortSignal.timeout(timeoutMs) });
+    const res = await serviceFetch(target, urlFor(target, path), { headers: headers(ctx), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return { ok: false, status: res.status };
     return { ok: true, response: res };
   } catch {
@@ -67,7 +67,7 @@ async function stream(target, ctx, path, { timeoutMs = 20000 } = {}) {
 const MAX_ANSWER_BYTES = 64 * 1024;
 function upload(target, ctx, path, source, { length, headers = {}, timeoutMs = 120000 } = {}) {
   return new Promise((resolve) => {
-    if (!process.env.PORTAL_API_SECRET || !TARGETS[target]) return resolve({ ok: false, reason: "kein-secret" });
+    if (!serviceAuth.isReady() || !TARGETS[target]) return resolve({ ok: false, reason: "kein-secret" });
     let url;
     try {
       url = new URL(urlFor(target, path));
@@ -85,7 +85,7 @@ function upload(target, ctx, path, source, { length, headers = {}, timeoutMs = 1
       method: "POST",
       timeout: timeoutMs,
       // Dienst-Token + im Übergang PORTAL_API_SECRET wie bei getJson/stream (serviceHeaders).
-      headers: serviceHeaders(target, { legacySecret: legacySecret(), headers: { ...headers, "X-Portal-Context": ctx.context || "", "Content-Length": String(length), Accept: "application/json" } }),
+      headers: serviceHeaders(target, { headers: { ...headers, "X-Portal-Context": ctx.context || "", "Content-Length": String(length), Accept: "application/json" } }),
     }, (res) => {
       const chunks = [];
       let size = 0;
