@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-auditcentral-");
+require("@emha/stack-core/service-auth-testkit").off("settings", "portal"); // früher: PORTAL_AUDIT_SECRET nicht gesetzt → Portal nicht angebunden
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const L = require("@emha/stack-core/audit-export");

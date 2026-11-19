@@ -205,7 +205,7 @@ test("E2: Attention meldet abgelaufene (critical) und bald ablaufende (warning) 
   await call("POST", `/api/customers/${fine.id}/releases`, { approvedBy: "GF" });
   await call("POST", `/api/customers/${fine.id}/scenarios`, { kind: "ransomware", title: "Ransomware", immediate_steps: "Netz trennen" });
 
-  const res = await fetch(`${base}/api/internal/attention`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") } });
+  const res = await fetch(`${base}/api/internal/attention`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") });
   const { items } = await res.json();
   const exp = items.find((i) => i.id === `emergency:expired-${expired.id}`);
   assert.equal(exp.severity, "critical");

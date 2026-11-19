@@ -201,7 +201,7 @@ test("POST /api/console/attention/state: ungültig → 400, ohne Console-Geheimn
 // --- Posteingang --------------------------------------------------------------------------------
 test("POST /api/internal/inbox: nur settings, Form wird geprüft, Dubletten sind ein No-Op", async () => {
   const body = { app: "tickets", event: "tickets.assigned", label: "Ticket mir zugewiesen", title: "[T-2] Ihnen zugewiesen", text: "Drucker druckt nicht", url: "https://tickets.beispiel.test/#/tickets/2", users: ["t.technik", "a.schmidt"], dedupeKey: "tickets.assigned:2:t" };
-  const foreign = await call("POST", "/api/internal/inbox", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers") }, body });
+  const foreign = await call("POST", "/api/internal/inbox", { headers: require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers"), body });
   assert.equal(foreign.status, 403, "eine App schreibt nicht an settings vorbei");
   const noSecret = await call("POST", "/api/internal/inbox", { headers: { "X-Origin-App": "settings" }, body });
   assert.equal(noSecret.status, 401);

@@ -2,7 +2,7 @@
 // runbooks-Attrappe), Vorfall-Schnittstelle für doku (Fristen-Uhr, Meldeprotokoll), Attention mit
 // dueAt, Freigabe-Snapshot, Portal (Gültigkeit abgelaufen, Alarmierungsstufen), PDF.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -297,7 +297,7 @@ test("Freigabe schreibt Alarmierung/Prozesse/Übungen fest; PDF mit neuen Kapite
   assert.equal(relPdf.status, 200);
 
   const portalContext = require("@emha/stack-core/portal-context");
-  const headers = { "X-Internal-Auth": "portal-api-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "k1", customerCentralId: CENTRAL_A, scope: "all" }, "portal-context-secret") };
+  const headers = require("@emha/stack-core/service-auth-testkit").headers("portal", "emergency", { "X-Portal-Context": portalContext.sign({ contactCentralId: "k1", customerCentralId: CENTRAL_A, scope: "all" }, "portal-context-secret") });
   const p = await call("GET", "/api/internal/portal/notfall", { headers });
   assert.equal(p.status, 200);
   assert.equal(p.data.validity, "expired");

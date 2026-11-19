@@ -69,5 +69,5 @@ test("unbekannter Kunde → found=false; Schutz", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.data.found, false);
   assert.equal((await get(`/api/internal/export?customer=${A}`, { secret: "test" })).status, 404);
-  assert.equal((await get(`/api/internal/export?customer=${A}`, { caller: "doku" })).status, 403);
+  assert.equal((await get(`/api/internal/export?customer=${A}`, { caller: "doku" })).status, 404, "fremder Absender: wie ein unbekannter Pfad");
 });

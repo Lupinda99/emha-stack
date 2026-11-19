@@ -2,7 +2,7 @@
 // Eigenes, enges Geheimnis (PORTAL_API_SECRET, NICHT SETTINGS_INTERNAL_SECRET), Rumpf nur
 // {to, link}, Betreff/Text baut settings selbst, `link` wird streng geprüft, eigene Mengenbremse.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("settings", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("settings", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helper");

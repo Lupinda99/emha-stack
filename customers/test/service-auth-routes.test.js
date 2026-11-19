@@ -1,7 +1,7 @@
 // Paket service-auth: interne API des Kundenstamms mit Dienst-Token (Aufrufer = iss), Allowlist je
 // Route gegen iss, Portal-Pfade nur iss portal, strict lehnt den alten Weg ab; Fan-out schickt Tokens.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -68,7 +68,7 @@ test("Portal-Pfade: nur iss portal (sonst 404 wie bisher), PORTAL_API_SECRET öf
 
 test("strikt ist Standard: alter Weg → 401 (eigenes wie gemeinsames Geheimnis), Token weiter 200", async () => {
   {
-    assert.equal((await call("GET", "/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "test", "X-Origin-App": "tickets" } })).status, 401);
+    assert.equal((await call("GET", "/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "test", "X-Origin-App": "tickets" }, legacy: true })).status, 401);
     assert.equal((await call("GET", "/api/internal/tags", { headers: { "X-Internal-Auth": "s-sec", "X-Stack-Caller": "settings" } })).status, 401);
     assert.equal((await call("POST", "/api/internal/portal/login-candidates", { headers: { "X-Internal-Auth": "portal-sec" }, body: { email: "x@example.test" } })).status, 404);
     assert.equal((await call("GET", "/api/internal/customers?since=0", { headers: T("tickets") })).status, 200);

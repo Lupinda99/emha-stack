@@ -199,14 +199,14 @@ test("summary-Endpunkt ist 403-frei: ohne Header, ohne konfiguriertes Secret und
 test("summary: unbekannte central_id liefert 404, bekannte liefert Zahlen mit Deep-Links", async () => {
   const boot = await bootApp({ customersUrl: stubBase, customersSecret: CUSTOMERS_SECRET });
   try {
-    const unknown = await call(boot.base, "GET", "/api/internal/customers/central-does-not-exist/summary", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") } });
+    const unknown = await call(boot.base, "GET", "/api/internal/customers/central-does-not-exist/summary", { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") });
     assert.equal(unknown.status, 404);
 
     const created = await call(boot.base, "POST", "/api/customers", { body: { name: "Summary-Kunde GmbH" } });
     assert.equal(created.status, 201);
     const centralId = created.data.centralId;
     assert.ok(centralId);
-    const r = await call(boot.base, "GET", `/api/internal/customers/${centralId}/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") } });
+    const r = await call(boot.base, "GET", `/api/internal/customers/${centralId}/summary`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") });
     assert.equal(r.status, 200);
     // Seit dem Console-Vertrag (2026-09-22, Abschnitt 2.2): jedes Element hat ein `kind`, und der
     // Deep-Link trägt die ZENTRALE Kennung (uuid), nicht mehr die lokale Zahl.

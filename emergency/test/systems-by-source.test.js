@@ -17,7 +17,7 @@ require("@emha/stack-core/service-auth-testkit").on("emergency", "customers", "d
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 
-const CONSOLE_AUTH = require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency"); // Dienst-Token (vf-w3b-auth)
+const CONSOLE_AUTH = require("@emha/stack-core/service-auth-testkit").headers("doku", "emergency"); // by-source ruft doku (Geräteakte) // Dienst-Token (vf-w3b-auth)
 const CENTRAL = "77777777-8888-9999-aaaa-bbbbbbbbbbbb";
 
 let server;

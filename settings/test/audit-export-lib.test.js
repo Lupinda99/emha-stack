@@ -131,12 +131,12 @@ test("parseQuery: Grenzen und unbekannte Tabellen", () => {
   assert.ok(L.parseQuery({ since: L.encodeCursor({ fremd: 1 }) }, { tables: ["audit_log"] }).error);
 });
 
-test("callerAllowed: Token-Aufrufer (P1) vor Kundenstamm-Prüfung vor Kopfzeile", () => {
+test("callerAllowed: nur Token-Aufrufer bzw. geprüfte Kundenstamm-Kennung, Kopfzeilen zählen nicht mehr", () => {
   const req = (o) => ({ ...o, get: (h) => (o.headers || {})[h.toLowerCase()] });
   assert.equal(L.callerAllowed(req({ serviceCaller: "settings" })), true);
   assert.equal(L.callerAllowed(req({ serviceCaller: "tickets", headers: { "x-stack-caller": "settings" } })), false);
   assert.equal(L.callerAllowed(req({ stackCaller: { app: "settings", verified: true } })), true);
-  assert.equal(L.callerAllowed(req({ headers: { "x-stack-caller": "Settings" } })), true);
+  assert.equal(L.callerAllowed(req({ headers: { "x-stack-caller": "Settings" } })), false, "unbestätigter Name zählt seit vf-w3b-auth nicht");
   assert.equal(L.callerAllowed(req({ headers: { "x-origin-app": "doku" } })), false);
   assert.equal(L.callerAllowed(req({})), false);
 });

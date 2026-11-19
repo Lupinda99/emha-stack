@@ -53,7 +53,7 @@ test("HTTP: das alte Geheimnis allein öffnet /api/internal/* nicht mehr (401), 
     { "X-Internal-Auth": "test", "X-Stack-Caller": "settings" },
     { "X-Internal-Auth": "s-sec", "X-Stack-Caller": "settings" },
   ]) {
-    assert.equal((await call("GET", "/api/internal/customers?since=0", { headers })).status, 401, JSON.stringify(headers));
+    assert.equal((await call("GET", "/api/internal/customers?since=0", { headers, legacy: true })).status, 401, JSON.stringify(headers));
   }
   // Portal-Pfade: nur ein Token von portal, alles andere wie ein unbekannter Pfad (404).
   assert.equal((await call("POST", "/api/internal/portal/login-candidates", { headers: { "X-Internal-Auth": "test" }, body: { email: "x@example.test" } })).status, 404);
@@ -78,7 +78,7 @@ test("HTTP: nur UI_SECRET öffnet die Oberfläche; ohne UI_SECRET ist sie zu", a
     assert.equal((await c("DELETE", "/api/trash/K-1", { headers: { ...FAKE_ADMIN, "X-Internal-Auth": "test" } })).status, 403);
     assert.equal((await c("GET", "/api/console/attention", { headers: { ...FAKE_ADMIN, "X-Internal-Auth": "test" } })).status, 403);
     assert.equal((await c("GET", "/api/tags", { headers: { ...FAKE_ADMIN, "X-Internal-Auth": "ui-sec" } })).status, 200);
-    assert.equal((await c("GET", "/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "ui-sec", "X-Origin-App": "tickets" } })).status, 401);
+    assert.equal((await c("GET", "/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "ui-sec", "X-Origin-App": "tickets" }, legacy: true })).status, 401);
     assert.equal((await c("GET", "/api/internal/customers?since=0", { headers: T("tickets") })).status, 200);
   } finally {
     s.close();

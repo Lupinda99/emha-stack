@@ -3,7 +3,7 @@
 // „Im Kundenportal zeigen“, Zustand als Wort, nie Ziel/URL/Fehlertext. Ohne Abschnitt „status“ im
 // Kontext: 404 wie ein unbekannter Pfad.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("status", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -14,7 +14,6 @@ process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-port
 process.env.INTERNAL_SECRET = "app-secret";
 require("@emha/stack-core/service-auth-testkit").on("status", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
-require("@emha/stack-core/service-auth-testkit").on("status", "customers", "tickets", "settings", "know", "runbooks", "emergency", "share");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-secret";
 require("@emha/stack-core/service-auth-testkit").off("status", "settings");
 
@@ -216,7 +215,7 @@ test("fremder Kunde sieht nur seine Monitore; Kunde im Papierkorb oder unbekannt
 
 test("Kennung aus der Anfrage wird nie übernommen (Query-Parameter wirkungslos)", async () => {
   await withApp(async (base) => {
-    const r = await fetch(`${base}/api/internal/portal/monitors?customer=cent-fremd&customerId=${fremd}`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "status"), "X-Portal-Context": ctx() } });
+    const r = await fetch(`${base}/api/internal/portal/monitors?customer=cent-fremd&customerId=${fremd}`, { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "status", { "X-Portal-Context": ctx() }) });
     const data = await r.json();
     assert.ok(!data.monitors.some((m) => m.name === "Fremde Website"));
   });

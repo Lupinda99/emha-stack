@@ -55,7 +55,7 @@ const portalContext = require("@emha/stack-core/portal-context");
 const who = (username, groups = "tool-tickets") => ({ "X-Internal-Auth": "test", "X-Authentik-Username": username, "X-Authentik-Name": username, "X-Authentik-Email": `${username}@example.test`, "X-Authentik-Groups": groups });
 const ADMIN = who("a.schmidt", "admins");
 function ctx({ customerCentralId = "cust-a", contactCentralId = "contact-a1", scope = "all", name = "Petra Kundin" } = {}) {
-  return { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt: 1, name, email: null }, process.env.PORTAL_CONTEXT_SECRET) };
+  return require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt: 1, name, email: null }, process.env.PORTAL_CONTEXT_SECRET) });
 }
 
 let server;
@@ -594,7 +594,7 @@ test("Liste: Filter nach Status, Kunde, Suche; Zähler je Status", async () => {
 
 test("Kundenakte-Kachel „Offene Angebote“ nur mit Recht und nur wenn es Angebote gibt", async () => {
   db.prepare("UPDATE customers SET central_id = 'cust-a' WHERE id = ?").run(custA);
-  const summary = async (headers, central = "cust-a") => (await (await fetch(`${base}/api/internal/customers/${central}/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets"), ...headers } })).json()).items;
+  const summary = async (headers, central = "cust-a") => (await (await fetch(`${base}/api/internal/customers/${central}/summary`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets", { ...headers }) })).json()).items;
   const admin = await summary({ "X-Console-Actor": "a.schmidt", "X-Console-Groups": "admins" });
   const tile = admin.find((i) => i.label === "Offene Angebote");
   assert.ok(tile, JSON.stringify(admin.map((i) => i.label)));

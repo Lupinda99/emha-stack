@@ -252,10 +252,11 @@ test("Nur Admins: Oberflächen-Routen 403 für Nicht-Admins", async () => {
 });
 
 test("Interne API nur mit M365_SYNC_SECRET — nicht mit dem breiten internen Geheimnis", async () => {
-  assert.equal((await call("GET", "/api/internal/m365/tenants", { headers: H.INTERNAL })).status, 403);
+  const OTHER = require("@emha/stack-core/service-auth-testkit").headers("tickets", "settings"); // ein anderer Dienst (früher: das breite interne Geheimnis)
+  assert.equal((await call("GET", "/api/internal/m365/tenants", { headers: OTHER })).status, 403);
   assert.equal((await call("GET", "/api/internal/m365/tenants", { headers: { "X-Internal-Auth": "proxy-test" } })).status, 403);
-  assert.equal((await call("GET", "/API/Internal/M365/tenants", { headers: H.INTERNAL })).status, 403);
-  const ok = await call("GET", "/api/internal/m365/tenants", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") } });
+  assert.equal((await call("GET", "/API/Internal/M365/tenants", { headers: OTHER })).status, 403);
+  const ok = await call("GET", "/api/internal/m365/tenants", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") });
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.data.tenants, []);
   // Das M365-Geheimnis öffnet sonst nichts.
@@ -271,10 +272,10 @@ test("Demo-Modus: verbinden legt Demo-Tenant an, doku bekommt Schnappschuss", as
   const view = await call("GET", "/api/m365");
   assert.equal(view.data.customers.length, 2, "gelöschter Kunde fehlt in der Auswahl");
   assert.equal(view.data.tenants[0].demo, true);
-  const list = await call("GET", "/api/internal/m365/tenants", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") } });
+  const list = await call("GET", "/api/internal/m365/tenants", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") });
   assert.equal(list.data.tenants.length, 1);
   assert.equal(list.data.tenants[0].demo, true);
-  const snap = await call("GET", `/api/internal/m365/tenants/${list.data.tenants[0].tenantId}/snapshot`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") } });
+  const snap = await call("GET", `/api/internal/m365/tenants/${list.data.tenants[0].tenantId}/snapshot`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") });
   assert.equal(snap.status, 200);
   assert.equal(snap.data.customerCentralId, "cust-a");
   assert.equal(snap.data.demo, true);
@@ -345,9 +346,9 @@ test("Demo nur für Demo-Tenants: Schalter 409 bei echtem Tenant, echter Tenant 
   store.setDemoSwitch(getDb(), true, "test");
   ms = fakeMs({ routes: { "/users": () => json(200, { value: [{ id: "echt-1", userPrincipalName: "echt@muster.example", accountEnabled: true }] }) } });
   clearTokenCache();
-  const list = await call("GET", "/api/internal/m365/tenants", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") } });
+  const list = await call("GET", "/api/internal/m365/tenants", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") });
   assert.equal(list.data.tenants[0].demo, false);
-  const snap = await call("GET", `/api/internal/m365/tenants/${TENANT}/snapshot`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") } });
+  const snap = await call("GET", `/api/internal/m365/tenants/${TENANT}/snapshot`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") });
   assert.equal(snap.status, 200);
   assert.equal(snap.data.demo, false);
   assert.deepEqual(snap.data.users.map((u) => u.upn), ["echt@muster.example"]);
@@ -370,7 +371,7 @@ test("Consent abgelehnt und Token scheitert: Status bleibt „wartet“, Fehler 
   assert.match(cb.headers.get("location"), /#\/m365\/pruefen\/cust-a$/);
   const t2 = (await call("GET", "/api/m365")).data.tenants[0];
   assert.equal(t2.consentState, "pending");
-  const list = await call("GET", "/api/internal/m365/tenants", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") } });
+  const list = await call("GET", "/api/internal/m365/tenants", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") });
   assert.equal(list.data.tenants.length, 0, "nicht bestätigte Tenants gehen nicht an doku");
 });
 
@@ -389,13 +390,13 @@ test("Tenant-ID von Hand, fehlende Berechtigung wird benannt, Snapshot-Fehler si
   // Benutzerliste scheitert → Snapshot 502 mit Klartext, Fehler steht am Tenant.
   ms = fakeMs({ routes: { "/users": () => json(500, { error: { code: "InternalServerError", message: "Kaputt" } }) } });
   clearTokenCache();
-  const snap = await call("GET", `/api/internal/m365/tenants/${TENANT}/snapshot`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") } });
+  const snap = await call("GET", `/api/internal/m365/tenants/${TENANT}/snapshot`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") });
   assert.equal(snap.status, 502);
   assert.match(snap.data.error, /Kaputt/);
   assert.match((await call("GET", "/api/m365")).data.tenants[0].lastError, /Kaputt/);
   // Abgleich aus → nicht mehr an doku.
   assert.equal((await call("PUT", "/api/m365/customers/cust-a", { body: { enabled: false } })).status, 200);
-  assert.equal((await call("GET", `/api/internal/m365/tenants/${TENANT}/snapshot`, { headers: { "X-Internal-Auth": SYNC } })).status, 404);
+  assert.equal((await call("GET", `/api/internal/m365/tenants/${TENANT}/snapshot`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") })).status, 404);
   assert.equal((await call("DELETE", "/api/m365/customers/cust-a")).status, 200);
   assert.equal((await call("GET", "/api/m365")).data.tenants.length, 0);
 });

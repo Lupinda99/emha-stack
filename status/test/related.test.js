@@ -55,7 +55,7 @@ async function related(ref, headers = ACTOR) {
 test("related: falsches Secret 404, ungültige Referenz 400, ohne Aufrufer leer", async () => {
   assert.equal((await related(`emha:customers:customer:${C}`, { "X-Internal-Auth": "app-secret" })).status, 404);
   assert.equal((await related("emha:status:monitor:abc")).status, 400);
-  assert.deepEqual((await related(`emha:customers:customer:${C}`, { "X-Internal-Auth": "cust-secret" })).data, { groups: [] });
+  assert.deepEqual((await related(`emha:customers:customer:${C}`, require("@emha/stack-core/service-auth-testkit").headers("customers", "status"))).data, { groups: [] });
 });
 
 test("related: Kunde → aktive Monitore, gestörte zuerst, Zustand als Wort, pausierte nicht mitgezählt", async () => {

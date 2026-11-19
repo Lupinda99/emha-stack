@@ -3,7 +3,7 @@
 // erledigen“ und aktiv an der Vorlage; Aufgaben nachträglich aus einer Vorlage; Verlaufseintrag beim
 // Abhaken; Reihenfolge per Befehl; Rückfrage/Sperre beim Schließen; Portal sieht nichts davon;
 // API v1 (GET /tickets/:id/tasks, POST /tickets/:id/tasks/:taskId/done).
-require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -295,7 +295,7 @@ test("Portal und Statuslink zeigen keine Aufgaben", async () => {
   await call("PATCH", `/api/checklist/${first.id}`, { headers: TECH, body: { done: true } });
   const ref = db.prepare("SELECT portal_ref, public_token FROM tickets WHERE id = ?").get(t);
   const ctx = portalContext.sign({ contactCentralId: "contact-petra", customerCentralId: "cust-central-1", scope: "all", portalEnabledAt: 1, name: null, email: null }, process.env.PORTAL_CONTEXT_SECRET);
-  const portal = await call("GET", `/api/internal/portal/tickets/${ref.portal_ref}`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": ctx } });
+  const portal = await call("GET", `/api/internal/portal/tickets/${ref.portal_ref}`, { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": ctx }) });
   assert.equal(portal.status, 200, portal.text);
   const pub = await call("GET", `/api/public/ticket/${ref.public_token}`, { headers: CADDY });
   assert.equal(pub.status, 200, pub.text);

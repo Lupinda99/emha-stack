@@ -24,8 +24,27 @@ const USER = { ...AUTH, "X-Authentik-Username": "b.keller", "X-Authentik-Name": 
 
 // Liefert eine call()-Funktion, die gegen den aktuellen Server spricht. `getBase` ist eine
 // Funktion, weil die Basis-URL erst im before()-Hook feststeht.
+// Seit vf-w3b-auth gibt es auf /api/internal/* nur Dienst-Tokens. Viele fachliche Tests riefen die
+// interne API mit dem früheren gemeinsamen Geheimnis („test") plus Absendernamen auf; call() schickt
+// solche Aufrufe als Token des genannten Absenders (X-Origin-App/X-Stack-Caller), ohne Namen als Token
+// eines laut lib/caller-auth.js erlaubten Dienstes. Negativtests („altes Geheimnis allein") geben
+// `legacy: true` mit und gehen unverändert hinaus. Portal-Pfade sind davon ausgenommen.
+function asToken(method, url, headers) {
+  const p = String(url).split("?")[0].toLowerCase();
+  if (!p.startsWith("/api/internal/") || p.startsWith("/api/internal/portal/")) return headers;
+  const lower = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+  if (lower["x-service-token"] || lower["x-internal-auth"] !== "test") return headers;
+  const { matchRoute } = require("../lib/caller-auth");
+  const route = matchRoute(method, p.slice("/api/internal".length) || "/");
+  const named = String(lower["x-stack-caller"] || lower["x-origin-app"] || "").toLowerCase();
+  const apps = route ? route.apps : [];
+  const iss = named && (!route || apps.includes(named)) ? named : apps.includes("tickets") ? "tickets" : apps[0] || named || "tickets";
+  return require("@emha/stack-core/service-auth-testkit").headers(iss, "customers", headers);
+}
+
 function caller(getBase) {
-  return async function call(method, url, { body, headers = AUTH, raw = false, contentType } = {}) {
+  return async function call(method, url, { body, headers = AUTH, raw = false, contentType, legacy = false } = {}) {
+    if (!legacy) headers = asToken(method, url, headers);
     const isText = typeof body === "string";
     const res = await fetch(getBase() + url, {
       method,

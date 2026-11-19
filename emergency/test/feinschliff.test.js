@@ -1,7 +1,7 @@
 // Feinschliff A (Tiefe-Audit T1): E11 Vorfall-Lebenszyklus (Abschluss aus doku, „Heute“),
 // E12 Kundenzusammenführung ohne Dubletten, E13 Einwilligungs-Abgleich der Mitarbeiterkontakte.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -209,7 +209,7 @@ test("E13: Widerruf markiert nur, schwärzt für Kunden, Heute mit „Nummer ent
   assert.deepEqual(await app.runStaffConsentSync(), { checked: true, marked: 0, unmarked: 0 }, "zweiter Lauf: nichts zu tun");
 
   const portalContext = require("@emha/stack-core/portal-context");
-  const headers = { "X-Internal-Auth": "portal-api-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "k1", customerCentralId: CENTRAL_A, scope: "all" }, "portal-context-secret") };
+  const headers = require("@emha/stack-core/service-auth-testkit").headers("portal", "emergency", { "X-Portal-Context": portalContext.sign({ contactCentralId: "k1", customerCentralId: CENTRAL_A, scope: "all" }, "portal-context-secret") });
   let p = (await call("GET", "/api/internal/portal/notfall", { headers })).data;
   assert.equal(p.contacts.find((c) => c.name === "Anna Keller").phone, "", "aus der Freigabe geschwärzt");
   assert.equal(p.contacts.find((c) => c.name === "Anna Keller").phoneAlt, "");

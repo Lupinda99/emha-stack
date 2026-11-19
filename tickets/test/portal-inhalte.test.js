@@ -2,7 +2,7 @@
 // selbst schließen, Zufriedenheit, freigegebene Monatsberichte. Schwerpunkt Mandantentrennung:
 // Kunde A sieht nichts von Kunde B, nicht Freigegebenes bleibt unsichtbar -- auch per Direkt-Kennung.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -24,7 +24,7 @@ const portalContext = require("@emha/stack-core/portal-context");
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a.schmidt@example.test", "X-Authentik-Groups": "admins" };
 
 function ctx({ customerCentralId = "cust-a", contactCentralId = "contact-a1", scope = "all", portalEnabledAt = 1, name = "Petra A" } = {}) {
-  return { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt, name, email: null }, process.env.PORTAL_CONTEXT_SECRET) };
+  return require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt, name, email: null }, process.env.PORTAL_CONTEXT_SECRET) });
 }
 const A_ALL = () => ctx();
 const A_OWN = () => ctx({ scope: "own" });
@@ -220,7 +220,7 @@ test("Monatsbericht: Freigabe schreibt PDF fest; nur Kunde A mit scope all sieht
   assert.deepEqual((await call("GET", "/api/internal/portal/reports", { headers: A_OWN() })).data.reports, []);
   assert.equal((await call("GET", `/api/internal/portal/reports/${ref}`, { headers: A_OWN() })).status, 404);
   // Ohne Portal-Geheimnis/Kontext: 404.
-  assert.equal((await call("GET", `/api/internal/portal/reports/${ref}`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") } })).status, 404);
+  assert.equal((await call("GET", `/api/internal/portal/reports/${ref}`, { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") })).status, 404);
   // Zurücknehmen: sofort weg, auch per Direkt-Kennung.
   const off = await call("DELETE", "/api/reports/monatsbericht/portal", { body: { customerId: custA, month } });
   assert.equal(off.data.released, false);

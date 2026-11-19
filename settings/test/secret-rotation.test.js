@@ -100,7 +100,7 @@ test("readLog: fehlende Datei = leer, große Datei nur das Ende, Verzeichnis = F
 
 test("echtes Manifest: jedes Geheimnis hat Zweck und ein gültiges Intervall", () => {
   const m = R.manifest();
-  assert.ok(Object.keys(m.geheimnisse).length >= 80);
+  assert.ok(Object.keys(m.geheimnisse).length >= 55); // seit vf-w3b-auth ohne die alten Dienst-Geheimnisse
   for (const [name, e] of Object.entries(m.geheimnisse)) {
     assert.ok(e.zweck, name);
     assert.ok(e.intervallTage === null || e.intervallTage > 0, name);
@@ -110,7 +110,7 @@ test("echtes Manifest: jedes Geheimnis hat Zweck und ein gültiges Intervall", (
 // --- Routen -----------------------------------------------------------------------------------------------
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-rot-"));
 const logFile = path.join(dir, "rotation.log");
-fs.writeFileSync(logFile, ["2020-01-01 TICKETS_ALERTS_SECRET", `${new Date().toISOString().slice(0, 10)} CONVERT_INTERNAL_SECRET`, "2020-01-01 DOKU_ENCRYPTION_KEY erfasst"].join("\n") + "\n");
+fs.writeFileSync(logFile, ["2020-01-01 SHARE_INTERNAL_SECRET", `${new Date().toISOString().slice(0, 10)} CONVERT_INTERNAL_SECRET`, "2020-01-01 DOKU_ENCRYPTION_KEY erfasst"].join("\n") + "\n");
 const directory = H.fakeDirectory({
   users: {
     "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", isActive: true, isSuperuser: true },
@@ -142,7 +142,7 @@ test("GET /api/system/secret-rotation: Administratoren sehen die Tabelle, andere
   assert.equal(r.status, 200);
   assert.equal(r.data.enabled, true);
   const byName = Object.fromEntries(r.data.rows.map((x) => [x.name, x]));
-  assert.equal(byName.TICKETS_ALERTS_SECRET.state, "faellig");
+  assert.equal(byName.SHARE_INTERNAL_SECRET.state, "faellig");
   assert.equal(byName.CONVERT_INTERNAL_SECRET.state, "ok");
   assert.equal(byName.DOKU_ENCRYPTION_KEY.state, "ohne-intervall");
   assert.equal(byName.DOKU_ENCRYPTION_KEY.kind, "erfasst");
@@ -161,7 +161,7 @@ test("ohne SECRETS_ROTATION_LOG: Abschnitt aus (enabled false), /api/me meldet e
   assert.equal((await call("GET", "/api/me")).data.secretRotation, true);
 });
 
-const CONSOLE = (actor) => ({ "X-Internal-Auth": "customers-test", "X-Console-Actor": actor, "X-Console-Groups": "admins" });
+const CONSOLE = (actor) => require("@emha/stack-core/service-auth-testkit").headers("customers", "settings", { "X-Console-Actor": actor, "X-Console-Groups": "admins" });
 test("GET /api/internal/attention: Fällige nur für Superuser, nur vom Kundenstamm", async () => {
   const r = await call("GET", "/api/internal/attention", { headers: CONSOLE("a.schmidt") });
   assert.equal(r.status, 200);
@@ -171,7 +171,7 @@ test("GET /api/internal/attention: Fällige nur für Superuser, nur vom Kundenst
   // Gruppen-Kopfzeile allein reicht nicht: entscheidend ist die frische Superuser-Auskunft.
   const nonAdmin = await call("GET", "/api/internal/attention", { headers: CONSOLE("b.keller") });
   assert.deepEqual(nonAdmin.data, { items: [] });
-  const noActor = await call("GET", "/api/internal/attention", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "settings") } });
+  const noActor = await call("GET", "/api/internal/attention", { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "settings") });
   assert.deepEqual(noActor.data, { items: [] });
   // Das breite SETTINGS_INTERNAL_SECRET der App-Backends öffnet diesen Pfad nicht.
   const other = await call("GET", "/api/internal/attention", { headers: { ...H.INTERNAL, "X-Console-Actor": "a.schmidt" } });

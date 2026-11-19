@@ -64,10 +64,10 @@ test("Durchlauf: gestartet, erledigt — und ein zweiter abgebrochen", async () 
 test("Outbox-Routen: nur mit Kundenstamm-Geheimnis", async () => {
   const no = await call("GET", "/api/internal/events/outbox-status", undefined, { "X-Internal-Auth": "falsch" });
   assert.equal(no.status, 404);
-  const s = await call("GET", "/api/internal/events/outbox-status", undefined, { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "runbooks") });
+  const s = await call("GET", "/api/internal/events/outbox-status", undefined, require("@emha/stack-core/service-auth-testkit").headers("customers", "runbooks"));
   assert.equal(s.status, 200);
   assert.equal(s.data.app, "runbooks");
   assert.ok(s.data.pending >= 2);
-  const r = await call("POST", "/api/internal/events/outbox-retry", undefined, { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "runbooks") });
+  const r = await call("POST", "/api/internal/events/outbox-retry", undefined, require("@emha/stack-core/service-auth-testkit").headers("customers", "runbooks"));
   assert.equal(r.status, 200);
 });

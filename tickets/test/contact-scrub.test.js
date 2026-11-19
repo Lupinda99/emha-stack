@@ -72,7 +72,7 @@ before(async () => {
 });
 after(() => server.close());
 
-const scrub = (id, body = {}, secret = "scrub-test") => call("POST", `/api/internal/contacts/${id}/anonymize`, { body, headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") } });
+const scrub = (id, body = {}, secret = "scrub-test") => call("POST", `/api/internal/contacts/${id}/anonymize`, { body, headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") });
 
 test("ohne bzw. mit falschem Geheimnis: 404, nichts passiert", async () => {
   assert.equal((await scrub(CONTACT, {}, "")).status, 404);

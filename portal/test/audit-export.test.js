@@ -41,7 +41,7 @@ test("nur mit PORTAL_AUDIT_SECRET (sonst 404, auch nicht mit dem App- oder Admin
   for (const secret of ["test", "portal-admin-secret", "portal-api-secret", "falsch"]) {
     assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": secret, "X-Stack-Caller": "settings" })).status, 404, secret);
   }
-  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("customers", "portal"))).status, 403);
+  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("customers", "portal"))).status, 404, "fremder Absender scheitert an der Sperre (immer 404)");
 });
 
 test("Normalform ohne Kontaktkennung, Netz als Präfix, Cursor", async () => {

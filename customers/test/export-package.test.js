@@ -138,13 +138,13 @@ test("Liste und Download: nur Administratoren, Download protokolliert, fremde/un
 });
 
 test("doku fragt das letzte Paket ab (Allowlist nur doku)", async () => {
-  const doku = await call("GET", `/api/internal/customers/${customer.id}/export-package/latest`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "customers") } });
+  const doku = await call("GET", `/api/internal/customers/${customer.id}/export-package/latest`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "customers") });
   assert.equal(doku.status, 200);
   assert.equal(doku.data.latest.createdAt, created.createdAt);
   assert.equal(doku.data.freshDays, 7);
-  const none = await call("GET", `/api/internal/customers/${otherCustomer.id}/export-package/latest`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "customers") } });
+  const none = await call("GET", `/api/internal/customers/${otherCustomer.id}/export-package/latest`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "customers") });
   assert.equal(none.data.latest, null);
-  const tickets = await call("GET", `/api/internal/customers/${customer.id}/export-package/latest`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers") } });
+  const tickets = await call("GET", `/api/internal/customers/${customer.id}/export-package/latest`, { headers: require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers") });
   assert.equal(tickets.status, 403);
 });
 

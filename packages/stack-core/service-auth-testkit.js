@@ -112,9 +112,22 @@ function accepts(req, aud) {
   return v.ok ? v.iss : "";
 }
 
+// Private Schlüssel weiterer Apps in die Umgebung legen — für Tests, in denen eine Bibliothek im
+// selben Prozess als andere App spricht (z. B. customers-sync als tickets gegen den echten Kundenstamm).
+function keys(...apps) {
+  for (const a of apps) process.env[`SERVICE_KEY_${envName(a)}`] = pair(a).priv;
+}
+
+// Kopie eines Header-Objekts ohne Dienst-Token (für Negativtests: „nur das alte Geheimnis").
+function strip(h) {
+  const out = {};
+  for (const [k, v] of Object.entries(h || {})) if (k.toLowerCase() !== serviceAuth.TOKEN_HEADER.toLowerCase()) out[k] = v;
+  return out;
+}
+
 // Umgebung, in der `iss` selbst signieren kann (für Absender-Tests mit eigenem env-Objekt).
 function envFor(iss, base = {}) {
   return { ...base, [`SERVICE_KEY_${envName(iss)}`]: pair(iss).priv, SERVICE_PUBKEYS: install(null, { env: {} }).SERVICE_PUBKEYS };
 }
 
-module.exports = { APPS, install, uninstall, on, off, without, accepts, token, headers, envFor, pair };
+module.exports = { APPS, install, uninstall, on, off, without, accepts, strip, keys, token, headers, envFor, pair };

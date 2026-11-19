@@ -42,7 +42,7 @@ before(async () => {
 after(() => server.close());
 
 async function summary(headers) {
-  const res = await fetch(`${base}/api/internal/customers/${CENTRAL}/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets"), ...headers } });
+  const res = await fetch(`${base}/api/internal/customers/${CENTRAL}/summary`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets", { ...headers }) });
   assert.equal(res.status, 200);
   return (await res.json()).items;
 }

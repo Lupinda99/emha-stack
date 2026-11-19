@@ -116,7 +116,7 @@ test("Altinstallation ohne Standard-Rolle (Vorlagen da, Standard-Rolle fehlt): d
 
 test("Standardrechte im Rückfall ohne Geheimnis (nur Entwicklung/Test) enthalten kein rmm.view mehr", async () => {
   const saved = { ...process.env };
-  for (const k of ["SETTINGS_INTERNAL_SECRET", "SETTINGS_PERMS_SECRET", "NODE_ENV", "STACK_ENV", "STACK_PERMS_STRICT"]) delete process.env[k];
+  for (const k of ["SERVICE_KEY_SETTINGS", "SERVICE_APP", "NODE_ENV", "STACK_ENV", "STACK_PERMS_STRICT"]) delete process.env[k];
   try {
     const a = await PERMS.permissionsFor("dev.nutzer");
     assert.equal(a.source, "standard");

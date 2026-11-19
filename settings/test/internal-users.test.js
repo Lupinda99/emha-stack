@@ -50,7 +50,7 @@ test("interne Nutzerliste: ohne oder mit Proxy-Geheimnis gesperrt", async () => 
 });
 
 test("interne Nutzerliste: Kundenstamm-Geheimnis bekommt nur Kennung und Namen aktiver Konten", async () => {
-  const r = await call("GET", "/api/internal/users", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "settings") } });
+  const r = await call("GET", "/api/internal/users", { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "settings") });
   assert.equal(r.status, 200);
   assert.ok(r.data.users.length > 0);
   assert.ok(!r.data.users.some((u) => u.username === "c.wagner"), "deaktiviertes Konto fehlt");

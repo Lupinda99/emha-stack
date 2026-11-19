@@ -62,7 +62,7 @@ test("Arten-Liste im Code: Status, Zuweisung, Löschen, Zusammenführen, Abrechn
 
 test("ohne Console-Geheimnis 404, fremder Aufrufer 403", async () => {
   assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": "falsch", "X-Stack-Caller": "settings" })).status, 404);
-  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets"))).status, 403);
+  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets"))).status, 404, "fremder Absender scheitert an der Sperre (immer 404)");
 });
 
 test("Normalform: gefilterte Arten, Feld-Allowlist, junge Einträge warten, alle vier Tabellen", async () => {

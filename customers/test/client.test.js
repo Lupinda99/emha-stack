@@ -1,6 +1,7 @@
 // Die Client-Bibliothek gegen einen echten Kundenstamm im selben Prozess, mit einer
 // better-sqlite3-Datenbank als App-Cache — genau der Aufbau, den eine App im Stack hat.
 require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").keys("tickets", "doku", "pass", "portal", "share", "status"); // Bibliotheken sprechen hier als andere Apps
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");

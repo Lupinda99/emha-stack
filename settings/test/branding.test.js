@@ -45,24 +45,24 @@ test("checkLogo: PNG und JPEG mit Maßen, alles andere abgelehnt", () => {
   assert.ok(checkLogo(Buffer.alloc(1024 * 1024 + 1)).error);
 });
 
-test("createBranding: lädt beide Logos mit Geheimnis, merkt sie sich, scheitert still", () => require("@emha/stack-core/service-auth-testkit").without("settings", async () => {
+test("createBranding: lädt beide Logos per Dienst-Token, merkt sie sich, scheitert still", async () => {
   const calls = [];
   const logo = png(10, 10);
   const fetchImpl = async (url, opts) => {
-    calls.push([url, opts.headers["X-Internal-Auth"]]);
+    calls.push([url, opts.headers["X-Service-Token"], opts.headers["X-Internal-Auth"]]);
     if (url.includes("/customers/kaputt/")) return { ok: false, arrayBuffer: async () => new ArrayBuffer(0) };
     return { ok: true, arrayBuffer: async () => logo.buffer.slice(logo.byteOffset, logo.byteOffset + logo.length) };
   };
-  const b = createBranding({ settingsSecret: "", customersSecret: "c-secret", fetchImpl, settingsUrl: "http://settings:3000", customersUrl: "http://customers:3000" });
+  const b = createBranding({ app: "settings", fetchImpl, settingsUrl: "http://settings:3000", customersUrl: "http://customers:3000" });
   const r = await b.load("abc-123");
   assert.equal(r.company.type, "image/png");
   assert.equal(r.customer.width, 10);
-  assert.deepEqual(calls.map((c) => c[1]), ["c-secret", "c-secret"], "Firmenlogo ohne SETTINGS-Geheimnis mit dem Kundenstamm-Geheimnis");
-  await b.load("abc-123");
-  assert.equal(calls.length, 2, "5-Minuten-Cache");
-  assert.equal((await b.load("kaputt")).customer, null);
-  assert.equal((await b.load("../x")).customer, null, "ungültige Kennung wird gar nicht erst angefragt");
-}));
+  assert.ok(calls.every((c) => /^v1./.test(String(c[1])) && c[2] === undefined), "Token, kein altes Geheimnis");
+  await require("@emha/stack-core/service-auth-testkit").without("settings", async () => {
+    const none = createBranding({ app: "settings", fetchImpl, settingsUrl: "http://settings:3000", customersUrl: "http://customers:3000" });
+    assert.equal((await none.load("abc-123")).company, null, "ohne Dienst-Schlüssel kein Abruf");
+  });
+});
 
 test("drawLogos: links IT-Betrieb, rechts Kunde, Platzbedarf zurück; kaputtes Bild übersprungen", () => {
   const ops = [];

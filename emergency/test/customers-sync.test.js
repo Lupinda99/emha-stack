@@ -260,10 +260,10 @@ test("summary: falsches Secret 404 (nie 403, Wunsch 2), unbekannte central_id 40
   const wrong = await fetch(`${base}/api/internal/customers/${created.data.centralId}/summary`, { headers: { "X-Internal-Auth": "falsch" } });
   assert.equal(wrong.status, 404);
 
-  const unknown = await fetch(`${base}/api/internal/customers/gibt-es-nicht/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") } });
+  const unknown = await fetch(`${base}/api/internal/customers/gibt-es-nicht/summary`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") });
   assert.equal(unknown.status, 404);
 
-  const ok = await fetch(`${base}/api/internal/customers/${created.data.centralId}/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") } });
+  const ok = await fetch(`${base}/api/internal/customers/${created.data.centralId}/summary`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") });
   assert.equal(ok.status, 200);
   const data = await ok.json();
   assert.ok(Array.isArray(data.items) && data.items.length >= 2 && data.items.length <= 4);
@@ -281,7 +281,7 @@ test("attention: falsches/leeres Secret 404, unvollständiges Handbuch + nie gep
   const wrong = await fetch(`${base}/api/internal/attention`, { headers: { "X-Internal-Auth": "falsch" } });
   assert.equal(wrong.status, 404);
 
-  const res = await fetch(`${base}/api/internal/attention`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") } });
+  const res = await fetch(`${base}/api/internal/attention`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") });
   assert.equal(res.status, 200);
   const data = await res.json();
   const mine = data.items.filter((i) => i.customer && i.customer.id === created.data.centralId);
@@ -297,10 +297,10 @@ test("attention: falsches/leeres Secret 404, unvollständiges Handbuch + nie gep
 test("search: unter 2 Zeichen leer, Treffer nach Name mit uuid-Deep-Link", async () => {
   await call("POST", "/api/customers", { name: "Suchbar GmbH" });
 
-  const short = await fetch(`${base}/api/internal/search?q=s`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") } });
+  const short = await fetch(`${base}/api/internal/search?q=s`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") });
   assert.deepEqual((await short.json()).results, []);
 
-  const hit = await fetch(`${base}/api/internal/search?q=suchbar`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") } });
+  const hit = await fetch(`${base}/api/internal/search?q=suchbar`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") });
   const data = await hit.json();
   assert.ok(data.results.some((r) => r.label.includes("Suchbar GmbH") && /\?customer=/.test(r.url)));
 });

@@ -2,7 +2,7 @@
 // customers. Doppelt gebunden -- PORTAL_API_SECRET UND ein gültiger, selbst ausgestellter Kontext,
 // dessen Kontakt genau :id ist. Nur Name, Telefon, Mobil, Benachrichtigungen; nie E-Mail/Zugang.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH } = require("./helper");

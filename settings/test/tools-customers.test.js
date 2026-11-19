@@ -123,7 +123,7 @@ test("lesen: Einstellungen und Tags in einer Antwort", async () => {
   assert.equal(r.data.tags[0].name, "Bau");
   assert.equal(r.data.fields[0].label, "Vertragsart");
   assert.match(String(seen.at(-1).auth), /^v1\./);
-  assert.equal(seen.at(-1).app, "settings");
+  assert.equal(seen.at(-1).app, undefined, "kein alter Absendername mehr");
 });
 
 test("speichern: echter Nutzer als X-Actor, nur bekannte Felder, Protokoll in settings", async () => {

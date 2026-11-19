@@ -190,7 +190,7 @@ test("Cockpit-Summary eines Kunden im Papierkorb: 404 'Kunde im Papierkorb'", as
   const c = await createFilledCustomer("Papierkorb-Summary GmbH");
   await call("DELETE", `/api/customers/${c.id}`);
 
-  const res = await fetch(`${base}/api/internal/customers/${c.centralId}/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") } });
+  const res = await fetch(`${base}/api/internal/customers/${c.centralId}/summary`, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") });
   assert.equal(res.status, 404);
   assert.deepEqual(await res.json(), { error: "Kunde im Papierkorb" });
 });

@@ -2,7 +2,7 @@
 // nie etwas von Kunde B; ohne Schalter, ohne Freigabe oder mit Zugang „eigene Vorgänge“ gibt es
 // nichts; geliefert wird nur die FREIGEGEBENE Fassung, nie der spätere Entwurf -- auch per PDF-URL.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["customers", "doku", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +11,6 @@ const path = require("path");
 
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-portal-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").on("emergency", "customers", "tickets", "settings", "know", "runbooks", "share", "status");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-secret";
 
 const { createApp } = require("../server");

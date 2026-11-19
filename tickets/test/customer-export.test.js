@@ -113,7 +113,7 @@ test("unbekannter Kunde: found=false, keine Dateien", async () => {
 test("Schutz: falsches Geheimnis 404, fremder Aufrufer 403, ungültige Kennung 400, viertes Mal 429", async () => {
   await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => { assert.equal((await get(`/api/internal/export?customer=${B}`, { secret: "" })).status, 404); });
   assert.equal((await get(`/api/internal/export?customer=${B}`, { secret: "test" })).status, 404);
-  assert.equal((await get(`/api/internal/export?customer=${B}`, { caller: "doku" })).status, 403);
+  assert.equal((await get(`/api/internal/export?customer=${B}`, { caller: "doku" })).status, 404, "fremder Absender: wie ein unbekannter Pfad");
   assert.equal((await get("/api/internal/export?customer=x")).status, 400);
   for (let i = 0; i < 3; i++) assert.equal((await get(`/api/internal/export?customer=${B}`)).status, 200);
   assert.equal((await get(`/api/internal/export?customer=${B}`)).status, 429);

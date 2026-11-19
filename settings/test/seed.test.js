@@ -21,7 +21,7 @@ test("seed-demo: --help, --dry-run schreibt nichts, zweiter Lauf ist idempotent,
 
 test("seed-demo --protokoll --dry-run: nennt die Apps, schreibt nichts ins zentrale Protokoll", () => {
   const out = execFileSync(process.execPath, [path.join(__dirname, "..", "seed-demo.js"), "--protokoll", "--dry-run"], {
-    env: { ...process.env, SETTINGS_DATA_DIR: dir, CUSTOMERS_INTERNAL_SECRET: "x", PORTAL_AUDIT_SECRET: "" },
+    env: { ...process.env, SETTINGS_DATA_DIR: dir, SERVICE_OFF: "portal" }, // wie früher: Portal ohne eigenes Geheimnis
     encoding: "utf8",
   });
   assert.match(out, /\[dry-run\] Zentrales Protokoll: würde aus 8 von 9 Apps abholen/);

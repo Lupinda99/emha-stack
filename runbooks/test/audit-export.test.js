@@ -38,7 +38,7 @@ after(() => server.close());
 
 test("Geheimnis wie /attention (404), Aufrufer nur settings (403)", async () => {
   assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": "falsch", "X-Stack-Caller": "settings" })).status, 404);
-  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("tickets", "runbooks"))).status, 403);
+  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("tickets", "runbooks"))).status, 404, "fremder Absender scheitert an der Sperre (immer 404)");
 });
 
 test("Normalform: Kunde zentral, Feldnamen ohne Werte, Begründung gescrubbt, Cursor", async () => {

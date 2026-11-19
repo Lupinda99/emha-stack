@@ -2,6 +2,7 @@
 // brechen: die Client-Bibliothek (byte-identische Kopie in jeder App, u. a. tickets und status) holt
 // weiter Name/Nummer/aktiv/Version und ignoriert, was sie nicht kennt.
 require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").keys("tickets", "doku", "pass", "portal", "share", "status"); // Bibliotheken sprechen hier als andere Apps
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");

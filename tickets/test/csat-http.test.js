@@ -55,7 +55,7 @@ const emitted = [];
 
 function ctx(contact, scope = "own") {
   return {
-    "X-Internal-Auth": "portal-api-secret",
+    ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"),
     "X-Portal-Context": portalContext.sign({ contactCentralId: contact.id, customerCentralId: CENTRAL, scope, portalEnabledAt: 1, name: contact.name, email: contact.email }, process.env.PORTAL_CONTEXT_SECRET),
   };
 }

@@ -4,7 +4,7 @@
 // Review 2026-09-24, Befund 2: die Identität kommt als EIN signierter Kontext (X-Portal-Context,
 // lib/portal-context.js), nicht mehr als Klartext-Header — dieser Test signiert ihn hier direkt
 // mit demselben Geheimnis wie der Server (PORTAL_CONTEXT_SECRET), so wie es sonst customers täte.
-require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -33,7 +33,7 @@ function ctxHeader({ customerCentralId = "cust-central-1", contactCentralId = "c
   return portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt, name, email }, secret, opts);
 }
 function withContext(ctxOpts) {
-  return { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader(ctxOpts) };
+  return require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": ctxHeader(ctxOpts) });
 }
 
 const PORTAL_ALL = withContext({ scope: "all" });
@@ -89,25 +89,25 @@ before(async () => {
 after(() => server.close());
 
 test("403/404 ohne gültiges Geheimnis; TICKETS-/CUSTOMERS_INTERNAL_SECRET öffnet die Portal-Route nicht", async () => {
-  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...PORTAL_ALL, "X-Internal-Auth": "" } })).status, 404);
-  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...PORTAL_ALL, "X-Internal-Auth": "falsch" } })).status, 404);
-  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...PORTAL_ALL, "X-Internal-Auth": "test" } })).status, 404, "TICKETS_INTERNAL_SECRET (App-Gate) öffnet die Portal-Route nicht");
+  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").strip(PORTAL_ALL), "X-Internal-Auth": "" } })).status, 404);
+  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").strip(PORTAL_ALL), "X-Internal-Auth": "falsch" } })).status, 404);
+  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").strip(PORTAL_ALL), "X-Internal-Auth": "test" } })).status, 404, "TICKETS_INTERNAL_SECRET (App-Gate) öffnet die Portal-Route nicht");
   // Umgekehrt: das Portal-Geheimnis öffnet nicht die allgemeine interne API.
-  const attention = await call("GET", "/api/internal/attention", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") } });
+  const attention = await call("GET", "/api/internal/attention", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") });
   assert.equal(attention.status, 404);
 });
 
 // Review 2026-09-24, Befund 2: kein Klartext-Kontext mehr — ohne gültigen, unmanipulierten,
 // nicht abgelaufenen Kontext gibt es immer 404, nie ein anderes Fehlerbild.
 test("ohne gültigen Portal-Kontext → 404 (fehlend, falsches Geheimnis, abgelaufen, manipuliert, falscher Kunde)", async () => {
-  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") } })).status, 404, "kein Kontext-Header");
+  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") })).status, 404, "kein Kontext-Header");
   assert.equal(
-    (await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": ctxHeader({ secret: "falsches-geheimnis" }) } })).status,
+    (await call("GET", "/api/internal/portal/tickets", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": ctxHeader({ secret: "falsches-geheimnis" }) }) })).status,
     404,
     "mit falschem Geheimnis signiert (z. B. ein kompromittiertes Portal, das das Geheimnis nie kennt)"
   );
   assert.equal(
-    (await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": ctxHeader({ now: Date.now() - 1000, ttlMs: 500 }) } })).status,
+    (await call("GET", "/api/internal/portal/tickets", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": ctxHeader({ now: Date.now() - 1000, ttlMs: 500 }) }) })).status,
     404,
     "abgelaufener Kontext"
   );
@@ -118,14 +118,14 @@ test("ohne gültigen Portal-Kontext → 404 (fehlend, falsches Geheimnis, abgela
   payload.scope = "all";
   payload.customerCentralId = "cust-central-2"; // versucht, sich einen anderen Kunden zuzuschreiben
   const tampered = `${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}.${sig}`;
-  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": tampered } })).status, 404, "manipulierte Nutzlast");
+  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": tampered }) })).status, 404, "manipulierte Nutzlast");
   assert.equal(
-    (await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": ctxHeader({ scope: "irgendwas" }) } })).status,
+    (await call("GET", "/api/internal/portal/tickets", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": ctxHeader({ scope: "irgendwas" }) }) })).status,
     404,
     "ungültiger scope"
   );
   assert.equal(
-    (await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": ctxHeader({ customerCentralId: "unbekannt" }) } })).status,
+    (await call("GET", "/api/internal/portal/tickets", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": ctxHeader({ customerCentralId: "unbekannt" }) }) })).status,
     404,
     "signierter, aber unbekannter Kunde"
   );
@@ -218,7 +218,7 @@ test("Stichtag: ein Ticket vor dem Stichtag ist unsichtbar, außer es wurde einz
 
 test("Stichtag: ein Ticket ohne Stichtag im Kontext (portalEnabledAt fehlt) bleibt unsichtbar, außer freigegeben (fail closed)", async () => {
   const token = portalContext.sign({ contactCentralId: "contact-petra", customerCentralId: "cust-central-1", scope: "all", portalEnabledAt: null }, process.env.PORTAL_CONTEXT_SECRET);
-  const r = await call("GET", "/api/internal/portal/tickets", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": token } });
+  const r = await call("GET", "/api/internal/portal/tickets", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": token }) });
   assert.equal(r.status, 200);
   // Ticket A/B sind nicht einzeln freigegeben -> bei fehlendem Stichtag unsichtbar, nicht etwa alle.
   assert.equal(r.data.tickets.length, 0);
@@ -255,7 +255,7 @@ test("Anhänge: nur public=1 wird ausgeliefert, Mandantengrenze gilt auch beim D
   assert.equal(await ok.text(), "Inhalt");
 
   const wrongCustomer = await call("GET", "/api/internal/portal/attachments/att-public", {
-    headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader({ customerCentralId: "cust-central-2", contactCentralId: "irgendwer" }) },
+    headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": ctxHeader({ customerCentralId: "cust-central-2", contactCentralId: "irgendwer" }) }),
     raw: true,
   });
   assert.equal(wrongCustomer.status, 404);
@@ -343,8 +343,8 @@ test("Vorbereitung Schritt 3: eine Kategorie ist im Portal freigegeben (categori
 });
 
 test("GET /meta: ohne gueltigen Kontext -> 404, mit falschem Geheimnis -> 404", async () => {
-  assert.equal((await call("GET", "/api/internal/portal/meta", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") } })).status, 404);
-  assert.equal((await call("GET", "/api/internal/portal/meta", { headers: { ...PORTAL_ALL, "X-Internal-Auth": "falsch" } })).status, 404);
+  assert.equal((await call("GET", "/api/internal/portal/meta", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") })).status, 404);
+  assert.equal((await call("GET", "/api/internal/portal/meta", { headers: { ...require("@emha/stack-core/service-auth-testkit").strip(PORTAL_ALL), "X-Internal-Auth": "falsch" } })).status, 404);
 });
 
 test("POST /tickets: legt ein Ticket an, Kunde kommt aus dem Kontext, source=portal, contact_central_id gesetzt", async () => {
@@ -397,10 +397,10 @@ test("POST /tickets: ohne Kontaktname/-adresse im Kontext bleiben Melder/E-Mail 
 
 test("POST /tickets: ohne/mit falschem/abgelaufenem Kontext -> 404", async () => {
   const fields = { title: "x", description: "y", category: "Störung", priority: "normal" };
-  assert.equal((await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") } })).status, 404);
-  assert.equal((await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": ctxHeader({ secret: "falsch" }) } })).status, 404);
+  assert.equal((await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") })).status, 404);
+  assert.equal((await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": ctxHeader({ secret: "falsch" }) }) })).status, 404);
   assert.equal(
-    (await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": ctxHeader({ now: Date.now() - 1000, ttlMs: 500 }) } })).status,
+    (await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": ctxHeader({ now: Date.now() - 1000, ttlMs: 500 }) }) })).status,
     404
   );
 });

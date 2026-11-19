@@ -234,9 +234,9 @@ async function seedM365(db) {
 // App-Protokolle enthalten. Stattdessen einmal abholen (Dedupe macht es idempotent).
 async function seedProtokoll(db) {
   const { createCollector, DEFAULT_SOURCES } = require("./lib/audit-collector");
-  const ready = DEFAULT_SOURCES.filter((s) => process.env[s.secretEnv]);
+  const ready = DEFAULT_SOURCES.filter((s) => require("@emha/stack-core/service-auth").canCall(s.app));
   if (dryRun) {
-    console.log(`[dry-run] Zentrales Protokoll: würde aus ${ready.length} von ${DEFAULT_SOURCES.length} Apps abholen (${ready.map((s) => s.app).join(", ") || "keine — Geheimnisse fehlen"}) und den Tagesanker setzen.`);
+    console.log(`[dry-run] Zentrales Protokoll: würde aus ${ready.length} von ${DEFAULT_SOURCES.length} Apps abholen (${ready.map((s) => s.app).join(", ") || "keine — Dienst-Schlüssel fehlen"}) und den Tagesanker setzen.`);
     return 0;
   }
   const result = await createCollector({ db }).runOnce();

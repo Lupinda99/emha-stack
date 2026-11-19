@@ -50,7 +50,7 @@ async function withApp(fn) {
 }
 const adminHeaders = { "Content-Type": "application/json", "X-Internal-Auth": "app-secret", "X-Authentik-Groups": "admins", "X-Authentik-Username": "moh", "X-Authentik-Name": "Moritz" };
 const call = (base, method, url, body, headers = adminHeaders) => fetch(base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-const internal = (base, url, body) => call(base, "POST", url, body, { "Content-Type": "application/json", "X-Internal-Auth": "cust-secret" });
+const internal = (base, url, body) => call(base, "POST", url, body, require("@emha/stack-core/service-auth-testkit").headers(/from-device/.test(url) ? "doku" : "lookup", "status", { "Content-Type": "application/json" }));
 
 // --- Eskalation -------------------------------------------------------------------------------
 function downMonitorWithRule() {

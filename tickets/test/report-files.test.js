@@ -4,7 +4,7 @@
 // Traversal), Freigabe/Zurücknahme/Ersetzen räumen Dateien mit, Download liest die Datei und meldet
 // eine fehlende sauber mit 404.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -150,7 +150,7 @@ test("Vorgabe: TICKETS_REPORTS_DIR, sonst <TICKETS_DATA_DIR>/reports (= /data/re
 // --- Über die echten Routen ----------------------------------------------------------------------------
 const { createApp } = require("../server");
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a.schmidt@example.test", "X-Authentik-Groups": "admins" };
-const PORTAL = () => ({ "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "contact-r1", customerCentralId: "cust-r", scope: "all", portalEnabledAt: 1, name: "Rita R", email: null }, process.env.PORTAL_CONTEXT_SECRET) });
+const PORTAL = () => (require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets", { "X-Portal-Context": portalContext.sign({ contactCentralId: "contact-r1", customerCentralId: "cust-r", scope: "all", portalEnabledAt: 1, name: "Rita R", email: null }, process.env.PORTAL_CONTEXT_SECRET) }));
 let server;
 let base;
 let custId;

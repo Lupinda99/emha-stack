@@ -85,7 +85,7 @@ test("unbekannter Kunde → found=false; Schutz", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.data.found, false);
   assert.equal((await get(`/api/internal/export?customer=${A}`, { secret: "app-secret" })).status, 404);
-  assert.equal((await get(`/api/internal/export?customer=${A}`, { caller: "lookup" })).status, 403);
+  assert.equal((await get(`/api/internal/export?customer=${A}`, { caller: "lookup" })).status, 404, "fremder Absender: wie ein unbekannter Pfad");
 });
 
 // Q1 (Review Welle C, niedrig): das Ziel eines Monitors (Adresse mit Anmeldedaten oder Token im Pfad/Parameter)

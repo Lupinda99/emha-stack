@@ -380,12 +380,12 @@ test("Eingang: falsches oder fehlendes Secret → 404, nichts verarbeitet", asyn
   const r2 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: {} });
   assert.equal(r2.status, 404);
   // INTERNAL_SECRET (Caddy) reicht NICHT — der Eingang gehört settings.
-  const r3 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { ...require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") } });
+  const r3 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") });
   assert.equal(r3.status, 404);
   // SETTINGS_INTERNAL_SECRET reicht ebenfalls NICHT — das kennen auch status/share/doku.
-  const r4 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { ...require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") } });
+  const r4 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") });
   assert.equal(r4.status, 404);
-  const r5 = await call("GET", "/api/internal/mail/inbound", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") } });
+  const r5 = await call("GET", "/api/internal/mail/inbound", { headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") });
   assert.equal(r5.status, 404);
 });
 

@@ -36,7 +36,8 @@ before(async () => {
 });
 after(() => server && server.close());
 
-const internal = (method, url, body) => call(method, url, { headers: H.INTERNAL, body });
+// Absender passend zur Herkunft des Kanals (status:… bzw. doku:…), sonst der zugelassene Standard.
+const internal = (method, url, body) => call(method, url, { headers: body && /^doku:/.test(String(body.key || "")) ? require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") : H.INTERNAL, body });
 
 test("Migration 4: chat_channels.source_key mit eindeutigem Index, schema_version vermerkt", () => {
   const cols = getDb().prepare("PRAGMA table_info(chat_channels)").all().map((c) => c.name);

@@ -66,15 +66,14 @@ test("Nutzerliste: doku vollständig, customers nur Kennung und Name", async () 
   for (const u of staff.data.users) assert.deepEqual(Object.keys(u).sort(), ["name", "username"]);
 });
 
-test("strikt ist Standard: Geheimnis-Matrix → 401, Token weiter; nicht erlaubter Absender → 403", async () => {
+test("nur Tokens: altes Geheimnis allein → 403, Token weiter; nicht erlaubter Absender → 403", async () => {
   const warn = console.warn;
   const lines = [];
   console.warn = (m) => lines.push(String(m));
   try {
-    assert.equal((await call("GET", "/api/internal/mail/status", { headers: H.INTERNAL })).status, 401);
+    assert.equal((await call("GET", "/api/internal/mail/status", { headers: { "X-Internal-Auth": "internal-test" } })).status, 403, "altes SETTINGS_INTERNAL_SECRET allein");
     assert.equal((await call("GET", "/api/internal/mail/status", { headers: T("status") })).status, 200);
     assert.equal((await call("GET", "/api/internal/user-notifications?user=b.keller", { headers: T("status") })).status, 403);
-    assert.ok(lines.some((l) => /^service-auth: legacy abgelehnt \? \/api\/internal\/mail\/status$/.test(l)), lines.join("\n"));
     // Oberfläche (Caddy) bleibt am Proxy-Geheimnis, auch unter strict.
     assert.equal((await call("GET", "/api/me", { headers: H.ADMIN })).status, 200);
   } finally {
