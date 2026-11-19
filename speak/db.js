@@ -2,6 +2,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const Database = require("better-sqlite3");
+const { migrateSqlite } = require("@emha/stack-core/migrate");
 const { BUILTIN_TEMPLATES } = require("./templates-data");
 
 function createDb(dbPath) {
@@ -68,6 +69,9 @@ function createDb(dbPath) {
   migrateCustomersColumns(db);
   migrateLibraryMixColumns(db);
   migrateLibraryTrashColumn(db);
+  // Die Schritte oben sind eingefroren (Architektur-Review M3): neue Schemaänderungen als Datei in
+  // speak/migrations/ (YYYYMMDDHHMM_name.sql|js), siehe docs/betrieb/migrationen.md.
+  migrateSqlite(db, { dir: path.join(__dirname, "migrations") });
 
   const seedTemplate = db.prepare(
     "INSERT INTO templates (id, category, name, body, builtin, created_at, created_by) VALUES (@id, @category, @name, @body, 1, @created_at, NULL) " +
