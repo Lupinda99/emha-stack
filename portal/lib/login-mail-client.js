@@ -13,7 +13,7 @@
 // reason} mit einer GROBEN Fehlerklasse -- nie den rohen Text der Gegenstelle (Review, Befund 11:
 // der könnte von einem SMTP-Server/einer Bounce-Nachricht stammen und gehört nicht ins Protokoll).
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 function config() {
   return {

@@ -24,7 +24,7 @@ process.env.PORTAL_ADMIN_SECRET = "portal-admin-secret";
 process.env.SERVICE_KEY_PORTAL = K.portal.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
 
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const T = (iss) => ({ "X-Service-Token": sa.signServiceToken({ iss, aud: "portal", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: K[iss].priv } }) });
 let server;
 let base;

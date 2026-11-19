@@ -9,7 +9,7 @@ const os = require("os");
 const path = require("path");
 
 const { openDb, migrate } = require("../lib/db");
-const lib = require("../lib/stack-events");
+const lib = require("@emha/stack-core/stack-events");
 const portalEvents = require("../lib/portal-events");
 
 const quiet = { log() {}, warn() {}, error() {} };

@@ -102,7 +102,7 @@ const MIGRATIONS = [
   { version: 4, up: (db) => { db.exec("ALTER TABLE login_tokens ADD COLUMN code_hash TEXT;"); } },
   // Ereignis-Rückgrat (2026-10-01): Outbox für portal.login/portal.request (lib/portal-events.js).
   // Dieselbe Tabelle, die lib/stack-events.js sqliteOutbox().init() anlegt — hier mit Nummer.
-  { version: 5, up: (db) => { require("./stack-events").sqliteOutbox(db).init(); } },
+  { version: 5, up: (db) => { require("@emha/stack-core/stack-events").sqliteOutbox(db).init(); } },
 ];
 
 function migrate(db) {

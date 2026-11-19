@@ -1,4 +1,4 @@
-"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+"use strict"; require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // portal — Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md). Anmeldung
 // per Magic-Link (kein Authentik, kein Konto außer dem Kontakt im zentralen Kundenstamm),
 // Ticketliste und -detail NUR LESEN (Schritt 2 -- Anlegen/Antworten ist Schritt 3, absichtlich
@@ -6,7 +6,7 @@
 // die knappste Fläche im ganzen Stack.
 "use strict";
 // Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität und Prüfung eingehender Aufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 serviceAuth.configure({ app: "portal" });
 const express = require("express");
 const crypto = require("crypto");
@@ -23,13 +23,13 @@ const invite = require("./lib/invite");
 const RL = require("./lib/ratelimit");
 const { bucketIp } = require("./lib/net");
 const audit = require("./lib/audit");
-const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const customersClient = require("./lib/customers-client");
 const portalEvents = require("./lib/portal-events");
 const ticketsClient = require("./lib/tickets-client");
 const content = require("./lib/content-client");
-const { createBranding } = require("./lib/stack-branding");
+const { createBranding } = require("@emha/stack-core/stack-branding");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;

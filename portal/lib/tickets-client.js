@@ -5,7 +5,7 @@
 // durchgereicht; tickets verifiziert ihn selbst (PORTAL_CONTEXT_SECRET, das Portal nicht kennt) und
 // filtert selbst in SQL auf den darin enthaltenen Kunden/Kontakt.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 function config() {
   return {

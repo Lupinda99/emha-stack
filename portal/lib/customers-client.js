@@ -6,7 +6,7 @@
 // {ok:false}, der Aufrufer entscheidet, ob das ein 503 (Live-Check, fail closed) oder ein "keine
 // Kandidaten" (Login) ist.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 function config() {
   return {

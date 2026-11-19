@@ -13,7 +13,7 @@
 const http = require("http");
 const https = require("https");
 
-const { serviceFetch, serviceHeaders } = require("./service-auth");
+const { serviceFetch, serviceHeaders } = require("@emha/stack-core/service-auth");
 const TARGETS = {
   know: () => process.env.KNOW_URL || "http://know:3000",
   emergency: () => process.env.EMERGENCY_URL || "http://emergency:3000",

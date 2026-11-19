@@ -17,7 +17,7 @@ process.env.PUBLIC_BASE_URL = "https://portal.example.test";
 
 const { getDb } = require("../lib/db");
 const audit = require("../lib/audit");
-const L = require("../lib/audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 let server;
 let base;
