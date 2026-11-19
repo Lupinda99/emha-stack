@@ -35,6 +35,7 @@ const centralCustomers = require("./central-customers");
 const dokuEvents = require("./lib/doku-events");
 const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { runDataMigrations } = require("./data-migrations");
+const { migratePostgres } = require("@emha/stack-core/migrate");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 const { createGroupsSync } = require("./lib/customer-groups-sync");
 const requestContext = require("./request-context");
@@ -588,6 +589,7 @@ async function startCentralCustomerSync() {
 // schema_migrations: bricht sie ab, ist weder die Schemaänderung noch der Eintrag da, und der
 // nächste Start versucht es unverändert erneut. Es gibt bewusst keinen Teilzustand.
 const MIGRATIONS_DIR = path.join(__dirname, "migrations");
+const LEGACY_MIGRATION_RE = /^\d{3}_.+\.sql$/;
 
 async function runMigrations() {
   await pool.query(`
@@ -600,7 +602,7 @@ async function runMigrations() {
 
   const files = fs
     .readdirSync(MIGRATIONS_DIR)
-    .filter((f) => /^\d{3}_.+\.sql$/.test(f))
+    .filter((f) => LEGACY_MIGRATION_RE.test(f))
     .sort();
 
   const { rows } = await pool.query(`SELECT version, checksum FROM schema_migrations`);
@@ -712,6 +714,15 @@ async function initDb() {
   // data-migrations.js. Läuft vor dem Selbsttest, damit dessen Stichproben schon die neuen Zeilen
   // sehen, und vor listen(): eine halb überführte Datenbank soll nie Anfragen beantworten.
   await runDataMigrations(pool, { encryptField, decryptField, fieldAad, logAudit });
+  // Ab 2026-11-19 (Architektur-Review M3): runMigrations()/data-migrations.js oben sind eingefroren
+  // (NNN_*.sql bis 080). Neue Schemaänderungen als YYYYMMDDHHMM_name.sql|js im selben Ordner, der
+  // gemeinsame Runner führt sie in stack_migrations; JS-Schritte bekommen die Feldverschlüsselung
+  // als ctx (docs/betrieb/migrationen.md).
+  await migratePostgres(pool, {
+    dir: MIGRATIONS_DIR,
+    legacy: LEGACY_MIGRATION_RE,
+    ctx: { encryptField, decryptField, fieldAad, logAudit },
+  });
   await encryptionSelfTest();
   migrationsReady = true;
   // Ereignis-Rückgrat: Outbox (Migration 059) und Versand an den Kundenstamm (lib/doku-events.js).

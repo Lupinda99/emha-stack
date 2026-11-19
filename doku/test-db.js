@@ -29,6 +29,12 @@ async function freshDb({ upto = "" } = {}) {
   const dir = path.join(__dirname, "migrations");
   const files = fs.readdirSync(dir).filter((f) => /^\d{3}_.+\.sql$/.test(f) && (!upto || f.slice(0, 3) <= upto)).sort();
   for (const f of files) await pool.query(fs.readFileSync(path.join(dir, f), "utf8"));
+  // Neue Dateien (YYYYMMDDHHMM_name, Architektur-Review M3) wie in server.js nach den alten —
+  // bei `upto` nicht: der Test will ausdrücklich einen älteren Stand.
+  if (!upto) {
+    const { migratePostgres, quiet } = require("@emha/stack-core/migrate");
+    await migratePostgres(pool, { dir, legacy: /^\d{3}_.+\.sql$/, log: quiet });
+  }
 
   return {
     pool,
