@@ -1,9 +1,9 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "speak" });
+require("@emha/stack-core/customers-caller").install({ app: "speak" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const path = require("path");
 const fs = require("fs");
@@ -28,7 +28,7 @@ const rateLimit = require("./lib/ratelimit");
 const pausesMod = require("./lib/pauses");
 const mixingMod = require("./lib/mixing");
 const anthropicGuard = require("./lib/anthropicGuard");
-const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 
 // Whitelabel: Basisdomain und Produktname kommen aus der Umgebung (docker-compose reicht sie an
 // jeden Dienst durch), damit im Quelltext kein Hostname und kein Markenname mehr steht. Beide

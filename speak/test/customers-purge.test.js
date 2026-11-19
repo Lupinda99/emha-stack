@@ -18,7 +18,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { createDb } = require("../db");
 const libraryDb = require("../library");
-const { createCustomerSync, sqliteAdapter } = require("../lib/customers-sync");
+const { createCustomerSync, sqliteAdapter } = require("@emha/stack-core/customers-sync");
 
 function freshDb() {
   return createDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "speak-purge-")), "speak.db"));

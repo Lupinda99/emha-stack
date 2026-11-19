@@ -23,7 +23,7 @@ process.env.SERVICE_KEY_SPEAK = K.speak.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
 
 const { app } = require("../server");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const T = (iss) => ({ "X-Service-Token": sa.signServiceToken({ iss, aud: "speak", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: K[iss].priv } }) });
 
 let server;
