@@ -32,8 +32,16 @@ async function call(method, p, body, { user, headers: extra } = {}) {
   try { data = JSON.parse(text); } catch { data = text; }
   return { status: res.status, data };
 }
+// Absender, den runbooks für den Pfad zulässt (server.js internalAuthOk, lib/exercise-api.js).
+function issFor(p) {
+  if (/exercise|\/runs\/[^/?]+\/summary/.test(p)) return "emergency";
+  if (/\/rules|\/api\/internal\/runs(\?|$)|\/tickets\//.test(p)) return "tickets";
+  if (/offboarding|devices\/runs/.test(p)) return "doku";
+  return "customers";
+}
 async function callInternal(method, p) {
-  const res = await fetch(base + p, { method, headers: { "X-Internal-Auth": "central-secret" } });
+  // Dienst-Token des Absenders, den runbooks für diesen Pfad zulässt (seit vf-w3b-auth).
+  const res = await fetch(base + p, { method, headers: require("@emha/stack-core/service-auth-testkit").headers(issFor(p), "runbooks") });
   return { status: res.status, data: await res.json().catch(() => null) };
 }
 function addCustomer(name, central, { createdAt = Date.now(), active = 1 } = {}) {

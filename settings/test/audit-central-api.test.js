@@ -36,7 +36,7 @@ const call = H.caller(() => base);
 
 before(async () => {
   const collector = createCollector({
-    db: getDb(), env: require("@emha/stack-core/service-auth-testkit").envFor("settings"), usersDirectory, fetch: fakeFetch,
+    db: getDb(), env: require("@emha/stack-core/service-auth-testkit").envFor("settings", { SERVICE_OFF: "portal" }), usersDirectory, fetch: fakeFetch,
     sources: [{ app: "doku", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }, { app: "portal", secretEnv: "PORTAL_AUDIT_SECRET" }],
   });
   const app = createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: H.fakeNodemailer() }, auditCollector: collector, customersClient });

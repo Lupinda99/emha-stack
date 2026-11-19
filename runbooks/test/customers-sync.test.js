@@ -53,7 +53,7 @@ function createCentralStub() {
   const app = express();
   app.use(express.json());
   app.use((req, res, next) => {
-    if (req.header("X-Internal-Auth") !== CENTRAL_SECRET) return res.status(403).json({ error: "Forbidden" });
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) return res.status(403).json({ error: "Forbidden" });
     next();
   });
 
@@ -236,7 +236,7 @@ test("Cockpit-Summary: 404 ohne Secret, 404 mit App-eigenem Secret, 404 bei unbe
   const wrongSecret = await fetchSummary(createdCentralId, { "X-Internal-Auth": "test" });
   assert.equal(wrongSecret.status, 404);
 
-  const unknown = await fetchSummary("does-not-exist", { "X-Internal-Auth": CENTRAL_SECRET });
+  const unknown = await fetchSummary("does-not-exist", require("@emha/stack-core/service-auth-testkit").headers("customers", "runbooks"));
   assert.equal(unknown.status, 404);
 });
 
@@ -246,7 +246,7 @@ test("Cockpit-Summary: mit CUSTOMERS_INTERNAL_SECRET und bekannter central_id â†
   const tpl = await call(appHandle.base, "POST", "/api/templates", { name: "Cockpit-Test", steps: [{ title: "Schritt 1" }] });
   await call(appHandle.base, "POST", "/api/runs", { templateId: tpl.data.id, customerId: demo.id, subject: "Cockpit" });
 
-  const res = await fetchSummary(demo.central_id, { "X-Internal-Auth": CENTRAL_SECRET });
+  const res = await fetchSummary(demo.central_id, require("@emha/stack-core/service-auth-testkit").headers("customers", "runbooks"));
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.ok(Array.isArray(data.items) && data.items.length >= 2 && data.items.length <= 4);

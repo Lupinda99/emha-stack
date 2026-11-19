@@ -46,7 +46,7 @@ test("PORTAL_API_SECRET öffnet NUR seine zwei engen Pfade, nicht die allgemeine
   assert.equal(wrongAuth.status, 403);
   // Seit vf-w3b-auth: login-mail nur per Token von portal (lib/internal-callers.js) — ein anderer Dienst
   // (früher mit dem allgemeinen SETTINGS_INTERNAL_SECRET) kommt hier nicht mehr durch.
-  const withGeneral = await call("POST", "/api/internal/portal/login-mail", { headers: H.INTERNAL, body: { to: "kunde@example.com", link: VALID_LINK } });
+  const withGeneral = await call("POST", "/api/internal/portal/login-mail", { headers: require("@emha/stack-core/service-auth-testkit").headers("tickets", "settings"), body: { to: "kunde@example.com", link: VALID_LINK } });
   assert.equal(withGeneral.status, 403);
 });
 

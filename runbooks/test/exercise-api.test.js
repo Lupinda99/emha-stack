@@ -29,7 +29,8 @@ async function call(method, p, body, headers) {
   try { data = JSON.parse(text); } catch { data = text; }
   return { status: res.status, data };
 }
-const internal = (method, p, body, secret = "central-secret") => call(method, p, body, { "content-type": "application/json", ...(secret ? { "X-Internal-Auth": secret } : {}) });
+// Standard = Dienst-Token von emergency (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+const internal = (method, p, body, secret = "central-secret") => call(method, p, body, secret === "central-secret" ? require("@emha/stack-core/service-auth-testkit").headers("emergency", "runbooks", { "content-type": "application/json" }) : { "content-type": "application/json", ...(secret ? { "X-Internal-Auth": secret } : {}) });
 
 before(async () => {
   server = createApp().listen(0, "127.0.0.1");

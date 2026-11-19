@@ -51,7 +51,9 @@ async function call(method, p, body, { user, raw, headers = {} } = {}) {
   return { status: res.status, data, headers: res.headers, buf };
 }
 async function callInternal(method, p, body) {
-  const res = await fetch(base + p, { method, headers: { "content-type": "application/json", "X-Internal-Auth": "central-secret" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  // Dienst-Token des Absenders, den runbooks für diesen Pfad zulässt (seit vf-w3b-auth).
+  const iss = /exercise|\/runs\/[^/?]+\/summary/.test(p) ? "emergency" : /\/rules|\/api\/internal\/runs(\?|$)|\/tickets\//.test(p) ? "tickets" : /offboarding|devices\/runs/.test(p) ? "doku" : "customers";
+  const res = await fetch(base + p, { method, headers: require("@emha/stack-core/service-auth-testkit").headers(iss, "runbooks", { "content-type": "application/json" }), body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await res.text();
   let data = text;
   try { data = JSON.parse(text); } catch { /* Text */ }

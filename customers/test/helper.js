@@ -9,6 +9,12 @@ function setup(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   process.env.CUSTOMERS_DATA_DIR = dir;
   process.env.INTERNAL_SECRET = "test";
+  // Dienst-Schlüssel, damit die interne API Tokens prüfen kann. Ausgehende Anbindungen bleiben aus,
+  // wenn die Testdatei nicht vorher selbst etwas eingerichtet hat (früher: keine Dienst-Geheimnisse).
+  if (!process.env.SERVICE_PUBKEYS) {
+    const kit = require("@emha/stack-core/service-auth-testkit");
+    kit.install("customers", { off: kit.APPS.filter((a) => a !== "customers") });
+  }
   process.env.UI_SECRET = "test"; // App-Sperre der Oberfläche (CUSTOMERS_UI_SECRET), kein Rückfall mehr
   return dir;
 }

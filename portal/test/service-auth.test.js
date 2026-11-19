@@ -17,7 +17,7 @@ function pair() {
     pub: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
   };
 }
-const K = { portal: pair(), customers: pair(), tickets: pair() };
+const K = { portal: pair(), customers: pair(), tickets: pair(), know: pair() }; // know: Ziel des Inhalte-Clients (canCall)
 process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-service-auth-"));
 process.env.INTERNAL_SECRET = "test";
 require("@emha/stack-core/service-auth-testkit").install("portal");
