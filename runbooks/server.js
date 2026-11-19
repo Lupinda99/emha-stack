@@ -130,6 +130,7 @@ function createApp() {
   // läuft mit der lokalen Liste wie bisher weiter, Kunden anlegen/umbenennen/löschen antwortet 503.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 
+  const SERVICE_READY = serviceAuth.isReady();
   const sync = SERVICE_READY
     ? createCustomerSync({
         app: "runbooks",

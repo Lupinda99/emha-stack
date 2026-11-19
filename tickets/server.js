@@ -7210,7 +7210,7 @@ function start() {
   reportFilesJob();
   setInterval(reportFilesJob, 24 * 3600 * 1000).unref();
   // Der Mail-Abruf ordnet Absender ueber den Ansprechpartner-Cache zu: erst abrufen, wenn er voll ist.
-  const contactsReady = CENTRAL_READY && app.customerSync ? () => app.customerSync.ensureContacts() : undefined;
+  const contactsReady = serviceAuth.isReady() && app.customerSync ? () => app.customerSync.ensureContacts() : undefined;
   // E-Mail-Abruf nur, wenn ein IMAP-Host gesetzt ist. Der Timer ist unref'd: er hält den Prozess
   // nicht am Leben und verhindert kein sauberes Beenden.
   if (inbound.imapConfigured()) {

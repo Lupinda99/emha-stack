@@ -96,7 +96,7 @@ function createBranding({
   const customerLogo = (centralId) => {
     const id = String(centralId || "").trim();
     if (!id || !/^[\w-]{1,100}$/.test(id)) return Promise.resolve(null);
-    return cached(`customer:${id}`, () => fetchLogo(`${root(customersUrl)}/api/internal/customers/${encodeURIComponent(id)}/logo`, customersSecret, "customers"));
+    return cached(`customer:${id}`, () => fetchLogo(`${root(customersUrl)}/api/internal/customers/${encodeURIComponent(id)}/logo`, "customers"));
   };
 
   // Beide Logos für ein PDF; customerCentralId darf fehlen.

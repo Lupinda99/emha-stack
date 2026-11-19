@@ -11,6 +11,7 @@ const path = require("node:path");
 const { migratePostgres, TABLE, quiet } = require("../migrate");
 
 let pg = null;
+// eslint-disable-next-line n/no-missing-require -- pg kommt aus dem doku-Image (scripts/ci.sh)
 try { pg = require("pg"); } catch { /* ohne pg: übersprungen */ }
 const skip = process.env.TEST_DB !== "1" || !pg ? "braucht TEST_DB=1 und pg (scripts/ci.sh, doku-Image)" : false;
 
