@@ -8,7 +8,7 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
-const KIT = require("./customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 const { getTemplate } = require("./templates");
 
 const VISIBILITY_WORDS = { intern: "intern", kunde: "Kunde", alle: "alle" };

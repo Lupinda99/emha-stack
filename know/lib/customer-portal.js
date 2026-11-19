@@ -26,10 +26,10 @@
 //   - Handbuch: nur Kapitel mit zielgruppe „kunde“, die zusätzlich freigeschaltet sind
 //     (Tabelle handbook_portal).
 "use strict";
-const serviceAuth = require("./service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const path = require("path");
-const portalContext = require("./portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 
 const LIST_LIMIT = 200;
 const SEARCH_MAX = 100;

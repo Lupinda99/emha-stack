@@ -6,7 +6,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { relatedGroups, mayRead, deviceNameMatches, usableDeviceLabel } = require("../lib/related");
-const { parseRef } = require("../lib/object-ref");
+const { parseRef } = require("@emha/stack-core/object-ref");
 
 const C = "11111111-2222-3333-4444-555555555555";
 const BASE = "https://know.example.test";

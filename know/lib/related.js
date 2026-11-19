@@ -20,7 +20,7 @@
 // know kennt keine feinere ACL als „Einträge lesen" (lib/permissions.js); mayRead() ist der zweite
 // Rechtefilter neben dem des Kundenstamms. Kunden im zentralen Papierkorb: nichts.
 
-const { plural, deepLinkFor } = require("./object-ref");
+const { plural, deepLinkFor } = require("@emha/stack-core/object-ref");
 const { searchEntryUrl, summaryUrl } = require("./customersInternal");
 
 const MAX_ITEMS = 5;

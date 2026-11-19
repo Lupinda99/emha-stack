@@ -1,5 +1,5 @@
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 // Client für tickets' GET /api/internal/tickets/by-know-entry/:id ("Verwendet in Tickets" in der
 // Artikelansicht, Ausbau-Runde 2026-09-24 "Rückverweise") -- dasselbe Muster wie
 // lib/customersProxy.js/lib/customersInternal.js: 3 s Zeitlimit, und jeder Fehlschlag (kein

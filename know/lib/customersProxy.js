@@ -1,5 +1,5 @@
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 // customersProxy -- Server-Proxy für den zentralen Kundenstamm (`customers`), für know
 // (Variante B des Integrations-Auftrags docs/superpowers/plans/2026-09-21-kundenstamm-integration-
 // auftrag.md: know speichert Kundennamen nur als Text, KEINE lokale Kundentabelle, KEINE Kopie der

@@ -7,7 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const KIT = require("../lib/customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 const { buildKnowExport, entryMarkdown } = require("../lib/customerExport");
 
 const A = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";

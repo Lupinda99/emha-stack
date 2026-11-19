@@ -26,7 +26,7 @@ let uploadDir;
 const ids = {};
 
 function headers(customerCentralId, { auth = API, secret = CTX_SECRET, scope = "own" } = {}) {
-  const portalContext = require("../lib/portal-context");
+  const portalContext = require("@emha/stack-core/portal-context");
   return { "X-Internal-Auth": auth, "X-Portal-Context": portalContext.sign({ contactCentralId: `k-${customerCentralId}`, customerCentralId, scope }, secret) };
 }
 async function get(url, h) {

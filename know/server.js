@@ -1,9 +1,9 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "know" });
+require("@emha/stack-core/customers-caller").install({ app: "know" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const multer = require("multer");
 const path = require("path");
@@ -27,7 +27,7 @@ const { parseSearchQuery } = require("./lib/search");
 const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
-const EXPORT_KIT = require("./lib/customer-export-kit");
+const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { buildKnowExport } = require("./lib/customerExport");
 const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
@@ -40,17 +40,17 @@ const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomersProxy, normalizeCustomerName } = require("./lib/customersProxy");
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, internalCallersFor, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
-const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const { buildAttentionItems } = require("./lib/attention");
 const knowEvents = require("./lib/know-events");
 const { PERMS } = require("./lib/permissions");
-const OBJECT_REF = require("./lib/object-ref");
+const OBJECT_REF = require("@emha/stack-core/object-ref");
 const RELATED = require("./lib/related");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged, keepPortalSql } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
-const { sameOriginGuard } = require("./lib/sameOrigin");
+const { sameOriginGuard } = require("@emha/stack-core/sameOrigin");
 const { decodeUploadName } = require("./lib/uploadName");
 const { normalizeStructured, normalizeAssistantAnswer, validateEntryInput } = require("./lib/entryInput");
 const { validateTicketPayload, buildRawInput, fallbackStructured, ticketEntryPlacement } = require("./lib/ticketEntry");
@@ -63,7 +63,7 @@ const ticketsInternal = require("./lib/ticketsInternal");
 // verdrahtetem "emha.app" (siehe docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md).
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
-const { createBranding, drawLogos } = require("./lib/stack-branding");
+const { createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
 const branding = createBranding({ app: "know" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 

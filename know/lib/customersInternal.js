@@ -8,7 +8,7 @@
 // Postgres testbar sind (siehe test/customersInternal.test.js) -- die eigentlichen pool.query()-
 // Aufrufe bleiben in server.js.
 
-const serviceAuth = require("./service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Eigene Prüfung NUR gegen CUSTOMERS_INTERNAL_SECRET (nicht gegen das INTERNAL_SECRET dieser App
 // selbst) -- der Kundenstamm kennt ausschließlich dieses eine, stackweite Geheimnis. Muss in

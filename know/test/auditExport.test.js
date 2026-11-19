@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { auditSources, SETTLE_SECONDS } = require("../lib/audit-source");
-const L = require("../lib/audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 const ROWS = [
   { id: 1, entry_id: 5, entry_title: "VPN einrichten", action: "visibility_changed", detail: { before: "intern", after: "kunde", token: "x" }, actor: "a.schmidt@example.test", at: new Date("2026-09-30T08:00:00Z"), customer_central_id: "kunde-zentral-4", settled: true },
